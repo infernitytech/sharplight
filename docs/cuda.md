@@ -288,6 +288,10 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
   keeps the members' own launches). The store undoes row-range scales (`H_XRS`) also without a bias, so no `f16_range_unscale` launch
   follows. Products narrower than 256 outputs (MoE routers: gpt-oss's [2880 → 32]) stay on gemm_cm2's K split (one column tile of
   128-row token tiles is 16 blocks at 2048 rows on 82 SMs): 39.6 → 16.9 + 3.9 µs per layer.
+  Stream-K (`H_SK`) splits the K steps of tiles that do not fill whole waves among the SMs' blocks; where that would give each block
+  fewer than 8 K steps (long K over few tiles: GigaAM's [3072 → 768] at 138-368 rows is 12-18 tiles of 48 steps on 188 SMs), the launch
+  runs on about √(K / 64) blocks per tile instead of walking each tile on one SM (64 → 26 µs; GigaAM-v4 11 s windows 6.5 → 5.3 ms,
+  [benchmarks.md §309](benchmarks.md); `SHARPLIGHT_STREAM_K_FEWER=0` keeps the old rule).
 - **`gemm_fp8_native.cu`** (`native_gemm_fp8`, compute capability 8.9+): the block-scaled E4M3 GEMM of `gemm_fp8.slang` on operands
   whose scales it can copy densely: the weights in the 128-row groups of `WeightRepack.Fp8B128Grouped` (`f8e4m3_b128g`: [128 rows of
   K codes][K / 128 blocks of the 128 rows' f32 scales], the same bytes as the split rows, repacked at upload, so a precompiled package
@@ -946,6 +950,7 @@ memory the kernels are lowered for; 49152 keeps the static limit), `SHARPLIGHT_C
 first); of `Sharplight.Shaders`: `SHARPLIGHT_LIBRARY_GEMM_MIN_ROWS` (rows from which matmuls take the library GEMM or the hand-written
 f16 GEMM, default 256), `SHARPLIGHT_NATIVE_GEMM_MIN_ROWS` (rows from which the hand-written FP8 GEMM serves, default 65),
 `SHARPLIGHT_FP8_GROUPED=1|0` (FP8 weights in 128-row groups on every target or none; default: where the hand-written FP8 GEMM runs),
+`SHARPLIGHT_STREAM_K_FEWER=0` (the f16 GEMM's stream-K launches only on the SMs' blocks, as before #559),
 `SHARPLIGHT_NATIVE_MOE_MIN_ROWS` (average routed rows per expert from which the hand-written grouped MXFP4 GEMM serves, default 12),
 `SHARPLIGHT_FP8_TMA=0` (128-row FP8 tiles on `gemm_fp8_native.cu` instead of `gemm_fp8_tma.cu`), `SHARPLIGHT_FP8_BLOCK_SCALED=1|0`
 (the block-scaled FP8 mode where `block_scaled_fp8` exists: off / on, overriding `TaskLoadOptions.BlockScaledFp8`; default on where it applies), `SHARPLIGHT_FP8_QSTORE_MIN_ROWS=n` (block-scaled mode: rows from

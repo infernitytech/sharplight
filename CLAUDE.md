@@ -771,6 +771,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   -8 % in the prototype), bit-identical to `cp.async` per tile configuration. The tile choice uses its own speeds (`s_nativeF16TmaSpeed`, fitted on the RTX
   PRO 6000, checked on the 82-SM RTX PRO 4500: 1 % off the best there, §270.6). Sweep with three passes (one 0.3 s pass is too noisy at small launches). bf16 prefill is power-cap-limited on the RTX PRO 6000 (300 W, GEMMs at 1.5-1.6 GHz): judge GEMM kernels by sustained ms and energy per launch
   (`bench/s500_gemm`), not one-shot times.
+  Its stream-K launches may run on fewer blocks than SMs (#559, §309: about √(K / 64) blocks per tile where the SMs' blocks would get < 8 K steps;
+  fixup estimated as 2 + blocks per tile steps; `SHARPLIGHT_STREAM_K_FEWER=0` off). Such a split can sum in gemm_cm2's split-K order, so "native vs
+  generated outputs differ" is no proof the native GEMM ran: check the CUDA segment's profile labels (`CudaCodeTests.NativeF16GemmMatchesTheCpu`).
+  Per-shape A/B: `BenchTests.MatMulPrefill` with `SHARPLIGHT_TEST_PROVIDER=cuda SHARPLIGHT_BENCH_SHAPES=K,N;...` (`bench/results/s559/sweep.sh`).
 - CUDA C++ kernels (`.cu`): no `#if` between `extern "C"` and the entry's `{`, and no mention (comments included) of the dependent-launch wait
   instruction unless the kernel issues it: `NvrtcTranslator.WaitForPrevious` inserts the wait textually and a kernel without it races the previous
   launch (#500; intermittent, so repeat new CUDA tests ~10 times).

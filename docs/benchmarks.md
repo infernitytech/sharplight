@@ -32829,3 +32829,68 @@ At T = 8192 the options are within 25 % of each other. The prep is about a tenth
 
 Not measured: Vulkan on the RTX PRO 4500 and RTX 4090 with the current driver. The RTX 4090 keeps the 16-column register split off; the
 RTX PRO 4500 is Blackwell (PCI id from 2B80), so it gets `narrow_state_register_split` too, unmeasured there.
+
+## 309. The CUDA f16 GEMM's stream-K on fewer blocks than SMs (#559, follow-up of §114 / §104): long-K products over few tiles no longer walk each tile on one SM — [3072 → 768] at 96-368 rows 64 → 23-26 µs, [4096 → 1024] at 96-200 rows 84 → 25-30 µs; GigaAM-v4 11 s windows 6.4-6.5 → 5.2-5.3 ms, Multilingual-v2 9.7-9.9 → 8.1-8.4 ms; Llama-3.1-8B / Qwen3-8B bf16 unchanged (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-02)
+
+#455 found GigaAM-v4's encoder 25 % faster on 11 s windows (275 / 138 rows) with the hand-written f16 GEMM kept out below 600 rows
+(`SHARPLIGHT_LIBRARY_GEMM_MIN_ROWS=600`). Its 65-row threshold was set on the 82-SM RTX PRO 4500 with Llama-3.1-8B (§114). Host:
+fedora-blackwell, one RTX PRO 6000 Blackwell Max-Q (188 SMs), driver 610.57, CUDA. Raw data and scripts: [`bench/results/s559`](../bench/results/s559).
+
+**Cause.** The per-shape sweep (`BenchTests.MatMulPrefill`, f16 weights, GPU µs as the sum of per-launch minima of 100 runs) showed the loss
+on long K over narrow outputs: [3072 → 768] took 63-66 µs at 138-368 rows on the native GEMM against 18-21 µs on gemm_cm2's split K,
+[4096 → 1024] 82-85 µs at 96-200 rows against 19-24. At 735 rows [3072 → 768] took 31 µs, because there it ran stream-K. Stream-K
+(§104) gives every SM one block and requires each block to get at least 8 of the shared K steps (`StreamKMinSteps`): 12-18 tiles of 48 steps
+(128 x 128 tiles) are 576-864 shared steps, below 188 x 8 = 1,504. So the launch walked its tiles whole, 12-18 blocks of 48 K steps on a
+188-SM GPU. On 82 SMs the bound is 656 steps, which is why §114 did not see it. Wide products (Llama-3.1-8B's [4096 → 4096] and wider) have
+enough tiles at these rows and were never affected.
+
+**Change.** `GraphLowerer.StreamK.cs`: where the SMs' blocks would get fewer than 8 steps, the f16 GEMM's stream-K launch
+(`NativeF16Config` / `NativeF16Variants`, `StreamKBlocks(tiles, tokenTiles, kSteps, fewerBlocks)`) runs on fewer blocks, a multiple of the
+token tiles: about √(K / 64) blocks per tile, at most the SMs' blocks. Its estimate is the even share of all K steps plus a fixup of
+2 + (blocks per tile) steps (`FewerBlocksFixup`). That replaces the constant 8 for this regime: the tile's first block adds the others'
+partial sums one after the other. The cost is fitted on the prototype sweep (`s3.txt`, a fixed minimum of 2-12 steps per block). [3072 → 768] at
+138 rows took 25 µs with 6-8 blocks per tile, 27 µs with 12 and 36 µs with 16 or 24. [1024 → 1536] took 18 µs with 4 blocks per tile, 25 µs with 8 or
+walked whole. The optimum of the model is √(K steps) blocks per tile. The tile-by-tile choice and the stream-K rule with the SMs' blocks are
+unchanged, and so is the FP8 GEMM, which keeps `StreamKBlocks(tokenTiles)`. `SHARPLIGHT_STREAM_K_FEWER=0` restores the old rule.
+
+**Per shape** (`s4.txt`, µs; old = `SHARPLIGHT_STREAM_K_FEWER=0`, cm2 = `SHARPLIGHT_LIBRARY_GEMM_MIN_ROWS=100000`):
+
+| K → N | rows | old | new | gemm_cm2 |
+|---|---|---|---|---|
+| 3072 → 768 | 96 / 138 / 200 / 275 / 368 | 64 / 63 / 65 / 64 / 66 | 23 / 25 / 26 / 26 / 26 | 18 / 18 / 20 / 20 / 21 |
+| | 512 / 735 | 61 / 31 | 27 / 31 | 30 / 33 |
+| 4096 → 1024 | 96 / 138 / 200 | 84 / 82 / 85 | 25 / 27 / 30 | 19 / 22 / 24 |
+| | 275 / 368 / 735 | 32 / 34 / 40 | 32 / 34 / 41 | 29 / 34 / 51 |
+| 2048 → 2048 | 96 / 138 / 200 | 46 / 44 / 46 | 23 / 25 / 26 | 17 / 22 / 24 |
+| 1024 → 1536 | 96 / 138-368 / 512 | 27 / 25-27 / 25 | 17 / 18-19 / 23 | 15 / 15-18 / 24 |
+| 768 → 768 | 96-735 | 20-23 | 17-18 | 16-20 |
+| 1024 → 4096 | 96 / 138 / 200 | 27 / 25 / 27 | 17 / 21 / 23 | 17 / 23 / 25 |
+| 768 → 3072, 512 → 1024, 384 → 768 | 96-735 | 14-23 | same | 14-38 |
+| 4096 → 4096, 4096 → 14336, 14336 → 4096 | 96-735 | | same (±2 %) | 1.1-1.7x slower |
+
+No cell got slower beyond the ±1 µs run-to-run spread. The native GEMM still trails gemm_cm2 by 5-7 µs on [3072 → 768] / [4096 → 1024] /
+[2048 → 2048] below ~250 rows, and wins from about 275 rows (wider shapes from 96).
+
+**GigaAM** (`giga.sh`: encoder pass wall ms, mean of 50 after 10 warm runs; arms in the order old, new, threshold 600, never, new, old):
+
+| model, window | old | new | `MIN_ROWS=600` | never native |
+|---|---|---|---|---|
+| GigaAM-v4 / -ctc, 11 s (jfk, ru: 275 / 138 rows) | 6.34-6.53 | 5.20-5.32 | 4.99-5.02 | 4.99-5.05 |
+| GigaAM-v4 / -ctc, 29 s (librispeech: 735 / 368 rows) | 6.65-6.84 | 6.70-6.81 | 6.89-6.92 | 7.22-7.24 |
+| GigaAM-Multilingual-v2 (five cases) | 9.74-9.90 | 8.13-8.41 | 8.03-8.28 | 8.08-8.33 |
+
+The 11 s windows drop by 18 % (#455's 7.8-7.9 ms default has since become 6.4-6.5 ms on main). 80 % of the gap to a raised threshold is closed,
+and the 29 s window keeps the native GEMM's lead (threshold 600: +3 %, never: +8 %). All 11 cases of each arm passed their reference bounds.
+
+**Wide LLMs** (`llm.sh`, BatchBench `--mixed`, 16 decode rows + 48-496 prompt rows, GPU ms min of 10). Llama-3.1-8B-Instruct bf16: every
+step within ±0.9 %, with the sign following the run order (old → new: new +0.4-0.9 % at 160-256 rows; new → old: old +0.1-0.5 %). Qwen3-8B
+bf16 (four arms old, new, new, old): steps grow monotonically with the run order by 0.5-1.3 % from the first to the last arm, so there is no
+effect beyond that drift. Their products are 4096 wide or wider and have enough tiles at these rows.
+
+**Threshold.** No SM-dependent `NativeGemmMinRows`: the SM dependence was in the stream-K bound, and the rule above scales with the SM count
+(on 82 SMs it applies below 656 shared steps). The remaining 5-7 µs on narrow long-K products below ~250 rows is gemm_cm2's lower fixed cost.
+A threshold of 600 would win 0.2-0.3 ms on GigaAM's 11 s windows and lose as much on its 29 s windows and on the wide shapes. Tests:
+`MatMulTests.StreamKTiles` gains three fewer-block cases (10 repeated runs pass), and `CudaCodeTests.NativeF16GemmMatchesTheCpu` now checks the
+profile labels for the native launch. At 300 / 700 rows of [1024 → 512] its 4-block-per-tile stream-K sums in gemm_cm2's split-K order,
+bit for bit, so "outputs differ" no longer proved it ran.
+

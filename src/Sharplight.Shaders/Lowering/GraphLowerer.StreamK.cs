@@ -78,13 +78,49 @@ public sealed partial class GraphLowerer
     }
 
     /// <summary>
+    /// Blocks of a stream-K launch of <paramref name="tiles"/> output tiles (<paramref name="tokenTiles"/> token tiles) of
+    /// <paramref name="kSteps"/> K steps each, where the launch may run on fewer blocks than <see cref="StreamKBlocks(long)"/>
+    /// (<paramref name="fewerBlocks"/>, the f16 GEMM): when the shared K steps would give the SMs' blocks fewer than
+    /// <see cref="StreamKMinSteps"/> each, about √<paramref name="kSteps"/> blocks per tile (a multiple of the token tiles, at most the
+    /// SMs' blocks), the fewest estimated steps of <see cref="FewerBlocksFixup"/>, instead of no stream-K at all. Long-K products with
+    /// few tiles otherwise walk each tile on one SM (a 3,072 → 768 projection at 138-368 rows: 12-18 tiles of 48 steps on 188 SMs,
+    /// 64 µs, 26 µs stream-K on 72-108 blocks; benchmarks.md section 309).
+    /// </summary>
+    private long StreamKBlocks(long tiles, long tokenTiles, long kSteps, bool fewerBlocks)
+    {
+        long full = StreamKBlocks(tokenTiles);
+        if (!fewerBlocks || !FewerStreamKBlocks(tiles, kSteps, full))
+        {
+            return full;
+        }
+
+        long blocks = (long)Math.Round(tiles * Math.Sqrt(kSteps) / tokenTiles) * tokenTiles;
+        return Math.Clamp(blocks, Math.Max(2, tokenTiles), full);
+    }
+
+    /// <summary>
+    /// True when a stream-K launch of <paramref name="tiles"/> tiles of <paramref name="kSteps"/> K steps that may run on fewer blocks
+    /// does: the SMs' blocks (<paramref name="full"/>, 0 when stream-K does not apply) would get fewer than <see cref="StreamKMinSteps"/> each.
+    /// </summary>
+    private static bool FewerStreamKBlocks(long tiles, long kSteps, long full)
+        => full > 0 && DiagnosticSwitches.StreamKFewerBlocks && (tiles - StreamKWholeTiles(tiles, full)) * kSteps < full * StreamKMinSteps;
+
+    /// <summary>
+    /// Estimated fixup, in K steps, of a stream-K launch on fewer blocks than SMs (<see cref="StreamKBlocks(long, long, long, bool)"/>)
+    /// with <paramref name="blocksPerTile"/> blocks sharing each tile: 2 + one step per block of a tile (the tile's first block adds the
+    /// others' partial sums in turn). Fitted on the f16 GEMM at 138-368 rows on the RTX PRO 6000 (188 SMs; K 768-4,096, 1-24 blocks per
+    /// tile: 3,072 → 768 at 138 rows 25 µs with 6-8 blocks per tile, 27 / 36 µs with 12 / 16; benchmarks.md section 309).
+    /// </summary>
+    private static double FewerBlocksFixup(double blocksPerTile) => 2 + blocksPerTile;
+
+    /// <summary>
     /// The estimated time, in K steps of one block, of a launch of <paramref name="tiles"/> output tiles (<paramref name="tokenTiles"/>
     /// token tiles of them) of <paramref name="kSteps"/> K steps each on persistent blocks (at most one per SM): walked tile by tile
-    /// (<paramref name="streamK"/> false: the busiest SM's whole tiles) or stream-K on <see cref="StreamKBlocks"/> blocks (the whole tiles
+    /// (<paramref name="streamK"/> false: the busiest SM's whole tiles) or stream-K on <see cref="StreamKBlocks(long, long, long, bool)"/> blocks (the whole tiles
     /// of the full waves, then an even share of the rest's K steps at the kernel's <paramref name="cost"/> plus its fixup). Infinity for a
     /// stream-K launch that does not apply or whose blocks would get fewer than <see cref="StreamKMinSteps"/> K steps of the shared range.
     /// </summary>
-    private double TileWalkSteps(long tiles, long tokenTiles, long kSteps, bool streamK, (double Step, double Fixup) cost)
+    private double TileWalkSteps(long tiles, long tokenTiles, long kSteps, bool streamK, (double Step, double Fixup) cost, bool fewerBlocks = false)
     {
         long sms = Math.Max(1, _opt.ComputeUnits);
         if (!streamK)
@@ -92,10 +128,16 @@ public sealed partial class GraphLowerer
             return (double)Grid.Div(tiles, sms) * kSteps;
         }
 
-        long blocks = StreamKBlocks(tokenTiles);
+        long blocks = StreamKBlocks(tiles, tokenTiles, kSteps, fewerBlocks);
         if (blocks == 0)
         {
             return double.PositiveInfinity;
+        }
+
+        if (fewerBlocks && FewerStreamKBlocks(tiles, kSteps, StreamKBlocks(tokenTiles)))
+        {
+            // Fewer blocks than SMs: no whole tiles (fewer than two blocks' worth of tiles), an even share of all K steps and the fixup.
+            return Grid.Div(tiles * kSteps, blocks) * cost.Step + FewerBlocksFixup((double)blocks / tiles);
         }
 
         long whole = StreamKWholeTiles(tiles, blocks);
@@ -114,9 +156,9 @@ public sealed partial class GraphLowerer
     /// faster than walking them tile by tile, by at least <see cref="StreamKMinGain"/> (keyed on tile and wave counts and K only).
     /// <c>SHARPLIGHT_STREAM_K=0</c> turns it off.
     /// </summary>
-    private bool UseStreamK(long tiles, long tokenTiles, long kSteps, (double Step, double Fixup) cost)
+    private bool UseStreamK(long tiles, long tokenTiles, long kSteps, (double Step, double Fixup) cost, bool fewerBlocks = false)
         => StreamKEnabled
-           && TileWalkSteps(tiles, tokenTiles, kSteps, true, cost) < TileWalkSteps(tiles, tokenTiles, kSteps, false, cost) * (1 - StreamKMinGain);
+           && TileWalkSteps(tiles, tokenTiles, kSteps, true, cost, fewerBlocks) < TileWalkSteps(tiles, tokenTiles, kSteps, false, cost) * (1 - StreamKMinGain);
 
     /// <summary>False with <c>SHARPLIGHT_STREAM_K=0</c>: no launch runs stream-K.</summary>
     private static bool StreamKEnabled => DiagnosticSwitches.StreamK ?? true;
