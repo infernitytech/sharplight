@@ -5,19 +5,20 @@ using Sharplight.Vision;
 namespace Sharplight.ImageGeneration.Tests;
 
 /// <summary>
-/// LoRAs merged at load (tools/make-tiny-lora.py): random LoRAs for the tiny SD 1.x, SDXL and FLUX.1-dev pipelines in diffusers' PEFT
-/// format and kohya-ss' format (SD 1.x: diffusers module names; SDXL: the SGM UNet's names and both text encoders; FLUX: the original
-/// names with fused q/k/v), loaded with strength 0.8 (role <c>lora@0.8</c>), give diffusers' <c>load_lora_weights</c> images from the
-/// same initial noise; on the CPU and on Vulkan.
+/// LoRAs merged at load (tools/make-tiny-lora.py): random LoRAs for the tiny SD 1.x, SDXL, FLUX.1-dev, SD3.5, Z-Image and FLUX.2 (Klein) pipelines in
+/// diffusers' PEFT format and kohya-ss' format (SD 1.x: diffusers module names; SDXL: the SGM UNet's names and both text encoders; FLUX:
+/// the original names with fused q/k/v; SD3.5: Stability's MMDiT names with fused q/k/v and (shift, scale) modulations, which diffusers
+/// does not read, so its reference is the PEFT image; Z-Image: the original names with the fused qkv; FLUX.2: Black Forest Labs names), loaded with strength 0.8 (role
+/// <c>lora@0.8</c>), give diffusers' <c>load_lora_weights</c> images from the same initial noise; on the CPU, Vulkan and CUDA.
 /// </summary>
 public sealed class TinyLoraTests
 {
     public static TheoryData<string, string, string> Cases()
     {
         var data = new TheoryData<string, string, string>();
-        foreach (string device in new[] { "cpu", "vulkan" })
+        foreach (string device in new[] { "cpu", "vulkan", "cuda" })
         {
-            foreach (string family in new[] { "sd1", "sdxl", "flux" })
+            foreach (string family in new[] { "sd1", "sdxl", "flux", "sd3", "zimage", "flux2" })
             {
                 foreach (string format in new[] { "peft", "kohya" })
                 {
@@ -37,11 +38,18 @@ public sealed class TinyLoraTests
         string referenceFolder = Path.Combine(folder, "reference");
         Assert.SkipUnless(File.Exists(Path.Combine(referenceFolder, "index.json")), "tiny-lora references missing");
         var slot = Env.Device(device);
-        Assert.SkipWhen(slot is null, "no Vulkan device");
+        Assert.SkipWhen(slot is null, $"no {device} device");
         using var document = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(referenceFolder, "index.json")));
         var index = document.RootElement;
         float[] Tensor(string name) => Env.ReadFloats(Path.Combine(referenceFolder, name + ".f32"));
-        string pipeline = family == "flux" ? Path.Combine(Env.TinyFlux, "dev", "diffusers") : Path.Combine(Env.TinyRoot(family), "diffusers");
+        string pipeline = family switch
+        {
+            "flux" => Path.Combine(Env.TinyFlux, "dev", "diffusers"),
+            "sd3" => Path.Combine(Env.TinySd3, "sd35", "diffusers"),
+            "zimage" => Path.Combine(Env.TinyZImage, "diffusers"),
+            "flux2" => Path.Combine(Env.TinyFlux2, "diffusers"),
+            _ => Path.Combine(Env.TinyRoot(family), "diffusers"),
+        };
         string role = $"{AuxiliaryRoles.Lora}@{index.GetProperty("scale").GetSingle().ToString(System.Globalization.CultureInfo.InvariantCulture)}";
         using var model = Env.Load(pipeline, slot!, new Dictionary<string, string> { [role] = Path.Combine(folder, format + ".safetensors") });
         using var generator = Env.Clients.Create<IImageGenerator>(model);

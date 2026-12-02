@@ -126,7 +126,9 @@ internal static partial class Sd3Names
         return m.Success ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : -1;
     }
 
-    private static string? OriginalName(string name)
+    /// <summary>The canonical name (without <c>transformer.</c>) of an original-layout tensor name, or null.</summary>
+    /// <param name="name">The tensor name without a component prefix.</param>
+    internal static string? OriginalName(string name)
     {
         if (name == "pos_embed")
         {
@@ -185,7 +187,8 @@ internal static partial class Sd3Names
     }
 
     /// <summary>The canonical name of a diffusers tensor, and its row block index when several are joined into it (else −1).</summary>
-    private static (string? Canonical, int Part) DiffusersName(string name)
+    /// <param name="name">The diffusers tensor name without a component prefix.</param>
+    internal static (string? Canonical, int Part) DiffusersName(string name)
     {
         if (name == "pos_embed.pos_embed")
         {

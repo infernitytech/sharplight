@@ -24,6 +24,13 @@ internal static partial class KohyaNames
         "vector_in", "guidance_in", "in_layer", "out_layer", "final_layer", "adaLN_modulation", "single_transformer_blocks", "add_q_proj",
         "add_k_proj", "add_v_proj", "to_add_out", "ff_context", "proj_mlp", "norm_out", "time_text_embed", "timestep_embedder",
         "text_embedder", "guidance_embedder", "x_embedder", "context_embedder",
+        // SD3 / SD3.5 (original MMDiT and diffusers names)
+        "joint_blocks", "x_block", "context_block", "ln_q", "ln_k", "t_embedder", "y_embedder", "norm1_context", "norm_added_q", "norm_added_k",
+        // Z-Image
+        "noise_refiner", "context_refiner", "feed_forward", "cap_embedder",
+        // FLUX.2
+        "to_qkv_mlp_proj", "linear_in", "linear_out", "double_stream_modulation_img", "double_stream_modulation_txt", "single_stream_modulation",
+        "time_guidance_embed",
     };
 
     /// <summary>The dotted module name of a kohya name.</summary>

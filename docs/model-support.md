@@ -2611,7 +2611,7 @@ no new ops were needed), and Core's latent-diffusion pipeline runs them with hos
 | Krea 2 (Turbo, Raw and fine-tunes) | diffusers folder; the release's original-name single files (`turbo.safetensors`, `raw.safetensors`, ComfyUI's bf16 files); transformer-only GGUF (realrebelai, vantagewithai, ...: architecture `krea2`, some labelled `qwen_image`) plus companions: the Qwen3-VL-4B text encoder (the pipeline's `text_encoder` folder or a `qwen3vl` GGUF), the Qwen-Image VAE (the pipeline's file or ComfyUI's `qwen_image_vae.safetensors`) | **supported** (text-to-image; Turbo: 8 steps without guidance; Raw (file names with `raw` / `base`): 28 steps, guidance 5.5) | [below](#krea-2) |
 | SDXL refiner (stabilityai/stable-diffusion-xl-refiner-1.0: the OpenCLIP bigG encoder alone, aesthetic-score conditioning; as the second stage after the SDXL base or for image to image) | diffusers folder (`text_encoder_2/` and `tokenizer_2/` only) | **supported** since 2026-11-18 ("SDXL refiner" below): base + refiner 48.3 dB against diffusers | |
 | Qwen-Image 2.1 image editing, Lumina-Image-2.0, HiDream, AuraFlow, MiniMax-H3-Image | - | missing (recognized in GGUF and safetensors single files and rejected as "Not supported yet: ... (diffusion transformer)") | the graph contract (`DiffusionGraphs`), the description, the flow sampler and the companion-file loading are kind-generic |
-| LoRA | kohya-ss (SD 1.x diffusers names, SDXL SGM names, FLUX original names), diffusers / PEFT, ComfyUI `.safetensors`; LyCORIS (LoCon, LoHa, LoKr, Tucker cores, full diffs) and DoRA since 2026-11-26 | **supported** for SD 1.x / 2.x / XL, FLUX, Chroma, Qwen-Image, Krea 2 (merged at load, role `lora[@scale]`, several at once) | [below](#lora), [LyCORIS / DoRA](#lycoris) |
+| LoRA | kohya-ss (SD 1.x diffusers names, SDXL SGM names, FLUX original names), diffusers / PEFT, ComfyUI `.safetensors`; LyCORIS (LoCon, LoHa, LoKr, Tucker cores, full diffs) and DoRA since 2026-11-26 | **supported** for SD 1.x / 2.x / XL, SD3 / SD3.5, FLUX.1, FLUX.2, Chroma, Qwen-Image, Z-Image, Krea 2 (merged at load, role `lora[@scale]`, several at once; SD3 / Z-Image / FLUX.2 since 2026-12-02, #18) | [below](#lora), [LyCORIS / DoRA](#lycoris) |
 | TAESD tiny autoencoders (madebyollin/taesd, taesdxl, taesd3, taef1) | diffusers `AutoencoderTiny` folder / file, the original `taesd*_decoder` / `_encoder` files | **supported since 2026-11-26** (role `tiny-vae`: full-size previews, optional fast decode / encode; SD 1.x / 2.x / XL, SD3, FLUX.1, Chroma, Z-Image) | [below](#taesd) |
 | ControlNet (SD 1.x / 2.x / XL; lllyasviel/control_v11p_sd15_canny, diffusers/controlnet-canny-sdxl-1.0) | diffusers `ControlNetModel` folder, the original `control_model.*` files (`.pth` / `.safetensors`) | **supported since 2026-11-26** (role `controlnet`: a control image with scale and start / end) | [below](#controlnet) |
 
@@ -3178,6 +3178,17 @@ into f16 (Krea 2 Q8_0: 26 GB, more than the GPU); merged quantized weights are n
 multiples of 32. ComfyUI's `krea2_darkbrush.safetensors` (rank 32, every linear incl. the text fusion) on realrebelai's Q8_0 GGUF at 1024, 8 steps,
 against diffusers' `load_lora_weights` on the same files: 23.3 dB, the same picture (the brush texture keeps the PSNR low); 7.8 dB from the
 image without the LoRA (`Krea2Tests.LoraMatchesDiffusers`).
+
+SD3 / SD3.5, Z-Image and FLUX.2 LoRAs (2026-12-02, #18): diffusers / PEFT names (`transformer.transformer_blocks.{i}.attn.to_q`, ...; q / k / v
+as row blocks of the fused projections, diffusers' (scale, shift) rows of SD3's `norm_out` and last `norm1_context` and of FLUX.2's `norm_out`
+swapped into the canonical (shift, scale)) and the original names of kohya / ComfyUI files (Stability's MMDiT `joint_blocks.{i}.x_block.attn.qkv`,
+Z-Image's `layers.{i}.attention.qkv`, Black Forest Labs' FLUX.2 names with the shared `double_stream_modulation_*.lin`) map through `Sd3Names`,
+`ZImageNames` and `Flux2Names`. Verification (tools/make-tiny-lora.py `--families sd3 zimage flux2`, `TinyLoraTests`): random rank-4 LoRAs at
+strength 0.8 on the tiny SD3.5 (MMDiT-X with the second attention, q/k norms; transformer and CLIP-L), Z-Image (all three stacks, attention,
+FFN, modulation) and FLUX.2 Klein pipelines against diffusers' `load_lora_weights`: SD3.5 83.8 dB (CPU) / 68.5 dB (CUDA), Z-Image 79.3 / 67.5,
+FLUX.2 81.2 / 75.0-78.7; the unadapted images are 8-15 dB away. diffusers reads the Z-Image and FLUX.2 kohya files itself (its FLUX.2 converter
+drops modulation modules, so that file has none); it does not read kohya files in SD3's MMDiT names, so that file's reference is the PEFT
+image (the same matrices, fused q/k/v and the (shift, scale) order written by the script).
 
 ### LyCORIS and DoRA LoRAs
 
