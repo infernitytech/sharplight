@@ -38,6 +38,11 @@ public sealed class TaskModelInstance(TaskModel model, IReadOnlyList<ITaskClient
         => clients.OfType<TClient>().FirstOrDefault();
 
     /// <inheritdoc/>
+    public IReadOnlyList<TClient> FindClients<TClient>()
+        where TClient : class, ITaskClient
+        => [.. clients.OfType<TClient>()];
+
+    /// <inheritdoc/>
     public override void Dispose()
     {
         foreach (var client in clients)

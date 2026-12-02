@@ -241,6 +241,26 @@ public static class SharplightServerServiceCollectionExtensions
         }
 
         /// <summary>
+        /// Serves <paramref name="conversation"/> on <c>/v1/audio/conversation</c> (a recording in, the reply out; or live over a WebSocket) under <paramref name="name"/>
+        /// (default: its own name). The client runs one conversation at a time; further requests wait up to <see cref="AudioModels.ConversationQueueTimeout"/>.
+        /// </summary>
+        /// <param name="conversation">The conversation client (e.g. Moshi's); the caller keeps ownership.</param>
+        /// <param name="name">The model name clients pass, or <see langword="null"/> for the client's name.</param>
+        /// <param name="configure">Adjusts the <see cref="AudioModels"/> (default models, limits) when they are built, or <see langword="null"/>.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddSharplightSpeechConversation(ISpeechConversation conversation, string? name = null, Action<AudioModels>? configure = null)
+        {
+            ArgumentNullException.ThrowIfNull(conversation);
+            name ??= conversation.Metadata.ModelName;
+            ArgumentException.ThrowIfNullOrWhiteSpace(name);
+            var models = services.AudioModels();
+            models.Conversations[name] = conversation;
+            models.DefaultConversation ??= name;
+            models.Configure(configure);
+            return services;
+        }
+
+        /// <summary>
         /// Serves an image generator on <c>/v1/images/generations</c> under <paramref name="name"/>: <paramref name="generator"/>, or the
         /// container's <see cref="IImageGenerator"/> when it is <see langword="null"/> (resolved when the endpoint is mapped).
         /// </summary>

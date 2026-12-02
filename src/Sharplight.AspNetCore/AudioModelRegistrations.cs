@@ -17,6 +17,12 @@ internal sealed class AudioModelRegistrations
     /// <summary>Synthesizers given directly, by name.</summary>
     public Dictionary<string, ISpeechSynthesizer> Synthesizers { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Conversation models given directly, by name.</summary>
+    public Dictionary<string, ISpeechConversation> Conversations { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The default conversation model name.</summary>
+    public string? DefaultConversation { get; set; }
+
     /// <summary>The default synthesizer name.</summary>
     public string? DefaultSynthesizer { get; set; }
 
@@ -40,7 +46,12 @@ internal sealed class AudioModelRegistrations
     /// <param name="provider">The container.</param>
     public AudioModels Resolve(IServiceProvider provider)
     {
-        var models = new AudioModels { DefaultRecognizer = DefaultRecognizer, DefaultSynthesizer = DefaultSynthesizer };
+        var models = new AudioModels { DefaultRecognizer = DefaultRecognizer, DefaultSynthesizer = DefaultSynthesizer, DefaultConversation = DefaultConversation };
+        foreach (var (name, conversation) in Conversations)
+        {
+            models.Conversations[name] = conversation;
+        }
+
         foreach (var (name, synthesizer) in Synthesizers)
         {
             models.Synthesizers[name] = synthesizer;

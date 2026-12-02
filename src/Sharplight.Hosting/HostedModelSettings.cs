@@ -33,6 +33,12 @@ public sealed record HostedModelSettings
     /// <summary>Concurrent sequences.</summary>
     public required int Slots { get; init; }
 
+    /// <summary>
+    /// Concurrent conversations of a speech-to-speech model (<see cref="HostedModelOptions.Slots"/>, default 1, not <see cref="HostedModelDefaults.Slots"/>): one conversation client
+    /// each over the shared weights (<see cref="Loaders.TaskKindClients.ClientCount"/>).
+    /// </summary>
+    public int ConversationSlots { get; init; } = 1;
+
     /// <summary>Paged KV cache size in tokens, or null.</summary>
     public long? KvCacheTokens { get; init; }
 
@@ -176,6 +182,7 @@ public sealed record HostedModelSettings
             ContextLength = model.ContextLength ?? defaults.ContextLength,
             BatchTokens = model.BatchTokens ?? defaults.BatchTokens,
             Slots = Math.Max(1, model.Slots ?? defaults.Slots),
+            ConversationSlots = Math.Max(1, model.Slots ?? 1),
             KvCacheTokens = model.KvCacheTokens ?? defaults.KvCacheTokens,
             KvCacheType = model.KvCacheType ?? defaults.KvCacheType,
             Projector = model.Projector ?? defaults.Projector,
