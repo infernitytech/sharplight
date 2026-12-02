@@ -91,8 +91,7 @@ public class LoadProgressRealTests
         Assert.ThrowsAny<OperationCanceledException>(() => LlmModel.Load(TestHost.Loader, ModelPath, new LlmLoadOptions
         {
             Devices = [new DeviceSlot { Device = device }],
-            CancellationToken = cts.Token,
-        }));
+        }, cts.Token));
     }
 
     /// <summary>
@@ -123,8 +122,7 @@ public class LoadProgressRealTests
                 ContextLength = 256,
                 MaxBatchTokens = 32,
                 Progress = progress,
-                CancellationToken = cts.Token,
-            });
+            }, cts.Token);
             using var session = model.CreateSession();
         });
         Assert.NotNull(progress.CanceledAt);

@@ -728,7 +728,7 @@ public sealed class BenchTests
         using var m = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
         {
             Devices = [new DeviceSlot { Device = Gpu.Device! }],
-            Compile = new CompileOptions { MaxTokens = maxRows, AllowReducedPrecision = reduced },
+            Compile = new CompileOptions { MaxTokens = maxRows, MatrixPrecision = reduced ? MatrixPrecision.Reduced : MatrixPrecision.Strict },
             DeviceReserveBytes = 0,
         });
         Feed(m, q, (long)maxRows * hk * dk);

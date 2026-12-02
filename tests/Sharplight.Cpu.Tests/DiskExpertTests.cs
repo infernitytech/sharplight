@@ -165,7 +165,7 @@ public sealed class DiskExpertTests
         using var store = new ExpertStore(null, ExpertReaders.CreateThreads(1));
         long expertBytes = Layers * 3L * Experts * Hidden * Inner * sizeof(float);
 
-        var plan = PlacementPlanner.Plan(graph, Options(device, fallback, denseBytes, false, store, expertBytes + ExpertStore.HostReserve + (512 << 10)));
+        var plan = PlacementPlanner.Plan(graph, Options(device, fallback, denseBytes, false, store, expertBytes + store.HostReserveBytes + (512 << 10)));
 
         Assert.Equal(1, plan.GroupDevice["table" + PlacementPlanner.TableGroupSuffix]);
         Assert.Empty(plan.DiskExpertGroups);

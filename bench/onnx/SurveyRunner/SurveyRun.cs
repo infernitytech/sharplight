@@ -146,7 +146,7 @@ internal sealed class SurveyRun
             Compile = new CompileOptions
             {
                 SymbolBounds = new Dictionary<string, long> { [OnnxGraphAdapter.BatchSymbol] = _batch },
-                AllowReducedPrecision = _options.ReducedPrecision,
+                MatrixPrecision = _options.ReducedPrecision ? MatrixPrecision.Reduced : MatrixPrecision.Strict,
             },
             DeviceReserveBytes = 256L << 20,
         });

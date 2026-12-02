@@ -46,7 +46,7 @@ internal static class VaeDecodeBench
         {
             ModelPath = modelPath,
             Devices = [new DeviceSlot { Device = device }],
-            AllowReducedPrecision = !strict,
+            MatrixPrecision = strict ? MatrixPrecision.Strict : MatrixPrecision.Reduced,
             Log = activations == "auto" ? Console.WriteLine : null,
         });
         var dimensions = new Dictionary<string, long> { [DiffusionGraphs.Height] = size, [DiffusionGraphs.Width] = size };

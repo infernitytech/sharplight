@@ -19,7 +19,7 @@ public static class VisionApplication
     public static async Task<int> ClassifyAsync(VisionSettings settings, CancellationToken cancellationToken)
     {
         var image = ReadImage(settings);
-        Action<TaskLoadOptions, IServiceProvider> configure = (options, services) => Configure(options, settings, services, cancellationToken);
+        Action<TaskLoadOptions, IServiceProvider> configure = (options, services) => Configure(options, settings, services);
         using var runtime = new SampleRuntime(services =>
         {
             if (settings.Labels.Count > 0)
@@ -50,7 +50,7 @@ public static class VisionApplication
     public static async Task<int> DetectAsync(VisionSettings settings, CancellationToken cancellationToken)
     {
         var image = ReadImage(settings);
-        using var runtime = new SampleRuntime(services => services.AddObjectDetector((options, container) => Configure(options, settings, container, cancellationToken)));
+        using var runtime = new SampleRuntime(services => services.AddObjectDetector((options, container) => Configure(options, settings, container)));
         var container = runtime.Services;
         var detector = container.GetRequiredService<IObjectDetector>();
         var result = await detector.DetectAsync(image, new ObjectDetectionOptions { ScoreThreshold = settings.Threshold }, cancellationToken);
@@ -80,7 +80,7 @@ public static class VisionApplication
     public static async Task<int> DepthAsync(VisionSettings settings, CancellationToken cancellationToken)
     {
         var image = ReadImage(settings);
-        using var runtime = new SampleRuntime(services => services.AddDepthEstimator((options, container) => Configure(options, settings, container, cancellationToken)));
+        using var runtime = new SampleRuntime(services => services.AddDepthEstimator((options, container) => Configure(options, settings, container)));
         var container = runtime.Services;
         var depth = await container.GetRequiredService<IDepthEstimator>().EstimateAsync(image, null, cancellationToken);
         Console.WriteLine($"depth map {depth.Width}x{depth.Height}, values {depth.Min:F3} .. {depth.Max:F3}");
@@ -120,7 +120,7 @@ public static class VisionApplication
             throw new SampleException("Give at least one --point or a --box.", ExitCodes.InvalidInput);
         }
 
-        using var runtime = new SampleRuntime(services => services.AddImageSegmenter((options, container) => Configure(options, settings, container, cancellationToken)));
+        using var runtime = new SampleRuntime(services => services.AddImageSegmenter((options, container) => Configure(options, settings, container)));
         var segmenter = runtime.Services.GetRequiredService<IImageSegmenter>();
         var result = await segmenter.SegmentAsync(image, new SegmentationPrompt { Points = points, Box = box }, null, cancellationToken);
         for (int i = 0; i < result.Masks.Count; i++)
@@ -156,7 +156,7 @@ public static class VisionApplication
     public static async Task<int> OcrAsync(VisionSettings settings, CancellationToken cancellationToken)
     {
         var image = ReadImage(settings);
-        using var runtime = new SampleRuntime(services => services.AddTextRecognizer((options, container) => Configure(options, settings, container, cancellationToken)));
+        using var runtime = new SampleRuntime(services => services.AddTextRecognizer((options, container) => Configure(options, settings, container)));
         var result = await runtime.Services.GetRequiredService<ITextRecognizer>().RecognizeAsync(image, null, cancellationToken);
         Console.WriteLine(result.Text);
         return ExitCodes.Success;
@@ -169,7 +169,7 @@ public static class VisionApplication
     public static async Task<int> UpscaleAsync(VisionSettings settings, CancellationToken cancellationToken)
     {
         var image = ReadImage(settings);
-        using var runtime = new SampleRuntime(services => services.AddImageUpscaler((options, container) => Configure(options, settings, container, cancellationToken)));
+        using var runtime = new SampleRuntime(services => services.AddImageUpscaler((options, container) => Configure(options, settings, container)));
         var upscaler = runtime.Services.GetRequiredService<IImageUpscaler>();
         var progress = new Progress<double>(fraction => Console.Error.Write($"\rtiles {fraction:P0}"));
         var result = await upscaler.UpscaleAsync(image, new ImageUpscalingOptions { TileSize = settings.TileSize, TilePadding = settings.TilePadding }, progress, cancellationToken);
@@ -199,15 +199,14 @@ public static class VisionApplication
 
     /// <summary>
     /// Points the task client at the model and opens its device from the container's providers when the client is first resolved; the
-    /// device lives until the process exits. <paramref name="cancellationToken"/> (Ctrl+C) cancels the load and the model's compilations.
+    /// device lives until the process exits.
     /// </summary>
-    private static void Configure(TaskLoadOptions options, VisionSettings settings, IServiceProvider services, CancellationToken cancellationToken)
+    private static void Configure(TaskLoadOptions options, VisionSettings settings, IServiceProvider services)
     {
         var provider = SampleRuntime.SelectProvider(services.GetRequiredService<ExecutionProviderCatalog>(), settings.UseCpu);
         var device = provider.OpenDevice(SampleRuntime.GetDevice(provider, settings.DeviceIndex));
         options.ModelPath = settings.ModelPath;
         options.Devices = [new DeviceSlot { Device = device }];
         options.Log = settings.Verbose ? message => Console.Error.WriteLine(message) : null;
-        options.CancellationToken = cancellationToken;
     }
 }

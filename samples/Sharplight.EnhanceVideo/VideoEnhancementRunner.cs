@@ -23,7 +23,7 @@ internal sealed class VideoEnhancementRunner(EnhanceVideoSettings settings)
         using var model = await TaskModel.LoadAsync(runtime.Loader, new TaskLoadOptions
         {
             ModelPath = settings.Model,
-            AllowReducedPrecision = settings.ReducedPrecision,
+            MatrixPrecision = settings.ReducedPrecision ? MatrixPrecision.Reduced : MatrixPrecision.Strict,
             Devices = [new DeviceSlot { Device = device }],
             Log = message => Console.Error.WriteLine(message.Split('\n')[0]),
         }, cancellationToken);
