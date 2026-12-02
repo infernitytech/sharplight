@@ -56,7 +56,7 @@ groupshared float sB[TB * N];
 groupshared float sC[TB * N];
 groupshared float sx[TB * PB];
 groupshared float sdt[TB];
-groupshared float sdec[TB];
+groupshared float sdec[TB];   // exp(dt' A) - 1 (ssm_expm1)
 
 float row_sum(float v)
 {
@@ -171,7 +171,7 @@ void ssm_scan(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Ssm
             float v = raw + bias;
             float s = max(ssm_softplus(v), DT_MIN);
             sdt[i] = s;
-            sdec[i] = exp(s * A);
+            sdec[i] = ssm_expm1(s * A);
         }
         GroupMemoryBarrierWithGroupSync();
         for (uint tt = 0; tt < nt; tt++)
@@ -186,7 +186,7 @@ void ssm_scan(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Ssm
 #if A_STATE
             float dtt = sdt[tt];
 #else
-            float decay = sdec[tt];
+            float decay = sdec[tt];   // exp(dt' A) - 1
 #endif
             float xp = sx[tt * PB + pl];
             float coef = sdt[tt] * xp;
@@ -195,9 +195,10 @@ void ssm_scan(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Ssm
             [ForceUnroll] for (int e = 0; e < EPL; e++)
             {
 #if A_STATE
-                M[e] = M[e] * exp(dtt * p.a[uint64_t(h) * N + part + e * LPR]) + sB[base + e * LPR] * coef;
+                float dm1 = ssm_expm1(dtt * p.a[uint64_t(h) * N + part + e * LPR]);
+                M[e] = fma(sB[base + e * LPR], coef, fma(M[e], dm1, M[e]));
 #else
-                M[e] = M[e] * decay + sB[base + e * LPR] * coef;
+                M[e] = fma(sB[base + e * LPR], coef, fma(M[e], decay, M[e]));
 #endif
                 ya[e % 4] += M[e] * sC[base + e * LPR];
             }
