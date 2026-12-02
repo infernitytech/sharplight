@@ -390,6 +390,24 @@ the next step then is an A/B of `SHARPLIGHT_VK_PIPELINE_CACHE=store` against `me
   - **Headroom:** the row-invariance part is the one near the limit (4800). Before it grows past about 5500 pipelines ("vulkan-pipelines"
     notice), split it by test method.
 
+## Disk space on the fleet Mac (#1048)
+
+The fleet's Mac mini has a 228 GB data volume shared by every workspace slot, and it filled up twice in one day: once with
+117 GB of Metal `com.apple.gpuarchiver` work dirs (fixed for the CLI in #683), once with 28 GB of them left by test processes,
+plus ~10 GB of issue scratch in `/tmp` and 11 GB of `.slm` copies in `~/scratch`. `tools/infra/disk-guard.sh` keeps it in check:
+
+| When | What it deletes (only entries no process holds open, owned by the user) |
+|---|---|
+| every run (20 min) | `$(getconf DARWIN_USER_CACHE_DIR)[<bundle id>/]com.apple.gpuarchiver/*`, `archive-*.metallib` in the Sharplight cache, test temp entries in `$TMPDIR` and `/tmp` (`sl-*`, `sharplight-*`, `studio-*`, `*-tests`, `*.slm`, `*.gguf`, GUID names, ...), all older than 2 h; issue scratch (`i123`, `rv123-x`, `*-issue-N.tar.gz` in `~/scratch` and `/tmp`) older than 24 h |
+| below 40 GB free | bin/obj (beside a project file) older than a day in workspace slots without a running process; issue scratch older than 6 h; then whole model entries of `~/models/<category>/` and `~/.cache/huggingface/hub/models--*`, least recently accessed first, never idle less than 3 days, never in the keep list |
+| below 15 GB free | nothing more: a warning on stderr, in `~/Library/Logs/sharplight-disk-guard/warning` and through `DISK_GUARD_NOTIFY_CMD` |
+
+Install or update it with `tools/infra/disk-guard-install.sh` (a LaunchAgent in `~/Library/LaunchAgents`, no sudo; `--uninstall`
+removes it). `disk-guard.sh --dry-run` only logs what it would delete. Thresholds and paths are environment variables listed
+in the script's header. Every deletion is logged with its size in `~/Library/Logs/sharplight-disk-guard/deleted.log`, and
+`status` there holds the last run's free space. The keep list `~/.config/sharplight/disk-guard-keep.txt` holds one path or
+glob per line; keeping a file keeps its model folder. On Linux the script runs from cron.
+
 ## Vulkan through MoltenVK
 
 macOS has no system Vulkan driver. MoltenVK is a Vulkan implementation layered on Metal (it translates SPIR-V to the Metal
