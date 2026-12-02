@@ -2345,7 +2345,7 @@ How it is built (2026-11-15):
   normalization: `LogMelSpectrogram.Finish`, a second pass) stay on the host. All four speech recognizers take it; on the CPU it equals the
   host extractor to 1e-5 (Whisper, NeMo) / 4e-5 (GigaAM) with their configurations (`GraphLogMelSpectrogramTests`; real checkpoints:
   the `GraphFeatures…` theories of the Whisper / Parakeet / GigaAM parity classes). Host stays the default: on the CPU the graph is
-  faster for NeMo (512-point radix-2) and slower for Whisper (400-point Bluestein), GPU parity and timing are #817 (NVIDIA) and #818 (Metal), benchmarks §301.
+  faster for NeMo and for long Whisper recordings (mixed-radix FFT since #820; a 30 s Whisper recording is still 0.66x), GPU parity and timing are #817 (NVIDIA) and #818 (Metal), benchmarks §301.
   Recognition: `EncoderDecoderSpeechRecognizer`: language detection,
   transcribe / translate, greedy, sampled or beam-search decoding with the timestamp rules (`SpeechRecognitionOptions.BeamSize`;
   `SpeechBeamSearch` follows transformers' `num_beams` selection and length normalization, and evaluates the beams on the single KV

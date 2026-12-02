@@ -32401,6 +32401,26 @@ including padding, the host second pass and the copies). Whisper's front end app
   mels, values up to 1.4), 1e-5 (NeMo, up to 11), 4e-5 (GigaAM, up to 21), far inside the transformers parity bounds (2e-5 relative, 1e-3, 5e-3).
 - Host stays the default: the GPU rows (parity and time) are #817 (NVIDIA) and #818 (Metal); switch only where the graph wins with parity.
 
+### 301.1 Mixed-radix CPU FFT (#820) (2026-12-02)
+
+`FftPlan` (the CPU `Dft` op's f64 FFT) now runs a self-sorting Stockham transform for every length whose prime factors are ≤ 13 (radix-4 / 2 / 3 / 5
+butterflies, a generic one for 7 / 11 / 13; 400 = 4² · 5², 1280, 1920, 320, 20 ...) and keeps Bluestein (now on the Stockham power-of-two plan)
+only for larger primes. Same test, same Mac mini (load average 4.7-6.5), old and new builds interleaved, two rounds each, best of 5 per row:
+
+| Front end | Recording | Host ms | Graph ms before (2 rounds) | Graph ms after (2 rounds) | Graph speed-up after |
+|---|---|---|---|---|---|
+| Whisper | 30 s | 18-21 | 38.1 / 66.8 | 32.2 / 31.9 (28.7 in a third run) | 0.63-0.66x |
+| Whisper | 10 min | 201-249 | 352.9 / 340.8 | 115.4 / 106.8 (107.2) | **1.9-2.3x** (was 0.75-0.81x) |
+| NeMo | 30 s | 21-23 | 11.1 / 11.0 | 9.8 / 9.5 (9.5) | 2.2x |
+| NeMo | 10 min | 408-426 | 167.0 / 167.4 | 160.6 / 153.4 (158.6) | 2.6-2.7x |
+
+- Whisper's long recording gains 3.1-3.3x in the graph; per 2048-frame chunk the `Dft` op is now ~1.0-1.2 ms (`SHARPLIGHT_CPU_PROFILE=min`), below
+  the complex Mul / Add of the power spectrum (1.5 + 0.8 ms). NeMo's 512 points now take two radix-4 passes plus one radix-2 instead of nine
+  radix-2 passes with a bit reversal: 4-8 % less.
+- Whisper at 30 s stays 0.63-0.66x: its graph work is ~10 ms by the 10 min rate, the rest is fixed per-call cost outside the FFT (#884).
+- Accuracy: `SignalTests.FftPlan_IsDoublePrecise` checks both paths against a direct f64 DFT (error < 1e-11 · √L); `GraphMatchesHost` (CPU rows)
+  gives the same maxima as before (Whisper 4e-6 / 8e-6, NeMo 1e-5, GigaAM 4e-5).
+
 ## 302. Metal K-quant decode steps of 3-8 rows (#800): the int-dot matvec stops at 2 rows (Q8_0: 4), the f32 matvec takes 3-8 — Llama-3.1-8B Q4_K_M 3 / 4 / 5 / 8 rows 432 / 438 / 1060 / 1038 → 42.5 / 48.0 / 54.6 / 77.3 ms, 8 concurrent chats 7.3 → 59.4 completion tok/s (llama.cpp server 113-118) (Apple M6, Metal) (2026-12-02)
 
 Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet. Sharplight main `f9296083` + #800.
