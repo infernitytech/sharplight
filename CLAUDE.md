@@ -619,6 +619,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   and `AudioPrompts.WithAudio` keeps M-RoPE `PromptPositions` of an image request (shifts later rows). References `tests/Sharplight.Families.Tests/tools/qwen25_omni_reference.py`
   (Mac mini `~/venvs/diffusers`, fedora-blackwell `~/venvs/audioref` (needs Pillow + torchvision for the processor); `--bf16` runs the 3B in ~9 GB, the 7B in ~22 GB),
   checkpoints `~/models/hf/{Qwen2.5-Omni-3B,Qwen2.5-Omni-7B,tiny-random-qwen2_5-omni}` (both real ones on fedora-blackwell, #965; artifacts in section 7).
+  Its token2wav (#870, section 45.2): open the release folder's `spk_dict.pt` (`Qwen25OmniToken2WavImporter`) → decode-only `IAudioCodec` `Qwen25OmniToken2Wav`
+  (DiT flow + BigVGAN; voices from `spk_dict.pt`, whose `bos_token` ints the importer does not read yet). References `tests/Sharplight.TextToSpeech.Tests/tools/make_qwen25_omni_token2wav_reference.py`
+  (`~/venvs/diffusers`; `make-tiny` writes `tiny-random-qwen2_5-omni-speech`), artifacts `models/tiny-random-qwen2_5-omni-speech-issue-870.tar.gz` / `refs/qwen25-omni-3b-token2wav-refs-issue-870.tar.gz`.
   openbmb's remote code pieces run without loading the model (`tests/Sharplight.Families.Tests/tools/minicpmo_audio_remote_check.py` execs the classes).
 - DeBERTa-v2 / v3 (#196, docs/model-support.md section 38): disentangled attention is an optional last `Attention` input (f32 [T, H, 2W] c2p | p2c
   rows plus the `disentangled_index` attribute, `DisentangledAttention`; checked on RTX 4090 Vulkan + CUDA, #273). It runs on the CPU's tiled attention, which
@@ -1561,10 +1564,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   for A/Bs; `bench/VerifyStep ... plain <runs>` + `bench/results/s546/run.sh` time such steps.
   The same holds between a kernel's single-sequence, multi-sequence and rollback compiles: NVRTC contracted `conv1d_tokens`' plain tap sum
   differently in each (#438: session vs decoder prompt logits of the 27B), so recurrent kernels' sums of products need explicit `fma`;
-  `RecurrentFormInvarianceTests` compares the forms bit for bit (add new recurrent ops to it). Only 2-8 row prompt chunks of a speculative decoder
-  differ from a session's by design (#536: row-invariant kernels; the compile picks variants by row count only, so prompt rows
-  can't take the batched ones; the difference carries into every later position; run-time choice: #794; `VerificationRowInvarianceTests`' 516 / 520-token
-  cases check `single` vs `verify` there instead; docs/api-overview.md "Speculative decoding"). Choices a multi-sequence or row-invariant compile makes for larger steps must
+  `RecurrentFormInvarianceTests` compares the forms bit for bit (add new recurrent ops to it). A program compiled with `RowInvariantRows`
+  holds two lowerings of each GPU segment (#794, `RowInvariantSteps.Merge`, `KernelProgram.PlainStepLaunches`): the row-invariant one for steps
+  binding `WellKnown.RowInvariantStepSymbol` 1 or not at all, the plain one (`GraphLowerer` with `plainRows`) over the same buffers for steps binding 0;
+  `MultiSequenceDecoder.Step` binds 1 only when an input is `Speculative`, so its 2-8 row prompt chunks equal a session's (#536 was that limit;
+  `SHARPLIGHT_ROW_INVARIANT_STEPS=0` restores it; `VerificationRowInvarianceTests` 516 / 520 / 3 / 6-token cases, `RowInvarianceTests.Check` binds 0 against a plain compile).
+  A new lowering that holds launch state across segments' buffers must keep `Merge`'s mapping (weights / constants / states by identity, inputs / outputs / scratch by name). Choices a multi-sequence or row-invariant compile makes for larger steps must
   match the session's (#485): `fa_mqa` splits keys up to `DecodeMaxSequenceRows` rows in single- and multi-sequence compiles alike, and shared f16 activation copies are keyed by the plain compile's first row too (`QuantizedActivations(plainMinRows)`, `Plain(...)`),
   since a shared copy forms multi-output GEMMs, which round differently from separate launches.
 

@@ -109,6 +109,8 @@ public static class ArchitectureServiceCollectionExtensions
                 .AddTaskClientFactory<CosyVoiceSynthesizerFactory>()
                 .AddModelAdapter<MiniCpmoToken2WavAdapter>()
                 .AddTaskClientFactory<MiniCpmoToken2WavFactory>()
+                .AddModelAdapter<Qwen25OmniToken2WavAdapter>()
+                .AddTaskClientFactory<Qwen25OmniToken2WavFactory>()
                 .AddAuxiliaryArchitecture(SnacParameters.Architecture, AuxiliaryRoles.Vocoder)
                 .AddModelAdapter<LatentDiffusionAdapter>()
                 .AddModelAdapter<FluxAdapter>()
