@@ -395,6 +395,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   get no `SingleRange`); `RowWindowAttentionTests` (Vulkan.Tests). Both tiny drafters' windows (10) are shorter than the test contexts (11-37).
   Tiny cases `DSPARK_VARIANT=dsv4|dsv41`, artifact `models/tiny-dspark-dsv4-issue-888.tar.gz` (#813's had window 64 on dsv4); their references report a
   quarter of the smallest expert-routing margin as the gap: f32 engines flip routing near-ties (margins ~0.01) that the float64 reference keeps.
+  #890: deepseek-ai bundles these drafters into the target checkpoint (DeepSeek-V4-Flash/Pro-DSpark, DeepSeek-V4.1-Flash-1017: `mtp.0..2.*` + `dspark_*`
+  config keys); `DeepseekV4DsparkHfMapping` opens them as `<target>/mtp.safetensors` (V4: stages counted from the shards, its num_nextn_predict_layers
+  is 1; target ids + 1; V4.1: ids as-is, `dspark_n_routed_experts`). `tools/mk_tiny_dspark_dsv4_hf.py` writes the tiny dsv4 / dsv41 GGUFs in that form
+  (`~/models/hf/tiny-random-dspark-dsv4{,1}`, artifact `models/tiny-dspark-dsv4-hf-issue-890.tar.gz`, into `~/models/hf`).
   #814: the same drafter in Mistral's native form (`params.json` + `consolidated*.safetensors`, `MistralDsparkHfMapping`; the importer takes the
   `params.json` file or a folder without `config.json`); `tools/mk_tiny_dspark_mistral_format.py` writes it from the mistral4 GGUF and converts it with
   llama.cpp's own `--mistral-format --dspark` (no mistral_common needed: the script patches the tokenizer step); artifact `models/tiny-dspark-mistral4-native-issue-814.tar.gz`.

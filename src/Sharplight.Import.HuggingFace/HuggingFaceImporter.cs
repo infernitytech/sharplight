@@ -66,7 +66,8 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
             return Path.GetFullPath(path);
         }
 
-        // Inkling 2's DSpark drafter (#918): <target>/mtp.safetensors, also when the drafter is bundled into the shards and the file does not exist.
+        // Inkling 2's DSpark drafter (#918) and DeepSeek-V4's (#890): <target>/mtp.safetensors, also when the drafter is bundled into the shards and the file
+        // does not exist.
         if (IsInkling2DrafterPath(path) && Path.GetDirectoryName(Path.GetFullPath(path)) is { } parent && File.Exists(Path.Combine(parent, "config.json")))
         {
             return parent;
@@ -134,6 +135,11 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
             if (Inkling2DsparkHfMapping.MtpConfig(target) is not null)
             {
                 return OpenInkling2Drafter(path, dir, target, options);
+            }
+
+            if (DeepseekV4DsparkHfMapping.HasDrafter(target))
+            {
+                return OpenDeepseekV4Drafter(path, dir, target, options);
             }
         }
 
@@ -336,6 +342,58 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
             using var modelOpt = ModelOptQuantization(dir);
             System.Text.Json.JsonElement? modelOptQuantization = modelOpt is not null && modelOpt.RootElement.TryGetProperty("quantization", out var q) ? q : null;
             var weights = Inkling2DsparkHfMapping.MapWeights(config, HfQuantizedWeights.Resolve(config, checkpoint.Tensors, modelOptQuantization));
+            return new ModelSource
+            {
+                Format = "hf",
+                Architecture = "dflash",
+                Metadata = md,
+                Weights = weights,
+                Attachments = new Dictionary<string, IWeightSource>(),
+                OwnedResources = [checkpoint],
+                Path = path,
+            };
+        }
+        catch
+        {
+            checkpoint.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Opens the DSpark drafter (#890, <see cref="DeepseekV4DsparkHfMapping"/>) that deepseek-ai bundles into a DeepSeek-V4 / V4.1 checkpoint in
+    /// <paramref name="dir"/>: its <c>mtp.N.*</c> tensors of the target's shards (FP8 / FP4 resolved as for the target).
+    /// </summary>
+    private static ModelSource OpenDeepseekV4Drafter(string path, string dir, HfConfig config, HuggingFaceImportOptions options)
+    {
+        if (DeepseekV4DsparkHfMapping.Validate(config).ToList() is { Count: > 0 } problems)
+        {
+            throw new NotSupportedException($"{dir}: {string.Join(" ", problems)}");
+        }
+
+        RejectUnsupportedQuantization(config, dir);
+        var checkpoint = SafetensorsCheckpoint.Open(dir, options.PyTorch);
+        try
+        {
+            var drafter = checkpoint.Tensors.Where(p => DeepseekV4DsparkHfMapping.IsDrafterTensor(p.Key)).ToDictionary(StringComparer.Ordinal);
+            int stages = DeepseekV4DsparkHfMapping.Stages(config, drafter.Keys);
+            if (drafter.Count == 0 || stages <= 0)
+            {
+                throw new InvalidDataException($"{dir}: the checkpoint's shards hold no DSpark drafter tensors (mtp.N.*).");
+            }
+
+            var md = new Dictionary<string, object>(StringComparer.Ordinal)
+            {
+                [CanonicalKeys.Architecture] = "dflash",
+                [CanonicalKeys.Name] = new DirectoryInfo(dir).Name + "-dspark",
+                [CanonicalKeys.SourceArchitecture] = DeepseekV4DsparkHfMapping.SourceArchitecture,
+            };
+            foreach (var (k, v) in DeepseekV4DsparkHfMapping.MapHyperParameters(config, stages))
+            {
+                md[k] = v;
+            }
+
+            var weights = DeepseekV4DsparkHfMapping.MapWeights(config, HfQuantizedWeights.Resolve(config, drafter, null), stages);
             return new ModelSource
             {
                 Format = "hf",

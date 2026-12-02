@@ -35,10 +35,12 @@ public partial class SpeculativeDecodingTests
     [InlineData("tiny-random-dspark-dsv41-f32.gguf", true)]
     [InlineData(MistralFormatDrafter, false)]
     [InlineData(MistralFormatDrafter, true)]
+    [InlineData(DeepseekV4HfDrafter, false)]
+    [InlineData(DeepseekV41HfDrafter, false)]
     public async Task DflashDrafter_GreedyOutput_Matches_NonSpeculativeDecoding(string drafterFile, bool vulkan)
     {
         var (target, drafter, _) = DflashPaths(drafterFile);
-        Assert.SkipUnless(File.Exists(drafter) || Directory.Exists(drafter), $"{drafter} not present");
+        Assert.SkipUnless(DrafterPresent(drafter), $"{drafter} not present");
         await Matches_NonSpeculativeDecoding(target, vulkan, "mtp", vulkan, SamplingParams.GreedyDefault, m =>
         {
             Assert.Equal(DflashDraftHead.TapsOutput, m.Definition.Properties[WellKnown.DraftHiddenSource]);
@@ -73,6 +75,10 @@ public partial class SpeculativeDecodingTests
     [InlineData("tiny-random-dspark-dsv41-f32.gguf", false, 0.5f)]
     [InlineData(MistralFormatDrafter, false, 0f)]
     [InlineData(MistralFormatDrafter, true, 0f)]
+    [InlineData(DeepseekV4HfDrafter, false, 0f)]
+    [InlineData(DeepseekV4HfDrafter, true, 0f)]
+    [InlineData(DeepseekV41HfDrafter, false, 0f)]
+    [InlineData(DeepseekV41HfDrafter, true, 0f)]
     [InlineData(Inkling2DsparkGgufDrafter, false, 0f)]
     [InlineData(Inkling2DsparkGgufDrafter, true, 0f)]
     [InlineData(Inkling2DsparkMtpDrafter, false, 0f)]
@@ -275,6 +281,14 @@ public partial class SpeculativeDecodingTests
     /// target's shards (EXL3 <c>sc_*</c> layout) with the HF target. Its reference holds llama.cpp b12774's own proposals
     /// (<c>tools/inkling2_dspark_reference.py</c>).
     /// </summary>
+    /// <summary>
+    /// The tiny DeepSeek-V4 / V4.1 DSpark drafters (#890) in deepseek-ai's form: the <c>mtp.N.*</c> stages bundled into a DeepSeek checkpoint, opened
+    /// as <c>&lt;folder&gt;/mtp.safetensors</c> (<c>tools/mk_tiny_dspark_dsv4_hf.py</c> writes them from the dsv4 / dsv41 GGUFs, whose references they share).
+    /// </summary>
+    private const string DeepseekV4HfDrafter = "tiny-random-dspark-dsv4";
+
+    private const string DeepseekV41HfDrafter = "tiny-random-dspark-dsv41";
+
     private const string Inkling2DsparkGgufDrafter = "tiny-random-inkling2-dspark-f32.gguf";
 
     private const string Inkling2DsparkMtpDrafter = "tiny-random-inkling2-dspark";
@@ -298,6 +312,9 @@ public partial class SpeculativeDecodingTests
             case Inkling2DsparkMtpDrafter or Inkling2DsparkBundledDrafter:
                 string folder = Path.Combine(models, "hf", drafterFile);
                 return (folder, Path.Combine(folder, "mtp.safetensors"), inklingReference);
+            case DeepseekV4HfDrafter or DeepseekV41HfDrafter:
+                return (Path.Combine(gguf, "tiny-random-qwen3-dspark-target-f32.gguf"), Path.Combine(models, "hf", drafterFile, "mtp.safetensors"),
+                    Path.Combine(gguf, drafterFile + "-f32.gguf.reference.json"));
         }
 
         string target = Path.Combine(gguf, drafterFile.Contains("dspark", StringComparison.Ordinal) ? "tiny-random-qwen3-dspark-target-f32.gguf" : "tiny-random-llama-eagle3-target-f32.gguf");
