@@ -991,6 +991,40 @@ tenant; else the API key), `response_format` (`json_object`, `json_schema`), str
 vLLM guided-decoding fields (`guided_json`, `guided_regex`, `guided_grammar`, `guided_choice`, `structured_outputs`) and,
 on `/v1/messages`, `output_format` and `metadata.user_id`. A full queue answers 429 with `Retry-After`.
 
+### Spoken conversation over HTTP
+
+`/v1/audio/conversation` (#876) serves `speech-to-speech` models (`ISpeechConversation`, Moshi): registered ones
+(`services.AddSharplightSpeechConversation(conversation, "moshi")`) and, with `ServeHostModels`, the host's (`task` models with `task`
+`speech-to-speech`; `slots` = concurrent conversations, [hosting.md](hosting.md)). A client runs one conversation at a time; a request waits for a free
+one up to `AudioModels.ConversationQueueTimeout` (default 30 s), then gets 429 `model_busy` with `Retry-After`.
+
+- `POST` (multipart, like `/v1/audio/transcriptions`): `file` (WAV, any rate / channels), `model`, `response_format` `json` (default:
+  `{"text", "words": [{"text", "start"}], "duration", "sample_rate", "audio": <base64 WAV>}`) or `wav` (the reply alone), and the settings
+  `listen_after` (seconds of silence the model listens to after the input for its reply, default 5), `seed`, `temperature` / `top_k` (the audio codes;
+  unset: the model's own sampling, 0: greedy), `text_temperature` / `text_top_k`. Runs `RespondAsync`; the reply is on the input's timeline (as long
+  as the input plus `listen_after`, whole 80 ms frames).
+- `GET` with a WebSocket upgrade (the live form, `ConverseAsync`): the same settings as query parameters plus `input_audio_format` /
+  `output_audio_format` (`pcm16`, the default, or `float32`; little-endian mono), `input_sample_rate` (default the model's 24000; other rates are
+  resampled), `chunk_frames` (frames per reply chunk, default 4 = 320 ms) and `binary_audio=true`. The events follow OpenAI's Realtime API where
+  they fit:
+
+  | direction | message | meaning |
+  |---|---|---|
+  | client → server | binary message | PCM in the input format (a sample may be split across messages) |
+  | client → server | `{"type": "input_audio_buffer.append", "audio": <base64 PCM>}` | the same as JSON |
+  | client → server | `{"type": "input_audio_buffer.end"}` | the input ended: the model listens `listen_after` more, then the reply ends |
+  | server → client | `{"type": "session.created", "session": {model, sample_rate, frame_samples, input/output format, ...}}` | first message |
+  | server → client | `{"type": "response.audio.delta", "delta": <base64 PCM>, "time": s}` (a binary message with `binary_audio=true`) | the model's next audio at its rate, continuing the last chunk (silence included: the model speaks on the conversation's timeline) |
+  | server → client | `{"type": "response.audio_transcript.delta", "delta": "text", "time": s}` | text the model says, after the chunk it came with |
+  | server → client | `{"type": "response.done", "text", "duration"}` | then the server closes the socket (1000) |
+  | server → client | `{"type": "error", "error": {"type", "message", "code"}}` | an invalid client event (the conversation goes on) or a failure (then close 1011) |
+
+  Closing the socket before `input_audio_buffer.end` abandons the conversation. Input is read only as fast as the model consumes it (32 buffers queued,
+  then the server stops reading the socket), so a client that sends faster than real time is slowed by TCP. `AudioModels.MaxConversationDuration`
+  ends the input of long conversations. Browsers cannot set headers on a WebSocket: they offer the subprotocols `sharplight-realtime` (selected by the
+  server) and `sharplight-insecure-api-key.<key>` (read as the API key), as with OpenAI's Realtime API. The WebSocket needs `app.UseWebSockets()`
+  (`UseSharplightServer` adds it). The usage record's API name is `audio.conversation` (`SharplightApiNames.AudioConversation`).
+
 Control tokens in the text (#677): like llama.cpp's server and vLLM, generated control / special tokens are left out of the text
 (`skip_special_tokens`, default true on `/v1/chat/completions` and `/v1/completions`; `ChatRequest` / `CompletionRequest.SkipSpecialTokens`;
 false renders them). A chat keeps the ones its chat template writes and the output parser's markers (turn, channel, reasoning and

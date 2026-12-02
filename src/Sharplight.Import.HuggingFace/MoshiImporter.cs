@@ -9,13 +9,16 @@ namespace Sharplight.Import.HuggingFace;
 /// Importer for Kyutai's Moshi as released for the <c>moshi</c> PyTorch package (<c>kyutai/moshiko-pytorch-bf16</c>, <c>kyutai/moshika-pytorch-bf16</c>): a folder with
 /// <c>model.safetensors</c> (the LM: a 7B temporal transformer over the sum of a text and 16 audio-codebook embeddings, and the depformer that predicts Moshi's 8 codebooks of a frame;
 /// no <c>config.json</c>), the Mimi codec <c>tokenizer-*.safetensors</c> and the text tokenizer <c>tokenizer_spm_32k_3.model</c> → canonical <c>moshi</c> (documented on
-/// <c>MoshiAdapter</c>). Opens the folder or its <c>model.safetensors</c>. The hyper-parameters are those of the package's <c>loaders._lm_kwargs</c> checked against the tensor shapes.
+/// <c>MoshiAdapter</c>). Releases with the package's <c>config.json</c> (Kyutai's delayed-streams STT models <c>kyutai/stt-1b-en_fr</c> / <c>kyutai/stt-2.6b-en</c>: no depformer,
+/// <c>dep_q</c> 0, the LM reads the user's 32 Mimi codebooks and writes text) name their files and hyper-parameters there (<see cref="MoshiConfig"/>). Opens the folder or its
+/// LM weights file. Without a <c>config.json</c> the hyper-parameters are those of the package's <c>loaders._lm_kwargs</c>; either way they are checked against the tensor shapes.
 /// </summary>
 /// <remarks>
 /// The temporal transformer maps to the canonical decoder: the fused <c>in_proj_weight</c> splits into q, k and v (q and k rows reordered from Kyutai's interleaved rotary pairs to
 /// rotate-half order per head), the gated MLP's <c>linear_in</c> into gate (first half) and up, the RMS norms' <c>alpha</c> become norm weights, <c>text_linear</c> is the output head
 /// (and stands in for the token embedding: inputs are host-composed embedding rows). The depformer keeps its step-wise weights under <c>depth.{step}.</c>, its shared norms under
-/// <c>depth.</c>. The quantized checkpoints (<c>model.q8.safetensors</c>) and the delayed-streams models built on the same code (Kyutai STT / TTS, Hibiki) are not covered.
+/// <c>depth.</c>. The package's attention <c>context</c> is a sliding window (<c>decoder.attention.sliding_window</c> when it is shorter than the session's 3000 frames). The
+/// quantized checkpoints (<c>model.q8.safetensors</c>) and the conditioned / cross-attending models on the same code (Kyutai TTS, Hibiki) are not covered.
 /// </remarks>
 public sealed partial class MoshiImporter : IModelImporter
 {
@@ -28,6 +31,7 @@ public sealed partial class MoshiImporter : IModelImporter
     private const int HeadDim = 128;
     private const int DepthHeadDim = 64;
     private const int Context = 3000;
+    private const int SessionFrames = 3000;
     private const float RopeBase = 10000f;
     private const float NormEps = 1e-8f;
 
@@ -59,21 +63,22 @@ public sealed partial class MoshiImporter : IModelImporter
     }
 
     /// <summary>Opens a Moshi folder.</summary>
-    /// <param name="path">The folder or its <c>model.safetensors</c>.</param>
+    /// <param name="path">The folder or its LM weights file.</param>
     /// <returns>The canonical source; it owns the memory-mapped files.</returns>
     /// <exception cref="NotSupportedException">The folder is not a Moshi model of a supported layout.</exception>
     public ModelSource Open(string path)
     {
-        var (folder, codecFile) = Locate(path) ?? throw new NotSupportedException(
-            $"'{path}' is not a Moshi model folder (model.safetensors with depformer_* tensors, a Mimi tokenizer-*.safetensors and {TextTokenizerFile}, no config.json).");
+        var layout = Locate(path) ?? throw new NotSupportedException(
+            $"'{path}' is not a Moshi model folder (the moshi package's layout: LM weights with Moshi's tensor names, a Mimi tokenizer-*.safetensors and a SentencePiece "
+            + "model, and either no config.json or one with the package's lm_kwargs).");
         var owned = new List<IDisposable>();
         try
         {
-            var lm = SafetensorsFile.Open(Path.Combine(folder, WeightsFile));
+            var lm = SafetensorsFile.Open(layout.Weights);
             owned.Add(lm);
-            var codec = SafetensorsFile.Open(codecFile);
+            var codec = SafetensorsFile.Open(layout.Codec);
             owned.Add(codec);
-            var metadata = HyperParameters(lm.Tensors);
+            var metadata = HyperParameters(lm.Tensors, layout.Config);
             var collector = new HfWeightCollector();
             MapLm(collector, lm.Tensors, (int)metadata[FormatName + ".depformer.steps"]);
             var codecCollector = new HfWeightCollector();
@@ -83,9 +88,9 @@ public sealed partial class MoshiImporter : IModelImporter
                 collector.Add(w.As("codec." + name));
             }
 
-            AddTokenizer(metadata, Path.Combine(folder, TextTokenizerFile));
+            AddTokenizer(metadata, layout.Tokenizer);
             metadata[CanonicalKeys.Architecture] = FormatName;
-            metadata[CanonicalKeys.Name] = Path.GetFileName(folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            metadata[CanonicalKeys.Name] = Path.GetFileName(layout.Folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
             return new ModelSource
             {
                 Format = FormatName,
@@ -93,7 +98,7 @@ public sealed partial class MoshiImporter : IModelImporter
                 Metadata = metadata,
                 Weights = new Dictionary<string, WeightInfo>(collector.Weights, StringComparer.Ordinal),
                 OwnedResources = owned,
-                Path = folder,
+                Path = layout.Folder,
             };
         }
         catch
@@ -107,95 +112,153 @@ public sealed partial class MoshiImporter : IModelImporter
         }
     }
 
-    // The folder and its Mimi file, or null when the path is not a Moshi model.
-    private static (string Folder, string Codec)? Locate(string path)
+    // The files of a Moshi folder: the moshiko / moshika release (no config.json: the package's default names) or a release with the package's config.json
+    // (Kyutai's delayed-streams models: lm_kwargs plus moshi_name / mimi_name / tokenizer_name and model_type, as loaders.CheckpointInfo reads it).
+    private sealed record Layout(string Folder, string Weights, string Codec, string Tokenizer, MoshiConfig? Config);
+
+    // The folder's layout, or null when the path is not a Moshi model.
+    private static Layout? Locate(string path)
     {
-        string? folder = File.Exists(path) && Path.GetFileName(path) == WeightsFile ? Path.GetDirectoryName(Path.GetFullPath(path))
+        string? folder = File.Exists(path) && path.EndsWith(".safetensors", StringComparison.Ordinal) ? Path.GetDirectoryName(Path.GetFullPath(path))
             : Directory.Exists(path) ? path : null;
-        if (folder is null || !File.Exists(Path.Combine(folder, WeightsFile)) || !File.Exists(Path.Combine(folder, TextTokenizerFile))
-            || File.Exists(Path.Combine(folder, "config.json")))
+        if (folder is null)
         {
             return null;
         }
 
-        string? codec = Directory.EnumerateFiles(folder, "tokenizer-*.safetensors").Order(StringComparer.Ordinal).FirstOrDefault();
-        if (codec is null)
+        MoshiConfig? config = null;
+        string configFile = Path.Combine(folder, "config.json");
+        if (File.Exists(configFile))
+        {
+            config = MoshiConfig.TryRead(configFile);
+            if (config is null)
+            {
+                return null;
+            }
+        }
+
+        string weights = Path.Combine(folder, config?.String("moshi_name") ?? WeightsFile);
+        string tokenizer = Path.Combine(folder, config?.String("tokenizer_name") ?? TextTokenizerFile);
+        string? codec = config?.String("mimi_name") is { } mimi ? Path.Combine(folder, mimi)
+            : Directory.EnumerateFiles(folder, "tokenizer-*.safetensors").Order(StringComparer.Ordinal).FirstOrDefault();
+        if (File.Exists(path) && !string.Equals(Path.GetFullPath(path), Path.GetFullPath(weights), StringComparison.Ordinal))
         {
             return null;
         }
 
-        using var file = SafetensorsFile.Open(Path.Combine(folder, WeightsFile));
-        return file.Tensors.ContainsKey(Marker) ? (folder, codec) : null;
+        if (!File.Exists(weights) || !File.Exists(tokenizer) || codec is null || !File.Exists(codec))
+        {
+            return null;
+        }
+
+        using var file = SafetensorsFile.Open(weights);
+        bool lm = file.Tensors.ContainsKey("text_emb.weight") && file.Tensors.ContainsKey("text_linear.weight") && file.Tensors.ContainsKey("emb.0.weight");
+        return lm && (config is not null || file.Tensors.ContainsKey(Marker)) ? new Layout(folder, weights, codec, tokenizer, config) : null;
     }
 
-    private static Dictionary<string, object> HyperParameters(IReadOnlyDictionary<string, SafetensorsTensor> t)
+    // The hyper-parameters: config.json's lm_kwargs where the release has one (else the package's loaders._lm_kwargs, Moshi 7B's), checked against the tensor shapes.
+    private static Dictionary<string, object> HyperParameters(IReadOnlyDictionary<string, SafetensorsTensor> t, MoshiConfig? config)
     {
         long Dim(string name, int axis) => t.TryGetValue(name, out var x) ? x.Shape[axis] : throw new NotSupportedException($"Moshi: the tensor '{name}' is missing.");
         int Count(Regex pattern) => t.Keys.Select(k => pattern.Match(k)).Where(m => m.Success).Select(m => m.Groups[1].Value).Distinct().Count();
+        void Check(bool condition, string what)
+        {
+            if (!condition)
+            {
+                throw new NotSupportedException($"Moshi: {what}.");
+            }
+        }
+
+        if (t.ContainsKey("transformer.layers.0.cross_attention.in_proj_weight") || t.Keys.Any(k => k.StartsWith("condition_provider.", StringComparison.Ordinal))
+            || t.ContainsKey("depformer.layers.0.self_attn.in_proj.lora_A.weight") || config?.Bool("cross_attention") == true || config?.HasEntries("conditioners") == true)
+        {
+            throw new NotSupportedException("Moshi: conditioned or cross-attending variants (Kyutai TTS, Hibiki) are not supported yet.");
+        }
 
         int hidden = (int)Dim("text_emb.weight", 1);
         int textCard = (int)Dim("text_linear.weight", 0);
-        int card = (int)Dim("linears.0.weight", 0);
+        int card = (int)Dim("emb.0.weight", 0) - 1;
         int audioStreams = Count(AudioEmbedding());
         int depSteps = Count(DepthHead());
-        int depHidden = (int)Dim("depformer_text_emb.weight", 1);
-        int depLayers = Count(DepthLayer());
+        int layers = Count(MainLayer());
         int ffn = (int)Dim("transformer.layers.0.gating.linear_out.weight", 1);
-        int depFfn = (int)Dim("depformer.layers.0.gating.0.linear_out.weight", 1);
-        if (t.ContainsKey("transformer.layers.0.cross_attention.in_proj_weight") || t.Keys.Any(k => k.StartsWith("condition_provider.", StringComparison.Ordinal))
-            || t.ContainsKey("depformer.layers.0.self_attn.in_proj.lora_A.weight"))
+        int heads = config?.Int("num_heads") ?? (hidden / HeadDim);
+        int context = config?.Int("context") ?? Context;
+        string norm = config?.String("norm") ?? "rms_norm_f32";
+        Check(Dim("text_emb.weight", 0) == textCard + 1, "the text embedding must have the text vocabulary plus the initial token");
+        Check(config is null || (config.Int("dim") == hidden && config.Int("text_card") == textCard && config.Int("card") == card && config.Int("n_q") == audioStreams
+            && (config.Int("dep_q") ?? 0) == depSteps && (config.Int("num_layers") ?? layers) == layers), "config.json's dim / text_card / card / n_q / dep_q / num_layers disagree with the tensors");
+        Check(hidden % heads == 0 && context > 0, "the head count must divide the width");
+        Check(config is null || ((config.String("positional_embedding") ?? "rope") == "rope" && (config.String("gating") ?? "silu") == "silu"
+            && config.Bool("causal") != false && config.Bool("bias_proj") != true && config.Bool("norm_emb") != true && config.Value("layer_scale") is null
+            && config.Value("text_card_out") is null && config.Bool("demux_second_stream") != true && config.Value("depformer_weights_per_step_schedule") is null
+            && config.Value("depformer_low_rank_embeddings") is null && (config.Int("extra_heads_num_heads") ?? 0) == 0),
+            "only causal rotary transformers with SiLU gating, no biases, layer scales, second text stream, step schedule, low-rank depformer embeddings or extra heads are supported");
+        Check(norm is "rms_norm_f32" or "rms_norm", $"norm '{norm}' is not supported (rms_norm_f32 or rms_norm)");
+        if (depSteps > 0)
         {
-            throw new NotSupportedException("Moshi: conditioned or cross-attending variants (Kyutai TTS, Hibiki) are not supported.");
+            int depHiddenCheck = (int)Dim("depformer_text_emb.weight", 1);
+            Check(Dim("linears.0.weight", 0) == card && Dim("depformer.layers.0.self_attn.in_proj_weight", 0) == 3L * depHiddenCheck * depSteps
+                && config?.Bool("depformer_weights_per_step") != false && config?.Bool("depformer_multi_linear") != false,
+                "only depformers with one weight set and input projection per step are supported");
         }
 
-        if (Dim("text_emb.weight", 0) != textCard + 1 || depSteps != audioStreams / 2 || Dim("depformer.layers.0.self_attn.in_proj_weight", 0) != 3L * depHidden * depSteps)
+        Check(depSteps == 0 || audioStreams == 2 * depSteps, "only the Moshi layout (text + the model's and the user's codebooks) or input-only codebooks (dep_q = 0) are supported");
+
+        // The delays: config.json's, else the package's _lm_kwargs (text and both semantic codebooks 0, the acoustic codebooks 1).
+        int[] delays;
+        if (config?.IntArray("delays") is { } configured)
         {
-            throw new NotSupportedException("Moshi: only the Moshi layout (text + Moshi's and the user's codebooks, one depformer weight set per step) is supported.");
+            Check(configured.Length == audioStreams + 1 && configured.All(v => v >= 0), $"config.json's delays must have {audioStreams + 1} entries");
+            delays = configured;
+        }
+        else
+        {
+            Check(depSteps > 0, "a model without a depformer needs config.json's delays");
+            delays = new int[1 + audioStreams];
+            for (int s = 0; s < audioStreams; s++)
+            {
+                delays[1 + s] = s % depSteps == 0 ? 0 : 1;
+            }
         }
 
-        // The delays of the package's _lm_kwargs: text and both semantic codebooks 0, the acoustic codebooks 1.
+        // The package's attention context is a sliding window (keys up to context - 1 frames back); sessions hold SessionFrames frames.
+        int sessionFrames = Math.Max(context, SessionFrames);
         int dep = depSteps;
-        var delays = new int[1 + audioStreams];
-        for (int s = 0; s < audioStreams; s++)
-        {
-            delays[1 + s] = s % dep == 0 ? 0 : 1;
-        }
-
+        var gen = config?.Object("lm_gen_config");
+        var stt = config?.Object("stt_config");
         string d = "decoder.";
         string a = FormatName + ".";
         string m = a + "codec.";
         var ratios = new long[] { 8, 6, 5, 4 };
 
-        return new Dictionary<string, object>(StringComparer.Ordinal)
+        var result = new Dictionary<string, object>(StringComparer.Ordinal)
         {
-            [d + "layer_count"] = Count(MainLayer()),
+            [d + "layer_count"] = layers,
             [d + "hidden_size"] = hidden,
             [d + "ffn_hidden_size"] = ffn,
-            [d + "norm_eps"] = NormEps,
-            [d + "attention.head_count"] = hidden / HeadDim,
-            [d + "attention.kv_head_count"] = hidden / HeadDim,
-            [d + "attention.head_dim"] = HeadDim,
-            [d + "rope.dim"] = HeadDim,
-            [d + "rope.base"] = RopeBase,
+            [d + "norm_eps"] = norm == "rms_norm" ? 1e-5f : NormEps,
+            [d + "attention.head_count"] = heads,
+            [d + "attention.kv_head_count"] = heads,
+            [d + "attention.head_dim"] = hidden / heads,
+            [d + "attention.sliding_window"] = context < sessionFrames ? context : 0,
+            [d + "rope.dim"] = hidden / heads,
+            [d + "rope.base"] = config?.Float("max_period") ?? RopeBase,
             [d + "rope.style"] = "neox",
             [d + "mlp.activation"] = "silu",
-            [d + "context_length"] = Context,
+            [d + "context_length"] = sessionFrames,
             [a + "text_card"] = textCard,
             [a + "card"] = card,
             [a + "audio_streams"] = audioStreams,
             [a + "delays"] = delays,
-            [a + "text_padding_id"] = 3,
+            [a + "text_padding_id"] = config?.Int("existing_text_padding_id") ?? 3,
             [a + "end_of_text_padding_id"] = 0,
+            [a + "model_type"] = config?.String("model_type") ?? "moshi",
             [a + "depformer.steps"] = depSteps,
-            [a + "depformer.hidden_size"] = depHidden,
-            [a + "depformer.layer_count"] = depLayers,
-            [a + "depformer.head_count"] = depHidden / DepthHeadDim,
-            [a + "depformer.ffn_hidden_size"] = depFfn,
-            [a + "depformer.norm_eps"] = NormEps,
-            [a + "sampling.temperature"] = 0.8f,
-            [a + "sampling.top_k"] = 250f,
-            [a + "sampling.text_temperature"] = 0.7f,
-            [a + "sampling.text_top_k"] = 25f,
+            [a + "sampling.temperature"] = gen?.Float("temp") ?? 0.8f,
+            [a + "sampling.top_k"] = (float)(gen?.Int("top_k") ?? 250),
+            [a + "sampling.text_temperature"] = gen?.Float("temp_text") ?? gen?.Float("text_temp") ?? 0.7f,
+            [a + "sampling.text_top_k"] = (float)(gen?.Int("top_k_text") ?? 25),
             [m + "sample_rate"] = 24000,
             [m + "frame_rate"] = 12.5f,
             [m + "hidden_size"] = 512,
@@ -211,7 +274,7 @@ public sealed partial class MoshiImporter : IModelImporter
             [m + "codebook_dim"] = 256,
             [m + "semantic_codebooks"] = 1,
             [m + "codebook_count"] = 32,
-            [m + "default_codebooks"] = dep,
+            [m + "default_codebooks"] = Math.Max(dep, audioStreams - dep),
             [m + "transformer.layers"] = 8,
             [m + "transformer.heads"] = 8,
             [m + "transformer.head_dim"] = 64,
@@ -221,6 +284,26 @@ public sealed partial class MoshiImporter : IModelImporter
             [m + "transformer.rope_base"] = RopeBase,
             [m + "transformer.rope_style"] = "normal",
         };
+        if (depSteps > 0)
+        {
+            int depHidden = (int)Dim("depformer_text_emb.weight", 1);
+            int depHeads = config?.Int("depformer_num_heads") ?? (depHidden / DepthHeadDim);
+            result[a + "depformer.hidden_size"] = depHidden;
+            result[a + "depformer.layer_count"] = Count(DepthLayer());
+            result[a + "depformer.head_count"] = depHeads;
+            result[a + "depformer.ffn_hidden_size"] = (int)Dim("depformer.layers.0.gating.0.linear_out.weight", 1);
+            result[a + "depformer.norm_eps"] = norm == "rms_norm" ? 1e-5f : NormEps;
+            Check(depHidden % depHeads == 0 && (config?.String("depformer_pos_emb") ?? "none") == "none", "the depformer must have no positional embedding");
+        }
+
+        if (stt is not null)
+        {
+            // delayed-streams-modeling's defaults where stt_config leaves them out (scripts/stt_from_file_pytorch.py).
+            result[a + "stt.audio_delay_seconds"] = stt.Float("audio_delay_seconds") ?? 5f;
+            result[a + "stt.silence_prefix_seconds"] = stt.Float("audio_silence_prefix_seconds") ?? 1f;
+        }
+
+        return result;
     }
 
     private static void MapLm(HfWeightCollector collector, IReadOnlyDictionary<string, SafetensorsTensor> tensors, int steps)

@@ -21,7 +21,9 @@ namespace Sharplight.Architectures;
 /// speaker_dialects,instructions,interleaved_text}</c>, the speaker encoder's <c>qwen3_tts.speaker_encoder.{mel_bins,embedding,channels,kernels,dilations,
 /// attention_channels,res2net_scale,se_channels,sample_rate,fft_size,hop_length}</c> (with the attachment <c>speaker-features/mel-filters</c>) and the sampling defaults <c>qwen3_tts.sampling.*</c>. Weights: the talker's canonical decoder names, <c>code_predictor.</c> plus the code predictor's,
 /// and <c>qwen3_tts.{text_embedding.weight,text_projection.linear_fc{1,2}.{weight,bias},code_predictor.embedding.{i}.weight,code_predictor.head.{i}.weight,
-/// code_predictor.projection.{weight,bias}}</c>; a voice-cloning model's speaker encoder under <c>speaker_encoder.</c> (<see cref="EcapaTdnnGraph"/>).
+/// code_predictor.projection.{weight,bias}}</c>; a voice-cloning model's speaker encoder under <c>speaker_encoder.</c> (<see cref="EcapaTdnnGraph"/>). Instead of the text
+/// embedding and projection a source may hold the projected text rows <c>qwen3_tts.text_rows.weight</c> [text vocabulary, hidden] (llama.cpp's GGUF, which folds the
+/// projection into its token table; see <see cref="Combine"/> for that pair).
 /// </remarks>
 internal sealed class Qwen3TtsAdapter : ICompositeModelAdapter
 {
@@ -78,14 +80,24 @@ internal sealed class Qwen3TtsAdapter : ICompositeModelAdapter
 
     /// <inheritdoc/>
     public bool CanLoad(ModelSourceSet sources)
-        => sources.Primary.Architecture == Architecture && sources.Auxiliary.TryGetValue(AuxiliaryRoles.Vocoder, out var codec)
-           && codec.Architecture == Qwen3TtsCodecParameters.Architecture;
+        => sources.Primary.Architecture == Architecture
+           && ((sources.Auxiliary.TryGetValue(AuxiliaryRoles.Vocoder, out var codec) && codec.Architecture == Qwen3TtsCodecParameters.Architecture)
+               || (sources.Auxiliary.TryGetValue(AuxiliaryRoles.Mmproj, out var projector) && projector.Architecture == Architecture));
+
+    /// <inheritdoc/>
+    public string? DescribeMissingSources(ModelSourceSet sources)
+        => sources.Primary.Architecture != Architecture
+            ? null
+            : sources.Primary.Format == "gguf"
+                ? "This Qwen3-TTS model is llama.cpp's text GGUF (general.architecture qwen3tts): it needs its gen projector (the mmproj GGUF with "
+                  + $"clip.gen.audio.projector_type qwen3tts_gen, found beside it when its name contains 'mmproj') as auxiliary source '{AuxiliaryRoles.Mmproj}'."
+                : $"This Qwen3-TTS model needs its 12 Hz speech tokenizer (the '{Qwen3TtsCodecParameters.Architecture}' folder speech_tokenizer/) as auxiliary source "
+                  + $"'{AuxiliaryRoles.Vocoder}'.";
 
     /// <inheritdoc/>
     public ModelDefinition Build(ModelSourceSet sources, AdapterOptions options, ArchitectureCatalog architectures)
     {
-        var src = sources.Primary;
-        var codecSource = sources.Auxiliary[AuxiliaryRoles.Vocoder];
+        var (src, codecSource) = Combine(sources);
         string a = Architecture + ".";
         var talkerSource = new ModelSource
         {
@@ -203,6 +215,83 @@ internal sealed class Qwen3TtsAdapter : ICompositeModelAdapter
             Attachments = cloning.Count == 0 ? talker.Attachments : new Dictionary<string, IWeightSource>(src.Attachments.Concat(talker.Attachments), StringComparer.Ordinal),
             OwnedResources = [.. talker.OwnedResources, .. codecSource.OwnedResources],
         };
+    }
+
+    /// <summary>
+    /// The model's source and its codec's: the primary and its <see cref="AuxiliaryRoles.Vocoder"/> source (the safetensors release and its speech tokenizer), or
+    /// llama.cpp's GGUF pair merged into one source: the text model (talker, projected text rows, codec rows, control tokens) as the primary and its gen projector
+    /// (code predictor, codec, speaker encoder; canonical <see cref="Architecture"/> too) as the <see cref="AuxiliaryRoles.Mmproj"/> source. The projector's weights under
+    /// <see cref="CodecPrefix"/> and its <c>qwen3_tts_codec.*</c> keys become the codec's source. The primary's metadata wins where both have a key, except whether
+    /// instructions are read and the text is interleaved, which only the projector knows (a speaker encoder makes the model a voice-cloning one).
+    /// </summary>
+    /// <param name="sources">The opened sources.</param>
+    /// <exception cref="NotSupportedException">Neither a codec nor a gen projector is present.</exception>
+    internal static (ModelSource Model, ModelSource Codec) Combine(ModelSourceSet sources)
+    {
+        var primary = sources.Primary;
+        if (sources.Auxiliary.TryGetValue(AuxiliaryRoles.Vocoder, out var codec) && codec.Architecture == Qwen3TtsCodecParameters.Architecture)
+        {
+            return (primary, codec);
+        }
+
+        if (!sources.Auxiliary.TryGetValue(AuxiliaryRoles.Mmproj, out var projector) || projector.Architecture != Architecture)
+        {
+            throw new NotSupportedException(new Qwen3TtsAdapter().DescribeMissingSources(sources));
+        }
+
+        var metadata = new Dictionary<string, object>(projector.Metadata, StringComparer.Ordinal);
+        foreach (var (key, value) in primary.Metadata)
+        {
+            if (!(projector.Metadata.ContainsKey(key) && key is $"{Architecture}.instructions" or $"{Architecture}.interleaved_text"))
+            {
+                metadata[key] = value;
+            }
+        }
+
+        var weights = new Dictionary<string, WeightInfo>(primary.Weights, StringComparer.Ordinal);
+        var codecWeights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
+        foreach (var (name, weight) in projector.Weights)
+        {
+            if (name.StartsWith(CodecPrefix, StringComparison.Ordinal))
+            {
+                codecWeights[name[CodecPrefix.Length..]] = weight.As(name[CodecPrefix.Length..]);
+            }
+            else
+            {
+                weights.TryAdd(name, weight);
+            }
+        }
+
+        string c = Qwen3TtsCodecParameters.Architecture + ".";
+        var codecMetadata = projector.Metadata.Where(kv => kv.Key.StartsWith(c, StringComparison.Ordinal)).ToDictionary(StringComparer.Ordinal);
+        codecMetadata[CanonicalKeys.Architecture] = Qwen3TtsCodecParameters.Architecture;
+        foreach (string key in codecMetadata.Keys.Where(k => k.StartsWith(c, StringComparison.Ordinal)).ToList())
+        {
+            metadata.Remove(key);
+        }
+
+        var model = new ModelSource
+        {
+            Format = primary.Format,
+            Architecture = Architecture,
+            Metadata = metadata,
+            Weights = weights,
+            Attachments = new Dictionary<string, IWeightSource>(primary.Attachments.Concat(projector.Attachments.Where(kv => !primary.Attachments.ContainsKey(kv.Key))),
+                StringComparer.Ordinal),
+            OwnedResources = [.. primary.OwnedResources, .. projector.OwnedResources],
+            Path = primary.Path,
+            FormatData = primary.FormatData,
+            CompilationCaches = primary.CompilationCaches,
+        };
+        var codecSource = new ModelSource
+        {
+            Format = projector.Format,
+            Architecture = Qwen3TtsCodecParameters.Architecture,
+            Metadata = codecMetadata,
+            Weights = codecWeights,
+            Path = projector.Path,
+        };
+        return (model, codecSource);
     }
 
     // A voice-cloning model's speaker encoder, its log-mel front end and the codec's encoder (graphs added to graphs); none for the other models.

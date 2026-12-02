@@ -36,7 +36,7 @@ public static class SharplightServerExtensions
     extension(IApplicationBuilder app)
     {
         /// <summary>
-        /// Adds CORS handling, API-key authentication and the mapping of API errors (<see cref="ApiException"/>,
+        /// Adds WebSocket support (the live <c>/v1/audio/conversation</c>), CORS handling, API-key authentication and the mapping of API errors (<see cref="ApiException"/>,
         /// <see cref="EngineException"/>) to JSON error bodies in front of the endpoints. Call it before
         /// <see cref="MapSharplightServer"/>; <c>/health</c> and <c>/metrics</c> stay open when API keys are configured.
         /// </summary>
@@ -44,6 +44,7 @@ public static class SharplightServerExtensions
         public IApplicationBuilder UseSharplightServer()
         {
             var ctx = app.ApplicationServices.GetRequiredService<SharplightServerContext>();
+            app.UseWebSockets();   // the live conversation endpoint (/v1/audio/conversation)
             app.Use((http, next) => HandleRequestAsync(ctx, http, next));
             return app;
         }

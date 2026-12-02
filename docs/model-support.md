@@ -486,7 +486,7 @@ Trait abbreviations: GQA/MQA/MHA, MLA (latent attention), SWA (sliding window), 
 
 | Arch | Models | llama.cpp blocks | Status | Missing in Sharplight | HF type | Test assets |
 |---|---|---|---|---|---|---|
-| `qwen3tts` | Qwen3-TTS | speech codec LM | **supported** from the Hugging Face checkpoints (CustomVoice, Base, VoiceDesign; section 12); no GGUF mapping yet (#821) | `TTS` | `qwen3_tts` | `~/models/tts/Qwen3-TTS-12Hz-*` |
+| `qwen3tts` | Qwen3-TTS | speech codec LM | **supported** from the Hugging Face checkpoints (CustomVoice, Base, VoiceDesign; section 12) and from llama.cpp's GGUF pair (text GGUF + `qwen3tts_gen` mmproj, found beside it; section 12, #821) | `TTS` | `qwen3_tts` | `~/models/tts/Qwen3-TTS-12Hz-*`, `~/models/tts/qwen3-tts-gguf` |
 | `pockettts` | PocketTTS | TTS flow decoder | **supported** from kyutai's safetensors language folders and from llama.cpp's GGUF pair (text GGUF + `pockettts_gen` mmproj, found beside it; section 12.4, #737) | `TTS` | - | `~/models/tts/pocket-tts`, `~/models/tts/pocket-tts-gguf` |
 | `wavtokenizer-dec` | WavTokenizer decoder | audio codec decoder | **supported** (as the `vocoder` of OuteTTS, see section 12) | `TTS` | `Sharplight.Import.Gguf` mapping, `WavTokenizerGraph` | `tests/Sharplight.TextToSpeech.Tests` |
 
@@ -1995,6 +1995,33 @@ speaker embedding alone (`x_vector_only_mode`); a saved voice keeps the embeddin
 audio is cut, as the wrapper does. VoiceDesign takes the voice description from `SpeechSynthesisOptions.Instructions` (`<|im_start|>user\n…<|im_end|>\n` rows before the
 prompt); it has no speakers and no cloning. Greedy in-context cloning tends not to stop (the reference's voice runs on, also in the reference); the models' sampling defaults stop.
 
+**Qwen3-TTS from llama.cpp's GGUF pair (#821).** llama.cpp b12774 converts a Qwen3-TTS checkpoint into a libllama text model (`general.architecture` `qwen3tts`: the talker
+as a Qwen3 decoder with interleaved M-RoPE sections, which every text / codec position makes plain rope; `token_embd` = the 151936 text rows already through the text
+projection MLP, followed by the 3072 codec rows, each named — `<|codec_N|>`, `<|codec_bos|>`, `<|codec_language_english|>`, `<|spk_ryan|>`, ...; `output` = the codec head;
+`general.sampling.*` the defaults) and an mmproj (`clip` with `clip.gen.audio.projector_type` `qwen3tts_gen`: the code predictor `a.gen.code.*` with its 15 codebook embeddings
+and heads stacked, the 12 Hz codec's decoder `a.gen.wav.*` with f16 convolutions and the snake parameters folded to exp(α) and 1 / (exp(β) + 1e-9), its Mimi encoder
+`a.seanet.*` / `a.downsample.*` / `a.gen.enc.*` with the 16 codebooks the frames use, and for the Base models the ECAPA-TDNN speaker encoder `a.conv1d.0` / `a.blk.N` /
+`a.asp_*` / `mm.a.fc`). `Qwen3TtsGgufMapping` maps the text GGUF: the codec rows become the talker's `token_embedding`, the text rows `qwen3_tts.text_rows.weight`, which
+`Qwen3TtsSynthesizer` reads instead of `text_embedding` + `text_projection`; the control ids, languages and speakers come from the token names. `ClipGgufMapping.ForLayout`
+hands the projector to `Qwen3TtsGenGgufMapping` (stacks split into the safetensors import's names, hyper-parameters from the shapes, the speaker encoder's mel filter bank as
+an attachment; folded snakes are read as `.alpha_exp` / `.beta_inverse` by `Qwen3TtsCodecGraph`). The text GGUF finds its projector beside it (`GgufImporter.FindCompanions`;
+of several pairs in one folder the projector whose name shares the longest prefix with the text model's) or takes it as auxiliary `mmproj`; `Qwen3TtsAdapter.Combine` merges
+the pair and splits the `codec.` weights back off into the codec source, so a converted `.slm` holds the pair. Not in the file: the speakers' dialects (`spk_is_dialect`; Eric
+and Dylan speak plain Chinese from the GGUF), and the 0.6B models' instruction flag, which the mapping infers from the talker width. llama.cpp's converter fails on the
+CustomVoice / VoiceDesign mmproj ("vision_config / audio_config not found": it expects a speaker encoder); `tools/qwen3-tts-gguf/convert_qwen3tts_mmproj.py` runs it without one.
+
+Checked (`Qwen3TtsGgufTests`, CPU; 0.6B CustomVoice and Base converted `--outtype f32` into `~/models/tts/qwen3-tts-gguf`): every canonical weight equals the safetensors
+import's (797 CustomVoice, 873 Base; the 77 f16 tensors equal the f16-rounded values, the folded snakes to 1e-6), the text rows are the import's projected text embedding
+within 1.2e-6 relative RMS, and so are all `qwen3_tts.*`, `decoder.*` and codec hyper-parameters but the dialects; missing are only the folded text embedding and projection,
+the Mimi encoder's codebooks 16-31 and its quantizers' output projections. Against the qwen_tts references of `Qwen3TtsTests`: the prompt rows, teacher-forced talker and
+code-predictor choices (no disagreement, worst top logit 1.6e-2), greedy frames up to the reference's first near tie, and the codec's decode of the reference frames
+(2.3e-4, the f16 convolutions). Against llama.cpp's `llama-tts` (b12774, CPU, `--temp 0 --top-k 1 --repeat-penalty 1 -ctk f32 -ctv f32 -fa off -n 64`, codes logged by a
+local build; `~/models/tts/qwen3-tts-gguf/llamacpp-ref`): llama.cpp's code predictor ignores `--temp` and samples at temperature 1 from the top k, so only `--top-k 1` is
+deterministic. CustomVoice without a speaker (llama.cpp has no built-in voices for qwen3tts) gives the same 64 frames; Base cloning a recording with its transcript (the text
+prefilled whole, llama.cpp's form: `Qwen3TtsSynthesizer.InterleavedText` off) the same first codes for all 64 frames and the same full frames for 17, then one code-predictor
+code differs on a 0.0016 top-two margin. Greedy decoding of these 0.6B models settles into near silence in both engines (with and without the 1.05 repetition penalty), so the
+audio was compared only for length.
+
 OmniVoice loading: the model folder is enough; the Hugging Face importer reports its `audio_tokenizer/` folder (the Higgs Audio v2 tokenizer, section 16) as the `vocoder`
 companion (fine-tunes that ship only `model.safetensors`, such as tokenaii/Replica-Harf-EG / -SA, use the base model's tokenizer as the omnivoice package does: the
 importer then takes k2-fsa/OmniVoice's `audio_tokenizer/` (pinned revision first) or eustlb/higgs-audio-v2-tokenizer from the Hugging Face cache, Studio's catalog installs
@@ -2026,8 +2053,7 @@ New generic Core ops of this round (CPU and Vulkan, time-major `[T, C]` with a s
 projections; on the device one workgroup walks the steps), `Atan2` (IEEE zero handling on both providers), reflect padding for `Conv1d`, and `CumSum` accumulating in double
 on the CPU and with compensated summation on the device. The angle of a complex number uses `Where` so the phase of an exactly-zero imaginary part (DC and Nyquist bins) does
 not depend on the sign of that zero. `Sharplight.Import.PyTorch` reads a file written by `torch.save(tensor)` and has the shared weight-norm helpers (`TorchWeightNorm`).
-Not done: the llama.cpp GGUF form of qwen3tts (#821; it runs from its safetensors releases, above; Pocket TTS's GGUF pair loads since #737, section 12.4),
-and OuteTTS 0.3.
+Not done: OuteTTS 0.3. (The llama.cpp GGUF pairs of Qwen3-TTS load since #821, above, and Pocket TTS's since #737, section 12.4.)
 
 CSM loading: the checkpoint folder (`Sharplight.Import.HuggingFace`, `CsmHfMapping`, model type `csm`) maps the backbone and the depth decoder like Llama checkpoints (llama3 rope
 scalings become `rope.freq_factors`; the decoders take host-composed embedding rows, with the first codebook head as stand-in output), keeps the text embedding, the codebook
@@ -3986,7 +4012,7 @@ column says what is missing), **community only**, **not run** (selected, not rea
 | 13 | ai-sage/GigaAM-v3 | Sber | 2025-11-19 | 342k / 210 | `pytorch_model.bin` (`gigaam`, MIT) | **verified** (CPU, Vulkan, CUDA) in section 41 (#279): all four revisions (e2e / raw, RNN-T / CTC) |
 | 14 | nvidia/parakeet-ctc-1.1b | NVIDIA | 2023-12-28 | 47k / 67 | HF `parakeet_ctc`, NVIDIA's own `q8_0.gguf` | not run (maps like the verified parakeet-ctc-0.6b) |
 | 15 | moonshine-ai/moonshine-streaming-medium | Moonshine AI | 2026-01-06 | 44k / 35 | HF `moonshine_streaming` | needs arch: sliding-window streaming encoder |
-| 16 | kyutai/stt-2.6b-en | Kyutai | 2025-06-06 | 0 / 128 | safetensors (moshi) | needs arch: Mimi-token delayed-stream LM (the Mimi codec is supported) |
+| 16 | kyutai/stt-2.6b-en | Kyutai | 2025-06-06 | 0 / 128 | safetensors (moshi) | **supported** (section 45.1, #875): `MoshiImporter` + `MoshiSpeechRecognizer`; verified on kyutai/stt-1b-en_fr (CPU), the 2.6b itself is #931 |
 | 17 | facebook/omniASR-LLM-7B | Meta | 2025-11-27 | 0 / 49 | fairseq2 checkpoint | needs arch: wav2vec2 encoder + LLM decoder in fairseq2 layout |
 | 18 | nvidia/canary-qwen-2.5b | NVIDIA | 2025-06-26 | 25k / 474 | `.nemo` | needs a `.nemo` (tar of NeMo checkpoint) reader plus the FastConformer + Qwen3 SALM wrapper |
 | 19 | openai/whisper-small | OpenAI | 2022-09 | 4.5M / 657 | HF, whisper.cpp | verified |
@@ -6350,7 +6376,8 @@ rows, `gating.{k}`), a per-step input projection of the temporal output (`depfor
 `depformer_emb.{k-1}`) and a head per codebook (`linears.{k}`). The temporal transformer maps to canonical decoder weights (q / k rows reordered to rotate-half order per
 head, `linear_in` split into gate and up, `text_linear` also standing in as the token embedding since the inputs are host-composed rows); the depformer keeps
 `depth.{k}.*` per step and shares `depth.layers.{i}.*_norm`; Kyutai's Mimi names map onto `MimiAdapter`'s (codebooks from the EMA sums, `rvq_first` semantic, `rvq_rest`
-acoustic). Conditioned or cross-attending variants on the same code (Kyutai TTS, Hibiki) are rejected; the delayed-streams STT models and `moshika` are not verified.
+acoustic). Conditioned or cross-attending variants on the same code (Kyutai TTS, #930; Hibiki) are rejected; `moshika` is not verified. Releases with the package's
+`config.json` (the delayed-streams models) are read from it: section 45.1.
 
 `MoshiAdapter` (canonical `moshi`, kind `speech-to-speech`) builds the temporal transformer with `DecoderAdapter` (`decoder.embedding_input`), one depformer graph per step
 (`MoshiDepformerGraph`, `depth.step{k}`: inputs the temporal output row, the previous token, the key span and the frame's earlier keys / values per layer, which go in and
@@ -6382,5 +6409,42 @@ tokenizer. `MoshiTests` (Sharplight.TextToSpeech.Tests; `~/models/s2s/{moshiko-p
 | speed (`RespondAsync`, encode + steps + decode) | | 23.5 ms per 80 ms frame |
 
 The undelayed frames of the teacher-forced run equal `LMGen.step`'s outputs; the tiny model's `.slm` round trip gives the same conversation (text and audio).
-Tiny model and references: artifact `models/moshi-tiny-and-refs-issue-21.tar.gz` (extract into `~/models/s2s`). Follow-ups: Vulkan (#873), Studio page (#871),
-serving endpoint (#876), Kyutai's delayed-streams STT / TTS on the same code (#875), Qwen2.5-Omni thinker audio input (#869) and talker / token2wav (#870).
+Tiny model and references: artifact `models/moshi-tiny-and-refs-issue-21.tar.gz` (extract into `~/models/s2s`). Served over HTTP on `/v1/audio/conversation`
+(#876: a WAV by POST, live over a WebSocket; docs/api-overview.md "Spoken conversation over HTTP"). Follow-ups: Vulkan (#873), Studio page (#871), Kyutai's delayed-streams STT on the same code (#875, section 45.1) and TTS (#930), Qwen2.5-Omni thinker audio input (#869) and talker / token2wav (#870).
+
+### 45.1 Kyutai delayed-streams STT (2026-12-02, issue #875)
+
+**Kyutai STT** (CC-BY-4.0; `kyutai/stt-1b-en_fr`: 16 layers of width 2048 (16 heads of 128), English and French, 0.5 s delay; `kyutai/stt-2.6b-en`: 48 layers of
+width 2048 (32 heads of 64), English, 2.5 s delay and 1 s of silence before the audio) runs on the moshi package's `LMModel` without a depformer (`dep_q` 0): 33 streams
+(text and the user's 32 Mimi codebooks, all delays 0), one text token per 80 ms frame. The releases carry the package's `config.json`: `lm_kwargs` plus `moshi_name` /
+`mimi_name` / `tokenizer_name`, `model_type` `stt`, `lm_gen_config` (greedy) and `stt_config` (`audio_delay_seconds`, `audio_silence_prefix_seconds`), as
+`loaders.CheckpointInfo.from_hf_repo` reads it. `MoshiImporter` now reads it where present (`MoshiConfig`; a transformers `config.json` with `architectures`, such as the
+`-trfs` ports, is left to the HF importer): width, heads, layers, `context`, `max_period` (rotary base 100000 for STT), `norm`, `delays`, `existing_text_padding_id`, the
+sampling defaults and the STT settings, checked against the tensor shapes; options the code does not run (layer scale, biases, a second text stream, depformer step schedules,
+low-rank embeddings, extra heads, conditioners, cross-attention) are rejected. moshiko's release has no `config.json` and keeps the package's `_lm_kwargs`. The package's
+attention `context` is a sliding window (keys up to `context - 1` frames back: 750 frames for the 1b, 375 for the 2.6b); it becomes `decoder.attention.sliding_window`, and
+sessions hold 3000 frames.
+
+`MoshiAdapter` without a depformer gives a `speech-recognition` model (text model, tokenizer, Mimi encoder; no depformer or codec decoder), served by `MoshiSpeechRecognizer`
+(`ISpeechRecognizer`), as delayed-streams-modeling's `scripts/stt_from_file_pytorch.py` runs the package. The recording gets the prefix silence before it and the delay's
+silence after it, Mimi encodes it (32 codebooks, windows with 128 frames of context), and `LMGen`'s stream logic runs one step per frame (all streams read their initial
+token at step 0). Text: tokens above the padding id 3; word timestamps (`TimestampGranularity.Word`) follow the script's `tokens_to_timestamped_text`: end-of-padding
+tokens (0) bound words, times are frames / 12.5 less (whole seconds of the prefix + the delay), several words between two bounds share the frames by their token counts,
+and the last word ends at `</s>` or one second after its start. Recordings longer than the session (3000 frames less the padding, ~4 min) are cut into consecutive windows,
+one segment each. `UseVoiceActivityDetection` presegments as for the other recognizers. The package's VAD extra heads (`extra_heads`, `-candle` releases only) are not
+read.
+
+References: `tests/Sharplight.TextToSpeech.Tests/tools/make_moshi_stt_reference.py` (moshi 0.2.13, CPU, f32, jfk.wav: the padded recording, the whole and streaming
+32-codebook codes, per step the 33 input tokens, the text logits, the temporal output and the greedy token, and the script's words with times). On the Mac mini:
+`~/models/s2s/stt-1b-en_fr` with `stt-1b-en_fr-ref`, torch from `~/venvs/diffusers`. `MoshiSttTests` (Sharplight.TextToSpeech.Tests; `SHARPLIGHT_MOSHI_STT` /
+`SHARPLIGHT_MOSHI_STT_REF` for another model):
+
+| check (stt-1b-en_fr, jfk.wav, 145 frames) | CPU (Apple M6) |
+|---|---|
+| Mimi codes of the padded recording (32 codebooks) vs the package's whole encode / streaming encode | 0 / 3 frames differ (the package's own two encodes differ in the same 3, deep acoustic codebooks) |
+| teacher forced: input tokens, text argmax disagreements | identical, 0 |
+| worst top text logit error, temporal output relative RMS | 1.8e-3, 3.8e-4 |
+| `TranscribeAsync` (greedy, word timestamps) | the reference's text and all 22 word times |
+| speed (first run, compiles included) | 135 ms per 80 ms frame |
+
+The reference's smallest top-2 text margin is 0.012. `kyutai/stt-2.6b-en` and the GPU rows are #931.

@@ -46,8 +46,9 @@ public sealed class GgufImporter : IModelImporter
 
     /// <inheritdoc/>
     /// <remarks>
-    /// A speech model llama.cpp splits into a text model and a gen projector (<c>pockettts</c>) finds its projector beside it: the first <c>*mmproj*.gguf</c> in the
-    /// folder whose <c>clip.gen.audio.projector_type</c> belongs to the text model's architecture becomes the <see cref="Vision.AuxiliaryRoles.Mmproj"/> source.
+    /// A speech model llama.cpp splits into a text model and a gen projector (<c>pockettts</c>, <c>qwen3tts</c>) finds its projector beside it: the <c>*mmproj*.gguf</c> in the folder
+    /// whose <c>clip.gen.audio.projector_type</c> belongs to the text model's architecture becomes the <see cref="Vision.AuxiliaryRoles.Mmproj"/> source; of several, the one
+    /// whose name without "mmproj" shares the longest prefix with the text model's.
     /// A text model finds openbmb's MiniCPM-o audio tower (<c>whisper</c> with <c>audio_pool_step</c>) as the <see cref="Vision.AuxiliaryRoles.Audio"/> source:
     /// the first such <c>.gguf</c> in the folder's <c>audio/</c> subfolder (the Hub repo's layout), else in the folder with "audio" in its name.
     /// </remarks>
@@ -64,14 +65,27 @@ public sealed class GgufImporter : IModelImporter
 
             if (s_genProjectors.TryGetValue(architecture, out var projectorType))
             {
+                // Several pairs in one folder (e.g. the CustomVoice and Base models): the projector whose name without "mmproj" shares the longest prefix with the
+                // text model's name (mmproj-qwen3-tts-0.6b-base-f32 for qwen3-tts-0.6b-base-f32 / -q8_0), the first in name order on a tie.
+                string stem = Path.GetFileNameWithoutExtension(path);
+                string? best = null;
+                int bestShared = -1;
                 foreach (string candidate in Directory.EnumerateFiles(folder, "*.gguf").Order(StringComparer.Ordinal))
                 {
                     if (Path.GetFileName(candidate).Contains("mmproj", StringComparison.OrdinalIgnoreCase)
                         && ReadArchitecture(candidate, "clip.gen.audio.projector_type") == projectorType)
                     {
-                        companions[Vision.AuxiliaryRoles.Mmproj] = candidate;
-                        break;
+                        int shared = SharedPrefix(ProjectorStem(candidate), stem);
+                        if (shared > bestShared)
+                        {
+                            (best, bestShared) = (candidate, shared);
+                        }
                     }
+                }
+
+                if (best is not null)
+                {
+                    companions[Vision.AuxiliaryRoles.Mmproj] = best;
                 }
             }
 
@@ -88,6 +102,26 @@ public sealed class GgufImporter : IModelImporter
         }
 
         return companions;
+    }
+
+    // A projector's file name without the extension and the "mmproj" word with its separator ("mmproj-x-f16" → "x-f16", "x.mmproj-f16" → "x.f16").
+    private static string ProjectorStem(string path)
+    {
+        string name = Path.GetFileNameWithoutExtension(path);
+        int at = name.IndexOf("mmproj", StringComparison.OrdinalIgnoreCase);
+        string after = name[(at + "mmproj".Length)..];
+        return at == 0 ? after.TrimStart('-', '_', '.') : name[..at] + after.TrimStart('-', '_', '.');
+    }
+
+    private static int SharedPrefix(string a, string b)
+    {
+        int n = 0;
+        while (n < a.Length && n < b.Length && char.ToLowerInvariant(a[n]) == char.ToLowerInvariant(b[n]))
+        {
+            n++;
+        }
+
+        return n;
     }
 
     /// <summary>The MiniCPM-o audio tower beside a text GGUF in <paramref name="folder"/> (see <see cref="FindCompanions"/>), or null.</summary>
@@ -119,6 +153,7 @@ public sealed class GgufImporter : IModelImporter
     private static readonly Dictionary<string, string> s_genProjectors = new(StringComparer.Ordinal)
     {
         ["pockettts"] = PocketTtsGenGgufMapping.ProjectorType,
+        ["qwen3tts"] = Qwen3TtsGenGgufMapping.ProjectorType,
     };
 
     // A string metadata value from the first 64 KiB of a GGUF file (the general and clip keys come before the tokenizer's), or null.

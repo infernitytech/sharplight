@@ -33052,7 +33052,42 @@ tiles. It is a speed loss, not a compile failure, and #900 pinned nothing. #914 
 (`SHARPLIGHT_GEMM_SG_MACROS`) and then picks the form per device capability. The A/B steps (#914) run the default, the old form and its single
 knobs (`tile` = `SG_TBM=64,SG_TBN=128`, `db0` = `SG_DB=0`, `layout0` = `SG_LAYOUT=0`) end to end (`--bench 128` / `512`, three rotated
 rounds, `metal-sg <tokens>` notices) and as kernels (`GemmThroughputTests` with `SHARPLIGHT_GEMM_TM=0`, two rotated rounds,
-`metal-sg-gemm <form>` notices); their first run's numbers and the pin follow in #915.
+`metal-sg-gemm <form>` notices).
+
+**In-run A/B** (#915; run 46888945328, `33f2f848`, the same M1 VM). Prefill per form, tok/s, the three rounds' per-run means (best in
+brackets for the range of bests). Decode means are 44-48 (512) / 52-62 (128) for every form:
+
+| form | macros | pp128 per-run means | pp512 per-run means | pp512 bests |
+|---|---|---:|---:|---:|
+| default (#788) | — | 1237 / 1289 / 1297 | 1382 / 1386 / 1393 | 1393-1400 |
+| `old` | `SG_TBM=64,SG_TBN=128,SG_LAYOUT=0,SG_DB=0` | 1599 / 1610 / 1621 | 1698 / 1703 / 1709 | 1717-1729 |
+| `tile` | `SG_TBM=64,SG_TBN=128` | 1510 / 1522 / 1523 | 1610 / 1653 / 1653 | 1633-1659 |
+| `db0` | `SG_DB=0` | **1651 / 1669 / 1675** | **1803 / 1815 / 1816** | **1816-1828** |
+| `layout0` | `SG_LAYOUT=0` | 1276 / 1300 / 1305 | 1405 / 1413 / 1413 | 1412-1420 |
+
+Kernels (`GemmThroughputTests`, Llama-3.1-8B shapes, TFLOPS of the best of 10, both rounds):
+
+| shape | default | `old` | `tile` | `db0` | `layout0` |
+|---|---:|---:|---:|---:|---:|
+| Q4_K [4096 → 14336] 512 rows | 1.09 / 1.09 | 1.42 / 1.38 | 1.36 / 1.33 | 1.47 / 1.45 | 1.10 / 1.10 |
+| Q4_K [14336 → 4096] 512 | 1.06 / 1.07 | 1.41 / 1.39 | 1.35 / 1.36 | 1.49 / 1.49 | 1.10 / 1.09 |
+| Q6_K [14336 → 4096] 512 | 1.13 / 1.11 | 1.37 / 1.41 | 1.35 / 1.38 | 1.53 / 1.52 | 1.13 / 1.15 |
+| Q4_K [4096 → 4096] 512 | 1.06 / 1.06 | 1.31 / 1.31 | 1.27 / 1.29 | 1.42 / 1.42 | 1.06 / 1.06 |
+| Q8_0 [4096 → 4096] 512 | 1.09 / 1.10 | 1.34 / 1.42 | 1.39 / 1.38 | 1.44 / 1.45 | 1.11 / 1.10 |
+| Q4_0 [3840 → 15360] 512 | 1.17 / 1.13 | 1.48 / 1.51 | 1.46 / 1.45 | 1.58 / 1.54 | 1.15 / 1.19 |
+| Q4_K [4096 → 14336] 72 | 0.61 / 0.61 | 0.77 / 0.77 | 0.74 / 0.74 | 0.82 / 0.82 | 0.62 / 0.62 |
+| Q4_K [4096 → 14336] 160 | 1.06 / 1.07 | 1.15 / 1.17 | 1.12 / 1.11 | 1.19 / 1.20 | 0.86 / 0.87 |
+| Q4_K [4096 → 4096] 200 | 0.78 / 0.79 | 0.96 / 0.86 | 0.88 / 0.81 | 1.00 / 0.85 | 0.79 / 0.80 |
+| Q4_K [4096 → 14336] 2048 | 1.15 / 1.13 | 1.40 / 1.44 | 1.41 / 1.38 | 1.52 / 1.52 | 1.16 / 1.13 |
+
+The checksums are identical across the five forms for every shape, so the outputs are bit-identical. The second staging buffer (`SG_DB`) is the
+M1's loss: dropping it alone gains ~30 % pp512 (and ~35 % kernel throughput at 512 rows) and beats the old form by ~6 % (pp512) / ~3 %
+(pp128). Neither the old 64 x 128 tile nor the row-major staging alone helps. A plausible reason is the doubled threadgroup memory
+(128 x 32: 11 → 21 KB with the 1 KB output buffer), which halves the workgroups an M1 core keeps resident. It was not profiled. #915 therefore sets `SG_DB=0` on every device without
+`matrix_tensor_ops` (`GraphLowerer.SmallMatrixDoubleBuffer`, a device capability rather than a name). The M6 keeps double buffering
+for its `SHARPLIGHT_GEMM_TM=0` form, where #788 measured it 9-12 % faster. M2-M4 (Apple families 8-9) are unmeasured and assumed to
+behave like the M1. `SHARPLIGHT_GEMM_SG_MACROS=SG_DB=1` overrides the pin. The A/B steps (~16 minutes of the metal job) were removed again.
+From now on the `metal-bench metal 128` / `metal-async` prefill lines show whether the pin holds (expected ~1650 tok/s at 128 tokens instead of ~1260).
 
 ## 311. Stream-K on fewer blocks than SMs on the 82-SM RTX PRO 4500 (#898, follow-up of §309): the f16 rule holds unchanged (no cell slower, [3072 → 768] at 96-200 rows 55 → 21-25 µs); the FP8 tensor-copy GEMM takes it too with a fixup of 2 + 2 × blocks per tile — [4096 → 1024] / [4096 → 512] at 138-512 rows 26-28 → 21-23 µs, [3072 → 768] / [3072 → 1024] at 138-368 rows 22-23 → 19-21 µs (RTX PRO 4500 Blackwell, CUDA) (2026-12-02)
 
@@ -33710,3 +33745,41 @@ ROUNDS=2 bench/results/s508/plain.sh bench/results/s604 "fp8:<...>:" "q8:<...>:-
 Note: `BatchBench` without `SHARPLIGHT_ROW_INVARIANT=4` runs the plain compile.
 
 Follow-up: plain FP8 3-row steps on the buckets on > 128 SMs (#924).
+
+## 322. Metal prefill regression after §305 (#909): #788's fetch-then-stage K step cost `gemm_sg`'s tensor-op form (`GEMM_TM`) ~20 % per launch — single-buffer loop back to the inline load / store of #717; Qwen3-0.6B Q8_0 pp512 8170-8540 → 8890-9020 (pre-#788 8910-9130), Llama-3.1-8B Q4_K_M 658-670 → 688-765 (pre-#788 688-766), Gemma 4 12B QAT q4_0 485-490 → 517-521 (#717's merge 514-521) (Apple M6, Metal) (2026-12-02)
+
+Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet, GPU reserved for the session; another agent's CPU test suite (~12 cores) ran
+during most rounds, so wall numbers move by up to 20 % between rounds (llama.cpp b12774 too: Gemma pp512 454-585 in the same rotation).
+`sharplight <gguf> --provider metal --ctx 8192 --kv-type q8_0 --batch 512 --bench 512` (prefill median of 5), builds interleaved per round
+(`bench/results/s322/ab.sh`: one worktree per commit).
+
+**Bisection.** Worktrees at #717's merge (`4165c332`), before #788 (`6dc60bb3`), #788 (`e49190b1`), before #907 (`ee283ea2`) and main
+(`374da10e`). Qwen3-0.6B Q8_0, three rounds: #717 8953 / 9074 / 9127, pre-#788 8875 / 9074 / 9132, **#788 8169 / 8274 / 8331**, pre-#907
+8458 / 8527 / 8541, main 8485 / 8526 / 8556. Llama-3.1-8B Q4_K_M: pre-#788 761 / 663, #788 683 / 623, main 664 / 625. One step, at #788; the
+later commits (#816 / #825 / #854 / #904 / #907 / #914) move prefill by nothing measurable.
+
+**Kernel.** Per-kernel profile (`SHARPLIGHT_MTL_PROFILE=1`, `agg.py`, `qwen3-0.6b-profile-pre788-vs-788.txt`): every `gemm_sg` launch is
+~20 % slower at #788 (ffn_out [3072 → 1024] 24.1 → 29.0 ms over 28 layers, attn_out 16.3 → 19.4, each [1024 → 3072] 0.78 → 0.94 ms),
+attention and the elementwise launches unchanged. On a device with tensor operations #788 changed neither tile (64 x 128) nor split, but its
+single-buffer K loop (the `GEMM_TM` form, and every `SG_DB=0` experiment form) became `sg_fetch` (the whole step's x and W groups into an
+`SgRegs` struct) followed by `sg_stage`, where #717's loop loaded and stored each 8-value group in turn. Holding the step's values beside
+`GEMM_TM`'s accumulator thread array costs the M6 the 20 %. The single-buffer loop now calls `sg_load_stage` (the #717 order, same values:
+outputs bit-identical); the double-buffered simdgroup form (`SG_DB` 1, the default without tensor ops) keeps `sg_fetch` / `sg_stage`.
+
+**After the fix** (main + fix vs. the builds before it, interleaved):
+
+| model | pre-#788 | main (unfixed) | main + fix |
+|---|---:|---:|---:|
+| Qwen3-0.6B Q8_0 | 9024 / 8568 / 8914 | 8548 / 8236 / 8297 | **9022 / 8495 / 8895** |
+| Llama-3.1-8B Q4_K_M | 766 / 705 / 688 | 663 / 670 / 658 | **765 / 712 / 688** |
+| Gemma 4 12B QAT q4_0 (quiet rounds, #717's merge instead of pre-#788) | 521 / 514 | 490 / 486 | **521 / 518** |
+
+Gemma 4 12B's profiled GPU time equals #717's merge (`gemma-profile-717-vs-fix.txt`: 915 vs 912 ms summed per-launch times; attention -19 ms
+with #854, the gate / up GEMMs +15 ms, within the profile's own drift: the same #717 build gave 988 and 915 ms in two runs). §305's 568 was
+measured without `--batch 512`; at the default batch one quiet round gave #717's merge 567 and main + fix 525, later rounds 408-564 for both
+in no consistent order (`gemma-nobatch.txt`), so no further Gemma difference is established. #900's M1 prefill loss is not this: the M1 runs the
+double-buffered simdgroup form, which the fix does not touch; #914's `old` / `db0` / `layout0` forms now run #717's single-buffer loop.
+
+**Tests on the M6.** `Sharplight.Metal.Tests` 98 / 0 failed / 2 skipped (`TensorOpsGemmMatchesTheSimdgroupMatrixGemm` included); the
+simdgroup forms `SHARPLIGHT_GEMM_TM=0` with `SHARPLIGHT_GEMM_SG_MACROS` unset, `SG_DB=0` and `SG_TBM=64,SG_TBN=128,SG_LAYOUT=0,SG_DB=0` build
+without a fallback (Qwen3-0.6B pp512 4231 / 4199 / 3965).
