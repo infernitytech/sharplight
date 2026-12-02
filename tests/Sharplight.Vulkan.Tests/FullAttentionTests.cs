@@ -131,11 +131,6 @@ public sealed class FullAttentionTests
     }
 
     /// <summary>
-    /// An Attention graph over <paramref name="batch"/> sequences of <paramref name="rows"/> queries and <paramref name="keys"/> keys;
-    /// mask 1 = one bias per key row (every third key masked), 2 = a per-query [rows, keys] mask (batch 1); <paramref name="positionBiasRange"/> &gt; 0 adds a
-    /// relative position bias over the distances ±range (self-attention, batch 1).
-    /// </summary>
-    /// <summary>
     /// Cross attention of a few query rows over many source rows (a speech decoder's step against Whisper's 1500 encoder rows) splits the
     /// keys over several workgroups and combines them (#939); more rows take the flash kernels. Every row count in one compiled graph.
     /// </summary>
@@ -157,6 +152,11 @@ public sealed class FullAttentionTests
             what: $"keys={keys} H={heads} D={d} reduced={reduced}");
     }
 
+    /// <summary>
+    /// An Attention graph over <paramref name="batch"/> sequences of <paramref name="rows"/> queries and <paramref name="keys"/> keys;
+    /// mask 1 = one bias per key row (every third key masked), 2 = a per-query [rows, keys] mask (batch 1); <paramref name="positionBiasRange"/> &gt; 0 adds a
+    /// relative position bias over the distances ±range (self-attention, batch 1).
+    /// </summary>
     private static (ComputeGraph Graph, Step Step) Graph(int batch, int rows, int keys, int heads, int d, int mask, int seed, float magnitude,
         float? kMagnitude = null, float vMagnitude = 1f, long window = 0, int positionBiasRange = 0)
     {
