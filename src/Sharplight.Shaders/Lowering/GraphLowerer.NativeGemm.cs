@@ -286,7 +286,7 @@ public sealed partial class GraphLowerer
 
         int stages = tileRows == 64 ? 4 : 3;
         var kernel = _compiler.CompileCuda("gemm_fp8_native.cu", dualEpilogue ?? "", "gemm_fp8_native", NativeFp8Threads, stages * (tileRows + columns) * 132,
-            _opt.Target, macros, _opt.Cache);
+            _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
         return new KernelVariant(serves, kernel, b => new Grid(Grid.Div(rows(b), tileRows), Grid.Div(n, dual ? columns / 2 : columns)));
     }
 
@@ -336,7 +336,7 @@ public sealed partial class GraphLowerer
         }
 
         var kernel = _compiler.CompileCuda("gemm_fp8_decode.cu", dualEpilogue?.Replace("F8N_EPI2", "F8D_EPI2", StringComparison.Ordinal) ?? "", "gemm_fp8_decode",
-            32 * split * rowTilesPerBlock, 0, _opt.Target, macros, _opt.Cache);
+            32 * split * rowTilesPerBlock, 0, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
         uint tiles = (uint)(rowTiles / rowTilesPerBlock);
         return new KernelVariant(serves, kernel, _ => new Grid(tiles));
     }
@@ -531,7 +531,7 @@ public sealed partial class GraphLowerer
 
         var kernel = _compiler.CompileCuda("gemm_fp8_tma.cu", dualEpilogue ?? "", "gemm_fp8_tma", warpgroup ? NativeFp8TmaWarpgroupThreads : NativeFp8TmaThreads,
             NativeFp8TmaSharedBytes + (qcap > 0 ? 512 : 0),
-            _opt.Target, macros, _opt.Cache, string.Join(';', maps));
+            _opt.Target, macros, _opt.Cache, string.Join(';', maps), _opt.Compile.CancellationToken);
         long sms = Math.Max(1, _opt.ComputeUnits);
         // QOUT walks pairs of 64-output tiles.
         long columns = Grid.Div(n, dual && qcap == 0 ? NativeFp8Tile / 2 : NativeFp8Tile);
@@ -691,7 +691,7 @@ public sealed partial class GraphLowerer
             }
 
             var kernel = _compiler.CompileCuda("gemm_f16_native.cu", dualEpilogue?.Replace("F8N_EPI2", "H_EPI2", StringComparison.Ordinal) ?? "",
-                "gemm_f16_native", s_nativeF16Threads[c], s_nativeF16Shared[c] + (maps is null ? 0 : NativeF16BarrierBytes), _opt.Target, macros, _opt.Cache, maps);
+                "gemm_f16_native", s_nativeF16Threads[c], s_nativeF16Shared[c] + (maps is null ? 0 : NativeF16BarrierBytes), _opt.Target, macros, _opt.Cache, maps, _opt.Compile.CancellationToken);
             bool Serves(Bindings b)
             {
                 if (rows(b) < minRows)
@@ -817,7 +817,7 @@ public sealed partial class GraphLowerer
         const int stages = 4;
         int threads = 2 * (columns / 16) * 32;
         var kernel = _compiler.CompileCuda("gemm_f16_native.cu", "", "gemm_f16_native", threads, stages * (NativeF16DecodeTileRows + columns) * 128,
-            _opt.Target, macros, _opt.Cache);
+            _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
         return new KernelVariant(serves, kernel, b => new Grid(Grid.Div(rows(b), NativeF16DecodeTileRows), Grid.Div(n, columns)));
     }
 
