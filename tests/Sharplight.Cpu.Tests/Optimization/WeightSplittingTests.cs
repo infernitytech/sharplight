@@ -11,6 +11,9 @@ namespace Sharplight.Cpu.Tests.Optimization;
 /// <summary>
 /// Weights larger than a device's largest buffer (Vulkan without sparse binding, #747) are split into row ranges: products concatenate
 /// the pieces' columns, lookups pick the piece each id falls in. Both must give the unsplit graph's results bit for bit.
+/// Split expert banks change how many items each expert's MatMulId gets (other pieces' ids are clamped into range and dropped), so
+/// they stay exact only while paired-row kernels sum each row like their single-row form (`Simd.Dot4x2` = two `Dot4`s, #916).
+/// A last-bit difference here (#829: AVX-512 / NEON runners) is a kernel that breaks that rule: fix it, don't add a tolerance.
 /// </summary>
 public class WeightSplittingTests
 {
