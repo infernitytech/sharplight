@@ -32524,6 +32524,42 @@ Warm (60 rounds of all cases first, then 30 interleaved rounds; min / median ms,
   the remaining tier-0 helpers (`ConcatOp.Copy`, `Gemm.Tile`, `OutputEpilogue.Apply`, `UnaryOp.Run`) are per chunk / tile, not per element.
 - Parity unchanged (`GraphMatchesHost` CPU rows: Whisper 4e-6 / 8e-6, NeMo 1e-5, GigaAM 4e-5); `SignalTests` (FFT against a direct f64 DFT) pass.
 
+### 301.3 Metal: parity after a precise direct `Dft`, host vs graph time (#818) (2026-12-02)
+
+Same tests on the Mac mini's GPU (`SHARPLIGHT_TEST_PROVIDER=metal`: the "vulkan" rows are Metal). As lowered in #752, the GPU's direct f32 `Dft`
+missed Whisper's bound (3 s recording: 2.78e-5 / 2.96e-5 for 80 / 128 mels, bound 2.66e-5 / 2.76e-5); the largest errors sit in the lowest mel band
+of voiced frames, a small remainder of large cancelling terms. `GraphLowerer.Signal.cs` now forms the twiddle from the quadrant q = round(4r / L)
+and φ = π (4r − qL) / (2L), |φ| ≤ π/4 (exact quadrant swaps, a quarter of the old f32 angle error), and sums with Kahan compensation. Each alone
+is not enough (folding to [−π, π] + Kahan: 47 s Whisper 4.85e-5; quadrant without Kahan: 5.95e-5 / 7.42e-5). The lowering is shared, so Vulkan /
+CUDA get the same kernel (their rows: #817).
+
+`GraphMatchesHost`, Metal rows, max abs error to the host extractor (deterministic over runs):
+
+| Front end | 3 s | 47 s | Bound |
+|---|---|---|---|
+| Whisper 80 mels | 6.0e-6 | 1.76e-5 | 2.66e-5 |
+| Whisper 128 mels | 1.41e-5 | 1.98e-5 | 2.76e-5 |
+| NeMo | 7.9e-6 | 1.57e-5 | 1e-3 |
+| GigaAM | 2.7e-5 | 2.2e-4 | 5e-3 |
+
+`WhisperTransformersParityTests.GraphFeaturesMatchTransformers` (jfk.wav): whisper-tiny / whisper-small 2.1e-6 on Metal (CPU graph 2.9e-6).
+`DeviceExtendedOpsTests.LongRealDft_MatchesCpu` (1500 points) passes on Metal.
+
+`FeatureTime` (best of 5 after a warm-up, load average 4-6.5, three runs; CPU rows of the same runs for reference):
+
+| Front end | Recording | Host ms | CPU graph ms | Metal graph ms | Metal graph speed-up |
+|---|---|---|---|---|---|
+| Whisper | 30 s | 20.0-24.6 | 10.9-18.8 | 16.2-21.6 | 1.1-1.4x |
+| Whisper | 10 min | 210-271 | 62-91 | 166.7-167.6 | 1.25-1.6x |
+| NeMo | 30 s | 19.4-24.3 | 4.2-4.4 | 16.2-16.8 | 1.2-1.5x |
+| NeMo | 10 min | 393-492 | 87-144 | 245.6-265.9 | 1.5-2.0x |
+
+- Metal beats the host but not the CPU graph: ~5.5 ms per 2048-frame pass for Whisper, ~8.3 ms for NeMo, dominated by the direct O(L²) `Dft`
+  (2048 × 201 bins × 400 terms with a sin / cos each; NeMo 2048 × 257 × 512). The #752 kernel was 0-15 % faster (two interleaved runs: Whisper 10 min
+  161-200 ms, NeMo 224 ms). An FFT form of the GPU `Dft` (radix stages or a twiddle table instead of per-term sin / cos) is what would make the GPU win.
+- For Whisper on Metal (#939) the front end is negligible: 16-22 ms (host 20-25 ms) per 30 s window against the 7.9 s of the model.
+- Host stays the default on Metal.
+
 ## 302. Metal K-quant decode steps of 3-8 rows (#800): the int-dot matvec stops at 2 rows (Q8_0: 4), the f32 matvec takes 3-8 — Llama-3.1-8B Q4_K_M 3 / 4 / 5 / 8 rows 432 / 438 / 1060 / 1038 → 42.5 / 48.0 / 54.6 / 77.3 ms, 8 concurrent chats 7.3 → 59.4 completion tok/s (llama.cpp server 113-118) (Apple M6, Metal) (2026-12-02)
 
 Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet. Sharplight main `f9296083` + #800.
