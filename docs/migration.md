@@ -46,9 +46,15 @@ No package was renamed or removed; every 0.4 package ships in 0.5 under the same
 - **Failed generations are errors** (#660): logits without a finite value end the request with `InvalidLogitsException` instead of a
   token (an empty or short answer with finish reason "stop" and HTTP 200 before). An OpenAI stream or `ServingChatClient` call cut by a
   shutdown reports an error instead of "stop".
+- **Control tokens are left out of generated text** (#677): `ChatRequest` / `CompletionRequest.SkipSpecialTokens` default to true
+  (`skip_special_tokens` on `/v1/chat/completions` and `/v1/completions`), as in llama-server and vLLM; the Microsoft.Extensions.AI chat
+  clients and Studio do the same. Control tokens the chat template writes, the output parser's markers and those named in a stop string
+  stay visible; token ids and logprobs are unchanged. To get every token's text back, send `skip_special_tokens: false` (or set the
+  property to false).
 - **Lost devices** throw `DeviceLostException`: on Vulkan (was `VkException`; #649), on CUDA for the results that leave the context
   unusable (was `CudaException`) and on Metal (#668). The serving engine ends running and waiting requests with it and rejects new ones;
-  the HTTP API answers 503 `device_lost`; `ModelHost` unloads such a model and loads it again on the next request.
+  the HTTP API answers 503 `device_lost` (`ModelService.WarmUpAsync` throws it too, was `EngineException`, #691); `ModelHost` unloads
+  such a model and loads it again on the next request.
 - **Unload during a load** (#638): unloading or disposing a model that is still loading cancels the load
   (`ModelLoadCanceledException`, HTTP `model_load_canceled`) instead of waiting for it.
 - **Package KV cache type** (#654): `LlmLoadOptions.KvCacheType` is honoured for `.slm` packages (it was ignored): a type other than the

@@ -101,8 +101,13 @@ public sealed record GenerationRequest
     public bool Logprobs { get; init; }
     /// <summary>Number of most likely alternatives reported per token (with <see cref="Logprobs"/>).</summary>
     public int TopLogprobs { get; init; }
-    /// <summary>Hide control tokens from the generated text.</summary>
+    /// <summary>Hide control tokens from the generated text (token ids and logprobs still report them).</summary>
     public bool SkipSpecialTokens { get; init; }
+    /// <summary>
+    /// With <see cref="SkipSpecialTokens"/>: control tokens that are rendered anyway (the markers an output parser reads, see
+    /// <see cref="Tokenizers.SpecialTokenSets"/>). Null renders none.
+    /// </summary>
+    public IReadOnlySet<int>? KeepSpecialTokens { get; init; }
     /// <summary>
     /// Masked-diffusion models (<see cref="DiffusionBatchDecoder"/>): the denoising schedule of the generated span of <see cref="MaxTokens"/>
     /// tokens (null: the defaults of <see cref="DiffusionOptions"/>). Ignored by autoregressive models.

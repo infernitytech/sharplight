@@ -109,9 +109,11 @@ public sealed class FakeBatchDecoder : IBatchDecoder, ISimulatedStepTime
     public RecordedList<(int Slot, float? Scale)> SteeringScales { get; } = new();
 
     /// <summary>Replies with <paramref name="reply"/> (then end-of-generation) after a prompt ending in <see cref="Marker"/>; repeats if <paramref name="loop"/>.</summary>
-    public void Script(string reply, bool loop = false)
+    public void Script(string reply, bool loop = false) => ScriptTokens(Encoding.UTF8.GetBytes(reply).Select(b => (int)b).ToArray(), loop);
+
+    /// <summary>Scripts a reply of token ids (bytes and special tokens of <see cref="FakeTokenizer"/>), followed by end of generation.</summary>
+    public void ScriptTokens(int[] bytes, bool loop = false)
     {
-        var bytes = Encoding.UTF8.GetBytes(reply);
         Next = ctx =>
         {
             int m = -1;
