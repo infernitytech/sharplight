@@ -32,7 +32,8 @@ tools/c-api-check/run.sh                                              # publish,
 
 Slang compiles the GPU kernels. It is looked up in the folder of the Sharplight library first, wherever the host's executable is
 (`dladdr` on Linux and macOS, `GetModuleHandleExW` on Windows); the engine logs that folder at debug level
-(`Sharplight library folder: ...; Slang next to it: yes`), which the smoke test checks. The library is the composition root: it
+(`Sharplight library folder: ...; Slang next to it: yes`), which the smoke test checks. Without Slang the GPU providers run only the kernels
+a package holds (`SHARPLIGHT_KERNEL_COMPILER=off` emulates it), and the engine logs "No kernel compiler: ..." at information level. The library is the composition root: it
 references the providers (Metal, Vulkan, CPU), the GGUF and `.slm` importers and `Sharplight.Hosting`, and holds no engine logic of its own.
 
 ## Distribution
@@ -47,7 +48,9 @@ Every runtime is built, packaged and tested on its own runner by `.github/workfl
 | `win-x64` | windows-latest | Vulkan, CPU | CPU |
 | `win-arm64` | windows-11-arm | Vulkan, CPU | CPU |
 
-Android (`linux-bionic-arm64`, `linux-bionic-x64`; CPU, the library alone without Slang) is built and checked by
+Android (`linux-bionic-arm64`, `linux-bionic-x64`; CPU, the library alone without Slang: Vulkan there runs only models precompiled with
+`sharplight-convert precompile x.slm --profile vulkan:android-*` and fails other loads with a message saying so, [android.md](android.md)
+"Vulkan kernels on the device", #798) is built and checked by
 `.github/workflows/android.yml` (#708, [android.md](android.md) "Build"), so far as workflow artifacts `android-<rid>` only (release assets
 and NuGet: #799).
 
