@@ -1,6 +1,6 @@
 #!/bin/zsh
 # usage: ab.sh <model> <rounds> <outdir> [sizes] [extra env for the blk arm]  (#921: rotated A/B of matvec_mma's per-block f16 form
-# (MM_BLK, the default for Q4_0 / Q8_0 / Q4_K / Q6_K) against the f32 load8 form, SHARPLIGHT_MV_MACROS=MM_BLK=0; the M6 drifts, §297)
+# (MM_BLK: by default Q4_0 / Q6_K at 9-16 rows; pass MM_BLK=1 as extra env for all four formats) against the f32 load8 form, SHARPLIGHT_MV_MACROS=MM_BLK=0; the M6 drifts, §297)
 M=$1; R=$2; O=$3; S=${4:-3,4,8,9,12,16}; X=${5:-}; mkdir -p $O
 B=${BATCHBENCH:-bench/BatchBench/bin/Release/net11.0/BatchBench.dll}   # run from the repository root
 typeset -A E
