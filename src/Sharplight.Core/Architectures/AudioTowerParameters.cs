@@ -46,6 +46,20 @@ internal sealed record AudioTowerParameters
     /// </summary>
     public const string PooledWhisper = "whisper-pooled";
 
+    /// <summary>
+    /// The value of <c>audio.tower</c> for the encoder-free tower of Gemma 4 unified (<c>gemma4ua</c>, <see cref="WaveformFramesAudioTowerGraph"/>): the raw
+    /// waveform cut into frames of <see cref="Hidden"/> samples (the last one zero-padded), each frame RMS-normed without weight (<see cref="Eps"/>) and
+    /// projected by <c>projector.weight</c> into the language model's width: one row per frame. Keys: <c>audio.hidden_size</c> (samples per frame),
+    /// <c>audio.norm_eps</c>, <c>audio.sample_rate</c>, optional <c>audio.window_frames</c> (frames per tower pass, default 1500 = 60 s at 40 ms).
+    /// </summary>
+    public const string WaveformFrames = "waveform-frames";
+
+    /// <summary>Whether the tower is chat audio input of a language model (<see cref="PooledWhisper"/>, <see cref="WaveformFrames"/>), not a speech recognizer's.</summary>
+    public bool IsChatInput => Tower is PooledWhisper or WaveformFrames;
+
+    /// <summary>The sample rate of the waveform the <see cref="WaveformFrames"/> tower takes (<c>audio.sample_rate</c>, default 16000).</summary>
+    public int SampleRate { get; init; } = 16000;
+
     /// <summary>The tower type (<see cref="ChunkedConv2d"/>, <see cref="Whisper"/>, <see cref="Causal"/> or <see cref="PooledWhisper"/>).</summary>
     public required string Tower { get; init; }
 
@@ -120,9 +134,39 @@ internal sealed record AudioTowerParameters
             return null;
         }
 
-        if (tower is not (ChunkedConv2d or Whisper or Causal or PooledWhisper))
+        if (tower is not (ChunkedConv2d or Whisper or Causal or PooledWhisper or WaveformFrames))
         {
             throw new NotSupportedException($"{src.Architecture}: unknown audio tower '{tower}'.");
+        }
+
+        if (tower == WaveformFrames)
+        {
+            int frame = src.Arch<int>("audio.hidden_size");
+            int window = src.Arch("audio.window_frames", 1500);
+            if (frame < 1 || window < 1)
+            {
+                throw new InvalidDataException($"{src.Architecture}: audio.hidden_size and audio.window_frames must be positive.");
+            }
+
+            if (src.Weight($"{WeightPrefix}projector.weight") is null)
+            {
+                throw new NotSupportedException($"{src.Architecture}: the waveform-frames audio tower has no projection ('{WeightPrefix}projector.weight').");
+            }
+
+            return new AudioTowerParameters
+            {
+                Tower = tower,
+                Layers = 0,
+                Hidden = frame,
+                Heads = 1,
+                Eps = src.Arch("audio.norm_eps", 1e-6f),
+                Activation = "none",
+                ChunkFrames = window,
+                WindowFrames = window,
+                MelBins = 0,
+                ConvCount = 0,
+                SampleRate = src.Arch("audio.sample_rate", 16000),
+            };
         }
 
         int convs = 0;

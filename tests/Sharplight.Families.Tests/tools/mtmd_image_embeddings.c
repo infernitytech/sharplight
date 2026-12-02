@@ -1,4 +1,5 @@
-// Writes llama.cpp's (libmtmd) image embeddings of one image to a binary file: int32 rows, int32 width, then rows x width float32.
+// Writes llama.cpp's (libmtmd) embeddings of one image (or audio file: the first audio chunk, #882) to a binary file: int32 rows, int32 width,
+// then rows x width float32.
 // The text model is only memory-mapped for its vocabulary and width (no layer runs), so a cut or quantized text GGUF of the same model works.
 //
 // Build against a llama.cpp build (HEAD):
@@ -55,7 +56,7 @@ int main(int argc, char ** argv) {
     int width = llama_model_n_embd_inp(model);
     for (size_t i = 0; i < mtmd_input_chunks_size(chunks); i++) {
         const mtmd_input_chunk * chunk = mtmd_input_chunks_get(chunks, i);
-        if (mtmd_input_chunk_get_type(chunk) != MTMD_INPUT_CHUNK_TYPE_IMAGE) {
+        if (mtmd_input_chunk_get_type(chunk) != MTMD_INPUT_CHUNK_TYPE_IMAGE && mtmd_input_chunk_get_type(chunk) != MTMD_INPUT_CHUNK_TYPE_AUDIO) {
             continue;
         }
 
@@ -75,6 +76,6 @@ int main(int argc, char ** argv) {
         return 0;
     }
 
-    fprintf(stderr, "no image chunk\n");
+    fprintf(stderr, "no image or audio chunk\n");
     return 1;
 }

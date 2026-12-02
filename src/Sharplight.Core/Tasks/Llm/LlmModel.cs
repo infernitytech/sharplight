@@ -1220,7 +1220,8 @@ public sealed class LlmModel : IDisposable
 
     /// <summary>
     /// True when the model takes chat audio input: a language model with MiniCPM-o's audio tower (loaded together with the audio GGUF as the
-    /// <see cref="AuxiliaryRoles.Audio"/> auxiliary file, or from a package saved from such a pair). Speech recognizers built on an audio language
+    /// <see cref="AuxiliaryRoles.Audio"/> auxiliary file, or from a package saved from such a pair) or Gemma 4 unified's encoder-free one (the <c>gemma4ua</c>
+    /// half of Google's QAT mmproj, loaded as the <see cref="AuxiliaryRoles.Mmproj"/> file). Speech recognizers built on an audio language
     /// model (Qwen3-ASR) are not: they load as speech-recognition models.
     /// </summary>
     public bool SupportsAudio => Definition.Description is null && Definition.Graphs.ContainsKey(ChunkedAudioTowerGraph.AudioEncodeGraph)
@@ -1234,8 +1235,9 @@ public sealed class LlmModel : IDisposable
             return default;
         }
 
+        var bounds = p.Tower == AudioTowerParameters.WaveformFrames ? Speech.WaveformFramesAudioEncoder.SymbolBounds(p) : Speech.PooledWhisperAudioEncoder.SymbolBounds(p);
         return PlacementPlanner.Estimate(Definition.Graph(ChunkedAudioTowerGraph.AudioEncodeGraph),
-            new CompileOptions { MaxTokens = p.WindowFrames, ContextLength = 1, SymbolBounds = Speech.PooledWhisperAudioEncoder.SymbolBounds(p) }, 1, 0);
+            new CompileOptions { MaxTokens = p.WindowFrames, ContextLength = 1, SymbolBounds = bounds }, 1, 0);
     }
 
     /// <summary>
@@ -1251,7 +1253,8 @@ public sealed class LlmModel : IDisposable
         }
 
         var sw = Stopwatch.StartNew();
-        var encoder = Speech.PooledWhisperAudioEncoder.Create(Definition, new PlacementOptions
+        var src = DefinitionSource();
+        var placement = new PlacementOptions
         {
             Devices = [.. _options.Devices],
             Fallback = _options.Fallback,
@@ -1262,11 +1265,14 @@ public sealed class LlmModel : IDisposable
                 CacheFor = CacheFor,
                 CancellationToken = _cancellation.Token,
             },
-        });
+        };
+        Speech.IChatAudioEncoder encoder = AudioTowerParameters.From(src)?.Tower == AudioTowerParameters.WaveformFrames
+            ? Speech.WaveformFramesAudioEncoder.Create(Definition, placement)
+            : Speech.PooledWhisperAudioEncoder.Create(Definition, placement);
         try
         {
             _options.Log?.Invoke($"Compiled '{ChunkedAudioTowerGraph.AudioEncodeGraph}' in {sw.ElapsedMilliseconds} ms");
-            return new Serving.AudioPrompts(encoder, Tokenizer, ownsEncoder: true);
+            return new Serving.AudioPrompts(encoder, Tokenizer, ownsEncoder: true, Serving.AudioPromptLayout.From(src));
         }
         catch
         {

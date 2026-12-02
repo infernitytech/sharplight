@@ -562,7 +562,7 @@ Recommended order: Wave 1a first (it is also what Qwen3.6-35B-A3B needs), then `
 
 ## 7. Multimodal projectors (mmproj)
 
-llama.cpp `tools/mtmd/models/` implements these vision/audio front ends (file names = projector families). As of 2026-11-27 (llama.cpp HEAD b12798) llama.cpp knows 99 `clip.projector_type` values; Sharplight's mmproj importer (`ClipGgufMapping`) handles 25: `qwen2vl_merger`, `qwen2.5vl_merger`, `qwen3vl_merger` (incl. DeepStack), `gemma4v`, `gemma4uv` (#867, vision only), `glm4v`, `paddleocr`, `deepseekocr`, `deepseekocr2`, `hunyuanvl`, `cogvlm`, `gemma3`, `idefics3` (#86), `lfm2` (#99), `pixtral` (#87), `internvl` (#100), `minicpmv4_6` (#101, see below), `minicpmv4_7` (#140, see below), `inkling2v` (#129, section 26), `kimivl` / `kimik25` / `kimik31` (#131, see below) and `llama4` (#130, see below) and `resampler` (#141, the older MiniCPM-V releases' perceiver resampler, see below) and `hy_v4_flash` (#127, see below). The remaining SigLIP / LLaVA-like tower is #109 (lfm3vl); bidirectional image attention (Gemma 3) is done (#98), Gemma 4's sliding-layer form too (#104); pixtral (#87), llama4 (#130) and kimivl / kimik25 / kimik31 (#131) are done; the 16 types added after 8ca5a80 are almost all audio generation (#16, #21) plus `hy_v4_flash` (#127, done; its text model is #83) and `inkling2v` (#85). The status column below predates several of those rows.
+llama.cpp `tools/mtmd/models/` implements these vision/audio front ends (file names = projector families). As of 2026-11-27 (llama.cpp HEAD b12798) llama.cpp knows 99 `clip.projector_type` values; Sharplight's mmproj importer (`ClipGgufMapping`) handles 25: `qwen2vl_merger`, `qwen2.5vl_merger`, `qwen3vl_merger` (incl. DeepStack), `gemma4v`, `gemma4uv` (#867; its audio half `gemma4ua` #882), `glm4v`, `paddleocr`, `deepseekocr`, `deepseekocr2`, `hunyuanvl`, `cogvlm`, `gemma3`, `idefics3` (#86), `lfm2` (#99), `pixtral` (#87), `internvl` (#100), `minicpmv4_6` (#101, see below), `minicpmv4_7` (#140, see below), `inkling2v` (#129, section 26), `kimivl` / `kimik25` / `kimik31` (#131, see below) and `llama4` (#130, see below) and `resampler` (#141, the older MiniCPM-V releases' perceiver resampler, see below) and `hy_v4_flash` (#127, see below). The remaining SigLIP / LLaVA-like tower is #109 (lfm3vl); bidirectional image attention (Gemma 3) is done (#98), Gemma 4's sliding-layer form too (#104); pixtral (#87), llama4 (#130) and kimivl / kimik25 / kimik31 (#131) are done; the 16 types added after 8ca5a80 are almost all audio generation (#16, #21) plus `hy_v4_flash` (#127, done; its text model is #83) and `inkling2v` (#85). The status column below predates several of those rows.
 
 | Family | llama.cpp projector files | Used by | Status |
 |---|---|---|---|
@@ -698,7 +698,7 @@ image rows differ from the 4th token ("medium shot" for "full shot") and all-lay
 with bias → LayerNorm `v.patch_norm.2` → the x / y position tables → LayerNorm `v.patch_norm.3` (`vision.pre_norm`), torch's default eps 1e-5, then
 a weightless RMS norm (the file's 1e-6) and `mm.input_projection` (bf16); merge size 1, the 280-token fit-budget resize of `gemma4v`, the same
 `<|image>` / `<image|>` frame and `bidirectional_sliding` image rows (llama.cpp makes every `gemma4uv` image batch non-causal). The audio half
-(`gemma4ua`, `mm.a.input_projection` on raw 640-sample frames) is not read. Verified on gemma-4-12b-it-qat-q4_0 (`Gemma4UnifiedVisionTests`,
+(`gemma4ua`, #882) is chat audio input, see "Gemma 4 unified audio chat" below. Verified on gemma-4-12b-it-qat-q4_0 (`Gemma4UnifiedVisionTests`,
 CPU): the tower vs a float64 numpy port on the mmproj's weights (`tests/Sharplight.Vision.Tests/tools/gemma4uv_reference.py`) at 1.1e-6 relative
 rms, vs libmtmd 1.2e-3 (libmtmd's bf16 projection; the numpy port is 1.2e-3 from it too), and 48 greedy tokens on the 912×672 moon image identical
 to `mtmd_greedy.c` (285 prompt rows on both); on Metal (Apple M6, #881) the tower is 1.5e-4 from the numpy port and 1.25e-3 from libmtmd,
@@ -1252,6 +1252,25 @@ README's ASR question): prompt ids equal on an 11-s clip (138 ids) and a 40-s tw
 code, greedy answers equal with f32 CPU activations; with the default 8-bit activations the 40-s answer flips one comma near tie and keeps the words.
 `chat(do_sample=False)` is 3-beam search with repetition penalty 1.2 (`prepare_generation_config`): compare with `num_beams=1, repetition_penalty=1.0`.
 References: artifact `refs/minicpmo45-audio-chat-issue-777.tar.gz` (into `~/models/gguf/MiniCPM-o-4_5/`; the GGUFs come from the Hub).
+
+**Gemma 4 unified audio chat (`gemma4ua`, #882, 2026-12-02).** The same mmproj that holds the `gemma4uv` tower has `clip.has_audio_encoder` and
+`clip.audio.projector_type` `gemma4ua`: no encoder at all (llama.cpp's `mtmd_graph_gemma4ua` / `mtmd_audio_preprocessor_gemma4ua`): the 16 kHz waveform
+cut into 640-sample frames (40 ms; llama.cpp reuses `n_mel_bins` as the frame size and ignores the file's 128; the last frame zero-padded), each frame a
+weightless RMS norm (eps 1e-6) and `mm.a.input_projection` (bf16 [3840, 640]): one row per frame. `ClipGgufMapping` maps the projection to
+`audio.projector.weight` and writes `decoder.audio.tower` `waveform-frames` (`AudioTowerParameters.WaveformFrames`, `WaveformFramesAudioTowerGraph`,
+`WaveformFramesAudioEncoder`; passes of up to 1500 frames) plus the prompt keys `decoder.audio.chat.{begin_token,row_token,end_token,marker,causal}`
+(`AudioPromptLayout`). One file serves both roles: loaded as the `mmproj` auxiliary, `DecoderAdapter` takes its vision tower as before and, when it has a
+chat audio tower, merges its `decoder.audio.*` keys like an `audio` source (an explicit `audio` auxiliary wins), so `LlmModel.SupportsAudio` /
+`CreateAudioPrompts` work on the pair and a saved package needs no companion. Prompt: the chat template writes `<|audio|>` for an audio part (the parts go
+to the template, not flattened as for MiniCPM-o; `AudioPrompts.FlattensTurns`), which `WithAudio` expands to `<|audio>` + `<|audio|>` × rows + `<audio|>`
+(transformers' processor; libmtmd's `aud_beg` / `aud_end` with the rows between); the media rows enter unscaled as the image rows. Audio rows are causal
+(`mtmd_decode_use_non_causal` is false for audio), while the decoder's image rows look ahead in the sliding layers, so `AudioPrompts.CausalRows` writes an
+explicit `PromptLookahead` (0 for audio rows, each earlier image's span as the implicit rule would). Verified on gemma-4-12b-it-qat-q4_0
+(`Gemma4UnifiedAudioTests`, CPU, Mac mini): on a 3-s clip the 75 rows are 4e-7 relative rms from a float64 numpy port
+(`tests/Sharplight.Vision.Tests/tools/gemma4ua_reference.py`) and 1.34e-3 from libmtmd (its bf16 projection; the numpy port is 1.34e-3 from it too,
+`mtmd_image_embeddings.c` takes audio files now), and "Transcribe this audio." through `ModelService` gives libmtmd's 95 prompt rows and its greedy answer
+(`mtmd_greedy.c`, llama.cpp b12774 CPU; smallest margin 0.63). Assets: `audio-reference/` in the model folder, artifact
+`refs/gemma4ua-audio-reference-issue-882.tar.gz`. GPU rows not run yet.
 
 **MiniCPM-V resampler safetensors (#172).** openbmb's remote-code releases (`model_type` `minicpmv`, class `MiniCPMV`: `vpm.*` tower, `resampler.*`,
 `llm.*` text model) import through `MiniCpmVResamplerHfMapping` into the same canonical `decoder` + `vision.resampler.*` model as the GGUF pair. The

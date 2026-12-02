@@ -219,8 +219,8 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
         // embedded (v.patch_embd, a linear map with bias in (channel, row, column) order), LayerNormed (v.patch_norm.2), given the two axial
         // position tables and LayerNormed again (v.patch_norm.3); the three LayerNorms are torch's default (eps 1e-5). Then a weightless RMS norm
         // (eps 1e-6, the file's) and mm.input_projection. Resize as gemma4v (280 tokens of 48² pixels), the same prompt frame; the image rows attend to each
-        // other in the sliding-window layers (llama.cpp's mtmd_decode_use_non_causal for every gemma4uv model). The audio projector
-        // (mm.a.input_projection, gemma4ua) is not read here.
+        // other in the sliding-window layers (llama.cpp's mtmd_decode_use_non_causal for every gemma4uv model). The file's audio half (gemma4ua:
+        // mm.a.input_projection) is the encoder-free waveform-frames audio tower (#882, AudioKeys).
         ["gemma4uv"] = new("decoder", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 0, RopeBase: 0f, AxialPositions: true, DefaultMerge: 1,
             MaxTokens: 280, PatchScale: 3,
             Names: new Dictionary<string, string>(StringComparer.Ordinal)
@@ -232,7 +232,7 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
                 ["v.patch_norm.3.weight"] = "vision.pre_norm.weight",
                 ["v.patch_norm.3.bias"] = "vision.pre_norm.bias",
                 ["mm.input_projection.weight"] = "vision.merger.out.weight",
-                ["mm.a.input_projection.weight"] = UnusedWeight,
+                ["mm.a.input_projection.weight"] = "audio.projector.weight",
             },
             Extra: new Dictionary<string, object>
             {
@@ -746,7 +746,33 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
             md[a + "image_attention"] = "bidirectional_sliding";
         }
 
+        AudioKeys(g, ResolveArchitecture(g) + ".audio.", md);
         return md;
+    }
+
+    /// <summary>
+    /// The audio half of a vision mmproj (<c>clip.has_audio_encoder</c>): Gemma 4 unified's <c>gemma4ua</c> (llama.cpp's <c>mtmd_graph_gemma4ua</c>, no
+    /// encoder): the 16 kHz waveform in frames of 640 samples (40 ms; llama.cpp reuses <c>n_mel_bins</c> for the frame size and ignores the file's 128),
+    /// a weightless RMS norm (eps 1e-6, hard-coded by llama.cpp as for gemma4a) and <c>mm.a.input_projection</c>, one row per frame. The prompt frames a
+    /// recording as <c>&lt;|audio&gt;</c> rows <c>&lt;audio|&gt;</c> (mtmd's <c>aud_beg</c> / <c>aud_end</c>) where the template wrote <c>&lt;|audio|&gt;</c>
+    /// (transformers' Gemma 4 processor: one <c>&lt;|audio|&gt;</c> per row); the rows stay causal (<c>mtmd_decode_use_non_causal</c> is false for audio).
+    /// </summary>
+    private static void AudioKeys(GgufMetadataView g, string a, Dictionary<string, object> md)
+    {
+        if (g.Raw("audio.projector_type") is not "gemma4ua" || g.Tensor("mm.a.input_projection.weight") is not { } projection)
+        {
+            return;
+        }
+
+        md[a + "tower"] = "waveform-frames";
+        md[a + "hidden_size"] = (int)projection.Shape[1].Fixed;
+        md[a + "norm_eps"] = 1e-6f;
+        md[a + "sample_rate"] = 16000;
+        md[a + "chat.begin_token"] = "<|audio>";
+        md[a + "chat.row_token"] = "<|audio|>";
+        md[a + "chat.end_token"] = "<audio|>";
+        md[a + "chat.marker"] = "<|audio|>";
+        md[a + "chat.causal"] = true;
     }
 
     private static float[] ToFloats(Array a) => a.Cast<object>().Select(Convert.ToSingle).ToArray();

@@ -208,36 +208,51 @@ public sealed class DecoderAdapter : IModelAdapter
         }
 
         // Chat audio input (MiniCPM-o's pooled Whisper tower, #777): in an auxiliary "audio" source (openbmb's audio GGUF) or the primary (a package
-        // saved from such a pair). Its graph joins the definition; LlmModel.CreateAudioPrompts compiles it and the rows enter through the multimodal graph.
+        // saved from such a pair). Gemma 4 unified's encoder-free waveform frames (#882) come with the mmproj, whose other half is the vision tower.
+        // The tower's graph joins the definition; LlmModel.CreateAudioPrompts compiles it and the rows enter through the multimodal graph.
         var metadata = src.Metadata;
         var attachments = src.Attachments;
         var chatAudioSrc = sources.Auxiliary.GetValueOrDefault(AuxiliaryRoles.Audio);
-        if (AudioTowerParameters.From(chatAudioSrc ?? src) is { Tower: AudioTowerParameters.PooledWhisper } chatAudio)
+        var mmprojAudioSrc = chatAudioSrc is null && !ReferenceEquals(visionSrc, src) && AudioTowerParameters.From(visionSrc) is { IsChatInput: true } ? visionSrc : null;
+        var towerSrc = chatAudioSrc ?? mmprojAudioSrc;
+        if (AudioTowerParameters.From(towerSrc ?? src) is { IsChatInput: true } chatAudio)
         {
             var merged = new Dictionary<string, WeightInfo>(weights, StringComparer.Ordinal);
-            if (chatAudioSrc is not null)
+            if (towerSrc is not null)
             {
-                if (!string.Equals(chatAudioSrc.Architecture, src.Architecture, StringComparison.Ordinal))
+                if (!string.Equals(towerSrc.Architecture, src.Architecture, StringComparison.Ordinal))
                 {
-                    throw new NotSupportedException($"The audio tower source '{chatAudioSrc.Path}' belongs to architecture '{chatAudioSrc.Architecture}', not '{src.Architecture}'.");
+                    throw new NotSupportedException($"The audio tower source '{towerSrc.Path}' belongs to architecture '{towerSrc.Architecture}', not '{src.Architecture}'.");
                 }
 
                 if (AudioTowerParameters.From(src) is not null)
                 {
-                    throw new NotSupportedException($"{src.Architecture}: the model has an audio tower of its own besides the '{AuxiliaryRoles.Audio}' source '{chatAudioSrc.Path}'.");
+                    throw new NotSupportedException($"{src.Architecture}: the model has an audio tower of its own besides the audio tower source '{towerSrc.Path}'.");
                 }
 
-                (metadata, attachments) = MergeAudioSource(src, chatAudioSrc, merged);
-                owned.AddRange(chatAudioSrc.OwnedResources);
+                (metadata, attachments) = MergeAudioSource(src, towerSrc, merged);
+                if (chatAudioSrc is not null)
+                {
+                    owned.AddRange(chatAudioSrc.OwnedResources);
+                }
             }
 
-            foreach (var w in PooledWhisperAudioTowerGraph.DerivedWeights(chatAudio, merged.GetValueOrDefault).ToList())
+            Graph.ComputeGraph tower;
+            if (chatAudio.Tower == AudioTowerParameters.WaveformFrames)
             {
-                merged[w.Name] = w;
+                tower = WaveformFramesAudioTowerGraph.Build(chatAudio, merged.GetValueOrDefault);
+            }
+            else
+            {
+                foreach (var w in PooledWhisperAudioTowerGraph.DerivedWeights(chatAudio, merged.GetValueOrDefault).ToList())
+                {
+                    merged[w.Name] = w;
+                }
+
+                tower = PooledWhisperAudioTowerGraph.Build(chatAudio, merged.GetValueOrDefault);
             }
 
             weights = merged;
-            var tower = PooledWhisperAudioTowerGraph.Build(chatAudio, merged.GetValueOrDefault);
             long width = tower.Outputs[ChunkedAudioTowerGraph.EmbeddingsOutput].Shape[1].Fixed;
             if (width != hp.NEmbd)
             {
@@ -261,8 +276,8 @@ public sealed class DecoderAdapter : IModelAdapter
 
         // Audio tower (audio language models such as Qwen3-ASR): its rows replace the audio placeholders through the multimodal graph.
         ModelDescription? audioDescription = null;
-        // MiniCPM-o's pooled Whisper tower is chat audio input (above), not a speech recognizer.
-        if (AudioTowerParameters.From(src) is { Tower: not AudioTowerParameters.PooledWhisper } audio)
+        // MiniCPM-o's pooled Whisper tower and Gemma 4's waveform frames are chat audio input (above), not speech recognizers.
+        if (AudioTowerParameters.From(src) is { IsChatInput: false } audio)
         {
             var prompt = AudioPromptSettings.From(src)
                 ?? throw new NotSupportedException($"{src.Architecture}: an audio tower needs the audio prompt keys (audio.prompt.template).");
