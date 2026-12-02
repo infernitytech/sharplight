@@ -3,9 +3,10 @@ name: Packages
 # Builds the solution and packs the libraries under src/ as NuGet packages (versions from version.json via
 # Nerdbank.GitVersioning). Every run uploads the packages as a build artifact.
 # A push to a release/* branch (cut with `nbgv prepare-release`, see docs/releasing.md) also publishes them to nuget.org
-# (trusted publishing). Nothing is ever published to nuget.org from main or a pull request, not even by a manual run.
+# (trusted publishing). Nothing is published to nuget.org from here for main or a pull request, not even by a manual run.
 # main is not packed here (#891): prerelease.yml packs and publishes the commit of every green ci.yml main run to the GitHub
-# Packages feed; ci.yml checks the documentation of API breaks on every push.
+# Packages feed and, once a day, the newest one to nuget.org as 0.X.0-alpha.<height> (#1061); ci.yml checks the documentation
+# of API breaks on every push.
 
 on:
   push:

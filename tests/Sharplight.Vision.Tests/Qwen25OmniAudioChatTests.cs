@@ -12,8 +12,8 @@ namespace Sharplight.Vision.Tests;
 /// (<c>get_rope_index</c>), the audio tower's rows, greedy ids and every step's top-5 log-probabilities (teacher-forced on the same history while the ids
 /// agree; a different id is accepted only at a reference near tie, after which the comparison stops). Tiny random checkpoint
 /// <c>~/models/hf/tiny-random-qwen2_5-omni</c> with <c>reference/</c> (<c>make-tiny</c> from Qwen/Qwen2.5-Omni-3B's files; artifact
-/// <c>models/tiny-random-qwen2_5-omni-issue-869.tar.gz</c>): an 11-s clip, a 44-s clip (three tower passes), a 2.3-s clip ending in a part-filled chunk,
-/// and an image + audio turn. The real 3B release (<c>SHARPLIGHT_QWEN25_OMNI_DIR</c>, default <c>~/models/hf/Qwen2.5-Omni-3B</c>) with
+/// <c>models/tiny-random-qwen2_5-omni-issue-964.tar.gz</c>): an 11-s clip, a 44-s clip (three tower passes), a 2.3-s clip ending in a part-filled chunk,
+/// an image + audio turn, and the video cases of <see cref="Chat_with_video_matches_transformers"/>. The real 3B release (<c>SHARPLIGHT_QWEN25_OMNI_DIR</c>, default <c>~/models/hf/Qwen2.5-Omni-3B</c>) with
 /// <c>sharplight-reference/</c> (artifact <c>refs/qwen25-omni-3b-refs-issue-869.tar.gz</c>) and the 7B release (#965;
 /// <c>SHARPLIGHT_QWEN25_OMNI_7B_DIR</c>, default <c>~/models/hf/Qwen2.5-Omni-7B</c>, artifact <c>refs/qwen25-omni-7b-refs-issue-965.tar.gz</c>).
 /// </summary>
@@ -54,7 +54,6 @@ public class Qwen25OmniAudioChatTests
         var expectedIds = Ints(reference.GetProperty("prompt_ids"));
         var expectedPositions = reference.GetProperty("positions").EnumerateArray().Select(Ints).ToArray();
         var generated = Ints(reference.GetProperty("generated_ids"));
-        var steps = reference.GetProperty("steps").EnumerateArray().ToArray();
         string? imageFile = reference.GetProperty("image").ValueKind == JsonValueKind.String ? reference.GetProperty("image").GetString() : null;
 
         using var model = LlmModel.Load(TestHost.Loader, dir, new LlmLoadOptions { Devices = [Env.Cpu()], ContextLength = 2048 });
@@ -136,7 +135,15 @@ public class Qwen25OmniAudioChatTests
         Console.Error.WriteLine($"Qwen2.5-Omni {size} {name}: audio rows {audioMedia.Content.Rows}, relative RMS {relRms:G3}");
         Assert.True(relRms < (real ? 2e-4 : 1e-5), $"audio rows relative RMS {relRms}");
 
-        // Greedy ids with each step's top-5 log-probabilities.
+        await CheckGreedyAsync(engine, model, request, reference, real, ct);
+    }
+
+    /// <summary>Greedy ids with each step's top-5 log-probabilities against the reference (a different id only at a reference near tie, then the comparison stops).</summary>
+    private static async Task CheckGreedyAsync(InferenceEngine engine, LlmModel model, GenerationRequest request, JsonElement reference, bool real, CancellationToken ct)
+    {
+        int[] Ints(JsonElement e) => [.. e.EnumerateArray().Select(x => x.GetInt32())];
+        var generated = Ints(reference.GetProperty("generated_ids"));
+        var steps = reference.GetProperty("steps").EnumerateArray().ToArray();
         var result = await engine.Submit(request with
         {
             MaxTokens = generated.Length, StopAtEog = false, Logprobs = true, TopLogprobs = 5, Sampling = SamplingParams.GreedyDefault,
@@ -171,5 +178,156 @@ public class Qwen25OmniAudioChatTests
 
         Console.Error.WriteLine($"  top-5 log-probabilities: max |d| {worstLogprob:G3}");
         Assert.True(worstLogprob < (real ? 0.05 : 2e-3), $"top-5 log-probabilities differ by up to {worstLogprob}");
+    }
+
+    /// <summary>
+    /// Video input (#964): a synthetic clip as one video part, alone or with its audio track interleaved (<c>use_audio_in_video</c>) in 2-s chunks, compared
+    /// with <c>qwen25_omni_reference.py ref ... --video-frames</c>: prompt ids (the processor's expansion), TMRoPE positions (<c>get_rope_index</c>), the
+    /// vision tower's video rows (slice by slice), the audio rows and greedy ids. <c>video_audio_slow</c> (0.5 frames per second, 5 frames padded to 6) has
+    /// slices that transformers' chunking splits between two audio chunks.
+    /// </summary>
+    [Theory]
+    [InlineData("video")]
+    [InlineData("video_audio")]
+    [InlineData("video_audio_slow")]
+    public async Task Chat_with_video_matches_transformers(string name)
+    {
+        var (dir, refs) = Paths("tiny");
+        string json = Path.Combine(refs, name + ".json");
+        Assert.SkipUnless(File.Exists(json) && File.Exists(Path.Combine(dir, "config.json")), $"Qwen2.5-Omni tiny checkpoint or reference '{name}' not available");
+        var ct = TestContext.Current.CancellationToken;
+        var reference = JsonDocument.Parse(File.ReadAllText(json)).RootElement;
+        int[] Ints(JsonElement e) => [.. e.EnumerateArray().Select(x => x.GetInt32())];
+        var expectedIds = Ints(reference.GetProperty("prompt_ids"));
+        var expectedPositions = reference.GetProperty("positions").EnumerateArray().Select(Ints).ToArray();
+        var generated = Ints(reference.GetProperty("generated_ids"));
+        var v = reference.GetProperty("video");
+        int frameCount = v.GetProperty("frames").GetInt32();
+        int width = v.GetProperty("width").GetInt32();
+        int height = v.GetProperty("height").GetInt32();
+        bool inVideo = v.GetProperty("audio_in_video").GetBoolean();
+
+        using var model = LlmModel.Load(TestHost.Loader, dir, new LlmLoadOptions { Devices = [Env.Cpu()], ContextLength = 2048 });
+        using var audio = model.CreateAudioPrompts();
+        using var images = new ImagePrompts(model.CreateVisionEncoder(), model.Tokenizer, ownsEncoder: true);
+        Assert.True(images.Encoder.Parameters.TakesAudioInVideo);
+        using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 1, mediaInput: true), model.Tokenizer);
+        var service = new ModelService(engine, model.ChatTemplate, new ModelServiceOptions { ModelName = "qwen2.5-omni" }, images, audio);
+        Assert.True(service.SupportsAudioInVideo);
+        // The processor's resize (torchvision's antialiased bicubic on uint8 frames, fixed-point weights): ours against its frames, recovered from its
+        // patches. The shared image resize computes in float, so upscaled frames differ by a level or two in about 1 % of the bytes.
+        int resizedWidth = v.GetProperty("resized_width").GetInt32();
+        int resizedHeight = v.GetProperty("resized_height").GetInt32();
+        var original = Frames(Path.Combine(refs, name + ".video.rgb"), frameCount, width, height);
+        var resized = Frames(Path.Combine(refs, name + ".video.resized.rgb"), frameCount, resizedWidth, resizedHeight);
+        var p = images.Encoder.Parameters;
+        var slicesFromOriginal = images.Encoder.Preprocessor.ProcessVideo(new VideoInput(original, v.GetProperty("fps").GetDouble())).Slices;
+        Assert.All(slicesFromOriginal, s => Assert.Equal((resizedWidth, resizedHeight), (s.Width, s.Height)));
+        int differing = 0;
+        int largest = 0;
+        for (int f = 0; f < frameCount; f++)
+        {
+            var ours = VisionPreprocessor.Resize(original[f].Rgb.ToArray(), width, height, resizedWidth, resizedHeight, p.ResizeFilter,
+                p.ResizePassOrder == VisionParameters.PillowResizePassOrder);
+            var theirs = resized[f].Rgb.Span;
+            for (int i = 0; i < ours.Length; i++)
+            {
+                int d = Math.Abs(ours[i] - theirs[i]);
+                differing += d > 0 ? 1 : 0;
+                largest = Math.Max(largest, d);
+            }
+        }
+
+        double share = differing / (double)(frameCount * resizedWidth * resizedHeight * 3);
+        Console.Error.WriteLine($"Qwen2.5-Omni tiny {name}: resized frames differ in {share:P2} of the bytes, by at most {largest}");
+        Assert.True(largest <= 2 && share < 0.05, $"resized frames differ in {share:P2} of the bytes, by up to {largest}");
+
+        // The rest runs on the processor's resized frames, so the tower and the answer see the same pixels as the reference.
+        var video = new VideoInput(resized, v.GetProperty("fps").GetDouble())
+        {
+            Audio = inVideo ? Sharplight.Audio.WavFile.Read(new MemoryStream(File.ReadAllBytes(Path.Combine(refs, name + ".wav")))) : null,
+        };
+        var chat = new ChatRequest
+        {
+            Messages = [new ChatTurn("user", Parts: [ChatPart.FromText(reference.GetProperty("question").GetString()!), ChatPart.FromVideo(VideoData.FromFrames(video))])],
+            Sampling = SamplingParams.GreedyDefault, MaxTokens = generated.Length,
+        };
+
+        // Prompt: the template's text, then the video (and its track) expanded as the processor does, as ModelService expands it.
+        var prompt = service.BuildPrompt(chat);
+        Assert.Equal(reference.GetProperty("prompt_text").GetString(), prompt.Text);
+        var track = Assert.Single(prompt.Videos).Audio;
+        Assert.Equal(inVideo, track is not null);
+        var request = images.WithImages(new GenerationRequest { PromptTokens = prompt.Tokens }, prompt.Images, prompt.Videos, [track is null ? 0 : audio.RowsFor(track)]);
+        request = audio.WithVideoAudio(audio.WithAudio(request, prompt.Audio), track is null ? [] : [track]);
+        Assert.Equal(expectedIds.Length, service.CountTokens(chat));
+
+        // Video rows carry token 0 in the engine's prompt (their embeddings replace them), the processor's <|VIDEO|>: compare the rest.
+        var tokens = request.PromptTokens.ToArray();
+        int videoToken = model.Tokenizer.TokenId("<|VIDEO|>")!.Value;
+        var videoMedia = request.PromptMedia.Where(m => m.Content is ImageMedia).ToList();
+        foreach (var m in videoMedia)
+        {
+            tokens.AsSpan(m.Start, m.Content.Rows).Fill(videoToken);
+        }
+
+        Assert.Equal(expectedIds, tokens);
+        int n = expectedIds.Length;
+        var positions = request.PromptPositions.ToArray();
+        int axes = positions.Length / n;
+        for (int a = 0; a < 3; a++)
+        {
+            Assert.Equal(expectedPositions[a], Enumerable.Range(0, n).Select(i => positions[(i * axes) + a]));
+        }
+
+        Assert.Equal(expectedPositions.Max(p => p.Max()) + 1, request.NextPosition);
+        int[] grid = Ints(v.GetProperty("grid_thw"));
+        var slices = videoMedia.Select(m => ((ImageMedia)m.Content).Image).Distinct().ToList();
+        Assert.Equal(grid[0], slices.Count);
+        Assert.All(slices, s => Assert.Equal((grid[1], grid[2]), (s.GridHeight, s.GridWidth)));
+
+        // The video rows, slice after slice (split slices' parts in prompt order give each slice's rows in order).
+        var videoRows = images.Encode([.. videoMedia.Select(m => m.Content)]).SelectMany(r => r).ToArray();
+        double videoErr = RelativeRms(videoRows, Path.Combine(refs, name + ".video.f32"));
+        Console.Error.WriteLine($"Qwen2.5-Omni tiny {name}: {slices.Count} slices, {videoMedia.Count} video media, video rows relative RMS {videoErr:G3}");
+        Assert.True(videoErr < 1e-5, $"video rows relative RMS {videoErr}");
+        if (inVideo)
+        {
+            var audioMedia = request.PromptMedia.Where(m => m.Content is AudioMedia).ToList();
+            Assert.Equal(reference.GetProperty("audio_rows").GetInt32(), audioMedia.Sum(m => m.Content.Rows));
+            var audioRows = audio.Encode([.. audioMedia.Select(m => m.Content)]).SelectMany(r => r).ToArray();
+            double audioErr = RelativeRms(audioRows, Path.Combine(refs, name + ".audio.f32"));
+            Console.Error.WriteLine($"  audio rows relative RMS {audioErr:G3}");
+            Assert.True(audioErr < 1e-5, $"audio rows relative RMS {audioErr}");
+        }
+
+        await CheckGreedyAsync(engine, model, request, reference, real: false, ct);
+    }
+
+    /// <summary>The frames of a raw uint8 RGB file (frame after frame).</summary>
+    private static List<ImageInput> Frames(string path, int count, int width, int height)
+    {
+        var rgb = File.ReadAllBytes(path);
+        int frameBytes = width * height * 3;
+        Assert.Equal(count * frameBytes, rgb.Length);
+        return [.. Enumerable.Range(0, count).Select(f => new ImageInput(width, height, rgb.AsMemory(f * frameBytes, frameBytes)))];
+    }
+
+    /// <summary>Relative RMS of <paramref name="ours"/> against the row-major f32 file <paramref name="path"/>.</summary>
+    private static double RelativeRms(float[] ours, string path)
+    {
+        var raw = File.ReadAllBytes(path);
+        Assert.Equal(ours.Length * sizeof(float), raw.Length);
+        var expected = new float[ours.Length];
+        Buffer.BlockCopy(raw, 0, expected, 0, raw.Length);
+        double err = 0;
+        double norm = 0;
+        for (int i = 0; i < ours.Length; i++)
+        {
+            err += (ours[i] - expected[i]) * (double)(ours[i] - expected[i]);
+            norm += expected[i] * (double)expected[i];
+        }
+
+        return Math.Sqrt(err / norm);
     }
 }

@@ -1,98 +1,163 @@
 name: Prerelease feed
 
-# Publishes the prerelease packages (0.x.y-alpha.g<commit>) of every green CI run on main to the GitHub Packages NuGet feed of the
-# repository owner (docs/releasing.md, "Prerelease feed"). Runs after a CI run (ci.yml) finished: only a successful push run of main
-# publishes, and it packs exactly that run's commit with the native libraries that run built and tested (its native-audio-* and
-# native-ffmpeg-* artifacts), so no macOS runner is needed here. Never from forks, pull requests, other branches or release/*
-# (release branches publish to nuget.org from packages.yml).
+# Prerelease packages of main (docs/releasing.md, "Prerelease feed"), packed from a green CI push run of main with the native
+# libraries that run built and tested (its native-audio-* and native-ffmpeg-* artifacts), so no macOS runner is needed here.
+#
+#   workflow_run      every green CI push run of main → GitHub Packages, nbgv's version 0.6.<height>-alpha.g<commit>
+#   schedule (daily)  the newest green CI push run of main → nuget.org, 0.6.0-alpha.<height> (#1061); skipped when that
+#                     version is on nuget.org already (no main commit since)
+#   workflow_dispatch the same as the schedule, from main only, when `publish-nuget-org` is ticked; otherwise a dry run that packs
+#                     the nuget.org packages as an artifact and publishes nothing
+#
+# nuget.org versions are permanent and listed, hence one publication a day at most and a version that sorts above 0.5.x / 0.3.x and
+# below 0.6.0 (tools/prerelease-target.sh). nuget.org trusted publishing needs a policy for this workflow file (prerelease.yml,
+# environment nuget) next to packages.yml's. Never from forks, pull requests, other branches or release/* (release branches publish
+# their releases from packages.yml).
 #
 # Until #891 job `prerelease` of packages.yml published a main commit only when ci.yml's run of the same commit succeeded. Both
 # workflows skip intermediate main commits independently (one running + one pending run per group, #750 / #812), so they rarely
 # picked the same commit: on 2026-12-02 (07:45-18:00 UTC, 100 main pushes) 4 CI runs were green and none of them was published.
 #
-# Only the workflow file on the default branch (main) is used for workflow_run triggers; manual runs publish nothing.
+# workflow_run and schedule use the workflow file on the default branch (main).
 
 on:
   workflow_run:
     workflows: [CI]
     types: [completed]
     branches: [main]
+  schedule:
+    - cron: '17 3 * * *' # daily, 03:17 UTC
+  workflow_dispatch:
+    inputs:
+      publish-nuget-org:
+        description: Publish the newest green main commit to nuget.org (main only; unticked = dry run, packages as artifact)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
-# One publication at a time; GitHub replaces the pending one, so a burst of green runs publishes the running and the newest one.
+# One publication per feed at a time; GitHub replaces the pending one, so a burst of green runs publishes the running and the newest
+# one. The nuget.org runs have a group of their own, so a green CI run never cancels a pending scheduled publication.
 concurrency:
-  group: prerelease-feed
+  group: prerelease-feed-${{ github.event_name == 'workflow_run' && 'github' || 'nuget-org' }}
   cancel-in-progress: false
 
 jobs:
-  prerelease:
+  pack:
     if: >-
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_branch == 'main' &&
-      github.event.workflow_run.head_repository.full_name == github.repository &&
-      !github.event.repository.fork
+      !github.event.repository.fork && (
+        github.event_name != 'workflow_run' || (
+          github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.event == 'push' &&
+          github.event.workflow_run.head_branch == 'main' &&
+          github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read # download the native artifacts of the CI run
+      actions: read # find the CI run and download its native artifacts
       packages: write # push to the owner's GitHub Packages feed with GITHUB_TOKEN
+    outputs:
+      feed: ${{ steps.target.outputs.feed }}
+      version: ${{ steps.target.outputs.version }}
+      skip: ${{ steps.target.outputs.skip }}
     steps:
+      # The CI run to pack: the triggering one, or for the schedule / a manual run the newest green push run of main.
+      - name: CI run
+        id: run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_RUN_ID: ${{ github.event.workflow_run.id }}
+          EVENT_SHA: ${{ github.event.workflow_run.head_sha }}
+          EVENT_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
+            id=$EVENT_RUN_ID sha=$EVENT_SHA url=$EVENT_URL
+          else
+            read -r id sha url < <(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --event push --status success \
+              --limit 1 --json databaseId,headSha,url --jq '.[0] | "\(.databaseId) \(.headSha) \(.url)"')
+            if [ -z "$id" ] || [ "$id" = null ]; then echo "::error::no green CI push run of main found"; exit 1; fi
+          fi
+          echo "CI run $id ($url), commit $sha"
+          { echo "id=$id"; echo "sha=$sha"; echo "url=$url"; } >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ steps.run.outputs.sha }}
           fetch-depth: 0 # Nerdbank.GitVersioning needs the history to compute the version height
 
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '11.0.x'
-
-      # The native libraries Sharplight.Audio and Sharplight.Video pack, as built by the CI run (native.yml) for this commit.
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: native-audio-*
-          merge-multiple: true
-          path: native/sharplight_audio/out
-          run-id: ${{ github.event.workflow_run.id }}
-          github-token: ${{ github.token }}
-
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: native-ffmpeg-*
-          merge-multiple: true
-          path: native/ffmpeg/out
-          run-id: ${{ github.event.workflow_run.id }}
-          github-token: ${{ github.token }}
-
-      # GITHUB_REF is refs/heads/main for workflow_run events, so the version is main's prerelease version of the checked-out
-      # commit (not a public release), the same one packages.yml's artifact of that commit has.
+      # GITHUB_REF is refs/heads/main for workflow_run and schedule events, so the version is main's prerelease version of the
+      # checked-out commit (not a public release).
       - name: Version
         id: nbgv
         uses: dotnet/nbgv@v0.4
         with:
           setAllVars: true
 
+      # Feed and package version; for nuget.org also whether that version is published already.
+      - name: Target
+        id: target
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          PUBLISH_NUGET_ORG: ${{ inputs.publish-nuget-org }}
+          MAJOR_MINOR: ${{ steps.nbgv.outputs.MajorMinorVersion }}
+          HEIGHT: ${{ steps.nbgv.outputs.VersionHeight }}
+          PRERELEASE: ${{ steps.nbgv.outputs.PrereleaseVersion }}
+          NBGV_VERSION: ${{ steps.nbgv.outputs.NuGetPackageVersion }}
+        run: bash tools/prerelease-target.sh
+
+      - uses: actions/setup-dotnet@v4
+        if: steps.target.outputs.skip != 'true'
+        with:
+          dotnet-version: '11.0.x'
+
+      # The native libraries Sharplight.Audio and Sharplight.Video pack, as built by the CI run (native.yml) for this commit.
+      - uses: actions/download-artifact@v4
+        if: steps.target.outputs.skip != 'true'
+        with:
+          pattern: native-audio-*
+          merge-multiple: true
+          path: native/sharplight_audio/out
+          run-id: ${{ steps.run.outputs.id }}
+          github-token: ${{ github.token }}
+
+      - uses: actions/download-artifact@v4
+        if: steps.target.outputs.skip != 'true'
+        with:
+          pattern: native-ffmpeg-*
+          merge-multiple: true
+          path: native/ffmpeg/out
+          run-id: ${{ steps.run.outputs.id }}
+          github-token: ${{ github.token }}
+
       - name: Restore
+        if: steps.target.outputs.skip != 'true'
         run: dotnet restore Sharplight.slnx
 
       # As in packages.yml: no Sharplight.Video without the FFmpeg libraries of every platform, and `dotnet pack` fails on an API
-      # break against the last published version that api/suppressions does not list.
+      # break against the last published version (api/ApiCompat.props) that api/suppressions does not list.
       - name: Build
+        if: steps.target.outputs.skip != 'true'
         run: dotnet build Sharplight.slnx -c Release --no-restore -p:SharplightRequireFfmpeg=true
 
+      # nuget.org builds get the clean version through SharplightPackageVersion (Directory.Build.targets); GitHub Packages keeps nbgv's.
       - name: Pack
-        run: dotnet pack Sharplight.slnx -c Release --no-build -o artifacts/packages
+        if: steps.target.outputs.skip != 'true'
+        env:
+          VERSION_ARG: ${{ steps.target.outputs.feed != 'github' && format('-p:SharplightPackageVersion={0}', steps.target.outputs.version) || '' }}
+        run: dotnet pack Sharplight.slnx -c Release --no-build -o artifacts/packages $VERSION_ARG
 
       - uses: actions/upload-artifact@v4
+        if: steps.target.outputs.skip != 'true'
         with:
-          name: packages-${{ steps.nbgv.outputs.NuGetPackageVersion }}
+          name: packages-${{ steps.target.outputs.version }}
           path: artifacts/packages
           if-no-files-found: error
 
       # GitHub Packages has no symbol server: only the .nupkg files are pushed.
-      - name: Push
+      - name: Push to GitHub Packages
+        if: steps.target.outputs.feed == 'github'
         run: >
           dotnet nuget push "artifacts/packages/*.nupkg"
           --api-key "${{ github.token }}"
@@ -101,5 +166,56 @@ jobs:
           --no-symbols
 
       - name: Summary
+        env:
+          FEED: ${{ steps.target.outputs.feed }}
+          VERSION: ${{ steps.target.outputs.version }}
+          SKIP: ${{ steps.target.outputs.skip }}
+          SHA: ${{ steps.run.outputs.sha }}
+          URL: ${{ steps.run.outputs.url }}
         run: |
-          echo "Published ${{ steps.nbgv.outputs.NuGetPackageVersion }} (commit ${{ github.event.workflow_run.head_sha }}, CI run ${{ github.event.workflow_run.html_url }})" >> "$GITHUB_STEP_SUMMARY"
+          case "$FEED/$SKIP" in
+            github/*) line="Published $VERSION to GitHub Packages" ;;
+            nuget.org/true) line="$VERSION is on nuget.org already; nothing to publish" ;;
+            nuget.org/*) line="Packed $VERSION for nuget.org (job publish-nuget-org pushes it)" ;;
+            *) line="Dry run: packed $VERSION (artifact packages-$VERSION), published nothing" ;;
+          esac
+          echo "$line (commit $SHA, CI run $URL)" >> "$GITHUB_STEP_SUMMARY"
+
+  publish-nuget-org:
+    needs: pack
+    if: needs.pack.outputs.feed == 'nuget.org' && needs.pack.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    environment: nuget
+    permissions:
+      id-token: write # nuget.org trusted publishing (OIDC); policy: this repository, workflow prerelease.yml, environment nuget
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-${{ needs.pack.outputs.version }}
+          path: packages
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: nuget.org login (trusted publishing)
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ vars.NUGET_USER }}
+
+      # As in packages.yml: nuget.org rejects packages above 250 MB (Sharplight.Cuda.Blas carries cuBLASLt, ~375 MB); those are
+      # skipped with a warning instead of failing the push of every package after them.
+      - name: Push
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          limit=$((250 * 1024 * 1024))
+          for package in packages/*.nupkg; do
+            if [ "$(stat -c %s "$package")" -gt "$limit" ]; then
+              echo "::warning::$(basename "$package") exceeds nuget.org's 250 MB limit; not pushed"
+              continue
+            fi
+            dotnet nuget push "$package" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+          done
+          echo "Published ${{ needs.pack.outputs.version }} to nuget.org" >> "$GITHUB_STEP_SUMMARY"

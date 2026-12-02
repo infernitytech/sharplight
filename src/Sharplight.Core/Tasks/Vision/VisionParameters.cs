@@ -511,6 +511,46 @@ public sealed record VisionParameters
     public string ImagePrompt { get; init; } = "";
 
     /// <summary>
+    /// Text of the prompt placeholder that expands to a video's rows (key <c>video.token</c>: Qwen2-VL / Qwen2.5-VL <c>&lt;|video_pad|&gt;</c>, Qwen2.5-Omni
+    /// <c>&lt;|VIDEO|&gt;</c>); empty when the model takes no video. A video is its frames in groups of <see cref="TemporalPatchSize"/> (one slice each, encoded
+    /// like an image of those frames, <see cref="VisionPreprocessor.ProcessVideo"/>); the slices' rows follow each other, slice by slice.
+    /// </summary>
+    public string VideoToken { get; init; } = "";
+    /// <summary>Lower bound of a resized video frame's area in pixels (key <c>video.min_pixels</c>; the Qwen2-VL video processor's 128 · 28²).</summary>
+    public long VideoMinPixels { get; init; } = DefaultVideoMinPixels;
+    /// <summary>Upper bound of a resized video frame's area in pixels (key <c>video.max_pixels</c>; the Qwen2-VL video processor's 768 · 28²).</summary>
+    public long VideoMaxPixels { get; init; } = DefaultVideoMaxPixels;
+    /// <summary>
+    /// M-RoPE time positions per second of video (key <c>video.positions_per_second</c>): slice t of a video whose slices last s seconds takes time position
+    /// ⌊t · s · this⌋ (float32, as transformers; Qwen2.5-VL's <c>tokens_per_second</c>, Qwen2.5-Omni's <c>position_id_per_seconds</c>); 0 gives slice t the
+    /// time position t (Qwen2-VL).
+    /// </summary>
+    public float VideoPositionsPerSecond { get; init; }
+    /// <summary>
+    /// A video's audio track interleaved with its rows (Qwen2.5-Omni's <c>use_audio_in_video</c>, keys <c>video.audio.*</c>): the chunk length in
+    /// seconds (<c>seconds_per_chunk</c>); 0 when the model takes no audio in video. See <see cref="Architectures.Qwen35Multimodal"/>.
+    /// </summary>
+    public float VideoAudioChunkSeconds { get; init; }
+    /// <summary>The token that opens a video's interleaved video / audio rows (key <c>video.audio.begin_token</c>, Qwen2.5-Omni <c>&lt;|audio_bos|&gt;</c>).</summary>
+    public string VideoAudioBeginToken { get; init; } = "";
+    /// <summary>The token that closes a video's interleaved video / audio rows (key <c>video.audio.end_token</c>, Qwen2.5-Omni <c>&lt;|audio_eos|&gt;</c>).</summary>
+    public string VideoAudioEndToken { get; init; } = "";
+    /// <summary>The placeholder token of one audio row inside a video (key <c>video.audio.row_token</c>, Qwen2.5-Omni <c>&lt;|AUDIO|&gt;</c>).</summary>
+    public string VideoAudioRowToken { get; init; } = "";
+
+    /// <summary>The Qwen2-VL video processor's lower frame bound, 128 · 28² pixels.</summary>
+    public const long DefaultVideoMinPixels = 128L * 28 * 28;
+
+    /// <summary>The Qwen2-VL video processor's upper frame bound, 768 · 28² pixels.</summary>
+    public const long DefaultVideoMaxPixels = 768L * 28 * 28;
+
+    /// <summary>Whether the model takes video (a <see cref="VideoToken"/>).</summary>
+    public bool TakesVideo => VideoToken.Length > 0;
+
+    /// <summary>Whether the model takes a video's audio track interleaved with its rows (<see cref="VideoAudioChunkSeconds"/>).</summary>
+    public bool TakesAudioInVideo => TakesVideo && VideoAudioChunkSeconds > 0;
+
+    /// <summary>
     /// <paramref name="prompt"/> with every <see cref="ImagePlaceholder"/> replaced by <see cref="ImageToken"/>, as the model's processor
     /// replaces the template's placeholder text before tokenization; unchanged without an <see cref="ImagePlaceholder"/>.
     /// </summary>
@@ -689,6 +729,14 @@ public sealed record VisionParameters
             ImageToken = Get("image_token", DefaultImageToken),
             ImagePlaceholder = Get("image_placeholder", ""),
             ImagePrompt = Get("image_prompt", ""),
+            VideoToken = Get("video.token", ""),
+            VideoMinPixels = Get("video.min_pixels", DefaultVideoMinPixels),
+            VideoMaxPixels = Get("video.max_pixels", DefaultVideoMaxPixels),
+            VideoPositionsPerSecond = Get("video.positions_per_second", 0f),
+            VideoAudioChunkSeconds = Get("video.audio.chunk_seconds", 0f),
+            VideoAudioBeginToken = Get("video.audio.begin_token", ""),
+            VideoAudioEndToken = Get("video.audio.end_token", ""),
+            VideoAudioRowToken = Get("video.audio.row_token", ""),
             DeepstackLayers = Get("deepstack_layers", Array.Empty<int>()),
             VitMergerLayer = Get("vit_merger.layer", -1),
             ResamplerQueries = Get("resampler.queries", 0),
@@ -945,6 +993,22 @@ public sealed record VisionParameters
         if (ImagePrompt.Length > 0)
         {
             Set("image_prompt", ImagePrompt);
+        }
+
+        if (TakesVideo)
+        {
+            Set("video.token", VideoToken);
+            Set("video.min_pixels", VideoMinPixels);
+            Set("video.max_pixels", VideoMaxPixels);
+            Set("video.positions_per_second", VideoPositionsPerSecond);
+        }
+
+        if (VideoAudioChunkSeconds > 0)
+        {
+            Set("video.audio.chunk_seconds", VideoAudioChunkSeconds);
+            Set("video.audio.begin_token", VideoAudioBeginToken);
+            Set("video.audio.end_token", VideoAudioEndToken);
+            Set("video.audio.row_token", VideoAudioRowToken);
         }
 
         if (DeepstackLayers.Length > 0)

@@ -65,6 +65,60 @@ public sealed class SlangWorkerPoolTests
     }
 
     [Fact]
+    public void Shutdown_WaitsForRunningJobsAndFailsTheRest()
+    {
+        // Process exit (#853): no Slang work may run after Shutdown returns, and no waiter may hang on a queued compile.
+        var pool = new SlangWorkerPool(1, 60_000);
+        using var started = new ManualResetEventSlim();
+        int finished = 0;
+        pool.Enqueue(
+            () =>
+            {
+                started.Set();
+                Thread.Sleep(300);
+                Volatile.Write(ref finished, 1);
+            },
+            _ => { });
+        Assert.True(started.Wait(TimeSpan.FromSeconds(60)));
+        Exception? queuedError = null;
+        bool queuedRan = false;
+        pool.Enqueue(() => queuedRan = true, e => queuedError = e);
+
+        Assert.True(pool.Shutdown(TimeSpan.FromSeconds(30)));
+        Assert.Equal(1, Volatile.Read(ref finished));
+        Assert.True(pool.IsShutDown);
+        Assert.IsType<OperationCanceledException>(queuedError);
+
+        Exception? laterError = null;
+        bool laterRan = false;
+        pool.Enqueue(() => laterRan = true, e => laterError = e);
+        Assert.IsType<OperationCanceledException>(laterError);
+        SpinWait.SpinUntil(() => pool.Workers == 0, TimeSpan.FromSeconds(10));
+        Assert.Equal(0, pool.Workers);
+        Assert.False(queuedRan);
+        Assert.False(laterRan);
+    }
+
+    [Fact]
+    public void Shutdown_ReturnsFalseWhenAJobOutlastsTheWait()
+    {
+        var pool = new SlangWorkerPool(1, 60_000);
+        using var started = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        pool.Enqueue(
+            () =>
+            {
+                started.Set();
+                release.Wait();
+            },
+            _ => { });
+        Assert.True(started.Wait(TimeSpan.FromSeconds(60)));
+        Assert.False(pool.Shutdown(TimeSpan.FromMilliseconds(50)));
+        release.Set();
+        Assert.True(pool.Shutdown(TimeSpan.FromSeconds(30)));
+    }
+
+    [Fact]
     public void SessionsBelongToWorkers()
     {
         Assert.Throws<InvalidOperationException>(() => SlangWorkerPool.Session);

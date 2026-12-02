@@ -39,7 +39,24 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
 
     /// <inheritdoc/>
     public MultimodalPrompt Assemble(MultimodalContext context, ReadOnlySpan<int> tokens, IReadOnlyList<PreprocessedImage> images, int startPosition)
+        => Assemble(context, tokens, images, [], startPosition);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Videos (M-RoPE towers with <see cref="VisionParameters.VideoToken"/>: Qwen2-VL, Qwen2.5-VL, Qwen2.5-Omni) lay out their slices' rows one after the other
+    /// from the placeholder's position p, slice t's row (r, c) at (p + T(t), p + r, p + c) with the time position T(t) of
+    /// <see cref="VisionParameters.VideoPositionsPerSecond"/>; text continues after the largest position. With an audio track (Qwen2.5-Omni's
+    /// <c>use_audio_in_video</c>, transformers' <c>get_rope_index</c> and the processor's <c>replace_video_with_audio_token</c>) the placeholder becomes
+    /// begin token + interleaved chunks + end token: the begin token shares the previous row's position (the template's <c>&lt;|vision_bos|&gt;</c>), the
+    /// frames' rows and the audio rows (audio row k at p + k on every axis) are cut into chunks of <see cref="VisionParameters.VideoAudioChunkSeconds"/> ·
+    /// positions per second by time position (transformers' <c>get_chunked_index</c>, which moves to the next chunk by one at most per row, so a slice can
+    /// be split), alternating video chunk j, audio chunk j; the end token and the next row (the template's <c>&lt;|vision_eos|&gt;</c>) take the last
+    /// chunk's largest position + 1.
+    /// </remarks>
+    public MultimodalPrompt Assemble(MultimodalContext context, ReadOnlySpan<int> tokens, IReadOnlyList<PreprocessedImage> images,
+        IReadOnlyList<PreprocessedVideo> videos, int startPosition)
     {
+        ArgumentNullException.ThrowIfNull(videos);
         var vision = VisionParameters.Of(context.Model);
         string imageToken = vision?.ImageToken ?? VisionParameters.DefaultImageToken;
         bool sequential = vision?.ImagePositions == VisionParameters.SequentialImagePositions;
@@ -62,10 +79,45 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
             throw new ArgumentException($"The prompt has {placeholders} {imageToken} placeholder(s) but {images.Count} image(s) were given.");
         }
 
-        int rows = tokens.Length - placeholders;
+        int videoPad = -1;
+        if (videos.Count > 0)
+        {
+            if (vision is not { TakesVideo: true } || sequential || grouped || axes < 3 || vision.TileLayout.Length > 0 || vision.RowSeparator
+                || vision.ImageBoundary || vision.ImageAttention == VisionParameters.PrefixImageAttention)
+            {
+                throw new NotSupportedException("This model takes no video input.");
+            }
+
+            videoPad = context.RequireToken(vision.VideoToken);
+            int videoPlaceholders = 0;
+            foreach (var t in tokens)
+            {
+                if (t == videoPad)
+                {
+                    videoPlaceholders++;
+                }
+            }
+
+            if (videoPlaceholders != videos.Count)
+            {
+                throw new ArgumentException($"The prompt has {videoPlaceholders} {vision.VideoToken} placeholder(s) but {videos.Count} video(s) were given.");
+            }
+
+            if (videos.Any(v => v.AudioRows > 0) && !vision.TakesAudioInVideo)
+            {
+                throw new NotSupportedException("This model takes no audio in video.");
+            }
+        }
+
+        int rows = tokens.Length - placeholders - videos.Count;
         foreach (var im in images)
         {
             rows += im.TokenCount;
+        }
+
+        foreach (var v in videos)
+        {
+            rows += v.Rows + (v.AudioRows > 0 ? v.AudioRows + 2 : 0);
         }
 
         if (vision?.ImageAttention == VisionParameters.PrefixImageAttention)
@@ -97,8 +149,18 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
         int r = 0;
         int next = startPosition;
         int img = 0;
+        int video = 0;
+        int sliceIndex = images.Count;
         foreach (var t in tokens)
         {
+            if (t == videoPad)
+            {
+                var v = videos[video++];
+                (r, next) = LayOutVideo(vision!, context, v, sliceIndex, r, next, toks, imageIndex, imageRow, pos, axes);
+                sliceIndex += v.Slices.Count;
+                continue;
+            }
+
             if (t != imagePad)
             {
                 toks[r] = t;
@@ -164,6 +226,142 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
         {
             Tokens = toks, ImageIndex = imageIndex, ImageRow = imageRow, Positions = pos, PositionAxes = axes, NextPosition = next, MediaWeights = mediaWeights,
         };
+    }
+
+    /// <summary>
+    /// Lays out a video's rows from row <paramref name="r"/> at position <paramref name="next"/> (see the remarks of <see cref="Assemble(MultimodalContext,
+    /// ReadOnlySpan{int}, IReadOnlyList{PreprocessedImage}, IReadOnlyList{PreprocessedVideo}, int)"/>); returns the next row and position.
+    /// </summary>
+    private static (int Row, int Next) LayOutVideo(VisionParameters vision, MultimodalContext context, PreprocessedVideo video, int firstSlice, int r, int next,
+        int[] toks, int[] imageIndex, int[] imageRow, int[] pos, int axes)
+    {
+        // The frames' rows: (slice, row in slice, time, height, width offsets from the first position).
+        var frameRows = new List<(int Slice, int Row, int T, int H, int W)>(video.Rows);
+        for (int s = 0; s < video.Slices.Count; s++)
+        {
+            var slice = video.Slices[s];
+            int time = TimePosition(vision, s, video.SecondsPerSlice);
+            for (int i = 0; i < slice.TokenCount; i++)
+            {
+                frameRows.Add((s, i, time, i / slice.MergedWidth, i % slice.MergedWidth));
+            }
+        }
+
+        void Frame(int k, int start)
+        {
+            var f = frameRows[k];
+            toks[r] = 0;
+            imageIndex[r] = firstSlice + f.Slice;
+            imageRow[r] = f.Row;
+            pos[r * axes] = start + f.T;
+            pos[r * axes + 1] = start + f.H;
+            pos[r * axes + 2] = start + f.W;
+            r++;
+        }
+
+        void Text(int token, int position)
+        {
+            toks[r] = token;
+            imageIndex[r] = -1;
+            imageRow[r] = -1;
+            for (int a = 0; a < 3; a++)
+            {
+                pos[r * axes + a] = position;
+            }
+
+            r++;
+        }
+
+        if (video.AudioRows == 0)
+        {
+            int largest = 0;
+            for (int k = 0; k < frameRows.Count; k++)
+            {
+                Frame(k, next);
+                largest = Math.Max(largest, Math.Max(frameRows[k].T, Math.Max(frameRows[k].H, frameRows[k].W)));
+            }
+
+            return (r, next + largest + 1);
+        }
+
+        int begin = context.RequireToken(vision.VideoAudioBeginToken);
+        int end = context.RequireToken(vision.VideoAudioEndToken);
+        int audioRow = context.RequireToken(vision.VideoAudioRowToken);
+        // The begin token shares the position of the row before (the template's vision begin token).
+        int beginPosition = r > 0 ? next - 1 : next;
+        Text(begin, beginPosition);
+        int st = beginPosition + 1;
+        int perChunk = (int)(vision.VideoPositionsPerSecond * vision.VideoAudioChunkSeconds);
+        var videoChunks = ChunkedIndex(frameRows.Select(f => f.T).ToArray(), perChunk);
+        var audioChunks = ChunkedIndex([.. Enumerable.Range(0, video.AudioRows)], perChunk);
+        int lastLargest = st - 1;
+        for (int j = 0; j < Math.Max(videoChunks.Count, audioChunks.Count); j++)
+        {
+            if (j < videoChunks.Count)
+            {
+                var (from, to) = videoChunks[j];
+                lastLargest = int.MinValue;
+                for (int k = from; k < to; k++)
+                {
+                    Frame(k, st);
+                    lastLargest = Math.Max(lastLargest, st + Math.Max(frameRows[k].T, Math.Max(frameRows[k].H, frameRows[k].W)));
+                }
+            }
+
+            if (j < audioChunks.Count)
+            {
+                var (from, to) = audioChunks[j];
+                for (int k = from; k < to; k++)
+                {
+                    Text(audioRow, st + k);
+                }
+
+                lastLargest = st + to - 1;
+            }
+        }
+
+        // The end token and the row after it (the template's vision end token) take the last chunk's largest position + 1.
+        Text(end, lastLargest + 1);
+        return (r, lastLargest + 1);
+    }
+
+    /// <summary>
+    /// The M-RoPE time position of slice <paramref name="slice"/>: ⌊slice · seconds · positions per second⌋ in float32 (transformers' <c>.long()</c> of a
+    /// float32 tensor), or the slice index without <see cref="VisionParameters.VideoPositionsPerSecond"/>.
+    /// </summary>
+    private static int TimePosition(VisionParameters vision, int slice, float secondsPerSlice)
+    {
+        if (vision.VideoPositionsPerSecond <= 0)
+        {
+            return slice;
+        }
+
+        float t = slice * secondsPerSlice;
+        t *= vision.VideoPositionsPerSecond;
+        return (int)t;
+    }
+
+    /// <summary>
+    /// transformers' <c>get_chunked_index</c>: (start, end) ranges of <paramref name="values"/> (non-decreasing) such that range j starts at the first value
+    /// ≥ j · <paramref name="perChunk"/> after range j − 1's start; the chunk advances by one per value at most.
+    /// </summary>
+    internal static List<(int Start, int End)> ChunkedIndex(int[] values, int perChunk)
+    {
+        var chunks = new List<(int, int)>();
+        int start = 0;
+        int current = 1;
+        for (int i = 0; i < values.Length; i++)
+        {
+            if (values[i] >= current * perChunk)
+            {
+                chunks.Add((start, i));
+                start = i;
+                current++;
+            }
+        }
+
+        chunks.Add((start, values.Length));
+        return chunks;
     }
 
     /// <summary>
