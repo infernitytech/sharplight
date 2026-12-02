@@ -6589,8 +6589,19 @@ GLiNER models (the `gliner` package's span models: urchade/gliner_small-v2.1, -m
   repositories have no tokenizer, so each installs its backbone's `config.json` and `spm.model` as a companion folder beside the model folder,
   named like the backbone repository (`besideVariantFolder`, docs/verified-catalog.md). Studio's library maps a model with the `extract_entities`
   graph to `entity-extraction` and its *Classify* page has an *Entity extraction* mode (entity types typed by the user, threshold, nested, multi-label).
-- **Not supported yet**: token-level models (knowledgator gliner-multitask-*, `span_mode` `token_level`), bi-encoders (`labels_encoder`),
-  `fuse_layers`, post-fusion layers, other subtoken poolings and word splitters, more than one LSTM layer.
+- **Token-level models** (#831, `span_mode` `token_level`: knowledgator/gliner-multitask-large-v0.5 and -v1.0, `UniEncoderTokenModel`):
+  the same prompt, words, projection and LSTM, no prompt MLP; the `Scorer` (`scorer.proj_token` / `proj_label` [2D, D], `out_mlp` [4D, 3D] →
+  ReLU → [3, 4D]) gives start / end / inside logits per word and type. The importer stores `out_mlp.0`'s three column blocks (token, label,
+  pair) as separate [4D, D] weights (`gliner.scorer.in.{token,label,pair}.weight`), so the graph runs the token and label blocks once per word /
+  type and only the pair block (`p1 ⊙ l1`) per (word, type): no [W · 64, 3D] concatenation. Graph output [W, 3 · 64] (no `spans` input).
+  The host port of `TokenDecoder` (`EntityExtractorClient.DecodeTokens`) pairs every start above the threshold with every same-type end at or
+  after it (both in (word, type) order), drops spans with an inside score below the threshold, scores a span by its minimum of start, end and
+  inside scores, then `greedy_search` as for span models. `max_width` (100 there) bounds nothing: `MaxEntityWords` is the window (`MaxWords`).
+  `represent_spans` models (token scores plus span logits) are rejected. Of the knowledgator releases, multitask-large-v0.5 and -v1.0
+  (DeBERTa-v2-xlarge) are DeBERTa models with one LSTM and no fused / post-fusion layers; gliner-llama-multitask-1B-v1.0 has a Llama encoder
+  (not supported: DeBERTa backbones only); gliner-x-* (mT5, stanza word splitter) and gliner-pii-* are span models.
+- **Not supported yet**: bi-encoders (`labels_encoder`), `fuse_layers`, post-fusion layers, other subtoken poolings and word splitters,
+  backbones other than DeBERTa-v2 / v3, more than one LSTM layer.
 
 Verification (`GlinerTests`, references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_gliner_reference.py`, gliner 0.2.30 on
 transformers 5.22.2; models in `~/models/hf/gliner` with the backbone folders `deberta-v3-small` / `mdeberta-v3-base` beside them). Six
@@ -6605,6 +6616,8 @@ largest logit; `predict_entities` at thresholds 0.5 / 0.3, flat and nested: the 
 | urchade/gliner_multi-v2.1 (mDeBERTa-v3-base) | 1.5e-5 |
 | urchade/gliner_medium-v2.1 (DeBERTa-v3-base; #833, gliner 0.2.30 on transformers 5.25) | 2.0e-6 |
 | urchade/gliner_large-v2.1 (DeBERTa-v3-large; #833) | 1.7e-6 |
+| tiny random token-level (LSTM, projection 32 → 24; also as `.slm`; #831) | 6.5e-7 |
+| knowledgator/gliner-multitask-large-v0.5 (token-level, DeBERTa-v3-large, tokenizer in the model folder; #831) | 1.8e-6 |
 
 The GPU rows of the tests (Vulkan / `SHARPLIGHT_TEST_PROVIDER=cuda`) were not run (no GPU in the session); see the follow-up issue.
 

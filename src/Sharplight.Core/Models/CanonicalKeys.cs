@@ -134,7 +134,8 @@ public static class CanonicalKeys
 
     /// <summary>
     /// Span representation of a GLiNER entity extraction head (string; see <see cref="WellKnown.ExtractEntitiesGraph"/>): "markerV0" (an MLP
-    /// each on the first and last word, concatenated, ReLU, an output MLP). Its weights are below <c>gliner.</c>.
+    /// each on the first and last word, concatenated, ReLU, an output MLP) or "token_level" (start / end / inside logits per word and type, spans
+    /// assembled on the host). Its weights are below <c>gliner.</c>.
     /// </summary>
     public const string GlinerSpanMode = "gliner.span_mode";
     /// <summary>Longest entity span in words of a GLiNER head (int, GLiNER's <c>max_width</c>).</summary>

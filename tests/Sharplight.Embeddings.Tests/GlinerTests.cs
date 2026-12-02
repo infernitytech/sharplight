@@ -10,7 +10,8 @@ namespace Sharplight.Embeddings.Tests;
 /// <c>predict_entities</c>' entities at two thresholds, flat and nested. Models in <c>~/models/hf/gliner</c> (tiny random checkpoints with and
 /// without LSTM / projection / <c>embed_ent_token</c>, urchade/gliner_small-v2.1, -medium, -large and gliner_multi-v2.1 with the tokenizers of
 /// microsoft/deberta-v3-small / -base / -large / mdeberta-v3-base in the sibling folders named like those repositories); skipped when a
-/// model is missing.
+/// model is missing. Token-level models (#831: tiny-random-gliner-token, knowledgator/gliner-multitask-large-v0.5 with its own tokenizer files)
+/// compare the start / end / inside logits of every word and type instead of span logits.
 /// </summary>
 public class GlinerTests
 {
@@ -22,6 +23,8 @@ public class GlinerTests
         { "gliner_multi-v2.1", "cpu" }, { "gliner_multi-v2.1", "vulkan" },
         { "gliner_medium-v2.1", "cpu" }, { "gliner_medium-v2.1", "vulkan" },
         { "gliner_large-v2.1", "cpu" }, { "gliner_large-v2.1", "vulkan" },
+        { "tiny-random-gliner-token", "cpu" }, { "tiny-random-gliner-token", "vulkan" }, { "tiny-random-gliner-token.slm", "cpu" },
+        { "gliner-multitask-large-v0.5", "cpu" }, { "gliner-multitask-large-v0.5", "vulkan" },
     };
 
     private static readonly Dictionary<(string, string), (TaskModel Model, IEntityExtractor Client)> s_loaded = [];
@@ -62,6 +65,12 @@ public class GlinerTests
         Env.RequireModel(Path(model));
         var reference = Env.Reference("gliner-" + model.Replace(".slm", "", StringComparison.Ordinal));
         var client = Load(model, device);
+        if (reference.TryGetProperty("span_mode", out var mode) && mode.GetString() == "token_level")
+        {
+            TokenLogitsMatch(model, device, reference, client);
+            return;
+        }
+
         Assert.Equal(reference.GetProperty("max_width").GetInt32(), client.MaxEntityWords);
         double worst = 0;
         foreach (var c in reference.GetProperty("cases").EnumerateArray())
@@ -89,6 +98,41 @@ public class GlinerTests
             }
 
             Assert.Equal(i * labels.Count, logits.Length);
+        }
+
+        Env.Summary[$"gliner {model} {device} logits"] = $"{worst:E2}";
+    }
+
+    // Token-level models: logits [words, types, 3] (start, end, inside).
+    private static void TokenLogitsMatch(string model, string device, System.Text.Json.JsonElement reference, EntityExtractorClient client)
+    {
+        Assert.True(client.TokenLevel);
+        Assert.Equal(client.MaxWords, client.MaxEntityWords);
+        double worst = 0;
+        foreach (var c in reference.GetProperty("cases").EnumerateArray())
+        {
+            string text = c.GetProperty("text").GetString()!;
+            var labels = c.GetProperty("labels").EnumerateArray().Select(l => l.GetString()!).ToList();
+            var (tokens, wordRows, logits) = client.Logits(text, labels);
+            Assert.Equal(Env.Ints(c.GetProperty("tokens")), tokens);
+            Assert.Equal(Env.Ints(c.GetProperty("word_rows")), wordRows);
+            var expected = c.GetProperty("logits").EnumerateArray().Select(w => w.EnumerateArray().Select(Env.Floats).ToList()).ToList();
+            Assert.Equal(wordRows.Length, expected.Count);
+            Assert.Equal(wordRows.Length * labels.Count * 3, logits.Length);
+            float scale = Math.Max(1f, expected.SelectMany(w => w).SelectMany(t => t).Select(MathF.Abs).Max());
+            for (int w = 0; w < wordRows.Length; w++)
+            {
+                for (int t = 0; t < labels.Count; t++)
+                {
+                    for (int k = 0; k < 3; k++)
+                    {
+                        float actual = logits[(w * labels.Count + t) * 3 + k];
+                        double error = Math.Abs(actual - expected[w][t][k]) / scale;
+                        worst = Math.Max(worst, error);
+                        Assert.True(error <= Tolerance(device), $"{text}: word {w} type {labels[t]} [{k}]: {actual} vs {expected[w][t][k]}");
+                    }
+                }
+            }
         }
 
         Env.Summary[$"gliner {model} {device} logits"] = $"{worst:E2}";
@@ -178,6 +222,24 @@ public class GlinerTests
         Assert.Equal([(0, 1, 0), (0, 0, 0), (1, 1, 1), (2, 2, 0)], nested.Select(s => (s.Start, s.End, s.Type)));
         var multi = EntityExtractorClient.Decode(scores, 3, 2, 2, new EntityExtractionOptions { Flat = false, MultiLabel = true });
         Assert.Contains((0, 1, 1), multi.Select(s => (s.Start, s.End, s.Type)));
+    }
+
+    [Fact]
+    public void Token_decoding_pairs_starts_and_ends_of_one_type()
+    {
+        // 4 words, 2 types; [word, type, (start, end, inside)].
+        float[] scores =
+        [
+            0.9f, 0.2f, 0.9f,   0.1f, 0.1f, 0.1f,   // word 0: type 0 starts
+            0.1f, 0.8f, 0.7f,   0.6f, 0.7f, 0.9f,   // word 1: type 0 ends; type 1 is a word of its own
+            0.1f, 0.1f, 0.4f,   0.1f, 0.1f, 0.1f,   // word 2: nothing
+            0.6f, 0.9f, 0.5f,   0.1f, 0.1f, 0.1f,   // word 3: type 0 one word (inside exactly at the threshold counts)
+        ];
+        var flat = EntityExtractorClient.DecodeTokens(scores, 4, 2, new EntityExtractionOptions());
+        // (0, 1, 0) scores min(0.9, 0.8, 0.9, 0.7) = 0.7, (1, 1, 1) 0.6 overlaps it, (0, 3, 0) has inside 0.4 at word 2, (3, 3, 0) 0.5.
+        Assert.Equal([(0, 1, 0, 0.7f), (3, 3, 0, 0.5f)], flat.Select(s => (s.Start, s.End, s.Type, s.Score)));
+        var nested = EntityExtractorClient.DecodeTokens(scores, 4, 2, new EntityExtractionOptions { Flat = false });
+        Assert.Equal([(0, 1, 0), (1, 1, 1), (3, 3, 0)], nested.Select(s => (s.Start, s.End, s.Type)));
     }
 
     [Fact]

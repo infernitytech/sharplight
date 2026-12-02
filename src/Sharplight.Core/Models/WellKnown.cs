@@ -383,7 +383,8 @@ public static class WellKnown
     /// name any row and their columns are ignored) and
     /// <see cref="EntitySpansInput"/> i32 [<see cref="EntitySpanSymbol"/>, 2] (first and last word of each candidate span). Output
     /// <see cref="LogitsOutput"/> [<see cref="EntitySpanSymbol"/>, C]: the logit of every span being an entity
-    /// of every type (a sigmoid gives the probability).
+    /// of every type (a sigmoid gives the probability). Token-level heads (span mode "token_level") have no span input and output
+    /// [<see cref="EntityWordSymbol"/>, 3 · C]: the start, end and inside logits of every word for every type (type-major).
     /// </summary>
     public const string ExtractEntitiesGraph = "extract_entities";
     /// <summary>Name of the word row input of <see cref="ExtractEntitiesGraph"/>.</summary>

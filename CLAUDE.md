@@ -636,6 +636,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   named like its repository; `ModelPuller`), Studio's Classify page has an *Entity extraction* mode, hosted `task` models without `task` detect
   `entity-extraction` / `token-classification` by graph (`TaskKindClients.DetectTaskKind`). The Mac mini has gliner_medium / _large + backbones in
   `~/models/hf/gliner` and gliner 0.2.30 in `~/venvs/gliner-pkgs` (`PYTHONPATH=~/venvs/gliner-pkgs ~/venvs/diffusers/bin/python make_gliner_reference.py ...`).
+  Token-level models (#831, `span_mode` `token_level`, knowledgator gliner-multitask-*): `GlinerSpanHead.TokenScores` (output [W, 3·64]) and the
+  host `TokenDecoder` port `EntityExtractorClient.DecodeTokens`; the Mac mini has `gliner-multitask-large-v0.5` and `tiny-random-gliner-token`
+  (`make_gliner_reference.py --tiny-token <tiny-random-deberta-v2-v3>`) in `~/models/hf/gliner`, artifact `models/gliner-token-issue-831.tar.gz`.
 - AQLM stays codebook-quantized (#186, benchmarks §243): `WeightInfo.Codebook` (codes / codebooks / scales) next to the dense fallback bytes;
   `GraphBuilder.MatMul` emits `CodebookMatMul` for such weights (CPU `CodebookMatMulOp`, GPU `codebook.slang`: one kernel per tile of 1-8 rows, no branch per row, rows byte-equal to single-row products, #518 §243.4; from 9 rows `codebook_decode` writes the dense f16 weight into arena scratch for the dense GEMMs (`MatMulPlan.GemmOnly`), CPU from 24 rows panels through `MatMulOp`'s `WeightRowDecoder`, #519 §243.5. Never round through `f16tof32(f32tof16(v))` in a kernel: RADV drops it, use `cb_round`). Views that change the shape,
   row slices, stacks and concatenations drop the form (dense products); a new `new WeightInfo { ... }` copy of an importer weight must carry

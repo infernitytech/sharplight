@@ -4,9 +4,10 @@ namespace Sharplight.Llm.Classification;
 
 /// <summary>
 /// Zero-shot entity extraction (kind <see cref="Models.ModelKinds.EntityExtraction"/>): finds the spans of a text that are entities of the
-/// entity types the caller names (free-form labels such as "person", "date of birth", "medication"), with GLiNER models (span mode markerV0 on a
-/// DeBERTa-v3 backbone, the model's <see cref="Models.WellKnown.ExtractEntitiesGraph"/>). The text is split into words (GLiNER's word splitter),
-/// every span of up to <see cref="MaxEntityWords"/> words is scored against every type (a sigmoid probability), and spans above the threshold are
+/// entity types the caller names (free-form labels such as "person", "date of birth", "medication"), with GLiNER models (span mode markerV0 or
+/// token_level on a DeBERTa-v3 backbone, the model's <see cref="Models.WellKnown.ExtractEntitiesGraph"/>). The text is split into words (GLiNER's
+/// word splitter), every span of up to <see cref="MaxEntityWords"/> words is scored against every type (a sigmoid probability; token-level
+/// models score every word as start / end / inside of a type and a span by its weakest word), and spans above the threshold are
 /// kept greedily by score the way the <c>gliner</c> package's <c>predict_entities</c> does it (flat: no overlaps). Texts longer than
 /// <see cref="MaxWords"/> words or the model's token limit are read in consecutive word windows. Follows the task-client pattern of every model
 /// kind (<see cref="ITaskClient"/>); requests are serialized.
@@ -21,7 +22,7 @@ namespace Sharplight.Llm.Classification;
 /// </example>
 public interface IEntityExtractor : ITaskClient
 {
-    /// <summary>Longest entity in words (GLiNER's <c>max_width</c>).</summary>
+    /// <summary>Longest entity in words (GLiNER's <c>max_width</c>; token-level models: <see cref="MaxWords"/>).</summary>
     public int MaxEntityWords { get; }
 
     /// <summary>Most entity types per request (the graph's type capacity).</summary>

@@ -17,7 +17,8 @@ namespace Sharplight.Import.HuggingFace;
 /// (<c>deberta-v3-small</c> or <c>microsoft--deberta-v3-small</c>), or in the Hugging Face hub cache. GLiNER's added tokens
 /// (<c>[FLERT]</c>, <c>&lt;&lt;ENT&gt;&gt;</c>, <c>&lt;&lt;SEP&gt;&gt;</c>) follow the backbone's vocabulary; their ids are the tokenizer's when it has
 /// them, else <c>class_token_index</c> and the next id, else the last two rows of the embedding table. Supported: span mode <c>markerV0</c>
-/// with "first" subtoken pooling, the whitespace word splitter, up to one bidirectional LSTM layer; not (yet) token-level models,
+/// and <c>token_level</c> (knowledgator's gliner-multitask models: the <c>Scorer</c> of start / end / inside logits per word and type, without span
+/// representations) with "first" subtoken pooling, the whitespace word splitter, up to one bidirectional LSTM layer; not (yet)
 /// bi-encoders (<c>labels_encoder</c>), fused layers or post-fusion schemas.
 /// </remarks>
 /// <param name="options">Import options (PyTorch unpickler settings), or <see langword="null"/> for the defaults.</param>
@@ -111,7 +112,16 @@ public sealed class GlinerImporter(HuggingFaceImportOptions? options = null) : I
                 weights[k] = w;
             }
 
-            foreach (string required in new[] { "gliner.span.start.in.weight", "gliner.span.end.in.weight", "gliner.span.out.in.weight", "gliner.prompt.in.weight" })
+            string mode = Text(g, "span_mode") ?? "markerV0";
+            if (mode == "token_level")
+            {
+                SplitScorerInput(weights, name);
+            }
+
+            string[] head = mode == "token_level"
+                ? ["gliner.scorer.token.weight", "gliner.scorer.label.weight", "gliner.scorer.in.pair.weight", "gliner.scorer.out.weight"]
+                : ["gliner.span.start.in.weight", "gliner.span.end.in.weight", "gliner.span.out.in.weight", "gliner.prompt.in.weight"];
+            foreach (string required in head)
             {
                 if (!weights.ContainsKey(required))
                 {
@@ -121,7 +131,7 @@ public sealed class GlinerImporter(HuggingFaceImportOptions? options = null) : I
 
             int rows = (int)weights["token_embedding.weight"].Shape[0].Fixed;
             var (entity, separator) = SpecialIds(g, md, rows);
-            md[CanonicalKeys.GlinerSpanMode] = "markerV0";
+            md[CanonicalKeys.GlinerSpanMode] = mode;
             md[CanonicalKeys.GlinerMaxWidth] = Int(g, "max_width") ?? 12;
             md[CanonicalKeys.GlinerMaxWords] = Int(g, "max_len") ?? 384;
             md[CanonicalKeys.GlinerEntityTokenId] = entity;
@@ -150,9 +160,14 @@ public sealed class GlinerImporter(HuggingFaceImportOptions? options = null) : I
     private static void Check(JsonElement g, string name)
     {
         string mode = Text(g, "span_mode") ?? "markerV0";
-        if (mode != "markerV0")
+        if (mode is not ("markerV0" or "token_level"))
         {
-            throw new NotSupportedException($"{name}: GLiNER span mode '{mode}' is not supported yet (markerV0).");
+            throw new NotSupportedException($"{name}: GLiNER span mode '{mode}' is not supported yet (markerV0, token_level).");
+        }
+
+        if (g.TryGetProperty("represent_spans", out var rs) && rs.ValueKind == JsonValueKind.True)
+        {
+            throw new NotSupportedException($"{name}: token-level GLiNER models with span representations (represent_spans) are not supported yet.");
         }
 
         if (g.TryGetProperty("labels_encoder", out var le) && le.ValueKind == JsonValueKind.String)
@@ -188,6 +203,40 @@ public sealed class GlinerImporter(HuggingFaceImportOptions? options = null) : I
         if (Int(g, "num_rnn_layers") is > 1 and var layers)
         {
             throw new NotSupportedException($"{name}: {layers} LSTM layers are not supported (one).");
+        }
+    }
+
+    // The token-level scorer's first output layer [4D, 3D] (inputs token ‖ label ‖ pair) as three [4D, D] column blocks (GlinerSpanHead).
+    private static void SplitScorerInput(Dictionary<string, WeightInfo> weights, string name)
+    {
+        if (!weights.Remove("gliner.scorer.in.weight", out var w))
+        {
+            throw new NotSupportedException($"{name}: the GLiNER scorer has no 'scorer.out_mlp.0.weight'.");
+        }
+
+        long rows = w.Shape[0].Fixed;
+        long columns = w.Shape[1].Fixed;
+        if (w.Shape.Rank != 2 || columns % 3 != 0 || w.Type.IsQuantized || w.InputOrder is not null)
+        {
+            throw new NotSupportedException($"{name}: unexpected GLiNER scorer layer {w.Type}{w.Shape}.");
+        }
+
+        long d = columns / 3;
+        int eb = w.Type.ElementSize;
+        foreach (var (part, index) in new[] { ("token", 0), ("label", 1), ("pair", 2) })
+        {
+            string canonical = $"gliner.scorer.in.{part}.weight";
+            weights[canonical] = WeightInfo.Derived(canonical, w.Type, new Sharplight.Tensors.Shape(rows, d), () =>
+            {
+                var all = w.ReadAll();
+                var block = new byte[rows * d * eb];
+                for (long r = 0; r < rows; r++)
+                {
+                    Buffer.BlockCopy(all, (int)((r * columns + index * d) * eb), block, (int)(r * d * eb), (int)(d * eb));
+                }
+
+                return block;
+            });
         }
     }
 
@@ -238,6 +287,22 @@ public sealed class GlinerImporter(HuggingFaceImportOptions? options = null) : I
             }
 
             return null;
+        }
+
+        const string scorer = "scorer.";
+        if (name.StartsWith(scorer, StringComparison.Ordinal))
+        {
+            string rest = name[scorer.Length..];
+            return rest switch
+            {
+                "proj_token.weight" or "proj_token.bias" => "gliner.scorer.token." + rest[(rest.IndexOf('.') + 1)..],
+                "proj_label.weight" or "proj_label.bias" => "gliner.scorer.label." + rest[(rest.IndexOf('.') + 1)..],
+                "out_mlp.0.weight" => "gliner.scorer.in.weight",
+                "out_mlp.0.bias" => "gliner.scorer.in.bias",
+                "out_mlp.3.weight" => "gliner.scorer.out.weight",
+                "out_mlp.3.bias" => "gliner.scorer.out.bias",
+                _ => null,
+            };
         }
 
         if (name.StartsWith("prompt_rep_layer.", StringComparison.Ordinal))
