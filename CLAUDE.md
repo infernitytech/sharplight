@@ -76,6 +76,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   MusicGen large / stereo (#732): `musicgen-large` (sharded `pytorch_model-*.bin`), `musicgen-stereo-{small,medium}`; refs artifact
   `refs/musicgen-large-stereo-refs-issue-732.tar.gz`. Greedy MusicGen references flip at near-ties of the guided logits (stereo-small's default
   prompt: 4e-4 at frame 27); `reference_musicgen.py <model> "<prompt>"` writes `<model>_prompt.txt`, which `MusicGenTests` uses.
+  MusicGen melody (#862): `musicgen-melody`, `musicgen-stereo-melody` (canonical `musicgen` + `musicgen.chroma.*`: conditioning rows prefilled into the step
+  graphs' KV caches, host chroma `MelodyChroma`); refs artifact `refs/musicgen-melody-refs-issue-862.tar.gz`. The reference script prints the smallest guided
+  top-2 margins: pick a prompt whose smallest is ≳ 7e-3 (CUDA flipped a 4e-3 one). torchaudio has no build for torch 2.15, so the script spells out the
+  feature extractor's spectrogram with `torch.stft`.
 - GigaAM-v4 (#195, model-support section 40): `GigaAmHfMapping` reads ai-sage's remote-code layout without running it → `conformer_asr` with
   `encoder.type` "zapformer" (`ZapformerEncoder`; `ConformerAsrAdapter` picks encoders through `ISpeechEncoderGraph`). Checkpoints in
   `~/models/hf/GigaAM-v4` (main = RNN-T) and `~/models/hf/GigaAM-v4-ctc` (the `ctc` branch); references
@@ -199,6 +203,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   code predictor ignores `--temp` (samples at 1 from the top k): only `--top-k 1` is deterministic. Greedy 0.6B Qwen3-TTS without a built-in speaker settles into
   near silence in both engines — compare codes, not audio. The text GGUF's text rows are already projected (`qwen3_tts.text_rows.weight`); the mmproj's `codec.*`
   weights are split off into the codec source by `Qwen3TtsAdapter.Combine`.
+  The 1.7B pairs (#926, `qwen3-tts-1.7b-{customvoice,base,voicedesign}-f32.gguf` + `mmproj-…`, not in the artifact store: converting one takes ~1 min from the HF
+  release) are checked by `Qwen3TtsGgufTests` and `Qwen3TtsVariantTests`' `*-gguf` cases; references (qwen_tts 0.1.1 venv `~/venvs/qwentts` on fedora-blackwell):
+  artifact `refs/qwen3-tts-1.7b-refs-issue-926.tar.gz` (`qwen3-tts-ref-1.7b-customvoice`, `qwen3-tts-variants-ref/{design-1.7b,base-1.7b-clone}`; into `~/models/tts`).
 - Moshi / speech-to-speech (#21, docs/model-support.md section 45): kind `speech-to-speech`, `ISpeechConversation` (`MoshiImporter` → `MoshiAdapter` →
   `MoshiConversation`). On 68a2a82ba96a: `~/models/s2s/moshiko-pytorch-bf16` (15 GB), `tiny-moshi` (`tools/make-tiny-moshi.py`) and their references
   `moshiko-ref` / `tiny-moshi-ref` (`tests/Sharplight.TextToSpeech.Tests/tools/make_moshi_reference.py`; torch from `~/venvs/diffusers-cuda` with
@@ -324,6 +331,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Real checkpoints on 68a2a82ba96a: `~/models/hf/dspark-real/` and their Q8_0 GGUFs in `~/models/gguf/dspark-real/` (convert with
   `--target-model-dir ~/models/hf/Qwen3-0.6B`), target `~/models/gguf/Qwen3-8B/Qwen3-8B-Q8_0.gguf`.
   A CUDA build of that llama.cpp HEAD (bf062c6, `llama-speculative-simple`) is in `~/scratch/llama.cpp-head/build-cuda` (#741).
+  #880: block drafters (DFlash / DSpark, not latent / hyper-connection) also have `WellKnown.DraftContextGraph` (`DflashDraftHead.BuildContext`:
+  context K / V + cache writes only), compiled by `MultiSequenceDecoder.Create(contextGraph:)` in the draft model's state scope
+  (`CompiledModel.StateScope` → shared cache buffers, ordered runs; single device only); `BlockDraftSpeculator` feeds runs of more than
+  `ContextFeedRows` observed rows through `StepContext`. `SHARPLIGHT_DRAFT_CONTEXT=0` = old path. On fedora-blackwell the real checkpoints are in
+  `~/models/{hf,gguf}/dspark-real/`, Qwen3-8B Q8_0 in `~/models/gguf/Qwen3-8B/`, a CUDA llama.cpp (15fcfc735) in `~/scratch/llama.cpp-up/build-cuda`
+  (nvcc `~/.local/cuda-13.2`, `-DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++-15`, rpath to its lib64).
   #740: Mistral Large 4's DSpark backbone (`dflash.mla.*`, stages on `LatentAttention` with `causal: false`); tiny case
   `DSPARK_VARIANT=mistral4 tools/mk_tiny_dspark.py` (artifact `models/tiny-dspark-mistral4-issue-740.tar.gz`). Cross-check a numpy drafter
   reference against llama.cpp without writing C: `llama-server -m <target> -md <drafter> --spec-type draft-dspark --spec-draft-n-max 3 -ngl 0
@@ -623,6 +636,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   "capped by" note or `--trace`'s `devices` before calling a logit difference nondeterministic, #897); on these Zen hosts v128
   still has FMA3 and VEX encoding. To emulate a real pre-AVX x86 (unfused mul + add), run with `DOTNET_EnableAVX=0`.
   Run Sharplight.Cpu.Tests under `v128` and `scalar` too when changing CPU kernels.
+  Paired-row kernels must sum each row exactly as their single-row form (`Simd.Dot4x2` = two `Dot4`s, `SimdDotTests`): callers pair rows and run an odd
+  one alone, so a mismatch makes a row's product depend on its place in the pass (#916: split MoE banks were 1 ulp off on AVX-512 / NEON only).
   Helpers called per element / vector from an `AggressiveOptimization` kernel need `AggressiveInlining` (no PGO there, so the inliner skips
   mid-sized ones), else they are calls, into tier-0 code for a process's first few dozen runs (#884, §301.2). `System.Numerics.Complex` is
   `Complex<double>` in .NET 11 and its `*` is never inlined: write the product out (`FftPlan.Mul`). `DOTNET_JitDisasmSummary=1
@@ -819,6 +834,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   last save at device disposal). Never go back to one archive shared by all models: Metal's open / extend cost grows with all an archive
   holds (169 MiB: 5-34 s per open, GBs of RSS, ~2 GB of `com.apple.gpuarchiver` work files leaked per merge, a full disk; docs/macos.md). `SHARPLIGHT_MTL_ARCHIVE_STORE=0` off. On the Mac mini (#680) every pipeline of a new re-signed host
   build came from it; `SHARPLIGHT_LOAD_TIMING` also prints `segment built in` / `stored archive opened in` (docs/macos.md).
+  Cold loads (#932, docs/macos.md "Cold loads of large packages"): before wrapping a mapped model file, `MappedFilePrefault` reads each 8 MiB
+  piece with `pread` (≤ 4 in flight), then touches it (disk speed, 3.3 GB/s; touching alone faults at 1-1.5 GB/s); `SHARPLIGHT_MTL_PREFAULT_READ=0` off.
+  Evict a file from the page cache without sudo with `msync(MS_INVALIDATE)` on a mapping of it. Files written while a disk was nearly full can
+  be 8 KiB-extent fragmented and read at 0.8 GB/s whatever the reader (`F_LOG2PHYS_EXT`); a plain copy fixes them.
+  Loads warn about such files (#938, `ModelFileFragmentation`: background extent count, log line prefix `ModelFileFragmentation.WarningPrefix`,
+  which hosting / Studio route to their loggers as warnings; P/Invokes of variadic C functions on Apple arm64 must put the variadic arguments on the stack).
 - CUDA f16 prompt GEMM (`gemm_f16_native.cu`, #500, benchmarks §270): tensor copies (`H_TMA`, from 9.0; `SHARPLIGHT_NATIVE_F16_TMA=0` for
   `cp.async`) with a stage released and refilled right after the last `ldmatrix` of its K step (tensor copies alone -4.5 %, with the early release
   -8 % in the prototype), bit-identical to `cp.async` per tile configuration. The tile choice uses its own speeds (`s_nativeF16TmaSpeed`, fitted on the RTX
@@ -908,6 +929,13 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   one dual launch up to 16). `MatvecMaxRows` stays 8 for every target. `SHARPLIGHT_MV_MMA_MAX_ROWS=8` off, `SHARPLIGHT_MV_MMA2_MACROS` that form's macros.
   Never carry an f32 simdgroup MMA accumulator across K chunks on Apple GPUs: on the M6 it loses ~1e-3 relative from the second chunk on. Start each chunk
   from a zero tile and add its sums in f32 registers (`matvec_mma`, #907 §320; `FewRowsExactActivations` K = 8192 checks it).
+  Q4_0 / Q6_K at 9-16 rows run `matvec_mma`'s per-block form (`MM_BLK`, #921, §324, Gemma 4 12B -14 %; 3-8 rows keep f32, Q6_K lost there; half A fragments from the raw quants via the 1024-bias trick, block scale
+  once per 32-weight product, llama.cpp's `kernel_mul_mv_mma_blk` layout); Q4_K / Q8_0 have it behind `SHARPLIGHT_MV_MACROS=MM_BLK=1` (Q4_K's
+  mins cost more than the form saves), `MM_BLK=0` forces the f32 `load8` form for A/B (`bench/results/s921/ab.sh`). Never reduce across a
+  simdgroup with lane shuffles per chunk there: an MMA with an all-ones A sums the B rows far cheaper (Q4_K x sums: 40 % → 0 % overhead).
+  Batched decode attention on Metal (#920, §323) is `decode` split-K + a separate `decode_combine` at every row count up to 64 (no flash, no
+  fused combine there; at 9 rows only the split count changes). It is linear in rows because every sequence reads its own cache, at 117-129 GB/s
+  (depth ~300) / 135-139 GB/s (~1100) against the M6's 143-145 GB/s read peak (`bench/results/s323/bw.swift`): judge its kernels by GB/s, not by row growth.
 - CUDA int8 prompt GEMMs (`native_gemm_int8`, set for compute capability 8.9 and 12.x; `gemm_mmq_native.cu`, `GraphLowerer.NativeMmq.cs`;
   #182 / #215, benchmarks §147 / §155): on Ada (`native_gemm_int8_preferred` too) Q4_K / Q5_K / Q6_K / Q8_0 products from 65 rows run on
   int8 `mma.sync` with q8_1 activations; on Blackwell 12.x Q4_K / Q5_K from 65 rows too (256 before the raw ring, #388 §198; from 96 above 128 SMs, #390 §223; 65 re-checked at 66-96 tokens on 82 SMs, #461 §282), Q8_0
@@ -1133,7 +1161,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (and `_ROWS`, `_READS`, `_DECAY`, `_TRIAL`, `_RUN`, `_MARGIN`); tests that count predictions set `ExpertStore.Gate = PredictionGate.Always`.
 - Mapped weights (#472, §266; Linux, `MappedMemory` = madvise): `TableReadAhead` queues the rows gathered from a mapped table ≥ 64 MiB
   (a fault reads around itself: 25 GB for 2.5 MB of n-gram rows on btrfs; `SHARPLIGHT_TABLE_READ_AHEAD=0`), `MappedWeightWarmup` reads the CPU segments'
-  mapped weights in the background from the start of the compilation when they fit (`SHARPLIGHT_WEIGHT_WARMUP=0`). To time cold runs, drop the files
+  mapped weights in the background from the start of the compilation when they fit (`SHARPLIGHT_WEIGHT_WARMUP=0`; on macOS through 8 MiB file reads + touches,
+  `MappedFileReads`, shared with Metal's `MappedFilePrefault` as linked source, #937). To time cold runs, drop the files
   (`dd oflag=nocache conv=notrunc,fdatasync count=0`) and check with `fincore`.
 - Segment I/O memory (#471, §233): values crossing a slot's segments live in one shared memory by live range (`SegmentIoPlan`, CUDA and Vulkan;
   `SHARPLIGHT_SHARED_SEGMENT_IO=0` = own buffers). An input buffer may be the producer's output or share bytes with a later value: kernels must

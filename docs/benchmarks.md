@@ -30058,7 +30058,8 @@ the 26.8 GiB n-gram table and nothing else). No host limit, experts resident (`c
   `SHARPLIGHT_TABLE_READ_AHEAD=0` off.
 - `MappedWeightWarmup`: from the start of the compilation, up to 8 threads read the mapped weights that CPU segments use in place (`MADV_WILLNEED` +
   `MADV_POPULATE_READ`, 8 MiB pieces, graph order), except tables and experts on disk. Only from 256 MiB on, and only when they, the CPU's copied
-  weights and its states fit the available memory with 4 GiB left. `SHARPLIGHT_WEIGHT_WARMUP=0` off. Both are Linux only.
+  weights and its states fit the available memory with 4 GiB left. `SHARPLIGHT_WEIGHT_WARMUP=0` off. Both were Linux only; since #937 the warm-up
+  reads each piece through the file on macOS instead (docs/macos.md "Cold loads of large packages").
 - Both together, same runs as above: 13.5 → 2.89 s without a limit, 13.0 → 2.90 s at 48 GB, 9.7 → 4.6 s at 24 GB (experts on disk). They were not
   measured separately.
 
@@ -33783,3 +33784,180 @@ double-buffered simdgroup form, which the fix does not touch; #914's `old` / `db
 **Tests on the M6.** `Sharplight.Metal.Tests` 98 / 0 failed / 2 skipped (`TensorOpsGemmMatchesTheSimdgroupMatrixGemm` included); the
 simdgroup forms `SHARPLIGHT_GEMM_TM=0` with `SHARPLIGHT_GEMM_SG_MACROS` unset, `SG_DB=0` and `SG_TBM=64,SG_TBN=128,SG_LAYOUT=0,SG_DB=0` build
 without a fallback (Qwen3-0.6B pp512 4231 / 4199 / 3965).
+
+## 323. Metal batched decode attention from 8 to 64 rows (#920, follow-up of §320): `decode` split-K at every row count, no variant switch at 9 rows; it grows linearly with the rows because every sequence reads its own f16 cache, at 117-129 GB/s at depth ~300 and 135-139 GB/s at depth ~1100 against the M6's 143-145 GB/s read peak; no other kernel, split or batch configuration wins consistently — defaults kept (Apple M6, Metal) (2026-12-02)
+
+Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet, GPU reserved for the session. Sharplight main `a79bc55a`.
+
+**Question.** After §320 the attention launches are the largest part of the step growth from 8 to 16 rows (#920: Qwen3-0.6B Q4_K_M,
+28 layers, 2.39 → 4.58 ms per step). Which kernel runs at 8 / 9 / 16 rows, is the jump at 9 a variant switch, and would another variant or
+split be faster for 9-64 rows?
+
+**Kernel choice.** Batched decode (multi-sequence, one row per run) always takes `decode` (split-K, `GraphLowerer.DecodeAttention`) up to
+`DecodeMaxSequenceRows` = 64 and its separate `decode_combine` (Metal has no `CrossWorkgroupFences`, so no fused combine). Flash attention
+never takes such steps: `FlashWhen` with a runs table needs 8 rows per run, and `FlashRowsFor` is 0 on the M6. The per-(head, query) `main`
+kernel only runs with `SHARPLIGHT_ATTN_DECODE=0`. What changes at 9 rows is only the split count: up to 8 rows the launch splits like a single
+row (`DEC_INVARIANT_ROWS` 8), so at depth 256 a row gets 3 key ranges (the few-workgroup rule), from 9 rows 2. The profile labels are
+`attention layers.N.attn` (decode) and `... attn combine`.
+
+**Per launch** (BatchBench `--slots 16 --ctx 1024 --depth 256 --modes greedy --profile N`, layer 5, per-launch minimum):
+
+| rows | decode µs | combine µs |
+|---:|---:|---:|
+| 8 | 78.6 | 4.7 |
+| 9 | 88.1 | 4.7 |
+| 16 | 159.2 | 7.5 |
+
+9 rows cost 9/8 of 8 rows, so there is no jump at 9: #920's "~145 µs at 9 rows" was a slip (its own 2.60 ms / 28 layers is 93 µs).
+The time is linear in the rows: every sequence has its own cache, so a step reads rows × keys × HKV × (D + DV) × 2 bytes (f16 cache, the default),
+4 KiB per key and layer for Qwen3-0.6B and Llama-3.1-8B.
+
+**Bandwidth.** `bench/results/s323/bw.swift` (`swiftc -O bw.swift -o bw && ./bw`: a float4 sum over a private buffer, best of 20) reads at
+143 GB/s from 16 MiB (one Qwen3 layer's 16-row cache is 16.8 MB) and 145 GB/s at 512 MiB. Decode attention summed over the layers:
+
+| model | depth (mean keys) | rows | ms per step | GB/s |
+|---|---:|---:|---:|---:|
+| Qwen3-0.6B | 292 | 8 | 2.29 | 117 |
+| Qwen3-0.6B | 341 | 16 | 4.92 | 127 |
+| Qwen3-0.6B | 340 | 32 | 9.66 | 129 |
+| Qwen3-0.6B | 339 | 64 | 19.30 | 129 |
+| Qwen3-0.6B | 1060 | 8 | 7.21 | 135 |
+| Qwen3-0.6B | 1109 | 16 | 14.68 | 139 |
+| Qwen3-0.6B | 1108 | 32 | 29.42 | 138 |
+| Llama-3.1-8B Q4_K_M (32 layers) | 1061 | 8 | 8.80 | 126 |
+| Llama-3.1-8B Q4_K_M (32 layers) | 1084 | 16 | 16.86 | 135 |
+
+(Means of the rotated A/B below; Llama one run. The depth is the mean key count of the profiled steps: BatchBench appends a token per
+step, 46 steps per batch size at `--reps 20`, to every slot the size reaches.) The cache type confirms it: Qwen3-0.6B at 16 rows, depth
+256, single runs, `--kv-type f32` 7.95 ms, f16 4.42, q8_0 3.08. At depth ~1100 the kernel is within 3-6 % of the read peak, at depth ~300
+within 10-20 %: a workgroup there has only ~150-170 keys (2 ranges of one row), so its ramp and the combine's 5-7 µs per layer show.
+
+**Variants at 16 rows, depth 256** (`bench/results/s323/prof.sh`, single runs, attention + combine ms per step): default 4.42;
+`SHARPLIGHT_ATTN_DECODE=0` (`main`) 6.19; `SHARPLIGHT_ATTN_DECODE_CFG=1024,128,64,2` (`DEC_R` 2) 4.38, `...,4` 4.32; one range per row
+(`1024,512,64`) 4.04; `4096,64,64` 4.35; `SHARPLIGHT_ATTN_FLASH_ROWS=9` 4.51 (no effect: the 8-rows-per-run rule still keeps flash off).
+
+**Rotated A/B** (`bench/results/s323/ab.sh`: four arms in rotated order, four rounds, attention + combine summed over the layers, ms per step,
+mean of the rounds; `sums-d256.txt` / `sums-d1024.txt`). `base` = the default `1024,128,64`, `r2` / `r4` = `DEC_R` 2 / 4, `min256` = 256 minimum
+keys per range:
+
+| depth | rows | base | r2 | r4 | min256 |
+|---:|---:|---:|---:|---:|---:|
+| 256 | 8 | 2.29 | 2.23 | 2.22 | 2.22 |
+| 256 | 9 | 2.77 | 2.75 | 2.90 | 2.78 |
+| 256 | 16 | 4.92 | 4.96 | 4.92 | **4.56** |
+| 256 | 32 | 9.66 | 9.83 | 9.89 | 9.90 |
+| 256 | 64 | 19.30 | 19.66 | 20.70 | 19.14 |
+| 1024 | 8 | **7.21** | 7.41 | 7.38 | 7.61 |
+| 1024 | 9 | **8.38** | 8.59 | 8.45 | 8.64 |
+| 1024 | 16 | **14.68** | 14.95 | 14.84 | 14.95 |
+| 1024 | 32 | **29.42** | 30.11 | 30.32 | 29.50 |
+
+Fewer, longer ranges (`min256`) gain 7 % at 16 rows / depth 256 only and lose 2-5 % at depth 1024; more key rows per batch never win. The
+default stays. What is left at short contexts is ≤ 15 % of the attention (~0.7 ms per step at 16 rows, depth ~340); the cache type
+(`--kv-type q8_0`: -30 % attention) is what moves it. The step growth from 8 to 16 rows on the matmul side is #921.
+
+**Commands.** `bench/results/s323/ab.sh 4 <out> 256` and `SLOTS=32 bench/results/s323/ab.sh 4 <out> 1024 8,9,16,32` (`ARMS="base r4"`,
+`MODEL=<gguf>` override); `bench/results/s323/prof.sh 16 <tag> [ENV=...]` for single-arm profiles (`BBX="--kv-type q8_0"` passes options).
+
+## 324. Metal `matvec_mma` per-block form (#921, follow-up of §320): half A fragments built from the raw Q4_0 / Q6_K quants, block scale once per 32-weight product — 9-16-row steps Gemma 4 12B QAT q4_0 104.8 / 118.9 → 89.5 / 102.9 ms (-14 %), Llama-3.1-8B Q4_K_M 66.9 / 79.4 → 65.1 / 75.7 ms, Qwen3-0.6B Q4_K_M 8.34 / 10.89 → 7.96 / 10.48 ms; 3-8 rows unchanged (Apple M6, Metal) (2026-12-02)
+
+Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet, GPU reserved for the session. Sharplight main `eca28a77` + #921.
+
+**Problem.** §320's two-tile form (`MM_RT` 2, 9-16 rows) is nearly flat in rows but costs ~40 % more than the one-tile form at 8 rows: per
+64-weight chunk every lane decodes 16 f32 weights through the generic `load8` (scale × quant per weight) for 8 f32 MMA steps per x tile.
+llama.cpp b12774's `kernel_mul_mv_mma_blk` multiplies f16 A fragments made straight from the quants and applies the block scale once.
+
+**Kernel** (`matmul.slang` `matvec_mma`, `MM_BLK`). Per 32-weight (sub-)block a lane holds 8 quants as unsigned bytes (quant + bias) in two
+words (llama.cpp's q4_0 layout: values 2 fn .. 2 fn + 3 and 16 + 2 fn .. 16 + 2 fn + 3); MMA step s takes bytes s % 2 and s % 2 + 2 of word
+s / 2 (one shift and mask), ORs in the f16 exponent of 1024 and subtracts 1024 + bias: exact halves, no integer conversions. 4 MMA steps
+(f16 A × f32 B, zero tile per block, as §320 requires) give the block's product, which gets the block scale by one fma into f32 registers;
+Q6_K scales its two 16-value halves separately (a tile per half), Q4_K subtracts dmin · min · Σx with the block's x sums from one MMA of an
+all-ones A against the lanes' partial sums. Formats: Q4_0, Q8_0, Q4_K, Q6_K (`mm_blk_load`); others keep `load8`. Rounding: quants and
+their products with exact activations are exact, the scale moves from each weight to the block's sum; `FewRowsExactActivations` stays
+f32-tight (63 / 0 failed in every form).
+
+**Q4_K's mins.** The x sums first came from three lane shuffles (as llama.cpp's q5_K kernel): Qwen3-0.6B's Q4_K launches at 8 rows then took
+40 % longer than the f32 form (attention output 18.9 vs 13.7 µs). The all-ones MMA brings that to parity, but at 16 rows Q4_K stays 4-9 %
+behind (Llama-3.1-8B ffn_down 8.65 vs 8.35 ms summed minima, gate / up 1.05 vs 0.98 ms); without the min term (wrong results, timing only) it
+would be 7-13 % ahead. So Q4_K keeps the f32 form by default, as llama.cpp keeps q4_K on `kernel_mul_mv_mma_gen`. Q8_0 decode weights are
+repacked to Q8_0R (another kernel), so Q8_0's form is correct but unmeasured. Both: `SHARPLIGHT_MV_MACROS=MM_BLK=1`.
+
+**Steps** (`bench/results/s921/ab.sh`, BatchBench `--slots 16 --ctx 1024 --depth 256 --reps 30 --modes greedy --feedback`, per-block form on
+every row count against `SHARPLIGHT_MV_MACROS=MM_BLK=0` in rotated order; `summary.py`: median over the rounds of GPU ms min):
+
+| model | rounds | 3 | 4 | 8 | 9 | 12 | 16 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Qwen3-0.6B Q4_K_M | 4 | 4.50 → 4.54 | 4.88 → 4.91 | 5.98 → 6.08 | 8.34 → **7.96** | 9.59 → **9.21** | 10.89 → **10.48** |
+| Llama-3.1-8B Q4_K_M | 3 | 40.6 → 43.0 | 41.7 → 43.0 | 44.6 → 45.3 | 66.9 → **65.1** | 71.2 → **70.3** | 79.4 → **75.7** |
+| Gemma 4 12B QAT q4_0 | 3 | 54.4 → 58.3 | 63.0 → 66.0 | 65.6 → 64.4 | 104.8 → **89.5** | 108.8 → **93.8** | 118.9 → **102.9** |
+
+The one-tile form (3-8 rows) loses at 3-4 rows: the Q6_K matmuls (logits, ffn_down; Gemma's Q4_0 runs the single-row kernel there, §319) are
+3-7 % slower per step, at 8 rows it is even. Per launch at 16 rows (Gemma, summed minima): Q4_0 gate / up 1.00 → 0.83 ms, Q6_K logits 9.76 →
+8.09 ms; Llama Q6_K ffn_down 10.56 → 7.99 ms. **Default:** Q4_0 and Q6_K in the two-tile form only (`MM_BLK` from `MM_RT` > 1); with it a
+final Gemma run (2 rounds): 4 / 8 rows 62.9 / 65.7 vs 63.8 / 65.2 (same kernels), 9 / 16 rows 104.7 / 118.0 → 89.3 / 100.9 ms.
+
+**Not done.** Double-buffering the next block's quants and x (llama.cpp does) and a cheaper Q4_K min term, the one-tile form per format: #949.
+
+**Tests on the M6** (`SHARPLIGHT_TEST_PROVIDER=metal`): `FewRowsExactActivations` 63 / 0 failed by default, with `MM_BLK=1` (all four formats
+at 3-16 rows) and `MM_BLK=0`; `MatMulTests`, `RowInvarianceTests`, `DualGemmTests`, `FusionTests`, `QuantFormatTests`, `PlainMatvecRowsTests`
+1113 / 0 failed / 1 skipped; `Sharplight.Metal.Tests` 98 / 0 failed.
+
+## 325. DSpark / DFlash drafter context pass (#880, follow-up of #741): a 4096-token prompt with deepseek-ai/dspark_qwen3_8b_block7 ran every prompt row through the drafter's 5 layers (attention over the whole cache, MLP) only to keep each layer's context K / V — a context-only graph writes those, "prompt + 1 token" at depth 4096 629-727 → 405-447 ms against 371 ms plain (1.7-1.9x → 1.09-1.2x; llama.cpp HEAD 1.10x) (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-02)
+
+fedora-blackwell: RTX PRO 6000 Blackwell Max-Q (96 GB), GPU shared with other processes during the runs (hence the interleaved A/B).
+Sharplight `c5087b2c` (issue-880). Target Qwen3-8B Q8_0 (llama.cpp `convert_hf_to_gguf.py --outtype q8_0` of Qwen/Qwen3-8B), drafter
+deepseek-ai/dspark_qwen3_8b_block7 as Q8_0 GGUF (llama.cpp 15fcfc735 converter, `--target-model-dir ~/models/hf/Qwen3-0.6B`; 5 layers,
+hidden 4096, MLP 12288, taps of target layers 1 / 9 / 17 / 25 / 33).
+
+**Where the time went.** #741 measured on the RTX PRO 4500: "prompt + 1 token" at depth 4096 527 ms plain, 906 / 910 ms with k = 3 / 7.
+Reproduced here: 396 → 881 ms. Per 512-row prompt chunk (stopwatch around the engine's steps, the drafter's `LastStepPhases`):
+
+| per 512-row chunk | before | context pass |
+|---|---:|---:|
+| target step (with tap capture) | 42-50 ms | 44-45 ms |
+| read the taps back (512 × 5 × 4096 f32 = 42 MB) | 7-11 ms | 3 ms |
+| host copies (row buffer, drafter input rows, clear) | ~15 ms | 0 (straight from the read-back rows) |
+| upload the drafter input | 7-11 ms | ~3 ms |
+| drafter step, GPU | 24 → 53 ms (grows with the cache) | 0.77 ms |
+
+The drafter's graph serves context rows and block rows in one pass (`DflashDraftHead.Build`: every layer reads a = n + flag · (g − n), DSpark
+blends k / v of the layer's own context mix in by the context flag), so a step that only feeds context rows still ran q, the non-causal
+attention over the whole cache (which is why it grew with the depth), o, the MLP and the norms over every row and threw the results away;
+only the cache writes mattered. llama.cpp writes them with a separate injection pass.
+
+**The change.** `DflashDraftHead.BuildContext` builds `WellKnown.DraftContextGraph`: per layer rope(k_norm(wk · g)) and wv · g of the fused
+features (DFlash), or k_norm / rope of the layer's context projections of its own taps mix and the context value (DSpark), written to the same
+cache states; input the target features alone. `MultiSequenceDecoder.Create(contextGraph:)` compiles it in the draft model's state scope
+(`CompiledModel.StateScope`, honoured by `CompilePlaced`): the device providers then hand it the draft model's cache buffers (their shared-state
+table is keyed by scope and `StateDefinition`; plain KV states keep their objects through `MultiSequence.Transform`) and order its runs with
+the draft model's. Kept only when both models sit on one device. `StepContext` packs the step as usual (same paged block tables, which are
+uploaded to both) and runs the context model. `BlockDraftSpeculator` writes runs of more than `ContextFeedRows` = 32 observed rows through it, a
+prompt chunk straight from the read-back rows; verification steps' 1-8 kept rows still ride with the next block. Latent-attention (Mistral
+Large 4) and hyper-connection (DeepSeek-V4) drafters keep the old path (their context rows go through their stages). `SHARPLIGHT_DRAFT_CONTEXT=0`
+turns it off.
+
+**SpecBench** (`--provider cuda --drafts 0,3,7 --depths 46,4096 --reps 5`, two interleaved rounds each; "prompt + 1 token" median ms,
+acceptance unchanged: k = 3 0.51 / 0.53, k = 7 0.34 / 0.33; the k = 7 greedy text of 200 tokens identical to plain decoding in both modes):
+
+| | plain | k = 3 | k = 7 |
+|---|---:|---:|---:|
+| context pass, round 1 | 370 | 436 | 447 |
+| context pass, round 2 | 372 | 405 | 416 |
+| `SHARPLIGHT_DRAFT_CONTEXT=0`, round 1 | 434 | 727 | 630 |
+| `SHARPLIGHT_DRAFT_CONTEXT=0`, round 2 | 374 | 648 | 629 |
+
+Depth 46: 10-12 ms in every mode (the prompt is shorter than the cutoff). Generation at depth 4096 is no slower (k = 3 223-246 tok/s with the
+context pass, 192-217 without; plain 148-150).
+
+**llama.cpp HEAD** (15fcfc735, CUDA, `llama-speculative-simple --spec-type draft-dspark --spec-draft-n-max 7 --temp 0 -ngl 99 -ngld 99 -b 8192
+-ub 512 -fa on`, a 4141-token prompt): "encoded 4141 tokens in 0.412-0.414 s"; `llama-bench -p 4096 -ub 512 -fa 1`: 10933 tok/s = 375 ms
+plain, so its drafter adds ~1.10x, as ours now (1.09-1.2x).
+
+**What remains** (~35-75 ms per 4096 tokens): per chunk ~3 ms reading the taps back to the host and ~3 ms uploading them to the drafter;
+llama.cpp keeps them on the device. Device-to-device tap forwarding between the two compiled models: #950.
+
+**Tests.** `SpeculativeDecodingTests.DflashDrafter_ContextPass_Proposes_DraftGraphDrafts` (100-token prompts in 64-row chunks, three sequences:
+every proposal and the output equal those with `UsesContextPass` false; the mistral4 / dsv4 drafters have no context pass): CPU, Vulkan and
+CUDA pass (tiny DFlash / DFlash2 drafters not present on this host, skipped). `DflashDrafter_Proposes_ReferenceDrafts` and
+`DflashDrafter_GreedyOutput_Matches_NonSpeculativeDecoding` (all DSpark variants) pass on CPU, Vulkan and CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`);
+`SpeculativeDecodingTests` 112 / 0 failed (75 skipped: models not on this host).

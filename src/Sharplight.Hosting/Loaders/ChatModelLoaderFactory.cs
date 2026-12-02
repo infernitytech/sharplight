@@ -83,6 +83,7 @@ public sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
             Auxiliary = auxiliary,
         };
         context.Options.ConfigureLoad?.Invoke(settings, load);
+        load.Log ??= HostedLoadWarnings.For(context);
         return load;
     }
 

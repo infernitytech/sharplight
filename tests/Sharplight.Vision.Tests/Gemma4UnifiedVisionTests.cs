@@ -51,17 +51,18 @@ public class Gemma4UnifiedVisionTests
         string llamaCpp = Path.Combine(Dir, "reference-moon-912x672.bin");
         Assert.SkipUnless(File.Exists(Gguf) && File.Exists(Mmproj) && File.Exists(Png) && File.Exists(numpy) && File.Exists(llamaCpp),
             "gemma-4-12b-it-qat-q4_0 GGUF, mmproj, test image or references not available");
-        using var model = Load(gpu);
+        using var model = Load(gpu, out var device);
         using var vision = model.CreateVisionEncoder();
         Assert.Equal(VisionParameters.SlidingBidirectionalImageAttention, vision.Parameters.ImageAttention);
         var pre = vision.Preprocess(PngCodec.Read(Png));
         Assert.Equal(266, pre.TokenCount);
         var embeddings = vision.Encode(pre);
-        Check(embeddings, pre.TokenCount, vision.EmbeddingSize, numpy, "numpy f64", gpu ? 5e-3 : 1e-4, gpu);
-        Check(embeddings, pre.TokenCount, vision.EmbeddingSize, llamaCpp, "libmtmd", gpu ? 6e-3 : 2e-3, gpu);
+        // GPU bounds (#883): measured 1.5e-4 / 1.25e-3 on CUDA and Vulkan (RTX PRO 6000) and on Metal (M6, #881).
+        Check(embeddings, pre.TokenCount, vision.EmbeddingSize, numpy, "numpy f64", gpu ? 1e-3 : 1e-4, device.Provider);
+        Check(embeddings, pre.TokenCount, vision.EmbeddingSize, llamaCpp, "libmtmd", gpu ? 2.5e-3 : 2e-3, device.Provider);
     }
 
-    private static void Check(float[] embeddings, int tokens, int width, string reference, string name, double bound, bool gpu)
+    private static void Check(float[] embeddings, int tokens, int width, string reference, string name, double bound, string provider)
     {
         using var file = File.OpenRead(reference);
         using var reader = new BinaryReader(file);
@@ -74,7 +75,7 @@ public class Gemma4UnifiedVisionTests
         }
 
         var (maxAbs, _, rms) = Env.Compare(embeddings, expected);
-        Console.Error.WriteLine($"Gemma 4 12B QAT tower ({(gpu ? "GPU" : "CPU")}) vs {name}: {rows} rows, max |diff| {maxAbs:E2}, relative rms {rms:E2}");
+        Console.Error.WriteLine($"Gemma 4 12B QAT tower ({provider}) vs {name}: {rows} rows, max |diff| {maxAbs:E2}, relative rms {rms:E2}");
         Assert.True(rms < bound, $"{name}: relative rms {rms}");
     }
 
@@ -99,7 +100,7 @@ public class Gemma4UnifiedVisionTests
         string text = model.Tokenizer.Decode(ids);
         // The CPU tier decides the near ties (#897): name it, since SHARPLIGHT_CPU_ISA may cap it below the host's.
         string tier = device.Capabilities.TryGetValue("isa", out var isa) ? $", isa {isa}" : "";
-        Console.Error.WriteLine($"Gemma 4 12B QAT ({(gpu ? "GPU" : "CPU")}{tier}): {text.ReplaceLineEndings(" ")}");
+        Console.Error.WriteLine($"Gemma 4 12B QAT ({device.Provider}{tier}): {text.ReplaceLineEndings(" ")}");
         int diverge = 0;
         while (diverge < ids.Length && diverge < ExpectedIds.Length && ids[diverge] == ExpectedIds[diverge])
         {
@@ -140,7 +141,7 @@ public class Gemma4UnifiedVisionTests
         }
 
         int worst = Array.IndexOf(deficits, deficits.Max());
-        Console.Error.WriteLine($"Gemma 4 12B QAT ({(gpu ? "GPU" : "CPU")}) teacher-forced: {deficits.Count(d => d > 0)} of {deficits.Length} steps prefer "
+        Console.Error.WriteLine($"Gemma 4 12B QAT ({device.Provider}) teacher-forced: {deficits.Count(d => d > 0)} of {deficits.Length} steps prefer "
             + $"another token, largest deficit {deficits[worst]:F4} at step {worst} ({model.Tokenizer.Decode([best[worst]])} over {model.Tokenizer.Decode([ExpectedIds[worst]])})");
         Assert.True(deficits[worst] <= TieBound, $"step {worst}: the reference token is {deficits[worst]} below the best logit");
         if (diverge < ExpectedIds.Length)
@@ -164,8 +165,6 @@ public class Gemma4UnifiedVisionTests
 
         return best;
     }
-
-    private static LlmModel Load(bool gpu) => Load(gpu, out _);
 
     private static LlmModel Load(bool gpu, out Runtime.DeviceInfo device)
     {

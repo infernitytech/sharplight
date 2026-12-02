@@ -347,6 +347,11 @@ public sealed class DecoderAdapter : IModelAdapter
             var draftStates = DflashDraftHead.States(dflash, options);
             states = [.. states.Where(st => !st.Group.StartsWith("mtp.", StringComparison.Ordinal)), .. draftStates];
             graphs[WellKnown.DraftGraph] = DflashDraftHead.Build(dflash, n => merged.GetValueOrDefault(n), hp.NEmbd, hp.PositionAxes, draftStates);
+            if (DflashDraftHead.BuildContext(dflash, n => merged.GetValueOrDefault(n), hp.NEmbd, hp.PositionAxes, draftStates) is { } context)
+            {
+                graphs[WellKnown.DraftContextGraph] = context;
+            }
+
             draftProperties = DflashDraftHead.Properties(dflash);
         }
         else if (sharedKvDrafter is not null)

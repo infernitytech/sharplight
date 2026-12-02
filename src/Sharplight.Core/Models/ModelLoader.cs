@@ -96,6 +96,7 @@ public sealed class ModelLoader
         var reading = new LoadProgressCounter(progress, LoadStage.Reading, 1, path);
         var sources = Open(path, auxiliary);
         reading.Complete();
+        ModelFileFragmentation.StartCheck(path, auxiliary, log);
         return Load(sources, adapter, progress, log, cancellationToken, transformSources);
     }
 

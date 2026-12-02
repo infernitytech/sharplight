@@ -463,12 +463,26 @@ internal sealed class EngineModelRuntime : IModelRuntime
         options.AllowReducedPrecision = request.Settings.AllowReducedPrecision;
         options.MatrixPrecision = request.Settings.MatrixPrecision;
         options.Adapter.PackageGraphs = request.Settings.PackageGraphs;
-        options.Log = model.OnLoadMessage;
+        options.Log = LoadLog(model.OnLoadMessage);
         options.Progress = new SynchronousProgress<LoadProgress>(model.OnLoadProgress);
         options.CancellationToken = model.Abandon.Token;
         return new TaskModelLoader(taskKind, options,
             [.. slots.Select(slot => new ComputeDeviceMemoryDomain(slot.Device))], _engine.Services, model.Abandon.Token);
     }
+
+    /// <summary>
+    /// A load's log: every line goes to the model's load status (<paramref name="show"/>); warnings that outlive the status, such as a fragmented
+    /// model file (#938, found in the background after the status moved on), also go to Studio's log.
+    /// </summary>
+    private Action<string> LoadLog(Action<string> show) => message =>
+    {
+        if (message.StartsWith(ModelFileFragmentation.WarningPrefix, StringComparison.Ordinal))
+        {
+            _logger.LogWarning("{Warning}", message);
+        }
+
+        show(message);
+    };
 
     private TaskModelLoader CreateTaskLoader(ModelLoadRequest request, ComputeDeviceOption device, EngineTaskModel model)
     {
@@ -493,7 +507,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
             DisabledFeatures = CompileDisabledFeatures(disabled, settings),
             BlockScaledFp8 = settings.BlockScaledFp8,
             AllowReducedPrecision = settings.AllowReducedPrecision,
-            Log = model.OnLoadMessage,
+            Log = LoadLog(model.OnLoadMessage),
             Progress = new SynchronousProgress<LoadProgress>(model.OnLoadProgress),
             CancellationToken = model.Abandon.Token,
         };
@@ -523,7 +537,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
             BlockScaledFp8 = settings.BlockScaledFp8,
             AllowReducedPrecision = settings.AllowReducedPrecision,
             Auxiliary = request.Projector is { } projector ? new Dictionary<string, string> { [AuxiliaryRoles.Mmproj] = projector } : [],
-            Log = model.OnLoadMessage,
+            Log = LoadLog(model.OnLoadMessage),
             Progress = new SynchronousProgress<LoadProgress>(model.OnLoadProgress),
             CancellationToken = model.Abandon.Token,
         };
