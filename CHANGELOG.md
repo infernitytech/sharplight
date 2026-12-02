@@ -6,6 +6,10 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.6 (in development)
 
+Gemma 4 tool calls in `SharplightChatClient` (#733, docs/extensions-ai.md): with a Gemma 4 chat template and the default tool-call markers, the
+  Microsoft.Extensions.AI client parses `<|tool_call>call:NAME{...}<tool_call|>` into `FunctionCallContent` (new public `Gemma4ToolCallParser`), and a
+  call started inside the thought channel ends the reasoning, as the serving path does since #703.
+
 Metal free memory without opening the GPU (#684): `MetalProvider.QueryMemory` reports the GPU's working set less this process's allocations,
   bounded by the Mac's free memory (`vm_stat`'s free + inactive + purgeable pages). So hosting's fit planning (`FitMemoryMode.Available`) and the
   C API's device list (`free_memory_is_exact`) see what other applications leave free instead of the installed memory.
