@@ -34165,3 +34165,56 @@ word timestamps, long form), Voxtral, Voxtral Realtime, Wav2Vec2, Canary and Par
 CPU too), parakeet-ultra's GPU encoder misses its 1e-3 relative bound on jfk (1.72e-4 of max 0.137; #983), and on CUDA only
 moonshine-tiny / moonshine-base greedy decoding diverges from transformers (the encoder matches; #981).
 `WhisperCppParityTests` + `WhisperGgufParityTests` again after merging main `9f1cb54b` (with #940 / #943 / #948): 66 / 66 on Vulkan and on CUDA.
+
+## 329. Remaining gaps to vLLM: where Sharplight stands on record, what is stale, and the follow-ups (#1020; survey, no new measurements) (2026-12-02)
+
+Issue #1020. A desk survey of every vLLM comparison in this file, made without a GPU (the session had none; fedora-ws has no vLLM
+install, the vLLM 0.33 venv is on fedora-blackwell in `~/.venvs/vllm`). No engine code changed; `bench/s234_gate.sh` now takes
+`name=checkpoint-dir` pairs in `MODELS` (models outside its three-model table) and gates / monitors only the measured GPU
+(`PMON_GPU`, default the first of `CUDA_VISIBLE_DEVICES`, which it no longer overrides) and passes `VLLM_SERVE_ARGS` / `SL_SERVE_ARGS`
+to the serving runs, so the follow-ups can run it on other checkpoints, with other server settings and on the two-GPU fedora-ws.
+
+### 329.1 Latest ratio per point (Sharplight / vLLM, > 1 = Sharplight faster)
+
+| model (CUDA, RTX PRO 6000 unless noted) | prefill pp512 / 2048 / 8192 | decode | serving tok/s at 16 / 64 streams | source, age |
+|---|---|---|---|---|
+| Qwen3-8B-FP8 | 1.09 / 1.15 / 0.99 (pp32768 1.05-1.09, §143) | 1.08-1.13 | 0.95 / 1.02 | §234, 2026-11-30 |
+| Llama-3.1-8B bf16 | 1.16 / 1.02 / 1.01 | 1.13 | 1.03 / 0.97 (before #270's prompt GEMM) | §270, §234 |
+| gpt-oss-20b (MXFP4 MoE) | 1.23 / 1.09 / 0.97 | 1.26-1.28 | 1.03 / 0.96 | §234 |
+| Qwen3-8B NVFP4, ModelOpt (vLLM: FP8 KV) / RedHat (both 16-bit KV) | | 1.07 at 1 stream | 0.93 / **0.75**, 0.97 / **0.85** | §106.6, 2026-11-24 |
+| Qwen3-30B-A3B NVFP4 (MoE) | | 1.58 at 1 stream | 1.01 / **0.82** | §106.6 |
+| Qwen3.8-27B-FP8 (hybrid, delta rule) | 0.83 / 0.72 (Vulkan, §22.2) | | **0.69 / 0.77** (1 / 4 streams 0.81 / 0.82) | §28.6, 2026-11-14 |
+| saturation 128-256 streams, Qwen3-8B-FP8 / Llama / gpt-oss | | | 0.97-1.05 fixed load, 1.04-1.22 length mix | §105.2 |
+| gpt-oss-20b 4 x 128K decode | | 0.95 | | §78, §58.8 |
+
+Latency at 16 / 64 streams (§234.2): TTFT p50 0.31-0.42x of vLLM's (better), ITL p99 2.4-4.2x / 1.6-4.2x of vLLM's (worse; e.g.
+Qwen3-8B-FP8 34.1 against 9.5 ms at 16 streams, Llama-3.1-8B 142.5 against 33.7 ms at 64).
+
+### 329.2 Reading
+
+* **The dense and MXFP4 8B-20B models are at parity or ahead** on every throughput point; the residual deficits (Qwen3-8B-FP8 serving at 16
+  streams 0.95x, gpt-oss-20b pp8192 0.97x / serving at 64 0.96x) sit inside the two-run ranges of §234 (0.93-0.99, 0.96-0.98,
+  0.92-0.99) and were measured before #270 (+8 % bf16 prompt GEMMs, which also feed the mixed serving steps). They need a re-measurement,
+  not a kernel hunt.
+* **The real gaps are older points nobody re-measured**: NVFP4 at 64 streams (0.75-0.85x dense, 0.82x MoE) and the hybrid 27B FP8
+  (0.69-0.82x). The 27B number predates most of the CUDA provider (rounds 12-50, the native FP8 / f16 GEMMs, the native prompt attention,
+  step shape buckets), so its current ratio is unknown. §106.6 already named NVFP4's 64-stream costs: decode attention reading an f16 cache
+  (26 % of the step, while vLLM's ModelOpt server reads FP8 because the checkpoint asks for it), mixed-step prompt rows dearer per row, and
+  for the MoE expert GEMMs with tiles of a few items over 128 experts.
+* **The ITL tail is a scheduling trade, not a kernel gap**: prompts ride decode steps (one prompt-bearing step per arriving request) where
+  vLLM forms prompt waves (§100.1, §114.7). That buys a third of vLLM's TTFT and costs the p99. A server product needs the other point of
+  the trade to be reachable and documented.
+* **Coverage**: every comparison since round 8 ran on Blackwell (sm_120). Ada (sm_89, the GeForce cards Studio users have) runs other
+  code paths (no tensor copies, no block-scaled MMA) and was never compared with vLLM. Not compared at all: bf16 / FP8 MoE beyond gpt-oss
+  (Qwen3-30B-A3B), Gemma-class models, the FP8 KV cache in serving (§109.4 left it pending).
+
+### 329.3 Follow-ups
+
+| issue | what | requires |
+|---|---|---|
+| #1021 | re-baseline the stale points on current main (NVFP4 dense / MoE, hybrid 27B FP8, 8B serving after #270), per-kernel split of every point below 0.95x | gpu, blackwell |
+| #1023 | FP8 KV cache like vLLM: take a checkpoint's FP8 KV setting (ModelOpt `kv_cache_quant_algo`, compressed-tensors `kv_cache_scheme`), serve with `f8e4m3_b32` against `--kv-cache-dtype fp8` | gpu, blackwell |
+| #1024 | ITL tail: TTFT / ITL Pareto of the existing step-budget knobs, a latency-bounded scheduling option if none reaches vLLM's p99 | gpu, blackwell |
+| #1025 | vLLM baseline on Ada (RTX 4090, fedora-ws): §234's tables plus Qwen3-30B-A3B | gpu, ada |
+
+Kernel issues are to come out of #1021 / #1025's profiles, named by kernel and shape rather than by model.
