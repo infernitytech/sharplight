@@ -5305,7 +5305,9 @@ transposed relative bias, the de-interleaved gate/up rows, NVFP4 codes times `.s
   activation paths, as for Mini).
 - unsloth/Inkling-2-Small-GGUF Q8_0 (42593c6; NVFP4 experts with per-expert `.scale` in layers 0-39, Q8_0 elsewhere) cut the same way
   (`tools/truncate-gguf-remote.py` with the new `--select-layers` / `--experts`): against transformers in float32 on exactly the file's weights
-  (`tools/inkling2-gguf-to-hf.py`) within 0.003 on Vulkan, 0.015 on CUDA and 0.076 on the CPU (8-bit activations of the Q8_0 matmuls). The
+  (`tools/inkling2-gguf-to-hf.py`) within 0.003 on Vulkan, 0.015 on CUDA and 0.002 on the CPU with f32 activations; the CPU's 8-bit activations
+  (`DeviceFeatures.IntDot`) move it 0.08-0.22 depending on the tier and the int-dot kernels' summation (0.076 at #85, 0.15 on avx512vnni
+  at #1079), so the test turns them off for this case. The
   file's quantization moves it about 0.2 from the safetensors case; llama.cpp HEAD on a copy with its key names (`tools/inkling2-gguf-rekey.py`)
   is another 0.3 off on one of the five tokens.
 - Not run: the whole model (390 GB safetensors, 170-530 GB GGUFs).
