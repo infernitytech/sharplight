@@ -6,6 +6,20 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.6 (in development)
 
+CogVideoX image-to-video and CogVideoX 1.5 (#765, docs/model-support.md section 18): THUDM/CogVideoX-5b-I2V, CogVideoX1.5-5B and
+  CogVideoX1.5-5B-I2V diffusers folders load as `cogvideox` models (I2V ones require `VideoGenerationRequest.Image`). New video config keys
+  `VideoConfigKeys.ImageLatentConcat` (the start image's VAE latents appended as channels) and `VideoConfigKeys.TemporalPatchSize` (latent
+  frames rounded up to whole temporal patches, the leading extra frames dropped before decoding); `VideoGenerationOptions.InitialNoise`
+  of a 1.5 model holds the rounded-up frame count.
+
+Mochi 1 text-to-video (#764, docs/model-support.md section 18): genmo/mochi-1-preview diffusers folders load as `video-generation` models
+  (architecture `mochi`, public `MochiAdapter`); flow schedules take the timestep spacing `linear_quadratic` (Mochi's levels). Diffusers folders
+  that hold `.bf16` / `.fp16` variant shards beside the plain ones now read only the plain ones.
+
+Pocket TTS from llama.cpp's GGUF pair (#737, docs/model-support.md 12.4): the `pockettts` text GGUF and its `pockettts_gen` mmproj load as one
+  speech-synthesis model (the projector is found beside the text GGUF, or passed as auxiliary `mmproj`; `sharplight-speak --mmproj`). The voices are
+  the converter's prompt frames (attachments `voice-frames/{name}.f32`), prompted before the text. Qwen3-TTS's GGUF pair follows in #821.
+
 Gemma 4 tool calls in `SharplightChatClient` (#733, docs/extensions-ai.md): with a Gemma 4 chat template and the default tool-call markers, the
   Microsoft.Extensions.AI client parses `<|tool_call>call:NAME{...}<tool_call|>` into `FunctionCallContent` (new public `Gemma4ToolCallParser`), and a
   call started inside the thought channel ends the reasoning, as the serving path does since #703.

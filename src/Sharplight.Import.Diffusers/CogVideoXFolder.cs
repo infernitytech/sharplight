@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Sharplight.ImageGeneration;
 using Sharplight.Models;
+using Sharplight.Tensors;
 
 namespace Sharplight.Import.Diffusers;
 
@@ -8,8 +9,10 @@ namespace Sharplight.Import.Diffusers;
 /// Reads a diffusers CogVideoX pipeline folder (<c>transformer/</c> with a <c>CogVideoXTransformer3DModel</c>, <c>vae/</c> with an
 /// <c>AutoencoderKLCogVideoX</c>, <c>text_encoder/</c> (T5 v1.1 XXL), <c>tokenizer/</c> (T5, also as a bare <c>spiece.model</c>),
 /// <c>scheduler/</c> (<c>CogVideoXDDIMScheduler</c> / <c>CogVideoXDPMScheduler</c>)) into the canonical <c>cogvideox</c> source: CogVideoX
-/// 2B (sinusoidal positions) and 5B (3-D RoPE) text-to-video. CogVideoX 1.5 (temporal patches) and the image-to-video transformers
-/// (learned positions, offset embeddings) are rejected by name.
+/// 2B (sinusoidal positions) and 5B (3-D RoPE) text-to-video, CogVideoX-5b-I2V (learned positions, twice the latent channels in: the
+/// encoded start image is concatenated), CogVideoX 1.5 (temporal patches of two latent frames, RoPE on the integer grid) and its I2V form
+/// (plus the offset embedding). Image-to-video folders also bring the VAE encoder, imported for single images: its causal kernels with
+/// the time taps summed.
 /// </summary>
 internal static class CogVideoXFolder
 {
@@ -70,6 +73,7 @@ internal static class CogVideoXFolder
             var transformerConfig = ReadJson(Path.Combine(path, "transformer", "config.json"));
             var vaeConfig = ReadJson(Path.Combine(path, "vae", "config.json"));
             CheckSupported(transformerConfig);
+            bool imageToVideo = ImageToVideo(transformerConfig);
             foreach (string component in (string[])["transformer", "vae"])
             {
                 if (HasWeights(path, component))
@@ -86,13 +90,19 @@ internal static class CogVideoXFolder
                 string rest = name[(dot + 1)..];
                 if (component == "transformer")
                 {
-                    weights.Add("transformer." + rest, weight);
+                    // diffusers keeps CogVideoX-5b-I2V's learned position table (a persistent buffer) in f64 when saved from float32.
+                    weights.Add("transformer." + rest, weight.Type == DataType.F64 ? F64ToF32("transformer." + rest, weight) : weight);
                 }
                 else if (rest.StartsWith("decoder.", StringComparison.Ordinal))
                 {
-                    // Only the decoder: text-to-video does not encode.
                     string canonical = "vae." + rest;
                     weights.Add(canonical, weight.Shape.Rank == 5 ? Conv3dKernels.FoldTimeTaps(canonical, weight) : weight);
+                }
+                else if (imageToVideo && rest.StartsWith("encoder.", StringComparison.Ordinal))
+                {
+                    // Image-to-video encodes one image: each causal convolution sees its frame repeated, i.e. the summed time taps.
+                    string canonical = "vae." + rest;
+                    weights.Add(canonical, weight.Shape.Rank == 5 ? Conv3dKernels.SumTimeTaps(canonical, weight) : weight);
                 }
             }
 
@@ -108,8 +118,9 @@ internal static class CogVideoXFolder
             AddTransformerConfig(metadata, transformerConfig);
             AddVaeConfig(metadata, vaeConfig);
             AddScheduler(path, metadata);
+            // CogVideoX 1.5 was trained on 16 fps videos (81 frames), 1.0 on 8 fps (49 frames).
             AddDefaults(metadata, transformerConfig.Int("sample_width", 90), transformerConfig.Int("sample_height", 60), transformerConfig.Int("sample_frames", 49),
-                transformerConfig.Int("max_text_seq_length", 226));
+                transformerConfig.Int("max_text_seq_length", 226), TemporalPatch(transformerConfig) > 1 ? 16.0 : 8.0);
             const string encoder = "encoder_decoder.";
             foreach (var (key, value) in t5)
             {
@@ -145,14 +156,15 @@ internal static class CogVideoXFolder
         }
     }
 
-    /// <summary>The pipeline defaults (720×480, 49 frames at 8 fps, 50 steps, guidance 6, static guidance) and the text length.</summary>
-    internal static void AddDefaults(Dictionary<string, object> metadata, int sampleWidth, int sampleHeight, int sampleFrames, int textLength)
+    /// <summary>The pipeline defaults (the sample size and frames, 50 steps, guidance 6, static guidance) and the text length.</summary>
+    internal static void AddDefaults(Dictionary<string, object> metadata, int sampleWidth, int sampleHeight, int sampleFrames, int textLength,
+        double framesPerSecond)
     {
         metadata[Prefix + "text_encoder.prompt_length"] = textLength;
         metadata[Prefix + "default_width"] = sampleWidth * 8;
         metadata[Prefix + "default_height"] = sampleHeight * 8;
         metadata[Prefix + "default_frames"] = sampleFrames;
-        metadata[Prefix + "frames_per_second"] = 8.0;
+        metadata[Prefix + "frames_per_second"] = framesPerSecond;
         metadata[Prefix + "default_steps"] = 50;
         metadata[Prefix + "default_guidance"] = 6.0;
         metadata[Prefix + "default_dynamic_guidance"] = false;
@@ -160,23 +172,51 @@ internal static class CogVideoXFolder
 
     private static void CheckSupported(JsonElement config)
     {
-        if (config.TryGetProperty("patch_size_t", out var temporal) && temporal.ValueKind == JsonValueKind.Number)
+        int input = config.Int("in_channels", 16);
+        int output = config.Int("out_channels", 16);
+        if (input != output && input != 2 * output)
         {
-            throw new NotSupportedException("Not supported yet: CogVideoX 1.5 (temporal patches); CogVideoX 2B and 5B text-to-video are supported.");
+            throw new NotSupportedException($"Not supported: a CogVideoX transformer with {input} input and {output} output channels.");
         }
 
-        if (config.Bool("use_learned_positional_embeddings", false) || config.TryGetProperty("ofs_embed_dim", out var ofs) && ofs.ValueKind == JsonValueKind.Number
-            || config.Int("in_channels", 16) != config.Int("out_channels", 16))
+        if (config.Bool("use_learned_positional_embeddings", false) && !config.Bool("use_rotary_positional_embeddings", false))
         {
-            throw new NotSupportedException("Not supported yet: CogVideoX image-to-video; CogVideoX 2B and 5B text-to-video are supported.");
+            throw new NotSupportedException("Not supported: a CogVideoX transformer with learned positions but no RoPE (no such checkpoint exists).");
+        }
+
+        if (TemporalPatch(config) is not (1 or 2))
+        {
+            throw new NotSupportedException($"Not supported yet: CogVideoX temporal patches of {TemporalPatch(config)} latent frames.");
+        }
+
+        if (OffsetDim(config) is int ofs and > 0 && ofs != config.Int("time_embed_dim", 512))
+        {
+            throw new NotSupportedException("Not supported: a CogVideoX offset embedding wider than the time embedding.");
         }
     }
+
+    /// <summary>Whether the transformer takes the encoded start image as extra latent channels (CogVideoX-5b-I2V, CogVideoX1.5-5B-I2V).</summary>
+    private static bool ImageToVideo(JsonElement config) => config.Int("in_channels", 16) == 2 * config.Int("out_channels", 16);
+
+    /// <summary>Latent frames per token (<c>patch_size_t</c>; 1 when null, CogVideoX 1.0).</summary>
+    private static int TemporalPatch(JsonElement config)
+        => config.TryGetProperty("patch_size_t", out var temporal) && temporal.ValueKind == JsonValueKind.Number ? temporal.GetInt32() : 1;
+
+    /// <summary>Width of the offset embedding (<c>ofs_embed_dim</c>; null when absent).</summary>
+    private static int? OffsetDim(JsonElement config)
+        => config.TryGetProperty("ofs_embed_dim", out var ofs) && ofs.ValueKind == JsonValueKind.Number ? ofs.GetInt32() : null;
 
     internal static void AddTransformerConfig(Dictionary<string, object> metadata, JsonElement config)
     {
         string t = Prefix + "transformer.";
         int heads = config.Int("num_attention_heads", 30);
         metadata[t + "latent_channels"] = config.Int("in_channels", 16);
+        metadata[t + "out_channels"] = config.Int("out_channels", 16);
+        metadata[t + "temporal_patch_size"] = TemporalPatch(config);
+        metadata[t + "ofs_dim"] = OffsetDim(config) ?? 0;
+        metadata[t + "learned_positions"] = config.Bool("use_learned_positional_embeddings", false);
+        metadata[t + "max_text_length"] = config.Int("max_text_seq_length", 226);
+        metadata[t + "sample_frames"] = config.Int("sample_frames", 49);
         metadata[t + "head_count"] = heads;
         metadata[t + "hidden_size"] = heads * config.Int("attention_head_dim", 64);
         metadata[t + "layer_count"] = config.Int("num_layers", 30);
@@ -205,6 +245,8 @@ internal static class CogVideoXFolder
         metadata[v + "groups"] = config.Int("norm_num_groups", 32);
         metadata[v + "temporal_compression"] = (int)config.Float("temporal_compression_ratio", 4f);
         metadata[v + "spatial_compression"] = 1 << (levels - 1);
+        // CogVideoX 1.5's start-image latents are divided by the scaling factor instead of multiplied ("forgot to multiply" in diffusers).
+        metadata[v + "invert_scale_latents"] = config.Bool("invert_scale_latents", false);
         // diffusers' tiles: half the VAE's sample size (240 × 360 pixels for 720 × 480).
         metadata[v + "tile_sample_height"] = config.Int("sample_height", 480) / 2;
         metadata[v + "tile_sample_width"] = config.Int("sample_width", 720) / 2;
@@ -245,6 +287,19 @@ internal static class CogVideoXFolder
             metadata[s + "source_config"] = File.ReadAllText(file);
         }
     }
+
+    internal static WeightInfo F64ToF32(string name, WeightInfo stored)
+        => WeightInfo.Derived(name, DataType.F32, stored.Shape, () =>
+        {
+            byte[] source = stored.ReadAll();
+            var bytes = new byte[source.Length / 2];
+            for (int i = 0; i < bytes.Length / sizeof(float); i++)
+            {
+                BitConverter.TryWriteBytes(bytes.AsSpan(i * sizeof(float)), (float)BitConverter.ToDouble(source, i * sizeof(double)));
+            }
+
+            return bytes;
+        });
 
     private static bool HasWeights(string path, string component)
         => Directory.Exists(Path.Combine(path, component)) && Directory.EnumerateFiles(Path.Combine(path, component), "*.safetensors").Any();

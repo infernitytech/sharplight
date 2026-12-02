@@ -7,9 +7,10 @@ namespace Sharplight.Architectures;
 /// <summary>
 /// Loads a transformer-only CogVideoX checkpoint (GGUF or single safetensors in diffusers, ComfyUI or SAT names) with its companions: the
 /// T5 encoder and its tokenizer (<see cref="AuxiliaryRoles.TextEncoder"/>) and the VAE (<see cref="AuxiliaryRoles.Vae"/>), each taken from
-/// a complete <c>cogvideox</c> source (a CogVideoX diffusers folder; one folder may serve both roles). A companion whose transformer has the
-/// file's width (2B with 2B, 5B with 5B) also gives its transformer configuration (heads, positions), scheduler and pipeline defaults, which
-/// a transformer-only file does not record. The parts are merged into the canonical source, which <see cref="CogVideoXAdapter"/> builds,
+/// a complete <c>cogvideox</c> source (a CogVideoX diffusers folder; one folder may serve both roles; image-to-video needs an image-to-video
+/// folder's VAE, which brings the encoder). A companion whose transformer has the file's layout (width, layers, channels, patches, offset
+/// embedding, learned positions) also gives its transformer configuration (heads, positions, sample grid), scheduler and pipeline defaults,
+/// which a transformer-only file does not record. The parts are merged into the canonical source, which <see cref="CogVideoXAdapter"/> builds,
 /// so the model is rebuilt for other sizes and saved as one <c>.slm</c> like a complete checkpoint.
 /// </summary>
 public sealed class CogVideoXCompanionAdapter : ICompositeModelAdapter
@@ -21,6 +22,7 @@ public sealed class CogVideoXCompanionAdapter : ICompositeModelAdapter
     private static readonly HashSet<string> s_ownTransformerKeys =
     [
         Transformer + "hidden_size", Transformer + "layer_count", Transformer + "latent_channels", Transformer + "patch_size", Transformer + "text_dim",
+        Transformer + "out_channels", Transformer + "temporal_patch_size", Transformer + "ofs_dim", Transformer + "learned_positions",
     ];
 
     /// <inheritdoc/>
@@ -53,9 +55,7 @@ public sealed class CogVideoXCompanionAdapter : ICompositeModelAdapter
                 Take(source, weights, metadata, "vae.", [Prefix + "vae."]);
             }
 
-            const string hidden = Transformer + "hidden_size";
-            if (source.Metadata.TryGetValue(hidden, out var width) && metadata.TryGetValue(hidden, out var own)
-                && Convert.ToInt64(own, CultureInfo.InvariantCulture) == Convert.ToInt64(width, CultureInfo.InvariantCulture))
+            if (s_ownTransformerKeys.All(key => SameValue(source.Metadata, metadata, key)))
             {
                 foreach (var (key, value) in source.Metadata)
                 {
@@ -84,6 +84,27 @@ public sealed class CogVideoXCompanionAdapter : ICompositeModelAdapter
             CompilationCaches = primary.CompilationCaches,
         };
         return new CogVideoXAdapter().Build(new ModelSourceSet { Primary = merged }, options);
+    }
+
+    /// <summary>Whether a layout key has the same value in both (missing keys take the transformer's defaults).</summary>
+    private static bool SameValue(IReadOnlyDictionary<string, object> companion, IReadOnlyDictionary<string, object> own, string key)
+        => Value(companion, key) == Value(own, key);
+
+    private static string? Value(IReadOnlyDictionary<string, object> metadata, string key)
+    {
+        if (!metadata.TryGetValue(key, out var value))
+        {
+            value = key switch
+            {
+                Transformer + "out_channels" => metadata.GetValueOrDefault(Transformer + "latent_channels"),
+                Transformer + "temporal_patch_size" => 1,
+                Transformer + "ofs_dim" => 0,
+                Transformer + "learned_positions" => false,
+                _ => null,
+            };
+        }
+
+        return Convert.ToString(value, CultureInfo.InvariantCulture);
     }
 
     /// <summary>Replaces the weights under <paramref name="weightPrefix"/> and the metadata under <paramref name="metadataPrefixes"/> with the companion's.</summary>

@@ -53,6 +53,9 @@ public class MiniCpmVResamplerTests
             "The image is of a newspaper front page from \"The New York Times.\" The date on the newspaper is Monday, July 21, 1969.\n\nThe main headline reads \"MEN WALK ON MO"),
         // 2.5's tower reads its views as one row of patches (bucket_row), llama.cpp as a 2-D grid: compared with the remote code only.
         ["2.5"] = new("MiniCPM-Llama3-V-2_5", "ggml-model-Q8_0.gguf", null, null),
+        // MiniCPM-o 2.6 (`minicpmo`, #773): MiniCPM-V 2.6's tower and Qwen2 text plus speech parts the import skips; safetensors only (the GGUF
+        // cases skip without openbmb's MiniCPM-o-2_6-gguf files).
+        ["o2.6"] = new("MiniCPM-o-2_6", "Model-7.6B-Q8_0.gguf", null, null),
     };
 
     public static TheoryData<string, string, bool> TowerCases()
@@ -162,10 +165,12 @@ public class MiniCpmVResamplerTests
 
     /// <summary>
     /// openbmb's safetensors release (<c>~/models/hf/&lt;release folder&gt;</c>, bf16, HF import #172) on the CPU against the release's remote code in
-    /// float32 on the same weights (<c>hf-reference-moon-&lt;size&gt;.json</c> in that folder, minicpmv_resampler_hf_reference.py): from the processor's
-    /// text ids with its image block collapsed to the image token, the assembled prompt equals the processor's ids (image rows as <c>&lt;unk&gt;</c>), and greedy decoding takes the reference's token at every step; where the reference's top-2 margin is
+    /// float32 on the same weights (<c>hf-reference-moon-&lt;size&gt;.json</c> in that folder, minicpmv_resampler_hf_reference.py): from the engine's own
+    /// tokens of the rendered chat prompt, the assembled prompt equals the processor's ids (image rows as <c>&lt;unk&gt;</c>), and greedy decoding takes the reference's token at every step; where the reference's top-2 margin is
     /// below <see cref="NearTie"/> the engine may prefer the runner-up by as little, and the step is teacher forced with the reference's token.
-    /// MiniCPM-V-4 (2026-12-02): the image block equals the processor's, 48 greedy steps identical on both sizes without teacher forcing.
+    /// MiniCPM-V-4 (#774, from its own prompt tokens): the assembled prompt equals the processor's ids, 48 greedy steps identical on both sizes without teacher forcing.
+    /// #773: MiniCPM-V-4_5 and MiniCPM-o-2_6 identical on both sizes, MiniCPM-Llama3-V-2_5 on 448×448 and on 896×448 but for one near tie at step 6
+    /// (reference margin 0.07, engine deficit 0.003); their own prompt tokenization equals the processor's (the BOS string goes to the template).
     /// </summary>
     [Theory]
     [MemberData(nameof(EndToEndCases))]
@@ -186,20 +191,14 @@ public class MiniCpmVResamplerTests
         using var model = LlmModel.Load(TestHost.Loader, dir, new LlmLoadOptions { Devices = [Env.Cpu()], ContextLength = 2048 });
         using var vision = model.CreateVisionEncoder();
         var pre = vision.Preprocess(PngCodec.Read(png));
-        var prompt = new ChatTemplate(model.ChatTemplate!, "", "").Render(
+        // The BOS string as the serving path passes it: MiniCPM-Llama3-V 2.5's template writes bos_token itself.
+        string bos = model.Tokenizer.BosId is { } bosId ? model.Tokenizer.TokenString(bosId) : "";
+        var prompt = new ChatTemplate(model.ChatTemplate!, bos, "").Render(
             [new ChatMessage("user", vision.Parameters.ImageToken + "\nDescribe this image.")], addGenerationPrompt: true);
+        // The engine's own tokens of the rendered prompt (#774: MiniCPM-V 4.0's "\n" pieces no longer split the text); assembled with the image
+        // they must equal the processor's ids, image rows as <unk>.
         int unk = model.Tokenizer.Encode(vision.Parameters.ImageToken, addSpecial: false, parseSpecial: true).Single();
-        // The processor's text tokens with its image block (from the first image-layout token to the last image row's closing token) as the one
-        // image token the prompt holds: the engine's own tokenization of the text differs for MiniCPM-V 4.0 (#774), the layout is checked below.
-        int firstRow = Array.IndexOf(refIds, unk);
-        int blockStart = vision.Parameters.ImageId ? Array.LastIndexOf(refIds, model.Tokenizer.TokenId("<image_id>")!.Value, firstRow) : firstRow - 1;
-        int blockEnd = Array.FindLastIndex(refIds, t => t == unk) + 2;
-        var tokens = refIds[..blockStart].Append(unk).Concat(refIds[blockEnd..]).ToArray();
-        var own = model.Tokenizer.Encode(prompt, addSpecial: true, parseSpecial: true);
-        if (!own.SequenceEqual(tokens))
-        {
-            Console.Error.WriteLine($"MiniCPM-V {release}: the engine's tokens of the prompt text differ from the processor's: {string.Join(",", own)} vs {string.Join(",", tokens)}");
-        }
+        var tokens = model.Tokenizer.Encode(prompt, addSpecial: true, parseSpecial: true);
 
         var arch = model.Architectures.TryFindMultimodal(model.Definition.Architecture, out var multimodal) ? multimodal : throw new InvalidOperationException("no multimodal assembly");
         var context = new MultimodalContext(model.Definition, t => model.Tokenizer.Encode(t, addSpecial: false, parseSpecial: true) is [int one] ? (int?)one : null)

@@ -31,14 +31,17 @@ internal sealed class HfPartJoiner(Func<string, IReadOnlyList<WeightInfo>, Weigh
     }
 
     /// <summary>Adds every joined weight to <paramref name="collector"/>.</summary>
+    /// <param name="collector">Receives the joined weights.</param>
+    /// <param name="partCount">The number of parts of every weight, or null for any number (parts 0 .. n-1 without gaps).</param>
     /// <exception cref="InvalidDataException">A weight does not have exactly parts 0 .. <paramref name="partCount"/>-1.</exception>
-    public void JoinInto(HfWeightCollector collector, int partCount)
+    public void JoinInto(HfWeightCollector collector, int? partCount)
     {
         foreach (var (name, byIndex) in _parts)
         {
-            if (byIndex.Count != partCount || byIndex.Keys.Max() != partCount - 1)
+            int count = partCount ?? byIndex.Count;
+            if (byIndex.Count != count || byIndex.Keys.Max() != count - 1)
             {
-                throw new InvalidDataException($"{name}: expected {partCount} {partLabel}, found {byIndex.Count}.");
+                throw new InvalidDataException($"{name}: expected {count} {partLabel}, found {byIndex.Count}.");
             }
 
             collector.Add(join(name, [.. byIndex.Values]));

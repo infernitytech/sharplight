@@ -7,16 +7,18 @@ using Sharplight.VideoGeneration;
 namespace Sharplight.Architectures;
 
 /// <summary>
-/// Builds CogVideoX generators (architecture <c>cogvideox</c>: CogVideoX 2B and 5B text-to-video) as a <see cref="ModelKinds.VideoGeneration"/>
+/// Builds CogVideoX generators (architecture <c>cogvideox</c>: CogVideoX 2B / 5B / 1.5 text-to-video, CogVideoX-5b-I2V and 1.5 I2V) as a <see cref="ModelKinds.VideoGeneration"/>
 /// model: the T5 text encoder (unmasked, 226 tokens, as the CogVideoX pipeline runs it), the expert-AdaLN transformer over the joint text and
 /// video sequence (<see cref="CogVideoXTransformerGraphBuilder"/>) and the causal 3-D VAE decoder streamed over chunks of two latent frames
 /// (<see cref="CogVideoXVaeGraphBuilder"/>), as the graphs of <see cref="VideoDiffusionGraphs"/>, plus the tokenizer and the scheduler
 /// component (v-prediction with CogVideoX's SNR shift and zero terminal SNR; <see cref="Samplers.CogVideoXDdim"/> /
-/// <see cref="Samplers.CogVideoXDpm"/>). The built-in video diffusion pipeline runs it.
+/// <see cref="Samplers.CogVideoXDpm"/>). Image-to-video transformers (twice the latent channels in) also get the VAE encoder of the start
+/// image (<see cref="VideoDiffusionGraphs.VaeEncode"/>, <see cref="VideoConfigKeys.ImageLatentConcat"/>); CogVideoX 1.5's denoiser runs on the
+/// latent frames rounded up to whole temporal patches (<see cref="VideoConfigKeys.TemporalPatchSize"/>). The built-in video diffusion pipeline runs it.
 /// </summary>
 /// <remarks>
 /// Metadata: <c>cogvideox.transformer.*</c> (<see cref="CogVideoXHyperParameters"/>), <c>cogvideox.vae.*</c> (<c>latent_channels</c>,
-/// <c>scaling_factor</c>, <c>groups</c>, <c>temporal_compression</c>, <c>spatial_compression</c>), <c>cogvideox.text_encoder.*</c> (the
+/// <c>scaling_factor</c>, <c>groups</c>, <c>temporal_compression</c>, <c>spatial_compression</c>, <c>invert_scale_latents</c>), <c>cogvideox.text_encoder.*</c> (the
 /// encoder-decoder keys of the T5 encoder plus <c>prompt_length</c>), the tokenizer under the canonical <c>tokenizer.*</c> keys,
 /// <c>cogvideox.scheduler.*</c> and the defaults <c>cogvideox.default_width</c>, <c>default_height</c>, <c>default_frames</c>,
 /// <c>default_steps</c>, <c>default_guidance</c>, <c>frames_per_second</c>.
@@ -73,12 +75,15 @@ public sealed class CogVideoXAdapter : IModelAdapter
 
         long latentHeight = height / spatial;
         long latentWidth = width / spatial;
+        bool imageToVideo = transformer.LatentChannels == 2 * transformer.OutChannels;
         var graphs = new Dictionary<string, Graph.ComputeGraph>
         {
             [VideoDiffusionGraphs.TextEncode] = T5TextGraphBuilder.Build(src.Weight, t5, TextEncoderPrefix, VideoDiffusionGraphs.TextEncode),
             [VideoDiffusionGraphs.Denoise] = decodeTile
-                ? CogVideoXTransformerGraphBuilder.Build(src.Weight, transformer, latentFrames, defaultHeight / spatial, defaultWidth / spatial, t5.ContextLength)
-                : CogVideoXTransformerGraphBuilder.Build(src.Weight, transformer, latentFrames, latentHeight, latentWidth, t5.ContextLength),
+                ? CogVideoXTransformerGraphBuilder.Build(src.Weight, transformer, transformer.DenoiseFrames(latentFrames), defaultHeight / spatial,
+                    defaultWidth / spatial, t5.ContextLength)
+                : CogVideoXTransformerGraphBuilder.Build(src.Weight, transformer, transformer.DenoiseFrames(latentFrames), latentHeight, latentWidth,
+                    t5.ContextLength),
             [VideoDiffusionGraphs.VaeDecodeFirst] = CogVideoXVaeGraphBuilder.BuildDecoder(src.Weight, latentChannels, scaling, groups, temporal,
                 CogVideoXVaeGraphBuilder.FirstChunkFrames(latentFrames), latentHeight, latentWidth, first: true, clamp: !decodeTile),
         };
@@ -86,6 +91,12 @@ public sealed class CogVideoXAdapter : IModelAdapter
         {
             graphs[VideoDiffusionGraphs.VaeDecodeNext] = CogVideoXVaeGraphBuilder.BuildDecoder(src.Weight, latentChannels, scaling, groups, temporal,
                 CogVideoXVaeGraphBuilder.ChunkFrames, latentHeight, latentWidth, first: false, clamp: !decodeTile);
+        }
+
+        if (imageToVideo)
+        {
+            graphs[VideoDiffusionGraphs.VaeEncode] = CogVideoXVaeGraphBuilder.BuildEncoder(src.Weight, latentChannels, scaling,
+                src.Get(Prefix + "vae.invert_scale_latents", false), groups, decodeTile ? defaultHeight : height, decodeTile ? defaultWidth : width);
         }
 
         var attachments = new Dictionary<string, IWeightSource>(StringComparer.Ordinal);
@@ -120,6 +131,11 @@ public sealed class CogVideoXAdapter : IModelAdapter
         if (!src.Weights.ContainsKey("vae.decoder.conv_in.conv.weight"))
         {
             missing.Add("vae (the VAE of a CogVideoX diffusers folder)");
+        }
+        else if (src.Get(Prefix + "transformer.latent_channels", 16) == 2 * src.Get(Prefix + "transformer.out_channels", 16)
+            && !src.Weights.ContainsKey("vae.encoder.conv_in.conv.weight"))
+        {
+            missing.Add("vae encoder (image-to-video encodes the start image)");
         }
 
         if (missing.Count > 0)
@@ -161,7 +177,18 @@ public sealed class CogVideoXAdapter : IModelAdapter
             vaeConfig.Add(DiffusionConfigKeys.LatentRgbFactors, factors);
         }
 
-        string[] vaeGraphs = hasNextDecoder ? [VideoDiffusionGraphs.VaeDecodeFirst, VideoDiffusionGraphs.VaeDecodeNext] : [VideoDiffusionGraphs.VaeDecodeFirst];
+        bool imageToVideo = transformer.LatentChannels == 2 * transformer.OutChannels;
+        var vaeGraphs = new List<string> { VideoDiffusionGraphs.VaeDecodeFirst };
+        if (hasNextDecoder)
+        {
+            vaeGraphs.Add(VideoDiffusionGraphs.VaeDecodeNext);
+        }
+
+        if (imageToVideo)
+        {
+            vaeGraphs.Add(VideoDiffusionGraphs.VaeEncode);
+        }
+
         return new ModelDescription
         {
             Kind = ModelKinds.VideoGeneration,
@@ -187,6 +214,7 @@ public sealed class CogVideoXAdapter : IModelAdapter
                     Config = new ComponentConfigBuilder()
                         .Add(DiffusionConfigKeys.LatentChannels, transformer.LatentChannels)
                         .Add(DiffusionConfigKeys.PatchSize, transformer.PatchSize)
+                        .Add(VideoConfigKeys.TemporalPatchSize, transformer.TemporalPatchSize)
                         .Build(),
                 },
                 new ModelComponent
@@ -213,6 +241,7 @@ public sealed class CogVideoXAdapter : IModelAdapter
                 .Add(DiffusionConfigKeys.Steps, src.Get(Prefix + "default_steps", 50))
                 .Add(DiffusionConfigKeys.GuidanceScale, src.Get(Prefix + "default_guidance", 6.0))
                 .Add(VideoConfigKeys.DynamicGuidance, src.Get(Prefix + "default_dynamic_guidance", false))
+                .Add(VideoConfigKeys.ImageLatentConcat, imageToVideo)
                 .Build(),
         };
     }

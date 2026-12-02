@@ -58,6 +58,10 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
     /// <inheritdoc/>
     public bool IsProjector => true;
 
+    /// <inheritdoc/>
+    /// <remarks>llama.cpp's speech gen projectors share the architecture name: Pocket TTS' goes to <see cref="PocketTtsGenGgufMapping"/>.</remarks>
+    public IGgufArchitectureMapping ForLayout(GgufMetadataView gguf) => PocketTtsGenGgufMapping.Matches(gguf) ? PocketTtsGenGgufMapping.Instance : this;
+
     /// <summary>
     /// Tower layout of one <c>clip.projector_type</c>: the text architecture it belongs to, the processor defaults the file omits, GGUF names whose
     /// canonical name differs from the Qwen towers' (<c>Names</c>, checked first) and canonical hyper-parameters the file does not store

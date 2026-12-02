@@ -1,16 +1,17 @@
 using System.Text.RegularExpressions;
 using Sharplight.Models;
+using Sharplight.Tensors;
 
 namespace Sharplight.Import.Diffusers;
 
 /// <summary>
-/// Reads transformer-only CogVideoX 2B / 5B text-to-video checkpoints in one file (single <c>.safetensors</c> or GGUF, any ggml type) under
+/// Reads transformer-only CogVideoX checkpoints in one file (single <c>.safetensors</c> or GGUF, any ggml type) under
 /// any of the three published namings: diffusers' (<c>transformer_blocks.N.attn1.to_q</c>, as in Kijai's CogVideoX-comfy files), ComfyUI's
 /// native ones (<c>blocks.N.q</c>, <c>time_embedding_linear_1</c>) and the original SAT ones (<c>transformer.layers.N.attention.query_key_value</c>,
 /// <c>mixins.adaln_layer.adaLN_modulations.N</c>), each also under <c>model.diffusion_model.</c>. They are mapped onto diffusers' names (SAT's
 /// fused q / k / v split, its 12-way AdaLN modulation regrouped into <c>norm1</c> / <c>norm2</c> as diffusers' conversion script does). The
 /// T5 encoder, tokenizer and VAE come as auxiliary sources (a CogVideoX diffusers folder, merged by the <c>CogVideoXCompanionAdapter</c>).
-/// CogVideoX 1.5 (linear patch embedding), image-to-video (32 input channels) and the offset embedding are rejected.
+/// CogVideoX 1.0 and 1.5, text-to-video and image-to-video: the variant follows from the shapes (see <see cref="AddConfig"/>).
 /// </summary>
 internal static partial class CogVideoXCheckpoint
 {
@@ -63,11 +64,18 @@ internal static partial class CogVideoXCheckpoint
             tensors.Add(path);
             var (prefix, naming) = Find([.. tensors.Tensors.Keys]) ?? throw new NotSupportedException($"'{path}' is not a CogVideoX transformer.");
             var weights = new CanonicalWeights();
+            WeightInfo? satPositions = null;
             foreach (var (name, weight) in tensors.Tensors)
             {
                 if (name.StartsWith(prefix, StringComparison.Ordinal))
                 {
                     string local = name[prefix.Length..];
+                    if (naming == Naming.Sat && local == "mixins.pos_embed.pos_embedding")
+                    {
+                        satPositions = weight;
+                        continue;
+                    }
+
                     switch (naming)
                     {
                         case Naming.Diffusers:
@@ -81,6 +89,14 @@ internal static partial class CogVideoXCheckpoint
                             break;
                     }
                 }
+            }
+
+            // SAT stores the 2B's frozen sinusoidal table and 5b-I2V's learned one under the same name: only image-to-video (twice the
+            // output channels in) learns it.
+            if (satPositions is not null && weights.Weights.TryGetValue(W + "patch_embed.proj.weight", out var proj) && weights.Weights.TryGetValue(W + "proj_out.weight", out var output)
+                && proj.Shape.Rank == 4 && proj.Shape[1].Fixed * proj.Shape[2].Fixed * proj.Shape[3].Fixed == 2 * output.Shape[0].Fixed)
+            {
+                AddDiffusers("patch_embed.pos_embedding", satPositions, weights);
             }
 
             var metadata = new Dictionary<string, object>(StringComparer.Ordinal)
@@ -107,35 +123,52 @@ internal static partial class CogVideoXCheckpoint
     }
 
     /// <summary>
-    /// The transformer configuration from the tensor shapes: 64-wide heads, the 2B's sinusoidal positions at width 1920 and the 5B's RoPE
-    /// otherwise, CogVideoX's scheduler (SNR shift 3 for the 2B, 1 for the 5B) and pipeline defaults. A companion folder of the same width
-    /// overrides the head layout, positions, scheduler and defaults with its own configuration.
+    /// The transformer configuration from the tensor shapes: 2-D patch convolution (1.0) or Linear over (C, 2, 2, 2) (1.5, temporal patches),
+    /// twice the output channels in for image-to-video, a stored position table (5b-I2V's learned positions), the offset embedding (1.5 I2V);
+    /// 64-wide heads, the 2B's sinusoidal positions at width 1920 and RoPE otherwise, the release's sample grid (1.0: 90 × 60 × 49, 1.5:
+    /// 170 × 96 × 81), CogVideoX's scheduler (SNR shift 3 for the 2B, 1 for the 5B models) and pipeline defaults. A companion folder whose
+    /// transformer has the same layout overrides the head layout, positions, grid, scheduler and defaults with its own configuration.
     /// </summary>
     private static void AddConfig(Dictionary<string, object> metadata, IReadOnlyDictionary<string, WeightInfo> weights, string path)
     {
-        if (weights.Keys.Any(k => k.StartsWith(W + "ofs_embedding", StringComparison.Ordinal)))
-        {
-            throw new NotSupportedException("Not supported yet: CogVideoX 1.5 image-to-video (offset embedding); CogVideoX 2B and 5B text-to-video are supported.");
-        }
-
         var patch = weights.GetValueOrDefault(W + "patch_embed.proj.weight") ?? throw new NotSupportedException($"'{path}' has no CogVideoX patch embedding.");
-        if (patch.Shape.Rank != 4)
-        {
-            throw new NotSupportedException("Not supported yet: CogVideoX 1.5 (temporal patches); CogVideoX 2B and 5B text-to-video are supported.");
-        }
-
         int hidden = (int)patch.Shape[0].Fixed;
-        int inChannels = (int)patch.Shape[1].Fixed;
-        int patchSize = (int)patch.Shape[2].Fixed;
-        int outChannels = (int)(weights[W + "proj_out.weight"].Shape[0].Fixed / (patchSize * patchSize));
-        if (inChannels != outChannels || weights.ContainsKey(W + "patch_embed.pos_embedding"))
+        int patchSize = 2;
+        int temporalPatch = 1;
+        int inChannels;
+        if (patch.Shape.Rank == 4)
         {
-            throw new NotSupportedException("Not supported yet: CogVideoX image-to-video; CogVideoX 2B and 5B text-to-video are supported.");
+            inChannels = (int)patch.Shape[1].Fixed;
+            patchSize = (int)patch.Shape[2].Fixed;
+        }
+        else if (patch.Shape.Rank == 2)
+        {
+            // CogVideoX 1.5: a Linear over (C, 2, 2, 2) patches.
+            temporalPatch = 2;
+            inChannels = (int)(patch.Shape[1].Fixed / (patchSize * patchSize * temporalPatch));
+        }
+        else
+        {
+            throw new NotSupportedException($"'{path}': a CogVideoX patch embedding of rank {patch.Shape.Rank}.");
         }
 
+        int outChannels = (int)(weights[W + "proj_out.weight"].Shape[0].Fixed / (patchSize * patchSize * temporalPatch));
+        if (inChannels != outChannels && inChannels != 2 * outChannels)
+        {
+            throw new NotSupportedException($"Not supported: a CogVideoX transformer with {inChannels} input and {outChannels} output channels.");
+        }
+
+        int offsetDim = weights.TryGetValue(W + "ofs_embedding.linear_1.weight", out var offset) ? (int)offset.Shape[1].Fixed : 0;
+        bool v15 = temporalPatch > 1;
         string t = CogVideoXFolder.Prefix + "transformer.";
         bool rotary = hidden != 1920;
         metadata[t + "latent_channels"] = inChannels;
+        metadata[t + "out_channels"] = outChannels;
+        metadata[t + "temporal_patch_size"] = temporalPatch;
+        metadata[t + "ofs_dim"] = offsetDim;
+        metadata[t + "learned_positions"] = weights.ContainsKey(W + "patch_embed.pos_embedding");
+        metadata[t + "max_text_length"] = 226;
+        metadata[t + "sample_frames"] = v15 ? 81 : 49;
         metadata[t + "head_count"] = hidden / 64;
         metadata[t + "hidden_size"] = hidden;
         metadata[t + "layer_count"] = weights.Keys.Count(k => k.StartsWith(W + "transformer_blocks.", StringComparison.Ordinal)
@@ -144,18 +177,33 @@ internal static partial class CogVideoXCheckpoint
         metadata[t + "text_dim"] = (int)weights[W + "patch_embed.text_proj.weight"].Shape[1].Fixed;
         metadata[t + "norm_eps"] = 1e-5f;
         metadata[t + "rotary"] = rotary;
-        metadata[t + "sample_width"] = 90;
-        metadata[t + "sample_height"] = 60;
+        metadata[t + "sample_width"] = v15 ? 170 : 90;
+        metadata[t + "sample_height"] = v15 ? 96 : 60;
         metadata[t + "temporal_compression"] = 4;
         metadata[t + "spatial_interpolation_scale"] = 1.875f;
         metadata[t + "temporal_interpolation_scale"] = 1f;
         CogVideoXFolder.AddScheduler(null, metadata);
         metadata[CogVideoXFolder.Prefix + "scheduler.snr_shift_scale"] = rotary ? 1.0 : 3.0;
-        CogVideoXFolder.AddDefaults(metadata, 90, 60, 49, 226);
+        CogVideoXFolder.AddDefaults(metadata, v15 ? 170 : 90, v15 ? 96 : 60, v15 ? 81 : 49, 226, v15 ? 16.0 : 8.0);
     }
 
     /// <summary>A diffusers-named tensor.</summary>
-    private static void AddDiffusers(string name, WeightInfo weight, CanonicalWeights weights) => weights.Add(W + name, weight.As(W + name));
+    private static void AddDiffusers(string name, WeightInfo weight, CanonicalWeights weights)
+    {
+        if (weight.Type == DataType.F64)
+        {
+            weights.Add(W + name, CogVideoXFolder.F64ToF32(W + name, weight));
+        }
+        else if (name == "patch_embed.pos_embedding")
+        {
+            // The learned position table is added to activations: f32 whatever the file stores (bf16 / f16 single files).
+            weights.AddF32(W + name, weight);
+        }
+        else
+        {
+            weights.Add(W + name, weight.As(W + name));
+        }
+    }
 
     /// <summary>ComfyUI's native CogVideoX names (comfy/ldm/cogvideo) to diffusers'.</summary>
     private static string ComfyToDiffusers(string name)
@@ -198,8 +246,7 @@ internal static partial class CogVideoXCheckpoint
             || name.Contains("embed_tokens", StringComparison.Ordinal) || name.Contains("position_embedding", StringComparison.Ordinal)
             || name.StartsWith("mixins.pos_embed.", StringComparison.Ordinal))
         {
-            // Rotary tables and the 2B's frozen sinusoidal positions are computed at build time (a learned table belongs to the
-            // image-to-video models, which the 32 input channels give away).
+            // Rotary tables are computed at build time (the position table is handled in Open).
             return;
         }
 

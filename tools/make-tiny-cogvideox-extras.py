@@ -9,6 +9,7 @@ For each variant folder ROOT/<variant> (default ROOT ~/models/video/tiny-random-
   single/cogvideox-sat.safetensors    the original SAT names (fused query_key_value, 12-way adaLN_modulations), the inverse of diffusers'
                                       convert_cogvideox_to_diffusers.py, under model.diffusion_model.
   single/cogvideox-sat-F16.gguf       the SAT names as a transformer-only GGUF (F16; the tiny widths are not Q8_0 block multiples)
+                                      (these four also for the #765 variants 5b-i2v, 1.5, 1.5-i2v; the rest only for 2b / 5b)
   tiled/                              the diffusers folder with the VAE's sample size set to 96 x 80, so that diffusers' tiles are 48 x 40
                                       pixels (6 x 5 latent pixels: strides 5 / 4, blends 8 / 8 pixels; the weights are symlinks)
   reference/extras.json, *.f32        video_tiled: the 4-step text-to-video run of the base reference with enable_tiling() on the tiled
@@ -37,6 +38,8 @@ def to_comfy(state):
         new = name
         if name.startswith("time_embedding.linear_"):
             new = "time_embedding_linear_" + name[len("time_embedding.linear_"):]
+        elif name.startswith("ofs_embedding.linear_"):
+            new = "ofs_embedding_linear_" + name[len("ofs_embedding.linear_"):]
         elif name.startswith("transformer_blocks."):
             parts = name.split(".")
             module, kind = ".".join(parts[2:-1]), parts[-1]
@@ -48,7 +51,9 @@ def to_comfy(state):
 def to_sat(state, layers):
     out = {}
     rename = [("norm_final.", "transformer.final_layernorm."), ("time_embedding.linear_1.", "time_embed.0."),
-              ("time_embedding.linear_2.", "time_embed.2."), ("patch_embed.", "mixins.patch_embed."), ("norm_out.norm.", "mixins.final_layer.norm_final."),
+              ("time_embedding.linear_2.", "time_embed.2."), ("ofs_embedding.linear_1.", "ofs_embed.0."),
+              ("ofs_embedding.linear_2.", "ofs_embed.2."), ("patch_embed.pos_embedding", "mixins.pos_embed.pos_embedding"),
+              ("patch_embed.", "mixins.patch_embed."), ("norm_out.norm.", "mixins.final_layer.norm_final."),
               ("proj_out.", "mixins.final_layer.linear."), ("norm_out.linear.", "mixins.final_layer.adaLN_modulation.1.")]
     for name, tensor in state.items():
         if name.startswith("transformer_blocks."):
@@ -115,7 +120,8 @@ def run_dynamic(pipe, extra, noise):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", default=os.path.expanduser("~/models/video/tiny-random-cogvideox"))
-    parser.add_argument("--variant", choices=["2b", "5b"], default="2b")
+    parser.add_argument("--variant", choices=["2b", "5b", "5b-i2v", "1.5", "1.5-i2v"], default="2b",
+                        help="the image-to-video and 1.5 variants (#765) get the single files only")
     args = parser.parse_args()
     torch.set_grad_enabled(False)
     from diffusers import CogVideoXPipeline
@@ -128,15 +134,21 @@ def main():
         index = json.load(f)
     noise = torch.from_numpy(np.fromfile(os.path.join(ref_dir, "noise.f32"), "<f4").reshape(index["tensors"]["noise"]))
 
-    pipe = CogVideoXPipeline.from_pretrained(folder, torch_dtype=torch.float32)
-    state = {k: v.contiguous() for k, v in pipe.transformer.state_dict().items()}
+    from diffusers import CogVideoXTransformer3DModel
+    transformer = CogVideoXTransformer3DModel.from_pretrained(os.path.join(folder, "transformer"), torch_dtype=torch.float32)
+    state = {k: v.to(torch.float32).contiguous() for k, v in transformer.state_dict().items()}
     single = os.path.join(root, "single")
     os.makedirs(single, exist_ok=True)
     save_file(state, os.path.join(single, "cogvideox.safetensors"))
     save_file(to_comfy(state), os.path.join(single, "cogvideox-comfy.safetensors"))
-    sat = to_sat(state, pipe.transformer.config.num_layers)
+    sat = to_sat(state, transformer.config.num_layers)
     save_file(sat, os.path.join(single, "cogvideox-sat.safetensors"))
     write_gguf(os.path.join(single, "cogvideox-sat-F16.gguf"), sat)
+    if args.variant not in ("2b", "5b"):
+        print(f"wrote the single files into {single}")
+        return
+
+    pipe = CogVideoXPipeline.from_pretrained(folder, torch_dtype=torch.float32)
 
     # The tiled folder: the VAE's sample size doubled to 96 x 80, so diffusers' tiles are 48 x 40 pixels.
     tiled = os.path.join(root, "tiled")
