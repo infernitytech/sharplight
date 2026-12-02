@@ -71,6 +71,13 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     /// <summary>Stored device code (kernel binaries or a pipeline cache blob) that was present but rejected as not matching or damaged.</summary>
     internal int RejectedDeviceCode;
 
+    /// <summary>Kernels the device's compilations needed, and of those the ones whose portable code came from a cache (<see cref="CodeStatistics"/>).</summary>
+    private long _kernelsNeeded, _kernelsFromCache;
+
+    /// <inheritdoc/>
+    public DeviceCodeStatistics CodeStatistics => new(Interlocked.Read(ref _kernelsNeeded), Interlocked.Read(ref _kernelsFromCache), Volatile.Read(ref PipelinesCreated),
+        Volatile.Read(ref PipelinesFromBinaries), Volatile.Read(ref RejectedDeviceCode), TimeSpan.FromSeconds((double)Interlocked.Read(ref PipelineTicks) / Stopwatch.Frequency));
+
     /// <summary>Largest push-constant block used for kernel arguments (the Vulkan minimum guaranteed is 128 bytes).</summary>
     private const uint MaxKernelPushConstantBytes = 256;
     private readonly List<VkShaderModule> _modules = [];
@@ -596,6 +603,8 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         var program = Code.Lower(segment, this, options, cache, out var kernels);
         options.CancellationToken.ThrowIfCancellationRequested();
 
+        Interlocked.Add(ref _kernelsNeeded, kernels.Count);
+        Interlocked.Add(ref _kernelsFromCache, kernels.Count(k => k.FromCache));
         // Slang keeps compiling in the background while the weights upload; pipelines are created as the kernels complete.
         var compiling = new LoadProgressCounter(options.Progress, LoadStage.Compiling, kernels.Count, Info.Name, kernels.Count(k => k.FromCache));
         var pipelines = CreatePipelines(kernels, cache, compiling, options.CancellationToken);

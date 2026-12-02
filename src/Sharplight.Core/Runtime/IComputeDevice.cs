@@ -110,6 +110,13 @@ public interface IComputeDevice : IDisposable
     public ArtifactStore? ArtifactStore => null;
 
     /// <summary>
+    /// What this device's compilations did with kernels and stored code since it was opened: kernels compiled or taken from caches,
+    /// pipelines created or taken from stored device code, stored device code rejected. All zero for providers without kernels (the
+    /// CPU). Subtract two snapshots for one compilation; a loaded model's share is in its <see cref="ModelLoadStatistics"/>.
+    /// </summary>
+    public DeviceCodeStatistics CodeStatistics => default;
+
+    /// <summary>
     /// What code generation on this opened device depends on (<see cref="DeviceProfile"/>), so its portable code can be generated
     /// without it (<see cref="IExecutionProvider.CompilePortableAsync"/>), here or on another machine; <see langword="null"/> when the
     /// provider has no portable stage. Its features are <see cref="EnabledFeatures"/>.

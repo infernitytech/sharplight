@@ -53,6 +53,17 @@ internal sealed unsafe class CudaDevice : IComputeDevice
     /// <summary>Summed time of loading kernels (linking and module loads).</summary>
     internal long KernelLoadTicks;
 
+    /// <summary>Kernel modules loaded (library kernels not included).</summary>
+    internal int ModulesLoaded;
+
+    /// <summary>Kernels the device's compilations needed, and of those the ones whose portable code came from a cache (<see cref="CodeStatistics"/>).</summary>
+    private long _kernelsNeeded, _kernelsFromCache;
+
+    /// <inheritdoc/>
+    public DeviceCodeStatistics CodeStatistics => new(Interlocked.Read(ref _kernelsNeeded), Interlocked.Read(ref _kernelsFromCache), Volatile.Read(ref ModulesLoaded),
+        Volatile.Read(ref CubinsFromCache) + Volatile.Read(ref ArchCubinsLoaded), Volatile.Read(ref ArchCubinsRejected),
+        TimeSpan.FromSeconds((double)Interlocked.Read(ref KernelLoadTicks) / Stopwatch.Frequency));
+
     internal CudaDevice(CudaDeviceProperties properties, DeviceInfo info, DeviceOptions options)
     {
         Properties = properties;
@@ -296,6 +307,8 @@ internal sealed unsafe class CudaDevice : IComputeDevice
         var program = Code.Lower(segment, this, options, cache, out var kernels);
         options.CancellationToken.ThrowIfCancellationRequested();
 
+        Interlocked.Add(ref _kernelsNeeded, kernels.Count);
+        Interlocked.Add(ref _kernelsFromCache, kernels.Count(k => k.FromCache));
         // Slang and NVRTC keep compiling in the background while the weights are uploaded; kernels are loaded as they complete.
         var compiling = new LoadProgressCounter(options.Progress, LoadStage.Compiling, kernels.Count, Info.Name, kernels.Count(k => k.FromCache));
         var loading = LoadKernels(kernels, cache, compiling, options.CancellationToken);
@@ -434,6 +447,11 @@ internal sealed unsafe class CudaDevice : IComputeDevice
             Interlocked.Increment(ref CubinsLinked);
             cache?.Put(cubinKey, cubin);
             loaded = LoadModule(cubin, &module);
+        }
+
+        if (loaded == 0)
+        {
+            Interlocked.Increment(ref ModulesLoaded);
         }
 
         if (loaded != 0)

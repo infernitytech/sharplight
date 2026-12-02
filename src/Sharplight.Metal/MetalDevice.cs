@@ -62,6 +62,14 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     /// <summary>Stored metallibs Metal refused (the kernel's MSL was compiled instead).</summary>
     internal int RejectedMetallibs;
 
+    /// <summary>Kernels the device's compilations needed, and of those the ones whose portable code came from a cache (<see cref="CodeStatistics"/>).</summary>
+    private long _kernelsNeeded, _kernelsFromCache;
+
+    /// <inheritdoc/>
+    public DeviceCodeStatistics CodeStatistics => new(Interlocked.Read(ref _kernelsNeeded), Interlocked.Read(ref _kernelsFromCache), Volatile.Read(ref PipelinesCreated),
+        Volatile.Read(ref PipelinesFromArchive), Volatile.Read(ref RejectedDeviceCode) + Volatile.Read(ref RejectedMetallibs),
+        TimeSpan.FromSeconds((double)Interlocked.Read(ref PipelineTicks) / Stopwatch.Frequency));
+
     /// <summary>Wrapped file mappings by start address (see <see cref="TryWrapMapping"/>).</summary>
     private readonly Dictionary<nint, MappingEntry> _mappings = [];
     private readonly long _budget;
@@ -226,6 +234,8 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         var program = Code.Lower(segment, this, options, cache, out var kernels);
         options.CancellationToken.ThrowIfCancellationRequested();
 
+        Interlocked.Add(ref _kernelsNeeded, kernels.Count);
+        Interlocked.Add(ref _kernelsFromCache, kernels.Count(k => k.FromCache));
         // Slang keeps compiling in the background while the weights are copied; pipelines are created as the kernels complete.
         var compiling = new LoadProgressCounter(options.Progress, LoadStage.Compiling, kernels.Count, Info.Name, kernels.Count(k => k.FromCache));
         var pipelines = CreatePipelines(kernels, cache, compiling, options.CancellationToken);
