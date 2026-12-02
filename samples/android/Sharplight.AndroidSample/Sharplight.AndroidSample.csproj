@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    .NET for Android sample app (#709, docs/android.md "Sample app"): an ONNX digit classifier (mnist-12) and SmolLM2-135M-Instruct on the
+    CPU provider, with the CPU device's capabilities and tok/s. Needs the android workload (dotnet workload install android), so it is not
+    part of Sharplight.slnx; .github/workflows/android.yml builds it and runs its self-test on the emulator.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net11.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>24</SupportedOSPlatformVersion>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>Sharplight.AndroidSample</RootNamespace>
+    <ApplicationId>dev.sharplight.sample</ApplicationId>
+    <ApplicationTitle>Sharplight</ApplicationTitle>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+    <!-- Phones (arm64) and the x86_64 emulator; one APK for both. -->
+    <RuntimeIdentifiers>android-arm64;android-x64</RuntimeIdentifiers>
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <TrimMode>full</TrimMode>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+    <ProjectReference Include="../../../src/Sharplight.Core/Sharplight.Core.csproj" />
+    <ProjectReference Include="../../../src/Sharplight.Cpu/Sharplight.Cpu.csproj" />
+    <ProjectReference Include="../../../src/Sharplight.Import.Gguf/Sharplight.Import.Gguf.csproj" />
+    <ProjectReference Include="../../../src/Sharplight.Import.Onnx/Sharplight.Import.Onnx.csproj" />
+  </ItemGroup>
+</Project>
