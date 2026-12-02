@@ -117,7 +117,7 @@ internal sealed class Kolibri1HfMapping : HfMoeFamilyMapping
         return result;
     }
 
-    private static int[]? IntArray(HfConfig c, string key) => c.Get(key) is { ValueKind: JsonValueKind.Array } values
+    private static new int[]? IntArray(HfConfig c, string key) => c.Get(key) is { ValueKind: JsonValueKind.Array } values
         ? [.. values.EnumerateArray().Select(e => e.GetInt32())]
         : null;
 }

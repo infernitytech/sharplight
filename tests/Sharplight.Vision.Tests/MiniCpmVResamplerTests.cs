@@ -197,7 +197,7 @@ public class MiniCpmVResamplerTests
         using var vision = model.CreateVisionEncoder();
         var pre = vision.Preprocess(PngCodec.Read(png));
         // The BOS string as the serving path passes it: MiniCPM-Llama3-V 2.5's template writes bos_token itself.
-        string bos = model.Tokenizer.BosId is { } bosId ? model.Tokenizer.TokenString(bosId) : "";
+        string bos = model.Tokenizer.BosId is { } bosId ? model.Tokenizer.TokenString(bosId)! : "";
         var prompt = new ChatTemplate(model.ChatTemplate!, bos, "").Render(
             [new ChatMessage("user", vision.Parameters.ImageToken + "\nDescribe this image.")], addGenerationPrompt: true);
         // The engine's own tokens of the rendered prompt (#774: MiniCPM-V 4.0's "\n" pieces no longer split the text); assembled with the image

@@ -1234,7 +1234,7 @@ public sealed class CudaCodeTests
 
     /// <summary>
     /// y0, y1, y2 = x · W0ᵀ, x · W1ᵀ, x · W2ᵀ with FP8 weights [512 / 128 / 128, 1024] (a q / k / v group) on <paramref name="rows"/> rows,
-    /// with activations the per-128 E4M3 quantization represents exactly (as <see cref="RunProjection"/>).
+    /// with activations the per-128 E4M3 quantization represents exactly (as <see cref="RunProjection(IComputeDevice, int, bool, DataType?, int)"/>).
     /// </summary>
     private static float[][] RunMultiProjection(IComputeDevice device, int rows, int[] widths, int k, int maxTokens)
     {
