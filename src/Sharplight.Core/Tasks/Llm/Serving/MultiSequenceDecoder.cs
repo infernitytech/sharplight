@@ -246,20 +246,21 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
 
     /// <summary>
     /// Rows of each window-sized cache of a paged decoder compiled from <paramref name="graph"/> (<see cref="MultiSequence.WindowedCaches"/>):
-    /// enough window blocks for every slot, or for <paramref name="windowSlots"/> of them (<see cref="KvWindowBlocks.PoolBlocks"/>), or 0 when
-    /// the graph has no window-sized caches or they would not be smaller than the pool of <paramref name="kvBlocks"/> blocks.
+    /// enough window blocks for every slot, or for <paramref name="windowSlots"/> of them (<see cref="KvWindowBlocks.PoolBlocks"/>), plus the
+    /// kept window of a one-slot decoder (<see cref="KvWindowBlocks.KeptWindowsFor"/>), or 0 when the graph has no window-sized caches or
+    /// they would not be smaller than the pool of <paramref name="kvBlocks"/> blocks.
     /// </summary>
     internal static int WindowCacheRows(ComputeGraph graph, int slots, int maxBatchTokens, long kvBlocks, int blockSize = DefaultKvBlockSize,
         int margin = WindowKvMargin, int? windowSlots = null)
     {
-        slots = WindowPoolSlots(slots, windowSlots);
+        int windows = WindowPoolSlots(slots, windowSlots) + KvWindowBlocks.KeptWindowsFor(slots);
         var (window, caches) = MultiSequence.WindowedCaches(graph);
         if (caches.Count == 0 || blockSize <= 0)
         {
             return 0;
         }
 
-        long blocks = KvWindowBlocks.PoolBlocks(slots, blockSize, window, margin, maxBatchTokens);
+        long blocks = KvWindowBlocks.PoolBlocks(windows, blockSize, window, margin, maxBatchTokens);
         return blocks < kvBlocks ? checked((int)blocks * blockSize) : 0;
     }
 

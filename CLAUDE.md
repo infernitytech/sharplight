@@ -695,7 +695,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Hosts (`LlmChatModelLoader`: `serve --slots 1`, Studio, the CLI REPL, the C API) serve one slot on that one-slot decoder too (#714: the
   `SessionBatchDecoder` reuses only whole contexts, so every new prompt was prefilled again), unless prefix caching is off; the public
   `CreateBatchDecoder(1)` still returns the session, which tests use as the reference path. Window boundaries a later prompt may continue
-  from (shared prefixes, prompt ends) are kept cached longest (`IBatchDecoder.KeepKvWindow`, `KvBlockPool.Keep`, docs/kv-cache.md 2.8).
+  from (shared prefixes, prompt ends) are kept cached longest (`IBatchDecoder.KeepKvWindow`, `KvBlockPool.Keep`, docs/kv-cache.md 2.8); the one-slot window pool holds one kept window beside the live one for them (`KvWindowBlocks.KeptWindowsFor`, #745).
   `windowSlots` / `ChatModelOptions.KvWindowSlots` (#366) sizes the window pool below every slot's ring; then every engine budget that
   reads `KvBlocksFree` / `KvBlocksNeeded` must also read the window gauges (`KvWindowBlocksFree` / `KvWindowBlocksNeeded`, docs/kv-cache.md 2.8).
   `BatchBench --engine N` runs N greedy chats through `InferenceEngine` on the bench's decoder (`--gen`, `--serial`, `--engine-out` ids);

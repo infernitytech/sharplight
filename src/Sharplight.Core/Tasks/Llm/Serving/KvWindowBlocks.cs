@@ -66,6 +66,15 @@ internal sealed class KvWindowBlocks
         => slots * SlotBlocksFor(blockSize, window, margin) + (batchTokens + blockSize - 1) / blockSize;
 
     /// <summary>
+    /// Windows a pool reserves beyond the live windows of <paramref name="decoderSlots"/> slots for kept window blocks (<see cref="Keep"/>):
+    /// one for a one-slot decoder (#745), none otherwise. A one-slot pool sized for its live window alone has only one step's rows to spare,
+    /// so once a reply longer than the window plus those rows moves the live window past a shared prefix's end, the kept blocks of that end
+    /// are evicted and every later prompt sharing the prefix recomputes it. Pools of several slots keep blocks in the windows of idle slots;
+    /// a pool sized below its slots (<c>windowSlots</c>) stays as asked.
+    /// </summary>
+    public static int KeptWindowsFor(int decoderSlots) => decoderSlots == 1 ? 1 : 0;
+
+    /// <summary>
     /// Window blocks one slot holds at most between steps (its window and margin, its partly filled block and a copy-on-write block): a
     /// pool sized for <c>n</c> slots (<see cref="PoolBlocks"/>) is <c>n</c> of these plus one step's new rows.
     /// </summary>
