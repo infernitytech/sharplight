@@ -13,7 +13,9 @@ internal static class BuildRecording
         all.AddRange(sources.Auxiliary.OrderBy(a => a.Key, StringComparer.Ordinal).Select(a => (a.Key, a.Value)));
         string? reason = all.FirstOrDefault(s => s.Source.FormatData is not null) is { Source: { } withData }
             ? $"it was built from {withData.Format}-specific data ({withData.Architecture}), which packages do not store"
-            : null;
+            : all.FirstOrDefault(s => !ReferenceEquals(s.Source.Metadata, built.SourceMetadata) && !Storable(s.Source.Metadata)) is { Source: { } odd }
+                ? $"the metadata of its {(odd == sources.Primary ? "primary" : "auxiliary")} source ({odd.Architecture}) has values packages cannot store"
+                : null;
         var record = options;
         var weightNames = new Dictionary<object, string>(ReferenceEqualityComparer.Instance);
         foreach (var (name, weight) in built.Weights.OrderBy(w => w.Key, StringComparer.Ordinal))
@@ -151,6 +153,21 @@ internal static class BuildRecording
             Primary = primary ?? throw new InvalidDataException("The build record has no primary source."),
             Auxiliary = auxiliary,
         };
+    }
+
+    /// <summary>Whether the package metadata codec can write <paramref name="metadata"/>.</summary>
+    private static bool Storable(IReadOnlyDictionary<string, object> metadata)
+    {
+        try
+        {
+            using var writer = new BinaryWriter(Stream.Null);
+            Package.MetadataCodec.Write(writer, metadata);
+            return true;
+        }
+        catch (NotSupportedException)
+        {
+            return false;
+        }
     }
 
     /// <summary>A copy of <paramref name="definition"/> with other owned resources and build record.</summary>

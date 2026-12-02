@@ -49,7 +49,6 @@ public static class PackageRebuilder
             };
             var rebuilt = GraphOptimizer.PrepareForLoad(loader.Architectures.Rebuild(file.Definition, adapterOptions), options.OptimizeGraphs, options.Log);
             var rebuildTime = stopwatch.Elapsed;
-            options.Log?.Invoke($"Rebuilt {rebuilt.Graphs.Count} graph(s) of {rebuilt.Name} [{rebuildTime.TotalMilliseconds:F0} ms]");
             var artifacts = ReadArtifacts(path, file.ArtifactSets.Count, options);
             stopwatch.Restart();
             var finalPath = inPlace ? path : destinationPath!;
