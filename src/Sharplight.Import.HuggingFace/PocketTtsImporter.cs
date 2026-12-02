@@ -60,6 +60,10 @@ public sealed partial class PocketTtsImporter : IModelImporter
         {
             return false;
         }
+        catch (System.Text.Json.JsonException)
+        {
+            return false;
+        }
     }
 
     /// <summary>Opens a Pocket TTS language folder.</summary>
