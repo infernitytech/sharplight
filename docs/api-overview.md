@@ -1062,7 +1062,8 @@ one up to `AudioModels.ConversationQueueTimeout` (default 30 s), then gets 429 `
   then the server stops reading the socket), so a client that sends faster than real time is slowed by TCP. `AudioModels.MaxConversationDuration`
   ends the input of long conversations. Browsers cannot set headers on a WebSocket: they offer the subprotocols `sharplight-realtime` (selected by the
   server) and `sharplight-insecure-api-key.<key>` (read as the API key), as with OpenAI's Realtime API. The WebSocket needs `app.UseWebSockets()`
-  (`UseSharplightServer` adds it). The usage record's API name is `audio.conversation` (`SharplightApiNames.AudioConversation`).
+  (`UseSharplightServer` adds it); it opens over HTTP/1.1 (`GET` upgrade) and over HTTP/2 (RFC 8441 extended `CONNECT`, which Kestrel offers over TLS and
+  browsers use then; both WebSocket routes are mapped for `GET` and `CONNECT`, #929). The usage record's API name is `audio.conversation` (`SharplightApiNames.AudioConversation`).
 
 Control tokens in the text (#677): like llama.cpp's server and vLLM, generated control / special tokens are left out of the text
 (`skip_special_tokens`, default true on `/v1/chat/completions` and `/v1/completions`; `ChatRequest` / `CompletionRequest.SkipSpecialTokens`;

@@ -21,6 +21,9 @@ public static class SharplightApiNames
     /// <summary>OpenAI <c>POST /v1/audio/translations</c>.</summary>
     public const string OpenAiAudioTranslations = "openai.audio.translations";
 
+    /// <summary>OpenAI <c>POST /v1/audio/speech</c>.</summary>
+    public const string OpenAiAudioSpeech = "openai.audio.speech";
+
     /// <summary>Sharplight <c>POST /v1/audio/conversation</c> (a recording) and its WebSocket form (<c>GET</c>, a live conversation).</summary>
     public const string AudioConversation = "audio.conversation";
 
@@ -63,6 +66,7 @@ public static class SharplightApiNames
         ("/v1/embeddings", OpenAiEmbeddings),
         ("/v1/audio/transcriptions", OpenAiAudioTranscriptions),
         ("/v1/audio/translations", OpenAiAudioTranslations),
+        ("/v1/audio/speech", OpenAiAudioSpeech),
         ("/v1/audio/conversation", AudioConversation),
         ("/v1/images/generations", OpenAiImagesGenerations),
         ("/v1/timeseries/forecast", TimeSeriesForecast),
