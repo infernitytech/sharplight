@@ -1,0 +1,96 @@
+# Weights in memory: MoE experts on disk, mapped weights, segment I/O, weight splitting
+
+Agent notes moved from CLAUDE.md (#1065). How weights and activations are placed, read and split. See also docs/load-times.md and docs/storage.md.
+Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
+
+- MoE experts on disk (`ExpertStore`, `--experts-on-disk`): the slot cache evicts by frequency (#5, benchmarks §138;
+  `SHARPLIGHT_EXPERT_CACHE_POLICY=slru` for round 6's policy). Tune policies offline: `SHARPLIGHT_EXPERT_TRACE=<file>` records each pass's
+  experts, `bench/expert_cache_sim.py <file>` replays it (LRU / SLRU / frequency / Belady). Layers with experts
+  on disk decode on the CPU alone (the GPU split for them lost on every host and was removed, #473); the split of resident experts picks its
+  share by measured time, so those runs are not reproducible text-wise (§151.4).
+  Next-layer prediction (#181, §145): `ExpertPrediction` rewrites the graph after placement (re-plans) when ≥ 2 expert groups are on disk:
+  the next layer's router chain (norm → top-k) copied onto this layer's MoE-norm input, ending in an `ExpertPrefetch` node; the planner
+  puts those nodes on the CPU fallback in segments of their own (`PredictionNodes`), so layer segments and CUDA twins are unchanged.
+  Predicted slots are held (`Slot.Predicted`) until the predicted weight's next `Acquire`. `TaskLoadOptions.ExpertPredictionLayers`
+  (0 / 1 / 2; toggles `SHARPLIGHT_EXPERT_PREDICT=0|trace`, `_AHEAD`), `SHARPLIGHT_EXPERT_PREDICT_RANKS` (default 5 of 8); replay traced predictions with `expert_cache_sim.py --predict 3,5,8`.
+  Round 9 (#204, §144): a slot the store takes must be unevictable (pinned, `Loading` or `Predicted`) from `Take` until its read is
+  submitted, or a later `Take` in the same loop picks it again (the frequency policy prefers newcomers) and two reads fill one slot. With
+  experts on disk on an offloading placement the automatic rows per pass are 2048 (each prompt pass reads nearly every expert). `P` trace
+  lines carry normalized router scores; `SHARPLIGHT_EXPERT_PREDICT_MASS` / replay `m0.8`, `w0.1` admit by score, measured no better than
+  a rank count. To check outputs, compare `--logits` files with a resident-experts run at the same `--batch` (texts of 64 tokens hid the race):
+  the automatic rows differ (disk 2048, resident by free VRAM, e.g. 512 at `--gpu-mem 16.4`), and different pass sizes move Flash-Next's
+  logits by ~0.1 RMS (#911, §316), so pass `--batch 2048` to the resident run. `--expert-prefill cpu` differs by design (disk layers' prompt rows on the CPU).
+  Round 10 (#213, §151): `ExpertPredictionLayers = 2` / `SHARPLIGHT_EXPERT_PREDICT_AHEAD=2` (opt-in, `_RANKS2`) also predicts the routed layer after the next; it does
+  not pay off where reads are bandwidth-bound. Emulate slow drives with `SHARPLIGHT_EXPERT_READ_LIMIT_MBPS` / `SHARPLIGHT_EXPERT_READ_LATENCY_US`
+  (thread reader) and replay with time (`expert_cache_sim.py --read-time T --read-latency L`, admission `A+B`).
+  Round 11 (#235, §156): `ExpertReadTuning` — a store that owns its reader times single reads and batches at its first layout, doubles the
+  reader's depth (up to 64; `IExpertReader.TryWiden`: threads start, io_uring's ring has room for 64 and caps in-flight reads in software, #257 §157) while throughput still scales, and sets
+  `ExpertStore.PredictsAllRanks` when a read alone takes ≥ 8 reads' share of the bandwidth (`ExpertPrefetchOp` then reads every rank unless
+  `_RANKS` / `_MASS` are set). `SHARPLIGHT_EXPERT_READ_LATENCY_US` with `SHARPLIGHT_EXPERT_READER=io_uring` emulates the latency on the ring (a linked kernel timeout before each read, so latency + transfer are serial; the thread emulation overlaps them). `SHARPLIGHT_EXPERT_READ_AUTO=0` off; an explicit `TaskLoadOptions.ExpertReadDepth` (or `SHARPLIGHT_EXPERT_READ_DEPTH`) keeps the depth. Stores
+  given a reader (tests) don't tune. On fedora-ws (62 GB, shared) big-model CPU runs need `--batch 64`: the automatic 2048 rows OOM.
+  Round 13 (#264, §160): chunked prompt passes (more predicted experts than a quarter of a pool) predict their first chunk
+  (`ExpertStore.Predict(firstChunk: true)`, trace lines `C`; `SHARPLIGHT_EXPERT_PREDICT_CHUNKS=0` off). Each weight reads at most its own
+  pool's chunk, and only into slots beyond two chunks of the pool, retried at every `Acquire`. Predicted slots stay unevictable until their
+  weight's next `Acquire`, so a new read-ahead path must keep room for the current layer's chunks, or `PinLocked` throws "no free slot".
+  Round 14 (#269, §164): on CUDA (`IComputeDevice.StreamsFromExpertCache`) the disk layers keep their streamed compilations, so prompt
+  passes run on the GPU: `CudaSegment.CopyDiskExperts` fills the whole bank from the cache's slots a chunk at a time (acquire, read the next
+  chunk ahead, copy, release), logits bit-identical to resident experts on the same placement. `TaskLoadOptions.ExpertPrefillOnDevices` /
+  CLI `--expert-prefill cpu` keeps them on the CPU (no env var). `PlacementPlanner.StreamedSegments` looks past the prediction-only CPU
+  segments before a layer's experts: before #269 they left disk placements with one streamed / sparse twin instead of one per layer.
+  Round 15 (#298, §202): the copy loop acquires with `chunked: true`. That holds the pending predictions back, so they don't queue ahead
+  of the layer's own chunks, and keeps the weights' predicted slots unevictable across the pass's chunks; `EndChunkedPass` frees the
+  leftovers. Once every remaining read of the layer is submitted, `ExpertStore.ReadAheadPredictions` reads the next layer's whole predicted
+  set (cached ones held too), keeping one chunk of each pool takeable, during this layer's compute.
+  Round 16 (#398, §203): on 68a2a82ba96a's real drive both caches prefill in 2.8 s (within 0.3 s of the drive). A smaller read-ahead reserve
+  or reading ahead at each chunk's release measured no gain.
+  Vulkan (#405, §206): the same paths where the device imports host memory (`HostMemoryImports.TryImport(committed: true)` for the slot pools).
+  The fill loop is `StreamedDiskBanks.Fill`, shared with CUDA; it runs on the model's own thread, not a worker, because two layers' chunks at once
+  would exhaust a pool. fedora-ws has Qwen3.6-35B-A3B UD-Q4_K_M in `~/models/gguf/Qwen3.6-35B-A3B/`.
+  Round 17 (#406, §230): `SHARPLIGHT_EXPERT_READER=io_uring` + `_READ_LIMIT_MBPS` paces the ring (agrees with the threads' emulation). The CPU
+  segments of one compiled graph share their transient activations (`CpuSharedArena`, per `StateScope`): only pinned buffers (inputs, outputs)
+  persist between runs, transient `TRef.P` is null until the first `Execute`. Layout: `CpuArenaPacker` (best fit; buffers >= 16 MB on the most
+  recently released bytes if that costs <= 1/8 more, #505 §273; confirmed on the 8-CCD EPYC 7663, cap kept, #598 §273.1): on L3-sized activations the layout alone moves elementwise ops by 10-30 %. Mapped lookup tables don't count in the expert cache's budget.
+  fedora-blackwell has Flash-Next UD-IQ1_S in
+  `~/models/gguf/Qwen3.8-Flash-Next-UD-IQ1_S/`. Compare VRAM by nvidia-smi.
+  Round 18 (#472, §266): a router behind a stream mixer (hyper-connections) is predicted from the streams through the next layer's mixer; those copies
+  run in a GPU segment of their own (`ExpertPrediction.OnLayerDeviceAttribute`) — inside the layer's segment they grew the activation arena.
+  Round 19 (#583, §317): `CompiledModel.Run` asks `ExpertStore.PredictsPass(rows)` once per pass and skips the prediction-only segments
+  (`PlacementPlanner.PredictionNodes`) on "no". `PredictionGateState`: passes > 16 rows always predict; decode passes skip while the decayed mean of
+  the experts they read (misses + read ahead used) is ≤ 1, else ABBA trials of 32 + 32 passes pick the mode with the shorter median time between
+  passes (predicting must win by 2 %) for the next 128 passes that read. Trace lines `G` (rows, reads, decision, reason, ms) and `T` (trial medians); `SHARPLIGHT_EXPERT_PREDICT_GATE=0`
+  (and `_ROWS`, `_READS`, `_DECAY`, `_TRIAL`, `_RUN`, `_MARGIN`); tests that count predictions set `ExpertStore.Gate = PredictionGate.Always`.
+
+- Mapped weights (#472, §266; Linux, `MappedMemory` = madvise): `TableReadAhead` queues the rows gathered from a mapped table ≥ 64 MiB
+  (a fault reads around itself: 25 GB for 2.5 MB of n-gram rows on btrfs; `SHARPLIGHT_TABLE_READ_AHEAD=0`), `MappedWeightWarmup` reads the CPU segments'
+  mapped weights in the background from the start of the compilation when they fit (`SHARPLIGHT_WEIGHT_WARMUP=0`; on macOS through 8 MiB file reads + touches,
+  `MappedFileReads`, shared with Metal's `MappedFilePrefault` as linked source, #937). To time cold runs, drop the files
+  (`dd oflag=nocache conv=notrunc,fdatasync count=0`) and check with `fincore`.
+
+- Segment I/O memory (#471, §233): values crossing a slot's segments live in one shared memory by live range (`SegmentIoPlan`, CUDA, Vulkan and Metal (#487);
+  `SHARPLIGHT_SHARED_SEGMENT_IO=0` = own buffers). An input buffer may be the producer's output or share bytes with a later value: kernels must
+  never write a segment input. `IComputeDevice.SharedSegmentIoCopies` = copies of the plan a device keeps (0 = none, Vulkan 2 with staging, Metal 1: views into one shared-storage buffer).
+  `PlacementPlanner` counts I/O, activations (`SegmentMemoryEstimator`, live bytes x 2.5) and streamed banks against `--gpu-mem`; the driver's
+  context and kernel code (0.8-1.1 GiB on CUDA) come on top.
+  Out-of-memory retries (#585, `CompiledModel.Compile`): the next placement keeps free the failed plan's `PlacementPlan.HeadroomPerSlot` (room it
+  thought it left, less the available-memory drop still visible after freeing the attempt) plus what the rest lacked (`MemoryShortfall`, which
+  skips weights the compiled segments or other models already hold). Keeping only the lack free re-placed the same groups (Hy4-flash CUDA: 744 MiB
+  headroom, ~0.66 GiB of kernel code growth, three identical failures); counting a shared 34 GiB weight twice put 32 of 79 GiB on Vulkan.
+  `PlacementRetryTests` simulate it with byte-counting devices; `SHARPLIGHT_LOAD_TIMING=1` prints lack, headroom and the new reserve.
+
+- Weight splitting (#747, #758, #768): devices without sparse binding report `IComputeDevice.LargestWeightBuffer` (Vulkan: the largest allocation;
+  profiles: `max_memory_allocation` when `sparse_binding` is False; Metal: `maxBufferLength`), and `CompiledModel` rewrites larger `MatMul` /
+  `Gather` / `MatMulId` / `CodebookMatMul` / convolution (grouped, transposed, deformable) weights into row pieces before planning (`WeightSplitting`,
+  `GraphRewriter.InsertBefore`; docs/hardware.md). Expert banks split by rows of every expert (`ExpertRowRanges`, same ids, concatenated); only
+  where one row of all experts exceeds the limit by expert ranges, whose id / mask nodes carry `split_expert_ids` (the planner's expert region takes them).
+  Split `MatMul` products store their columns in place into the joining `Concat` (marked `split_products`, #759, `GraphLowerer.SplitProducts.cs`):
+  `Y_STRIDE` = the concatenation's width; split-K partials stay dense rows of N (only reductions store with `Y_STRIDE`); paths not audited
+  for it (int8 / fp8 / fp4 / library / split-f16 / gemm_sg / fused split-K) compute densely and copy (`→columns` launch); off with
+  `SHARPLIGHT_NO_SPLIT_PRODUCTS_IN_PLACE=1`. `SplitProductColumnsTests` (Vulkan: lowering without a device + in-place vs copy form bit for bit).
+  The activation arena is one allocation too: keep test activations well below the simulated limit. Simulate a phone with `DeviceMemoryLimits.MaxAllocation` +
+  disabled feature `sparse_binding`; 68a2a82ba96a has no llvmpipe installed: extract `apt-get download mesa-vulkan-drivers` and point
+  `VK_DRIVER_FILES` at its `lvp_icd.json` with an absolute `library_path`.
+  Vulkan `WeightSplittingTests` (expert-row banks, expert ranges at K=16384, grouped / transposed convolutions with a strided input `Slice`)
+  pass on llvmpipe in ~30 s: `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json dotnet run --project tests/Sharplight.Vulkan.Tests -c Release -- -class Sharplight.Vulkan.Tests.WeightSplittingTests` (#989).
+  Row-split banks stream on Vulkan (#991): a piece's experts are read from the mapped bank it was cut from (`WeightSourceMemory.PartPointer` /
+  `TryGetHostRange`: one host import per bank), so CPU expert layers keep sparse / selected-expert streamed compilations
+  (`StreamedExpertsTests.RowSplitExpertBanksStreamSelectedExperts`); CUDA / Metal still copy such pieces whole or skip sparse (#1009).

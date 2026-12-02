@@ -1,0 +1,13 @@
+# Studio notes
+
+Agent notes moved from CLAUDE.md (#1065). Sharplight.Studio and its tests. User-facing docs: docs/studio.md, docs/studio-published-test.md.
+Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
+
+- Sharplight.Studio.Tests (#762): Avalonia's headless session runs one UI action at a time, so the window tests of all collections queue on one thread:
+  a full run is ~5.5 min on the Mac mini with minutes of near-0 % CPU and no output (not a hang; `-longRunning 60` shows what is running).
+  `HeadlessApp.RunAsync` fails an action after 180 s of its own run time (`SHARPLIGHT_STUDIO_UI_TIMEOUT_S`) and every later UI test at once.
+  `HeadlessApp.WaitForAsync` gives up quietly after 40 render passes (4-20 s): assert the condition afterwards, a wait that never comes true wastes them.
+
+- Studio *Settings > Coding tools* (#1003, `Services/CodingTools`, docs/studio.md): edits the real `~/.claude/settings.json`, `~/.codex/config.toml`,
+  `~/.config/opencode/opencode.json` key by key and resets them from `coding-tools.json` (at exit / next start). Tests must build `CodingToolsService`
+  on a temporary home (`TestServices.CodingTools` does); never `ForCurrentUser` in a test.
