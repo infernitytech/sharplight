@@ -303,7 +303,7 @@ internal sealed unsafe partial class AttentionOp
             float l = 0f;
             if (m != float.NegativeInfinity)
             {
-                l = Simd.ExpShifted(sr, n, m) + (sink ? MathF.Exp(((float*)_sinks!.P)[(h0 + r) * _sinks.Strides[0]] - m) : 0f);
+                l = Simd.ExpShifted(sr, n, m) + (sink ? VectorExp.Exp(((float*)_sinks!.P)[(h0 + r) * _sinks.Strides[0]] - m) : 0f);
             }
 
             state[r] = m;
@@ -1256,7 +1256,7 @@ internal sealed unsafe partial class AttentionOp
                 for (int s = 0; s < _splits; s++)
                 {
                     float* pr = _partials + ((bt * _splits + s) * lanes + r) * (dv + 2);
-                    float w = MathF.Exp(pr[0] - max);
+                    float w = VectorExp.Exp(pr[0] - max);
                     total += w * pr[1];
                     Simd.Axpy(acc, pr + 2, w, dv);
                 }

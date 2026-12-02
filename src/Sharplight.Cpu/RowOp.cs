@@ -125,7 +125,7 @@ internal sealed unsafe class RowOp : CpuOp
                     }
                     for (; i2 < n; i2++)
                     {
-                        float ev = MathF.Exp(x[i2] * sc - mz);
+                        float ev = VectorExp.Exp(x[i2] * sc - mz);
                         y[i2] = ev;
                         sum += ev;
                     }

@@ -486,7 +486,7 @@ internal static unsafe partial class Simd
 
         for (; i < n; i++)
         {
-            float e = MathF.Exp(x[i] - shift);
+            float e = VectorExp.Exp(x[i] - shift);
             x[i] = e;
             sum += e;
         }

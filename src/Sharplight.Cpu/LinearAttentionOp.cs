@@ -81,7 +81,7 @@ internal sealed unsafe class LinearAttentionOp : CpuOp
                 bool perDim = width == (long)_kvHeads * dk;
                 for (int i = 0; i < dk; i++)
                 {
-                    float factor = MathF.Exp(perDim ? g[h * dk + i] : g[h]);
+                    float factor = VectorExp.Exp(perDim ? g[h * dk + i] : g[h]);
                     for (int m = 0; m < dv; m++)
                     {
                         s[i * dv + m] *= factor;

@@ -101,7 +101,7 @@ internal sealed unsafe class RelativeAttentionOp : CpuOp
             double sum = 0;
             for (long j = from; j < to; j++)
             {
-                float e = MathF.Exp(scores[j] - max);
+                float e = VectorExp.Exp(scores[j] - max);
                 scores[j] = e;
                 sum += e;
             }
