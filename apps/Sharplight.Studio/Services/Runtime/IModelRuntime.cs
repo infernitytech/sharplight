@@ -58,6 +58,17 @@ internal interface IModelRuntime : IDisposable
     public Task<ModelFootprint> EstimateFootprintAsync(ModelLoadRequest request, CancellationToken cancellationToken);
 
     /// <summary>
+    /// The engine's estimate of the memory loading a GGUF model with <paramref name="settings"/> would take, from the first bytes of its files
+    /// fetched before downloading it: what <see cref="EstimateFootprintAsync"/> gives once it is downloaded (without a vision projector). Runs off
+    /// the calling thread (~0.1-0.2 s, ~50 MB while it runs); null when the model cannot be sized that way (an architecture no adapter
+    /// builds, a model that is not a language model, bytes that end within a header).
+    /// </summary>
+    /// <param name="header">The first bytes of every shard, in order, each covering its header and tensor table (<see cref="Hub.ModelProbe.Header"/>).</param>
+    /// <param name="settings">The load settings (context, slots, KV cache type, batch, drafts).</param>
+    /// <param name="cancellationToken">Cancels reading the model.</param>
+    public Task<ModelFootprint?> EstimateHeaderFootprintAsync(IReadOnlyList<ReadOnlyMemory<byte>> header, LoadSettings settings, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Bytes of the routed experts' weights of the model (0 for a dense model): with CPU offload the engine moves experts to the CPU first,
     /// so a shortfall up to this size is expert offload, with attention and the shared layers kept on the GPU.
     /// </summary>

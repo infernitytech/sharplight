@@ -107,6 +107,22 @@ internal sealed class FakeRuntime : IModelRuntime
         return Task.FromResult(Estimator?.Invoke(request) ?? Footprint);
     }
 
+    /// <summary>What <see cref="EstimateHeaderFootprintAsync"/> reports for a fetched GGUF header (null: it cannot be sized from it).</summary>
+    public Func<IReadOnlyList<ReadOnlyMemory<byte>>, LoadSettings, ModelFootprint?>? HeaderEstimator { get; set; }
+
+    /// <summary>Headers given to <see cref="EstimateHeaderFootprintAsync"/>, in order.</summary>
+    public List<IReadOnlyList<ReadOnlyMemory<byte>>> HeaderEstimates { get; } = [];
+
+    public Task<ModelFootprint?> EstimateHeaderFootprintAsync(IReadOnlyList<ReadOnlyMemory<byte>> header, LoadSettings settings, CancellationToken cancellationToken)
+    {
+        lock (HeaderEstimates)
+        {
+            HeaderEstimates.Add(header);
+        }
+
+        return Task.FromResult(HeaderEstimator?.Invoke(header, settings));
+    }
+
     /// <summary>The routed experts' bytes <see cref="EstimateExpertBytesAsync"/> reports (0: a dense model).</summary>
     public long ExpertBytes { get; set; }
 
