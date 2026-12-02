@@ -1,4 +1,4 @@
-# §303 (#717): standalone matmul2d GEMM tile on the M6
+# §305 (#717): standalone matmul2d GEMM tile on the M6
 
 `bench.m` times one MSL kernel (`newLibraryWithSource` at Metal language 4.0) on a T x N x K GEMM (f32 x, f16 W, f32 y) and checks 64
 outputs against a double reference. `gemm.metal.in` is the kernel; prepend the tile macros:

@@ -1,0 +1,49 @@
+ref/vit-base-patch16-224.json on 9.003
+GPU time 29.21 ms
+     8.154 ms  27.9%     36x  min    222.8 us  matmul [768→3072] f32 fused[Add,Gelu] →block-split gemm_cm2 N=8,197*N=1576
+     6.888 ms  23.6%     36x  min    184.8 us  matmul [3072→768] f32 split-k gemm_cm2 N=8,197*N=1576
+     5.992 ms  20.5%     36x  min    163.0 us  matmul [768→2304] f32 fused[Add] gemm_cm2 N=8,197*N=1576
+     1.939 ms   6.6%     36x  min     50.9 us  matmul [768→768] f32 split-k gemm_cm2 N=8,197*N=1576
+     0.749 ms   2.6%     72x  min      7.8 us  matmul split-k reduce fused[Add,Add] splitk_reduce N=8,197*N=1576
+     0.277 ms   0.9%     36x  min      6.2 us  matmul [768→768] f32 x→split f16 split_rows N=8,197*N=1576
+     0.035 ms   0.1%      3x  min     10.4 us  matmul [768→1000] f32 matvec N=8,197*N=1576
+ref/vit-base-patch16-224.json off 9.304
+GPU time 29.78 ms
+     8.482 ms  28.5%     36x  min    233.6 us  matmul [768→3072] f32 fused[Add,Gelu] gemm_cm2 N=8,197*N=1576
+     6.775 ms  22.7%     36x  min    183.3 us  matmul [3072→768] f32 split-k gemm_cm2 N=8,197*N=1576
+     5.953 ms  20.0%     36x  min    162.9 us  matmul [768→2304] f32 fused[Add] gemm_cm2 N=8,197*N=1576
+     1.924 ms   6.5%     36x  min     52.4 us  matmul [768→768] f32 split-k gemm_cm2 N=8,197*N=1576
+     0.809 ms   2.7%     72x  min      7.4 us  matmul split-k reduce fused[Add,Add] splitk_reduce N=8,197*N=1576
+     0.557 ms   1.9%     36x  min     13.7 us  matmul [3072→768] f32 x→split f16 split_rows N=8,197*N=1576
+     0.223 ms   0.7%     36x  min      5.3 us  matmul [768→768] f32 x→split f16 split_rows N=8,197*N=1576
+     0.031 ms   0.1%      3x  min     10.1 us  matmul [768→1000] f32 matvec N=8,197*N=1576
+ref/zoo/convnext-tiny.json on 3.882
+GPU time 14.31 ms
+     1.930 ms  13.5%     27x  min     69.6 us  matmul [384→1536] f32 fused[Add,Gelu] →block-split gemm_cm2 N=8
+     1.526 ms  10.7%     27x  min     55.0 us  matmul [1536→384] f32 split-k gemm_cm2 N=8
+     1.279 ms   8.9%      9x  min    139.9 us  matmul [96→384] f32 fused[Add,Gelu] →block-split gemm_cm2 N=8
+     0.841 ms   5.9%      9x  min     90.8 us  matmul [192→768] f32 fused[Add,Gelu] →block-split gemm_cm2 N=8
+     0.704 ms   4.9%      9x  min     77.6 us  matmul [768→192] f32 split-k gemm_cm2 N=8
+     0.694 ms   4.9%      9x  min     75.5 us  matmul [768→3072] f32 split-k gemm_cm2 N=8
+     0.685 ms   4.8%      9x  min     73.8 us  matmul [3072→768] f32 split-k gemm_cm2 N=8
+     0.676 ms   4.7%      9x  min     72.4 us  matmul [384→96] f32 split-k gemm_cm2 N=8
+     0.650 ms   4.5%     54x  min      8.0 us  matmul split-k reduce fused[Add,Mul] splitk_reduce N=8
+     0.146 ms   1.0%      9x  min     14.5 us  matmul split-k reduce fused[Add,Gelu] →block-split splitk_reduce N=8
+     0.038 ms   0.3%      3x  min      9.5 us  matmul [768→1000] f32 matvec N=8
+ref/zoo/convnext-tiny.json off 4.07
+GPU time 14.14 ms
+     1.858 ms  13.1%     27x  min     66.4 us  matmul [384→1536] f32 fused[Add,Gelu] gemm_cm2 N=8
+     1.422 ms  10.1%     27x  min     50.9 us  matmul [1536→384] f32 split-k gemm_cm2 N=8
+     1.105 ms   7.8%      9x  min    121.3 us  matmul [96→384] f32 fused[Add,Gelu] gemm_cm2 N=8
+     0.781 ms   5.5%      9x  min     84.5 us  matmul [192→768] f32 fused[Add,Gelu] gemm_cm2 N=8
+     0.735 ms   5.2%      9x  min     79.7 us  matmul [384→96] f32 split-k gemm_cm2 N=8
+     0.694 ms   4.9%      9x  min     74.2 us  matmul [768→192] f32 split-k gemm_cm2 N=8
+     0.688 ms   4.9%      9x  min     74.8 us  matmul [768→3072] f32 split-k gemm_cm2 N=8
+     0.682 ms   4.8%      9x  min     74.7 us  matmul [3072→768] f32 split-k gemm_cm2 N=8
+     0.486 ms   3.4%     54x  min      5.6 us  matmul split-k reduce fused[Add,Mul] splitk_reduce N=8
+     0.325 ms   2.3%      9x  min     33.1 us  matmul [384→96] f32 x→split f16 split_rows_narrow N=8
+     0.280 ms   2.0%     27x  min      8.4 us  matmul [1536→384] f32 x→split f16 split_rows N=8
+     0.151 ms   1.1%      9x  min     14.5 us  matmul [768→192] f32 x→split f16 split_rows N=8
+     0.098 ms   0.7%      9x  min      9.1 us  matmul split-k reduce fused[Add,Gelu] splitk_reduce N=8
+     0.087 ms   0.6%      9x  min      8.1 us  matmul [3072→768] f32 x→split f16 split_rows N=8
+     0.040 ms   0.3%      3x  min     13.2 us  matmul [768→1000] f32 matvec N=8

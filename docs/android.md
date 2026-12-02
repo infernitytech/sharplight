@@ -14,7 +14,7 @@ What exists, and what has been checked where:
 | big.LITTLE | `CpuTopology.PerformanceCpus`: the allowed CPUs with ≥ 0.5 of the fastest one's `cpu_capacity` (≥ 0.75 of its `cpuinfo_max_freq` where the kernel has no capacities). On Arm64 the default thread count is their number (`CpuParallel.DefaultThreads`), the pin order puts them first, and the CPU device reports `performance_cores`. Unit-tested on recorded sysfs values, not measured on a phone. |
 | Vulkan loader | `VulkanLibrary.Resolve` loads `libvulkan.so` on Android (`SHARPLIGHT_VULKAN_LIBRARY` overrides). |
 | Vulkan mobile profiles | `vulkan:android-adreno` / `-adreno-wave128` / `-mali` / `-xclipse` / `-powervr` (#710, see "Vulkan mobile profiles" below): compile-only, checked without a phone. |
-| Build | C API as a NativeAOT `linux-bionic-arm64` / `linux-bionic-x64` library, packaged and checked in CI (`.github/workflows/android.yml`, #708, "Build" below): CPU smoke test and LLM / ONNX outputs equal to the desktop's, in Android's user space on arm64 and x64 and on an x86_64 emulator. .NET for Android apps reference the `net11.0` packages as they are. No Vulkan kernel compiler on the device (#798). |
+| Build | C API as a NativeAOT `linux-bionic-arm64` / `linux-bionic-x64` library, packaged and checked in CI (`.github/workflows/android.yml`, #708, "Build" below): CPU smoke test and LLM / ONNX outputs equal to the desktop's, in Android's user space on arm64 and x64 and on an x86_64 emulator. .NET for Android apps reference the `net11.0` packages as they are. No Vulkan kernel compiler on the device: precompiled packages only (#798, "Vulkan kernels on the device" below). |
 | Sample app | `samples/android/Sharplight.AndroidSample` (#709, "Sample app" below): mnist-12 (ONNX) on a drawn digit and SmolLM2-135M-Instruct chat on the CPU provider, with the CPU device's capabilities and tok/s. Built in CI as a universal APK, self-test on the x86_64 emulator; not yet run on a phone. |
 | NPU | Not started. |
 
@@ -48,7 +48,7 @@ Two routes, both checked in #708:
   API 24 (Android 7.0) and names itself (`-soname libSharplight.Native.so`, `Sharplight.Native.csproj`): bionic's linker resolves the
   exports' version `V1.0` by the SONAME, and ILC writes none ("cannot find libSharplight.Native.so from verneed[0]" without it).
   `packaging/c-api/package.sh linux-bionic-arm64 ...` packages it without Slang (the publish brings linux-arm64's glibc Slang through the RID
-  fallback, which cannot load on Android; Vulkan therefore has no kernel compiler on the device, #798), and checks the NEEDED list, the
+  fallback, which cannot load on Android; Vulkan therefore has no kernel compiler on the device, see "Vulkan kernels on the device"), and checks the NEEDED list, the
   SONAME and that no glibc symbol version is referenced. In this build `OperatingSystem.IsLinux()` is true and `IsAndroid()` false.
 - **.NET for Android apps (`net11.0-android`):** reference the `net11.0` packages as they are; no Android target framework of their own is
   needed. A `dotnet new android` app (min API 24) referencing Core, Cpu, Vulkan and the GGUF / ONNX importers builds an android-arm64 APK in
@@ -64,19 +64,29 @@ SHA-256 when the runtime was built for `linux-bionic` (`SHARPLIGHT_MANAGED_SHA25
 **CPU instruction set.** ILC's default Arm64 target (armv8.0) keeps `Dp.IsSupported` / `Rdm.IsSupported` as run-time checks with the
 `sdot` code compiled (#707, [native-aot.md](native-aot.md) "CPU instruction set"), so the library runs the `neondot` tier on phones that have dotprod and still loads on armv8.0 cores
 (Cortex-A53 / A73). `Sharplight.Cpu.targets` sets no Arm64 instruction set; a host can pass `IlcInstructionSet` itself. The check below
-reports `isa=neondot`, `dotprod=true`, `rdm=true` for the arm64 build. `linux-bionic-x64` gets the desktop's x86-64-v3 (AVX2).
+reports `isa=neondot`, `dotprod=true`, `rdm=true` for the arm64 build. `linux-bionic-x64` stays at ILC's x86-64-v2 too (#797), the
+Android x86_64 ABI's baseline (SSE4.2, POPCNT), not the desktop's x86-64-v3: the emulator's virtual CPU on GitHub's runners lacks the v3
+sets (both x64 programs aborted with "The current CPU is missing one or more of the required instruction sets"), and its other users
+(Chromebooks with Atom / Celeron cores) often lack AVX2 as well. It runs the `v128` tier (no FMA): about the speed of the desktop's
+`SHARPLIGHT_CPU_ISA=v128`; an app that targets AVX2 machines only can publish with `-p:IlcInstructionSet=x86-64-v3`.
 
 **Checks** (`.github/workflows/android.yml`; results as annotations: `bench/arm64/read_ci_results.py --workflow android.yml --aot`):
 
 - `tools/android-check/bionic-run.sh PROGRAM ...` runs a bionic program in Android's user space without an emulator: the
   `termux/termux-docker:<arch>` image holds Android's `/system` (bionic's linker, libc, ...) and runs on the host's kernel and CPU (docker or
   podman; `BIONIC_QEMU` + `BIONIC_ROOTFS` run it through qemu user mode instead, e.g. arm64 on an x86-64 host). It mounts the working
-  folder, `/tmp`, `$RUNNER_TEMP` and `BIONIC_MOUNTS`, and passes `HOME`, `TMPDIR`, `LD_LIBRARY_PATH` and `SHARPLIGHT_*`.
+  folder, `/tmp`, `$RUNNER_TEMP` and `BIONIC_MOUNTS`, and passes `HOME`, `TMPDIR`, `LD_LIBRARY_PATH` and `SHARPLIGHT_*`. The image's rootfs
+  belongs to its user 1000 (`/system` links to `$PREFIX/opt/aosp`), readable by that user only, so as any other uid bionic's linker
+  cannot load `/system/bin/sh` (`library "libc++.so" not found`; the runners are uid 1001, #797): the script runs programs in a local copy
+  `localhost/sharplight-bionic:<arch>-<base image id>` whose `/system` tree everyone may read, made once per base image.
 - `tools/c-api-check/run.sh` takes `RID=linux-bionic-*` with `CC` = the NDK's clang (or `C_API_HOST` = a smoke host built elsewhere: the
   NDK has no arm64 Linux host tools) and `C_API_EXEC=tools/android-check/bionic-run.sh`.
 - `tools/android-check/Sharplight.AndroidCheck` (NativeAOT, the same RID) writes the CPU device's capabilities, the greedy continuation of
   a fixed prompt and the first output of each ONNX model for a seeded input; `tools/android-check/compare.py` compares it with the same
-  program on the desktop runtime at the Android run's tier (`SHARPLIGHT_CPU_ISA`): equal ids and ONNX outputs within 1e-4 required.
+  program on the desktop runtime at the Android run's tier (`tools/android-check/desktop-tier.sh`: `SHARPLIGHT_CPU_ISA`, and
+  `DOTNET_EnableAVX=0` for the x86-64-v2 x64 build, since the JIT's `v128` tier still fuses multiply-adds: with the tier alone the
+  greedy ids part at step 4, with both they and the ONNX outputs are bit-identical to a NativeAOT x86-64-v2 build, checked locally on
+  linux-x64): equal ids and ONNX outputs within 1e-4 required.
 - The emulator job (x86_64, API 35, KVM) runs both through adb as the shell user (`tools/android-check/emulator.sh`): Android's kernel, sysfs
   view and SELinux policy.
 
@@ -88,7 +98,25 @@ Measured on fedora-blackwell (Ryzen 9 9950X; the local emulator 37.1 segfaults o
 | linux-bionic-arm64, termux rootfs under qemu-aarch64 7.2 `-cpu max` | neondot | equal to the desktop (x64) | 1.3e-7 / 0 of the largest value | passed (14 s) |
 
 The x64 desktop runs bit-identical outputs at the same tier, so a difference on the arm64 runner (N2, the same `neondot` kernels on both
-sides) is a bug, not rounding.
+sides) is a bug, not rounding. (The x64 row is from before #797, when linux-bionic-x64 was compiled for x86-64-v3.)
+
+First CI runs (#797; runs 46830241643 and 46831253133 of main, GitHub's ubuntu-24.04 / ubuntu-24.04-arm, NDK of the runner image):
+
+- **build:** NativeAOT publish of the library 2:00-2:56 min per RID, the AndroidCheck publish 18-28 s; the package is 25 MB, its library
+  needs `libdl.so libz.so libm.so libc.so` only; the smoke host builds with the NDK's `<arch>-linux-android24-clang`. Nothing to fix.
+- **container:** docker exists on the arm64 image and pulls `termux/termux-docker:aarch64`; both smoke tests failed at once because the
+  image's files are readable only by its uid 1000 (above), fixed by the prepared copy. The arm64 CPU comparison has not run yet.
+- **emulator** (`sdk_gphone64_x86_64`, Android 15 / API 35, kernel 6.6.50-android15, 2 CPUs, ABIs x86_64 + arm64-v8a with native bridge
+  `libndk_translation.so`): as the shell user `/sys/devices/system/cpu/cpu0/cpu_capacity` does not exist (no SELinux denial; the
+  emulator's CPUs have no capacities, so `CpuTopology` sees one cluster), `cpufreq/cpuinfo_max_freq` reads ("2") and
+  `cache/index3/size` reads (16384K). The x64 AndroidCheck and the C smoke test aborted on the missing x86-64-v3 sets (fixed above); in
+  the earlier run the x64 AndroidCheck got past that check (the smoke test of the same run did not) and its load failed with "Model does not fit: needs 0.31 GiB"
+  on the image's default 2 GB, so the job now asks for 4 GB (`ram-size`) and the check prints the memory the planner sees.
+  Unlike expected, the arm64 build *runs* through the native bridge from adb shell: `isa=neon` (the translation hides dotprod and rdm),
+  SmolLM2's 32 greedy ids in 53.1 s ("The capital of France is Paris. Paris is the largest city in France ..."), mnist-12 33 ms,
+  squeezenet1.1-7 1143 ms (argmaxes 5 and 418, as the desktop's).
+- **sample app:** the APK publish failed: its global `-warnaserror` turned the engine libraries' nullable / cref warnings into errors.
+  The sample's csproj now sets `TreatWarningsAsErrors` for its own code instead.
 
 ## Sample app
 
@@ -127,6 +155,35 @@ requires the digit 7 and "Paris" in the reply. android.yml's `sample` job builds
 runs the script before the C API checks. The same classes on the desktop (Ryzen 9 9950X, avx512vnni): the 7 at p = 1.000 in 38 ms,
 "The capital of France is Paris." (7 tokens, 174 ms to the first). Not run on a device yet: the local emulator segfaults on
 fedora-blackwell's kernel, so the first result is the CI emulator's; phones are #711.
+
+## Vulkan kernels on the device
+
+The Vulkan provider compiles its kernels at run time with Slang (`libslang-compiler`). Slang ships no Android (bionic) build, so on a phone
+**the Vulkan provider runs precompiled kernels only** (#798). Decided against building Slang for android-arm64 with the NDK for now: its
+linux-arm64 libraries are 40 MB (`libslang-compiler.so` 30.5 MB + `libslang-glslang.so` 9.6 MB, more than the whole sample APK with two ABIs),
+Slang has no Android target in its releases or CI to build on, and a phone gains nothing from compiling what a desktop can compile for its GPU
+class ahead of time (#710 profiles). Revisit when Slang ships Android binaries or real phones (#711, #749) show that profile packages miss
+kernels.
+
+What happens without the compiler (`KernelCompiler` in Sharplight.Shaders: probed once by the same resolution as the compiler's own imports,
+the C API's "next to this library" included):
+
+- Kernels a package holds (the SPIR-V code tier of `sharplight-convert precompile x.slm --profile vulkan:android-adreno|android-adreno-wave128|android-mali|android-xclipse|android-powervr`,
+  or of a profile exported from the device) and kernels in the artifact store load as everywhere: the code tier is binary-free, the driver
+  builds the pipelines.
+- Any other kernel fails the load with `KernelCompilerUnavailableException`: "Kernel `<file>:<entry>` (SpirV) is not among the model's
+  precompiled kernels, and this process cannot compile kernels: Slang (`libslang-compiler.so`) is not next to the Sharplight libraries nor
+  on the library search path. Without a kernel compiler the Vulkan provider runs only precompiled kernels: precompile the model for this
+  GPU's class, e.g. `sharplight-convert precompile <model>.slm --profile vulkan:android-adreno|...` ..., and load the .slm; GGUF, ONNX and
+  Hugging Face files need the compiler." So a GGUF / ONNX file on the Vulkan provider of a phone fails at load with that message; the CPU
+  provider runs it. A package precompiled for another class (other subgroup size, without `fp16`, ...) fails the same way.
+- The provider stays available (it can run packages); its availability reason says so: "Vulkan 1.3, 1 usable device(s); no kernel compiler
+  (...): runs precompiled kernels only (sharplight-convert precompile --profile vulkan:android-*)". The C API logs "No kernel compiler: ...;
+  GPU providers run only precompiled kernels." at information level when the engine is created.
+
+`SHARPLIGHT_KERNEL_COMPILER=off` makes a desktop process behave the same (Slang present but not used), to check packages without a phone:
+`NoKernelCompilerTests` (no device) and `TwoStagePrecompilationTests.WithoutAKernelCompilerOnlyPrecompiledKernelsRun` (any Vulkan device:
+lavapipe, MoltenVK; a profile's SPIR-V code tier runs with no compile, an empty one fails with the hint) cover it.
 
 ## Vulkan mobile profiles
 

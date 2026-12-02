@@ -8615,7 +8615,7 @@ of the launch, where the separate reduction spreads the same reads over the whol
 kernels (§58.3), so the saved launch is worth less than the tail. Whole steps at 64 sequences: gpt-oss-20b 17.80 → 18.26 ms, Qwen3-8B-FP8
 17.27 → 17.80 ms. `SHARPLIGHT_SPLITK_FUSED=1` (single GEMMs) and `SHARPLIGHT_MULTI_FUSED=1` (the multi-output GEMM) switch it on.
 On the NVIDIA Vulkan driver the fused fp8 GEMM returned a few wrong outputs in `FusionTests.SiblingProjections` (gemm_cm2's passed), so
-the fp8 form is used only on CUDA C++ targets; an atomic through a dereferenced pointer (`InterlockedAdd(*ptr, ...)`) also never counted
+the fp8 form was used only on CUDA C++ targets (lifted in #540, §304: a 4-byte groupshared flag, not memory ordering); an atomic through a dereferenced pointer (`InterlockedAdd(*ptr, ...)`) also never counted
 there, so the counters are indexed. Two related experiments, also opt-in and slower: a K split chosen by wave fill for one-token-row grids
 (`SHARPLIGHT_SPLIT_FILL=1`: gpt-oss o 39.2 → 49.3 µs; the 64-row gemm_cm2 tiles run two workgroups per SM, so the 82-tile wave it assumes
 is wrong) and a K-split dual fp8 gate / up GEMM at decode sizes (`SHARPLIGHT_FP8_DUAL_SPLIT=1`: Qwen3-8B-FP8 step 17.3 → 22.6 ms).
@@ -32450,7 +32450,104 @@ format A/B below with the same rule.
 - **Tests on the M6** (`SHARPLIGHT_TEST_PROVIDER=metal`): `MatMulTests`, `RowInvarianceTests`, `QuantFormatTests`, `DualGemmTests`,
   `PlainMatvecRowsTests` and `FusionTests` pass 1021 / 0 failed / 1 skipped; `Sharplight.Metal.Tests` passes 60 / 0 / 2.
 
-## 303. Metal 4 tensor operations for the prefill GEMM (#717): `gemm_sg` multiplies on `mpp::tensor_ops::matmul2d` on M5 / M6-class GPUs — Gemma 4 12B QAT q4_0 pp512 188 → 568 tok/s (llama.cpp tensor API 587), Llama-3.1-8B Q4_K_M 287 → 775 (840), Qwen3-0.6B Q8_0 3925 → 9117 (9456) (Apple M6, Metal) (2026-12-02)
+## 303. Split-f16 activations of GELU outputs written by the producing GEMM as block-split rows (strict: vit-base b8 9.30 → 8.99 ms, b1 2.22 → 2.18 ms, convnext-tiny b8 4.07 → 3.88 ms; error at the split GEMM's level) (RTX PRO 4500 Blackwell, CUDA) (2026-12-02)
+
+Issue #429 (follow-up of #69 / §211). Since §211 LayerNorms write the split-f16 GEMM's activations; the splits of GELU outputs still ran
+as a pass (`split_rows` / `split_rows_narrow`), because the GELU is fused into the previous split-f16 GEMM's store or split-K reduction,
+where no workgroup sees a whole row and so no row maximum for `split_scale`.
+
+What changed:
+
+- **Block-split rows** (`ActivationCode.SplitF16Blocks`, common.slang `SPLIT_BLOCK_ROW_BYTES`): the split form with one power-of-two
+  scale per 32-value block of a row instead of one per row (per row K hi halves, K lo halves, K / 32 f32 inverse scales padded to 16 bytes).
+- **The producer writes them** (`Y_SPLIT` in matmul.slang; `ProducerBlockSplitCopy`, GraphLowerer.SplitCopies.cs): the split-f16 gemm_cm2
+  store (no K split) straight from the mma accumulator registers (each lane holds 8 values of a row per 32-column block, the 4 lanes of a
+  quad the whole block: two exchanges for its maximum, one hi and one lo word per adjacent pair, 8-byte stores after a word swap within
+  lane pairs) and `splitk_reduce` (one subgroup = one block of one row). `Y_SPLIT` 2 (no f32 rows) once every reader takes the rows
+  (`ReadersUseCopy`; both models: every GELU output). Row counts the producer does not serve split through `split_blocks` (data.slang).
+- **The reader applies the block scales** (`X_BLOCKS`): a 32-value step of the three-product split GEMM is exactly one block, so each
+  step's slice sums are multiplied by their rows' inverse block scales as they are added to the f32 accumulators (the add becomes a
+  multiply-add, exact: powers of two). The scale is fetched with the x tile by the thread loading the row's first 8 values and staged
+  in shared memory beside it.
+- Only on CUDA C++ (both forms use the mma register layout of cuda_mma.slang); SPIR-V and fast precision keep the row-split pass
+  (follow-ups). Switch: `SHARPLIGHT_GEMM_SPLIT_COPY=0` restores the pass.
+
+Accuracy: a block's values are scaled by the block's own maximum instead of the row's, so no value loses more bits than with row scales.
+`GemmSplitCopyTests.ChainErrorAtMostF32` (two chained f32-weight matmuls against f64): relative RMS 2.4-2.8e-7 against 3.1-7.0e-7 for the
+f32 SIMT GEMMs, also with hidden rows spanning 2^±20 (2.5e-7 vs 5.7e-7). OnnxBench parity against ORT moves within the noise
+(vit b8 1.168e-6 → 1.167e-6, convnext b8 3.27e-6 → 3.24e-6).
+
+### 303.1 Models
+
+`bench/results/s429/ab.sh cuda 1 8` (OnnxBench strict, 60 runs / 8 s, three alternated rounds; GPU-timestamp minima in ms, "off" =
+`SHARPLIGHT_GEMM_SPLIT_COPY=0`):
+
+| model | batch | off | on |
+|---|---|---|---|
+| vit-base-patch16-224 | 1 | 2.216-2.218 | 2.172-2.185 (-1.8 %) |
+| vit-base-patch16-224 | 8 | 9.286-9.306 | 8.986-9.013 (-3.3 %) |
+| convnext-tiny | 1 | 1.130 | 1.130 (the GELU matmuls stay on the SIMT GEMM at this size) |
+| convnext-tiny | 8 | 4.064-4.073 | 3.879-3.882 (-4.6 %) |
+
+Per-kernel minima at b8 (µs, `--profile`, `bench/results/s429/profile-cuda-b8.txt`):
+
+| launch | off | on |
+|---|---|---|
+| vit [768→3072] + GELU (gemm_cm2) | 233.6 | 222.8 |
+| vit `split_rows` [3072→768] | 13.7 | — |
+| vit [3072→768] split-k | 183.3 | 184.8 |
+| convnext [96→384] + GELU | 121.3 | 139.9 |
+| convnext [384→1536] + GELU | 66.4 | 69.6 |
+| convnext [192→768] + GELU | 84.5 | 90.8 |
+| convnext [768→3072] + GELU split-k reduce | 9.1 | 14.5 |
+| convnext split passes [384→96] / [1536→384] / [768→192] / [3072→768] | 33.1 / 8.4 / 14.5 / 8.1 | — |
+| convnext readers [384→96] / [1536→384] / [768→192] / [3072→768] | 79.7 / 50.9 / 74.2 / 74.7 | 72.4 / 55.0 / 77.6 / 73.8 |
+
+The block-scaled read costs the readers about as much as it saves them (-7 to +8 %). The producers pay for the split in their store;
+the store-bound [96→384] (K = 96, 25088 rows) the most (+18 µs, against a 33 µs pass). A first form that staged the accumulators through
+shared memory as the f32 store does (16 lanes per row, four exchanges per row maximum) and read the block scales from device memory in
+the K loop was slower than the pass on both models (convnext b8 4.07 → 4.27 ms, vit 9.30 → 9.63 ms: [96→384] 179 µs, readers +6-8 µs);
+hoisting the weight-scale reciprocals out of the row loop took [384→1536] from 72.8 to 67.2 µs. The 8-byte stores did not change
+[96→384] (140 µs either way).
+
+### 303.2 Tests
+
+`GemmSplitCopyTests` (Sharplight.Vulkan.Tests on `SHARPLIGHT_TEST_PROVIDER=cuda`: GELU MLPs [768→3072→768], [96→384→96], [384→1536→384],
+[192→768→192] against the CPU at 4 / 300 / 1576 rows (matvec, split-K, plain GEMM), with the hidden rows also a graph output or read by
+an elementwise op; the chained-matmul error against f64), `GemmSplitCopyCodeTests` (Sharplight.Cuda.Tests, NVRTC without a device: the
+lowering writes and reads the block-split rows on CUDA and keeps the pass on SPIR-V, every kernel compiles to PTX). `SplitHalfGemmTests`,
+`MatMulEpilogueTests`, `NormSplitCopyTests`, `MatMulTests`, `FusionTests`, `SplitKVariantTests` and `RowOpTests` pass on CUDA.
+Raw data: `bench/results/s429/`.
+
+## 304. Fused split-K gemm_fp8 on NVIDIA Vulkan (#540, follow-up of §61.4): the wrong outputs came from a 4-byte groupshared flag, not from stale L1 (RTX PRO 6000 Blackwell, Vulkan, driver 610.57) (2026-12-02)
+
+§61.4 kept the fused split-K form of the fp8 GEMM (`SHARPLIGHT_SPLITK_FUSED=1`, `SHARPLIGHT_FP8_DUAL_SPLIT=1`, `SHARPLIGHT_MULTI_FUSED=1`)
+on CUDA C++ targets because NVIDIA Vulkan returned wrong outputs. The suspicion was the stale-L1 hand-over of #433, fixed for the other
+cross-workgroup kernels by the coherent `XWG_LOAD` / `XWG_STORE` accesses of #445. Enabling it on SPIR-V with `AddCrossWorkgroupMacros`
+showed otherwise:
+
+* Every fused gemm_fp8 launch was wrong, not just a few elements: 28 to 30 failures in `Fp8GemmTests` / `Fp8BlockScaledTests` /
+  `FusionTests` (a single 17 x [1024 → 96] tile included). The results were identical from run to run, and the same with the Vulkan
+  memory model and coherent accesses as without it.
+* The reduction summed its slices correctly. The partial products themselves were wrong: for y[0], 0.4071 + 0.4177 instead of
+  0.6721 + 0.5845 (from the separate `splitk_reduce` path). The GEMM loop computed the right partial as soon as `splitk_arrive` was
+  compiled out. Removing its atomic or its device barriers, or using `AllMemoryBarrierWithGroupSync`, changed nothing. A write, barrier and
+  read of the scalar `groupshared uint gSplitLast` alone was enough to break it.
+* Declaring the flag as `uint4` (or `uint[16]`) fixes it. The likely cause is the workgroup layout of the fp8 cooperative-matrix loads
+  from `sA` / `sB` (16-byte granular), but this was not confirmed further. gemm_cm2 was never affected. CUDA C++ compiles the same source
+  (`native_gemm_fp8` disabled) and was correct before the change.
+
+Change: splitk.slang's flag is a `uint4`. The fp8 fused forms (single, dual decode split, multi-output) follow the same rule as gemm_cm2's:
+`SplitKFused && CrossWorkgroupFences`, with the Vulkan memory model macros on SPIR-V.
+
+Checked on the RTX PRO 6000 (Vulkan device 0): `FusionTests`, `Fp8GemmTests`, `Fp8BlockScaledTests`, `Fp8UniformScalesTests`,
+`DualGemmTests`, `MatMulTests` and `SplitKVariantTests` (528 tests). They were run with no switches, with `SPLITK_FUSED`,
+`SPLITK_FUSED` + `FP8_DUAL_SPLIT`, with `MULTI_FUSED`, and with all three. Each switched combination ran 3 times, once with the
+coherent accesses and once without the memory-model macro (a local experiment). Every run had 0 failures. The switches stay off by
+default (slower, §61.4). Some of these processes segfaulted at exit, after the test summary, inside a Slang SPIR-V compile still running
+on a background thread. That also happened without the switches and is tracked separately.
+
+## 305. Metal 4 tensor operations for the prefill GEMM (#717): `gemm_sg` multiplies on `mpp::tensor_ops::matmul2d` on M5 / M6-class GPUs — Gemma 4 12B QAT q4_0 pp512 188 → 568 tok/s (llama.cpp tensor API 587), Llama-3.1-8B Q4_K_M 287 → 775 (840), Qwen3-0.6B Q8_0 3925 → 9117 (9456) (Apple M6, Metal) (2026-12-02)
 
 Mac mini (Apple M6, 12 GPU cores, macOS 27.2.1, Metal 4; the GPU reports `MTLGPUFamilyApple11`). Sharplight `sharplight <gguf> --provider metal
 --ctx 8192 --kv-type q8_0 --bench 512` and `--batch 512 --bench 2048` (prefill median of 5), `SHARPLIGHT_GEMM_TM=0|1` interleaved in one run

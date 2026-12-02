@@ -11,8 +11,8 @@ namespace Sharplight.Import.HuggingFace;
 /// <c>audio_projection_layer.linear{1,2}</c> → the canonical <see cref="AudioTowerParameters.PooledWhisper"/> tower under <c>decoder.audio.*</c> / <c>audio.*</c>,
 /// the same tower <c>MiniCpmoAudioGgufMapping</c> gives for 4.5's audio GGUF (openbmb publishes none for 2.6): <c>get_audio_embedding</c> with the
 /// <c>config.audio_chunk_length</c> (1 s = 50 rows) chunk mask, projector, then an average pool of <c>config.audio_pool_step</c> rows (2 for 2.6), and
-/// <c>WhisperFeatureExtractor</c>'s front end (80 Slaney bins, n_fft 400, hop 160, 30-s windows at 16 kHz). The tower runs on its own
-/// (<c>PooledWhisperAudioEncoder</c>); the chat wiring is #777.
+/// <c>WhisperFeatureExtractor</c>'s front end (80 Slaney bins, n_fft 400, hop 160, 30-s windows at 16 kHz). <c>DecoderAdapter</c> adds it
+/// as the model's chat audio tower (<c>LlmModel.CreateAudioPrompts</c>, #777; 2.6's chat prompt is not checked against its remote code yet).
 /// </summary>
 internal sealed partial class MiniCpmVResamplerHfMapping
 {

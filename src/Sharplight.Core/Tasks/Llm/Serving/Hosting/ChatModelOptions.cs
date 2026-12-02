@@ -35,6 +35,11 @@ public sealed class ChatModelOptions
     /// </summary>
     public bool ImageInput { get; set; } = true;
     /// <summary>
+    /// Serve audio input through the engine for a model with chat audio input (<see cref="LlmModel.SupportsAudio"/>, default on): as
+    /// <see cref="ImageInput"/>, with the audio tower (<see cref="LlmModel.CreateAudioPrompts"/>) loaded beside the decoder. Off: audio parts are rejected.
+    /// </summary>
+    public bool AudioInput { get; set; } = true;
+    /// <summary>
     /// Decode micro-batches: scheduler lanes of the model's engine, each with its own decoder over <c>Slots / MicroBatches</c> slots (and its
     /// share of the paged KV cache), stepping as soon as its previous step returned (<see cref="InferenceEngine(IReadOnlyList{IBatchDecoder}, ITokenizer, EngineOptions?)"/>).
     /// Over a pipeline of stages (remote segment workers, docs/multinode.md) the lanes' steps overlap on the stages; in one process on one

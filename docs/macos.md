@@ -817,7 +817,7 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   family with the matrix units: a capability, not a chip name) and a probe kernel that must compile into a pipeline at device enumeration;
   known profiles assume it for `apple10` from `--driver 26` on (a code tier of their own). `SHARPLIGHT_MTL_TENSOR_OPS=0` drops the feature,
   `=1` offers it on any Metal 4 GPU (llama.cpp measured no gain on Apple7-9; unmeasured here), `SHARPLIGHT_GEMM_TM=0` keeps the simdgroup
-  products. Prefill on the M6 (benchmarks.md §303): Gemma 4 12B QAT q4_0 pp512 188 → 568 tok/s (llama.cpp with its tensor kernels 587),
+  products. Prefill on the M6 (benchmarks.md §305): Gemma 4 12B QAT q4_0 pp512 188 → 568 tok/s (llama.cpp with its tensor kernels 587),
   Llama-3.1-8B Q4_K_M 287 → 775 (840), Qwen3-0.6B Q8_0 3.9k → 9.1k (9.5k). Attention (`fm`), the 8x8 MoE GEMM and the other 8x8
   kernels still run on simdgroup matrices (#854, #855).
 - **Registration.** `services.AddMetalProvider(o => ...)`; `AddSharplightProviders()` registers Metal, Vulkan, CPU in that order,

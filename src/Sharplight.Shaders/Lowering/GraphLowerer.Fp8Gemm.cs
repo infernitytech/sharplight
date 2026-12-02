@@ -27,8 +27,12 @@ public sealed partial class GraphLowerer
         native: UseNativeFp8Gemm(p.W.Type, p.N, p.K) ? (quantized, min, max) => DenseScaleCapacityOf(quantized) is > 0 and var xcap
             ? NativeFp8MemberVariants(p, quantized, xcap, min, max) : null : null,
         nativeMinRows: NativeFp8MinRows(!_multiGemmOf.ContainsKey(p.Node)),
-        fusedKernel: !Fp8FusedSplitK ? null : (tileRows, split) => Lib("gemm_fp8.slang", "gemm_fp8",
-            new Dictionary<string, string>(Fp8GemmMacros(p.W.Type, p.N, p.K, tileRows, split)) { ["SPLITK_FUSED"] = "1" }));
+        fusedKernel: !Fp8FusedSplitK ? null : (tileRows, split) =>
+        {
+            var macros = new Dictionary<string, string>(Fp8GemmMacros(p.W.Type, p.N, p.K, tileRows, split)) { ["SPLITK_FUSED"] = "1" };
+            AddCrossWorkgroupMacros(macros);
+            return Lib("gemm_fp8.slang", "gemm_fp8", macros);
+        });
 
     /// <summary>
     /// The hand-written FP8 GEMM's launch variants of <paramref name="p"/> on its E4M3 rows <paramref name="quantized"/>; a member of a
@@ -99,12 +103,13 @@ public sealed partial class GraphLowerer
     private bool DualFp8Split => Fp8FusedSplitK && DiagnosticSwitches.Fp8DualSplit;
 
     /// <summary>
-    /// True when the fp8 GEMM's split-K launches reduce in their last workgroups (splitk.slang): on targets that compile CUDA C++ only.
-    /// On the NVIDIA Vulkan driver the fused form of gemm_fp8 returned wrong outputs (a few elements, or NaN with cached SPIR-V) in
-    /// <c>FusionTests.SiblingProjections</c> while gemm_cm2's fused form passed; Vulkan keeps the reduction launch there (benchmarks.md
-    /// section 61).
+    /// True when the fp8 GEMM's split-K launches reduce in their last workgroups (splitk.slang), as gemm_cm2's: with cross-workgroup
+    /// fences (<see cref="LoweringOptions.CrossWorkgroupFences"/>; on SPIR-V the Vulkan memory model, <see cref="AddCrossWorkgroupMacros"/>).
+    /// The wrong outputs of the fused gemm_fp8 on NVIDIA Vulkan (benchmarks.md section 61) were not the stale-L1 hand-over of #433: a
+    /// 4-byte groupshared flag beside the fp8 tiles made the driver compute wrong products in every fused launch, plain or coherent;
+    /// splitk.slang's flag is 16 bytes since #540 (benchmarks.md section 304).
     /// </summary>
-    private bool Fp8FusedSplitK => DiagnosticSwitches.SplitKFused && _compiler.CompilesCuda(_opt.Target);
+    private bool Fp8FusedSplitK => DiagnosticSwitches.SplitKFused && _opt.CrossWorkgroupFences;
 
     private bool EmitDualFp8Gemm(string label, Node[] nodes, Value source, TensorRef x, long xStride, long rowsPerLead, TensorRef weightA,
         TensorRef weightB, TensorRef y, long n, long k, string epilogueSource, string? cudaEpilogue, out Func<long, bool> serves, Value? output = null,
@@ -221,6 +226,7 @@ public sealed partial class GraphLowerer
                 macros["DUAL"] = "1";
                 macros["KERNEL_GEMM_FP8"] = "1";
                 macros["SPLITK_FUSED"] = "1";
+                AddCrossWorkgroupMacros(macros);
                 var kernel = _compiler.Compile("gemm_fp8_dual.slang", epilogueSource, "gemm_fp8", _opt.Target, macros, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
                 return new KernelVariant(b => DualSplit(rows(b)) == s, kernel, b => new Grid(Grid.Div(rows(b), DualFp8AlwaysMaxRows), Grid.Div(n, outputs64), (uint)s));
             });

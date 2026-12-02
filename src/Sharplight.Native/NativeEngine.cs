@@ -58,6 +58,12 @@ internal sealed class NativeEngine : IDisposable
         NativeLibraries.Register();
         _log = log;
         _log.Write(LogLevel.Debug, Category, NativeLibraries.Describe());
+        if (Shaders.KernelCompiler.UnavailableReason is { } noCompiler)
+        {
+            // Android (#798): GPU providers run precompiled packages only.
+            _log.Write(LogLevel.Information, Category, $"No kernel compiler: {noCompiler}; GPU providers run only precompiled kernels.");
+        }
+
         _log.Write(LogLevel.Debug, Category, NativeHeapPolicy.Apply());
         var services = new ServiceCollection();
         services.AddSharplightStorage(StorageLayout.Create(StorageMode.Custom, storageRoot, StorageEnvironment.Process));

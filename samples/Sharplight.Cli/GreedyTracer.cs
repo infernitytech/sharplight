@@ -19,11 +19,11 @@ internal static class GreedyTracer
     public static void Run(LoadedModel loaded, GenerationSettings settings, IReadOnlyList<ImageInput> images, string outputPath, TextWriter output, TextWriter log, CancellationToken cancellationToken)
     {
         var tokenizer = loaded.Model.Tokenizer;
-        string text = images.Count > 0 ? TextGenerator.RenderImageChat(loaded, settings, images.Count)
+        using var vision = images.Count > 0 ? loaded.Model.CreateVisionEncoder() : null;
+        string text = vision is not null ? TextGenerator.RenderImageChat(loaded, settings, images.Count, vision.Parameters.ImageToken)
             : settings.UseChatTemplate ? TextGenerator.RenderChat(loaded, settings.Prompt) : settings.Prompt;
         int[] prompt;
         Func<float[]> prefillPrompt;
-        using var vision = images.Count > 0 ? loaded.Model.CreateVisionEncoder() : null;
         if (vision is null)
         {
             prompt = tokenizer.Encode(text, addSpecial: !settings.UseChatTemplate, parseSpecial: true);

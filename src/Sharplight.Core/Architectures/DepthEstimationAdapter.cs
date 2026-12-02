@@ -26,7 +26,10 @@ namespace Sharplight.Architectures;
 /// (DPT-hybrid: a BiT ResNet over the whole image, the input is one patch of the image size; <c>stem.depths</c>, <c>stem.hidden_sizes</c>,
 /// <c>stem.groups</c>, <c>stem.taps</c> = how many of its stage outputs are the first neck inputs, the last stage's map is the ViT's patch rows through
 /// <c>backbone.patch_embed</c>; weights <c>stem.embed.{conv,norm}</c>, <c>stem.stages.{s}.{k}.{conv1..3,norm1..3,down.conv,down.norm}</c>, convolutions
-/// already standardized and without bias). Backbone layers with <c>attention.relative_bias_table</c> run BEiT's relative position bias.
+/// already standardized and without bias). Backbone layers with <c>attention.relative_bias_table</c> run BEiT's relative position bias. <c>backbone.type</c> "swinv2"
+/// (DPT on Swin-v2, MiDaS 3.1): a <see cref="Swinv2Backbone"/> under <c>backbone.</c> (<c>backbone.embed_dim</c>, <c>depths</c>, <c>head_counts</c>, <c>window</c>,
+/// <c>pretrained_windows</c>, <c>norm_eps</c>, <c>image_size</c>; <c>patch_size</c> 4) over the whole image, whose four stage maps are the neck inputs as they are
+/// (only <c>neck.convs</c>, no reassemble stage, no readout).
 /// </remarks>
 public sealed class DepthEstimationAdapter : IModelAdapter
 {
@@ -47,7 +50,7 @@ public sealed class DepthEstimationAdapter : IModelAdapter
         int size = src.Arch<int>("backbone.image_size");
         var graph = BuildGraph(src, patch, size);
         // A convolutional stem reads the whole image: one "patch" of the input size is the image in CHW order.
-        int inputPatch = src.Arch("stem", "") == "bit" ? size : patch;
+        int inputPatch = src.Arch("stem", "") == "bit" || IsSwinv2(src) ? size : patch;
         var processor = JsonNode.Parse(src.Get<string>(CanonicalKeys.ImageProcessor))!;
         var description = new ModelDescription
         {
@@ -79,13 +82,44 @@ public sealed class DepthEstimationAdapter : IModelAdapter
         };
     }
 
+    private static bool IsSwinv2(ModelSource src) => src.Arch("backbone.type", "vit") == "swinv2";
+
+    private static int[] Ints(ModelSource src, string key) => [.. src.Arch<string>(key).Split(',').Select(int.Parse)];
+
     private static ComputeGraph BuildGraph(ModelSource src, int patch, int size)
     {
+        int[] hidden = [.. src.Arch<string>("neck.hidden_sizes").Split(',').Select(int.Parse)];
+        int count = hidden.Length;
+        var features = new Value[count];
+        var sizes = new (int H, int W)[count];
+        var b = new GraphBuilder(WellKnown.DepthGraph, src.Weight);
+        int grid = size / patch;
+        if (IsSwinv2(src))
+        {
+            // DPT on Swin-v2 (MiDaS 3.1): the hierarchical stage maps go straight into neck.convs (no reassemble stage).
+            var pixels = b.Reshape(b.Input("patches", InputRole.Media, DataType.F32, new Shape(1, 3 * size * size)), 1, 3, size, size);
+            var swin = new Swinv2Backbone(b, new ConstantCache(b), "backbone.", src.Arch<int>("backbone.embed_dim"), Ints(src, "backbone.depths"),
+                Ints(src, "backbone.head_counts"), src.Arch<int>("backbone.window"), Ints(src, "backbone.pretrained_windows"), src.Arch("backbone.norm_eps", 1e-5f));
+            var maps = swin.Build(pixels, size, size);
+            if (maps.Length != count)
+            {
+                throw new NotSupportedException($"dpt_depth: {maps.Length} Swin-v2 stages for {count} neck inputs.");
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                int side = size / 4 >> i;
+                features[i] = b.Emit1("Conv", [maps[i], b.Weight($"neck.convs.{i}.weight")], Attributes.From(("pads", new long[] { 1, 1, 1, 1 })));
+                sizes[i] = (side, side);
+            }
+
+            return FusionAndHead(src, b, features, sizes, grid, patch);
+        }
+
         var tower = new TowerOptions(src.Arch<int>("backbone.layer_count"), src.Arch<int>("backbone.hidden_size"), src.Arch<int>("backbone.attention.head_count"),
             src.Arch("backbone.norm_eps", 1e-6f), src.Arch("backbone.mlp.activation", "gelu"), "backbone.");
         var image = new ImageTowerOptions(tower, patch, size, src.Arch("backbone.register_count", 0), "cls");
         int[] taps = [.. src.Arch<string>("tap_layers").Split(',').Select(int.Parse)];
-        int[] hidden = [.. src.Arch<string>("neck.hidden_sizes").Split(',').Select(int.Parse)];
         double[] factors = [.. src.Arch<string>("neck.factors").Split(',').Select(v => double.Parse(v, System.Globalization.CultureInfo.InvariantCulture))];
         bool tapNorm = src.Arch("tap_norm", true);
         string readout = src.Arch("neck.readout", "ignore");
@@ -94,12 +128,7 @@ public sealed class DepthEstimationAdapter : IModelAdapter
             throw new NotSupportedException($"dpt_depth: readout '{readout}' is not supported.");
         }
 
-        int grid = size / patch;
-        var b = new GraphBuilder(WellKnown.DepthGraph, src.Weight);
         bool bit = src.Arch("stem", "") == "bit";
-        int count = hidden.Length;
-        var features = new Value[count];
-        var sizes = new (int H, int W)[count];
         int stemTaps = 0;
         Value x;
         if (bit)
@@ -163,6 +192,13 @@ public sealed class DepthEstimationAdapter : IModelAdapter
             sizes[i] = f > 1 ? (grid * (int)f, grid * (int)f) : f < 1 ? ((grid + 2 - 3) / (int)Math.Round(1 / f) + 1, (grid + 2 - 3) / (int)Math.Round(1 / f) + 1) : (grid, grid);
             features[i] = b.Emit1("Conv", [map, b.Weight($"neck.convs.{i}.weight")], Attributes.From(("pads", new long[] { 1, 1, 1, 1 })));
         }
+
+        return FusionAndHead(src, b, features, sizes, grid, patch);
+    }
+
+    private static ComputeGraph FusionAndHead(ModelSource src, GraphBuilder b, Value[] features, (int H, int W)[] sizes, int grid, int patch)
+    {
+        int count = features.Length;
 
         // Fusion runs from the smallest map up; each stage resizes its result to the next (larger) map, the last one doubles it.
         // neck.fusion_doubling (DPT): every stage doubles its result and the next map is resized to it; otherwise (Depth Anything) each stage

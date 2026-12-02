@@ -53,6 +53,17 @@
 #ifndef MM_EPI
 #define MM_EPI 0
 #endif
+// Y_SPLIT (gemm_cm2 with GEMM_SPLIT and SPLITK 1, splitk_reduce; #429): the store also writes the stored values (after MM_EPI) as
+// block-split rows (common.slang, SPLIT_BLOCK_ROW_BYTES) into ys, the x of a split-f16 GEMM reading them with X_BLOCKS; 1 = f32 rows
+// too, 2 = the block-split rows only. Needs N % 32 == 0 (gemm_cm2: FRAG_N even, so a subgroup's fragment pair is one block).
+#ifndef Y_SPLIT
+#define Y_SPLIT 0
+#endif
+// X_BLOCKS (gemm_cm2 with GEMM_SPLIT, three products, f32 weights; CUDA C++): x is block-split (common.slang) instead of row-split;
+// each 32-value step's slice sums are multiplied by their rows' inverse block scales as they are added to the accumulators.
+#ifndef X_BLOCKS
+#define X_BLOCKS 0
+#endif
 // X_SORTED (with MOE and X_F16): x holds the routed rows in expert-sorted order (moe_gather_x16 in moe.slang, X_STRIDE = K), so
 // the rows of a tile are the dense rows rowOffset .. rowOffset + rows - 1. With X_RS, x is row-ranged (common.slang,
 // f16_range_scale; scale word of sorted row o at byte offset X_RS + 4 o) and the store multiplies each row by its inverse scale.
@@ -122,6 +133,9 @@ struct Params
 #endif
 #if MM_EPI && MM_EPI_ARGS > 2
     float* e2;
+#endif
+#if Y_SPLIT
+    uint8_t* ys;   // Y_SPLIT: the block-split rows of y (common.slang, SPLIT_BLOCK_ROW_BYTES(N) per row)
 #endif
 #if SPLITK_FUSED || MULTI > 1
     float* yout;      // gemm_cm2 with SPLITK_FUSED (splitk.slang): the reduced output (y holds the partial slices)
@@ -1312,6 +1326,9 @@ typealias AccH2 = CoopMat<half, MemoryScope.Subgroup, 16, 16, CoopMatMatrixUse.M
 // Tiles hold packed halves, 8 per uint4, so staging is one 16-byte store per 8 values (offsets/strides in uint4s).
 groupshared uint4 gA[GNBUF * GBM * GAS / 8];
 groupshared uint4 gB[GNBUF * GBN * GAS / 8];
+#if X_BLOCKS
+groupshared float gXS[GBM];   // the staged step's inverse block scales of the tile's rows (X_BLOCKS)
+#endif
 #if SPLIT_LO
 groupshared uint4 gAl[GBM * GAS / 8];
 #if !SPLIT_W16
@@ -1680,7 +1697,17 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
 #if GEMM_SPLIT
     // Split mode: x rows from split_rows (SPLIT_ROW_BYTES each: K hi halves, K lo halves, the inverse scale); the lo parts go
     // to `lo` (xsl of FETCH's register set and item). Per-item row addresses as for X_F16.
+#if X_BLOCKS
+#if !SPLIT_LO || SPLIT_W16 || GPF != 1 || GBK != 32 || !SL_TARGET_CUDA || (GNBUF != 1)
+#error "X_BLOCKS needs the three-product split GEMM on f32 weights (GBK 32, one register set, single-buffered) on CUDA C++"
+#endif
+    #define SPLIT_ROW_BYTES SPLIT_BLOCK_ROW_BYTES(K)
+    // A step is one 32-value block: the thread loading a row's first 8 values also loads the row's inverse block scale with them
+    // (xss, fetched with the tile) and stages it into gXS, which the step's products read (XB_FETCH / XB_STAGE below).
+    float xss[GPF][GA_PER_T];
+#else
     #define SPLIT_ROW_BYTES (2 * SPLIT_HALVES * uint64_t(K) + 16)
+#endif
     uint64_t xrb[GA_PER_T];
     [ForceUnroll] for (uint it = 0; it < GA_PER_T; it++)
     {
@@ -1817,6 +1844,14 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     #define WLOAD(set, it, row, g) { ws[set][it][0] = 0; ws[set][it][1] = 0; if (N % GBN == 0 || (row) < N) load16h(wbase, row, g, ws[set][it][0], ws[set][it][1]); }
     #define WSTAGE(set, it, ob, row) { gB[ob] = ws[set][it][0]; gB[(ob) + 1] = ws[set][it][1]; }
 #endif
+#if X_BLOCKS
+    #define XB_FETCH(set, it, q, t, k0)                                                                 \
+        { xss[set][it] = 0; if ((q) == 0 && (t) < ROWS_LIVE) xss[set][it] = *(float*)(xrb[it] + 4 * uint64_t(K) + ((k0) / 32) * 4); }
+    #define XB_STAGE(set, it, q, r) { if ((q) == 0) gXS[r] = xss[set][it]; }
+#else
+    #define XB_FETCH(set, it, q, t, k0)
+    #define XB_STAGE(set, it, q, r)
+#endif
 #if SPLIT_LO
     #define XS_LO(set, it) xsl[set][it]
     #define STAGE_LO_A(set, it, ia) gAl[ia] = xsl[set][it];
@@ -1835,6 +1870,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
         uint idx = tid + it * GTHREADS, r = idx / GQ, q = idx % GQ;                                       \
         uint t = t0 + r;                                                                                \
         if (GEMM_EXP != 4 || (k0) == kBeg) GEMM_LOAD_X(t, X_K(k0, q), xs[set][it], XS_LO(set, it))      \
+        XB_FETCH(set, it, q, t, k0)                                                                     \
     }                                                                                                   \
     [ForceUnroll] for (uint it = 0; it < GB_PER_T; it++)                                                \
     {                                                                                                   \
@@ -1848,6 +1884,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
         uint ia = ((buf) * GBM * GAS + r * GAS + q * 8) / 8;                                            \
         gA[ia] = xs[set][it];                                                                           \
         STAGE_LO_A(set, it, ia)                                                                         \
+        XB_STAGE(set, it, q, r)                                                                         \
     }                                                                                                   \
     [ForceUnroll] for (uint it = 0; it < GB_PER_T; it++)                                                \
     {                                                                                                   \
@@ -1914,8 +1951,23 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
             [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++) \
                 t[i][j] = coopMatMulAdd<float, false>(a[i], b[s][j], t[i][j]);                          \
         }                                                                                               \
-        [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++) acc[i][j] = acc[i][j] + t[i][j]; \
+        SPLIT_ACC_ADD(t)                                                                                \
     }
+#if X_BLOCKS
+    // acc += t times the inverse scale of each element's row in the step's block (power of two: exact unless it leaves f32's
+    // normal range), one multiply-add per element. Registers t0 / t1 (column blocks) hold rows g (x, y) and g + 8 (z, w).
+    #define SPLIT_ACC_ADD(t)                                                                            \
+        [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++)    \
+        {                                                                                               \
+            float s0 = gXS[wm + i * 16 + lane / 4], s8 = gXS[wm + i * 16 + lane / 4 + 8];               \
+            float4 sv = float4(s0, s0, s8, s8);                                                         \
+            acc[i][j].t0 = t[i][j].t0 * sv + acc[i][j].t0;                                              \
+            acc[i][j].t1 = t[i][j].t1 * sv + acc[i][j].t1;                                              \
+        }
+#else
+    #define SPLIT_ACC_ADD(t)                                                                            \
+        [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++) acc[i][j] = acc[i][j] + t[i][j];
+#endif
 #else
     // The MMAs of the staged step in buffer `buf` (K order: 16-value slices in sequence).
     #define COMPUTE(buf)                                                                                \
@@ -2073,11 +2125,106 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     #undef GEMM_LOAD_X
     #undef STAGE_LO_A
     #undef XS_LO
+    #undef XB_FETCH
+    #undef XB_STAGE
     #undef ROW_OF
     #undef ROWS_LIVE
 
 #if GEMM_SPLIT
-    // Undo the row scales of x (and W): each subgroup stages its accumulators through its own shared slice.
+#if Y_SPLIT
+#if FRAG_N % 2 != 0 || N % 32 != 0 || SPLITK != 1 || MOE || DUAL || MULTI > 1 || !SL_TARGET_CUDA
+#error "Y_SPLIT needs an even FRAG_N, N % 32 == 0, no K split, experts, dual or multi-output form, and CUDA C++"
+#endif
+    // Straight from the accumulator registers (cuda_mma.slang): lane 4 g + c holds, of fragment (i, j), rows g and g + 8 (h) at
+    // columns 2 c, 2 c + 1 of each 8-column half (t0, t1). Fragments j, j + 1 (j even; wn is a multiple of 32) are one 32-column
+    // block, of which a lane holds 8 values per row and the 4 lanes c of a quad the whole row: its largest magnitude by two
+    // exchanges, then each lane's adjacent pairs as one hi and one lo word (split_h2, split_rows' rounding), the f32 pairs too with
+    // Y_SPLIT 1, and lane c = 0 the inverse block scale. No shared-memory staging: the staged store (16 lanes per row, 16-lane
+    // maxima) cost [96 → 384] at 25088 rows 123 → 179 us against the f32 store, this one 123 → 140 us before the 8-byte stores.
+    // The inverse weight row scales of the lane's columns, once for all rows.
+    float wrs[FRAG_N / 2][8];
+    [ForceUnroll]
+    for (int j = 0; j < FRAG_N; j += 2)
+    {
+        [ForceUnroll]
+        for (uint q = 0; q < 8; q++)
+        {
+#if SPLIT_W16
+            wrs[j / 2][q] = 1.0;
+#else
+            uint n = n0 + wn + j * 16 + 16 * (q >> 2) + 8 * ((q >> 1) & 1) + 2 * (lane % 4) + (q & 1);
+            wrs[j / 2][q] = n < N ? 1.0 / p.ws[n] : 0.0;
+#endif
+        }
+    }
+    [ForceUnroll]
+    for (int i = 0; i < FRAG_M; i++)
+    {
+        [ForceUnroll]
+        for (uint h = 0; h < 2; h++)
+        {
+            uint t = t0 + wm + i * 16 + lane / 4 + 8 * h;
+#if X_BLOCKS
+            float xr = 1.0;
+#else
+            float xr = t < p.T ? *(float*)(uint64_t(p.x) + uint64_t(t) * SPLIT_ROW_BYTES + 2 * SPLIT_HALVES * uint64_t(K)) : 0.0;
+#endif
+            [ForceUnroll]
+            for (int j = 0; j < FRAG_N; j += 2)
+            {
+                uint nb = n0 + wn + j * 16;
+                bool live = t < p.T && nb < N;
+                float v[8];
+                [ForceUnroll]
+                for (uint q = 0; q < 8; q++)
+                {
+                    uint n = nb + 16 * (q >> 2) + 8 * ((q >> 1) & 1) + 2 * (lane % 4) + (q & 1);
+                    Acc2 a = acc[i][j + (q >> 2)];
+                    float4 r = ((q >> 1) & 1) != 0 ? a.t1 : a.t0;
+                    float raw = (q & 1) != 0 ? (h != 0 ? r.w : r.y) : (h != 0 ? r.z : r.x);
+                    v[q] = live ? MM_STORE(raw * xr * wrs[j / 2][q], t, n) : 0.0;
+                }
+                float m = 0;
+                [ForceUnroll] for (uint q = 0; q < 8; q++) m = max(m, abs(v[q]));
+                m = max(m, WaveReadLaneAt(m, lane ^ 1));
+                m = max(m, WaveReadLaneAt(m, lane ^ 2));
+                float sc = split_scale(m);
+                uint hw[4], lw[4];
+                [ForceUnroll] for (uint q = 0; q < 8; q += 2) hw[q / 2] = split_h2(v[q] * sc, v[q + 1] * sc, lw[q / 2]);
+                // Lane pairs swap words so that each lane stores 4 adjacent columns as 8 bytes (whole 32-byte sectors per quad): the
+                // even lane columns 2 c .. 2 c + 3 of each fragment's first half, the odd lane 2 c + 6 .. 2 c + 9 of its second half.
+                bool odd = (lane & 1) != 0;
+                uint gh[2], gl[2];
+                [ForceUnroll]
+                for (uint f = 0; f < 2; f++)
+                {
+                    gh[f] = WaveReadLaneAt(odd ? hw[2 * f] : hw[2 * f + 1], lane ^ 1);
+                    gl[f] = WaveReadLaneAt(odd ? lw[2 * f] : lw[2 * f + 1], lane ^ 1);
+                }
+                if (!live) continue;
+                uint64_t row = uint64_t(p.ys) + uint64_t(t) * SPLIT_BLOCK_ROW_BYTES(N);
+                [ForceUnroll]
+                for (uint f = 0; f < 2; f++)
+                {
+                    uint n = nb + 16 * f + 2 * (lane % 4) + (odd ? 6 : 0);
+                    *(uint2*)(row + uint64_t(n) * 2) = odd ? uint2(gh[f], hw[2 * f + 1]) : uint2(hw[2 * f], gh[f]);
+                    *(uint2*)(row + (uint64_t(N) + n) * 2) = odd ? uint2(gl[f], lw[2 * f + 1]) : uint2(lw[2 * f], gl[f]);
+                }
+#if Y_SPLIT == 1
+                [ForceUnroll]
+                for (uint q = 0; q < 8; q += 2)
+                {
+                    uint n = nb + 16 * (q >> 2) + 8 * ((q >> 1) & 1) + 2 * (lane % 4);
+                    *(float2*)(yb + uint64_t(t) * Y_STRIDE + n) = float2(v[q], v[q + 1]);
+                }
+#endif
+                if (lane % 4 == 0) *(float*)(row + 4 * uint64_t(N) + (nb / 32) * 4) = 1.0 / sc;
+            }
+        }
+    }
+#else
+    // Undo the row scales of x (and W; X_BLOCKS: the GEMM undid x's block scales): each subgroup stages its accumulators through
+    // its own shared slice.
     [ForceUnroll]
     for (int i = 0; i < FRAG_M; i++)
     {
@@ -2086,7 +2233,11 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
         for (uint e = 0; e < 8; e++)
         {
             uint t = t0 + wm + i * 16 + (lane + e * 32) / 16;
+#if X_BLOCKS
+            xr[e] = 1.0;
+#else
             xr[e] = t < p.T ? *(float*)(uint64_t(p.x) + uint64_t(t) * SPLIT_ROW_BYTES + 2 * SPLIT_HALVES * uint64_t(K)) : 0.0;
+#endif
         }
         [ForceUnroll]
         for (int j = 0; j < FRAG_N; j++)
@@ -2109,6 +2260,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
             GroupMemoryBarrierWithWaveSync();
         }
     }
+#endif
     #undef SPLIT_ROW_BYTES
     return;
 #endif
@@ -2368,9 +2520,42 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
 void splitk_reduce(uint3 dtid : SV_DispatchThreadID, uniform Params p)
 {
     uint64_t i = dtid.x, total = uint64_t(p.T) * N;
+#if Y_SPLIT
+#if N % 32 != 0 || MULTI > 1 || defined(X_RS)
+#error "splitk_reduce with Y_SPLIT needs N % 32 == 0, no multi-output form and no row-ranged x"
+#endif
+    // The 32 lanes of a subgroup are the 32 columns of one block of one row (N % 32 == 0): its largest magnitude by five
+    // exchanges, the hi / lo parts by lane pairs (the even lane both hi halves, the odd lane both lo halves).
+    bool live = i < total;
+    float s = 0;
+    if (live)
+    {
+        [ForceUnroll] for (uint z = 0; z < SPLITK; z++) s += p.x[z * total + i];
+    }
+    uint lane = WaveGetLaneIndex();
+    float v = live ? MM_STORE(s, i / N, uint(i % N)) : 0.0;
+#if Y_SPLIT == 1
+    if (live) p.y[(i / N) * Y_STRIDE + i % N] = v;
+#endif
+    float m = abs(v);
+    [ForceUnroll] for (uint d = 1; d < 32; d <<= 1) m = max(m, WaveReadLaneAt(m, lane ^ d));
+    float sc = split_scale(m);
+    uint16_t lo;
+    uint16_t hi = split_h1(v * sc, lo);
+    bool odd = (lane & 1) != 0;
+    uint got = WaveReadLaneAt(odd ? uint(hi) : uint(lo), lane ^ 1);
+    if (!live) return;
+    uint64_t t = i / N, n = i % N;
+    uint64_t row = uint64_t(p.ys) + t * SPLIT_BLOCK_ROW_BYTES(N);
+    if (odd) *(uint*)(row + (uint64_t(N) + n - 1) * 2) = got | (uint(lo) << 16);
+    else *(uint*)(row + n * 2) = uint(hi) | (got << 16);
+    if (n % 32 == 0) *(float*)(row + 4 * uint64_t(N) + (n / 32) * 4) = 1.0 / sc;
+    return;
+#else
     if (i >= total) return;
     float s = 0;
     [ForceUnroll] for (uint z = 0; z < SPLITK; z++) s += p.x[z * total + i];
+#endif
 #ifdef X_RS
     // The GEMM read a row-ranged f16 copy of its activations (common.slang, f16_range_scale), bound as w here.
     s *= f16_range_inverse(*(uint*)(uint64_t(p.w) + X_RS + (i / N) * 4));
