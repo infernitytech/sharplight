@@ -127,7 +127,7 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
                         SymbolBounds = new Dictionary<string, long> { [OnnxGraphAdapter.BatchSymbol] = batch },
                         AllowReducedPrecision = arguments.ReducedPrecision,
                         SplitHalfMatMul = arguments.SplitHalf,
-                        MatrixPrecision = arguments.FastPrecision ? MatrixPrecision.Fast : CompileOptions.MatrixPrecisionFromEnvironment(),
+                        MatrixPrecision = arguments.FastPrecision ? MatrixPrecision.Fast : new CompileOptions().MatrixPrecision,
                     },
                     ReservePerDevice = 256L << 20,
                 });

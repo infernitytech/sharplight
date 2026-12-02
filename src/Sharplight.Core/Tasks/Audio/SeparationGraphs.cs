@@ -6,7 +6,7 @@ namespace Sharplight.Audio;
 /// complex spectrogram as real and imaginary channels per audio channel, <see cref="WaveformInput"/>: the segment), the graph returns the estimates of both domains
 /// (<see cref="SpectrumOutput"/>, <see cref="WaveformOutput"/>), and the host turns the spectrum estimate back into audio and adds the two.
 /// </summary>
-public static class SeparationGraphs
+internal static class SeparationGraphs
 {
     /// <summary>The graph: <see cref="SpectrumInput"/> f32 <c>[1, 2 · channels, bins, frames]</c> and <see cref="WaveformInput"/> f32 <c>[1, channels, samples]</c> in, <see cref="SpectrumOutput"/> f32 <c>[1, stems · 2 · channels, bins, frames]</c> and <see cref="WaveformOutput"/> f32 <c>[stems · channels, samples]</c> out.</summary>
     public const string SeparateGraph = "separate";
