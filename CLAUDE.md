@@ -605,6 +605,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   GPU suite passes with it; benchmarks §297); `SHARPLIGHT_MTL_ASYNC=0` waits (macos.yml's extra suite step runs that mode). Apple GPU decode speed drifts by
   up to 25 % between runs (after cold compiles, heavy runs): compare modes interleaved with the order rotated, never one run each. Any new CPU
   access of a Metal segment's shared-storage buffers must call `_pending.Wait()` first.
+  `MetalProvider.QueryMemory` (#684) reads the system `MTLDevice` without opening it (working set less this process's `currentAllocatedSize`,
+  bounded by the host's free memory via `MacMemory`, linked as source from Sharplight.Cpu: no assembly reference); an opened device still reports
+  the working set (#801). `MetalDevice.CommandBufferFailure` (test hook) fails a real execution's command buffers; never fault the shared GPU in a test.
 - Android (#32, docs/android.md): `OperatingSystem.IsLinux()` is false on Android; code reading `/proc` / `/sys` or calling Linux
   syscalls must test `CpuTopology.HasLinuxKernel` (or `IsLinux() || IsAndroid()`). On Arm64 big.LITTLE hosts the CPU default thread count is
   the performance cores (`CpuTopology.PerformanceCpus`, `CpuParallel.DefaultThreads`). No Android build or device run exists yet.
@@ -1156,7 +1159,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `NativeCallbacks.Enter/Exit`. Chat requests (#664): `NativeEngine.OnChat` leases a loaded model (no lazy load) and runs
   `ModelService.StartChat` / `WarmUpAsync` (prefix-only prefill, Core) on the calling thread (`NativeChat`; text callbacks come there).
   `SHARPLIGHT_SMOKE_MODEL=<gguf> [SHARPLIGHT_SMOKE_DEVICES="cpu vulkan"] tools/c-api-check/run.sh` also loads a model (`RID=osx-arm64|win-x64`
-  on those OSes, `C_API_LIB=<package>/lib` tests a package instead of publishing). Distribution (#665, c-api.md "Distribution"): `c-api.yml`
+  on those OSes, `C_API_LIB=<package>/lib` tests a package instead of publishing; `SHARPLIGHT_SMOKE_CONTEXT` / `_KV_TOKENS` / `_NO_PREPARE=1`
+  for a customer's options and a cold load, #684; publish once and pass `C_API_LIB` + `C_API_INCLUDE=<lib>/include` to rerun). Distribution (#665, c-api.md "Distribution"): `c-api.yml`
   builds each RID on its runner, `packaging/c-api/package.sh` lays out `sharplight-c-<version>-<rid>` and refuses unlisted publish files (add a
   new native dependency there), `packaging/c-api/Sharplight.Native.Package.csproj` packs the NuGet `Sharplight.Native` (not in the solution);
   RIDs linux-x64 / linux-arm64 / osx-arm64 / win-x64 / win-arm64. Linux links against .NET's glibc 2.27 sysroot (#697): `AOT_SYSROOT=$(python3 -I

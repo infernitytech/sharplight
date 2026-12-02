@@ -6,6 +6,10 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.6 (in development)
 
+Metal free memory without opening the GPU (#684): `MetalProvider.QueryMemory` reports the GPU's working set less this process's allocations,
+  bounded by the Mac's free memory (`vm_stat`'s free + inactive + purgeable pages). So hosting's fit planning (`FitMemoryMode.Available`) and the
+  C API's device list (`free_memory_is_exact`) see what other applications leave free instead of the installed memory.
+
 Mask2Former instance and panoptic segmentation (#723, docs/model-support.md section 14): `IUniversalSegmenter` (an `ISemanticSegmenter` and
   `IObjectDetector`) with `SegmentInstancesAsync` (objects with masks, as transformers' `post_process_instance_segmentation`) and
   `SegmentPanopticAsync` → `PanopticSegmentation` / `PanopticSegment` (`PanopticSegmentationOptions`, as `post_process_panoptic_segmentation`);
