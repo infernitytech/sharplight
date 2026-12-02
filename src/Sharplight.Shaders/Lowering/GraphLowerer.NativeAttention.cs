@@ -301,7 +301,7 @@ public sealed partial class GraphLowerer
     /// head sizes 256 / 512, <see cref="NativeWideDecodeQ8"/>; f8e4m3_b32 caches at 64 / 128, <see cref="NativeDecodeFp8"/>), equal key and
     /// value head sizes of 64, 128, 256 or 512 (the wide form above 128 when its ring fits the shared memory), at most 8 heads per block,
     /// the forms <see cref="NativeFlashAttention"/> serves (no score biases, spans, masks, selections, compressed entries or relative
-    /// biases). The caller keeps <c>decode</c> where it merges its partials itself (the fused combine of narrow groups).
+    /// biases). The fused combine of narrow groups keeps <c>decode</c> only with <c>SHARPLIGHT_ATTN_DECODE_FUSED_NATIVE=1</c> (#679).
     /// <c>SHARPLIGHT_NATIVE_DECODE=0</c> keeps <c>decode</c> everywhere, <c>SHARPLIGHT_NATIVE_DECODE_WIDE=0</c> for head sizes above 128.
     /// </summary>
     private bool NativeDecodeAttention(AttentionPlan plan, DecodeAttentionPlan decode)

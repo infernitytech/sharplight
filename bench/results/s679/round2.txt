@@ -1,0 +1,84 @@
+Qwen3-0.6B-Q8_0 arm native drafts 0 depth 256: median 1.134 min 0.964
+Qwen3-0.6B-Q8_0 arm native drafts 0 depth 1024: median 1.196 min 1.019
+Qwen3-0.6B-Q8_0 arm native drafts 0 depth 4096: median 1.392 min 1.199
+Qwen3-0.6B-Q8_0 arm native drafts 3 depth 256: median 1.500 min 1.361
+Qwen3-0.6B-Q8_0 arm native drafts 3 depth 1024: median 1.582 min 1.415
+Qwen3-0.6B-Q8_0 arm native drafts 3 depth 4096: median 1.945 min 1.778
+Qwen3-0.6B-Q8_0 arm native drafts 7 depth 256: median 2.074 min 1.941
+Qwen3-0.6B-Q8_0 arm native drafts 7 depth 1024: median 2.278 min 2.110
+Qwen3-0.6B-Q8_0 arm native drafts 7 depth 4096: median 3.265 min 2.793
+Qwen3-0.6B-Q8_0 arm native plain runs 1 rows 1 depth 256: median 1.123 min 0.970
+Qwen3-0.6B-Q8_0 arm native plain runs 1 rows 4 depth 256: median 1.442 min 1.269
+Qwen3-0.6B-Q8_0 arm native plain runs 1 rows 8 depth 256: median 1.532 min 1.341
+Qwen3-0.6B-Q8_0 arm native plain runs 1 rows 16 depth 256: median 1.973 min 1.665
+Qwen3-0.6B-Q8_0 arm native plain runs 1 rows 1 depth 1024: median 1.193 min 1.027
+Qwen3-0.6B-Q8_0 arm native plain runs 1 rows 4 depth 1024: median 1.479 min 1.292
+Qwen3-0.6B-Q8_0 arm native plain runs 1 rows 8 depth 1024: median 1.616 min 1.395
+Qwen3-0.6B-Q8_0 arm native plain runs 1 rows 16 depth 1024: median 2.208 min 2.057
+Qwen3-0.6B-Q8_0 arm native plain runs 1 rows 1 depth 4096: median 1.407 min 1.205
+Qwen3-0.6B-Q8_0 arm native plain runs 1 rows 4 depth 4096: median 1.874 min 1.611
+Qwen3-0.6B-Q8_0 arm native plain runs 1 rows 8 depth 4096: median 2.329 min 2.005
+Qwen3-0.6B-Q8_0 arm native plain runs 1 rows 16 depth 4096: median 3.687 min 3.227
+Qwen3-0.6B-Q8_0 arm default drafts 0 depth 256: median 1.264 min 1.055
+Qwen3-0.6B-Q8_0 arm default drafts 0 depth 1024: median 1.336 min 1.167
+Qwen3-0.6B-Q8_0 arm default drafts 0 depth 4096: median 1.451 min 1.275
+Qwen3-0.6B-Q8_0 arm default drafts 3 depth 256: median 1.854 min 1.681
+Qwen3-0.6B-Q8_0 arm default drafts 3 depth 1024: median 1.953 min 1.763
+Qwen3-0.6B-Q8_0 arm default drafts 3 depth 4096: median 2.175 min 2.033
+Qwen3-0.6B-Q8_0 arm default drafts 7 depth 256: median 2.406 min 2.268
+Qwen3-0.6B-Q8_0 arm default drafts 7 depth 1024: median 2.568 min 2.407
+Qwen3-0.6B-Q8_0 arm default drafts 7 depth 4096: median 3.787 min 3.226
+Qwen3-0.6B-Q8_0 arm default plain runs 1 rows 1 depth 256: median 1.367 min 1.174
+Qwen3-0.6B-Q8_0 arm default plain runs 1 rows 4 depth 256: median 1.895 min 1.610
+Qwen3-0.6B-Q8_0 arm default plain runs 1 rows 8 depth 256: median 1.653 min 1.360
+Qwen3-0.6B-Q8_0 arm default plain runs 1 rows 16 depth 256: median 1.998 min 1.695
+Qwen3-0.6B-Q8_0 arm default plain runs 1 rows 1 depth 1024: median 1.669 min 1.368
+Qwen3-0.6B-Q8_0 arm default plain runs 1 rows 4 depth 1024: median 1.937 min 1.620
+Qwen3-0.6B-Q8_0 arm default plain runs 1 rows 8 depth 1024: median 2.163 min 1.851
+Qwen3-0.6B-Q8_0 arm default plain runs 1 rows 16 depth 1024: median 2.979 min 2.183
+Qwen3-0.6B-Q8_0 arm default plain runs 1 rows 1 depth 4096: median 1.788 min 1.431
+Qwen3-0.6B-Q8_0 arm default plain runs 1 rows 4 depth 4096: median 2.316 min 2.144
+Qwen3-0.6B-Q8_0 arm default plain runs 1 rows 8 depth 4096: median 4.777 min 4.218
+Qwen3-0.6B-Q8_0 arm default plain runs 1 rows 16 depth 4096: median 4.948 min 4.672
+Llama-3.2-1B-Instruct-Q8_0 arm native drafts 0 depth 256: median 1.350 min 1.178
+Llama-3.2-1B-Instruct-Q8_0 arm native drafts 0 depth 1024: median 1.224 min 1.203
+Llama-3.2-1B-Instruct-Q8_0 arm native drafts 0 depth 4096: median 1.276 min 1.262
+Llama-3.2-1B-Instruct-Q8_0 arm native drafts 3 depth 256: median 1.599 min 1.541
+Llama-3.2-1B-Instruct-Q8_0 arm native drafts 3 depth 1024: median 1.619 min 1.598
+Llama-3.2-1B-Instruct-Q8_0 arm native drafts 3 depth 4096: median 1.786 min 1.685
+Llama-3.2-1B-Instruct-Q8_0 arm native drafts 7 depth 256: median 2.445 min 2.310
+Llama-3.2-1B-Instruct-Q8_0 arm native drafts 7 depth 1024: median 2.541 min 2.387
+Llama-3.2-1B-Instruct-Q8_0 arm native drafts 7 depth 4096: median 2.686 min 2.574
+Llama-3.2-1B-Instruct-Q8_0 arm native plain runs 1 rows 1 depth 256: median 1.218 min 1.207
+Llama-3.2-1B-Instruct-Q8_0 arm native plain runs 1 rows 4 depth 256: median 1.395 min 1.374
+Llama-3.2-1B-Instruct-Q8_0 arm native plain runs 1 rows 8 depth 256: median 1.539 min 1.518
+Llama-3.2-1B-Instruct-Q8_0 arm native plain runs 1 rows 16 depth 256: median 1.724 min 1.693
+Llama-3.2-1B-Instruct-Q8_0 arm native plain runs 1 rows 1 depth 1024: median 1.231 min 1.212
+Llama-3.2-1B-Instruct-Q8_0 arm native plain runs 1 rows 4 depth 1024: median 1.429 min 1.419
+Llama-3.2-1B-Instruct-Q8_0 arm native plain runs 1 rows 8 depth 1024: median 1.711 min 1.569
+Llama-3.2-1B-Instruct-Q8_0 arm native plain runs 1 rows 16 depth 1024: median 2.105 min 1.774
+Llama-3.2-1B-Instruct-Q8_0 arm native plain runs 1 rows 1 depth 4096: median 1.283 min 1.270
+Llama-3.2-1B-Instruct-Q8_0 arm native plain runs 1 rows 4 depth 4096: median 1.496 min 1.481
+Llama-3.2-1B-Instruct-Q8_0 arm native plain runs 1 rows 8 depth 4096: median 1.919 min 1.780
+Llama-3.2-1B-Instruct-Q8_0 arm native plain runs 1 rows 16 depth 4096: median 2.315 min 2.299
+Llama-3.2-1B-Instruct-Q8_0 arm default drafts 0 depth 256: median 1.261 min 1.236
+Llama-3.2-1B-Instruct-Q8_0 arm default drafts 0 depth 1024: median 1.302 min 1.287
+Llama-3.2-1B-Instruct-Q8_0 arm default drafts 0 depth 4096: median 1.355 min 1.343
+Llama-3.2-1B-Instruct-Q8_0 arm default drafts 3 depth 256: median 1.676 min 1.595
+Llama-3.2-1B-Instruct-Q8_0 arm default drafts 3 depth 1024: median 1.703 min 1.684
+Llama-3.2-1B-Instruct-Q8_0 arm default drafts 3 depth 4096: median 1.829 min 1.795
+Llama-3.2-1B-Instruct-Q8_0 arm default drafts 7 depth 256: median 2.462 min 2.320
+Llama-3.2-1B-Instruct-Q8_0 arm default drafts 7 depth 1024: median 2.482 min 2.427
+Llama-3.2-1B-Instruct-Q8_0 arm default drafts 7 depth 4096: median 2.846 min 2.740
+Llama-3.2-1B-Instruct-Q8_0 arm default plain runs 1 rows 1 depth 256: median 1.289 min 1.278
+Llama-3.2-1B-Instruct-Q8_0 arm default plain runs 1 rows 4 depth 256: median 1.595 min 1.447
+Llama-3.2-1B-Instruct-Q8_0 arm default plain runs 1 rows 8 depth 256: median 1.685 min 1.541
+Llama-3.2-1B-Instruct-Q8_0 arm default plain runs 1 rows 16 depth 256: median 1.890 min 1.732
+Llama-3.2-1B-Instruct-Q8_0 arm default plain runs 1 rows 1 depth 1024: median 1.317 min 1.300
+Llama-3.2-1B-Instruct-Q8_0 arm default plain runs 1 rows 4 depth 1024: median 1.536 min 1.517
+Llama-3.2-1B-Instruct-Q8_0 arm default plain runs 1 rows 8 depth 1024: median 1.968 min 1.809
+Llama-3.2-1B-Instruct-Q8_0 arm default plain runs 1 rows 16 depth 1024: median 2.190 min 1.981
+Llama-3.2-1B-Instruct-Q8_0 arm default plain runs 1 rows 1 depth 4096: median 1.374 min 1.357
+Llama-3.2-1B-Instruct-Q8_0 arm default plain runs 1 rows 4 depth 4096: median 1.617 min 1.606
+Llama-3.2-1B-Instruct-Q8_0 arm default plain runs 1 rows 8 depth 4096: median 2.929 min 2.917
+Llama-3.2-1B-Instruct-Q8_0 arm default plain runs 1 rows 16 depth 4096: median 3.099 min 3.086
