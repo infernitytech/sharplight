@@ -33611,3 +33611,16 @@ Attention grows from 2.4 to 4.6 ms per step between 8 and 16 rows (28 layers at 
 the CPU on Metal only; they fail with `SHARPLIGHT_MV_MMA_MAX_ROWS=8`, the GEMM path reading f16-rounded weights), `RowInvarianceTests`,
 `DualGemmTests`, `FusionTests`, `QuantFormatTests`, `PlainMatvecRowsTests` 1080 / 0 failed / 1 skipped; `Sharplight.Metal.Tests` with the new
 `MetalCodeTests.NineToSixteenRowStepsRunTheTwoTileMmaKernel` (fails with `SHARPLIGHT_MV_MMA_MAX_ROWS=8`).
+
+**Precision: no MMA accumulator across chunks.** The first review found 6 cases red at 9-16 rows (q4_k N=200 K=1024 dual: 1.19e-2 against a
+bound of 1.05e-2; q6_k N=2056 K=2048: 2.7e-3 against 2.1e-3). The error depended on the SIMD-group count, not on `MM_RT`. The one-tile form
+forced to 8 SIMD-groups gave the same numbers, and 4 SIMD-groups gave larger ones. On the M6 an 8x8 f32 simdgroup accumulator that is carried
+across 64-weight chunks loses ~1e-3 relative from the second chunk on. Moving it to f32 registers every 2 or 4 chunks gives exactly the same
+1.19e-2 as never moving it, while the 8 MMA steps within one chunk stay accurate. So `matvec_mma` now starts every chunk's 8 steps from a zero
+tile and adds the result to f32 registers. All cases then pass with 16, 8, 4 or 2 SIMD-groups. This was already a bug in §314's one-tile form,
+hidden by its 16 SIMD-groups on short K: the new case `q4_k` N=72 **K=8192** dual (8-16 chunks per SIMD-group) fails on the old kernel at
+3-8 rows too (8 rows: 82.09 vs 82.25, bound 8.4e-2). Llama-3.1-8B Q4_K_M, three rotated rounds against the old kernel (wall ms min): 8 rows
+45.7 / 49.9 / 47.8 → 44.7 / 54.1 / 45.8, 9 rows 67.1 / 73.5 / 72.5 → 66.4 / 84.9 / 73.6. Moving the tile only every 8 chunks
+(an `MM_FLUSH` experiment, not kept) gave 44.5 / 49.3 / 46.1 and 66.2 / 75.5 / 71.4. So the change is within the M6's drift. After the fix:
+`FewRowsExactActivations` 63 / 0 failed. MatMul / RowInvariance / DualGemm / Fusion / QuantFormat / PlainMatvecRows on Metal
+1087 / 0 failed / 1 skipped. `Sharplight.Metal.Tests` 98 / 0 failed / 2 skipped.

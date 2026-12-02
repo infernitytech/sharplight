@@ -102,6 +102,7 @@ public sealed class MatMulTests
             {
                 ("q4_k", 200, 1024, false), ("q4_k", 200, 1024, true), ("q6_k", 2056, 2048, false), ("q5_k", 72, 512, false),
                 ("q8_0", 136, 1024, true), ("q4_0", 8200, 256, false), ("f16", 96, 576, false), ("f32", 40, 64, true),
+                ("q4_k", 72, 8192, true),
             }
            from t in new[] { 3, 4, 5, 8, 9, 12, 16 }
            select new object[] { c.Fmt, c.N, c.K, c.Dual, t };
@@ -110,7 +111,8 @@ public sealed class MatMulTests
     /// 3-16 rows with activations every path represents exactly (Metal: the few-row MMA kernel <c>matvec_mma</c>, #825, with two 8-row x tiles
     /// from 9 rows, #907; elsewhere the matvecs / skinny GEMMs): f32-tight against the CPU. 9-16 rows only on Metal: the other providers' GEMMs
     /// there (and Metal's from 17) read weights rounded to f16. Weight rows that fill no whole 8-row tile or workgroup (N = 200, 2056, 8200),
-    /// pairs (gate / up with SiLU), K of one to a few 64-weight chunks per SIMD-group.
+    /// pairs (gate / up with SiLU), K of one to a few 64-weight chunks per SIMD-group, and K = 8192 (8-16 chunks per SIMD-group: matvec_mma
+    /// must not carry its MMA accumulator across chunks, #907).
     /// </summary>
     [Theory]
     [MemberData(nameof(FewRowCases))]

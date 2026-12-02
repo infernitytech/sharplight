@@ -313,6 +313,9 @@ void matvec(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
 // the B fragment (K x x rows) whose K index j stands for chunk value 16 (j / 2) + 8 (j % 2) + s (the layout of llama.cpp's
 // kernel_mul_mv_mma_gen): lane l holds A row fm, columns fn, fn + 1 (its weights 16 (fn / 2) + s and + 8 + s) and B row fm,
 // columns fn, fn + 1 (x rows fn, fn + 1 at value 16 (fm / 2) + 8 (fm % 2) + s). Everything stays f32 (weights, x, products).
+// Each chunk's 8 MMA steps start from a zero tile and its sums are added to f32 registers (#907): an 8x8 f32 accumulator carried
+// across chunks loses ~1e-3 relative on the Apple M6 from the second chunk on (q4_k K = 1024 with 2 chunks per SIMD-group: 1.2e-2 on
+// outputs of ~8.5), so a carried tile made the error grow with the chunks per SIMD-group (K / 64 / MM_NSG). Neutral in speed on Llama-3.1-8B.
 // Requires K % 64 == 0. DUAL: both matrices of a pair share the x fragments; epi2 combines the two sums.
 using namespace linalg;
 #ifndef MM_NSG
@@ -377,11 +380,11 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
     uint wr[MM_NT];
     [ForceUnroll] for (int t = 0; t < MM_NT; t++) wr[t] = min(row0 + uint(8 * t) + fm, uint(N) - 1);
 
-    MmC c[MM_RT][MM_NT];
-    [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) [ForceUnroll] for (int t = 0; t < MM_NT; t++) c[rt][t] = MmC(0.0);
+    float2 c[MM_RT][MM_NT];
+    [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) [ForceUnroll] for (int t = 0; t < MM_NT; t++) c[rt][t] = float2(0.0);
 #if DUAL
-    MmC c2[MM_RT][MM_NT];
-    [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) [ForceUnroll] for (int t = 0; t < MM_NT; t++) c2[rt][t] = MmC(0.0);
+    float2 c2[MM_RT][MM_NT];
+    [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) [ForceUnroll] for (int t = 0; t < MM_NT; t++) c2[rt][t] = float2(0.0);
 #endif
 
     for (uint ch = sg; ch < K / 64; ch += MM_NSG)
@@ -403,13 +406,15 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
             float w0[8], w1[8];
             load8(p.w, ROW_BYTES, wr[t], g, w0);
             load8(p.w, ROW_BYTES, wr[t], g + 1, w1);
+            MmC tc[MM_RT];
             [ForceUnroll]
             for (int s = 0; s < 8; s++)
             {
                 MmA am;
                 mm_set_a(am, float2(w0[s], w1[s]));
-                [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) c[rt][t] = coopMatMulAdd<float, false>(am, bm[rt][s], c[rt][t]);
+                [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) tc[rt] = coopMatMulAdd<float, false>(am, bm[rt][s], s == 0 ? MmC(0.0) : tc[rt]);
             }
+            [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) c[rt][t] += mm_get(tc[rt]);
 #if DUAL
             load8(p.w2, ROW_BYTES, wr[t], g, w0);
             load8(p.w2, ROW_BYTES, wr[t], g + 1, w1);
@@ -418,8 +423,9 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
             {
                 MmA am;
                 mm_set_a(am, float2(w0[s], w1[s]));
-                [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) c2[rt][t] = coopMatMulAdd<float, false>(am, bm[rt][s], c2[rt][t]);
+                [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) tc[rt] = coopMatMulAdd<float, false>(am, bm[rt][s], s == 0 ? MmC(0.0) : tc[rt]);
             }
+            [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) c2[rt][t] += mm_get(tc[rt]);
 #endif
         }
     }
@@ -433,11 +439,11 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
         for (int t = 0; t < MM_NT; t++)
         {
             uint o = (sg * MM_RT * MM_NT + uint(rt * MM_NT + t)) * 64 + 2 * lane;
-            float2 v = mm_get(c[rt][t]);
+            float2 v = c[rt][t];
             mmRed[o] = v.x;
             mmRed[o + 1] = v.y;
 #if DUAL
-            float2 v2 = mm_get(c2[rt][t]);
+            float2 v2 = c2[rt][t];
             mmRed[MM_RED + o] = v2.x;
             mmRed[MM_RED + o + 1] = v2.y;
 #endif
