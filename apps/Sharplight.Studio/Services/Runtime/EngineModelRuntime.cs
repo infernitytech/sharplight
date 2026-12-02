@@ -100,7 +100,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
     {
         get
         {
-            // Only GPUs of the preferred provider are split over: on a Mac the Metal and the Vulkan (MoltenVK) device are the same GPU,
+            // Only GPUs of the preferred provider are split over: on a Mac the Metal and a Vulkan (MoltenVK, not bundled) device would be the same GPU,
             // and on an NVIDIA GPU the Vulkan and the CUDA entry are.
             var devices = _selector.Devices;
             var splittable = SplittableGpus();
@@ -221,6 +221,22 @@ internal sealed class EngineModelRuntime : IModelRuntime
     /// <inheritdoc/>
     public Task<ModelFootprint> EstimateFootprintAsync(ModelLoadRequest request, CancellationToken cancellationToken)
         => Task.Run(() => _estimator.Estimate(request, cancellationToken), cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<ModelFootprint?> EstimateHeaderFootprintAsync(IReadOnlyList<ReadOnlyMemory<byte>> header, LoadSettings settings, CancellationToken cancellationToken)
+        => Task.Run<ModelFootprint?>(() =>
+        {
+            try
+            {
+                return _estimator.EstimateHeader(header, settings, cancellationToken);
+            }
+            catch (Exception error) when (error is NotSupportedException or InvalidDataException or InvalidOperationException or ArgumentException)
+            {
+                // Not a model the header sizes (no adapter, not a language model, or a mapping that reads tensor data while importing).
+                _logger.LogDebug(error, "No footprint from the GGUF header");
+                return null;
+            }
+        }, cancellationToken);
 
     /// <inheritdoc/>
     public Task<long> EstimateExpertBytesAsync(ModelLoadRequest request, CancellationToken cancellationToken)
@@ -446,6 +462,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
         options.DisabledFeatures = disabled;
         options.AllowReducedPrecision = request.Settings.AllowReducedPrecision;
         options.MatrixPrecision = request.Settings.MatrixPrecision;
+        options.Adapter.PackageGraphs = request.Settings.PackageGraphs;
         options.Log = model.OnLoadMessage;
         options.Progress = new SynchronousProgress<LoadProgress>(model.OnLoadProgress);
         options.CancellationToken = model.Abandon.Token;
@@ -469,6 +486,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
             ExpertReadDepth = settings.ExpertReadDepth,
             ExpertPredictionLayers = settings.ExpertPredictionLayers,
             MatrixPrecision = settings.MatrixPrecision,
+            Adapter = { PackageGraphs = settings.PackageGraphs },
             ContextLength = settings.ContextLength,
             MaxBatchTokens = settings.BatchTokens,
             Auxiliary = (request.Auxiliary ?? []).ToDictionary(entry => entry.Role, entry => entry.Path, StringComparer.Ordinal),
@@ -497,6 +515,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
             ExpertReadDepth = settings.ExpertReadDepth,
             ExpertPredictionLayers = settings.ExpertPredictionLayers,
             MatrixPrecision = settings.MatrixPrecision,
+            Adapter = { PackageGraphs = settings.PackageGraphs },
             ContextLength = settings.ContextLength,
             MaxBatchTokens = settings.BatchTokens,
             KvCacheType = DataType.Get(settings.KvCacheType),

@@ -71,6 +71,13 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     /// <summary>Stored device code (kernel binaries or a pipeline cache blob) that was present but rejected as not matching or damaged.</summary>
     internal int RejectedDeviceCode;
 
+    /// <summary>Kernels the device's compilations needed, and of those the ones whose portable code came from a cache (<see cref="CodeStatistics"/>).</summary>
+    private long _kernelsNeeded, _kernelsFromCache;
+
+    /// <inheritdoc/>
+    public DeviceCodeStatistics CodeStatistics => new(Interlocked.Read(ref _kernelsNeeded), Interlocked.Read(ref _kernelsFromCache), Volatile.Read(ref PipelinesCreated),
+        Volatile.Read(ref PipelinesFromBinaries), Volatile.Read(ref RejectedDeviceCode), TimeSpan.FromSeconds((double)Interlocked.Read(ref PipelineTicks) / Stopwatch.Frequency));
+
     /// <summary>Largest push-constant block used for kernel arguments (the Vulkan minimum guaranteed is 128 bytes).</summary>
     private const uint MaxKernelPushConstantBytes = 256;
     private readonly List<VkShaderModule> _modules = [];
@@ -486,7 +493,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         var range = new VkPushConstantRange { stageFlags = VkShaderStageFlags.Compute, offset = 0, size = PushConstantSize };
         var createInfo = new VkPipelineLayoutCreateInfo { pushConstantRangeCount = 1, pPushConstantRanges = &range };
         VkPipelineLayout layout;
-        Api.vkCreatePipelineLayout(&createInfo, null, &layout).CheckResult();
+        CheckDevice(Api.vkCreatePipelineLayout(&createInfo, null, &layout));
         return layout;
     }
 
@@ -596,9 +603,12 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         var program = Code.Lower(segment, this, options, cache, out var kernels);
         options.CancellationToken.ThrowIfCancellationRequested();
 
+        Interlocked.Add(ref _kernelsNeeded, kernels.Count);
+        Interlocked.Add(ref _kernelsFromCache, kernels.Count(k => k.FromCache));
         // Slang keeps compiling in the background while the weights upload; pipelines are created as the kernels complete.
         var compiling = new LoadProgressCounter(options.Progress, LoadStage.Compiling, kernels.Count, Info.Name, kernels.Count(k => k.FromCache));
-        var pipelines = CreatePipelines(kernels, cache, compiling, options.CancellationToken);
+        var deviceStage = new LoadProgressCounter(options.Progress, LoadStage.DeviceCompiling, kernels.Count, Info.Name);
+        var pipelines = CreatePipelines(kernels, cache, compiling, deviceStage, options.CancellationToken);
         VulkanSegment compiled;
         try
         {
@@ -634,11 +644,13 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     /// <exception cref="KernelCompilationException">Slang rejected one of the kernels.</exception>
     // Threads of their own, not the thread pool: the bodies block until Slang / NVRTC deliver the kernel, which made the pool of a
     // hosting process grow to 150+ threads and starved its awaited work for seconds (#386).
-    private Task CreatePipelines(IReadOnlyList<CompiledKernel> kernels, ICompilationCache? cache, LoadProgressCounter progress, CancellationToken ct)
+    private Task CreatePipelines(IReadOnlyList<CompiledKernel> kernels, ICompilationCache? cache, LoadProgressCounter compiling, LoadProgressCounter device, CancellationToken ct)
         => LoadThreads.ForEachAsync(kernels, Environment.ProcessorCount, kernel =>
         {
+            kernel.Wait(ct);
+            compiling.Add();
             Pipeline(kernel, cache);
-            progress.Add();
+            device.Add();
         }, ct);
 
     private static void WaitQuietly(Task task)
@@ -804,6 +816,95 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         }
 
         return CapturePipelineCache(kernels, cancellationToken);
+    }
+
+    /// <summary>
+    /// The device stage of <see cref="VulkanProvider.StoreDeviceCodeAsync"/>: with kernel binaries one entry per kernel in the artifact store
+    /// (those there or in <paramref name="stored"/> already are kept), else the pipelines go into this device's own pipeline cache, which
+    /// its saver writes to the store (as a load does; the driver does not tell which were in it already).
+    /// </summary>
+    internal DeviceCodeStorage StoreDeviceCode(PortableCodeSet portable, ICompilationCacheStore? stored, IProgress<LoadProgress>? progress, CancellationToken cancellationToken)
+    {
+        var kernels = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).ToList();
+        if (kernels.Count == 0)
+        {
+            return default;
+        }
+
+        CheckProfile(portable);
+        if (StoredKernelBinaries is { } binaries)
+        {
+            try
+            {
+                return StoreKernelBinaries(kernels, binaries, stored, progress, cancellationToken);
+            }
+            catch (VkException)
+            {
+                // The driver could not capture binaries for some kernel: fill the pipeline cache instead, which every driver supports.
+            }
+        }
+
+        EnsurePipelineCache(null);
+        if (_pipelineCache == VkPipelineCache.Null || _pipelineCacheSaver is null)
+        {
+            // No pipeline cache that is saved (turned off): nothing to keep.
+            return new DeviceCodeStorage(0, 0, 0);
+        }
+
+        var counter = new LoadProgressCounter(progress, LoadStage.DeviceCompiling, kernels.Count, Info.Name);
+        RunParallel(kernels, cancellationToken, kernel =>
+        {
+            var module = Pipelines.CreateModule(kernel.Value.ToArray());
+            try
+            {
+                Api.vkDestroyPipeline(Pipelines.Create(module, _pipelineCache), null);
+                _pipelineCacheSaver.PipelineAdded();
+            }
+            finally
+            {
+                Api.vkDestroyShaderModule(module, null);
+            }
+
+            counter.Add();
+        });
+        _pipelineCacheSaver.Request();
+        return new DeviceCodeStorage(kernels.Count, null, 0);
+    }
+
+    private DeviceCodeStorage StoreKernelBinaries(List<KeyValuePair<string, ReadOnlyMemory<byte>>> kernels, FileCompilationCache binaries,
+        ICompilationCacheStore? stored, IProgress<LoadProgress>? progress, CancellationToken cancellationToken)
+    {
+        var target = ArtifactTargets.Single(t => t.Kind == PipelineBinaryKind);
+        var model = stored is null ? [] : CompilationArtifacts.Matching(stored, this, target);
+        var counter = new LoadProgressCounter(progress, LoadStage.DeviceCompiling, kernels.Count, Info.Name);
+        int reused = 0;
+        long bytes = 0;
+        RunParallel(kernels, cancellationToken, kernel =>
+        {
+            string key = PipelineBinaryPrefix + kernel.Key[SlangCompiler.KernelKeyPrefix.Length..];
+            ReadOnlyMemory<byte> have = default;
+            if ((binaries.TryGet(key, out have) || model.Any(set => set.Entries.TryGet(key, out have))) && PipelineBinaryCodec.TryDecode(have.Span, out _))
+            {
+                Interlocked.Increment(ref reused);
+            }
+            else
+            {
+                var module = Pipelines.CreateModule(kernel.Value.ToArray());
+                try
+                {
+                    have = PipelineBinaryCodec.Encode(Pipelines.Capture(module));
+                    binaries.Put(key, have);
+                }
+                finally
+                {
+                    Api.vkDestroyShaderModule(module, null);
+                }
+            }
+
+            Interlocked.Add(ref bytes, have.Length);
+            counter.Add();
+        });
+        return new DeviceCodeStorage(kernels.Count, reused, bytes);
     }
 
     /// <summary>Portable code is only meaningful for the profile it was generated for (subgroup size, shared memory, features).</summary>
@@ -1059,7 +1160,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         var parts = new List<string>();
         fixed (VkPipelineExecutableStatisticKHR* p = stats)
         {
-            Api.vkGetPipelineExecutableStatisticsKHR(&info, &count, p).CheckResult();
+            CheckDevice(Api.vkGetPipelineExecutableStatisticsKHR(&info, &count, p));
             for (int i = 0; i < count; i++)
             {
                 var name = System.Runtime.InteropServices.Marshal.PtrToStringUTF8((nint)p[i].name) ?? "?";
@@ -1082,7 +1183,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     {
         if (result == VkResult.ErrorDeviceLost)
         {
-            throw new DeviceLostException(Info.Name, "The driver reported VK_ERROR_DEVICE_LOST.");
+            throw new DeviceLostException(this, "The driver reported VK_ERROR_DEVICE_LOST.");
         }
 
         result.CheckResult();
@@ -1093,7 +1194,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     {
         var fci = new VkFenceCreateInfo();
         VkFence fence;
-        Api.vkCreateFence(&fci, null, &fence).CheckResult();
+        CheckDevice(Api.vkCreateFence(&fci, null, &fence));
         try
         {
             var si = new VkSubmitInfo { commandBufferCount = 1, pCommandBuffers = &cb };
@@ -1115,7 +1216,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     {
         var fci = new VkFenceCreateInfo();
         VkFence fence;
-        Api.vkCreateFence(&fci, null, &fence).CheckResult();
+        CheckDevice(Api.vkCreateFence(&fci, null, &fence));
         try
         {
             lock (_queueLock)
@@ -1135,7 +1236,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     {
         var cpci = new VkCommandPoolCreateInfo { queueFamilyIndex = QueueFamily, flags = VkCommandPoolCreateFlags.ResetCommandBuffer };
         VkCommandPool pool;
-        Api.vkCreateCommandPool(&cpci, null, &pool).CheckResult();
+        CheckDevice(Api.vkCreateCommandPool(&cpci, null, &pool));
         return pool;
     }
 
@@ -1185,11 +1286,11 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         lock (_poolLock)
         {
             var ai = new VkCommandBufferAllocateInfo { commandPool = CommandPool, level = VkCommandBufferLevel.Primary, commandBufferCount = 1 };
-            Api.vkAllocateCommandBuffers(&ai, &cb).CheckResult();
+            CheckDevice(Api.vkAllocateCommandBuffers(&ai, &cb));
             var bi = new VkCommandBufferBeginInfo { flags = VkCommandBufferUsageFlags.OneTimeSubmit };
-            Api.vkBeginCommandBuffer(cb, &bi).CheckResult();
+            CheckDevice(Api.vkBeginCommandBuffer(cb, &bi));
             record(cb);
-            Api.vkEndCommandBuffer(cb).CheckResult();
+            CheckDevice(Api.vkEndCommandBuffer(cb));
         }
         try
         {

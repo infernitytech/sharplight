@@ -15,8 +15,25 @@ internal sealed unsafe class VulkanInstance
 
     public VulkanInstance(bool validation)
     {
-        // null everywhere but macOS, where the bundled MoltenVK (or SHARPLIGHT_VULKAN_LIBRARY) is tried first.
-        vkInitialize(VulkanLibrary.Resolve()).CheckResult();
+        // null everywhere but macOS, where the bundled MoltenVK (or SHARPLIGHT_VULKAN_LIBRARY) is tried first, and Android (libvulkan.so).
+        string? library = VulkanLibrary.Resolve();
+        VkResult loaded;
+        try
+        {
+            loaded = vkInitialize(library);
+        }
+        catch (Exception e) when (OperatingSystem.IsMacOS() && library is null)
+        {
+            throw new NotSupportedException(VulkanLibrary.MissingOnMacOS, e);
+        }
+
+        if (loaded != VkResult.Success && OperatingSystem.IsMacOS() && library is null)
+        {
+            // MoltenVK is an opt-in (#661): an application without it gets this message instead of a loader error.
+            throw new NotSupportedException(VulkanLibrary.MissingOnMacOS);
+        }
+
+        loaded.CheckResult();
         uint ver = 0;
         vkEnumerateInstanceVersion(&ver);
         ApiVersion = new VkVersion(ver);

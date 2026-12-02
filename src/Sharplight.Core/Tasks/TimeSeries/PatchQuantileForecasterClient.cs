@@ -42,7 +42,7 @@ internal sealed class PatchQuantileForecasterClient : ITimeSeriesForecaster
             .First(v => v.Input!.Name == TimeSeriesGraphs.PatchesInput).Rank == 3;
 
         // The context copies of a long horizon (one per quantile level) fit one pass from the start.
-        Compile(_batched ? Math.Min(_levels.Length, MaxSeriesPerPass) : 1);
+        Compile(_batched ? Math.Min(_levels.Length, MaxSeriesPerPass) : 1, CancellationToken.None);
         Metadata = TaskClientMetadata.For(model.Definition);
     }
 
@@ -85,7 +85,11 @@ internal sealed class PatchQuantileForecasterClient : ITimeSeriesForecaster
         }
 
         _disposed = true;
-        _compiled.Dispose();
+        if (_seriesBound > 0)
+        {
+            _compiled.Dispose();
+        }
+
         _gate.Dispose();
     }
 
@@ -184,11 +188,17 @@ internal sealed class PatchQuantileForecasterClient : ITimeSeriesForecaster
         {
             cancellationToken.ThrowIfCancellationRequested();
             int n = Math.Min(perPass, contexts.Count - first);
-            if (n > _seriesBound)
+            if (_seriesBound == 0 || n > _seriesBound)
             {
                 // Grow in powers of two, so a server's varying batch sizes recompile only a few times.
-                _compiled.Dispose();
-                Compile(Math.Min((int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)n), MaxSeriesPerPass));
+                // A compilation that is cancelled (or fails) leaves no usable graph: the bound stays 0, so the next pass compiles again.
+                if (_seriesBound > 0)
+                {
+                    _compiled.Dispose();
+                    _seriesBound = 0;
+                }
+
+                Compile(Math.Min((int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)n), MaxSeriesPerPass), cancellationToken);
             }
 
             RunPass(contexts, first, n, results);
@@ -256,12 +266,12 @@ internal sealed class PatchQuantileForecasterClient : ITimeSeriesForecaster
         }
     }
 
-    private void Compile(int series)
+    private void Compile(int series, CancellationToken cancellationToken)
     {
         _compiled = _batched
             ? _model.CompileComponent(ModelComponentRoles.Encoder, TimeSeriesGraphs.ForecastGraph,
-                new Dictionary<string, long> { [TimeSeriesGraphs.SeriesSymbol] = series })
-            : _model.CompileComponent(ModelComponentRoles.Encoder, TimeSeriesGraphs.ForecastGraph);
+                new Dictionary<string, long> { [TimeSeriesGraphs.SeriesSymbol] = series }, cancellationToken)
+            : _model.CompileComponent(ModelComponentRoles.Encoder, TimeSeriesGraphs.ForecastGraph, null, cancellationToken);
         _patchesInput = _compiled.Graph.Inputs.First(v => v.Input!.Name == TimeSeriesGraphs.PatchesInput);
         _maskInput = _compiled.Graph.Inputs.First(v => v.Input!.Name == TimeSeriesGraphs.MaskInput);
         _seriesBound = series;

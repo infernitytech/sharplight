@@ -1,10 +1,13 @@
-# Sourced by run.sh and cli.sh: publish_aot PROJECT OUTPUT_DIR [dotnet arguments] publishes with NativeAOT and fails on any trim/AOT
-# warning (IL2xxx/IL3xxx).
+# Sourced by run.sh and cli.sh: publish_aot PROJECT OUTPUT_DIR [dotnet arguments] publishes with NativeAOT for RID (default linux-x64)
+# and fails on any trim/AOT warning (IL2xxx/IL3xxx). On macOS, AOT_CODESIGN=ENTITLEMENTS.plist (or AOT_CODESIGN=none: no entitlements)
+# then signs the output ad hoc with the hardened runtime (codesign.sh). Linux: AOT_SYSROOT=<folder> links against that sysroot with lld
+# (-p:SysRoot -p:LinkerFlavor=lld), e.g. the glibc 2.27 one of sysroot.py, so the output runs on older distributions than the build machine.
 publish_aot() {
     local project="$1" output="$2" log warnings
     shift 2
     local extra=("$@")
     if [[ -n "${CPP_LINKER:-}" ]]; then extra+=("-p:CppCompilerAndLinker=$CPP_LINKER"); fi
+    if [[ -n "${AOT_SYSROOT:-}" ]]; then extra+=("-p:SysRoot=$AOT_SYSROOT" "-p:LinkerFlavor=lld"); fi
     mkdir -p "$output"
     log="$output.log"
     dotnet publish "$project" -c Release -r "${RID:-linux-x64}" -o "$output" "${extra[@]}" 2>&1 | tee "$log" || return 1
@@ -14,5 +17,12 @@ publish_aot() {
         echo "$warnings"
         echo "aot-check: $(echo "$warnings" | wc -l) trim/AOT warning(s)" >&2
         return 1
+    fi
+    if [[ -n "${AOT_CODESIGN:-}" ]]; then
+        if [[ "$AOT_CODESIGN" == none ]]; then
+            "$(dirname "${BASH_SOURCE[0]}")/codesign.sh" "$output"
+        else
+            "$(dirname "${BASH_SOURCE[0]}")/codesign.sh" "$output" "$AOT_CODESIGN"
+        fi
     fi
 }

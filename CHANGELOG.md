@@ -2,8 +2,47 @@
 
 Release notes per version are in [docs/release-notes](docs/release-notes). Prereleases (`-alpha`) are built from `main` and
 have no curated notes; their changes are the commit log.
+Breaking changes per version (old → new, renamed packages, changed defaults) are in [docs/migration.md](docs/migration.md).
 
 ## 0.5
+
+The first published version after 0.3.3 (0.4 was cut but never published): NativeAOT-capable libraries and CLI, the C API, a failed or
+lost device never looks like an answer, cancellable loads, plan-fit and precompile APIs, packages that rebuild their graphs, and everything
+of 0.4. Details, numbers, breaking changes since 0.3.3 and known issues: [docs/release-notes/v0.5.md](docs/release-notes/v0.5.md); every
+break old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4" and "0.4 → 0.5"). The entries below list the API changes since 0.4.
+
+Known Apple GPU families (#252): `MetalProvider` implements `IKnownDeviceCatalog` (`metal:apple7` = M1 .. `metal:apple10` = M5 / M6,
+  `KnownDeviceOptions.Driver` = macOS version), so `sharplight-convert precompile --profile metal:apple7` and Studio's *Precompile for other
+  devices…* build Metal code without an exported profile or a Mac; one set serves every Apple-silicon Mac (the families share one code tier).
+
+Packages stay readable when an artifact set cannot be decoded (#689, docs/model-format.md "Extending the format"): a set in a newer ARTS
+  format or with a damaged directory used to make the whole package fail to open; it is now skipped at load and listed in the new
+  `PackageInfo.UnreadableArtifactSets` (`UnreadableArtifactSetInfo`: id, reason, the provider / tier / kind its id names; printed by
+  `sharplight-convert info`). `Compact` / `AddArtifacts` keep it, `Strip` / `RemoveArtifactSets` can remove it, conversions leave it behind.
+
+Stale artifacts and load statistics outside Core (#686): Studio's package inspector checks the stored artifact sets on this machine's
+  devices (*Artifacts* → *Check on this machine*: used / stale with the differing keys / other device, what a load compiles) and prunes
+  the stale ones (optionally compacting); hosting's model status has the loaded model's `LoadStatistics` (`HostedModelStatus.LoadStatistics`,
+  new virtual `LoadedModel.LoadStatistics`); the C API has `sharplight_model_get_load_statistics` / `sharplight_load_statistics`.
+
+NativeAOT (#628, #631, #633, #657, docs/native-aot.md): every library under `src/` (Sharplight.AspNetCore included) builds without trim
+  or AOT warnings, so applications publish with `PublishAot=true` and serve models over the OpenAI and Anthropic endpoints; the `sharplight`
+  CLI publishes with NativeAOT; the Sharplight.Cpu package sets `IlcInstructionSet=x86-64-v3` for every consumer (buildTransitive); CI
+  publishes an AOT host and loads and queries a model with it on linux-x64 and osx-arm64 (Metal and CPU, hardened runtime).
+
+API compatibility check (#658): `dotnet pack` validates every package against the last version on nuget.org (SDK package validation,
+  `api/ApiCompat.props`, parameter names included) and fails on a break that `api/suppressions/<PackageId>.xml` does not list; CI checks
+  that docs/migration.md describes each listed break (`tools/api-compat/check.py`). docs/migration.md lists the breaks of 0.3 → 0.4 and
+  0.4 → 0.5 from an API diff of the packages. Bug reports: GitHub issue form (`.github/ISSUE_TEMPLATE/bug_report.yml`).
+
+`sharplight --save` stores Metal metallibs too (#670): new `IExecutionProvider.CompletePortableCodeAsync` (default member, returns the code
+  unchanged) completes a load's recorded portable code like the portable stage would, and `CompilationArtifacts.CompletePortableCodeAsync(providers)`
+  records the additions; Metal adds a metallib per kernel where the Metal toolchain is installed.
+
+MoltenVK is an opt-in on macOS (#661, packaging change): `Sharplight.Vulkan` no longer brings `Sharplight.Vulkan.MoltenVK` into in-repo builds,
+  so the CLI, Studio (`.app`, Velopack package) and samples ship Metal + CPU without the 11 MB `libMoltenVK.dylib`. Mac apps that use the Vulkan
+  provider add the `Sharplight.Vulkan.MoltenVK` package (in this repository: `SharplightBundleMoltenVK=true`, docs/macos.md). Without it the
+  provider reports itself unavailable on macOS with that advice instead of a loader error.
 
 `/health/ready` means resident (#643, behavior change): it answers 200 only while a model is loaded; a lazy model that has not loaded yet
   or was unloaded when idle answers 503 `not_loaded` (`loading` during a load). Requests still load lazy models. The body lists every model
@@ -11,10 +50,30 @@ have no curated notes; their changes are the commit log.
   unknown names). An orchestrator that routes only to ready instances never triggers a lazy load: load the model (`/admin/models/{name}/load`,
   not lazy) or set the new `SharplightServerOptions.ReadyWhenModelsLoadable` for the old rule.
 
+Packages rebuild their graphs from their stored weights and metadata (#654, docs/model-format.md "Rebuilding packages", "Compatibility
+  promise"): packages now store a build record (new optional BILD section; older readers skip it). `LlmLoadOptions.KvCacheType` is honoured
+  for packages (it used to be ignored silently): a type other than the package's (f16 excepted) rebuilds the graphs, and the load fails with
+  the reason when the package cannot be rebuilt. New `AdapterOptions.PackageGraphs` (`Auto` / `Stored` / `Rebuild`), `RequireKvCacheType`,
+  `ArchitectureCatalog.Rebuild`, `ModelDefinition.BuildRecord`, `DefinitionInfo.BuildRecord`, `PackageRebuilder` and
+  `sharplight-convert rebuild [--kv-type] [--ctx]`. Packages of an older builder revision are rebuilt at load (0.05-0.2 s, benchmarks §291).
+  `sharplight-convert convert x.slm` keeps the source package's KV cache type unless `--kv-type` is given.
+
 C API, foundation (#649, docs/c-api.md): `src/Sharplight.Native`, a NativeAOT shared library with `sharplight.h` (engine, devices, logging, errors,
   ABI number). New `DeviceOptions.Storage`: devices opened by `DeviceInventory` keep their caches in the layout registered with
   `AddSharplightStorage`, and a layout made with `StorageLayout.Create` is not relocated by `SHARPLIGHT_COMPILATION_CACHE`. New
   `DeviceInventory.ChooseAuto` and `DeviceLostException` (Vulkan submissions and waits; was `VkException`).
+
+C API, chat requests (#664, docs/c-api.md "Chat requests"): `sharplight_model_chat` (messages through the chat template, `json_schema` by
+  grammar with a switchable prompt hint, reasoning off, explicit sampling with documented defaults, usage with cached tokens and engine
+  timings, per-request cancellation, streaming text callback; concurrent calls batch on the model's slots) and `sharplight_model_warm_up`.
+  New in .NET: `ModelService.WarmUpAsync(ChatRequest)` prefills the shared prompt prefix (system message + schema hint) into the prefix
+  cache without an answer (`ChatWarmUpResult`); `ChatChoice.Timings`. A JSON schema with a value of the wrong kind (`"type": 17`) is now an
+  `invalid_request` instead of an internal error.
+
+C API, distribution (#665, docs/c-api.md "Distribution"): release assets `sharplight-c-<version>-<rid>` (`include/`, `lib/` with Slang,
+  licenses; symbols separately) and the NuGet package `Sharplight.Native` (`runtimes/<rid>/native/`) for linux-x64, osx-arm64 (Metal + CPU,
+  no MoltenVK, hardened runtime without `allow-jit`) and win-x64, each built and smoke-tested from C on its own runner (`c-api.yml`); a Rust
+  and a C sample in `samples/c-api`.
 
 A failed generation never looks like an answer (#660): logits without a finite value (NaN after a device failure) end the request with an error
   (`InvalidLogitsException`; the sampling kernel reports token -1) instead of a token chosen from the output constraint's forbidden ones, which could
@@ -22,6 +81,15 @@ A failed generation never looks like an answer (#660): logits without a finite v
   (`IBatchDecoder.DropPublishedKv`); a failing admission ends its request. OpenAI streams and `ServingChatClient` report a generation cut by a shutdown
   as an error (was "stop"). New `DeviceExecutionException`; Metal checks every command buffer of an execution. Hosted chat models log failed,
   timed-out and empty requests.
+
+Lost devices (#668): `DeviceLostException` now also comes from Metal (device removed, GPU access revoked), CUDA (results that leave the context
+  unusable: 46, 214, 700, 702, 714-719, 999; was `CudaException`, which stays inside) and every Vulkan device call that can report
+  `VK_ERROR_DEVICE_LOST`. The engine ends running and waiting requests with it (new `GenerationChunk.Failure` / `GenerationResult.Failure` /
+  `ChatEvent.Failure` / `ChatChoice.Failure`), sets `InferenceEngine.DeviceLost` and rejects new requests with it; `ModelHost` unloads such a
+  model and reloads it on the next request after `ModelHostOptions.DeviceLost` (hosting: `DeviceInventory.Retire` → new `DevicePool.Retire`) has
+  retired the device. HTTP answers 503 for it (`device_lost`), `ServingChatClient` throws it.
+  `ModelService.WarmUpAsync` throws it too (was `EngineException` "engine_error", #691), so the C API's `sharplight_model_chat` and
+  `sharplight_model_warm_up` both return `SHARPLIGHT_ERROR_DEVICE_LOST` for a lost device.
 
 Token ids outside the embedding table are rejected (#611): `InferenceSession.Process`, `IBatchDecoder.Step` (multi-sequence decoder) and the
   packed embed / classify runner throw `ArgumentOutOfRangeException` (id and vocabulary size in the message) before anything runs; the engine
@@ -97,7 +165,9 @@ Default devices (#407):
 - `DevicePool.Open(catalog, providerName, index)`: `index` is `int?`, null (the default) opens the provider's preferred device instead of the
   first listed one (binary breaking).
 
-## 0.4
+## 0.4 (never published)
+
+`release/v0.4` was cut (2026-11-29) but never published on nuget.org; its content ships in 0.5.
 
 Metal and Arm64 CPU performance, CUDA int8 prompt GEMMs on Ada and Blackwell, many new model architectures and vision towers, time
 series, 3D, retrieval and classification task kinds, `sharplight-convert quantize` / `imatrix` / `optimize`, and an API consistency pass.

@@ -31819,3 +31819,246 @@ instead of a sixth carrying a 768-row one (70-90 ms). Round 2 tok/s is the same.
 Qwen3.6-35B-A3B UD-Q4_K_M (hybrid MoE; no shape buckets: recurrent state), 2 servers per arm (`summarize.py serve qwen36-35b-a3b`). Both
 arms run large chunks in both rounds; the fix's first round has 4-5 more small steps (the probe). Server 2 (undisturbed), round 2:
 fix 825 tok/s, TTFT p50 198 ms, ITL p99 91.6 ms; main 808, 190, 89.8. Fix server 1 was disturbed (58-70 host stalls per round, 669-745 tok/s).
+
+## 291. Rebuilding package graphs at load (#654): 2-46 ms of graph building plus the optimization phase (45-150 ms) on 8B-35B packages, the same kernels as the stored graphs — so `PackageGraphs.Auto` rebuilds packages of an older builder revision by default (RTX PRO 4500 Blackwell, CUDA) (2026-12-02)
+
+Question (#654): can a load rebuild a package's graphs from its stored weights and metadata by default when the builder changed, or is
+that too slow? Packages converted with this branch's `sharplight-convert convert` (Q4_K_M GGUFs, no artifact sets), on 68a2a82ba96a
+(EPYC 7663, shared host).
+
+### 291.1 `sharplight-convert rebuild` (graph build + optimization, no device)
+
+`bench/results/s291/rebuild.sh`: convert once, then `rebuild -o` three times; "build" is the conversion's adapter build (includes the
+optimization phase), "rebuild" the rebuild of the stored definition (adapter + optimization phase):
+
+| model | graphs | build (ms) | rebuild (ms), 3 runs | of which optimization (ms) |
+|---|---:|---:|---|---:|
+| Qwen3-8B Q4_K_M | 4 | 182 | 161 / 162 / 161 | 44-45 |
+| Gemma 4 31B-it Q4_K_M | 4 | 286 | 259 / 247 / 290 | 146 |
+| Qwen3.6-35B-A3B UD-Q4_K_M | 2 | 266 | 132 / 118 / 116 | 54 |
+
+### 291.2 Load on CUDA, stored vs rebuilt graphs
+
+`bench/results/s291/loadbench.cs` (`dotnet run -c Release loadbench.cs -- <slm> stored rebuild ...`; one process, the modes in the given
+order): `LlmModel.Load` on one GPU with 4096 context ("load"), then a session and one 4-token pass. The first run of a process compiles
+the kernels (cold: Qwen3-8B 27.2 s, Gemma 4 31B 52.9 s); after it both modes take the kernel cache's entries — the rebuilt graphs equal
+the stored ones, so no kernel is compiled again.
+
+| model | mode | load (ms) | load + session + pass (ms) | graph rebuild (ms, logged) |
+|---|---|---:|---:|---:|
+| Qwen3-8B Q4_K_M | stored | 340 / 121 | 1506 / 1204 | |
+| | rebuild | 334 / 316 / 148 | 1857 / 1584 / 1185 | 41 / 3 / 2 |
+| Gemma 4 31B-it Q4_K_M | stored | 495 / 386 | 2979 / 2592 | |
+| | rebuild | 703 / 465 | 2946 / 2610 | 46 / 30 |
+
+A rebuild costs the adapter's graph building (a few ms warm, ~40 ms in the process's first build) plus the optimization phase
+(45-150 ms), i.e. 0.05-0.2 s on a warm load of 1.2-3 s and nothing measurable against a cold one. Decision: `PackageGraphs.Auto` rebuilds
+a package whose recorded builder revision (`ModelBuildRecord.CurrentBuilderRevision`) is older than the engine's, when it can be rebuilt;
+the stored graphs stay the default otherwise (the rebuild would only repeat the same graphs). docs/model-format.md "Rebuilding packages".
+## 292. Plain causal steps below `FlashRowsFor`'s rows stay on split-K decoding (#546): prompt runs of 8-24 rows on cached prefixes -10 to -75 % at 1-16K keys (Vulkan), -7 to -49 % (CUDA, hand-written decode kernel); 0 to +3 % at 256 keys (RTX PRO 6000 Blackwell Max-Q, Vulkan + CUDA) (2026-12-02)
+
+#450 kept 8-row verification steps on the decode kernel; plain compiles still took flash attention from 8 rows per run. Flash attention gives
+each head's whole key range to one workgroup per run and 32/64-row query tile, so a step of 8-32 rows costs about as much as one of 64 and
+leaves most of the GPU idle; split-K decoding spreads the keys over many workgroups, but its work grows with rows x heads (and KV heads,
+each reading K / V). Both grow with the keys, so where they meet hardly depends on the context (from ~1000 keys).
+
+Sweep (`bench/results/s546/sweep/round1.txt`: flash from 8 rows per run vs decode up to 64 rows, `SHARPLIGHT_ATTN_FLASH_ROWS=0 | 65`;
+`bench/VerifyStep <model> <provider> <rows> <depths> plain <runs>`: wall ms of a step of `rows` new rows per sequence on a cached prefix
+of `depths` keys, logits of the last row read back, median of 45+ steps). Rows where decode stops paying, single run:
+
+| model (query / KV heads) | Vulkan | CUDA |
+|---|---|---|
+| Qwen3-0.6B (16 / 8, D 128) | ~38 | ~12 (fused-combine `decode`, not the hand-written kernel) |
+| Llama-3.2-1B (32 / 8, D 64) | ~26 | ~30 |
+| Qwen3-8B, Mistral-7B (32 / 8) | ~22-24 | ~20-22 |
+| Qwen2.5-7B (28 / 4) | ~40 | ~46 |
+| gemma-3-1b (4 / 1, D 256) | > 64 | > 64 |
+| Qwen3.6-35B-A3B (16 / 2, D 256) | > 48 | > 48 |
+
+The crossover counts the rows of the whole step, not per run: 4 runs of 8 rows behave like one run of 32 (Qwen3-0.6B Vulkan, 4096 keys:
+4 x 8 -17 %, 1 x 32 -14 %, 4 x 12 +23 %), since flash attention's time stays flat while runs x heads fit the GPU. At 256 keys decode costs
+0-9 % (0.1-0.3 ms) on most models. Rule (`GraphLowerer.FlashRowsFor`): with split-K decoding, flash attention from
+16 x compute units / (3 (2 HKV + HQ)) rows (188 SMs: 31 / 20 / 20 / 27 / 65 / 50 rows for the models above in order; at or below the measured crossovers;
+8 or fewer: the old rule, so Metal, iGPUs and devices without a compute-unit count are unchanged), at most 65 (decode serves up to 64 rows), and
+still at least 8 rows per run. On CUDA only where the hand-written decode kernel runs: the fused-combine `decode` (Qwen3-0.6B, Llama-3.2-1B:
+2 x 128 / 4 x 64 heads x dims per workgroup) loses from ~12 rows, and is slower than the hand-written kernel even for single rows (#679).
+Sessions (one sequence, no run table) follow the same rule (decode up to the rule's rows - 1, before: 4 rows).
+
+A/B of the rule (`bench/results/s546/round{1,2}.txt`, `run.sh` with `ARMS="0 default"`, two rounds in swapped order, best of the rounds' step
+minimums: on this shared desktop GPU medians of unchanged configurations moved up to 15 % between rounds, minimums ≤ 1-2 %; `summarize.py . default min`).
+Single run, ms (old → new) where they differ by more than 3 %, else the change:
+
+| model (heads / KV heads) | provider | keys | 4 | 8 | 12 | 16 | 24 | 32 | 48 | 64 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Qwen3-0.6B Q8_0 (16 / 8) | vulkan | 256 | +0 % | +1 % | +0 % | +0 % | +2 % | +0 % | -1 % | -0 % |
+|  |  | 1024 | -0 % | 2.78 → 1.83 | 3.11 → 2.20 | 3.13 → 2.29 | 3.15 → 2.54 | -0 % | -0 % | +0 % |
+|  |  | 4096 | +1 % | 6.72 → 2.43 | 7.05 → 3.23 | 7.08 → 3.74 | 7.09 → 4.80 | -0 % | -0 % | -0 % |
+|  |  | 16384 | 3.46 → 3.59 | 22.43 → 5.63 | 22.77 → 7.92 | 22.79 → 9.76 | 22.80 → 13.86 | +0 % | -0 % | -2 % |
+|  | cuda | 256 | -0 % | +0 % | +0 % | +1 % | -1 % | +0 % | +1 % | +0 % |
+|  |  | 1024 | +0 % | +0 % | +0 % | +2 % | 2.19 → 2.26 | +3 % | +2 % | +1 % |
+|  |  | 4096 | +1 % | +0 % | +1 % | +0 % | +2 % | +0 % | -0 % | +0 % |
+|  |  | 16384 | -1 % | +1 % | +1 % | +0 % | +2 % | 11.84 → 12.41 | 12.21 → 13.34 | 12.34 → 14.18 |
+| Llama-3.2-1B Q8_0 (32 / 8, D 64) | vulkan | 256 | +0 % | 1.65 → 1.71 | 1.76 → 1.82 | +3 % | +0 % | -0 % | +1 % | +1 % |
+|  |  | 1024 | -1 % | 2.00 → 1.73 | 2.10 → 1.88 | 2.13 → 1.94 | +0 % | -0 % | +1 % | +0 % |
+|  |  | 4096 | -1 % | 3.65 → 2.16 | 3.79 → 2.50 | 3.79 → 2.83 | 3.96 → 3.68 | 3.95 → 3.68 | 4.40 → 4.04 | -3 % |
+|  |  | 16384 | 3.11 → 2.92 | 8.93 → 3.90 | 9.39 → 4.97 | 9.81 → 5.92 | 9.77 → 9.14 | 10.23 → 9.14 | 10.29 → 9.51 | 10.52 → 9.71 |
+|  | cuda | 256 | -1 % | -0 % | -1 % | -0 % | -1 % | -1 % | -1 % | +0 % |
+|  |  | 1024 | +0 % | +0 % | -1 % | -1 % | -0 % | -0 % | +1 % | 2.65 → 2.81 |
+|  |  | 4096 | +2 % | -0 % | +0 % | +0 % | +1 % | 3.23 → 3.50 | 3.42 → 3.60 | 3.64 → 4.00 |
+|  |  | 16384 | 2.25 → 2.37 | 7.39 → 8.30 | -0 % | -0 % | -0 % | -0 % | -0 % | +0 % |
+| Qwen3-8B Q4_K_M (32 / 8) | vulkan | 256 | +0 % | 8.97 → 9.28 | 7.57 → 7.22 | 7.63 → 7.39 | 9.60 → 9.10 | -1 % | 12.76 → 11.62 | -1 % |
+|  |  | 1024 | 7.46 → 6.80 | 11.37 → 9.62 | 8.76 → 7.63 | 9.08 → 8.12 | 11.51 → 10.25 | 11.83 → 10.72 | 14.06 → 12.86 | 16.65 → 15.01 |
+|  |  | 4096 | +1 % | 15.19 → 11.54 | 12.92 → 10.40 | 13.00 → 11.56 | +0 % | +0 % | +0 % | 21.03 → 19.46 |
+|  |  | 16384 | 13.18 → 12.09 | 39.34 → 19.39 | 36.52 → 20.92 | 37.16 → 25.27 | -0 % | -0 % | -0 % | -0 % |
+|  | cuda | 256 | 5.37 → 5.57 | 6.41 → 6.62 | +2 % | 5.75 → 6.08 | 7.49 → 7.73 | 7.16 → 7.40 | -2 % | 10.30 → 10.99 |
+|  |  | 1024 | -2 % | +1 % | 6.44 → 6.23 | 6.34 → 6.15 | +0 % | +0 % | -2 % | 11.02 → 11.45 |
+|  |  | 4096 | +1 % | 9.15 → 7.62 | 8.69 → 7.65 | 8.62 → 7.84 | -1 % | -1 % | -1 % | 13.44 → 12.61 |
+|  |  | 16384 | +0 % | 19.67 → 10.92 | 19.04 → 12.35 | 18.91 → 13.98 | +0 % | -0 % | +0 % | +0 % |
+| Qwen2.5-7B Q8_0 (28 / 4) | vulkan | 256 | +1 % | -2 % | -1 % | -1 % | -0 % | +0 % | -0 % | +0 % |
+|  |  | 1024 | +0 % | 8.24 → 7.38 | 9.55 → 8.96 | 9.69 → 9.16 | 11.29 → 11.89 | 11.51 → 12.30 | 13.81 → 14.88 | 14.95 → 16.15 |
+|  |  | 4096 | 7.04 → 7.51 | 11.77 → 8.34 | 13.00 → 10.09 | 13.10 → 10.67 | 14.70 → 13.21 | +0 % | +0 % | +0 % |
+|  |  | 16384 | +1 % | 27.48 → 11.44 | 28.65 → 14.53 | 28.75 → 16.48 | 30.16 → 22.06 | +0 % | +0 % | -0 % |
+|  | cuda | 256 | -1 % | -1 % | -1 % | -1 % | -0 % | -1 % | -1 % | -1 % |
+|  |  | 1024 | -1 % | 7.71 → 7.20 | 8.80 → 8.38 | 8.98 → 8.58 | 11.21 → 10.87 | 11.44 → 12.19 | -0 % | -1 % |
+|  |  | 4096 | -0 % | 9.52 → 7.61 | 10.67 → 8.86 | 10.84 → 9.27 | 13.12 → 11.83 | -0 % | -1 % | -0 % |
+|  |  | 16384 | -0 % | 17.38 → 8.90 | 18.47 → 10.80 | 18.78 → 11.71 | 20.78 → 15.71 | -1 % | 23.03 → 22.11 | -2 % |
+| gemma-3-1b Q8_0 (4 / 1, D 256) | vulkan | 256 | +1 % | 2.89 → 2.20 | 3.15 → 2.47 | 3.18 → 2.48 | 3.44 → 2.63 | 3.44 → 2.63 | 3.87 → 3.07 | 4.03 → 3.22 |
+|  |  | 1024 | -0 % | 3.91 → 2.21 | 4.17 → 2.41 | 4.22 → 2.43 | 4.41 → 2.63 | 4.40 → 2.63 | 4.91 → 3.10 | 5.07 → 3.28 |
+|  |  | 4096 | -0 % | 5.65 → 2.23 | 5.70 → 2.45 | 5.75 → 2.48 | 5.90 → 2.68 | 5.90 → 2.73 | 6.44 → 3.25 | 6.59 → 3.48 |
+|  |  | 16384 | -1 % | 11.57 → 2.34 | 11.84 → 2.59 | 11.87 → 2.66 | 12.64 → 2.98 | 12.63 → 3.12 | 12.61 → 3.87 | 12.68 → 4.38 |
+|  | cuda | 256 | -1 % | 2.13 → 1.82 | 2.28 → 1.99 | 2.29 → 2.01 | 2.44 → 2.17 | 2.47 → 2.19 | 2.76 → 2.50 | 2.88 → 2.62 |
+|  |  | 1024 | -1 % | 2.58 → 1.88 | 2.72 → 2.01 | 2.74 → 2.04 | 2.89 → 2.24 | 2.91 → 2.26 | 3.21 → 2.58 | 3.33 → 2.73 |
+|  |  | 4096 | +0 % | 3.23 → 1.92 | 3.36 → 2.04 | 3.37 → 2.08 | 3.53 → 2.28 | 3.54 → 2.32 | 3.85 → 2.67 | 3.97 → 2.88 |
+|  |  | 16384 | -0 % | 5.74 → 1.98 | 5.88 → 2.15 | 5.88 → 2.23 | 6.05 → 2.49 | 6.10 → 2.61 | 7.20 → 3.11 | 7.35 → 3.55 |
+
+Gaps beyond the rule's rows (Qwen3-0.6B CUDA 16384 keys 48 / 64 rows +9 / +15 %, Llama CUDA 64 rows) are configurations the rule does not change: noise.
+Other shapes (minimum ms, old → new): 4 runs: Qwen3-0.6B Vulkan 8 / 16 rows each at 4096 keys -13 % / -5 % (`summarize.py` median), CUDA and Qwen3-8B
+(32 and 64 rows: flash in both) unchanged; one-sequence sessions (`runs 0`): Qwen3-8B CUDA 8 / 16 rows at 4096 keys 8.93 → 7.51 / 8.44 → 7.86,
+Vulkan -21 % / -6 % (median); Qwen3.6-35B-A3B (hybrid, session) at 4096 keys Vulkan 8 / 16 / 32 / 48 rows -35 / -27 / -17 / -14 %, CUDA
+-18 / -12 / -8 / -5 %, at 256 keys -4 to +3 %.
+
+Not measured: GPUs other than the 188-SM RTX PRO 6000 (the rule scales with compute units: 82-SM RTX PRO 4500 → 8-14 rows; AMD discrete
+Vulkan devices get the rule unmeasured), serving end to end. Tests: Vulkan.Tests (Stateful, PagedAttention, LookaheadAttention, RowInvariance,
+PackedSequence, StateHandoff, FullAttention, CompressedKv, SparseAttention, SubmissionBudget; 662 passed on Vulkan, 659 + 3 skipped on CUDA),
+Families `VerificationRowInvarianceTests` 14 passed / 4 skipped (large models) on both providers, `RecurrentFormInvarianceTests`.
+
+## 293. Sampling kernel of #660 (arg-max skips NaN, rows without a finite logit get token -1) on NVIDIA: token-identical, no speed change (RTX PRO 6000 Blackwell Max-Q, Vulkan + CUDA) (#673) (2026-12-02)
+
+A/B: main at 28c240d9 against the same tree with only #660's `sample.slang` hunk reverted (`git show 814ed565 -- src/Sharplight.Shaders/Kernels/sample.slang | git apply -R`).
+The reverted kernel fails `SampleTests.RowsWithoutAFiniteLogitHaveNoToken(gpu: True)` on both providers, so the runs compiled the old kernel;
+with #660 all 24 `SampleTests` pass on NVIDIA Vulkan and on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`).
+
+Tokens: `BatchBench <model> --slots 8 --ctx 1024 --depth 256 --engine 8 --gen 128 --engine-out ids` (8 concurrent chats through
+`InferenceEngine`, device sampling), greedy and with `--engine-top-p 0.9` (temperature 0.8, seed 1000 + chat; new option of this issue).
+Llama-3.2-1B-Instruct Q8_0 and Qwen3-8B Q4_K_M, each on Vulkan and CUDA: the 8 × 128 ids are identical old vs new in all 8 runs (top-p ids differ
+from greedy, so sampling ran on the device).
+
+Speed: `BatchBench ... --sizes 1,8 --modes greedy,sampled --feedback --warmup 20 --reps 100`, wall ms min / median (old → new, second new run);
+the GPU was shared with another process (18 GB, ~12 % busy), medians move ±0.3 ms between equal runs.
+
+| model | provider | rows | greedy | sampled (top-k 40, top-p 0.95) |
+|---|---|---|---|---|
+| Llama-3.2-1B Q8_0 | vulkan | 1 | 1.43 / 1.82 → 1.42 / 1.66, 1.44 / 1.87 | 1.48 / 1.91 → 1.48 / 1.73, 1.49 / 1.93 |
+|  |  | 8 | 1.71 / 2.14 → 1.71 / 1.95, 1.73 / 2.16 | 1.82 / 2.25 → 1.82 / 2.28, 1.80 / 2.27 |
+|  | cuda | 1 | 1.23 / 1.44 → 1.24 / 1.48, 1.24 / 1.56 | 1.30 / 1.62 → 1.31 / 1.58, 1.31 / 1.56 |
+|  |  | 8 | 1.58 / 1.91 → 1.59 / 1.94, 1.59 / 2.02 | 1.70 / 2.08 → 1.71 / 2.07, 1.71 / 2.06 |
+| Qwen3-8B Q4_K_M | vulkan | 1 | 5.14 / 5.67 → 5.21 / 5.70, 5.16 / 5.69 | 5.35 / 5.88 → 5.22 / 5.60, 5.29 / 5.82 |
+|  |  | 8 | 10.41 / 11.40 → 10.19 / 10.75, 10.30 / 11.49 | 10.18 / 11.74 → 10.27 / 11.11, 10.24 / 11.64 |
+|  | cuda | 1 | 4.39 / 4.80 → 4.49 / 4.72, 4.13 / 4.66 | 4.51 / 4.87 → 4.56 / 4.82, 4.50 / 4.74 |
+|  |  | 8 | 7.03 / 7.77 → 7.02 / 7.78, 7.07 / 7.65 | 7.17 / 8.17 → 7.22 / 8.13, 7.38 / 7.86 |
+
+Minima agree within 0.1 ms everywhere (one extra uniform branch per row after the arg-max reduction). Metal (#660's command buffer checks
+and the MSL of this kernel) is checked on the Mac mini in #684.
+
+## 294. CUDA split-K decoding of narrow GQA groups takes the hand-written decode kernel instead of `decode` with the fused combine (#679): single rows -6 to -31 %, verification rows (k = 3 / 7) -1 to -21 %, plain 8-16-row prompt steps -5 to -50 % (with #546's flash rule now applying); batched decode at 64 sequences x 4096 keys +2-10 % on Llama-3.2-1B (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-02)
+
+Where split-K decoding merged its partials itself (`FusedDecodeCombineMaxWidth` = 256: heads per workgroup x DV ≤ 256, e.g. Qwen3-0.6B 2 x 128,
+Llama-3.2-1B 4 x 64), the lowering kept the Slang `decode` kernel and never ran `attn_decode_native.cu`. The fused combine's measurement (§ in
+`FusedDecodeCombineMaxWidth`'s comment, RTX PRO 4500) predates the native kernel serving these shapes. Now `FusedDecodeCombine` is false wherever
+the native kernel serves the decode rows (`NativeDecodeForm` and ≤ 8 heads per workgroup), so on CUDA those rows run the native kernel with its
+combine launch, and `FlashRowsFor` gives such attentions the raised flash threshold (#546). Vulkan / Metal are unchanged.
+`SHARPLIGHT_ATTN_DECODE_FUSED_NATIVE=1` keeps the fused combine (the old CUDA choice) for A/Bs.
+
+Scripts: `bench/results/s679/run.sh <round>` (VerifyStep: verification steps of 1 + 0 / 3 / 7 rows and plain single-sequence steps of 1-16 rows),
+`batch.sh <round>` (BatchBench `--slots 64 --sizes 1,4,16,64 --modes greedy`), `summarize.py`. Rounds 1-2 ran main (arm "native" =
+`SHARPLIGHT_ATTN_DECODE_FUSED_WIDTH=0`), rounds 3-4 this branch (arm "fused" = `SHARPLIGHT_ATTN_DECODE_FUSED_NATIVE=1`); the new default matched
+the old "native" arm and the new "fused" arm the old default (Qwen3-0.6B plain single row at 256 keys, median: main fused 1.36 / native 1.16,
+branch fused 1.20 / native 1.00).
+Wall ms per step (median of the four rounds' medians, logits readback included; the GPU was shared with another process at ~10 %):
+
+| model | step | rows | keys | fused | native | native/fused |
+|---|---|---|---|---|---|---|
+| Llama-3.2-1B-Instruct-Q8_0 | plain | 1 | 256 | 1.43 | 1.29 | 0.91 |
+| Llama-3.2-1B-Instruct-Q8_0 | plain | 1 | 1024 | 1.43 | 1.31 | 0.92 |
+| Llama-3.2-1B-Instruct-Q8_0 | plain | 1 | 4096 | 1.49 | 1.39 | 0.94 |
+| Llama-3.2-1B-Instruct-Q8_0 | plain | 4 | 256 | 1.60 | 1.49 | 0.93 |
+| Llama-3.2-1B-Instruct-Q8_0 | plain | 4 | 1024 | 1.65 | 1.61 | 0.97 |
+| Llama-3.2-1B-Instruct-Q8_0 | plain | 4 | 4096 | 1.74 | 1.64 | 0.94 |
+| Llama-3.2-1B-Instruct-Q8_0 | plain | 8 | 256 | 1.69 | 1.65 | 0.98 |
+| Llama-3.2-1B-Instruct-Q8_0 | plain | 8 | 1024 | 1.98 | 1.75 | 0.88 |
+| Llama-3.2-1B-Instruct-Q8_0 | plain | 8 | 4096 | 3.32 | 1.98 | 0.60 |
+| Llama-3.2-1B-Instruct-Q8_0 | plain | 16 | 256 | 1.88 | 1.87 | 0.99 |
+| Llama-3.2-1B-Instruct-Q8_0 | plain | 16 | 1024 | 2.22 | 2.04 | 0.92 |
+| Llama-3.2-1B-Instruct-Q8_0 | plain | 16 | 4096 | 3.55 | 2.52 | 0.71 |
+| Llama-3.2-1B-Instruct-Q8_0 | verify | 1 | 256 | 1.37 | 1.32 | 0.96 |
+| Llama-3.2-1B-Instruct-Q8_0 | verify | 1 | 1024 | 1.41 | 1.28 | 0.90 |
+| Llama-3.2-1B-Instruct-Q8_0 | verify | 1 | 4096 | 1.48 | 1.37 | 0.93 |
+| Llama-3.2-1B-Instruct-Q8_0 | verify | 4 | 256 | 1.73 | 1.64 | 0.95 |
+| Llama-3.2-1B-Instruct-Q8_0 | verify | 4 | 1024 | 1.77 | 1.68 | 0.95 |
+| Llama-3.2-1B-Instruct-Q8_0 | verify | 4 | 4096 | 1.90 | 1.79 | 0.94 |
+| Llama-3.2-1B-Instruct-Q8_0 | verify | 8 | 256 | 2.48 | 2.46 | 0.99 |
+| Llama-3.2-1B-Instruct-Q8_0 | verify | 8 | 1024 | 2.57 | 2.53 | 0.98 |
+| Llama-3.2-1B-Instruct-Q8_0 | verify | 8 | 4096 | 3.09 | 2.95 | 0.96 |
+| Qwen3-0.6B-Q8_0 | plain | 1 | 256 | 1.36 | 1.11 | 0.82 |
+| Qwen3-0.6B-Q8_0 | plain | 1 | 1024 | 1.63 | 1.12 | 0.69 |
+| Qwen3-0.6B-Q8_0 | plain | 1 | 4096 | 1.73 | 1.34 | 0.77 |
+| Qwen3-0.6B-Q8_0 | plain | 4 | 256 | 1.89 | 1.44 | 0.76 |
+| Qwen3-0.6B-Q8_0 | plain | 4 | 1024 | 1.93 | 1.40 | 0.73 |
+| Qwen3-0.6B-Q8_0 | plain | 4 | 4096 | 2.32 | 1.83 | 0.79 |
+| Qwen3-0.6B-Q8_0 | plain | 8 | 256 | 1.61 | 1.51 | 0.94 |
+| Qwen3-0.6B-Q8_0 | plain | 8 | 1024 | 2.16 | 1.56 | 0.73 |
+| Qwen3-0.6B-Q8_0 | plain | 8 | 4096 | 4.57 | 2.28 | 0.50 |
+| Qwen3-0.6B-Q8_0 | plain | 16 | 256 | 2.01 | 1.90 | 0.95 |
+| Qwen3-0.6B-Q8_0 | plain | 16 | 1024 | 2.87 | 2.14 | 0.75 |
+| Qwen3-0.6B-Q8_0 | plain | 16 | 4096 | 4.98 | 3.58 | 0.72 |
+| Qwen3-0.6B-Q8_0 | verify | 1 | 256 | 1.27 | 1.12 | 0.89 |
+| Qwen3-0.6B-Q8_0 | verify | 1 | 1024 | 1.35 | 1.18 | 0.88 |
+| Qwen3-0.6B-Q8_0 | verify | 1 | 4096 | 1.47 | 1.39 | 0.95 |
+| Qwen3-0.6B-Q8_0 | verify | 4 | 256 | 1.86 | 1.47 | 0.79 |
+| Qwen3-0.6B-Q8_0 | verify | 4 | 1024 | 1.95 | 1.55 | 0.80 |
+| Qwen3-0.6B-Q8_0 | verify | 4 | 4096 | 2.14 | 1.93 | 0.90 |
+| Qwen3-0.6B-Q8_0 | verify | 8 | 256 | 2.41 | 2.08 | 0.86 |
+| Qwen3-0.6B-Q8_0 | verify | 8 | 1024 | 2.55 | 2.27 | 0.89 |
+| Qwen3-0.6B-Q8_0 | verify | 8 | 4096 | 3.69 | 3.25 | 0.88 |
+
+Plain 8 / 16 rows include #546's rule: with the fused combine `FlashRowsFor` returned 0 on CUDA, so those steps ran flash attention.
+Re-check of #546's plain prompt steps on CUDA with this change (`bench/results/s546/run.sh` with `PROVIDERS=cuda ARMS="0 default"`,
+two rounds, best median, arm 0 = flash from 8 rows per run; data in `bench/results/s679/flashrows/`; `FlashRowsFor` = 31 rows for Qwen3-0.6B,
+20 for Llama-3.2-1B on 188 SMs, so their 32 / 24-32-row points run flash in both arms):
+
+| model | keys | 8 | 12 | 16 | 24 | 32 |
+|---|---|---|---|---|---|---|
+| Qwen3-0.6B Q8_0 | 256 | 1.51 → 1.48 | 1.83 → 1.88 | 1.85 → 1.82 | 1.86 → 1.84 | 1.89 → 1.83 |
+|  | 1024 | 2.01 → 1.52 | 2.38 → 1.93 | 2.65 → 2.05 | 2.55 → 2.29 | (flash) |
+|  | 4096 | 4.16 → 2.15 | 4.49 → 3.02 | 4.67 → 3.40 | 4.79 → 4.36 | (flash) |
+| Llama-3.2-1B Q8_0 | 256 | 1.82 → 1.52 | 1.83 → 1.70 | 1.88 → 1.80 | (flash) | (flash) |
+|  | 1024 | 1.97 → 1.70 | 2.11 → 1.87 | 2.15 → 1.94 | (flash) | (flash) |
+|  | 4096 | 3.31 → 1.91 | 3.66 → 2.21 | 3.52 → 2.67 | (flash) | (flash) |
+
+Batched decode (BatchBench, `--slots 64`, one row per sequence, greedy on the device), wall ms minimum, fused → native, two rounds each:
+
+| model | keys | 1 | 4 | 16 | 64 |
+|---|---|---|---|---|---|
+| Qwen3-0.6B Q8_0 | 1024 | 1.34, 1.34 → 1.00, 1.00 | 1.62, 1.83 → 1.44, 1.45 | 2.81, 3.05 → 2.79, 3.08 | 7.39, 8.74 → 7.18, 7.97 |
+|  | 4096 | 1.39, 1.39 → 1.19, 1.18 | 2.39, 2.60 → 2.36, 2.37 | 6.54, 7.63 → 6.45, 7.56 | 23.06, 26.02 → 22.45, 25.56 |
+| Llama-3.2-1B Q8_0 | 1024 | 1.28, 1.27 → 1.18, 1.17 | 1.50, 1.49 → 1.40, 1.38 | 2.09, 2.22 → 2.02, 2.17 | 4.28, 4.58 → 4.19, 4.35 |
+|  | 4096 | 1.31, 1.32 → 1.24, 1.23 | 1.71, 1.71 → 1.64, 1.65 | 3.67, 3.22 → 3.18, 3.18 | 8.47, 8.50 → 8.73, 10.08 |
+
+The one loss: Llama-3.2-1B (head size 64, 4 heads per workgroup) at 64 sequences x 4096 keys. Three more alternating runs of that point
+(`llama64.txt`, 32 and 64 sequences): 64 sequences min 8.41 / 8.41 / 8.44 → 9.27 / 8.58 / 8.56, medians 8.59 / 8.89 / 9.46 → 9.59 / 10.00 / 9.86
+(+2 to +10 %); 32 sequences tie (4.94-4.98 vs 4.91-4.97). Qwen3-0.6B (head size 128) gains there. Follow-up: #713 (also the RTX PRO 4500 re-measurement).
+
+Row invariance: `RowInvarianceTests` (Sharplight.Vulkan.Tests, `SHARPLIGHT_TEST_PROVIDER=cuda`, 396 cases) and Families
+`VerificationRowInvarianceTests` on CUDA (14 run, the 4 large-model cases skip) pass: the single-row kernel and the verification rows change together
+(both take `DecodeKernel` with the same fused choice). Sharplight.Cuda.Tests (189) and the Stateful / Paged / Lookahead / Full attention classes of
+Sharplight.Vulkan.Tests on CUDA pass. Not measured: the RTX PRO 4500 (#713) and OLMoE (1 x 128; no checkpoint on this machine).

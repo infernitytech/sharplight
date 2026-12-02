@@ -172,7 +172,7 @@ public sealed partial class GraphLowerer
         }
 
         var kernel = _compiler.CompileCuda("attn_prefill_native.cu", "", "attn_prefill_native", warps * 32, NativeAttentionSharedBytes(plan), _opt.Target,
-            macros, _opt.Cache);
+            macros, _opt.Cache, null, _opt.Compile.CancellationToken);
         // Above head size 256 two warps share each row group (FN_DS); with head groups the warps share their rows.
         uint rows = (uint)(16 * (headGroups ? 1 : warps) * fragments / (Math.Max(plan.D, plan.DV) > 256 ? 2 : 1));
         uint heads = (uint)(headGroups ? plan.HQ / warps : plan.HQ);
@@ -301,7 +301,7 @@ public sealed partial class GraphLowerer
     /// head sizes 256 / 512, <see cref="NativeWideDecodeQ8"/>; f8e4m3_b32 caches at 64 / 128, <see cref="NativeDecodeFp8"/>), equal key and
     /// value head sizes of 64, 128, 256 or 512 (the wide form above 128 when its ring fits the shared memory), at most 8 heads per block,
     /// the forms <see cref="NativeFlashAttention"/> serves (no score biases, spans, masks, selections, compressed entries or relative
-    /// biases). The caller keeps <c>decode</c> where it merges its partials itself (the fused combine of narrow groups).
+    /// biases). The fused combine of narrow groups keeps <c>decode</c> only with <c>SHARPLIGHT_ATTN_DECODE_FUSED_NATIVE=1</c> (#679).
     /// <c>SHARPLIGHT_NATIVE_DECODE=0</c> keeps <c>decode</c> everywhere, <c>SHARPLIGHT_NATIVE_DECODE_WIDE=0</c> for head sizes above 128.
     /// </summary>
     private bool NativeDecodeAttention(AttentionPlan plan, DecodeAttentionPlan decode)
@@ -407,6 +407,6 @@ public sealed partial class GraphLowerer
             shared = NativeWideDecodeSharedBytes(stages, q8);
         }
 
-        return _compiler.CompileCuda("attn_decode_native.cu", "", "attn_decode_native", NativeDecodeWarps * 32, shared, _opt.Target, macros, _opt.Cache);
+        return _compiler.CompileCuda("attn_decode_native.cu", "", "attn_decode_native", NativeDecodeWarps * 32, shared, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
     }
 }

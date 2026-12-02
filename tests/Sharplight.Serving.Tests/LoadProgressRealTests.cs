@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using Sharplight.Cpu;
+using Sharplight.Cuda;
 using Sharplight.Llm;
 using Sharplight.Runtime;
 using Sharplight.Vulkan;
@@ -43,7 +45,7 @@ public class LoadProgressRealTests
 
         var stages = log.Stages;
         LoadStage[] expected = expectUpload
-            ? [LoadStage.Reading, LoadStage.Building, LoadStage.Placing, LoadStage.Compiling, LoadStage.Uploading, LoadStage.Ready]
+            ? [LoadStage.Reading, LoadStage.Building, LoadStage.Placing, LoadStage.Compiling, LoadStage.DeviceCompiling, LoadStage.Uploading, LoadStage.Ready]
             : [LoadStage.Reading, LoadStage.Building, LoadStage.Placing, LoadStage.Compiling, LoadStage.Ready];
         Assert.Equal(expected, stages);
         Assert.Equal(LoadStage.Ready, log.Reports[^1].Stage);
@@ -91,5 +93,62 @@ public class LoadProgressRealTests
             Devices = [new DeviceSlot { Device = device }],
             CancellationToken = cts.Token,
         }));
+    }
+
+    /// <summary>
+    /// A cancel while the GPU's kernels compile (#647, customer item 11: a 0.3.3 load ran on for 8.5 s) ends the load within a few seconds. The
+    /// elapsed times are printed; run with <c>SHARPLIGHT_COMPILATION_CACHE=off</c> (and <c>CUDA_CACHE_DISABLE=1</c>) for a cold compile. Vulkan,
+    /// or CUDA with <c>SHARPLIGHT_TEST_PROVIDER=cuda</c>.
+    /// </summary>
+    [Fact]
+    public void CancelDuringKernelCompile_EndsTheLoadPromptly()
+    {
+        Assert.SkipUnless(File.Exists(ModelPath), "model not found: " + ModelPath);
+        IExecutionProvider provider = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_PROVIDER")?.ToLowerInvariant() == CudaProvider.ProviderName
+            ? new CudaProvider()
+            : new VulkanProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, $"{provider.Name} is not available");
+        var info = provider.GetDevices().FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu);
+        Assert.SkipWhen(info is null, $"no discrete {provider.Name} device");
+        using var device = provider.OpenDevice(info!);
+        using var cts = new CancellationTokenSource();
+        var clock = Stopwatch.StartNew();
+        var progress = new CancelAtCompile(cts, clock);
+        var error = Assert.ThrowsAny<OperationCanceledException>(() =>
+        {
+            // The model compiles its graphs with the first session; both observe the load's token.
+            using var model = LlmModel.Load(TestHost.Loader, ModelPath, new LlmLoadOptions
+            {
+                Devices = [new DeviceSlot { Device = device }],
+                ContextLength = 256,
+                MaxBatchTokens = 32,
+                Progress = progress,
+                CancellationToken = cts.Token,
+            });
+            using var session = model.CreateSession();
+        });
+        Assert.NotNull(progress.CanceledAt);
+        var latency = clock.Elapsed - progress.CanceledAt!.Value;
+        TestContext.Current.SendDiagnosticMessage(
+            $"{provider.Name} {device.Info.Name}: cancelled at {progress.CanceledAt.Value.TotalMilliseconds:F0} ms ({progress.Stage}), load ended {latency.TotalMilliseconds:F0} ms later ({error.GetType().Name})");
+        Assert.True(latency < TimeSpan.FromSeconds(5), $"the load ran on for {latency.TotalMilliseconds:F0} ms after the cancel");
+    }
+
+    /// <summary>Cancels at the first kernel (or pipeline) compile report that has done some work.</summary>
+    private sealed class CancelAtCompile(CancellationTokenSource source, Stopwatch clock) : IProgress<LoadProgress>
+    {
+        public TimeSpan? CanceledAt { get; private set; }
+
+        public LoadStage? Stage { get; private set; }
+
+        public void Report(LoadProgress value)
+        {
+            if (CanceledAt is null && value.Stage is LoadStage.Compiling or LoadStage.DeviceCompiling && value.Completed > 0)
+            {
+                CanceledAt = clock.Elapsed;
+                Stage = value.Stage;
+                source.Cancel();
+            }
+        }
     }
 }

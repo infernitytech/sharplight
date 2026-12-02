@@ -286,6 +286,11 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   download). The estimate takes the download size as weights and sizes the KV cache for the default load settings from the
   model's dimensions: the start of a GGUF file (a range request) or the checkpoint's `config.json`. Without them it assumes a
   generous share of the weights.
+  A GGUF variant whose header and tensor table (of every shard) were fetched, i.e. the recommended one and any variant selected
+  afterwards, is then sized by the engine itself from those bytes (`IModelRuntime.EstimateHeaderFootprintAsync`: `GgufImporter.OpenHeader`
+  + `LlmModel.Load`, off the UI thread, ~0.2 s and ~50 MB for Gemma 4 12B, one at a time), exactly as the downloaded file would be (#666);
+  its badge is then not marked approximate and a vision projector counts as weights by its file size. Other variants, and models the
+  engine cannot size from the header, keep the estimate above.
 - Discover also says whether a model is likely to import and run, from the same metadata reads (nothing extra is downloaded). The
   verdicts are *Supported*, *Partially supported*, *Unsupported architecture &lt;name&gt;*, *Unsupported weight format &lt;type&gt;*,
   *Projector* (an mmproj file, loaded with its language model), *Checked at import* (ONNX) and *Unknown* (the metadata could not be
@@ -330,7 +335,8 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   portable stage) and then a summary with sizes, sharing and skipped providers; the entry's size and *Precompiled* badge, and an
   open inspector of the package, are read again afterwards; *Show artifacts* on the result opens the inspector's *Artifacts* tab.
   *Precompile for other devices…* (context menu) opens a side panel for GPUs that are not in this machine (#251): known device
-  models the providers can describe (the CUDA models of `CudaKnownGpus`, e.g. `cuda:rtx-4090`) with the target machine's driver
+  models the providers can describe (the CUDA models of `CudaKnownGpus`, e.g. `cuda:rtx-4090`, and the Apple GPU families of the
+  Metal provider, e.g. `metal:apple7`, #252) with the target machine's driver
   version (empty = the oldest the provider supports) and its optional components (cuBLASLt, which puts `library_gemm` into the
   profiles of the models that can have it), and device profile JSON files exported on other machines (`sharplight-convert profile`;
   Vulkan GPUs need one, their code depends on the driver; files no provider of this Studio compiles for are refused when added).
@@ -349,7 +355,9 @@ the engine gains a kind, its card opens a page of its own, built from the shared
     (`TaskLoadOptions.ExpertReadDepth` / `ExpertPredictionLayers`, #497);
   - the **Reduced precision** opt-in;
   - **Matrix precision**: *Strict* (default), *Fast* (TF32-class) or *Full* (`TaskLoadOptions.MatrixPrecision`; the
-    `SHARPLIGHT_MATRIX_PRECISION` toggle still overrides it).
+    `SHARPLIGHT_MATRIX_PRECISION` toggle still overrides it);
+  - **Package graphs** (only for `.slm` packages, #688): *Automatic* (default), *Stored* or *Rebuild*
+    (`TaskLoadOptions.Adapter.PackageGraphs`, docs/model-format.md "Rebuilding packages"); other files send the default.
 
   Below the options, a memory estimate follows every change: the engine's footprint (weights, KV cache, activations) computed
   from the model's graph for these settings (`LlmModel.EstimateFootprint`, as the load sizes itself: with one slot the single-sequence
@@ -415,7 +423,15 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   - *Weights*: name, type, shape, bits per element, size and offset, sortable and filterable, with totals per type.
   - *Artifacts*: the precompilation stages per provider (portable code per device profile, device code per device and driver),
     and every precompiled set with what it was built for (code target, features, limits, device name and identity, driver, kernel
-    ABI), its entries (key, content hash, size, offset) and where it sits in the file.
+    ABI), its entries (key, content hash, size, offset) and where it sits in the file. *Check on this machine* (#686) opens each
+    device of this machine that keeps precompiled code (the GPU providers) for a moment and compares the stored sets with it
+    (`ArtifactCompatibility.Check`, nothing compiled): per device how many sets it uses and whether a load would compile kernels or
+    device code (each target's outlook in the row's tooltip), per set *Used by …*, *Stale on …* (a warning badge; the selected set
+    lists every device with the differing descriptor keys: driver or OS build, kernel ABI, compiler) or *Not used on this machine*.
+    *Prune N stale sets* removes the sets that are stale on a checked device and used by none (`ArtifactCompatibility.StaleModelSets`
+    + `ModelPackage.RemoveArtifactSets`; sets for other GPUs are kept) and, with *Compact afterwards* (on by default), rewrites the
+    file without them; it is refused while the model is resident or being precompiled. The inspector then reads the package again
+    and checks it once more. Precompile again to replace what was pruned.
   - *Metadata*: the definition's properties and metadata, filterable, with the full value of the selected entry.
   - *Sections*: the whole file in offset order (header, every section, the section table and unused gaps). Sections of a kind
     this version does not know are listed raw with their size and offset; the other sections still open.
@@ -924,8 +940,8 @@ needed), as [Velopack](https://velopack.io) packages:
 | macOS | `.pkg` installer (the `.app` bundle) | zip |
 
 The macOS and Windows packages are not signed yet (Windows SmartScreen and macOS Gatekeeper warn on first start); signing hooks are in
-`packaging/pack-studio.sh` and `.github/workflows/studio.yml`. On macOS the Vulkan provider needs MoltenVK, which is not part of
-the package yet, so the app runs on the CPU provider.
+`packaging/pack-studio.sh` and `.github/workflows/studio.yml`. On macOS the app runs the Metal and CPU providers; MoltenVK
+(which the Vulkan provider needs there) is not part of the package (#661, docs/macos.md).
 
 **CUDA.** The Linux packages (x64 and ARM64) and the Windows x64 packages include the CUDA execution provider (`Sharplight.Cuda`) and NVIDIA's runtime
 compiler (NVRTC, redistributed under the CUDA Toolkit EULA, `Sharplight.Cuda.Runtime`) with the floating-point headers it compiles against, NVIDIA's
@@ -1195,8 +1211,8 @@ packages in both themes.
 - **Fit estimates.** The load panel's estimate is the engine's own, but free memory can change before the load (other
   applications; the figures are read again every 5 seconds while the panel is open). Its activation figure is the engine's upper bound
   for the prompt batch (one logits row for a single-sequence session, 1.1 GiB for Gemma 4 31B at 512 rows, of which a load holds 0.3 GiB on CUDA (#187) and 0.4 GiB on Vulkan (#441); a row per slot and draft
-  token with several slots). Download badges are approximate: they know the file sizes and, where readable, the attention dimensions, not
-  the exact graph. The feed's memory figures are the single-sequence session's (window rings for sliding-window layers) in packages built
+  token with several slots). Download badges are approximate (the file sizes and, where readable, the attention dimensions, not
+  the exact graph), except for GGUF variants sized from their fetched header (#666), which get the engine's figures. The feed's memory figures are the single-sequence session's (window rings for sliding-window layers) in packages built
   after #30; older packages carry the plain graph's (a row per position in every cache), which overstates sliding-window models (Gemma 4,
   gpt-oss). With several slots the window layers share a pool sized per slot like the session's rings, so the per-slot figure is close but not exact.
 - **KV cache types.** F16, Q8_0, Q4_0 and F32 are offered on every device; quantized caches have kernels on the CPU, Vulkan and CUDA

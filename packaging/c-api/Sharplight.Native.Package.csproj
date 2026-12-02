@@ -1,0 +1,59 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The NuGet package `Sharplight.Native`: the C API library of every runtime (docs/c-api.md "Distribution"), packed from the release
+    packages that packaging/c-api/package.sh laid out on each runtime's own runner (.github/workflows/c-api.yml):
+
+      runtimes/<rid>/native/      the library and Slang (what a .NET or MSBuild consumer copies next to its output)
+      build/native/include/       sharplight.h
+      build/native/lib/<win-rid>/ the import library Sharplight.Native.lib of win-x64 / win-arm64 (link time only)
+
+    dotnet pack packaging/c-api/Sharplight.Native.Package.csproj -c Release -p:CApiPackages=<folder with sharplight-c-*-<rid>/> -o out
+    Every runtime must be there unless -p:CApiRequireAllRuntimes=false (local checks). Not in Sharplight.slnx: it needs the five builds.
+  -->
+  <PropertyGroup>
+    <PackageId>Sharplight.Native</PackageId>
+    <Description>Sharplight's C API: a native library with a C header (sharplight.h) for hosts in C, C++, Rust and other languages. No .NET runtime, JIT or ICU needed. linux-x64, linux-arm64 (glibc 2.34+), osx-arm64 (Metal, CPU), win-x64, win-arm64.</Description>
+    <PackageTags>$(PackageTags);c-api;native;ffi</PackageTags>
+    <IsPackable>true</IsPackable>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <IncludeSymbols>false</IncludeSymbols>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <IsAotCompatible>false</IsAotCompatible>
+    <!-- NU5128: no lib/ folder, by design (no managed assembly). -->
+    <NoWarn>$(NoWarn);NU5128</NoWarn>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
+    <CApiPackages Condition="'$(CApiPackages)' == ''">$(MSBuildThisFileDirectory)../../artifacts/c-api</CApiPackages>
+    <CApiRequireAllRuntimes Condition="'$(CApiRequireAllRuntimes)' == ''">true</CApiRequireAllRuntimes>
+  </PropertyGroup>
+  <ItemGroup>
+    <CApiLinuxX64 Include="$(CApiPackages)/sharplight-c-*-linux-x64/lib/*" />
+    <CApiLinuxArm64 Include="$(CApiPackages)/sharplight-c-*-linux-arm64/lib/*" />
+    <CApiOsxArm64 Include="$(CApiPackages)/sharplight-c-*-osx-arm64/lib/*" />
+    <CApiWinX64 Include="$(CApiPackages)/sharplight-c-*-win-x64/lib/*" Exclude="$(CApiPackages)/sharplight-c-*-win-x64/lib/*.lib" />
+    <CApiWinX64ImportLibrary Include="$(CApiPackages)/sharplight-c-*-win-x64/lib/*.lib" />
+    <CApiWinArm64 Include="$(CApiPackages)/sharplight-c-*-win-arm64/lib/*" Exclude="$(CApiPackages)/sharplight-c-*-win-arm64/lib/*.lib" />
+    <CApiWinArm64ImportLibrary Include="$(CApiPackages)/sharplight-c-*-win-arm64/lib/*.lib" />
+    <None Include="@(CApiLinuxX64)" Pack="true" PackagePath="runtimes/linux-x64/native/%(Filename)%(Extension)" />
+    <None Include="@(CApiLinuxArm64)" Pack="true" PackagePath="runtimes/linux-arm64/native/%(Filename)%(Extension)" />
+    <None Include="@(CApiOsxArm64)" Pack="true" PackagePath="runtimes/osx-arm64/native/%(Filename)%(Extension)" />
+    <None Include="@(CApiWinX64)" Pack="true" PackagePath="runtimes/win-x64/native/%(Filename)%(Extension)" />
+    <None Include="@(CApiWinX64ImportLibrary)" Pack="true" PackagePath="build/native/lib/win-x64/%(Filename)%(Extension)" />
+    <None Include="@(CApiWinArm64)" Pack="true" PackagePath="runtimes/win-arm64/native/%(Filename)%(Extension)" />
+    <None Include="@(CApiWinArm64ImportLibrary)" Pack="true" PackagePath="build/native/lib/win-arm64/%(Filename)%(Extension)" />
+    <None Include="../../src/Sharplight.Native/include/sharplight.h" Pack="true" PackagePath="build/native/include/" />
+    <None Include="README.md;THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" />
+    <None Include="licenses/*" Pack="true" PackagePath="licenses/" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" />
+    <None Include="../../apps/Sharplight.Studio/Assets/Icons/sharplight-studio-128.png" Pack="true" PackagePath="/icon.png" />
+  </ItemGroup>
+  <Target Name="CheckCApiRuntimes" BeforeTargets="GenerateNuspec">
+    <Error Condition="'$(CApiRequireAllRuntimes)' == 'true' And '@(CApiLinuxX64)' == ''" Text="No linux-x64 package (sharplight-c-*-linux-x64/lib) in $(CApiPackages)." />
+    <Error Condition="'$(CApiRequireAllRuntimes)' == 'true' And '@(CApiLinuxArm64)' == ''" Text="No linux-arm64 package (sharplight-c-*-linux-arm64/lib) in $(CApiPackages)." />
+    <Error Condition="'$(CApiRequireAllRuntimes)' == 'true' And '@(CApiOsxArm64)' == ''" Text="No osx-arm64 package (sharplight-c-*-osx-arm64/lib) in $(CApiPackages)." />
+    <Error Condition="'$(CApiRequireAllRuntimes)' == 'true' And ('@(CApiWinX64)' == '' Or '@(CApiWinX64ImportLibrary)' == '')" Text="No win-x64 package (sharplight-c-*-win-x64/lib) in $(CApiPackages)." />
+    <Error Condition="'$(CApiRequireAllRuntimes)' == 'true' And ('@(CApiWinArm64)' == '' Or '@(CApiWinArm64ImportLibrary)' == '')" Text="No win-arm64 package (sharplight-c-*-win-arm64/lib) in $(CApiPackages)." />
+  </Target>
+</Project>

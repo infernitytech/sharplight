@@ -67,6 +67,8 @@ internal sealed class PackageReport(PackageInfo info, TextWriter output)
             output.WriteLine($"  component {component.Role}{(parts.Count > 0 ? ": " + string.Join("; ", parts) : "")}");
         }
 
+        WriteBuildRecord(definition.BuildRecord);
+
         foreach (var graph in definition.Graphs)
         {
             output.WriteLine($"  graph {graph.Name}: {graph.NodeCount} nodes, {graph.WeightCount} weights ({ByteSize.Format(graph.WeightBytes)}), {graph.StateCount} states");
@@ -87,6 +89,26 @@ internal sealed class PackageReport(PackageInfo info, TextWriter output)
 
         WriteValues("Properties", definition.Properties);
         WriteValues("Metadata", definition.Metadata);
+    }
+
+    private void WriteBuildRecord(Models.ModelBuildRecord? record)
+    {
+        if (record is null)
+        {
+            output.WriteLine("Build: no build record (written before Sharplight stored one; rebuild tries the primary source alone)");
+            return;
+        }
+
+        string engine = record.EngineVersion.Length > 0 ? record.EngineVersion : "unknown engine";
+        output.WriteLine($"Build: {engine}, builder revision {record.BuilderRevision} (current {Models.ModelBuildRecord.CurrentBuilderRevision}), "
+            + $"KV cache {record.KvCacheType}, context {(record.ContextLength > 0 ? record.ContextLength.ToString(System.Globalization.CultureInfo.InvariantCulture) : "the model's own")}, "
+            + (record.IsRebuildable ? "rebuildable" : $"not rebuildable: {record.NotRebuildableReason ?? "no sources"}"));
+        foreach (var source in record.Sources)
+        {
+            string role = source.Role.Length > 0 ? source.Role : "primary";
+            string missing = source.MissingWeights.Count > 0 ? $", {source.MissingWeights.Count} source weight(s) not kept" : "";
+            output.WriteLine($"  source {role}: {source.Format} {source.Architecture}, {source.Weights.Count} weights{missing}");
+        }
     }
 
     private void WriteValues(string title, IReadOnlyDictionary<string, object> values)
@@ -123,6 +145,11 @@ internal sealed class PackageReport(PackageInfo info, TextWriter output)
     private void WriteArtifactSets(bool listEntries)
     {
         output.WriteLine();
+        foreach (var set in info.UnreadableArtifactSets)
+        {
+            output.WriteLine($"Artifact set {set.Id} cannot be read by this version and is skipped at load ({ByteSize.Format(set.Length)}): {set.Reason}");
+        }
+
         if (info.ArtifactSets.Count == 0)
         {
             output.WriteLine("Artifact sets: none (kernels are compiled at load)");

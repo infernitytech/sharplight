@@ -36,6 +36,8 @@ internal static class SectionViews
             InspectorTab.Weights, true),
         ["WCBK"] = new("Weight codebooks", "Per codebook-quantized weight, its code, codebook and scale tensors (the dense weight is decoded from them); absent when there are none.",
             InspectorTab.Weights, true),
+        ["BILD"] = new("Build record", "What the graphs were built from and with (source metadata, weight names, KV cache type, context, builder revision), "
+            + "so a newer Sharplight can rebuild them from the stored weights; absent in older packages.", InspectorTab.Overview, true),
         [TableKind] = new("Section table", "Kind, name, offset and length of every section; written last.", InspectorTab.Sections, true),
         [UnusedKind] = new("Unused", "Bytes no section covers: alignment padding, or superseded sets and old tables that compacting removes.",
             InspectorTab.Sections, true),

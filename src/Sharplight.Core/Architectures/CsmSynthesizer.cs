@@ -135,14 +135,14 @@ internal sealed class CsmSynthesizer : ISpeechSynthesizer
                 if (frames.Count - decoded >= StreamFrames)
                 {
                     int end = frames.Count;
-                    yield return await Task.Run(() => DecodeSlice(frames, decoded, end, Math.Min(CsmAdapter.CodecContextFrames, decoded)), cancellationToken).ConfigureAwait(false);
+                    yield return await Task.Run(() => DecodeSlice(frames, decoded, end, Math.Min(CsmAdapter.CodecContextFrames, decoded), cancellationToken), cancellationToken).ConfigureAwait(false);
                     decoded = end;
                 }
             }
 
             if (frames.Count > decoded)
             {
-                yield return await Task.Run(() => DecodeSlice(frames, decoded, frames.Count, Math.Min(CsmAdapter.CodecContextFrames, decoded)), cancellationToken).ConfigureAwait(false);
+                yield return await Task.Run(() => DecodeSlice(frames, decoded, frames.Count, Math.Min(CsmAdapter.CodecContextFrames, decoded), cancellationToken), cancellationToken).ConfigureAwait(false);
             }
         }
         finally
@@ -260,14 +260,14 @@ internal sealed class CsmSynthesizer : ISpeechSynthesizer
         {
             cancellationToken.ThrowIfCancellationRequested();
             int end = Math.Min(frames.Count, start + CsmAdapter.CodecChunkFrames);
-            samples.AddRange(DecodeSlice(frames, start, end, Math.Min(CsmAdapter.CodecContextFrames, start)).Samples.Span);
+            samples.AddRange(DecodeSlice(frames, start, end, Math.Min(CsmAdapter.CodecContextFrames, start), cancellationToken).Samples.Span);
         }
 
         return new AudioBuffer(samples.ToArray(), SampleRate);
     }
 
     /// <summary>Decodes frames <c>[first, end)</c> with <paramref name="context"/> frames before them whose audio is dropped.</summary>
-    private AudioBuffer DecodeSlice(IReadOnlyList<int[]> frames, int first, int end, int context)
+    private AudioBuffer DecodeSlice(IReadOnlyList<int[]> frames, int first, int end, int context, CancellationToken cancellationToken)
     {
         int start = first - context;
         int count = end - start;
@@ -276,7 +276,7 @@ internal sealed class CsmSynthesizer : ISpeechSynthesizer
             return new AudioBuffer(ReadOnlyMemory<float>.Empty, SampleRate);
         }
 
-        _codec ??= _model.CompileComponent(CsmAdapter.CodecRole, AudioCodecGraphs.DecodeGraph);
+        _codec ??= _model.CompileComponent(CsmAdapter.CodecRole, AudioCodecGraphs.DecodeGraph, null, cancellationToken);
         var mask = new float[_codebooks];
         mask.AsSpan().Fill(1f);
         _codec.SetInput<float>(Input(AudioCodecGraphs.MaskInput), mask);

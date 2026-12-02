@@ -1,6 +1,7 @@
 name: macOS and ARM64
 
-# macOS (docs/macos.md): Apple Silicon through the bundled MoltenVK, the ARM64 (NEON) CPU kernels, and the Sharplight
+# macOS (docs/macos.md): Apple Silicon through Metal and the opt-in MoltenVK (the CLI builds here pass
+# -p:SharplightBundleMoltenVK=true, Sharplight.Vulkan.Tests references it on macOS; #661), the ARM64 (NEON) CPU kernels, and the Sharplight
 # Studio .app bundle. Runs on pushes to main (and macos/* branches) that touch the Metal provider, the bundled MoltenVK, the CPU
 # kernels or this workflow, once a week on main (kernel library and lowering changes reach Metal / MoltenVK through it), and by
 # hand. Runs of one ref never overlap: a newer push waits for the running one instead of cancelling it (the jobs take hours, and
@@ -15,9 +16,11 @@ on:
     paths:
       - 'src/Sharplight.Metal/**'
       - 'src/Sharplight.Vulkan.MoltenVK/**'
+      - 'Directory.Build.targets'
       - 'src/Sharplight.Cpu/**'
       - 'tests/Sharplight.Families.Tests/WindowKvParityTests.cs'
       - '.github/workflows/macos.yml'
+      - 'tools/aot-check/**'
   schedule:
     - cron: '17 3 * * 0'
   workflow_dispatch:
@@ -74,7 +77,7 @@ jobs:
           dotnet build tests/Sharplight.Metal.Tests -c Release
           dotnet build tests/Sharplight.Vulkan.Tests -c Release
           dotnet build tests/Sharplight.Families.Tests -c Release
-          dotnet build samples/Sharplight.Cli -c Release
+          dotnet build samples/Sharplight.Cli -c Release -p:SharplightBundleMoltenVK=true
 
       - name: Devices and features
         run: dotnet samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll --devices
@@ -253,6 +256,69 @@ jobs:
           path: ${{ runner.temp }}/*.xml
           if-no-files-found: ignore
 
+  # NativeAOT on osx-arm64 (docs/native-aot.md, #657): tools/aot-check publishes the executable rooting every library under src/ and the
+  # sharplight CLI for osx-arm64, fails on any IL2xxx / IL3xxx warning, signs them ad hoc with the hardened runtime and without
+  # com.apple.security.cs.allow-jit (tools/aot-check/codesign.sh), then loads a small chat model on Metal and on the CPU and checks the
+  # HTTP endpoints (health, models, metrics, chat plain / streamed / json_schema, Anthropic messages). Runs in parallel with the
+  # other jobs.
+  aot:
+    name: macOS arm64 NativeAOT (Metal, CPU, hardened runtime)
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      RID: osx-arm64
+      AOT_CODESIGN: ${{ github.workspace }}/tools/aot-check/hardened-runtime.entitlements
+      AOT_MODEL_URL: https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q8_0.gguf
+      AOT_MODEL_SHA256: 5a1395716f7913741cc51d98581b9b1228d80987a9f7d3664106742eb06bba83
+      SHARPLIGHT_COMPILATION_CACHE: ${{ github.workspace }}/.aot-kernel-cache
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Cache the NativeAOT check model
+        id: aot-model-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/aot-model
+          key: aot-model-${{ env.AOT_MODEL_SHA256 }}
+
+      - name: NativeAOT check model
+        if: steps.aot-model-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/aot-model"
+          tools/aot-check/ci-step.sh model curl -fsSL --retry 3 -o "$RUNNER_TEMP/aot-model/model.gguf" "$AOT_MODEL_URL"
+          echo "$AOT_MODEL_SHA256  $RUNNER_TEMP/aot-model/model.gguf" > "$RUNNER_TEMP/aot-model.sha256"
+          tools/aot-check/ci-step.sh model-sha256 shasum -a 256 -c "$RUNNER_TEMP/aot-model.sha256"
+
+      # Every step reports itself as an `aot-step` annotation (time, or the failure's lines), readable without a token:
+      # bench/arm64/read_ci_results.py --aot (#685).
+      - name: NativeAOT check (Metal, CPU)
+        timeout-minutes: 40
+        run: tools/aot-check/ci-step.sh check tools/aot-check/run.sh "$RUNNER_TEMP/aot-model/model.gguf" metal cpu
+
+      # The CLI traces a completion on the CPU and serves the model on Metal.
+      - name: NativeAOT CLI (Metal)
+        if: success() || failure()
+        timeout-minutes: 40
+        run: tools/aot-check/ci-step.sh cli tools/aot-check/cli.sh "$RUNNER_TEMP/aot-model/model.gguf" --provider metal
+
+      # Diagnostics (#685): the hardened runtime without any entitlement (AOT_CODESIGN=none), i.e. with library validation. The kernel
+      # cache is new here, so Metal compiles its kernels with Slang (libslang-compiler.dylib, signed ad hoc). If this passes, the
+      # check needs no disable-library-validation; if it fails with "code signature ... not valid for use in process", it does.
+      - name: NativeAOT check with library validation (diagnostics)
+        if: success() || failure()
+        continue-on-error: true
+        timeout-minutes: 30
+        env:
+          AOT_CODESIGN: none
+          SHARPLIGHT_COMPILATION_CACHE: ${{ runner.temp }}/aot-kernel-cache-lv
+        run: tools/aot-check/ci-step.sh library-validation tools/aot-check/run.sh "$RUNNER_TEMP/aot-model/model.gguf" metal
+
   # Metal against MoltenVK against llama.cpp's Metal backend (built here at a pinned release) on the models of docs/benchmarks.md:
   # prefill of 512 tokens and decode (llama-bench pp512 / tg128). Runs in parallel with the metal job.
   metal-bench:
@@ -272,7 +338,7 @@ jobs:
           dotnet-version: '11.0.x'
 
       - name: Build
-        run: dotnet build samples/Sharplight.Cli -c Release
+        run: dotnet build samples/Sharplight.Cli -c Release -p:SharplightBundleMoltenVK=true
 
       - name: Restore the kernel cache
         if: success() || failure()
@@ -354,7 +420,7 @@ jobs:
         run: |
           dotnet build tests/Sharplight.Cpu.Tests -c Release
           dotnet build tests/Sharplight.Vulkan.Tests -c Release
-          dotnet build samples/Sharplight.Cli -c Release
+          dotnet build samples/Sharplight.Cli -c Release -p:SharplightBundleMoltenVK=true
 
       - name: Bundled MoltenVK
         run: |
@@ -628,7 +694,7 @@ jobs:
       - name: Build
         timeout-minutes: 20
         run: |
-          dotnet build samples/Sharplight.Cli -c Release
+          dotnet build samples/Sharplight.Cli -c Release -p:SharplightBundleMoltenVK=true
           dotnet build tests/Sharplight.Cpu.Tests -c Release
 
       - name: Devices and features (MoltenVK)
@@ -1066,7 +1132,11 @@ jobs:
         run: |
           app="artifacts/studio/Sharplight Studio.app"
           plutil -lint "$app/Contents/Info.plist"
-          ls -l "$app/Contents/MacOS/sharplight-studio" "$app/Contents/Frameworks/libMoltenVK.dylib" "$app/Contents/Resources/sharplight-studio.icns"
+          ls -l "$app/Contents/MacOS/sharplight-studio" "$app/Contents/Resources/sharplight-studio.icns"
+          # Metal + CPU only (#661): MoltenVK must not come along.
+          if find "$app" -iname '*MoltenVK*' | grep -q .; then
+            echo "::error title=moltenvk::the app bundle carries MoltenVK"; find "$app" -iname '*MoltenVK*'; exit 1
+          fi
           "$app/Contents/MacOS/sharplight-studio" --version
 
       # pack-studio.sh publishes with the native audio library and Sharplight's FFmpeg (SharplightRequireFfmpeg=true), which studio.yml
@@ -1093,7 +1163,7 @@ jobs:
           native/ffmpeg/build.sh osx-arm64 --jobs "$(sysctl -n hw.ncpu)"
           native/ffmpeg/verify.sh native/ffmpeg/out osx-arm64
 
-      # The release track's Velopack package (studio.yml, packaging/pack-studio.sh) with MoltenVK inside. On failure the tail of the
+      # The release track's Velopack package (studio.yml, packaging/pack-studio.sh), Metal + CPU without MoltenVK (#661). On failure the tail of the
       # output becomes an ::error annotation (title "velopack"), readable without a token like the test annotations
       # (bench/arm64/read_ci_results.py --velopack).
       - name: Velopack package (pack-studio.sh)
@@ -1109,7 +1179,12 @@ jobs:
             zip=$(ls artifacts/velopack/*Portable*.zip | head -1)
             echo "portable zip: $zip"
             unzip -l "$zip" > "$RUNNER_TEMP/velopack-zip.txt"
-            for f in '/libMoltenVK.dylib$' '/LICENSE-MoltenVK.txt$' '/MacOS/sharplight-studio$' '/libsharplight_audio.dylib$' '/libavcodec[.0-9]*dylib$'; do
+            if grep -qiE 'moltenvk' "$RUNNER_TEMP/velopack-zip.txt"; then
+              echo "the portable zip carries MoltenVK (#661):"
+              grep -iE 'moltenvk' "$RUNNER_TEMP/velopack-zip.txt"
+              exit 1
+            fi
+            for f in '/MacOS/sharplight-studio$' '/libsharplight_audio.dylib$' '/libavcodec[.0-9]*dylib$'; do
               if ! grep -qE "$f" "$RUNNER_TEMP/velopack-zip.txt"; then
                 echo "the portable zip has no file matching $f:"
                 cat "$RUNNER_TEMP/velopack-zip.txt"

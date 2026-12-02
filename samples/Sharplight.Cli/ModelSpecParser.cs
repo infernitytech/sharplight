@@ -71,6 +71,9 @@ internal static class ModelSpecParser
                 case "precision":
                     model.MatrixPrecision = Enum.Parse<Runtime.MatrixPrecision>(value, ignoreCase: true);
                     break;
+                case "package-graphs":
+                    model.PackageGraphs = Enum.Parse<Models.PackageGraphs>(value, ignoreCase: true);
+                    break;
                 case "expert-read-depth":
                     model.ExpertReadDepth = int.Parse(value, CultureInfo.InvariantCulture);
                     break;

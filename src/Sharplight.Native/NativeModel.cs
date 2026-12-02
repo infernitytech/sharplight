@@ -1,0 +1,34 @@
+using Sharplight.Hosting;
+
+namespace Sharplight.Native;
+
+/// <summary>
+/// What a model handle stands for: the model's options and, while it is loaded (or loading), its registration in the engine's model host
+/// under <see cref="Name"/>. Its state is changed by <see cref="NativeEngine"/> only.
+/// </summary>
+/// <param name="engine">The engine's handle.</param>
+/// <param name="name">The unique name it is registered under.</param>
+/// <param name="options">The model's options.</param>
+internal sealed class NativeModel(nint engine, string name, HostedModelOptions options)
+{
+    /// <summary>The engine's handle.</summary>
+    public nint Engine { get; } = engine;
+
+    /// <summary>The name in the model host.</summary>
+    public string Name { get; } = name;
+
+    /// <summary>The options it is registered with.</summary>
+    public HostedModelOptions Options { get; } = options;
+
+    /// <summary>Guards the registration.</summary>
+    public Lock Gate { get; } = new();
+
+    /// <summary>Registered in the host (loading or loaded); it then holds a device use.</summary>
+    public bool Registered { get; set; }
+
+    /// <summary>Why the last load failed, until the next load starts.</summary>
+    public string? LastError { get; set; }
+
+    /// <summary>Where it was loaded last.</summary>
+    public string? LastDevice { get; set; }
+}

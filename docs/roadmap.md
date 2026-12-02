@@ -526,7 +526,8 @@ time; decode of a single sequence is unchanged. Open: expert products run the f3
 
 Target: Sharplight as an on-device runtime on Android (arm64), first for ONNX models on the CPU, where the desktop CPU provider
 already runs at 0.62-1.53x onnxruntime's time (§98), then small LLMs. The competitor there is onnxruntime Mobile with XNNPACK and
-llama.cpp's ARM CPU and Adreno OpenCL backends. Not started.
+llama.cpp's ARM CPU and Adreno OpenCL backends. Status and open steps: [android.md](android.md) (#32: the CPU and Vulkan providers
+read Android's kernel files and loader, big.LITTLE-aware default threads; no Android build, sample or device run yet).
 
 - **Runtime**: Core, importers and the CPU and Vulkan providers built for `android-arm64` (.NET for Android, NativeAOT for size and
   startup); a small sample app.
@@ -546,7 +547,8 @@ llama.cpp's ARM CPU and Adreno OpenCL backends. Not started.
 - Re-quantizing `.slm` weights without the source: done (`sharplight-convert quantize`, #44; llama.cpp mixes such as Q4_K_M, importance matrices from `llama-imatrix`, Q2_K / Q3_K / IQ4_NL / IQ4_XS encoders, #245). Open: an engine-side calibration pass that collects the importance matrix itself, IQ2 / IQ3 encoders.
 - Offline compilation for devices not present: portable code for any exported or shipped profile (Vulkan, CUDA, Metal), and
   profiles of known NVIDIA GPU models built without the device (`IKnownDeviceCatalog`, `precompile --profile cuda:rtx-4090`, #34).
-  Open: driver-independent cubins compiled offline for a known model's real architecture, known Apple GPU families for Metal,
+  Known Apple GPU families for Metal: done (`precompile --profile metal:apple7`, #252).
+  Open: driver-independent cubins compiled offline for a known model's real architecture,
   choosing a known device in Studio's precompile dialog (follow-up issues of #34).
 - `vkCreateDevice` failures when tests create devices in parallel: done (#35). Device creation and teardown are serialized
   process-wide and transient failures are retried (`VulkanDevice.CreateDeviceSerialized`,

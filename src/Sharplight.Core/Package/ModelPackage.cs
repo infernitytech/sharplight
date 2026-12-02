@@ -16,7 +16,7 @@ namespace Sharplight.Package;
 /// <para>Layout (little endian):</para>
 /// <code>
 /// header   (64 B)  magic "SHARPLM\0", u32 version, u32 header size, u64 section-table offset, u32 section count
-/// sections         DEFN (Sharplight IR), DESC (model description JSON, optional), WIDX (weight index), WDAT (weight bytes),
+/// sections         DEFN (Sharplight IR), DESC (model description JSON, optional), BILD (build record, optional), WIDX (weight index), WDAT (weight bytes),
 ///                  WLAY / WACT / WCBK (facts and codebook forms of weights, optional), ATCH (one per attachment, optional), ARTS (one per artifact set; KSET in version 1)
 /// table            per section: u32 kind, u32 name length, u64 offset, u64 length, UTF-8 name
 /// </code>
@@ -75,6 +75,11 @@ public static class ModelPackage
                 description.Validate(definition);
                 sections.Add(PackageWriter.WriteSection(fs, PackageSectionKind.Description, DescriptionSectionName,
                     w => w.Write(Encoding.UTF8.GetBytes(description.ToJson()))));
+            }
+
+            if (definition.BuildRecord is { } buildRecord)
+            {
+                sections.Add(PackageWriter.WriteSection(fs, PackageSectionKind.BuildRecord, "", w => BuildRecordCodec.Write(w, buildRecord)));
             }
 
             // Every weight of the definition plus any the graphs reference beyond it (e.g. auxiliary files).
@@ -220,7 +225,8 @@ public static class ModelPackage
 
     /// <summary>
     /// Reads every artifact set of a package (including version 1 kernel sets, with their synthesized <see cref="ArtifactTiers.Mixed"/>
-    /// descriptor) into memory, oldest first, e.g. to store them again with a converted model (<see cref="Save"/>).
+    /// descriptor) into memory, oldest first, e.g. to store them again with a converted model (<see cref="Save"/>). Sets this version
+    /// cannot decode (<see cref="PackageInfo.UnreadableArtifactSets"/>) are left out.
     /// </summary>
     /// <param name="path">The existing package.</param>
     /// <exception cref="InvalidDataException">The file is not a supported package.</exception>
@@ -233,9 +239,14 @@ public static class ModelPackage
         foreach (var section in sections.Where(s => s.IsArtifactSet))
         {
             fs.Seek(section.Offset, SeekOrigin.Begin);
-            var directory = ArtifactSetCodec.ReadDirectory(reader, section);
+            // A set this version cannot decode cannot be stored again either: it is left behind, as loads skip it.
+            if (!ArtifactSetCodec.TryReadDirectory(reader, section, out var directory, out _))
+            {
+                continue;
+            }
+
             var set = new CompilationCache(directory.Descriptor);
-            foreach (var (key, offset, length) in directory.Entries)
+            foreach (var (key, offset, length) in directory!.Entries)
             {
                 var bytes = new byte[length];
                 fs.Seek(offset, SeekOrigin.Begin);
@@ -259,7 +270,21 @@ public static class ModelPackage
     /// <returns>The number of sets removed.</returns>
     /// <exception cref="InvalidDataException">The file is not a supported package.</exception>
     public static int Strip(string path, string? provider = null, string? tier = null)
+        => RemoveArtifactSets(path, (_, descriptor) => (provider is null || ArtifactDescriptor.Get(descriptor, ArtifactDescriptorKeys.Provider) == provider)
+            && (tier is null || ArtifactDescriptor.Get(descriptor, ArtifactDescriptorKeys.Tier) == tier));
+
+    /// <summary>
+    /// Removes the artifact sets <paramref name="remove"/> selects by rewriting only the section table, like <see cref="Strip"/>; e.g. the
+    /// stale sets of <see cref="ArtifactCompatibility.StaleModelSets"/> (<c>sharplight-convert prune</c>).
+    /// </summary>
+    /// <param name="path">The existing package.</param>
+    /// <param name="remove">Gets a set's id (section name, <see cref="ArtifactSetInfo.Id"/>) and descriptor (for a set this version cannot decode,
+    /// what its id names: <see cref="UnreadableArtifactSetInfo.Descriptor"/>); true removes it.</param>
+    /// <returns>The number of sets removed.</returns>
+    /// <exception cref="InvalidDataException">The file is not a supported package.</exception>
+    public static int RemoveArtifactSets(string path, Func<string, IReadOnlyDictionary<string, string>, bool> remove)
     {
+        ArgumentNullException.ThrowIfNull(remove);
         using var fs = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
         var (_, sections) = ReadHeader(fs);
         var reader = new BinaryReader(fs, Encoding.UTF8, leaveOpen: true);
@@ -267,9 +292,11 @@ public static class ModelPackage
         foreach (var section in sections.Where(s => s.IsArtifactSet))
         {
             fs.Seek(section.Offset, SeekOrigin.Begin);
-            var descriptor = ArtifactSetCodec.ReadDirectory(reader, section).Descriptor;
-            if ((provider is null || ArtifactDescriptor.Get(descriptor, ArtifactDescriptorKeys.Provider) == provider)
-                && (tier is null || ArtifactDescriptor.Get(descriptor, ArtifactDescriptorKeys.Tier) == tier))
+            // Sets this version cannot decode are selected by what their id names (provider, tier, kind).
+            var descriptor = ArtifactSetCodec.TryReadDirectory(reader, section, out var directory, out _)
+                ? directory!.Descriptor
+                : ArtifactSetCodec.DescriptorFromId(section);
+            if (remove(section.Name, descriptor))
             {
                 removed.Add(section);
             }
@@ -282,6 +309,17 @@ public static class ModelPackage
 
         return removed.Count;
     }
+
+    /// <summary>
+    /// Checks a package's artifact sets (and the device's artifact store) against an opened device without reading entries: which sets it
+    /// uses, which are stale and why, and what a load would compile (<see cref="ArtifactCompatibility"/>).
+    /// </summary>
+    /// <param name="path">The package.</param>
+    /// <param name="device">An opened device.</param>
+    /// <param name="includeStore">Whether to check the device's artifact store too.</param>
+    /// <exception cref="InvalidDataException">The file is not a supported package.</exception>
+    public static ArtifactCompatibilityReport CheckArtifacts(string path, IComputeDevice device, bool includeStore = true)
+        => ArtifactCompatibility.Check(device, ModelPackageReader.Open(path).ArtifactSets.Select(s => s.Descriptor), includeStore);
 
     /// <summary>
     /// Rewrites a package without dead space (superseded or stripped artifact sets, old section tables). The model part (definition,

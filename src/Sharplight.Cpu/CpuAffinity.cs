@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace Sharplight.Cpu;
 
 /// <summary>
-/// Optional pinning of <see cref="CpuThreadPool"/> workers (<c>SHARPLIGHT_CPU_PIN</c>, Linux only; #622, benchmarks §285.1). Worker i
+/// Optional pinning of <see cref="CpuThreadPool"/> workers (<c>SHARPLIGHT_CPU_PIN</c>, Linux and Android; #622, benchmarks §285.1). Worker i
 /// (participant i + 1) gets the (i + 1)-th entry of a fixed order of the allowed CPUs: one hardware thread per physical core first, taken
 /// round robin over the last-level caches (so fewer threads than cores still use every CCD), SMT siblings after all cores. Participant p
 /// thus runs on the same core (<c>core</c>) or CCD (<c>cache</c>: the worker may move within its L3's CPUs) op after op, and its range of
@@ -27,7 +27,7 @@ internal static unsafe partial class CpuAffinity
     /// <summary>Pins the calling worker thread <paramref name="worker"/> per <see cref="Mode"/>; false when off or unsupported.</summary>
     public static bool PinWorker(int worker)
     {
-        if (Mode == 0 || !OperatingSystem.IsLinux() || s_sets.Value is not { Length: > 0 } sets)
+        if (Mode == 0 || !CpuTopology.HasLinuxKernel || s_sets.Value is not { Length: > 0 } sets)
         {
             return false;
         }

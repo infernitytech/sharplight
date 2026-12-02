@@ -112,12 +112,12 @@ trailing commas allowed, sizes as bytes or `"2G"`):
 | `onDemand` | also serve the models of the registered `IHostedModelResolver` |
 | `disabledFeatures` | device features no model may use (fallback testing, broken drivers) |
 | `cpuThreads` | threads of the CPU kernels (`DeviceOptions.Threads` of the CPU device the host opens, shared by its models and CPU offload; default one per logical processor or `SHARPLIGHT_CPU_THREADS`) |
-| `defaults` | per-model settings for models that do not set their own: device, context, batch rows, slots, paged KV cache (`kvCacheTokens`), KV type, CPU offload, experts on disk (`expertsOnDisk`, `expertReadDepth`, `expertPredictionLayers`, below), matrix precision (`matrixPrecision`, below), reduced precision, block-scaled FP8 (`blockScaledFp8`, below), queue limit, prefill chunk, step tokens (`stepTokens`, `minStepTokens`, `stepFloor`, `stepRowsPerSequence`, below), KV admission when the paged cache runs short (`kvAdmission`: `queue` or `preempt`, below), step shape buckets (`stepShapeBuckets`, below), n-gram and MTP speculation, projector, chat template, JSON format hint (`responseFormatHint`, below) |
+| `defaults` | per-model settings for models that do not set their own: device, context, batch rows, slots, paged KV cache (`kvCacheTokens`), KV type, CPU offload, experts on disk (`expertsOnDisk`, `expertReadDepth`, `expertPredictionLayers`, below), matrix precision (`matrixPrecision`, below), package graphs (`packageGraphs`, below), reduced precision, block-scaled FP8 (`blockScaledFp8`, below), queue limit, prefill chunk, step tokens (`stepTokens`, `minStepTokens`, `stepFloor`, `stepRowsPerSequence`, below), KV admission when the paged cache runs short (`kvAdmission`: `queue` or `preempt`, below), step shape buckets (`stepShapeBuckets`, below), n-gram and MTP speculation, projector, chat template, JSON format hint (`responseFormatHint`, below) |
 
 Per model: `name`, `path`, `kind` (`chat` default, `embedding`, `reranker`, `task` with `task` = the task kind; optional for `embedding` /
 `reranker`, see above), `device`,
 `contextLength`, `batchTokens`, `slots`, `kvCacheTokens`, `kvCacheType`, `projector`, `chatTemplate`, `responseFormatHint`, `auxiliary` (files by role),
-`lazy`, `pinned`, `cpuOffload`, `expertsOnDisk`, `expertCacheGiB`, `expertReadDepth`, `expertPredictionLayers`, `matrixPrecision`, `blockScaledFp8`, `idleTimeoutSeconds`, `workers` (segment workers for the later pipeline stages), `description`. `HostedModelSettings.Resolve` merges a model with the defaults.
+`lazy`, `pinned`, `cpuOffload`, `expertsOnDisk`, `expertCacheGiB`, `expertReadDepth`, `expertPredictionLayers`, `matrixPrecision`, `packageGraphs`, `blockScaledFp8`, `idleTimeoutSeconds`, `workers` (segment workers for the later pipeline stages), `description`. `HostedModelSettings.Resolve` merges a model with the defaults.
 
 `responseFormatHint` (defaults or per model, chat models, default `true`; #650): `false` leaves the JSON instruction of a
 `response_format` / `output_format` out of the system prompt (`ModelServiceOptions.ResponseFormatHint`); the grammar still enforces
@@ -130,6 +130,7 @@ Typed load options (#497; `TaskLoadOptions` properties of the same names, the to
 |---|---|---|
 | `matrixPrecision` (defaults or per model) | `strict` | products of f32-weight matmuls, convolutions and attention: `strict` as accurate as f32, `fast` TF32-class accuracy for speed (opt-in), `full` f32-accurate activations on f16 / bf16 weights too. `SHARPLIGHT_MATRIX_PRECISION` overrides it |
 | `expertReadDepth` (defaults or per model) | reader's own | with `expertsOnDisk`: reads of experts in flight at most (32 with io_uring, 8 threads; the store widens it up to 64 on high-latency storage, a depth set here is kept). `SHARPLIGHT_EXPERT_READ_DEPTH` overrides it |
+| `packageGraphs` (defaults or per model; `TaskLoadOptions.Adapter.PackageGraphs`, #688) | `auto` | what loading an `.slm` package does with its stored graphs: `auto` keeps them unless the load cannot use them (a KV cache type other than f16 they were not built with, a context across a long-RoPE switch: rebuilt, failing when the package cannot be) or an older builder made them (rebuilt when possible), `stored` always the stored graphs (what they cannot honour is logged), `rebuild` always rebuilt from the package's weights and metadata (fails when it cannot be). Other model files ignore it; docs/model-format.md "Rebuilding packages" |
 | `expertPredictionLayers` (defaults or per model) | `1` | with `expertsOnDisk`: routed layers ahead whose experts are predicted and read ahead: 0 none, 1 the next layer, 2 also the one after it (slow drives). `SHARPLIGHT_EXPERT_PREDICT` / `_AHEAD` override it |
 
 Engine defaults that changed on 2026-11-23 (all can be set back):
@@ -181,6 +182,13 @@ Over workers, `"microBatches": 2` (or the defaults' `microBatches`, `sharplight 
 scheduler lanes whose steps overlap on the stages (decode micro-batches, multinode.md; benchmarks §217). The default, 0, is automatic: one lane
 per pipeline stage over workers or several local GPUs while each lane keeps at least 16 slots, else fewer (one on a single device; benchmarks
 §274.1, §286); `1` forces one lane.
+
+A model whose device was lost (`LoadedModel.DeviceLost`, #668) is unloaded by the host at its next request or idle sweep, pinned or not;
+`ModelHostManager` then retires the lost device from the `DeviceInventory` (`ModelHostOptions.DeviceLost` → `DeviceInventory.Retire`), so the
+reload opens a new one. The requests that ran on it ended with `DeviceLostException` (HTTP 503); the model's status keeps the loss as its
+`error` until it loads again. Other models on the same device find out with their own next step, fail those requests and are reloaded the same
+way. Adopted models (`ModelHost.Adopt`) cannot be reloaded by the host: they stay and keep rejecting requests with the loss until their owner
+replaces them.
 
 The placement is decided each time a model loads, so `auto` follows the memory that is free at that moment. With `cpuOffload` a
 GPU placement gets the CPU as fallback for layers that do not fit. Chat models are sized exactly (`LlmModel.EstimateFootprint`);

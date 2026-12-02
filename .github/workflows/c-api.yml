@@ -1,0 +1,325 @@
+name: C API
+
+# The C API library (src/Sharplight.Native, docs/c-api.md) for every runtime it ships for, each built and tested on its own runner:
+#
+#   build (linux-x64, linux-arm64,         NativeAOT publish (fails on IL2xxx / IL3xxx; Linux against the glibc 2.27 sysroot of
+#          osx-arm64, win-x64, win-arm64)  tools/aot-check/sysroot.py with the runner's clang and lld, #697), the release package of the
+#                                          runtime (packaging/c-api/package.sh: include/, lib/, licenses; checks of the files and binaries:
+#                                          architecture, Linux at most GLIBC_MAX = 2.34, Slang's floor), then
+#                                          tools/c-api-check/run.sh against that package: smoke.c built with the header from another folder
+#                                          plans, prepares, loads (three threads), cancels, chats with a JSON schema, streams, warms up and
+#                                          unloads SmolLM2-135M-Instruct Q8_0 on every device of the runner (Linux: CPU and Vulkan on
+#                                          lavapipe, x64 and arm64; macOS: Metal and CPU, signed with the hardened runtime without allow-jit;
+#                                          Windows x64 and arm64: CPU),
+#                                          and the Rust sample (samples/c-api/rust) answers with the package
+#   floor (almalinux:9, ubuntu:22.04)      the linux-x64 package's smoke test on the CPU in the oldest userlands it supports (#706)
+#   nuget                                  the NuGet package Sharplight.Native (runtimes/<rid>/native) from the five packages
+#   publish (release/* pushes)             the archives as assets of the GitHub release v<version>, the NuGet package to nuget.org
+#   prerelease (main pushes)               the NuGet package to the GitHub Packages feed of the owner (docs/releasing.md)
+#
+# The build steps report themselves as `aot-step <rid> <step>` annotations (tools/aot-check/ci-step.sh), readable without a token:
+# bench/arm64/read_ci_results.py --workflow c-api.yml --aot.
+
+on:
+  push:
+    branches: [main, 'release/**']
+    paths-ignore: ['docs/**', 'bench/**', '**.md']
+  pull_request:
+    paths-ignore: ['docs/**', 'bench/**', '**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: c-api-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The chat model of the smoke test, as in ci.yml's NativeAOT checks.
+  AOT_MODEL_URL: https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q8_0.gguf
+  AOT_MODEL_SHA256: 5a1395716f7913741cc51d98581b9b1228d80987a9f7d3664106742eb06bba83
+
+jobs:
+  build:
+    name: build (${{ matrix.rid }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: linux-x64, os: ubuntu-24.04, devices: 'cpu vulkan' }
+          - { rid: linux-arm64, os: ubuntu-24.04-arm, devices: 'cpu vulkan' }
+          - { rid: osx-arm64, os: macos-15, devices: 'metal cpu' }
+          - { rid: win-x64, os: windows-latest, devices: 'cpu' }
+          - { rid: win-arm64, os: windows-11-arm, devices: 'cpu' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      RID: ${{ matrix.rid }}
+    outputs:
+      version: ${{ steps.nbgv.outputs.NuGetPackageVersion }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Nerdbank.GitVersioning needs the history
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Version
+        id: nbgv
+        uses: dotnet/nbgv@v0.4
+        with:
+          setAllVars: true
+
+      # Vulkan without a GPU: Mesa's lavapipe, so the Linux run compiles kernels with Slang next to the library. clang and lld link
+      # NativeAOT against the sysroot. The loader (libvulkan1) explicitly: the ubuntu-24.04-arm image has none (#706).
+      - name: Vulkan (lavapipe), clang, lld
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers clang lld
+          ldconfig -p | grep -q 'libvulkan.so.1 ' || echo "::error title=c-api $RID::no Vulkan loader (libvulkan.so.1)"
+          ls /usr/share/vulkan/icd.d/lvp_icd.*.json || echo "::error title=c-api $RID::no lavapipe ICD"
+
+      # The library runs on older distributions than the runner (RHEL 9, Ubuntu 22.04): linked against the glibc 2.27 sysroot .NET itself
+      # is built with (Ubuntu 18.04, from the .NET cross-build image), so only Slang sets the floor (GLIBC_2.34; docs/c-api.md).
+      - name: Sysroot (glibc 2.27)
+        if: runner.os == 'Linux'
+        run: echo "AOT_SYSROOT=$(python3 -I tools/aot-check/sysroot.py "$RID" "$RUNNER_TEMP/sysroot")" >> "$GITHUB_ENV"
+
+      - name: LLVM on PATH
+        if: runner.os == 'Windows'
+        run: |
+          echo "C:/Program Files/LLVM/bin" >> "$GITHUB_PATH"
+          export PATH="/c/Program Files/LLVM/bin:$PATH"
+          command -v clang || echo "::warning title=c-api $RID::no clang on this runner (the smoke test needs it)"
+
+      # The Rust sample: install a minimal toolchain where the runner image has none (the arm64 images may not).
+      - name: Rust
+        run: |
+          if command -v cargo > /dev/null; then cargo --version; exit 0; fi
+          case "$RID" in
+            win-*)
+              arch=$([[ "$RID" == *-arm64 ]] && echo aarch64 || echo x86_64)
+              curl -fsSL --retry 3 -o "$RUNNER_TEMP/rustup-init.exe" "https://static.rust-lang.org/rustup/dist/$arch-pc-windows-msvc/rustup-init.exe"
+              "$RUNNER_TEMP/rustup-init.exe" -y --profile minimal
+              echo "$(cygpath -u "$USERPROFILE")/.cargo/bin" >> "$GITHUB_PATH" ;;
+            *)
+              curl -fsSL --retry 3 https://sh.rustup.rs | sh -s -- -y --profile minimal
+              echo "$HOME/.cargo/bin" >> "$GITHUB_PATH" ;;
+          esac
+
+      - name: Cache the smoke test model
+        id: model-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/aot-model
+          key: aot-model-${{ env.AOT_MODEL_SHA256 }}
+
+      - name: Smoke test model
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/aot-model"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/aot-model/model.gguf" "$AOT_MODEL_URL"
+          echo "$AOT_MODEL_SHA256  $RUNNER_TEMP/aot-model/model.gguf" > "$RUNNER_TEMP/aot-model.sha256"
+          if command -v sha256sum > /dev/null; then sha256sum -c "$RUNNER_TEMP/aot-model.sha256"; else shasum -a 256 -c "$RUNNER_TEMP/aot-model.sha256"; fi
+
+      - name: Publish (NativeAOT)
+        run: tools/aot-check/ci-step.sh "$RID publish" bash -c 'source tools/aot-check/publish.sh && publish_aot src/Sharplight.Native "$RUNNER_TEMP/publish"'
+
+      - name: Package
+        env:
+          GLIBC_MAX: '2.34' # Slang's floor (RHEL 9, Ubuntu 22.04); the library itself needs 2.27
+        run: tools/aot-check/ci-step.sh "$RID package" packaging/c-api/package.sh "$RID" "$RUNNER_TEMP/publish" "$NBGV_NuGetPackageVersion" "$RUNNER_TEMP/dist"
+
+      - name: Smoke test (C, from the package)
+        timeout-minutes: 45
+        env:
+          SHARPLIGHT_SMOKE_DEVICES: ${{ matrix.devices }}
+          # macOS: the library and the host signed ad hoc with the hardened runtime, without allow-jit (tools/aot-check/codesign.sh).
+          AOT_CODESIGN: ${{ runner.os == 'macOS' && format('{0}/tools/aot-check/hardened-runtime.entitlements', github.workspace) || '' }}
+        run: |
+          export C_API_LIB="$RUNNER_TEMP/dist/sharplight-c-$NBGV_NuGetPackageVersion-$RID/lib"
+          export SHARPLIGHT_SMOKE_MODEL="$RUNNER_TEMP/aot-model/model.gguf"
+          tools/aot-check/ci-step.sh "$RID smoke" tools/c-api-check/run.sh
+
+      - name: Rust sample
+        timeout-minutes: 20
+        run: |
+          lib="$RUNNER_TEMP/dist/sharplight-c-$NBGV_NuGetPackageVersion-$RID/lib"
+          if [[ "$RID" == win-* ]]; then export PATH="$(cygpath -u "$lib"):$PATH"; fi
+          export SHARPLIGHT_LIB_DIR="$lib" SHARPLIGHT_SAMPLE_STORAGE="$RUNNER_TEMP/rust-sample"
+          tools/aot-check/ci-step.sh "$RID rust" cargo run --release --manifest-path samples/c-api/rust/Cargo.toml -- "$RUNNER_TEMP/aot-model/model.gguf" cpu
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: c-api-${{ matrix.rid }}
+          path: |
+            ${{ runner.temp }}/dist/*.tar.gz
+            ${{ runner.temp }}/dist/*.zip
+          if-no-files-found: error
+
+  # The glibc floor proven (#706): the linux-x64 package of the build job, untouched, runs the C smoke test on the CPU in the oldest
+  # userlands it promises (docs/c-api.md "Distribution"): AlmaLinux 9 (RHEL 9, glibc 2.34 = GLIBC_MAX) and Ubuntu 22.04 (glibc 2.35).
+  floor:
+    name: floor (${{ matrix.image }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['almalinux:9', 'ubuntu:22.04']
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      RID: linux-x64
+    steps:
+      # The C compiler for the host, nm for the export check, python3 for ci-step.sh, tar for checkout.
+      - name: Tools
+        run: |
+          if command -v dnf > /dev/null; then
+            dnf install -y --setopt=install_weak_deps=False gcc binutils python3 findutils diffutils tar gzip
+            command -v curl > /dev/null || dnf install -y curl
+          else
+            apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gcc libc6-dev binutils python3 curl ca-certificates
+          fi
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: c-api-linux-x64
+          path: dist
+
+      - name: Smoke test (C, linux-x64 package, CPU)
+        run: |
+          mkdir -p "$RUNNER_TEMP/model" "$RUNNER_TEMP/packages"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/model/model.gguf" "$AOT_MODEL_URL"
+          echo "$AOT_MODEL_SHA256  $RUNNER_TEMP/model/model.gguf" | sha256sum -c
+          for archive in dist/*.tar.gz; do
+            case "$archive" in *-symbols.*) ;; *) tar -xzf "$archive" -C "$RUNNER_TEMP/packages" ;; esac
+          done
+          export C_API_LIB="$(echo "$RUNNER_TEMP"/packages/sharplight-c-*-linux-x64/lib)"
+          export SHARPLIGHT_SMOKE_MODEL="$RUNNER_TEMP/model/model.gguf" SHARPLIGHT_SMOKE_DEVICES=cpu
+          tools/aot-check/ci-step.sh "linux-x64 floor ${{ matrix.image }}" bash -c \
+            'echo "c-api-check: userland $(. /etc/os-release && echo "$PRETTY_NAME"), $(ldd --version | head -1)"; tools/c-api-check/run.sh'
+
+  nuget:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: c-api-*
+          merge-multiple: true
+          path: dist
+
+      - name: Pack Sharplight.Native
+        run: |
+          mkdir -p "$RUNNER_TEMP/packages"
+          for archive in dist/*.tar.gz dist/*.zip; do
+            case "$archive" in
+              *-symbols.*) ;;
+              *.tar.gz) tar -xzf "$archive" -C "$RUNNER_TEMP/packages" ;;
+              *.zip) unzip -q "$archive" -d "$RUNNER_TEMP/packages" ;;
+            esac
+          done
+          ls "$RUNNER_TEMP/packages"
+          dotnet pack packaging/c-api/Sharplight.Native.Package.csproj -c Release -p:CApiPackages="$RUNNER_TEMP/packages" -o nupkg
+          unzip -l nupkg/*.nupkg
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: c-api-nuget
+          path: nupkg/*.nupkg
+          if-no-files-found: error
+
+  publish:
+    needs: [build, nuget]
+    # Release branches only: never main, tags or pull requests.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')
+    runs-on: ubuntu-latest
+    environment: nuget
+    permissions:
+      contents: write # create the GitHub release (and its tag) when studio.yml has not yet, and upload the archives
+      id-token: write # nuget.org trusted publishing (OIDC)
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: c-api-*
+          merge-multiple: true
+          path: assets
+
+      - name: Attach to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.build.outputs.version }}
+        run: |
+          prerelease=""
+          if [[ "$TAG" == *-* ]]; then prerelease="--prerelease"; fi
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            notes=(--generate-notes)
+            curated="docs/release-notes/v$(jq -r .version version.json).md"
+            if [ -f "$curated" ]; then notes=(--notes-file "$curated"); fi
+            # studio.yml's release job may create it at the same time: only a release that still does not exist is an error.
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Sharplight $TAG" "${notes[@]}" $prerelease \
+              || gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
+          fi
+          gh release upload "$TAG" assets/*.tar.gz assets/*.zip --repo "$GITHUB_REPOSITORY" --clobber
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: nuget.org login (trusted publishing)
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ vars.NUGET_USER }}
+
+      - name: Push Sharplight.Native
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: dotnet nuget push assets/*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+
+  prerelease:
+    needs: [build, nuget]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # push to the owner's GitHub Packages feed with GITHUB_TOKEN
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: c-api-nuget
+          path: nupkg
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Push Sharplight.Native
+        run: >
+          dotnet nuget push "nupkg/*.nupkg"
+          --api-key "${{ github.token }}"
+          --source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json"
+          --skip-duplicate
+          --no-symbols

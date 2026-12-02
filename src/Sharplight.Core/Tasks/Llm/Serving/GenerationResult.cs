@@ -11,6 +11,9 @@ public sealed class GenerationResult
     public GenerationUsage Usage { get; init; }
     /// <summary>Failure message when <see cref="Finish"/> is <see cref="FinishReason.Error"/>.</summary>
     public string? Error { get; init; }
+
+    /// <summary>The exception behind <see cref="Error"/> when the engine has it (<see cref="GenerationChunk.Failure"/>).</summary>
+    public Exception? Failure { get; init; }
     /// <summary>The stop string that ended the generation, if any.</summary>
     public string? StopSequence { get; init; }
     /// <summary>Per-token log-probabilities when requested (<see cref="GenerationRequest.Logprobs"/>), else empty.</summary>

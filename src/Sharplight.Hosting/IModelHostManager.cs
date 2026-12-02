@@ -106,4 +106,20 @@ public interface IModelHostManager
     /// <exception cref="ArgumentException">The model is invalid or no factory loads it.</exception>
     /// <exception cref="NotSupportedException">No architecture handles the model.</exception>
     public FitReport PlanFit(HostedModelOptions model, ModelSourceSet sources, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Compiles a model for the devices it would load on, without loading or registering it, and stores both stages, the kernels (portable
+    /// code) and the device code, where a later load of the model on these devices finds them: the artifact store, or the model's package
+    /// (<see cref="ModelPrecompileOptions.StoreInPackage"/>). Works for every format the importers read (GGUF too). Uploads no weights;
+    /// devices it had to open and the compilers' sessions are released before it returns (<see cref="Runtime.IExecutionProvider.TrimCompilers"/>).
+    /// The devices are the ones <see cref="PlanFit(HostedModelOptions, CancellationToken)"/> names (for <c>auto</c>: chosen by the free memory now).
+    /// </summary>
+    /// <param name="model">The model with the settings it will be loaded with (context, slots, KV cache, device).</param>
+    /// <param name="options">Progress and where to store, or null for the defaults.</param>
+    /// <param name="cancellationToken">Cancels the compilation (also while kernels compile); stored code stays valid.</param>
+    /// <returns>Counts per device.</returns>
+    /// <exception cref="ArgumentException">The model is invalid, no factory loads it, or it is no package and <see cref="ModelPrecompileOptions.StoreInPackage"/> is set.</exception>
+    /// <exception cref="NotSupportedException">The model's kind cannot be precompiled, its device is a remote worker, or no importer handles it.</exception>
+    public Task<ModelPrecompileResult> PrecompileAsync(HostedModelOptions model, ModelPrecompileOptions? options = null, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException($"{GetType().Name} does not precompile models.");
 }

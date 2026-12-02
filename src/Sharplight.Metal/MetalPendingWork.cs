@@ -57,7 +57,7 @@ internal sealed class MetalPendingWork
                 double waitMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
                 foreach (nint commandBuffer in _committed)
                 {
-                    CheckCompleted(owner.DeviceName, commandBuffer);
+                    CheckCompleted(owner.Device, commandBuffer);
                 }
 
                 double gpuMs = (ObjCRuntime.SendDouble(_committed[^1], Selectors.GpuEndTime) - ObjCRuntime.SendDouble(_committed[0], Selectors.GpuStartTime)) * 1000;
@@ -76,7 +76,7 @@ internal sealed class MetalPendingWork
     }
 
     /// <summary>Throws unless the command buffer completed: any other status (failed, never scheduled) leaves its results undefined.</summary>
-    private static void CheckCompleted(string device, nint commandBuffer)
+    private static void CheckCompleted(IComputeDevice device, nint commandBuffer)
     {
         ulong status = ObjCRuntime.SendUInt64(commandBuffer, Selectors.Status);
         if (status == MetalConstants.CommandBufferCompleted)
@@ -86,19 +86,20 @@ internal sealed class MetalPendingWork
 
         nint error = ObjCRuntime.Send(commandBuffer, Selectors.Error);
         ulong code = error == 0 ? 0 : ObjCRuntime.SendUInt64(error, Selectors.Code);
-        throw Failure(device, status, code, Foundation.ErrorText(error, "unknown error"));
+        throw Failure(device.Info, status, code, Foundation.ErrorText(error, "unknown error"), device);
     }
 
     /// <summary>The provider-neutral exception of a command buffer that did not complete.</summary>
-    /// <param name="device">The device's name.</param>
+    /// <param name="device">The device.</param>
     /// <param name="status">Its <c>MTLCommandBufferStatus</c>.</param>
     /// <param name="code">Its <c>MTLCommandBufferError</c> (0: none).</param>
     /// <param name="text">The error's description.</param>
-    internal static Exception Failure(string device, ulong status, ulong code, string text)
+    /// <param name="opened">The opened device, so that its owner can retire it after a loss (null in tests).</param>
+    internal static Exception Failure(DeviceInfo device, ulong status, ulong code, string text, IComputeDevice? opened = null)
     {
         string details = $"Metal command buffer failed (status {status}, error {code}): {text}";
         return code is MetalConstants.CommandBufferErrorAccessRevoked or MetalConstants.CommandBufferErrorDeviceRemoved
-            ? new DeviceLostException(device, details)
-            : new DeviceExecutionException(device, details);
+            ? opened is null ? new DeviceLostException(device, details) : new DeviceLostException(opened, details)
+            : new DeviceExecutionException(device.Name, details);
     }
 }

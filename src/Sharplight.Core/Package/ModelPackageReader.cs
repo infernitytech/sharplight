@@ -56,14 +56,29 @@ public static class ModelPackageReader
             description = ModelDescription.FromJson(Encoding.UTF8.GetString(reader.ReadBytes(checked((int)s.Length))));
         }
 
+        ModelBuildRecord? buildRecord = null;
+        foreach (var s in sections.Where(s => s.Kind == PackageSectionKind.BuildRecord))
+        {
+            fs.Seek(s.Offset, SeekOrigin.Begin);
+            buildRecord = BuildRecordCodec.Read(new BinaryReader(new MemoryStream(reader.ReadBytes(checked((int)s.Length)), writable: false), Encoding.UTF8));
+        }
+
         var attachments = sections.Where(s => s.Kind == PackageSectionKind.Attachment)
             .Select(s => new PackageAttachmentInfo(s.Name, s.Offset, s.Length)).ToList();
 
         var artifactSets = new List<ArtifactSetInfo>();
+        var unreadableSets = new List<UnreadableArtifactSetInfo>();
         foreach (var s in sections.Where(s => s.IsArtifactSet))
         {
             fs.Seek(s.Offset, SeekOrigin.Begin);
-            artifactSets.Add(new ArtifactSetInfo(ArtifactSetCodec.ReadDirectory(reader, s)));
+            if (ArtifactSetCodec.TryReadDirectory(reader, s, out var directory, out var error))
+            {
+                artifactSets.Add(new ArtifactSetInfo(directory!));
+            }
+            else
+            {
+                unreadableSets.Add(new UnreadableArtifactSetInfo(s.Name, s.Offset, s.Length, ArtifactSetCodec.DescriptorFromId(s), error!));
+            }
         }
 
         Span<byte> header = stackalloc byte[ModelPackage.HeaderSize];
@@ -81,15 +96,16 @@ public static class ModelPackageReader
             codebookWeights,
             attachments,
             artifactSets,
+            unreadableSets,
             CompactedSize(sections),
             tableOffset,
             tableLength,
-            () => DecodeDefinition(definitionBytes, detached, definitionSection.Name, description, attachments));
+            () => DecodeDefinition(definitionBytes, detached, definitionSection.Name, description, attachments, buildRecord));
     }
 
     /// <summary>
     /// The kind tags of every section kind the format defines, in kind-number order: <c>DEFN</c>, <c>WIDX</c>, <c>WDAT</c>,
-    /// <c>KSET</c> (version 1), <c>ARTS</c>, <c>DESC</c>, <c>ATCH</c>, <c>WLAY</c>, <c>WACT</c> and <c>WCBK</c>. A <see cref="PackageSectionInfo.Kind"/> that is not in this list is a section of a
+    /// <c>KSET</c> (version 1), <c>ARTS</c>, <c>DESC</c>, <c>ATCH</c>, <c>WLAY</c>, <c>WACT</c>, <c>WCBK</c> and <c>BILD</c>. A <see cref="PackageSectionInfo.Kind"/> that is not in this list is a section of a
     /// newer format version (its number), which readers skip.
     /// </summary>
     public static IReadOnlyList<string> SectionKinds { get; } =
@@ -99,11 +115,11 @@ public static class ModelPackageReader
     private const int SectionTableEntryBytes = 24;
 
     private static DefinitionInfo DecodeDefinition(byte[] bytes, IReadOnlyDictionary<string, WeightInfo> detached, string sectionName,
-        ModelDescription? description, IReadOnlyList<PackageAttachmentInfo> attachments)
+        ModelDescription? description, IReadOnlyList<PackageAttachmentInfo> attachments, ModelBuildRecord? buildRecord)
     {
         using var reader = new BinaryReader(new MemoryStream(bytes, writable: false), Encoding.UTF8);
         var detachedAttachments = attachments.ToDictionary(a => a.Name, a => (IWeightSource)new DetachedWeightSource(a.Length), StringComparer.Ordinal);
-        return new DefinitionInfo(DefinitionCodec.Read(reader, detached, [], sectionName, description, detachedAttachments));
+        return new DefinitionInfo(DefinitionCodec.Read(reader, detached, [], sectionName, description, detachedAttachments, buildRecord));
     }
 
     /// <summary>Size of the file <see cref="ModelPackage.Compact"/> would write (same layout rules).</summary>

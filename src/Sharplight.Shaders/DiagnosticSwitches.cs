@@ -874,6 +874,12 @@ internal static class DiagnosticSwitches
     /// <summary>False merges the partials of split-K decoding in a separate combine launch instead of the last workgroup of each row (<c>SHARPLIGHT_ATTN_DECODE_FUSED=0</c>).</summary>
     public static bool AttentionDecodeFusedCombine { get; } = IsNotZero("SHARPLIGHT_ATTN_DECODE_FUSED");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_ATTN_DECODE_FUSED_NATIVE=1</c>: split-K decoding keeps <c>decode</c> with the fused combine where the hand-written CUDA decode
+    /// kernel would serve (before #679), for A/Bs.
+    /// </summary>
+    public static bool AttentionDecodeFusedOverNative { get; } = IsSet("SHARPLIGHT_ATTN_DECODE_FUSED_NATIVE");
+
     /// <summary><c>SHARPLIGHT_ATTN_DECODE_FUSED_WIDTH</c>: largest merged width (heads per workgroup x DV) of the fused decode combine, or null for the default.</summary>
     public static long? AttentionDecodeFusedWidth { get; } = Read("SHARPLIGHT_ATTN_DECODE_FUSED_WIDTH") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
 
@@ -900,6 +906,12 @@ internal static class DiagnosticSwitches
     /// the lowering's default).
     /// </summary>
     public static long? AttentionMixedRunRows { get; } = Read("SHARPLIGHT_ATTN_MIXED_RUN_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
+
+    /// <summary>
+    /// Rows of a step from which causal attention takes flash attention instead of the split-K decode kernel (<c>SHARPLIGHT_ATTN_FLASH_ROWS=n</c>,
+    /// up to 65; 0: from 8 rows per run on any device, the rule before #546; unset: the lowering's choice per attention).
+    /// </summary>
+    public static long? AttentionFlashRows { get; } = Read("SHARPLIGHT_ATTN_FLASH_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
 
     /// <summary>True when multi-sequence batches may use flash attention.</summary>
     public static bool AttentionSequenceFlash { get; } = IsNotZero("SHARPLIGHT_ATTN_SEQ_FA");

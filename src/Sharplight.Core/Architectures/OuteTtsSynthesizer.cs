@@ -81,7 +81,7 @@ internal sealed class OuteTtsSynthesizer : ISpeechSynthesizer
     public async Task<SpeechSynthesisResult> SynthesizeAsync(string text, SpeechSynthesisOptions? options = null, CancellationToken cancellationToken = default)
     {
         var codes = await GenerateCodesAsync(options.NormalizedText(text, byDefault: false), options, cancellationToken).ConfigureAwait(false);
-        var audio = await BackgroundCompute.RunAsync(_gate, () => Decode(codes), cancellationToken).ConfigureAwait(false);
+        var audio = await BackgroundCompute.RunAsync(_gate, () => Decode(codes, cancellationToken), cancellationToken).ConfigureAwait(false);
         return new SpeechSynthesisResult(audio, options?.Voice);
     }
 
@@ -112,7 +112,7 @@ internal sealed class OuteTtsSynthesizer : ISpeechSynthesizer
     {
         await foreach (var word in GenerateWordsGatedAsync(text, options, cancellationToken).ConfigureAwait(false))
         {
-            yield return await Task.Run(() => Decode(word), cancellationToken).ConfigureAwait(false);
+            yield return await Task.Run(() => Decode(word, cancellationToken), cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -141,7 +141,8 @@ internal sealed class OuteTtsSynthesizer : ISpeechSynthesizer
 
     /// <summary>Runs the codec decoder over <paramref name="codes"/> and returns the waveform.</summary>
     /// <param name="codes">The codec tokens, one per frame; tokens outside the codebook are dropped.</param>
-    public AudioBuffer Decode(IReadOnlyList<int> codes)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the codec on the first call.</param>
+    public AudioBuffer Decode(IReadOnlyList<int> codes, CancellationToken cancellationToken = default)
     {
         var valid = codes.Where(c => c >= 0 && c < _vocabSize).ToArray();
         if (valid.Length == 0)
@@ -149,7 +150,7 @@ internal sealed class OuteTtsSynthesizer : ISpeechSynthesizer
             return new AudioBuffer(ReadOnlyMemory<float>.Empty, SampleRate);
         }
 
-        _codec ??= _model.Compile(_model.ComponentGraph(OuteTtsAdapter.CodecRole), null, OuteTtsAdapter.MaxCodecFrames);
+        _codec ??= _model.Compile(_model.ComponentGraph(OuteTtsAdapter.CodecRole), null, OuteTtsAdapter.MaxCodecFrames, null, cancellationToken);
         var input = _codec.Graph.TryInput(InputRole.TokenIds) ?? throw new InvalidOperationException("The codec graph has no token input.");
         var parameters = new RunParameters();
         parameters.Symbols[WavTokenizerGraph.FrameSymbol] = valid.Length;

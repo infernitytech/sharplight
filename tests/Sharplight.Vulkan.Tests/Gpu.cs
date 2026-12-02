@@ -35,7 +35,8 @@ internal static class Gpu
     /// </summary>
     private static void NoteDeviceLoss(object? sender, FirstChanceExceptionEventArgs e)
     {
-        if (e.Exception is VkException { Result: VkResult.ErrorDeviceLost })
+        // Since #649 / #668 the providers throw DeviceLostException; a VkException only from calls outside the device's checks.
+        if (e.Exception is DeviceLostException or VkException { Result: VkResult.ErrorDeviceLost })
         {
             if (Interlocked.CompareExchange(ref s_lostIn, TestContext.Current.Test?.TestDisplayName ?? "(outside a test)", null) is null)
             {

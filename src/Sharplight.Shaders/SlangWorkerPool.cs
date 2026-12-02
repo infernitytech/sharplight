@@ -22,6 +22,7 @@ internal sealed class SlangWorkerPool
     private readonly BlockingCollection<(Action Run, Action<Exception> Failed)> _jobs = [];
     private readonly int _threads;
     private readonly int _idleMilliseconds;
+    private CancellationTokenSource _trim = new();
     private int _started;
     private int _live;
 
@@ -44,6 +45,12 @@ internal sealed class SlangWorkerPool
 
     /// <summary>Workers running (diagnostics and tests).</summary>
     public int Workers => Volatile.Read(ref _started);
+
+    /// <summary>Jobs waiting for a worker (diagnostics and tests).</summary>
+    public int Queued => _jobs.Count;
+
+    /// <summary>Jobs running now (diagnostics and tests).</summary>
+    public int Running => Volatile.Read(ref _running);
 
     /// <summary>Queues a job; it runs on a worker thread (where <see cref="Session"/> is that worker's), and any exception it throws goes to <paramref name="failed"/>.</summary>
     public void Enqueue(Action job, Action<Exception> failed)
@@ -80,7 +87,7 @@ internal sealed class SlangWorkerPool
         {
             while (true)
             {
-                while (_jobs.TryTake(out var job, _idleMilliseconds))
+                while (Take(out var job))
                 {
                     Run(job);
                 }
@@ -101,9 +108,46 @@ internal sealed class SlangWorkerPool
         }
     }
 
+    /// <summary>
+    /// Lets the idle workers release their global sessions now, and waits for that (not for workers that are compiling: they release
+    /// theirs when they become idle, as always).
+    /// </summary>
+    public void Trim()
+    {
+        // The old source is not disposed: a worker may still be about to wait on its token.
+        Interlocked.Exchange(ref _trim, new CancellationTokenSource()).Cancel();
+        long deadline = Environment.TickCount64 + MaxTrimMilliseconds;
+        while (LiveSessions > Volatile.Read(ref _running) && Environment.TickCount64 < deadline)
+        {
+            Thread.Sleep(1);
+        }
+
+        // What the sessions and the drivers freed goes back to the system.
+        NativeHeap.Trim();
+    }
+
+    /// <summary>The longest <see cref="Trim"/> waits: releasing a session takes milliseconds.</summary>
+    private const int MaxTrimMilliseconds = 5000;
+
+    private int _running;
+
+    /// <summary>Takes the next job; false when the worker should end.</summary>
+    private bool Take(out (Action Run, Action<Exception> Failed) job)
+    {
+        try
+        {
+            return _jobs.TryTake(out job, _idleMilliseconds, Volatile.Read(ref _trim).Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return _jobs.TryTake(out job);
+        }
+    }
+
     private void Run((Action Run, Action<Exception> Failed) job)
     {
         bool had = t_session is not null;
+        Interlocked.Increment(ref _running);
         try
         {
             job.Run();
@@ -118,6 +162,8 @@ internal sealed class SlangWorkerPool
             {
                 Interlocked.Increment(ref _live);
             }
+
+            Interlocked.Decrement(ref _running);
         }
     }
 

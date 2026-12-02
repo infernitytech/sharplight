@@ -53,6 +53,17 @@ internal sealed unsafe class CudaDevice : IComputeDevice
     /// <summary>Summed time of loading kernels (linking and module loads).</summary>
     internal long KernelLoadTicks;
 
+    /// <summary>Kernel modules loaded (library kernels not included).</summary>
+    internal int ModulesLoaded;
+
+    /// <summary>Kernels the device's compilations needed, and of those the ones whose portable code came from a cache (<see cref="CodeStatistics"/>).</summary>
+    private long _kernelsNeeded, _kernelsFromCache;
+
+    /// <inheritdoc/>
+    public DeviceCodeStatistics CodeStatistics => new(Interlocked.Read(ref _kernelsNeeded), Interlocked.Read(ref _kernelsFromCache), Volatile.Read(ref ModulesLoaded),
+        Volatile.Read(ref CubinsFromCache) + Volatile.Read(ref ArchCubinsLoaded), Volatile.Read(ref ArchCubinsRejected),
+        TimeSpan.FromSeconds((double)Interlocked.Read(ref KernelLoadTicks) / Stopwatch.Frequency));
+
     internal CudaDevice(CudaDeviceProperties properties, DeviceInfo info, DeviceOptions options)
     {
         Properties = properties;
@@ -81,7 +92,17 @@ internal sealed unsafe class CudaDevice : IComputeDevice
         {
             Enter();
             nint stream;
-            CudaApi.Check(CudaApi.cuStreamCreate(&stream, CudaApi.StreamNonBlocking), "cuStreamCreate");
+            int created = CudaApi.cuStreamCreate(&stream, CudaApi.StreamNonBlocking);
+            if (CudaApi.LeavesContextUnusable(created))
+            {
+                // The primary context is shared per process and keeps a sticky error until it is reset: a device reopened after a loss
+                // (DevicePool.Retire) starts from a fresh context. The device that lost it holds nothing usable any more.
+                CudaApi.Check(CudaApi.cuDevicePrimaryCtxReset(properties.Ordinal), "cuDevicePrimaryCtxReset");
+                Enter();
+                created = CudaApi.cuStreamCreate(&stream, CudaApi.StreamNonBlocking);
+            }
+
+            CudaApi.Check(created, "cuStreamCreate");
             Stream = stream;
         }
         catch
@@ -150,6 +171,7 @@ internal sealed unsafe class CudaDevice : IComputeDevice
     internal void Enter()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        CudaApi.Current = this;
         CudaApi.Check(CudaApi.cuCtxSetCurrent(_context), "cuCtxSetCurrent");
     }
 
@@ -296,9 +318,12 @@ internal sealed unsafe class CudaDevice : IComputeDevice
         var program = Code.Lower(segment, this, options, cache, out var kernels);
         options.CancellationToken.ThrowIfCancellationRequested();
 
+        Interlocked.Add(ref _kernelsNeeded, kernels.Count);
+        Interlocked.Add(ref _kernelsFromCache, kernels.Count(k => k.FromCache));
         // Slang and NVRTC keep compiling in the background while the weights are uploaded; kernels are loaded as they complete.
         var compiling = new LoadProgressCounter(options.Progress, LoadStage.Compiling, kernels.Count, Info.Name, kernels.Count(k => k.FromCache));
-        var loading = LoadKernels(kernels, cache, compiling, options.CancellationToken);
+        var deviceStage = new LoadProgressCounter(options.Progress, LoadStage.DeviceCompiling, kernels.Count, Info.Name);
+        var loading = LoadKernels(kernels, cache, compiling, deviceStage, options.CancellationToken);
         CudaSegment compiled;
         try
         {
@@ -334,11 +359,13 @@ internal sealed unsafe class CudaDevice : IComputeDevice
     /// <exception cref="KernelCompilationException">Slang, NVRTC or the driver rejected one of the kernels.</exception>
     // Threads of their own, not the thread pool: the bodies block until Slang / NVRTC deliver the kernel, which made the pool of a
     // hosting process grow to 150+ threads and starved its awaited work for seconds (#386).
-    private Task LoadKernels(IReadOnlyList<CompiledKernel> kernels, ICompilationCache? cache, LoadProgressCounter progress, CancellationToken ct)
+    private Task LoadKernels(IReadOnlyList<CompiledKernel> kernels, ICompilationCache? cache, LoadProgressCounter compiling, LoadProgressCounter device, CancellationToken ct)
         => LoadThreads.ForEachAsync(kernels, Environment.ProcessorCount, kernel =>
         {
+            kernel.Wait(ct);
+            compiling.Add();
             Kernel(kernel, cache);
-            progress.Add();
+            device.Add();
         }, ct);
 
     private static void WaitQuietly(Task task)
@@ -397,7 +424,7 @@ internal sealed unsafe class CudaDevice : IComputeDevice
         string cubinKey = CubinKeyPrefix + kernel.CacheKey;
         byte[]? cubin = null;
         bool arch = false;
-        if (_kernelBinaries && cache is not null && cache.TryGet(cubinKey, out var stored))
+        if (_kernelBinaries && ((cache is not null && cache.TryGet(cubinKey, out var stored)) || (StoredCubins is { } cubins && cubins.TryGet(cubinKey, out stored))))
         {
             cubin = stored.ToArray();
             Interlocked.Increment(ref CubinsFromCache);
@@ -434,6 +461,11 @@ internal sealed unsafe class CudaDevice : IComputeDevice
             Interlocked.Increment(ref CubinsLinked);
             cache?.Put(cubinKey, cubin);
             loaded = LoadModule(cubin, &module);
+        }
+
+        if (loaded == 0)
+        {
+            Interlocked.Increment(ref ModulesLoaded);
         }
 
         if (loaded != 0)
@@ -589,6 +621,52 @@ internal sealed unsafe class CudaDevice : IComputeDevice
         var target = ArtifactTargets.Single(t => t.Kind == CubinKind);
         return new DeviceCodeSet(Info.Provider, Info.Name, target.Descriptor, entries);
     }
+
+    /// <summary>
+    /// The device stage of <see cref="CudaProvider.StoreDeviceCodeAsync"/>: one cubin per kernel in the artifact store, where loads of
+    /// models without stored cubins look for them; cubins there or in <paramref name="stored"/> already are kept.
+    /// </summary>
+    internal DeviceCodeStorage StoreDeviceCode(PortableCodeSet portable, ICompilationCacheStore? stored, IProgress<LoadProgress>? progress, CancellationToken cancellationToken)
+    {
+        var kernels = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal) && !LibraryKernel.TryParse(e.Value.Span, out _, out _)).ToList();
+        if (kernels.Count == 0 || StoredCubins is not { } cubins)
+        {
+            return default;
+        }
+
+        var target = ArtifactTargets.Single(t => t.Kind == CubinKind);
+        var model = stored is null ? [] : CompilationArtifacts.Matching(stored, this, target);
+        var counter = new LoadProgressCounter(progress, LoadStage.DeviceCompiling, kernels.Count, Info.Name);
+        Enter();
+        int reused = 0;
+        long bytes = 0;
+        foreach (var (key, code) in kernels)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string cubinKey = CubinKeyPrefix + key[SlangCompiler.KernelKeyPrefix.Length..];
+            ReadOnlyMemory<byte> have = default;
+            if (cubins.TryGet(cubinKey, out have) || model.Any(set => set.Entries.TryGet(cubinKey, out have)))
+            {
+                reused++;
+            }
+            else
+            {
+                have = MachineCode(CudaPtx.Parse(code.ToArray(), key), key);
+                cubins.Put(cubinKey, have);
+            }
+
+            bytes += have.Length;
+            counter.Add();
+        }
+
+        return new DeviceCodeStorage(kernels.Count, reused, bytes);
+    }
+
+    /// <summary>
+    /// This device's cubin set in the artifact store (device code a host stored with <see cref="StoreDeviceCode"/>, e.g. for a model
+    /// loaded straight from a GGUF file), or null without a store or kernel binaries.
+    /// </summary>
+    private FileCompilationCache? StoredCubins => _kernelBinaries ? ArtifactStore?.EntriesFor(ArtifactTargets.Single(t => t.Kind == CubinKind)) : null;
 
     /// <summary>The binary tier: one cubin per kernel, valid for the GPU model and CUDA driver it was compiled with.</summary>
     private ArtifactTarget CreateCubinTarget() => new(

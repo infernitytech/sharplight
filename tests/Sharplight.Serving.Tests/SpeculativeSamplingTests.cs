@@ -19,7 +19,7 @@ public class SpeculativeSamplingTests
 
     private static float[] Bias()
     {
-        var bias = new float[260];
+        var bias = new float[new FakeTokenizer().VocabSize];
         Array.Fill(bias, -30f);
         for (int t = First; t < First + Choices; t++)
         {

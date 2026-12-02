@@ -4,6 +4,7 @@ using System.Threading.Channels;
 using Sharplight.Graph;
 using Sharplight.Llm.Serving.Speculative;
 using Sharplight.Llm.Structured;
+using Sharplight.Runtime;
 using Sharplight.Tokenizers;
 
 namespace Sharplight.Llm.Serving;
@@ -109,9 +110,16 @@ public sealed class InferenceEngine : IDisposable
     private long _nextId, _tick;
     private int _rr, _transit;
     private bool _stop, _draining;
+    /// <summary>
+    /// Set by <see cref="CancelAll"/>: the scheduler cancels every running sequence at its next <see cref="Reap"/>, including one that
+    /// <see cref="Admit"/> had taken from the queue but not yet made active when CancelAll ran (#692).
+    /// </summary>
+    private volatile bool _cancelAll;
     private int _disposed;
-    /// <summary>Message of a failed slot reset outside <see cref="FailAll"/>: the device failed, so every running request does.</summary>
-    private string? _resetFailure;
+    /// <summary>Error of a failed slot reset outside <see cref="FailAll"/>: the device failed, so every running request does.</summary>
+    private Exception? _resetFailure;
+    /// <summary>The device loss a step reported: the lane serves nothing any more (<see cref="DeviceLost"/>).</summary>
+    private volatile DeviceLostException? _deviceLost;
     private bool _admissionPaused;   // tests: queued requests wait until ResumeAdmission (running ones keep stepping)
     private volatile int _kvTokens, _kvActiveTokens, _kvBlocksCached;
     private long _kvBlocksEvicted;
@@ -179,6 +187,13 @@ public sealed class InferenceEngine : IDisposable
     /// engine over one decoder.
     /// </summary>
     public int LaneCount => _lanes.Length;
+
+    /// <summary>
+    /// The device loss a step of the engine (any lane) reported, or null while its device works. Once set, the requests that were running
+    /// or waiting have ended with it (<see cref="GenerationChunk.Failure"/>), <see cref="Submit"/> throws it, and the engine serves nothing
+    /// any more: the host disposes the model, reopens the device (<see cref="DevicePool.Retire"/>) and loads again.
+    /// </summary>
+    public DeviceLostException? DeviceLost => _lanes.Select(lane => lane._deviceLost).FirstOrDefault(lost => lost is not null);
     /// <summary>Context length of one sequence: prompt plus generated tokens (at most the whole paged KV cache; the shortest lane's).</summary>
     public int ContextLength => _lanes.Length == 1 ? OwnContextLength : _lanes.Min(l => l.OwnContextLength);
     private int OwnContextLength => _decoder.KvBlockSize > 0 ? (int)Math.Min(_decoder.ContextLength, (long)_decoder.KvBlocksTotal * _decoder.KvBlockSize) : _decoder.ContextLength;
@@ -471,6 +486,7 @@ public sealed class InferenceEngine : IDisposable
     /// <exception cref="PromptTooLongException">The prompt leaves no room for at least one generated token.</exception>
     /// <exception cref="QueueFullException"><see cref="EngineOptions.MaxQueue"/> requests are already waiting.</exception>
     /// <exception cref="EngineStoppedException">The engine is draining or disposed.</exception>
+    /// <exception cref="DeviceLostException">The engine's device was lost (<see cref="DeviceLost"/>).</exception>
     /// <exception cref="EngineException">The prompt is empty or contains ids outside the vocabulary (code <c>invalid_request</c>).</exception>
     public GenerationHandle Submit(GenerationRequest request, CancellationToken cancellationToken = default)
         => _lanes.Length == 1 ? SubmitToLane(request, cancellationToken) : Route(request).SubmitToLane(request, cancellationToken);
@@ -535,6 +551,11 @@ public sealed class InferenceEngine : IDisposable
             {
                 Metrics.Rejected();
                 throw new EngineStoppedException();
+            }
+            if (_deviceLost is { } lost)
+            {
+                Metrics.Rejected();
+                throw lost.Again();
             }
             if (_queue.Count >= _opt.MaxQueue)
             {
@@ -744,11 +765,9 @@ public sealed class InferenceEngine : IDisposable
         {
             queued = [.. _queue.Items];
             _queue.Clear();
-            foreach (var s in _active)
-            {
-                s.CancelRequested = true;
-            }
-
+            // The running sequences are cancelled by the scheduler thread itself (Reap): _active is its list, and a sequence that Admit
+            // is assigning a slot right now is in neither list here, so marking _active from this thread could miss it (#692).
+            _cancelAll = true;
             Monitor.PulseAll(_gate);
         }
         foreach (var s in queued)
@@ -844,7 +863,7 @@ public sealed class InferenceEngine : IDisposable
             }
             catch (Exception ex)
             {
-                FailAll(ex is AggregateException ? ex.GetBaseException().Message : ex.Message);
+                FailAll(ex);
             }
         }
         lock (_gate)
@@ -857,11 +876,41 @@ public sealed class InferenceEngine : IDisposable
     /// A step (or an admission) failed: every running request ends with the error, and nothing computed so far is reused. A device may report
     /// the failure of a step only at the next one, after the failed step's blocks were published and one of its sequences finished.
     /// </summary>
-    private void FailAll(string message)
+    private void FailAll(Exception error)
     {
+        var lost = DeviceLostException.Find(error);
+        var failure = lost ?? (error is AggregateException ? error.GetBaseException() : error);
+        string message = failure.Message;
+        if (lost is not null)
+        {
+            _deviceLost ??= lost;
+        }
+
         for (int i = _active.Count - 1; i >= 0; i--)
         {
-            Complete(_active[i], FinishReason.Error, message, null, reset: true);
+            Complete(_active[i], FinishReason.Error, message, null, reset: lost is null, failure: failure);
+        }
+
+        if (lost is not null)
+        {
+            // Nothing runs on the device any more: waiting requests end now instead of failing one step at a time.
+            List<EngineSequence> waiting;
+            lock (_gate)
+            {
+                waiting = [.. _queue.Items];
+                foreach (var s in waiting)
+                {
+                    _queue.Remove(s);
+                }
+            }
+
+            foreach (var s in waiting)
+            {
+                Finalize(s, FinishReason.Error, message, null, failure);
+            }
+
+            _resetFailure = null;
+            return;
         }
 
         DropCachedContexts();
@@ -896,7 +945,7 @@ public sealed class InferenceEngine : IDisposable
         catch (Exception ex)
         {
             slot.NeedsReset = true;
-            _resetFailure = ex.Message;
+            _resetFailure = ex;
         }
     }
 
@@ -929,6 +978,14 @@ public sealed class InferenceEngine : IDisposable
             foreach (var s in expired)
             {
                 Finalize(s, s.CancelRequested ? FinishReason.Cancelled : FinishReason.Timeout, s.CancelRequested ? null : "timed out waiting for a free slot", null);
+            }
+        }
+
+        if (_cancelAll)
+        {
+            foreach (var s in _active)
+            {
+                s.CancelRequested = true;
             }
         }
 
@@ -972,7 +1029,7 @@ public sealed class InferenceEngine : IDisposable
             catch (Exception ex)
             {
                 // The device failed (FailAll ends the running requests): this one is in no list any more when it has no slot yet.
-                Abandon(seq, ex.Message);
+                Abandon(seq, ex);
                 throw;
             }
             finally
@@ -1001,7 +1058,7 @@ public sealed class InferenceEngine : IDisposable
     }
 
     /// <summary>Ends a request whose admission failed before it ran.</summary>
-    private void Abandon(EngineSequence seq, string message)
+    private void Abandon(EngineSequence seq, Exception error)
     {
         if (_active.Contains(seq))
         {
@@ -1016,7 +1073,8 @@ public sealed class InferenceEngine : IDisposable
             slot.Active = null;
         }
 
-        Finalize(seq, FinishReason.Error, message, null);
+        var failure = DeviceLostException.Find(error) ?? (error is AggregateException ? error.GetBaseException() : error);
+        Finalize(seq, FinishReason.Error, failure.Message, null, failure);
     }
 
     /// <summary>
@@ -1226,7 +1284,7 @@ public sealed class InferenceEngine : IDisposable
         seq.PromptPos = keep;
         seq.Cached = keep;
         seq.Sampler = new RequestSampler(seq.Request.Sampling, seq.Prompt);
-        seq.Decoder = new StreamingDecoder(_tokenizer, seq.Request.SkipSpecialTokens);
+        seq.Decoder = new StreamingDecoder(_tokenizer, seq.Request.SkipSpecialTokens, seq.Request.KeepSpecialTokens);
         seq.Filter = new StopStringFilter(seq.Request.StopStrings);
         seq.StopIds = [.. seq.Request.StopTokenIds];
         _speculator?.SetLayout(slot.Index, seq.Layout);
@@ -3322,7 +3380,7 @@ public sealed class InferenceEngine : IDisposable
     }
 
     /// <summary>Ends a running sequence: emits held-back text (when <paramref name="flush"/>), the final chunk, frees the slot.</summary>
-    private void Complete(EngineSequence s, FinishReason reason, string? error, string? stopSeq, bool flush = false, bool reset = false)
+    private void Complete(EngineSequence s, FinishReason reason, string? error, string? stopSeq, bool flush = false, bool reset = false, Exception? failure = null)
     {
         if (s.Finished != 0)
         {
@@ -3356,14 +3414,20 @@ public sealed class InferenceEngine : IDisposable
         slot.Active = null;
         slot.LastUsed = ++_tick;
         _speculator?.Release(slot.Index);
-        if (reset || reason == FinishReason.Error)
+        if (failure is DeviceLostException)
+        {
+            // The device is gone: its state cannot be reset, and nothing will run on the slot again.
+            slot.Tokens.Clear();
+            slot.BlockHashes.Clear();
+        }
+        else if (reset || reason == FinishReason.Error)
         {
             ResetSlot(slot);
         }
-        Finalize(s, reason, error, stopSeq);
+        Finalize(s, reason, error, stopSeq, failure);
     }
 
-    private void Finalize(EngineSequence s, FinishReason reason, string? error, string? stopSeq)
+    private void Finalize(EngineSequence s, FinishReason reason, string? error, string? stopSeq, Exception? failure = null)
     {
         if (Interlocked.Exchange(ref s.Finished, 1) != 0)
         {
@@ -3372,7 +3436,7 @@ public sealed class InferenceEngine : IDisposable
 
         var usage = new GenerationUsage(s.Prompt.Length, s.Generated, s.Cached);
         var timings = Timings(s, Stopwatch.GetTimestamp());
-        s.Writer.TryWrite(new GenerationChunk("", null, reason, usage, error, stopSeq, timings));
+        s.Writer.TryWrite(new GenerationChunk("", null, reason, usage, error, stopSeq, timings) { Failure = failure });
         s.Writer.TryComplete();
         s.Registration.Dispose();
         Metrics.Finished(reason, timings.Total);

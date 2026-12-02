@@ -104,6 +104,84 @@ internal sealed partial class ArtifactSetViewModel : ObservableObject
     /// <summary>The descriptor with readable labels.</summary>
     public IReadOnlyList<FactRow> Descriptor { get; }
 
+    /// <summary>What each checked device of this machine makes of the set (empty until <see cref="ApplyCheck"/>).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasDeviceStatuses))]
+    public partial IReadOnlyList<ArtifactSetStatusRow> DeviceStatuses { get; private set; } = [];
+
+    /// <summary>Whether <see cref="DeviceStatuses"/> has rows.</summary>
+    public bool HasDeviceStatuses => DeviceStatuses.Count > 0;
+
+    /// <summary>Whether the set is stale on a checked device and used by none: a prune removes it.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowsPlainStatus))]
+    public partial bool IsStale { get; private set; }
+
+    /// <summary>One line for the list: which devices use the set or find it stale; null until checked.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasMachineStatus), nameof(ShowsPlainStatus))]
+    public partial string? MachineStatus { get; private set; }
+
+    /// <summary>Whether <see cref="MachineStatus"/> has text.</summary>
+    public bool HasMachineStatus => MachineStatus is not null;
+
+    /// <summary>Whether <see cref="MachineStatus"/> is shown as plain text (a stale set shows it as a warning badge).</summary>
+    public bool ShowsPlainStatus => HasMachineStatus && !IsStale;
+
+    /// <summary>Takes the set's status on this machine's devices from a check.</summary>
+    /// <param name="reports">One report per checked device.</param>
+    /// <param name="stale">The ids a prune removes (<see cref="ArtifactCompatibility.StaleModelSets"/>).</param>
+    public void ApplyCheck(IReadOnlyList<ArtifactCompatibilityReport> reports, IReadOnlySet<string> stale)
+    {
+        var rows = new List<ArtifactSetStatusRow>();
+        var usedBy = new List<string>();
+        var staleOn = new List<string>();
+        foreach (var report in reports)
+        {
+            if (report.Sets.FirstOrDefault(s => s.Source == ArtifactSetSource.Model && s.Id == Id) is not { } set)
+            {
+                continue;
+            }
+
+            rows.Add(new ArtifactSetStatusRow($"{report.Device.Name} · {report.Device.Provider}", StatusLabel(set.Status),
+                string.Join("; ", set.Mismatches), set.Status == ArtifactSetStatus.Stale));
+            if (set.Status == ArtifactSetStatus.Usable)
+            {
+                usedBy.Add(report.Device.Name);
+            }
+            else if (set.Status == ArtifactSetStatus.Stale)
+            {
+                staleOn.Add(report.Device.Name);
+            }
+        }
+
+        DeviceStatuses = rows;
+        IsStale = stale.Contains(Id);
+        var parts = new List<string>();
+        if (usedBy.Count > 0)
+        {
+            parts.Add("Used by " + string.Join(", ", usedBy.Distinct(StringComparer.Ordinal)));
+        }
+
+        if (staleOn.Count > 0)
+        {
+            parts.Add((parts.Count == 0 ? "Stale on " : "stale on ") + string.Join(", ", staleOn.Distinct(StringComparer.Ordinal)));
+        }
+
+        MachineStatus = parts.Count > 0 ? string.Join("; ", parts) : rows.Count > 0 ? "Not used on this machine" : null;
+    }
+
+    /// <summary>The status in words.</summary>
+    /// <param name="status">A set's status on a device.</param>
+    public static string StatusLabel(ArtifactSetStatus status) => status switch
+    {
+        ArtifactSetStatus.Usable => "Used",
+        ArtifactSetStatus.Stale => "Stale",
+        ArtifactSetStatus.OtherDevice => "For another device",
+        ArtifactSetStatus.NotApplicable => "Not used by this device",
+        _ => status.ToString(),
+    };
+
     /// <summary>Filter of the entry list (whitespace-separated terms matched against the key).</summary>
     [ObservableProperty]
     public partial string? EntryFilter { get; set; }

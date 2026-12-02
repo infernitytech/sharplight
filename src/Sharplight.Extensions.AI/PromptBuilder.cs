@@ -14,7 +14,7 @@ namespace Sharplight.Extensions.AI;
 internal static class PromptBuilder
 {
     public static PreparedRequest Prepare(ChatTemplate template, IEnumerable<AIChatMessage> messages, ChatOptions? options,
-        SharplightChatClientOptions clientOptions, bool supportsImages)
+        SharplightChatClientOptions clientOptions, bool supportsImages, ReasoningMarkers reasoning)
     {
         var images = new List<ImageInput>();
         var msgs = MapMessages(messages, options, clientOptions, supportsImages, images);
@@ -49,7 +49,7 @@ internal static class PromptBuilder
             Options = MapOptions(options, clientOptions),
             Tools = new ToolSchemas(useTools ? options!.Tools : null),
             HasTools = tools is { Count: > 0 },
-            StartsInReasoning = ChatOutputParser.PromptEndsInReasoning(prompt),
+            StartsInReasoning = ChatOutputParser.PromptEndsInReasoning(prompt, reasoning.Start),
         };
     }
 
@@ -83,6 +83,8 @@ internal static class PromptBuilder
             MaxNewTokens = Math.Max(1, o?.MaxOutputTokens ?? client.DefaultMaxOutputTokens),
             Sampling = s,
             StopStrings = o?.StopSequences is { Count: > 0 } ss ? [.. ss] : [],
+            // The backend keeps the control tokens the chat template and the stop strings name (#677).
+            SkipSpecialTokens = true,
         };
     }
 

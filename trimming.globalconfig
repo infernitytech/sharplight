@@ -1,0 +1,7 @@
+# Trimming and NativeAOT analyzer findings of the libraries under src/ are build errors (Directory.Build.props, docs/native-aot.md):
+# every IL2xxx (category Trimming), IL3050 / IL3051 and the other IL3xxx (AOT, SingleFile) fails `dotnet build`, not only the
+# NativeAOT publish of tools/aot-check. By category, so codes added by later SDKs are covered too.
+is_global = true
+dotnet_analyzer_diagnostic.category-Trimming.severity = error
+dotnet_analyzer_diagnostic.category-AOT.severity = error
+dotnet_analyzer_diagnostic.category-SingleFile.severity = error

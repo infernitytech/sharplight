@@ -2,13 +2,14 @@
  * Sharplight C API. The full contract (threads, ownership, versioning) is in docs/c-api.md.
  *
  * - Every string is UTF-8 and NUL terminated, in both directions.
- * - Everything the API returns through an out parameter, except the engine handle, is one allocation: release it with one
+ * - Everything the API returns through an out parameter, except handles (engines, models, cancellations), is one allocation: release it with one
  *   sharplight_free(). Strings and arrays inside a returned struct belong to that allocation. Results of sharplight_version() and
  *   sharplight_status_name() are static and must not be freed.
  * - Functions returning a sharplight_status take an optional `char **error` (may be NULL). It is set to NULL on success and to a
  *   message on failure; release the message with sharplight_free(). Other out parameters are set to NULL on failure.
  * - Every function may be called from any thread, concurrently. Callbacks must not call the API (except sharplight_free(),
- *   sharplight_version(), sharplight_abi_version() and sharplight_status_name()) and must not unwind (panic, throw, longjmp).
+ *   sharplight_version(), sharplight_abi_version(), sharplight_status_name() and sharplight_cancellation_cancel()) and must not
+ *   unwind (panic, throw, longjmp).
  * - The library cannot be unloaded (no dlclose / FreeLibrary).
  */
 #ifndef SHARPLIGHT_H
@@ -135,14 +136,17 @@ SHARPLIGHT_API const char *SHARPLIGHT_CALL sharplight_version(void);
 /* Name of a status, e.g. "invalid_argument"; "unknown" for other values. Static. */
 SHARPLIGHT_API const char *SHARPLIGHT_CALL sharplight_status_name(sharplight_status status);
 
-/* Releases anything the API returned (not engines, not static strings). NULL is allowed. */
+/* Releases anything the API returned (not handles, not static strings). NULL is allowed. */
 SHARPLIGHT_API void SHARPLIGHT_CALL sharplight_free(void *pointer);
 
 /* Creates an engine. Opens no device and loads no model. The options are copied. */
 SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_engine_create(const sharplight_engine_options *options,
                                                                           sharplight_engine **engine, char **error);
 
-/* Waits for the calls running on the engine, then releases it. The log callback is not called after the return. NULL is allowed. */
+/*
+ * Cancels the engine's loads and preparations, waits for the calls running on it, unloads and destroys its models (their handles become
+ * stale), then releases it. The callbacks are not called after the return. NULL is allowed.
+ */
 SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_engine_destroy(sharplight_engine *engine, char **error);
 
 /* Lists the devices of the engine's available providers, GPUs first. Opens no device. */
@@ -156,6 +160,324 @@ SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_engine_devices(sharp
  */
 SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_engine_select_device(sharplight_engine *engine, const char *selection,
                                                                                  sharplight_device **device, char **error);
+
+/* ---- Models (docs/c-api.md, "Models") ---------------------------------------------------------------------------------------- */
+
+/* A model of an engine: its file and load settings, loaded or not. Opaque. */
+typedef struct sharplight_model sharplight_model;
+
+/* Cancels the loads, preparations and requests it is passed to. Opaque; any thread, also from callbacks. */
+typedef struct sharplight_cancellation sharplight_cancellation;
+
+/* What a model is loaded with; also the input of plan-fit and prepare. Initialize with SHARPLIGHT_MODEL_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_model_options {
+    uint32_t struct_size;   /* sizeof(sharplight_model_options) */
+    int32_t context_length; /* tokens per sequence; 0 = 4096 */
+    const char *path;       /* the model file (.gguf, .slm); required. Plan-fit also takes the start of a file (a partial download). */
+    const char *device;     /* a device selection (see sharplight_engine_select_device); NULL = "auto" */
+    const char *kv_type;    /* KV cache type: "f16", "bf16", "q8_0", ...; NULL = the model's default */
+    const char *projector;  /* vision projector file (mmproj); NULL = the one found next to the model, if any */
+    int64_t kv_tokens;      /* tokens of the KV pool all slots share; 0 = every slot's full context */
+    int32_t slots;          /* sequences served at once; fixed at load; 0 = 4 */
+    int32_t batch_tokens;   /* prompt tokens per step; 0 = automatic */
+    int32_t cpu_offload;    /* 1 = layers that do not fit the device run on the CPU */
+    uint32_t reserved;      /* 0 */
+} sharplight_model_options;
+
+#define SHARPLIGHT_MODEL_OPTIONS_INIT \
+    { (uint32_t)sizeof(sharplight_model_options), 0, NULL, NULL, NULL, NULL, 0, 0, 0, 0, 0 }
+
+typedef int32_t sharplight_fit_verdict;
+enum {
+    SHARPLIGHT_FIT_FITS = 0,                 /* fits in the free memory, with the reserve to spare */
+    SHARPLIGHT_FIT_FITS_AFTER_UNLOADING = 1, /* fits once other models of the engine are unloaded */
+    SHARPLIGHT_FIT_NEEDS_OFFLOAD = 2,        /* fits only with layers on the CPU (cpu_offload) */
+    SHARPLIGHT_FIT_DOES_NOT_FIT = 3
+};
+
+/* The result of sharplight_engine_plan_fit(). Read only fields below struct_size. */
+typedef struct sharplight_fit {
+    uint32_t struct_size;
+    sharplight_fit_verdict verdict;
+    int32_t loads_as_configured; /* 1 = a load with these options succeeds (it fits, or offloads as allowed) */
+    uint32_t reserved;
+    uint64_t required_bytes;   /* the model's part on the device: weights + KV cache + activations */
+    uint64_t available_bytes; /* what the model may use there: free memory (plus what unloading frees) minus the reserve */
+    uint64_t free_bytes;      /* free memory of the device now */
+    uint64_t total_bytes;
+    uint64_t reserve_bytes;   /* kept free for other applications */
+    uint64_t weight_bytes;
+    uint64_t kv_bytes;        /* KV cache and other per-sequence state */
+    uint64_t activation_bytes;
+    double cpu_share;         /* share of the model on the CPU, 0..1 (SHARPLIGHT_FIT_NEEDS_OFFLOAD) */
+    const char *device_id;    /* the device the model would load on, e.g. "vulkan:0" */
+    const char *device_name;
+} sharplight_fit;
+
+typedef int32_t sharplight_phase;
+enum {
+    SHARPLIGHT_PHASE_READING = 1,      /* reading the model file's description */
+    SHARPLIGHT_PHASE_BUILDING = 2,     /* building the compute graphs */
+    SHARPLIGHT_PHASE_PLACING = 3,      /* planning the placement on the devices */
+    SHARPLIGHT_PHASE_KERNELS = 4,      /* kernels: completed of total, `cached` of them were stored already */
+    SHARPLIGHT_PHASE_DEVICE_STAGE = 5, /* device programs (pipelines) of the kernels: completed of total */
+    SHARPLIGHT_PHASE_WEIGHTS = 6,      /* weights read and copied to the device: completed of total bytes */
+    SHARPLIGHT_PHASE_READY = 7         /* the end, once */
+};
+
+/* One progress report; valid during the callback only. Phases overlap (kernels compile while weights upload); each phase's numbers rise. */
+typedef struct sharplight_progress {
+    uint32_t struct_size;
+    sharplight_phase phase;
+    uint64_t completed;
+    uint64_t total;
+    uint64_t cached;
+    const char *device; /* the device's name, or NULL */
+} sharplight_progress;
+
+/*
+ * Receives progress. Called on the engine's threads, one call at a time, never after the function it was passed to has returned.
+ * Return quickly; it may call sharplight_cancellation_cancel() and the functions callbacks may call (see the top of this header).
+ */
+typedef void(SHARPLIGHT_CALL *sharplight_progress_callback)(void *user_data, const sharplight_progress *progress);
+
+/* Options of sharplight_model_load(). Initialize with SHARPLIGHT_LOAD_OPTIONS_INIT. NULL options = no progress, no cancellation. */
+typedef struct sharplight_load_options {
+    uint32_t struct_size;
+    uint32_t reserved; /* 0 */
+    sharplight_progress_callback progress;
+    void *progress_user_data;
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+} sharplight_load_options;
+
+#define SHARPLIGHT_LOAD_OPTIONS_INIT { (uint32_t)sizeof(sharplight_load_options), 0, NULL, NULL, NULL }
+
+/* Flags of sharplight_prepare_options. */
+enum {
+    /* Store into the model's .slm package instead of the engine's artifact store (cache/artifacts of the storage root). */
+    SHARPLIGHT_PREPARE_INTO_PACKAGE = 1u
+};
+
+/* Options of sharplight_engine_prepare(). Initialize with SHARPLIGHT_PREPARE_OPTIONS_INIT. NULL options = the defaults. */
+typedef struct sharplight_prepare_options {
+    uint32_t struct_size;
+    uint32_t flags; /* SHARPLIGHT_PREPARE_* */
+    sharplight_progress_callback progress;
+    void *progress_user_data;
+    sharplight_cancellation *cancellation;
+} sharplight_prepare_options;
+
+#define SHARPLIGHT_PREPARE_OPTIONS_INIT { (uint32_t)sizeof(sharplight_prepare_options), 0, NULL, NULL, NULL }
+
+/* The result of sharplight_engine_prepare(), summed over the devices of the placement. Read only fields below struct_size. */
+typedef struct sharplight_prepare_result {
+    uint32_t struct_size;
+    uint32_t device_count;
+    uint64_t kernels;          /* kernels of the model; 0 on the CPU (nothing to prepare) */
+    uint64_t kernels_compiled; /* compiled now; the others were stored already */
+    uint64_t device_programs;  /* kernels with device code (pipelines, binaries) */
+    int64_t device_programs_reused; /* stored already; -1 = unknown (the driver keeps its own cache) */
+    uint64_t device_code_bytes;
+    uint64_t duration_ms;
+    uint64_t kernels_ms;      /* the kernel stage */
+    uint64_t device_stage_ms; /* the device stage */
+    const char *device_id;    /* the first device */
+} sharplight_prepare_result;
+
+typedef int32_t sharplight_model_state;
+enum {
+    SHARPLIGHT_MODEL_UNLOADED = 0,
+    SHARPLIGHT_MODEL_LOADING = 1,
+    SHARPLIGHT_MODEL_LOADED = 2,
+    SHARPLIGHT_MODEL_UNLOADING = 3,
+    SHARPLIGHT_MODEL_FAILED = 4 /* the last load failed; `error` says why. A new load may be tried. */
+};
+
+/* The result of sharplight_model_get_info(). Read only fields below struct_size. */
+typedef struct sharplight_model_info {
+    uint32_t struct_size;
+    sharplight_model_state state;
+    uint64_t resident_bytes;  /* device memory it holds (loaded) */
+    uint64_t estimated_bytes; /* its estimated footprint, from the last load */
+    uint64_t idle_ms;         /* since it was loaded or last used (loaded), else 0 */
+    int32_t active_requests;
+    uint32_t reserved;
+    const char *path;
+    const char *device_id; /* where it is or was last loaded; NULL before the first load */
+    const char *error;     /* why the last load failed (SHARPLIGHT_MODEL_FAILED), else NULL */
+} sharplight_model_info;
+
+/*
+ * The result of sharplight_model_get_load_statistics(): how the loaded model was loaded and compiled, summed over its devices. Later
+ * compilations of the model (new sessions) add to it. Read only fields below struct_size.
+ */
+typedef struct sharplight_load_statistics {
+    uint32_t struct_size;
+    uint32_t device_count;          /* devices the model compiled on */
+    /* Wall time in which each load phase had unfinished work; phases overlap, so they can add up to more than the load took. */
+    uint64_t reading_ms;
+    uint64_t building_ms;
+    uint64_t placing_ms;
+    uint64_t compiling_ms;          /* kernels */
+    uint64_t device_compiling_ms;   /* device programs */
+    uint64_t uploading_ms;
+    uint64_t kernels;               /* kernels the model needed */
+    uint64_t kernels_from_cache;    /* of those, taken from stored code (the package, the artifact store); the others were compiled */
+    uint64_t pipelines;             /* device programs created */
+    uint64_t pipelines_from_device_code; /* of those, from stored device code; the driver compiled the others */
+    uint64_t rejected_device_code;  /* stored device code present but not usable (damaged, another driver or OS build) */
+    uint64_t pipeline_ms;           /* creating device programs, summed over threads */
+    uint64_t model_artifact_entries; /* entries taken from the code stored in the model's package */
+} sharplight_load_statistics;
+
+/*
+ * Whether a model with these options fits the device it would load on, against the device's free memory now, the engine's reserve and
+ * its loaded models. Reads only the description at the start of the file (the start of a download is enough); opens no device and
+ * loads nothing.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_engine_plan_fit(sharplight_engine *engine, const sharplight_model_options *options,
+                                                                            sharplight_fit **fit, char **error);
+
+/*
+ * Compiles a model for the device it would load on, with exactly these options, and stores both stages (kernels and device programs)
+ * where a later load finds them: the engine's artifact store, or with SHARPLIGHT_PREPARE_INTO_PACKAGE the model's .slm package. GGUF
+ * models too. Uploads no weights and keeps nothing in memory afterwards (devices it opened and the compiler's sessions are released).
+ * Blocks until done; SHARPLIGHT_ERROR_CANCELLED when cancelled.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_engine_prepare(sharplight_engine *engine, const sharplight_model_options *model,
+                                                                           const sharplight_prepare_options *options,
+                                                                           sharplight_prepare_result **result, char **error);
+
+/* Creates a model of the engine from its options (copied). Loads nothing and reads no file yet. */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_create(sharplight_engine *engine, const sharplight_model_options *options,
+                                                                         sharplight_model **model, char **error);
+
+/*
+ * Loads the model: reads the weights, compiles (from stored code where there is some) and uploads; slots and the KV pool are fixed now.
+ * Blocks until it is loaded; nothing to do when it is. A second caller while a load runs waits for it (its own progress callback gets
+ * nothing). Cancelling ends the load soon, also while kernels compile, and releases what it allocated: SHARPLIGHT_ERROR_CANCELLED,
+ * the model is unloaded. A model stays loaded until sharplight_model_unload(): an idle policy is the host's.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_load(sharplight_model *model, const sharplight_load_options *options,
+                                                                       char **error);
+
+/*
+ * Unloads the model and returns its device memory; a load in progress is cancelled. Running requests may take up to `drain_ms`
+ * milliseconds, then they are cut off. When no model of the engine is loaded any more, its devices are closed too. No-op when not loaded.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_unload(sharplight_model *model, uint32_t drain_ms, char **error);
+
+/* The model's state and memory. */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_get_info(sharplight_model *model, sharplight_model_info **info, char **error);
+
+/* How the loaded model was loaded and compiled: time per phase, kernels and device programs compiled or taken from stored code.
+ * SHARPLIGHT_ERROR_INVALID_STATE when the model is not loaded. */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_get_load_statistics(sharplight_model *model, sharplight_load_statistics **statistics,
+                                                                                      char **error);
+
+/* Unloads (cutting requests off) and releases the model. NULL is allowed. Destroying the engine destroys its models. */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_destroy(sharplight_model *model, char **error);
+
+/* Creates a cancellation, for any number of calls. */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_cancellation_create(sharplight_cancellation **cancellation, char **error);
+
+/* Cancels: the calls it was passed to end soon with SHARPLIGHT_ERROR_CANCELLED, later ones at once. Any thread, also from a callback. */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_cancellation_cancel(sharplight_cancellation *cancellation, char **error);
+
+/* Releases a cancellation; calls using it are not cancelled by that. NULL is allowed. */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_cancellation_destroy(sharplight_cancellation *cancellation, char **error);
+
+/* ---- Chat requests (docs/c-api.md, "Chat requests") ------------------------------------------------------------------------ */
+
+/* One message of a conversation. */
+typedef struct sharplight_chat_message {
+    const char *role;    /* "system", "user", "assistant" */
+    const char *content;
+} sharplight_chat_message;
+
+/* Flags of sharplight_chat_request. */
+enum {
+    SHARPLIGHT_CHAT_SEED = 1u,           /* `seed` is set: sampling is reproducible */
+    SHARPLIGHT_CHAT_JSON_OBJECT = 2u,    /* without json_schema: the answer is any JSON object */
+    SHARPLIGHT_CHAT_NO_SCHEMA_HINT = 4u, /* do not append the JSON instruction to the system prompt (the grammar enforces the format anyway) */
+    SHARPLIGHT_CHAT_THINKING = 8u        /* let a reasoning model think; its reasoning goes to the result's `reasoning`, never into `text` */
+};
+
+/*
+ * Receives a piece of the answer's text as it is generated (the concatenation equals the result's `text`). Called on the thread that
+ * called sharplight_model_chat(), one call at a time, never after it returned; the string is valid during the call only. It may call
+ * sharplight_cancellation_cancel() and the functions callbacks may call (see the top of this header).
+ */
+typedef void(SHARPLIGHT_CALL *sharplight_text_callback)(void *user_data, const char *text);
+
+/*
+ * A chat request. Initialize with SHARPLIGHT_CHAT_REQUEST_INIT, which holds the defaults below; a zeroed struct (with struct_size set)
+ * samples greedily. The messages are rendered with the model's chat template.
+ */
+typedef struct sharplight_chat_request {
+    uint32_t struct_size; /* sizeof(sharplight_chat_request) */
+    uint32_t flags;       /* SHARPLIGHT_CHAT_* */
+    const sharplight_chat_message *messages;
+    size_t message_count;
+    /* A JSON schema the answer must match, enforced by constrained decoding; NULL = free text (or SHARPLIGHT_CHAT_JSON_OBJECT). */
+    const char *json_schema;
+    int32_t max_tokens;       /* generated tokens at most; 0 = 1024; never more than fit into the context */
+    float temperature;        /* 0 = greedy; default 1.0 (the model's distribution) */
+    float top_p;              /* nucleus; 0 or 1 = off (default) */
+    int32_t top_k;            /* 0 = off (default) */
+    float min_p;              /* 0 = off (default) */
+    float repetition_penalty; /* 0 or 1 = off (default) */
+    uint32_t timeout_ms;      /* queue wait plus generation; 0 = no limit. The answer so far comes back with SHARPLIGHT_FINISH_TIMEOUT. */
+    uint32_t reserved;        /* 0 */
+    uint64_t seed;            /* with SHARPLIGHT_CHAT_SEED */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+    sharplight_text_callback on_text;      /* NULL = no streaming */
+    void *user_data;                       /* passed to on_text */
+} sharplight_chat_request;
+
+#define SHARPLIGHT_CHAT_REQUEST_INIT \
+    { (uint32_t)sizeof(sharplight_chat_request), 0, NULL, 0, NULL, 0, 1.0f, 1.0f, 0, 0.0f, 1.0f, 0, 0, 0, NULL, NULL, NULL }
+
+typedef int32_t sharplight_finish_reason;
+enum {
+    SHARPLIGHT_FINISH_STOP = 0,   /* the model ended its answer */
+    SHARPLIGHT_FINISH_LENGTH = 1, /* max_tokens or the context was reached */
+    SHARPLIGHT_FINISH_TIMEOUT = 2 /* timeout_ms ran out */
+};
+
+/* The result of sharplight_model_chat() and sharplight_model_warm_up(). Read only fields below struct_size. */
+typedef struct sharplight_chat_result {
+    uint32_t struct_size;
+    sharplight_finish_reason finish_reason;
+    uint32_t prompt_tokens;    /* the rendered prompt (warm-up: the prefilled prefix) */
+    uint32_t cached_tokens;    /* of the prompt, served from the prefix cache instead of being computed */
+    uint32_t generated_tokens;
+    uint32_t reserved;
+    double queue_ms;   /* waiting for a free slot */
+    double prefill_ms; /* from getting a slot to the first generated token (prompt processing) */
+    double decode_ms;  /* from the first generated token to the end */
+    double total_ms;
+    const char *text;      /* the answer (warm-up: ""); with json_schema a JSON value matching it */
+    const char *reasoning; /* the reasoning (SHARPLIGHT_CHAT_THINKING), else NULL */
+} sharplight_chat_result;
+
+/*
+ * Answers a chat request on a loaded model (SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded: this call does not load it). Blocks
+ * until the answer is complete. Any number of threads may call it at once: the model batches the requests over its slots, queues the
+ * rest, and reuses the KV of prompt prefixes it has computed before. Cancelling ends the request at once and frees its slot
+ * (SHARPLIGHT_ERROR_CANCELLED, no result). A generation that fails (device error, invalid numbers) is an error, never an empty answer.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_chat(sharplight_model *model, const sharplight_chat_request *request,
+                                                                       sharplight_chat_result **result, char **error);
+
+/*
+ * Prefills the prompt prefix that requests starting with these messages share (e.g. the system message, with the schema's instruction)
+ * into the prefix cache, without an answer. Later sharplight_model_chat() calls whose messages start with the same ones, with the same
+ * json_schema and flags, reuse it (their cached_tokens). The messages are those before the first user message (or ending with an
+ * assistant message); sampling fields, max_tokens and on_text are ignored. The schema's grammar is compiled too.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_warm_up(sharplight_model *model, const sharplight_chat_request *prefix,
+                                                                          sharplight_chat_result **result, char **error);
 
 #ifdef __cplusplus
 }

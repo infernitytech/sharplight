@@ -36,6 +36,6 @@
     <key>NSSupportsAutomaticGraphicsSwitching</key>
     <true/>
     <key>NSHumanReadableCopyright</key>
-    <string>Copyright (c) Sharplight contributors. MIT License; MoltenVK: Apache License 2.0.</string>
+    <string>Copyright (c) Sharplight contributors. MIT License.</string>
 </dict>
 </plist>

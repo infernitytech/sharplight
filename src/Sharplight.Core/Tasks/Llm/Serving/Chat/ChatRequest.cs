@@ -26,6 +26,12 @@ public sealed class ChatRequest
     public IReadOnlyList<int> StopTokenIds { get; init; } = [];
     /// <summary>Keep generating through end-of-generation tokens (OpenAI <c>ignore_eos</c>, for benchmarks).</summary>
     public bool IgnoreEos { get; init; }
+    /// <summary>
+    /// Hide control tokens the model emits from the text (vLLM's <c>skip_special_tokens</c>, default true, as llama.cpp's server): a stray
+    /// <c>&lt;image|&gt;</c> inside an answer renders as nothing (#677). The markers the output parser reads (reasoning, tool calls,
+    /// channels) and every other control token the chat template writes stay visible to it. Token ids and logprobs still report all tokens.
+    /// </summary>
+    public bool SkipSpecialTokens { get; init; } = true;
     /// <summary>Generated tokens before end-of-generation or stop tokens may end the output (see <see cref="GenerationRequest.MinTokens"/>).</summary>
     public int MinTokens { get; init; }
     /// <summary>Denoising schedule of masked-diffusion models (see <see cref="GenerationRequest.Diffusion"/>); ignored by autoregressive models.</summary>

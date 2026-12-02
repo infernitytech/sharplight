@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace Sharplight.Runtime;
 
 /// <summary>
-/// Paging hints for memory-mapped weight files (Linux <c>madvise</c>; nothing elsewhere). Only hints: an address range the kernel refuses is
+/// Paging hints for memory-mapped weight files (Linux and Android <c>madvise</c>; nothing elsewhere). Only hints: an address range the kernel refuses is
 /// left to ordinary page faults.
 /// </summary>
 internal static unsafe partial class MappedMemory
@@ -16,7 +16,7 @@ internal static unsafe partial class MappedMemory
     private static partial int Advise(nint address, nuint length, int advice);
 
     /// <summary>Whether the hints do anything on this platform.</summary>
-    public static bool IsSupported { get; } = OperatingSystem.IsLinux();
+    public static bool IsSupported { get; } = OperatingSystem.IsLinux() || OperatingSystem.IsAndroid();
 
     /// <summary>
     /// Starts reading exactly the pages of the range that are not in the page cache, without waiting. Unlike a page fault it reads nothing

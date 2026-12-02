@@ -81,6 +81,9 @@ internal sealed class FakeHub : IHubService
     public Func<string, string, ModelCompatibility> Compatibility { get; set; } =
         (_, _) => new ModelCompatibility(CompatibilityState.Supported, "qwen3", "The GGUF architecture 'qwen3' is supported. Tensor types: Q4_K (145), F32 (113), Q6_K (36), all with kernels.");
 
+    /// <summary>The GGUF header <see cref="ProbeAsync"/> reports for a variant (by tag) whose weight formats are read; null: none (the default).</summary>
+    public Func<string, IReadOnlyList<ReadOnlyMemory<byte>>?>? Header { get; set; }
+
     /// <summary>Variants that were probed with their weight formats, in order.</summary>
     public List<string> ProbedVariants { get; } = [];
 
@@ -103,7 +106,7 @@ internal sealed class FakeHub : IHubService
         var architecture = verdict.State == CompatibilityState.UnsupportedWeightFormat
             ? new ModelCompatibility(CompatibilityState.Supported, details.Repository.Architecture, "The architecture is supported.", WeightsChecked: false)
             : verdict with { WeightsChecked = false };
-        return Task.FromResult(new ModelProbe(Shape, readWeightFormats ? verdict : architecture, architecture));
+        return Task.FromResult(new ModelProbe(Shape, readWeightFormats ? verdict : architecture, architecture, readWeightFormats ? Header?.Invoke(variant.Tag) : null));
     }
 
     /// <summary>Details <see cref="GetDetailsAsync"/> returns instead of the GGUF ones, by repository; null falls back to them.</summary>

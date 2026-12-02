@@ -3,12 +3,20 @@ using Sharplight.Tokenizers;
 
 namespace Sharplight.Serving.Tests;
 
-/// <summary>Byte-level tokenizer: ids 0..255 are bytes, 256 = BOS, 257 = EOS (end of generation).</summary>
+/// <summary>
+/// Byte-level tokenizer: ids 0..255 are bytes, 256 = BOS, 257 = EOS (end of generation), 258 = <c>&lt;image|&gt;</c> (a control token no
+/// template writes), 259 = <c>&lt;think&gt;</c> as a control token (#677), 260 / 261 = Gemma 4's <c>&lt;|channel&gt;</c> /
+/// <c>&lt;channel|&gt;</c> (#693).
+/// </summary>
 public sealed class FakeTokenizer : ITokenizer
 {
     public const int Bos = 256;
     public const int Eos = 257;
-    public int VocabSize => 260;
+    public const int ImageEnd = 258;
+    public const int Think = 259;
+    public const int ChannelStart = 260;
+    public const int ChannelEnd = 261;
+    public int VocabSize => 262;
     public int? BosId => Bos;
     public int? EosId => Eos;
     public int? PadId => null;
@@ -30,11 +38,29 @@ public sealed class FakeTokenizer : ITokenizer
 
         return [.. l];
     }
-    public byte[] TokenBytes(int id) => id < 256 ? [(byte)id] : id == Bos ? "<s>"u8.ToArray() : id == Eos ? "</s>"u8.ToArray() : [];
-    public string? TokenString(int id) => id < 128 ? ((char)id).ToString() : id == Bos ? "<s>" : id == Eos ? "</s>" : null;
+    public byte[] TokenBytes(int id) => id < 256 ? [(byte)id] : TokenString(id) is { } s ? Encoding.UTF8.GetBytes(s) : [];
+    public string? TokenString(int id) => id < 128 ? ((char)id).ToString() : id switch
+    {
+        Bos => "<s>",
+        Eos => "</s>",
+        ImageEnd => "<image|>",
+        Think => "<think>",
+        ChannelStart => "<|channel>",
+        ChannelEnd => "<channel|>",
+        _ => null,
+    };
     public TokenType GetTokenType(int id) => id < 256 ? TokenType.Byte : TokenType.Control;
     public bool IsSpecial(int id) => id >= 256;
     public bool IsEndOfGeneration(int id) => id == Eos;
     public IReadOnlyList<int> EndOfGenerationIds { get; } = [Eos];
-    public int? TokenId(string piece) => piece == "<s>" ? Bos : piece == "</s>" ? Eos : null;
+    public int? TokenId(string piece) => piece switch
+    {
+        "<s>" => Bos,
+        "</s>" => Eos,
+        "<image|>" => ImageEnd,
+        "<think>" => Think,
+        "<|channel>" => ChannelStart,
+        "<channel|>" => ChannelEnd,
+        _ => null,
+    };
 }

@@ -1,7 +1,7 @@
 # Model format v2: portable graphs with tiered, optional precompiled artifacts
 
 Status: container v3 (v2 plus control-flow subgraphs and data-dependent symbols in the IR), artifact tiers, inspection API,
-device profiles, the two-stage provider precompilation contract, `sharplight-convert` (convert, info, optimize, quantize, profile, precompile --all-devices/--device/--profile, strip, compact), the graph
+device profiles, the two-stage provider precompilation contract, `sharplight-convert` (convert, info, optimize, rebuild, quantize, profile, precompile --all-devices/--device/--profile, artifacts, prune, strip, compact), the graph
 optimization phase (run by `convert` unless `--no-optimize`, re-runnable on existing packages with `optimize`) and the
 package inspector in Sharplight Studio are implemented. Since 2026-11-15 a package can describe any model kind
 (DESC: kind and components, ATCH: attachments), and precompilation covers every component graph.
@@ -59,6 +59,7 @@ current version). Sections:
 | WLAY (8) | | weight layout facts kernels may rely on: `i32 count`, then per weight its name and `i32` scale row block (`WeightInfo.ScaleRowBlock`: rows of each matrix sharing every block scale, e.g. 128 for checkpoints with 128 x 128 FP8 scale blocks); optional, skipped by readers that predate it |
 | WACT (9) | | activation schemes of quantized weights: `i32 count`, then per weight its name and `i32` scheme (`WeightInfo.Activations`: 1 weight-only, the products keep full-precision activations; 2 the format quantizes activations too), as the importer read them from the checkpoint's quantization config; weights without an entry are unspecified; optional, skipped by readers that predate it |
 | WCBK (10) | | additive codebook forms (AQLM, `WeightInfo.Codebook`): `i32 count`, then per weight its name and the WIDX names of its codes, codebooks and scales. A weight that is decoded from this form (`CodebookWeight.ToDense`) has no WIDX entry and no bytes: type and shape follow from the three tensors, and the reader rebuilds the dense weight from them on demand. A weight that also has a WIDX entry keeps its stored bytes and gets the form; optional. Applied before WLAY / WACT, whose entries may name the rebuilt weights |
+| BILD (11) | | the build record (`ModelBuildRecord`): what the graphs were built from and with, so a newer Sharplight can rebuild them from the stored weights (see "Rebuilding packages" below); optional, skipped by readers that predate it |
 
 The DEFN section name selects its layout, so a file whose header `AddArtifacts` raised to version 3 keeps reading its older
 definition correctly:
@@ -144,6 +145,90 @@ same `CompilationArtifacts` routing as `LlmModel`, and `TaskModel.ExportCompilat
 `DefinitionInfo.HasDescription` tells whether the package stores one. `sharplight-convert info` prints the kind and components; the
 Studio package inspector shows them on the overview tab and lists DESC and ATCH in the section view.
 
+## Rebuilding packages: build record (BILD)
+
+A package stores the graphs an architecture adapter built, so a load needs no adapter. The same graphs then live as long as the file:
+graph corrections of a newer Sharplight do not reach it, and options that are built into the graphs (the KV cache type, a context
+length on the other side of a long-RoPE switch) cannot change at load. Since #654 a package can therefore be **rebuilt**: the
+registered adapter runs again on the package's own weights and canonical metadata, so the original GGUF / Hugging Face files are
+not needed for it.
+
+**What a rebuild needs**, and where the package has it:
+
+| input | stored in |
+|---|---|
+| canonical architecture id | DEFN (definition architecture) and BILD (per source) |
+| hyper-parameters, tokenizer, chat template (canonical metadata) | DEFN source metadata (primary source); BILD for auxiliary sources (an `mmproj`, a drafter), whose metadata DEFN does not keep |
+| canonical weights | WIDX / WDAT (in their stored, possibly re-quantized types); BILD maps each source's weight names to the definition's (a drafter's weights live under a prefix) and lists source weights the definition does not keep |
+| attachments | ATCH, mapped per source in BILD |
+| build options (KV cache type, context length, recurrent state type, auxiliary graphs, embedding pooling / normalization, adapter dimensions) | BILD |
+| quantization | the stored weight types themselves (adapters accept any type); WLAY / WACT / WCBK facts travel with the weights |
+| builder | BILD: engine version (informational) and **builder revision** (`ModelBuildRecord.CurrentBuilderRevision`) |
+
+`ArchitectureCatalog.Build` records this (`ModelDefinition.BuildRecord`) for every definition an adapter or composite adapter builds;
+`ModelPackage.Save` writes it as the BILD section (`BuildRecordCodec`, layout 1: engine version, revision, not-rebuildable reason,
+options, then per source role, format, architecture, metadata unless it is the definition's own, weight / attachment name maps with
+an empty target for unchanged names, missing weight names). A weight counts as the source's when the definition holds the same
+`WeightInfo` object (adapters that derive a weight, e.g. a fused projection, store the derived one; its inputs are listed as missing,
+and a rebuild that needs them fails cleanly). Definitions built from format-specific data that packages do not store (an ONNX
+graph, `ModelSource.FormatData`) get a record with `NotRebuildableReason` instead of sources. Packages written before #654 have no
+BILD section: they are rebuilt from their primary source alone (definition architecture, source metadata, weights under their
+stored names, KV cache type taken from the stored caches), and the rebuild is refused when it lacks a stored graph (e.g. the
+vision tower of a package converted with an `--mmproj`).
+
+**When a rebuild happens** (`AdapterOptions.PackageGraphs`, also `ConversionOptions.PackageGraphs` for a package source of `convert`):
+
+- `Auto` (default): the stored graphs, unless they cannot honour the load. An explicitly requested KV cache type
+  (`LlmLoadOptions.KvCacheType`, which sets `AdapterOptions.RequireKvCacheType`) that would change a cache is rebuilt; f16, the
+  default every front end sends, keeps a package's smaller caches (logged). A context on the other side of the graphs' long-RoPE
+  switch (definition properties `graph.context_threshold` / `graph.long_context`, written by the decoder adapters for models with
+  `rope.freq_factors_long`) is rebuilt too. When such a rebuild is impossible the load **fails** with the reason instead of ignoring
+  the request. A package whose recorded builder revision is lower than the engine's is rebuilt when it can be, else loaded as stored
+  (logged).
+- `Stored`: never rebuild; requests the stored graphs cannot honour are logged.
+- `Rebuild`: always rebuild with the recorded options (plus the requested overrides); fails when impossible.
+
+Front ends (#688): CLI `--package-graphs auto|stored|rebuild` (serve: also the per-model key `package-graphs=`), hosting JSON
+`packageGraphs` in `defaults` or per model (docs/hosting.md), Studio's load panel (advanced, *Package graphs*, shown for `.slm` files).
+
+`ArchitectureCatalog.Rebuild(definition, options)` is the API underneath; the rebuilt definition owns the package's mapping, gets a
+fresh record and goes through the graph optimization phase like any build. `sharplight-convert rebuild <slm> [-o dst.slm]
+[--kv-type T] [--ctx N] [--no-optimize] [--drop-artifacts]` (`PackageRebuilder`) writes the rebuilt graphs into a package; weights and
+attachments are copied unchanged, artifact sets are kept by default (code entries are content addressed). `convert <slm> <dst.slm>
+--kv-type T` does the same through `Auto`. `sharplight-convert info` prints the record ("Build: ...").
+
+Raise `ModelBuildRecord.CurrentBuilderRevision` in a change whose graph correction must reach existing packages: from then on every
+package with a record of a lower revision is rebuilt at load (cost: see "Rebuild cost" below).
+
+## Compatibility promise
+
+Two directions, for the container, the DEFN layouts, DESC and BILD:
+
+**Older file, newer reader — always readable.** Every Sharplight reads every package an earlier Sharplight wrote: container versions
+1-3 (`ModelPackage.Version` is the newest), DEFN layouts 1 and 2, DESC `schemaVersion` 1, packages with or without DESC, ATCH, WLAY,
+WACT, WCBK or BILD. A newer IR keeps the meaning of every op and attribute an older writer used; when it changes how an op is
+interpreted, the old meaning stays readable (a new op or attribute instead of a reinterpretation). The stored graphs are used as they
+are unless the package is rebuilt (above), so an old package keeps its old graphs until it is rebuilt — with `Auto` that happens on
+its own once the builder revision moved past the package's and the package has a record. Packages without a record (written before
+#654) keep their graphs until rebuilt explicitly (`sharplight-convert rebuild`, `PackageGraphs.Rebuild`).
+
+**Newer file, older reader — readable where only additions were made, refused otherwise.**
+
+- Section kinds an older reader does not know are skipped (they are additions by definition: BILD, WLAY, WACT, ... were added this
+  way); a package that needs such a section to load correctly does not get a new kind but a new container version.
+- A newer container version (header `version` above the reader's `ModelPackage.Version`), DEFN layout (section name other than
+  empty or `ir.2`), or DESC `schemaVersion` is **refused** with an error naming the version: those numbers are raised only for changes
+  an older reader would misread, so refusing is the safe outcome. Additions within a version (new DESC fields, new BILD fields) keep
+  the version, and readers ignore fields they do not know.
+- An op or attribute name the older reader does not know fails the load with the name (the IR has no "ignore" semantics).
+- A BILD layout the reader does not know is ignored: the package loads with its stored graphs, it only cannot be rebuilt by that
+  reader.
+
+In short: upgrading Sharplight never makes a package unreadable; downgrading works for packages that only use what the older version
+knows, and fails loudly — never silently wrong — otherwise. Keep the source files only if you want to convert with options a package
+does not record (another adapter dimension set, a different `--mmproj`); for graph corrections and KV / context changes the package is
+enough.
+
 ## Artifact sets
 
 An **artifact set** is: descriptor (string → string, at least `provider`, `tier`, `kind`), then entries (key → bytes). ARTS
@@ -183,11 +268,42 @@ sets of that tier newest first, and records the portable code compilation used f
 stage stored for the device automatically: its binary when one matches (no driver compilation), else its portable code (no Slang
 compilation; the driver compiles), else it is compiled from source. Device code is not recorded while loading; produce it with
 `CompilationArtifacts.CompileDeviceCodeAsync(providers)` (the device stage of each device's provider, as `sharplight --save` does).
+What a provider's portable stage adds beyond the kernels compilation records (Metal: metallibs) comes from
+`CompilationArtifacts.CompletePortableCodeAsync(providers)` (`IExecutionProvider.CompletePortableCodeAsync`, default: nothing), which
+`sharplight --save` calls before the device stage (#670).
 
 Appending artifact sets (`ModelPackage.AddArtifacts`) never rewrites weights; superseded sets become dead space, and
 `ModelPackage.Compact` / `sharplight-convert compact` rewrites the file without it (the model part is copied byte for byte so
 weight offsets stay; live artifact sections are packed after it). `ModelPackage.Strip(path, provider?, tier?)` removes sets by
 provider/tier by rewriting only the table.
+
+### Extending the format: one framework for every provider
+
+The container knows no provider. Vulkan, Metal, CUDA (and any future provider) store their code through the same artifact sets and
+differ only in what they declare; nothing in `Sharplight.Package` or `CompilationArtifacts` names a provider, and no provider
+assembly reads or writes package sections itself (they only implement `IExecutionProvider`'s stages and `IComputeDevice.ArtifactTargets`):
+
+| | Vulkan | Metal | CUDA |
+|---|---|---|---|
+| code tier (kind, matched on) | `spirv`, `target` | `msl` (+ `metallib/<hash>` entries), `target` | `ptx`, `target` |
+| binary tiers (kind) | `pipeline-binary` / `pipeline-cache` | `binary-archive` | `cubin` (driver JIT), `cubin-arch` (offline, `IOfflineDeviceCodeCompiler`) |
+| entry keys claimed (`ArtifactTarget.KeyPrefixes`) | `kernel/`, `vulkan/pipeline_binary/`, `vulkan/pipeline_cache` | `kernel/`, `metallib/`, `metal/binary_archive` | `kernel/`, `cubin/`, `cubin-arch/` |
+
+A new provider needs no format change: it declares its targets (descriptor, significant match keys, key prefixes), returns
+`PortableCodeSet` / `DeviceCodeSet` from its stages, and validates its own entries before use (a hit is never trusted on the
+descriptor alone). A new kind of content that is not device code (beyond artifacts) is a new section kind, which older readers skip.
+
+**A package is readable without any provider.** Opening, inspecting (`ModelPackageReader`), loading on another device, converting,
+appending, stripping and compacting never need the provider a set is for, so a package with only Metal sets loads on a Linux CPU
+host, and a package with sets for a provider this version has never heard of loads everywhere (`ProviderIndependenceTests`, whose
+test project references no GPU provider):
+
+- Sets of providers, tiers or kinds no open device declares are kept in the file and offered to no device.
+- A set this version cannot decode (an ARTS format above 1, a damaged directory) is skipped, not fatal: loads ignore it,
+  `PackageInfo.UnreadableArtifactSets` lists it with the reason (`sharplight-convert info` prints it), `Compact` and `AddArtifacts`
+  keep its bytes, `Strip` / `RemoveArtifactSets` select it by the provider, tier and kind its id (`provider.tier.kind.hash`) names,
+  and `ReadArtifactSets` (convert, rebuild, quantize, optimize) leaves it behind.
+- Section kinds a reader does not know are skipped and kept by every edit (see "Compatibility promise").
 
 ## Device profiles (offline precompilation)
 
@@ -226,9 +342,12 @@ id, options, out profile)`. `KnownDeviceOptions` describes the target machine: `
 `cuDeviceGetName` reports it, compute capability, SM count, memory): the profile comes from the same code as a live device's
 (`CudaDeviceProperties.FromKnown` → `ToDeviceInfo` → `CudaCodeGenerator.CreateProfile`), so its PTX is what a live device of that model
 and driver asks for (see [cuda.md](cuda.md#two-stage-precompilation)). Vulkan does not: its code depends on what the installed driver
-reports (subgroup sizes, cooperative-matrix shapes), so its profiles are exported from real devices. In `sharplight-convert`:
-`profile --list` lists the known models, `profile --known cuda:rtx-4090 [--driver 13.2] [--optional-features library_gemm]` prints one,
-and `precompile --profile cuda:rtx-4090` compiles for one with the default target machine.
+reports (subgroup sizes, cooperative-matrix shapes), so its profiles are exported from real devices. The Metal provider implements it
+for the Apple-silicon GPU families (#252, `MetalKnownFamilies`: `apple7` = M1 .. `apple10` = M5 / M6; `Driver` = the target's macOS
+version, default 13.0): Metal code generation depends only on SIMD width 32, 32 KB of threadgroup memory and the feature set, which
+are the same on every family, so one `metal:apple7` set serves every Apple-silicon Mac (see [macos.md](macos.md#precompiled-kernels-648)).
+In `sharplight-convert`: `profile --list` lists the known models, `profile --known cuda:rtx-4090 [--driver 13.2] [--optional-features
+library_gemm]` prints one, and `precompile --profile cuda:rtx-4090` (or `metal:apple7`) compiles for one with the default target machine.
 
 Because the code tier matches on `target` only and entries are content addressed, a package may carry code for several profiles;
 a device uses whichever entries its own lowering asks for (e.g. `nvidia-no-matrix` code serves the RTX PRO 6000 when it runs with
@@ -242,6 +361,7 @@ Every execution provider implements the same contract on `IExecutionProvider` (S
 |---|---|---|---|
 | `PortableCodeFormat` | `spirv_1_6` | null | `metal` (MSL, plus a metallib per kernel where the Metal toolchain is installed) |
 | `CompilePortableAsync(PortableCompilationRequest)` → `PortableCodeSet` (code tier) | SPIR-V for the request's `DeviceProfile`, by running its `CompilationWorkload` on a compile-only device; no driver | empty | MSL for the profile on any OS (`kernel/<hash>`); on a Mac with the Metal toolchain also each kernel's metallib (`metallib/<hash>`), from which loads create the library without compiling MSL (docs/macos.md, #648) |
+| `CompletePortableCodeAsync(device, portable, stored)` → `PortableCodeSet` (a load's recording completed like the portable stage) | unchanged (default) | unchanged (default) | adds the metallibs (stored ones, else built with the Metal toolchain) |
 | `CompileDeviceSpecificAsync(device, portable)` → `DeviceCodeSet` (binary tier) | pipeline binaries per kernel (VK_KHR_pipeline_binary) when `kernel_binaries` is enabled, else one dedicated pipeline cache | empty | an `MTLBinaryArchive` with a pipeline per kernel (libraries and pipelines compiled in parallel first), keyed by GPU architecture, OS version + build and kernel ABI |
 
 The code sets are opaque keyed entries plus a descriptor (`CodeSet.ToArtifactSet()` stores them as ARTS sections), so the package
@@ -297,6 +417,67 @@ directory per device, and `DeviceOptions.UseCompilationCache = false` turns the 
 `PackagePrecompiler` compile into a fresh temporary store unless `--use-kernel-cache` / `PrecompileOptions.UseUserKernelCache`
 says otherwise; either way the stored sets hold exactly the model's kernels).
 
+## Stale artifacts: compatibility query, load statistics, prune
+
+Artifact sets age: a driver update, a new macOS build, a Sharplight version with another kernel ABI or kernel compiler gives devices
+new descriptors (see "Matching" above). A load then skips the old sets silently and compiles; what it compiles goes to the
+artifact store, never into the package, so the old sets stay in the file as dead weight. Three public, provider-neutral parts make
+that visible and fixable (Sharplight.Core; providers only declare their `ArtifactTargets` and fill counters):
+
+**Which stored sets match this device, and what a load would compile.** `ArtifactCompatibility.Check(device, modelSets)` (descriptors,
+e.g. `PackageInfo.ArtifactSets[i].Descriptor`, or a `ModelSource.CompilationCaches`; null for a GGUF / Hugging Face / ONNX model) and
+`ModelPackage.CheckArtifacts(path, device)` compare descriptors only (no entry is read, nothing is compiled) and return an
+`ArtifactCompatibilityReport`:
+
+- `Sets`: per set (`ArtifactSetCompatibility`: `Source` model or store, `Id` = section name, descriptor, compared `Target`) a status
+  and the differing keys (`ArtifactKeyMismatch`: key, stored value, device value, `Reason`):
+  - `Usable`: the device consults the set (model sets: `ArtifactTarget.Matches`, plus the compiler for targets that record one;
+    store sets: the device's exact descriptor, the only one it reads from the store).
+  - `Stale`: same provider, kind, GPU and code target, but every difference is a *version*: `Driver` (driver build, Vulkan
+    pipelineCacheUUID / pipeline binary key; on Metal the OS version and build), `KernelAbi`, or `Compiler` (code-tier entry keys include
+    the compiler version, so nothing would hit). The device never takes anything from such a set.
+  - `OtherDevice`: another GPU (`Gpu`: vendor / device model or Metal GPU architecture), code target (`CodeTarget`: target, and for
+    store sets subgroup / shared memory / features) or provider: possibly right for another machine, never stale.
+  - `NotApplicable`: a tier or kind the device does not use (Vulkan kernel binaries on a device using the pipeline cache).
+- `Targets` (`ArtifactTargetOutlook` per device target): the usable model sets and whether the store holds the exact set, i.e.
+  where its entries come from; `CompilesKernels` (no stored portable code: the kernel compiler runs) and `CompilesDeviceCode` (no
+  stored device code of any binary tier: the driver compiles from portable code). Stored sets cover the kernels they were built for
+  (context length, batch, slots); a kernel they lack is compiled at load whatever the status.
+
+**What a load did.** `LlmModel.LoadStatistics` / `TaskModel.LoadStatistics` (`ModelLoadStatistics`, a snapshot that later compilations
+of the model add to): `StageTimes` per `LoadStage` (wall time with unfinished work in that stage; stages overlap), per device
+(`DeviceLoadStatistics`) a `DeviceCodeStatistics` — `Kernels`, `KernelsFromCache` (portable code from the model's sets, the store or
+the process), `KernelsCompiled`, `Pipelines` (CUDA: kernel modules), `PipelinesFromDeviceCode` (Vulkan kernel binaries, CUDA cubins,
+Metal binary archive), `PipelinesCompiled`, `RejectedDeviceCode` (present but refused: damaged, other driver / OS build / ABI; Metal also
+counts refused metallibs), `PipelineTime` (summed over threads) — and `ModelArtifactEntries` (entries taken from the model's own sets).
+`IComputeDevice.CodeStatistics` is the same counter set per device since it was opened (default all zero: CPU, remote). The model counts
+what its devices' counters did while its segments compiled, so a concurrent load on the same device can add to it. This replaces
+reading the `[load]` lines of `SHARPLIGHT_LOAD_TIMING=1`, which stay as a diagnostic.
+Hosting reports it per loaded model in the status (`HostedModelStatus.LoadStatistics`, `LoadedModel.LoadStatistics`; in
+`HostStatus.ToJson()` and `GET /admin/status`), the C API through `sharplight_model_get_load_statistics` (docs/c-api.md), and Studio's
+package inspector checks a package's sets on the local devices and prunes stale ones (docs/studio.md, *Artifacts*; #686).
+
+**What to do with a stale package.** Loading never rewrites a package (the package stays read-only at load, see "The per-user
+artifact store"). The owner refreshes it explicitly:
+
+1. `sharplight-convert precompile x.slm --device <provider:index>` (or `--all-devices` / `--profile`) appends sets for the current
+   driver, OS and Sharplight (crash-safe append; identical descriptors replace their old section);
+2. `sharplight-convert prune x.slm [--device ...] [--dry-run] [--compact]` removes the sets that are `Stale` on at least one device
+   checked and `Usable` on none (`ArtifactCompatibility.StaleModelSets` + `ModelPackage.RemoveArtifactSets`, which rewrites only the
+   section table); sets for GPUs or providers that were not checked are never removed;
+3. `--compact` (or `compact`) gives the bytes back.
+
+`sharplight-convert artifacts <model> [--device ...] [--no-store]` prints the report for a package, or for any other model file the
+artifact store's sets of the device's provider. The store needs no pruning: a new driver gives new descriptors, and old sets age out
+through its size cap (least recently used first).
+
+**Compatibility statement.** Artifacts are optional caches, never required for correctness: a package whose sets are all stale or
+foreign loads and runs exactly like one without sets, only slower to load. Device code is never trusted on descriptor match alone
+(per-entry checksums and keys, pipeline cache headers), so a mislabeled set is rejected, counted in `RejectedDeviceCode`, and compiled
+around. A Sharplight version that changes how kernels receive their arguments raises the provider's kernel ABI, which makes older
+device code `Stale`; a new kernel compiler makes older portable code `Stale` (its keys no longer occur). Readers skip providers, tiers
+and kinds they do not know, so packages with sets for newer providers stay loadable by older versions.
+
 ## Public inspection API (Sharplight.Package)
 
 `ModelPackageReader.Open(path)` → `PackageInfo` (a snapshot; the file is closed again; no weight or artifact entry bytes are read):
@@ -334,6 +515,11 @@ kind, shown raw); `ArtifactEntryInfo.Offset` is an entry's absolute file offset;
     speculator). By default into a fresh temporary artifact store instead of the per-user one. `--all-devices` precompiles for every device of every available
     provider (as Sharplight Studio does; the tool registers Metal, Vulkan, CUDA and the CPU). Sets the package already holds completely are not stored again.
   - `strip <slm> [--provider] [--tier] [--compact]`, `compact <slm>`.
+  - `rebuild <slm> [-o dst.slm] [--kv-type T] [--ctx N] [--no-optimize] [--drop-artifacts]` (`PackageRebuilder` in Sharplight.Core):
+    rebuilds the stored graphs with this Sharplight's adapters from the package's weights and metadata (see "Rebuilding packages"),
+    in place or into a new package.
+  - `artifacts <model> [--device <provider:index>] [--no-store]`, `prune <slm> [--device <provider:index>] [--dry-run] [--compact]`: see
+    "Stale artifacts" above (default: every device of every available provider).
   - `optimize <slm> [-o dst.slm] [--force] [--drop-artifacts] [--passes]` (`PackageOptimizer` in Sharplight.Core): runs the
     graph optimization phase over the stored definition of an existing package — for packages converted by an older pipeline or
     with `--no-optimize` — and rewrites it, in place (the input is replaced only after the new package was written completely) or

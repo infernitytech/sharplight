@@ -18,4 +18,11 @@ public sealed record GenerationChunk(
     GenerationUsage? Usage = null,
     string? Error = null,
     string? StopSequence = null,
-    GenerationTimings? Timings = null);
+    GenerationTimings? Timings = null)
+{
+    /// <summary>
+    /// The exception behind <see cref="Error"/> when the engine has it (a failed step or device), e.g. a
+    /// <see cref="Runtime.DeviceLostException"/>: the device must be reopened before the model serves again. Null otherwise.
+    /// </summary>
+    public Exception? Failure { get; init; }
+}

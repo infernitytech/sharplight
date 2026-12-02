@@ -1,9 +1,30 @@
-/* Smoke test of the C API (src/Sharplight.Native): loads no model and needs no GPU. Usage: smoke STORAGE_ROOT */
-#include <pthread.h>
+/*
+ * Smoke test of the C API (src/Sharplight.Native). Usage: smoke STORAGE_ROOT HEADER_GGUF [MODEL [DEVICE]]
+ * HEADER_GGUF is a GGUF file without tensor data (plan-fit reads only the description; a load fails). With MODEL, a small GGUF chat
+ * model, it is prepared, loaded, cancelled, asked (chat, warm-up, streaming, concurrent requests) and unloaded on DEVICE (default "auto"); needs no GPU.
+ */
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE
+#elif !defined(_WIN32)
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <psapi.h>
+#include <shellapi.h>
+#else
+#include <pthread.h>
+#include <unistd.h>
+#endif
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#endif
 
 #include "sharplight.h"
 
@@ -14,6 +35,49 @@
             exit(1);                                                                \
         }                                                                           \
     } while (0)
+
+/* Threads, sleeping and resident memory on Linux, macOS and Windows. */
+typedef void *(*thread_body)(void *);
+#if defined(_WIN32)
+typedef struct thread {
+    HANDLE handle;
+    thread_body body;
+    void *argument;
+} thread;
+
+static DWORD WINAPI thread_main(LPVOID self) {
+    thread *t = (thread *)self;
+    t->body(t->argument);
+    return 0;
+}
+
+static void thread_start(thread *t, thread_body body, void *argument) {
+    t->body = body;
+    t->argument = argument;
+    t->handle = CreateThread(NULL, 0, thread_main, t, 0, NULL);
+    CHECK(t->handle != NULL);
+}
+
+static void thread_join(thread *t) {
+    CHECK(WaitForSingleObject(t->handle, INFINITE) == WAIT_OBJECT_0);
+    CloseHandle(t->handle);
+}
+
+static void sleep_ms(unsigned ms) { Sleep(ms); }
+#else
+typedef struct thread {
+    pthread_t handle;
+} thread;
+
+static void thread_start(thread *t, thread_body body, void *argument) { CHECK(pthread_create(&t->handle, NULL, body, argument) == 0); }
+
+static void thread_join(thread *t) { CHECK(pthread_join(t->handle, NULL) == 0); }
+
+static void sleep_ms(unsigned ms) {
+    struct timespec pause = {(time_t)(ms / 1000), (long)(ms % 1000) * 1000 * 1000};
+    nanosleep(&pause, NULL);
+}
+#endif
 
 static atomic_int messages;
 static atomic_int destroyed;
@@ -87,8 +151,544 @@ static void *list_devices(void *engine) {
     return NULL;
 }
 
+/* Resident memory of the process in MiB, or -1. */
+static long resident_mib(void) {
+#if defined(_WIN32)
+    PROCESS_MEMORY_COUNTERS counters;
+    if (!K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters))) {
+        return -1;
+    }
+    return (long)(counters.WorkingSetSize / (1024 * 1024));
+#elif defined(__APPLE__)
+    mach_task_basic_info_data_t info;
+    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&info, &count) != KERN_SUCCESS) {
+        return -1;
+    }
+    return (long)(info.resident_size / (1024 * 1024));
+#else
+    FILE *f = fopen("/proc/self/statm", "r");
+    long pages = -1, resident = -1;
+    if (f == NULL) {
+        return -1;
+    }
+    if (fscanf(f, "%ld %ld", &pages, &resident) != 2) {
+        resident = -1;
+    }
+    fclose(f);
+    return resident < 0 ? -1 : resident * sysconf(_SC_PAGESIZE) / (1024 * 1024);
+#endif
+}
+
+typedef struct progress_log {
+    int reports;
+    int last_phase;
+    int ready;
+    int kernel_reports;
+    uint64_t kernels_total;
+    uint64_t kernels_cached;
+    int device_stage_reports;
+    int weight_reports;
+    int in_call;
+    int reentry_status;
+    sharplight_cancellation *cancel_at_kernels;
+} progress_log;
+
+static void SHARPLIGHT_CALL on_progress(void *user_data, const sharplight_progress *progress) {
+    progress_log *log = (progress_log *)user_data;
+    CHECK(progress->struct_size >= sizeof(sharplight_progress));
+    CHECK(!log->in_call); /* one call at a time */
+    log->in_call = 1;
+    CHECK(!log->ready); /* READY is the last report */
+    CHECK(progress->phase >= SHARPLIGHT_PHASE_READING && progress->phase <= SHARPLIGHT_PHASE_READY);
+    CHECK(progress->completed <= progress->total);
+    log->reports++;
+    log->last_phase = progress->phase;
+    if (progress->phase == SHARPLIGHT_PHASE_READY) {
+        log->ready = 1;
+    } else if (progress->phase == SHARPLIGHT_PHASE_KERNELS) {
+        log->kernel_reports++;
+        if (progress->completed == progress->total) {
+            log->kernels_total += progress->total;
+            log->kernels_cached += progress->cached;
+        }
+        if (log->cancel_at_kernels != NULL) {
+            /* Allowed from a callback. */
+            CHECK(sharplight_cancellation_cancel(log->cancel_at_kernels, NULL) == SHARPLIGHT_OK);
+        }
+    } else if (progress->phase == SHARPLIGHT_PHASE_DEVICE_STAGE) {
+        log->device_stage_reports++;
+    } else if (progress->phase == SHARPLIGHT_PHASE_WEIGHTS) {
+        log->weight_reports++;
+    }
+    if (log->reports == 1) {
+        sharplight_cancellation *other;
+        log->reentry_status = sharplight_cancellation_create(&other, NULL);
+    }
+    log->in_call = 0;
+}
+
+static sharplight_model_info *get_info(sharplight_model *model) {
+    sharplight_model_info *info;
+    char *error;
+    EXPECT(sharplight_model_get_info(model, &info, &error), SHARPLIGHT_OK);
+    CHECK(info->struct_size >= sizeof(sharplight_model_info));
+    return info;
+}
+
+static void expect_state(sharplight_model *model, sharplight_model_state state) {
+    sharplight_model_info *info = get_info(model);
+    if (info->state != state) {
+        fprintf(stderr, "expected state %d, got %d (%s)\n", (int)state, (int)info->state, info->error ? info->error : "");
+        exit(1);
+    }
+    CHECK((state == SHARPLIGHT_MODEL_FAILED) == (info->error != NULL));
+    sharplight_free(info);
+}
+
+/* Plan-fit from the start of a file, and the refused model options. */
+static void check_plan_fit(sharplight_engine *engine, const char *header, const char *not_a_model) {
+    sharplight_model_options options = SHARPLIGHT_MODEL_OPTIONS_INIT;
+    sharplight_fit *fit;
+    char *error;
+    options.path = header;
+    options.context_length = 8192;
+    options.slots = 2;
+    options.kv_tokens = 8192;
+    options.kv_type = "q8_0";
+    options.device = "cpu";
+    EXPECT(sharplight_engine_plan_fit(engine, &options, &fit, &error), SHARPLIGHT_OK);
+    CHECK(fit->struct_size >= sizeof(sharplight_fit));
+    CHECK(fit->verdict >= SHARPLIGHT_FIT_FITS && fit->verdict <= SHARPLIGHT_FIT_DOES_NOT_FIT);
+    CHECK(fit->weight_bytes > 0 && fit->kv_bytes > 0 && fit->required_bytes >= fit->weight_bytes);
+    CHECK(fit->total_bytes > 0 && fit->free_bytes <= fit->total_bytes);
+    CHECK(strcmp(fit->device_id, "cpu:0") == 0 && fit->device_name != NULL);
+    printf("plan-fit %s: verdict %d (loads %d), needs %llu MiB (weights %llu, kv %llu, activations %llu), %llu of %llu MiB free, reserve %llu\n",
+           fit->device_id, (int)fit->verdict, fit->loads_as_configured, (unsigned long long)(fit->required_bytes >> 20),
+           (unsigned long long)(fit->weight_bytes >> 20), (unsigned long long)(fit->kv_bytes >> 20),
+           (unsigned long long)(fit->activation_bytes >> 20), (unsigned long long)(fit->free_bytes >> 20),
+           (unsigned long long)(fit->total_bytes >> 20), (unsigned long long)(fit->reserve_bytes >> 20));
+    uint64_t q8 = fit->kv_bytes;
+    sharplight_free(fit);
+    options.kv_type = NULL;
+    EXPECT(sharplight_engine_plan_fit(engine, &options, &fit, &error), SHARPLIGHT_OK);
+    CHECK(fit->kv_bytes > q8); /* f16 by default */
+    sharplight_free(fit);
+
+    EXPECT(sharplight_engine_plan_fit(engine, NULL, &fit, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    CHECK(fit == NULL);
+    options.kv_type = "nonsense";
+    EXPECT(sharplight_engine_plan_fit(engine, &options, &fit, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.kv_type = NULL;
+    options.slots = -1;
+    EXPECT(sharplight_engine_plan_fit(engine, &options, &fit, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.slots = 2;
+    options.device = "nothing:9";
+    EXPECT(sharplight_engine_plan_fit(engine, &options, &fit, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.device = "cpu";
+    options.path = "/nonexistent/model.gguf";
+    EXPECT(sharplight_engine_plan_fit(engine, &options, &fit, &error), SHARPLIGHT_ERROR_FILE);
+
+    /* A model whose file has no tensor data: created, its load fails, and it says why. */
+    sharplight_model *model;
+    EXPECT(sharplight_model_create(engine, &options, &model, &error), SHARPLIGHT_ERROR_FILE);
+    CHECK(model == NULL);
+    options.path = not_a_model;
+    EXPECT(sharplight_model_create(engine, &options, &model, &error), SHARPLIGHT_ERROR_MODEL_UNSUPPORTED);
+    options.path = header;
+    EXPECT(sharplight_model_create(engine, &options, &model, &error), SHARPLIGHT_OK);
+    expect_state(model, SHARPLIGHT_MODEL_UNLOADED);
+    sharplight_status status = sharplight_model_load(model, NULL, &error);
+    CHECK(status != SHARPLIGHT_OK);
+    expect(status, status, error);
+    expect_state(model, SHARPLIGHT_MODEL_FAILED);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+    EXPECT(sharplight_model_get_info(model, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    sharplight_model_info *info;
+    EXPECT(sharplight_model_get_info(model, &info, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_destroy(NULL, &error), SHARPLIGHT_OK);
+}
+
+typedef struct load_job {
+    sharplight_model *model;
+    sharplight_status status;
+} load_job;
+
+static void *load_model(void *argument) {
+    load_job *job = (load_job *)argument;
+    job->status = sharplight_model_load(job->model, NULL, NULL);
+    return NULL;
+}
+
+/* ---- Chat requests ---- */
+
+static const char *const schema = "{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"string\"},\"confidence\":{\"type\":\"integer\"}},"
+                                  "\"required\":[\"answer\",\"confidence\"]}";
+static const sharplight_chat_message prefix_messages[] = {
+    {"system", "You are a terse assistant of a hardware store. Answer every question in one short sentence. Prices are in euros. "
+               "The store opens at eight and closes at six, Monday to Saturday. It sells tools, paint, garden supplies and wood."},
+};
+
+typedef struct text_log {
+    char text[8192];
+    size_t length;
+    int pieces;
+    sharplight_cancellation *cancel_at_first; /* cancelled from the callback */
+    sharplight_model *model;                  /* the API is refused from the callback */
+    sharplight_status reentry_status;
+} text_log;
+
+static void SHARPLIGHT_CALL on_text(void *user_data, const char *text) {
+    text_log *log = (text_log *)user_data;
+    size_t length = strlen(text);
+    CHECK(length > 0 && log->length + length < sizeof(log->text));
+    memcpy(log->text + log->length, text, length + 1);
+    log->length += length;
+    log->pieces++;
+    if (log->model != NULL) {
+        sharplight_model_info *info = (sharplight_model_info *)1;
+        log->reentry_status = sharplight_model_get_info(log->model, &info, NULL);
+        CHECK(info == NULL);
+    }
+    if (log->cancel_at_first != NULL) {
+        CHECK(sharplight_cancellation_cancel(log->cancel_at_first, NULL) == SHARPLIGHT_OK);
+    }
+}
+
+static sharplight_chat_request question(const sharplight_chat_message *messages, size_t count) {
+    sharplight_chat_request request = SHARPLIGHT_CHAT_REQUEST_INIT;
+    request.messages = messages;
+    request.message_count = count;
+    request.temperature = 0; /* greedy */
+    request.max_tokens = 48;
+    return request;
+}
+
+static void print_result(const char *what, const sharplight_chat_result *result) {
+    printf("%s: finish %d, prompt %u (cached %u), generated %u, queue %.1f ms, prefill %.1f ms, decode %.1f ms, total %.1f ms: %s\n", what,
+           (int)result->finish_reason, result->prompt_tokens, result->cached_tokens, result->generated_tokens, result->queue_ms,
+           result->prefill_ms, result->decode_ms, result->total_ms, result->text);
+}
+
+typedef struct chat_job {
+    sharplight_model *model;
+    sharplight_chat_request request;
+    sharplight_status status;
+    sharplight_chat_result *result;
+} chat_job;
+
+static void *run_chat(void *argument) {
+    chat_job *job = (chat_job *)argument;
+    job->status = sharplight_model_chat(job->model, &job->request, &job->result, NULL);
+    return NULL;
+}
+
+static void check_chat(sharplight_model *model) {
+    char *error;
+    sharplight_chat_result *result;
+    const sharplight_chat_message messages[] = {prefix_messages[0], {"user", "When does the store open on Saturday?"}};
+
+    /* Refused requests. */
+    EXPECT(sharplight_model_chat(model, NULL, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    CHECK(result == NULL);
+    sharplight_chat_request request = question(messages, 0);
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    request = question(messages, 2);
+    request.temperature = -1;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    request = question(messages, 2);
+    request.flags = 1u << 9;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    request = question(messages, 2);
+    request.json_schema = "{\"type\": 17}";
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    const sharplight_chat_message no_role[] = {{NULL, "Hi"}};
+    request = question(no_role, 1);
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    /* Warm-up of the system message with the schema: nothing generated; a second one finds it cached. */
+    sharplight_chat_request prefix = question(prefix_messages, 1);
+    prefix.json_schema = schema;
+    EXPECT(sharplight_model_warm_up(model, &prefix, &result, &error), SHARPLIGHT_OK);
+    print_result("warm-up", result);
+    CHECK(result->struct_size >= sizeof(sharplight_chat_result) && result->prompt_tokens > 20 && result->generated_tokens == 0);
+    CHECK(strcmp(result->text, "") == 0 && result->reasoning == NULL);
+    uint32_t prefix_tokens = result->prompt_tokens;
+    sharplight_free(result);
+    EXPECT(sharplight_model_warm_up(model, &prefix, &result, &error), SHARPLIGHT_OK);
+    print_result("warm-up again", result);
+    CHECK(result->prompt_tokens == prefix_tokens && result->cached_tokens > 0);
+    sharplight_free(result);
+
+    /* A schema answer, streamed; the prefix comes from the cache. */
+    text_log streamed = {0};
+    request = question(messages, 2);
+    request.json_schema = schema;
+    request.on_text = on_text;
+    request.user_data = &streamed;
+    streamed.model = model;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_OK);
+    print_result("chat", result);
+    CHECK(result->finish_reason == SHARPLIGHT_FINISH_STOP || result->finish_reason == SHARPLIGHT_FINISH_LENGTH);
+    CHECK(result->generated_tokens > 0 && result->prompt_tokens > prefix_tokens && result->cached_tokens > 0);
+    CHECK(result->text[0] == '{' && strcmp(result->text, streamed.text) == 0 && streamed.pieces > 0);
+    CHECK(streamed.reentry_status == SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(result->prefill_ms > 0 && result->total_ms >= result->prefill_ms);
+    char first[8192];
+    snprintf(first, sizeof(first), "%s", result->text);
+    sharplight_free(result);
+
+    /* Again (its whole prompt may come from the cache now, whose other row counts may flip a near tie, so the text can differ); without the
+       schema hint the answer still matches the schema (the grammar enforces it). */
+    request.on_text = NULL;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_OK);
+    print_result("chat again", result);
+    CHECK(result->text[0] == '{' && result->cached_tokens >= prefix_tokens);
+    printf("same text as the first: %s\n", strcmp(result->text, first) == 0 ? "yes" : "no");
+    sharplight_free(result);
+    request.flags = SHARPLIGHT_CHAT_NO_SCHEMA_HINT;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_OK);
+    print_result("chat without the hint", result);
+    CHECK(result->text[0] == '{');
+    sharplight_free(result);
+
+    /* max_tokens ends it; sampled with a seed. */
+    request = question(messages, 2);
+    request.max_tokens = 3;
+    request.temperature = 0.8f;
+    request.top_p = 0.9f;
+    request.top_k = 40;
+    request.flags = SHARPLIGHT_CHAT_SEED;
+    request.seed = 42;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->finish_reason == SHARPLIGHT_FINISH_LENGTH && result->generated_tokens == 3);
+    sharplight_free(result);
+
+    /* Cancelled from the text callback, and before it starts. */
+    text_log cancelled = {0};
+    EXPECT(sharplight_cancellation_create(&cancelled.cancel_at_first, &error), SHARPLIGHT_OK);
+    request = question(messages, 2);
+    request.max_tokens = 200;
+    request.on_text = on_text;
+    request.user_data = &cancelled;
+    request.cancellation = cancelled.cancel_at_first;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_CANCELLED);
+    CHECK(result == NULL && cancelled.pieces >= 1 && cancelled.pieces < 200);
+    request.on_text = NULL;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_CANCELLED);
+    EXPECT(sharplight_model_warm_up(model, &request, &result, &error), SHARPLIGHT_ERROR_CANCELLED);
+    EXPECT(sharplight_cancellation_destroy(cancelled.cancel_at_first, &error), SHARPLIGHT_OK);
+
+    /* Concurrent requests from threads .NET does not know (more than the model's 2 slots: the rest queue). */
+    enum { jobs_count = 5 };
+    thread threads[jobs_count];
+    chat_job jobs[jobs_count];
+    for (int i = 0; i < jobs_count; i++) {
+        jobs[i] = (chat_job){model, question(messages, 2), -1, NULL};
+        jobs[i].request.max_tokens = 16;
+        thread_start(&threads[i], run_chat, &jobs[i]);
+    }
+    for (int i = 0; i < jobs_count; i++) {
+        thread_join(&threads[i]);
+        CHECK(jobs[i].status == SHARPLIGHT_OK && jobs[i].result->generated_tokens > 0);
+        print_result("concurrent", jobs[i].result);
+        sharplight_free(jobs[i].result);
+    }
+}
+
+/* A request running while the model is unloaded is cut off after the drain time. */
+static void check_unload_during_chat(sharplight_model *model) {
+    char *error;
+    const sharplight_chat_message messages[] = {{"user", "Count from one to two hundred, in words."}};
+    chat_job job = {model, question(messages, 1), -1, NULL};
+    job.request.max_tokens = 400;
+    job.request.json_schema = "{\"type\":\"array\",\"items\":{\"type\":\"integer\"},\"minItems\":300}"; /* cannot end early */
+    thread runner;
+    thread_start(&runner, run_chat, &job);
+    sleep_ms(200);
+    EXPECT(sharplight_model_unload(model, 0, &error), SHARPLIGHT_OK);
+    thread_join(&runner);
+    printf("chat during unload: %s\n", sharplight_status_name(job.status));
+    if (job.result != NULL) {
+        print_result("chat during unload", job.result);
+    }
+    CHECK(job.status == SHARPLIGHT_ERROR_INVALID_STATE && job.result == NULL);
+    sharplight_free(job.result);
+    sharplight_chat_result *result;
+    job.request.max_tokens = 4;
+    EXPECT(sharplight_model_chat(model, &job.request, &result, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+}
+
+static void check_model(sharplight_engine *engine, const char *path, const char *device) {
+    sharplight_model_options options = SHARPLIGHT_MODEL_OPTIONS_INIT;
+    char *error;
+    options.path = path;
+    options.device = device;
+    options.context_length = 512;
+    options.slots = 2;
+    options.kv_tokens = 1024;
+    options.kv_type = "q8_0";
+    printf("resident before: %ld MiB\n", resident_mib());
+
+    /* Prepare: cancelled before it starts, cancelled from the progress callback, then twice to the end. */
+    sharplight_cancellation *cancellation;
+    EXPECT(sharplight_cancellation_create(&cancellation, &error), SHARPLIGHT_OK);
+    EXPECT(sharplight_cancellation_cancel(cancellation, &error), SHARPLIGHT_OK);
+    sharplight_prepare_options prepare = SHARPLIGHT_PREPARE_OPTIONS_INIT;
+    sharplight_prepare_result *result;
+    prepare.cancellation = cancellation;
+    EXPECT(sharplight_engine_prepare(engine, &options, &prepare, &result, &error), SHARPLIGHT_ERROR_CANCELLED);
+    CHECK(result == NULL);
+    EXPECT(sharplight_cancellation_destroy(cancellation, &error), SHARPLIGHT_OK);
+    prepare.flags = 1u << 7;
+    EXPECT(sharplight_engine_prepare(engine, &options, &prepare, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    prepare.flags = SHARPLIGHT_PREPARE_INTO_PACKAGE; /* a GGUF file is no package */
+    prepare.cancellation = NULL;
+    EXPECT(sharplight_engine_prepare(engine, &options, &prepare, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    prepare.flags = 0;
+
+    progress_log log = {0};
+    EXPECT(sharplight_cancellation_create(&log.cancel_at_kernels, &error), SHARPLIGHT_OK);
+    prepare.progress = on_progress;
+    prepare.progress_user_data = &log;
+    prepare.cancellation = log.cancel_at_kernels;
+    sharplight_status status = sharplight_engine_prepare(engine, &options, &prepare, &result, &error);
+    if (log.kernel_reports > 0) {
+        expect(status, SHARPLIGHT_ERROR_CANCELLED, error);
+    } else {
+        expect(status, SHARPLIGHT_OK, error); /* the CPU: nothing to compile, nothing to cancel */
+        sharplight_free(result);
+    }
+    CHECK(log.reports == 0 || log.reentry_status == SHARPLIGHT_ERROR_INVALID_STATE);
+    EXPECT(sharplight_cancellation_destroy(log.cancel_at_kernels, &error), SHARPLIGHT_OK);
+
+    uint64_t prepared_kernels = 0;
+    for (int run = 0; run < 2; run++) {
+        progress_log prepared = {0};
+        prepare.progress_user_data = &prepared;
+        prepare.cancellation = NULL;
+        EXPECT(sharplight_engine_prepare(engine, &options, &prepare, &result, &error), SHARPLIGHT_OK);
+        CHECK(result->struct_size >= sizeof(sharplight_prepare_result) && result->device_count == 1);
+        printf("prepare %d on %s: %llu kernels (%llu compiled), %llu device programs (%lld stored already, %llu bytes), %llu ms (kernels %llu, device stage %llu), "
+               "%d progress reports, resident %ld MiB\n",
+               run, result->device_id, (unsigned long long)result->kernels, (unsigned long long)result->kernels_compiled,
+               (unsigned long long)result->device_programs, (long long)result->device_programs_reused,
+               (unsigned long long)result->device_code_bytes, (unsigned long long)result->duration_ms,
+               (unsigned long long)result->kernels_ms, (unsigned long long)result->device_stage_ms, prepared.reports, resident_mib());
+        CHECK(prepared.weight_reports == 0); /* no weights are uploaded */
+        prepared_kernels = result->kernels;
+        if (run == 1) {
+            CHECK(result->kernels_compiled == 0);
+            CHECK(result->device_programs_reused < 0 || (uint64_t)result->device_programs_reused == result->device_programs);
+        }
+        sharplight_free(result);
+    }
+
+    /* Load with progress, from three threads at once. */
+    sharplight_model *model;
+    EXPECT(sharplight_model_create(engine, &options, &model, &error), SHARPLIGHT_OK);
+    expect_state(model, SHARPLIGHT_MODEL_UNLOADED);
+    const sharplight_chat_message hello[] = {{"user", "Hi"}};
+    sharplight_chat_request hi = question(hello, 1);
+    sharplight_chat_result *answer;
+    EXPECT(sharplight_model_chat(model, &hi, &answer, &error), SHARPLIGHT_ERROR_INVALID_STATE); /* not loaded: no lazy load */
+    expect_state(model, SHARPLIGHT_MODEL_UNLOADED);
+    progress_log loading = {0};
+    sharplight_load_options load = SHARPLIGHT_LOAD_OPTIONS_INIT;
+    load.progress = on_progress;
+    load.progress_user_data = &loading;
+    thread threads[2];
+    load_job jobs[2] = {{model, -1}, {model, -1}};
+    for (int i = 0; i < 2; i++) {
+        thread_start(&threads[i], load_model, &jobs[i]);
+    }
+    EXPECT(sharplight_model_load(model, &load, &error), SHARPLIGHT_OK);
+    for (int i = 0; i < 2; i++) {
+        thread_join(&threads[i]);
+        CHECK(jobs[i].status == SHARPLIGHT_OK);
+    }
+    expect_state(model, SHARPLIGHT_MODEL_LOADED);
+    if (loading.reports > 0) {
+        /* This thread's load ran (the others joined it): its progress ended with READY. */
+        CHECK(loading.ready && loading.last_phase == SHARPLIGHT_PHASE_READY);
+        /* Everything was prepared (the CPU has no kernels to prepare: its "kernels" are lowered operations). */
+        CHECK(prepared_kernels == 0 || loading.kernels_cached == loading.kernels_total);
+        printf("load: %d progress reports, %llu kernels, %llu cached, %d device stage reports, %d weight reports\n", loading.reports,
+               (unsigned long long)loading.kernels_total, (unsigned long long)loading.kernels_cached, loading.device_stage_reports,
+               loading.weight_reports);
+    }
+    EXPECT(sharplight_model_load(model, NULL, &error), SHARPLIGHT_OK); /* loaded: nothing to do */
+    sharplight_model_info *info = get_info(model);
+    CHECK(info->resident_bytes > 0 && info->device_id != NULL && strcmp(info->path, path) == 0);
+    printf("loaded on %s: %llu MiB resident (estimated %llu), process resident %ld MiB\n", info->device_id,
+           (unsigned long long)(info->resident_bytes >> 20), (unsigned long long)(info->estimated_bytes >> 20), resident_mib());
+    sharplight_free(info);
+    sharplight_load_statistics *statistics;
+    EXPECT(sharplight_model_get_load_statistics(model, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_get_load_statistics(model, &statistics, &error), SHARPLIGHT_OK);
+    CHECK(statistics->struct_size >= sizeof(sharplight_load_statistics));
+    CHECK(statistics->kernels_from_cache <= statistics->kernels && statistics->pipelines_from_device_code <= statistics->pipelines);
+    printf("load statistics: %u device(s), reading %llu ms, compiling %llu ms, device compiling %llu ms, uploading %llu ms; %llu kernels "
+           "(%llu from cache), %llu pipelines (%llu from device code, %llu rejected), %llu package entries\n",
+           statistics->device_count, (unsigned long long)statistics->reading_ms, (unsigned long long)statistics->compiling_ms,
+           (unsigned long long)statistics->device_compiling_ms, (unsigned long long)statistics->uploading_ms,
+           (unsigned long long)statistics->kernels, (unsigned long long)statistics->kernels_from_cache,
+           (unsigned long long)statistics->pipelines, (unsigned long long)statistics->pipelines_from_device_code,
+           (unsigned long long)statistics->rejected_device_code, (unsigned long long)statistics->model_artifact_entries);
+    sharplight_free(statistics);
+
+    /* A second model whose load is cancelled before it starts. */
+    sharplight_model *other;
+    EXPECT(sharplight_model_create(engine, &options, &other, &error), SHARPLIGHT_OK);
+    EXPECT(sharplight_cancellation_create(&cancellation, &error), SHARPLIGHT_OK);
+    EXPECT(sharplight_cancellation_cancel(cancellation, &error), SHARPLIGHT_OK);
+    load.progress = NULL;
+    load.cancellation = cancellation;
+    EXPECT(sharplight_model_load(other, &load, &error), SHARPLIGHT_ERROR_CANCELLED);
+    expect_state(other, SHARPLIGHT_MODEL_UNLOADED);
+    EXPECT(sharplight_model_get_load_statistics(other, &statistics, &error), SHARPLIGHT_ERROR_INVALID_STATE); /* not loaded */
+    CHECK(statistics == NULL);
+    EXPECT(sharplight_cancellation_destroy(cancellation, &error), SHARPLIGHT_OK);
+    EXPECT(sharplight_model_destroy(other, &error), SHARPLIGHT_OK);
+
+    check_chat(model);
+    check_unload_during_chat(model);
+    EXPECT(sharplight_model_load(model, NULL, &error), SHARPLIGHT_OK);
+
+    /* Unload: the memory goes back; the model may load again. */
+    EXPECT(sharplight_model_unload(model, 1000, &error), SHARPLIGHT_OK);
+    expect_state(model, SHARPLIGHT_MODEL_UNLOADED);
+    EXPECT(sharplight_model_unload(model, 0, &error), SHARPLIGHT_OK);
+    printf("unloaded: process resident %ld MiB\n", resident_mib());
+    EXPECT(sharplight_model_load(model, NULL, &error), SHARPLIGHT_OK);
+    expect_state(model, SHARPLIGHT_MODEL_LOADED);
+    /* The engine's destruction unloads and destroys it. */
+}
+
+#if defined(_WIN32)
+/* The arguments as UTF-8 (main's are in the ANSI code page): the C API takes UTF-8 paths on every system. */
+static char **utf8_arguments(int *argc) {
+    wchar_t **wide = CommandLineToArgvW(GetCommandLineW(), argc);
+    CHECK(wide != NULL);
+    char **argv = calloc((size_t)*argc + 1, sizeof(char *));
+    CHECK(argv != NULL);
+    for (int i = 0; i < *argc; i++) {
+        int size = WideCharToMultiByte(CP_UTF8, 0, wide[i], -1, NULL, 0, NULL, NULL);
+        CHECK(size > 0);
+        argv[i] = malloc((size_t)size);
+        CHECK(argv[i] != NULL);
+        CHECK(WideCharToMultiByte(CP_UTF8, 0, wide[i], -1, argv[i], size, NULL, NULL) == size);
+    }
+    LocalFree(wide);
+    return argv;
+}
+#endif
+
 int main(int argc, char **argv) {
-    CHECK(argc == 2);
+#if defined(_WIN32)
+    argv = utf8_arguments(&argc);
+#endif
+    CHECK(argc >= 3 && argc <= 5);
     CHECK(sharplight_abi_version() == SHARPLIGHT_ABI_VERSION);
     CHECK(strchr(sharplight_version(), '+') != NULL);
     CHECK(sharplight_version() == sharplight_version());
@@ -105,7 +705,9 @@ int main(int argc, char **argv) {
     expect_create(&options, SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     options.storage_root = "/\xff\xfe";
     expect_create(&options, SHARPLIGHT_ERROR_INVALID_ARGUMENT);
-    options.storage_root = "/dev/null/sharplight";
+    char under_a_file[4096]; /* a folder inside a file cannot be created */
+    CHECK(snprintf(under_a_file, sizeof(under_a_file), "%s/sharplight", argv[2]) < (int)sizeof(under_a_file));
+    options.storage_root = under_a_file;
     expect_create(&options, SHARPLIGHT_ERROR_FILE);
     options.storage_root = argv[1];
     options.abi_version = SHARPLIGHT_ABI_VERSION + 1;
@@ -173,12 +775,17 @@ int main(int argc, char **argv) {
     EXPECT(sharplight_engine_devices(engine, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
 
     /* Threads .NET does not know. */
-    pthread_t threads[4];
+    thread threads[4];
     for (int i = 0; i < 4; i++) {
-        CHECK(pthread_create(&threads[i], NULL, list_devices, engine) == 0);
+        thread_start(&threads[i], list_devices, engine);
     }
     for (int i = 0; i < 4; i++) {
-        CHECK(pthread_join(threads[i], NULL) == 0);
+        thread_join(&threads[i]);
+    }
+
+    check_plan_fit(engine, argv[2], argv[0]);
+    if (argc >= 4) {
+        check_model(engine, argv[3], argc == 5 ? argv[4] : NULL);
     }
 
     CHECK(atomic_load(&messages) > 0);

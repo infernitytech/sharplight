@@ -267,7 +267,7 @@ public sealed partial class GraphLowerer
             EmitIntDotExpertMatvec($"matmul-id2 {output.Name} [{w.Shape[0]}x{K}→{N}]x2 {w.Type} fused[{string.Join(",", group.Select(g => g.Op.Name))}]",
                 [.. gathers, a, bNode, .. group], a, x, xs, rowsPerLead, [w, Ref(bNode.Inputs[1])], ids, y, m, mv, S,
                 [.. gathers.Select(g => Ref(g.Inputs[0]))],
-                macros => _compiler.Compile("mmvq_moe_dual.slang", source, "moe_mmvq", _opt.Target, macros, _opt.Cache));
+                macros => _compiler.Compile("mmvq_moe_dual.slang", source, "moe_mmvq", _opt.Target, macros, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken));
             _launchCondition = b => (outer?.Invoke(b) ?? true) && Rows(b, tids) * S > mv;
         }
 
@@ -475,7 +475,7 @@ public sealed partial class GraphLowerer
             EmitIntDotExpertMatvec($"matmul-id-sum {reduce.Output.Name} [{w.Shape[0]}x{K}→{N}] {w.Type} fused[{string.Join(",", group.Select(g => g.Op.Name))}]+slot-sum",
                 [.. gathers, product, .. group, permute, reduce], product, x, xs, rowsPerLead, [w], ids, y, m, mv, S,
                 [.. gathers.Select(g => Ref(g.Inputs[0])), .. scalars],
-                macros => _compiler.Compile("mmvq_moe_sum.slang", source, "moe_mmvq", _opt.Target, macros, _opt.Cache), slotSum: true);
+                macros => _compiler.Compile("mmvq_moe_sum.slang", source, "moe_mmvq", _opt.Target, macros, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken), slotSum: true);
             _launchCondition = b => (outer?.Invoke(b) ?? true) && Rows(b, tids) * S > mv;
         }
 
@@ -850,7 +850,7 @@ public sealed partial class GraphLowerer
                 => bb.Source is null ? new(macros) { ["MOE_BIAS"] = "1" } : new(macros) { ["KERNEL_" + kernel] = "1" };
             CompiledKernel Single(Dictionary<string, string> macros, string kernel)
                 => bb.Source is null ? Lib("matmul.slang", kernel.ToLowerInvariant(), SingleMacros(macros, kernel))
-                    : _compiler.Compile("matmul_moe_epi.slang", bb.Source, kernel.ToLowerInvariant(), _opt.Target, SingleMacros(macros, kernel), _opt.Cache);
+                    : _compiler.Compile("matmul_moe_epi.slang", bb.Source, kernel.ToLowerInvariant(), _opt.Target, SingleMacros(macros, kernel), _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
             CompiledKernel Grouped(Dictionary<string, string> macros)
             {
                 if (cm2TileMajor)
@@ -863,7 +863,7 @@ public sealed partial class GraphLowerer
                     return Single(macros, "GEMM_CM2");
                 }
 
-                return isDual ? _compiler.Compile("matmul_moe_dual.slang", d.Source!, "gemm_cm2", _opt.Target, DualMacros(macros, "GEMM_CM2"), _opt.Cache)
+                return isDual ? _compiler.Compile("matmul_moe_dual.slang", d.Source!, "gemm_cm2", _opt.Target, DualMacros(macros, "GEMM_CM2"), _opt.Cache, cancellationToken: _opt.Compile.CancellationToken)
                     : Lib("matmul.slang", "gemm_cm2", macros);
             }
 
@@ -1018,7 +1018,7 @@ public sealed partial class GraphLowerer
                                 }
 
                                 var kernel = _compiler.CompileCuda("gemm_moe_native.cu", nativeEpilogue, "gemm_moe_native", NativeMoeWarps * 32,
-                                    NativeMoeStageBytes(bn, isDual, nativeTile) * stages, _opt.Target, macros, _opt.Cache);
+                                    NativeMoeStageBytes(bn, isDual, nativeTile) * stages, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
                                 bool tokenForm = token, sortedForm = sorted;
                                 var input = token ? tokenCopy! : gemmX;
                                 KernelArg[] args = sorted
@@ -1076,7 +1076,7 @@ public sealed partial class GraphLowerer
                 if (!skipGrouped || !dualSkinny)
                 {
                     var skinnyKernel = dualSkinny && d.Source is not null
-                        ? _compiler.Compile("matmul_moe_dual.slang", d.Source!, "gemm_sk", _opt.Target, DualMacros(skinnyMacros, "GEMM_SK"), _opt.Cache)
+                        ? _compiler.Compile("matmul_moe_dual.slang", d.Source!, "gemm_sk", _opt.Target, DualMacros(skinnyMacros, "GEMM_SK"), _opt.Cache, cancellationToken: _opt.Compile.CancellationToken)
                         : Lib("matmul.slang", "gemm_sk", skinnyMacros);
                     bool fusedSkinny = dualSkinny && d.Source is not null;
                     if (biased && !fusedSkinny)
