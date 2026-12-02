@@ -251,9 +251,18 @@ public sealed class PageScreenshotTests
 
             var texts = window.GetVisualDescendants().OfType<Avalonia.Controls.TextBlock>().Where(block => block.IsEffectivelyVisible).Select(block => block.Text ?? "").ToList();
             Assert.Contains("Compute devices", texts);
-            Assert.Contains(texts, text => text.StartsWith("Runs on ", StringComparison.Ordinal));
             Assert.Equal(variant != "cuda-chosen", texts.Any(text => text.Contains("Vulkan is used", StringComparison.Ordinal)));
-            Assert.Equal(variant == "cuda-chosen", texts.Contains("Runs on CUDA"));
+            // The closed provider picker names the choice and, where it differs, the provider that runs; with nothing to pick it is disabled (#731).
+            string expected = variant switch
+            {
+                "cuda-chosen" => "CUDA",
+                "cuda-fallback" => "CUDA (not available, using Vulkan)",
+                _ => "Automatic (Vulkan)",
+            };
+            var picker = window.GetVisualDescendants().OfType<Avalonia.Controls.ComboBox>().Single(box => box.Name == "ProviderBox");
+            Assert.True(picker.IsEffectivelyVisible);
+            Assert.Equal(variant != "cuda-unavailable", picker.IsEnabled);
+            Assert.Contains(picker.GetVisualDescendants().OfType<Avalonia.Controls.TextBlock>(), block => block.Text == expected);
             var problems = LayoutChecker.Find(window, IsChecked).Distinct().Take(8).ToList();
             Save(window, $"settings-engine-{variant}-{theme}-{width}");
             Assert.True(problems.Count == 0, $"settings-engine {variant} ({theme}, {width} px):\n" + string.Join("\n", problems));

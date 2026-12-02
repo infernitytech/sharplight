@@ -516,8 +516,9 @@ compilation-cache options), *Engine* (load defaults, residency, device features)
   - on-demand loading.
 - New-chat defaults.
 - *Use the system title bar* (see [Window](#window)).
-- **Compute devices** (on a machine with a GPU): one row per physical GPU with its memory, the provider in use and, on an NVIDIA GPU that Vulkan
-  and CUDA both drive, a picker: *Automatic*, *Vulkan* or *CUDA*. See [CUDA and the provider per GPU](#cuda-and-the-provider-per-gpu).
+- **Compute devices** (on a machine with a GPU): one row per physical GPU with its memory and a provider picker (*Automatic*, *Vulkan* or *CUDA*;
+  enabled on an NVIDIA GPU that Vulkan and CUDA both drive). The closed picker also names the provider in use where it differs from the
+  choice: "Automatic (Vulkan)", "CUDA (not available, using Vulkan)" (#731). See [CUDA and the provider per GPU](#cuda-and-the-provider-per-gpu).
 - The engine's device features, each of which can be switched off to fall back to a portable path.
 - **CPU threads**: threads of the engine's CPU kernels (`CpuThreads` in the settings file, `DeviceOptions.Threads` of the CPU device; 0 = one
   per logical processor), applied when the CPU device opens, so from the next start.
@@ -1001,9 +1002,9 @@ catches up. Portable and other builds that cannot update disable the selector.
 
 **Updates.** Studio checks for a new version at startup and every six hours (*Settings > Updates > Check for updates automatically*).
 When one is found, a dialog shows the version and its release notes (Markdown), then *Download and install* (with progress; Velopack
-downloads a delta package when it can) and *Restart to update*, or *Later*. *Check for updates now* opens the same dialog, and while an
-update is offered a button in Settings reopens it (*Download and install…*, *Show download…*, *Restart to update…*). The Settings section shows the current version,
-the installed and the selected channel, the automatic check switch, *Check for updates now* and the time of the last check. Builds that were not installed with
+downloads a delta package when it can) and *Restart to update*, or *Later*. *Check now* opens the same dialog, and while an
+update is offered a button in Settings reopens it (*Download and install…*, *Show download…*, *Restart to update…*). The Settings section shows the current version with its installed channel,
+the selected channel, the automatic check switch and the time of the last check with a *Check now* button. Builds that were not installed with
 Velopack (`dotnet run`, a plain build) show "updates unavailable for this build" and never check.
 
 **Update feed.** The packages are served from a public URL (Cloudflare R2 on a custom domain, see `docs/releasing.md`). The URL is

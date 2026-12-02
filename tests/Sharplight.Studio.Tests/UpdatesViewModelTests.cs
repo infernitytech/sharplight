@@ -101,7 +101,7 @@ public sealed class UpdatesViewModelTests
         Assert.False(updates.IsDialogOpen);
         Assert.Null(updates.Offer);
         Assert.Contains("up to date", updates.StatusText);
-        Assert.Equal("just now", updates.LastCheckedText);
+        Assert.Equal("Just now", updates.LastCheckedText);
     }
 
     [Fact]
