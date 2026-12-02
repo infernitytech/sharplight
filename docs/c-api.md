@@ -265,7 +265,8 @@ type change the kernels), and stores both stages where a later load finds them:
 
 By default into the engine's artifact store (`cache/artifacts` under the storage root), which works for GGUF files too; with
 `SHARPLIGHT_PREPARE_INTO_PACKAGE` into the model's `.slm` package. No weights are uploaded. Devices it had to open, the Slang sessions
-(about 190 MB each) and the freed native heap are released before it returns, so a worker process that only prepares stays small. The
+(about 190 MB each) and the freed native heap are released before it returns, so a worker process that only prepares stays small (on macOS
+only when it was started with `MallocSpaceEfficient=1`: see "Native heap (macOS, #809)" below). The
 result counts kernels (compiled now / stored already), device programs (stored already; -1 where the driver's own cache does not tell)
 and the time of each stage. A second prepare of the same model and options compiles nothing. On the CPU there is nothing to prepare
 (0 kernels). On Metal the pipelines are merged into the device's archive in the artifact store (#655), next to those of other models.
@@ -310,7 +311,7 @@ that is not loaded gives `SHARPLIGHT_ERROR_INVALID_STATE`.
 `sharplight_model_unload` cancels a load in progress, lets running requests finish for up to `drain_ms` and cuts them off then, and
 returns the model's device memory. When no model of the engine is loaded any more, the engine also closes its devices (driver context,
 pipelines, memory pools), releases the compilers' sessions and returns freed memory to the system: an idle engine holds about what a
-new one does. `sharplight_model_destroy` unloads and releases the handle; destroying the engine cancels its loads and destroys its
+new one does (macOS: with `MallocSpaceEfficient=1`, below; Metal frees the GPU memory a few seconds after the unload). `sharplight_model_destroy` unloads and releases the handle; destroying the engine cancels its loads and destroys its
 models.
 
 Resident memory of the smoke test's process (`tools/c-api-check/run.sh` with SmolLM2-135M Q8_0, Linux x64, 2 slots, 1024 KV tokens):
@@ -335,7 +336,8 @@ second, in brackets, from the unsigned host. Other agents used the GPU at the sa
 | unloaded | 73 / 57 (73 / 57) | 134 / 577 (293 / 566) |
 
 On Metal, the ~560 MiB of footprint left by the prepare was still there after the load and unload in these runs, as in #684's Qwen3
-run below (#809). The resident figure depends on how many of the Metal and Slang libraries' clean pages macOS keeps.
+run below. That is freed malloc memory macOS keeps; a host started with `MallocSpaceEfficient=1` ends near the new engine's level
+("Native heap (macOS, #809)" below). The resident figure depends on how many of the Metal and Slang libraries' clean pages macOS keeps.
 
 On a real GPU (#681: NVIDIA RTX PRO 6000 Blackwell, driver 610.57, `vulkan:0`, same options: context 512, 2 slots, 1024 KV tokens q8_0),
 process resident MiB; in brackets before #681's heap policy (below):
@@ -368,6 +370,38 @@ or `glibc.malloc.trim_threshold` / `mmap_threshold` in `GLIBC_TUNABLES`). `SHARP
 `=off` keeps glibc's dynamic threshold. Load and request times did not change measurably. This is process-wide, like the environment
 variables it defers to. The smoke test writes `/proc/self/smaps` at its steps with `SHARPLIGHT_SMOKE_SMAPS=<prefix>`.
 
+**Native heap (macOS, #809).** The ~550 MiB of footprint a Metal prepare leaves is memory Slang and the compilers allocated and freed:
+after the prepare the default malloc zone has 6 MiB in use and 960 MiB allocated, dirty in its "Malloc Small" (~280 MiB) and
+"Malloc Large" (~250 MiB) regions. macOS 27's allocator (xzone malloc) hands freed spans to the kernel's deferred-reclaim ring, and
+the kernel drains it only when the system runs short of memory. So the footprint stays until then: a load of a 7 GB model on the
+16 GB Mac can be enough pressure, which is why #684's Gemma runs dropped to ~135 MiB and the Qwen3 run did not. `malloc_zone_pressure_relief`
+(what the engine's idle path calls) returns 0 bytes on every zone, and so does `malloc_memory_event_handler` with each pressure event. No
+in-process call releases the memory. The process environment does, and libmalloc reads it when the process starts: with
+`MallocSpaceEfficient=1` (or `MallocLargeCache=0`: 48 / 64 MiB instead of 25 / 40 MiB) freed memory goes back to macOS right away. The library
+cannot set this for its host. Start the worker process with it (`env MallocSpaceEfficient=1 ./host`, `environment` of a launchd job,
+`ProcessStartInfo.Environment`, or `LSEnvironment` in an app bundle's Info.plist). The engine logs which policy is in effect at debug level
+("native heap: ..."). The rest of the "unloaded" footprint right after an unload is GPU memory that Metal frees within a few seconds
+(the IOAccelerator regions and the graphics ledger: 205-460 MiB at the unload, 4 MiB five seconds later; `currentAllocatedSize` is
+already 4 MiB at device close).
+
+Mac mini (Apple M6, macOS 27.2.1), `tools/c-api-check/run.sh` options as in #684's table below, `phys_footprint` in MiB; "settled" is 5 s
+after the unload (`SHARPLIGHT_SMOKE_SETTLE_MS=5000`); in brackets with `MallocSpaceEfficient=1`:
+
+| | Qwen3-0.6B Q8_0 (2 runs each) | Gemma 4 12B QAT q4_0 (context 8192, 8192 KV tokens) |
+| --- | --- | --- |
+| engine created | 22 (20) | 22 (20) |
+| cold prepare | 550-551 (25-26) | 567 (27) |
+| loaded after a prepare | 1352-1354 (827-828) | 1356 (815) |
+| unloaded after a prepared load, settled | 570-571 (40-41) | 603 (49) |
+| loaded cold (no prepare) | 1943 (1843) | 1947 (1822) |
+| unloaded after a cold load, settled | 560 (37) | 629 (46) |
+| kernel compile of the cold prepare | 1.10-1.11 s (1.25 s) | 1.62 s (1.91 s) |
+| cold load (compiles) | 1.55 s (1.78 s) | 2.14 s (2.39 s) |
+
+The space-efficient allocator makes the compile part of a prepare or cold load 10-18 % slower. Prefill and decode times of the smoke test's
+requests are the same to within 1 %. `SHARPLIGHT_SMOKE_SMAPS=<prefix>` writes the footprint's parts, the malloc zones and the dirty pages
+per VM region tag at each step on macOS too (no task port needed: `vmmap` / `footprint` hang for the agent account on the Mac mini).
+
 **Metal (macOS, #684).** Mac mini, Apple M6 (16 GB unified memory, 12124 MiB GPU working set), macOS 27.2.1, `metal:0`, osx-arm64
 NativeAOT library, not signed. The process figures are `resident_size` / `phys_footprint` (what Activity Monitor shows as Memory)
 in MiB. Weights are not copied on Metal: the GPU reads the mapped GGUF in place ("uploading 0 ms"). Those clean file-backed pages count in
@@ -389,9 +423,10 @@ same time, so the device list's free memory (now exact, `MetalProvider.QueryMemo
   rest of a first load. On a Mac where the 7 GB file is not in the page cache, that read takes about as long as the compile, and the
   load runs at disk speed either way. A host that loads right after starting gains the most from preparing at install time and keeping the file
   cached (the same prepare also serves later processes: the artifact store keeps the MSL and one pipeline archive per segment).
-- **Prepare and idle footprint**: after a prepare ~560-580 MiB of dirty memory stays in the process until the first load and unload. An
-  unload after a prepared load returned to ~135 MiB in the Gemma runs (582 MiB in the Qwen3 run), an unload after a cold load kept 270-735 MiB (compiler sessions and their freed heap; see
-  the idle timeout above). The resident figure is larger because it also counts the Metal and Slang libraries' clean pages.
+- **Prepare and idle footprint**: after a prepare ~560-580 MiB of dirty memory stays in the process. It is freed malloc memory that
+  macOS keeps until the system needs it (#809, "Native heap (macOS)" above). That is why an unload returned to ~135 MiB only in the Gemma runs,
+  whose 7 GB load put the system under pressure. Started with `MallocSpaceEfficient=1`, the process ends at 25-27 MiB after a prepare and
+  37-49 MiB after any unload, prepared or cold. The resident figure is larger because it also counts the Metal and Slang libraries' clean pages.
 - **Requests** (Gemma 4 12B, the smoke test's chat): the warm-up prefills 103 tokens in 680 ms, and a second warm-up finds 102 cached (55 ms). The
   schema request (120 prompt tokens, 103 from the cache) prefills in 340 ms. Every smoke check passes on Metal: chat, warm-up, schema, streaming,
   cancellation, concurrent threads (queued beyond the 2 slots) and a request cut off by an unload.

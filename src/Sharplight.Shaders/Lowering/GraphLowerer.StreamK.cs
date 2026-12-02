@@ -38,7 +38,7 @@ public sealed partial class GraphLowerer
     /// tile-by-tile step and a block's fixup 4 steps. Fitted on the RTX PRO 4500 Blackwell (Qwen3-8B-FP8 projections at 256 and 266 rows,
     /// benchmarks.md section 104: shared-range time = 1.11-1.14 x steps + 4). On fewer blocks than SMs a tile's fixup costs 2 steps per
     /// block sharing it (#898: fitted on the RTX PRO 4500's 82 SMs against the 64-row tiles at 138-896 rows, K 2,048-4,096, 2.7-5.8 blocks
-    /// per tile; benchmarks.md section 310).
+    /// per tile; benchmarks.md section 311).
     /// </summary>
     private static readonly StreamKCost s_fp8StreamKCost = new(1.12, 4, 2);
 
@@ -119,7 +119,7 @@ public sealed partial class GraphLowerer
     /// with <paramref name="blocksPerTile"/> blocks sharing each tile: 2 + <paramref name="perBlock"/> steps per block of a tile (the tile's first
     /// block adds the others' partial sums in turn). The f16 GEMM's 1 step is fitted at 138-368 rows on the RTX PRO 6000 (188 SMs; K 768-4,096,
     /// 1-24 blocks per tile: 3,072 → 768 at 138 rows 25 µs with 6-8 blocks per tile, 27 / 36 µs with 12 / 16; benchmarks.md section 309) and
-    /// holds on the RTX PRO 4500's 82 SMs (#898, section 310); the FP8 GEMM's 2 steps on the RTX PRO 4500 (section 310).
+    /// holds on the RTX PRO 4500's 82 SMs (#898, section 311); the FP8 GEMM's 2 steps on the RTX PRO 4500 (section 311).
     /// </summary>
     private static double FewerBlocksFixup(double blocksPerTile, double perBlock) => 2 + perBlock * blocksPerTile;
 

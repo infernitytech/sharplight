@@ -32894,8 +32894,73 @@ A threshold of 600 would win 0.2-0.3 ms on GigaAM's 11 s windows and lose as muc
 profile labels for the native launch. At 300 / 700 rows of [1024 → 512] its 4-block-per-tile stream-K sums in gemm_cm2's split-K order,
 bit for bit, so "outputs differ" no longer proved it ran.
 
+## 310. Metal prefill GEMM on simdgroup matrices (#788, follow-up of §297): `gemm_sg` on 128 x 32 tiles, contiguous 8x8 staging, double-buffered — 4.0 → 4.4 TFLOPS, Llama-3.1-8B Q4_K_M pp512 283 → 318 tok/s (llama.cpp simdgroup 304-309), Qwen3-0.6B Q8_0 3877 → 4229 (4230), Q4_K_M 3786 → 4196 (4082), Gemma 4 12B QAT 186 → 202 (200) (Apple M6, Metal) (2026-12-02)
 
-## 310. Stream-K on fewer blocks than SMs on the 82-SM RTX PRO 4500 (#898, follow-up of §309): the f16 rule holds unchanged (no cell slower, [3072 → 768] at 96-200 rows 55 → 21-25 µs); the FP8 tensor-copy GEMM takes it too with a fixup of 2 + 2 × blocks per tile — [4096 → 1024] / [4096 → 512] at 138-512 rows 26-28 → 21-23 µs, [3072 → 768] / [3072 → 1024] at 138-368 rows 22-23 → 19-21 µs (RTX PRO 4500 Blackwell, CUDA) (2026-12-02)
+Apple M6 (12 GPU cores, 16 GB), Mac mini of the fleet, GPU reserved for the session. Sharplight main `6dc60bb3` + #788, llama.cpp
+b12774 as in §297. Everything here is the simdgroup-matrix path that M1-M4 run (`SHARPLIGHT_GEMM_TM=0` on the M6, whose default
+is the tensor-op form of §305; llama.cpp with `GGML_METAL_TENSOR_DISABLE=1`).
+
+**Method.** `GemmThroughputTests` (Sharplight.Metal.Tests, explicit; `bench/results/s310/gemm.sh`) times graphs holding one matmul
+(plus its f16 copy of x) by wall clock, best of 20 runs after 5 warm-up runs; kernel variants come in through the new
+`SHARPLIGHT_GEMM_SG_MACROS`. Variants ran interleaved, three rounds for the finalists (spread ≤ 1 %). End to end:
+`bench/results/s310/e2e.sh` (`--bench 512`, median of 5 prefills; llama-bench `-p 512 -r 3`), two interleaved rounds per model
+(`bench/results/s310/e2e.log`).
+
+**Where the time went** (gate [4096 → 14336] Q4_K, 512 rows, old kernel 15.0 ms = 4.0 TFLOPS). Every format ran at the same speed
+(Q4_0 / Q4_K / Q6_K / Q8_0 within 7 %), so dequantization was not the limit. Two bounds with the staging removed (wrong values,
+only the time counts): products and fragment loads alone 13.3 ms (4.54 TFLOPS), products alone on fragments loaded once 12.5 ms
+(4.8 TFLOPS). So the 8x8 products were ~80 % of the kernel, fragment loads ~6 % and the staging (reads, dequantization, f16 stores)
+~12 % that did not overlap the products: 64 x 128 tiles of 8 SIMD-groups with two barriers per K step.
+
+**Variants** (ms; 512 rows; Q4_K unless named):
+
+| variant | gate [4096 → 14336] | down [14336 → 4096] | down Q6_K | q / o [4096 → 4096] | Q8_0 [4096 → 4096] | Gemma Q4_0 [3840 → 15360] |
+|---|---:|---:|---:|---:|---:|---:|
+| old: 64 x 128, padded row-major staging (rows of 40 halves), single buffer | 15.0-15.1 | 15.3-15.5 | 15.5-15.6 | 4.47-4.51 | 4.32-4.54 | 14.4-14.7 |
+| + next step's reads issued before the products (single buffer) | 14.8 | 15.2 | 15.5 | 4.45 | 4.39 | 14.6 |
+| contiguous 8x8 fragments, x token-major / W k-major (all loads untransposed, llama.cpp's layout) | 15.0 | 15.2 | 15.4 | 4.50 | 4.39 | 14.7 |
+| double-buffered staging (one barrier per step), padded layout | 14.1 | 14.3 | 15.7 | 4.33 | 4.33 | 14.5 |
+| double-buffered, contiguous fragments (W row-major, transposed loads) | 14.0 | 14.2-14.3 | 14.6 | 4.29-4.42 | 4.16-4.20 | 13.9 |
+| ... with 16-byte threadgroup stores (one per 8 values) | 14.3 | 14.9 | 14.6 | 4.36 | 4.17 | 13.8 |
+| ... 64 x 64 (4 SIMD-groups) | 13.6 | 13.5-13.6 | 14.2-14.3 | 4.08-4.09 | 4.07-4.12 | 13.9 |
+| ... 128 x 64 (8 SIMD-groups) | 13.6-13.7 | 13.9 | 14.0-14.2 | 4.17-4.23 | 4.14-4.16 | 13.6-13.7 |
+| ... 32 x 128 / 32 x 64 | 14.5 / 14.7 | 14.6 / 14.8 | 15.7 / 15.0 | 5.0 / 4.46 | 4.20 / 4.24 | 14.4 / 14.4 |
+| **... 128 x 32 (4 SIMD-groups over the tokens), kept** | **13.5-13.7** | **13.6-13.7** | **13.7-13.9** | **4.05-4.17** | **4.01-4.13** | **13.6** |
+
+All variants give bit-identical outputs (same checksums): every output sums its K steps and 8x8 products in the same order whatever
+the tile, buffer or layout. Tiles of 256 tokens (1024 / 512 threads) don't build a pipeline (`[mtl] fallback` to the SIMT kernels), and tiles whose
+W groups don't divide over the threads (96 / 192 tokens) are now a compile-time error. The tall tile wins because W staging (dequantization)
+is the costly part: a K step dequantizes 32 weight rows for 128 tokens. The smaller threadgroups (128 threads, 21 KiB of
+threadgroup memory) also leave room for more of them per core. Bigger per-SIMD-group blocks (32 accumulators, fewer fragment loads
+per product) were not tried: they crashed Metal's backend compiler on the CI M1 for the MoE GEMM (macos.md).
+
+**Partial tiles.** At row counts that don't fill 128-row tiles the taller tile pads more. Gate Q4_K: 72 rows 3.47 ms (64 x 64:
+3.50, old 3.86), 160 rows 6.7 ms against 64 x 64's 5.15 (old 5.7), 2048 rows 53.7 ms (64 x 64 54.2, old 59.7). So the lowering takes
+128 x 32 where it pads no more rows than a 64-row tile, else 64 x 64 (`SmallMatrixTileFor`; both are compiled when the session's row
+range needs them). The K split counts workgroups of either tile alike. Counting them in old 256-thread units split [4096 → 4096] at
+200 rows in two, which ran 2.33 ms against 2.12 unsplit.
+
+| rows | gate [4096 → 14336] old → new (ms) | TFLOPS new |
+|---:|---:|---:|
+| 72 | 3.86 → 3.47-3.55 | 2.4 |
+| 160 | 5.7 → 5.15 | 3.65 |
+| 200 ([4096 → 4096]) | 2.34 → 2.12 | 3.16 |
+| 512 | 15.1 → 13.5 | 4.44 |
+| 2048 | 59.7 → 53.7 | 4.48 |
+
+**End to end** (pp512 tok/s, two interleaved rounds; Sharplight medians of 5):
+
+| Model | llama.cpp simdgroup | before (§297 form) | #788 | vs llama.cpp |
+|---|---:|---:|---:|---:|
+| Llama-3.1-8B Q4_K_M | 303.6 / 309.0 | 283.3 / 283.5 | 317.5 / 317.6 | 1.03-1.05x |
+| Qwen3-0.6B Q8_0 | 4230 / 4230 | 3877 / 3876 | 4229 / 4229 | 1.00x |
+| Qwen3-0.6B Q4_K_M | 4080 / 4084 | 3785 / 3787 | 4195 / 4197 | 1.03x |
+| Gemma 4 12B QAT q4_0 | 200.4 / 200.4 | 185.5 / 185.6 | 201.5 / 201.4 | 1.005x |
+
+Not done: a dual gate / up launch (one x tile for both). x staging is a plain copy, the cheap part of the staging, and the gate
+alone now runs at 4.44 of the ~4.54 TFLOPS that products plus fragment loads allow.
+
+## 311. Stream-K on fewer blocks than SMs on the 82-SM RTX PRO 4500 (#898, follow-up of §309): the f16 rule holds unchanged (no cell slower, [3072 → 768] at 96-200 rows 55 → 21-25 µs); the FP8 tensor-copy GEMM takes it too with a fixup of 2 + 2 × blocks per tile — [4096 → 1024] / [4096 → 512] at 138-512 rows 26-28 → 21-23 µs, [3072 → 768] / [3072 → 1024] at 138-368 rows 22-23 → 19-21 µs (RTX PRO 4500 Blackwell, CUDA) (2026-12-02)
 
 §309 fitted the f16 GEMM's fewer-block stream-K (about √(K steps) blocks per tile where the SMs' blocks would get < 8 shared K steps,
 fixup 2 + blocks per tile) on the 188-SM RTX PRO 6000 only. On 82 SMs it applies below 656 shared steps. Host: 68a2a82ba96a, RTX PRO 4500

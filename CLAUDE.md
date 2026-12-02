@@ -238,7 +238,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `make_visual_retrieval_reference.py` (fedora-blackwell venv `~/venvs/colpali`, models `~/models/hf/{colpali-v1.3-hf,colqwen2-v1.0-hf}`; a full ColPali
   reference run takes about a minute). transformers' ColQwen2 numbers image rows consecutively without `position_ids`; we use M-RoPE as trained.
   ColQwen2.5 (#529): `colqwen2.5-v0.2-hf` = Sahil-Kabir/colqwen2.5-v0.2-hf, bit-identical to `Fixtures/merge_colqwen_adapter.py` on vidore's base + LoRA
-  (68a2a82ba96a: `~/venvs/colpali`, models in `~/models/hf`); one row of its page 0 hinges on the resampler (transformers itself: 0.49), so the test allows it.
+  (68a2a82ba96a: `~/venvs/colpali`, models in `~/models/hf`; fedora-blackwell has the merged folder too, Vulkan rows #562); one row of its page 0 hinges on the resampler (transformers itself: 0.49), so the test allows it.
   ColModernVBERT (#560): `ColModernVBertHfMapping` (release folder `colmodernvbert-merged` and, via `Fixtures/convert_colmodernvbert.py`, `colmodernvbert-hf`,
   which has the references; fedora-ws, venv `~/venvs/vlprep`). ModernBERT's embedding norm also applies to the image rows (`decoder.embedding_norm.media`).
   ColQwen3 (#561): TomoroAI's remote-code `colqwen3` (`tomoro-colqwen3-embed-4b` on 68a2a82ba96a) maps through `VisualRetrievalHfMapping` as `qwen3_vl`;
@@ -739,6 +739,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   to `UnpackHalf2x16` / `PackHalf2x16`, `SpirvHalfConversions`, #746), `half` arithmetic, loads or vectors only behind `DeviceFeatures.Float16`. Driver bugs go into `VulkanDriverWorkarounds.All`, not into lowering vendor checks.
   `AndroidProfileDeviceTests` (#748) runs them live on llvmpipe / RADV with mobile limits; Vulkan device settings `subgroup_size` / `max_shared_memory`
   pin another subgroup size of the driver's range / cap shared memory (diagnostics). llvmpipe at `LP_NATIVE_VECTOR_WIDTH=512` aborts in Mesa's `lp_build_pack` on the SIMT gemm.
+- macOS native heap (#809, docs/c-api.md "Native heap (macOS, #809)"): macOS 27's xzone malloc ignores `malloc_zone_pressure_relief` (`NativeHeap.Trim`
+  is a no-op there) and keeps freed memory in the footprint until system pressure; only `MallocSpaceEfficient=1` in the process environment at start
+  returns it (prepare footprint 550 → 25 MiB). Metal frees unloaded GPU memory asynchronously (seconds): measure idle footprints after a settle
+  (`SHARPLIGHT_SMOKE_SETTLE_MS`; `SHARPLIGHT_SMOKE_SMAPS` dumps zones / VM tags on macOS, `vmmap` hangs for the agent account).
 - Metal causal prompt attention (#656, docs/macos.md "Causal flash attention on 8x8 fragments", benchmarks §295): `fm` in attention.slang
   (`GraphLowerer.Frag8Flash`, 8x8 simdgroup matrices within 32 KiB, head sizes up to 512); `fa` needs 48 KiB from head size 256. MSL constructs
   Slang's `CoopMat` lacks (element access) go through `__intrinsic_asm` helpers in a `__target_switch { case metal: }`; `thread_elements()`
@@ -750,6 +754,13 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   array between K steps (as fast as a held cooperative tensor). Sources naming MetalPerformancePrimitives compile at language 4.0. Pass
   groupshared arrays to such helpers as parameters (`&(*($0))[0]`), never by name. `SHARPLIGHT_GEMM_TM=0` / `SHARPLIGHT_MTL_TENSOR_OPS=0|1`.
   The M6 reports `MTLGPUFamilyApple11`.
+  `gemm_sg`'s simdgroup form (#788, benchmarks §310; what M1-M4 run, `SHARPLIGHT_GEMM_TM=0` on the M6): 128 x 32 tiles (64 x 64 where they pad
+  fewer rows, `SmallMatrixTileFor`), contiguous 8x8 staging, double-buffered; tile / layout / buffering only reorder work, never sums, so outputs
+  stay bit-identical across them. Kernel experiments: `SHARPLIGHT_GEMM_SG_MACROS` (e.g. `SG_TBM=64,SG_TBN=128,SG_LAYOUT=0,SG_DB=0` = the old form) and
+  `bench/results/s310/gemm.sh` (`GemmThroughputTests`, explicit). Run benchmarks with `-parallel none` (the bench filters stderr: a pipeline
+  that fails to build falls back to the SIMT kernels with an `[mtl] fallback` line, seen as other checksums at ~2.9 TFLOPS).
+  On CI (#893) `read_ci_results.py --tests` shows such lines as `mtl-fallback <suite>` warnings (metal-unit-tests always has one, its
+  deliberate gemm_sg failure) and the metal job's prefill as `metal-bench` / `metal-async` notices (the `metal-bench` job runs on `macos/metal-*` only).
   Rust (#695): rustup's stable toolchain is in `~/.cargo` on the Mac mini (`source ~/.cargo/env`; `samples/c-api/rust`). The osx-arm64 C API
   package (`packaging/c-api/package.sh`) and `tools/c-api-check/run.sh` pass there as written (docs/c-api.md "Distribution", macOS).
 - Metal precompilation (#648, docs/macos.md "Precompiled kernels"): the code tier holds MSL (`kernel/<hash>`) and, when the portable stage ran on
@@ -775,7 +786,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   fixup estimated as 2 + blocks per tile steps; `SHARPLIGHT_STREAM_K_FEWER=0` off). Such a split can sum in gemm_cm2's split-K order, so "native vs
   generated outputs differ" is no proof the native GEMM ran: check the CUDA segment's profile labels (`CudaCodeTests.NativeF16GemmMatchesTheCpu`).
   Per-shape A/B: `BenchTests.MatMulPrefill` with `SHARPLIGHT_TEST_PROVIDER=cuda SHARPLIGHT_BENCH_SHAPES=K,N;...` (`bench/results/s898/sweep.sh`,
-  `TYPES=f8e4m3_b128` for FP8; `tab2.py` reads µs from the TFLOP/s column). Checked on 82 SMs (#898, §310): no f16 cell slower. The FP8 tensor-copy
+  `TYPES=f8e4m3_b128` for FP8; `tab2.py` reads µs from the TFLOP/s column). Checked on 82 SMs (#898, §311): no f16 cell slower. The FP8 tensor-copy
   GEMM (`F8N_SK`) takes the same rule with a fixup of 2 + 2 × blocks per tile (`StreamKCost.FewerFixupPerBlock`; `SHARPLIGHT_STREAM_K_FEWER_FP8=0` off,
   fitted on 82 SMs only, 188 SMs: #903); there it moves narrow long-K products from 64-row tiles to 128-row stream-K tiles (`bench/results/s898/fp8model.py <sms>`).
 - CUDA C++ kernels (`.cu`): no `#if` between `extern "C"` and the entry's `{`, and no mention (comments included) of the dependent-launch wait

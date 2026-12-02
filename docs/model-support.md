@@ -5578,7 +5578,7 @@ Document pages as images: `IVisualDocumentEmbedder : IMultiVectorEmbedder` adds 
   on one pair), so an index built by transformers with its default positions should not be mixed with Sharplight's.
 - Text documents have no prompt in these processors; `EmbedDocumentsAsync` encodes them like queries. The MaxSim `ITextReranker` works on texts the same way.
 
-Against transformers 5.24 (CPU f32, `Fixtures/make_visual_retrieval_reference.py`; four drawn pages, four queries, every 16th page row, `VisualRetrievalTests`; RTX PRO 6000, colqwen2.5 on the RTX PRO 4500; "rest": the mean without the rows below 0.99):
+Against transformers 5.24 (CPU f32, `Fixtures/make_visual_retrieval_reference.py`; four drawn pages, four queries, every 16th page row, `VisualRetrievalTests`; RTX PRO 6000, colqwen2.5's CUDA rows on the RTX PRO 4500; "rest": the mean without the rows below 0.99):
 
 | Model | Run | Query min cos | Page min / mean cos | Min cos, page without resize | Max MaxSim error |
 |---|---|---|---|---|---|
@@ -5593,6 +5593,8 @@ Against transformers 5.24 (CPU f32, `Fixtures/make_visual_retrieval_reference.py
 | colqwen2.5-v0.2-hf | CPU | 1.000000 | 0.491565 / 0.996140 (rest 0.999934) | 1.000000 | 0.0030 |
 | colqwen2.5-v0.2-hf | CUDA, F32 products | 1.000000 | 0.489204 / 0.996115 (rest 0.999926) | 1.000000 | 0.0029 |
 | colqwen2.5-v0.2-hf | CUDA, default | 0.999983 | 0.433968 / 0.994738 (rest 0.999949) | 0.999753 | 0.0116 |
+| colqwen2.5-v0.2-hf | Vulkan, F32 products | 1.000000 | 0.488487 / 0.996112 (rest 0.999928) | 1.000000 | 0.0028 |
+| colqwen2.5-v0.2-hf | Vulkan, default (F16 products) | 0.999970 | 0.552986 / 0.996195 (rest 0.999924) | 0.999550 | 0.0168 |
 
 Token ids are identical everywhere, every query ranks its own page first, and the `.slm` packages give the numbers of the HF folder (Vulkan, CUDA).
 Single page rows are sensitive: torch itself in bf16 against f32 has min cosine −0.06 and 120 of 649 rows below 0.99 on ColQwen2's first page (mean 0.959), so
@@ -5606,12 +5608,13 @@ ColQwen2.5 (#529): vidore/colqwen2.5-v0.2 is released as a LoRA adapter (r 32, a
 into a transformers `colqwen2` folder (W + B·A in f32, stored as bf16, transformers' names, the resolved `vision_config`, the adapter's tokenizer
 files); the result is bit-identical to the third-party merge Sahil-Kabir/colqwen2.5-v0.2-hf (rev 6a3a696d), which also imports as downloaded
 (no `tokenizer_config.json`: the padding token falls back to `<|endoftext|>`, the release's) and gives the same numbers. Measured on the RTX PRO
-4500 (68a2a82ba96a, CUDA; its Vulkan ICD does not initialize, so the Vulkan rows of this model were not run): pages 2 and 3 (no resize, and
+4500 (68a2a82ba96a, CUDA; its Vulkan ICD does not initialize), its Vulkan rows on the RTX PRO 6000 (#562; the `.slm` package gives the HF folder's numbers there too): pages 2 and 3 (no resize, and
 700 px = 25 merged units, not a multiple of the 4-unit attention window) match at 1.000000 on the CPU and with F32 products, so the windowed
 Qwen2.5 tower is exact on partial windows. One sampled row of page 0 hinges on the resampler: transformers itself, given the page pre-resized by
 PIL's bicubic filter instead of resizing it with torchvision, moves that row to cosine 0.492 (Sharplight: 0.4916); with pre-resized pages every
 row is ≥ 0.99 here too. `VisualRetrievalTests` allows that one row on ColQwen2.5 and bounds the mean of the rest. Its default (F16) products are
-milder than ColQwen2's (other pages ≥ 0.9997, MaxSim error 0.012 vs 0.038). The base model is Qwen2.5-VL-3B-Instruct (Qwen Research licence,
+milder than ColQwen2's (other pages ≥ 0.9997 on CUDA, ≥ 0.9993 on Vulkan; MaxSim error 0.012 / 0.017 vs 0.038 / 0.043; on Vulkan one more
+row of page 0 falls below 0.99, the resampler row itself is at 0.553 there). The base model is Qwen2.5-VL-3B-Instruct (Qwen Research licence,
 non-commercial), so no catalog entry was added.
 
 ColModernVBERT (#560, MIT, 250M parameters): `ColModernVBertHfMapping` (the `ModernBertHfMapping` text model, bidirectional; the SigLIP tower on
@@ -5634,8 +5637,16 @@ into it, transformers loads the result strictly). Other `modernvbert` folders (t
 | colmodernvbert-merged | CPU, `.slm` | 1.000000 | 1.000000 | 0.0001 |
 | colmodernvbert-hf | CPU | 1.000000 | 1.000000 | 0.0001 |
 | colmodernvbert-merged | GPU lowering, Vulkan on llvmpipe (F32 products) | 1.000000 | 1.000000 | 0.0001 |
+| colmodernvbert-merged | Vulkan / CUDA, F32 products | 1.000000 | 1.000000 | 0.0001 |
+| colmodernvbert-merged | Vulkan / CUDA, `.slm` (default) | 1.000000 | 1.000000 | 0.0001 |
+| colmodernvbert-merged | Vulkan, default (F16 products) | 0.999984 | 0.999921 (mean 0.999998) | 0.0163 |
+| colmodernvbert-merged | CUDA, default (F16 products) | 0.999989 | 0.999923 (mean 0.999998) | 0.0148 |
 
-Token ids of queries, text documents and pages are identical. The GPUs were not run (no GPU in that session; follow-up #564, with the catalog entry).
+Token ids of queries, text documents and pages are identical. GPU rows (#564): NVIDIA RTX PRO 6000 (fedora-blackwell), Vulkan and
+`SHARPLIGHT_TEST_PROVIDER=cuda`; every query ranks its own page first, the page without resize and one page embedded alone are at cosine ≥ 0.99998. The
+release stores f32 weights, so the `.slm` package keeps them and computes like the F32-product runs; the HF folder's default F16 products
+move no sampled page row below 0.9999 (unlike ColQwen2's), and the MaxSim error of ~0.015 is 0.1 % of the scores (11.7-17.9). Catalog
+entry `colmodernvbert` (MIT, the release's files, f32 safetensors).
 
 ColQwen3 (#561): TomoroAI/tomoro-colqwen3-embed-4b (Apache-2.0, base Qwen3-VL-4B-Instruct; the 8b has the same layout) is `colqwen3` with
 remote code (`modeling_colqwen3.py`, `processing_colqwen3.py`), read without running it. `VisualRetrievalHfMapping` builds the `qwen3_vl` config

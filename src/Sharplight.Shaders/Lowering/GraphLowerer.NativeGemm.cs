@@ -163,7 +163,7 @@ public sealed partial class GraphLowerer
     /// <summary>
     /// True when the FP8 tensor-copy GEMM's stream-K launches may run on fewer blocks than SMs (<see cref="StreamKBlocks(long, long, long, bool)"/>,
     /// #898: on the RTX PRO 4500's 82 SMs [4096 → 1024] / [4096 → 512] at 138-512 rows 25-28 → 20-24 µs, [3072 → 768] 21-24 → 19-21 µs
-    /// on 128-row tiles instead of 64-row ones; benchmarks.md section 310); <c>SHARPLIGHT_STREAM_K_FEWER_FP8=0</c> off.
+    /// on 128-row tiles instead of 64-row ones; benchmarks.md section 311); <c>SHARPLIGHT_STREAM_K_FEWER_FP8=0</c> off.
     /// </summary>
     private static bool NativeFp8FewerStreamKBlocks => DiagnosticSwitches.StreamKFewerBlocksFp8 ?? true;
 

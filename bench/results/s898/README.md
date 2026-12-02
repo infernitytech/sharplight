@@ -1,4 +1,4 @@
-# #898 (benchmarks.md §310): stream-K on fewer blocks on the 82-SM RTX PRO 4500, f16 and FP8
+# #898 (benchmarks.md §311): stream-K on fewer blocks on the 82-SM RTX PRO 4500, f16 and FP8
 
 RTX PRO 4500 Blackwell (82 SMs), CUDA, 68a2a82ba96a.
 
