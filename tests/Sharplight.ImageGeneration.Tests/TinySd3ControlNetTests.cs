@@ -1,0 +1,183 @@
+using System.Text.Json;
+using Sharplight.Imaging;
+using Sharplight.Runtime;
+using Sharplight.Tasks;
+using Sharplight.Vision;
+
+namespace Sharplight.ImageGeneration.Tests;
+
+/// <summary>
+/// SD3 ControlNets (diffusers' <c>SD3ControlNetModel</c>, #784; tools/make-sd3-controlnet-references.py) against diffusers'
+/// <c>StableDiffusion3ControlNetPipeline</c> from the same noise: InstantX's layout (joint-attention blocks, own position embedding, zero
+/// pooled text, unshifted control latents) on the tiny SD3 pipeline and SD3.5 Large's (image-only blocks on the transformer's patch embedding,
+/// pooled text, shifted control latents) on the tiny SD3.5 pipeline, each with the control scale on every step and on the first half of the
+/// steps; two SD3.5 Large-style ControlNets as a multi-ControlNet set (<c>SD3MultiControlNetModel</c>); on the CPU, Vulkan and CUDA.
+/// </summary>
+public sealed class TinySd3ControlNetTests
+{
+    private static readonly string InstantX = Path.Combine(Env.TinySd3, "sd3", "controlnet-instantx");
+    private static readonly string Large = Path.Combine(Env.TinySd3, "sd35", "controlnet-large");
+    private static readonly string Large2 = Path.Combine(Env.TinySd3, "sd35", "controlnet-large2");
+    private static readonly string Multi = Path.Combine(Env.TinySd3, "sd35", "controlnet-multi");
+    private static readonly string Sd3 = Path.Combine(Env.TinySd3, "sd3", "diffusers");
+    private static readonly string Sd35 = Path.Combine(Env.TinySd3, "sd35", "diffusers");
+
+    public static TheoryData<string, string, string> Cases()
+    {
+        var data = new TheoryData<string, string, string>();
+        foreach (string device in new[] { "cpu", "vulkan", "cuda" })
+        {
+            foreach (string kind in new[] { "instantx", "large" })
+            {
+                foreach (string run in new[] { "full", "range" })
+                {
+                    data.Add(device, kind, run);
+                }
+            }
+        }
+
+        return data;
+    }
+
+    public static TheoryData<string> Devices() => ["cpu", "vulkan", "cuda"];
+
+    private static float[] Tensor(string folder, string name) => Env.ReadFloats(Path.Combine(folder, "reference", name + ".f32"));
+
+    private static ImageInput Control(string folder, string name = "control") => PngCodec.Read(Path.Combine(folder, "reference", name + ".png"));
+
+    private static (JsonDocument Document, DeviceSlot Slot) Prepare(string folder, string device)
+    {
+        string indexPath = Path.Combine(folder, "reference", "index.json");
+        Assert.SkipUnless(File.Exists(indexPath), $"tiny SD3 ControlNet references missing ({folder}; tools/make-sd3-controlnet-references.py)");
+        var slot = Env.Device(device);
+        Assert.SkipWhen(slot is null, $"no {device} device (CUDA runs with SHARPLIGHT_TEST_CUDA=1)");
+        return (JsonDocument.Parse(File.ReadAllBytes(indexPath)), slot!);
+    }
+
+    private static async Task Check(TaskModel model, string folder, JsonElement index, ImageGenerationRequest request, ImageGenerationOptions options, string expected,
+        string baseFolder, string label)
+    {
+        using var generator = Env.Clients.Create<IImageGenerator>(model);
+        Assert.True(generator.Defaults.ControlNet);
+        int width = index.GetProperty("width").GetInt32();
+        int height = index.GetProperty("height").GetInt32();
+        var result = await generator.GenerateAsync(request with { Prompt = index.GetProperty("prompt").GetString()! }, options with
+        {
+            Width = width,
+            Height = height,
+            Steps = index.GetProperty("steps").GetInt32(),
+            GuidanceScale = index.GetProperty("guidance").GetSingle(),
+            InitialNoise = Tensor(folder, "noise"),
+        }, TestContext.Current.CancellationToken);
+        Assert.Equal(width, result.Images[0].Width);
+        Assert.Equal(height, result.Images[0].Height);
+        var reference = PlanarImage.FromPlanar(Tensor(folder, expected), width, height, 0f, 1f);
+        var uncontrolled = PlanarImage.FromPlanar(Tensor(baseFolder, "image_base"), width, height, 0f, 1f);
+        double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), reference.Rgb.AsArray());
+        double fromBase = Env.Psnr(result.Images[0].Rgb.AsArray(), uncontrolled.Rgb.AsArray());
+        TestContext.Current.SendDiagnosticMessage($"{label}: {psnr:F1} dB from diffusers, {fromBase:F1} dB from the image without control");
+        Assert.True(psnr > 40, $"{label}: PSNR {psnr:F1} dB");
+        Assert.True(fromBase < psnr - 10, $"{label}: the control barely changes the image ({fromBase:F1} dB from the uncontrolled one)");
+    }
+
+    /// <summary>One ControlNet of each layout, the control scale on every step (full) or on the first half of the steps (range).</summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public async Task ControlledImageMatchesDiffusers(string device, string kind, string run)
+    {
+        string folder = kind == "instantx" ? InstantX : Large;
+        var (document, slot) = Prepare(folder, device);
+        using var documentScope = document;
+        var index = document.RootElement;
+        var settings = index.GetProperty(run);
+        using var model = Env.Load(kind == "instantx" ? Sd3 : Sd35, slot, new Dictionary<string, string> { [AuxiliaryRoles.ControlNet] = folder });
+        var component = model.Description.Component(DiffusionGraphs.ControlNetRole);
+        Assert.Equal([DiffusionGraphs.DenoiseControl], component.Graphs);
+        Assert.True(component.ConfigValue(DiffusionGraphs.ControlLatentConfigKey, false));
+        Assert.Equal(1, component.ConfigValue(DiffusionGraphs.ControlNetsConfigKey, 0));
+        await Check(model, folder, index, new ImageGenerationRequest { Prompt = "", ControlImage = Control(folder) }, new ImageGenerationOptions
+        {
+            ControlScale = settings.GetProperty("scale").GetSingle(),
+            ControlStart = settings.GetProperty("start").GetSingle(),
+            ControlEnd = settings.GetProperty("end").GetSingle(),
+        }, "image_" + run, folder, $"SD3 ControlNet {kind} {run} on {device}");
+    }
+
+    /// <summary>Two SD3.5 Large-style ControlNets (roles <c>controlnet</c>, <c>controlnet:2</c>) with one image each.</summary>
+    [Theory]
+    [MemberData(nameof(Devices))]
+    public async Task MultiControlNetMatchesDiffusers(string device)
+    {
+        var (document, slot) = Prepare(Multi, device);
+        using var documentScope = document;
+        using var model = Env.Load(Sd35, slot, new Dictionary<string, string> { [AuxiliaryRoles.ControlNet] = Large, [AuxiliaryRoles.ControlNet + ":2"] = Large2 });
+        var controls = new[] { new ControlCondition(Control(Multi)) { Scale = 0.7f }, new ControlCondition(Control(Multi, "control2")) { Scale = 0.5f } };
+        await Check(model, Multi, document.RootElement, new ImageGenerationRequest { Prompt = "", Controls = controls }, new ImageGenerationOptions(), "image_pair",
+            Large, $"SD3 multi-ControlNet on {device}");
+    }
+
+    /// <summary>A <c>.slm</c> package converted with two ControlNets keeps both: the pair still matches diffusers.</summary>
+    [Fact]
+    public async Task PackageKeepsBothControlNets()
+    {
+        var (document, slot) = Prepare(Multi, "cpu");
+        using var documentScope = document;
+        _ = Env.Services;
+        string folder = Path.Combine(Environment.GetEnvironmentVariable("SHARPLIGHT_WORK") ?? Path.GetTempPath(), "imagegen-tests");
+        Directory.CreateDirectory(folder);
+        string path = Path.Combine(folder, $"tiny-sd35-multi-controlnet-{Guid.NewGuid():N}.slm");
+        try
+        {
+            TestHost.Converter.Convert(Sd35, path, auxiliary: new Dictionary<string, string> { [AuxiliaryRoles.ControlNet] = Large, [AuxiliaryRoles.ControlNet + ":2"] = Large2 });
+            using var model = Env.Load(path, slot);
+            Assert.Equal(2, model.Description.Component(DiffusionGraphs.ControlNetRole).ConfigValue(DiffusionGraphs.ControlNetsConfigKey, 0));
+            var controls = new[] { new ControlCondition(Control(Multi)) { Scale = 0.7f }, new ControlCondition(Control(Multi, "control2")) { Scale = 0.5f } };
+            await Check(model, Multi, document.RootElement, new ImageGenerationRequest { Prompt = "", Controls = controls }, new ImageGenerationOptions(), "image_pair",
+                Large, "SD3 multi-ControlNet from the package");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>Without a control image the model generates as without the ControlNet (the plain denoiser runs).</summary>
+    [Fact]
+    public async Task WithoutControlImageMatchesThePlainPipeline()
+    {
+        var (document, slot) = Prepare(InstantX, "cpu");
+        using var documentScope = document;
+        var index = document.RootElement;
+        int width = index.GetProperty("width").GetInt32();
+        int height = index.GetProperty("height").GetInt32();
+        using var model = Env.Load(Sd3, slot, new Dictionary<string, string> { [AuxiliaryRoles.ControlNet] = InstantX });
+        using var generator = Env.Clients.Create<IImageGenerator>(model);
+        var result = await generator.GenerateAsync(new ImageGenerationRequest { Prompt = index.GetProperty("prompt").GetString()! }, new ImageGenerationOptions
+        {
+            Width = width,
+            Height = height,
+            Steps = index.GetProperty("steps").GetInt32(),
+            GuidanceScale = index.GetProperty("guidance").GetSingle(),
+            InitialNoise = Tensor(InstantX, "noise"),
+        }, TestContext.Current.CancellationToken);
+        double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), PlanarImage.FromPlanar(Tensor(InstantX, "image_base"), width, height, 0f, 1f).Rgb.AsArray());
+        Assert.True(psnr > 40, $"SD3 with an unused ControlNet: PSNR {psnr:F1} dB");
+    }
+
+    /// <summary>ControlNets of other families are refused both ways with a message naming the mismatch.</summary>
+    [Fact]
+    public void OtherFamiliesRefuseEachOthersControlNets()
+    {
+        string fluxControlNet = Path.Combine(Env.TinyFlux, "controlnet");
+        Assert.SkipUnless(Directory.Exists(InstantX) && Directory.Exists(fluxControlNet) && Directory.Exists(Path.Combine(Env.Tiny, "diffusers")),
+            "tiny SD3 / FLUX ControlNets or the tiny SD pipeline missing");
+        var unet = Assert.ThrowsAny<NotSupportedException>(() => Env.Load(Path.Combine(Env.Tiny, "diffusers"), Env.Cpu(),
+            new Dictionary<string, string> { [AuxiliaryRoles.ControlNet] = InstantX }));
+        Assert.Contains("SD3 ControlNet", unet.Message, StringComparison.Ordinal);
+        var flux = Assert.ThrowsAny<NotSupportedException>(() => Env.Load(Path.Combine(Env.TinyFlux, "dev", "diffusers"), Env.Cpu(),
+            new Dictionary<string, string> { [AuxiliaryRoles.ControlNet] = InstantX }));
+        Assert.Contains("SD3 ControlNet", flux.Message, StringComparison.Ordinal);
+        var sd3 = Assert.ThrowsAny<NotSupportedException>(() => Env.Load(Sd3, Env.Cpu(), new Dictionary<string, string> { [AuxiliaryRoles.ControlNet] = fluxControlNet }));
+        Assert.Contains("FLUX.1 ControlNet", sd3.Message, StringComparison.Ordinal);
+    }
+}
