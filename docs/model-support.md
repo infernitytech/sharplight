@@ -1205,7 +1205,7 @@ with audio (#777), MiniCPM-o 2.6's audio (no audio GGUF; HF safetensors, pool st
 **MiniCPM-V resampler safetensors (#172).** openbmb's remote-code releases (`model_type` `minicpmv`, class `MiniCPMV`: `vpm.*` tower, `resampler.*`,
 `llm.*` text model) import through `MiniCpmVResamplerHfMapping` into the same canonical `decoder` + `vision.resampler.*` model as the GGUF pair. The
 text model is chosen by config.json's `version`: 2.5 Llama 3, 2.6 Qwen2, 4.0 Llama with longrope (openbmb's MiniCPM-V-4 ships a plain
-`LlamaForCausalLM`, no `scale_emb`), 4.5 Qwen3; other versions (2.0, MiniCPM-o's `minicpmo`) are refused. The fused `attn.in_proj_weight` / `_bias`
+`LlamaForCausalLM`, no `scale_emb`), 4.5 Qwen3; other versions (2.0) are refused. MiniCPM-o 2.6 (`model_type` `minicpmo`, class `MiniCPMO`, version 2.6, #773) goes through the same mapping: its `apm.*` (Whisper audio encoder), `audio_projection_layer.*` and `tts.*` tensors are skipped (as the GGUF path, whose mmproj holds the vision part only), so it imports as MiniCPM-V 2.6's tower + Qwen2 text model; audio input and TTS are not imported. The fused `attn.in_proj_weight` / `_bias`
 split into q / k / v rows, `proj` (applied as x · proj) is transposed, `drop_vision_last_layer` drops the last tower layer, slicing settings come
 from preprocessor_config.json (`scale_resolution`, `max_slice_nums`, `slice_mode`, `norm_mean` / `norm_std`), then `slice_config`. The image rows
 enter unscaled (`embeddings.text_scaled` false): the remote code scales only token embeddings, and only when the text config has a `scale_emb`
@@ -1220,8 +1220,17 @@ the real MiniCPM-V-4 (bf16, CPU) against the remote code in float32 on the same 
 `refs/minicpmv4-hf-reference-issue-172.tar.gz`): the assembled image block equals the processor's ids, and 48 greedy tokens are identical on 448×448
 and 896×448 without teacher forcing (smallest reference margins 0.03 / 0.16). The engine's own tokenization of the prompt text still differs from
 the fast tokenizer after special tokens (`<unk>\n` → `\n ▁Describe` instead of `▁ \n Describe`; the SentencePiece tokenizer from tokenizer.model
-splits at user-defined pieces, #774), so the test feeds the processor's text ids; with the engine's own ids the reply parts at step 3. Real 4.5 /
-2.5 / 2.6 safetensors and MiniCPM-o 2.6 are #773.
+splits at user-defined pieces, #774), so the test feeds the processor's text ids; with the engine's own ids the reply parts at step 3.
+Real releases (#773, bf16 on the CPU against the remote code in float32, references `refs/minicpmv-hf-references-issue-773.tar.gz`): MiniCPM-V-4_5
+48 greedy tokens identical on 448×448 and 896×448 (the same texts as llama.cpp on the Q8_0 GGUF, the 896×448 one starting a thinking block);
+MiniCPM-Llama3-V-2_5 identical on 448×448, on 896×448 one near tie at step 6 (reference margin 0.07, engine deficit 0.003; teacher forced, every other
+step agrees; the overview carries the `torch.bucketize` tie noted for the tower); MiniCPM-o-2_6 identical on both. For 4.5, 2.5 and o-2.6 the
+engine's own tokenization of the rendered chat template equals the processor's text ids (2.5's template writes `bos_token` itself; MiniCPM-o's is
+Qwen2's with its default system prompt). MiniCPM-V-2_6 itself is gated (our token has no access); MiniCPM-o-2_6 has its tower and text model
+layout. Reference runs: `minicpmv_resampler_hf_reference.py ... --cache` (KV cache: the plain loop costs ~2 min per step on 8B 896×448 prompts);
+MiniCPM-o's remote code also imports soundfile, librosa and torchaudio (2.6 CPU in `~/venvs/minicpmv`) and needs `image_processing_minicpmv.py`
+copied into `~/.cache/huggingface/modules/transformers_modules/MiniCPM-o-2_6/` (transformers 4.51 does not copy it for the processor); start the
+two sizes one after the other (they race on that module cache).
 
 mmproj assets downloaded: Qwen3.8-Flash-Next-UD-Q4_K_XL (F16), Qwen3.6-35B-A3B (F16), Qwen3-VL-2B-Instruct (F16), gemma-3-4b-it (f16), Ministral-3-3B-Instruct-2512 (BF16), LFM2-VL-450M (F16), InternVL3-1B-Instruct (f16, Q8_0), InternVL3.5-1B / 2B (BF16), InternVL2.5-1B / 4B (f16), InternVL2.5-2B (f16) / 26B (f16 mmproj, Q8_0; converted, #147), InternVL3-38B-Instruct (F16 mmproj, Q4_K_M, BF16) / 78B (F16 mmproj, Q4_K_M), MiniCPM-V-4.6 (F16 + f16), MiniCPM-V-4.7-1B (F16 + f16, 16x and 4x), MiniCPM-V-4_5 / MiniCPM-V-2_6 / MiniCPM-V-4 / MiniCPM-Llama3-V-2_5 (openbmb Q8_0 + f16 mmproj, #141). Priority: Qwen3-VL (DeepStack) with Wave 1b, then SigLIP/Gemma-3 and Pixtral.
 
@@ -2263,8 +2272,16 @@ How it is built (2026-11-15):
   container, weights zero-copy from the memory map, the stored filter bank, and the vocabulary rebuilt into a byte-level BPE tokenizer
   whose merges are recovered from the token ranks, plus Whisper's special tokens and non-speech suppression list; the rebuilt tokenizer
   encodes exactly like the transformers tokenizer and yields the same suppress lists).
-- **Host**: `LogMelSpectrogram` (feature-extractor type `log-mel`, behind the internal `IAudioFeatureExtractor`; a graph-based
-  extractor on the generic STFT op that `wip/onnx-ops` adds can replace it) and `EncoderDecoderSpeechRecognizer`: language detection,
+- **Host**: `LogMelSpectrogram` (feature-extractor type `log-mel`, behind the internal `IAudioFeatureExtractor`; the default) or, with
+  `TaskLoadOptions.AudioFeatureExtraction = Graph` (toggle `SHARPLIGHT_AUDIO_FEATURES=graph|host`, #752), `GraphLogMelSpectrogram`: framing
+  (rows of one hop joined by slices, no gather table), window, the generic `Dft` op, power / magnitude, the mel filter bank MatMul and the
+  logarithm as a graph on the model's devices in static passes of 2048 frames; padding and pre-emphasis before it and the parts that need
+  the whole recording after it (Whisper's dynamic-range clamp against the recording's peak, the affine rescale, NeMo's per-channel
+  normalization: `LogMelSpectrogram.Finish`, a second pass) stay on the host. All four speech recognizers take it; on the CPU it equals the
+  host extractor to 1e-5 (Whisper, NeMo) / 4e-5 (GigaAM) with their configurations (`GraphLogMelSpectrogramTests`; real checkpoints:
+  the `GraphFeatures…` theories of the Whisper / Parakeet / GigaAM parity classes). Host stays the default: on the CPU the graph is
+  faster for NeMo (512-point radix-2) and slower for Whisper (400-point Bluestein), GPU parity and timing are #817 (NVIDIA) and #818 (Metal), benchmarks §301.
+  Recognition: `EncoderDecoderSpeechRecognizer`: language detection,
   transcribe / translate, greedy, sampled or beam-search decoding with the timestamp rules (`SpeechRecognitionOptions.BeamSize`;
   `SpeechBeamSearch` follows transformers' `num_beams` selection and length normalization, and evaluates the beams on the single KV
   cache by rewinding it to each beam's shared prefix), no-speech detection, and long-form transcription that advances window by window
@@ -5130,7 +5147,7 @@ are on the CUDA provider; the llama.cpp reference is upstream HEAD 115deee (2026
 | 7 | LiquidAI/LFM3-Audio-2B-GGUF | any-to-any | 360k / 50 | GGUF `lfm3` | imports as text (the audio parts are not implemented, as LFM3-Omni in 23.2) |
 | 8 | incoai/Inkling-2-Mini-DFlash2 | drafter | 9k / 39 | HF `DFlash2DraftModel` (`qwen3`) | **fixed + verified** (#193): imports as a `dflash` draft model (`DflashHfMapping`), the `draft` source of Inkling-2-Mini (IQ4_NL, CUDA): greedy output with speculation equals the output without, 78.0 % of the drafts accepted |
 | 9 | eltokh7/inkling-2-mini-decision | decision | 511 / 111 | `inkling2_loop_text` | rejected: 693 `attn_res.*` tensors unmapped (a text-only Inkling export with another layout); not inspected further |
-| 10 | gustavecortal/PhiloLM, internlm/Sage-Interaction | text, omni | 1.5k, 435 | `philolm`, `minicpmo` | rejected: model_type not supported (MiniCPM-o: audio tower from the GGUF done in #171, safetensors #780) |
+| 10 | gustavecortal/PhiloLM, internlm/Sage-Interaction | text, omni | 1.5k, 435 | `philolm`, `minicpmo` | rejected: model_type not supported (MiniCPM-o: audio tower from the GGUF done in #171, its safetensors #780; vision + text safetensors import #773) |
 | 11 | ai-sage/GigaAM-v4, GigaAM-Multilingual-v2 | speech to text | 1.8k / 50 | `gigaam` | GigaAM-v4 **verified** (CPU, Vulkan, CUDA) in section 40 (#195); Multilingual-v2 **verified** (CPU, Vulkan, CUDA) in section 40.1 (#270) |
 | 12 | tokenaii/Replica-Harf-EG / -SA | text to speech | 166k, 103k | `omnivoice` fine-tunes without `audio_tokenizer/`, TokenAI custom non-commercial licence | **fixed + verified** (EG; SA loads): the codec folder was missing (the omnivoice package takes the base model's); section 33.3. #194 |
 | 13 | Ekam/Libra-TTS, n4ze3m/tiny-voca, Zyphra/ZONOS3-Mini, KittenML/kitten-tts-2 | text to speech | | `libra-tts`, own formats, ONNX | rejected / not checked (as section 23.4) |

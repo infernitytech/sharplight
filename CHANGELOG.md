@@ -6,6 +6,10 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.6 (in development)
 
+Gemma 4 tool calls in `SharplightChatClient` (#733, docs/extensions-ai.md): with a Gemma 4 chat template and the default tool-call markers, the
+  Microsoft.Extensions.AI client parses `<|tool_call>call:NAME{...}<tool_call|>` into `FunctionCallContent` (new public `Gemma4ToolCallParser`), and a
+  call started inside the thought channel ends the reasoning, as the serving path does since #703.
+
 C API, restart required after a device loss (#757, docs/c-api.md "Device loss"): `sharplight_engine_restart_required` →
   `sharplight_restart_required` (`restart_required`, `device_id`, `reason`) tells a host after `SHARPLIGHT_ERROR_DEVICE_LOST` whether to load
   the model again or restart the process (`ModelHost.RestartRequired`, #744). Additive: the status enum and ABI 1 are unchanged.

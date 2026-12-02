@@ -51,6 +51,27 @@ public sealed class ParakeetParityTests
         Assert.True(error < 1e-3, $"log-mel max abs error {error:G3} (scale {scale:G3})");
     }
 
+    /// <summary>The graph front end (<see cref="AudioFeatureExtraction.Graph"/>, #752) on the CPU and the GPU meets the same bound.</summary>
+    [Theory]
+    [InlineData("parakeet-ctc-0.6b", SpeechEnvironment.JfkName, "cpu")]
+    [InlineData("parakeet-ctc-0.6b", SpeechEnvironment.JfkName, "vulkan")]
+    [InlineData("parakeet-tdt-0.6b-v3", SpeechEnvironment.LibriSpeechName, "cpu")]
+    [InlineData("parakeet-tdt-0.6b-v3", SpeechEnvironment.LibriSpeechName, "vulkan")]
+    public void GraphFeaturesMatchTransformers(string name, string clip, string device)
+    {
+        using var model = Load(name, clip, device);
+        using var fixture = SpeechEnvironment.Fixture($"{name}.json");
+        var expected = fixture.RootElement.GetProperty(clip).GetProperty("features");
+        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(16000).Samples.ToArray();
+        var extractor = AudioFeatureExtractors.Create(model, ModelComponentRoles.FeatureExtractor, AudioFeatureExtraction.Graph);
+        using var _ = extractor as IDisposable;
+        Assert.IsType<GraphLogMelSpectrogram>(extractor);
+        var timeMajor = TimeMajor(extractor.Extract(samples), expected.GetProperty("rows").GetInt32());
+        double error = SpeechEnvironment.MaxError(timeMajor, expected, out double scale);
+        TestContext.Current.TestOutputHelper?.WriteLine($"{name} {clip} {device}: graph log-mel max abs error {error:G3} (max abs {scale:G3})");
+        Assert.True(error < 1e-3, $"graph log-mel max abs error {error:G3} (scale {scale:G3}) on {device}");
+    }
+
     /// <summary>The encoder output matches transformers' encoder (relative to its largest value).</summary>
     [Theory]
     [MemberData(nameof(Cases))]
