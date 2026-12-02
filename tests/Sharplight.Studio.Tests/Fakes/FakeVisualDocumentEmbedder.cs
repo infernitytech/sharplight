@@ -36,7 +36,7 @@ internal sealed class FakeVisualDocumentEmbedder : IVisualDocumentEmbedder
 
     public Task<MultiVectorEmbeddingResult> EmbedImagesAsync(IReadOnlyList<ImageInput> images, CancellationToken cancellationToken = default)
     {
-        if (images.Any(image => image.Width > 200))
+        if (images.Any(image => image.Width > 100 * image.Height))
         {
             throw new ArgumentException("Too many rows.");
         }
@@ -54,7 +54,7 @@ internal sealed class FakeVisualDocumentEmbedder : IVisualDocumentEmbedder
         var values = new float[Rows * Dimensions];
         for (int row = 0; row < Rows; row++)
         {
-            values[(row * Dimensions) + image.Rgb[0]] = 1;
+            values[(row * Dimensions) + (image.Rgb[0] % Dimensions)] = 1;
         }
 
         return new MultiVectorEmbedding(values, Dimensions);
