@@ -1,3 +1,4 @@
+using System.Numerics;
 using Sharplight.Vision;
 
 namespace Sharplight.ThreeD;
@@ -29,6 +30,14 @@ public sealed record MeshGenerationRequest
     /// the model find the background itself.
     /// </summary>
     public byte[]? ForegroundAlpha { get; init; }
+
+    /// <summary>
+    /// Points to track across the views (reconstruction models with a tracking head, <see cref="MeshGeneratorCapabilities.MaxTrackQueries"/> &gt; 0: VGGT),
+    /// in pixels of the first view's input image (the first pixel's centre at (0, 0), x right, y down). <see cref="ISceneReconstructor.ReconstructAsync"/>
+    /// returns where each lands in every view (<see cref="SceneReconstruction.Tracks"/>). <see langword="null"/> or empty tracks nothing; models
+    /// without tracking refuse query points.
+    /// </summary>
+    public IReadOnlyList<Vector2>? TrackQueries { get; init; }
 
     /// <summary>The views of this request: <see cref="Images"/> when it has any, else <see cref="Image"/> alone, else none.</summary>
     public IReadOnlyList<ImageInput> Views => Images is { Count: > 0 } images ? images : Image is { } image ? [image] : [];
