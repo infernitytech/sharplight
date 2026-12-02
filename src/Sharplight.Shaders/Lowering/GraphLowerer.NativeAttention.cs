@@ -172,7 +172,7 @@ public sealed partial class GraphLowerer
         }
 
         var kernel = _compiler.CompileCuda("attn_prefill_native.cu", "", "attn_prefill_native", warps * 32, NativeAttentionSharedBytes(plan), _opt.Target,
-            macros, _opt.Cache);
+            macros, _opt.Cache, null, _opt.Compile.CancellationToken);
         // Above head size 256 two warps share each row group (FN_DS); with head groups the warps share their rows.
         uint rows = (uint)(16 * (headGroups ? 1 : warps) * fragments / (Math.Max(plan.D, plan.DV) > 256 ? 2 : 1));
         uint heads = (uint)(headGroups ? plan.HQ / warps : plan.HQ);
@@ -407,6 +407,6 @@ public sealed partial class GraphLowerer
             shared = NativeWideDecodeSharedBytes(stages, q8);
         }
 
-        return _compiler.CompileCuda("attn_decode_native.cu", "", "attn_decode_native", NativeDecodeWarps * 32, shared, _opt.Target, macros, _opt.Cache);
+        return _compiler.CompileCuda("attn_decode_native.cu", "", "attn_decode_native", NativeDecodeWarps * 32, shared, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
     }
 }

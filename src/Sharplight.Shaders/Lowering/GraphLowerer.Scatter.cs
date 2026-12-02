@@ -310,7 +310,7 @@ public sealed partial class GraphLowerer
         }
 
         sb.AppendLine("}");
-        var kernel = _compiler.Compile("scatter_gather.slang", sb.ToString(), "main", _opt.Target, Macros(), _opt.Cache);
+        var kernel = _compiler.Compile("scatter_gather.slang", sb.ToString(), "main", _opt.Target, Macros(), _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
 
         var mapBytes = MemoryMarshal.AsBytes(map.AsSpan()).ToArray();
         var mapBuffer = NewBuffer(BufferKind.Weight, $"const:scatter-map {chain[^1].Output.Name}", mapBytes.Length, init: mapBytes);

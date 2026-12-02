@@ -249,7 +249,7 @@ public sealed partial class GraphLowerer
 
             sb.AppendLine(body);
             sb.AppendLine("}");
-            var kernel = _compiler.Compile("gen.slang", sb.ToString(), "main", _opt.Target, Macros(), _opt.Cache);
+            var kernel = _compiler.Compile("gen.slang", sb.ToString(), "main", _opt.Target, Macros(), _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
             long total = shape.Aggregate(1L, (a, b) => a * b);
             KernelArg count = symbol is null ? new UIntArg((uint)total) : new SymbolArg(symbol, inner);
             Emit(name, nodeList,

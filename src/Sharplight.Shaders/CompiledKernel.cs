@@ -12,6 +12,11 @@ public sealed class CompiledKernel
     private List<Action<byte[]>>? _whenReady = [];
     private byte[]? _ready;
 
+    // Cancellation tokens of the requests waiting for a queued compilation (#682); null once it started or finished.
+    private List<CancellationToken>? _interest = [];
+    private bool _uncancellable;
+    private bool _skipped;
+
     /// <summary>Creates a kernel whose binary is not available yet; <see cref="Complete"/> or <see cref="Fail"/> finishes it.</summary>
     internal CompiledKernel(string name, string entryPoint, ShaderTarget target, string cacheKey)
     {
@@ -88,6 +93,58 @@ public sealed class CompiledKernel
         }
     }
 
+    /// <summary>
+    /// Records a request for this kernel whose load is cancelled by <paramref name="cancellationToken"/>: a queued compilation is skipped
+    /// only when every request's token is cancelled (see <see cref="TryStart"/>). A token that cannot be cancelled keeps it.
+    /// </summary>
+    /// <returns>False when the compilation was already skipped: the caller must request a new kernel.</returns>
+    internal bool AddInterest(CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            if (_skipped)
+            {
+                return false;
+            }
+
+            if (_interest is null)
+            {
+                return true;
+            }
+
+            if (!cancellationToken.CanBeCanceled)
+            {
+                _uncancellable = true;
+            }
+            else if (!_interest.Contains(cancellationToken))
+            {
+                _interest.Add(cancellationToken);
+            }
+
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Called by the compile job before it compiles: false (and the kernel skipped for good) when every request recorded by
+    /// <see cref="AddInterest"/> was cancelled, so a cancelled load does not keep the compile workers busy.
+    /// </summary>
+    internal bool TryStart()
+    {
+        lock (_gate)
+        {
+            if (_interest is null)
+            {
+                return !_skipped;
+            }
+
+            bool skip = !_uncancellable && _interest.Count > 0 && _interest.TrueForAll(t => t.IsCancellationRequested);
+            _interest = null;
+            _skipped = skip;
+            return !skip;
+        }
+    }
+
     /// <summary>Completes with a binary found in a cache (<see cref="FromCache"/>).</summary>
     internal void CompleteFromCache(byte[] code)
     {
@@ -103,6 +160,7 @@ public sealed class CompiledKernel
             _ready = code;
             actions = _whenReady;
             _whenReady = null;
+            _interest = null;
         }
 
         try
@@ -126,6 +184,7 @@ public sealed class CompiledKernel
         lock (_gate)
         {
             _whenReady = null;
+            _interest = null;
         }
 
         _code.TrySetException(error);

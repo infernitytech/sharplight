@@ -304,7 +304,7 @@ public sealed partial class GraphLowerer
 
             macros["MQN_RAW"] = raw ? "1" : "0";
             var kernel = _compiler.CompileCuda("gemm_mmq_native.cu", prefix, "gemm_mmq_native", NativeMmqThreads, NativeMmqSharedBytes(c.TileRows, raw, type),
-                _opt.Target, macros, _opt.Cache);
+                _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
             Func<Bindings, bool> pick = b => rowsOf(b) >= minRows && rowsOf(b) <= rowsMax && NativeMmqTileRows(type, rowsOf(b)) == c.TileRows && Split(rowsOf(b)) == c.Split
                                              && (q8Only is null || (y8 == 0 ? rowsOf(b) < y8From : rowsOf(b) >= y8From && q8Only() == (y8 == 2)));
             return new KernelVariant(pick, kernel, b => new Grid(Grid.Div(rowsOf(b), c.TileRows), (uint)columns, (uint)c.Split));
@@ -435,7 +435,7 @@ public sealed partial class GraphLowerer
 
             macros["MQN_RAW"] = raw ? "1" : "0";
             var kernel = _compiler.CompileCuda("gemm_mmq_native.cu", "", "gemm_mmq_native", NativeMmqThreads, NativeMmqSharedBytes(c.TileRows, raw, type),
-                _opt.Target, macros, _opt.Cache);
+                _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
             long units = memberColumns[0] * c.S0 + memberColumns[1] * c.S1 + (parts.Count > 2 ? memberColumns[2] * c.S2 : 0);
             return new KernelVariant(b => serves(b) && Config(rowsOf(b)) == c, kernel, b => new Grid(Grid.Div(rowsOf(b), c.TileRows), (uint)units, 1));
         }).ToArray();

@@ -756,7 +756,7 @@ public sealed partial class GraphLowerer
     }
 
     private CompiledKernel Lib(string file, string entry, Dictionary<string, string> macros)
-        => _compiler.CompileLibrary(file, entry, _opt.Target, macros, _opt.Cache);
+        => _compiler.CompileLibrary(file, entry, _opt.Target, macros, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
 
     /// <summary>Extra condition for launches emitted while set (conditional fallback launches).</summary>
     private Func<Bindings, bool>? _launchCondition;

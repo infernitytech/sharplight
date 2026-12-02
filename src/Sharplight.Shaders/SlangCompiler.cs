@@ -23,6 +23,7 @@ public sealed class SlangCompiler : IDisposable
     private readonly string _libraryDir;
     private readonly ConcurrentDictionary<string, CompiledKernel> _memCache = new();
     private readonly KernelTranslator? _translator;
+    private readonly SlangWorkerPool _pool;
 
     /// <summary>Creates a compiler, extracting the embedded kernel library on first use.</summary>
     public SlangCompiler()
@@ -34,9 +35,16 @@ public sealed class SlangCompiler : IDisposable
     /// <param name="translator">Translates Slang's output before it is cached, or <see langword="null"/>.</param>
     /// <param name="storage">The storage layout the kernel library is extracted to, or <see langword="null"/> for the one of this process.</param>
     public SlangCompiler(KernelTranslator? translator, StorageLayout? storage = null)
+        : this(translator, storage, SlangWorkerPool.Shared)
+    {
+    }
+
+    /// <summary>Creates a compiler that compiles on <paramref name="pool"/> (tests).</summary>
+    internal SlangCompiler(KernelTranslator? translator, StorageLayout? storage, SlangWorkerPool pool)
     {
         _libraryDir = KernelLibrary.Extract(storage);
         _translator = translator;
+        _pool = pool;
     }
 
     /// <summary>Process-wide totals of the kernels this process compiled with Slang (diagnostics).</summary>
@@ -80,11 +88,23 @@ public sealed class SlangCompiler : IDisposable
     /// <returns>The kernel; identical requests return the same instance. It may still be compiling in the background (see <see cref="CompiledKernel.Code"/>).</returns>
     public CompiledKernel CompileLibrary(string file, string entryPoint, ShaderTarget target, IReadOnlyDictionary<string, string> macros,
         Runtime.ICompilationCache? cache = null)
+        => CompileLibrary(file, entryPoint, target, macros, cache, CancellationToken.None);
+
+    /// <summary>Compiles an entry point of a library kernel file for a load that can be cancelled.</summary>
+    /// <param name="file">Kernel file name in the embedded library.</param>
+    /// <param name="entryPoint">Entry point; also defines <c>KERNEL_&lt;ENTRY&gt;</c> for files with several entry points.</param>
+    /// <param name="target">Code generation target.</param>
+    /// <param name="macros">Preprocessor macros specializing the kernel.</param>
+    /// <param name="cache">Optional model-level cache, see <c>Compile</c>.</param>
+    /// <param name="cancellationToken">The requesting load's cancellation, see <c>Compile</c>.</param>
+    /// <returns>The kernel; identical requests return the same instance. It may still be compiling in the background (see <see cref="CompiledKernel.Code"/>).</returns>
+    public CompiledKernel CompileLibrary(string file, string entryPoint, ShaderTarget target, IReadOnlyDictionary<string, string> macros,
+        Runtime.ICompilationCache? cache, CancellationToken cancellationToken)
     {
         var source = KernelLibrary.ReadSource(file);
         // Files with several entry points guard each one with #ifdef KERNEL_<entry>.
         var m = new Dictionary<string, string>(macros) { ["KERNEL_" + entryPoint.ToUpperInvariant()] = "1" };
-        return Compile(file, source, KernelLibrary.FileDigest(file), entryPoint, target, m, cache);
+        return Compile(file, source, KernelLibrary.FileDigest(file), entryPoint, target, m, cache, cancellationToken);
     }
 
     /// <summary>Compiles generated source (may #include library files).</summary>
@@ -100,7 +120,26 @@ public sealed class SlangCompiler : IDisposable
     /// <see cref="KernelCompilationException"/> from <see cref="CompiledKernel.Code"/>.</returns>
     public CompiledKernel Compile(string name, string source, string entryPoint, ShaderTarget target, IReadOnlyDictionary<string, string> macros,
         Runtime.ICompilationCache? cache = null)
-        => Compile(name, source, KernelLibrary.Digest(source), entryPoint, target, macros, cache);
+        => Compile(name, source, entryPoint, target, macros, cache, CancellationToken.None);
+
+    /// <summary>Compiles generated source (may #include library files) for a load that can be cancelled.</summary>
+    /// <param name="name">File name used in diagnostics and dumps.</param>
+    /// <param name="source">Slang source text.</param>
+    /// <param name="entryPoint">Entry point to compile.</param>
+    /// <param name="target">Code generation target.</param>
+    /// <param name="macros">Preprocessor macros.</param>
+    /// <param name="cache">Optional model-level cache, see the overload without a token.</param>
+    /// <param name="cancellationToken">
+    /// The requesting load's cancellation: a queued compilation that has not started yet is skipped when the tokens of all requests for
+    /// the kernel are cancelled (its <see cref="CompiledKernel.CodeTask"/> then faults with <see cref="OperationCanceledException"/> and a
+    /// later request queues it again, #682). The default never skips.
+    /// </param>
+    /// <returns>The kernel; identical requests return the same instance. Unless it was found in a cache it compiles on a
+    /// background thread (see <see cref="SlangWorkerPool"/>): a rejection by Slang surfaces as a
+    /// <see cref="KernelCompilationException"/> from <see cref="CompiledKernel.Code"/>.</returns>
+    public CompiledKernel Compile(string name, string source, string entryPoint, ShaderTarget target, IReadOnlyDictionary<string, string> macros,
+        Runtime.ICompilationCache? cache, CancellationToken cancellationToken)
+        => Compile(name, source, KernelLibrary.Digest(source), entryPoint, target, macros, cache, cancellationToken);
 
     /// <summary>
     /// True when <paramref name="target"/> takes kernels written in CUDA C++ (<see cref="CompileCuda"/>): the compiler translates
@@ -128,6 +167,22 @@ public sealed class SlangCompiler : IDisposable
     /// </param>
     public CompiledKernel CompileCuda(string file, string prefix, string entryPoint, int threads, int dynamicSharedBytes, ShaderTarget target,
         IReadOnlyDictionary<string, string> macros, Runtime.ICompilationCache? cache = null, string? tensorMaps = null)
+        => CompileCuda(file, prefix, entryPoint, threads, dynamicSharedBytes, target, macros, cache, tensorMaps, CancellationToken.None);
+
+    /// <summary>Compiles a kernel written in CUDA C++ like the overload without a token, for a load that can be cancelled.</summary>
+    /// <param name="file">Kernel file name in the embedded library (<c>.cu</c>).</param>
+    /// <param name="prefix">Generated source placed after the macros and before the file, or empty.</param>
+    /// <param name="entryPoint">The <c>extern "C"</c> kernel function.</param>
+    /// <param name="threads">Threads per block (x).</param>
+    /// <param name="dynamicSharedBytes">Dynamic shared memory the kernel takes at launch (0 for none).</param>
+    /// <param name="target">Code generation target.</param>
+    /// <param name="macros">Preprocessor macros specializing the kernel.</param>
+    /// <param name="cache">Optional model-level cache, consulted first and given the kernel once compiled.</param>
+    /// <param name="tensorMaps">Tensor maps encoded into the kernel's parameters (<see cref="CudaTensorMapsHeader"/>), or null.</param>
+    /// <param name="cancellationToken">The requesting load's cancellation, see <c>Compile</c>.</param>
+    /// <exception cref="NotSupportedException">The target does not take CUDA C++.</exception>
+    public CompiledKernel CompileCuda(string file, string prefix, string entryPoint, int threads, int dynamicSharedBytes, ShaderTarget target,
+        IReadOnlyDictionary<string, string> macros, Runtime.ICompilationCache? cache, string? tensorMaps, CancellationToken cancellationToken)
     {
         if (!CompilesCuda(target))
         {
@@ -155,26 +210,17 @@ public sealed class SlangCompiler : IDisposable
         text.Append(prefix).Append('\n').Append(KernelLibrary.ReadSource(file));
         string source = text.ToString();
         string key = CacheKey(KernelLibrary.Digest(source), entryPoint, target, new Dictionary<string, string>(), translator.Id);
-        var fresh = new CompiledKernel(file, entryPoint, target, key);
-        var kernel = _memCache.GetOrAdd(key, fresh);
         string ckey = KernelKeyPrefix + key;
-        if (kernel == fresh)
+        var kernel = GetOrQueue(key, () => new CompiledKernel(file, entryPoint, target, key), cancellationToken, fresh =>
         {
             if (cache is not null && cache.TryGet(ckey, out var stored))
             {
                 fresh.CompleteFromCache(stored.ToArray());
+                return;
             }
-            else
-            {
-                SlangWorkerPool.Shared.Enqueue(
-                    () => fresh.Complete(translator.Translate(file, entryPoint, Encoding.UTF8.GetBytes(source))),
-                    error =>
-                    {
-                        _memCache.TryRemove(new KeyValuePair<string, CompiledKernel>(key, fresh));
-                        fresh.Fail(error);
-                    });
-            }
-        }
+
+            Enqueue(fresh, () => fresh.Complete(translator.Translate(file, entryPoint, Encoding.UTF8.GetBytes(source))));
+        });
 
         if (cache is not null && !cache.TryGet(ckey, out _))
         {
@@ -200,7 +246,7 @@ public sealed class SlangCompiler : IDisposable
     public const string CudaTensorMapsHeader = "// sharplight-tensormaps: ";
 
     private CompiledKernel Compile(string name, string source, string sourceDigest, string entryPoint, ShaderTarget target, IReadOnlyDictionary<string, string> macros,
-        Runtime.ICompilationCache? cache)
+        Runtime.ICompilationCache? cache, CancellationToken cancellationToken)
     {
         var translator = _translator is { } t && t.Target == target ? t : null;
         macros = WithAlignedLoads(macros, target);
@@ -213,12 +259,8 @@ public sealed class SlangCompiler : IDisposable
                 $"// macros: {FormatMacros(macros)}\n{source}");
         }
 
-        var fresh = new CompiledKernel(name, entryPoint, target, key);
-        var kernel = _memCache.GetOrAdd(key, fresh);
-        if (kernel == fresh)
-        {
-            Resolve(fresh, source, ckey, macros, cache, translator);
-        }
+        var kernel = GetOrQueue(key, () => new CompiledKernel(name, entryPoint, target, key), cancellationToken,
+            fresh => Resolve(fresh, source, ckey, macros, cache, translator));
 
         if (DiagnosticSwitches.DumpKernelsDirectory is { } codeDirectory)
         {
@@ -244,7 +286,8 @@ public sealed class SlangCompiler : IDisposable
             return;
         }
 
-        SlangWorkerPool.Shared.Enqueue(
+        Enqueue(
+            kernel,
             () =>
             {
                 long start = Stopwatch.GetTimestamp();
@@ -257,14 +300,59 @@ public sealed class SlangCompiler : IDisposable
                 }
 
                 kernel.Complete(code);
+            });
+    }
+
+    /// <summary>
+    /// The kernel of <paramref name="key"/> from the in-memory cache with the request's interest recorded, or a new one from
+    /// <paramref name="create"/> that <paramref name="resolve"/> fills from a cache or queues. A kernel whose queued compilation was
+    /// skipped (every request cancelled) is replaced.
+    /// </summary>
+    private CompiledKernel GetOrQueue(string key, Func<CompiledKernel> create, CancellationToken cancellationToken, Action<CompiledKernel> resolve)
+    {
+        while (true)
+        {
+            var fresh = create();
+            var kernel = _memCache.GetOrAdd(key, fresh);
+            if (kernel == fresh)
+            {
+                fresh.AddInterest(cancellationToken);
+                resolve(fresh);
+                return fresh;
+            }
+
+            if (kernel.AddInterest(cancellationToken))
+            {
+                return kernel;
+            }
+
+            // Skipped: its job removes it too, but may not have yet.
+            _memCache.TryRemove(new KeyValuePair<string, CompiledKernel>(key, kernel));
+        }
+    }
+
+    /// <summary>
+    /// Queues the compilation of <paramref name="kernel"/>. The job does nothing when every request for the kernel was cancelled
+    /// before it started (#682); a skipped or failed kernel leaves the in-memory cache, so later requests queue it again.
+    /// </summary>
+    private void Enqueue(CompiledKernel kernel, Action compile)
+        => _pool.Enqueue(
+            () =>
+            {
+                if (!kernel.TryStart())
+                {
+                    throw new OperationCanceledException(
+                        $"Compilation of {kernel.Name}:{kernel.EntryPoint} skipped: every load that requested it was cancelled.");
+                }
+
+                compile();
             },
             error =>
             {
-                // A failed kernel must not poison later requests.
+                // A failed or skipped kernel must not poison later requests.
                 _memCache.TryRemove(new KeyValuePair<string, CompiledKernel>(kernel.CacheKey, kernel));
                 kernel.Fail(error);
             });
-    }
 
     /// <summary>
     /// Adds the <c>SL_A16_&lt;family&gt;</c> macros of <see cref="DiagnosticSwitches.AlignedLoads"/> (common.slang, #189) to SPIR-V and Metal

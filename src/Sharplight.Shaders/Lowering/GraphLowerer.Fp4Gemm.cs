@@ -51,7 +51,7 @@ public sealed partial class GraphLowerer
     /// after its weight copies) no wait at its entry, and this kernel reads the previous launch's rows from its first instruction.
     /// </remarks>
     private CompiledKernel QuantizeFp4Kernel(long k, long xStride)
-        => _compiler.CompileCuda("quantize_fp4.cu", "", "quantize_fp4", 128, 0, _opt.Target, Macros(("K", k), ("X_STRIDE", xStride)), _opt.Cache);
+        => _compiler.CompileCuda("quantize_fp4.cu", "", "quantize_fp4", 128, 0, _opt.Target, Macros(("K", k), ("X_STRIDE", xStride)), _opt.Cache, null, _opt.Compile.CancellationToken);
 
     /// <summary>
     /// Emits the FP4 activation quantization and the FP4 GEMM launches of planned matmul <paramref name="p"/> for batches from
@@ -198,7 +198,7 @@ public sealed partial class GraphLowerer
             }
 
             var kernel = _compiler.CompileCuda("gemm_fp4_native.cu", dualEpilogue?.Replace("F8N_EPI2", "F4N_EPI2", StringComparison.Ordinal) ?? "",
-                "gemm_fp4_native", tile.Wm * tile.Wn * 32, tile.Stages * (tile.Bm + tile.Bn) * 160, _opt.Target, macros, _opt.Cache);
+                "gemm_fp4_native", tile.Wm * tile.Wn * 32, tile.Stages * (tile.Bm + tile.Bn) * 160, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
             long from = low, to = high;
             int outputs = dual ? tile.Bn / 2 : tile.Bn;
             variants.Add(new KernelVariant(b => rows(b) >= from && rows(b) <= to, kernel,
@@ -258,7 +258,7 @@ public sealed partial class GraphLowerer
                 ("F4_STAGES", shape.Stages), ("F4_MINB", shape.MinBlocks), ("F4_GS", w.Type == DataType.NVFP4_GS ? 1 : 0), ("DUAL", isDual ? 1 : 0), ("F4_MOE", 1),
                 ("EXPERT_BYTES", w.Type.ByteSize(k) * n + "ull"), ("S", slots), ("MAXTILES", maxTiles), ("X_TOKEN", perSlot ? 0 : 1));
             var kernel = _compiler.CompileCuda("gemm_fp4_native.cu", dual?.Epilogue.Replace("F8N_EPI2", "F4N_EPI2", StringComparison.Ordinal) ?? "", "gemm_fp4_native",
-                shape.Wm * shape.Wn * 32, shape.Stages * (shape.Bm + shape.Bn) * 160, _opt.Target, macros, _opt.Cache);
+                shape.Wm * shape.Wn * 32, shape.Stages * (shape.Bm + shape.Bn) * 160, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
             int columns = isDual ? shape.Bn / 2 : shape.Bn;
             variants.Add(new KernelVariant(b => items(b) > matvecMaxItems && tile(b) == bm, kernel, b => new Grid(Grid.Div(n, columns), tiles(b))));
         }
