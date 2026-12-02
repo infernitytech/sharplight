@@ -270,8 +270,12 @@ public sealed partial class GraphLowerer
     /// workgroup apply each x load to more weight rows: Vulkan 4-row step 46 → 29.5 ms, 2-row step 27.5 → 22.8 ms (single matrices
     /// 8 rows, dual pairs 2; dual pairs at 4 use more registers and gain nothing, benchmarks section 131). A row's sum does not
     /// depend on the count (same K split, same per-thread order, same reductions), so the rows stay bit-identical to single-row
-    /// steps. CUDA (PTX) runs equally fast with either count and keeps the single-row one. Matrices below 1024 rows keep it too
-    /// (fewer workgroups). <c>SHARPLIGHT_MV_INVARIANT_ROWS=single[,dual]</c> forces the counts.
+    /// steps. CUDA (PTX) takes 4 rows for single matrices and 2 for dual pairs (#604, benchmarks section 321): with the transposed sums
+    /// (<c>MV_XSUM</c>) the reductions no longer dominate, and re-reading x does. Where x does not fit in L1 (the 27B's down projection,
+    /// K = 17408: 278 KB of f32 at 4 rows) every workgroup streams it from L2 again (RTX PRO 6000, 27B FP8 4-row step 27.7 → 23.9 ms,
+    /// the plain compile's skinny GEMM 23.1-23.4; 8 rows: 25.7). <c>SHARPLIGHT_CUDA_MV_INVARIANT_ROWS=0</c> keeps the single-row counts there.
+    /// Metal and matrices below 1024 rows keep the single-row count (fewer workgroups). <c>SHARPLIGHT_MV_INVARIANT_ROWS=single[,dual]</c>
+    /// forces the counts.
     /// </summary>
     private long InvariantSplitKMatvecRows(long n, bool dual, long singleRows)
     {
@@ -280,12 +284,17 @@ public sealed partial class GraphLowerer
             return dual ? forced[1] : forced[0];
         }
 
-        if (_opt.Target != ShaderTarget.SpirV || n < 1024)
+        if (n < 1024)
         {
             return singleRows;
         }
 
-        return dual ? 2 : 8;
+        if (_opt.Target == ShaderTarget.Ptx)
+        {
+            return DiagnosticSwitches.CudaInvariantMatvecRows ? (dual ? 2 : 4) : singleRows;
+        }
+
+        return _opt.Target == ShaderTarget.SpirV ? (dual ? 2 : 8) : singleRows;
     }
 
     /// <summary>

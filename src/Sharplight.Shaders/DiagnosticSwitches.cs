@@ -598,6 +598,12 @@ internal static class DiagnosticSwitches
         : null;
 
     /// <summary>
+    /// False (<c>SHARPLIGHT_CUDA_MV_INVARIANT_ROWS=0</c>): CUDA C++ split-K matvecs of 2-8 rows keep the single-row kernel's output rows per
+    /// workgroup instead of 4 (single matrices) / 2 (dual pairs) (#604).
+    /// </summary>
+    public static bool CudaInvariantMatvecRows { get; } = IsNotZero("SHARPLIGHT_CUDA_MV_INVARIANT_ROWS");
+
+    /// <summary>
     /// <c>SHARPLIGHT_MV_XSUM=0|1</c>: split-K matvecs (<c>matvec_sk</c>) reduce each accumulator with its own WaveActiveSum (0) or all of a
     /// thread's accumulators in one transposed xor butterfly (1), or null for the default (GraphLowerer.TransposedMatvecSums).
     /// </summary>

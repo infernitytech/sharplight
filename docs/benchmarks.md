@@ -33624,3 +33624,89 @@ hidden by its 16 SIMD-groups on short K: the new case `q4_k` N=72 **K=8192** dua
 (an `MM_FLUSH` experiment, not kept) gave 44.5 / 49.3 / 46.1 and 66.2 / 75.5 / 71.4. So the change is within the M6's drift. After the fix:
 `FewRowsExactActivations` 63 / 0 failed. MatMul / RowInvariance / DualGemm / Fusion / QuantFormat / PlainMatvecRows on Metal
 1087 / 0 failed / 1 skipped. `Sharplight.Metal.Tests` 98 / 0 failed / 2 skipped.
+
+## 321. CUDA row-invariant matvec buckets with 4 output rows per workgroup (#604, follow-up of §277): the 27B FP8 4-row verification step 26.5-27.5 → 23.5-24.3 ms, level with the plain compile's skinny GEMM (23.4-23.5); MTP k = 3 89.0-89.8 → 99.5-99.6 tok/s (+11-12 %), outputs identical (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-02)
+
+Follow-up of §277.2, where the FP8 4-row step of Qwen3.8-27B was 11 % behind the skinny GEMM. Raw data and scripts:
+[`bench/results/s604/`](../bench/results/s604). Same GPU, 300 W cap and desktop processes (a 13.5 GB idle process, a desktop, an idle
+llama-server) as §277.
+
+### 321.1 Cause
+
+CUDA's 2-8-row buckets kept the single-row kernel's output rows per workgroup (2, dual gate / up pairs 1): #153 had measured NVRTC's
+code equally fast with either count, before the transposed sums (§238) took the reductions out of the step. Every workgroup reads all
+rows of x in f32: at 4 rows 4 · K · 4 bytes against 2 · K bytes of FP8 weights. Where x fits in L1 (K = 5120: 80 KB) the workgroups
+of an SM share it; the down projection's x (K = 17408: 278 KB) does not fit, so each of its 2560 workgroups streamed x from L2 again —
+the matrix that §277.2's profile showed 23 % slower than the skinny GEMM (77.7 against 63.0 µs), which reads x once as f16.
+More output rows per workgroup apply each x load to more weight rows (`SHARPLIGHT_MV_INVARIANT_ROWS=single,dual`, `rows.txt`, 27B FP8
+4-row step, wall ms min, one sweep each):
+
+| rows per workgroup (single, dual) | 2, 1 (old) | 4, 1 | 2, 2 | 8, 2 | 4, 2 | 4, 4 | plain (skinny GEMM) |
+|---|---|---|---|---|---|---|---|
+| 4-row step | 25.9-27.7 | 24.6 / 25.5 | 25.5 | 25.7 / 25.8 | 23.9 / 24.0 | 23.9 | 22.7-23.4 |
+
+Single matrices gain from 4 rows and lose again at 8 (640 workgroups on 188 SMs); dual pairs gain from 2 and nothing more at 4. A row's
+sum does not depend on the count (same K split, per-thread order and reductions), so the rows stay bit-identical.
+
+### 321.2 The change
+
+`GraphLowerer.InvariantSplitKMatvecRows`: on CUDA (PTX) the buckets of matrices with ≥ 1024 rows take 4 output rows per workgroup, dual
+pairs 2 (SPIR-V keeps 8 / 2, Metal the single-row count). It also serves the plain compiles' FP8 2-row steps (§280) and the
+members of `matvec_sk_multi` in the buckets. `SHARPLIGHT_CUDA_MV_INVARIANT_ROWS=0` restores the old counts.
+
+### 321.3 Steps
+
+`run.sh` (`s238/sweep.sh`, 100 reps, new / old / plain, order reversed in round 2), wall ms min, rounds 1 / 2 (`steps-27b.txt`, `steps-other.txt`):
+
+| model | rows | old | new | plain |
+|---|---|---|---|---|
+| Qwen3.8-27B-FP8 | 2 | 21.48 / 21.59 | 20.95 / 21.20 | 21.85 / 22.03 |
+| | 3 | 23.62 / 24.27 | 22.19 / 22.63 | 22.87 / 23.10 |
+| | 4 | 26.48 / 27.54 | **23.49 / 24.25** | **23.35 / 23.50** |
+| Qwen3.8-27B Q8_0 (f32 matvec; plain = int-dot) | 2 | 20.66 / 20.69 | 20.39 / 20.49 | 19.64 / 19.59 |
+| | 4 | 26.10 / 26.57 | 22.74 / 23.30 | 21.19 / 21.16 |
+| Qwen3-8B-FP8 | 2 | 6.47 / 6.52 | 6.29 / 6.34 | 6.31 / 6.35 |
+| | 3 | 7.15 / 7.19 | 6.88 / 6.93 | 7.54 / 7.61 |
+| | 4 | 7.70 / 7.83 | 7.26 / 7.32 | 7.80 / 7.83 |
+| Qwen3-0.6B Q8_0 (N = 1024: 256 workgroups) | 4 | 1.23 / 1.24 | 1.19 / 1.19 | 1.29 / 1.29 |
+| Llama-3.1-8B bf16 | 4 | 10.59 / 10.64 | 10.32 / 10.40 | 10.56 / 10.57 |
+
+Single rows are unchanged (same kernels). Every model gains at 3-4 rows; 2 rows gain on the 27B / 8B FP8, the rest is level.
+
+### 321.4 The rest of the gap: launch overlap
+
+`concurrent.txt` (4 rows, every arm twice in mirrored order, wall ms min): with `SHARPLIGHT_CUDA_CONCURRENT=0`
+
+| compile | concurrent | serialized | overlap gain |
+|---|---|---|---|
+| old buckets | 25.20 / 25.57 | 25.54 / 25.74 | 0.2-0.3 |
+| new buckets | 23.26 / 23.37 | 23.81 / 23.83 | 0.5 |
+| plain (skinny GEMM) | 22.70 / 22.77 | 24.00 / 23.98 | 1.25 |
+
+Serialized, the new buckets are now slightly faster than the skinny GEMM; the 0.5-0.6 ms left at 4 rows is what the plain compile wins from
+running launches side by side (it has more of them — 950 against 821 per step, the f16 copies of x among them — and its GEMMs leave SMs
+free), so §277.2's profile, which serializes, could not show it. Merging q / k / v into one launch at 4 rows too
+(`SHARPLIGHT_MULTI_MATVEC_MAX_ROWS=4`, `multi.txt`) is 0.1-0.2 ms slower, so it stays at 2 rows.
+
+### 321.5 SpecBench
+
+FP8, `--drafts 0,1,3 --depths 47`, `--toggle SHARPLIGHT_CUDA_MV_INVARIANT_ROWS=0` (old) against the default, two rounds in swapped
+order (`ab-fp8-*.txt`), tg tok/s median: k = 0 47.3-47.5 → 47.4 (level), k = 1 76.4 / 77.3 → 79.5 / 79.5 (+3-4 %), k = 3 89.0 / 89.8 → 99.5 / 99.6
+(+11-12 %); acceptance identical (298/340, 429/623). Against the plain compile (`s508/plain.sh`, `cmp-*.txt`): FP8 k = 3 98.7 / 98.3
+against 100.8 / 99.9 (§277.2: 91-93 against 99-104), k = 1 78.8 / 78.5 against 76.6 / 76.0; Q8_0 (`--exact-q8 1`) k = 3 99.7 / 100.6 against the
+int-dot's 108.9 / 108.3 (different drafts accepted, as in §277.2).
+
+### 321.6 Correctness and commands
+
+`SHARPLIGHT_TEST_PROVIDER=cuda`: `*RowInvarianceTests` (Sharplight.Vulkan.Tests) 396 / 0 failed; `VerificationRowInvarianceTests` with
+`SHARPLIGHT_TEST_LARGE=1` 23 / 0 failed, none skipped (27B Q8_0 and FP8 at 3 and 7 drafts; `verif_cuda.txt`).
+
+```bash
+dotnet build bench/BatchBench -c Release && dotnet build bench/SpecBench -c Release
+ROUNDS=2 SIZES=1,2,3,4 bench/results/s604/run.sh ~/models/hf/Qwen3.8-27B-FP8 <Qwen3.8-27B-Q8_0.gguf>
+SIZES=4 bench/results/s238/sweep.sh <model> "new:SHARPLIGHT_ROW_INVARIANT=4" "new-nc:SHARPLIGHT_ROW_INVARIANT=4 SHARPLIGHT_CUDA_CONCURRENT=0" ...
+ROUNDS=2 bench/results/s508/plain.sh bench/results/s604 "fp8:<...>:" "q8:<...>:--exact-q8 1"
+```
+Note: `BatchBench` without `SHARPLIGHT_ROW_INVARIANT=4` runs the plain compile.
+
+Follow-up: plain FP8 3-row steps on the buckets on > 128 SMs (#924).
