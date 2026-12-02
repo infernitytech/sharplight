@@ -38,7 +38,7 @@ public sealed class HostedModelOptions
     /// <summary>Maximum rows of one forward pass.</summary>
     public int? BatchTokens { get; set; }
 
-    /// <summary>Concurrent sequences (chat models).</summary>
+    /// <summary>Concurrent sequences (chat models); concurrent conversations of a speech-to-speech model (one client each over the shared weights, default 1).</summary>
     public int? Slots { get; set; }
 
     /// <summary>Paged KV cache size in tokens (chat models).</summary>

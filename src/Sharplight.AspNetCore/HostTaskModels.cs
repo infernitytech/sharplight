@@ -21,6 +21,19 @@ internal static class HostTaskModels
     /// <exception cref="ApiException">The model exists but is of another kind.</exception>
     public static async Task<(TClient Client, IDisposable Lease)?> TryAcquireAsync<TClient>(HttpContext http, string? requested, string what)
         where TClient : class, ITaskClient
+        => await TryAcquireCoreAsync(http, requested, what, task => task.FindClient<TClient>()) is { } found ? found : null;
+
+    /// <summary>
+    /// As <see cref="TryAcquireAsync{TClient}"/>, but every <typeparamref name="TClient"/> of the model (a speech-to-speech model hosted with several conversation
+    /// slots has one client per slot).
+    /// </summary>
+    /// <exception cref="ApiException">The model exists but is of another kind.</exception>
+    public static async Task<(IReadOnlyList<TClient> Clients, IDisposable Lease)?> TryAcquireAllAsync<TClient>(HttpContext http, string? requested, string what)
+        where TClient : class, ITaskClient
+        => await TryAcquireCoreAsync(http, requested, what, task => task.FindClients<TClient>() is { Count: > 0 } clients ? clients : null);
+
+    private static async Task<(T Client, IDisposable Lease)?> TryAcquireCoreAsync<T>(HttpContext http, string? requested, string what, Func<ITaskClientModel, T?> find)
+        where T : class
     {
         var ctx = http.RequestServices.GetService<SharplightServerContext>();
         if (ctx is null || !ctx.Options.ServeHostModels || string.IsNullOrEmpty(requested))
@@ -41,7 +54,7 @@ internal static class HostTaskModels
         }
 
         var lease = await ctx.AcquireAsync(http, requested, ModelKind.Task);
-        if (lease.As<LoadedModel>() is ITaskClientModel task && task.FindClient<TClient>() is { } client)
+        if (lease.As<LoadedModel>() is ITaskClientModel task && find(task) is { } client)
         {
             return (client, lease);
         }

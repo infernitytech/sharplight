@@ -63,7 +63,8 @@ public sealed class TaskModelLoaderFactory : IHostedModelLoaderFactory
             };
             context.Options.ConfigureLoad?.Invoke(settings, options);
             IReadOnlyList<IMemoryDomain> pools = [.. placement.Devices.Select(slot => new ComputeDeviceMemoryDomain(slot.Device))];
-            return new TaskModelLoader(task, options, pools, context.Services, hostedKind: hostedKind, detectEmbedding: detect);
+            return new TaskModelLoader(task, options, pools, context.Services, hostedKind: hostedKind, detectEmbedding: detect,
+                clients: TaskKindClients.ClientCount(task, settings));
         });
     }
 }

@@ -22,8 +22,10 @@ namespace Sharplight.Hosting.Loaders;
 /// as a <see cref="ModelKind.Reranker"/> has task kind <see cref="ModelKinds.MultiVectorEmbedding"/>).</param>
 /// <param name="detectEmbedding">With task kind <see cref="ModelKinds.TextEmbedding"/>: create the client of the kind the loaded model is
 /// (<see cref="TaskKindClients.DetectEmbeddingTask"/>: multi-vector, sparse or dense).</param>
+/// <param name="clients">The clients to create over the loaded model (they share its weights; each runs one request at a time): more than one for the
+/// concurrent conversations of a speech-to-speech model (<see cref="TaskKindClients.ClientCount"/>).</param>
 public sealed class TaskModelLoader(string taskKind, TaskLoadOptions options, IReadOnlyList<IMemoryDomain> devices, IServiceProvider services,
-    CancellationToken cancellation = default, ModelKind? hostedKind = null, bool detectEmbedding = false) : IHostedModelLoader
+    CancellationToken cancellation = default, ModelKind? hostedKind = null, bool detectEmbedding = false, int clients = 1) : IHostedModelLoader
 {
     /// <inheritdoc/>
     public ModelKind Kind => hostedKind ?? TaskKindClients.HostedKind(taskKind);
@@ -42,16 +44,26 @@ public sealed class TaskModelLoader(string taskKind, TaskLoadOptions options, IR
         // compilations of the model observe only TaskLoadOptions.CancellationToken.
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, prepare, load);
         var model = TaskModel.Load(services.GetRequiredService<ModelLoader>(), options, linked.Token);
+        var created = new List<ITaskClient>();
         try
         {
             var provider = services.GetService<TaskClientProvider>()
                 ?? throw new InvalidOperationException("The services have no task client provider (services.AddSharplight()).");
             var kind = detectEmbedding && taskKind == ModelKinds.TextEmbedding ? TaskKindClients.DetectEmbeddingTask(provider, model) : taskKind;
-            var client = TaskKindClients.Create(provider, model, kind);
-            return new TaskModelInstance(model, [client], bytes, Kind);
+            for (int i = 0; i < Math.Max(1, clients); i++)
+            {
+                created.Add(TaskKindClients.Create(provider, model, kind));
+            }
+
+            return new TaskModelInstance(model, created, bytes, Kind);
         }
         catch
         {
+            foreach (var client in created)
+            {
+                client.Dispose();
+            }
+
             model.Dispose();
             throw;
         }
