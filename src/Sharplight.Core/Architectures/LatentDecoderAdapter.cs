@@ -179,6 +179,12 @@ public sealed class LatentDecoderAdapter : IModelAdapter
         };
         vision?.WriteProperties(properties);
         graphBuilder.Efforts?.WriteProperties(properties);
+        if (graphBuilder.LongRopeThreshold > 0)
+        {
+            properties[WellKnown.GraphContextThreshold] = graphBuilder.LongRopeThreshold;
+            properties[WellKnown.GraphLongContext] = graphBuilder.LongRope;
+        }
+
         return new ModelDefinition
         {
             Architecture = src.Architecture,

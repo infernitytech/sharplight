@@ -24,4 +24,10 @@ public sealed class ModelHostOptions
     /// the requested one.
     /// </summary>
     public Func<string, ModelRegistration?>? Resolve { get; set; }
+    /// <summary>
+    /// Called (outside the host's locks) with the model's name after the host unloaded a model whose device was lost
+    /// (<see cref="LoadedModel.DeviceLost"/>), before it is loaded again: the owner of the devices retires the lost one here
+    /// (<see cref="Runtime.DevicePool.Retire"/>), so that the reload opens a new device. Exceptions are logged and otherwise ignored.
+    /// </summary>
+    public Action<string, Runtime.DeviceLostException>? DeviceLost { get; set; }
 }

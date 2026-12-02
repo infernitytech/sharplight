@@ -14,8 +14,8 @@
 
 | Workflow | Trigger | Does |
 |---|---|---|
-| `ci.yml` | push to `main`, `release/**`; pull requests | restore, build, run every test suite that works on a hosted runner (not the Vulkan and ONNX conformance suites) |
-| `packages.yml` | same | pack the NuGet libraries (artifact). **Publishes to nuget.org only on `release/**` pushes** (trusted publishing, environment `nuget`, variable `NUGET_USER`); never from `main` or a pull request. `main` pushes also publish the prerelease packages to the GitHub Packages feed once CI is green for that commit (see [Prerelease feed](#prerelease-feed)) |
+| `ci.yml` | push to `main`, `release/**`; pull requests | restore, build, run every test suite that works on a hosted runner (not the Vulkan and ONNX conformance suites); check that every listed API break is described in docs/migration.md ([API compatibility](#api-compatibility)) |
+| `packages.yml` | same | pack the NuGet libraries (artifact); the pack fails on an API break against the last published version that is not listed ([API compatibility](#api-compatibility)). **Publishes to nuget.org only on `release/**` pushes** (trusted publishing, environment `nuget`, variable `NUGET_USER`); never from `main` or a pull request. `main` pushes also publish the prerelease packages to the GitHub Packages feed once CI is green for that commit (see [Prerelease feed](#prerelease-feed)) |
 | `studio.yml` | same (not for documentation-only changes) | Studio packages for 5 runtimes on native runners. `main` push: upload to R2, channels `<rid>-unstable`. `release/**` push: upload to R2, channels `<rid>-stable`, and attach the installers to the GitHub release `v<version>`. Pull requests and other branches: build only. Job `catalog`: validates `catalog/verified-models.json` and, on `main` pushes, uploads it to R2 as `catalog/verified-models.json` (docs/verified-catalog.md) |
 | `c-api.yml` | same (not for documentation-only changes) | the C API library ([c-api.md](c-api.md#distribution)) for linux-x64, osx-arm64 and win-x64 on native runners: NativeAOT publish, release package (`packaging/c-api/package.sh`), C smoke test and Rust sample against that package, NuGet package `Sharplight.Native`. `release/**` push: the archives `sharplight-c-<version>-<rid>.*` go to the GitHub release `v<version>` and `Sharplight.Native` to nuget.org (environment `nuget`); `main` push: `Sharplight.Native` to the prerelease feed. Other branches and pull requests: workflow artifacts `c-api-<rid>`, `c-api-nuget` |
 | `studio-published-smoke.yml` | after every successful `Studio` run on `main`, nightly, manual | Tests the packages users get ([Published-build smoke test](#published-build-smoke-test)): downloads the newest unstable package of Linux x64, Windows x64 and macOS ARM64 from the update feed, starts it headless and runs `--smoke` |
@@ -32,16 +32,51 @@
    Write the curated release notes as `docs/release-notes/vX.Y.md` on the release branch (and a line in `CHANGELOG.md`): for a
    stable version, `packaging/release-notes.sh` hands them to Velopack and `studio.yml` uses them for the GitHub release
    (otherwise both fall back to the commit subjects / GitHub's generated notes).
+   **Breaking changes**: the release notes get a "Breaking changes since X.Y-1" section that links to the version's section of
+   [migration.md](migration.md). Check that section against the API diff before writing it: `python3 tools/api-compat/check.py`
+   must pass, and every package, default and behavior change of the version must be in it (see
+   [API compatibility](#api-compatibility)). Rename the heading `## X.Y-1 → X.Y` if needed and drop "until 0.X is released".
 2. **Stabilize.** Only fixes go onto `release/v0.1` (cherry-pick from `main`). Every push builds and tests,
    publishes the NuGet packages `0.1.N` (N = git height; `--skip-duplicate`) and the Studio packages on the `*-stable` channels.
    Installed stable Studio builds offer the update.
 3. **Publish.** The last green push of the release branch is the release: the NuGet packages are on nuget.org (`Sharplight.Native`, the
    C API, from `c-api.yml`), the GitHub release `v0.1.N` has the Studio installers and the C API archives (`sharplight-c-0.1.N-<rid>.*`) (the tag is created by the workflow, never by hand), and R2 has the update feeds. Nothing
    else to do. Check the Actions run, then the GitHub release and `releases.<rid>-stable.json` at the update URL.
+   Then move the API baseline to the version just published, on `main` and on the release branch (a commit on each): in
+   `api/ApiCompat.props` set `SharplightApiBaselineVersion` to `X.Y.0` and `SharplightApiBaselinePackages` to the packages that
+   version published, delete `api/suppressions/*.xml` (the breaks are released now), and start a `## X.Y → X.Y+1` section at the
+   top of migration.md. From then on the release branch's patch versions must not break the API at all.
 4. **Merge back.** Merge `release/v0.1` into `main` so fixes made on the branch are not lost (`git merge release/v0.1` on `main`;
    resolve the `version.json` conflict in favor of `main`'s, which stays on the next `-alpha` version).
 
 Hotfixes: fix on `release/vX.Y`, push, merge back as in step 4.
+
+## API compatibility
+
+Customers pin exact versions, so every API break must be visible before they upgrade (#658). On 0.x a minor version may break
+the API, but only when the break is listed in [migration.md](migration.md) (old → new, per version, with renamed or removed
+packages and changed defaults).
+
+- **Baseline**: `api/ApiCompat.props` names the last version published on nuget.org (`SharplightApiBaselineVersion`, now 0.3.3;
+  0.4 was never published) and its packages. For those packages `dotnet pack` runs the SDK's package validation (ApiCompat,
+  `Directory.Build.targets`): it downloads the baseline package at restore time and compares the assemblies, parameter names
+  included. Packages added since the baseline are not compared. `-p:SharplightApiCompat=false` turns the check off for a local
+  pack.
+- **Listed breaks**: `api/suppressions/<PackageId>.xml` holds the breaks accepted since the baseline (ApiCompat suppression format).
+  A break that is not in it fails `dotnet pack`, so the `pack` job of `packages.yml` fails on every pull request that adds one.
+- **Described breaks**: `tools/api-compat/check.py` (CI step "API breaks are documented" in `ci.yml`) fails unless every suppressed
+  type or member is named in migration.md and every baseline package is still built from `src/` or named there.
+
+An intended break:
+
+1. Make the change, then run `tools/api-compat/suppress.sh` (needs the .NET SDK and network access to nuget.org; builds and packs
+   the solution in Release, rewrites `api/suppressions/*.xml` and runs `check.py`).
+2. Add the break to the newest section of migration.md: old → new, and what callers do instead. Say "binary only" when code
+   compiles unchanged (a parameter with a default added): dependent libraries still have to be rebuilt.
+3. Commit the suppression files and migration.md with the change. A reviewer sees the break in the diff of `api/suppressions`.
+
+Changed defaults and behavior (an endpoint that answers differently, a different default device or option value) are not visible
+to ApiCompat: add them to the version's "Changed behavior and defaults" in migration.md by hand, in the same change.
 
 ## Prerelease feed
 

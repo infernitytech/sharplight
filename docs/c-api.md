@@ -301,6 +301,10 @@ grammar is compiled too. The result has `prompt_tokens` (prefilled), `cached_tok
 Sampling fields, `max_tokens` and `on_text` are ignored; `cancellation` and `timeout_ms` apply. This replaces the "Hi" request with
 `max_tokens` 1. The same is `ModelService.WarmUpAsync(ChatRequest)` in .NET.
 
+A chat request or warm-up that fails because the device was lost (or that is submitted after the loss) returns
+`SHARPLIGHT_ERROR_DEVICE_LOST` (#691; .NET: `DeviceLostException`); other generation failures return `SHARPLIGHT_ERROR_INTERNAL` with
+the engine's message.
+
 Measured by the smoke test (Qwen3-0.6B Q8_0 on the CPU, Ryzen 9 9950X): the warm-up prefills 98 tokens in 60 ms, a second one finds 97 of
 them cached (17 ms); the following chat request (115 prompt tokens) takes 98 from the cache and prefills in 34 ms.
 

@@ -409,7 +409,7 @@ public static class PackageQuantizer
 
         stream.Position = 0;
         using var r = new BinaryReader(stream, Encoding.UTF8);
-        return DefinitionCodec.Read(r, weights, [], DefinitionCodec.SectionName, definition.Description, definition.Attachments);
+        return DefinitionCodec.Read(r, weights, [], DefinitionCodec.SectionName, definition.Description, definition.Attachments, definition.BuildRecord);
     }
 
     /// <summary>The package's artifact sets, read into memory so they survive closing the mapping, when kept.</summary>

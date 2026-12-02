@@ -10,7 +10,7 @@ public class InspectionApiTests
     [Fact]
     public void SectionKindsListEveryKindOfTheFormat()
     {
-        Assert.Equal(["DEFN", "WIDX", "WDAT", "KSET", "ARTS", "DESC", "ATCH", "WLAY", "WACT", "WCBK"], ModelPackageReader.SectionKinds);
+        Assert.Equal(["DEFN", "WIDX", "WDAT", "KSET", "ARTS", "DESC", "ATCH", "WLAY", "WACT", "WCBK", "BILD"], ModelPackageReader.SectionKinds);
     }
 
     [Fact]

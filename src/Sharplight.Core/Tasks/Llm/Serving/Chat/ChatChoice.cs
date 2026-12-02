@@ -17,6 +17,9 @@ public sealed class ChatChoice
     public string? StopSequence { get; init; }
     /// <summary>Failure message for <see cref="ChatFinishReason.Error"/>.</summary>
     public string? Error { get; init; }
+
+    /// <summary>The exception behind <see cref="Error"/> when the engine has it (<see cref="GenerationChunk.Failure"/>).</summary>
+    public Exception? Failure { get; init; }
     /// <summary>Per-token log-probabilities when requested, else empty.</summary>
     public IReadOnlyList<TokenLogprob> Logprobs { get; init; } = [];
     /// <summary>Token counts of this choice.</summary>

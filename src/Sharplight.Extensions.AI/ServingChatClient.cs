@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Structured;
+using Sharplight.Runtime;
 using MeaiFinishReason = Microsoft.Extensions.AI.ChatFinishReason;
 using ServingFinishReason = Sharplight.Llm.Serving.Chat.ChatFinishReason;
 
@@ -150,11 +151,17 @@ public sealed class ServingChatClient : IChatClient
     /// lost; null for events without any (e.g. logprobs only). Internal for tests.
     /// </summary>
     /// <exception cref="InvalidOperationException">The event reports an error, a timeout or a cancellation (the engine shut down).</exception>
+    /// <exception cref="DeviceLostException">The event reports that the model's device was lost (the host must reload the model).</exception>
     internal static ChatResponseUpdate? ToUpdate(ChatEvent chat, Func<IList<AIContent>, ChatResponseUpdate> create)
     {
+        if (chat.Failure is DeviceLostException lost)
+        {
+            throw lost.Again();
+        }
+
         if (chat.Error is not null || chat.Finish is ServingFinishReason.Error or ServingFinishReason.Timeout or ServingFinishReason.Cancelled)
         {
-            throw new InvalidOperationException(chat.Error ?? $"Generation ended with {chat.Finish}.");
+            throw new InvalidOperationException(chat.Error ?? $"Generation ended with {chat.Finish}.", chat.Failure);
         }
 
         var contents = new List<AIContent>();

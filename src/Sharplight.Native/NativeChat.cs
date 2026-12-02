@@ -2,6 +2,7 @@ using System.Text;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Structured;
+using Sharplight.Runtime;
 
 namespace Sharplight.Native;
 
@@ -175,6 +176,8 @@ internal static unsafe class NativeChat
             ChatFinishReason.Timeout => 2,
             ChatFinishReason.Cancelled when cancellationToken.IsCancellationRequested => throw new OperationCanceledException(cancellationToken),
             ChatFinishReason.Cancelled => throw new NativeApiException(NativeStatus.InvalidState, "The request was cut off: the model was unloaded."),
+            // A lost device (#668) keeps its own status (SHARPLIGHT_ERROR_DEVICE_LOST) through NativeErrors.
+            ChatFinishReason.Error when DeviceLostException.Find(final.Failure) is { } lost => throw lost.Again(),
             ChatFinishReason.Error => throw new NativeApiException(NativeStatus.Internal, "The generation failed: " + (final.Error ?? "unknown error")),
             _ => throw new NativeApiException(NativeStatus.Internal, "The request ended without a result."),
         };

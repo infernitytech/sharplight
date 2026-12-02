@@ -77,6 +77,7 @@ internal sealed partial class DecoderGraphBuilder
         int origCtx = _src.Arch("rope.original_context_length", 0);
         int runtimeCtx = _options.ContextLength > 0 ? _options.ContextLength : _hp.ContextLength;
         _longRope = UseLongRope(origCtx, runtimeCtx);
+        LongRopeThreshold = origCtx > 0 && _src.Weight("rope.freq_factors_long") is not null ? origCtx : 0;
         States = [];
         // A NextN draft head (one MTP layer after the trunk's, see MtpDraftHead.FirstNextnModule) when the layers are uniform: the
         // MTP layer is built like a trunk layer with index NLayer and has its own KV cache.
@@ -182,6 +183,14 @@ internal sealed partial class DecoderGraphBuilder
     public bool Normalize => _normalize;
 
     // Longrope: the long factors replace the short ones when the configured context exceeds the original training context.
+    /// <summary>
+    /// The context length above which the graphs take the long RoPE frequency factors (the original context), or 0 when the model has none.
+    /// </summary>
+    public int LongRopeThreshold { get; }
+
+    /// <summary>Whether the graphs take the long RoPE frequency factors.</summary>
+    public bool LongRope => _longRope;
+
     private static bool UseLongRope(int originalContext, int configuredContext) => originalContext > 0 && configuredContext > originalContext;
 
     /// <summary>Builds every graph the model supports, keyed by graph name.</summary>
