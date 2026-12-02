@@ -491,6 +491,80 @@ public static class DflashDraftHead
     private static string D(string name) => WeightPrefix + name;
 
     /// <summary>
+    /// The drafter's context pass (<see cref="WellKnown.DraftContextGraph"/>): per layer the keys and values that <see cref="Build"/> writes for
+    /// context rows — rope(k_norm(wk · g)) and wv · g of the fused features g = context_norm(fc(features)), or with per-layer context (DSpark)
+    /// those of the layer's own mix of the taps through its context projections — written to the same <paramref name="states"/>, without the
+    /// layers' attention, MLP and LM head, whose results the draft graph discards for context rows (llama.cpp's injection pass). Its input is
+    /// the target features alone ([T, F]). Null for drafters whose context rows run through their stages (latent attention, hyper-connections).
+    /// </summary>
+    /// <param name="drafter">The drafter checkpoint.</param>
+    /// <param name="weights">Weight lookup (the drafter's weights under <see cref="WeightPrefix"/>).</param>
+    /// <param name="targetHidden">The target's hidden size.</param>
+    /// <param name="positionAxes">Position axes of the target's decode graph (only the first is used).</param>
+    /// <param name="states">The drafter's states (<see cref="States"/>), the same objects as <see cref="Build"/>'s.</param>
+    public static ComputeGraph? BuildContext(ModelSource drafter, Func<string, WeightInfo?> weights, int targetHidden, int positionAxes,
+        IReadOnlyList<StateDefinition> states)
+    {
+        var p = new DflashParameters(drafter, targetHidden);
+        if (p.LatentRank > 0 || p.HyperConnections is not null)
+        {
+            return null;
+        }
+
+        var b = new GraphBuilder(WellKnown.DraftContextGraph, weights);
+        var T = Dim.Sym(WellKnown.TokenSymbol);
+        var features = b.Input("hidden_states", InputRole.HiddenStates, DataType.F32, new Shape(T, p.Features));
+        var positions = b.Input("positions", InputRole.Positions, DataType.I32, new Shape(T, positionAxes));
+        var outRows = b.Input("output_rows", InputRole.OutputRows, DataType.I32, new Shape(Dim.Sym("R")));
+        var pos = positionAxes == 1 ? positions : b.Slice(positions, 1, 0, 1);
+        var rope = Attributes.From(("dims", (long)p.RopeDims), ("base", p.RopeBase), ("style", p.RopeStyle));
+        if (p.RopeAttentionScale != 1f)
+        {
+            rope = rope.With("attn_factor", p.RopeAttentionScale);
+        }
+
+        var factors = b.TryWeight(D("rope.freq_factors"));
+        Value Rotate(Value t) => b.Emit1("Rope", factors is null ? [t, pos] : [t, pos, factors], rope);
+        Value? g = null;
+        if (!p.LayerContext)
+        {
+            using var _ = b.Group("input");
+            g = b.RmsNorm(b.Linear(features, D("fc.weight"), name: "dflash_fc"), b.Weight(D("context_norm.weight")), p.Eps, "dflash_context");
+        }
+
+        for (int il = 0; il < p.Layers; il++)
+        {
+            using var _ = b.Group($"dflash.layers.{il}");
+            string l = $"layers.{il}.";
+            Value k, v;
+            if (g is not null)
+            {
+                k = b.RmsNorm(b.Reshape(b.Linear(g, D(l + "attention.k.weight"), name: $"dflash_k_{il}"), 0, p.KvHeads, p.HeadDim),
+                    b.Weight(D(l + "attention.k_norm.weight")), p.Eps);
+                v = b.Reshape(b.Linear(g, D(l + "attention.v.weight"), name: $"dflash_v_{il}"), 0, p.KvHeads, p.HeadDim);
+            }
+            else
+            {
+                var c = b.RmsNorm(Mix(b, p, features, D(l + "context.mix")), b.Weight(D(l + "context.norm.weight")), p.Eps, $"dspark_context_{il}");
+                k = b.RmsNorm(b.Reshape(b.Linear(c, D(l + "attention.context_k.weight"), name: $"dspark_k_ctx_{il}"), 0, p.KvHeads, p.HeadDim),
+                    b.Weight(D(l + "attention.context_k_norm.weight")), p.Eps);
+                v = b.Reshape(b.Linear(c, D(l + "attention.context_v.weight"), name: $"dspark_v_ctx_{il}"), 0, p.KvHeads, p.HeadDim);
+            }
+
+            b.CacheWrite(b.State(states[2 * il]), Rotate(k));
+            b.CacheWrite(b.State(states[(2 * il) + 1]), v);
+        }
+
+        using (b.Group("output"))
+        {
+            // A placeholder output (graphs need one): the decoder skips its download.
+            b.Output(WellKnown.LogitsOutput, b.Gather(b.Slice(features, 1, 0, 1), outRows, "dflash_context_rows"));
+        }
+
+        return b.Build();
+    }
+
+    /// <summary>
     /// DSpark's DeepSeek-V4 / V4.1 stages (llama.cpp <c>graph_dsv4</c> / <c>graph_dsv41</c>) over the embeddings x [T, H]: the rows run on
     /// <see cref="DflashParameters.HyperConnections"/> streams through attention (<see cref="CompressedKvAttention"/> at ratio 0, non-causal, on
     /// a = n + flag·(g − n), so context rows cache rope(kv_norm(kv · g))) and routed experts with a shared expert, each on a collapse of the
