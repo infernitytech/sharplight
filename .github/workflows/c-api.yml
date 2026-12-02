@@ -86,15 +86,25 @@ jobs:
       - name: Vulkan (lavapipe), clang, lld
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers vulkan-tools clang lld
-          ldconfig -p | grep -q 'libvulkan.so.1 ' || echo "::error title=c-api $RID::no Vulkan loader (libvulkan.so.1)"
+          # apt-get update on its own line and retried: in `update && install` a failed update skips the install without failing the
+          # step (set -e ignores all but the last command of an && list), the likely way linux-arm64 lost lavapipe in 4 main runs (#775).
+          for attempt in 1 2 3; do sudo apt-get update && break; echo "apt-get update failed (attempt $attempt)"; sleep 10; done
+          sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers vulkan-tools clang lld
+          # No `grep -q` behind a pipe: under pipefail its early exit can SIGPIPE the writer and fail the pipeline.
+          ldconfig -p | grep 'libvulkan.so.1 ' > /dev/null || echo "::error title=c-api $RID::no Vulkan loader (libvulkan.so.1)"
           # Per directory: `ls a* b*` fails when either glob matches nothing (/etc/vulkan/icd.d has none), which flagged both runners (#754).
           icd=$(compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' || compgen -G '/etc/vulkan/icd.d/lvp_icd*.json' || true)
-          [[ -n "$icd" ]] || echo "::error title=c-api $RID::no lavapipe ICD"
+          if [[ -z "$icd" ]]; then
+            # What is there instead, as an annotation (the log needs a token): the package states and the ICD directories (#775).
+            pkgs=$(dpkg-query -W -f '${Package} ${Version} ${db:Status-Abbrev}; ' libvulkan1 mesa-vulkan-drivers vulkan-tools 2>&1 || true)
+            dirs=$(ls -m /usr/share/vulkan/icd.d /etc/vulkan/icd.d 2>&1 | tr '\n' ' ' || true)
+            echo "::error title=c-api $RID::no lavapipe ICD; packages: ${pkgs}icd.d: ${dirs}"
+          fi
           if [[ "$RID" == *-arm64 ]]; then echo "LP_NATIVE_VECTOR_WIDTH=256" >> "$GITHUB_ENV"; export LP_NATIVE_VECTOR_WIDTH=256; fi
           info=$(vulkaninfo 2> /dev/null || true)
-          device=$(grep -m1 'deviceName' <<< "$info" | sed 's/.*= //')
-          subgroup=$(grep -m1 -E '^\s*subgroupSize\s*=' <<< "$info" | sed 's/.*= //')
+          # `|| true`: with no device grep matches nothing, and under pipefail that ended the step before the CPU-only fallback below (#775).
+          device=$(grep -m1 'deviceName' <<< "$info" | sed 's/.*= //' || true)
+          subgroup=$(grep -m1 -E '^\s*subgroupSize\s*=' <<< "$info" | sed 's/.*= //' || true)
           # A notice, since the log is not readable without a token (read_ci_results.py --aot prints "c-api" annotations, #754).
           echo "::notice title=c-api $RID::lavapipe: ${device:-no device}, subgroup size ${subgroup:-?}, ICD ${icd//$'\n'/ }"
           if [[ -z "$subgroup" || "$subgroup" -lt 8 ]]; then
