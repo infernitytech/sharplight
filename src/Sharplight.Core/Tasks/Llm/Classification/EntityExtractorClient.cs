@@ -13,7 +13,8 @@ namespace Sharplight.Llm.Classification;
 /// The built-in <see cref="IEntityExtractor"/> for GLiNER span models: builds GLiNER's prompt (<c>[CLS] &lt;&lt;ENT&gt;&gt; type1 … &lt;&lt;SEP&gt;&gt;
 /// word1 … [SEP]</c>, every type and word tokenized on its own), runs the <see cref="WellKnown.ExtractEntitiesGraph"/> once per word window with
 /// the rows of the words' first tokens, of the types and every candidate span, and decodes the sigmoid scores greedily (<c>gliner</c>'s
-/// <c>SpanDecoder</c> with <c>greedy_search</c>).
+/// <c>SpanDecoder</c> with <c>greedy_search</c>). Token-level models (span mode "token_level") score every word as start / end / inside of each
+/// type instead, and spans are assembled on the host (<c>TokenDecoder</c>, <see cref="DecodeTokens"/>).
 /// <para>Bi-encoders (<see cref="WellKnown.EncodeEntityTypesGraph"/>): the sequence is <c>[CLS] word1 … [SEP]</c>; the types go through the label
 /// encoder graph (its own tokenizer, <see cref="CanonicalKeys.GlinerLabelsPrefix"/>), packed up to the type capacity per run, and their embeddings are the extract graph's <see cref="WellKnown.EntityTypeEmbeddingsInput"/>. Embeddings of recently used types are
 /// kept (<see cref="TypeCacheSize"/>), so repeated types are encoded once.</para>
@@ -24,8 +25,8 @@ internal sealed class EntityExtractorClient : IEntityExtractor
     private readonly ITokenizer _tokenizer;
     private readonly EncoderInputLayout _layout;
     private readonly CompiledModel _compiled;
-    private readonly Value _tokens, _positions, _rowSpans, _seqSpans, _wordRows, _typeRows, _spans;
-    private readonly Value? _types;
+    private readonly Value _tokens, _positions, _rowSpans, _seqSpans, _wordRows, _typeRows;
+    private readonly Value? _types, _spans;
     private readonly bool _bi;
     private readonly int _typeWidth, _labelContext;
     private readonly ITokenizer? _labelTokenizer;
@@ -70,16 +71,23 @@ internal sealed class EntityExtractorClient : IEntityExtractor
         _entityToken = Int(md, CanonicalKeys.GlinerEntityTokenId);
         _separatorToken = Int(md, CanonicalKeys.GlinerSeparatorTokenId);
         _embedEntityToken = !md.TryGetValue(CanonicalKeys.GlinerEmbedEntityToken, out var ee) || Convert.ToBoolean(ee, CultureInfo.InvariantCulture);
-        MaxEntityWords = Int(md, CanonicalKeys.GlinerMaxWidth);
+        TokenLevel = md.TryGetValue(CanonicalKeys.GlinerSpanMode, out var sm) && sm is string mode && mode == "token_level";
         MaxSequenceLength = PackedModelLoadOptions.ResolveMaxLength(def, 0, model.Options.MaxBatchTokens);
         int maxWords = md.TryGetValue(CanonicalKeys.GlinerMaxWords, out var mw) ? Convert.ToInt32(mw, CultureInfo.InvariantCulture) : 384;
         MaxWords = Math.Max(1, Math.Min(maxWords, MaxSequenceLength - 4));
-        _compiled = model.Compile(def.Graph(WellKnown.ExtractEntitiesGraph), new Dictionary<string, long>
+        // Token-level spans are bounded by the window only (TokenDecoder has no width limit).
+        MaxEntityWords = TokenLevel ? MaxWords : Int(md, CanonicalKeys.GlinerMaxWidth);
+        var symbols = new Dictionary<string, long>
         {
             [WellKnown.SequenceSymbol] = 1,
             [WellKnown.EntityWordSymbol] = MaxWords,
-            [WellKnown.EntitySpanSymbol] = (long)MaxWords * MaxEntityWords,
-        }, MaxSequenceLength, contextLength: 1);
+        };
+        if (!TokenLevel)
+        {
+            symbols[WellKnown.EntitySpanSymbol] = (long)MaxWords * MaxEntityWords;
+        }
+
+        _compiled = model.Compile(def.Graph(WellKnown.ExtractEntitiesGraph), symbols, MaxSequenceLength, contextLength: 1);
         var g = _compiled.Graph;
         _tokens = g.Input(InputRole.TokenIds);
         _positions = g.Input(InputRole.Positions);
@@ -89,7 +97,7 @@ internal sealed class EntityExtractorClient : IEntityExtractor
         _wordRows = Named(g, WellKnown.EntityWordRowsInput);
         _bi = def.Graphs.ContainsKey(WellKnown.EncodeEntityTypesGraph);
         _typeRows = Named(g, _bi ? WellKnown.EntityTypeEmbeddingsInput : WellKnown.EntityTypeRowsInput);
-        _spans = Named(g, WellKnown.EntitySpansInput);
+        _spans = TokenLevel ? null : Named(g, WellKnown.EntitySpansInput);
         _axes = (int)_positions.Shape[-1].Fixed;
         _typeCapacity = (int)_typeRows.Shape[0].Fixed;
         _embeddingRows = TokenEmbeddingRows.Of(g);
@@ -122,6 +130,9 @@ internal sealed class EntityExtractorClient : IEntityExtractor
         => g.Inputs.FirstOrDefault(v => v.Name == name) ?? throw new NotSupportedException($"The '{WellKnown.ExtractEntitiesGraph}' graph has no input '{name}'.");
 
     public TaskClientMetadata Metadata { get; }
+
+    /// <summary>Whether the model scores words (span mode "token_level": start / end / inside per type) rather than spans.</summary>
+    internal bool TokenLevel { get; }
 
     public int MaxEntityWords { get; }
 
@@ -266,7 +277,8 @@ internal sealed class EntityExtractorClient : IEntityExtractor
                 scored[i] = 1f / (1f + MathF.Exp(-scored[i]));
             }
 
-            foreach (var span in Decode(scored, last - first, entityTypes.Count, options))
+            var decoded = TokenLevel ? DecodeTokens(scored, last - first, entityTypes.Count, options) : Decode(scored, last - first, entityTypes.Count, options);
+            foreach (var span in decoded)
             {
                 int start = words[first + span.Start].Start;
                 int end = words[first + span.End].End;
@@ -281,8 +293,8 @@ internal sealed class EntityExtractorClient : IEntityExtractor
     }
 
     /// <summary>
-    /// The prompt tokens, word rows and span logits [spans, types] (spans in start, width order) of <paramref name="text"/> read as one window
-    /// (the reference check of the tests).
+    /// The prompt tokens, word rows and span logits [spans, types] (spans in start, width order; token-level models: [words, types, 3], start /
+    /// end / inside) of <paramref name="text"/> read as one window (the reference check of the tests).
     /// </summary>
     /// <exception cref="ArgumentException">The text does not fit one window.</exception>
     internal (int[] Tokens, int[] WordRows, float[] Logits) Logits(string text, IReadOnlyList<string> entityTypes)
@@ -406,7 +418,10 @@ internal sealed class EntityExtractorClient : IEntityExtractor
         return output;
     }
 
-    /// <summary>Runs one window: the logit of every candidate span (in start, width order) for every type.</summary>
+    /// <summary>
+    /// Runs one window: the logit of every candidate span (in start, width order) for every type; token-level models: the start, end and inside
+    /// logits of every word and type ([words, types, 3]).
+    /// </summary>
     private float[] Run((int[] Tokens, int[] TypeRows) prompt, float[]? typeEmbeddings, List<int[]> words, out int[] tokens, out int[] rowsOfWords)
     {
         var body = new List<int>(prompt.Tokens);
@@ -434,7 +449,7 @@ internal sealed class EntityExtractorClient : IEntityExtractor
 
         TokenEmbeddingRows.Check(sequence.Tokens, _embeddingRows, "texts");
         var spans = new List<int>();
-        int k = MaxEntityWords;
+        int k = TokenLevel ? 0 : MaxEntityWords;
         for (int s = 0; s < words.Count; s++)
         {
             for (int width = 0; width < k && s + width < words.Count; width++)
@@ -464,9 +479,9 @@ internal sealed class EntityExtractorClient : IEntityExtractor
         _compiled.SetInput<int>(_wordRows, wordRows);
         if (typeEmbeddings is not null)
         {
-            var padded = new float[_typeCapacity * _typeWidth];
-            typeEmbeddings.CopyTo(padded, 0);
-            _compiled.SetInput<float>(_typeRows, padded);
+            var embeddings = new float[_typeCapacity * _typeWidth];
+            typeEmbeddings.CopyTo(embeddings, 0);
+            _compiled.SetInput<float>(_typeRows, embeddings);
         }
         else
         {
@@ -479,20 +494,26 @@ internal sealed class EntityExtractorClient : IEntityExtractor
             _compiled.SetInput<int>(_typeRows, typeRows);
         }
 
-        _compiled.SetInput<int>(_spans, spans.ToArray());
-        int count = spans.Count / 2;
+        int count = TokenLevel ? words.Count : spans.Count / 2;
         int types = prompt.TypeRows.Length;
         _run.Symbols[WellKnown.TokenSymbol] = n;
         _run.Symbols[WellKnown.SequenceSymbol] = 1;
         _run.Symbols[WellKnown.EntityWordSymbol] = words.Count;
-        _run.Symbols[WellKnown.EntitySpanSymbol] = count;
+        if (_spans is not null)
+        {
+            _compiled.SetInput<int>(_spans, spans.ToArray());
+            _run.Symbols[WellKnown.EntitySpanSymbol] = count;
+        }
+
         _compiled.Run(_run);
-        var all = new float[count * _typeCapacity];
-        _compiled.GetOutput<float>(WellKnown.LogitsOutput, all);
-        var logits = new float[count * types];
+        // Rows of [capacity] span logits or of [capacity, 3] word logits; the request's types come first.
+        int per = TokenLevel ? 3 : 1;
+        var padded = new float[count * _typeCapacity * per];
+        _compiled.GetOutput<float>(WellKnown.LogitsOutput, padded);
+        var logits = new float[count * types * per];
         for (int i = 0; i < count; i++)
         {
-            all.AsSpan(i * _typeCapacity, types).CopyTo(logits.AsSpan(i * types, types));
+            padded.AsSpan(i * _typeCapacity * per, types * per).CopyTo(logits.AsSpan(i * types * per, types * per));
         }
 
         return logits;
@@ -531,6 +552,72 @@ internal sealed class EntityExtractorClient : IEntityExtractor
             }
         }
 
+        return Greedy(candidates, options);
+    }
+
+    /// <summary>
+    /// GLiNER's <c>TokenDecoder</c> on one window of a token-level model: every word whose start score is above the threshold is paired with
+    /// every later (or the same) word of the same type whose end score is above it (both in (word, type) order); the span is a candidate when no
+    /// inside score of its words is below the threshold, scored by the smallest of its inside scores and the two boundary scores. Candidates are
+    /// then kept greedily as in <see cref="Decode(float[], int, int, int, EntityExtractionOptions)"/>.
+    /// </summary>
+    /// <param name="scores">Sigmoid scores [words, types, 3] (start, end, inside).</param>
+    /// <param name="wordCount">Words of the window.</param>
+    /// <param name="types">Entity types.</param>
+    /// <param name="options">Threshold and overlap rules.</param>
+    internal static IReadOnlyList<DecodedSpan> DecodeTokens(float[] scores, int wordCount, int types, EntityExtractionOptions options)
+    {
+        float Score(int word, int type, int kind) => scores[(word * types + type) * 3 + kind];
+        var starts = new List<(int Word, int Type)>();
+        var ends = new List<(int Word, int Type)>();
+        for (int w = 0; w < wordCount; w++)
+        {
+            for (int c = 0; c < types; c++)
+            {
+                if (Score(w, c, 0) > options.Threshold)
+                {
+                    starts.Add((w, c));
+                }
+
+                if (Score(w, c, 1) > options.Threshold)
+                {
+                    ends.Add((w, c));
+                }
+            }
+        }
+
+        var candidates = new List<DecodedSpan>();
+        foreach (var (st, c) in starts)
+        {
+            foreach (var (ed, ce) in ends)
+            {
+                if (ed < st || ce != c)
+                {
+                    continue;
+                }
+
+                float score = MathF.Min(Score(st, c, 0), Score(ed, c, 1));
+                bool inside = true;
+                for (int w = st; w <= ed && inside; w++)
+                {
+                    float s = Score(w, c, 2);
+                    inside = s >= options.Threshold;
+                    score = MathF.Min(score, s);
+                }
+
+                if (inside)
+                {
+                    candidates.Add(new DecodedSpan(st, ed, c, score));
+                }
+            }
+        }
+
+        return Greedy(candidates, options);
+    }
+
+    // gliner's greedy_search: by descending score (stable), a candidate is kept unless it clashes with a kept span; the result by start.
+    private static IReadOnlyList<DecodedSpan> Greedy(List<DecodedSpan> candidates, EntityExtractionOptions options)
+    {
         var kept = new List<DecodedSpan>();
         foreach (var span in candidates.OrderByDescending(c => c.Score))
         {
