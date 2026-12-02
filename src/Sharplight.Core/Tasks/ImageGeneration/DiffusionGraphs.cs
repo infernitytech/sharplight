@@ -70,8 +70,9 @@ public static class DiffusionGraphs
     public const string TinyVaeRole = "tiny-vae";
 
     /// <summary>
-    /// The optional ControlNet-conditioned denoiser graph (component <see cref="ControlNetRole"/>; UNet models with a ControlNet): the inputs and
-    /// output of <see cref="Denoise"/> plus <see cref="ControlImage"/> and <see cref="ControlScale"/>.
+    /// The optional ControlNet-conditioned denoiser graph (component <see cref="ControlNetRole"/>; UNet and FLUX.1 models with a ControlNet): the
+    /// inputs and output of <see cref="Denoise"/> plus <see cref="ControlScale"/> and either <see cref="ControlImage"/> (UNet ControlNets) or
+    /// <see cref="ControlLatent"/> (FLUX ControlNets; the component's config then has <see cref="ControlLatentConfigKey"/> true).
     /// </summary>
     public const string DenoiseControl = "denoise_control";
 
@@ -80,6 +81,15 @@ public static class DiffusionGraphs
 
     /// <summary>Input of <see cref="DenoiseControl"/>: the control image per batch row, f32 [N, 3, H, W] in [0, 1] at the output size.</summary>
     public const string ControlImage = "control_image";
+
+    /// <summary>
+    /// Input of <see cref="DenoiseControl"/> of FLUX ControlNets: the control image's model latents per batch row (the VAE encoder's output,
+    /// as <see cref="VaeEncode"/> gives it for the control image resized to the output size), f32 [N, C, h, w].
+    /// </summary>
+    public const string ControlLatent = "control_latent";
+
+    /// <summary>Config key of the ControlNet component: true when <see cref="DenoiseControl"/> takes <see cref="ControlLatent"/>.</summary>
+    public const string ControlLatentConfigKey = "controlLatent";
 
     /// <summary>Input of <see cref="DenoiseControl"/>: the scale of the ControlNet's residuals per batch row, f32 [N] (0: no control).</summary>
     public const string ControlScale = "control_scale";

@@ -1497,6 +1497,269 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 }
 #endif
 
+#ifdef KERNEL_FM
+// ---------------------------------------------------------------------------------------------
+// Causal flash attention on 8x8 simdgroup matrices (DeviceFeatures.MatrixF16Small: Metal) for any padded head size up to 512
+// within 32 KiB of threadgroup memory (#656). `fa`'s 32-query tiles need 48 KiB at head size 256, so wide heads (Gemma 4: 256 / 512)
+// ran the per-(head, query) kernel on Metal. A workgroup of FM_NSG subgroups handles FM_BQ queries of one head: subgroup sg takes the
+// 8 query rows (sg / FM_DS) * 8 and, with FM_DS = 2 (padded head sizes above 256), half the head dimensions: it computes partial
+// scores over its half of D, adds the partner's through threadgroup memory, and keeps the output accumulators of its half of DV.
+// Scores, probabilities and outputs stay in fragments: per tile of FM_BK keys S = Q·Kᵀ (Q staged as f16 in threadgroup memory, or
+// in registers with FM_QREG), the online softmax on each lane's two elements (simdgroup_matrix::thread_elements, Apple's fixed
+// 8x8 element layout: one row per lane, the row's four lanes are lane ^ 1 and lane ^ 8), the accumulators rescaled per lane, and
+// O += P·V with P converted to f16 in registers. K and V tiles take turns in one buffer (any KV_FMT, converted to f16).
+// Causal (n_past + t sees keys [0, n_past + t]), WINDOW, MULTI_SEQ runs (MIX_RUN), PAGED, HAS_SINKS (per head).
+#define FM_NSG 4
+#define FM_T (FM_NSG * 32)
+#ifndef FM_DS
+#define FM_DS 1
+#endif
+#ifndef FM_BK
+#define FM_BK 16
+#endif
+#ifndef FM_QREG
+#define FM_QREG 0
+#endif
+#define FM_RG (FM_NSG / FM_DS)                 // row groups of 8 queries
+#define FM_BQ (8 * FM_RG)                      // queries per workgroup
+#define FM_DP ((D + 15) / 16 * 16)
+#define FM_DVP ((DV + 15) / 16 * 16)
+#define FM_KVD (FM_DP > FM_DVP ? FM_DP : FM_DVP)
+#define FM_QS (FM_DP + 8)                      // f16 row strides in threadgroup memory
+#define FM_KS (FM_KVD + 8)
+#define FM_QK (FM_DP / FM_DS / 8)              // 8-wide K steps of a subgroup's score products
+#define FM_NO (FM_DVP / FM_DS / 8)             // output fragments of a subgroup
+#define FM_NF (FM_BK / 8)                      // score fragments per tile
+#if FM_QREG
+#define FM_KV0 0
+#define FM_BUF (FM_BQ * FM_QS > FM_BK * FM_KS ? FM_BQ * FM_QS : FM_BK * FM_KS)
+#else
+#define FM_KV0 (FM_BQ * FM_QS)
+#define FM_BUF (FM_BQ * FM_QS + FM_BK * FM_KS)
+#endif
+using namespace linalg;
+typealias Fm8A = CoopMat<half, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixA>;
+typealias Fm8B = CoopMat<half, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixB>;
+typealias Fm8C = CoopMat<float, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixAccumulator>;
+
+groupshared half fmBuf[FM_BUF];
+#if FM_DS > 1
+groupshared float2 fmX[FM_NSG * FM_NF * 32];   // partial scores of each subgroup, per lane
+#endif
+
+// The two elements lane `l` holds of an 8x8 simdgroup matrix: row fm_row(l), columns fm_col(l) and fm_col(l) + 1.
+uint fm_row(uint l) { return ((l >> 2) & 4) + ((l >> 1) & 3); }
+uint fm_col(uint l) { return ((l >> 2) & 2) * 2 + (l & 1) * 2; }
+
+// Element access Slang's CoopMat has no Metal form for (its subscripts and products by scalars are refused there). thread_elements()
+// returns the matrix's whole storage type (vec<T, 64>) on current Metal compilers, whose first two entries are the lane's elements (as MLX
+// reads them).
+float2 fm_get(Fm8C m)
+{
+    __target_switch
+    {
+    case metal: __intrinsic_asm "float2(*reinterpret_cast<thread float2*>(&($0).thread_elements()))";
+    }
+}
+
+void fm_set(inout Fm8C m, float2 v)
+{
+    __target_switch
+    {
+    case metal: __intrinsic_asm "(*reinterpret_cast<thread float2*>(&(*($0)).thread_elements())) = ($1)";
+    }
+}
+
+// The probabilities of an accumulator as an f16 A operand (the same element layout for every simdgroup_matrix type).
+void fm_to_a(Fm8C c, inout Fm8A a)
+{
+    __target_switch
+    {
+    case metal: __intrinsic_asm "(*reinterpret_cast<thread half2*>(&(*($1)).thread_elements())) = half2(*reinterpret_cast<thread float2*>(&($0).thread_elements()))";
+    }
+}
+
+// Rows j0 .. j0 + FM_BK of K or V (dim columns, rows rowStride wide, zero-padded to dimP) into fmBuf at FM_KV0 as f16; rows >= L are zero.
+void fm_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint dim, uint rowStride, uint dimP, uint tid)
+{
+    uint per = dimP / 8;
+    for (uint i = tid; i < FM_BK * per; i += FM_T)
+    {
+        uint r = i / per, c = (i % per) * 8;
+        uint j = j0 + r;
+        uint o = FM_KV0 + r * FM_KS + c;
+        float v[8];
+        if (j < L && c < dim)
+        {
+            unpack_kv8(load_kv8(cache, (kv_row(kvRow, j) + hk) * rowStride + c), v);
+        }
+        else
+        {
+            [ForceUnroll] for (uint e = 0; e < 8; e++) v[e] = 0;
+        }
+        [ForceUnroll] for (uint e = 0; e < 8; e++) fmBuf[o + e] = half(v[e]);
+    }
+}
+
+[shader("compute")]
+[numthreads(FM_T, 1, 1)]
+void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
+{
+#if PAGED
+    g_pages = p.pages;
+#endif
+    uint h = gid.x, t0 = gid.y * FM_BQ;
+    uint tid = ltid.x, sg = tid / 32, lane = tid % 32;
+    uint rg = sg / FM_DS, dh = sg % FM_DS;
+    uint hk = h / (HQ / HKV);
+    uint64_t kvRow = 0;
+    uint qT = p.T, qRow0 = 0;
+#if MULTI_SEQ
+    uint u = gid.z, blk = gid.y;
+    int4 run = int4(p.runs[u * 4], p.runs[u * 4 + 1], p.runs[u * 4 + 2], p.runs[u * 4 + 3]);
+    if (blk * FM_BQ >= uint(run.z)) return;
+#if MIX_RUN > 0
+    if (uint(run.z) < MIX_RUN) return;
+#endif
+    t0 = blk * FM_BQ; qT = uint(run.z); qRow0 = uint(run.y);
+    uint nPast = uint(run.w);
+    kvRow = kv_base(uint(run.x));
+#else
+    uint nPast = p.rt[RT_N_PAST];
+#endif
+
+    // Q rows of the block (times SCALE) as f16.
+    for (uint i = tid; i < FM_BQ * FM_DP; i += FM_T)
+    {
+        uint r = i / FM_DP, d = i % FM_DP, t = t0 + r;
+        fmBuf[r * FM_QS + d] = half(t < qT && d < D ? p.q[uint64_t(qRow0 + t) * QS0 + uint64_t(h) * QS1 + d] * SCALE : 0.0);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint qa = rg * 8 * FM_QS + dh * (FM_DP / FM_DS);
+#if FM_QREG
+    Fm8A q[FM_QK];
+    [ForceUnroll] for (uint k = 0; k < FM_QK; k++) q[k] = Fm8A.Load<CoopMatMatrixLayout.RowMajor>(fmBuf, qa + k * 8, FM_QS);
+    GroupMemoryBarrierWithGroupSync();   // the K / V tiles overwrite the staged queries
+#endif
+
+    uint tq = t0 + rg * 8 + fm_row(lane);
+    bool rowValid = tq < qT;
+    uint L = nPast + min(qT, t0 + FM_BQ);   // keys needed by the block's last query
+    uint rowEnd = nPast + tq + 1;
+#if WINDOW
+    uint rowBeg = rowEnd > WINDOW ? rowEnd - WINDOW : 0;
+    uint jFirst = nPast + t0 + 1 > WINDOW ? (nPast + t0 + 1 - WINDOW) / FM_BK * FM_BK : 0;
+#else
+    uint rowBeg = 0, jFirst = 0;
+#endif
+
+    float m = -1e30, l = 0;
+    Fm8C o[FM_NO];
+    [ForceUnroll] for (uint i = 0; i < FM_NO; i++) o[i] = Fm8C(0.0);
+    uint kb = dh * (FM_DP / FM_DS), vb = dh * (FM_DVP / FM_DS);
+
+    for (uint j0 = jFirst; j0 < L; j0 += FM_BK)
+    {
+        fm_load_kv(p.kc, kvRow, j0, L, hk, D, D, FM_DP, tid);
+        GroupMemoryBarrierWithGroupSync();
+
+        Fm8C s[FM_NF];
+        [ForceUnroll] for (uint f = 0; f < FM_NF; f++) s[f] = Fm8C(0.0);
+        [ForceUnroll]
+        for (uint k = 0; k < FM_QK; k++)
+        {
+#if FM_QREG
+            Fm8A a = q[k];
+#else
+            Fm8A a = Fm8A.Load<CoopMatMatrixLayout.RowMajor>(fmBuf, qa + k * 8, FM_QS);
+#endif
+            [ForceUnroll]
+            for (uint f = 0; f < FM_NF; f++)
+            {
+                Fm8B b = Fm8B.Load<CoopMatMatrixLayout.ColumnMajor>(fmBuf, FM_KV0 + f * 8 * FM_KS + kb + k * 8, FM_KS);
+                s[f] = coopMatMulAdd<float, false>(a, b, s[f]);
+            }
+        }
+        float2 sv[FM_NF];
+        [ForceUnroll] for (uint f = 0; f < FM_NF; f++) sv[f] = fm_get(s[f]);
+#if FM_DS > 1
+        [ForceUnroll] for (uint f = 0; f < FM_NF; f++) fmX[(sg * FM_NF + f) * 32 + lane] = sv[f];
+#endif
+        GroupMemoryBarrierWithGroupSync();   // K no longer needed (partial scores visible)
+#if FM_DS > 1
+        [ForceUnroll] for (uint f = 0; f < FM_NF; f++) sv[f] += fmX[((sg ^ 1) * FM_NF + f) * 32 + lane];
+#endif
+
+        // Online softmax of this lane's row over its two columns of every fragment.
+        float mx = -1e30;
+        [ForceUnroll]
+        for (uint f = 0; f < FM_NF; f++)
+        {
+            uint j = j0 + f * 8 + fm_col(lane);
+            bool v0 = rowValid && j < rowEnd && j >= rowBeg;
+            bool v1 = rowValid && j + 1 < rowEnd && j + 1 >= rowBeg;
+            sv[f] = float2(v0 ? sv[f].x : -1e30, v1 ? sv[f].y : -1e30);
+            mx = max(mx, max(sv[f].x, sv[f].y));
+        }
+        mx = max(mx, WaveReadLaneAt(mx, lane ^ 1));
+        mx = max(mx, WaveReadLaneAt(mx, lane ^ 8));
+        float mNew = max(m, mx);
+        float corr = exp(m - mNew);
+        float ps = 0;
+        Fm8A pa[FM_NF];
+        [ForceUnroll]
+        for (uint f = 0; f < FM_NF; f++)
+        {
+            float2 pe = float2(sv[f].x > -1e29 ? exp(sv[f].x - mNew) : 0.0, sv[f].y > -1e29 ? exp(sv[f].y - mNew) : 0.0);
+            ps += pe.x + pe.y;
+            fm_set(s[f], pe);
+            pa[f] = Fm8A(0.0h);
+            fm_to_a(s[f], pa[f]);
+        }
+        ps += WaveReadLaneAt(ps, lane ^ 1);
+        ps += WaveReadLaneAt(ps, lane ^ 8);
+        l = l * corr + ps;
+        m = mNew;
+        [ForceUnroll] for (uint i = 0; i < FM_NO; i++) fm_set(o[i], fm_get(o[i]) * corr);
+
+        fm_load_kv(p.vc, kvRow, j0, L, hk, DV, VRS, FM_DVP, tid);
+        GroupMemoryBarrierWithGroupSync();
+        [ForceUnroll]
+        for (uint f = 0; f < FM_NF; f++)
+        {
+            [ForceUnroll]
+            for (uint i = 0; i < FM_NO; i++)
+            {
+                Fm8B b = Fm8B.Load<CoopMatMatrixLayout.RowMajor>(fmBuf, FM_KV0 + f * 8 * FM_KS + vb + i * 8, FM_KS);
+                o[i] = coopMatMulAdd<float, false>(pa[f], b, o[i]);
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();   // V no longer needed
+    }
+
+#if HAS_SINKS
+    {
+        float sk = p.sinks[h], mf = max(m, sk), cf = exp(m - mf);
+        l = l * cf + exp(sk - mf);
+        [ForceUnroll] for (uint i = 0; i < FM_NO; i++) fm_set(o[i], fm_get(o[i]) * cf);
+    }
+#endif
+    if (rowValid)
+    {
+        float inv = l > 0 ? 1.0 / l : 0.0;
+        float* orow = p.o + (uint64_t(qRow0 + tq) * HQ + h) * DV;
+        [ForceUnroll]
+        for (uint i = 0; i < FM_NO; i++)
+        {
+            float2 v = fm_get(o[i]) * inv;
+            uint c = vb + i * 8 + fm_col(lane);
+            if (c < DV) orow[c] = v.x;
+            if (c + 1 < DV) orow[c + 1] = v.y;
+        }
+    }
+}
+#endif
+
 #ifdef KERNEL_FE
 // ---------------------------------------------------------------------------------------------
 // Flash attention for bidirectional encoders: FULL_ATTN without WINDOW, CAUSAL, distance biases or softcap (optional HAS_SINKS: one

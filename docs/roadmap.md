@@ -547,7 +547,8 @@ read Android's kernel files and loader, big.LITTLE-aware default threads; no And
 - Re-quantizing `.slm` weights without the source: done (`sharplight-convert quantize`, #44; llama.cpp mixes such as Q4_K_M, importance matrices from `llama-imatrix`, Q2_K / Q3_K / IQ4_NL / IQ4_XS encoders, #245). Open: an engine-side calibration pass that collects the importance matrix itself, IQ2 / IQ3 encoders.
 - Offline compilation for devices not present: portable code for any exported or shipped profile (Vulkan, CUDA, Metal), and
   profiles of known NVIDIA GPU models built without the device (`IKnownDeviceCatalog`, `precompile --profile cuda:rtx-4090`, #34).
-  Open: driver-independent cubins compiled offline for a known model's real architecture, known Apple GPU families for Metal,
+  Known Apple GPU families for Metal: done (`precompile --profile metal:apple7`, #252).
+  Open: driver-independent cubins compiled offline for a known model's real architecture,
   choosing a known device in Studio's precompile dialog (follow-up issues of #34).
 - `vkCreateDevice` failures when tests create devices in parallel: done (#35). Device creation and teardown are serialized
   process-wide and transient failures are retried (`VulkanDevice.CreateDeviceSerialized`,

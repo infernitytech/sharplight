@@ -2472,7 +2472,9 @@ preprocessing is the neutral `ImageProcessorConfig` stored with the model. Refer
 | GLM-OCR (`zai-org/GLM-OCR`: CogViT-style tower of 24 blocks with per-head query / key RMS norms, axial rotary positions, 2x2 merge convolution and the GLM-4V projector; GLM decoder with M-RoPE) | HF `glm_ocr` through `Glm4vHfMapping` (the multi-token-prediction layer `layers.16` becomes the NextN draft head; `eos_token_id` lists `<|endoftext|>` and `<|user|>`, the second ends the turn) | image-to-text through the chat / generator path, and `ITextRecognizer.RecognizeAsync` (round 11: `LanguageModelTextRecognizerClient`, tasks `text`, `formula`, `table` = the prompts "Text Recognition:", "Formula Recognition:", "Table Recognition:", from the canonical `recognition.tasks`; greedy, page-level text) | supported, with multi-token prediction on the serving engine (see below) | greedy text of a three-line document image identical to transformers (`tools/glm-ocr-reference.py`), and the formula and table tasks identical too (`GlmOcrTests`), CPU and Vulkan, also from an `.slm` |
 | RF-DETR (`Roboflow/rf-detr-large`: DINOv2 backbone with 2x2 windows (a class token per window, window and global layers), C2f projector over four layers, two-stage top-k query selection, 4 decoder layers with single-level deformable cross-attention and one box refinement; first of 13 query groups) | HF `rf_detr` (`RfDetrHfMapping`: the repository keeps the authors' tensor names and a fused `in_proj`), canonical `rf_detr` (`RfDetrAdapter`) | object-detection | supported on the fixed 704 px canvas; the instance-segmentation models and several feature levels are not supported | same five detections as transformers, boxes within 0.28 px, scores within 3.3e-3, CPU = Vulkan, also from an `.slm` |
 | PP-DocLayoutV3 (`PaddlePaddle/PP-DocLayoutV3_safetensors`: HGNetV2-L backbone (stem with 2x2 convolutions and a max-pooled branch, light blocks with depthwise 5x5 in stages 3 and 4), RT-DETR hybrid encoder (AIFI on the last level, CSP-RepVGG FPN/PAN) plus a mask-feature pyramid merged with the stride-4 backbone features (32 prototypes), top-300 query selection whose initial boxes are the enclosing boxes of the thresholded query masks, 6 decoder layers with box heads shared across layers, a global-pointer reading-order head on the last layer's queries, per-query mask embeddings) | HF `pp_doclayout_v3` (`PpDocLayoutHfMapping`, `PpDocLayoutAdapter`, `HgNetV2Backbone`; the adapter reuses the RT-DETR builder blocks) | object-detection (`IObjectDetector`: `DetectedObject.ReadingOrder`, `DetectedObject.Mask`; objects returned in reading order; `ObjectDetectionOptions.IncludeMasks`) | supported on the fixed 800 px canvas | same ten detections in the same reading order as transformers on a synthetic page (`tools/layout-reference.py`, `LayoutDetectorTests`), boxes within 1 px, scores within 0.02, masks present; CPU, Vulkan, `.slm` |
-| Mask2Former, DPT (other heads) | - | - | not started (see the sweep below) | - |
+| DPT-Large (`Intel/dpt-large`: ViT-L/16 at 384 px, layers 6 / 12 / 18 / 24 tapped without the final norm, the class token joined to every patch row through the `project` readout (linear + GELU), DPT reassemble and fusion neck, convolutional head) | HF `dpt` (`DptHfMapping`: the ViT through `VitHfMapping`), canonical `dpt_depth` (`DepthEstimationAdapter` with `tap_norm` false and `neck.readout` `project`) | depth-estimation | supported (relative inverse depth on the fixed 384 px canvas); not supported: the hybrid models (`is_hybrid`, BiT stem: `Intel/dpt-hybrid-midas`), DPT on a BEiT / Swin / DINOv2 `backbone_config`, the segmentation head | depth map 4.0e-4 of transformers on a 640x480 photo, CPU = CUDA |
+| Mask2Former (`facebook/mask2former-swin-tiny-ade-semantic`, `-swin-large-ade-semantic`: Swin backbone (always partitioned and shifted, as transformers' `SwinBackbone`), pixel decoder with a 6-layer multi-scale deformable-attention encoder (`GridSample`) and one FPN level, 9 masked-attention decoder layers over 100 queries, mask head after every layer) | HF `mask2former` (`Mask2FormerHfMapping`; the cross-attention's `in_proj` split into q / k / v rows; `pytorch_model.bin` for the tiny model), canonical `mask2former` (`Mask2FormerAdapter`, `SwinBackbone`) | image-segmentation-semantic | supported: `ISemanticSegmenter.SegmentAsync`; the graph's scores are transformers' `post_process_semantic_segmentation` before its resize (last mask logits at 384 px, sigmoid, weighted by the class probabilities without the null class); instance / panoptic outputs, ResNet / DiNAT backbones and OneFormer are not supported | on a 384 px image: scores 7.1e-6 / 7.2e-7 (tiny, CPU / CUDA), 2.3e-5 / 2.0e-6 (large), label maps identical, also from an `.slm`; on a 640x480 photo the host's 8-bit resize moves the scores by 0.6 % / 3 % (transformers itself moves 2.6 % / 8 % under noise of that size), labels 99.7 % / 99.9 % |
+| DPT-hybrid, DPT on BEiT / DINOv2 | - | - | not started | - |
 
 ### Vision popularity sweep (2026-11-16)
 
@@ -2522,11 +2524,12 @@ Not covered, with what is missing:
 - **Semantic segmentation** (round 5): the per-pixel task exists now (`ISemanticSegmenter`, kind `image-segmentation-semantic`, graph `segment_semantic`: `pixels` [1, 3, H, W] in, class scores [1, K, h, w] out; the client resamples
   the scores bilinearly to the input size and takes the arg-max, as transformers' post-processing does; K = 1 is read as a matte with a sigmoid). SegFormer (`SegformerAdapter`, `SegformerHfMapping`) is the first architecture; Studio's
   Vision page has a `Semantic` mode (colored overlay with a legend of the classes by pixel share, PNG export; a matte model exports the cut-out as PNG with alpha, `PngCodec.EncodeRgba`). The graph runs on the processor's fixed square
-  size (512 / 640 / 1024 px, no aspect ratio kept). Still missing: Mask2Former / OneFormer (universal: instance and panoptic), UperNet, CLIPSeg and (BiRefNet / RMBG-2.0 matting is done, see the table).
+  size (512 / 640 / 1024 px, no aspect ratio kept). Still missing: Mask2Former / OneFormer (universal: instance and panoptic), UperNet, CLIPSeg (BiRefNet / RMBG-2.0 matting and Mask2Former's semantic output are done, see the table), and
+  Mask2Former's instance and panoptic outputs.
 - **Detection**: DETR checkpoints without the timm backbone, Ultralytics YOLO `.pt` files and the pose / oriented-box / classification heads (the detection and segmentation ONNX exports are done, see the table), RT-DETR v2 variants listed above. Studio's Detect mode draws the boxes; the instance masks of segmentation models are in the API result only.
 - **Classification**: timm / HF families other than ResNet, ConvNeXt V1, MobileNetV3 and EfficientNet B0-B4 / V2-S (EfficientNetV2 M / L and the b5+ / `tf_` variants with other stage tables, MobileNetV2 / V4, ConvNeXt V2, RepVGG, EfficientViT, Swin / SwinV2, EVA02 `timm_wrapper`, `SiglipForImageClassification`
   such as prithivMLmods' classifiers), and `open_clip`-only repositories (timm/ViT-B-16-SigLIP, Marqo fashion models).
-- **Depth / pose / features**: DPT-hybrid and DPT-large, DepthPro, Depth Anything 3, ZoeDepth, ViTPose, SuperPoint / LightGlue, SigLIP 2 NaFlex (DINOv3 embeddings are done, see the table; the dense-feature / backbone outputs are not exposed).
+- **Depth / pose / features**: DPT-hybrid (DPT-Large is done, see the table), DepthPro, Depth Anything 3, ZoeDepth, ViTPose, SuperPoint / LightGlue, SigLIP 2 NaFlex (DINOv3 embeddings are done, see the table; the dense-feature / backbone outputs are not exposed).
 
 The residual 1e-3 of the image towers is the resize (Pillow rounds to 8 bits per pass; the sample's pixel difference is not yet bit-exact), identical on both backends. Text towers match to float rounding.
 
@@ -2611,9 +2614,10 @@ no new ops were needed), and Core's latent-diffusion pipeline runs them with hos
 | Krea 2 (Turbo, Raw and fine-tunes) | diffusers folder; the release's original-name single files (`turbo.safetensors`, `raw.safetensors`, ComfyUI's bf16 files); transformer-only GGUF (realrebelai, vantagewithai, ...: architecture `krea2`, some labelled `qwen_image`) plus companions: the Qwen3-VL-4B text encoder (the pipeline's `text_encoder` folder or a `qwen3vl` GGUF), the Qwen-Image VAE (the pipeline's file or ComfyUI's `qwen_image_vae.safetensors`) | **supported** (text-to-image; Turbo: 8 steps without guidance; Raw (file names with `raw` / `base`): 28 steps, guidance 5.5) | [below](#krea-2) |
 | SDXL refiner (stabilityai/stable-diffusion-xl-refiner-1.0: the OpenCLIP bigG encoder alone, aesthetic-score conditioning; as the second stage after the SDXL base or for image to image) | diffusers folder (`text_encoder_2/` and `tokenizer_2/` only) | **supported** since 2026-11-18 ("SDXL refiner" below): base + refiner 48.3 dB against diffusers | |
 | Qwen-Image 2.1 image editing, Lumina-Image-2.0, HiDream, AuraFlow, MiniMax-H3-Image | - | missing (recognized in GGUF and safetensors single files and rejected as "Not supported yet: ... (diffusion transformer)") | the graph contract (`DiffusionGraphs`), the description, the flow sampler and the companion-file loading are kind-generic |
-| LoRA | kohya-ss (SD 1.x diffusers names, SDXL SGM names, FLUX original names), diffusers / PEFT, ComfyUI `.safetensors`; LyCORIS (LoCon, LoHa, LoKr, Tucker cores, full diffs) and DoRA since 2026-11-26 | **supported** for SD 1.x / 2.x / XL, FLUX, Chroma, Qwen-Image, Krea 2 (merged at load, role `lora[@scale]`, several at once) | [below](#lora), [LyCORIS / DoRA](#lycoris) |
+| LoRA | kohya-ss (SD 1.x diffusers names, SDXL SGM names, FLUX original names), diffusers / PEFT, ComfyUI `.safetensors`; LyCORIS (LoCon, LoHa, LoKr, Tucker cores, full diffs) and DoRA since 2026-11-26 | **supported** for SD 1.x / 2.x / XL, SD3 / SD3.5, FLUX.1, FLUX.2, Chroma, Qwen-Image, Z-Image, Krea 2 (merged at load, role `lora[@scale]`, several at once; SD3 / Z-Image / FLUX.2 since 2026-12-02, #18) | [below](#lora), [LyCORIS / DoRA](#lycoris) |
 | TAESD tiny autoencoders (madebyollin/taesd, taesdxl, taesd3, taef1) | diffusers `AutoencoderTiny` folder / file, the original `taesd*_decoder` / `_encoder` files | **supported since 2026-11-26** (role `tiny-vae`: full-size previews, optional fast decode / encode; SD 1.x / 2.x / XL, SD3, FLUX.1, Chroma, Z-Image) | [below](#taesd) |
 | ControlNet (SD 1.x / 2.x / XL; lllyasviel/control_v11p_sd15_canny, diffusers/controlnet-canny-sdxl-1.0) | diffusers `ControlNetModel` folder, the original `control_model.*` files (`.pth` / `.safetensors`) | **supported since 2026-11-26** (role `controlnet`: a control image with scale and start / end) | [below](#controlnet) |
+| FLUX.1 ControlNet (InstantX layout, e.g. InstantX/FLUX.1-dev-Controlnet-Canny) | diffusers `FluxControlNetModel` folder or file | **supported since 2026-12-02** (role `controlnet` on FLUX.1 models; no union / XLabs ControlNets yet) | [below](#flux-controlnet) |
 
 Verification (tools/make-diffusion-references.py writes the diffusers references; tests in `tests/Sharplight.ImageGeneration.Tests`):
 
@@ -3179,6 +3183,17 @@ multiples of 32. ComfyUI's `krea2_darkbrush.safetensors` (rank 32, every linear 
 against diffusers' `load_lora_weights` on the same files: 23.3 dB, the same picture (the brush texture keeps the PSNR low); 7.8 dB from the
 image without the LoRA (`Krea2Tests.LoraMatchesDiffusers`).
 
+SD3 / SD3.5, Z-Image and FLUX.2 LoRAs (2026-12-02, #18): diffusers / PEFT names (`transformer.transformer_blocks.{i}.attn.to_q`, ...; q / k / v
+as row blocks of the fused projections, diffusers' (scale, shift) rows of SD3's `norm_out` and last `norm1_context` and of FLUX.2's `norm_out`
+swapped into the canonical (shift, scale)) and the original names of kohya / ComfyUI files (Stability's MMDiT `joint_blocks.{i}.x_block.attn.qkv`,
+Z-Image's `layers.{i}.attention.qkv`, Black Forest Labs' FLUX.2 names with the shared `double_stream_modulation_*.lin`) map through `Sd3Names`,
+`ZImageNames` and `Flux2Names`. Verification (tools/make-tiny-lora.py `--families sd3 zimage flux2`, `TinyLoraTests`): random rank-4 LoRAs at
+strength 0.8 on the tiny SD3.5 (MMDiT-X with the second attention, q/k norms; transformer and CLIP-L), Z-Image (all three stacks, attention,
+FFN, modulation) and FLUX.2 Klein pipelines against diffusers' `load_lora_weights`: SD3.5 83.8 dB (CPU) / 68.5 dB (CUDA), Z-Image 79.3 / 67.5,
+FLUX.2 81.2 / 75.0-78.7; the unadapted images are 8-15 dB away. diffusers reads the Z-Image and FLUX.2 kohya files itself (its FLUX.2 converter
+drops modulation modules, so that file has none); it does not read kohya files in SD3's MMDiT names, so that file's reference is the PEFT
+image (the same matrices, fused q/k/v and the (shift, scale) order written by the script).
+
 ### LyCORIS and DoRA LoRAs
 
 <a id="lycoris"></a>
@@ -3252,7 +3267,30 @@ Verification (tools/make-controlnet-references.py: diffusers' StableDiffusionCon
 SDXL base; whole images: SD 1.5 + Canny (512×768, guidance 7.5, scale 1) **82.8 dB** (Vulkan) / **83.1 dB** (CUDA), SDXL + Canny (768×1152,
 guidance 5, scale 0.5, the model card's) **60.6 dB** / **59.7 dB**. The original `control_v11p_sd15_canny.pth` maps to exactly the diffusers folder's weights and configuration. The
 `.slm` round trip keeps the ControlNet and rebuilds it for the control image's size. Not done: multi-ControlNet, guess mode, the union / XS /
-FLUX / SD3 ControlNets, T2I adapters, a preprocessor (the control image is given).
+SD3 ControlNets, T2I adapters, a preprocessor (the control image is given).
+
+<a id="flux-controlnet"></a>
+FLUX.1 ControlNets (2026-12-02, #18): diffusers' `FluxControlNetModel` (the InstantX layout: InstantX/FLUX.1-dev-Controlnet-Canny, ...; folder or
+file) loads through the same role `controlnet` onto FLUX.1 models (diffusers folder, single files, GGUF with companions).
+
+- Import (`FluxControlNetCheckpoint`): the ControlNet's transformer copy (embedders, dual- and single-stream blocks in diffusers' names) maps through
+  `FluxNames` to the FLUX canonical names under `controlnet.` (`controlnet.img_in`, `controlnet.double.{i}.*`, `controlnet.single.{i}.*`, ...), plus
+  `controlnet.control_in` (`controlnet_x_embedder`) and the residual projections `controlnet.blocks.{i}` / `controlnet.single_blocks.{i}`; metadata
+  `controlnet.flux.double_layers` / `single_layers`. Union ControlNets (`controlnet_mode_embedder`) and XLabs-style ones with a pixel hint block
+  (`input_hint_block`) are rejected on load. A ControlNet of the other kind fails on load in either adapter.
+- Graph: `FluxTransformerGraphBuilder` builds `denoise_control` with inputs `control_latent` [1, 16, h, w] and `control_scale`: the ControlNet's own
+  conditioning vector (time, guidance when it has the embedder, pooled CLIP), image tokens of the noisy latents plus the projected control
+  latents, its blocks over the transformer's RoPE positions; each block's image-stream residual, times the scale, is added after transformer
+  block i at ⌊i / ⌈blocks / residuals⌉⌋ (dual and single stream separately, diffusers' `interval_control`). One graph per step.
+- Generator: the component's config `controlLatent` makes it encode the control image once per call with the VAE (Lanczos resize to the output
+  size, the encoder's mean, shifted and scaled like img2img latents; diffusers samples the latent distribution), sizes taken from the control
+  image round to multiples of 16. Scale, start and end as for the UNets.
+
+Verification (tools/make-flux-controlnet-references.py, `TinyFluxControlNetTests`): a random ControlNet (1 dual + 1 single block, so each covers
+two of the tiny transformer's blocks) on the tiny FLUX.1-dev pipeline against diffusers' `FluxControlNetPipeline` from the same noise (the
+reference with the VAE's mean as control latents): scale 0.7 on every step **82.3 dB** (CPU) / **81.8 dB** (CUDA), scale 1 on the first half
+(`control_guidance_end` 0.5) **83.8 / 82.3 dB**; the uncontrolled image is 17-23 dB away; the `.slm` round trip keeps it. Not checked yet: a real
+ControlNet with the 12B FLUX.1-dev (follow-up issue).
 
 ## 18. Video generation (2026-11-16)
 

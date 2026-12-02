@@ -22487,6 +22487,79 @@
       ]
     },
     {
+      "id": "dpt-large",
+      "name": "DPT-Large (MiDaS 3.0)",
+      "kind": "depth-estimation",
+      "family": "DPT",
+      "architecture": "dpt_depth",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Intel Labs (DPT / MiDaS)",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/isl-org/DPT"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1975227634,
+          "companions": [],
+          "repository": "Intel/dpt-large",
+          "revision": "bc15f29aa3a80d532f2ed650b5e16ac48d8958f9",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 942,
+              "gitOid": "ee679a1bf4c5dc149c47ff8db3855ed787161240"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 1367456044,
+              "sha256": "c173e7fd575c4d6c2164621063fed3a0e7e2eb6adbfb7c1845b364bc0fed9ce8"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 285,
+              "gitOid": "a0fbbe1170f71fba7cee165aad8b0d68185def61"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "depth map 4.0e-4 (CPU = CUDA)",
+        "providers": [
+          "CPU",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "fixed 384 px canvas; relative inverse depth",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "repositories": "Intel/dpt-large",
+            "task": "depth"
+          }
+        }
+      ]
+    },
+    {
       "id": "sam2.1-hiera-tiny",
       "name": "SAM 2.1 Hiera tiny",
       "kind": "image-segmentation",
@@ -24375,6 +24448,147 @@
       },
       "notes": "fixed square input; \u0060pytorch_model.bin\u0060 read for b5",
       "licenseNotice": "NVIDIA SegFormer licence (NVIDIA Source Code License): for non-commercial research use; read it on the SegFormer repository.",
+      "doc": []
+    },
+    {
+      "id": "mask2former-swin-tiny-ade",
+      "name": "Mask2Former Swin-T ADE20K",
+      "kind": "image-segmentation-semantic",
+      "family": "Mask2Former",
+      "architecture": "mask2former",
+      "level": "verified",
+      "license": "other",
+      "gated": false,
+      "publisher": {
+        "name": "Meta AI (FAIR, Mask2Former)",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/facebookresearch/Mask2Former"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 621371229,
+          "companions": [],
+          "repository": "facebook/mask2former-swin-tiny-ade-semantic",
+          "revision": "c8cf1b5e823aee214d937d0d001c1850ba44ef6a",
+          "include": [
+            "config.json",
+            "preprocessor_config.json",
+            "pytorch_model.bin"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 82535,
+              "gitOid": "3f321c8fa54ab52e55869670d7c890f9e00b9b67"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 538,
+              "gitOid": "cf3d190d8e252b9d7d7fe5afcf8fc2ce4789758e"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 190189605,
+              "sha256": "97bb47771b1f679d0d8b2de75f2d48ce8ad53a60ab56d489c792d48ccb044500"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "semantic scores 7.1e-6 (CPU) / 7.2e-7 (CUDA), label map 100 % identical on a 384 px image; also from an .slm",
+        "providers": [
+          "CPU",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "fixed 384 px square input; semantic output of the universal model; \u0060pytorch_model.bin\u0060 only",
+      "licenseNotice": "The Hub repositories are tagged \u0060license: other\u0060 without a license text; the upstream Mask2Former model zoo (facebookresearch/Mask2Former) is MIT-licensed. Check the terms before shipping.",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "model": "Mask2Former Swin-T / Swin-L ADE20K",
+            "repositories": "facebook/mask2former-swin-tiny-ade-semantic, facebook/mask2former-swin-large-ade-semantic",
+            "task": "image-segmentation-semantic"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mask2former-swin-large-ade",
+      "name": "Mask2Former Swin-L ADE20K",
+      "kind": "image-segmentation-semantic",
+      "family": "Mask2Former",
+      "architecture": "mask2former",
+      "level": "verified",
+      "license": "other",
+      "gated": false,
+      "publisher": {
+        "name": "Meta AI (FAIR, Mask2Former)",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/facebookresearch/Mask2Former"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1398613057,
+          "companions": [],
+          "repository": "facebook/mask2former-swin-large-ade-semantic",
+          "revision": "aa25c92404a40599614215e76514c79b427c7527",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 82540,
+              "gitOid": "6cc89c35ce70d7227b8956eab0db1c6240ae18a7"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 866052064,
+              "sha256": "b143c144341c15b4f20165cc6d2c9305fb1b66792f68a6e0e06d2b20dc063b14"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 538,
+              "gitOid": "0723e20e276898ab516725965619f83deadbdc34"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "semantic scores 2.3e-5 (CPU) / 2.0e-6 (CUDA), label map 100 % identical on a 384 px image",
+        "providers": [
+          "CPU",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "fixed 384 px square input; semantic output of the universal model",
+      "licenseNotice": "The Hub repositories are tagged \u0060license: other\u0060 without a license text; the upstream Mask2Former model zoo (facebookresearch/Mask2Former) is MIT-licensed. Check the terms before shipping.",
       "doc": []
     },
     {

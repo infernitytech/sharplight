@@ -90,6 +90,11 @@ case "$rid" in
             file -b "$file" | grep -q "ELF 64-bit LSB shared object, $elf_arch" \
                 || { echo "package: $file is not a $elf_arch ELF library: $(file -b "$file")" >&2; exit 1; }
         done
+        # Each file's floor goes into the report (the library itself 2.27 from the sysroot, Slang 2.34), then the package's.
+        for file in "$package"/lib/*.so; do
+            own="$(objdump -T "$file" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -t. -k2 -n -u | tail -1)"
+            echo "package:   $(basename "$file") needs ${own:-no versioned glibc}"
+        done
         floor="$(for file in "$package"/lib/*.so; do objdump -T "$file" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' ; done | sort -t. -k2 -n -u | tail -1)"
         echo "package: $rid needs ${floor:-no versioned} glibc symbols (at most $glibc_max allowed)"
         if [[ -n "$floor" ]] && [[ "$(printf '%s\n%s\n' "${floor#GLIBC_}" "$glibc_max" | sort -t. -k1,1n -k2,2n | tail -1)" != "$glibc_max" ]]; then

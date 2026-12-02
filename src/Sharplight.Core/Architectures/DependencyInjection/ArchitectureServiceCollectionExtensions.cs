@@ -46,6 +46,7 @@ public static class ArchitectureServiceCollectionExtensions
                 .AddModelAdapter<VggtAdapter>()
                 .AddModelAdapter<RfDetrAdapter>()
                 .AddModelAdapter<SegformerAdapter>()
+                .AddModelAdapter<Mask2FormerAdapter>()
                 .AddModelAdapter<BiRefNetAdapter>()
                 .AddModelAdapter<Sam2Adapter>()
                 .AddModelAdapter<RrdbNetAdapter>()

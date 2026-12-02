@@ -59,9 +59,7 @@ internal static partial class Flux2Names
                 continue;
             }
 
-            string name = stored[prefix.Length..];
-            int dot = name.LastIndexOf('.');
-            string? canonical = s_originalShared.TryGetValue(name[..dot], out var shared) ? $"{shared}.{name[(dot + 1)..]}" : FluxNames.OriginalName(name);
+            string? canonical = OriginalName(stored[prefix.Length..]);
             weights.Add(Canonical + (canonical ?? throw new InvalidDataException($"Unexpected FLUX.2 transformer tensor '{stored}'.")), weight);
         }
     }
@@ -103,7 +101,17 @@ internal static partial class Flux2Names
         }
     }
 
-    private static (string? Canonical, int Part) DiffusersName(string name)
+    /// <summary>The canonical name (without <c>transformer.</c>) of an original-layout tensor name, or null.</summary>
+    /// <param name="name">The tensor name without a component prefix.</param>
+    internal static string? OriginalName(string name)
+    {
+        int dot = name.LastIndexOf('.');
+        return dot > 0 && s_originalShared.TryGetValue(name[..dot], out var shared) ? $"{shared}.{name[(dot + 1)..]}" : FluxNames.OriginalName(name);
+    }
+
+    /// <summary>The canonical name of a diffusers tensor, and its row block index when several are joined into it (else −1).</summary>
+    /// <param name="name">The diffusers tensor name without a component prefix.</param>
+    internal static (string? Canonical, int Part) DiffusersName(string name)
     {
         int dot = name.LastIndexOf('.');
         string module = name[..dot];
