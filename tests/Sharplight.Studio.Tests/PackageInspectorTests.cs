@@ -122,7 +122,7 @@ public sealed class PackageInspectorTests
         Assert.Contains(overview.Model, f => f.Label == "Kind" && f.Value == "speech-recognition");
         Assert.Equal(["encoder", "decoder", "tokenizer", "feature-extractor"], overview.Components.Select(c => c.Role));
         Assert.Equal("encode", overview.Components[0].Graphs);
-        Assert.Equal("decode", overview.Components[1].Graphs);
+        Assert.Equal("decode, align", overview.Components[1].Graphs); // align: word-timestamp graph (#14)
         Assert.StartsWith("tokenizer (", overview.Components[2].Attachments, StringComparison.Ordinal);
         Assert.StartsWith("mel-filters (", overview.Components[3].Attachments, StringComparison.Ordinal);
         Assert.Equal(2, inspector.Package.Sections.Rows.Count(r => r.Kind == "ATCH"));

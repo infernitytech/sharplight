@@ -474,8 +474,9 @@ public sealed class LlmModel : IDisposable
     /// <see cref="Graph.RecurrentRollback"/>; <see cref="Serving.IBatchDecoder.MaxSpeculativeRows"/>), and a single slot still
     /// gets a multi-sequence decoder. Size <paramref name="maxLogitsRows"/> for the verification rows as well. Steps of up to
     /// <c>draftTokens + 1</c> rows compute every row as a single-row step would (<see cref="CompileOptions.RowInvariantRows"/>),
-    /// so verified greedy output is token-identical to decoding without speculation. Prompt chunks of 2 .. <c>draftTokens + 1</c> rows
-    /// take those kernels too and differ from a plain decoder's batched prefill in the last bits (#536).
+    /// so verified greedy output is token-identical to decoding without speculation. Only verification steps (an input
+    /// <see cref="Serving.SequenceInput.Speculative"/>) take those kernels: prompt chunks of 2 .. <c>draftTokens + 1</c> rows and plain
+    /// decode rows run the batched ones, as a decoder without drafts does (#794; GPU compiles hold both forms).
     /// </param>
     /// <param name="mediaInput">
     /// Compile the <see cref="WellKnown.DecodeMultimodalGraph"/> (<see cref="SupportsMediaInput"/>): inputs may carry image or audio embedding

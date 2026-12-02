@@ -30,6 +30,11 @@ Fragmented model files (#938, docs/macos.md "Cold loads of large packages"): on 
   as a warning (also without a configured load log), Studio writes it to its log. New `ModelFileFragmentation` (`Measure`, `FindFragmented`) and
   `FileFragmentation`; `SHARPLIGHT_FRAGMENTATION_CHECK=0` turns the load's check off.
 
+Kyutai delayed-streams TTS (#930, docs/model-support.md section 45.3): `kyutai/tts-1.6b-en_fr` folders (moshi package layout, `model_type` `tts`) import through
+  `MoshiImporter` as `speech-synthesis` models (`ISpeechSynthesizer`): conditioners (the voice by cross-attention, the distilled CFG value and the control condition
+  summed into the input), the second text stream, the depformer's weight schedule and low-rank embeddings. Voices are kyutai/tts-voices' embeddings placed in the
+  release folder's `voices/`; `SpeechSynthesisOptions.GuidanceScale` picks the CFG value (1 to 4 in steps of 0.5, default 2).
+
 Kyutai delayed-streams STT (#875, docs/model-support.md section 45.1): `kyutai/stt-1b-en_fr` / `kyutai/stt-2.6b-en` folders (moshi package layout with its
   `config.json`) import through `MoshiImporter` as `speech-recognition` models: streaming-trained transcription with word timestamps (`ISpeechRecognizer`).
   `MoshiImporter` reads the package's `config.json` hyper-parameters where a release has one.
