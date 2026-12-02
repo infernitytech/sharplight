@@ -1093,6 +1093,18 @@ jobs:
             --llama-bench "$RUNNER_TEMP/llama.cpp/build/bin/llama-bench" --out "$RUNNER_TEMP/cpu-bench" \
             --ab-env SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0 --ab-env SHARPLIGHT_CPU_ATTENTION_BY_HEAD=1 $models
 
+      # NativeAOT CPU kernels by IlcInstructionSet (#707): the CLI published with ILC's default Arm64 set (what Sharplight.Cpu.targets
+      # leaves linux-arm64 / win-arm64 at; dotprod is a run-time check there) and with armv8.2-a,dotprod, against the JIT. Fails when the
+      # default build does not run neondot; one "aot-isa <model>" ::notice per model (bench/arm64/read_ci_results.py).
+      - name: NativeAOT instruction set (CPU prefill)
+        if: (success() || failure()) && steps.model.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: |
+          models="${{ steps.model.outputs.path }}"
+          [ -f "$RUNNER_TEMP/models/qwen3-0.6b-q8_0.gguf" ] && models="$models $RUNNER_TEMP/models/qwen3-0.6b-q8_0.gguf"
+          bench/arm64/aot_isa_bench.sh samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll "${{ runner.os }} ${{ runner.arch }}" $models
+
       - uses: actions/upload-artifact@v4
         if: success() || failure()
         with:
