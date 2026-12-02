@@ -2022,6 +2022,21 @@ prefilled whole, llama.cpp's form: `Qwen3TtsSynthesizer.InterleavedText` off) th
 code differs on a 0.0016 top-two margin. Greedy decoding of these 0.6B models settles into near silence in both engines (with and without the 1.05 repetition penalty), so the
 audio was compared only for length.
 
+The 1.7B pairs (#926; CustomVoice, Base and VoiceDesign, b12774 `convert_hf_to_gguf.py --outtype f32 [--mmproj]`, the CustomVoice and VoiceDesign mmprojs through
+`convert_qwen3tts_mmproj.py`; ~6.9 GB text + ~1.3 GB mmproj each): the 2048-wide talker reaches the 1024-wide code predictor through `a.gen.code.proj_in`
+(→ `qwen3_tts.code_predictor.projection.*`, the import's `small_to_mtp_projection`), and the code predictor's embedding table comes from its embeddings, not its first head.
+Every canonical weight equals the safetensors import's (799 CustomVoice / VoiceDesign, 875 Base; the 77 f16 tensors f16-rounded), the text rows the projected text
+embedding within 1.3e-7, the hyper-parameters all but the dialects; `instructions` is on for CustomVoice (talker width) and VoiceDesign (no speakers), off for Base (its
+projector's speaker encoder), the VoiceDesign projector has no speaker encoder (`The_large_gguf_pairs_map_onto_the_safetensors_weights`). Against qwen_tts 0.1.1 (CPU, f32):
+CustomVoice 1.7B with "ryan" and a speaking-style instruction (`make_qwen3_tts_reference.py`'s new instruction argument; `~/models/tts/qwen3-tts-ref-1.7b-customvoice`):
+prompt rows (with the instruction's) 5e-8, teacher forced over 40 frames 0 talker and 0 code-predictor disagreements, worst top logit 2.3e-2 (the safetensors import 2.4e-2),
+all 40 greedy frames identical (both). VoiceDesign and Base in-context cloning run `Qwen3TtsVariantTests`' cases `design-1.7b-gguf` / `base-1.7b-clone-gguf` on the
+`design-1.7b` / `base-1.7b-clone` references (regenerated on fedora-blackwell for #926: VoiceDesign "A calm, warm female voice speaking slowly and clearly.", Base cloning
+llamacpp-ref's `ryan-reference.wav` with its transcript): prompt and interleaved rows 4e-8 to 9e-8, speaker embedding 1.1e-6 and reference codes 752 of 752, 0 disagreements
+over 119 frames each (worst top logit 1.7e-2 / 2.6e-2, the safetensors import 1.7e-2 / 2.8e-2), greedy frames as the safetensors import's (VoiceDesign 7, up to its first
+near tie at frame 0; Base all 119), VoiceDesign decoded audio 1.7e-4 (f16 codec convolutions; the safetensors import 1.1e-6). Base's greedy continuation of that recording is
+near silence (RMS 1e-5) in the reference too.
+
 OmniVoice loading: the model folder is enough; the Hugging Face importer reports its `audio_tokenizer/` folder (the Higgs Audio v2 tokenizer, section 16) as the `vocoder`
 companion (fine-tunes that ship only `model.safetensors`, such as tokenaii/Replica-Harf-EG / -SA, use the base model's tokenizer as the omnivoice package does: the
 importer then takes k2-fsa/OmniVoice's `audio_tokenizer/` (pinned revision first) or eustlb/higgs-audio-v2-tokenizer from the Hugging Face cache, Studio's catalog installs
@@ -4043,7 +4058,7 @@ format has no importer; the same models import from the OpenAI checkpoints.
 | 4 | coqui/XTTS-v2 | Coqui | 2023-10-31 | 5.2M / 4.0k | PyTorch folder | verified, voice cloning (section 12); CPML non-commercial license |
 | 5 | ResembleAI/chatterbox | Resemble AI | 2025-04-24 | 2.5M / 1.9k | safetensors folder | verified, voice cloning |
 | 6 | SWivid/F5-TTS | SWivid | 2024-10-07 | 1.4M / 1.2k | safetensors | verified, voice cloning |
-| 7 | Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice (+ 0.6B-Base, 0.6B-CustomVoice, 1.7B-VoiceDesign, Qwen3-TTS-Tokenizer-12Hz) | Alibaba (Qwen) | 2026-01-21 | 1.17M (family 3.4M) / 2.2k | HF `qwen3_tts` (0.9-1.7 B), tokenizer `qwen3_tts_tokenizer_12hz` | 0.6B-CustomVoice verified (section 12; 1.7B-CustomVoice maps the same way, not run); **1.7B-Base, 0.6B-Base (voice cloning: ECAPA-TDNN speaker encoder, in-context prompt with the reference's frames, or the speaker embedding alone) and 1.7B-VoiceDesign (instructions) verified 2026-11-26** (section 12; there is no 0.6B-VoiceDesign) |
+| 7 | Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice (+ 0.6B-Base, 0.6B-CustomVoice, 1.7B-VoiceDesign, Qwen3-TTS-Tokenizer-12Hz) | Alibaba (Qwen) | 2026-01-21 | 1.17M (family 3.4M) / 2.2k | HF `qwen3_tts` (0.9-1.7 B), tokenizer `qwen3_tts_tokenizer_12hz` | 0.6B-CustomVoice verified (section 12); 1.7B-CustomVoice verified with an instruction from its llama.cpp GGUF pair and the safetensors import (#926, section 12); **1.7B-Base, 0.6B-Base (voice cloning: ECAPA-TDNN speaker encoder, in-context prompt with the reference's frames, or the speaker embedding alone) and 1.7B-VoiceDesign (instructions) verified 2026-11-26** (section 12; there is no 0.6B-VoiceDesign) |
 | 8 | openbmb/VoxCPM2 | OpenBMB | 2026-04-03 | 980k / 1.8k | safetensors (2.3 B, BF16; `audiovae.pth` 377 MB) | **verified (2026-11-19, section 12.3)**: MiniCPM-4 text-semantic and residual language models, local encoder and diffusion transformer over 4-frame AudioVAE latent patches, AudioVAE V2 (16 kHz in, 48 kHz out); voice design, cloning, continuation prompts, streaming; teacher forced against the official `voxcpm` 2.0.3 package with its noise: audio 113-116 dB SNR on CPU, Vulkan and CUDA; Apache 2.0 |
 | 9 | FunAudioLLM/Fun-CosyVoice3-0.5B-2512 | Alibaba (FunAudioLLM) | 2025-12 | n/a | PyTorch folder | verified, voice cloning |
 | 10 | fishaudio/drama-3 | Fish Audio | 2026-10-01 | 44k / 1.3k (Jmica GGUF community: 559k) | safetensors | not run: architecture not inspected; license to check |

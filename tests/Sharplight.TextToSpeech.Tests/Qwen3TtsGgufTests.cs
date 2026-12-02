@@ -33,17 +33,35 @@ public class Qwen3TtsGgufTests
 
     private static string BaseSafetensors => Path.Combine(Path.GetDirectoryName(TtsModels.Qwen3Tts)!, "Qwen3-TTS-12Hz-0.6B-Base");
 
+    /// <summary>The 1.7B pair of a release ("customvoice", "base", "voicedesign"); the VoiceDesign mmproj through <c>convert_qwen3tts_mmproj.py</c> like CustomVoice's.</summary>
+    private static string LargeText(string release) => Path.Combine(Folder, $"qwen3-tts-1.7b-{release}-f32.gguf");
+
+    private static string LargeProjector(string release) => Path.Combine(Folder, $"mmproj-qwen3-tts-1.7b-{release}-f32.gguf");
+
+    private static string LargeSafetensors(string release) => Path.Combine(Path.GetDirectoryName(TtsModels.Qwen3Tts)!, release switch
+    {
+        "customvoice" => "Qwen3-TTS-12Hz-1.7B-CustomVoice",
+        "base" => "Qwen3-TTS-12Hz-1.7B-Base",
+        _ => "Qwen3-TTS-12Hz-1.7B-VoiceDesign",
+    });
+
+    /// <summary>
+    /// The qwen_tts reference of the 1.7B CustomVoice model ("ryan", english, with a speaking-style instruction: <c>make_qwen3_tts_reference.py</c>' instruction
+    /// argument), laid out as <see cref="TtsModels.Qwen3TtsReference"/>.
+    /// </summary>
+    private static string LargeReference => Path.Combine(Path.GetDirectoryName(TtsModels.Qwen3Tts)!, "qwen3-tts-ref-1.7b-customvoice");
+
     private static void RequireFiles() => TtsModels.Require(Text, Projector, Path.Combine(TtsModels.Qwen3Tts, "model.safetensors"));
 
-    private static int[] Ints(string name) => MemoryMarshal.Cast<byte, int>(File.ReadAllBytes(Path.Combine(TtsModels.Qwen3TtsReference, name + ".bin"))).ToArray();
+    private static int[] Ints(string name, string? folder = null) => MemoryMarshal.Cast<byte, int>(File.ReadAllBytes(Path.Combine(folder ?? TtsModels.Qwen3TtsReference, name + ".bin"))).ToArray();
 
-    private static float[] Floats(string name) => MemoryMarshal.Cast<byte, float>(File.ReadAllBytes(Path.Combine(TtsModels.Qwen3TtsReference, name + ".bin"))).ToArray();
+    private static float[] Floats(string name, string? folder = null) => MemoryMarshal.Cast<byte, float>(File.ReadAllBytes(Path.Combine(folder ?? TtsModels.Qwen3TtsReference, name + ".bin"))).ToArray();
 
-    private static JsonElement Info() => JsonDocument.Parse(File.ReadAllText(Path.Combine(TtsModels.Qwen3TtsReference, "info.json"))).RootElement;
+    private static JsonElement Info(string? folder = null) => JsonDocument.Parse(File.ReadAllText(Path.Combine(folder ?? TtsModels.Qwen3TtsReference, "info.json"))).RootElement;
 
-    private static List<int[]> ReferenceFrames()
+    private static List<int[]> ReferenceFrames(string? folder = null)
     {
-        var codes = Ints("codes");
+        var codes = Ints("codes", folder);
         return [.. Enumerable.Range(0, codes.Length / 16).Select(f => codes.AsSpan(f * 16, 16).ToArray())];
     }
 
@@ -85,19 +103,47 @@ public class Qwen3TtsGgufTests
     /// the speakers' dialects (no table in the file).
     /// </summary>
     [Fact]
-    public void The_gguf_pair_maps_onto_the_safetensors_weights() => CompareWithSafetensors(Text, TtsModels.Qwen3Tts);
+    public void The_gguf_pair_maps_onto_the_safetensors_weights()
+    {
+        RequireFiles();
+        CompareWithSafetensors(Text, TtsModels.Qwen3Tts);
+    }
 
     /// <summary>The voice-cloning (Base) pair: the gen projector also carries the ECAPA speaker encoder and its mel filters.</summary>
     [Fact]
     public void The_base_gguf_pair_maps_onto_the_safetensors_weights()
     {
+        RequireFiles();
         TtsModels.Require(BaseText, Path.Combine(BaseSafetensors, "model.safetensors"));
         CompareWithSafetensors(BaseText, BaseSafetensors);
     }
 
-    private static void CompareWithSafetensors(string text, string safetensors)
+    /// <summary>
+    /// The 1.7B pairs: the talker (2048 wide) reaches the 1024-wide code predictor through its projection (<c>a.gen.code.proj_in</c>), the code predictor's
+    /// embedding table comes from its embeddings, not its first head. CustomVoice and VoiceDesign read instructions (the text GGUF infers it from the talker width
+    /// and the missing speakers), the Base pair does not (its projector has the speaker encoder). The VoiceDesign projector has no speaker encoder.
+    /// </summary>
+    [Theory]
+    [InlineData("customvoice", true)]
+    [InlineData("base", false)]
+    [InlineData("voicedesign", true)]
+    public void The_large_gguf_pairs_map_onto_the_safetensors_weights(string release, bool instructions)
     {
-        RequireFiles();
+        TtsModels.Require(LargeText(release), LargeProjector(release), Path.Combine(LargeSafetensors(release), "model.safetensors"));
+        Assert.Equal(LargeProjector(release), Importers.FindCompanions(LargeText(release))[AuxiliaryRoles.Mmproj]);
+        CompareWithSafetensors(LargeText(release), LargeSafetensors(release), (model, codec) =>
+        {
+            string a = Qwen3TtsAdapter.Architecture + ".";
+            Assert.Equal(instructions, model.Metadata[a + "instructions"]);
+            Assert.Equal(release == "base", model.Metadata[a + "interleaved_text"]);
+            Assert.Contains(a + "code_predictor.projection.weight", model.Weights.Keys);
+            Assert.Equal(release == "base", model.Weights.Keys.Any(k => k.StartsWith("speaker_encoder.", StringComparison.Ordinal)));
+            Assert.Equal(release == "customvoice", ((Array)model.Metadata[a + "speakers"]).Length > 0);
+        });
+    }
+
+    private static void CompareWithSafetensors(string text, string safetensors, Action<ModelSource, ModelSource>? check = null)
+    {
         var (ggufModel, ggufCodec) = Qwen3TtsAdapter.Combine(Importers.OpenSet(text));
         var (hfModel, hfCodec) = Qwen3TtsAdapter.Combine(Importers.OpenSet(safetensors));
         try
@@ -193,6 +239,7 @@ public class Qwen3TtsGgufTests
             }
 
             Assert.True(differences.Count == 0, string.Join("; ", differences));
+            check?.Invoke(ggufModel, ggufCodec);
         }
         finally
         {
@@ -286,25 +333,57 @@ public class Qwen3TtsGgufTests
         }
     }
 
-    /// <summary>The GGUF pair's tokens, voices, languages and prompt rows are the reference's (the prompt within the folded text rows' rounding).</summary>
-    [Fact]
-    public void Prompt_matches_the_reference()
+    /// <summary>
+    /// The CustomVoice cases against the qwen_tts references: "0.6b" (the GGUF pair, no instructions), "1.7b" (the GGUF pair with a speaking-style instruction),
+    /// "1.7b-safetensors" (the same reference on the safetensors import, which tells the GGUF mapping's share of an error from the model's).
+    /// </summary>
+    private static (string Model, string Reference) CustomVoiceCase(string @case)
     {
-        RequireFiles();
-        TtsModels.Require(Path.Combine(TtsModels.Qwen3TtsReference, "prompt.bin"));
-        using var model = LoadGguf(false);
+        var (model, reference) = @case switch
+        {
+            "0.6b" => (Text, TtsModels.Qwen3TtsReference),
+            "1.7b" => (LargeText("customvoice"), LargeReference),
+            _ => (LargeSafetensors("customvoice"), LargeReference),
+        };
+        switch (@case)
+        {
+            case "0.6b":
+                RequireFiles();
+                break;
+            case "1.7b":
+                TtsModels.Require(model, LargeProjector("customvoice"));
+                break;
+            default:
+                TtsModels.Require(Path.Combine(model, "model.safetensors"));
+                break;
+        }
+
+        return (model, reference);
+    }
+
+    /// <summary>The GGUF pair's tokens, voices, languages, instruction and prompt rows are the reference's (the prompt within the folded text rows' rounding).</summary>
+    [Theory]
+    [InlineData("0.6b")]
+    [InlineData("1.7b")]
+    [InlineData("1.7b-safetensors")]
+    public void Prompt_matches_the_reference(string @case)
+    {
+        var (path, folder) = CustomVoiceCase(@case);
+        TtsModels.Require(Path.Combine(folder, "prompt.bin"));
+        using var model = TtsModels.Load(TtsModels.Open(false), path);
         using var synthesizer = (Qwen3TtsSynthesizer)TtsModels.Synthesizer(model);
         Assert.Contains("ryan", synthesizer.Voices);
         Assert.Contains("english", synthesizer.Languages);
-        Assert.False(synthesizer.AcceptsInstructions);
-        var info = Info();
+        var info = Info(folder);
+        string? instruction = info.TryGetProperty("instruction", out var i) ? i.GetString() : null;
+        Assert.Equal(@case != "0.6b", synthesizer.AcceptsInstructions);
         string text = info.GetProperty("text").GetString()!;
         Assert.Equal(info.GetProperty("input_ids").EnumerateArray().Select(v => v.GetInt32()), synthesizer.TokensFor(text));
-        var prompt = synthesizer.PromptFor(text, info.GetProperty("speaker").GetString(), info.GetProperty("language").GetString());
-        var reference = Floats("prompt");
+        var prompt = synthesizer.PromptFor(text, info.GetProperty("speaker").GetString(), info.GetProperty("language").GetString(), instruction);
+        var reference = Floats("prompt", folder);
         Assert.Equal(reference.Length, prompt.Length);
         double error = RelativeRms(prompt, reference);
-        ParityReport.Write($"Qwen3-TTS GGUF prompt rows: relative RMS {error:E2}");
+        ParityReport.Write($"Qwen3-TTS GGUF prompt rows ({@case}): {info.GetProperty("prompt_rows").GetInt32()} rows, relative RMS {error:E2}");
         Assert.True(error < 1e-2, $"relative RMS {error:E2}");
     }
 
@@ -312,25 +391,29 @@ public class Qwen3TtsGgufTests
     /// Along the reference's frames the GGUF pair's talker and code predictor choose the reference's codes unless its margin is small, and greedy decoding follows the
     /// reference's frames up to its first near tie.
     /// </summary>
-    [Fact]
-    public void Logits_and_greedy_frames_match_the_reference()
+    [Theory]
+    [InlineData("0.6b")]
+    [InlineData("1.7b")]
+    [InlineData("1.7b-safetensors")]
+    public void Logits_and_greedy_frames_match_the_reference(string @case)
     {
-        RequireFiles();
-        TtsModels.Require(Path.Combine(TtsModels.Qwen3TtsReference, "codes.bin"));
-        using var model = LoadGguf(false);
+        var (path, folder) = CustomVoiceCase(@case);
+        TtsModels.Require(Path.Combine(folder, "codes.bin"));
+        using var model = TtsModels.Load(TtsModels.Open(false), path);
         using var synthesizer = (Qwen3TtsSynthesizer)TtsModels.Synthesizer(model);
-        var info = Info();
+        var info = Info(folder);
         string text = info.GetProperty("text").GetString()!;
         var options = new SpeechSynthesisOptions
         {
             Voice = info.GetProperty("speaker").GetString(), Language = info.GetProperty("language").GetString(), NormalizeText = false,
+            Instructions = info.TryGetProperty("instruction", out var i) ? i.GetString() : null,
             Sampling = new SamplingOptions { Temperature = 0f, RepetitionPenalty = 1.05f, RepetitionWindow = 8192 },
         };
-        var frames = ReferenceFrames();
-        var top2 = Ints("top2_ids");
-        var top2Values = Floats("top2_values");
-        var predictorTop2 = Ints("cp_top2_ids");
-        var predictorValues = Floats("cp_top2_values");
+        var frames = ReferenceFrames(folder);
+        var top2 = Ints("top2_ids", folder);
+        var top2Values = Floats("top2_values", folder);
+        var predictorTop2 = Ints("cp_top2_ids", folder);
+        var predictorValues = Floats("cp_top2_values", folder);
         int step = 0;
         int hard = 0;
         int predictorHard = 0;
@@ -361,7 +444,7 @@ public class Qwen3TtsGgufTests
         }
 
         Assert.Equal(frames.Count + 1, step);
-        ParityReport.Write($"Qwen3-TTS GGUF cpu: teacher forced over {frames.Count} frames, talker disagreements {hard}, code predictor {predictorHard}, worst top logit error {worst:E2}");
+        ParityReport.Write($"Qwen3-TTS GGUF cpu ({@case}): teacher forced over {frames.Count} frames, talker disagreements {hard}, code predictor {predictorHard}, worst top logit error {worst:E2}");
         Assert.Equal(0, hard);
         Assert.Equal(0, predictorHard);
         Assert.True(worst < 0.1, $"worst top logit error {worst:E2}");
@@ -380,7 +463,7 @@ public class Qwen3TtsGgufTests
             tie++;
         }
 
-        ParityReport.Write($"Qwen3-TTS GGUF cpu: greedy frames {greedy.Count} (reference {frames.Count}), identical prefix {same}, first reference near tie at frame {tie}");
+        ParityReport.Write($"Qwen3-TTS GGUF cpu ({@case}): greedy frames {greedy.Count} (reference {frames.Count}), identical prefix {same}, first reference near tie at frame {tie}");
         Assert.True(same >= tie, $"greedy frames diverge at {same}, before the reference's first near tie at {tie}");
     }
 
