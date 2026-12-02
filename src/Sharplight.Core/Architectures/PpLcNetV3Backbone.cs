@@ -9,6 +9,8 @@ namespace Sharplight.Architectures;
 /// <c>{prefix}blocks.{s}.{l}.pw</c> convolution (the k x k, 1 x 1 and identity branches with their batch norms and the learnable affine block summed into one
 /// <c>.weight</c> / <c>.bias</c>), each followed by hard-swish and the activation's learnable affine block (<c>.act_scale</c>, <c>.act_bias</c>, [1]) except a
 /// depthwise layer with the plain stride 2, and an optional squeeze-and-excitation <c>{prefix}blocks.{s}.{l}.se.{0,1}</c> (ReLU, hard-sigmoid) between them.
+/// The original PP-LCNet (the text-line orientation classifier, #806) is the same network with plain convolutions: hard-swish without an affine block
+/// (no <c>.act_scale</c> weights) after every layer, the stem's included (<c>activatedStem</c>).
 /// </summary>
 internal static class PpLcNetV3Backbone
 {
@@ -40,9 +42,15 @@ internal static class PpLcNetV3Backbone
     /// <param name="image">The input [1, 3, H, W].</param>
     /// <param name="prefix">Weight name prefix.</param>
     /// <param name="layout">The layers of each block.</param>
-    public static Value[] Build(GraphBuilder b, Value image, string prefix, Layer[][] layout)
+    /// <param name="activatedStem">Whether hard-swish follows the stem (PP-LCNet; PP-LCNetV3's stem has no activation).</param>
+    public static Value[] Build(GraphBuilder b, Value image, string prefix, Layer[][] layout, bool activatedStem = false)
     {
         var x = Conv(b, image, prefix + "stem", (2, 2), 1);
+        if (activatedStem)
+        {
+            x = Activate(b, x, prefix + "stem");
+        }
+
         var outputs = new Value[layout.Length];
         for (int s = 0; s < layout.Length; s++)
         {
@@ -74,9 +82,11 @@ internal static class PpLcNetV3Backbone
         return outputs;
     }
 
-    // Hard-swish, then the activation's learnable affine block.
+    // Hard-swish, then the activation's learnable affine block where the layer has one.
     private static Value Activate(GraphBuilder b, Value x, string name)
-        => b.Add(b.Mul(b.Unary("HardSwish", x), b.Weight(name + ".act_scale")), b.Weight(name + ".act_bias"));
+        => b.TryWeight(name + ".act_scale") is { } scale
+            ? b.Add(b.Mul(b.Unary("HardSwish", x), scale), b.Weight(name + ".act_bias"))
+            : b.Unary("HardSwish", x);
 
     /// <summary>A convolution with a bias; the padding is half the kernel per axis, the kernel taken from the weight.</summary>
     internal static Value Conv(GraphBuilder b, Value x, string name, (int H, int W) stride, int groups)

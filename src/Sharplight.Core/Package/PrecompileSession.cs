@@ -171,19 +171,63 @@ internal sealed class PrecompileSession : IDisposable
             _options.Log?.Invoke($"Already stored: {set}");
         }
 
+        var sets = WithStoredCode(write);
         if (write.Count > 0)
         {
             Report("", "", PrecompileStage.Writing, $"Writing {write.Count} artifact set(s) into {_path}");
-            ModelPackage.AddArtifacts(_path, write.Select(set => set.ToArtifactSet()));
+            ModelPackage.AddArtifacts(_path, sets.Select(s => s.Set));
         }
 
-        foreach (var set in write)
+        foreach (var (set, artifacts, kept) in sets)
         {
-            _options.Log?.Invoke($"Stored {set}");
+            _options.Log?.Invoke(kept == 0 ? $"Stored {set}" : $"Stored {set} with {kept} entries of the stored set kept ({artifacts.Entries.Count} in all)");
         }
 
         return new PackagePrecompileReport(_path, [.. _results], [.. _skipped], [.. write.Select(s => ArtifactDescriptor.Format(s.Descriptor))], unchanged,
             write.Sum(s => s.TotalBytes), new FileInfo(_path).Length, _stopwatch.Elapsed);
+    }
+
+    /// <summary>
+    /// The artifact sets to write for <paramref name="write"/>. A portable (code-tier) set whose descriptor equals a stored set's keeps
+    /// the stored entries it lacks (union, the new bytes win), so precompiling the same package for other load sizes (<c>--ctx</c>,
+    /// <c>--slots</c>, other graphs) adds kernels instead of replacing them (#857): its entries are content addressed (<c>kernel/&lt;hash&gt;</c>
+    /// of compiler, source, entry point, target and macros), so an entry of an earlier run is still correct. Device code keeps the replace
+    /// semantics: single-blob sets (Metal's binary archive, Vulkan's pipeline cache) must hold one session's content (#736).
+    /// </summary>
+    private List<(CodeSet Code, CompilationCache Set, int Kept)> WithStoredCode(List<CodeSet> write)
+    {
+        var ids = write.Where(s => s is PortableCodeSet).Select(s => s.Id).ToHashSet(StringComparer.Ordinal);
+        var stored = new Dictionary<string, CompilationCache>(StringComparer.Ordinal);
+        if (ids.Count > 0)
+        {
+            // Oldest first: the last set with an id is the one a load reads.
+            foreach (var set in ModelPackage.ReadArtifactSets(_path, ids.Contains))
+            {
+                stored[ArtifactDescriptor.Id(set.Descriptor)] = set;
+            }
+        }
+
+        var result = new List<(CodeSet, CompilationCache, int)>();
+        foreach (var code in write)
+        {
+            var artifacts = code.ToArtifactSet();
+            int kept = 0;
+            if (code is PortableCodeSet && stored.TryGetValue(code.Id, out var old))
+            {
+                foreach (var (key, data) in old.Entries)
+                {
+                    if (!code.Entries.ContainsKey(key))
+                    {
+                        artifacts.Put(key, data);
+                        kept++;
+                    }
+                }
+            }
+
+            result.Add((code, artifacts, kept));
+        }
+
+        return result;
     }
 
     public void Dispose()
@@ -311,7 +355,8 @@ internal sealed class PrecompileSession : IDisposable
     /// Whether the package already holds <paramref name="set"/>: everything was served from the stored sets, or the newest stored set
     /// with the same descriptor has every entry with the same bytes. Keys alone are not enough: portable code is content addressed
     /// (<c>kernel/&lt;hash&gt;</c>), but device code such as Metal's binary archive or Vulkan's pipeline cache keeps one key whose content
-    /// changes with the session's options, graphs and kernels (#736). Writing a set replaces the stored set with its descriptor id.
+    /// changes with the session's options, graphs and kernels (#736). Writing a device set replaces the stored set with its descriptor id; a
+    /// portable set is merged with it (<see cref="WithStoredCode"/>).
     /// </summary>
     private static bool IsStored(CodeSet set, ICompilationCacheStore? stored)
     {

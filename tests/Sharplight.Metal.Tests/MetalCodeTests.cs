@@ -60,12 +60,13 @@ public sealed class MetalCodeTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ProfileDeviceCompilesEveryKernelOfATransformerBlock(bool simdgroupMatrix)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ProfileDeviceCompilesEveryKernelOfATransformerBlock(bool simdgroupMatrix, bool tensorOps)
     {
         var provider = new MetalProvider();
-        var profile = Profile(simdgroupMatrix);
+        var profile = Profile(simdgroupMatrix, tensorOps);
         Assert.True(provider.CanCompileFor(profile));
 
         var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(profile, Workload), TestContext.Current.CancellationToken);
@@ -84,8 +85,46 @@ public sealed class MetalCodeTests
 
         var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).ToList();
         Assert.All(sources, source => Assert.StartsWith(SlangCompiler.MetalThreadsHeader, source));
-        // The prefill matmuls take the 8x8 subgroup-matrix GEMM exactly when the profile has simdgroup matrices.
-        Assert.Equal(simdgroupMatrix, sources.Any(source => source.Contains("simdgroup_multiply_accumulate", StringComparison.Ordinal)));
+        // The prefill matmuls take the 8x8 subgroup-matrix GEMM exactly when the profile has simdgroup matrices, and multiply on Metal 4
+        // tensor operations (matmul2d, compiled at language version 4.0) exactly when it also has matrix_tensor_ops.
+        var gemms = sources.Where(source => source.Contains("gemm_sg", StringComparison.Ordinal)).ToList();
+        Assert.Equal(simdgroupMatrix, gemms.Count > 0);
+        Assert.All(gemms, source => Assert.Equal(tensorOps, source.Contains("mpp::tensor_ops::matmul2d", StringComparison.Ordinal)));
+        Assert.All(gemms, source => Assert.Equal(tensorOps, MetalTensorOps.Uses(source)));
+        Assert.All(gemms, source => Assert.Equal(!tensorOps, source.Contains("simdgroup_multiply_accumulate", StringComparison.Ordinal)));
+        Assert.Equal(tensorOps, sources.Any(MetalTensorOps.Uses));
+    }
+
+    [Theory]
+    [InlineData(100, 1)]    // partial token tile, output widths that are not multiples of 128, no K split
+    [InlineData(70, 4096)]  // two token tiles of a long K: split-K partials and their reduction
+    public void TensorOpsGemmMatchesTheSimdgroupMatrixGemm(int rows, int longK)
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
+        var provider = new MetalProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No usable Metal device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.MatrixTensorOps), "The device has no Metal 4 tensor operations on matrix units.");
+
+        var simdgroup = new DeviceOptions();
+        simdgroup.DisabledFeatures.Add(DeviceFeatures.MatrixTensorOps);
+        var expected = RunMatMuls(provider.OpenDevice(info, simdgroup), rows, longK, out var expectedSources);
+        var actual = RunMatMuls(provider.OpenDevice(info), rows, longK, out var actualSources);
+
+        Assert.DoesNotContain(expectedSources, MetalTensorOps.Uses);
+        Assert.Contains(actualSources, source => source.Contains("gemm_sg", StringComparison.Ordinal) && MetalTensorOps.Uses(source));
+        foreach (var name in expected.Keys)
+        {
+            float[] e = expected[name], a = actual[name];
+            Assert.Equal(e.Length, a.Length);
+            double scale = Math.Sqrt(e.Average(v => (double)v * v));
+            Assert.True(scale > 0.1, $"{name}: rms {scale}");
+            for (int i = 0; i < e.Length; i++)
+            {
+                // Both multiply f16 copies of the rows with f32 sums; only the summation order differs.
+                Assert.True(Math.Abs(e[i] - a[i]) <= 2e-3 * scale, $"{name}[{i}] (row {i / (e.Length / rows)}): {a[i]} vs {e[i]} (rms {scale})");
+            }
+        }
     }
 
     [Theory]
@@ -660,8 +699,74 @@ public sealed class MetalCodeTests
         }
     }
 
+    /// <summary>
+    /// Runs matmuls of <paramref name="rows"/> rows over q4_0, q4_K, q8_0 and f16 weights whose output widths are not all multiples of the
+    /// 128-row tile (and one over K = <paramref name="longK"/> when it is above 1) and returns their outputs and the device's MSL sources.
+    /// </summary>
+    private static Dictionary<string, float[]> RunMatMuls(IComputeDevice device, int rows, int longK, out List<string> sources)
+    {
+        using (device)
+        {
+            const int Hidden = 512;
+            var tg = new TG("metal-gemm");
+            var x = tg.InF("x", TG.T, Hidden);
+            var widths = new (string Name, DataType Type, int N)[] { ("q4_0", DataType.Q4_0, 200), ("q4_k", DataType.Q4_K, 384), ("q8_0", DataType.Q8_0, 136), ("f16", DataType.F16, 256) };
+            foreach (var (name, type, n) in widths)
+            {
+                tg.B.Output(name, tg.B.MatMul(x, tg.RandW(name, type, 0.3f, n, Hidden)));
+            }
+
+            if (longK > 1)
+            {
+                var wide = tg.InF("wide", TG.T, longK);
+                tg.B.Output("long", tg.B.MatMul(wide, tg.RandW("long", DataType.Q4_K, 0.05f, 256, longK)));
+            }
+
+            var graph = tg.B.Build();
+            var compiled = new System.Collections.Concurrent.ConcurrentBag<string>();
+            ((MetalDevice)device).InvalidSourceFor = kernel =>
+            {
+                compiled.Add(System.Text.Encoding.UTF8.GetString(kernel.Code));
+                return false;
+            };
+            {
+                using var model = CompiledModel.Compile(graph, new PlacementOptions
+                {
+                    Devices = [new DeviceSlot { Device = device }],
+                    Compile = new CompileOptions { MaxTokens = 128, ContextLength = 256 },
+                    ReservePerDevice = 0,
+                });
+                foreach (var input in graph.Inputs)
+                {
+                    int width = (int)input.Shape[1].Fixed;
+                    var data = new float[rows * width];
+                    for (int i = 0; i < data.Length; i++)
+                    {
+                        data[i] = MathF.Sin(i * 0.37f + width);
+                    }
+
+                    model.SetInput(input, System.Runtime.InteropServices.MemoryMarshal.AsBytes(data.AsSpan()));
+                }
+
+                var parameters = new RunParameters();
+                parameters.Symbols["T"] = rows;
+                model.Run(parameters);
+                var outputs = new Dictionary<string, float[]>();
+                foreach (var (name, output) in graph.Outputs)
+                {
+                    var values = new float[rows * (int)output.Shape[1].Fixed];
+                    model.GetOutput<float>(name, values);
+                    outputs[name] = values;
+                }
+
+                sources = [.. compiled];
+                return outputs;
+            }
+        }
+    }
+
     /// <summary>The profile of an Apple GPU as the provider reports it.</summary>
-    private static DeviceProfile Profile(bool simdgroupMatrix) => new()
+    private static DeviceProfile Profile(bool simdgroupMatrix, bool tensorOps = false) => new()
     {
         Provider = "metal",
         Name = "Apple GPU (profile)",
@@ -670,7 +775,9 @@ public sealed class MetalCodeTests
         CodeTarget = "metal",
         SubgroupSize = 32,
         MaxSharedMemory = 32768,
-        Features = simdgroupMatrix ? [DeviceFeatures.Float16, DeviceFeatures.SubgroupOps, DeviceFeatures.MatrixF16Small, DeviceFeatures.IntDot] : [DeviceFeatures.Float16, DeviceFeatures.SubgroupOps],
+        Features = simdgroupMatrix
+            ? [DeviceFeatures.Float16, DeviceFeatures.SubgroupOps, DeviceFeatures.MatrixF16Small, DeviceFeatures.IntDot, .. tensorOps ? new[] { DeviceFeatures.MatrixTensorOps } : []]
+            : [DeviceFeatures.Float16, DeviceFeatures.SubgroupOps],
         ConcurrentWorkgroups = 64,
     };
 

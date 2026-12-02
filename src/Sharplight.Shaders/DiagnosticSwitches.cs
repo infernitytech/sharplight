@@ -29,6 +29,8 @@ namespace Sharplight.Shaders;
 /// q8_1 rows the norm wrote (decode steps).</item>
 /// <item><c>SHARPLIGHT_NO_INT_DOT_EPILOGUE=1</c>: run the elementwise group consuming a matmul of int-dot weights (activation, gates)
 /// as its own launch instead of in the int-dot matvec's store.</item>
+/// <item><c>SHARPLIGHT_GEMM_TM=0</c>: devices with Metal 4 tensor operations (<c>matrix_tensor_ops</c>) run the 8x8 prefill GEMM's products on
+/// simdgroup matrices instead of <c>matmul2d</c> (#717).</item>
 /// <item><c>SHARPLIGHT_GEMM_SG=0</c>: devices with only 8x8 subgroup matrices (Metal) run prefill matmuls on the SIMT GEMM instead of
 /// <c>gemm_sg</c>.</item>
 /// <item><c>SHARPLIGHT_NO_BIAS_FOLD=1</c>: do not add matmul biases in the single-row matvec's store.</item>
@@ -176,10 +178,19 @@ internal static class DiagnosticSwitches
     /// <summary>False (<c>SHARPLIGHT_GEMM_SG=0</c>) when devices with 8x8 subgroup matrices keep the SIMT GEMM for prefill.</summary>
     public static bool SmallMatrixGemm { get; } = Read("SHARPLIGHT_GEMM_SG") != "0";
 
+    /// <summary>False (<c>SHARPLIGHT_GEMM_TM=0</c>) when <c>gemm_sg</c> keeps its simdgroup-matrix products on devices with tensor operations.</summary>
+    public static bool TensorOpsGemm { get; } = Read("SHARPLIGHT_GEMM_TM") != "0";
+
     public static string? DumpKernelsDirectory { get; } = Read("SHARPLIGHT_DUMP_KERNELS");
 
     /// <summary>Idle time after which a compile worker releases its Slang global session; negative = never (#640).</summary>
     public static int CompileIdleMilliseconds { get; } = int.Parse(Read("SHARPLIGHT_COMPILE_IDLE_MS") ?? "5000", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// True (<c>SHARPLIGHT_KERNEL_COMPILER=off</c>) when the process acts as if Slang were missing (Android, #798): only stored kernels run
+    /// (<see cref="KernelCompiler"/>).
+    /// </summary>
+    public static bool NoKernelCompiler { get; } = Read("SHARPLIGHT_KERNEL_COMPILER") is "off" or "0";
 
     /// <summary>Degree of parallelism of kernel compilation.</summary>
     public static int CompileThreads { get; } = int.Parse(Read("SHARPLIGHT_COMPILE_THREADS") ?? Math.Clamp(Environment.ProcessorCount / 2, 2, 8).ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);

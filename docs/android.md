@@ -14,8 +14,8 @@ What exists, and what has been checked where:
 | big.LITTLE | `CpuTopology.PerformanceCpus`: the allowed CPUs with ≥ 0.5 of the fastest one's `cpu_capacity` (≥ 0.75 of its `cpuinfo_max_freq` where the kernel has no capacities). On Arm64 the default thread count is their number (`CpuParallel.DefaultThreads`), the pin order puts them first, and the CPU device reports `performance_cores`. Unit-tested on recorded sysfs values, not measured on a phone. |
 | Vulkan loader | `VulkanLibrary.Resolve` loads `libvulkan.so` on Android (`SHARPLIGHT_VULKAN_LIBRARY` overrides). |
 | Vulkan mobile profiles | `vulkan:android-adreno` / `-adreno-wave128` / `-mali` / `-xclipse` / `-powervr` (#710, see "Vulkan mobile profiles" below): compile-only, checked without a phone. |
-| Build | C API as a NativeAOT `linux-bionic-arm64` / `linux-bionic-x64` library, packaged and checked in CI (`.github/workflows/android.yml`, #708, "Build" below): CPU smoke test and LLM / ONNX outputs equal to the desktop's, in Android's user space on arm64 and x64 and on an x86_64 emulator. .NET for Android apps reference the `net11.0` packages as they are. No Vulkan kernel compiler on the device (#798). |
-| Sample app | `samples/android/Sharplight.AndroidSample` (#709, "Sample app" below): mnist-12 (ONNX) on a drawn digit and SmolLM2-135M-Instruct chat on the CPU provider, with the CPU device's capabilities and tok/s. Built in CI as a universal APK, self-test on the x86_64 emulator; not yet run on a phone. |
+| Build | C API as a NativeAOT `linux-bionic-arm64` / `linux-bionic-x64` library, packaged and checked in CI (`.github/workflows/android.yml`, #708, "Build" below): CPU smoke test and LLM / ONNX outputs equal to the desktop's, in Android's user space on arm64 and x64 and on an x86_64 emulator. .NET for Android apps reference the `net11.0` packages as they are. No Vulkan kernel compiler on the device: precompiled packages only (#798, "Vulkan kernels on the device" below). |
+| Sample app | `samples/android/Sharplight.AndroidSample` (#709, "Sample app" below): mnist-12 (ONNX) on a drawn digit and SmolLM2-135M-Instruct chat on the CPU provider, with the CPU device's capabilities and tok/s. Built in CI as a universal APK; the self-test passes on the x86_64 emulator (#807: `v128`, 11.2 tok/s); not yet run on a phone. |
 | NPU | Not started. |
 
 Unchanged on purpose: the MoE experts-on-disk readers stay Linux-only (`io_uring` is blocked by Android's app seccomp policy, the
@@ -48,7 +48,7 @@ Two routes, both checked in #708:
   API 24 (Android 7.0) and names itself (`-soname libSharplight.Native.so`, `Sharplight.Native.csproj`): bionic's linker resolves the
   exports' version `V1.0` by the SONAME, and ILC writes none ("cannot find libSharplight.Native.so from verneed[0]" without it).
   `packaging/c-api/package.sh linux-bionic-arm64 ...` packages it without Slang (the publish brings linux-arm64's glibc Slang through the RID
-  fallback, which cannot load on Android; Vulkan therefore has no kernel compiler on the device, #798), and checks the NEEDED list, the
+  fallback, which cannot load on Android; Vulkan therefore has no kernel compiler on the device, see "Vulkan kernels on the device"), and checks the NEEDED list, the
   SONAME and that no glibc symbol version is referenced. In this build `OperatingSystem.IsLinux()` is true and `IsAndroid()` false.
 - **.NET for Android apps (`net11.0-android`):** reference the `net11.0` packages as they are; no Android target framework of their own is
   needed. A `dotnet new android` app (min API 24) referencing Core, Cpu, Vulkan and the GGUF / ONNX importers builds an android-arm64 APK in
@@ -116,7 +116,8 @@ First CI runs (#797; runs 46830241643 and 46831253133 of main, GitHub's ubuntu-2
   SmolLM2's 32 greedy ids in 53.1 s ("The capital of France is Paris. Paris is the largest city in France ..."), mnist-12 33 ms,
   squeezenet1.1-7 1143 ms (argmaxes 5 and 418, as the desktop's).
 - **sample app:** the APK publish failed: its global `-warnaserror` turned the engine libraries' nullable / cref warnings into errors.
-  The sample's csproj now sets `TreatWarningsAsErrors` for its own code instead.
+  The sample's csproj now sets `TreatWarningsAsErrors` for its own code instead. In run 46833556079 (#807) the publish passed (2:42 min,
+  31 MB APK with `lib/arm64-v8a` and `lib/x86_64`) and the emulator's self-test passed in 21 s (results in "Sample app" below).
 
 ## Sample app
 
@@ -153,8 +154,78 @@ command line breaks the build (the global property reaches the libraries); chang
 `tools/android-check/sample-app.sh APK OUT_DIR` installs the APK, pushes the models (`SAMPLE_ONNX`, `SAMPLE_LLM`), runs the self-test and
 requires the digit 7 and "Paris" in the reply. android.yml's `sample` job builds the APK (artifact `android-sample-apk`), the emulator job
 runs the script before the C API checks. The same classes on the desktop (Ryzen 9 9950X, avx512vnni): the 7 at p = 1.000 in 38 ms,
-"The capital of France is Paris." (7 tokens, 174 ms to the first). Not run on a device yet: the local emulator segfaults on
-fedora-blackwell's kernel, so the first result is the CI emulator's; phones are #711.
+"The capital of France is Paris." (7 tokens, 174 ms to the first). The local emulator segfaults on fedora-blackwell's kernel, so the
+device numbers so far are the CI emulator's; phones are #711.
+
+**On the CI emulator** (#807, run 46833556079 of main: `sdk_gphone64_x86_64`, Android 15 / API 35, 2 vCPUs, 4 GB, KVM on an
+ubuntu-24.04 runner; notice `android-check sample app`):
+
+| | |
+|---|---|
+| CPU device | `isa=v128` (the emulator's virtual CPU lacks the x86-64-v3 sets, see "First CI runs"), `threads=2`, `performance_cores=?` (no `cpu_capacity` in sysfs), `IsAndroid()` true |
+| mnist-12 | the drawn 7 at p = 0.9999, 244.8 ms (first run in the process, CoreCLR JIT included) |
+| SmolLM2-135M-Instruct Q8_0 | "The capital of France is Paris." (7 tokens, ids `504,3575,282,4649,314,7042,30`), 1283 ms to the first token, 11.2 tok/s decode |
+| whole self-test step | 21 s including install, model push and app start |
+
+`adb push` into `/sdcard/Android/data/dev.sharplight.sample/files` works on API 35 as the shell user (no push warning), so the app
+downloaded nothing. These are emulated x86_64 cores at the `v128` tier, not a phone's (`neondot`) numbers.
+
+## Vulkan kernels on the device
+
+The Vulkan provider compiles its kernels at run time with Slang (`libslang-compiler`). Slang ships no Android (bionic) build, so on a phone
+**the Vulkan provider runs precompiled kernels only** (#798). Decided against building Slang for android-arm64 with the NDK for now: its
+linux-arm64 libraries are 40 MB (`libslang-compiler.so` 30.5 MB + `libslang-glslang.so` 9.6 MB, more than the whole sample APK with two ABIs),
+Slang has no Android target in its releases or CI to build on, and a phone gains nothing from compiling what a desktop can compile for its GPU
+class ahead of time (#710 profiles). Revisit when Slang ships Android binaries or real phones (#711, #749) show that profile packages miss
+kernels.
+
+What happens without the compiler (`KernelCompiler` in Sharplight.Shaders: probed once by the same resolution as the compiler's own imports,
+the C API's "next to this library" included):
+
+- Kernels a package holds (the SPIR-V code tier of `sharplight-convert precompile x.slm --profile vulkan:android-adreno|android-adreno-wave128|android-mali|android-xclipse|android-powervr`,
+  or of a profile exported from the device) and kernels in the artifact store load as everywhere: the code tier is binary-free, the driver
+  builds the pipelines.
+- Any other kernel fails the load with `KernelCompilerUnavailableException`: "Kernel `<file>:<entry>` (SpirV) is not among the model's
+  precompiled kernels, and this process cannot compile kernels: Slang (`libslang-compiler.so`) is not next to the Sharplight libraries nor
+  on the library search path. Without a kernel compiler the Vulkan provider runs only precompiled kernels: precompile the model for this
+  GPU's class, e.g. `sharplight-convert precompile <model>.slm --profile vulkan:android-adreno|...` ... with the context length and slots it
+  is loaded with (--ctx, --slots: kernels depend on them), and load the .slm; GGUF, ONNX and Hugging Face files need the compiler." So a
+  GGUF / ONNX file on the Vulkan provider of a phone fails at load with that message; the CPU provider runs it. A package precompiled for
+  another class (other subgroup size, without `fp16`, ...) fails the same way, and so does one precompiled for other sizes (below; precompile
+  once per size the app loads with, the runs add up).
+  The CLI tools print it as `error: <message>` (exit code 2); the C API returns it from the load (`SHARPLIGHT_ERROR_INTERNAL`, the message
+  in `error`, starting with `KernelCompilerUnavailableException:`).
+- The provider stays available (it can run packages); its availability reason says so: "Vulkan 1.3, 1 usable device(s); no kernel compiler
+  (...): runs precompiled kernels only (sharplight-convert precompile --profile vulkan:android-*)". The C API logs "No kernel compiler: ...;
+  GPU providers run only precompiled kernels." at information level when the engine is created.
+
+`SHARPLIGHT_KERNEL_COMPILER=off` makes a desktop process behave the same (Slang present but not used), to check packages without a phone:
+`NoKernelCompilerTests` (no device) and `TwoStagePrecompilationTests.WithoutAKernelCompilerOnlyPrecompiledKernelsRun` (any Vulkan device:
+lavapipe, MoltenVK; a profile's SPIR-V code tier runs with no compile, an empty one fails with the hint) cover it.
+
+**Checked end to end on Linux lavapipe (#848, fedora-blackwell, Mesa llvmpipe 256 bits: subgroup 8, `fp16`, `int_dot`; empty
+`SHARPLIGHT_COMPILATION_CACHE`).** Both tests above pass there (`DeviceStageProducesKernelBinaries...` / `DamagedForeign...` skip: no
+`VK_KHR_pipeline_binary`). With SmolLM2-135M Q8_0 (the C API smoke model):
+
+- `sharplight-convert convert` → `profile --device vulkan:0 -o lvp.json` → `precompile x.slm --profile lvp.json` stores 104 SPIR-V
+  kernels (2.2 MiB, 6 s). `sharplight x.slm --provider vulkan -p ... -n 32 --trace` then gives the same 32 greedy ids as the GGUF with Slang,
+  both with `SHARPLIGHT_KERNEL_COMPILER=off` and with the CLI's `libslang-*` files deleted (the real probe; `--devices` shows the reason
+  "Slang (libslang-compiler.so) is not next to the Sharplight libraries nor on the library search path"), on the session path and on the
+  plain `-p` path.
+- The GGUF fails at load with the message (first missing kernel `data.slang:fill`), no crash, no `DllNotFoundException`. The CLI printed it
+  as an unhandled exception with a stack trace before #848; `CommandRunner.Guard` now prints `error: <message>` for it, also when the load
+  wraps it. A package precompiled for `vulkan:android-mali` (subgroup 16) fails on lavapipe the same way.
+- C API (NativeAOT linux-x64 library with `libslang-*` removed from its folder, a host with `storage_root`, provider `vulkan`): the engine
+  logs "No kernel compiler: Slang (libslang-compiler.so) is not next to the Sharplight libraries ...; GPU providers run only precompiled
+  kernels.", a load of the GGUF returns `SHARPLIGHT_ERROR_INTERNAL` with the message in `error` (the host log gets "Model 'model-1' failed
+  to load: ..."), the engine is destroyed cleanly; the precompiled .slm loads and chats.
+- **Kernels depend on the load's sizes.** The C API's default 4 slots / 4096 tokens matched `precompile`'s defaults and loaded; 2 slots
+  / 512 tokens failed (`data.slang:cache_write` missing), 8 slots / 32768 tokens too (`rope.slang:rope_row`). So precompile with the
+  `--ctx` / `--slots` (and `--batch`, `--kv-tokens`) the app loads with. Since #857 a second `precompile --profile` for the same profile
+  with other sizes adds its kernels to the stored code-tier set (union, model-format.md), so one package serves several sizes: after
+  `precompile x.slm --profile lvp.json`, `... --ctx 512 --slots 2` and `... --ctx 32768 --slots 8` (4 new kernels each), `sharplight serve`
+  with `SHARPLIGHT_KERNEL_COMPILER=off` loads and answers at 4 / 4096, 2 / 512 and 8 / 32768, while the package precompiled once still fails
+  at the other two.
 
 ## Vulkan mobile profiles
 

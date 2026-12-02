@@ -10,7 +10,7 @@ namespace Sharplight.Vision.Tests;
 /// PaddleOCR PP-OCRv5 (#725) against transformers' native <c>pp_ocrv5_*</c> models: <c>tools/paddleocr-reference.py &lt;det&gt; &lt;rec&gt; ~/models/vision/ppocr-refs</c>
 /// (68a2a82ba96a: venv <c>~/venvs/internvl</c>, transformers 5.24 + torchvision + opencv) writes the synthetic page (640 x 448, so the detector's resize is the
 /// identity), two text lines at the recognizer's sizes, the detector's probability map and boxes, the recognizer's CTC ids per step and the model card's
-/// pipeline result. Checkpoints in <c>~/models/vision/PP-OCRv5_{mobile,server}_{det,rec}_safetensors</c>; skipped when absent.
+/// pipeline result (mobile and server pairs). Checkpoints in <c>~/models/vision/PP-OCRv5_{mobile,server}_{det,rec}_safetensors</c>; skipped when absent.
 /// </summary>
 public class PaddleOcrTests
 {
@@ -137,11 +137,12 @@ public class PaddleOcrTests
         }
     }
 
-    [Fact]
-    public async Task MobilePageMatchesTransformers()
+    /// <summary>The page through a detector and its recognizer: mobile (#725) and server (#804: HGNetV2 + LKPAN + PFHead).</summary>
+    [Theory]
+    [InlineData("PP-OCRv5_mobile_det_safetensors", "PP-OCRv5_mobile_rec_safetensors")]
+    [InlineData("PP-OCRv5_server_det_safetensors", "PP-OCRv5_server_rec_safetensors")]
+    public async Task PageMatchesTransformers(string det, string rec)
     {
-        const string det = "PP-OCRv5_mobile_det_safetensors";
-        const string rec = "PP-OCRv5_mobile_rec_safetensors";
         if (!Available(det) || !File.Exists(Path.Combine(Refs, $"{det}+{rec}.json")))
         {
             return;
@@ -201,11 +202,11 @@ public class PaddleOcrTests
     }
 
     /// <summary>The pair saved as one <c>.slm</c> (detector and recognizer merged) still reads the page: its graphs are rebuilt per size from the package.</summary>
-    [Fact]
-    public async Task MobilePageFromPackage()
+    [Theory]
+    [InlineData("PP-OCRv5_mobile_det_safetensors", "PP-OCRv5_mobile_rec_safetensors")]
+    [InlineData("PP-OCRv5_server_det_safetensors", "PP-OCRv5_server_rec_safetensors")]
+    public async Task PageFromPackage(string det, string rec)
     {
-        const string det = "PP-OCRv5_mobile_det_safetensors";
-        const string rec = "PP-OCRv5_mobile_rec_safetensors";
         if (!Available(det) || !File.Exists(Path.Combine(Refs, $"{det}+{rec}.json")))
         {
             return;
@@ -228,6 +229,101 @@ public class PaddleOcrTests
         {
             Directory.Delete(scratch, recursive: true);
         }
+    }
+
+    /// <summary>
+    /// The text-line orientation classifiers (#806) alone, as image classifiers, against transformers' <c>pp_lcnet</c>
+    /// (<c>tools/paddleocr-textline-ori-reference.py &lt;cls&gt;... ~/models/vision/ppocr-refs</c>): the two lines upright and turned upside down.
+    /// </summary>
+    [Theory]
+    [InlineData("PP-LCNet_x1_0_textline_ori_safetensors")]
+    [InlineData("PP-LCNet_x0_25_textline_ori_safetensors")]
+    public async Task OrientationClassifierMatchesTransformers(string name)
+    {
+        if (!Available(name))
+        {
+            return;
+        }
+
+        var reference = Reference(name);
+        foreach (var (backend, slot) in Backends())
+        {
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(name), Devices = [slot] });
+            Assert.Equal(PpLcNetClassifierAdapter.Architecture, model.Definition.Architecture);
+            using var client = new TaskClientProvider([.. Env.TaskFactories()]).Create<IImageClassifier>(model);
+            foreach (var line in reference.EnumerateObject())
+            {
+                var image = PngCodec.Read(Path.Combine(Refs, line.Name + ".png"));
+                var result = await client.ClassifyAsync(image, new ImageClassificationOptions { TopK = 0 }, TestContext.Current.CancellationToken);
+                Assert.Equal(line.Value.GetProperty("label").GetString(), result.Predictions[0].Label);
+                float[] expected = [.. line.Value.GetProperty("logits").EnumerateArray().Select(v => v.GetSingle())];
+                double scale = expected.Max(v => Math.Abs(v));
+                foreach (var prediction in result.Predictions)
+                {
+                    double error = Math.Abs(prediction.Logit - expected[prediction.Index]) / scale;
+                    Assert.True(error < (backend == "cpu" ? 1e-3 : 1e-2), $"{name} {backend} {line.Name} class {prediction.Index}: {prediction.Logit} vs {expected[prediction.Index]}");
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The mobile pair with a text-line orientation classifier (#806) reads the synthetic page turned upside down: every crop is classified and turned
+    /// before it is read, so the texts are the upright page's. Also checks that the classifier beside the detector is found on its own and survives a package.
+    /// </summary>
+    [Fact]
+    public async Task UpsideDownPageReadsWithOrientation()
+    {
+        const string det = "PP-OCRv5_mobile_det_safetensors";
+        const string rec = "PP-OCRv5_mobile_rec_safetensors";
+        const string cls = "PP-LCNet_x1_0_textline_ori_safetensors";
+        if (!Available(det) || !Directory.Exists(Model(cls)) || !File.Exists(Path.Combine(Refs, $"{det}+{rec}.json")))
+        {
+            return;
+        }
+
+        var page = PngCodec.Read(Path.Combine(Refs, "sharplight-ocr-page.png"));
+        var turned = new ImageInput(page.Width, page.Height, PaddleOcrRecognizerClient.Turn(page.Rgb.Span));
+        var texts = Reference($"{det}+{rec}").GetProperty("texts").EnumerateArray().Select(t => t.GetString()!).Order(StringComparer.Ordinal).ToList();
+        foreach (var (backend, slot) in Backends())
+        {
+            var options = new TaskLoadOptions { ModelPath = Model(det), Devices = [slot] };
+            options.Auxiliary[AuxiliaryRoles.TextLineOrientation] = Model(cls);
+            using var model = TaskModel.Load(TestHost.Loader, options);
+            Assert.True(model.Description.TryGetComponent(PpOcrAdapter.OrientationRole, out _));
+            using var client = new TaskClientProvider([.. Env.TaskFactories()]).Create<ITextRecognizer>(model);
+            var result = await client.RecognizeAsync(turned, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.Equal(texts, result.Regions.Select(r => r.Text).Order(StringComparer.Ordinal));
+            // Reading order is the turned page's: the upright page's last line comes first.
+            Assert.Equal("Rotated 42 line", result.Regions[0].Text);
+            var upright = await client.RecognizeAsync(page, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.Equal(texts, upright.Regions.Select(r => r.Text).Order(StringComparer.Ordinal));
+        }
+
+        // Beside the detector (a sibling *textline_ori* folder) the classifier is found without being named, and a saved package keeps it.
+        string scratch = Path.Combine(Path.GetTempPath(), "sl-ppocr-ori-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(scratch);
+        try
+        {
+            string path = Path.Combine(scratch, "model.slm");
+            TestHost.Converter.Convert(Model(det), path);
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [Env.Cpu()] });
+            Assert.True(model.Description.TryGetComponent(PpOcrAdapter.OrientationRole, out _));
+            using var client = new TaskClientProvider([.. Env.TaskFactories()]).Create<ITextRecognizer>(model);
+            var result = await client.RecognizeAsync(turned, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.Equal(texts, result.Regions.Select(r => r.Text).Order(StringComparer.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(scratch, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void TurnReversesThePixelOrder()
+    {
+        byte[] rgb = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+        Assert.Equal(new byte[] { 7, 8, 9, 4, 5, 6, 1, 2, 3 }, PaddleOcrRecognizerClient.Turn(rgb));
     }
 
     private static (float X, float Y)[] Quad(JsonElement box)
