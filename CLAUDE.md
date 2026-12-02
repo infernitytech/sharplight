@@ -1249,10 +1249,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   skips weights the compiled segments or other models already hold). Keeping only the lack free re-placed the same groups (Hy4-flash CUDA: 744 MiB
   headroom, ~0.66 GiB of kernel code growth, three identical failures); counting a shared 34 GiB weight twice put 32 of 79 GiB on Vulkan.
   `PlacementRetryTests` simulate it with byte-counting devices; `SHARPLIGHT_LOAD_TIMING=1` prints lack, headroom and the new reserve.
-- Weight splitting (#747, #758): devices without sparse binding report `IComputeDevice.LargestWeightBuffer` (Vulkan: the largest allocation;
+- Weight splitting (#747, #758, #768): devices without sparse binding report `IComputeDevice.LargestWeightBuffer` (Vulkan: the largest allocation;
   profiles: `max_memory_allocation` when `sparse_binding` is False; Metal: `maxBufferLength`), and `CompiledModel` rewrites larger `MatMul` /
-  `Gather` / `MatMulId` (by experts) / `CodebookMatMul` / one-group convolution weights into row pieces before planning (`WeightSplitting`,
-  `GraphRewriter.InsertBefore`; docs/hardware.md). Split expert banks' id / mask nodes carry `split_expert_ids` (the planner's expert region takes them).
+  `Gather` / `MatMulId` / `CodebookMatMul` / convolution (grouped, transposed, deformable) weights into row pieces before planning (`WeightSplitting`,
+  `GraphRewriter.InsertBefore`; docs/hardware.md). Expert banks split by rows of every expert (`ExpertRowRanges`, same ids, concatenated); only
+  where one row of all experts exceeds the limit by expert ranges, whose id / mask nodes carry `split_expert_ids` (the planner's expert region takes them).
   The activation arena is one allocation too: keep test activations well below the simulated limit. Simulate a phone with `DeviceMemoryLimits.MaxAllocation` +
   disabled feature `sparse_binding`; 68a2a82ba96a has no llvmpipe installed: extract `apt-get download mesa-vulkan-drivers` and point
   `VK_DRIVER_FILES` at its `lvp_icd.json` with an absolute `library_path`.
