@@ -1,7 +1,7 @@
 # Model format v2: portable graphs with tiered, optional precompiled artifacts
 
 Status: container v3 (v2 plus control-flow subgraphs and data-dependent symbols in the IR), artifact tiers, inspection API,
-device profiles, the two-stage provider precompilation contract, `sharplight-convert` (convert, info, optimize, quantize, profile, precompile --all-devices/--device/--profile, strip, compact), the graph
+device profiles, the two-stage provider precompilation contract, `sharplight-convert` (convert, info, optimize, rebuild, quantize, profile, precompile --all-devices/--device/--profile, strip, compact), the graph
 optimization phase (run by `convert` unless `--no-optimize`, re-runnable on existing packages with `optimize`) and the
 package inspector in Sharplight Studio are implemented. Since 2026-11-15 a package can describe any model kind
 (DESC: kind and components, ATCH: attachments), and precompilation covers every component graph.
@@ -59,6 +59,7 @@ current version). Sections:
 | WLAY (8) | | weight layout facts kernels may rely on: `i32 count`, then per weight its name and `i32` scale row block (`WeightInfo.ScaleRowBlock`: rows of each matrix sharing every block scale, e.g. 128 for checkpoints with 128 x 128 FP8 scale blocks); optional, skipped by readers that predate it |
 | WACT (9) | | activation schemes of quantized weights: `i32 count`, then per weight its name and `i32` scheme (`WeightInfo.Activations`: 1 weight-only, the products keep full-precision activations; 2 the format quantizes activations too), as the importer read them from the checkpoint's quantization config; weights without an entry are unspecified; optional, skipped by readers that predate it |
 | WCBK (10) | | additive codebook forms (AQLM, `WeightInfo.Codebook`): `i32 count`, then per weight its name and the WIDX names of its codes, codebooks and scales. A weight that is decoded from this form (`CodebookWeight.ToDense`) has no WIDX entry and no bytes: type and shape follow from the three tensors, and the reader rebuilds the dense weight from them on demand. A weight that also has a WIDX entry keeps its stored bytes and gets the form; optional. Applied before WLAY / WACT, whose entries may name the rebuilt weights |
+| BILD (11) | | the build record (`ModelBuildRecord`): what the graphs were built from and with, so a newer Sharplight can rebuild them from the stored weights (see "Rebuilding packages" below); optional, skipped by readers that predate it |
 
 The DEFN section name selects its layout, so a file whose header `AddArtifacts` raised to version 3 keeps reading its older
 definition correctly:
@@ -143,6 +144,87 @@ same `CompilationArtifacts` routing as `LlmModel`, and `TaskModel.ExportCompilat
 **Inspection.** `PackageInfo.Attachments` lists the attachments, `DefinitionInfo.Description` gives the (resolved) description and
 `DefinitionInfo.HasDescription` tells whether the package stores one. `sharplight-convert info` prints the kind and components; the
 Studio package inspector shows them on the overview tab and lists DESC and ATCH in the section view.
+
+## Rebuilding packages: build record (BILD)
+
+A package stores the graphs an architecture adapter built, so a load needs no adapter. The same graphs then live as long as the file:
+graph corrections of a newer Sharplight do not reach it, and options that are built into the graphs (the KV cache type, a context
+length on the other side of a long-RoPE switch) cannot change at load. Since #654 a package can therefore be **rebuilt**: the
+registered adapter runs again on the package's own weights and canonical metadata, so the original GGUF / Hugging Face files are
+not needed for it.
+
+**What a rebuild needs**, and where the package has it:
+
+| input | stored in |
+|---|---|
+| canonical architecture id | DEFN (definition architecture) and BILD (per source) |
+| hyper-parameters, tokenizer, chat template (canonical metadata) | DEFN source metadata (primary source); BILD for auxiliary sources (an `mmproj`, a drafter), whose metadata DEFN does not keep |
+| canonical weights | WIDX / WDAT (in their stored, possibly re-quantized types); BILD maps each source's weight names to the definition's (a drafter's weights live under a prefix) and lists source weights the definition does not keep |
+| attachments | ATCH, mapped per source in BILD |
+| build options (KV cache type, context length, recurrent state type, auxiliary graphs, embedding pooling / normalization, adapter dimensions) | BILD |
+| quantization | the stored weight types themselves (adapters accept any type); WLAY / WACT / WCBK facts travel with the weights |
+| builder | BILD: engine version (informational) and **builder revision** (`ModelBuildRecord.CurrentBuilderRevision`) |
+
+`ArchitectureCatalog.Build` records this (`ModelDefinition.BuildRecord`) for every definition an adapter or composite adapter builds;
+`ModelPackage.Save` writes it as the BILD section (`BuildRecordCodec`, layout 1: engine version, revision, not-rebuildable reason,
+options, then per source role, format, architecture, metadata unless it is the definition's own, weight / attachment name maps with
+an empty target for unchanged names, missing weight names). A weight counts as the source's when the definition holds the same
+`WeightInfo` object (adapters that derive a weight, e.g. a fused projection, store the derived one; its inputs are listed as missing,
+and a rebuild that needs them fails cleanly). Definitions built from format-specific data that packages do not store (an ONNX
+graph, `ModelSource.FormatData`) get a record with `NotRebuildableReason` instead of sources. Packages written before #654 have no
+BILD section: they are rebuilt from their primary source alone (definition architecture, source metadata, weights under their
+stored names, KV cache type taken from the stored caches), and the rebuild is refused when it lacks a stored graph (e.g. the
+vision tower of a package converted with an `--mmproj`).
+
+**When a rebuild happens** (`AdapterOptions.PackageGraphs`, also `ConversionOptions.PackageGraphs` for a package source of `convert`):
+
+- `Auto` (default): the stored graphs, unless they cannot honour the load. An explicitly requested KV cache type
+  (`LlmLoadOptions.KvCacheType`, which sets `AdapterOptions.RequireKvCacheType`) that would change a cache is rebuilt; f16, the
+  default every front end sends, keeps a package's smaller caches (logged). A context on the other side of the graphs' long-RoPE
+  switch (definition properties `graph.context_threshold` / `graph.long_context`, written by the decoder adapters for models with
+  `rope.freq_factors_long`) is rebuilt too. When such a rebuild is impossible the load **fails** with the reason instead of ignoring
+  the request. A package whose recorded builder revision is lower than the engine's is rebuilt when it can be, else loaded as stored
+  (logged).
+- `Stored`: never rebuild; requests the stored graphs cannot honour are logged.
+- `Rebuild`: always rebuild with the recorded options (plus the requested overrides); fails when impossible.
+
+`ArchitectureCatalog.Rebuild(definition, options)` is the API underneath; the rebuilt definition owns the package's mapping, gets a
+fresh record and goes through the graph optimization phase like any build. `sharplight-convert rebuild <slm> [-o dst.slm]
+[--kv-type T] [--ctx N] [--no-optimize] [--drop-artifacts]` (`PackageRebuilder`) writes the rebuilt graphs into a package; weights and
+attachments are copied unchanged, artifact sets are kept by default (code entries are content addressed). `convert <slm> <dst.slm>
+--kv-type T` does the same through `Auto`. `sharplight-convert info` prints the record ("Build: ...").
+
+Raise `ModelBuildRecord.CurrentBuilderRevision` in a change whose graph correction must reach existing packages: from then on every
+package with a record of a lower revision is rebuilt at load (cost: see "Rebuild cost" below).
+
+## Compatibility promise
+
+Two directions, for the container, the DEFN layouts, DESC and BILD:
+
+**Older file, newer reader — always readable.** Every Sharplight reads every package an earlier Sharplight wrote: container versions
+1-3 (`ModelPackage.Version` is the newest), DEFN layouts 1 and 2, DESC `schemaVersion` 1, packages with or without DESC, ATCH, WLAY,
+WACT, WCBK or BILD. A newer IR keeps the meaning of every op and attribute an older writer used; when it changes how an op is
+interpreted, the old meaning stays readable (a new op or attribute instead of a reinterpretation). The stored graphs are used as they
+are unless the package is rebuilt (above), so an old package keeps its old graphs until it is rebuilt — with `Auto` that happens on
+its own once the builder revision moved past the package's and the package has a record. Packages without a record (written before
+#654) keep their graphs until rebuilt explicitly (`sharplight-convert rebuild`, `PackageGraphs.Rebuild`).
+
+**Newer file, older reader — readable where only additions were made, refused otherwise.**
+
+- Section kinds an older reader does not know are skipped (they are additions by definition: BILD, WLAY, WACT, ... were added this
+  way); a package that needs such a section to load correctly does not get a new kind but a new container version.
+- A newer container version (header `version` above the reader's `ModelPackage.Version`), DEFN layout (section name other than
+  empty or `ir.2`), or DESC `schemaVersion` is **refused** with an error naming the version: those numbers are raised only for changes
+  an older reader would misread, so refusing is the safe outcome. Additions within a version (new DESC fields, new BILD fields) keep
+  the version, and readers ignore fields they do not know.
+- An op or attribute name the older reader does not know fails the load with the name (the IR has no "ignore" semantics).
+- A BILD layout the reader does not know is ignored: the package loads with its stored graphs, it only cannot be rebuilt by that
+  reader.
+
+In short: upgrading Sharplight never makes a package unreadable; downgrading works for packages that only use what the older version
+knows, and fails loudly — never silently wrong — otherwise. Keep the source files only if you want to convert with options a package
+does not record (another adapter dimension set, a different `--mmproj`); for graph corrections and KV / context changes the package is
+enough.
 
 ## Artifact sets
 
@@ -334,6 +416,9 @@ kind, shown raw); `ArtifactEntryInfo.Offset` is an entry's absolute file offset;
     speculator). By default into a fresh temporary artifact store instead of the per-user one. `--all-devices` precompiles for every device of every available
     provider (as Sharplight Studio does; the tool registers Metal, Vulkan, CUDA and the CPU). Sets the package already holds completely are not stored again.
   - `strip <slm> [--provider] [--tier] [--compact]`, `compact <slm>`.
+  - `rebuild <slm> [-o dst.slm] [--kv-type T] [--ctx N] [--no-optimize] [--drop-artifacts]` (`PackageRebuilder` in Sharplight.Core):
+    rebuilds the stored graphs with this Sharplight's adapters from the package's weights and metadata (see "Rebuilding packages"),
+    in place or into a new package.
   - `optimize <slm> [-o dst.slm] [--force] [--drop-artifacts] [--passes]` (`PackageOptimizer` in Sharplight.Core): runs the
     graph optimization phase over the stored definition of an existing package — for packages converted by an older pipeline or
     with `--no-optimize` — and rewrites it, in place (the input is replaced only after the new package was written completely) or
