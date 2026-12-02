@@ -2267,8 +2267,7 @@ STT quality features (2026-12-02, issue #14):
 
 | Check (fixtures from `tools/make_whisper_word_fixtures.py`: transformers' greedy tokens, openai-whisper 20250625's `add_word_timestamps` on the features of the audio padded to 30 s) | Result |
 |---|---|
-| word texts, word times, segment times: whisper-tiny, whisper-tiny.en (jfk.wav and the first window of LibriSpeech 1272-128104-0004) | identical (69 / 81 words, every time equal to the 10 ms), CPU and CUDA |
-| the same, whisper-base, whisper-small | WORDS_BASE_SMALL |
+| word texts, word times, segment times: whisper-tiny, whisper-tiny.en, whisper-base, whisper-small (jfk.wav and the first window of LibriSpeech 1272-128104-0004) | identical (69 / 81 / 80 / 83 words, every time equal to the 10 ms), CPU and CUDA (Vulkan not run: no NVIDIA Vulkan on 68a2a82ba96a) |
 | two-window recording (jfk + LibriSpeech, 40 s) | words in order, the second window continues at the first window's last word |
 | DTW path, compression ratios | identical to `dtw_cpu`; ratios within 5 % of `zlib.compress` |
 

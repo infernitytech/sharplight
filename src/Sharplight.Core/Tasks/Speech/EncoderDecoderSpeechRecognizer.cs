@@ -182,6 +182,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
                         Start = segment.Start + offset,
                         End = segment.End + offset,
                         Text = first ? text : chunking.Separator(segment.Language) + text,
+                        Words = [.. segment.Words.Select(w => w with { Start = w.Start + offset, End = w.End + offset })],
                     };
                     first = false;
                 }
