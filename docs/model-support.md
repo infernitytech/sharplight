@@ -6601,6 +6601,10 @@ GLiNER models (the `gliner` package's span models: urchade/gliner_small-v2.1, -m
   `represent_spans` models (token scores plus span logits) are rejected. Of the knowledgator releases, multitask-large-v0.5 and -v1.0
   (DeBERTa-v2-xlarge) are DeBERTa models with one LSTM and no fused / post-fusion layers; gliner-llama-multitask-1B-v1.0 has a Llama encoder
   (not supported: DeBERTa backbones only); gliner-x-* (mT5, stanza word splitter) and gliner-pii-* are span models.
+- **Checkpoint file**: the importer reads one file of the folder: `model.safetensors`, else `pytorch_model.bin`, else a precision variant
+  `model.<dtype>.safetensors` (fp32, bf16, fp16 in that order). The Hub snapshot of knowledgator/gliner-multitask-large-v0.5 holds
+  `pytorch_model.bin` beside `model.bf16.safetensors` and `model.fp16.safetensors`, each a whole copy of the model; reading the folder's
+  safetensors as shards failed with "appears in more than one shard" (#831 review), so it now reads `pytorch_model.bin` there.
 - **Not supported yet**: bi-encoders (`labels_encoder`), `fuse_layers`, post-fusion layers, other subtoken poolings and word splitters,
   backbones other than DeBERTa-v2 / v3, more than one LSTM layer.
 
@@ -6620,7 +6624,11 @@ largest logit; `predict_entities` at thresholds 0.5 / 0.3, flat and nested: the 
 | tiny random token-level (LSTM, projection 32 → 24; also as `.slm`; #831) | 6.5e-7 |
 | knowledgator/gliner-multitask-large-v0.5 (token-level, DeBERTa-v3-large, tokenizer in the model folder; #831) | 1.8e-6 |
 
-The GPU rows of the tests (Vulkan / `SHARPLIGHT_TEST_PROVIDER=cuda`) were not run (no GPU in the session); see the follow-up issue.
+GPU rows (#831 review, RTX 4090 Vulkan): the token logits of both token-level models match, and so do multitask-large-v0.5's entities. The tiny
+token model's types score within ~1e-4 of each other for every word (Funchal: person 0.53404, location 0.53395), so a GPU may label such a span
+with another type. On a GPU the test accepts a result with the reference's spans when each differing label's reference span score (recomputed
+from the recorded start / end / inside logits) is within 5e-3 of the reference label's. Rerun after that fix on lavapipe (llvmpipe Vulkan); the
+RTX rows are #830.
 
 ## 45. Speech to speech: Moshi (2026-12-02, issue #21)
 

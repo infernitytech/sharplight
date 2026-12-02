@@ -50,7 +50,7 @@ public sealed class GlinerImporter(HuggingFaceImportOptions? options = null) : I
     public static ModelSource Open(string path, HuggingFaceImportOptions? options)
     {
         options ??= HuggingFaceImportOptions.Default;
-        string dir = Folder(path) ?? throw new NotSupportedException($"'{path}' is not a GLiNER model ({ConfigName} with pytorch_model.bin or model.safetensors).");
+        string dir = Folder(path) ?? throw new NotSupportedException($"'{path}' is not a GLiNER model ({ConfigName} with model.safetensors, pytorch_model.bin or model.<dtype>.safetensors).");
         using var gliner = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, ConfigName)), new JsonDocumentOptions { AllowTrailingCommas = true });
         var g = gliner.RootElement;
         string name = new DirectoryInfo(dir).Name;
@@ -77,7 +77,7 @@ public sealed class GlinerImporter(HuggingFaceImportOptions? options = null) : I
             throw new NotSupportedException($"{name}: {string.Join(" ", problems)}");
         }
 
-        var checkpoint = SafetensorsCheckpoint.Open(dir, options.PyTorch);
+        var checkpoint = SafetensorsCheckpoint.OpenFiles(dir, [CheckpointFile(dir)!], options.PyTorch);
         try
         {
             var md = new Dictionary<string, object>(StringComparer.Ordinal)
@@ -328,6 +328,29 @@ public sealed class GlinerImporter(HuggingFaceImportOptions? options = null) : I
     }
 
     // The folder of a GLiNER model a path names, or null.
+    /// <summary>
+    /// The one checkpoint file of a GLiNER folder: <c>model.safetensors</c>, else <c>pytorch_model.bin</c>, else a precision variant
+    /// <c>model.&lt;dtype&gt;.safetensors</c> (fp32 / f32 first, then bf16, fp16, then by name). Hub snapshots of knowledgator's gliner-multitask
+    /// models hold <c>pytorch_model.bin</c> beside <c>model.bf16.safetensors</c> and <c>model.fp16.safetensors</c>, each the whole model.
+    /// </summary>
+    internal static string? CheckpointFile(string dir)
+    {
+        foreach (string name in (string[])["model.safetensors", "pytorch_model.bin"])
+        {
+            if (File.Exists(Path.Combine(dir, name)))
+            {
+                return Path.Combine(dir, name);
+            }
+        }
+
+        static int Rank(string dtype) => dtype switch { "fp32" or "f32" or "float32" => 0, "bf16" or "bfloat16" => 1, "fp16" or "f16" or "float16" => 2, _ => 3 };
+        return Directory.EnumerateFiles(dir, "model.*.safetensors")
+            .Select(p => (Path: p, DType: Path.GetFileName(p)["model.".Length..^".safetensors".Length]))
+            .Where(v => v.DType.Length > 0 && !v.DType.Contains('.') && !v.DType.Contains('-'))
+            .OrderBy(v => Rank(v.DType)).ThenBy(v => v.DType, StringComparer.Ordinal)
+            .Select(v => v.Path).FirstOrDefault();
+    }
+
     private static string? Folder(string path)
     {
         try
@@ -336,7 +359,7 @@ public sealed class GlinerImporter(HuggingFaceImportOptions? options = null) : I
                 : File.Exists(path) && (path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".bin", StringComparison.OrdinalIgnoreCase))
                     ? Path.GetDirectoryName(Path.GetFullPath(path)) : null;
             return dir is not null && File.Exists(Path.Combine(dir, ConfigName)) && !File.Exists(Path.Combine(dir, "config.json"))
-                && (File.Exists(Path.Combine(dir, "pytorch_model.bin")) || File.Exists(Path.Combine(dir, "model.safetensors"))) ? dir : null;
+                && CheckpointFile(dir) is not null ? dir : null;
         }
         catch (IOException)
         {

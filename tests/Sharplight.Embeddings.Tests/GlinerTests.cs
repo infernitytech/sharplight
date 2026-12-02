@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Sharplight.Llm.Classification;
 using Sharplight.Models;
 using Sharplight.Tasks;
@@ -144,6 +145,7 @@ public class GlinerTests
         Env.RequireModel(Path(model));
         var reference = Env.Reference("gliner-" + model.Replace(".slm", "", StringComparison.Ordinal));
         var client = Load(model, device);
+        bool tokenLevel = reference.TryGetProperty("span_mode", out var mode) && mode.GetString() == "token_level";
         foreach (var c in reference.GetProperty("cases").EnumerateArray())
         {
             string text = c.GetProperty("text").GetString()!;
@@ -159,9 +161,10 @@ public class GlinerTests
                 var wanted = expected.Select(e => $"{e.GetProperty("label").GetString()} [{e.GetProperty("start").GetInt32()}, {e.GetProperty("end").GetInt32()}) {e.GetProperty("text").GetString()}").ToList();
                 if (device != "cpu" && !actual.SequenceEqual(wanted))
                 {
-                    // On a GPU a span whose score sits at the threshold may flip; everything else must agree.
+                    // On a GPU a span whose score sits at the threshold may flip, and so may the type of a span whose types score alike (the tiny
+                    // token model's types differ by ~1e-4); everything else must agree.
                     var nearThreshold = expected.Where(e => Math.Abs(e.GetProperty("score").GetSingle() - options.Threshold) < 0.01f).Count();
-                    Assert.True(nearThreshold > 0, Describe(actual) + " vs " + Describe(wanted));
+                    Assert.True(nearThreshold > 0 || (tokenLevel && TypeTiesOnly(c, text, labels, expected, result.Entities)), Describe(actual) + " vs " + Describe(wanted));
                     continue;
                 }
 
@@ -172,6 +175,62 @@ public class GlinerTests
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="actual"/> has the reference's spans and differs only in types whose reference span scores (token-level references:
+    /// the minimum of the start, end and inside probabilities from the recorded [words, types, 3] logits) lie within 5e-3 of each other.
+    /// </summary>
+    private static bool TypeTiesOnly(JsonElement c, string text, List<string> labels, List<JsonElement> expected, IReadOnlyList<ExtractedEntity> actual)
+    {
+        if (!c.TryGetProperty("logits", out var logits) || actual.Count != expected.Count)
+        {
+            return false;
+        }
+
+        var words = EntityExtractorClient.SplitWords(text);
+        if (logits.GetArrayLength() != words.Count)
+        {
+            return false;
+        }
+
+        static float Sigmoid(float x) => 1f / (1f + MathF.Exp(-x));
+        float SpanScore(int start, int end, int type)
+        {
+            int first = words.FindIndex(w => w.Start == start), last = words.FindIndex(w => w.End == end);
+            if (first < 0 || last < first)
+            {
+                return float.NaN;
+            }
+
+            float L(int w, int kind) => Sigmoid(logits[w][type][kind].GetSingle());
+            float score = MathF.Min(L(first, 0), L(last, 1));
+            for (int w = first; w <= last; w++)
+            {
+                score = MathF.Min(score, L(w, 2));
+            }
+
+            return score;
+        }
+
+        for (int i = 0; i < expected.Count; i++)
+        {
+            var e = expected[i];
+            var a = actual[i];
+            if (a.Start != e.GetProperty("start").GetInt32() || a.End != e.GetProperty("end").GetInt32())
+            {
+                return false;
+            }
+
+            string label = e.GetProperty("label").GetString()!;
+            if (a.Label != label
+                && !(Math.Abs(SpanScore(a.Start, a.End, labels.IndexOf(a.Label)) - SpanScore(a.Start, a.End, labels.IndexOf(label))) < 5e-3f))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     [Fact]
@@ -193,6 +252,62 @@ public class GlinerTests
 
         // Every sentence's country is found, whichever window it is in.
         Assert.True(result.Entities.Count(e => e.Label == "country" && e.Text == "Portugal") >= 58, string.Join("; ", result.Entities.Select(e => $"{e.Label} {e.Text}")));
+    }
+
+    [Fact]
+    public async Task Precision_variants_beside_the_checkpoint_are_not_read_as_shards()
+    {
+        // Hub snapshots of knowledgator/gliner-multitask-* hold pytorch_model.bin, model.bf16.safetensors and model.fp16.safetensors, each the
+        // whole model: the importer reads one of them (model.safetensors, else pytorch_model.bin, else a variant) instead of merging them.
+        Env.RequireModel(Path("tiny-random-gliner-token"));
+        string dir = Directory.CreateTempSubdirectory("sharplight-gliner-variants-").FullName;
+        try
+        {
+            foreach (string file in Directory.EnumerateFiles(Path("tiny-random-gliner-token")))
+            {
+                File.Copy(file, System.IO.Path.Combine(dir, System.IO.Path.GetFileName(file)));
+            }
+
+            // The variants repeat a tensor of the checkpoint (with a wrong shape: reading one of them would fail the import).
+            WriteSafetensors(System.IO.Path.Combine(dir, "model.bf16.safetensors"), "rnn.lstm.bias_hh_l0");
+            WriteSafetensors(System.IO.Path.Combine(dir, "model.fp16.safetensors"), "rnn.lstm.bias_hh_l0");
+            var importer = new Sharplight.Import.HuggingFace.GlinerImporter();
+            Assert.True(importer.CanOpen(dir));
+            string[] labels = ["person", "date", "location"];
+            const string Text = "Cristiano Ronaldo was born in Funchal.";
+            var h = TestHost.Load<IEntityExtractor>(dir, Env.Device("cpu"), maxBatchTokens: 512);
+            try
+            {
+                var options = new EntityExtractionOptions { Threshold = 0.5f };
+                var expected = (await Load("tiny-random-gliner-token", "cpu").ExtractAsync([Text], labels, options, TestContext.Current.CancellationToken))[0];
+                var actual = (await h.Client.ExtractAsync([Text], labels, options, TestContext.Current.CancellationToken))[0];
+                Assert.Equal(expected.Entities.Select(e => (e.Label, e.Start, e.End, e.Score)), actual.Entities.Select(e => (e.Label, e.Start, e.End, e.Score)));
+            }
+            finally
+            {
+                h.Model.Dispose();
+            }
+
+            // Without pytorch_model.bin a variant alone is the checkpoint; without any weights the folder is no GLiNER model.
+            File.Delete(System.IO.Path.Combine(dir, "pytorch_model.bin"));
+            Assert.True(importer.CanOpen(dir));
+            File.Delete(System.IO.Path.Combine(dir, "model.bf16.safetensors"));
+            File.Delete(System.IO.Path.Combine(dir, "model.fp16.safetensors"));
+            Assert.False(importer.CanOpen(dir));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    private static void WriteSafetensors(string path, string tensor)
+    {
+        byte[] header = System.Text.Encoding.UTF8.GetBytes($"{{\"{tensor}\":{{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[0,4]}}}}");
+        using var stream = File.Create(path);
+        stream.Write(BitConverter.GetBytes((long)header.Length));
+        stream.Write(header);
+        stream.Write(new byte[4]);
     }
 
     [Fact]
