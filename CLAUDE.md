@@ -1205,7 +1205,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   No ICU (#646, docs/native-aot.md "Globalization (ICU)"): `string.Normalize` is a silent no-op under `InvariantGlobalization`; normalize
   model input with `Sharplight.Text.UnicodeNormalizer` (UAX #15, Unicode 15.1 tables from `tools/unicode/gen-normalization-data.py`) and
   use ordinal / invariant string APIs. CI step "Tokenizers without ICU" reruns the tokenizer tests with `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`.
-  `tools/aot-check/cli.sh [model]` does the same for the `sharplight` CLI (#631; CI step "NativeAOT CLI"). An AOT build only uses
+  `tools/aot-check/cli.sh [model]` does the same for the `sharplight` CLI (#631; CI step "NativeAOT CLI"; its AVX-512 companion lines
+  are `aot-step cli` annotations of ci.yml and, on win-x64, c-api.yml: `read_ci_results.py --workflow ci.yml --aot`, #750). ci.yml
+  main pushes don't cancel the running run (only PRs do): with cancelling, no main run completed for hours (#750). An AOT build only uses
   CPU kernels within `IlcInstructionSet` (`src/Sharplight.Cpu/buildTransitive/Sharplight.Cpu.targets` sets x86-64-v3 for every consumer;
   ILC's default makes CPU prefill 5x slower). ILC never checks AVX-512 at run time unless it is in the baseline (x86-64-v4) (#633).
   Arm64 needs no setting (#707): at ILC's default `Dp` / `Rdm` are run-time checks (optimistic sets) with the `sdot` code compiled, `Sve` is

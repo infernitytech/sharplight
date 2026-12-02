@@ -14,7 +14,11 @@ trap 'if [[ -n "$server" ]]; then kill "$server" 2>/dev/null || true; wait "$ser
 companion=0
 case "${RID:-linux-x64}" in linux-x64|win-x64) companion="${AOT_AVX512_COMPANION:-1}" ;; esac
 if [[ "$companion" == 1 ]]; then
+    start=$SECONDS
     publish_aot samples/Sharplight.Cli "$out/bin" -p:PublishAot=true -p:SharplightAvx512Companion=true
+    # The csproj's message times the second (x86-64-v4) publish; the rest of the total is restore, build and the v3 publish (#750).
+    second="$(sed -nE 's/.*sharplight-avx512.*its publish took ([0-9]+) s.*/\1/p' "$out/bin.log" | head -n 1)"
+    echo "aot-check: publish with the AVX-512 companion took $((SECONDS - start)) s, of which the x86-64-v4 publish ${second:-?} s"
 else
     publish_aot samples/Sharplight.Cli "$out/bin" -p:PublishAot=true
 fi
@@ -29,12 +33,18 @@ if [[ "$companion" == 1 ]]; then
     v3="$(SHARPLIGHT_AOT_COMPANION=0 isa "$sharplight")"
     v4="$(isa "$out/bin/sharplight-avx512$exe" 2>/dev/null || true)"
     chosen="$(isa "$sharplight")"
-    echo "aot-check: CPU kernels x86-64-v3 build $v3, x86-64-v4 build ${v4:-(does not start here)}, sharplight runs $chosen"
+    avx512="no /proc/cpuinfo"
+    if [[ -r /proc/cpuinfo ]]; then
+        avx512="$(grep -m1 '^flags' /proc/cpuinfo | tr ' ' '\n' | grep -cxE 'avx512(f|bw|cd|dq|vl)' || true)/5 AVX-512 sets in /proc/cpuinfo"
+    fi
+    echo "aot-check: CPU kernels x86-64-v3 build $v3, x86-64-v4 build ${v4:-(does not start here)}, sharplight runs $chosen ($avx512)"
     [[ "$v3" != avx512* ]] || { echo "aot-check: the x86-64-v3 build uses AVX-512 kernels" >&2; exit 1; }
     if [[ -r /proc/cpuinfo ]]; then
-        # The kernel lists the AVX-512 sets only when it also enables their register state.
+        # The kernel lists the AVX-512 sets only when it also enables their register state. Under MSYS / Git Bash (win-x64) Cygwin
+        # emulates /proc/cpuinfo from CPUID; Windows enables the AVX-512 state wherever the CPU has it (the CLI asks
+        # IsProcessorFeaturePresent there).
         want="$v3"
-        if [[ "$(grep -m1 '^flags' /proc/cpuinfo | tr ' ' '\n' | grep -cxE 'avx512(f|bw|cd|dq|vl)')" == 5 ]]; then want="$v4"; fi
+        if [[ "$avx512" == 5/5* ]]; then want="$v4"; fi
         [[ "$chosen" == "$want" ]] || { echo "aot-check: sharplight runs $chosen, expected $want" >&2; exit 1; }
     else
         [[ "$chosen" == "$v3" || "$chosen" == "$v4" ]] || { echo "aot-check: sharplight runs $chosen" >&2; exit 1; }
