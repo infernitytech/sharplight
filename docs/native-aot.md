@@ -147,8 +147,31 @@ measurable; a higher baseline would only cost those CPUs. `Sharplight.Cpu.target
 runner: it publishes the CLI with the default and with `armv8.2-a,dotprod`, fails when the default build does not run `neondot`, and times
 `--cpu --bench 128` of both against the JIT (`bench/arm64/aot_isa_bench.sh`, "aot-isa <model>" notices). The first main run
 (46820010803, f9296083) stopped at the second publish: MSBuild splits `-p:` values at commas (MSB1006 "Property is not valid.
-Switch: dotprod"), so the script passes `-p:IlcInstructionSet=armv8.2-a%2Cdotprod`; the numbers of the fixed step are still to come
-(#828).
+Switch: dotprod"), so the script passes `-p:IlcInstructionSet=armv8.2-a%2Cdotprod`.
+
+The fixed step's first notices are in main run 46835523539 (4165c332, 2026-12-02). Of the 16 main runs from there to 46934558699
+(3e930db), 9 have "aot-isa" notices (the others have none). All 9 report the `neondot` tier for all three builds, and the default
+build's prefill is within noise of `armv8.2-a,dotprod` and of the JIT (#828). This is the Neoverse N2 runner (`ubuntu-24.04-arm`),
+`--cpu --bench 128` with the default threads, 2 rounds per run. Prefill is the median of 5 per round. The table gives the median
+over the 18 rounds and the range without the outliers described below:
+
+| Model | Build | prefill tok/s, median (range) | decode median tok/s |
+| --- | --- | --- | --- |
+| Qwen3-0.6B Q8_0 | JIT | 433 (418-446) | 57.2 |
+| | AOT, default (armv8.0 + run-time `Dp`) | 433 (419-443) | 57.2 |
+| | AOT, `armv8.2-a,dotprod` | 435 (427-441) | 57.3 |
+| Qwen2.5-0.5B Q4_K_M (the notice says `smoke`) | JIT | 480 (473-497) | 59.7 |
+| | AOT, default | 490 (485-501) | 60.1 |
+| | AOT, `armv8.2-a,dotprod` | 489 (477-498) | 60.4 |
+
+A compile-time `Dp` gains nothing measurable: the default build's prefill is -0.5 % (Q8_0) and +0.2 % (Q4_K_M) against it. Both
+AOT builds are 0-2 % ahead of the JIT (x64 #633: AOT within ~5 % of the JIT). The ranges leave out 7 single rounds of the AOT builds
+at 60-75 % of the median (prefill 370 and 345 tok/s, decode 35-39 tok/s). All of them are in round 1, they hit the default and the
+`armv8.2-a,dotprod` build alike, and round 2 of the same build is back at the median, so they are noise of the shared runner. Arm64
+keeps ILC's default baseline.
+
+`read_ci_results.py` fetches the notices anonymously through the API (60 requests an hour per IP; it sends `GITHUB_TOKEN` when that is set). When that limit is used up, the
+run's page `https://github.com/infernitytech/sharplight/actions/runs/<id>` lists the same annotations.
 
 The Sharplight.Cpu package (`buildTransitive/Sharplight.Cpu.targets`; `Directory.Build.targets` imports it for the projects of this
 repository) therefore sets `IlcInstructionSet=x86-64-v3` for NativeAOT applications on linux and windows x64 that don't set it, the
