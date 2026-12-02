@@ -3597,6 +3597,15 @@ lora_te2.=text_encoder_2.`; before #719 Sharplight refused them). PEFT metadata:
 (strength 1 = up · down, the image the model card shows; its ComfyUI strengths are 0.85-1.4), so that reference loads the bare tensors
 (`--no-metadata`).
 
+PEFT adapter metadata (decision of #770): Sharplight keeps ignoring `lora_adapter_metadata` (`lora_alpha`, `r`, `use_rslora`, `alpha_pattern`,
+`rank_pattern`), as ComfyUI does; only `.alpha` tensors (kohya, LyCORIS, ai-toolkit) scale a module, and a PEFT file merges as strength · up · down.
+Why: the LoRA ecosystem's strengths (model cards, workflows) are ComfyUI strengths, and the one real file with metadata we have (the Klein LoRA
+above) only gives its intended picture with the metadata ignored. Honouring `lora_alpha` alone would still double it (128 / 64), and honouring
+rsLoRA makes it 16× and unusable. The cost: diffusers-trained files whose metadata declares α ≠ r (no rsLoRA) come out weaker or stronger than in
+diffusers by α / r; give that factor in the strength (`lora@<α / r>`) to match diffusers. Files trained with diffusers' scripts' default (α = r)
+are unaffected. `TinyLoraTests.PeftAdapterMetadata*` pin it: rsLoRA metadata (α 128 on rank 4, 64× in diffusers) added to the tiny FLUX.2 PEFT
+LoRA leaves every module's factor at 1 and gives the reference image written without metadata.
+
 ### LyCORIS and DoRA LoRAs
 
 <a id="lycoris"></a>
