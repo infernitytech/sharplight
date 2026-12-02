@@ -27,7 +27,7 @@ public sealed class TinyZImageTests
 
     private static bool Present => File.Exists(Path.Combine(Root, "reference", "index.json"));
 
-    private static TaskModel Load(string source, DeviceSlot slot)
+    private static TaskModel Load(string source, DeviceSlot slot, bool? exactSingleRows = null)
     {
         string diffusers = Path.Combine(Root, "diffusers");
         if (source == "diffusers")
@@ -39,7 +39,7 @@ public sealed class TinyZImageTests
         {
             [AuxiliaryRoles.TextEncoder] = Path.Combine(diffusers, "text_encoder"),
             [AuxiliaryRoles.Vae] = Path.Combine(diffusers, "vae", "diffusion_pytorch_model.safetensors"),
-        });
+        }, exactSingleRows);
     }
 
     public static TheoryData<string, string> Cases()
@@ -80,16 +80,20 @@ public sealed class TinyZImageTests
             i++;
         }
 
-        var prediction = GraphRunner.Run(model, ModelComponentRoles.Denoiser, DiffusionGraphs.Denoise, DiffusionGraphs.Prediction, 1, dims,
-            (DiffusionGraphs.Latent, Tensor("transformer_latent")),
-            (DiffusionGraphs.Timestep, Tensor("transformer_timestep")),
-            (DiffusionGraphs.Context, Tensor("transformer_context")),
-            (DiffusionGraphs.ContextMask, Tensor("transformer_context_mask")));
-        var (transformerMax, transformerRms) = Env.Compare(prediction, Tensor(source == "gguf" ? "transformer_q8_out" : "transformer_out"));
-        // Q8_0 matrices: the backends' integer dot products quantize the activations as well (the CPU's per-32 blocks cost 2 % on
-        // these random caption features, Vulkan's 0.4 %; the text-to-image runs stay above 40 dB). Vulkan's f16 attention products: 2.5e-4.
-        double tolerance = source == "gguf" ? (device == "cpu" ? 3e-2 : 5e-3) : (device == "cpu" ? 1e-4 : 1e-3);
+        var (transformerMax, transformerRms) = Env.Compare(Denoise(model, dims), Tensor(source == "gguf" ? "transformer_q8_out" : "transformer_out"));
+        // Q8_0 matrices: the integer dot products quantize the activations to per-32 q8_1 blocks. On these random caption features
+        // that costs ~2 % on the CPU; on Vulkan ~1.4 %, all of it from the single rows (timestep embedding, adaLN modulation), which take
+        // the int-dot matvec by default since #157 (ExactSingleRowActivations null) — the text-to-image runs stay above 40 dB.
+        // Vulkan's f16 attention products: 2.5e-4.
+        double tolerance = source == "gguf" ? (device == "cpu" ? 3e-2 : 2e-2) : (device == "cpu" ? 1e-4 : 1e-3);
         Assert.True(transformerRms < tolerance, $"transformer: max {transformerMax}, relative RMS {transformerRms}");
+        if (source == "gguf" && device != "cpu")
+        {
+            // With the single rows on the f32 matvec the Q8_0 transformer matches the dequantized reference like the f32 files (3.7e-6).
+            using var exact = Load(source, slot!, exactSingleRows: true);
+            var (exactMax, exactRms) = Env.Compare(Denoise(exact, dims), Tensor("transformer_q8_out"));
+            Assert.True(exactRms < 1e-3, $"transformer, exact single rows: max {exactMax}, relative RMS {exactRms}");
+        }
 
         const float scaling = 0.3611f;
         const float shift = 0.1159f;
@@ -98,6 +102,13 @@ public sealed class TinyZImageTests
         var (vaeMax, vaeRms) = Env.Compare(decoded, Tensor("vae_decoded").Select(v => Math.Clamp(v / 2 + 0.5f, 0f, 1f)).ToArray());
         Assert.True(vaeRms < 1e-4, $"vae decode: max {vaeMax}, relative RMS {vaeRms}");
     }
+
+    private static float[] Denoise(TaskModel model, Dictionary<string, long> dims)
+        => GraphRunner.Run(model, ModelComponentRoles.Denoiser, DiffusionGraphs.Denoise, DiffusionGraphs.Prediction, 1, dims,
+            (DiffusionGraphs.Latent, Tensor("transformer_latent")),
+            (DiffusionGraphs.Timestep, Tensor("transformer_timestep")),
+            (DiffusionGraphs.Context, Tensor("transformer_context")),
+            (DiffusionGraphs.ContextMask, Tensor("transformer_context_mask")));
 
     [Fact]
     public void PromptTokensFollowTheChatTemplate()
