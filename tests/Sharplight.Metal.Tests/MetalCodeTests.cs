@@ -325,7 +325,10 @@ public sealed class MetalCodeTests
     /// K-quant matmuls on Metal (#816): single rows take the f32 matvec like Q8_0's (exact single-row activations), so row-invariant
     /// (speculative verification) rows of 4-8-row steps leave the integer-dot matvec, which Apple's compiler makes 10-30x slower from 4
     /// columns. Plain compiles keep 2-row steps on it (one <c>mmvq</c> bucket); <c>ExactSingleRowActivations = false</c> brings back
-    /// single rows on it and with them every row-invariant bucket (1, 2, 4 and 8 columns).
+    /// single rows on it and with them every row-invariant bucket (1, 2, 4 and 8 columns). Since #794 a row-invariant compile also holds
+    /// the plain form for steps that are no speculative verification (prompt chunks, plain decode rows; <c>RowInvariantSteps</c>), so it
+    /// carries the plain compile's <c>mmvq</c> kernels too; the count is of the ones only the row-invariant form adds (with
+    /// <c>ExactSingleRowActivations = false</c> one of its four buckets is a kernel the plain form has as well).
     /// </summary>
     [Theory]
     [InlineData("q4_k", 0, null, 1)]
@@ -333,28 +336,38 @@ public sealed class MetalCodeTests
     [InlineData("q4_k", 4, null, 0)]
     [InlineData("q4_k", 8, null, 0)]
     [InlineData("q6_k", 8, null, 0)]
-    [InlineData("q4_k", 8, false, 4)]
+    [InlineData("q4_k", 8, false, 3)]
     public async Task RowInvariantKQuantRowsLeaveTheIntDotMatvec(string format, int invariantRows, bool? exactSingleRows, int intDotKernels)
     {
-        var provider = new MetalProvider();
-        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix: true), (device, artifacts, _) =>
-        {
-            var tg = new TG();
-            var x = tg.InF("x", TG.T, 4096);
-            tg.B.Output("y", tg.B.MatMul(x, tg.RandW("w", DataType.Get(format), 0.1f, 4096, 4096)));
-            using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
-            {
-                Devices = [new DeviceSlot { Device = device }],
-                Compile = new CompileOptions
-                {
-                    MaxTokens = 8, ContextLength = 16, CacheFor = artifacts.For, RowInvariantRows = invariantRows, ExactSingleRowActivations = exactSingleRows,
-                },
-                ReservePerDevice = 0,
-            });
-        }), TestContext.Current.CancellationToken);
+        var compiled = await IntDotSources(invariantRows);
+        var plain = invariantRows == 0 ? compiled : await IntDotSources(0);
+        // The plain form's kernels are all there (#794), the row-invariant form adds intDotKernels.
+        Assert.Subset(compiled, plain);
+        Assert.Equal(intDotKernels, invariantRows == 0 ? compiled.Count : compiled.Except(plain).Count());
 
-        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span));
-        Assert.Equal(intDotKernels, sources.Count(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmmvq\(")));
+        async Task<HashSet<string>> IntDotSources(int rows)
+        {
+            var provider = new MetalProvider();
+            var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix: true), (device, artifacts, _) =>
+            {
+                var tg = new TG();
+                var x = tg.InF("x", TG.T, 4096);
+                tg.B.Output("y", tg.B.MatMul(x, tg.RandW("w", DataType.Get(format), 0.1f, 4096, 4096)));
+                using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+                {
+                    Devices = [new DeviceSlot { Device = device }],
+                    Compile = new CompileOptions
+                    {
+                        MaxTokens = 8, ContextLength = 16, CacheFor = artifacts.For, RowInvariantRows = rows, ExactSingleRowActivations = exactSingleRows,
+                    },
+                    ReservePerDevice = 0,
+                });
+            }), TestContext.Current.CancellationToken);
+
+            return [.. portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal))
+                .Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span))
+                .Where(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmmvq\("))];
+        }
     }
 
     /// <summary>
