@@ -32477,7 +32477,7 @@ Accuracy: a block's values are scaled by the block's own maximum instead of the 
 f32 SIMT GEMMs, also with hidden rows spanning 2^±20 (2.5e-7 vs 5.7e-7). OnnxBench parity against ORT moves within the noise
 (vit b8 1.168e-6 → 1.167e-6, convnext b8 3.27e-6 → 3.24e-6).
 
-### 302.1 Models
+### 303.1 Models
 
 `bench/results/s429/ab.sh cuda 1 8` (OnnxBench strict, 60 runs / 8 s, three alternated rounds; GPU-timestamp minima in ms, "off" =
 `SHARPLIGHT_GEMM_SPLIT_COPY=0`):
@@ -32510,7 +32510,7 @@ the K loop was slower than the pass on both models (convnext b8 4.07 → 4.27 ms
 hoisting the weight-scale reciprocals out of the row loop took [384→1536] from 72.8 to 67.2 µs. The 8-byte stores did not change
 [96→384] (140 µs either way).
 
-### 302.2 Tests
+### 303.2 Tests
 
 `GemmSplitCopyTests` (Sharplight.Vulkan.Tests on `SHARPLIGHT_TEST_PROVIDER=cuda`: GELU MLPs [768→3072→768], [96→384→96], [384→1536→384],
 [192→768→192] against the CPU at 4 / 300 / 1576 rows (matvec, split-K, plain GEMM), with the hidden rows also a graph output or read by
