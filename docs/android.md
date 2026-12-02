@@ -15,7 +15,7 @@ What exists, and what has been checked where:
 | Vulkan loader | `VulkanLibrary.Resolve` loads `libvulkan.so` on Android (`SHARPLIGHT_VULKAN_LIBRARY` overrides). |
 | Vulkan mobile profiles | `vulkan:android-adreno` / `-adreno-wave128` / `-mali` / `-xclipse` / `-powervr` (#710, see "Vulkan mobile profiles" below): compile-only, checked without a phone. |
 | Build | C API as a NativeAOT `linux-bionic-arm64` / `linux-bionic-x64` library, packaged and checked in CI (`.github/workflows/android.yml`, #708, "Build" below): CPU smoke test and LLM / ONNX outputs equal to the desktop's, in Android's user space on arm64 and x64 and on an x86_64 emulator. .NET for Android apps reference the `net11.0` packages as they are. No Vulkan kernel compiler on the device: precompiled packages only (#798, "Vulkan kernels on the device" below). |
-| Sample app | `samples/android/Sharplight.AndroidSample` (#709, "Sample app" below): mnist-12 (ONNX) on a drawn digit and SmolLM2-135M-Instruct chat on the CPU provider, with the CPU device's capabilities and tok/s. Built in CI as a universal APK, self-test on the x86_64 emulator; not yet run on a phone. |
+| Sample app | `samples/android/Sharplight.AndroidSample` (#709, "Sample app" below): mnist-12 (ONNX) on a drawn digit and SmolLM2-135M-Instruct chat on the CPU provider, with the CPU device's capabilities and tok/s. Built in CI as a universal APK; the self-test passes on the x86_64 emulator (#807: `v128`, 11.2 tok/s); not yet run on a phone. |
 | NPU | Not started. |
 
 Unchanged on purpose: the MoE experts-on-disk readers stay Linux-only (`io_uring` is blocked by Android's app seccomp policy, the
@@ -116,7 +116,8 @@ First CI runs (#797; runs 46830241643 and 46831253133 of main, GitHub's ubuntu-2
   SmolLM2's 32 greedy ids in 53.1 s ("The capital of France is Paris. Paris is the largest city in France ..."), mnist-12 33 ms,
   squeezenet1.1-7 1143 ms (argmaxes 5 and 418, as the desktop's).
 - **sample app:** the APK publish failed: its global `-warnaserror` turned the engine libraries' nullable / cref warnings into errors.
-  The sample's csproj now sets `TreatWarningsAsErrors` for its own code instead.
+  The sample's csproj now sets `TreatWarningsAsErrors` for its own code instead. In run 46833556079 (#807) the publish passed (2:42 min,
+  31 MB APK with `lib/arm64-v8a` and `lib/x86_64`) and the emulator's self-test passed in 21 s (results in "Sample app" below).
 
 ## Sample app
 
@@ -153,8 +154,21 @@ command line breaks the build (the global property reaches the libraries); chang
 `tools/android-check/sample-app.sh APK OUT_DIR` installs the APK, pushes the models (`SAMPLE_ONNX`, `SAMPLE_LLM`), runs the self-test and
 requires the digit 7 and "Paris" in the reply. android.yml's `sample` job builds the APK (artifact `android-sample-apk`), the emulator job
 runs the script before the C API checks. The same classes on the desktop (Ryzen 9 9950X, avx512vnni): the 7 at p = 1.000 in 38 ms,
-"The capital of France is Paris." (7 tokens, 174 ms to the first). Not run on a device yet: the local emulator segfaults on
-fedora-blackwell's kernel, so the first result is the CI emulator's; phones are #711.
+"The capital of France is Paris." (7 tokens, 174 ms to the first). The local emulator segfaults on fedora-blackwell's kernel, so the
+device numbers so far are the CI emulator's; phones are #711.
+
+**On the CI emulator** (#807, run 46833556079 of main: `sdk_gphone64_x86_64`, Android 15 / API 35, 2 vCPUs, 4 GB, KVM on an
+ubuntu-24.04 runner; notice `android-check sample app`):
+
+| | |
+|---|---|
+| CPU device | `isa=v128` (the emulator's virtual CPU lacks the x86-64-v3 sets, see "First CI runs"), `threads=2`, `performance_cores=?` (no `cpu_capacity` in sysfs), `IsAndroid()` true |
+| mnist-12 | the drawn 7 at p = 0.9999, 244.8 ms (first run in the process, CoreCLR JIT included) |
+| SmolLM2-135M-Instruct Q8_0 | "The capital of France is Paris." (7 tokens, ids `504,3575,282,4649,314,7042,30`), 1283 ms to the first token, 11.2 tok/s decode |
+| whole self-test step | 21 s including install, model push and app start |
+
+`adb push` into `/sdcard/Android/data/dev.sharplight.sample/files` works on API 35 as the shell user (no push warning), so the app
+downloaded nothing. These are emulated x86_64 cores at the `v128` tier, not a phone's (`neondot`) numbers.
 
 ## Vulkan kernels on the device
 
