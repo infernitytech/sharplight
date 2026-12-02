@@ -2,7 +2,9 @@
 
 Sharplight is on 0.x: a minor version (0.4, 0.5, ...) may break the API. Every break is listed here, per version, as old → new,
 with the packages that were renamed or removed and the defaults and behavior that changed. Patch versions (0.5.1, 0.5.2, ...) of a
-release branch never break the API.
+release branch never break the API. Until 1.0 the API is being made final (#1062, [releasing.md](releasing.md#breaking-changes-until-10)):
+legacy overloads, compatibility shims and old option names are removed rather than kept, so a minor version can break more than
+usual, but every break is listed here. After 1.0 there are no breaks outside major versions.
 
 The lists come from an API diff of the packages (ApiCompat, see [How this list is kept](#how-this-list-is-kept)), not from memory:
 

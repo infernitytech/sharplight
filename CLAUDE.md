@@ -1722,8 +1722,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - Public API breaks (#658, docs/releasing.md "API compatibility"): `dotnet pack` compares every package with the last nuget.org version
   (`api/ApiCompat.props`) and fails on an unlisted break, including renamed parameters and added parameters with defaults (binary
   breaks). For an intended break run `tools/api-compat/suppress.sh` (rewrites `api/suppressions/*.xml`) and add old → new to the newest
-  section of docs/migration.md (`tools/api-compat/check.py` must pass); changed defaults / behavior go there by hand. Prefer a new overload
-  or a default interface member over a break.
+  section of docs/migration.md (`tools/api-compat/check.py` must pass); changed defaults / behavior go there by hand.
+  Until 1.0, prefer the right API over compatibility (#1062, docs/releasing.md "Breaking changes until 1.0"): remove legacy overloads,
+  compatibility shims, `[Obsolete]` forwarders, duplicate entry points and old option / JSON names instead of keeping them, but never
+  silently (suppression + migration.md entry). Open API work for 0.6: docs/api-review-0.6.md.
 - Failures of a generation must surface as errors (#660): providers throw `DeviceExecutionException` / `DeviceLostException` for failed work, samplers throw
   `InvalidLogitsException` for rows without a finite value (device sampling returns token -1), `InferenceEngine.FailAll` drops idle contexts and published
   KV blocks. Inject them in tests with `FakeBatchDecoder.Fault` / `Corrupt` / `ResetFault` (`FailedGenerationTests`).
