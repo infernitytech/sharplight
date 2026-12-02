@@ -110,6 +110,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `AudioFeatureExtractors.Create` callers stay on the host. Whole-recording steps (Whisper clamp, per-channel norm) run on the host in
   `LogMelSpectrogram.Finish`; keep host and graph forms in step when adding log-mel options. Tests: `GraphLogMelSpectrogramTests` (no assets).
   Its power spectrum is one dense Mul of the [re, im] pairs into a mel MatMul over a column-doubled filter bank (#884, benchmarks §301.2).
+- Whisper on GPUs (#939, benchmarks §326): dense Conv1d from 16 output rows lowers to an im2col copy + the matmul kernels (`LowerConv1dGemm`,
+  `SHARPLIGHT_CONV1D_GEMM_MIN_ROWS`; the direct kernel took 0.5 s of large-v3-turbo's encoder on the M6); bidirectional / cross attention of ≤ 4
+  query rows splits its keys like decode attention (`SplitFullAttention`, `SHARPLIGHT_ATTN_SPLIT_FULL=0`); audio encoders whose projections are
+  not f32 (ggml / GGUF / f16 files) mark their self-attention `f16_products` (arch key `encoder.attention.f16_products`). Time transcriptions with
+  `sharplight-transcribe --repeat N`; the Mac mini has transcribe.cpp (Metal) in `~/src/transcribe.cpp/build/bin` (cmake from `~/venvs/cmake`) and
+  the handy-computer GGUFs in `~/models/whisper-gguf/handy-computer`.
 - Vision task models (#20, docs/model-support.md section 14): references from `tools/vision-reference.py <dir> <image>` (68a2a82ba96a: venv `~/venvs/internvl`,
   transformers 5.24 + scipy; checkpoints in `~/models/vision`). Fixed-canvas models whose output is sensitive to input noise (Mask2Former: transformers itself
   moves 3-8 % under 8-bit-sized noise) are compared on an image already at the processor size, since the host resize rounds to 8 bits per pass.

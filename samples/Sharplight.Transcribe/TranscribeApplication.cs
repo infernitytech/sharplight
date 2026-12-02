@@ -38,12 +38,17 @@ public static class TranscribeApplication
         }, cancellationToken);
         using var recognizer = runtime.Services.GetRequiredService<TaskClientProvider>().Create<ISpeechRecognizer>(model);
 
-        var stopwatch = Stopwatch.StartNew();
-        var transcription = await recognizer.TranscribeAsync(audio, settings.Recognition, cancellationToken);
-        if (settings.Verbose)
+        Transcription transcription = null!;
+        for (int run = 0; run < settings.Repeat; run++)
         {
-            await Console.Error.WriteLineAsync($"Transcribed {audio.Duration.TotalSeconds:F1} s of audio in {stopwatch.Elapsed.TotalSeconds:F2} s "
-                + $"({recognizer.Metadata.ModelName}, language {transcription.Language ?? "unknown"}).");
+            var stopwatch = Stopwatch.StartNew();
+            transcription = await recognizer.TranscribeAsync(audio, settings.Recognition, cancellationToken);
+            if (settings.Verbose || settings.Repeat > 1)
+            {
+                await Console.Error.WriteLineAsync($"Transcribed {audio.Duration.TotalSeconds:F1} s of audio in {stopwatch.Elapsed.TotalSeconds:F2} s "
+                    + $"({recognizer.Metadata.ModelName}, language {transcription.Language ?? "unknown"}"
+                    + (settings.Repeat > 1 ? $", run {run + 1} of {settings.Repeat})." : ")."));
+            }
         }
 
         await TranscriptWriter.WriteAsync(transcription, settings.Format, Console.Out);

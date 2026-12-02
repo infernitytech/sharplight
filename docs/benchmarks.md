@@ -33961,3 +33961,66 @@ every proposal and the output equal those with `UsesContextPass` false; the mist
 CUDA pass (tiny DFlash / DFlash2 drafters not present on this host, skipped). `DflashDrafter_Proposes_ReferenceDrafts` and
 `DflashDrafter_GreedyOutput_Matches_NonSpeculativeDecoding` (all DSpark variants) pass on CPU, Vulkan and CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`);
 `SpeculativeDecodingTests` 112 / 0 failed (75 skipped: models not on this host).
+
+## 326. Whisper large-v3-turbo on Metal 3.9-4.1x faster (#939): Conv1d as im2col + GEMM, few-row cross attention split over the keys, f16 encoder attention for non-f32 checkpoints — 30 s clip 3.31 → 0.84 s (Q8_0), JFK 11 s 1.63 → 0.40 s; transcribe.cpp 0.96 / 0.45 s on the same GGUF (Apple M6, Metal) (2026-12-02)
+
+Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet, GPU reserved for the session. Sharplight main `f029ea42` (before) and
+issue-939 (after). Reference: transcribe.cpp `af4ea6d4` (0.5.2, handy-computer/transcribe.cpp, built on the Mac with cmake + Ninja, Release,
+ggml Metal). Models: handy-computer/whisper-large-v3-turbo-gguf `Q8_0` and `F16`, the same files in both engines.
+
+**Report.** A customer measured on an M1 Pro (NativeAOT, `metal:0`) 7.9 s per 30 s window on Metal, 8.0 s on the CPU and 1.07 s in transcribe.cpp.
+
+**Where the time went** (`SHARPLIGHT_MTL_PROFILE=1`, per-kernel GPU times, one 30 s window, main):
+
+| part | GPU time | cause |
+|---|---:|---|
+| encoder conv1 (Conv1d 1280 → 1280, k 3, stride 2, 3000 → 1500 rows) | 503 ms | generic direct Conv1d kernel: one thread per output, 3840 MACs each |
+| encoder self-attention, 32 layers | 32 × 15.5 ms | f32 K / V under strict precision: Metal has no f32-accurate matrix form (split-f16 `fa` needs 35.8 of 32 KiB), so SIMT `fes` |
+| encoder matmuls, norms, rest | ~200 ms | |
+| decoder step (4 layers + logits) | ~3.1 ms | cross attention 4 × 0.35 ms: one workgroup per head (20) over 1500 keys |
+
+No CPU fallbacks, the cross K / V are projected once per window, no graph was recompiled per window, and only the logits are read back per token.
+
+**Changes** (generic lowering in `Sharplight.Shaders`, so they apply to Vulkan and CUDA too; measured there in #951):
+- Dense Conv1d (one group, ≥ 32 outputs, reduction channels × taps ≥ 64 and a multiple of 32, constant kernel) from 16 output rows:
+  `conv1d-im2col` copies every output row's taps in the kernel's own [channel][tap] order (zero / reflect padding), then the matmul kernels of
+  the weight type multiply it with the [O, C·K] view of the kernel, and a launch adds the bias (`LowerConv1dGemm`, `SHARPLIGHT_CONV1D_GEMM_MIN_ROWS`, 0 = off).
+  conv1 503 → 13 ms (f32 SIMT GEMM; f32 kernel, strict precision), conv0 20 → 3.3 ms.
+- Bidirectional / cross attention of ≤ 4 query rows splits its keys like decode attention (`main` with SPLITS + `combine`; `SplitFullAttention`,
+  `SHARPLIGHT_ATTN_SPLIT_FULL=0`). Since the flash kernels may split keys too (`fes`, `FA_KSPLIT`) for the larger row counts of the same
+  launch, both share one scratch buffer and each gets its own combine. Cross attention 345 → 115-130 µs per layer and step.
+- Audio encoders whose projections are not f32 (whisper.cpp ggml, transcribe.cpp GGUF, f16 HF files: their products already take f16
+  activations) mark their self-attention `f16_products`, as whisper.cpp computes it; f32 checkpoints keep f32-accurate attention
+  (`EncoderDecoderAdapter`, arch key `encoder.attention.f16_products`). On Metal they then run `fa` on 8x8 fragments: 15.5 → 3.4 ms per layer.
+
+**Wall time per transcription** (`sharplight-transcribe <gguf> <wav> -l en --repeat 5` / `--cpu --repeat 3`, first run dropped; transcribe.cpp
+`transcribe-cli -m <gguf> -l en --backend metal|cpu -r N`, its `realtime` line; jfk30.wav = jfk.wav three times cut to 30.0 s, which
+both engines decode as two windows (segments 0-10.4, 10.9-21.4, 21.4-29.5 s), jfk.wav = 11 s, one window). Round 1 (quiet machine):
+
+| model | audio | before (Metal) | after (Metal) | transcribe.cpp Metal | before (CPU) | after (CPU) | transcribe.cpp CPU |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Q8_0 | jfk 11 s | 1.63 s | **0.40 s** | 0.45 s | 4.79-4.90 s | 4.86-4.87 s | 4.52 s |
+| Q8_0 | 30 s | 3.31 s | **0.83-0.84 s** | 0.96 s | 10.15-10.47 s | 10.06-10.07 s | 9.13 s |
+| F16 | jfk 11 s | 1.64-1.65 s | **0.42-0.43 s** | 0.48 s | 9.0-13.0 s | 7.1 s | 12.4 s |
+| F16 | 30 s | 3.36-3.40 s | **0.90-0.93 s** | 1.03 s | 19.2-22.2 s | 22.3-23.9 s | 52.9 s |
+
+In round 2 the other agents on the Mac loaded it, so all numbers are 15-35 % higher. The ratios held: Q8_0 30 s 3.79-4.00 → 1.06-1.17 s, transcribe.cpp 1.51 s;
+F16 30 s 3.49-3.64 → 1.04-1.15 s, transcribe.cpp 1.26 s. The CPU provider is unchanged by #939 (it ignores `f16_products`, and its Conv1d is
+its own op); its spread is load noise. Earlier the same day on a quieter host, main took 2.70 s on Metal for the 30 s clip and 9.9 s on the CPU,
+and the steps took the 30 s clip to 1.68 s (Conv1d) and then 0.92 s (f16 encoder attention) and 0.85 s (cross-attention split). Transcripts are identical in
+all runs and equal transcribe.cpp's.
+
+**Profile after** (one window): encoder ≈ 330 ms (attention 32 × 3.4 ms, q8_0 GEMMs ~200 ms at ~9 TFLOPS on `gemm_sg`'s tensor-op
+form), decoder ≈ 3 ms per token (logits matmul 0.47 ms, 1280² projections, cross attention 4 × 0.12 ms).
+
+**The M1 Pro's 7.9 s.** On the M6, main's Metal path was 3.3x faster than its CPU path. The customer's equal times on an M1 Pro fit the same
+two hot spots: the direct Conv1d (scalar f32, no tensor ops) and the SIMT f32 encoder attention, both much slower on an M1-class GPU
+(no Metal 4 tensor ops; `gemm_sg` runs its simdgroup form). Both are gone now. The M1 Pro has not been measured.
+
+**Tests on the M6** (`SHARPLIGHT_TEST_PROVIDER=metal`): `Sharplight.Vulkan.Tests` 3158, 4 failed (`ChunkedSsdTests`, which fail on main too: #956),
+including the new `Conv1dTests.GemmFormMatchesTheCpu` (f32 2e-4, f16 3e-3; zero / reflect padding, stride, dilation) and
+`FullAttentionTests.CrossAttentionOfFewRows` (1-9 query rows over 37 / 1500 keys, strict 5e-6 and reduced). `Sharplight.Speech.Tests` Whisper
+classes on CPU + Metal: whisper.cpp segment parity of ggml tiny / tiny.en / base / base.en (+ q5_1), transcribe.cpp GGUF tiny F16 / F32 / Q8_0
+/ Q4_K_M, large-v3-turbo Q8_0 / Q4_K_M text and the transformers encoder / greedy / beam parity of whisper-tiny / tiny.en / base / small all pass.
+Failures that happen with or without #939: ggml-small* fails to load (align graph Concat of 72 heads, #952), and distil-small.en's current Hub
+generation_config names alignment heads outside its 4 decoder layers (#953).
