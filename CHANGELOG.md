@@ -10,6 +10,14 @@ Mochi 1 text-to-video (#764, docs/model-support.md section 18): genmo/mochi-1-pr
   (architecture `mochi`, public `MochiAdapter`); flow schedules take the timestep spacing `linear_quadratic` (Mochi's levels). Diffusers folders
   that hold `.bf16` / `.fp16` variant shards beside the plain ones now read only the plain ones.
 
+Pocket TTS from llama.cpp's GGUF pair (#737, docs/model-support.md 12.4): the `pockettts` text GGUF and its `pockettts_gen` mmproj load as one
+  speech-synthesis model (the projector is found beside the text GGUF, or passed as auxiliary `mmproj`; `sharplight-speak --mmproj`). The voices are
+  the converter's prompt frames (attachments `voice-frames/{name}.f32`), prompted before the text. Qwen3-TTS's GGUF pair follows in #821.
+
+Gemma 4 tool calls in `SharplightChatClient` (#733, docs/extensions-ai.md): with a Gemma 4 chat template and the default tool-call markers, the
+  Microsoft.Extensions.AI client parses `<|tool_call>call:NAME{...}<tool_call|>` into `FunctionCallContent` (new public `Gemma4ToolCallParser`), and a
+  call started inside the thought channel ends the reasoning, as the serving path does since #703.
+
 C API, restart required after a device loss (#757, docs/c-api.md "Device loss"): `sharplight_engine_restart_required` →
   `sharplight_restart_required` (`restart_required`, `device_id`, `reason`) tells a host after `SHARPLIGHT_ERROR_DEVICE_LOST` whether to load
   the model again or restart the process (`ModelHost.RestartRequired`, #744). Additive: the status enum and ABI 1 are unchanged.

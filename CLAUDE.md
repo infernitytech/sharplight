@@ -166,6 +166,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `~/models/tts/pocket-tts` on 68a2a82ba96a, references `tools/make_pocket_tts_reference.py` (TextToSpeech.Tests; venv `~/venvs/pockettts`: pocket-tts 4.0.1 + torch CPU,
   run with `HF_HUB_DISABLE_IMPLICIT_TOKEN=1`), artifact `models/pocket-tts-ref-issue-16.tar.gz` (into `~/models/tts`). Voices are KV caches written into the step graph's
   states through its `voice_k/v.{layer}` inputs (states belong to one compiled graph). A Mimi decoder slice needs ≥ 32 frames of context to equal a whole decode.
+  llama.cpp's GGUF pair (#737, `PocketTtsGgufTests`): `~/models/tts/pocket-tts-gguf` (HEAD bf062c6 `convert_hf_to_gguf.py --outtype f32 [--mmproj]` in `~/venvs/diffusers`,
+  `PYTHONPATH=gguf-py`) with `llamacpp-ref/` (`llama-tts --temp 0 -ctk f32 -ctv f32 -fa off`; an f16 KV cache alone moves temperature-0 audio by 0.5 relative RMS, so
+  compare frame counts, first frames and loudness, not whole waveforms); artifact `models/pocket-tts-gguf-issue-737.tar.gz` (into `~/models/tts`). Speech gen projectors share `clip` with vision mmprojs: `ClipGgufMapping.ForLayout` routes them,
+  `GgufImporter.FindCompanions` finds them beside the text GGUF (`s_genProjectors`).
 - 3D (`3d-generation`, #188): the task contract is `Sharplight.ThreeD.IMeshGenerator` → `Mesh3D` (triangles or a point cloud, vertex colours; `MeshFiles`
   writes PLY / OBJ / GLB and reads PLY), and Studio's 3D page (*Images* → *3D*, `ThreeDPageViewModel`, software `MeshViewer`) is done. TripoSR (#27,
   model-support section 36): `TripoSrImporter` (Import.PyTorch, `config.yaml` + `model.ckpt` in `~/models/3d/TripoSR`), `TripoSrAdapter` (graphs `triplane`,
@@ -422,7 +426,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   MiniCPM-o-2_6 code has the same processor and tower (but other token ids: compare placeholder text, not ids).
   Their safetensors (`minicpmv`, #172, `MiniCpmVResamplerHfMapping`): text model by config `version`, image rows unscaled (`text_scaled` false, unlike
   the GGUF); `MappingTests` checks the tiny ones against the mmproj bit for bit (artifact `models/tiny-minicpmv-resampler-assets-issue-172.tar.gz`).
-  Real-checkpoint references: `minicpmv_resampler_hf_reference.py` (68a2a82ba96a venv `~/venvs/minicpmv`: torch 2.6 CPU, transformers 4.51; MiniCPM-V-4 in `~/models/hf`).
+  Real-checkpoint references: `minicpmv_resampler_hf_reference.py ... --cache` (68a2a82ba96a venv `~/venvs/minicpmv`: torch 2.6 CPU, transformers 4.51, + soundfile /
+  librosa / torchaudio for MiniCPM-o; MiniCPM-V-4 / -4_5 / Llama3-V-2_5 / MiniCPM-o-2_6 in `~/models/hf`, refs artifact `refs/minicpmv-hf-references-issue-773.tar.gz`).
+  MiniCPM-o 2.6 (`minicpmo`, #773) imports through the same mapping with its `apm.*` / `audio_projection_layer.*` / `tts.*` tensors skipped.
   MiniCPM-o audio (#171, model-support section 7 "MiniCPM-o audio tower"): openbmb's audio GGUF shares `general.architecture` `whisper` with whisper.cpp
   files; `IGgufArchitectureMapping.ForLayout` lets `WhisperGgufMapping` hand it to `MiniCpmoAudioGgufMapping` (use the same hook for other shared names).
   The tower (`whisper-pooled`) runs on its own (`Sharplight.Speech.PooledWhisperAudioEncoder`); `DecoderAdapter` ignores it until chat audio input exists (#777).
@@ -456,6 +462,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   EXL3 (#183): exllamav3 builds from source on fedora-ws in `~/venvs/exl3` (torch 2.11 cu130, `CUDA_HOME` = the 13.3 toolkit in `~/.infernity/vendor/toolchain/cuda-13.3.1`, `CC/CXX=gcc-15/g++-15`, `CPATH` = the venv's `nvidia/cu13/include` for cusparse, `-Wno-template-body`); its checkpoints and cuts: artifacts `models/exl3-checkpoints-issue-183.tar.gz` and (modules padded to 128, #412) `models/exl3-padded-cuts-issue-412.tar.gz` (into `~/models/hf/quant/`).
   exllamav3 renames modules (#419): fused expert banks become per-expert `experts.{e}.{gate,up,down}_proj` (gpt-oss with a bias each: `HfMoeFamilyMapping` stacks
   per-expert biases into `mlp.experts.{kind}.bias`), wide MLPs `X.slice.i` (joined in `HfExl3Weights`, widths `HfExl3Padding.TrimSlices`); the Gemma 4 cut: artifact `models/exl3-expert-cuts-issue-419.tar.gz`.
+  #763: DeepSeek-V4 `attn.wo_a.slice.g` (older files `wo_a.g`) join by rows; quantized token embeddings (`X.trellis` + `X.signs`) and n-gram tables
+  (`X[.shard_i].trellis` + `head_bias` / `head_offsets`, exllamav3's own shard count) decode in `HfExl3Tables` (exllamav3 `ngram_codec.py`, bit-exact,
+  references `tools/exl3-reference-tables.py <exllamav3 checkout> <dir>`, torch CPU); Hy4's Engram tensors come joined (`key_proj`, `norm_key` [S, H], ...).
+  The n-gram tables are in `ngram_embedding.safetensors`, outside the index: `truncate-hf-remote.py --extra-file ngram_embedding.safetensors`. turboderp's
+  `sc_*` branches bundle a DSpark drafter (`markov_head.*`, top-level `layers.*`), which no mapping reads yet. Cuts: artifact `models/exl3-table-cuts-issue-763.tar.gz`.
 - Marlin / AWQ exllama references (#184): `mk_tiny_quantized_formats3.py` / `hf_quant_reference_marlin.py` / `hf_quant_reference_exllama.py`
   need vLLM's CUDA ops; act-order Marlin only exists up to vLLM 0.11 (0.34 dropped `desc_act`). 68a2a82ba96a has `~/venvs/vllm-actorder`
   (vllm 0.11.0 + autoawq 0.2.9 `--no-deps`, works on sm_120) and `~/venvs/vllm` (0.34). The tiny checkpoints with references: artifact

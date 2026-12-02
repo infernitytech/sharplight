@@ -24,17 +24,6 @@ public sealed partial class PocketTtsImporter : IModelImporter
     private const int CodecWindow = 250;
     private const float RopeBase = 10000f;
 
-    private static readonly Dictionary<string, Language> s_languages = new(StringComparer.Ordinal)
-    {
-        ["english"] = new("’='\u001f‘='\u001f", RemoveSemicolons: false),
-        ["french"] = new("\"=\u001f“=\u001f”=\u001f„=\u001f«=\u001f»=\u001f’='\u001f‘='\u001f:=,\u001f(=\u001f)=\u001f[=\u001f]=\u001f–=,\u001f", RemoveSemicolons: true),
-        ["german"] = new("\"=\u001f“=\u001f”=\u001f„=\u001f«=\u001f»=\u001f’='\u001f‘='\u001f(=\u001f)=\u001f[=\u001f]=\u001f–=,\u001f—=,\u001f", RemoveSemicolons: true),
-        ["spanish"] = new("\"=\u001f“=\u001f”=\u001f„=\u001f«=\u001f»=\u001f’='\u001f‘='\u001f(=\u001f)=\u001f[=\u001f]=\u001f¡=\u001f¿=\u001f–=,\u001f", RemoveSemicolons: false),
-        ["italian"] = new("\"=\u001f“=\u001f”=\u001f„=\u001f«=\u001f»=\u001f’='\u001f‘='\u001f(=\u001f)=\u001f[=\u001f]=\u001f–=,\u001f", RemoveSemicolons: false),
-        ["portuguese"] = new("\"=\u001f“=\u001f”=\u001f„=\u001f«=\u001f»=\u001f’='\u001f‘='\u001f(=\u001f)=\u001f[=\u001f]=\u001f–=,\u001f", RemoveSemicolons: false),
-        ["dutch"] = new("\"=\u001f“=\u001f”=\u001f„=\u001f«=\u001f»=\u001f’='\u001f‘='\u001f(=\u001f)=\u001f[=\u001f]=\u001f–=,\u001f", RemoveSemicolons: false),
-    };
-
     /// <inheritdoc/>
     public string Format => FormatName;
 
@@ -82,10 +71,7 @@ public sealed partial class PocketTtsImporter : IModelImporter
             var (weights, metadata) = Map(tensors);
             string language = Path.GetFileName(folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
             string a = FormatName + ".";
-            var settings = s_languages.GetValueOrDefault(language.Split('_')[0]) ?? new Language("", RemoveSemicolons: false);
-            metadata[a + "text.replace"] = settings.Replacements;
-            metadata[a + "text.remove_semicolons"] = settings.RemoveSemicolons;
-            metadata[a + "language"] = language;
+            Architectures.PocketTtsLanguages.AddTo(metadata, language);
             metadata[CanonicalKeys.Architecture] = FormatName;
             metadata[CanonicalKeys.Name] = "pocket-tts-" + language;
             HfTokenizerTranslator.AddTo(metadata, folder, HfConfig.Parse("{}", folder));
@@ -326,9 +312,4 @@ public sealed partial class PocketTtsImporter : IModelImporter
 
     [GeneratedRegex(@"^mimi\.decoder\.model\.(\d+)\.block\.1\.conv\.weight$", RegexOptions.CultureInvariant)]
     private static partial Regex DecoderBlock();
-
-    /// <summary>The reference package's text settings of a language.</summary>
-    /// <param name="Replacements">The replaced characters ("from=to" pairs separated by U+001F).</param>
-    /// <param name="RemoveSemicolons">Whether semicolons become commas.</param>
-    private sealed record Language(string Replacements, bool RemoveSemicolons);
 }

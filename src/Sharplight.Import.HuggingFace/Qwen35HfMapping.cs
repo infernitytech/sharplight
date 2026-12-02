@@ -204,7 +204,10 @@ internal sealed partial class Qwen35HfMapping : IHfArchitectureMapping
 
         collector.ThrowIfUnmapped(c.ModelType);
         targets.Experts.JoinInto(collector, c.GetInt("num_experts") ?? 0);
-        targets.TableShards.JoinInto(collector, c.GetInt("split_ngram_parts") ?? 0);
+        // exllamav3 (EXL3) shards the decoded n-gram table by its own row count (Qwen3.8-Flash-Next: 101 shards of 2500012 rows, 128 in the release).
+        bool exl3 = c.TryGetQuantization("quantization_config", out var quantization)
+            && quantization.TryGetProperty("quant_method", out var method) && method.GetString() == "exl3";
+        targets.TableShards.JoinInto(collector, exl3 ? null : c.GetInt("split_ngram_parts") ?? 0);
         return collector.Weights;
     }
 
