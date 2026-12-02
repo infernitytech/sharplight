@@ -556,7 +556,8 @@ used (only the table and the cache's row count differ), so CPU, Vulkan, CUDA and
   blocks (a conversation's next turn), once the slot reaches them (`EngineSequence.WindowKeeps`). Marked blocks wait in a second free queue
   of the window pool (`KvBlockPool.Keep`) that is evicted only when the first is empty, so they cost no memory and change no gauge. The first
   request that diverges after a long reply still recomputes the shared prefix (nothing marked it yet); the following ones attach it
-  (`WindowKvCacheTests.OneSlot_SharedPrefix_*`).
+  (`WindowKvCacheTests.OneSlot_SharedPrefix_*`). Not yet when the reply exceeds the window plus the pool's spare step rows with one slot: the one-slot pool
+  (one window + one step) has no room left for the kept window, so Gemma 4 12B on Metal recomputes the prefix every time (benchmarks §296, #745).
 - Single-sequence sessions (`LlmModel.CreateSession`: the CLI's one-shot runs; hosts with prefix caching off): when the decode graph has window-sized caches,
   the session compiles the one-slot paged form of the graph (`SessionKvLayout`) with fixed block tables: the full caches map position p to
   row p (identity table over the context's blocks), the window caches map block b to block b mod R of a ring of R blocks,
