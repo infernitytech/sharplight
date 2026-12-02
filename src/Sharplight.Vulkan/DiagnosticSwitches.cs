@@ -33,6 +33,7 @@ namespace Sharplight.Vulkan;
 /// (<see cref="Runtime.DeviceInfo.ConcurrentWorkgroups"/>; 0 sizes for a large GPU); the <c>concurrent_workgroups</c> device setting wins over it.</item>
 /// <item><c>SHARPLIGHT_VK_DEVICES=i[,j...]</c>: list only the Vulkan devices with these enumeration indices (pins a process
 /// to some GPUs of a multi-GPU machine).</item>
+/// <item><c>SHARPLIGHT_VK_WORKAROUNDS=0</c>: ignore the per-driver workaround table (<see cref="VulkanDriverWorkarounds"/>).</item>
 /// </list>
 /// </summary>
 internal static class DiagnosticSwitches
@@ -84,6 +85,9 @@ internal static class DiagnosticSwitches
 
     /// <summary>Prints load-phase timings.</summary>
     public static bool LoadTiming { get; } = IsSet("SHARPLIGHT_LOAD_TIMING");
+
+    /// <summary>True when <see cref="VulkanDriverWorkarounds"/> apply (the default; <c>SHARPLIGHT_VK_WORKAROUNDS=0</c> turns the table off).</summary>
+    public static bool DriverWorkarounds { get; } = Read("SHARPLIGHT_VK_WORKAROUNDS") != "0";
 
     /// <summary>The Vulkan enumeration indices listed by <c>SHARPLIGHT_VK_DEVICES</c>, or null to list every device.</summary>
     public static IReadOnlySet<int>? VisibleDevices { get; } = ParseIndices(Read("SHARPLIGHT_VK_DEVICES"));

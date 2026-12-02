@@ -17,15 +17,21 @@ namespace Sharplight.Vulkan;
 /// the driver's own teardown (which can crash against live devices); disposing devices normally stays the owner's job.
 /// </remarks>
 /// <param name="options">Provider options, or <see langword="null"/> for the defaults.</param>
-public sealed unsafe class VulkanProvider(VulkanProviderOptions? options = null) : IExecutionProvider
+public sealed unsafe class VulkanProvider(VulkanProviderOptions? options = null) : IExecutionProvider, IKnownDeviceCatalog
 {
+    /// <summary>The provider's name (<see cref="Name"/>).</summary>
+    internal const string ProviderName = "vulkan";
+
+    private static readonly IReadOnlyList<KnownDevice> s_knownDevices = [.. VulkanMobileProfiles.All.Select(c => new KnownDevice(ProviderName, c.Id, c.Name,
+        $"{c.Vendor} class, subgroup {c.SubgroupSize} ({c.SubgroupRange}), {c.MaxSharedMemory / 1024} KiB shared, no matrix units", VulkanMobileProfiles.OptionalFeatures))];
+
     private static readonly Lock s_lock = new();
     private static VulkanInstance? s_instance;
     private static string? s_initError;
     private readonly bool _enableValidation = (options ?? new VulkanProviderOptions()).EnableValidation;
 
     /// <inheritdoc />
-    public string Name => "vulkan";
+    public string Name => ProviderName;
 
     internal VulkanInstance Instance => GetOrCreateInstance(_enableValidation);
 
@@ -233,6 +239,37 @@ public sealed unsafe class VulkanProvider(VulkanProviderOptions? options = null)
     /// <inheritdoc />
     /// <remarks>Releases the global sessions of the idle Slang workers (about 190 MB each).</remarks>
     public void TrimCompilers() => SlangWorkerPool.Shared.Trim();
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The Android GPU capability classes of <see cref="VulkanMobileProfiles"/> (Adreno, Mali, Xclipse, PowerVR; #710). Desktop GPUs are
+    /// not listed: their code depends on what the installed driver reports, so export their profiles from a real device.
+    /// </remarks>
+    public IReadOnlyList<KnownDevice> KnownDevices => s_knownDevices;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Builds the class's profile: SPIR-V, the class's subgroup size, shared memory and workgroup limit, no matrix units, no
+    /// cross-workgroup hand-offs, and <see cref="DeviceFeatures.SubgroupOps"/> plus the optional features named
+    /// (<see cref="DeviceFeatures.Float16"/>, <see cref="DeviceFeatures.IntDot"/>, <see cref="DeviceFeatures.SubgroupSizeControl"/>).
+    /// <see cref="KnownDeviceOptions.Driver"/> is ignored (the classes span many drivers). <c>SHARPLIGHT_DISABLE_FEATURES</c> applies as on a live device.
+    /// </remarks>
+    public DeviceProfile CreateKnownProfile(string id, KnownDeviceOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        options ??= new KnownDeviceOptions();
+        var mobile = VulkanMobileProfiles.Find(id)
+            ?? throw new ArgumentException($"Unknown Vulkan device class '{id}'; known: {string.Join(", ", VulkanMobileProfiles.All.Select(c => c.Id))}.", nameof(id));
+        foreach (var feature in options.OptionalFeatures)
+        {
+            if (!VulkanMobileProfiles.OptionalFeatures.Contains(feature, StringComparer.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException($"'{feature}' is not an optional feature of {mobile.Id} (optional: {string.Join(", ", VulkanMobileProfiles.OptionalFeatures)}).", nameof(options));
+            }
+        }
+
+        return VulkanMobileProfiles.CreateProfile(mobile, options.OptionalFeatures, options.DisabledFeatures);
+    }
 
     /// <inheritdoc />
     /// <remarks>Does nothing: the Vulkan instance is process-wide and lives until exit.</remarks>
