@@ -624,6 +624,15 @@ handy-computer repositories, whisper.cpp files published as `.gguf`, `.slm`) and
 files (Hugging Face tensor names with the tokenizer in a separate file) are refused on load with a message that says to use the
 whisper.cpp or transcribe.cpp files of the same model.
 
+*Live* mode (#960; the *File* / *Live* switch on the input card) transcribes the microphone while it runs, through
+`ISpeechRecognizer.TranscribeLiveAsync` (model-support section 13 "Live transcription"): *Start listening* opens a capture stream at the model's
+rate (`IAudioRecorder.StartStream`, as on Converse), the confirmed text (final updates) grows in the result card with the unconfirmed tail
+(the latest partial update) greyed after it, and the status line shows the audio heard and the latency of the last update (audio received
+when it was made less the end of its text). *Stop* ends the input: the recognizer confirms the rest, and the run is kept like a file run
+(segments = the final updates, `.txt` / `.srt` / `.vtt` / `transcript.json`, average and worst latency in the summary). Natively streaming
+models (Kyutai STT) step their frames; every other recognizer (Whisper, Parakeet, ...) re-decodes the unconfirmed audio once per
+*Live update interval* (parameter, 1 s by default) and confirms what two passes agree on.
+
 ![Transcribe](images/studio/studio-transcribe.png)
 
 **Speak** (text to speech, `ISpeechSynthesizer`). Type the text, optionally choose a voice (the choice appears when the model offers
