@@ -776,6 +776,16 @@ internal static class DiagnosticSwitches
     public static IReadOnlyList<string>? AlignedLoads { get; } = Read("SHARPLIGHT_ALIGNED_LOADS")?
         .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(f => f != "0").Select(f => f.ToUpperInvariant()).ToArray();
 
+    /// <summary><c>SHARPLIGHT_MV_MMA=0</c>: Metal steps of 3-8 rows keep the f32 matvec instead of the few-row MMA kernel <c>matvec_mma</c> (#825).</summary>
+    public static bool FewRowMma { get; } = IsNotZero("SHARPLIGHT_MV_MMA");
+
+    /// <summary>Fewest rows of x of the few-row MMA kernel on Metal (<c>SHARPLIGHT_MV_MMA_MIN_ROWS</c>, default 3; #825), or null for the default.</summary>
+    public static long? FewRowMmaMinRows { get; } = Read("SHARPLIGHT_MV_MMA_MIN_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
+
+    /// <summary>Extra macros for the few-row MMA kernel <c>matvec_mma</c> (<c>SHARPLIGHT_MV_MACROS=NAME=value,...</c>, e.g. <c>MM_NSG=16,MM_NT=1</c>), for kernel experiments.</summary>
+    public static IReadOnlyDictionary<string, string> MatvecExtraMacros { get; } = (Read("SHARPLIGHT_MV_MACROS") ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
+
     /// <summary>Extra macros for the integer-dot matvec at 2-8 rows (<c>SHARPLIGHT_MMVQ_MACROS=NAME=value,...</c>), for kernel experiments.</summary>
     public static IReadOnlyDictionary<string, string> IntDotExtraMacros { get; } = (Read("SHARPLIGHT_MMVQ_MACROS") ?? "")
         .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");

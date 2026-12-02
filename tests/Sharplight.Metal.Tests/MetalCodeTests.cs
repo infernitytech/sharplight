@@ -227,6 +227,43 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>
+    /// Metal decode steps of 3-8 rows run the few-row MMA kernel <c>matvec_mma</c> (#825; f32 8x8 simdgroup matrices) for single matmuls and
+    /// gate / up pairs, but only where the device has simdgroup matrices and K is a multiple of 64; otherwise they keep the f32 matvec. Kernels
+    /// are counted per compiled source (a pair compiles its dual form and the single form its members share).
+    /// </summary>
+    [Theory]
+    [InlineData("q4_k", 4096, false, true, 1)]
+    [InlineData("q4_k", 4096, true, true, 2)]   // the pair's dual kernel and the members' own (their launches above the fused rows)
+    [InlineData("q4_0", 3840, false, true, 1)]
+    [InlineData("f16", 4128, false, true, 0)]
+    [InlineData("q4_k", 4096, false, false, 0)]
+    public async Task FewRowStepsRunTheMmaKernel(string format, int k, bool dual, bool simdgroupMatrix, int mmaKernels)
+    {
+        var provider = new MetalProvider();
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix), (device, artifacts, _) =>
+        {
+            var tg = new TG();
+            var x = tg.InF("x", TG.T, k);
+            var y = tg.B.MatMul(x, tg.RandW("w", DataType.Get(format), 0.1f, 2048, k));
+            if (dual)
+            {
+                y = tg.B.Mul(tg.B.Silu(y), tg.B.MatMul(x, tg.RandW("w2", DataType.Get(format), 0.1f, 2048, k)));
+            }
+
+            tg.B.Output("y", y);
+            using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = device }],
+                Compile = new CompileOptions { MaxTokens = 8, ContextLength = 16, CacheFor = artifacts.For },
+                ReservePerDevice = 0,
+            });
+        }), TestContext.Current.CancellationToken);
+
+        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span));
+        Assert.Equal(mmaKernels, sources.Count(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmatvec_mma\(")));
+    }
+
+    /// <summary>
     /// Long rows on Metal (#569): <c>topk_rows_sg</c> keeps its threadgroups at 256 threads, below the pipeline limits the M1 reported for its
     /// 1024-thread form (576, 448 at k = 513); k beyond that takes the portable <c>topk_rows</c>.
     /// </summary>

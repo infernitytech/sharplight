@@ -33130,3 +33130,77 @@ one / two / Add / segment output / graph input, bf16, C2f / SPPF / mixed / split
 ConvChannelsLast{,Scaled,Code}Tests, ConvMatrixTests, ConcatSliceConvTests, ConvTests, ConvEpilogueTests, ConvConcatInput{,Code}Tests,
 ActivationPrecisionTests, Conv1dTests: 199 cases): pass on Vulkan by default, with `SHARPLIGHT_CONV_CL_SCALED=1`, with `SHARPLIGHT_CONV_CL_SHARED=0`
 and on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`).
+
+## 314. Metal decode steps of 3-8 rows on 8x8 f32 simdgroup matrices (#825, follow-up of §302): the few-row MMA kernel `matvec_mma` replaces the f32 matvec there — Llama-3.1-8B Q4_K_M 3 / 4 / 5 / 8 rows 42.5 / 48.1 / 54.8 / 78.1 → 40.3 / 40.7 / 41.2 / 43.0 ms (llama.cpp server ~48 at 8), 8 concurrent chats 77-81 → 123 completion tok/s (llama-server 113-118), Qwen3-0.6B Q4_K_M 641 → 890 (749-786) (Apple M6, Metal) (2026-12-02)
+
+Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet, GPU reserved for the session. Sharplight main `18f02bd9` + #825.
+
+**Problem.** Since §302 (#800) Metal steps of 3-8 rows ran the f32 matvec (`matvec`, one SIMD-group per weight row, up to 8 columns),
+which loads two `float4` of x per column for every 8 weights it decodes: at 8 rows it was ALU- and load-bound (Llama-3.1-8B gate / up pair
+[4096 → 14336] x2 at 928 µs, ~71 GB/s, against ~140 GB/s for a single row; the 8-row step cost 2.25x a single row). llama.cpp b12774 no longer
+serves such batches with `kernel_mul_mv_ext` (what the issue assumed) but with a few-row MMA kernel (`kernel_mul_mv_mma_gen`,
+`ggml-metal/kernels/mul_mv_mma.metal`) for 2-3 to 16 rows: 8x8 f32 simdgroup matrices, each weight dequantized once for all rows.
+A first try within the matvec (each lane applying its x loads to 2 / 4 weight rows, `MV_WR`) took the 8-row step to 64.5 / 67.0 ms and was dropped.
+
+**Kernel** (`matmul.slang` `matvec_mma`, `GraphLowerer.FewRowMma`). A workgroup of `MM_NSG` SIMD-groups computes 8 `MM_NT` weight rows for
+all (up to 8) rows of x; the SIMD-groups split K into 64-weight chunks and add their partial 8x8 tiles through threadgroup memory. Per chunk
+a lane dequantizes 16 consecutive weights of one weight row per tile (`load8` twice, any weight format) and loads 8 values of two x rows;
+MMA step s multiplies A (weight rows x K) by B (K x x rows), K index j standing for chunk value 16 (j / 2) + 8 (j % 2) + s (llama.cpp's
+layout). Weights, x and products stay f32. Pairs (gate / up, `DUAL`) share the B fragments, `epi2` combines the sums. Metal only
+(`MatrixF16Small`, K % 64 == 0); from 3 rows (Q4_0 from 4), up to 8; 2-row steps stay on the int-dot matvec, single rows on the f32
+matvec. `SHARPLIGHT_MV_MMA=0` turns it off, `SHARPLIGHT_MV_MMA_MIN_ROWS=n`, `SHARPLIGHT_MV_MACROS=MM_NSG=n,MM_NT=n` for experiments.
+
+**Tiles.** SIMD-groups as llama.cpp: 8 above 6144 weight rows, 16 below (llama.cpp's 32 for ≤ 64 rows is capped at 16 here). Weight tiles
+per workgroup, Llama-3.1-8B 8-row step (wall ms, forced for every shape; GPU ms per step of the pair / Q6_K ffn_out / Q4_K ffn_out / logits):
+
+| MM_NSG, MM_NT | step | pair (32) | ffn_out q6_k (16) | ffn_out q4_k (16) | logits |
+|---|---:|---:|---:|---:|---:|
+| 8, 4 (llama.cpp's choice) | 45.5 | 20.0 | 5.96 | 4.97 | 3.10 |
+| 4, 4 | 47.8 | 20.9 | 6.21 | 5.57 | 3.14 |
+| 8, 8 | 50.0 | 21.5 | 7.19 | 5.60 | 3.16 |
+| 8, 2 | 42.9-43.5 | 19.0-19.1 | 5.88-5.91 | 4.73-4.76 | 3.07-3.09 |
+| 16, 2 | 42.4 | 18.3 | 5.86 | 4.75 | 3.05 |
+| 8, 1 | 43.8 | 18.0 | 6.60 | 5.72 | 3.21 |
+| 16, 1 | 44.4 | 17.8 | 6.80 | 6.32 | 3.21 |
+
+So single matrices take 2 tiles, pairs (two matrices already) 1 (`GraphLowerer.FewRowMma`).
+
+**Steps** (`bench/results/s314/ab.sh`: BatchBench `--slots 8 --ctx 1024 --depth 256 --reps 30 --modes greedy --feedback`, MMA against
+`SHARPLIGHT_MV_MMA=0` in rotated order, three rounds for Qwen3-0.6B, two for the others; wall ms min, range over the rounds):
+
+| model | | 1 | 2 | 3 | 4 | 5 | 8 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Llama-3.1-8B Q4_K_M | f32 matvec | 34.9-35.1 | 35.8-35.9 | 42.5 | 48.0-48.2 | 54.8-56.4 | 78.1-82.8 |
+| | MMA | 35.1-35.2 | 35.9-36.0 | **40.3** | **40.7** | **41.2** | **43.0** |
+| Qwen3-0.6B Q4_K_M | f32 matvec | 3.91-3.94 | 4.64-4.70 | 6.18-6.20 | 6.87-6.89 | 7.66-7.67 | 10.02-10.03 |
+| | MMA | 3.91-3.93 | 4.66-4.72 | **4.66-4.70** | **5.01-5.05** | **5.39-5.43** | **6.31-6.39** |
+| Qwen3-0.6B Q8_0 | f32 matvec (int-dot ≤ 4) | 5.31-5.34 | 5.75-5.81 | 6.06-6.15 | 6.41-6.46 | 7.66-7.70 | 9.72-9.75 |
+| | MMA (int-dot ≤ 4) | 5.32-5.34 | 5.78-5.81 | 6.09-6.12 | 6.42-6.47 | **6.71-6.76** | **7.57-7.69** |
+| Gemma 4 12B QAT q4_0 | f32 matvec | 52.0-52.1 | | 59.7-59.8 | 67.2-71.1 | 77.5-85.1 | 122.0-128.8 |
+| | MMA | 52.0 | | 60.8-60.9 | **61.9** | **63.0-63.1** | **65.8-66.0** |
+
+(The f32 matvec's second Llama / Gemma round ran 3-10 % slower at 4-8 rows, the M6's drift of §297; the MMA rounds agree within 0.5 %.)
+Q4_0 keeps 3 rows on the f32 matvec (59.6 ms with the rule against 60.9). Two-row steps on the MMA kernel (`SHARPLIGHT_MMVQ_METAL_MAX_ROWS=1
+SHARPLIGHT_MV_MMA_MIN_ROWS=2`): Qwen3-0.6B Q4_K_M 4.70 → 4.42 ms, but Llama-3.1-8B 35.9 → 39.7 ms, so they stay on the int-dot matvec; Q8_0 at
+3-4 rows on the MMA kernel ties the int-dot matvec (6.03 / 6.39 against 6.11 / 6.43 ms), so its cap stays at 4.
+
+Llama-3.1-8B GPU ms per step by kernel (`--profile`, minimum per launch summed): 8 rows on the f32 matvec 77.2, on the MMA kernel 42.0, one
+row 31.6. Gate / up pairs 29.7 → 18.0 (one row 15.6), ffn_out Q6_K 12.0 → 5.9 (5.4), ffn_out Q4_K 11.2 → 4.8 (4.0), logits 6.1 → 3.1 (3.0),
+attn_out / q 5.9 / 5.8 → 2.7 / 2.6 (2.3, q / k / v one multi launch). The 8-row step now costs 1.23x a single row in wall time (43.0 against
+35.1 ms; attention takes 3.0 of the 42 GPU ms at 8 × 256 positions).
+
+**Serving** (`BatchBench ... --engine 8 --gen 128`, 8 chats of 256 prompt + 128 generated tokens, `bench/results/s314/serving.log`, two rounds):
+Llama-3.1-8B 76.8-80.6 → 122.8-123.0 completion tok/s (12.7-13.3 → 8.3 s wall), Qwen3-0.6B Q4_K_M 640.9-641.1 → 889.3-892.2 tok/s. llama.cpp
+b12774 `llama-server -np 8` with the same shape (§302): 112.9-118.4 and 749-786 tok/s. (§302 measured 59.4 tok/s for Llama on the f32 matvec;
+#816's single rows and main since then gave 77-81 before this change.) The greedy ids of the 8 Llama chats (`--text`) are identical with and
+without the MMA kernel over all 128 tokens (`engine-llama-{mma,matvec}.ids`).
+
+**Not covered:** 9-16 rows still leave the matvec range (`MatvecMaxRows` 8) for the split-K GEMM path (Qwen3-0.6B 9 rows 12.1 ms against
+6.0 at 8, 819 against 369 dispatches; the attention kernel changes there too). Follow-up issues for that, q / k / v as one launch at 3-8 rows,
+and wider weight loads in the kernel's dequantization.
+
+**Tests on the M6** (`SHARPLIGHT_TEST_PROVIDER=metal`): `MatMulTests` (with the new `FewRowsExactActivations`: 3-8 rows, partial tiles and
+workgroups, pairs, Q4_K / Q6_K / Q5_K / Q8_0 / Q4_0 / f16 / f32 against the CPU at f32 tolerance; a deliberately wrong kernel fails 30 of its 32
+cases, the other two being Q8_0 at 3-4 rows on the int-dot matvec), `RowInvarianceTests`, `QuantFormatTests`, `DualGemmTests`,
+`PlainMatvecRowsTests` and `FusionTests` pass 1056 / 0 failed / 1 skipped; `Sharplight.Metal.Tests` 88 / 0 / 2 (`MetalCodeTests.FewRowStepsRunTheMmaKernel`
+checks where the kernel is compiled).

@@ -303,6 +303,141 @@ void matvec(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
     }
 }
 
+#ifdef KERNEL_MATVEC_MMA
+// ---------------------------------------------------------------------------------------------
+// Few-row matmul on 8x8 f32 simdgroup matrices (Metal; #825), for 3-8 rows of x: the f32 matvec applies every x load to one weight row,
+// which leaves Apple GPUs ALU- and load-bound from ~4 rows (Llama-3.1-8B Q4_K_M 8 rows: 2.25x a single row). Here a workgroup of MM_NSG
+// SIMD-groups computes 8 * MM_NT weight rows for all (up to 8) rows of x; the SIMD-groups split K into 64-weight chunks and add their
+// partial tiles through threadgroup memory at the end. Per chunk a lane dequantizes 16 consecutive weights of one weight row per tile
+// (load8 twice) and loads 8 consecutive values of two x rows; MMA step s (0..7) multiplies the 8x8 A fragment (weight rows x K) with
+// the B fragment (K x x rows) whose K index j stands for chunk value 16 (j / 2) + 8 (j % 2) + s (the layout of llama.cpp's
+// kernel_mul_mv_mma_gen): lane l holds A row fm, columns fn, fn + 1 (its weights 16 (fn / 2) + s and + 8 + s) and B row fm,
+// columns fn, fn + 1 (x rows fn, fn + 1 at value 16 (fm / 2) + 8 (fm % 2) + s). Everything stays f32 (weights, x, products).
+// Requires K % 64 == 0. DUAL: both matrices of a pair share the x fragments; epi2 combines the two sums.
+using namespace linalg;
+#ifndef MM_NSG
+#define MM_NSG 8
+#endif
+#ifndef MM_NT
+#define MM_NT 4
+#endif
+typealias MmA = CoopMat<float, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixA>;
+typealias MmB = CoopMat<float, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixB>;
+typealias MmC = CoopMat<float, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixAccumulator>;
+
+// The two elements lane l holds of an 8x8 simdgroup matrix: row mm_row(l), columns mm_col(l) and mm_col(l) + 1 (Apple's fixed layout).
+uint mm_row(uint l) { return ((l >> 2) & 4) + ((l >> 1) & 3); }
+uint mm_col(uint l) { return ((l >> 2) & 2) * 2 + (l & 1) * 2; }
+
+void mm_set_a(inout MmA m, float2 v)
+{
+    __target_switch { case metal: __intrinsic_asm "(*reinterpret_cast<thread float2*>(&(*($0)).thread_elements())) = ($1)"; }
+}
+void mm_set_b(inout MmB m, float2 v)
+{
+    __target_switch { case metal: __intrinsic_asm "(*reinterpret_cast<thread float2*>(&(*($0)).thread_elements())) = ($1)"; }
+}
+float2 mm_get(MmC m)
+{
+    __target_switch { case metal: __intrinsic_asm "float2(*reinterpret_cast<thread float2*>(&($0).thread_elements()))"; }
+}
+
+#if DUAL
+groupshared float mmRed[2 * MM_NSG * MM_NT * 64];
+#else
+groupshared float mmRed[MM_NSG * MM_NT * 64];
+#endif
+
+[shader("compute")]
+[numthreads(32 * MM_NSG, 1, 1)]
+void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
+{
+    GRID_BIND(p);
+    uint lane = ltid.x % 32;
+    uint sg = ltid.x / 32;
+    uint fm = mm_row(lane);
+    uint fn = mm_col(lane);
+    uint row0 = gid.x * (8 * MM_NT);
+    uint T = p.T;
+    uint xo = 16 * (fm / 2) + 8 * (fm % 2);
+    float* xr0 = p.x + uint64_t(min(fn, T - 1)) * X_STRIDE + xo;
+    float* xr1 = p.x + uint64_t(min(fn + 1, T - 1)) * X_STRIDE + xo;
+    uint wr[MM_NT];
+    [ForceUnroll] for (int t = 0; t < MM_NT; t++) wr[t] = min(row0 + uint(8 * t) + fm, uint(N) - 1);
+
+    MmC c[MM_NT];
+    [ForceUnroll] for (int t = 0; t < MM_NT; t++) c[t] = MmC(0.0);
+#if DUAL
+    MmC c2[MM_NT];
+    [ForceUnroll] for (int t = 0; t < MM_NT; t++) c2[t] = MmC(0.0);
+#endif
+
+    for (uint ch = sg; ch < K / 64; ch += MM_NSG)
+    {
+        float4 a0 = MV_F4((float4*)(xr0 + ch * 64)), a1 = MV_F4((float4*)(xr0 + ch * 64 + 4));
+        float4 b0 = MV_F4((float4*)(xr1 + ch * 64)), b1 = MV_F4((float4*)(xr1 + ch * 64 + 4));
+        float xa[8] = { a0.x, a0.y, a0.z, a0.w, a1.x, a1.y, a1.z, a1.w };
+        float xb[8] = { b0.x, b0.y, b0.z, b0.w, b1.x, b1.y, b1.z, b1.w };
+        MmB bm[8];
+        [ForceUnroll] for (int s = 0; s < 8; s++) mm_set_b(bm[s], float2(xa[s], xb[s]));
+        uint g = ch * 8 + 2 * (fn / 2);
+        [ForceUnroll]
+        for (int t = 0; t < MM_NT; t++)
+        {
+            float w0[8], w1[8];
+            load8(p.w, ROW_BYTES, wr[t], g, w0);
+            load8(p.w, ROW_BYTES, wr[t], g + 1, w1);
+            [ForceUnroll]
+            for (int s = 0; s < 8; s++)
+            {
+                MmA am;
+                mm_set_a(am, float2(w0[s], w1[s]));
+                c[t] = coopMatMulAdd<float, false>(am, bm[s], c[t]);
+            }
+#if DUAL
+            load8(p.w2, ROW_BYTES, wr[t], g, w0);
+            load8(p.w2, ROW_BYTES, wr[t], g + 1, w1);
+            [ForceUnroll]
+            for (int s = 0; s < 8; s++)
+            {
+                MmA am;
+                mm_set_a(am, float2(w0[s], w1[s]));
+                c2[t] = coopMatMulAdd<float, false>(am, bm[s], c2[t]);
+            }
+#endif
+        }
+    }
+
+    [ForceUnroll]
+    for (int t = 0; t < MM_NT; t++)
+    {
+        float2 v = mm_get(c[t]);
+        mmRed[(sg * MM_NT + t) * 64 + 2 * lane] = v.x;
+        mmRed[(sg * MM_NT + t) * 64 + 2 * lane + 1] = v.y;
+#if DUAL
+        float2 v2 = mm_get(c2[t]);
+        mmRed[(MM_NSG + sg) * MM_NT * 64 + t * 64 + 2 * lane] = v2.x;
+        mmRed[(MM_NSG + sg) * MM_NT * 64 + t * 64 + 2 * lane + 1] = v2.y;
+#endif
+    }
+    GroupMemoryBarrierWithGroupSync();
+    for (uint idx = ltid.x; idx < MM_NT * 64; idx += 32 * MM_NSG)
+    {
+        float s = 0;
+        [ForceUnroll] for (int k = 0; k < MM_NSG; k++) s += mmRed[k * MM_NT * 64 + idx];
+#if DUAL
+        float s2 = 0;
+        [ForceUnroll] for (int k = 0; k < MM_NSG; k++) s2 += mmRed[(MM_NSG + k) * MM_NT * 64 + idx];
+        s = epi2(s, s2);
+#endif
+        uint l = (idx % 64) / 2;
+        uint r = row0 + 8 * (idx / 64) + mm_row(l);
+        uint tok = mm_col(l) + idx % 2;
+        if (r < N && tok < T) p.y[uint64_t(tok) * Y_STRIDE + r] = s;
+    }
+}
+#endif
+
 // ---------------------------------------------------------------------------------------------
 // The step of the split-K matvecs (matvec_sk, matvec_sk_multi): the weights one thread loads per iteration. MV_STEP_GROUPS 8-weight
 // groups per step: 1, or for Q4_0 2 (MV_Q4_HALF): half a block, the 8 code bytes of groups 2j and 2j + 1 holding their low and high

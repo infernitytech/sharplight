@@ -1,0 +1,32 @@
+== round 1 Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf mma
+device: metal:0 Apple M6 (IntegratedGpu, 12124 MiB)
+decoder: MultiSequenceDecoder, slots 8, vocab 128256, device sampling: True, KV paged 512 x 16
+engine: 8 chats x (256 prompt + 128 generated), concurrent: 8.3 s, 122.8 completion tok/s, 368 tok/s with prompts, 0 errors, preemptions 0, steps 132, cached prompt tokens 0
+== round 1 Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf SHARPLIGHT_MV_MMA=0
+device: metal:0 Apple M6 (IntegratedGpu, 12124 MiB)
+decoder: MultiSequenceDecoder, slots 8, vocab 128256, device sampling: True, KV paged 512 x 16
+engine: 8 chats x (256 prompt + 128 generated), concurrent: 12.7 s, 80.6 completion tok/s, 242 tok/s with prompts, 0 errors, preemptions 0, steps 132, cached prompt tokens 0
+== round 1 Qwen3-0.6B-Q4_K_M.gguf mma
+device: metal:0 Apple M6 (IntegratedGpu, 12124 MiB)
+decoder: MultiSequenceDecoder, slots 8, vocab 151936, device sampling: True, KV paged 512 x 16
+engine: 8 chats x (256 prompt + 128 generated), concurrent: 1.1 s, 892.2 completion tok/s, 2677 tok/s with prompts, 0 errors, preemptions 0, steps 132, cached prompt tokens 0
+== round 1 Qwen3-0.6B-Q4_K_M.gguf SHARPLIGHT_MV_MMA=0
+device: metal:0 Apple M6 (IntegratedGpu, 12124 MiB)
+decoder: MultiSequenceDecoder, slots 8, vocab 151936, device sampling: True, KV paged 512 x 16
+engine: 8 chats x (256 prompt + 128 generated), concurrent: 1.6 s, 641.1 completion tok/s, 1923 tok/s with prompts, 0 errors, preemptions 0, steps 132, cached prompt tokens 0
+== round 2 Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf mma
+device: metal:0 Apple M6 (IntegratedGpu, 12124 MiB)
+decoder: MultiSequenceDecoder, slots 8, vocab 128256, device sampling: True, KV paged 512 x 16
+engine: 8 chats x (256 prompt + 128 generated), concurrent: 8.3 s, 123.0 completion tok/s, 369 tok/s with prompts, 0 errors, preemptions 0, steps 132, cached prompt tokens 0
+== round 2 Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf SHARPLIGHT_MV_MMA=0
+device: metal:0 Apple M6 (IntegratedGpu, 12124 MiB)
+decoder: MultiSequenceDecoder, slots 8, vocab 128256, device sampling: True, KV paged 512 x 16
+engine: 8 chats x (256 prompt + 128 generated), concurrent: 13.3 s, 76.8 completion tok/s, 231 tok/s with prompts, 0 errors, preemptions 0, steps 132, cached prompt tokens 0
+== round 2 Qwen3-0.6B-Q4_K_M.gguf mma
+device: metal:0 Apple M6 (IntegratedGpu, 12124 MiB)
+decoder: MultiSequenceDecoder, slots 8, vocab 151936, device sampling: True, KV paged 512 x 16
+engine: 8 chats x (256 prompt + 128 generated), concurrent: 1.2 s, 889.3 completion tok/s, 2668 tok/s with prompts, 0 errors, preemptions 0, steps 132, cached prompt tokens 0
+== round 2 Qwen3-0.6B-Q4_K_M.gguf SHARPLIGHT_MV_MMA=0
+device: metal:0 Apple M6 (IntegratedGpu, 12124 MiB)
+decoder: MultiSequenceDecoder, slots 8, vocab 151936, device sampling: True, KV paged 512 x 16
+engine: 8 chats x (256 prompt + 128 generated), concurrent: 1.6 s, 640.9 completion tok/s, 1923 tok/s with prompts, 0 errors, preemptions 0, steps 132, cached prompt tokens 0
