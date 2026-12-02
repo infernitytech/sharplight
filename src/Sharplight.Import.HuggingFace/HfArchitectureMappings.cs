@@ -39,6 +39,7 @@ internal static class HfArchitectureMappings
         Register(table, new MiniCpmVResamplerHfMapping());
         Register(table, new Lfm3VlHfMapping());
         Register(table, new InternVlHfMapping());
+        Register(table, new GotOcr2HfMapping());
         Register(table, new KimiVlHfMapping());
         Register(table, new MiniMaxHfMapping());
         Register(table, new MambaHfMapping());
@@ -64,6 +65,8 @@ internal static class HfArchitectureMappings
         Register(table, new DetrHfMapping());
         Register(table, new RtDetrHfMapping());
         Register(table, new PpDocLayoutHfMapping());
+        Register(table, new PpOcrDetHfMapping());
+        Register(table, new PpOcrRecHfMapping());
         Register(table, new YolosHfMapping());
         Register(table, new DepthAnythingHfMapping());
         Register(table, new DptHfMapping());
