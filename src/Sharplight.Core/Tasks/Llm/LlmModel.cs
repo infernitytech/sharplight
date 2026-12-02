@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Sharplight.Architectures;
 using Sharplight.Graph;
 using Sharplight.Llm.Embeddings;
 using Sharplight.Models;
@@ -1189,6 +1190,73 @@ public sealed class LlmModel : IDisposable
         _options.Log?.Invoke($"Compiled '{WellKnown.VisionEncodeGraph}' (up to {enc.MaxPatches / enc.Parameters.MergeUnit} image tokens) in {sw.ElapsedMilliseconds} ms\n{enc.Compiled.Plan.Describe()}");
         return enc;
     }
+
+    /// <summary>
+    /// True when the model takes chat audio input: a language model with MiniCPM-o's audio tower (loaded together with the audio GGUF as the
+    /// <see cref="AuxiliaryRoles.Audio"/> auxiliary file, or from a package saved from such a pair). Speech recognizers built on an audio language
+    /// model (Qwen3-ASR) are not: they load as speech-recognition models.
+    /// </summary>
+    public bool SupportsAudio => Definition.Description is null && Definition.Graphs.ContainsKey(ChunkedAudioTowerGraph.AudioEncodeGraph)
+        && Definition.Graphs.ContainsKey(WellKnown.DecodeMultimodalGraph);
+
+    /// <summary>Device memory of the audio tower (<see cref="CreateAudioPrompts"/>): its weights and activations; zero when the model takes no audio.</summary>
+    public ModelFootprint EstimateAudioFootprint()
+    {
+        if (!SupportsAudio || AudioTowerParameters.From(DefinitionSource()) is not { } p)
+        {
+            return default;
+        }
+
+        return PlacementPlanner.Estimate(Definition.Graph(ChunkedAudioTowerGraph.AudioEncodeGraph),
+            new CompileOptions { MaxTokens = p.WindowFrames, ContextLength = 1, SymbolBounds = Speech.PooledWhisperAudioEncoder.SymbolBounds(p) }, 1, 0);
+    }
+
+    /// <summary>
+    /// Compiles the audio tower onto the configured devices and returns the audio prompt builder over it (<see cref="Serving.AudioPrompts"/>), which the
+    /// <see cref="Serving.InferenceEngine"/> runs as the media encoder of audio requests.
+    /// </summary>
+    /// <exception cref="NotSupportedException">The model takes no audio (<see cref="SupportsAudio"/>).</exception>
+    public Serving.AudioPrompts CreateAudioPrompts()
+    {
+        if (!SupportsAudio)
+        {
+            throw new NotSupportedException($"This model takes no audio input (for MiniCPM-o GGUFs pass the audio tower file as the \"{AuxiliaryRoles.Audio}\" auxiliary file).");
+        }
+
+        var sw = Stopwatch.StartNew();
+        var encoder = Speech.PooledWhisperAudioEncoder.Create(Definition, new PlacementOptions
+        {
+            Devices = [.. _options.Devices],
+            Fallback = _options.Fallback,
+            Compile = new CompileOptions
+            {
+                DisabledFeatures = _options.CompileDisabledFeatures(),
+                MatrixPrecision = _options.CompileMatrixPrecision(),
+                CacheFor = CacheFor,
+                CancellationToken = _cancellation.Token,
+            },
+        });
+        try
+        {
+            _options.Log?.Invoke($"Compiled '{ChunkedAudioTowerGraph.AudioEncodeGraph}' in {sw.ElapsedMilliseconds} ms");
+            return new Serving.AudioPrompts(encoder, Tokenizer, ownsEncoder: true);
+        }
+        catch
+        {
+            encoder.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>The definition's metadata, weights and attachments as a source (for parameter readers that take one).</summary>
+    private ModelSource DefinitionSource() => new()
+    {
+        Format = "definition",
+        Architecture = Definition.Architecture,
+        Metadata = Definition.SourceMetadata,
+        Weights = Definition.Weights,
+        Attachments = Definition.Attachments,
+    };
 
     /// <summary>The device's recording cache, seeded from the matching artifact sets stored in the model file.</summary>
     private ICompilationCache? CacheFor(IComputeDevice device) => _artifacts.For(device);

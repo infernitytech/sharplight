@@ -37,6 +37,7 @@ public sealed class ModelService
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, GrammarConstraint> _constraints = new(StringComparer.Ordinal);
     private const int MaxCachedConstraints = 64;
     private readonly ImagePrompts? _images;
+    private readonly AudioPrompts? _audio;
     private readonly string? _templateSource;
     /// <summary>Every special token of the vocabulary with its text (built on first use).</summary>
     private (int Id, string Text)[]? _specialTokens;
@@ -53,6 +54,8 @@ public sealed class ModelService
     public string ModelName => Options.ModelName;
     /// <summary>Whether image parts are accepted: the engine's decoder takes media rows and an image prompt builder was given.</summary>
     public bool SupportsImages => _images is not null;
+    /// <summary>Whether audio parts are accepted: the engine's decoder takes media rows and an audio prompt builder was given.</summary>
+    public bool SupportsAudio => _audio is not null;
     /// <summary>False when the model has no chat template and a plain <c>Role: text</c> transcript is used.</summary>
     public bool HasChatTemplate => _template is not null;
 
@@ -65,9 +68,24 @@ public sealed class ModelService
     /// parts. The caller keeps ownership.
     /// </param>
     public ModelService(InferenceEngine engine, string? chatTemplate, ModelServiceOptions? options = null, ImagePrompts? images = null)
+        : this(engine, chatTemplate, options, images, null)
+    {
+    }
+
+    /// <summary>Creates the chat layer over <paramref name="engine"/> with image and / or audio input; the caller keeps ownership of the engine.</summary>
+    /// <param name="engine">The scheduler that runs the generations.</param>
+    /// <param name="chatTemplate">The model's Jinja chat template (<see cref="LlmModel.ChatTemplate"/>); <see cref="ModelServiceOptions.ChatTemplate"/> overrides it.</param>
+    /// <param name="options">Name and defaults; library defaults when null.</param>
+    /// <param name="images">Image prompts (see the other constructor), or null to reject image parts. The caller keeps ownership.</param>
+    /// <param name="audio">
+    /// Audio prompts for a model with chat audio input (<see cref="LlmModel.CreateAudioPrompts"/>) whose engine takes media rows; null rejects audio
+    /// parts. The caller keeps ownership.
+    /// </param>
+    public ModelService(InferenceEngine engine, string? chatTemplate, ModelServiceOptions? options, ImagePrompts? images, AudioPrompts? audio)
     {
         Engine = engine;
         _images = images;
+        _audio = audio;
         Options = options ?? new();
         var src = Options.ChatTemplate ?? chatTemplate;
         string? Tok(int? id) => id is int i ? engine.Tokenizer.TokenString(i) : null;
@@ -94,6 +112,12 @@ public sealed class ModelService
             throw new EngineException("Image inputs are not supported by this serving configuration.", "invalid_request");
         }
 
+        var recordings = r.Messages.SelectMany(m => m.Parts ?? []).Where(p => p.Type == "audio").ToList();
+        if (recordings.Count > 0 && _audio is null)
+        {
+            throw new EngineException("Audio inputs are not supported by this serving configuration.", "invalid_request");
+        }
+
         bool useTools = r.Tools.Count > 0 && r.ToolChoice != ToolChoiceMode.None;
         var tools = useTools ? r.Tools.Where(t => r.ToolChoice != ToolChoiceMode.Function || t.Name == r.ToolChoiceFunction).Select(ToDefinition).ToList() : null;
         if (useTools && tools!.Count == 0)
@@ -101,7 +125,8 @@ public sealed class ModelService
             tools = [.. r.Tools.Select(ToDefinition)];
         }
 
-        var msgs = r.Messages.Select(ToMessage).ToList();
+        // A message with audio becomes text the way MiniCPM-o's chat() writes it: its parts joined by newlines, each recording as the audio marker.
+        var msgs = r.Messages.Select(t => t.Parts?.Any(p => p.Type == "audio") == true ? FlattenAudioTurn(t) : t).Select(ToMessage).ToList();
         if (images.Count > 0 && _template?.TakesImageParts != true)
         {
             // A template that takes string content only (InternVL's chatml) gets the image placeholder inside the text, where the parts were (#136).
@@ -123,6 +148,14 @@ public sealed class ModelService
             }
         }
         Dictionary<string, object?>? ctx = null;
+        if (recordings.Count > 0)
+        {
+            foreach (var kv in _audio!.TemplateContext)
+            {
+                (ctx ??= [])[kv.Key] = kv.Value;
+            }
+        }
+
         if ((r.EnableThinking ?? (r.ReasoningEffort == ReasoningEffortSteering.None ? false : null)) is bool et)
         {
             (ctx ??= [])["enable_thinking"] = et;
@@ -145,7 +178,79 @@ public sealed class ModelService
             text = _images!.Encoder.Parameters.WithImageTokens(text);
         }
 
-        return new ChatPrompt(text, Encode(text), ChatOutputParser.PromptEndsInReasoning(text, _reasoning.Start)) { Images = [.. images.Select(p => DecodeImage(p.Image))] };
+        return new ChatPrompt(text, Encode(text), ChatOutputParser.PromptEndsInReasoning(text, _reasoning.Start))
+        {
+            Images = [.. images.Select(p => DecodeImage(p.Image))],
+            Audio = [.. recordings.Select(p => DecodeAudio(p.Audio))],
+        };
+    }
+
+    /// <summary>A turn with audio parts as one text: its parts joined by newlines, images as the tower's image token, recordings as <see cref="AudioPrompts.Placeholder"/>.</summary>
+    private ChatTurn FlattenAudioTurn(ChatTurn t)
+    {
+        var pieces = t.Parts!.Select(p => p.Type switch
+        {
+            "text" => p.Text ?? "",
+            "audio" => AudioPrompts.Placeholder,
+            _ => _images!.Encoder.Parameters.ImageToken,
+        });
+        return t with { Content = string.Join('\n', pieces), Parts = null };
+    }
+
+    /// <summary>The samples of an audio part.</summary>
+    /// <exception cref="EngineException">The part has no inline recording, or it cannot be decoded (code <c>invalid_request</c>).</exception>
+    private Audio.AudioBuffer DecodeAudio(AudioData? audio)
+    {
+        if (audio?.Samples is { } samples)
+        {
+            return samples;
+        }
+
+        if (audio?.Bytes is not { Length: > 0 })
+        {
+            throw new EngineException("Audio parts must carry the recording inline (base64 data).", "invalid_request");
+        }
+
+        try
+        {
+            if (Options.AudioDecoder is { } decode)
+            {
+                return decode(audio);
+            }
+
+            if (audio.Format is { } format && !format.Contains("wav", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new EngineException($"Audio format '{format}' is not supported; send WAV.", "invalid_request");
+            }
+
+            using var stream = new MemoryStream(audio.Bytes.ToArray(), writable: false);
+            return Sharplight.Audio.WavFile.Read(stream);
+        }
+        catch (Exception e) when (e is not EngineException and not OutOfMemoryException)
+        {
+            throw new EngineException($"The audio could not be decoded ({audio.Format ?? "unknown format"}): {e.Message}", "invalid_request");
+        }
+    }
+
+    /// <summary>The request with the prompt's audio markers expanded into the recordings' placeholder rows (unchanged without audio).</summary>
+    /// <exception cref="EngineException">The template rendered a different number of audio markers than there are recordings.</exception>
+    private GenerationRequest WithAudio(GenerationRequest request, ChatPrompt prompt)
+    {
+        if (prompt.Audio.Count == 0)
+        {
+            return request;
+        }
+
+        try
+        {
+            request = _audio!.WithAudio(request, prompt.Audio);
+        }
+        catch (ArgumentException e)
+        {
+            throw new EngineException(e.Message, "invalid_request");
+        }
+
+        return _audio.StopTokenIds.Count == 0 ? request : request with { StopTokenIds = [.. request.StopTokenIds, .. _audio.StopTokenIds] };
     }
 
     /// <summary>The tokens of a rendered prompt (BOS added unless the template wrote it).</summary>
@@ -199,7 +304,7 @@ public sealed class ModelService
     {
         var prompt = BuildPrompt(r);
         // The architecture's layout, which may add text around an image's rows (begin / end tokens, Kimi K3.1's size text).
-        return WithImages(new GenerationRequest { PromptTokens = prompt.Tokens }, prompt).PromptTokens.Length;
+        return WithAudio(WithImages(new GenerationRequest { PromptTokens = prompt.Tokens }, prompt), prompt).PromptTokens.Length;
     }
 
     private static string FallbackPrompt(List<Templating.ChatMessage> msgs)
@@ -262,7 +367,7 @@ public sealed class ModelService
             ReasoningEffort = ReasoningEffort(r),
             SkipSpecialTokens = r.SkipSpecialTokens, KeepSpecialTokens = r.SkipSpecialTokens ? KeptSpecialTokens(ChatProtocolTokens, r.StopStrings) : null,
         };
-        template = WithImages(template, prompt);
+        template = WithAudio(WithImages(template, prompt), prompt);
         var parserOptions = new ChatOutputParserOptions
         {
             ToolCallFormats = useTools ? _formats : [],
@@ -325,9 +430,9 @@ public sealed class ModelService
             EnableThinking = prefix.EnableThinking, ReasoningEffort = prefix.ReasoningEffort, TemplateContext = prefix.TemplateContext,
         };
         var full = BuildPrompt(probe);
-        if (full.Images.Count > 0)
+        if (full.Images.Count > 0 || full.Audio.Count > 0)
         {
-            throw new EngineException("A warm-up prefix cannot contain images.", "invalid_request");
+            throw new EngineException("A warm-up prefix cannot contain images or audio.", "invalid_request");
         }
 
         int end = full.Text.IndexOf(PrefixEndMarker, StringComparison.Ordinal);
