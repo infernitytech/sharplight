@@ -59,6 +59,7 @@ internal sealed partial class ModelsPageViewModel : PageViewModel
         };
         Discover.Feed.ListingChanged += (_, _) => Library.ApplyFeedUpdates();
         Downloads.Enqueued += (_, _) => SelectedTab = DownloadsTab;
+        Downloads.DiscoverRequested += (_, _) => SelectedTab = DiscoverTab;
         Downloads.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(DownloadsViewModel.ActiveCount))
