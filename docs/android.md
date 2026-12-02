@@ -14,7 +14,7 @@ What exists, and what has been checked where:
 | big.LITTLE | `CpuTopology.PerformanceCpus`: the allowed CPUs with ≥ 0.5 of the fastest one's `cpu_capacity` (≥ 0.75 of its `cpuinfo_max_freq` where the kernel has no capacities). On Arm64 the default thread count is their number (`CpuParallel.DefaultThreads`), the pin order puts them first, and the CPU device reports `performance_cores`. Unit-tested on recorded sysfs values, not measured on a phone. |
 | Vulkan loader | `VulkanLibrary.Resolve` loads `libvulkan.so` on Android (`SHARPLIGHT_VULKAN_LIBRARY` overrides). |
 | Vulkan mobile profiles | `vulkan:android-adreno` / `-adreno-wave128` / `-mali` / `-xclipse` / `-powervr` (#710, see "Vulkan mobile profiles" below): compile-only, checked without a phone. |
-| Build | C API as a NativeAOT `linux-bionic-arm64` / `linux-bionic-x64` library, packaged and checked in CI (`.github/workflows/android.yml`, #708, "Build" below): CPU smoke test and LLM / ONNX outputs equal to the desktop's, in Android's user space on arm64 and x64 and on an x86_64 emulator. .NET for Android apps reference the `net11.0` packages as they are. No Vulkan kernel compiler on the device (#798). |
+| Build | C API as a NativeAOT `linux-bionic-arm64` / `linux-bionic-x64` library, packaged and checked in CI (`.github/workflows/android.yml`, #708, "Build" below): CPU smoke test and LLM / ONNX outputs equal to the desktop's, in Android's user space on arm64 and x64 and on an x86_64 emulator. .NET for Android apps reference the `net11.0` packages as they are. No Vulkan kernel compiler on the device: precompiled packages only (#798, "Vulkan kernels on the device" below). |
 | Sample app | `samples/android/Sharplight.AndroidSample` (#709, "Sample app" below): mnist-12 (ONNX) on a drawn digit and SmolLM2-135M-Instruct chat on the CPU provider, with the CPU device's capabilities and tok/s. Built in CI as a universal APK, self-test on the x86_64 emulator; not yet run on a phone. |
 | NPU | Not started. |
 
@@ -48,7 +48,7 @@ Two routes, both checked in #708:
   API 24 (Android 7.0) and names itself (`-soname libSharplight.Native.so`, `Sharplight.Native.csproj`): bionic's linker resolves the
   exports' version `V1.0` by the SONAME, and ILC writes none ("cannot find libSharplight.Native.so from verneed[0]" without it).
   `packaging/c-api/package.sh linux-bionic-arm64 ...` packages it without Slang (the publish brings linux-arm64's glibc Slang through the RID
-  fallback, which cannot load on Android; Vulkan therefore has no kernel compiler on the device, #798), and checks the NEEDED list, the
+  fallback, which cannot load on Android; Vulkan therefore has no kernel compiler on the device, see "Vulkan kernels on the device"), and checks the NEEDED list, the
   SONAME and that no glibc symbol version is referenced. In this build `OperatingSystem.IsLinux()` is true and `IsAndroid()` false.
 - **.NET for Android apps (`net11.0-android`):** reference the `net11.0` packages as they are; no Android target framework of their own is
   needed. A `dotnet new android` app (min API 24) referencing Core, Cpu, Vulkan and the GGUF / ONNX importers builds an android-arm64 APK in
@@ -127,6 +127,35 @@ requires the digit 7 and "Paris" in the reply. android.yml's `sample` job builds
 runs the script before the C API checks. The same classes on the desktop (Ryzen 9 9950X, avx512vnni): the 7 at p = 1.000 in 38 ms,
 "The capital of France is Paris." (7 tokens, 174 ms to the first). Not run on a device yet: the local emulator segfaults on
 fedora-blackwell's kernel, so the first result is the CI emulator's; phones are #711.
+
+## Vulkan kernels on the device
+
+The Vulkan provider compiles its kernels at run time with Slang (`libslang-compiler`). Slang ships no Android (bionic) build, so on a phone
+**the Vulkan provider runs precompiled kernels only** (#798). Decided against building Slang for android-arm64 with the NDK for now: its
+linux-arm64 libraries are 40 MB (`libslang-compiler.so` 30.5 MB + `libslang-glslang.so` 9.6 MB, more than the whole sample APK with two ABIs),
+Slang has no Android target in its releases or CI to build on, and a phone gains nothing from compiling what a desktop can compile for its GPU
+class ahead of time (#710 profiles). Revisit when Slang ships Android binaries or real phones (#711, #749) show that profile packages miss
+kernels.
+
+What happens without the compiler (`KernelCompiler` in Sharplight.Shaders: probed once by the same resolution as the compiler's own imports,
+the C API's "next to this library" included):
+
+- Kernels a package holds (the SPIR-V code tier of `sharplight-convert precompile x.slm --profile vulkan:android-adreno|android-adreno-wave128|android-mali|android-xclipse|android-powervr`,
+  or of a profile exported from the device) and kernels in the artifact store load as everywhere: the code tier is binary-free, the driver
+  builds the pipelines.
+- Any other kernel fails the load with `KernelCompilerUnavailableException`: "Kernel `<file>:<entry>` (SpirV) is not among the model's
+  precompiled kernels, and this process cannot compile kernels: Slang (`libslang-compiler.so`) is not next to the Sharplight libraries nor
+  on the library search path. Without a kernel compiler the Vulkan provider runs only precompiled kernels: precompile the model for this
+  GPU's class, e.g. `sharplight-convert precompile <model>.slm --profile vulkan:android-adreno|...` ..., and load the .slm; GGUF, ONNX and
+  Hugging Face files need the compiler." So a GGUF / ONNX file on the Vulkan provider of a phone fails at load with that message; the CPU
+  provider runs it. A package precompiled for another class (other subgroup size, without `fp16`, ...) fails the same way.
+- The provider stays available (it can run packages); its availability reason says so: "Vulkan 1.3, 1 usable device(s); no kernel compiler
+  (...): runs precompiled kernels only (sharplight-convert precompile --profile vulkan:android-*)". The C API logs "No kernel compiler: ...;
+  GPU providers run only precompiled kernels." at information level when the engine is created.
+
+`SHARPLIGHT_KERNEL_COMPILER=off` makes a desktop process behave the same (Slang present but not used), to check packages without a phone:
+`NoKernelCompilerTests` (no device) and `TwoStagePrecompilationTests.WithoutAKernelCompilerOnlyPrecompiledKernelsRun` (any Vulkan device:
+lavapipe, MoltenVK; a profile's SPIR-V code tier runs with no compile, an empty one fails with the hint) cover it.
 
 ## Vulkan mobile profiles
 

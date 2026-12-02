@@ -181,6 +181,12 @@ internal static class DiagnosticSwitches
     /// <summary>Idle time after which a compile worker releases its Slang global session; negative = never (#640).</summary>
     public static int CompileIdleMilliseconds { get; } = int.Parse(Read("SHARPLIGHT_COMPILE_IDLE_MS") ?? "5000", CultureInfo.InvariantCulture);
 
+    /// <summary>
+    /// True (<c>SHARPLIGHT_KERNEL_COMPILER=off</c>) when the process acts as if Slang were missing (Android, #798): only stored kernels run
+    /// (<see cref="KernelCompiler"/>).
+    /// </summary>
+    public static bool NoKernelCompiler { get; } = Read("SHARPLIGHT_KERNEL_COMPILER") is "off" or "0";
+
     /// <summary>Degree of parallelism of kernel compilation.</summary>
     public static int CompileThreads { get; } = int.Parse(Read("SHARPLIGHT_COMPILE_THREADS") ?? Math.Clamp(Environment.ProcessorCount / 2, 2, 8).ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
 
