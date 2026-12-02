@@ -194,7 +194,7 @@ internal sealed unsafe class WeightUploader : IDisposable
         for (int i = 0; i < _created; i++)
         {
             var fence = _fences[i];
-            _dev.Api.vkWaitForFences(1, &fence, true, ulong.MaxValue);
+            _dev.CheckDevice(_dev.Api.vkWaitForFences(1, &fence, true, ulong.MaxValue));
         }
     }
 
@@ -264,11 +264,11 @@ internal sealed unsafe class WeightUploader : IDisposable
         {
             var allocateInfo = new VkCommandBufferAllocateInfo { commandPool = _pool, level = VkCommandBufferLevel.Primary, commandBufferCount = 1 };
             VkCommandBuffer commandBuffer;
-            _dev.Api.vkAllocateCommandBuffers(&allocateInfo, &commandBuffer).CheckResult();
+            _dev.CheckDevice(_dev.Api.vkAllocateCommandBuffers(&allocateInfo, &commandBuffer));
             _commandBuffers[i] = commandBuffer;
             var fenceInfo = new VkFenceCreateInfo { flags = VkFenceCreateFlags.Signaled };
             VkFence fence;
-            _dev.Api.vkCreateFence(&fenceInfo, null, &fence).CheckResult();
+            _dev.CheckDevice(_dev.Api.vkCreateFence(&fenceInfo, null, &fence));
             _fences[i] = fence;
         }
         finally
@@ -291,16 +291,16 @@ internal sealed unsafe class WeightUploader : IDisposable
         EnsureStaging();
         var commandBuffer = _commandBuffers[_slot];
         var beginInfo = new VkCommandBufferBeginInfo { flags = VkCommandBufferUsageFlags.OneTimeSubmit };
-        _dev.Api.vkBeginCommandBuffer(commandBuffer, &beginInfo).CheckResult();
+        _dev.CheckDevice(_dev.Api.vkBeginCommandBuffer(commandBuffer, &beginInfo));
         foreach (var (source, sourceOffset, destination, destinationOffset, size) in _pending)
         {
             var region = new VkBufferCopy { srcOffset = sourceOffset, dstOffset = destinationOffset, size = size };
             _dev.Api.vkCmdCopyBuffer(commandBuffer, source, destination, 1, &region);
         }
 
-        _dev.Api.vkEndCommandBuffer(commandBuffer).CheckResult();
+        _dev.CheckDevice(_dev.Api.vkEndCommandBuffer(commandBuffer));
         var fence = _fences[_slot];
-        _dev.Api.vkResetFences(1, &fence).CheckResult();
+        _dev.CheckDevice(_dev.Api.vkResetFences(1, &fence));
         _dev.Submit(commandBuffer, fence);
         _pending.Clear();
         _slot = (_slot + 1) % _created;

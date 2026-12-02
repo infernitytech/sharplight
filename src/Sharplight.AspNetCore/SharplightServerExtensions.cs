@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Hosting;
+using Sharplight.Runtime;
 
 namespace Sharplight.AspNetCore;
 
@@ -228,6 +229,10 @@ public static class SharplightServerExtensions
             await ApiErrors.WriteAsync(http, ex);
         }
         catch (EngineException ex)
+        {
+            await ApiErrors.WriteAsync(http, ex);
+        }
+        catch (DeviceLostException ex) when (!http.Response.HasStarted)
         {
             await ApiErrors.WriteAsync(http, ex);
         }

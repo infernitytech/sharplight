@@ -215,7 +215,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
         _fence = f;
         var qci = new VkQueryPoolCreateInfo { queryType = VkQueryType.Timestamp, queryCount = 2 };
         VkQueryPool qp;
-        _dev.Api.vkCreateQueryPool(&qci, null, &qp).CheckResult();
+        _dev.CheckDevice(_dev.Api.vkCreateQueryPool(&qci, null, &qp));
         _stepPool = qp;
 
         long bytes = 0;
@@ -519,7 +519,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
     {
         var ai = new VkCommandBufferAllocateInfo { commandPool = _pool, level = VkCommandBufferLevel.Primary, commandBufferCount = 1 };
         VkCommandBuffer cb;
-        _dev.Api.vkAllocateCommandBuffers(&ai, &cb).CheckResult();
+        _dev.CheckDevice(_dev.Api.vkAllocateCommandBuffers(&ai, &cb));
         return cb;
     }
 
@@ -1074,7 +1074,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
         long submitStart = Stopwatch.GetTimestamp();
         _lastUse[key] = ++_useClock;
         var fence = _fence;
-        _dev.Api.vkResetFences(1, &fence).CheckResult();
+        _dev.CheckDevice(_dev.Api.vkResetFences(1, &fence));
         if (_downloads.TryGetValue(key, out var download))
         {
             _dev.SubmitWithDownload(cbs, _computeDone, download, fence);
@@ -1167,7 +1167,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
             var cb = AllocCb();
             cbs[i] = cb;
             var beginInfo = new VkCommandBufferBeginInfo();
-            _dev.Api.vkBeginCommandBuffer(cb, &beginInfo).CheckResult();
+            _dev.CheckDevice(_dev.Api.vkBeginCommandBuffer(cb, &beginInfo));
             if (i == 0)
             {
                 if (_dev.Timestamps)
@@ -1196,7 +1196,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
                 }
             }
 
-            _dev.Api.vkEndCommandBuffer(cb).CheckResult();
+            _dev.CheckDevice(_dev.Api.vkEndCommandBuffer(cb));
         }
 
         if (DiagnosticSwitches.LoadTiming)
@@ -1316,7 +1316,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
                 var ts = new ulong[n];
                 fixed (ulong* t = ts)
                 {
-                    api.vkGetQueryPoolResults(pool, 0, n, (nuint)(n * 8), t, 8, VkQueryResultFlags.Bit64 | VkQueryResultFlags.Wait).CheckResult();
+                    _dev.CheckDevice(api.vkGetQueryPoolResults(pool, 0, n, (nuint)(n * 8), t, 8, VkQueryResultFlags.Bit64 | VkQueryResultFlags.Wait));
                 }
 
                 for (int i = 0; i < count; i++)
@@ -1419,7 +1419,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
         foreach (var c in plan.Chunks)
         {
             var fence = _fence;
-            _dev.Api.vkResetFences(1, &fence).CheckResult();
+            _dev.CheckDevice(_dev.Api.vkResetFences(1, &fence));
             var cb = c.Cb;
             long t0 = Stopwatch.GetTimestamp();
             _dev.Submit(cb, fence);
@@ -1484,7 +1484,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
             var c = plan.Chunks[ci];
             var cb = AllocCb();
             var bi = new VkCommandBufferBeginInfo();
-            _dev.Api.vkBeginCommandBuffer(cb, &bi).CheckResult();
+            _dev.CheckDevice(_dev.Api.vkBeginCommandBuffer(cb, &bi));
             if (ci == 0)
             {
                 RecordInputCopies(cb, bindings);
@@ -1501,7 +1501,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
                 RecordOutputCopies(cb, bindings, skipDownloads);
             }
 
-            _dev.Api.vkEndCommandBuffer(cb).CheckResult();
+            _dev.CheckDevice(_dev.Api.vkEndCommandBuffer(cb));
             c.Cb = cb;
         }
         return plan;
@@ -1734,9 +1734,9 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
     {
         var ai = new VkCommandBufferAllocateInfo { commandPool = _transferPool, level = VkCommandBufferLevel.Primary, commandBufferCount = 1 };
         VkCommandBuffer cb;
-        _dev.Api.vkAllocateCommandBuffers(&ai, &cb).CheckResult();
+        _dev.CheckDevice(_dev.Api.vkAllocateCommandBuffers(&ai, &cb));
         var beginInfo = new VkCommandBufferBeginInfo();
-        _dev.Api.vkBeginCommandBuffer(cb, &beginInfo).CheckResult();
+        _dev.CheckDevice(_dev.Api.vkBeginCommandBuffer(cb, &beginInfo));
         foreach (var (value, r) in _program.OutputRefs)
         {
             if (!skipDownloads.Contains(value))
@@ -1751,7 +1751,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
         }
 
         Barrier(cb, VkPipelineStageFlags.Transfer, VkAccessFlags.TransferWrite, VkPipelineStageFlags.Host, VkAccessFlags.HostRead);
-        _dev.Api.vkEndCommandBuffer(cb).CheckResult();
+        _dev.CheckDevice(_dev.Api.vkEndCommandBuffer(cb));
         return cb;
     }
 

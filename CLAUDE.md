@@ -1038,3 +1038,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - Failures of a generation must surface as errors (#660): providers throw `DeviceExecutionException` / `DeviceLostException` for failed work, samplers throw
   `InvalidLogitsException` for rows without a finite value (device sampling returns token -1), `InferenceEngine.FailAll` drops idle contexts and published
   KV blocks. Inject them in tests with `FakeBatchDecoder.Fault` / `Corrupt` / `ResetFault` (`FailedGenerationTests`).
+  Device losses (#668, `DeviceLostTests`): build `DeviceLostException` with the opened `IComputeDevice` (`DevicePool.Retire` matches that instance, so a late
+  report never retires a reopened device); Vulkan device calls go through `VulkanDevice.CheckDevice`, CUDA failures through `CudaApi.Check` / `CudaApi.Failure`
+  (sticky codes → loss), Metal command buffers through `MetalPendingWork.Failure`. After a loss the engine fails everything and serves nothing; `ModelHost`
+  unloads and reloads (not adopted models).

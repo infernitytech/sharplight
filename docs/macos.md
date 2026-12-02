@@ -314,7 +314,7 @@ the next step then is an A/B of `SHARPLIGHT_VK_PIPELINE_CACHE=store` against `me
   m:ss and their first message line, the first line of each driver-error kind with the 8 lines after it (where MoltenVK puts the
   Metal compiler's text) and the minute of it, and the test process's RSS (peak, every 10 minutes with the runner's used swap, at
   the first failure and the first driver error). `Gpu` in Sharplight.Vulkan.Tests opens a new shared device after any
-  `VkException` with `ErrorDeviceLost` (first-chance handler), so one loss no longer fails every test after it. It prints
+  `VkException` with `ErrorDeviceLost` or, since #649 / #668, `DeviceLostException` (first-chance handler), so one loss no longer fails every test after it. It prints
   `VK_ERROR_DEVICE_LOST: the device under test was lost; later tests open a new one (N so far)`, which the trace counts. The lost
   device stays open until `DeviceTeardown`. #581's in-memory pipeline cache arrives in the same run.
 - **Next run (#588):** 46571315969 (d3d6cdf8, the first with #580) was cancelled at 05:38 UTC while core ran (no core notices; what

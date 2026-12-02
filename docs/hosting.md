@@ -182,6 +182,13 @@ scheduler lanes whose steps overlap on the stages (decode micro-batches, multino
 per pipeline stage over workers or several local GPUs while each lane keeps at least 16 slots, else fewer (one on a single device; benchmarks
 §274.1, §286); `1` forces one lane.
 
+A model whose device was lost (`LoadedModel.DeviceLost`, #668) is unloaded by the host at its next request or idle sweep, pinned or not;
+`ModelHostManager` then retires the lost device from the `DeviceInventory` (`ModelHostOptions.DeviceLost` → `DeviceInventory.Retire`), so the
+reload opens a new one. The requests that ran on it ended with `DeviceLostException` (HTTP 503); the model's status keeps the loss as its
+`error` until it loads again. Other models on the same device find out with their own next step, fail those requests and are reloaded the same
+way. Adopted models (`ModelHost.Adopt`) cannot be reloaded by the host: they stay and keep rejecting requests with the loss until their owner
+replaces them.
+
 The placement is decided each time a model loads, so `auto` follows the memory that is free at that moment. With `cpuOffload` a
 GPU placement gets the CPU as fallback for layers that do not fit. Chat models are sized exactly (`LlmModel.EstimateFootprint`);
 embedding, reranker and task models are sized from their files (weights plus a quarter plus 256 MiB).
