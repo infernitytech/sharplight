@@ -61,7 +61,10 @@ one ColBERT file both as embedder and reranker, register it twice (an `embedding
 created itself. `task` models of kind `text-classification`, `zero-shot-classification` and `token-classification` (`ITextClassifier`,
 `IZeroShotTextClassifier`, `ITokenClassifier`) stay `Task` models and load with the same `TextEmbeddingLoadDefaults`; the server serves them on
 `/v1/classify`, `/v1/classify/zero-shot` and `/v1/classify/tokens` (a model hosts one kind: register an NLI checkpoint twice to use it for
-both `text-classification` and `zero-shot-classification`).
+both `text-classification` and `zero-shot-classification`); `entity-extraction` (GLiNER, `IEntityExtractor`) likewise on `/v1/classify/entities`.
+A `task` model without a `task` gets the kind its graphs prove (`TaskKindClients.DetectTaskKind`, #833): `entity-extraction` for a model with
+the `extract_entities` graph, `token-classification` for one with `classify_tokens`, with the encoder defaults; any other model fails its load
+and has to name its kind (text and zero-shot classifiers share the `classify` graph with rerankers and language models).
 
 ## Options and the JSON form
 
@@ -119,6 +122,11 @@ Per model: `name`, `path`, `kind` (`chat` default, `embedding`, `reranker`, `tas
 `reranker`, see above), `device`,
 `contextLength`, `batchTokens`, `slots`, `kvCacheTokens`, `kvCacheType`, `projector`, `chatTemplate`, `responseFormatHint`, `auxiliary` (files by role),
 `lazy`, `pinned`, `cpuOffload`, `expertsOnDisk`, `expertCacheGiB`, `expertReadDepth`, `expertPredictionLayers`, `matrixPrecision`, `packageGraphs`, `blockScaledFp8`, `idleTimeoutSeconds`, `workers` (segment workers for the later pipeline stages), `description`. `HostedModelSettings.Resolve` merges a model with the defaults.
+
+`slots` of a `task` model with `task` `speech-to-speech` (Moshi; #876) is its number of concurrent conversations, default 1 (the defaults' `slots` do not
+apply): the loader creates that many `ISpeechConversation` clients over the one loaded model (shared weights; each holds its own temporal-transformer
+state and codec graphs, so memory grows per slot beyond the file-size estimate). `/v1/audio/conversation` takes a free client per request and refuses
+with 429 `model_busy` when none frees up within `AudioModels.ConversationQueueTimeout` (default 30 s).
 
 `responseFormatHint` (defaults or per model, chat models, default `true`; #650): `false` leaves the JSON instruction of a
 `response_format` / `output_format` out of the system prompt (`ModelServiceOptions.ResponseFormatHint`); the grammar still enforces

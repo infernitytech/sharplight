@@ -1,3 +1,4 @@
+using Sharplight.Import.HuggingFace;
 using Sharplight.Models;
 using Sharplight.Package;
 using Sharplight.Studio.Models;
@@ -11,13 +12,17 @@ internal static class ModelInspector
     /// <summary>
     /// Capabilities, trained context, kind and precompiled artifact sets of a <c>.slm</c> package (the kind its model description names, for packages without
     /// one the resolved default); for other files and unreadable packages no capabilities and the kind their file type suggests
-    /// (<see cref="InspectedModel.KindInferred"/>).
+    /// (<see cref="InspectedModel.KindInferred"/>), except that checkpoint folders of decoder-only OCR models (config.json <c>model_type</c> <c>glm_ocr</c>,
+    /// <c>got_ocr2</c>) read text from images (<see cref="ModelCapabilities.TextRecognition"/> with the tasks the importer writes, <see cref="HfRecognitionTasks"/>).
     /// </summary>
     public static InspectedModel Inspect(string path)
     {
         if (!path.EndsWith(".slm", StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
         {
-            return new InspectedModel(ModelCapabilities.None, null, null, InferKind(path), KindInferred: true, Precompiled: []);
+            string kind = InferKind(path);
+            var tasks = kind == ModelKinds.TextGeneration && Directory.Exists(path) ? TaskNames(HfRecognitionTasks.ForFolder(path)) : [];
+            var capabilities = tasks.Count > 0 ? ModelCapabilities.Vision | ModelCapabilities.TextRecognition : ModelCapabilities.None;
+            return new InspectedModel(capabilities, null, null, kind, KindInferred: true, Precompiled: [], tasks);
         }
 
         try
@@ -32,8 +37,21 @@ internal static class ModelInspector
                 capabilities |= ModelCapabilities.Vision;
             }
 
+            IReadOnlyList<string> tasks = [];
+            if (RecognitionTasks.Recognizes(graphs, definition.Metadata))
+            {
+                capabilities |= ModelCapabilities.TextRecognition;
+                tasks = [.. RecognitionTasks.Read(definition.Metadata).Select(task => task.Key)];
+            }
+
             string kind = KindOf(definition.Description.Kind, graphs, definition.Name, definition.Metadata.TryGetValue(CanonicalKeys.Name, out var general) ? general as string : null,
                 definition.Metadata.ContainsKey(CanonicalKeys.LateInteractionQueryMarker) || definition.Metadata.ContainsKey(CanonicalKeys.LateInteractionImagePrompt), ClassifierLabelsOf(definition));
+            if (kind == ModelKinds.TextGeneration && graphs.Contains(AudioEncodeGraph) && graphs.Contains(WellKnown.DecodeMultimodalGraph))
+            {
+                // A package built with a chat audio tower (MiniCPM-o's audio GGUF as the audio auxiliary): LlmModel.SupportsAudio.
+                capabilities |= ModelCapabilities.AudioInput;
+            }
+
             if (kind is ModelKindCatalog.Embeddings or ModelKinds.MultiVectorEmbedding or ModelKinds.SparseEmbedding)
             {
                 capabilities = (capabilities & ~ModelCapabilities.Chat) | ModelCapabilities.Embedding;
@@ -41,13 +59,20 @@ internal static class ModelInspector
 
             int? context = definition.Properties.TryGetValue(WellKnown.ContextLength, out var raw) ? ToInt(raw) : null;
             var precompiled = package.ArtifactSets.Select(set => set.ToString()).ToList();
-            return new InspectedModel(capabilities, context, definition.Architecture, kind, KindInferred: false, precompiled);
+            return new InspectedModel(capabilities, context, definition.Architecture, kind, KindInferred: false, precompiled, tasks);
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
         {
             return new InspectedModel(ModelCapabilities.None, null, null, ModelKinds.TextGeneration, KindInferred: true, Precompiled: []);
         }
     }
+
+    /// <summary>The graph of a chat audio tower (the engine's internal <c>ChunkedAudioTowerGraph.AudioEncodeGraph</c>).</summary>
+    private const string AudioEncodeGraph = "audio_encode";
+
+    /// <summary>The task names of <c>name=prompt</c> entries (<see cref="CanonicalKeys.RecognitionTasks"/>), in order.</summary>
+    private static IReadOnlyList<string> TaskNames(IReadOnlyList<string> entries)
+        => [.. RecognitionTasks.Read(new Dictionary<string, object> { [CanonicalKeys.RecognitionTasks] = entries }).Select(task => task.Key)];
 
     /// <summary>
     /// The kind of a package. A declared kind other than text generation (which is also what a package without a description resolves to) wins.
@@ -57,6 +82,7 @@ internal static class ModelInspector
     /// A declared <c>embeddings</c> kind (older feed packages of cross-encoders) becomes a reranker only for an encoder with a classify graph and no decode graph.
     /// Late-interaction encoders (ColBERT: the <see cref="CanonicalKeys.LateInteractionQueryMarker"/> key, <paramref name="lateInteraction"/>) are
     /// <see cref="ModelKinds.MultiVectorEmbedding"/> and SPLADE encoders (a <see cref="WellKnown.SparseEmbedGraph"/>) <see cref="ModelKinds.SparseEmbedding"/>.
+    /// An encoder with the <see cref="WellKnown.ExtractEntitiesGraph"/> (GLiNER) is a <see cref="ModelKinds.EntityExtraction"/> model.
     /// An encoder with the <see cref="WellKnown.TokenClassifyGraph"/> is a <see cref="ModelKinds.TokenClassification"/> model; one with a classify graph and several
     /// labels (<paramref name="labels"/>; a single label, or none known, is a cross-encoder) that is not named a reranker is a <see cref="ModelKinds.TextClassification"/>
     /// model, a <see cref="ModelKinds.ZeroShotClassification"/> model when one of its labels starts with "entail" (an NLI head).
@@ -65,6 +91,11 @@ internal static class ModelInspector
     {
         if (declared is ModelKinds.TextGeneration or ModelKindCatalog.Embeddings && !graphs.Contains(WellKnown.DecodeGraph))
         {
+            if (graphs.Contains(WellKnown.ExtractEntitiesGraph))
+            {
+                return ModelKinds.EntityExtraction;
+            }
+
             if (graphs.Contains(WellKnown.TokenClassifyGraph))
             {
                 return ModelKinds.TokenClassification;
@@ -120,7 +151,8 @@ internal static class ModelInspector
 
     /// <summary>
     /// The kind a model file that is not a package probably has: whisper.cpp model files (by their ggml magic number, whatever their
-    /// extension: some repositories ship them as <c>.gguf</c>), GGUF files of the <c>whisper</c> architecture and checkpoint folders of
+    /// extension: some repositories ship them as <c>.gguf</c>), GGUF files of the <c>whisper</c>, <c>parakeet</c>, <c>canary</c> and <c>qwen3_asr</c>
+    /// architectures (transcribe.cpp) and checkpoint folders of
     /// the speech-recognition families (<see cref="s_speechRecognitionModelTypes"/>) recognize speech, a GGUF named like OuteTTS speaks,
     /// Kokoro and Orpheus folders speak (see <see cref="KindOfConfig"/>), Pocket TTS folders speak, Stable Diffusion checkpoints and the vision checkpoints are recognized by <see cref="ImageModelProbe"/>, TripoSR and Hunyuan3D folders are 3D models, other GGUF files and
     /// checkpoint folders are language models.
@@ -139,10 +171,29 @@ internal static class ModelInspector
             return ModelKinds.ThreeDGeneration;
         }
 
+        // GLiNER: a folder with gliner_config.json and the weights (no config.json; the backbone tokenizer is found beside it).
+        if (new Sharplight.Import.HuggingFace.GlinerImporter().CanOpen(path))
+        {
+            return ModelKinds.EntityExtraction;
+        }
+
         // Pocket TTS: a language folder of kyutai/pocket-tts (or the repository folder) has model.safetensors and tokenizer.json but no config.json.
         if (new Sharplight.Import.HuggingFace.PocketTtsImporter().CanOpen(path))
         {
             return ModelKinds.SpeechSynthesis;
+        }
+
+        // Moshi (kyutai/moshiko-pytorch-bf16: model.safetensors, a Mimi codec and the SentencePiece model, no config.json) and Kyutai's releases with the package's
+        // config.json: the delayed-streams STT models have no depformer (dep_q 0), the TTS models say model_type "tts".
+        if (new Sharplight.Import.HuggingFace.MoshiImporter().CanOpen(path))
+        {
+            return KyutaiKindOf(path);
+        }
+
+        // Demucs in the demucs package's Hub layout (adefossez/HTDemucs-ft: a bag .yaml and one .safetensors per model, no config.json).
+        if (new Sharplight.Import.HuggingFace.DemucsImporter().CanOpen(path))
+        {
+            return ModelKinds.AudioSeparation;
         }
 
         if (ImageModelProbe.KindOf(path) is { } imageKind)
@@ -164,7 +215,8 @@ internal static class ModelInspector
         if (path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
         {
             string? architecture = GgufArchitecture(path);
-            if (architecture is "whisper")
+            // whisper.cpp / transcribe.cpp speech files (transcribe.cpp also writes parakeet, canary and qwen3_asr files).
+            if (architecture is "whisper" or "parakeet" or "canary" or "qwen3_asr")
             {
                 return ModelKinds.SpeechRecognition;
             }
@@ -203,6 +255,30 @@ internal static class ModelInspector
         }
 
         return ModelKindCatalog.Other;
+    }
+
+    /// <summary>The kind of a folder (or its model.safetensors) the Moshi importer opens: speech to speech unless its package config.json says STT or TTS.</summary>
+    private static string KyutaiKindOf(string path)
+    {
+        string folder = Directory.Exists(path) ? path : System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path)) ?? path;
+        string config = System.IO.Path.Combine(folder, "config.json");
+        if (!File.Exists(config))
+        {
+            return ModelKinds.SpeechToSpeech;
+        }
+
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllText(config));
+            var root = document.RootElement;
+            string? modelType = root.TryGetProperty("model_type", out var type) && type.ValueKind == System.Text.Json.JsonValueKind.String ? type.GetString() : null;
+            bool noDepformer = root.TryGetProperty("dep_q", out var depQ) && depQ.ValueKind == System.Text.Json.JsonValueKind.Number && depQ.GetInt32() == 0;
+            return modelType == "tts" ? ModelKinds.SpeechSynthesis : noDepformer || modelType == "stt" ? ModelKinds.SpeechRecognition : ModelKinds.SpeechToSpeech;
+        }
+        catch (Exception error) when (error is IOException or System.Text.Json.JsonException or UnauthorizedAccessException or InvalidOperationException or FormatException)
+        {
+            return ModelKinds.SpeechToSpeech;
+        }
     }
 
     /// <summary>
@@ -275,6 +351,7 @@ internal static class ModelInspector
         ["qwen3_tts_tokenizer_12hz"] = ModelKinds.AudioCodec,
         ["higgs_audio_v2_tokenizer"] = ModelKinds.AudioCodec,
         ["musicgen"] = ModelKinds.MusicGeneration,
+        ["musicgen_melody"] = ModelKinds.MusicGeneration,
         ["clap"] = ModelKinds.AudioEmbedding,
     };
 

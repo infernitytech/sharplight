@@ -93,6 +93,19 @@ public sealed class MetalCodeTests
         Assert.All(gemms, source => Assert.Equal(tensorOps, MetalTensorOps.Uses(source)));
         Assert.All(gemms, source => Assert.Equal(!tensorOps, source.Contains("simdgroup_multiply_accumulate", StringComparison.Ordinal)));
         Assert.Equal(tensorOps, sources.Any(MetalTensorOps.Uses));
+        if (!tensorOps)
+        {
+            // Without tensor operations the simdgroup form stages through one buffer (SG_DB=0, #915): 128 x 32 tiles stage 4096 + 1024
+            // halves per K step, 64 x 64 tiles 2048 + 2048 (two buffers would double both).
+            Assert.All(gemms, source => Assert.Contains(StagingSizes(source), new[] { (4096, 1024), (2048, 2048) }));
+        }
+    }
+
+    private static (int A, int B) StagingSizes(string source)
+    {
+        static int Size(string source, string name)
+            => int.Parse(System.Text.RegularExpressions.Regex.Match(source, $@"threadgroup array<half, int\((\d+)\)> {name}_").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        return (Size(source, "sgA"), Size(source, "sgB"));
     }
 
     [Theory]
@@ -151,20 +164,134 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>
-    /// Causal prompt rows over a KV cache (#656): head sizes up to 512 (Gemma 4's 256 sliding / 512 global layers) take <c>fm</c>, the flash
-    /// kernel on 8x8 simdgroup matrices that fits Metal's 32 KiB of threadgroup memory (<c>fa</c>'s tiles need 48 KiB at head size 256, so
-    /// such heads ran the per-(head, query) kernel before); profiles without simdgroup matrices keep the per-(head, query) kernel.
+    /// f32 matmuls with constant weights on Apple GPUs (#263): fast matrix precision takes gemm_cm2's split-f16 form on 8x8 simdgroup
+    /// matrices (<c>GEMM_FRAG8</c>, one f16 product per multiply-add; 1.2-1.4x the f32 SIMT GEMM on the M6), whose step sums each lane
+    /// reads from its fragment elements into f32 registers, in every variant (32- and 64-token tiles, split-K partials) within Metal's
+    /// 32 KiB of threadgroup memory. Strict precision (three products) and f16 weights under full precision (two) keep the f32 SIMT GEMM
+    /// by default, which is faster there (<c>SHARPLIGHT_GEMM_SPLIT_FRAG8=1</c> takes them too; their kernels:
+    /// <see cref="SplitHalfGemmFormsCompileOnSimdgroupMatrices"/>).
     /// </summary>
     [Theory]
-    [InlineData(128, "f16", true)]
-    [InlineData(256, "q8_0", true)]
-    [InlineData(512, "q8_0", true)]
-    [InlineData(512, "f16", true)]
-    [InlineData(256, "q8_0", false)]
-    public async Task CausalPromptAttentionTakesTheFragmentFlashKernel(int headSize, string cacheType, bool simdgroupMatrix)
+    [InlineData(MatrixPrecision.Fast, "f32", true)]
+    [InlineData(MatrixPrecision.Strict, "f32", false)]
+    [InlineData(MatrixPrecision.Full, "f16", false)]
+    public async Task FastMatMulTakesTheSplitHalfFormOnSimdgroupMatrices(MatrixPrecision precision, string weightType, bool splitForm)
+    {
+        Assert.SkipWhen(Environment.GetEnvironmentVariable("SHARPLIGHT_GEMM_SPLIT_FRAG8") is not null, "SHARPLIGHT_GEMM_SPLIT_FRAG8 changes the default forms.");
+        var provider = new MetalProvider();
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix: true), (device, artifacts, _) =>
+        {
+            var tg = new TG("metal-split-gemm");
+            var x = tg.InF("x", TG.T, 1024);
+            // A wide output and a long K (split-K partials and their reduction); grids too small for the GEMM (SmallCoopGrid) would keep the SIMT GEMM.
+            var y = tg.B.MatMul(x, tg.RandW("w", DataType.Get(weightType), 0.03f, 2048, 1024));
+            tg.B.Output("y", y);
+            tg.B.Output("z", tg.B.MatMul(y, tg.RandW("u", DataType.Get(weightType), 0.03f, 1024, 2048)));
+            using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = device }],
+                Compile = new CompileOptions { MaxTokens = 512, ContextLength = 512, CacheFor = artifacts.For, MatrixPrecision = precision },
+                ReservePerDevice = 0,
+            });
+        }), TestContext.Current.CancellationToken);
+
+        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).ToList();
+        var gemms = sources.Where(source => source.Contains("gemm_cm2", StringComparison.Ordinal)).ToList();
+        Assert.Equal(splitForm, gemms.Count > 0);
+        Assert.All(gemms, AssertFragmentSplitGemm);
+        // The f32 SIMT GEMM serves the products the split form does not (only the matvec rows and the split-K reduction run outside gemm_cm2).
+        bool simt = sources.Any(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bvoid (gemm|gemm_wide|gemm_sg)\b"));
+        Assert.Equal(!splitForm, simt);
+    }
+
+    /// <summary>
+    /// Every form of gemm_cm2's split-f16 GEMM on 8x8 fragments (#263) as the lowering builds it: three products on split f32 weights,
+    /// two on whole f16 / bf16 weights (full precision), one (fast precision, 64-value K blocks); 32- and 64-token tiles, split-K partials.
+    /// </summary>
+    [Theory]
+    [InlineData("strict", 64, 1)]
+    [InlineData("strict", 32, 1)]
+    [InlineData("strict", 64, 3)]
+    [InlineData("f16", 64, 1)]
+    [InlineData("bf16", 32, 2)]
+    [InlineData("fast", 64, 1)]
+    [InlineData("fast", 32, 4)]
+    public void SplitHalfGemmFormsCompileOnSimdgroupMatrices(string form, int tileRows, int splitK)
+    {
+        const int K = 1024;
+        const int N = 2048;
+        bool fast = form == "fast";
+        bool whole = form is "f16" or "bf16";
+        // Gemm2Macros' layouts (warps M, warps N, fragments M, fragments N): 32-value K blocks except for the single product.
+        int[] layout = (tileRows, fast) switch { (64, _) => [2, 4, 2, 2], (32, false) => [1, 4, 2, 2], _ => [2, 4, 1, 2] };
+        var macros = new Dictionary<string, string>
+        {
+            ["WFMT"] = form == "f16" ? "1" : form == "bf16" ? "2" : "0",
+            ["K"] = $"{K}", ["N"] = $"{N}", ["X_STRIDE"] = $"{K}", ["Y_STRIDE"] = $"{N}", ["ROW_BYTES"] = $"{(whole ? 2 : 4) * K}ull",
+            ["GEMM_SPLIT"] = "1", ["GEMM_FRAG8"] = "1",
+            ["WARPS_M"] = $"{layout[0]}", ["WARPS_N"] = $"{layout[1]}", ["FRAG_M"] = $"{layout[2]}", ["FRAG_N"] = $"{layout[3]}", ["GBK"] = fast ? "64" : "32",
+        };
+        if (whole)
+        {
+            macros["SPLIT_W16"] = "1";
+        }
+
+        if (fast)
+        {
+            macros["SPLIT_PARTS"] = "1";
+        }
+
+        if (splitK > 1)
+        {
+            macros["SPLITK"] = $"{splitK}";
+        }
+
+        var source = MetalKernelSource.Parse(new SlangCompiler().CompileLibrary("matmul.slang", "gemm_cm2", ShaderTarget.Metal, macros));
+        Assert.Equal((uint)(layout[0] * layout[1] * 32), source.Threads);
+        AssertFragmentSplitGemm(source.Source);
+    }
+
+    /// <summary>The products of an MSL gemm_cm2 kernel run on 8x8 simdgroup matrices read per lane, within 32 KiB of threadgroup memory.</summary>
+    private static void AssertFragmentSplitGemm(string source)
+    {
+        Assert.Contains("simdgroup_multiply_accumulate", source);
+        Assert.Contains("thread_elements", source);
+        Assert.InRange(ThreadgroupBytes(source), 8192, 32768);
+    }
+
+    /// <summary>Threadgroup memory an MSL kernel declares (its <c>threadgroup array&lt;T, int(n)&gt;</c> variables).</summary>
+    private static int ThreadgroupBytes(string source)
+    {
+        int bytes = 0;
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(source, @"threadgroup array<(\w+), int\((\d+)\)>"))
+        {
+            int size = m.Groups[1].Value switch { "half" or "short" or "ushort" => 2, "uint4" or "float4" or "int4" => 16, "uint2" or "float2" => 8, "uchar" or "char" => 1, _ => 4 };
+            bytes += size * int.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        return bytes;
+    }
+
+    /// <summary>
+    /// Causal prompt rows over a KV cache (#656): head sizes up to 512 (Gemma 4's 256 sliding / 512 global layers) take <c>fm</c>, the flash
+    /// kernel on 8x8 simdgroup matrices that fits Metal's 32 KiB of threadgroup memory (<c>fa</c>'s tiles need 48 KiB at head size 256, so
+    /// such heads ran the per-(head, query) kernel before); profiles without simdgroup matrices keep the per-(head, query) kernel. With Metal 4
+    /// tensor operations (#854) <c>fm</c> multiplies on <c>matmul2d</c> instead (no per-lane fragment access), above head size 256 with the
+    /// queries read from device memory.
+    /// </summary>
+    [Theory]
+    [InlineData(128, "f16", true, false)]
+    [InlineData(256, "q8_0", true, false)]
+    [InlineData(512, "q8_0", true, false)]
+    [InlineData(512, "f16", true, false)]
+    [InlineData(256, "q8_0", false, false)]
+    [InlineData(128, "f16", true, true)]
+    [InlineData(256, "q8_0", true, true)]
+    [InlineData(512, "q8_0", true, true)]
+    public async Task CausalPromptAttentionTakesTheFragmentFlashKernel(int headSize, string cacheType, bool simdgroupMatrix, bool tensorOps)
     {
         var provider = new MetalProvider();
-        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix), (device, artifacts, _) =>
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix, tensorOps), (device, artifacts, _) =>
         {
             var tg = new TG("metal-cached-attention");
             var q = tg.InF("q", TG.T, 8, headSize);
@@ -186,8 +313,151 @@ public sealed class MetalCodeTests
 
         var sources = portable.Entries.Values.Select(code => System.Text.Encoding.UTF8.GetString(code.Span)).ToList();
         var flash = sources.Where(source => source.Contains("thread_elements", StringComparison.Ordinal)).ToList();
-        Assert.Equal(simdgroupMatrix, flash.Count > 0);
+        var tensor = sources.Where(source => source.Contains("sl_fmt_pv(", StringComparison.Ordinal)).ToList();
+        Assert.Equal(simdgroupMatrix && !tensorOps, flash.Count > 0);
         Assert.All(flash, source => Assert.Contains("simdgroup_multiply_accumulate", source));
+        Assert.Equal(tensorOps, tensor.Count > 0);
+        // The prelude defines both score products; the call of the staged one passes the staged query array.
+        Assert.All(tensor, source => Assert.Equal(headSize <= 256, source.Contains("sl_fmt_qk(*(", StringComparison.Ordinal)));
+    }
+
+    /// <summary>
+    /// K-quant matmuls on Metal (#816): single rows take the f32 matvec like Q8_0's (exact single-row activations), so row-invariant
+    /// (speculative verification) rows of 4-8-row steps leave the integer-dot matvec, which Apple's compiler makes 10-30x slower from 4
+    /// columns. Plain compiles keep 2-row steps on it (one <c>mmvq</c> bucket); <c>ExactSingleRowActivations = false</c> brings back
+    /// single rows on it and with them every row-invariant bucket (1, 2, 4 and 8 columns).
+    /// </summary>
+    [Theory]
+    [InlineData("q4_k", 0, null, 1)]
+    [InlineData("q6_k", 0, null, 1)]
+    [InlineData("q4_k", 4, null, 0)]
+    [InlineData("q4_k", 8, null, 0)]
+    [InlineData("q6_k", 8, null, 0)]
+    [InlineData("q4_k", 8, false, 4)]
+    public async Task RowInvariantKQuantRowsLeaveTheIntDotMatvec(string format, int invariantRows, bool? exactSingleRows, int intDotKernels)
+    {
+        var provider = new MetalProvider();
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix: true), (device, artifacts, _) =>
+        {
+            var tg = new TG();
+            var x = tg.InF("x", TG.T, 4096);
+            tg.B.Output("y", tg.B.MatMul(x, tg.RandW("w", DataType.Get(format), 0.1f, 4096, 4096)));
+            using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = device }],
+                Compile = new CompileOptions
+                {
+                    MaxTokens = 8, ContextLength = 16, CacheFor = artifacts.For, RowInvariantRows = invariantRows, ExactSingleRowActivations = exactSingleRows,
+                },
+                ReservePerDevice = 0,
+            });
+        }), TestContext.Current.CancellationToken);
+
+        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span));
+        Assert.Equal(intDotKernels, sources.Count(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmmvq\(")));
+    }
+
+    /// <summary>
+    /// Metal decode steps of 3-8 rows run the few-row MMA kernel <c>matvec_mma</c> (#825; f32 8x8 simdgroup matrices) for single matmuls and
+    /// gate / up pairs, but only where the device has simdgroup matrices and K is a multiple of 64; otherwise they keep the f32 matvec. Kernels
+    /// are counted per compiled source (a pair compiles its dual form and the single form its members share).
+    /// </summary>
+    [Theory]
+    [InlineData("q4_k", 4096, false, true, 1)]
+    [InlineData("q4_k", 4096, true, true, 2)]   // the pair's dual kernel and the members' own (their launches above the fused rows)
+    [InlineData("q4_0", 3840, false, true, 1)]
+    [InlineData("f16", 4128, false, true, 0)]
+    [InlineData("q4_k", 4096, false, false, 0)]
+    public async Task FewRowStepsRunTheMmaKernel(string format, int k, bool dual, bool simdgroupMatrix, int mmaKernels)
+    {
+        var provider = new MetalProvider();
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix), (device, artifacts, _) =>
+        {
+            var tg = new TG();
+            var x = tg.InF("x", TG.T, k);
+            var y = tg.B.MatMul(x, tg.RandW("w", DataType.Get(format), 0.1f, 2048, k));
+            if (dual)
+            {
+                y = tg.B.Mul(tg.B.Silu(y), tg.B.MatMul(x, tg.RandW("w2", DataType.Get(format), 0.1f, 2048, k)));
+            }
+
+            tg.B.Output("y", y);
+            using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = device }],
+                Compile = new CompileOptions { MaxTokens = 8, ContextLength = 16, CacheFor = artifacts.For },
+                ReservePerDevice = 0,
+            });
+        }), TestContext.Current.CancellationToken);
+
+        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span));
+        Assert.Equal(mmaKernels, sources.Count(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmatvec_mma\(")));
+    }
+
+    /// <summary>
+    /// Metal steps of 9-16 rows run the two-tile form of the few-row MMA kernel (#907, <c>MM_RT</c> 2) as their own launch: a compile for up to
+    /// 16 rows has one more <c>matvec_mma</c> source per matrix form than one for up to 8 (single matrices 1 → 2; pairs 2 → 4: the dual form and
+    /// the members' own), none where the device has no simdgroup matrices.
+    /// </summary>
+    [Theory]
+    [InlineData(false, true, 8, 1)]
+    [InlineData(false, true, 16, 2)]
+    [InlineData(true, true, 8, 2)]
+    [InlineData(true, true, 16, 4)]
+    [InlineData(false, false, 16, 0)]
+    public async Task NineToSixteenRowStepsRunTheTwoTileMmaKernel(bool dual, bool simdgroupMatrix, int maxTokens, int mmaKernels)
+    {
+        var provider = new MetalProvider();
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix), (device, artifacts, _) =>
+        {
+            var tg = new TG();
+            var x = tg.InF("x", TG.T, 4096);
+            var y = tg.B.MatMul(x, tg.RandW("w", DataType.Q4_K, 0.1f, 2048, 4096));
+            if (dual)
+            {
+                y = tg.B.Mul(tg.B.Silu(y), tg.B.MatMul(x, tg.RandW("w2", DataType.Q4_K, 0.1f, 2048, 4096)));
+            }
+
+            tg.B.Output("y", y);
+            using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = device }],
+                Compile = new CompileOptions { MaxTokens = maxTokens, ContextLength = 32, CacheFor = artifacts.For },
+                ReservePerDevice = 0,
+            });
+        }), TestContext.Current.CancellationToken);
+
+        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span));
+        Assert.Equal(mmaKernels, sources.Count(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmatvec_mma\(")));
+    }
+
+    /// <summary>
+    /// Plain Metal steps of 3-4 rows of Q4_0 weights run the f32 split-K single-row kernel with 4 columns (#904, the row-invariant buckets'
+    /// kernel; <c>GraphLowerer.MetalPlainMatvecRows</c>) ahead of the few-row MMA kernel: one more <c>matvec_sk</c> source than the K-quants,
+    /// which keep 3-8 rows on the MMA kernel, and none for 2 columns (2-row steps stay on the int-dot matvec).
+    /// </summary>
+    [Theory]
+    [InlineData("q4_0", 3840, 3)]
+    [InlineData("q4_k", 3840, 2)]
+    public async Task FewRowQ4_0StepsRunTheSingleRowLayout(string format, int k, int splitKKernels)
+    {
+        var provider = new MetalProvider();
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix: true), (device, artifacts, _) =>
+        {
+            var tg = new TG();
+            var x = tg.InF("x", TG.T, k);
+            tg.B.Output("y", tg.B.MatMul(x, tg.RandW("w", DataType.Get(format), 0.1f, 2048, k)));
+            using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = device }],
+                Compile = new CompileOptions { MaxTokens = 8, ContextLength = 16, CacheFor = artifacts.For },
+                ReservePerDevice = 0,
+            });
+        }), TestContext.Current.CancellationToken);
+
+        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).ToList();
+        Assert.Equal(splitKKernels, sources.Count(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmatvec_sk\(")));
+        Assert.Equal(1, sources.Count(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmatvec_mma\(")));
     }
 
     /// <summary>
@@ -648,6 +918,44 @@ public sealed class MetalCodeTests
         Assert.Equal((5L << 30), MetalProvider.Memory(WorkingSet, 2L << 30, 5L << 30).Available);
         Assert.Equal(0, MetalProvider.Memory(WorkingSet, 13L << 30, 5L << 30).Available);
         Assert.Equal(WorkingSet, MetalProvider.Memory(WorkingSet, 0, 64L << 30).Capacity);
+    }
+
+    [Fact]
+    public void OpenedDeviceMemoryIsBoundedByTheHostsFreeMemory()
+    {
+        const long WorkingSet = 12L << 30;
+        // The host has more free memory than the budget leaves: the budget bounds it.
+        var roomy = MetalDevice.Memory(WorkingSet, WorkingSet, 1L << 30, 2L << 30, 20L << 30);
+        Assert.Equal(new DeviceMemoryInfo(WorkingSet, WorkingSet, 2L << 30, 1L << 30, true), roomy);
+        // Other processes hold most of the RAM: available = the host's free memory, budget = what we hold plus it.
+        var busy = MetalDevice.Memory(WorkingSet, WorkingSet, 1L << 30, 2L << 30, 5L << 30);
+        Assert.Equal(5L << 30, busy.Available);
+        Assert.Equal(7L << 30, busy.Budget);
+        Assert.Equal(6L << 30, busy.Capacity);
+        Assert.True(busy.IsExact);
+        // A configured budget (--gpu-mem) below both stays the bound; over-allocation gives 0, never a negative figure.
+        Assert.Equal(1L << 30, MetalDevice.Memory(WorkingSet, 3L << 30, 0, 2L << 30, 5L << 30).Available);
+        Assert.Equal(0, MetalDevice.Memory(WorkingSet, WorkingSet, 0, 13L << 30, 5L << 30).Available);
+        // Without the host's figure: the configured budget, as an estimate.
+        Assert.Equal(new DeviceMemoryInfo(WorkingSet, WorkingSet, 2L << 30, 1L << 30, false), MetalDevice.Memory(WorkingSet, WorkingSet, 1L << 30, 2L << 30, null));
+    }
+
+    [Fact]
+    public void OpenedDeviceReportsTheHostBoundAndPlacesOnTheWorkingSet()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
+        var provider = new MetalProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No usable Metal device.");
+        var info = provider.GetDevices()[0];
+        using var device = provider.OpenDevice(info);
+        var opened = device.GetMemoryInfo();
+        var query = Assert.NotNull(provider.QueryMemory(info));
+        Assert.True(opened.IsExact);
+        // Both read the same host pages within moments of each other; other processes move them by a few MiB at most.
+        Assert.InRange(opened.Available, query.Available - (256L << 20), query.Available + (256L << 20));
+        Assert.True(device.AvailableMemory >= opened.Available);
+        Assert.Equal(Math.Max(0, opened.Total - opened.Usage), device.AvailableMemory);
+        TestContext.Current.SendDiagnosticMessage($"QueryMemory: {query}; opened device: {opened}; placement figure {device.AvailableMemory >> 20} MiB");
     }
 
     [Fact]

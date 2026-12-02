@@ -49,7 +49,7 @@ public sealed class ModelPuller
     internal Func<string, long> FreeSpace { get; init; } = directory => new DriveInfo(directory).AvailableFreeSpace;
 
     /// <summary>Builds and verifies the package: primary source, vision projector (or null), destination, log (replaceable for tests).</summary>
-    internal Func<string, string?, string, Action<string>?, ConversionResult> Converter { get; init; }
+    internal Func<string, string?, string?, string, Action<string>?, ConversionResult> Converter { get; init; }
 
     /// <summary>Builds and verifies a catalog install's package: primary source, companions by role, destination, log (replaceable for tests).</summary>
     internal Func<string, IReadOnlyList<KeyValuePair<string, string>>, string, Action<string>?, ConversionResult> CompositeConverter { get; init; }
@@ -101,8 +101,9 @@ public sealed class ModelPuller
         var pending = Path.Combine(directory, ModelStore.PendingPackageFileName);
         var primary = selection.PrimaryPath.Length == 0 ? filesDirectory : RepoPath.ToLocal(filesDirectory, selection.PrimaryPath);
         var projector = selection.ProjectorPath is { } projectorPath ? RepoPath.ToLocal(filesDirectory, projectorPath) : null;
+        var audio = selection.AudioPath is { } audioPath ? RepoPath.ToLocal(filesDirectory, audioPath) : null;
         log?.Invoke($"Converting to {ModelStore.PackageFileName}");
-        var conversion = await Task.Run(() => Converter(primary, projector, pending, log), cancellationToken).ConfigureAwait(false);
+        var conversion = await Task.Run(() => Converter(primary, projector, audio, pending, log), cancellationToken).ConfigureAwait(false);
         var convertTime = stopwatch.Elapsed;
         log?.Invoke($"Built {conversion.ModelName} ({conversion.SourceArchitecture ?? conversion.Architecture}): {conversion.GraphCount} graph(s), {conversion.WeightCount} weights, "
             + $"{ByteCount.Format(conversion.PackageBytes)} [{convertTime.TotalSeconds:F1} s]");
@@ -165,6 +166,12 @@ public sealed class ModelPuller
             if (companion.IntoVariantFolder)
             {
                 planned.AddRange(Plan(companion, filesDirectory));
+                continue;
+            }
+
+            if (companion.BesideVariantFolder)
+            {
+                planned.AddRange(Plan(companion, Path.Combine(sourceDirectory, RepoPath.Name(companion.Repository))));
                 continue;
             }
 
@@ -358,15 +365,15 @@ public sealed class ModelPuller
         return stored;
     }
 
-    private ConversionResult ConvertAndVerify(string primary, string? projector, string destination, Action<string>? log)
+    private ConversionResult ConvertAndVerify(string primary, string? projector, string? audio, string destination, Action<string>? log)
     {
         var options = new ConversionOptions { Log = log };
         ConversionResult result;
         try
         {
-            result = projector is null
+            result = projector is null && audio is null
                 ? _converter.Convert(primary, destination, options)
-                : ConvertWithProjector(primary, projector, destination, options, log);
+                : ConvertWithAuxiliaries(primary, projector, audio, destination, options, log);
         }
         catch (NotSupportedException error)
         {
@@ -393,17 +400,39 @@ public sealed class ModelPuller
         return result;
     }
 
-    private ConversionResult ConvertWithProjector(string primary, string projector, string destination, ConversionOptions options, Action<string>? log)
+    /// <summary>
+    /// Converts with the vision projector and the audio tower together; when that is not supported, drops the audio tower, then the projector, logging each step.
+    /// </summary>
+    private ConversionResult ConvertWithAuxiliaries(string primary, string? projector, string? audio, string destination, ConversionOptions options, Action<string>? log)
     {
-        try
+        var auxiliary = new List<KeyValuePair<string, string>>();
+        if (projector is not null)
         {
-            return _converter.Convert(primary, destination, options, [new(AuxiliaryRoles.Mmproj, projector)]);
+            auxiliary.Add(new(AuxiliaryRoles.Mmproj, projector));
         }
-        catch (NotSupportedException error)
+
+        if (audio is not null)
         {
-            log?.Invoke($"The vision projector is not supported ({error.Message}); converting the language model alone.");
-            return _converter.Convert(primary, destination, options);
+            auxiliary.Add(new(AuxiliaryRoles.Audio, audio));
         }
+
+        while (auxiliary.Count > 0)
+        {
+            try
+            {
+                return _converter.Convert(primary, destination, options, auxiliary);
+            }
+            catch (NotSupportedException error)
+            {
+                // The last auxiliary added (the audio tower) goes first.
+                var dropped = auxiliary[^1];
+                auxiliary.RemoveAt(auxiliary.Count - 1);
+                string what = dropped.Key == AuxiliaryRoles.Audio ? "audio tower" : "vision projector";
+                log?.Invoke($"The {what} is not supported ({error.Message}); converting without it.");
+            }
+        }
+
+        return _converter.Convert(primary, destination, options);
     }
 
     /// <summary>Checks that the package opens and holds at least one graph.</summary>

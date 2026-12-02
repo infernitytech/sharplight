@@ -18,12 +18,18 @@ namespace Sharplight.Llm.Serving;
 /// Recurrent models compiled with rollback rows (<see cref="MaxSpeculativeRows"/>): a <see cref="SequenceInput.Speculative"/>
 /// input leaves the slot's recurrent state at its start and records its rows (see <see cref="RecurrentRollback"/>);
 /// <see cref="Truncate"/> then keeps any prefix of it, and the slot's next step replays the kept rows before its own.
-/// Create with <see cref="LlmModel.CreateBatchDecoder"/>. Not thread-safe.
+/// Create with <see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>. Not thread-safe.
 /// </summary>
 public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
 {
     private static readonly SamplingRow?[] s_noSampling = [];
     private readonly CompiledModel _compiled;
+    // A draft head's context pass (ContextGraph): compiled in the main model's state scope, so it writes the main model's caches; its inputs
+    // by the main graph's input of the same role, and its target-features input.
+    private readonly CompiledModel? _context;
+    private readonly Dictionary<Value, Value> _contextInputs = [];
+    private readonly Value? _contextFeatures;
+    private bool _contextStep;   // the step being packed runs the context pass
     private readonly Value _tokens, _rows, _runs;
     private readonly Value? _positions, _outputRows, _samplingParams, _blockTable, _windowTable, _commits, _hiddenInput, _runEndRows, _snapshots;
     private readonly Value? _lookahead;   // image rows that attend to their whole image (Gemma 3): rows of the step each row also sees
@@ -159,7 +165,15 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
     /// <inheritdoc/>
     bool IDeviceSamplingDecoder.SamplesOnDevice => _samplingParams is not null;
     /// <inheritdoc/>
-    public long DeviceMemoryBytes => _compiled.ResidentMemoryBytes;
+    public long DeviceMemoryBytes => _compiled.ResidentMemoryBytes + (_context?.ResidentMemoryBytes ?? 0);
+
+    /// <summary>
+    /// Width of the target-features input of the draft head's context pass (<see cref="StepContext"/>), or 0 when the decoder has none.
+    /// </summary>
+    internal int ContextFeatureSize => _contextFeatures is null ? 0 : (int)_contextFeatures.Shape[-1].Fixed;
+
+    /// <summary>The model the step being packed runs (the main graph, or the context pass in <see cref="StepContext"/>).</summary>
+    private CompiledModel StepModel => _contextStep ? _context! : _compiled;
     /// <inheritdoc/>
     public int KvBlockSize { get; }
     /// <inheritdoc/>
@@ -291,13 +305,27 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
     /// <param name="windowStates">Names of the window-sized caches (<see cref="MultiSequence.Result.WindowStates"/>).</param>
     /// <param name="efforts">The model's reasoning efforts, used when the graph takes <see cref="InputRole.SteeringScale"/>.</param>
     /// <param name="windowMargin">Positions the window-sized caches keep before a slot's window (<see cref="WindowKvMargin"/>).</param>
+    /// <param name="context">A draft head's context pass, compiled in <paramref name="compiled"/>'s state scope (<see cref="StepContext"/>).</param>
     internal MultiSequenceDecoder(CompiledModel compiled, int slots, int contextLength, bool hasRecurrentState, int maxLogitsRows, int kvBlockSize = 0, int kvBlocks = 0,
         int rollbackRows = 0, string? hiddenOutput = null, int textPositionAxes = WellKnown.DefaultTextPositionAxes, int snapshotRows = 0,
         IReadOnlyList<string>? recurrentStates = null, IReadOnlyList<string>? kvStates = null, int window = 0, IReadOnlyList<string>? windowStates = null,
-        ReasoningEffortSteering? efforts = null, int windowMargin = WindowKvMargin)
+        ReasoningEffortSteering? efforts = null, int windowMargin = WindowKvMargin, CompiledModel? context = null)
     {
         _compiled = compiled;
         var g = compiled.Graph;
+        if (context is not null)
+        {
+            _context = context;
+            _contextFeatures = context.Graph.Input(InputRole.HiddenStates);
+            foreach (var input in g.Inputs)
+            {
+                if (input.Input!.Role != InputRole.HiddenStates && context.Graph.TryInput(input.Input.Role) is { } mapped)
+                {
+                    _contextInputs[input] = mapped;
+                }
+            }
+        }
+
         _tokens = g.Input(InputRole.TokenIds);
         _rows = g.Input(InputRole.SequenceRows);
         _runs = g.Input(InputRole.SequenceRuns);
@@ -445,9 +473,14 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
     /// Slots the window pool is sized for (<see cref="WindowPoolSlots"/>; null: all). Below <paramref name="slots"/> the pool runs out when more
     /// sequences hold full windows, and the caller keeps steps within <see cref="KvWindowBlocksFree"/> (the engine does).
     /// </param>
+    /// <param name="contextGraph">
+    /// A draft head's context pass (<see cref="WellKnown.DraftContextGraph"/>) over the states of <paramref name="graph"/>, compiled alongside it
+    /// for <see cref="StepContext"/> where the two models' states land on one device (else the decoder has none).
+    /// </param>
     internal static MultiSequenceDecoder Create(ComputeGraph graph, int slots, int contextLength, int maxBatchTokens, PlacementOptions placement, bool deviceSampling,
         long kvCacheTokens = 0, int rollbackRows = 0, string? hiddenOutput = null, int textPositionAxes = WellKnown.DefaultTextPositionAxes, int invariantRows = 0,
-        int stateSnapshots = 0, bool windowKv = true, ReasoningEffortSteering? efforts = null, int windowMargin = WindowKvMargin, int? windowSlots = null)
+        int stateSnapshots = 0, bool windowKv = true, ReasoningEffortSteering? efforts = null, int windowMargin = WindowKvMargin, int? windowSlots = null,
+        ComputeGraph? contextGraph = null)
     {
         int blockSize = kvCacheTokens > 0 ? DefaultKvBlockSize : 0;
         int blocksPerSlot = blockSize > 0 ? (contextLength + blockSize - 1) / blockSize : 0;
@@ -463,7 +496,7 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
             [WellKnown.RunSymbol] = slots,
             ["R"] = maxLogitsRows,
         };
-        var compiled = CompiledModel.Compile(decoderGraph, placement.WithCompile(new CompileOptions
+        var options = new CompileOptions
         {
             MaxTokens = maxBatchTokens,
             ContextLength = blockSize > 0 ? (long)kvBlocks * blockSize : (long)slots * contextLength,
@@ -482,12 +515,62 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
             CancellationToken = c.CancellationToken,
             SharedWeights = c.SharedWeights,
             DiskExperts = c.DiskExperts,
-        }));
+        };
+        var compiled = CompiledModel.Compile(decoderGraph, placement.WithCompile(options));
+        CompiledModel? context = null;
+        if (contextGraph is not null)
+        {
+            try
+            {
+                context = CompileContextPass(compiled, contextGraph, placement, options with { Progress = null },
+                    g => MultiSequence.Transform(g, slots, blockSize, blocksPerSlot, rollbackRows, spare, windowRows).Graph);
+            }
+            catch
+            {
+                compiled.Dispose();
+                throw;
+            }
+        }
+
         var recurrentStates = ms.States.Where(p => !MultiSequence.IsKvState(p.Key)).Select(p => p.Value.Name).ToList();
         var kv = ms.States.Where(p => MultiSequence.IsKvState(p.Key) && !ms.WindowStates.Contains(p.Value.Name)).ToList();
         var kvStates = kv.All(p => p.Key.Compression <= 1) ? kv.Select(p => p.Value.Name).ToList() : null;
         return new MultiSequenceDecoder(compiled, slots, contextLength, recurrentStates.Count > 0, maxLogitsRows, blockSize, kvBlocks, ms.RollbackRows, hiddenOutput,
-            textPositionAxes, spare, recurrentStates, kvStates, ms.Window, ms.WindowStates, efforts, windowMargin);
+            textPositionAxes, spare, recurrentStates, kvStates, ms.Window, ms.WindowStates, efforts, windowMargin, context);
+    }
+
+    /// <summary>
+    /// Compiles a draft head's context pass in the state scope of <paramref name="main"/>, so it writes the main model's caches; null when its
+    /// states are not all the main graph's or the two models do not both run on one device (each model would hold its own caches).
+    /// </summary>
+    private static CompiledModel? CompileContextPass(CompiledModel main, ComputeGraph contextGraph, PlacementOptions placement, CompileOptions options,
+        Func<ComputeGraph, ComputeGraph> transform)
+    {
+        var graph = transform(contextGraph);
+        var mainStates = StatesOf(main.Graph).ToHashSet();
+        var states = StatesOf(graph).ToList();
+        if (main.StateScope is null || states.Count == 0 || !states.All(mainStates.Contains) || SingleDevice(main) is not { } device)
+        {
+            return null;
+        }
+
+        var context = CompiledModel.Compile(graph, placement.WithCompile(options with { StateScope = main.StateScope }));
+        if (SingleDevice(context) != device)
+        {
+            context.Dispose();
+            return null;
+        }
+
+        return context;
+
+        static IEnumerable<StateDefinition> StatesOf(ComputeGraph g)
+            => g.Nodes.SelectMany(n => n.Inputs.Concat(n.Writes)).Where(v => v.Kind == ValueKind.State).Select(v => v.State!).Distinct();
+
+        static IComputeDevice? SingleDevice(CompiledModel m)
+        {
+            var devices = m.Plan.Segments.Select(s => m.Plan.Slots[s.DeviceSlot].Device).Distinct().ToList();
+            return devices.Count == 1 && m.Plan.StreamedSegments.Count == 0 ? devices[0] : null;
+        }
     }
 
     /// <inheritdoc/>
@@ -859,15 +942,15 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
         }
 
         long t1 = Stopwatch.GetTimestamp();
-        _compiled.SetInput(_tokens, _tokBuf.AsSpan(0, T));
+        SetStepInput(_tokens, _tokBuf.AsSpan(0, T));
         if (_steering is not null)
         {
-            _compiled.SetInput<float>(_steering, _steeringBuf.AsSpan(0, T));
+            SetStepInput<float>(_steering, _steeringBuf.AsSpan(0, T));
         }
 
         if (_positions is not null)
         {
-            _compiled.SetInput<int>(_positions, _posBuf.AsSpan(0, T * _posAxes));
+            SetStepInput<int>(_positions, _posBuf.AsSpan(0, T * _posAxes));
         }
 
         if (_embeddings is not null)
@@ -875,27 +958,27 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
             UploadEmbeddings(T);
         }
 
-        _compiled.SetInput<int>(_rows, _rowBuf.AsSpan(0, T * 4));
-        _compiled.SetInput<int>(_runs, _runBuf.AsSpan(0, runs * 4));
+        SetStepInput<int>(_rows, _rowBuf.AsSpan(0, T * 4));
+        SetStepInput<int>(_runs, _runBuf.AsSpan(0, runs * 4));
         if (_runEndRows is not null)
         {
-            _compiled.SetInput<int>(_runEndRows, _runEndRowBuf.AsSpan(0, T * 4));
+            SetStepInput<int>(_runEndRows, _runEndRowBuf.AsSpan(0, T * 4));
         }
 
         if (_commits is not null)
         {
-            _compiled.SetInput<int>(_commits, _commitBuf.AsSpan(0, count * RecurrentRollback.CommitColumns));
+            SetStepInput<int>(_commits, _commitBuf.AsSpan(0, count * RecurrentRollback.CommitColumns));
         }
 
         if (_snapshots is not null)
         {
             FillSnapshots(inputs);
-            _compiled.SetInput<int>(_snapshots, _snapBuf.AsSpan(0, count * RecurrentSnapshots.Columns));
+            SetStepInput<int>(_snapshots, _snapBuf.AsSpan(0, count * RecurrentSnapshots.Columns));
         }
 
         if (_outputRows is not null)
         {
-            _compiled.SetInput<int>(_outputRows, _outBuf.AsSpan(0, logitsRows));
+            SetStepInput<int>(_outputRows, _outBuf.AsSpan(0, logitsRows));
         }
 
         _run.Symbols[WellKnown.TokenSymbol] = T;
@@ -904,7 +987,7 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
         if (_lookahead is not null)
         {
             // Steps without image rows bind one ignored entry, so they keep the usual attention kernels.
-            _compiled.SetInput<int>(_lookahead, _lookBuf.AsSpan(0, _anyLookahead ? T : 1));
+            SetStepInput<int>(_lookahead, _lookBuf.AsSpan(0, _anyLookahead ? T : 1));
             _run.Symbols[WellKnown.LookaheadSymbol] = _anyLookahead ? T : 1;
         }
 
@@ -920,7 +1003,7 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
         }
 
         long t2 = Stopwatch.GetTimestamp();
-        _compiled.Run(_run);
+        StepModel.Run(_run);
         long t3 = Stopwatch.GetTimestamp();
         WhileRunning?.Invoke();
         long t4 = Stopwatch.GetTimestamp();
@@ -978,7 +1061,7 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
             r += rows;
         }
         LastStepPhases = new StepPhaseTimes(Stopwatch.GetElapsedTime(t0, t1).TotalMilliseconds, Stopwatch.GetElapsedTime(t1, t2).TotalMilliseconds,
-            Stopwatch.GetElapsedTime(t2, t3).TotalMilliseconds, Stopwatch.GetElapsedTime(t4).TotalMilliseconds, _compiled.LastRunTimings,
+            Stopwatch.GetElapsedTime(t2, t3).TotalMilliseconds, Stopwatch.GetElapsedTime(t4).TotalMilliseconds, StepModel.LastRunTimings,
             Stopwatch.GetElapsedTime(t3, t4).TotalMilliseconds);
         return new ArraySegment<Memory<float>>(_results, 0, count);
     }
@@ -1268,11 +1351,11 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
     private void UploadEmbeddings(int rows)
     {
         EnsureEmbeddingBuffers();
-        _compiled.SetInput<float>(_embeddings!, _embBuf.AsSpan(0, rows * _embeddingWidth));
-        _compiled.SetInput<float>(_embeddingMask!, _maskBuf.AsSpan(0, rows));
+        SetStepInput<float>(_embeddings!, _embBuf.AsSpan(0, rows * _embeddingWidth));
+        SetStepInput<float>(_embeddingMask!, _maskBuf.AsSpan(0, rows));
         if (_mediaWeightMask is not null)
         {
-            _compiled.SetInput<float>(_mediaWeightMask, _mediaBuf.AsSpan(0, rows));
+            SetStepInput<float>(_mediaWeightMask, _mediaBuf.AsSpan(0, rows));
         }
     }
 
@@ -1334,13 +1417,13 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
 
         if (pool.TableDirty)
         {
-            _compiled.SetInput<int>(_blockTable!, pool.Table);
+            SetBothInputs(_blockTable!, pool.Table);
             pool.TableDirty = false;
         }
 
         if (pool.Window is { TableDirty: true } window)
         {
-            _compiled.SetInput<int>(_windowTable!, window.Table);
+            SetBothInputs(_windowTable!, window.Table);
             window.TableDirty = false;
         }
     }
@@ -1512,7 +1595,7 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
             SamplingRow.WriteSkip(_paramBuf.AsSpan(r * SamplingRow.Width, SamplingRow.Width));
         }
 
-        _compiled.SetInput<int>(_samplingParams, _paramBuf.AsSpan(0, rows * SamplingRow.Width));
+        SetStepInput<int>(_samplingParams, _paramBuf.AsSpan(0, rows * SamplingRow.Width));
         return needLogits;
     }
 
@@ -1524,6 +1607,80 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
         }
     }
 
+    /// <summary>
+    /// Sets an input of the step being packed: of the main model, or in <see cref="StepContext"/> of the context pass (where it takes it).
+    /// </summary>
+    private void SetStepInput<T>(Value input, ReadOnlySpan<T> data)
+        where T : unmanaged
+    {
+        if (!_contextStep)
+        {
+            _compiled.SetInput(input, data);
+        }
+        else if (_contextInputs.TryGetValue(input, out var mapped))
+        {
+            _context!.SetInput(mapped, data);
+        }
+    }
+
+    /// <summary>Sets an input that persists across steps (the block tables) in the main model and the context pass.</summary>
+    private void SetBothInputs(Value input, ReadOnlySpan<int> data)
+    {
+        _compiled.SetInput(input, data);
+        if (_context is not null && _contextInputs.TryGetValue(input, out var mapped))
+        {
+            _context.SetInput(mapped, data);
+        }
+    }
+
+    /// <summary>
+    /// A step of a draft head's context pass (<see cref="Models.WellKnown.DraftContextGraph"/>, <see cref="ContextFeatureSize"/> &gt; 0): writes
+    /// the drafter's cache rows of the inputs' positions from the target features <paramref name="features"/> ([rows, <see cref="ContextFeatureSize"/>],
+    /// one row per token of the inputs, in input order) without running the drafter's layers over them, as a step of the main graph over the
+    /// same rows as context rows (no logits) would leave the cache. The inputs' tokens are not read.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The decoder has no context pass.</exception>
+    /// <exception cref="ArgumentException">An input asks for logits, or <paramref name="features"/> does not hold one row per token.</exception>
+    internal void StepContext(IReadOnlyList<SequenceInput> inputs, ReadOnlySpan<float> features)
+    {
+        if (_context is null)
+        {
+            throw new InvalidOperationException("The decoder has no context pass.");
+        }
+
+        int rows = 0;
+        foreach (var input in inputs)
+        {
+            if (input.OutputRows > 0)
+            {
+                throw new ArgumentException("A context step has no logits rows.", nameof(inputs));
+            }
+
+            rows += input.Tokens.Length;
+        }
+
+        if (features.Length != (long)rows * ContextFeatureSize)
+        {
+            throw new ArgumentException($"The context step has {rows} rows; the features hold {features.Length} values.", nameof(features));
+        }
+
+        _context.SetInput(_contextFeatures!, features);
+        _contextStep = true;
+        try
+        {
+            Step(inputs);
+        }
+        finally
+        {
+            _contextStep = false;
+        }
+    }
+
     /// <summary>Releases the compiled model and its device memory.</summary>
-    public void Dispose() => _compiled.Dispose();
+    public void Dispose()
+    {
+        // The context pass borrows the main model's states: it goes first.
+        _context?.Dispose();
+        _compiled.Dispose();
+    }
 }

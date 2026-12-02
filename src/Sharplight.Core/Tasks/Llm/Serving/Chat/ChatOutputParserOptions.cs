@@ -40,6 +40,13 @@ public sealed record ChatOutputParserOptions
     public bool Harmony { get; init; }
 
     /// <summary>
+    /// The answer is JSON that may come inside a Markdown code fence (<c>```json\n</c> or <c>```\n</c> before it, <c>```</c> at the end of
+    /// the output), as the chat grammar of a JSON response format allows (#753): the fence and the whitespace before its closing backticks
+    /// are dropped from the content, so the content is the JSON value. An answer without a fence is returned as is.
+    /// </summary>
+    public bool StripJsonFence { get; init; }
+
+    /// <summary>
     /// The output ends before the first occurrence of any of these (for generators that do not stop on strings themselves).
     /// Empty when the generator already handles stop strings.
     /// </summary>

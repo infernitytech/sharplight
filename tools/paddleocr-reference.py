@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""References for PP-OCRv5 text detection / recognition (#725) from transformers' native pp_ocrv5_* models.
+"""References for PP-OCRv5 / PP-OCRv6 text detection / recognition (#725, #859) from transformers' native pp_ocrv5_* / pp_ocrv6_* models.
 
     python tools/paddleocr-reference.py <det dir> <rec dir> <out dir>
 
@@ -11,7 +11,10 @@ Writes into <out dir>:
   <rec name>.json                per line: the argmax id and its probability per step, and the decoded text
   <det name>+<rec name>.json     the pipeline of the model card (detect, crop by quad, recognize as one batch): boxes, texts, scores
 
-Needs transformers >= 5.24 with torchvision and opencv (68a2a82ba96a: ~/venvs/internvl).
+The PNGs are drawn with DejaVu Sans (a Linux font path); when they already exist in <out dir> they are read instead, so other hosts reuse
+them (the Mac mini: ~/models/vision/ppocr-refs). Any recognizer pairs with any detector (PP-OCRv6 recognizers with the PP-OCRv5 mobile detector).
+
+Needs transformers >= 5.24 with torchvision and opencv (68a2a82ba96a: ~/venvs/internvl); PP-OCRv6 needs transformers >= 5.25 (Mac mini: ~/venvs/diffusers).
 """
 import json
 import os
@@ -71,11 +74,19 @@ def main() -> None:
     det_dir, rec_dir, out = sys.argv[1:4]
     os.makedirs(out, exist_ok=True)
     torch.manual_seed(0)
-    image = page()
-    image.save(os.path.join(out, "sharplight-ocr-page.png"))
-    lines = {320: line("Hello 2026!", 320), 640: line("PaddleOCR in Sharplight, 98.6%", 640)}
-    for width, picture in lines.items():
-        picture.save(os.path.join(out, f"sharplight-line-{width}.png"))
+    def existing(name, draw):
+        path = os.path.join(out, name)
+        if os.path.exists(path):
+            return Image.open(path).convert("RGB")
+        picture = draw()
+        picture.save(path)
+        return picture
+
+    image = existing("sharplight-ocr-page.png", page)
+    lines = {
+        320: existing("sharplight-line-320.png", lambda: line("Hello 2026!", 320)),
+        640: existing("sharplight-line-640.png", lambda: line("PaddleOCR in Sharplight, 98.6%", 640)),
+    }
 
     det_name = os.path.basename(os.path.normpath(det_dir))
     rec_name = os.path.basename(os.path.normpath(rec_dir))

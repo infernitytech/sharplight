@@ -303,6 +303,404 @@ void matvec(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
     }
 }
 
+#ifdef KERNEL_MATVEC_MMA
+// ---------------------------------------------------------------------------------------------
+// Few-row matmul on 8x8 f32 simdgroup matrices (Metal; #825), for 3-16 rows of x (MM_RT 8-row tiles of x, #907): the f32 matvec applies every x load to one weight row,
+// which leaves Apple GPUs ALU- and load-bound from ~4 rows (Llama-3.1-8B Q4_K_M 8 rows: 2.25x a single row). Here a workgroup of MM_NSG
+// SIMD-groups computes 8 * MM_NT weight rows for all (up to 8 * MM_RT) rows of x; the SIMD-groups split K into 64-weight chunks and add their
+// partial tiles through threadgroup memory at the end. Per chunk a lane dequantizes 16 consecutive weights of one weight row per tile
+// (load8 twice) and loads 8 consecutive values of two x rows; MMA step s (0..7) multiplies the 8x8 A fragment (weight rows x K) with
+// the B fragment (K x x rows) whose K index j stands for chunk value 16 (j / 2) + 8 (j % 2) + s (the layout of llama.cpp's
+// kernel_mul_mv_mma_gen): lane l holds A row fm, columns fn, fn + 1 (its weights 16 (fn / 2) + s and + 8 + s) and B row fm,
+// columns fn, fn + 1 (x rows fn, fn + 1 at value 16 (fm / 2) + 8 (fm % 2) + s). Everything stays f32 (weights, x, products).
+// Each chunk's 8 MMA steps start from a zero tile and its sums are added to f32 registers (#907): an 8x8 f32 accumulator carried
+// across chunks loses ~1e-3 relative on the Apple M6 from the second chunk on (q4_k K = 1024 with 2 chunks per SIMD-group: 1.2e-2 on
+// outputs of ~8.5), so a carried tile made the error grow with the chunks per SIMD-group (K / 64 / MM_NSG). Neutral in speed on Llama-3.1-8B.
+// Requires K % 64 == 0. DUAL: both matrices of a pair share the x fragments; epi2 combines the two sums.
+using namespace linalg;
+#ifndef MM_NSG
+#define MM_NSG 8
+#endif
+#ifndef MM_NT
+#define MM_NT 4
+#endif
+typealias MmA = CoopMat<float, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixA>;
+typealias MmB = CoopMat<float, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixB>;
+typealias MmC = CoopMat<float, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixAccumulator>;
+
+// The two elements lane l holds of an 8x8 simdgroup matrix: row mm_row(l), columns mm_col(l) and mm_col(l) + 1 (Apple's fixed layout).
+uint mm_row(uint l) { return ((l >> 2) & 4) + ((l >> 1) & 3); }
+uint mm_col(uint l) { return ((l >> 2) & 2) * 2 + (l & 1) * 2; }
+
+void mm_set_a(inout MmA m, float2 v)
+{
+    __target_switch { case metal: __intrinsic_asm "(*reinterpret_cast<thread float2*>(&(*($0)).thread_elements())) = ($1)"; }
+}
+void mm_set_b(inout MmB m, float2 v)
+{
+    __target_switch { case metal: __intrinsic_asm "(*reinterpret_cast<thread float2*>(&(*($0)).thread_elements())) = ($1)"; }
+}
+float2 mm_get(MmC m)
+{
+    __target_switch { case metal: __intrinsic_asm "float2(*reinterpret_cast<thread float2*>(&($0).thread_elements()))"; }
+}
+
+#ifndef MM_RT
+#define MM_RT 1
+#endif
+#define MM_RED (MM_NSG * MM_RT * MM_NT * 64)
+
+// MM_BLK (#921; Q4_0, Q8_0, Q4_K, Q6_K): half A fragments built straight from the raw quants instead of f32 weights from load8, as llama.cpp
+// b12774's kernel_mul_mv_mma_blk: per 32-weight (sub-)block, 4 MMA steps of f16 quants (exact: integers below 2048) times f32 x into a zero
+// tile, whose sums get the block scale once (fma into the f32 registers; Q4_K also subtracts min * the block's x sums, Q6_K scales each half
+// of 16 on its own). Layout (llama.cpp's q4_0): a lane holds the 8 quants 2 fn .. 2 fn + 3 (word w0) and 16 + 2 fn .. 16 + 2 fn + 3 (w1) of
+// a block as unsigned bytes (quant + MM_BIAS); MMA step s takes bytes s % 2 and s % 2 + 2 of word s / 2, so column j of step s is block value
+// 16 (s / 2) + 2 j + s % 2, and B row fm holds x values 2 fm, 2 fm + 1 (steps 0, 1) and 16 + 2 fm, 16 + 2 fm + 1 (steps 2, 3) of the block.
+// A byte b becomes the half 1024 + b by setting the exponent bits (0x6400), minus 1024 + MM_BIAS: exact, without integer-to-float
+// conversions. The block scale moves from every weight to the block's product, which changes the rounding (not the f32-exact cases).
+// Default: Q4_0 and Q6_K in the two-tile form (MM_RT 2, 9-16 rows; #921, benchmarks §324: Gemma 4 12B QAT q4_0 steps -14 %, Llama-3.1-8B
+// Q4_K_M -1 to -5 %, Qwen3-0.6B Q4_K_M -4 %). The one-tile form keeps the f32 weights: there the per-block form made Q6_K's 3-4-row steps
+// 3-7 % slower (Llama-3.1-8B, Gemma 4 12B logits). Q4_K and Q8_0 only with MM_BLK=1 (SHARPLIGHT_MV_MACROS / _MV_MMA2_MACROS): Q4_K's mins
+// (the blocks' x sums and an fma per block) leave it 0-9 % slower than the f32 form (llama.cpp keeps q4_K on its f32 kernel too); Q8_0
+// weights are repacked (Q8_0R) for decode, so its form is unmeasured. MM_BLK=0 forces the f32 form.
+#ifndef MM_BLK
+#if defined(WFMT) && (WFMT == FMT_Q4_0 || WFMT == FMT_Q6_K) && MM_RT > 1
+#define MM_BLK 1
+#else
+#define MM_BLK 0
+#endif
+#endif
+#if MM_BLK && !(WFMT == FMT_Q4_0 || WFMT == FMT_Q8_0 || WFMT == FMT_Q4_K || WFMT == FMT_Q6_K)
+#undef MM_BLK
+#define MM_BLK 0
+#endif
+
+#if MM_BLK
+typealias MmAh = CoopMat<half, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixA>;
+void mm_set_ah(inout MmAh m, half2 v)
+{
+    __target_switch { case metal: __intrinsic_asm "(*reinterpret_cast<thread half2*>(&(*($0)).thread_elements())) = ($1)"; }
+}
+half2 mm_h2(uint u)
+{
+    __target_switch { case metal: __intrinsic_asm "as_type<half2>($0)"; }
+}
+uint mm_u32(uint8_t* p) { uint16_t* h = (uint16_t*)p; return uint(h[0]) | (uint(h[1]) << 16); }
+
+#if WFMT == FMT_Q4_0
+#define MM_BIAS 8
+#elif WFMT == FMT_Q8_0
+#define MM_BIAS 128
+#elif WFMT == FMT_Q6_K
+#define MM_BIAS 32
+#else
+#define MM_BIAS 0
+#endif
+
+// The two 32-weight (sub-)blocks h of 64-weight chunk ch of a weight row as a lane holds them: words w0 / w1 (see MM_BLK), the scales of
+// values 0-15 (s0) and 16-31 (s1) and (Q4_K) the min.
+struct MmBlk
+{
+    uint w0[2];
+    uint w1[2];
+    float s0[2];
+    float s1[2];
+    float mn[2];
+};
+
+MmBlk mm_blk_load(uint8_t* r, uint ch, uint fn)
+{
+    MmBlk q;
+#if WFMT == FMT_Q4_0
+    [ForceUnroll]
+    for (int h = 0; h < 2; h++)
+    {
+        uint8_t* blk = r + uint64_t(2 * ch + uint(h)) * 18;
+        float d = h2f(*(uint16_t*)blk);
+        uint w = mm_u32(blk + 2 + 2 * fn);
+        q.w0[h] = w & 0x0F0F0F0Fu;
+        q.w1[h] = (w >> 4) & 0x0F0F0F0Fu;
+        q.s0[h] = d; q.s1[h] = d; q.mn[h] = 0;
+    }
+#elif WFMT == FMT_Q8_0
+    [ForceUnroll]
+    for (int h = 0; h < 2; h++)
+    {
+        uint8_t* blk = r + uint64_t(2 * ch + uint(h)) * 34;
+        float d = h2f(*(uint16_t*)blk);
+        q.w0[h] = mm_u32(blk + 2 + 2 * fn) ^ 0x80808080u;
+        q.w1[h] = mm_u32(blk + 18 + 2 * fn) ^ 0x80808080u;
+        q.s0[h] = d; q.s1[h] = d; q.mn[h] = 0;
+    }
+#elif WFMT == FMT_Q4_K
+    uint8_t* blk = r + uint64_t(ch >> 2) * 144;
+    uint pr = ch & 3;
+    float d = h2f(*(uint16_t*)blk);
+    float dmin = h2f(*(uint16_t*)(blk + 2));
+    // The 6-bit scales and mins of sub-blocks 2 pr and 2 pr + 1 (ggml get_scale_min_k4) as byte pairs: bytes 2 (pr % 2), + 1 of the three
+    // scale words.
+    uint sh = 16 * (pr & 1);
+    uint s0 = (*(uint*)(blk + 4) >> sh) & 0xFFFFu, s1 = (*(uint*)(blk + 8) >> sh) & 0xFFFFu, s2 = (*(uint*)(blk + 12) >> sh) & 0xFFFFu;
+    uint scs = pr < 2 ? s0 & 0x3F3Fu : (s2 & 0x0F0Fu) | ((s0 >> 2) & 0x3030u);
+    uint mns = pr < 2 ? s1 & 0x3F3Fu : ((s2 >> 4) & 0x0F0Fu) | ((s1 >> 2) & 0x3030u);
+    uint a = *(uint*)(blk + 16 + 32 * pr + 2 * fn);
+    uint b = *(uint*)(blk + 32 + 32 * pr + 2 * fn);
+    [ForceUnroll]
+    for (int h = 0; h < 2; h++)
+    {
+        float sc = float((scs >> (8 * h)) & 0xFFu), mn = float((mns >> (8 * h)) & 0xFFu);
+        q.w0[h] = (a >> (4 * h)) & 0x0F0F0F0Fu;
+        q.w1[h] = (b >> (4 * h)) & 0x0F0F0F0Fu;
+        q.s0[h] = d * sc; q.s1[h] = d * sc; q.mn[h] = dmin * mn;
+    }
+#elif WFMT == FMT_Q6_K
+    uint8_t* blk = r + uint64_t(ch >> 2) * 210;
+    uint c = ch & 3;
+    uint n = c >> 1;
+    uint hs = c & 1;
+    float d = h2f(*(uint16_t*)(blk + 208));
+    uint h0 = mm_u32(blk + 128 + 32 * n + 2 * fn);
+    uint h1 = mm_u32(blk + 144 + 32 * n + 2 * fn);
+    uint16_t* sc = (uint16_t*)(blk + 192 + 8 * n + 4 * hs);
+    [ForceUnroll]
+    for (int h = 0; h < 2; h++)
+    {
+        uint qd = 2 * hs + uint(h);
+        uint l0 = mm_u32(blk + 64 * n + 32 * uint(h) + 2 * fn);
+        uint l1 = mm_u32(blk + 64 * n + 32 * uint(h) + 16 + 2 * fn);
+        q.w0[h] = ((l0 >> (4 * hs)) & 0x0F0F0F0Fu) | (((h0 >> (2 * qd)) & 0x03030303u) << 4);
+        q.w1[h] = ((l1 >> (4 * hs)) & 0x0F0F0F0Fu) | (((h1 >> (2 * qd)) & 0x03030303u) << 4);
+        uint s = uint(sc[h]);
+        q.s0[h] = d * float(int(s << 24) >> 24);
+        q.s1[h] = d * float(int(s << 16) >> 24);
+        q.mn[h] = 0;
+    }
+#endif
+    return q;
+}
+
+// The A fragment of MMA step s from a lane's word.
+half2 mm_blk_frag(uint w0, uint w1, int s)
+{
+    uint w = s < 2 ? w0 : w1;
+    uint u = ((s & 1) == 0 ? w : w >> 8) & 0x00FF00FFu;
+    return mm_h2(u | 0x64006400u) - half2(half(1024 + MM_BIAS));
+}
+
+// One weight matrix's chunk for every x tile: c[rt] += the lane's outputs of both blocks.
+void mm_blk_chunk(MmBlk q, MmB bm[MM_RT][2][4], float2 xs[MM_RT][2], inout float2 c[MM_RT])
+{
+    [ForceUnroll]
+    for (int h = 0; h < 2; h++)
+    {
+        MmC tc[MM_RT];
+        [ForceUnroll]
+        for (int s = 0; s < 4; s++)
+        {
+#if WFMT == FMT_Q6_K
+            if (s == 2)
+            {
+                // Values 0-15 and 16-31 have scales of their own.
+                [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) { float2 v = mm_get(tc[rt]); c[rt] = float2(fma(q.s0[h], v.x, c[rt].x), fma(q.s0[h], v.y, c[rt].y)); }
+            }
+#endif
+            MmAh am;
+            mm_set_ah(am, mm_blk_frag(q.w0[h], q.w1[h], s));
+#if WFMT == FMT_Q6_K
+            [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) tc[rt] = coopMatMulAdd<float, false>(am, bm[rt][h][s], (s & 1) == 0 ? MmC(0.0) : tc[rt]);
+#else
+            [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) tc[rt] = coopMatMulAdd<float, false>(am, bm[rt][h][s], s == 0 ? MmC(0.0) : tc[rt]);
+#endif
+        }
+        [ForceUnroll]
+        for (int rt = 0; rt < MM_RT; rt++)
+        {
+            float2 v = mm_get(tc[rt]);
+            c[rt] = float2(fma(q.s1[h], v.x, c[rt].x), fma(q.s1[h], v.y, c[rt].y));
+#if WFMT == FMT_Q4_K
+            c[rt] = float2(fma(-q.mn[h], xs[rt][h].x, c[rt].x), fma(-q.mn[h], xs[rt][h].y, c[rt].y));
+#endif
+        }
+    }
+}
+#endif
+#if DUAL
+groupshared float mmRed[2 * MM_RED];
+#else
+groupshared float mmRed[MM_RED];
+#endif
+
+[shader("compute")]
+[numthreads(32 * MM_NSG, 1, 1)]
+void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
+{
+    GRID_BIND(p);
+    uint lane = ltid.x % 32;
+    uint sg = ltid.x / 32;
+    uint fm = mm_row(lane);
+    uint fn = mm_col(lane);
+    uint row0 = gid.x * (8 * MM_NT);
+    uint T = p.T;
+#if MM_BLK
+    uint xo = 2 * fm;
+#else
+    uint xo = 16 * (fm / 2) + 8 * (fm % 2);
+#endif
+    // MM_RT 8-row tiles of x (#907: 2 for 9-16 rows); every tile multiplies the same dequantized A fragments, so a tile's sums do not
+    // depend on MM_RT.
+    float* xr0[MM_RT];
+    float* xr1[MM_RT];
+    [ForceUnroll]
+    for (int rt = 0; rt < MM_RT; rt++)
+    {
+        xr0[rt] = p.x + uint64_t(min(uint(8 * rt) + fn, T - 1)) * X_STRIDE + xo;
+        xr1[rt] = p.x + uint64_t(min(uint(8 * rt) + fn + 1, T - 1)) * X_STRIDE + xo;
+    }
+    uint wr[MM_NT];
+    [ForceUnroll] for (int t = 0; t < MM_NT; t++) wr[t] = min(row0 + uint(8 * t) + fm, uint(N) - 1);
+
+    float2 c[MM_RT][MM_NT];
+    [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) [ForceUnroll] for (int t = 0; t < MM_NT; t++) c[rt][t] = float2(0.0);
+#if DUAL
+    float2 c2[MM_RT][MM_NT];
+    [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) [ForceUnroll] for (int t = 0; t < MM_NT; t++) c2[rt][t] = float2(0.0);
+#endif
+
+#if MM_BLK
+    uint8_t* wrow[MM_NT];
+    [ForceUnroll] for (int t = 0; t < MM_NT; t++) wrow[t] = rowStart(p.w, ROW_BYTES, wr[t]);
+#if DUAL
+    uint8_t* wrow2[MM_NT];
+    [ForceUnroll] for (int t = 0; t < MM_NT; t++) wrow2[t] = rowStart(p.w2, ROW_BYTES, wr[t]);
+#endif
+#if WFMT == FMT_Q4_K
+    MmAh ones;
+    mm_set_ah(ones, half2(1.0h));
+#endif
+    for (uint ch = sg; ch < K / 64; ch += MM_NSG)
+    {
+        MmB bm[MM_RT][2][4];
+        float2 xs[MM_RT][2];   // Q4_K: the sums of each block's x over x rows fn, fn + 1
+        [ForceUnroll]
+        for (int rt = 0; rt < MM_RT; rt++)
+        {
+            [ForceUnroll]
+            for (int h = 0; h < 2; h++)
+            {
+                float2 a0 = *(float2*)(xr0[rt] + ch * 64 + 32 * h), a1 = *(float2*)(xr0[rt] + ch * 64 + 32 * h + 16);
+                float2 b0 = *(float2*)(xr1[rt] + ch * 64 + 32 * h), b1 = *(float2*)(xr1[rt] + ch * 64 + 32 * h + 16);
+                mm_set_b(bm[rt][h][0], float2(a0.x, b0.x));
+                mm_set_b(bm[rt][h][1], float2(a0.y, b0.y));
+                mm_set_b(bm[rt][h][2], float2(a1.x, b1.x));
+                mm_set_b(bm[rt][h][3], float2(a1.y, b1.y));
+#if WFMT == FMT_Q4_K
+                // The lanes' partial sums (B row fm) times an all-ones A: every output row holds the block's sums of x rows fn, fn + 1
+                // (3 lane shuffles per sum instead made Q4_K's 8-row launches 40 % slower than the f32 form, #921).
+                MmB bs;
+                mm_set_b(bs, float2((a0.x + a0.y) + (a1.x + a1.y), (b0.x + b0.y) + (b1.x + b1.y)));
+                xs[rt][h] = mm_get(coopMatMulAdd<float, false>(ones, bs, MmC(0.0)));
+#else
+                xs[rt][h] = float2(0.0);
+#endif
+            }
+        }
+        [ForceUnroll]
+        for (int t = 0; t < MM_NT; t++)
+        {
+            float2 ct[MM_RT];
+            [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) ct[rt] = c[rt][t];
+            mm_blk_chunk(mm_blk_load(wrow[t], ch, fn), bm, xs, ct);
+            [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) c[rt][t] = ct[rt];
+#if DUAL
+            [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) ct[rt] = c2[rt][t];
+            mm_blk_chunk(mm_blk_load(wrow2[t], ch, fn), bm, xs, ct);
+            [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) c2[rt][t] = ct[rt];
+#endif
+        }
+    }
+#else
+    for (uint ch = sg; ch < K / 64; ch += MM_NSG)
+    {
+        MmB bm[MM_RT][8];
+        [ForceUnroll]
+        for (int rt = 0; rt < MM_RT; rt++)
+        {
+            float4 a0 = MV_F4((float4*)(xr0[rt] + ch * 64)), a1 = MV_F4((float4*)(xr0[rt] + ch * 64 + 4));
+            float4 b0 = MV_F4((float4*)(xr1[rt] + ch * 64)), b1 = MV_F4((float4*)(xr1[rt] + ch * 64 + 4));
+            float xa[8] = { a0.x, a0.y, a0.z, a0.w, a1.x, a1.y, a1.z, a1.w };
+            float xb[8] = { b0.x, b0.y, b0.z, b0.w, b1.x, b1.y, b1.z, b1.w };
+            [ForceUnroll] for (int s = 0; s < 8; s++) mm_set_b(bm[rt][s], float2(xa[s], xb[s]));
+        }
+        uint g = ch * 8 + 2 * (fn / 2);
+        [ForceUnroll]
+        for (int t = 0; t < MM_NT; t++)
+        {
+            float w0[8], w1[8];
+            load8(p.w, ROW_BYTES, wr[t], g, w0);
+            load8(p.w, ROW_BYTES, wr[t], g + 1, w1);
+            MmC tc[MM_RT];
+            [ForceUnroll]
+            for (int s = 0; s < 8; s++)
+            {
+                MmA am;
+                mm_set_a(am, float2(w0[s], w1[s]));
+                [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) tc[rt] = coopMatMulAdd<float, false>(am, bm[rt][s], s == 0 ? MmC(0.0) : tc[rt]);
+            }
+            [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) c[rt][t] += mm_get(tc[rt]);
+#if DUAL
+            load8(p.w2, ROW_BYTES, wr[t], g, w0);
+            load8(p.w2, ROW_BYTES, wr[t], g + 1, w1);
+            [ForceUnroll]
+            for (int s = 0; s < 8; s++)
+            {
+                MmA am;
+                mm_set_a(am, float2(w0[s], w1[s]));
+                [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) tc[rt] = coopMatMulAdd<float, false>(am, bm[rt][s], s == 0 ? MmC(0.0) : tc[rt]);
+            }
+            [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) c2[rt][t] += mm_get(tc[rt]);
+#endif
+        }
+    }
+#endif
+
+    // Partial tiles of SIMD-group sg at mmRed[sg * MM_RT * MM_NT * 64 + (rt * MM_NT + t) * 64 + 2 * lane + e] (the second matrix of a
+    // pair MM_RED further).
+    [ForceUnroll]
+    for (int rt = 0; rt < MM_RT; rt++)
+    {
+        [ForceUnroll]
+        for (int t = 0; t < MM_NT; t++)
+        {
+            uint o = (sg * MM_RT * MM_NT + uint(rt * MM_NT + t)) * 64 + 2 * lane;
+            float2 v = c[rt][t];
+            mmRed[o] = v.x;
+            mmRed[o + 1] = v.y;
+#if DUAL
+            float2 v2 = c2[rt][t];
+            mmRed[MM_RED + o] = v2.x;
+            mmRed[MM_RED + o + 1] = v2.y;
+#endif
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    for (uint idx = ltid.x; idx < MM_RT * MM_NT * 64; idx += 32 * MM_NSG)
+    {
+        float s = 0;
+        [ForceUnroll] for (int k = 0; k < MM_NSG; k++) s += mmRed[k * MM_RT * MM_NT * 64 + idx];
+#if DUAL
+        float s2 = 0;
+        [ForceUnroll] for (int k = 0; k < MM_NSG; k++) s2 += mmRed[MM_RED + k * MM_RT * MM_NT * 64 + idx];
+        s = epi2(s, s2);
+#endif
+        uint rt = idx / (MM_NT * 64);
+        uint l = (idx % 64) / 2;
+        uint r = row0 + 8 * ((idx / 64) % MM_NT) + mm_row(l);
+        uint tok = 8 * rt + mm_col(l) + idx % 2;
+        if (r < N && tok < T) p.y[uint64_t(tok) * Y_STRIDE + r] = s;
+    }
+}
+#endif
+
 // ---------------------------------------------------------------------------------------------
 // The step of the split-K matvecs (matvec_sk, matvec_sk_multi): the weights one thread loads per iteration. MV_STEP_GROUPS 8-weight
 // groups per step: 1, or for Q4_0 2 (MV_Q4_HALF): half a block, the 8 code bytes of groups 2j and 2j + 1 holding their low and high
@@ -995,35 +1393,87 @@ void gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
 
 #ifdef KERNEL_GEMM_SG
 // ---------------------------------------------------------------------------------------------
-// GEMM on 8x8 subgroup matrices (DeviceFeatures.MatrixF16Small: Metal simdgroup_matrix, f16 x f16 + f32). The tile and staging of
-// gemm_cm: a workgroup of 8 subgroups computes 64 tokens x 128 rows, subgroup (sm, sn) owns a 32x32 block = 4x4 accumulators;
-// x (f32) and W (any WFMT, dequantized via load8) are staged into shared memory as f16 per K step of 32. Requires K % 32 == 0;
-// partial N / T tiles are handled (zero-filled loads, staged stores). GEMM_SPLITK > 1: workgroup z sums only its share of K into
-// partials [GEMM_SPLITK][T][N] (see splitk_reduce). X_F16: x is an f16 copy (dense rows of X_STRIDE halves), as a rule the
-// row-ranged one (common.slang, f16_range_scale) whose row scales f16_range_unscale (or splitk_reduce with X_RS) undoes after
-// this kernel: converting f32 values beyond 65504 here would give infinities (#312).
+// GEMM on 8x8 subgroup matrices (DeviceFeatures.MatrixF16Small: Metal simdgroup_matrix, f16 x f16 + f32). A workgroup computes
+// SG_TBM tokens x SG_TBN rows; each SIMD-group owns a 32x32 block = 4x4 accumulators (SG_TBM / 32 x SG_TBN / 32 SIMD-groups). x (f32)
+// and W (any WFMT, dequantized via load8) are staged into shared memory as f16 per K step of 32. Requires K % 32 == 0; partial N / T
+// tiles are handled (zero-filled loads, staged stores). GEMM_SPLITK > 1: workgroup z sums only its share of K into partials
+// [GEMM_SPLITK][T][N] (see splitk_reduce). X_F16: x is an f16 copy (dense rows of X_STRIDE halves), as a rule the row-ranged one
+// (common.slang, f16_range_scale) whose row scales f16_range_unscale (or splitk_reduce with X_RS) undoes after this kernel: converting
+// f32 values beyond 65504 here would give infinities (#312).
+// The simdgroup-matrix form (#788): 128 x 32 tiles of 4 SIMD-groups stacked over the tokens, so a K step dequantizes 32 weight rows for
+// 128 tokens (W staging is the costly part); each 8x8 fragment staged contiguously (SG_LAYOUT 2); two staging buffers with the next
+// step's reads issued before and staged after the current step's products (SG_DB), one barrier per step. Against 64 x 128 tiles of 8
+// SIMD-groups, padded row-major staging and two barriers per step: 9-12 % faster on the M6 (4.0 -> 4.4 TFLOPS on Llama-3.1-8B's
+// Q4_K / Q6_K shapes), every output bit-identical (each output sums its K steps and 8x8 products in the same order for any tile).
+// The lowering sets SG_DB=0 on devices without matrix_tensor_ops (#915: on the M1 the second buffer costs ~25 % of the kernel's
+// throughput; 128 x 32 tiles with contiguous fragments and one buffer beat both #788's form and the old one there), so SG_DB 1 runs
+// only on family-10 GPUs with SHARPLIGHT_GEMM_TM=0.
+// Experiments: SHARPLIGHT_GEMM_SG_MACROS=SG_TBM=64,SG_TBN=128,SG_LAYOUT=0,SG_DB=0 is the old form.
 using namespace linalg;
 #ifndef GEMM_SPLITK
 #define GEMM_SPLITK 1
 #endif
-#define SBM 64
-#define SBN 128
-#define SBK 32
-#define SGS (SBK + 8)
-typealias SgA = CoopMat<half, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixA>;
-typealias SgB = CoopMat<half, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixB>;
-typealias SgC = CoopMat<float, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixAccumulator>;
-
-groupshared half sgA[SBM * SGS];
-groupshared half sgB[SBN * SGS];
-groupshared float sgC[8 * 64];
-
 #ifndef GEMM_TM
 #define GEMM_TM 0
 #endif
 #if GEMM_TM
-// GEMM_TM (DeviceFeatures.MatrixTensorOps: Metal 4 mpp::tensor_ops::matmul2d on the M5 / M6 neural accelerators): the same tiles, staging
-// and split-K, but each K step's 64 x 128 product runs as one matmul2d over the staged threadgroup tiles, executed by all 8 SIMD-groups.
+// The tensor operation reads one row-major staged 64 x 128 tile (SG_LAYOUT 0, no second buffer).
+#define SG_TBM 64
+#define SG_TBN 128
+#define SG_LAYOUT 0
+#define SG_DB 0
+#endif
+#ifndef SG_TBM
+#define SG_TBM 128
+#endif
+#ifndef SG_TBN
+#define SG_TBN 32
+#endif
+// Staging layout: 0 = row-major tiles with rows of SGS halves (W fragments load transposed); 2 = each 8x8 fragment contiguous (64
+// halves, rows of 8; W row-major, loaded transposed).
+#ifndef SG_LAYOUT
+#define SG_LAYOUT 2
+#endif
+#ifndef SG_DB
+#define SG_DB 1
+#endif
+#define SBM SG_TBM
+#define SBN SG_TBN
+#define SBK 32
+#define SGS (SBK + 8)
+#define SG_COLS (SBN / 32)
+#define SG_THREADS (SBM * SBN / 32)
+// 8-value groups of x and of W per thread and K step (g = tid + i * SG_THREADS: tile row g / 4, K group g % 4).
+#define SG_XG (SBM * SBK / 8 / SG_THREADS)
+#define SG_WG (SBN * SBK / 8 / SG_THREADS)
+#if SBM % 32 != 0 || SBN % 32 != 0 || 128 % SBM != 0 || 128 % SBN != 0 || SG_THREADS > 512 || (SG_LAYOUT != 0 && SG_LAYOUT != 2)
+#error gemm_sg tile: SG_TBM and SG_TBN must divide 128 into multiples of 32 (each thread stages whole groups), at most 512 threads
+#endif
+typealias SgA = CoopMat<half, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixA>;
+typealias SgB = CoopMat<half, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixB>;
+typealias SgC = CoopMat<float, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixAccumulator>;
+
+#if SG_LAYOUT == 0
+#define SG_ASIZE (SBM * SGS)
+#define SG_BSIZE (SBN * SGS)
+#define SG_AIDX(r, c) ((r) * SGS + (c))
+#define SG_FRAG(r, c) ((r) * SGS + (c))
+#define SG_FSTRIDE SGS
+#else
+#define SG_ASIZE (SBM * SBK)
+#define SG_BSIZE (SBN * SBK)
+#define SG_AIDX(r, c) ((((r) >> 3) * (SBK / 8) + ((c) >> 3)) * 64 + ((r) & 7) * 8 + ((c) & 7))
+#define SG_FRAG(r, c) ((((r) >> 3) * (SBK / 8) + ((c) >> 3)) * 64)
+#define SG_FSTRIDE 8
+#endif
+groupshared half sgA[SG_ASIZE * (SG_DB + 1)];
+groupshared half sgB[SG_BSIZE * (SG_DB + 1)];
+groupshared float sgC[SG_THREADS / 32 * 64];
+
+#if GEMM_TM
+// GEMM_TM (DeviceFeatures.MatrixTensorOps: Metal 4 mpp::tensor_ops::matmul2d on the M5 / M6 neural accelerators): 64 x 128 tiles of
+// 8 SIMD-groups staged row-major in one buffer, split-K as above; each K step's product runs as one matmul2d over the staged threadgroup
+// tiles, executed by all 8 SIMD-groups.
 // Slang does not model MSL 4 tensors, so the product and the store are prelude functions reached through __intrinsic_asm. The
 // destination cooperative tensor lives only inside a step; its elements (SGT_CAP per thread, the same order in every step) are carried in a
 // thread array between steps, which Apple's compiler keeps in registers (as fast as a cooperative tensor held across the loop: 12.8 TFLOPS
@@ -1072,8 +1522,114 @@ void sg_tm_store(float acc[SGT_CAP], float* y, int rows, int columns, int stride
 }
 #endif
 
+// One K step's share of a thread: SG_XG groups of 8 x values (group g = tid + i * SG_THREADS: token g / 4, k group g % 4) and SG_WG of W.
+struct SgRegs
+{
+#if X_F16
+    uint4 xv[SG_XG];
+#else
+    float4 xa[SG_XG], xb[SG_XG];
+#endif
+    half w[SG_WG][8];
+};
+
+void sg_fetch(Params p, uint t0, uint n0, uint k0, uint tid, out SgRegs f)
+{
+    [ForceUnroll]
+    for (uint i = 0; i < SG_XG; i++)
+    {
+        uint g = tid + i * SG_THREADS;
+        uint r = g / 4, q = g % 4;
+        uint t = t0 + r;
+#if X_F16
+        f.xv[i] = 0;
+        if (t < p.T) f.xv[i] = *(uint4*)(uint64_t(p.x) + (uint64_t(t) * X_STRIDE + k0 + q * 8) * 2);
+#else
+        f.xa[i] = 0; f.xb[i] = 0;
+        if (t < p.T)
+        {
+            float4* xp = (float4*)(p.x + uint64_t(t) * X_STRIDE + k0 + q * 8);
+            f.xa[i] = xp[0]; f.xb[i] = xp[1];
+        }
+#endif
+    }
+    [ForceUnroll]
+    for (uint it = 0; it < SG_WG; it++)
+    {
+        uint g = tid + it * SG_THREADS;
+        uint rr = g / 4, qq = g % 4;
+        float w[8];
+        if (N % SBN == 0 || n0 + rr < N) load8(p.w, ROW_BYTES, n0 + rr, k0 / 8 + qq, w);
+        else { [ForceUnroll] for (int i = 0; i < 8; i++) w[i] = 0; }
+        [ForceUnroll] for (int i = 0; i < 8; i++) f.w[it][i] = half(w[i]);
+    }
+}
+
+void sg_stage(uint tid, SgRegs f, uint buf = 0)
+{
+    uint ao = buf * SG_ASIZE, bo = buf * SG_BSIZE;
+    [ForceUnroll]
+    for (uint i = 0; i < SG_XG; i++)
+    {
+        uint g = tid + i * SG_THREADS;
+        uint r = g / 4, q = g % 4;
+#if X_F16
+        uint pw[4] = { f.xv[i].x, f.xv[i].y, f.xv[i].z, f.xv[i].w };
+        [ForceUnroll] for (uint pe = 0; pe < 4; pe++) { sgA[ao + SG_AIDX(r, q * 8 + 2 * pe)] = half(f16tof32(pw[pe] & 0xFFFFu)); sgA[ao + SG_AIDX(r, q * 8 + 2 * pe + 1)] = half(f16tof32(pw[pe] >> 16)); }
+#else
+        float xs[8] = { f.xa[i].x, f.xa[i].y, f.xa[i].z, f.xa[i].w, f.xb[i].x, f.xb[i].y, f.xb[i].z, f.xb[i].w };
+        [ForceUnroll] for (int e = 0; e < 8; e++) sgA[ao + SG_AIDX(r, q * 8 + e)] = half(xs[e]);
+#endif
+    }
+    [ForceUnroll]
+    for (uint it = 0; it < SG_WG; it++)
+    {
+        uint g = tid + it * SG_THREADS;
+        uint rr = g / 4, qq = g % 4;
+        [ForceUnroll] for (int i = 0; i < 8; i++) sgB[bo + SG_AIDX(rr, qq * 8 + i)] = f.w[it][i];
+    }
+}
+
+// One K step's tiles loaded and staged group by group, nothing held across the groups: the single-buffer form (GEMM_TM, SG_DB 0).
+// Same values as sg_fetch + sg_stage; fetching the whole step into SgRegs first cost the GEMM_TM launches ~20 % on the M6 (#909).
+void sg_load_stage(Params p, uint t0, uint n0, uint k0, uint tid)
+{
+    [ForceUnroll]
+    for (uint i = 0; i < SG_XG; i++)
+    {
+        uint g = tid + i * SG_THREADS;
+        uint r = g / 4, q = g % 4;
+        uint t = t0 + r;
+#if X_F16
+        uint4 v = 0;
+        if (t < p.T) v = *(uint4*)(uint64_t(p.x) + (uint64_t(t) * X_STRIDE + k0 + q * 8) * 2);
+        uint pw[4] = { v.x, v.y, v.z, v.w };
+        [ForceUnroll] for (uint pe = 0; pe < 4; pe++) { sgA[SG_AIDX(r, q * 8 + 2 * pe)] = half(f16tof32(pw[pe] & 0xFFFFu)); sgA[SG_AIDX(r, q * 8 + 2 * pe + 1)] = half(f16tof32(pw[pe] >> 16)); }
+#else
+        float4 a = 0, b = 0;
+        if (t < p.T)
+        {
+            float4* xp = (float4*)(p.x + uint64_t(t) * X_STRIDE + k0 + q * 8);
+            a = xp[0]; b = xp[1];
+        }
+        float xs[8] = { a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w };
+        [ForceUnroll] for (int e = 0; e < 8; e++) sgA[SG_AIDX(r, q * 8 + e)] = half(xs[e]);
+#endif
+    }
+    [ForceUnroll]
+    for (uint it = 0; it < SG_WG; it++)
+    {
+        uint g = tid + it * SG_THREADS;
+        uint rr = g / 4, qq = g % 4;
+        float w[8];
+        if (N % SBN == 0 || n0 + rr < N) load8(p.w, ROW_BYTES, n0 + rr, k0 / 8 + qq, w);
+        else { [ForceUnroll] for (int i = 0; i < 8; i++) w[i] = 0; }
+        [ForceUnroll] for (int i = 0; i < 8; i++) sgB[SG_AIDX(rr, qq * 8 + i)] = half(w[i]);
+    }
+}
+
 [shader("compute")]
-[numthreads(256, 1, 1)]
+[numthreads(SG_THREADS, 1, 1)]
 void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 {
     GRID_BIND(p);
@@ -1082,8 +1638,8 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
     uint lane = tid % 32;
     uint n0 = gid.x * SBN;
     uint t0 = gid.y * SBM;
-    uint wm = (sg / 4) * 32;
-    uint wn = (sg % 4) * 32;
+    uint wm = (sg / SG_COLS) * 32;
+    uint wn = (sg % SG_COLS) * 32;
 
 #if GEMM_TM
     float tacc[SGT_CAP];
@@ -1105,41 +1661,34 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
     float* yb = p.y;
     const uint yStride = Y_STRIDE;
 #endif
+#if SG_DB
+    SgRegs f;
+    if (kBegin < kEnd) sg_fetch(p, t0, n0, kBegin, tid, f);
+    // Double-buffered staging: the next step's tiles go into the other buffer after this step's products, one barrier per step.
+    if (kBegin < kEnd) sg_stage(tid, f, 0);
+    GroupMemoryBarrierWithGroupSync();
+    uint cur = 0;
     for (uint k0 = kBegin; k0 < kEnd; k0 += SBK)
     {
-        // x tile: 64 tokens x 32 = 256 threads x 8 values.
-        {
-            uint r = tid / 4, q = tid % 4;
-            uint t = t0 + r;
-            uint o = r * SGS + q * 8;
-#if X_F16
-            uint4 v = 0;
-            if (t < p.T) v = *(uint4*)(uint64_t(p.x) + (uint64_t(t) * X_STRIDE + k0 + q * 8) * 2);
-            uint pw[4] = { v.x, v.y, v.z, v.w };
-            [ForceUnroll] for (uint pe = 0; pe < 4; pe++) { sgA[o + 2 * pe] = half(f16tof32(pw[pe] & 0xFFFFu)); sgA[o + 2 * pe + 1] = half(f16tof32(pw[pe] >> 16)); }
-#else
-            float4 a = 0, b = 0;
-            if (t < p.T)
-            {
-                float4* xp = (float4*)(p.x + uint64_t(t) * X_STRIDE + k0 + q * 8);
-                a = xp[0]; b = xp[1];
-            }
-            sgA[o + 0] = half(a.x); sgA[o + 1] = half(a.y); sgA[o + 2] = half(a.z); sgA[o + 3] = half(a.w);
-            sgA[o + 4] = half(b.x); sgA[o + 5] = half(b.y); sgA[o + 6] = half(b.z); sgA[o + 7] = half(b.w);
-#endif
-        }
-        // W tile: 128 rows x 32 = 512 groups of 8, two per thread.
+        bool more = k0 + SBK < kEnd;
+        if (more) sg_fetch(p, t0, n0, k0 + SBK, tid, f);
         [ForceUnroll]
-        for (uint it = 0; it < 2; it++)
+        for (uint kk = 0; kk < SBK; kk += 8)
         {
-            uint idx = tid + it * 256;
-            uint r = idx / 4, q = idx % 4;
-            float w[8];
-            if (N % SBN == 0 || n0 + r < N) load8(p.w, ROW_BYTES, n0 + r, k0 / 8 + q, w);
-            else { [ForceUnroll] for (int i = 0; i < 8; i++) w[i] = 0; }
-            uint o = r * SGS + q * 8;
-            [ForceUnroll] for (int i = 0; i < 8; i++) sgB[o + i] = half(w[i]);
+            SgA a[4];
+            SgB b[4];
+            [ForceUnroll] for (int i = 0; i < 4; i++) a[i] = SgA.Load<CoopMatMatrixLayout.RowMajor>(sgA, cur * SG_ASIZE + SG_FRAG(wm + i * 8, kk), SG_FSTRIDE);
+            [ForceUnroll] for (int j = 0; j < 4; j++) b[j] = SgB.Load<CoopMatMatrixLayout.ColumnMajor>(sgB, cur * SG_BSIZE + SG_FRAG(wn + j * 8, kk), SG_FSTRIDE);
+            [ForceUnroll] for (int i = 0; i < 4; i++) [ForceUnroll] for (int j = 0; j < 4; j++) acc[i][j] = coopMatMulAdd<float, false>(a[i], b[j], acc[i][j]);
         }
+        if (more) sg_stage(tid, f, 1 - cur);
+        GroupMemoryBarrierWithGroupSync();
+        cur = 1 - cur;
+    }
+#else
+    for (uint k0 = kBegin; k0 < kEnd; k0 += SBK)
+    {
+        sg_load_stage(p, t0, n0, k0, tid);
         GroupMemoryBarrierWithGroupSync();
 
 #if GEMM_TM
@@ -1150,13 +1699,14 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
         {
             SgA a[4];
             SgB b[4];
-            [ForceUnroll] for (int i = 0; i < 4; i++) a[i] = SgA.Load<CoopMatMatrixLayout.RowMajor>(sgA, (wm + i * 8) * SGS + kk, SGS);
-            [ForceUnroll] for (int j = 0; j < 4; j++) b[j] = SgB.Load<CoopMatMatrixLayout.ColumnMajor>(sgB, (wn + j * 8) * SGS + kk, SGS);
+            [ForceUnroll] for (int i = 0; i < 4; i++) a[i] = SgA.Load<CoopMatMatrixLayout.RowMajor>(sgA, SG_FRAG(wm + i * 8, kk), SG_FSTRIDE);
+            [ForceUnroll] for (int j = 0; j < 4; j++) b[j] = SgB.Load<CoopMatMatrixLayout.ColumnMajor>(sgB, SG_FRAG(wn + j * 8, kk), SG_FSTRIDE);
             [ForceUnroll] for (int i = 0; i < 4; i++) [ForceUnroll] for (int j = 0; j < 4; j++) acc[i][j] = coopMatMulAdd<float, false>(a[i], b[j], acc[i][j]);
         }
 #endif
         GroupMemoryBarrierWithGroupSync();
     }
+#endif
 
 #if GEMM_TM
     // The tensor store clips the tile to its extents (partial token / row tiles).
@@ -1322,18 +1872,62 @@ typealias Acc2 = CoopMat<float, MemoryScope.Subgroup, 16, 16, CoopMatMatrixUse.M
 typealias AccH2 = CoopMat<half, MemoryScope.Subgroup, 16, 16, CoopMatMatrixUse.MatrixAccumulator>;
 #endif
 
+// GEMM_FRAG8 (with GEMM_SPLIT; DeviceFeatures.MatrixF16Small without MatrixF16: Metal simdgroup_matrix, #263): the split-f16 GEMM on
+// 8x8 fragments. Each 16x16 tile of a subgroup is 2 x 2 fragments over K slices of 8; the tiles are staged as half arrays (Slang's
+// Metal target cannot load fragments from packed uint4 arrays, see conv_cm's CONV_FRAG8). A K step's products (lo·hi, hi·lo, then
+// hi·hi; SPLIT_W16 lo·w, hi·w; SPLIT_PARTS 1 hi·hi) sum from zero in the fragments, and each lane adds its two elements of every
+// fragment (simdgroup_matrix::thread_elements, as fm does) to f32 accumulators in its own registers: element-wise fragment arithmetic
+// (acc + t) becomes the matrix product on Slang's Metal target, and an f32 simdgroup accumulator carried across K chunks loses ~1e-3
+// on the M6 (docs/macos.md). No gC staging, so the 64-token tiles (the largest the lowering gives this form) stay within Metal's
+// 32 KiB of threadgroup memory (three-product form: 30 KiB at 64 x 128 with GBK 32).
+#ifndef GEMM_FRAG8
+#define GEMM_FRAG8 0
+#endif
+#if GEMM_FRAG8 && (!GEMM_SPLIT || MOE || DUAL || Y_SPLIT || X_BLOCKS || MULTI > 1)
+#error "GEMM_FRAG8 is the split-f16 form (GEMM_SPLIT) without experts, dual, multi-output, block-split rows or Y_SPLIT"
+#endif
 #ifdef KERNEL_GEMM_CM2
+#if GEMM_FRAG8
+// Tiles of halves (offsets in halves; the staging macros take uint4 indices and write the 8 halves of one).
+groupshared half gA[GNBUF * GBM * GAS];
+groupshared half gB[GNBUF * GBN * GAS];
+#define GSTORE8(arr, i, v) { uint4 gsv = (v); uint gsw[4] = { gsv.x, gsv.y, gsv.z, gsv.w };                \
+    [ForceUnroll] for (uint gse = 0; gse < 4; gse++) { half2 gsh = bit_cast<half2>(gsw[gse]); arr[(i) * 8 + 2 * gse] = gsh.x; arr[(i) * 8 + 2 * gse + 1] = gsh.y; } }
+#else
 // Tiles hold packed halves, 8 per uint4, so staging is one 16-byte store per 8 values (offsets/strides in uint4s).
 groupshared uint4 gA[GNBUF * GBM * GAS / 8];
 groupshared uint4 gB[GNBUF * GBN * GAS / 8];
+#define GSTORE8(arr, i, v) { arr[i] = (v); }
+#endif
 #if X_BLOCKS
 groupshared float gXS[GBM];   // the staged step's inverse block scales of the tile's rows (X_BLOCKS)
 #endif
-#if SPLIT_LO
+#if SPLIT_LO && GEMM_FRAG8
+groupshared half gAl[GBM * GAS];
+#if !SPLIT_W16
+groupshared half gBl[GBN * GAS];
+#endif
+#elif SPLIT_LO
 groupshared uint4 gAl[GBM * GAS / 8];
 #if !SPLIT_W16
 groupshared uint4 gBl[GBN * GAS / 8];
 #endif
+#endif
+#if GEMM_FRAG8
+typealias G8A = CoopMat<half, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixA>;
+typealias G8B = CoopMat<half, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixB>;
+typealias G8C = CoopMat<float, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixAccumulator>;
+// The two elements lane l holds of an 8x8 simdgroup matrix: row g8_row(l), columns g8_col(l) and g8_col(l) + 1 (attention.slang fm_row / fm_col).
+uint g8_row(uint l) { return ((l >> 2) & 4) + ((l >> 1) & 3); }
+uint g8_col(uint l) { return ((l >> 2) & 2) * 2 + (l & 1) * 2; }
+// thread_elements() returns the matrix's whole storage type (vec<T, 64>) on current Metal compilers; its first two entries are the lane's elements.
+float2 g8_get(G8C m)
+{
+    __target_switch
+    {
+    case metal: __intrinsic_asm "float2(*reinterpret_cast<thread float2*>(&($0).thread_elements()))";
+    }
+}
 #endif
 #endif
 
@@ -1571,7 +2165,9 @@ void wdecode(uint raw[GW_RAW], out uint4 o[4])
 #endif
 
 #ifdef KERNEL_GEMM_CM2
+#if !GEMM_FRAG8
 groupshared float gC[WARPS_M * WARPS_N * 256];
+#endif
 #if MOE
 groupshared uint gItem[GBM];
 #endif
@@ -1669,8 +2265,14 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     float* yb = p.y;
 #endif
 
+#if GEMM_FRAG8
+    // Element 2 f + c of 16x16 tile (i, j): fragment (f / 2, f % 2), row g8_row(lane), column g8_col(lane) + c of it.
+    float acc8[FRAG_M][FRAG_N][8];
+    [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++) [ForceUnroll] for (int e = 0; e < 8; e++) acc8[i][j][e] = 0.0;
+#else
     Acc2 acc[FRAG_M][FRAG_N];
     [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++) acc[i][j] = Acc2(0.0);
+#endif
 
     // GPF register sets of prefetched operands: with 2 (single-buffered tiles with raw weight fetches), the loads of step s + 2 are
     // issued before the MMAs of step s and staged after those of step s + 1, so they have two steps to arrive.
@@ -1780,7 +2382,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
           if (N % GBN == 0 || (row) < N)                                                                \
           { uint4* hp = (uint4*)(uint64_t(wbase) + uint64_t(row) * 2 * uint64_t(K) + uint64_t(g) * 32);  \
             ws[set][it][0] = GW_LOAD16(hp); ws[set][it][1] = GW_LOAD16(hp + 1); } }
-    #define WSTAGE(set, it, ob, row) { gB[ob] = ws[set][it][0]; gB[(ob) + 1] = ws[set][it][1]; }
+    #define WSTAGE(set, it, ob, row) { GSTORE8(gB, ob, ws[set][it][0]) GSTORE8(gB, (ob) + 1, ws[set][it][1]) }
 #elif GEMM_SPLIT && !SPLIT_W16
     #define WLOAD(set, it, row, g)                                                                      \
         { ws[set][it][0] = 0; ws[set][it][1] = 0; wsl[set][it][0] = 0; wsl[set][it][1] = 0;             \
@@ -1789,7 +2391,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
             uint4* lp = (uint4*)(uint64_t(hp) + 2 * uint64_t(K));                                       \
             ws[set][it][0] = GW_LOAD16(hp); ws[set][it][1] = GW_LOAD16(hp + 1); wsl[set][it][0] = GW_LOAD16(lp); wsl[set][it][1] = GW_LOAD16(lp + 1); } }
     #define WSTAGE(set, it, ob, row)                                                                    \
-        { gB[ob] = ws[set][it][0]; gB[(ob) + 1] = ws[set][it][1]; gBl[ob] = wsl[set][it][0]; gBl[(ob) + 1] = wsl[set][it][1]; }
+        { GSTORE8(gB, ob, ws[set][it][0]) GSTORE8(gB, (ob) + 1, ws[set][it][1]) GSTORE8(gBl, ob, wsl[set][it][0]) GSTORE8(gBl, (ob) + 1, wsl[set][it][1]) }
 #elif WFMT == FMT_BF16 || WFMT == FMT_F16
     // 16-bit weights: the 16 raw values stay in the prefetch registers (as many as the decoded halves) and bf16 is converted
     // to halves when staged, after the MMAs, so the loads stay in flight during them (converted at the fetch, the warp waited
@@ -1829,9 +2431,9 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
             ws[set][it][0] = GW_LOAD16(hp); ws[set][it][1] = GW_LOAD16(hp + 1); } }
 #endif
 #if WFMT == FMT_BF16
-    #define WSTAGE(set, it, ob, row) { gB[ob] = bf16x8_h(ws[set][it][0]); gB[(ob) + 1] = bf16x8_h(ws[set][it][1]); }
+    #define WSTAGE(set, it, ob, row) { GSTORE8(gB, ob, bf16x8_h(ws[set][it][0])) GSTORE8(gB, (ob) + 1, bf16x8_h(ws[set][it][1])) }
 #else
-    #define WSTAGE(set, it, ob, row) { gB[ob] = ws[set][it][0]; gB[(ob) + 1] = ws[set][it][1]; }
+    #define WSTAGE(set, it, ob, row) { GSTORE8(gB, ob, ws[set][it][0]) GSTORE8(gB, (ob) + 1, ws[set][it][1]) }
 #endif
 #elif DUAL
     // B tile row r: row n0 + (r / 32) * 16 + r % 16 of w (fragments 2i) or of w2 (fragments 2i + 1); `row` is the tile row.
@@ -1854,7 +2456,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
 #endif
 #if SPLIT_LO
     #define XS_LO(set, it) xsl[set][it]
-    #define STAGE_LO_A(set, it, ia) gAl[ia] = xsl[set][it];
+    #define STAGE_LO_A(set, it, ia) GSTORE8(gAl, ia, xsl[set][it])
 #else
     #define XS_LO(set, it) 0
     #define STAGE_LO_A(set, it, ia)
@@ -1882,7 +2484,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     {                                                                                                   \
         uint idx = tid + it * GTHREADS, r = idx / GQ, q = idx % GQ;                                       \
         uint ia = ((buf) * GBM * GAS + r * GAS + q * 8) / 8;                                            \
-        gA[ia] = xs[set][it];                                                                           \
+        GSTORE8(gA, ia, xs[set][it])                                                                    \
         STAGE_LO_A(set, it, ia)                                                                         \
         XB_STAGE(set, it, q, r)                                                                         \
     }                                                                                                   \
@@ -1892,7 +2494,57 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
         uint ob = ((buf) * GBN * GAS + r * GAS + q * GW_UNIT) / 8;                                      \
         WSTAGE(set, it, ob, n0 + r)                                                                     \
     }
-#if SPLIT_LO && SPLIT_W16
+#if GEMM_FRAG8
+#if SPLIT_LO && !SPLIT_W16
+    #define G8_LO_B_DECL G8B bl[2 * FRAG_N];
+    #define G8_LO_B_LOAD(j) bl[j] = G8B.Load<CoopMatMatrixLayout.ColumnMajor>(gBl, (wn + (j) * 8) * GAS + kk, GAS);
+    #define G8_LO_PRODUCTS(i)                                                                           \
+        { G8A al = G8A.Load<CoopMatMatrixLayout.RowMajor>(gAl, (wm + (i) * 8) * GAS + kk, GAS);         \
+          [ForceUnroll] for (int j = 0; j < 2 * FRAG_N; j++)                                            \
+          { t8[i][j] = coopMatMulAdd<float, false>(al, b[j], t8[i][j]); t8[i][j] = coopMatMulAdd<float, false>(a, bl[j], t8[i][j]); } }
+#elif SPLIT_LO
+    #define G8_LO_B_DECL
+    #define G8_LO_B_LOAD(j)
+    #define G8_LO_PRODUCTS(i)                                                                           \
+        { G8A al = G8A.Load<CoopMatMatrixLayout.RowMajor>(gAl, (wm + (i) * 8) * GAS + kk, GAS);         \
+          [ForceUnroll] for (int j = 0; j < 2 * FRAG_N; j++) t8[i][j] = coopMatMulAdd<float, false>(al, b[j], t8[i][j]); }
+#else
+    #define G8_LO_B_DECL
+    #define G8_LO_B_LOAD(j)
+    #define G8_LO_PRODUCTS(i)
+#endif
+    // A step's products from zero in the 8x8 fragments (small terms first), then each lane adds its elements to its f32 registers.
+    #define COMPUTE(buf)                                                                                \
+    {                                                                                                   \
+        uint ba = (buf) * GBM * GAS, bb = (buf) * GBN * GAS;                                            \
+        G8C t8[2 * FRAG_M][2 * FRAG_N];                                                                 \
+        [ForceUnroll] for (int i = 0; i < 2 * FRAG_M; i++) [ForceUnroll] for (int j = 0; j < 2 * FRAG_N; j++) t8[i][j] = G8C(0.0); \
+        [ForceUnroll]                                                                                   \
+        for (uint kk = 0; kk < GBK; kk += 8)                                                            \
+        {                                                                                               \
+            G8B b[2 * FRAG_N];                                                                          \
+            G8_LO_B_DECL                                                                                \
+            [ForceUnroll] for (int j = 0; j < 2 * FRAG_N; j++)                                          \
+            {                                                                                           \
+                b[j] = G8B.Load<CoopMatMatrixLayout.ColumnMajor>(gB, bb + (wn + j * 8) * GAS + kk, GAS); \
+                G8_LO_B_LOAD(j)                                                                         \
+            }                                                                                           \
+            [ForceUnroll]                                                                               \
+            for (int i = 0; i < 2 * FRAG_M; i++)                                                        \
+            {                                                                                           \
+                G8A a = G8A.Load<CoopMatMatrixLayout.RowMajor>(gA, ba + (wm + i * 8) * GAS + kk, GAS);  \
+                G8_LO_PRODUCTS(i)                                                                       \
+                [ForceUnroll] for (int j = 0; j < 2 * FRAG_N; j++) t8[i][j] = coopMatMulAdd<float, false>(a, b[j], t8[i][j]); \
+            }                                                                                           \
+        }                                                                                               \
+        [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++) [ForceUnroll] for (int f = 0; f < 4; f++) \
+        {                                                                                               \
+            float2 tv = g8_get(t8[2 * i + f / 2][2 * j + f % 2]);                                       \
+            acc8[i][j][2 * f] += tv.x;                                                                  \
+            acc8[i][j][2 * f + 1] += tv.y;                                                              \
+        }                                                                                               \
+    }
+#elif SPLIT_LO && SPLIT_W16
     // The two products of a 16-value K slice (lo·w, then hi·w) accumulate on the tensor cores from zero, and the sum of two
     // slices (32 values) is added to the f32 accumulator with an IEEE add, as below.
     #define COMPUTE(buf)                                                                                \
@@ -2129,6 +2781,11 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     #undef XB_STAGE
     #undef ROW_OF
     #undef ROWS_LIVE
+#if GEMM_FRAG8
+    #undef G8_LO_B_DECL
+    #undef G8_LO_B_LOAD
+    #undef G8_LO_PRODUCTS
+#endif
 
 #if GEMM_SPLIT
 #if Y_SPLIT
@@ -2222,6 +2879,44 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
             }
         }
     }
+#elif GEMM_FRAG8
+    // Undo the row scales of x and W on the lane's own accumulator elements (two adjacent columns of 8 rows per 16x16 tile).
+    uint fr = g8_row(lane), fc = g8_col(lane);
+    [ForceUnroll]
+    for (int i = 0; i < FRAG_M; i++)
+    {
+        float xr[2];
+        [ForceUnroll]
+        for (uint ii = 0; ii < 2; ii++)
+        {
+            uint t = t0 + wm + i * 16 + ii * 8 + fr;
+            xr[ii] = t < p.T ? *(float*)(uint64_t(p.x) + uint64_t(t) * SPLIT_ROW_BYTES + 2 * SPLIT_HALVES * uint64_t(K)) : 0.0;
+        }
+        [ForceUnroll]
+        for (int j = 0; j < FRAG_N; j++)
+        {
+            [ForceUnroll]
+            for (uint jj = 0; jj < 2; jj++)
+            {
+                [ForceUnroll]
+                for (uint c = 0; c < 2; c++)
+                {
+                    uint n = n0 + wn + j * 16 + jj * 8 + fc + c;
+#if SPLIT_W16
+                    const float wr = 1.0;
+#else
+                    float wr = n < N ? 1.0 / p.ws[n] : 0.0;
+#endif
+                    [ForceUnroll]
+                    for (uint ii = 0; ii < 2; ii++)
+                    {
+                        uint t = t0 + wm + i * 16 + ii * 8 + fr;
+                        if (t < p.T && n < N) yb[uint64_t(t) * Y_STRIDE + n] = MM_STORE(acc8[i][j][2 * (2 * ii + jj) + c] * xr[ii] * wr, t, n);
+                    }
+                }
+            }
+        }
+    }
 #else
     // Undo the row scales of x (and W; X_BLOCKS: the GEMM undid x's block scales): each subgroup stages its accumulators through
     // its own shared slice.
@@ -2264,6 +2959,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     #undef SPLIT_ROW_BYTES
     return;
 #endif
+#if !GEMM_FRAG8   // (GEMM_FRAG8 returned above; the forms below keep 16x16 accumulators)
 #if DUAL && MOE
     // Expert-grouped: fragments j and j + 1 hold the products of w and w2 for the same 16 outputs, columns n0 + (wn + j * 16) / 2,
     // of the tile's rows (items gItem). Both pass through the subgroup's shared slice, so each lane knows the row and column of
@@ -2507,6 +3203,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     #undef GEMM_PART_STRIDE
     #undef GEMM_PART_STORE
     #undef GEMM_PART_STORE_MATRIX
+#endif   // !GEMM_FRAG8
 }
 #endif   // KERNEL_GEMM_CM2 entry
 #include "matmul_skinny.slang"

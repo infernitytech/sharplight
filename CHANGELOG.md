@@ -6,6 +6,44 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.6 (in development)
 
+GLiNER bi-encoders (#832, docs/model-support.md section 44.1): knowledgator/gliner-bi-small-v1.0 and other `labels_encoder` GLiNER models import
+  (text through the DeBERTa backbone, entity types through their own label encoder). `IEntityExtractor.PrepareEntityTypesAsync` computes the types'
+  embeddings once for many requests (`PreparedEntityTypes`, new `ExtractAsync` overload, `PrecomputesEntityTypes`); bi-encoder extractors also keep
+  the embeddings of recently used types. New members have default implementations (no change needed in existing implementations).
+
+Live speech recognition (#948, docs/model-support.md section 13 "Live transcription"): `ISpeechRecognizer.TranscribeLiveAsync` takes audio as it arrives
+  (`IAsyncEnumerable<AudioBuffer>`) and yields `SpeechRecognitionUpdate`s (`SpeechRecognitionUpdateKind.Partial` / `Final`) while the audio runs; settings in the
+  new `SpeechRecognitionOptions.Live` (`LiveTranscriptionOptions`). Kyutai STT steps its frames natively; every other recognizer gets a default interface
+  implementation that re-decodes the unconfirmed audio and confirms what consecutive passes agree on (no change needed in existing implementations).
+
+Canary as GGUF (#943, docs/model-support.md section 13): transcribe.cpp's `canary` GGUF files (handy-computer/canary-1b-v2-gguf,
+  canary-180m-flash-gguf, canary-1b-flash) import as speech-recognition models, the same canonical model as the Hugging Face checkpoint
+  (greedy ids identical to transformers for canary-1b-v2 F16). Studio's library marks transcribe.cpp's `parakeet`, `canary` and `qwen3_asr`
+  GGUF files as speech recognition before load (they were listed as language models).
+
+Mask2Former on ResNet backbones (#790, docs/model-support.md section 14): checkpoints whose `backbone_config` is transformers' ResNet (basic or
+  bottleneck blocks) import with their batch norms folded and get the semantic, instance and panoptic outputs of the Swin models.
+
+Fragmented model files (#938, docs/macos.md "Cold loads of large packages"): on macOS, model loads count the extents of the model's files of 1 GB
+  and more in the background (`fcntl(F_LOG2PHYS_EXT)`, first GiB, at most 250 ms per file) and log "Model file is fragmented: …" with the fix
+  (copy it to a new file) when the pieces average under 1 MiB: such files read at a fraction of the disk's speed. The CLI prints it, hosting logs it
+  as a warning (also without a configured load log), Studio writes it to its log. New `ModelFileFragmentation` (`Measure`, `FindFragmented`) and
+  `FileFragmentation`; `SHARPLIGHT_FRAGMENTATION_CHECK=0` turns the load's check off.
+
+Kyutai delayed-streams STT (#875, docs/model-support.md section 45.1): `kyutai/stt-1b-en_fr` / `kyutai/stt-2.6b-en` folders (moshi package layout with its
+  `config.json`) import through `MoshiImporter` as `speech-recognition` models: streaming-trained transcription with word timestamps (`ISpeechRecognizer`).
+  `MoshiImporter` reads the package's `config.json` hyper-parameters where a release has one.
+
+Speech to speech: Moshi (#21, docs/model-support.md section 45): new task kind `speech-to-speech` (`ModelKinds.SpeechToSpeech`) with the client
+  `ISpeechConversation` (`RespondAsync` over a recording, `ConverseAsync` over streamed input buffers; `SpeechConversationOptions`, `SpeechConversationResult`,
+  `SpeechConversationUpdate`, `SpeechConversationText`). Kyutai's `kyutai/moshiko-pytorch-bf16` folder (moshi package layout) imports as `moshi` (`MoshiImporter`):
+  full-duplex conversation, the model's audio and its text on the input's timeline; in the verified catalog (section 3.1 of compatible-models.md).
+
+Studio: Converse page (#871, docs/studio.md "Converse"): *Audio* → *Converse* talks to a speech-to-speech model (Moshi) live from the microphone (its audio
+  played and its words shown as they arrive, a warning when the device falls behind real time) or answers a clip; the reply saves as WAV with its text.
+  Discover lists `moshi`-library repositories under the new `ModelTask.SpeechToSpeech` (Sharplight.Hub; declared after `Other`, `ModelTasks.All` lists it
+  after `TextToSpeech`).
+
 Hunyuan3D-2mv and 2.1 (#457, docs/model-support.md section 43): the importer takes `DinoImageEncoderMV` (2mv: 1 to 4 views, front / left / back / right)
   and 2.1's `HunYuanDiTPlain` denoiser (skips, MoE layers) with its GELU DINOv2-large. New `ObjectSide`, `MeshGenerationRequest.Sides` and
   `ForegroundAlphas` (`ViewAlpha(index)`), `ShapeDiffusionGraphs.ViewsDimension` / `ViewCountKey`. Studio's 3D page sends further views of a multi-view
@@ -37,10 +75,30 @@ C API, restart required after a device loss (#757, docs/c-api.md "Device loss"):
   `sharplight_restart_required` (`restart_required`, `device_id`, `reason`) tells a host after `SHARPLIGHT_ERROR_DEVICE_LOST` whether to load
   the model again or restart the process (`ModelHost.RestartRequired`, #744). Additive: the status enum and ABI 1 are unchanged.
 
+Mistral Large 4 targets from Hugging Face (#877, docs/model-support.md `mistral-large4` row): the HF importer maps transformers' `mistral_large4`
+  (`MistralLarge4ForConditionalGeneration`) onto the latent decoder, in transformers' tensor names and in the release's layout (config.json naming
+  Mistral's `consolidated-*.safetensors`, whose block-FP8 scales `X.qscale_weight` are now read like `weight_scale_inv`); the Pixtral tower and the
+  `mtp_dspark.*` drafter tensors are skipped, so a release folder opens as the target and its `params.json` as the drafter (#814).
+
+Mistral Large 4's DSpark drafter in Mistral's own form (#814, docs/model-support.md `dflash` row): the HF importer reads `params.json` (`mtp.dspark`)
+  and the `mtp_dspark.*` tensors of the `consolidated-*.safetensors` shards as the `draft` source (give the release folder's `params.json`, or a
+  folder without `config.json`), the same description as llama.cpp's `--mistral-format --dspark` GGUF. Folders with both a transformers and a
+  consolidated export now always read the transformers shards (the consolidated index sorted first before).
+
 DSpark drafters with Mistral Large 4's backbone (#740, docs/model-support.md `dflash` row): llama.cpp `dflash` GGUFs with
   `attention.kv_lora_rank` (`conversion/mistral4.py --dspark`) load as the `draft` source: latent-attention stages (`LatentAttention`, absorbed,
   one latent cache per layer, non-causal), interleaved rope with YaRN, the anchor-widened sliding window, the gated Markov head and the
-  soft cap before the Markov bias. DeepSeek-V4 / V4.1 drafters (`hyper_connection.count`) are still rejected (#813).
+  soft cap before the Markov bias.
+
+DSpark drafters with DeepSeek-V4 / V4.1 backbones (#813, docs/model-support.md `dflash` row): llama.cpp `dflash` GGUFs with
+  `hyper_connection.count` (`conversion/deepseek41.py`, `DeepseekV4DSparkModel`) load as the `draft` source: hyper-connection streams
+  (Sinkhorn mixing; V4.1 single-pass), DeepSeek-V4 attention with one K = V cache row per position, sinks and grouped output, routed experts
+  with a shared expert and clamped SwiGLU, the plain Markov head and the confidence head. Block drafters with DSpark's block-uniform window
+  now keep the anchor's window when they draft fewer rows than the trained block (`WellKnown.DraftBlockWindowRows`).
+
+Per-row sliding windows for DSpark's DeepSeek-V4 drafter (#888): bidirectional `CachedAttention` takes `row_window` (the window counts back
+  from each row's own position, later rows of its run stay visible: llama.cpp's standard sliding-window mask of a non-causal batch) on the CPU,
+  CUDA, Vulkan and Metal; V4 drafters use it instead of the anchor's block-uniform window, which V4.1 keeps.
 
 Metal free memory without opening the GPU (#684): `MetalProvider.QueryMemory` reports the GPU's working set less this process's allocations,
   bounded by the Mac's free memory (`vm_stat`'s free + inactive + purgeable pages). So hosting's fit planning (`FitMemoryMode.Available`) and the

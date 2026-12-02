@@ -17,6 +17,12 @@ namespace Sharplight.Llm.Serving.Speculative;
 /// rows drafts n tokens; one with a confidence head (<see cref="Models.WellKnown.DraftConfidence"/>) stops a proposal at the first draft whose
 /// confidence is below <see cref="MinConfidence"/>. Drafts are greedy, which the engine's verification keeps distribution-exact for any sampling
 /// (see <see cref="ISpeculator"/>).
+/// <para>
+/// A drafter with a context pass (<see cref="Models.WellKnown.DraftContextGraph"/>) writes runs of more than <see cref="ContextFeedRows"/>
+/// observed rows (a prompt's chunks) to its cache with that pass, straight from the observed features, instead of running its layers over
+/// them with the next block; the draft graph discards their layers' results anyway (#880: a 4096-token prompt of Qwen3-8B with a 5-layer
+/// DSpark drafter spent ~2 ms per 512 rows instead of 24-53 ms).
+/// </para>
 /// </remarks>
 public sealed class BlockDraftSpeculator : ISpeculator
 {
@@ -39,6 +45,12 @@ public sealed class BlockDraftSpeculator : ISpeculator
     private readonly List<SequenceInput> _inputs = [];
     private float[] _hidden;
     private int[] _tokens;
+
+    /// <summary>
+    /// Observed rows of a sequence beyond which they are written with the drafter's context pass rather than with its next block: a context step
+    /// costs a pass of its own, which the few rows of a verification step (the accepted drafts) do not repay.
+    /// </summary>
+    internal const int ContextFeedRows = 32;
 
     internal BlockDraftSpeculator(MultiSequenceDecoder draft, int draftTokens, int blockSize, int maskToken, int convTaps, int latticeCandidates,
         int[]? tokenMap = null, bool markovHead = false, bool sampleFromAnchor = false, bool confidence = false)
@@ -75,6 +87,17 @@ public sealed class BlockDraftSpeculator : ISpeculator
         _hasLast = new bool[draft.SlotCount];
         _hidden = new float[_width * Math.Max(draft.SlotCount * BlockRows, 64)];
         _tokens = new int[Math.Max(draft.SlotCount * BlockRows, 64)];
+        UsesContextPass = draft.ContextFeatureSize == _features;
+    }
+
+    /// <summary>
+    /// Whether long runs of observed rows go through the drafter's context pass (<see cref="Models.WellKnown.DraftContextGraph"/>; default: when
+    /// its decoder has one). False: through the draft graph, as context rows of a step without logits.
+    /// </summary>
+    internal bool UsesContextPass
+    {
+        get;
+        set => field = value && _draft.ContextFeatureSize == _features;
     }
 
     /// <inheritdoc/>
@@ -113,7 +136,6 @@ public sealed class BlockDraftSpeculator : ISpeculator
         }
 
         var buf = _buffers[slot];
-        buf.Append(position, successors, hidden);
         _lastSuccessor[slot] = successors[^1];
         if (_markov)
         {
@@ -121,8 +143,18 @@ public sealed class BlockDraftSpeculator : ISpeculator
             _hasLast[slot] = true;
         }
 
+        if (UsesContextPass && buf.Count == 0 && successors.Length > ContextFeedRows)
+        {
+            // A prompt chunk: straight into the drafter's cache, no copy into the buffer, which then starts after it.
+            WriteContext(slot, position, successors, hidden);
+            buf.Append(position + successors.Length, [], []);
+            return;
+        }
+
+        buf.Append(position, successors, hidden);
+
         // Long prompts: write the features now, in bounded chunks.
-        if (buf.Count > _draft.MaxBatchTokens / 2)
+        if (buf.Count > (UsesContextPass ? ContextFeedRows : _draft.MaxBatchTokens / 2))
         {
             FeedContext(slot);
         }
@@ -162,7 +194,7 @@ public sealed class BlockDraftSpeculator : ISpeculator
                 continue;
             }
 
-            if (buf.Count + BlockRows > _draft.MaxBatchTokens)
+            if (buf.Count + BlockRows > _draft.MaxBatchTokens || (UsesContextPass && buf.Count > ContextFeedRows))
             {
                 FeedContext(r.Slot);
             }
@@ -327,6 +359,13 @@ public sealed class BlockDraftSpeculator : ISpeculator
     private void FeedContext(int slot)
     {
         var buf = _buffers[slot];
+        if (UsesContextPass && buf.Count > 0)
+        {
+            WriteContext(slot, buf.Start, buf.Tokens, buf.Hidden);
+            buf.RemoveFirst(buf.Count);
+            return;
+        }
+
         while (buf.Count > 0)
         {
             int n = Math.Min(buf.Count, _draft.MaxBatchTokens);
@@ -344,6 +383,23 @@ public sealed class BlockDraftSpeculator : ISpeculator
             _draft.SetHiddenInput(_hidden.AsSpan(0, n * _width));
             _draft.Step([new SequenceInput(slot, tokens[..n].ToArray(), WantLogits: false)]);
             buf.RemoveFirst(n);
+        }
+    }
+
+    /// <summary>
+    /// Writes rows from <paramref name="position"/> on (their successor tokens and target features) into the drafter's cache of
+    /// <paramref name="slot"/> with its context pass, in steps of bounded size.
+    /// </summary>
+    private void WriteContext(int slot, int position, ReadOnlySpan<int> successors, ReadOnlySpan<float> features)
+    {
+        SyncLength(slot, position);
+        for (int done = 0; done < successors.Length;)
+        {
+            int n = Math.Min(successors.Length - done, _draft.MaxBatchTokens);
+            Ensure(n);
+            successors.Slice(done, n).CopyTo(_tokens);
+            _draft.StepContext([new SequenceInput(slot, _tokens.AsMemory(0, n), WantLogits: false)], features.Slice(done * _features, n * _features));
+            done += n;
         }
     }
 

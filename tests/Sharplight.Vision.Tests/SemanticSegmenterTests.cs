@@ -131,12 +131,15 @@ public class SemanticSegmenterTests
     /// Mask2Former as a semantic segmenter: the scores (transformers' semantic post-processing before its resize, compared on every 101st value) and the label map
     /// at the image size, on the CPU and the test GPU, from the checkpoint folder and (tiny) from an <c>.slm</c> package. The reference image is 384 x 384, the
     /// processor's size, so both sides see the same pixels: after the host's 8-bit resize of a 640 x 480 photo the scores differ by 0.6 % (tiny) / 3 % (large)
-    /// relative rms, as much as transformers' own scores move under noise of that size (2.6 % / 8 %).
+    /// relative rms, as much as transformers' own scores move under noise of that size (2.6 % / 8 %). The <c>tiny-mask2former-resnet-*</c> folders are random
+    /// checkpoints on transformers' ResNet backbone from <c>tools/make-tiny-mask2former-resnet.py</c> (#790: no ResNet Mask2Former is published).
     /// </summary>
     [Theory]
     [InlineData("mask2former-swin-tiny-ade-semantic", false)]
     [InlineData("mask2former-swin-large-ade-semantic", false)]
     [InlineData("mask2former-swin-tiny-ade-semantic", true)]
+    [InlineData("tiny-mask2former-resnet-bottleneck", false)]
+    [InlineData("tiny-mask2former-resnet-basic", true)]
     public async Task Mask2FormerMatchesTransformers(string name, bool package)
     {
         if (!Available(name))

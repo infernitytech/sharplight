@@ -33,7 +33,16 @@ internal static class ChatterboxVocoderGraph
     /// <summary>The predicted F0 per mel frame [T, 1].</summary>
     public const string F0Output = "f0";
 
-    private const string P = "s3gen.mel2wav.";
+    /// <summary>
+    /// The harmonics at the sample rate [samples, harmonics] (sine amplitude times the sine of each harmonic's phase, before the voiced mask), the input
+    /// that replaces <see cref="PhaseInput"/> in the graph built with <c>hostSines</c>: SineGen2's phase (interpolated between frames) is computed on the host.
+    /// </summary>
+    public const string SinesInput = "sines";
+
+    /// <summary>The F0 graph's name (<see cref="BuildF0"/>).</summary>
+    public const string F0GraphName = "hift_f0";
+
+    private const string DefaultPrefix = "s3gen.mel2wav.";
     private const int SampleRate = 24000;
     private const float SineAmplitude = 0.1f;
     private const float NoiseStd = 0.003f;
@@ -51,18 +60,27 @@ internal static class ChatterboxVocoderGraph
     /// <param name="nFft">The STFT size (16).</param>
     /// <param name="hop">The STFT hop (4).</param>
     /// <param name="harmonics">Harmonics including the fundamental (9).</param>
-    public static ComputeGraph Build(Func<string, WeightInfo?> weights, long[] rates, long[] kernels, int nFft, int hop, int harmonics)
+    /// <param name="prefix">The vocoder's weight prefix (Chatterbox's <c>s3gen.mel2wav.</c> by default).</param>
+    /// <param name="hostSines">
+    /// Take the harmonics from the host (<see cref="SinesInput"/>) instead of accumulating the phase in the graph from <see cref="PhaseInput"/>: CosyVoice 2's
+    /// 24 kHz SineGen2 sums the phase at the frame rate and interpolates it linearly between frames.
+    /// </param>
+    /// <param name="graphName">The graph's name.</param>
+    public static ComputeGraph Build(Func<string, WeightInfo?> weights, long[] rates, long[] kernels, int nFft, int hop, int harmonics, string prefix = DefaultPrefix,
+        bool hostSines = false, string graphName = GraphName)
     {
-        var b = new GraphBuilder(GraphName, weights);
+        string P = prefix;
+        var b = new GraphBuilder(graphName, weights);
         var frames = Dim.Sym(WellKnown.TokenSymbol);
         long up = SamplesPerFrame(rates, hop);
         var mel = b.Input(MelInput, InputRole.Other, DataType.F32, new Shape(frames, 80));
-        var phase = b.Input(PhaseInput, InputRole.Other, DataType.F32, new Shape(1, harmonics));
+        var phase = hostSines ? b.Input(SinesInput, InputRole.Other, DataType.F32, new Shape(frames * up, harmonics))
+            : b.Input(PhaseInput, InputRole.Other, DataType.F32, new Shape(1, harmonics));
         var noise = b.Input(NoiseInput, InputRole.Other, DataType.F32, new Shape(frames * up, harmonics));
 
-        var f0 = F0(b, mel);
+        var f0 = F0(b, mel, P);
         b.Output(F0Output, f0);
-        var source = Source(b, f0, phase, noise, up, harmonics);
+        var source = Source(b, f0, phase, noise, up, harmonics, P, hostSines);
 
         int bins = (nFft / 2) + 1;
         var basis = b.Constant("hift.stft_basis", DataType.F32, new Shape(2 * bins, 1, nFft), KokoroBlocks.Bytes(StftBasis(nFft)));
@@ -113,8 +131,20 @@ internal static class ChatterboxVocoderGraph
         return b.Build();
     }
 
+    /// <summary>Builds the F0 predictor alone over the mel frames [T, 80] (output <see cref="F0Output"/> [T, 1]).</summary>
+    /// <param name="weights">Looks up the weights.</param>
+    /// <param name="prefix">The vocoder's weight prefix.</param>
+    /// <param name="graphName">The graph's name.</param>
+    public static ComputeGraph BuildF0(Func<string, WeightInfo?> weights, string prefix = DefaultPrefix, string graphName = F0GraphName)
+    {
+        var b = new GraphBuilder(graphName, weights);
+        var mel = b.Input(MelInput, InputRole.Other, DataType.F32, new Shape(Dim.Sym(WellKnown.TokenSymbol), 80));
+        b.Output(F0Output, F0(b, mel, prefix));
+        return b.Build();
+    }
+
     // ConvRNNF0Predictor: five convolutions with ELU, a linear classifier, absolute value: [T, 1].
-    private static Value F0(GraphBuilder b, Value mel)
+    private static Value F0(GraphBuilder b, Value mel, string P)
     {
         var x = mel;
         for (int i = 0; i < 5; i++)
@@ -125,16 +155,26 @@ internal static class ChatterboxVocoderGraph
         return b.Unary("Abs", b.Linear(x, P + "f0_predictor.classifier.weight", P + "f0_predictor.classifier.bias"), "hift.f0");
     }
 
-    // SineGen + SourceModuleHnNSF at the sample rate: [samples, 1].
-    private static Value Source(GraphBuilder b, Value f0, Value phase, Value noise, long up, int harmonics)
+    // SineGen + SourceModuleHnNSF at the sample rate: [samples, 1]. With hostSines, `phase` already holds the harmonics.
+    private static Value Source(GraphBuilder b, Value f0, Value phase, Value noise, long up, int harmonics, string P, bool hostSines)
     {
         var f0Samples = b.Emit1("Interpolate1d", [f0], Attributes.From(("mode", "nearest"), ("up", up), ("down", 1L)));              // [samples, 1]
-        var numbers = b.Constant("hift.harmonic_numbers", DataType.F32, new Shape(harmonics), KokoroBlocks.Bytes([.. Enumerable.Range(1, harmonics).Select(i => (float)i)]));
-        var one = b.Constant("hift.one", DataType.F32, new Shape(1), KokoroBlocks.Bytes([1f]));
+        Value sines = phase;
+        Value? numbers = null, one = null;
+        if (!hostSines)
+        {
+            numbers = b.Constant("hift.harmonic_numbers", DataType.F32, new Shape(harmonics), KokoroBlocks.Bytes([.. Enumerable.Range(1, harmonics).Select(i => (float)i)]));
+            one = b.Constant("hift.one", DataType.F32, new Shape(1), KokoroBlocks.Bytes([1f]));
+        }
+
         var threshold = b.Constant("hift.voiced_threshold", DataType.F32, new Shape(1), KokoroBlocks.Bytes([VoicedThreshold]));
-        var increments = b.Scale(b.Mul(f0Samples, numbers), 1f / SampleRate);                                                     // [samples, harmonics]
-        var cycles = b.Binary("Mod", b.Emit1("CumSum", [increments], Attributes.From(("axis", 0L))), one);
-        var sines = b.Scale(b.Unary("Sin", b.Add(b.Scale(cycles, 2f * MathF.PI), phase)), SineAmplitude);
+        if (!hostSines)
+        {
+            var increments = b.Scale(b.Mul(f0Samples, numbers!), 1f / SampleRate);                                                     // [samples, harmonics]
+            var cycles = b.Binary("Mod", b.Emit1("CumSum", [increments], Attributes.From(("axis", 0L))), one!);
+            sines = b.Scale(b.Unary("Sin", b.Add(b.Scale(cycles, 2f * MathF.PI), phase)), SineAmplitude);
+        }
+
         var voiced = b.Binary("Greater", f0Samples, threshold);                                                                    // [samples, 1]
         var noiseAmplitude = b.Scale(voiced, NoiseStd - (SineAmplitude / 3f), SineAmplitude / 3f);
         var waves = b.Add(b.Mul(sines, voiced), b.Mul(noiseAmplitude, noise));

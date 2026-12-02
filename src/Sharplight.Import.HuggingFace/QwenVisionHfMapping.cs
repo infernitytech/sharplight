@@ -23,7 +23,10 @@ internal static partial class QwenVisionHfMapping
 
     /// <summary>The <c>vision_config</c> object, or null when the checkpoint has no vision tower.</summary>
     public static JsonElement? VisionConfig(HfConfig c)
-        => c.Root.TryGetProperty("vision_config", out var v) && v.ValueKind == JsonValueKind.Object ? v : null;
+        => c.Root.TryGetProperty("vision_config", out var v) && v.ValueKind == JsonValueKind.Object ? v
+            // Qwen2.5-Omni nests the thinker's towers in thinker_config.
+            : c.Root.TryGetProperty("thinker_config", out var thinker) && thinker.ValueKind == JsonValueKind.Object
+                && thinker.TryGetProperty("vision_config", out v) && v.ValueKind == JsonValueKind.Object ? v : null;
 
     /// <summary>Whether <paramref name="name"/> is a tensor of the vision tower.</summary>
     public static bool IsVisionTensor(string name) => name.StartsWith("model.visual.", StringComparison.Ordinal) || name.StartsWith("visual.", StringComparison.Ordinal);
@@ -49,9 +52,9 @@ internal static partial class QwenVisionHfMapping
         }
 
         md[a + "layer_count"] = Int("depth");
-        if (vc.TryGetProperty("embed_dim", out var embed) && embed.ValueKind == JsonValueKind.Number)
+        if (vc.TryGetProperty("embed_dim", out var embed) && embed.ValueKind == JsonValueKind.Number && !vc.TryGetProperty("out_hidden_size", out _))
         {
-            // Qwen2-VL: embed_dim is the tower width, hidden_size the language model's.
+            // Qwen2-VL: embed_dim is the tower width, hidden_size the language model's (Qwen2.5-Omni's tower has both, and out_hidden_size).
             md[a + "hidden_size"] = embed.GetInt32();
             md[a + "ffn_hidden_size"] = embed.GetInt32() * IntOr("mlp_ratio", 4);
             md[a + "out_hidden_size"] = Int("hidden_size");
@@ -65,7 +68,7 @@ internal static partial class QwenVisionHfMapping
 
         md[a + "head_count"] = Int("num_heads");
         md[a + "norm_eps"] = 1e-6f; // fixed in the reference implementation
-        bool qwen25 = (c.ModelType ?? "").StartsWith("qwen2_5_vl", StringComparison.Ordinal);
+        bool qwen25 = (c.ModelType ?? "").StartsWith("qwen2_5_vl", StringComparison.Ordinal) || c.ModelType == "qwen2_5_omni";
         md[a + "norm.type"] = qwen25 ? "rms" : "layer";
         // Defaults of the reference configs when vision_config omits hidden_act: quick GELU (Qwen2-VL), SiLU (Qwen2.5-VL), tanh GELU (later towers).
         string defaultAct = qwen25 ? "silu" : (c.ModelType ?? "").StartsWith("qwen2", StringComparison.Ordinal) ? "quick_gelu" : "gelu_pytorch_tanh";
@@ -228,6 +231,13 @@ internal static partial class QwenVisionHfMapping
         ["norm2.bias"] = "post_attention_norm.bias",
         ["attn.qkv.weight"] = "attention.qkv.weight",
         ["attn.qkv.bias"] = "attention.qkv.bias",
+        // Qwen2.5-Omni's tower (thinker.visual): separate q / k / v projections
+        ["attn.q.weight"] = "attention.q.weight",
+        ["attn.q.bias"] = "attention.q.bias",
+        ["attn.k.weight"] = "attention.k.weight",
+        ["attn.k.bias"] = "attention.k.bias",
+        ["attn.v.weight"] = "attention.v.weight",
+        ["attn.v.bias"] = "attention.v.bias",
         ["attn.proj.weight"] = "attention.o.weight",
         ["attn.proj.bias"] = "attention.o.bias",
         ["mlp.linear_fc1.weight"] = "mlp.up.weight",

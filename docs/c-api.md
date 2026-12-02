@@ -11,6 +11,7 @@ tokenization and Unicode normalization give the same results as with ICU, docs/n
 | 2 (#663) | plan-fit, load with progress and cancel, prepare, state, unload | done |
 | 3 (#664) | chat requests, usage, warm-up, request cancel, streaming | done |
 | 4 (#665) | distribution: release archives and the `Sharplight.Native` NuGet package per runtime, CI on each runtime, samples | done |
+| 5 (#959) | speech recognition models (`task`), live transcription: push audio, partial / final text by callback | done |
 
 ## Build and files
 
@@ -250,6 +251,7 @@ A model is created from `sharplight_model_options` and loaded and unloaded expli
 | `batch_tokens` | automatic | prompt tokens per step |
 | `cpu_offload` | 0 | 1 = layers that do not fit run on the CPU |
 | `projector` | found next to the model | vision projector (mmproj) |
+| `task` | `chat` | `speech-recognition`: a speech recognizer ("Live transcription"); another name is `INVALID_ARGUMENT` |
 
 The engine keeps 1 GiB of every device free for other applications (the reserve) and plans against the memory that is **free now**,
 not the installed memory (`FitMemoryMode.Available`, #642).
@@ -272,7 +274,8 @@ type change the kernels), and stores both stages where a later load finds them:
 
 By default into the engine's artifact store (`cache/artifacts` under the storage root), which works for GGUF files too; with
 `SHARPLIGHT_PREPARE_INTO_PACKAGE` into the model's `.slm` package. No weights are uploaded. Devices it had to open, the Slang sessions
-(about 190 MB each) and the freed native heap are released before it returns, so a worker process that only prepares stays small. The
+(about 190 MB each) and the freed native heap are released before it returns, so a worker process that only prepares stays small (on macOS
+only when it was started with `MallocSpaceEfficient=1`: see "Native heap (macOS, #809)" below). The
 result counts kernels (compiled now / stored already), device programs (stored already; -1 where the driver's own cache does not tell)
 and the time of each stage. A second prepare of the same model and options compiles nothing. On the CPU there is nothing to prepare
 (0 kernels). On Metal the pipelines are merged into the device's archive in the artifact store (#655), next to those of other models.
@@ -317,7 +320,7 @@ that is not loaded gives `SHARPLIGHT_ERROR_INVALID_STATE`.
 `sharplight_model_unload` cancels a load in progress, lets running requests finish for up to `drain_ms` and cuts them off then, and
 returns the model's device memory. When no model of the engine is loaded any more, the engine also closes its devices (driver context,
 pipelines, memory pools), releases the compilers' sessions and returns freed memory to the system: an idle engine holds about what a
-new one does. `sharplight_model_destroy` unloads and releases the handle; destroying the engine cancels its loads and destroys its
+new one does (macOS: with `MallocSpaceEfficient=1`, below; Metal frees the GPU memory a few seconds after the unload). `sharplight_model_destroy` unloads and releases the handle; destroying the engine cancels its loads and destroys its
 models.
 
 Resident memory of the smoke test's process (`tools/c-api-check/run.sh` with SmolLM2-135M Q8_0, Linux x64, 2 slots, 1024 KV tokens):
@@ -342,7 +345,8 @@ second, in brackets, from the unsigned host. Other agents used the GPU at the sa
 | unloaded | 73 / 57 (73 / 57) | 134 / 577 (293 / 566) |
 
 On Metal, the ~560 MiB of footprint left by the prepare was still there after the load and unload in these runs, as in #684's Qwen3
-run below (#809). The resident figure depends on how many of the Metal and Slang libraries' clean pages macOS keeps.
+run below. That is freed malloc memory macOS keeps; a host started with `MallocSpaceEfficient=1` ends near the new engine's level
+("Native heap (macOS, #809)" below). The resident figure depends on how many of the Metal and Slang libraries' clean pages macOS keeps.
 
 On a real GPU (#681: NVIDIA RTX PRO 6000 Blackwell, driver 610.57, `vulkan:0`, same options: context 512, 2 slots, 1024 KV tokens q8_0),
 process resident MiB; in brackets before #681's heap policy (below):
@@ -375,6 +379,57 @@ or `glibc.malloc.trim_threshold` / `mmap_threshold` in `GLIBC_TUNABLES`). `SHARP
 `=off` keeps glibc's dynamic threshold. Load and request times did not change measurably. This is process-wide, like the environment
 variables it defers to. The smoke test writes `/proc/self/smaps` at its steps with `SHARPLIGHT_SMOKE_SMAPS=<prefix>`.
 
+**Native heap (macOS, #809).** The ~550 MiB of footprint a Metal prepare leaves is memory Slang and the compilers allocated and freed:
+after the prepare the default malloc zone has 6 MiB in use and 960 MiB allocated, dirty in its "Malloc Small" (~280 MiB) and
+"Malloc Large" (~250 MiB) regions. macOS 27's allocator (xzone malloc) hands freed spans to the kernel's deferred-reclaim ring, and
+the kernel drains it only when the system runs short of memory. So the footprint stays until then: a load of a 7 GB model on the
+16 GB Mac can be enough pressure, which is why #684's Gemma runs dropped to ~135 MiB and the Qwen3 run did not. `malloc_zone_pressure_relief`
+(what the engine's idle path calls) returns 0 bytes on every zone, and so does `malloc_memory_event_handler` with each pressure event. No
+in-process call releases the memory. The process environment does, and libmalloc reads it when the process starts: with
+`MallocSpaceEfficient=1` (or `MallocLargeCache=0`: 48 / 64 MiB instead of 25 / 40 MiB) freed memory goes back to macOS right away. The library
+cannot set this for its host. Start the worker process with it (`env MallocSpaceEfficient=1 ./host`, `environment` of a launchd job,
+`ProcessStartInfo.Environment`, or `LSEnvironment` in an app bundle's Info.plist). The engine logs which policy is in effect at debug level
+("native heap: ..."). The rest of the "unloaded" footprint right after an unload is GPU memory that Metal frees within a few seconds
+(the IOAccelerator regions and the graphics ledger: 205-460 MiB at the unload, 4 MiB five seconds later; `currentAllocatedSize` is
+already 4 MiB at device close).
+
+**Compile sessions on macOS (#672).** Each Slang compile worker holds a global session (~130-190 MiB of malloc memory) while it
+compiles. A worker idle for `SHARPLIGHT_COMPILE_IDLE_MS` (default 5000 ms; negative = never) releases it (#640). A prepare releases them
+when it returns (`TrimCompilers`), so the idle timer matters only for loads that compile. A customer's M1 Pro (v0.3.3, sessions kept for the
+life of the process) kept ~1.8 GB of "Malloc Small" after a Gemma 4 12B load. The same cold load on the Mac mini (`SHARPLIGHT_SMOKE_NO_PREPARE=1
+SHARPLIGHT_SMOKE_IDLE_MS=10000`, context 8192, 8192 KV tokens, 132 kernels compiled, empty compilation cache), in MiB:
+
+| | sessions released (default) | kept (`SHARPLIGHT_COMPILE_IDLE_MS=-1`) | released, `MallocSpaceEfficient=1` | kept, `MallocSpaceEfficient=1` |
+| --- | --- | --- | --- | --- |
+| loaded: footprint / malloc in use | 1964 / 1098 | 1952 / 1099 | 1840 / 1094 | 1902 / 1095 |
+| 2 s later | 1963 / 1090 | 1952 / 1090 | 1833 / 1086 | 1894 / 1086 |
+| 10 s later | 1341 / 20 | 1952 / 1090 | 827 / 20 | 1894 / 1086 |
+| "Malloc Small" (VM tag 2) dirty + swapped, 10 s later | 433 | 887 | 14 | 824 |
+
+The sessions are released: malloc's live bytes drop from ~1.1 GB to 20 MiB. The allocator returns part of the freed memory by itself
+(footprint −620 MiB). The rest stays in the footprint until memory runs short, unless the process started with `MallocSpaceEfficient=1`
+(−1 GB, down to the 0.83 GB the model's GPU buffers and file pages need). `malloc_zone_pressure_relief` resolves in `/usr/lib/libSystem.dylib`
+and returns 0 bytes, so `NativeHeap.Trim` stays enabled but does nothing (#809). `SlangCompilerMemoryTests.IdleWorkersReleaseTheirGlobalSessions`
+checks the release on macOS through `malloc_zone_statistics`' live bytes (6 sessions there: 1060 → 4 MiB) and prints the footprint.
+
+Mac mini (Apple M6, macOS 27.2.1), `tools/c-api-check/run.sh` options as in #684's table below, `phys_footprint` in MiB; "settled" is 5 s
+after the unload (`SHARPLIGHT_SMOKE_SETTLE_MS=5000`); in brackets with `MallocSpaceEfficient=1`:
+
+| | Qwen3-0.6B Q8_0 (2 runs each) | Gemma 4 12B QAT q4_0 (context 8192, 8192 KV tokens) |
+| --- | --- | --- |
+| engine created | 22 (20) | 22 (20) |
+| cold prepare | 550-551 (25-26) | 567 (27) |
+| loaded after a prepare | 1352-1354 (827-828) | 1356 (815) |
+| unloaded after a prepared load, settled | 570-571 (40-41) | 603 (49) |
+| loaded cold (no prepare) | 1943 (1843) | 1947 (1822) |
+| unloaded after a cold load, settled | 560 (37) | 629 (46) |
+| kernel compile of the cold prepare | 1.10-1.11 s (1.25 s) | 1.62 s (1.91 s) |
+| cold load (compiles) | 1.55 s (1.78 s) | 2.14 s (2.39 s) |
+
+The space-efficient allocator makes the compile part of a prepare or cold load 10-18 % slower. Prefill and decode times of the smoke test's
+requests are the same to within 1 %. `SHARPLIGHT_SMOKE_SMAPS=<prefix>` writes the footprint's parts, the malloc zones and the dirty pages
+per VM region tag at each step on macOS too (no task port needed: `vmmap` / `footprint` hang for the agent account on the Mac mini).
+
 **Metal (macOS, #684).** Mac mini, Apple M6 (16 GB unified memory, 12124 MiB GPU working set), macOS 27.2.1, `metal:0`, osx-arm64
 NativeAOT library, not signed. The process figures are `resident_size` / `phys_footprint` (what Activity Monitor shows as Memory)
 in MiB. Weights are not copied on Metal: the GPU reads the mapped GGUF in place ("uploading 0 ms"). Those clean file-backed pages count in
@@ -396,9 +451,10 @@ same time, so the device list's free memory (now exact, `MetalProvider.QueryMemo
   rest of a first load. On a Mac where the 7 GB file is not in the page cache, that read takes about as long as the compile, and the
   load runs at disk speed either way. A host that loads right after starting gains the most from preparing at install time and keeping the file
   cached (the same prepare also serves later processes: the artifact store keeps the MSL and one pipeline archive per segment).
-- **Prepare and idle footprint**: after a prepare ~560-580 MiB of dirty memory stays in the process until the first load and unload. An
-  unload after a prepared load returned to ~135 MiB in the Gemma runs (582 MiB in the Qwen3 run), an unload after a cold load kept 270-735 MiB (compiler sessions and their freed heap; see
-  the idle timeout above). The resident figure is larger because it also counts the Metal and Slang libraries' clean pages.
+- **Prepare and idle footprint**: after a prepare ~560-580 MiB of dirty memory stays in the process. It is freed malloc memory that
+  macOS keeps until the system needs it (#809, "Native heap (macOS)" above). That is why an unload returned to ~135 MiB only in the Gemma runs,
+  whose 7 GB load put the system under pressure. Started with `MallocSpaceEfficient=1`, the process ends at 25-27 MiB after a prepare and
+  37-49 MiB after any unload, prepared or cold. The resident figure is larger because it also counts the Metal and Slang libraries' clean pages.
 - **Requests** (Gemma 4 12B, the smoke test's chat): the warm-up prefills 103 tokens in 680 ms, and a second warm-up finds 102 cached (55 ms). The
   schema request (120 prompt tokens, 103 from the cache) prefills in 340 ms. Every smoke check passes on Metal: chat, warm-up, schema, streaming,
   cancellation, concurrent threads (queued beyond the 2 slots) and a request cut off by an unload.
@@ -454,6 +510,52 @@ the engine's message.
 
 Measured by the smoke test (Qwen3-0.6B Q8_0 on the CPU, Ryzen 9 9950X): the warm-up prefills 98 tokens in 60 ms, a second one finds 97 of
 them cached (17 ms); the following chat request (115 prompt tokens) takes 98 from the cache and prefills in 34 ms.
+
+## Live transcription
+
+A speech recognition model (Whisper, Parakeet, Canary, Moonshine, ... as GGUF: transcribe.cpp's and whisper.cpp's files; or `.slm`) is a
+model created with `task = "speech-recognition"` and loaded like any other (`context_length`, `slots`, `kv_type` and `kv_tokens` do not
+apply). It answers no chat request (`MODEL_UNSUPPORTED`), and a chat model starts no live transcription.
+
+```c
+sharplight_live_transcription_options options = SHARPLIGHT_LIVE_TRANSCRIPTION_OPTIONS_INIT;
+options.on_update = on_update;  /* (user_data, const sharplight_transcript_update *) */
+options.language = "en";        /* NULL = detected */
+sharplight_live_transcription *live;
+sharplight_transcription_live_start(model, &options, &live, &error);
+while (microphone_running)      /* any rate and channel count, interleaved floats */
+    sharplight_transcription_live_push(live, samples, frames, 48000, 2, &error);
+sharplight_transcription_live_finish(live, &error); /* the rest is transcribed, then the handle is released */
+```
+
+- **Updates**: `kind` `SHARPLIGHT_TRANSCRIPT_FINAL` is newly confirmed text, appended to the earlier final texts and never changed;
+  `SHARPLIGHT_TRANSCRIPT_PARTIAL` is the whole unconfirmed text after the last final text and replaces the previous partial text (it may be
+  ""). The transcript so far is the final texts followed by the latest partial text; texts carry the space that separates them from what
+  precedes them. `start_ms` / `end_ms` are the text's times from the first pushed sample, `received_ms` the audio received when the update
+  was made (the latency is `received_ms - end_ms`), `language` the given or detected language. `SHARPLIGHT_LIVE_NO_PARTIALS` sends final
+  texts only.
+- **How**: the same `ISpeechRecognizer.TranscribeLiveAsync` as .NET and the HTTP WebSocket (docs/model-support.md section 13 "Live
+  transcription"): streaming models (Kyutai STT) step through the audio; every other recognizer decodes the unconfirmed audio again every
+  `update_interval_ms` (default 1000) of new audio and confirms the words `agreement_passes` (default 2) consecutive decodes agree on;
+  `max_pending_audio_ms` (default 24000) bounds the unconfirmed audio. Shorter intervals give earlier text and cost more compute.
+- **Push** copies the samples and returns at once (microseconds; the audio is converted to the model's rate and decoded on the engine's
+  threads). The rate and channel count may change between pushes. Pushes from several threads are accepted, but their order is then
+  theirs. Once the transcription failed, was cancelled or its model unloaded, push returns that error.
+- **Callbacks** come on an engine thread, one at a time and in order, from the start until `sharplight_transcription_live_finish`
+  returns, never after. The transcription waits for the callback: return quickly (copy the text, hand it to your UI thread). It may call
+  `sharplight_cancellation_cancel`; a push from it is refused (`INVALID_STATE`).
+- **Finish** ends the input, waits until the rest is transcribed (the last updates are final ones) and releases the handle, also when the
+  transcription failed. Every successful start needs one. It returns the transcription's error: `CANCELLED` after the options'
+  `cancellation` was cancelled (no update comes after the cancel returned), `INVALID_STATE` when the model was unloaded meanwhile, a
+  decoding error as for chat requests.
+- **One at a time per model**: a second start on the same model fails with `INVALID_STATE` until the first is finished (the HTTP server
+  queues such connections instead). Load the model twice (two handles) for two concurrent streams.
+- **Unload / destroy**: `sharplight_model_unload` gives a running live transcription its `drain_ms`, then stops it (its push and finish
+  return `INVALID_STATE`). Destroying the engine stops and releases its live transcriptions; their handles become stale.
+
+Measured by the smoke test on the Mac mini (M6, CPU): canary-180m-flash Q8_0 on jfk.wav (11 s) pushed in real time in 100 ms pieces gives
+its first final text ("And so") 2 s into the recording, 8 of 10 final texts while the audio still runs and the last 120 ms after the
+finish; the transcript has the whole-file transcription's words (one comma less). Pushes took at most 2 ms.
 
 ## Adding to the API
 

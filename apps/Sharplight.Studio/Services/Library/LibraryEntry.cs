@@ -31,6 +31,12 @@ internal sealed record LibraryEntry
     public ModelCapabilities Capabilities { get; init; }
 
     /// <summary>
+    /// The recognition tasks of a decoder-only OCR model (<see cref="ModelCapabilities.TextRecognition"/>: GLM-OCR, GOT-OCR 2.0), the default first;
+    /// empty for other models.
+    /// </summary>
+    public IReadOnlyList<string> RecognitionTasks { get; init; } = [];
+
+    /// <summary>
     /// What the model does (<see cref="Sharplight.Models.ModelKinds"/>, open-ended): the kind of the package's model description, or
     /// inferred from the file type (<see cref="KindInferred"/>).
     /// </summary>

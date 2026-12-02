@@ -203,7 +203,7 @@ struct ReduceParams
 #endif
 #if YS
     uint4* ys;
-    uint8_t* ye;
+    YS_FIELD_E
 #endif
     uint total;
 };
@@ -235,7 +235,7 @@ void conv_splitk_reduce(uint3 dtid : SV_DispatchThreadID, uniform ReduceParams p
 #endif
         sYs[c][t % YS_PX] = s;
     }
-    ys_pack(t, tile, HW, batch, p.ys, p.ye);
+    ys_pack(t, tile, HW, batch, p.ys YS_ARG_E);
 #else
     uint i = dtid.x;
     if (i >= p.total) return;
@@ -268,7 +268,7 @@ struct DwParams
 #endif
 #if YS
     uint4* ys;
-    uint8_t* ye;
+    YS_FIELD_E
 #endif
     uint total;
 };
@@ -370,7 +370,7 @@ void conv_dw(uint3 dtid : SV_DispatchThreadID, uniform DwParams p)
 #endif
         sYs[t / YS_PX][t % YS_PX] = v;
     }
-    ys_pack(t, tile, HO * WO, batch, p.ys, p.ye);
+    ys_pack(t, tile, HO * WO, batch, p.ys YS_ARG_E);
 #else
     uint idx = dtid.x;
     if (idx >= p.total)

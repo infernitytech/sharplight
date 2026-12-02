@@ -179,6 +179,13 @@ public static class WellKnown
     /// that row's embedding, not its placeholder token's, with the target's hidden state.
     /// </summary>
     public const string DraftMultimodalGraph = "mtp_draft_multimodal";
+    /// <summary>
+    /// The context pass of a block drafter's <see cref="DraftGraph"/> (DFlash / DSpark): inputs the target features [T, F] alone
+    /// (<see cref="InputRole.HiddenStates"/>), positions and output rows; writes the drafter's cache rows of context rows (each layer's keys and
+    /// values of the target features) and nothing else, where the draft graph runs all of its layers over them. Its output is a placeholder.
+    /// Compiled in the draft graph's state scope (shared caches) for the steps that only feed context rows.
+    /// </summary>
+    public const string DraftContextGraph = "mtp_draft_context";
     /// <summary>Number of draft (MTP / NextN) layers a model ships (int; 0 or absent: no <see cref="DraftGraph"/>).</summary>
     public const string DraftLayers = "draft_layers";
     /// <summary>
@@ -250,6 +257,13 @@ public static class WellKnown
     /// probability that the row's draft is accepted, which <see cref="Llm.Serving.Speculative.BlockDraftSpeculator.MinConfidence"/> cuts drafts at.
     /// </summary>
     public const string DraftConfidence = "draft_confidence";
+    /// <summary>
+    /// The block rows the sliding windows of a block drafter's draft graph were sized for (int property; absent: none). Its non-causal windowed
+    /// attention counts the window from a block's last row, so the windows are its anchor's window plus this many rows − 1 (DSpark's
+    /// block-uniform mask, where every block row sees the anchor's window). A speculator that runs blocks of fewer rows shortens them by the
+    /// difference.
+    /// </summary>
+    public const string DraftBlockWindowRows = "draft_block_window_rows";
     /// <summary>Symbol of the sequence count of a packed-sequence graph (rows of <see cref="InputRole.SequenceSpans"/>).</summary>
     public const string SequenceSymbol = "B";
 
@@ -382,4 +396,18 @@ public static class WellKnown
     public const string EntityWordSymbol = "W";
     /// <summary>Symbol of the candidate span count of <see cref="ExtractEntitiesGraph"/>.</summary>
     public const string EntitySpanSymbol = "N";
+    /// <summary>
+    /// Entity type embeddings of a GLiNER bi-encoder (<see cref="CanonicalKeys.GlinerLabelsPrefix"/>): the packed-sequence inputs of
+    /// <see cref="EmbedGraph"/> with one sequence per entity type (the label encoder's tokens, <c>[CLS] type [SEP]</c>), output
+    /// <see cref="EmbeddingsOutput"/> [<see cref="SequenceSymbol"/>, D]: the mean of each sequence's rows, projected to the span head's width and
+    /// through its prompt MLP — the type representations <see cref="ExtractEntitiesGraph"/> of a bi-encoder takes as
+    /// <see cref="EntityTypeEmbeddingsInput"/>. They depend on the type alone, so they can be computed once and cached.
+    /// </summary>
+    public const string EncodeEntityTypesGraph = "encode_entity_types";
+    /// <summary>
+    /// Name of the entity type input of a bi-encoder's <see cref="ExtractEntitiesGraph"/>: f32 [C, D], one row of
+    /// <see cref="EncodeEntityTypesGraph"/>'s output per type (C fixed by the graph; unused rows are ignored). Bi-encoders have no
+    /// <see cref="EntityTypeRowsInput"/>, and their sequence is the text alone (no entity type prompt).
+    /// </summary>
+    public const string EntityTypeEmbeddingsInput = "type_embeddings";
 }

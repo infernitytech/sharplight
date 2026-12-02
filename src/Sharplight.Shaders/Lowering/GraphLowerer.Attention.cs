@@ -16,6 +16,12 @@ public sealed partial class GraphLowerer
     /// <summary><see cref="SplitMaxRows"/>, at least <see cref="InvariantRows"/>: row-invariant steps stay on the kernel of single rows.</summary>
     private long SplitRows => Math.Max(SplitMaxRows, InvariantRows);
 
+    /// <summary>
+    /// Query rows up to which <paramref name="plan"/> runs <c>main</c> with key splits: <see cref="SplitRows"/>, for bidirectional / cross attention
+    /// <see cref="SplitMaxRows"/>, where their flash kernels take over (<see cref="FlashWhen"/>).
+    /// </summary>
+    private long SplitRowsOf(AttentionPlan plan) => plan.Full ? SplitMaxRows : SplitRows;
+
     /// <summary>Workgroups that key-split flash attention aims for (a few per compute unit on large GPUs).</summary>
     private const long FlashTargetWorkgroups = 768;
 
@@ -94,6 +100,16 @@ public sealed partial class GraphLowerer
         : throw new NotSupportedException($"KV cache type {type}");
 
     private static KernelArg[] SeqArgs(params TensorRef?[] tables) => [.. tables.OfType<TensorRef>().Select(t => (KernelArg)Pointer(t))];
+
+    /// <summary>Whether a CachedAttention node's window counts from each row's own position (<see cref="StandardOps.RowWindowAttribute"/>, ROW_WINDOW).</summary>
+    private static bool RowWindow(Node n) => n.Op.Name == "CachedAttention" && n.Attributes.Get(StandardOps.RowWindowAttribute, false);
+
+    /// <summary>
+    /// The window that bounds a decode row's key span for the split plans (<see cref="DecodeAttentionPlan.SingleRange"/>), or 0: per-row windows
+    /// (ROW_WINDOW) span the window plus the row's later rows of its run, so they have no such bound.
+    /// </summary>
+    private static long SplitWindow(AttentionPlan plan)
+        => plan.Macros.ContainsKey("ROW_WINDOW") ? 0 : long.Parse(plan.Macros.GetValueOrDefault("WINDOW", "0"), CultureInfo.InvariantCulture);
 
     /// <summary>The present tables of <paramref name="tables"/> (kernel inputs to track).</summary>
     private static TensorRef[] PresentTables(params TensorRef?[] tables) => [.. tables.OfType<TensorRef>()];
@@ -284,9 +300,13 @@ public sealed partial class GraphLowerer
         // split-K kernel with a run-time split count; otherwise SPLITS fixed key ranges per head.
         var decode = DecodeAttention(plan, flash, sliceRows);
         int splits = (int)Math.Clamp((256 + plan.HQ - 1) / plan.HQ, 1, 32);
-        bool split = decode is null && !plan.Full && splits > 1 && DiagnosticSwitches.AttentionSplit;
+        bool split = decode is null && (!plan.Full || SplitFullAttention(plan, maxRows)) && splits > 1 && DiagnosticSwitches.AttentionSplit;
         int keySplits = (flash || simtFlash) && slices == 1 && !wide ? FlashKeySplits(plan, maxRows) : 1;
-        var part = decode is not null ? DecodeScratch(plan, decode, maxRows) : split ? SplitScratch(plan, splits)
+        // Few-row bidirectional / cross attention may split keys both ways: main's ranges up to SplitMaxRows rows, the flash kernel's above
+        // (one scratch buffer, each combine for its own rows).
+        var part = decode is not null ? DecodeScratch(plan, decode, maxRows)
+            : split && keySplits > 1 ? AttentionScratch(Math.Max(SplitScratch(plan, splits).Shape[0] * 4, keySplits * maxRows * plan.HQ * (plan.DV + 2) * 4))
+            : split ? SplitScratch(plan, splits)
             : keySplits > 1 ? AttentionScratch(keySplits * maxRows * plan.HQ * (plan.DV + 2) * 4) : o;
         // The tail split of the hand-written prefill kernel shares the scratch (one buffer, grown to the largest use) and the counters.
         bool nativeHeadGroups = DiagnosticSwitches.NativeAttentionHeadGroups ?? plan.Runs is not null;
@@ -338,7 +358,8 @@ public sealed partial class GraphLowerer
 
             if (slice == 0 && split)
             {
-                variants.Add(new KernelVariant(b => Rows(b, q) <= SplitRows, Lib("attention.slang", "main", splitMacros),
+                long splitRows = SplitRowsOf(plan);
+                variants.Add(new KernelVariant(b => Rows(b, q) <= splitRows, Lib("attention.slang", "main", splitMacros),
                     b => new Grid((uint)plan.HQ, (uint)Rows(b, q), (uint)splits)));
             }
 
@@ -382,6 +403,10 @@ public sealed partial class GraphLowerer
         if (keySplits > 1)
         {
             EmitFlashCombine(plan, part, keySplits);
+            if (split)
+            {
+                EmitAttentionCombine(plan, part, splitMacros);
+            }
         }
         else if (decode is not null && arrivals is null)
         {
@@ -486,6 +511,11 @@ public sealed partial class GraphLowerer
             pages = PageTable(n, 5 + sinksInputs);
         }
 
+        if (!full && RowWindow(n) && seq is null)
+        {
+            throw new NotSupportedException("CachedAttention row_window needs the multi-sequence form.");
+        }
+
         if (!full && !n.Attributes.Get("causal", true) && seq is null)
         {
             // Bidirectional cached attention reaches the kernels through the multi-sequence run-end rows table only.
@@ -502,7 +532,8 @@ public sealed partial class GraphLowerer
             ("SEQ_ROWS", sequenceRows), ("SEQ_KEYS", sequenceKeys), ("HAS_MASK", mask is not null), ("MASK_PER_ROW", mask is not null && n.Inputs[3].Rank == 2),
             .. AlibiMacros(n), ("REL_BIAS", relativeExtent), ("DIS_BIAS", disentangled is null ? 0 : disentangled.Shape[2] / 2),
             ("DIS_RANGE", disentangledIndex is null ? 0 : (disentangledIndex.Length - 1) / 2),
-            ("COMP_ATTN", compressed is not null), ("KV_COMP", compression), ("COMP_SLOT_CTX", seq is null || compressed is null ? 0 : SlotContext(n, compressed))]);
+            ("COMP_ATTN", compressed is not null), ("KV_COMP", compression), ("COMP_SLOT_CTX", seq is null || compressed is null ? 0 : SlotContext(n, compressed)),
+            .. RowWindow(n) && seq is not null ? [("ROW_WINDOW", (object)true)] : Array.Empty<(string, object)>()]);
         if (compressed is not null && compressed.Type != k.Type)
         {
             throw new NotSupportedException("The compressed cache must have the key cache's type.");
@@ -629,11 +660,21 @@ public sealed partial class GraphLowerer
         return new TensorRef(_attnScratch, 0, DataType.F32, [bytes / 4], [1], null);
     }
 
+    /// <summary>
+    /// Whether bidirectional or cross attention (<see cref="AttentionPlan.Full"/>) of a few query rows splits its keys over several
+    /// workgroups like decode attention (<c>main</c> with SPLITS, then <c>combine</c>): a speech decoder's step (one query row per head
+    /// against Whisper's 1500 encoder rows) otherwise runs one workgroup per head, 20 for large-v3-turbo, 0.35 ms per layer and step on the
+    /// Apple M6 (#939). Only plans whose key range <c>main</c> derives per row (no selection or compressed cache), with batches that can be
+    /// that small; <c>SHARPLIGHT_ATTN_SPLIT_FULL=0</c> turns it off.
+    /// </summary>
+    private bool SplitFullAttention(AttentionPlan plan, long maxRows)
+        => DiagnosticSwitches.AttentionSplitFull && plan.Selection is null && plan.Compressed is null && (plan.Q.Symbol is not null || maxRows <= SplitRowsOf(plan));
+
     /// <summary>Scratch for the partial results of split-key decode attention: (max, sum, accumulator) per split.</summary>
     private TensorRef SplitScratch(AttentionPlan plan, int splits)
     {
         long rowsMax = plan.Q.Shape[0];
-        long bytes = splits * Math.Min(rowsMax, SplitRows) * plan.HQ * (plan.DV + 2) * 4;
+        long bytes = splits * Math.Min(rowsMax, SplitRowsOf(plan)) * plan.HQ * (plan.DV + 2) * 4;
         return AttentionScratch(bytes);
     }
 
@@ -856,19 +897,89 @@ public sealed partial class GraphLowerer
         return halves * 2 + exchange;
     }
 
+    /// <summary>
+    /// Tile of <c>fm</c>'s tensor form (<c>FM_TM</c>, 8 SIMD-groups): queries per workgroup, keys per tile, and whether the queries are read as
+    /// f32 from device memory by the score product (<c>FM_TQD</c>) instead of being staged as f16 in threadgroup memory.
+    /// </summary>
+    private readonly record struct Frag8TensorTile(int Queries, int Keys, bool DeviceQueries);
+
+    /// <summary>
+    /// The tile of <c>fm</c>'s tensor form (<c>FM_TM</c>, #854: S = Q·Kᵀ and O += P·V as Metal 4 <c>matmul2d</c> over threadgroup tiles, the
+    /// softmax on the scores in threadgroup memory) on devices with <see cref="DeviceFeatures.MatrixTensorOps"/> unless
+    /// <c>SHARPLIGHT_ATTN_FM_TM=0</c>, or null for the simdgroup-matrix form. 8 SIMD-groups and 16 keys per tile; 64 or 32 queries staged as f16 where
+    /// they fit the threadgroup memory beside the tile, else (padded head sizes above 256) 32 queries read from device memory
+    /// (<c>SHARPLIGHT_ATTN_FM_TM_CFG</c> fixes one). Apple M6, q8_0 caches, pp2048, profiled attention per model: Gemma 4 12B QAT q4_0 605 → 393 ms
+    /// (head size 256, 32 x 16 staged: 9.0 → 5.1 ms per layer; 512, 32 x 16 from device memory: 30.6 → 23.1 ms; staged at 512 the largest tile that
+    /// fits, 8 x 16, took 36.8 ms, device queries at 256 8.8 ms), Llama-3.1-8B (head size 128, 64 x 16) 288 → 220 ms; 32-key tiles, 4 or 16
+    /// SIMD-groups were slower everywhere (the kernel's accumulator count assumes 8).
+    /// </summary>
+    private Frag8TensorTile? Frag8FlashTensorTile(AttentionPlan plan)
+    {
+        if (!DiagnosticSwitches.AttentionFrag8FlashTensorOps || !_opt.Has(DeviceFeatures.MatrixTensorOps))
+        {
+            return null;
+        }
+
+        if (DiagnosticSwitches.AttentionFrag8FlashTensorConfig is { Length: >= 2 } c)
+        {
+            var fixedTile = new Frag8TensorTile(c[0], c[1], c.Length > 2 && c[2] != 0);
+            return Frag8TensorTileValid(fixedTile) && Frag8FlashTensorSharedBytes(plan, fixedTile) <= _opt.MaxSharedMemory ? fixedTile : null;
+        }
+
+        foreach (var tile in (ReadOnlySpan<Frag8TensorTile>)[new(64, 16, false), new(32, 16, false), new(32, 16, true)])
+        {
+            if (Frag8TensorTileValid(tile) && Frag8FlashTensorSharedBytes(plan, tile) <= _opt.MaxSharedMemory)
+            {
+                return tile;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Whether each SIMD-group of the tile owns whole passes of score rows (attention.slang <c>FMT_IT</c>) and the keys are a multiple of 16 (<c>matmul2d</c>'s K).</summary>
+    private static bool Frag8TensorTileValid(Frag8TensorTile t)
+    {
+        int lanesPerRow = Math.Min(32, t.Keys), rowsPerPass = 32 / lanesPerRow, rowsPerGroup = t.Queries / 8;
+        return t.Queries % 8 == 0 && rowsPerGroup >= rowsPerPass && rowsPerGroup % rowsPerPass == 0 && t.Keys % 16 == 0;
+    }
+
+    /// <summary>Threadgroup memory of <c>fm</c>'s tensor form (attention.slang <c>fmQ</c>, <c>fmKV</c>, <c>fmS</c>, <c>fmP</c>, <c>fmR</c>).</summary>
+    private static long Frag8FlashTensorSharedBytes(AttentionPlan plan, Frag8TensorTile t)
+    {
+        long paddedD = (plan.D + 15) / 16 * 16;
+        long paddedKv = Math.Max(paddedD, (plan.DV + 15) / 16 * 16);
+        long queries = t.DeviceQueries ? 0 : 2L * t.Queries * (paddedD + 8);
+        return queries + 2L * t.Keys * (paddedKv + 8) + 6L * t.Queries * t.Keys + 4L * t.Queries;
+    }
+
+    /// <summary>Queries per <c>fm</c> workgroup in either form.</summary>
+    private int Frag8FlashWorkgroupRows(AttentionPlan plan) => Frag8FlashTensorTile(plan) is { } t ? t.Queries : Frag8FlashRows(plan);
+
     /// <summary>The <c>fm</c> variant (see <see cref="Frag8Flash"/>) for <paramref name="when"/>: grid (heads, query blocks, runs).</summary>
     private KernelVariant Frag8FlashVariant(AttentionPlan plan, Func<Bindings, bool> when, Dictionary<string, string> baseMacros)
     {
         var q = plan.Q;
         var runs = plan.Runs;
-        var macros = new Dictionary<string, string>(baseMacros)
+        var macros = new Dictionary<string, string>(baseMacros);
+        if (Frag8FlashTensorTile(plan) is { } tile)
         {
-            ["FM_DS"] = Frag8FlashSplit(plan).ToString(CultureInfo.InvariantCulture),
-            ["FM_BK"] = Frag8FlashKeys(plan).ToString(CultureInfo.InvariantCulture),
-            ["FM_QREG"] = Frag8FlashQueryRegisters ? "1" : "0",
-        };
+            macros["FM_TM"] = "1";
+            macros["FM_TQ"] = tile.Queries.ToString(CultureInfo.InvariantCulture);
+            macros["FM_BK"] = tile.Keys.ToString(CultureInfo.InvariantCulture);
+            macros["FM_TQD"] = tile.DeviceQueries ? "1" : "0";
+            macros["FMT_PF"] = DiagnosticSwitches.AttentionFrag8FlashTensorPrefetch ? "1" : "0";
+        }
+
+        else
+        {
+            macros["FM_DS"] = Frag8FlashSplit(plan).ToString(CultureInfo.InvariantCulture);
+            macros["FM_BK"] = Frag8FlashKeys(plan).ToString(CultureInfo.InvariantCulture);
+            macros["FM_QREG"] = Frag8FlashQueryRegisters ? "1" : "0";
+        }
+
         var kernel = Lib("attention.slang", "fm", macros);
-        uint rows = (uint)Frag8FlashRows(plan);
+        uint rows = (uint)Frag8FlashWorkgroupRows(plan);
         return new KernelVariant(when, kernel, b => new Grid((uint)plan.HQ, Grid.Div(Rows(b, q), rows), runs is null ? 1u : (uint)Rows(b, runs)));
     }
 
@@ -1184,7 +1295,8 @@ public sealed partial class GraphLowerer
     /// Split-K flash decoding (<c>decode</c> in attention.slang): one workgroup per (GQA group, query row, key range), so
     /// K/V rows are read once per group; the number of key ranges follows each row's context length at run time (short
     /// contexts run one range and skip the combine). Needs subgroup shuffles/reductions and head sizes that are multiples
-    /// of 8; returns null when it does not apply (the per-head kernels are the fallback).
+    /// of 8; returns null when it does not apply (the per-head kernels are the fallback). On the Apple M6 batched decode of 8-64 rows reads the
+    /// cache at 82-97 % of the device's read bandwidth with the default configuration; no split / batch alternative won consistently (#920, benchmarks.md §323).
     /// </summary>
     /// <summary>
     /// Key rows each lane group of the decode attention takes per batch (<c>DEC_R</c>) unless <c>SHARPLIGHT_ATTN_DECODE_CFG</c> sets
@@ -1277,7 +1389,7 @@ public sealed partial class GraphLowerer
         plan.FlashRows = flash ? FlashRowsFor(plan, headsPerGroup) : 0;
         long maxRows = plan.Seq is null ? Math.Max(SplitRows, plan.FlashRows - 1) : Math.Min(DecodeMaxSequenceRows, sliceRows);
         // Sliding-window layers whose window fits one key range never split (decode_split_keys: a range has DEC_MIN_KEYS keys at least).
-        long window = long.Parse(plan.Macros.GetValueOrDefault("WINDOW", "0"), CultureInfo.InvariantCulture);
+        long window = SplitWindow(plan);
         var flashWhen = flash ? FlashWhen(plan) : null;
         if (TensorCoreWideDecode(plan, maxRows, flashWhen) is { } wide)
         {
@@ -1300,6 +1412,12 @@ public sealed partial class GraphLowerer
             macros["DEC_INVARIANT_ROWS"] = InvariantRows.ToString(CultureInfo.InvariantCulture);
         }
 
+        long oneRange = NativeDecodeOneRangeWorkgroups(plan, headsPerGroup);
+        if (oneRange > 0)
+        {
+            macros["DEC_ONE_RANGE_WG"] = oneRange.ToString(CultureInfo.InvariantCulture);
+        }
+
         return new DecodeAttentionPlan
         {
             Macros = macros,
@@ -1309,9 +1427,34 @@ public sealed partial class GraphLowerer
             MaxSplitCount = cfg[2],
             InvariantRows = InvariantRows,
             SingleRange = window > 0 && window <= minKeys,
+            OneRangeWorkgroups = oneRange,
             When = b => Rows(b, q) <= maxRows && (flashWhen is null || !flashWhen(b)),
         };
     }
+
+    /// <summary>
+    /// Workgroups per key range from which the hand-written CUDA decode kernel of head size 64 runs one key range per row
+    /// (<c>DEC_ONE_RANGE_WG</c>, <see cref="NativeDecodeOneRangeBlocksPerSm"/> per SM), or 0 where another kernel serves the rows, the
+    /// device has no compute-unit count or <c>SHARPLIGHT_ATTN_DECODE_ONE_RANGE=0</c>.
+    /// </summary>
+    private long NativeDecodeOneRangeWorkgroups(AttentionPlan plan, long headsPerGroup)
+    {
+        long perSm = DiagnosticSwitches.AttentionDecodeOneRange ?? NativeDecodeOneRangeBlocksPerSm;
+        bool native = plan.D == 64 && NativeDecodeForm(plan) && headsPerGroup <= 8 && !FusedDecodeCombine(plan, headsPerGroup);
+        return native && perSm > 0 && _opt.ComputeUnits > 0 ? perSm * _opt.ComputeUnits : 0;
+    }
+
+    /// <summary>
+    /// Blocks per SM of the hand-written CUDA decode kernel at head size 64 (4 warps, 112-116 registers: 4 resident per SM) from which
+    /// launches run one key range per row and skip the combine launch (#713, benchmarks.md §307). With two or more blocks per SM the
+    /// kernel already reads the cache at the device's bandwidth and more key ranges add nothing (RTX PRO 4500, Llama-3.2-1B's shape, 12-32
+    /// rows at 4096 / 16384 keys: 762-810 GB/s with 1-8 ranges), while the combine launch costs ~12 µs per layer at 64 rows: Llama-3.2-1B
+    /// at 32 / 64 sequences x 4096 keys (4 / 2 ranges before) 8.62 / 15.07 → 8.48 / 14.83 ms per step. On the RTX PRO 6000 (188 SMs: from
+    /// 47 rows of Llama-3.2-1B) 64 sequences is where <c>decode</c> with the fused combine beat the native kernel by 2-10 % (§294). Not at
+    /// head size 128 (Qwen3-0.6B, 32 sequences: one range 20.83 → 21.2 ms; its 256 blocks are just over one wave of resident blocks there,
+    /// and at 64 sequences the PTX split target already gives one range).
+    /// </summary>
+    private const int NativeDecodeOneRangeBlocksPerSm = 2;
 
     /// <summary>
     /// The kernel of <paramref name="decode"/>'s decode rows for the macros <paramref name="macros"/>: its tensor-core <c>fa_mqa</c> form, the
@@ -1446,7 +1589,7 @@ public sealed partial class GraphLowerer
         var o = plan.Output;
         var sinks = plan.Sinks;
         Emit($"attention {plan.Node.Output.Name} combine", [plan.Node],
-            [new KernelVariant(b => Rows(b, q) <= SplitRows, Lib("attention.slang", "combine", splitMacros), b => new Grid((uint)plan.HQ, (uint)Rows(b, q)))],
+            [new KernelVariant(b => Rows(b, q) <= SplitRowsOf(plan), Lib("attention.slang", "combine", splitMacros), b => new Grid((uint)plan.HQ, (uint)Rows(b, q)))],
             [Pointer(part), Pointer(o), Pointer(sinks ?? o), TokenArg(q)],
             sinks is null ? [part] : [part, sinks], [o]);
     }
@@ -1545,10 +1688,11 @@ public sealed partial class GraphLowerer
         var o = plan.Output;
         var sinks = plan.Sinks;
         var seq = plan.Seq;
+        var rowRuns = plan.Macros.ContainsKey("ROW_WINDOW") ? plan.Runs : null;   // decode_combine reads the runs table only for per-row windows
         Emit($"attention {plan.Node.Output.Name} combine", [plan.Node],
             [new KernelVariant(b => decode.When(b) && decode.Combines(Rows(b, q)), Lib("attention.slang", "decode_combine", decode.Macros),
                 b => new Grid((uint)plan.HQ, (uint)Rows(b, q)))],
-            [Pointer(part), Pointer(o), Pointer(sinks ?? o), new PointerArg(_runtime, 0), .. SeqArgs(seq), TokenArg(q)],
-            [part, .. sinks is null ? [] : (TensorRef[])[sinks], .. seq is null ? [] : (TensorRef[])[seq]], [o]);
+            [Pointer(part), Pointer(o), Pointer(sinks ?? o), new PointerArg(_runtime, 0), .. SeqArgs(seq, rowRuns), TokenArg(q)],
+            [part, .. sinks is null ? [] : (TensorRef[])[sinks], .. PresentTables(seq, rowRuns)], [o]);
     }
 }

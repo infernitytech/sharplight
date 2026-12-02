@@ -2,7 +2,8 @@ name: CI
 
 # Builds and tests the solution on every push to main and release/* branches and on pull requests.
 # main is the unstable integration branch (0.x-alpha), releases are cut from and stabilized on release/vX.Y (docs/releasing.md).
-# Nothing is published from here; see packages.yml (NuGet) and studio.yml (Sharplight Studio packages).
+# Nothing is published from here; see packages.yml (NuGet), prerelease.yml (main's green runs to the prerelease feed, after this
+# workflow) and studio.yml (Sharplight Studio packages).
 
 on:
   push:

@@ -8,9 +8,11 @@ namespace Sharplight.Embeddings.Tests;
 /// GLiNER zero-shot entity extraction (issue #771) against the <c>gliner</c> package (Fixtures/gliner-*.json from
 /// Fixtures/make_gliner_reference.py): the prompt token ids and word rows, the span logits of every (start, width, type) and
 /// <c>predict_entities</c>' entities at two thresholds, flat and nested. Models in <c>~/models/hf/gliner</c> (tiny random checkpoints with and
-/// without LSTM / projection / <c>embed_ent_token</c>, urchade/gliner_small-v2.1 and gliner_multi-v2.1 with the tokenizers of
-/// microsoft/deberta-v3-small / mdeberta-v3-base in the sibling folders <c>deberta-v3-small</c> / <c>mdeberta-v3-base</c>); skipped when a
-/// model is missing.
+/// without LSTM / projection / <c>embed_ent_token</c>, urchade/gliner_small-v2.1, -medium, -large and gliner_multi-v2.1 with the tokenizers of
+/// microsoft/deberta-v3-small / -base / -large / mdeberta-v3-base in the sibling folders named like those repositories); skipped when a
+/// model is missing. Bi-encoders (issue #832): tiny-random-gliner-bi (its label tokenizer in <c>labels_tokenizer</c>) and
+/// knowledgator/gliner-bi-small-v1.0 (label encoder sentence-transformers/all-MiniLM-L6-v2 in the sibling folder <c>all-MiniLM-L6-v2</c>), with
+/// the label encoder's tokens and the type embeddings checked too.
 /// </summary>
 public class GlinerTests
 {
@@ -20,6 +22,16 @@ public class GlinerTests
         { "tiny-random-gliner-noent", "cpu" }, { "tiny-random-gliner-noent", "vulkan" },
         { "gliner_small-v2.1", "cpu" }, { "gliner_small-v2.1", "vulkan" },
         { "gliner_multi-v2.1", "cpu" }, { "gliner_multi-v2.1", "vulkan" },
+        { "gliner_medium-v2.1", "cpu" }, { "gliner_medium-v2.1", "vulkan" },
+        { "gliner_large-v2.1", "cpu" }, { "gliner_large-v2.1", "vulkan" },
+        { "tiny-random-gliner-bi", "cpu" }, { "tiny-random-gliner-bi", "vulkan" }, { "tiny-random-gliner-bi.slm", "cpu" },
+        { "gliner-bi-small-v1.0", "cpu" }, { "gliner-bi-small-v1.0", "vulkan" },
+    };
+
+    public static TheoryData<string, string> BiEncoders => new()
+    {
+        { "tiny-random-gliner-bi", "cpu" }, { "tiny-random-gliner-bi", "vulkan" }, { "tiny-random-gliner-bi.slm", "cpu" },
+        { "gliner-bi-small-v1.0", "cpu" }, { "gliner-bi-small-v1.0", "vulkan" },
     };
 
     private static readonly Dictionary<(string, string), (TaskModel Model, IEntityExtractor Client)> s_loaded = [];
@@ -126,6 +138,86 @@ public class GlinerTests
                 }
             }
         }
+    }
+
+    [Theory, MemberData(nameof(BiEncoders))]
+    public void Bi_encoder_label_tokens_and_type_embeddings_match_gliner(string model, string device)
+    {
+        Env.RequireModel(Path(model));
+        var reference = Env.Reference("gliner-" + model.Replace(".slm", "", StringComparison.Ordinal));
+        var client = Load(model, device);
+        Assert.True(((IEntityExtractor)client).PrecomputesEntityTypes);
+        double worst = 0;
+        foreach (var c in reference.GetProperty("cases").EnumerateArray())
+        {
+            var labels = c.GetProperty("labels").EnumerateArray().Select(l => l.GetString()!).ToList();
+            var expectedTokens = c.GetProperty("label_tokens").EnumerateArray().Select(Env.Ints).ToList();
+            for (int i = 0; i < labels.Count; i++)
+            {
+                Assert.Equal(expectedTokens[i], client.LabelTokens(labels[i]));
+            }
+
+            var expected = c.GetProperty("label_embeddings").EnumerateArray().Select(Env.Floats).ToList();
+            var actual = client.TypeEmbeddings(labels);
+            int width = expected[0].Length;
+            Assert.Equal(labels.Count * width, actual.Length);
+            float scale = Math.Max(1f, expected.SelectMany(e => e).Select(MathF.Abs).Max());
+            for (int i = 0; i < labels.Count; i++)
+            {
+                for (int d = 0; d < width; d++)
+                {
+                    double error = Math.Abs(actual[i * width + d] - expected[i][d]) / scale;
+                    worst = Math.Max(worst, error);
+                    Assert.True(error <= Tolerance(device), $"{labels[i]}[{d}]: {actual[i * width + d]} vs {expected[i][d]}");
+                }
+            }
+        }
+
+        Env.Summary[$"gliner {model} {device} type embeddings"] = $"{worst:E2}";
+    }
+
+    [Fact]
+    public async Task Prepared_entity_types_give_the_same_entities()
+    {
+        Env.RequireModel(Path("tiny-random-gliner-bi"));
+        IEntityExtractor client = Load("tiny-random-gliner-bi", "cpu");
+        var ct = TestContext.Current.CancellationToken;
+        string[] types = ["person", "organization", "location", "date"];
+        var prepared = await client.PrepareEntityTypesAsync(types, ct);
+        Assert.True(prepared.HasEmbeddings);
+        Assert.Equal(types, prepared.Names);
+        string[] texts = ["Apple Inc. hired Tim Cook as CEO in 2011; the company is based in Cupertino, California.", "no entities here at all"];
+        var options = new EntityExtractionOptions { Threshold = 0.3f, Flat = false };
+        var named = await client.ExtractAsync(texts, types, options, ct);
+        var cached = await client.ExtractAsync(texts, prepared, options, ct);
+        for (int i = 0; i < texts.Length; i++)
+        {
+            Assert.Equal(named[i].Entities, cached[i].Entities);
+        }
+
+        // Batched with other types (the embedding of a type does not depend on its neighbours) and in another order.
+        ((EntityExtractorClient)client).ClearTypeCache();
+        var batched = ((EntityExtractorClient)client).TypeEmbeddings(["city", "date", "person", "money"]);
+        int width = prepared.Width;
+        Assert.Equal(prepared.Embeddings!.AsSpan(3 * width, width).ToArray(), batched.AsSpan(width, width).ToArray(), new ToleranceComparer(1e-5f));
+        Assert.Equal(prepared.Embeddings!.AsSpan(0, width).ToArray(), batched.AsSpan(2 * width, width).ToArray(), new ToleranceComparer(1e-5f));
+
+        // Uni-encoder models prepare names only.
+        if (File.Exists(System.IO.Path.Combine(Path("tiny-random-gliner"), "gliner_config.json")))
+        {
+            IEntityExtractor uni = Load("tiny-random-gliner", "cpu");
+            Assert.False(uni.PrecomputesEntityTypes);
+            var names = await uni.PrepareEntityTypesAsync(types, ct);
+            Assert.False(names.HasEmbeddings);
+            Assert.Equal((await uni.ExtractAsync(texts, types, options, ct))[0].Entities, (await uni.ExtractAsync(texts, names, options, ct))[0].Entities);
+        }
+    }
+
+    private sealed class ToleranceComparer(float tolerance) : IEqualityComparer<float>
+    {
+        public bool Equals(float x, float y) => Math.Abs(x - y) <= tolerance * Math.Max(1f, Math.Abs(y));
+
+        public int GetHashCode(float obj) => 0;
     }
 
     [Fact]

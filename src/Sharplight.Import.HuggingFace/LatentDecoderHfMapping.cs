@@ -7,7 +7,7 @@ namespace Sharplight.Import.HuggingFace;
 /// <summary>
 /// Hugging Face checkpoints with multi-head latent attention → canonical <c>latent_decoder</c> (vocabulary documented on
 /// <c>LatentDecoderAdapter</c>): <c>deepseek_v2</c>, <c>deepseek_v3</c> / <c>kimi_k2</c>, <c>glm4_moe_lite</c> (GLM-4.7-Flash),
-/// <c>minicpm3</c>, <c>hy_v4</c> (Hunyuan v4, <c>LatentDecoderHfMapping.HyV4.cs</c>), <c>hy_v4_flash</c> (Hy4-flash, <c>LatentDecoderHfMapping.HyV4Flash.cs</c>), <c>glm5_next</c> (GLM-5.3-Flash, <c>LatentDecoderHfMapping.Glm5Next.cs</c>), <c>xing4_0</c> (Xing4.0, <c>LatentDecoderHfMapping.Xing40.cs</c>), <c>gigachat4</c> (GigaChat4, <c>LatentDecoderHfMapping.GigaChat4.cs</c>) and <c>mistral4</c> (softmax routing over groups scored by their two best experts, Llama-4-style query temperature). The combined <c>kv_b_proj</c> is split into the per-head absorbed key/value up-projections; per-expert
+/// <c>minicpm3</c>, <c>hy_v4</c> (Hunyuan v4, <c>LatentDecoderHfMapping.HyV4.cs</c>), <c>hy_v4_flash</c> (Hy4-flash, <c>LatentDecoderHfMapping.HyV4Flash.cs</c>), <c>glm5_next</c> (GLM-5.3-Flash, <c>LatentDecoderHfMapping.Glm5Next.cs</c>), <c>xing4_0</c> (Xing4.0, <c>LatentDecoderHfMapping.Xing40.cs</c>), <c>gigachat4</c> (GigaChat4, <c>LatentDecoderHfMapping.GigaChat4.cs</c>), <c>mistral_large4</c> (Mistral Large 4, also in Mistral's native tensor names, <c>LatentDecoderHfMapping.MistralLarge4.cs</c>) and <c>mistral4</c> (softmax routing over groups scored by their two best experts, Llama-4-style query temperature). The combined <c>kv_b_proj</c> is split into the per-head absorbed key/value up-projections; per-expert
 /// tensors are stacked; multi-token-prediction layers (after <c>num_hidden_layers</c>) map like decoder layers below
 /// <c>mtp.layers.{j}.</c>, with their NextN tensors (<see cref="HfNextnTensors"/>).
 /// </summary>
@@ -18,7 +18,7 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
 
     /// <inheritdoc/>
     public IReadOnlyList<string> ModelTypes { get; } =
-        ["deepseek_v2", "deepseek_v3", "kimi_k2", "glm4_moe_lite", "minicpm3", "mistral4", "hy_v4", "kimi_linear", "bailing_hybrid", "deepseek_v32", "glm_moe_dsa", "glm5_next", "glm5_next_text", "xing4_0", "kimi_k3", "kimi_k31", "hy_v4_flash", "raon1_mini", "raon1_nano", "gigachat4"];
+        ["deepseek_v2", "deepseek_v3", "kimi_k2", "glm4_moe_lite", "minicpm3", "mistral4", "hy_v4", "kimi_linear", "bailing_hybrid", "deepseek_v32", "glm_moe_dsa", "glm5_next", "glm5_next_text", "xing4_0", "kimi_k3", "kimi_k31", "hy_v4_flash", "raon1_mini", "raon1_nano", "gigachat4", "mistral_large4", "mistral_large4_text"];
 
     /// <inheritdoc/>
     public IEnumerable<string> Validate(HfConfig config) => IsHyV4Flash(config) ? ValidateHyV4Flash(config) : IsGigaChat4(config) ? ValidateGigaChat4(config) : [];
@@ -113,6 +113,10 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
         {
             AddGigaChat4HyperParameters(md, a, c);
         }
+        else if (IsMistralLarge4(c))
+        {
+            AddMistralLarge4HyperParameters(md, a, c);
+        }
         else if (HasIndexer(c) && !IsGlm5Next(c))
         {
             md[a + "attention.indexer.token_budget"] = c.Int("index_topk");
@@ -128,7 +132,7 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
     /// <c>AddHyV4HyperParameters</c>).
     /// </summary>
     private static bool HasIndexer(HfConfig c) => c.ModelType is "deepseek_v32" or "glm_moe_dsa" || IsGlm5Next(c) || (IsKimiK3(c) && DsaConfig(c) is not null)
-        || (IsGigaChat4(c) && c.GetInt("index_topk") is not null);
+        || (IsGigaChat4(c) && c.GetInt("index_topk") is not null) || IsMistralLarge4(c);
 
     /// <summary>The DSA indexer tensors below <c>self_attn.indexer.</c>, HF suffix to canonical suffix (norm and head weights in f32).</summary>
     private static readonly Dictionary<string, string> s_indexerTensors = new(StringComparer.Ordinal)
@@ -140,6 +144,10 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
         ["weights_proj.weight"] = "attention.indexer.head_weights.weight",
         ["index_kpool_compress_gate"] = "attention.indexer.pool_gate.weight",       // GLM-5.3 k-pool indexer
         ["index_kpool_compress_ape"] = "attention.indexer.pool_position.weight",
+        ["q_input_norm.weight"] = "attention.indexer.q_norm.weight",                  // Mistral Large 4: LayerNorm'ed query input and SSMax
+        ["q_input_norm.bias"] = "attention.indexer.q_norm.bias",
+        ["softmax_scaling.scale"] = "attention.indexer.ssmax.weight",
+        ["softmax_scaling.bias"] = "attention.indexer.ssmax.bias",
     };
 
     /// <summary>
@@ -263,8 +271,9 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
     {
         string modelType = c.ModelType ?? "";
         string topkMethod = c.GetString("topk_method") ?? (modelType == "deepseek_v2" ? "greedy" : "noaux_tc");
-        bool sigmoid = (c.GetString("scoring_func") ?? (modelType is "deepseek_v2" or "mistral4" ? "softmax" : "sigmoid")) == "sigmoid";
-        bool normalize = c.GetBool("norm_topk_prob", "moe_renormalize") ?? false;
+        bool sigmoid = (c.GetString("scoring_func") ?? (modelType is "deepseek_v2" or "mistral4" || IsMistralLarge4(c) ? "softmax" : "sigmoid")) == "sigmoid";
+        // Mistral Large 4's router always normalizes the selected weights (MistralLarge4TextTopkRouter).
+        bool normalize = c.GetBool("norm_topk_prob", "moe_renormalize") ?? IsMistralLarge4(c);
         double scale = c.GetDouble("routed_scaling_factor") ?? 1.0;
         md[a + "moe.expert_count"] = experts;
         md[a + "moe.expert_used_count"] = c.Int("num_experts_per_tok", "num_experts_per_token");
@@ -322,6 +331,7 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
         var raonMhc = new Dictionary<string, Dictionary<string, WeightInfo>>(StringComparer.Ordinal);
         var engram = new Dictionary<int, Dictionary<string, WeightInfo>>();
         int layers = c.Int("num_hidden_layers");
+        WeightInfo? lerope = null;
         foreach (var (fullName, tensor) in tensors.OrderBy(p => p.Key, StringComparer.Ordinal))
         {
             var w = tensor.ToWeightInfo();
@@ -367,9 +377,15 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            // Kimi K3: the text model below language_model.
-            if ((IsKimiK3(c) ? KimiK3TextName(fullName) : fullName) is not { } name)
+            // Kimi K3: the text model below language_model; Mistral Large 4: native names translated, tower and drafter skipped.
+            if ((IsKimiK3(c) ? KimiK3TextName(fullName) : IsMistralLarge4(c) ? MistralLarge4TextName(fullName) : fullName) is not { } name)
             {
+                continue;
+            }
+
+            if (IsMistralLarge4(c) && name == MistralLarge4Alpha)
+            {
+                lerope = w;
                 continue;
             }
 
@@ -433,6 +449,10 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
             {
                 continue;
             }
+            else if (IsMistralLarge4(c) && layer < layers && TryMapMistralLarge4Layer(c, layer, prefix, suffix, w, collector))
+            {
+                continue;
+            }
             else if ((HasIndexer(c) || IsHyV4(c)) && TryMapIndexer(prefix, suffix, w, collector))
             {
                 continue;
@@ -465,7 +485,15 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
         AddJoinedConvolutions(convolutions, collector);
         AddResidualScores(residualScores, collector);
         AddRaonMhcModules(raonMhc, collector);
-        AddRopeFactors(c, collector);
+        if (IsMistralLarge4(c))
+        {
+            AddMistralLarge4RopeFactors(c, lerope, collector);
+        }
+        else
+        {
+            AddRopeFactors(c, collector);
+        }
+
         collector.ThrowIfUnmapped(c.ModelType);
         return collector.Weights;
     }

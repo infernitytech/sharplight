@@ -18,6 +18,7 @@ internal static class HfArchitectureMappings
         Register(table, new Qwen35HfMapping());
         Register(table, new Qwen3VlHfMapping());
         Register(table, new Qwen2VlHfMapping());
+        Register(table, new Qwen25OmniHfMapping());
         Register(table, new PaddleOcrVlHfMapping());
         Register(table, new DeepseekOcrHfMapping());
         Register(table, new Glm4vHfMapping());
@@ -47,6 +48,7 @@ internal static class HfArchitectureMappings
         Register(table, new DeepseekV4HfMapping());
         Register(table, new Eagle3HfMapping());
         Register(table, new DflashHfMapping());
+        Register(table, new MistralDsparkHfMapping());
         Register(table, new Gemma4AssistantHfMapping());
         Register(table, new PaliGemmaHfMapping());
         Register(table, new VisualRetrievalHfMapping());

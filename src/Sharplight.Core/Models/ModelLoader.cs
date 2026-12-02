@@ -35,7 +35,7 @@ public sealed class ModelLoader
     /// <summary>The model architectures this loader builds.</summary>
     public ArchitectureCatalog Architectures { get; }
 
-    /// <summary>Opens a primary model plus auxiliary sources (see <see cref="ModelImporterCatalog.OpenSet"/>).</summary>
+    /// <summary>Opens a primary model plus auxiliary sources (see <see cref="M:Sharplight.Models.ModelImporterCatalog.OpenSet(System.String,System.Collections.Generic.IEnumerable{System.Collections.Generic.KeyValuePair{System.String,System.String}})"/>).</summary>
     /// <param name="path">The primary model file or directory.</param>
     /// <param name="auxiliary">Auxiliary files by role, or <see langword="null"/> for none.</param>
     /// <returns>The opened sources.</returns>
@@ -96,6 +96,7 @@ public sealed class ModelLoader
         var reading = new LoadProgressCounter(progress, LoadStage.Reading, 1, path);
         var sources = Open(path, auxiliary);
         reading.Complete();
+        ModelFileFragmentation.StartCheck(path, auxiliary, log);
         return Load(sources, adapter, progress, log, cancellationToken, transformSources);
     }
 

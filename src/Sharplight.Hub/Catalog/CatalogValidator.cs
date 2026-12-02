@@ -11,7 +11,7 @@ public static partial class CatalogValidator
     /// <summary>The task kinds an entry may have.</summary>
     public static IReadOnlyList<string> Kinds { get; } =
     [
-        ModelKinds.TextGeneration, ModelKinds.SpeechRecognition, ModelKinds.SpeechSynthesis, ModelKinds.ImageGeneration, ModelKinds.VideoGeneration, ModelKinds.VideoEnhancement,
+        ModelKinds.TextGeneration, ModelKinds.SpeechRecognition, ModelKinds.SpeechSynthesis, ModelKinds.SpeechToSpeech, ModelKinds.ImageGeneration, ModelKinds.VideoGeneration, ModelKinds.VideoEnhancement,
         ModelKinds.ImageClassification, ModelKinds.ImageEmbedding, ModelKinds.ObjectDetection, ModelKinds.ImageSegmentation,
         ModelKinds.SemanticSegmentation, ModelKinds.DepthEstimation, ModelKinds.Ocr, ModelKinds.ImageUpscaling, ModelKinds.AudioCodec,
         ModelKinds.VoiceActivity, ModelKinds.AudioSeparation, ModelKinds.AudioEmbedding, ModelKinds.MusicGeneration, ModelKinds.AudioGeneration, ModelKinds.TimeSeriesForecasting, EmbeddingsKind, RerankerKind,
@@ -199,6 +199,19 @@ public static partial class CatalogValidator
             }
 
             ValidateFiles($"companion {companion.Id}", companion, Problem);
+            if (companion.IntoVariantFolder && companion.BesideVariantFolder)
+            {
+                Problem($"companion {companion.Id}: intoVariantFolder and besideVariantFolder exclude each other");
+            }
+
+            foreach (var variant in entry.Variants.Where(variant => companion.BesideVariantFolder && variant.Companions.Contains(companion.Id)))
+            {
+                if (string.Equals(RepoPath.Name(companion.Repository), RepoPath.Name(variant.Repository), StringComparison.OrdinalIgnoreCase))
+                {
+                    Problem($"companion {companion.Id}: its folder beside variant {variant.Id} would have the variant folder's name");
+                }
+            }
+
             foreach (var variant in entry.Variants.Where(variant => companion.IntoVariantFolder && variant.Companions.Contains(companion.Id)))
             {
                 foreach (var file in companion.Files.Where(file => variant.Files.Any(own => string.Equals(own.Path, file.Path, StringComparison.OrdinalIgnoreCase))))

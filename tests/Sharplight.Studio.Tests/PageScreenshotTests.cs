@@ -42,6 +42,7 @@ public sealed class PageScreenshotTests
         }),
         ("transcribe", (model, _) => model.NavigateAsync(model.Transcribe)),
         ("speak", (model, _) => model.NavigateAsync(model.Speak)),
+        ("converse", (model, _) => model.NavigateAsync(model.Converse)),
         ("search", (model, _) => model.NavigateAsync(model.Search)),
         ("audio", (model, _) => model.NavigateAsync(model.Audio)),
         ("image", (model, _) => model.NavigateAsync(model.Image)),
@@ -53,6 +54,30 @@ public sealed class PageScreenshotTests
         {
             await model.NavigateAsync(model.ThreeD);
             model.ThreeD.Show(Fakes.FakeMeshGenerator.Torus(96, 48).WithNormals(), "torus");
+        }),
+        ("3d-tracks", async (model, window) =>
+        {
+            await model.NavigateAsync(model.ThreeD);
+            var torus = Fakes.FakeMeshGenerator.Torus(96, 48);
+            var cloud = new Sharplight.ThreeD.Mesh3D(torus.Positions, ReadOnlyMemory<int>.Empty, torus.Colors);
+            var queries = ViewModels.ThreeD.TrackDrawing.Grid(160, 120, 3);
+            ViewModels.ThreeD.TrackViewViewModel View(int v)
+            {
+                var track = new Sharplight.ThreeD.TrackedPoints(queries.ToArray(), queries.Select(q => q + new System.Numerics.Vector2(8 * v, 3 * v)).ToArray(),
+                    queries.Select((_, i) => v > 0 && i % 4 == 0 ? 0.2f : 0.9f).ToArray(), queries.Select((_, i) => v > 0 && i % 3 == 1 ? 0.1f : 0.8f).ToArray());
+                return new ViewModels.ThreeD.TrackViewViewModel($"View {v + 1} · view{v}.png", Sharplight.Studio.Services.Imaging.ImageFiles.ToPng(Fakes.FakeImageGenerator.Gradient(160, 120, v)),
+                    160, 120, ViewModels.ThreeD.TrackDrawing.Markers(track), ViewModels.ThreeD.TrackDrawing.Summarize(track));
+            }
+
+            model.ThreeD.Show(cloud, "scene", [View(0), View(1), View(2)],
+                [.. Enumerable.Range(0, 9).Select(i => new ViewModels.ThreeD.MeshMarker(cloud.Position(i * 120), ViewModels.ThreeD.TrackDrawing.ColorOf(i)))]);
+            // The tracks sit under the viewer: scroll the workspace down to them.
+            await HeadlessApp.WaitForAsync(window, () => window.GetVisualDescendants().OfType<Controls.TrackPointsView>().Any(view => view.Markers is { Count: > 0 }));
+            window.UpdateLayout();
+            var scroller = window.GetVisualDescendants().OfType<ThreeDPage>().Single().GetVisualDescendants().OfType<Avalonia.Controls.ScrollViewer>()
+                .MaxBy(viewer => viewer.Extent.Height - viewer.Viewport.Height)!;
+            scroller.ScrollToEnd();
+            window.UpdateLayout();
         }),
         ("tasks", (model, _) => model.NavigateAsync(model.Tasks)),
         ("server", (model, _) => model.NavigateAsync(model.Server)),
@@ -356,7 +381,8 @@ public sealed class PageScreenshotTests
         Assert.True(sink.Messages.Count == 0, string.Join("\n", sink.Messages.Distinct()));
     });
 
-    private static readonly string[] s_audioModelStates = ["audio-music-ace-step", "speak-vibevoice-script", "speak-csm-script", "speak-omnivoice-design", "transcribe-speakers", "speak-license-notice"];
+    private static readonly string[] s_audioModelStates = ["audio-music-ace-step", "speak-vibevoice-script", "speak-csm-script", "speak-omnivoice-design", "transcribe-speakers", "speak-license-notice", "converse-live",
+        "converse-reply"];
 
     public static TheoryData<string, string, int> AudioModelCases
     {
@@ -378,7 +404,10 @@ public sealed class PageScreenshotTests
         }
     }
 
-    /// <summary>The pages of the audio models of 2026-11-19: ACE-Step music with lyrics, VibeVoice and CSM scripts with a voice per speaker, OmniVoice languages and voice design, diarized transcripts and the licence notice.</summary>
+    /// <summary>
+    /// The pages of the audio models of 2026-11-19: ACE-Step music with lyrics, VibeVoice and CSM scripts with a voice per speaker, OmniVoice languages and voice design, diarized
+    /// transcripts and the licence notice; and the Converse page (#871) in a live conversation and with a reply that fell behind real time.
+    /// </summary>
     [Theory]
     [MemberData(nameof(AudioModelCases))]
     public Task AudioModelPage_RendersWithoutBindingErrorsOrClippedControls(string state, string theme, int width) => HeadlessApp.RunAsync(async () =>
@@ -465,6 +494,42 @@ public sealed class PageScreenshotTests
                     break;
                 }
 
+                case "converse-live":
+                {
+                    // Mid-conversation: the microphone open, the model's first words shown, its next update held back.
+                    var conversation = new Fakes.FakeSpeechConversation("moshiko") { Hold = new TaskCompletionSource() };
+                    var model = new Fakes.FakeModel("moshiko") { Kind = ModelKinds.SpeechToSpeech };
+                    model.Clients[typeof(Sharplight.Speech.ISpeechConversation)] = conversation;
+                    rig.Services.Runtime.Add(model);
+                    viewModel.OpenKind(ModelKinds.SpeechToSpeech, model);
+                    await HeadlessApp.RenderAsync(window);
+                    viewModel.Converse.RunCommand.Execute(null);
+                    await HeadlessApp.WaitForAsync(window, () => rig.Services.Audio.LastStream is not null && viewModel.Converse.IsTalking);
+                    rig.Services.Audio.LastStream!.Speak(1.0);
+                    await HeadlessApp.WaitForAsync(window, () => viewModel.Converse.HasText);
+                    Assert.True(viewModel.Converse.IsTalking);
+                    break;
+                }
+
+                case "converse-reply":
+                {
+                    // A clip answered on a device slower than real time: the reply, its text and the warning.
+                    var conversation = new Fakes.FakeSpeechConversation("moshiko") { UpdateDelay = TimeSpan.FromSeconds(0.6) };
+                    var model = new Fakes.FakeModel("moshiko") { Kind = ModelKinds.SpeechToSpeech };
+                    model.Clients[typeof(Sharplight.Speech.ISpeechConversation)] = conversation;
+                    rig.Services.Runtime.Add(model);
+                    viewModel.OpenKind(ModelKinds.SpeechToSpeech, model);
+                    string clip = rig.Services.Directory + "/hello.wav";
+                    Sharplight.Audio.WavFile.Write(clip, new Sharplight.Audio.AudioBuffer(new float[3200], 16000));
+                    await viewModel.Converse.SetAudioAsync(clip);
+                    viewModel.Converse.Panel.Apply(new Dictionary<string, string> { ["listen"] = "0" });
+                    viewModel.Converse.RunCommand.Execute(null);
+                    await viewModel.Converse.Queue.Items.Single().Completion;
+                    await HeadlessApp.WaitForAsync(window, () => viewModel.Converse.HasResult && viewModel.Converse.IsFallingBehind);
+                    Assert.True(viewModel.Converse.IsFallingBehind);
+                    break;
+                }
+
                 case "transcribe-speakers":
                 {
                     var recognizer = new Fakes.FakeRecognizer();
@@ -496,6 +561,7 @@ public sealed class PageScreenshotTests
         }
         finally
         {
+            viewModel.Converse.CancelCommand.Execute(null);
             window.Close();
             Dispatcher.UIThread.RunJobs();
             Logger.Sink = null;
@@ -504,8 +570,12 @@ public sealed class PageScreenshotTests
         Assert.True(sink.Messages.Count == 0, string.Join("\n", sink.Messages.Distinct()));
     });
 
-    /// <summary>Everything except sliders (their template overlaps the row's caption by design) and bare text (its line boxes overlap by a pixel or two).</summary>
-    private static bool IsChecked(Avalonia.Visual visual) => visual is not (Avalonia.Controls.Slider or Avalonia.Controls.TextBlock);
+    /// <summary>
+    /// Everything except sliders (their template overlaps the row's caption by design), bare text (its line boxes overlap by a pixel or two) and the sliding
+    /// indicators of an indeterminate progress bar (animated across and out of the track while a run is live: the Converse page's live conversation).
+    /// </summary>
+    private static bool IsChecked(Avalonia.Visual visual) => visual is not (Avalonia.Controls.Slider or Avalonia.Controls.TextBlock)
+        && !(visual is Avalonia.Controls.Control { Name: { } name } && name.StartsWith("IndeterminateProgressBarIndicator", StringComparison.Ordinal));
 
     private static async Task ShowDiscoverAsync(MainWindowViewModel model, MainWindow window, Action<HubSearchViewModel> choose)
     {

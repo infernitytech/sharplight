@@ -142,6 +142,24 @@ public static class DflashDraftHead
     /// <summary>Earlier block rows the drafter's convolution reads (kernel size − 1; 0 without one).</summary>
     public static int ConvTaps(ModelSource drafter) => Math.Max(0, drafter.Arch("conv.kernel_size", 0) - 1);
 
+    /// <summary>
+    /// Whether every block row of the drafter sees its anchor's sliding window (llama.cpp's block-uniform DSpark mask: mask embeddings or
+    /// DeepSeek-V4.1's single-pass hyper-connection stages), so the window of the draft graph is widened by the block's other rows
+    /// (<see cref="WellKnown.DraftBlockWindowRows"/>). DeepSeek-V4's stages (llama.cpp <c>graph_dsv4</c>) use the standard per-row mask instead
+    /// (<see cref="RowWindow"/>).
+    /// </summary>
+    public static bool BlockUniformWindow(ModelSource drafter)
+        => drafter.Weight("mask_embedding.weight") is not null
+           || (drafter.Arch("hyper_connections.streams", 0) > 0 && drafter.Arch("hyper_connections.lagged_collapse", false));
+
+    /// <summary>
+    /// Whether the drafter's sliding windows count from each block row's own position (llama.cpp's standard sliding-window mask of a non-causal
+    /// batch: row p sees context key k when p − k &lt; window, and every later block row): DeepSeek-V4's hyper-connection stages without the
+    /// single-pass collapse (<see cref="StandardOps.RowWindowAttribute"/>).
+    /// </summary>
+    public static bool RowWindow(ModelSource drafter)
+        => drafter.Arch("sliding_window", 0) > 0 && drafter.Arch("hyper_connections.streams", 0) > 0 && !drafter.Arch("hyper_connections.lagged_collapse", false);
+
     /// <summary>Candidates per row of the drafter's selector lattice (0 without one).</summary>
     public static int LatticeCandidates(ModelSource drafter) => drafter.Arch("selector.top_k", 0);
 
@@ -178,10 +196,18 @@ public static class DflashDraftHead
             props[WellKnown.DraftTokenMap] = map;
         }
 
+        if (drafter.Arch("sliding_window", 0) > 0 && BlockUniformWindow(drafter))
+        {
+            props[WellKnown.DraftBlockWindowRows] = props[WellKnown.DraftBlockSize];
+        }
+
         return props;
     }
 
-    /// <summary>The drafter's states: a KV cache per layer (a latent cache per layer with latent-attention stages).</summary>
+    /// <summary>
+    /// The drafter's states: a KV cache per layer (a latent cache per layer with latent-attention stages, one K = V row per position with
+    /// hyper-connection stages).
+    /// </summary>
     /// <param name="drafter">The drafter source.</param>
     /// <param name="options">Adapter options of the target (KV cache type).</param>
     public static IReadOnlyList<StateDefinition> States(ModelSource drafter, AdapterOptions options)
@@ -197,6 +223,19 @@ public static class DflashDraftHead
 
         int kvHeads = drafter.Arch<int>("kv_head_count");
         int headDim = drafter.Arch<int>("head_dim");
+        if (drafter.Arch("hyper_connections.streams", 0) > 0)
+        {
+            // DeepSeek-V4 attention: the key row is also the value (CompressedKvAttention at ratio 0).
+            return [.. Enumerable.Range(0, drafter.Arch<int>("layer_count")).Select(il => new StateDefinition
+            {
+                Name = $"dflash.{il}.kv_cache",
+                Type = AdapterOptions.KvRowType(options.KvCacheType, headDim),
+                Shape = new Shape(Dim.Sym(WellKnown.ContextSymbol), 1, headDim),
+                Kind = StateKind.KeyCache,
+                Group = "dflash",
+            })];
+        }
+
         var shape = new Shape(Dim.Sym(WellKnown.ContextSymbol), kvHeads, headDim);
         var type = options.KvCacheTypeFor(headDim);
         var states = new List<StateDefinition>();
@@ -255,7 +294,8 @@ public static class DflashDraftHead
 
             var table = b.TryWeight(D("token_embedding.weight")) ?? b.Weight("token_embedding.weight");
             x = b.Gather(table, tokens, "dflash_embd");
-            if ((b.TryWeight(D("embedding_norm.weight")) ?? (targetEmbeddingNorm is null ? null : b.TryWeight(targetEmbeddingNorm))) is { } embeddingNorm)
+            if (p.HyperConnections is null
+                && (b.TryWeight(D("embedding_norm.weight")) ?? (targetEmbeddingNorm is null ? null : b.TryWeight(targetEmbeddingNorm))) is { } embeddingNorm)
             {
                 x = b.RmsNorm(x, embeddingNorm, p.Eps, "dflash_embd_norm");
             }
@@ -286,7 +326,13 @@ public static class DflashDraftHead
         Value RotateRows(Value t) => b.Emit1("Rope", factors is null ? [t, pos] : [t, pos, factors], rowRope);
         Value? headIds = null;
         b.RuntimeScalar(WellKnown.PastScalar);
-        for (int il = 0; il < p.Layers; il++)
+        Value? collapsed = null;
+        if (p.HyperConnections is not null)
+        {
+            (x, collapsed) = HyperConnectionStages(b, p, x, g!, contextFlag, pos, states);
+        }
+
+        for (int il = 0; il < p.Layers && p.HyperConnections is null; il++)
         {
             using var _ = b.Group($"dflash.layers.{il}");
             string l = $"layers.{il}.";
@@ -406,7 +452,7 @@ public static class DflashDraftHead
 
         using (b.Group("output"))
         {
-            var normed = b.RmsNorm(x, b.Weight(D("output_norm.weight")), p.Eps, "dflash_result_norm");
+            var normed = b.RmsNorm(collapsed ?? x, b.Weight(D("output_norm.weight")), p.Eps, "dflash_result_norm");
             var rows = b.Gather(normed, outRows, "selected_rows");
             var head = b.TryWeight(D("lm_head.weight")) ?? b.TryWeight("lm_head.weight") ?? b.Weight("token_embedding.weight");
             var logits = b.MatMul(rows, head, "dflash_logits");
@@ -429,7 +475,9 @@ public static class DflashDraftHead
                     logits = b.Scale(b.Unary("Tanh", b.Scale(logits, 1f / p.Softcap)), p.Softcap);
                 }
 
-                b.Output(WellKnown.LogitsOutput, Markov(b, p, logits, rows, features, hiddenIn, outRows));
+                // The hyper-connection stages' confidence head reads the collapsed state before the output norm (llama.cpp t_embd).
+                var confidenceRows = collapsed is null ? rows : b.Gather(collapsed, outRows, "dspark_confidence_rows");
+                b.Output(WellKnown.LogitsOutput, Markov(b, p, logits, rows, features, hiddenIn, outRows, confidenceRows));
             }
             else
             {
@@ -441,6 +489,132 @@ public static class DflashDraftHead
     }
 
     private static string D(string name) => WeightPrefix + name;
+
+    /// <summary>
+    /// The drafter's context pass (<see cref="WellKnown.DraftContextGraph"/>): per layer the keys and values that <see cref="Build"/> writes for
+    /// context rows — rope(k_norm(wk · g)) and wv · g of the fused features g = context_norm(fc(features)), or with per-layer context (DSpark)
+    /// those of the layer's own mix of the taps through its context projections — written to the same <paramref name="states"/>, without the
+    /// layers' attention, MLP and LM head, whose results the draft graph discards for context rows (llama.cpp's injection pass). Its input is
+    /// the target features alone ([T, F]). Null for drafters whose context rows run through their stages (latent attention, hyper-connections).
+    /// </summary>
+    /// <param name="drafter">The drafter checkpoint.</param>
+    /// <param name="weights">Weight lookup (the drafter's weights under <see cref="WeightPrefix"/>).</param>
+    /// <param name="targetHidden">The target's hidden size.</param>
+    /// <param name="positionAxes">Position axes of the target's decode graph (only the first is used).</param>
+    /// <param name="states">The drafter's states (<see cref="States"/>), the same objects as <see cref="Build"/>'s.</param>
+    public static ComputeGraph? BuildContext(ModelSource drafter, Func<string, WeightInfo?> weights, int targetHidden, int positionAxes,
+        IReadOnlyList<StateDefinition> states)
+    {
+        var p = new DflashParameters(drafter, targetHidden);
+        if (p.LatentRank > 0 || p.HyperConnections is not null)
+        {
+            return null;
+        }
+
+        var b = new GraphBuilder(WellKnown.DraftContextGraph, weights);
+        var T = Dim.Sym(WellKnown.TokenSymbol);
+        var features = b.Input("hidden_states", InputRole.HiddenStates, DataType.F32, new Shape(T, p.Features));
+        var positions = b.Input("positions", InputRole.Positions, DataType.I32, new Shape(T, positionAxes));
+        var outRows = b.Input("output_rows", InputRole.OutputRows, DataType.I32, new Shape(Dim.Sym("R")));
+        var pos = positionAxes == 1 ? positions : b.Slice(positions, 1, 0, 1);
+        var rope = Attributes.From(("dims", (long)p.RopeDims), ("base", p.RopeBase), ("style", p.RopeStyle));
+        if (p.RopeAttentionScale != 1f)
+        {
+            rope = rope.With("attn_factor", p.RopeAttentionScale);
+        }
+
+        var factors = b.TryWeight(D("rope.freq_factors"));
+        Value Rotate(Value t) => b.Emit1("Rope", factors is null ? [t, pos] : [t, pos, factors], rope);
+        Value? g = null;
+        if (!p.LayerContext)
+        {
+            using var _ = b.Group("input");
+            g = b.RmsNorm(b.Linear(features, D("fc.weight"), name: "dflash_fc"), b.Weight(D("context_norm.weight")), p.Eps, "dflash_context");
+        }
+
+        for (int il = 0; il < p.Layers; il++)
+        {
+            using var _ = b.Group($"dflash.layers.{il}");
+            string l = $"layers.{il}.";
+            Value k, v;
+            if (g is not null)
+            {
+                k = b.RmsNorm(b.Reshape(b.Linear(g, D(l + "attention.k.weight"), name: $"dflash_k_{il}"), 0, p.KvHeads, p.HeadDim),
+                    b.Weight(D(l + "attention.k_norm.weight")), p.Eps);
+                v = b.Reshape(b.Linear(g, D(l + "attention.v.weight"), name: $"dflash_v_{il}"), 0, p.KvHeads, p.HeadDim);
+            }
+            else
+            {
+                var c = b.RmsNorm(Mix(b, p, features, D(l + "context.mix")), b.Weight(D(l + "context.norm.weight")), p.Eps, $"dspark_context_{il}");
+                k = b.RmsNorm(b.Reshape(b.Linear(c, D(l + "attention.context_k.weight"), name: $"dspark_k_ctx_{il}"), 0, p.KvHeads, p.HeadDim),
+                    b.Weight(D(l + "attention.context_k_norm.weight")), p.Eps);
+                v = b.Reshape(b.Linear(c, D(l + "attention.context_v.weight"), name: $"dspark_v_ctx_{il}"), 0, p.KvHeads, p.HeadDim);
+            }
+
+            b.CacheWrite(b.State(states[2 * il]), Rotate(k));
+            b.CacheWrite(b.State(states[(2 * il) + 1]), v);
+        }
+
+        using (b.Group("output"))
+        {
+            // A placeholder output (graphs need one): the decoder skips its download.
+            b.Output(WellKnown.LogitsOutput, b.Gather(b.Slice(features, 1, 0, 1), outRows, "dflash_context_rows"));
+        }
+
+        return b.Build();
+    }
+
+    /// <summary>
+    /// DSpark's DeepSeek-V4 / V4.1 stages (llama.cpp <c>graph_dsv4</c> / <c>graph_dsv41</c>) over the embeddings x [T, H]: the rows run on
+    /// <see cref="DflashParameters.HyperConnections"/> streams through attention (<see cref="CompressedKvAttention"/> at ratio 0, non-causal, on
+    /// a = n + flag·(g − n), so context rows cache rope(kv_norm(kv · g))) and routed experts with a shared expert, each on a collapse of the
+    /// streams merged back by its expansion and mixing weights. Returns the streams and their final collapse [T, H] (the learned
+    /// <c>output_hc</c> head, or with the single-pass collapse the last FFN module's collapse weights).
+    /// </summary>
+    private static (Value Streams, Value Collapsed) HyperConnectionStages(GraphBuilder b, DflashParameters p, Value x, Value g, Value contextFlag,
+        Value pos, IReadOnlyList<StateDefinition> states)
+    {
+        var hc = p.HyperConnections!;
+        int hidden = p.Hidden;
+        var options = new CompressedKvAttentionOptions(new int[p.Layers], p.Window > 0 ? p.AttentionWindow : 0, 0, p.OutputGroups, p.RopeBase,
+            [.. Enumerable.Range(0, p.Layers)], [.. Enumerable.Repeat(-1, p.Layers)], -1, 0, 0, p.QueryNorm);
+        var attention = new CompressedKvAttention(options, p.Heads, p.RopeDims, p.Eps);
+        var groupIds = LatentAttention.HeadIndices(b, pos, p.OutputGroups, "_dflash_groups");
+        var ropeAttributes = Attributes.From(("dims", (long)p.RopeDims), ("base", p.RopeBase), ("style", p.RopeStyle));
+        Value Rotate(Value t, Value positions) => b.Emit1("Rope", [t, positions], ropeAttributes);
+        var shared = new CompressedKvShared();
+        x = StreamHyperConnections.Expand(b, x, hc.Streams);
+        Value? lagged = null;
+        for (int il = 0; il < p.Layers; il++)
+        {
+            using var _ = b.Group($"dflash.layers.{il}");
+            string l = D($"layers.{il}.");
+            var (attentionPre, post, mixing) = StreamHyperConnections.Weigh(b, x, l + "attention_hc.", hc);
+            var input = !hc.LaggedCollapse ? StreamHyperConnections.Apply(b, x, attentionPre, hc, hidden, $"{l}attention_hc.input")
+                : lagged is null ? StreamHyperConnections.Stream(b, x, 0, hidden)
+                : StreamHyperConnections.Apply(b, x, lagged, hc, hidden, $"{l}attention_hc.input");
+            var n = b.RmsNorm(input, b.Weight(l + "input_norm.weight"), p.Eps, $"dflash_noise_norm_{il}");
+            var a = b.Add(n, b.Mul(contextFlag, b.Binary("Sub", g, n)), $"dflash_attn_input_{il}");
+            var o = attention.Build(b, a, l, il, new CompressedKvLayerStates(states[il], null, null, null, null), pos, groupIds, Rotate, shared,
+                causal: p.Causal, rowWindow: p.RowWindow);
+            x = StreamHyperConnections.Merge(b, x, o, post, mixing, hc, hidden, $"dflash_attn_residual_{il}");
+
+            (var mlpPre, post, mixing) = StreamHyperConnections.Weigh(b, x, l + "mlp_hc.", hc);
+            // Single pass (V4.1): the FFN reads the attention module's collapse weights, its own collapse the next layer's attention input.
+            var f = b.RmsNorm(StreamHyperConnections.Apply(b, x, hc.LaggedCollapse ? attentionPre : mlpPre, hc, hidden, $"{l}mlp_hc.input"),
+                b.Weight(l + "post_attention_norm.weight"), p.Eps, $"dflash_ffn_norm_{il}");
+            lagged = mlpPre;
+            var m = MoeBlock.Build(b, f, l, "mlp.", p.Moe!, hidden, Clamped(p.MoeSwigluClamp, il), sharedActivation: Clamped(p.MlpSwigluClamp, il));
+            x = StreamHyperConnections.Merge(b, x, m, post, mixing, hc, hidden, $"dflash_out_{il}");
+        }
+
+        var collapsed = hc.LaggedCollapse ? StreamHyperConnections.Apply(b, x, lagged!, hc, hidden, "dflash_hc_output")
+            : StreamHyperConnections.Head(b, x, D("output_hc."), hc, hidden);
+        return (x, collapsed);
+
+        IMlpActivation Clamped(float[] limits, int il)
+            => il < limits.Length && limits[il] > 0f ? new ClampedSwigluActivation(limits[il], p.SwigluClampInput) : MlpActivations.Create("silu");
+    }
 
     /// <summary>First of the Markov head's hidden-state input columns (<see cref="MarkovColumns"/>).</summary>
     private static int MarkovColumn(DflashParameters p) => p.InputWidth - MarkovColumns;
@@ -476,7 +650,8 @@ public static class DflashDraftHead
     /// Output: the draft of every row as one f32 column, followed by the confidence column with a confidence head. With
     /// <see cref="DflashParameters.SampleFromAnchor"/> the chain has one step more: its first position is the pending token's own row.
     /// </remarks>
-    private static Value Markov(GraphBuilder b, DflashParameters p, Value logits, Value rows, Value features, Value hiddenIn, Value outRows)
+    private static Value Markov(GraphBuilder b, DflashParameters p, Value logits, Value rows, Value features, Value hiddenIn, Value outRows,
+        Value confidenceRows)
     {
         int rank = p.MarkovRank;
         var link = b.Slice(b.Gather(b.Slice(hiddenIn, 1, p.InputWidth - 8, 8), outRows), 1, 8 - 3, 3);   // [R, 3]
@@ -538,7 +713,7 @@ public static class DflashDraftHead
             else if (p.Confidence)
             {
                 // llama.cpp: conf = sigmoid(conf_proj · [hidden; markov] + b), the acceptance the head predicts for the row's draft.
-                confidence = b.Sigmoid(b.Linear(b.Concat(1, rows, markov), D("confidence.weight"), D("confidence.bias"), "dspark_confidence_proj"),
+                confidence = b.Sigmoid(b.Linear(b.Concat(1, confidenceRows, markov), D("confidence.weight"), D("confidence.bias"), "dspark_confidence_proj"),
                     "dspark_confidence");
             }
         }

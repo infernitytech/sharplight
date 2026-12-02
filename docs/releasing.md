@@ -15,12 +15,16 @@
 | Workflow | Trigger | Does |
 |---|---|---|
 | `ci.yml` | push to `main`, `release/**`; pull requests | restore, build, run every test suite that works on a hosted runner (not the Vulkan and ONNX conformance suites); check that every listed API break is described in docs/migration.md ([API compatibility](#api-compatibility)) |
-| `packages.yml` | same | pack the NuGet libraries (artifact); the pack fails on an API break against the last published version that is not listed ([API compatibility](#api-compatibility)). **Publishes to nuget.org only on `release/**` pushes** (trusted publishing, environment `nuget`, variable `NUGET_USER`); never from `main` or a pull request. `main` pushes also publish the prerelease packages to the GitHub Packages feed once CI is green for that commit (see [Prerelease feed](#prerelease-feed)) |
+| `packages.yml` | push to `release/**`; pull requests | pack the NuGet libraries (artifact); the pack fails on an API break against the last published version that is not listed ([API compatibility](#api-compatibility)). **Publishes to nuget.org only on `release/**` pushes** (trusted publishing, environment `nuget`, variable `NUGET_USER`); never from `main` or a pull request. `main` is not packed here (since #891) |
+| `prerelease.yml` | after every `CI` run on `main` | when the run is a successful `main` push run: packs that run's commit with the native libraries the run built and publishes the prerelease packages to the GitHub Packages feed ([Prerelease feed](#prerelease-feed)); the pack fails on an unlisted API break as in `packages.yml` |
 | `studio.yml` | same (not for documentation-only changes) | Studio packages for 5 runtimes on native runners. `main` push: upload to R2, channels `<rid>-unstable`. `release/**` push: upload to R2, channels `<rid>-stable`, and attach the installers to the GitHub release `v<version>`. Pull requests and other branches: build only. Job `catalog`: validates `catalog/verified-models.json` and, on `main` pushes, uploads it to R2 as `catalog/verified-models.json` (docs/verified-catalog.md) |
 | `c-api.yml` | same (not for documentation-only changes) | the C API library ([c-api.md](c-api.md#distribution)) for linux-x64, linux-arm64, osx-arm64, win-x64 and win-arm64 on native runners (Linux linked against a glibc 2.27 sysroot), and through its `android` job (a call of `android.yml`, #799) for linux-bionic-arm64 / -x64: NativeAOT publish, release package (`packaging/c-api/package.sh`), C smoke test and Rust sample against that package (Android: C smoke test and CPU check in Android's user space), NuGet package `Sharplight.Native`. `release/**` push: the archives `sharplight-c-<version>-<rid>.*` go to the GitHub release `v<version>` and `Sharplight.Native` to nuget.org (environment `nuget`); `main` push: `Sharplight.Native` to the prerelease feed. Other branches and pull requests: workflow artifacts `c-api-<rid>`, `c-api-nuget` |
 | `studio-published-smoke.yml` | after every successful `Studio` run on `main`, nightly, manual | Tests the packages users get ([Published-build smoke test](#published-build-smoke-test)): downloads the newest unstable package of Linux x64, Windows x64 and macOS ARM64 from the update feed, starts it headless and runs `--smoke` |
 
 ## Release procedure
+
+Before step 1, check the version's readiness gates: the 0.6 ones are in [release-readiness-0.6.md](release-readiness-0.6.md) (#972). They are the previous version published, the work in flight merged, all workflows green on one commit, and a release-candidate benchmark on the Mac mini.
+
 
 1. **Prepare.** On a clean, up-to-date `main` (green CI):
    ```sh
@@ -80,12 +84,17 @@ to ApiCompat: add them to the version's "Changed behavior and defaults" in migra
 
 ## Prerelease feed
 
-Every push to `main` whose CI run (`ci.yml`) succeeds publishes all packable projects (the libraries under `src/`) to the
-GitHub Packages NuGet feed of the repository owner, with the Nerdbank.GitVersioning prerelease version of that commit
-(`0.2.3-alpha.g1a2b3c4`; the same version the package artifact has). Job `prerelease` in `packages.yml` waits for the CI run of the
-same commit, then pushes with the workflow's `GITHUB_TOKEN` (`packages: write`, `--skip-duplicate`). Forks, pull requests and other
-branches never publish; a CI run cancelled by a newer push publishes nothing (the newer push publishes its own build). nuget.org
-behaviour is unchanged: only `release/**` pushes go there.
+Every successful CI run (`ci.yml`) of a push to `main` publishes all packable projects (the libraries under `src/`) to the
+GitHub Packages NuGet feed of the repository owner, with the Nerdbank.GitVersioning prerelease version of that run's commit
+(`0.2.3-alpha.g1a2b3c4`). `prerelease.yml` runs on the CI run's completion (`workflow_run`), checks out its head commit, downloads the
+run's `native-audio-*` / `native-ffmpeg-*` artifacts (so it needs no macOS runner), builds, packs (artifact `packages-<version>`) and
+pushes with the workflow's `GITHUB_TOKEN` (`packages: write`, `--skip-duplicate`). Forks, pull requests, other branches, failed and
+cancelled runs never publish; nuget.org behaviour is unchanged: only `release/**` pushes go there (`packages.yml`).
+`ci.yml` runs one main commit at a time with one pending run that newer pushes replace (#750), so intermediate commits are not
+published; every green CI run is. Publications run one at a time (group `prerelease-feed`, a newer one replaces the pending one).
+Before #891 job `prerelease` of `packages.yml` published a commit only when `packages.yml` and `ci.yml` had both picked it: on
+2026-12-02 (07:45-18:00 UTC, 100 main pushes) 4 CI runs were green and none was published. `workflow_run` takes the workflow file of
+`main`, so a change to `prerelease.yml` takes effect once merged; it cannot be run by hand.
 
 Feed URL: `https://nuget.pkg.github.com/infernitytech/index.json`. GitHub Packages requires authentication for every restore, also
 for packages of a public repository.

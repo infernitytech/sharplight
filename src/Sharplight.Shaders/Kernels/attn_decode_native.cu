@@ -23,7 +23,7 @@
 //
 // Macros: HQ, HKV, D (= DV, 64 or 128), VRS, QS0, QS1, SCALE, WINDOW, CHUNK, HAS_SOFTCAP, SOFTCAP, HAS_SINKS, MULTI_SEQ, SLOT_CTX, PAGED,
 // PAGE_BS, PAGE_MB, RT_N_PAST, MIX_RUN, HPW (heads per block, at most 8), DEC_BC, DEC_MIN_KEYS, DEC_MAX_SPLITS, DEC_TARGET_WG,
-// DEC_INVARIANT_ROWS, DEC_SPLIT_ROWS (the split rule of decode_split_keys), ND_PF (L2 prefetch distance in tiles, 0: off). Grid: x = HKV * (HQ / HKV / HPW), y = query rows, z = key ranges.
+// DEC_INVARIANT_ROWS, DEC_SPLIT_ROWS, DEC_ONE_RANGE_WG (the split rule of decode_split_keys), ND_PF (L2 prefetch distance in tiles, 0: off). Grid: x = HKV * (HQ / HKV / HPW), y = query rows, z = key ranges.
 #ifndef WINDOW
 #define WINDOW 0
 #endif
@@ -198,6 +198,12 @@ __device__ __forceinline__ nd_u32 nd_max_splits(nd_u32 T)
     if (T <= DEC_INVARIANT_ROWS)
     {
         T = 1;
+    }
+#endif
+#ifdef DEC_ONE_RANGE_WG
+    if (T * (nd_u32)ND_GROUPS >= (nd_u32)(DEC_ONE_RANGE_WG))
+    {
+        return 1;
     }
 #endif
     return min(max((nd_u32)(DEC_TARGET_WG) / max(T * (nd_u32)ND_GROUPS, 1u), 1u), (nd_u32)(DEC_MAX_SPLITS));

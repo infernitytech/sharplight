@@ -147,8 +147,31 @@ measurable; a higher baseline would only cost those CPUs. `Sharplight.Cpu.target
 runner: it publishes the CLI with the default and with `armv8.2-a,dotprod`, fails when the default build does not run `neondot`, and times
 `--cpu --bench 128` of both against the JIT (`bench/arm64/aot_isa_bench.sh`, "aot-isa <model>" notices). The first main run
 (46820010803, f9296083) stopped at the second publish: MSBuild splits `-p:` values at commas (MSB1006 "Property is not valid.
-Switch: dotprod"), so the script passes `-p:IlcInstructionSet=armv8.2-a%2Cdotprod`; the numbers of the fixed step are still to come
-(#828).
+Switch: dotprod"), so the script passes `-p:IlcInstructionSet=armv8.2-a%2Cdotprod`.
+
+The fixed step's first notices are in main run 46835523539 (4165c332, 2026-12-02). Of the 16 main runs from there to 46934558699
+(3e930db), 9 have "aot-isa" notices (the others have none). All 9 report the `neondot` tier for all three builds, and the default
+build's prefill is within noise of `armv8.2-a,dotprod` and of the JIT (#828). This is the Neoverse N2 runner (`ubuntu-24.04-arm`),
+`--cpu --bench 128` with the default threads, 2 rounds per run. Prefill is the median of 5 per round. The table gives the median
+over the 18 rounds and the range without the outliers described below:
+
+| Model | Build | prefill tok/s, median (range) | decode median tok/s |
+| --- | --- | --- | --- |
+| Qwen3-0.6B Q8_0 | JIT | 433 (418-446) | 57.2 |
+| | AOT, default (armv8.0 + run-time `Dp`) | 433 (419-443) | 57.2 |
+| | AOT, `armv8.2-a,dotprod` | 435 (427-441) | 57.3 |
+| Qwen2.5-0.5B Q4_K_M (the notice says `smoke`) | JIT | 480 (473-497) | 59.7 |
+| | AOT, default | 490 (485-501) | 60.1 |
+| | AOT, `armv8.2-a,dotprod` | 489 (477-498) | 60.4 |
+
+A compile-time `Dp` gains nothing measurable: the default build's prefill is -0.5 % (Q8_0) and +0.2 % (Q4_K_M) against it. Both
+AOT builds are 0-2 % ahead of the JIT (x64 #633: AOT within ~5 % of the JIT). The ranges leave out 7 single rounds of the AOT builds
+at 60-75 % of the median (prefill 370 and 345 tok/s, decode 35-39 tok/s). All of them are in round 1, they hit the default and the
+`armv8.2-a,dotprod` build alike, and round 2 of the same build is back at the median, so they are noise of the shared runner. Arm64
+keeps ILC's default baseline.
+
+`read_ci_results.py` fetches the notices anonymously through the API (60 requests an hour per IP; it sends `GITHUB_TOKEN` when that is set). When that limit is used up, the
+run's page `https://github.com/infernitytech/sharplight/actions/runs/<id>` lists the same annotations.
 
 The Sharplight.Cpu package (`buildTransitive/Sharplight.Cpu.targets`; `Directory.Build.targets` imports it for the projects of this
 repository) therefore sets `IlcInstructionSet=x86-64-v3` for NativeAOT applications on linux and windows x64 that don't set it, the
@@ -224,8 +247,48 @@ times its second publish). Both steps that run it report those lines as `aot-ste
 No ci.yml run on main had reached "NativeAOT CLI" since #636 when #750 was done. ci.yml cancelled the running main run on every
 push (`cancel-in-progress: true`), and with a run taking 30-45 min and merges every few minutes, all 369 main runs from
 46749950620 (742f81f4, 2026-12-01 21:32 UTC, before #734) to 46821204726 were cancelled, none of them past `build-test`'s first
-steps. Main pushes no longer cancel a running run, as in c-api.yml (pull requests still do). The first completed runs with both
-annotations: #812.
+steps. Main pushes no longer cancel a running run, as in c-api.yml (pull requests still do).
+
+First results (#812):
+
+- win-x64, c-api.yml 46823731248 (9fabb1b9, 2026-12-02), the first main run with #750: `aot-check: CPU kernels x86-64-v3 build
+  avx2, x86-64-v4 build avx512vnni, sharplight runs avx512vnni (5/5 AVX-512 sets in /proc/cpuinfo)`. The windows-latest runner has
+  AVX-512 (VNNI), Cygwin's /proc/cpuinfo lists all five sets, `SHARPLIGHT_AOT_COMPANION=0 sharplight` stays on avx2, and plain
+  `sharplight` hands over to `sharplight-avx512.exe` (the child process of `Avx512Companion.RunChild`) and reports its kernels. The
+  publish with the companion took 203 s, of which the x86-64-v4 publish 73 s (36 %; 9950X: 32 of 68 s, 47 %: the hosted runner's
+  first publish also restores and builds). The step was green in all ten win-x64 runs up to 7f7217bc (2.5-4.3 min), so the MSYS
+  path handling of cli.sh needs no fix. It keeps `continue-on-error`: it is the only check of the Windows hand-over, but a CLI
+  failure there should not hold back the C API's NuGet / release jobs (it still shows as a failed step and an error annotation).
+- linux-x64 (ci.yml): main runs are no longer cancelled while running. The run of 89365d95 (46821506895, created 06:02 UTC, before
+  #750's workflow change, which governs the runs after it) completed after 61 min. Its "NativeAOT CLI" step passed, but it predates
+  #750 and has no annotation; its Test step failed (#829, #868). The first run with #750 (46828620969, 58c3b6bd, created 06:56 UTC)
+  waited 1 h for a macOS runner for its osx-arm64 smoke job, which `build-test` needs (44 queued Packages runs: packages.yml had no
+  concurrency group, so every merge queued native.yml's macOS jobs and held the account's macOS runners), and then failed in
+  `build-test`'s "Verified catalog" step (#856, fixed after that commit) before "NativeAOT CLI". The next one (46841657898, 13ae2767)
+  had its macOS `native` jobs still queued after 2 h. packages.yml now groups main runs like ci.yml. The ci.yml queue itself is
+  bounded: one running run and one pending run, which each push replaces (48 of 51 main runs since #750 ended as "cancelled" that
+  way, none of them while running). The linux-x64 kernels and publish times are still to be read.
+- linux-x64, second look (#895, 2026-12-02 ~10:45 UTC): still no `aot-step cli` annotation. 46841657898 (13ae2767) was the first
+  ci.yml main run with #750 to reach `build-test`, and it failed there after 21 s in "Style checks"
+  (`tools/check-one-type-per-file.py`: three files from #810 and #21 with more than one type, #899). "Style checks" is
+  `build-test`'s first step, so Build, NativeAOT check, NativeAOT CLI and Test were all skipped. Every main run fails the same
+  way until #899 is merged. The run took 2 h 4 min from creation (08:28:54) to completion (10:32:23 UTC): the macOS `native`
+  jobs waited 82 min for a runner (created 08:40:51, started 10:02:45) and its osx-arm64 smoke job another 21 min (10:07:46 to
+  10:29:17); the Linux and Windows jobs started within seconds. The Packages queue had drained by 10:35 UTC (35 runs queued at
+  09:53, 1 at 10:35, with packages.yml grouped since #812). The macOS waits are not gone, though: the next run, 46857317863
+  (e6a1a84f, after #812), still had its macOS jobs queued 19 min after they were created (10:32:24 to 10:51 UTC), with one
+  Packages run queued; the C API, macOS and ARM64 and Studio workflows share the account's macOS runners. The kernels and
+  publish times are read by #901 once #899 is merged.
+- linux-x64, first annotation (#901): ci.yml 46870338833 (1338dc88, the first main run with #899 to complete, all jobs green):
+  `aot-check: CPU kernels x86-64-v3 build avx2, x86-64-v4 build (does not start here), sharplight runs avx2 (0/5 AVX-512 sets in
+  /proc/cpuinfo)`. That ubuntu-latest runner had no AVX-512, unlike windows-latest in #812, so `sharplight` correctly stayed on the
+  v3 build. With 0/5 sets, the run checks only the "no AVX-512" half of the rule (v4 exactly when 5/5). The hand-over itself still
+  runs only on win-x64 in CI (and on the 9950X locally). The publish with the companion took 221 s, of which the x86-64-v4 publish
+  79 s (36 %, the same share as win-x64's 73 of 203 s; 9950X 32 of 68 s). The whole "NativeAOT CLI" step took 3 min 44 s. The run
+  took 40 min 41 s from creation (11:21:08) to completion (12:01:49 UTC), with no runner waits: the macOS `native` jobs and the
+  osx-arm64 smoke job each started 3 s after they were created (11:25:01 and 11:32:11), and `build-test` ran from 11:34:35 to
+  12:01:49. The run before it (46857317863, e6a1a84f, without #899) waited 21-22 min for macOS runners (created 10:32:24,
+  started 10:53:24 / 10:54:08) and failed in "Style checks" at 11:01:12, so the macOS wait had dropped from 82 to ~21 to 0 min.
 
 ## Rules for library code
 

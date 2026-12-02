@@ -136,7 +136,7 @@ public sealed class EngineOptions
     /// <summary>
     /// Speculative decoding: proposes draft tokens that the target model verifies in one pass (the engine takes ownership).
     /// Used only when the decoder can roll back the rows of rejected drafts (<see cref="IBatchDecoder.MaxSpeculativeRows"/> above 1:
-    /// attention-only models, or models with recurrent state from <see cref="LlmModel.CreateBatchDecoder"/> with
+    /// attention-only models, or models with recurrent state from <see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> with
     /// <c>draftTokens</c>), returns more than one logits row per step (<c>maxLogitsRows</c>) and, for a speculator that reads
     /// hidden states, exposes them; it is disposed and ignored otherwise.
     /// </summary>

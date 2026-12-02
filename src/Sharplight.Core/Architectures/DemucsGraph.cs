@@ -28,6 +28,52 @@ internal static class DemucsGraph
         int audio = p.AudioChannels;
         var x = b.Input(SeparationGraphs.SpectrumInput, InputRole.Media, DataType.F32, new Shape(1, 2 * audio, bins, frames));
         var xt = b.Reshape(b.Input(SeparationGraphs.WaveformInput, InputRole.Media, DataType.F32, new Shape(1, audio, length)), 1, audio, 1, length);
+        if (p.BagWeights is not { } bag)
+        {
+            var (spectrum, waveform) = Network(b, p, x, xt, "");
+            b.Output(SeparationGraphs.SpectrumOutput, spectrum);
+            b.Output(SeparationGraphs.WaveformOutput, waveform);
+            return b.Build();
+        }
+
+        // A bag of models (BagOfModels in apply_model): every model separates the same segment and each stem is the weighted mean of the models' estimates, the
+        // weights divided by the stem's total. Both domains are linear in the estimate (the inverse spectrogram too), so the means of the graph's outputs give the
+        // mean of the models' audio.
+        int stems = p.Sources.Length;
+        Value? spectrumSum = null;
+        Value? waveformSum = null;
+        for (int m = 0; m < bag.Length; m++)
+        {
+            var (spectrum, waveform) = Network(b, p, x, xt, DemucsParameters.BagPrefix(m));
+            var spectrumScale = new float[stems * 2 * audio];
+            var waveformScale = new float[stems * audio];
+            for (int s = 0; s < stems; s++)
+            {
+                float total = bag.Sum(row => row[s]);
+                float w = bag[m][s] / total;
+                spectrumScale.AsSpan(s * 2 * audio, 2 * audio).Fill(w);
+                waveformScale.AsSpan(s * audio, audio).Fill(w);
+            }
+
+            spectrum = b.Mul(spectrum, Constant(b, $"bag.{m}.spectrum_scale", spectrumScale, new Shape(1, stems * 2 * audio, 1, 1)));
+            waveform = b.Mul(waveform, Constant(b, $"bag.{m}.waveform_scale", waveformScale, new Shape(stems * audio, 1)));
+            spectrumSum = spectrumSum is null ? spectrum : b.Add(spectrumSum, spectrum);
+            waveformSum = waveformSum is null ? waveform : b.Add(waveformSum, waveform);
+        }
+
+        b.Output(SeparationGraphs.SpectrumOutput, spectrumSum!);
+        b.Output(SeparationGraphs.WaveformOutput, waveformSum!);
+        return b.Build();
+    }
+
+    // One HTDemucs over the normalized spectrogram x [1, 2 · channels, bins, frames] and waveform xt [1, channels, 1, samples], weights below prefix: the spectrogram
+    // estimate [1, stems · 2 · channels, bins, frames] and the waveform estimate [stems · channels, samples].
+    private static (Value Spectrum, Value Waveform) Network(GraphBuilder b, DemucsParameters p, Value x, Value xt, string prefix)
+    {
+        long frames = p.Frames;
+        long bins = p.Bins;
+        long length = p.SegmentSamples;
+        int audio = p.AudioChannels;
         var saved = new List<Value>();
         var savedTime = new List<Value>();
         var lengths = new List<long>();
@@ -35,7 +81,7 @@ internal static class DemucsGraph
         long current = length;
         for (int i = 0; i < p.Depth; i++)
         {
-            using var _ = b.Group($"encoder.{i}");
+            using var _ = b.Group($"{prefix}encoder.{i}");
             int channels = p.Channels * (int)Math.Pow(p.Growth, i);
             lengths.Add(current);
             long padded = current % p.Stride == 0 ? current : current + (p.Stride - (current % p.Stride));
@@ -44,66 +90,74 @@ internal static class DemucsGraph
                 xt = b.Emit1("Pad", [xt], Attributes.From(("pads", new long[] { 0, 0, 0, 0, 0, 0, 0, padded - current }), ("mode", "constant"), ("value", 0f)));
             }
 
-            xt = EncoderLayer(b, p, xt, $"tencoder.{i}.", channels, time: true, 0, padded / p.Stride);
+            xt = EncoderLayer(b, p, xt, $"{prefix}tencoder.{i}.", channels, time: true, 0, padded / p.Stride);
             savedTime.Add(xt);
             current = padded / p.Stride;
-            x = EncoderLayer(b, p, x, $"encoder.{i}.", channels, time: false, freqs / p.Stride, frames);
+            x = EncoderLayer(b, p, x, $"{prefix}encoder.{i}.", channels, time: false, freqs / p.Stride, frames);
             freqs /= p.Stride;
             if (i == 0 && p.FrequencyEmbedding > 0)
             {
                 // The learned frequency embedding, scaled as ScaledEmbedding and the model's freq_emb weight do.
-                var embedding = b.Scale(b.Weight("freq_emb.embedding.weight"), p.EmbeddingScale * p.FrequencyEmbedding);
+                var embedding = b.Scale(b.Weight(prefix + "freq_emb.embedding.weight"), p.EmbeddingScale * p.FrequencyEmbedding);
                 x = b.Add(x, b.Reshape(b.Permute(embedding, 1, 0), 1, channels, freqs, 1));
             }
 
             saved.Add(x);
         }
 
-        using (b.Group("transformer"))
+        using (b.Group(prefix + "transformer"))
         {
-            int width = p.BottomChannels;
-            int last = p.Channels * (int)Math.Pow(p.Growth, p.Depth - 1);
+            // Without bottom channels (htdemucs_6s) the transformer runs at the width of the last encoder layer, with no 1 x 1 convolutions around it.
+            int width = p.TransformerWidth;
+            bool resample = p.BottomChannels > 0;
+            int last = p.LastChannels;
             long fr = freqs;
             var tokens = b.Reshape(x, 1, last, 1, fr * frames);
-            tokens = Pointwise(b, tokens, "channel_upsampler");
+            if (resample)
+            {
+                tokens = Pointwise(b, tokens, prefix + "channel_upsampler");
+            }
+
             tokens = b.Reshape(b.Permute(b.Reshape(tokens, width, fr, frames), 2, 1, 0), frames * fr, width);
-            var tokensTime = Pointwise(b, xt, "channel_upsampler_t");
+            var tokensTime = resample ? Pointwise(b, xt, prefix + "channel_upsampler_t") : xt;
             tokensTime = b.Permute(b.Reshape(tokensTime, width, current), 1, 0);
-            tokens = TowerBlocks.LayerNorm(b, tokens, "crosstransformer.norm_in", NormEpsilon);
-            tokensTime = TowerBlocks.LayerNorm(b, tokensTime, "crosstransformer.norm_in_t", NormEpsilon);
-            tokens = b.Add(tokens, Constant(b, "position_2d", Position2D(width, (int)fr, (int)frames, p.MaxPeriod, p.PositionWeight), frames * fr, width));
-            tokensTime = b.Add(tokensTime, Constant(b, "position_1d", Position1D((int)current, width, p.MaxPeriod, p.PositionWeight), current, width));
+            tokens = TowerBlocks.LayerNorm(b, tokens, prefix + "crosstransformer.norm_in", NormEpsilon);
+            tokensTime = TowerBlocks.LayerNorm(b, tokensTime, prefix + "crosstransformer.norm_in_t", NormEpsilon);
+            tokens = b.Add(tokens, Constant(b, prefix + "position_2d", Position2D(width, (int)fr, (int)frames, p.MaxPeriod, p.PositionWeight), new Shape(frames * fr, width)));
+            tokensTime = b.Add(tokensTime, Constant(b, prefix + "position_1d", Position1D((int)current, width, p.MaxPeriod, p.PositionWeight), new Shape(current, width)));
             for (int layer = 0; layer < p.TransformerLayers; layer++)
             {
-                using var _ = b.Group($"crosstransformer.{layer}");
+                using var _ = b.Group($"{prefix}crosstransformer.{layer}");
                 bool cross = layer % 2 == 1;
                 var before = tokens;
-                tokens = TransformerLayer(b, p, tokens, cross ? tokensTime : null, $"crosstransformer.layers.{layer}.", cross);
-                tokensTime = TransformerLayer(b, p, tokensTime, cross ? before : null, $"crosstransformer.layers_t.{layer}.", cross);
+                tokens = TransformerLayer(b, p, tokens, cross ? tokensTime : null, $"{prefix}crosstransformer.layers.{layer}.", cross);
+                tokensTime = TransformerLayer(b, p, tokensTime, cross ? before : null, $"{prefix}crosstransformer.layers_t.{layer}.", cross);
             }
 
             x = b.Reshape(b.Permute(b.Reshape(tokens, frames, fr, width), 2, 1, 0), 1, width, 1, fr * frames);
-            x = b.Reshape(Pointwise(b, x, "channel_downsampler"), 1, last, fr, frames);
-            xt = Pointwise(b, b.Reshape(b.Permute(tokensTime, 1, 0), 1, width, 1, current), "channel_downsampler_t");
+            x = b.Reshape(resample ? Pointwise(b, x, prefix + "channel_downsampler") : x, 1, last, fr, frames);
+            xt = b.Reshape(b.Permute(tokensTime, 1, 0), 1, width, 1, current);
+            if (resample)
+            {
+                xt = Pointwise(b, xt, prefix + "channel_downsampler_t");
+            }
         }
 
         for (int i = 0; i < p.Depth; i++)
         {
-            using var _ = b.Group($"decoder.{i}");
+            using var _ = b.Group($"{prefix}decoder.{i}");
             int channels = p.Channels * (int)Math.Pow(p.Growth, p.Depth - 1 - i);
             bool lastLayer = i == p.Depth - 1;
-            x = DecoderLayer(b, p, x, saved[^1], $"decoder.{i}.", channels, time: false, freqs, frames, 0, lastLayer);
+            x = DecoderLayer(b, p, x, saved[^1], $"{prefix}decoder.{i}.", channels, time: false, freqs, frames, 0, lastLayer);
             saved.RemoveAt(saved.Count - 1);
             freqs *= p.Stride;
             long target = lengths[^1];
             lengths.RemoveAt(lengths.Count - 1);
-            xt = DecoderLayer(b, p, xt, savedTime[^1], $"tdecoder.{i}.", channels, time: true, 0, 0, target, lastLayer);
+            xt = DecoderLayer(b, p, xt, savedTime[^1], $"{prefix}tdecoder.{i}.", channels, time: true, 0, 0, target, lastLayer);
             savedTime.RemoveAt(savedTime.Count - 1);
         }
 
-        b.Output(SeparationGraphs.SpectrumOutput, x);
-        b.Output(SeparationGraphs.WaveformOutput, b.Reshape(xt, p.Sources.Length * audio, length));
-        return b.Build();
+        return (x, b.Reshape(xt, p.Sources.Length * audio, length));
     }
 
     // The 2-D convolution: strides, pads (top, left, bottom, right) and dilations as the op's attributes.
@@ -191,7 +245,7 @@ internal static class DemucsGraph
     // A pre-norm transformer layer over tokens [T, C]: self-attention, or cross-attention over the other stream's tokens, then the feed-forward, layer scales and a group norm.
     private static Value TransformerLayer(GraphBuilder b, DemucsParameters p, Value x, Value? other, string name, bool cross)
     {
-        int width = p.BottomChannels;
+        int width = p.TransformerWidth;
         int heads = p.TransformerHeads;
         int headSize = width / heads;
         string attention = cross ? name + "cross_attn." : name + "self_attn.";
@@ -211,8 +265,8 @@ internal static class DemucsGraph
         return b.Permute(b.Reshape(grouped, width, rows), 1, 0);
     }
 
-    private static Value Constant(GraphBuilder b, string name, float[] values, long rows, long columns)
-        => b.Constant(name, DataType.F32, new Shape(rows, columns), MemoryMarshal.AsBytes(values.AsSpan()).ToArray());
+    private static Value Constant(GraphBuilder b, string name, float[] values, Shape shape)
+        => b.Constant(name, DataType.F32, shape, MemoryMarshal.AsBytes(values.AsSpan()).ToArray());
 
     // create_sin_embedding: [length, dim] with the cosines of the phases in the first half of the channels and the sines in the second.
     internal static float[] Position1D(int length, int dim, double maxPeriod, float weight)

@@ -12,7 +12,7 @@ namespace Sharplight.Speech;
 /// the embedding rows that replace the prompt's audio placeholders. Built straight from a model source that holds the tower (openbmb's audio GGUF,
 /// <c>MiniCpmoAudioGgufMapping</c>).
 /// </summary>
-internal sealed class PooledWhisperAudioEncoder : IDisposable
+internal sealed class PooledWhisperAudioEncoder : IChatAudioEncoder
 {
     private readonly CompiledModel _compiled;
     private readonly LogMelSpectrogram _features;
@@ -34,6 +34,9 @@ internal sealed class PooledWhisperAudioEncoder : IDisposable
 
     /// <summary>The layout of the tower's inputs.</summary>
     public PooledWhisperAudioLayout Layout => _layout;
+
+    /// <inheritdoc/>
+    public int[] PlaceholderGroups(int rows) => _layout.PlaceholderGroups(rows);
 
     /// <summary>Compiles the tower of <paramref name="src"/>.</summary>
     /// <param name="src">A model source with a <see cref="AudioTowerParameters.PooledWhisper"/> tower and its feature-extractor keys and filter bank.</param>

@@ -6,11 +6,12 @@ using Sharplight.Models;
 namespace Sharplight.Import.HuggingFace;
 
 /// <summary>
-/// Hugging Face Mask2Former (<c>mask2former</c>: Mask2FormerForUniversalSegmentation on a Swin backbone, e.g. <c>facebook/mask2former-swin-tiny-ade-semantic</c>)
-/// → canonical <c>mask2former</c> (documented on <c>Mask2FormerAdapter</c>), run as a semantic segmenter. The cross-attention's packed <c>in_proj</c> is split
-/// into q / k / v rows; the Swin relative position indices and the loss weights are not read. The processor (a fixed square resize, 384 px in the released
-/// checkpoints) and the class names are stored as canonical metadata. Not supported: other backbones (ResNet, DiNAT), absolute position embeddings in the
-/// Swin, pre-norm decoders and input projections in the transformer module. Every checkpoint (semantic, instance, panoptic: config.json does not say which)
+/// Hugging Face Mask2Former (<c>mask2former</c>: Mask2FormerForUniversalSegmentation on a Swin backbone, e.g. <c>facebook/mask2former-swin-tiny-ade-semantic</c>,
+/// or on transformers' ResNet backbone, #790) → canonical <c>mask2former</c> (documented on <c>Mask2FormerAdapter</c>), run as a semantic segmenter. The
+/// cross-attention's packed <c>in_proj</c> is split into q / k / v rows; the Swin relative position indices and the loss weights are not read; the ResNet's
+/// batch norms are folded into its convolutions. The processor (a fixed square resize, 384 px in the released checkpoints) and the class names are stored
+/// as canonical metadata. Not supported: DiNAT backbones, ResNets that downsample in the first stage or use another activation than ReLU, absolute
+/// position embeddings in the Swin, pre-norm decoders and input projections in the transformer module. Every checkpoint (semantic, instance, panoptic: config.json does not say which)
 /// gets the semantic graph and the per-query graph, so all three outputs work (<c>Sharplight.Vision.IUniversalSegmenter</c>).
 /// </summary>
 internal sealed partial class Mask2FormerHfMapping : IHfArchitectureMapping
@@ -28,10 +29,18 @@ internal sealed partial class Mask2FormerHfMapping : IHfArchitectureMapping
     public IEnumerable<string> Validate(HfConfig c)
     {
         if (c.Get("backbone_config") is not { ValueKind: JsonValueKind.Object } backbone
-            || !backbone.TryGetProperty("model_type", out var type) || type.GetString() != "swin")
+            || !backbone.TryGetProperty("model_type", out var type) || type.GetString() is not ("swin" or "resnet"))
         {
-            yield return "mask2former: only the Swin backbone is supported.";
+            yield return "mask2former: only Swin and ResNet backbones are supported.";
             yield break;
+        }
+
+        if (type.GetString() == "resnet")
+        {
+            foreach (string problem in ValidateResNet(backbone))
+            {
+                yield return problem;
+            }
         }
 
         if (backbone.TryGetProperty("use_absolute_embeddings", out var absolute) && absolute.ValueKind == JsonValueKind.True)
@@ -55,6 +64,30 @@ internal sealed partial class Mask2FormerHfMapping : IHfArchitectureMapping
         }
     }
 
+    private static IEnumerable<string> ValidateResNet(JsonElement backbone)
+    {
+        if (backbone.TryGetProperty("hidden_act", out var act) && act.GetString() != "relu")
+        {
+            yield return $"mask2former: ResNet activation '{act.GetString()}' is not supported (relu only).";
+        }
+
+        if (backbone.TryGetProperty("downsample_in_first_stage", out var first) && first.ValueKind == JsonValueKind.True)
+        {
+            yield return "mask2former: ResNets that downsample in the first stage are not supported.";
+        }
+
+        if (backbone.TryGetProperty("layer_type", out var layer) && layer.GetString() is not ("basic" or "bottleneck"))
+        {
+            yield return $"mask2former: ResNet layer type '{layer.GetString()}' is not supported.";
+        }
+
+        if (backbone.TryGetProperty("out_features", out var outputs) && outputs.ValueKind == JsonValueKind.Array
+            && !outputs.EnumerateArray().Select(v => v.GetString()).SequenceEqual(["stage1", "stage2", "stage3", "stage4"]))
+        {
+            yield return "mask2former: the ResNet backbone must return all four stages (out_features stage1..stage4).";
+        }
+    }
+
     /// <inheritdoc/>
     public IReadOnlyDictionary<string, object> MapHyperParameters(HfConfig c, HuggingFaceImportOptions options)
     {
@@ -65,11 +98,6 @@ internal sealed partial class Mask2FormerHfMapping : IHfArchitectureMapping
         var md = new Dictionary<string, object>(StringComparer.Ordinal)
         {
             [a + "image_size"] = HfImageProcessorConfig.InputSize(processor, 384),
-            [a + "backbone.embed_dim"] = backbone.GetProperty("embed_dim").GetInt32(),
-            [a + "backbone.depths"] = List(backbone, "depths"),
-            [a + "backbone.head_counts"] = List(backbone, "num_heads"),
-            [a + "backbone.window"] = backbone.GetProperty("window_size").GetInt32(),
-            [a + "backbone.norm_eps"] = backbone.TryGetProperty("layer_norm_eps", out var eps) ? eps.GetSingle() : 1e-5f,
             [a + "hidden_size"] = c.GetInt("hidden_dim") ?? 256,
             [a + "mask_feature_size"] = c.GetInt("mask_feature_size") ?? 256,
             [a + "head_count"] = c.GetInt("num_attention_heads") ?? 8,
@@ -81,6 +109,22 @@ internal sealed partial class Mask2FormerHfMapping : IHfArchitectureMapping
             [a + "query_count"] = c.GetInt("num_queries") ?? 100,
             [CanonicalKeys.ImageProcessor] = processor.ToJson().ToJsonString(),
         };
+        if (IsResNet(c))
+        {
+            md[a + "backbone.type"] = "resnet";
+            md[a + "backbone.depths"] = backbone.TryGetProperty("depths", out _) ? List(backbone, "depths") : "3,4,6,3";
+            md[a + "backbone.bottleneck"] = !backbone.TryGetProperty("layer_type", out var layer) || layer.GetString() == "bottleneck";
+            md[a + "backbone.stride_in_first_conv"] = backbone.TryGetProperty("downsample_in_bottleneck", out var inBottleneck) && inBottleneck.ValueKind == JsonValueKind.True;
+        }
+        else
+        {
+            md[a + "backbone.embed_dim"] = backbone.GetProperty("embed_dim").GetInt32();
+            md[a + "backbone.depths"] = List(backbone, "depths");
+            md[a + "backbone.head_counts"] = List(backbone, "num_heads");
+            md[a + "backbone.window"] = backbone.GetProperty("window_size").GetInt32();
+            md[a + "backbone.norm_eps"] = backbone.TryGetProperty("layer_norm_eps", out var eps) ? eps.GetSingle() : 1e-5f;
+        }
+
         if (c.Get("id2label") is { ValueKind: JsonValueKind.Object } map)
         {
             md[CanonicalKeys.ClassifierLabels] = map.EnumerateObject()
@@ -95,10 +139,17 @@ internal sealed partial class Mask2FormerHfMapping : IHfArchitectureMapping
     public IReadOnlyDictionary<string, WeightInfo> MapWeights(HfConfig c, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HuggingFaceImportOptions options)
     {
         var collector = new HfWeightCollector();
+        bool resnet = IsResNet(c);
         foreach (var (rawName, tensor) in tensors)
         {
             if (rawName.EndsWith(".relative_position_index", StringComparison.Ordinal) || rawName == "criterion.empty_weight")
             {
+                continue;
+            }
+
+            if (resnet && rawName.StartsWith(Backbone, StringComparison.Ordinal))
+            {
+                MapResNet(rawName[Backbone.Length..], rawName, tensors, collector);
                 continue;
             }
 
@@ -131,6 +182,46 @@ internal sealed partial class Mask2FormerHfMapping : IHfArchitectureMapping
 
         collector.ThrowIfUnmapped(c.ModelType);
         return collector.Weights;
+    }
+
+    private const string Backbone = "model.pixel_level_module.encoder.";
+
+    private static bool IsResNet(HfConfig c)
+        => c.Get("backbone_config") is { ValueKind: JsonValueKind.Object } backbone && backbone.TryGetProperty("model_type", out var type) && type.GetString() == "resnet";
+
+    // transformers' ResNetBackbone: embedder.embedder.{convolution,normalization}, encoder.stages.{s}.layers.{b}.{layer.{k},shortcut}.{convolution,normalization};
+    // every convolution is bias-free and followed by a batch norm (eps 1e-5), folded here into the canonical ResNetBackbone's conv weight + bias.
+    private static void MapResNet(string name, string rawName, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HfWeightCollector collector)
+    {
+        if (name.Contains(".normalization.", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        string? canonical = null;
+        if (name == "embedder.embedder.convolution.weight")
+        {
+            canonical = "backbone.stem.0";
+        }
+        else if (ResNetConvName().Match(name) is { Success: true } conv)
+        {
+            string block = $"backbone.stages.{conv.Groups[1].Value}.{conv.Groups[2].Value}.";
+            canonical = block + (conv.Groups[3].Value == "shortcut"
+                ? "short"
+                : "conv" + (int.Parse(conv.Groups[4].Value, CultureInfo.InvariantCulture) + 1).ToString(CultureInfo.InvariantCulture));
+        }
+
+        if (canonical is null)
+        {
+            collector.AddUnmapped(rawName);
+            return;
+        }
+
+        string norm = rawName[..^"convolution.weight".Length] + "normalization";
+        WeightInfo T(string suffix) => tensors[norm + suffix].ToWeightInfo();
+        var (w, b) = HfBatchNormFolding.Fold(tensors[rawName].ToWeightInfo(), T(".weight"), T(".bias"), T(".running_mean"), T(".running_var"), 1e-5f, canonical);
+        collector.Add(w);
+        collector.Add(b);
     }
 
     private static int[]? Ints(HfConfig c, string key)
@@ -283,6 +374,9 @@ internal sealed partial class Mask2FormerHfMapping : IHfArchitectureMapping
         };
         return module.Length == 0 ? null : $"decoder.layers.{layer.Groups[1].Value}.{module}.{layer.Groups[3].Value}";
     }
+
+    [GeneratedRegex(@"^encoder\.stages\.(\d+)\.layers\.(\d+)\.(layer\.(\d+)|shortcut)\.convolution\.weight$")]
+    private static partial Regex ResNetConvName();
 
     [GeneratedRegex(@"^model\.transformer_module\.decoder\.layers\.(\d+)\.cross_attn\.in_proj_(weight|bias)$")]
     private static partial Regex CrossInProjName();

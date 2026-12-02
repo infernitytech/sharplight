@@ -165,8 +165,9 @@ of an `.slm` package) into a `TaskModel`. What an application calls is a **task 
 | kind (`ModelKinds`) | client | whole result | streaming | request options | result |
 |---|---|---|---|---|---|
 | `text-generation` | `ITextGenerator` | `GenerateAsync(prompt)` | `GenerateStreamingAsync` → `GeneratedToken` | `TextGenerationOptions` | `TextGenerationResult` |
-| `speech-recognition` | `ISpeechRecognizer` | `TranscribeAsync(AudioBuffer)` | `TranscribeStreamingAsync` → `TranscriptionSegment` | `SpeechRecognitionOptions` | `Transcription` |
+| `speech-recognition` | `ISpeechRecognizer` | `TranscribeAsync(AudioBuffer)` | `TranscribeStreamingAsync` → `TranscriptionSegment` (a recording, segment by segment); `TranscribeLiveAsync(IAsyncEnumerable<AudioBuffer>)` → `SpeechRecognitionUpdate` (live audio in, partial and final text out; model-support section 13 "Live transcription") | `SpeechRecognitionOptions` | `Transcription` |
 | `speech-synthesis` | `ISpeechSynthesizer` | `SynthesizeAsync(text)` | `SynthesizeStreamingAsync` → `AudioBuffer` | `SpeechSynthesisOptions` | `SpeechSynthesisResult` |
+| `speech-to-speech` | `ISpeechConversation` | `RespondAsync(AudioBuffer)` (the model's audio on the input's timeline, its text) | `ConverseAsync(IAsyncEnumerable<AudioBuffer>)` → `SpeechConversationUpdate` (audio and text chunk by chunk while the user's audio streams in) | `SpeechConversationOptions` (audio / text sampling, listening time after the input, chunk frames) | `SpeechConversationResult` |
 | `image-generation` | `IImageGenerator` | `GenerateAsync(ImageGenerationRequest)` | `GenerateStreamingAsync` → `ImageGenerationUpdate` | `ImageGenerationOptions` | `ImageGenerationResult` |
 | `video-generation` | `IVideoGenerator` | `GenerateAsync(VideoGenerationRequest)` | `GenerateStreamingAsync` → `VideoGenerationUpdate` | `VideoGenerationOptions` | `VideoGenerationResult` |
 | `video-enhancement` | `IVideoEnhancer` | `EnhanceAsync(VideoEnhancementRequest)`, `EnhanceImageAsync(ImageInput)` | `EnhanceStreamingAsync` → `VideoEnhancementUpdate` (finished frames batch by batch) | `VideoEnhancementOptions` (size or scale, frames per batch, colour correction, seed) | `VideoEnhancementResult` |
@@ -177,7 +178,7 @@ of an `.slm` package) into a `TaskModel`. What an application calls is a **task 
 | `image-segmentation` | `IImageSegmenter` | `EncodeImageAsync(ImageInput)` once per image, then `SegmentAsync(SegmentationImage, SegmentationPrompt)` per prompt (or `SegmentAsync(ImageInput, SegmentationPrompt)`) | - | `ImageSegmentationOptions` (all candidate masks or the best one) | `ImageSegmentation` (`SegmentMask`: per-pixel mask at the image size, predicted IoU, area; object score) |
 | `ocr` | `ITextRecognizer` | `RecognizeAsync(ImageInput)` | - | `TextRecognitionOptions` (max tokens, `Task`, `Input`) | `TextRecognition` (text, `TextRegion`s with optional boxes); also implemented by decoder-only vision-language recognizers (GLM-OCR: tasks `text`, `formula`, `table`; GOT-OCR 2.0: `text`, `format`). `DocumentReader(IObjectDetector layout, ITextRecognizer recognizer).ReadAsync(page)` runs layout, then OCR per region in reading order, and returns a `DocumentPage` of `DocumentRegion`s |
 | `image-upscaling` | `IImageUpscaler` | `UpscaleAsync(ImageInput)` | - (`IProgress<double>` reports finished tiles) | `ImageUpscalingOptions` (tile size, tile padding) | `ImageInput` at `Scale` times the size |
-| `audio-codec` | `IAudioCodec` | `EncodeAsync(AudioBuffer)` → codes, `DecodeAsync(CodecCodes)` → `AudioBuffer` | - | `AudioCodecOptions` (number of codebooks) | `CodecCodes` (codebook-major i32 codes) |
+| `audio-codec` | `IAudioCodec` | `EncodeAsync(AudioBuffer)` → codes, `DecodeAsync(CodecCodes)` → `AudioBuffer` | - | `AudioCodecOptions` (number of codebooks) | `CodecCodes` (codebook-major i32 codes, per-chunk `Scales` of normalizing codecs) |
 | `voice-activity` | `IVoiceActivityDetector` | `DetectAsync(AudioBuffer)` → segments, `ComputeProbabilitiesAsync` | - | `VoiceActivityDetectionOptions` (thresholds, minimum speech and silence, padding, maximum segment) | `SpeechSegment` (start and end sample, `Start`, `End`) |
 | `image-segmentation-semantic` | `ISemanticSegmenter` | `SegmentAsync(ImageInput)` | - | `SemanticSegmentationOptions` (resize to the input, logits) | `SemanticSegmentation` (label map, `ClassNames`, `Mask(classId)`, `Alpha` for matting models) |
 | `audio-embedding` | `IAudioEmbedder` | `EmbedAudioAsync(AudioBuffer)`, `EmbedTextAsync`, `ClassifyZeroShotAsync` | - | `AudioEmbeddingOptions`, `AudioClassificationOptions` | `ReadOnlyMemory<float>`, `AudioClassification` |
@@ -377,11 +378,12 @@ interfaces, options, results, the description and the host-side plumbing they pl
 
 ### Audio codecs and voice activity
 
-`audio-codec` models (EnCodec 24 kHz, DAC 44 kHz, Mimi; architectures `encodec`, `dac`, `mimi` in `Sharplight.Core/Architectures`, imported from Hugging Face
-checkpoints by `Sharplight.Import.HuggingFace`) have an `encoder` component with the graph `audio_encode` (mono samples in, the code of every residual quantizer
+`audio-codec` models (EnCodec 24 / 48 kHz, DAC 44 kHz, Mimi; architectures `encodec`, `dac`, `mimi` in `Sharplight.Core/Architectures`, imported from Hugging Face
+checkpoints by `Sharplight.Import.HuggingFace`) have an `encoder` component with the graph `audio_encode` (time-major samples of `IAudioCodec.Channels` channels in, the code of every residual quantizer
 stage out) and a `decoder` component with `audio_decode` (the codes of every stage and a codebook mask in, audio out); `AudioCodecGraphs` documents the
-contract, so another codec is an adapter that emits the same graphs. `IAudioCodec.EncodeAsync` converts the audio to mono at the codec's rate, pads it to a whole number of
-frames and runs it in segments of at most the component's frame bound; `AudioCodecOptions.Codebooks` keeps the first stages (the bit rate); `DecodeAsync` takes any
+contract, so another codec is an adapter that emits the same graphs. `IAudioCodec.EncodeAsync` converts the audio to the codec's rate and channels, pads it to a whole number of
+frames and runs it in segments of at most the component's frame bound (chunked codecs such as EnCodec 48 kHz: 1 s chunks with overlap, each divided by
+its RMS, whose scales `CodecCodes.Scales` carries to `DecodeAsync`, which overlap-adds the chunks); `AudioCodecOptions.Codebooks` keeps the first stages (the bit rate); `DecodeAsync` takes any
 number of stages up to `CodebookCount` (the others are masked out). Time-domain graphs are built from `Conv1d` (causal reflect or zero padding, dilation, strides),
 `ConvTranspose1d`, `Lstm`, the snake and ELU activations, residual quantization as `MatMul` + `ArgMax` + `Gather`, and Mimi's transformers (`Rope`, `Attention` with
 a causal sliding window).
@@ -402,7 +404,8 @@ at speech, with segment and word times on the recording's timeline.
 `audio-embedding` models (CLAP, `laion/clap-htsat-unfused`; architecture `clap`) have an `encoder` component with the graph `audio_embed` (the log-mel features of a 10 s clip in, the projected
 embedding out), a `text-encoder` component with `text_embed`, a tokenizer and a log-mel feature extractor (`AudioEmbedderGraphs` documents the contract). `IAudioEmbedder` embeds audio and text
 into one space and scores audio against candidate texts (zero-shot tagging); audio shorter than a clip is repeated and padded, longer audio uses its first clip or the average of its clips
-(`LongAudioMode`).
+(`LongAudioMode`). Fusion models (`laion/clap-htsat-fused`, encoder config `views` 4) take four mel views per clip; with `LongAudioMode.Fusion` a longer recording goes through
+the model's feature fusion in one pass (the whole mel resized to a clip plus three clip-long crops, at the middle start of each third of the recording).
 
 ```csharp
 using var embedder = provider.GetRequiredService<TaskClientProvider>().Create<IAudioEmbedder>(model);
@@ -415,6 +418,8 @@ Console.WriteLine($"{tags.Top!.Label}: {tags.Top.Score:P0}");
 graph (`MusicGenerationGraphs`). `IMusicGenerator.GenerateAsync` returns the audio and its seed, `GenerateCodesAsync` the codec codes (the delay pattern removed), and `GenerateStreamingAsync`
 updates with the generated code frames and pieces of audio while the codes are being generated (`AudioGenerationUpdate.Audio`: windowed codec decoding with context, so the pieces differ slightly
 from the one-shot audio at the borders), the last one with the result. `MusicGenerationOptions { Greedy = true }` is deterministic; otherwise top-k / top-p sampling with an optional seed.
+Melody models (MusicGen melody, `IMusicGenerator.AcceptsMelody`) also follow a reference melody: `MusicGenerationRequest.Melody` takes an `AudioBuffer` of any rate and channel
+count (its chroma conditions the decoder; other models reject it). Their decoder config has `conditioning` = `prepended` and their text encoder the extra graph `chroma_encode`.
 
 ```csharp
 using var generator = clients.Create<IMusicGenerator>(model);
@@ -578,11 +583,15 @@ await foreach (var update in generator.GenerateStreamingAsync(request, options))
   FLUX.1 takes FLUX ControlNets (diffusers' `FluxControlNetModel`, InstantX layout) through the same role: their `denoise_control` takes the
   control image's VAE latents (`control_latent`, encoded once per call; the component's config `controlLatent` says so) instead of its pixels.
   Union ControlNets need `ImageGenerationOptions.ControlMode` (`ImageGenerationDefaults.ControlModes`); XLabs ControlNets take the pixels.
-  Multi-ControlNet (FLUX.1, #721): more ControlNets by roles `controlnet:2`, `controlnet:3`, ... (`ImageGenerationDefaults.ControlNets`) and
-  `ImageGenerationRequest.Controls` (a `ControlCondition` per ControlNet, each with its own `Scale` / `Mode`; with one ControlNet every
-  condition runs it, e.g. a union ControlNet with a canny and a depth map), residuals summed.
+  Multi-ControlNet (FLUX.1 #721, the UNet models #841): more ControlNets by roles `controlnet:2`, `controlnet:3`, ... (`ImageGenerationDefaults.ControlNets`) and
+  `ImageGenerationRequest.Controls` (a `ControlCondition` per ControlNet, each with its own `Scale` / `Mode` and step range `Start` / `End`,
+  diffusers' per-net `control_guidance_start` / `_end`; with one FLUX.1 / SD3 ControlNet every condition runs it, e.g. a union ControlNet with
+  a canny and a depth map), residuals summed.
   SD3 / SD3.5 take SD3 ControlNets (diffusers' `SD3ControlNetModel`: InstantX's, Stability's SD3.5 Large canny / depth / blur; #784) the same
-  way as FLUX.1's latent ControlNets, multi-ControlNet included.
+  way as FLUX.1's latent ControlNets, multi-ControlNet included. An SD3 inpainting ControlNet (alimama-creative/SD3-Controlnet-Inpainting,
+  `extra_conditioning_channels` 1; #842) takes `ImageGenerationRequest.Image` + `Mask` (white = regenerate) instead of a control image: the run
+  starts from noise and the ControlNet sees the masked image and the mask (diffusers' `StableDiffusion3ControlNetInpaintingPipeline`); a control
+  image with it is refused, and it runs alone (no multi-ControlNet).
   Both add-ons are stored in a `.slm` like the model's own components.
 
 ```csharp
@@ -988,6 +997,73 @@ tenant; else the API key), `response_format` (`json_object`, `json_schema`), str
 vLLM guided-decoding fields (`guided_json`, `guided_regex`, `guided_grammar`, `guided_choice`, `structured_outputs`) and,
 on `/v1/messages`, `output_format` and `metadata.user_id`. A full queue answers 429 with `Retry-After`.
 
+### Live transcription over HTTP
+
+`/v1/audio/transcriptions` (#958) has two streaming forms beside the plain upload:
+
+- `stream=true` in the multipart upload (json or text `response_format`): server-sent events as OpenAI sends them for a file,
+  `data: {"type": "transcript.text.delta", "delta", "start", "end", "words"?}` per segment as the recognizer finishes it
+  (`TranscribeStreamingAsync`; the deltas concatenate to the text, the first without its leading space) and then
+  `data: {"type": "transcript.text.done", "text", "duration"}`; a failure after the start is an `{"type": "error", "error": {...}}` event.
+- `GET` with a WebSocket upgrade: live transcription (`ISpeechRecognizer.TranscribeLiveAsync`, docs/model-support.md section 13 "Live
+  transcription"). Query parameters: `model`, `language`, `prompt`, `input_audio_format` (`pcm16` default, `float32`; little-endian mono),
+  `input_sample_rate` (default the recognizer's, usually 16000; other rates are resampled), `update_interval` (seconds of new audio per update,
+  0.1-30, default 1), `agreement_passes` (1-10, default 2), `max_pending_audio` (seconds, default 24) and `partial_results` (default true).
+  Recognizers without a streaming form re-decode the unconfirmed audio once per interval (local agreement), so shorter intervals cost compute.
+
+  | direction | message | meaning |
+  |---|---|---|
+  | client → server | binary message / `{"type": "input_audio_buffer.append", "audio": <base64 PCM>}` | audio (a sample may be split across messages) |
+  | client → server | `{"type": "session.update", "session": {language, prompt, update_interval, agreement_passes, max_pending_audio, partial_results}}` | settings, only before the first audio (answered by `session.updated`) |
+  | client → server | `{"type": "input_audio_buffer.end"}` | the input ended: the rest is confirmed, then `transcript.done` |
+  | server → client | `{"type": "session.created", "session": {model, sample_rate, input_audio_format, input_sample_rate, settings...}}` | first message |
+  | server → client | `{"type": "transcript.partial", "text", "start", "end", "words": [{"word", "start", "end"}], "language", "received"}` | the unconfirmed text after the last final text; replaces the previous partial (empty clears it) |
+  | server → client | `{"type": "transcript.final", ...same fields}` | newly confirmed text (keeps its leading space), never changes again |
+  | server → client | `{"type": "transcript.done", "text", "language", "end"}` | then the server closes the socket (1000) |
+  | server → client | `{"type": "error", "error": {"type", "message", "code"}}` | an invalid client event (the session goes on) or a failure (then close 1011) |
+
+  Times are seconds from the stream's first sample; `received` is the audio received when the update was made (latency = `received` − `end`).
+  The event names are our own (`transcript.partial` / `.final`), since OpenAI's Realtime transcription deltas only append while partial text
+  here is replaced. A recognizer runs one live transcription at a time: a connection waits for a free one up to
+  `AudioModels.LiveTranscriptionQueueTimeout` (default 30 s), then gets 429 `model_busy`; uploads are not gated (the recognizer queues them
+  between passes). `AudioModels.MaxLiveTranscriptionDuration` ends long sessions' input. Closing the socket before `input_audio_buffer.end`
+  abandons the session. Authentication, the `sharplight-realtime` / `sharplight-insecure-api-key.<key>` subprotocols, back-pressure and
+  `app.UseWebSockets()` work as on the conversation WebSocket below; the usage record's API name is `openai.audio.transcriptions` for both forms.
+
+### Spoken conversation over HTTP
+
+`/v1/audio/conversation` (#876) serves `speech-to-speech` models (`ISpeechConversation`, Moshi): registered ones
+(`services.AddSharplightSpeechConversation(conversation, "moshi")`) and, with `ServeHostModels`, the host's (`task` models with `task`
+`speech-to-speech`; `slots` = concurrent conversations, [hosting.md](hosting.md)). A client runs one conversation at a time; a request waits for a free
+one up to `AudioModels.ConversationQueueTimeout` (default 30 s), then gets 429 `model_busy` with `Retry-After`.
+
+- `POST` (multipart, like `/v1/audio/transcriptions`): `file` (WAV, any rate / channels), `model`, `response_format` `json` (default:
+  `{"text", "words": [{"text", "start"}], "duration", "sample_rate", "audio": <base64 WAV>}`) or `wav` (the reply alone), and the settings
+  `listen_after` (seconds of silence the model listens to after the input for its reply, default 5), `seed`, `temperature` / `top_k` (the audio codes;
+  unset: the model's own sampling, 0: greedy), `text_temperature` / `text_top_k`. Runs `RespondAsync`; the reply is on the input's timeline (as long
+  as the input plus `listen_after`, whole 80 ms frames).
+- `GET` with a WebSocket upgrade (the live form, `ConverseAsync`): the same settings as query parameters plus `input_audio_format` /
+  `output_audio_format` (`pcm16`, the default, or `float32`; little-endian mono), `input_sample_rate` (default the model's 24000; other rates are
+  resampled), `chunk_frames` (frames per reply chunk, default 4 = 320 ms) and `binary_audio=true`. The events follow OpenAI's Realtime API where
+  they fit:
+
+  | direction | message | meaning |
+  |---|---|---|
+  | client → server | binary message | PCM in the input format (a sample may be split across messages) |
+  | client → server | `{"type": "input_audio_buffer.append", "audio": <base64 PCM>}` | the same as JSON |
+  | client → server | `{"type": "input_audio_buffer.end"}` | the input ended: the model listens `listen_after` more, then the reply ends |
+  | server → client | `{"type": "session.created", "session": {model, sample_rate, frame_samples, input/output format, ...}}` | first message |
+  | server → client | `{"type": "response.audio.delta", "delta": <base64 PCM>, "time": s}` (a binary message with `binary_audio=true`) | the model's next audio at its rate, continuing the last chunk (silence included: the model speaks on the conversation's timeline) |
+  | server → client | `{"type": "response.audio_transcript.delta", "delta": "text", "time": s}` | text the model says, after the chunk it came with |
+  | server → client | `{"type": "response.done", "text", "duration"}` | then the server closes the socket (1000) |
+  | server → client | `{"type": "error", "error": {"type", "message", "code"}}` | an invalid client event (the conversation goes on) or a failure (then close 1011) |
+
+  Closing the socket before `input_audio_buffer.end` abandons the conversation. Input is read only as fast as the model consumes it (32 buffers queued,
+  then the server stops reading the socket), so a client that sends faster than real time is slowed by TCP. `AudioModels.MaxConversationDuration`
+  ends the input of long conversations. Browsers cannot set headers on a WebSocket: they offer the subprotocols `sharplight-realtime` (selected by the
+  server) and `sharplight-insecure-api-key.<key>` (read as the API key), as with OpenAI's Realtime API. The WebSocket needs `app.UseWebSockets()`
+  (`UseSharplightServer` adds it). The usage record's API name is `audio.conversation` (`SharplightApiNames.AudioConversation`).
+
 Control tokens in the text (#677): like llama.cpp's server and vLLM, generated control / special tokens are left out of the text
 (`skip_special_tokens`, default true on `/v1/chat/completions` and `/v1/completions`; `ChatRequest` / `CompletionRequest.SkipSpecialTokens`;
 false renders them). A chat keeps the ones its chat template writes and the output parser's markers (turn, channel, reasoning and
@@ -1009,6 +1085,10 @@ JSON `responseFormatHint`, defaults or per model; on by default). In process: `C
 `ChatOptions.AdditionalProperties[ServingChatClient.ResponseFormatHintProperty]` (`"sharplight.response_format_hint"`, a bool).
 `SharplightChatClient` does not constrain decoding, so there the hint is the only thing asking for JSON. Both clients and the HTTP
 APIs use the same wording.
+Chat answers in a JSON format may come inside a Markdown code fence (`` ```json\n `` or `` ```\n `` before the value, `` ``` `` after it), as
+llama.cpp's chat parsers allow (#753): models such as Gemma 4 open JSON answers with one, and forcing `{` there puts the answer far off the
+model's distribution. The output parser drops the fence, so `content` is the JSON value either way. `/v1/completions` and the other formats
+(regex, grammar, choice) stay exact.
 
 ```csharp
 var builder = WebApplication.CreateBuilder(args);
@@ -1094,6 +1174,17 @@ services.AddEntityExtractor(o => { o.ModelPath = "gliner_small-v2.1"; o.Devices 
 var gliner = provider.GetRequiredService<IEntityExtractor>();
 var people = await gliner.ExtractAsync(["Tim Cook became CEO of Apple in 2011."], ["person", "organization", "date"]);
 // people[0].Entities: person "Tim Cook" [0, 8), organization "Apple" [23, 28), date "2011" [32, 36)
+```
+
+Bi-encoder GLiNER models (knowledgator/gliner-bi-*, `PrecomputesEntityTypes`) embed the entity types apart from the text, so the
+types can be prepared once and reused for any number of requests:
+
+```csharp
+var types = await gliner.PrepareEntityTypesAsync(["person", "organization", "date"]);
+foreach (var batch in documents.Chunk(32))
+{
+    var found = await gliner.ExtractAsync(batch, types);
+}
 ```
 
 An NLI model is both an `ITextClassifier` (its own three labels on premise / hypothesis pairs, `ClassifyPairsAsync`) and an

@@ -104,6 +104,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
                 .Select(file => new CompanionFileViewModel(file.Role, file.Label, file.Example, found.GetValueOrDefault(file.Role, ""), PickCompanionAsync))];
         }
 
+        AudioTowerPath = AudioCompanion.Find(services.Runtime.FindCompanions, entry.Entry.Path, entry.Entry.Kind);
         int trained = entry.Entry.TrainedContextLength ?? int.MaxValue;
         ContextLength = Math.Min(defaults.ContextLength, trained);
         BatchTokens = defaults.BatchTokens;
@@ -164,6 +165,15 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     /// the ones found beside it are filled in.
     /// </summary>
     public bool NeedsCompanions { get; }
+
+    /// <summary>
+    /// The chat audio tower found beside a GGUF language model (MiniCPM-o's audio GGUF), loaded as its <c>audio</c> auxiliary file so recordings can be
+    /// attached in the chat; null when there is none.
+    /// </summary>
+    public string? AudioTowerPath { get; }
+
+    /// <summary>An audio tower was found (<see cref="AudioTowerPath"/>).</summary>
+    public bool HasAudioTower => AudioTowerPath is not null;
 
     /// <summary>LoRA adapters can be merged into this model (an image generation model).</summary>
     public bool SupportsLoras => Entry.Entry.Kind == Sharplight.Models.ModelKinds.ImageGeneration;
@@ -450,7 +460,8 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
         }
 
         return new ModelLoadRequest(ModelId.Trim(), Entry.Entry.Path, settings, _services.Settings.Current.DisabledFeatures,
-            Capabilities: Entry.Entry.Capabilities, Kind: Entry.Entry.Kind, Auxiliary: auxiliary.Count > 0 ? auxiliary : null);
+            Capabilities: Entry.Entry.Capabilities, Kind: Entry.Entry.Kind, Auxiliary: AudioCompanion.Add(auxiliary.Count > 0 ? auxiliary : null, AudioTowerPath),
+            RecognitionTasks: Entry.Entry.RecognitionTasks);
     }
 
     private bool CanLoad() => !IsLoading;

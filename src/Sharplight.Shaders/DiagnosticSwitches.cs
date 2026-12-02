@@ -114,6 +114,9 @@ namespace Sharplight.Shaders;
 /// instead of <c>fe</c>.</item>
 /// <item><c>SHARPLIGHT_ATTN_FM=0</c>: causal prompt rows on Metal (8x8 fragments) without <c>fm</c> (#656): <c>fa</c> where its tiles fit,
 /// else the per-(head, query) kernel. <c>SHARPLIGHT_ATTN_FM_CFG=bk,qreg</c>: its keys per tile and query fragments in registers.</item>
+/// <item><c>SHARPLIGHT_ATTN_FM_TM=0</c>: devices with Metal 4 tensor operations run <c>fm</c>'s products on simdgroup matrices instead of
+/// <c>matmul2d</c> (#854). <c>SHARPLIGHT_ATTN_FM_TM_CFG=queries,keys[,qdev]</c>: the tensor form's tile;
+/// <c>SHARPLIGHT_ATTN_FM_TM_PF=0</c>: its K / V tiles without register prefetch.</item>
 /// <item><c>SHARPLIGHT_MV_ROWS=n</c>: output rows per workgroup of the single-row split-K matvec (default 2 for single matrices
 /// with at least 1024 rows, else 1; 1 restores one row per workgroup). <c>SHARPLIGHT_MV_INVARIANT_ROWS=single[,dual]</c>: the same
 /// for the row-invariant 2-8-row buckets (SPIR-V default 8 for single matrices and 2 for dual pairs from 1024 rows, else the single-row count).</item>
@@ -288,6 +291,12 @@ internal static class DiagnosticSwitches
     /// (off with <c>SHARPLIGHT_NO_CONCAT_IN_PLACE=1</c>).
     /// </summary>
     public static bool ConcatInPlace { get; } = !IsSet("SHARPLIGHT_NO_CONCAT_IN_PLACE");
+
+    /// <summary>
+    /// The products of a split <c>MatMul</c> weight (#747, concatenations marked <c>split_products</c>) store their columns in place into the
+    /// concatenation, row stride the full width (#759; off with <c>SHARPLIGHT_NO_SPLIT_PRODUCTS_IN_PLACE=1</c>: the concatenation copies them).
+    /// </summary>
+    public static bool SplitProductsInPlace { get; } = ConcatInPlace && !IsSet("SHARPLIGHT_NO_SPLIT_PRODUCTS_IN_PLACE");
 
     /// <summary>
     /// The activation arena avoids bytes freed within this many dependency levels where other free memory fits (<c>ActivationAllocator</c>,
@@ -595,6 +604,12 @@ internal static class DiagnosticSwitches
         : null;
 
     /// <summary>
+    /// False (<c>SHARPLIGHT_CUDA_MV_INVARIANT_ROWS=0</c>): CUDA C++ split-K matvecs of 2-8 rows keep the single-row kernel's output rows per
+    /// workgroup instead of 4 (single matrices) / 2 (dual pairs) (#604).
+    /// </summary>
+    public static bool CudaInvariantMatvecRows { get; } = IsNotZero("SHARPLIGHT_CUDA_MV_INVARIANT_ROWS");
+
+    /// <summary>
     /// <c>SHARPLIGHT_MV_XSUM=0|1</c>: split-K matvecs (<c>matvec_sk</c>) reduce each accumulator with its own WaveActiveSum (0) or all of a
     /// thread's accumulators in one transposed xor butterfly (1), or null for the default (GraphLowerer.TransposedMatvecSums).
     /// </summary>
@@ -697,6 +712,13 @@ internal static class DiagnosticSwitches
     public static IReadOnlyDictionary<string, string> GemmExtraMacros { get; } = (Read("SHARPLIGHT_GEMM_MACROS") ?? "")
         .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
 
+    /// <summary>
+    /// Extra macros for the 8x8 subgroup-matrix GEMM <c>gemm_sg</c> (<c>SHARPLIGHT_GEMM_SG_MACROS=NAME=value,...</c>, e.g. <c>SG_DB=0</c>; <c>SG_TBM</c> /
+    /// <c>SG_TBN</c> fix the tile), for kernel experiments.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> SmallMatrixGemmExtraMacros { get; } = (Read("SHARPLIGHT_GEMM_SG_MACROS") ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
+
     /// <summary>Default of <see cref="Runtime.MatMulKernelOptions.PreferWorkgroupMatrixGemm"/>.</summary>
     public static bool WorkgroupMatrixGemm { get; } = IsSet("SHARPLIGHT_GEMM_NV2");
 
@@ -768,6 +790,32 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static IReadOnlyList<string>? AlignedLoads { get; } = Read("SHARPLIGHT_ALIGNED_LOADS")?
         .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(f => f != "0").Select(f => f.ToUpperInvariant()).ToArray();
+
+    /// <summary><c>SHARPLIGHT_MV_MMA=0</c>: Metal steps of 3-8 rows keep the f32 matvec instead of the few-row MMA kernel <c>matvec_mma</c> (#825), and 9-16 rows the GEMM path (#907).</summary>
+    public static bool FewRowMma { get; } = IsNotZero("SHARPLIGHT_MV_MMA");
+
+    /// <summary>Fewest rows of x of the few-row MMA kernel on Metal (<c>SHARPLIGHT_MV_MMA_MIN_ROWS</c>, default 3; #825), or null for the default.</summary>
+    public static long? FewRowMmaMinRows { get; } = Read("SHARPLIGHT_MV_MMA_MIN_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
+
+    /// <summary>
+    /// Most rows of x of the few-row MMA kernel on Metal (<c>SHARPLIGHT_MV_MMA_MAX_ROWS</c>, default 16: two 8-row x tiles from 9 rows, #907;
+    /// 8 sends 9+ rows to the GEMM path again), or null for the default.
+    /// </summary>
+    public static long? FewRowMmaMaxRows { get; } = Read("SHARPLIGHT_MV_MMA_MAX_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
+
+    /// <summary>Extra macros for the two-tile (9-16-row) form of <c>matvec_mma</c> only (<c>SHARPLIGHT_MV_MMA2_MACROS=NAME=value,...</c>; #907), applied after <see cref="MatvecExtraMacros"/>.</summary>
+    public static IReadOnlyDictionary<string, string> WideMatvecExtraMacros { get; } = (Read("SHARPLIGHT_MV_MMA2_MACROS") ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
+
+    /// <summary>
+    /// Rows up to which plain Metal steps run the f32 split-K single-row kernel with more columns (<c>SHARPLIGHT_METAL_MATVEC_ROWS=n</c>, every
+    /// format; 0: none; #904), or null for the default (GraphLowerer.MetalPlainMatvecRows: Q4_0 up to 4).
+    /// </summary>
+    public static long? MetalPlainMatvecRows { get; } = Read("SHARPLIGHT_METAL_MATVEC_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
+
+    /// <summary>Extra macros for the few-row MMA kernel <c>matvec_mma</c> (<c>SHARPLIGHT_MV_MACROS=NAME=value,...</c>, e.g. <c>MM_NSG=16,MM_NT=1</c>), for kernel experiments.</summary>
+    public static IReadOnlyDictionary<string, string> MatvecExtraMacros { get; } = (Read("SHARPLIGHT_MV_MACROS") ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
 
     /// <summary>Extra macros for the integer-dot matvec at 2-8 rows (<c>SHARPLIGHT_MMVQ_MACROS=NAME=value,...</c>), for kernel experiments.</summary>
     public static IReadOnlyDictionary<string, string> IntDotExtraMacros { get; } = (Read("SHARPLIGHT_MMVQ_MACROS") ?? "")
@@ -880,6 +928,22 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static int[]? AttentionFrag8FlashConfig { get; } = Read("SHARPLIGHT_ATTN_FM_CFG")?.Split(',').Select(x => int.Parse(x, CultureInfo.InvariantCulture)).ToArray();
 
+    /// <summary>False (<c>SHARPLIGHT_ATTN_FM_TM=0</c>) when <c>fm</c> keeps its simdgroup-matrix products on devices with tensor operations (#854).</summary>
+    public static bool AttentionFrag8FlashTensorOps { get; } = Read("SHARPLIGHT_ATTN_FM_TM") != "0";
+
+    /// <summary>
+    /// Queries, keys per tile and device-memory queries of <c>fm</c>'s tensor form (<c>SHARPLIGHT_ATTN_FM_TM_CFG=bq,bk[,qdev]</c>, e.g. <c>32,16,1</c>);
+    /// default:
+    /// the lowering's choice (see <c>GraphLowerer.Frag8FlashTensorTile</c>).
+    /// </summary>
+    public static int[]? AttentionFrag8FlashTensorConfig { get; } = Read("SHARPLIGHT_ATTN_FM_TM_CFG")?.Split(',').Select(x => int.Parse(x, CultureInfo.InvariantCulture)).ToArray();
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_ATTN_FM_TM_PF=0</c>) when <c>fm</c>'s tensor form loads each K / V tile after the preceding tensor operation instead of
+    /// fetching it into registers before it (staged after it).
+    /// </summary>
+    public static bool AttentionFrag8FlashTensorPrefetch { get; } = Read("SHARPLIGHT_ATTN_FM_TM_PF") != "0";
+
     /// <summary>False keeps bidirectional attention on devices without the tensor-core flash kernels off the f32 encoder flash kernel (fes).</summary>
     public static bool AttentionSimtFlash { get; } = IsNotZero("SHARPLIGHT_ATTN_FES");
 
@@ -888,6 +952,15 @@ internal static class DiagnosticSwitches
     /// (<c>CompileOptions.SplitHalfMatMul</c>); <c>SHARPLIGHT_GEMM_SPLIT_F16=0</c> keeps them on the f32 SIMT GEMM.
     /// </summary>
     public static bool GemmSplitHalf { get; } = IsNotZero("SHARPLIGHT_GEMM_SPLIT_F16");
+
+    /// <summary>
+    /// Which f32 matmuls take the split-f16 GEMM on 8x8 fragments (gemm_cm2 <c>GEMM_FRAG8</c>, devices with only small subgroup matrices:
+    /// Apple GPUs; #263). Unset: fast matrix precision only (its one product per multiply-add beats the f32 SIMT GEMM, 1.2-1.4x on the
+    /// M6); strict precision's three products and full precision's two run at 0.5-0.75x the SIMT GEMM there, so they stay on it.
+    /// <c>SHARPLIGHT_GEMM_SPLIT_FRAG8=1</c> takes every form (accuracy before speed: 1.8e-7 against the SIMT GEMM's 5e-7 relative RMS);
+    /// <c>=0</c> none.
+    /// </summary>
+    public static string? GemmSplitFrag8 { get; } = Read("SHARPLIGHT_GEMM_SPLIT_FRAG8");
 
     /// <summary>
     /// <c>SHARPLIGHT_GEMM_SPLIT_FILL=1</c>: grids of a wave or more of tensor-core GEMM tiles split their K in two by the earlier rule
@@ -910,6 +983,9 @@ internal static class DiagnosticSwitches
     /// <summary>True when decode attention may split the keys over several workgroups.</summary>
     public static bool AttentionSplit { get; } = IsNotZero("SHARPLIGHT_ATTN_SPLIT");
 
+    /// <summary>Whether few-row bidirectional / cross attention splits its keys like decode attention (<c>SHARPLIGHT_ATTN_SPLIT_FULL=0</c> disables; #939).</summary>
+    public static bool AttentionSplitFull { get; } = IsNotZero("SHARPLIGHT_ATTN_SPLIT_FULL");
+
     /// <summary>True when decode attention may use the GQA-grouped split-K kernel.</summary>
     public static bool AttentionDecode { get; } = IsNotZero("SHARPLIGHT_ATTN_DECODE");
 
@@ -921,6 +997,12 @@ internal static class DiagnosticSwitches
     /// kernel would serve (before #679), for A/Bs.
     /// </summary>
     public static bool AttentionDecodeFusedOverNative { get; } = IsSet("SHARPLIGHT_ATTN_DECODE_FUSED_NATIVE");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_ATTN_DECODE_ONE_RANGE=n</c>: workgroups per SM (per key range: rows x workgroups per row) from which the hand-written CUDA
+    /// decode kernel (head size 64) runs one key range per row without the combine launch (#713; default 2, 0 turns the rule off).
+    /// </summary>
+    public static int? AttentionDecodeOneRange { get; } = int.TryParse(Read("SHARPLIGHT_ATTN_DECODE_ONE_RANGE"), out int n) ? n : null;
 
     /// <summary><c>SHARPLIGHT_ATTN_DECODE_FUSED_WIDTH</c>: largest merged width (heads per workgroup x DV) of the fused decode combine, or null for the default.</summary>
     public static long? AttentionDecodeFusedWidth { get; } = Read("SHARPLIGHT_ATTN_DECODE_FUSED_WIDTH") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
@@ -1047,6 +1129,12 @@ internal static class DiagnosticSwitches
 
     /// <summary>Whether prefill batches run the causal conv1d token-parallel (<c>SHARPLIGHT_CONV1D_PARALLEL=0</c> disables).</summary>
     public static bool Conv1dParallel { get; } = IsNotZero("SHARPLIGHT_CONV1D_PARALLEL");
+
+    /// <summary>
+    /// Fewest output rows from which a dense Conv1d runs as an im2col copy and the GEMMs (#939; <c>SHARPLIGHT_CONV1D_GEMM_MIN_ROWS</c>,
+    /// 0 = never, unset = the lowering's default).
+    /// </summary>
+    public static long? Conv1dGemmMinRows { get; } = Read("SHARPLIGHT_CONV1D_GEMM_MIN_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
 
     /// <summary>Tokens per thread of the token-parallel causal conv1d.</summary>
     public static int Conv1dTokens { get; } = int.Parse(Read("SHARPLIGHT_CONV1D_TOKENS") ?? "8", CultureInfo.CurrentCulture);
@@ -1257,6 +1345,18 @@ internal static class DiagnosticSwitches
     public static double? StreamKCost { get; } = Read("SHARPLIGHT_STREAM_K_COST") is { } v ? double.Parse(v, CultureInfo.InvariantCulture) : null;
 
     /// <summary>
+    /// <c>SHARPLIGHT_STREAM_K_FEWER=0</c>: the f16 GEMM's (and the FP8 tensor-copy GEMM's) stream-K launches run on the SMs' blocks only, as before
+    /// #559 / #898 (comparisons).
+    /// </summary>
+    public static bool StreamKFewerBlocks { get; } = Read("SHARPLIGHT_STREAM_K_FEWER") != "0";
+
+    /// <summary>
+    /// <c>SHARPLIGHT_STREAM_K_FEWER_FP8=0</c>: the FP8 tensor-copy GEMM's stream-K launches run on the SMs' blocks only, as before #898, while the
+    /// f16 GEMM keeps fewer blocks (default: on unless <c>SHARPLIGHT_STREAM_K_FEWER=0</c>).
+    /// </summary>
+    public static bool? StreamKFewerBlocksFp8 { get; } = Read("SHARPLIGHT_STREAM_K_FEWER_FP8") is { } v ? v != "0" : null;
+
+    /// <summary>
     /// <c>SHARPLIGHT_NATIVE_F16_TMA=0</c> keeps the prompt tiles of the hand-written f16 GEMM on asynchronous copies where the device has
     /// <c>tensor_copies</c> (default: tensor copies and persistent blocks, <c>H_TMA</c> of gemm_f16_native.cu; bit-identical per tile configuration, the tile choice differs).
     /// </summary>
@@ -1394,6 +1494,20 @@ internal static class DiagnosticSwitches
     /// on every target, <c>=0</c> nowhere (conv_cm's scaled form with f32 activations).
     /// </summary>
     public static bool? ConvChannelsLastScaled { get; } = FeatureToggles.Read("SHARPLIGHT_CONV_CL_SCALED") is { } scaled ? scaled != "0" : null;
+
+    /// <summary>
+    /// Whether the channels-last 16-bit input of reduced precision's plain conv_cl convolutions is written once per value (#575,
+    /// benchmarks §313): by the value's producer (conv_cl / conv_cm store or split-K reduce, conv_dw, pool, resize: <c>YS_PLAIN</c>),
+    /// else by the first reader's stage, shared by the value's other readers. <c>SHARPLIGHT_CONV_CL_SHARED=0</c>: every conv stages its
+    /// own input (as before); <c>=stage</c>: shared stagings only; <c>=both</c>: producers store the f32 output too.
+    /// </summary>
+    public static bool ConvChannelsLastShared { get; } = IsNotZero("SHARPLIGHT_CONV_CL_SHARED");
+
+    /// <summary>Whether producers write their plain conv_cl readers' input (see <see cref="ConvChannelsLastShared"/>).</summary>
+    public static bool ConvChannelsLastProducers { get; } = Read("SHARPLIGHT_CONV_CL_SHARED") is not ("0" or "stage");
+
+    /// <summary>Whether a producer whose output only plain conv_cl convolutions read stores the 16-bit form alone (see <see cref="ConvChannelsLastShared"/>).</summary>
+    public static bool ConvChannelsLastSkipF32 { get; } = Read("SHARPLIGHT_CONV_CL_SHARED") is not "both";
 
     /// <summary>
     /// Whether the scaled channels-last input of conv_cl's scaled form is written once per value (#542, benchmarks §260): by the

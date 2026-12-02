@@ -101,8 +101,8 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         Volatile.Read(ref PipelinesFromArchive), Volatile.Read(ref RejectedDeviceCode) + Volatile.Read(ref RejectedMetallibs),
         TimeSpan.FromSeconds((double)Interlocked.Read(ref PipelineTicks) / Stopwatch.Frequency));
 
-    /// <summary>Wrapped file mappings by start address (see <see cref="TryWrapMapping"/>).</summary>
-    private readonly Dictionary<nint, MappingEntry> _mappings = [];
+    /// <summary>The wrapped ranges of each file mapping, by the mapping's start address (see <see cref="TryWrapMapping"/>).</summary>
+    private readonly Dictionary<nint, List<MappingEntry>> _mappings = [];
     private readonly long _budget;
     /// <summary>The caps of <see cref="DeviceOptions.MemoryLimits"/> and the environment (Metal memory is unified: no BAR window, no pinned staging).</summary>
     private readonly DeviceMemoryLimits _limits;
@@ -165,7 +165,14 @@ internal sealed unsafe class MetalDevice : IComputeDevice
 
     public ArtifactStore? ArtifactStore { get; }
 
-    public long AvailableMemory => GetMemoryInfo().Available;
+    /// <inheritdoc />
+    /// <remarks>
+    /// The working-set budget (or <see cref="DeviceOptions.MemoryBudget"/>) less this process's GPU allocations, without the host bound of
+    /// <see cref="GetMemoryInfo"/> (#801): the memory is unified, so the CPU fallback a smaller figure would move layers to draws on the same
+    /// RAM. Shrinking the placement to the host's free pages would free nothing and only slow the model; macOS makes room by compressing or
+    /// paging other processes' memory, as it did before the device was opened.
+    /// </remarks>
+    public long AvailableMemory => Math.Max(0, _budget - Usage());
 
     /// <summary>
     /// The largest buffer Metal creates (<c>maxBufferLength</c>, small on iOS devices) or <see cref="DeviceMemoryLimits.MaxAllocation"/>: larger
@@ -183,15 +190,44 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     /// </remarks>
     public bool StreamsWeights => true;
 
+    /// <inheritdoc />
+    /// <remarks>One: inputs and outputs are in shared storage, which the CPU writes and reads in place (no staging copy).</remarks>
+    public int SharedSegmentIoCopies => 1;
+
     /// <summary>The submission budget in ms (0 = unlimited).</summary>
     public double SubmissionBudgetMs => Code.SubmissionBudgetMs;
 
-    /// <summary>The working-set recommendation of the GPU as the total, the device's own allocations as the usage.</summary>
+    /// <summary>
+    /// The working-set recommendation of the GPU as the total, the device's own allocations as the usage, and as available the smaller of the
+    /// budget left and the host's free, inactive and purgeable pages (<c>MacMemory</c>, as <see cref="MetalProvider.QueryMemory"/> reports
+    /// for a device that is not opened): other processes' memory is taken off, so the figures do not jump when the first model opens the
+    /// device (#801). Placement uses <see cref="AvailableMemory"/>, which leaves out the host bound.
+    /// </summary>
     public DeviceMemoryInfo GetMemoryInfo()
+        => Memory(DeviceMemoryLimits.Apply(Info.TotalMemory, _limits.DeviceMemory), _budget, Interlocked.Read(ref _used), Usage(), Cpu.MacMemory.Available());
+
+    /// <summary>What this process holds on the device: the larger of the device's own tally and Metal's <c>currentAllocatedSize</c>.</summary>
+    private long Usage() => Math.Max(Interlocked.Read(ref _used), (long)ObjCRuntime.SendUInt64(Properties.Handle, Selectors.CurrentAllocatedSize));
+
+    /// <summary>
+    /// The figures of <see cref="GetMemoryInfo"/>: available = min(<paramref name="budget"/> − <paramref name="usage"/>, <paramref name="hostAvailable"/>),
+    /// the budget set so that Budget − Usage gives it (as the CUDA device does with the driver's free memory). Exact when the host's figure is
+    /// known; without it (null) the budget stays as configured and the figures are an estimate.
+    /// </summary>
+    /// <param name="total">The working set (capped by the device memory limit).</param>
+    /// <param name="budget">The configured budget (<see cref="DeviceOptions.MemoryBudget"/>, else the capped working set).</param>
+    /// <param name="ours">The bytes this device instance allocated.</param>
+    /// <param name="usage">What this process holds on the device (at least <paramref name="ours"/>).</param>
+    /// <param name="hostAvailable">The host's free, inactive and purgeable memory; null when unknown.</param>
+    internal static DeviceMemoryInfo Memory(long total, long budget, long ours, long usage, long? hostAvailable)
     {
-        long ours = Interlocked.Read(ref _used);
-        long allocated = (long)ObjCRuntime.SendUInt64(Properties.Handle, Selectors.CurrentAllocatedSize);
-        return new DeviceMemoryInfo(DeviceMemoryLimits.Apply(Info.TotalMemory, _limits.DeviceMemory), _budget, Math.Max(ours, allocated), ours, false);
+        if (hostAvailable is not { } host)
+        {
+            return new DeviceMemoryInfo(total, budget, usage, ours, false);
+        }
+
+        long available = Math.Max(0, Math.Min(budget - usage, host));
+        return new DeviceMemoryInfo(total, usage + available, usage, ours, true);
     }
 
     public OpSupport Supports(Node node) => GraphLowerer.Supports(node);
@@ -896,29 +932,76 @@ internal sealed unsafe class MetalDevice : IComputeDevice
 
     /// <summary>
     /// A view of <paramref name="bytes"/> at <paramref name="pointer"/> inside the file mapping [<paramref name="mappingBase"/>,
-    /// + <paramref name="mappingLength"/>): the whole mapping is wrapped once per device (one <c>newBufferWithBytesNoCopy</c>, its
-    /// pages touched in parallel first so that wrapping does not fault them in one by one) and shared by every weight in it,
-    /// reference counted. Returns null when Metal refuses the memory (the caller copies instead).
+    /// + <paramref name="mappingLength"/>), in a wrapped range of the mapping (one <c>newBufferWithBytesNoCopy</c> per range, shared by
+    /// every weight in it, reference counted): an existing range that holds the weight, else the pages of <paramref name="rangeStart"/>,
+    /// + <paramref name="rangeBytes"/> (the run of in-place weights the weight belongs to, <see cref="MappedWeightRuns"/>). Only the ranges
+    /// kernels read are wrapped, since a wrapped range is wired while resident (#940). The first wrap of a mapping brings the whole mapping
+    /// in first (<see cref="MappedFilePrefault"/>; the copies of its other weights read it too), so that wrapping does not fault pages in one
+    /// by one. Returns null when Metal refuses the memory (the caller copies instead).
     /// </summary>
-    internal MetalBuffer? TryWrapMapping(nint pointer, long bytes, nint mappingBase, long mappingLength)
+    /// <param name="pointer">The weight's first byte.</param>
+    /// <param name="bytes">The weight's size.</param>
+    /// <param name="mappingBase">The mapping's first byte.</param>
+    /// <param name="mappingLength">The mapping's size.</param>
+    /// <param name="rangeStart">The first byte of the range to wrap when no wrapped range holds the weight.</param>
+    /// <param name="rangeBytes">The size of that range.</param>
+    /// <param name="path">The mapped file, when known: the prefault then reads it with large file reads (#932).</param>
+    /// <param name="mappingFileOffset">Offset of <paramref name="mappingBase"/> in <paramref name="path"/>.</param>
+    internal MetalBuffer? TryWrapMapping(nint pointer, long bytes, nint mappingBase, long mappingLength, nint rangeStart, long rangeBytes,
+        string? path = null, long mappingFileOffset = 0)
     {
         lock (_mappings)
         {
-            if (!_mappings.TryGetValue(mappingBase, out var entry))
+            var timer = Stopwatch.StartNew();
+            double prefaultMs = 0;
+            bool read = false;
+            if (!_mappings.TryGetValue(mappingBase, out var ranges))
+            {
+                read = MappedFilePrefault.Run((byte*)mappingBase, mappingLength, path, mappingFileOffset, Environment.SystemPageSize);
+                prefaultMs = timer.Elapsed.TotalMilliseconds;
+                _mappings[mappingBase] = ranges = [];
+            }
+
+            var entry = ranges.Find(r => r.Start <= pointer && pointer + bytes <= r.End);
+            if (entry is null)
             {
                 long page = Environment.SystemPageSize;
-                long start = mappingBase & ~(page - 1);
-                long end = (mappingBase + mappingLength + page - 1) & ~(page - 1);
-                Prefault((byte*)mappingBase, mappingLength, page);
+                long mappingEnd = (mappingBase + mappingLength + page - 1) & ~(page - 1);
+                long start = Math.Max(Math.Min(rangeStart, pointer), mappingBase) & ~(page - 1);
+                long end = Math.Min((Math.Max(rangeStart + rangeBytes, pointer + bytes) + page - 1) & ~(page - 1), mappingEnd);
+                if (end - start > LargestWeightBuffer)
+                {
+                    // One buffer: never above the largest Metal creates or the configured limit (#766); the caller copies the weight instead.
+                    if (ranges.Count == 0)
+                    {
+                        _mappings.Remove(mappingBase);
+                    }
+
+                    return null;
+                }
+
                 nint handle = ObjCRuntime.Send(Properties.Handle, Selectors.NewBufferWithBytesNoCopy, (void*)start, (nuint)(end - start), MetalConstants.SharedUntracked, 0);
+                if (DiagnosticSwitches.LoadTiming)
+                {
+                    string prefault = ranges.Count > 0 || prefaultMs == 0 ? "" : $", prefault {prefaultMs:F0} ms ({(read ? "file reads" : "page touches")}, "
+                        + $"{mappingLength / 1e3 / Math.Max(prefaultMs, 1e-3):F0} MB/s)";
+                    Console.Error.WriteLine($"[load] mapping range wrapped: {(end - start) / 1e6:F1} MB at {start - mappingBase} of {mappingLength / 1e9:F2} GB{prefault}, "
+                        + $"wrap {timer.Elapsed.TotalMilliseconds - prefaultMs:F1} ms");
+                }
+
                 if (handle == 0)
                 {
+                    if (ranges.Count == 0)
+                    {
+                        _mappings.Remove(mappingBase);
+                    }
+
                     return null;
                 }
 
                 Residency?.Add(handle);
-                entry = new MappingEntry(handle, (nint)start);
-                _mappings[mappingBase] = entry;
+                entry = new MappingEntry(handle, (nint)start, (nint)end);
+                ranges.Add(entry);
             }
 
             entry.References++;
@@ -926,23 +1009,16 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         }
     }
 
-    /// <summary>Reads one byte per page of [<paramref name="data"/>, + <paramref name="length"/>) on several threads.</summary>
-    private static void Prefault(byte* data, long length, long page)
+    /// <summary>Bytes of the model file mappings wrapped by this device now (<see cref="TryWrapMapping"/>), as their pages are wired while resident.</summary>
+    internal long WrappedMappingBytes
     {
-        const long PagesPerTask = 1024;
-        nint start = (nint)data;
-        long pages = (length + page - 1) / page;
-        Parallel.For(0, (pages + PagesPerTask - 1) / PagesPerTask, LoadThreads.Options, task =>
+        get
         {
-            long sum = 0;
-            long last = Math.Min(pages, (task + 1) * PagesPerTask);
-            for (long p = task * PagesPerTask; p < last; p++)
+            lock (_mappings)
             {
-                sum += ((byte*)start)[p * page];
+                return _mappings.Values.Sum(ranges => ranges.Sum(r => (long)(r.End - r.Start)));
             }
-
-            GC.KeepAlive(sum);
-        });
+        }
     }
 
     internal void Free(MetalBuffer buffer)
@@ -956,12 +1032,17 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         {
             lock (_mappings)
             {
-                var entry = _mappings[buffer.Mapping];
+                var ranges = _mappings[buffer.Mapping];
+                var entry = ranges.Find(r => r.Handle == buffer.Handle)!;
                 if (--entry.References == 0)
                 {
                     Residency?.Remove(entry.Handle);
                     Foundation.Release(entry.Handle);
-                    _mappings.Remove(buffer.Mapping);
+                    ranges.Remove(entry);
+                    if (ranges.Count == 0)
+                    {
+                        _mappings.Remove(buffer.Mapping);
+                    }
                 }
             }
 
@@ -1000,5 +1081,17 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         _archive?.Dispose();
         Residency?.Dispose();
         Foundation.Release(Queue);
+        if (DiagnosticSwitches.LoadTiming)
+        {
+            // What a closed device still holds (#809): Metal frees released buffers' memory asynchronously, so the process footprint lags.
+            int mappings;
+            lock (_mappings)
+            {
+                mappings = _mappings.Values.Sum(ranges => ranges.Count);
+            }
+
+            Console.Error.WriteLine($"[mtl] device closed: {Interlocked.Read(ref _used) >> 20} MiB of buffers not freed, {mappings} wrapped mapping ranges, "
+                + $"currentAllocatedSize {(long)ObjCRuntime.SendUInt64(Properties.Handle, Selectors.CurrentAllocatedSize) >> 20} MiB");
+        }
     }
 }

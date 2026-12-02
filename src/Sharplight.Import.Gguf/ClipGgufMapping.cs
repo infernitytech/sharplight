@@ -20,7 +20,8 @@ namespace Sharplight.Import.Gguf;
 /// GLU projector, begin / end rows; the language model's visual experts are in the text file) to <c>decoder</c> as well,
 /// as do <c>deepseekocr</c> (DeepSeek-OCR and Unlimited-OCR: SAM and CLIP stages) and <c>deepseekocr2</c> (DeepSeek-OCR-2: SAM and a
 /// query encoder), see ClipGgufMapping.DeepseekOcr.cs. <c>gemma3</c> (Gemma 3's SigLIP tower: fixed square image, 4×4 average pooling, soft-embedding
-/// norm and input projection, image rows framed by <c>&lt;start_of_image&gt;</c> / <c>&lt;end_of_image&gt;</c>) and <c>idefics3</c> (SmolVLM: SigLIP
+/// norm and input projection, image rows framed by <c>&lt;start_of_image&gt;</c> / <c>&lt;end_of_image&gt;</c>) and <c>gemma4uv</c> (Gemma 4 unified, Google's QAT GGUF mmproj: encoder-free
+/// 48-pixel patch embedding between LayerNorms, axial position tables, weightless RMS norm and input projection; the <c>gemma4ua</c> audio half is not read) and <c>idefics3</c> (SmolVLM: SigLIP
 /// tower on tiles plus an overview, pixel shuffle and a linear projection, the Idefics3 prompt layout) belong to <c>decoder</c> too. <c>lfm2</c>
 /// (LFM2-VL: SigLIP 2 NaFlex tower on smart-resized views or tiles plus a thumbnail, antialiased resampling of the position grid, pixel unshuffle,
 /// LayerNorm and GELU MLP, the LFM2-VL prompt layout) belongs to <c>hybrid</c> (the LFM2 language model), as does <c>lfm3vl</c> (LFM3-VL: RMS-norm
@@ -59,8 +60,12 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
     public bool IsProjector => true;
 
     /// <inheritdoc/>
-    /// <remarks>llama.cpp's speech gen projectors share the architecture name: Pocket TTS' goes to <see cref="PocketTtsGenGgufMapping"/>.</remarks>
-    public IGgufArchitectureMapping ForLayout(GgufMetadataView gguf) => PocketTtsGenGgufMapping.Matches(gguf) ? PocketTtsGenGgufMapping.Instance : this;
+    /// <remarks>
+    /// llama.cpp's speech gen projectors share the architecture name: Pocket TTS' goes to <see cref="PocketTtsGenGgufMapping"/>, Qwen3-TTS' to
+    /// <see cref="Qwen3TtsGenGgufMapping"/>.
+    /// </remarks>
+    public IGgufArchitectureMapping ForLayout(GgufMetadataView gguf)
+        => PocketTtsGenGgufMapping.Matches(gguf) ? PocketTtsGenGgufMapping.Instance : Qwen3TtsGenGgufMapping.Matches(gguf) ? Qwen3TtsGenGgufMapping.Instance : this;
 
     /// <summary>
     /// Tower layout of one <c>clip.projector_type</c>: the text architecture it belongs to, the processor defaults the file omits, GGUF names whose
@@ -81,13 +86,14 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
     /// <c>Resampler</c>: the perceiver resampler of the older MiniCPM-V releases (<c>resampler.*</c>; queries from <c>resampler.query</c>, width from
     /// <c>resampler.proj.weight</c>, the prompt by <c>clip.minicpmv_version</c>: 2 = MiniCPM-Llama3-V 2.5, later ones with image ids).
     /// <c>Llama4Tiles</c>: Llama 4's tiles of <c>clip.vision.image_size</c> (at most 16, the processor's max_patches), a class row per view whose position
-    /// row is the table's last.
+    /// row is the table's last. <c>PatchScale</c>: the tower's patch side is <c>clip.vision.patch_size</c> times this (Gemma 4 unified folds the
+    /// 3×3 pooling into its patch embedding; llama.cpp multiplies the same way).
     /// </summary>
     private sealed record Projector(string Architecture, int TemporalPatchSize, long MinPixels, long MaxPixels, float RopeBase, string DefaultActivation = "gelu_tanh",
         string NormType = "layer", bool LearnedPositions = true, IReadOnlyDictionary<string, string>? Names = null, IReadOnlyDictionary<string, object>? Extra = null,
         bool ClassToken = false, bool ExactGelu = false, bool AxialPositions = false, int DefaultMerge = 2, bool FixedSize = false, bool Tiled = false,
         bool Lfm2Tiles = false, int MinTokens = 0, int MaxTokens = 0, bool ProjectorWidth = false, bool InternVlTiles = false, bool MiniCpmVSlices = false,
-        bool Llama4Tiles = false, bool Resampler = false);
+        bool Llama4Tiles = false, bool Resampler = false, int PatchScale = 1);
 
     // Processor defaults of the Qwen3-VL family (the file does not store them; same as its Hugging Face preprocessor_config.json).
     private static readonly Dictionary<string, Projector> s_projectors = new(StringComparer.Ordinal)
@@ -211,6 +217,32 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
                 ["attention.qk_norm"] = true, ["attention.v_norm"] = true, ["norm.placement"] = "sandwich", ["resize.mode"] = "fit_budget",
                 ["spatial_merge_size"] = 3, ["image_token"] = "<|image|>", ["image_begin_token"] = "<|image>", ["image_end_token"] = "<image|>",
                 ["image_mean"] = new[] { 0.5f, 0.5f, 0.5f }, ["image_std"] = new[] { 0.5f, 0.5f, 0.5f },
+            }),
+        // Gemma 4 unified (gemma4uv, Google's gemma-4-*-qat-q4_0-gguf mmproj; llama.cpp's clip_graph_gemma4uv): no transformer blocks. The 48×48
+        // patches (patch_size 16 times the pooling kernel 3) of the pixels in [0, 1] (mean 0, std 1 in the file) are LayerNormed (v.patch_norm.1),
+        // embedded (v.patch_embd, a linear map with bias in (channel, row, column) order), LayerNormed (v.patch_norm.2), given the two axial
+        // position tables and LayerNormed again (v.patch_norm.3); the three LayerNorms are torch's default (eps 1e-5). Then a weightless RMS norm
+        // (eps 1e-6, the file's) and mm.input_projection. Resize as gemma4v (280 tokens of 48² pixels), the same prompt frame; the image rows attend to each
+        // other in the sliding-window layers (llama.cpp's mtmd_decode_use_non_causal for every gemma4uv model). The file's audio half (gemma4ua:
+        // mm.a.input_projection) is the encoder-free waveform-frames audio tower (#882, AudioKeys).
+        ["gemma4uv"] = new("decoder", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 0, RopeBase: 0f, AxialPositions: true, DefaultMerge: 1,
+            MaxTokens: 280, PatchScale: 3,
+            Names: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["v.patch_norm.1.weight"] = "vision.patch_input_norm.weight",
+                ["v.patch_norm.1.bias"] = "vision.patch_input_norm.bias",
+                ["v.patch_norm.2.weight"] = "vision.patch_norm.weight",
+                ["v.patch_norm.2.bias"] = "vision.patch_norm.bias",
+                ["v.patch_norm.3.weight"] = "vision.pre_norm.weight",
+                ["v.patch_norm.3.bias"] = "vision.pre_norm.bias",
+                ["mm.input_projection.weight"] = "vision.merger.out.weight",
+                ["mm.a.input_projection.weight"] = "audio.projector.weight",
+            },
+            Extra: new Dictionary<string, object>
+            {
+                ["norm_eps"] = 1e-5f, ["merger.norm_eps"] = 1e-6f, ["merger.pool"] = true, ["merger.pool.scale"] = "mean",
+                ["position_embedding.axial"] = true, ["resize.mode"] = "fit_budget", ["spatial_merge_size"] = 1, ["image_token"] = "<|image|>",
+                ["image_begin_token"] = "<|image>", ["image_end_token"] = "<image|>", ["image_attention"] = "bidirectional_sliding",
             }),
         // Gemma 3: SigLIP tower on a fixed 896² image (bilinear resize), trunk post-norm v.post_ln, 4×4 average pooling, the soft-embedding RMS
         // norm mm.soft_emb_norm (the converter already added Gemma's 1) and mm.input_projection (stored [vision, text], transposed by Transform).
@@ -530,13 +562,14 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
             return DeepseekOcrHyperParameters(g, a);
         }
 
-        int patch = g.Int("vision.patch_size");
+        int patch = g.Int("vision.patch_size") * p.PatchScale;
         var md = new Dictionary<string, object>(StringComparer.Ordinal)
         {
             [a + "layer_count"] = g.Int("vision.block_count"),
             [a + "hidden_size"] = g.Int("vision.embedding_length"),
             [a + "ffn_hidden_size"] = g.Int("vision.feed_forward_length"),
-            [a + "head_count"] = g.Int("vision.attention.head_count"),
+            // Towers without blocks (Gemma 4 unified) store 0 heads; one keeps the parameters valid.
+            [a + "head_count"] = Math.Max(1, g.Int("vision.attention.head_count")),
             [a + "norm_eps"] = g.Float("vision.attention.layer_norm_epsilon", 1e-6f),
             // ggml's GELU is the tanh approximation.
             [a + "activation"] = g.Raw("use_silu") is true ? "silu" : g.Raw("use_gelu") is true ? (p.ExactGelu ? "gelu" : "gelu_tanh") : p.DefaultActivation,
@@ -717,7 +750,33 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
             md[a + "image_attention"] = "bidirectional_sliding";
         }
 
+        AudioKeys(g, ResolveArchitecture(g) + ".audio.", md);
         return md;
+    }
+
+    /// <summary>
+    /// The audio half of a vision mmproj (<c>clip.has_audio_encoder</c>): Gemma 4 unified's <c>gemma4ua</c> (llama.cpp's <c>mtmd_graph_gemma4ua</c>, no
+    /// encoder): the 16 kHz waveform in frames of 640 samples (40 ms; llama.cpp reuses <c>n_mel_bins</c> for the frame size and ignores the file's 128),
+    /// a weightless RMS norm (eps 1e-6, hard-coded by llama.cpp as for gemma4a) and <c>mm.a.input_projection</c>, one row per frame. The prompt frames a
+    /// recording as <c>&lt;|audio&gt;</c> rows <c>&lt;audio|&gt;</c> (mtmd's <c>aud_beg</c> / <c>aud_end</c>) where the template wrote <c>&lt;|audio|&gt;</c>
+    /// (transformers' Gemma 4 processor: one <c>&lt;|audio|&gt;</c> per row); the rows stay causal (<c>mtmd_decode_use_non_causal</c> is false for audio).
+    /// </summary>
+    private static void AudioKeys(GgufMetadataView g, string a, Dictionary<string, object> md)
+    {
+        if (g.Raw("audio.projector_type") is not "gemma4ua" || g.Tensor("mm.a.input_projection.weight") is not { } projection)
+        {
+            return;
+        }
+
+        md[a + "tower"] = "waveform-frames";
+        md[a + "hidden_size"] = (int)projection.Shape[1].Fixed;
+        md[a + "norm_eps"] = 1e-6f;
+        md[a + "sample_rate"] = 16000;
+        md[a + "chat.begin_token"] = "<|audio>";
+        md[a + "chat.row_token"] = "<|audio|>";
+        md[a + "chat.end_token"] = "<audio|>";
+        md[a + "chat.marker"] = "<|audio|>";
+        md[a + "chat.causal"] = true;
     }
 
     private static float[] ToFloats(Array a) => a.Cast<object>().Select(Convert.ToSingle).ToArray();
@@ -909,7 +968,8 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
             }
         }
 
-        int channels = (int)(perFrame / (g.Int("vision.patch_size") * g.Int("vision.patch_size")));
+        int patchSide = g.Int("vision.patch_size") * Find(g).PatchScale;
+        int channels = (int)(perFrame / (patchSide * patchSide));
         long plane = perFrame / channels;   // p·p elements per channel and frame
         var shape = new Shape(hidden, channels * frames * plane);
         var type = parts[0].Type;

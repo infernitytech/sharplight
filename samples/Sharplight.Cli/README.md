@@ -13,6 +13,7 @@ sharplight qwen3-0.6b:q8_0 --chat -p "Say hi" -n 32       # stored name
 sharplight Qwen/Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M -p "Hi"  # pulled when not stored; --no-pull fails instead
 sharplight list
 sharplight run qwen3-0.6b:q8_0                  # chat in the terminal (Ctrl+C stops an answer, /clear, /bye); -p "..." answers once
+                                                # --audio FILE / "/audio FILE" attach a recording (MiniCPM-o 4.5)
 sharplight serve qwen3-0.6b:q8_0 --listen http://127.0.0.1:8080
 ```
 
@@ -40,6 +41,10 @@ dotnet run -c Release --project samples/Sharplight.Cli -- $M --bench 512
 # Describe an image with a vision model
 dotnet run -c Release --project samples/Sharplight.Cli -- model.gguf --mmproj mmproj.gguf --image photo.png -p "What is this?"
 
+# Ask about a recording with a chat audio model (MiniCPM-o 4.5: the audio GGUF in audio/ beside the text GGUF, or --audio-tower FILE).
+# Runs through the serving engine (chat template, audio placeholder rows) like input_audio parts on /v1/chat/completions.
+dotnet run -c Release --project samples/Sharplight.Cli -- MiniCPM-o-4_5-Q8_0.gguf --audio jfk.wav -p "Please listen to the audio snippet carefully and transcribe the content."
+
 # Save the built model with this device's compiled artifacts as one package (see also samples/Sharplight.Convert)
 dotnet run -c Release --project samples/Sharplight.Cli -- $M --save qwen3-0.6b.slm
 ```
@@ -62,6 +67,7 @@ dotnet run -c Release --project samples/Sharplight.Cli -- $M --save qwen3-0.6b.s
 | `--fp8-block-scaled on\|off` | Block-scaled FP8 (default `on`): models with block-scaled E4M3 weights run their prompt-sized products on the block-scaled MMA with power-of-two scales where the device has it (CUDA, compute capability 12.x; about 2 % more serving throughput, perplexity +0.3 to +0.8 %, vLLM's default form). `off` keeps the checkpoints' f32 scales ([docs/cuda.md](../../docs/cuda.md)). |
 | `-p`, `-n`, `--temp`, `--chat`, `--think` | Prompt, token limit, temperature (0 = greedy), chat template, thinking mode. |
 | `--image`, `--mmproj`, `--image-min-tokens`, `--image-max-tokens` | Image input. |
+| `--audio FILE`, `--audio-tower FILE` | Chat audio input (WAV; repeatable) for models with a chat audio tower (MiniCPM-o 4.5), put after the prompt in one user message and run through the serving engine; `--audio-tower` names the tower file (auxiliary `audio`) when it is not found beside the model. `run` takes both too, and `/audio FILE` in its chat attaches a recording to the next message. |
 | `--bench N`, `--logits FILE`, `--save FILE` | Benchmark, logits dump (raw float32), package export. |
 | `--trace FILE` | Greedy decoding token by token, written as JSON (prompt ids, generated ids, each step's runner-up and logit gap, the rendered prompt) in the form `tests/Sharplight.Families.Tests/tools/llamacpp_greedy.c` prints, for comparisons with llama.cpp. |
 | `--models-dir DIR`, `--no-pull`, `--revision`, `--keep-source`, `--no-precompile` | Model store and how missing models are pulled. |
@@ -120,7 +126,7 @@ Python: `openai.OpenAI(base_url="http://localhost:8080/v1", api_key="x")` or `an
 | Option | Meaning |
 | --- | --- |
 | `<model>...`, `--model-name` | Models to serve: file paths, stored names or Hugging Face names (pulled if missing); `--model-name` sets the id the API reports for a single model (default: file name, or the name as given). |
-| `--model NAME=PATH[,key=value...]` | Another model; keys: `ctx`, `slots`, `batch`, `device` (`auto`, `cpu`, an index, a device id such as `vulkan:1`, several joined with `+` to split), `mmproj`, `template`, `lazy`, `pin`, `idle` (seconds), `offload`, `precision` (`strict`, `fast`, `full`), `package-graphs` (`auto`, `stored`, `rebuild`), `expert-read-depth`, `expert-predict` (`0`, `1`, `2`), `kind` (`chat`, `embedding`, `reranker`), `task` (a task kind, e.g. `time-series`: served on `/v1/timeseries/forecast`). Repeatable. |
+| `--model NAME=PATH[,key=value...]` | Another model; keys: `ctx`, `slots`, `batch`, `device` (`auto`, `cpu`, an index, a device id such as `vulkan:1`, several joined with `+` to split), `mmproj`, `audio` (chat audio tower file), `template`, `lazy`, `pin`, `idle` (seconds), `offload`, `precision` (`strict`, `fast`, `full`), `package-graphs` (`auto`, `stored`, `rebuild`), `expert-read-depth`, `expert-predict` (`0`, `1`, `2`), `kind` (`chat`, `embedding`, `reranker`), `task` (a task kind, e.g. `time-series`: served on `/v1/timeseries/forecast`). Repeatable. |
 | `--config FILE` | Hosting JSON ([docs/hosting.md](../../docs/hosting.md)). Command-line options win over file values. |
 | `--listen URL` (`--urls`), `--api openai\|anthropic\|both`, `--api-key K`, `--cors ORIGIN` | HTTP surface; keys also protect `/admin`. |
 | `--cpu`, `--device N`, `--ctx`, `--batch`, `--cpu-offload`, `--experts-on-disk`, `--expert-read-depth`, `--expert-predict`, `--matrix-precision`, `--package-graphs`, `--disable-features`, `--fp8-block-scaled` | Defaults for models without their own setting (`--threads` sets the host's `cpuThreads`). |
@@ -131,6 +137,7 @@ Python: `openai.OpenAI(base_url="http://localhost:8080/v1", api_key="x")` or `an
 | `--lazy`, `--idle-timeout SECONDS` | Load on first request; unload idle models (they reload on demand). |
 | `--on-demand` | Also serve every model of the model store by name (ollama-style): listed in `/v1/models`, loaded on its first request; combine with `--idle-timeout`, `--max-loaded` and `--vram-reserve` for TTL and LRU eviction. |
 | `--chat-template FILE`, `--temp T`, `--mmproj FILE` | Template override, default temperature (0.7), vision projector. |
+| `--audio-tower FILE` | Chat audio tower (auxiliary `audio`) of the positional model; recordings come as OpenAI `input_audio` parts. |
 
 Models that do not fit in free device memory are refused with a clear error (or, with `--cpu-offload`, partly run on the CPU);
 idle models are evicted least-recently-used first to make room for the one requested.

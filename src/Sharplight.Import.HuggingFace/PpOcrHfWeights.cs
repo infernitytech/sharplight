@@ -47,9 +47,15 @@ internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTens
     }
 
     /// <summary>A convolution (<c>{conv}.weight</c>, optional <c>{conv}.bias</c>) with its batch norm folded in, as <c>{canonical}.weight</c> / <c>.bias</c>.</summary>
-    public void FoldConv(string conv, string norm, string canonical, bool reverseInputChannels = false)
+    /// <remarks>A 1-D convolution's weight [out, in, k] is stored as a 2-D one, [out, in, 1, k], when <paramref name="asConv2d"/> is set.</remarks>
+    public void FoldConv(string conv, string norm, string canonical, bool reverseInputChannels = false, bool asConv2d = false)
     {
         var shape = tensors[conv + ".weight"].ToWeightInfo().Shape;
+        if (asConv2d && shape.Rank == 3)
+        {
+            shape = new Shape(shape[0].Fixed, shape[1].Fixed, 1, shape[2].Fixed);
+        }
+
         Use(conv + ".weight", conv + ".bias");
         UseNorm(norm);
         Add(canonical, shape, shape[0].Fixed, () =>
@@ -130,6 +136,49 @@ internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTens
             else if (Regex.Match(name, "^" + Regex.Escape(source) + @"blocks\.(\d+)\.layers\.(\d+)\.squeeze_excitation_module\.convolutions\.(\d+)\.(weight|bias)$") is { Success: true } se)
             {
                 Plain(name, $"{target}blocks.{se.Groups[1].Value}.{se.Groups[2].Value}.se.{(se.Groups[3].Value == "0" ? 0 : 1)}.{se.Groups[4].Value}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// A PP-LCNetV4 backbone under <paramref name="source"/> (<c>convolution.{stem1..stem4 | conv1, conv2}</c> stem, <c>blocks.{s}.blocks.{l}</c>) as
+    /// <see cref="PpLcNetV4Backbone"/> reads it, the first stem convolution's input channels reversed when <paramref name="reverseStemChannels"/>; nothing when the
+    /// checkpoint has no such blocks.
+    /// </summary>
+    public void LcNetV4(string source, string target, bool reverseStemChannels)
+    {
+        foreach (var name in tensors.Keys.ToList())
+        {
+            if (Regex.Match(name, "^" + Regex.Escape(source) + @"convolution\.(stem\w+|conv\d)\.convolution\.weight$") is { Success: true } stem)
+            {
+                string part = stem.Groups[1].Value;
+                string conv = name[..^".weight".Length];
+                FoldConv(conv, conv[..^".convolution".Length] + ".normalization", target + "stem." + part, reverseStemChannels && part is "stem1" or "conv1");
+            }
+            else if (Regex.Match(name, "^" + Regex.Escape(source) + @"blocks\.(\d+)\.blocks\.(\d+)\.(.+)$") is { Success: true } layer)
+            {
+                string canonical = $"{target}blocks.{layer.Groups[1].Value}.{layer.Groups[2].Value}.";
+                string path = name[..^layer.Groups[3].Value.Length];
+                switch (layer.Groups[3].Value)
+                {
+                    case "token_conv.weight":
+                        // Same channels at stride 1: a plain depthwise convolution with a bias, no batch norm.
+                        Plain(name, canonical + "dw.weight");
+                        Plain(path + "token_conv.bias", canonical + "dw.bias");
+                        break;
+                    case "token_conv.convolution.weight":
+                        FoldConv(path + "token_conv.convolution", path + "token_conv.normalization", canonical + "dw");
+                        break;
+                    case "channel_conv1.convolution.weight":
+                        FoldConv(path + "channel_conv1.convolution", path + "channel_conv1.normalization", canonical + "pw1");
+                        break;
+                    case "channel_conv2.convolution.weight":
+                        FoldConv(path + "channel_conv2.convolution", path + "channel_conv2.normalization", canonical + "pw2");
+                        break;
+                    case var se when Regex.Match(se, @"^token_squeeze_excitation\.convolutions\.(\d+)\.(weight|bias)$") is { Success: true } m:
+                        Plain(name, $"{canonical}se.{(m.Groups[1].Value == "0" ? 0 : 1)}.{m.Groups[2].Value}");
+                        break;
+                }
             }
         }
     }
@@ -379,6 +428,20 @@ internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTens
         return PpLcNetV3Backbone.Format(blocks);
     }
 
+    /// <summary>
+    /// The PP-LCNetV4 layout (<see cref="PpLcNetV4Backbone.Format"/>) of a backbone configuration's <c>block_configs</c> (kernel, in, out, stride, SE): residual
+    /// where the channels stay and the stride is the integer 1, as transformers' <c>PPLCNetV4DepthwiseSeparableConvLayer</c>.
+    /// </summary>
+    public static string LcNetV4Layout(JsonElement backbone)
+        => PpLcNetV4Backbone.Format(backbone.GetProperty("block_configs").EnumerateArray().Select(block => block.EnumerateArray().Select(layer =>
+        {
+            var stride = layer[3];
+            bool residual = stride.ValueKind == JsonValueKind.Number && stride.GetInt32() == 1 && layer[1].GetInt32() == layer[2].GetInt32();
+            return stride.ValueKind == JsonValueKind.Array
+                ? new PpLcNetV4Backbone.Layer(stride[0].GetInt32(), stride[1].GetInt32(), residual)
+                : new PpLcNetV4Backbone.Layer(stride.GetInt32(), stride.GetInt32(), residual);
+        })));
+
     // A layer's stride: an integer (stride 2 skips the depthwise activation in transformers' PPLCNetV3LearnableRepLayer) or [height, width].
     private static PpLcNetV3Backbone.Layer Layer(JsonElement stride)
         => stride.ValueKind == JsonValueKind.Array
@@ -453,7 +516,11 @@ internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTens
     /// The image processor (bilinear resize, rescale, normalization in RGB order) as JSON; the client sets the size per image. The mean and standard
     /// deviation come from <c>preprocessor_config.json</c> when it lists them.
     /// </summary>
-    public static string Processor(string directory, float[] mean, float[] std)
+    /// <param name="directory">The checkpoint folder.</param>
+    /// <param name="mean">The mean when <c>preprocessor_config.json</c> lists none.</param>
+    /// <param name="std">The standard deviation when <c>preprocessor_config.json</c> lists none.</param>
+    /// <param name="filter">The resize filter (<c>bilinear</c>; the PP-OCRv6 recognizers resize without antialiasing, <c>bilinearnoantialias</c>).</param>
+    public static string Processor(string directory, float[] mean, float[] std, string filter = "bilinear")
     {
         var p = Preprocessor(directory);
         float[] Values(string key, float[] fallback) => p is { } config && config.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Array
@@ -463,7 +530,7 @@ internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTens
         var json = new JsonObject
         {
             ["resizeMode"] = "exact",
-            ["filter"] = "bilinear",
+            ["filter"] = filter,
             ["rescale"] = rescale,
             ["mean"] = new JsonArray([.. Values("image_mean", mean).Select(v => (JsonNode?)JsonValue.Create(v))]),
             ["std"] = new JsonArray([.. Values("image_std", std).Select(v => (JsonNode?)JsonValue.Create(v))]),

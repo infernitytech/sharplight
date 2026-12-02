@@ -17,7 +17,7 @@ namespace Sharplight.Llm;
 /// vision encoder is created from it. From a model you create
 /// <list type="bullet">
 /// <item><description>an <see cref="InferenceSession"/> plus a <see cref="Generator"/> for simple single-sequence generation,</description></item>
-/// <item><description>a batch decoder (<see cref="CreateBatchDecoder"/>) for the continuous-batching <see cref="Serving.InferenceEngine"/>,</description></item>
+/// <item><description>a batch decoder (<see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>) for the continuous-batching <see cref="Serving.InferenceEngine"/>,</description></item>
 /// <item><description>a <see cref="VisionEncoder"/> (<see cref="CreateVisionEncoder"/>) for image prompts.</description></item>
 /// </list>
 /// The model owns the weight memory: dispose it after everything created from it has been disposed. Creating sessions and
@@ -221,7 +221,7 @@ public sealed class LlmModel : IDisposable
 
     /// <summary>
     /// Loads a model of which only the start of the file(s) may be there (a partial download),
-    /// to size it, as far as its importer supports that (<see cref="IModelImporter.OpenHeader"/>): <see cref="EstimateFootprint"/> gives what it gives for the complete file. Reading weights that are not there fails, so a
+    /// to size it, as far as its importer supports that (<see cref="IModelImporter.OpenHeader"/>): <see cref="M:Sharplight.Llm.LlmModel.EstimateFootprint(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Boolean,System.Nullable{System.Int32},System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> gives what it gives for the complete file. Reading weights that are not there fails, so a
     /// session or decoder can be created only when the files are complete.
     /// </summary>
     /// <param name="loader">The model loader (from the service container).</param>
@@ -299,17 +299,59 @@ public sealed class LlmModel : IDisposable
     }
 
     /// <summary>
+    /// A session without a context limit when every cache of <paramref name="graph"/> is read by sliding-window attention only (Moshi: the moshi package's
+    /// <c>RingKVCache</c>): the one-slot paged form with window-sized rings (<see cref="SessionKvLayout.WindowOnly"/>), whose cache positions move back by
+    /// whole rings when they reach the end of the block table (<see cref="InferenceSession.WrapsCachePositions"/>) while the rotary positions go on. Null
+    /// when the graph has full caches or state of another kind, or window-sized caches are disabled or unsupported: use <see cref="CreateSession(string, long?)"/>.
+    /// </summary>
+    /// <param name="graph">The graph to compile.</param>
+    /// <param name="rows">The most rows one pass takes (the ring holds the window plus a pass).</param>
+    internal InferenceSession? CreateUnboundedSession(string graph, int rows)
+    {
+        var definition = Definition.Graph(graph);
+        if (IsWindowKvDisabled || IsPagedKvDisabled || definition.TryInput(InputRole.EncoderOutput) is not null)
+        {
+            return null;
+        }
+
+        int blockSize = Serving.MultiSequenceDecoder.DefaultKvBlockSize;
+        var (window, caches) = MultiSequence.WindowedCaches(definition);
+        if (caches.Count == 0)
+        {
+            return null;
+        }
+
+        // Two rings of positions (the least SessionKvLayout.For takes): at the table's end the cache positions move back by one ring, which
+        // leaves at least the window below them.
+        int ring = SessionKvLayout.RingBlocks(window, rows, blockSize) * blockSize;
+        var layout = SessionKvLayout.For(definition, 2 * ring, rows, blockSize);
+        if (layout is not { WindowOnly: true } || !SupportsPagedNodes(layout.Transform(definition).Graph, out _))
+        {
+            return null;
+        }
+
+        return CreateSession(layout, graph, maxTokens: rows, wrapCachePositions: true);
+    }
+
+    /// <summary>
     /// <see cref="CreateSession(string, long?)"/> with the given cache layout: <paramref name="layout"/> null compiles the plain graph, otherwise
     /// its one-slot paged form (<see cref="SessionKvLayout"/>).
     /// </summary>
-    internal InferenceSession CreateSession(SessionKvLayout? layout, string graph = WellKnown.DecodeGraph, long? memoryLimit = null)
+    /// <param name="layout">The cache layout, or null for the plain graph.</param>
+    /// <param name="graph">The graph to compile.</param>
+    /// <param name="memoryLimit">Caps the bytes of the primary device used by this session.</param>
+    /// <param name="maxTokens">The most rows of one pass (default <see cref="BatchTokens"/>).</param>
+    /// <param name="wrapCachePositions">Whether the session moves its cache positions back by whole rings (a <see cref="SessionKvLayout.WindowOnly"/> layout).</param>
+    internal InferenceSession CreateSession(SessionKvLayout? layout, string graph = WellKnown.DecodeGraph, long? memoryLimit = null, int? maxTokens = null,
+        bool wrapCachePositions = false)
     {
         var sw = Stopwatch.StartNew();
         var definition = Definition.Graph(graph);
         // A session reads the logits of a pass's last row only (InferenceSession binds R = 1), so the logits buffer holds one row, not a
         // batch's (485 MiB for a 248K vocabulary at 512 rows).
 
-        var placement = PlacementFor(memoryLimit, layout is null ? _options.ContextLength : (int)layout.CacheRows, rowBound: 1, runBound: layout is null ? 0 : 1);
+        var placement = PlacementFor(memoryLimit, layout is null ? _options.ContextLength : (int)layout.CacheRows, rowBound: 1, maxTokens: maxTokens,
+            runBound: layout is null ? 0 : 1);
 
         var compiled = CompiledModel.Compile(WithSamplingHead(layout is null ? definition : layout.Transform(definition).Graph), placement);
         string window = layout is not { WindowRows: > 0 } ? "" : $", window-sized caches of {layout.WindowRows} rows for the {layout.Window}-key window layers";
@@ -325,8 +367,8 @@ public sealed class LlmModel : IDisposable
         }
 
         ReportReady(graph);
-        return new InferenceSession(compiled, encoder, Definition.Property(WellKnown.DecoderStartToken, 0), TextPositionAxes, layout, _options.ContextLength,
-            ReasoningEfforts);
+        return new InferenceSession(compiled, encoder, Definition.Property(WellKnown.DecoderStartToken, 0), TextPositionAxes, layout,
+            wrapCachePositions && layout is not null ? (int)layout.CacheRows : _options.ContextLength, ReasoningEfforts, wrapCachePositions);
     }
 
     /// <summary>
@@ -530,7 +572,7 @@ public sealed class LlmModel : IDisposable
     public const int MinDecoderStepRows = 128;
 
     /// <summary>
-    /// Rows per step and paged cache rows of a multi-sequence decoder (<see cref="CreateBatchDecoder"/>): <see cref="BatchTokens"/> and
+    /// Rows per step and paged cache rows of a multi-sequence decoder (<see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>): <see cref="BatchTokens"/> and
     /// <paramref name="paged"/>, or, when the decoder would not fit the devices with them and there is no fallback device to place layers on,
     /// a default-sized pool (<paramref name="shrinkPool"/>) shrunk to what fits (at least one full context and a block per slot, as the hosting
     /// loader shrinks it), and where even that does not fit, the largest halving of the rows (at least <see cref="MinDecoderStepRows"/>, the slots'
@@ -607,7 +649,7 @@ public sealed class LlmModel : IDisposable
     }
 
     /// <summary>
-    /// The paged KV cache size <see cref="CreateBatchDecoder"/> uses when none is given: <paramref name="slots"/> full contexts (the
+    /// The paged KV cache size <see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> uses when none is given: <paramref name="slots"/> full contexts (the
     /// memory a contiguous cache reserves), or 0 (contiguous) for a single slot without speculation, which is served by a
     /// single-sequence session, or when <see cref="DeviceFeatures.PagedKv"/> is disabled for the load or the process.
     /// </summary>
@@ -726,7 +768,7 @@ public sealed class LlmModel : IDisposable
     /// <summary>
     /// Compiles the model's multi-token-prediction head (<see cref="WellKnown.DraftGraph"/>) into a speculator for an
     /// <see cref="Serving.InferenceEngine"/> (<see cref="Serving.EngineOptions.Speculator"/>) over a decoder from
-    /// <see cref="CreateBatchDecoder"/> with the same <paramref name="slots"/>, context and <paramref name="draftTokens"/>. The head
+    /// <see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> with the same <paramref name="slots"/>, context and <paramref name="draftTokens"/>. The head
     /// has its own KV cache (one attention layer per MTP layer); its embedding and LM head are the decoder's buffers on devices that
     /// share weights (<see cref="SharedWeights"/>). The speculator is a <see cref="Serving.Speculative.MtpSpeculator"/>, or for a block
     /// drafter (<see cref="WellKnown.DraftBlockSize"/>, DFlash) a <see cref="Serving.Speculative.BlockDraftSpeculator"/> that drafts
@@ -737,7 +779,7 @@ public sealed class LlmModel : IDisposable
     /// <param name="contextLength">Context per sequence (default <see cref="TaskLoadOptions.ContextLength"/>).</param>
     /// <param name="kvCacheTokens">The target decoder's paged KV cache size (null: <see cref="DefaultKvCacheTokens"/>; 0: contiguous).</param>
     /// <param name="mediaInput">
-    /// The target decoder takes media rows (<see cref="CreateBatchDecoder"/> with media input): the head is compiled from
+    /// The target decoder takes media rows (<see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> with media input): the head is compiled from
     /// <see cref="WellKnown.DraftMultimodalGraph"/> where the model has it, so rows before an image or audio row see that row's embedding.
     /// </param>
     /// <exception cref="NotSupportedException">The model has no draft head.</exception>
@@ -777,17 +819,45 @@ public sealed class LlmModel : IDisposable
     {
         bool anchor = Definition.Property(WellKnown.DraftSampleFromAnchor, false);
         int blockRows = anchor ? Math.Min(draftTokens, blockSize) : Math.Min(draftTokens, blockSize - 1) + 1;
+        if (Definition.Property(WellKnown.DraftBlockWindowRows, 0) is var windowRows && windowRows > blockRows)
+        {
+            graph = ShortenBlockWindows(graph, windowRows - blockRows);
+        }
+
         var placement = PlacementFor(null, ctx, rowBound: (long)slots * blockRows, maxTokens: Math.Max(BatchTokens, slots * blockRows));
         // The block runs past the target's rows; its rows are cut after every pass.
         long paged = kvCacheTokens is > 0 ? PagedRows(kvCacheTokens.Value + (long)slots * (blockRows + Serving.MultiSequenceDecoder.DefaultKvBlockSize)) : 0;
+        // The context pass (DFlash / DSpark): steps that only feed context rows write the drafter's caches without running its layers.
+        var context = DiagnosticSwitches.DraftContextPass && Definition.Graphs.TryGetValue(WellKnown.DraftContextGraph, out var c) ? c : null;
         var dec = Serving.MultiSequenceDecoder.Create(graph, slots, ctx, (int)placement.Compile.MaxTokens, placement, deviceSampling: false, paged,
-            textPositionAxes: TextPositionAxes);
+            textPositionAxes: TextPositionAxes, contextGraph: context);
         _options.Log?.Invoke($"Compiled '{WellKnown.DraftGraph}' (block drafter) for {slots} sequences, {draftTokens} drafts, in {sw.ElapsedMilliseconds} ms\n{dec.Compiled.Plan.Describe()}");
         ReportReady(WellKnown.DraftGraph);
         var tokenMap = Definition.Properties.TryGetValue(WellKnown.DraftTokenMap, out var map) ? map as int[] : null;
         return new Serving.Speculative.BlockDraftSpeculator(dec, draftTokens, blockSize, Definition.Property(WellKnown.DraftMaskToken, 0),
             Definition.Property(WellKnown.DraftConvTaps, 0), Definition.Property(WellKnown.DraftLatticeCandidates, 0), tokenMap,
             Definition.Property(WellKnown.DraftMarkovHead, false), anchor, Definition.Property(WellKnown.DraftConfidence, false));
+    }
+
+    /// <summary>
+    /// The draft graph with the windows of its non-causal windowed attention shortened by <paramref name="rows"/>: they count from a block's last
+    /// row and were sized for blocks of <see cref="WellKnown.DraftBlockWindowRows"/> rows, so with shorter blocks every row still sees the
+    /// anchor's window (DSpark's block-uniform mask).
+    /// </summary>
+    private static Graph.ComputeGraph ShortenBlockWindows(Graph.ComputeGraph graph, int rows)
+    {
+        var rewriter = new Graph.Optimization.GraphRewriter(graph);
+        foreach (var n in graph.Nodes)
+        {
+            if (n.Op.Name == "CachedAttention" && !n.Attributes.Get("causal", true) && !n.Attributes.Get(Graph.StandardOps.RowWindowAttribute, false)
+                && n.Attributes.Get("window", 0L) is var window && window > 0
+                && !rewriter.TryRewrite(n, n.Op, n.Attributes.With("window", Math.Max(1L, window - rows)), n.Inputs))
+            {
+                throw new InvalidOperationException($"The window of '{n.Outputs[0].Name}' could not be shortened for {rows} fewer block rows.");
+            }
+        }
+
+        return rewriter.HasChanges ? rewriter.Build() : graph;
     }
 
     /// <summary>
@@ -816,7 +886,8 @@ public sealed class LlmModel : IDisposable
     /// <see cref="AutomaticMaxBatchTokens"/>, 1024 and <see cref="AutomaticMinBatchTokens"/> (at most the context length times
     /// <see cref="LlmLoadOptions.Sequences"/>) whose
     /// estimated footprint (<see cref="PlacementPlanner.Estimate"/>: weights, one sequence's state, activations) fits the devices'
-    /// available memory. With routed experts that may stay on disk (<see cref="DiskExperts"/>) on a placement that offloads anyway (CPU only,
+    /// available memory and whose activations fit the devices' largest buffer (<see cref="IComputeDevice.LargestWeightBuffer"/>: the activation
+    /// arena is one buffer). With routed experts that may stay on disk (<see cref="DiskExperts"/>) on a placement that offloads anyway (CPU only,
     /// or the footprint at the smallest choice exceeds the devices), the largest (<see cref="AutomaticMaxBatchTokens"/>): every prompt pass
     /// reads nearly every expert. Fixed by the first compilation of the model, so every session and decoder agrees. A prefix language model
     /// (<see cref="VisionParameters.PrefixImageAttention"/>, PaliGemma) gets at least <see cref="PrefixPassRows"/>, also over a smaller
@@ -867,12 +938,17 @@ public sealed class LlmModel : IDisposable
             return floor;
         }
 
-        while (rows > floor && SessionFootprint(rows, context).Total > capacity)
+        // The activation arena is one buffer: on devices with a small largest buffer (phones, SHARPLIGHT_LIMIT_MAX_ALLOCATION; #766) it
+        // bounds the rows per pass as well.
+        long largest = devices.Min(slot => slot.Device.LargestWeightBuffer);
+        while (rows > floor && SessionFootprint(rows, context) is var footprint && (footprint.Total > capacity || footprint.ActivationBytes > largest))
         {
             rows = Math.Max(floor, rows / 2);
         }
 
-        _options.Log?.Invoke($"Rows per forward pass: {rows} (automatic, {capacity / 1048576} MiB available).");
+        _options.Log?.Invoke(largest == long.MaxValue
+            ? $"Rows per forward pass: {rows} (automatic, {capacity / 1048576} MiB available)."
+            : $"Rows per forward pass: {rows} (automatic, {capacity / 1048576} MiB available, largest buffer {largest / 1048576.0:0.##} MiB).");
         return rows;
     }
 
@@ -982,20 +1058,20 @@ public sealed class LlmModel : IDisposable
     /// </summary>
     /// <param name="slots">Concurrent sequences.</param>
     /// <param name="contextLength">Context per sequence (default <see cref="TaskLoadOptions.ContextLength"/>).</param>
-    /// <param name="kvCacheTokens">Paged KV cache of this many tokens shared by the slots (see <see cref="CreateBatchDecoder"/>; null: the default, 0: contiguous).</param>
-    /// <param name="stateSnapshots">Recurrent-state snapshots of a paged cache (see <see cref="CreateBatchDecoder"/>; null: the default).</param>
+    /// <param name="kvCacheTokens">Paged KV cache of this many tokens shared by the slots (see <see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>; null: the default, 0: contiguous).</param>
+    /// <param name="stateSnapshots">Recurrent-state snapshots of a paged cache (see <see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>; null: the default).</param>
     /// <param name="draftTokens">
-    /// Speculative decoding (as <see cref="CreateBatchDecoder"/>'s <c>draftTokens</c>): adds the rollback record states of the
+    /// Speculative decoding (as <see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>'s <c>draftTokens</c>): adds the rollback record states of the
     /// recurrent ops (<see cref="Graph.RecurrentRollback.RecordStateBytes"/>) and sizes the logits rows for verification.
     /// </param>
     /// <param name="draftHead">Also count the MTP draft head (<see cref="CreateMtpSpeculator"/>): its own weights (the ones it shares
     /// with the decoder are counted once), its KV cache and activations.</param>
     /// <param name="maxLogitsRows">Logits rows per step (default <paramref name="slots"/> · (<paramref name="draftTokens"/> + 1)).</param>
     /// <param name="mediaInput">
-    /// Served with image input (<see cref="CreateBatchDecoder"/>'s <c>mediaInput</c>): the multimodal decode graph's activations plus the vision
+    /// Served with image input (<see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>'s <c>mediaInput</c>): the multimodal decode graph's activations plus the vision
     /// encoder (<see cref="EstimateVisionFootprint"/>).
     /// </param>
-    /// <param name="windowSlots">Slots the window-sized caches' pool is sized for (see <see cref="CreateBatchDecoder"/>; null: all).</param>
+    /// <param name="windowSlots">Slots the window-sized caches' pool is sized for (see <see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>; null: all).</param>
     public ModelFootprint EstimateFootprint(int slots = 1, int? contextLength = null, long? kvCacheTokens = null, int draftTokens = 0, bool draftHead = false,
         int? maxLogitsRows = null, int? stateSnapshots = null, bool mediaInput = false, int? windowSlots = null)
         => EstimateFootprint(slots, contextLength, kvCacheTokens, draftTokens, draftHead, maxLogitsRows, stateSnapshots, mediaInput, windowSlots, singleSlotSession: true);
@@ -1088,7 +1164,7 @@ public sealed class LlmModel : IDisposable
 
     /// <summary>
     /// Device memory of a single-sequence session (<see cref="CreateSession(string, long?)"/>) over the decode graph <paramref name="decode"/>,
-    /// computed from the graph alone: what <see cref="EstimateFootprint"/> gives for one slot without speculation. With
+    /// computed from the graph alone: what <see cref="M:Sharplight.Llm.LlmModel.EstimateFootprint(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Boolean,System.Nullable{System.Int32},System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> gives for one slot without speculation. With
     /// <paramref name="windowKv"/> the caches only sliding-window attention reads are the session's window-sized rings where it uses them
     /// (<see cref="DeviceFeatures.WindowKv"/>), so a sliding-window model (Gemma 4, gpt-oss) needs much less state than its plain graph,
     /// which keeps a row per position in every cache. The activation bound is the session's: it reads the logits of a pass's last row only.
@@ -1134,7 +1210,7 @@ public sealed class LlmModel : IDisposable
 
     /// <summary>
     /// True when the model's decoder takes media embedding rows (a <see cref="WellKnown.DecodeMultimodalGraph"/> next to its decode graph, with a
-    /// vision or audio tower producing them): <see cref="CreateBatchDecoder"/> can then serve image and audio requests batched with text ones.
+    /// vision or audio tower producing them): <see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> can then serve image and audio requests batched with text ones.
     /// </summary>
     public bool SupportsMediaInput => Definition.Graphs.ContainsKey(WellKnown.DecodeMultimodalGraph) && Definition.Graphs.ContainsKey(WellKnown.DecodeGraph);
 
@@ -1194,7 +1270,8 @@ public sealed class LlmModel : IDisposable
 
     /// <summary>
     /// True when the model takes chat audio input: a language model with MiniCPM-o's audio tower (loaded together with the audio GGUF as the
-    /// <see cref="AuxiliaryRoles.Audio"/> auxiliary file, or from a package saved from such a pair). Speech recognizers built on an audio language
+    /// <see cref="AuxiliaryRoles.Audio"/> auxiliary file, or from a package saved from such a pair) or Gemma 4 unified's encoder-free one (the <c>gemma4ua</c>
+    /// half of Google's QAT mmproj, loaded as the <see cref="AuxiliaryRoles.Mmproj"/> file). Speech recognizers built on an audio language
     /// model (Qwen3-ASR) are not: they load as speech-recognition models.
     /// </summary>
     public bool SupportsAudio => Definition.Description is null && Definition.Graphs.ContainsKey(ChunkedAudioTowerGraph.AudioEncodeGraph)
@@ -1208,8 +1285,15 @@ public sealed class LlmModel : IDisposable
             return default;
         }
 
+        var bounds = p.Tower switch
+        {
+            AudioTowerParameters.WaveformFrames => Speech.WaveformFramesAudioEncoder.SymbolBounds(p),
+            AudioTowerParameters.ChunkedWhisper => Speech.ChunkedWhisperAudioEncoder.SymbolBounds(p),
+            _ => Speech.PooledWhisperAudioEncoder.SymbolBounds(p),
+        };
+        int maxTokens = p.Tower == AudioTowerParameters.ChunkedWhisper ? (int)bounds[WellKnown.AudioFrameSymbol] : p.WindowFrames;
         return PlacementPlanner.Estimate(Definition.Graph(ChunkedAudioTowerGraph.AudioEncodeGraph),
-            new CompileOptions { MaxTokens = p.WindowFrames, ContextLength = 1, SymbolBounds = Speech.PooledWhisperAudioEncoder.SymbolBounds(p) }, 1, 0);
+            new CompileOptions { MaxTokens = maxTokens, ContextLength = 1, SymbolBounds = bounds }, 1, 0);
     }
 
     /// <summary>
@@ -1225,7 +1309,8 @@ public sealed class LlmModel : IDisposable
         }
 
         var sw = Stopwatch.StartNew();
-        var encoder = Speech.PooledWhisperAudioEncoder.Create(Definition, new PlacementOptions
+        var src = DefinitionSource();
+        var placement = new PlacementOptions
         {
             Devices = [.. _options.Devices],
             Fallback = _options.Fallback,
@@ -1236,11 +1321,17 @@ public sealed class LlmModel : IDisposable
                 CacheFor = CacheFor,
                 CancellationToken = _cancellation.Token,
             },
-        });
+        };
+        Speech.IChatAudioEncoder encoder = AudioTowerParameters.From(src)?.Tower switch
+        {
+            AudioTowerParameters.WaveformFrames => Speech.WaveformFramesAudioEncoder.Create(Definition, placement),
+            AudioTowerParameters.ChunkedWhisper => Speech.ChunkedWhisperAudioEncoder.Create(Definition, placement),
+            _ => Speech.PooledWhisperAudioEncoder.Create(Definition, placement),
+        };
         try
         {
             _options.Log?.Invoke($"Compiled '{ChunkedAudioTowerGraph.AudioEncodeGraph}' in {sw.ElapsedMilliseconds} ms");
-            return new Serving.AudioPrompts(encoder, Tokenizer, ownsEncoder: true);
+            return new Serving.AudioPrompts(encoder, Tokenizer, ownsEncoder: true, Serving.AudioPromptLayout.From(src));
         }
         catch
         {

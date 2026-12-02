@@ -27,8 +27,14 @@ public static class TranscribeApplication
         }
 
         var audio = WavFile.Read(settings.AudioPath);
-        using var runtime = new SampleRuntime();
-        var provider = runtime.SelectProvider(settings.UseCpu);
+        // The CUDA provider is registered after Vulkan, as in the CLI: Vulkan stays the default GPU provider, CUDA runs with --provider cuda.
+        using var runtime = new SampleRuntime(services => services.AddCudaProvider());
+        var provider = settings.UseCpu || settings.ProviderName is null
+            ? runtime.SelectProvider(settings.UseCpu)
+            : runtime.Providers.TryFind(settings.ProviderName, out var named)
+                ? named
+                : throw new SampleException($"The provider '{settings.ProviderName}' is not available: "
+                    + string.Join("; ", runtime.Providers.Discover().Select(d => $"{d.Provider.Name}: {d.Availability.Reason}")), ExitCodes.InvalidInput);
         using var device = provider.OpenDevice(SampleRuntime.GetDevice(provider, settings.DeviceIndex));
         using var model = await TaskModel.LoadAsync(runtime.Loader, new TaskLoadOptions
         {
@@ -38,12 +44,17 @@ public static class TranscribeApplication
         }, cancellationToken);
         using var recognizer = runtime.Services.GetRequiredService<TaskClientProvider>().Create<ISpeechRecognizer>(model);
 
-        var stopwatch = Stopwatch.StartNew();
-        var transcription = await recognizer.TranscribeAsync(audio, settings.Recognition, cancellationToken);
-        if (settings.Verbose)
+        Transcription transcription = null!;
+        for (int run = 0; run < settings.Repeat; run++)
         {
-            await Console.Error.WriteLineAsync($"Transcribed {audio.Duration.TotalSeconds:F1} s of audio in {stopwatch.Elapsed.TotalSeconds:F2} s "
-                + $"({recognizer.Metadata.ModelName}, language {transcription.Language ?? "unknown"}).");
+            var stopwatch = Stopwatch.StartNew();
+            transcription = await recognizer.TranscribeAsync(audio, settings.Recognition, cancellationToken);
+            if (settings.Verbose || settings.Repeat > 1)
+            {
+                await Console.Error.WriteLineAsync($"Transcribed {audio.Duration.TotalSeconds:F1} s of audio in {stopwatch.Elapsed.TotalSeconds:F3} s "
+                    + $"({recognizer.Metadata.ModelName}, language {transcription.Language ?? "unknown"}"
+                    + (settings.Repeat > 1 ? $", run {run + 1} of {settings.Repeat})." : ")."));
+            }
         }
 
         await TranscriptWriter.WriteAsync(transcription, settings.Format, Console.Out);

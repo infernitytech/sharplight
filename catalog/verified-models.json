@@ -244,6 +244,39 @@
       ]
     },
     {
+      "id": "3.1",
+      "columns": [
+        {
+          "key": "model",
+          "title": "Model"
+        },
+        {
+          "key": "repositories",
+          "title": "Hub repository"
+        },
+        {
+          "key": "formats",
+          "title": "Formats"
+        },
+        {
+          "key": "providers",
+          "title": "Providers"
+        },
+        {
+          "key": "verification",
+          "title": "Verification"
+        },
+        {
+          "key": "notes",
+          "title": "Notes"
+        },
+        {
+          "key": "date",
+          "title": "Verified"
+        }
+      ]
+    },
+    {
       "id": "4",
       "columns": [
         {
@@ -3474,6 +3507,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "ggml-org/gemma-3-4b-it-GGUF",
           "revision": "d0976223747697cb51e056d85c532013931fe52e",
@@ -3563,6 +3597,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (Q8_0)",
           "repository": "ggml-org/SmolVLM-256M-Instruct-GGUF",
           "revision": "b9e4379657e1450d04d02eec8e345667265b0a00",
@@ -3675,6 +3710,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "LiquidAI/LFM2-VL-450M-GGUF",
           "revision": "7cf9679aa137039135e342aa77014f7b5f2bef73",
@@ -3788,6 +3824,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "LiquidAI/LFM3-VL-2B-GGUF",
           "revision": "1add221a5ea6c047fcf1eaaf2d247939d7cf8849",
@@ -3878,6 +3915,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "ggml-org/Kimi-VL-A3B-Thinking-2506-GGUF",
           "revision": "e7dcd093335f922a057772febc7ab27eda985b40",
@@ -3967,6 +4005,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "ggml-org/InternVL3-1B-Instruct-GGUF",
           "revision": "c622c04f3b46dc8ef733ca64ffb25a800c4041cc",
@@ -4084,6 +4123,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "unsloth/InternVL3-38B-Instruct-GGUF",
           "revision": "e9279cbbc087b1d1fb1a68ad0d138f12316bc16a",
@@ -4173,6 +4213,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "unsloth/InternVL3-78B-Instruct-GGUF",
           "revision": "492a19cbeddfc431b754baf4243709029058de3a",
@@ -4269,6 +4310,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "ggml-org/Llama-4-Scout-17B-16E-Instruct-GGUF",
           "revision": "42675345da11ade9203a5187595da7b74d4ff2ac",
@@ -4360,6 +4402,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (BF16)",
           "repository": "bartowski/OpenGVLab_InternVL3_5-1B-GGUF",
           "revision": "71d4c57364341da8c1768fcad62f581e52e47c9e",
@@ -4449,6 +4492,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (BF16)",
           "repository": "bartowski/OpenGVLab_InternVL3_5-2B-GGUF",
           "revision": "09023986543a68f5caaa389f64b0e0256fe22565",
@@ -4538,6 +4582,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "ggml-org/InternVL2_5-1B-GGUF",
           "revision": "d77253530c9a27486a28800afaf6ff5576c0bf17",
@@ -4627,6 +4672,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "ggml-org/InternVL2_5-4B-GGUF",
           "revision": "07fad7cf9d2e4c23875862e82a96cb23aa00fd19",
@@ -4774,6 +4820,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "openbmb/MiniCPM-V-4.6-gguf",
           "revision": "ac0c3e0252360919973176bf63a2dbffdc67d6bd",
@@ -4920,6 +4967,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (BF16)",
           "repository": "openbmb/MiniCPM-V-4.7-1B-gguf",
           "revision": "e81247fa2eac0d99e43aeac55da199221959af15",
@@ -10632,6 +10680,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (BF16)",
           "repository": "mistralai/Ministral-3-3B-Instruct-2512-GGUF",
           "revision": "eb599d408350ea2bb60452cb86be7c7b2fc28227",
@@ -10720,6 +10769,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "ggml-org/pixtral-12b-GGUF",
           "revision": "cba1ea4420bc2b4f15f50fdec59e30769880a63c",
@@ -15932,6 +15982,7 @@
           "role": "vocoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Descript Audio Codec 44.1 kHz",
           "repository": "descript/dac_44khz",
           "revision": "c1bc521685adf9cfe247bc39a5ca58917eda1ac4",
@@ -16328,6 +16379,79 @@
       ]
     },
     {
+      "id": "moshiko",
+      "name": "Moshi (Moshiko, male voice)",
+      "kind": "speech-to-speech",
+      "family": "Moshi",
+      "architecture": "moshi",
+      "level": "verified",
+      "license": "cc-by-4.0",
+      "gated": false,
+      "publisher": {
+        "name": "Kyutai",
+        "countryOfOrigin": "FR",
+        "url": "https://kyutai.org"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 18526819975,
+          "companions": [],
+          "repository": "kyutai/moshiko-pytorch-bf16",
+          "revision": "2bfc9ae6e89079a5cc7ed2a68436010d91a3d289",
+          "include": [
+            "model.safetensors",
+            "tokenizer-e351c8d8-checkpoint125.safetensors",
+            "tokenizer_spm_32k_3.model"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "model.safetensors",
+              "size": 15375500136,
+              "sha256": "5b835c664f3830bf453808cbca9bfbcc9de332c328cc01cbffdfbaba2a8838a7"
+            },
+            {
+              "path": "tokenizer-e351c8d8-checkpoint125.safetensors",
+              "size": 384644900,
+              "sha256": "09b782f0629851a271227fb9d36db65c041790365f11bbe5d3d59369cf863f50"
+            },
+            {
+              "path": "tokenizer_spm_32k_3.model",
+              "size": 552778,
+              "sha256": "78d4336533ddc26f9acf7250d7fb83492152196c6ea4212c841df76933f18d2d"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "moshi package 0.2.13 (CPU, f32)",
+        "summary": "60 frames of a speech clip: Mimi codes 480 of 480 identical (whole clip, and streamed frame by frame with 128 frames of context), Mimi decode relative RMS 2.6e-6 (CPU) / 2.1e-6 (CUDA); greedy LMGen teacher forced over 60 steps: the 17 input tokens of every step identical, 0 text and 0 depformer argmax disagreements, worst top logit error 1.4e-2, temporal transformer output relative RMS 2.1e-3 (CPU) / 3.7e-3 (CUDA); greedy run identical to the reference\u0027s 59 frames (text \u0027Hey what\u0027s up?\u0027); streamed conversation equals the whole-recording one; tiny random model within 2.4e-3; .slm round trip identical; 23.5 ms per 80 ms frame on an RTX PRO 4500 (CUDA)",
+        "providers": [
+          "CPU",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "Full-duplex spoken conversation (ISpeechConversation): listens and speaks at once on one timeline, English only; the text it says comes with the audio. Conversations of any length (the temporal transformer attends to the last 3000 frames, as the moshi package\u0027s ring cache). Kyutai\u0027s other releases on the same code (moshika, the delayed-streams STT / TTS models, Hibiki) are not verified.",
+      "doc": [
+        {
+          "section": "3.1",
+          "cells": {
+            "repositories": "kyutai/moshiko-pytorch-bf16",
+            "formats": "safetensors folder (moshi package layout), \u0060.slm\u0060"
+          }
+        }
+      ]
+    },
+    {
       "id": "orpheus-3b",
       "name": "Orpheus 3B \u002B SNAC 24 kHz",
       "kind": "speech-synthesis",
@@ -16416,6 +16540,7 @@
           "role": "vocoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "SNAC 24 kHz codec",
           "repository": "hubertsiuzdak/snac_24khz",
           "revision": "d73ad176a12188fcf4f360ba3bf2c2fbbe8f58ec",
@@ -16529,6 +16654,7 @@
           "role": "vocoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "WavTokenizer-Large-75 (F16)",
           "repository": "ggml-org/WavTokenizer",
           "revision": "0c97fdc098158ec9bf4e703cd5f81a5aa20520e6",
@@ -16706,6 +16832,7 @@
           "role": "vocoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vocos mel 24 kHz",
           "repository": "charactr/vocos-mel-24khz",
           "revision": "0feb3fdd929bcd6649e0e7c5a688cf7dd012ef21",
@@ -17213,6 +17340,7 @@
           "role": "tiny-vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "TAESD tiny autoencoder (previews, fast decode)",
           "repository": "madebyollin/taesd",
           "revision": "614f76814bbe30edbe2e627ace1c2234c81a2c0e",
@@ -17767,6 +17895,7 @@
           "role": "tiny-vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "TAESDXL tiny autoencoder (previews, fast decode)",
           "repository": "madebyollin/taesdxl",
           "revision": "b20258aaef75ef61e659c1e0f14f251cf0ad153e",
@@ -18371,6 +18500,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "CLIP-L text encoder",
           "repository": "comfyanonymous/flux_text_encoders",
           "revision": "6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5",
@@ -18391,6 +18521,7 @@
           "role": "text-encoder-2",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "T5-XXL encoder (Q8_0)",
           "repository": "city96/t5-v1_1-xxl-encoder-gguf",
           "revision": "005a6ea51a7d0b84d677b3e633bb52a8c85a83d9",
@@ -18411,6 +18542,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "FLUX VAE",
           "repository": "black-forest-labs/FLUX.1-schnell",
           "revision": "741f7c3ce8b383c54771c7003378a50191e9efe9",
@@ -18431,6 +18563,7 @@
           "role": "tiny-vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "TAEF1 tiny autoencoder (previews, fast decode)",
           "repository": "madebyollin/taef1",
           "revision": "b1b2d00e9e440cfbf3dedb34266864da86016ceb",
@@ -18523,6 +18656,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "CLIP-L text encoder",
           "repository": "comfyanonymous/flux_text_encoders",
           "revision": "6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5",
@@ -18543,6 +18677,7 @@
           "role": "text-encoder-2",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "T5-XXL encoder (Q8_0)",
           "repository": "city96/t5-v1_1-xxl-encoder-gguf",
           "revision": "005a6ea51a7d0b84d677b3e633bb52a8c85a83d9",
@@ -18563,6 +18698,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "FLUX VAE (from FLUX.1-schnell)",
           "repository": "black-forest-labs/FLUX.1-schnell",
           "revision": "741f7c3ce8b383c54771c7003378a50191e9efe9",
@@ -18652,6 +18788,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "CLIP-L text encoder",
           "repository": "comfyanonymous/flux_text_encoders",
           "revision": "6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5",
@@ -18672,6 +18809,7 @@
           "role": "text-encoder-2",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "T5-XXL encoder (Q8_0)",
           "repository": "city96/t5-v1_1-xxl-encoder-gguf",
           "revision": "005a6ea51a7d0b84d677b3e633bb52a8c85a83d9",
@@ -18692,6 +18830,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "FLUX VAE (from FLUX.1-schnell)",
           "repository": "black-forest-labs/FLUX.1-schnell",
           "revision": "741f7c3ce8b383c54771c7003378a50191e9efe9",
@@ -18712,6 +18851,7 @@
           "role": "controlnet",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "FLUX.1-dev ControlNet Canny (InstantX/FLUX.1-dev-Controlnet-Canny)",
           "repository": "InstantX/FLUX.1-dev-Controlnet-Canny",
           "revision": "e7cee4b2afa335bf8f913f2b044764b1a1b01881",
@@ -18807,6 +18947,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "CLIP-L text encoder",
           "repository": "comfyanonymous/flux_text_encoders",
           "revision": "6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5",
@@ -18827,6 +18968,7 @@
           "role": "text-encoder-2",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "T5-XXL encoder (Q8_0)",
           "repository": "city96/t5-v1_1-xxl-encoder-gguf",
           "revision": "005a6ea51a7d0b84d677b3e633bb52a8c85a83d9",
@@ -18847,6 +18989,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "FLUX VAE (from FLUX.1-schnell)",
           "repository": "black-forest-labs/FLUX.1-schnell",
           "revision": "741f7c3ce8b383c54771c7003378a50191e9efe9",
@@ -19260,6 +19403,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "CLIP-L text encoder",
           "repository": "adamo1139/stable-diffusion-3.5-medium-ungated",
           "revision": "1cb9becf522803da9d25c2713d1a82b41bc6198d",
@@ -19313,6 +19457,7 @@
           "role": "text-encoder-2",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "CLIP-G text encoder",
           "repository": "adamo1139/stable-diffusion-3.5-medium-ungated",
           "revision": "1cb9becf522803da9d25c2713d1a82b41bc6198d",
@@ -19366,6 +19511,7 @@
           "role": "text-encoder-3",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "T5-XXL encoder",
           "repository": "adamo1139/stable-diffusion-3.5-medium-ungated",
           "revision": "1cb9becf522803da9d25c2713d1a82b41bc6198d",
@@ -19430,6 +19576,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "SD3 VAE",
           "repository": "adamo1139/stable-diffusion-3.5-medium-ungated",
           "revision": "1cb9becf522803da9d25c2713d1a82b41bc6198d",
@@ -19461,6 +19608,7 @@
           "role": "tiny-vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "TAESD3 tiny autoencoder (previews, fast decode)",
           "repository": "madebyollin/taesd3",
           "revision": "d58dcaccd2b36fcb7a6b9e93c1cc507acab5a778",
@@ -19552,6 +19700,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "T5-XXL encoder (from FLUX.1-schnell)",
           "repository": "black-forest-labs/FLUX.1-schnell",
           "revision": "741f7c3ce8b383c54771c7003378a50191e9efe9",
@@ -19614,6 +19763,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "FLUX VAE",
           "repository": "black-forest-labs/FLUX.1-schnell",
           "revision": "741f7c3ce8b383c54771c7003378a50191e9efe9",
@@ -19710,6 +19860,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Qwen2.5-VL-7B text encoder (BF16)",
           "repository": "Qwen/Qwen-Image",
           "revision": "75e0b4be04f60ec59a75f475837eced720f823b6",
@@ -19797,6 +19948,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Qwen-Image VAE",
           "repository": "Qwen/Qwen-Image",
           "revision": "75e0b4be04f60ec59a75f475837eced720f823b6",
@@ -20003,6 +20155,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Qwen3-4B text encoder (BF16)",
           "repository": "Tongyi-MAI/Z-Image-Turbo",
           "revision": "f332072aa78be7aecdf3ee76d5c247082da564a6",
@@ -20075,6 +20228,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "FLUX VAE",
           "repository": "Tongyi-MAI/Z-Image-Turbo",
           "revision": "f332072aa78be7aecdf3ee76d5c247082da564a6",
@@ -20171,6 +20325,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Qwen3-4B text encoder (BF16)",
           "repository": "Tongyi-MAI/Z-Image",
           "revision": "04cc4abb7c5069926f75c9bfde9ef43d49423021",
@@ -20243,6 +20398,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "VAE",
           "repository": "Tongyi-MAI/Z-Image",
           "revision": "04cc4abb7c5069926f75c9bfde9ef43d49423021",
@@ -20339,6 +20495,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Text encoder (Mistral Small 3.2 24B, Q8_0 GGUF)",
           "repository": "unsloth/Mistral-Small-3.2-24B-Instruct-2506-GGUF",
           "revision": "b750ec2299225e492f1bd27cab88a0a595fa848f",
@@ -20359,6 +20516,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "VAE",
           "repository": "black-forest-labs/FLUX.2-dev",
           "revision": "26afe3a78bb242c0a8bb181dcc8937bb16e5c66c",
@@ -20459,6 +20617,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Text encoder (pipeline folder, BF16)",
           "repository": "black-forest-labs/FLUX.2-klein-4B",
           "revision": "e7b7dc27f91deacad38e78976d1f2b499d76a294",
@@ -20541,6 +20700,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "VAE",
           "repository": "black-forest-labs/FLUX.2-klein-4B",
           "revision": "e7b7dc27f91deacad38e78976d1f2b499d76a294",
@@ -20637,6 +20797,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Qwen3-8B text encoder (pipeline folder, BF16)",
           "repository": "unsloth/FLUX.2-klein-9B",
           "revision": "455f1273c2f08f1fc93d725c2e6f1d7fc681cd94",
@@ -20729,6 +20890,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "VAE",
           "repository": "unsloth/FLUX.2-klein-9B",
           "revision": "455f1273c2f08f1fc93d725c2e6f1d7fc681cd94",
@@ -20826,6 +20988,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Text encoder (pipeline folder, BF16)",
           "repository": "black-forest-labs/FLUX.2-klein-4B",
           "revision": "e7b7dc27f91deacad38e78976d1f2b499d76a294",
@@ -20908,6 +21071,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "VAE",
           "repository": "black-forest-labs/FLUX.2-klein-4B",
           "revision": "e7b7dc27f91deacad38e78976d1f2b499d76a294",
@@ -21004,6 +21168,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Text encoder (pipeline folder, BF16)",
           "repository": "Qwen/Qwen-Image-2.1",
           "revision": "d26bb61231c349cf6b7896fa83353113880e1ba3",
@@ -21106,6 +21271,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "VAE",
           "repository": "Qwen/Qwen-Image-2.1",
           "revision": "d26bb61231c349cf6b7896fa83353113880e1ba3",
@@ -21203,6 +21369,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Text encoder (pipeline folder, BF16)",
           "repository": "Qwen/Qwen-Image-2.1",
           "revision": "d26bb61231c349cf6b7896fa83353113880e1ba3",
@@ -21305,6 +21472,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "VAE",
           "repository": "Qwen/Qwen-Image-2.1",
           "revision": "d26bb61231c349cf6b7896fa83353113880e1ba3",
@@ -21402,6 +21570,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Qwen3-VL-4B text encoder (pipeline folder)",
           "repository": "unsloth/Krea-2-Turbo",
           "revision": "2489d0f4cb200616c0b5410f96f64d8fdc611b06",
@@ -21449,6 +21618,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Qwen-Image VAE",
           "repository": "unsloth/Krea-2-Turbo",
           "revision": "2489d0f4cb200616c0b5410f96f64d8fdc611b06",
@@ -22148,6 +22318,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Qwen2.5-VL-7B text encoder (BF16)",
           "repository": "Qwen/Qwen-Image",
           "revision": "75e0b4be04f60ec59a75f475837eced720f823b6",
@@ -22235,6 +22406,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Qwen-Image VAE",
           "repository": "Qwen/Qwen-Image",
           "revision": "75e0b4be04f60ec59a75f475837eced720f823b6",
@@ -23116,9 +23288,11 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "depth map 2.4e-4 (CPU)",
+        "summary": "depth map 2.4e-4 (CPU, Metal and Vulkan (MoltenVK) on an Apple M6)",
         "providers": [
-          "CPU"
+          "CPU",
+          "Vulkan",
+          "Metal"
         ],
         "date": "2026-12-02",
         "tests": []
@@ -23188,9 +23362,11 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "depth map 4.5e-4 (CPU)",
+        "summary": "depth map 4.5e-4 (CPU, Metal and Vulkan (MoltenVK) on an Apple M6)",
         "providers": [
-          "CPU"
+          "CPU",
+          "Vulkan",
+          "Metal"
         ],
         "date": "2026-12-02",
         "tests": []
@@ -23260,9 +23436,11 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "depth map 1.5e-4 (CPU)",
+        "summary": "depth map 1.5e-4 (CPU, Metal and Vulkan (MoltenVK) on an Apple M6)",
         "providers": [
-          "CPU"
+          "CPU",
+          "Vulkan",
+          "Metal"
         ],
         "date": "2026-12-02",
         "tests": []
@@ -26068,12 +26246,88 @@
           "Sharplight.AudioModels.Tests.EncodecTests"
         ]
       },
-      "notes": "48 kHz model rejected; at 24 kbps the test allows up to 0.1 % of the codes to differ (near ties between entries of the deep stages)",
+      "notes": "at 24 kbps the test allows up to 0.1 % of the codes to differ (near ties between entries of the deep stages)",
       "doc": [
         {
           "section": "6",
           "cells": {
             "repositories": "facebook/encodec_24khz",
+            "kind": "codec"
+          }
+        }
+      ]
+    },
+    {
+      "id": "encodec-48khz",
+      "name": "EnCodec 48 kHz",
+      "kind": "audio-codec",
+      "family": "EnCodec",
+      "architecture": "encodec",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Meta",
+        "countryOfOrigin": "US",
+        "url": "https://ai.meta.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 490388008,
+          "companions": [],
+          "repository": "facebook/encodec_48khz",
+          "revision": "c3def8e7185ac8c8efdce6eb8c4a651e487a503e",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 803,
+              "gitOid": "d4860156335914079d5c200b4ad5f7b849671b10"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 76291152,
+              "sha256": "47a15ffbaf7bb76176d0833e10590de0a8988a7848748608cefc36a1c88adfdc"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 231,
+              "gitOid": "d35ba2819aac7c5f2a90b028a7d4bb8c714391a2"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "stereo clip of six 1 s chunks: codes token-exact at 3, 6 and 24 kbps on Vulkan and CUDA (CPU: 2 of 12640 differ at 24 kbps), per-chunk scales within 1e-5; decoder from the reference codes and scales within 5e-5 (CPU) / 1.3e-6 (Vulkan, CUDA) relative RMS",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.Encodec48kTests"
+        ]
+      },
+      "notes": "48 kHz stereo; encodes 1 s chunks with 1 % overlap, each normalized by its RMS (CodecCodes.Scales), decoded chunks overlap-added; at 24 kbps the test allows up to 0.2 % of the codes to differ (near ties between entries of the deep stages)",
+      "doc": [
+        {
+          "section": "6",
+          "cells": {
+            "repositories": "facebook/encodec_48khz",
             "kind": "codec"
           }
         }
@@ -26459,12 +26713,436 @@
           "Sharplight.AudioModels.Tests.ClapTests"
         ]
       },
-      "notes": "Audio and text embeddings (512 dimensions) and zero-shot audio classification, \u0060IAudioEmbedder\u0060. 10 s clips at 48 kHz: shorter audio is repeated and padded, longer audio is cut or averaged over clips. The fusion variants (laion/clap-htsat-fused, larger_clap_*) are rejected. The checkpoint\u0027s pytorch_model.bin is read directly (no pickled code runs).",
+      "notes": "Audio and text embeddings (512 dimensions) and zero-shot audio classification, \u0060IAudioEmbedder\u0060. 10 s clips at 48 kHz: shorter audio is repeated and padded, longer audio is cut or averaged over clips. The fusion variant is the clap-htsat-fused entry. The checkpoint\u0027s pytorch_model.bin is read directly (no pickled code runs).",
       "doc": [
         {
           "section": "6",
           "cells": {
             "repositories": "laion/clap-htsat-unfused",
+            "kind": "audio embedding (zero-shot tagging)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "clap-htsat-fused",
+      "name": "CLAP HTS-AT fused",
+      "kind": "audio-embedding",
+      "family": "CLAP",
+      "architecture": "clap",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "LAION",
+        "countryOfOrigin": "DE",
+        "url": "https://laion.ai"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-st",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1109323758,
+          "companions": [],
+          "repository": "laion/clap-htsat-fused",
+          "revision": "365dea6ef167def6676140ed93bbc43f84dabb28",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json",
+            "merges.txt",
+            "vocab.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 5422,
+              "gitOid": "7907d3cde2ed499c697371287e288aa2beded3f9"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 614496152,
+              "sha256": "3f648de6d030e17494be455d323b8d191233fbae0c7ce0ba745fd21a926a63a6"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 537,
+              "gitOid": "d439910a3317697a54f06ad5083af1810c27d803"
+            },
+            {
+              "path": "merges.txt",
+              "size": 456356,
+              "gitOid": "6636bda4a1fd7a63653dffb22683b8162c8de956"
+            },
+            {
+              "path": "vocab.json",
+              "size": 798293,
+              "gitOid": "4ebe4bb3f3114daf2e4cc349f24873a1175a35d7"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 2108746,
+              "gitOid": "99f518e1ee65361b4d772c6f805508dbf30cfd8b"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 384,
+              "gitOid": "058e2e071e2a76af9dc9a10940053477ce8329d3"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 280,
+              "gitOid": "d5698132694f4f1bcff08fa7d937b1701812598e"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "audio embedding within 6e-6 relative RMS of ClapModel for a 29.4 s recording through the fusion branch (global view \u002B three crops at the middle start of each third) and within 3e-6 for a 10 s clip, text embeddings within 4e-6, zero-shot logits within 1e-4 (CPU, Vulkan, CUDA)",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.ClapFusionTests"
+        ]
+      },
+      "notes": "Audio and text embeddings (512 dimensions) and zero-shot audio classification, \u0060IAudioEmbedder\u0060, 10 s clips at 48 kHz. Feature fusion for longer audio with \u0060LongAudioMode.Fusion\u0060: the whole recording\u0027s mel resized to one clip plus three 10 s crops (deterministic: the middle start of each third, where transformers draws random ones); the other modes take the first clip or average clips, each as four equal views.",
+      "doc": [
+        {
+          "section": "6",
+          "cells": {
+            "repositories": "laion/clap-htsat-fused",
+            "kind": "audio embedding (zero-shot tagging, fusion for long audio)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "larger-clap-general",
+      "name": "Larger CLAP general",
+      "kind": "audio-embedding",
+      "family": "CLAP",
+      "architecture": "clap",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "LAION",
+        "countryOfOrigin": "DE",
+        "url": "https://laion.ai"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pt",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1295564548,
+          "companions": [],
+          "repository": "laion/larger_clap_general",
+          "revision": "ada0c23a36c4e8582805bb38fec3905903f18b41",
+          "include": [
+            "config.json",
+            "pytorch_model.bin",
+            "preprocessor_config.json",
+            "merges.txt",
+            "vocab.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 643,
+              "gitOid": "19cd0d27ed9aa01b7154b32270a02f251b08d120"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 776444665,
+              "sha256": "314eb00cce6ad68d25237b8446b659ccdb136ed4672c1bca470f142f72455026"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 541,
+              "gitOid": "e8636819eeb1b19f1e5b6f572eca1a101144062e"
+            },
+            {
+              "path": "merges.txt",
+              "size": 456318,
+              "gitOid": "226b0752cac7789c48f0cb3ec53eda48b7be36cc"
+            },
+            {
+              "path": "vocab.json",
+              "size": 798293,
+              "gitOid": "4ebe4bb3f3114daf2e4cc349f24873a1175a35d7"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 2108774,
+              "gitOid": "15cffb1a334cf27ccef68b0b6e2bc6f74f1be219"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1362,
+              "gitOid": "6e172a6edd7cb77400dc898b7a2d4d7cc0dbd75d"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 280,
+              "gitOid": "d5698132694f4f1bcff08fa7d937b1701812598e"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "audio embedding within 6e-6 and text embeddings within 3e-6 relative RMS of ClapModel, zero-shot logits within 1e-4 (10 s of jfk.wav at 48 kHz, five labels; CPU, Vulkan, CUDA)",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.ClapFusionTests"
+        ]
+      },
+      "notes": "Unfused HTS-AT tower (enable_fusion unset; 128 channels, 12 blocks in stage 3): audio and text embeddings (512 dimensions) and zero-shot audio classification, \u0060IAudioEmbedder\u0060. 10 s clips at 48 kHz: shorter audio is repeated and padded, longer audio is cut or averaged over clips. The checkpoint\u0027s pytorch_model.bin is read directly (no pickled code runs).",
+      "doc": [
+        {
+          "section": "6",
+          "cells": {
+            "repositories": "laion/larger_clap_general",
+            "kind": "audio embedding (zero-shot tagging)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "larger-clap-music",
+      "name": "Larger CLAP music",
+      "kind": "audio-embedding",
+      "family": "CLAP",
+      "architecture": "clap",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "LAION",
+        "countryOfOrigin": "DE",
+        "url": "https://laion.ai"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pt",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1295564548,
+          "companions": [],
+          "repository": "laion/larger_clap_music",
+          "revision": "a0b4534a14f58e20944452dff00a22a06ce629d1",
+          "include": [
+            "config.json",
+            "pytorch_model.bin",
+            "preprocessor_config.json",
+            "merges.txt",
+            "vocab.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 628,
+              "gitOid": "3cba8e45429e72b4e8e7967542e289441dd8795a"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 776444665,
+              "sha256": "5c289311f4a030d768af7ffbfdecd01b008aa64824211899a4e59f4f9d154fd1"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 541,
+              "gitOid": "e8636819eeb1b19f1e5b6f572eca1a101144062e"
+            },
+            {
+              "path": "merges.txt",
+              "size": 456318,
+              "gitOid": "226b0752cac7789c48f0cb3ec53eda48b7be36cc"
+            },
+            {
+              "path": "vocab.json",
+              "size": 798293,
+              "gitOid": "4ebe4bb3f3114daf2e4cc349f24873a1175a35d7"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 2108774,
+              "gitOid": "15cffb1a334cf27ccef68b0b6e2bc6f74f1be219"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1362,
+              "gitOid": "6e172a6edd7cb77400dc898b7a2d4d7cc0dbd75d"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 280,
+              "gitOid": "d5698132694f4f1bcff08fa7d937b1701812598e"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "audio embedding within 6e-6 and text embeddings within 3e-6 relative RMS of ClapModel, zero-shot logits within 1e-4 (10 s of jfk.wav at 48 kHz, five labels; CPU, Vulkan, CUDA)",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.ClapFusionTests"
+        ]
+      },
+      "notes": "Unfused HTS-AT tower (enable_fusion unset; 128 channels, 12 blocks in stage 3): audio and text embeddings (512 dimensions) and zero-shot audio classification, \u0060IAudioEmbedder\u0060. 10 s clips at 48 kHz: shorter audio is repeated and padded, longer audio is cut or averaged over clips. The checkpoint\u0027s pytorch_model.bin is read directly (no pickled code runs).",
+      "doc": [
+        {
+          "section": "6",
+          "cells": {
+            "repositories": "laion/larger_clap_music",
+            "kind": "audio embedding (zero-shot tagging)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "larger-clap-music-and-speech",
+      "name": "Larger CLAP music and speech",
+      "kind": "audio-embedding",
+      "family": "CLAP",
+      "architecture": "clap",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "LAION",
+        "countryOfOrigin": "DE",
+        "url": "https://laion.ai"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pt",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1295564548,
+          "companions": [],
+          "repository": "laion/larger_clap_music_and_speech",
+          "revision": "195c3a3e68faebb3e2088b9a79e79b43ddbda76b",
+          "include": [
+            "config.json",
+            "pytorch_model.bin",
+            "preprocessor_config.json",
+            "merges.txt",
+            "vocab.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 635,
+              "gitOid": "9b63ca679b24da256217bdc46c9e87beaa7dc835"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 776444665,
+              "sha256": "b73c5e596fda5b29b522a1ab3f0842977fe2b147bf8b78c2ec5f7ae6267038a1"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 541,
+              "gitOid": "e8636819eeb1b19f1e5b6f572eca1a101144062e"
+            },
+            {
+              "path": "merges.txt",
+              "size": 456318,
+              "gitOid": "226b0752cac7789c48f0cb3ec53eda48b7be36cc"
+            },
+            {
+              "path": "vocab.json",
+              "size": 798293,
+              "gitOid": "4ebe4bb3f3114daf2e4cc349f24873a1175a35d7"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 2108774,
+              "gitOid": "15cffb1a334cf27ccef68b0b6e2bc6f74f1be219"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1362,
+              "gitOid": "6e172a6edd7cb77400dc898b7a2d4d7cc0dbd75d"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 280,
+              "gitOid": "d5698132694f4f1bcff08fa7d937b1701812598e"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "audio embedding within 6e-6 and text embeddings within 3e-6 relative RMS of ClapModel, zero-shot logits within 1e-4 (10 s of jfk.wav at 48 kHz, five labels; CPU, Vulkan, CUDA)",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.ClapFusionTests"
+        ]
+      },
+      "notes": "Unfused HTS-AT tower (enable_fusion unset; 128 channels, 12 blocks in stage 3): audio and text embeddings (512 dimensions) and zero-shot audio classification, \u0060IAudioEmbedder\u0060. 10 s clips at 48 kHz: shorter audio is repeated and padded, longer audio is cut or averaged over clips. The checkpoint\u0027s pytorch_model.bin is read directly (no pickled code runs).",
+      "doc": [
+        {
+          "section": "6",
+          "cells": {
+            "repositories": "laion/larger_clap_music_and_speech",
             "kind": "audio embedding (zero-shot tagging)"
           }
         }
@@ -27015,6 +27693,244 @@
       ]
     },
     {
+      "id": "musicgen-melody",
+      "name": "MusicGen melody",
+      "kind": "music-generation",
+      "family": "MusicGen",
+      "architecture": "musicgen",
+      "level": "verified",
+      "license": "cc-by-nc-4.0",
+      "gated": false,
+      "publisher": {
+        "name": "Meta",
+        "countryOfOrigin": "US",
+        "url": "https://ai.meta.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 7566750582,
+          "companions": [],
+          "repository": "facebook/musicgen-melody",
+          "revision": "68d653a95788ec0d2b0abccab22c0b3a200c2d90",
+          "include": [
+            "config.json",
+            "generation_config.json",
+            "preprocessor_config.json",
+            "special_tokens_map.json",
+            "spiece.model",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "model-00001-of-00002.safetensors",
+            "model-00002-of-00002.safetensors",
+            "model.safetensors.index.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 7781,
+              "gitOid": "8b03ef80206e32df6905f78920eb13a9e6d82b11"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 224,
+              "gitOid": "dd7c2dd24b64e55601517b4509e107f0529773b3"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 369,
+              "gitOid": "8d3819e4a6916061fe1fee1d2b10078d176ea441"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 2201,
+              "gitOid": "2c19eb6e3b583f52d34b903b5978d3d30b6b7682"
+            },
+            {
+              "path": "spiece.model",
+              "size": 791656,
+              "sha256": "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 2422346,
+              "gitOid": "efa8412da4f935ea6242b0d1393e20e215677e6c"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 20794,
+              "gitOid": "ff30558abff851ce3f901fb38723ea5da926b64f"
+            },
+            {
+              "path": "model-00001-of-00002.safetensors",
+              "size": 4966269512,
+              "sha256": "3deb583fd977128b24f59c86d6706f01b35b4ab8553e8355cca6969a9b7440b4"
+            },
+            {
+              "path": "model-00002-of-00002.safetensors",
+              "size": 1263380400,
+              "sha256": "01268b3a5f9819026a9ee6b76df35574e7dd521de3e6431c7fad16b44ce5a9c0"
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 68461,
+              "gitOid": "562b4bae651c3d71a34948f4f7c424d0d9f5dfab"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "greedy codes with classifier-free guidance 3 and a reference melody (chroma of a synthetic 4-tone clip) token-exact against MusicgenMelodyForConditionalGeneration.generate (57 frames, 228 codes), decoded 32 kHz audio within 1.2e-6 relative RMS; chroma frames equal to MusicgenMelodyFeatureExtractor\u0027s",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.MusicGenTests"
+        ]
+      },
+      "notes": "MusicGen melody (1.5 B decoder without cross-attention): the chroma of an optional reference melody (\u0060MusicGenerationRequest.Melody\u0060, first 30 s) and the T5 prompt states are prepended to the decoder\u0027s sequence; text (and melody) to 32 kHz mono music up to ~35 s, \u0060IMusicGenerator\u0060.",
+      "licenseNotice": "CC BY-NC 4.0: the MusicGen weights are for non-commercial use only.",
+      "doc": [
+        {
+          "section": "6",
+          "cells": {
+            "repositories": "facebook/musicgen-melody",
+            "kind": "music generation"
+          }
+        }
+      ]
+    },
+    {
+      "id": "musicgen-stereo-melody",
+      "name": "MusicGen stereo melody",
+      "kind": "music-generation",
+      "family": "MusicGen",
+      "architecture": "musicgen",
+      "level": "verified",
+      "license": "cc-by-nc-4.0",
+      "gated": false,
+      "publisher": {
+        "name": "Meta",
+        "countryOfOrigin": "US",
+        "url": "https://ai.meta.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 7682542656,
+          "companions": [],
+          "repository": "facebook/musicgen-stereo-melody",
+          "revision": "022c3bd20a7d77e7c014082f0391bcbcd3940a7a",
+          "include": [
+            "config.json",
+            "generation_config.json",
+            "preprocessor_config.json",
+            "special_tokens_map.json",
+            "spiece.model",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "model-00001-of-00002.safetensors",
+            "model-00002-of-00002.safetensors",
+            "model.safetensors.index.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 7781,
+              "gitOid": "906d5db3616b8a5ca50d4cb6be8a8d2d539693f9"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 224,
+              "gitOid": "dd7c2dd24b64e55601517b4509e107f0529773b3"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 369,
+              "gitOid": "8d3819e4a6916061fe1fee1d2b10078d176ea441"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 2201,
+              "gitOid": "2c19eb6e3b583f52d34b903b5978d3d30b6b7682"
+            },
+            {
+              "path": "spiece.model",
+              "size": 791656,
+              "sha256": "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 2422346,
+              "gitOid": "efa8412da4f935ea6242b0d1393e20e215677e6c"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 20794,
+              "gitOid": "ff30558abff851ce3f901fb38723ea5da926b64f"
+            },
+            {
+              "path": "model-00001-of-00002.safetensors",
+              "size": 4997739040,
+              "sha256": "64bb17eb17182b17ba19dec21d794229c955d39cb5610a21da75ed2397da750d"
+            },
+            {
+              "path": "model-00002-of-00002.safetensors",
+              "size": 1332599632,
+              "sha256": "95932e81bf5b2b02777a245a42dc65b9ab13362460ae77f7a1c3c0b50737e3c6"
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 69085,
+              "gitOid": "7799b6f1c0208155fbbaf8acf46a328e7dfecfe9"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "greedy codes with classifier-free guidance 3 and a reference melody (chroma of a synthetic 4-tone clip) token-exact against MusicgenMelodyForConditionalGeneration.generate (57 frames, 456 codes), decoded 32 kHz stereo audio within 1.3e-6 relative RMS",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.MusicGenTests"
+        ]
+      },
+      "notes": "Stereo MusicGen melody (1.5 B decoder without cross-attention, eight codebooks, left and right interleaved, each channel decoded by the mono EnCodec 32 kHz codec): the chroma of an optional reference melody (\u0060MusicGenerationRequest.Melody\u0060) and the T5 prompt states are prepended to the decoder\u0027s sequence; text (and melody) to 32 kHz stereo music up to ~35 s, \u0060IMusicGenerator\u0060. The audiocraft \u0060state_dict.bin\u0060 is not used.",
+      "licenseNotice": "CC BY-NC 4.0: the MusicGen weights are for non-commercial use only.",
+      "doc": [
+        {
+          "section": "6",
+          "cells": {
+            "repositories": "facebook/musicgen-stereo-melody",
+            "kind": "music generation"
+          }
+        }
+      ]
+    },
+    {
       "id": "htdemucs",
       "name": "Demucs v4 (htdemucs)",
       "kind": "audio-separation",
@@ -27073,12 +27989,170 @@
           "Sharplight.AudioModels.Tests.DemucsTests"
         ]
       },
-      "notes": "Four stems (drums, bass, other, vocals) at 44.1 kHz stereo, \u0060IAudioSeparator\u0060; 7.8 s segments with 25 % overlap and a triangular cross-fade. No Wiener filtering, no shifts, no fine-tuned bag (htdemucs_ft) or 6-stem models. KeighBee/demucs is a third-party safetensors conversion of Meta\u0027s htdemucs state dict (MIT) with the constructor arguments as config.json; the original .th pickle is not read.",
+      "notes": "Four stems (drums, bass, other, vocals) at 44.1 kHz stereo, \u0060IAudioSeparator\u0060; 7.8 s segments with 25 % overlap and a triangular cross-fade. No Wiener filtering, no shifts (htdemucs_ft and htdemucs_6s: their own entries). KeighBee/demucs is a third-party safetensors conversion of Meta\u0027s htdemucs state dict (MIT) with the constructor arguments as config.json; the original .th pickle is not read.",
       "doc": [
         {
           "section": "6",
           "cells": {
             "repositories": "KeighBee/demucs (htdemucs)",
+            "kind": "source separation"
+          }
+        }
+      ]
+    },
+    {
+      "id": "htdemucs-ft",
+      "name": "Demucs v4 fine-tuned (htdemucs_ft)",
+      "kind": "audio-separation",
+      "family": "Demucs",
+      "architecture": "demucs",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Meta",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/facebookresearch/demucs"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f16-safetensors",
+          "label": "F16 safetensors (demucs package Hub layout)",
+          "format": "safetensors",
+          "quantization": "F16",
+          "recommended": true,
+          "memoryBytes": 789170207,
+          "companions": [],
+          "repository": "adefossez/HTDemucs-ft",
+          "revision": "d74ac89c3a1e874fc78f152555cf4d8533f06cd4",
+          "include": [
+            "htdemucs_ft.yaml",
+            "f7e0c4bc.safetensors",
+            "d12395a8.safetensors",
+            "92cfc3b6.safetensors",
+            "04573f0d.safetensors"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "htdemucs_ft.yaml",
+              "size": 149,
+              "gitOid": "ba5c69c272770f5e5db3dd5fcda75b94ba523250"
+            },
+            {
+              "path": "f7e0c4bc.safetensors",
+              "size": 84025440,
+              "sha256": "2c85ab3c62dd6edd8e0b965e38b16fd1cdde357cc25de6b6bc9ce7c83f60925f"
+            },
+            {
+              "path": "d12395a8.safetensors",
+              "size": 84025440,
+              "sha256": "5b01a97567ae9a3178a6236fb520251045c03eb8834bc8c24a4eec11d6c8fb56"
+            },
+            {
+              "path": "92cfc3b6.safetensors",
+              "size": 84025440,
+              "sha256": "a241863551f30d01c42bd7b97da40839922ead3acb0f1fcab25682f55b4eeb59"
+            },
+            {
+              "path": "04573f0d.safetensors",
+              "size": 84025440,
+              "sha256": "68854b0d7c2b3274723b5761f6fd9f5aec5f1bcd3f0de7c1669546fdb7871b7c"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "demucs",
+        "summary": "stems of a 10 s synthetic stereo music mix against the demucs package\u0027s apply_model on the bag (overlap 0.25, no shifts) with the same weights: SDR 84-99 dB (CPU) / 117-126 dB (Vulkan, CUDA) on every stem and channel",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.DemucsTests"
+        ]
+      },
+      "notes": "A bag of four HTDemucs models fine-tuned per stem (drums, bass, other, vocals), mixed with the bag\u0027s per-stem weights (each model gives its own stem): one graph runs all four, so a segment costs four times htdemucs. 44.1 kHz stereo, \u0060IAudioSeparator\u0060, 7.8 s segments with 25 % overlap. No Wiener filtering, no shifts. The demucs package\u0027s own Hub export (\u0060demucs.hf\u0060: bag yaml \u002B one safetensors per model, constructor arguments in the safetensors metadata, f16 values loaded as f32); the original .th pickles are not read.",
+      "doc": [
+        {
+          "section": "6",
+          "cells": {
+            "repositories": "adefossez/HTDemucs-ft (htdemucs_ft)",
+            "kind": "source separation"
+          }
+        }
+      ]
+    },
+    {
+      "id": "htdemucs-6s",
+      "name": "Demucs v4 six stems (htdemucs_6s)",
+      "kind": "audio-separation",
+      "family": "Demucs",
+      "architecture": "demucs",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Meta",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/facebookresearch/demucs"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f16-safetensors",
+          "label": "F16 safetensors (demucs package Hub layout)",
+          "format": "safetensors",
+          "quantization": "F16",
+          "recommended": true,
+          "memoryBytes": 465771789,
+          "companions": [],
+          "repository": "adefossez/HTDemucs-6s",
+          "revision": "3c5ee475be622df764938de97e4281a7b07ffa58",
+          "include": [
+            "htdemucs_6s.yaml",
+            "5c90dfd2.safetensors"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "htdemucs_6s.yaml",
+              "size": 21,
+              "gitOid": "651a0fa536038a3e6d650f7b2bcc0b50ff7a4be9"
+            },
+            {
+              "path": "5c90dfd2.safetensors",
+              "size": 54885744,
+              "sha256": "d2a1745f0744721f6b8ca5bf469b67c651ea5ed1b52998cab033b2158609d411"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "demucs",
+        "summary": "stems of a 10 s synthetic stereo music mix (voice, drums, bass, plucked guitar, piano-like chords) against the demucs package\u0027s apply_model (overlap 0.25, no shifts) with the same weights: SDR 83-102 dB (CPU) / 103-126 dB (Vulkan, CUDA) on the drums, bass, vocals, guitar and piano stems; the nearly silent other stem 132-147 dB below the mixture",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.DemucsTests"
+        ]
+      },
+      "notes": "Six stems (drums, bass, other, vocals, guitar, piano) at 44.1 kHz stereo, \u0060IAudioSeparator\u0060; a transformer at the width of the last encoder layer (no bottom channels). 7.8 s segments with 25 % overlap, no Wiener filtering, no shifts. The demucs package\u0027s own Hub export (\u0060demucs.hf\u0060: yaml \u002B safetensors with the constructor arguments in its metadata, f16 values loaded as f32); the original .th pickle is not read. The authors call the piano stem experimental.",
+      "doc": [
+        {
+          "section": "6",
+          "cells": {
+            "repositories": "adefossez/HTDemucs-6s (htdemucs_6s)",
             "kind": "source separation"
           }
         }
@@ -27765,6 +28839,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "LTX-Video 0.9.8 VAE (stand-alone file)",
           "repository": "QuantStack/LTXV-13B-0.9.8-distilled-GGUF",
           "revision": "78b86e5a8fb04a3867296a35b83bf1d5c62927c4",
@@ -27785,6 +28860,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "T5-XXL encoder and tokenizer (LTX-Video pipeline folder subset)",
           "repository": "Lightricks/LTX-Video",
           "revision": "8984fa25007f376c1a299016d0957a37a2f797bb",
@@ -27944,6 +29020,7 @@
             "vae"
           ],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Wan 2.2 umT5 text encoder and VAE (pipeline folder)",
           "repository": "Wan-AI/Wan2.2-TI2V-5B-Diffusers",
           "revision": "b8fff7315c768468a5333511427288870b2e9635",
@@ -28097,6 +29174,7 @@
           "role": "transformer-2",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Low-noise expert (Q4_K_M)",
           "repository": "QuantStack/Wan2.2-T2V-A14B-GGUF",
           "revision": "73eafba53a1a8f29254e4c77f92e74ea27d7cd6f",
@@ -28119,6 +29197,7 @@
             "vae"
           ],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Wan 2.1 umT5 text encoder and VAE (pipeline folder)",
           "repository": "Wan-AI/Wan2.1-T2V-1.3B-Diffusers",
           "revision": "0fad780a534b6463e45facd96134c9f345acfa5b",
@@ -28284,6 +29363,7 @@
             "vae"
           ],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Wan 2.1 umT5 text encoder and VAE (pipeline folder)",
           "repository": "Wan-AI/Wan2.1-T2V-1.3B-Diffusers",
           "revision": "0fad780a534b6463e45facd96134c9f345acfa5b",
@@ -28384,6 +29464,7 @@
           "role": "image-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "CLIP-H image encoder (pipeline folder)",
           "repository": "Wan-AI/Wan2.1-I2V-14B-480P-Diffusers",
           "revision": "b184e23a8a16b20f108f727c902e769e873ffc73",
@@ -28511,6 +29592,7 @@
             "vae"
           ],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Wan 2.1 umT5 text encoder and VAE (pipeline folder)",
           "repository": "Wan-AI/Wan2.1-T2V-1.3B-Diffusers",
           "revision": "0fad780a534b6463e45facd96134c9f345acfa5b",
@@ -28611,6 +29693,7 @@
           "role": "image-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "CLIP-H image encoder (pipeline folder)",
           "repository": "Wan-AI/Wan2.1-FLF2V-14B-720P-diffusers",
           "revision": "17c30769b1e0b5dcaa1799b117bf20a9c31f59d7",
@@ -28766,6 +29849,7 @@
           "role": "transformer-2",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Low-noise expert (Q4_K_M)",
           "repository": "QuantStack/Wan2.2-I2V-A14B-GGUF",
           "revision": "6c6717459277b9cd1f72579d78a0fd62a79e57dc",
@@ -28788,6 +29872,7 @@
             "vae"
           ],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Wan 2.1 umT5 text encoder and VAE (pipeline folder)",
           "repository": "Wan-AI/Wan2.1-T2V-1.3B-Diffusers",
           "revision": "0fad780a534b6463e45facd96134c9f345acfa5b",
@@ -28954,6 +30039,7 @@
             "vae"
           ],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Llama and CLIP text encoders and VAE (pipeline folder without its transformer)",
           "repository": "hunyuanvideo-community/HunyuanVideo",
           "revision": "e8c2aaa66fe3742a32c11a6766aecbf07c56e773",
@@ -30245,6 +31331,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "unsloth/Qwen3.5-4B-GGUF",
           "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
@@ -30332,6 +31419,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "unsloth/Qwen3.5-9B-GGUF",
           "revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
@@ -31175,6 +32263,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "unsloth/Qwen3.5-122B-A10B-GGUF",
           "revision": "51eab4d59d53f573fb9206cb3ce613f1d0aa392b",
@@ -31266,6 +32355,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "bartowski/NousResearch_Arete-27B-GGUF",
           "revision": "9762c8502a79bd2b8634735d75f426b9febe092c",
@@ -31466,6 +32556,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "unsloth/gemma-4-31B-it-GGUF",
           "revision": "c1ac76e99d5513b141e8adde7288b85c3f9c32ec",
@@ -32168,6 +33259,162 @@
       ]
     },
     {
+      "id": "colmodernvbert",
+      "name": "ColModernVBERT",
+      "kind": "multi-vector-embedding",
+      "family": "ColPali",
+      "architecture": "modernvbert",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "ModernVBERT",
+        "countryOfOrigin": "FR",
+        "url": "https://huggingface.co/ModernVBERT"
+      },
+      "tags": [
+        "vision"
+      ],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1562820656,
+          "companions": [],
+          "repository": "ModernVBERT/colmodernvbert-merged",
+          "revision": "a8b921f15ec3c8ba4264d40e1dbd7d77ea1336f0",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "1_Dense/*",
+            "2_Normalize/*",
+            "3_MultiVectorMask/*",
+            "modules.json",
+            "config_sentence_transformers.json",
+            "preprocessor_config.json",
+            "processor_config.json",
+            "sentence_bert_config.json",
+            "special_tokens_map.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "chat_template.jinja",
+            "additional_chat_templates/*"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 2633,
+              "gitOid": "076e5064413280e66afc2003d8fcea574665db01"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 1008447392,
+              "sha256": "fb3658a092dd13eef3561612a31794041c9fa9162246c8e5b957fcd082f469d5"
+            },
+            {
+              "path": "1_Dense/config.json",
+              "size": 251,
+              "gitOid": "1357c8a8ba97eed91b0eefd05dca64c85de6c56b"
+            },
+            {
+              "path": "1_Dense/model.safetensors",
+              "size": 393888,
+              "sha256": "e7ec5433ad5f7366368a1fdecb0245e9948f2b7ab4a60ceefe20413d8fddb6ce"
+            },
+            {
+              "path": "2_Normalize/config.json",
+              "size": 94,
+              "gitOid": "128866345ee114a2bff71c4cceaafd5429b24ef6"
+            },
+            {
+              "path": "3_MultiVectorMask/config.json",
+              "size": 29,
+              "gitOid": "563f8ecfcaabd72b805310fcc757c992a3de6ff8"
+            },
+            {
+              "path": "modules.json",
+              "size": 580,
+              "gitOid": "a036f5b804e5ab3cae4fcdcc624c42ca85026535"
+            },
+            {
+              "path": "config_sentence_transformers.json",
+              "size": 245,
+              "gitOid": "7f98bdaa4b1a4ea2d8445837d36f58378a8079d1"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 486,
+              "gitOid": "893236748032d4bf033823d6a4a0d62b78b6bc0e"
+            },
+            {
+              "path": "processor_config.json",
+              "size": 68,
+              "gitOid": "b3b1deadd0e6e18c2070fdb0c29074892ea58ffe"
+            },
+            {
+              "path": "sentence_bert_config.json",
+              "size": 757,
+              "gitOid": "6144a4db87a5da9c19eb5709ec6d8159012b0b19"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 1183,
+              "gitOid": "02ab167d19fa8687bcdd1249a5ac23f091294ac6"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 3590798,
+              "gitOid": "54f95e225a0669036e2a1fea620feee5935fbcb1"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 28256,
+              "gitOid": "80e3dbb2dc280b69300fdc970c55e3b1dc071cc1"
+            },
+            {
+              "path": "chat_template.jinja",
+              "size": 408,
+              "gitOid": "4fc552e724fa879e093e8848ed32f6c294cb24eb"
+            },
+            {
+              "path": "additional_chat_templates/sentence_transformers.jinja",
+              "size": 987,
+              "gitOid": "169ed9371bfef65bb89690c073b3a915620fd89f"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "4 pages x 4 queries \u002B text documents: token ids identical to transformers (colmodernvbert, f32), query and page vectors min cosine 1.000000 (CPU, GPU F32 products, .slm) / 0.99992 (GPU default F16 products, mean 0.999998), MaxSim within 0.017, each query ranks its own page first (CPU, Vulkan, CUDA, .slm)",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.Embeddings.Tests.VisualRetrievalTests"
+        ]
+      },
+      "notes": "Late interaction over page images on a 250M ModernBERT \u002B SigLIP model (pages resized to 2048 px, up to 17 Idefics3 tiles of 64 vectors of 128 floats, about 1150 per page). Studio\u0027s Search page and /v1/embeddings, /v1/multi-vector.",
+      "doc": [
+        {
+          "section": "1.5",
+          "cells": {
+            "model": "ColModernVBERT (page images)",
+            "repositories": "ModernVBERT/colmodernvbert-merged",
+            "formats": "safetensors"
+          }
+        }
+      ]
+    },
+    {
       "id": "tomoro-colqwen3-embed-4b",
       "name": "Tomoro ColQwen3 Embed 4B",
       "kind": "multi-vector-embedding",
@@ -32276,17 +33523,18 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "4 pages x 4 queries: token ids identical to the remote code rebuilt on transformers\u0027 Qwen3VLModel (f32, M-RoPE), query vectors cosine 1.000000, page vectors mean cosine 1.000000 (CPU, F32 products) / 0.999981 (CUDA default), MaxSim within 0.003, each query ranks its own page first (CPU, CUDA, .slm)",
+        "summary": "4 pages x 4 queries: token ids identical to the remote code rebuilt on transformers\u0027 Qwen3VLModel (f32, M-RoPE), query vectors cosine 1.000000, page vectors mean cosine 1.000000 (CPU, F32 products) / 0.999981 (CUDA default) / 0.999978 (Vulkan default), MaxSim within 0.003, each query ranks its own page first (CPU, CUDA, Vulkan, .slm)",
         "providers": [
           "CPU",
-          "CUDA"
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-01",
+        "date": "2026-12-02",
         "tests": [
           "Sharplight.Embeddings.Tests.VisualRetrievalTests"
         ]
       },
-      "notes": "Late interaction over page images (up to 1280 vectors of 320 floats per page) on Qwen3-VL 4B with its DeepStack tower; remote-code colqwen3 read without running it. Vulkan not yet checked. Studio\u0027s Search page and /v1/embeddings, /v1/multi-vector.",
+      "notes": "Late interaction over page images (up to 1280 vectors of 320 floats per page) on Qwen3-VL 4B with its DeepStack tower; remote-code colqwen3 read without running it. Studio\u0027s Search page and /v1/embeddings, /v1/multi-vector.",
       "doc": [
         {
           "section": "1.5",
@@ -32438,12 +33686,13 @@
       "companions": [],
       "verification": {
         "reference": "sentence-transformers",
-        "summary": "4 pages x 4 queries: token ids identical to sentence-transformers 6.3 (MultiVectorEncoder, f32), query vectors cosine 1.000000, page vectors mean cosine 0.999992 (CPU, F32 products) / 0.999872 (CUDA default), MaxSim within 0.008, each query ranks its own page first (CPU, CUDA, .slm)",
+        "summary": "4 pages x 4 queries: token ids identical to sentence-transformers 6.3 (MultiVectorEncoder, f32), query vectors cosine 1.000000, page vectors mean cosine 0.999992 (CPU, F32 products) / 0.999872 (CUDA default) / 0.999889 (Vulkan default), MaxSim within 0.016, each query ranks its own page first (CPU, CUDA, Vulkan, .slm)",
         "providers": [
           "CPU",
-          "CUDA"
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-01",
+        "date": "2026-12-02",
         "tests": [
           "Sharplight.Embeddings.Tests.VisualRetrievalTests"
         ]
@@ -33643,6 +34892,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Qwen2.5-VL-7B text encoder with its vision tower (BF16)",
           "repository": "Qwen/Qwen-Image-Edit-2511",
           "revision": "6f3ccc0b56e431dc6a0c2b2039706d7d26f22cb9",
@@ -33730,6 +34980,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Qwen-Image VAE",
           "repository": "Qwen/Qwen-Image-Edit-2511",
           "revision": "6f3ccc0b56e431dc6a0c2b2039706d7d26f22cb9",
@@ -34126,6 +35377,317 @@
       ]
     },
     {
+      "id": "qwen2.5-omni-3b",
+      "name": "Qwen2.5-Omni 3B",
+      "kind": "text-generation",
+      "family": "Qwen2.5-Omni",
+      "architecture": "qwen2",
+      "level": "verified",
+      "license": "other",
+      "gated": false,
+      "publisher": {
+        "name": "Alibaba Cloud (Qwen)",
+        "countryOfOrigin": "CN",
+        "url": "https://qwenlm.github.io"
+      },
+      "tags": [
+        "vision",
+        "audio"
+      ],
+      "variants": [
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 14171514348,
+          "companions": [],
+          "repository": "Qwen/Qwen2.5-Omni-3B",
+          "revision": "f75b40e3da2003cdd6e1829b1f420ca70797c34e",
+          "include": [
+            "added_tokens.json",
+            "chat_template.json",
+            "config.json",
+            "generation_config.json",
+            "merges.txt",
+            "model-00001-of-00003.safetensors",
+            "model-00002-of-00003.safetensors",
+            "model-00003-of-00003.safetensors",
+            "model.safetensors.index.json",
+            "preprocessor_config.json",
+            "special_tokens_map.json",
+            "spk_dict.pt",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "vocab.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "added_tokens.json",
+              "size": 579,
+              "gitOid": "4562256351969d3b68f81fd5623ae42a9c7fbb25"
+            },
+            {
+              "path": "chat_template.json",
+              "size": 1313,
+              "gitOid": "e696060ab7ab6e20f60e4e09b18e5da4c1830000"
+            },
+            {
+              "path": "config.json",
+              "size": 13183,
+              "gitOid": "b384ba8df87edb013db2077327643bc3c885e49c"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 74,
+              "gitOid": "1c1ac9d737684b833c80a438e30fc3ba53e89bd4"
+            },
+            {
+              "path": "merges.txt",
+              "size": 1671853,
+              "gitOid": "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7"
+            },
+            {
+              "path": "model-00001-of-00003.safetensors",
+              "size": 4994850880,
+              "sha256": "349972cebff443030e9e96e1e930d7230979c6961cf046fa29fc580e4bcf49a6"
+            },
+            {
+              "path": "model-00002-of-00003.safetensors",
+              "size": 4999787448,
+              "sha256": "b29a76dfefb3aa33a5bd0faa19c681d039a44de57223653ea0e933df728c6d8c"
+            },
+            {
+              "path": "model-00003-of-00003.safetensors",
+              "size": 1978024880,
+              "sha256": "8f2138170a87ec604b53232491a96d6dcf19e0724aca37e69aace143e508b170"
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 241817,
+              "gitOid": "0f020dad805c3e7ed7f3b5b5f151e51ca58bad6c"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 667,
+              "gitOid": "63c79f1c43bce173ab13d94096dea54b3688436f"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 832,
+              "gitOid": "8c2a71eaac0f526df324364d953503def113b7a1"
+            },
+            {
+              "path": "spk_dict.pt",
+              "size": 259544,
+              "sha256": "6a05609b28f5d42b7b748f0f07592545c8f1f6885b9ae8fff64baf56e86b2a18"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 11421870,
+              "sha256": "8441917e39ae0244e06d704b95b3124795cec478e297f9afac39ba670d7e9d99"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 6469,
+              "gitOid": "22c6d3668a32e4fe6dc09331bff96e7cc3a2290f"
+            },
+            {
+              "path": "vocab.json",
+              "size": 2776833,
+              "gitOid": "4783fe10ac3adce15ac8f358ef5462739852c569"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "chat with jfk.wav (one recording, and four times over: 44 s, three audio tower passes): prompt ids and M-RoPE positions identical to transformers, audio rows within 4.3e-5 relative RMS, greedy answers identical, top-5 log-probabilities within 7.4e-3 (bf16 weights, float32 activations)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "thinker only (chat with audio and image input; the Qwen2.5-VL tower, the chunked Whisper audio tower); the talker / token2wav (speech output, #870) and video input are not supported yet, but their weights are in the same shards, so the variant takes the whole release (the memory estimate counts them)",
+      "licenseNotice": "Qwen Research License: the weights are free for non-commercial use (research or evaluation) only; any commercial use needs a separate licence from Alibaba Cloud. If you use the model or its outputs to train a model you release, you must show \u0022Built with Qwen\u0022 or \u0022Improved using Qwen\u0022.",
+      "doc": [
+        {
+          "section": "1.3",
+          "cells": {
+            "repositories": "Qwen/Qwen2.5-Omni-3B",
+            "formats": "safetensors (BF16)",
+            "verification": "prompt, M-RoPE positions, audio rows and greedy answers identical to transformers on jfk.wav (11 s and 44 s); tiny Qwen2.5-Omni with an image \u002B audio turn vs transformers",
+            "notes": "thinker only (audio and image input); speech output (talker / token2wav, #870) and video input are not supported"
+          }
+        }
+      ]
+    },
+    {
+      "id": "qwen2.5-omni-7b",
+      "name": "Qwen2.5-Omni 7B",
+      "kind": "text-generation",
+      "family": "Qwen2.5-Omni",
+      "architecture": "qwen2",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Alibaba Cloud (Qwen)",
+        "countryOfOrigin": "CN",
+        "url": "https://qwenlm.github.io"
+      },
+      "tags": [
+        "vision",
+        "audio"
+      ],
+      "variants": [
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 26120242030,
+          "companions": [],
+          "repository": "Qwen/Qwen2.5-Omni-7B",
+          "revision": "ae9e1690543ffd5c0221dc27f79834d0294cba00",
+          "include": [
+            "added_tokens.json",
+            "chat_template.json",
+            "config.json",
+            "generation_config.json",
+            "merges.txt",
+            "model-00001-of-00005.safetensors",
+            "model-00002-of-00005.safetensors",
+            "model-00003-of-00005.safetensors",
+            "model-00004-of-00005.safetensors",
+            "model-00005-of-00005.safetensors",
+            "model.safetensors.index.json",
+            "preprocessor_config.json",
+            "special_tokens_map.json",
+            "spk_dict.pt",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "vocab.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "added_tokens.json",
+              "size": 579,
+              "gitOid": "4562256351969d3b68f81fd5623ae42a9c7fbb25"
+            },
+            {
+              "path": "chat_template.json",
+              "size": 1313,
+              "gitOid": "e696060ab7ab6e20f60e4e09b18e5da4c1830000"
+            },
+            {
+              "path": "config.json",
+              "size": 13186,
+              "gitOid": "633e1b2b157826cce16b51dee904750f02a7ac9c"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 74,
+              "gitOid": "1c1ac9d737684b833c80a438e30fc3ba53e89bd4"
+            },
+            {
+              "path": "merges.txt",
+              "size": 1671853,
+              "gitOid": "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7"
+            },
+            {
+              "path": "model-00001-of-00005.safetensors",
+              "size": 4985055504,
+              "sha256": "5edb02fd7c98803239468375cc9dc1bff492865c2aa086b78f348597021d6cbc"
+            },
+            {
+              "path": "model-00002-of-00005.safetensors",
+              "size": 4991496800,
+              "sha256": "7c99b55c6e5bc63fd4b19d4dc23cdc3ddac4b0101bb3c0958cc2b5d05c2bbafe"
+            },
+            {
+              "path": "model-00003-of-00005.safetensors",
+              "size": 4991496904,
+              "sha256": "ad00c3ac296300db905934ed213c4077ff49b85d30c0099270c814e2c77ec812"
+            },
+            {
+              "path": "model-00004-of-00005.safetensors",
+              "size": 4969489824,
+              "sha256": "152bc7d81441eaba22547d8d96c03d32dd592ce0e0e1d0e449347a4b23a532d3"
+            },
+            {
+              "path": "model-00005-of-00005.safetensors",
+              "size": 2425322160,
+              "sha256": "b8b18276481ba8cdf4fe2c98ac4c7a2da6e0d1c8a51850d162a391760cb2b81e"
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 233160,
+              "gitOid": "e8728f00dd29744bb14d7ed4f374c4f05c75b6c5"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 667,
+              "gitOid": "63c79f1c43bce173ab13d94096dea54b3688436f"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 832,
+              "gitOid": "8c2a71eaac0f526df324364d953503def113b7a1"
+            },
+            {
+              "path": "spk_dict.pt",
+              "size": 259544,
+              "sha256": "6a05609b28f5d42b7b748f0f07592545c8f1f6885b9ae8fff64baf56e86b2a18"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 11421870,
+              "sha256": "8441917e39ae0244e06d704b95b3124795cec478e297f9afac39ba670d7e9d99"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 6469,
+              "gitOid": "22c6d3668a32e4fe6dc09331bff96e7cc3a2290f"
+            },
+            {
+              "path": "vocab.json",
+              "size": 2776833,
+              "gitOid": "4783fe10ac3adce15ac8f358ef5462739852c569"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "chat with jfk.wav (one recording, and four times over: 44 s, three audio tower passes): prompt ids and M-RoPE positions identical to transformers, audio rows within 1.9e-5 relative RMS, 32 greedy tokens identical, top-5 log-probabilities within 1.6e-2 (bf16 weights, float32 activations)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "thinker only (chat with audio and image input; the Qwen2.5-VL tower, the chunked Whisper audio tower); the talker / token2wav (speech output, #870) and video input are not supported yet, but their weights are in the same shards, so the variant takes the whole release (the memory estimate counts them)",
+      "doc": [
+        {
+          "section": "1.3",
+          "cells": {
+            "repositories": "Qwen/Qwen2.5-Omni-7B",
+            "formats": "safetensors (BF16)",
+            "verification": "prompt, M-RoPE positions, audio rows and 32 greedy tokens identical to transformers on jfk.wav (11 s and 44 s)",
+            "notes": "thinker only (audio and image input); speech output (talker / token2wav, #870) and video input are not supported"
+          }
+        }
+      ]
+    },
+    {
       "id": "rf-detr-large",
       "name": "RF-DETR large",
       "kind": "object-detection",
@@ -34337,6 +35899,7 @@
           "role": "text-recognizer",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "PP-OCRv5 mobile recognizer",
           "repository": "PaddlePaddle/PP-OCRv5_mobile_rec_safetensors",
           "revision": "485a9a9781535ad477de3b1eea5f96a2e7300d8d",
@@ -34369,6 +35932,7 @@
           "role": "text-line-orientation",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "PP-LCNet x1.0 text-line orientation classifier",
           "repository": "PaddlePaddle/PP-LCNet_x1_0_textline_ori_safetensors",
           "revision": "9f1b0e272ba4e5d89aef7cf52998c6646862c5a7",
@@ -34487,6 +36051,231 @@
           "section": "5",
           "cells": {
             "repositories": "PaddlePaddle/PP-OCRv5_server_rec_safetensors",
+            "task": "text-line recognition"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pp-ocrv6-tiny-rec",
+      "name": "PP-OCRv6 tiny recognizer",
+      "kind": "ocr",
+      "family": "PP-OCR",
+      "architecture": "pp_ocr_rec",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Baidu (PaddlePaddle)",
+        "countryOfOrigin": "CN",
+        "url": "https://github.com/PaddlePaddle/PaddleOCR"
+      },
+      "tags": [
+        "vision",
+        "ocr"
+      ],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 407798587,
+          "companions": [],
+          "repository": "PaddlePaddle/PP-OCRv6_tiny_rec_safetensors",
+          "revision": "6f2d2d51b4b4226d7a2329a02f416f4994106f3a",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 788,
+              "gitOid": "afb0acc075db16df02623b18e3d54f43c0885869"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 4474264,
+              "sha256": "cc3892aba0fbd89afbf6a76d8b7817bb58802668be7a1384ca761ce65612f3f7"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 75758,
+              "gitOid": "ac1cf7c97fbe6da48defaad1b2e9c67914f42fb1"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "CTC ids equal and probabilities within 1e-5 of transformers on 320 and 640 px lines; page texts of transformers\u0027 pipeline as the PP-OCRv5 mobile detector\u0027s recognizer (CPU; one near-tie space aside)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "text-line recognizer (PP-LCNetV4 small-stem backbone \u002B convolution head, CTC over 6905 characters); reads one line per image; also the recognizer of a page OCR pair when given as \u0060text-recognizer\u0060 auxiliary beside a PP-OCRv5 detector",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "repositories": "PaddlePaddle/PP-OCRv6_tiny_rec_safetensors",
+            "task": "text-line recognition"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pp-ocrv6-small-rec",
+      "name": "PP-OCRv6 small recognizer",
+      "kind": "ocr",
+      "family": "PP-OCR",
+      "architecture": "pp_ocr_rec",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Baidu (PaddlePaddle)",
+        "countryOfOrigin": "CN",
+        "url": "https://github.com/PaddlePaddle/PaddleOCR"
+      },
+      "tags": [
+        "vision",
+        "ocr"
+      ],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 427038630,
+          "companions": [],
+          "repository": "PaddlePaddle/PP-OCRv6_small_rec_safetensors",
+          "revision": "fe049fb103f57443fe8840c54ed06b702f3c1de5",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1083,
+              "gitOid": "d9944f064a9057dc10667d8127a6ff148cea0b71"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 21204736,
+              "sha256": "f65a332afe5aa663f0b9d5706f4ae8457b5b4058a842d5c1eb22df505c27d642"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 206177,
+              "gitOid": "3ee26c2de9e6c48ad1dbc139c58d13c5aecdf0a3"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "CTC ids equal and probabilities within 1e-5 of transformers on 320 and 640 px lines; page texts of transformers\u0027 pipeline as the PP-OCRv5 mobile detector\u0027s recognizer (CPU)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "text-line recognizer (PP-LCNetV4 \u002B SVTR, CTC over 18709 characters); reads one line per image; also the recognizer of a page OCR pair when given as \u0060text-recognizer\u0060 auxiliary beside a PP-OCRv5 detector",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "repositories": "PaddlePaddle/PP-OCRv6_small_rec_safetensors",
+            "task": "text-line recognition"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pp-ocrv6-medium-rec",
+      "name": "PP-OCRv6 medium recognizer",
+      "kind": "ocr",
+      "family": "PP-OCR",
+      "architecture": "pp_ocr_rec",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Baidu (PaddlePaddle)",
+        "countryOfOrigin": "CN",
+        "url": "https://github.com/PaddlePaddle/PaddleOCR"
+      },
+      "tags": [
+        "vision",
+        "ocr"
+      ],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 490906162,
+          "companions": [],
+          "repository": "PaddlePaddle/PP-OCRv6_medium_rec_safetensors",
+          "revision": "024cad6a831de75c2c3c26e711ba8c4a82ccd24b",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1131,
+              "gitOid": "0ab20491d9741f2a6df83eef3f150641ba854ebe"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 76741720,
+              "sha256": "5f43c16f2a684b1d2284662178bdb604febd3d6bfdb5ca73828d08d0f7c0c3e9"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 206177,
+              "gitOid": "3ee26c2de9e6c48ad1dbc139c58d13c5aecdf0a3"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "CTC ids equal and probabilities within 1e-5 of transformers on 320 and 640 px lines; page texts of transformers\u0027 pipeline as the PP-OCRv5 mobile detector\u0027s recognizer (CPU)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "text-line recognizer (PP-LCNetV4 \u002B SVTR, wider than small, CTC over 18709 characters); reads one line per image; also the recognizer of a page OCR pair when given as \u0060text-recognizer\u0060 auxiliary beside a PP-OCRv5 detector",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "repositories": "PaddlePaddle/PP-OCRv6_medium_rec_safetensors",
             "task": "text-line recognition"
           }
         }
@@ -34663,6 +36452,7 @@
           "role": "text-recognizer",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "PP-OCRv5 server recognizer",
           "repository": "PaddlePaddle/PP-OCRv5_server_rec_safetensors",
           "revision": "542979d7cc3791732bb12af35313a6840952d79f",
@@ -34898,6 +36688,7 @@
           "role": "vocoder",
           "additionalRoles": [],
           "intoVariantFolder": true,
+          "besideVariantFolder": false,
           "label": "Audio tokenizer (Higgs Audio v2, from k2-fsa/OmniVoice)",
           "repository": "k2-fsa/OmniVoice",
           "revision": "c5fdb5ccb189668d56333f77ba2629f4cd7535f4",
@@ -35030,6 +36821,7 @@
           "role": "vocoder",
           "additionalRoles": [],
           "intoVariantFolder": true,
+          "besideVariantFolder": false,
           "label": "Audio tokenizer (Higgs Audio v2, from k2-fsa/OmniVoice)",
           "repository": "k2-fsa/OmniVoice",
           "revision": "c5fdb5ccb189668d56333f77ba2629f4cd7535f4",
@@ -36195,6 +37987,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": true,
+          "besideVariantFolder": false,
           "label": "SeedVR2 text embeddings (official, from the 3B repository)",
           "repository": "ByteDance-Seed/SeedVR2-3B",
           "revision": "37255ff8cccfb01071b87f635a5948ca8d53117c",
@@ -36416,6 +38209,7 @@
           "role": "controlnet",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "ControlNet v1.1 Canny (lllyasviel/control_v11p_sd15_canny)",
           "repository": "lllyasviel/control_v11p_sd15_canny",
           "revision": "115a470d547982438f70198e353a921996e2e819",
@@ -36631,6 +38425,7 @@
           "role": "controlnet",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "ControlNet Canny SDXL 1.0 (fp16)",
           "repository": "diffusers/controlnet-canny-sdxl-1.0",
           "revision": "eb115a19a10d14909256db740ed109532ab1483c",
@@ -41755,6 +43550,406 @@
             "model": "WikiNEuRal multilingual NER",
             "repositories": "Babelscape/wikineural-multilingual-ner",
             "task": "token classification (NER: PER, ORG, LOC, MISC)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gliner-small-v2.1",
+      "name": "GLiNER small v2.1",
+      "kind": "entity-extraction",
+      "family": "GLiNER",
+      "architecture": "gliner",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Urchade Zaratiana",
+        "countryOfOrigin": "FR",
+        "url": "https://huggingface.co/urchade"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1104903253,
+          "companions": [
+            "deberta-v3-small"
+          ],
+          "repository": "urchade/gliner_small-v2.1",
+          "revision": "4e091416cf7c3481db542c2a3d26156916f3a47f",
+          "include": [
+            "gliner_config.json",
+            "pytorch_model.bin"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "gliner_config.json",
+              "size": 477,
+              "gitOid": "73604af13aafe5722fb9d9edda94b8e9cd417d81"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 610652234,
+              "sha256": "1d4e83e4e4ae4ae0a4fbc81a32ee6de480fb341650d73e808088bb2800312de4"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "deberta-v3-small",
+          "role": "text-encoder",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": true,
+          "label": "deberta-v3-small config and tokenizer (the backbone\u0027s; the release has none)",
+          "repository": "microsoft/deberta-v3-small",
+          "revision": "a36c739020e01763fe789b4b85e2df55d6180012",
+          "include": [
+            "config.json",
+            "spm.model"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 578,
+              "gitOid": "2d87b358d3c6430b530c793f80aaf091c6dac170"
+            },
+            {
+              "path": "spm.model",
+              "size": 2464616,
+              "sha256": "c679fbf93643d19aab7ee10c0b99e460bdbc02fedf34b92b05af343b4af586fd"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "gliner",
+        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: prompt ids and word rows identical, span logits within 1.2e-6 of the largest on the CPU; predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "GlinerTests.Prompt_tokens_and_span_logits_match_gliner",
+          "GlinerTests.Entities_match_predict_entities"
+        ]
+      },
+      "notes": "Zero-shot entity extraction (span mode markerV0 on a deberta-v3-small backbone): the caller names the entity types (IEntityExtractor, /v1/classify/entities, Studio\u0027s Classify page). The backbone\u0027s config.json and spm.model install as a folder beside the model, where the importer looks for them.",
+      "doc": [
+        {
+          "section": "1.6",
+          "cells": {
+            "model": "GLiNER small v2.1",
+            "repositories": "urchade/gliner_small-v2.1",
+            "task": "zero-shot entity extraction (any entity types)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gliner-medium-v2.1",
+      "name": "GLiNER medium v2.1",
+      "kind": "entity-extraction",
+      "family": "GLiNER",
+      "architecture": "gliner",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Urchade Zaratiana",
+        "countryOfOrigin": "FR",
+        "url": "https://huggingface.co/urchade"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1300499234,
+          "companions": [
+            "deberta-v3-base"
+          ],
+          "repository": "urchade/gliner_medium-v2.1",
+          "revision": "40ec419335d09393f298636f471328b722c6da9e",
+          "include": [
+            "gliner_config.json",
+            "model.safetensors"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "gliner_config.json",
+              "size": 476,
+              "gitOid": "e79565cc6e4eaaafe0dc4ab020d5eb37c324b8e8"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 780735696,
+              "sha256": "922214c0c60f7835bb5c00f52ad1769d38518d5183f85de7bc03893a8403c023"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "deberta-v3-base",
+          "role": "text-encoder",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": true,
+          "label": "deberta-v3-base config and tokenizer (the backbone\u0027s; the release has none)",
+          "repository": "microsoft/deberta-v3-base",
+          "revision": "8ccc9b6f36199bec6961081d44eb72fb3f7353f3",
+          "include": [
+            "config.json",
+            "spm.model"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 579,
+              "gitOid": "904b7ba900060d5ff61289fb29bee393189716c7"
+            },
+            {
+              "path": "spm.model",
+              "size": 2464616,
+              "sha256": "c679fbf93643d19aab7ee10c0b99e460bdbc02fedf34b92b05af343b4af586fd"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "gliner",
+        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: prompt ids and word rows identical, span logits within 2.0e-6 of the largest on the CPU; predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "GlinerTests.Prompt_tokens_and_span_logits_match_gliner",
+          "GlinerTests.Entities_match_predict_entities"
+        ]
+      },
+      "notes": "Zero-shot entity extraction (span mode markerV0 on a deberta-v3-base backbone): the caller names the entity types (IEntityExtractor, /v1/classify/entities, Studio\u0027s Classify page). The backbone\u0027s config.json and spm.model install as a folder beside the model, where the importer looks for them.",
+      "doc": [
+        {
+          "section": "1.6",
+          "cells": {
+            "model": "GLiNER medium v2.1",
+            "repositories": "urchade/gliner_medium-v2.1",
+            "task": "zero-shot entity extraction (any entity types)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gliner-large-v2.1",
+      "name": "GLiNER large v2.1",
+      "kind": "entity-extraction",
+      "family": "GLiNER",
+      "architecture": "gliner",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Urchade Zaratiana",
+        "countryOfOrigin": "FR",
+        "url": "https://huggingface.co/urchade"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 2452004421,
+          "companions": [
+            "deberta-v3-large"
+          ],
+          "repository": "urchade/gliner_large-v2.1",
+          "revision": "abd49a1f1ebc12af1be84d06f6848221cf96dcad",
+          "include": [
+            "gliner_config.json",
+            "pytorch_model.bin"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "gliner_config.json",
+              "size": 477,
+              "gitOid": "31d725ce8864f8c45f71f955f3fce0c18e66eaef"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 1782044554,
+              "sha256": "1bf014f5849eb38bcb7b1c95c539b2b0289beff96920b65c2cbfe6db5e9330aa"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "deberta-v3-large",
+          "role": "text-encoder",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": true,
+          "label": "deberta-v3-large config and tokenizer (the backbone\u0027s; the release has none)",
+          "repository": "microsoft/deberta-v3-large",
+          "revision": "64a8c8eab3e352a784c658aef62be1662607476f",
+          "include": [
+            "config.json",
+            "spm.model"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 580,
+              "gitOid": "9d95ab0632a030f501c2e15336123041c556b8a7"
+            },
+            {
+              "path": "spm.model",
+              "size": 2464616,
+              "sha256": "c679fbf93643d19aab7ee10c0b99e460bdbc02fedf34b92b05af343b4af586fd"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "gliner",
+        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: prompt ids and word rows identical, span logits within 1.7e-6 of the largest on the CPU; predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "GlinerTests.Prompt_tokens_and_span_logits_match_gliner",
+          "GlinerTests.Entities_match_predict_entities"
+        ]
+      },
+      "notes": "Zero-shot entity extraction (span mode markerV0 on a deberta-v3-large backbone): the caller names the entity types (IEntityExtractor, /v1/classify/entities, Studio\u0027s Classify page). The backbone\u0027s config.json and spm.model install as a folder beside the model, where the importer looks for them.",
+      "doc": [
+        {
+          "section": "1.6",
+          "cells": {
+            "model": "GLiNER large v2.1",
+            "repositories": "urchade/gliner_large-v2.1",
+            "task": "zero-shot entity extraction (any entity types)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gliner-multi-v2.1",
+      "name": "GLiNER multi v2.1",
+      "kind": "entity-extraction",
+      "family": "GLiNER",
+      "architecture": "gliner",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Urchade Zaratiana",
+        "countryOfOrigin": "FR",
+        "url": "https://huggingface.co/urchade"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1731857812,
+          "companions": [
+            "mdeberta-v3-base"
+          ],
+          "repository": "urchade/gliner_multi-v2.1",
+          "revision": "443d26d654e0324125a96bebd8e796c14ff2efe6",
+          "include": [
+            "gliner_config.json",
+            "model.safetensors"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "gliner_config.json",
+              "size": 477,
+              "gitOid": "14208dbcb18a70d9e1c65b251b08fc6df0408931"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 1155830112,
+              "sha256": "2100142f31627531497850659dcb3821c99d5e71c08a8e01a98e4b11ef32a199"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "mdeberta-v3-base",
+          "role": "text-encoder",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": true,
+          "label": "mdeberta-v3-base config and tokenizer (the backbone\u0027s; the release has none)",
+          "repository": "microsoft/mdeberta-v3-base",
+          "revision": "a0484667b22365f84929a935b5e50a51f71f159d",
+          "include": [
+            "config.json",
+            "spm.model"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 579,
+              "gitOid": "27b905d788d20826414d27ce9fa9765623e38ea7"
+            },
+            {
+              "path": "spm.model",
+              "size": 4305025,
+              "sha256": "13c8d666d62a7bc4ac8f040aab68e942c861f93303156cc28f5c7e885d86d6e3"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "gliner",
+        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: prompt ids and word rows identical, span logits within 1.5e-5 of the largest on the CPU; predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "GlinerTests.Prompt_tokens_and_span_logits_match_gliner",
+          "GlinerTests.Entities_match_predict_entities"
+        ]
+      },
+      "notes": "Zero-shot entity extraction (span mode markerV0 on a mdeberta-v3-base backbone): the caller names the entity types (IEntityExtractor, /v1/classify/entities, Studio\u0027s Classify page). The backbone\u0027s config.json and spm.model install as a folder beside the model, where the importer looks for them. Multilingual (mDeBERTa-v3).",
+      "doc": [
+        {
+          "section": "1.6",
+          "cells": {
+            "model": "GLiNER multi v2.1",
+            "repositories": "urchade/gliner_multi-v2.1",
+            "task": "zero-shot entity extraction (any entity types, multilingual)"
           }
         }
       ]

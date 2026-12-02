@@ -14,6 +14,8 @@ import torch
 from PIL import Image, ImageDraw, ImageFont
 from transformers import AutoProcessor, GlmOcrForConditionalGeneration
 
+# DejaVu Serif where it is installed (Linux), else Georgia (macOS).
+FONTS = ["/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf", "/usr/share/fonts/dejavu-serif-fonts/DejaVuSerif.ttf", "/System/Library/Fonts/Supplemental/Georgia.ttf"]
 LINES = ["Sharplight reads printed text", "from document images.", "Invoice 2026-1118, total 1,234.50 EUR"]
 
 
@@ -23,7 +25,7 @@ def main() -> None:
     if len(sys.argv) > 2:
         Image.open(sys.argv[2]).convert("RGB").save(sample)
     else:
-        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf", 30)
+        font = ImageFont.truetype(next(f for f in FONTS if os.path.exists(f)), 30)
         image = Image.new("RGB", (640, 170), "white")
         draw = ImageDraw.Draw(image)
         for i, line in enumerate(LINES):

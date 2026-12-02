@@ -41,6 +41,9 @@
     <DataTemplate DataType="speech:SpeakPageViewModel">
       <views:SpeakPage />
     </DataTemplate>
+    <DataTemplate DataType="speech:ConversePageViewModel">
+      <views:ConversePage />
+    </DataTemplate>
     <DataTemplate DataType="audio:AudioPageViewModel">
       <views:AudioPage />
     </DataTemplate>

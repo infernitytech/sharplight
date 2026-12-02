@@ -17,9 +17,10 @@ namespace Sharplight.Vulkan.Tests;
 /// <c>VK_EXT_subgroup_size_control</c>. llvmpipe reports one size, its vector width: 8 at 256 bits (the default on AVX2), 16 at
 /// 512 bits (<c>LP_NATIVE_VECTOR_WIDTH=512</c> in the test process's environment: the Mali class); RADV runs 32 and 64 (Xclipse, Adreno's
 /// default). 128 (Adreno wave128) needs a driver with that range; no desktop Mesa driver has it. A size no device covers skips.
-/// llvmpipe at 512 bits (Mesa 26 / LLVM 22 on fedora-blackwell, #748) aborts the process while it JIT-compiles the SIMT gemm
-/// ("stack smashing detected" in <c>lp_build_pack</c>; MatMulTests crash the same way without mobile limits), so the 16 case has not
-/// run yet: a driver bug, not a kernel's.
+/// llvmpipe at 512 bits before Mesa 27 aborts the process while it JIT-compiles the SIMT gemm ("stack smashing detected": the NIR
+/// translator's <c>lp_build_pack</c> in <c>lp_bld_nir_soa.c</c> writes 2 x 16 shuffle indices into a 16-entry array; fixed by Mesa commit
+/// 06cfd2aee, "gallivm: size NIR pack shuffles for two entries per lane", on main for 27.0, not in 26.3.1). Such drivers are skipped
+/// (<see cref="MesaPackOverflow"/>); with Mesa main built locally the 16 case passes (#761, docs/android.md "Vulkan mobile profiles").
 /// </para>
 /// <para>
 /// Shared memory: the <c>max_shared_memory</c> device setting caps it at 16 KiB, the PowerVR class's (and the Vulkan minimum), so the
@@ -69,6 +70,14 @@ public sealed class AndroidProfileDeviceTests
             : $"No llvmpipe or RADV device runs subgroups of {subgroupSize} (llvmpipe: LP_NATIVE_VECTOR_WIDTH=512 for 16; RADV: 32 and 64)");
 
         var output = TestContext.Current.TestOutputHelper;
+        var crashing = devices.Where(MesaPackOverflow).ToList();
+        devices = [.. devices.Except(crashing)];
+        if (devices.Count == 0)
+        {
+            Assert.Skip($"{crashing[0].Name} (Mesa {MesaVersion(crashing[0])}) at 16 lanes aborts the process in lp_build_pack before Mesa 27"
+                + " (commit 06cfd2aee): run with a newer lavapipe (docs/android.md, #761)");
+        }
+
         foreach (var info in devices)
         {
             var options = new DeviceOptions();
@@ -110,6 +119,85 @@ public sealed class AndroidProfileDeviceTests
         }
     }
 
+    /// <summary>
+    /// f32 -> f16 conversions on a device without fp16 round to nearest, ties to even, as <c>OpFConvert</c> does (#980): they compile to
+    /// <c>PackHalf2x16</c> (<see cref="Sharplight.Shaders.SpirvHalfConversions"/>), whose rounding the driver picks (RADV truncates), so the
+    /// rewrite rounds the value first. Checked bit for bit against .NET's <see cref="Half"/> on ties, subnormals, overflow and specials.
+    /// </summary>
+    [Fact]
+    public void HalfConversionsRoundToNearestEven()
+    {
+        Assert.SkipUnless(TestSwitches.Provider == "vulkan", "Runs Vulkan devices; the provider under test is " + TestSwitches.Provider);
+        var provider = new VulkanProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No Vulkan");
+        var devices = provider.GetDevices().Where(IsMesaReference).Where(d => !MesaPackOverflow(d)).ToList();
+        Assert.SkipWhen(devices.Count == 0, "No llvmpipe or RADV device");
+
+        float[] x = HalfConversionInputs();
+        var tg = new TG("half-conversions");
+        var input = tg.InF("x", TG.T);
+        tg.B.Output("y", tg.B.Emit1("Cast", [input], Attributes.From(("type", DataType.F16.Name))));
+        var g = tg.B.Build();
+        foreach (var info in devices)
+        {
+            var options = new DeviceOptions();
+            options.DisabledFeatures.UnionWith(MobileDisabledFeatures);
+            using var device = provider.OpenDevice(info, options);
+            Assert.DoesNotContain(DeviceFeatures.Float16, device.EnabledFeatures);
+            using var model = CompiledModel.Compile(g, new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = device }],
+                Compile = new CompileOptions { MaxTokens = x.Length, ContextLength = x.Length },
+                ReservePerDevice = 0,
+            });
+            var p = new RunParameters();
+            p.Symbols["T"] = x.Length;
+            model.SetInput(input, System.Runtime.InteropServices.MemoryMarshal.AsBytes(x.AsSpan()));
+            model.Run(p);
+            var y = new Half[x.Length];
+            model.GetOutput<Half>("y", y);
+            var wrong = new List<string>();
+            for (int i = 0; i < x.Length; i++)
+            {
+                Half expected = (Half)x[i];
+                bool same = Half.IsNaN(expected) ? Half.IsNaN(y[i]) : BitConverter.HalfToUInt16Bits(y[i]) == BitConverter.HalfToUInt16Bits(expected);
+                if (!same)
+                {
+                    wrong.Add($"{x[i]:R} (0x{BitConverter.SingleToUInt32Bits(x[i]):X8}): 0x{BitConverter.HalfToUInt16Bits(y[i]):X4}, expected 0x{BitConverter.HalfToUInt16Bits(expected):X4}");
+                }
+            }
+
+            Assert.True(wrong.Count == 0, $"{info.Name}: {wrong.Count} of {x.Length} conversions differ from round-to-nearest-even:\n" + string.Join("\n", wrong.Take(20)));
+        }
+    }
+
+    /// <summary>Ties and near-ties between neighbouring f16 values (normal and subnormal), the overflow edge, specials and random values.</summary>
+    private static float[] HalfConversionInputs()
+    {
+        var values = new List<float>
+        {
+            0f, -0f, 1f, -1f, 65504f, -65504f, 65519.996f, 65520f, -65520f, 65536f, 1e5f, -1e5f, 3e38f, float.PositiveInfinity, float.NegativeInfinity,
+            float.NaN, BitConverter.UInt32BitsToSingle(0x7F800001), BitConverter.UInt32BitsToSingle(0xFFC00001), BitConverter.UInt32BitsToSingle(0x7FFFFFFF), BitConverter.UInt32BitsToSingle(0xFFFFFFFF), BitConverter.UInt32BitsToSingle(0x7FFFF001), float.Epsilon, -float.Epsilon,
+            1e-40f, 5.9604645e-8f, 2.9802322e-8f, 2.9802326e-8f, 8.940697e-8f, 6.097555e-5f, 6.1035156e-5f, 6.1005354e-5f,
+        };
+        var rnd = new Random(980);
+        for (int i = 0; i < 4096; i++)
+        {
+            // A random finite f16 value and its upper neighbour: their midpoint (a tie) and points just around it.
+            ushort bits = (ushort)rnd.Next(0, 0x7BFF);
+            float a = (float)BitConverter.UInt16BitsToHalf(bits), b = (float)BitConverter.UInt16BitsToHalf((ushort)(bits + 1));
+            float sign = rnd.Next(2) == 0 ? 1f : -1f;
+            float mid = (a + b) / 2;
+            values.Add(sign * mid);
+            values.Add(sign * MathF.BitIncrement(mid));
+            values.Add(sign * MathF.BitDecrement(mid));
+            values.Add(sign * (a + (b - a) * (float)rnd.NextDouble()));
+            values.Add(sign * MathF.Pow(2f, rnd.Next(-30, 18)) * (1f + (float)rnd.NextDouble()));
+        }
+
+        return [.. values];
+    }
+
     /// <summary>A device setting <c>subgroup_size</c> outside the driver's range fails the open instead of running other kernels.</summary>
     [Fact]
     public void SubgroupSizeOutsideTheRangeIsRefused()
@@ -139,6 +227,20 @@ public sealed class AndroidProfileDeviceTests
 
     private static bool IsMesaReference(DeviceInfo device)
         => device.Name.Contains("llvmpipe", StringComparison.OrdinalIgnoreCase) || device.Name.Contains("RADV", StringComparison.Ordinal);
+
+    /// <summary>
+    /// llvmpipe at 16 lanes (<c>LP_NATIVE_VECTOR_WIDTH=512</c>) of a Mesa before 27.0: its NIR <c>lp_build_pack</c> overflows a stack
+    /// array while compiling the SIMT gemm and the process aborts (#761), so such a device is never opened. lavapipe's
+    /// <c>driverVersion</c> is the Mesa version in <c>VK_MAKE_VERSION</c> form; main builds of 27.0-devel report 26.99.99 and count as
+    /// fixed (the few from before 2026-10-14 are not).
+    /// </summary>
+    private static bool MesaPackOverflow(DeviceInfo device)
+        => device.Name.Contains("llvmpipe", StringComparison.OrdinalIgnoreCase)
+           && device.Capabilities.GetValueOrDefault("subgroup_size_range", "").Split('-') is [_, var max] && int.TryParse(max, out int lanes) && lanes >= 16
+           && uint.TryParse(device.Driver, out uint version) && version < ((26u << 22) | (99u << 12));
+
+    private static string MesaVersion(DeviceInfo device)
+        => uint.TryParse(device.Driver, out uint v) ? $"{v >> 22}.{(v >> 12) & 0x3FF}.{v & 0xFFF}" : device.Driver;
 
     private static bool Covers(DeviceInfo device, int size)
     {

@@ -29,12 +29,20 @@ internal sealed class SessionKvLayout
     /// <summary>Rows of each full cache (the context rounded up to whole blocks).</summary>
     public long CacheRows => (long)BlocksPerSlot * BlockSize;
 
-    private SessionKvLayout(int blockSize, int blocksPerSlot, int window, int windowRows)
+    /// <summary>
+    /// Whether every state of the graph is a window-sized cache (no full cache, no recurrent state): positions <c>p</c> and <c>p − k ·</c>
+    /// <see cref="WindowRows"/> then address the same rows, so a session may move its cache positions back by whole rings and run without end
+    /// (<see cref="InferenceSession.WrapsCachePositions"/>).
+    /// </summary>
+    public bool WindowOnly { get; }
+
+    private SessionKvLayout(int blockSize, int blocksPerSlot, int window, int windowRows, bool windowOnly = false)
     {
         BlockSize = blockSize;
         BlocksPerSlot = blocksPerSlot;
         Window = window;
         WindowRows = windowRows;
+        WindowOnly = windowOnly && windowRows > 0;
     }
 
     /// <summary>
@@ -59,7 +67,8 @@ internal sealed class SessionKvLayout
         int ringBlocks = RingBlocks(window, Math.Min(maxTokens, contextLength), blockSize);
         // The one-slot paged form costs ~2 % of a decode step on CUDA (Gemma 4 31B: 26.13 → 26.68 GPU ms at 512 positions), so it is
         // used where the ring at most halves the window layers' caches.
-        return ringBlocks * 2 <= blocksPerSlot ? new SessionKvLayout(blockSize, blocksPerSlot, window, ringBlocks * blockSize) : null;
+        bool windowOnly = graph.States.All(v => caches.Contains(v.State!));
+        return ringBlocks * 2 <= blocksPerSlot ? new SessionKvLayout(blockSize, blocksPerSlot, window, ringBlocks * blockSize, windowOnly) : null;
     }
 
     /// <summary>

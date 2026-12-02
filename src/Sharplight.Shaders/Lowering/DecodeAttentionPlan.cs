@@ -40,12 +40,22 @@ internal sealed class DecodeAttentionPlan
     public bool SingleRange { get; init; }
 
     /// <summary>
+    /// Workgroups per key range (rows x <see cref="Groups"/>, rows after the <see cref="InvariantRows"/> mapping) from which a launch
+    /// runs one key range per row (<c>DEC_ONE_RANGE_WG</c>), or 0 for none.
+    /// </summary>
+    public long OneRangeWorkgroups { get; init; }
+
+    /// <summary>
     /// Key ranges per row for a launch of <paramref name="rows"/> query rows; mirrors <c>decode_max_splits</c> (one range
     /// beyond <see cref="MaxRows"/>, <c>DEC_SPLIT_ROWS</c>; the single-row count up to <see cref="InvariantRows"/>), and one for a
-    /// <see cref="SingleRange"/> plan.
+    /// <see cref="SingleRange"/> plan and from <see cref="OneRangeWorkgroups"/>.
     /// </summary>
-    public long MaxSplits(long rows) => rows > MaxRows || SingleRange ? 1
-        : Math.Clamp(TargetWorkgroups / Math.Max(1, (rows <= InvariantRows ? 1 : rows) * Groups), 1, MaxSplitCount);
+    public long MaxSplits(long rows)
+    {
+        long splitRows = rows <= InvariantRows ? 1 : rows;
+        return rows > MaxRows || SingleRange || (OneRangeWorkgroups > 0 && splitRows * Groups >= OneRangeWorkgroups) ? 1
+            : Math.Clamp(TargetWorkgroups / Math.Max(1, splitRows * Groups), 1, MaxSplitCount);
+    }
 
     /// <summary>
     /// True when a launch of <paramref name="rows"/> query rows may split a row's keys and so needs the combine (one range per row

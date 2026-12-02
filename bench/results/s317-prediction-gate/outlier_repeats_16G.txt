@@ -1,0 +1,14 @@
+f2 | prompt: 2628 tok in 5009 ms (524.6 tok/s) | generated: 16 tok, 23.31 tok/s | 15.574 majflt=6962 anon=625512448 file
+f3 | prompt: 2628 tok in 5008 ms (524.8 tok/s) | generated: 16 tok, 23.28 tok/s | 15.366 majflt=6927 anon=1225314304 fil
+f4 | prompt: 2628 tok in 5004 ms (525.2 tok/s) | generated: 16 tok, 23.49 tok/s | 15.473 majflt=6935 anon=930095104 file
+f5 | prompt: 2628 tok in 5354 ms (490.8 tok/s) | generated: 16 tok, 23.33 tok/s | 15.818 majflt=6909 anon=283668480 file
+f6 | prompt: 2628 tok in 4953 ms (530.6 tok/s) | generated: 16 tok, 22.96 tok/s | 15.453 majflt=6919 anon=1487949824 fil
+f7 | prompt: 2628 tok in 4984 ms (527.2 tok/s) | generated: 16 tok, 23.20 tok/s | 15.464 majflt=6904 anon=1063559168 fil
+f8 | prompt: 2628 tok in 5050 ms (520.4 tok/s) | generated: 16 tok, 22.60 tok/s | 15.473 majflt=6932 anon=893640704 file
+f9 | prompt: 2628 tok in 4946 ms (531.3 tok/s) | generated: 16 tok, 23.11 tok/s | 15.472 majflt=6920 anon=850345984 file
+f10 | prompt: 2628 tok in 5082 ms (517.1 tok/s) | generated: 16 tok, 23.10 tok/s | 15.484 majflt=6925 anon=886157312 fil
+f11 | prompt: 2628 tok in 5064 ms (518.9 tok/s) | generated: 16 tok, 23.24 tok/s | 15.367 majflt=6936 anon=1378693120 fi
+f12 | prompt: 2628 tok in 5074 ms (517.9 tok/s) | generated: 16 tok, 23.25 tok/s | 15.482 majflt=6907 anon=433565696 fil
+f13 | prompt: 2628 tok in 5028 ms (522.7 tok/s) | generated: 16 tok, 22.96 tok/s | 15.378 majflt=6933 anon=1893806080 fi
+f14 | prompt: 2628 tok in 4985 ms (527.2 tok/s) | generated: 16 tok, 23.10 tok/s | 15.359 majflt=6928 anon=1656205312 fi
+f15 | prompt: 2628 tok in 4987 ms (527.0 tok/s) | generated: 16 tok, 23.56 tok/s | 15.366 majflt=6899 anon=1884094464 fi

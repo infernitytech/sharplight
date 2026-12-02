@@ -1,0 +1,221 @@
+using System.IO.MemoryMappedFiles;
+using System.Runtime.InteropServices;
+using Sharplight.Graph;
+using Sharplight.Models;
+using Sharplight.Runtime;
+using Sharplight.Shaders.Lowering;
+using Sharplight.Tensors;
+using Sharplight.Tests;
+using Sharplight.Vulkan.Tests;
+
+namespace Sharplight.Metal.Tests;
+
+/// <summary>
+/// Metal reads the weights stored as its kernels read them in place from the mapped model file, and wraps only those parts of the file
+/// (#940): a wrapped range is wired while resident, so wrapping the whole file kept every repacked weight twice (its file pages and its
+/// copy).
+/// </summary>
+public sealed unsafe class MappedWeightTests
+{
+    /// <summary>A weight at an address inside a mapping (only the addresses matter to the planning).</summary>
+    private sealed class AddressSource(nint pointer, long bytes, nint mappingBase, long mappingLength) : IWeightSource
+    {
+        public long ByteLength => bytes;
+        public void Read(long offset, Span<byte> destination) => throw new NotSupportedException();
+        public nint TryGetPointer() => pointer;
+
+        public bool TryGetMapping(out nint start, out long length)
+        {
+            start = mappingBase;
+            length = mappingLength;
+            return true;
+        }
+    }
+
+    /// <summary>A weight in a memory-mapped temporary file.</summary>
+    private sealed class MappedSource(byte* mapping, long mappingLength, long offset, long bytes) : IWeightSource
+    {
+        public long ByteLength => bytes;
+        public void Read(long start, Span<byte> destination) => new ReadOnlySpan<byte>(mapping + offset + start, destination.Length).CopyTo(destination);
+        public nint TryGetPointer() => (nint)(mapping + offset);
+
+        public bool TryGetMapping(out nint start, out long length)
+        {
+            start = (nint)mapping;
+            length = mappingLength;
+            return true;
+        }
+    }
+
+    private static int s_ids;
+
+    private static BufferDecl Weight(string name, long offset, long bytes, WeightRepack repack = WeightRepack.None, nint mappingBase = 1 << 30, long mappingLength = 1 << 30) => new()
+    {
+        Id = Interlocked.Increment(ref s_ids),
+        Kind = BufferKind.Weight,
+        Name = name,
+        Bytes = bytes,
+        Repack = repack,
+        Weight = new WeightInfo
+        {
+            Name = name,
+            Type = DataType.U8,
+            Shape = new Shape(bytes),
+            Source = new AddressSource(mappingBase + (nint)offset, bytes, mappingBase, mappingLength),
+        },
+    };
+
+    [Fact]
+    public void RunsJoinNearbyInPlaceWeightsAndLeaveRepackedOnesOut()
+    {
+        const long MiB = 1 << 20;
+        var norm0 = Weight("norm0", 0, 4096);
+        var dense0 = Weight("dense0", 4096 + 64, 4 * MiB);
+        var quant = Weight("quant", 4096 + 64 + (4 * MiB), 2 * MiB, WeightRepack.Q8_0Split);
+        var norm1 = Weight("norm1", 4096 + 64 + (6 * MiB), 4096);
+        var dense1 = Weight("dense1", 8192 + 64 + (6 * MiB), 4 * MiB);
+        // A lone small in-place weight between repacked ones is copied rather than wrapped.
+        var quant2 = Weight("quant2", 8192 + 64 + (10 * MiB), 2 * MiB, WeightRepack.Q8_0Split);
+        var lonely = Weight("lonely", 8192 + 64 + (12 * MiB), 4096);
+        var quant3 = Weight("quant3", 12288 + 64 + (12 * MiB), 2 * MiB, WeightRepack.Q8_0Split);
+        // Another file: its own run.
+        var other = Weight("other", 0, 2 * MiB, mappingBase: (nint)(1L << 32));
+        var constant = new BufferDecl { Id = Interlocked.Increment(ref s_ids), Kind = BufferKind.Weight, Name = "const", Bytes = 64, InitialData = new byte[64] };
+
+        var runs = MappedWeightRuns.Plan([dense1, norm0, quant, dense0, norm1, quant2, lonely, quant3, other, constant]);
+
+        Assert.Equal([norm0, dense0, norm1, dense1, other], runs.Keys.OrderBy(b => b.Id));
+        nint file = 1 << 30;
+        Assert.Equal((file, 4096 + 64 + (4 * MiB)), runs[norm0]);
+        Assert.Equal(runs[norm0], runs[dense0]);
+        Assert.Equal((file + (nint)(4096 + 64 + (6 * MiB)), 4096 + (4 * MiB)), runs[norm1]);
+        Assert.Equal(runs[norm1], runs[dense1]);
+        Assert.Equal(((nint)(1L << 32), 2 * MiB), runs[other]);
+    }
+
+    /// <summary>A wrapped run is one buffer: runs end before the device's largest buffer (#766), and a weight too large for one alone is copied.</summary>
+    [Fact]
+    public void RunsStayWithinTheLargestBuffer()
+    {
+        const long MiB = 1 << 20;
+        long page = Environment.SystemPageSize;
+        var a = Weight("a", 0, 3 * MiB);
+        var b = Weight("b", 3 * MiB, 3 * MiB);
+        var c = Weight("c", 6 * MiB, 3 * MiB);
+        var d = Weight("d", 9 * MiB, 8 * MiB);   // above 8 MiB less two pages: copied
+
+        var runs = MappedWeightRuns.Plan([a, b, c, d], 8 * MiB);
+
+        Assert.Equal([a, b, c], runs.Keys.OrderBy(x => x.Id));
+        nint file = 1 << 30;
+        Assert.Equal((file, 6 * MiB), runs[a]);
+        Assert.Equal(runs[a], runs[b]);
+        Assert.Equal((file + (nint)(6 * MiB), 3 * MiB), runs[c]);
+        Assert.All(runs.Values, r => Assert.True(r.Bytes + (2 * page) <= 8 * MiB));
+        Assert.Single(MappedWeightRuns.Plan([a, b, c, d]).Values.Distinct());
+    }
+
+    [Fact]
+    public void RepackedWeightsOfAMappedFileAreNotWrapped()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
+        var metal = new MetalProvider();
+        Assert.SkipUnless(metal.CheckAvailability().IsAvailable, "No usable Metal device.");
+
+        // A file like a Q8_0 GGUF: f32 weights read in place around a Q8_0 matrix the lowering repacks (Q8_0Split, K % 128 == 0).
+        const int K = 1024;
+        byte[] dense0 = Rnd.WeightBytes(DataType.F32, (long)K * K, 1, 0.05f);
+        byte[] quant = Rnd.WeightBytes(DataType.Q8_0, (long)K * K, 2, 0.05f);
+        byte[] dense1 = Rnd.WeightBytes(DataType.F32, (long)K * K, 3, 0.05f);
+        byte[] tail = Rnd.WeightBytes(DataType.F32, (long)K * K, 4, 0.05f);
+        long quantOffset = (dense0.Length + 4095) / 4096 * 4096 + 32;
+        long dense1Offset = (quantOffset + quant.Length + 31) / 32 * 32;
+        long tailOffset = dense1Offset + dense1.Length;
+        long fileBytes = tailOffset + tail.Length;
+        string path = Path.Combine(Path.GetTempPath(), $"sharplight-mapped-weights-{Environment.ProcessId}-{Guid.NewGuid():N}.bin");
+        try
+        {
+            using (var stream = File.Create(path))
+            {
+                stream.Write(dense0);
+                stream.Position = quantOffset;
+                stream.Write(quant);
+                stream.Position = dense1Offset;
+                stream.Write(dense1);
+                stream.Write(tail);
+            }
+
+            using var file = MemoryMappedFile.CreateFromFile(path, FileMode.Open, null, 0, MemoryMappedFileAccess.Read);
+            using var view = file.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
+            byte* mapping = null;
+            view.SafeMemoryMappedViewHandle.AcquirePointer(ref mapping);
+            try
+            {
+                mapping += view.PointerOffset;
+                using var device = metal.OpenDevice(metal.GetDevices()[0]);
+                IWeightSource Mapped(long offset, long bytes) => new MappedSource(mapping, fileBytes, offset, bytes);
+                var mapped = Run(device, Mapped, out long wrapped);
+                var copied = Run(device, (offset, bytes) => new MemSource(new ReadOnlySpan<byte>(mapping + offset, (int)bytes).ToArray(), zeroCopy: false), out long none);
+
+                // The f32 weights are wrapped (dense0, and dense1 with tail after it: a run each, page-rounded), the Q8_0 matrix between
+                // them is not; and reading in place gives the copies' results bit for bit.
+                long page = Environment.SystemPageSize;
+                long inPlace = dense0.Length + dense1.Length + tail.Length;
+                Assert.Equal(0, none);
+                Assert.InRange(wrapped, inPlace, inPlace + (4 * page));
+                Assert.True(wrapped < fileBytes - quant.Length + (4 * page), $"{wrapped} bytes of the {fileBytes}-byte file are wrapped.");
+                Assert.Equal(copied, mapped);
+
+                // Another compiled model holding a range of dense1 alone: the run of dense1 and tail is not inside it, so it gets a range
+                // of its own over the same pages, which reads the same bytes.
+                var tg = new TG("dense1");
+                tg.Weights["dense1"] = new() { Name = "dense1", Type = DataType.F32, Shape = new Shape(K, K), Source = Mapped(dense1Offset, dense1.Length) };
+                tg.B.Output("y", tg.B.MatMul(tg.InF("x", TG.T, K), tg.B.Weight("dense1")));
+                using var other = Compile(device, tg.B.Build());
+                long otherRange = ((MetalDevice)device).WrappedMappingBytes;
+                Assert.InRange(otherRange, dense1.Length, dense1.Length + (2 * page));
+                Assert.Equal(copied, Run(device, Mapped, out long overlapping));
+                Assert.InRange(overlapping, otherRange + inPlace, otherRange + inPlace + (4 * page));
+            }
+            finally
+            {
+                view.SafeMemoryMappedViewHandle.ReleasePointer();
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+
+        static CompiledModel Compile(IComputeDevice device, ComputeGraph graph) => CompiledModel.Compile(graph, new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = device }],
+            Compile = new CompileOptions { MaxTokens = 8, ContextLength = 64 },
+            ReservePerDevice = 0,
+        });
+
+        float[] Run(IComputeDevice device, Func<long, long, IWeightSource> source, out long wrappedBytes)
+        {
+            var tg = new TG("mapped");
+            tg.Weights["dense0"] = new() { Name = "dense0", Type = DataType.F32, Shape = new Shape(K, K), Source = source(0, dense0.Length) };
+            tg.Weights["quant"] = new() { Name = "quant", Type = DataType.Q8_0, Shape = new Shape(K, K), Source = source(quantOffset, quant.Length) };
+            tg.Weights["dense1"] = new() { Name = "dense1", Type = DataType.F32, Shape = new Shape(K, K), Source = source(dense1Offset, dense1.Length) };
+            tg.Weights["tail"] = new() { Name = "tail", Type = DataType.F32, Shape = new Shape(K, K), Source = source(tailOffset, tail.Length) };
+            var b = tg.B;
+            var x = tg.InF("x", TG.T, K);
+            var h = b.MatMul(b.MatMul(x, b.Weight("dense0")), b.Weight("quant"));
+            b.Output("y", b.Add(b.MatMul(h, b.Weight("dense1")), b.MatMul(h, b.Weight("tail"))));
+            var graph = b.Build();
+            using var model = Compile(device, graph);
+            wrappedBytes = ((MetalDevice)device).WrappedMappingBytes;
+            float[] input = [.. Enumerable.Range(0, 4 * K).Select(i => MathF.Sin(i * 0.37f))];
+            model.SetInput(graph.Inputs[0], MemoryMarshal.AsBytes(input.AsSpan()));
+            var parameters = new RunParameters();
+            parameters.Symbols["T"] = 4;
+            model.Run(parameters);
+            var y = new float[4 * K];
+            model.GetOutput<float>("y", y);
+            return y;
+        }
+    }
+}

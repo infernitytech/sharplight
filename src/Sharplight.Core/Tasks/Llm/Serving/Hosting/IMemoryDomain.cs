@@ -11,4 +11,10 @@ public interface IMemoryDomain
     public string Name { get; }
     /// <summary>Current total and free bytes of the pool.</summary>
     public DeviceMemoryInfo GetMemoryInfo();
+    /// <summary>
+    /// The bytes a load may still place in the pool, which <see cref="ModelHost"/> admits models against (evicting, shrinking caches or
+    /// offloading below it): the placement figure of the pool's device (<see cref="IComputeDevice.AvailableMemory"/>), which on unified
+    /// memory may exceed the reported <see cref="DeviceMemoryInfo.Available"/>. Defaults to the latter.
+    /// </summary>
+    public long PlacementAvailable => GetMemoryInfo().Available;
 }

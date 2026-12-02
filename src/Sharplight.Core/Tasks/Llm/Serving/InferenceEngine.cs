@@ -219,7 +219,7 @@ public sealed class InferenceEngine : IDisposable
     public bool Speculates => _speculator is not null;
 
     /// <summary>Starts the scheduler thread. The engine takes ownership of <paramref name="decoder"/> and of <see cref="EngineOptions.Speculator"/>.</summary>
-    /// <param name="decoder">The model execution; obtain it from <see cref="LlmModel.CreateBatchDecoder"/>.</param>
+    /// <param name="decoder">The model execution; obtain it from <see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>.</param>
     /// <param name="tokenizer">Tokenizer of the same model (end-of-generation tokens, detokenization).</param>
     /// <param name="options">Scheduler settings; defaults when null.</param>
     public InferenceEngine(IBatchDecoder decoder, ITokenizer tokenizer, EngineOptions? options = null)
@@ -236,7 +236,7 @@ public sealed class InferenceEngine : IDisposable
     /// The metrics, <see cref="SlotCount"/> and shutdown cover all lanes. In one process on one device, lanes only add memory: use them
     /// for pipelines. The engine takes ownership of the decoders.
     /// </summary>
-    /// <param name="decoders">One decoder per lane, of the same model (e.g. several <see cref="LlmModel.CreateBatchDecoder"/> of one model).</param>
+    /// <param name="decoders">One decoder per lane, of the same model (e.g. several <see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> of one model).</param>
     /// <param name="tokenizer">Tokenizer of the model.</param>
     /// <param name="options">Scheduler settings of every lane (<see cref="EngineOptions.MaxQueue"/> applies per lane); defaults when null.</param>
     /// <exception cref="ArgumentException">No decoder, or a speculator with more than one decoder (lanes do not speculate).</exception>

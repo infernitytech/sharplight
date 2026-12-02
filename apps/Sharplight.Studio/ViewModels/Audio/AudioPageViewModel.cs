@@ -127,8 +127,15 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
     /// <summary>The page shows the stems.</summary>
     public bool IsSeparation => Mode == AudioMode.Separation;
 
-    /// <summary>The page takes an input audio file (every mode but music generation).</summary>
-    public bool NeedsAudio => Mode != AudioMode.Music;
+    /// <summary>The page takes an input audio file (every mode but music generation, where melody models take an optional reference melody).</summary>
+    public bool NeedsAudio => Mode != AudioMode.Music || IsMelodyMusic;
+
+    /// <summary>
+    /// The chosen model is a MusicGen melody model (judged by its id until it is resident; the generator's <see cref="IMusicGenerator.AcceptsMelody"/> decides): the
+    /// input audio, when one is chosen, is the melody the music follows.
+    /// </summary>
+    public bool IsMelodyMusic => Mode == AudioMode.Music && SelectedModel?.Kind == ModelKinds.MusicGeneration
+        && SelectedModel.Id.Contains("melody", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The page shows the codec result (the reconstruction).</summary>
     public bool IsCodec => Mode == AudioMode.Codec;
@@ -153,7 +160,9 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
         AudioMode.Codec => "The codec encodes the audio to discrete codes and decodes them again; play the reconstruction and compare.",
         AudioMode.VoiceActivity => "The detector marks the stretches of speech on a timeline.",
         AudioMode.Tagging => "Score the audio against candidate texts (zero-shot tagging): the best match is what the model hears.",
-        AudioMode.Music => "Describe the music or sound; the model generates it. Play it and save it as a WAV file.",
+        AudioMode.Music => IsMelodyMusic
+            ? "Describe the music and optionally choose a melody (an audio file) for it to follow; the model generates it. Play it and save it as a WAV file."
+            : "Describe the music or sound; the model generates it. Play it and save it as a WAV file.",
         AudioMode.Separation => "Split the mixture into its stems; play and save each one.",
         _ => "Load an audio codec or a voice activity model to start.",
     };
@@ -484,7 +493,12 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
                 {
                     using var lease = await model.AcquireClientAsync<IMusicGenerator>(context.CancellationToken).ConfigureAwait(false);
                     context.Report(null, "Generating");
-                    var request = settings.Music with { Prompt = prompt, Duration = TimeSpan.FromSeconds(Math.Min(30, settings.Music.Duration.TotalSeconds)) };
+                    var request = settings.Music with
+                    {
+                        Prompt = prompt,
+                        Duration = TimeSpan.FromSeconds(Math.Min(30, settings.Music.Duration.TotalSeconds)),
+                        Melody = lease.Client.AcceptsMelody ? audio : null,
+                    };
                     music = await GenerateAsync(lease.Client.GenerateStreamingAsync(request, settings.MusicOptions, context.CancellationToken), context).ConfigureAwait(false);
                 }
 
@@ -535,7 +549,7 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
                 WavFile.Write(stored, decoded);
                 files = new Dictionary<string, byte[]> { [AudioName] = stored.ToArray() };
                 var input = audio!.ToModelInput(lease.Client.SampleRate).Samples.Span;
-                var output = decoded.Samples.Span;
+                var output = decoded.ToMono().Samples.Span;
                 double error2 = 0;
                 double energy = 0;
                 for (int i = 0; i < Math.Min(input.Length, output.Length); i++)

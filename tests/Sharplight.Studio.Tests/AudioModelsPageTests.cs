@@ -320,6 +320,28 @@ public sealed class AudioModelsPageTests
         Assert.NotEqual(ModelKinds.AudioGeneration, ModelInspector.Inspect(root).Kind);
     }
 
+    [Fact]
+    public void Inspector_RecognizesTheDemucsHubLayout_WithoutAConfig()
+    {
+        // adefossez/HTDemucs-ft: a bag yaml and one safetensors per model whose metadata names the demucs class (here headers only, no tensors).
+        using var directory = new TempDir();
+        string root = directory.File("separator-bag");
+        Directory.CreateDirectory(root);
+        File.WriteAllText(Path.Combine(root, "htdemucs_ft.yaml"), "models: ['aaaa1111', 'bbbb2222']\nweights: [\n  [1., 0.],\n  [0., 1.],\n]\n");
+        foreach (string signature in new[] { "aaaa1111", "bbbb2222" })
+        {
+            var header = System.Text.Encoding.UTF8.GetBytes("""{"__metadata__":{"klass":"demucs.htdemucs.HTDemucs","args":"[]","kwargs":"{}"}}""");
+            using var file = File.Create(Path.Combine(root, signature + ".safetensors"));
+            file.Write(BitConverter.GetBytes((long)header.Length));
+            file.Write(header);
+        }
+
+        var inspected = ModelInspector.Inspect(root);
+
+        Assert.Equal(ModelKinds.AudioSeparation, inspected.Kind);
+        Assert.True(inspected.KindInferred);
+    }
+
     [Theory]
     [InlineData("VibeVoice-1.5B", """{"model_type":"vibevoice","architectures":["VibeVoiceForConditionalGeneration"]}""", ModelKinds.SpeechSynthesis)]
     [InlineData("VibeVoice-ASR", """{"model_type":"vibevoice","architectures":["VibeVoiceForASRTraining"]}""", ModelKinds.SpeechRecognition)]

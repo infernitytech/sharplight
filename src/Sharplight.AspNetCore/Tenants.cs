@@ -10,7 +10,10 @@ namespace Sharplight.AspNetCore;
 /// </summary>
 internal static class Tenants
 {
-    /// <summary>The API key of the request (<c>Authorization: Bearer</c> or <c>x-api-key</c>), or null.</summary>
+    /// <summary>
+    /// The API key of the request (<c>Authorization: Bearer</c> or <c>x-api-key</c>; for a WebSocket handshake, which browsers cannot give headers, also the
+    /// subprotocol <c>sharplight-insecure-api-key.&lt;key&gt;</c>), or null.
+    /// </summary>
     public static string? PresentedKey(HttpContext http)
     {
         string auth = http.Request.Headers.Authorization.ToString();
@@ -19,8 +22,27 @@ internal static class Tenants
             return auth[7..].Trim();
         }
 
-        return http.Request.Headers.TryGetValue("x-api-key", out var k) ? k.ToString() : null;
+        if (http.Request.Headers.TryGetValue("x-api-key", out var k))
+        {
+            return k.ToString();
+        }
+
+        foreach (var offered in http.Request.Headers.SecWebSocketProtocol)
+        {
+            foreach (var protocol in (offered ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (protocol.StartsWith(WebSocketKeyProtocolPrefix, StringComparison.Ordinal))
+                {
+                    return protocol[WebSocketKeyProtocolPrefix.Length..];
+                }
+            }
+        }
+
+        return null;
     }
+
+    /// <summary>The prefix of the WebSocket subprotocol that carries the API key (<c>sharplight-insecure-api-key.&lt;key&gt;</c>, as OpenAI's Realtime API does it).</summary>
+    public const string WebSocketKeyProtocolPrefix = "sharplight-insecure-api-key.";
 
     /// <summary>The tenant of a request; API keys are hashed so they never appear in memory dumps or logs.</summary>
     public static string? Of(HttpContext http, string? user)

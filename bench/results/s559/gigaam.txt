@@ -1,0 +1,73 @@
+old XX GigaAM-v4 jfk vulkan mean 6.53 min 6.16 ms
+old XX GigaAM-v4 librispeech-1272-128104-0004 vulkan mean 6.69 min 6.64 ms
+old XX GigaAM-v4 gigaam-example-ru vulkan mean 6.45 min 6.18 ms
+old XX GigaAM-v4-ctc jfk vulkan mean 6.39 min 6.09 ms
+old XX GigaAM-v4-ctc librispeech-1272-128104-0004 vulkan mean 6.65 min 6.59 ms
+old XX GigaAM-v4-ctc gigaam-example-ru vulkan mean 6.43 min 6.16 ms
+old XX GigaAM-Multilingual-v2 jfk@en vulkan mean 9.74 min 9.68 ms
+old XX GigaAM-Multilingual-v2 gigaam-example-ru@ru vulkan mean 9.84 min 9.74 ms
+old XX GigaAM-Multilingual-v2 librivox-rotkaeppchen-de@de vulkan mean 9.87 min 9.80 ms
+old XX GigaAM-Multilingual-v2 librivox-rotkaeppchen-de@auto vulkan mean 9.87 min 9.81 ms
+old XX GigaAM-Multilingual-v2 jfk@ru-en vulkan mean 9.78 min 9.69 ms
+old Total: 11, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 11.597s
+new XX GigaAM-v4 jfk vulkan mean 5.30 min 5.13 ms
+new XX GigaAM-v4 librispeech-1272-128104-0004 vulkan mean 6.70 min 6.60 ms
+new XX GigaAM-v4 gigaam-example-ru vulkan mean 5.25 min 5.11 ms
+new XX GigaAM-v4-ctc jfk vulkan mean 5.21 min 5.10 ms
+new XX GigaAM-v4-ctc librispeech-1272-128104-0004 vulkan mean 6.75 min 6.57 ms
+new XX GigaAM-v4-ctc gigaam-example-ru vulkan mean 5.25 min 5.07 ms
+new XX GigaAM-Multilingual-v2 jfk@en vulkan mean 8.13 min 8.05 ms
+new XX GigaAM-Multilingual-v2 gigaam-example-ru@ru vulkan mean 8.21 min 8.11 ms
+new XX GigaAM-Multilingual-v2 librivox-rotkaeppchen-de@de vulkan mean 8.29 min 8.15 ms
+new XX GigaAM-Multilingual-v2 librivox-rotkaeppchen-de@auto vulkan mean 8.30 min 8.13 ms
+new XX GigaAM-Multilingual-v2 jfk@ru-en vulkan mean 8.15 min 8.04 ms
+new Total: 11, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 11.376s
+cm600 XX GigaAM-v4 jfk vulkan mean 5.00 min 4.69 ms
+cm600 XX GigaAM-v4 librispeech-1272-128104-0004 vulkan mean 6.92 min 6.71 ms
+cm600 XX GigaAM-v4 gigaam-example-ru vulkan mean 5.01 min 4.72 ms
+cm600 XX GigaAM-v4-ctc jfk vulkan mean 5.02 min 4.68 ms
+cm600 XX GigaAM-v4-ctc librispeech-1272-128104-0004 vulkan mean 6.89 min 6.66 ms
+cm600 XX GigaAM-v4-ctc gigaam-example-ru vulkan mean 4.99 min 4.69 ms
+cm600 XX GigaAM-Multilingual-v2 jfk@en vulkan mean 8.03 min 7.79 ms
+cm600 XX GigaAM-Multilingual-v2 gigaam-example-ru@ru vulkan mean 8.12 min 7.87 ms
+cm600 XX GigaAM-Multilingual-v2 librivox-rotkaeppchen-de@de vulkan mean 8.28 min 7.95 ms
+cm600 XX GigaAM-Multilingual-v2 librivox-rotkaeppchen-de@auto vulkan mean 8.28 min 7.92 ms
+cm600 XX GigaAM-Multilingual-v2 jfk@ru-en vulkan mean 8.06 min 7.80 ms
+cm600 Total: 11, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 10.921s
+never XX GigaAM-v4 jfk vulkan mean 5.03 min 4.67 ms
+never XX GigaAM-v4 librispeech-1272-128104-0004 vulkan mean 7.24 min 6.96 ms
+never XX GigaAM-v4 gigaam-example-ru vulkan mean 5.05 min 4.86 ms
+never XX GigaAM-v4-ctc jfk vulkan mean 5.01 min 4.71 ms
+never XX GigaAM-v4-ctc librispeech-1272-128104-0004 vulkan mean 7.22 min 6.93 ms
+never XX GigaAM-v4-ctc gigaam-example-ru vulkan mean 4.99 min 4.69 ms
+never XX GigaAM-Multilingual-v2 jfk@en vulkan mean 8.08 min 7.83 ms
+never XX GigaAM-Multilingual-v2 gigaam-example-ru@ru vulkan mean 8.18 min 7.89 ms
+never XX GigaAM-Multilingual-v2 librivox-rotkaeppchen-de@de vulkan mean 8.33 min 7.97 ms
+never XX GigaAM-Multilingual-v2 librivox-rotkaeppchen-de@auto vulkan mean 8.33 min 7.95 ms
+never XX GigaAM-Multilingual-v2 jfk@ru-en vulkan mean 8.11 min 7.82 ms
+never Total: 11, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 10.518s
+new2 XX GigaAM-v4 jfk vulkan mean 5.26 min 5.15 ms
+new2 XX GigaAM-v4 librispeech-1272-128104-0004 vulkan mean 6.81 min 6.67 ms
+new2 XX GigaAM-v4 gigaam-example-ru vulkan mean 5.27 min 5.13 ms
+new2 XX GigaAM-v4-ctc jfk vulkan mean 5.20 min 5.12 ms
+new2 XX GigaAM-v4-ctc librispeech-1272-128104-0004 vulkan mean 6.77 min 6.60 ms
+new2 XX GigaAM-v4-ctc gigaam-example-ru vulkan mean 5.32 min 5.11 ms
+new2 XX GigaAM-Multilingual-v2 jfk@en vulkan mean 8.25 min 8.05 ms
+new2 XX GigaAM-Multilingual-v2 gigaam-example-ru@ru vulkan mean 8.29 min 8.12 ms
+new2 XX GigaAM-Multilingual-v2 librivox-rotkaeppchen-de@de vulkan mean 8.41 min 8.15 ms
+new2 XX GigaAM-Multilingual-v2 librivox-rotkaeppchen-de@auto vulkan mean 8.41 min 8.16 ms
+new2 XX GigaAM-Multilingual-v2 jfk@ru-en vulkan mean 8.24 min 8.07 ms
+new2 Total: 11, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 11.164s
+old2 XX GigaAM-v4 jfk vulkan mean 6.53 min 6.12 ms
+old2 XX GigaAM-v4 librispeech-1272-128104-0004 vulkan mean 6.84 min 6.68 ms
+old2 XX GigaAM-v4 gigaam-example-ru vulkan mean 6.45 min 6.14 ms
+old2 XX GigaAM-v4-ctc jfk vulkan mean 6.34 min 6.08 ms
+old2 XX GigaAM-v4-ctc librispeech-1272-128104-0004 vulkan mean 6.81 min 6.63 ms
+old2 XX GigaAM-v4-ctc gigaam-example-ru vulkan mean 6.46 min 6.18 ms
+old2 XX GigaAM-Multilingual-v2 jfk@en vulkan mean 9.78 min 9.71 ms
+old2 XX GigaAM-Multilingual-v2 gigaam-example-ru@ru vulkan mean 9.87 min 9.78 ms
+old2 XX GigaAM-Multilingual-v2 librivox-rotkaeppchen-de@de vulkan mean 9.90 min 9.84 ms
+old2 XX GigaAM-Multilingual-v2 librivox-rotkaeppchen-de@auto vulkan mean 9.90 min 9.84 ms
+old2 XX GigaAM-Multilingual-v2 jfk@ru-en vulkan mean 9.80 min 9.72 ms
+old2 Total: 11, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 11.735s
+done

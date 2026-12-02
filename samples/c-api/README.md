@@ -19,6 +19,15 @@ cc -std=c11 c/chat.c -I"$PKG/include" -L"$PKG/lib" -lSharplight.Native -Wl,-rpat
 clang -std=c11 c/chat.c -I"$PKG/include" "$PKG/lib/Sharplight.Native.lib" -o chat.exe                   # Windows; DLLs on PATH or next to chat.exe
 ```
 
+Live transcription (`c/transcribe_live.c`, docs/c-api.md "Live transcription"): a speech recognition GGUF (e.g. transcribe.cpp's
+`canary-180m-flash-Q8_0.gguf`, 200 MB; Whisper and Parakeet GGUFs work too) transcribes a WAV file pushed in real time, printing the
+confirmed text as it comes and the unconfirmed rest in brackets:
+
+```sh
+cc -std=c11 c/transcribe_live.c -I"$PKG/include" -L"$PKG/lib" -lSharplight.Native -Wl,-rpath,"$PKG/lib" -o transcribe_live
+./transcribe_live model.gguf recording.wav [cpu|gpu|vulkan|metal]
+```
+
 The full test of every function is `tools/c-api-check/smoke.c`.
 
 ## Rust (`rust/`)

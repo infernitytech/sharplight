@@ -26,6 +26,8 @@ internal sealed class FakeModel(string id, ModelCapabilities capabilities = Mode
 
     public int ContextLength => Settings.ContextLength;
 
+    public IReadOnlyList<string> RecognitionTasks { get; init; } = [];
+
     public ResidentState State { get; set; } = ResidentState.Ready;
 
     public string? Error => null;

@@ -40,6 +40,7 @@ public static class TaskKindClients
         [ModelKinds.MusicGeneration] = typeof(IMusicGenerator),
         [ModelKinds.AudioGeneration] = typeof(IAudioGenerator),
         [ModelKinds.AudioSeparation] = typeof(IAudioSeparator),
+        [ModelKinds.SpeechToSpeech] = typeof(ISpeechConversation),
         [ModelKinds.TextEmbedding] = typeof(ITextEmbedder),
         [ModelKinds.TextReranking] = typeof(ITextReranker),
         [ModelKinds.MultiVectorEmbedding] = typeof(IMultiVectorEmbedder),
@@ -97,6 +98,21 @@ public static class TaskKindClients
     }
 
     /// <summary>
+    /// The task kind of a loaded model whose settings name none, where its graphs prove it: <see cref="ModelKinds.EntityExtraction"/> for a model
+    /// with the <see cref="WellKnown.ExtractEntitiesGraph"/> (GLiNER), <see cref="ModelKinds.TokenClassification"/> for one with the
+    /// <see cref="WellKnown.TokenClassifyGraph"/>; else null (the other kinds share their graphs with language models and must be named).
+    /// </summary>
+    /// <param name="model">The loaded model.</param>
+    public static string? DetectTaskKind(TaskModel model)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        var graphs = model.Definition.Graphs;
+        return graphs.ContainsKey(WellKnown.ExtractEntitiesGraph) ? ModelKinds.EntityExtraction
+            : graphs.ContainsKey(WellKnown.TokenClassifyGraph) ? ModelKinds.TokenClassification
+            : null;
+    }
+
+    /// <summary>
     /// Whether models of task kind <paramref name="kind"/> are encoders that load with <see cref="TextEmbeddingLoadDefaults"/> (batched packed
     /// sequences, F16 matrices on GPUs): the retrieval kinds, the text, zero-shot and token classification kinds and entity extraction.
     /// </summary>
@@ -107,6 +123,18 @@ public static class TaskKindClients
     /// <summary>Whether models of <paramref name="kind"/> run through the task layer (the others are language models).</summary>
     /// <param name="kind">The model kind.</param>
     public static bool Handles(string kind) => ClientTypes.ContainsKey(kind);
+
+    /// <summary>
+    /// The clients a hosted model of task kind <paramref name="kind"/> gets: <see cref="HostedModelSettings.ConversationSlots"/> for <see cref="ModelKinds.SpeechToSpeech"/> (a conversation
+    /// client runs one conversation at a time; the clients share the weights, each holds its own state and activations), else one.
+    /// </summary>
+    /// <param name="kind">The task kind.</param>
+    /// <param name="settings">The model's settings.</param>
+    public static int ClientCount(string kind, HostedModelSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        return kind == ModelKinds.SpeechToSpeech ? Math.Max(1, settings.ConversationSlots) : 1;
+    }
 
     /// <summary>Creates the client of <paramref name="kind"/> for <paramref name="model"/>.</summary>
     /// <param name="provider">The registered task client factories.</param>

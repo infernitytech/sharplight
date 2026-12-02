@@ -11,7 +11,7 @@ namespace Sharplight.Cli;
 /// Greedy decoding one token at a time straight through the session, for comparisons with llama.cpp
 /// (<c>tests/Sharplight.Families.Tests/tools/llamacpp_greedy.c</c> prints the same fields): the prompt ids, the generated ids, the
 /// smallest top-1 / top-2 logit margin and each step's runner-up with its gap, plus the rendered prompt text (with <c>--chat</c>) so the
-/// reference can be fed exactly the same text. Lowest ids win exact ties, as the reference's scan does. With <c>--image</c> the prompt is the
+/// reference can be fed exactly the same text, and the devices with their CPU kernel tier. Lowest ids win exact ties, as the reference's scan does. With <c>--image</c> the prompt is the
 /// chat template's with the images (<c>mtmd_greedy.c</c> is the reference) and the prompt ids hold the image rows as the placeholder id.
 /// </summary>
 internal static class GreedyTracer
@@ -110,10 +110,12 @@ internal static class GreedyTracer
         var total = sw.Elapsed;
         log.WriteLine($"prompt: {prompt.Length} tok in {prefill.TotalMilliseconds:F0} ms | generated: {ids.Count} tok, "
             + $"{Math.Max(0, ids.Count - 1) / Math.Max(1e-9, (total - prefill).TotalSeconds):F2} tok/s");
-        WriteTrace(outputPath, prompt, ids, margin, gaps, text);
+        var devices = loaded.Fallback is { } fallback ? [.. loaded.Devices, fallback] : loaded.Devices;
+        WriteTrace(outputPath, prompt, ids, margin, gaps, text, devices.Select(slot => slot.Device.Info).ToList());
     }
 
-    private static void WriteTrace(string path, int[] prompt, List<int> ids, float margin, List<(int Token, float Gap)> gaps, string text)
+    private static void WriteTrace(string path, int[] prompt, List<int> ids, float margin, List<(int Token, float Gap)> gaps, string text,
+        IReadOnlyList<Runtime.DeviceInfo> devices)
     {
         using var stream = File.Create(path);
         using var json = new Utf8JsonWriter(stream);
@@ -132,6 +134,25 @@ internal static class GreedyTracer
 
         json.WriteEndArray();
         json.WriteString("text", text);
+        // What ran: CPU kernel tiers round int-dot products differently (#897), so traces of one host can differ by the tier alone.
+        json.WriteStartArray("devices");
+        foreach (var info in devices)
+        {
+            json.WriteStartObject();
+            json.WriteString("provider", info.Provider);
+            json.WriteString("name", info.Name);
+            foreach (string key in (string[])["isa", "isa_detected"])
+            {
+                if (info.Capabilities.TryGetValue(key, out var value))
+                {
+                    json.WriteString(key, value);
+                }
+            }
+
+            json.WriteEndObject();
+        }
+
+        json.WriteEndArray();
         json.WriteEndObject();
     }
 

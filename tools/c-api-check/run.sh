@@ -8,7 +8,16 @@
 #                                                    publishing; C_API_INCLUDE=<folder> overrides the header's folder
 #   SHARPLIGHT_SMOKE_MODEL=<small GGUF chat model>   also prepare, load, cancel, chat and unload it, once per device of
 #   SHARPLIGHT_SMOKE_DEVICES="cpu vulkan"            (or SHARPLIGHT_SMOKE_DEVICE=<one>; default auto)
-#   SHARPLIGHT_SMOKE_SMAPS=<prefix>                  Linux: /proc/self/smaps at each step, <prefix>-{before,prepared,...}.txt (#681)
+#   SHARPLIGHT_SMOKE_SPEECH_MODEL=<speech GGUF>      with SHARPLIGHT_SMOKE_SPEECH_WAV=<16-bit or float WAV>: live transcriptions (#959)
+#                                                    on SHARPLIGHT_SMOKE_SPEECH_DEVICE (default auto); SHARPLIGHT_SMOKE_SPEECH_EXPECT=<word> must be in the transcript,
+#                                                    SHARPLIGHT_SMOKE_SPEECH_PACE=1 pushes in real time (0.5 = twice as fast)
+#   SHARPLIGHT_SMOKE_SMAPS=<prefix>                  Linux: /proc/self/smaps at each step, <prefix>-{before,prepared,...}.txt (#681);
+#                                                    macOS: footprint parts, malloc zones and dirty pages per VM region tag (#809)
+#   SHARPLIGHT_SMOKE_SETTLE_MS=<ms>                  measure the unloaded process again after that long (Metal frees GPU memory later)
+#   SHARPLIGHT_SMOKE_IDLE_MS=<ms>                    measure the process 2 s and <ms> after the first prepare, or with NO_PREPARE after the
+#                                                    load (idle compile workers release their Slang global sessions after
+#                                                    SHARPLIGHT_COMPILE_IDLE_MS, #640 / #672; passed through)
+#   MallocSpaceEfficient=1                           macOS: let malloc return freed memory (docs/c-api.md, #809; passed through)
 #   SHARPLIGHT_SMOKE_CONTEXT=8192 SHARPLIGHT_SMOKE_KV_TOKENS=8192   the model's context / KV pool (default 512 / 1024; 2 slots, q8_0)
 #   SHARPLIGHT_SMOKE_NO_PREPARE=1                    skip the prepares that complete: the load compiles (cold load time, #684)
 #   AOT_CODESIGN=<entitlements.plist>|none           macOS: sign the library and the host with the hardened runtime (codesign.sh) first
@@ -91,6 +100,10 @@ fi
 header="$(realpath tests/Sharplight.Import.Gguf.Tests/Fixtures/Llama-3.2-1B-Instruct-Q4_0_4_4.header.gguf)"
 model_args=()
 if [[ -n "${SHARPLIGHT_SMOKE_MODEL:-}" ]]; then model_args=("$(native_path "$(realpath "$SHARPLIGHT_SMOKE_MODEL")")"); fi
+# The host runs in another folder: absolute paths.
+for speech in SHARPLIGHT_SMOKE_SPEECH_MODEL SHARPLIGHT_SMOKE_SPEECH_WAV; do
+    if [[ -n "${!speech:-}" ]]; then export "$speech=$(native_path "$(realpath "${!speech}")")"; fi
+done
 read -r -a devices <<< "${SHARPLIGHT_SMOKE_DEVICES:-${SHARPLIGHT_SMOKE_DEVICE:-}}"
 if [[ ${#devices[@]} -eq 0 ]]; then devices=(""); fi
 

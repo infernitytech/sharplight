@@ -19,4 +19,5 @@ namespace Sharplight.Studio.Services;
 [JsonSerializable(typeof(VideoParametersFile))]
 [JsonSerializable(typeof(Smoke.SmokeReport))]
 [JsonSerializable(typeof(Maintenance.ModelUsageFile))]
+[JsonSerializable(typeof(CodingTools.CodingToolsStateFile))]
 internal sealed partial class StudioJsonContext : JsonSerializerContext;

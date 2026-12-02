@@ -17,8 +17,11 @@ namespace Sharplight.Runtime.Experts;
 /// Predictions of a chunked pass's first chunk (part of <paramref name="Predictions"/>): the predicted pass selects more experts than a chunk of
 /// the cache.
 /// </param>
+/// <param name="GatedPasses">Decode-sized passes that asked whether to predict (<see cref="ExpertStore.PredictsPass"/>).</param>
+/// <param name="SkippedPredictionPasses">Of those, the passes that skipped their predictions (the cache held what decode selected).</param>
 public readonly record struct ExpertCacheStatistics(long Hits, long ReadAhead, long Misses, long Prefetched, long Evictions, long BytesRead, TimeSpan ReadWait, long CacheBytes, int CacheSlots,
-    long Predictions = 0, long PredictedReads = 0, long PredictedUsed = 0, long ChunkPredictions = 0)
+    long Predictions = 0, long PredictedReads = 0, long PredictedUsed = 0, long ChunkPredictions = 0,
+    long GatedPasses = 0, long SkippedPredictionPasses = 0)
 {
     /// <summary>Share of the requested experts that the cache served without a read, 0 to 1 (0 before the first request).</summary>
     public double HitRate => Hits + ReadAhead + Misses == 0 ? 0 : (double)Hits / (Hits + ReadAhead + Misses);
@@ -28,5 +31,6 @@ public readonly record struct ExpertCacheStatistics(long Hits, long ReadAhead, l
         => $"hit rate {HitRate:P1} ({Hits} hits, {ReadAhead} read ahead, {Misses} misses, {Prefetched} prefetched, {Evictions} evictions), read {BytesRead / 1e9:F2} GB, "
            + $"waited {ReadWait.TotalSeconds:F2} s, cache {CacheBytes / (double)(1L << 30):F1} GiB in {CacheSlots} slots"
            + (Predictions > 0 ? $"; predicted {PredictedReads} reads, {PredictedUsed} used" : "")
-           + (ChunkPredictions > 0 ? $" ({ChunkPredictions} of {Predictions} predictions for a first chunk)" : "");
+           + (ChunkPredictions > 0 ? $" ({ChunkPredictions} of {Predictions} predictions for a first chunk)" : "")
+           + (GatedPasses > 0 ? $"; predictions skipped in {SkippedPredictionPasses} of {GatedPasses} decode passes" : "");
 }

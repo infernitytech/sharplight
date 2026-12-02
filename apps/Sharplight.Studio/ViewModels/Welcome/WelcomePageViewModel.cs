@@ -259,7 +259,8 @@ internal sealed partial class WelcomePageViewModel : PageViewModel
         }
 
         var load = _services.Settings.Current.DefaultLoad with { DeviceId = LoadDeviceId(chat), Slots = 1 };
-        var request = new ModelLoadRequest(id, entry.Path, load, _services.Settings.Current.DisabledFeatures, Capabilities: entry.Capabilities, Kind: entry.Kind);
+        var request = new ModelLoadRequest(id, entry.Path, load, _services.Settings.Current.DisabledFeatures, Capabilities: entry.Capabilities, Kind: entry.Kind,
+            RecognitionTasks: entry.RecognitionTasks, Auxiliary: AudioCompanion.Add(null, AudioCompanion.Find(_services.Runtime.FindCompanions, entry.Path, entry.Kind)));
         try
         {
             using var progress = new DispatchingProgress<LoadStatus>(_services.Dispatcher, update =>

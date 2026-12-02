@@ -18,7 +18,15 @@ namespace Sharplight.Import.HuggingFace;
 /// (<c>[FLERT]</c>, <c>&lt;&lt;ENT&gt;&gt;</c>, <c>&lt;&lt;SEP&gt;&gt;</c>) follow the backbone's vocabulary; their ids are the tokenizer's when it has
 /// them, else <c>class_token_index</c> and the next id, else the last two rows of the embedding table. Supported: span mode <c>markerV0</c>
 /// with "first" subtoken pooling, the whitespace word splitter, up to one bidirectional LSTM layer; not (yet) token-level models,
-/// bi-encoders (<c>labels_encoder</c>), fused layers or post-fusion schemas.
+/// fused layers or post-fusion schemas.
+/// <para>Bi-encoders (<c>labels_encoder</c>, e.g. knowledgator/gliner-bi-small-v1.0 with sentence-transformers/all-MiniLM-L6-v2): the label
+/// encoder's weights are part of the checkpoint (<c>token_rep_layer.labels_encoder.model.*</c>, a BERT-family encoder mapped by
+/// <see cref="EncoderHfMapping"/> with <c>labels_encoder_config</c>); they become <c>gliner.labels.*</c>, its hyper-parameters and tokenizer
+/// the metadata below <see cref="CanonicalKeys.GlinerLabelsPrefix"/>, <c>labels_projection</c> <c>gliner.label_projection.*</c>. A
+/// bi-encoder's <c>rnn.*</c> weights are dropped: gliner builds the LSTM but never runs it for bi-encoders. Its tokenizer
+/// is the model folder's <c>labels_tokenizer</c> subfolder (gliner ≥ 0.2.2x saves it there), else found like the backbone's
+/// (<c>labels_encoder</c> as a local folder, a sibling folder <c>all-MiniLM-L6-v2</c> / <c>sentence-transformers--all-MiniLM-L6-v2</c>, the
+/// Hugging Face hub cache).</para>
 /// </remarks>
 /// <param name="options">Import options (PyTorch unpickler settings), or <see langword="null"/> for the defaults.</param>
 public sealed class GlinerImporter(HuggingFaceImportOptions? options = null) : IModelImporter
@@ -28,6 +36,7 @@ public sealed class GlinerImporter(HuggingFaceImportOptions? options = null) : I
 
     private const string ConfigName = "gliner_config.json";
     private const string BackbonePrefix = "token_rep_layer.bert_layer.model.";
+    private const string LabelsPrefix = "token_rep_layer.labels_encoder.model.";
 
     /// <inheritdoc/>
     public string Format => FormatName;
@@ -76,6 +85,8 @@ public sealed class GlinerImporter(HuggingFaceImportOptions? options = null) : I
             throw new NotSupportedException($"{name}: {string.Join(" ", problems)}");
         }
 
+        string? labelsEncoder = Text(g, "labels_encoder");
+        using var labelsConfig = labelsEncoder is null ? null : LabelsConfig(g, dir, name, labelsEncoder);
         var checkpoint = SafetensorsCheckpoint.Open(dir, options.PyTorch);
         try
         {
@@ -92,12 +103,22 @@ public sealed class GlinerImporter(HuggingFaceImportOptions? options = null) : I
 
             HfTokenizerTranslator.AddTo(md, tokenizerDir, config);
             var backboneTensors = new Dictionary<string, SafetensorsTensor>(StringComparer.Ordinal);
+            var labelTensors = new Dictionary<string, SafetensorsTensor>(StringComparer.Ordinal);
             var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
             foreach (var (tensorName, tensor) in checkpoint.Tensors)
             {
                 if (tensorName.StartsWith(BackbonePrefix, StringComparison.Ordinal))
                 {
                     backboneTensors[tensorName[BackbonePrefix.Length..]] = tensor;
+                }
+                else if (labelsConfig is not null && tensorName.StartsWith(LabelsPrefix, StringComparison.Ordinal))
+                {
+                    labelTensors[tensorName[LabelsPrefix.Length..]] = tensor;
+                }
+                else if (labelsConfig is not null && tensorName.StartsWith("rnn.", StringComparison.Ordinal))
+                {
+                    // gliner builds the LSTM of a bi-encoder but never runs it (BaseBiEncoderModel, 0.2.16 to 0.2.30).
+                    continue;
                 }
                 else
                 {
@@ -109,6 +130,11 @@ public sealed class GlinerImporter(HuggingFaceImportOptions? options = null) : I
             foreach (var (k, w) in mapping.MapWeights(config, backboneTensors, options))
             {
                 weights[k] = w;
+            }
+
+            if (labelsConfig is not null)
+            {
+                AddLabelEncoder(md, weights, labelsConfig, labelTensors, name, options);
             }
 
             foreach (string required in new[] { "gliner.span.start.in.weight", "gliner.span.end.in.weight", "gliner.span.out.in.weight", "gliner.prompt.in.weight" })
@@ -153,11 +179,6 @@ public sealed class GlinerImporter(HuggingFaceImportOptions? options = null) : I
         if (mode != "markerV0")
         {
             throw new NotSupportedException($"{name}: GLiNER span mode '{mode}' is not supported yet (markerV0).");
-        }
-
-        if (g.TryGetProperty("labels_encoder", out var le) && le.ValueKind == JsonValueKind.String)
-        {
-            throw new NotSupportedException($"{name}: bi-encoder GLiNER models (labels_encoder {le.GetString()}) are not supported yet.");
         }
 
         if (g.TryGetProperty("labels_decoder", out var ld) && ld.ValueKind == JsonValueKind.String)
@@ -250,6 +271,11 @@ public sealed class GlinerImporter(HuggingFaceImportOptions? options = null) : I
             return "gliner.projection." + name[(name.LastIndexOf('.') + 1)..];
         }
 
+        if (name is "token_rep_layer.labels_projection.weight" or "token_rep_layer.labels_projection.bias")
+        {
+            return "gliner.label_projection." + name[(name.LastIndexOf('.') + 1)..];
+        }
+
         const string rnn = "rnn.lstm.";
         if (name.StartsWith(rnn, StringComparison.Ordinal))
         {
@@ -280,6 +306,59 @@ public sealed class GlinerImporter(HuggingFaceImportOptions? options = null) : I
         catch (UnauthorizedAccessException)
         {
             return null;
+        }
+    }
+
+    // The label encoder's configuration (labels_encoder_config, else its folder's config.json) with its tokenizer folder.
+    private static HfConfig LabelsConfig(JsonElement g, string dir, string name, string labelsEncoder)
+    {
+        string? folder = FindBackbone(dir, labelsEncoder);
+        string labelsTokenizer = Path.Combine(dir, "labels_tokenizer");
+        string tokenizerDir = HasTokenizer(labelsTokenizer) ? labelsTokenizer
+            : folder is not null && HasTokenizer(folder) ? folder
+            : throw new NotSupportedException($"{name}: the tokenizer of the label encoder ({labelsEncoder}) is not found (a labels_tokenizer subfolder, a sibling "
+                + "folder named after the repository or the Hugging Face cache).");
+        string configText = g.TryGetProperty("labels_encoder_config", out var lc) && lc.ValueKind == JsonValueKind.Object ? BackboneOnly(lc)
+            : folder is not null && File.Exists(Path.Combine(folder, "config.json")) ? File.ReadAllText(Path.Combine(folder, "config.json"))
+            : throw new NotSupportedException($"{name}: the label encoder's configuration ({labelsEncoder}) is not found.");
+        return HfConfig.Parse(configText, tokenizerDir);
+    }
+
+    // The label encoder of a bi-encoder: hyper-parameters and tokenizer below gliner.labels., its weights renamed to gliner.labels.*.
+    private static void AddLabelEncoder(Dictionary<string, object> md, Dictionary<string, WeightInfo> weights, HfConfig config,
+        Dictionary<string, SafetensorsTensor> tensors, string name, HuggingFaceImportOptions options)
+    {
+        IHfArchitectureMapping mapping = new EncoderHfMapping();
+        if (!mapping.ModelTypes.Contains(config.ModelType))
+        {
+            throw new NotSupportedException($"{name}: GLiNER label encoder '{config.ModelType}' is not supported ({string.Join(", ", mapping.ModelTypes)}).");
+        }
+
+        if (mapping.Validate(config).ToList() is { Count: > 0 } problems)
+        {
+            throw new NotSupportedException($"{name} (label encoder): {string.Join(" ", problems)}");
+        }
+
+        if (tensors.Count == 0)
+        {
+            throw new NotSupportedException($"{name}: the checkpoint has no label encoder weights ({LabelsPrefix}*).");
+        }
+
+        var labels = new Dictionary<string, object>(StringComparer.Ordinal);
+        foreach (var (k, v) in mapping.MapHyperParameters(config, options))
+        {
+            labels[k] = v;
+        }
+
+        HfTokenizerTranslator.AddTo(labels, config.Directory, config);
+        foreach (var (k, v) in labels)
+        {
+            md[CanonicalKeys.GlinerLabelsPrefix + k] = v;
+        }
+
+        foreach (var (k, w) in mapping.MapWeights(config, tensors, options))
+        {
+            weights[CanonicalKeys.GlinerLabelsPrefix + k] = w.As(CanonicalKeys.GlinerLabelsPrefix + k);
         }
     }
 

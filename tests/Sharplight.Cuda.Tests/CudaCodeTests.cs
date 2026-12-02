@@ -400,17 +400,15 @@ public sealed class CudaCodeTests
 
         // Rows from 256 run the hand-written GEMM (single, or dual with the SiLU·mul epilogue) on the f16 copies of x and W.
         var expected = RunProjection(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]), rows, swiglu);
-        var actual = RunProjection(provider.OpenDevice(info), rows, swiglu);
+        var actual = RunProjection(provider.OpenDevice(info), rows, out string[] launches, swiglu);
         for (int i = 0; i < expected.Length; i++)
         {
             Assert.True(Math.Abs(expected[i] - actual[i]) <= 3e-2 + 1e-2 * Math.Abs(expected[i]), $"y[{i}]: {actual[i]} vs {expected[i]}");
         }
 
-        // The hand-written launch ran: without it (and without the library) the generated GEMMs sum in another order.
-        var generated = new DeviceOptions();
-        generated.DisabledFeatures.Add(DeviceFeatures.NativeGemmF16);
-        generated.DisabledFeatures.Add(DeviceFeatures.LibraryGemm);
-        Assert.NotEqual(RunProjection(provider.OpenDevice(info, generated), rows, swiglu), actual);
+        // The hand-written launch ran. (Its stream-K walk on few tiles, #559, can sum in the generated GEMMs' split-K order, so equal
+        // outputs do not tell the two apart.)
+        Assert.Contains(launches, l => l.Contains("gemm_f16_native", StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -1439,6 +1437,10 @@ public sealed class CudaCodeTests
     /// </summary>
     // runs: runs of the same step (from the second, a captured graph where the device has launch graphs); every run's output must be equal.
     private static float[] RunProjection(IComputeDevice device, int rows, bool swiglu = false, DataType? weightType = null, int runs = 1)
+        => RunProjection(device, rows, out _, swiglu, weightType, runs);
+
+    /// <summary>As above; <paramref name="launches"/> are the profile labels of the launches of a CUDA segment's run (else empty).</summary>
+    private static float[] RunProjection(IComputeDevice device, int rows, out string[] launches, bool swiglu = false, DataType? weightType = null, int runs = 1)
     {
         using (device)
         {
@@ -1468,7 +1470,20 @@ public sealed class CudaCodeTests
             model.SetInput(graph.Inputs.Single(), System.Runtime.InteropServices.MemoryMarshal.AsBytes(input.AsSpan()));
             var parameters = new RunParameters();
             parameters.Symbols["T"] = rows;
+            var cuda = model.Segments.OfType<CudaSegment>().ToArray();
+            foreach (var segment in cuda)
+            {
+                segment.Profile = true;
+                segment.ResetProfile();
+            }
+
             model.Run(parameters);
+            launches = [.. cuda.SelectMany(c => c.ProfileData.Keys)];
+            foreach (var segment in cuda)
+            {
+                segment.Profile = false;
+            }
+
             var output = new float[rows * 512];
             model.GetOutput<float>("y", output);
             for (int run = 1; run < runs; run++)

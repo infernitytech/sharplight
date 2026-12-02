@@ -422,7 +422,7 @@ Shading Language with SPIRV-Cross). Sharplight ships it in a separate NuGet pack
   unsupported members are listed in the device capabilities (`portability_restrictions`). The compute kernels use none of the
   restricted features (events, image views, samplers, tessellation, triangle fans, vertex input...); barriers and timeline
   semaphores are all the provider synchronizes with.
-- **SPIR-V rewrite for SPIRV-Cross** (`SpirvPortability`). MoltenVK's SPIRV-Cross mistranslates two constructs the Slang
+- **SPIR-V rewrite for SPIRV-Cross** (`SpirvPortability`). MoltenVK's SPIRV-Cross mistranslates constructs the Slang
   kernels use, so the MSL fails to compile (the first CI run failed about 780 Vulkan tests this way) or computes wrong
   results:
   - `OpCopyLogical` of the push-constant parameter struct to its logical twin is emitted as a dereference of every pointer
@@ -436,13 +436,21 @@ Shading Language with SPIRV-Cross). Sharplight ships it in a separate NuGet pack
     (`if (lane == 0) y[row] = simd_sum(acc);`), where only the active lanes take part: every subgroup reduction of the
     matvecs and attention came out wrong (the smoke test produced garbage tokens). Each `OpGroupNonUniform*` result gets a
     second, unused `OpCopyObject` use, which makes SPIRV-Cross evaluate it into a temporary where the kernel computes it.
+  - A load of workgroup (`groupshared`) memory is forwarded past a later `OpControlBarrier` into its use: at a barrier
+    SPIRV-Cross invalidates forwarded loads of function variables, not of workgroup variables (#967). Attention's `main`
+    reduces through `sRed` (write, barrier, read, barrier) and came out as `barrier; barrier; return max(sRed[0], ...)`, so
+    fast threads overwrote `sRed` in the next reduction before slow ones read it: on the M6 the windowed / position-bias /
+    few-row cross attention tests of `FullAttentionTests` failed at changing rows (the CI's M1 VM happened to pass). In
+    modules with a control barrier every workgroup load gets a fresh result id and an `OpCopyObject` of it takes the old
+    id, so all its uses read a temporary evaluated where the load is (a second use of the load alone does not help: only the
+    copy becomes a temporary). `SpirvPortabilityTests` checks the form on the compiled kernel, without a device.
 
   The rewrite runs in `PipelineBuilder.CreateModule`, so every path that creates a shader module (pipelines on demand,
   stored pipeline binaries, precompilation captures for `VK_KHR_pipeline_binary` and the pipeline cache) gets the rewritten
   kernels; only on devices that report `VK_KHR_portability_subset`.
   `SHARPLIGHT_VK_SPIRV_PORTABILITY=0` turns it off; `=all` applies it on every device, which is how it is checked on a native
   driver: the full Vulkan suite (1454 tests) passes with it on an x64 GPU, and all 600 cached kernels still pass `spirv-val` and translate
-  to MSL without any of the patterns. All three are upstream SPIRV-Cross bugs (the access-chain and subgroup ones are still
+  to MSL without any of the patterns. All four are upstream SPIRV-Cross bugs (the access-chain and subgroup ones are still
   in its current main); once a MoltenVK release fixes them, the rewrite can go.
 - **Metal fast math off.** MoltenVK compiles its MSL with Metal fast math by default, which may reassociate sums (the
   row-invariant kernels then differ between batch sizes) and assume finite values (masked softmax scores are `-inf`). On
@@ -775,9 +783,10 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   `SetInput` writes into the input buffer, outputs are read from the output buffer, runtime scalars go straight into the
   runtime buffer, and weights are copied (and repacked) by the CPU directly into their buffers (`WeightCopier`, shared with the
   Vulkan provider). Shared weights and per-graph states work as on Vulkan. Weights stored as the kernels read them (no repack)
-  whose source is memory-mapped (GGUF, safetensors, `.slm`) are not copied: each mapped file is wrapped once with
-  `newBufferWithBytesNoCopy` (pages touched in parallel first) and every weight is addressed at its offset, so the GPU reads the
-  mapped file. CI (run 44063648291, warm page cache, 0.49 GB smoke model): 56 ms against 301 ms for the parallel copy; the first
+  whose source is memory-mapped (GGUF, safetensors, `.slm`) are not copied: the runs of such weights in each mapped file are wrapped
+  with `newBufferWithBytesNoCopy` (the whole file brought in first) and every weight is addressed at its offset in its run, so the GPU
+  reads the mapped file. Repacked weights (Q8_0 → `Q8_0Split`, ...) are copied, and their file pages are not wrapped (#940, see "Weights
+  held once" below). CI (run 44063648291, warm page cache, 0.49 GB smoke model): 56 ms against 301 ms for the parallel copy; the first
   version, one wrap per weight, took 12.4 s. `SHARPLIGHT_MTL_NO_COPY=0` copies instead.
 - **Execution.** Each distinct binding of the symbols is recorded once (variant, pipeline, packed arguments, grid, barrier
   placement from the shared `HazardTracker`); an execution encodes the recording into a concurrent compute encoder with
@@ -788,12 +797,38 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
 - **Device features** (neutral names): `fp16` and `subgroup_ops` on every listed GPU; `matrix_f16_8x8`
   (`DeviceFeatures.MatrixF16Small`) on Apple7 (M1) and later and the Mac2 family: `simdgroup_matrix` has only 8x8 fragments, so
   the kernels written for the 16x16 fragments of `matrix_f16` (Vulkan cooperative matrices) keep their SIMT fallbacks, and a
-  dedicated 8x8 GEMM, `gemm_sg` (64 x 128 tiles, 4 x 4 accumulators per SIMD-group, f16 inputs staged in threadgroup memory, f32
+  dedicated 8x8 GEMM, `gemm_sg` (4 x 4 accumulators per SIMD-group, f16 inputs staged in threadgroup memory, f32
   accumulation; it reads the row-ranged f16 copy of x like the tensor-core GEMMs, #312), takes the prefill matmuls, split over K when its grid would leave the GPU idle (`SHARPLIGHT_GEMM_SG=0` keeps
-  the SIMT GEMM). The flash attention kernel `fa` has an 8x8 form (`FA_FRAG8`: each 16x16 tile of S and P·V as 2 x 2 fragments;
+  the SIMT GEMM). Since #788 (benchmarks §310) its simdgroup form runs 128 x 32 tiles of 4 SIMD-groups (64 x 64 where those pad
+  fewer rows), each 8x8 fragment staged contiguously and two staging buffers with one barrier per K step: 4.0 → 4.4 TFLOPS on the
+  M6, prefill at 1.00-1.05x of llama.cpp's simdgroup path, outputs bit-identical to the old 64 x 128 form.
+  `SHARPLIGHT_GEMM_SG_MACROS=SG_TBM=64,SG_TBN=128,SG_LAYOUT=0,SG_DB=0` gives the old form; the tensor-op form (`GEMM_TM`) keeps 64 x 128.
+  First CI run with it (#900; run 46866546158, `ab0196bb`, `macos-15` M1 VM): the Metal suites are green (core 1214 / attention 137 /
+  quant 663 / other 910 / async 2924 / window-kv 10 pass, 0 fail) and no `mtl-fallback` names `gemm_sg` except metal-unit-tests' deliberate
+  one, so the M1's compiler takes the new tiles. But Qwen2.5-0.5B Q4_K_M `--bench 128` prefill fell 20-25 % against the two runs before
+  it (`metal-async` best 1234-1316 tok/s, per-run means 1197-1296, against 1520-1729 / 1497-1678 in runs 46846970448 and 46856451392),
+  with decode unchanged (benchmarks §310 "CI M1 VM"). The simdgroup form is what M1-M4 run by default (the M6 takes `GEMM_TM`), so #914
+  A/Bs the forms within one CI run to pin a form per device capability.
+  #914 A/B'd the forms within one CI run of the metal job (run 46888945328, `33f2f848`; `SHARPLIGHT_GEMM_SG_MACROS`: the default, `old`,
+  and the single knobs `tile` = `SG_TBM=64,SG_TBN=128`, `db0` = `SG_DB=0`, `layout0` = `SG_LAYOUT=0`; Qwen2.5-0.5B `--bench 128` / `512` in
+  three rotated rounds, `GemmThroughputTests` with `SHARPLIGHT_GEMM_TM=0` in two). The second staging buffer is what loses on the M1:
+  `db0` runs pp512 at 1803-1823 tok/s (medians per round) against the default's 1380-1394 and `old`'s 1692-1711 (pp128 1651-1685 / 1235-1297 / 1599-1623), and the
+  kernels at 1.42-1.58 TFLOPS against 1.06-1.17 / 1.31-1.51 at 512 rows. `tile` and `layout0` alone don't recover it. The checksums are
+  identical across all five forms. So since #915 devices without `matrix_tensor_ops` run 128 x 32 / 64 x 64 tiles with contiguous fragments
+  and a single staging buffer (`SG_DB=0`, keyed on that capability in `GraphLowerer.SmallMatrixDoubleBuffer`). Double buffering stays only
+  for family-10 GPUs with `SHARPLIGHT_GEMM_TM=0`, where it was measured to win (#788). M2-M4 are unmeasured and assumed to behave like the M1.
+  `SG_DB=1` in `SHARPLIGHT_GEMM_SG_MACROS` brings the double buffer back. The A/B steps were removed again (they cost ~16 minutes); the
+  metal job's `metal-bench` / `metal-async` prefill lines are the check (benchmarks §310 "CI M1 VM"). The flash attention kernel `fa` has an 8x8 form (`FA_FRAG8`: each 16x16 tile of S and P·V as 2 x 2 fragments;
   `fe` is not used there). `int_dot` is reported too: Metal has no packed int8 dot instruction, so the integer-dot matvecs
   compile to unpacked integer multiply-adds (as MoltenVK emulates it), which still read fewer activation bytes than the f32
   matvecs. No `bf16` yet.
+- **Batched decode steps (#800, #816, #825, #907; benchmarks §302, §312, §314, §320).** Single rows run the f32 matvec, 2-row steps the
+  integer-dot matvec (Q8_0 up to 4), and 3-8 rows (Q4_0 from 4) the few-row MMA kernel `matvec_mma`: 8x8 f32 simdgroup matrices over
+  8-row weight tiles, each weight dequantized once for all rows of x (llama.cpp b12774's `kernel_mul_mv_mma_gen` layout), the SIMD-groups
+  of a workgroup splitting K. Llama-3.1-8B Q4_K_M on the M6: 8-row step 78 → 43 ms (1.23x a single row; llama.cpp server ~48 ms), 8
+  concurrent chats 80 → 123 completion tok/s against llama-server's 113-118. `SHARPLIGHT_MV_MMA=0` brings back the f32 matvec. Steps of
+  9-16 rows run its two-tile form (two 8-row x tiles sharing the dequantized weights, #907, benchmarks §320) instead of the prompt GEMM
+  path (f16 copy of x, split-K `gemm_sg`, reduction); `SHARPLIGHT_MV_MMA_MAX_ROWS=8` brings that path back.
 - **Causal flash attention on 8x8 fragments (`fm`, #656).** `fa`'s 32-query tiles need 48 KiB of threadgroup memory at head size 256
   (Metal has 32 KiB), so before #656 causal prompt rows with head sizes above 128 (Gemma 4's 256 sliding / 512 global layers, Gemma 3,
   Qwen3.5) ran the per-(head, query) kernel on Metal. `fm` (attention.slang, `GraphLowerer.Frag8Flash`) keeps scores, probabilities and
@@ -803,7 +838,8 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   block's key range from its last / first row as in `fa`; before, they took `fa` up to head size 128 and the per-(head, query) kernel
   above). One lookahead pass at Gemma 4 12B's sliding-layer shape (16 / 8 heads, head size 256, window 1024, f16 cache, a 280-row image block)
   on the M6, wall time per pass including upload and readback: 1024 rows 22 → 6.5-11 ms, 2048 rows 58 → 15-31 ms; head size 512 (one KV head)
-  at 1024 rows 43 → 16-28 ms (`SHARPLIGHT_ATTN_LOOKAHEAD_FLASH=0` gives the old kernels). It serves head size 128 too (6 % faster than `fa` there). Its per-lane rescale needs MSL's
+  at 1024 rows 43 → 16-28 ms (`SHARPLIGHT_ATTN_LOOKAHEAD_FLASH=0` gives the old kernels). End to end (#881, benchmarks §318): Gemma 4
+  12B QAT with Google's `gemma4uv` mmproj describing a 912×672 image (285-row prompt) prefills in 608-610 ms instead of 757-758 ms (-20 %), same text. It serves head size 128 too (6 % faster than `fa` there). Its per-lane rescale needs MSL's
   `thread_elements()`, which Slang's `CoopMat` does not expose on Metal, so the kernel carries it in `__intrinsic_asm` helpers; on current
   Metal compilers `thread_elements()` returns the whole `storage_type` (vec<T, 64>), whose first two entries are the lane's elements. Gemma 4
   12B QAT on the M6: a 2048-token prefill's attention 7.1 s → 0.6 s, prefill 114 → 182 tok/s (llama.cpp without the tensor API: 193;
@@ -822,8 +858,24 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   known profiles assume it for `apple10` from `--driver 26` on (a code tier of their own). `SHARPLIGHT_MTL_TENSOR_OPS=0` drops the feature,
   `=1` offers it on any Metal 4 GPU (llama.cpp measured no gain on Apple7-9; unmeasured here), `SHARPLIGHT_GEMM_TM=0` keeps the simdgroup
   products. Prefill on the M6 (benchmarks.md §305): Gemma 4 12B QAT q4_0 pp512 188 → 568 tok/s (llama.cpp with its tensor kernels 587),
-  Llama-3.1-8B Q4_K_M 287 → 775 (840), Qwen3-0.6B Q8_0 3.9k → 9.1k (9.5k). Attention (`fm`), the 8x8 MoE GEMM and the other 8x8
-  kernels still run on simdgroup matrices (#854, #855).
+  Llama-3.1-8B Q4_K_M 287 → 775 (840), Qwen3-0.6B Q8_0 3.9k → 9.1k (9.5k). The 8x8 MoE GEMM and the other 8x8 kernels still run on
+  simdgroup matrices (#855); attention moved in #854 (next item).
+- **Causal flash attention on tensor operations (`fm` `FM_TM`, #854).** With `matrix_tensor_ops` `fm` runs S = Q·Kᵀ and O += P·V as
+  `matmul2d` over threadgroup tiles executed by 8 SIMD-groups (the shape of llama.cpp's `fa_tensor`): per tile of 16 keys K is staged as f16
+  (any KV format, paged caches, windows, multi-sequence runs, sinks and lookahead as before), the scores go to threadgroup memory as f32, the
+  online softmax runs there (each row owned by 16 lanes of one SIMD-group, which keep its maximum and sum), P is written as f16 next to the
+  row factors, V is staged into K's buffer, and the output cooperative tensor (carried in a thread array between tiles, as `GEMM_TM`) is
+  rescaled per row and accumulated. The next tile's K / V loads go into registers before each tensor operation and are staged after it
+  (`SHARPLIGHT_ATTN_FM_TM_PF=0` off). Tiles: 64 queries for padded head sizes up to 128, 32 up to 256 (staged f16 queries), and above 256
+  32 queries read as f32 straight from device memory by the score product (`FM_TQD`; 32 staged rows of 512 leave no room for a K / V tile in
+  32 KiB). Slang cannot splice macros into `__intrinsic_asm` text, so the prelude templates take every tile size from the array types Slang
+  emits (`array<array<half, QS>, BQ>&` and so on). A destination cooperative tensor holds more elements per thread than its share
+  for narrow tiles (at least 8, and N rounded up to 64: `bench/results/s315/capacity.swift`), which the thread array must cover.
+  `matmul2d`'s K must be a multiple of 16, a float × half product needs a cooperative destination (stored to threadgroup memory after
+  it), and `const device` operands are rejected. Profiled attention of a pp2048 prefill, q8_0 cache (benchmarks.md §315): Gemma 4 12B
+  605 → 393 ms (head size 256 per layer and pass 9.0 → 5.2 ms, 512 30.6 → 23.2), Llama-3.1-8B 288 → 220, Qwen3-0.6B 133 → 102;
+  prefill Gemma pp512 +2 %, pp2048 +2.4-4.7 %, Qwen3-0.6B Q8_0 6.07k → 6.67k tok/s (+10 %), Llama-3.1-8B within its noise. `SHARPLIGHT_ATTN_FM_TM=0`
+  keeps the simdgroup form, `SHARPLIGHT_ATTN_FM_TM_CFG=queries,keys[,qdev]` fixes a tile.
 - **Registration.** `services.AddMetalProvider(o => ...)`; `AddSharplightProviders()` registers Metal, Vulkan, CPU in that order,
   so discovery, the CLI and Studio prefer Metal on Apple silicon; MoltenVK is the fallback only where an app bundles it (#661). Off macOS, or without a
   suitable GPU, the provider reports itself unavailable. Studio lists both devices of the same GPU but splits a model only over
@@ -909,7 +961,12 @@ Round 4 (branch `macos/metal-r4`):
   those features, so the portable SIMT kernels replace the failing ones instead of failing the model
   (`CompileOptions.WithDisabledFeatures`, `MetalDevice.PipelineFallbacks`). `FailingPipelineFallsBackToThePortableKernels`
   checks it on the CI GPU with deliberately invalid MSL for `gemm_sg`. Every fallback is written to stderr
-  (`[mtl] fallback n, segment s: ...`), so CI logs show which kernels did not take their Metal form.
+  (`[mtl] fallback n, segment s: ...`), so CI logs show which kernels did not take their Metal form. Since #893 these lines are
+  readable without a token too: `tools/xunit-run.py` repeats a suite's fallback lines as one `mtl-fallback <suite>` warning, and the
+  `metal` job's LLM benchmark steps keep them in their `metal-bench <provider> <tokens>` / `metal-async <mode> round <n>` notices (with
+  the prefill and decode lines; `bench/arm64/read_ci_results.py --tests` prints all three). `metal-unit-tests` always has one: the
+  deliberate `gemm_sg` failure of the test above; a fallback in the kernel suites (`metal-core` / `-attention` / `-quant` / `-other` /
+  `-async`) or the benchmarks is a real one.
 - **MoE GEMM on 8x8 fragments** again, on 32-row tiles only (16 accumulators per SIMD-group, as `gemm_sg`), behind the guard.
 - Not done, and why (see the open items below): a strict-precision (split-f16) convolution form for Metal needs per-block rescaling of the accumulators
   (`acc + t * r`), element-wise fragment arithmetic that the MSL hazard above turns into matrix products, so strict f32
@@ -937,6 +994,27 @@ Round 5 (issue #243):
   for the same reason as the convolution, and with SIMT accumulators rescaled per key tile it is the `fa` kernel's `FA_FRAG8` form,
   which already serves causal prefill on Metal. (Superseded by `fm`, #656: `fa`'s tiles did not fit 32 KiB above head size 128, and
   `fm` keeps the accumulators in fragments, rescaled per lane through `thread_elements()`.)
+
+Round 6 (issue #263): **the split-f16 GEMM on 8x8 fragments.** gemm_cm2's split-f16 form (`GEMM_SPLIT`) has an 8x8 form
+(`GEMM_FRAG8`, devices with `matrix_f16_8x8` only, MSL): tiles staged as half arrays, each step's products (lo·hi, hi·lo, hi·hi;
+`SPLIT_W16` lo·w, hi·w; `SPLIT_PARTS 1` hi·hi) summed from zero in 2 x 2 fragments per 16x16 tile, and every lane adding its two
+elements of each fragment (`thread_elements()`, as `fm` does) to f32 registers. No `sC` staging and no `simdgroup_barrier`, unlike
+`conv_cm`'s form; the store undoes the row scales on those registers. Tiles end at 64 tokens (64 x 128: 30 KiB for the three-product
+form, 128-token tiles would need 40 KiB), with 32-value K blocks except for the single product. Measured on the M6 (GPU times per
+kernel, `SplitHalfGemmTests` shapes and [2048 x 2048] → 2048):
+
+| Form | f32 SIMT GEMM | `GEMM_FRAG8` |
+|---|---|---|
+| Strict, f32 weights (3 products) | 2.6-3.0 TFLOPS | 1.35-1.5 TFLOPS (0.5x) |
+| Full, f16 weights (`SPLIT_W16`, 2 products) | 3.0 | 2.3 (0.75x) |
+| Fast (`SPLIT_PARTS 1`, 1 product) | 2.3-3.0 (0.6-0.8 at 64-197 rows) | 2.9-4.2 (0.8-1.0), 1.2-1.4x |
+
+Three f16 simdgroup products cannot beat Apple's f32 FMA rate (gemm_sg's single product peaks at ~4.4 TFLOPS), so by default only fast
+matrix precision takes the form; strict and full precision keep the f32 SIMT GEMM, which is f32-accurate already.
+`SHARPLIGHT_GEMM_SPLIT_FRAG8=1` takes every form (1.1-2.1e-7 relative RMS against the SIMT GEMM's 2-10e-7), `=0` none. A split form
+on Metal 4 tensor operations (`matmul2d`, 12.8 TFLOPS f16 on the M6) could make strict products faster than SIMT on M5 / M6: #999 (split bmm: #1000).
+Checked by `FastMatMulTakesTheSplitHalfFormOnSimdgroupMatrices` / `SplitHalfGemmFormsCompileOnSimdgroupMatrices` (MSL, every form within
+32 KiB) and on the M6 by `SplitHalfGemmTests`, `MatMulTests`, `FusionTests`, `NormTests` with and without the switch.
 
 **Round 5 on the runner** (#261). The first `metal` run with round 5 is main run
 [46211857518](https://github.com/infernitytech/sharplight/actions/runs/46211857518) (commit 2168169a, 2026-11-29). Only step
@@ -1048,9 +1126,9 @@ First run with the annotations: main run [46220253738](https://github.com/infern
 **Open items of the Metal track** (after round 5):
 - Metal 4 tensor operations (`MTLTensor`, `mpp::tensor_ops::matmul2d`) on M5-class GPUs, once Slang emits MSL 4 and a runner (or a
   real Mac) with macOS 26 is available; detected per device, with the simdgroup kernels as the fallback.
-- A benchmark on a real Mac against llama.cpp's Metal backend with an identical procedure (same GGUF files, `llama-bench -ngl 99
-  -fa 1 -p 512 -n 128 -r 5` against `sharplight --bench 512`, idle machine), before a Metal row goes into the website benchmark data.
-  It should also compare `SHARPLIGHT_MTL_RESIDENCY_SET=0` against the default on a large model.
+- ~~A benchmark on a real Mac against llama.cpp's Metal backend with an identical procedure~~ done on the fleet's Mac mini (M6, #262,
+  benchmarks §327, `bench/results/s262/`): prefill 0.85-0.93x of llama.cpp b12774's tensor-API run, decode 0.91-1.07x, Qwen2.5-0.5B
+  (mostly Q5_0) 0.75x / 0.82x (#1005); residency sets neutral for decode, prefill +2-10 % in five of six pairs, so they stay the default.
 - Smaller: the decode attention's fused combine needs device-scope fences Metal lacks within a dispatch; the split-f16 GEMM
   (`gemm_cm2` with `GEMM_SPLIT`) has no 8x8 form yet, so strict f32 matmuls with constant weights keep the SIMT GEMM on Metal.
 
@@ -1223,6 +1301,146 @@ two-stage contract ([model-format.md](model-format.md#two-stage-precompilation))
   written per program (code-signing identity) and later promoted to a shared cache. That is an inference, not documented by
   Apple. With metallibs and the archive stored in the `.slm` the load skips both compilers, so it does not depend on that cache.
   To measure cold loads, use a new signed copy of the program and an empty `SHARPLIGHT_COMPILATION_CACHE`.
+
+### Cold loads of large packages (#932)
+
+Report: a 6.5 GB `.slm` took 13 s to load on a Mac whose SSD reads 5 GB/s sequentially (0.5 GB/s). Metal wraps the mapped model
+file without a copy (`newBufferWithBytesNoCopy`, `MetalDevice.TryWrapMapping`). Before that, it brings the whole mapping into memory,
+so a cold load is bounded by how fast that happens. Measured on the Mac mini (Apple M6, 16 GB, internal SSD at 3.2-3.3 GB/s with
+large reads; each file was evicted from the page cache with `msync(MS_INVALIDATE)` before a run, since there is no `sudo purge`):
+
+- **Page faults are slow.** Touching one byte per page of a mapping on 12 threads (the prefault before #932) reaches 1.0-1.6 GB/s.
+  Each fault reads one small read-ahead cluster. On one thread it is 0.8-0.9 GB/s, and `madvise(MADV_WILLNEED)` / `F_RDADVISE` first
+  only get it to 2.0-2.4 GB/s. Plain `pread`s of 8 MiB on 1-6 threads read at the disk's 3.2-3.3 GB/s; 12 threads lose ~10 %.
+- **Read, then touch, piece by piece.** `MappedFilePrefault` (since #932) reads each 8 MiB piece through the file (at most 4 reads
+  in flight) and then touches its pages, which are soft faults by then. Reading the whole file first and touching it afterwards is
+  no good when the file is larger than the free memory. The pages are evicted in between, and the 7 GB file took 11.9 s that way.
+  Pieces already in the page cache (`mincore`) are only touched. `SHARPLIGHT_MTL_PREFAULT_READ=0` restores the touch-only form,
+  and `SHARPLIGHT_LOAD_TIMING=1` prints `[load] mapping wrapped: … prefault N ms (file reads|page touches, MB/s)`.
+
+  | Package (cold) | Prefault, touch only | Prefault, read + touch | CLI `-p hi -n 1`, touch / read |
+  |---|---|---|---|
+  | Llama-3.1-8B Q4_K_M `.slm` (4.9 GB) | 3.06-4.43 s (1.1-1.6 GB/s) | 1.45-2.02 s (2.4-3.4 GB/s) | 3.8-5.2 s / 2.15-2.85 s |
+  | Gemma 4 12B QAT Q4_0 `.slm` (7.0 GB) | 4.7-9.5 s (0.7-1.5 GB/s) | 2.09-2.45 s (2.9-3.3 GB/s) | — (see below) |
+  | Warm page cache, Llama `.slm` | 60 ms | 72 ms | |
+
+  The Gemma runs failed their first execution with Metal's "Insufficient Memory": other agents held up to 10 GB wired on the 16 GB
+  machine at the time. The load itself took 3.0 s: 0.6 s import, 0.3 s lowering, 0.4 s kernels from the cache, 2.1 s prefault.
+  The ranges are over interleaved runs with memory pressure from other agents.
+- **Fragmented files read slowly whatever the reader.** Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf in `~/models` reads at 0.8 GB/s even
+  with sequential `read()`s. `F_LOG2PHYS_EXT` shows 581,235 extents of 8 KiB on average. The same bytes rewritten (`cat a > b`, or
+  `cp`, which does not clone without `-c`) are 153 extents and read at 3.1 GB/s. Our converter's `.slm` files have 60-220 extents of
+  30-80 MB. The two fragmented files on the Mac mini (81k and 581k extents) were both written while its disk was full (#683,
+  1.9 GB free), when APFS fills the remaining small free blocks. Interleaved 64 KiB writes of two files did not fragment them
+  (APFS's delayed allocation gives 8 MB extents), so our sequential downloaders (`FileTransfer`, `PackageDownloader`) are not
+  suspected. A model file that loads far below the disk's speed with `SHARPLIGHT_LOAD_TIMING`'s `file reads` may be fragmented. Copying it
+  to a new file on a volume with free space fixes it.
+- **Fragmentation warning (#938, Linux #947).** Every model load from a path (`ModelLoader.Load`, so `LlmModel.Load` / `TaskModel.Load`, the
+  CLI, hosting, Studio) starts `ModelFileFragmentation.StartCheck` on a thread-pool thread: the model's files of at least 1 GB (a folder's
+  largest 16, two levels deep, links followed; auxiliary files too) get their extents counted over the first GiB (physically contiguous
+  neighbours count as one, at most 250 ms per file). Pieces averaging under 1 MiB give the load log a line starting "Model file is fragmented:"
+  with the estimated piece count and the fix (`cp`, on Linux `cp --reflink=never`: a reflink copy shares the pieces). The Llama file above:
+  ~511k pieces of 9 KiB, 41 ms for its first GiB. The CLI prints it on stderr, hosting logs it as a warning (`HostedLoadWarnings` when no load
+  log is configured), Studio writes it to its log. `SHARPLIGHT_FRAGMENTATION_CHECK=0` turns it off; `ModelFileFragmentation.Measure(path)` /
+  `FindFragmented(path)` are public for tools. Studio (#946) also checks its library in the background: fragmented models get a badge, a load
+  banner and a notice in the package inspector, with *Defragment (copy)*, a preallocated stream copy renamed over the original (docs/studio.md
+  "Fragmented files"). .NET's `File.Copy` clones on APFS (0 ms, the same 581,235 extents), so the copy must be a stream copy; the stream copy of
+  that file has 19 extents and took 10 s.
+  - macOS: `fcntl(F_LOG2PHYS_EXT)`, one call per extent. `fcntl` is variadic: on Apple arm64 its third argument goes on the stack, so the
+    P/Invoke passes the pointer as every argument (registers and the first stack slot).
+  - Linux (and Android): `ioctl(FS_IOC_FIEMAP)`, 512 extents per call (x86-64 / arm64 pass variadic arguments in registers). Extents without
+    a place yet (`UNKNOWN` / `DELALLOC`) and inline data are not counted; tmpfs and filesystems without FIEMAP give null. Compressed extents
+    (`ENCODED`, btrfs `compress=`, Fedora's default) are not counted either, and a file whose first GiB is at least 1/8 compressed gives
+    null: the uncompressed stretches between compressed 128 KiB extents are small pieces whatever the disk's state (a bf16 safetensors
+    shard: 269 pieces of 807 KiB), and a copy is compressed the same way. On fedora-blackwell's btrfs (zstd) none of 165 model files of
+    ≥ 1 GB was reported (77 measured, 88 mostly compressed), 0-4 ms each; a file written in 64 KiB blocks interleaved with another file
+    (each block synced) counts 256 pieces, as `filefrag` does.
+- Not done yet: the prefault runs after lowering and the kernel loads (0.7 s for Gemma) instead of beside them.
+- **CPU provider (#937).** `MappedWeightWarmup` (from the start of the compilation, on background threads) does the same on macOS: each
+  8 MiB piece of the CPU segments' mapped weights is read through its file (`IWeightSource.TryGetFileRange`; ranges that continue each
+  other are joined) and then touched, cached pieces only touched, four threads. The shared steps are `Runtime/MappedFileReads.cs` in
+  Core, compiled into Sharplight.Metal as linked source. It runs from 256 MiB on. `SHARPLIGHT_LOAD_TIMING=1` prints
+  `[load] weight warm-up: N MB in T ms (file reads, MB/s)`, or why it was skipped or cut; `SHARPLIGHT_WEIGHT_WARMUP=0` turns it off.
+  Cold runs (`sharplight <model> --provider cpu -p hi -n 1`, file evicted first, other agents' processes on the machine):
+
+  | Model (cold, CPU) | Warm-up off: total / prompt | Warm-up on: total / prompt | Warm-up |
+  |---|---|---|---|
+  | Qwen3-0.6B Q8_0 GGUF (604 MB in place) | 0.90-1.29 s / 413-646 ms | 0.62-0.68 s / 123-139 ms | (not timed) |
+  | Llama-3.1-8B Q4_K_M `.slm` (4.4 GB in place) | 3.3-7.9 s / 2.8-6.9 s | 1.92-2.29 s / 1.30-1.60 s | 1.4-1.7 s, 2.7-3.2 GB/s |
+
+  The Llama rows ran with the reserve lowered to 1 GiB (a local build): the other agents left 1.8-5 GB available, and #937's rule
+  (all weights + copies + 4 GiB within the available memory, or nothing) skipped the warm-up, also for Qwen3-0.6B later on (2.2-2.5 GB
+  available). Without the warm-up the first pass faults the weights in at 0.6-1.6 GB/s.
+- **Fit rule on macOS (#945).** The first pass faults all these pages in anyway; reading them earlier only loses when they are evicted
+  before the pass reaches them. So on macOS the warm-up reads the longest prefix in graph order whose pages not yet in memory (`mincore`,
+  `MappedFileReads.ResidentBytes`) fit the available memory less the CPU's copies / states and a reserve of an eighth of the installed
+  memory, at most 4 GiB (2 GiB on the 16 GB Mac mini; `MappedWeightWarmup.ReserveBytes` / `Fit`; the range crossing the budget is cut
+  to whole 8 MiB pieces). Linux keeps the all-or-nothing rule with 4 GiB (not measured there). Llama-3.1-8B Q4_K_M `.slm`, cold, CPU,
+  interleaved pairs with the order rotated (anonymous random data held by another process for memory pressure):
+
+  | Available (engine) | Warm-up | Off: total / prompt | On: total / prompt |
+  |---|---|---|---|
+  | 6.8-9 GB (no extra pressure) | 4.2-4.4 GB | 3.22-3.76 s / 2.74-3.09 s | 1.91-2.05 s / 1.32-1.37 s |
+  | 3.6-6.7 GB (7 GB held) | 1.0-4.4 GB prefix | 3.35-5.96 s / 2.80-5.38 s | 1.99-4.89 s / 1.32-3.89 s, 6 of 6 pairs faster |
+  | 5.1-5.9 GB (9 GB held) | 2.5-3.3 GB prefix | 3.17-5.68 s / 2.77-5.02 s | 2.31-2.85 s / 1.84-2.27 s, 6 of 6 pairs faster |
+
+  #937's rule skipped every one of these runs (4.4 GB + 0.5 GB copies + 4 GiB > available). Qwen3-0.6B Q8_0 under the same pressure:
+  0.70-0.78 s / 115-122 ms on, 1.00-1.07 s / 454-462 ms off. Two pairs in the first seconds after the holder had started (others' memory
+  still going into the compressor) were slower with the warm-up (359 MB prefix: 6.35 vs 3.73 s; 2.2 GB: 5.06 vs 3.83 s); no settled run was.
+  Below ~1 GB available the planner refuses the 8B model on the CPU anyway ("Model does not fit").
+
+### Weights held once (#940)
+
+Report (M1 Pro, NativeAOT, the transcribe.cpp GGUFs): wired memory after loading Parakeet Ultra +1.64 GB (transcribe.cpp +0.92 GB) and
+Whisper large-v3-turbo +2.31 GB (+1.26 GB), about twice the weights. Cause: Metal wrapped each mapped model file whole, and a wrapped
+buffer's pages are wired while it is resident, while the Q8_0 matrices (most of these files) are repacked by the lowering into copies
+(`WeightRepack.Q8_0Split`: scales apart, quants 8-byte aligned). So every repacked weight was held twice, once as wired file pages and
+once as its copy. LLM files of other formats (Gemma 4 12B QAT Q4_0) are read in place throughout and were not affected.
+
+- **Only the parts kernels read are wrapped.** `MappedWeightRuns.Plan` groups a segment's in-place weights (no repack, no constant data)
+  per mapping into runs of consecutive weights (joined across gaps up to 256 KiB, so a layer's norms join its matrices, while a repacked
+  matrix splits the run); runs under 1 MiB are copied instead of wrapped. `MetalDevice.TryWrapMapping` wraps a run's pages once per
+  device and reuses a wrapped range that already holds a weight (the encoder / decoder / joint graphs of one file share them).
+  `SHARPLIGHT_LOAD_TIMING=1` prints `[load] mapping range wrapped: N MB at offset of size`. The file pages of repacked weights stay
+  ordinary page cache (clean, reclaimable, not wired); nothing needs releasing.
+- **The repack stays.** It pays off on the M6: Whisper large-v3-turbo Q8_0, jfk.wav, 0.43 s per window with it against 0.62 s with
+  `SHARPLIGHT_NO_REPACK=1`.
+- **Measured on the Mac mini (M6)**: `IComputeDevice.GetMemoryInfo().Usage` (`MTLDevice.currentAllocatedSize`, which counts wrapped ranges
+  and copies) after loading and one transcription of jfk.wav. The process footprint (`phys_footprint`) does not show the doubling (wired
+  file pages are not part of it): 834-836 MiB for Parakeet before and after.
+
+  | Model (file) | Before #940 | After |
+  |---|---|---|
+  | Parakeet Ultra Q8_0 (706 MiB) | +1469 MiB | +911 MiB |
+  | Whisper large-v3-turbo Q8_0 (845 MiB) | +1967 MiB | +1154 MiB |
+  | Gemma 4 12B QAT Q4_0 (6.98 GB) | whole file wrapped | one 6.96 GB run wrapped, 695 MiB held (unchanged) |
+
+  System-wide wired pages (`vm_stat`) while transcribing 11 minutes with Parakeet Ultra: +1489 MiB before, +933 MiB after. The
+  `SpeechMemoryTests` bound (Sharplight.Speech.Tests, `SHARPLIGHT_TEST_PROVIDER=metal`) is the file + 512 MiB; `MappedWeightTests`
+  (Sharplight.Metal.Tests) checks that a repacked weight between two in-place ones is not wrapped.
+- **CUDA / Vulkan** copy resident weights to device memory; they page-lock (`cuMemHostRegister`) or import (VK_EXT_external_memory_host)
+  mapped pages only for streamed and sparse expert weights, which read them at every step. The file pages of uploaded weights stay
+  clean page cache, so nothing is held twice there.
+
+### Weight splitting under a largest buffer (#766)
+
+`MetalDevice.LargestWeightBuffer` is `maxBufferLength` or `DeviceMemoryLimits.MaxAllocation` (`SHARPLIGHT_LIMIT_MAX_ALLOCATION`),
+whichever is smaller (#758); `CompiledModel` splits larger weights into row pieces (`WeightSplitting`). Checked on the Mac mini (M6):
+
+- `WeightSplittingTests` (Sharplight.Metal.Tests, ported from the Vulkan suite; device opened with `MaxAllocation` 1 MiB): split MatMul
+  (F32 / F16 / Q8_0), Gather (exact), MatMulId banks (F32 / Q8_0, by rows of every expert and by expert ranges), Conv, grouped Conv and
+  ConvTranspose match the unlimited device (products within 2e-3 relative). 14 / 14 passed at the first run; nothing in the Metal
+  kernels needed changing.
+- Two things did: **wrapped mapped-file runs** (#940) were not bounded, so Qwen3-0.6B Q4_K_M under a 64 MiB limit wrapped one 263 MB
+  range (on an iOS device with a small `maxBufferLength` that wrap fails). `MappedWeightRuns.Plan` now ends a run before the largest
+  buffer less two pages (the wrap rounds to pages), and `TryWrapMapping` refuses a larger range (the weight is copied);
+  `MappedWeightTests.RunsStayWithinTheLargestBuffer`. And **the activation arena** is one buffer too: the automatic rows per pass
+  (`LlmModel.BatchTokens`) also halve until the estimated activations fit the devices' smallest `LargestWeightBuffer` (2048 rows of
+  Qwen3-0.6B need a 107 MiB arena; under 64 MiB it now picks 512). Below the 512-row floor, give `--batch` yourself.
+- End to end, `sharplight <gguf> --provider metal -p "The history of the Roman Empire in three sentences:" -n 128 --trace`,
+  `SHARPLIGHT_LIMIT_MAX_ALLOCATION=67108864` against no limit: Qwen3-0.6B Q8_0 (token embeddings split, 677 → 696 nodes) and Q4_K_M
+  (wrapped runs of 63.9-66.9 MB) give the same 128 ids. MoE: `tiny-random-inkling2-wide-f32.gguf` (expert banks 384 KiB) with a 256 KiB
+  limit (`--ctx 128 --batch 2`) and a 128 KiB limit (`--ctx 64 --batch 1`) gives the unlimited run's 32 ids.
 
 ### Slang: 8x8 fragment loads from `uint4` shared arrays on Metal
 

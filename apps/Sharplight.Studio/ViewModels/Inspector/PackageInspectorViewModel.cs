@@ -143,4 +143,29 @@ internal sealed partial class PackageInspectorViewModel : ObservableObject
 
     [RelayCommand]
     private void Close() => _close();
+
+    private Func<Task>? _defragment;
+
+    /// <summary>Why the package loads slowly: its file lies in many small pieces on the disk (#946), or null.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasFragmentationNotice))]
+    public partial string? FragmentationNotice { get; private set; }
+
+    /// <summary>The fragmentation notice is shown.</summary>
+    public bool HasFragmentationNotice => FragmentationNotice is not null;
+
+    /// <summary>The notice offers Defragment (copy): the package is a library model.</summary>
+    [ObservableProperty]
+    public partial bool CanDefragment { get; private set; }
+
+    /// <summary>Shows that the file is fragmented; <paramref name="defragment"/> (back in the library, which asks first) or null.</summary>
+    public void ShowFragmentation(string notice, Func<Task>? defragment)
+    {
+        _defragment = defragment;
+        CanDefragment = defragment is not null;
+        FragmentationNotice = notice;
+    }
+
+    [RelayCommand]
+    private Task DefragmentAsync() => _defragment?.Invoke() ?? Task.CompletedTask;
 }

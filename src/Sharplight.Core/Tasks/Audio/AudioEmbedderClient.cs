@@ -19,6 +19,7 @@ internal sealed class AudioEmbedderClient : IAudioEmbedder
     private readonly ITokenizer? _tokenizer;
     private readonly int _clipSamples;
     private readonly int _frames;
+    private readonly int _views;
     private readonly int _positionOffset;
     private readonly int _maxTokens;
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -31,6 +32,7 @@ internal sealed class AudioEmbedderClient : IAudioEmbedder
         SampleRate = encoder.ConfigValue(AudioEmbedderGraphs.SampleRateKey, 0);
         _clipSamples = encoder.ConfigValue(AudioEmbedderGraphs.ClipSamplesKey, 0);
         _frames = encoder.ConfigValue(AudioEmbedderGraphs.FramesKey, 0);
+        _views = encoder.ConfigValue(AudioEmbedderGraphs.ViewsKey, 1);
         Dimensions = encoder.ConfigValue(AudioEmbedderGraphs.DimensionsKey, 0);
         _features = AudioFeatureExtractors.Create(model);
         _audio = model.CompileComponent(ModelComponentRoles.Encoder, AudioEmbedderGraphs.AudioGraph);
@@ -164,6 +166,12 @@ internal sealed class AudioEmbedderClient : IAudioEmbedder
     private float[] EmbedAudio(AudioBuffer audio, LongAudioMode mode, CancellationToken cancellationToken, out float scale)
     {
         var samples = audio.ToModelInput(SampleRate).Samples;
+        if (mode == LongAudioMode.Fusion && _views > 1 && samples.Length > _clipSamples)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Run(FusionViews(_features.Extract(samples.Span)), out scale);
+        }
+
         int clips = mode == LongAudioMode.Average ? Math.Max(1, (samples.Length + _clipSamples - 1) / _clipSamples) : 1;
         var sum = new float[Dimensions];
         scale = 1f;
@@ -208,15 +216,103 @@ internal sealed class AudioEmbedderClient : IAudioEmbedder
     private float[] RunAudio(float[] clip, out float scale)
     {
         var features = _features.Extract(clip);
-        var input = new float[_frames * features.Channels];
+        var view = new float[_frames * features.Channels];
         for (int t = 0; t < Math.Min(_frames, features.Frames); t++)
         {
             for (int ch = 0; ch < features.Channels; ch++)
             {
-                input[(t * features.Channels) + ch] = features.Values[(ch * features.Frames) + t];
+                view[(t * features.Channels) + ch] = features.Values[(ch * features.Frames) + t];
             }
         }
 
+        if (_views == 1)
+        {
+            return Run(view, out scale);
+        }
+
+        // A clip no longer than the model's: the same mel in every view (transformers' feature extractor, fusion truncation).
+        var input = new float[_views * view.Length];
+        for (int v = 0; v < _views; v++)
+        {
+            view.CopyTo(input, v * view.Length);
+        }
+
+        return Run(input, out scale);
+    }
+
+    // The fusion views of a recording longer than a clip: [global, front, middle, back] x [frames, channels]. The global view is the whole mel resized to the
+    // clip's frames (torch's bilinear interpolation without align_corners, along time only); the crops start at the middle start of each third of the possible
+    // starts (numpy's array_split of 0 ... total - frames into three parts; transformers draws a random start from each part).
+    internal static float[] FusionViews(AudioFeatures features, int frames, int views)
+    {
+        int total = features.Frames;
+        int channels = features.Channels;
+        var input = new float[views * frames * channels];
+        float Mel(int t, int ch) => features.Values[(ch * total) + Math.Min(t, total - 1)];
+        if (total <= frames)
+        {
+            for (int v = 0; v < views; v++)
+            {
+                for (int t = 0; t < Math.Min(total, frames); t++)
+                {
+                    for (int ch = 0; ch < channels; ch++)
+                    {
+                        input[(((v * frames) + t) * channels) + ch] = Mel(t, ch);
+                    }
+                }
+            }
+
+            return input;
+        }
+
+        double step = (double)total / frames;
+        for (int t = 0; t < frames; t++)
+        {
+            double source = Math.Max(0.0, ((t + 0.5) * step) - 0.5);
+            int low = Math.Min((int)source, total - 1);
+            int high = Math.Min(low + 1, total - 1);
+            double weight = source - low;
+            for (int ch = 0; ch < channels; ch++)
+            {
+                input[(t * channels) + ch] = (float)(((1.0 - weight) * Mel(low, ch)) + (weight * Mel(high, ch)));
+            }
+        }
+
+        var starts = CropStarts(total - frames + 1, views - 1);
+        for (int c = 0; c < starts.Length; c++)
+        {
+            int offset = (c + 1) * frames * channels;
+            for (int t = 0; t < frames; t++)
+            {
+                for (int ch = 0; ch < channels; ch++)
+                {
+                    input[offset + (t * channels) + ch] = Mel(starts[c] + t, ch);
+                }
+            }
+        }
+
+        return input;
+    }
+
+    // The middle start of each of numpy's array_split parts of 0 ... count - 1 (an empty part starts at 0, as in transformers).
+    internal static int[] CropStarts(int count, int parts)
+    {
+        var starts = new int[parts];
+        int offset = 0;
+        for (int i = 0; i < parts; i++)
+        {
+            int length = (count / parts) + (i < count % parts ? 1 : 0);
+            starts[i] = length == 0 ? 0 : offset + (length / 2);
+            offset += length;
+        }
+
+        return starts;
+    }
+
+    private float[] FusionViews(AudioFeatures features) => FusionViews(features, _frames, _views);
+
+    private float[] Run(float[] input, out float scale)
+    {
         _audio.SetInput<float>(_featuresInput, input);
         _audio.Run(new RunParameters());
         var embedding = new float[Dimensions];

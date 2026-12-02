@@ -186,15 +186,16 @@ public sealed class HunyuanVideoAdapter : IModelAdapter
                     Role = ModelComponentRoles.Vae,
                     Graphs = [VideoDiffusionGraphs.VaeDecode],
                     WeightPrefixes = [VaePrefix],
-                    Config = new ComponentConfigBuilder()
-                        .Add(DiffusionConfigKeys.LatentChannels, latentChannels)
-                        .Add(DiffusionConfigKeys.Downscale, spatial)
-                        .Add(VideoConfigKeys.TemporalDownscale, temporal)
-                        .Add(VideoConfigKeys.DecodeTileFrames, src.Get(v + "tile_frames", 4))
-                        .Add(VideoConfigKeys.DecodeTileStride, src.Get(v + "tile_stride", 3))
-                        .Add(VideoConfigKeys.DecodeSpatialTile, src.Get(v + "spatial_tile", 32))
-                        .Add(VideoConfigKeys.DecodeSpatialTileStride, src.Get(v + "spatial_tile_stride", 24))
-                        .Build(),
+                    Config = VideoLatentRgbFactors.AddTo(
+                        new ComponentConfigBuilder()
+                            .Add(DiffusionConfigKeys.LatentChannels, latentChannels)
+                            .Add(DiffusionConfigKeys.Downscale, spatial)
+                            .Add(VideoConfigKeys.TemporalDownscale, temporal)
+                            .Add(VideoConfigKeys.DecodeTileFrames, src.Get(v + "tile_frames", 4))
+                            .Add(VideoConfigKeys.DecodeTileStride, src.Get(v + "tile_stride", 3))
+                            .Add(VideoConfigKeys.DecodeSpatialTile, src.Get(v + "spatial_tile", 32))
+                            .Add(VideoConfigKeys.DecodeSpatialTileStride, src.Get(v + "spatial_tile_stride", 24)),
+                        src, v, VideoLatentRgbFactors.HunyuanVideo, latentChannels).Build(),
                 },
                 FlowSchedulerComponent.Create(src, Prefix, schedulerAttachment, 7f),
             ],

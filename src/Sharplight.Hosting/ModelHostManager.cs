@@ -49,7 +49,7 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
         _services = services;
         _resolver = _options.OnDemand ? services.GetService<IHostedModelResolver>() : null;
         var logger = services.GetService<ILoggerFactory>()?.CreateLogger<ModelHostManager>();
-        _log = _options.Log ?? (logger is null ? null : message => logger.LogInformation("{Message}", message));
+        _log = _options.Log ?? (logger is null ? null : message => LogLoadMessage(logger, message));
         Host = new ModelHost(new ModelHostOptions
         {
             ReserveBytes = _options.Reserve,
@@ -78,6 +78,19 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
 
     /// <inheritdoc/>
     public ModelHost Host { get; }
+
+    /// <summary>A load / host log line for the logger: a fragmented model file (#938) as a warning, the rest as information.</summary>
+    private static void LogLoadMessage(ILogger logger, string message)
+    {
+        if (message.StartsWith(ModelFileFragmentation.WarningPrefix, StringComparison.Ordinal))
+        {
+            logger.LogWarning("{Message}", message);
+        }
+        else
+        {
+            logger.LogInformation("{Message}", message);
+        }
+    }
 
     /// <summary>
     /// After a model's device was lost and the model unloaded: the reload must open a new device, not the lost one. The device is opened again
@@ -398,8 +411,11 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
         {
             if (Devices.FindOpened(device) is { } opened)
             {
+                // Free: the reported figure (other processes' use off). Capacity: what placements can fill (AvailableMemory), which on
+                // unified memory (Metal) leaves the host's free pages out, as the installed figure did before the device was opened (#801).
                 var info = opened.GetMemoryInfo();
-                memory.Add(new DeviceMemory(device.Id, device.Name, device.IsGpu, info.Total, info.Available, info.IsExact, info.Capacity));
+                long capacity = Math.Min(info.Total > 0 ? info.Total : long.MaxValue, info.UsedByUs + Math.Max(info.Available, opened.AvailableMemory));
+                memory.Add(new DeviceMemory(device.Id, device.Name, device.IsGpu, info.Total, info.Available, info.IsExact, capacity));
                 continue;
             }
 

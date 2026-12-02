@@ -58,7 +58,7 @@ public static class PlacementPlanner
         var sparseBytes = stream && CompiledModel.SparseExpertRows > 0 && options.Devices.Any(d => d.Device.StreamsSelectedExperts)
             ? SparseExpertBytes(graph, groupOf, CompiledModel.SparseExpertRows) : [];
         var estimator = new SegmentMemoryEstimator(graph, options, groupOf);
-        var groupDevice = AssignGroups(groupOrder, groupBytes, mappedBytes, transfers, estimator, stream, sparseBytes, options, slots.Count, fallbackSlot, out long[] used);
+        var groupDevice = AssignGroups(groupOrder, groupBytes, mappedBytes, transfers, estimator, stream, sparseBytes, options, slots.Count, fallbackSlot, out long[] used, out long overhead);
         var diskGroups = DiskExpertGroups(groupDevice, groupBytes, mappedBytes, transfers, options, fallbackSlot, splitExperts, used);
         // GPUs that stream from the expert cache's slots run the disk layers' large passes too: the placement made for streaming stands.
         bool diskStream = diskGroups.Count > 0 && stream && options.Compile.DiskExperts is { PrefillsOnDevices: true }
@@ -69,7 +69,7 @@ public static class PlacementPlanner
             // GPU memory the streaming and the sparse banks keep free, so more expert layers stay on the devices.
             stream = false;
             sparseBytes = [];
-            groupDevice = AssignGroups(groupOrder, groupBytes, mappedBytes, transfers, estimator, stream, sparseBytes, options, slots.Count, fallbackSlot, out used);
+            groupDevice = AssignGroups(groupOrder, groupBytes, mappedBytes, transfers, estimator, stream, sparseBytes, options, slots.Count, fallbackSlot, out used, out overhead);
             diskGroups = [.. groupDevice.Where(kv => kv.Value == fallbackSlot && IsExpertGroup(kv.Key)).Select(kv => kv.Key)];
         }
 
@@ -84,9 +84,35 @@ public static class PlacementPlanner
             GroupDevice = groupDevice,
             BytesPerSlot = Enumerable.Range(0, slots.Count).ToDictionary(i => i, i => used[i]),
             PagedBytesPerSlot = PagedBytes(groupDevice, groupBytes, mappedBytes, diskGroups, options),
+            HeadroomPerSlot = Headroom(options, used, overhead, out var available),
+            AvailablePerSlot = available,
             StreamedSegments = stream ? StreamedSegments(segments, slots, fallbackSlot, groupOf, prediction) : new Dictionary<int, int>(),
             DiskExpertGroups = diskGroups,
         };
+    }
+
+    /// <summary>
+    /// Per pipeline slot whose device holds copies of its weights (not memory-mapped in place): the bytes of its capacity (its memory limit or
+    /// available memory, less the reserve) the placement left unused beside the weights, state and the estimated overhead of the groups moved to
+    /// the fallback (<see cref="PlacementPlan.HeadroomPerSlot"/>), and in <paramref name="available"/> the devices' available memory.
+    /// </summary>
+    private static Dictionary<int, long> Headroom(PlacementOptions options, long[] used, long overhead, out Dictionary<int, long> available)
+    {
+        var headroom = new Dictionary<int, long>();
+        available = [];
+        for (int i = 0; i < options.Devices.Count; i++)
+        {
+            var d = options.Devices[i];
+            if (d.MemoryLimit is null && d.Device.UsesMappedWeightsInPlace)
+            {
+                continue;
+            }
+
+            available[i] = d.Device.AvailableMemory;
+            headroom[i] = Math.Max(0, (d.MemoryLimit ?? available[i]) - options.ReservePerDevice - overhead - used[i]);
+        }
+
+        return headroom;
     }
 
     /// <summary>Registers the expert weights of the expert products in <paramref name="diskGroups"/> with the store (their CPU segments then read them from disk).</summary>
@@ -309,7 +335,7 @@ public static class PlacementPlanner
     /// whose outputs only predictions read. They run on the CPU fallback, in segments of their own, so the layers' segments stay as they are.
     /// Where the copy stays on the layer's device (<see cref="OnLayerDevice"/>) it has a segment of its own there.
     /// </summary>
-    private static HashSet<Node> PredictionNodes(ComputeGraph graph)
+    internal static HashSet<Node> PredictionNodes(ComputeGraph graph)
     {
         var prediction = new HashSet<Node>(graph.Nodes.Where(n => n.Op == StandardOps.ExpertPrefetch));
         if (prediction.Count == 0)
@@ -536,7 +562,7 @@ public static class PlacementPlanner
 
     private static Dictionary<string, int> AssignGroups(List<string> groupOrder, Dictionary<string, long> groupBytes, Dictionary<string, long> mappedBytes,
         Dictionary<string, long> transfers, SegmentMemoryEstimator estimator, bool stream,
-        Dictionary<string, long> sparseBytes, PlacementOptions options, int slotCount, int fallbackSlot, out long[] used)
+        Dictionary<string, long> sparseBytes, PlacementOptions options, int slotCount, int fallbackSlot, out long[] used, out long overhead)
     {
         var expertGroups = groupOrder.Where(IsExpertGroup).ToList();
         var pinned = new HashSet<string>();
@@ -590,6 +616,7 @@ public static class PlacementPlanner
             pinned.Add(expertGroups[pinned.Count]);
         }
 
+        overhead = Overhead(groupDevice);
         return groupDevice;
     }
 

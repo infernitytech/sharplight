@@ -12,6 +12,9 @@ public interface IAudioCodec : ITaskClient
     /// <summary>The sample rate of the audio the codec takes and returns.</summary>
     public int SampleRate { get; }
 
+    /// <summary>The audio channels the codec takes and returns (1, or 2 for a stereo codec such as EnCodec 48 kHz).</summary>
+    public int Channels => 1;
+
     /// <summary>The number of audio samples one frame of codes covers.</summary>
     public int SamplesPerFrame { get; }
 
@@ -27,13 +30,19 @@ public interface IAudioCodec : ITaskClient
     /// <summary>The number of entries of each codebook (the codes are in <c>[0, CodebookSize)</c>).</summary>
     public int CodebookSize { get; }
 
-    /// <summary>Encodes audio: it is converted to mono at <see cref="SampleRate"/> first, and zero-padded at the end to a whole number of frames.</summary>
+    /// <summary>
+    /// Encodes audio: it is converted to <see cref="SampleRate"/> and <see cref="Channels"/> first (mono codecs average the channels, stereo codecs copy a
+    /// mono signal into both), and zero-padded at the end to a whole number of frames (of each chunk, for chunked codecs).
+    /// </summary>
     /// <param name="audio">The audio.</param>
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Stops encoding between segments.</param>
     public Task<CodecCodes> EncodeAsync(AudioBuffer audio, AudioCodecOptions? options = null, CancellationToken cancellationToken = default);
 
-    /// <summary>Decodes codes back to mono audio at <see cref="SampleRate"/>; fewer codebooks than <see cref="CodebookCount"/> give a lower-quality reconstruction.</summary>
+    /// <summary>
+    /// Decodes codes back to audio at <see cref="SampleRate"/> with <see cref="Channels"/> channels; fewer codebooks than <see cref="CodebookCount"/> give a
+    /// lower-quality reconstruction.
+    /// </summary>
     /// <param name="codes">The codes.</param>
     /// <param name="cancellationToken">Stops decoding between segments.</param>
     public Task<AudioBuffer> DecodeAsync(CodecCodes codes, CancellationToken cancellationToken = default);

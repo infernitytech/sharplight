@@ -469,12 +469,13 @@ public sealed partial class GraphLowerer
             {
                 long channelsPerGroup = ScaledOutputTileChannels(O);
                 long pixelsPerGroup = 256 / channelsPerGroup;
-                var ks = ConvKernel("conv.slang", "conv_dw", Macros([.. common, .. gap, ("DW_V", 1), ("YS", true), ("YS_ONLY", scaledOut.Only),
-                    ("YS_C", channelsPerGroup), .. ScaledOutputLayout(scaledOut.X, scaledOut.Exponents, O)]), epilogue);
-                Emit(name + (scaledOut.Only ? " scaled out only" : " +scaled out"), nodes,
+                var ks = ConvKernel("conv.slang", "conv_dw", Macros([.. common, .. gap, ("DW_V", 1), ("YS_C", channelsPerGroup), .. ChannelsLastOutputMacros(scaledOut, O)]),
+                    epilogue);
+                var outs = ChannelsLastOutputTensors(scaledOut.X, scaledOut.Exponents);
+                Emit(name + ChannelsLastOutputLabel(scaledOut), nodes,
                     [Always(ks, b => new Grid((uint)(Rows(b, xr) * (O * pixelsPerGroup / 256) * ((HW + pixelsPerGroup - 1) / pixelsPerGroup))))],
-                    [Pointer(x), Pointer(w), Pointer(biasPtr), Pointer(y), .. resArgs, Pointer(scaledOut.X), Pointer(scaledOut.Exponents), CountArg(x, O * HW)],
-                    [.. bias is null ? [x, w] : new[] { x, w, bias }, .. resReads], [y, scaledOut.X, scaledOut.Exponents]);
+                    [Pointer(x), Pointer(w), Pointer(biasPtr), Pointer(y), .. resArgs, .. outs.Select(t => (KernelArg)Pointer(t)), CountArg(x, O * HW)],
+                    [.. bias is null ? [x, w] : new[] { x, w, bias }, .. resReads], [y, .. outs]);
                 return;
             }
 
@@ -581,11 +582,11 @@ public sealed partial class GraphLowerer
         {
             long channelsPerGroup = ScaledOutputTileChannels(C);
             long pixelsPerGroup = 256 / channelsPerGroup;
-            var ks = Lib("spatial.slang", "pool", Macros([.. macros, ("YS", true), ("YS_ONLY", scaledOut.Only), ("YS_C", channelsPerGroup),
-                .. ScaledOutputLayout(scaledOut.X, scaledOut.Exponents, C)]));
-            Emit($"pool {n.Output.Name}" + (scaledOut.Only ? " scaled out only" : " +scaled out"), [n],
+            var ks = Lib("spatial.slang", "pool", Macros([.. macros, ("YS_C", channelsPerGroup), .. ChannelsLastOutputMacros(scaledOut, C)]));
+            var outs = ChannelsLastOutputTensors(scaledOut.X, scaledOut.Exponents);
+            Emit($"pool {n.Output.Name}" + ChannelsLastOutputLabel(scaledOut), [n],
                 [Always(ks, b => new Grid((uint)(Rows(b, tx) * (C * pixelsPerGroup / 256) * ((HW + pixelsPerGroup - 1) / pixelsPerGroup))))],
-                [Pointer(x), Pointer(y), Pointer(scaledOut.X), Pointer(scaledOut.Exponents), CountArg(x, C * HW)], [x], [y, scaledOut.X, scaledOut.Exponents]);
+                [Pointer(x), Pointer(y), .. outs.Select(t => (KernelArg)Pointer(t)), CountArg(x, C * HW)], [x], [y, .. outs]);
             return;
         }
 
@@ -837,11 +838,11 @@ public sealed partial class GraphLowerer
             long channelsPerGroup = ScaledOutputTileChannels(C);
             long pixelsPerGroup = 256 / channelsPerGroup;
             long pixels = OH * OW;
-            var ks = Lib("spatial.slang", "resize", Macros([.. macros, ("YS", true), ("YS_ONLY", scaledOut.Only), ("YS_C", channelsPerGroup),
-                .. ScaledOutputLayout(scaledOut.X, scaledOut.Exponents, C)]));
-            Emit($"resize {n.Output.Name}" + (scaledOut.Only ? " scaled out only" : " +scaled out"), [n],
+            var ks = Lib("spatial.slang", "resize", Macros([.. macros, ("YS_C", channelsPerGroup), .. ChannelsLastOutputMacros(scaledOut, C)]));
+            var outs = ChannelsLastOutputTensors(scaledOut.X, scaledOut.Exponents);
+            Emit($"resize {n.Output.Name}" + ChannelsLastOutputLabel(scaledOut), [n],
                 [Always(ks, b => new Grid((uint)(Rows(b, tx) * (C * pixelsPerGroup / 256) * ((pixels + pixelsPerGroup - 1) / pixelsPerGroup))))],
-                [Pointer(x), Pointer(y), Pointer(scaledOut.X), Pointer(scaledOut.Exponents), CountArg(x, C * pixels)], [x], [y, scaledOut.X, scaledOut.Exponents]);
+                [Pointer(x), Pointer(y), .. outs.Select(t => (KernelArg)Pointer(t)), CountArg(x, C * pixels)], [x], [y, .. outs]);
             return;
         }
 

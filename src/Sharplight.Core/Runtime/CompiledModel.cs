@@ -47,6 +47,13 @@ public sealed class CompiledModel : IDisposable
     /// <summary>Per segment, whether the current run copies its selected experts (<see cref="SelectsExperts"/>, decided when the run starts).</summary>
     private readonly bool[] _selectingNow;
     /// <summary>
+    /// Segments that hold only next-layer expert predictions (<see cref="PlacementPlanner.PredictionNodes"/>): what a pass skips when the
+    /// expert store says it need not predict (<see cref="Experts.ExpertStore.PredictsPass"/>). Nothing else reads their outputs.
+    /// </summary>
+    private readonly bool[] _predictionOnly;
+    /// <summary>A value [T, ...] the prediction segments read, whose rows are the pass's; null without prediction segments (or a store).</summary>
+    private readonly Value? _predictionRows;
+    /// <summary>
     /// Per CPU segment of routed experts: its GPU compilation that copies in only the experts a pass selects
     /// (<see cref="CompileOptions.SparseExpertSlots"/>), or null. Small passes (decode) run the slots of every row partly there and partly on the
     /// CPU at the same time (<see cref="RunSplit"/>).
@@ -103,6 +110,14 @@ public sealed class CompiledModel : IDisposable
     public ComputeGraph Graph { get; }
     /// <summary>How the graph was distributed over devices.</summary>
     public PlacementPlan Plan { get; }
+
+    /// <summary>
+    /// The state scope of this model's segments (<see cref="CompileOptions.StateScope"/>). A model compiled with it in its options holds no
+    /// state buffers of its own for the states the two graphs share (the same <see cref="Models.StateDefinition"/> objects) on a device: it
+    /// reads and writes this model's, and its runs are ordered with this model's on the device (e.g. a draft head's context pass,
+    /// <see cref="Llm.Serving.MultiSequenceDecoder"/>).
+    /// </summary>
+    internal object? StateScope { get; private init; }
     /// <summary>The options the graph was compiled with.</summary>
     public CompileOptions Options { get; }
     /// <summary>The compiled segments in execution order.</summary>
@@ -166,6 +181,7 @@ public sealed class CompiledModel : IDisposable
 
         _selectedExpertIds = new Value?[segments.Length];
         _selectingNow = new bool[segments.Length];
+        (_predictionOnly, _predictionRows) = PredictionSegments(graph, segments, options);
         for (int i = 0; i < streamed.Length; i++)
         {
             if (streamed[i] is IStreamedSegment { StreamsSelectedExperts: true } && !_residentIn.Contains(i))
@@ -173,6 +189,39 @@ public sealed class CompiledModel : IDisposable
                 _selectedExpertIds[i] = SparseExpertIds(segments[i].Segment);
             }
         }
+    }
+
+    /// <summary>
+    /// The segments that hold only next-layer expert predictions, and a value the first of them reads whose leading dimension is the pass's rows
+    /// (null when there is none or no expert store to ask). A segment counts only when no later segment that is not one of them reads its outputs.
+    /// </summary>
+    private static (bool[] Only, Value? Rows) PredictionSegments(ComputeGraph graph, ICompiledSegment[] segments, CompileOptions options)
+    {
+        var only = new bool[segments.Length];
+        if (options.DiskExperts is null || !graph.Nodes.Any(n => n.Op == StandardOps.ExpertPrefetch))
+        {
+            return (only, null);
+        }
+
+        var prediction = PlacementPlanner.PredictionNodes(graph);
+        for (int i = 0; i < segments.Length; i++)
+        {
+            var nodes = segments[i].Segment.Nodes;
+            only[i] = nodes.Count > 0 && nodes.All(prediction.Contains);
+        }
+
+        for (int i = 0; i < segments.Length; i++)
+        {
+            if (only[i] && (segments[i].Segment.Outputs.Any(graph.Outputs.Values.Contains)
+                || Enumerable.Range(i + 1, segments.Length - i - 1).Any(j => !only[j] && segments[j].Segment.Inputs.Intersect(segments[i].Segment.Outputs).Any())))
+            {
+                only[i] = false;
+            }
+        }
+
+        int first = Array.IndexOf(only, true);
+        var rows = first < 0 ? null : segments[first].Segment.Inputs.FirstOrDefault(v => v.Kind == ValueKind.Intermediate && v.Shape.Rank > 0);
+        return (only, rows);
     }
 
     /// <summary>Starts the copy of streamed segment <paramref name="i"/>'s weights into its memory, unless the memory still holds them.</summary>
@@ -329,7 +378,7 @@ public sealed class CompiledModel : IDisposable
         placement = WithDynamicBounds(graph, placement);
         for (int attempt = 0; ; attempt++)
         {
-            var shortfall = new StrongBox<long>();
+            var shortfall = new StrongBox<MemoryLack>();
             try
             {
                 return CompilePlaced(graph, placement, retryOnStreamingOom: attempt < MaxMemoryRetries, shortfall);
@@ -337,13 +386,17 @@ public sealed class CompiledModel : IDisposable
             catch (DeviceOutOfMemoryException e) when (placement.Fallback is not null && attempt < MaxMemoryRetries)
             {
                 // The plan's estimate of what a device holds besides weights and state (activations, library workspaces, driver
-                // overhead, other processes' allocations since the plan) fell short: plan again with what the rest of the plan
-                // still needed beyond the free memory kept free in addition (at least MinRetryReserve when that is unknown), so
-                // more of the model goes to the fallback.
-                long reserve = placement.ReservePerDevice + (shortfall.Value > 0 ? shortfall.Value + RetryMargin : Math.Max(MinRetryReserve, e.RequestedBytes));
+                // overhead and kernel code, other processes' allocations since the plan) fell short by the headroom the plan thought it
+                // left plus what the rest of the plan still needed beyond the free memory: plan again with both kept free in addition
+                // (at least MinRetryReserve when the lack is unknown), so more of the model goes to the fallback. Without the headroom
+                // a re-plan that keeps only the lack free can place the same groups again (#585: 744 MiB of headroom, 105 MiB more
+                // reserve per retry, three identical failures).
+                var lack = shortfall.Value;
+                long reserve = placement.ReservePerDevice + lack.Headroom + (lack.Shortfall > 0 ? lack.Shortfall + RetryMargin : Math.Max(MinRetryReserve, e.RequestedBytes));
                 if (FeatureToggles.Read("SHARPLIGHT_LOAD_TIMING") is "1" or "true")
                 {
-                    Console.Error.WriteLine($"[load] {e.Device}: out of memory for {e.What} ({e.RequestedBytes >> 20} MiB); placing '{graph.Name}' again with {reserve >> 20} MiB reserved");
+                    Console.Error.WriteLine($"[load] {e.Device}: out of memory for {e.What} ({e.RequestedBytes >> 20} MiB; the rest lacked {lack.Shortfall >> 20} MiB, "
+                        + $"the plan left {lack.Headroom >> 20} MiB); placing '{graph.Name}' again with {reserve >> 20} MiB reserved");
                 }
 
                 placement = placement.WithReserve(reserve);
@@ -360,21 +413,65 @@ public sealed class CompiledModel : IDisposable
     /// <summary>Added to a measured shortfall (<see cref="MemoryShortfall"/>) when a graph is placed again after an out-of-memory failure.</summary>
     private const long RetryMargin = 64L << 20;
 
+    /// <summary>
+    /// What a device lacked when a compilation ran out of memory (<see cref="MemoryShortfall"/>): the bytes the rest of the plan needed beyond
+    /// its free memory (0 when that does not show a lack), and the headroom the plan thought it left there (<see cref="PlacementPlan.HeadroomPerSlot"/>).
+    /// </summary>
+    private readonly record struct MemoryLack(long Shortfall, long Headroom, IComputeDevice? Device = null);
+
+    /// <summary>
+    /// How much less memory <paramref name="device"/> has available now than when <paramref name="plan"/> was made (0 when one of its slots
+    /// has a memory limit, which the placement uses instead).
+    /// </summary>
+    private static long AvailableDrop(PlacementPlan plan, IComputeDevice device)
+    {
+        var slots = Enumerable.Range(0, plan.Slots.Count).Where(i => plan.Slots[i].Device == device).ToList();
+        if (slots.Any(i => plan.Slots[i].MemoryLimit is not null) || !slots.Any(plan.AvailablePerSlot.ContainsKey))
+        {
+            return 0;
+        }
+
+        return Math.Max(0, slots.Where(plan.AvailablePerSlot.ContainsKey).Max(i => plan.AvailablePerSlot[i]) - device.AvailableMemory);
+    }
+
     /// <summary>Per segment still to compile in <see cref="MemoryShortfall"/>: its input and output buffers, stream and launch recordings.</summary>
     private const long SegmentOverheadEstimate = 32L << 20;
 
     /// <summary>
     /// After an out-of-memory failure during <see cref="CompilePlaced"/>: how many bytes the accelerators lacked for the rest of the plan, the
     /// weights and state of the segments not compiled yet (and the streamed and sparse expert memories when they were not reached) less the
-    /// memory still free, the largest over the devices (0 when it does not show a lack).
+    /// memory still free, the largest over the devices (0 when it does not show a lack), with that device and the headroom the plan left on it.
     /// </summary>
-    private static long MemoryShortfall(PlacementPlan plan, CompileOptions options, ICompiledSegment?[] compiled, bool twinsCompiled)
+    private static MemoryLack MemoryShortfall(PlacementPlan plan, CompileOptions options, ICompiledSegment?[] compiled, bool twinsCompiled)
     {
-        long worst = 0;
+        long worst = long.MinValue;
+        long headroom = 0;
+        IComputeDevice? worstDevice = null;
         foreach (var device in plan.Slots.Where(s => s.Device.Info.Kind != DeviceKind.Cpu).Select(s => s.Device).Distinct())
         {
+            // Weights and states the compiled segments of the device hold already (one value read by several segments, e.g. a weight shared
+            // by the largest segment and a later one: 34 GiB counted twice made Hy4-flash's retry keep 38 GiB free, #585), and weights
+            // other compiled models of the source hold (shared weights), take no new memory.
             var weights = new HashSet<Models.WeightInfo>();
             var states = new HashSet<Models.StateDefinition>();
+            for (int i = 0; i < plan.Segments.Count; i++)
+            {
+                if (compiled[i] is not null && plan.Slots[plan.Segments[i].DeviceSlot].Device == device)
+                {
+                    foreach (var v in plan.Segments[i].Nodes.SelectMany(n => n.Inputs))
+                    {
+                        if (v.Weight is { } w)
+                        {
+                            weights.Add(w);
+                        }
+                        else if (v.State is { } st)
+                        {
+                            states.Add(st);
+                        }
+                    }
+                }
+            }
+
             long remaining = 0;
             for (int i = 0; i < plan.Segments.Count; i++)
             {
@@ -387,9 +484,12 @@ public sealed class CompiledModel : IDisposable
                 remaining += SegmentOverheadEstimate;
                 foreach (var v in segment.Nodes.SelectMany(n => n.Inputs))
                 {
-                    if (v.Weight is { } w && weights.Add(w))
+                    if (v.Weight is { } w)
                     {
-                        remaining += w.ByteSize;
+                        if (weights.Add(w) && options.SharedWeights?.IsResident(w) != true)
+                        {
+                            remaining += w.ByteSize;
+                        }
                     }
                     else if (v.State is { } st && states.Add(st))
                     {
@@ -406,10 +506,16 @@ public sealed class CompiledModel : IDisposable
                     .DefaultIfEmpty(0).Max();
             }
 
-            worst = Math.Max(worst, remaining - device.GetMemoryInfo().Available);
+            long lack = remaining - device.AvailableMemory;
+            if (lack > worst)
+            {
+                worst = lack;
+                worstDevice = device;
+                headroom = plan.HeadroomPerSlot.Where(kv => plan.Slots[kv.Key].Device == device).Sum(kv => kv.Value);
+            }
         }
 
-        return worst;
+        return new MemoryLack(Math.Max(0, worst), headroom, worstDevice);
     }
 
     /// <summary>
@@ -422,7 +528,7 @@ public sealed class CompiledModel : IDisposable
     /// <param name="placement">Devices, fallback, memory reserve and compile options.</param>
     /// <param name="retryOnStreamingOom">Whether a streamed compilation that runs out of memory fails the compilation.</param>
     /// <param name="shortfall">Set, when a device runs out of memory, to what the rest of the plan lacked (<see cref="MemoryShortfall"/>).</param>
-    private static CompiledModel CompilePlaced(ComputeGraph graph, PlacementOptions placement, bool retryOnStreamingOom, StrongBox<long> shortfall)
+    private static CompiledModel CompilePlaced(ComputeGraph graph, PlacementOptions placement, bool retryOnStreamingOom, StrongBox<MemoryLack> shortfall)
     {
         var ct = placement.Compile.CancellationToken;
         ct.ThrowIfCancellationRequested();
@@ -440,7 +546,9 @@ public sealed class CompiledModel : IDisposable
         placing.Complete();
         // Segments report through one combined count per stage.
         var progress = placement.Compile.Progress is { } target ? new SegmentProgress(target) : null;
-        var segmentOptions = (progress is null ? placement.Compile : placement.Compile.WithProgress(progress)).WithStateScope(new object());
+        // A scope given by the caller is another compiled model's (StateScope): this one then shares its states.
+        var scope = placement.Compile.StateScope ?? new object();
+        var segmentOptions = (progress is null ? placement.Compile : placement.Compile.WithProgress(progress)).WithStateScope(scope);
         var compiled = new ICompiledSegment[plan.Segments.Count];
         int buffers = Math.Clamp(placement.StreamBuffers, 1, 2);
         var streamed = new ICompiledSegment?[plan.Segments.Count];
@@ -487,6 +595,13 @@ public sealed class CompiledModel : IDisposable
                 c?.Dispose();
             }
 
+            if (e is DeviceOutOfMemoryException && shortfall.Value.Device is { } lacking)
+            {
+                // Memory the device still lacks with this attempt freed (other processes, driver allocations that stay) shows in the next
+                // placement's reading of the available memory: keep only the rest of the headroom free in addition.
+                shortfall.Value = shortfall.Value with { Headroom = Math.Max(0, shortfall.Value.Headroom - AvailableDrop(plan, lacking)) };
+            }
+
             throw;
         }
 
@@ -508,7 +623,11 @@ public sealed class CompiledModel : IDisposable
             }
         }
 
-        return new CompiledModel(graph, plan, placement.Compile, compiled, streamed, placement.StreamExpertsMinRows, buffers, streamBufferOf, sparse) { _warmup = warmup };
+        return new CompiledModel(graph, plan, placement.Compile, compiled, streamed, placement.StreamExpertsMinRows, buffers, streamBufferOf, sparse)
+        {
+            _warmup = warmup,
+            StateScope = scope,
+        };
     }
 
     /// <summary>The smallest <see cref="IComputeDevice.LargestWeightBuffer"/> of the placement's devices (the fallback included).</summary>
@@ -1045,8 +1164,17 @@ public sealed class CompiledModel : IDisposable
             _selectingNow[i] = SelectsExperts(i, parameters);
         }
 
+        // Decode passes skip the next-layer predictions while the expert cache holds what they select (results do not depend on them).
+        bool skipPredictions = _predictionRows is { } predictionRows && Options.DiskExperts is { } store
+            && !store.PredictsPass(predictionRows.Shape.Resolve(parameters.Symbols)[0]);
         for (int i = 0; i < _segments.Length; i++)
         {
+            if (skipPredictions && _predictionOnly[i])
+            {
+                BeginStreamingAhead(i, parameters);
+                continue;
+            }
+
             long started = _segmentTimes is null ? 0 : Stopwatch.GetTimestamp();
             if (RunSplit(i, parameters))
             {

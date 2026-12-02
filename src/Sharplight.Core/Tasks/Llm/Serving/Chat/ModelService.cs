@@ -64,7 +64,7 @@ public sealed class ModelService
     /// <param name="chatTemplate">The model's Jinja chat template (<see cref="LlmModel.ChatTemplate"/>); <see cref="ModelServiceOptions.ChatTemplate"/> overrides it.</param>
     /// <param name="options">Name and defaults; library defaults when null.</param>
     /// <param name="images">
-    /// Image prompts for a model whose engine takes media rows (<see cref="LlmModel.CreateBatchDecoder"/> with media input); null rejects image
+    /// Image prompts for a model whose engine takes media rows (<see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> with media input); null rejects image
     /// parts. The caller keeps ownership.
     /// </param>
     public ModelService(InferenceEngine engine, string? chatTemplate, ModelServiceOptions? options = null, ImagePrompts? images = null)
@@ -126,7 +126,9 @@ public sealed class ModelService
         }
 
         // A message with audio becomes text the way MiniCPM-o's chat() writes it: its parts joined by newlines, each recording as the audio marker.
-        var msgs = r.Messages.Select(t => t.Parts?.Any(p => p.Type == "audio") == true ? FlattenAudioTurn(t) : t).Select(ToMessage).ToList();
+        // Templates that render audio parts themselves (Gemma 4: <|audio|> per part) get the parts, unless they take no image parts either.
+        bool flattenAudio = recordings.Count > 0 && (_audio!.FlattensTurns || _template?.TakesImageParts != true);
+        var msgs = r.Messages.Select(t => flattenAudio && t.Parts?.Any(p => p.Type == "audio") == true ? FlattenAudioTurn(t) : t).Select(ToMessage).ToList();
         if (images.Count > 0 && _template?.TakesImageParts != true)
         {
             // A template that takes string content only (InternVL's chatml) gets the image placeholder inside the text, where the parts were (#136).
@@ -185,16 +187,19 @@ public sealed class ModelService
         };
     }
 
-    /// <summary>A turn with audio parts as one text: its parts joined by newlines, images as the tower's image token, recordings as <see cref="AudioPrompts.Placeholder"/>.</summary>
+    /// <summary>
+    /// A turn with audio parts as one text: images as the tower's image token, recordings as <see cref="AudioPrompts.Marker"/>; joined by newlines where
+    /// the layout flattens turns (MiniCPM-o's <c>chat</c>), else as they come (what a template would have written for the parts).
+    /// </summary>
     private ChatTurn FlattenAudioTurn(ChatTurn t)
     {
         var pieces = t.Parts!.Select(p => p.Type switch
         {
             "text" => p.Text ?? "",
-            "audio" => AudioPrompts.Placeholder,
+            "audio" => _audio!.Marker,
             _ => _images!.Encoder.Parameters.ImageToken,
         });
-        return t with { Content = string.Join('\n', pieces), Parts = null };
+        return t with { Content = string.Join(_audio!.FlattensTurns ? "\n" : "", pieces), Parts = null };
     }
 
     /// <summary>The samples of an audio part.</summary>
@@ -341,7 +346,12 @@ public sealed class ModelService
             }
             else
             {
-                parts = [.. ps.Select(p => p.Type == "text" ? Templating.ChatContentPart.FromText(p.Text ?? "") : Templating.ChatContentPart.Image())];
+                parts = [.. ps.Select(p => p.Type switch
+                {
+                    "text" => Templating.ChatContentPart.FromText(p.Text ?? ""),
+                    "audio" => Templating.ChatContentPart.Audio(),
+                    _ => Templating.ChatContentPart.Image(),
+                })];
             }
         }
         var calls = t.ToolCalls?.Select(c => new ChatToolCall(c.Id, c.Name, JsonClr.ParseObject(c.ArgumentsJson))).ToList();
@@ -377,6 +387,8 @@ public sealed class ModelService
             ReasoningEnd = _reasoning.End,
             ToolCallsEndReasoning = _reasoning.EndsAtToolCall,
             Harmony = _harmony,
+            // The grammar lets a JSON answer come inside a Markdown fence (#753, OutputFormat.AddChatAnswerTo).
+            StripJsonFence = (r.ResponseFormat?.IsJson ?? false) || (r.ResponseFormat is null && r.JsonMode),
         };
         return Start(template, r.N, () => new ChatOutputParser(parserOptions), cancellationToken);
     }
@@ -568,8 +580,8 @@ public sealed class ModelService
         {
             var calls = callFormat is not null && (forced || strict) ? ToolCallGrammar.Calls(b, callFormat, tools, afterStartMarker: false) : null;
             var body = forced && calls is not null ? calls
-                : calls is not null ? GrammarExpr.Choice(format!.AddTo(b), calls)
-                : format!.AddTo(b);
+                : calls is not null ? GrammarExpr.Choice(format!.AddChatAnswerTo(b), calls)
+                : format!.AddChatAnswerTo(b);
             // Gemma 4 may start a call before it closes its thought channel (#703): the reasoning then ends at the end marker or at the
             // call's start marker, whichever comes first.
             GrammarExpr Reasoning(GrammarExpr afterEnd) =>

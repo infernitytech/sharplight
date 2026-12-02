@@ -1,5 +1,7 @@
 using Sharplight.Hub;
 using Sharplight.Package;
+using Sharplight.Studio.Models;
+using Sharplight.Studio.Services.Runtime;
 using Sharplight.Studio.Services.Settings;
 using Sharplight.Vision;
 
@@ -11,11 +13,19 @@ internal sealed class ModelLibrary : IModelLibrary
 
     private readonly ModelConverter _converter;
     private readonly ISettingsService _settings;
+    private readonly Func<string, IReadOnlyDictionary<string, string>>? _findCompanions;
 
-    public ModelLibrary(ISettingsService settings, ModelConverter converter)
+    /// <param name="settings">The settings (store root, added files).</param>
+    /// <param name="converter">Converts files into packages.</param>
+    /// <param name="findCompanions">
+    /// The engine importers' companion search (<c>ModelImporterCatalog.FindCompanions</c>): a GGUF language model with a chat audio tower beside it
+    /// gets <see cref="ModelCapabilities.AudioInput"/>; null leaves that unknown until the model is loaded.
+    /// </param>
+    public ModelLibrary(ISettingsService settings, ModelConverter converter, Func<string, IReadOnlyDictionary<string, string>>? findCompanions = null)
     {
         _settings = settings;
         _converter = converter;
+        _findCompanions = findCompanions;
     }
 
     /// <inheritdoc/>
@@ -86,7 +96,7 @@ internal sealed class ModelLibrary : IModelLibrary
     /// A stored model. Size and precompiled sets come from the package itself, not the manifest, so they stay right when the package is
     /// precompiled again after the pull.
     /// </summary>
-    private static LibraryEntry FromManifest(ModelManifest manifest)
+    private LibraryEntry FromManifest(ModelManifest manifest)
     {
         var inspected = ModelInspector.Inspect(manifest.PackagePath);
         var file = new FileInfo(manifest.PackagePath);
@@ -99,7 +109,8 @@ internal sealed class ModelLibrary : IModelLibrary
             Quantization = manifest.Tag.Length == 0 ? null : manifest.Tag,
             Format = manifest.Format.ToString(),
             SizeBytes = file.Exists ? file.Length : manifest.PackageBytes,
-            Capabilities = inspected.Capabilities,
+            Capabilities = WithAudioTower(inspected, manifest.PackagePath),
+            RecognitionTasks = inspected.RecognitionTasks,
             TrainedContextLength = inspected.ContextLength,
             Kind = inspected.Kind,
             KindInferred = inspected.KindInferred,
@@ -109,7 +120,7 @@ internal sealed class ModelLibrary : IModelLibrary
         };
     }
 
-    private static LibraryEntry FromFile(string path)
+    private LibraryEntry FromFile(string path)
     {
         var inspected = ModelInspector.Inspect(path);
         bool directory = Directory.Exists(path);
@@ -125,12 +136,21 @@ internal sealed class ModelLibrary : IModelLibrary
             Architecture = inspected.Architecture,
             Format = directory ? "Directory" : System.IO.Path.GetExtension(path).TrimStart('.').ToUpperInvariant(),
             SizeBytes = size,
-            Capabilities = inspected.Capabilities,
+            Capabilities = WithAudioTower(inspected, path),
+            RecognitionTasks = inspected.RecognitionTasks,
             TrainedContextLength = inspected.ContextLength,
             Kind = inspected.Kind,
             KindInferred = inspected.KindInferred,
             AddedAt = directory ? null : File.GetLastWriteTimeUtc(path),
             Precompiled = inspected.Precompiled,
         };
+    }
+
+    /// <summary>The inspected capabilities, plus <see cref="ModelCapabilities.AudioInput"/> for a GGUF language model with a chat audio tower beside it.</summary>
+    private ModelCapabilities WithAudioTower(InspectedModel inspected, string path)
+    {
+        return _findCompanions is not null && AudioCompanion.Find(_findCompanions, path, inspected.Kind) is not null
+            ? inspected.Capabilities | ModelCapabilities.AudioInput
+            : inspected.Capabilities;
     }
 }

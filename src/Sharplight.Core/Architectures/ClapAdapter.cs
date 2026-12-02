@@ -13,12 +13,15 @@ namespace Sharplight.Architectures;
 /// </summary>
 /// <remarks>
 /// Hyper-parameters (<c>clap.*</c>): <c>sample_rate</c>, <c>clip_samples</c>, <c>fft_size</c>, <c>hop_length</c>, <c>mel_bins</c>, <c>embedding_length</c>,
-/// <c>audio.{spec_size, patch_size, window_size, embed_dim, depths, head_counts, mlp_ratio, norm_eps}</c>, <c>text.{layer_count, hidden_size, attention.head_count, norm_eps,
+/// <c>audio.{spec_size, patch_size, window_size, embed_dim, depths, head_counts, mlp_ratio, norm_eps, fusion}</c>, <c>text.{layer_count, hidden_size, attention.head_count, norm_eps,
 /// context_length, position_offset}</c>. Weights: <c>audio.batch_norm.{scale,shift}</c> (the mel batch normalization folded), <c>audio.patch_embed.{weight [dim, patch²],bias}</c>,
 /// <c>audio.patch_norm</c>, per block <c>audio.layers.{s}.blocks.{b}.</c> with <c>norm1</c>, <c>{q,k,v,o}.{weight,bias}</c>, <c>relative_bias</c> [(2w-1)², heads], <c>norm2</c>,
 /// <c>mlp.{up,down}</c>, per stage <c>audio.layers.{s}.merge_norm</c> and <c>merge.weight</c>, <c>audio.norm</c>, <c>audio.projection.{1,2}</c>; <c>text.token_embedding.weight</c>,
 /// <c>text.position_embedding.weight</c>, <c>text.token_type_embedding.weight</c>, <c>text.embedding_norm</c>, per layer <c>text.layers.{i}.</c> with <c>attention.{q,k,v,o}</c>,
 /// <c>attention_norm</c>, <c>mlp.{up,down}</c>, <c>mlp_norm</c>, then <c>text.pooler</c>, <c>text.projection.{1,2}</c>; <c>logit_scale_audio</c> and <c>logit_scale_text</c> (logarithms).
+/// With <c>audio.fusion</c> (four mel views per clip, see <see cref="AudioEmbedderGraphs.ViewsKey"/>) also <c>audio.fusion.mel_conv.{weight [dim, 3 patch²],bias}</c> (the crops'
+/// patch convolution, kernel patch × 3 patch) and the attentional feature fusion's 1 × 1 convolutions with their batch norms folded,
+/// <c>audio.fusion.{local,global}.{1,2}.{weight,bias}</c>.
 /// </remarks>
 public sealed class ClapAdapter : IModelAdapter
 {
@@ -79,7 +82,7 @@ public sealed class ClapAdapter : IModelAdapter
                     Graphs = [AudioEmbedderGraphs.AudioGraph],
                     WeightPrefixes = ["audio.", "logit_scale_audio"],
                     Config = ComponentConfig.Of((AudioEmbedderGraphs.SampleRateKey, p.SampleRate), (AudioEmbedderGraphs.ClipSamplesKey, p.ClipSamples),
-                        (AudioEmbedderGraphs.FramesKey, p.Frames), (AudioEmbedderGraphs.DimensionsKey, p.Dimensions)),
+                        (AudioEmbedderGraphs.FramesKey, p.Frames), (AudioEmbedderGraphs.DimensionsKey, p.Dimensions), (AudioEmbedderGraphs.ViewsKey, p.Views)),
                 },
                 new ModelComponent
                 {

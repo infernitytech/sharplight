@@ -318,7 +318,8 @@ public sealed partial class GraphLowerer
                       && plan.V.Shape[2] % 8 == 0 && plan.Q.Strides[0] % 2 == 0 && plan.Q.Strides[1] % 2 == 0 && plan.Q.ByteOffset % 8 == 0
                       && (!wide || (DiagnosticSwitches.NativeWideDecodeAttention && NativeWideDecodeStages(q8) >= 2));
         bool form = !plan.Full && !plan.Cross && plan.Spans is null && plan.Mask is null && plan.Selection is null && plan.Compressed is null
-                    && plan.RelativeBias is null && a.Get<float[]?>("alibi_slopes", null) is null && a.Get<float[]?>("position_bias", null) is null;
+                    && plan.RelativeBias is null && a.Get<float[]?>("alibi_slopes", null) is null && a.Get<float[]?>("position_bias", null) is null
+                    && !plan.Macros.ContainsKey("ROW_WINDOW");   // per-row windows: attention.slang's decode
         return DiagnosticSwitches.NativeDecodeAttention && DiagnosticSwitches.NativeAttention > 0 && _opt.Has(DeviceFeatures.NativeAttention)
                && _compiler.CompilesCuda(_opt.Target) && shapes && form;
     }
@@ -374,7 +375,7 @@ public sealed partial class GraphLowerer
         var macros = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var name in (string[])["HQ", "HKV", "D", "VRS", "QS0", "QS1", "SCALE", "WINDOW", "CHUNK", "HAS_SOFTCAP", "SOFTCAP", "HAS_SINKS",
                      "MULTI_SEQ", "SLOT_CTX", "PAGED", "PAGE_BS", "PAGE_MB", "RT_N_PAST", "MIX_RUN", "HPW", "DEC_BC", "DEC_MIN_KEYS", "DEC_MAX_SPLITS",
-                     "DEC_TARGET_WG", "DEC_INVARIANT_ROWS", "DEC_SPLIT_ROWS"])
+                     "DEC_TARGET_WG", "DEC_INVARIANT_ROWS", "DEC_SPLIT_ROWS", "DEC_ONE_RANGE_WG"])
         {
             if (decodeMacros.TryGetValue(name, out var value))
             {

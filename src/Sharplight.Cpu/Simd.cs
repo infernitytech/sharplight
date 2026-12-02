@@ -189,6 +189,48 @@ internal static unsafe partial class Simd
             var c1 = a0;
             var c2 = a0;
             var c3 = a0;
+            // Second accumulators for the upper 16 values of each 32-value step, exactly as Dot4 sums: every token's results are
+            // bit-identical to Dot4's, so a row's product does not depend on whether it ran in a pair (#916; callers pair rows and run an
+            // odd one through Dot4).
+            var b0 = a0;
+            var b1 = a0;
+            var b2 = a0;
+            var b3 = a0;
+            var d0 = a0;
+            var d1 = a0;
+            var d2 = a0;
+            var d3 = a0;
+            for (; i + 32 <= n; i += 32)
+            {
+                var xa = Vector512.Load(x0 + i);
+                var xb = Vector512.Load(x1 + i);
+                var v0 = Vector512.Load(w0 + i);
+                var v1 = Vector512.Load(w1 + i);
+                var v2 = Vector512.Load(w2 + i);
+                var v3 = Vector512.Load(w3 + i);
+                a0 = Vector512.FusedMultiplyAdd(v0, xa, a0);
+                c0 = Vector512.FusedMultiplyAdd(v0, xb, c0);
+                a1 = Vector512.FusedMultiplyAdd(v1, xa, a1);
+                c1 = Vector512.FusedMultiplyAdd(v1, xb, c1);
+                a2 = Vector512.FusedMultiplyAdd(v2, xa, a2);
+                c2 = Vector512.FusedMultiplyAdd(v2, xb, c2);
+                a3 = Vector512.FusedMultiplyAdd(v3, xa, a3);
+                c3 = Vector512.FusedMultiplyAdd(v3, xb, c3);
+                var xa2 = Vector512.Load(x0 + i + 16);
+                var xb2 = Vector512.Load(x1 + i + 16);
+                var u0 = Vector512.Load(w0 + i + 16);
+                var u1 = Vector512.Load(w1 + i + 16);
+                var u2 = Vector512.Load(w2 + i + 16);
+                var u3 = Vector512.Load(w3 + i + 16);
+                b0 = Vector512.FusedMultiplyAdd(u0, xa2, b0);
+                d0 = Vector512.FusedMultiplyAdd(u0, xb2, d0);
+                b1 = Vector512.FusedMultiplyAdd(u1, xa2, b1);
+                d1 = Vector512.FusedMultiplyAdd(u1, xb2, d1);
+                b2 = Vector512.FusedMultiplyAdd(u2, xa2, b2);
+                d2 = Vector512.FusedMultiplyAdd(u2, xb2, d2);
+                b3 = Vector512.FusedMultiplyAdd(u3, xa2, b3);
+                d3 = Vector512.FusedMultiplyAdd(u3, xb2, d3);
+            }
             for (; i + 16 <= n; i += 16)
             {
                 var xa = Vector512.Load(x0 + i);
@@ -206,14 +248,14 @@ internal static unsafe partial class Simd
                 a3 = Vector512.FusedMultiplyAdd(v3, xa, a3);
                 c3 = Vector512.FusedMultiplyAdd(v3, xb, c3);
             }
-            res[0] = Vector512.Sum(a0);
-            res[1] = Vector512.Sum(a1);
-            res[2] = Vector512.Sum(a2);
-            res[3] = Vector512.Sum(a3);
-            res[4] = Vector512.Sum(c0);
-            res[5] = Vector512.Sum(c1);
-            res[6] = Vector512.Sum(c2);
-            res[7] = Vector512.Sum(c3);
+            res[0] = Vector512.Sum(a0 + b0);
+            res[1] = Vector512.Sum(a1 + b1);
+            res[2] = Vector512.Sum(a2 + b2);
+            res[3] = Vector512.Sum(a3 + b3);
+            res[4] = Vector512.Sum(c0 + d0);
+            res[5] = Vector512.Sum(c1 + d1);
+            res[6] = Vector512.Sum(c2 + d2);
+            res[7] = Vector512.Sum(c3 + d3);
         }
         else if (CpuIsa.Use256)
         {

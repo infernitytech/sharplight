@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Sharplight.Metal;
 using Sharplight.Runtime;
 using Sharplight.Tensors;
 
@@ -96,6 +97,46 @@ public sealed class MatMulTests
         Diff.Check("MatMul.exact8." + fmt, tg.B.Build(), new Step(t, 0, (x, Rnd.ExactInt8((long)t * K, 5))), atol: 2e-3, rtol: 1e-3, what: $"T={t}");
     }
 
+    public static IEnumerable<object[]> FewRowCases()
+        => from c in new (string Fmt, int N, int K, bool Dual)[]
+            {
+                ("q4_k", 200, 1024, false), ("q4_k", 200, 1024, true), ("q6_k", 2056, 2048, false), ("q5_k", 72, 512, false),
+                ("q8_0", 136, 1024, true), ("q4_0", 8200, 256, false), ("f16", 96, 576, false), ("f32", 40, 64, true),
+                ("q4_k", 72, 8192, true),
+            }
+           from t in new[] { 3, 4, 5, 8, 9, 12, 16 }
+           select new object[] { c.Fmt, c.N, c.K, c.Dual, t };
+
+    /// <summary>
+    /// 3-16 rows with activations every path represents exactly (Metal: the few-row MMA kernel <c>matvec_mma</c>, #825, with two 8-row x tiles
+    /// from 9 rows, #907; elsewhere the matvecs / skinny GEMMs): f32-tight against the CPU. 9-16 rows only on Metal: the other providers' GEMMs
+    /// there (and Metal's from 17) read weights rounded to f16. Weight rows that fill no whole 8-row tile or workgroup (N = 200, 2056, 8200),
+    /// pairs (gate / up with SiLU), K of one to a few 64-weight chunks per SIMD-group, and K = 8192 (8-16 chunks per SIMD-group: matvec_mma
+    /// must not carry its MMA accumulator across chunks, #907).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(FewRowCases))]
+    public void FewRowsExactActivations(string fmt, int n, int k, bool dual, int t)
+    {
+        Gpu.Require();
+        if (t > 8 && Gpu.Device!.Info.Provider != MetalProvider.ProviderName)
+        {
+            Assert.Skip("9-16 rows are f32-exact on Metal's matvec_mma only.");
+        }
+
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, k);
+        var y = tg.B.MatMul(x, tg.RandW("w", DataType.Get(fmt), 1f, n, k));
+        if (dual)
+        {
+            y = tg.B.Mul(tg.B.Silu(y), tg.B.MatMul(x, tg.RandW("w2", DataType.Get(fmt), 1f, n, k)));
+        }
+
+        tg.B.Output("y", y);
+        Diff.Check($"MatMul.fewrows.{fmt}{(dual ? ".dual" : "")}", tg.B.Build(), new Step(t, 0, (x, Rnd.ExactInt8((long)t * k, 11))), atol: 2e-3, rtol: 1e-3,
+            what: $"N={n} K={k} T={t}");
+    }
+
     public static IEnumerable<object[]> UnalignedRowCases()
         => from fmt in new[] { "q8_0", "q4_0", "q5_0", "iq4_nl", "mxfp4", "q4z_g32", "q8z_g32" } from k in new[] { 32, 96, 160 } from t in new[] { 1, 2, 3, 5, 8 } select new object[] { fmt, k, t };
 
@@ -122,12 +163,17 @@ public sealed class MatMulTests
     /// the SMs run stream-K (the last waves' K steps shared evenly by every SM's block, the partial sums of a tile split between blocks
     /// added by the block holding its first K step), against the CPU oracle with activations that f16 represents exactly: 128 rows
     /// (64 x 256 tiles, each split across two or three blocks), 300 rows of 5,120 outputs (64 x 256 tiles, a partial last token tile) and 258 rows
-    /// of 8,448 outputs (64 x 256 tiles, a full wave walked tile by tile first).
+    /// of 8,448 outputs (64 x 256 tiles, a full wave walked tile by tile first). Long K over few tiles runs on fewer blocks than SMs, about
+    /// √(K / 64) per tile (#559): 138 rows of 3,072 → 768, 200 rows of 4,096 → 1,024 and 275 rows of 768 → 768 (128 x 128 tiles, 3-8
+    /// blocks adding their partial sums per tile on the RTX PRO 6000).
     /// </summary>
     [Theory]
     [InlineData(128, 4096, 4096)]
     [InlineData(300, 5120, 2880)]
     [InlineData(258, 8448, 1024)]
+    [InlineData(138, 768, 3072)]
+    [InlineData(200, 1024, 4096)]
+    [InlineData(275, 768, 768)]
     public void StreamKTiles(int t, int n, int k)
     {
         Gpu.Require();

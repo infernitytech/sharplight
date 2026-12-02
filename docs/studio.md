@@ -35,7 +35,7 @@ entries; where a page is ambiguous it goes with its output:
 | **Text** | Chat; Search; Classify | text generation (also vision-language chat with images); embeddings, SPLADE (sparse) and ColBERT (multi-vector) models, rerankers; text, zero-shot and token classification |
 | **Images** | Generate (Image: generation and editing); Vision | image generation; classification, image embedding, detection, segmentation, depth, OCR, upscaling |
 | **Video** | Generate (Video); Enhance | video generation; video enhancement (SeedVR2, also enlarges images) |
-| **Audio** | Transcribe; Speak; Music & tools (Audio) | speech recognition; speech synthesis; music and audio generation, source separation, audio tagging, codecs, voice activity |
+| **Audio** | Transcribe; Speak; Converse; Music & tools (Audio) | speech recognition; speech synthesis; speech to speech (Moshi); music and audio generation, source separation, audio tagging, codecs, voice activity |
 | **Data** | Time series | time series forecasting (Chronos, Chronos-Bolt, TimesFM, Moirai) |
 | **Models** | Library, Discover, Downloads, Loaded, Storage (the tabs of the Models page); Tasks | |
 
@@ -68,11 +68,20 @@ About dialog through the same command.
 lists) and reasoning is collapsible. You can regenerate an answer, edit a question (both create versions you can page through),
 stop a generation, and set the system prompt, sampling, presets and thinking per conversation. Every conversation keeps its own
 model. Switching it mid-conversation applies to the next answer. Conversations keep generating in the background, so two chats on
-different models run at the same time. Images and documents can be attached by drag and drop, paste or the file picker:
+different models run at the same time. Images, recordings and documents can be attached by drag and drop, paste or the file picker:
 - Images need a model with the **Vision** badge; the others refuse them with an explanation. Image conversations run on the model's
   batching engine like text ones: they are batched with every other request of the model (chat and API), their images are encoded once
   and reused by content (a follow-up question about the same picture takes its KV blocks from the prefix cache), and the vision
   encoder is loaded with the model and counted in its memory.
+- Recordings (WAV files, or the composer's *Record* button, which records the microphone into an attachment) need a model with
+  the **Audio** badge: a chat model whose audio tower the engine runs (MiniCPM-o 4.5 with openbmb's audio GGUF, model-support
+  section 7 "MiniCPM-o audio chat"). The file picker offers WAV files and *Record* appears only for such a model; with any other
+  model a WAV file is refused with an explanation. A recording shows as a chip with its name and length, is sent to the model as an
+  audio part (`ChatPart.FromAudio`, after the message text as in MiniCPM-o's `chat`) and is stored with the conversation. The library finds the audio tower
+  beside a GGUF language model the way the engine's GGUF importer does (an `audio/` folder or a `*audio*.gguf` file, the `audio`
+  companion), shows the **Audio** badge before the model is loaded, lists the tower in the load panel and loads it as the model's
+  `audio` auxiliary file; Discover marks variants that download one, and a standalone audio tower GGUF is judged a projector,
+  not a model.
 - Documents (PDF, DOCX, HTML, text and code) are extracted to text and trimmed to the context window.
 
 *Voice and pictures.* Resident models of other kinds extend the chat; the *Voice and pictures* card of the chat settings picks which
@@ -97,10 +106,10 @@ is chosen when it loads).
 resident text embedding model (the index is stored and updated incrementally), then search by meaning, keywords or both, and *Ask* a
 chat model to answer from the passages with citations. Reads PDF, Word, PowerPoint, Excel, Markdown, HTML, text and source files.
 
-**Tasks.** One card per model kind (text generation, speech to text, text to speech, image generation, video generation, image
+**Tasks.** One card per model kind (text generation, speech to text, text to speech, speech to speech, image generation, video generation, image
 classification, object detection, segmentation, depth estimation, OCR, upscaling, audio, embeddings, time series, 3D, bio,
 robotics) with the number of library and resident models of that kind. The engine runs text generation (the chat page), speech to
-text (Transcribe), text to speech (Speak), image generation (Image), the image models (classification, embedding, object detection,
+text (Transcribe), text to speech (Speak), speech to speech (Converse), image generation (Image), the image models (classification, embedding, object detection,
 depth estimation, segmentation, OCR, upscaling: Vision), time series forecasting (Time series), 3D (image to mesh with TripoSR or Hunyuan3D, multi-view reconstruction with VGGT; *Images* →
 *3D*) and embeddings today. The cards of the runnable kinds open their page; the other kinds say
 *Not yet supported* and their buttons lead to the library filtered to that kind and to Discover filtered to that model type. When
@@ -194,6 +203,18 @@ the engine gains a kind, its card opens a page of its own, built from the shared
     artifacts (the lean file is stripped and compacted). *Add model ▾* → *Import .slm package…* / *Import folder…* and dropping files or folders on the library read each
     package with the package reader first (a folder is searched two levels deep); valid ones are listed with their size and, after confirming,
     copied into the model store (`imported/<name>`) and registered, broken or non-package files are reported with the reason and never added.
+  - **Fragmented files (#946, macOS and Linux).** A model file written while its disk was nearly full can lie in hundreds of thousands of
+    small pieces and then loads several times slower than the disk allows (docs/macos.md "Cold loads of large packages"). After every listing
+    the library counts the pieces of each model's large files in the background (`IModelMaintenance.FindFragmentedAsync` over
+    `ModelFileFragmentation`, ≤ 250 ms per file, cached per path while length and write time stay the same) and gives fragmented models a
+    *Fragmented: loads slowly* badge and a notice with **Defragment (copy)…** (also in the card's context menu). Loading such a model shows a
+    banner on every page (*Show in library* / *Dismiss*), and the package inspector shows the notice with the same action. Defragment asks
+    first, then copies each fragmented file to `<file>.defrag-tmp` beside it with plain stream reads and writes into a file preallocated at
+    full length (never `File.Copy`: on APFS .NET's `File.Copy` clones, and the clone keeps every piece), flushes it to the disk and renames it
+    over the original (atomic; permissions kept). It needs the file's size free on the volume, refuses a resident model (its file is mapped;
+    the question offers *Unload*) or one being precompiled, and leaves the original untouched when cancelled or failing. The status line says
+    what changed, e.g. the #932 Llama-3.1-8B Q4_K_M file on the Mac mini: 581,235 pieces of 8 KiB → 19 pieces in 10 s (`File.Copy`: 0 ms,
+    still 581,235). Tests: `FragmentationTests` (fake measurement through `IFragmentationProbe`).
 
 ![Discover](images/studio/studio-discover.png)
 
@@ -464,6 +485,7 @@ Anthropic endpoints switched on or off separately.
   | Text generation | `/v1/chat/completions`, `/v1/completions` (OpenAI), `/v1/messages`, `/v1/messages/count_tokens` (Anthropic) |
   | Speech to text | `POST /v1/audio/transcriptions`, `POST /v1/audio/translations` (multipart WAV upload, `json`, `text`, `srt`, `vtt` or `verbose_json`) |
   | Text to speech | `POST /v1/audio/speech` (`{"model", "input", "voice", "speed", "instructions", "response_format"}`; `instructions` describes the voice or the style for models that take one (VoxCPM2, OmniVoice, CosyVoice 3); `wav`, or `pcm` streamed while it is generated) |
+  | Speech to speech | `/v1/audio/conversation` (Moshi: `POST` a WAV, the reply as JSON with text, words and base64 WAV or as `wav`; `GET` with a WebSocket for a live conversation, see docs/api-overview.md) |
   | Image generation | `POST /v1/images/generations` (`prompt`, `n`, `size`, `steps`, `guidance_scale`, `seed`, `sampler`; base64 PNG) |
   | Embeddings | `POST /v1/embeddings` |
   | Reranking | `POST /v1/rerank` (also `/v2/rerank`, `/rerank`) for a reranking model on the host; Studio cannot load one yet |
@@ -492,7 +514,7 @@ and the recent requests. A live strip shows decode throughput, CPU, engine activ
 **Settings.** The page is split into tabs, the last one used is remembered, and *Check for Updates…* and the "Storage settings"
 button open *Updates* and *Storage*:
 *General* (appearance, audio devices, new-chat defaults), *Storage*, *Models* (model store, Hugging Face token, download and
-compilation-cache options), *Engine* (load defaults, residency, device features), *Updates* and *Data and about*.
+compilation-cache options), *Engine* (load defaults, residency, device features), *Coding tools*, *Updates* and *Data and about*.
 - Theme (dark, light, system) and accent palette.
 - Storage: where Studio and the engine keep everything they write (settings, history and outputs, models, compiled kernels,
   caches, logs). **Portable** (a `data` folder next to the AppImage, the install folder or the app bundle), **System folders**
@@ -533,6 +555,25 @@ compilation-cache options), *Engine* (load defaults, residency, device features)
   not saved, or logged and skipped at startup.
 - **Reduced precision** (off by default) opts in to faster f16 kernel paths where the default keeps near-f32 accuracy. Outputs may
   differ slightly.
+
+- **Coding tools** (#1003): points command-line coding agents at a model in Studio, for first steps with local models without
+  editing their settings by hand. Pick the model (the loaded text generation models are offered; any id the server answers works,
+  e.g. a library model with on-demand loading), then *Use Studio* on a tool; the server is started when it is stopped. Connecting
+  again (*Update*) applies a changed model, address or key. Start a new session of the tool afterwards.
+
+  | Tool | File edited | What is set |
+  |---|---|---|
+  | Claude Code | `~/.claude/settings.json` (`$CLAUDE_CONFIG_DIR`) | `env`: `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` (the server's key, or a placeholder), `ANTHROPIC_MODEL` and the opus / sonnet / haiku / small-fast / subagent model variables; an `ANTHROPIC_API_KEY` there is removed while connected |
+  | Codex CLI | `~/.codex/config.toml` (`$CODEX_HOME`) | `model`, `model_provider = "sharplight-studio"` and `[model_providers.sharplight-studio]` (`base_url` …`/v1`, `wire_api = "chat"`, an `Authorization` header when the server has a key) |
+  | OpenCode | `~/.config/opencode/opencode.json` (`$XDG_CONFIG_HOME`) | `model = "sharplight-studio/<id>"` and `provider.sharplight-studio` (`@ai-sdk/openai-compatible`) |
+
+  Only those keys are touched; everything else in the files stays (TOML is edited line by line; JSON files with comments are refused).
+  The values found before the first connection are recorded in `coding-tools.json` in Studio's data folder before a file is changed, and
+  a copy of each file as it was is kept in `coding-tools/` beside it. *Reset* (per tool) and *Reset all now* put the original values back,
+  except keys someone changed since (those stay), and delete a file Studio created when nothing else was added to it. With *Reset the
+  tools' settings when Studio closes* (on by default) that happens when Studio quits, and at the next start when it did not quit normally.
+  Environment variables set in the shell (e.g. `ANTHROPIC_API_KEY`) still apply. Coding agents send long prompts (Claude Code's is about
+  20,000 tokens with its tools): load the model with a context of 32k tokens or more and prefer a model trained for tool calls.
 
 ![Settings: Engine tab](images/studio/studio-settings.png)
 
@@ -611,6 +652,15 @@ handy-computer repositories, whisper.cpp files published as `.gguf`, `.slm`) and
 files (Hugging Face tensor names with the tokenizer in a separate file) are refused on load with a message that says to use the
 whisper.cpp or transcribe.cpp files of the same model.
 
+*Live* mode (#960; the *File* / *Live* switch on the input card) transcribes the microphone while it runs, through
+`ISpeechRecognizer.TranscribeLiveAsync` (model-support section 13 "Live transcription"): *Start listening* opens a capture stream at the model's
+rate (`IAudioRecorder.StartStream`, as on Converse), the confirmed text (final updates) grows in the result card with the unconfirmed tail
+(the latest partial update) greyed after it, and the status line shows the audio heard and the latency of the last update (audio received
+when it was made less the end of its text). *Stop* ends the input: the recognizer confirms the rest, and the run is kept like a file run
+(segments = the final updates, `.txt` / `.srt` / `.vtt` / `transcript.json`, average and worst latency in the summary). Natively streaming
+models (Kyutai STT) step their frames; every other recognizer (Whisper, Parakeet, ...) re-decodes the unconfirmed audio once per
+*Live update interval* (parameter, 1 s by default) and confirms what two passes agree on.
+
 ![Transcribe](images/studio/studio-transcribe.png)
 
 **Speak** (text to speech, `ISpeechSynthesizer`). Type the text, optionally choose a voice (the choice appears when the model offers
@@ -637,6 +687,24 @@ What the page offers follows what the chosen model's client says it can do (`Spe
 
 ![Speak](images/studio/studio-speak.png)
 
+**Converse** (speech to speech, `ISpeechConversation`, #871). A spoken conversation with a full-duplex model (Kyutai's Moshi, `kyutai/moshiko-pytorch-bf16`; Discover
+lists such repositories under *Speech to speech*: the `moshi` library without a pipeline tag, `ModelTask.SpeechToSpeech`). Two modes:
+
+- *Live*: *Start talking* opens the microphone at the model's rate (`IAudioRecorder.StartStream` → `IAudioStream`, the input device of the settings) and streams
+  it into `ConverseAsync`; the model's audio plays as it arrives (one output stream, `IAudioPlayer.PlayStreamAsync`) and its words appear as a running
+  transcript. *Stop talking* ends the input; the model then listens to *Listen after* seconds of silence for its reply, and the run ends. Use headphones:
+  the model otherwise hears itself.
+- *Recording*: choose, drop or record a clip; *Respond* sends it to `RespondAsync` and shows the whole reply.
+
+The reply plays in the page's player, saves as WAV (*Save as WAV*) and its text with the time of every piece (*Save text*); a run keeps `reply.wav`,
+`transcript.txt` and the user's audio `input.wav` in the outputs. Parameters: the model's own sampling (Moshi: audio temperature 0.8 / top-k 250, text 0.7 / 25)
+or audio / text temperature and top-k of your own (top-p 1), a seed (repeatable replies to a clip), *Listen after* and *Frames per update* (`ChunkFrames`,
+80 ms each: fewer means less delay before you hear the reply and more decoder runs; presets *Balanced* 4, *Low latency* 1, *Less overhead* 10).
+
+The page says when the device cannot keep up: live, an update that arrives more than one update's audio plus 1 s after the end of the audio it holds
+(`ConversePageViewModel.IsBehind`) shows a warning with the worst lag; a clip whose reply took longer to compute than it lasts does too (its run lists
+`behind`). Moshi needs about 17 GB of GPU memory (bf16) and runs ~24 ms per 80 ms frame on an RTX PRO 4500 (CUDA); on the CPU it is far from real time.
+
 **Transcribe and speakers.** A model that tells speakers apart (VibeVoice-ASR) returns segments with `TranscriptionSegment.Speaker`. The page then
 shows a coloured speaker badge on every segment (one colour per speaker, in the order they first speak), a line "2 speakers: Speaker 0, Speaker 1"
 under the transcript, and the exports carry the speakers: `.txt` has one line per turn (consecutive segments of the same speaker joined) that starts with
@@ -648,7 +716,8 @@ chosen model. In the music mode, a diffusion model (ACE-Step 1.5 turbo, kind `au
 such as `[verse]` and `[chorus]`; empty is an instrumental) next to the prompt, and the parameters *Duration* (limited by the model's `MaxDuration`),
 *Seed*, *Steps* and *Shift* (0 uses the model's own values: 8 steps for turbo), and *Lyrics language*. *Guidance* is shown only for models that are not
 distilled (an id with `turbo` hides it), and the token-sampling controls (*Greedy*, *Temperature*, *Top-k*) belong to MusicGen only and are hidden. The
-lyrics are kept in the run's history. The library recognizes the ACE-Step checkpoint folder, which has no `config.json` of its own: a folder with an
+lyrics are kept in the run's history. MusicGen melody models (an id with `melody`, #862) show the audio input in the music mode too: a chosen file is the
+reference melody the music follows (`MusicGenerationRequest.Melody`, when the generator's `AcceptsMelody`); without one they generate from the prompt alone. The library recognizes the ACE-Step checkpoint folder, which has no `config.json` of its own: a folder with an
 `acestep-v15-*` transformer folder (with its `config.json`), a `vae` folder and a `Qwen3-Embedding*` text-encoder folder is an audio-generation model
 (`ModelInspector.IsAceStepFolder`); a `config.json` with `model_type` `vibevoice` is speech synthesis, or speech recognition when its architecture names
 ASR, and `csm`, `omnivoice` and `dia` (also the original Dia checkpoint's `config.json`, which has no `model_type` but a `data` section with the delay pattern) are speech synthesis.
@@ -818,14 +887,17 @@ nearest 4x *Results* passages (at least 20) from the index (from the chosen mode
 (a cross-encoder reads both together; ColBERT scores by MaxSim, truncating each passage to its document length) and lists the best of
 them by the reranker's score; the run records the reranker in its metadata. The same model answers `/v1/rerank` (also `/v2/rerank`, `/rerank`) of the embedded server.
 
-**Classify** (kinds `text-classification`, `zero-shot-classification` and `token-classification`; `ITextClassifier`, `IZeroShotTextClassifier`,
-`ITokenClassifier`; *Text* → *Classify*). One page, the mode follows the loaded model's kind. The input is a text box. *Text classification*
+**Classify** (kinds `text-classification`, `zero-shot-classification`, `token-classification` and `entity-extraction`; `ITextClassifier`, `IZeroShotTextClassifier`,
+`ITokenClassifier`, `IEntityExtractor`; *Text* → *Classify*). One page, the mode follows the loaded model's kind. The input is a text box. *Text classification*
 (sentiment, topic, emotion models) lists the labels of the model's head, best first, as score bars (*Labels shown* and *Scoring*: Auto, Softmax,
 Sigmoid or None). An NLI model (*zero-shot*; a label starting with "entail") shows a box for candidate labels (comma or line separated) and the
 *Hypothesis template* (`{}` stands for the label) and *Multi-label* parameters; without candidates it classifies with the labels of its own head.
 *Token classification* (NER, part-of-speech) shows the text with its entities highlighted in the color of their label, a list of them (label,
-text, confidence, character range) and an *Aggregation* choice (None, Simple, First, Average, Max). Results are kept in the run history, copy to
-the clipboard and export as JSON.
+text, confidence, character range) and an *Aggregation* choice (None, Simple, First, Average, Max). *Entity extraction* (GLiNER, #833: the library
+recognizes a `gliner_config.json` folder or a package with the `extract_entities` graph; the verified catalog has gliner small / medium / large / multi v2.1)
+shows an *Entity types* box (any words, comma or line separated; "person, organization, location, date" at first) and the *Threshold*, *Nested entities*
+and *Several types per span* parameters, and highlights the entities like token classification (a nested entity inside another one is listed, not
+highlighted). Results are kept in the run history (with the entity types), copy to the clipboard and export as JSON.
 
 **Time series** (forecasting, `time-series`, `ITimeSeriesForecaster`; Chronos, Chronos-Bolt, TimesFM and Moirai). The input is a CSV, TSV or semicolon-separated file (choose, or drop it on the page). Its numeric
 columns are the series (empty or non-numeric cells are missing values); a leading column of dates is the time axis. *Column* picks the series to forecast (the first numeric column
@@ -874,6 +946,16 @@ hint under *Generate* says when there are too many). The first image is the firs
 out of the point cloud, default 50 %), *Points from* (*Depth + cameras*, VGGT's more accurate branch, or the *Point map*) and *Fit views* (*Crop* to the
 model's width, or *Pad* to a square with white) apply. The run sends `MeshGenerationRequest.Images`, records `views` and every file name as its input,
 and shows and keeps the coloured point cloud like a mesh (`mesh.ply` / `mesh.glb`).
+Point tracks (#810): models with a tracking head (VGGT, `MeshGeneratorCapabilities.MaxTrackQueries` > 0; VGGT-1B tracks up to 4096 points, packages
+imported before #448 have no `track_head.*` weights and say 0) show *Track points* under the views: the first view at a larger size, where a click adds a
+point to follow and a right-click (or Ctrl+click) removes the nearest one; *Place grid* replaces them by an even 3 × 3 to 16 × 16 grid, *Clear points*
+removes them, and a new first image drops them. With points and at least one further view, *Generate* runs `ISceneReconstructor.ReconstructAsync`
+with `MeshGenerationRequest.TrackQueries` (pixels of the first image) and the result card gains *Tracks*: every view with each point drawn where the model
+followed it (`TrackedPoints.ImagePositions`), one colour per point in all views, faded where its visibility is below 0.5 (hidden or out of frame there)
+and as a dashed ring where its confidence is below 0.3 (the tracker is chaotic there, docs/model-support.md section 42 "Tracking"); the caption counts
+the visible and unsure points per view. The viewer marks the points in the scene: their first-view position unprojected with that view's depth and camera
+(or read from its point map with *Points from: Point map*). The run records `track points` (input) and `tracked` (per-view counts); the tracks are not
+kept in the history, a restored run shows the point cloud alone.
 Multi-view shape models (Hunyuan3D-2mv, #457; the model line says *1 to 4 views of an object to mesh*) take the same *Add views…* blocks, but as the object's
 other sides: the main image is the front and the further views are labelled *Left*, *Back*, *Right* in that order (the object turned a quarter further each
 time; the request's `MeshGenerationRequest.Sides`). They keep the mesh and diffusion settings; with *Remove background* on, each view file's own transparency
@@ -902,7 +984,12 @@ JPEG, WebP, BMP and GIF through the platform's decoders).
   *Output* option also offers *Instances* (objects with their masks and boxes, shown like a detection with the *Score threshold* slider) and
   *Panoptic* (every object and region its own segment, colored per segment with dark borders; the legend lists the segments by image share and score).
   Other models give classes only (a notice says so).
-- *OCR* (TrOCR, text recognition of a line of text) shows the recognized text, which can be selected and copied.
+- *OCR* (TrOCR, text recognition of a line of text) shows the recognized text, which can be selected and copied. Decoder-only OCR models
+  (GLM-OCR, GOT-OCR 2.0) are chat models that also read text (`recognition.tasks` in their metadata, `ModelCapabilities.TextRecognition`): once loaded
+  they appear in the Vision picker as well as in Chat, and the *Task* option lists their tasks (GLM-OCR: text / formula / table, GOT-OCR: text / format;
+  a sleeping model's list fills on its first run). A recognition is a greedy chat request (the image, then the task's prompt) on the model's batching
+  engine (`EngineLoadedModel.AcquireClientAsync<ITextRecognizer>` → `EngineChatTextRecognizer`), so it needs no second session or vision encoder
+  and runs beside chats; raise *Most tokens* (up to 8192) for whole pages (#803).
 - *Upscaling* (Real-ESRGAN) shows the original and the enlarged image with a comparison slider (original left of the divider,
   upscaled right of it). Large images are cut into overlapping tiles that are blended; the *Tile size* and *Tile padding* options
   trade memory against seams, and the run reports the progress per tile. *Export PNG* writes the upscaled image.
@@ -1220,7 +1307,9 @@ versions kept them.
   generated corpus in seven formats;
 - the shared inference blocks (presets saved as JSON and restored, the run queue's one-run-per-model order and cancellation, history and
   gallery persistence with open, export and delete) and the Transcribe and Speak pages over fake task clients (streamed segments, `.txt` /
-  `.srt` / `.vtt` export, cancel and failure, microphone, voices, streaming playback, no-player fallback);
+  `.srt` / `.vtt` export, cancel and failure, microphone, voices, streaming playback, no-player fallback); the Converse page (`ConversePageTests`, over
+  `Fakes/FakeSpeechConversation` and the fake microphone stream `Fakes/FakeAudioStream`: live streaming and playback, stop talking, the kept files,
+  the lag warning of a slow device, a clip with own sampling restored from the history, failures and a missing microphone);
 - a headless render of every page that fails on binding errors;
 - `NavigationTests`: every runnable kind opens its page under the expected group and expands it, every page is listed once, the Models tabs
   follow the tab strip, collapsed groups and the folded rail are remembered, and the headless window shows the groups (wide) or the rail

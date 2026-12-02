@@ -12,7 +12,9 @@ internal static partial class NativeHeap
 
     /// <summary>
     /// Linux: glibc's <c>malloc_trim(0)</c>; macOS: <c>malloc_zone_pressure_relief(NULL, 0)</c> (every zone); Windows: the CRT's
-    /// <c>_heapmin()</c>. A no-op where the call does not exist (musl, other systems).
+    /// <c>_heapmin()</c>. A no-op where the call does not exist (musl, other systems). macOS's xzone malloc (the default of current
+    /// releases) returns nothing to it: freed spans wait in the kernel's deferred-reclaim ring until memory runs short, unless the
+    /// process started with <c>MallocSpaceEfficient=1</c> (#809).
     /// </summary>
     public static void Trim()
     {

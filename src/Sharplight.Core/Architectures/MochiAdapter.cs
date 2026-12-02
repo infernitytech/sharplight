@@ -160,12 +160,13 @@ public sealed class MochiAdapter : IModelAdapter
                     Role = ModelComponentRoles.Vae,
                     Graphs = vaeGraphs,
                     WeightPrefixes = ["vae."],
-                    Config = new ComponentConfigBuilder()
-                        .Add(DiffusionConfigKeys.LatentChannels, latentChannels)
-                        .Add(DiffusionConfigKeys.Downscale, spatial)
-                        .Add(VideoConfigKeys.TemporalDownscale, temporal)
-                        .Add(VideoConfigKeys.DecodeChunkFrames, MochiVaeGraphBuilder.ChunkFrames)
-                        .Build(),
+                    Config = VideoLatentRgbFactors.AddTo(
+                        new ComponentConfigBuilder()
+                            .Add(DiffusionConfigKeys.LatentChannels, latentChannels)
+                            .Add(DiffusionConfigKeys.Downscale, spatial)
+                            .Add(VideoConfigKeys.TemporalDownscale, temporal)
+                            .Add(VideoConfigKeys.DecodeChunkFrames, MochiVaeGraphBuilder.ChunkFrames),
+                        src, Prefix + "vae.", VideoLatentRgbFactors.Mochi, latentChannels).Build(),
                 },
                 new ModelComponent
                 {

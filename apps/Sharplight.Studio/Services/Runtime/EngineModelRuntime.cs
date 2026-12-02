@@ -402,7 +402,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
                     ModelKindCatalog.Reranker => CreateRetrievalLoader(request, device, task, Sharplight.Models.ModelKinds.TextReranking),
                     Sharplight.Models.ModelKinds.MultiVectorEmbedding or Sharplight.Models.ModelKinds.SparseEmbedding
                         or Sharplight.Models.ModelKinds.TextClassification or Sharplight.Models.ModelKinds.ZeroShotClassification
-                        or Sharplight.Models.ModelKinds.TokenClassification => CreateRetrievalLoader(request, device, task, request.Kind),
+                        or Sharplight.Models.ModelKinds.TokenClassification or Sharplight.Models.ModelKinds.EntityExtraction => CreateRetrievalLoader(request, device, task, request.Kind),
                     _ => CreateTaskLoader(request, device, task),
                 }, task.OnInstanceLoaded),
                 Pinned = pinned,
@@ -448,7 +448,8 @@ internal sealed class EngineModelRuntime : IModelRuntime
     /// <summary>
     /// The loader of a retrieval model with the embedding load defaults: dense embeddings and rerankers (their hosted kinds), ColBERT
     /// (<c>multi-vector-embedding</c>: its client is also the MaxSim reranker), SPLADE (<c>sparse-embedding</c>) and the encoder classifiers
-    /// (<c>text-classification</c>, <c>zero-shot-classification</c>, <c>token-classification</c>: packed encoder runs like the embedders). The encoders
+    /// (<c>text-classification</c>, <c>zero-shot-classification</c>, <c>token-classification</c>: packed encoder runs like the embedders) and
+    /// GLiNER (<c>entity-extraction</c>). The encoders
     /// import as text generation models; the engine's factories pick the client by the model's metadata and graphs.
     /// </summary>
     private TaskModelLoader CreateRetrievalLoader(ModelLoadRequest request, ComputeDeviceOption device, EngineTaskModel model, string taskKind)
@@ -463,12 +464,26 @@ internal sealed class EngineModelRuntime : IModelRuntime
         options.AllowReducedPrecision = request.Settings.AllowReducedPrecision;
         options.MatrixPrecision = request.Settings.MatrixPrecision;
         options.Adapter.PackageGraphs = request.Settings.PackageGraphs;
-        options.Log = model.OnLoadMessage;
+        options.Log = LoadLog(model.OnLoadMessage);
         options.Progress = new SynchronousProgress<LoadProgress>(model.OnLoadProgress);
         options.CancellationToken = model.Abandon.Token;
         return new TaskModelLoader(taskKind, options,
             [.. slots.Select(slot => new ComputeDeviceMemoryDomain(slot.Device))], _engine.Services, model.Abandon.Token);
     }
+
+    /// <summary>
+    /// A load's log: every line goes to the model's load status (<paramref name="show"/>); warnings that outlive the status, such as a fragmented
+    /// model file (#938, found in the background after the status moved on), also go to Studio's log.
+    /// </summary>
+    private Action<string> LoadLog(Action<string> show) => message =>
+    {
+        if (message.StartsWith(ModelFileFragmentation.WarningPrefix, StringComparison.Ordinal))
+        {
+            _logger.LogWarning("{Warning}", message);
+        }
+
+        show(message);
+    };
 
     private TaskModelLoader CreateTaskLoader(ModelLoadRequest request, ComputeDeviceOption device, EngineTaskModel model)
     {
@@ -493,7 +508,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
             DisabledFeatures = CompileDisabledFeatures(disabled, settings),
             BlockScaledFp8 = settings.BlockScaledFp8,
             AllowReducedPrecision = settings.AllowReducedPrecision,
-            Log = model.OnLoadMessage,
+            Log = LoadLog(model.OnLoadMessage),
             Progress = new SynchronousProgress<LoadProgress>(model.OnLoadProgress),
             CancellationToken = model.Abandon.Token,
         };
@@ -522,8 +537,8 @@ internal sealed class EngineModelRuntime : IModelRuntime
             DisabledFeatures = CompileDisabledFeatures(disabled, settings),
             BlockScaledFp8 = settings.BlockScaledFp8,
             AllowReducedPrecision = settings.AllowReducedPrecision,
-            Auxiliary = request.Projector is { } projector ? new Dictionary<string, string> { [AuxiliaryRoles.Mmproj] = projector } : [],
-            Log = model.OnLoadMessage,
+            Auxiliary = ChatAuxiliary(request),
+            Log = LoadLog(model.OnLoadMessage),
             Progress = new SynchronousProgress<LoadProgress>(model.OnLoadProgress),
             CancellationToken = model.Abandon.Token,
         };
@@ -543,8 +558,26 @@ internal sealed class EngineModelRuntime : IModelRuntime
             Speculator = settings.NgramDraftTokens > 0 ? _ => new NgramSpeculator(settings.NgramDraftTokens) : null,
             MtpDraftTokens = settings.MtpDraftTokens,
             Service = new ModelServiceOptions { DefaultMaxTokens = 0, ImageDecoder = ChatRequestMapper.DecodeImage },
+            // A chat audio tower (the request's audio auxiliary, or the one the importer finds beside the GGUF) is loaded for audio parts.
+            AudioInput = true,
         };
         return new LlmChatModelLoader(_engine.Loader, id, request.Path, load, chat);
+    }
+
+    /// <summary>
+    /// The auxiliary files of a chat load by role: the request's own (<see cref="ModelLoadRequest.Auxiliary"/>, e.g. the MiniCPM-o
+    /// <see cref="AuxiliaryRoles.Audio"/> tower) and the vision projector (<see cref="ModelLoadRequest.Projector"/>). Roles left out are filled by the
+    /// engine with the companions the importer finds beside the model.
+    /// </summary>
+    internal static Dictionary<string, string> ChatAuxiliary(ModelLoadRequest request)
+    {
+        var auxiliary = (request.Auxiliary ?? []).ToDictionary(entry => entry.Role, entry => entry.Path, StringComparer.Ordinal);
+        if (request.Projector is { } projector)
+        {
+            auxiliary[AuxiliaryRoles.Mmproj] = projector;
+        }
+
+        return auxiliary;
     }
 
     /// <summary>

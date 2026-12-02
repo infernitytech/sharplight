@@ -344,6 +344,9 @@
                       <Border Classes="badge vision" IsVisible="{Binding HasProjector}" ToolTip.Tip="Comes with a vision projector (mmproj)">
                         <TextBlock Text="Vision" />
                       </Border>
+                      <Border Classes="badge vision" IsVisible="{Binding HasAudioTower}" ToolTip.Tip="Comes with an audio tower: recordings can be attached in the chat">
+                        <TextBlock Text="Audio" />
+                      </Border>
                       <Border Classes="badge tools" IsVisible="{Binding IsStored}">
                         <TextBlock Text="In library" />
                       </Border>

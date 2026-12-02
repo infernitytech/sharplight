@@ -52,7 +52,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner, IS
     private readonly SamplingOptions _defaults;
     private readonly SamplingOptions _predictorDefaults;
     private readonly bool _instructions;
-    private readonly bool _interleaved;
+    private bool _interleaved;
     private readonly bool _cloning;
     private readonly Lazy<IAudioFeatureExtractor>? _speakerFeatures;
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -131,6 +131,16 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner, IS
 
     /// <inheritdoc/>
     public string VoiceArchitecture => Qwen3TtsAdapter.Family;
+
+    /// <summary>
+    /// Whether the text is interleaved with the first frames (the model's default: voice cloning's, qwen_tts's <c>non_streaming_mode=False</c>) or prefilled whole
+    /// before the first frame (the custom-voice and voice-design form, and llama.cpp's for every model).
+    /// </summary>
+    internal bool InterleavedText
+    {
+        get => _interleaved;
+        set => _interleaved = value;
+    }
 
     /// <summary>The languages a request can name (<see cref="SpeechSynthesisOptions.Language"/>; none or <c>auto</c> lets the model choose).</summary>
     public IReadOnlyList<string> Languages { get; }
@@ -793,17 +803,21 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner, IS
         _gate.Dispose();
     }
 
-    /// <summary>The host-side tables: the talker's codec embedding, the text embedding (rows read on demand) and projection, the code predictor's embeddings, heads and projection.</summary>
+    /// <summary>
+    /// The host-side tables: the talker's codec embedding, the text embedding (rows read on demand) and projection or the projected text rows, the code predictor's
+    /// embeddings, heads and projection.
+    /// </summary>
     private sealed class Tables
     {
         private const string Prefix = Qwen3TtsAdapter.Architecture + ".";
         private readonly float[] _codec;
         private readonly WeightInfo _text;
         private readonly int _textWidth;
-        private readonly float[] _fc1;
-        private readonly float[] _fc1Bias;
-        private readonly float[] _fc2;
-        private readonly float[] _fc2Bias;
+        private readonly bool _projected;
+        private readonly float[] _fc1 = [];
+        private readonly float[] _fc1Bias = [];
+        private readonly float[] _fc2 = [];
+        private readonly float[] _fc2Bias = [];
         private readonly float[][] _embeddings;
         private readonly float[][] _heads;
         private readonly float[]? _projection;
@@ -814,12 +828,22 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner, IS
             var w = definition.Weights;
             _codec = WeightConversions.ReadFloats(w["token_embedding.weight"]);
             Hidden = (int)w["token_embedding.weight"].Shape[1].Fixed;
-            _text = w[Prefix + "text_embedding.weight"];
+            if (w.TryGetValue(Prefix + "text_rows.weight", out var projected))
+            {
+                // The text rows already through the projection (llama.cpp's GGUF folds it into the token table).
+                _text = projected;
+                _projected = true;
+            }
+            else
+            {
+                _text = w[Prefix + "text_embedding.weight"];
+                _fc1 = WeightConversions.ReadFloats(w[Prefix + "text_projection.linear_fc1.weight"]);
+                _fc1Bias = WeightConversions.ReadFloats(w[Prefix + "text_projection.linear_fc1.bias"]);
+                _fc2 = WeightConversions.ReadFloats(w[Prefix + "text_projection.linear_fc2.weight"]);
+                _fc2Bias = WeightConversions.ReadFloats(w[Prefix + "text_projection.linear_fc2.bias"]);
+            }
+
             _textWidth = (int)_text.Shape[1].Fixed;
-            _fc1 = WeightConversions.ReadFloats(w[Prefix + "text_projection.linear_fc1.weight"]);
-            _fc1Bias = WeightConversions.ReadFloats(w[Prefix + "text_projection.linear_fc1.bias"]);
-            _fc2 = WeightConversions.ReadFloats(w[Prefix + "text_projection.linear_fc2.weight"]);
-            _fc2Bias = WeightConversions.ReadFloats(w[Prefix + "text_projection.linear_fc2.bias"]);
             _embeddings = [.. Enumerable.Range(0, predictorGroups).Select(i => WeightConversions.ReadFloats(w[$"{Prefix}code_predictor.embedding.{i}.weight"]))];
             _heads = [.. Enumerable.Range(0, predictorGroups).Select(i => WeightConversions.ReadFloats(w[$"{Prefix}code_predictor.head.{i}.weight"]))];
             PredictorHidden = (int)w[$"{Prefix}code_predictor.head.0.weight"].Shape[1].Fixed;
@@ -838,9 +862,14 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner, IS
 
         public ReadOnlySpan<float> PredictorEmbedding(int group, int token) => _embeddings[group].AsSpan(token * Hidden, Hidden);
 
-        // The text projection (SiLU MLP) of a text token's embedding row.
+        // The text projection (SiLU MLP) of a text token's embedding row, or the projected row as stored.
         public float[] TextRow(int token)
         {
+            if (_projected)
+            {
+                return WeightConversions.ReadFloats(_text.RowSlice(_text.Name, token, 1));
+            }
+
             var embedding = new float[_textWidth];
             if (_text.Type == DataType.F32)
             {

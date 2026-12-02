@@ -47,7 +47,7 @@ public sealed class ModelHost : IDisposable
         /// instance, so a cancel that saw <see cref="ModelState.Loading"/> never lands on a loaded model's token (it discards the instance instead).
         /// </summary>
         public bool LoadCancelRequested;
-        /// <summary>Callers of <see cref="AcquireAsync"/> waiting for the load in progress (a <see cref="LoadAsync"/> caller cancels the load when it
+        /// <summary>Callers of <see cref="M:Sharplight.Llm.Serving.Hosting.ModelHost.AcquireAsync(System.String,System.Nullable{Sharplight.Llm.Serving.Hosting.ModelKind},System.Threading.CancellationToken)"/> waiting for the load in progress (a <see cref="LoadAsync"/> caller cancels the load when it
         /// gives up as the last one).</summary>
         public int LoadWaiters;
         public string? Error;
@@ -778,7 +778,7 @@ public sealed class ModelHost : IDisposable
             var req = p.Requirements[i];
             while (true)
             {
-                long avail = req.Domain.GetMemoryInfo().Available - _opt.ReserveBytes;
+                long avail = req.Domain.PlacementAvailable - _opt.ReserveBytes;
                 if (avail >= req.Bytes)
                 {
                     break;

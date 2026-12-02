@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
@@ -15,7 +16,9 @@ namespace Sharplight.AspNetCore;
 /// OpenAI-compatible audio endpoints: <c>POST /v1/audio/transcriptions</c> and <c>POST /v1/audio/translations</c> (multipart form with
 /// <c>file</c> (WAV), <c>model</c>, <c>language</c>, <c>prompt</c>, <c>response_format</c> = <c>json</c> (default), <c>text</c>, <c>srt</c>,
 /// <c>vtt</c> or <c>verbose_json</c>, <c>temperature</c> (0, the default: greedy with the original Whisper's temperature fallback, as OpenAI
-/// documents it) and <c>timestamp_granularities[]</c> (<c>word</c>: <c>verbose_json</c> lists <c>words</c> with their times)). Recognizers are registered with <c>services.AddSharplightSpeechRecognizer(...)</c>;
+/// documents it), <c>timestamp_granularities[]</c> (<c>word</c>: <c>verbose_json</c> lists <c>words</c> with their times) and <c>stream</c> (<c>true</c>: server-sent
+/// <c>transcript.text.delta</c> events per segment as the recognizer finishes it, then <c>transcript.text.done</c>, as OpenAI streams them)). <c>GET
+/// /v1/audio/transcriptions</c> with a WebSocket upgrade is live transcription (<see cref="LiveTranscriptionApi"/>). Recognizers are registered with <c>services.AddSharplightSpeechRecognizer(...)</c>;
 /// <c>MapSharplightServer</c> maps the endpoints when any is registered, or call <see cref="MapSharplightAudio"/>. Requests to one recognizer run
 /// one at a time (recognizers are not thread-safe; the recognizer queues them).
 /// </summary>
@@ -32,8 +35,11 @@ public static class AudioApi
     extension(IEndpointRouteBuilder routes)
     {
         /// <summary>
-        /// Maps <c>/v1/audio/transcriptions</c> and <c>/v1/audio/translations</c> (when a recognizer is registered or the server serves the host's models) and
-        /// <c>/v1/audio/speech</c> (when a synthesizer is registered or the server serves the host's models, <see cref="SharplightServerOptions.ServeHostModels"/>).
+        /// Maps <c>/v1/audio/transcriptions</c> (<c>POST</c> a file, or a WebSocket for live transcription) and <c>/v1/audio/translations</c> (when a recognizer is
+        /// registered or the server serves the host's models) and
+        /// <c>/v1/audio/speech</c> (when a synthesizer is registered or the server serves the host's models, <see cref="SharplightServerOptions.ServeHostModels"/>) and
+        /// <c>/v1/audio/conversation</c> (<c>POST</c> a recording, or a WebSocket for a live conversation; when a speech-to-speech model is registered or the host's
+        /// models are served; see <see cref="AudioConversationApi"/>, the WebSocket needs <c>app.UseWebSockets()</c>, which <c>UseSharplightServer</c> adds).
         /// </summary>
         public IEndpointRouteBuilder MapSharplightAudio()
         {
@@ -47,12 +53,19 @@ public static class AudioApi
             if (registered is null || registered.Recognizers.Count + registered.Lazy.Count > 0 || host)
             {
                 routes.MapPost("/v1/audio/transcriptions", http => Handle(http, translate: false));
+                routes.MapGet("/v1/audio/transcriptions", LiveTranscriptionApi.HandleWebSocketAsync);
                 routes.MapPost("/v1/audio/translations", http => Handle(http, translate: true));
             }
 
             if (host || registered?.Synthesizers.Count > 0)
             {
                 routes.MapPost("/v1/audio/speech", http => HandleSpeech(http));
+            }
+
+            if (host || registered?.Conversations.Count > 0)
+            {
+                routes.MapPost("/v1/audio/conversation", AudioConversationApi.HandlePostAsync);
+                routes.MapGet("/v1/audio/conversation", AudioConversationApi.HandleWebSocketAsync);
             }
 
             return routes;
@@ -99,12 +112,19 @@ public static class AudioApi
         }
 
         AudioBuffer audio;
-        await using (var stream = file.OpenReadStream())
+        await using (var upload = file.OpenReadStream())
         {
             var buffer = new MemoryStream();
-            await stream.CopyToAsync(buffer, http.RequestAborted);
+            await upload.CopyToAsync(buffer, http.RequestAborted);
             buffer.Position = 0;
             audio = WavFile.Read(buffer);
+        }
+
+        bool stream = form["stream"].FirstOrDefault() is { Length: > 0 } streamText
+            && (bool.TryParse(streamText, out bool streamOn) ? streamOn : throw ApiException.BadRequest("'stream' must be true or false.", "stream"));
+        if (stream && format is not ("json" or "text"))
+        {
+            throw ApiException.BadRequest("'stream' needs response_format json or text (the events carry the text and segment times).", "stream");
         }
 
         float temperature = float.TryParse(form["temperature"].FirstOrDefault(), NumberStyles.Float, CultureInfo.InvariantCulture, out float t) ? t : 0f;
@@ -119,8 +139,71 @@ public static class AudioApi
             TemperatureFallback = temperature > 0 ? null : TemperatureFallbackOptions.Default,
             Timestamps = words ? TimestampGranularity.Word : TimestampGranularity.Segment,
         };
+        if (stream)
+        {
+            await StreamAsync(http, recognizer, audio, options);
+            return;
+        }
+
         var result = await recognizer.TranscribeAsync(audio, options, http.RequestAborted);
         await Write(http, result, format, translate);
+    }
+
+    // stream=true (OpenAI's form for an uploaded file): a transcript.text.delta event per segment as the recognizer finishes it, then transcript.text.done.
+    private static async Task StreamAsync(HttpContext http, ISpeechRecognizer recognizer, AudioBuffer audio, SpeechRecognitionOptions options)
+    {
+        SharplightRequestFeature.Of(http)?.MarkStreaming();
+        var sse = new SseWriter(http);
+        await sse.FlushAsync();
+        var text = new StringBuilder();
+        try
+        {
+            await foreach (var segment in recognizer.TranscribeStreamingAsync(audio, options, http.RequestAborted))
+            {
+                if (segment.Text.Length == 0)
+                {
+                    continue;
+                }
+
+                // The first delta starts without the separating space, so the deltas concatenate to the done event's text.
+                string delta = text.Length == 0 ? segment.Text.TrimStart() : segment.Text;
+                text.Append(delta);
+                var data = new JsonObject
+                {
+                    ["type"] = "transcript.text.delta",
+                    ["delta"] = delta,
+                    ["start"] = segment.Start.TotalSeconds,
+                    ["end"] = segment.End.TotalSeconds,
+                };
+                if (segment.Words.Count > 0)
+                {
+                    var words = new JsonArray();
+                    foreach (var word in segment.Words)
+                    {
+                        words.Add((JsonNode)new JsonObject { ["word"] = word.Text.Trim(), ["start"] = word.Start.TotalSeconds, ["end"] = word.End.TotalSeconds });
+                    }
+
+                    data["words"] = words;
+                }
+
+                sse.Data(data);
+                await sse.FlushAsync();
+            }
+
+            sse.Data(new JsonObject { ["type"] = "transcript.text.done", ["text"] = text.ToString().TrimEnd(), ["duration"] = audio.Duration.TotalSeconds });
+            await sse.FlushAsync();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !http.RequestAborted.IsCancellationRequested)
+        {
+            // The status line is out: report the failure as an event.
+            var error = new JsonObject
+            {
+                ["type"] = ex is ApiException api ? api.Type : ex is ArgumentException or NotSupportedException or InvalidDataException ? "invalid_request_error" : "server_error",
+                ["message"] = ex.Message,
+            };
+            sse.Data(new JsonObject { ["type"] = "error", ["error"] = error });
+            await sse.FlushAsync();
+        }
     }
 
     private static async Task<Leased<ISpeechRecognizer>> Pick(HttpContext http, AudioModels models, string? requested)

@@ -184,7 +184,117 @@ public sealed class Exl3TableTests : IDisposable
         var expert = Read(resolved["model.llm.layers.0.mlp.experts.2.up_proj.weight"].ToWeightInfo());
         var bank = Read(model.Weights["layers.0.mlp.experts.up.weight"]);
         Assert.True(bank.AsSpan(2 * expert.Length, expert.Length).SequenceEqual(expert));
+
+        // The sc_* branch bundles the DSpark drafter at the top level (#822): the cut keeps it, the target mapping leaves it out.
+        Assert.Contains("fuse_weight", checkpoint.Tensors.Keys);
+        Assert.Contains("markov_head.markov_w1.weight", checkpoint.Tensors.Keys);
+        Assert.Contains(resolved.Keys, name => name.StartsWith("layers.0.self_attn.k_proj_ctx.", StringComparison.Ordinal));
+        Assert.DoesNotContain(model.Weights.Keys, name => name.Contains("markov", StringComparison.Ordinal) || name.Contains("_ctx", StringComparison.Ordinal));
     }
+
+    /// <summary>
+    /// The bundled drafter itself (#918) opens as <c>&lt;checkpoint&gt;/mtp.safetensors</c>: its EXL3-quantized draft layer decodes into the canonical
+    /// <c>dflash</c> weights (block K / V and the context K / V projections), the softmax tap mixes, the tiled mask embedding and the Markov head over
+    /// the unpadded vocabulary, folded into the target's unembed. The cut keeps drafter layer 0 and no unembed, so a copy adds layer 0's quantized
+    /// tensors again as layers 1 and 2, the full 24 target layers in its config and a stand-in unembed shard (1024 rows) and vocabulary.
+    /// </summary>
+    [Fact]
+    public void Inkling2BundledDrafterImports()
+    {
+        string dir = Path.Combine(s_root, "Inkling-2-Mini-exl3-2.10bpw-cut");
+        if (!File.Exists(Path.Combine(dir, "model.safetensors")))
+        {
+            Assert.Skip("checkpoint not present");
+        }
+
+        foreach (var file in Directory.EnumerateFiles(dir).Where(f => Path.GetFileName(f) != "config.json"))
+        {
+            File.CreateSymbolicLink(Path.Combine(_directory, Path.GetFileName(file)), file);
+        }
+
+        var config = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(dir, "config.json")))!;
+        config["text_config"]!["num_hidden_layers"] = 24;
+        config["text_config"]!["vocab_size"] = 1024;
+        config["text_config"]!["unpadded_vocab_size"] = 1000;
+        File.WriteAllText(Path.Combine(_directory, "config.json"), config.ToJsonString());
+        var unembed = new float[1024 * 2304];
+        var rng = new Random(918);
+        for (int i = 0; i < unembed.Length; i++)
+        {
+            unembed[i] = (float)(rng.NextDouble() - 0.5) * 0.1f;
+        }
+
+        var extra = new SafetensorsWriter().AddBF16("model.llm.unembed.weight", [1024, 2304], unembed);
+        using (var cut = SafetensorsFile.Open(Path.Combine(dir, "model.safetensors")))
+        {
+            foreach (var (name, tensor) in cut.Tensors.Where(t => t.Key.StartsWith("layers.0.", StringComparison.Ordinal)))
+            {
+                var bytes = tensor.ToWeightInfo().ReadAll();
+                foreach (int layer in new[] { 1, 2 })
+                {
+                    extra.Add($"layers.{layer}." + name["layers.0.".Length..], tensor.DType, tensor.Shape, bytes);
+                }
+            }
+        }
+
+        extra.Write(Path.Combine(_directory, "extra.safetensors"));
+
+        var drafter = HuggingFaceImporter.Open(Path.Combine(_directory, "mtp.safetensors"));
+        try
+        {
+            Assert.Equal("dflash", drafter.Architecture);
+            Assert.Equal([5, 23, 41, 48], drafter.Arch<int[]>("target_layers"));
+            Assert.Equal(1025, drafter.Arch<int>("sliding_window"));
+            Assert.Equal(3, drafter.Arch<int>("layer_count"));
+            Assert.Equal([1, 0, 1], drafter.Arch<int[]>("sliding_layers"));
+            Assert.Equal(new Shape([3072, 2304]), drafter.Weights["layers.0.attention.q.weight"].Shape);
+            Assert.Equal(new Shape([1024, 2304]), drafter.Weights["layers.0.attention.context_k.weight"].Shape);
+            Assert.Equal(new Shape([1024, 2304]), drafter.Weights["layers.0.attention.context_v.weight"].Shape);
+            Assert.Equal(new Shape([2304, 9216]), drafter.Weights["layers.0.mlp.down.weight"].Shape);
+            Assert.Equal(new Shape([7, 2304]), drafter.Weights["mask_embedding.weight"].Shape);
+            Assert.Equal(new Shape([1000, 256]), drafter.Weights["markov.w1.weight"].Shape);
+            Assert.Equal(new Shape([768, 5120]), drafter.Weights["markov.joint.weight"].Shape);
+            Assert.Equal(new Shape([1000, 256]), drafter.Weights["markov.w2.weight"].Shape);
+            Assert.Equal(new Shape([2304]), drafter.Weights["embedding_norm.weight"].Shape);
+
+            // The tap mixes are softmax rows; the decoded projections and the fold are finite and not degenerate.
+            foreach (var mix in new[] { "layers.0.context.mix", "layers.2.context.mix", "markov.context_mix" })
+            {
+                var alpha = MemoryMarshal.Cast<byte, float>(Read(drafter.Weights[mix])).ToArray();
+                Assert.Equal(4, alpha.Length);
+                Assert.Equal(1.0, alpha.Sum(), 5);
+            }
+
+            foreach (var name in new[] { "layers.0.attention.context_k.weight", "layers.0.mlp.down.weight", "markov.w2.weight" })
+            {
+                var w = drafter.Weights[name];
+                float[] values = w.Type == DataType.F32 ? MemoryMarshal.Cast<byte, float>(Read(w)).ToArray() : Values(w);
+                double rms = Math.Sqrt(values.Average(v => (double)v * v));
+                Assert.True(values.All(float.IsFinite) && rms > 1e-4 && rms < 10, $"{name}: rms {rms}");
+            }
+        }
+        finally
+        {
+            foreach (var resource in drafter.OwnedResources)
+            {
+                resource.Dispose();
+            }
+        }
+    }
+
+    /// <summary>Only the top-level drafter names of an EXL3 <c>sc_*</c> branch are skipped; the target's tensors are all below <c>model.</c>.</summary>
+    [Theory]
+    [InlineData("fuse_weight", true)]
+    [InlineData("mask_embed", true)]
+    [InlineData("norm.weight", true)]
+    [InlineData("markov_head.rnn_proj.weight", true)]
+    [InlineData("layers.2.self_attn.k_proj_ctx.weight", true)]
+    [InlineData("layers.0.dflare_norm.weight", true)]
+    [InlineData("model.llm.norm.weight", false)]
+    [InlineData("model.llm.layers.0.self_attn.q_proj.weight", false)]
+    [InlineData("model.llm.embed.weight", false)]
+    public void Inkling2BundledDrafterNames(string name, bool drafter)
+        => Assert.Equal(drafter, Inkling2HfMapping.IsBundledDrafterTensor(name));
 
     /// <summary>
     /// turboderp/Qwen3.8-Flash-Next-exl3 1.66bpw_h4_ng3: the decoded PLE shards join into the n-gram table whatever their count (exllamav3 re-shards

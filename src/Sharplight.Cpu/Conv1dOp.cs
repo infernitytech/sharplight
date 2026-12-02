@@ -18,15 +18,17 @@ internal sealed unsafe class Conv1dOp : CpuOp
     private readonly int _dilation;
     private readonly int _groups;
     private readonly bool _reflect;
+    private readonly int _maxPad;
     private readonly Action<int> _body;
     private long _tin;
     private long _tout;
     private long _per;
 
     /// <summary>Creates the op.</summary>
-    public Conv1dOp(TRef x, TRef w, TRef? bias, TRef y, int stride, int padLeft, int dilation, int groups, bool reflect = false)
+    public Conv1dOp(TRef x, TRef w, TRef? bias, TRef y, int stride, int padLeft, int dilation, int groups, bool reflect = false, int padRight = 0)
     {
         _reflect = reflect;
+        _maxPad = Math.Max(padLeft, padRight);
         _x = x;
         _w = w;
         _bias = bias;
@@ -82,7 +84,11 @@ internal sealed unsafe class Conv1dOp : CpuOp
                     long ti = origin + (k * _dilation);
                     if (_reflect)
                     {
-                        ti = Reflect(ti, _tin);
+                        ti = Reflect(ti, Math.Max(_tin, _maxPad + 1));
+                        if (ti >= _tin)
+                        {
+                            continue;
+                        }
                     }
                     else if (ti < 0 || ti >= _tin)
                     {
@@ -102,6 +108,8 @@ internal sealed unsafe class Conv1dOp : CpuOp
         }
     }
 
+    // Reflects over the signal, or, when it is not longer than the padding, over the signal extended by zeros to padding + 1 samples
+    // (transformers' _pad1d); the caller skips taps on those zeros.
     private static long Reflect(long index, long length)
     {
         if (index < 0)

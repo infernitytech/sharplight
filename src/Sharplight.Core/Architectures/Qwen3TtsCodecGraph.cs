@@ -57,20 +57,20 @@ internal static class Qwen3TtsCodecGraph
         {
             string n = $"decoder.decoder.{i + 1}.block";
             long rate = p.UpsampleRates[i];
-            x = Snake(b, x, n + ".0");
+            x = Snake(b, weights, x, n + ".0");
             x = b.Emit1("ConvTranspose1d", [x, b.Weight(n + ".1.weight"), b.Weight(n + ".1.bias")],
                 Attributes.From(("stride", rate), ("crop_left", 0L), ("crop_right", rate)));
             foreach (var (unit, dilation) in new[] { (2, 1L), (3, 3L), (4, 9L) })
             {
                 string u = $"{n}.{unit}";
-                var y = Conv(b, Snake(b, x, u + ".act1"), u + ".conv1", 7, dilation);
-                y = Conv(b, Snake(b, y, u + ".act2"), u + ".conv2", 1);
+                var y = Conv(b, Snake(b, weights, x, u + ".act1"), u + ".conv1", 7, dilation);
+                y = Conv(b, Snake(b, weights, y, u + ".act2"), u + ".conv2", 1);
                 x = b.Add(x, y);
             }
         }
 
         int tail = p.UpsampleRates.Length + 1;
-        x = Conv(b, Snake(b, x, $"decoder.decoder.{tail}"), $"decoder.decoder.{tail + 1}", 7);
+        x = Conv(b, Snake(b, weights, x, $"decoder.decoder.{tail}"), $"decoder.decoder.{tail + 1}", 7);
         b.Output(AudioCodecGraphs.AudioOutput, b.Emit1("Clip", [x], Attributes.From(("min", -1f), ("max", 1f))));
         return b.Build();
     }
@@ -113,11 +113,13 @@ internal static class Qwen3TtsCodecGraph
         return b.Add(x, b.Mul(h, b.Weight(name + ".gamma")));
     }
 
-    // SnakeBeta: x + sin²(x · e^alpha) / (e^beta + 1e-9), with alpha and beta stored as logarithms.
-    private static Value Snake(GraphBuilder b, Value x, string name)
+    // SnakeBeta: x + sin²(x · e^alpha) / (e^beta + 1e-9), with alpha and beta stored as logarithms, or already as e^alpha (.alpha_exp) and 1 / (e^beta + 1e-9)
+    // (.beta_inverse), as llama.cpp's converter folds them.
+    private static Value Snake(GraphBuilder b, Func<string, WeightInfo?> weights, Value x, string name)
     {
-        var alpha = b.Unary("Exp", b.Weight(name + ".alpha"));
-        var inverse = b.Unary("Recip", b.Scale(b.Unary("Exp", b.Weight(name + ".beta")), 1f, SnakeEpsilon));
+        bool folded = weights(name + ".alpha_exp") is not null;
+        var alpha = folded ? b.Weight(name + ".alpha_exp") : b.Unary("Exp", b.Weight(name + ".alpha"));
+        var inverse = folded ? b.Weight(name + ".beta_inverse") : b.Unary("Recip", b.Scale(b.Unary("Exp", b.Weight(name + ".beta")), 1f, SnakeEpsilon));
         return b.Add(x, b.Mul(inverse, b.Unary("Square", b.Unary("Sin", b.Mul(alpha, x)))));
     }
 

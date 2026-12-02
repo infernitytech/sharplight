@@ -34,8 +34,8 @@ The follow-up issues of #32 carry the details; in order:
 4. **Phones** (#711, needs hardware or a device farm: at least one Adreno and one Mali device): CPU numbers against onnxruntime + XNNPACK and
    llama.cpp, then `i8mm` / SME2 kernels and the thread-count rule above re-checked.
 5. **Vulkan mobile profile** (#710, done as far as possible without a phone; below): profiles and workaround table exist. Kernels without
-   shaderFloat16 declare no `Float16` (#746, below). Open: subgroups of 16 and 128 on a live driver (#748 ran 8 / 32 / 64, below),
-   real phones (#749). The emulator's Vulkan is not representative.
+   shaderFloat16 declare no `Float16` (#746, below). Subgroups 8 / 32 / 64 (#748) and 16 (#761, a lavapipe
+   built from Mesa main) ran on live drivers (below); open: 128 (Adreno wave128) and real phones (#749). The emulator's Vulkan is not representative.
 6. **NPU** (#712, later): QNN / Hexagon, NeuroPilot, LiteRT for fixed-shape graphs.
 
 ## Build
@@ -124,6 +124,78 @@ First CI runs (#797; runs 46830241643 and 46831253133 of main, GitHub's ubuntu-2
 - **sample app:** the APK publish failed: its global `-warnaserror` turned the engine libraries' nullable / cref warnings into errors.
   The sample's csproj now sets `TreatWarningsAsErrors` for its own code instead. In run 46833556079 (#807) the publish passed (2:42 min,
   31 MB APK with `lib/arm64-v8a` and `lib/x86_64`) and the emulator's self-test passed in 21 s (results in "Sample app" below).
+
+Second round (#851; runs 46833556079 and 46948769959 of main, the first ones with #797's fixes):
+
+- **build / sample app:** green (library publish 2:17 min arm64, 3:15 min x64; APK publish 3:46 min, 31 MB; self-test 21 s, `isa=v128`,
+  digit 7 p=0.9999, "The capital of France is Paris." with 1309 ms to the first token, 11.1 tok/s).
+- **container (both arches):** the prepared image works: the C smoke test passes in Android's user space ("smoke test passed") on both
+  runners. The step still failed on stderr: termux-docker's `/entrypoint.sh` asks termux's own `id` (readable by uid 1000 only) whether
+  it runs as root (`/entrypoint.sh[9]: id: not found`), and the smoke test's engine without a log callback wrote the Information line
+  "No kernel compiler: Slang ... GPU providers run only precompiled kernels" (#798, no Slang in bionic packages) to stderr, as documented
+  for engines without a callback. The prepared image now has its own entry point (`/sharplight-entrypoint.sh`, image tag suffix `-2`) and
+  that engine logs from Warning up. The `log 3 ... Model 'model-3' failed to load: Tensor 'rope_freqs.weight' extends beyond the end of the
+  file` line quoted with the failure is the smoke test's own truncated-file case on stdout, not the cause. The CPU comparisons
+  (`android-check linux-bionic-* container`) have not run yet: they come after the smoke step.
+- **emulator:** the C smoke test passes (`chat: ... prompt 124 (cached 110), generated 31, prefill 453 ms, decode 1790 ms`), the arm64
+  build runs through the native bridge, and the new `cpu:` notice reads "Android virtual processor, v3 flags present: avx f16c abm" (no
+  AVX2, FMA, BMI1/2, MOVBE: x86-64-v2 is right), MemTotal 4014408 kB, MemAvailable 1926044 kB at `ram-size` 4096M, cgroup v1 `memory:/`.
+  The x64 AndroidCheck ran (the `emulator x86_64` step passed). "CPU check against the desktop" failed with only "exit code 1" readable;
+  the desktop run and the tier now report through `ci-step.sh` / annotations, and emulator.sh annotates the x64 check's own lines
+  (memory, LLM text, ONNX). Separately, main from #781 on could not open any GGUF through `AddGgufImporter()` (MiniCPM-o's token2wav
+  importer had the format name "gguf", and `ModelImporterCatalog` keeps one importer per format), which would have failed every desktop
+  check; fixed in #851 (`GgufImporterRegistrationTests`).
+
+Third round (#1004; run 46953187409 of main `f54ed5d6`, the first one with #851):
+
+- **build / sample app:** green (library publish 2:21 min arm64, 2:22 min x64; APK publish 2:33 min, 31 MB; emulator self-test 21 s,
+  `isa=v128`, digit 7 p=0.9999, "The capital of France is Paris." with 1179 ms to the first token, 8.7 tok/s).
+- **container (both arches):** the smoke step is green ("c-api-check: passed", arm64 34 s, x64 7 s): the own entry point and the quiet
+  smoke engine fixed the stderr failures. The Android side of the CPU check passed too (`linux-bionic-* check (container)`, 1-2 s), and
+  the tiers were right: `SHARPLIGHT_CPU_ISA=neondot` on the arm64 runner, `SHARPLIGHT_CPU_ISA=v128 DOTNET_EnableAVX=0` on x64.
+- **emulator:** the x64 check reads `isa=v128`, `fma=false`, 2 threads, 3.83 GiB total / 1.82 GiB available; SmolLM2's 32 greedy ids in
+  2.0 s ("The capital of France is Paris. Paris is the largest city in France and the capital of the French department of the northern
+  part of the country. ..."), mnist-12 argmax 5 = 1.52219, squeezenet1.1-7 argmax 418 = 7.279 (51 ms). The C smoke test and the arm64
+  build through the native bridge pass as before.
+- **the "exit code 1" of the desktop check:** all three desktop runs (`... check (desktop)`, emulator and both containers) failed in
+  18-33 s before the program started: `dotnet run` builds Sharplight.AndroidCheck, and Nerdbank.GitVersioning failed on the container /
+  emulator jobs' shallow checkout ("Shallow clone lacks the objects required to calculate version height", MSB4018). That was the
+  emulator's "exit code 1" since #797 too (it predates #781); the build and sample jobs had `fetch-depth: 0` already. Both jobs now check
+  out the full history, and `ci-step.sh` passes the `android-check:` lines of a passing check (CPU, memory, LLM text, ONNX) on in its
+  notice, so the container's own results are readable as well. The comparisons themselves (`android-check <rid> container`,
+  `android-check emulator x86_64`) have therefore not run yet: #1004's follow-up reads them on the next run. For reference, the same
+  check on the desktop at other tiers gives the same ONNX argmaxes and leading values (Apple M6 at `neondot`: mnist 5 = 1.52219,
+  squeezenet 418 = 7.279; text "Paris is a city known for its historical landmarks ...", as expected at another tier).
+
+Fourth round (#1014; run 46963805889 of main `68340393`, the first one with #1004): every job ran its comparison; build, sample app, the
+arm64 container and the emulator are green, the x64 container's comparison failed.
+
+- **build / sample app:** green (library publish 2:13 min arm64, 2:23 min x64; APK publish 2:33 min; emulator self-test 22 s, `isa=v128`,
+  digit 7 p=0.9999, "The capital of France is Paris." with 1228 ms to the first token, 10.3 tok/s).
+- **the desktop checks** build and run now (`... check (desktop)` 1:37-2:05 min with the build): the full checkout fixed them.
+- **container arm64** (`android-check linux-bionic-arm64 container`): `isa=neondot`, dotprod / rdm true, 4 threads on both sides; SmolLM2's
+  32 greedy ids equal ("The capital of France is Paris. Paris is the largest city in France and the capital of the French department of the
+  Espace de Paris. Paris is known for its iconic landmarks such as"; 0.2 s in the container, 1.0 s on the desktop), mnist-12 and
+  squeezenet1.1-7 bit-identical (argmax 5 = 1.52219, 418 = 7.279). Passed.
+- **emulator x86_64** (`android-check emulator x86_64`): `isa=v128`, `fma=false` on both sides (desktop `SHARPLIGHT_CPU_ISA=v128
+  DOTNET_EnableAVX=0`), 32 ids equal ("... of the northern part of the country. Paris is known for its historical landmarks,", the same
+  text as #1004's emulator run; 2.6 s on the emulator, 1.7 s on the desktop), both ONNX outputs bit-identical. Passed.
+  **emulator arm64 (translated):** `isa=neon` against the desktop's `v128`, so the loose comparison: ids part at step 17 ("... department of
+  department FRANCE. It is located in the northern part of the country"; 42.6 s through the native bridge), ONNX within 4e-7 of the largest
+  value, same argmaxes. A warning, as intended.
+- **container x64** (`android-check linux-bionic-x64 container`, EPYC 9V74, 4 threads): the same tier as the desktop (`isa=v128`,
+  `fma=false`, `DOTNET_EnableAVX=0` there), ONNX bit-identical, but the greedy ids part at step 18: the container says "... the French
+  department of the Espace de Paris. Paris is known for its iconic landmarks such as" (the arm64 runs' text), the desktop "... of the
+  northern part of the country ...". The same linux-bionic-x64 build agreed with the same desktop setup on the emulator, so neither the
+  build (NativeAOT x86-64-v2 against the JIT without AVX) nor the tier explains it; the container and the emulator differ in their C
+  library. A NativeAOT program calls the C library's libm for `MathF.Exp` / `Math.Sin` / ...: termux-docker's bionic is older than the
+  emulator's Android 15 one, whose results evidently agree with glibc's here (both may use Arm's optimized routines for `expf` / `exp`
+  / `log` / `pow`; the older x86_64 bionic had other implementations of some of them). At the `v128` tier the
+  CPU kernels call the scalar `MathF.Exp` for the last n % 4 scores of each softmax row (decode attention, `Simd.ExpShifted`), and RoPE tables come
+  from `Math.Pow` / `Math.Sin` / `Math.Cos`, so a different libm moves the attention by an ulp here and there, enough to flip a near tie. Not
+  proven yet: the check now writes the bit patterns of those functions' results for 4096 fixed inputs each (`libm` in the JSON), and
+  compare.py reports which differ ("libm differs: MathF.Exp n of 4096 (max k ulp)" / "libm equal") and names them in the error of
+  differing ids. The next run settles it (#1014's follow-up); if libm is the cause, the kernels' scalar tails should stop calling it.
 
 ## Sample app
 
@@ -255,7 +327,7 @@ is the exact one (#749).
 Storage-buffer range: kernels address memory through buffer device addresses only, never through storage-buffer descriptors, so the
 baseline's 128 MiB `maxStorageBufferRange` bounds nothing. What does bound is `maxMemoryAllocationSize`: a larger buffer needs sparse
 binding, which phones lack. So `MatMul` / `Gather` / `MatMulId` / `CodebookMatMul` / convolution weights above it are split into row
-ranges before placement (#747, #758, `WeightSplitting`,
+ranges before placement (#747, #758, #768, `WeightSplitting`,
 docs/hardware.md); the profile devices split the same weights. The profiles record `max_storage_buffer_range`, `max_memory_allocation` and `sparse_binding`.
 
 `AndroidProfileTests` (Sharplight.Vulkan.Tests, no device: Slang only) lowers an LLM decoder layer and a small ONNX-style vision graph for
@@ -280,9 +352,29 @@ the llvmpipe (lavapipe) and RADV devices, opened with every matrix feature, `fp1
 - `max_shared_memory=bytes` caps the shared memory the lowering may use (16384: the PowerVR class).
 
 Run on fedora-blackwell (Mesa 26, Ryzen 9950X iGPU): subgroups 8 (llvmpipe, 256 bits), 32 and 64 (RADV), each also with 16 KiB of shared
-memory. Every weight format and the vision graph agree with the CPU (largest relative RMS 2.3e-4, Q6_K on RADV; the others ≤ 7e-6). Not run:
-16 (Mali) — llvmpipe at 512 bits (`LP_NATIVE_VECTOR_WIDTH=512`) aborts while compiling the SIMT gemm ("stack smashing detected" in Mesa's
-`lp_build_pack`; `MatMulTests` abort the same way without mobile limits), and 128 (Adreno wave128): no desktop driver here has it.
+memory. Every weight format and the vision graph agree with the CPU (largest relative RMS 2.3e-4, Q6_K on RADV; the others ≤ 7e-6).
+After #746 RADV's Q6_K prompt step missed the bound (8.7e-4 against 4.2e-4 on one logit, all RADV cases; #980): GLSL.std.450 leaves
+`PackHalf2x16`'s rounding to the driver, and RADV truncates (`v_cvt_pkrtz_f16_f32`; 10200 of the test's 20508 conversions differed from
+round-to-nearest-even, overflow gave 65504 instead of infinity), which biased the f16 KV cache. `SpirvHalfConversions` now rounds the value to
+f16 precision, ties to even, with integer operations before the pack (cache key `half-conversions-3`), so every driver gets `OpFConvert`'s
+result; `AndroidProfileDeviceTests.HalfConversionsRoundToNearestEven` checks it bit for bit, and Q6_K is back at 2.3e-4.
+
+Subgroup 16 (Mali, #761) runs on llvmpipe at 512 bits (`LP_NATIVE_VECTOR_WIDTH=512`), but only from Mesa 27: before it the NIR translator's
+`lp_build_pack` (`lp_bld_nir_soa.c`, packing two 32-bit halves into 64-bit values) writes 2 × 16 shuffle indices into a 16-entry stack array,
+and the process aborts with "stack smashing detected" while compiling the SIMT gemm (`MatMulTests` too, without mobile limits). Mesa
+fixed it in commit 06cfd2aee ("gallivm: size NIR pack shuffles for two entries per lane", MR 45279, 2026-10-14) on main only:
+26.3.0 and 26.3.1 still have the bug. Fedora 44's 26.1.6 has it as well. The test skips llvmpipe at 16 lanes before Mesa 27 (main builds report
+26.99.99 and count as fixed) instead of aborting. `tools/android-check/build-lavapipe.sh` builds Mesa main's lavapipe without root (Fedora:
+`dnf download` of the -devel packages, the installed LLVM linked statically, assertions and the stack protector on). Then:
+
+```
+VK_DRIVER_FILES=~/scratch/lavapipe/inst/share/vulkan/icd.d/lvp_icd.x86_64.json LP_NATIVE_VECTOR_WIDTH=512 \
+  dotnet Sharplight.Vulkan.Tests.dll -class Sharplight.Vulkan.Tests.AndroidProfileDeviceTests
+```
+
+Run on fedora-blackwell (Mesa main 8a48e5f, LLVM 22.1.8): subgroup 16, also with 16 KiB of shared memory. Every weight format and the vision
+graph agree with the CPU, and the whole `MatMulTests` class passes at 512 bits (339 tests, 28 skipped). Not run: 128 (Adreno wave128), which
+no desktop driver here has.
 
 Driver bugs go into `VulkanDriverWorkarounds.All`: one entry per bug, keyed on vendor id (Qualcomm 0x5143, ARM 0x13B5, Samsung 0x144D,
 Imagination 0x1010), `VkDriverId`, a raw `driverVersion` range and a device-name substring. An entry can disable features, cap workgroup

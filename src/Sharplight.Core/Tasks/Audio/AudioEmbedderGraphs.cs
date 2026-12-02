@@ -7,7 +7,7 @@ namespace Sharplight.Audio;
 /// </summary>
 public static class AudioEmbedderGraphs
 {
-    /// <summary>Audio graph: input <see cref="FeaturesInput"/> f32 <c>[frames, mel bins]</c>, outputs <see cref="EmbeddingOutput"/> f32 <c>[1, dimensions]</c> and <see cref="LogitScaleOutput"/> f32 <c>[1]</c> (already exponentiated).</summary>
+    /// <summary>Audio graph: input <see cref="FeaturesInput"/> f32 <c>[frames, mel bins]</c> (<c>[views, frames, mel bins]</c> when the encoder's <see cref="ViewsKey"/> is above 1), outputs <see cref="EmbeddingOutput"/> f32 <c>[1, dimensions]</c> and <see cref="LogitScaleOutput"/> f32 <c>[1]</c> (already exponentiated).</summary>
     public const string AudioGraph = "audio_embed";
 
     /// <summary>Text graph: inputs <see cref="TokensInput"/> i32 <c>[T]</c> and <see cref="PositionsInput"/> i32 <c>[T]</c>, output <see cref="EmbeddingOutput"/> f32 <c>[1, dimensions]</c> and <see cref="LogitScaleOutput"/>.</summary>
@@ -36,6 +36,13 @@ public static class AudioEmbedderGraphs
 
     /// <summary>The audio encoder's configuration key of the number of feature frames of a clip.</summary>
     public const string FramesKey = "frames";
+
+    /// <summary>
+    /// The audio encoder's configuration key of the mel views per clip (default 1). 4 is CLAP's feature fusion: the global view (the whole recording's mel resized to
+    /// <see cref="FramesKey"/> frames) followed by three crops of <see cref="FramesKey"/> frames from the front, middle and back thirds; a clip no longer than
+    /// <see cref="ClipSamplesKey"/> gives its own mel four times.
+    /// </summary>
+    public const string ViewsKey = "views";
 
     /// <summary>The audio encoder's configuration key of the embedding length.</summary>
     public const string DimensionsKey = "dimensions";

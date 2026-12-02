@@ -94,12 +94,12 @@ public static class ImageResampling
         return 0;
     }
 
-    /// <summary>Sparse antialiased bicubic (or bilinear) taps: per output, the first source index, the tap count and the weights (Max per output).</summary>
+    /// <summary>Sparse antialiased bicubic (or bilinear, also without antialiasing) taps: per output, the first source index, the tap count and the weights (Max per output).</summary>
     internal static (int[] Start, int[] Count, float[] Weights, int Max) Coefficients(int inSize, int outSize, ImageResampleFilter filter = ImageResampleFilter.Bicubic)
     {
         double scale = (double)inSize / outSize;
-        double filterScale = Math.Max(scale, 1.0);
-        bool bilinear = filter == ImageResampleFilter.Bilinear;
+        double filterScale = filter == ImageResampleFilter.BilinearNoAntialias ? 1.0 : Math.Max(scale, 1.0);
+        bool bilinear = filter is ImageResampleFilter.Bilinear or ImageResampleFilter.BilinearNoAntialias;
         bool lanczos = filter == ImageResampleFilter.Lanczos;
         double support = (bilinear ? 1.0 : lanczos ? 3.0 : 2.0) * filterScale;
         int max = (int)Math.Ceiling(support) * 2 + 1;

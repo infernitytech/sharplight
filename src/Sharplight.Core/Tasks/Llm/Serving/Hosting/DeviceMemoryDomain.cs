@@ -9,4 +9,5 @@ internal sealed class DeviceMemoryDomain(IComputeDevice device) : IMemoryDomain
     public string Id { get; } = $"{device.Info.Provider}:{device.Info.Index}";
     public string Name => Device.Info.Name;
     public DeviceMemoryInfo GetMemoryInfo() => Device.GetMemoryInfo();
+    public long PlacementAvailable => Device.AvailableMemory;
 }
