@@ -11,7 +11,7 @@ namespace Sharplight.Architectures;
 /// metadata <c>tiny_autoencoder.*</c>) and the ControlNet (role <see cref="AuxiliaryRoles.ControlNet"/>, architecture
 /// <see cref="ControlNetArchitecture"/>, weights and metadata <c>controlnet.*</c>). Their weights and metadata are namespaced, so they are
 /// merged into the primary source unchanged; the merged source is what the model is rebuilt from and saved as, so a package keeps them.
-/// Further ControlNets of a multi-ControlNet set (FLUX.1, SD3) come by roles <c>controlnet:2</c>, <c>controlnet:3</c>, ... (<see cref="ControlNetRole"/>)
+/// Further ControlNets of a multi-ControlNet set (the UNet models, FLUX.1, SD3) come by roles <c>controlnet:2</c>, <c>controlnet:3</c>, ... (<see cref="ControlNetRole"/>)
 /// and are renamed under <c>controlnet2.</c>, <c>controlnet3.</c>, ... (<see cref="ControlNetHyperParameters.PrefixOf"/>).
 /// </summary>
 internal static class DiffusionAddOns
@@ -99,11 +99,6 @@ internal static class DiffusionAddOns
             {
                 throw new NotSupportedException($"Not supported yet: ControlNets for {primary.Get(CanonicalKeys.Name, primary.Architecture)} ({primary.Architecture}); "
                     + "ControlNets condition the SD 1.x / 2.x / XL UNets, FLUX.1 and SD3.");
-            }
-
-            if (controlNet > 0 && source.Has(ControlNetHyperParameters.Prefix + "unet.in_channels"))
-            {
-                throw new NotSupportedException($"Not supported yet: several ControlNets for a UNet model (auxiliary role '{role}'); multi-ControlNet sets condition FLUX.1 and SD3.");
             }
 
             // A further ControlNet of a set goes under controlnet{N}. (its own weight and metadata namespace).
@@ -199,13 +194,16 @@ internal static class DiffusionAddOns
     /// <param name="description">The model's description.</param>
     /// <param name="graphs">The model's graphs.</param>
     /// <param name="controlNets">
-    /// The weight prefix and control modes of each ControlNet that takes its conditions per run (FLUX.1, SD3), in role order; empty for UNet
-    /// ControlNets (one condition per batch row).
+    /// The weight prefix and control modes of each ControlNet that takes its conditions per run (FLUX.1, SD3), in role order; for UNet
+    /// ControlNets (<paramref name="perRow"/>) those of a multi-ControlNet set, empty for a single one (one condition per batch row).
+    /// </param>
+    /// <param name="perRow">
+    /// Whether the ControlNets take their conditions per batch row (the UNet models: <see cref="DiffusionGraphs.ControlPerRowConfigKey"/>), not per run.
     /// </param>
     public static ModelDescription WithAddOns(ModelDescription description, IReadOnlyDictionary<string, ComputeGraph> graphs,
-        IReadOnlyList<(string WeightPrefix, int Modes)> controlNets)
+        IReadOnlyList<(string WeightPrefix, int Modes)> controlNets, bool perRow = false)
     {
-        var extra = Components(graphs, description.Components.FirstOrDefault(c => c.Role == ModelComponentRoles.Denoiser), controlNets).ToList();
+        var extra = Components(graphs, description.Components.FirstOrDefault(c => c.Role == ModelComponentRoles.Denoiser), controlNets, perRow).ToList();
         return extra.Count == 0 ? description : new ModelDescription
         {
             SchemaVersion = description.SchemaVersion,
@@ -216,7 +214,7 @@ internal static class DiffusionAddOns
     }
 
     private static IEnumerable<ModelComponent> Components(IReadOnlyDictionary<string, ComputeGraph> graphs, ModelComponent? denoiser,
-        IReadOnlyList<(string WeightPrefix, int Modes)> controlNets)
+        IReadOnlyList<(string WeightPrefix, int Modes)> controlNets, bool perRow)
     {
         if (graphs.ContainsKey(DiffusionGraphs.DenoiseControl))
         {
@@ -232,6 +230,10 @@ internal static class DiffusionAddOns
             {
                 config.Add(DiffusionGraphs.ControlNetsConfigKey, controlNets.Count);
                 config.Add(DiffusionGraphs.ControlModesConfigKey, controlNets.Select(net => net.Modes).ToArray());
+                if (perRow)
+                {
+                    config.Add(DiffusionGraphs.ControlPerRowConfigKey, true);
+                }
             }
 
             yield return new ModelComponent

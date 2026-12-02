@@ -29,6 +29,14 @@ public sealed record CatalogCompanion : CatalogFileSet
     /// </summary>
     public bool IntoVariantFolder { get; init; }
 
+    /// <summary>
+    /// Whether the files go into a folder beside the variant's own folder, named like the companion's repository (<c>deberta-v3-small</c>),
+    /// instead of being passed in <see cref="Role"/>: for an importer that looks for a companion as a sibling folder, such as GLiNER's
+    /// backbone tokenizer and configuration (the released GLiNER repositories have none). <see cref="Role"/> still names what the files
+    /// are (older hosts, which do not know this property, pass them in that role).
+    /// </summary>
+    public bool BesideVariantFolder { get; init; }
+
     /// <summary>What the companion is, e.g. <c>T5-XXL encoder (Q8_0)</c>.</summary>
     public required string Label { get; init; }
 }

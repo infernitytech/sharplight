@@ -583,9 +583,10 @@ await foreach (var update in generator.GenerateStreamingAsync(request, options))
   FLUX.1 takes FLUX ControlNets (diffusers' `FluxControlNetModel`, InstantX layout) through the same role: their `denoise_control` takes the
   control image's VAE latents (`control_latent`, encoded once per call; the component's config `controlLatent` says so) instead of its pixels.
   Union ControlNets need `ImageGenerationOptions.ControlMode` (`ImageGenerationDefaults.ControlModes`); XLabs ControlNets take the pixels.
-  Multi-ControlNet (FLUX.1, #721): more ControlNets by roles `controlnet:2`, `controlnet:3`, ... (`ImageGenerationDefaults.ControlNets`) and
-  `ImageGenerationRequest.Controls` (a `ControlCondition` per ControlNet, each with its own `Scale` / `Mode`; with one ControlNet every
-  condition runs it, e.g. a union ControlNet with a canny and a depth map), residuals summed.
+  Multi-ControlNet (FLUX.1 #721, the UNet models #841): more ControlNets by roles `controlnet:2`, `controlnet:3`, ... (`ImageGenerationDefaults.ControlNets`) and
+  `ImageGenerationRequest.Controls` (a `ControlCondition` per ControlNet, each with its own `Scale` / `Mode` and step range `Start` / `End`,
+  diffusers' per-net `control_guidance_start` / `_end`; with one FLUX.1 / SD3 ControlNet every condition runs it, e.g. a union ControlNet with
+  a canny and a depth map), residuals summed.
   SD3 / SD3.5 take SD3 ControlNets (diffusers' `SD3ControlNetModel`: InstantX's, Stability's SD3.5 Large canny / depth / blur; #784) the same
   way as FLUX.1's latent ControlNets, multi-ControlNet included. An SD3 inpainting ControlNet (alimama-creative/SD3-Controlnet-Inpainting,
   `extra_conditioning_channels` 1; #842) takes `ImageGenerationRequest.Image` + `Mask` (white = regenerate) instead of a control image: the run

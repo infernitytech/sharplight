@@ -82,6 +82,7 @@ internal static class ModelInspector
     /// A declared <c>embeddings</c> kind (older feed packages of cross-encoders) becomes a reranker only for an encoder with a classify graph and no decode graph.
     /// Late-interaction encoders (ColBERT: the <see cref="CanonicalKeys.LateInteractionQueryMarker"/> key, <paramref name="lateInteraction"/>) are
     /// <see cref="ModelKinds.MultiVectorEmbedding"/> and SPLADE encoders (a <see cref="WellKnown.SparseEmbedGraph"/>) <see cref="ModelKinds.SparseEmbedding"/>.
+    /// An encoder with the <see cref="WellKnown.ExtractEntitiesGraph"/> (GLiNER) is a <see cref="ModelKinds.EntityExtraction"/> model.
     /// An encoder with the <see cref="WellKnown.TokenClassifyGraph"/> is a <see cref="ModelKinds.TokenClassification"/> model; one with a classify graph and several
     /// labels (<paramref name="labels"/>; a single label, or none known, is a cross-encoder) that is not named a reranker is a <see cref="ModelKinds.TextClassification"/>
     /// model, a <see cref="ModelKinds.ZeroShotClassification"/> model when one of its labels starts with "entail" (an NLI head).
@@ -90,6 +91,11 @@ internal static class ModelInspector
     {
         if (declared is ModelKinds.TextGeneration or ModelKindCatalog.Embeddings && !graphs.Contains(WellKnown.DecodeGraph))
         {
+            if (graphs.Contains(WellKnown.ExtractEntitiesGraph))
+            {
+                return ModelKinds.EntityExtraction;
+            }
+
             if (graphs.Contains(WellKnown.TokenClassifyGraph))
             {
                 return ModelKinds.TokenClassification;
@@ -163,6 +169,12 @@ internal static class ModelInspector
         if (new Sharplight.Import.HuggingFace.Hunyuan3DImporter().CanOpen(path))
         {
             return ModelKinds.ThreeDGeneration;
+        }
+
+        // GLiNER: a folder with gliner_config.json and the weights (no config.json; the backbone tokenizer is found beside it).
+        if (new Sharplight.Import.HuggingFace.GlinerImporter().CanOpen(path))
+        {
+            return ModelKinds.EntityExtraction;
         }
 
         // Pocket TTS: a language folder of kyutai/pocket-tts (or the repository folder) has model.safetensors and tokenizer.json but no config.json.

@@ -8,8 +8,8 @@ namespace Sharplight.Embeddings.Tests;
 /// GLiNER zero-shot entity extraction (issue #771) against the <c>gliner</c> package (Fixtures/gliner-*.json from
 /// Fixtures/make_gliner_reference.py): the prompt token ids and word rows, the span logits of every (start, width, type) and
 /// <c>predict_entities</c>' entities at two thresholds, flat and nested. Models in <c>~/models/hf/gliner</c> (tiny random checkpoints with and
-/// without LSTM / projection / <c>embed_ent_token</c>, urchade/gliner_small-v2.1 and gliner_multi-v2.1 with the tokenizers of
-/// microsoft/deberta-v3-small / mdeberta-v3-base in the sibling folders <c>deberta-v3-small</c> / <c>mdeberta-v3-base</c>); skipped when a
+/// without LSTM / projection / <c>embed_ent_token</c>, urchade/gliner_small-v2.1, -medium, -large and gliner_multi-v2.1 with the tokenizers of
+/// microsoft/deberta-v3-small / -base / -large / mdeberta-v3-base in the sibling folders named like those repositories); skipped when a
 /// model is missing.
 /// </summary>
 public class GlinerTests
@@ -20,6 +20,8 @@ public class GlinerTests
         { "tiny-random-gliner-noent", "cpu" }, { "tiny-random-gliner-noent", "vulkan" },
         { "gliner_small-v2.1", "cpu" }, { "gliner_small-v2.1", "vulkan" },
         { "gliner_multi-v2.1", "cpu" }, { "gliner_multi-v2.1", "vulkan" },
+        { "gliner_medium-v2.1", "cpu" }, { "gliner_medium-v2.1", "vulkan" },
+        { "gliner_large-v2.1", "cpu" }, { "gliner_large-v2.1", "vulkan" },
     };
 
     private static readonly Dictionary<(string, string), (TaskModel Model, IEntityExtractor Client)> s_loaded = [];

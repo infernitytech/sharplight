@@ -13,7 +13,9 @@ namespace Sharplight.Hosting.Loaders;
 /// ColBERT models by MaxSim); <see cref="HostedModelSettings.Task"/> can name the kind instead (<see cref="TaskKindClients.RetrievalTasks"/>).
 /// Task models of an embedding kind (<c>multi-vector-embedding</c>, <c>sparse-embedding</c>) are hosted as <see cref="ModelKind.Embedding"/>;
 /// those of the classification kinds (<c>text-classification</c>, <c>zero-shot-classification</c>, <c>token-classification</c>) stay
-/// <see cref="ModelKind.Task"/> models and load with the same encoder defaults.
+/// <see cref="ModelKind.Task"/> models and load with the same encoder defaults. A task model without a <see cref="HostedModelSettings.Task"/>
+/// gets the kind its graphs prove (<see cref="TaskKindClients.DetectTaskKind"/>: GLiNER → <c>entity-extraction</c>, a token classifier →
+/// <c>token-classification</c>), with the encoder defaults; any other model fails its load and has to name its kind.
 /// </summary>
 public sealed class TaskModelLoaderFactory : IHostedModelLoaderFactory
 {
@@ -30,17 +32,18 @@ public sealed class TaskModelLoaderFactory : IHostedModelLoaderFactory
         {
             ModelKind.Embedding => settings.Task ?? ModelKinds.TextEmbedding,
             ModelKind.Reranker => settings.Task ?? ModelKinds.TextReranking,
-            _ => settings.Task ?? throw new ArgumentException($"Task model '{settings.Name}' names no task kind ('task').", nameof(context)),
+            _ => settings.Task,
         };
-        if (retrievalKind && !TaskKindClients.RetrievalTasks(settings.Kind).Contains(task))
+        if (retrievalKind && !TaskKindClients.RetrievalTasks(settings.Kind).Contains(task!))
         {
             throw new ArgumentException($"{settings.Kind} model '{settings.Name}' names task kind '{task}'; expected one of "
                 + $"{string.Join(", ", TaskKindClients.RetrievalTasks(settings.Kind))}.", nameof(context));
         }
 
-        var hostedKind = retrievalKind ? settings.Kind : TaskKindClients.HostedKind(task);
+        // A task model without a task kind is detected after the load among the encoder kinds (TaskKindClients.DetectTaskKind).
+        var hostedKind = retrievalKind ? settings.Kind : task is null ? ModelKind.Task : TaskKindClients.HostedKind(task);
         bool detect = settings.Kind == ModelKind.Embedding && settings.Task is null;
-        bool retrieval = retrievalKind || TaskKindClients.UsesEncoderDefaults(task);
+        bool retrieval = retrievalKind || task is null || TaskKindClients.UsesEncoderDefaults(task);
         return new PlacedModelLoader(hostedKind, context, () => FileFootprint.Estimate(settings.Path, settings.Auxiliary.Values), placement =>
         {
             var options = new TaskLoadOptions
@@ -65,7 +68,7 @@ public sealed class TaskModelLoaderFactory : IHostedModelLoaderFactory
             options.Log ??= HostedLoadWarnings.For(context);
             IReadOnlyList<IMemoryDomain> pools = [.. placement.Devices.Select(slot => new ComputeDeviceMemoryDomain(slot.Device))];
             return new TaskModelLoader(task, options, pools, context.Services, hostedKind: hostedKind, detectEmbedding: detect,
-                clients: TaskKindClients.ClientCount(task, settings));
+                clients: task is null ? 1 : TaskKindClients.ClientCount(task, settings));
         });
     }
 }

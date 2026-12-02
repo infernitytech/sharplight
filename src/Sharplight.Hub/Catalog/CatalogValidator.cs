@@ -199,6 +199,19 @@ public static partial class CatalogValidator
             }
 
             ValidateFiles($"companion {companion.Id}", companion, Problem);
+            if (companion.IntoVariantFolder && companion.BesideVariantFolder)
+            {
+                Problem($"companion {companion.Id}: intoVariantFolder and besideVariantFolder exclude each other");
+            }
+
+            foreach (var variant in entry.Variants.Where(variant => companion.BesideVariantFolder && variant.Companions.Contains(companion.Id)))
+            {
+                if (string.Equals(RepoPath.Name(companion.Repository), RepoPath.Name(variant.Repository), StringComparison.OrdinalIgnoreCase))
+                {
+                    Problem($"companion {companion.Id}: its folder beside variant {variant.Id} would have the variant folder's name");
+                }
+            }
+
             foreach (var variant in entry.Variants.Where(variant => companion.IntoVariantFolder && variant.Companions.Contains(companion.Id)))
             {
                 foreach (var file in companion.Files.Where(file => variant.Files.Any(own => string.Equals(own.Path, file.Path, StringComparison.OrdinalIgnoreCase))))

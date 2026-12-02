@@ -13,7 +13,10 @@ namespace Sharplight.Architectures;
 /// <see cref="DiffusionGraphs.DenoiseControl"/> instead: the ControlNet (the UNet's time embedding, input convolution, down path and middle
 /// block under <c>controlnet.</c>, the input convolution's output plus the control image's embedding) runs beside the UNet, and its zero
 /// convolutions' outputs, scaled per row by <see cref="DiffusionGraphs.ControlScale"/>, are added to the UNet's skip features and to its
-/// middle block's output (diffusers' <c>down_block_additional_residuals</c> / <c>mid_block_additional_residual</c>).
+/// middle block's output (diffusers' <c>down_block_additional_residuals</c> / <c>mid_block_additional_residual</c>). Several ControlNets
+/// (a multi-ControlNet set under <c>controlnet.</c>, <c>controlnet2.</c>, ..., diffusers' <c>MultiControlNetModel</c>) each run on their own
+/// control image with their own scale, and their residuals are summed: <see cref="DiffusionGraphs.ControlImage"/> is then [N, 3·K, H, W] (each
+/// row's K control images, channels concatenated) and <see cref="DiffusionGraphs.ControlScale"/> [N, K].
 /// </summary>
 internal sealed class UNetGraphBuilder
 {
@@ -23,18 +26,18 @@ internal sealed class UNetGraphBuilder
 
     private readonly GraphBuilder _b;
     private readonly UNetHyperParameters _hp;
-    private readonly ControlNetHyperParameters? _control;
+    private readonly IReadOnlyList<ControlNetHyperParameters> _controls;
     private readonly long _contextRows;
     private Value _context = null!;
     private Value? _pooled;
     private Value? _sizes;
 
-    private UNetGraphBuilder(Func<string, WeightInfo?> weights, UNetHyperParameters hp, long contextRows, ControlNetHyperParameters? control)
+    private UNetGraphBuilder(Func<string, WeightInfo?> weights, UNetHyperParameters hp, long contextRows, IReadOnlyList<ControlNetHyperParameters> controls)
     {
-        _b = new GraphBuilder(control is null ? DiffusionGraphs.Denoise : DiffusionGraphs.DenoiseControl, weights);
+        _b = new GraphBuilder(controls.Count == 0 ? DiffusionGraphs.Denoise : DiffusionGraphs.DenoiseControl, weights);
         _hp = hp;
         _contextRows = contextRows;
-        _control = control;
+        _controls = controls;
     }
 
     /// <summary>Builds the graph.</summary>
@@ -43,10 +46,12 @@ internal sealed class UNetGraphBuilder
     /// <param name="latentHeight">Latent height.</param>
     /// <param name="latentWidth">Latent width.</param>
     /// <param name="contextRows">Tokens of the text conditioning per image.</param>
-    /// <param name="control">The ControlNet to run beside the UNet (<see cref="DiffusionGraphs.DenoiseControl"/>), or null for the plain denoiser.</param>
+    /// <param name="controls">
+    /// The ControlNets to run beside the UNet (<see cref="DiffusionGraphs.DenoiseControl"/>), in role order, or none (null or empty) for the plain denoiser.
+    /// </param>
     public static ComputeGraph Build(Func<string, WeightInfo?> weights, UNetHyperParameters hp, long latentHeight, long latentWidth, long contextRows,
-        ControlNetHyperParameters? control = null)
-        => new UNetGraphBuilder(weights, hp, contextRows, control).Build(latentHeight, latentWidth);
+        IReadOnlyList<ControlNetHyperParameters>? controls = null)
+        => new UNetGraphBuilder(weights, hp, contextRows, controls ?? []).Build(latentHeight, latentWidth);
 
     private ComputeGraph Build(long latentHeight, long latentWidth)
     {
@@ -72,9 +77,9 @@ internal sealed class UNetGraphBuilder
         }
 
         var (skips, h, time) = Encoder(_hp, UNetPrefix, unetInput, timestep, null);
-        if (_control is { } control)
+        if (_controls.Count > 0)
         {
-            var (residuals, midResidual) = ControlResiduals(control, latent, timestep, batch, latentHeight, latentWidth);
+            var (residuals, midResidual) = ControlResiduals(latent, timestep, batch, latentHeight, latentWidth);
             for (int i = 0; i < skips.Count; i++)
             {
                 skips[i] = _b.Add(skips[i], residuals[i]);
@@ -178,45 +183,73 @@ internal sealed class UNetGraphBuilder
     }
 
     /// <summary>
-    /// The ControlNet's residuals for the UNet's skip features and middle block: its down half run on the (noisy) latents plus the control
-    /// image's embedding, each feature through its zero convolution, scaled by the row's <see cref="DiffusionGraphs.ControlScale"/>.
+    /// The ControlNets' residuals for the UNet's skip features and middle block: each ControlNet's down half run on the (noisy) latents plus
+    /// its control image's embedding, each feature through its zero convolution, scaled by the row's <see cref="DiffusionGraphs.ControlScale"/>
+    /// of that ControlNet, summed over the ControlNets (diffusers' <c>MultiControlNetModel</c>).
     /// </summary>
-    private (List<Value> Residuals, Value Middle) ControlResiduals(ControlNetHyperParameters control, Value latent, Value timestep, Dim batch,
-        long latentHeight, long latentWidth)
+    private (List<Value> Residuals, Value Middle) ControlResiduals(Value latent, Value timestep, Dim batch, long latentHeight, long latentWidth)
     {
-        string p = ControlNetHyperParameters.WeightPrefix;
-        int levels = control.ConditionEmbeddingChannels.Length;
+        int levels = _controls[0].ConditionEmbeddingChannels.Length;
+        if (_controls.Any(c => c.ConditionEmbeddingChannels.Length != levels))
+        {
+            throw new NotSupportedException("The ControlNets of a multi-ControlNet set embed their control images at different resolutions.");
+        }
+
         long downscale = 1L << (levels - 1);
-        var image = _b.Input(DiffusionGraphs.ControlImage, InputRole.Media, DataType.F32,
-            new Shape(batch, control.ConditionChannels, latentHeight * downscale, latentWidth * downscale));
-        var scale = _b.Reshape(_b.Input(DiffusionGraphs.ControlScale, InputRole.Other, DataType.F32, new Shape(batch)), 0, 1, 1, 1);
-        Value embedding;
-        using (_b.Group("control_embedding"))
+        int count = _controls.Count;
+        int channels = _controls.Sum(c => c.ConditionChannels);
+        var images = _b.Input(DiffusionGraphs.ControlImage, InputRole.Media, DataType.F32,
+            new Shape(batch, channels, latentHeight * downscale, latentWidth * downscale));
+        var scales = _b.Input(DiffusionGraphs.ControlScale, InputRole.Other, DataType.F32, count == 1 ? new Shape(batch) : new Shape(batch, count));
+        List<Value>? residuals = null;
+        Value? middleResidual = null;
+        int channel = 0;
+        for (int k = 0; k < count; k++)
         {
-            embedding = _b.Silu(DiffusionBlocks.Conv(_b, image, p + "condition_embedding.input_conv"));
-            for (int i = 0; i < 2 * (levels - 1); i++)
+            var control = _controls[k];
+            string p = control.KeyPrefix;
+            string suffix = k == 0 ? "" : (k + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var image = count == 1 ? images : _b.Slice(images, 1, channel, control.ConditionChannels);
+            channel += control.ConditionChannels;
+            var scale = _b.Reshape(count == 1 ? scales : _b.Slice(scales, 1, k, 1), 0, 1, 1, 1);
+            Value embedding;
+            using (_b.Group("control_embedding" + suffix))
             {
-                embedding = _b.Silu(DiffusionBlocks.Conv(_b, embedding, $"{p}condition_embedding.blocks.{i}", stride: i % 2 == 1 ? 2 : 1));
+                embedding = _b.Silu(DiffusionBlocks.Conv(_b, image, p + "condition_embedding.input_conv"));
+                for (int i = 0; i < 2 * (levels - 1); i++)
+                {
+                    embedding = _b.Silu(DiffusionBlocks.Conv(_b, embedding, $"{p}condition_embedding.blocks.{i}", stride: i % 2 == 1 ? 2 : 1));
+                }
+
+                embedding = DiffusionBlocks.Conv(_b, embedding, p + "condition_embedding.output_conv");
             }
 
-            embedding = DiffusionBlocks.Conv(_b, embedding, p + "condition_embedding.output_conv");
-        }
-
-        var (features, middle, _) = Encoder(control.UNet, p, latent, timestep, embedding);
-        var residuals = new List<Value>(features.Count);
-        using (_b.Group("control_residuals"))
-        {
-            for (int i = 0; i < features.Count; i++)
+            var (features, middle, _) = Encoder(control.UNet, p, latent, timestep, embedding);
+            using (_b.Group("control_residuals" + suffix))
             {
-                residuals.Add(_b.Mul(DiffusionBlocks.Conv(_b, features[i], $"{p}zero_convs.{i}"), scale));
-            }
+                residuals ??= [.. features.Select(_ => (Value)null!)];
+                if (features.Count != residuals.Count)
+                {
+                    throw new NotSupportedException($"ControlNet {k + 1} of the set gives {features.Count} residuals, the first {residuals.Count}.");
+                }
 
-            return (residuals, _b.Mul(DiffusionBlocks.Conv(_b, middle, p + "mid_zero_conv"), scale));
+                for (int i = 0; i < features.Count; i++)
+                {
+                    var residual = _b.Mul(DiffusionBlocks.Conv(_b, features[i], $"{p}zero_convs.{i}"), scale);
+                    residuals[i] = k == 0 ? residual : _b.Add(residuals[i], residual);
+                }
+
+                var mid = _b.Mul(DiffusionBlocks.Conv(_b, middle, p + "mid_zero_conv"), scale);
+                middleResidual = middleResidual is null ? mid : _b.Add(middleResidual, mid);
+            }
         }
+
+        return (residuals!, middleResidual!);
     }
 
-    /// <summary>A group or constant name: the UNet's own, the ControlNet's under <c>control.</c>.</summary>
-    private static string Scoped(string prefix, string name) => prefix == UNetPrefix ? name : "control." + name;
+    /// <summary>A group or constant name: the UNet's own, a ControlNet's under <c>control.</c>, <c>control2.</c>, ... (its weight prefix's number).</summary>
+    private static string Scoped(string prefix, string name)
+        => prefix == UNetPrefix ? name : "control" + prefix["controlnet".Length..].TrimEnd('.') + "." + name;
 
     /// <summary>Sinusoidal embedding of the timesteps [N] → [N, C0], then the two-layer MLP → [N, 4·C0].</summary>
     private Value TimeEmbedding(Value timestep, UNetHyperParameters hp, string prefix)
