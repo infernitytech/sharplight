@@ -48,12 +48,15 @@ internal sealed class MachineProfiler
     /// <param name="storeRoot">The model store, whose disk is measured.</param>
     /// <param name="disabledFeatures">Device features the user switched off, for devices opened by the query.</param>
     /// <param name="cancellationToken">Cancels the query.</param>
-    public async Task<MachineProfile> DescribeAsync(string storeRoot, IReadOnlyList<string> disabledFeatures, CancellationToken cancellationToken)
+    /// <param name="mode">Which memory counts as usable (<see cref="DeviceMemory.UsableBytes"/>).</param>
+    public async Task<MachineProfile> DescribeAsync(string storeRoot, IReadOnlyList<string> disabledFeatures, CancellationToken cancellationToken,
+        FitMemoryMode mode = FitMemoryMode.Installed)
     {
         IReadOnlyList<DeviceMemory>? memory = null;
         try
         {
-            memory = await _runtime.GetDeviceMemoryAsync(disabledFeatures, cancellationToken);
+            var read = await _runtime.GetDeviceMemoryAsync(disabledFeatures, cancellationToken);
+            memory = [.. read.Select(entry => entry.In(mode))];
         }
         catch (Exception error) when (error is not OperationCanceledException and not OutOfMemoryException)
         {

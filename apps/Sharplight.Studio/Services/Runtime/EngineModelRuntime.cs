@@ -560,7 +560,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
     private IComputeDevice Open(ComputeDeviceOption option, IReadOnlySet<string> disabled)
     {
         var (provider, info) = _devices[option.Id];
-        var options = new DeviceOptions { UseCompilationCache = _useCompilationCache(), Threads = option.IsGpu ? null : _cpuThreads() };
+        var options = new DeviceOptions { UseCompilationCache = _useCompilationCache(), Threads = option.IsGpu ? null : _cpuThreads(), Storage = _engine.Storage };
         foreach (var feature in disabled)
         {
             options.DisabledFeatures.Add(feature);

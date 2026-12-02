@@ -303,6 +303,11 @@ public sealed class ModelPuller
                 cancellationToken).ConfigureAwait(false);
             log?.Invoke($"Precompiled for {report.Devices.Count(d => d.Portable is not null || d.DeviceCode is not null)} device(s): "
                 + $"{report.StoredSets.Count + report.UnchangedSets.Count} artifact set(s), {ByteCount.Format(report.StoredBytes)}");
+            foreach (var failure in report.Failures)
+            {
+                log?.Invoke($"Precompiling for {failure.Provider} {failure.Device} {failure.Reason}; its kernels are compiled at the first load instead.");
+            }
+
             return [.. report.StoredSets, .. report.UnchangedSets];
         }
         catch (NotSupportedException error)

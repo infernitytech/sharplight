@@ -211,6 +211,13 @@ public interface IBatchDecoder : IDisposable
     /// cannot copy, the slot is not empty).
     /// </summary>
     public bool ForkKv(int slot, int source) => false;
+    /// <summary>
+    /// Forgets all published content (block hashes and state snapshots) after a step failed, since the rows the failed step was to write are
+    /// undefined: nothing computed before is attached again. Blocks slots hold stay theirs.
+    /// </summary>
+    public void DropPublishedKv()
+    {
+    }
     /// <summary>Free blocks that still hold published content (counted in <see cref="KvBlocksFree"/>).</summary>
     public int KvBlocksCached => 0;
     /// <summary>Cached blocks whose content was dropped to reuse their memory.</summary>

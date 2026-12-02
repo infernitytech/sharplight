@@ -40,13 +40,8 @@ internal sealed class FakeDeviceSamplingDecoder(FakeBatchDecoder inner) : IBatch
             {
                 SampledRows.Add((inputs[i].Slot, row with { Counter = row.Counter + (uint)j }));
                 var span = logits[i].Span.Slice(j * vocab, vocab);
-                int best = 0;
-                for (int t = 1; t < span.Length; t++)
-                {
-                    best = span[t] > span[best] ? t : best;
-                }
-
-                tokens[first + j] = best;
+                int best = LogitsMath.ArgMax(span);
+                tokens[first + j] = float.IsFinite(span[best]) ? best : -1;   // as the sampling kernel
                 logprobs[first + j] = -0.5f;
             }
 

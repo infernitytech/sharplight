@@ -20,6 +20,14 @@ public sealed class ModelHostingOptions
     [JsonConverter(typeof(NullableMemorySizeJsonConverter))]
     public long? Budget { get; set; }
 
+    /// <summary>
+    /// Which memory <see cref="IModelHostManager.PlanFit"/> counts as usable when it is not given a mode: <c>installed</c> (default: the
+    /// devices' capacity, the whole RAM / VRAM where nothing else is known) or <c>available</c> (only what is free now; see
+    /// <see cref="Fit.FitMemoryMode"/>).
+    /// </summary>
+    [JsonConverter(typeof(JsonStringEnumConverter<Fit.FitMemoryMode>))]
+    public Fit.FitMemoryMode FitMemory { get; set; }
+
     /// <summary>At most this many models resident at once (0 = no limit); loading another evicts the least recently used idle one.</summary>
     public int MaxLoadedModels { get; set; }
 

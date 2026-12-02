@@ -42,6 +42,9 @@ internal sealed class IfSegment : ICompiledSegment
 
     public long DeviceMemoryBytes => (_then?.AcceleratorMemoryBytes ?? 0) + (_else?.AcceleratorMemoryBytes ?? 0);
 
+    /// <summary>Whether both built branches can run (false when compiled for a device profile without the device).</summary>
+    public bool CanExecute => (_then?.CanExecute ?? true) && (_else?.CanExecute ?? true);
+
     public void SetInput(Value value, ReadOnlySpan<byte> data)
     {
         if (!_inputs.TryGetValue(value, out var buffer) || buffer.Length != data.Length)

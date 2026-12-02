@@ -535,7 +535,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   M1 CPU micro-benchmark notices come from `macos-bench`, the MoltenVK suites from `macos-arm64` (core) and `macos-vulkan` (the rest); keep each job's step `timeout-minutes` below its job timeout: a job that times out can lose every annotation (#549). `xunit-run.py --timeout` stays 3-5 minutes below the step's box: a step timeout itself leaves no `xunit-exit` (#551). A green "Save the kernel cache" step can have failed: look for `cache-warning` in `--tests`. The next step looks the entry up and saves again under `-retry` (#572). xUnit's "Foreground threads were left running" (exit 1, 0 failed) only means that the process still lived 11 s after the runner returned: slow `ProcessExit` work (disposing a leaked Vulkan device, its pipeline cache save) triggers it too; `DeviceTeardown` (assembly fixture of Sharplight.Vulkan.Tests) disposes open devices before that (#576); its time over 1 s is a "device-teardown <name>" notice in `--tests` (#578; 5-67 s on MoltenVK with the stored driver cache, and no "Foreground threads" exit since, #579). MoltenVK compiles every library of a pipeline cache blob when it loads it, so the driver cache stays in memory there (`SHARPLIGHT_VK_PIPELINE_CACHE=store|memory|off`, #581; measured in #582: a 238 MB seed cost 9-10 of MMQ's 11 min, `off` is no faster than `memory`; the core and rest jobs delete the stale `vulkan/pipeline_cache` entry after restoring their kernel cache); "vulkan-pipelines <name>" notices have the creation times. Every `xunit-run.py` suite prints an "xunit-trace <name>" notice (#580): first failed tests in order (m:ss, first message line), the first line of each driver-error kind (`[mvk-error]`, `VK_ERROR_*`) with the 8 lines after it, and the test process RSS (peak, per 10 min with macOS swap). A GPU hang on MoltenVK (`kIOGPUCommandBufferCallbackErrorHang`) breaks Metal's compiler for the rest of the process (every later pipeline: "Error code 2"), so the Vulkan tests' `Gpu` reopens a lost device only on other drivers and fails later tests at once there (#588). The hang is not one kernel's: each hanging case passed in a fresh process, and core hung after ~6000 pipelines in whichever test ran there, so MoltenVK core runs in three processes (#594; the loss line prints the pipelines held then). Confirmed in 46597367975 (#596): all three green (1107 / 1106 / 0 / 1; 4800 / 1848 / 563 pipelines; 7:37 / 4:07 / 1:11). Live pipelines vs. another per-process resource is not separated, RSS is ruled out; keep every MoltenVK test process below ~5500 pipelines (split row invariance first). An int32 mismatch in `Diff.Check` appends " | rows: ..." (differing entries/rows, the whole failing row on both devices, the same row of the other int32 outputs); `xunit-annotations.py` keeps such messages to 900 characters, and its counts list xunit's "not run" (explicit tests, #591).
   The M1 VM's decode moves 20-40 % between runs of the same build (sd 8-9 % within a run): compare decode on the N2 (`linux-arm64`)
   or within one run (`cpu_vs_llama.py --ab-env` interleaves the variants' decode runs, #385); the anonymous API limit is per IP and shared by the swarm's machines (#329, benchmarks §170.2).
-  Metal submission (#624): executions wait for their command buffers unless `SHARPLIGHT_MTL_ASYNC=1` (opt-in, unmeasured on a real Mac; docs/macos.md "Asynchronous submission"); any new CPU access of a Metal segment's shared-storage buffers must call `_pending.Wait()` first.
+  Metal submission (#624): executions wait for their command buffers unless `SHARPLIGHT_MTL_ASYNC=1` (opt-in, unmeasured on a real Mac; the whole GPU suite passes with it on the CI VM, #639; docs/macos.md "Asynchronous submission"); any new CPU access of a Metal segment's shared-storage buffers must call `_pending.Wait()` first.
 - Metal precompilation (#648, docs/macos.md "Precompiled kernels"): the code tier holds MSL (`kernel/<hash>`) and, when the portable stage ran on
   a Mac with Apple's Metal toolchain (`MetalToolchain`, `xcrun metal`), a metallib per kernel (`metallib/<hash>`, same set); loads then skip
   `newLibraryWithSource` (`MetalDevice.LibrariesFromMetallibs`). The archive is keyed on `MTLDevice.architecture` (GPU name before macOS 14) and
@@ -548,6 +548,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - CUDA C++ kernels (`.cu`): no `#if` between `extern "C"` and the entry's `{`, and no mention (comments included) of the dependent-launch wait
   instruction unless the kernel issues it: `NvrtcTranslator.WaitForPrevious` inserts the wait textually and a kernel without it races the previous
   launch (#500; intermittent, so repeat new CUDA tests ~10 times).
+- Compile-only segments (#652): profile devices return segments with `ICompiledSegment.CanExecute` false; `CompiledModel.SetInput` skips them,
+  so client constructors may set inputs, but anything else a constructor runs (Execute, GetOutput, state copies) breaks precompilation: check
+  `CompiledModel.CanExecute` first. `WindowKvPrecompileTests` (Families; tiny Gemma 3 / 4 VL GGUFs of artifacts `models/tiny-siglip-vl-assets-issue-98`
+  and `models/tiny-gemma4-vl-assets-issue-104`) precompiles window-cache sessions for Vulkan / CUDA / Metal profiles; a window-sized session needs
+  few rows per pass (`BatchTokens` 64: the automatic 2048 rows make the ring too big at 4096 context, and no block table is set).
 - Offline precompilation for GPUs that are not present (#34): CUDA profiles of known models come from `CudaKnownGpus`
   (`sharplight-convert precompile x.slm --profile cuda:rtx-4090`, `profile --known`/`--list`). The PTX a load asks for depends on the SM
   count, so a new model needs its exact `cuDeviceGetName` name and SM count; `KnownGpuProfileTests` (GPU-gated) checks a live GPU's entry.
@@ -913,7 +918,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - Step shape buckets (#651): `MultiSequenceDecoder` pads prompt-bearing steps to 64-row buckets only where the compiled model records step
   shapes (`ICompiledSegment.RecordsShapes`, CUDA / Vulkan / Metal; a new recording provider must report `SegmentRunTimings.Recorded` / `RecordMs`)
   and, with `EngineOptions.PricedStepShapes`, where `StepShapePrice` (row price fitted over the rows a step ran, pad rows included, against the
-  reported recording time) says the pad rows cost less; nothing pads until both are measured. Step profiles have a `pad_rows` column.
+  reported recording time) says the pad rows cost less; nothing pads until both are measured. Step profiles have a `pad_rows` column and the price after each step
+  (`shape_row_ms`, `shape_record_ms`, #671). CUDA serving A/B in benchmarks.md §289 (`bench/results/s289/ab.sh`, `rounds.py`).
 - Token ids (#611): the embedding `Gather` kernels read their table unchecked on every provider, so ids are validated once per call at the
   boundaries instead (`TokenEmbeddingRows.Of(graph)`: the smallest weight table the token input gathers directly or through reshapes;
   `InferenceSession` / `MultiSequenceDecoder` / `PackedBatchRunner` check, the engine rejects prompts against `IBatchDecoder.EmbeddingRows`).
@@ -924,7 +930,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   runs (#111, rank-3 `Gather` tables; now gathered as `[V, prod(rest)]` rows). Tests for such ops should run two steps with different inputs.
 - Slang is called through `SlangKernelSession` (raw COM vtables; releases on the worker that owns the global session), not SlangShaderSharp's
   wrappers: those release native objects only in finalizers, and its span `CreateCompositeComponentType` never releases its components'
-  references, so each compiled kernel leaked its session (4.2 MB+; #432). `SlangCompilerMemoryTests` checks it. Eight global sessions (~1.5 GB) are constant.
+  references, so each compiled kernel leaked its session (4.2 MB+; #432). `SlangCompilerMemoryTests` checks it. The global sessions (~190 MB each, one per
+  compile worker, up to 8) are raw pointers too (`SlangGlobalSession`, created on a job's first `SlangWorkerPool.Session`): a worker idle for
+  `SHARPLIGHT_COMPILE_IDLE_MS` (5000; negative = never) releases its session, returns the freed heap to the OS (`NativeHeap.Trim`: glibc `malloc_trim`,
+  macOS `malloc_zone_pressure_relief`, Windows `_heapmin`; on Linux without it ~1.1 of 1.5 GB stay resident) and ends (#640: 1.5 GB -> 43 MB
+  anonymous on Linux after a load's compiles; a customer's M1 Pro kept ~1.8 GB "Malloc Small" before, the macOS path is unmeasured).
 - Sharplight.Vulkan.Tests also runs on the CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda` (same lowering, NVRTC).
   Speculative (MTP) output equals plain decoding only while row-invariant compiles reproduce the plain single-row
   arithmetic bit for bit. Driver contraction differs per kernel variant and per compiler (NVIDIA Vulkan, RADV and NVRTC
@@ -980,8 +990,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   publishes an AOT executable rooting all of them (CI step "NativeAOT check"); without clang use `CPP_LINKER=gcc` (68a2a82ba96a).
   C API (#649, docs/c-api.md): `src/Sharplight.Native` (NativeAOT shared library, the composition root of its providers; `include/sharplight.h`),
   checked by `tools/c-api-check/run.sh`; exports go through `Exports.Guard`, structs grow at the end only, `AppContext.BaseDirectory` is the
-  host's folder there. Storage is explicit: `DeviceOptions.Storage` (from `AddSharplightStorage(layout)` through `DeviceInventory`), no new
-  `StorageLayout.Resolve(StorageEnvironment.Process)` in device code.
+  host's folder there. Storage is explicit: `DeviceOptions.Storage` (from `AddSharplightStorage(layout)` through `DeviceInventory`,
+  `PrecompileOptions.Storage`, Studio's `EngineServices.Storage`; #644, docs/storage.md "Embedding the engine"), no new
+  `StorageLayout.Resolve(StorageEnvironment.Process)` in device code; code that opens devices must set it.
   `tools/aot-check/cli.sh [model]` does the same for the `sharplight` CLI (#631; CI step "NativeAOT CLI"). An AOT build only uses
   CPU kernels within `IlcInstructionSet` (`src/Sharplight.Cpu/buildTransitive/Sharplight.Cpu.targets` sets x86-64-v3 for every consumer;
   ILC's default makes CPU prefill 5x slower). ILC never checks AVX-512 at run time unless it is in the baseline (x86-64-v4) (#633).
@@ -1014,3 +1025,6 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - The enterprise server lives in the private sibling repository `sharplight-server` (same workspace); it consumes the
   engine as NuGet packages and can build against this checkout with `-p:SharplightSource=local`. Keep engine API
   changes and their server callers in the same issue.
+- Failures of a generation must surface as errors (#660): providers throw `DeviceExecutionException` / `DeviceLostException` for failed work, samplers throw
+  `InvalidLogitsException` for rows without a finite value (device sampling returns token -1), `InferenceEngine.FailAll` drops idle contexts and published
+  KV blocks. Inject them in tests with `FakeBatchDecoder.Fault` / `Corrupt` / `ResetFault` (`FailedGenerationTests`).

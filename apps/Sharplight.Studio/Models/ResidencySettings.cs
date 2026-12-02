@@ -15,6 +15,17 @@ internal sealed record ResidencySettings
     /// <summary>Models loaded by hand are pinned: never evicted or unloaded for idleness.</summary>
     public bool PinManualLoads { get; init; } = true;
 
+    /// <summary>
+    /// Fit estimates count only the memory that is free now (RAM and VRAM other applications hold taken off), not the installed memory
+    /// (<see cref="Sharplight.Hosting.Fit.FitMemoryMode.Available"/>).
+    /// </summary>
+    public bool FitAvailableMemoryOnly { get; init; }
+
+    /// <summary>Which memory fit estimates count as usable.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Sharplight.Hosting.Fit.FitMemoryMode FitMemoryMode
+        => FitAvailableMemoryOnly ? Sharplight.Hosting.Fit.FitMemoryMode.Available : Sharplight.Hosting.Fit.FitMemoryMode.Installed;
+
     /// <summary>A chat or API request naming a library model that is not resident loads it with the default load settings (ollama-style).</summary>
     public bool LoadOnDemand { get; init; }
 }

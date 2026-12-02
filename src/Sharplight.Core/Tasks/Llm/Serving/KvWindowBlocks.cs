@@ -269,6 +269,9 @@ internal sealed class KvWindowBlocks
         TableDirty = true;
     }
 
+    /// <summary>Forgets all published content (see <see cref="KvBlockCache.DropPublished"/>).</summary>
+    public void DropPublished() => _pool.UnpublishAll();
+
     /// <summary>Publishes the slot's held window blocks <paramref name="first"/> .. under the main blocks' hashes.</summary>
     public void Publish(int slot, int first, ReadOnlySpan<UInt128> hashes)
     {

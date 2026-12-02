@@ -66,13 +66,16 @@ public sealed class Sampler
         };
     }
 
-    /// <summary>Chooses the next token id from <paramref name="logits"/> (one value per vocabulary entry).</summary>
+    /// <summary>Chooses the next token id from <paramref name="logits"/> (one value per vocabulary entry); NaN entries are never chosen.</summary>
+    /// <exception cref="InvalidLogitsException">No entry has a finite value.</exception>
     public int Sample(ReadOnlySpan<float> logits)
     {
         int n = logits.Length;
         if (_o.Temperature <= 0 && _o.RepetitionPenalty == 1f)
         {
-            return ArgMax(logits);
+            int greedy = Serving.LogitsMath.ArgMax(logits);
+            Serving.LogitsMath.RequireFinite(logits[greedy]);
+            return greedy;
         }
 
         if (_cand.Length < n)
@@ -82,7 +85,7 @@ public sealed class Sampler
 
         for (int i = 0; i < n; i++)
         {
-            _cand[i] = (i, logits[i]);
+            _cand[i] = (i, float.IsNaN(logits[i]) ? float.NegativeInfinity : logits[i]);
         }
 
         if (_o.RepetitionPenalty != 1f)
@@ -105,6 +108,7 @@ public sealed class Sampler
                 }
             }
 
+            Serving.LogitsMath.RequireFinite(_cand[best].Logit);
             return best;
         }
 
@@ -122,6 +126,7 @@ public sealed class Sampler
         }
 
         float max = span[0].Logit;
+        Serving.LogitsMath.RequireFinite(max);
         var probs = new float[span.Length];
         double sum = 0;
         for (int i = 0; i < span.Length; i++)

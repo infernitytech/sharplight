@@ -167,7 +167,7 @@ public sealed class SlangCompiler : IDisposable
             else
             {
                 SlangWorkerPool.Shared.Enqueue(
-                    _ => fresh.Complete(translator.Translate(file, entryPoint, Encoding.UTF8.GetBytes(source))),
+                    () => fresh.Complete(translator.Translate(file, entryPoint, Encoding.UTF8.GetBytes(source))),
                     error =>
                     {
                         _memCache.TryRemove(new KeyValuePair<string, CompiledKernel>(key, fresh));
@@ -245,10 +245,10 @@ public sealed class SlangCompiler : IDisposable
         }
 
         SlangWorkerPool.Shared.Enqueue(
-            session =>
+            () =>
             {
                 long start = Stopwatch.GetTimestamp();
-                var code = CompileUncached(session, kernel.Name, source, kernel.EntryPoint, translator?.SourceTarget ?? kernel.Target, macros);
+                var code = CompileUncached(SlangWorkerPool.Session, kernel.Name, source, kernel.EntryPoint, translator?.SourceTarget ?? kernel.Target, macros);
                 Interlocked.Add(ref s_compileTicks, Stopwatch.GetTimestamp() - start);
                 Interlocked.Increment(ref s_compiled);
                 if (translator is not null)
@@ -292,7 +292,7 @@ public sealed class SlangCompiler : IDisposable
     /// </summary>
     internal const string VulkanMemoryModelMacro = "SL_VULKAN_MEMORY_MODEL";
 
-    private byte[] CompileUncached(IGlobalSession gs, string name, string source, string entryPoint, ShaderTarget target, IReadOnlyDictionary<string, string> macros)
+    private byte[] CompileUncached(SlangGlobalSession gs, string name, string source, string entryPoint, ShaderTarget target, IReadOnlyDictionary<string, string> macros)
     {
         try
         {

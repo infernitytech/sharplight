@@ -20,4 +20,7 @@ public enum PrecompileStage
 
     /// <summary>Writing the new artifact sets into the package.</summary>
     Writing,
+
+    /// <summary>The device or profile failed (a driver or compiler error): nothing was produced for it (<see cref="SkippedProvider.Failed"/>).</summary>
+    Failed,
 }

@@ -131,6 +131,30 @@ operating system for well-known folders. A repository test (`StorageWritersTests
 `GetFolderPath`, `GetTempPath` or `AppContext.BaseDirectory`. The exceptions are the few files that only read from those folders,
 such as the native libraries next to the app.
 
+### Embedding the engine in an application
+
+An application that embeds the engine usually wants its own folder. Without one, the engine resolves the layout of the process,
+which follows `SHARPLIGHT_HOME`, `SHARPLIGHT_COMPILATION_CACHE` and the `storage.json` of an installed Studio, so it would share
+Studio's caches. Register a layout made with `StorageLayout.Create` before `AddSharplight()`. Leave the environment variables
+alone; there is no need to set or clear them:
+
+```csharp
+var layout = StorageLayout.Create(StorageMode.Custom, Path.Combine(appData, "engine"), StorageEnvironment.Process);
+services.AddSharplightStorage(layout).AddSharplight().AddSharplightHosting(o => ...);
+```
+
+The registered layout then applies everywhere the engine writes (#644):
+
+- **Hosting.** `DeviceInventory` passes it to every device it opens (`DeviceOptions.Storage`), so `ModelHost` and the HTTP server use it.
+- **Devices.** A device keeps its compiled kernels (`ArtifactStore`), the extracted kernel sources and the temporary files of driver
+  caches there. `DeviceOptions.KernelCacheDirectory` still overrides the artifact store alone.
+- **Precompilation.** `PackagePrecompiler` gets the layout through `PrecompileOptions.Storage`. Hosts pass the one they registered.
+- **The C API** (#649, [c-api.md](c-api.md)) takes it as `storage_root`.
+
+A layout from `StorageLayout.Create` has `Source = Explicit`, so `SHARPLIGHT_COMPILATION_CACHE` neither relocates nor disables its
+artifact store. To work without a store, set `DeviceOptions.UseCompilationCache = false`. Code that opens devices itself
+(`IExecutionProvider.OpenDevice`, `DevicePool`) must set `DeviceOptions.Storage`, or it falls back to the layout of the process.
+
 Not covered: Velopack keeps its own update packages in the install root (Windows) or next to the AppImage while it updates. Real
 temporary files (a precompile session's scratch artifact store, files being exported) still go to the system's temporary folder
 and are deleted after use.

@@ -169,6 +169,7 @@ internal sealed class DiffusionSequence
             }
         }
 
+        Serving.LogitsMath.RequireFinite(max);
         double sum = 0, weighted = 0;
         for (int i = 0; i < logits.Length; i++)
         {

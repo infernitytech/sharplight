@@ -62,6 +62,8 @@ public sealed class InferenceEngine : IDisposable
         public int Accepted;
         public Ending? Ending;
         public string? Error;
+        /// <summary>The error is the model's output itself (no usable logits): what was computed for the sequence is suspect.</summary>
+        public bool Suspect;
     }
 
     /// <summary>Below this many sequences with logits, sampling runs on the scheduler thread alone.</summary>
@@ -108,6 +110,8 @@ public sealed class InferenceEngine : IDisposable
     private int _rr, _transit;
     private bool _stop, _draining;
     private int _disposed;
+    /// <summary>Message of a failed slot reset outside <see cref="FailAll"/>: the device failed, so every running request does.</summary>
+    private string? _resetFailure;
     private bool _admissionPaused;   // tests: queued requests wait until ResumeAdmission (running ones keep stepping)
     private volatile int _kvTokens, _kvActiveTokens, _kvBlocksCached;
     private long _kvBlocksEvicted;
@@ -832,10 +836,15 @@ public sealed class InferenceEngine : IDisposable
                 {
                     StepOnce();
                 }
+
+                if (_resetFailure is { } failure)
+                {
+                    FailAll(failure);
+                }
             }
             catch (Exception ex)
             {
-                FailAll(ex.Message);
+                FailAll(ex is AggregateException ? ex.GetBaseException().Message : ex.Message);
             }
         }
         lock (_gate)
@@ -844,11 +853,50 @@ public sealed class InferenceEngine : IDisposable
         }
     }
 
+    /// <summary>
+    /// A step (or an admission) failed: every running request ends with the error, and nothing computed so far is reused. A device may report
+    /// the failure of a step only at the next one, after the failed step's blocks were published and one of its sequences finished.
+    /// </summary>
     private void FailAll(string message)
     {
         for (int i = _active.Count - 1; i >= 0; i--)
         {
             Complete(_active[i], FinishReason.Error, message, null, reset: true);
+        }
+
+        DropCachedContexts();
+        _resetFailure = null;
+    }
+
+    /// <summary>Forgets the contexts of idle slots and the published KV blocks, so that no later request continues from a suspect prefix.</summary>
+    private void DropCachedContexts()
+    {
+        foreach (var slot in _slots)
+        {
+            if (slot.Active is null && (slot.Tokens.Count > 0 || slot.NeedsReset))
+            {
+                ResetSlot(slot);
+            }
+        }
+
+        _decoder.DropPublishedKv();
+        _kvBlocksCached = _decoder.KvBlocksCached;
+    }
+
+    /// <summary>Empties a slot. When the decoder fails to, the slot is reset again before its next use and the running requests fail.</summary>
+    private void ResetSlot(EngineSlot slot)
+    {
+        slot.Tokens.Clear();
+        slot.BlockHashes.Clear();
+        try
+        {
+            _decoder.Reset(slot.Index);
+            slot.NeedsReset = false;
+        }
+        catch (Exception ex)
+        {
+            slot.NeedsReset = true;
+            _resetFailure = ex.Message;
         }
     }
 
@@ -916,7 +964,16 @@ public sealed class InferenceEngine : IDisposable
             }
             try
             {
-                AssignSlot(seq);
+                if (CreateMatcher(seq))
+                {
+                    AssignSlot(seq);
+                }
+            }
+            catch (Exception ex)
+            {
+                // The device failed (FailAll ends the running requests): this one is in no list any more when it has no slot yet.
+                Abandon(seq, ex.Message);
+                throw;
             }
             finally
             {
@@ -926,6 +983,40 @@ public sealed class InferenceEngine : IDisposable
                 }
             }
         }
+    }
+
+    /// <summary>Creates the matcher of the request's output constraint; a constraint that fails to ends only its own request (returns false).</summary>
+    private bool CreateMatcher(EngineSequence seq)
+    {
+        try
+        {
+            seq.Matcher = seq.Request.Constraint?.CreateMatcher();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Finalize(seq, FinishReason.Error, "The output constraint could not be started: " + ex.Message, null);
+            return false;
+        }
+    }
+
+    /// <summary>Ends a request whose admission failed before it ran.</summary>
+    private void Abandon(EngineSequence seq, string message)
+    {
+        if (_active.Contains(seq))
+        {
+            return;
+        }
+
+        UnregisterComputing(seq);
+        seq.Leader?.Followers?.Remove(seq);
+        seq.Leader = null;
+        if (seq.Slot is { } slot && slot.Active == seq)
+        {
+            slot.Active = null;
+        }
+
+        Finalize(seq, FinishReason.Error, message, null);
     }
 
     /// <summary>
@@ -1079,6 +1170,12 @@ public sealed class InferenceEngine : IDisposable
             }
         }
         var slot = best!;
+        if (slot.NeedsReset)
+        {
+            _decoder.Reset(slot.Index);
+            slot.NeedsReset = false;
+        }
+
         if (FindLeader(seq) is { } leader)
         {
             AssignFollower(seq, slot, leader);
@@ -1132,7 +1229,6 @@ public sealed class InferenceEngine : IDisposable
         seq.Decoder = new StreamingDecoder(_tokenizer, seq.Request.SkipSpecialTokens);
         seq.Filter = new StopStringFilter(seq.Request.StopStrings);
         seq.StopIds = [.. seq.Request.StopTokenIds];
-        seq.Matcher = seq.Request.Constraint?.CreateMatcher();
         _speculator?.SetLayout(slot.Index, seq.Layout);
         _active.Add(seq);
         Metrics.Admitted(seq.Prompt.Length, keep, TimeSpan.FromSeconds((Stopwatch.GetTimestamp() - seq.SubmitTicks) / (double)Stopwatch.Frequency));
@@ -1206,6 +1302,7 @@ public sealed class InferenceEngine : IDisposable
     /// </summary>
     private void ForkFollowers()
     {
+        bool suspect = false;
         for (int i = 0; i < _inputs.Count; i++)
         {
             var s = _stepSeqs[i];
@@ -1252,9 +1349,15 @@ public sealed class InferenceEngine : IDisposable
                 }
                 catch (Exception ex)
                 {
+                    suspect |= ex is InvalidLogitsException;
                     Complete(f, FinishReason.Error, ex.Message, null);
                 }
             }
+        }
+
+        if (suspect)
+        {
+            DropCachedContexts();
         }
     }
 
@@ -1964,7 +2067,7 @@ public sealed class InferenceEngine : IDisposable
         {
             _profiler.Write(stepStart, profileRows.Decode, profileRows.Prompt, profileRows.PromptInputs, _active.Count, Stopwatch.GetElapsedTime(stepStart, t0).TotalMilliseconds,
                 (_decoder as MultiSequenceDecoder)?.LastStepPhases ?? new StepPhaseTimes(0, 0, elapsed.TotalMilliseconds, 0, default),
-                Stopwatch.GetElapsedTime(processStart).TotalMilliseconds, (_decoder as MultiSequenceDecoder)?.LastPadRows ?? 0);
+                Stopwatch.GetElapsedTime(processStart).TotalMilliseconds, (_decoder as MultiSequenceDecoder)?.LastPadRows ?? 0, _shapePrice);
         }
     }
 
@@ -2440,6 +2543,7 @@ public sealed class InferenceEngine : IDisposable
     /// <summary>Applies sampling errors, speculation rollbacks and completions on the scheduler thread.</summary>
     private void ApplyOutcomes()
     {
+        bool suspect = false;
         for (int i = 0; i < _inputs.Count; i++)
         {
             var s = _stepSeqs[i];
@@ -2452,6 +2556,7 @@ public sealed class InferenceEngine : IDisposable
             ref var outcome = ref _outcomes[i];
             if (outcome.Error is not null)
             {
+                suspect |= outcome.Suspect;
                 Complete(s, FinishReason.Error, outcome.Error, null, reset: true);
                 continue;
             }
@@ -2470,6 +2575,12 @@ public sealed class InferenceEngine : IDisposable
             {
                 Complete(s, e.Reason, null, e.StopSequence, flush: e.Flush);
             }
+        }
+
+        if (suspect)
+        {
+            // The blocks behind unusable logits (a shared system prompt, say) must not feed the next request.
+            DropCachedContexts();
         }
     }
 
@@ -2543,6 +2654,11 @@ public sealed class InferenceEngine : IDisposable
                 for (int j = 0; j < rows; j++)
                 {
                     int sampled = _sampledTokens[first + j];
+                    if (sampled < 0)
+                    {
+                        throw new InvalidLogitsException();
+                    }
+
                     var lps = s.Request.Logprobs ? new List<TokenLogprob> { new(sampled, TokenText(sampled), _sampledLogprobs[first + j], []) } : null;
                     bool matchesDraft = j + 1 < rows && s.Input[j + 1] == sampled;
                     outcome.Ending = Commit(s, sampled, lps, baseLength + j + 1);
@@ -2584,6 +2700,7 @@ public sealed class InferenceEngine : IDisposable
         catch (Exception ex)
         {
             outcome.Error = ex.Message;
+            outcome.Suspect = ex is InvalidLogitsException;
         }
     }
 
@@ -3015,6 +3132,11 @@ public sealed class InferenceEngine : IDisposable
             }
 
             mask.Apply(logits);
+            int constrained = s.Sampler.Sample(logits);
+            // Before the stop check of Commit: a token the constraint forbids (an end token above all) must fail, never end the answer.
+            return mask.IsAllowed(constrained)
+                ? constrained
+                : throw new InvalidLogitsException($"Sampling chose token {constrained}, which the output constraint does not allow here: the step's logits are unusable.");
         }
 
         return s.Sampler.Sample(logits);
@@ -3222,17 +3344,7 @@ public sealed class InferenceEngine : IDisposable
         _speculator?.Release(slot.Index);
         if (reset || reason == FinishReason.Error)
         {
-            try
-            {
-                _decoder.Reset(slot.Index);
-            }
-            catch
-            {
-                // The decoder is broken; later requests will fail visibly.
-            }
-
-            slot.Tokens.Clear();
-            slot.BlockHashes.Clear();
+            ResetSlot(slot);
         }
         Finalize(s, reason, error, stopSeq);
     }

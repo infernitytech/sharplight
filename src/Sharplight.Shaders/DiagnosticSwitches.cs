@@ -12,6 +12,8 @@ namespace Sharplight.Shaders;
 /// code it compiled to (<c>.spv</c> SPIR-V, <c>.cu.txt</c> CUDA C++ / PTX, <c>.metal</c>).</item>
 /// <item><c>SHARPLIGHT_COMPILE_THREADS=n</c>: number of kernels compiled with Slang at the same time (default: half the processor
 /// count, between 2 and 8; more threads make the weight upload that overlaps the compilation slower).</item>
+/// <item><c>SHARPLIGHT_COMPILE_IDLE_MS=n</c>: a compile worker idle for n ms releases its Slang global session (~190 MB of native memory)
+/// and ends (default 5000; negative = keep the sessions for the life of the process, as before #640).</item>
 /// <item><c>SHARPLIGHT_NO_DUAL=1</c>: do not fuse gate/up matmul pairs into one dual matvec.</item>
 /// <item><c>SHARPLIGHT_CODEBOOK_PANEL_MIN_ROWS=n</c>: fewest rows from which AQLM products decode their weight into an f16 panel and run the
 /// dense GEMMs on it (0: never; #519).</item>
@@ -170,6 +172,9 @@ internal static class DiagnosticSwitches
     public static bool SmallMatrixGemm { get; } = Read("SHARPLIGHT_GEMM_SG") != "0";
 
     public static string? DumpKernelsDirectory { get; } = Read("SHARPLIGHT_DUMP_KERNELS");
+
+    /// <summary>Idle time after which a compile worker releases its Slang global session; negative = never (#640).</summary>
+    public static int CompileIdleMilliseconds { get; } = int.Parse(Read("SHARPLIGHT_COMPILE_IDLE_MS") ?? "5000", CultureInfo.InvariantCulture);
 
     /// <summary>Degree of parallelism of kernel compilation.</summary>
     public static int CompileThreads { get; } = int.Parse(Read("SHARPLIGHT_COMPILE_THREADS") ?? Math.Clamp(Environment.ProcessorCount / 2, 2, 8).ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);

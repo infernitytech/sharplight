@@ -31682,3 +31682,83 @@ the warm-up (their GPU had not idled long enough), so they only show that it doe
 
 Left: this is also what a user sees after a pause of some seconds (the first ~0.2 s of a Vulkan reply run up to 1.7x slower); we set no clocks. The other bench tools (BatchBench warms
 5 steps) and published Vulkan medians of short runs may contain the slow phase (#632).
+
+## 289. Priced step shape buckets on CUDA serving (#671): the pad decisions match padding always after warm-up (row 0.08-0.10 ms, recording 4.6-7.7 ms), but the two unpadded warm-up steps tip the priced chunk rule into its slow regime on Qwen3-8B Q8_0: round 2 ITL p99 35 → 68 ms, TTFT p50 101 → 194 ms; with the chunks held the arms match (RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
+
+`main` at `ab9e75b9` (#651 merged), Release CLI, GPU 0 of 68a2a82ba96a (RTX PRO 4500 Blackwell 32 GB, 82 SMs). The second GPU and the
+112-core CPU were shared with other agents (load average 10-40, kept per server in `*.load0` / `.load1`). Llama-3.1-8B bf16 (§114's model)
+is not on this machine, so the dense model is **Qwen3-8B Q8_0**. §114's procedure: `bench/s16_serve.sh` (16 slots of 512 tokens, 64
+requests of ~250 random-word prompt + 128 output tokens per round, two rounds per server start, text check after them). Arms interleaved
+server by server: `SHARPLIGHT_STEP_SHAPE_PRICED=1` (default, *priced*) then `=0` (*pad always*, the pre-#651 behaviour), 6 servers each,
+each with a step profile (`SHARPLIGHT_STEP_PROFILE`). Raw output in [`bench/results/s289/`](../bench/results/s289): `ab.sh`, the queues
+`queue2.sh` / `queue3.sh`, `summarize.py` (loadgen tables), `rounds.py` (per-round step statistics). Every text check was clean.
+
+Changes kept from this round:
+
+1. Step profiles gained `shape_row_ms` and `shape_record_ms`: `StepShapePrice`'s row and recording prices after each step, empty until
+   both were measured. Before this, the prices that decide padding could not be seen in serving.
+2. `bench/s16_serve.sh`: the "another server is running" guard is anchored on the server executables. On a machine running agents,
+   `pgrep -f "sharplight serve"` also matched an agent's command line that contained those words, and every run stopped at once.
+
+### 289.1 Serving: round 1 is the same, round 2 is not
+
+Median over 6 servers per arm (every round in `summarize.py serve qwen3-8b-q8`). tok/s, TTFT p50 / p95, ITL mean / p95 / p99 / max (ms):
+
+| arm | round | tok/s | TTFT p50 | p95 | ITL mean | p95 | p99 | max |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| pad always | r1 | 961 | 162 | 408 | 15.07 | 17.3 | 86.4 | 103.8 |
+| priced | r1 | 962 | 162 | 411 | 15.07 | 17.3 | 86.5 | 95.4 |
+| pad always | r2 | 975 | **101** | 436 | 15.12 | 32.3 | **34.9** | 48.1 |
+| priced | r2 | 965 | **194** | 397 | 14.87 | 31.4 | **68.0** | 94.6 |
+
+Round 1 is the same in both arms. A fresh server's first round runs large prompt chunks (median 628 rows per prompt step) until the
+priced chunk rule (§113.2) has learned its prices, so its ITL p99 is ~86 ms in both. Round 2 differs in **regime**, which is set by the
+first steps of the round's burst (16 requests arriving at once):
+
+* **small chunks**: one 766-row step, then 13 decode + 234 prompt rows padded by 9 to 256, ~33 ms each (72 prompt steps per round).
+  ITL p99 33.9-34.9 ms, TTFT p50 100 ms.
+* **large chunks**: 500 / 378 / 122-row steps (new shapes, recorded), then four ~760-row steps of ~89 ms, later 631-row steps of ~70 ms
+  and 246-row chunks (48-49 prompt steps). ITL p99 67-87 ms, TTFT p50 190-197 ms.
+
+Pad-always servers 1, 2, 5 and 6 ran round 2 in small chunks. Servers 3 (switching mid-round) and 4 ran large ones. Priced servers 1, 2,
+4, 5 and 6 ran large chunks, server 3 a mix (p99 49 ms). The steps that set the tail are the large chunks' 70-90 ms steps. They are not
+padded steps or recordings: a recording costs 4-8 ms here, and the pad rows of a padded step 0.2-2 ms.
+
+### 289.2 How often each arm pads
+
+`rounds.py`, prompt-bearing steps per round (servers 4-6 of each arm; servers 1-3 are the same):
+
+| arm, round | prompt steps | padded | refused (pad rows) | recorded prompt steps |
+|---|---:|---:|---:|---:|
+| pad always, r1 | 31 | 23 | – | 8 |
+| priced, r1 | 31 | 21 | 2 (10 each, before the prices were measured) | 10 |
+| pad always, r2 small chunks (servers 5, 6) | 72 | 58 | – | 2 |
+| pad always, r2 large chunks (server 4) | 49 | 14 | – | 6 |
+| priced, r2 large chunks (servers 4, 6) | 49 | 13 | 1 (55) | 7 |
+| priced, r2 (server 5) | 43 | 20 | 0 | 4 |
+
+The rest of the prompt steps already fill whole 64-row buckets. After warm-up the priced arm pads as often as the other in the same
+regime. It refuses only the rare pads of 54-56 rows, and only when the recording price has dropped to ~4.6 ms (pad-always server 4 ran
+the same 13 + 700-row step padded by 55 in 89.5 ms; priced server 4 ran it unpadded and recorded in 90.8 ms, a wash). The measured
+prices (`shape_row_ms` / `shape_record_ms` at round ends) were **0.079-0.102 ms per row** and **4.6-7.7 ms per recording**, so pads of
+up to ~45-75 rows pay. That is 8x the row price measured on Qwen3-0.6B (0.011 ms, #651), as expected for an 8B Q8_0 model. Pads in
+these runs average 15-19 rows. So `PerRowMs` is not inflated by the decode-heavy steps to the point of refusing ordinary pads, and the
+capture cost of a second run (§114.1: 2.5-4.6 ms) would only matter for the 55-row pads. `StepShapePrice` stays as it is.
+
+### 289.3 Where round 2's difference comes from
+
+The only difference in round 1 is that the priced arm does not pad two warm-up prompt steps, because its prices are not measured yet
+(#651: "nothing pads until both are measured"). Those steps become new shapes: 10 recordings instead of 8, ~5-15 ms more step time in
+the observations the chunk rule learns from. A temporary local build (not kept) padded those steps (`Pays` true before `Priced`;
+`queue3.sh`, `serve/*early*`). On its two undisturbed servers, round 1 had exactly pad-always's steps (23 padded, 8 recorded) and round 2
+ran small chunks: 981 / 961 tok/s, TTFT p50 99 / 100 ms, ITL p99 33.3 / 35.0 ms. (The third server was disturbed in round 1: 717 tok/s,
+12.9 ms recordings.) The chunk rule's choice is bistable: pad-always servers also fell into large chunks (2 of 6). The trigger in the
+priced arm is a few milliseconds of recording in its warm-up observations. That belongs to the chunk rule, not the padding price: #674
+(take the recording out of `TileStepCost`'s observations, hysteresis on the switch). Padding before the price is known is the other
+lever. It is left to #674 because it would bring back #651's cost on a slow GPU for the first prompt step a server runs.
+
+**Chunks held** (`--prefill-chunk 200`, 2 servers per arm, `summarize.py serve qwen3-8b-q8-pc200`): every server runs the same chunk
+regime (median 618 prompt rows per step, 24-25 of 35-36 prompt steps padded in both arms). Round 2 median: priced 959 tok/s, TTFT p50
+229 ms, ITL mean 14.70 / p95 16.1 / p99 70.5 ms; pad always 951, 230, 14.82 / 17.6 / 70.5 ms. Round 1: 926 / 938 tok/s, ITL p99 73.0 /
+77.2 ms, with one disturbed round in each arm. Padding priced or always makes no difference to CUDA serving here. (This flag caps one
+sequence's rows, not the step's, so it is no remedy for the tail.)

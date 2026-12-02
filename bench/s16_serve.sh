@@ -29,8 +29,10 @@ export VLLM_USE_FLASHINFER_SAMPLER=0
 if curl -s -o /dev/null "localhost:$PORT" 2>/dev/null || (command -v ss >/dev/null && ss -ltn "sport = :$PORT" | grep -q LISTEN); then
   echo "port $PORT is in use; stop that server first" >&2; exit 2
 fi
-if pgrep -f "sharplight serve|vllm serve|llama-server" >/dev/null; then
-  echo "another server is running: $(pgrep -af 'sharplight serve|vllm serve|llama-server' | cut -c1-120 | head -3)" >&2; exit 2
+# Anchored on the executable: an agent's command line may carry these words as text.
+SRV_RE='^([^ ]*(python|dotnet)[^ ]* )?[^ ]*(sharplight(\.dll)? serve|vllm serve)|^[^ ]*llama-server'
+if pgrep -f "$SRV_RE" >/dev/null; then
+  echo "another server is running: $(pgrep -af "$SRV_RE" | cut -c1-120 | head -3)" >&2; exit 2
 fi
 set -m
 case $ENG in
