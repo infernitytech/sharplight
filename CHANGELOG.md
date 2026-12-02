@@ -6,6 +6,11 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.5
 
+Stale artifacts and load statistics outside Core (#686): Studio's package inspector checks the stored artifact sets on this machine's
+  devices (*Artifacts* → *Check on this machine*: used / stale with the differing keys / other device, what a load compiles) and prunes
+  the stale ones (optionally compacting); hosting's model status has the loaded model's `LoadStatistics` (`HostedModelStatus.LoadStatistics`,
+  new virtual `LoadedModel.LoadStatistics`); the C API has `sharplight_model_get_load_statistics` / `sharplight_load_statistics`.
+
 API compatibility check (#658): `dotnet pack` validates every package against the last version on nuget.org (SDK package validation,
   `api/ApiCompat.props`, parameter names included) and fails on a break that `api/suppressions/<PackageId>.xml` does not list; CI checks
   that docs/migration.md describes each listed break (`tools/api-compat/check.py`). docs/migration.md lists the breaks of 0.3 → 0.4 and

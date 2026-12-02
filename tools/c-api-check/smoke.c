@@ -623,6 +623,19 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
     printf("loaded on %s: %llu MiB resident (estimated %llu), process resident %ld MiB\n", info->device_id,
            (unsigned long long)(info->resident_bytes >> 20), (unsigned long long)(info->estimated_bytes >> 20), resident_mib());
     sharplight_free(info);
+    sharplight_load_statistics *statistics;
+    EXPECT(sharplight_model_get_load_statistics(model, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_get_load_statistics(model, &statistics, &error), SHARPLIGHT_OK);
+    CHECK(statistics->struct_size >= sizeof(sharplight_load_statistics));
+    CHECK(statistics->kernels_from_cache <= statistics->kernels && statistics->pipelines_from_device_code <= statistics->pipelines);
+    printf("load statistics: %u device(s), reading %llu ms, compiling %llu ms, device compiling %llu ms, uploading %llu ms; %llu kernels "
+           "(%llu from cache), %llu pipelines (%llu from device code, %llu rejected), %llu package entries\n",
+           statistics->device_count, (unsigned long long)statistics->reading_ms, (unsigned long long)statistics->compiling_ms,
+           (unsigned long long)statistics->device_compiling_ms, (unsigned long long)statistics->uploading_ms,
+           (unsigned long long)statistics->kernels, (unsigned long long)statistics->kernels_from_cache,
+           (unsigned long long)statistics->pipelines, (unsigned long long)statistics->pipelines_from_device_code,
+           (unsigned long long)statistics->rejected_device_code, (unsigned long long)statistics->model_artifact_entries);
+    sharplight_free(statistics);
 
     /* A second model whose load is cancelled before it starts. */
     sharplight_model *other;
@@ -633,6 +646,8 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
     load.cancellation = cancellation;
     EXPECT(sharplight_model_load(other, &load, &error), SHARPLIGHT_ERROR_CANCELLED);
     expect_state(other, SHARPLIGHT_MODEL_UNLOADED);
+    EXPECT(sharplight_model_get_load_statistics(other, &statistics, &error), SHARPLIGHT_ERROR_INVALID_STATE); /* not loaded */
+    CHECK(statistics == NULL);
     EXPECT(sharplight_cancellation_destroy(cancellation, &error), SHARPLIGHT_OK);
     EXPECT(sharplight_model_destroy(other, &error), SHARPLIGHT_OK);
 
