@@ -15,6 +15,7 @@ internal sealed class LaunchConflicts
     private readonly BufferRange[][] _reads;
     private readonly BufferRange[][] _writes;
     private readonly object?[] _groups;
+    private readonly KernelLaunch[] _launches;
     private readonly ulong[]? _known;
     private readonly ulong[]? _conflicts;
     private readonly Dictionary<long, bool>? _answers;
@@ -28,6 +29,7 @@ internal sealed class LaunchConflicts
         _reads = [.. launches.Select(l => l.Reads.ToArray())];
         _writes = [.. launches.Select(l => l.Writes.ToArray())];
         _groups = [.. launches.Select(l => l.WriteGroup)];
+        _launches = [.. launches];
         long n = launches.Count;
         if (!remember)
         {
@@ -92,6 +94,15 @@ internal sealed class LaunchConflicts
     /// <summary>The accesses of launch <paramref name="later"/> against those of <paramref name="earlier"/>, as <see cref="HazardTracker.Conflicts"/> checks them (not remembered).</summary>
     public bool Compute(int later, int earlier)
     {
+        var after = _launches[later].StartsAfter;
+        for (int a = 0; a < after.Count; a++)
+        {
+            if (ReferenceEquals(after[a], _launches[earlier]))
+            {
+                return true;
+            }
+        }
+
         var reads = _reads[later];
         var writes = _writes[later];
         var earlierReads = _reads[earlier];

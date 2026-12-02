@@ -176,7 +176,7 @@ public sealed class DecoderAdapter : IModelAdapter
             {
                 // Fixed-size views: the global view and, when it differs, the local tile each get their own static graph.
                 graphs[WellKnown.VisionEncodeGraph] = SamTowerGraph.Build(vision, visionSrc.Weight, WellKnown.VisionEncodeGraph, sam.GlobalSize);
-                if (sam.TileSize != sam.GlobalSize)
+                if (sam.Tiles && sam.TileSize != sam.GlobalSize)
                 {
                     graphs[SamParameters.TileGraph] = SamTowerGraph.Build(vision, visionSrc.Weight, SamParameters.TileGraph, sam.TileSize);
                 }

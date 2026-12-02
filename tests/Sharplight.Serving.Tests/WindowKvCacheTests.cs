@@ -453,8 +453,16 @@ public sealed class WindowKvCacheTests
     public void Truncation_IntoAPublishedBlock_KeepsItAndCopiesOnWrite()
     {
         int copies = 0;
-        var window = new KvWindowBlocks(1, 4, 16, 16, window: 64, margin: 0, copyKv: (_, _, n) => { copies += n; return true; });
-        var kv = new KvBlockCache(1, 4, 16, 16, copyKv: (_, _, n) => { copies += n; return true; }, window: window);
+        var window = new KvWindowBlocks(1, 4, 16, 16, window: 64, margin: 0, copyKv: (_, _, n) =>
+        {
+            copies += n;
+            return true;
+        });
+        var kv = new KvBlockCache(1, 4, 16, 16, copyKv: (_, _, n) =>
+        {
+            copies += n;
+            return true;
+        }, window: window);
         kv.Grow(0, 30);
         kv.Publish(0, 0, [10, 11, 12, 13, 14, 15, 16]);
         Assert.Equal(23, kv.Truncate(0, 23));           // inside the published block 5: kept (#743)

@@ -12,7 +12,7 @@ namespace Sharplight.Architectures;
 /// LayerNorms over the channels) and stride-2 convolutions; the feature map then is the patch embedding of a ViT (class token, learned position
 /// grid, pre-norm, bidirectional blocks of <see cref="VisionTowerGraph.EncoderLayer"/>) whose output rows, joined with the feature map, are
 /// projected to the language model's width; or (DeepSeek-OCR-2) a query encoder over [feature map | learned queries] whose query rows are
-/// projected (<see cref="QueryEncoder"/>). Every shape is static (one graph per view size); resampled position grids and relative position
+/// projected (<see cref="QueryEncoder"/>); or (GOT-OCR 2.0) the feature map's rows are projected directly. Every shape is static (one graph per view size); resampled position grids and relative position
 /// tables are matrix products with constant interpolation weights. The pieces are generic: windowed attention is a row gather into windows
 /// (padding rows gather a zero row) and back, the relative bias is two batched products of the query with gathered tables.
 /// </summary>
@@ -60,6 +60,16 @@ internal static class SamTowerGraph
         }
 
         int positions = side * side;
+        if (sam.Encoder == "linear")
+        {
+            using (b.Group("projector"))
+            {
+                b.Output(VisionParameters.EmbeddingsOutput, b.Linear(features, "vision.projector.weight", "vision.projector.bias", VisionParameters.EmbeddingsOutput));
+            }
+
+            return b.Build();
+        }
+
         if (sam.Encoder == "queries")
         {
             QueryEncoder(b, k, p, features, positions);

@@ -10,8 +10,9 @@ namespace Sharplight.Vision;
 /// <remarks>
 /// Canonical keys below <c>{architecture}.vision.sam.</c>: <c>layer_count</c>, <c>hidden_size</c>, <c>head_count</c>, <c>ffn_hidden_size</c>,
 /// <c>norm_eps</c>, <c>window</c>, <c>global_layers</c> (int[]), <c>position_grid</c>, <c>neck_channels</c>, <c>downsample_channels</c> (int[]),
-/// <c>global_size</c>, <c>tile_size</c>, <c>min_tiles</c>, <c>max_tiles</c>, <c>pad_value</c>, and for a query encoder <c>encoder</c>
-/// (<c>queries</c>; default <c>clip</c>), <c>query_kv_heads</c>, <c>query_rope_base</c>.
+/// <c>global_size</c>, <c>tile_size</c>, <c>min_tiles</c>, <c>max_tiles</c> (0: never tiled), <c>pad_value</c>, <c>global_view</c> (<c>pad</c>, the
+/// default, or <c>stretch</c>), and <c>encoder</c> (<c>clip</c>, the default; <c>queries</c> with <c>query_kv_heads</c>, <c>query_rope_base</c>;
+/// <c>linear</c>).
 /// <para>Weights of the first stage: <c>vision.sam.patch_embed.{weight [hidden, 3, p, p], bias}</c> (a stride-p convolution),
 /// <c>vision.sam.position_embedding.weight</c> [grid², hidden] (row-major grid; resampled with antialiased bicubic interpolation for views of
 /// another size), per layer <c>vision.sam.layers.{i}.</c> <c>input_norm</c>, <c>post_attention_norm</c> (LayerNorms), <c>attention.qkv</c>
@@ -32,6 +33,9 @@ namespace Sharplight.Vision;
 /// embedding with base <see cref="QueryRopeBase"/> over positions 0, 1, … rotating the two head halves, gated MLP), where the feature rows attend
 /// to each other and every query row to all feature rows and the queries up to itself; then <c>vision.post_norm</c>; the query rows go through
 /// the projector. Views have no newline rows: the tiles' rows tile by tile, the global view's, the separator.</para>
+/// <para>Second stage with <see cref="Encoder"/> <c>linear</c> (GOT-OCR 2.0): none; the feature map's rows (raster order) go through the
+/// projector <c>vision.projector.{weight,bias}</c> [out, last downsample width]. An image is its global view's rows alone: no newline, no
+/// separator.</para>
 /// <para>Layout of an image's rows (<c>clip</c>): the views' rows in raster order with <c>vision.image_newline.weight</c> [1, out] after each row of
 /// positions; tiles are stitched into one grid first (a row of the grid runs through all tiles of a tile row). Tiles come first, then the global
 /// view, then <c>vision.view_separator.weight</c> [1, out].</para>
@@ -77,7 +81,9 @@ public sealed record SamParameters
     public int MaxTiles { get; init; } = 9;
     /// <summary>8-bit value of the padding that makes the global view square.</summary>
     public int PadValue { get; init; } = 127;
-    /// <summary>The second stage: <c>clip</c> (a ViT with a class token over the feature map) or <c>queries</c> (a query encoder).</summary>
+    /// <summary>How the image becomes the global view: <c>pad</c> (resized to fit, padded to a square) or <c>stretch</c> (resized to the square).</summary>
+    public string GlobalView { get; init; } = "pad";
+    /// <summary>The second stage: <c>clip</c> (a ViT with a class token over the feature map), <c>queries</c> (a query encoder) or <c>linear</c> (none: the projector alone).</summary>
     public string Encoder { get; init; } = "clip";
     /// <summary>Key-value heads of the query encoder.</summary>
     public int QueryKvHeads { get; init; }
@@ -86,6 +92,12 @@ public sealed record SamParameters
 
     /// <summary>Whether the layout puts a newline row after each row of positions (the <c>clip</c> second stage).</summary>
     public bool Newlines => Encoder == "clip";
+
+    /// <summary>Whether the layout ends an image with the view-separator row (not the <c>linear</c> second stage).</summary>
+    public bool Separator => Encoder != "linear";
+
+    /// <summary>Whether large images are also cut into tiles (<see cref="MaxTiles"/> above zero).</summary>
+    public bool Tiles => MaxTiles > 0;
 
     /// <summary>Width of one backbone head.</summary>
     public int HeadDim => HiddenSize / HeadCount;
@@ -131,6 +143,7 @@ public sealed record SamParameters
             MinTiles = Get("min_tiles", 2),
             MaxTiles = Get("max_tiles", 9),
             PadValue = Get("pad_value", 127),
+            GlobalView = Get("global_view", "pad"),
             Encoder = Get("encoder", "clip"),
             QueryKvHeads = Get("query_kv_heads", 0),
             QueryRopeBase = Get("query_rope_base", 10000f),
@@ -157,9 +170,18 @@ public sealed record SamParameters
         set("sam.min_tiles", MinTiles);
         set("sam.max_tiles", MaxTiles);
         set("sam.pad_value", PadValue);
+        if (GlobalView != "pad")
+        {
+            set("sam.global_view", GlobalView);
+        }
+
         if (Encoder != "clip")
         {
             set("sam.encoder", Encoder);
+        }
+
+        if (Encoder == "queries")
+        {
             set("sam.query_kv_heads", QueryKvHeads);
             set("sam.query_rope_base", QueryRopeBase);
         }
@@ -178,14 +200,19 @@ public sealed record SamParameters
             throw new InvalidDataException("vision.sam: global_layers must be backbone layer indices.");
         }
 
-        if (Encoder is not ("clip" or "queries"))
+        if (Encoder is not ("clip" or "queries" or "linear"))
         {
-            throw new InvalidDataException($"vision.sam: encoder '{Encoder}' is not supported (clip, queries).");
+            throw new InvalidDataException($"vision.sam: encoder '{Encoder}' is not supported (clip, queries, linear).");
         }
 
-        if (GlobalSize <= 0 || TileSize <= 0 || MinTiles < 1 || MaxTiles < MinTiles)
+        if (GlobalView is not ("pad" or "stretch"))
         {
-            throw new InvalidDataException("vision.sam: global_size, tile_size, min_tiles and max_tiles must be positive and ordered.");
+            throw new InvalidDataException($"vision.sam: global_view '{GlobalView}' is not supported (pad, stretch).");
+        }
+
+        if (GlobalSize <= 0 || TileSize <= 0 || (MaxTiles != 0 && (MinTiles < 1 || MaxTiles < MinTiles)))
+        {
+            throw new InvalidDataException("vision.sam: global_size, tile_size, min_tiles and max_tiles must be positive and ordered (max_tiles 0: no tiles).");
         }
     }
 }
