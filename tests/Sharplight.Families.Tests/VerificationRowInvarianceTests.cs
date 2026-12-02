@@ -26,7 +26,8 @@ public class VerificationRowInvarianceTests(ITestOutputHelper output)
     /// Q4_K / Q6_K experts; the 37B-A4B Q4_K_M cut to layers 0-3 and 7 with 16 experts, artifact
     /// <c>models/gigachat4-q4km-cut-issue-191.tar.gz</c> in <c>~/models/gguf/GigaChat4-37B-A4B/cut</c>): until #485 its prompt chunks
     /// of 33-64 rows split their keys in multi-sequence compiles, and with 8 verification rows its q / gate / kv_down projections ran
-    /// one multi-output GEMM there, so the prompt's logits differed from the session's.
+    /// one multi-output GEMM there, so the prompt's logits differed from the session's. The 516- and 520-token prompts end in a
+    /// chunk of 4 / 8 rows, within the speculative decoder's row-invariant range (#536): see <see cref="PromptTailIsRowInvariant"/>.
     /// </summary>
     public static TheoryData<string, bool, int, int> Models() => new()
     {
@@ -39,6 +40,9 @@ public class VerificationRowInvarianceTests(ITestOutputHelper output)
         { "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", false, 40, 7 },
         { "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", false, 700, 3 },
         { "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", false, 700, 7 },
+        { "gguf/Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf", false, 516, 3 },
+        { "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", false, 516, 3 },
+        { "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", false, 520, 7 },
         { "gguf/tiny-random-gigachat4-f32.gguf", false, 40, 3 },
         { "gguf/GigaChat4-37B-A4B/cut/GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16.gguf", false, 40, 3 },
         { "gguf/GigaChat4-37B-A4B/cut/GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16.gguf", false, 40, 7 },
@@ -46,8 +50,10 @@ public class VerificationRowInvarianceTests(ITestOutputHelper output)
         { "gguf/GigaChat4-37B-A4B/cut/GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16.gguf", false, 700, 3 },
         { "lmstudio-community/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q8_0.gguf", true, 700, 3 },
         { "lmstudio-community/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q8_0.gguf", true, 700, 7 },
+        { "lmstudio-community/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q8_0.gguf", true, 516, 3 },
         { "hf-vllm/Qwen3.8-27B-FP8", true, 700, 3 },
         { "hf-vllm/Qwen3.8-27B-FP8", true, 700, 7 },
+        { "hf-vllm/Qwen3.8-27B-FP8", true, 516, 3 },
     };
 
     [Theory]
@@ -94,6 +100,17 @@ public class VerificationRowInvarianceTests(ITestOutputHelper output)
             for (int i = promptLength; i < tokens.Length; i++)
             {
                 session.Add([.. s.Process(tokens.AsSpan(i, 1))]);
+            }
+        }
+
+        // Non-speculative serving of one sequence: the multi-sequence decoder without drafts (no row-invariant rows).
+        var plain = new List<float[]>();
+        using (var decoder = model.CreateBatchDecoder(1, null, null, null, null, 0, null, false, singleSlotSession: false))
+        {
+            plain.Add(Prefill(decoder, tokens, promptLength));
+            for (int i = promptLength; i < tokens.Length; i++)
+            {
+                plain.Add(decoder.Step([new SequenceInput(0, tokens.AsMemory(i, 1))])[0].ToArray());
             }
         }
 
@@ -161,9 +178,32 @@ public class VerificationRowInvarianceTests(ITestOutputHelper output)
             return bad.Count == 0 ? "identical" : string.Join(" ", bad);
         }
 
+        output.WriteLine($"session vs plain decoder: {Report(session, plain)}");
         output.WriteLine($"session vs single-row decoder: {Report(session, single)}");
         output.WriteLine($"single-row vs verification rows: {Report(single, verify)}");
         output.WriteLine($"session vs verification rows: {Report(session, verify)}");
+        // Non-speculative serving computes what the session does.
+        Assert.Equal("identical", Report(session, plain));
+        if (PromptTailIsRowInvariant(promptLength, drafts))
+        {
+            // A known limit (#536): the speculative decoder's last prompt chunk of 2 .. drafts + 1 rows runs the row-invariant
+            // kernels (the compile cannot tell it from verification rows), so it and every later position differ from the
+            // session's batched prefill (Qwen3-0.6B on CUDA: up to 0.19 / 0.25 at the prompt's last row for Q8_0 / Q4_K_M). The
+            // verification rows still reproduce the same decoder's single-row steps.
+            Assert.Equal("identical", Report(single, verify));
+            return;
+        }
+
         Assert.Equal("identical", Report(session, verify));
+    }
+
+    /// <summary>
+    /// True when a prompt of <paramref name="length"/> tokens, prefilled in chunks of 512, ends in a chunk of 2 .. <paramref name="drafts"/> + 1
+    /// rows: a speculative decoder computes that chunk on its row-invariant kernels, a session on the batched ones (#536).
+    /// </summary>
+    private static bool PromptTailIsRowInvariant(int length, int drafts)
+    {
+        int tail = length % 512 == 0 ? 512 : length % 512;
+        return tail >= 2 && tail <= drafts + 1;
     }
 }
