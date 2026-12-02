@@ -49,10 +49,11 @@ Every runtime is built, packaged and tested on its own runner by `.github/workfl
   `c-api-<rid>`.
 - **NuGet package `Sharplight.Native`** (nuget.org from release branches, the GitHub Packages prerelease feed from `main`, docs/releasing.md):
   `runtimes/<rid>/native/` holds the library and Slang, `build/native/include/sharplight.h` the header, `build/native/lib/win-x64/` the
-  import library. Packed by `packaging/c-api/Sharplight.Native.Package.csproj` from the three packages.
+  import library (`Sharplight.Native.lib`: the linker writes it next to the DLL, the project's `PublishImportLibrary` target copies it
+  into the publish folder, #696). Packed by `packaging/c-api/Sharplight.Native.Package.csproj` from the three packages.
 
 `packaging/c-api/package.sh` builds a package from a publish folder and fails when the publish has a file it does not list (a new native
-dependency is added there on purpose), when MoltenVK comes along, when a Linux binary needs a newer glibc than `GLIBC_MAX` (2.39), or when a
+dependency is added there on purpose), when MoltenVK comes along, when a Linux binary needs a newer glibc than `GLIBC_MAX` (2.38), or when a
 macOS binary is not arm64 or links anything but the system and its own folder, or a Windows DLL needs the Visual C++ redistributable. The smoke test then runs against the package's `lib/`
 (`C_API_LIB`), not the publish folder, and the Rust sample (`samples/c-api/rust`) answers with it.
 
@@ -62,8 +63,9 @@ Requirements of the binaries:
   normalization give the same results as with ICU ([native-aot.md](native-aot.md) "Globalization (ICU)", #646).
 - **x86-64: AVX2** (`IlcInstructionSet=x86-64-v3`, set by `Sharplight.Cpu.targets`; [native-aot.md](native-aot.md) "CPU instruction
   set"). A CPU without AVX2 cannot load the library; AVX-512 is not used (an `x86-64-v4` build would need a CPU with it).
-- **Linux:** glibc as on Ubuntu 24.04 or newer (the package step prints the newest symbol version the binaries need; Slang alone needs
-  2.34) and `libstdc++` (Slang). Vulkan GPUs need the system's Vulkan loader and driver.
+- **Linux:** glibc 2.38 or newer (Ubuntu 24.04, Debian 13, Fedora 39, RHEL 10 and later; not Ubuntu 22.04, Debian 12 or RHEL 9).
+  The library built on ubuntu-24.04 needs `fmod` / `fmodf` at `GLIBC_2.38` (the rest at most 2.34; Slang alone needs 2.34); the package
+  step prints the newest symbol version the binaries need and fails above `GLIBC_MAX` (#696). Also `libstdc++` (Slang). Vulkan GPUs need the system's Vulkan loader and driver.
 - **macOS:** Apple silicon; Metal comes with the system. The library and Slang are signed ad hoc as built. Signing and notarization are the
   host's: sign every Mach-O file of `lib/` and the executable with a Developer ID and `codesign --options runtime` (hardened runtime);
   none needs `com.apple.security.cs.allow-jit` or `allow-unsigned-executable-memory`. With a Developer ID no entitlement is needed;

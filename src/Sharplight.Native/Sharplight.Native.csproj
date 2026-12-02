@@ -25,4 +25,12 @@
     <ProjectReference Include="../Sharplight.Cpu/Sharplight.Cpu.csproj" />
     <None Include="include/sharplight.h" CopyToPublishDirectory="PreserveNewest" Link="include/sharplight.h" />
   </ItemGroup>
+  <!--
+    Windows: the linker writes the import library (Sharplight.Native.lib, for hosts that link against the DLL) next to the DLL in
+    $(NativeOutputPath), but ILC's publish copies only the DLL and its .pdb (#696). The release package (packaging/c-api/package.sh) ships it.
+  -->
+  <Target Name="PublishImportLibrary" AfterTargets="Publish" Condition="'$(NativeLib)' == 'Shared' and $(RuntimeIdentifier.StartsWith('win'))">
+    <Error Condition="!Exists('$(NativeOutputPath)$(TargetName).lib')" Text="No import library $(NativeOutputPath)$(TargetName).lib after the native link." />
+    <Copy SourceFiles="$(NativeOutputPath)$(TargetName).lib" DestinationFolder="$(PublishDir)" />
+  </Target>
 </Project>
