@@ -317,7 +317,7 @@ public class MoshiTests
     public async Task Package_round_trip_gives_the_same_conversation()
     {
         RequireFiles(tiny: true);
-        string folder = Path.Combine(Environment.GetEnvironmentVariable("SHARPLIGHT_WORK") ?? Path.GetTempPath(), "tts-tests");
+        string folder = Path.Combine(Path.GetTempPath(), "tts-tests");
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, $"moshi-{Guid.NewGuid():N}.slm");
         try

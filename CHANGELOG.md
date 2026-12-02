@@ -6,6 +6,11 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.6 (in development)
 
+Spoken chat answers (#998, docs/api-overview.md "Spoken chat answers"): `/v1/chat/completions` takes OpenAI's `modalities: ["text", "audio"]` and
+  `audio` (`voice`, `format` wav / pcm16, extension `model`) and speaks the answer with a speech synthesis model (`SharplightServerOptions.ChatSpeechModel`
+  or the default registered synthesizer): `message.audio`, or streamed `delta.audio` transcript and PCM chunks, sentence by sentence while the text is
+  generated. `SpeakableText` (moved from Studio into Sharplight.Speech) and the new `SpeakableSentences` turn Markdown answers into speakable text.
+
 GLiNER bi-encoders (#832, docs/model-support.md section 44.1): knowledgator/gliner-bi-small-v1.0 and other `labels_encoder` GLiNER models import
   (text through the DeBERTa backbone, entity types through their own label encoder). `IEntityExtractor.PrepareEntityTypesAsync` computes the types'
   embeddings once for many requests (`PreparedEntityTypes`, new `ExtractAsync` overload, `PrecomputesEntityTypes`); bi-encoder extractors also keep
@@ -79,6 +84,11 @@ Gemma 4 tool calls in `SharplightChatClient` (#733, docs/extensions-ai.md): with
 C API, restart required after a device loss (#757, docs/c-api.md "Device loss"): `sharplight_engine_restart_required` →
   `sharplight_restart_required` (`restart_required`, `device_id`, `reason`) tells a host after `SHARPLIGHT_ERROR_DEVICE_LOST` whether to load
   the model again or restart the process (`ModelHost.RestartRequired`, #744). Additive: the status enum and ABI 1 are unchanged.
+
+Mistral Large 4 image input (#927, docs/model-support.md `mistral-large4` row): the release's Pixtral tower and projector (native `vision_encoder.*`,
+  `pre_mm_projector_norm`, `patch_merger`, `vision_language_adapter`, or transformers' `model.vision_tower.*` / `model.multi_modal_projector.*`) now
+  import onto the `latent_decoder` instead of being skipped (also from a params.json-only folder), the same tower as llama.cpp's `--mistral-format
+  --mmproj`; the GGUF target loads that mmproj too.
 
 Mistral Large 4 targets from Hugging Face (#877, docs/model-support.md `mistral-large4` row): the HF importer maps transformers' `mistral_large4`
   (`MistralLarge4ForConditionalGeneration`) onto the latent decoder, in transformers' tensor names and in the release's layout (config.json naming

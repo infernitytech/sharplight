@@ -33,11 +33,13 @@ The full test of every function is `tools/c-api-check/smoke.c`.
 ## Rust (`rust/`)
 
 Hand-written bindings (`src/sys.rs`, no crates), a JSON-schema answer, a streamed answer cancelled from its text callback, callbacks
-that never unwind into the library (`catch_unwind`):
+that never unwind into the library (`catch_unwind`). With `--speech`, a speech recognition GGUF also transcribes a WAV file (16-bit PCM
+or 32-bit float) whole (`sharplight_model_transcribe`) and pushed live (`sharplight_transcription_live_*`, final texts only); CI uses
+handy-computer's `whisper-tiny.en-Q8_0.gguf` (46 MB) and whisper.cpp's `samples/jfk.wav`:
 
 ```sh
 cd rust
-SHARPLIGHT_LIB_DIR="$PKG/lib" cargo run --release -- model.gguf [device]
+SHARPLIGHT_LIB_DIR="$PKG/lib" cargo run --release -- model.gguf [device] [--speech whisper-tiny.en-Q8_0.gguf jfk.wav]
 ```
 
 `build.rs` links `Sharplight.Native` from `SHARPLIGHT_LIB_DIR` and sets the rpath on Linux and macOS; on Windows put `$PKG/lib` on

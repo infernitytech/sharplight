@@ -196,7 +196,7 @@ public class MoshiTtsTests
     public async Task Synthesis_streams_and_survives_a_package_round_trip()
     {
         RequireFiles();
-        string folder = Path.Combine(Environment.GetEnvironmentVariable("SHARPLIGHT_WORK") ?? Path.GetTempPath(), "tts-tests");
+        string folder = Path.Combine(Path.GetTempPath(), "tts-tests");
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, $"moshi-tts-{Guid.NewGuid():N}.slm");
         try

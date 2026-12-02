@@ -60,13 +60,12 @@ public sealed class PackagingTests
         _ => ["Sharplight.Cuda.dll", "libnvrtc.so.13", "libnvrtc-builtins.so.13.0", .. s_headers],
     };
 
-    private static string Publish(IEnumerable<string> files, bool documents)
+    private static TempDir Publish(IEnumerable<string> files, bool documents)
     {
-        string directory = Path.Combine(Path.GetTempPath(), "studio-cuda-pack-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
+        var directory = new TempDir();
         foreach (string file in files.Concat(documents ? ["THIRD-PARTY-NOTICES-Cuda.md", "LICENSE-NVIDIA-CUDA.txt"] : []))
         {
-            File.WriteAllText(Path.Combine(directory, file), "x");
+            File.WriteAllText(Path.Combine(directory.Path, file), "x");
         }
 
         return directory;
@@ -116,7 +115,8 @@ public sealed class PackagingTests
         string script = RepositoryFile("packaging", "check-cuda.sh");
         foreach (string rid in s_cudaRids)
         {
-            string complete = Publish(CudaFiles(rid), documents: true);
+            using var completeDir = Publish(CudaFiles(rid), documents: true);
+            string complete = completeDir.Path;
             var (exit, output) = Run("bash", script, complete, rid);
             Assert.True(exit == 0, rid + ": " + output);
 
@@ -129,7 +129,8 @@ public sealed class PackagingTests
             }
 
             // The runtime's native folder is as good a place as the application directory.
-            string native = Publish([], documents: true);
+            using var nativeDir = Publish([], documents: true);
+            string native = nativeDir.Path;
             Directory.CreateDirectory(Path.Combine(native, "runtimes", rid, "native"));
             foreach (string file in CudaFiles(rid))
             {
@@ -147,10 +148,15 @@ public sealed class PackagingTests
         string script = RepositoryFile("packaging", "check-cuda.sh");
         foreach (string rid in s_noCudaRids)
         {
-            Assert.Equal(0, Run("bash", script, Publish(["sharplight-studio"], documents: false), rid).Exit);
+            using (var plain = Publish(["sharplight-studio"], documents: false))
+            {
+                Assert.Equal(0, Run("bash", script, plain.Path, rid).Exit);
+            }
+
             foreach (string file in CudaFiles("linux-x64").Concat(CudaFiles("win-x64")).Concat(["THIRD-PARTY-NOTICES-Cuda.md", "LICENSE-NVIDIA-CUDA.txt"]).Distinct())
             {
-                var (exit, output) = Run("bash", script, Publish([file], documents: false), rid);
+                using var single = Publish([file], documents: false);
+                var (exit, output) = Run("bash", script, single.Path, rid);
                 Assert.True(exit != 0 && output.Contains(file, StringComparison.Ordinal), $"{rid} with {file}: {output}");
             }
         }

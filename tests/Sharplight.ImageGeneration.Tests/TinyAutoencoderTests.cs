@@ -146,7 +146,7 @@ public sealed class TinyAutoencoderTests
     {
         Assert.SkipUnless(Present("taesd"), "taesd or SD 1.5 missing");
         _ = Env.Services;
-        string folder = Path.Combine(Environment.GetEnvironmentVariable("SHARPLIGHT_WORK") ?? Path.GetTempPath(), "imagegen-tests");
+        string folder = Path.Combine(Path.GetTempPath(), "imagegen-tests");
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, $"sd15-taesd-{Guid.NewGuid():N}.slm");
         try

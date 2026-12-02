@@ -318,7 +318,7 @@ public class Qwen3TtsGgufTests
     public void The_text_model_alone_names_the_missing_projector()
     {
         RequireFiles();
-        string folder = Path.Combine(Environment.GetEnvironmentVariable("SHARPLIGHT_WORK") ?? Path.GetTempPath(), $"qwen3tts-gguf-{Guid.NewGuid():N}");
+        string folder = Path.Combine(Path.GetTempPath(), $"qwen3tts-gguf-{Guid.NewGuid():N}");
         Directory.CreateDirectory(folder);
         try
         {
@@ -573,7 +573,7 @@ public class Qwen3TtsGgufTests
     public void Package_of_the_pair_generates_the_same_frames()
     {
         RequireFiles();
-        string folder = Path.Combine(Environment.GetEnvironmentVariable("SHARPLIGHT_WORK") ?? Path.GetTempPath(), "tts-tests");
+        string folder = Path.Combine(Path.GetTempPath(), "tts-tests");
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, $"qwen3tts-gguf-{Guid.NewGuid():N}.slm");
         try

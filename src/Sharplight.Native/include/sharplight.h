@@ -203,7 +203,8 @@ typedef struct sharplight_model_options {
     int32_t cpu_offload;    /* 1 = layers that do not fit the device run on the CPU */
     uint32_t reserved;      /* 0 */
     /* What the model does: NULL or "chat" = a chat model (sharplight_model_chat); "speech-recognition" = a speech recognizer
-       (Whisper, Parakeet, Canary, ... GGUF; sharplight_transcription_live_start). Since 0.6; an older library refuses it. */
+       (Whisper, Parakeet, Canary, ... GGUF; sharplight_model_transcribe, sharplight_transcription_live_start). Since 0.6; an older
+       library refuses it. */
     const char *task;
 } sharplight_model_options;
 
@@ -502,6 +503,66 @@ SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_chat(sharpligh
 SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_warm_up(sharplight_model *model, const sharplight_chat_request *prefix,
                                                                           sharplight_chat_result **result, char **error);
 
+/* ---- Transcription (docs/c-api.md, "Transcription") ------------------------------------------------------------------------ */
+
+/* Flags of sharplight_transcription_options. */
+enum {
+    SHARPLIGHT_TRANSCRIBE_TRANSLATE = 1u /* translate into English (models that can, e.g. Whisper) */
+};
+
+/* Options of sharplight_model_transcribe(). Initialize with SHARPLIGHT_TRANSCRIPTION_OPTIONS_INIT; 0 / NULL = the default. Since 0.6. */
+typedef struct sharplight_transcription_options {
+    uint32_t struct_size; /* sizeof(sharplight_transcription_options) */
+    uint32_t flags;       /* SHARPLIGHT_TRANSCRIBE_* */
+    const char *language; /* ISO 639-1, e.g. "en"; NULL = detected */
+    const char *prompt;   /* words or spelling to prefer (models with prompts, e.g. Whisper); NULL = none */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+} sharplight_transcription_options;
+
+#define SHARPLIGHT_TRANSCRIPTION_OPTIONS_INIT { (uint32_t)sizeof(sharplight_transcription_options), 0, NULL, NULL, NULL }
+
+/* One segment of a transcription, in time order. Read only fields below struct_size. */
+typedef struct sharplight_transcription_segment {
+    uint32_t struct_size;
+    uint32_t reserved;
+    double start_ms;      /* from the start of the recording */
+    double end_ms;
+    const char *text;     /* keeps the leading space that separates it from the previous segment */
+    const char *language; /* ISO 639-1, given or detected; NULL when unknown */
+    const char *speaker;  /* a label such as "0" for models that tell speakers apart; else NULL */
+} sharplight_transcription_segment;
+
+/* The result of sharplight_model_transcribe(); one sharplight_free() releases it with its segments. Read only fields below struct_size. */
+typedef struct sharplight_transcription_result {
+    uint32_t struct_size;
+    uint32_t segment_size; /* stride of `segments`: use sharplight_transcription_segment_at(), never plain indexing */
+    size_t segment_count;
+    double duration_ms; /* length of the recording */
+    double wait_ms;     /* waiting for other transcriptions of the model */
+    double total_ms;    /* the whole call */
+    const char *text;     /* the segment texts concatenated */
+    const char *language; /* ISO 639-1, given or detected first; NULL when unknown */
+    const sharplight_transcription_segment *segments; /* NULL when there are none */
+} sharplight_transcription_result;
+
+static inline const sharplight_transcription_segment *sharplight_transcription_segment_at(const sharplight_transcription_result *result,
+                                                                                         size_t index) {
+    return (const sharplight_transcription_segment *)((const char *)result->segments + index * result->segment_size);
+}
+
+/*
+ * Transcribes a whole recording: `frames` frames of `channels` interleaved float samples (-1..1) at `sample_rate` Hz (copied; converted to
+ * the model's rate) on a loaded speech recognition model (created with task "speech-recognition"; SHARPLIGHT_ERROR_INVALID_STATE when it
+ * is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another kind of model). Blocks until the text is complete; recordings longer than
+ * the model's window are cut into windows. `options` may be NULL. A model runs one transcription at a time: calls from several threads
+ * run one after the other (the result's wait_ms), and while a live transcription runs on the model the call fails with
+ * SHARPLIGHT_ERROR_INVALID_STATE. Cancelling ends it soon (SHARPLIGHT_ERROR_CANCELLED, no result). Since 0.6.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_transcribe(sharplight_model *model, const float *samples, size_t frames,
+                                                                             uint32_t sample_rate, uint32_t channels,
+                                                                             const sharplight_transcription_options *options,
+                                                                             sharplight_transcription_result **result, char **error);
+
 /* ---- Live transcription (docs/c-api.md, "Live transcription") ------------------------------------------------------------- */
 
 /* A live transcription: audio pushed as it arrives, text coming back while it runs. Opaque. */
@@ -564,9 +625,9 @@ typedef struct sharplight_live_transcription_options {
 
 /*
  * Starts a live transcription on a loaded speech recognition model (created with task "speech-recognition"; SHARPLIGHT_ERROR_INVALID_STATE
- * when it is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another kind of model). A model runs one live transcription at a time:
- * another start fails with SHARPLIGHT_ERROR_INVALID_STATE until the first is finished. Holds the model (an unload gives it its drain time,
- * then stops it). Every successful start needs a sharplight_transcription_live_finish().
+ * when it is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another kind of model). A model runs one transcription at a time:
+ * another start fails with SHARPLIGHT_ERROR_INVALID_STATE until the first is finished, as does a start while sharplight_model_transcribe()
+ * runs on the model. Holds the model (an unload gives it its drain time, then stops it). Every successful start needs a sharplight_transcription_live_finish().
  */
 SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_transcription_live_start(sharplight_model *model,
                                                                                     const sharplight_live_transcription_options *options,

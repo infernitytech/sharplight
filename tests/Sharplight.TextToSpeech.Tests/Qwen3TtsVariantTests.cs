@@ -329,7 +329,7 @@ public class Qwen3TtsVariantTests
     // The voice saved to a voice library and read back.
     private static VoiceProfile VoiceLibraryRoundTrip(VoiceProfile profile)
     {
-        string folder = Path.Combine(Environment.GetEnvironmentVariable("SHARPLIGHT_WORK") ?? Path.GetTempPath(), "tts-tests", $"voices-{Guid.NewGuid():N}");
+        string folder = Path.Combine(Path.GetTempPath(), "tts-tests", $"voices-{Guid.NewGuid():N}");
         try
         {
             var library = new VoiceLibrary(folder);
@@ -381,7 +381,7 @@ public class Qwen3TtsVariantTests
     {
         const string name = "base-0.6b-clone";
         RequireFiles(name);
-        string folder = Path.Combine(Environment.GetEnvironmentVariable("SHARPLIGHT_WORK") ?? Path.GetTempPath(), "tts-tests");
+        string folder = Path.Combine(Path.GetTempPath(), "tts-tests");
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, $"qwen3-tts-base-{Guid.NewGuid():N}.slm");
         try

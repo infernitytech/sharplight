@@ -190,7 +190,7 @@ public sealed class ControlNetTests
     {
         Assert.SkipUnless(Present("sd15-canny"), "SD 1.5 or its ControlNet missing");
         _ = Env.Services;
-        string folder = Path.Combine(Environment.GetEnvironmentVariable("SHARPLIGHT_WORK") ?? Path.GetTempPath(), "imagegen-tests");
+        string folder = Path.Combine(Path.GetTempPath(), "imagegen-tests");
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, $"sd15-canny-{Guid.NewGuid():N}.slm");
         try

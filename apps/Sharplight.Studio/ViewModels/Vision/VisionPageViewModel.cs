@@ -440,7 +440,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
                     using var lease = await model.AcquireClientAsync<ISemanticSegmenter>(token).ConfigureAwait(false);
                     if (segmentOutput != SegmentOutputClasses && lease.Client is not IUniversalSegmenter)
                     {
-                        note = "This model labels pixels by class only; instances and panoptic segments need a Mask2Former model.";
+                        note = "This model labels pixels by class only; instances and panoptic segments need a Mask2Former or OneFormer model.";
                     }
                     else if (segmentOutput == SegmentOutputInstances && lease.Client is IUniversalSegmenter instanceSegmenter)
                     {
@@ -961,7 +961,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
                 [new(SegmentTool.Point, "Points"), new(SegmentTool.Box, "Box")], SegmentTool.Point),
             new ChoiceParameterViewModel("mask", "Mask shown", "Which candidate mask the overlay shows: the one with the best predicted IoU, or a numbered one.",
                 [new("best", "Best"), new("1", "Mask 1"), new("2", "Mask 2"), new("3", "Mask 3")], "best"),
-            new ChoiceParameterViewModel("segout", "Output", "Mask2Former models: classes per pixel, object instances with masks, or panoptic segments (every object and region on its own); other models give classes only.",
+            new ChoiceParameterViewModel("segout", "Output", "Mask2Former and OneFormer models: classes per pixel, object instances with masks, or panoptic segments (every object and region on its own); other models give classes only.",
                 [new(SegmentOutputClasses, "Classes"), new(SegmentOutputInstances, "Instances"), new(SegmentOutputPanoptic, "Panoptic")], SegmentOutputClasses),
             new ChoiceParameterViewModel("ocrtask", "Task", "What a prompted OCR model reads: plain text, or formulas as LaTeX, tables as markup or formatted text where the model offers it.",
                 [new("", "Default")], ""),
