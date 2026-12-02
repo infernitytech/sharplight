@@ -79,12 +79,6 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
     /// <inheritdoc/>
     public ModelHost Host { get; }
 
-    /// <summary>
-    /// After a model's device was lost and the model unloaded: the reload must open a new device, not the lost one. The device is opened again
-    /// right away, so that a driver that refuses it for the rest of the process (<see cref="DeviceLostException.RequiresRestart"/>, CUDA after a
-    /// sticky error) is reported at once (<see cref="ModelHost.RestartRequired"/>), also when the idle sweep unloaded the model and no request
-    /// reloads it; a device that opens is the one the reload uses.
-    /// </summary>
     /// <summary>A load / host log line for the logger: a fragmented model file (#938) as a warning, the rest as information.</summary>
     private static void LogLoadMessage(ILogger logger, string message)
     {
@@ -98,6 +92,12 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
         }
     }
 
+    /// <summary>
+    /// After a model's device was lost and the model unloaded: the reload must open a new device, not the lost one. The device is opened again
+    /// right away, so that a driver that refuses it for the rest of the process (<see cref="DeviceLostException.RequiresRestart"/>, CUDA after a
+    /// sticky error) is reported at once (<see cref="ModelHost.RestartRequired"/>), also when the idle sweep unloaded the model and no request
+    /// reloads it; a device that opens is the one the reload uses.
+    /// </summary>
     private void RetireLostDevice(string model, DeviceLostException lost)
     {
         if (lost.ComputeDevice is not { } device || !Devices.Retire(device))
