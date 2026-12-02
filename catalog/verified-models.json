@@ -32538,17 +32538,18 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "4 pages x 4 queries: token ids identical to the remote code rebuilt on transformers\u0027 Qwen3VLModel (f32, M-RoPE), query vectors cosine 1.000000, page vectors mean cosine 1.000000 (CPU, F32 products) / 0.999981 (CUDA default), MaxSim within 0.003, each query ranks its own page first (CPU, CUDA, .slm)",
+        "summary": "4 pages x 4 queries: token ids identical to the remote code rebuilt on transformers\u0027 Qwen3VLModel (f32, M-RoPE), query vectors cosine 1.000000, page vectors mean cosine 1.000000 (CPU, F32 products) / 0.999981 (CUDA default) / 0.999978 (Vulkan default), MaxSim within 0.003, each query ranks its own page first (CPU, CUDA, Vulkan, .slm)",
         "providers": [
           "CPU",
-          "CUDA"
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-01",
+        "date": "2026-12-02",
         "tests": [
           "Sharplight.Embeddings.Tests.VisualRetrievalTests"
         ]
       },
-      "notes": "Late interaction over page images (up to 1280 vectors of 320 floats per page) on Qwen3-VL 4B with its DeepStack tower; remote-code colqwen3 read without running it. Vulkan not yet checked. Studio\u0027s Search page and /v1/embeddings, /v1/multi-vector.",
+      "notes": "Late interaction over page images (up to 1280 vectors of 320 floats per page) on Qwen3-VL 4B with its DeepStack tower; remote-code colqwen3 read without running it. Studio\u0027s Search page and /v1/embeddings, /v1/multi-vector.",
       "doc": [
         {
           "section": "1.5",
@@ -32700,12 +32701,13 @@
       "companions": [],
       "verification": {
         "reference": "sentence-transformers",
-        "summary": "4 pages x 4 queries: token ids identical to sentence-transformers 6.3 (MultiVectorEncoder, f32), query vectors cosine 1.000000, page vectors mean cosine 0.999992 (CPU, F32 products) / 0.999872 (CUDA default), MaxSim within 0.008, each query ranks its own page first (CPU, CUDA, .slm)",
+        "summary": "4 pages x 4 queries: token ids identical to sentence-transformers 6.3 (MultiVectorEncoder, f32), query vectors cosine 1.000000, page vectors mean cosine 0.999992 (CPU, F32 products) / 0.999872 (CUDA default) / 0.999889 (Vulkan default), MaxSim within 0.016, each query ranks its own page first (CPU, CUDA, Vulkan, .slm)",
         "providers": [
           "CPU",
-          "CUDA"
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-01",
+        "date": "2026-12-02",
         "tests": [
           "Sharplight.Embeddings.Tests.VisualRetrievalTests"
         ]
