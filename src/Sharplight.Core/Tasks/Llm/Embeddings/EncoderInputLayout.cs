@@ -17,8 +17,14 @@ internal sealed class EncoderInputLayout
     /// <summary>Reads the layout of <paramref name="def"/>'s tokenizer.</summary>
     /// <exception cref="NotSupportedException">The tokenizer has no classifier (BOS) or separator token.</exception>
     public EncoderInputLayout(ModelDefinition def, ITokenizer tokenizer)
+        : this(def.SourceMetadata, tokenizer)
     {
-        var md = def.SourceMetadata;
+    }
+
+    /// <summary>Reads the layout of the tokenizer described by the canonical metadata <paramref name="md"/>.</summary>
+    /// <exception cref="NotSupportedException">The tokenizer has no classifier (BOS) or separator token.</exception>
+    public EncoderInputLayout(IReadOnlyDictionary<string, object> md, ITokenizer tokenizer)
+    {
         string style = md.TryGetValue(CanonicalKeys.TokenizerPairStyle, out var ps) && ps is string p ? p
             : md.TryGetValue(CanonicalKeys.TokenizerModel, out var tm) && tm as string == "wordpiece" ? "bert" : "roberta";
         _bert = style == "bert";
