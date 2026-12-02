@@ -5,7 +5,8 @@ using Sharplight.Models;
 namespace Sharplight.Import.HuggingFace;
 
 /// <summary>
-/// Hugging Face MusicGen (<c>musicgen</c>: MusicgenForConditionalGeneration, e.g. facebook/musicgen-small) → canonical <c>musicgen</c> (documented on
+/// Hugging Face MusicGen (<c>musicgen</c>: MusicgenForConditionalGeneration, e.g. facebook/musicgen-small, and the stereo models such as facebook/musicgen-stereo-small,
+/// whose decoder predicts the left and right codebooks interleaved and whose mono codec decodes each channel) → canonical <c>musicgen</c> (documented on
 /// <c>MusicGenAdapter</c>): the T5 text encoder, the projection into the decoder, the decoder with its codebook embeddings, sinusoidal position table and heads, and the
 /// decoder half of the 32 kHz EnCodec audio codec (weight normalization folded, as in <c>EncodecHfMapping</c>; the codec's encoder is not needed to generate and is dropped).
 /// </summary>
@@ -33,9 +34,19 @@ internal sealed partial class MusicGenHfMapping : IHfArchitectureMapping
             yield return "musicgen: only a GELU decoder is supported.";
         }
 
-        if (Num(decoder, "audio_channels", 1) != 1)
+        double channels = Num(decoder, "audio_channels", 1);
+        if (channels is not (1 or 2))
         {
-            yield return "musicgen: only the mono models are supported (the stereo models interleave two codebook sets).";
+            yield return "musicgen: only mono and stereo models are supported.";
+        }
+        else if (Num(decoder, "num_codebooks", 4) % channels != 0)
+        {
+            yield return "musicgen: the stereo models need an even number of codebooks (left and right interleaved).";
+        }
+
+        if (Num(codec, "audio_channels", 1) != 1)
+        {
+            yield return "musicgen: only a mono EnCodec audio codec is supported (stereo models decode each channel with it).";
         }
 
         if (Str(codec, "model_type", "encodec") != "encodec" || Str(codec, "norm_type", "weight_norm") != "weight_norm")
@@ -59,12 +70,14 @@ internal sealed partial class MusicGenHfMapping : IHfArchitectureMapping
         long[] ratios = [.. codec.GetProperty("upsampling_ratios").EnumerateArray().Select(v => v.GetInt64())];
         int sampleRate = (int)Num(codec, "sampling_rate", 32000);
         int codebooks = (int)Num(decoder, "num_codebooks", 4);
+        int channels = (int)Num(decoder, "audio_channels", 1);
         return new Dictionary<string, object>(StringComparer.Ordinal)
         {
             [a + "layer_count"] = (int)Num(decoder, "num_hidden_layers", 24),
             [a + "hidden_size"] = (int)Num(decoder, "hidden_size", 1024),
             [a + "attention.head_count"] = (int)Num(decoder, "num_attention_heads", 16),
             [a + "codebook_count"] = codebooks,
+            [a + "audio_channels"] = channels,
             [a + "vocabulary"] = (int)Num(decoder, "vocab_size", 2048),
             [a + "max_steps"] = (int)Num(decoder, "max_position_embeddings", 2048),
             [a + "norm_eps"] = 1e-5f,
@@ -91,7 +104,7 @@ internal sealed partial class MusicGenHfMapping : IHfArchitectureMapping
             [a + "codec.upsampling_ratios"] = ratios,
             [a + "codec.codebook_size"] = (int)Num(codec, "codebook_size", 2048),
             [a + "codec.codebook_dim"] = (int)Num(codec, "codebook_dim", 128),
-            [a + "codec.codebook_count"] = codebooks,
+            [a + "codec.codebook_count"] = codebooks / channels,
             [a + "codec.conv_shortcut"] = Bool(codec, "use_conv_shortcut", true),
             [a + "codec.causal"] = Bool(codec, "use_causal_conv", true),
         };
@@ -100,7 +113,8 @@ internal sealed partial class MusicGenHfMapping : IHfArchitectureMapping
     /// <inheritdoc/>
     public IReadOnlyDictionary<string, WeightInfo> MapWeights(HfConfig c, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HuggingFaceImportOptions options)
     {
-        int codebooks = (int)Num(Sub(c, "decoder"), "num_codebooks", 4);
+        var decoder = Sub(c, "decoder");
+        int codebooks = (int)Num(decoder, "num_codebooks", 4) / Math.Max(1, (int)Num(decoder, "audio_channels", 1));
         var collector = new HfWeightCollector();
         foreach (var (name, tensor) in tensors)
         {

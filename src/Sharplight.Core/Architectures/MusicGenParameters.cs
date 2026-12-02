@@ -20,8 +20,9 @@ namespace Sharplight.Architectures;
 /// <param name="Eps">LayerNorm epsilon of the decoder.</param>
 /// <param name="Guidance">The default classifier-free guidance scale.</param>
 /// <param name="FrameRate">Code frames per second.</param>
+/// <param name="Channels">Audio channels: 1, or 2 for the stereo models (their codebooks alternate left and right, each pair shares a delay).</param>
 internal sealed record MusicGenParameters(int TextLayers, int TextHidden, int TextHeads, int TextHeadDim, float TextEps, int TextBuckets, int TextMaxDistance, int TextMaxTokens,
-    int Layers, int Hidden, int Heads, int Codebooks, int Vocabulary, int MaxSteps, float Eps, float Guidance, double FrameRate)
+    int Layers, int Hidden, int Heads, int Codebooks, int Vocabulary, int MaxSteps, float Eps, float Guidance, double FrameRate, int Channels = 1)
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "musicgen";
@@ -32,7 +33,7 @@ internal sealed record MusicGenParameters(int TextLayers, int TextHidden, int Te
         source.Arch<int>("text.layer_count"), source.Arch<int>("text.hidden_size"), source.Arch<int>("text.attention.head_count"), source.Arch<int>("text.head_dim"),
         source.Arch("text.norm_eps", 1e-6f), source.Arch<int>("text.relative_buckets"), source.Arch<int>("text.relative_max_distance"), source.Arch<int>("text.context_length"),
         source.Arch<int>("layer_count"), source.Arch<int>("hidden_size"), source.Arch<int>("attention.head_count"), source.Arch<int>("codebook_count"),
-        source.Arch<int>("vocabulary"), source.Arch<int>("max_steps"), source.Arch("norm_eps", 1e-5f), source.Arch("guidance_scale", 3f), source.Arch<double>("frame_rate"));
+        source.Arch<int>("vocabulary"), source.Arch<int>("max_steps"), source.Arch("norm_eps", 1e-5f), source.Arch("guidance_scale", 3f), source.Arch<double>("frame_rate"), source.Arch("audio_channels", 1));
 
     /// <summary>The codec's parameters (canonical keys under <c>codec.</c>).</summary>
     /// <param name="source">A source of architecture <see cref="Architecture"/>.</param>

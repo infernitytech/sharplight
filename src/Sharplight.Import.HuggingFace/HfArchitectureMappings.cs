@@ -47,6 +47,7 @@ internal static class HfArchitectureMappings
         Register(table, new DeepseekV4HfMapping());
         Register(table, new Eagle3HfMapping());
         Register(table, new DflashHfMapping());
+        Register(table, new MistralDsparkHfMapping());
         Register(table, new Gemma4AssistantHfMapping());
         Register(table, new PaliGemmaHfMapping());
         Register(table, new VisualRetrievalHfMapping());

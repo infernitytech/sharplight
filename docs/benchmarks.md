@@ -32135,7 +32135,7 @@ Qwen3-0.6B, which has no window, reuses it with one slot). That is #714.
 interleaved rounds of sync / async / async-single: decode medians 16.0 / 18.4 / 18.5 and 17.9 / 18.3 / 18.3 tok/s, prefill equal.
 Qwen3-0.6B swung 148-174 tok/s within one mode while another agent's tests used the GPU, so no default change here (#683).
 
-## 296. One-slot serving of #714 on Metal, Gemma 4 12B QAT q4_0 (#729): `--slots 1` reuses the shared system prompt (TTFT 16 s → 0.4-1.9 s, cached 2624 of ~2.7-2.9K tokens), decode unchanged against the session; after replies longer than the window one slot never re-attaches it (#745); the `--slots 4` first-request 59.5 s does not reproduce (16.8-28.8 s, memory pressure) (Apple M6, Metal) (2026-12-02)
+## 296. One-slot serving of #714 on Metal, Gemma 4 12B QAT q4_0 (#729): `--slots 1` reuses the shared system prompt (TTFT 16 s → 0.4-1.9 s, cached 2624 of ~2.7-2.9K tokens), decode unchanged against the session; after replies longer than the window one slot never re-attaches it (#745); the `--slots 4` first-request 59.5 s does not reproduce (16.8-28.8 s, memory pressure); with #745's kept window (#755) requests after long replies attach 2544 tokens (TTFT 6.0 → 0.6-0.8 s, +178 MiB) (Apple M6, Metal) (2026-12-02)
 
 Mac mini (Apple M6, 16 GB, shared with other agents' test runs: 2-15 GB of swap in use and 0.4-3.6 M swap-outs per run, so single
 numbers swing). `sharplight serve gemma-4-12b-it-qat-q4_0.gguf --provider metal --ctx 8192 --kv-type q8_0`, requests from
@@ -32188,6 +32188,21 @@ pages, mostly the memory-mapped weights after other processes pushed them out. T
 reported resident 7115-7856 MiB against 7720 MiB for one slot. A Kestrel heartbeat stall of 2.9 s in one run shows that whole process
 stalls. So it is memory pressure on the 16 GB Mac, not a bug, and no issue was opened. On a quiet machine the first request at
 `--slots 4` should match `--slots 1`.
+
+**Kept window of #745, re-measured** (#755; main at `c026dd71`, which includes #717's tensor-op prefill, so first-request TTFTs are
+~5.6 s instead of ~16 s). `MODES=long ROUNDS=2 ./serve_and_request.sh $SL s1 18755 --slots 1`; "without" is the same build with
+`KvWindowBlocks.KeptWindowsFor` returning 0 (one round). Swap 3.8-5.6 GB in use during the runs. TTFT in s (cached tokens) / decode tok/s:
+
+| `--slots 1` | window pool | req0 | req1 | req2 | round 2 req0 / req1 / req2 |
+|---|---|---|---|---|---|
+| without kept window | 99 blocks, "1 full windows" | 5.57 (0) / 16.8 | 6.10 (0) / 17.9 | 6.01 (0) / 17.9 | — |
+| with kept window (#745) | 166 blocks, "2 full windows" | 5.62 (0) / 17.6 | 0.57 (2544) / 18.0 | 0.81 (2544) / 17.5 | 0.31 (2544) / 0.17 (2768) / 0.12 (2864) — 17.6 / 17.3 / 17.7 |
+
+Requests 1-2 attach the 2544-token prefix after a 1393-token reply, as the #745 experiment found. Round 2 does better than expected:
+req0 attaches the shared prefix and req1 / req2 attach their own prompt ends (2768 / 2864 of 2782 / 2870 tokens, a prompt's last two
+full blocks kept from round 1), since each round-1 request's own window blocks also stayed in the kept queue. Decode is unchanged
+(17.3-18.0 tok/s, 16.8-17.9 without). The load's footprint grows by one window of the sliding layers' q8_0 KV: estimated 7610 → 7788 MiB,
+resident 7115 → 7293 MiB (+178 MiB each), 2.3 % of the load.
 
 ## 297. Metal against llama.cpp Metal on the Mac mini (#683): decode at parity (0.90-1.03x), asynchronous submission neutral and now the default, prefill 0.93-0.95x of llama.cpp's simdgroup path; per-segment pipeline archives instead of one shared archive (Qwen3-0.6B process 68-210 s → 1.3 s) (Apple M6, Metal) (2026-12-02)
 
@@ -32400,6 +32415,26 @@ including padding, the host second pass and the copies). Whisper's front end app
 - Parity on the CPU (`GraphMatchesHost`, 3 s and 47 s recordings): max abs difference to the host extractor 4e-6 / 8e-6 (Whisper 80 / 128
   mels, values up to 1.4), 1e-5 (NeMo, up to 11), 4e-5 (GigaAM, up to 21), far inside the transformers parity bounds (2e-5 relative, 1e-3, 5e-3).
 - Host stays the default: the GPU rows (parity and time) are #817 (NVIDIA) and #818 (Metal); switch only where the graph wins with parity.
+
+### 301.1 Mixed-radix CPU FFT (#820) (2026-12-02)
+
+`FftPlan` (the CPU `Dft` op's f64 FFT) now runs a self-sorting Stockham transform for every length whose prime factors are ≤ 13 (radix-4 / 2 / 3 / 5
+butterflies, a generic one for 7 / 11 / 13; 400 = 4² · 5², 1280, 1920, 320, 20 ...) and keeps Bluestein (now on the Stockham power-of-two plan)
+only for larger primes. Same test, same Mac mini (load average 4.7-6.5), old and new builds interleaved, two rounds each, best of 5 per row:
+
+| Front end | Recording | Host ms | Graph ms before (2 rounds) | Graph ms after (2 rounds) | Graph speed-up after |
+|---|---|---|---|---|---|
+| Whisper | 30 s | 18-21 | 38.1 / 66.8 | 32.2 / 31.9 (28.7 in a third run) | 0.63-0.66x |
+| Whisper | 10 min | 201-249 | 352.9 / 340.8 | 115.4 / 106.8 (107.2) | **1.9-2.3x** (was 0.75-0.81x) |
+| NeMo | 30 s | 21-23 | 11.1 / 11.0 | 9.8 / 9.5 (9.5) | 2.2x |
+| NeMo | 10 min | 408-426 | 167.0 / 167.4 | 160.6 / 153.4 (158.6) | 2.6-2.7x |
+
+- Whisper's long recording gains 3.1-3.3x in the graph; per 2048-frame chunk the `Dft` op is now ~1.0-1.2 ms (`SHARPLIGHT_CPU_PROFILE=min`), below
+  the complex Mul / Add of the power spectrum (1.5 + 0.8 ms). NeMo's 512 points now take two radix-4 passes plus one radix-2 instead of nine
+  radix-2 passes with a bit reversal: 4-8 % less.
+- Whisper at 30 s stays 0.63-0.66x: its graph work is ~10 ms by the 10 min rate, the rest is fixed per-call cost outside the FFT (#884).
+- Accuracy: `SignalTests.FftPlan_IsDoublePrecise` checks both paths against a direct f64 DFT (error < 1e-11 · √L); `GraphMatchesHost` (CPU rows)
+  gives the same maxima as before (Whisper 4e-6 / 8e-6, NeMo 1e-5, GigaAM 4e-5).
 
 ## 302. Metal K-quant decode steps of 3-8 rows (#800): the int-dot matvec stops at 2 rows (Q8_0: 4), the f32 matvec takes 3-8 — Llama-3.1-8B Q4_K_M 3 / 4 / 5 / 8 rows 432 / 438 / 1060 / 1038 → 42.5 / 48.0 / 54.6 / 77.3 ms, 8 concurrent chats 7.3 → 59.4 completion tok/s (llama.cpp server 113-118) (Apple M6, Metal) (2026-12-02)
 

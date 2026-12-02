@@ -11,7 +11,8 @@ namespace Sharplight.Architectures;
 /// (see <see cref="MusicGenGraph"/>; the codec decoder is <see cref="EncodecGraph.BuildDecoder"/> with non-causal convolutions) and describes the tokenizer.
 /// </summary>
 /// <remarks>
-/// Hyper-parameters (<c>musicgen.*</c>): <c>layer_count</c>, <c>hidden_size</c>, <c>attention.head_count</c>, <c>codebook_count</c>, <c>vocabulary</c>, <c>max_steps</c>, <c>norm_eps</c>,
+/// Hyper-parameters (<c>musicgen.*</c>): <c>layer_count</c>, <c>hidden_size</c>, <c>attention.head_count</c>, <c>codebook_count</c>, <c>audio_channels</c> (default 1; 2 = the
+/// decoder's codebooks alternate left and right, and <c>codec.codebook_count</c> is per channel), <c>vocabulary</c>, <c>max_steps</c>, <c>norm_eps</c>,
 /// <c>guidance_scale</c>, <c>frame_rate</c>; <c>text.{layer_count, hidden_size, attention.head_count, head_dim, norm_eps, relative_buckets, relative_max_distance, context_length}</c>;
 /// the codec as the EnCodec keys under <c>codec.</c> (see <c>EncodecAdapter</c>, plus <c>codec.causal</c>). Weights: the T5 encoder as <c>text.*</c> (token_embedding.weight,
 /// relative_bias.weight, layers.{i}.attention.{q,k,v,o}.weight, attention_norm.weight, mlp_norm.weight, mlp.{up,down}.weight, output_norm.weight, projection.{weight,bias}), the
@@ -68,7 +69,7 @@ public sealed class MusicGenAdapter : IModelAdapter
                     WeightPrefixes = ["decoder."],
                     Config = ComponentConfig.Of((MusicGenerationGraphs.CodebooksKey, p.Codebooks), (MusicGenerationGraphs.VocabularyKey, p.Vocabulary),
                         (MusicGenerationGraphs.MaxStepsKey, p.MaxSteps), (MusicGenerationGraphs.GuidanceKey, (double)p.Guidance),
-                        (MusicGenerationGraphs.SampleRateKey, codec.SampleRate), (MusicGenerationGraphs.FrameRateKey, p.FrameRate)),
+                        (MusicGenerationGraphs.SampleRateKey, codec.SampleRate), (MusicGenerationGraphs.FrameRateKey, p.FrameRate), (MusicGenerationGraphs.ChannelsKey, p.Channels)),
                     SymbolBounds = new Dictionary<string, long>
                     {
                         [WellKnown.TokenSymbol] = 1,

@@ -19,6 +19,9 @@ internal sealed class FakeVision : IImageClassifier, IImageEmbedder, IObjectDete
 
     public List<object?> Options { get; } = [];
 
+    /// <summary>The recognition tasks the text recognizer lists (a prompted OCR model's), empty by default.</summary>
+    public IReadOnlyList<string> Tasks { get; set; } = [];
+
     public List<IReadOnlyList<string>> Candidates { get; } = [];
 
     /// <summary>The objects every detection returns, best first.</summary>

@@ -5,6 +5,7 @@
              xmlns:inf="using:Sharplight.Studio.ViewModels.Inference"
              xmlns:vmi="using:Sharplight.Studio.ViewModels"
              xmlns:c="using:Sharplight.Studio.Controls"
+             xmlns:conv="using:Sharplight.Studio.Converters"
              x:Class="Sharplight.Studio.Views.ThreeDPage"
              x:DataType="td:ThreeDPageViewModel">
   <iv:InferenceFrame>
@@ -43,6 +44,28 @@
                 <TextBlock Classes="caption" Text="{Binding ViewsSummary}" TextWrapping="Wrap" VerticalAlignment="Center" />
               </WrapPanel>
             </StackPanel>
+            <!-- Point tracks (VGGT's tracking head): points clicked on the first view are followed into the other views. -->
+            <StackPanel Spacing="6" IsVisible="{Binding CanTrack}">
+              <TextBlock Classes="label" Text="Track points" />
+              <Border CornerRadius="6" ClipToBounds="True" Height="260" Background="#20000000">
+                <c:TrackPointsView x:Name="TrackPicker" IsEditable="True"
+                                   Source="{Binding Source.Preview, Converter={x:Static conv:BytesToBitmapConverter.Instance}}"
+                                   Markers="{Binding QueryMarkers}"
+                                   ToolTip.Tip="Click to add a point to track, right-click (or Ctrl+click) to remove the nearest one" />
+              </Border>
+              <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="6">
+                <Button Classes="small" Content="Place grid" Command="{Binding TrackGridCommand}" ToolTip.Tip="Replace the points by an even grid over the first view" />
+                <ComboBox ItemsSource="{Binding TrackGridSides}" SelectedItem="{Binding TrackGridSide}" ToolTip.Tip="Points per side of the grid">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="x:Int32">
+                      <TextBlock Text="{Binding StringFormat='{}{0} × {0}'}" />
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+                <Button Classes="small" Content="Clear points" Command="{Binding ClearTrackPointsCommand}" />
+                <TextBlock Classes="caption" Text="{Binding TrackHint}" TextWrapping="Wrap" VerticalAlignment="Center" />
+              </WrapPanel>
+            </StackPanel>
             <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding UsesFileAlpha}"
                        Text="The image is already cut out: with Remove background on, its transparency is the object's outline and no background model runs." />
             <StackPanel Spacing="4" IsVisible="{Binding CanUseBackgroundModel}">
@@ -71,7 +94,7 @@
         </Border>
         <!-- Result -->
         <Border Grid.Row="1" Classes="card" ClipToBounds="True">
-          <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
+          <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="10">
             <Grid ColumnDefinitions="Auto,*">
               <TextBlock Classes="h2" Text="Object" VerticalAlignment="Center" />
               <WrapPanel Grid.Column="1" HorizontalAlignment="Right" Orientation="Horizontal" ItemSpacing="6" LineSpacing="6" Margin="10,0,0,0" IsVisible="{Binding HasResult}">
@@ -82,9 +105,34 @@
               </WrapPanel>
             </Grid>
             <Border Grid.Row="1" CornerRadius="8" ClipToBounds="True" MinHeight="300">
-              <c:MeshViewer x:Name="Viewer" Mesh="{Binding Mesh}" EmptyText="The object appears here. Drag to turn it, scroll to zoom." />
+              <c:MeshViewer x:Name="Viewer" Mesh="{Binding Mesh}" Markers="{Binding SceneMarkers}" EmptyText="The object appears here. Drag to turn it, scroll to zoom." />
             </Border>
             <TextBlock Grid.Row="2" Classes="caption" Text="{Binding ResultSummary}" TextWrapping="Wrap" IsVisible="{Binding HasResult}" />
+            <!-- The last run's tracks: each view with the points where the model followed them (faded: hidden there, dashed: unsure). -->
+            <StackPanel Grid.Row="3" Spacing="6" IsVisible="{Binding HasTracks}">
+              <TextBlock Classes="label" Text="Tracks" />
+              <TextBlock Classes="caption" TextWrapping="Wrap"
+                         Text="Each point keeps its colour in every view. Faded: the model thinks it hidden in that view. Dashed: the model is unsure of the position (its tracks are unreliable there)." />
+              <ItemsControl ItemsSource="{Binding TrackViews}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <WrapPanel Orientation="Horizontal" ItemSpacing="10" LineSpacing="10" />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="td:TrackViewViewModel">
+                    <StackPanel Spacing="2" Width="240">
+                      <Border CornerRadius="6" ClipToBounds="True" Height="180" Background="#20000000">
+                        <c:TrackPointsView Source="{Binding Preview, Converter={x:Static conv:BytesToBitmapConverter.Instance}}"
+                                           ImageWidth="{Binding Width}" ImageHeight="{Binding Height}" Markers="{Binding Markers}" />
+                      </Border>
+                      <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Classes="caption" Text="{Binding Summary}" />
+                    </StackPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
           </Grid>
         </Border>
       </Grid>

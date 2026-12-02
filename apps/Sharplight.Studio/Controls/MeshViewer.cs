@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Sharplight.Studio.ViewModels.ThreeD;
 using Sharplight.ThreeD;
 
 namespace Sharplight.Studio.Controls;
@@ -18,6 +19,9 @@ internal sealed class MeshViewer : Control
 {
     /// <summary>The object shown, or null.</summary>
     public static readonly StyledProperty<Mesh3D?> MeshProperty = AvaloniaProperty.Register<MeshViewer, Mesh3D?>(nameof(Mesh));
+
+    /// <summary>Points drawn over the object (the 3D page's tracked points), or null.</summary>
+    public static readonly StyledProperty<IReadOnlyList<MeshMarker>?> MarkersProperty = AvaloniaProperty.Register<MeshViewer, IReadOnlyList<MeshMarker>?>(nameof(Markers));
 
     /// <summary>Turn around the vertical axis, in degrees.</summary>
     public static readonly StyledProperty<double> YawProperty = AvaloniaProperty.Register<MeshViewer, double>(nameof(Yaw), DefaultYaw);
@@ -54,13 +58,16 @@ internal sealed class MeshViewer : Control
 
     static MeshViewer()
     {
-        AffectsRender<MeshViewer>(MeshProperty, YawProperty, PitchProperty, ZoomProperty, ViewportBrushProperty, TextBrushProperty, EmptyTextProperty);
+        AffectsRender<MeshViewer>(MeshProperty, MarkersProperty, YawProperty, PitchProperty, ZoomProperty, ViewportBrushProperty, TextBrushProperty, EmptyTextProperty);
         FocusableProperty.OverrideDefaultValue<MeshViewer>(true);
         ClipToBoundsProperty.OverrideDefaultValue<MeshViewer>(true);
     }
 
     /// <summary>The object shown, or null.</summary>
     public Mesh3D? Mesh { get => GetValue(MeshProperty); set => SetValue(MeshProperty, value); }
+
+    /// <summary>Points drawn over the object, or null.</summary>
+    public IReadOnlyList<MeshMarker>? Markers { get => GetValue(MarkersProperty); set => SetValue(MarkersProperty, value); }
 
     /// <summary>Turn around the vertical axis, in degrees.</summary>
     public double Yaw { get => GetValue(YawProperty); set => SetValue(YawProperty, value); }
@@ -133,7 +140,15 @@ internal sealed class MeshViewer : Control
         if (_dirty)
         {
             uint clear = background is ISolidColorBrush solid ? solid.Color.ToUInt32() | 0xFF000000u : 0xFF000000u;
-            _rasterizer.Render(System.Runtime.InteropServices.MemoryMarshal.Cast<int, uint>(_pixels.AsSpan()), width, height, (float)(Yaw * Math.PI / 180), (float)(Pitch * Math.PI / 180), (float)Zoom, clear);
+            var target = System.Runtime.InteropServices.MemoryMarshal.Cast<int, uint>(_pixels.AsSpan());
+            float yaw = (float)(Yaw * Math.PI / 180);
+            float pitch = (float)(Pitch * Math.PI / 180);
+            _rasterizer.Render(target, width, height, yaw, pitch, (float)Zoom, clear);
+            if (Markers is { Count: > 0 } markers)
+            {
+                _rasterizer.RenderMarkers(target, width, height, yaw, pitch, (float)Zoom, markers);
+            }
+
             using (var buffer = _bitmap.Lock())
             {
                 System.Runtime.InteropServices.Marshal.Copy(_pixels, 0, buffer.Address, _pixels.Length);
