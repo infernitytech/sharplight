@@ -9,7 +9,8 @@ namespace Sharplight.Import.HuggingFace.Tests;
 /// <summary>
 /// Mistral Large 4 targets (#877): transformers' <c>mistral_large4</c> checkpoint and the release's layout (config.json naming Mistral's native
 /// <c>consolidated*.safetensors</c>, block-FP8 weights with <c>qscale_weight</c>, the drafter's <c>mtp_dspark.*</c> tensors beside the target's)
-/// import into the canonical <c>latent_decoder</c> description of llama.cpp's own <c>--mistral-format</c> conversion of the same weights.
+/// import into the canonical <c>latent_decoder</c> description of llama.cpp's own <c>--mistral-format</c> conversion of the same weights, and their
+/// Pixtral tower (#927) into the canonical tower of its <c>--mistral-format --mmproj</c> conversion (<c>PixtralModel</c>).
 /// </summary>
 public sealed class MistralLarge4ImportTests
 {
@@ -103,7 +104,8 @@ public sealed class MistralLarge4ImportTests
         using var _gg = new Owned(gg);
         Assert.Equal("latent_decoder", hf.Architecture);
         Assert.Equal(gg.Architecture, hf.Architecture);
-        var hm = hf.Metadata.Where(e => e.Key.StartsWith("latent_decoder.", StringComparison.Ordinal)).ToDictionary();
+        var hm = hf.Metadata.Where(e => e.Key.StartsWith("latent_decoder.", StringComparison.Ordinal) && !e.Key.StartsWith("latent_decoder.vision.", StringComparison.Ordinal))
+            .ToDictionary();
         var gm = gg.Metadata.Where(e => e.Key.StartsWith("latent_decoder.", StringComparison.Ordinal)).ToDictionary();
         Assert.Equal(gm.Keys.Order(), hm.Keys.Order());
         foreach (var (key, value) in gm)
@@ -112,8 +114,14 @@ public sealed class MistralLarge4ImportTests
                 $"{key}: gguf {value}, hf {hm[key]}");
         }
 
-        Assert.Equal(gg.Weights.Keys.Order(), hf.Weights.Keys.Order());
-        foreach (var (name, g) in gg.Weights)
+        // The text model's weights are the GGUF's, the tower's (vision.*) the mmproj's.
+        string mmprojPath = Path.Combine(Path.GetDirectoryName(gguf)!, "mmproj-" + Path.GetFileName(gguf));
+        Assert.True(File.Exists(mmprojPath), $"{mmprojPath} not present (tools/mk_tiny_mistral_large4_hf.py)");
+        var mmproj = GgufImporter.Open(mmprojPath);
+        using var _mm = new Owned(mmproj);
+        Assert.Equal(gg.Weights.Keys.Concat(mmproj.Weights.Keys).Order(), hf.Weights.Keys.Order());
+        CheckTower(hf, mmproj);
+        foreach (var (name, g) in gg.Weights.Concat(mmproj.Weights))
         {
             var h = hf.Weights[name];
             Assert.Equal(g.Shape.ToString(), h.Shape.ToString());
@@ -137,6 +145,35 @@ public sealed class MistralLarge4ImportTests
             Assert.Equal(DataType.F8E4M3_B32, hf.Weights["layers.1.mlp.experts.gate.weight"].Type);
         }
     }
+
+    // Keys of the preprocessing that differ by design: llama.cpp's mmproj path smart-resizes within 8..1024 merged tokens, transformers' processor
+    // (and the HF import, #132) shrinks the longer side to the longest edge.
+    private static readonly HashSet<string> s_resizeKeys = ["resize.mode", "resize.longest_edge", "min_pixels", "max_pixels", "min_tokens", "max_tokens", "resize.filter"];
+
+    /// <summary>
+    /// The HF tower's <c>latent_decoder.vision.*</c> keys are the mmproj's (<c>decoder.vision.*</c>: llama.cpp's pixtral projector is shared with
+    /// Mistral 3) except the resize rule.
+    /// </summary>
+    private static void CheckTower(ModelSource hf, ModelSource mmproj)
+    {
+        Assert.Equal("decoder", mmproj.Architecture);
+        var hm = hf.Metadata.Where(e => e.Key.StartsWith("latent_decoder.vision.", StringComparison.Ordinal))
+            .ToDictionary(e => e.Key["latent_decoder.vision.".Length..], e => e.Value);
+        var gm = mmproj.Metadata.Where(e => e.Key.StartsWith("decoder.vision.", StringComparison.Ordinal))
+            .ToDictionary(e => e.Key["decoder.vision.".Length..], e => e.Value);
+        Assert.NotEmpty(hm);
+        // Without merger.norm_eps the projector norm takes the tower's (VisionParameters), which the HF import states explicitly.
+        gm.TryAdd("merger.norm_eps", gm["norm_eps"]);
+        var keys = gm.Keys.Union(hm.Keys).Where(k => !s_resizeKeys.Contains(k)).Order().ToList();
+        var differences = keys.Where(k => !(gm.TryGetValue(k, out var g) && hm.TryGetValue(k, out var h)
+            && (g is IEnumerable a and not string && h is IEnumerable b and not string ? a.Cast<object>().SequenceEqual(b.Cast<object>()) : Equals(g, h))))
+            .Select(k => $"{k}: mmproj {Show(gm.GetValueOrDefault(k))}, hf {Show(hm.GetValueOrDefault(k))}").ToList();
+        Assert.True(differences.Count == 0, string.Join("; ", differences));
+        Assert.Equal("longest_edge", hm["resize.mode"]);
+        Assert.Equal(32, hm["resize.longest_edge"]);
+    }
+
+    private static string Show(object? value) => value is IEnumerable e and not string ? "[" + string.Join(", ", e.Cast<object>()) + "]" : value?.ToString() ?? "(none)";
 
     private sealed class Owned(ModelSource source) : IDisposable
     {

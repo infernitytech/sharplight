@@ -20,8 +20,10 @@ internal sealed partial class HfConfig
     /// like one with it. The key mapping is llama.cpp's (<c>MistralMoeModel.__init__</c> + <c>conversion/mistral4.py</c> <c>MistralLarge4Model</c>):
     /// <c>dim</c>, <c>n_layers</c>, <c>n_heads</c>, <c>hidden_dim</c>, <c>norm_eps</c>, the <c>nope</c> pattern (→ <c>no_rope_layers</c>),
     /// <c>kv_sharing.source_layers_str</c> (→ <c>kv_source_layers</c>), <c>dsa.*</c> (indexer), <c>softmax_tanh_gating</c> (final soft cap),
-    /// <c>yarn.*</c> (rope parameters), <c>llama_4_scaling.beta</c>, <c>moe.*</c> and <c>quantization</c> (block FP8). The vision encoder's keys are
-    /// left out: the importer reads the text model only.
+    /// <c>yarn.*</c> (rope parameters), <c>llama_4_scaling.beta</c>, <c>moe.*</c> and <c>quantization</c> (block FP8). <c>vision_encoder</c> becomes
+    /// the pixtral <c>vision_config</c> (#927; the keys llama.cpp's <c>PixtralModel</c> reads, as transformers' <c>MistralLarge4Config</c> names them) when its
+    /// projector is the one transformers builds (<c>add_pre_mm_projector_layer_norm</c>, <c>mm_projector_id</c> <c>patch_merge</c>); otherwise the
+    /// tower is left out and the model imports as text.
     /// </summary>
     /// <exception cref="NotSupportedException">The parameters use a form llama.cpp's converter rejects (query compression, YaRN with magnitude scaling, an indexer that does not follow the NoPE pattern).</exception>
     public HfConfig ToMistralLarge4Transformers()
@@ -135,6 +137,16 @@ internal sealed partial class HfConfig
             ["tie_word_embeddings"] = Copy(text["tie_word_embeddings"]),
             ["text_config"] = text,
         };
+        if (p["vision_encoder"] is JsonObject ve && MistralLarge4Vision(ve) is { } vision)
+        {
+            config["vision_config"] = vision;
+            config["spatial_merge_size"] = Copy(ve["spatial_merge_size"]) ?? 1;
+            config["image_token_index"] = Copy(ve["image_token_id"]) ?? 10;
+            config["multimodal_projector_bias"] = Copy(ve["adapter_bias"]) ?? false;
+            config["projector_hidden_act"] = "gelu";
+            config["vision_feature_layer"] = -1;
+        }
+
         if (p["quantization"] is JsonObject quantization)
         {
             if (quantization["qformat_weight"]?.GetValue<string>() != "fp8_e4m3" || quantization["qscheme_weight"]?.GetValue<string>() != "BLOCK")
@@ -151,6 +163,34 @@ internal sealed partial class HfConfig
         }
 
         return Parse(config.ToJsonString(), Directory);
+    }
+
+    /// <summary>params.json's <c>vision_encoder</c> as transformers' pixtral <c>vision_config</c>, or null for a projector transformers does not build.</summary>
+    private JsonObject? MistralLarge4Vision(JsonObject ve)
+    {
+        if (ve["add_pre_mm_projector_layer_norm"] is not JsonValue norm || !norm.GetValue<bool>()
+            || ve["mm_projector_id"]?.GetValue<string>() is not ("patch_merge" or null) || ve["spatial_merge_size"] is null)
+        {
+            return null;
+        }
+
+        int hidden = Required(ve, "hidden_size").GetValue<int>();
+        int heads = Required(ve, "num_attention_heads").GetValue<int>();
+        return new JsonObject
+        {
+            ["model_type"] = "pixtral",
+            ["hidden_size"] = hidden,
+            ["intermediate_size"] = Copy(Required(ve, "intermediate_size")),
+            ["num_hidden_layers"] = Copy(Required(ve, "num_hidden_layers")),
+            ["num_attention_heads"] = heads,
+            ["head_dim"] = hidden / heads,
+            ["num_channels"] = Copy(ve["num_channels"]) ?? 3,
+            ["patch_size"] = Copy(Required(ve, "patch_size")),
+            ["image_size"] = Copy(ve["image_size"] ?? Required(ve, "max_image_size")),
+            ["rope_theta"] = Copy(ve["rope_theta"]) ?? 10000.0,
+            // Mistral's Pixtral towers run the SiLU-gated MLP (mistral_common / vLLM; llama.cpp's PixtralModel sets use_silu).
+            ["hidden_act"] = "silu",
+        };
     }
 
     private JsonNode Required(JsonObject o, string key)
