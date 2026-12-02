@@ -17,6 +17,7 @@
 | `ci.yml` | push to `main`, `release/**`; pull requests | restore, build, run every test suite that works on a hosted runner (not the Vulkan and ONNX conformance suites); check that every listed API break is described in docs/migration.md ([API compatibility](#api-compatibility)) |
 | `packages.yml` | same | pack the NuGet libraries (artifact); the pack fails on an API break against the last published version that is not listed ([API compatibility](#api-compatibility)). **Publishes to nuget.org only on `release/**` pushes** (trusted publishing, environment `nuget`, variable `NUGET_USER`); never from `main` or a pull request. `main` pushes also publish the prerelease packages to the GitHub Packages feed once CI is green for that commit (see [Prerelease feed](#prerelease-feed)) |
 | `studio.yml` | same (not for documentation-only changes) | Studio packages for 5 runtimes on native runners. `main` push: upload to R2, channels `<rid>-unstable`. `release/**` push: upload to R2, channels `<rid>-stable`, and attach the installers to the GitHub release `v<version>`. Pull requests and other branches: build only. Job `catalog`: validates `catalog/verified-models.json` and, on `main` pushes, uploads it to R2 as `catalog/verified-models.json` (docs/verified-catalog.md) |
+| `c-api.yml` | same (not for documentation-only changes) | the C API library ([c-api.md](c-api.md#distribution)) for linux-x64, osx-arm64 and win-x64 on native runners: NativeAOT publish, release package (`packaging/c-api/package.sh`), C smoke test and Rust sample against that package, NuGet package `Sharplight.Native`. `release/**` push: the archives `sharplight-c-<version>-<rid>.*` go to the GitHub release `v<version>` and `Sharplight.Native` to nuget.org (environment `nuget`); `main` push: `Sharplight.Native` to the prerelease feed. Other branches and pull requests: workflow artifacts `c-api-<rid>`, `c-api-nuget` |
 | `studio-published-smoke.yml` | after every successful `Studio` run on `main`, nightly, manual | Tests the packages users get ([Published-build smoke test](#published-build-smoke-test)): downloads the newest unstable package of Linux x64, Windows x64 and macOS ARM64 from the update feed, starts it headless and runs `--smoke` |
 
 ## Release procedure
@@ -38,8 +39,8 @@
 2. **Stabilize.** Only fixes go onto `release/v0.1` (cherry-pick from `main`). Every push builds and tests,
    publishes the NuGet packages `0.1.N` (N = git height; `--skip-duplicate`) and the Studio packages on the `*-stable` channels.
    Installed stable Studio builds offer the update.
-3. **Publish.** The last green push of the release branch is the release: the NuGet packages are on nuget.org, the GitHub release
-   `v0.1.N` has the Studio installers (the tag is created by the workflow, never by hand), and R2 has the update feeds. Nothing
+3. **Publish.** The last green push of the release branch is the release: the NuGet packages are on nuget.org (`Sharplight.Native`, the
+   C API, from `c-api.yml`), the GitHub release `v0.1.N` has the Studio installers and the C API archives (`sharplight-c-0.1.N-<rid>.*`) (the tag is created by the workflow, never by hand), and R2 has the update feeds. Nothing
    else to do. Check the Actions run, then the GitHub release and `releases.<rid>-stable.json` at the update URL.
    Then move the API baseline to the version just published, on `main` and on the release branch (a commit on each): in
    `api/ApiCompat.props` set `SharplightApiBaselineVersion` to `X.Y.0` and `SharplightApiBaselinePackages` to the packages that

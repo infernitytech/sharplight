@@ -35,6 +35,18 @@ internal static unsafe partial class NativeLibraries
         }
     }
 
+    /// <summary>A log line: the folder of this library and whether Slang lies next to it (the smoke test of a package checks it).</summary>
+    public static string Describe()
+    {
+        if (Directory is not { } directory)
+        {
+            return "Sharplight library folder: unknown; Slang is looked up by the system's search";
+        }
+
+        bool slang = File.Exists(Path.Combine(directory, FileNames("slang-compiler")[1]));
+        return $"Sharplight library folder: {directory}; Slang next to it: {(slang ? "yes" : "no")}";
+    }
+
     private static nint Resolve(string name, Assembly assembly, DllImportSearchPath? searchPath)
     {
         if (Directory is { } directory)

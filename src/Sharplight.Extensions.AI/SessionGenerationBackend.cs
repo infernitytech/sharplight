@@ -17,6 +17,7 @@ public sealed class SessionGenerationBackend : ITextGenerationBackend
     private readonly SemaphoreSlim _gate = new(1, 1);
     private InferenceSession? _session;
     private VisionEncoder? _vision;
+    private ChatSpecialTokens? _specialTokens;
     private int _disposed;
 
     /// <summary>Wraps <paramref name="model"/>; <paramref name="ownsModel"/> disposes it with the backend.</summary>
@@ -89,7 +90,7 @@ public sealed class SessionGenerationBackend : ITextGenerationBackend
             var session = EnsureSession();
             var tokenizer = _model.Tokenizer;
             session.Reset();
-            var options = request.Options;
+            var options = (_specialTokens ??= new ChatSpecialTokens(tokenizer, _model.ChatTemplate)).Apply(request.Options);
             VisionEncoder? vision = null;
             if (request.Images.Count > 0)
             {

@@ -83,7 +83,7 @@ public sealed class Generator(InferenceSession session, ITokenizer tokenizer, Vi
             sampler.Accept(t);
         }
 
-        var decoder = new StreamingDecoder(tokenizer);
+        var decoder = new StreamingDecoder(tokenizer, options.SkipSpecialTokens, options.KeepSpecialTokens);
         var text = new System.Text.StringBuilder();
 
         var sw = Stopwatch.StartNew();
