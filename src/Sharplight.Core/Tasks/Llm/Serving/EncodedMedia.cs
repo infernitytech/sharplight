@@ -18,7 +18,7 @@ public sealed class EncodedMedia : MediaContent
     }
 
     /// <summary>The rows, [<see cref="MediaContent.Rows"/>, width] row-major.</summary>
-    public float[] Embeddings { get; }
+    public ReadOnlyMemory<float> Embeddings { get; }
 
     /// <inheritdoc/>
     public override IMediaEncoder Encoder => _encoder;
@@ -39,6 +39,6 @@ public sealed class EncodedMedia : MediaContent
     {
         public int EmbeddingWidth => width;
 
-        public IReadOnlyList<float[]> Encode(IReadOnlyList<MediaContent> contents) => [.. contents.Select(c => ((EncodedMedia)c).Embeddings)];
+        public IReadOnlyList<float[]> Encode(IReadOnlyList<MediaContent> contents) => [.. contents.Select(c => ((EncodedMedia)c).Embeddings.AsArray())];
     }
 }

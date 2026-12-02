@@ -422,14 +422,14 @@ internal sealed partial class TimeSeriesPageViewModel : InferencePageViewModel
         IReadOnlyList<(TimeSeriesColumn Column, bool KnownFuture)> covariates, int? horizon, int defaultHorizon)
     {
         int length = target.Values.Length;
-        while (length > 0 && !float.IsFinite(target.Values[length - 1]))
+        while (length > 0 && !float.IsFinite(target.Values.Span[length - 1]))
         {
             length--;
         }
 
         int trailing = target.Values.Length - length;
-        var futures = covariates.Select(covariate => covariate.KnownFuture && trailing > 0 && covariate.Column.Values.Skip(length).Any(float.IsFinite)
-            ? covariate.Column.Values[length..]
+        var futures = covariates.Select(covariate => covariate.KnownFuture && trailing > 0 && covariate.Column.Values.ToArray().Skip(length).Any(float.IsFinite)
+            ? covariate.Column.Values.Span[length..].ToArray()
             : []).ToList();
         int resolved = horizon ?? (futures.Any(future => future.Length > 0) ? trailing : defaultHorizon);
         var list = new List<TimeSeriesCovariate>();
@@ -444,10 +444,10 @@ internal sealed partial class TimeSeriesPageViewModel : InferencePageViewModel
                 future = fitted;
             }
 
-            list.Add(new TimeSeriesCovariate { Name = covariates[i].Column.Name, History = covariates[i].Column.Values.AsMemory(0, length), Future = future });
+            list.Add(new TimeSeriesCovariate { Name = covariates[i].Column.Name, History = covariates[i].Column.Values.Slice(0, length), Future = future });
         }
 
-        var request = new TimeSeriesForecastRequest { Targets = [target.Values.AsMemory(0, length)], Covariates = list };
+        var request = new TimeSeriesForecastRequest { Targets = [target.Values.Slice(0, length)], Covariates = list };
         return (request, resolved, length);
     }
 
@@ -464,7 +464,7 @@ internal sealed partial class TimeSeriesPageViewModel : InferencePageViewModel
         {
             Column = column.Name,
             TimeHeader = table.TimeColumn ?? "",
-            History = [.. column.Values.Skip(first).Select(value => float.IsFinite(value) ? value : (float?)null)],
+            History = [.. column.Values.ToArray().Skip(first).Select(value => float.IsFinite(value) ? value : (float?)null)],
             HistoryTimes = stamps is not null ? [.. stamps.Skip(first)] : null,
             Levels = [.. forecast.QuantileLevels],
             Quantiles = [.. forecast.Quantiles.Select(level => level.ToArray())],

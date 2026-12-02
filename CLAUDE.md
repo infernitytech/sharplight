@@ -123,7 +123,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   and `tokenizer_2/` (google/t5-v1_1-xxl), FLUX.2 Klein's `--tokenizer` a folder with Qwen3-0.6B's tokenizer in `tokenizer/`. 68a2a82ba96a has the venv
   `~/venvs/diffusers` (diffusers 0.43, torch CPU, peft) and the assets; artifact `models/tiny-imagegen-lora-controlnet-issue-18.tar.gz` (into `~/models`).
   `ImageGeneration.Tests` run CUDA cases only with `SHARPLIGHT_TEST_CUDA=1`. FLUX ControlNets (`FluxControlNetCheckpoint`) take the control image's VAE
-  latents (`DiffusionGraphs.ControlLatent`, component config `controlLatent`), UNet ControlNets its pixels.
+  latents (`DiffusionGraphs.ControlLatent`, component config `controlLatent`), UNet ControlNets its pixels. Union / XLabs / multi-ControlNet (#721):
+  `tools/make-flux-controlnet-kinds-references.py` (writes `controlnet-{union,xlabs,multi}/` and a 3-dual-block `dev3/` next to `controlnet/`;
+  `TinyFluxControlNetKindsTests`); further ControlNets come by roles `controlnet:2`, ... and live under `controlnet2.*` (`ControlNetHyperParameters.PrefixOf`).
+  diffusers' FLUX multi pipeline with one net and several images needs per-image `control_guidance_start` / `_end` lists, else it runs only the first image.
   Real-weight checks (#719): 68a2a82ba96a has FLUX.1-dev (city96 Q8_0 GGUF + companions in `~/models/flux/gguf{,-dev}`, the dev folder without
   transformer weights), InstantX's Canny ControlNet, SD3.5 Medium, Z-Image-Turbo and FLUX.2 Klein 4B folders and `~/models/lora/<id>` (RealLoraTests);
   its HF token reaches the gated BFL repos, not stabilityai's (use the ungated SD3.5 mirror). `~/venvs/diffusers-cuda` (torch cu132, diffusers 0.43)
@@ -177,7 +180,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Page images (#528): `{"image": ...}` items on both routes (`MultiVectorInputs`), Studio's Search page indexes image files
   (`ISearchEncoder.EncodesImages`; a chunk is an image when its file name is one) and, since #534, PDFs as one rendered page per
   chunk (`PdfPageRenderer`: own `LibraryImport`s of PDFium from the bblanchon.PDFium.<OS> package picked by `StudioPdfium`, one process-wide lock;
-  `IndexedChunk.IsPageImage` / `SearchHitRecord.PageImage`, `.slsx` version 3 adds a flags byte per chunk; thumbnails and *Ask* render the page again). fedora-ws has colqwen2-v1.0-hf too.
+  `IndexedChunk.IsPageImage` / `SearchHitRecord.PageImage`, `.slsx` version 3 adds a flags byte per chunk; thumbnails and *Ask* render the page again). `sharplight-studio --pdf-check`
+  (#720) checks the library next to the executable; studio.yml runs `packaging/smoke/studio-pdfium-check.sh` on every RID's publish output and packages. fedora-ws has colqwen2-v1.0-hf too.
   *Ask* attaches page images to vision chat models (#533: `AnswerPrompt.Build`, `ILoadedModel.CountImageTokensAsync` loads the model and counts exactly).
   HTTP (#222): both on `/v1/embeddings` (sparse `{indices, values}`, ColBERT per-token arrays; `RetrievalApi`), ColBERT also on Jina's
   `/v1/multi-vector` and as a `reranker`; hosted `embedding` models without `task` auto-detect the kind. `RetrievalKindsApiTests` (fakes),
@@ -384,6 +388,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Real-checkpoint references: `minicpmv_resampler_hf_reference.py ... --cache` (68a2a82ba96a venv `~/venvs/minicpmv`: torch 2.6 CPU, transformers 4.51, + soundfile /
   librosa / torchaudio for MiniCPM-o; MiniCPM-V-4 / -4_5 / Llama3-V-2_5 / MiniCPM-o-2_6 in `~/models/hf`, refs artifact `refs/minicpmv-hf-references-issue-773.tar.gz`).
   MiniCPM-o 2.6 (`minicpmo`, #773) imports through the same mapping with its `apm.*` / `audio_projection_layer.*` / `tts.*` tensors skipped.
+  MiniCPM-o audio (#171, model-support section 7 "MiniCPM-o audio tower"): openbmb's audio GGUF shares `general.architecture` `whisper` with whisper.cpp
+  files; `IGgufArchitectureMapping.ForLayout` lets `WhisperGgufMapping` hand it to `MiniCpmoAudioGgufMapping` (use the same hook for other shared names).
+  The tower (`whisper-pooled`) runs on its own (`Sharplight.Speech.PooledWhisperAudioEncoder`); `DecoderAdapter` ignores it until chat audio input exists (#777).
+  `AudioTowerLayers` applies `p.Activation` to the encoder MLP: towers whose projector activation differs (MiniCPM-o: ReLU) pass `p with { Activation = "gelu" }`.
+  openbmb's remote code pieces run without loading the model (`tests/Sharplight.Families.Tests/tools/minicpmo_audio_remote_check.py` execs the classes).
 - DeBERTa-v2 / v3 (#196, docs/model-support.md section 38): disentangled attention is an optional last `Attention` input (f32 [T, H, 2W] c2p | p2c
   rows plus the `disentangled_index` attribute, `DisentangledAttention`; checked on RTX 4090 Vulkan + CUDA, #273). It runs on the CPU's tiled attention, which
   takes packed spans since #275 (`SHARPLIGHT_CPU_NO_TILED_SPANS=1` = the general path), and on GPU `fe` (`DIS_BIAS`, spans since #397; `SHARPLIGHT_ATTN_FE=0` = `fa`,
@@ -1151,6 +1160,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `tools/aot-check/cli.sh [model]` does the same for the `sharplight` CLI (#631; CI step "NativeAOT CLI"). An AOT build only uses
   CPU kernels within `IlcInstructionSet` (`src/Sharplight.Cpu/buildTransitive/Sharplight.Cpu.targets` sets x86-64-v3 for every consumer;
   ILC's default makes CPU prefill 5x slower). ILC never checks AVX-512 at run time unless it is in the baseline (x86-64-v4) (#633).
+  Arm64 needs no setting (#707): at ILC's default `Dp` / `Rdm` are run-time checks (optimistic sets) with the `sdot` code compiled, `Sve` is
+  compiled out; check what ILC made of an `IsSupported` with `<IlcArg Include="--codegenopt:JitDisasm=Name" />` (+ `JitStdOutFile`), which works for
+  cross targets without a linker (docs/native-aot.md "CPU instruction set").
 - Layering: the core stays format-agnostic (format names only in `Sharplight.Import.*`); importers and
   architecture/graph generation stay outside `Sharplight.Core`; every model kind is storable in `.slm`
   (docs/model-format.md); task clients follow the one DI pattern (`services.AddSharplight()`, `Add<Client>`).

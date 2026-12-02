@@ -166,7 +166,7 @@ public sealed class ModelService
 
         try
         {
-            return Options.ImageDecoder is { } decode ? decode(image) : Imaging.PngCodec.Decode(image.Bytes);
+            return Options.ImageDecoder is { } decode ? decode(image) : Imaging.PngCodec.Decode(image.Bytes.Span);
         }
         catch (Exception e) when (e is not EngineException and not OutOfMemoryException)
         {
@@ -388,7 +388,7 @@ public sealed class ModelService
     /// <exception cref="EngineException">The request was not admitted (see <see cref="InferenceEngine.Submit"/>).</exception>
     public ChatRun StartCompletion(CompletionRequest r, CancellationToken cancellationToken = default)
     {
-        var tokens = r.PromptTokens ?? Tokenizer.Encode(r.Prompt ?? "", addSpecial: true, parseSpecial: true);
+        var tokens = !r.PromptTokens.IsEmpty ? r.PromptTokens : Tokenizer.Encode(r.Prompt ?? "", addSpecial: true, parseSpecial: true);
         var template = new GenerationRequest
         {
             PromptTokens = tokens, Sampling = r.Sampling, MaxTokens = r.MaxTokens, MinTokens = r.MinTokens, StopAtEog = !r.IgnoreEos,

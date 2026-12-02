@@ -51,7 +51,7 @@ public sealed class GifVideoEncoder : IVideoEncoder
             int time = (int)Math.Round((i + 1) * 100.0 / clip.FramesPerSecond);
             int delay = Math.Max(2, time - previousTime);
             previousTime = Math.Max(time, previousTime + 2);
-            WriteFrame(stream, clip, clip.Frames[i].Rgb, delay, dither);
+            WriteFrame(stream, clip, clip.Frames[i].Rgb.AsArray(), delay, dither);
         }
 
         stream.WriteByte(0x3B);

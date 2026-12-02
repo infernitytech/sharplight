@@ -94,8 +94,8 @@ public sealed class FluxKontextTests
             File.WriteAllBytes(Path.Combine(output, $"kontext-{size}-diffusers.png"), PngCodec.Encode(expected));
         }
 
-        double psnr = Env.Psnr(result.Images[0].Rgb, expected.Rgb);
-        double unchanged = Env.Psnr(result.Images[0].Rgb, input.Rgb);
+        double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
+        double unchanged = Env.Psnr(result.Images[0].Rgb.AsArray(), input.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"kontext edit {size}: PSNR {psnr:F1} dB (vs the input {unchanged:F1} dB); first run {first:F1} s, second run {second:F1} s");
         // The same edit; the zebra's high-contrast stripe edges drift apart along the 20 guidance-distilled steps (the transformer with the
         // reference is 3e-4 from diffusers), which keeps the PSNR near 24 dB.

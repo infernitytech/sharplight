@@ -86,7 +86,7 @@ public class TokenIdRangeRealTests
         decoder.Reset(0);
 
         using var engine = new InferenceEngine(decoder, model.Tokenizer);
-        var ex = Assert.Throws<EngineException>(() => engine.Submit(new GenerationRequest { PromptTokens = [.. s_prompt, vocabulary], MaxTokens = 2 }));
+        var ex = Assert.Throws<EngineException>(() => engine.Submit(new GenerationRequest { PromptTokens = (int[])[.. s_prompt, vocabulary], MaxTokens = 2 }));
         Assert.Equal("invalid_request", ex.Code);
         var ok = await engine.Submit(new GenerationRequest { PromptTokens = s_prompt, MaxTokens = 2, Sampling = SamplingParams.GreedyDefault })
             .CompleteAsync(TestContext.Current.CancellationToken);

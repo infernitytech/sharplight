@@ -69,7 +69,11 @@ internal static class Program
             Description = "With --smoke: the execution provider to load the package on (cpu, the default; cuda or vulkan need a device of that provider, else the run fails).",
             HelpName = "provider",
         };
-        var root = new RootCommand("Sharplight Studio: find, download, convert, chat with and serve local models.") { modelsDir, printStorage, smoke, smokeReport, smokeProvider };
+        var pdfCheck = new Option<bool>("--pdf-check")
+        {
+            Description = "Check that the bundled PDFium library sits next to the executable and renders page 1 of a small generated PDF, print the result and exit (0 passed, 1 failed).",
+        };
+        var root = new RootCommand("Sharplight Studio: find, download, convert, chat with and serve local models.") { modelsDir, printStorage, smoke, smokeReport, smokeProvider, pdfCheck };
         var parsed = root.Parse(args);
         if (parsed.Errors.Count > 0 || args.Any(arg => arg is "--help" or "-h" or "-?" or "--version"))
         {
@@ -80,6 +84,11 @@ internal static class Program
         {
             Console.Out.Write(StorageReport.Create(StorageEnvironment.Process));
             return 0;
+        }
+
+        if (parsed.GetValue(pdfCheck))
+        {
+            return Sharplight.Studio.Services.Documents.PdfCheckCommand.Run(Console.Out);
         }
 
         ModelsDirectory = parsed.GetValue(modelsDir);

@@ -1184,7 +1184,23 @@ mmproj files) against the remote code in float32 on the mmproj's weights (`minic
 processor's placeholder; end to end (Q8_0 text, CPU) against llama.cpp HEAD's libmtmd on the same prompt text (`mtmd_greedy.c`, the image id
 written in front of the media marker): 48 greedy tokens identical for 4.5 and 4.0 on 448×448 and 896×448; 2.6 parts from llama.cpp at near-ties
 (0.14 and 0.03 logits; teacher forced, every other step agrees). llama.cpp's own embeddings are within 2e-3 (4.5, 2.6) to 5e-3 (4.0) of the
-remote code (f16 matmuls). Not done: MiniCPM-o's audio and TTS parts, video (4.5's temporal ids).
+remote code (f16 matmuls). Not done: MiniCPM-o's TTS (#781) and audio chat input (#777; the tower is below), MiniCPM-o 2.6's image path check (#779), video (4.5's temporal ids).
+
+**MiniCPM-o audio tower (#171, 2026-12-02).** openbmb's MiniCPM-o 4.5 audio GGUF (`MiniCPM-o-4_5-gguf/audio/MiniCPM-o-4_5-audio-F16.gguf`, written by
+their llama.cpp-omni fork: `general.architecture` `whisper` with unprefixed keys, the mel filter bank in `filters`, openai-whisper tensor names plus
+`audio_projector.linear{1,2}`) maps through `MiniCpmoAudioGgufMapping` (`WhisperGgufMapping.ForLayout` picks it by its tensors) onto the canonical
+tower `decoder.audio.tower` = `whisper-pooled` (`PooledWhisperAudioTowerGraph`): Whisper-medium over the real frames of each 30-s window, attention
+block-causal in 1-s chunks of 50 rows (openbmb's `subsequent_chunk_mask` with `audio_chunk_length` 1), the final LayerNorm, linear1 → ReLU → average of
+every `audio_pool_step` (5) rows → linear2 (pooling moved before linear2, which it commutes with). `PooledWhisperAudioEncoder` (host: Whisper log-mel
+of each window zero-padded to 30 s, as `process_audio_batch`; `PooledWhisperAudioLayout`) gives the rows and the processor's placeholder groups
+(`<|audio_start|>` + one `<unk>` per row + `<|audio_end|>` per 1-s chunk of 10 rows). A recording longer than 30 s is one batch of windows in the remote
+code, padded to 3000 frames, with keys masked from the window's *mel frame* count on (not its row count), so the last window's real rows also see rows
+computed from padding; the layout's `batched` mode mirrors that. Checked tower-only (`MiniCpmoAudioTowerTests`, CPU) against
+`tests/Sharplight.Families.Tests/tools/minicpmo_audio_reference.py` (float32 on the GGUF's weights), which `minicpmo_audio_remote_check.py` checks
+against openbmb's own `MiniCPMWhisperEncoder` / `get_audio_embedding` / `MiniCPMAAudioProcessor` code (1.8e-5 of 7 on a 3-s clip, 4.3e-5 of 15 on a
+32-s concatenation): the engine is 5.4e-5 / 1.2e-4 from the reference, log-mel features to 1e-4. Assets: artifact
+`models/minicpmo45-audio-tower-issue-171.tar.gz` (into `~/models/gguf/`). GPU cases: #778. Not done: loading it next to the text model and chatting
+with audio (#777), MiniCPM-o 2.6's audio (no audio GGUF; HF safetensors, pool step 2: #780).
 
 **MiniCPM-V resampler safetensors (#172).** openbmb's remote-code releases (`model_type` `minicpmv`, class `MiniCPMV`: `vpm.*` tower, `resampler.*`,
 `llm.*` text model) import through `MiniCpmVResamplerHfMapping` into the same canonical `decoder` + `vision.resampler.*` model as the GGUF pair. The
@@ -2725,7 +2741,8 @@ no new ops were needed), and Core's latent-diffusion pipeline runs them with hos
 | LoRA | kohya-ss (SD 1.x diffusers names, SDXL SGM names, FLUX original names), diffusers / PEFT, ComfyUI `.safetensors`; LyCORIS (LoCon, LoHa, LoKr, Tucker cores, full diffs) and DoRA since 2026-11-26 | **supported** for SD 1.x / 2.x / XL, SD3 / SD3.5, FLUX.1, FLUX.2, Chroma, Qwen-Image, Z-Image, Krea 2 (merged at load, role `lora[@scale]`, several at once; SD3 / Z-Image / FLUX.2 since 2026-12-02, #18) | [below](#lora), [LyCORIS / DoRA](#lycoris) |
 | TAESD tiny autoencoders (madebyollin/taesd, taesdxl, taesd3, taef1) | diffusers `AutoencoderTiny` folder / file, the original `taesd*_decoder` / `_encoder` files | **supported since 2026-11-26** (role `tiny-vae`: full-size previews, optional fast decode / encode; SD 1.x / 2.x / XL, SD3, FLUX.1, Chroma, Z-Image) | [below](#taesd) |
 | ControlNet (SD 1.x / 2.x / XL; lllyasviel/control_v11p_sd15_canny, diffusers/controlnet-canny-sdxl-1.0) | diffusers `ControlNetModel` folder, the original `control_model.*` files (`.pth` / `.safetensors`) | **supported since 2026-11-26** (role `controlnet`: a control image with scale and start / end) | [below](#controlnet) |
-| FLUX.1 ControlNet (InstantX layout, e.g. InstantX/FLUX.1-dev-Controlnet-Canny) | diffusers `FluxControlNetModel` folder or file | **supported since 2026-12-02** (role `controlnet` on FLUX.1 models; no union / XLabs ControlNets yet) | [below](#flux-controlnet) |
+| FLUX.1 ControlNet (InstantX layout, e.g. InstantX/FLUX.1-dev-Controlnet-Canny) | diffusers `FluxControlNetModel` folder or file | **supported since 2026-12-02** (role `controlnet` on FLUX.1 models) | [below](#flux-controlnet) |
+| FLUX.1 union ControlNet (InstantX/FLUX.1-dev-Controlnet-Union, Shakker-Labs Union-Pro), XLabs ControlNet (XLabs-AI/flux-controlnet-*-v3), multi-ControlNet | diffusers `FluxControlNetModel` folder or file; XLabs' original single files | **supported since 2026-12-02** (#721: `ImageGenerationOptions.ControlMode`, roles `controlnet:2`, ..., `ImageGenerationRequest.Controls`; tiny checks only) | [below](#flux-controlnet-kinds) |
 
 Verification (tools/make-diffusion-references.py writes the diffusers references; tests in `tests/Sharplight.ImageGeneration.Tests`):
 
@@ -3403,8 +3420,8 @@ file) loads through the same role `controlnet` onto FLUX.1 models (diffusers fol
 - Import (`FluxControlNetCheckpoint`): the ControlNet's transformer copy (embedders, dual- and single-stream blocks in diffusers' names) maps through
   `FluxNames` to the FLUX canonical names under `controlnet.` (`controlnet.img_in`, `controlnet.double.{i}.*`, `controlnet.single.{i}.*`, ...), plus
   `controlnet.control_in` (`controlnet_x_embedder`) and the residual projections `controlnet.blocks.{i}` / `controlnet.single_blocks.{i}`; metadata
-  `controlnet.flux.double_layers` / `single_layers`. Union ControlNets (`controlnet_mode_embedder`) and XLabs-style ones with a pixel hint block
-  (`input_hint_block`) are rejected on load. A ControlNet of the other kind fails on load in either adapter.
+  `controlnet.flux.double_layers` / `single_layers`. Union and XLabs ControlNets: [below](#flux-controlnet-kinds). A ControlNet of the other
+  kind fails on load in either adapter.
 - Graph: `FluxTransformerGraphBuilder` builds `denoise_control` with inputs `control_latent` [1, 16, h, w] and `control_scale`: the ControlNet's own
   conditioning vector (time, guidance when it has the embedder, pooled CLIP), image tokens of the noisy latents plus the projected control
   latents, its blocks over the transformer's RoPE positions; each block's image-stream residual, times the scale, is added after transformer
@@ -3427,6 +3444,40 @@ relative RMS on CUDA; the whole image at 768×768, 20 steps, guidance 3.5, scale
 image is 10.2 dB away). Vulkan unchecked (no Vulkan on the machine with the weights). diffusers dequantizes a GGUF on every call: on the CPU a
 768×768 step took 6.5 min, and with the weights dequantized up front (`--dequantize`) the f32 transformer needs ~48 GB of RAM; the reference
 images ran on CUDA (`--device cuda --offload`, ~3 s per step), the graph evaluation on the CPU.
+
+<a id="flux-controlnet-kinds"></a>
+More FLUX.1 ControlNet kinds (2026-12-02, #721):
+
+- Union ControlNets (InstantX/FLUX.1-dev-Controlnet-Union, Shakker-Labs/FLUX.1-dev-ControlNet-Union-Pro: `controlnet_mode_embedder`, `num_mode`):
+  the mode table maps to `controlnet.mode_embedding.weight` (metadata `controlnet.flux.modes`); `denoise_control` gets the input `control_mode`
+  (i32 per condition), whose embedding row is prepended to the ControlNet's text tokens at the first text token's RoPE position (diffusers'
+  `txt_ids[:1]`; a positions constant of its own, text rows + 1 inside the ControlNet). `ImageGenerationOptions.ControlMode` (or a condition's
+  `Mode`) is required for union ControlNets, numbered as the model card does; `ImageGenerationDefaults.ControlModes` lists each ControlNet's
+  mode count. Union-Pro 2.0 (6 dual / 0 single-stream blocks, no mode embedding) is a plain ControlNet without single-stream residuals: the
+  zero-single path is exercised by the XLabs case.
+- XLabs ControlNets (XLabs-AI/flux-controlnet-{canny,depth,hed}-v3): diffusers' layout (`input_hint_block.{conv_in, blocks.{i}, conv_out}`,
+  `controlnet_x_embedder`; its config's `patch_size` 2 packs the hint output) and XLabs' original single files (x-flux `ControlNetFlux`: BFL
+  transformer names through `FluxNames.AddOriginal`, `input_hint_block.{0, 2, ..., 14}`, `pos_embed_input`) map to the UNet ControlNets' hint
+  names `controlnet.condition_embedding.{input_conv, blocks.{i}, output_conv}` (metadata `controlnet.flux.hint`). The graph takes the control
+  pixels (`control_image` [K, 3, H, W] in [0, 1], mapped to diffusers' [−1, 1]), runs the hint convolutions (SiLU after all but the last, every
+  second block stride 2), packs the 16-channel output into tokens like the latents and adds `control_in` of it to the image tokens; residuals go
+  to transformer block i by i mod residuals (diffusers' `controlnet_blocks_repeat`). The component config has no `controlLatent`, so the
+  generator passes the resized pixels.
+- Multi-ControlNet (diffusers' `FluxMultiControlNetModel`): further ControlNets by roles `controlnet:2`, `controlnet:3`, ... (numbered without
+  gaps), renamed under `controlnet2.`, `controlnet3.` (weights and metadata, `ControlNetHyperParameters.PrefixOf`) by `DiffusionAddOns.Merge`, so
+  a `.slm` keeps them. `ImageGenerationRequest.Controls` lists the conditions (image, own `Scale` / `Mode`); condition k runs ControlNet k
+  (ControlNets without a condition idle at scale 0) or, with one ControlNet, each condition runs it (adapter dimension `controls`: the graph
+  is rebuilt for that many passes). Residuals are summed over the conditions; start / end apply to all. Component config `controlNets`,
+  `controlModes`. A set may not mix XLabs and latent ControlNets (diffusers decides by the first net), several UNet ControlNets are refused.
+  diffusers quirk: with one net and several images, scalar `control_guidance_start` / `_end` give one keep entry per net and its `zip` drops
+  every image after the first; the reference passes them per image (the engine always applies every condition).
+
+Verification (tools/make-flux-controlnet-kinds-references.py, `TinyFluxControlNetKindsTests`; diffusers 0.43, torch 2.15 CPU, the VAE's mean as
+control latents), CPU on the Mac mini: union ControlNet (num_mode 4, 1 + 1 blocks) mode 2 at 0.7 **90.8 dB**, mode 0 at 1.0 on the first half
+**84.8 dB**; XLabs ControlNet (2 dual / 0 single blocks, random hint block) on a 3-dual-block tiny transformer (`dev3/`, where i mod 2 and
+⌊i / 2⌋ differ) at 0.7 **86.0 dB**, first half **87.8 dB**, identical from XLabs' original names; plain + union ControlNets (0.7 / 0.5, mode 1)
+**81.8 dB** (also from a `.slm`), one union ControlNet for two images (modes 0 / 3 at 0.6 / 0.8) **81.2 dB**; the uncontrolled images are
+12-22 dB away. GPU runs and real checkpoints: follow-up issues.
 
 ## 18. Video generation (2026-11-16)
 
@@ -5055,7 +5106,7 @@ are on the CUDA provider; the llama.cpp reference is upstream HEAD 115deee (2026
 | 7 | LiquidAI/LFM3-Audio-2B-GGUF | any-to-any | 360k / 50 | GGUF `lfm3` | imports as text (the audio parts are not implemented, as LFM3-Omni in 23.2) |
 | 8 | incoai/Inkling-2-Mini-DFlash2 | drafter | 9k / 39 | HF `DFlash2DraftModel` (`qwen3`) | **fixed + verified** (#193): imports as a `dflash` draft model (`DflashHfMapping`), the `draft` source of Inkling-2-Mini (IQ4_NL, CUDA): greedy output with speculation equals the output without, 78.0 % of the drafts accepted |
 | 9 | eltokh7/inkling-2-mini-decision | decision | 511 / 111 | `inkling2_loop_text` | rejected: 693 `attn_res.*` tensors unmapped (a text-only Inkling export with another layout); not inspected further |
-| 10 | gustavecortal/PhiloLM, internlm/Sage-Interaction | text, omni | 1.5k, 435 | `philolm`, `minicpmo` | rejected: model_type not supported (MiniCPM-o: #171; `minicpmo` vision + text import since #773) |
+| 10 | gustavecortal/PhiloLM, internlm/Sage-Interaction | text, omni | 1.5k, 435 | `philolm`, `minicpmo` | rejected: model_type not supported (MiniCPM-o: audio tower from the GGUF done in #171, its safetensors #780; vision + text safetensors import #773) |
 | 11 | ai-sage/GigaAM-v4, GigaAM-Multilingual-v2 | speech to text | 1.8k / 50 | `gigaam` | GigaAM-v4 **verified** (CPU, Vulkan, CUDA) in section 40 (#195); Multilingual-v2 **verified** (CPU, Vulkan, CUDA) in section 40.1 (#270) |
 | 12 | tokenaii/Replica-Harf-EG / -SA | text to speech | 166k, 103k | `omnivoice` fine-tunes without `audio_tokenizer/`, TokenAI custom non-commercial licence | **fixed + verified** (EG; SA loads): the codec folder was missing (the omnivoice package takes the base model's); section 33.3. #194 |
 | 13 | Ekam/Libra-TTS, n4ze3m/tiny-voca, Zyphra/ZONOS3-Mini, KittenML/kitten-tts-2 | text to speech | | `libra-tts`, own formats, ONNX | rejected / not checked (as section 23.4) |

@@ -136,10 +136,10 @@ internal static class Prometheus
     private static void HistogramSamples(StringBuilder sb, string name, HistogramSnapshot h, string model)
     {
         long acc = 0;
-        for (int i = 0; i < h.Counts.Length; i++)
+        for (int i = 0; i < h.Counts.Count; i++)
         {
             acc += h.Counts[i];
-            string le = i < h.UpperBounds.Length ? Num(h.UpperBounds[i]) : "+Inf";
+            string le = i < h.UpperBounds.Count ? Num(h.UpperBounds[i]) : "+Inf";
             sb.Append($"{name}_bucket{{model=\"{Escape(model)}\",le=\"{le}\"}} {acc}\n");
         }
         sb.Append($"{name}_sum{{model=\"{Escape(model)}\"}} {Num(h.Sum)}\n{name}_count{{model=\"{Escape(model)}\"}} {h.Count}\n");

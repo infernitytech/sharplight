@@ -12,7 +12,8 @@
 #   SMOKE_CUDA          auto (default): also run `--smoke --smoke-provider cuda` where nvidia-smi finds a GPU (linux-x64, win-x64; skipped with a
 #                       note otherwise), 0: never, 1: a missing GPU fails the run
 #   GITHUB_STEP_SUMMARY optional: a Markdown summary is appended
-# Writes <out-dir>/report.json (report-cuda.json for the CUDA run), <out-dir>/storage.txt, <out-dir>/logs/ (the Studio log folder) and <out-dir>/run.txt; exit 0 = passed.
+# Also runs `--pdf-check` (PDFium loads and renders a page; #720) where the build has it.
+# Writes <out-dir>/report.json (report-cuda.json for the CUDA run), <out-dir>/pdf-check.txt, <out-dir>/storage.txt, <out-dir>/logs/ (the Studio log folder) and <out-dir>/run.txt; exit 0 = passed.
 # Needs bash, curl, jq; Linux also xvfb-run; Windows 7-Zip or PowerShell; macOS ditto (all present on the GitHub runners).
 set -euo pipefail
 
@@ -157,6 +158,18 @@ if [ "$reported" != "${version}" ]; then
 fi
 if [ "$passed" != "true" ] || [ "$status" -ne 0 ]; then
     fail "smoke run failed (exit $status): $(jq -r '.Error' "$out/report.json")"
+fi
+# 6b. PDFium (#720): the published build's library loads and renders a page. Builds before #720 have no --pdf-check (the stable channel until
+#     the next release): a notice then, not a failure.
+help="$(${runner[@]+"${runner[@]}"} "${studio[@]}" --help 2>&1 || true)"
+if grep -q -- '--pdf-check' <<< "$help"; then
+    pdf_status=0
+    ${runner[@]+"${runner[@]}"} "${studio[@]}" --pdf-check > "$out/pdf-check.txt" 2>&1 || pdf_status=$?
+    cat "$out/pdf-check.txt"
+    summary "- $(head -n 1 "$out/pdf-check.txt")"
+    [ "$pdf_status" -eq 0 ] || fail "--pdf-check failed (exit $pdf_status): $(head -c 600 "$out/pdf-check.txt")"
+else
+    echo "::notice title=Studio smoke ($rid)::$version has no --pdf-check (built before #720); PDFium not checked"
 fi
 # 7. The same run on CUDA, where the machine has an NVIDIA GPU (the builds of linux-x64 and win-x64 carry the CUDA provider and NVRTC). The GitHub
 #    runners have none: the step is then skipped with a note, not failed. SMOKE_CUDA=0 skips it, SMOKE_CUDA=1 makes a missing GPU a failure.

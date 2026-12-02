@@ -202,7 +202,7 @@ public class Hunyuan3DTests
         int off = 0;
         for (int i = 0; i < actual.Rgb.Length; i++)
         {
-            int d = Math.Abs(actual.Rgb[i] - expected.Rgb[i]);
+            int d = Math.Abs(actual.Rgb.Span[i] - expected.Rgb.Span[i]);
             max = Math.Max(max, d);
             off += d > 0 ? 1 : 0;
         }

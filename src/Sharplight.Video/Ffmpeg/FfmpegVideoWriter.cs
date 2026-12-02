@@ -116,7 +116,7 @@ internal sealed unsafe class FfmpegVideoWriter : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             WriteAudioUntil(i);
             ImageInput image = _clip.Frames[i];
-            byte[] rgb = padded is null ? image.Rgb : Pad(image, padded);
+            ReadOnlySpan<byte> rgb = padded is null ? image.Rgb.Span : Pad(image, padded);
             if (_palette is not null)
             {
                 _palette.Add(rgb, i);
@@ -378,7 +378,7 @@ internal sealed unsafe class FfmpegVideoWriter : IDisposable
         }
     }
 
-    private void EncodeVideo(byte[] rgb, long index)
+    private void EncodeVideo(ReadOnlySpan<byte> rgb, long index)
     {
         Check(ffmpeg.av_frame_make_writable(_frame), "reuse the video frame");
         fixed (byte* pixels = rgb)
@@ -438,13 +438,14 @@ internal sealed unsafe class FfmpegVideoWriter : IDisposable
     {
         int sourceStride = image.Width * 3;
         int stride = _plan.Width * 3;
+        var rgb = image.Rgb.Span;
         for (int y = 0; y < _plan.Height; y++)
         {
             int sourceRow = Math.Min(y, image.Height - 1) * sourceStride;
-            Buffer.BlockCopy(image.Rgb, sourceRow, padded, y * stride, sourceStride);
+            rgb.Slice(sourceRow, sourceStride).CopyTo(padded.AsSpan(y * stride));
             for (int x = image.Width; x < _plan.Width; x++)
             {
-                Buffer.BlockCopy(image.Rgb, sourceRow + sourceStride - 3, padded, y * stride + x * 3, 3);
+                rgb.Slice(sourceRow + sourceStride - 3, 3).CopyTo(padded.AsSpan(y * stride + x * 3));
             }
         }
 

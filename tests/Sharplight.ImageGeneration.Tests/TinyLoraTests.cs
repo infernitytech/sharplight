@@ -67,8 +67,8 @@ public sealed class TinyLoraTests
             TestContext.Current.CancellationToken);
         var expected = PlanarImage.FromPlanar(Tensor("image_" + format), width, height, 0f, 1f);
         var unadapted = PlanarImage.FromPlanar(Tensor("image_base"), width, height, 0f, 1f);
-        double psnr = Env.Psnr(result.Images[0].Rgb, expected.Rgb);
-        double fromBase = Env.Psnr(result.Images[0].Rgb, unadapted.Rgb);
+        double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
+        double fromBase = Env.Psnr(result.Images[0].Rgb.AsArray(), unadapted.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"{family} {format} on {device}: {psnr:F1} dB from diffusers with the LoRA, {fromBase:F1} dB from the image without it");
         Assert.True(psnr > 40, $"{family} {format} LoRA on {device}: PSNR {psnr:F1} dB");
         Assert.True(fromBase < psnr - 10, $"{family} {format}: the LoRA barely changes the image ({fromBase:F1} dB from the unadapted one)");

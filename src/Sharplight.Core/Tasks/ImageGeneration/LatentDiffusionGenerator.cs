@@ -65,6 +65,9 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     private readonly bool _tinyEncoder;
     private readonly bool _controlNet;
     private readonly bool _controlLatent;
+    /// <summary>FLUX ControlNets loaded (0: none or a UNet ControlNet, which takes one condition per batch row).</summary>
+    private readonly int _controlNets;
+    private readonly int[] _controlModes;
     /// <summary>Image size of the VAE activation-range measurement (<see cref="TaskModel.CalibrateActivationPrecision"/>).</summary>
     private const long ProbeSize = 256;
     private const int ProbeSeed = 5;
@@ -153,6 +156,10 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         _tinyEncoder = tiny is not null && tiny.Graphs.Contains(DiffusionGraphs.TinyVaeEncode);
         _controlNet = description.TryGetComponent(DiffusionGraphs.ControlNetRole, out var controlNet) && controlNet.Graphs.Contains(DiffusionGraphs.DenoiseControl);
         _controlLatent = _controlNet && controlNet!.ConfigValue(DiffusionGraphs.ControlLatentConfigKey, false);
+        _controlNets = _controlNet ? controlNet!.ConfigValue(DiffusionGraphs.ControlNetsConfigKey, 0) : 0;
+        _controlModes = _controlNets > 0 && controlNet!.Config.TryGetValue(DiffusionGraphs.ControlModesConfigKey, out var modes)
+            ? [.. modes.EnumerateArray().Select(m => m.GetInt32())]
+            : [];
         _nativeWidth = description.ConfigValue(DiffusionConfigKeys.Width, 512);
         _nativeHeight = description.ConfigValue(DiffusionConfigKeys.Height, 512);
         _defaultSteps = description.ConfigValue(DiffusionConfigKeys.Steps, 25);
@@ -185,7 +192,11 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
 
     /// <inheritdoc/>
     public ImageGenerationDefaults Defaults => new(_nativeWidth, _nativeHeight, _defaultSteps, _defaultGuidance, _schedule.Sampler,
-        _classifierFree && !_embeddedGuidance, _maxReferences, _defaultImageGuidance, Aesthetic ? DefaultAestheticScore : 0f, _tinyDecoder, _controlNet);
+        _classifierFree && !_embeddedGuidance, _maxReferences, _defaultImageGuidance, Aesthetic ? DefaultAestheticScore : 0f, _tinyDecoder, _controlNet)
+    {
+        ControlNets = _controlNet ? Math.Max(1, _controlNets) : 0,
+        ControlModes = _controlModes,
+    };
 
     /// <inheritdoc/>
     public object? GetService(Type serviceType, object? serviceKey = null)
@@ -252,10 +263,8 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         var mask = request.Mask is null ? null : LatentMask(request.Mask, run);
         var condition = _conditionMode is null ? null : await Task.Run(() => ConditionLatents(request, run, mask, cancellationToken), cancellationToken).ConfigureAwait(false);
         var references = run.References == 0 ? null : await Task.Run(() => EncodeReferences(request.ReferenceImages!, run, cancellationToken), cancellationToken).ConfigureAwait(false);
-        // FLUX ControlNets take the control image's latents (diffusers encodes it once per call), UNet ControlNets its pixels.
-        var control = request.ControlImage is null ? null
-            : _controlLatent ? await Task.Run(() => EncodeImage(request.ControlImage, run, lanczos: true, tiny: false, cancellationToken), cancellationToken).ConfigureAwait(false)
-            : ControlPixels(request.ControlImage, run);
+        // FLUX ControlNets (except XLabs') take the control images' latents (diffusers encodes them once per call), UNet ControlNets their pixels.
+        var control = run.Controls.Count == 0 ? null : await Task.Run(() => ControlInputs(run, cancellationToken), cancellationToken).ConfigureAwait(false);
         var images = new List<ImageInput>(run.Count);
         var timesteps = CreateSampler(run).Timesteps;
         int evaluations = timesteps.Count;
@@ -319,7 +328,9 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 int step = index;
-                var controlStep = control is null ? null : new ControlStep(control, ControlActive(run, index - start, evaluations - start) ? run.ControlScale : 0f, _controlLatent);
+                var controlStep = control is null ? null : new ControlStep(control, ControlActive(run, index - start, evaluations - start)
+                    ? [.. run.Controls.Select(c => c.Scale)]
+                    : new float[run.Controls.Count], [.. run.Controls.Select(c => c.Mode)], _controlLatent, _controlNets > 0);
                 var prediction = await Task.Run(() => Denoise(run, context, sampler, step, latents, references, condition, controlStep, cancellationToken), cancellationToken).ConfigureAwait(false);
                 long imageSeed = seed;
                 long noiseStream = stream++;
@@ -391,7 +402,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
 
     /// <summary>The prompts of a request without its images (a refiner continues latents; it neither encodes nor edits an image).</summary>
     private static ImageGenerationRequest RefinerRequest(ImageGenerationRequest request)
-        => request with { Image = null, Mask = null, ReferenceImages = null, ControlImage = null };
+        => request with { Image = null, Mask = null, ReferenceImages = null, ControlImage = null, Controls = null };
 
     /// <summary>
     /// Continues another generator's latents as its refiner (diffusers' <c>denoising_start</c>): the timesteps of this model's schedule below
@@ -467,7 +478,15 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
                 : $"{_model.Definition.Name} takes at most {_maxReferences} reference image(s); {references} were given.");
         }
 
-        var sizeSource = request.Image ?? (references > 0 ? request.ReferenceImages![_referenceArea > 0 ? references - 1 : 0] : null) ?? request.ControlImage;
+        var conditions = request.Controls is { Count: > 0 } controls ? controls
+            : request.ControlImage is null ? []
+            : [new ControlCondition(request.ControlImage)];
+        if (request.ControlImage is not null && request.Controls is { Count: > 0 })
+        {
+            throw new ArgumentException("Give either ImageGenerationRequest.ControlImage or Controls, not both.", nameof(request));
+        }
+
+        var sizeSource = request.Image ?? (references > 0 ? request.ReferenceImages![_referenceArea > 0 ? references - 1 : 0] : null) ?? conditions.FirstOrDefault()?.Image;
         int width = options.Width ?? sizeSource?.Width ?? _nativeWidth;
         int height = options.Height ?? sizeSource?.Height ?? _nativeHeight;
         if (options.Width is null && options.Height is null && request.Image is null && references > 0 && _referenceArea > 0)
@@ -479,7 +498,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         {
             // An input image of any size is generated at the nearest size the network accepts; editing models (transformers) take
             // multiples of their token size, as their pipelines round reference images; so do transformers taking a control image (FLUX).
-            int multiple = request.Image is null && (request.ControlImage is null || _controlLatent) ? _downscale * _patchSize : _downscale * 8;
+            int multiple = request.Image is null && (conditions.Count == 0 || _controlNets > 0) ? _downscale * _patchSize : _downscale * 8;
             width = Math.Max(multiple, width / multiple * multiple);
             height = Math.Max(multiple, height / multiple * multiple);
         }
@@ -492,10 +511,14 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             throw new ArgumentException("Inpainting needs ImageGenerationRequest.Image as well as the mask.", nameof(request));
         }
 
-        if (request.ControlImage is not null && !_controlNet)
+        if (conditions.Count > 0 && !_controlNet)
         {
             throw new NotSupportedException($"{_model.Definition.Name} has no ControlNet: load one as its '{DiffusionGraphs.ControlNetRole}' auxiliary source to use a control image.");
         }
+
+        var resolved = ResolveControls(conditions, options);
+        // One ControlNet run for several conditions needs the graph built for that many passes.
+        long controlPasses = _controlNets == 1 && resolved.Count > 1 ? resolved.Count : 0;
 
         float controlStart = options.ControlStart ?? 0f;
         float controlEnd = options.ControlEnd ?? 1f;
@@ -540,15 +563,12 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             PreviewInterval = options.PreviewInterval,
             TinyAutoencoder = options.TinyAutoencoder,
             ControlScale = options.ControlScale ?? 1f,
+            Controls = resolved,
             ControlStart = controlStart,
             ControlEnd = controlEnd,
             InitialNoise = options.InitialNoise,
             References = references,
-            Dimensions = width == _nativeWidth && height == _nativeHeight && references == 0
-                ? null
-                : references == 0
-                    ? new Dictionary<string, long> { [DiffusionGraphs.Height] = height, [DiffusionGraphs.Width] = width }
-                    : new Dictionary<string, long> { [DiffusionGraphs.Height] = height, [DiffusionGraphs.Width] = width, [DiffusionGraphs.References] = references },
+            Dimensions = RunDimensions(width, height, references, controlPasses),
         };
         if (!run.InitialNoise.IsEmpty && run.InitialNoise.Length < run.LatentSize * run.Count)
         {
@@ -862,6 +882,100 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         return values;
     }
 
+    /// <summary>Graph dimensions of a run: null at the native size without reference images or extra control passes.</summary>
+    private Dictionary<string, long>? RunDimensions(int width, int height, int references, long controlPasses)
+    {
+        if (width == _nativeWidth && height == _nativeHeight && references == 0 && controlPasses == 0)
+        {
+            return null;
+        }
+
+        var dimensions = new Dictionary<string, long> { [DiffusionGraphs.Height] = height, [DiffusionGraphs.Width] = width };
+        if (references > 0)
+        {
+            dimensions[DiffusionGraphs.References] = references;
+        }
+
+        if (controlPasses > 0)
+        {
+            dimensions[DiffusionGraphs.Controls] = controlPasses;
+        }
+
+        return dimensions;
+    }
+
+    /// <summary>
+    /// The run's control conditions with scales and modes resolved against the options and checked against the loaded ControlNets: one per
+    /// condition, or for a multi-ControlNet set one per ControlNet (those without a condition idle at scale 0).
+    /// </summary>
+    private List<ResolvedControl> ResolveControls(IReadOnlyList<ControlCondition> conditions, ImageGenerationOptions options)
+    {
+        if (conditions.Count == 0)
+        {
+            return [];
+        }
+
+        if (_controlNets == 0 && conditions.Count > 1)
+        {
+            throw new NotSupportedException($"{_model.Definition.Name}'s ControlNet takes one control image; several conditions (multi-ControlNet) condition FLUX.1.");
+        }
+
+        if (_controlNets > 1 && conditions.Count > _controlNets)
+        {
+            throw new ArgumentException($"{conditions.Count} control conditions for {_controlNets} ControlNets: condition k runs ControlNet k.", nameof(conditions));
+        }
+
+        var resolved = new List<ResolvedControl>();
+        for (int k = 0; k < conditions.Count; k++)
+        {
+            var condition = conditions[k] ?? throw new ArgumentException("A control condition is null.", nameof(conditions));
+            ArgumentNullException.ThrowIfNull(condition.Image, nameof(conditions));
+            int modes = _controlModes.Length == 0 ? 0 : _controlModes[_controlNets == 1 ? 0 : k];
+            int? mode = condition.Mode ?? options.ControlMode;
+            if (modes > 0 && mode is null)
+            {
+                throw new ArgumentException($"ControlNet {k + 1} of {_model.Definition.Name} is a union ControlNet with {modes} control modes: set "
+                    + "ImageGenerationOptions.ControlMode (or the condition's Mode) to the image's mode, as the ControlNet's model card numbers them.", nameof(options));
+            }
+
+            if (modes > 0 && (mode < 0 || mode >= modes))
+            {
+                throw new ArgumentOutOfRangeException(nameof(options), $"Control mode {mode} is outside the union ControlNet's {modes} modes (0 to {modes - 1}).");
+            }
+
+            resolved.Add(new ResolvedControl(condition.Image, condition.Scale ?? options.ControlScale ?? 1f, modes > 0 ? mode!.Value : 0));
+        }
+
+        for (int k = resolved.Count; k < _controlNets; k++)
+        {
+            resolved.Add(new ResolvedControl(null, 0f, 0));
+        }
+
+        return resolved;
+    }
+
+    /// <summary>
+    /// The control inputs of every condition, concatenated: the VAE latents of each control image (FLUX ControlNets) or its pixels (UNet and
+    /// XLabs ControlNets); zeros for idle ControlNets.
+    /// </summary>
+    private float[] ControlInputs(DiffusionRun run, CancellationToken cancellationToken)
+    {
+        int size = _controlLatent ? run.LatentSize : 3 * run.Width * run.Height;
+        var inputs = new float[size * run.Controls.Count];
+        for (int k = 0; k < run.Controls.Count; k++)
+        {
+            if (run.Controls[k].Image is not { } image)
+            {
+                continue;
+            }
+
+            var values = _controlLatent ? EncodeImage(image, run, lanczos: true, tiny: false, cancellationToken) : ControlPixels(image, run);
+            values.CopyTo(inputs, k * size);
+        }
+
+        return inputs;
+    }
+
     /// <summary>A prompt's padded ids (<see cref="PromptTokenizer"/>) and the number of prompt tokens before the padding.</summary>
     private static (int[] Ids, int Length) PromptTokens(ITokenizer tokenizer, int contextLength, string prompt, string? template = null)
     {
@@ -1052,7 +1166,17 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
                 references ?? throw new InvalidOperationException("The editing denoiser was built for reference images, but the request has none."));
         }
 
-        if (control is not null)
+        if (control is { PerCondition: true })
+        {
+            // FLUX ControlNets: one pass per condition, the same for every row (one row per run).
+            denoiser.SetInput<float>(Input(denoiser, control.Latent ? DiffusionGraphs.ControlLatent : DiffusionGraphs.ControlImage), control.Pixels);
+            denoiser.SetInput<float>(Input(denoiser, DiffusionGraphs.ControlScale), control.Scales);
+            if (denoiser.Graph.Inputs.Any(i => i.Name == DiffusionGraphs.ControlMode))
+            {
+                denoiser.SetInput<int>(Input(denoiser, DiffusionGraphs.ControlMode), control.Modes);
+            }
+        }
+        else if (control is not null)
         {
             // Every row of a guided step sees the control image (diffusers without guess mode).
             var pixels = new float[control.Pixels.Length * rows];
@@ -1062,7 +1186,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             }
 
             denoiser.SetInput<float>(Input(denoiser, control.Latent ? DiffusionGraphs.ControlLatent : DiffusionGraphs.ControlImage), pixels);
-            denoiser.SetInput<float>(Input(denoiser, DiffusionGraphs.ControlScale), Enumerable.Repeat(control.Scale, rows).ToArray());
+            denoiser.SetInput<float>(Input(denoiser, DiffusionGraphs.ControlScale), Enumerable.Repeat(control.Scales[0], rows).ToArray());
         }
 
         var parameters = new RunParameters();
@@ -1333,10 +1457,11 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     private sealed record ImagePrompt(IReadOnlyList<PreprocessedImage> Images, IReadOnlyList<float[]> Embeddings);
 
     /// <summary>
-    /// The ControlNet's inputs of one step: the control image [3, H, W] (UNet ControlNets) or its latents [C, h, w] (FLUX ControlNets) and its
-    /// residuals' scale (0 outside the control range); <c>Latent</c> when <c>Pixels</c> holds latents.
+    /// The ControlNets' inputs of one step: per condition the control image [3, H, W] (UNet and XLabs ControlNets) or its latents [C, h, w]
+    /// (other FLUX ControlNets), its residuals' scale (0 outside the control range) and its control mode; <c>Latent</c> when <c>Pixels</c> holds
+    /// latents, <c>PerCondition</c> for FLUX ControlNets (inputs per condition, not per batch row).
     /// </summary>
-    private sealed record ControlStep(float[] Pixels, float Scale, bool Latent);
+    private sealed record ControlStep(float[] Pixels, float[] Scales, int[] Modes, bool Latent, bool PerCondition);
 
     /// <summary>The image inputs of the text graph: M-RoPE positions [rows, axes], the rows' embeddings [rows, width] and their mask [rows].</summary>
     private sealed record ImageRows(int[] Positions, float[] Embeddings, float[] Mask);

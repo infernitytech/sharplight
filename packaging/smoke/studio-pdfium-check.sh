@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# Checks that Sharplight Studio's PDFium library (bblanchon.PDFium.<OS>, picked by StudioPdfium in Sharplight.Studio.csproj; #534, #720)
+# sits next to the executable and loads, in the publish output and in every package pack-studio.sh made from it:
+#
+#   publish output       <lib> next to sharplight-studio[.exe]; `sharplight-studio --pdf-check` renders page 1 of a generated PDF
+#   full .nupkg          (what Setup.exe, the .pkg and the in-app updater install) <lib> in the executable's folder
+#   Linux                the AppImage (in the .nupkg on Linux): extracted, <lib> in usr/bin, --pdf-check run through the AppImage itself
+#                        (APPIMAGE_EXTRACT_AND_RUN, no FUSE needed); the tar.gz lists <lib> at its root
+#   Windows              the portable zip: current/pdfium.dll, --pdf-check from there
+#   macOS                the portable zip's .app: Contents/MacOS/libpdfium.dylib, --pdf-check from inside the bundle as shipped (its signature
+#                        state: `codesign --verify --deep --strict` is printed, a warning if it fails); the .pkg's payload carries the library too
+#
+# Usage: packaging/smoke/studio-pdfium-check.sh <rid> <publish dir> <velopack output dir> <version>
+# Run it on a runner of the RID's OS and architecture (studio.yml's package job, after pack-studio.sh with STUDIO_WORK set).
+set -euo pipefail
+
+rid="${1:?runtime identifier required}"
+publish="${2:?publish directory required}"
+out="${3:?velopack output directory required}"
+version="${4:?version required}"
+
+case "$rid" in
+    win-*) lib=pdfium.dll; exe=sharplight-studio.exe ;;
+    osx-*) lib=libpdfium.dylib; exe=sharplight-studio ;;
+    linux-*) lib=libpdfium.so; exe=sharplight-studio ;;
+    *) echo "Unsupported runtime identifier: $rid" >&2; exit 2 ;;
+esac
+
+py="$(command -v python3 || command -v python)"
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+failed=0
+
+fail() {
+    echo "::error title=PDFium ($rid)::$*"
+    failed=1
+}
+
+# Runs `<exe> --pdf-check`; its line is the result.
+run_check() {
+    local what="$1"
+    shift
+    local line
+    if line="$("$@" --pdf-check 2>&1)"; then
+        echo "$what: $line"
+    else
+        fail "$what: --pdf-check failed: $line"
+    fi
+}
+
+# Whether a zip archive has <lib> in the folder of the entry named <exe> (prints both entries).
+zip_has_lib_next_to_exe() {
+    "$py" - "$1" "$exe" "$lib" <<'PY'
+import posixpath, sys, zipfile
+archive, exe, lib = sys.argv[1:4]
+names = zipfile.ZipFile(archive).namelist()
+exes = [n for n in names if posixpath.basename(n) == exe and "/Update" not in n]
+if not exes:
+    print(f"{exe} not found")
+    sys.exit(1)
+folder = posixpath.dirname(exes[0])
+want = posixpath.join(folder, lib) if folder else lib
+print(f"{exes[0]}, {want}")
+sys.exit(0 if want in names else 1)
+PY
+}
+
+# Publish output.
+if [ -f "$publish/$lib" ]; then
+    echo "publish: $lib present ($(wc -c < "$publish/$lib") bytes)"
+    run_check publish "$publish/$exe"
+else
+    fail "publish: $lib is missing from $publish"
+fi
+
+# The full package of this version (the output directory may also hold the previous release's, fetched for deltas).
+full=("$out"/*"-$version-"*full.nupkg)
+if [ ! -f "${full[0]}" ]; then
+    fail "no *-$version-*full.nupkg in $out"
+elif [[ "$rid" == linux-* ]]; then
+    # On Linux the package holds the AppImage, checked below.
+    if "$py" -c "import sys, zipfile; sys.exit(0 if any(n.endswith('.AppImage') for n in zipfile.ZipFile(sys.argv[1]).namelist()) else 1)" "${full[0]}"; then
+        echo "nupkg: carries the AppImage"
+    else
+        fail "nupkg: $(basename "${full[0]}") carries no AppImage"
+    fi
+elif where="$(zip_has_lib_next_to_exe "${full[0]}")"; then
+    echo "nupkg: $where"
+else
+    fail "nupkg: $(basename "${full[0]}"): $lib is not next to $exe ($where)"
+fi
+
+case "$rid" in
+    linux-*)
+        appimage=("$out"/*.AppImage)
+        if [ ! -f "${appimage[0]}" ]; then
+            fail "no AppImage in $out"
+        else
+            chmod +x "${appimage[0]}"
+            (cd "$scratch" && "${appimage[0]}" --appimage-extract >/dev/null)
+            bin="$(dirname "$(find "$scratch/squashfs-root" -type f -name "$exe" | head -n 1)")"
+            if [ -f "$bin/$lib" ]; then
+                echo "AppImage: $lib next to $exe in ${bin#"$scratch/squashfs-root/"}"
+            else
+                fail "AppImage: $lib is not next to $exe"
+            fi
+            # The AppImage as users start it (extract-and-run instead of FUSE, which the runners lack).
+            run_check AppImage env APPIMAGE_EXTRACT_AND_RUN=1 "${appimage[0]}"
+        fi
+        archive="$out/sharplight-studio-$version-$rid.tar.gz"
+        # (the listing first: grep -q would end the pipe early, and pipefail turns tar's SIGPIPE into a failure)
+        listing="$(tar -tzf "$archive" || true)"
+        if grep -qx "\./$lib" <<< "$listing"; then
+            echo "tar.gz: $lib at the root"
+        else
+            fail "tar.gz: $lib is missing from $(basename "$archive")"
+        fi
+        ;;
+    win-*)
+        portable=("$out"/*Portable.zip)
+        if [ ! -f "${portable[0]}" ]; then
+            fail "no portable zip in $out"
+        elif where="$(zip_has_lib_next_to_exe "${portable[0]}")"; then
+            echo "portable zip: $where"
+            "$py" -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "${portable[0]}" "$scratch/portable"
+            run_check "portable zip" "$scratch/portable/current/$exe"
+        else
+            fail "portable zip: $lib is not next to $exe ($where)"
+        fi
+        ;;
+    osx-*)
+        portable=("$out"/*Portable.zip)
+        if [ ! -f "${portable[0]}" ]; then
+            fail "no portable zip in $out"
+        else
+            # ditto keeps the bundle's signature, symlinks and modes intact.
+            ditto -x -k "${portable[0]}" "$scratch/portable"
+            app="$(find "$scratch/portable" -maxdepth 2 -name '*.app' -type d | head -n 1)"
+            if [ -z "$app" ]; then
+                fail "portable zip: no .app bundle"
+            elif [ ! -f "$app/Contents/MacOS/$lib" ]; then
+                fail "portable zip: $lib is not in $(basename "$app")/Contents/MacOS"
+            else
+                echo "app: $(basename "$app")/Contents/MacOS/$lib"
+                # The bundle as shipped: what matters is that dyld loads the library under the signature it has (the --pdf-check run below);
+                # a bundle that does not verify as a whole is reported, not failed here.
+                if verify="$(codesign --verify --deep --strict "$app" 2>&1)"; then
+                    echo "app: codesign --verify --deep --strict passed"
+                else
+                    echo "::warning title=PDFium ($rid)::codesign --verify --deep --strict of $(basename "$app") failed: $verify"
+                fi
+                echo "app: $lib $(codesign -dv "$app/Contents/MacOS/$lib" 2>&1 | grep -E '^(Signature|CodeDirectory)' | tr '\n' ' ')"
+                run_check app "$app/Contents/MacOS/$exe"
+            fi
+        fi
+        pkg=("$out"/*.pkg)
+        if [ -f "${pkg[0]}" ]; then
+            pkgutil --expand-full "${pkg[0]}" "$scratch/pkg" >/dev/null
+            if [ -n "$(find "$scratch/pkg" -path "*.app/Contents/MacOS/$lib" -print -quit)" ]; then
+                echo "pkg: $lib in the bundle's Contents/MacOS"
+            else
+                fail "pkg: $lib is missing from $(basename "${pkg[0]}")"
+            fi
+        else
+            fail "no .pkg in $out"
+        fi
+        ;;
+esac
+
+if [ "$failed" -ne 0 ]; then
+    exit 1
+fi
+echo "PDFium checks of $rid passed"

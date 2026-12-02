@@ -147,7 +147,7 @@ public sealed class TinyQwenImageTests
         var request = new ImageGenerationRequest { Prompt = index.GetProperty("prompt").GetString()!, NegativePrompt = index.GetProperty("negative").GetString() };
         var result = await generator.GenerateAsync(request, options, TestContext.Current.CancellationToken);
         var expected = PlanarImage.FromPlanar(Tensor(source == "gguf" ? "q8_image" : "image"), width, height, 0f, 1f);
-        double psnr = Env.Psnr(result.Images[0].Rgb, expected.Rgb);
+        double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
         Assert.True(psnr > 40, $"Qwen-Image from {source} on {device}: PSNR {psnr:F1} dB");
     }
 }

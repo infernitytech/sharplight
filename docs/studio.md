@@ -1017,6 +1017,12 @@ means passed, 1 failed; a run is limited to ten minutes. CI runs it against the 
 `--smoke-provider cuda` where `nvidia-smi` finds a GPU (the Linux x64 and Windows x64 builds); the GitHub-hosted runners have none, so the step prints a
 notice and is skipped there (`SMOKE_CUDA=1` makes a missing GPU a failure, `0` skips the step).
 
+`sharplight-studio --pdf-check` (#720, `Services/Documents/PdfCheckCommand`) checks PDFium without services or storage: the library
+(`pdfium.dll` / `libpdfium.so` / `libpdfium.dylib`) must sit next to the executable (a system copy does not count) and render page 1 of a generated
+200 × 100 point PDF with a black rectangle at the expected size and pixels. It prints one line (`pdfium: ok, …` or `pdfium: FAILED, …`) and
+exits 0 or 1. The `Studio` workflow runs it on every runtime's publish output and packages (`packaging/smoke/studio-pdfium-check.sh`, see
+[releasing.md](releasing.md#studio-update-channels-and-cloudflare-r2)), the published-build smoke on the downloaded builds.
+
 ## CUDA and the provider per GPU
 
 An NVIDIA GPU is listed twice, once by the Vulkan provider and once by the CUDA provider (where the package has it and the driver is usable). The two

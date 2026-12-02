@@ -28,11 +28,11 @@ public class RetrievalMathTests
     public void Sparse_vectors_from_dense_prune_and_dot()
     {
         var v = SparseVector.FromDense([0, 2, 0, 0.5f, 3, 0]);
-        Assert.Equal([1, 3, 4], v.Indices);
+        Assert.Equal([1, 3, 4], v.Indices.ToArray());
         Assert.Equal(2f, v[1]);
         Assert.Equal(0f, v[2]);
         var top = SparseVector.FromDense([0, 2, 0, 0.5f, 3, 0], maxEntries: 2);
-        Assert.Equal([1, 4], top.Indices);
+        Assert.Equal([1, 4], top.Indices.ToArray());
         Assert.Equal(2f * 2 + 3f * 3, v.Dot(top));
         Assert.Equal([(4, 3f), (1, 2f)], v.Top(2));
         Assert.Throws<ArgumentException>(() => new SparseVector([2, 1], [1, 1]));
