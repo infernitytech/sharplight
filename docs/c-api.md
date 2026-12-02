@@ -100,6 +100,13 @@ Requirements of the binaries:
   none needs `com.apple.security.cs.allow-jit` or `allow-unsigned-executable-memory`. With a Developer ID no entitlement is needed;
   the CI check signs ad hoc and therefore adds `disable-library-validation` (ad hoc signatures have no Team ID,
   [native-aot.md](native-aot.md) "macOS: hardened runtime").
+  Checked on the Mac mini (#695, macOS 27.2.1, Apple M6) with the package that `package.sh` builds: the smoke test passes on Metal and CPU
+  with an unsigned host and the libraries as shipped. It also passes with the host and `lib/` re-signed ad hoc with the hardened runtime
+  and `disable-library-validation`. In both cases Metal compiles its kernels through the Slang next to the library, and the library finds
+  its folder (`dladdr`) while the host lives in another folder. With the hardened runtime and no entitlement (`AOT_CODESIGN=none`), dyld
+  refuses `libSharplight.Native.dylib` itself before `main` runs ("mapping process and mapped file (non-platform) have different Team
+  IDs"). Slang is never reached. So a hardened host must sign the library and Slang with its own Team ID, or carry
+  `disable-library-validation`. The Rust and C samples run on Metal against the same package.
 - **Windows:** Windows 10 or newer. No Visual C++ redistributable: the package step fails when a DLL imports `vcruntime*` / `msvcp*`
   (Slang imports only system DLLs; the Universal CRT is part of Windows 10).
 
@@ -311,6 +318,21 @@ Resident memory of the smoke test's process (`tools/c-api-check/run.sh` with Smo
 | after a cold prepare | 60 MiB (nothing to compile) | 142 MiB |
 | loaded | 157 MiB | 700 MiB |
 | unloaded | 65 MiB | 179 MiB |
+
+The same test on macOS (#695: Mac mini, Apple M6, macOS 27.2.1, the osx-arm64 release package). Figures are `resident_size` /
+`phys_footprint` in MiB. The first figure is from the hardened run (host and `lib/` re-signed with `disable-library-validation`), the
+second, in brackets, from the unsigned host. Other agents used the GPU at the same time (4.2 of 12.1 GiB free):
+
+| | CPU | Metal |
+| --- | --- | --- |
+| engine created, devices listed | 37 / 16 | 37 / 16 |
+| after a cold prepare | 38 / 16 (nothing to compile) | 570 / 558 (657 / 553); 71 kernels compiled, 3.6 s (4.1 s) |
+| second prepare | 38 / 16 | 492 / 558 (530 / 553); 0 compiled, 87 ms (109 ms) |
+| loaded (model 163 / 190 MiB) | 130 / 92 (130 / 92) | 426 / 729 (608 / 726); load 437 ms, 71 of 71 pipelines from device code |
+| unloaded | 73 / 57 (73 / 57) | 134 / 577 (293 / 566) |
+
+On Metal, the ~560 MiB of footprint left by the prepare was still there after the load and unload in these runs, as in #684's Qwen3
+run below (#809). The resident figure depends on how many of the Metal and Slang libraries' clean pages macOS keeps.
 
 On a real GPU (#681: NVIDIA RTX PRO 6000 Blackwell, driver 610.57, `vulkan:0`, same options: context 512, 2 slots, 1024 KV tokens q8_0),
 process resident MiB; in brackets before #681's heap policy (below):

@@ -977,7 +977,8 @@ needed), as [Velopack](https://velopack.io) packages:
 | Linux | `SharplightStudio-<rid>-<channel>.AppImage` (updates itself in place) | `sharplight-studio-<version>-<rid>.tar.gz` |
 | macOS | `.pkg` installer (the `.app` bundle) | zip |
 
-The macOS and Windows packages are not signed yet (Windows SmartScreen and macOS Gatekeeper warn on first start); signing hooks are in
+The macOS and Windows packages are not signed with a publisher certificate yet (Windows SmartScreen and macOS Gatekeeper warn on first start; the
+macOS `.app` carries an ad-hoc seal, so Gatekeeper offers *Open Anyway* instead of calling it damaged, #838); signing hooks are in
 `packaging/pack-studio.sh` and `.github/workflows/studio.yml`. On macOS the app runs the Metal and CPU providers; MoltenVK
 (which the Vulkan provider needs there) is not part of the package (#661, docs/macos.md).
 
@@ -1058,6 +1059,17 @@ is what bash sees); linux-x64 / linux-arm64 failed with exit 127 because the scr
 scratch directory (fixed: the script makes its paths absolute). The vpk-packed osx-arm64 `.app` fails `codesign --verify --deep --strict`
 ("code has no resources but signature indicates they must be present": no bundle seal without a signing identity), yet `libpdfium.dylib`
 loads and renders from inside it.
+
+Since #838 `pack-studio.sh` seals the `.app` ad hoc when `MACOS_SIGN_APP_IDENTITY` is unset (`vpk pack --signAppIdentity -`: vpk's own
+`codesign --force --deep --options runtime` with its default .NET entitlements: allow-jit, allow-unsigned-executable-memory,
+allow-dyld-environment-variables, disable-library-validation, apple-events; `MACOS_SIGN_APP_IDENTITY=none` restores the unsealed bundle). vpk signs
+before it builds the zip, the `.nupkg` and the `.pkg`, so no hook of our own is needed. Checked on the Mac mini (vpk 1.2.161, macOS 27): the portable
+zip's `.app` and the `.pkg`'s payload pass `codesign --verify --deep --strict` (`Signature=adhoc`, 455 sealed files), `--pdf-check` renders from
+inside the bundle under the hardened runtime, `spctl -a -vv` says `rejected` (expected without a Developer ID), and `syspolicy_check distribution`
+lists only "Adhoc Signed App" / "Notary Ticket Missing", where the unsealed bundle had the fatal "Codesign Error" behind the "damaged" dialog. The
+PDFium check now fails when either bundle does not verify. Known gap: the `.dll` files in `Contents/MacOS` are not Mach-O, so codesign keeps their
+signatures in extended attributes, which the `.nupkg` (a plain zip) drops: an app installed by the in-app updater from it does not verify as a
+whole (it runs, and updates are not quarantined); #844.
 
 ## CUDA and the provider per GPU
 
