@@ -450,7 +450,8 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
         }
 
         return new ModelLoadRequest(ModelId.Trim(), Entry.Entry.Path, settings, _services.Settings.Current.DisabledFeatures,
-            Capabilities: Entry.Entry.Capabilities, Kind: Entry.Entry.Kind, Auxiliary: auxiliary.Count > 0 ? auxiliary : null);
+            Capabilities: Entry.Entry.Capabilities, Kind: Entry.Entry.Kind, Auxiliary: auxiliary.Count > 0 ? auxiliary : null,
+            RecognitionTasks: Entry.Entry.RecognitionTasks);
     }
 
     private bool CanLoad() => !IsLoading;

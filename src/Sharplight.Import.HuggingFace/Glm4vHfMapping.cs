@@ -41,7 +41,7 @@ internal sealed class Glm4vHfMapping : IHfArchitectureMapping
         if (config.ModelType is "glm_ocr" or "glm_ocr_text")
         {
             // The prompts of the model card's recognition tasks (the image comes first in the user turn).
-            md[CanonicalKeys.RecognitionTasks] = new[] { "text=Text Recognition:", "formula=Formula Recognition:", "table=Table Recognition:" };
+            md[CanonicalKeys.RecognitionTasks] = HfRecognitionTasks.GlmOcr.ToArray();
         }
 
         return md;

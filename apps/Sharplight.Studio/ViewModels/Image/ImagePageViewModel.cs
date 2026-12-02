@@ -172,7 +172,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
 
         var kept = ControlNetRoles.Without(LoraRoles.WithoutAdapters(model.Auxiliary));
         var request = new ModelLoadRequest(model.Id, model.Path, model.Settings, Services.Settings.Current.DisabledFeatures,
-            Capabilities: model.Capabilities, Kind: model.Kind,
+            Capabilities: model.Capabilities, Kind: model.Kind, RecognitionTasks: model.RecognitionTasks,
             Auxiliary: [.. kept, .. LoraRoles.ToAuxiliary(Loras.Adapters), .. ControlNetRoles.ToAuxiliary(ControlNet.Path)]);
         IsReloading = true;
         Notice = LorasPending && ControlNetPending ? "Reloading the model with the LoRAs and the ControlNet"
