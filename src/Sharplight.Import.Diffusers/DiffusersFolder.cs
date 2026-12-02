@@ -17,7 +17,7 @@ internal static class DiffusersFolder
     /// <param name="path">A directory.</param>
     public static bool IsFolder(string path)
         => Directory.Exists(path) && File.Exists(Path.Combine(path, "vae", "config.json"))
-           && (File.Exists(Path.Combine(path, "unet", "config.json")) || FluxFolder.IsFolder(path) || WanFolder.IsFolder(path) || LtxFolder.IsFolder(path) || HunyuanVideoFolder.IsFolder(path) || CogVideoXFolder.IsFolder(path)
+           && (File.Exists(Path.Combine(path, "unet", "config.json")) || FluxFolder.IsFolder(path) || WanFolder.IsFolder(path) || LtxFolder.IsFolder(path) || HunyuanVideoFolder.IsFolder(path) || CogVideoXFolder.IsFolder(path) || MochiFolder.IsFolder(path)
                || Sd3Folder.IsFolder(path) || ChromaFolder.IsFolder(path) || ZImageFolder.IsFolder(path) || QwenImageFolder.IsFolder(path) || QwenImage21Folder.IsFolder(path) || Flux2Folder.IsFolder(path)
                || Krea2Folder.IsFolder(path) || StableAudioFolder.IsFolder(path));
 
@@ -89,6 +89,11 @@ internal static class DiffusersFolder
         if (CogVideoXFolder.IsFolder(path))
         {
             return CogVideoXFolder.Open(path);
+        }
+
+        if (MochiFolder.IsFolder(path))
+        {
+            return MochiFolder.Open(path);
         }
 
         // The SDXL refiner has only the second encoder (OpenCLIP bigG with its projection) and its tokenizer.
@@ -178,7 +183,9 @@ internal static class DiffusersFolder
     {
         string folder = Path.Combine(root, component);
         var files = Directory.GetFiles(folder, "*.safetensors").Order(StringComparer.Ordinal).ToList();
-        var plain = files.Where(f => !Path.GetFileName(f).Contains(".fp16.", StringComparison.Ordinal)).ToList();
+        // Variant files (diffusers' variant="fp16" / "bf16": "x.fp16.safetensors", "x.bf16-00001-of-00003.safetensors") sit beside the
+        // plain weights in some releases (genmo/mochi-1-preview); read the plain ones when present.
+        var plain = files.Where(f => !IsVariant(Path.GetFileName(f))).ToList();
         var chosen = plain.Count > 0 ? plain : files;
         if (chosen.Count == 0)
         {
@@ -190,6 +197,10 @@ internal static class DiffusersFolder
             tensors.Add(file, component + ".");
         }
     }
+
+    private static bool IsVariant(string file)
+        => file.Contains(".fp16.", StringComparison.Ordinal) || file.Contains(".fp16-", StringComparison.Ordinal)
+           || file.Contains(".bf16.", StringComparison.Ordinal) || file.Contains(".bf16-", StringComparison.Ordinal);
 
     private static JsonElement ReadJson(string root, string component, string file)
     {

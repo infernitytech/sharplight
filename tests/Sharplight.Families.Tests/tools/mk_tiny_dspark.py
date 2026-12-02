@@ -21,6 +21,14 @@ Markov head (markov = w1[prev], no joint_proj / bias / soft-cap), a confidence h
 vocabulary of 4096 tokens (`d2t` absolute target ids, the drafter's own `output.weight` and `markov_w2` over them; the target's greedy tokens
 after both prompts are among them). Its reference adds "confidences" (per proposal, per draft).
 
+DSPARK_VARIANT=mistral4 (#740) writes tiny-random-dspark-mistral4-f32.gguf: Mistral Large 4's DSpark backbone as llama.cpp's
+conversion/mistral4.py writes it (src/models/dspark.cpp graph_mistral_large4): `fc` + `enc.output_norm` fuse the taps, 2 dense stages with
+multi-head latent attention (4 heads, `attn_q` [4 * (16 nope + 16 rope)], `attn_kv_a_mqa` [32 latent + 16 rope], `attn_kv_a_norm`, `attn_k_b`,
+`attn_v_b` with 16 value dims; one KV head, key_length 48 = kv_lora_rank + rope), interleaved (NORM) rope with YaRN (factor 4, original context
+32, apply_scale: yarn_log_multiplier 0), a sliding window (4096; llama.cpp adds one), the anchor's raw token embedding and `mask_embd`,
+`sample_from_anchor` true, the gated Markov head without the target-feature mix (`joint_proj` over [state, w1[prev], hidden]), no confidence head,
+mask token 0, final soft-cap 8 on the logits before the (uncapped) Markov bias. Target and tokenizer as the other variants (reused).
+
 Usage: mk_tiny_dspark.py [OUT_HF_DIR] [OUT_GGUF_DIR] [LLAMA_CPP_DIR] [TOKENIZER_DIR]
        (defaults ~/models/hf, ~/models/gguf, ~/scratch/llama.cpp-head, ~/models/hf/Qwen3-0.6B)
 DSPARK_SEED (default 5) picks the drafter's weights. Needs numpy, torch, transformers and the llama.cpp checkout (convert_hf_to_gguf.py, gguf-py).
@@ -44,8 +52,14 @@ import gguf  # noqa: E402
 TARGET_DIR = os.path.join(OUT_HF, "tiny-random-qwen3-dspark-target")
 TARGET_GGUF = os.path.join(OUT, "tiny-random-qwen3-dspark-target-f32.gguf")
 VARIANT = os.environ.get("DSPARK_VARIANT", "")
-ANCHOR = VARIANT == "anchor"
-DRAFTER_GGUF = os.path.join(OUT, "tiny-random-dspark-anchor-f32.gguf" if ANCHOR else "tiny-random-dspark-f32.gguf")
+ML4 = VARIANT == "mistral4"
+ANCHOR = VARIANT == "anchor" or ML4   # Mistral Large 4's drafter samples from the anchor too
+DRAFTER_GGUF = os.path.join(OUT, "tiny-random-dspark-mistral4-f32.gguf" if ML4
+                            else "tiny-random-dspark-anchor-f32.gguf" if ANCHOR else "tiny-random-dspark-f32.gguf")
+# Mistral Large 4 DSpark (DSPARK_VARIANT=mistral4): latent attention dimensions, YaRN, soft-cap.
+LAT, NOPE, ROPE, VDIM = 32, 16, 16, 16
+YARN_FACTOR, YARN_ORIG, YARN_BETA_FAST, YARN_BETA_SLOW = 4.0, 32, 32.0, 1.0
+ML4_SOFTCAP = 8.0
 T_HIDDEN, T_LAYERS, T_HEADS, T_KV, T_HD, T_FFN, VOCAB = 64, 6, 4, 2, 16, 128, 151936
 HIDDEN, LAYERS, HEADS, KV, HD, FFN, RANK = 64, 2, 4, 2, 16, 128, 8
 TAPS = [1, 3, 5]
@@ -64,7 +78,7 @@ def make_target():
     import torch
     from transformers import Qwen3Config, Qwen3ForCausalLM
 
-    if ANCHOR and os.path.exists(TARGET_GGUF) and os.path.exists(os.path.join(TARGET_DIR, "config.json")):
+    if (ANCHOR or ML4) and os.path.exists(TARGET_GGUF) and os.path.exists(os.path.join(TARGET_DIR, "config.json")):
         # Reuse the target of the Inkling-form drafter (its reference depends on it).
         return Qwen3ForCausalLM.from_pretrained(TARGET_DIR, torch_dtype=torch.float32).eval()
     torch.manual_seed(int(os.environ.get("DSPARK_TARGET_SEED", "7")))
@@ -92,6 +106,28 @@ def norm(size):
 
 
 def make_weights(d2t=None):
+    if ML4:
+        w = {"fc.weight": lin(HIDDEN, len(TAPS) * T_HIDDEN, 0.1), "enc.output_norm.weight": norm(HIDDEN),
+             "output_norm.weight": norm(HIDDEN),
+             "mask_embd.weight": (rng.standard_normal((BLOCK - 1, HIDDEN)) * 1.0).astype(np.float32),
+             "markov_w1.weight": (rng.standard_normal((VOCAB, RANK)) * 0.8).astype(np.float32),
+             "markov_w2.weight": (rng.standard_normal((VOCAB, RANK)) * 0.5).astype(np.float32),
+             "joint_proj.weight": lin(3 * RANK, HIDDEN + 2 * RANK, 0.2),
+             "joint_proj.bias": (rng.standard_normal(3 * RANK) * 0.3).astype(np.float32)}
+        for il in range(LAYERS):
+            p = f"blk.{il}."
+            w[p + "attn_norm.weight"] = norm(HIDDEN)
+            w[p + "attn_q.weight"] = lin(HEADS * (NOPE + ROPE), HIDDEN)
+            w[p + "attn_kv_a_mqa.weight"] = lin(LAT + ROPE, HIDDEN)
+            w[p + "attn_kv_a_norm.weight"] = norm(LAT)
+            w[p + "attn_k_b.weight"] = (rng.standard_normal((HEADS, LAT, NOPE)) * 0.25).astype(np.float32)   # ggml {nope, latent, heads}
+            w[p + "attn_v_b.weight"] = (rng.standard_normal((HEADS, VDIM, LAT)) * 0.25).astype(np.float32)   # ggml {latent, v, heads}
+            w[p + "attn_output.weight"] = lin(HIDDEN, HEADS * VDIM)
+            w[p + "ffn_norm.weight"] = norm(HIDDEN)
+            w[p + "ffn_gate.weight"] = lin(FFN, HIDDEN)
+            w[p + "ffn_up.weight"] = lin(FFN, HIDDEN)
+            w[p + "ffn_down.weight"] = lin(HIDDEN, FFN)
+        return w
     if ANCHOR:
         w = {"output_norm.weight": norm(HIDDEN), "token_embd_norm.weight": norm(HIDDEN),
              "mask_embd.weight": (rng.standard_normal((BLOCK - 1, HIDDEN)) * 1.0).astype(np.float32),
@@ -141,6 +177,58 @@ def write_gguf(path, w):
     reader = gguf.GGUFReader(TARGET_GGUF)
     writer = gguf.GGUFWriter(path, "dflash")
     a = "dflash."
+    if ML4:
+        write_ml4_keys(writer, a)
+    else:
+        write_plain_keys(writer, a)
+    for key, field in reader.fields.items():
+        if not key.startswith("tokenizer."):
+            continue
+        kind = field.types[0]
+        if kind == gguf.GGUFValueType.ARRAY:
+            writer.add_key_value(key, field.contents(), kind, field.types[1])
+        else:
+            writer.add_key_value(key, field.contents(), kind)
+    writer.add_uint32("tokenizer.ggml.mask_token_id", 0 if ML4 else MASK)
+    for name, array in w.items():
+        writer.add_tensor(name, array)
+    writer.write_header_to_file()
+    writer.write_kv_data_to_file()
+    writer.write_tensors_to_file()
+    writer.close()
+
+
+def write_ml4_keys(writer, a):
+    # conversion/mistral4.py MistralLarge4DSparkModel.set_gguf_parameters (+ MistralModel.set_mistral_config's YaRN keys)
+    writer.add_uint32(a + "block_count", LAYERS)
+    writer.add_uint32(a + "context_length", 4096)
+    writer.add_uint32(a + "embedding_length", HIDDEN)
+    writer.add_uint32(a + "feed_forward_length", FFN)
+    writer.add_uint32(a + "attention.head_count", HEADS)
+    writer.add_uint32(a + "attention.head_count_kv", 1)
+    writer.add_uint32(a + "attention.key_length", LAT + ROPE)
+    writer.add_uint32(a + "attention.value_length", LAT)
+    writer.add_uint32(a + "attention.key_length_mla", NOPE + ROPE)
+    writer.add_uint32(a + "attention.value_length_mla", VDIM)
+    writer.add_uint32(a + "attention.kv_lora_rank", LAT)
+    writer.add_uint32(a + "rope.dimension_count", ROPE)
+    writer.add_float32(a + "rope.freq_base", THETA)
+    writer.add_float32(a + "attention.layer_norm_rms_epsilon", EPS)
+    writer.add_string(a + "rope.scaling.type", "yarn")
+    writer.add_float32(a + "rope.scaling.factor", YARN_FACTOR)
+    writer.add_float32(a + "rope.scaling.yarn_beta_fast", YARN_BETA_FAST)
+    writer.add_float32(a + "rope.scaling.yarn_beta_slow", YARN_BETA_SLOW)
+    writer.add_float32(a + "rope.scaling.yarn_log_multiplier", 0.0)
+    writer.add_uint32(a + "rope.scaling.original_context_length", YARN_ORIG)
+    writer.add_uint32(a + "attention.sliding_window", WINDOW)
+    writer.add_float32(a + "final_logit_softcapping", ML4_SOFTCAP)
+    writer.add_uint32(a + "block_size", BLOCK)
+    writer.add_array(a + "target_layers", TAPS)
+    writer.add_bool(a + "sample_from_anchor", True)
+    writer.add_bool(a + "has_confidence_head", False)
+
+
+def write_plain_keys(writer, a):
     writer.add_uint32(a + "block_count", LAYERS)
     writer.add_uint32(a + "context_length", 4096)
     writer.add_uint32(a + "embedding_length", HIDDEN)
@@ -161,21 +249,6 @@ def write_gguf(path, w):
     writer.add_bool(a + "sample_from_anchor", ANCHOR)
     writer.add_bool(a + "has_confidence_head", ANCHOR)
     writer.add_bool(a + "has_markov_context", not ANCHOR)
-    for key, field in reader.fields.items():
-        if not key.startswith("tokenizer."):
-            continue
-        kind = field.types[0]
-        if kind == gguf.GGUFValueType.ARRAY:
-            writer.add_key_value(key, field.contents(), kind, field.types[1])
-        else:
-            writer.add_key_value(key, field.contents(), kind)
-    writer.add_uint32("tokenizer.ggml.mask_token_id", MASK)
-    for name, array in w.items():
-        writer.add_tensor(name, array)
-    writer.write_header_to_file()
-    writer.write_kv_data_to_file()
-    writer.write_tensors_to_file()
-    writer.close()
 
 
 # --- numpy forward of llama.cpp's DSpark graph ---
@@ -213,6 +286,8 @@ class Drafter:
 
     def propose(self, features, pending):
         """Drafts after `pending` at position len(features), the cache holding the features of positions 0..len(features)-1."""
+        if ML4:
+            return self.propose_ml4(features, pending)
         w = self.w
         n_ctx = len(features)
         masks = DRAFTS - 1 if ANCHOR else DRAFTS
@@ -276,6 +351,88 @@ class Drafter:
         return drafts, min(gaps)
 
 
+def yarn_rope(x, pos):
+    """ggml_rope_ext NORM mode (interleaved pairs) with YaRN as llama.cpp runs it: freq_scale 1/factor, ext_factor 1, beta fast / slow,
+    n_ctx_orig; magnitude get_mscale(factor, 1) (yarn_log_multiplier 0: yarn_attn_factor times ggml's own 1 + 0.1 ln(factor))."""
+    d = x.shape[-1]
+    fs = 1.0 / YARN_FACTOR
+
+    def corr_dim(n_rot):
+        return d * np.log(YARN_ORIG / (n_rot * 2 * np.pi)) / (2 * np.log(THETA))
+
+    low, high = max(0.0, np.floor(corr_dim(YARN_BETA_FAST))), min(d - 1.0, np.ceil(corr_dim(YARN_BETA_SLOW)))
+    i0 = np.arange(0, d, 2, dtype=np.float64)
+    y = (i0 / 2 - low) / max(0.001, high - low)
+    ramp = 1 - np.minimum(1.0, np.maximum(0.0, y))          # ext_factor 1
+    extrap = THETA ** (-i0 / d)
+    freq = fs * extrap * (1 - ramp) + extrap * ramp
+    mscale = 1.0 + 0.1 * np.log(YARN_FACTOR)
+    ang = np.asarray(pos, dtype=np.float64)[..., None, None] * freq
+    cos, sin = np.cos(ang) * mscale, np.sin(ang) * mscale
+    a, b = x[..., 0::2], x[..., 1::2]
+    out = np.empty_like(x)
+    out[..., 0::2] = a * cos - b * sin
+    out[..., 1::2] = a * sin + b * cos
+    return out
+
+
+def ml4_propose(self, features, pending):
+    """graph_mistral_large4: injection pass kv(target_norm(fc(features))), then the [anchor, mask_1, ...] block, non-causal, plus
+    build_dspark_markov_head with the rnn head (no rnn state, i_draft_beg 0, greedy)."""
+    w = self.w
+    n_ctx = len(features)
+    tokens = [pending] + [0] * (DRAFTS - 1)
+    pos = np.arange(n_ctx, n_ctx + len(tokens))
+    x = np.concatenate([self.embed[[pending]], w["mask_embd.weight"][:DRAFTS - 1]])
+    g = rms(features @ w["fc.weight"].T, w["enc.output_norm.weight"])
+    scale = 1 / np.sqrt(NOPE + ROPE)
+
+    def kv(inp, positions, p):
+        c = inp @ w[p + "attn_kv_a_mqa.weight"].T
+        lat = rms(c[:, :LAT], w[p + "attn_kv_a_norm.weight"])
+        kpe = yarn_rope(c[:, None, LAT:], positions)[:, 0]
+        return np.concatenate([lat, kpe], -1), lat
+
+    for il in range(LAYERS):
+        p = f"blk.{il}."
+        kc, vc = kv(g, np.arange(n_ctx), p)
+        n = rms(x, w[p + "attn_norm.weight"])
+        q = (n @ w[p + "attn_q.weight"].T).reshape(-1, HEADS, NOPE + ROPE)
+        q_abs = np.einsum("hln,thn->thl", w[p + "attn_k_b.weight"], q[..., :NOPE])
+        qq = np.concatenate([q_abs, yarn_rope(q[..., NOPE:], pos)], -1)
+        kb, vb = kv(n, pos, p)
+        K, V = np.concatenate([kc, kb]), np.concatenate([vc, vb])
+        out = np.zeros((len(tokens), HEADS, VDIM))
+        for t in range(len(tokens)):
+            for h in range(HEADS):
+                s = K @ qq[t, h] * scale
+                e = np.exp(s - s.max())
+                out[t, h] = w[p + "attn_v_b.weight"][h] @ ((e / e.sum()) @ V)
+        o = out.reshape(len(tokens), -1) @ w[p + "attn_output.weight"].T
+        hh = o + x
+        f = rms(hh, w[p + "ffn_norm.weight"])
+        m = (silu(f @ w[p + "ffn_gate.weight"].T) * (f @ w[p + "ffn_up.weight"].T)) @ w[p + "ffn_down.weight"].T
+        x = m + hh
+    hidden = rms(x, w["output_norm.weight"])
+    base = hidden @ self.embed.T
+    base = ML4_SOFTCAP * np.tanh(base / ML4_SOFTCAP)
+    state = np.zeros(RANK)
+    prev = pending
+    drafts, gaps = [], []
+    for i in range(len(tokens)):
+        joint = np.concatenate([state, w["markov_w1.weight"][prev], hidden[i]]) @ w["joint_proj.weight"].T + w["joint_proj.bias"]
+        gate, cand, outp = sigmoid(joint[:RANK]), np.tanh(joint[RANK:2 * RANK]), np.tanh(joint[2 * RANK:])
+        state = cand + gate * (state - cand)
+        col = base[i] + w["markov_w2.weight"] @ outp
+        prev = int(np.argmax(col))
+        drafts.append(prev)
+        gaps.append(float(np.diff(np.sort(col)[-2:])[0]))
+    return drafts, min(gaps)
+
+
+Drafter.propose_ml4 = ml4_propose
+
+
 def main():
     import torch
     from transformers import AutoTokenizer
@@ -291,7 +448,7 @@ def main():
         return feats, out.logits[0].double().numpy().argmax(-1)
 
     d2t = None
-    if ANCHOR:
+    if ANCHOR and not ML4:
         # The reduced vocabulary: the prompts' tokens and the target's greedy continuations, filled up with random tokens.
         keep = set()
         for text in TEXTS:
@@ -345,7 +502,7 @@ def main():
                 generated += keep + 1
             entry[flow] = {"pending": int(output[0]) if flow == "engine" else prompt[-1], "first_drafts": proposals[0], "proposals": proposals,
                            "gaps": gaps, "context_lengths": lengths, "drafted": drafted, "accepted": accepted, "output": output}
-            if ANCHOR:
+            if ANCHOR and not ML4:
                 entry[flow]["confidences"] = drafter.confidences
         reference.append(entry)
     with open(DRAFTER_GGUF + ".reference.json", "w") as f:

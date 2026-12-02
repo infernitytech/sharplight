@@ -95,7 +95,11 @@ public sealed class WindowKvCacheTests
         d.Script("0123456789");
         using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { StepCost = CostlyRows() });
         string prompt = new('p', 41);
+        // The samples arrive in one admission pass (#760): admitted one by one, the first could finish its prompt before the others are
+        // submitted, and they would attach its cached prefix instead of forking.
+        e.PauseAdmission();
         var hs = Enumerable.Range(0, 4).Select(_ => e.Submit(Req(prompt))).ToList();
+        e.ResumeAdmission();
         var rs = await Task.WhenAll(hs.Select(h => h.CompleteAsync()));
         Assert.All(rs, r => Assert.Equal("0123456789", r.Text));
         Assert.Equal(3, d.Forks);
@@ -240,7 +244,11 @@ public sealed class WindowKvCacheTests
         d.Script(Loop, loop: true);
         using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { StepCost = CostlyRows() });
         string prompt = new('p', 41);
+        // The samples arrive in one admission pass (#760): admitted one by one, the first could finish its prompt before the others are
+        // submitted, and they would attach its cached prefix instead of forking.
+        e.PauseAdmission();
         var hs = Enumerable.Range(0, 4).Select(_ => e.Submit(Req(prompt, max: 50))).ToList();
+        e.ResumeAdmission();
         var rs = await Task.WhenAll(hs.Select(h => h.CompleteAsync()));
         Assert.All(rs, r => Assert.Equal(Looped(50), r.Text));
         Assert.True(d.Forks >= 1);

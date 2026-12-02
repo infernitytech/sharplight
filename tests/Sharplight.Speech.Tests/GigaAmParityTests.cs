@@ -86,6 +86,28 @@ public sealed class GigaAmParityTests
         Assert.True(error < 5e-3, $"log-mel max abs error {error:G3} (scale {scale:G3})");
     }
 
+    /// <summary>The graph front end (<see cref="AudioFeatureExtraction.Graph"/>, #752) on the CPU and the GPU meets the same bound.</summary>
+    [Theory]
+    [InlineData("GigaAM-v4", SpeechEnvironment.JfkName, "cpu")]
+    [InlineData("GigaAM-v4", SpeechEnvironment.JfkName, "vulkan")]
+    [InlineData("GigaAM-v4", RussianName, "cpu")]
+    [InlineData("GigaAM-v4", RussianName, "vulkan")]
+    public void GraphFeaturesMatchReference(string name, string clip, string device)
+    {
+        using var model = Load(name, clip, device);
+        using var fixture = SpeechEnvironment.Fixture(name + ".json");
+        var expected = fixture.RootElement.GetProperty(clip).GetProperty("features");
+        float[] samples = WavFile.Read(SpeechEnvironment.Audio(Recording(clip))).ToModelInput(16000).Samples.ToArray();
+        var extractor = AudioFeatureExtractors.Create(model, ModelComponentRoles.FeatureExtractor, AudioFeatureExtraction.Graph);
+        using var _ = extractor as IDisposable;
+        Assert.IsType<GraphLogMelSpectrogram>(extractor);
+        var features = extractor.Extract(samples);
+        Assert.Equal(expected.GetProperty("rows").GetInt32(), features.Frames);
+        double error = SpeechEnvironment.MaxError(TimeMajor(features, features.Frames), expected, out double scale);
+        TestContext.Current.TestOutputHelper?.WriteLine($"{name} {clip} {device}: graph log-mel max abs error {error:G3} (max abs {scale:G3})");
+        Assert.True(error < 5e-3, $"graph log-mel max abs error {error:G3} (scale {scale:G3}) on {device}");
+    }
+
     /// <summary>
     /// The encoder output matches the reference encoder (relative to its largest value) at the default precision. On GPUs with tensor cores
     /// the f16 weights take GEMMs with f16 activations, which the CTC revision amplifies (up to 3.1 % of the largest value on an RTX PRO 6000,

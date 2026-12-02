@@ -148,7 +148,7 @@ results may be read on any thread.
 | `FILE` | file or folder missing, unreadable, not writable |
 | `MODEL_UNSUPPORTED` | format, architecture or weights not supported, or the file is damaged |
 | `OUT_OF_MEMORY` | the model does not fit, or the device or host is out of memory |
-| `DEVICE_LOST` | the driver lost the device; destroy the engine and create a new one |
+| `DEVICE_LOST` | the driver lost the device; `sharplight_engine_restart_required` tells whether to reload or restart the process ("Device loss") |
 | `CANCELLED` | cancelled by the host |
 | `INTERNAL` | anything else; the message names the exception |
 
@@ -200,6 +200,23 @@ A software Vulkan device (llvmpipe) has the kind CPU, and is not the CPU provide
 index or an id. `auto` prefers discrete over integrated GPUs, then the most free memory, and falls back to the CPU; for that it opens the
 GPUs it compares. It does not know a model: loading with `auto` may choose differently when the model does not fit.
 The chosen device is logged.
+
+### Device loss
+
+`SHARPLIGHT_ERROR_DEVICE_LOST` (from a load, a chat request or a warm-up) does not say whether the device can be used again in this
+process. `sharplight_engine_restart_required(engine, &result, &error)` does (#757; .NET: `ModelHost.RestartRequired`,
+`DeviceLostException.RequiresRestart`, #744). It opens nothing and may be called any time:
+
+- `restart_required` 0: the loss is recoverable. The engine unloads the model and opens the device again; unload and load the model
+  (or destroy the engine and create a new one) and it serves again.
+- `restart_required` 1: the driver refuses the device for the rest of the process (CUDA after a sticky error such as an illegal address).
+  The models of `device_id` fail every request, and a new engine in the same process cannot use the device either: restart the process
+  (a host that must not restart runs the library in a worker process). `reason` is the driver's message, `device_count` the number of
+  devices with such a loss. Once set it stays set for the engine.
+
+Only drivers that report it set it (today the CUDA provider, which the C API does not register yet); Metal, Vulkan and CPU losses
+are recoverable as far as Sharplight knows, so the result stays 0 there. The status enum is unchanged, so hosts built before the query
+keep their handling of `DEVICE_LOST`.
 
 ## Models
 

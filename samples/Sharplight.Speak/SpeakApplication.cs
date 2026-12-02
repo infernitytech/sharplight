@@ -26,6 +26,11 @@ internal static class SpeakApplication
                 options.Auxiliary[AuxiliaryRoles.Vocoder] = vocoder;
             }
 
+            if (settings.ProjectorPath is { } projector)
+            {
+                options.Auxiliary[AuxiliaryRoles.Mmproj] = projector;
+            }
+
             options.Log = progress.Log;
             options.Progress = progress;
             // Ctrl+C cancels a cold load (and the model's later compilations) instead of waiting for it.

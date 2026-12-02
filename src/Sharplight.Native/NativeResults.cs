@@ -31,6 +31,20 @@ internal static unsafe class NativeResults
         });
     }
 
+    /// <summary>A <c>sharplight_restart_required</c> of the losses that need a process restart (first one first).</summary>
+    public static NativeRestartRequired* RestartRequired(IReadOnlyList<DeviceLostException> losses)
+    {
+        var first = losses.Count > 0 ? losses[0] : null;
+        return NativeResult.Write<NativeRestartRequired>([first is null ? null : ModelHost.RestartDeviceKey(first), first?.Message], strings => new NativeRestartRequired
+        {
+            StructSize = (uint)sizeof(NativeRestartRequired),
+            Required = first is null ? 0 : 1,
+            DeviceCount = (uint)losses.Count,
+            DeviceId = (byte*)strings[0],
+            Reason = (byte*)strings[1],
+        });
+    }
+
     /// <summary>A <c>sharplight_prepare_result</c>.</summary>
     public static NativePrepareResult* Prepare(ModelPrecompileResult result)
         => NativeResult.Write<NativePrepareResult>([result.Devices.FirstOrDefault()?.DeviceId], strings => new NativePrepareResult

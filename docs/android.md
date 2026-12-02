@@ -32,8 +32,8 @@ The follow-up issues of #32 carry the details; in order:
 3. **Sample app** (#709, done; below): .NET for Android, an ONNX model and a small LLM on the CPU.
 4. **Phones** (#711, needs hardware or a device farm: at least one Adreno and one Mali device): CPU numbers against onnxruntime + XNNPACK and
    llama.cpp, then `i8mm` / SME2 kernels and the thread-count rule above re-checked.
-5. **Vulkan mobile profile** (#710, done as far as possible without a phone; below): profiles and workaround table exist. Open: kernels
-   that declare `Float16` without shaderFloat16 (#746), subgroups of 16 and 128 on a live driver (#748 ran 8 / 32 / 64, below),
+5. **Vulkan mobile profile** (#710, done as far as possible without a phone; below): profiles and workaround table exist. Kernels without
+   shaderFloat16 declare no `Float16` (#746, below). Open: subgroups of 16 and 128 on a live driver (#748 ran 8 / 32 / 64, below),
    real phones (#749). The emulator's Vulkan is not representative.
 6. **NPU** (#712, later): QNN / Hexagon, NeuroPilot, LiteRT for fixed-shape graphs.
 
@@ -157,7 +157,9 @@ docs/hardware.md); the profile devices split the same weights. The profiles reco
 each class, with and without the optional features. It checks the SPIR-V of every kernel:
 - no cooperative-matrix capability;
 - no integer-dot capability without `int_dot`;
-- no `Float16` without `fp16`, apart from the kernels listed in `KnownFloat16Kernels` (#746);
+- no `Float16` without `fp16` (#746: Slang compiles `f16tof32` / `f32tof16` through the 16-bit float type and declares `Float16` for it;
+  on devices without `fp16` the SPIR-V compiler rewrites those conversions to GLSL.std.450 `UnpackHalf2x16` / `PackHalf2x16`,
+  `SpirvHalfConversions`, and drops the type and the capability; f16 arithmetic keeps it, but the lowering emits that only with `fp16`);
 - workgroups within `max_workgroup_threads`;
 - shared memory within the class's limit.
 

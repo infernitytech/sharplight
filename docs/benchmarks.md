@@ -32379,7 +32379,28 @@ The minima agree within 0.1 ms (0.5 % at 8 rows of Llama). Engine runs: Qwen3 52
 4.63, 33.1, –, 100.7, 101.7. Qwen3-0.6B Q8_0 takes 10.4 ms at 8 rows. Batched serving and speculative verification of K-quant models on Metal
 are hit; single-row decode (§297) is not.
 
-## 301. Split-f16 activations of GELU outputs written by the producing GEMM as block-split rows (strict: vit-base b8 9.30 → 8.99 ms, b1 2.22 → 2.18 ms, convnext-tiny b8 4.07 → 3.88 ms; error at the split GEMM's level) (RTX PRO 4500 Blackwell, CUDA) (2026-12-02)
+## 301. Speech log-mel front end as a graph (#752): host vs graph feature time on the CPU, 30 s and 10 min recordings; NeMo graph 1.75-3.1x faster, Whisper graph 0.62-0.77x (Apple M6, CPU) (2026-12-02)
+
+`GraphLogMelSpectrogram` (`TaskLoadOptions.AudioFeatureExtraction = Graph`, model-support section 13) against the host `LogMelSpectrogram`, both
+on the Mac mini's CPU (12 cores, other agents' jobs running: load average 6-8), `GraphLogMelSpectrogramTests.FeatureTime`
+(`-method "*FeatureTime" -explicit only -showLiveOutput`; synthetic speech-like recording, best of 5 after a warm-up, wall ms of `Extract`
+including padding, the host second pass and the copies). Whisper's front end appends 30 s of silence, so its "30 s" is 60 s of frames.
+
+| Front end | Recording | Host ms | Graph ms | Graph speed-up |
+|---|---|---|---|---|
+| Whisper (n_fft 400, hop 160, 80 mels) | 30 s | 18.2 | 29.4 | 0.62x |
+| Whisper | 10 min | 288.9 | 373.5 | 0.77x |
+| NeMo (n_fft 512, window 400, 128 mels, pre-emphasis, per-channel norm) | 30 s | 26.7 | 15.3 | 1.75x |
+| NeMo | 10 min | 525.9 | 169.4 | 3.10x |
+
+- The CPU `Dft` op is an f64 FFT per row (now parallel over rows, 16 per task; it was single-threaded before #752). Its 400-point length takes
+  Bluestein (three 1024-point radix-2 transforms), while the host's own transform handles 400 directly, so Whisper loses; NeMo's 512 is radix-2,
+  and the graph's mel MatMul runs on the CPU GEMM where the host sums the filter bank in scalar f64 loops.
+- Parity on the CPU (`GraphMatchesHost`, 3 s and 47 s recordings): max abs difference to the host extractor 4e-6 / 8e-6 (Whisper 80 / 128
+  mels, values up to 1.4), 1e-5 (NeMo, up to 11), 4e-5 (GigaAM, up to 21), far inside the transformers parity bounds (2e-5 relative, 1e-3, 5e-3).
+- Host stays the default: the GPU rows (parity and time) are #817 (NVIDIA) and #818 (Metal); switch only where the graph wins with parity.
+
+## 302. Split-f16 activations of GELU outputs written by the producing GEMM as block-split rows (strict: vit-base b8 9.30 → 8.99 ms, b1 2.22 → 2.18 ms, convnext-tiny b8 4.07 → 3.88 ms; error at the split GEMM's level) (RTX PRO 4500 Blackwell, CUDA) (2026-12-02)
 
 Issue #429 (follow-up of #69 / §211). Since §211 LayerNorms write the split-f16 GEMM's activations; the splits of GELU outputs still ran
 as a pass (`split_rows` / `split_rows_narrow`), because the GELU is fused into the previous split-f16 GEMM's store or split-K reduction,
@@ -32406,7 +32427,7 @@ Accuracy: a block's values are scaled by the block's own maximum instead of the 
 f32 SIMT GEMMs, also with hidden rows spanning 2^±20 (2.5e-7 vs 5.7e-7). OnnxBench parity against ORT moves within the noise
 (vit b8 1.168e-6 → 1.167e-6, convnext b8 3.27e-6 → 3.24e-6).
 
-### 301.1 Models
+### 302.1 Models
 
 `bench/results/s429/ab.sh cuda 1 8` (OnnxBench strict, 60 runs / 8 s, three alternated rounds; GPU-timestamp minima in ms, "off" =
 `SHARPLIGHT_GEMM_SPLIT_COPY=0`):
@@ -32439,7 +32460,7 @@ the K loop was slower than the pass on both models (convnext b8 4.07 → 4.27 ms
 hoisting the weight-scale reciprocals out of the row loop took [384→1536] from 72.8 to 67.2 µs. The 8-byte stores did not change
 [96→384] (140 µs either way).
 
-### 301.2 Tests
+### 302.2 Tests
 
 `GemmSplitCopyTests` (Sharplight.Vulkan.Tests on `SHARPLIGHT_TEST_PROVIDER=cuda`: GELU MLPs [768→3072→768], [96→384→96], [384→1536→384],
 [192→768→192] against the CPU at 4 / 300 / 1576 rows (matvec, split-K, plain GEMM), with the hidden rows also a graph output or read by

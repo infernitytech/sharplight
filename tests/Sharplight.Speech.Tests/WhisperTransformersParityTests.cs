@@ -45,6 +45,28 @@ public sealed class WhisperTransformersParityTests
         Assert.True(error < 2e-5 * Math.Max(1, scale), $"log-mel max abs error {error:G3} (scale {scale:G3})");
     }
 
+    /// <summary>The graph front end (<see cref="AudioFeatureExtraction.Graph"/>, #752) on the CPU and the GPU meets the same bound.</summary>
+    [Theory]
+    [InlineData("whisper-tiny", "cpu")]
+    [InlineData("whisper-tiny", "vulkan")]
+    [InlineData("whisper-small", "cpu")]
+    [InlineData("whisper-small", "vulkan")]
+    public void GraphFeaturesMatchTransformers(string name, string device)
+    {
+        using var model = Load(name, device);
+        using var fixture = SpeechEnvironment.Fixture($"jfk.{name}.json");
+        var audio = WavFile.Read(SpeechEnvironment.Jfk).ToModelInput(16000);
+        var extractor = AudioFeatureExtractors.Create(model, ModelComponentRoles.FeatureExtractor, AudioFeatureExtraction.Graph);
+        using var _ = extractor as IDisposable;
+        Assert.IsType<GraphLogMelSpectrogram>(extractor);
+        var features = extractor.Extract(audio.Samples.Span);
+        var window = new float[features.Channels * 3000];
+        features.CopyWindow(0, 3000, window);
+        double error = SpeechEnvironment.MaxError(window, fixture.RootElement.GetProperty("features"), out double scale);
+        TestContext.Current.TestOutputHelper?.WriteLine($"{name} {device}: graph log-mel max abs error {error:G3} (max abs {scale:G3})");
+        Assert.True(error < 2e-5 * Math.Max(1, scale), $"graph log-mel max abs error {error:G3} (scale {scale:G3}) on {device}");
+    }
+
     /// <summary>The encoder output matches transformers' encoder (relative to its largest value; looser for f16 weights on the GPU).</summary>
     [Theory]
     [MemberData(nameof(Cases))]
