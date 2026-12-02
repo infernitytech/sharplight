@@ -31,6 +31,27 @@ public sealed class VisionRealModelTests
     [Fact]
     public Task Ocr_RunsWithARealTrOcrModel() => RunAsync("trocr-base-printed", "model.safetensors", ModelKinds.Ocr, VisionMode.Ocr, page => Assert.NotEmpty(page.ResultText.Trim()));
 
+    /// <summary>
+    /// GOT-OCR 2.0 is a chat model (#803): the picker offers it in OCR mode once it loaded, its tasks fill the task choice, and both read the sample as
+    /// transformers does (the #726 references, <c>sharplight-reference.json</c> next to the checkpoint) through the model's batching engine.
+    /// </summary>
+    [Fact]
+    public Task Ocr_RunsWithARealGotOcr2ChatModel() => RunAsync("GOT-OCR-2.0-hf", "model.safetensors", ModelKinds.TextGeneration, VisionMode.Ocr, async page =>
+    {
+        using var reference = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(Path.Combine(FolderOf("GOT-OCR-2.0-hf"), "sharplight-reference.json")));
+        var tasks = reference.RootElement.GetProperty("tasks");
+        Assert.Equal(tasks.GetProperty("text").GetProperty("text").GetString()!.Trim(), page.ResultText);
+        var choice = page.Panel.Parameters.OfType<ViewModels.Inference.Parameters.ChoiceParameterViewModel>().Single(parameter => parameter.Key == "ocrtask");
+        Assert.True(choice.IsVisibleNow);
+        Assert.Equal(["", "text", "format"], choice.Choices.Select(c => c.Value));
+        choice.Deserialize("format");
+        page.RunCommand.Execute(null);
+        var item = page.Queue.Items[^1];
+        await item.Completion.WaitAsync(TimeSpan.FromMinutes(5), TestContext.Current.CancellationToken);
+        Assert.True(item.Status == RunStatus.Completed, item.Detail);
+        Assert.Equal(tasks.GetProperty("format").GetProperty("text").GetString()!.Trim(), page.ResultText);
+    }, maxTokens: 160);
+
     [Fact]
     public Task Upscaling_RunsWithARealRealEsrganModel() => RunAsync("realesrgan-x4plus", "RealESRGAN_x4plus.pth", ModelKinds.ImageUpscaling, VisionMode.Upscale, page =>
     {
@@ -55,7 +76,14 @@ public sealed class VisionRealModelTests
     [Fact]
     public Task Detection_RunsWithARealRtDetrR50Model() => RunAsync("rtdetr_r50vd", "model.safetensors", ModelKinds.ObjectDetection, VisionMode.Detect, page => Assert.NotEmpty(page.Rows));
 
-    private static async Task RunAsync(string name, string weights, string kind, VisionMode mode, Action<VisionPageViewModel> check)
+    private static Task RunAsync(string name, string weights, string kind, VisionMode mode, Action<VisionPageViewModel> check)
+        => RunAsync(name, weights, kind, mode, page =>
+        {
+            check(page);
+            return Task.CompletedTask;
+        });
+
+    private static async Task RunAsync(string name, string weights, string kind, VisionMode mode, Func<VisionPageViewModel, Task> check, int? maxTokens = null)
     {
         string folder = FolderOf(name);
         string sample = Path.Combine(folder, "sharplight-sample.png");
@@ -75,13 +103,18 @@ public sealed class VisionRealModelTests
         await page.ActivateAsync();
         Assert.Equal(mode, page.Mode);
         Assert.True(await page.Source.SetFileAsync(sample));
+        if (maxTokens is { } tokens)
+        {
+            page.Panel.Parameters.OfType<ViewModels.Inference.Parameters.NumberParameterViewModel>().Single(parameter => parameter.Key == "maxtokens").Value = tokens;
+        }
+
         page.RunCommand.Execute(null);
         var item = page.Queue.Items.Single();
         await item.Completion.WaitAsync(TimeSpan.FromMinutes(5), ct);
         await page.Refresh.WaitAsync(ct);
 
         Assert.True(item.Status == RunStatus.Completed, item.Detail);
-        check(page);
         Assert.Single(page.Gallery.Items);
+        await check(page);
     }
 }
