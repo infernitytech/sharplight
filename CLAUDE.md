@@ -99,6 +99,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   transformers' processor, including `compute_segments`' id reuse for fused classes); kind stays `image-segmentation-semantic` and `UniversalSegmenterFactory`
   (registered after `SemanticSegmenterFactory`; the provider searches factories last-first) also serves `ISemanticSegmenter` / `IObjectDetector` requests.
   References: `vision-reference.py` on the coco-instance / coco-panoptic folders with the ADE sample PNG (`UniversalSegmenterTests`).
+  PaddleOCR PP-OCRv5 (#725): `pp_ocr_det` / `pp_ocr_rec` (`PpOcrAdapter`; a detector loads only with its recognizer: auxiliary `text-recognizer`, auto-found as the
+  sibling folder with `_rec` for `_det`; `PpOcrPairAdapter` merges both into one source so `DefinitionFor` rebuilds per size work). Graphs are rebuilt per detector input size
+  and recognizer width bucket (`PaddleOcrRecognizerClient`). References `tools/paddleocr-reference.py <det> <rec> ~/models/vision/ppocr-refs` (`~/venvs/internvl` + torchvision +
+  opencv-python-headless); `PaddleOcrTests`, `TextDetectionPostProcessingTests` (fixtures from `tests/Sharplight.Vision.Tests/tools/make_text_detection_fixtures.py`).
 - Time-series models (Sharplight.TimeSeries.Tests, #25): Hub downloads `amazon/chronos-bolt-*` / `amazon/chronos-t5-*` in
   `~/models/timeseries/<name>`, references from `tools/timeseries-reference/reference_chronos.py <name>...` (venv with torch CPU +
   chronos-forecasting; writes `~/models/timeseries/refs/<name>.json`). fedora-ws has the four chronos-bolt sizes, all five chronos-t5 sizes (tiny/mini/base #119), refs for all of them and the

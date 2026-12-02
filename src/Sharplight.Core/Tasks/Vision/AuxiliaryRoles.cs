@@ -52,4 +52,10 @@ public static class AuxiliaryRoles
     /// roles <c>controlnet:2</c>, <c>controlnet:3</c>, ... (<c>ImageGenerationRequest.Controls</c>).
     /// </summary>
     public const string ControlNet = "controlnet";
+
+    /// <summary>
+    /// The text-line recognizer of a text detector (PaddleOCR PP-OCRv5: the <c>_rec</c> checkpoint beside a <c>_det</c> one); detector and
+    /// recognizer together are a page OCR model.
+    /// </summary>
+    public const string TextRecognizer = "text-recognizer";
 }

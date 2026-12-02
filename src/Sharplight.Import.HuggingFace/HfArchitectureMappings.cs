@@ -64,6 +64,8 @@ internal static class HfArchitectureMappings
         Register(table, new DetrHfMapping());
         Register(table, new RtDetrHfMapping());
         Register(table, new PpDocLayoutHfMapping());
+        Register(table, new PpOcrDetHfMapping());
+        Register(table, new PpOcrRecHfMapping());
         Register(table, new YolosHfMapping());
         Register(table, new DepthAnythingHfMapping());
         Register(table, new DptHfMapping());

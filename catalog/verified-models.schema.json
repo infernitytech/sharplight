@@ -317,7 +317,8 @@
                     "transformer-2",
                     "image-encoder",
                     "tiny-vae",
-                    "controlnet"
+                    "controlnet",
+                    "text-recognizer"
                   ]
                 },
                 "additionalRoles": {
