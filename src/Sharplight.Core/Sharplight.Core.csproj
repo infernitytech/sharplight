@@ -13,6 +13,7 @@
     <InternalsVisibleTo Include="Sharplight.Shaders" />
     <InternalsVisibleTo Include="Sharplight.Import.Gguf" />
     <InternalsVisibleTo Include="Sharplight.Serving.Tests" />
+    <InternalsVisibleTo Include="Sharplight.Package.Tests" />
     <InternalsVisibleTo Include="Sharplight.Embeddings.Tests" />
     <InternalsVisibleTo Include="Sharplight.Families.Tests" />
     <InternalsVisibleTo Include="Sharplight.Extensions.AI.Tests" />

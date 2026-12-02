@@ -259,7 +259,20 @@ public static class ModelPackage
     /// <returns>The number of sets removed.</returns>
     /// <exception cref="InvalidDataException">The file is not a supported package.</exception>
     public static int Strip(string path, string? provider = null, string? tier = null)
+        => RemoveArtifactSets(path, (_, descriptor) => (provider is null || ArtifactDescriptor.Get(descriptor, ArtifactDescriptorKeys.Provider) == provider)
+            && (tier is null || ArtifactDescriptor.Get(descriptor, ArtifactDescriptorKeys.Tier) == tier));
+
+    /// <summary>
+    /// Removes the artifact sets <paramref name="remove"/> selects by rewriting only the section table, like <see cref="Strip"/>; e.g. the
+    /// stale sets of <see cref="ArtifactCompatibility.StaleModelSets"/> (<c>sharplight-convert prune</c>).
+    /// </summary>
+    /// <param name="path">The existing package.</param>
+    /// <param name="remove">Gets a set's id (section name, <see cref="ArtifactSetInfo.Id"/>) and descriptor; true removes it.</param>
+    /// <returns>The number of sets removed.</returns>
+    /// <exception cref="InvalidDataException">The file is not a supported package.</exception>
+    public static int RemoveArtifactSets(string path, Func<string, IReadOnlyDictionary<string, string>, bool> remove)
     {
+        ArgumentNullException.ThrowIfNull(remove);
         using var fs = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
         var (_, sections) = ReadHeader(fs);
         var reader = new BinaryReader(fs, Encoding.UTF8, leaveOpen: true);
@@ -268,8 +281,7 @@ public static class ModelPackage
         {
             fs.Seek(section.Offset, SeekOrigin.Begin);
             var descriptor = ArtifactSetCodec.ReadDirectory(reader, section).Descriptor;
-            if ((provider is null || ArtifactDescriptor.Get(descriptor, ArtifactDescriptorKeys.Provider) == provider)
-                && (tier is null || ArtifactDescriptor.Get(descriptor, ArtifactDescriptorKeys.Tier) == tier))
+            if (remove(section.Name, descriptor))
             {
                 removed.Add(section);
             }
@@ -282,6 +294,17 @@ public static class ModelPackage
 
         return removed.Count;
     }
+
+    /// <summary>
+    /// Checks a package's artifact sets (and the device's artifact store) against an opened device without reading entries: which sets it
+    /// uses, which are stale and why, and what a load would compile (<see cref="ArtifactCompatibility"/>).
+    /// </summary>
+    /// <param name="path">The package.</param>
+    /// <param name="device">An opened device.</param>
+    /// <param name="includeStore">Whether to check the device's artifact store too.</param>
+    /// <exception cref="InvalidDataException">The file is not a supported package.</exception>
+    public static ArtifactCompatibilityReport CheckArtifacts(string path, IComputeDevice device, bool includeStore = true)
+        => ArtifactCompatibility.Check(device, ModelPackageReader.Open(path).ArtifactSets.Select(s => s.Descriptor), includeStore);
 
     /// <summary>
     /// Rewrites a package without dead space (superseded or stripped artifact sets, old section tables). The model part (definition,
