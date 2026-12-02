@@ -273,30 +273,37 @@ internal sealed partial class LatentDecoderHfMapping
                 : throw new InvalidDataException($"hy_v4_flash: layer {layer} misses engram_layer.{name}.");
             WeightInfo[] PerStream(string format) => [.. Enumerable.Range(0, streams).Select(s => Part(string.Format(System.Globalization.CultureInfo.InvariantCulture, format, s)))];
 
-            collector.Add(WeightInfo.ConcatRows(p + "engram.kv.weight", [.. PerStream("key_projs.{0}.weight"), Part("value_proj.weight")]));
-            collector.Add(HfTransforms.ToF32(WeightInfo.Stack(p + "engram.kv.bias", [.. PerStream("key_projs.{0}.bias"), Part("value_proj.bias")]), p + "engram.kv.bias"));
-            var keyNorms = PerStream("norm_key.{0}.weight");
-            var queryNorms = PerStream("norm_query.{0}.weight");
-            int hidden = (int)keyNorms[0].Shape[0].Fixed;
+            // exllamav3 (EXL3) stores the per-stream / per-head tensors joined: key_proj [S·H, D] and its bias, norm_key / norm_query [S, H],
+            // head_norm [heads, d], branch_scales [S, H] (modules/ple.py's key_proj_alt / norm_alt_keys / head_norm_keys / branch_scale_keys).
+            WeightInfo Joined(string joined, string format, int count, string name) => parts.TryGetValue(joined, out var t)
+                ? t.As(name, new Shape(count, t.Shape.Elements() / count))
+                : WeightInfo.Stack(name, [.. Enumerable.Range(0, count).Select(i => Part(string.Format(System.Globalization.CultureInfo.InvariantCulture, format, i)))]);
+
+            var keyWeight = parts.TryGetValue("key_proj.weight", out var fusedKeys) ? [fusedKeys] : PerStream("key_projs.{0}.weight");
+            collector.Add(WeightInfo.ConcatRows(p + "engram.kv.weight", [.. keyWeight, Part("value_proj.weight")]));
+            var keyBias = Joined("key_proj.bias", "key_projs.{0}.bias", streams, p + "engram.k.bias");
+            var valueBias = Part("value_proj.bias");
+            collector.Add(HfTransforms.ToF32(WeightInfo.ConcatRows(p + "engram.kv.bias", [keyBias, valueBias.As(valueBias.Name, new Shape(1, valueBias.Shape.Elements()))]),
+                p + "engram.kv.bias"));
+            var keyNorms = Joined("norm_key.weight", "norm_key.{0}.weight", streams, p + "engram.key_norm");
+            var queryNorms = Joined("norm_query.weight", "norm_query.{0}.weight", streams, p + "engram.query_norm");
+            int hidden = (int)keyNorms.Shape[1].Fixed;
             collector.Add(WeightInfo.Derived(p + "engram.gate", DataType.F32, new Shape(streams, hidden), () =>
             {
                 // The gate folds the key and query norm weights of every stream.
+                var key = HfTransforms.DecodeF32(keyNorms);
+                var query = HfTransforms.DecodeF32(queryNorms);
                 var gate = new float[streams * hidden];
-                for (int s = 0; s < streams; s++)
+                for (int i = 0; i < gate.Length; i++)
                 {
-                    var key = HfTransforms.DecodeF32(keyNorms[s]);
-                    var query = HfTransforms.DecodeF32(queryNorms[s]);
-                    for (int d = 0; d < hidden; d++)
-                    {
-                        gate[s * hidden + d] = key[d] * query[d];
-                    }
+                    gate[i] = key[i] * query[i];
                 }
 
                 return HfTransforms.EncodeF32(gate);
             }));
-            var lookupNorms = Enumerable.Range(0, heads).Select(h => Part($"lookup_per_head_norms.{h}.weight")).ToArray();
-            collector.Add(HfTransforms.ToF32(WeightInfo.Stack(p + "engram.lookup_norm.weight", lookupNorms), p + "engram.lookup_norm.weight"));
-            collector.Add(HfTransforms.ToF32(WeightInfo.Stack(p + "engram.hc_scale", PerStream("unified_per_hc_scales.{0}")), p + "engram.hc_scale"));
+            collector.Add(HfTransforms.ToF32(Joined("head_norm.weight", "lookup_per_head_norms.{0}.weight", heads, p + "engram.lookup_norm.weight"),
+                p + "engram.lookup_norm.weight"));
+            collector.Add(HfTransforms.ToF32(Joined("branch_scales", "unified_per_hc_scales.{0}", streams, p + "engram.hc_scale"), p + "engram.hc_scale"));
             collector.Add(HfTransforms.ToF32(Part("unified_pre_gamma"), p + "engram.pre_gamma"));
             collector.Add(HfTransforms.Plain(Part("multi_head_embedding.embedding.weight"), p + "engram.table.weight"));
             lookup ??= parts.TryGetValue("lookup_table", out var table) ? table

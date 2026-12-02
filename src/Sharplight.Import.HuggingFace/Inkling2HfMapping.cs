@@ -151,6 +151,7 @@ internal sealed partial class Inkling2HfMapping : IHfArchitectureMapping
     public IReadOnlyDictionary<string, WeightInfo> MapWeights(HfConfig c, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HuggingFaceImportOptions options)
     {
         var collector = new HfWeightCollector();
+        var experts = HfPartJoiner.Experts();
         int hidden = c.Int("hidden_size");
         int kernel = c.GetInt("sconv_kernel_size", "conv_kernel_size") ?? 4;
         foreach (var (name, tensor) in tensors.OrderBy(p => p.Key, StringComparer.Ordinal))
@@ -176,7 +177,7 @@ internal sealed partial class Inkling2HfMapping : IHfArchitectureMapping
 
             var w = tensor.ToWeightInfo();
             var m = LayerName().Match(name);
-            bool mapped = m.Success ? TryMapLayerTensor($"layers.{m.Groups[1].Value}.", m.Groups[2].Value, w, kernel, collector)
+            bool mapped = m.Success ? TryMapLayerTensor($"layers.{m.Groups[1].Value}.", m.Groups[2].Value, w, kernel, collector, experts)
                 : TryMapGlobalTensor(name, w, hidden, collector);
             if (!mapped)
             {
@@ -184,6 +185,7 @@ internal sealed partial class Inkling2HfMapping : IHfArchitectureMapping
             }
         }
 
+        experts.JoinInto(collector, c.Int("n_routed_experts", "num_local_experts"));
         collector.ThrowIfUnmapped("inkling2");
         return collector.Weights;
     }
@@ -276,11 +278,21 @@ internal sealed partial class Inkling2HfMapping : IHfArchitectureMapping
         ["attn"] = "q", ["k"] = "k", ["v"] = "v", ["mlp"] = "mlp",
     };
 
+    [GeneratedRegex(@"^mlp\.experts\.(\d+)\.(gate|up|down)_proj\.weight$")]
+    private static partial Regex ExpertName();
+
     [GeneratedRegex(@"^controllers\.(attn|k|v|mlp)\.(down|forget|gain)_weight$")]
     private static partial Regex ControllerName();
 
-    private static bool TryMapLayerTensor(string prefix, string suffix, WeightInfo w, int kernel, HfWeightCollector collector)
+    private static bool TryMapLayerTensor(string prefix, string suffix, WeightInfo w, int kernel, HfWeightCollector collector, HfPartJoiner experts)
     {
+        if (ExpertName().Match(suffix) is { Success: true } expert)
+        {
+            // exllamav3 (EXL3) stores the fused banks as one module per expert and projection, the gate / up halves already apart.
+            experts.Add($"{prefix}mlp.experts.{expert.Groups[2].Value}.weight", int.Parse(expert.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), w);
+            return true;
+        }
+
         if (s_renamed.TryGetValue(suffix, out var renamed))
         {
             collector.Add(HfTransforms.Plain(w, prefix + renamed));
