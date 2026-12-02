@@ -60,6 +60,31 @@ internal sealed class ImageAnnotator
         DrawText(x1 + 2, top + scale, label, scale, (0, 0, 0));
     }
 
+    /// <summary>Tints the pixels of an object mask in the color of <paramref name="colorIndex"/> (draw masks before boxes, so the labels stay readable).</summary>
+    /// <param name="mask">The mask, at the size of the image.</param>
+    /// <param name="colorIndex">Selects the color (typically the class index).</param>
+    public void FillMask(SegmentMask mask, int colorIndex)
+    {
+        ArgumentNullException.ThrowIfNull(mask);
+        if (mask.Width != _width || mask.Height != _height)
+        {
+            return;
+        }
+
+        const float Opacity = 0.45f;
+        var color = s_palette[Math.Abs(colorIndex) % s_palette.Length];
+        var pixels = mask.Pixels;
+        for (int i = 0; i < pixels.Length; i++)
+        {
+            if (pixels[i])
+            {
+                _rgb[3 * i] = (byte)((_rgb[3 * i] * (1 - Opacity)) + (color.R * Opacity) + 0.5f);
+                _rgb[(3 * i) + 1] = (byte)((_rgb[(3 * i) + 1] * (1 - Opacity)) + (color.G * Opacity) + 0.5f);
+                _rgb[(3 * i) + 2] = (byte)((_rgb[(3 * i) + 2] * (1 - Opacity)) + (color.B * Opacity) + 0.5f);
+            }
+        }
+    }
+
     /// <summary>The annotated image.</summary>
     public ImageInput ToImage() => new(_width, _height, (byte[])_rgb.Clone());
 

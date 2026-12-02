@@ -73,5 +73,45 @@ internal static class SemanticOverlay
         return ImageFiles.ToPng(new ImageInput(image.Width, image.Height, rgb));
     }
 
+    /// <summary>The image with every panoptic segment in its own color (<see cref="ColorOf"/> of the segment id) and dark lines where segments meet, as PNG.</summary>
+    /// <param name="image">The image the segmentation was computed for.</param>
+    /// <param name="result">The segmentation, at the size of the image.</param>
+    public static byte[] RenderSegments(ImageInput image, PanopticSegmentation result)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        ArgumentNullException.ThrowIfNull(result);
+        if (result.Width != image.Width || result.Height != image.Height)
+        {
+            throw new ArgumentException("The segmentation has to be at the size of the image.", nameof(result));
+        }
+
+        var rgb = image.Rgb.ToArray();
+        var ids = result.SegmentIds.Span;
+        int width = result.Width;
+        for (int i = 0; i < ids.Length; i++)
+        {
+            int id = ids[i];
+            int x = i % width;
+            bool edge = (x + 1 < width && ids[i + 1] != id) || (i + width < ids.Length && ids[i + width] != id);
+            if (edge)
+            {
+                rgb[3 * i] = rgb[(3 * i) + 1] = rgb[(3 * i) + 2] = 20;
+                continue;
+            }
+
+            if (id == 0)
+            {
+                continue;
+            }
+
+            uint color = ColorOf(id);
+            rgb[3 * i] = Mix(rgb[3 * i], (byte)(color >> 16));
+            rgb[(3 * i) + 1] = Mix(rgb[(3 * i) + 1], (byte)(color >> 8));
+            rgb[(3 * i) + 2] = Mix(rgb[(3 * i) + 2], (byte)color);
+        }
+
+        return ImageFiles.ToPng(new ImageInput(image.Width, image.Height, rgb));
+    }
+
     private static byte Mix(byte source, byte color) => (byte)((source * (1 - Opacity)) + (color * Opacity) + 0.5f);
 }

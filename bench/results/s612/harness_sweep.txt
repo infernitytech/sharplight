@@ -1,0 +1,47 @@
+FMT=4 K=4096 N=12288 DUAL=0 -DTT=40 -DMQN_BM=64 | main 96.3 us new 81.9 us | SAME | check: relative rms 3.000e-07, max abs 1.108e-04 (rms 3.178e+01) OK 
+FMT=4 K=4096 N=12288 DUAL=0 -DTT=40 -DMQN_BM=128 | main 149.5 us new 84.0 us | SAME | check: relative rms 3.000e-07, max abs 1.108e-04 (rms 3.178e+01) OK 
+FMT=4 K=4096 N=12288 DUAL=0 -DTT=100 -DMQN_BM=64 | main 127.0 us new 122.9 us | SAME | check: relative rms 2.874e-07, max abs 1.241e-04 (rms 3.339e+01) OK 
+FMT=4 K=4096 N=12288 DUAL=0 -DTT=100 -DMQN_BM=128 | main 129.0 us new 116.7 us | SAME | check: relative rms 2.874e-07, max abs 1.241e-04 (rms 3.339e+01) OK 
+FMT=4 K=4096 N=12288 DUAL=0 -DTT=128 -DMQN_BM=64 | main 129.0 us new 133.1 us | SAME | check: relative rms 2.876e-07, max abs 1.212e-04 (rms 3.236e+01) OK 
+FMT=4 K=4096 N=12288 DUAL=0 -DTT=128 -DMQN_BM=128 | main 129.0 us new 129.0 us | SAME | check: relative rms 2.876e-07, max abs 1.212e-04 (rms 3.236e+01) OK 
+FMT=4 K=4096 N=12288 DUAL=0 -DTT=144 -DMQN_BM=64 | main 161.8 us new 147.4 us | SAME | check: relative rms 2.878e-07, max abs 1.115e-04 (rms 3.219e+01) OK 
+FMT=4 K=4096 N=12288 DUAL=0 -DTT=144 -DMQN_BM=128 | main 204.8 us new 149.5 us | SAME | check: relative rms 2.878e-07, max abs 1.115e-04 (rms 3.219e+01) OK 
+FMT=4 K=4096 N=12288 DUAL=0 -DTT=200 -DMQN_BM=128 | main 192.5 us new 172.0 us | SAME | check: relative rms 2.883e-07, max abs 1.114e-04 (rms 3.182e+01) OK 
+FMT=4 K=4096 N=12288 DUAL=1 -DTT=144 -DMQN_BM=128 | main 342.0 us new 258.0 us | SAME | check: relative rms 3.638e-07, max abs 1.843e-02 (rms 1.356e+03) OK 
+FMT=4 K=4096 N=4096 DUAL=0 -DTT=144 -DMQN_BM=128 -DMQN_SPLIT=3 | main 88.1 us new 71.7 us | SAME | check: relative rms 1.709e-07, max abs 4.378e-05 (rms 3.225e+01) OK 
+FMT=5 K=4096 N=12288 DUAL=0 -DTT=40 -DMQN_BM=64 | main 108.5 us new 94.2 us | SAME | check: relative rms 3.044e-07, max abs 2.184e-04 (rms 6.912e+01) OK 
+FMT=5 K=4096 N=12288 DUAL=0 -DTT=40 -DMQN_BM=128 | main 161.8 us new 94.2 us | SAME | check: relative rms 3.044e-07, max abs 2.184e-04 (rms 6.912e+01) OK 
+FMT=5 K=4096 N=12288 DUAL=0 -DTT=100 -DMQN_BM=64 | main 153.6 us new 143.4 us | SAME | check: relative rms 2.860e-07, max abs 2.838e-04 (rms 7.404e+01) OK 
+FMT=5 K=4096 N=12288 DUAL=0 -DTT=100 -DMQN_BM=128 | main 145.4 us new 129.0 us | SAME | check: relative rms 2.860e-07, max abs 2.838e-04 (rms 7.404e+01) OK 
+FMT=5 K=4096 N=12288 DUAL=0 -DTT=128 -DMQN_BM=64 | main 153.6 us new 151.6 us | SAME | check: relative rms 2.866e-07, max abs 2.891e-04 (rms 7.136e+01) OK 
+FMT=5 K=4096 N=12288 DUAL=0 -DTT=128 -DMQN_BM=128 | main 143.4 us new 143.4 us | SAME | check: relative rms 2.866e-07, max abs 2.891e-04 (rms 7.136e+01) OK 
+FMT=5 K=4096 N=12288 DUAL=0 -DTT=144 -DMQN_BM=64 | main 194.6 us new 170.0 us | SAME | check: relative rms 2.867e-07, max abs 2.391e-04 (rms 7.065e+01) OK 
+FMT=5 K=4096 N=12288 DUAL=0 -DTT=144 -DMQN_BM=128 | main 225.3 us new 167.9 us | SAME | check: relative rms 2.867e-07, max abs 2.391e-04 (rms 7.065e+01) OK 
+FMT=5 K=4096 N=12288 DUAL=0 -DTT=200 -DMQN_BM=128 | main 217.1 us new 194.6 us | SAME | check: relative rms 2.875e-07, max abs 2.559e-04 (rms 6.966e+01) OK 
+FMT=5 K=4096 N=12288 DUAL=1 -DTT=144 -DMQN_BM=128 | main 391.2 us new 294.9 us | SAME | check: relative rms 3.588e-07, max abs 1.114e-01 (rms 6.687e+03) OK 
+FMT=5 K=4096 N=4096 DUAL=0 -DTT=144 -DMQN_BM=128 -DMQN_SPLIT=3 | main 94.2 us new 79.9 us | SAME | check: relative rms 1.689e-07, max abs 1.056e-04 (rms 7.068e+01) OK 
+FMT=6 K=4096 N=12288 DUAL=0 -DTT=40 -DMQN_BM=64 | main 131.1 us new 114.7 us | SAME | check: relative rms 2.066e-07, max abs 2.529e-04 (rms 1.027e+02) OK 
+FMT=6 K=4096 N=12288 DUAL=0 -DTT=40 -DMQN_BM=128 | main 215.0 us new 116.7 us | SAME | check: relative rms 2.066e-07, max abs 2.529e-04 (rms 1.027e+02) OK 
+FMT=6 K=4096 N=12288 DUAL=0 -DTT=100 -DMQN_BM=64 | main 190.5 us new 182.3 us | SAME | check: relative rms 2.063e-07, max abs 2.592e-04 (rms 1.025e+02) OK 
+FMT=6 K=4096 N=12288 DUAL=0 -DTT=100 -DMQN_BM=128 | main 200.7 us new 178.2 us | SAME | check: relative rms 2.063e-07, max abs 2.592e-04 (rms 1.025e+02) OK 
+FMT=6 K=4096 N=12288 DUAL=0 -DTT=128 -DMQN_BM=64 | main 192.5 us new 192.5 us | SAME | check: relative rms 2.064e-07, max abs 2.728e-04 (rms 1.022e+02) OK 
+FMT=6 K=4096 N=12288 DUAL=0 -DTT=128 -DMQN_BM=128 | main 200.7 us new 198.7 us | SAME | check: relative rms 2.064e-07, max abs 2.728e-04 (rms 1.022e+02) OK 
+FMT=6 K=4096 N=12288 DUAL=0 -DTT=144 -DMQN_BM=64 | main 249.9 us new 217.1 us | SAME | check: relative rms 2.062e-07, max abs 2.568e-04 (rms 1.023e+02) OK 
+FMT=6 K=4096 N=12288 DUAL=0 -DTT=144 -DMQN_BM=128 | main 299.0 us new 215.0 us | SAME | check: relative rms 2.062e-07, max abs 2.568e-04 (rms 1.023e+02) OK 
+FMT=6 K=4096 N=12288 DUAL=0 -DTT=200 -DMQN_BM=128 | main 301.1 us new 270.3 us | SAME | check: relative rms 2.065e-07, max abs 2.787e-04 (rms 1.022e+02) OK 
+FMT=6 K=4096 N=12288 DUAL=1 -DTT=144 -DMQN_BM=128 | main 530.5 us new 401.4 us | SAME | check: relative rms 2.592e-07, max abs 1.056e-01 (rms 1.223e+04) OK 
+FMT=6 K=4096 N=4096 DUAL=0 -DTT=144 -DMQN_BM=128 -DMQN_SPLIT=3 | main 118.8 us new 102.4 us | SAME | check: relative rms 1.285e-07, max abs 1.131e-04 (rms 1.022e+02) OK 
+FMT=8 K=4096 N=4096 DUAL=0 -DTT=40 -DMQN_BM=64 | main 57.3 us new 55.3 us | SAME | check: relative rms 2.033e-07, max abs 1.242e-05 (rms 5.595e+00) OK 
+FMT=8 K=4096 N=4096 DUAL=0 -DTT=40 -DMQN_BM=128 | main 77.8 us new 55.3 us | SAME | check: relative rms 2.033e-07, max abs 1.242e-05 (rms 5.595e+00) OK 
+FMT=8 K=4096 N=4096 DUAL=0 -DTT=100 -DMQN_BM=64 | main 59.4 us new 57.3 us | SAME | check: relative rms 2.050e-07, max abs 1.526e-05 (rms 5.514e+00) OK 
+FMT=8 K=4096 N=4096 DUAL=0 -DTT=100 -DMQN_BM=128 | main 67.6 us new 63.5 us | SAME | check: relative rms 2.050e-07, max abs 1.526e-05 (rms 5.514e+00) OK 
+FMT=8 K=4096 N=4096 DUAL=0 -DTT=128 -DMQN_BM=64 | main 57.3 us new 59.4 us | SAME | check: relative rms 2.046e-07, max abs 1.405e-05 (rms 5.486e+00) OK 
+FMT=8 K=4096 N=4096 DUAL=0 -DTT=128 -DMQN_BM=128 | main 65.5 us new 65.5 us | SAME | check: relative rms 2.046e-07, max abs 1.405e-05 (rms 5.486e+00) OK 
+FMT=8 K=4096 N=4096 DUAL=0 -DTT=144 -DMQN_BM=64 | main 94.2 us new 90.1 us | SAME | check: relative rms 2.049e-07, max abs 1.345e-05 (rms 5.490e+00) OK 
+FMT=8 K=4096 N=4096 DUAL=0 -DTT=144 -DMQN_BM=128 | main 94.2 us new 65.5 us | SAME | check: relative rms 2.049e-07, max abs 1.345e-05 (rms 5.490e+00) OK 
+FMT=8 K=4096 N=4096 DUAL=0 -DTT=200 -DMQN_BM=128 | main 75.4 us new 65.5 us | SAME | check: relative rms 2.047e-07, max abs 1.337e-05 (rms 5.496e+00) OK 
+FMT=8 K=4096 N=4096 DUAL=1 -DTT=144 -DMQN_BM=128 | main 170.0 us new 127.0 us | SAME | check: relative rms 2.619e-07, max abs 2.754e-04 (rms 3.483e+01) OK 
+FMT=8 K=4096 N=4096 DUAL=0 -DTT=144 -DMQN_BM=128 -DMQN_SPLIT=3 | main 96.3 us new 77.4 us | SAME | check: relative rms 1.262e-07, max abs 5.121e-06 (rms 5.490e+00) OK 
+FMT=4 DUAL=1 -DTT=150 -DMQN_BM=128 -DMQN_Y8=1 | main 346.1 us new 290.8 us | SAME | check: relative rms 3.651e-07, max abs 1.647e-02 (rms 1.354e+03) OK y8: 0 mismatches OK
+FMT=4 DUAL=0 -DTT=150 -DMQN_BM=128 -DMQN_RAW=0 | main 278.5 us new 200.7 us | SAME | check: relative rms 2.879e-07, max abs 1.128e-04 (rms 3.222e+01) OK 
+FMT=4 N=6144 DUAL=0 -DTT=150 -DMQN_BM=128 -DMQN_MULTI=3 -DMULTI_O1=4096 -DMULTI_O2=5120 -DMQN_S0=1 -DMQN_S1=4 -DMQN_S2=4 -DMQN_SPLIT=4 | main 114.7 us new 95.0 us | SAME | check: relative rms 2.511e-07, max abs 1.007e-04 (rms 3.225e+01) OK 
