@@ -829,6 +829,13 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `_cancellation`: `TaskLoadOptions.CancellationToken` linked with the token given to `Load`) goes into every `CompileOptions` the model builds;
   a new compile path of a loaded model must pass it too (`PlacementFor`, `VisionEncoder.Create`, `PackedBatchRunner.Compile`). `ModelHost` keeps one
   `CancellationTokenSource` per load (`CancelLoad`, unload while loading, dispose); a cancelled load ends `Unloaded` with `ModelLoadCanceledException`.
+  #647: request tokens cancel lazy compiles through `TaskModel.CompileComponent(..., CancellationToken)` / `Compile(..., CancellationToken)`
+  (the request is detached once the compile returns, so cached graphs stay usable); a new client compile on a request path must pass its token.
+  Segment constructors take kernels synchronously (state-reset launches): call `KernelLaunch.WaitForKernels(launches, options.CancellationToken)`
+  before such launches, or a cancelled cold load waits for every queued Slang / NVRTC compile (CUDA Qwen3-0.6B: 14.5 s -> 0.12 s,
+  `LoadProgressRealTests.CancelDuringKernelCompile_EndsTheLoadPromptly` with `SHARPLIGHT_COMPILATION_CACHE=off CUDA_CACHE_DISABLE=1`).
+  `ModelHost` cancels set `LoadCancelRequested` under the gate and `DoLoad` checks it before publishing; `LoadAsync`'s token cancels a load
+  only its caller still waits for, a request's token never does.
 - Split-K variants (#479): a loop that probes row counts for (tile height, split) pairs must visit every tile count of every height, or a row
   count below the compiled maximum has a reduction but no partial GEMM and sums stale scratch. The splits depend on the compute units, so
   it shows on one GPU only; `SplitKVariantTests` lowers for several unit counts without a device. Symptom: `SHARPLIGHT_VK_LIST_LAUNCHES=1` lists

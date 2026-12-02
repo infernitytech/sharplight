@@ -49,7 +49,7 @@ public sealed class ModelLoader
     /// <exception cref="NotSupportedException">No registered importer can open one of the paths.</exception>
     public ModelSourceSet OpenHeader(string path, IEnumerable<KeyValuePair<string, string>>? auxiliary = null) => Importers.OpenHeaderSet(path, auxiliary);
 
-    /// <summary>Builds the definition of opened sources (see <see cref="ArchitectureCatalog.Build"/>).</summary>
+    /// <summary>Builds the definition of opened sources (see <see cref="ArchitectureCatalog.Build(ModelSourceSet, AdapterOptions?, Action{string}?)"/>).</summary>
     /// <param name="sources">The sources to build from.</param>
     /// <param name="options">Adapter options, or <see langword="null"/> for the defaults.</param>
     /// <param name="log">Receives progress messages, or <see langword="null"/>.</param>
@@ -112,7 +112,8 @@ public sealed class ModelLoader
 
             cancellationToken.ThrowIfCancellationRequested();
             var building = new LoadProgressCounter(progress, LoadStage.Building, 1);
-            var definition = Build(sources, adapter, log);
+            var definition = Architectures.Build(sources, adapter, log, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             building.Complete();
             return (definition, sources.Primary);
         }

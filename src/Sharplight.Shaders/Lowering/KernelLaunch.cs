@@ -25,6 +25,30 @@ public sealed class KernelLaunch
     /// <summary>Graph node(s) implemented by this launch (for debugging / profiling).</summary>
     public IReadOnlyList<Node> Nodes { get; init; } = [];
 
+    /// <summary>
+    /// Waits until the kernels of every variant of <paramref name="launches"/> have compiled, or until <paramref name="cancellationToken"/> is
+    /// cancelled. Run it before launches a segment makes while it is built (state resets): the kernels are taken synchronously there, and
+    /// fresh ones may still queue behind the rest of a cold model's compiles, so without it a cancelled load waits for all of them (#647).
+    /// </summary>
+    /// <param name="launches">The launches about to run.</param>
+    /// <param name="cancellationToken">The compilation's token.</param>
+    /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
+    public static void WaitForKernels(IReadOnlyList<KernelLaunch> launches, CancellationToken cancellationToken)
+    {
+        if (!cancellationToken.CanBeCanceled)
+        {
+            return;
+        }
+
+        foreach (var launch in launches)
+        {
+            foreach (var variant in launch.Variants)
+            {
+                variant.Kernel.Wait(cancellationToken);
+            }
+        }
+    }
+
     /// <summary>The first variant whose condition holds, or null: the launch is skipped for these bindings.</summary>
     public KernelVariant? Select(Bindings b)
     {

@@ -100,6 +100,13 @@ public sealed class ArchitectureCatalog
     /// explicitly requested KV cache type, <see cref="Models.PackageGraphs.Rebuild"/>) and cannot be.
     /// </exception>
     public ModelDefinition Build(ModelSourceSet sources, AdapterOptions? options = null, Action<string>? log = null)
+        => Build(sources, options, log, CancellationToken.None);
+
+    /// <summary>
+    /// <see cref="Build(ModelSourceSet, AdapterOptions?, Action{string}?)"/> that checks <paramref name="cancellationToken"/> between the
+    /// adapter's build and the graph optimization (a load's slow stages: building can transform weights, optimizing rewrites every graph).
+    /// </summary>
+    internal ModelDefinition Build(ModelSourceSet sources, AdapterOptions? options, Action<string>? log, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(sources);
         options ??= new AdapterOptions();
@@ -111,10 +118,14 @@ public sealed class ArchitectureCatalog
                 throw new NotSupportedException($"'{sources.Primary.Path}' already contains a built model; auxiliary files ({string.Join(", ", sources.Auxiliary.Keys)}) must be added before it is saved.");
             }
 
-            return GraphOptimizer.PrepareForLoad(StoredOrRebuilt(prebuilt, options, log), options.OptimizeGraphs, log);
+            var stored = StoredOrRebuilt(prebuilt, options, log);
+            cancellationToken.ThrowIfCancellationRequested();
+            return GraphOptimizer.PrepareForLoad(stored, options.OptimizeGraphs, log);
         }
 
-        return GraphOptimizer.PrepareForLoad(BuildRecorded(sources, options), options.OptimizeGraphs, log);
+        var definition = BuildRecorded(sources, options);
+        cancellationToken.ThrowIfCancellationRequested();
+        return GraphOptimizer.PrepareForLoad(definition, options.OptimizeGraphs, log);
     }
 
     /// <summary>

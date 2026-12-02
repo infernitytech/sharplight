@@ -202,7 +202,7 @@ internal sealed class F5Synthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <param name="cancellationToken">Stops between steps.</param>
     public float[] Sample(int[] ids, float[] cond, int duration, float[]? noise, CancellationToken cancellationToken)
     {
-        var transformer = _transformer ??= _model.CompileComponent(F5Adapter.TransformerRole);
+        var transformer = _transformer ??= _model.CompileComponent(F5Adapter.TransformerRole, null, null, cancellationToken);
         int width = _melBins;
         int condFrames = cond.Length / width;
         var condition = new float[duration * width];
@@ -252,9 +252,10 @@ internal sealed class F5Synthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <param name="cond">The reference mel.</param>
     /// <param name="t">The time.</param>
     /// <param name="unconditional">Drop the reference audio and the text.</param>
-    public float[] Velocity(float[] x, int[] ids, float[] cond, float t, bool unconditional)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the transformer on the first call.</param>
+    public float[] Velocity(float[] x, int[] ids, float[] cond, float t, bool unconditional, CancellationToken cancellationToken = default)
     {
-        var transformer = _transformer ??= _model.CompileComponent(F5Adapter.TransformerRole);
+        var transformer = _transformer ??= _model.CompileComponent(F5Adapter.TransformerRole, null, null, cancellationToken);
         int duration = x.Length / _melBins;
         var condition = new float[x.Length];
         if (!unconditional)
@@ -278,10 +279,11 @@ internal sealed class F5Synthesizer : ISpeechSynthesizer, IVoiceCloner
 
     /// <summary>Vocos over mel frames [frames, mels]: the waveform.</summary>
     /// <param name="mel">The mel frames.</param>
-    public float[] Vocode(float[] mel)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the vocoder on the first call.</param>
+    public float[] Vocode(float[] mel, CancellationToken cancellationToken = default)
     {
         int frames = mel.Length / _melBins;
-        var vocoder = _vocoder ??= _model.CompileComponent(F5Adapter.VocoderRole);
+        var vocoder = _vocoder ??= _model.CompileComponent(F5Adapter.VocoderRole, null, null, cancellationToken);
         vocoder.SetInput<float>(vocoder.Graph.Inputs.First(v => v.Input!.Name == VocosGraph.MelInput), mel);
         var run = new RunParameters();
         run.Symbols[WellKnown.TokenSymbol] = frames;
@@ -336,7 +338,7 @@ internal sealed class F5Synthesizer : ISpeechSynthesizer, IVoiceCloner
     {
         var (ids, cond, duration, referenceFrames, rms) = Prepare(text, options);
         var mel = Sample(ids, cond, duration, null, cancellationToken);
-        var samples = Vocode(mel[(referenceFrames * _melBins)..]);
+        var samples = Vocode(mel[(referenceFrames * _melBins)..], cancellationToken);
         if (rms < TargetRms && rms > 0)
         {
             for (int i = 0; i < samples.Length; i++)

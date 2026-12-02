@@ -132,7 +132,7 @@ internal sealed class AudioLanguageSpeechRecognizer : ISpeechRecognizer
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            _encoder ??= await Task.Run(() => _model.CompileComponent(ModelComponentRoles.Encoder), cancellationToken).ConfigureAwait(false);
+            _encoder ??= await Task.Run(() => _model.CompileComponent(ModelComponentRoles.Encoder, null, null, cancellationToken), cancellationToken).ConfigureAwait(false);
             _session ??= await Task.Run(() => _llm.CreateSession(WellKnown.DecodeMultimodalGraph), cancellationToken).ConfigureAwait(false);
             var samples = audio.ToModelInput(SampleRate).Samples;
             var features = await Task.Run(() => _features.Extract(samples.Span), cancellationToken).ConfigureAwait(false);
@@ -158,9 +158,10 @@ internal sealed class AudioLanguageSpeechRecognizer : ISpeechRecognizer
     /// <param name="features">The extracted features.</param>
     /// <param name="first">The window's first frame.</param>
     /// <param name="frames">The window's valid frames.</param>
-    public float[] Encode(AudioFeatures features, int first, int frames)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the encoder on the first call.</param>
+    public float[] Encode(AudioFeatures features, int first, int frames, CancellationToken cancellationToken = default)
     {
-        var encoder = _encoder ??= _model.CompileComponent(ModelComponentRoles.Encoder);
+        var encoder = _encoder ??= _model.CompileComponent(ModelComponentRoles.Encoder, null, null, cancellationToken);
         if (_wholeWindow)
         {
             return EncodeWholeWindow(encoder, features, first);
@@ -296,7 +297,7 @@ internal sealed class AudioLanguageSpeechRecognizer : ISpeechRecognizer
 
     private TranscriptionSegment? RecognizeWindow(AudioFeatures features, int first, int frames, SpeechRecognitionOptions options, CancellationToken cancellationToken)
     {
-        var embeddings = Encode(features, first, frames);
+        var embeddings = Encode(features, first, frames, cancellationToken);
         int rows = AudioRows(frames);
         var tokens = PromptTokens(rows, options);
         var session = _session!;
