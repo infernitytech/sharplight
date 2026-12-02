@@ -183,10 +183,18 @@ def bisect(worktree, suite, env, tests, good, bad, work, log, max_probes, timeou
     return found
 
 
-def merge_issue(worktree, commit):
+def merge_issues(worktree, commit):
+    """The first-parent commit's subject and the issue numbers of the commits it brought into main (a merge of an issue branch
+    that itself merged main brings in other issues' commits too, which the subject alone hides)."""
     subject = git(worktree, "log", "-1", "--format=%s", commit)
-    match = re.search(r"issue[- ]#?(\d+)", subject)
-    return subject, (int(match.group(1)) if match else None)
+    brought = git(worktree, "log", "--no-merges", "--format=%s", f"{commit}^1..{commit}").splitlines() or [subject]
+    issues = []
+    for line in brought:
+        for match in re.finditer(r"issue[- ]#?(\d+)|\(#(\d+)\)", line):
+            number = int(match.group(1) or match.group(2))
+            if number not in issues:
+                issues.append(number)
+    return subject, issues
 
 
 def main():
@@ -254,21 +262,23 @@ def main():
     drafts = []
     for test, (name, message, suite) in sorted(new.items()):
         bad, good, exact = culprits.get(test, (None, state["suites"][suite]["last_commit"], False))
-        subject, issue = merge_issue(worktree, bad) if bad else ("", None)
+        subject, issues = merge_issues(worktree, bad) if bad else ("", [])
+        issue = issues[0] if len(issues) == 1 else None
+        mentioned = ", ".join(f"#{n}" for n in issues)
         where = (f"first bad merge {bad[:9]} \"{subject}\"" + ("" if exact else " (range not narrowed fully)")) if bad \
             else f"between {good[:9]} and {head[:9]} (not bisected)"
         short = test.rsplit(".", 2)[-2:]
-        title = f"Nightly {options.machine_class}: {'.'.join(short)} fails on main" + (f" since #{issue}" if issue else "")
+        title = f"Nightly {options.machine_class}: {'.'.join(short)} fails on main" + (f" since #{issue}" if issue else f" since {bad[:9]} (merged {len(issues)} issues)" if bad and issues else "")
         reproduce = " ".join(f"{k}={shlex.quote(v)}" for k, v in env.items()) + \
             f" dotnet run --project tests/{suite} -c Release --no-build -- -method \"{test}\""
         body = "\n".join([
             f"The nightly `{options.machine_class}` run ({platform.node()}, main {head[:9]}) has a new failure in `{suite}`:",
             "", f"`{name}`", "", "```", "\n".join(message.splitlines()[:30]), "```", "",
-            f"It passed on {good[:9]}; {where}." + (f" That merge is issue #{issue}." if issue else ""),
+            f"It passed on {good[:9]}; {where}." + (f" It brought in the commits of {mentioned}." if issues else ""),
             "", f"Reproduce: `{reproduce}`", "",
             "Filed by tools/nightly/run.py (#1064). Fix the test or the code; if the first bad merge is wrong (flaky test), say so here.",
         ])
-        drafts.append({"test": test, "suite": suite, "title": title, "body": body, "first_bad": bad, "issue": issue})
+        drafts.append({"test": test, "suite": suite, "title": title, "body": body, "first_bad": bad, "issues": issues})
 
     # Update the state: a suite that ran records the commit; each of its tests records its status.
     ran = {suite for suite, result in suite_results.items() if result.get("failed") is not None}

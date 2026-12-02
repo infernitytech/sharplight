@@ -568,7 +568,9 @@ def report(options, merge_base, files, plan, test_classes):
     for reason in plan.reasons:
         print(f"  {reason}")
     if not builds and not runs and not plan.checks:
-        print("No build or tests needed (docs / CHANGELOG / CI-only change).")
+        print("No .NET build or tests needed.")
+        for note in plan.notes:
+            print(f"  - {note}")
         return 0
     build_minutes = sum(m for _, _, m in builds)
     test_minutes = sum(m for _, _, m in runs)
