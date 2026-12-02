@@ -81,6 +81,16 @@ internal sealed class MoshiConfig
     public int[]? IntArray(string key)
         => Value(key) is { ValueKind: JsonValueKind.Array } v ? [.. v.EnumerateArray().Select(e => (int)e.GetDouble())] : null;
 
+    /// <summary>An array of strings (non-string entries as their JSON text).</summary>
+    public string[]? StringArray(string key)
+        => Value(key) is { ValueKind: JsonValueKind.Array } v
+            ? [.. v.EnumerateArray().Select(e => e.ValueKind == JsonValueKind.String ? e.GetString()! : e.GetRawText())]
+            : null;
+
+    /// <summary>The names of an object entry's members (<c>conditioners</c>).</summary>
+    public string[] Keys(string key)
+        => Value(key) is { ValueKind: JsonValueKind.Object } v ? [.. v.EnumerateObject().Select(p => p.Name)] : [];
+
     /// <summary>Whether the entry is a non-empty object or array.</summary>
     public bool HasEntries(string key)
         => Value(key) switch

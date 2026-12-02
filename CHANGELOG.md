@@ -6,6 +6,11 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.6 (in development)
 
+GLiNER bi-encoders (#832, docs/model-support.md section 44.1): knowledgator/gliner-bi-small-v1.0 and other `labels_encoder` GLiNER models import
+  (text through the DeBERTa backbone, entity types through their own label encoder). `IEntityExtractor.PrepareEntityTypesAsync` computes the types'
+  embeddings once for many requests (`PreparedEntityTypes`, new `ExtractAsync` overload, `PrecomputesEntityTypes`); bi-encoder extractors also keep
+  the embeddings of recently used types. New members have default implementations (no change needed in existing implementations).
+
 Live speech recognition (#948, docs/model-support.md section 13 "Live transcription"): `ISpeechRecognizer.TranscribeLiveAsync` takes audio as it arrives
   (`IAsyncEnumerable<AudioBuffer>`) and yields `SpeechRecognitionUpdate`s (`SpeechRecognitionUpdateKind.Partial` / `Final`) while the audio runs; settings in the
   new `SpeechRecognitionOptions.Live` (`LiveTranscriptionOptions`). Kyutai STT steps its frames natively; every other recognizer gets a default interface
@@ -24,6 +29,11 @@ Fragmented model files (#938, docs/macos.md "Cold loads of large packages"): on 
   (copy it to a new file) when the pieces average under 1 MiB: such files read at a fraction of the disk's speed. The CLI prints it, hosting logs it
   as a warning (also without a configured load log), Studio writes it to its log. New `ModelFileFragmentation` (`Measure`, `FindFragmented`) and
   `FileFragmentation`; `SHARPLIGHT_FRAGMENTATION_CHECK=0` turns the load's check off.
+
+Kyutai delayed-streams TTS (#930, docs/model-support.md section 45.3): `kyutai/tts-1.6b-en_fr` folders (moshi package layout, `model_type` `tts`) import through
+  `MoshiImporter` as `speech-synthesis` models (`ISpeechSynthesizer`): conditioners (the voice by cross-attention, the distilled CFG value and the control condition
+  summed into the input), the second text stream, the depformer's weight schedule and low-rank embeddings. Voices are kyutai/tts-voices' embeddings placed in the
+  release folder's `voices/`; `SpeechSynthesisOptions.GuidanceScale` picks the CFG value (1 to 4 in steps of 0.5, default 2).
 
 Kyutai delayed-streams STT (#875, docs/model-support.md section 45.1): `kyutai/stt-1b-en_fr` / `kyutai/stt-2.6b-en` folders (moshi package layout with its
   `config.json`) import through `MoshiImporter` as `speech-recognition` models: streaming-trained transcription with word timestamps (`ISpeechRecognizer`).

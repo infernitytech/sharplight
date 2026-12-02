@@ -48,17 +48,17 @@ internal sealed unsafe class LstmOp : CpuOp
             {
                 float i = Sigmoid(z[j]);
                 float f = Sigmoid(z[h + j]);
-                float gg = MathF.Tanh(z[(2 * h) + j]);
+                float gg = VectorActivations.Tanh(z[(2 * h) + j]);
                 float oo = Sigmoid(z[(3 * h) + j]);
                 c[j] = (f * c[j]) + (i * gg);
-                o[j] = oo * MathF.Tanh(c[j]);
+                o[j] = oo * VectorActivations.Tanh(c[j]);
             }
 
             new ReadOnlySpan<float>(o, h).CopyTo(prev);
         }
     }
 
-    private static float Sigmoid(float v) => 1f / (1f + MathF.Exp(-v));
+    private static float Sigmoid(float v) => 1f / (1f + VectorExp.Exp(-v));
 
     private static float Dot(float* a, float[] b, int n)
     {

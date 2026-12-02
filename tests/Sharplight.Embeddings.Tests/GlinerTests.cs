@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Sharplight.Llm.Classification;
 using Sharplight.Models;
 using Sharplight.Tasks;
@@ -10,7 +11,11 @@ namespace Sharplight.Embeddings.Tests;
 /// <c>predict_entities</c>' entities at two thresholds, flat and nested. Models in <c>~/models/hf/gliner</c> (tiny random checkpoints with and
 /// without LSTM / projection / <c>embed_ent_token</c>, urchade/gliner_small-v2.1, -medium, -large and gliner_multi-v2.1 with the tokenizers of
 /// microsoft/deberta-v3-small / -base / -large / mdeberta-v3-base in the sibling folders named like those repositories); skipped when a
-/// model is missing.
+/// model is missing. Token-level models (#831: tiny-random-gliner-token, knowledgator/gliner-multitask-large-v0.5 with its own tokenizer files)
+/// compare the start / end / inside logits of every word and type instead of span logits.
+/// Bi-encoders (issue #832): tiny-random-gliner-bi (its label tokenizer in <c>labels_tokenizer</c>) and
+/// knowledgator/gliner-bi-small-v1.0 (label encoder sentence-transformers/all-MiniLM-L6-v2 in the sibling folder <c>all-MiniLM-L6-v2</c>), with
+/// the label encoder's tokens and the type embeddings checked too.
 /// </summary>
 public class GlinerTests
 {
@@ -22,6 +27,16 @@ public class GlinerTests
         { "gliner_multi-v2.1", "cpu" }, { "gliner_multi-v2.1", "vulkan" },
         { "gliner_medium-v2.1", "cpu" }, { "gliner_medium-v2.1", "vulkan" },
         { "gliner_large-v2.1", "cpu" }, { "gliner_large-v2.1", "vulkan" },
+        { "tiny-random-gliner-token", "cpu" }, { "tiny-random-gliner-token", "vulkan" }, { "tiny-random-gliner-token.slm", "cpu" },
+        { "gliner-multitask-large-v0.5", "cpu" }, { "gliner-multitask-large-v0.5", "vulkan" },
+        { "tiny-random-gliner-bi", "cpu" }, { "tiny-random-gliner-bi", "vulkan" }, { "tiny-random-gliner-bi.slm", "cpu" },
+        { "gliner-bi-small-v1.0", "cpu" }, { "gliner-bi-small-v1.0", "vulkan" },
+    };
+
+    public static TheoryData<string, string> BiEncoders => new()
+    {
+        { "tiny-random-gliner-bi", "cpu" }, { "tiny-random-gliner-bi", "vulkan" }, { "tiny-random-gliner-bi.slm", "cpu" },
+        { "gliner-bi-small-v1.0", "cpu" }, { "gliner-bi-small-v1.0", "vulkan" },
     };
 
     private static readonly Dictionary<(string, string), (TaskModel Model, IEntityExtractor Client)> s_loaded = [];
@@ -62,6 +77,12 @@ public class GlinerTests
         Env.RequireModel(Path(model));
         var reference = Env.Reference("gliner-" + model.Replace(".slm", "", StringComparison.Ordinal));
         var client = Load(model, device);
+        if (reference.TryGetProperty("span_mode", out var mode) && mode.GetString() == "token_level")
+        {
+            TokenLogitsMatch(model, device, reference, client);
+            return;
+        }
+
         Assert.Equal(reference.GetProperty("max_width").GetInt32(), client.MaxEntityWords);
         double worst = 0;
         foreach (var c in reference.GetProperty("cases").EnumerateArray())
@@ -94,12 +115,48 @@ public class GlinerTests
         Env.Summary[$"gliner {model} {device} logits"] = $"{worst:E2}";
     }
 
+    // Token-level models: logits [words, types, 3] (start, end, inside).
+    private static void TokenLogitsMatch(string model, string device, System.Text.Json.JsonElement reference, EntityExtractorClient client)
+    {
+        Assert.True(client.TokenLevel);
+        Assert.Equal(client.MaxWords, client.MaxEntityWords);
+        double worst = 0;
+        foreach (var c in reference.GetProperty("cases").EnumerateArray())
+        {
+            string text = c.GetProperty("text").GetString()!;
+            var labels = c.GetProperty("labels").EnumerateArray().Select(l => l.GetString()!).ToList();
+            var (tokens, wordRows, logits) = client.Logits(text, labels);
+            Assert.Equal(Env.Ints(c.GetProperty("tokens")), tokens);
+            Assert.Equal(Env.Ints(c.GetProperty("word_rows")), wordRows);
+            var expected = c.GetProperty("logits").EnumerateArray().Select(w => w.EnumerateArray().Select(Env.Floats).ToList()).ToList();
+            Assert.Equal(wordRows.Length, expected.Count);
+            Assert.Equal(wordRows.Length * labels.Count * 3, logits.Length);
+            float scale = Math.Max(1f, expected.SelectMany(w => w).SelectMany(t => t).Select(MathF.Abs).Max());
+            for (int w = 0; w < wordRows.Length; w++)
+            {
+                for (int t = 0; t < labels.Count; t++)
+                {
+                    for (int k = 0; k < 3; k++)
+                    {
+                        float actual = logits[(w * labels.Count + t) * 3 + k];
+                        double error = Math.Abs(actual - expected[w][t][k]) / scale;
+                        worst = Math.Max(worst, error);
+                        Assert.True(error <= Tolerance(device), $"{text}: word {w} type {labels[t]} [{k}]: {actual} vs {expected[w][t][k]}");
+                    }
+                }
+            }
+        }
+
+        Env.Summary[$"gliner {model} {device} logits"] = $"{worst:E2}";
+    }
+
     [Theory, MemberData(nameof(Models))]
     public async Task Entities_match_predict_entities(string model, string device)
     {
         Env.RequireModel(Path(model));
         var reference = Env.Reference("gliner-" + model.Replace(".slm", "", StringComparison.Ordinal));
         var client = Load(model, device);
+        bool tokenLevel = reference.TryGetProperty("span_mode", out var mode) && mode.GetString() == "token_level";
         foreach (var c in reference.GetProperty("cases").EnumerateArray())
         {
             string text = c.GetProperty("text").GetString()!;
@@ -115,9 +172,10 @@ public class GlinerTests
                 var wanted = expected.Select(e => $"{e.GetProperty("label").GetString()} [{e.GetProperty("start").GetInt32()}, {e.GetProperty("end").GetInt32()}) {e.GetProperty("text").GetString()}").ToList();
                 if (device != "cpu" && !actual.SequenceEqual(wanted))
                 {
-                    // On a GPU a span whose score sits at the threshold may flip; everything else must agree.
+                    // On a GPU a span whose score sits at the threshold may flip, and so may the type of a span whose types score alike (the tiny
+                    // token model's types differ by ~1e-4); everything else must agree.
                     var nearThreshold = expected.Where(e => Math.Abs(e.GetProperty("score").GetSingle() - options.Threshold) < 0.01f).Count();
-                    Assert.True(nearThreshold > 0, Describe(actual) + " vs " + Describe(wanted));
+                    Assert.True(nearThreshold > 0 || (tokenLevel && TypeTiesOnly(c, text, labels, expected, result.Entities)), Describe(actual) + " vs " + Describe(wanted));
                     continue;
                 }
 
@@ -128,6 +186,142 @@ public class GlinerTests
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="actual"/> has the reference's spans and differs only in types whose reference span scores (token-level references:
+    /// the minimum of the start, end and inside probabilities from the recorded [words, types, 3] logits) lie within 5e-3 of each other.
+    /// </summary>
+    private static bool TypeTiesOnly(JsonElement c, string text, List<string> labels, List<JsonElement> expected, IReadOnlyList<ExtractedEntity> actual)
+    {
+        if (!c.TryGetProperty("logits", out var logits) || actual.Count != expected.Count)
+        {
+            return false;
+        }
+
+        var words = EntityExtractorClient.SplitWords(text);
+        if (logits.GetArrayLength() != words.Count)
+        {
+            return false;
+        }
+
+        static float Sigmoid(float x) => 1f / (1f + MathF.Exp(-x));
+        float SpanScore(int start, int end, int type)
+        {
+            int first = words.FindIndex(w => w.Start == start), last = words.FindIndex(w => w.End == end);
+            if (first < 0 || last < first)
+            {
+                return float.NaN;
+            }
+
+            float L(int w, int kind) => Sigmoid(logits[w][type][kind].GetSingle());
+            float score = MathF.Min(L(first, 0), L(last, 1));
+            for (int w = first; w <= last; w++)
+            {
+                score = MathF.Min(score, L(w, 2));
+            }
+
+            return score;
+        }
+
+        for (int i = 0; i < expected.Count; i++)
+        {
+            var e = expected[i];
+            var a = actual[i];
+            if (a.Start != e.GetProperty("start").GetInt32() || a.End != e.GetProperty("end").GetInt32())
+            {
+                return false;
+            }
+
+            string label = e.GetProperty("label").GetString()!;
+            if (a.Label != label
+                && !(Math.Abs(SpanScore(a.Start, a.End, labels.IndexOf(a.Label)) - SpanScore(a.Start, a.End, labels.IndexOf(label))) < 5e-3f))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    [Theory, MemberData(nameof(BiEncoders))]
+    public void Bi_encoder_label_tokens_and_type_embeddings_match_gliner(string model, string device)
+    {
+        Env.RequireModel(Path(model));
+        var reference = Env.Reference("gliner-" + model.Replace(".slm", "", StringComparison.Ordinal));
+        var client = Load(model, device);
+        Assert.True(((IEntityExtractor)client).PrecomputesEntityTypes);
+        double worst = 0;
+        foreach (var c in reference.GetProperty("cases").EnumerateArray())
+        {
+            var labels = c.GetProperty("labels").EnumerateArray().Select(l => l.GetString()!).ToList();
+            var expectedTokens = c.GetProperty("label_tokens").EnumerateArray().Select(Env.Ints).ToList();
+            for (int i = 0; i < labels.Count; i++)
+            {
+                Assert.Equal(expectedTokens[i], client.LabelTokens(labels[i]));
+            }
+
+            var expected = c.GetProperty("label_embeddings").EnumerateArray().Select(Env.Floats).ToList();
+            var actual = client.TypeEmbeddings(labels);
+            int width = expected[0].Length;
+            Assert.Equal(labels.Count * width, actual.Length);
+            float scale = Math.Max(1f, expected.SelectMany(e => e).Select(MathF.Abs).Max());
+            for (int i = 0; i < labels.Count; i++)
+            {
+                for (int d = 0; d < width; d++)
+                {
+                    double error = Math.Abs(actual[i * width + d] - expected[i][d]) / scale;
+                    worst = Math.Max(worst, error);
+                    Assert.True(error <= Tolerance(device), $"{labels[i]}[{d}]: {actual[i * width + d]} vs {expected[i][d]}");
+                }
+            }
+        }
+
+        Env.Summary[$"gliner {model} {device} type embeddings"] = $"{worst:E2}";
+    }
+
+    [Fact]
+    public async Task Prepared_entity_types_give_the_same_entities()
+    {
+        Env.RequireModel(Path("tiny-random-gliner-bi"));
+        IEntityExtractor client = Load("tiny-random-gliner-bi", "cpu");
+        var ct = TestContext.Current.CancellationToken;
+        string[] types = ["person", "organization", "location", "date"];
+        var prepared = await client.PrepareEntityTypesAsync(types, ct);
+        Assert.True(prepared.HasEmbeddings);
+        Assert.Equal(types, prepared.Names);
+        string[] texts = ["Apple Inc. hired Tim Cook as CEO in 2011; the company is based in Cupertino, California.", "no entities here at all"];
+        var options = new EntityExtractionOptions { Threshold = 0.3f, Flat = false };
+        var named = await client.ExtractAsync(texts, types, options, ct);
+        var cached = await client.ExtractAsync(texts, prepared, options, ct);
+        for (int i = 0; i < texts.Length; i++)
+        {
+            Assert.Equal(named[i].Entities, cached[i].Entities);
+        }
+
+        // Batched with other types (the embedding of a type does not depend on its neighbours) and in another order.
+        ((EntityExtractorClient)client).ClearTypeCache();
+        var batched = ((EntityExtractorClient)client).TypeEmbeddings(["city", "date", "person", "money"]);
+        int width = prepared.Width;
+        Assert.Equal(prepared.Embeddings!.AsSpan(3 * width, width).ToArray(), batched.AsSpan(width, width).ToArray(), new ToleranceComparer(1e-5f));
+        Assert.Equal(prepared.Embeddings!.AsSpan(0, width).ToArray(), batched.AsSpan(2 * width, width).ToArray(), new ToleranceComparer(1e-5f));
+
+        // Uni-encoder models prepare names only.
+        if (File.Exists(System.IO.Path.Combine(Path("tiny-random-gliner"), "gliner_config.json")))
+        {
+            IEntityExtractor uni = Load("tiny-random-gliner", "cpu");
+            Assert.False(uni.PrecomputesEntityTypes);
+            var names = await uni.PrepareEntityTypesAsync(types, ct);
+            Assert.False(names.HasEmbeddings);
+            Assert.Equal((await uni.ExtractAsync(texts, types, options, ct))[0].Entities, (await uni.ExtractAsync(texts, names, options, ct))[0].Entities);
+        }
+    }
+
+    private sealed class ToleranceComparer(float tolerance) : IEqualityComparer<float>
+    {
+        public bool Equals(float x, float y) => Math.Abs(x - y) <= tolerance * Math.Max(1f, Math.Abs(y));
+
+        public int GetHashCode(float obj) => 0;
     }
 
     [Fact]
@@ -149,6 +343,62 @@ public class GlinerTests
 
         // Every sentence's country is found, whichever window it is in.
         Assert.True(result.Entities.Count(e => e.Label == "country" && e.Text == "Portugal") >= 58, string.Join("; ", result.Entities.Select(e => $"{e.Label} {e.Text}")));
+    }
+
+    [Fact]
+    public async Task Precision_variants_beside_the_checkpoint_are_not_read_as_shards()
+    {
+        // Hub snapshots of knowledgator/gliner-multitask-* hold pytorch_model.bin, model.bf16.safetensors and model.fp16.safetensors, each the
+        // whole model: the importer reads one of them (model.safetensors, else pytorch_model.bin, else a variant) instead of merging them.
+        Env.RequireModel(Path("tiny-random-gliner-token"));
+        string dir = Directory.CreateTempSubdirectory("sharplight-gliner-variants-").FullName;
+        try
+        {
+            foreach (string file in Directory.EnumerateFiles(Path("tiny-random-gliner-token")))
+            {
+                File.Copy(file, System.IO.Path.Combine(dir, System.IO.Path.GetFileName(file)));
+            }
+
+            // The variants repeat a tensor of the checkpoint (with a wrong shape: reading one of them would fail the import).
+            WriteSafetensors(System.IO.Path.Combine(dir, "model.bf16.safetensors"), "rnn.lstm.bias_hh_l0");
+            WriteSafetensors(System.IO.Path.Combine(dir, "model.fp16.safetensors"), "rnn.lstm.bias_hh_l0");
+            var importer = new Sharplight.Import.HuggingFace.GlinerImporter();
+            Assert.True(importer.CanOpen(dir));
+            string[] labels = ["person", "date", "location"];
+            const string Text = "Cristiano Ronaldo was born in Funchal.";
+            var h = TestHost.Load<IEntityExtractor>(dir, Env.Device("cpu"), maxBatchTokens: 512);
+            try
+            {
+                var options = new EntityExtractionOptions { Threshold = 0.5f };
+                var expected = (await Load("tiny-random-gliner-token", "cpu").ExtractAsync([Text], labels, options, TestContext.Current.CancellationToken))[0];
+                var actual = (await h.Client.ExtractAsync([Text], labels, options, TestContext.Current.CancellationToken))[0];
+                Assert.Equal(expected.Entities.Select(e => (e.Label, e.Start, e.End, e.Score)), actual.Entities.Select(e => (e.Label, e.Start, e.End, e.Score)));
+            }
+            finally
+            {
+                h.Model.Dispose();
+            }
+
+            // Without pytorch_model.bin a variant alone is the checkpoint; without any weights the folder is no GLiNER model.
+            File.Delete(System.IO.Path.Combine(dir, "pytorch_model.bin"));
+            Assert.True(importer.CanOpen(dir));
+            File.Delete(System.IO.Path.Combine(dir, "model.bf16.safetensors"));
+            File.Delete(System.IO.Path.Combine(dir, "model.fp16.safetensors"));
+            Assert.False(importer.CanOpen(dir));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    private static void WriteSafetensors(string path, string tensor)
+    {
+        byte[] header = System.Text.Encoding.UTF8.GetBytes($"{{\"{tensor}\":{{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[0,4]}}}}");
+        using var stream = File.Create(path);
+        stream.Write(BitConverter.GetBytes((long)header.Length));
+        stream.Write(header);
+        stream.Write(new byte[4]);
     }
 
     [Fact]
@@ -178,6 +428,24 @@ public class GlinerTests
         Assert.Equal([(0, 1, 0), (0, 0, 0), (1, 1, 1), (2, 2, 0)], nested.Select(s => (s.Start, s.End, s.Type)));
         var multi = EntityExtractorClient.Decode(scores, 3, 2, 2, new EntityExtractionOptions { Flat = false, MultiLabel = true });
         Assert.Contains((0, 1, 1), multi.Select(s => (s.Start, s.End, s.Type)));
+    }
+
+    [Fact]
+    public void Token_decoding_pairs_starts_and_ends_of_one_type()
+    {
+        // 4 words, 2 types; [word, type, (start, end, inside)].
+        float[] scores =
+        [
+            0.9f, 0.2f, 0.9f,   0.1f, 0.1f, 0.1f,   // word 0: type 0 starts
+            0.1f, 0.8f, 0.7f,   0.6f, 0.7f, 0.9f,   // word 1: type 0 ends; type 1 is a word of its own
+            0.1f, 0.1f, 0.4f,   0.1f, 0.1f, 0.1f,   // word 2: nothing
+            0.6f, 0.9f, 0.5f,   0.1f, 0.1f, 0.1f,   // word 3: type 0 one word (inside exactly at the threshold counts)
+        ];
+        var flat = EntityExtractorClient.DecodeTokens(scores, 4, 2, new EntityExtractionOptions());
+        // (0, 1, 0) scores min(0.9, 0.8, 0.9, 0.7) = 0.7, (1, 1, 1) 0.6 overlaps it, (0, 3, 0) has inside 0.4 at word 2, (3, 3, 0) 0.5.
+        Assert.Equal([(0, 1, 0, 0.7f), (3, 3, 0, 0.5f)], flat.Select(s => (s.Start, s.End, s.Type, s.Score)));
+        var nested = EntityExtractorClient.DecodeTokens(scores, 4, 2, new EntityExtractionOptions { Flat = false });
+        Assert.Equal([(0, 1, 0), (1, 1, 1), (3, 3, 0)], nested.Select(s => (s.Start, s.End, s.Type)));
     }
 
     [Fact]

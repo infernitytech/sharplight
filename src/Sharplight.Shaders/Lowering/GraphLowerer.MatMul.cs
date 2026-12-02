@@ -28,7 +28,7 @@ public sealed partial class GraphLowerer
     private static readonly int NvTileColumns = DiagnosticSwitches.WorkgroupMatrixTile[1];
     private static readonly int NvTileK = DiagnosticSwitches.WorkgroupMatrixTile[2];
 
-    /// <summary>Split-K partial-sum buffers, used in rotation (see <see cref="SplitScratch"/>).</summary>
+    /// <summary>Split-K partial-sum buffers, used in rotation (see <see cref="SplitScratch(long)"/>).</summary>
     private readonly BufferDecl?[] _splitScratch = new BufferDecl?[3];
 
     /// <summary>Arrival counters of the fused split-K reduction, one per split-K scratch slot (see <see cref="SplitArrivals"/>).</summary>
@@ -1694,7 +1694,7 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// Arrival counters ([output tiles] u32) of the fused split-K reduction (splitk.slang) of the next split matmul: zero when created,
-    /// and every launch leaves them zero. One buffer per split-K scratch slot (<see cref="SplitScratch"/>), so sibling matmuls
+    /// and every launch leaves them zero. One buffer per split-K scratch slot (<see cref="SplitScratch(long)"/>), so sibling matmuls
     /// count in different buffers; matmuls on the same slot are ordered by their scratch.
     /// </summary>
     private TensorRef SplitArrivals(long tiles)
@@ -1736,7 +1736,7 @@ public sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// Tensor-core GEMM tiles assumed to run at once (<paramref name="wave"/> of <see cref="ChooseSplit"/>): one per compute unit
+    /// Tensor-core GEMM tiles assumed to run at once (<c>wave</c> of <see cref="ChooseSplit"/>): one per compute unit
     /// the device reports (<see cref="LoweringOptions.ComputeUnits"/>; a 128x128 tile takes most of a unit's shared memory, so
     /// units ≈ concurrent tiles), else <see cref="DefaultGemmWaveTiles"/>. <c>SHARPLIGHT_GEMM_WAVE=n</c> forces n,
     /// <c>fixed</c> the earlier 192 (other splits round the partial sums differently, so greedy output differs). RTX PRO 4500

@@ -218,7 +218,7 @@ public partial class SpeculativeDecodingTests
     }
 
     /// <summary>
-    /// <see cref="LlmModel.EstimateFootprint"/> with speculation counts exactly the record states of the rollback form and the
+    /// <see cref="M:Sharplight.Llm.LlmModel.EstimateFootprint(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Boolean,System.Nullable{System.Int32},System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> with speculation counts exactly the record states of the rollback form and the
     /// draft head's own weights (not the ones it shares with the decoder).
     /// </summary>
     [Fact]

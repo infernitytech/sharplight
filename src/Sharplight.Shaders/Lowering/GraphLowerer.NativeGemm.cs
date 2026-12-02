@@ -354,7 +354,7 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// True when the grouped E4M3 weight <paramref name="weight"/>, read whole as <paramref name="w"/>, has one scale per K block for each
-    /// of its 128-row groups (<see cref="WeightInfo.ScaleRowBlock"/> a multiple of 128: checkpoints with 128 x 128 scale blocks), so the
+    /// of its 128-row groups (<see cref="Sharplight.Models.WeightInfo.ScaleRowBlock"/> a multiple of 128: checkpoints with 128 x 128 scale blocks), so the
     /// FP8 GEMM may read one weight scale per group (<c>F8N_WUNI</c>).
     /// </summary>
     private static bool UniformFp8ScaleGroups(Value? weight, TensorRef w)

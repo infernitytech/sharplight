@@ -13,8 +13,11 @@ name: C API
 #                                          Windows x64 and arm64: CPU),
 #                                          and the Rust sample (samples/c-api/rust) answers with the package;
 #                                          win-x64 also publishes the sharplight CLI with its AVX-512 companion (tools/aot-check/cli.sh, #750)
+#   android (linux-bionic-arm64,           .github/workflows/android.yml with packages-only (#799): the NativeAOT publish with the runner's
+#            linux-bionic-x64)             Android NDK, the package (the library alone, no Slang) and its C smoke test and CPU check in Android's
+#                                          user space (termux-docker on ubuntu-24.04-arm / ubuntu-24.04); uploads c-api-<rid> like build
 #   floor (almalinux:9, ubuntu:22.04)      the linux-x64 package's smoke test on the CPU in the oldest userlands it supports (#706)
-#   nuget                                  the NuGet package Sharplight.Native (runtimes/<rid>/native) from the five packages
+#   nuget                                  the NuGet package Sharplight.Native (runtimes/<rid>/native) from the seven packages
 #   publish (release/* pushes)             the archives as assets of the GitHub release v<version>, the NuGet package to nuget.org
 #   prerelease (main pushes)               the NuGet package to the GitHub Packages feed of the owner (docs/releasing.md)
 #
@@ -252,8 +255,15 @@ jobs:
           tools/aot-check/ci-step.sh "linux-x64 floor ${{ matrix.image }}" bash -c \
             'echo "c-api-check: userland $(. /etc/os-release && echo "$PRETTY_NAME"), $(ldd --version | head -1)"; tools/c-api-check/run.sh'
 
+  # The Android packages (#799): android.yml's build and container jobs, called from here so that only packages that passed its checks ship
+  # (the sample app and the emulator run in android.yml's own runs). Its build job uploads c-api-linux-bionic-arm64 / -x64.
+  android:
+    uses: ./.github/workflows/android.yml
+    with:
+      packages-only: true
+
   nuget:
-    needs: build
+    needs: [build, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -289,8 +299,14 @@ jobs:
             echo "package: $(basename "$pkg") ($(du -h "$pkg" | cut -f1))"
             files=$(unzip -Z1 "$pkg")
             missing=0
-            for rid in linux-x64 linux-arm64 osx-arm64 win-x64 win-arm64; do
+            for rid in linux-x64 linux-arm64 osx-arm64 win-x64 win-arm64 linux-bionic-arm64 linux-bionic-x64; do
               grep -q "^runtimes/$rid/native/." <<< "$files" || { echo "package: missing runtimes/$rid/native"; missing=1; }
+            done
+            # Android: the library alone. NuGet takes the nearest RID folder whole (android-arm64 -> linux-bionic-arm64 -> linux-arm64),
+            # so a glibc Slang here would end up in Android apps.
+            for rid in linux-bionic-arm64 linux-bionic-x64; do
+              extra=$(grep "^runtimes/$rid/native/." <<< "$files" | grep -vx "runtimes/$rid/native/libSharplight.Native.so" || true)
+              [[ -z "$extra" ]] || { echo "package: runtimes/$rid/native holds more than libSharplight.Native.so: $(echo $extra)"; missing=1; }
             done
             for rid in win-x64 win-arm64; do
               grep -qx "build/native/lib/$rid/Sharplight.Native.lib" <<< "$files" || { echo "package: missing build/native/lib/$rid/Sharplight.Native.lib"; missing=1; }
@@ -306,7 +322,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [build, nuget]
+    needs: [build, android, nuget]
     # Release branches only: never main, tags or pull requests.
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')
     runs-on: ubuntu-latest
@@ -356,7 +372,7 @@ jobs:
         run: dotnet nuget push assets/*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
 
   prerelease:
-    needs: [build, nuget]
+    needs: [build, android, nuget]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork
     runs-on: ubuntu-latest
     permissions:

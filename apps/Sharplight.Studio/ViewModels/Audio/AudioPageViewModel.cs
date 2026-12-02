@@ -220,6 +220,7 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
         var before = Mode;
         _generatorTraits = null;
         _traitsReadFrom = null;
+        LongAudioParameter.SetDefault(LongAudioFirst);
         ApplyMode();
         if (Mode != before)
         {
@@ -249,6 +250,12 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
     /// <returns>A task that completes when the options are shown.</returns>
     internal async Task RefreshTraitsAsync(ILoadedModel model)
     {
+        if (model.Kind == ModelKinds.AudioEmbedding)
+        {
+            await RefreshLongAudioDefaultAsync(model);
+            return;
+        }
+
         if (model.Kind != ModelKinds.AudioGeneration)
         {
             return;
@@ -280,6 +287,32 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
 
         ApplyMode();
     }
+
+    /// <summary>
+    /// Makes <see cref="LongAudioMode.Fusion"/> the default of the tagging mode's *Long audio* setting for a resident CLAP fusion model (encoder config
+    /// <see cref="AudioEmbedderGraphs.ViewsKey"/> above 1), else <see cref="LongAudioMode.First"/>; a choice the user made stays.
+    /// </summary>
+    /// <param name="model">The chosen audio-embedding model.</param>
+    private async Task RefreshLongAudioDefaultAsync(ILoadedModel model)
+    {
+        bool fusion;
+        try
+        {
+            using var lease = await model.AcquireClientAsync<IAudioEmbedder>(CancellationToken.None);
+            fusion = AudioEmbedderTraits.HasFusion(lease.Client);
+        }
+        catch (Exception error) when (error is NotSupportedException or InvalidOperationException)
+        {
+            fusion = false;
+        }
+
+        if (ReferenceEquals(SelectedModel, model))
+        {
+            LongAudioParameter.SetDefault(fusion ? LongAudioFusion : LongAudioFirst);
+        }
+    }
+
+    private ChoiceParameterViewModel LongAudioParameter => Panel.Parameters.OfType<ChoiceParameterViewModel>().First(candidate => candidate.Key == "longaudio");
 
     /// <inheritdoc/>
     protected override void OnBusyChanged()
@@ -340,6 +373,7 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
         };
         Panel.SetVisible("codebooks", Mode == AudioMode.Codec);
         Panel.SetVisible("topk", Mode == AudioMode.Tagging);
+        Panel.SetVisible("longaudio", Mode == AudioMode.Tagging);
         Panel.SetVisible("overlap", Mode == AudioMode.Separation);
         bool diffusionMusic = Mode == AudioMode.Music && kind == ModelKinds.AudioGeneration;
         bool tokenMusic = Mode == AudioMode.Music && !diffusionMusic;
@@ -780,6 +814,22 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
         StopPlayback();
     }
 
+    private const string LongAudioFirst = "first";
+    private const string LongAudioAverage = "average";
+    private const string LongAudioFusion = "fusion";
+
+    private static readonly ParameterChoice[] s_longAudioModes =
+    [
+        new(LongAudioFirst, "First clip"), new(LongAudioAverage, "Average clips"), new(LongAudioFusion, "Fusion"),
+    ];
+
+    private static LongAudioMode ParseLongAudio(string value) => value switch
+    {
+        LongAudioAverage => LongAudioMode.Average,
+        LongAudioFusion => LongAudioMode.Fusion,
+        _ => LongAudioMode.First,
+    };
+
     private static readonly ParameterChoice[] s_lyricLanguages =
     [
         new("", "Unknown"), new("en", "English"), new("zh", "Chinese"), new("ja", "Japanese"), new("ko", "Korean"), new("es", "Spanish"), new("fr", "French"),
@@ -793,6 +843,7 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
         [
             new NumberParameterViewModel("codebooks", "Codebooks", "How many residual quantizer stages to keep: more is a higher bit rate and a closer reconstruction.", 1, 32, 1, 8),
             new NumberParameterViewModel("topk", "Top results", "How many of the candidates are listed (0 for all).", 0, 50, 1, 5),
+            new ChoiceParameterViewModel("longaudio", "Long audio", "What the model does with audio longer than its clip (CLAP: 10 s): tag the first clip, average the tags of all clips, or read the whole recording in one pass through the model's feature fusion (fusion models such as clap-htsat-fused; other models use the first clip).", s_longAudioModes),
             new NumberParameterViewModel("overlap", "Overlap", "The share of a segment that the next one repeats; the overlaps are cross-faded.", 0, 0.9, 0.05, 0.25),
             new NumberParameterViewModel("duration", "Duration (s)", "How long the music or sound is (MusicGen: up to 30 s; ACE-Step and Stable Audio: up to the model's limit, 47 s for Stable Audio Open).", 1, 240, 1, 10),
             new NumberParameterViewModel("musicsteps", "Steps", "Denoising steps of a diffusion audio model; 0 uses the model's own (8 for the distilled ACE-Step turbo, 100 for Stable Audio Open). More steps cost more time.", 0, 100, 1, 0),
@@ -823,7 +874,7 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
                 MinSilenceDuration = TimeSpan.FromMilliseconds(panel.GetNumber("minsilence")),
                 SpeechPad = TimeSpan.FromMilliseconds(panel.GetNumber("pad")),
             },
-            new AudioClassificationOptions { TopK = panel.GetInt("topk") },
+            new AudioClassificationOptions { TopK = panel.GetInt("topk"), LongAudio = ParseLongAudio(panel.GetChoice("longaudio")) },
             new AudioSeparationOptions { Overlap = (float)panel.GetNumber("overlap") },
             new MusicGenerationRequest
             {

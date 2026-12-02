@@ -159,7 +159,7 @@ public sealed class SlangCompiler : IDisposable
         => Compile(name, source, KernelLibrary.Digest(source), entryPoint, target, macros, cache, cancellationToken);
 
     /// <summary>
-    /// True when <paramref name="target"/> takes kernels written in CUDA C++ (<see cref="CompileCuda"/>): the compiler translates
+    /// True when <paramref name="target"/> takes kernels written in CUDA C++ (<see cref="CompileCuda(string, string, string, int, int, ShaderTarget, IReadOnlyDictionary{string, string}, Runtime.ICompilationCache?, string?, CancellationToken)"/>): the compiler translates
     /// CUDA C++ for it (the CUDA provider's NVRTC, see <see cref="KernelTranslator"/>).
     /// </summary>
     public bool CompilesCuda(ShaderTarget target) => _translator is { SourceTarget: ShaderTarget.CudaSource } t && t.Target == target;
@@ -417,7 +417,8 @@ public sealed class SlangCompiler : IDisposable
         try
         {
             using var session = new SlangKernelSession(gs, Format(target), Profile(target), _libraryDir, [.. macros, .. TargetMacros(target)],
-                target == ShaderTarget.SpirV && macros.ContainsKey(VulkanMemoryModelMacro) ? "vk_mem_model" : null);
+                target == ShaderTarget.SpirV && macros.ContainsKey(VulkanMemoryModelMacro) ? "vk_mem_model" : null,
+                keepLocals: target == ShaderTarget.Metal && DiagnosticSwitches.MetalKeepsLocals);
             session.Link(Path.GetFileNameWithoutExtension(name) + "_" + entryPoint, Path.Combine(_libraryDir, name), source, entryPoint);
             var code = session.GenerateCode();
             if (target is not ShaderTarget.Metal and not ShaderTarget.CudaSource)
@@ -478,6 +479,11 @@ public sealed class SlangCompiler : IDisposable
         if (halfConversions)
         {
             sb.Append("half-conversions-3\n");
+        }
+
+        if (target == ShaderTarget.Metal && DiagnosticSwitches.MetalKeepsLocals)
+        {
+            sb.Append("metal-keep-locals-1\n");
         }
 
         foreach (var kv in macros.OrderBy(k => k.Key, StringComparer.Ordinal))

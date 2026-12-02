@@ -28,5 +28,7 @@ Requirements:
   your app as usual.
 - win-x64: Windows 10 or newer, an x86-64 CPU with AVX2. Vulkan drivers for GPUs.
 - win-arm64: Windows 11 on Arm. Vulkan drivers for GPUs.
+- linux-bionic-arm64 / linux-bionic-x64: Android 7.0 (API 24) or newer, arm64-v8a / x86_64 (x86-64-v2); the CPU only (no Slang, so no
+  Vulkan kernel compiler on the device). `lib/` holds `libSharplight.Native.so` alone; put it into the app's `jniLibs/<abi>/`.
 
 Check `sharplight_abi_version() == SHARPLIGHT_ABI_VERSION` first. Debug information is in the separate `-symbols` archive.

@@ -274,7 +274,7 @@ internal sealed class MistralDsparkHfMapping : IHfArchitectureMapping
     /// <summary>
     /// <c>wkv_b</c> [H·(nope + v), latent] → <c>attention.k_up.weight</c> [H, latent, nope] (transposed per head) and <c>attention.v_up.weight</c>
     /// [H, v, latent], both in the stored type for f32 / f16 / bf16 checkpoints (as llama.cpp's converter keeps them), else through
-    /// <see cref="LatentAttentionWeights.SplitKeyValueUp"/>.
+    /// <see cref="LatentAttentionWeights.SplitKeyValueUp(WeightInfo, int, int, int, string, string, Func{WeightInfo, float[]}, bool)"/>.
     /// </summary>
     private static (WeightInfo KeyUp, WeightInfo ValueUp) SplitKeyValueUp(WeightInfo kvUp, int heads, int nope, int value, string keyName, string valueName)
     {

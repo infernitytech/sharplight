@@ -81,6 +81,9 @@ public sealed record CompileOptions
     /// greedy output then equals decoding without speculation. Matmuls and decode attention run their single-row arithmetic
     /// for these rows instead of the faster batched kernels (integer-dot or tensor-core matvecs with quantized or f16
     /// activations, fewer key splits). Backends honor it up to their matrix-vector range (8 rows on Vulkan).
+    /// The GPU lowerings compile both forms and choose per step (#794): steps binding <see cref="Models.WellKnown.RowInvariantStepSymbol"/>
+    /// to 0 (a speculative decoder's prompt chunks and plain decode rows) run the kernels of a compile without this option, so they equal a
+    /// session's; steps binding 1 or nothing take the row-invariant ones (<c>SHARPLIGHT_ROW_INVARIANT_STEPS=0</c>: the latter for every step).
     /// </summary>
     public long RowInvariantRows { get; init; }
 
@@ -194,12 +197,14 @@ public sealed record CompileOptions
         Models.WellKnown.ContextSymbol => ContextLength,
         _ when SymbolBounds.TryGetValue(symbol, out var v) => v,
         Models.WellKnown.LookaheadSymbol => MaxTokens,
+        Models.WellKnown.RowInvariantStepSymbol => 1,
         _ when !Tensors.SymbolicExpression.IsSymbolName(symbol) => Tensors.SymbolicExpression.Parse(symbol).UpperBound(Bound),
         _ => throw new InvalidOperationException($"No bound for symbol '{symbol}'."),
     };
 
     /// <summary>Whether <see cref="Bound"/> knows a bound for the symbol or for every symbol of the expression.</summary>
-    public bool HasBound(string symbol) => symbol is Models.WellKnown.TokenSymbol or Models.WellKnown.ContextSymbol or Models.WellKnown.LookaheadSymbol || SymbolBounds.ContainsKey(symbol)
+    public bool HasBound(string symbol) => symbol is Models.WellKnown.TokenSymbol or Models.WellKnown.ContextSymbol or Models.WellKnown.LookaheadSymbol
+                                                 or Models.WellKnown.RowInvariantStepSymbol || SymbolBounds.ContainsKey(symbol)
         || (!Tensors.SymbolicExpression.IsSymbolName(symbol) && Tensors.SymbolicExpression.Parse(symbol).Atoms().All(HasBound));
 
     /// <summary>A copy with additional symbol bounds (existing bounds of the same symbols are replaced).</summary>

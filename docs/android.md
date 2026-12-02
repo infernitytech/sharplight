@@ -26,7 +26,8 @@ thread reader works anywhere); `NativeHeap.Trim` calls glibc's `malloc_trim` onl
 The follow-up issues of #32 carry the details; in order:
 
 1. **Build** (CPU, #708, done; below): the C API for `linux-bionic-arm64` / `-x64` in CI, the managed libraries checked for `net11.0-android`.
-   First CI runs: #797; release assets and NuGet: #799.
+   First CI runs: #797; release assets and NuGet (#799, done): `sharplight-c-<version>-linux-bionic-arm64|x64.tar.gz` and
+   `Sharplight.Native`'s `runtimes/linux-bionic-*/native`.
 2. **Smoke test** (#708, done; below): the C API smoke test and SmolLM2-135M / mnist / squeezenet against the desktop, in Android's user
    space (arm64, x64) and on the x86_64 emulator. GitHub has no arm64 runner with KVM, so there is no arm64 *emulator* run.
 3. **Sample app** (#709, done; below): .NET for Android, an ONNX model and a small LLM on the CPU.
@@ -50,6 +51,11 @@ Two routes, both checked in #708:
   `packaging/c-api/package.sh linux-bionic-arm64 ...` packages it without Slang (the publish brings linux-arm64's glibc Slang through the RID
   fallback, which cannot load on Android; Vulkan therefore has no kernel compiler on the device, see "Vulkan kernels on the device"), and checks the NEEDED list, the
   SONAME and that no glibc symbol version is referenced. In this build `OperatingSystem.IsLinux()` is true and `IsAndroid()` false.
+  **Shipped** (#799) like the desktop runtimes ([c-api.md](c-api.md) "Distribution"): the release `v<version>` has
+  `sharplight-c-<version>-linux-bionic-arm64.tar.gz` and `-linux-bionic-x64.tar.gz` (+ `-symbols.tar.gz`; `include/`, `lib/libSharplight.Native.so`,
+  licenses), and the NuGet package `Sharplight.Native` has `runtimes/linux-bionic-arm64/native/libSharplight.Native.so` (and `-x64`), which
+  `android-arm64` / `android-x64` resolve to through the RID graph. c-api.yml calls android.yml (`packages-only`: build + container checks)
+  and ships its `c-api-linux-bionic-*` artifacts; in an app, put the library into `jniLibs/arm64-v8a/` (Gradle) or let NuGet copy it.
 - **.NET for Android apps (`net11.0-android`):** reference the `net11.0` packages as they are; no Android target framework of their own is
   needed. A `dotnet new android` app (min API 24) referencing Core, Cpu, Vulkan and the GGUF / ONNX importers builds an android-arm64 APK in
   Release without warnings (android workload 37.2, .NET 11 SDK): CoreCLR with its JIT, Android's crypto. There `IsAndroid()` is true and
@@ -160,6 +166,81 @@ Third round (#1004; run 46953187409 of main `f54ed5d6`, the first one with #851)
   `android-check emulator x86_64`) have therefore not run yet: #1004's follow-up reads them on the next run. For reference, the same
   check on the desktop at other tiers gives the same ONNX argmaxes and leading values (Apple M6 at `neondot`: mnist 5 = 1.52219,
   squeezenet 418 = 7.279; text "Paris is a city known for its historical landmarks ...", as expected at another tier).
+
+Fourth round (#1014; run 46963805889 of main `68340393`, the first one with #1004): every job ran its comparison; build, sample app, the
+arm64 container and the emulator are green, the x64 container's comparison failed.
+
+- **build / sample app:** green (library publish 2:13 min arm64, 2:23 min x64; APK publish 2:33 min; emulator self-test 22 s, `isa=v128`,
+  digit 7 p=0.9999, "The capital of France is Paris." with 1228 ms to the first token, 10.3 tok/s).
+- **the desktop checks** build and run now (`... check (desktop)` 1:37-2:05 min with the build): the full checkout fixed them.
+- **container arm64** (`android-check linux-bionic-arm64 container`): `isa=neondot`, dotprod / rdm true, 4 threads on both sides; SmolLM2's
+  32 greedy ids equal ("The capital of France is Paris. Paris is the largest city in France and the capital of the French department of the
+  Espace de Paris. Paris is known for its iconic landmarks such as"; 0.2 s in the container, 1.0 s on the desktop), mnist-12 and
+  squeezenet1.1-7 bit-identical (argmax 5 = 1.52219, 418 = 7.279). Passed.
+- **emulator x86_64** (`android-check emulator x86_64`): `isa=v128`, `fma=false` on both sides (desktop `SHARPLIGHT_CPU_ISA=v128
+  DOTNET_EnableAVX=0`), 32 ids equal ("... of the northern part of the country. Paris is known for its historical landmarks,", the same
+  text as #1004's emulator run; 2.6 s on the emulator, 1.7 s on the desktop), both ONNX outputs bit-identical. Passed.
+  **emulator arm64 (translated):** `isa=neon` against the desktop's `v128`, so the loose comparison: ids part at step 17 ("... department of
+  department FRANCE. It is located in the northern part of the country"; 42.6 s through the native bridge), ONNX within 4e-7 of the largest
+  value, same argmaxes. A warning, as intended.
+- **container x64** (`android-check linux-bionic-x64 container`, EPYC 9V74, 4 threads): the same tier as the desktop (`isa=v128`,
+  `fma=false`, `DOTNET_EnableAVX=0` there), ONNX bit-identical, but the greedy ids part at step 18: the container says "... the French
+  department of the Espace de Paris. Paris is known for its iconic landmarks such as" (the arm64 runs' text), the desktop "... of the
+  northern part of the country ...". The same linux-bionic-x64 build agreed with the same desktop setup on the emulator, so neither the
+  build (NativeAOT x86-64-v2 against the JIT without AVX) nor the tier explains it; the container and the emulator differ in their C
+  library. A NativeAOT program calls the C library's libm for `MathF.Exp` / `Math.Sin` / ...: termux-docker's bionic is older than the
+  emulator's Android 15 one, whose results evidently agree with glibc's here (both may use Arm's optimized routines for `expf` / `exp`
+  / `log` / `pow`; the older x86_64 bionic had other implementations of some of them). At the `v128` tier the
+  CPU kernels call the scalar `MathF.Exp` for the last n % 4 scores of each softmax row (decode attention, `Simd.ExpShifted`), and RoPE tables come
+  from `Math.Pow` / `Math.Sin` / `Math.Cos`, so a different libm moves the attention by an ulp here and there, enough to flip a near tie. Not
+  proven yet: the check now writes the bit patterns of those functions' results for 4096 fixed inputs each (`libm` in the JSON), and
+  compare.py reports which differ ("libm differs: MathF.Exp n of 4096 (max k ulp)" / "libm equal") and names them in the error of
+  differing ids. The next run settles it (#1014's follow-up); if libm is the cause, the kernels' scalar tails should stop calling it.
+
+Fifth round (#1019; run 46966952888 of main `d5fe130`, the first one with #1014's libm fingerprint): libm is the cause.
+
+- **libm fingerprint:** both containers' C library (termux-docker's bionic) rounds the float functions differently from the desktops'
+  glibc, the same inputs on arm64 and x64: `MathF.Exp` 415 of 4096 (max 1 ulp), `MathF.Exp+` 427, `MathF.Log` 142, `MathF.Tanh` 5-7,
+  `MathF.Sin` 43, `MathF.Cos` 53. The double functions differ too, rarely on x64 (`Math.Exp` 9, `Math.Sin` 2, `Math.Cos` 7, `Math.Pow` 6 of
+  4096) and often on arm64 (`Math.Exp` 367, `Math.Pow` 394, `Math.Sin` 124), all by at most 1 ulp.
+- **container arm64:** 32 ids equal again despite that: at `neondot` only the last n % 4 values of a softmax / SiLU row call libm.
+- **container x64** (Xeon 6973P-C): ids part at step 18 as before (Android "... Espace de Paris ...", desktop "... northern part of the
+  country ..."), ONNX bit-identical. At the x86 `v128` tier the softmax (`Simd.ExpShifted`), SiLU, sigmoid and exp loops have no vector
+  form (theirs are gated on NEON or AVX2), so every value went through libm's `expf`: a tenth of them 1 ulp off is plenty to flip a near tie.
+- **emulator x86_64:** no result: the job ended after 53 s with nothing but the emulator action's "`/usr/bin/sh` failed with exit code 1"
+  and no annotation from its script's steps (the sample app step reports first), so the emulator itself did not come up; the job log needs
+  a signed-in reader. #1014's run 46963805889 had a result; watch the next run before suspecting the workflow.
+
+The fix (#1019): the CPU kernels no longer call libm's `MathF.Exp` / `MathF.Tanh`. `VectorExp.Exp(float)` is lane 0 of the
+four-lane Cephes exp (within 2 ulp; multiply-adds fused with FMA3 / NEON, separate on SSE, so the same bits on every OS of an instruction
+set) and `VectorActivations.Tanh(float)` the scalar form of the lane tanh. They replace the scalar softmax / SiLU / sigmoid / exp / ELU /
+tanh / GELU-tanh paths, the attention softmaxes and soft-cap, the log-sum-exp / log-softmax rows, the selective scan, gated delta rule,
+linear / relative attention, sparse indexer, window pooling, expert prefetch and LSTM. `PlatformMathTests.CpuKernelsDoNotCallLibmExpOrTanh`
+keeps them out. Left on libm, with reasons: `MathF.Log` (log-softmax / log-sum-exp subtract the same value from a whole row, so argmaxes
+don't move), the unary `Sin` / `Cos` / `Log` / `Pow` ops and the double-precision functions (RoPE tables, erf, softplus): a 1-ulp double
+difference changes the rounded float about once in 2^29 values. The x64 container's ids are checked on the next android.yml run of main.
+
+Sixth round (#1026; run 46971192979 of main `60b34a44`, the first one with #1019): every comparison passes again.
+
+- **container x64** (`android-check linux-bionic-x64 container`, Xeon 6975P-C, `isa=v128`, `fma=false`, 4 threads on both sides): SmolLM2's 32
+  greedy ids equal ("The capital of France is Paris. Paris is the largest city in France and the second most populous city in the European
+  Union. It is located in the northern part of the country and is"; 0.6 s in the container, 1.6 s on the desktop), mnist-12 and
+  squeezenet1.1-7 bit-identical (argmax 5 = 1.52219, 418 = 7.279). The libm notice still reads "differs" with the same counts as round
+  five (`MathF.Exp` 415 of 4096, `MathF.Log` 142, ...): the fingerprint calls libm directly, the kernels no longer do. The text differs
+  from rounds four and five on the desktop too, as expected: `VectorExp.Exp` rounds differently from glibc's `expf` as well.
+- **container arm64:** still equal (`neondot`, "... second most populous city in the European Union. Paris is known for its iconic
+  landmarks such as the Eiffel"; 0.2 s against 1.1 s), ONNX bit-identical; libm differs as in round five.
+- **emulator x86_64:** back (round five's 53-s failure did not repeat, so it was the runner, not the workflow): `isa=v128`, 2 threads, 32
+  ids equal (the x64 container's text; 2.6 s on the emulator, 1.8 s on the desktop), both ONNX outputs bit-identical. Its Android 15
+  bionic differs from glibc only in `MathF.Tanh` 5, `Math.Exp` 2, `Math.Sin` 124 and `Math.Cos` 119 of 4096 (the float `exp` / `log` agree,
+  which is why it matched before #1019). **emulator arm64 (translated):** `isa=neon` against `v128`, so the loose comparison: ids part at
+  step 11 now (step 17 before; "... the capital of the French department of department FRANCE ..."), mnist within 3.9e-7 of the largest
+  value, same argmax. A warning by design (different tier).
+- **build / sample app / C smoke tests:** green (library publish 2:15 min arm64, 2:51 min x64; APK publish 2:27 min).
+
+So the Android CPU results agree bit for bit with the desktop at the same tier on all three targets, and libm is out of the kernels'
+reach for `exp` / `tanh`. The remaining libm users (`MathF.Log`, the unary `Sin` / `Cos` / `Log` / `Pow` ops, the double functions) did
+not move an id here.
 
 ## Sample app
 

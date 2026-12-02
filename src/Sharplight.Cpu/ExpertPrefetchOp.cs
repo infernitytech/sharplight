@@ -142,7 +142,7 @@ internal sealed unsafe class ExpertPrefetchOp : CpuOp
         float sum = 0;
         for (int j = 0; j < k; j++)
         {
-            float x = negative ? MathF.Exp(v[j] - max) : v[j];
+            float x = negative ? VectorExp.Exp(v[j] - max) : v[j];
             _row[j] = float.IsFinite(x) ? x : 0;
             sum += _row[j];
         }

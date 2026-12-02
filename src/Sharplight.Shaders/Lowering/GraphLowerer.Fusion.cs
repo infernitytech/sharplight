@@ -436,7 +436,7 @@ public sealed partial class GraphLowerer
             removed.Add(unitB);
             if (a.Op.Name == "MatMulId" && gathers.Count > 0)
             {
-                unit.Gathers = [.. gathers!];
+                unit.Gathers = [.. gathers.Select(g => g!)];
                 foreach (var gather in gathers)
                 {
                     _foldedGathers[gather!.Output] = gather;
