@@ -6,6 +6,11 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.6 (in development)
 
+Hunyuan3D-2mv and 2.1 (#457, docs/model-support.md section 43): the importer takes `DinoImageEncoderMV` (2mv: 1 to 4 views, front / left / back / right)
+  and 2.1's `HunYuanDiTPlain` denoiser (skips, MoE layers) with its GELU DINOv2-large. New `ObjectSide`, `MeshGenerationRequest.Sides` and
+  `ForegroundAlphas` (`ViewAlpha(index)`), `ShapeDiffusionGraphs.ViewsDimension` / `ViewCountKey`. Studio's 3D page sends further views of a multi-view
+  shape model as the object's sides and keeps its mesh settings.
+
 Mask2Former instance and panoptic segmentation (#723, docs/model-support.md section 14): `IUniversalSegmenter` (an `ISemanticSegmenter` and
   `IObjectDetector`) with `SegmentInstancesAsync` (objects with masks, as transformers' `post_process_instance_segmentation`) and
   `SegmentPanopticAsync` → `PanopticSegmentation` / `PanopticSegment` (`PanopticSegmentationOptions`, as `post_process_panoptic_segmentation`);

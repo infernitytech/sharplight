@@ -5942,22 +5942,36 @@ layout, so the mapping takes it too, untested here) as downloaded: `config.json`
   `SHARPLIGHT_TEST_VGGT_CPU=0` skips the CPU.
 - **Open**: the tracking head (query-point tracks), bundle adjustment / COLMAP export, the catalog entry (#230), Vulkan on an RTX 4090.
 
-## 43. 3D: Hunyuan3D 2.0 / 2mini shape generation (2026-11-30, issue #228)
+## 43. 3D: Hunyuan3D 2.0 / 2mini / 2mv / 2.1 shape generation (2026-11-30, issues #228, #457)
 
-`tencent/Hunyuan3D-2` and `tencent/Hunyuan3D-2mini` (image to uncoloured mesh; texture painting is out of scope) as released: a `hunyuan3d-dit-*`
-folder with `config.yaml` and one checkpoint holding the DiT, the ShapeVAE and the DINOv2 conditioner (`model.fp16.safetensors` or the pickle
-`model.fp16.ckpt`). **License**: the Tencent Hunyuan 3D 2.0 Community License does not apply in the European Union, the United Kingdom and South
+`tencent/Hunyuan3D-2`, `tencent/Hunyuan3D-2mini`, `tencent/Hunyuan3D-2mv` and `tencent/Hunyuan3D-2.1` (image to uncoloured mesh; texture painting is out
+of scope) as released: a `hunyuan3d-dit-*` folder with `config.yaml` and one checkpoint holding the DiT, the ShapeVAE and the DINOv2 conditioner
+(`model.fp16.safetensors` or the pickle `model.fp16.ckpt`; 2.1 ships only the pickle, and its `hunyuan3d-vae-v2-1` folder is not needed). **License**: the Tencent Hunyuan 3D 2.0 Community License does not apply in the European Union, the United Kingdom and South
 Korea; there is no catalog entry, and neither weights nor the authors' code are in this repository or the artifact store.
 
 | Model | Importer / adapter | Kind | Status | Verified |
 |---|---|---|---|---|
 | Hunyuan3D 2mini (0.6B), 2mini-turbo, 2.0 (1.1B) (DINOv2 ViT-g/14 with SwiGLU at 518 px, turbo at 1022 px → image tokens; a FLUX-style flow-matching DiT without positions over 512 / 3072 latent tokens (8 or 16 double, 16 or 32 single blocks); the ShapeVAE's 16-layer decoder; a cross-attention block that evaluates the occupancy logit at Fourier-embedded points) | `Hunyuan3DImporter` (Import.HuggingFace: the folder, its checkpoint, or a repository folder with one such folder), canonical `hunyuan3d` (`Hunyuan3DAdapter`) | 3d-generation | supported: `IMeshGenerator` (`ShapeDiffusionMeshGeneratorClient`, `Denoises = true`); options `Steps` (default 50, consistency-distilled models 5), `GuidanceScale` (5), `Seed`, `Resolution` (256, 8-768), `RemoveBackground`, `ForegroundRatio` (0.85); `.slm` round trip | per step, field and mesh against the authors' code (below); CUDA, Vulkan and CPU |
+| Hunyuan3D-2mv (1.1B; the 2.0 DiT and VAE, `DinoImageEncoderMV`: 1 to 4 views, front / left / back / right) | same; `MeshGeneratorCapabilities.MaxImages` 4, the views in `MeshGenerationRequest.Images` with `Sides` (`ObjectSide`) and per-view cut-outs `ForegroundAlphas`; the denoiser is built per view count (adapter dimension `views`) | 3d-generation | supported, as 2.0; `.slm` round trip (the package rebuilds the denoiser per view count) | as 2.0, on 3 views (#457; CUDA on an RTX PRO 4500) |
+| Hunyuan3D 2.1 (3.3B `HunYuanDiTPlain`: 21 blocks of self-attention, cross-attention and MLP, U-Net skips, top-2-of-8 MoE plus a shared expert in the last 6; DINOv2 ViT-L/14 with GELU MLPs at 518 px; 4096 latent tokens; the 2.0 ShapeVAE decoder) | same (`dit.type` `plain`) | 3d-generation | supported, as 2.0 | per step, field and mesh against the authors' hy3dshape code (#457; CUDA on an RTX PRO 4500) |
 
 - **Graphs.** `shape_condition` (patches → tokens), `shape_denoise` (velocity; run twice per step for classifier-free guidance, the unconditional run
   with a zero context; guidance-distilled models take `guidance` instead), `shape_decode` (latents → the point cross-attention's keys and values) and
   `shape_query` (32768 points per pass).
 - **A quirk the weights depend on**: the authors call `timestep_embedding(t, 256, self.time_factor)`, whose third parameter is `max_period`, so the
-  time and guidance frequencies run over a period of 1000 (not 10000), on t · 1000.
+  time and guidance frequencies run over a period of 1000 (not 10000), on t · 1000. 2.1 is different (#457): diffusers-style `Timesteps(2048)` with
+  max_period 10000, sin before cos, on t in [0, 1] itself (the pipeline divides by the training steps and nothing scales it back), then
+  Linear → GELU → Linear; the result is an extra first token beside the latents (dropped after the final norm), not a modulation.
+- **2mv** (#457): every view runs through the DINOv2 encoder on its own (1370 tokens), gets its side's 1-D sin-cos view embedding (MAE's
+  `get_1d_sincos_pos_embed_from_grid` over the hidden size, sin half first; front 0, left 1, back 2, right 3) added, and the views are concatenated
+  in side order (the authors' processor sorts them), so the denoiser's context is views · 1370 rows; the unconditional context is zeros of the same
+  length. Requests name each view's side (`MeshGenerationRequest.Sides`; null = front, left, back, right in order); a single-image request is the
+  front alone. The authors' tags "left" / "right" are the front turned 90 / 270 degrees clockwise.
+- **2.1** (#457): q / k / v (self-attention) and k / v (cross-attention) are concatenated and split per head (`view(1, -1, heads, 3 · head dim)`),
+  so head h takes the h-th group of 3 · 128 (2 · 128) columns of the concatenation, not the h-th head of each projection; the importer fuses the
+  projections (`attn1.qkv`, `attn2.kv`) and the graph splits like the ShapeVAE's `c_qkv`. Queries and keys are RMS-normed per head (eps 1e-6).
+  Blocks 11-20 first take `skip_norm(skip_linear([skip, x]))` with the outputs of blocks 9 … 0 (block 10 neither gives nor takes one). The MoE
+  gate is a softmax over 8 experts, top 2, weights not renormalized, plus a shared expert; it runs on the decoders' `MoeBlock` (MatMulId).
 - **Schedules.** σ runs from 0 (noise) to 1 (data). `FlowMatchEulerDiscreteScheduler` takes linspace(0, 1, steps), so its last step has length 0
   (skipped here); `ConsistencyFlowMatchEulerDiscreteScheduler` (turbo) takes every (`pcm_timesteps` / steps)-th distilled timestep.
 - **Turbo configuration**: `image_size` occurs twice (518 in the nested DINOv2 configuration, 1022 for the encoder; the outer one counts); the 37²
@@ -5983,15 +5997,28 @@ Korea; there is no catalog entry, and neither weights nor the authors' code are 
   | 2.0, 5 | CPU | 8.6e-5 | 1.4e-4 | 0.037 (0.075) | 2.1e-6 | |
   | 2.0, 5 | CUDA f32 | 4.4e-5 | 1.7e-4 | 0.045 (0.075) | 2.3e-6 | 11574 / 23196 (reference 11591 / 23282) |
   | 2.0, 5 | CUDA | 1.5e-3 | 3.7e-2 | 0.253 (0.075) | 2.9e-4 | 11574 / 23196 |
+  | 2mv, 3 views, 10 | CUDA f32 | 6.1e-6 | 4.2e-4 | 0.159 (0.167) | 5.7e-7 | 34836 / 69680 (reference 34838 / 69684) |
+  | 2mv, 3 views, 10 | CUDA | 2.9e-4 | 4.6e-2 | 0.246 (0.167) | 4.5e-5 | 34836 / 69680 |
+  | 2.1, 10 | CUDA f32 | 5.8e-6 | 3.7e-4 | 0.024 (0.035) | 5.5e-7 | 37302 / 74604 (reference 37302 / 74632) |
+  | 2.1, 10 | CUDA | 7.2e-4 | 1.6e-2 | 0.091 (0.035) | 3.9e-5 | 37304 / 74608 |
+
+  2mv and 2.1 (#457) were measured on an RTX PRO 4500 (Blackwell) with the authors' code in f32 on the same GPU (no TF32) as the reference; the 2mv
+  case is `assets/example_mv_images/1` (front, left, back) of the authors' repository, 2.1 `assets/demo.png`. 2mv on three views drifts as much under
+  1e-5 noise as the engine does, so its free-running bound is twice (default kernels three times) the authors' drift; the end-to-end meshes still
+  agree (chamfer 0.0016 / 0.0024 at a cell of 0.016, volume within 0.2 %; 2.1: 0.0004 / 0.0014).
 
   The sampler amplifies rounding by three to four orders of magnitude over a few guided steps (the authors' own f32 code drifts by the bracketed amount
   when the noise changes in the sixth digit), so free-running latents agree loosely with the default f16 kernels; the object is the same (2mini end to end:
   38498 vertices against 38638, chamfer 0.0017 at a cell of 0.016). Vertex counts differ in the last per mille where Lewiner's tables (scikit-image) and
   the classic ones resolve ambiguous cells differently.
-- **Timing** (RTX 4090, CUDA, 2mini, image to 256-cell mesh at 50 steps after loading): 3.5 s (Vulkan 3.6 s).
+- **Timing** (RTX 4090, CUDA, 2mini, image to 256-cell mesh at 50 steps after loading): 3.5 s (Vulkan 3.6 s). RTX PRO 4500, CUDA, 10 guided steps
+  (20 denoiser passes): 2.1 3.7 s, 2mv on three views 5.4 s (#457).
 - **References**: `tools/hunyuan3d-reference.py SRC MODEL_DIR IMAGE [OUT] [STEPS] [GUIDANCE] [RES]` (a checkout of github.com/Tencent-Hunyuan/Hunyuan3D-2; torch,
   transformers 4.46, diffusers, einops, opencv, scikit-image, trimesh) writes `sharplight-reference/` into the model folder; tests read
-  `~/models/3d/Hunyuan3D-2mini/hunyuan3d-dit-v2-mini[-turbo|-fast]` and `~/models/3d/Hunyuan3D-2/hunyuan3d-dit-v2-0`. `SHARPLIGHT_TEST_HUNYUAN3D_CPU=0` skips the CPU,
+  `~/models/3d/Hunyuan3D-2mini/hunyuan3d-dit-v2-mini[-turbo|-fast]`, `~/models/3d/Hunyuan3D-2/hunyuan3d-dit-v2-0`,
+  `~/models/3d/Hunyuan3D-2mv/hunyuan3d-dit-v2-mv` and `~/models/3d/Hunyuan3D-2.1/hunyuan3d-dit-v2-1`. For 2mv, IMAGE is `front=a.png,left=b.png,...`;
+  for 2.1, SRC is a checkout of github.com/Tencent-Hunyuan/Hunyuan3D-2.1 (its `hy3dshape`; also needs timm). 68a2a82ba96a has the venv
+  `~/venvs/hunyuan3d` (torch 2.14 cu130, transformers 4.49, diffusers 0.35; `HUNYUAN3D_CUDA=1` runs it in f32 on the GPU) and both checkouts in `~/src`. `SHARPLIGHT_TEST_HUNYUAN3D_CPU=0` skips the CPU,
   `=1` runs it for every model.
-- **Open**: Hunyuan3D-2mv and 2.1 (#457), the 2mini-fast / 2.0-turbo / 2.0-fast folders (same code, not run), the stand-alone turbo VAEs and FlashVDM's
-  top-k decoding, texture painting.
+- **Open**: the 2mini-fast / 2.0-turbo / 2.0-fast and 2mv-fast / 2mv-turbo folders (same code, not run), the stand-alone turbo VAEs and FlashVDM's
+  top-k decoding, texture painting (2.1's PBR paint model included).

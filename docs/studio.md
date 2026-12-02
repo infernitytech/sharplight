@@ -815,8 +815,8 @@ number of rows unless set, a longer horizon pads the future with unknown values 
 
 **3D** (`3d-generation`, `IMeshGenerator`; under *Images*). The page for image-to-3D and reconstruction models. The engine runs TripoSR
 (`stabilityai/TripoSR`: add the downloaded folder, or its `model.ckpt`, to the library; the library recognizes it by its checkpoint, it has no
-`config.json`) and VGGT (`facebook/VGGT-1B`: the downloaded folder with `config.json` and `model.safetensors`) and Hunyuan3D 2.0 / 2mini
-(`tencent/Hunyuan3D-2`, `-2mini`: add a downloaded `hunyuan3d-dit-*` folder with its `config.yaml` and checkpoint; uncoloured meshes; its license does not
+`config.json`) and VGGT (`facebook/VGGT-1B`: the downloaded folder with `config.json` and `model.safetensors`) and Hunyuan3D 2.0 / 2mini / 2mv / 2.1
+(`tencent/Hunyuan3D-2`, `-2mini`, `-2mv`, `-2.1`: add a downloaded `hunyuan3d-dit-*` folder with its `config.yaml` and checkpoint; uncoloured meshes; its license does not
 cover the EU, the UK and South Korea, so it is not in the catalog); TRELLIS is planned. The page runs any model whose task client is an `IMeshGenerator`. The input is an image (choose, or drop it on the page), and for models that take one (`MeshGeneratorCapabilities.AcceptsPrompt`)
 a prompt; a text-only model hides the image. The options are *Detail* (the marching-cubes grid: 128, 256, 384 or 512 cells per side), *Remove background* (see below),
 *Object size* (the share of the image the object fills after cropping) and, for models that denoise (`Denoises`: Hunyuan3D, TRELLIS), *Steps*, *Guidance*
@@ -847,6 +847,10 @@ hint under *Generate* says when there are too many). The first image is the firs
 out of the point cloud, default 50 %), *Points from* (*Depth + cameras*, VGGT's more accurate branch, or the *Point map*) and *Fit views* (*Crop* to the
 model's width, or *Pad* to a square with white) apply. The run sends `MeshGenerationRequest.Images`, records `views` and every file name as its input,
 and shows and keeps the coloured point cloud like a mesh (`mesh.ply` / `mesh.glb`).
+Multi-view shape models (Hunyuan3D-2mv, #457; the model line says *1 to 4 views of an object to mesh*) take the same *Add views…* blocks, but as the object's
+other sides: the main image is the front and the further views are labelled *Left*, *Back*, *Right* in that order (the object turned a quarter further each
+time; the request's `MeshGenerationRequest.Sides`). They keep the mesh and diffusion settings; with *Remove background* on, each view file's own transparency
+is its cut-out (`ForegroundAlphas`), else the generator's heuristic applies (the background model is for single-image runs).
 
 ![3D](images/studio/studio-3d.png)
 

@@ -161,6 +161,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `shape_decode` / `shape_query`), `ShapeDiffusionMeshGeneratorClient` (`ShapeVolume` refines the grid coarse to fine). Time-embedding period is 1000, not 10000.
   Weights in `~/models/3d/Hunyuan3D-2{mini,}/hunyuan3d-dit-*` (fedora-ws; license excludes the EU / UK / KR: never in the catalog or the artifact store),
   references `tools/hunyuan3d-reference.py` (fedora-ws venv `~/venvs/hunyuan3d`, checkout `~/src/Hunyuan3D-2`).
+  2mv / 2.1 (#457): multi-view (`MeshGenerationRequest.Sides`, view embedding added on the host, denoiser rebuilt per view count via the adapter
+  dimension `views`) and 2.1's `HunYuanDiTPlain` (`dit.type` `plain`: skips, `MoeBlock` experts; time embedding period 10000 on t in [0, 1]).
+  68a2a82ba96a has `~/models/3d/Hunyuan3D-2mv/hunyuan3d-dit-v2-mv` and `Hunyuan3D-2.1/hunyuan3d-dit-v2-1` with references, the venv `~/venvs/hunyuan3d`
+  (`HUNYUAN3D_CUDA=1` for f32 references on the GPU) and both authors' checkouts in `~/src`.
   VGGT (#229, model-support section 42): multi-view reconstruction through `ISceneReconstructor` (an `IMeshGenerator` too; `MeshGenerationRequest.Images`,
   `MeshGeneratorCapabilities.MaxImages`), `VggtHfMapping` (config.json without model type: `img_size` / `patch_size` / `embed_dim`) → `VggtAdapter`
   (graph `reconstruct` rebuilt per view count / height / width via adapter dimensions), `MultiViewReconstructionClient` (host activations, cameras,

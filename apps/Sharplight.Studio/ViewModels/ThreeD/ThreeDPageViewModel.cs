@@ -30,7 +30,10 @@ namespace Sharplight.Studio.ViewModels.ThreeD;
 /// as TripoSR's <c>run.py</c> skips rembg for such files. Without either the generator's own (heuristic) background removal applies.
 /// Multi-view reconstruction models (VGGT, <see cref="MeshGeneratorCapabilities.MaxImages"/> &gt; 1) take further views of the scene (<see cref="ExtraViews"/>, added
 /// with <c>Add views…</c> or dropped one by one): the main image is the first view and sets the world frame, and their settings (confidence share, point
-/// source, fit) replace the mesh settings; the point cloud they return is shown like a mesh.
+/// source, fit) replace the mesh settings; the point cloud they return is shown like a mesh. Multi-view shape models (Hunyuan3D-2mv: a triangle mesh, no
+/// <see cref="ISceneReconstructor"/>) take the further views as the object's other sides in the order front (the main image), left, back, right
+/// (<see cref="MeshGenerationRequest.Sides"/>), keep the mesh settings and use each view file's own transparency as its cut-out
+/// (<see cref="MeshGenerationRequest.ForegroundAlphas"/>); the background model is for single-image runs.
 /// </summary>
 internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
 {
@@ -128,6 +131,15 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
     /// </summary>
     public bool CanUseBackgroundModel => BackgroundModels.HasModels && AcceptsImage && !AcceptsViews && !Source.HasAlpha;
 
+    /// <summary>
+    /// The chosen model reconstructs a scene from its views (VGGT: an <see cref="ISceneReconstructor"/> or a point cloud) rather than building one object
+    /// from views of its sides (Hunyuan3D-2mv).
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UsesFileAlpha))]
+    [NotifyPropertyChangedFor(nameof(ViewsSummary))]
+    public partial bool ReconstructsScene { get; set; }
+
     /// <summary>The further views of a multi-view request (after <see cref="Source"/>, the first view); a view whose image is removed leaves the list.</summary>
     public ObservableCollection<ImageInputViewModel> ExtraViews { get; } = [];
 
@@ -139,15 +151,20 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
     [NotifyPropertyChangedFor(nameof(ViewsSummary))]
     public partial int MaxImages { get; set; } = 1;
 
-    /// <summary>The chosen model reconstructs a scene from several views.</summary>
+    /// <summary>The chosen model takes several views (of a scene, or of an object's sides: <see cref="ReconstructsScene"/>).</summary>
     public bool AcceptsViews => MaxImages > 1;
 
     /// <summary>How many views the request has and may have.</summary>
-    public string ViewsSummary => string.Create(CultureInfo.InvariantCulture,
-        $"Views: {(Source.HasImage ? 1 : 0) + ExtraViews.Count(v => v.HasImage)} of up to {MaxImages}. The first image sets the world frame; photos of the same scene from different viewpoints work best.");
+    public string ViewsSummary => ReconstructsScene
+        ? string.Create(CultureInfo.InvariantCulture,
+            $"Views: {ViewCount} of up to {MaxImages}. The first image sets the world frame; photos of the same scene from different viewpoints work best.")
+        : string.Create(CultureInfo.InvariantCulture, $"Views: {ViewCount} of up to {MaxImages}, in the order {SideOrder}: the main image is the front, each further view the object turned a quarter further. Cut-outs (transparent PNGs) work best.");
+
+    // The sides a multi-view shape model takes, in order ("front, left, back, right").
+    private string SideOrder => string.Join(", ", Enum.GetNames<ObjectSide>().Take(MaxImages).Select(n => n.ToLowerInvariant()));
 
     /// <summary>The input file has its own transparency, which becomes the object's matte when <c>Remove background</c> is on.</summary>
-    public bool UsesFileAlpha => AcceptsImage && !AcceptsViews && Source.HasAlpha;
+    public bool UsesFileAlpha => AcceptsImage && (!AcceptsViews || !ReconstructsScene) && Source.HasAlpha;
 
     /// <summary>The prompt, for models that take one.</summary>
     [ObservableProperty]
@@ -229,6 +246,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
         AcceptsImage = true;
         AcceptsPrompt = false;
         MaxImages = 1;
+        ReconstructsScene = false;
         foreach (string key in s_diffusionKeys.Concat(s_reconstructionKeys))
         {
             Panel.SetVisible(key, false);   // until the probe says the model denoises / reconstructs from views
@@ -306,6 +324,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
         {
             using var lease = await model.AcquireClientAsync<IMeshGenerator>(CancellationToken.None).ConfigureAwait(false);
             var capabilities = lease.Client.Capabilities;
+            bool reconstructs = lease.Client is ISceneReconstructor || capabilities.Output == MeshOutputKind.PointCloud;
             Services.Dispatcher.Post(() =>
             {
                 if (!ReferenceEquals(model, SelectedModel))
@@ -317,6 +336,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
                 AcceptsImage = capabilities.AcceptsImage;
                 AcceptsPrompt = capabilities.AcceptsPrompt;
                 MaxImages = Math.Max(1, capabilities.MaxImages);
+                ReconstructsScene = AcceptsViews && reconstructs;
                 foreach (string key in s_diffusionKeys)
                 {
                     Panel.SetVisible(key, capabilities.Denoises);
@@ -324,18 +344,19 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
 
                 foreach (string key in s_meshKeys)
                 {
-                    Panel.SetVisible(key, !AcceptsViews);
+                    Panel.SetVisible(key, !ReconstructsScene);
                 }
 
                 foreach (string key in s_reconstructionKeys)
                 {
-                    Panel.SetVisible(key, AcceptsViews);
+                    Panel.SetVisible(key, ReconstructsScene);
                 }
 
                 string input = (capabilities.AcceptsImage, capabilities.AcceptsPrompt) switch
                 {
                     (true, true) => "image and prompt",
                     (false, true) => "prompt",
+                    _ when capabilities.MaxImages > 1 && !ReconstructsScene => string.Create(CultureInfo.InvariantCulture, $"1 to {capabilities.MaxImages} views of an object"),
                     _ when capabilities.MaxImages > 1 => string.Create(CultureInfo.InvariantCulture, $"1 to {capabilities.MaxImages} views"),
                     _ => "image",
                 };
@@ -435,6 +456,16 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
             if (extra.Count > 0)
             {
                 request = request with { Images = [image, .. extra.Select(v => v.Image!)], ForegroundAlpha = null };
+                if (!ReconstructsScene)
+                {
+                    // The object's sides in order, each view's own transparency as its cut-out.
+                    request = request with
+                    {
+                        Sides = [.. Enum.GetValues<ObjectSide>().Take(extra.Count + 1)],
+                        ForegroundAlphas = options.RemoveBackground == true ? [fileAlpha, .. extra.Select(v => v.Alpha)] : null,
+                    };
+                }
+
                 input["views"] = (extra.Count + 1).ToString(CultureInfo.InvariantCulture);
                 input["image"] = string.Join(", ", new[] { Source.Name }.Concat(extra.Select(v => v.Name)));
                 title = string.Create(CultureInfo.InvariantCulture, $"{Source.Name} + {extra.Count} views");
@@ -668,8 +699,10 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
     internal async Task<bool> AddViewAsync(string path)
     {
         ImageInputViewModel? view = null;
-        view = new ImageInputViewModel(Services.Platform, text => Notice = text, string.Create(CultureInfo.InvariantCulture, $"View {ExtraViews.Count + 2}"),
-            "Drop another view of the scene here or choose a file.", () =>
+        int index = ExtraViews.Count + 1;
+        string label = ReconstructsScene || index >= MaxImages ? string.Create(CultureInfo.InvariantCulture, $"View {index + 1}") : ((ObjectSide)index).ToString();
+        view = new ImageInputViewModel(Services.Platform, text => Notice = text, label,
+            ReconstructsScene ? "Drop another view of the scene here or choose a file." : "Drop another side of the object here or choose a file.", () =>
             {
                 if (view is { HasImage: false })
                 {

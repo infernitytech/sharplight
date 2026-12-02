@@ -7,9 +7,9 @@ using Sharplight.ThreeD;
 namespace Sharplight.Vision.Tests;
 
 /// <summary>
-/// Hunyuan3D shape generation (<c>tencent/Hunyuan3D-2mini</c> and <c>-2</c>, the <c>hunyuan3d-dit-*</c> folders under <c>~/models/3d</c>) against the authors'
-/// code: <c>tools/hunyuan3d-reference.py</c> writes the prepared image, DINOv2 tokens, noise, latents, a 65³ field and a mesh into the folder's
-/// <c>sharplight-reference/</c>. The GPU runs twice: with f16 matrix products disabled ("gpu f32", tight tolerances) and with the default kernels,
+/// Hunyuan3D shape generation (<c>tencent/Hunyuan3D-2mini</c>, <c>-2</c>, <c>-2mv</c> and <c>-2.1</c>, the <c>hunyuan3d-dit-*</c> folders under
+/// <c>~/models/3d</c>) against the authors' code: <c>tools/hunyuan3d-reference.py</c> writes the prepared image (multi-view: one per side), DINOv2 tokens,
+/// noise, latents, a 65³ field and a mesh into the folder's <c>sharplight-reference/</c>. The GPU runs twice: with f16 matrix products disabled ("gpu f32", tight tolerances) and with the default kernels,
 /// whose f16 rounding the sampler amplifies. Models without checkpoint or reference are skipped; the CPU runs for the mini model only
 /// (<c>SHARPLIGHT_TEST_HUNYUAN3D_CPU=0</c> skips it, <c>=1</c> runs every model).
 /// </summary>
@@ -50,7 +50,9 @@ public class Hunyuan3DTests
     [InlineData("Hunyuan3D-2mini/hunyuan3d-dit-v2-mini-turbo")]
     [InlineData("Hunyuan3D-2mini/hunyuan3d-dit-v2-mini-fast")]
     [InlineData("Hunyuan3D-2/hunyuan3d-dit-v2-0")]
-    public void MatchesTheAuthorsNetwork(string name)
+    [InlineData("Hunyuan3D-2mv/hunyuan3d-dit-v2-mv")]
+    [InlineData("Hunyuan3D-2.1/hunyuan3d-dit-v2-1")]
+    public async Task MatchesTheAuthorsNetwork(string name)
     {
         if (!Available(name))
         {
@@ -62,7 +64,8 @@ public class Hunyuan3DTests
         int steps = reference.GetProperty("steps").GetInt32();
         float guidance = reference.GetProperty("guidance").GetSingle();
         int resolution = reference.GetProperty("resolution").GetInt32();
-        var prepared = PngCodec.Read(Path.Combine(directory, "prepared.png"));
+        var views = Views(directory);
+        var prepared = views.Count == 0 ? PngCodec.Read(Path.Combine(directory, "prepared.png")) : null;
         var context = Env.ReadFloats(Path.Combine(directory, "context.f32"));
         var noise = Env.ReadFloats(Path.Combine(directory, "noise.f32"));
         var trajectory = Env.ReadFloats(Path.Combine(directory, "trajectory.f32"));
@@ -85,7 +88,8 @@ public class Hunyuan3DTests
             Assert.False(generator.Capabilities.HasColors);
             Assert.Equal(name.EndsWith("-turbo", StringComparison.Ordinal) ? 5 : 50, generator.Capabilities.DefaultSteps);
 
-            var (_, _, contextRms) = Env.Compare(client.Encode(prepared), context);
+            Assert.Equal(views.Count == 0 ? 1 : 4, generator.Capabilities.MaxImages);
+            var (_, _, contextRms) = Env.Compare(prepared is null ? client.EncodeViews([.. views.Select(v => (v.Side, v.Prepared))]) : client.Encode(prepared), context);
             Log($"{name} {backend}: context rel rms {contextRms:g4}");
             Assert.True(contextRms < (exact ? 5e-4 : 5e-3), $"{backend}: context rel rms {contextRms}");
 
@@ -130,7 +134,9 @@ public class Hunyuan3DTests
             var (_, _, latentRms) = Env.Compare(latents, expectedLatents);
             Log($"{name} {backend}: latents after {steps} steps rel rms {latentRms:g4} (reference under 1e-5 noise: {reference.GetProperty("perturbed_drift").GetDouble():g4}; "
                 + $"{stopwatch.ElapsedMilliseconds} ms)");
-            Assert.True(latentRms < (exact ? 0.1 : 0.4), $"{backend}: latents rel rms {latentRms}");
+            // Bounded by the authors' own drift where that is larger (2mv on three views drifts 0.17 under 1e-5 noise).
+            double drift = reference.GetProperty("perturbed_drift").GetDouble();
+            Assert.True(latentRms < (exact ? Math.Max(0.1, 2 * drift) : Math.Max(0.4, 3 * drift)), $"{backend}: latents rel rms {latentRms}");
 
             // The field on the reference's own latents, so the decoder is checked by itself.
             var field = client.Field(expectedLatents, 64, dense: true);
@@ -175,8 +181,47 @@ public class Hunyuan3DTests
                 Log($"{name} {backend}: dense grid {dense.VertexCount} / {dense.TriangleCount}, {stopwatch.ElapsedMilliseconds} ms");
                 Assert.InRange((double)mesh.VertexCount / dense.VertexCount, 0.999, 1.001);
                 Assert.True(MeshMetrics.Chamfer(mesh, dense) < 1e-4);
+                if (views.Count > 0)
+                {
+                    await GeneratesFromViews(generator, directory, views);
+                }
             }
         }
+    }
+
+    // The views of a multi-view reference (prepared-<side>.png), in side order; none for a single-image one.
+    private static List<(ObjectSide Side, string Tag, ImageInput Prepared)> Views(string directory)
+        => [.. Enum.GetValues<ObjectSide>().Select(side => (side, Tag: side.ToString().ToLowerInvariant()))
+            .Where(v => File.Exists(Path.Combine(directory, $"prepared-{v.Tag}.png")))
+            .Select(v => (v.side, v.Tag, PngCodec.Read(Path.Combine(directory, $"prepared-{v.Tag}.png"))))];
+
+    // A multi-view request end to end: the RGBA views in another order with their sides and cut-outs give the object of the views in side order.
+    private static async Task GeneratesFromViews(IMeshGenerator generator, string directory, List<(ObjectSide Side, string Tag, ImageInput Prepared)> views)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var images = new List<ImageInput>();
+        var alphas = new List<byte[]?>();
+        foreach (var (_, tag, _) in views)
+        {
+            images.Add(PngCodec.Decode(File.ReadAllBytes(Path.Combine(directory, $"image-{tag}.png")), out var alpha));
+            alphas.Add(alpha);
+        }
+
+        var options = new MeshGenerationOptions { Resolution = 64, Steps = 8, Seed = 7 };
+        var request = new MeshGenerationRequest { Images = images, ForegroundAlphas = alphas, Sides = [.. views.Select(v => v.Side)] };
+        var mesh = await generator.GenerateAsync(request, options, null, token);
+        var reversed = new MeshGenerationRequest
+        {
+            Images = [.. Enumerable.Reverse(images)], ForegroundAlphas = [.. Enumerable.Reverse(alphas)], Sides = [.. views.Select(v => v.Side).Reverse()],
+        };
+        var same = await generator.GenerateAsync(reversed, options, null, token);
+        Log($"views end to end: {mesh.VertexCount} / {mesh.TriangleCount}, reversed request chamfer {MeshMetrics.Chamfer(mesh, same):g4}");
+        Assert.True(mesh.VertexCount > 500);
+        Assert.True(MeshMetrics.Chamfer(mesh, same) < 1e-3, "the order of the views in the request changed the object");
+        var front = await generator.GenerateAsync(new MeshGenerationRequest { Image = images[0], ForegroundAlpha = alphas[0] }, options, null, token);
+        Assert.True(front.VertexCount > 500);
+        await Assert.ThrowsAsync<ArgumentException>(() => generator.GenerateAsync(request with { Sides = [.. views.Select(_ => ObjectSide.Front)] }, options, null, token));
+        await Assert.ThrowsAsync<ArgumentException>(() => generator.GenerateAsync(request with { Images = [.. images, .. images] }, options, null, token));
     }
 
     /// <summary>The authors' <c>ImageProcessorV2</c> on the RGBA input: OpenCV's area and cubic resizes are reproduced to a level.</summary>
@@ -254,6 +299,57 @@ public class Hunyuan3DTests
 
             await Assert.ThrowsAsync<ArgumentException>(() => generator.GenerateAsync(new MeshGenerationRequest { Prompt = "a chair" }, null, null, token));
             await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => generator.GenerateAsync(request, options with { Steps = 0 }, null, token));
+        }
+        finally
+        {
+            Directory.Delete(temp, true);
+        }
+    }
+
+    /// <summary>A 2mv package keeps the multi-view encoder and rebuilds the denoiser for the request's view count, as the folder does.</summary>
+    [Fact]
+    public async Task MultiViewPackage_RebuildsTheDenoiserPerViewCount()
+    {
+        const string Name = "Hunyuan3D-2mv/hunyuan3d-dit-v2-mv";
+        if (!Available(Name))
+        {
+            return;
+        }
+
+        string directory = ReferenceOf(Name);
+        var views = Views(directory);
+        var images = new List<ImageInput>();
+        var alphas = new List<byte[]?>();
+        foreach (var (_, tag, _) in views)
+        {
+            images.Add(PngCodec.Decode(File.ReadAllBytes(Path.Combine(directory, $"image-{tag}.png")), out var alpha));
+            alphas.Add(alpha);
+        }
+
+        var request = new MeshGenerationRequest { Images = images, ForegroundAlphas = alphas, Sides = [.. views.Select(v => v.Side)] };
+        var options = new MeshGenerationOptions { Resolution = 48, Steps = 4, Seed = 3 };
+        var token = TestContext.Current.CancellationToken;
+        var slot = Env.Vulkan() ?? Env.Cpu();
+        string temp = Path.Combine(Path.GetTempPath(), "sl-hunyuan3d-mv-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        try
+        {
+            string package = Path.Combine(temp, "hunyuan3d-mv.slm");
+            TestHost.Converter.Convert(Path.Combine(Root, Name), package);
+            Mesh3D expected;
+            using (var folder = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Path.Combine(Root, Name), Devices = [slot] }))
+            using (var generator = new TaskClientProvider([.. Env.TaskFactories()]).Create<IMeshGenerator>(folder))
+            {
+                expected = await generator.GenerateAsync(request, options, null, token);
+            }
+
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = package, Devices = [slot] });
+            using var packaged = new TaskClientProvider([.. Env.TaskFactories()]).Create<IMeshGenerator>(model);
+            Assert.Equal(4, packaged.Capabilities.MaxImages);
+            var mesh = await packaged.GenerateAsync(request, options, null, token);
+            Log($"2mv package: {mesh.VertexCount} vertices (folder {expected.VertexCount}), chamfer {MeshMetrics.Chamfer(mesh, expected):g4}");
+            Assert.True(mesh.VertexCount > 100);
+            Assert.True(MeshMetrics.Chamfer(mesh, expected) < 1e-3);
         }
         finally
         {

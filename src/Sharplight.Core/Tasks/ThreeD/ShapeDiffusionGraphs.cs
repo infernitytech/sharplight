@@ -28,7 +28,7 @@ public static class ShapeDiffusionGraphs
     /// <summary>Image patches [patches, 3·patch²] (channel, row, column per patch), normalized.</summary>
     public const string PatchesInput = "patches";
 
-    /// <summary>The image tokens [C, D], the class token first.</summary>
+    /// <summary>The image tokens [C, D], the class token first (multi-view models: [views · C, D], each view's tokens with its view embedding added).</summary>
     public const string Context = "context";
 
     /// <summary>The latent tokens [N, channels].</summary>
@@ -63,6 +63,17 @@ public static class ShapeDiffusionGraphs
 
     /// <summary>Feature-extractor config key: the patch size.</summary>
     public const string PatchSizeKey = "patchSize";
+
+    /// <summary>
+    /// Feature-extractor config key: the most views the model takes (1, or 4 for Hunyuan3D-2mv: front, left, back, right; see <see cref="ObjectSide"/>).
+    /// </summary>
+    public const string ViewCountKey = "viewCount";
+
+    /// <summary>
+    /// Adapter dimension: the views whose image tokens the denoiser's <see cref="Context"/> holds, one view's tokens after another (default 1; up to
+    /// <see cref="ViewCountKey"/>).
+    /// </summary>
+    public const string ViewsDimension = "views";
 
     /// <summary>Feature-extractor config key: the object's share of the framed image.</summary>
     public const string ForegroundRatioKey = "foregroundRatio";
