@@ -336,7 +336,7 @@ internal sealed unsafe partial class AttentionOp : CpuOp
         long ks1 = _k.Strides[1];
         long vs0 = _v.Strides[0];
         long vs1 = _v.Strides[1];
-        fixed (float* sc = scores, rowBuf = row)
+        fixed (float* scoreBuffer = scores, rowBuf = row)
         {
             for (long task = s; task < e; task++)
             {
@@ -447,6 +447,9 @@ internal sealed unsafe partial class AttentionOp : CpuOp
                 {
                     j0 = Math.Max(j0, (n - 1) / _chunk * _chunk);
                 }
+
+                // Scores by entry relative to the first visible one: a window ring's positions run past its cache rows, which size the buffer (#872).
+                float* sc = scoreBuffer - j0;
 
                 float* relativeRow = _relativeBias is null ? null : (float*)_relativeBias.P + task * _relativeExtent;
                 float* disentangledRow = _disentangled is null ? null : (float*)_disentangled.P + task * 2L * _disentangledWidth;
