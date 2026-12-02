@@ -1237,9 +1237,15 @@ public sealed class LlmModel : IDisposable
             return default;
         }
 
-        var bounds = p.Tower == AudioTowerParameters.WaveformFrames ? Speech.WaveformFramesAudioEncoder.SymbolBounds(p) : Speech.PooledWhisperAudioEncoder.SymbolBounds(p);
+        var bounds = p.Tower switch
+        {
+            AudioTowerParameters.WaveformFrames => Speech.WaveformFramesAudioEncoder.SymbolBounds(p),
+            AudioTowerParameters.ChunkedWhisper => Speech.ChunkedWhisperAudioEncoder.SymbolBounds(p),
+            _ => Speech.PooledWhisperAudioEncoder.SymbolBounds(p),
+        };
+        int maxTokens = p.Tower == AudioTowerParameters.ChunkedWhisper ? (int)bounds[WellKnown.AudioFrameSymbol] : p.WindowFrames;
         return PlacementPlanner.Estimate(Definition.Graph(ChunkedAudioTowerGraph.AudioEncodeGraph),
-            new CompileOptions { MaxTokens = p.WindowFrames, ContextLength = 1, SymbolBounds = bounds }, 1, 0);
+            new CompileOptions { MaxTokens = maxTokens, ContextLength = 1, SymbolBounds = bounds }, 1, 0);
     }
 
     /// <summary>
@@ -1268,9 +1274,12 @@ public sealed class LlmModel : IDisposable
                 CancellationToken = _cancellation.Token,
             },
         };
-        Speech.IChatAudioEncoder encoder = AudioTowerParameters.From(src)?.Tower == AudioTowerParameters.WaveformFrames
-            ? Speech.WaveformFramesAudioEncoder.Create(Definition, placement)
-            : Speech.PooledWhisperAudioEncoder.Create(Definition, placement);
+        Speech.IChatAudioEncoder encoder = AudioTowerParameters.From(src)?.Tower switch
+        {
+            AudioTowerParameters.WaveformFrames => Speech.WaveformFramesAudioEncoder.Create(Definition, placement),
+            AudioTowerParameters.ChunkedWhisper => Speech.ChunkedWhisperAudioEncoder.Create(Definition, placement),
+            _ => Speech.PooledWhisperAudioEncoder.Create(Definition, placement),
+        };
         try
         {
             _options.Log?.Invoke($"Compiled '{ChunkedAudioTowerGraph.AudioEncodeGraph}' in {sw.ElapsedMilliseconds} ms");

@@ -53,7 +53,13 @@ public sealed class AudioPrompts : IMediaEncoder, IDisposable
         _startId = Id(layout.Begin);
         _endId = Id(layout.End);
         _rowId = Id(layout.Row);
-        _marker = layout.Marker is { } marker ? [Id(marker)] : [_startId, _endId];
+        // A template-written marker may be several special tokens (Qwen2.5-Omni: <|audio_bos|><|AUDIO|><|audio_eos|>).
+        _marker = layout.Marker is { } marker ? tokenizer.Encode(marker, addSpecial: false, parseSpecial: true) : [_startId, _endId];
+        if (_marker.Length == 0)
+        {
+            throw new NotSupportedException($"The audio marker '{layout.Marker}' encodes to no tokens.");
+        }
+
         Marker = layout.Marker ?? layout.Begin + layout.End;
         FlattensTurns = layout.Marker is null;
         CausalRows = layout.Causal;
@@ -127,8 +133,13 @@ public sealed class AudioPrompts : IMediaEncoder, IDisposable
     /// <param name="recordings">The recordings, in marker order (converted to mono at <see cref="SampleRate"/>).</param>
     /// <exception cref="ArgumentException">The number of markers differs from the number of recordings, or a recording is empty.</exception>
     /// <exception cref="NotSupportedException">
-    /// The request has per-row positions or media weights, or (without <see cref="CausalRows"/>) lookahead: the audio layout needs none of them.
+    /// The request has media weights, or (without <see cref="CausalRows"/>) lookahead: the audio layout needs none of them.
     /// </exception>
+    /// <remarks>
+    /// Per-row positions (M-RoPE images expanded first, Qwen2.5-Omni) are kept: the group's rows continue from the position of the marker's first token,
+    /// stepping each axis as the marker's own tokens do (text positions), and every later row moves by the rows the group adds (TMRoPE without video:
+    /// audio rows take one position each, the same on the text axes).
+    /// </remarks>
     public GenerationRequest WithAudio(GenerationRequest request, IReadOnlyList<AudioBuffer> recordings)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -138,9 +149,9 @@ public sealed class AudioPrompts : IMediaEncoder, IDisposable
             return request;
         }
 
-        if (!request.PromptPositions.IsEmpty || !request.PromptMediaWeights.IsEmpty || (!CausalRows && !request.PromptLookahead.IsEmpty))
+        if (!request.PromptMediaWeights.IsEmpty || (!CausalRows && !request.PromptLookahead.IsEmpty))
         {
-            throw new NotSupportedException("Audio prompts do not combine with per-row positions, media weights or lookahead.");
+            throw new NotSupportedException("Audio prompts do not combine with media weights or lookahead.");
         }
 
         var tokens = request.PromptTokens.Span;
@@ -164,6 +175,16 @@ public sealed class AudioPrompts : IMediaEncoder, IDisposable
         // Causal audio rows: the earlier lookahead (explicit, or each media's rows seeing the rest of its span) per output row.
         var oldLookahead = CausalRows ? LookaheadOf(request) : null;
         var lookahead = CausalRows ? new List<int>(output.Capacity) : null;
+        // Per-row positions (M-RoPE): [rows, axes]; the output's are built alongside the tokens.
+        var oldPositions = request.PromptPositions.IsEmpty ? null : request.PromptPositions.ToArray();
+        int axes = oldPositions is null ? 0 : oldPositions.Length / Math.Max(1, tokens.Length);
+        if (oldPositions is not null && oldPositions.Length != axes * tokens.Length)
+        {
+            throw new ArgumentException("The prompt positions do not cover the prompt tokens.", nameof(request));
+        }
+
+        var positions = oldPositions is null ? null : new List<int>(output.Capacity * axes);
+        var shift = new int[axes];
         var media = new List<PromptMedia>();
         var existing = request.PromptMedia.OrderBy(m => m.Start).ToList();
         int nextExisting = 0;
@@ -172,7 +193,7 @@ public sealed class AudioPrompts : IMediaEncoder, IDisposable
         {
             int end = k < markers.Count ? markers[k] : tokens.Length;
             // Media before this marker keep their rows, shifted by what the earlier recordings added.
-            int shift = output.Count - at;
+            int rowShift = output.Count - at;
             while (nextExisting < existing.Count && existing[nextExisting].Start < end)
             {
                 var m = existing[nextExisting++];
@@ -181,13 +202,17 @@ public sealed class AudioPrompts : IMediaEncoder, IDisposable
                     throw new ArgumentException("An audio placeholder lies inside the rows of another media content.", nameof(request));
                 }
 
-                media.Add(m with { Start = m.Start + shift });
+                media.Add(m with { Start = m.Start + rowShift });
             }
 
             for (int i = at; i < end; i++)
             {
                 output.Add(tokens[i]);
                 lookahead?.Add(oldLookahead![i]);
+                for (int a = 0; a < axes; a++)
+                {
+                    positions!.Add(oldPositions![(i * axes) + a] + shift[a]);
+                }
             }
 
             if (k == markers.Count)
@@ -197,6 +222,7 @@ public sealed class AudioPrompts : IMediaEncoder, IDisposable
 
             var recording = prepared[k];
             int first = 0;
+            int groupStart = output.Count;
             foreach (int rows in Groups(recording.Rows))
             {
                 output.Add(_startId);
@@ -211,6 +237,24 @@ public sealed class AudioPrompts : IMediaEncoder, IDisposable
             }
 
             at = end + _marker.Length;
+            if (positions is not null)
+            {
+                // The group's rows step like the marker's tokens from its first one; later rows move by the rows added.
+                int added = output.Count - groupStart;
+                for (int r = 0; r < added; r++)
+                {
+                    for (int a = 0; a < axes; a++)
+                    {
+                        positions.Add(oldPositions![(end * axes) + a] + shift[a] + (r * StepOf(oldPositions, end, a, axes)));
+                    }
+                }
+
+                for (int a = 0; a < axes; a++)
+                {
+                    shift[a] += (added - _marker.Length) * StepOf(oldPositions!, end, a, axes);
+                }
+            }
+
             while (lookahead is not null && lookahead.Count < output.Count)
             {
                 lookahead.Add(0);
@@ -218,8 +262,21 @@ public sealed class AudioPrompts : IMediaEncoder, IDisposable
         }
 
         var result = request with { PromptTokens = output.ToArray(), PromptMedia = media };
+        if (positions is not null)
+        {
+            result = result with { PromptPositions = positions.ToArray(), NextPosition = (request.NextPosition ?? tokens.Length) + shift[0] };
+        }
+
         return lookahead is null ? result : result with { PromptLookahead = lookahead.ToArray() };
     }
+
+    /// <summary>
+    /// How a position axis steps over the marker at <paramref name="row"/>: as from its first to its second token, or for a single-token marker 1 on the axes
+    /// that carry the row's text position (equal to the first axis) and 0 on the others.
+    /// </summary>
+    private int StepOf(int[] positions, int row, int axis, int axes)
+        => _marker.Length > 1 ? positions[((row + 1) * axes) + axis] - positions[(row * axes) + axis]
+            : positions[(row * axes) + axis] == positions[row * axes] ? 1 : 0;
 
     /// <summary>
     /// The lookahead of every prompt row of a request before its audio is expanded: its explicit <see cref="GenerationRequest.PromptLookahead"/>, else the
