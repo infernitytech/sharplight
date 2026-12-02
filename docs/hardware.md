@@ -26,6 +26,7 @@ other devices, and the CPU always remains.
 | Feature | Provider mechanism | Without it |
 |---|---|---|
 | `matrix_f16`, `matrix_bf16`, `matrix_int8`, `matrix_fp8`, `matrix_workgroup` | Vulkan cooperative matrices (KHR, NV2), CUDA `mma.sync`, Metal simdgroup matrices (`matrix_f16_8x8`) | SIMT GEMMs and attention |
+| `matrix_tensor_ops` | Metal 4 `mpp::tensor_ops::matmul2d` on the matrix units of Apple GPU family 10 (M5 / M6, macOS 26+) | the prefill GEMM's simdgroup-matrix products (#717) |
 | `fp16`, `bf16`, `fp8` | native 16/8-bit float arithmetic | f32 arithmetic on unpacked values |
 | `int_dot` | packed int8 dot products | scalar int8 products |
 | `subgroup_sum_tree` | explicit transposed subgroup sums in split-K matvecs (NVIDIA Blackwell on Vulkan) | one subgroup add per value |

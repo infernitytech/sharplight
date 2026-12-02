@@ -68,6 +68,25 @@ public sealed class KnownFamilyProfileTests
     }
 
     [Theory]
+    [InlineData("apple7", "26", false)]
+    [InlineData("apple9", "27.1", false)]
+    [InlineData("apple10", "15.4", false)]
+    [InlineData("apple10", "26", true)]
+    public void TensorOpsNeedMetal4AndAFamilyWithMatrixUnits(string id, string driver, bool tensorOps)
+    {
+        // Metal 4 tensor operations (matmul2d) beat simdgroup matrices only on the matrix units of GPU family 10 (M5 / M6), and the
+        // headers need macOS 26; such profiles get their own code tier (gemm_sg multiplies on matmul2d there).
+        var provider = new MetalProvider();
+        var profile = provider.CreateKnownProfile(id, new KnownDeviceOptions { Driver = driver });
+
+        Assert.Equal(tensorOps, profile.Features.Contains(DeviceFeatures.MatrixTensorOps));
+        Assert.Equal(tensorOps.ToString(), profile.Properties["tensor_ops"]);
+        using var device = new MetalProfileDevice(profile, new DeviceOptions());
+        using var plain = new MetalProfileDevice(provider.CreateKnownProfile(id), new DeviceOptions());
+        Assert.Equal(tensorOps, Assert.Single(device.ArtifactTargets).ToString() != Assert.Single(plain.ArtifactTargets).ToString());
+    }
+
+    [Theory]
     [InlineData("apple6", null, null)]
     [InlineData("m1", null, null)]
     [InlineData("apple7", "12.7", null)]
@@ -88,7 +107,8 @@ public sealed class KnownFamilyProfileTests
     [Fact]
     public void FamiliesShareOneCodeTier()
     {
-        // MSL precompiled for one family serves every Apple-silicon Mac: the code tier descriptor (what stored sets are matched on) is the same.
+        // MSL precompiled for one family serves every Apple-silicon Mac: the code tier descriptor (what stored sets are matched on) is the same
+        // (at the default macOS 13; from macOS 26 on family 10 adds matrix_tensor_ops, TensorOpsNeedMetal4AndAFamilyWithMatrixUnits).
         var provider = new MetalProvider();
         var descriptors = provider.KnownDevices.Select(d =>
         {
@@ -110,7 +130,9 @@ public sealed class KnownFamilyProfileTests
         var family = MetalKnownFamilies.All.FirstOrDefault(f => f.Generation == generation);
         Assert.SkipWhen(family is null, $"{liveProfile.Name} is not an Apple-silicon family the catalog lists (apple_family {generation}).");
 
-        var known = provider.CreateKnownProfile(family!.Id);
+        // The live OS version: from macOS 26 on, family 10 has Metal 4 tensor operations (a code tier of its own).
+        var os = Environment.OSVersion.Version;
+        var known = provider.CreateKnownProfile(family!.Id, new KnownDeviceOptions { Driver = $"{os.Major}.{os.Minor}" });
 
         Assert.Equal(liveProfile.CodeTarget, known.CodeTarget);
         Assert.Equal(liveProfile.SubgroupSize, known.SubgroupSize);
@@ -118,7 +140,7 @@ public sealed class KnownFamilyProfileTests
         Assert.Equal(liveProfile.Features, known.Features);
         Assert.Equal(liveProfile.SubmissionBudgetMs, known.SubmissionBudgetMs);
         Assert.Equal(liveProfile.ConcurrentWorkgroups, known.ConcurrentWorkgroups);
-        foreach (var key in new[] { "apple_family", "metal3", "mac2", "argument_buffers_tier", "unified_memory", "max_shared_memory", "max_threads_per_threadgroup", "subgroup_size" })
+        foreach (var key in new[] { "apple_family", "metal3", "metal4", "tensor_ops", "mac2", "argument_buffers_tier", "unified_memory", "max_shared_memory", "max_threads_per_threadgroup", "subgroup_size" })
         {
             Assert.Equal(liveProfile.Properties[key], known.Properties[key]);
         }
