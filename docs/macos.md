@@ -1166,7 +1166,7 @@ two-stage contract ([model-format.md](model-format.md#two-stage-precompilation))
   `newLibraryWithData` instead of `newLibraryWithSource`, then looks the pipeline up in the archive. Before #648 every load compiled
   the MSL first, and the archive only saved the back end: a customer measured 15.3 s for a Gemma 4 12B `.slm` in a new program
   even though all 148 pipelines came from the archive. A refused metallib (counted in `RejectedMetallibs`; e.g. an OS that cannot
-  read the AIR) falls back to the MSL. `SHARPLIGHT_LOAD_TIMING=1` prints `libraries from metallibs`. The metallib path itself is still unmeasured: the Mac
+  read the AIR) falls back to the MSL. `SHARPLIGHT_LOAD_TIMING=1` (`TaskLoadOptions.LoadTiming`) prints `libraries from metallibs`. The metallib path itself is still unmeasured: the Mac
   mini has no Metal toolchain (see "Measured on the Mac mini" below); `PrecompiledMetallibsReplaceTheSourceCompileAtLoad` checks it
   where one is installed and skips with "No metallibs: ..." elsewhere.
 - **Where metallibs come from.** Only Apple's offline compiler (`xcrun metal` + `metallib`) writes AIR. It comes with Xcode, or
@@ -1363,7 +1363,7 @@ large reads; each file was evicted from the page cache with `msync(MS_INVALIDATE
   first, because APFS then hands out small extents and the copy is fragmented again. A process warns once per file (until its length or write
   time changes), so a long-running host or Studio does not repeat it on every load. The Llama file above:
   ~511k pieces of 9 KiB, 41 ms for its first GiB. The CLI prints it on stderr, hosting logs it as a warning (`HostedLoadWarnings` when no load
-  log is configured), Studio writes it to its log. `SHARPLIGHT_FRAGMENTATION_CHECK=0` turns it off; `ModelFileFragmentation.Measure(path)` /
+  log is configured), Studio writes it to its log. `SHARPLIGHT_FRAGMENTATION_CHECK=0` (`TaskLoadOptions.FragmentationCheck`) turns it off; `ModelFileFragmentation.Measure(path)` /
   `FindFragmented(path)` are public for tools. Studio (#946) also checks its library in the background: fragmented models get a badge, a load
   banner and a notice in the package inspector, with *Defragment (copy)*, a preallocated stream copy renamed over the original (docs/studio.md
   "Fragmented files"). .NET's `File.Copy` clones on APFS (0 ms, the same 581,235 extents), so the copy must be a stream copy; the stream copy of
@@ -1392,7 +1392,7 @@ large reads; each file was evicted from the page cache with `msync(MS_INVALIDATE
   8 MiB piece of the CPU segments' mapped weights is read through its file (`IWeightSource.TryGetFileRange`; ranges that continue each
   other are joined) and then touched, cached pieces only touched, four threads. The shared steps are `Runtime/MappedFileReads.cs` in
   Core, compiled into Sharplight.Metal as linked source. It runs from 256 MiB on. `SHARPLIGHT_LOAD_TIMING=1` prints
-  `[load] weight warm-up: N MB in T ms (file reads, MB/s)`, or why it was skipped or cut; `SHARPLIGHT_WEIGHT_WARMUP=0` turns it off.
+  `[load] weight warm-up: N MB in T ms (file reads, MB/s)`, or why it was skipped or cut; `SHARPLIGHT_WEIGHT_WARMUP=0` (`TaskLoadOptions.WeightWarmup`) turns it off.
   Cold runs (`sharplight <model> --provider cpu -p hi -n 1`, file evicted first, other agents' processes on the machine):
 
   | Model (cold, CPU) | Warm-up off: total / prompt | Warm-up on: total / prompt | Warm-up |
