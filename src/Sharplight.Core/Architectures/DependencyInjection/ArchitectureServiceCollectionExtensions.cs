@@ -90,6 +90,7 @@ public static class ArchitectureServiceCollectionExtensions
                 .AddModelAdapter<MoshiAdapter>()
                 .AddTaskClientFactory<MoshiConversationFactory>()
                 .AddTaskClientFactory<MoshiSpeechRecognizerFactory>()
+                .AddTaskClientFactory<MoshiSpeechSynthesizerFactory>()
                 .AddModelAdapter<PocketTtsAdapter>()
                 .AddTaskClientFactory<PocketTtsSynthesizerFactory>()
                 .AddModelAdapter<VibeVoiceAdapter>()

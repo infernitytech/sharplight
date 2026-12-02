@@ -6801,3 +6801,50 @@ The tiny folder `~/models/hf/tiny-random-qwen2_5-omni-speech` (the #869 tiny thi
 `models/tiny-random-qwen2_5-omni-speech-issue-870.tar.gz` (into `~/models/hf`), the 3B references `refs/qwen25-omni-3b-token2wav-refs-issue-870.tar.gz`
 (into `~/models/hf/Qwen2.5-Omni-3B`). Not done: the talker (#1028), the conversation (thinker → talker → token2wav as `ISpeechConversation`, chat audio
 output, streaming; #1029; catalog entry there), GPU rows (#1030).
+
+### 45.3 Kyutai delayed-streams TTS (2026-12-02, issue #930)
+
+**Kyutai TTS** (`kyutai/tts-1.6b-en_fr`, CC-BY-4.0: 16 layers of width 2048 (16 heads of 128), English and French) is the moshi package's `LMModel` with a fuser: 33 streams
+(text and 32 Mimi codebooks, delays `[0, 0, 2 × 31]`), the depformer predicts all 32 codebooks (`dep_q` = `n_q`), and the audio trails the text by `tts_config.audio_delay`
+(1.28 s = 16 frames). The release's `config.json` (`model_type` `tts`) adds what #875 rejected; `MoshiImporter` now maps it:
+- conditioners: the look-up tables `control` (`ok`) and `cfg` (CFG distilled into a condition: values 1.0 to 4.0 in steps of 0.5) are summed into every step's input
+  (`embed` → `output_proj`, or `learnt_padding` for no value; `moshi.conditions.{name}.{embed.weight,proj.weight,padding}`); the tensor condition `speaker_wavs`
+  (width 512, the voice) is the cross-attention source: 5 speaker slots of the voice's frames (the voice in slot 0, `learnt_padding` in the others) through
+  `output_proj`, plus sinusoidal positions (`cross_attention_pos_emb`, scale 1);
+- cross-attention in every temporal layer after self-attention (LayerNorm `norm_cross` with bias, eps 1e-5; fused `in_proj_weight` → `layers.{i}.cross_attention.{q,k,v}`);
+- the second text stream (`demux_second_stream`): text inputs are `(second + 1) · 8001 + first`; both tokens go through the same table and their own projection
+  (`text_emb.out1` / `out2`, also `depformer_text_emb`; its unused `low_rank` is dropped, as the package skips it when demuxing);
+- the depformer's weight schedule (`depformer_weights_per_step_schedule`: 32 steps on 11 weight sets: 0..7, then 8, 9 and 10 for 8 steps each; `depformer_in` and the
+  layers by set, `depth.{set}.`) and low-rank codebook embeddings (`depformer_emb.{k}.low_rank`, 128 → 1024: `depth.{k}.embedding.up.weight`);
+- voices: kyutai/tts-voices' `*.safetensors` (`speaker_wavs` [1, 512, 125]) under the release folder's `voices/` (any depth) become attachments
+  `voices/{path without .1e68beda@240.safetensors}.f32` (the package's voice names, e.g. `expresso/ex03-ex01_happy_001_channel1_334s.wav`); they travel in the `.slm`.
+
+`MoshiAdapter` builds a `speech-synthesis` model for it: the temporal step `moshi.tts_step` (`MoshiTtsGraph`: host-composed rows of the codebook embeddings and the summed
+conditions, the two text rows through `out1` / `out2`, rotary self-attention over a KV cache with the package's `context` (500) as window, cross-attention whose keys and
+values are projected into states at the first step as Dia does; 2048 frames per generation), the 32 depformer step graphs, the Mimi decoder and the tokenizer.
+`MoshiSpeechSynthesizer` (`ISpeechSynthesizer`) runs `TTSModel.simple_generate`'s path: `script_to_entries` (`MoshiTtsMachine.Entries`: `’`, `:` and parentheses
+replaced, words and `<break time="…s"/>` pauses, the main speaker's token before the first word, `padding_between` 1) and `StateMachine.process` (initial padding 2,
+max padding 8, the second stream two words ahead), `LMGen`'s stream delays and depformer, audio tokens zeroed until the audio delay, generation until the end step + 16 + 4
+(`final_padding`), and the Mimi decode from frame 16 with two frames dropped, cut at the end step. Sampling: `lm_gen_config` temperature 0.6 for text (top-k 25) and
+audio (top-k 250). `SpeechSynthesisOptions.GuidanceScale` picks the `cfg` value (default 2.0; others are rejected), `Voice` the voice (default
+`expresso/ex03-ex01_happy_001_channel1_334s.wav` when present). Texts longer than 200 words are spoken in several generations split at sentence ends; streaming yields
+every 25 frames (2 s). Not covered: the package's real CFG (models without the `cfg` condition, `cfg_coef` ≠ 1: the doubled batch, `cfg_is_no_text`,
+`cfg_is_masked_until`, the depformer's guided logits), audio-prefix voices (`kyutai/tts-0.75b-en-public`), multi-speaker scripts, multistream models and Hibiki.
+
+References: `tools/make-tiny-moshi-tts.py` (a tiny random model in the release's layout: widths 256 / 128, 2 layers each, context 24 so the window shows, the release's
+schedule, low rank 32, conditioners and second stream; Mimi from `stt-1b-en_fr`, the same checkpoint, and a random voice) and
+`tests/Sharplight.TextToSpeech.Tests/tools/make_moshi_tts_reference.py` (moshi 0.2.13, CPU, f32, `TTSModel.generate` sampling with seed 0, cfg 2.0: the conditions,
+per step the 33 inputs, text logits, temporal output, sampled and state-machine tokens, the depformer's inputs, tokens and first logits, the frames and the package's
+audio). On the Mac mini: `~/models/s2s/tiny-moshi-tts` with `tiny-moshi-tts-ref`. `MoshiTtsTests` (`SHARPLIGHT_MOSHI_TTS` / `_REF` for the real model):
+
+| check (tiny random, "Hello world, this is a test of the speech: one two three.", 130 steps) | CPU (Apple M6) |
+|---|---|
+| script entries (tokens, paddings) | identical |
+| summed conditions, voice cross-attention rows (relative RMS) | 9.1e-8, 2.4e-7 |
+| teacher forced with the package's sampled tokens: input tokens, depformer inputs, frames, end step, transcript | identical |
+| worst text logits / temporal output / depformer logits relative RMS | 2.4e-4 / 2.4e-4 / 3.5e-4 |
+| Mimi decode of the frames vs the package's audio | 2.6e-6 |
+| streamed vs whole synthesis, `.slm` round trip | equal |
+
+Artifact `models/tiny-moshi-tts-and-ref-issue-930.tar.gz` (into `~/models/s2s`; add the Mimi file as its description says). The real `kyutai/tts-1.6b-en_fr`, the
+CUDA / Vulkan rows and the catalog entry: #1040; Metal: #1041; real CFG, audio-prefix voices (`tts-0.75b-en-public`) and voice files by path: #1042.
