@@ -1,6 +1,8 @@
 using Sharplight.Architectures;
 using Sharplight.Audio;
 using Sharplight.Import.Gguf;
+using Sharplight.Import.HuggingFace;
+using Sharplight.Models;
 using Sharplight.Speech;
 
 namespace Sharplight.Vision.Tests;
@@ -104,5 +106,82 @@ public class MiniCpmoAudioTowerTests
                 owned.Dispose();
             }
         }
+    }
+
+    private static readonly string Hf26Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models/hf/MiniCPM-o-2_6-audio");
+
+    /// <summary>
+    /// MiniCPM-o 2.6 (#780): openbmb ships its audio tower only in the safetensors (<c>apm.*</c> + <c>audio_projection_layer.*</c>, bf16, pool step 2), which
+    /// <c>MiniCpmVResamplerHfMapping</c> maps onto the same tower. <c>~/models/hf/MiniCPM-o-2_6-audio</c>: config.json, a model.safetensors holding just
+    /// those tensors (byte ranges of the release's shard 4, ~650 MB), the 4.5 test wavs and <c>reference/</c> from <c>minicpmo_audio_reference.py</c> on that
+    /// folder (itself 8.6e-6 of 10.5 / 7.8e-5 of 30 from openbmb's remote code, <c>minicpmo_audio_remote_check.py</c>). The tower is built from the mapping's
+    /// audio part alone, as the full checkpoint is 17 GB.
+    /// </summary>
+    [Theory]
+    [InlineData("assistant_male_voice-16k", false)]
+    [InlineData("concat-32s-16k", false)]
+    [InlineData("indian-accent-16k", false)]
+    [InlineData("assistant_male_voice-16k", true)]
+    [InlineData("concat-32s-16k", true)]
+    public void Minicpmo26_audio_tower_from_the_safetensors_matches_the_reference(string clip, bool gpu)
+    {
+        string wav = Path.Combine(Hf26Dir, clip + ".wav");
+        string refDir = Path.Combine(Hf26Dir, "reference");
+        Assert.SkipUnless(File.Exists(Path.Combine(Hf26Dir, "model.safetensors")) && File.Exists(wav) && File.Exists(Path.Combine(refDir, clip + ".audio.f32")),
+            $"MiniCPM-o 2.6 audio tensors, {clip}.wav or its reference not available");
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(Path.Combine(refDir, clip + ".json")));
+        var r = doc.RootElement;
+        var expected = Env.ReadFloats(Path.Combine(refDir, clip + ".audio.f32"));
+        var src = OpenHfAudioTower(Hf26Dir);
+        try
+        {
+            var p = AudioTowerParameters.From(src)!;
+            Assert.Equal((24, 1024, 16, 80, 2, 50, 3000, 2), (p.Layers, p.Hidden, p.Heads, p.MelBins, p.PoolStep, p.AttentionChunkRows, p.WindowFrames, p.ConvCount));
+            var slot = gpu ? Env.Vulkan() : Env.Cpu();
+            Assert.SkipWhen(slot is null, "no GPU under test");
+            using var encoder = PooledWhisperAudioEncoder.Create(src, [slot!], TestContext.Current.CancellationToken);
+            var samples = WavFile.Read(wav).ToModelInput(encoder.SampleRate).Samples.ToArray();
+            Assert.Equal(r.GetProperty("samples").GetInt32(), samples.Length);
+            var mel = Env.ReadFloats(Path.Combine(refDir, clip + ".mel.f32"));
+            var (melAbs, _, _) = Env.Compare(encoder.FeatureRows(samples), mel);
+            Assert.True(melAbs < 1e-4, $"{clip}: log-mel features max |d| {melAbs}");
+            var rows = encoder.Encode(samples);
+            Assert.Equal(r.GetProperty("rows").GetInt32(), rows.Rows);
+            Assert.Equal(r.GetProperty("hidden").GetInt32(), rows.Width);
+            Assert.Equal(r.GetProperty("placeholder_groups").EnumerateArray().Select(e => e.GetInt32()), rows.Groups);
+            var (maxAbs, _, rms) = Env.Compare(rows.Values, expected);
+            float peak = expected.Max(MathF.Abs);
+            TestContext.Current.TestOutputHelper?.WriteLine($"{clip} ({(gpu ? "GPU" : "CPU")}): {rows.Rows} rows, max |d| {maxAbs:g3} of {peak:g3}, rms {rms:g3}");
+            Assert.True(maxAbs < (gpu ? 1e-2 : 1e-4) * peak, $"{clip}: max |d| {maxAbs} (peak {peak}, rms {rms})");
+        }
+        finally
+        {
+            foreach (var owned in src.OwnedResources)
+            {
+                owned.Dispose();
+            }
+        }
+    }
+
+    /// <summary>The audio part of a MiniCPM-o checkpoint folder as a model source (the keys, weights and filter bank the full import adds).</summary>
+    private static ModelSource OpenHfAudioTower(string dir)
+    {
+        using var config = HfConfig.Load(dir);
+        Assert.True(MiniCpmVResamplerHfMapping.HasAudio(config));
+        var checkpoint = SafetensorsCheckpoint.Open(dir);
+        var md = new Dictionary<string, object>(MiniCpmVResamplerHfMapping.AudioHyperParameters(config, "decoder"), StringComparer.Ordinal)
+        {
+            [CanonicalKeys.Architecture] = "decoder",
+        };
+        return new ModelSource
+        {
+            Format = "hf",
+            Architecture = "decoder",
+            Metadata = md,
+            Weights = MiniCpmVResamplerHfMapping.MapAudioWeights(checkpoint.Tensors),
+            Attachments = MiniCpmVResamplerHfMapping.AudioAttachments(config),
+            OwnedResources = [checkpoint],
+            Path = dir,
+        };
     }
 }
