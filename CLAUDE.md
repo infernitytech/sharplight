@@ -217,6 +217,13 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   DSpark (#512): `DflashDraftHead` with a Markov head (`WellKnown.DraftMarkovHead`; five more input columns, block rows carry the last
   observed position's taps); tiny drafter + Qwen3 target + numpy reference from `tools/mk_tiny_dspark.py` (needs `~/models/hf/Qwen3-0.6B`
   for the tokenizer and the llama.cpp checkout's converter), artifact `models/tiny-dspark-issue-512.tar.gz` (into `~/models`).
+  #558: anchor sampling (`dflash.sample_from_anchor`, GGUF default true as llama.cpp; `WellKnown.DraftSampleFromAnchor`: the pending row drafts,
+  n rows = n drafts), the confidence head (second logits column, `BlockDraftSpeculator.MinConfidence` / hosted `draftMinConfidence`) and d2t
+  (the chain reads `markov.w1_draft.weight` = w1 at the draft tokens, added by both importers via `DflashDraftHead.MarkovDraftRows`);
+  HF `Qwen3DSparkModel` / speculators `DSparkDraftModel` load through `DflashHfMapping` (`transformer_layer_config` is flattened by `HfConfig`).
+  Tiny case `DSPARK_VARIANT=anchor tools/mk_tiny_dspark.py` (reuses the existing target), artifact `models/tiny-dspark-anchor-issue-558.tar.gz`.
+  Real checkpoints on 68a2a82ba96a: `~/models/hf/dspark-real/` and their Q8_0 GGUFs in `~/models/gguf/dspark-real/` (convert with
+  `--target-model-dir ~/models/hf/Qwen3-0.6B`), target `~/models/gguf/Qwen3-8B/Qwen3-8B-Q8_0.gguf`.
   Kolibri 1.1 (#192, docs/model-support.md section 37): the reference is transformers main's native `kolibri1_1` (venv `~/venvs/kolibri11` on
   68a2a82ba96a) and llama.cpp PR 32891 (CPU build in `~/scratch/llama.cpp-k11`). Run `llamacpp_greedy` with `LLAMA_GREEDY_FA=0`: CPU flash
   attention rounds the queries to f16, which the NVFP4 key / value rounding amplifies. The sparse layers' `IndexerTopK` rows are

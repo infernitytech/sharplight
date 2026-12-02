@@ -97,4 +97,9 @@ public sealed class ChatModelOptions
     /// 0 for none. Takes precedence over <see cref="Speculator"/> for models that have a draft head; others fall back to it.
     /// </summary>
     public int MtpDraftTokens { get; set; }
+    /// <summary>
+    /// With <see cref="MtpDraftTokens"/>: the smallest confidence a draft of a block drafter with a confidence head (DSpark) needs; a proposal
+    /// ends before the first draft below it (<see cref="BlockDraftSpeculator.MinConfidence"/>, llama.cpp <c>--spec-draft-p-min</c>). 0: off.
+    /// </summary>
+    public float DraftMinConfidence { get; set; }
 }

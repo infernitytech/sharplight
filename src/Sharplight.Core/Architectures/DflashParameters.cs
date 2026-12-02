@@ -53,6 +53,22 @@ internal sealed class DflashParameters
             {
                 throw new InvalidDataException("dflash: the Markov head's target-feature mix needs its gated form (markov.joint.weight).");
             }
+
+            SampleFromAnchor = drafter.Arch("sample_from_anchor", false);
+            MarkovDraftRows = drafter.Weight(DflashDraftHead.MarkovDraftRowsWeight) is not null;
+            if (drafter.Weight("draft_to_target") is not null && !MarkovDraftRows)
+            {
+                throw new InvalidDataException($"dflash: a Markov head over a reduced vocabulary needs {DflashDraftHead.MarkovDraftRowsWeight} (markov.w1 at the draft tokens).");
+            }
+
+            if (drafter.Weight("confidence.weight") is { } conf)
+            {
+                Confidence = true;
+                if (conf.Shape[-1] != Hidden + MarkovRank || conf.Shape.Elements() != Hidden + MarkovRank)
+                {
+                    throw new InvalidDataException($"dflash: the confidence head reads {conf.Shape}, expected [1, {Hidden + MarkovRank}].");
+                }
+            }
         }
 
         if ((MarkovContext || drafter.Weight("layers.0.context.mix") is not null) && targetHidden != Hidden)
@@ -116,6 +132,16 @@ internal sealed class DflashParameters
     public bool MarkovJoint { get; }
     /// <summary>The gated head also reads a mix of the target features of the last committed token (<c>markov.context_mix</c>).</summary>
     public bool MarkovContext { get; }
+    /// <summary>The pending-token row is a prediction slot (<c>sample_from_anchor</c>, <see cref="WellKnown.DraftSampleFromAnchor"/>).</summary>
+    public bool SampleFromAnchor { get; }
+    /// <summary>The Markov head drafts over a reduced vocabulary and reads <see cref="DflashDraftHead.MarkovDraftRowsWeight"/> for its drafts.</summary>
+    public bool MarkovDraftRows { get; }
+    /// <summary>The Markov head has a confidence head (<c>confidence.{weight,bias}</c>, <see cref="WellKnown.DraftConfidence"/>).</summary>
+    public bool Confidence { get; }
+    /// <summary>
+    /// Block positions the Markov chain drafts: every row with <see cref="SampleFromAnchor"/>, else every row after the pending token.
+    /// </summary>
+    public int MarkovSteps => SampleFromAnchor ? BlockSize : BlockSize - 1;
     /// <summary>Mask embeddings per block position (<c>mask_embedding.weight</c> rows; 0: the mask token's embedding).</summary>
     public int MaskEmbeddings { get; }
     /// <summary>Every layer mixes the target features itself and has context K / V projections of its own (<c>layers.N.context.mix</c>).</summary>
