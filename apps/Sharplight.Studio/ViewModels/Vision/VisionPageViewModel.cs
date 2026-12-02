@@ -120,7 +120,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
         VisionMode.Depth => "Depth estimation: a depth map beside the image.",
         VisionMode.Segment => "Segmentation: run once (it starts from the middle of the image), then click the object (right click: not this) or draw a box around it; the mask follows.",
         VisionMode.Semantic => "Semantic segmentation: every pixel gets a class, shown as a colored overlay with a legend; background-removal models cut the subject out (PNG with transparency). Mask2Former models also give object instances with masks or panoptic segments (Output).",
-        VisionMode.Ocr => "Text recognition: the text the picture shows (a line of text works best).",
+        VisionMode.Ocr => "Text recognition: the text the picture shows (a line of text works best; page OCR models such as PaddleOCR find and mark every line).",
         VisionMode.Upscale => "Upscaling: the image enlarged by the model, with a slider to compare before and after; large images are cut into blended tiles.",
         _ => "Load an image model to choose what to do with a picture.",
     };
@@ -455,6 +455,10 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
                     var result = await lease.Client.RecognizeAsync(image, options.Recognition, token).ConfigureAwait(false);
                     file.Mode = "ocr";
                     file.Text = result.Text;
+                    // Page OCR models (PaddleOCR) locate each line: kept as boxes for the overlay, the confidence as score.
+                    var located = result.Regions.Where(region => region.Box is not null).ToList();
+                    file.Boxes = located.Count == 0 ? null : [.. located.Select((region, i) => new VisionBoxRecord(i, region.Text, region.Confidence ?? 1f,
+                        region.Box!.Value.X1, region.Box.Value.Y1, region.Box.Value.X2, region.Box.Value.Y2))];
                     break;
                 }
 
@@ -505,6 +509,11 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
             if (file.Mode == "detection")
             {
                 files[AnnotatedName] = ImageFiles.ToPng(Annotate(image, file.Boxes!, (float)threshold, objectMasks));
+                fileNames.Add(AnnotatedName);
+            }
+            else if (file.Mode == "ocr" && file.Boxes is { Count: > 0 })
+            {
+                files[AnnotatedName] = ImageFiles.ToPng(AnnotateText(image, file.Boxes));
                 fileNames.Add(AnnotatedName);
             }
             else if (file.Mode == "depth")
@@ -648,6 +657,20 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
         return annotator.ToImage();
     }
 
+    /// <summary>Draws the located lines of a page OCR result (their text as label) on a copy of the image.</summary>
+    /// <param name="image">The image.</param>
+    /// <param name="regions">The lines with their boxes.</param>
+    private static ImageInput AnnotateText(ImageInput image, IReadOnlyList<VisionBoxRecord> regions)
+    {
+        var annotator = new ImageAnnotator(image);
+        foreach (var region in regions)
+        {
+            annotator.DrawBox(new BoundingBox(region.X1, region.Y1, region.X2, region.Y2), region.ClassIndex, region.Label);
+        }
+
+        return annotator.ToImage();
+    }
+
     /// <summary>Stores a detection (or instance segmentation) in the result file; returns the objects' masks by index (all <see langword="null"/> for box detectors).</summary>
     private static IReadOnlyList<SegmentMask?> SetDetection(VisionResultFile file, ObjectDetection result, double threshold)
     {
@@ -771,6 +794,11 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
 
                     // A restored instance segmentation has no masks in memory: its stored image (drawn at the run's threshold) shows them.
                     main = image is not null && (file.Masked != true || objectMasks.Count > 0) ? ImageFiles.ToPng(Annotate(image, file.Boxes!, threshold, objectMasks)) : storedMain ?? (image is not null ? ImageFiles.ToPng(Annotate(image, file.Boxes!, threshold, [])) : null);
+                    break;
+                case "ocr" when file.Boxes is { Count: > 0 }:
+                    rows = [.. file.Boxes.Select(region => new VisionRowViewModel(region.Label, region.Score, $"{region.X1:0},{region.Y1:0} to {region.X2:0},{region.Y2:0}", region.ClassIndex))];
+                    hint = "Lines in reading order with the recognizer's confidence.";
+                    main = image is not null ? ImageFiles.ToPng(AnnotateText(image, file.Boxes)) : storedMain;
                     break;
                 case "depth":
                     main = image is not null ? imagePng ??= ImageFiles.ToPng(image) : null;

@@ -1,0 +1,376 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Sharplight.Architectures;
+using Sharplight.Models;
+using Sharplight.Tensors;
+
+namespace Sharplight.Import.HuggingFace;
+
+/// <summary>
+/// Weight mapping shared by the PP-OCR detector and recognizer: plain renames, batch norms folded into (transposed) convolutions and PP-LCNetV3's
+/// re-parameterizable layers folded into one convolution each. Every source tensor must be consumed (<see cref="Finish"/>).
+/// </summary>
+internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTensor> tensors, float eps)
+{
+    /// <summary>The default PP-LCNetV3 blocks (transformers' <c>PPLCNetV3Config</c>): kernel, input / output channels before scaling, stride, squeeze-and-excitation.</summary>
+    private static readonly object[][][] s_defaultBlocks =
+    [
+        [[3, 16, 32, 1, false]],
+        [[3, 32, 64, 2, false], [3, 64, 64, 1, false]],
+        [[3, 64, 128, 2, false], [3, 128, 128, 1, false]],
+        [[3, 128, 256, 2, false], [5, 256, 256, 1, false], [5, 256, 256, 1, false], [5, 256, 256, 1, false], [5, 256, 256, 1, false]],
+        [[5, 256, 512, 2, true], [5, 512, 512, 1, true], [5, 512, 512, 1, false], [5, 512, 512, 1, false]],
+    ];
+
+    private readonly HashSet<string> _consumed = new(StringComparer.Ordinal);
+    private readonly HfWeightCollector _collector = new();
+
+    /// <summary>Whether a source tensor has been mapped (as part of a fold).</summary>
+    public bool Consumed(string name) => _consumed.Contains(name) || name.EndsWith("num_batches_tracked", StringComparison.Ordinal);
+
+    /// <summary>A tensor under a new name, as F32 for vectors.</summary>
+    public void Plain(string name, string canonical)
+    {
+        var info = tensors[name].ToWeightInfo();
+        _collector.Add(info.Shape.Rank == 1 ? HfTransforms.Plain(info, canonical) : info.As(canonical));
+        _consumed.Add(name);
+    }
+
+    /// <summary>A convolution (<c>{conv}.weight</c>, optional <c>{conv}.bias</c>) with its batch norm folded in, as <c>{canonical}.weight</c> / <c>.bias</c>.</summary>
+    public void FoldConv(string conv, string norm, string canonical, bool reverseInputChannels = false)
+    {
+        var shape = tensors[conv + ".weight"].ToWeightInfo().Shape;
+        Use(conv + ".weight", conv + ".bias");
+        UseNorm(norm);
+        Add(canonical, shape, shape[0].Fixed, () =>
+        {
+            var w = Decode(conv + ".weight");
+            var (scale, shift) = Norm(norm);
+            var b = TryDecode(conv + ".bias");
+            int outputs = (int)shape[0].Fixed;
+            int inputs = (int)shape[1].Fixed;
+            int kernel = w.Length / outputs / inputs;
+            var weight = new float[w.Length];
+            for (int o = 0; o < outputs; o++)
+            {
+                for (int i = 0; i < inputs; i++)
+                {
+                    int from = reverseInputChannels ? inputs - 1 - i : i;
+                    for (int k = 0; k < kernel; k++)
+                    {
+                        weight[((o * inputs) + i) * kernel + k] = w[((o * inputs) + from) * kernel + k] * scale[o];
+                    }
+                }
+            }
+
+            return (weight, [.. shift.Select((s, o) => s + (b is null ? 0 : b[o] * scale[o]))]);
+        });
+    }
+
+    /// <summary>A transposed convolution (weight [in, out, kh, kw] and bias) with its batch norm folded in per output channel.</summary>
+    public void FoldTransposed(string conv, string norm, string canonical)
+    {
+        var shape = tensors[conv + ".weight"].ToWeightInfo().Shape;
+        Use(conv + ".weight", conv + ".bias");
+        UseNorm(norm);
+        Add(canonical, shape, shape[1].Fixed, () =>
+        {
+            var w = Decode(conv + ".weight");
+            var (scale, shift) = Norm(norm);
+            var b = TryDecode(conv + ".bias");
+            int inputs = (int)shape[0].Fixed;
+            int outputs = (int)shape[1].Fixed;
+            int kernel = w.Length / outputs / inputs;
+            var weight = new float[w.Length];
+            for (int i = 0; i < inputs; i++)
+            {
+                for (int o = 0; o < outputs; o++)
+                {
+                    for (int k = 0; k < kernel; k++)
+                    {
+                        int at = ((i * outputs) + o) * kernel + k;
+                        weight[at] = w[at] * scale[o];
+                    }
+                }
+            }
+
+            return (weight, [.. shift.Select((s, o) => s + (b is null ? 0 : b[o] * scale[o]))]);
+        });
+    }
+
+    /// <summary>
+    /// A PP-LCNetV3 backbone under <paramref name="source"/> (<c>convolution</c> stem, <c>blocks.{s}.layers.{l}</c>) as <see cref="PpLcNetV3Backbone"/> reads it;
+    /// nothing when the checkpoint has no such stem.
+    /// </summary>
+    public void LcNet(string source, string target, bool reverseStemChannels)
+    {
+        if (!tensors.ContainsKey(source + "convolution.convolution.weight"))
+        {
+            return;
+        }
+
+        FoldConv(source + "convolution.convolution", source + "convolution.normalization", target + "stem", reverseStemChannels);
+        foreach (var name in tensors.Keys.ToList())
+        {
+            if (Regex.Match(name, "^" + Regex.Escape(source) + @"blocks\.(\d+)\.layers\.(\d+)\.(depthwise|pointwise)_convolution\.lab\.scale$") is { Success: true } rep)
+            {
+                string layer = $"{target}blocks.{rep.Groups[1].Value}.{rep.Groups[2].Value}.";
+                FoldRep(name[..^".lab.scale".Length], layer + (rep.Groups[3].Value == "depthwise" ? "dw" : "pw"));
+            }
+            else if (Regex.Match(name, "^" + Regex.Escape(source) + @"blocks\.(\d+)\.layers\.(\d+)\.squeeze_excitation_module\.convolutions\.(\d+)\.(weight|bias)$") is { Success: true } se)
+            {
+                Plain(name, $"{target}blocks.{se.Groups[1].Value}.{se.Groups[2].Value}.se.{(se.Groups[3].Value == "0" ? 0 : 1)}.{se.Groups[4].Value}");
+            }
+        }
+    }
+
+    // A learnable rep layer: (Σ k x k branches + the 1 x 1 branch centred + the identity's norm on the diagonal) · lab.scale + lab.bias, each branch's norm
+    // folded; the activation's affine block as act_scale / act_bias.
+    private void FoldRep(string layer, string canonical)
+    {
+        var branches = tensors.Keys.Where(n => Regex.IsMatch(n, "^" + Regex.Escape(layer) + @"\.conv_symmetric\.\d+\.convolution\.weight$")).Order(StringComparer.Ordinal).ToList();
+        var shape = tensors[branches[0]].ToWeightInfo().Shape;
+        bool small = tensors.ContainsKey(layer + ".conv_small_symmetric.convolution.weight");
+        bool identity = tensors.ContainsKey(layer + ".identity.weight");
+        foreach (var branch in branches)
+        {
+            Use(branch);
+            UseNorm(branch[..^".convolution.weight".Length] + ".normalization");
+        }
+
+        if (small)
+        {
+            Use(layer + ".conv_small_symmetric.convolution.weight");
+            UseNorm(layer + ".conv_small_symmetric.normalization");
+        }
+
+        if (identity)
+        {
+            UseNorm(layer + ".identity");
+        }
+
+        Use(layer + ".lab.scale", layer + ".lab.bias");
+        Add(canonical, shape, shape[0].Fixed, () =>
+        {
+            int outputs = (int)shape[0].Fixed;
+            int perGroup = (int)shape[1].Fixed;
+            int kh = (int)shape[2].Fixed;
+            int kw = (int)shape[3].Fixed;
+            var weight = new float[outputs * perGroup * kh * kw];
+            var bias = new float[outputs];
+            void AddBranch(string conv, string norm, int bh, int bw)
+            {
+                var w = Decode(conv + ".weight");
+                var (scale, shift) = Norm(norm);
+                int dy = (kh - bh) / 2;
+                int dx = (kw - bw) / 2;
+                for (int o = 0; o < outputs; o++)
+                {
+                    bias[o] += shift[o];
+                    for (int i = 0; i < perGroup; i++)
+                    {
+                        for (int y = 0; y < bh; y++)
+                        {
+                            for (int x = 0; x < bw; x++)
+                            {
+                                weight[(((o * perGroup) + i) * kh + y + dy) * kw + x + dx] += w[(((o * perGroup) + i) * bh + y) * bw + x] * scale[o];
+                            }
+                        }
+                    }
+                }
+            }
+
+            foreach (var branch in branches)
+            {
+                string conv = branch[..^".weight".Length];
+                AddBranch(conv, conv[..^".convolution".Length] + ".normalization", kh, kw);
+            }
+
+            if (small)
+            {
+                AddBranch(layer + ".conv_small_symmetric.convolution", layer + ".conv_small_symmetric.normalization", 1, 1);
+            }
+
+            if (identity)
+            {
+                var (scale, shift) = Norm(layer + ".identity");
+                for (int o = 0; o < outputs; o++)
+                {
+                    bias[o] += shift[o];
+                    weight[(((o * perGroup) + (o % perGroup)) * kh + (kh / 2)) * kw + (kw / 2)] += scale[o];
+                }
+            }
+
+            float labScale = Decode(layer + ".lab.scale")[0];
+            float labBias = Decode(layer + ".lab.bias")[0];
+            return ([.. weight.Select(v => v * labScale)], [.. bias.Select(v => (v * labScale) + labBias)]);
+        });
+        if (tensors.ContainsKey(layer + ".act.lab.scale"))
+        {
+            Plain(layer + ".act.lab.scale", canonical + ".act_scale");
+            Plain(layer + ".act.lab.bias", canonical + ".act_bias");
+        }
+    }
+
+    /// <summary>The mapped weights; throws when a source tensor was not mapped.</summary>
+    public IReadOnlyDictionary<string, WeightInfo> Finish(string? modelType)
+    {
+        foreach (var name in tensors.Keys.Where(n => !Consumed(n)))
+        {
+            _collector.AddUnmapped(name);
+        }
+
+        _collector.ThrowIfUnmapped(modelType);
+        return _collector.Weights;
+    }
+
+    // The folded weight and bias, computed once when either is first read.
+    private void Add(string canonical, Shape shape, long outputs, Func<(float[] Weight, float[] Bias)> fold)
+    {
+        var folded = new Lazy<(float[] Weight, float[] Bias)>(fold);
+        _collector.Add(WeightInfo.Derived(canonical + ".weight", DataType.F32, shape, () => HfTransforms.EncodeF32(folded.Value.Weight)));
+        _collector.Add(WeightInfo.Derived(canonical + ".bias", DataType.F32, new Shape(outputs), () => HfTransforms.EncodeF32(folded.Value.Bias)));
+    }
+
+    private void Use(params string[] names) => _consumed.UnionWith(names);
+
+    private void UseNorm(string norm) => Use(norm + ".weight", norm + ".bias", norm + ".running_mean", norm + ".running_var");
+
+    // A batch norm as scale γ / √(σ² + ε) and shift β − μ · scale.
+    private (float[] Scale, float[] Shift) Norm(string norm)
+    {
+        var gamma = Decode(norm + ".weight");
+        var beta = Decode(norm + ".bias");
+        var mean = Decode(norm + ".running_mean");
+        var variance = Decode(norm + ".running_var");
+        var scale = gamma.Select((g, i) => g / MathF.Sqrt(variance[i] + eps)).ToArray();
+        return (scale, [.. beta.Select((b, i) => b - (mean[i] * scale[i]))]);
+    }
+
+    private float[] Decode(string name) => HfTransforms.DecodeF32(tensors[name].ToWeightInfo());
+
+    private float[]? TryDecode(string name) => tensors.ContainsKey(name) ? Decode(name) : null;
+
+    /// <summary>The backbone configuration of a PP-OCR checkpoint.</summary>
+    public static JsonElement? Backbone(HfConfig c) => c.Root.TryGetProperty("backbone_config", out var backbone) && backbone.ValueKind == JsonValueKind.Object ? backbone : null;
+
+    /// <summary>The PP-LCNetV3 layout (<see cref="PpLcNetV3Backbone.Format"/>) of a backbone configuration, transformers' default blocks when it lists none.</summary>
+    public static string LcNetLayout(JsonElement backbone)
+    {
+        var blocks = new List<List<PpLcNetV3Backbone.Layer>>();
+        if (backbone.TryGetProperty("block_configs", out var configured) && configured.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var block in configured.EnumerateArray())
+            {
+                blocks.Add([.. block.EnumerateArray().Select(layer => Layer(layer[3]))]);
+            }
+        }
+        else
+        {
+            blocks.AddRange(s_defaultBlocks.Select(block => block.Select(layer => new PpLcNetV3Backbone.Layer((int)layer[3], (int)layer[3], (int)layer[3] != 2)).ToList()));
+        }
+
+        return PpLcNetV3Backbone.Format(blocks);
+    }
+
+    // A layer's stride: an integer (stride 2 skips the depthwise activation in transformers' PPLCNetV3LearnableRepLayer) or [height, width].
+    private static PpLcNetV3Backbone.Layer Layer(JsonElement stride)
+        => stride.ValueKind == JsonValueKind.Array
+            ? new PpLcNetV3Backbone.Layer(stride[0].GetInt32(), stride[1].GetInt32(), true)
+            : new PpLcNetV3Backbone.Layer(stride.GetInt32(), stride.GetInt32(), stride.GetInt32() != 2);
+
+    /// <summary>A stride list of the HGNetV2 configuration as <c>HxW</c> items.</summary>
+    public static string Strides(JsonElement backbone, string property, string fallback)
+    {
+        if (!backbone.TryGetProperty(property, out var strides) || strides.ValueKind != JsonValueKind.Array)
+        {
+            return string.Join(',', fallback.Split(',').Select(s => $"{s}x{s}"));
+        }
+
+        return string.Join(',', strides.EnumerateArray().Select(s => s.ValueKind == JsonValueKind.Array
+            ? string.Create(CultureInfo.InvariantCulture, $"{s[0].GetInt32()}x{s[1].GetInt32()}")
+            : string.Create(CultureInfo.InvariantCulture, $"{s.GetInt32()}x{s.GetInt32()}")));
+    }
+
+    private static JsonElement? Preprocessor(string directory)
+    {
+        string path = Path.Combine(directory, "preprocessor_config.json");
+        return File.Exists(path) ? JsonDocument.Parse(File.ReadAllText(path)).RootElement : null;
+    }
+
+    /// <summary>An integer of <c>preprocessor_config.json</c>.</summary>
+    public static int? ProcessorInt(string directory, string key)
+        => Preprocessor(directory) is { } p && p.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : null;
+
+    /// <summary>A size entry (<c>size.height</c>) of <c>preprocessor_config.json</c>.</summary>
+    public static int? ProcessorSize(string directory, string key, string side)
+        => Preprocessor(directory) is { } p && p.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Object && v.TryGetProperty(side, out var s) ? s.GetInt32() : null;
+
+    /// <summary>The recognizer's character list (CTC class 0 is <c>blank</c>).</summary>
+    public static string[]? Characters(string directory)
+        => Preprocessor(directory) is { } p && p.TryGetProperty("character_list", out var list) && list.ValueKind == JsonValueKind.Array
+            ? [.. list.EnumerateArray().Select(c => c.GetString() ?? "")]
+            : null;
+
+    /// <summary>
+    /// The image processor (bilinear resize, rescale, normalization in RGB order) as JSON; the client sets the size per image. The mean and standard
+    /// deviation come from <c>preprocessor_config.json</c> when it lists them.
+    /// </summary>
+    public static string Processor(string directory, float[] mean, float[] std)
+    {
+        var p = Preprocessor(directory);
+        float[] Values(string key, float[] fallback) => p is { } config && config.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Array
+            ? [.. v.EnumerateArray().Select(x => (float)x.GetDouble())]
+            : fallback;
+        float rescale = p is { } c && c.TryGetProperty("rescale_factor", out var r) ? (float)r.GetDouble() : 1f / 255f;
+        var json = new JsonObject
+        {
+            ["resizeMode"] = "exact",
+            ["filter"] = "bilinear",
+            ["rescale"] = rescale,
+            ["mean"] = new JsonArray([.. Values("image_mean", mean).Select(v => (JsonNode?)JsonValue.Create(v))]),
+            ["std"] = new JsonArray([.. Values("image_std", std).Select(v => (JsonNode?)JsonValue.Create(v))]),
+        };
+        return json.ToJsonString();
+    }
+
+    /// <summary>
+    /// The recognizer folder beside a detector folder: the deepest path segment with <c>_det</c> gets <c>_rec</c>; in a Hugging Face cache
+    /// (<c>models--org--name_det/snapshots/hash</c>) any snapshot of the recognizer's repository.
+    /// </summary>
+    public static string? Sibling(string directory)
+    {
+        var full = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar);
+        var parts = full.Split(Path.DirectorySeparatorChar);
+        for (int i = parts.Length - 1; i >= 0; i--)
+        {
+            int at = parts[i].LastIndexOf("_det", StringComparison.OrdinalIgnoreCase);
+            if (at < 0)
+            {
+                continue;
+            }
+
+            var copy = (string[])parts.Clone();
+            copy[i] = string.Concat(parts[i].AsSpan(0, at), "_rec", parts[i].AsSpan(at + 4));
+            string candidate = string.Join(Path.DirectorySeparatorChar, copy);
+            if (File.Exists(Path.Combine(candidate, "config.json")))
+            {
+                return candidate;
+            }
+
+            if (i + 2 < parts.Length && parts[i + 1] == "snapshots")
+            {
+                string snapshots = string.Join(Path.DirectorySeparatorChar, copy[..(i + 2)]);
+                return Directory.Exists(snapshots)
+                    ? Directory.EnumerateDirectories(snapshots).Order(StringComparer.Ordinal).FirstOrDefault(d => File.Exists(Path.Combine(d, "config.json")))
+                    : null;
+            }
+
+            return null;
+        }
+
+        return null;
+    }
+}

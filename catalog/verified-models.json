@@ -33729,6 +33729,191 @@
       ]
     },
     {
+      "id": "pp-ocrv5-mobile",
+      "name": "PP-OCRv5 mobile (detection \u002B recognition)",
+      "kind": "ocr",
+      "family": "PP-OCR",
+      "architecture": "pp_ocr_det",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Baidu (PaddlePaddle)",
+        "countryOfOrigin": "CN",
+        "url": "https://github.com/PaddlePaddle/PaddleOCR"
+      },
+      "tags": [
+        "vision",
+        "ocr"
+      ],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 454959195,
+          "companions": [
+            "recognizer"
+          ],
+          "repository": "PaddlePaddle/PP-OCRv5_mobile_det_safetensors",
+          "revision": "c5041d225cf951ff06900ab81a3c7d543c45e2ad",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 423,
+              "gitOid": "255d9ffe0a59ac7f3a9ad19a06d5c8095ce440a4"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 14330820,
+              "sha256": "c49eea87d579f931c79bf29ac1ffb1b3166f86f6811b8e46b982bb66e3f0f287"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 719,
+              "gitOid": "2de716413ee09c81af719c6a6fcf0afd100103e7"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "recognizer",
+          "role": "text-recognizer",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "label": "PP-OCRv5 mobile recognizer",
+          "repository": "PaddlePaddle/PP-OCRv5_mobile_rec_safetensors",
+          "revision": "485a9a9781535ad477de3b1eea5f96a2e7300d8d",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1134,
+              "gitOid": "89e0d9a44747fa1708dbfb19dd99093e234ac0f0"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 31152668,
+              "sha256": "0bce74901be5dc8aef6d62a09eef40e46d9687fe7b087b37639e80f5d80219a3"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 203006,
+              "gitOid": "991eeccbed6db294f038dfb5edb8003c112828f4"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "transformers",
+        "summary": "page OCR on a synthetic page: same lines and texts as transformers\u0027 detector \u002B model-card crop \u002B recognizer pipeline; detector probability map within 2e-4, recognizer CTC ids equal and probabilities within 5e-5 (CPU)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "page OCR: DB text detection (boxes per line, reading order) and the SVTR / CTC recognizer (18383 characters: Chinese, English, Japanese, digits, symbols) through ITextRecognizer (TextRecognition.Regions with boxes and confidence); the recognizer alone reads one text line",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "repositories": "PaddlePaddle/PP-OCRv5_mobile_det_safetensors \u002B PP-OCRv5_mobile_rec_safetensors (\u0060text-recognizer\u0060 auxiliary)",
+            "task": "page OCR (text lines with boxes)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pp-ocrv5-server-rec",
+      "name": "PP-OCRv5 server recognizer",
+      "kind": "ocr",
+      "family": "PP-OCR",
+      "architecture": "pp_ocr_rec",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Baidu (PaddlePaddle)",
+        "countryOfOrigin": "CN",
+        "url": "https://github.com/PaddlePaddle/PaddleOCR"
+      },
+      "tags": [
+        "vision",
+        "ocr"
+      ],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 499761792,
+          "companions": [],
+          "repository": "PaddlePaddle/PP-OCRv5_server_rec_safetensors",
+          "revision": "542979d7cc3791732bb12af35313a6840952d79f",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 768,
+              "gitOid": "3eb42b76c9da799d4b5db185c7eae98ea49109dc"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 84442268,
+              "sha256": "da94c5dd42c88b00c44081942b157bee8eda9ccd0481dbd0af3824f6c241aa91"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 202967,
+              "gitOid": "1215557fcbe5e8b7d5967a7a3433120c95fe950c"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "CTC ids equal and probabilities within 5e-5 of transformers on 320 and 640 px lines (CPU)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "text-line recognizer (HGNetV2 \u002B SVTR, CTC); reads one line per image; also the recognizer of a page OCR pair when given as \u0060text-recognizer\u0060 auxiliary beside PP-OCRv5_mobile_det",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "repositories": "PaddlePaddle/PP-OCRv5_server_rec_safetensors",
+            "task": "text-line recognition"
+          }
+        }
+      ]
+    },
+    {
       "id": "omnivoice",
       "name": "OmniVoice",
       "kind": "speech-synthesis",
