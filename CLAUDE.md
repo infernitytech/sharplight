@@ -212,6 +212,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Tracking (#448, section 42 "Tracking"): `TrackQueries` → `SceneReconstruction.Tracks`; feature maps as an extra `reconstruct` output (dimension `tracking`),
   the loop on the host (`MultiViewTracking`), graph `track_update` per view / query count. Low-confidence tracks are chaotic (the authors' CPU and GPU runs
   differ by up to 16 px): compare confident tracks only. References `--queries`, artifact `models/vggt-track-reference-issue-448.tar.gz`.
+  Studio (#810): the 3D page's *Track points* (`ThreeDPageViewModel.PlaceTrackPoint`, `TrackDrawing`, `TrackPointsView`, `MeshViewer.Markers`); tests use
+  `Fakes/FakeSceneReconstructor` (an `ISceneReconstructor` returning `Tracks`).
 - Retrieval (#26, docs/model-support.md section 35): ColBERT (`multi-vector-embedding`, `IMultiVectorEmbedder`, also an `ITextReranker`) and
   SPLADE (`sparse-embedding`, `ISparseEmbedder`) on the encoder graphs; references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_retrieval_reference.py`
   (fedora-ws venv `~/venvs/retrieval`: torch, transformers, sentence-transformers 5.3, pylate 1.6), models in `~/models/hf/{colbertv2.0,
