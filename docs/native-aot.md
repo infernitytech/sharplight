@@ -264,7 +264,8 @@ First results (#812):
   79 s (36 %, the same share as win-x64's 73 of 203 s; 9950X 32 of 68 s). The whole "NativeAOT CLI" step took 3 min 44 s. The run
   took 40 min 41 s from creation (11:21:08) to completion (12:01:49 UTC), with no runner waits: the macOS `native` jobs and the
   osx-arm64 smoke job each started 3 s after they were created (11:25:01 and 11:32:11), and `build-test` ran from 11:34:35 to
-  12:01:49. The run before it (46857317863, e6a1a84f, without #899) waited about an hour in the queue for macOS runners.
+  12:01:49. The run before it (46857317863, e6a1a84f, without #899) waited 21-22 min for macOS runners (created 10:32:24,
+  started 10:53:24 / 10:54:08) and failed in "Style checks" at 11:01:12, so the macOS wait had dropped from 82 to ~21 to 0 min.
 
 ## Rules for library code
 
