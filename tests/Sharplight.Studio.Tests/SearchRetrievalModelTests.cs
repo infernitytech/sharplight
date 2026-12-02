@@ -363,6 +363,15 @@ public sealed class SearchRetrievalModelTests
     }
 
     [Fact]
+    public void PdfPageRenderer_RendersThePdfCheckPage()
+    {
+        // The page `sharplight-studio --pdf-check` renders in the published app (#720).
+        Assert.SkipUnless(PdfPageRenderer.IsAvailable, "PDFium is not available");
+        Assert.Null(PdfCheckCommand.RenderProblem(out int width, out int height));
+        Assert.Equal((417, 208), (width, height));
+    }
+
+    [Fact]
     public async Task AVisualModel_IndexesPdfPagesAsImages_WithTheirTextAndAThumbnail()
     {
         Assert.SkipUnless(PdfPageRenderer.IsAvailable, "PDFium is not available");
