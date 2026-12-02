@@ -570,6 +570,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Usable / Stale / OtherDevice with `ArtifactKeyMismatch` reasons), `LlmModel` / `TaskModel.LoadStatistics` (recorded by the internal
   `LoadStatisticsRecorder`, the progress receiver of every load and compile of the model: pass it, not `Options.Progress`, into new
   `CompileOptions` of a model), `IComputeDevice.CodeStatistics` (a new GPU provider fills it), `sharplight-convert artifacts` / `prune`.
+  Surfaced (#686) in Studio's inspector (*Artifacts* → *Check on this machine* / *Prune*: `IPrecompileService.CheckArtifactsAsync` /
+  `PruneArtifactSetsAsync`, `ArtifactsViewModel`), hosting (`LoadedModel.LoadStatistics` → `HostedModelStatus.LoadStatistics`; a new
+  `LoadedModel` subclass wrapping a model should override it) and the C API (`sharplight_model_get_load_statistics`).
 - Offline precompilation for GPUs that are not present (#34): CUDA profiles of known models come from `CudaKnownGpus`
   (`sharplight-convert precompile x.slm --profile cuda:rtx-4090`, `profile --known`/`--list`). The PTX a load asks for depends on the SM
   count, so a new model needs its exact `cuDeviceGetName` name and SM count; `KnownGpuProfileTests` (GPU-gated) checks a live GPU's entry.
@@ -831,6 +834,16 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `_cancellation`: `TaskLoadOptions.CancellationToken` linked with the token given to `Load`) goes into every `CompileOptions` the model builds;
   a new compile path of a loaded model must pass it too (`PlacementFor`, `VisionEncoder.Create`, `PackedBatchRunner.Compile`). `ModelHost` keeps one
   `CancellationTokenSource` per load (`CancelLoad`, unload while loading, dispose); a cancelled load ends `Unloaded` with `ModelLoadCanceledException`.
+  Kernel compiles take the load's token too (#682: `SlangCompiler.Compile` / `CompileLibrary` / `CompileCuda` overloads with a token, the lowering
+  passes `_opt.Compile.CancellationToken`): a queued Slang job is skipped when every request for its kernel was cancelled before it started
+  (`CompiledKernel.AddInterest` / `TryStart`; faults with `OperationCanceledException`, leaves `_memCache`, so the next request queues it again).
+  #647: request tokens cancel lazy compiles through `TaskModel.CompileComponent(..., CancellationToken)` / `Compile(..., CancellationToken)`
+  (the request is detached once the compile returns, so cached graphs stay usable); a new client compile on a request path must pass its token.
+  Segment constructors take kernels synchronously (state-reset launches): call `KernelLaunch.WaitForKernels(launches, options.CancellationToken)`
+  before such launches, or a cancelled cold load waits for every queued Slang / NVRTC compile (CUDA Qwen3-0.6B: 14.5 s -> 0.12 s,
+  `LoadProgressRealTests.CancelDuringKernelCompile_EndsTheLoadPromptly` with `SHARPLIGHT_COMPILATION_CACHE=off CUDA_CACHE_DISABLE=1`).
+  `ModelHost` cancels set `LoadCancelRequested` under the gate and `DoLoad` checks it before publishing; `LoadAsync`'s token cancels a load
+  only its caller still waits for, a request's token never does.
 - Split-K variants (#479): a loop that probes row counts for (tile height, split) pairs must visit every tile count of every height, or a row
   count below the compiled maximum has a reduction but no partial GEMM and sums stale scratch. The splits depend on the compute units, so
   it shows on one GPU only; `SplitKVariantTests` lowers for several unit counts without a device. Symptom: `SHARPLIGHT_VK_LIST_LAUNCHES=1` lists
@@ -1036,6 +1049,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   on those OSes, `C_API_LIB=<package>/lib` tests a package instead of publishing). Distribution (#665, c-api.md "Distribution"): `c-api.yml`
   builds each RID on its runner, `packaging/c-api/package.sh` lays out `sharplight-c-<version>-<rid>` and refuses unlisted publish files (add a
   new native dependency there), `packaging/c-api/Sharplight.Native.Package.csproj` packs the NuGet `Sharplight.Native` (not in the solution);
+  RIDs linux-x64 / linux-arm64 / osx-arm64 / win-x64 / win-arm64. Linux links against .NET's glibc 2.27 sysroot (#697): `AOT_SYSROOT=$(python3 -I
+  tools/aot-check/sysroot.py <rid> <dir>)` for `publish.sh` (needs clang + lld; no Docker, fetches only the image's sysroot layer), package.sh's
+  `GLIBC_MAX` is 2.34 (Slang's floor; without the sysroot ubuntu-24.04 needs 2.38 for `fmod` / `fmodf`, #696). First CI run (#696): Windows'
+  import library comes from `bin/.../native/` via the csproj's `PublishImportLibrary`, Slang's `libslang-glslang.dylib` is a Mach-O bundle;
+  passing package steps put their report into the `aot-step` notice;
   samples in `samples/c-api` (C, Rust without crates);
   on fedora-blackwell set `VK_DRIVER_FILES=.../lvp_icd.x86_64.json` unless the session has the GPU (Vulkan sees it regardless of CUDA's mask).
   No ICU (#646, docs/native-aot.md "Globalization (ICU)"): `string.Normalize` is a silent no-op under `InvariantGlobalization`; normalize
@@ -1065,6 +1083,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Exposed where loads are configured (#497): hosting JSON `matrixPrecision` / `expertReadDepth` / `expertPredictionLayers` (defaults and
   per model) and host `cpuThreads`, CLI `--matrix-precision` / `--expert-read-depth` / `--expert-predict` / `--threads` / `--segment-timing`
   (`RuntimeOptionSet`), Studio's load panel and *Settings > Engine > CPU threads*; a new typed load option belongs in all three.
+  `AdapterOptions.PackageGraphs` too (#688): hosting `packageGraphs`, CLI `--package-graphs` / serve key `package-graphs`, Studio
+  *Package graphs* (`.slm` only).
   A/B runs: `--toggle NAME=VALUE` (CLI and every bench tool, `bench/Shared/BenchToggles.cs`).
   Coordinators send their toggles to segment workers (#494); list a switch that describes one machine (paths, devices, limits) in `FeatureTogglesCodec`.
 

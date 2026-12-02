@@ -146,15 +146,15 @@ internal sealed class QuantizeCommand(SampleRuntime runtime)
         command.Options.Add(_keepArtifacts);
         command.Options.Add(_dryRun);
         command.Options.Add(_list);
-        command.SetAction(CommandRunner.Guard((parseResult, _) =>
+        command.SetAction(CommandRunner.Guard((parseResult, cancellationToken) =>
         {
-            Run(parseResult, Console.Out);
+            Run(parseResult, Console.Out, cancellationToken);
             return Task.FromResult(ExitCodes.Success);
         }));
         return command;
     }
 
-    private void Run(ParseResult parseResult, TextWriter output)
+    private void Run(ParseResult parseResult, TextWriter output, CancellationToken cancellationToken)
     {
         var path = PackageArgument.Require(parseResult.GetValue(_package)!);
         string typeName = parseResult.GetValue(_type)!;
@@ -206,7 +206,7 @@ internal sealed class QuantizeCommand(SampleRuntime runtime)
         else if (parseResult.GetValue(_calibrate) is { } text)
         {
             var (statistics, _) = ImportanceCalibration.Collect(runtime, path, text, parseResult.GetValue(_chunk), parseResult.GetValue(_chunks),
-                parseResult.GetValue(_processOutput), parseResult.GetValue(_threads), CalibrationOptions.DeviceOf(parseResult, _device), output);
+                parseResult.GetValue(_processOutput), parseResult.GetValue(_threads), CalibrationOptions.DeviceOf(parseResult, _device), output, cancellationToken);
             options.Importance = statistics.Entries.Values.Where(e => e.Counts.Any(c => c > 0)).ToDictionary(e => e.Weight, e => e.Importance(), StringComparer.Ordinal);
             output.WriteLine($"Importance matrix: {options.Importance.Count} entries from the calibration pass.");
         }

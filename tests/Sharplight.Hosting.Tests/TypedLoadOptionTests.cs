@@ -1,4 +1,5 @@
 using System.CommandLine;
+using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Samples;
 
@@ -48,6 +49,31 @@ public sealed class TypedLoadOptionTests
         Assert.Equal(12, target.CpuThreads);
     }
 
+    [Fact]
+    public void HostingJson_ReadsMergesAndWritesPackageGraphs()
+    {
+        Assert.Equal(PackageGraphs.Auto, HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelDefaults(), false).PackageGraphs);
+
+        var options = ModelHostingJson.Parse("""
+            {
+              "defaults": { "packageGraphs": "stored" },
+              "models": [
+                { "name": "a", "path": "/a.slm" },
+                { "name": "b", "path": "/b.slm", "packageGraphs": "Rebuild" },
+              ],
+            }
+            """);
+        Assert.Equal(PackageGraphs.Stored, HostedModelSettings.Resolve(options.Models[0], options.Defaults, false).PackageGraphs);
+        Assert.Equal(PackageGraphs.Rebuild, HostedModelSettings.Resolve(options.Models[1], options.Defaults, false).PackageGraphs);
+
+        var again = ModelHostingJson.Parse(ModelHostingJson.Serialize(options));
+        Assert.Equal(PackageGraphs.Stored, again.Defaults.PackageGraphs);
+        Assert.Null(again.Models[0].PackageGraphs);
+        Assert.Equal(PackageGraphs.Rebuild, again.Models[1].PackageGraphs);
+
+        Assert.ThrowsAny<Exception>(() => ModelHostingJson.Parse("""{ "defaults": { "packageGraphs": "sometimes" } }"""));
+    }
+
     [Theory]
     [InlineData("expertReadDepth", 0)]
     [InlineData("expertPredictionLayers", 3)]
@@ -77,11 +103,24 @@ public sealed class TypedLoadOptionTests
         Assert.Null(unset.ExpertReadDepth);
         Assert.Null(unset.ExpertPredictionLayers);
         Assert.False(unset.SegmentTiming);
+        Assert.Null(unset.PackageGraphs);
+    }
+
+    [Theory]
+    [InlineData("auto", PackageGraphs.Auto)]
+    [InlineData("stored", PackageGraphs.Stored)]
+    [InlineData("rebuild", PackageGraphs.Rebuild)]
+    public void CommandLine_ReadsPackageGraphs(string value, PackageGraphs expected)
+    {
+        var (options, result) = Parse("--package-graphs", value);
+        Assert.Empty(result.Errors);
+        Assert.Equal(expected, options.Read(result).PackageGraphs);
     }
 
     [Theory]
     [InlineData("--expert-predict", "3")]
     [InlineData("--matrix-precision", "tf32")]
+    [InlineData("--package-graphs", "always")]
     [InlineData("--threads", "0")]
     [InlineData("--expert-read-depth", "0")]
     public void CommandLine_RejectsInvalidValues(string option, string value)

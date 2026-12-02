@@ -239,17 +239,17 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var run = Plan(request, options ?? ImageGenerationOptions.Default);
-        var context = await Task.Run(() => Conditioning(request, run.Rows), cancellationToken).ConfigureAwait(false);
+        var context = await Task.Run(() => Conditioning(request, run.Rows, cancellationToken), cancellationToken).ConfigureAwait(false);
         bool imageConditioned = _conditionMode == DiffusionConfigKeys.ConditionImage;
         bool inpaintConditioned = _conditionMode == DiffusionConfigKeys.ConditionInpaint;
         // InstructPix2Pix starts from pure noise (its image enters as extra channels); an inpainting UNet at full strength does as well.
         bool startsFromImage = request.Image is not null && !imageConditioned && !(inpaintConditioned && request.Strength >= 1f);
         var reference = request.Image is null || !(startsFromImage || inpaintConditioned && request.Mask is not null)
             ? null
-            : await Task.Run(() => EncodeImage(request.Image, run), cancellationToken).ConfigureAwait(false);
+            : await Task.Run(() => EncodeImage(request.Image, run, cancellationToken: cancellationToken), cancellationToken).ConfigureAwait(false);
         var mask = request.Mask is null ? null : LatentMask(request.Mask, run);
-        var condition = _conditionMode is null ? null : await Task.Run(() => ConditionLatents(request, run, mask), cancellationToken).ConfigureAwait(false);
-        var references = run.References == 0 ? null : await Task.Run(() => EncodeReferences(request.ReferenceImages!, run), cancellationToken).ConfigureAwait(false);
+        var condition = _conditionMode is null ? null : await Task.Run(() => ConditionLatents(request, run, mask, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var references = run.References == 0 ? null : await Task.Run(() => EncodeReferences(request.ReferenceImages!, run, cancellationToken), cancellationToken).ConfigureAwait(false);
         var control = request.ControlImage is null ? null : ControlPixels(request.ControlImage, run);
         var images = new List<ImageInput>(run.Count);
         var timesteps = CreateSampler(run).Timesteps;
@@ -315,7 +315,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
                 cancellationToken.ThrowIfCancellationRequested();
                 int step = index;
                 var controlStep = control is null ? null : new ControlStep(control, ControlActive(run, index - start, evaluations - start) ? run.ControlScale : 0f);
-                var prediction = await Task.Run(() => Denoise(run, context, sampler, step, latents, references, condition, controlStep), cancellationToken).ConfigureAwait(false);
+                var prediction = await Task.Run(() => Denoise(run, context, sampler, step, latents, references, condition, controlStep, cancellationToken), cancellationToken).ConfigureAwait(false);
                 long imageSeed = seed;
                 long noiseStream = stream++;
                 sampler.Step(index, prediction, latents, () => LatentNoise.Draw(imageSeed, noiseStream, latents.Length));
@@ -326,12 +326,12 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
 
                 int done = image * perImage + index - start + 1;
                 bool preview = run.PreviewInterval > 0 && (_rgbFactors.Length > 0 || _tinyDecoder) && (index - start + 1) % run.PreviewInterval == 0;
-                yield return new ImageGenerationUpdate(done, total, Preview: preview ? Preview(sampler.PredictedOriginal ?? latents, run) : null);
+                yield return new ImageGenerationUpdate(done, total, Preview: preview ? Preview(sampler.PredictedOriginal ?? latents, run, cancellationToken) : null);
             }
 
             if (refiner is null)
             {
-                images.Add(await Task.Run(() => Decode(run, latents), cancellationToken).ConfigureAwait(false));
+                images.Add(await Task.Run(() => Decode(run, latents, cancellationToken: cancellationToken), cancellationToken).ConfigureAwait(false));
                 continue;
             }
 
@@ -407,7 +407,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
                 throw new ArgumentException($"The latents have {latents.Length} values; the refiner's {run.Width}x{run.Height} run needs {run.LatentSize}.", nameof(latents));
             }
 
-            var context = await Task.Run(() => Conditioning(prompts, run.Rows), cancellationToken).ConfigureAwait(false);
+            var context = await Task.Run(() => Conditioning(prompts, run.Rows, cancellationToken), cancellationToken).ConfigureAwait(false);
             var sampler = CreateSampler(run);
             int evaluations = sampler.Timesteps.Count;
             int first = evaluations - sampler.Timesteps.Count(t => t < cutoff);
@@ -417,15 +417,15 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 int step = index;
-                var prediction = await Task.Run(() => Denoise(run, context, sampler, step, state, null, null, null), cancellationToken).ConfigureAwait(false);
+                var prediction = await Task.Run(() => Denoise(run, context, sampler, step, state, null, null, null, cancellationToken), cancellationToken).ConfigureAwait(false);
                 long seed = run.Seed;
                 long noiseStream = stream++;
                 sampler.Step(index, prediction, state, () => LatentNoise.Draw(seed, noiseStream, state.Length));
                 bool preview = run.PreviewInterval > 0 && (_rgbFactors.Length > 0 || _tinyDecoder) && (index - first + 1) % run.PreviewInterval == 0;
-                yield return new ImageGenerationUpdate(before + index - first + 1, total, Preview: preview ? Preview(sampler.PredictedOriginal ?? state, run) : null);
+                yield return new ImageGenerationUpdate(before + index - first + 1, total, Preview: preview ? Preview(sampler.PredictedOriginal ?? state, run, cancellationToken) : null);
             }
 
-            var image = await Task.Run(() => Decode(run, state), cancellationToken).ConfigureAwait(false);
+            var image = await Task.Run(() => Decode(run, state, cancellationToken: cancellationToken), cancellationToken).ConfigureAwait(false);
             yield return new ImageGenerationUpdate(before + evaluations - first, total, new ImageGenerationResult([image], run.Seed));
         }
         finally
@@ -557,7 +557,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     /// The conditioning of a request, reused when the prompts are those of the previous request. Models that barely fit the device
     /// hold either the text encoders or the denoiser: the other components are released before encoding and the encoders after it.
     /// </summary>
-    private PromptConditioning Conditioning(ImageGenerationRequest request, int rows)
+    private PromptConditioning Conditioning(ImageGenerationRequest request, int rows, CancellationToken cancellationToken)
     {
         if (_lastConditioning is { } last && last.Prompt == request.Prompt && last.Negative == request.NegativePrompt && last.Rows == rows
             && (_vision is null || ReferenceEquals(last.Images, request.ReferenceImages)))
@@ -573,7 +573,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             }
         }
 
-        var conditioning = EncodePrompts(request, rows);
+        var conditioning = EncodePrompts(request, rows, cancellationToken);
         if (_releaseTextEncoders)
         {
             Release(DiffusionGraphs.TextEncode);
@@ -587,16 +587,16 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     }
 
     /// <summary>The text conditioning: the negative prompt's row first when guided, then the prompt's.</summary>
-    private PromptConditioning EncodePrompts(ImageGenerationRequest request, int rows)
+    private PromptConditioning EncodePrompts(ImageGenerationRequest request, int rows, CancellationToken cancellationToken)
     {
-        var pictures = request.ReferenceImages is { Count: > 0 } references && _vision is not null ? EncodePictures(references) : null;
-        var conditional = EncodePrompt(request.Prompt, pictures);
+        var pictures = request.ReferenceImages is { Count: > 0 } references && _vision is not null ? EncodePictures(references, cancellationToken) : null;
+        var conditional = EncodePrompt(request.Prompt, cancellationToken, pictures);
         if (rows == 1)
         {
             return conditional;
         }
 
-        var unconditional = request.NegativePrompt is null && _zeroEmptyNegative ? conditional.Zeros() : EncodePrompt(request.NegativePrompt ?? "", pictures);
+        var unconditional = request.NegativePrompt is null && _zeroEmptyNegative ? conditional.Zeros() : EncodePrompt(request.NegativePrompt ?? "", cancellationToken, pictures);
         // Image guidance (InstructPix2Pix): the instruction's row, then the negative prompt's twice (with and without the image).
         return rows == 3 ? conditional.Append(unconditional).Append(unconditional) : unconditional.Append(conditional);
     }
@@ -606,7 +606,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     /// T5 encoder has them), a third encoder's appended along the sequence when it says so (SD3's T5), and the pooled embeddings of all
     /// encoders concatenated in order (SDXL: the OpenCLIP one; FLUX: the CLIP one; SD3: CLIP-L then CLIP-G).
     /// </summary>
-    private PromptConditioning EncodePrompt(string prompt, ImagePrompt? pictures = null)
+    private PromptConditioning EncodePrompt(string prompt, CancellationToken cancellationToken, ImagePrompt? pictures = null)
     {
         if (prompt.Length == 0 && _emptyPrompt is not null)
         {
@@ -615,7 +615,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
 
         ImageRows? imageRows = null;
         var (tokens, length) = pictures is null ? PromptTokens(_tokenizer, _contextLength, prompt, _promptTemplate) : PictureTokens(prompt, pictures, out imageRows);
-        var (hidden, pooled) = RunTextEncoder(ModelComponentRoles.TextEncoder, DiffusionGraphs.TextEncode, tokens, length, imageRows);
+        var (hidden, pooled) = RunTextEncoder(ModelComponentRoles.TextEncoder, DiffusionGraphs.TextEncode, tokens, length, cancellationToken, imageRows);
         int rows = tokens.Length;
         if (_promptSkip > 0 && hidden is not null)
         {
@@ -643,7 +643,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
                 }
             }
 
-            var (secondHidden, secondPooled) = RunTextEncoder(_secondEncoderRole, DiffusionGraphs.TextEncode2, secondTokens, secondTokens.Length);
+            var (secondHidden, secondPooled) = RunTextEncoder(_secondEncoderRole, DiffusionGraphs.TextEncode2, secondTokens, secondTokens.Length, cancellationToken);
             (hidden, rows) = Join(hidden, rows, secondHidden, secondTokens.Length, sequence: false);
             pooled = Concat(pooled, secondPooled);
         }
@@ -651,7 +651,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         if (_thirdTokenizer is not null)
         {
             var (thirdTokens, thirdLength) = PromptTokens(_thirdTokenizer, _thirdContextLength, prompt);
-            var (thirdHidden, thirdPooled) = RunTextEncoder(DiffusionGraphs.ThirdTextEncoderRole, DiffusionGraphs.TextEncode3, thirdTokens, thirdLength);
+            var (thirdHidden, thirdPooled) = RunTextEncoder(DiffusionGraphs.ThirdTextEncoderRole, DiffusionGraphs.TextEncode3, thirdTokens, thirdLength, cancellationToken);
             (hidden, rows) = Join(hidden, rows, thirdHidden, thirdTokens.Length, _thirdJoinsSequence);
             pooled = Concat(pooled, thirdPooled);
         }
@@ -671,9 +671,9 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     /// The language model's view of the reference images (Qwen-Image-Edit): each image resized to <see cref="_conditionPixels"/> pixels (its
     /// aspect ratio kept, sides multiples of 32), preprocessed and run through the vision tower.
     /// </summary>
-    private ImagePrompt EncodePictures(IReadOnlyList<ImageInput> images)
+    private ImagePrompt EncodePictures(IReadOnlyList<ImageInput> images, CancellationToken cancellationToken)
     {
-        var encoder = VisionEncoder.FromCompiled(_model.Definition, Compiled(ModelComponentRoles.TextEncoder, WellKnown.VisionEncodeGraph, null),
+        var encoder = VisionEncoder.FromCompiled(_model.Definition, Compiled(ModelComponentRoles.TextEncoder, WellKnown.VisionEncodeGraph, null, cancellationToken),
             _contextLength - _promptSkip, new Qwen35Multimodal());
         var preprocessed = new List<PreprocessedImage>(images.Count);
         var embeddings = new List<float[]>(images.Count);
@@ -810,9 +810,9 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     }
 
     /// <summary>Runs a text graph on one padded prompt of <paramref name="length"/> tokens (the mask input, if any, marks them).</summary>
-    private (float[]? Hidden, float[]? Pooled) RunTextEncoder(string role, string graph, int[] tokens, int length, ImageRows? imageRows = null)
+    private (float[]? Hidden, float[]? Pooled) RunTextEncoder(string role, string graph, int[] tokens, int length, CancellationToken cancellationToken, ImageRows? imageRows = null)
     {
-        var encoder = Compiled(role, graph, null);
+        var encoder = Compiled(role, graph, null, cancellationToken);
         encoder.SetInput<int>(encoder.Graph.Inputs.Single(i => i.Name == DiffusionGraphs.Tokens), tokens);
         if (encoder.Graph.Inputs.FirstOrDefault(i => i.Name == "positions") is { } positionsInput)
         {
@@ -865,11 +865,11 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     }
 
     private float[] Denoise(DiffusionRun run, PromptConditioning conditioning, DiffusionSampler sampler, int index, float[] latents, float[]? references, float[]? condition,
-        ControlStep? control)
+        ControlStep? control, CancellationToken cancellationToken)
     {
         var denoiser = control is null
-            ? Compiled(ModelComponentRoles.Denoiser, DiffusionGraphs.Denoise, run.Dimensions)
-            : Compiled(DiffusionGraphs.ControlNetRole, DiffusionGraphs.DenoiseControl, run.Dimensions);
+            ? Compiled(ModelComponentRoles.Denoiser, DiffusionGraphs.Denoise, run.Dimensions, cancellationToken)
+            : Compiled(DiffusionGraphs.ControlNetRole, DiffusionGraphs.DenoiseControl, run.Dimensions, cancellationToken);
         int rows = run.Rows;
         var batchDim = Input(denoiser, DiffusionGraphs.Latent).Shape[0];
         // A symbolic batch runs every row of a step at once, up to the component's bound (three rows for image guidance).
@@ -1068,12 +1068,12 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         result.CopyTo(output);
     }
 
-    private ImageInput Decode(DiffusionRun run, float[] latents, bool tiny = false)
+    private ImageInput Decode(DiffusionRun run, float[] latents, bool tiny = false, CancellationToken cancellationToken = default)
     {
         bool useTiny = (tiny || run.TinyAutoencoder) && _tinyDecoder;
         var decoder = useTiny
-            ? Compiled(DiffusionGraphs.TinyVaeRole, DiffusionGraphs.TinyVaeDecode, run.Dimensions)
-            : Compiled(ModelComponentRoles.Vae, DiffusionGraphs.VaeDecode, run.Dimensions);
+            ? Compiled(DiffusionGraphs.TinyVaeRole, DiffusionGraphs.TinyVaeDecode, run.Dimensions, cancellationToken)
+            : Compiled(ModelComponentRoles.Vae, DiffusionGraphs.VaeDecode, run.Dimensions, cancellationToken);
         decoder.SetInput<float>(Input(decoder, DiffusionGraphs.Latent), latents);
         var parameters = new RunParameters();
         parameters.Symbols[DiffusionGraphs.BatchSymbol] = 1;
@@ -1098,14 +1098,14 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         => !((float)step / steps < run.ControlStart || (float)(step + 1) / steps > run.ControlEnd);
 
     /// <summary>The model latents of the input image (resized to the output size): the VAE encoder's scaled mean.</summary>
-    private float[] EncodeImage(ImageInput image, DiffusionRun run, bool lanczos = false)
+    private float[] EncodeImage(ImageInput image, DiffusionRun run, bool lanczos = false, CancellationToken cancellationToken = default)
     {
         var planes = new float[3 * image.Width * image.Height];
         PlanarImage.ToPlanar(image, planes, 0f, 1f);
         var resized = PlanarResize.Resize(planes, 3, image.Height, image.Width, run.Height, run.Width, lanczos);
         var encoder = run.TinyAutoencoder && _tinyEncoder
-            ? Compiled(DiffusionGraphs.TinyVaeRole, DiffusionGraphs.TinyVaeEncode, run.Dimensions)
-            : Compiled(ModelComponentRoles.Vae, DiffusionGraphs.VaeEncode, run.Dimensions);
+            ? Compiled(DiffusionGraphs.TinyVaeRole, DiffusionGraphs.TinyVaeEncode, run.Dimensions, cancellationToken)
+            : Compiled(ModelComponentRoles.Vae, DiffusionGraphs.VaeEncode, run.Dimensions, cancellationToken);
         encoder.SetInput<float>(Input(encoder, DiffusionGraphs.Image), resized);
         var parameters = new RunParameters();
         parameters.Symbols[DiffusionGraphs.BatchSymbol] = 1;
@@ -1119,12 +1119,12 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     /// The extra input channels of a UNet with <see cref="DiffusionGraphs.ConditionLatent"/>: the image's unscaled latents
     /// (InstructPix2Pix), or the latent mask (1 = regenerate) followed by the latents of the image with the masked pixels grey (inpainting).
     /// </summary>
-    private float[] ConditionLatents(ImageGenerationRequest request, DiffusionRun run, float[]? mask)
+    private float[] ConditionLatents(ImageGenerationRequest request, DiffusionRun run, float[]? mask, CancellationToken cancellationToken)
     {
         var image = request.Image!;
         if (_conditionMode == DiffusionConfigKeys.ConditionImage)
         {
-            var latents = EncodeImage(image, run);
+            var latents = EncodeImage(image, run, cancellationToken: cancellationToken);
             for (int i = 0; i < latents.Length; i++)
             {
                 latents[i] /= _scalingFactor;
@@ -1156,7 +1156,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             Array.Fill(resized, 0.5f);
         }
 
-        var encoder = Compiled(ModelComponentRoles.Vae, DiffusionGraphs.VaeEncode, run.Dimensions);
+        var encoder = Compiled(ModelComponentRoles.Vae, DiffusionGraphs.VaeEncode, run.Dimensions, cancellationToken);
         encoder.SetInput<float>(Input(encoder, DiffusionGraphs.Image), resized);
         var parameters = new RunParameters();
         parameters.Symbols[DiffusionGraphs.BatchSymbol] = 1;
@@ -1177,13 +1177,13 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     }
 
     /// <summary>The model latents of the reference images (each resized to the output size) for an editing denoiser, [R, C, h, w].</summary>
-    private float[] EncodeReferences(IReadOnlyList<ImageInput> images, DiffusionRun run)
+    private float[] EncodeReferences(IReadOnlyList<ImageInput> images, DiffusionRun run, CancellationToken cancellationToken)
     {
         var latents = new float[run.LatentSize * images.Count];
         for (int i = 0; i < images.Count; i++)
         {
             // Qwen-Image-Edit's pipeline resizes with Lanczos (diffusers' VaeImageProcessor), as for the language model's view.
-            EncodeImage(images[i], run, lanczos: _vision is not null).CopyTo(latents, i * run.LatentSize);
+            EncodeImage(images[i], run, lanczos: _vision is not null, cancellationToken).CopyTo(latents, i * run.LatentSize);
         }
 
         return latents;
@@ -1239,10 +1239,10 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             : LatentNoise.Draw(seed, 0, run.LatentSize);
 
     /// <summary>A preview of the current estimate: decoded by the tiny autoencoder when the model has one, else the latent colours.</summary>
-    private ImageInput Preview(float[] latents, DiffusionRun run)
-        => _tinyDecoder ? Decode(run, latents, tiny: true) : LatentPreview.Render(latents, run.LatentChannels, run.LatentHeight, run.LatentWidth, _rgbFactors);
+    private ImageInput Preview(float[] latents, DiffusionRun run, CancellationToken cancellationToken)
+        => _tinyDecoder ? Decode(run, latents, tiny: true, cancellationToken) : LatentPreview.Render(latents, run.LatentChannels, run.LatentHeight, run.LatentWidth, _rgbFactors);
 
-    private CompiledModel Compiled(string role, string graph, IReadOnlyDictionary<string, long>? dimensions)
+    private CompiledModel Compiled(string role, string graph, IReadOnlyDictionary<string, long>? dimensions, CancellationToken cancellationToken)
     {
         string key = dimensions is null ? graph
             : $"{graph}@{dimensions[DiffusionGraphs.Width]}x{dimensions[DiffusionGraphs.Height]}+{dimensions.GetValueOrDefault(DiffusionGraphs.References)}";
@@ -1256,7 +1256,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
 
             try
             {
-                compiled = _model.CompileComponent(role, graph, null, dimensions);
+                compiled = _model.CompileComponent(role, graph, null, dimensions, cancellationToken);
             }
             catch (InsufficientMemoryException) when (_compiled.Count > 0)
             {
@@ -1270,7 +1270,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
                 }
 
                 _releaseTextEncoders = true;
-                compiled = _model.CompileComponent(role, graph, null, dimensions);
+                compiled = _model.CompileComponent(role, graph, null, dimensions, cancellationToken);
             }
 
             _compiled[key] = compiled;

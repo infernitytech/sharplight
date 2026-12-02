@@ -308,6 +308,29 @@ typedef struct sharplight_model_info {
 } sharplight_model_info;
 
 /*
+ * The result of sharplight_model_get_load_statistics(): how the loaded model was loaded and compiled, summed over its devices. Later
+ * compilations of the model (new sessions) add to it. Read only fields below struct_size.
+ */
+typedef struct sharplight_load_statistics {
+    uint32_t struct_size;
+    uint32_t device_count;          /* devices the model compiled on */
+    /* Wall time in which each load phase had unfinished work; phases overlap, so they can add up to more than the load took. */
+    uint64_t reading_ms;
+    uint64_t building_ms;
+    uint64_t placing_ms;
+    uint64_t compiling_ms;          /* kernels */
+    uint64_t device_compiling_ms;   /* device programs */
+    uint64_t uploading_ms;
+    uint64_t kernels;               /* kernels the model needed */
+    uint64_t kernels_from_cache;    /* of those, taken from stored code (the package, the artifact store); the others were compiled */
+    uint64_t pipelines;             /* device programs created */
+    uint64_t pipelines_from_device_code; /* of those, from stored device code; the driver compiled the others */
+    uint64_t rejected_device_code;  /* stored device code present but not usable (damaged, another driver or OS build) */
+    uint64_t pipeline_ms;           /* creating device programs, summed over threads */
+    uint64_t model_artifact_entries; /* entries taken from the code stored in the model's package */
+} sharplight_load_statistics;
+
+/*
  * Whether a model with these options fits the device it would load on, against the device's free memory now, the engine's reserve and
  * its loaded models. Reads only the description at the start of the file (the start of a download is enough); opens no device and
  * loads nothing.
@@ -346,6 +369,11 @@ SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_unload(sharpli
 
 /* The model's state and memory. */
 SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_get_info(sharplight_model *model, sharplight_model_info **info, char **error);
+
+/* How the loaded model was loaded and compiled: time per phase, kernels and device programs compiled or taken from stored code.
+ * SHARPLIGHT_ERROR_INVALID_STATE when the model is not loaded. */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_get_load_statistics(sharplight_model *model, sharplight_load_statistics **statistics,
+                                                                                      char **error);
 
 /* Unloads (cutting requests off) and releases the model. NULL is allowed. Destroying the engine destroys its models. */
 SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_destroy(sharplight_model *model, char **error);

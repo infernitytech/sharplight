@@ -300,7 +300,7 @@ internal sealed class VoxCpm2Synthesizer : ISpeechSynthesizer, IVoiceCloner
         int h = _hidden;
 
         // The prompt: the local encoder's rows of the audio rows, the text-semantic model over all rows, the junction, the residual model over its rows.
-        var features = EncodePatches(prompt.Patches);
+        var features = EncodePatches(prompt.Patches, cancellationToken);
         var featureRows = new float[rows * h];
         var mask = new float[rows];
         for (int row = 0, audio = 0; row < rows; row++)
@@ -313,14 +313,14 @@ internal sealed class VoxCpm2Synthesizer : ISpeechSynthesizer, IVoiceCloner
         }
 
         var hidden = ProcessRows(baseModel, prompt.Tokens, prompt.Audio, features);
-        var (lm, residualInput) = Fuse(hidden, featureRows, mask, rows);
+        var (lm, residualInput) = Fuse(hidden, featureRows, mask, rows, cancellationToken);
         var residual = ProcessRows(residualModel, new int[rows], [.. Enumerable.Repeat(true, rows)], residualInput);
         var lmHidden = lm.AsSpan((rows - 1) * h, h).ToArray();
         var residualHidden = residual.AsSpan((rows - 1) * h, h).ToArray();
 
         int size = _patch * _feature;
         var previous = prompt.Audio[^1] ? prompt.Patches[^1] : new float[size];
-        var decoder = _vaeDecoder ??= _model.CompileComponent(VoxCpm2Adapter.VaeDecoderRole, VoxCpm2Adapter.VaeDecodeGraph);
+        var decoder = _vaeDecoder ??= _model.CompileComponent(VoxCpm2Adapter.VaeDecoderRole, VoxCpm2Adapter.VaeDecodeGraph, null, cancellationToken);
         var caches = _decoderCaches ??= new VibeVoiceConvCaches(decoder, AudioVaeV2Graph.DecoderCachePrefix);
         caches.Reset();
         // As the reference: with a continuation prompt the decoder first sees its last audio patches (at most ContextPatches), whose audio is dropped.
@@ -337,11 +337,11 @@ internal sealed class VoxCpm2Synthesizer : ISpeechSynthesizer, IVoiceCloner
         for (int step = 0; step < budget; step++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var (mu, stop) = Condition(lmHidden, residualHidden);
+            var (mu, stop) = Condition(lmHidden, residualHidden, cancellationToken);
             var noise = forcing?.Noise is { } given && step < given.Count ? Transposed(given[step], _feature, _patch) : SpeechNoise.Gaussian(size, unchecked(seed + step));
-            var patch = Diffuse(mu, previous, noise, steps, guidance);
+            var patch = Diffuse(mu, previous, noise, steps, guidance, cancellationToken);
             var used = forcing?.Patches is { } fed && step < fed.Count ? fed[step] : patch;
-            var embedding = EncodePatches([used]);
+            var embedding = EncodePatches([used], cancellationToken);
             observe?.Invoke(new VoxCpm2Step(step, lmHidden, residualHidden, stop, patch, embedding));
             yield return new VoxCpm2Patch(used, Decode(used));
             if (forcing?.Steps is null && step > MinPatches && stop[1] > stop[0])
@@ -355,7 +355,7 @@ internal sealed class VoxCpm2Synthesizer : ISpeechSynthesizer, IVoiceCloner
             }
 
             var next = ProcessRows(baseModel, [0], [true], embedding);
-            var (quantized, nextResidual) = Fuse(next, embedding, [1f], 1);
+            var (quantized, nextResidual) = Fuse(next, embedding, [1f], 1, cancellationToken);
             lmHidden = quantized;
             residualHidden = ProcessRows(residualModel, [0], [true], nextResidual);
             previous = used;
@@ -376,7 +376,7 @@ internal sealed class VoxCpm2Synthesizer : ISpeechSynthesizer, IVoiceCloner
         int padded = (samples.Length + patchSamples - 1) / patchSamples * patchSamples;
         var audio = new float[padded];
         samples.CopyTo(audio, padStart ? padded - samples.Length : 0);
-        var encoder = _vaeEncoder ??= _model.CompileComponent(VoxCpm2Adapter.VaeEncoderRole, VoxCpm2Adapter.VaeEncodeGraph);
+        var encoder = _vaeEncoder ??= _model.CompileComponent(VoxCpm2Adapter.VaeEncoderRole, VoxCpm2Adapter.VaeEncodeGraph, null, cancellationToken);
         var caches = _encoderCaches ??= new VibeVoiceConvCaches(encoder, AudioVaeV2Graph.EncoderCachePrefix);
         caches.Reset();
         int frames = padded / _encoderHop;
@@ -402,10 +402,11 @@ internal sealed class VoxCpm2Synthesizer : ISpeechSynthesizer, IVoiceCloner
 
     /// <summary>Decodes latent frames ([frames, feature], a whole number of patches) to output-rate audio from a fresh decoder state (decoder verification).</summary>
     /// <param name="latents">The latents.</param>
-    public float[] DecodeLatents(float[] latents)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the AudioVAE decoder on the first call.</param>
+    public float[] DecodeLatents(float[] latents, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(latents);
-        var decoder = _vaeDecoder ??= _model.CompileComponent(VoxCpm2Adapter.VaeDecoderRole, VoxCpm2Adapter.VaeDecodeGraph);
+        var decoder = _vaeDecoder ??= _model.CompileComponent(VoxCpm2Adapter.VaeDecoderRole, VoxCpm2Adapter.VaeDecodeGraph, null, cancellationToken);
         (_decoderCaches ??= new VibeVoiceConvCaches(decoder, AudioVaeV2Graph.DecoderCachePrefix)).Reset();
         int size = _patch * _feature;
         var audio = new List<float>();
@@ -419,7 +420,8 @@ internal sealed class VoxCpm2Synthesizer : ISpeechSynthesizer, IVoiceCloner
 
     /// <summary>The local encoder's language model rows ([patches · hidden]) of latent patches.</summary>
     /// <param name="patches">The patches ([patch, feature] row-major each).</param>
-    public float[] EncodePatches(IReadOnlyList<float[]> patches)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the local encoder on the first call.</param>
+    public float[] EncodePatches(IReadOnlyList<float[]> patches, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(patches);
         var result = new float[patches.Count * _hidden];
@@ -428,7 +430,7 @@ internal sealed class VoxCpm2Synthesizer : ISpeechSynthesizer, IVoiceCloner
             return result;
         }
 
-        var encoder = _encoder ??= _model.CompileComponent(VoxCpm2Adapter.EncoderRole, VoxCpm2Graphs.EncodeGraph);
+        var encoder = _encoder ??= _model.CompileComponent(VoxCpm2Adapter.EncoderRole, VoxCpm2Graphs.EncodeGraph, null, cancellationToken);
         var inputs = encoder.Graph.Inputs.ToDictionary(i => i.Input!.Name, i => i, StringComparer.Ordinal);
         int sequence = _patch + 1;
         for (int first = 0; first < patches.Count; first += VoxCpm2Adapter.MaxEncodePatches)
@@ -479,9 +481,10 @@ internal sealed class VoxCpm2Synthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <param name="noise">The start noise ([patch, feature]).</param>
     /// <param name="steps">The Euler steps.</param>
     /// <param name="guidance">The guidance scale.</param>
-    public float[] Diffuse(float[] mu, float[] previous, float[] noise, int steps, float guidance)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the diffusion transformer on the first call.</param>
+    public float[] Diffuse(float[] mu, float[] previous, float[] noise, int steps, float guidance, CancellationToken cancellationToken = default)
     {
-        var dit = _dit ??= _model.CompileComponent(VoxCpm2Adapter.DitRole, VoxCpm2Graphs.DitGraph);
+        var dit = _dit ??= _model.CompileComponent(VoxCpm2Adapter.DitRole, VoxCpm2Graphs.DitGraph, null, cancellationToken);
         var inputs = dit.Graph.Inputs.ToDictionary(i => i.Input!.Name, i => i, StringComparer.Ordinal);
         int size = _patch * _feature;
         var muRows = new float[2 * mu.Length];
@@ -553,9 +556,9 @@ internal sealed class VoxCpm2Synthesizer : ISpeechSynthesizer, IVoiceCloner
     }
 
     // The diffusion condition and the stop logits of a step.
-    private (float[] Mu, float[] Stop) Condition(float[] lm, float[] residual)
+    private (float[] Mu, float[] Stop) Condition(float[] lm, float[] residual, CancellationToken cancellationToken)
     {
-        var condition = _condition ??= _model.CompileComponent(VoxCpm2Adapter.ProjectionRole, VoxCpm2Graphs.ConditionGraph);
+        var condition = _condition ??= _model.CompileComponent(VoxCpm2Adapter.ProjectionRole, VoxCpm2Graphs.ConditionGraph, null, cancellationToken);
         var inputs = condition.Graph.Inputs.ToDictionary(i => i.Input!.Name, i => i, StringComparer.Ordinal);
         condition.SetInput<float>(inputs["lm"], lm);
         condition.SetInput<float>(inputs["residual"], residual);
@@ -568,9 +571,9 @@ internal sealed class VoxCpm2Synthesizer : ISpeechSynthesizer, IVoiceCloner
     }
 
     // The junction over rows: the quantized text-semantic states and the residual model's input rows.
-    private (float[] Lm, float[] ResidualInput) Fuse(float[] hidden, float[] features, float[] mask, int rows)
+    private (float[] Lm, float[] ResidualInput) Fuse(float[] hidden, float[] features, float[] mask, int rows, CancellationToken cancellationToken)
     {
-        var fuse = _fuse ??= _model.CompileComponent(VoxCpm2Adapter.ProjectionRole, VoxCpm2Graphs.FuseGraph);
+        var fuse = _fuse ??= _model.CompileComponent(VoxCpm2Adapter.ProjectionRole, VoxCpm2Graphs.FuseGraph, null, cancellationToken);
         var inputs = fuse.Graph.Inputs.ToDictionary(i => i.Input!.Name, i => i, StringComparer.Ordinal);
         int h = _hidden;
         var lm = new float[rows * h];

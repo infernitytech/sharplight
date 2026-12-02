@@ -53,6 +53,9 @@ public sealed class ChatModelInstance : LoadedModel, IChatModel
     /// <inheritdoc/>
     public override Runtime.Experts.ExpertStore? DiskExperts => _model?.DiskExperts is { IsActive: true } store ? store : null;
 
+    /// <inheritdoc/>
+    public override Runtime.ModelLoadStatistics? LoadStatistics => _model?.LoadStatistics;
+
     /// <summary>Disposes the engine (and with it the decoder) and the model when this instance owns them; only the first call does.</summary>
     public override void Dispose()
     {

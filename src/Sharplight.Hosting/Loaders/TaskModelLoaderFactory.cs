@@ -53,6 +53,7 @@ public sealed class TaskModelLoaderFactory : IHostedModelLoaderFactory
                 ExpertReadDepth = settings.ExpertReadDepth,
                 ExpertPredictionLayers = settings.ExpertPredictionLayers,
                 MatrixPrecision = settings.MatrixPrecision,
+                Adapter = { PackageGraphs = settings.PackageGraphs },
                 ContextLength = settings.ContextLength,
                 MaxBatchTokens = settings.BatchTokens > 0 ? settings.BatchTokens : retrieval ? TextEmbeddingLoadDefaults.MaxBatchTokens : new TaskLoadOptions().MaxBatchTokens,
                 HalfPrecisionMatrices = retrieval ? null : false,

@@ -263,6 +263,19 @@
               </DataTemplate>
             </ComboBox.ItemTemplate>
           </ComboBox>
+          <StackPanel Spacing="2" IsVisible="{Binding IsPackage}">
+            <TextBlock Classes="label" Text="Package graphs" Margin="0,6,0,0" />
+            <ComboBox x:Name="PackageGraphsPicker" ItemsSource="{Binding PackageGraphsChoices}" SelectedItem="{Binding PackageGraphs}" HorizontalAlignment="Stretch"
+                      ToolTip.Tip="Use the graphs stored in the package, or rebuild them from its weights with this Sharplight">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="mvm:PackageGraphsChoice">
+                  <TextBlock Text="{Binding Name}" ToolTip.Tip="{Binding Description}" />
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+            <TextBlock Classes="caption" TextWrapping="Wrap"
+                       Text="Advanced: Automatic rebuilds only when needed. Rebuild applies graph fixes of this Sharplight to an older package; it takes longer to load." />
+          </StackPanel>
         </StackPanel>
       </StackPanel>
     </ScrollViewer>

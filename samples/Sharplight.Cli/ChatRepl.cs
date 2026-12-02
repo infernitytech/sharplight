@@ -56,6 +56,7 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
             });
             options.Defaults.ReducedPrecision = runtime.ReducedPrecision;
             options.Defaults.MatrixPrecision = runtime.MatrixPrecision ?? options.Defaults.MatrixPrecision;
+            options.Defaults.PackageGraphs = runtime.PackageGraphs ?? options.Defaults.PackageGraphs;
             options.Defaults.ExpertReadDepth = runtime.ExpertReadDepth;
             options.Defaults.ExpertPredictionLayers = runtime.ExpertPredictionLayers ?? options.Defaults.ExpertPredictionLayers;
             options.CpuThreads = runtime.Threads;

@@ -23,6 +23,9 @@ public sealed class TaskModelInstance(TaskModel model, IReadOnlyList<ITaskClient
     /// <inheritdoc/>
     public override Runtime.Experts.ExpertStore? DiskExperts => model.DiskExperts is { IsActive: true } store ? store : null;
 
+    /// <inheritdoc/>
+    public override Runtime.ModelLoadStatistics? LoadStatistics => model.LoadStatistics;
+
     /// <summary>The client of type <typeparamref name="TClient"/>.</summary>
     /// <exception cref="NotSupportedException">The model has no such client.</exception>
     public TClient GetClient<TClient>()

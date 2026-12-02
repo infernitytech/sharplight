@@ -193,10 +193,10 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         var run = Plan(options ?? VideoGenerationOptions.Default);
         yield return new VideoGenerationUpdate(VideoGenerationPhase.Conditioning, 0, 1);
         string? negative = request.NegativePrompt ?? _defaultNegative;
-        var conditioning = await Task.Run(() => Conditioning(request.Prompt, negative, run.Guided), cancellationToken).ConfigureAwait(false);
-        var firstFrame = request.Image is null || !_firstFrameConditioning ? null : await Task.Run(() => EncodeImage(request.Image, run), cancellationToken).ConfigureAwait(false);
-        var condition = _conditionChannels > 0 ? await Task.Run(() => ConditionVideo(request.Image!, request.LastImage, run), cancellationToken).ConfigureAwait(false) : null;
-        var imageContext = _imageEncoder ? await Task.Run(() => EncodeImageStates(request.Image!, request.LastImage), cancellationToken).ConfigureAwait(false) : null;
+        var conditioning = await Task.Run(() => Conditioning(request.Prompt, negative, run.Guided, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var firstFrame = request.Image is null || !_firstFrameConditioning ? null : await Task.Run(() => EncodeImage(request.Image, run, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var condition = _conditionChannels > 0 ? await Task.Run(() => ConditionVideo(request.Image!, request.LastImage, run, cancellationToken), cancellationToken).ConfigureAwait(false) : null;
+        var imageContext = _imageEncoder ? await Task.Run(() => EncodeImageStates(request.Image!, request.LastImage, cancellationToken), cancellationToken).ConfigureAwait(false) : null;
         yield return new VideoGenerationUpdate(VideoGenerationPhase.Conditioning, 1, 1);
 
         var sampler = Samplers.Create(run.Sampler, _schedule, run.Steps, TokenCount(run));
@@ -212,7 +212,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         {
             cancellationToken.ThrowIfCancellationRequested();
             int step = index;
-            var prediction = await Task.Run(() => Denoise(run, conditioning, sampler, step, latents, firstFrame, condition, imageContext), cancellationToken).ConfigureAwait(false);
+            var prediction = await Task.Run(() => Denoise(run, conditioning, sampler, step, latents, firstFrame, condition, imageContext, cancellationToken), cancellationToken).ConfigureAwait(false);
             long noiseStream = noiseStreams++;
             sampler.Step(index, prediction, latents, () => LatentNoise.Draw(run.Seed, noiseStream, latents.Length));
             bool preview = run.PreviewInterval > 0 && _rgbFactors.Length > 0 && (index + 1) % run.PreviewInterval == 0;
@@ -234,7 +234,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         var frames = new List<ImageInput>(run.Frames);
         if (_wholeVideoDecoder)
         {
-            var decoded = await Task.Run(() => DecodeWhole(run, latents), cancellationToken).ConfigureAwait(false);
+            var decoded = await Task.Run(() => DecodeWhole(run, latents, cancellationToken), cancellationToken).ConfigureAwait(false);
             frames.AddRange(decoded);
             yield return new VideoGenerationUpdate(VideoGenerationPhase.Decoding, frames.Count, run.Frames, Frames: decoded);
         }
@@ -245,7 +245,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 int current = latentFrame;
-                var decoded = await Task.Run(() => stream.DecodeImages(Decoder(run, current), LatentFrame(latents, current, run), run.Width, run.Height),
+                var decoded = await Task.Run(() => stream.DecodeImages(Decoder(run, current, cancellationToken), LatentFrame(latents, current, run), run.Width, run.Height),
                     cancellationToken).ConfigureAwait(false);
                 frames.AddRange(decoded);
                 if (latentFrame == 0)
@@ -333,7 +333,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
     /// The conditioning rows (the prompt's, then the negative prompt's when guided), reused when the prompts are those of the previous
     /// request. Models that barely fit release the transformer and VAE before encoding and the text encoder after it.
     /// </summary>
-    private PromptRow[] Conditioning(string prompt, string? negative, bool guided)
+    private PromptRow[] Conditioning(string prompt, string? negative, bool guided, CancellationToken cancellationToken)
     {
         if (_lastConditioning is { } last && last.Prompt == prompt && last.Negative == negative && last.Guided == guided)
         {
@@ -348,7 +348,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
             }
         }
 
-        PromptRow[] rows = guided ? [EncodePrompt(prompt), EncodePrompt(negative ?? "")] : [EncodePrompt(prompt)];
+        PromptRow[] rows = guided ? [EncodePrompt(prompt, cancellationToken), EncodePrompt(negative ?? "", cancellationToken)] : [EncodePrompt(prompt, cancellationToken)];
         if (_holdOneStage)
         {
             Release(VideoDiffusionGraphs.TextEncode);
@@ -363,12 +363,12 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
     /// One prompt's conditioning: with a masked encoder its hidden states with the padding rows zeroed (Wan), otherwise the hidden states
     /// of all rows, the padding masked in the denoiser's cross-attention (LTX-Video).
     /// </summary>
-    private PromptRow EncodePrompt(string prompt)
+    private PromptRow EncodePrompt(string prompt, CancellationToken cancellationToken)
     {
         var tokens = PromptTokenizer.Tokenize(_tokenizer, _promptPrefix + _contextLength, CleanPrompt(prompt), out int count, _promptTemplate);
         var mask = new float[tokens.Length];
         mask.AsSpan(0, count).Fill(1f);
-        var encoder = Compiled(ModelComponentRoles.TextEncoder, VideoDiffusionGraphs.TextEncode, null);
+        var encoder = Compiled(ModelComponentRoles.TextEncoder, VideoDiffusionGraphs.TextEncode, null, cancellationToken);
         encoder.SetInput<int>(Input(encoder, VideoDiffusionGraphs.Tokens), tokens);
         bool masked = encoder.Graph.Inputs.Any(i => i.Name == VideoDiffusionGraphs.TokenMask);
         if (masked)
@@ -386,7 +386,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
             hidden.AsSpan(count * width).Clear();
         }
 
-        var pooled = _secondTokenizer is null ? null : EncodePooled(prompt);
+        var pooled = _secondTokenizer is null ? null : EncodePooled(prompt, cancellationToken);
         if (_promptPrefix == 0)
         {
             return new PromptRow(hidden, mask, pooled);
@@ -398,10 +398,10 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
     }
 
     /// <summary>The second text encoder's pooled embedding of a prompt (HunyuanVideo's CLIP-L).</summary>
-    private float[] EncodePooled(string prompt)
+    private float[] EncodePooled(string prompt, CancellationToken cancellationToken)
     {
         var tokens = PromptTokenizer.Tokenize(_secondTokenizer!, _secondContextLength, CleanPrompt(prompt), out _);
-        var encoder = Compiled(DiffusionGraphs.SecondTextEncoderRole, DiffusionGraphs.TextEncode2, null);
+        var encoder = Compiled(DiffusionGraphs.SecondTextEncoderRole, DiffusionGraphs.TextEncode2, null, cancellationToken);
         encoder.SetInput<int>(Input(encoder, DiffusionGraphs.Tokens), tokens);
         var parameters = new RunParameters();
         encoder.Run(parameters);
@@ -423,7 +423,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
     /// model holds one stage at a time.
     /// </summary>
     private float[] Denoise(VideoRun run, PromptRow[] conditioning, DiffusionSampler sampler, int index, float[] latents, float[]? firstFrame,
-        float[]? condition, float[]? imageContext)
+        float[]? condition, float[]? imageContext, CancellationToken cancellationToken)
     {
         float timestep = sampler.Timesteps[index];
         bool second = _boundaryTimestep is { } boundary && timestep < boundary;
@@ -433,8 +433,8 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         }
 
         var transformer = second
-            ? Compiled(VideoDiffusionGraphs.SecondTransformerRole, VideoDiffusionGraphs.Denoise2, run.Dimensions)
-            : Compiled(ModelComponentRoles.Transformer, VideoDiffusionGraphs.Denoise, run.Dimensions);
+            ? Compiled(VideoDiffusionGraphs.SecondTransformerRole, VideoDiffusionGraphs.Denoise2, run.Dimensions, cancellationToken)
+            : Compiled(ModelComponentRoles.Transformer, VideoDiffusionGraphs.Denoise, run.Dimensions, cancellationToken);
         float guidance = second ? run.Guidance2 : run.Guidance;
         var input = latents;
         if (firstFrame is not null)
@@ -543,12 +543,12 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
     /// Decodes the whole latent video with a whole-video decoder (<see cref="VideoDiffusionGraphs.VaeDecode"/>); with decode tiles
     /// (<see cref="VideoConfigKeys.DecodeTileFrames"/>) a longer video in overlapping temporal tiles (see <see cref="DecodeTiled"/>).
     /// </summary>
-    private List<ImageInput> DecodeWhole(VideoRun run, float[] latents)
+    private List<ImageInput> DecodeWhole(VideoRun run, float[] latents, CancellationToken cancellationToken)
     {
         int frameValues = 3 * run.Width * run.Height;
         var pixels = _tileFrames > 0 && _tileStride > 0 && run.LatentFrames > _tileFrames
-            ? DecodeTiled(run, latents)
-            : DecodeVolume(run, latents, run.LatentFrames);
+            ? DecodeTiled(run, latents, cancellationToken)
+            : DecodeVolume(run, latents, run.LatentFrames, cancellationToken);
         int count = pixels.Length / frameValues;
         var frames = new List<ImageInput>(count);
         for (int f = 0; f < count; f++)
@@ -560,13 +560,13 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
     }
 
     /// <summary>Runs the whole-video decoder on a latent video [C, T, h, w] of the run's size; returns frames [F, 3, H, W].</summary>
-    private float[] DecodeVolume(VideoRun run, float[] latents, int latentFrames)
+    private float[] DecodeVolume(VideoRun run, float[] latents, int latentFrames, CancellationToken cancellationToken)
         => _spatialTile > 0 && _spatialTileStride > 0 && (run.LatentHeight > _spatialTile || run.LatentWidth > _spatialTile)
-            ? DecodeSpatialTiles(run, latents, latentFrames)
-            : DecodeLatents(latents, latentFrames, run.LatentHeight, run.LatentWidth);
+            ? DecodeSpatialTiles(run, latents, latentFrames, cancellationToken)
+            : DecodeLatents(latents, latentFrames, run.LatentHeight, run.LatentWidth, cancellationToken);
 
     /// <summary>Runs the whole-video decoder built for a latent size on latents [C, T, h, w]; returns frames [F, 3, H, W].</summary>
-    private float[] DecodeLatents(float[] latents, int latentFrames, int latentHeight, int latentWidth)
+    private float[] DecodeLatents(float[] latents, int latentFrames, int latentHeight, int latentWidth, CancellationToken cancellationToken)
     {
         var dimensions = new Dictionary<string, long>
         {
@@ -574,7 +574,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
             [VideoDiffusionGraphs.Height] = latentHeight * _spatialDownscale,
             [VideoDiffusionGraphs.Width] = latentWidth * _spatialDownscale,
         };
-        var decoder = Compiled(ModelComponentRoles.Vae, VideoDiffusionGraphs.VaeDecode, dimensions);
+        var decoder = Compiled(ModelComponentRoles.Vae, VideoDiffusionGraphs.VaeDecode, dimensions, cancellationToken);
         decoder.SetInput<float>(Input(decoder, VideoDiffusionGraphs.Latent), latents);
         var parameters = new RunParameters();
         decoder.Run(parameters);
@@ -589,7 +589,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
     /// (the last ones in a row or column smaller), each decoded on its own; a tile fades in over the tile above and the tile to its left
     /// across the overlap ((tile − stride) · downscale pixels, vertically first) and contributes its first stride · downscale rows and columns.
     /// </summary>
-    private float[] DecodeSpatialTiles(VideoRun run, float[] latents, int latentFrames)
+    private float[] DecodeSpatialTiles(VideoRun run, float[] latents, int latentFrames, CancellationToken cancellationToken)
     {
         int plane = run.PlaneSize;
         int down = _spatialDownscale;
@@ -618,7 +618,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
                     }
                 }
 
-                var decoded = DecodeLatents(tile, latentFrames, height, width);
+                var decoded = DecodeLatents(tile, latentFrames, height, width, cancellationToken);
                 frames = decoded.Length / (3 * height * down * width * down);
                 row.Add((decoded, height * down, width * down));
             }
@@ -702,7 +702,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
     /// previous tile's last (tile − stride) · temporal frames; each tile contributes its first stride · temporal frames (the first one
     /// frame more).
     /// </summary>
-    private float[] DecodeTiled(VideoRun run, float[] latents)
+    private float[] DecodeTiled(VideoRun run, float[] latents, CancellationToken cancellationToken)
     {
         int frameValues = 3 * run.Width * run.Height;
         int plane = run.PlaneSize;
@@ -718,7 +718,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
                 latents.AsSpan((c * run.LatentFrames + start) * plane, count * plane).CopyTo(tile.AsSpan(c * count * plane));
             }
 
-            var decoded = DecodeVolume(run, tile, count);
+            var decoded = DecodeVolume(run, tile, count, cancellationToken);
             tiles.Add(start > 0 ? decoded.AsSpan(frameValues).ToArray() : decoded);
         }
 
@@ -752,8 +752,8 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         return output.GetRange(0, total * frameValues).ToArray();
     }
 
-    private CompiledModel Decoder(VideoRun run, int latentFrame)
-        => Compiled(ModelComponentRoles.Vae, latentFrame == 0 ? VideoDiffusionGraphs.VaeDecodeFirst : VideoDiffusionGraphs.VaeDecodeNext, run.Dimensions);
+    private CompiledModel Decoder(VideoRun run, int latentFrame, CancellationToken cancellationToken)
+        => Compiled(ModelComponentRoles.Vae, latentFrame == 0 ? VideoDiffusionGraphs.VaeDecodeFirst : VideoDiffusionGraphs.VaeDecodeNext, run.Dimensions, cancellationToken);
 
     /// <summary>
     /// The concatenated conditioning [mask channels + C, T, h, w] of image-to-video by channel concatenation: a mask that is 1 on the
@@ -761,19 +761,19 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
     /// blank (mid-gray) frames, encoded chunk by chunk by the causal encoder. With a last image the video's last frame is that image and
     /// the mask is 1 on it (the last mask channel of the last latent frame).
     /// </summary>
-    private float[] ConditionVideo(ImageInput image, ImageInput? lastImage, VideoRun run)
+    private float[] ConditionVideo(ImageInput image, ImageInput? lastImage, VideoRun run, CancellationToken cancellationToken)
     {
         var first = Planes(image, run);
         var last = lastImage is null ? null : Planes(lastImage, run);
         var stream = new CausalDecoderStream();
         var frames = new List<float[]>(run.LatentFrames)
         {
-            stream.Encode(Compiled(ModelComponentRoles.Vae, VideoDiffusionGraphs.VaeEncode, run.Dimensions), VideoDiffusionGraphs.Image, first),
+            stream.Encode(Compiled(ModelComponentRoles.Vae, VideoDiffusionGraphs.VaeEncode, run.Dimensions, cancellationToken), VideoDiffusionGraphs.Image, first),
         };
         // Blank frames are 0 in the model's [−1, 1] pixel range, i.e. 0.5 in [0, 1].
         var blank = new float[3 * _temporalDownscale * run.Width * run.Height];
         blank.AsSpan().Fill(0.5f);
-        var next = run.LatentFrames > 1 ? Compiled(ModelComponentRoles.Vae, VideoDiffusionGraphs.VaeEncodeNext, run.Dimensions) : null;
+        var next = run.LatentFrames > 1 ? Compiled(ModelComponentRoles.Vae, VideoDiffusionGraphs.VaeEncodeNext, run.Dimensions, cancellationToken) : null;
         for (int t = 1; t < run.LatentFrames; t++)
         {
             var chunk = blank;
@@ -835,12 +835,12 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
     /// The image encoder's states of the start image, followed by those of the last image when given ([N · images, E]); each image is
     /// prepared by the vision encoder component's image processor and cut into patches.
     /// </summary>
-    private float[] EncodeImageStates(ImageInput image, ImageInput? lastImage)
+    private float[] EncodeImageStates(ImageInput image, ImageInput? lastImage, CancellationToken cancellationToken)
     {
         var component = _model.Description.Component(ModelComponentRoles.VisionEncoder);
         var processor = new ImageProcessor(ImageProcessorConfig.FromJson(component.Config[ImageProcessor.ComponentKey]));
         int patch = component.ConfigValue(DiffusionConfigKeys.PatchSize, 14);
-        var encoder = Compiled(ModelComponentRoles.VisionEncoder, VideoDiffusionGraphs.ImageEncode, null);
+        var encoder = Compiled(ModelComponentRoles.VisionEncoder, VideoDiffusionGraphs.ImageEncode, null, cancellationToken);
         var states = new List<float>();
         foreach (var input in lastImage is null ? [image] : new[] { image, lastImage })
         {
@@ -857,14 +857,14 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
     }
 
     /// <summary>The normalized first latent frame [C, h, w] of the start image (resized to the output size).</summary>
-    private float[] EncodeImage(ImageInput image, VideoRun run)
+    private float[] EncodeImage(ImageInput image, VideoRun run, CancellationToken cancellationToken)
     {
         var planes = new float[3 * image.Width * image.Height];
         PlanarImage.ToPlanar(image, planes, 0f, 1f);
         var resized = image.Width == run.Width && image.Height == run.Height
             ? planes
             : PlanarResize.Resize(planes, 3, image.Height, image.Width, run.Height, run.Width);
-        var encoder = Compiled(ModelComponentRoles.Vae, VideoDiffusionGraphs.VaeEncode, run.Dimensions);
+        var encoder = Compiled(ModelComponentRoles.Vae, VideoDiffusionGraphs.VaeEncode, run.Dimensions, cancellationToken);
         encoder.SetInput<float>(Input(encoder, VideoDiffusionGraphs.Image), resized);
         encoder.Run(new RunParameters());
         var latent = new float[run.LatentChannels * run.PlaneSize];
@@ -891,12 +891,12 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
             ? graph
             : $"{graph}@{dimensions[VideoDiffusionGraphs.Width]}x{dimensions[VideoDiffusionGraphs.Height]}x{dimensions[VideoDiffusionGraphs.FramesDimension]}";
 
-    private CompiledModel Compiled(string role, string graph, IReadOnlyDictionary<string, long>? dimensions)
+    private CompiledModel Compiled(string role, string graph, IReadOnlyDictionary<string, long>? dimensions, CancellationToken cancellationToken)
     {
         string key = CompiledKey(graph, dimensions);
         if (!_compiled.TryGetValue(key, out var compiled))
         {
-            compiled = _model.CompileComponent(role, graph, null, dimensions);
+            compiled = _model.CompileComponent(role, graph, null, dimensions, cancellationToken);
             _compiled[key] = compiled;
         }
 

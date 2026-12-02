@@ -59,16 +59,16 @@ internal sealed class ChatterboxVoiceCloning : IDisposable
         var ref24 = AudioResampler.Resample(mono.Span, 1, recording.SampleRate, Rate24);
         var ref16 = AudioResampler.Resample(ref24, 1, Rate24, Rate16);
         cancellationToken.ThrowIfCancellationRequested();
-        var speaker = SpeakerEmbedding(ref16);
+        var speaker = SpeakerEmbedding(ref16, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        var promptTokens = SpeechTokens(ref16.AsSpan(0, Math.Min(ref16.Length, T3Seconds * Rate16)), PromptTokenLimit);
+        var promptTokens = SpeechTokens(ref16.AsSpan(0, Math.Min(ref16.Length, T3Seconds * Rate16)), PromptTokenLimit, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         var dec24 = ref24.AsSpan(0, Math.Min(ref24.Length, FlowSeconds * Rate24)).ToArray();
         var dec16 = AudioResampler.Resample(dec24, 1, Rate24, Rate16);
         var promptMel = PromptMel(dec24, out int melFrames);
-        var xvector = XVector(dec16);
+        var xvector = XVector(dec16, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        var flowTokens = SpeechTokens(dec16, maxTokens: null);
+        var flowTokens = SpeechTokens(dec16, maxTokens: null, cancellationToken);
         if (flowTokens.Length > melFrames / 2)
         {
             flowTokens = flowTokens[..(melFrames / 2)];
@@ -82,19 +82,21 @@ internal sealed class ChatterboxVoiceCloning : IDisposable
     /// normalized partial embeddings, normalized.
     /// </summary>
     /// <param name="samples16">The 16 kHz signal.</param>
-    public float[] SpeakerEmbedding(ReadOnlySpan<float> samples16)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the voice encoder on the first call.</param>
+    public float[] SpeakerEmbedding(ReadOnlySpan<float> samples16, CancellationToken cancellationToken = default)
     {
         var trimmed = Trim(samples16, _trimDecibels);
         var features = _voiceFeatures.Extract(trimmed);
-        return SpeakerEmbedding(S3SpeechEncoders.TimeMajor(features), features.Frames);
+        return SpeakerEmbedding(S3SpeechEncoders.TimeMajor(features), features.Frames, cancellationToken);
     }
 
     /// <summary>The voice encoder's speaker embedding of mel energies [frames, 40] (time-major).</summary>
     /// <param name="mel">The mel energies.</param>
     /// <param name="frames">The frames.</param>
-    public float[] SpeakerEmbedding(float[] mel, int frames)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the voice encoder on the first call.</param>
+    public float[] SpeakerEmbedding(float[] mel, int frames, CancellationToken cancellationToken = default)
     {
-        var partials = PartialEmbeddings(mel, frames);
+        var partials = PartialEmbeddings(mel, frames, cancellationToken);
         int width = partials[0].Length;
         var mean = new float[width];
         foreach (var partial in partials)
@@ -111,7 +113,8 @@ internal sealed class ChatterboxVoiceCloning : IDisposable
     /// <summary>The normalized embeddings of the 160-frame partials of mel energies [frames, 40] (zero frames pad the last partial).</summary>
     /// <param name="mel">The mel energies.</param>
     /// <param name="frames">The frames.</param>
-    public IReadOnlyList<float[]> PartialEmbeddings(float[] mel, int frames)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the voice encoder on the first call.</param>
+    public IReadOnlyList<float[]> PartialEmbeddings(float[] mel, int frames, CancellationToken cancellationToken = default)
     {
         int bins = mel.Length / frames;
         int step = (int)Math.Round(Rate16 / _partialRate / _partialFrames);
@@ -122,7 +125,7 @@ internal sealed class ChatterboxVoiceCloning : IDisposable
             windows++;
         }
 
-        var encoder = _voiceEncoder ??= _model.CompileComponent(ChatterboxAdapter.VoiceEncoderRole);
+        var encoder = _voiceEncoder ??= _model.CompileComponent(ChatterboxAdapter.VoiceEncoderRole, null, null, cancellationToken);
         var input = new float[_partialFrames * bins];
         var embeddings = new List<float[]>(windows);
         var output = new float[(int)encoder.Graph.Outputs[ChatterboxVoiceEncoderGraph.EmbeddingOutput].Shape[-1].Fixed];
@@ -144,21 +147,29 @@ internal sealed class ChatterboxVoiceCloning : IDisposable
     /// <summary>The S3 speech tokens of a 16 kHz signal (25 per second), at most <paramref name="maxTokens"/>.</summary>
     /// <param name="samples16">The 16 kHz signal.</param>
     /// <param name="maxTokens">The most tokens, or <see langword="null"/>.</param>
-    public int[] SpeechTokens(ReadOnlySpan<float> samples16, int? maxTokens) => _encoders.SpeechTokens(samples16, maxTokens);
+    /// <param name="cancellationToken">Cancels the lazy compilation of the speech tokenizer on the first call.</param>
+    public int[] SpeechTokens(ReadOnlySpan<float> samples16, int? maxTokens, CancellationToken cancellationToken = default)
+        => _encoders.SpeechTokens(samples16, maxTokens, cancellationToken);
 
     /// <summary>The S3 speech tokens of log-mel frames [frames, 128] (time-major).</summary>
     /// <param name="mel">The log-mel frames.</param>
     /// <param name="frames">The frames.</param>
-    public int[] SpeechTokens(float[] mel, int frames) => _encoders.SpeechTokens(mel, frames);
+    /// <param name="cancellationToken">Cancels the lazy compilation of the speech tokenizer on the first call.</param>
+    public int[] SpeechTokens(float[] mel, int frames, CancellationToken cancellationToken = default)
+        => _encoders.SpeechTokens(mel, frames, cancellationToken);
 
     /// <summary>The CAM++ x-vector of a 16 kHz signal.</summary>
     /// <param name="samples16">The 16 kHz signal.</param>
-    public float[] XVector(ReadOnlySpan<float> samples16) => _encoders.XVector(samples16);
+    /// <param name="cancellationToken">Cancels the lazy compilation of the speaker encoder on the first call.</param>
+    public float[] XVector(ReadOnlySpan<float> samples16, CancellationToken cancellationToken = default)
+        => _encoders.XVector(samples16, cancellationToken);
 
     /// <summary>The CAM++ x-vector of mean-normalized filter-bank frames [frames, 80] (time-major).</summary>
     /// <param name="fbank">The filter-bank frames.</param>
     /// <param name="frames">The frames.</param>
-    public float[] XVector(float[] fbank, int frames) => _encoders.XVector(fbank, frames);
+    /// <param name="cancellationToken">Cancels the lazy compilation of the speaker encoder on the first call.</param>
+    public float[] XVector(float[] fbank, int frames, CancellationToken cancellationToken = default)
+        => _encoders.XVector(fbank, frames, cancellationToken);
 
     /// <summary>The flow prompt's log-mel [frames, 80] (time-major) of a 24 kHz signal.</summary>
     /// <param name="samples24">The 24 kHz signal.</param>

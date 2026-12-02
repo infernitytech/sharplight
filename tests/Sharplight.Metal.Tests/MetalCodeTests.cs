@@ -103,7 +103,7 @@ public sealed class MetalCodeTests
             });
         }), TestContext.Current.CancellationToken);
 
-        var sources = portable.Entries.Values.Select(code => System.Text.Encoding.UTF8.GetString(code.Span)).ToList();
+        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).ToList();
         // conv_cm's split f16 form (CONV_FRAG8, PARTS 4): products on 8x8 simdgroup matrices, accumulated in SIMT code.
         var conv = Assert.Single(sources, source => source.Contains("conv_cm", StringComparison.Ordinal));
         Assert.Contains("simdgroup_multiply_accumulate", conv);
@@ -137,7 +137,7 @@ public sealed class MetalCodeTests
             });
         }), TestContext.Current.CancellationToken);
 
-        var sources = portable.Entries.Values.Select(code => System.Text.Encoding.UTF8.GetString(code.Span)).ToList();
+        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).ToList();
         var topk = Assert.Single(sources, source => source.Contains("topk_rows", StringComparison.Ordinal));
         Assert.Equal(k <= 256, topk.Contains("topk_rows_sg", StringComparison.Ordinal));
         var threads = topk[SlangCompiler.MetalThreadsHeader.Length..topk.IndexOf('\n')].Split(' ').Select(int.Parse).Aggregate(1, (a, b) => a * b);
@@ -183,7 +183,7 @@ public sealed class MetalCodeTests
             }
         }), TestContext.Current.CancellationToken);
 
-        var sources = portable.Entries.Values.Select(code => System.Text.Encoding.UTF8.GetString(code.Span)).ToList();
+        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).ToList();
         Assert.Contains(sources, source => source.Contains("to_f16_ranged", StringComparison.Ordinal));
         Assert.Contains(sources, source => source.Contains("f16_range_unscale", StringComparison.Ordinal));
         Assert.Contains(sources, source => source.Contains("gemm_sg", StringComparison.Ordinal) && source.Contains("simdgroup_multiply_accumulate", StringComparison.Ordinal));

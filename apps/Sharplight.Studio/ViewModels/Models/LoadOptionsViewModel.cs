@@ -26,6 +26,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     {
         nameof(SelectedDevice), nameof(ContextLength), nameof(BatchTokens), nameof(KvCache), nameof(Slots), nameof(CpuOffload),
         nameof(ExpertsOnDisk), nameof(MtpDraftTokens), nameof(AllowReducedPrecision), nameof(MatrixPrecision),
+        nameof(PackageGraphs),
     };
 
     private readonly StudioServices _services;
@@ -112,6 +113,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
         ExpertReadDepth = defaults.ExpertReadDepth ?? 0;
         ExpertPredictionLayers = defaults.ExpertPredictionLayers;
         MatrixPrecision = MatrixPrecisionChoice.All.FirstOrDefault(choice => choice.Value == defaults.MatrixPrecision) ?? MatrixPrecisionChoice.All[0];
+        PackageGraphs = PackageGraphsChoice.All.FirstOrDefault(choice => choice.Value == defaults.PackageGraphs) ?? PackageGraphsChoice.All[0];
         NgramDraftTokens = defaults.NgramDraftTokens;
         AllowReducedPrecision = defaults.AllowReducedPrecision;
         MtpDraftTokens = defaults.MtpDraftTokens;
@@ -224,6 +226,16 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
 
     /// <summary>The matrix precision choices.</summary>
     public IReadOnlyList<MatrixPrecisionChoice> MatrixPrecisionChoices => MatrixPrecisionChoice.All;
+
+    /// <summary>The model is an <c>.slm</c> package, so the choice of its stored or rebuilt graphs applies.</summary>
+    public bool IsPackage => Entry.Entry.Path.EndsWith(".slm", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>What loading the package does with its stored graphs (only for <see cref="IsPackage"/>).</summary>
+    [ObservableProperty]
+    public partial PackageGraphsChoice PackageGraphs { get; set; }
+
+    /// <summary>The package graph choices.</summary>
+    public IReadOnlyList<PackageGraphsChoice> PackageGraphsChoices => PackageGraphsChoice.All;
 
     /// <summary>Prompt-lookup draft tokens (0 = off).</summary>
     [ObservableProperty]
@@ -402,6 +414,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
             ExpertReadDepth = ExpertReadDepth >= 1 ? (int)ExpertReadDepth : null,
             ExpertPredictionLayers = Math.Clamp((int)ExpertPredictionLayers, 0, 2),
             MatrixPrecision = MatrixPrecision.Value,
+            PackageGraphs = IsPackage ? PackageGraphs.Value : default,
             NgramDraftTokens = Math.Max(0, (int)NgramDraftTokens),
             AllowReducedPrecision = AllowReducedPrecision,
             MtpDraftTokens = Math.Max(0, (int)MtpDraftTokens),

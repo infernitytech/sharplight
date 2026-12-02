@@ -195,6 +195,24 @@ public sealed class LoadOptionsFeaturesTests
     }
 
     [Fact]
+    public async Task PackageGraphs_ReachTheRequest_ForPackagesOnly()
+    {
+        using var services = new TestServices();
+        var panel = await OpenAsync(services);
+        Assert.True(panel.IsPackage);
+        Assert.Equal(Sharplight.Models.PackageGraphs.Auto, panel.ToRequest().Settings.PackageGraphs);
+
+        panel.PackageGraphs = panel.PackageGraphsChoices.Single(choice => choice.Value == Sharplight.Models.PackageGraphs.Rebuild);
+        Assert.Equal(Sharplight.Models.PackageGraphs.Rebuild, panel.ToRequest().Settings.PackageGraphs);
+
+        // Other model files have no stored graphs: the choice is hidden and sent as the default.
+        var gguf = await OpenAsync(services, Entry() with { Path = "/models/llm/model.gguf" });
+        Assert.False(gguf.IsPackage);
+        gguf.PackageGraphs = gguf.PackageGraphsChoices.Single(choice => choice.Value == Sharplight.Models.PackageGraphs.Stored);
+        Assert.Equal(Sharplight.Models.PackageGraphs.Auto, gguf.ToRequest().Settings.PackageGraphs);
+    }
+
+    [Fact]
     public async Task MatrixPrecisionAndExpertReads_ReachTheRequest()
     {
         using var services = new TestServices();

@@ -76,4 +76,11 @@ public sealed record HostedModelStatus
 
     /// <summary>The read throughput the expert store measured at load (bytes per second), or null.</summary>
     public double? ExpertReadBytesPerSecond { get; init; }
+
+    /// <summary>
+    /// How the loaded model was loaded and compiled (<see cref="Runtime.ModelLoadStatistics"/>: time per load stage, per device the kernels
+    /// compiled or taken from stored code and the pipelines created or taken from stored device code), or null when it is not loaded or
+    /// its instance does not record them. Later compilations of the model (new sessions, batch decoders) add to it.
+    /// </summary>
+    public Runtime.ModelLoadStatistics? LoadStatistics { get; init; }
 }

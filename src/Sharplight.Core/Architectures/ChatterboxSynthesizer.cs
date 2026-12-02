@@ -184,10 +184,11 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <summary>The conditioning rows of a voice [rows, hidden] (compiles the conditioning graph on first use).</summary>
     /// <param name="voice">The voice.</param>
     /// <param name="exaggeration">The emotion exaggeration (0.5 by default).</param>
-    public float[] ConditionRows(ChatterboxVoice voice, float exaggeration)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the conditioning graph on the first call.</param>
+    public float[] ConditionRows(ChatterboxVoice voice, float exaggeration, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(voice);
-        var compiled = _condition ??= _model.CompileComponent(ChatterboxAdapter.ConditionRole);
+        var compiled = _condition ??= _model.CompileComponent(ChatterboxAdapter.ConditionRole, null, null, cancellationToken);
         int prompt = voice.PromptTokens.Length;
         compiled.SetInput<float>(Input(compiled, ChatterboxConditionGraph.SpeakerInput), voice.Speaker);
         compiled.SetInput<int>(Input(compiled, ChatterboxConditionGraph.PromptInput), voice.PromptTokens);
@@ -291,7 +292,8 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <summary>The flow encoder's <c>mu</c> [2 · tokens, 80] for the voice's flow prompt followed by the speech tokens, and the speaker condition [80].</summary>
     /// <param name="speech">The speech tokens (tokens outside the codebook are dropped).</param>
     /// <param name="voice">The voice.</param>
-    public (float[] Mu, float[] Speaker) EncodeFlow(int[] speech, ChatterboxVoice voice)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the flow encoder on the first call.</param>
+    public (float[] Mu, float[] Speaker) EncodeFlow(int[] speech, ChatterboxVoice voice, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(voice);
         int[] tokens = [.. voice.FlowTokens, .. speech.Where(t => t < _speechVocabulary)];
@@ -300,7 +302,7 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
             throw new ArgumentException($"At most {ChatterboxAdapter.MaxFlowTokens} flow tokens are decoded at once, got {tokens.Length}.", nameof(speech));
         }
 
-        var encoder = _flowEncoder ??= _model.CompileComponent(ChatterboxAdapter.FlowEncoderRole);
+        var encoder = _flowEncoder ??= _model.CompileComponent(ChatterboxAdapter.FlowEncoderRole, null, null, cancellationToken);
         encoder.SetInput<int>(Input(encoder, ChatterboxFlowEncoderGraph.TokensInput), tokens);
         encoder.SetInput<int>(Input(encoder, ChatterboxFlowEncoderGraph.DistancesInput), Distances(tokens.Length));
         encoder.SetInput<int>(Input(encoder, ChatterboxFlowEncoderGraph.UpDistancesInput), Distances(2 * tokens.Length));
@@ -321,9 +323,10 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <param name="speaker">The speaker condition (zero for the unconditional evaluation).</param>
     /// <param name="cond">The prompt mel, zero after the prompt (zero for the unconditional evaluation).</param>
     /// <param name="t">The time step.</param>
-    public float[] Velocity(float[] x, float[] mu, float[] speaker, float[] cond, float t)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the estimator on the first call.</param>
+    public float[] Velocity(float[] x, float[] mu, float[] speaker, float[] cond, float t, CancellationToken cancellationToken = default)
     {
-        var estimator = _estimator ??= _model.CompileComponent(ChatterboxAdapter.EstimatorRole);
+        var estimator = _estimator ??= _model.CompileComponent(ChatterboxAdapter.EstimatorRole, null, null, cancellationToken);
         var output = new float[x.Length];
         Estimate(estimator, x, mu, speaker, cond, t, x.Length / 80, output);
         return output;
@@ -333,9 +336,10 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <param name="speech">The speech tokens (tokens outside the codebook are dropped).</param>
     /// <param name="voice">The voice.</param>
     /// <param name="noise">The starting noise, time-major, or <see langword="null"/> for the noise source.</param>
-    public float[] Mel(int[] speech, ChatterboxVoice voice, float[]? noise = null)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the flow encoder and the estimator on the first call.</param>
+    public float[] Mel(int[] speech, ChatterboxVoice voice, float[]? noise = null, CancellationToken cancellationToken = default)
     {
-        var (mu, speaker) = EncodeFlow(speech, voice);
+        var (mu, speaker) = EncodeFlow(speech, voice, cancellationToken);
         var promptMel = voice.FlowMel;
         int frames = mu.Length / 80;
         int promptFrames = promptMel.Length / 80;
@@ -360,8 +364,8 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
         {
             float t = (float)steps[step];
             float dt = (float)(steps[step + 1] - steps[step]);
-            var conditioned = Velocity(x, mu, speaker, cond, t);
-            var unconditioned = Velocity(x, zeros, noSpeaker, zeros, t);
+            var conditioned = Velocity(x, mu, speaker, cond, t, cancellationToken);
+            var unconditioned = Velocity(x, zeros, noSpeaker, zeros, t, cancellationToken);
             for (int i = 0; i < x.Length; i++)
             {
                 x[i] += dt * (((1f + _flowGuidance) * conditioned[i]) - (_flowGuidance * unconditioned[i]));
@@ -378,11 +382,12 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <param name="mel">The mel frames.</param>
     /// <param name="phase">The start phases, or <see langword="null"/>.</param>
     /// <param name="noise">The source noise, or <see langword="null"/>.</param>
-    public (float[] Samples, float[] F0) Vocode(float[] mel, float[]? phase = null, float[]? noise = null)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the vocoder on the first call.</param>
+    public (float[] Samples, float[] F0) Vocode(float[] mel, float[]? phase = null, float[]? noise = null, CancellationToken cancellationToken = default)
     {
         int frames = mel.Length / 80;
         int samples = frames * _samplesPerFrame;
-        var vocoder = _vocoder ??= _model.CompileComponent(ChatterboxAdapter.VocoderRole);
+        var vocoder = _vocoder ??= _model.CompileComponent(ChatterboxAdapter.VocoderRole, null, null, cancellationToken);
         phase ??= (PhaseSource ?? DefaultPhases)(_harmonics);
         noise ??= (NoiseSource ?? ((n, s) => SpeechNoise.Gaussian(n, s)))(samples * _harmonics, 1);
         vocoder.SetInput<float>(Input(vocoder, ChatterboxVocoderGraph.MelInput), mel);
@@ -522,15 +527,15 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
         text = options.NormalizedText(text);
         var voice = VoiceFor(options, cancellationToken);
         var sampling = options.SamplingOr(new SamplingOptions { Temperature = 0.8f, TopK = 0, TopP = 1f, MinP = 0.05f, RepetitionPenalty = 1.2f });
-        var condition = ConditionRows(voice, DefaultExaggeration);
+        var condition = ConditionRows(voice, DefaultExaggeration, cancellationToken);
         var speech = SpeechTokens(TextTokens(text), condition, sampling, cancellationToken);
         if (speech.Length == 0)
         {
             return new AudioBuffer(ReadOnlyMemory<float>.Empty, SampleRate);
         }
 
-        var mel = Mel(speech, voice);
-        return new AudioBuffer(Vocode(mel).Samples, SampleRate);
+        var mel = Mel(speech, voice, cancellationToken: cancellationToken);
+        return new AudioBuffer(Vocode(mel, cancellationToken: cancellationToken).Samples, SampleRate);
     }
 
     private IAsyncEnumerable<AudioBuffer> StreamCoreAsync(string text, SpeechSynthesisOptions? options, CancellationToken cancellationToken)
@@ -560,7 +565,7 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
     {
         var voice = VoiceFor(options, cancellationToken);
         var sampling = options.SamplingOr(new SamplingOptions { Temperature = 0.8f, TopK = 0, TopP = 1f, MinP = 0.05f, RepetitionPenalty = 1.2f });
-        var condition = ConditionRows(voice, DefaultExaggeration);
+        var condition = ConditionRows(voice, DefaultExaggeration, cancellationToken);
         int emitted = 0;
         int next = FirstStreamTokens;
         float[]? tail = null;
@@ -577,7 +582,7 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
             }
 
             int[] window = [.. all.Skip(start).Take(stop - start)];
-            var audio = Vocode(Mel(window, voice)).Samples;
+            var audio = Vocode(Mel(window, voice, cancellationToken: cancellationToken), cancellationToken: cancellationToken).Samples;
             double perToken = audio.Length / (double)Math.Max(1, window.Length);
             int from = (int)Math.Round((emitted - start) * perToken);
             int to = (int)Math.Round((end - start) * perToken);

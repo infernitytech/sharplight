@@ -19,6 +19,8 @@ public sealed class FakeLoader : IHostedModelLoader
     /// <summary>Loads that ended with a cancellation (after <see cref="LoadStarted"/>).</summary>
     public int CanceledLoads;
     public string Reply = "ok";
+    /// <summary>Runs when a load has finished, before the host publishes its instance (races with the host's cancels).</summary>
+    public Action? AfterLoad;
     public List<FakeLoaded> Instances { get; } = [];
     public FakeLoader(FakePool pool, long bytes, bool offload = false)
     {
@@ -72,6 +74,8 @@ public sealed class FakeLoader : IHostedModelLoader
             {
                 o.Instances.Add(inst);
             }
+
+            o.AfterLoad?.Invoke();
 
             return inst;
         }

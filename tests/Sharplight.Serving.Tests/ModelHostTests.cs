@@ -374,6 +374,110 @@ public class ModelHostTests
     }
 
     [Fact]
+    public async Task CancelLoad_RightAfterTheLoadFinished_DiscardsTheInstanceInsteadOfPublishingACancelledModel()
+    {
+        // #647: the cancel sees Loading, the load finishes before it lands. The host must not publish an instance whose token is cancelled.
+        var ct = TestContext.Current.CancellationToken;
+        var pool = new FakePool("gpu", 10 * GiB);
+        using var host = Host();
+        var l = new FakeLoader(pool, GiB);
+        bool? canceled = null;
+        l.AfterLoad = () =>
+        {
+            canceled ??= host.CancelLoad("a");
+        };
+        host.Register(Reg("a", l));
+
+        await Assert.ThrowsAsync<ModelLoadCanceledException>(() => host.AcquireAsync("a", cancellationToken: ct));
+        Assert.True(canceled);
+        var instance = Assert.Single(l.Instances);
+        Assert.True(instance.Disposed);
+        Assert.Equal(ModelState.Unloaded, host.Get("a")!.State);
+        Assert.Equal(0, pool.Ours);
+
+        using var lease = await host.AcquireAsync("a", cancellationToken: ct);   // the next request loads it again
+        Assert.Equal(ModelState.Loaded, host.Get("a")!.State);
+        Assert.False(l.Instances[1].Disposed);
+    }
+
+    [Fact]
+    public async Task LoadAsync_TokenOfTheOnlyWaiter_CancelsTheLoad()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var pool = new FakePool("gpu", 10 * GiB);
+        using var gate = new ManualResetEventSlim();
+        var l = new FakeLoader(pool, GiB) { LoadGate = gate };
+        using var host = Host();
+        host.Register(Reg("a", l));
+        using var caller = new CancellationTokenSource();
+        var load = host.LoadAsync("a", caller.Token);
+        Assert.True(l.LoadStarted.Wait(TimeSpan.FromSeconds(10), ct));
+
+        caller.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => load);
+        // The gate never opens: the load ends only because the caller's token cancelled it.
+        await WaitForStateAsync(host, "a", ModelState.Unloaded, ct);
+        Assert.Equal(1, l.CanceledLoads);
+        Assert.Equal(0, pool.Ours);
+    }
+
+    [Fact]
+    public async Task LoadAsync_Token_KeepsALoadOthersStillWaitFor()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var pool = new FakePool("gpu", 10 * GiB);
+        using var gate = new ManualResetEventSlim();
+        var l = new FakeLoader(pool, GiB) { LoadGate = gate };
+        using var host = Host();
+        host.Register(Reg("a", l));
+        var request = host.AcquireAsync("a", cancellationToken: ct);
+        Assert.True(l.LoadStarted.Wait(TimeSpan.FromSeconds(10), ct));
+        using var caller = new CancellationTokenSource();
+        var load = host.LoadAsync("a", caller.Token);
+
+        caller.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => load);
+        Assert.Equal(ModelState.Loading, host.Get("a")!.State);
+
+        gate.Set();
+        using var lease = await request;
+        Assert.Equal(ModelState.Loaded, host.Get("a")!.State);
+        Assert.Equal(0, l.CanceledLoads);
+    }
+
+    [Fact]
+    public async Task Acquire_Token_OnlyEndsTheWait()
+    {
+        // A request that gives up does not throw the load away: the next request would need it again.
+        var ct = TestContext.Current.CancellationToken;
+        var pool = new FakePool("gpu", 10 * GiB);
+        using var gate = new ManualResetEventSlim();
+        var l = new FakeLoader(pool, GiB) { LoadGate = gate };
+        using var host = Host();
+        host.Register(Reg("a", l));
+        using var client = new CancellationTokenSource();
+        var request = host.AcquireAsync("a", cancellationToken: client.Token);
+        Assert.True(l.LoadStarted.Wait(TimeSpan.FromSeconds(10), ct));
+
+        client.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
+        Assert.Equal(ModelState.Loading, host.Get("a")!.State);
+        gate.Set();
+        await WaitForStateAsync(host, "a", ModelState.Loaded, ct);
+        Assert.Equal(0, l.CanceledLoads);
+    }
+
+    private static async Task WaitForStateAsync(ModelHost host, string name, ModelState state, CancellationToken ct)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (host.Get(name)!.State != state)
+        {
+            Assert.True(DateTime.UtcNow < deadline, $"'{name}' stayed {host.Get(name)!.State}, expected {state}.");
+            await Task.Delay(10, ct);
+        }
+    }
+
+    [Fact]
     public async Task Unload_WhileLoading_CancelsTheLoad()
     {
         var ct = TestContext.Current.CancellationToken;

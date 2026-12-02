@@ -54,20 +54,22 @@ internal sealed class S3SpeechEncoders : IDisposable
     /// <summary>The S3 speech tokens of a 16 kHz signal (25 per second), at most <paramref name="maxTokens"/>.</summary>
     /// <param name="samples16">The 16 kHz signal.</param>
     /// <param name="maxTokens">The most tokens, or <see langword="null"/>.</param>
-    public int[] SpeechTokens(ReadOnlySpan<float> samples16, int? maxTokens)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the speech tokenizer on the first call.</param>
+    public int[] SpeechTokens(ReadOnlySpan<float> samples16, int? maxTokens, CancellationToken cancellationToken = default)
     {
         var features = _tokenFeatures.Extract(samples16);
         int frames = maxTokens is { } limit ? Math.Min(features.Frames, limit * 4) : features.Frames;
         var mel = TimeMajor(features);
-        return SpeechTokens(mel.AsSpan(0, frames * features.Channels).ToArray(), frames);
+        return SpeechTokens(mel.AsSpan(0, frames * features.Channels).ToArray(), frames, cancellationToken);
     }
 
     /// <summary>The S3 speech tokens of log-mel frames [frames, 128] (time-major).</summary>
     /// <param name="mel">The log-mel frames.</param>
     /// <param name="frames">The frames.</param>
-    public int[] SpeechTokens(float[] mel, int frames)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the speech tokenizer on the first call.</param>
+    public int[] SpeechTokens(float[] mel, int frames, CancellationToken cancellationToken = default)
     {
-        var tokenizer = _tokenizer ??= _model.CompileComponent(SpeechTokenizerRole);
+        var tokenizer = _tokenizer ??= _model.CompileComponent(SpeechTokenizerRole, null, null, cancellationToken);
         int tokens = (((frames - 1) / 2) / 2) + 1;
         tokenizer.SetInput<float>(Input(tokenizer, S3TokenizerGraph.FeaturesInput), mel);
         var positions = new int[tokens];
@@ -103,18 +105,20 @@ internal sealed class S3SpeechEncoders : IDisposable
 
     /// <summary>The CAM++ x-vector of a 16 kHz signal.</summary>
     /// <param name="samples16">The 16 kHz signal.</param>
-    public float[] XVector(ReadOnlySpan<float> samples16)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the speaker encoder on the first call.</param>
+    public float[] XVector(ReadOnlySpan<float> samples16, CancellationToken cancellationToken = default)
     {
         var features = _speakerFeatures.Extract(samples16);
-        return XVector(TimeMajor(features), features.Frames);
+        return XVector(TimeMajor(features), features.Frames, cancellationToken);
     }
 
     /// <summary>The CAM++ x-vector of mean-normalized filter-bank frames [frames, 80] (time-major).</summary>
     /// <param name="fbank">The filter-bank frames.</param>
     /// <param name="frames">The frames.</param>
-    public float[] XVector(float[] fbank, int frames)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the speaker encoder on the first call.</param>
+    public float[] XVector(float[] fbank, int frames, CancellationToken cancellationToken = default)
     {
-        var encoder = _speakerEncoder ??= _model.CompileComponent(SpeakerEncoderRole);
+        var encoder = _speakerEncoder ??= _model.CompileComponent(SpeakerEncoderRole, null, null, cancellationToken);
         int strided = ((frames - 1) / 2) + 1;
         int segments = (strided + CamPlusGraph.SegmentLength - 1) / CamPlusGraph.SegmentLength;
         var spans = new int[segments * 2];
