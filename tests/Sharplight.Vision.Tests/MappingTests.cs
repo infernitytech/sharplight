@@ -57,7 +57,11 @@ public class MappingTests
     [InlineData("tiny-random-minicpmv4_6-4x")]
     [InlineData("tiny-random-minicpmv4_7")]
     [InlineData("tiny-random-minicpmv4_7-4x")]
-    public void Minicpmv4_6_safetensors_give_the_mmproj_tower(string name)
+    public void Minicpmv4_6_safetensors_give_the_mmproj_tower(string name) => CompareMiniCpmVTowers(name, textScaledInGguf: false);
+
+    // textScaledInGguf: the legacy resampler mmproj scales the image rows with the text embeddings (its proj is divided by scale_emb), the HF
+    // checkpoint leaves them unscaled; the canonical towers are otherwise equal.
+    private static void CompareMiniCpmVTowers(string name, bool textScaledInGguf)
     {
         string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         string dir = Path.Combine(home, "models/hf", name);
@@ -72,7 +76,9 @@ public class MappingTests
         string prefix = hf.Architecture + ".vision.";
         var ph = VisionParameters.FromMetadata(hf.Metadata, prefix)!;
         var pg = VisionParameters.FromMetadata(gg.Metadata, prefix)!;
-        Assert.Equal(pg with { ImageMean = [], ImageStd = [] }, ph with { ImageMean = [], ImageStd = [] });
+        Assert.Equal(textScaledInGguf, pg.TextScaled);
+        Assert.False(ph.TextScaled);
+        Assert.Equal(pg with { ImageMean = [], ImageStd = [], TextScaled = false }, ph with { ImageMean = [], ImageStd = [] });
         Assert.Equal(pg.ImageMean, ph.ImageMean);
         Assert.Equal(pg.ImageStd, ph.ImageStd);
 
@@ -94,6 +100,16 @@ public class MappingTests
             Assert.True(maxDiff == 0, $"{key}: max |hf - gguf| = {maxDiff}");
         }
     }
+
+    /// <summary>
+    /// The tiny perceiver-resampler MiniCPM-V checkpoints (openbmb's remote-code layout: 4.5 with the SigLIP tower, Llama3-V 2.5 with Idefics2's) read
+    /// from safetensors give the canonical tower and resampler of the mmproj llama.cpp's legacy converter writes from the same weights: the same vision
+    /// parameters and tensors, bit for bit (#172).
+    /// </summary>
+    [Theory]
+    [InlineData("tiny-random-minicpmv4_5")]
+    [InlineData("tiny-random-minicpmv2_5")]
+    public void Minicpmv_resampler_safetensors_give_the_mmproj_tower(string name) => CompareMiniCpmVTowers(name, textScaledInGguf: true);
 
     [Fact]
     public void Mmproj_27b_has_the_canonical_tower_of_a_qwen3_vit()
