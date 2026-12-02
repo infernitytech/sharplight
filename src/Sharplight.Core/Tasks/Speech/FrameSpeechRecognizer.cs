@@ -36,7 +36,7 @@ internal sealed class FrameSpeechRecognizer : ISpeechRecognizer
     {
         _model = model;
         _services = services;
-        _features = AudioFeatureExtractors.Create(model);
+        _features = AudioFeatureExtractors.CreateRecognizerFrontEnd(model);
         _settings = FrameDecodingSettings.From(model.Description.Component(ModelComponentRoles.Decoder));
         _tokenizer = model.CreateTokenizer(ModelComponentRoles.Tokenizer);
         Metadata = TaskClientMetadata.For(model.Definition);
@@ -139,6 +139,7 @@ internal sealed class FrameSpeechRecognizer : ISpeechRecognizer
         _disposed = true;
         _transducer?.Dispose();
         _encoder?.Dispose();
+        (_features as IDisposable)?.Dispose();
         _gate.Dispose();
     }
 

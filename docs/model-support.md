@@ -2263,8 +2263,16 @@ How it is built (2026-11-15):
   container, weights zero-copy from the memory map, the stored filter bank, and the vocabulary rebuilt into a byte-level BPE tokenizer
   whose merges are recovered from the token ranks, plus Whisper's special tokens and non-speech suppression list; the rebuilt tokenizer
   encodes exactly like the transformers tokenizer and yields the same suppress lists).
-- **Host**: `LogMelSpectrogram` (feature-extractor type `log-mel`, behind the internal `IAudioFeatureExtractor`; a graph-based
-  extractor on the generic STFT op that `wip/onnx-ops` adds can replace it) and `EncoderDecoderSpeechRecognizer`: language detection,
+- **Host**: `LogMelSpectrogram` (feature-extractor type `log-mel`, behind the internal `IAudioFeatureExtractor`; the default) or, with
+  `TaskLoadOptions.AudioFeatureExtraction = Graph` (toggle `SHARPLIGHT_AUDIO_FEATURES=graph|host`, #752), `GraphLogMelSpectrogram`: framing
+  (rows of one hop joined by slices, no gather table), window, the generic `Dft` op, power / magnitude, the mel filter bank MatMul and the
+  logarithm as a graph on the model's devices in static passes of 2048 frames; padding and pre-emphasis before it and the parts that need
+  the whole recording after it (Whisper's dynamic-range clamp against the recording's peak, the affine rescale, NeMo's per-channel
+  normalization: `LogMelSpectrogram.Finish`, a second pass) stay on the host. All four speech recognizers take it; on the CPU it equals the
+  host extractor to 1e-5 (Whisper, NeMo) / 4e-5 (GigaAM) with their configurations (`GraphLogMelSpectrogramTests`; real checkpoints:
+  the `GraphFeatures…` theories of the Whisper / Parakeet / GigaAM parity classes). Host stays the default: on the CPU the graph is
+  faster for NeMo (512-point radix-2) and slower for Whisper (400-point Bluestein), GPU parity and timing are #817 (NVIDIA) and #818 (Metal), benchmarks §301.
+  Recognition: `EncoderDecoderSpeechRecognizer`: language detection,
   transcribe / translate, greedy, sampled or beam-search decoding with the timestamp rules (`SpeechRecognitionOptions.BeamSize`;
   `SpeechBeamSearch` follows transformers' `num_beams` selection and length normalization, and evaluates the beams on the single KV
   cache by rewinding it to each beam's shared prefix), no-speech detection, and long-form transcription that advances window by window
