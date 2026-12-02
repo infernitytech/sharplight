@@ -241,6 +241,10 @@
         <StackPanel Spacing="4" IsVisible="{Binding SupportsLoras}">
           <TextBlock Classes="label" Text="LoRAs" />
           <views:LoraListView DataContext="{Binding Loras}" />
+          <TextBlock Classes="label" Text="ControlNet" Margin="0,6,0,0" />
+          <views:ControlNetPickerView DataContext="{Binding ControlNet}" />
+          <TextBlock Classes="caption" TextWrapping="Wrap"
+                     Text="Optional: a ControlNet for this model (SD 1.x / 2.x / XL or FLUX.1) steers the pictures by a control image (edges, depth, pose) chosen on the Image page." />
         </StackPanel>
         <StackPanel Spacing="4" IsVisible="{Binding NeedsVocoder}">
           <TextBlock Classes="label" Text="Vocoder (codec decoder file)" />

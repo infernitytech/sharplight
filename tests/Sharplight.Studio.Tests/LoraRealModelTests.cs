@@ -58,7 +58,7 @@ public sealed class LoraRealModelTests
         // Add the LoRA on the page and reload: the engine merges it at load.
         page.Loras.Add(s_lora, 0.8);
         Assert.True(page.LorasPending);
-        await page.ApplyLorasCommand.ExecuteAsync(null);
+        await page.ApplyAddOnsCommand.ExecuteAsync(null);
         Assert.False(page.LorasPending);
         Assert.Equal([new ModelLora(s_lora, 0.8f)], LoraRoles.Adapters(runtime.LoadedModels.Single().Auxiliary));
         await page.ActivateAsync();
