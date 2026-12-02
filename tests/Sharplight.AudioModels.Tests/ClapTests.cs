@@ -25,6 +25,7 @@ public class ClapTests
 
         var audio = await embedder.EmbedAudioAsync(input, new AudioEmbeddingOptions());
         double audioError = AudioModels.RelativeRms(audio.Span, AudioModels.Floats("clap_audio_embed.f32"));
+        ParityReport.Write($"clap {AudioModels.Provider(gpu)}: audio embedding relative RMS {audioError:E2}");
         Assert.True(audioError < 2e-3, $"audio embedding relative RMS {audioError}");
 
         var expected = AudioModels.Floats("clap_text_embed.f32");
@@ -32,6 +33,7 @@ public class ClapTests
         {
             var text = await embedder.EmbedTextAsync(s_labels[i], new AudioEmbeddingOptions());
             double error = AudioModels.RelativeRms(text.Span, expected.AsSpan(i * 512, 512));
+            ParityReport.Write($"clap {AudioModels.Provider(gpu)}: text embedding '{s_labels[i]}' relative RMS {error:E2}");
             Assert.True(error < 2e-3, $"text embedding '{s_labels[i]}' relative RMS {error}");
         }
     }
@@ -50,6 +52,7 @@ public class ClapTests
         Assert.Equal(Array.IndexOf(logits, logits.Max()), result.Top!.Index);
         foreach (var score in result.Predictions)
         {
+            ParityReport.Write($"clap {AudioModels.Provider(gpu)}: zero-shot logit '{score.Label}' {score.Logit:F4} vs {logits[score.Index]:F4}");
             Assert.True(Math.Abs(score.Logit - logits[score.Index]) < 0.05f, $"{score.Label}: logit {score.Logit} vs {logits[score.Index]}");
         }
     }

@@ -24,12 +24,14 @@ public class DacTests
         var expected = AudioModels.Ints("dac_codes.i32");
         Assert.Equal(expected.Length, codes.Values.Length);
         int wrong = expected.Where((v, i) => v != codes.Values.Span[i]).Count();
+        ParityReport.Write($"dac {AudioModels.Provider(gpu)}: {wrong} of {expected.Length} codes differ");
         Assert.True(wrong == 0, $"{wrong} of {expected.Length} codes differ");
 
         var decoded = await codec.DecodeAsync(codes);
         var reference = AudioModels.Floats("dac_dec.f32");
         Assert.Equal(reference.Length, decoded.Samples.Length);
         double error = AudioModels.RelativeRms(decoded.Samples.Span, reference);
+        ParityReport.Write($"dac {AudioModels.Provider(gpu)}: decoded audio relative RMS {error:E2}");
         Assert.True(error < 1e-3, $"relative RMS {error}");
     }
 }
