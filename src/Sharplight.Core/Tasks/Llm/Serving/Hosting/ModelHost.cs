@@ -224,12 +224,35 @@ public sealed class ModelHost : IDisposable
         (e.Instance ?? e.Disposing)?.ResidentBytes is > 0 and var r ? r : 0, e.Estimated, e.Leases, e.LoadedAt, e.LastUsed, e.Error, e.Reg.Description,
         [.. e.Requirements.Select(q => q.Domain.Id).Distinct(StringComparer.Ordinal)]);
 
-    /// <summary>Current memory figures of every pool any registered model has used or declared (after at least one load attempt).</summary>
+    /// <summary>
+    /// Current memory figures of every pool any registered model has used or declared (after at least one load attempt). A pool whose device
+    /// was lost has no figures and is left out: a model's requirements keep the lost device until a reload succeeds, and on CUDA the reload
+    /// fails for the rest of the process (#690), so status, metrics and admission must not fail with it.
+    /// </summary>
     public IReadOnlyList<(IMemoryDomain Domain, Sharplight.Runtime.DeviceMemoryInfo Info)> MemoryPools()
     {
         lock (_gate)
         {
-            return [.. _entries.Values.SelectMany(e => e.Requirements).Select(r => r.Domain).DistinctBy(d => d.Id).Select(d => (d, d.GetMemoryInfo()))];
+            var pools = new List<(IMemoryDomain Domain, Sharplight.Runtime.DeviceMemoryInfo Info)>();
+            // Every domain, not one per id: another model's domain of the reopened device has the figures the lost one cannot give.
+            foreach (var domain in _entries.Values.SelectMany(e => e.Requirements).Select(r => r.Domain).Distinct())
+            {
+                if (pools.Any(pool => pool.Domain.Id == domain.Id))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    pools.Add((domain, domain.GetMemoryInfo()));
+                }
+                catch (Exception e) when (e is DeviceLostException or ObjectDisposedException)
+                {
+                    // The lost (or closed) device of a model that was unloaded after the loss.
+                }
+            }
+
+            return pools;
         }
     }
 
