@@ -820,7 +820,10 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   barriers), `SHARPLIGHT_MTL_FAST_MATH=1`, `SHARPLIGHT_MTL_TRACE=1`, `SHARPLIGHT_MTL_PROFILE=1` (one command buffer per launch,
   per-kernel GPU times in `--bench`), `SHARPLIGHT_MTL_DUMP_SOURCE=dir`, `SHARPLIGHT_MTL_ARCHIVE_STORE=0` (#655: no binary archive
   in the artifact store).
-- **Asynchronous submission (#624, opt-in, unmeasured on real Apple hardware).** `SHARPLIGHT_MTL_ASYNC=1` lets
+- **Asynchronous submission (#624; the default since #683, `SHARPLIGHT_MTL_ASYNC=0` turns it off).** On the Mac mini (M6) it
+  decodes Llama-3.1-8B Q4_K_M 12-22 % faster (median 22.9-25.0 → 27.9-28.9 tok/s, llama.cpp 29.2) because the GPU time per step falls
+  (42.5 / 37.8 → 35.6 / 34.4 ms median): waiting leaves the GPU idle between steps, and the next one runs slower. Gemma 4 12B and
+  Qwen3-0.6B are unchanged (benchmarks.md §297). The switch lets
   `MetalSegment.Execute` return once its command buffers are committed (`ExecutesAsynchronously`, as on CUDA / Vulkan), so the
   engine's host work (sampling, the next step's inputs) overlaps the GPU. A per-graph `MetalPendingWork` (`MetalDevice.PendingWork`,
   keyed by `StateScope`) is waited on by every CPU access of the graph's shared-storage buffers: `SetInput`, `GetOutput`,
@@ -831,8 +834,8 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   `MTLFence` (buffers are untracked), which also orders steps of more than 8192 launches by default. `--segment-timing` shows
   record / submit / wait / GPU ms (`LastRunTimings`). macos.yml's metal job runs the smoke test, an interleaved sync / async /
   async-single `--bench 128` ("metal-async" notices) and the whole GPU suite with the switch (`metal-async-tests`); `metal-bench`
-  adds an async row per model. It stays off by default until a real Mac compares it with llama.cpp (the M1 VM is no reference:
-  llama.cpp ran 3-11 tok/s there).
+  adds a synchronous row per model (since #683; before it, an async row while the switch was opt-in). The M1 VM is no reference
+  (llama.cpp ran 3-11 tok/s there); the decision came from the Mac mini (#683, above).
 
   First main run with the switch (#639; run 46758648474, `a5597442`, `macos-15` M1 VM): the async smoke test passes, and so does the
   whole GPU suite with `SHARPLIGHT_MTL_ASYNC=1` except one test: `metal-async-tests` 2986 tests, 2865 pass, 120 skip, 1 fail. The
