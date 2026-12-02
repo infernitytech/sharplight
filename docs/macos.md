@@ -775,9 +775,10 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   `SetInput` writes into the input buffer, outputs are read from the output buffer, runtime scalars go straight into the
   runtime buffer, and weights are copied (and repacked) by the CPU directly into their buffers (`WeightCopier`, shared with the
   Vulkan provider). Shared weights and per-graph states work as on Vulkan. Weights stored as the kernels read them (no repack)
-  whose source is memory-mapped (GGUF, safetensors, `.slm`) are not copied: each mapped file is wrapped once with
-  `newBufferWithBytesNoCopy` (pages touched in parallel first) and every weight is addressed at its offset, so the GPU reads the
-  mapped file. CI (run 44063648291, warm page cache, 0.49 GB smoke model): 56 ms against 301 ms for the parallel copy; the first
+  whose source is memory-mapped (GGUF, safetensors, `.slm`) are not copied: the runs of such weights in each mapped file are wrapped
+  with `newBufferWithBytesNoCopy` (the whole file brought in first) and every weight is addressed at its offset in its run, so the GPU
+  reads the mapped file. Repacked weights (Q8_0 → `Q8_0Split`, ...) are copied, and their file pages are not wrapped (#940, see "Weights
+  held once" below). CI (run 44063648291, warm page cache, 0.49 GB smoke model): 56 ms against 301 ms for the parallel copy; the first
   version, one wrap per weight, took 12.4 s. `SHARPLIGHT_MTL_NO_COPY=0` copies instead.
 - **Execution.** Each distinct binding of the symbols is recorded once (variant, pipeline, packed arguments, grid, barrier
   placement from the shared `HazardTracker`); an execution encodes the recording into a concurrent compute encoder with
@@ -1358,6 +1359,39 @@ large reads; each file was evicted from the page cache with `msync(MS_INVALIDATE
   0.70-0.78 s / 115-122 ms on, 1.00-1.07 s / 454-462 ms off. Two pairs in the first seconds after the holder had started (others' memory
   still going into the compressor) were slower with the warm-up (359 MB prefix: 6.35 vs 3.73 s; 2.2 GB: 5.06 vs 3.83 s); no settled run was.
   Below ~1 GB available the planner refuses the 8B model on the CPU anyway ("Model does not fit").
+
+### Weights held once (#940)
+
+Report (M1 Pro, NativeAOT, the transcribe.cpp GGUFs): wired memory after loading Parakeet Ultra +1.64 GB (transcribe.cpp +0.92 GB) and
+Whisper large-v3-turbo +2.31 GB (+1.26 GB), about twice the weights. Cause: Metal wrapped each mapped model file whole, and a wrapped
+buffer's pages are wired while it is resident, while the Q8_0 matrices (most of these files) are repacked by the lowering into copies
+(`WeightRepack.Q8_0Split`: scales apart, quants 8-byte aligned). So every repacked weight was held twice, once as wired file pages and
+once as its copy. LLM files of other formats (Gemma 4 12B QAT Q4_0) are read in place throughout and were not affected.
+
+- **Only the parts kernels read are wrapped.** `MappedWeightRuns.Plan` groups a segment's in-place weights (no repack, no constant data)
+  per mapping into runs of consecutive weights (joined across gaps up to 256 KiB, so a layer's norms join its matrices, while a repacked
+  matrix splits the run); runs under 1 MiB are copied instead of wrapped. `MetalDevice.TryWrapMapping` wraps a run's pages once per
+  device and reuses a wrapped range that already holds a weight (the encoder / decoder / joint graphs of one file share them).
+  `SHARPLIGHT_LOAD_TIMING=1` prints `[load] mapping range wrapped: N MB at offset of size`. The file pages of repacked weights stay
+  ordinary page cache (clean, reclaimable, not wired); nothing needs releasing.
+- **The repack stays.** It pays off on the M6: Whisper large-v3-turbo Q8_0, jfk.wav, 0.43 s per window with it against 0.62 s with
+  `SHARPLIGHT_NO_REPACK=1`.
+- **Measured on the Mac mini (M6)**: `IComputeDevice.GetMemoryInfo().Usage` (`MTLDevice.currentAllocatedSize`, which counts wrapped ranges
+  and copies) after loading and one transcription of jfk.wav. The process footprint (`phys_footprint`) does not show the doubling (wired
+  file pages are not part of it): 834-836 MiB for Parakeet before and after.
+
+  | Model (file) | Before #940 | After |
+  |---|---|---|
+  | Parakeet Ultra Q8_0 (706 MiB) | +1469 MiB | +911 MiB |
+  | Whisper large-v3-turbo Q8_0 (845 MiB) | +1967 MiB | +1154 MiB |
+  | Gemma 4 12B QAT Q4_0 (6.98 GB) | whole file wrapped | one 6.96 GB run wrapped, 695 MiB held (unchanged) |
+
+  System-wide wired pages (`vm_stat`) while transcribing 11 minutes with Parakeet Ultra: +1489 MiB before, +933 MiB after. The
+  `SpeechMemoryTests` bound (Sharplight.Speech.Tests, `SHARPLIGHT_TEST_PROVIDER=metal`) is the file + 512 MiB; `MappedWeightTests`
+  (Sharplight.Metal.Tests) checks that a repacked weight between two in-place ones is not wrapped.
+- **CUDA / Vulkan** copy resident weights to device memory; they page-lock (`cuMemHostRegister`) or import (VK_EXT_external_memory_host)
+  mapped pages only for streamed and sparse expert weights, which read them at every step. The file pages of uploaded weights stay
+  clean page cache, so nothing is held twice there.
 
 ### Slang: 8x8 fragment loads from `uint4` shared arrays on Metal
 
