@@ -13,8 +13,8 @@ namespace Sharplight.Architectures;
 /// Mimi encode and decode graphs (<see cref="MimiGraph"/>). <see cref="MoshiConversation"/> runs it. Kyutai's delayed-streams STT models on the same code have no depformer
 /// (<c>moshi.depformer.steps</c> 0): their streams are text and the user's 32 Mimi codebooks, the model is a <see cref="ModelKinds.SpeechRecognition"/> model with only the
 /// temporal transformer and the Mimi encoder, run by <see cref="MoshiSpeechRecognizer"/>. Kyutai's delayed-streams TTS (<c>moshi.conditions.cross</c>: a voice condition by
-/// cross-attention) is a <see cref="ModelKinds.SpeechSynthesis"/> model with its own temporal step (<see cref="MoshiTtsGraph"/>), the depformer and the Mimi decoder, run by
-/// <see cref="MoshiSpeechSynthesizer"/>.
+/// cross-attention, or none for audio-prefix voices) is a <see cref="ModelKinds.SpeechSynthesis"/> model with its own temporal step (<see cref="MoshiTtsGraph"/>), the depformer
+/// and the Mimi decoder (and the Mimi encoder for the audio prefixes of models without a voice condition), run by <see cref="MoshiSpeechSynthesizer"/>.
 /// </summary>
 /// <remarks>
 /// Hyper-parameters: the temporal transformer's decoder keys (<c>decoder.*</c>), <c>moshi.{text_card,card,audio_streams,delays,text_padding_id,end_of_text_padding_id}</c>,
@@ -71,6 +71,9 @@ internal sealed class MoshiAdapter : IModelAdapter
     /// <summary>The text-model configuration key of the name of the TTS models' cross-attention condition, the voice (weights <c>moshi.conditions.{name}.{proj.weight,padding}</c>).</summary>
     public const string TtsVoiceConditionKey = "tts.voiceCondition";
 
+    /// <summary>The text-model configuration key of the width of the TTS text head (<c>text_card_out</c>; the text vocabulary unless the model only predicts the state machine's tokens).</summary>
+    public const string TextCardOutKey = "textCardOut";
+
     /// <summary>The text-model configuration key of the width of the TTS models' voice embeddings.</summary>
     public const string TtsVoiceWidthKey = "tts.voiceWidth";
 
@@ -97,7 +100,7 @@ internal sealed class MoshiAdapter : IModelAdapter
     {
         var src = sources.Primary;
         string a = Architecture + ".";
-        if (src.Has(a + "conditions.cross"))
+        if (src.Has(a + "model_type") && src.Get<string>(a + "model_type") == "tts")
         {
             return BuildTts(src, options);
         }
@@ -267,7 +270,7 @@ internal sealed class MoshiAdapter : IModelAdapter
         string d = "decoder.";
         int hidden = src.Get<int>(d + "hidden_size");
         var p = new MoshiTtsParameters(src.Get<int>(d + "layer_count"), hidden, src.Get<int>(d + "attention.head_count"), src.Get<float>(d + "norm_eps"),
-            src.Get<float>(d + "rope.base"), src.Get<int>(d + "attention.sliding_window"), TtsMaxFrames, src.Get(a + "text_demux", 0) != 0);
+            src.Get<float>(d + "rope.base"), src.Get<int>(d + "attention.sliding_window"), TtsMaxFrames, src.Get(a + "text_demux", 0) != 0, src.Has(a + "conditions.cross"));
         if (src.Get<int>(d + "attention.kv_head_count") != p.Heads || src.Get<int>(d + "attention.head_dim") != p.HeadDim)
         {
             throw new NotSupportedException($"{Architecture}: the TTS temporal transformer needs full multi-head attention.");
@@ -293,16 +296,26 @@ internal sealed class MoshiAdapter : IModelAdapter
             Path = src.Path,
         });
         graphs[AudioCodecGraphs.DecodeGraph] = MimiGraph.BuildDecoder(mimi, n => weights.GetValueOrDefault(CodecPrefix + n));
+        if (!p.CrossAttention)
+        {
+            graphs[AudioCodecGraphs.EncodeGraph] = MimiGraph.BuildEncoder(mimi, n => weights.GetValueOrDefault(CodecPrefix + n));
+        }
 
         var config = StreamConfig(src, depth.Steps);
         config.AddRange(
         [
             (TtsDelayKey, src.Get<float>(a + "tts.audio_delay_seconds")), (TtsSecondStreamKey, src.Get<int>(a + "tts.second_stream_ahead")),
-            (TtsConditionsKey, string.Join(',', src.Get<string[]>(a + "conditions.sum"))), (TtsVoiceConditionKey, src.Get<string>(a + "conditions.cross")),
-            (TtsVoiceWidthKey, src.Get<int>(a + "conditions.cross_width")),
-            (TtsVoicePositionScaleKey, src.Get<float>(a + "conditions.cross_position_scale")), ("textDemux", p.TextDemux), ("context", p.Context),
-            ("maxFrames", p.MaxFrames),
+            (TtsConditionsKey, string.Join(',', src.Get<string[]>(a + "conditions.sum"))), ("textDemux", p.TextDemux), ("context", p.Context),
+            ("maxFrames", p.MaxFrames), (TextCardOutKey, src.Get(a + "text_card_out", src.Get<int>(a + "text_card"))),
         ]);
+        if (p.CrossAttention)
+        {
+            config.AddRange(
+            [
+                (TtsVoiceConditionKey, src.Get<string>(a + "conditions.cross")), (TtsVoiceWidthKey, src.Get<int>(a + "conditions.cross_width")),
+                (TtsVoicePositionScaleKey, src.Get<float>(a + "conditions.cross_position_scale")),
+            ]);
+        }
         foreach (string name in src.Get<string[]>(a + "conditions.sum"))
         {
             config.Add(($"{TtsConditionsKey}.{name}", string.Join('|', src.Get<string[]>($"{a}conditions.{name}.values"))));
@@ -310,6 +323,11 @@ internal sealed class MoshiAdapter : IModelAdapter
 
         var voices = src.Attachments.Keys.Where(k => k.StartsWith(VoicePrefix, StringComparison.Ordinal)).Order(StringComparer.Ordinal)
             .ToDictionary(k => k, k => k, StringComparer.Ordinal);
+        var common = new (string, object)[]
+        {
+            (AudioCodecGraphs.SampleRateKey, mimi.SampleRate), (AudioCodecGraphs.SamplesPerFrameKey, (int)mimi.SamplesPerFrame), (AudioCodecGraphs.CodebooksKey, mimi.Codebooks),
+            (AudioCodecGraphs.DefaultCodebooksKey, mimi.DefaultCodebooks), (AudioCodecGraphs.CodebookSizeKey, mimi.CodebookSize),
+        };
         var codecConfig = ComponentConfig.Of((AudioCodecGraphs.SampleRateKey, mimi.SampleRate), (AudioCodecGraphs.SamplesPerFrameKey, (int)mimi.SamplesPerFrame),
             (AudioCodecGraphs.CodebooksKey, mimi.Codebooks), (AudioCodecGraphs.DefaultCodebooksKey, mimi.DefaultCodebooks), (AudioCodecGraphs.CodebookSizeKey, mimi.CodebookSize),
             (AudioCodecGraphs.PositionsNumeratorKey, (int)mimi.LatentStride), (AudioCodecGraphs.PositionsDenominatorKey, 1));
@@ -349,6 +367,28 @@ internal sealed class MoshiAdapter : IModelAdapter
             ],
             Config = ComponentConfig.Of(("sampleRate", mimi.SampleRate)),
         };
+        if (!p.CrossAttention)
+        {
+            // The audio-prefix voices' Mimi codes.
+            description = new ModelDescription
+            {
+                Kind = description.Kind,
+                Config = description.Config,
+                Components =
+                [
+                    .. description.Components,
+                    new ModelComponent
+                    {
+                        Role = CodecEncoderRole,
+                        Graphs = [AudioCodecGraphs.EncodeGraph],
+                        WeightPrefixes = [CodecPrefix + "encoder", CodecPrefix + "downsample.", CodecPrefix + "quantizer."],
+                        Config = ComponentConfig.Of([.. common, (AudioCodecGraphs.PositionsNumeratorKey, 1), (AudioCodecGraphs.PositionsDenominatorKey, (int)mimi.SamplesPerConvFrame)]),
+                        SymbolBounds = new Dictionary<string, long> { [WellKnown.TokenSymbol] = CodecMaxFrames * mimi.SamplesPerFrame },
+                    },
+                ],
+            };
+        }
+
         return new ModelDefinition
         {
             Architecture = Architecture,

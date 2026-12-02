@@ -24,6 +24,8 @@ namespace Sharplight.Import.HuggingFace;
 /// cross-attention layers (<c>layers.{i}.cross_norm</c>, <c>layers.{i}.cross_attention.{q,k,v,o}</c>), the demuxed second text stream (<c>moshi.text_embedding.out1</c> /
 /// <c>out2</c>, <c>depth.text_embedding.out1</c> / <c>out2</c>), the depformer's weight schedule (layers and input projections per weight set) and low-rank codebook
 /// embeddings (<c>depth.{k}.embedding.up.weight</c>); kyutai/tts-voices' embeddings in the folder's <c>voices/</c> become attachments <c>voices/{name}.f32</c>.
+/// <c>kyutai/tts-0.75b-en-public</c> (#1042) has no conditioners and no cross-attention (its voices are audio prefixes) and a text head of only the state machine's
+/// tokens (<c>text_card_out</c> 5: <c>moshi.text_card_out</c>).
 /// </remarks>
 public sealed partial class MoshiImporter : IModelImporter
 {
@@ -87,7 +89,7 @@ public sealed partial class MoshiImporter : IModelImporter
             var collector = new HfWeightCollector();
             string a = FormatName + ".";
             MapLm(collector, lm.Tensors, metadata.TryGetValue(a + "depformer.weight_sets", out var sets) ? (int)sets : 0,
-                (int)metadata["decoder.attention.head_dim"]);
+                (int)metadata["decoder.attention.head_dim"], layout.Config?.String("model_type") == "tts");
             var attachments = metadata.ContainsKey(a + "conditions.cross")
                 ? Voices(layout.Folder, metadata.GetValueOrDefault(a + "tts.voice_suffix") as string, (int)metadata[a + "conditions.cross_width"], owned)
                 : [];
@@ -192,8 +194,10 @@ public sealed partial class MoshiImporter : IModelImporter
             throw new NotSupportedException("Moshi: of the conditioned or cross-attending variants only Kyutai's delayed-streams TTS (config.json model_type 'tts') is supported (Hibiki is not).");
         }
 
+        bool tts = config?.String("model_type") == "tts";
         int hidden = (int)Dim("text_emb.weight", 1);
-        int textCard = (int)Dim("text_linear.weight", 0);
+        int textOut = (int)Dim("text_linear.weight", 0);
+        int textCard = config?.Int("text_card") ?? textOut;
         int card = (int)Dim("emb.0.weight", 0) - 1;
         int audioStreams = Count(AudioEmbedding());
         int depSteps = Count(DepthHead());
@@ -203,13 +207,14 @@ public sealed partial class MoshiImporter : IModelImporter
         int context = config?.Int("context") ?? Context;
         string norm = config?.String("norm") ?? "rms_norm_f32";
         Check(Dim("text_emb.weight", 0) == textCard + 1, "the text embedding must have the text vocabulary plus the initial token");
+        Check((config?.Int("text_card_out") ?? textCard) == textOut && textOut <= textCard, "config.json's text_card / text_card_out disagree with the text head");
         Check(config is null || (config.Int("dim") == hidden && config.Int("text_card") == textCard && config.Int("card") == card && config.Int("n_q") == audioStreams
             && (config.Int("dep_q") ?? 0) == depSteps && (config.Int("num_layers") ?? layers) == layers), "config.json's dim / text_card / card / n_q / dep_q / num_layers disagree with the tensors");
         Check(hidden % heads == 0 && context > 0, "the head count must divide the width");
         Check(config is null || ((config.String("positional_embedding") ?? "rope") == "rope" && (config.String("gating") ?? "silu") == "silu"
             && config.Bool("causal") != false && config.Bool("bias_proj") != true && config.Bool("norm_emb") != true && config.Value("layer_scale") is null
-            && config.Value("text_card_out") is null && (config.Int("extra_heads_num_heads") ?? 0) == 0 && config.Value("depformer_norm") is null),
-            "only causal rotary transformers with SiLU gating, no biases, layer scales, depformer norms or extra heads are supported");
+            && (tts || textOut == textCard) && (config.Int("extra_heads_num_heads") ?? 0) == 0 && config.Value("depformer_norm") is null),
+            "only causal rotary transformers with SiLU gating, no biases, layer scales, depformer norms or extra heads (and a text head of the whole vocabulary unless a TTS model) are supported");
         Check(norm is "rms_norm_f32" or "rms_norm", $"norm '{norm}' is not supported (rms_norm_f32 or rms_norm)");
         bool demux = config?.Bool("demux_second_stream") == true;
         Check(demux == t.ContainsKey("text_emb.out1.weight"), "config.json's demux_second_stream disagrees with the text embedding (out1 / out2)");
@@ -233,7 +238,6 @@ public sealed partial class MoshiImporter : IModelImporter
                 "only depformers with one weight set and input projection per step (or per entry of the weight schedule) are supported");
         }
 
-        bool tts = config?.String("model_type") == "tts";
         Check(depSteps == 0 || audioStreams == 2 * depSteps || (tts && audioStreams == depSteps),
             "only the Moshi layout (text + the model's and the user's codebooks), input-only codebooks (dep_q = 0) or the TTS layout (dep_q = n_q) are supported");
 
@@ -280,6 +284,7 @@ public sealed partial class MoshiImporter : IModelImporter
             [d + "mlp.activation"] = "silu",
             [d + "context_length"] = sessionFrames,
             [a + "text_card"] = textCard,
+            [a + "text_card_out"] = textOut,
             [a + "card"] = card,
             [a + "audio_streams"] = audioStreams,
             [a + "delays"] = delays,
@@ -332,7 +337,7 @@ public sealed partial class MoshiImporter : IModelImporter
         }
 
         result[a + "text_demux"] = demux ? 1 : 0;
-        if (conditioned)
+        if (tts)
         {
             Conditions(result, t, config!, hidden);
         }
@@ -347,7 +352,8 @@ public sealed partial class MoshiImporter : IModelImporter
         return result;
     }
 
-    // Kyutai TTS: the conditioners (LUTs summed into every step's input, one tensor condition as the cross-attention source), the fuser and tts_config.
+    // Kyutai TTS: the conditioners (LUTs summed into every step's input, one tensor condition as the cross-attention source), the fuser and tts_config. A model
+    // without a cross-attention condition (kyutai/tts-0.75b-en-public: no conditioners at all) takes its voice as an audio prefix instead.
     private static void Conditions(Dictionary<string, object> result, IReadOnlyDictionary<string, SafetensorsTensor> t, MoshiConfig config, int hidden)
     {
         void Check(bool condition, string what)
@@ -364,8 +370,9 @@ public sealed partial class MoshiImporter : IModelImporter
         string[] sum = fuser.StringArray("sum") ?? [];
         string[] cross = fuser.StringArray("cross") ?? [];
         Check((fuser.StringArray("prepend") ?? []).Length == 0, "prepended conditions are not supported");
-        Check(cross.Length == 1 && config.Bool("cross_attention") == true && t.ContainsKey("transformer.layers.0.cross_attention.in_proj_weight"),
-            "exactly one cross-attention condition (the voice) is supported");
+        bool crossLayers = t.ContainsKey("transformer.layers.0.cross_attention.in_proj_weight");
+        Check(cross.Length == 1 ? config.Bool("cross_attention") == true && crossLayers : cross.Length == 0 && config.Bool("cross_attention") != true && !crossLayers,
+            "one cross-attention condition (the voice) or none (an audio-prefix voice) is supported");
         foreach (string name in sum)
         {
             var c = conditioners.Object(name);
@@ -377,16 +384,19 @@ public sealed partial class MoshiImporter : IModelImporter
             result[$"{a}conditions.{name}.values"] = lut!.StringArray("possible_values")!;
         }
 
-        var voice = conditioners.Object(cross[0]);
-        Check(voice?.String("type") == "tensor" && voice.Object("tensor")?.Int("dim") is > 0, $"the cross-attention condition '{cross[0]}' must be a tensor condition");
-        string v = $"condition_provider.conditioners.{cross[0]}.";
-        int width = voice!.Object("tensor")!.Int("dim")!.Value;
-        Check(t.TryGetValue(v + "output_proj.weight", out var projection) && projection.Shape[0] == hidden && projection.Shape[1] == width && t.ContainsKey(v + "learnt_padding"),
-            $"the weights of the condition '{cross[0]}' are missing or have other shapes");
         result[a + "conditions.sum"] = sum;
-        result[a + "conditions.cross"] = cross[0];
-        result[a + "conditions.cross_width"] = width;
-        result[a + "conditions.cross_position_scale"] = fuser.Bool("cross_attention_pos_emb") == true ? fuser.Float("cross_attention_pos_emb_scale") ?? 1f : 0f;
+        if (cross.Length == 1)
+        {
+            var voice = conditioners.Object(cross[0]);
+            Check(voice?.String("type") == "tensor" && voice.Object("tensor")?.Int("dim") is > 0, $"the cross-attention condition '{cross[0]}' must be a tensor condition");
+            string v = $"condition_provider.conditioners.{cross[0]}.";
+            int width = voice!.Object("tensor")!.Int("dim")!.Value;
+            Check(t.TryGetValue(v + "output_proj.weight", out var projection) && projection.Shape[0] == hidden && projection.Shape[1] == width && t.ContainsKey(v + "learnt_padding"),
+                $"the weights of the condition '{cross[0]}' are missing or have other shapes");
+            result[a + "conditions.cross"] = cross[0];
+            result[a + "conditions.cross_width"] = width;
+            result[a + "conditions.cross_position_scale"] = fuser.Bool("cross_attention_pos_emb") == true ? fuser.Float("cross_attention_pos_emb_scale") ?? 1f : 0f;
+        }
 
         var tts = config.Object("tts_config");
         Check(tts?.Bool("multistream") != true, "multistream TTS models are not supported");
@@ -441,7 +451,7 @@ public sealed partial class MoshiImporter : IModelImporter
         return result;
     }
 
-    private static void MapLm(HfWeightCollector collector, IReadOnlyDictionary<string, SafetensorsTensor> tensors, int weightSets, int headDim)
+    private static void MapLm(HfWeightCollector collector, IReadOnlyDictionary<string, SafetensorsTensor> tensors, int weightSets, int headDim, bool tts)
     {
         string a = FormatName + ".";
         bool demux = tensors.ContainsKey("depformer_text_emb.out1.weight");
@@ -461,7 +471,7 @@ public sealed partial class MoshiImporter : IModelImporter
             else if (name == "text_linear.weight")
             {
                 collector.Add(w.As("lm_head.weight"));
-                if (!tensors.ContainsKey("transformer.layers.0.cross_attention.in_proj_weight"))
+                if (!tts)
                 {
                     collector.Add(w.As("token_embedding.weight"));
                 }
