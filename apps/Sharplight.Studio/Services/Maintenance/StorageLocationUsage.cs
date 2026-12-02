@@ -6,7 +6,8 @@ namespace Sharplight.Studio.Services.Maintenance;
 /// <param name="TotalBytes">Size of the volume it is on; 0 when unknown.</param>
 /// <param name="FreeBytes">Free space of the volume; 0 when unknown.</param>
 /// <param name="Items">What Studio uses in the folder.</param>
-internal sealed record StorageLocationUsage(string Title, string Path, long TotalBytes, long FreeBytes, IReadOnlyList<StorageUsageItem> Items)
+/// <param name="Volume">The root of the volume (<c>/</c>, <c>D:\</c>), so locations on one disk can share its figures; null when unknown.</param>
+internal sealed record StorageLocationUsage(string Title, string Path, long TotalBytes, long FreeBytes, IReadOnlyList<StorageUsageItem> Items, string? Volume = null)
 {
     /// <summary>The sum of <see cref="Items"/>.</summary>
     public long UsedBytes => Items.Sum(item => item.Bytes);

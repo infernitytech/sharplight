@@ -50,10 +50,15 @@
            Text="SharplightAvx512Companion needs the x86-64-v3 build as the main executable, not IlcInstructionSet=$(IlcInstructionSet)." />
     <PropertyGroup>
       <_SharplightAvx512Dir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'avx512'))</_SharplightAvx512Dir>
+      <_SharplightAvx512Start>$([System.DateTime]::UtcNow.Ticks)</_SharplightAvx512Start>
     </PropertyGroup>
     <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Publish"
              Properties="Configuration=$(Configuration);RuntimeIdentifier=$(RuntimeIdentifier);PublishAot=true;_IsPublishing=true;IlcInstructionSet=x86-64-v4;SharplightAvx512Companion=false;NativeIntermediateOutputPath=$(_SharplightAvx512Dir)native/;NativeOutputPath=$(_SharplightAvx512Dir)bin/;PublishDir=$(_SharplightAvx512Dir)publish/" />
     <Copy SourceFiles="$(_SharplightAvx512Dir)publish/sharplight$(_NativeExecutableExtension)" DestinationFiles="$(PublishDir)sharplight-avx512$(_NativeExecutableExtension)" />
-    <Message Importance="high" Text="Sharplight.Cli: $(PublishDir)sharplight-avx512$(_NativeExecutableExtension) (x86-64-v4) starts in place of sharplight on AVX-512 hosts" />
+    <!-- The second publish's time (ILC + link), which tools/aot-check/cli.sh reports (#750). -->
+    <PropertyGroup>
+      <_SharplightAvx512Seconds>$([System.Math]::Round($([MSBuild]::Divide($([MSBuild]::Subtract($([System.DateTime]::UtcNow.Ticks), $(_SharplightAvx512Start))), 10000000))))</_SharplightAvx512Seconds>
+    </PropertyGroup>
+    <Message Importance="high" Text="Sharplight.Cli: $(PublishDir)sharplight-avx512$(_NativeExecutableExtension) (x86-64-v4) starts in place of sharplight on AVX-512 hosts; its publish took $(_SharplightAvx512Seconds) s" />
   </Target>
 </Project>

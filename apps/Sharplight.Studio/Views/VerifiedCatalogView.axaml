@@ -121,7 +121,7 @@
           </StackPanel>
           <StackPanel DockPanel.Dock="Bottom" Spacing="8" Margin="0,8,0,0">
             <StackPanel Spacing="3" IsVisible="{Binding HasSelectedCompanions}">
-              <TextBlock Classes="section" Text="INSTALLED WITH" />
+              <TextBlock Classes="section" Text="INSTALLED TOGETHER WITH" ToolTip.Tip="Downloaded and installed along with this model (a model it needs to run)" />
               <ItemsControl ItemsSource="{Binding SelectedCompanions}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="x:String">

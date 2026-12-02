@@ -18,9 +18,12 @@ env:
   AOT_MODEL_URL: https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q8_0.gguf
   AOT_MODEL_SHA256: 5a1395716f7913741cc51d98581b9b1228d80987a9f7d3664106742eb06bba83
 
+# Pull requests cancel their superseded runs. Pushes to main / release/* don't (as in c-api.yml): a run takes 30-45 min and main merges
+# every few minutes, so cancelling left no completed main run for hours (#750). GitHub keeps one pending run per group and replaces it,
+# so a push waits for the running one and intermediate pushes are skipped.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   native:
@@ -105,8 +108,10 @@ jobs:
         run: tools/aot-check/run.sh "$RUNNER_TEMP/aot-model/model.gguf" cpu
 
       # The sharplight CLI publishes with NativeAOT without IL warnings, traces a completion and serves the model (docs/native-aot.md).
+      # With the AVX-512 companion; its "aot-check:" lines (kernels of both builds, second ILC run) go into an "aot-step cli" annotation,
+      # readable without a token: bench/arm64/read_ci_results.py --workflow ci.yml --aot (#750).
       - name: NativeAOT CLI
-        run: tools/aot-check/cli.sh "$RUNNER_TEMP/aot-model/model.gguf" --cpu
+        run: tools/aot-check/ci-step.sh cli tools/aot-check/cli.sh "$RUNNER_TEMP/aot-model/model.gguf" --cpu
 
       # The C API library is built, packaged and smoke-tested per runtime (with this model) in c-api.yml (docs/c-api.md "Distribution").
 

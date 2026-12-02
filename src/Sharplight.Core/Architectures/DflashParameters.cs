@@ -16,6 +16,10 @@ internal sealed class DflashParameters
         RopeBase = drafter.Arch("rope.base", 10000f);
         RopeDims = drafter.Arch("rope.dims", HeadDim);
         RopeAttentionScale = drafter.Arch("rope.attention_scale", 1f);
+        RopeStyle = drafter.Arch("rope.style", "neox");
+        LatentRank = drafter.Arch("mla.kv_rank", 0);
+        LatentKeyDims = drafter.Arch("mla.key_dim", 0);
+        LatentValueDims = drafter.Arch("mla.value_dim", 0);
         Features = DflashDraftHead.TargetLayers(drafter).Length * targetHidden;
         Causal = drafter.Arch("causal", false);
         Window = drafter.Arch("sliding_window", 0);
@@ -26,7 +30,7 @@ internal sealed class DflashParameters
         LatticeCandidates = DflashDraftHead.LatticeCandidates(drafter);
         SelectorRank = drafter.Arch("selector.rank", 0);
         EmbeddingScale = drafter.Arch("embedding_scale", 0f);
-        AttentionScale = drafter.Arch("attention.scale", 0f) is var scale && scale != 0f ? scale : 1f / MathF.Sqrt(HeadDim);
+        AttentionScale = drafter.Arch("attention.scale", 0f) is var scale && scale != 0f ? scale : 1f / MathF.Sqrt(LatentRank > 0 ? LatentKeyDims : HeadDim);
         ValueScale = drafter.Arch("attention.value_scale", 0f);
         LogitScale = drafter.Arch("logit_scale", 0f);
         Softcap = drafter.Arch("final_logit_softcap", 0f);
@@ -88,6 +92,19 @@ internal sealed class DflashParameters
             throw new InvalidDataException($"dflash: the drafter fuses {fc.Shape[-1]} feature columns, the target's {DflashDraftHead.TargetLayers(drafter).Length} layers have {Features}.");
         }
 
+        if (LatentRank > 0)
+        {
+            if (LatentKeyDims <= RopeDims || LatentValueDims <= 0 || RopeDims <= 0)
+            {
+                throw new InvalidDataException($"dflash: latent attention with key {LatentKeyDims} / value {LatentValueDims} / rope {RopeDims} dimensions is not supported.");
+            }
+
+            if (ConvTaps > 0 || LatticeCandidates > 0 || LayerContext || MarkovContext)
+            {
+                throw new InvalidDataException("dflash: latent-attention stages take no convolution, selector or per-layer context.");
+            }
+        }
+
         if (ConvTaps > 0 && (ConvGroupSize <= 0 || Hidden % ConvGroupSize != 0))
         {
             throw new InvalidDataException($"dflash: conv.group_size {ConvGroupSize} does not divide the hidden size {Hidden}.");
@@ -108,6 +125,17 @@ internal sealed class DflashParameters
     public float RopeBase { get; }
     public int RopeDims { get; }
     public float RopeAttentionScale { get; }
+    /// <summary>Rotary layout: "neox" (halves) or "gptj" (interleaved pairs; the latent-attention stages).</summary>
+    public string RopeStyle { get; }
+    /// <summary>
+    /// Rank of the key / value latent of multi-head latent attention stages (<c>mla.kv_rank</c>, Mistral Large 4's DSpark backbone); 0: plain
+    /// attention. The cache then holds one row of latent + rotary key per position (<see cref="LatentAttention"/>).
+    /// </summary>
+    public int LatentRank { get; }
+    /// <summary>Query / key dimensions per head of the latent attention (<c>mla.key_dim</c> = non-rotary + rotary).</summary>
+    public int LatentKeyDims { get; }
+    /// <summary>Value dimensions per head of the latent attention (<c>mla.value_dim</c>).</summary>
+    public int LatentValueDims { get; }
     /// <summary>Width of the target features (taps · target hidden size).</summary>
     public int Features { get; }
     public bool Causal { get; }

@@ -15,4 +15,11 @@ namespace Sharplight.ThreeD;
 /// <param name="DefaultResolution">The grid resolution (cells per side) the model uses when <see cref="MeshGenerationOptions.Resolution"/> is not set; null when it
 /// does not apply (point clouds) or the model does not say.</param>
 public sealed record MeshGeneratorCapabilities(bool AcceptsImage, bool AcceptsPrompt, MeshOutputKind Output, bool HasColors = true, bool Denoises = false,
-    int MaxImages = 1, int? DefaultSteps = null, float? DefaultGuidanceScale = null, int? DefaultResolution = null);
+    int MaxImages = 1, int? DefaultSteps = null, float? DefaultGuidanceScale = null, int? DefaultResolution = null)
+{
+    /// <summary>
+    /// The most query points one request may carry in <see cref="MeshGenerationRequest.TrackQueries"/> (reconstruction models with a tracking head, such as
+    /// VGGT); 0 when the model does not track points.
+    /// </summary>
+    public int MaxTrackQueries { get; init; }
+}

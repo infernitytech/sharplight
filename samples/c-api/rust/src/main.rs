@@ -24,6 +24,31 @@ fn check(what: &str, status: sharplight_status, error: *mut c_char) -> Result<()
     }
 }
 
+/// Like `check`, and after a device loss says whether the model can be loaded again or the process must restart.
+fn check_device(engine: *mut sharplight_engine, what: &str, status: sharplight_status, error: *mut c_char) -> Result<(), String> {
+    let failed = check(what, status, error);
+    if status != SHARPLIGHT_ERROR_DEVICE_LOST {
+        return failed;
+    }
+    // SAFETY: the engine is alive; the result is one allocation we free once.
+    unsafe {
+        let mut restart: *mut sharplight_restart_required = ptr::null_mut();
+        let mut error = ptr::null_mut();
+        check("restart required", sharplight_engine_restart_required(engine, &mut restart, &mut error), error)?;
+        let advice = if (*restart).restart_required != 0 {
+            format!(
+                "restart the process: {} is unusable until then ({})",
+                CStr::from_ptr((*restart).device_id).to_string_lossy(),
+                CStr::from_ptr((*restart).reason).to_string_lossy()
+            )
+        } else {
+            "load the model again".to_owned()
+        };
+        sharplight_free(restart.cast());
+        failed.map_err(|message| format!("{message}; {advice}"))
+    }
+}
+
 /// Callbacks must not unwind into the library: every one catches.
 unsafe extern "C" fn on_log(_user_data: *mut c_void, level: sharplight_log_level, category: *const c_char, message: *const c_char) {
     let _ = catch_unwind(|| {
@@ -138,7 +163,7 @@ fn run(model_path: &str, device: Option<&str>) -> Result<(), String> {
             progress_user_data: ptr::null_mut(),
             cancellation: ptr::null_mut(),
         };
-        check("load", sharplight_model_load(model, &load, &mut error), error)?;
+        check_device(engine, "load", sharplight_model_load(model, &load, &mut error), error)?;
 
         // 1. An answer that must match a JSON schema (constrained decoding).
         let (system, user) = (c"You are a geography assistant.", c"What is the capital of France?");
@@ -152,7 +177,7 @@ fn run(model_path: &str, device: Option<&str>) -> Result<(), String> {
         request.json_schema = schema.as_ptr();
         request.max_tokens = 64;
         let mut result: *mut sharplight_chat_result = ptr::null_mut();
-        check("chat", sharplight_model_chat(model, &request, &mut result, &mut error), error)?;
+        check_device(engine, "chat", sharplight_model_chat(model, &request, &mut result, &mut error), error)?;
         let text = CStr::from_ptr((*result).text).to_string_lossy().into_owned();
         println!(
             "json: {text}\n  {} prompt tokens, {} generated, prefill {:.0} ms, decode {:.0} ms",
@@ -179,9 +204,9 @@ fn run(model_path: &str, device: Option<&str>) -> Result<(), String> {
         request.user_data = (&mut stream as *mut Stream).cast();
         let status = sharplight_model_chat(model, &request, &mut result, &mut error);
         println!();
-        if status != 8 {
+        if status != SHARPLIGHT_ERROR_CANCELLED {
             // SHARPLIGHT_ERROR_CANCELLED is what we asked for; anything else is a failure (or the model stopped before 12 pieces).
-            check("streamed chat", status, error)?;
+            check_device(engine, "streamed chat", status, error)?;
             sharplight_free(result.cast());
             if stream.pieces >= 12 {
                 return Err("the cancelled request was not cancelled".into());

@@ -97,7 +97,8 @@ public sealed class PageScreenshotTests
                 first.IsBreakdownOpen = true;
             }
 
-            library.Confirmation = new ConfirmationViewModel("Delete 3 models? This frees 12.4 GB. 1 model is skipped because it is in use: qwen3. Unload first.", "Delete", true, () => Task.CompletedTask, _ => { });
+            library.Confirmation = new ConfirmationViewModel("Delete 3 models? This frees 12.4 GB. 1 model is skipped because it is in use: qwen3.", "Delete", true, () => Task.CompletedTask, _ => { },
+                "Unload qwen3", () => Task.CompletedTask);
             await HeadlessApp.RenderAsync(window);
         }),
         ("models-library-importing", async (model, window) =>
