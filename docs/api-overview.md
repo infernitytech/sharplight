@@ -1141,7 +1141,7 @@ Text embeddings and reranking are task clients like every other kind (kinds `tex
 inputs are tokenized, truncated, packed and run in batches; pooling and normalization follow the model's metadata (override them
 with `TaskLoadOptions.Adapter.EmbeddingPooling` / `EmbeddingNormalize`). `AddTextEmbedder` / `AddTextReranker` start the load
 options from `TextEmbeddingLoadDefaults` (8192 tokens per batch, which also bounds the longest input, and F32 matrices stored as
-F16 on GPUs, `TaskLoadOptions.HalfPrecisionMatrices`).
+F16 on GPUs, `TaskLoadOptions.WeightStorage = WeightStorage.HalfOnGpu`).
 
 ```csharp
 services.AddTextEmbedder(o => { o.ModelPath = "bge-small-en-v1.5"; o.Devices = [slot]; });
@@ -1372,22 +1372,30 @@ foreach (var set in store?.ArtifactSets ?? [])
   every fallback.
 - Feature toggles (#491): the engine's diagnostic, tuning and A/B switches (`SHARPLIGHT_NO_DUAL`, `SHARPLIGHT_CPU_INT_GEMM`, ...,
   documented on each project's `DiagnosticSwitches`) are process-wide and read through `Sharplight.Runtime.FeatureToggles`. Hosts set
-  them on their options objects — `DeviceOptions.FeatureToggles` (applied when a provider opens the device),
-  `TaskLoadOptions.FeatureToggles` (when a model loads) or `ModelHostingOptions.FeatureToggles` (`"featureToggles": { "NO_DUAL": "1" }`
-  in the hosting JSON / configuration section) — or call `FeatureToggles.Set` at startup; names may leave out the `SHARPLIGHT_` prefix.
+  them process-wide — `ModelHostingOptions.FeatureToggles` (`"featureToggles": { "NO_DUAL": "1" }` in the hosting JSON / configuration
+  section), `DeviceOptions.FeatureToggles` (applied when a provider opens the device) or `FeatureToggles.Set` at startup; names may leave
+  out the `SHARPLIGHT_` prefix. Per-model options carry no toggles (#1081: `TaskLoadOptions.FeatureToggles` is gone — a second model with
+  other values could only fail). On / off toggles parse through `FeatureToggles.ReadBool` (`1` / `true` / `on` / `yes`, `0` / `false` /
+  `off` / `no`).
   A value set from code wins over the environment variable of the same name, which remains the fallback. Most toggles are read once,
   so changing one that was already read to another value throws `InvalidOperationException` instead of being ignored.
   `FeatureToggles.InEffect` lists the toggles read with a value.
   Choices made per model or deployment are typed properties instead (#493), with the toggle of the same meaning only as a process-wide
   measurement override: `DeviceOptions.Threads` (CPU kernel threads; `SHARPLIGHT_CPU_THREADS` is the default for devices opened without it),
-  `TaskLoadOptions.MatrixPrecision` (`SHARPLIGHT_MATRIX_PRECISION`), `.ExpertReadDepth` (`SHARPLIGHT_EXPERT_READ_DEPTH`),
-  `.ExpertPredictionLayers` 0 / 1 / 2 (`SHARPLIGHT_EXPERT_PREDICT`, `_PREDICT_AHEAD`), `.ReservePerSegment` (`SHARPLIGHT_SEGMENT_RESERVE_MIB`),
-  `.SegmentTiming` (`CompileOptions.SegmentTiming`, `SHARPLIGHT_SEGMENT_TIMING`), `.AudioFeatureExtraction` `Host` / `Graph` (speech recognizers'
-  log-mel front end, `SHARPLIGHT_AUDIO_FEATURES=host|graph`, #752), next to the older `BlockScaledFp8`, `ReservePerDevice`,
-  `LlmLoadOptions.DeviceSampling` / `RecurrentStateType` and `EngineOptions.StepFloor` / `KvAdmission` / `TileAwarePrompts` /
-  `BatchTokensPerSequence`.
-  Where loads are configured (#497): hosting JSON `defaults` / `models` entries `matrixPrecision` (`strict` / `fast` / `full`),
-  `expertReadDepth`, `expertPredictionLayers` and the host-wide `cpuThreads`; the CLIs' `--matrix-precision`, `--expert-read-depth`,
+  `TaskLoadOptions.MatrixPrecision` `Strict` / `Fast` / `Full` / `Reduced` (`SHARPLIGHT_MATRIX_PRECISION`; the one precision knob,
+  #1081, with the precedence of the rest in its documentation), `.Experts` (`ExpertOptions`: `.ReadDepth` `SHARPLIGHT_EXPERT_READ_DEPTH`,
+  `.PredictionLayers` 0 / 1 / 2 `SHARPLIGHT_EXPERT_PREDICT` / `_PREDICT_AHEAD`, `.Reader` `SHARPLIGHT_EXPERT_READER`, `.CachePolicy`
+  `SHARPLIGHT_EXPERT_CACHE_POLICY`, `.HostReserveBytes` `SHARPLIGHT_EXPERT_HOST_RESERVE_MIB`, `.SplitFromLayers` `SHARPLIGHT_SPLIT_EXPERTS`),
+  `.SegmentReserveBytes` (`SHARPLIGHT_SEGMENT_RESERVE_MIB`), `.SegmentTiming` (`CompileOptions.SegmentTiming`, `SHARPLIGHT_SEGMENT_TIMING`),
+  `.LoadTiming` (`SHARPLIGHT_LOAD_TIMING`, lines to `Log`), `.WeightWarmup` (`SHARPLIGHT_WEIGHT_WARMUP`), `.FragmentationCheck`
+  (`SHARPLIGHT_FRAGMENTATION_CHECK`), `.Adapter.OptimizeGraphs` (`SHARPLIGHT_NO_GRAPH_OPT`), `.AudioFeatureExtraction` `Host` / `Graph`
+  (speech recognizers' log-mel front end, `SHARPLIGHT_AUDIO_FEATURES=host|graph`, #752), next to `DeviceReserveBytes`,
+  `RecurrentStateType` (`SHARPLIGHT_RECURRENT_STATE`), `LlmLoadOptions.DeviceSampling` and `EngineOptions.StepFloor` / `KvAdmission` /
+  `TileAwarePrompts` / `BatchTokensPerSequence`. The overrides are read in one internal place (`ProcessOverrides`) when a load resolves
+  its settings or `CompiledModel.Compile` runs, never in option initializers.
+  Where loads are configured (#497, #1081): hosting JSON `defaults` / `models` entries `matrixPrecision` (`strict` / `fast` / `full` /
+  `reduced`), `experts` (`readDepth`, `predictionLayers`, `reader`, `cachePolicy`, `hostReserveGiB`, `splitFromLayers`, ...) and the host-wide
+  `cpuThreads`; the CLIs' `--matrix-precision`, `--expert-read-depth`,
   `--expert-predict 0|1|2`, `--threads`, `--segment-timing` (`serve --model` keys `precision`, `expert-read-depth`, `expert-predict`);
   Studio's load options (*Matrix precision*, *Experts on disk* depth / prediction) and *Settings > Engine > CPU threads*.
   Other ways in (#494): `--toggle NAME=VALUE` of the `sharplight` CLI and the bench tools (`FeatureToggles.ParseAssignment`), Studio's *Settings > Engine >
