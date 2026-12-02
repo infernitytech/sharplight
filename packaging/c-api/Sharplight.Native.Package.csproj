@@ -3,16 +3,19 @@
     The NuGet package `Sharplight.Native`: the C API library of every runtime (docs/c-api.md "Distribution"), packed from the release
     packages that packaging/c-api/package.sh laid out on each runtime's own runner (.github/workflows/c-api.yml):
 
-      runtimes/<rid>/native/      the library and Slang (what a .NET or MSBuild consumer copies next to its output)
+      runtimes/<rid>/native/      the library and Slang (what a .NET or MSBuild consumer copies next to its output); Android
+                                  (linux-bionic-arm64 / -x64, built by .github/workflows/android.yml, #799) the library alone. .NET for
+                                  Android apps (android-arm64 / android-x64) resolve these through the RID graph (android-<arch> imports
+                                  linux-bionic-<arch>), so no android-* folder of their own
       build/native/include/       sharplight.h
       build/native/lib/<win-rid>/ the import library Sharplight.Native.lib of win-x64 / win-arm64 (link time only)
 
     dotnet pack packaging/c-api/Sharplight.Native.Package.csproj -c Release -p:CApiPackages=<folder with sharplight-c-*-<rid>/> -o out
-    Every runtime must be there unless -p:CApiRequireAllRuntimes=false (local checks). Not in Sharplight.slnx: it needs the five builds.
+    Every runtime must be there unless -p:CApiRequireAllRuntimes=false (local checks). Not in Sharplight.slnx: it needs the seven builds.
   -->
   <PropertyGroup>
     <PackageId>Sharplight.Native</PackageId>
-    <Description>Sharplight's C API: a native library with a C header (sharplight.h) for hosts in C, C++, Rust and other languages. No .NET runtime, JIT or ICU needed. linux-x64, linux-arm64 (glibc 2.34+), osx-arm64 (Metal, CPU), win-x64, win-arm64.</Description>
+    <Description>Sharplight's C API: a native library with a C header (sharplight.h) for hosts in C, C++, Rust and other languages. No .NET runtime, JIT or ICU needed. linux-x64, linux-arm64 (glibc 2.34+), osx-arm64 (Metal, CPU), win-x64, win-arm64, Android (linux-bionic-arm64 / -x64, CPU).</Description>
     <PackageTags>$(PackageTags);c-api;native;ffi</PackageTags>
     <IsPackable>true</IsPackable>
     <IncludeBuildOutput>false</IncludeBuildOutput>
@@ -31,6 +34,8 @@
   <ItemGroup>
     <CApiLinuxX64 Include="$(CApiPackages)/sharplight-c-*-linux-x64/lib/*" />
     <CApiLinuxArm64 Include="$(CApiPackages)/sharplight-c-*-linux-arm64/lib/*" />
+    <CApiLinuxBionicArm64 Include="$(CApiPackages)/sharplight-c-*-linux-bionic-arm64/lib/*" />
+    <CApiLinuxBionicX64 Include="$(CApiPackages)/sharplight-c-*-linux-bionic-x64/lib/*" />
     <CApiOsxArm64 Include="$(CApiPackages)/sharplight-c-*-osx-arm64/lib/*" />
     <CApiWinX64 Include="$(CApiPackages)/sharplight-c-*-win-x64/lib/*" Exclude="$(CApiPackages)/sharplight-c-*-win-x64/lib/*.lib" />
     <CApiWinX64ImportLibrary Include="$(CApiPackages)/sharplight-c-*-win-x64/lib/*.lib" />
@@ -38,6 +43,8 @@
     <CApiWinArm64ImportLibrary Include="$(CApiPackages)/sharplight-c-*-win-arm64/lib/*.lib" />
     <None Include="@(CApiLinuxX64)" Pack="true" PackagePath="runtimes/linux-x64/native/%(Filename)%(Extension)" />
     <None Include="@(CApiLinuxArm64)" Pack="true" PackagePath="runtimes/linux-arm64/native/%(Filename)%(Extension)" />
+    <None Include="@(CApiLinuxBionicArm64)" Pack="true" PackagePath="runtimes/linux-bionic-arm64/native/%(Filename)%(Extension)" />
+    <None Include="@(CApiLinuxBionicX64)" Pack="true" PackagePath="runtimes/linux-bionic-x64/native/%(Filename)%(Extension)" />
     <None Include="@(CApiOsxArm64)" Pack="true" PackagePath="runtimes/osx-arm64/native/%(Filename)%(Extension)" />
     <None Include="@(CApiWinX64)" Pack="true" PackagePath="runtimes/win-x64/native/%(Filename)%(Extension)" />
     <None Include="@(CApiWinX64ImportLibrary)" Pack="true" PackagePath="build/native/lib/win-x64/%(Filename)%(Extension)" />
@@ -52,6 +59,8 @@
   <Target Name="CheckCApiRuntimes" BeforeTargets="GenerateNuspec">
     <Error Condition="'$(CApiRequireAllRuntimes)' == 'true' And '@(CApiLinuxX64)' == ''" Text="No linux-x64 package (sharplight-c-*-linux-x64/lib) in $(CApiPackages)." />
     <Error Condition="'$(CApiRequireAllRuntimes)' == 'true' And '@(CApiLinuxArm64)' == ''" Text="No linux-arm64 package (sharplight-c-*-linux-arm64/lib) in $(CApiPackages)." />
+    <Error Condition="'$(CApiRequireAllRuntimes)' == 'true' And '@(CApiLinuxBionicArm64)' == ''" Text="No linux-bionic-arm64 package (sharplight-c-*-linux-bionic-arm64/lib) in $(CApiPackages)." />
+    <Error Condition="'$(CApiRequireAllRuntimes)' == 'true' And '@(CApiLinuxBionicX64)' == ''" Text="No linux-bionic-x64 package (sharplight-c-*-linux-bionic-x64/lib) in $(CApiPackages)." />
     <Error Condition="'$(CApiRequireAllRuntimes)' == 'true' And '@(CApiOsxArm64)' == ''" Text="No osx-arm64 package (sharplight-c-*-osx-arm64/lib) in $(CApiPackages)." />
     <Error Condition="'$(CApiRequireAllRuntimes)' == 'true' And ('@(CApiWinX64)' == '' Or '@(CApiWinX64ImportLibrary)' == '')" Text="No win-x64 package (sharplight-c-*-win-x64/lib) in $(CApiPackages)." />
     <Error Condition="'$(CApiRequireAllRuntimes)' == 'true' And ('@(CApiWinArm64)' == '' Or '@(CApiWinArm64ImportLibrary)' == '')" Text="No win-arm64 package (sharplight-c-*-win-arm64/lib) in $(CApiPackages)." />

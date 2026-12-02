@@ -26,7 +26,8 @@ thread reader works anywhere); `NativeHeap.Trim` calls glibc's `malloc_trim` onl
 The follow-up issues of #32 carry the details; in order:
 
 1. **Build** (CPU, #708, done; below): the C API for `linux-bionic-arm64` / `-x64` in CI, the managed libraries checked for `net11.0-android`.
-   First CI runs: #797; release assets and NuGet: #799.
+   First CI runs: #797; release assets and NuGet (#799, done): `sharplight-c-<version>-linux-bionic-arm64|x64.tar.gz` and
+   `Sharplight.Native`'s `runtimes/linux-bionic-*/native`.
 2. **Smoke test** (#708, done; below): the C API smoke test and SmolLM2-135M / mnist / squeezenet against the desktop, in Android's user
    space (arm64, x64) and on the x86_64 emulator. GitHub has no arm64 runner with KVM, so there is no arm64 *emulator* run.
 3. **Sample app** (#709, done; below): .NET for Android, an ONNX model and a small LLM on the CPU.
@@ -50,6 +51,11 @@ Two routes, both checked in #708:
   `packaging/c-api/package.sh linux-bionic-arm64 ...` packages it without Slang (the publish brings linux-arm64's glibc Slang through the RID
   fallback, which cannot load on Android; Vulkan therefore has no kernel compiler on the device, see "Vulkan kernels on the device"), and checks the NEEDED list, the
   SONAME and that no glibc symbol version is referenced. In this build `OperatingSystem.IsLinux()` is true and `IsAndroid()` false.
+  **Shipped** (#799) like the desktop runtimes ([c-api.md](c-api.md) "Distribution"): the release `v<version>` has
+  `sharplight-c-<version>-linux-bionic-arm64.tar.gz` and `-linux-bionic-x64.tar.gz` (+ `-symbols.tar.gz`; `include/`, `lib/libSharplight.Native.so`,
+  licenses), and the NuGet package `Sharplight.Native` has `runtimes/linux-bionic-arm64/native/libSharplight.Native.so` (and `-x64`), which
+  `android-arm64` / `android-x64` resolve to through the RID graph. c-api.yml calls android.yml (`packages-only`: build + container checks)
+  and ships its `c-api-linux-bionic-*` artifacts; in an app, put the library into `jniLibs/arm64-v8a/` (Gradle) or let NuGet copy it.
 - **.NET for Android apps (`net11.0-android`):** reference the `net11.0` packages as they are; no Android target framework of their own is
   needed. A `dotnet new android` app (min API 24) referencing Core, Cpu, Vulkan and the GGUF / ONNX importers builds an android-arm64 APK in
   Release without warnings (android workload 37.2, .NET 11 SDK): CoreCLR with its JIT, Android's crypto. There `IsAndroid()` is true and
