@@ -2,7 +2,9 @@
 
 Sharplight is on 0.x: a minor version (0.6, 0.7, ...) may break the API. Every break is listed here, per version, as old → new,
 with the packages that were renamed or removed and the defaults and behavior that changed. Patch versions (0.6.1, 0.6.2, ...) of a
-release branch never break the API.
+release branch never break the API. Until 1.0 the API is being made final (#1062, [releasing.md](releasing.md#breaking-changes-until-10)):
+legacy overloads, compatibility shims and old option names are removed rather than kept, so a minor version can break more than
+usual, but every break is listed here. After 1.0 there are no breaks outside major versions.
 
 The lists come from an API diff of the packages (ApiCompat, see [How this list is kept](#how-this-list-is-kept)), not from memory:
 
@@ -68,6 +70,22 @@ constructors and object initializers compile unchanged; read through `.Span`, co
 | Old (0.5) | New (0.6) | Kind |
 |---|---|---|
 | `ImagePrompts.WithImages(GenerationRequest, IReadOnlyList<ImageInput>)` | `WithImages(GenerationRequest, IReadOnlyList<ImageInput>, IReadOnlyList<VideoInput>? videos = null, IReadOnlyList<int>? videoAudioRows = null)` (calls with two arguments compile unchanged) | binary |
+
+**Legacy and implementation details removed** (#1062, the 0.6 API review — docs/api-review-0.6.md)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `VideoGenerationDefaults` 13-parameter constructor (the 0.3 shape) and its 13-value `Deconstruct` | object initializer on the init properties | source / binary |
+| `SharedWeightLease<T>.WaitFilled()` | `WaitFilled(CancellationToken)` (the token is optional) | binary |
+| `ModelStore.ResolveRoot(string?)` / `ModelStore.Resolve(string? commandLine)` | `ModelStore.Resolve(commandLine, settings, layout)` (returns a `ModelStoreResolution`; `.Root` is the folder) | source / binary |
+| `CompileOptions.MatrixPrecisionFromEnvironment()`, `CompileOptions.MatrixPrecisionOverride()`, `PlacementOptions.ReservePerSegmentOverride()` | read `new CompileOptions().MatrixPrecision` / `PlacementOptions` (they apply the environment override); internal | source / binary |
+| `TaskClientFactory<TClient>` | internal; register task clients with the `Add…` extensions | source / binary |
+| `DiffusionBatchDecoder`, `EngineMetrics`, `InferenceEngine.Metrics` | internal; use `InferenceEngine.GetMetrics()` (`EngineMetricsSnapshot`) | source / binary |
+| `LlmModel.MinDecoderStepRows`, `AutomaticMaxBatchTokens`, `AutomaticMinBatchTokens`, `DefaultKvCacheTokens`, `DefaultStateSnapshots`, `EstimateAudioFootprint`, `EstimateVisionFootprint`, `RecurrentStateBytesPerSlot` | internal sizing details; set `EngineOptions` / `ChatModelOptions` explicitly | source / binary |
+| `TimeSeriesGraphs`, `AudioCodecGraphs`, `MusicGenerationGraphs`, `SeparationGraphs`, `VoiceActivityGraphs`, `AudioGenerationGraphs`, `ReconstructionGraphs`, `TriplaneGraphs` | internal graph builders; use the task clients | source / binary |
+| `NormalDistribution` | internal | source / binary |
+| `FeedDigest`, `FeedClient.VerifyManifest` | internal; `FeedClient` verifies manifests itself | source / binary |
+| `UltralyticsAdapter` | internal; `AddUltralyticsImporter()` registers it | source / binary |
 
 Since 0.5 (not in a published version before): `TimeSeriesColumn.Values` (`ReadOnlyMemory<float>`), `SparseVector.Indices` / `Values`
 (`ReadOnlyMemory<int>` / `ReadOnlyMemory<float>`; the constructor still takes arrays), `EncodedMedia.Embeddings` (`ReadOnlyMemory<float>`)
