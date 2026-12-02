@@ -36,9 +36,11 @@ internal sealed unsafe class SlangKernelSession : IDisposable
     /// <param name="searchPath">Folder <c>#include</c>s are resolved in.</param>
     /// <param name="macros">Preprocessor macros.</param>
     /// <param name="capability">A capability of the target beyond the profile's (e.g. <c>vk_mem_model</c>), or <see langword="null"/>.</param>
+    /// <param name="keepLocals">Compile with standard debug information, so the generated source keeps every named local variable instead of
+    /// folding its expression into the uses (see <see cref="DiagnosticSwitches.MetalKeepsLocals"/>).</param>
     /// <exception cref="KernelCompilationException">Slang does not open the session.</exception>
     public SlangKernelSession(SlangGlobalSession globalSession, SlangCompileTarget format, string profile, string searchPath, IReadOnlyCollection<KeyValuePair<string, string>> macros,
-        string? capability = null)
+        string? capability = null, bool keepLocals = false)
     {
         var strings = new List<nint>();
         try
@@ -51,13 +53,23 @@ internal sealed unsafe class SlangKernelSession : IDisposable
                 macroDescs[count++] = new MacroDescription { Name = Utf8(name, strings), Value = Utf8(value, strings) };
             }
 
-            var option = new OptionEntry();
+            var options = stackalloc OptionEntry[2];
+            uint optionCount = 0;
             if (capability is not null)
             {
-                option = new OptionEntry
+                options[optionCount++] = new OptionEntry
                 {
                     Name = CompilerOptionName.Capability,
                     Value = new OptionValue { Kind = CompilerOptionValueKind.String, StringValue0 = Utf8(capability, strings) },
+                };
+            }
+
+            if (keepLocals)
+            {
+                options[optionCount++] = new OptionEntry
+                {
+                    Name = CompilerOptionName.DebugInformation,
+                    Value = new OptionValue { Kind = CompilerOptionValueKind.Int, IntValue0 = (int)SlangDebugInfoLevel.Standard },
                 };
             }
 
@@ -67,8 +79,8 @@ internal sealed unsafe class SlangKernelSession : IDisposable
                 Format = format,
                 Profile = globalSession.FindProfile(profile),
                 Flags = SlangTargetFlags.GenerateSpirvDirectly,
-                CompilerOptions = capability is null ? null : &option,
-                CompilerOptionCount = capability is null ? 0u : 1u,
+                CompilerOptions = optionCount == 0 ? null : options,
+                CompilerOptionCount = optionCount,
             };
             var description = new SessionDescription
             {
