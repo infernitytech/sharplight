@@ -15,13 +15,14 @@ internal sealed class FakeBackend(params string[] pieces) : ITextGenerationBacke
         "{%- if add_generation_prompt %}<|im_start|>assistant\n{% if enable_thinking %}<think>\n{% endif %}{% endif %}";
 
     public TextGenerationRequest? Last { get; private set; }
+    public string? TemplateSource { get; set; } = Template;
     public int PromptTokens { get; set; } = 11;
     public int GeneratedTokens { get; set; } = 5;
     public bool ReachedLimit { get; set; }
     public bool Images { get; set; }
 
     public string ModelName => "fake";
-    public string? ChatTemplate => Template;
+    public string? ChatTemplate => TemplateSource;
     public string? BosToken => null;
     public string? EosToken => null;
     public bool SupportsImages => Images;

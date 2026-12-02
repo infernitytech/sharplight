@@ -19,11 +19,16 @@ namespace Sharplight.Import.HuggingFace;
 /// embedding scale (minicpmv-surgery.py divides <c>resampler.proj</c> by <c>scale_emb</c> when the text config has one). The slicing settings come from <c>preprocessor_config.json</c> (MiniCPMVImageProcessor:
 /// <c>scale_resolution</c>, <c>max_slice_nums</c>, <c>slice_mode</c>, <c>norm_mean</c> / <c>norm_std</c>) with <c>slice_config</c> as fallback; the
 /// prompt writes <c>&lt;image_id&gt;</c> ids and one <c>&lt;slice&gt;</c> block per slice from 2.6 on, 2.5 none and all slices in one block.
+/// MiniCPM-o 2.6 (HF <c>minicpmo</c>, class <c>MiniCPMO</c>, version 2.6) is MiniCPM-V 2.6's vision + Qwen2 text model plus speech parts
+/// (<c>apm.*</c> Whisper encoder, <c>audio_projection_layer.*</c>, <c>tts.*</c>); those are skipped, so it imports as a vision chat model.
 /// </summary>
 internal sealed partial class MiniCpmVResamplerHfMapping : IHfArchitectureMapping
 {
     private const string TowerPrefix = "vpm.";
     private const string ResamplerPrefix = "resampler.";
+
+    /// <summary>MiniCPM-o's speech parts (Whisper encoder, its projection, the conditional TTS), which the vision + text model leaves out.</summary>
+    private static readonly string[] s_omniPrefixes = ["apm.", "audio_projection_layer.", "tts."];
     private static readonly DecoderHfMapping s_text = new();
 
     [GeneratedRegex(@"^encoder\.layers\.(\d+)\.(.+)$")]
@@ -75,14 +80,14 @@ internal sealed partial class MiniCpmVResamplerHfMapping : IHfArchitectureMappin
     public string Architecture => s_text.Architecture;
 
     /// <inheritdoc/>
-    public IReadOnlyList<string> ModelTypes { get; } = ["minicpmv"];
+    public IReadOnlyList<string> ModelTypes { get; } = ["minicpmv", "minicpmo"];
 
     /// <inheritdoc/>
     public IEnumerable<string> Validate(HfConfig config)
     {
         if (Release(config) is null)
         {
-            yield return $"minicpmv: version '{VersionText(config)}' is not supported (2.5, 2.6, 4.0, 4.5; MiniCPM-V 2.0 and 4.6+ use other layouts)";
+            yield return $"{config.ModelType}: version '{VersionText(config)}' is not supported (2.5, 2.6, 4.0, 4.5; MiniCPM-V 2.0 and 4.6+ use other layouts)";
         }
 
         if (config.Has("scale_emb"))
@@ -121,6 +126,12 @@ internal sealed partial class MiniCpmVResamplerHfMapping : IHfArchitectureMappin
             if (name.StartsWith("llm.", StringComparison.Ordinal))
             {
                 textTensors[name["llm.".Length..]] = tensor;
+                continue;
+            }
+
+            if (s_omniPrefixes.Any(p => name.StartsWith(p, StringComparison.Ordinal)))
+            {
+                // MiniCPM-o: audio input and speech output are not imported (as the GGUF path, whose mmproj holds the vision part only).
                 continue;
             }
 
