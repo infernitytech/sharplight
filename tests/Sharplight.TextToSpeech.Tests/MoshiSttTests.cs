@@ -218,4 +218,58 @@ public class MoshiSttTests
         var segment = Assert.Single(result.Segments);
         AssertWords(segment.Words);
     }
+
+    /// <summary>
+    /// Live transcription (audio arriving in 250 ms buffers at four times real time) steps the frames as they come and gives the whole recording's words and times; the first words are final
+    /// while the audio still runs.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Live_transcription_gives_the_recordings_words(bool gpu)
+    {
+        RequireFiles();
+        using var model = TtsModels.Load(TtsModels.Open(gpu), TtsModels.MoshiStt);
+        using var recognizer = TtsModels.Recognizer(model);
+        var samples = Floats("input.f32");
+        var whole = await recognizer.TranscribeAsync(new AudioBuffer(samples, 24000), new SpeechRecognitionOptions { Timestamps = TimestampGranularity.Word },
+            TestContext.Current.CancellationToken);
+        var options = new SpeechRecognitionOptions { Live = new LiveTranscriptionOptions { UpdateInterval = TimeSpan.FromMilliseconds(240) } };
+        var updates = new List<SpeechRecognitionUpdate>();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        await foreach (var update in recognizer.TranscribeLiveAsync(Chunks(samples, 6000), options, TestContext.Current.CancellationToken))
+        {
+            updates.Add(update);
+        }
+
+        var finals = updates.Where(u => u.Kind == SpeechRecognitionUpdateKind.Final).ToList();
+        var words = finals.SelectMany(f => f.Words).ToList();
+        var expected = whole.Segments.SelectMany(s => s.Words).ToList();
+        var duration = TimeSpan.FromSeconds(samples.Length / 24000.0);
+        ParityReport.Write($"Moshi STT live {(gpu ? "gpu" : "cpu")}: {finals.Count} final / {updates.Count - finals.Count} partial updates, "
+            + $"{finals.Count(f => f.Received < duration)} final before the audio ended, first final at {finals.FirstOrDefault()?.Received.TotalSeconds:F2} s; "
+            + $"{watch.Elapsed.TotalMilliseconds / (duration.TotalSeconds * 12.5):F1} ms per 80 ms frame");
+        Assert.Equal(expected.Select(w => w.Text), words.Select(w => w.Text));
+        for (int i = 0; i < words.Count; i++)
+        {
+            Assert.Equal(expected[i].Start.TotalSeconds, words[i].Start.TotalSeconds, 1e-6);
+            Assert.Equal(expected[i].End.TotalSeconds, words[i].End.TotalSeconds, 1e-6);
+        }
+
+        Assert.Equal(string.Join(" ", whole.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), string.Concat(finals.Select(f => f.Text)));
+        Assert.Contains(finals, f => f.Received < duration);
+        Assert.Contains(updates, u => u.Kind == SpeechRecognitionUpdateKind.Partial && u.Text.Length > 0);
+        Assert.Equal(SpeechRecognitionUpdateKind.Partial, updates[^1].Kind);
+        Assert.Equal("", updates[^1].Text);
+
+        static async IAsyncEnumerable<AudioBuffer> Chunks(float[] samples, int chunk)
+        {
+            // At four times real time, like a source that runs ahead of the model now and then.
+            for (int at = 0; at < samples.Length; at += chunk)
+            {
+                await Task.Delay(chunk * 1000 / 24000 / 4);
+                yield return new AudioBuffer(samples.AsMemory(at, Math.Min(chunk, samples.Length - at)), 24000);
+            }
+        }
+    }
 }

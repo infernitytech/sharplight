@@ -22,6 +22,9 @@
 
 ## Release procedure
 
+Before step 1, check the version's readiness gates: the 0.6 ones are in [release-readiness-0.6.md](release-readiness-0.6.md) (#972). They are the previous version published, the work in flight merged, all workflows green on one commit, and a release-candidate benchmark on the Mac mini.
+
+
 1. **Prepare.** On a clean, up-to-date `main` (green CI):
    ```sh
    nbgv prepare-release          # creates release/v0.1 and bumps main's version.json to the next minor (0.2-alpha)
