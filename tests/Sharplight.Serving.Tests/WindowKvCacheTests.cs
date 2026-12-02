@@ -318,6 +318,45 @@ public sealed class WindowKvCacheTests
         Assert.True(repeat.Usage.CachedTokens >= 64 + 40 - 2 * BlockSize, $"repeat: cached {repeat.Usage.CachedTokens}");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OneSlot_SharedPrefix_StaysAttachableAfterRepliesBeyondTheSpareStepRows(bool keptWindow)
+    {
+        // #745 (Gemma 4 on Metal, --slots 1: 1024-key window, 512 rows per step): a pool of one live window and one step's rows has only
+        // those rows to spare. Once a reply longer than the window plus the spare rows has moved the live window past the shared prefix's
+        // end, the kept blocks of that end (about a window of them) are evicted during every reply, and no request attaches the prefix. The
+        // one-slot pool reserves a kept window (KvWindowBlocks.KeptWindowsFor). Here: a 32-key window (11 blocks per slot) against 8 rows
+        // per step (2 blocks), replies of 80 tokens.
+        const int window = 32, rows = 8;
+        int live = KvWindowBlocks.PoolBlocks(1, BlockSize, window, 0, rows);
+        int pool = KvWindowBlocks.PoolBlocks(1 + KvWindowBlocks.KeptWindowsFor(1), BlockSize, window, 0, rows);
+        Assert.True(pool > live);
+        var d = new FakeBatchDecoder(1, kvBlockSize: BlockSize, kvBlocks: 512, maxBatchTokens: rows, kvWindow: window, windowMargin: 0,
+            windowPoolBlocks: keptWindow ? 0 : live);
+        Assert.Equal(keptWindow ? pool : live, d.KvWindowBlocksTotal);
+        d.Script(Loop, loop: true);
+        using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { PrefillChunk = rows });
+        string system = new('s', 64);
+        var rs = new List<GenerationResult>();
+        foreach (char c in "abcabc")
+        {
+            rs.Add(await e.Submit(Req(system + new string(c, 20), max: 80)).CompleteAsync());
+        }
+
+        Assert.All(rs, r => Assert.Equal(Looped(80), r.Text));
+        Assert.True(d.PeakWindowBlocksHeld <= d.KvWindowBlocksTotal);
+        if (!keptWindow)
+        {
+            // The cause: without the kept window no request after a long reply attaches the shared prefix.
+            Assert.All(rs, r => Assert.True(r.Usage.CachedTokens < 64, $"cached {r.Usage.CachedTokens}"));
+            return;
+        }
+
+        // The second request learns that the system prompt is shared; from the third on it is attached, the second round included.
+        Assert.All(rs.Skip(2), r => Assert.True(r.Usage.CachedTokens >= 64, $"cached {r.Usage.CachedTokens}"));
+    }
+
     [Fact]
     public async Task OneSlot_SharedPrefix_ReusedWhileTheWindowIsHeld()
     {

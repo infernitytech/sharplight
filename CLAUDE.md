@@ -124,6 +124,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `~/venvs/diffusers` (diffusers 0.43, torch CPU, peft) and the assets; artifact `models/tiny-imagegen-lora-controlnet-issue-18.tar.gz` (into `~/models`).
   `ImageGeneration.Tests` run CUDA cases only with `SHARPLIGHT_TEST_CUDA=1`. FLUX ControlNets (`FluxControlNetCheckpoint`) take the control image's VAE
   latents (`DiffusionGraphs.ControlLatent`, component config `controlLatent`), UNet ControlNets its pixels.
+  Real-weight checks (#719): 68a2a82ba96a has FLUX.1-dev (city96 Q8_0 GGUF + companions in `~/models/flux/gguf{,-dev}`, the dev folder without
+  transformer weights), InstantX's Canny ControlNet, SD3.5 Medium, Z-Image-Turbo and FLUX.2 Klein 4B folders and `~/models/lora/<id>` (RealLoraTests);
+  its HF token reaches the gated BFL repos, not stabilityai's (use the ungated SD3.5 mirror). `~/venvs/diffusers-cuda` (torch cu132, diffusers 0.43)
+  writes the references on the GPU: f32 on the CPU is too slow (diffusers dequantizes GGUFs on every call) and the runner's cgroup caps RAM at 125 GB.
+  The references (no weights) are artifact `models/imagegen-real-refs-issue-719.tar.gz` (into `~/models`).
 - Pocket TTS (#16, docs/model-support.md 12.4): `kyutai/pocket-tts-without-voice-cloning` (public; the gated `kyutai/pocket-tts` 403s for our token) in
   `~/models/tts/pocket-tts` on 68a2a82ba96a, references `tools/make_pocket_tts_reference.py` (TextToSpeech.Tests; venv `~/venvs/pockettts`: pocket-tts 4.0.1 + torch CPU,
   run with `HF_HUB_DISABLE_IMPLICIT_TOKEN=1`), artifact `models/pocket-tts-ref-issue-16.tar.gz` (into `~/models/tts`). Voices are KV caches written into the step graph's
@@ -710,7 +715,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Hosts (`LlmChatModelLoader`: `serve --slots 1`, Studio, the CLI REPL, the C API) serve one slot on that one-slot decoder too (#714: the
   `SessionBatchDecoder` reuses only whole contexts, so every new prompt was prefilled again), unless prefix caching is off; the public
   `CreateBatchDecoder(1)` still returns the session, which tests use as the reference path. Window boundaries a later prompt may continue
-  from (shared prefixes, prompt ends) are kept cached longest (`IBatchDecoder.KeepKvWindow`, `KvBlockPool.Keep`, docs/kv-cache.md 2.8).
+  from (shared prefixes, prompt ends) are kept cached longest (`IBatchDecoder.KeepKvWindow`, `KvBlockPool.Keep`, docs/kv-cache.md 2.8); the one-slot window pool holds one kept window beside the live one for them (`KvWindowBlocks.KeptWindowsFor`, #745).
   `windowSlots` / `ChatModelOptions.KvWindowSlots` (#366) sizes the window pool below every slot's ring; then every engine budget that
   reads `KvBlocksFree` / `KvBlocksNeeded` must also read the window gauges (`KvWindowBlocksFree` / `KvWindowBlocksNeeded`, docs/kv-cache.md 2.8).
   `BatchBench --engine N` runs N greedy chats through `InferenceEngine` on the bench's decoder (`--gen`, `--serial`, `--engine-out` ids);
