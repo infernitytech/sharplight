@@ -25,8 +25,9 @@ def escape(text):
     return text.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
 summary = f"{name}: {'passed' if code == 0 else f'exit code {code}'} after {seconds // 60} min {seconds % 60} s"
 if code == 0:
-    # A passing step's own report (package.sh: glibc floor, DLL imports, the package's files; #696; cli.sh: the AVX-512 companion, #750) goes along.
-    report = [line[:300] for line in lines if line.startswith(("package: ", "package:   ", "c-api-check: ", "aot-check: "))][:60]
+    # A passing step's own report (package.sh: glibc floor, DLL imports, the package's files; #696; cli.sh: the AVX-512 companion, #750;
+    # Sharplight.AndroidCheck: CPU, memory, LLM text, ONNX outputs, #1004) goes along.
+    report = [line[:300] for line in lines if line.startswith(("package: ", "package:   ", "c-api-check: ", "aot-check: ", "android-check: "))][:60]
     print(f"::notice title=aot-step {name}::{escape(chr(10).join([summary, *report])[:12000])}")
     raise SystemExit
 pattern = re.compile(r"warning IL\d+|error |aot-check:|c-api-check:|^package:|check failed|expected |Exception|FAIL|code signature|Library not loaded|not valid for use|is not available", re.I)
