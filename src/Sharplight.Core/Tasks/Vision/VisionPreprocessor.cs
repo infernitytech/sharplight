@@ -149,7 +149,7 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
         }
 
         var (tw, th) = TargetSize(image.Width, image.Height);
-        byte[] px = image.Width == tw && image.Height == th ? image.Rgb : Resize(image.Rgb, image.Width, image.Height, tw, th, p.ResizeFilter, PillowOrder);
+        byte[] px = image.Width == tw && image.Height == th ? image.Rgb.AsArray() : Resize(image.Rgb.AsArray(), image.Width, image.Height, tw, th, p.ResizeFilter, PillowOrder);
         return Patchify(Normalize(px), tw, th);
     }
 
@@ -166,7 +166,7 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
         long maxPixels = limits?.MaxTokens is int xt ? xt * (long)factor * factor : p.MaxPixels;
         int w = image.Width;
         int h = image.Height;
-        byte[] px = image.Rgb;
+        byte[] px = image.Rgb.AsArray();
         if (p.ResizeMode == VisionParameters.NavitResize)
         {
             (w, h) = NavitSize(w, h, maxPixels);
@@ -178,12 +178,12 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
             }
 
             // The processor resizes even to the same size (PIL's bicubic of an unchanged size is the identity).
-            px = w == image.Width && h == image.Height ? px : Resize(image.Rgb, image.Width, image.Height, w, h, p.ResizeFilter, PillowOrder);
+            px = w == image.Width && h == image.Height ? px : Resize(image.Rgb.AsArray(), image.Width, image.Height, w, h, p.ResizeFilter, PillowOrder);
         }
         else if (maxPixels > 0 && (long)Align(w, factor) * Align(h, factor) > maxPixels)
         {
             (w, h) = TargetSize(image.Width, image.Height);
-            px = Resize(image.Rgb, image.Width, image.Height, w, h, p.ResizeFilter, PillowOrder);
+            px = Resize(image.Rgb.AsArray(), image.Width, image.Height, w, h, p.ResizeFilter, PillowOrder);
         }
 
         int tw = Align(w, factor);
@@ -326,7 +326,7 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
     {
         int T = p.TileSize;
         var (rw, rh, w, h) = TiledSize(image.Width, image.Height);
-        var resized = image.Width == w && image.Height == h ? image.Rgb : Resize(image.Rgb, image.Width, image.Height, w, h, p.ResizeFilter, PillowOrder);
+        var resized = image.Width == w && image.Height == h ? image.Rgb.AsArray() : Resize(image.Rgb.AsArray(), image.Width, image.Height, w, h, p.ResizeFilter, PillowOrder);
         var refined = w == rw && h == rh ? resized : Resize(resized, w, h, rw, rh, p.ResizeFilter, PillowOrder);
         int columns = rw / T;
         int rows = rh / T;
@@ -477,7 +477,7 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
     {
         int T = p.TileSize;
         var (columns, rows) = InternVlGrid(image.Width, image.Height);
-        byte[] Resized(int w, int h) => image.Width == w && image.Height == h ? image.Rgb : Resize(image.Rgb, image.Width, image.Height, w, h, p.ResizeFilter, PillowOrder);
+        byte[] Resized(int w, int h) => image.Width == w && image.Height == h ? image.Rgb.AsArray() : Resize(image.Rgb.AsArray(), image.Width, image.Height, w, h, p.ResizeFilter, PillowOrder);
         if (columns * rows == 1)
         {
             return PatchifyTiles(Normalize(Resized(T, T)), [], 0, 0);
@@ -572,7 +572,7 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
     {
         int T = p.TileSize;
         var (columns, rows, rw, rh) = Llama4Canvas(image.Width, image.Height);
-        byte[] Resized(int w, int h) => image.Width == w && image.Height == h ? image.Rgb : Resize(image.Rgb, image.Width, image.Height, w, h, p.ResizeFilter, PillowOrder);
+        byte[] Resized(int w, int h) => image.Width == w && image.Height == h ? image.Rgb.AsArray() : Resize(image.Rgb.AsArray(), image.Width, image.Height, w, h, p.ResizeFilter, PillowOrder);
         var resized = Resized(rw, rh);
         int cw = columns * T;
         var canvas = new byte[3 * cw * rows * T];
@@ -677,7 +677,7 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
     private PreprocessedImage ProcessMiniCpmV(ImageInput image)
     {
         var (ow, oh, columns, rows, rw, rh) = MiniCpmVLayout(image.Width, image.Height);
-        byte[] Resized(int w, int h) => image.Width == w && image.Height == h ? image.Rgb : Resize(image.Rgb, image.Width, image.Height, w, h, p.ResizeFilter, PillowOrder);
+        byte[] Resized(int w, int h) => image.Width == w && image.Height == h ? image.Rgb.AsArray() : Resize(image.Rgb.AsArray(), image.Width, image.Height, w, h, p.ResizeFilter, PillowOrder);
         var views = new List<(float[], int, int)> { (Normalize(Resized(ow, oh)), ow, oh) };
         if (columns > 0)
         {
@@ -707,7 +707,7 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
     {
         int T = p.TileSize;
         var (sw, sh, columns, rows) = Lfm2Layout(image.Width, image.Height);
-        byte[] Resized(int w, int h) => image.Width == w && image.Height == h ? image.Rgb : Resize(image.Rgb, image.Width, image.Height, w, h, p.ResizeFilter, PillowOrder);
+        byte[] Resized(int w, int h) => image.Width == w && image.Height == h ? image.Rgb.AsArray() : Resize(image.Rgb.AsArray(), image.Width, image.Height, w, h, p.ResizeFilter, PillowOrder);
         if (columns == 0)
         {
             return PatchifyViews([(Normalize(Resized(sw, sh)), sw, sh)], 0, 0);

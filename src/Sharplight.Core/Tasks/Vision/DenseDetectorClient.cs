@@ -90,7 +90,7 @@ internal sealed class DenseDetectorClient : IObjectDetector
         return BackgroundCompute.RunAsync(_gate, () =>
         {
             var processed = _processor.Process(image);
-            _compiled.SetInput<float>(_pixels, processed.Planes);
+            _compiled.SetInput<float>(_pixels, processed.Planes.Span);
             var run = new RunParameters();
             if (_pixels.Shape.Symbol is { } batch)
             {

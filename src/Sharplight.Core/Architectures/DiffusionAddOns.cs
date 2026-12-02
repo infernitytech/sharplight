@@ -11,6 +11,8 @@ namespace Sharplight.Architectures;
 /// metadata <c>tiny_autoencoder.*</c>) and the ControlNet (role <see cref="AuxiliaryRoles.ControlNet"/>, architecture
 /// <see cref="ControlNetArchitecture"/>, weights and metadata <c>controlnet.*</c>). Their weights and metadata are namespaced, so they are
 /// merged into the primary source unchanged; the merged source is what the model is rebuilt from and saved as, so a package keeps them.
+/// Further ControlNets of a multi-ControlNet set (FLUX.1) come by roles <c>controlnet:2</c>, <c>controlnet:3</c>, ... (<see cref="ControlNetRole"/>)
+/// and are renamed under <c>controlnet2.</c>, <c>controlnet3.</c>, ... (<see cref="ControlNetHyperParameters.PrefixOf"/>).
 /// </summary>
 internal static class DiffusionAddOns
 {
@@ -28,7 +30,25 @@ internal static class DiffusionAddOns
 
     /// <summary>Whether an auxiliary role names an add-on.</summary>
     /// <param name="role">The auxiliary role.</param>
-    public static bool IsAddOnRole(string role) => s_roles.ContainsKey(role);
+    public static bool IsAddOnRole(string role) => s_roles.ContainsKey(role) || ControlNetIndex(role) > 0;
+
+    /// <summary>The auxiliary role of ControlNet <paramref name="index"/> of a multi-ControlNet set: <c>controlnet</c>, <c>controlnet:2</c>, ...</summary>
+    /// <param name="index">The ControlNet's index (0 = the first).</param>
+    public static string ControlNetRole(int index)
+        => index == 0 ? AuxiliaryRoles.ControlNet : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{AuxiliaryRoles.ControlNet}:{index + 1}");
+
+    /// <summary>The ControlNet index of a role (<c>controlnet</c> 0, <c>controlnet:N</c> N − 1 for N ≥ 2), or −1 for other roles.</summary>
+    private static int ControlNetIndex(string role)
+    {
+        if (role == AuxiliaryRoles.ControlNet)
+        {
+            return 0;
+        }
+
+        return role.StartsWith(AuxiliaryRoles.ControlNet + ":", StringComparison.Ordinal)
+               && int.TryParse(role.AsSpan(AuxiliaryRoles.ControlNet.Length + 1), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int n)
+               && n >= 2 ? n - 1 : -1;
+    }
 
     /// <summary>The primary source with the set's add-on sources merged in (the primary itself when there is none).</summary>
     /// <param name="sources">The sources.</param>
@@ -53,21 +73,46 @@ internal static class DiffusionAddOns
             return primary;
         }
 
+        var controlNets = addOns.Select(pair => ControlNetIndex(pair.Key)).Where(index => index >= 0).Order().ToList();
+        for (int i = 0; i < controlNets.Count; i++)
+        {
+            if (controlNets[i] != i)
+            {
+                throw new NotSupportedException($"Auxiliary role '{ControlNetRole(controlNets[i])}' needs '{ControlNetRole(i)}': the ControlNets of a set are numbered from "
+                    + $"'{AuxiliaryRoles.ControlNet}' on without gaps.");
+            }
+        }
+
         var metadata = new Dictionary<string, object>(primary.Metadata, StringComparer.Ordinal);
         var weights = new Dictionary<string, WeightInfo>(primary.Weights, StringComparer.Ordinal);
         var resources = new List<IDisposable>(primary.OwnedResources);
         foreach (var (role, source) in addOns)
         {
-            var (architecture, weightPrefix, metadataPrefix) = s_roles[role];
+            int controlNet = ControlNetIndex(role);
+            var (architecture, weightPrefix, metadataPrefix) = s_roles[controlNet > 0 ? AuxiliaryRoles.ControlNet : role];
             if (source.Architecture != architecture)
             {
                 throw new NotSupportedException($"Auxiliary role '{role}': '{source.Path}' is a {source.Architecture} model, not a {architecture}.");
             }
 
-            if (role == AuxiliaryRoles.ControlNet && !acceptsControlNet)
+            if (controlNet >= 0 && !acceptsControlNet)
             {
                 throw new NotSupportedException($"Not supported yet: ControlNets for {primary.Get(CanonicalKeys.Name, primary.Architecture)} ({primary.Architecture}); "
                     + "ControlNets condition the SD 1.x / 2.x / XL UNets and FLUX.1.");
+            }
+
+            if (controlNet > 0 && source.Has(ControlNetHyperParameters.Prefix + "unet.in_channels"))
+            {
+                throw new NotSupportedException($"Not supported yet: several ControlNets for a UNet model (auxiliary role '{role}'); multi-ControlNet sets condition FLUX.1.");
+            }
+
+            // A further ControlNet of a set goes under controlnet{N}. (its own weight and metadata namespace).
+            string sourcePrefix = weightPrefix;
+            string renamed = controlNet > 0 ? ControlNetHyperParameters.PrefixOf(controlNet) : weightPrefix;
+            string Rename(string name) => controlNet > 0 && name.StartsWith(sourcePrefix, StringComparison.Ordinal) ? renamed + name[sourcePrefix.Length..] : name;
+            if (controlNet > 0)
+            {
+                weightPrefix = metadataPrefix = renamed;
             }
 
             foreach (string name in weights.Keys.Where(n => n.StartsWith(weightPrefix, StringComparison.Ordinal)).ToList())
@@ -82,10 +127,11 @@ internal static class DiffusionAddOns
 
             foreach (var (name, weight) in source.Weights)
             {
-                weights[name] = weight;
+                string canonical = Rename(name);
+                weights[canonical] = canonical == name ? weight : weight.As(canonical);
             }
 
-            foreach (var (key, value) in source.Metadata.Where(pair => pair.Key.StartsWith(metadataPrefix, StringComparison.Ordinal)))
+            foreach (var (key, value) in source.Metadata.Select(pair => (Key: Rename(pair.Key), pair.Value)).Where(pair => pair.Key.StartsWith(metadataPrefix, StringComparison.Ordinal)))
             {
                 metadata[key] = value;
             }
@@ -144,9 +190,11 @@ internal static class DiffusionAddOns
     /// <summary>The description with the components of the add-on graphs among <paramref name="graphs"/>.</summary>
     /// <param name="description">The model's description.</param>
     /// <param name="graphs">The model's graphs.</param>
-    public static ModelDescription WithAddOns(ModelDescription description, IReadOnlyDictionary<string, ComputeGraph> graphs)
+    /// <param name="controlNets">The FLUX ControlNets the graphs were built with (null or empty for UNet ControlNets).</param>
+    public static ModelDescription WithAddOns(ModelDescription description, IReadOnlyDictionary<string, ComputeGraph> graphs,
+        IReadOnlyList<FluxControlNetHyperParameters>? controlNets = null)
     {
-        var extra = Components(graphs, description.Components.FirstOrDefault(c => c.Role == ModelComponentRoles.Denoiser)).ToList();
+        var extra = Components(graphs, description.Components.FirstOrDefault(c => c.Role == ModelComponentRoles.Denoiser), controlNets ?? []).ToList();
         return extra.Count == 0 ? description : new ModelDescription
         {
             SchemaVersion = description.SchemaVersion,
@@ -156,18 +204,31 @@ internal static class DiffusionAddOns
         };
     }
 
-    private static IEnumerable<ModelComponent> Components(IReadOnlyDictionary<string, ComputeGraph> graphs, ModelComponent? denoiser)
+    private static IEnumerable<ModelComponent> Components(IReadOnlyDictionary<string, ComputeGraph> graphs, ModelComponent? denoiser,
+        IReadOnlyList<FluxControlNetHyperParameters> controlNets)
     {
         if (graphs.ContainsKey(DiffusionGraphs.DenoiseControl))
         {
-            // The denoiser's weights as well as the ControlNet's; as many rows per run as the plain denoiser.
+            // The denoiser's weights as well as the ControlNets'; as many rows per run as the plain denoiser.
             bool latent = graphs[DiffusionGraphs.DenoiseControl].Inputs.Any(input => input.Name == DiffusionGraphs.ControlLatent);
+            var config = new ComponentConfigBuilder();
+            if (latent)
+            {
+                config.Add(DiffusionGraphs.ControlLatentConfigKey, true);
+            }
+
+            if (controlNets.Count > 0)
+            {
+                config.Add(DiffusionGraphs.ControlNetsConfigKey, controlNets.Count);
+                config.Add(DiffusionGraphs.ControlModesConfigKey, controlNets.Select(net => net.Modes).ToArray());
+            }
+
             yield return new ModelComponent
             {
                 Role = DiffusionGraphs.ControlNetRole,
                 Graphs = [DiffusionGraphs.DenoiseControl],
-                WeightPrefixes = [ControlNetHyperParameters.WeightPrefix],
-                Config = latent ? ComponentConfig.Of((DiffusionGraphs.ControlLatentConfigKey, true)) : ComponentConfig.Of(),
+                WeightPrefixes = controlNets.Count > 1 ? [.. controlNets.Select(net => net.WeightPrefix)] : [ControlNetHyperParameters.WeightPrefix],
+                Config = config.Build(),
                 SymbolBounds = denoiser?.SymbolBounds ?? new Dictionary<string, long> { [DiffusionGraphs.BatchSymbol] = 2 },
             };
         }

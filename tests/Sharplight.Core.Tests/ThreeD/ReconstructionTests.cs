@@ -52,8 +52,8 @@ public sealed class ReconstructionTests
     [Fact]
     public void Views_PreferImages()
     {
-        var a = new ImageInput(1, 1, [1, 2, 3]);
-        var b = new ImageInput(1, 1, [4, 5, 6]);
+        var a = new ImageInput(1, 1, new byte[] { 1, 2, 3 });
+        var b = new ImageInput(1, 1, new byte[] { 4, 5, 6 });
         Assert.Empty(new MeshGenerationRequest().Views);
         Assert.Same(a, Assert.Single(new MeshGenerationRequest { Image = a }.Views));
         Assert.Equal([b, a], new MeshGenerationRequest { Image = a, Images = [b, a] }.Views);

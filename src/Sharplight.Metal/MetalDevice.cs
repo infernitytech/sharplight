@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using Sharplight.Graph;
 using Sharplight.Metal.Interop;
 using Sharplight.Runtime;
@@ -32,17 +34,34 @@ internal sealed unsafe class MetalDevice : IComputeDevice
 
     /// <summary>Time spent opening the artifact store's archive (<see cref="OpenStoredArchive"/>), for <c>SHARPLIGHT_LOAD_TIMING</c>.</summary>
     private long _storedArchiveOpenTicks;
-    /// <summary>The device's archive from the artifact store (#655), consulted after <see cref="_archive"/>.</summary>
-    private MetalBinaryArchive? _storedArchive;
-    /// <summary>Records the pipelines this device compiles into the store's archive, and when (null without a store).</summary>
+    /// <summary>
+    /// The device's set in the artifact store (#655): one binary archive per pipeline (<see cref="StoredPipelineKey"/>, #683), consulted
+    /// after <see cref="_archive"/>; null without a store.
+    /// </summary>
+    private FileCompilationCache? _storedPipelines;
+    /// <summary>Records the pipelines this device compiles into the store, and when (null without a store).</summary>
     private PipelineArchiveRecorder? _recorder;
     private ArchiveSaveSchedule? _archiveSaves;
 
+    /// <summary>Prefix of the artifact store keys of single pipelines (<see cref="StoredPipelineKey"/>).</summary>
+    internal const string StoredPipelineKeyPrefix = "metal/pipeline/";
+
     /// <summary>
-    /// Largest archive that is stored in the artifact store. The store's archive accumulates the pipelines of every model used on the
-    /// device; past this size it is deleted, so that it is rebuilt from the pipelines in actual use.
+    /// The artifact store key of the archive holding the pipeline of the kernel with cache key <paramref name="kernelCacheKey"/>. The set
+    /// is already specific to the GPU architecture, OS build and kernel ABI (<see cref="ArchiveTargetOf"/>), and the kernel's cache key
+    /// identifies its MSL.
     /// </summary>
-    private const long MaxStoredArchiveBytes = 512L * 1024 * 1024;
+    internal static string StoredPipelineKey(string kernelCacheKey) => StoredPipelineKeyPrefix + kernelCacheKey;
+
+    /// <summary>Prefix of the artifact store keys of segments' pipelines (<see cref="StoredSegmentKey"/>).</summary>
+    internal const string StoredSegmentKeyPrefix = "metal/segment/";
+
+    /// <summary>
+    /// The artifact store key of the archive holding the pipelines of a compiled segment, by the cache keys of its kernels (order and
+    /// repeats do not matter).
+    /// </summary>
+    internal static string StoredSegmentKey(IEnumerable<string> kernelCacheKeys)
+        => StoredSegmentKeyPrefix + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', kernelCacheKeys.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)))));
 
     /// <summary>Pipelines taken from a binary archive, the model's or the artifact store's (diagnostics, tests).</summary>
     internal int PipelinesFromArchive;
@@ -50,8 +69,17 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     /// <summary>Pipelines of <see cref="PipelinesFromArchive"/> taken from the artifact store's archive (diagnostics, tests; #655).</summary>
     internal int PipelinesFromStoredArchive;
 
-    /// <summary>Saves of the artifact store's archive that wrote it (diagnostics, tests).</summary>
+    /// <summary>Saves that wrote pipelines into the artifact store (diagnostics, tests).</summary>
     internal int StoredArchiveSaves => _recorder?.Saves ?? 0;
+
+    /// <summary>Pipelines this device wrote into the artifact store (diagnostics, tests).</summary>
+    internal int PipelinesStored => _recorder?.Stored ?? 0;
+
+    /// <summary>Artifact store keys of the segments this device compiled (<see cref="StoredSegmentKey"/>; tests).</summary>
+    internal ConcurrentQueue<string> StoredSegmentKeys { get; } = new();
+
+    /// <summary>Cache keys of the kernels whose pipelines this device holds (tests).</summary>
+    internal IReadOnlyCollection<string> PipelineKernelKeys => [.. _pipelines.Keys];
 
     /// <summary>Waits for the pending pipelines to be written into the artifact store's archive (tests); the device's disposal does it too.</summary>
     internal void FlushStoredArchive() => _archiveSaves?.Flush();
@@ -248,7 +276,8 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         // Slang keeps compiling in the background while the weights are copied; pipelines are created as the kernels complete.
         var compiling = new LoadProgressCounter(options.Progress, LoadStage.Compiling, kernels.Count, Info.Name, kernels.Count(k => k.FromCache));
         var deviceStage = new LoadProgressCounter(options.Progress, LoadStage.DeviceCompiling, kernels.Count, Info.Name);
-        var pipelines = CreatePipelines(kernels, cache, compiling, deviceStage, options.CancellationToken);
+        using var storedSegment = OpenStoredSegment(kernels);
+        var pipelines = CreatePipelines(kernels, cache, storedSegment, compiling, deviceStage, options.CancellationToken);
         MetalSegment compiled;
         long segmentStart = Stopwatch.GetTimestamp();
         try
@@ -273,6 +302,12 @@ internal sealed unsafe class MetalDevice : IComputeDevice
             throw;
         }
 
+        if (storedSegment?.TakeFunctions() is { } segmentFunctions && _recorder is { } recorder)
+        {
+            // A pipeline of the segment was not in its stored archive: write the archive again with all of them.
+            recorder.Record(storedSegment.Key, segmentFunctions);
+        }
+
         _archiveSaves?.Request();
         if (DiagnosticSwitches.LoadTiming)
         {
@@ -286,12 +321,13 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     /// <exception cref="KernelCompilationException">Slang rejected one of the kernels.</exception>
     // Threads of their own, not the thread pool: the bodies block until Slang / NVRTC deliver the kernel, which made the pool of a
     // hosting process grow to 150+ threads and starved its awaited work for seconds (#386).
-    private Task CreatePipelines(IReadOnlyList<CompiledKernel> kernels, ICompilationCache? cache, LoadProgressCounter compiling, LoadProgressCounter device, CancellationToken ct)
+    private Task CreatePipelines(IReadOnlyList<CompiledKernel> kernels, ICompilationCache? cache, StoredSegmentPipelines? stored, LoadProgressCounter compiling,
+        LoadProgressCounter device, CancellationToken ct)
         => LoadThreads.ForEachAsync(kernels, Environment.ProcessorCount, kernel =>
         {
             kernel.Wait(ct);
             compiling.Add();
-            Pipeline(kernel, cache);
+            Pipeline(kernel, cache, stored);
             device.Add();
         }, ct);
 
@@ -311,10 +347,13 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     /// The pipeline of <paramref name="kernel"/>, created on first use (thread-safe); its library comes from the kernel's metallib in
     /// <paramref name="cache"/> when there is one (<see cref="MetalLibraries"/>), else from its MSL.
     /// </summary>
-    internal MetalPipeline Pipeline(CompiledKernel kernel, ICompilationCache? cache = null)
-        => _pipelines.GetOrAdd(kernel.CacheKey, _ => new Lazy<MetalPipeline>(() => CreatePipeline(kernel, cache))).Value;
+    /// <param name="kernel">The kernel.</param>
+    /// <param name="cache">The model's code tier, for metallibs.</param>
+    /// <param name="stored">The artifact store's archive of the segment being compiled, if any (<see cref="OpenStoredSegment"/>).</param>
+    internal MetalPipeline Pipeline(CompiledKernel kernel, ICompilationCache? cache = null, StoredSegmentPipelines? stored = null)
+        => _pipelines.GetOrAdd(kernel.CacheKey, _ => new Lazy<MetalPipeline>(() => CreatePipeline(kernel, cache, stored))).Value;
 
-    private MetalPipeline CreatePipeline(CompiledKernel kernel, ICompilationCache? cache)
+    private MetalPipeline CreatePipeline(CompiledKernel kernel, ICompilationCache? cache, StoredSegmentPipelines? segment)
     {
         long start = Stopwatch.GetTimestamp();
         var source = MetalKernelSource.Parse(kernel);
@@ -347,7 +386,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
 
             try
             {
-                return CreatePipelineOnce(kernel, source, metallib, start);
+                return CreatePipelineOnce(kernel, source, metallib, start, segment);
             }
             catch (KernelCompilationException e)
             {
@@ -362,16 +401,23 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     private const int PipelineAttempts = 2;
     private const int PipelineRetryDelayMs = 250;
 
-    private MetalPipeline CreatePipelineOnce(CompiledKernel kernel, MetalKernelSource source, ReadOnlyMemory<byte>? metallib, long start)
+    private MetalPipeline CreatePipelineOnce(CompiledKernel kernel, MetalKernelSource source, ReadOnlyMemory<byte>? metallib, long start, StoredSegmentPipelines? segment)
     {
         var (library, function) = Function(source, metallib, $"{kernel.Name}:{kernel.EntryPoint} ({kernel.CacheKey})");
         try
         {
             nint state = _archive is { } archive ? FromArchive(archive, function) : 0;
             bool fromStore = false;
-            if (state == 0 && _storedArchive is { } stored)
+            bool fromSegment = false;
+            if (state == 0 && segment?.Archive is { } segmentArchive)
             {
-                state = FromArchive(stored, function);
+                state = FromArchive(segmentArchive, function);
+                fromStore = fromSegment = state != 0;
+            }
+
+            if (state == 0 && _storedPipelines is { } stored)
+            {
+                state = FromStoredPipeline(stored, StoredPipelineKey(kernel.CacheKey), function);
                 fromStore = state != 0;
             }
 
@@ -403,10 +449,17 @@ internal sealed unsafe class MetalDevice : IComputeDevice
                     Interlocked.Increment(ref PipelinesFromStoredArchive);
                 }
             }
-            else if (_recorder is { } recorder)
+
+            if (_recorder is not null && segment is not null)
+            {
+                // Part of the segment's archive in the store, written again when any of its pipelines was not in it.
+                // A pipeline from the model's own archive does not make it worth writing; one compiled or found on its own does.
+                segment.Add(Foundation.Retain(library), Foundation.Retain(function), missing: !fromArchive || (fromStore && !fromSegment));
+            }
+            else if (!fromArchive && _recorder is { } recorder)
             {
                 // Compiled here: kept for the artifact store's archive, which the next process (or a new build of the host) loads.
-                recorder.Record(Foundation.Retain(library), Foundation.Retain(function));
+                recorder.Record(StoredPipelineKey(kernel.CacheKey), Foundation.Retain(library), Foundation.Retain(function));
             }
 
             if (DiagnosticSwitches.Trace)
@@ -514,6 +567,72 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         }
     }
 
+    /// <summary>
+    /// The artifact store's archive of the segment whose kernels are <paramref name="kernels"/> (<see cref="StoredSegmentKey"/>), opened
+    /// for lookups (its archive is null when nothing is stored, or Metal refused it: counted in <see cref="RejectedDeviceCode"/> and deleted),
+    /// or null without the store.
+    /// </summary>
+    private StoredSegmentPipelines? OpenStoredSegment(IReadOnlyList<CompiledKernel> kernels)
+    {
+        if (_storedPipelines is not { } store || kernels.Count == 0)
+        {
+            return null;
+        }
+
+        string key = StoredSegmentKey(kernels.Select(k => k.CacheKey));
+        StoredSegmentKeys.Enqueue(key);
+        MetalBinaryArchive? archive = null;
+        try
+        {
+            if (store.TryGet(key, out var data) && !data.IsEmpty)
+            {
+                archive = MetalBinaryArchive.Load(Properties.Handle, data.Span, Options.Storage);
+                if (archive is null)
+                {
+                    Interlocked.Increment(ref RejectedDeviceCode);
+                    store.Remove(key);
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // The store is only an accelerator: look up the single pipelines, else compile.
+        }
+
+        return new StoredSegmentPipelines(key, archive);
+    }
+
+    /// <summary>
+    /// The pipeline of <paramref name="function"/> from its archive in the artifact store (<paramref name="key"/>), or 0 when there is
+    /// none or it does not hold the function. An archive Metal refuses (damaged) is counted in <see cref="RejectedDeviceCode"/> and deleted.
+    /// The archive is released right after the lookup: the pipeline does not need it.
+    /// </summary>
+    private nint FromStoredPipeline(FileCompilationCache store, string key, nint function)
+    {
+        try
+        {
+            if (!store.TryGet(key, out var data) || data.IsEmpty)
+            {
+                return 0;
+            }
+
+            using var archive = MetalBinaryArchive.Load(Properties.Handle, data.Span, Options.Storage);
+            if (archive is null)
+            {
+                Interlocked.Increment(ref RejectedDeviceCode);
+                store.Remove(key);
+                return 0;
+            }
+
+            return FromArchive(archive, function);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // The store is only an accelerator (an unwritable cache folder, a full disk): compile instead.
+            return 0;
+        }
+    }
+
     /// <summary>The pipeline of <paramref name="function"/> from the device stage's archive, or 0 when the archive does not have it.</summary>
     private nint FromArchive(MetalBinaryArchive archive, nint function)
     {
@@ -569,11 +688,13 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     }
 
     /// <summary>
-    /// This device's binary archive in the artifact store (#655): the same target and key as the device stage a package stores
+    /// This device's pipelines in the artifact store (#655, #683): the same target as the device stage a package stores
     /// (<see cref="ArchiveTargetOf"/>: GPU architecture, OS build, kernel ABI), so models loaded from GGUF files or built in code, which
-    /// have no package, get their GPU code from there after the first load. Opens it for pipeline lookups and starts the recorder that
-    /// merges the pipelines this device compiles into it (<see cref="PipelineArchiveRecorder"/>, saved by <see cref="ArchiveSaveSchedule"/>).
-    /// Off without an artifact store or with <c>SHARPLIGHT_MTL_ARCHIVE_STORE=0</c>.
+    /// have no package, get their GPU code from there after the first load. Each pipeline is an archive of its own under its kernel's key
+    /// (<see cref="StoredPipelineKey"/>); the recorder writes the pipelines this device compiles (<see cref="PipelineArchiveRecorder"/>,
+    /// saved by <see cref="ArchiveSaveSchedule"/>). The single shared archive of #655 (<see cref="BinaryArchiveKey"/> in this set) is
+    /// deleted: it grew with every model used on the device, and Metal's cost of opening it with it. Off without an artifact store or with
+    /// <c>SHARPLIGHT_MTL_ARCHIVE_STORE=0</c>.
     /// </summary>
     private void OpenStoredArchive()
     {
@@ -585,22 +706,11 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         try
         {
             var store = artifactStore.EntriesFor(CreateArchiveTarget());
-            if (store.TryGet(BinaryArchiveKey, out var data) && !data.IsEmpty)
-            {
-                _storedArchive = MetalBinaryArchive.Load(Properties.Handle, data.Span, Options.Storage);
-                if (_storedArchive is null)
-                {
-                    Interlocked.Increment(ref RejectedDeviceCode);
-                    store.Remove(BinaryArchiveKey);
-                }
-            }
-
-            var recorder = new PipelineArchiveRecorder(store, BinaryArchiveKey,
-                bytes => MetalBinaryArchive.Load(Properties.Handle, bytes.Span, Options.Storage),
-                () => MetalBinaryArchive.CreateEmpty(Properties.Handle, Options.Storage),
-                () => store.Remove(BinaryArchiveKey), Foundation.Release, MaxStoredArchiveBytes);
+            store.Remove(BinaryArchiveKey);
+            var recorder = new PipelineArchiveRecorder(store, () => MetalBinaryArchive.CreateEmpty(Properties.Handle, Options.Storage), Foundation.Release);
             _archiveSaves = new ArchiveSaveSchedule(() => recorder.HasPending, recorder.Save);
             _recorder = recorder;
+            _storedPipelines = store;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -609,9 +719,9 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     }
 
     /// <summary>
-    /// Stores the device stage of <paramref name="portable"/> in this device's archive in the artifact store (#663, prepare without
-    /// serving): creates each kernel's pipeline, records it like a pipeline compiled at load (<see cref="PipelineArchiveRecorder"/>, merged
-    /// into the stored archive with the pipelines of other models) and saves at once. Without the stored archive (no artifact store,
+    /// Stores the device stage of <paramref name="portable"/> in this device's pipelines in the artifact store (#663, prepare without
+    /// serving): creates the pipeline of each kernel not stored yet, records it like a pipeline compiled at load
+    /// (<see cref="PipelineArchiveRecorder"/>, one archive per pipeline) and saves at once. Without the store (no artifact store,
     /// <c>SHARPLIGHT_MTL_ARCHIVE_STORE=0</c> or kernel binaries off) the pipelines only fill Metal's own compiler cache.
     /// </summary>
     internal DeviceCodeStorage StoreDeviceCode(PortableCodeSet portable, IProgress<LoadProgress>? progress, CancellationToken cancellationToken)
@@ -628,6 +738,14 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         {
             var (key, code) = kernels[i];
             var kernel = new CompiledKernel(key, "main", ShaderTarget.Metal, code.ToArray(), key[SlangCompiler.KernelKeyPrefix.Length..]);
+            string storedKey = StoredPipelineKey(kernel.CacheKey);
+            if (_storedPipelines is { } stored && stored.TryGet(storedKey, out var existing) && !existing.IsEmpty)
+            {
+                // Stored by an earlier load or prepare.
+                counter.Add();
+                return;
+            }
+
             ReadOnlyMemory<byte>? metallib = MetalLibraries.Find(portable, key);
             using var pool = AutoreleasePool.Push();
             var (library, function) = Function(MetalKernelSource.Parse(kernel), metallib, key);
@@ -635,7 +753,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
             Foundation.Release(ObjCRuntime.Send(Properties.Handle, Selectors.NewComputePipelineStateWithFunction, function, &error));
             if (_recorder is { } recorder)
             {
-                recorder.Record(library, function);
+                recorder.Record(storedKey, library, function);
             }
             else
             {
@@ -871,7 +989,6 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         // The last save of the artifact store's archive, then the functions it kept.
         _archiveSaves?.Dispose();
         _recorder?.Dispose();
-        _storedArchive?.Dispose();
         _archive?.Dispose();
         Residency?.Dispose();
         Foundation.Release(Queue);

@@ -62,7 +62,7 @@ internal sealed unsafe class PaletteFilter : IDisposable
     /// <summary>Queues one RGB frame (copied by the filter).</summary>
     /// <param name="rgb">The pixels, <c>width * height * 3</c> bytes.</param>
     /// <param name="index">The frame's timestamp in frames.</param>
-    public void Add(byte[] rgb, long index)
+    public void Add(ReadOnlySpan<byte> rgb, long index)
     {
         fixed (byte* pixels = rgb)
         {

@@ -32186,7 +32186,41 @@ reported resident 7115-7856 MiB against 7720 MiB for one slot. A Kestrel heartbe
 stalls. So it is memory pressure on the 16 GB Mac, not a bug, and no issue was opened. On a quiet machine the first request at
 `--slots 4` should match `--slots 1`.
 
-## 297. CUDA int8 MMA GEMM: the last token tile skips its empty rows (#612): Qwen3-8B / Mistral-7B Q4_K_M prefill +15 % at 144 tokens, +23-33 % at 66-80, +11-12 % at 96, +4-12 % at 160-224, ±0.4 % at 128-2048 (RTX PRO 4500 Blackwell, CUDA) (2026-12-02)
+## 297. Metal against llama.cpp Metal on the Mac mini (#683): decode at parity (0.90-1.03x), asynchronous submission neutral and now the default, prefill 0.93-0.95x of llama.cpp's simdgroup path; per-segment pipeline archives instead of one shared archive (Qwen3-0.6B process 68-210 s → 1.3 s) (Apple M6, Metal) (2026-12-02)
+
+Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet, otherwise idle GPU (another agent's CPU-only Studio tests ran).
+llama.cpp b12774 built on the Mac (`-DGGML_METAL=ON`): `llama-bench -ngl 99 -fa 1 -p 512 -n 128 -r 3` (Gemma: `-ctk q8_0 -ctv q8_0`),
+with its M5 / M6 tensor API (default) and with `GGML_METAL_TENSOR_DISABLE=1` (the simdgroup-matrix path every M1-M4 runs). Sharplight
+main `026ac287` + #683: `sharplight <gguf> --provider metal --bench 512` (Gemma: `--ctx 8192 --kv-type q8_0`), each model twice per
+submission mode, interleaved (`bench/results/s297/baseline.sh`).
+
+| Model | llama.cpp pp512 tensor / simdgroup | Sharplight pp512 | vs simdgroup | llama.cpp tg128 tensor / simdgroup | Sharplight decode median, sync / async (first rounds) | best decode vs llama.cpp simdgroup |
+|---|---:|---:|---:|---:|---:|---:|
+| Qwen3-0.6B Q8_0 | 9988 / 4233 | 3940 | 0.93x | 184.0 / 183.7 | 179.3-179.5 / 180.0-180.5 | 0.98x |
+| Qwen3-0.6B Q4_K_M | 9888 / 4086 | 3840 | 0.94x | 248.7 / 266.0 | 237.0-239.1 / 236.5-240.3 | 0.90x |
+| Llama-3.1-8B Q4_K_M | 846 / 309 | 286-287 | 0.93x | 28.8 / 29.2 | 22.9-25.0 / 27.9-28.9 (warm, interleaved: 28.2-28.5 / 27.4-28.6) | 0.98x |
+| Gemma 4 12B QAT q4_0 (KV q8_0) | 589 / 198 | 188 | 0.95x | 16.6 / 18.2 | 18.73-18.76 / 18.76-18.78 | 1.03x |
+
+- **Asynchronous submission (#624): neutral on the M6.** In the first rounds Llama-3.1-8B's synchronous runs decoded at 22.9 / 25.0 tok/s
+  (median GPU ms per step 42.5 / 37.8) against 27.9 / 28.9 asynchronous (35.6 / 34.4), which looked like a GPU clocking down between
+  waited steps. Three later warm rounds with the order rotated did not reproduce it: sync 28.53 / 28.15 / 28.37, async 28.57 / 27.40 /
+  28.54 tok/s, GPU median 34.8-35.2 ms vs 34.8-36.2 ms. An async run right after a cold compile also decoded at 21.9 (GPU median 44 ms).
+  So the slow runs are a GPU state that comes and goes (after compiles and heavy runs), not the submission mode, and single runs per mode
+  mislead. Gemma 4 12B (52.5 ms GPU per step) and the small models are within 1 % (host gap 0.2-0.4 ms per step on the M6); prefill is
+  unchanged. It is the default now because it costs nothing here, can only hide host work on slower CPUs (the customer's M1 Pro), and the
+  whole GPU suite passes with it on the CI VM (#639) and the M6 (#683: everything but 4 `ChunkedSsdTests` tolerance misses that fail the
+  same way synchronously, #783); `SHARPLIGHT_MTL_ASYNC=0` waits.
+- **Decode.** Gemma 4 12B is ahead of llama.cpp (1.03x), Llama-3.1-8B and Qwen3-0.6B Q8_0 at 0.98x, Qwen3-0.6B Q4_K_M at 0.90x of
+  llama.cpp's simdgroup run (whose tensor-API run is 0.94x of that, 249 tok/s).
+- **Prefill.** On M1-M4 (no tensor units) the comparison is the simdgroup column: 0.93-0.95x. On M5 / M6 llama.cpp's tensor API is 2.3-2.7x
+  faster again (#717).
+- **Load.** Before this issue, every run on the Mac mini opened the artifact store's shared archive of #655 (169 MiB, ~4400 pipelines of
+  every model and test suite run there). Opening it took 5.6-34 s, a save of 21 pipelines a minute at 6-10 GB peak RSS, with ~2 GB of Metal
+  work files left per process (117 GB had filled the disk). Qwen3-0.6B Q8_0 `--bench 16`: 68-210 s per process, 1.3-1.8 s with
+  `SHARPLIGHT_MTL_ARCHIVE_STORE=0`. The store now keeps one small archive per compiled segment (docs/macos.md "One small archive per compiled
+  segment"): 1.24-1.29 s, 100 / 100 pipelines from the store; Gemma 4 12B `decode` compiled in 0.5 s.
+
+## 298. CUDA int8 MMA GEMM: the last token tile skips its empty rows (#612): Qwen3-8B / Mistral-7B Q4_K_M prefill +15 % at 144 tokens, +23-33 % at 66-80, +11-12 % at 96, +4-12 % at 160-224, ±0.4 % at 128-2048 (RTX PRO 4500 Blackwell, CUDA) (2026-12-02)
 
 §282 (#461) left 144 tokens ~30 % slower than 128: Qwen3-8B Q4_K_M's gate / up GEMM went 194 → 344 µs per layer, because the second
 128-row token tile of `gemm_mmq_native.cu` holds 16 live rows but costs a full tile (its blocks are bound by the weight stream and the

@@ -15,7 +15,7 @@ public sealed class ApngEncoderTests
         Assert.Equal(6, decoded.Frames.Count);
         for (int i = 0; i < 6; i++)
         {
-            Assert.True(decoded.Frames[i].Rgb.AsSpan().SequenceEqual(clip.Frames[i].Rgb), $"frame {i}");
+            Assert.True(decoded.Frames[i].Rgb.AsSpan().SequenceEqual(clip.Frames[i].Rgb.Span), $"frame {i}");
             Assert.Equal((1, 12), (decoded.Frames[i].DelayNumerator, decoded.Frames[i].DelayDenominator));
         }
     }
@@ -35,7 +35,7 @@ public sealed class ApngEncoderTests
         Assert.Equal(1, decoded.PlayCount);
         for (int i = 0; i < frames.Count; i++)
         {
-            Assert.True(decoded.Frames[i].Rgb.AsSpan().SequenceEqual(frames[i].Rgb), $"frame {i}");
+            Assert.True(decoded.Frames[i].Rgb.AsSpan().SequenceEqual(frames[i].Rgb.Span), $"frame {i}");
         }
 
         Assert.Equal((133, 1000), (decoded.Frames[0].DelayNumerator, decoded.Frames[0].DelayDenominator));
@@ -53,7 +53,7 @@ public sealed class ApngEncoderTests
 
         var first = Sharplight.Imaging.PngCodec.Decode(stream.ToArray());
 
-        Assert.True(first.Rgb.AsSpan().SequenceEqual(clip.Frames[0].Rgb));
+        Assert.True(first.Rgb.Span.SequenceEqual(clip.Frames[0].Rgb.Span));
     }
 
     [Fact]
@@ -74,7 +74,7 @@ public sealed class ApngEncoderTests
             Assert.Equal(("apng", 32, 24, 5), (codec, width, height, frames));
             List<byte[]> decoded = FfmpegReference.Decode(path);
             Assert.Equal(5, decoded.Count);
-            Assert.True(decoded[4].AsSpan().SequenceEqual(clip.Frames[4].Rgb));
+            Assert.True(decoded[4].AsSpan().SequenceEqual(clip.Frames[4].Rgb.Span));
         }
         finally
         {

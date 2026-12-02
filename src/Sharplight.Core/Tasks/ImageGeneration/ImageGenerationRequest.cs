@@ -37,4 +37,13 @@ public sealed record ImageGenerationRequest
     /// to generate without control (the ControlNet is not run).
     /// </summary>
     public ImageInput? ControlImage { get; init; }
+
+    /// <summary>
+    /// For models with ControlNets: several control conditions at once, each with its own scale and mode (multi-ControlNet, diffusers'
+    /// <c>FluxMultiControlNetModel</c>; FLUX.1). With several ControlNets loaded (roles <c>controlnet</c>, <c>controlnet:2</c>, ...) condition k
+    /// runs ControlNet k (ControlNets without a condition do not apply); with one, every condition runs it (a union ControlNet with one image
+    /// per control mode) and the residuals are summed. <see langword="null"/> or empty to use <see cref="ControlImage"/>; the two are exclusive.
+    /// The output size defaults to the first image's size.
+    /// </summary>
+    public IReadOnlyList<ControlCondition>? Controls { get; init; }
 }

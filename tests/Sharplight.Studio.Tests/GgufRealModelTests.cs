@@ -106,7 +106,7 @@ public sealed class GgufRealModelTests
         Assert.True(item.Status == RunStatus.Completed, item.Detail);
         var decoded = PngCodec.Decode(Assert.Single(page.Images).Png);
         Assert.Equal((size, size), (decoded.Width, decoded.Height));
-        Assert.True(Contrast(decoded.Rgb) > 0.05, "the image is flat");
+        Assert.True(Contrast(decoded.Rgb.Span) > 0.05, "the image is flat");
         await runtime.UnloadAsync("sd");
     }
 

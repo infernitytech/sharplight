@@ -47,8 +47,9 @@ public static class AuxiliaryRoles
     public const string TinyVae = "tiny-vae";
 
     /// <summary>
-    /// A ControlNet for a UNet image generator (SD 1.x / SDXL), kept as the model's <c>controlnet</c> component: it conditions the denoiser
-    /// on a control image (<c>ImageGenerationRequest.ControlImage</c>).
+    /// A ControlNet for a UNet image generator (SD 1.x / SDXL) or FLUX.1, kept as the model's <c>controlnet</c> component: it conditions the
+    /// denoiser on a control image (<c>ImageGenerationRequest.ControlImage</c>). FLUX.1 takes further ControlNets of a multi-ControlNet set by
+    /// roles <c>controlnet:2</c>, <c>controlnet:3</c>, ... (<c>ImageGenerationRequest.Controls</c>).
     /// </summary>
     public const string ControlNet = "controlnet";
 }

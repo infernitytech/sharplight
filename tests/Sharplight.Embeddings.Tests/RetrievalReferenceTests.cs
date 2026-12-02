@@ -146,7 +146,7 @@ public class RetrievalReferenceTests
         // Pruning keeps the largest weights.
         var pruned = await m.EmbedAsync([texts[0]], new SparseEmbeddingOptions { MaxEntries = 5 }, TestContext.Current.CancellationToken);
         var full = await m.EmbedAsync([texts[0]], cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal(full.Vectors[0].Top(5).Select(t => t.Index).Order(), pruned.Vectors[0].Indices);
+        Assert.Equal(full.Vectors[0].Top(5).Select(t => t.Index).Order(), pruned.Vectors[0].Indices.ToArray());
     }
 
     private static async Task<(double MinCos, double MaxError, int Nnz0)> CompareSparse(ISparseEmbedder m, List<string> texts, System.Text.Json.JsonElement tokens,
@@ -168,7 +168,7 @@ public class RetrievalReferenceTests
         {
             var expected = new SparseVector(Env.Ints(e.GetProperty("indices")), Env.Floats(e.GetProperty("values")));
             var actual = r.Vectors[i0++];
-            foreach (int index in expected.Indices.Union(actual.Indices))
+            foreach (int index in expected.Indices.ToArray().Union(actual.Indices.ToArray()))
             {
                 maxError = Math.Max(maxError, Math.Abs(expected[index] - actual[index]));
             }

@@ -1,4 +1,4 @@
-# §297 raw data (#612): part-filled token tiles of the int8 MMA GEMM (`MQN_SKIP`) on the 82-SM RTX PRO 4500
+# §298 raw data (#612): part-filled token tiles of the int8 MMA GEMM (`MQN_SKIP`) on the 82-SM RTX PRO 4500
 
 End to end: `sharplight <gguf> --provider cuda --bench N --ctx N+256`, prefill best and median of 5, 3 rounds with the order rotated
 (`run_tile.sh`), Qwen3-8B Q4_K_M and Mistral-7B-Instruct-v0.3 Q4_K_M. `summary.txt` = `python3 summarize.py` (pairs `a:b` as arguments).

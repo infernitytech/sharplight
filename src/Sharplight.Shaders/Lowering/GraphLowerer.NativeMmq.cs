@@ -135,7 +135,7 @@ public sealed partial class GraphLowerer
     /// Token rows of the hand-written int8 MMA GEMM's tile for <paramref name="rows"/> rows: 64 up to 64
     /// rows, else 128; <c>SHARPLIGHT_NATIVE_MMQ_BM=64|128</c> forces one. The last token tile of a batch skips the copies and MMAs of its
     /// rows past the batch (<c>MQN_SKIP</c>, #612), so a part-filled 128-row tile costs less than a full one: 129-192 rows no longer take
-    /// three 64-row tiles (#461's rule; benchmarks §297, RTX PRO 4500, Qwen3-8B / Mistral-7B Q4_K_M prefill against that rule +4 / +4 %,
+    /// three 64-row tiles (#461's rule; benchmarks §298, RTX PRO 4500, Qwen3-8B / Mistral-7B Q4_K_M prefill against that rule +4 / +4 %,
     /// +5 / +6 %, +7 / +8 %, +9 / +9 % at 144 / 160 / 176 / 192 tokens; against main before #612 +15 % at 144, +4-5 % at 224, +23-33 % at 66-80).
     /// </summary>
     private static int NativeMmqTileRows(long rows)

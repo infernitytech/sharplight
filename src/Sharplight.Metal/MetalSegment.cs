@@ -23,7 +23,7 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
 
     /// <summary>
     /// Launches of a step's first command buffer, committed before the rest is encoded so that the GPU starts while the CPU encodes
-    /// (steps of more than twice as many launches, only with <c>SHARPLIGHT_MTL_ASYNC=1</c>; as llama.cpp's Metal backend commits its
+    /// (steps of more than twice as many launches, not with <c>SHARPLIGHT_MTL_ASYNC=0</c>; as llama.cpp's Metal backend commits its
     /// first nodes at once).
     /// </summary>
     private const int FirstCommandBufferLaunches = 64;
@@ -202,7 +202,7 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
 
     /// <inheritdoc />
     /// <remarks>
-    /// Only with <c>SHARPLIGHT_MTL_ASYNC=1</c> (off by default until measured on Apple hardware, #624), and never when every execution is
+    /// By default (#624, #683; <c>SHARPLIGHT_MTL_ASYNC=0</c> turns it off), except when every execution is
     /// profiled (<see cref="Profile"/>), the segment computes data-dependent counts (read back at once) or streams its weights (the CPU
     /// copies them into memory the graph's streamed segments share).
     /// </remarks>
@@ -781,7 +781,7 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
     /// <summary>
     /// Waits for the graph's pending work, encodes <paramref name="launches"/> and commits them without waiting (the graph's pending work
     /// afterwards). A step of more than <see cref="MaxLaunchesPerCommandBuffer"/> launches goes into several command buffers, ordered by
-    /// the segment's fence; with <c>SHARPLIGHT_MTL_ASYNC=1</c> the first one holds only <see cref="FirstCommandBufferLaunches"/> launches
+    /// the segment's fence; with asynchronous submission (the default) the first one holds only <see cref="FirstCommandBufferLaunches"/> launches
     /// and is committed before the others are encoded.
     /// </summary>
     private void Submit(ReadOnlySpan<MetalRecordedLaunch> launches)

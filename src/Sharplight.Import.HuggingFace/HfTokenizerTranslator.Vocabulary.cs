@@ -88,6 +88,7 @@ internal static partial class HfTokenizerTranslator
             md[CanonicalKeys.TokenizerAddSpacePrefix] = AddsSpacePrefix(tok);
             AddTextCanonicalization(md, tok, dir);
             AddUnigramNormalization(md, tok);
+            AddUnigramPunctuationSplit(md, tok);
         }
 
         AddPairStyle(md, tok);
@@ -246,6 +247,39 @@ internal static partial class HfTokenizerTranslator
         else if (type == "StripAccents")
         {
             stripAccents = true;
+        }
+    }
+
+    /// <summary>
+    /// A unigram pre-tokenizer's <c>Punctuation</c> step (DeBERTa-v2 with <c>split_by_punct</c>): isolated punctuation, and the Metaspace
+    /// prepend scheme "first" (only the first piece of a segment prefixed), which then matters.
+    /// </summary>
+    private static void AddUnigramPunctuationSplit(IDictionary<string, object> md, JsonElement tok)
+    {
+        if (!tok.TryGetProperty("pre_tokenizer", out var preTokenizer) || preTokenizer.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        var steps = preTokenizer.TypeName() == "Sequence" && preTokenizer.TryGetProperty("pretokenizers", out var children)
+            ? [.. children.EnumerateArray()] : new List<JsonElement> { preTokenizer };
+        int punctuation = steps.FindIndex(step => step.TypeName() == "Punctuation");
+        if (punctuation < 0)
+        {
+            return;
+        }
+
+        string behavior = steps[punctuation].TryGetProperty("behavior", out var b) && b.ValueKind == JsonValueKind.String ? b.GetString()! : "Isolated";
+        int metaspace = steps.FindIndex(step => step.TypeName() == "Metaspace");
+        if (!behavior.Equals("Isolated", StringComparison.OrdinalIgnoreCase) || metaspace >= 0 && metaspace < punctuation)
+        {
+            throw new NotSupportedException($"tokenizer.json: a unigram Punctuation pre-tokenizer with behavior '{behavior}'{(metaspace >= 0 && metaspace < punctuation ? " after Metaspace" : "")} is not supported (isolated, before Metaspace).");
+        }
+
+        md[CanonicalKeys.TokenizerSplitPunctuation] = true;
+        if (MetaspacePrependScheme(tok) == "first")
+        {
+            md[CanonicalKeys.TokenizerSpacePrefixScheme] = "first";
         }
     }
 

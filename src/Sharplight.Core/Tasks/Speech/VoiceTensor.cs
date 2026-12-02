@@ -6,7 +6,7 @@ namespace Sharplight.Speech;
 /// <param name="DataType">The element type: <c>f32</c> or <c>i32</c>.</param>
 /// <param name="Shape">The dimensions (a single dimension for a flat array).</param>
 /// <param name="Data">The values as raw bytes.</param>
-public sealed record VoiceTensor(string DataType, int[] Shape, byte[] Data)
+public sealed record VoiceTensor(string DataType, IReadOnlyList<int> Shape, ReadOnlyMemory<byte> Data)
 {
     /// <summary>The type name of 32-bit floats.</summary>
     public const string Float32 = "f32";
@@ -29,10 +29,10 @@ public sealed record VoiceTensor(string DataType, int[] Shape, byte[] Data)
     /// <summary>The values as floats.</summary>
     /// <exception cref="InvalidOperationException">The tensor holds another type.</exception>
     public float[] ToFloats()
-        => DataType == Float32 ? MemoryMarshal.Cast<byte, float>(Data).ToArray() : throw new InvalidOperationException($"The tensor holds {DataType}, not {Float32}.");
+        => DataType == Float32 ? MemoryMarshal.Cast<byte, float>(Data.Span).ToArray() : throw new InvalidOperationException($"The tensor holds {DataType}, not {Float32}.");
 
     /// <summary>The values as integers.</summary>
     /// <exception cref="InvalidOperationException">The tensor holds another type.</exception>
     public int[] ToInts()
-        => DataType == Int32 ? MemoryMarshal.Cast<byte, int>(Data).ToArray() : throw new InvalidOperationException($"The tensor holds {DataType}, not {Int32}.");
+        => DataType == Int32 ? MemoryMarshal.Cast<byte, int>(Data.Span).ToArray() : throw new InvalidOperationException($"The tensor holds {DataType}, not {Int32}.");
 }

@@ -53,6 +53,9 @@ public sealed record TokenizerData
     /// <summary>Unigram: Unicode normalization ("nfkc" default, "nfc", "none"; <see cref="CanonicalKeys.TokenizerUnicodeNormalization"/>).</summary>
     public string? UnicodeNormalization { get; init; }
 
+    /// <summary>Unigram: isolate punctuation characters as words of their own (<see cref="CanonicalKeys.TokenizerSplitPunctuation"/>).</summary>
+    public bool? SplitPunctuation { get; init; }
+
     /// <summary>WordPiece: strip accents (default: same as <see cref="Lowercase"/>).</summary>
     public bool? StripAccents { get; init; }
 
@@ -153,6 +156,7 @@ public sealed record TokenizerData
             StripChars = TokenizerMetadataReader.GetString(md, CanonicalKeys.TokenizerStripChars),
             StripWhitespace = TokenizerMetadataReader.GetString(md, CanonicalKeys.TokenizerStripWhitespace),
             UnicodeNormalization = TokenizerMetadataReader.GetString(md, CanonicalKeys.TokenizerUnicodeNormalization),
+            SplitPunctuation = TokenizerMetadataReader.GetBool(md, CanonicalKeys.TokenizerSplitPunctuation),
             StripAccents = TokenizerMetadataReader.GetBool(md, CanonicalKeys.TokenizerStripAccents),
             BosId = TokenizerMetadataReader.GetInt(md, CanonicalKeys.TokenizerBosId),
             EosId = eos,

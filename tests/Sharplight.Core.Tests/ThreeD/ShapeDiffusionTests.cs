@@ -79,7 +79,7 @@ public class ShapeDiffusionTests
 
         var framed = ShapeImagePreparation.Frame(new ImageInput(100, 60, rgb), alpha, 0.85f);
         Assert.Equal((100, 100), (framed.Width, framed.Height));
-        (byte, byte, byte) At(int x, int y) => (framed.Rgb[3 * ((y * 100) + x)], framed.Rgb[(3 * ((y * 100) + x)) + 1], framed.Rgb[(3 * ((y * 100) + x)) + 2]);
+        (byte, byte, byte) At(int x, int y) => (framed.Rgb.Span[3 * ((y * 100) + x)], framed.Rgb.Span[(3 * ((y * 100) + x)) + 1], framed.Rgb.Span[(3 * ((y * 100) + x)) + 2]);
         Assert.Equal(((byte)255, (byte)255, (byte)255), At(50, 20));
         Assert.Equal(((byte)255, (byte)255, (byte)255), At(5, 50));
         Assert.Equal(((byte)200, (byte)0, (byte)0), At(50, 50));

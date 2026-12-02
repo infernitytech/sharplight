@@ -157,6 +157,86 @@ public class MiniCpmVResamplerTests
         {
             Devices = [Env.Cpu()], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
         });
+        DescribeTestImage(model, release, size, expected);
+    }
+
+    /// <summary>
+    /// openbmb's safetensors release (<c>~/models/hf/&lt;release folder&gt;</c>, bf16, HF import #172) on the CPU against the release's remote code in
+    /// float32 on the same weights (<c>hf-reference-moon-&lt;size&gt;.json</c> in that folder, minicpmv_resampler_hf_reference.py): from the processor's
+    /// text ids with its image block collapsed to the image token, the assembled prompt equals the processor's ids (image rows as <c>&lt;unk&gt;</c>), and greedy decoding takes the reference's token at every step; where the reference's top-2 margin is
+    /// below <see cref="NearTie"/> the engine may prefer the runner-up by as little, and the step is teacher forced with the reference's token.
+    /// MiniCPM-V-4 (2026-12-02): the image block equals the processor's, 48 greedy steps identical on both sizes without teacher forcing.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(EndToEndCases))]
+    public void Hf_release_matches_the_remote_code(string release, string size)
+    {
+        var r = Releases[release];
+        string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models/hf", r.Dir);
+        string png = Path.Combine(Root, $"moon-{size}.png");
+        string refPath = Path.Combine(dir, $"hf-reference-moon-{size}.json");
+        Assert.SkipUnless(File.Exists(Path.Combine(dir, "config.json")) && File.Exists(png) && File.Exists(refPath),
+            $"MiniCPM-V {release} safetensors, moon-{size}.png or {Path.GetFileName(refPath)} not available");
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(refPath));
+        var root = doc.RootElement;
+        var refIds = root.GetProperty("input_ids").EnumerateArray().Select(e => e.GetInt32()).ToArray();
+        var greedy = root.GetProperty("greedy").EnumerateArray().Select(e => e.GetInt32()).ToArray();
+        var margins = root.GetProperty("greedy_margins").EnumerateArray().Select(e => e.GetSingle()).ToArray();
+
+        using var model = LlmModel.Load(TestHost.Loader, dir, new LlmLoadOptions { Devices = [Env.Cpu()], ContextLength = 2048 });
+        using var vision = model.CreateVisionEncoder();
+        var pre = vision.Preprocess(PngCodec.Read(png));
+        var prompt = new ChatTemplate(model.ChatTemplate!, "", "").Render(
+            [new ChatMessage("user", vision.Parameters.ImageToken + "\nDescribe this image.")], addGenerationPrompt: true);
+        int unk = model.Tokenizer.Encode(vision.Parameters.ImageToken, addSpecial: false, parseSpecial: true).Single();
+        // The processor's text tokens with its image block (from the first image-layout token to the last image row's closing token) as the one
+        // image token the prompt holds: the engine's own tokenization of the text differs for MiniCPM-V 4.0 (#774), the layout is checked below.
+        int firstRow = Array.IndexOf(refIds, unk);
+        int blockStart = vision.Parameters.ImageId ? Array.LastIndexOf(refIds, model.Tokenizer.TokenId("<image_id>")!.Value, firstRow) : firstRow - 1;
+        int blockEnd = Array.FindLastIndex(refIds, t => t == unk) + 2;
+        var tokens = refIds[..blockStart].Append(unk).Concat(refIds[blockEnd..]).ToArray();
+        var own = model.Tokenizer.Encode(prompt, addSpecial: true, parseSpecial: true);
+        if (!own.SequenceEqual(tokens))
+        {
+            Console.Error.WriteLine($"MiniCPM-V {release}: the engine's tokens of the prompt text differ from the processor's: {string.Join(",", own)} vs {string.Join(",", tokens)}");
+        }
+
+        var arch = model.Architectures.TryFindMultimodal(model.Definition.Architecture, out var multimodal) ? multimodal : throw new InvalidOperationException("no multimodal assembly");
+        var context = new MultimodalContext(model.Definition, t => model.Tokenizer.Encode(t, addSpecial: false, parseSpecial: true) is [int one] ? (int?)one : null)
+        {
+            EncodeText = t => model.Tokenizer.Encode(t, addSpecial: false, parseSpecial: false),
+        };
+        var mm = arch.Assemble(context, tokens, [pre], 0);
+        Assert.Equal(refIds, mm.Tokens.Select((t, i) => mm.ImageIndex[i] >= 0 ? unk : t).ToArray());
+
+        using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
+        var logits = session.Process(mm, [vision.Encode(pre)]);
+        var forced = new List<int>();
+        for (int step = 0; step < greedy.Length; step++)
+        {
+            int best = Enumerable.Range(0, logits.Length).MaxBy(i => logits[i]);
+            if (best != greedy[step])
+            {
+                float deficit = logits[best] - logits[greedy[step]];
+                Console.Error.WriteLine($"MiniCPM-V {release} {size} step {step}: engine {best} vs reference {greedy[step]} (reference margin {margins[step]}, engine deficit {deficit})");
+                Assert.True(margins[step] < NearTie && deficit < NearTie, $"step {step}: engine token {best} vs reference {greedy[step]} (margin {margins[step]}, deficit {deficit})");
+                forced.Add(step);
+            }
+
+            logits = session.Process([greedy[step]]);
+        }
+
+        Console.Error.WriteLine($"MiniCPM-V {release} {size}: {greedy.Length} reference steps, teacher forced at [{string.Join(", ", forced)}]: "
+            + System.Text.Json.JsonSerializer.Serialize(model.Tokenizer.Decode(greedy)));
+    }
+
+    /// <summary>Reference top-2 margin below which the engine (bf16 weights, its own activation rounding) may take the runner-up.</summary>
+    private const float NearTie = 0.1f;
+
+    private static void DescribeTestImage(LlmModel model, string release, string size, string? expected)
+    {
+        var r = Releases[release];
+        string png = Path.Combine(Root, $"moon-{size}.png");
         using var vision = model.CreateVisionEncoder();
         var image = PngCodec.Read(png);
         string refPath = Path.Combine(Root, r.Dir, $"vision-moon-{size}.json");
@@ -168,8 +248,11 @@ public class MiniCpmVResamplerTests
             var pre = vision.Preprocess(image);
             var ids = model.Tokenizer.Encode(vision.Parameters.ImageToken, addSpecial: false, parseSpecial: true);
             var mm = model.Architectures.TryFindMultimodal(model.Definition.Architecture, out var multimodal) ? multimodal : throw new InvalidOperationException("no multimodal assembly");
-            var assembled = mm.Assemble(new MultimodalContext(model.Definition, t => model.Tokenizer.Encode(t, addSpecial: false, parseSpecial: true) is [int one] ? (int?)one : null),
-                ids, [pre], 0);
+            var context = new MultimodalContext(model.Definition, t => model.Tokenizer.Encode(t, addSpecial: false, parseSpecial: true) is [int one] ? (int?)one : null)
+            {
+                EncodeText = t => model.Tokenizer.Encode(t, addSpecial: false, parseSpecial: false),
+            };
+            var assembled = mm.Assemble(context, ids, [pre], 0);
             Assert.Equal(placeholder, assembled.Tokens.Select((t, i) => assembled.ImageIndex[i] >= 0 ? ids[0] : t).ToArray());
         }
 
