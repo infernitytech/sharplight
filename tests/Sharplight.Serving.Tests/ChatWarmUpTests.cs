@@ -102,6 +102,45 @@ public sealed class ChatWarmUpTests
     }
 
     [Fact]
+    public async Task WarmUp_OfALostDevice_ThrowsDeviceLost()
+    {
+        var (decoder, engine, service) = Create();
+        using var _e = engine;
+        decoder.Fault = _ => throw new DeviceLostException("fake GPU", "The driver reported VK_ERROR_DEVICE_LOST.");
+        // #691: kept as a device loss (the C API reports SHARPLIGHT_ERROR_DEVICE_LOST), not an engine_error.
+        var lost = await Assert.ThrowsAsync<DeviceLostException>(() => service.WarmUpAsync(Prefix(), Ct));
+        Assert.Contains("VK_ERROR_DEVICE_LOST", lost.Message, StringComparison.Ordinal);
+        Assert.IsType<DeviceLostException>(lost.InnerException);
+
+        // Later warm-ups are rejected by the engine with the same kind of exception.
+        await Assert.ThrowsAsync<DeviceLostException>(() => service.WarmUpAsync(Prefix(), Ct));
+    }
+
+    [Fact]
+    public async Task Chat_OfALostDevice_ReportsTheLossOnTheChoice()
+    {
+        var (decoder, engine, service) = Create();
+        using var _e = engine;
+        decoder.Fault = _ => throw new DeviceLostException("fake GPU", "The driver reported VK_ERROR_DEVICE_LOST.");
+        var result = await service.StartChat(Question(), Ct).CompleteAsync(Ct);
+        var choice = Assert.Single(result.Choices);
+        Assert.Equal(ChatFinishReason.Error, choice.Finish);
+        Assert.IsType<DeviceLostException>(choice.Failure);
+        Assert.Contains("VK_ERROR_DEVICE_LOST", choice.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task WarmUp_OfAFailingDevice_IsNotADeviceLoss()
+    {
+        var (decoder, engine, service) = Create();
+        using var _e = engine;
+        decoder.Fault = _ => throw new DeviceExecutionException("fake", "command buffer failed");
+        var error = await Assert.ThrowsAsync<EngineException>(() => service.WarmUpAsync(Prefix(), Ct));
+        Assert.Equal("engine_error", error.Code);
+        Assert.Null(engine.DeviceLost);
+    }
+
+    [Fact]
     public async Task WarmUp_Cancelled_Throws()
     {
         var (_, engine, service) = Create();

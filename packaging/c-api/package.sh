@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# packaging/c-api/package.sh RID PUBLISH_DIR VERSION OUT_DIR
+#
+# Lays out a published C API library (dotnet publish src/Sharplight.Native -r RID) as the release package of that runtime and
+# archives it (docs/c-api.md "Distribution"):
+#
+#   OUT_DIR/sharplight-c-VERSION-RID/            include/sharplight.h, lib/ (the library, Slang, the Windows import library),
+#                                                LICENSE, THIRD-PARTY-NOTICES.md, licenses/, README.md
+#   OUT_DIR/sharplight-c-VERSION-RID.tar.gz      (.zip for win-*): that folder
+#   OUT_DIR/sharplight-c-VERSION-RID-symbols.*   debug information (.dbg, .dSYM, .pdb), not needed at run time
+#
+# It fails when the publish has a file it does not know (a new native dependency must be added here on purpose, e.g. MoltenVK must not
+# come along on macOS, #661), when a file is missing, and checks the binaries: Linux the glibc they need (at most GLIBC_MAX, default 2.39,
+# the glibc of ubuntu-24.04 where CI builds), macOS that every Mach-O is arm64 and links only system libraries and its own folder,
+# Windows that no DLL needs the Visual C++ redistributable.
+set -euo pipefail
+rid="$1"
+publish="$(cd "$2" && pwd)"
+version="$3"
+mkdir -p "$4"
+out="$(cd "$4" && pwd)"
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$here/../.." && pwd)"
+
+# Run-time files (lib/), debug files (symbols archive) and files left out, per runtime.
+case "$rid" in
+    linux-*)
+        runtime=(libSharplight.Native.so libslang-compiler.so libslang-glslang.so)
+        symbols=(libSharplight.Native.so.dbg) ;;
+    osx-*)
+        runtime=(libSharplight.Native.dylib libslang-compiler.dylib libslang-glslang.dylib)
+        symbols=(libSharplight.Native.dylib.dSYM) ;;
+    win-*)
+        runtime=(Sharplight.Native.dll Sharplight.Native.lib slang-compiler.dll slang-glslang.dll)
+        symbols=(Sharplight.Native.pdb) ;;
+    *) echo "package: unknown RID $rid" >&2; exit 1 ;;
+esac
+# The managed assemblies' .pdb files describe IL that NativeAOT compiled into the library: no use to a C host.
+ignored='^(include|Sharplight\.[A-Za-z.]+\.pdb|Sharplight\.Native\.exp)$'
+
+name="sharplight-c-$version-$rid"
+package="$out/$name"
+rm -rf "$package" "$out/$name-symbols"
+mkdir -p "$package/include" "$package/lib" "$package/licenses" "$out/$name-symbols"
+
+for file in "${runtime[@]}"; do
+    [[ -e "$publish/$file" ]] || { echo "package: $publish has no $file" >&2; exit 1; }
+    cp -R "$publish/$file" "$package/lib/"
+done
+for file in "${symbols[@]}"; do
+    if [[ -e "$publish/$file" ]]; then
+        cp -R "$publish/$file" "$out/$name-symbols/"
+    else
+        echo "package: no $file (debug information) in $publish" >&2
+    fi
+done
+known=" ${runtime[*]} ${symbols[*]} "
+unknown=()
+while IFS= read -r file; do
+    if [[ "$known" != *" $file "* && ! "$file" =~ $ignored ]]; then unknown+=("$file"); fi
+done < <(ls -1 "$publish")
+if [[ ${#unknown[@]} -gt 0 ]]; then
+    echo "package: $publish has files the $rid package does not list: ${unknown[*]} (add them to packaging/c-api/package.sh on purpose)" >&2
+    exit 1
+fi
+
+cp "$repo/src/Sharplight.Native/include/sharplight.h" "$package/include/"
+cp "$repo/LICENSE" "$package/LICENSE"
+cp "$here/THIRD-PARTY-NOTICES.md" "$here/README.md" "$package/"
+cp "$here/licenses/"* "$package/licenses/"
+echo "$version $rid" > "$package/VERSION"
+
+case "$rid" in
+    linux-*)
+        floor="$(for file in "$package"/lib/*.so; do objdump -T "$file" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' ; done | sort -t. -k2 -n -u | tail -1)"
+        echo "package: $rid needs ${floor:-no versioned} glibc symbols (at most ${GLIBC_MAX:-2.39} allowed)"
+        if [[ -n "$floor" ]] && [[ "$(printf '%s\n%s\n' "${floor#GLIBC_}" "${GLIBC_MAX:-2.39}" | sort -t. -k1,1n -k2,2n | tail -1)" != "${GLIBC_MAX:-2.39}" ]]; then
+            echo "package: $floor is newer than GLIBC_MAX=${GLIBC_MAX:-2.39}" >&2
+            exit 1
+        fi ;;
+    osx-*)
+        for file in "$package"/lib/*.dylib; do
+            file -b "$file" | grep -q 'Mach-O 64-bit dynamically linked shared library arm64' \
+                || { echo "package: $file is not an arm64 Mach-O library: $(file -b "$file")" >&2; exit 1; }
+            # Dependencies: the system, or the package's own folder (@rpath / @loader_path); never MoltenVK or Homebrew.
+            if bad="$(otool -L "$file" | tail -n +2 | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/Library/|@rpath/|@loader_path/)')"; then
+                echo "package: $file links outside the system and its folder: $bad" >&2
+                exit 1
+            fi
+        done
+        otool -D "$package/lib/libSharplight.Native.dylib" | grep -q '@rpath/libSharplight.Native.dylib' \
+            || { echo "package: libSharplight.Native.dylib's install name is not @rpath/libSharplight.Native.dylib" >&2; exit 1; } ;;
+    win-*)
+        # System DLLs only (the Universal CRT is part of Windows 10): no Visual C++ redistributable for the host to install.
+        for file in "$package"/lib/*.dll; do
+            if command -v llvm-readobj > /dev/null; then
+                imports="$(llvm-readobj --coff-imports "$file" | awk '/Name:/ && !/Symbol/ {print $2}')"
+            else
+                imports="$(objdump -p "$file" | awk '/DLL Name:/ {print $3}')"
+            fi
+            echo "package: $(basename "$file") imports: $(echo $imports)"
+            if echo "$imports" | grep -iqE '^(vcruntime|msvcp|concrt)'; then
+                echo "package: $file needs the Visual C++ redistributable" >&2
+                exit 1
+            fi
+        done ;;
+esac
+if find "$package" -iname '*moltenvk*' | grep -q .; then
+    echo "package: MoltenVK must not be in the C API package (#661)" >&2
+    exit 1
+fi
+
+cd "$out"
+if [[ "$rid" == win-* ]]; then
+    rm -f "$name.zip" "$name-symbols.zip"
+    python3 -m zipfile -c "$name.zip" "$name" 2>/dev/null || python -m zipfile -c "$name.zip" "$name"
+    python3 -m zipfile -c "$name-symbols.zip" "$name-symbols" 2>/dev/null || python -m zipfile -c "$name-symbols.zip" "$name-symbols"
+else
+    tar -czf "$name.tar.gz" "$name"
+    tar -czf "$name-symbols.tar.gz" "$name-symbols"
+fi
+rm -rf "$name-symbols"
+echo "package: $out/$name ($(du -sh "$name" | cut -f1)):"
+find "$name" -type f | sort

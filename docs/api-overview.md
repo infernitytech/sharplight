@@ -967,6 +967,14 @@ tenant; else the API key), `response_format` (`json_object`, `json_schema`), str
 vLLM guided-decoding fields (`guided_json`, `guided_regex`, `guided_grammar`, `guided_choice`, `structured_outputs`) and,
 on `/v1/messages`, `output_format` and `metadata.user_id`. A full queue answers 429 with `Retry-After`.
 
+Control tokens in the text (#677): like llama.cpp's server and vLLM, generated control / special tokens are left out of the text
+(`skip_special_tokens`, default true on `/v1/chat/completions` and `/v1/completions`; `ChatRequest` / `CompletionRequest.SkipSpecialTokens`;
+false renders them). A chat keeps the ones its chat template writes and the output parser's markers (turn, channel, reasoning and
+tool-call markers; `SpecialTokenSets.ReferencedBy`), and every request keeps those a stop string names. Token ids and logprobs report
+all tokens. Example: Gemma 4 12B QAT greedily emits the image-end token `<image|>` inside German answers ("auf<image|>die"); the
+text is now "aufdie", as in llama-server. The Microsoft.Extensions.AI clients (`SharplightChatClient`, `ServingChatClient`) and Studio
+do the same; the `sharplight` CLI and `Generator` render every token unless `TextGenerationOptions.SkipSpecialTokens` is set.
+
 JSON response formats and the prompt (#650): a grammar enforces `response_format` / `output_format` while the answer is sampled, and
 by default the JSON instruction `OutputFormat.PromptHint` ("Respond only with valid JSON that matches this JSON schema, and no other
 text:" plus the schema, or the JSON-object sentence) is also appended to the first system message (or becomes one). The hint keeps

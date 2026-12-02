@@ -84,12 +84,21 @@ public sealed class LoadThreadsTests
     [Fact]
     public async Task ForEach_is_cancelled_by_its_token()
     {
+        // Items after 5 wait until the cancel happened: otherwise the other worker can drain the whole list while the one on item 5
+        // is preempted before cancelling, and the loop rightly completes (every item ran) (#675). Items before 5 must not wait, or
+        // both workers could block on items that come before the cancelling one.
         using var cts = new CancellationTokenSource();
+        using var cancelled = new ManualResetEventSlim();
         var run = LoadThreads.ForEachAsync(Enumerable.Range(0, 1000).ToArray(), 2, i =>
         {
             if (i == 5)
             {
                 cts.Cancel();
+                cancelled.Set();
+            }
+            else if (i > 5)
+            {
+                Assert.True(cancelled.Wait(TimeSpan.FromSeconds(30)), "item 5 never cancelled");
             }
         }, cts.Token);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);

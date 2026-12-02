@@ -10,6 +10,7 @@ using Sharplight.Studio.Services.Compatibility;
 using Sharplight.Studio.Services.Fit;
 using Sharplight.Studio.Services.Hub;
 using Sharplight.Studio.Services.Library;
+using Sharplight.Studio.Services.Runtime;
 
 namespace Sharplight.Studio.ViewModels.Models;
 
@@ -762,8 +763,9 @@ internal sealed partial class HubSearchViewModel : ObservableObject
     /// <summary>
     /// Reads the recommended variant's metadata (a GGUF header and tensor table, the checkpoint's configuration, an ONNX model's opsets)
     /// and badges every variant with its likely compatibility and its approximate fit for the default load settings: the download size
-    /// as weights and the KV cache from the dimensions read, when they can be read. The other variants share the architecture's
-    /// verdict until they are selected, which reads their own weight formats.
+    /// as weights and the KV cache from the dimensions read, when they can be read. The recommended variant is then sized exactly from its
+    /// fetched GGUF header where that covers every shard's tensor table (<see cref="SizeFromHeaderAsync"/>). The other variants share the
+    /// architecture's verdict until they are selected, which reads their own weight formats (and sizes them from their header).
     /// </summary>
     private async Task EstimateFitAsync(HubResultViewModel result, RepositoryDetails details, IReadOnlyList<VariantViewModel> variants, CancellationToken cancellationToken)
     {
@@ -809,16 +811,16 @@ internal sealed partial class HubSearchViewModel : ObservableObject
             var memory = await _advisor.GetMemoryAsync(cancellationToken);
             var settings = _services.Settings.Current.DefaultLoad;
             int context = DownloadEstimate.Context(shape, settings);
-            foreach (var variant in variants)
+            // A variant already sized from its own header (selected meanwhile, CheckWeightFormatsAsync) keeps that badge.
+            foreach (var variant in variants.Where(variant => variant.Fit?.FromHeader != true))
             {
                 var footprint = DownloadEstimate.Estimate(variant.Info.Bytes, shape, settings);
                 var (report, split) = _advisor.PlanDownload(footprint, memory);
                 variant.Fit = new FitBadgeViewModel(report, split, shape is not null, context);
             }
 
-            OnPropertyChanged(nameof(SelectedFit));
-            OnPropertyChanged(nameof(HasFitWarning));
-            OnPropertyChanged(nameof(HasFitOk));
+            NotifyFitChanged();
+            await SizeFromHeaderAsync(details, source, probe, memory, cancellationToken);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
@@ -843,11 +845,89 @@ internal sealed partial class HubSearchViewModel : ObservableObject
             {
                 variant.Compatibility = new CompatibilityBadgeViewModel(probe.Compatibility);
                 OnPropertyChanged(nameof(SelectedCompatibility));
+                await SizeFromHeaderAsync(details, variant, probe, null, cancellationToken);
             }
         }
         catch (OperationCanceledException)
         {
             // Another repository was opened.
         }
+    }
+
+    /// <summary>
+    /// Sizes a variant whose GGUF header and tensor table were fetched (<see cref="ModelProbe.Header"/>) the way a downloaded file is sized
+    /// (<see cref="IModelRuntime.EstimateHeaderFootprintAsync"/>, off the UI thread) and replaces its approximate badge; the badge from
+    /// <see cref="DownloadEstimate"/> stays when there is no header or the engine cannot size the model from it.
+    /// </summary>
+    /// <param name="details">The repository (for the projector's size).</param>
+    /// <param name="variant">The variant probed.</param>
+    /// <param name="probe">What was read of it.</param>
+    /// <param name="memory">The devices' memory, or null to ask for it.</param>
+    /// <param name="cancellationToken">Cancelled when another repository is opened.</param>
+    private async Task SizeFromHeaderAsync(RepositoryDetails details, VariantViewModel variant, ModelProbe probe, IReadOnlyList<DeviceMemory>? memory,
+        CancellationToken cancellationToken)
+    {
+        if (probe.Header is not { } header)
+        {
+            return;
+        }
+
+        try
+        {
+            var settings = _services.Settings.Current.DefaultLoad;
+            int context = DownloadEstimate.Context(probe.Shape, settings);
+            var sized = await _services.Runtime.EstimateHeaderFootprintAsync(header, settings with { ContextLength = context }, cancellationToken);
+            if (sized is not { } footprint || cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            // The header is the language model's; a vision projector downloaded with it counts as weights, as DownloadEstimate counts it.
+            footprint = footprint with { WeightBytes = footprint.WeightBytes + ProjectorBytes(details.Repository, variant.Info) };
+            memory ??= await _advisor.GetMemoryAsync(cancellationToken);
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            var (report, split) = _advisor.PlanDownload(footprint, memory);
+            variant.Fit = new FitBadgeViewModel(report, split, shapeKnown: true, context, fromHeader: true);
+            NotifyFitChanged();
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            // Cancelled, or the devices could not be asked: the approximate badge stays.
+        }
+    }
+
+    /// <summary>The bytes of a variant's download beyond its model file(s): its vision projector, 0 without one or when sizes are missing.</summary>
+    private static long ProjectorBytes(HubRepository repository, VariantInfo variant)
+    {
+        if (!variant.HasProjector)
+        {
+            return 0;
+        }
+
+        long model = 0;
+        foreach (var path in variant.OtherShards.Prepend(variant.PrimaryPath))
+        {
+            long size = repository.Files.FirstOrDefault(file => string.Equals(file.Path, path, StringComparison.Ordinal))?.Size ?? 0;
+            if (size <= 0)
+            {
+                return 0;
+            }
+
+            model += size;
+        }
+
+        return Math.Max(0, variant.Bytes - model);
+    }
+
+    /// <summary>Tells the view that the variants' fit badges changed.</summary>
+    private void NotifyFitChanged()
+    {
+        OnPropertyChanged(nameof(SelectedFit));
+        OnPropertyChanged(nameof(HasFitWarning));
+        OnPropertyChanged(nameof(HasFitOk));
     }
 }

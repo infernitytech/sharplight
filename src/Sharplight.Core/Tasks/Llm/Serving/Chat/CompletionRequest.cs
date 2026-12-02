@@ -19,6 +19,11 @@ public sealed class CompletionRequest
     public IReadOnlyList<int> StopTokenIds { get; init; } = [];
     /// <summary>Keep generating through end-of-generation tokens (OpenAI <c>ignore_eos</c>, for benchmarks).</summary>
     public bool IgnoreEos { get; init; }
+    /// <summary>
+    /// Hide control tokens the model emits from the text (vLLM's <c>skip_special_tokens</c>, default true, as llama.cpp's server; #677).
+    /// Control tokens named in a stop string stay visible, so the stop string still matches. Token ids and logprobs still report all tokens.
+    /// </summary>
+    public bool SkipSpecialTokens { get; init; } = true;
     /// <summary>Generated tokens before end-of-generation or stop tokens may end the output (see <see cref="GenerationRequest.MinTokens"/>).</summary>
     public int MinTokens { get; init; }
     /// <summary>Denoising schedule of masked-diffusion models (see <see cref="GenerationRequest.Diffusion"/>); ignored by autoregressive models.</summary>

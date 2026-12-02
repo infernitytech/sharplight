@@ -1273,7 +1273,7 @@ public sealed class InferenceEngine : IDisposable
         seq.PromptPos = keep;
         seq.Cached = keep;
         seq.Sampler = new RequestSampler(seq.Request.Sampling, seq.Prompt);
-        seq.Decoder = new StreamingDecoder(_tokenizer, seq.Request.SkipSpecialTokens);
+        seq.Decoder = new StreamingDecoder(_tokenizer, seq.Request.SkipSpecialTokens, seq.Request.KeepSpecialTokens);
         seq.Filter = new StopStringFilter(seq.Request.StopStrings);
         seq.StopIds = [.. seq.Request.StopTokenIds];
         _speculator?.SetLayout(slot.Index, seq.Layout);

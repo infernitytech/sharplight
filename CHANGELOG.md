@@ -6,6 +6,16 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.5
 
+The first published version after 0.3.3 (0.4 was cut but never published): NativeAOT-capable libraries and CLI, the C API, a failed or
+lost device never looks like an answer, cancellable loads, plan-fit and precompile APIs, packages that rebuild their graphs, and everything
+of 0.4. Details, numbers, breaking changes since 0.3.3 and known issues: [docs/release-notes/v0.5.md](docs/release-notes/v0.5.md); every
+break old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4" and "0.4 → 0.5"). The entries below list the API changes since 0.4.
+
+NativeAOT (#628, #631, #633, #657, docs/native-aot.md): every library under `src/` (Sharplight.AspNetCore included) builds without trim
+  or AOT warnings, so applications publish with `PublishAot=true` and serve models over the OpenAI and Anthropic endpoints; the `sharplight`
+  CLI publishes with NativeAOT; the Sharplight.Cpu package sets `IlcInstructionSet=x86-64-v3` for every consumer (buildTransitive); CI
+  publishes an AOT host and loads and queries a model with it on linux-x64 and osx-arm64 (Metal and CPU, hardened runtime).
+
 API compatibility check (#658): `dotnet pack` validates every package against the last version on nuget.org (SDK package validation,
   `api/ApiCompat.props`, parameter names included) and fails on a break that `api/suppressions/<PackageId>.xml` does not list; CI checks
   that docs/migration.md describes each listed break (`tools/api-compat/check.py`). docs/migration.md lists the breaks of 0.3 → 0.4 and
@@ -46,6 +56,11 @@ C API, chat requests (#664, docs/c-api.md "Chat requests"): `sharplight_model_ch
   cache without an answer (`ChatWarmUpResult`); `ChatChoice.Timings`. A JSON schema with a value of the wrong kind (`"type": 17`) is now an
   `invalid_request` instead of an internal error.
 
+C API, distribution (#665, docs/c-api.md "Distribution"): release assets `sharplight-c-<version>-<rid>` (`include/`, `lib/` with Slang,
+  licenses; symbols separately) and the NuGet package `Sharplight.Native` (`runtimes/<rid>/native/`) for linux-x64, osx-arm64 (Metal + CPU,
+  no MoltenVK, hardened runtime without `allow-jit`) and win-x64, each built and smoke-tested from C on its own runner (`c-api.yml`); a Rust
+  and a C sample in `samples/c-api`.
+
 A failed generation never looks like an answer (#660): logits without a finite value (NaN after a device failure) end the request with an error
   (`InvalidLogitsException`; the sampling kernel reports token -1) instead of a token chosen from the output constraint's forbidden ones, which could
   be an end token (an empty or short "stop" with HTTP 200). After a failed step the engine drops idle contexts and the published KV blocks
@@ -59,6 +74,8 @@ Lost devices (#668): `DeviceLostException` now also comes from Metal (device rem
   `ChatEvent.Failure` / `ChatChoice.Failure`), sets `InferenceEngine.DeviceLost` and rejects new requests with it; `ModelHost` unloads such a
   model and reloads it on the next request after `ModelHostOptions.DeviceLost` (hosting: `DeviceInventory.Retire` → new `DevicePool.Retire`) has
   retired the device. HTTP answers 503 for it (`device_lost`), `ServingChatClient` throws it.
+  `ModelService.WarmUpAsync` throws it too (was `EngineException` "engine_error", #691), so the C API's `sharplight_model_chat` and
+  `sharplight_model_warm_up` both return `SHARPLIGHT_ERROR_DEVICE_LOST` for a lost device.
 
 Token ids outside the embedding table are rejected (#611): `InferenceSession.Process`, `IBatchDecoder.Step` (multi-sequence decoder) and the
   packed embed / classify runner throw `ArgumentOutOfRangeException` (id and vocabulary size in the message) before anything runs; the engine
@@ -134,7 +151,9 @@ Default devices (#407):
 - `DevicePool.Open(catalog, providerName, index)`: `index` is `int?`, null (the default) opens the provider's preferred device instead of the
   first listed one (binary breaking).
 
-## 0.4
+## 0.4 (never published)
+
+`release/v0.4` was cut (2026-11-29) but never published on nuget.org; its content ships in 0.5.
 
 Metal and Arm64 CPU performance, CUDA int8 prompt GEMMs on Ada and Blackwell, many new model architectures and vision towers, time
 series, 3D, retrieval and classification task kinds, `sharplight-convert quantize` / `imatrix` / `optimize`, and an API consistency pass.

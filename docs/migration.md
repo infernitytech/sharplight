@@ -7,9 +7,10 @@ release branch never break the API.
 The lists come from an API diff of the packages (ApiCompat, see [How this list is kept](#how-this-list-is-kept)), not from memory:
 
 - **0.3 → 0.4**: the published `0.3.3` packages on nuget.org against a build of `release/v0.4`.
-- **0.4 → 0.5**: a build of `release/v0.4` against `main` (0.5-alpha). The section grows until 0.5 is released.
+- **0.4 → 0.5**: a build of `release/v0.4` against `release/v0.5`.
 
-0.4 was cut but never published on nuget.org; the next published version after 0.3.3 is 0.5. Coming from 0.3.x, apply both sections.
+0.4 was cut but never published on nuget.org; the next published version after 0.3.3 is 0.5.0. Coming from 0.3.x, apply both
+sections.
 
 Kinds of breaks:
 
@@ -20,6 +21,15 @@ Kinds of breaks:
 - **Named arguments**: a parameter was renamed. Only calls that pass that argument by name (`ct: token`) break.
 
 Report problems with an upgrade as a [GitHub issue](https://github.com/infernitytech/sharplight/issues/new?template=bug_report.yml).
+
+## 0.5 → 0.6
+
+### Changed behavior and defaults
+
+- **`LoadAsync`'s token cancels the load** (#647): cancelling the token of `ModelHost.LoadAsync` / `IModelHostManager.LoadAsync`
+  also cancels the load when no other caller still waits for it (before, it only ended the wait and the load ran on). This applies to
+  `POST /admin/models/{name}/load` too, which passes the connection's abort token. A request's own token (`AcquireAsync`) still only ends
+  its wait. A load cancelled just as it finishes is discarded instead of being published with a cancelled token.
 
 ## 0.4 → 0.5
 
@@ -45,11 +55,27 @@ No package was renamed or removed; every 0.4 package ships in 0.5 under the same
 - **Failed generations are errors** (#660): logits without a finite value end the request with `InvalidLogitsException` instead of a
   token (an empty or short answer with finish reason "stop" and HTTP 200 before). An OpenAI stream or `ServingChatClient` call cut by a
   shutdown reports an error instead of "stop".
-- **Device loss on Vulkan** throws `DeviceLostException` (was `VkException`; #649).
-- **`LoadAsync`'s token cancels the load** (#647): cancelling the token of `ModelHost.LoadAsync` / `IModelHostManager.LoadAsync`
-  also cancels the load when no other caller still waits for it (before, it only ended the wait and the load ran on). This applies to
-  `POST /admin/models/{name}/load` too, which passes the connection's abort token. A request's own token (`AcquireAsync`) still only ends
-  its wait. A load cancelled just as it finishes is discarded instead of being published with a cancelled token.
+- **Control tokens are left out of generated text** (#677): `ChatRequest` / `CompletionRequest.SkipSpecialTokens` default to true
+  (`skip_special_tokens` on `/v1/chat/completions` and `/v1/completions`), as in llama-server and vLLM; the Microsoft.Extensions.AI chat
+  clients and Studio do the same. Control tokens the chat template writes, the output parser's markers and those named in a stop string
+  stay visible; token ids and logprobs are unchanged. To get every token's text back, send `skip_special_tokens: false` (or set the
+  property to false).
+- **Lost devices** throw `DeviceLostException`: on Vulkan (was `VkException`; #649), on CUDA for the results that leave the context
+  unusable (was `CudaException`) and on Metal (#668). The serving engine ends running and waiting requests with it and rejects new ones;
+  the HTTP API answers 503 `device_lost` (`ModelService.WarmUpAsync` throws it too, was `EngineException`, #691); `ModelHost` unloads
+  such a model and loads it again on the next request.
+- **Unload during a load** (#638): unloading or disposing a model that is still loading cancels the load
+  (`ModelLoadCanceledException`, HTTP `model_load_canceled`) instead of waiting for it.
+- **Package KV cache type** (#654): `LlmLoadOptions.KvCacheType` is honoured for `.slm` packages (it was ignored): a type other than the
+  package's (f16 excepted) rebuilds the graphs at load, and the load fails with the reason when the package cannot be rebuilt.
+  Packages written by an older builder revision are rebuilt at load (0.05-0.2 s); `AdapterOptions.PackageGraphs = Stored` keeps the
+  stored graphs.
+- **JSON response format hint** (#650): `SharplightChatClient` (Sharplight.Extensions.AI) appends the same instruction as `ModelService`
+  (`OutputFormat.PromptHint`, "Respond only with valid JSON that matches this JSON schema, and no other text: …") instead of its own
+  wording, so prompts with a response format differ from 0.4. The hint can be switched off per request and per server
+  (`ChatRequest.ResponseFormatHint`, HTTP `response_format_hint`).
+- **Invalid JSON schemas** (#664): a schema with a value of the wrong kind (`"type": 17`) is a 400 `invalid_request`, not an internal
+  error.
 - **Token ids outside the vocabulary** (#611): `InferenceSession.Process`, `IBatchDecoder.Step` and the embed / classify runners throw
   `ArgumentOutOfRangeException`; the HTTP API answers 400 `invalid_request` (such ids used to read past the embedding table).
 - **Per-token text** (#524): serving logprobs and `--logits` / `--trace` give a token's own text with its leading space

@@ -46,7 +46,8 @@ to it, e.g. `--cpu` or `--provider metal`) with `/health`, `/metrics` and a plai
 ## The C API library
 
 `src/Sharplight.Native` publishes a shared library with a C header ([c-api.md](c-api.md)); `tools/c-api-check/run.sh` publishes it, fails
-on any IL2xxx / IL3xxx warning and runs a C program against it (CI step "C API").
+on any IL2xxx / IL3xxx warning and runs a C program against it. `.github/workflows/c-api.yml` does that for linux-x64, osx-arm64 (signed
+with the hardened runtime, no `allow-jit`) and win-x64 on their own runners, against the release package of each (c-api.md "Distribution").
 
 ## macOS: hardened runtime
 

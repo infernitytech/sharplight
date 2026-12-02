@@ -1,0 +1,164 @@
+//! The parts of include/sharplight.h this sample uses, field for field (`#[repr(C)]`). Structs only grow at their end, so a host built
+//! against an older header keeps working with a newer library (docs/c-api.md "Versions").
+#![allow(non_camel_case_types, dead_code)]
+
+use std::os::raw::{c_char, c_void};
+
+pub const SHARPLIGHT_ABI_VERSION: u32 = 1;
+
+pub type sharplight_status = i32;
+pub const SHARPLIGHT_OK: sharplight_status = 0;
+
+pub type sharplight_log_level = i32;
+pub const SHARPLIGHT_LOG_INFO: sharplight_log_level = 3;
+
+pub const SHARPLIGHT_PHASE_KERNELS: i32 = 4;
+pub const SHARPLIGHT_PHASE_WEIGHTS: i32 = 6;
+pub const SHARPLIGHT_PHASE_READY: i32 = 7;
+
+#[repr(C)]
+pub struct sharplight_engine {
+    _opaque: [u8; 0],
+}
+
+#[repr(C)]
+pub struct sharplight_model {
+    _opaque: [u8; 0],
+}
+
+#[repr(C)]
+pub struct sharplight_cancellation {
+    _opaque: [u8; 0],
+}
+
+pub type sharplight_log_callback =
+    Option<unsafe extern "C" fn(user_data: *mut c_void, level: sharplight_log_level, category: *const c_char, message: *const c_char)>;
+
+#[repr(C)]
+pub struct sharplight_engine_options {
+    pub struct_size: u32,
+    pub abi_version: u32,
+    pub storage_root: *const c_char,
+    pub providers: *const *const c_char,
+    pub provider_count: usize,
+    pub log_callback: sharplight_log_callback,
+    pub log_user_data: *mut c_void,
+    pub log_level: sharplight_log_level,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+pub struct sharplight_model_options {
+    pub struct_size: u32,
+    pub context_length: i32,
+    pub path: *const c_char,
+    pub device: *const c_char,
+    pub kv_type: *const c_char,
+    pub projector: *const c_char,
+    pub kv_tokens: i64,
+    pub slots: i32,
+    pub batch_tokens: i32,
+    pub cpu_offload: i32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+pub struct sharplight_progress {
+    pub struct_size: u32,
+    pub phase: i32,
+    pub completed: u64,
+    pub total: u64,
+    pub cached: u64,
+    pub device: *const c_char,
+}
+
+pub type sharplight_progress_callback = Option<unsafe extern "C" fn(user_data: *mut c_void, progress: *const sharplight_progress)>;
+
+#[repr(C)]
+pub struct sharplight_load_options {
+    pub struct_size: u32,
+    pub reserved: u32,
+    pub progress: sharplight_progress_callback,
+    pub progress_user_data: *mut c_void,
+    pub cancellation: *mut sharplight_cancellation,
+}
+
+#[repr(C)]
+pub struct sharplight_chat_message {
+    pub role: *const c_char,
+    pub content: *const c_char,
+}
+
+pub type sharplight_text_callback = Option<unsafe extern "C" fn(user_data: *mut c_void, text: *const c_char)>;
+
+#[repr(C)]
+pub struct sharplight_chat_request {
+    pub struct_size: u32,
+    pub flags: u32,
+    pub messages: *const sharplight_chat_message,
+    pub message_count: usize,
+    pub json_schema: *const c_char,
+    pub max_tokens: i32,
+    pub temperature: f32,
+    pub top_p: f32,
+    pub top_k: i32,
+    pub min_p: f32,
+    pub repetition_penalty: f32,
+    pub timeout_ms: u32,
+    pub reserved: u32,
+    pub seed: u64,
+    pub cancellation: *mut sharplight_cancellation,
+    pub on_text: sharplight_text_callback,
+    pub user_data: *mut c_void,
+}
+
+#[repr(C)]
+pub struct sharplight_chat_result {
+    pub struct_size: u32,
+    pub finish_reason: i32,
+    pub prompt_tokens: u32,
+    pub cached_tokens: u32,
+    pub generated_tokens: u32,
+    pub reserved: u32,
+    pub queue_ms: f64,
+    pub prefill_ms: f64,
+    pub decode_ms: f64,
+    pub total_ms: f64,
+    pub text: *const c_char,
+    pub reasoning: *const c_char,
+}
+
+extern "C" {
+    pub fn sharplight_abi_version() -> u32;
+    pub fn sharplight_version() -> *const c_char;
+    pub fn sharplight_status_name(status: sharplight_status) -> *const c_char;
+    pub fn sharplight_free(pointer: *mut c_void);
+    pub fn sharplight_engine_create(
+        options: *const sharplight_engine_options,
+        engine: *mut *mut sharplight_engine,
+        error: *mut *mut c_char,
+    ) -> sharplight_status;
+    pub fn sharplight_engine_destroy(engine: *mut sharplight_engine, error: *mut *mut c_char) -> sharplight_status;
+    pub fn sharplight_model_create(
+        engine: *mut sharplight_engine,
+        options: *const sharplight_model_options,
+        model: *mut *mut sharplight_model,
+        error: *mut *mut c_char,
+    ) -> sharplight_status;
+    pub fn sharplight_model_load(
+        model: *mut sharplight_model,
+        options: *const sharplight_load_options,
+        error: *mut *mut c_char,
+    ) -> sharplight_status;
+    pub fn sharplight_model_unload(model: *mut sharplight_model, drain_ms: u32, error: *mut *mut c_char) -> sharplight_status;
+    pub fn sharplight_model_destroy(model: *mut sharplight_model, error: *mut *mut c_char) -> sharplight_status;
+    pub fn sharplight_cancellation_create(cancellation: *mut *mut sharplight_cancellation, error: *mut *mut c_char) -> sharplight_status;
+    pub fn sharplight_cancellation_cancel(cancellation: *mut sharplight_cancellation, error: *mut *mut c_char) -> sharplight_status;
+    pub fn sharplight_cancellation_destroy(cancellation: *mut sharplight_cancellation, error: *mut *mut c_char) -> sharplight_status;
+    pub fn sharplight_model_chat(
+        model: *mut sharplight_model,
+        request: *const sharplight_chat_request,
+        result: *mut *mut sharplight_chat_result,
+        error: *mut *mut c_char,
+    ) -> sharplight_status;
+}
