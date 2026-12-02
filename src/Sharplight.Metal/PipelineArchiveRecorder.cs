@@ -19,7 +19,7 @@ namespace Sharplight.Metal;
 /// leaving ~2 GB of work files under macOS's <c>com.apple.gpuarchiver</c> cache folder.
 /// </para>
 /// <para>
-/// The recorded functions (and their libraries) stay retained until they are saved or <see cref="Dispose"/> runs. <see cref="Record"/>
+/// The recorded functions (and their libraries) stay retained until they are saved or <see cref="Dispose"/> runs. <see cref="Record(string, nint, nint)"/>
 /// is thread-safe; <see cref="Save"/> and <see cref="Dispose"/> must not run concurrently with each other (the
 /// <see cref="ArchiveSaveSchedule"/> serializes them).
 /// </para>
