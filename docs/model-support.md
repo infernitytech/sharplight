@@ -2731,7 +2731,8 @@ no new ops were needed), and Core's latent-diffusion pipeline runs them with hos
 | LoRA | kohya-ss (SD 1.x diffusers names, SDXL SGM names, FLUX original names), diffusers / PEFT, ComfyUI `.safetensors`; LyCORIS (LoCon, LoHa, LoKr, Tucker cores, full diffs) and DoRA since 2026-11-26 | **supported** for SD 1.x / 2.x / XL, SD3 / SD3.5, FLUX.1, FLUX.2, Chroma, Qwen-Image, Z-Image, Krea 2 (merged at load, role `lora[@scale]`, several at once; SD3 / Z-Image / FLUX.2 since 2026-12-02, #18) | [below](#lora), [LyCORIS / DoRA](#lycoris) |
 | TAESD tiny autoencoders (madebyollin/taesd, taesdxl, taesd3, taef1) | diffusers `AutoencoderTiny` folder / file, the original `taesd*_decoder` / `_encoder` files | **supported since 2026-11-26** (role `tiny-vae`: full-size previews, optional fast decode / encode; SD 1.x / 2.x / XL, SD3, FLUX.1, Chroma, Z-Image) | [below](#taesd) |
 | ControlNet (SD 1.x / 2.x / XL; lllyasviel/control_v11p_sd15_canny, diffusers/controlnet-canny-sdxl-1.0) | diffusers `ControlNetModel` folder, the original `control_model.*` files (`.pth` / `.safetensors`) | **supported since 2026-11-26** (role `controlnet`: a control image with scale and start / end) | [below](#controlnet) |
-| FLUX.1 ControlNet (InstantX layout, e.g. InstantX/FLUX.1-dev-Controlnet-Canny) | diffusers `FluxControlNetModel` folder or file | **supported since 2026-12-02** (role `controlnet` on FLUX.1 models; no union / XLabs ControlNets yet) | [below](#flux-controlnet) |
+| FLUX.1 ControlNet (InstantX layout, e.g. InstantX/FLUX.1-dev-Controlnet-Canny) | diffusers `FluxControlNetModel` folder or file | **supported since 2026-12-02** (role `controlnet` on FLUX.1 models) | [below](#flux-controlnet) |
+| FLUX.1 union ControlNet (InstantX/FLUX.1-dev-Controlnet-Union, Shakker-Labs Union-Pro), XLabs ControlNet (XLabs-AI/flux-controlnet-*-v3), multi-ControlNet | diffusers `FluxControlNetModel` folder or file; XLabs' original single files | **supported since 2026-12-02** (#721: `ImageGenerationOptions.ControlMode`, roles `controlnet:2`, ..., `ImageGenerationRequest.Controls`; tiny checks only) | [below](#flux-controlnet-kinds) |
 
 Verification (tools/make-diffusion-references.py writes the diffusers references; tests in `tests/Sharplight.ImageGeneration.Tests`):
 
@@ -3409,8 +3410,8 @@ file) loads through the same role `controlnet` onto FLUX.1 models (diffusers fol
 - Import (`FluxControlNetCheckpoint`): the ControlNet's transformer copy (embedders, dual- and single-stream blocks in diffusers' names) maps through
   `FluxNames` to the FLUX canonical names under `controlnet.` (`controlnet.img_in`, `controlnet.double.{i}.*`, `controlnet.single.{i}.*`, ...), plus
   `controlnet.control_in` (`controlnet_x_embedder`) and the residual projections `controlnet.blocks.{i}` / `controlnet.single_blocks.{i}`; metadata
-  `controlnet.flux.double_layers` / `single_layers`. Union ControlNets (`controlnet_mode_embedder`) and XLabs-style ones with a pixel hint block
-  (`input_hint_block`) are rejected on load. A ControlNet of the other kind fails on load in either adapter.
+  `controlnet.flux.double_layers` / `single_layers`. Union and XLabs ControlNets: [below](#flux-controlnet-kinds). A ControlNet of the other
+  kind fails on load in either adapter.
 - Graph: `FluxTransformerGraphBuilder` builds `denoise_control` with inputs `control_latent` [1, 16, h, w] and `control_scale`: the ControlNet's own
   conditioning vector (time, guidance when it has the embedder, pooled CLIP), image tokens of the noisy latents plus the projected control
   latents, its blocks over the transformer's RoPE positions; each block's image-stream residual, times the scale, is added after transformer
@@ -3433,6 +3434,40 @@ relative RMS on CUDA; the whole image at 768×768, 20 steps, guidance 3.5, scale
 image is 10.2 dB away). Vulkan unchecked (no Vulkan on the machine with the weights). diffusers dequantizes a GGUF on every call: on the CPU a
 768×768 step took 6.5 min, and with the weights dequantized up front (`--dequantize`) the f32 transformer needs ~48 GB of RAM; the reference
 images ran on CUDA (`--device cuda --offload`, ~3 s per step), the graph evaluation on the CPU.
+
+<a id="flux-controlnet-kinds"></a>
+More FLUX.1 ControlNet kinds (2026-12-02, #721):
+
+- Union ControlNets (InstantX/FLUX.1-dev-Controlnet-Union, Shakker-Labs/FLUX.1-dev-ControlNet-Union-Pro: `controlnet_mode_embedder`, `num_mode`):
+  the mode table maps to `controlnet.mode_embedding.weight` (metadata `controlnet.flux.modes`); `denoise_control` gets the input `control_mode`
+  (i32 per condition), whose embedding row is prepended to the ControlNet's text tokens at the first text token's RoPE position (diffusers'
+  `txt_ids[:1]`; a positions constant of its own, text rows + 1 inside the ControlNet). `ImageGenerationOptions.ControlMode` (or a condition's
+  `Mode`) is required for union ControlNets, numbered as the model card does; `ImageGenerationDefaults.ControlModes` lists each ControlNet's
+  mode count. Union-Pro 2.0 (6 dual / 0 single-stream blocks, no mode embedding) is a plain ControlNet without single-stream residuals: the
+  zero-single path is exercised by the XLabs case.
+- XLabs ControlNets (XLabs-AI/flux-controlnet-{canny,depth,hed}-v3): diffusers' layout (`input_hint_block.{conv_in, blocks.{i}, conv_out}`,
+  `controlnet_x_embedder`; its config's `patch_size` 2 packs the hint output) and XLabs' original single files (x-flux `ControlNetFlux`: BFL
+  transformer names through `FluxNames.AddOriginal`, `input_hint_block.{0, 2, ..., 14}`, `pos_embed_input`) map to the UNet ControlNets' hint
+  names `controlnet.condition_embedding.{input_conv, blocks.{i}, output_conv}` (metadata `controlnet.flux.hint`). The graph takes the control
+  pixels (`control_image` [K, 3, H, W] in [0, 1], mapped to diffusers' [−1, 1]), runs the hint convolutions (SiLU after all but the last, every
+  second block stride 2), packs the 16-channel output into tokens like the latents and adds `control_in` of it to the image tokens; residuals go
+  to transformer block i by i mod residuals (diffusers' `controlnet_blocks_repeat`). The component config has no `controlLatent`, so the
+  generator passes the resized pixels.
+- Multi-ControlNet (diffusers' `FluxMultiControlNetModel`): further ControlNets by roles `controlnet:2`, `controlnet:3`, ... (numbered without
+  gaps), renamed under `controlnet2.`, `controlnet3.` (weights and metadata, `ControlNetHyperParameters.PrefixOf`) by `DiffusionAddOns.Merge`, so
+  a `.slm` keeps them. `ImageGenerationRequest.Controls` lists the conditions (image, own `Scale` / `Mode`); condition k runs ControlNet k
+  (ControlNets without a condition idle at scale 0) or, with one ControlNet, each condition runs it (adapter dimension `controls`: the graph
+  is rebuilt for that many passes). Residuals are summed over the conditions; start / end apply to all. Component config `controlNets`,
+  `controlModes`. A set may not mix XLabs and latent ControlNets (diffusers decides by the first net), several UNet ControlNets are refused.
+  diffusers quirk: with one net and several images, scalar `control_guidance_start` / `_end` give one keep entry per net and its `zip` drops
+  every image after the first; the reference passes them per image (the engine always applies every condition).
+
+Verification (tools/make-flux-controlnet-kinds-references.py, `TinyFluxControlNetKindsTests`; diffusers 0.43, torch 2.15 CPU, the VAE's mean as
+control latents), CPU on the Mac mini: union ControlNet (num_mode 4, 1 + 1 blocks) mode 2 at 0.7 **90.8 dB**, mode 0 at 1.0 on the first half
+**84.8 dB**; XLabs ControlNet (2 dual / 0 single blocks, random hint block) on a 3-dual-block tiny transformer (`dev3/`, where i mod 2 and
+⌊i / 2⌋ differ) at 0.7 **86.0 dB**, first half **87.8 dB**, identical from XLabs' original names; plain + union ControlNets (0.7 / 0.5, mode 1)
+**81.8 dB** (also from a `.slm`), one union ControlNet for two images (modes 0 / 3 at 0.6 / 0.8) **81.2 dB**; the uncontrolled images are
+12-22 dB away. GPU runs and real checkpoints: follow-up issues.
 
 ## 18. Video generation (2026-11-16)
 

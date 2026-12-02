@@ -14,11 +14,15 @@ namespace Sharplight.Architectures;
 /// tokens are projected back to latents. Attention uses per-head RMS-normed queries and keys and 3-axis RoPE over (0, row, column)
 /// positions (text tokens at the origin). One image per run (a fixed batch of 1). Qwen-Image's MMDiT is the same network without
 /// single-stream blocks, pooled embedding or guidance: the text features RMS-normed first, separate q/k/v projections, centred RoPE
-/// positions (<see cref="FluxHyperParameters.CenteredPositions"/>). With a FLUX ControlNet (<see cref="FluxControlNetHyperParameters"/>) the graph
-/// is <see cref="DiffusionGraphs.DenoiseControl"/>: the ControlNet's own embedders and blocks run first on the same inputs, its image tokens
-/// plus the projected control latents (<see cref="DiffusionGraphs.ControlLatent"/>), and the residual projection of each of its blocks, times
-/// <see cref="DiffusionGraphs.ControlScale"/>, is added to the image stream after the transformer's blocks (block i takes residual
-/// ⌊i / ⌈blocks / residuals⌉⌋, as diffusers' <c>FluxTransformer2DModel</c>).
+/// positions (<see cref="FluxHyperParameters.CenteredPositions"/>). With FLUX ControlNets (<see cref="FluxControlNetHyperParameters"/>) the graph
+/// is <see cref="DiffusionGraphs.DenoiseControl"/>: per control condition (K, the first dimension of the control inputs) a ControlNet's own
+/// embedders and blocks run first on the same inputs, its image tokens plus the projected control latents (<see cref="DiffusionGraphs.ControlLatent"/>)
+/// or the packed hint block output of the control pixels (<see cref="DiffusionGraphs.ControlImage"/>, XLabs), its text tokens after the
+/// control mode's embedding row for union ControlNets (<see cref="DiffusionGraphs.ControlMode"/>, at the text tokens' RoPE position), and the
+/// residual projection of each of its blocks, times the condition's <see cref="DiffusionGraphs.ControlScale"/>, summed over the conditions, is
+/// added to the image stream after the transformer's blocks (block i takes residual ⌊i / ⌈blocks / residuals⌉⌋, as diffusers'
+/// <c>FluxTransformer2DModel</c>, or i mod residuals for XLabs ControlNets, diffusers' <c>controlnet_blocks_repeat</c>). Condition k runs
+/// ControlNet k of a multi-ControlNet set, or the only ControlNet for every condition (diffusers' <c>FluxMultiControlNetModel</c>).
 /// </summary>
 /// <remarks>
 /// Canonical weights (each <c>.weight</c> with its <c>.bias</c>, except the norm scales): <c>transformer.img_in</c> [D, C·p²],
@@ -35,7 +39,6 @@ namespace Sharplight.Architectures;
 internal sealed class FluxTransformerGraphBuilder
 {
     private const string P = "transformer.";
-    private const string C = FluxControlNetHyperParameters.WeightPrefix;
     private const float NormEps = 1e-6f;
     private const int FrequencyChannels = 256;
     private const float F16ProductBound = 50f;
@@ -43,14 +46,16 @@ internal sealed class FluxTransformerGraphBuilder
     private readonly GraphBuilder _b;
     private readonly Func<string, WeightInfo?> _weights;
     private readonly FluxHyperParameters _hp;
-    private readonly int _textRows;
+    private int _textRows;
     private readonly int _imageRows;
     private readonly int _outputRows;
     private readonly int _references;
     private readonly long _latentHeight;
     private readonly long _latentWidth;
-    private readonly FluxControlNetHyperParameters? _control;
+    private readonly IReadOnlyList<FluxControlNetHyperParameters> _controls;
+    private readonly int _conditions;
     private Value _positions = null!;
+    private Value? _modePositions;
     private Value _frequencyFactors = null!;
     private Value? _modulations;
     private Value? _keyBias;
@@ -59,10 +64,11 @@ internal sealed class FluxTransformerGraphBuilder
     private readonly Dictionary<string, Value> _sharedModulations = new(StringComparer.Ordinal);
 
     private FluxTransformerGraphBuilder(Func<string, WeightInfo?> weights, FluxHyperParameters hp, long latentHeight, long latentWidth, int textRows, int references,
-        FluxControlNetHyperParameters? control)
+        IReadOnlyList<FluxControlNetHyperParameters> controls, int conditions)
     {
-        _b = new GraphBuilder(control is null ? DiffusionGraphs.Denoise : DiffusionGraphs.DenoiseControl, weights);
-        _control = control;
+        _b = new GraphBuilder(controls.Count == 0 ? DiffusionGraphs.Denoise : DiffusionGraphs.DenoiseControl, weights);
+        _controls = controls;
+        _conditions = conditions;
         _weights = weights;
         _hp = hp;
         _textRows = textRows;
@@ -83,24 +89,44 @@ internal sealed class FluxTransformerGraphBuilder
     /// <param name="references">
     /// Reference images of an editing model (input <see cref="DiffusionGraphs.ReferenceLatent"/> [R, C, h, w], latents of the output's size), or 0.
     /// </param>
-    /// <param name="control">
-    /// A FLUX ControlNet to build <see cref="DiffusionGraphs.DenoiseControl"/> with (weights <c>controlnet.*</c>), or null for
-    /// <see cref="DiffusionGraphs.Denoise"/>.
+    /// <param name="controls">
+    /// The FLUX ControlNets to build <see cref="DiffusionGraphs.DenoiseControl"/> with (weights <c>controlnet.*</c>, <c>controlnet2.*</c>, ...), or
+    /// null / empty for <see cref="DiffusionGraphs.Denoise"/>.
+    /// </param>
+    /// <param name="conditions">
+    /// Control conditions per run (K): the number of ControlNets when there are several, any count ≥ 1 for one ControlNet (it runs once per
+    /// condition); 0 for that default.
     /// </param>
     public static ComputeGraph Build(Func<string, WeightInfo?> weights, FluxHyperParameters hp, long latentHeight, long latentWidth, int textRows, int references = 0,
-        FluxControlNetHyperParameters? control = null)
+        IReadOnlyList<FluxControlNetHyperParameters>? controls = null, int conditions = 0)
     {
+        controls ??= [];
         if (references > hp.MaxReferences)
         {
             throw new ArgumentOutOfRangeException(nameof(references), $"The transformer takes at most {hp.MaxReferences} reference image(s).");
         }
 
-        if (control is not null && (references > 0 || hp.ApproximatorLayers > 0 || hp.SharedModulation || hp.MaskedText))
+        if (controls.Count > 0 && (references > 0 || hp.ApproximatorLayers > 0 || hp.SharedModulation || hp.MaskedText || hp.CenteredPositions))
         {
             throw new NotSupportedException("FLUX ControlNets condition the FLUX.1 transformer without reference images.");
         }
 
-        return new FluxTransformerGraphBuilder(weights, hp, latentHeight, latentWidth, textRows, references, control).Build();
+        if (controls.Count > 0)
+        {
+            conditions = conditions <= 0 ? controls.Count : conditions;
+            if (controls.Count > 1 && conditions != controls.Count)
+            {
+                throw new ArgumentOutOfRangeException(nameof(conditions), $"{controls.Count} ControlNets take {controls.Count} control conditions, not {conditions}.");
+            }
+
+            if (controls.Any(c => c.Hint != controls[0].Hint))
+            {
+                throw new NotSupportedException("A multi-ControlNet set mixes XLabs ControlNets (control pixels through a hint block) with ControlNets that take the "
+                    + "control image's latents; diffusers' FluxControlNetPipeline does not run such a set either.");
+            }
+        }
+
+        return new FluxTransformerGraphBuilder(weights, hp, latentHeight, latentWidth, textRows, references, controls, conditions).Build();
     }
 
     private ComputeGraph Build()
@@ -168,10 +194,13 @@ internal sealed class FluxTransformerGraphBuilder
 
         List<Value> doubleResiduals = [];
         List<Value> singleResiduals = [];
-        if (_control is not null)
+        if (_controls.Count > 0)
         {
-            (doubleResiduals, singleResiduals) = ControlNet(_control, latent, context, timestep, guidance, pooled);
+            (doubleResiduals, singleResiduals) = ControlNets(latent, context, timestep, guidance, pooled);
         }
+
+        // XLabs ControlNets repeat their residuals over the transformer's dual-stream blocks.
+        bool repeat = _controls.Count > 0 && _controls[0].Hint;
 
         for (int i = 0; i < _hp.DoubleLayers; i++)
         {
@@ -179,7 +208,7 @@ internal sealed class FluxTransformerGraphBuilder
             (image, text) = DoubleBlock(image, text, i, $"{P}double.{i}.");
             if (doubleResiduals.Count > 0)
             {
-                image = _b.Add(image, doubleResiduals[i / ResidualInterval(_hp.DoubleLayers, doubleResiduals.Count)]);
+                image = _b.Add(image, doubleResiduals[repeat ? i % doubleResiduals.Count : i / ResidualInterval(_hp.DoubleLayers, doubleResiduals.Count)]);
             }
         }
 
@@ -206,10 +235,12 @@ internal sealed class FluxTransformerGraphBuilder
         return _b.Build();
     }
 
-    /// <summary>The conditioning vector of a transformer (prefix <paramref name="p"/>): timestep, optional guidance and pooled text embeddings.</summary>
-    private Value ConditioningVector(string p, Value timestep, Value? guidance, Value? pooled)
+    /// <summary>
+    /// The conditioning vector of a transformer (prefix <paramref name="p"/>): timestep, optional guidance and pooled text embeddings; its
+    /// constants' names start with <paramref name="tag"/>.
+    /// </summary>
+    private Value ConditioningVector(string p, Value timestep, Value? guidance, Value? pooled, string tag = "")
     {
-        string tag = p == P ? "" : "controlnet_";
         var vector = Mlp(Sinusoids(timestep, tag + "time_frequencies", FrequencyChannels), p + "time_in");
         if (guidance is not null && _b.HasWeight(p + "guidance_in.in_layer.weight"))
         {
@@ -228,42 +259,135 @@ internal sealed class FluxTransformerGraphBuilder
     private static int ResidualInterval(int blocks, int residuals) => (blocks + residuals - 1) / residuals;
 
     /// <summary>
-    /// The FLUX ControlNet (diffusers' <c>FluxControlNetModel</c> without union modes or a hint block): its own conditioning vector, image
-    /// tokens of the latents plus the projected control latents, text tokens and blocks over the transformer's RoPE positions; returns the
-    /// residual projections of the image stream after each dual- and single-stream block, scaled by <see cref="DiffusionGraphs.ControlScale"/>.
+    /// Every control condition's ControlNet pass (<see cref="ControlNet"/>); returns the residuals of the dual- and single-stream blocks summed
+    /// over the conditions (diffusers' <c>FluxMultiControlNetModel</c>), each scaled by its condition's <see cref="DiffusionGraphs.ControlScale"/>.
     /// </summary>
-    private (List<Value> Double, List<Value> Single) ControlNet(FluxControlNetHyperParameters control, Value latent, Value context, Value timestep, Value? guidance, Value? pooled)
+    private (List<Value> Double, List<Value> Single) ControlNets(Value latent, Value context, Value timestep, Value? guidance, Value? pooled)
     {
-        if (_b.HasWeight(C + "guidance_in.in_layer.weight") && guidance is null)
+        int k = _conditions;
+        bool hint = _controls[0].Hint;
+        var control = hint
+            ? _b.Input(DiffusionGraphs.ControlImage, InputRole.Media, DataType.F32, new Shape(k, 3, _latentHeight * HintDownscale(_controls[0]), _latentWidth * HintDownscale(_controls[0])))
+            : _b.Input(DiffusionGraphs.ControlLatent, InputRole.Other, DataType.F32, new Shape(k, _hp.LatentChannels, _latentHeight, _latentWidth));
+        var scales = _b.Input(DiffusionGraphs.ControlScale, InputRole.Other, DataType.F32, new Shape(k));
+        var modes = _controls.Any(c => c.Modes > 0) ? _b.Input(DiffusionGraphs.ControlMode, InputRole.Other, DataType.I32, new Shape(k)) : null;
+        List<Value> doubleResiduals = [];
+        List<Value> singleResiduals = [];
+        var conditioning = new Dictionary<int, Value>();
+        for (int c = 0; c < k; c++)
+        {
+            int index = _controls.Count == 1 ? 0 : c;
+            var net = _controls[index];
+            var scale = _b.Reshape(k == 1 ? scales : _b.Slice(scales, 0, c, 1), 1, 1);
+            var input = k == 1 ? control : _b.Contiguous(_b.Slice(control, 0, c, 1));
+            var mode = net.Modes == 0 ? null : k == 1 ? modes! : _b.Slice(modes!, 0, c, 1);
+            var (doubles, singles) = ControlNet(net, c, latent, context, timestep, guidance, pooled, input, mode, scale, conditioning, index);
+            doubleResiduals = Sum(doubleResiduals, doubles);
+            singleResiduals = Sum(singleResiduals, singles);
+        }
+
+        return (doubleResiduals, singleResiduals);
+    }
+
+    /// <summary>Residuals of the conditions so far plus those of one more (lists of one ControlNet's blocks; diffusers sums up to the shorter).</summary>
+    private List<Value> Sum(List<Value> total, List<Value> more)
+        => total.Count == 0 ? more : more.Count == 0 ? total : [.. total.Zip(more, (a, b) => _b.Add(a, b))];
+
+    /// <summary>The hint block's downscale: 2 per stride-2 convolution (every second of its blocks).</summary>
+    private int HintDownscale(FluxControlNetHyperParameters net) => 1 << (HintBlocks(net) / 2);
+
+    private int HintBlocks(FluxControlNetHyperParameters net)
+    {
+        int blocks = 0;
+        while (_b.HasWeight($"{net.WeightPrefix}condition_embedding.blocks.{blocks}.weight"))
+        {
+            blocks++;
+        }
+
+        return blocks;
+    }
+
+    /// <summary>
+    /// One FLUX ControlNet pass (diffusers' <c>FluxControlNetModel</c>) for control condition <paramref name="condition"/>: its own conditioning
+    /// vector, image tokens of the latents plus the projection of the control latents (or of the packed hint block output of the control
+    /// pixels, mapped from [0, 1] to diffusers' [−1, 1]), text tokens (after the control mode's embedding row for union ControlNets, at the text
+    /// tokens' RoPE position) and blocks over the transformer's RoPE positions; returns the residual projections of the image stream after
+    /// each dual- and single-stream block, times <paramref name="scale"/>.
+    /// </summary>
+    private (List<Value> Double, List<Value> Single) ControlNet(FluxControlNetHyperParameters net, int condition, Value latent, Value context, Value timestep,
+        Value? guidance, Value? pooled, Value control, Value? mode, Value scale, Dictionary<int, Value> conditioning, int index)
+    {
+        string c = net.WeightPrefix;
+        if (_b.HasWeight(c + "guidance_in.in_layer.weight") && guidance is null)
         {
             throw new NotSupportedException("The FLUX ControlNet is guidance-distilled (FLUX.1-dev), the transformer is not.");
         }
 
-        var controlLatent = _b.Input(DiffusionGraphs.ControlLatent, InputRole.Other, DataType.F32, new Shape(1, _hp.LatentChannels, _latentHeight, _latentWidth));
-        var scale = _b.Reshape(_b.Input(DiffusionGraphs.ControlScale, InputRole.Other, DataType.F32, new Shape(1)), 1, 1);
         var transformerInput = _modulationInput;
+        var transformerPositions = _positions;
+        int transformerTextRows = _textRows;
         var doubleResiduals = new List<Value>();
         var singleResiduals = new List<Value>();
-        using (_b.Group("controlnet"))
+        string tag = condition == 0 && index == 0 ? "controlnet_" : $"controlnet{index}_";
+        using (_b.Group(condition == 0 ? "controlnet" : $"controlnet.{condition}"))
         {
-            _modulationInput = _b.Silu(ConditioningVector(C, timestep, guidance, pooled));
-            var image = _b.Add(Linear(Patchify(latent), C + "img_in"), Linear(Patchify(controlLatent), C + "control_in"));
-            var text = Linear(_b.Reshape(context, _textRows, _hp.ContextDim), C + "txt_in");
-            for (int i = 0; i < control.DoubleLayers; i++)
+            if (!conditioning.TryGetValue(index, out var modulation))
             {
-                (image, text) = DoubleBlock(image, text, i, $"{C}double.{i}.");
-                doubleResiduals.Add(_b.Mul(Linear(image, $"{C}blocks.{i}"), scale));
+                conditioning[index] = modulation = _b.Silu(ConditioningVector(c, timestep, guidance, pooled, tag));
+            }
+
+            _modulationInput = modulation;
+            Value controlTokens;
+            if (net.Hint)
+            {
+                // diffusers' ControlNetConditioningEmbedding on the [-1, 1] pixels: a SiLU after every convolution but the last.
+                var embedding = _b.Silu(DiffusionBlocks.Conv(_b, _b.Scale(control, 2f, -1f), c + "condition_embedding.input_conv"));
+                int blocks = HintBlocks(net);
+                for (int i = 0; i < blocks; i++)
+                {
+                    embedding = _b.Silu(DiffusionBlocks.Conv(_b, embedding, $"{c}condition_embedding.blocks.{i}", stride: i % 2 == 1 ? 2 : 1));
+                }
+
+                embedding = DiffusionBlocks.Conv(_b, embedding, c + "condition_embedding.output_conv");
+                if (embedding.Shape[1].Fixed != _hp.LatentChannels)
+                {
+                    throw new NotSupportedException($"The FLUX ControlNet's hint block gives {embedding.Shape[1].Fixed} channels; the transformer's tokens pack {_hp.LatentChannels}.");
+                }
+
+                controlTokens = Patchify(embedding);
+            }
+            else
+            {
+                controlTokens = Patchify(control);
+            }
+
+            var image = _b.Add(Linear(Patchify(latent), c + "img_in"), Linear(controlTokens, c + "control_in"));
+            var text = Linear(_b.Reshape(context, _textRows, _hp.ContextDim), c + "txt_in");
+            if (mode is not null)
+            {
+                // Union ControlNets: the mode's embedding row before the text tokens, at the first text token's position (txt_ids[:1]).
+                text = _b.Concat(0, _b.Gather(_b.Weight(c + "mode_embedding.weight"), mode), text);
+                _textRows = transformerTextRows + 1;
+                _positions = _modePositions ??= Positions(_textRows, "rope_positions_mode");
+            }
+
+            for (int i = 0; i < net.DoubleLayers; i++)
+            {
+                (image, text) = DoubleBlock(image, text, i, $"{c}double.{i}.");
+                doubleResiduals.Add(_b.Mul(Linear(image, $"{c}blocks.{i}"), scale));
             }
 
             var x = _b.Concat(0, text, image);
-            for (int i = 0; i < control.SingleLayers; i++)
+            for (int i = 0; i < net.SingleLayers; i++)
             {
-                x = SingleBlock(x, i, $"{C}single.{i}.");
-                singleResiduals.Add(_b.Mul(Linear(_b.Slice(x, 0, _textRows, _imageRows), $"{C}single_blocks.{i}"), scale));
+                x = SingleBlock(x, i, $"{c}single.{i}.");
+                singleResiduals.Add(_b.Mul(Linear(_b.Slice(x, 0, _textRows, _imageRows), $"{c}single_blocks.{i}"), scale));
             }
         }
 
         _modulationInput = transformerInput;
+        _positions = transformerPositions;
+        _textRows = transformerTextRows;
         return (doubleResiduals, singleResiduals);
     }
 
@@ -275,7 +399,14 @@ internal sealed class FluxTransformerGraphBuilder
     /// </summary>
     private void DeclarePositions()
     {
-        int rows = _textRows + _imageRows;
+        _positions = Positions(_textRows, "rope_positions");
+        _frequencyFactors = AxialRope.FrequencyFactors(_b, "rope_frequency_factors", _hp.HeadDim, _hp.AxesDim, _hp.RopeTheta);
+    }
+
+    /// <summary>The RoPE positions constant [<paramref name="textRows"/> + image rows, axes] (<see cref="DeclarePositions"/>).</summary>
+    private Value Positions(int textRows, string name)
+    {
+        int rows = textRows + _imageRows;
         int axes = _hp.AxesDim.Length;
         var positions = new int[rows * axes];
         int gridRows = (int)(_latentHeight / _hp.PatchSize);
@@ -285,14 +416,14 @@ internal sealed class FluxTransformerGraphBuilder
         if (_hp.CenteredPositions)
         {
             int start = Math.Max(gridRows / 2, columns / 2);
-            for (int t = 0; t < _textRows; t++)
+            for (int t = 0; t < textRows; t++)
             {
                 positions[t * axes] = positions[t * axes + 1] = positions[t * axes + 2] = start + t;
             }
         }
         else if (_hp.TextPositionAxis >= 0)
         {
-            for (int t = 0; t < _textRows; t++)
+            for (int t = 0; t < textRows; t++)
             {
                 positions[t * axes + _hp.TextPositionAxis] = t;
             }
@@ -300,7 +431,7 @@ internal sealed class FluxTransformerGraphBuilder
 
         for (int t = 0; t < _imageRows; t++)
         {
-            int row = _textRows + t;
+            int row = textRows + t;
             int reference = t / _outputRows;
             int cell = t % _outputRows;
             positions[row * axes] = reference == 0 ? 0 : _hp.ReferenceIndexBase + _hp.ReferenceIndexStep * (reference - 1);
@@ -308,8 +439,7 @@ internal sealed class FluxTransformerGraphBuilder
             positions[row * axes + 2] = cell % columns - columnOffset;
         }
 
-        _positions = _b.Constant("rope_positions", DataType.I32, new Shape(rows, axes), MemoryMarshal.AsBytes(positions.AsSpan()).ToArray());
-        _frequencyFactors = AxialRope.FrequencyFactors(_b, "rope_frequency_factors", _hp.HeadDim, _hp.AxesDim, _hp.RopeTheta);
+        return _b.Constant(name, DataType.I32, new Shape(rows, axes), MemoryMarshal.AsBytes(positions.AsSpan()).ToArray());
     }
 
     /// <summary>A dual-stream block: modulated pre-norm joint attention and modulated MLPs, each stream with its own weights.</summary>

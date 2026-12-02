@@ -820,7 +820,11 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   barriers), `SHARPLIGHT_MTL_FAST_MATH=1`, `SHARPLIGHT_MTL_TRACE=1`, `SHARPLIGHT_MTL_PROFILE=1` (one command buffer per launch,
   per-kernel GPU times in `--bench`), `SHARPLIGHT_MTL_DUMP_SOURCE=dir`, `SHARPLIGHT_MTL_ARCHIVE_STORE=0` (#655: no binary archive
   in the artifact store).
-- **Asynchronous submission (#624, opt-in, unmeasured on real Apple hardware).** `SHARPLIGHT_MTL_ASYNC=1` lets
+- **Asynchronous submission (#624; the default since #683, `SHARPLIGHT_MTL_ASYNC=0` turns it off).** On the Mac mini (M6) both modes
+  decode at the same speed in warm, interleaved runs (Llama-3.1-8B Q4_K_M 28.2-28.5 vs 27.4-28.6 tok/s, Gemma 4 12B and Qwen3-0.6B within
+  1 %; benchmarks.md §297): the M6's host gap is 0.2-0.4 ms per step. It is the default because it costs nothing there, hides the host
+  work on slower CPUs, and the whole GPU suite passes with it (CI VM, #639; the M6, #683). Beware of single runs: the M6's decode drifted
+  by up to 25 % between runs (after cold compiles and heavy runs, in either mode). The switch lets
   `MetalSegment.Execute` return once its command buffers are committed (`ExecutesAsynchronously`, as on CUDA / Vulkan), so the
   engine's host work (sampling, the next step's inputs) overlaps the GPU. A per-graph `MetalPendingWork` (`MetalDevice.PendingWork`,
   keyed by `StateScope`) is waited on by every CPU access of the graph's shared-storage buffers: `SetInput`, `GetOutput`,
@@ -831,8 +835,8 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   `MTLFence` (buffers are untracked), which also orders steps of more than 8192 launches by default. `--segment-timing` shows
   record / submit / wait / GPU ms (`LastRunTimings`). macos.yml's metal job runs the smoke test, an interleaved sync / async /
   async-single `--bench 128` ("metal-async" notices) and the whole GPU suite with the switch (`metal-async-tests`); `metal-bench`
-  adds an async row per model. It stays off by default until a real Mac compares it with llama.cpp (the M1 VM is no reference:
-  llama.cpp ran 3-11 tok/s there).
+  adds a synchronous row per model (since #683; before it, an async row while the switch was opt-in). The M1 VM is no reference
+  (llama.cpp ran 3-11 tok/s there); the decision came from the Mac mini (#683, above).
 
   First main run with the switch (#639; run 46758648474, `a5597442`, `macos-15` M1 VM): the async smoke test passes, and so does the
   whole GPU suite with `SHARPLIGHT_MTL_ASYNC=1` except one test: `metal-async-tests` 2986 tests, 2865 pass, 120 skip, 1 fail. The
@@ -1123,7 +1127,7 @@ two-stage contract ([model-format.md](model-format.md#two-stage-precompilation))
   same `MetalLibraries.AddTo` as its portable stage: metallibs stored with the model are reused, the others are built where the Metal
   toolchain is installed. The archive is then compiled from the metallibs, as at load. Without the toolchain the file holds the MSL
   and the archive, as before; `sharplight-convert precompile` on a Mac with the toolchain adds the metallibs later.
-- **Archive in the artifact store (#655).** Models without a `.slm` (GGUF files, graphs built in code) have no device stage of
+- **Archive in the artifact store (#655; one shared archive, replaced by per-segment archives in #683 below).** Models without a `.slm` (GGUF files, graphs built in code) have no device stage of
   their own, so before #655 their GPU code came from macOS's Metal cache, which is cold after every new build of the host program
   (Gemma 4 12B on an M1 Pro: 9-15 s instead of 1.3-4 s). Now each device also keeps an archive in the artifact store, in the set
   of the binary-tier target above (same descriptor, key `metal/binary_archive`: GPU architecture, OS build, kernel ABI), as Vulkan
@@ -1139,6 +1143,31 @@ two-stage contract ([model-format.md](model-format.md#two-stage-precompilation))
   with `PipelinesCompiledAtLoadAreStoredForTheNextProcess` and `ADamagedStoredArchiveIsRejectedAndReplaced` (Metal unit tests).
   The merge logic runs on any OS: `PipelineArchiveRecorderTests`. Checked on the Mac mini in #680 (below); the customer's M1 Pro
   load times are still open.
+- **One small archive per compiled segment (#683).** The shared archive above grew with every model and test suite run on a device:
+  on the Mac mini it reached 169 MiB (~4400 pipelines), and Metal's cost of opening and extending an archive grows with all it holds.
+  Opening it took 5-34 s per process; the 21 pipelines of Qwen3-0.6B Q8_0 it no longer took were merged again by every process
+  (a minute at 6-10 GB peak RSS), and each merge left ~2 GB of work files under `$(getconf DARWIN_USER_CACHE_DIR)com.apple.gpuarchiver`,
+  which Metal did not delete: 117 GB had piled up there, plus 11 GB of temporary `archive-*.metallib` files of killed processes in the
+  cache folder's `metal/`, and the disk was full. A `sharplight <Qwen3-0.6B Q8_0> --bench 16` took 68-210 s against 1.3-1.8 s with
+  `SHARPLIGHT_MTL_ARCHIVE_STORE=0`. Now the entries of the binary-tier set are small archives with keys of their own, like the
+  per-kernel entries Vulkan and CUDA keep: `metal/segment/<SHA-256 of the segment's kernel keys>` holds the pipelines of one compiled
+  segment (`StoredSegmentPipelines`: opened once before its pipelines are created, written again with all of them only when one was
+  missing), and `metal/pipeline/<kernel key>` single pipelines (prepare, #663, and pipelines created outside a segment's compile),
+  looked up after the segment's archive. `PipelineArchiveRecorder` writes each entry as a new archive (no read-modify-write, so
+  concurrent processes cannot lose each other's pipelines), the store's least-recently-used eviction (2 GiB cap) drops entries no model
+  uses, and the shared `metal/binary_archive` entry is deleted when a device opens the store. One archive per pipeline was measured
+  first: Metal's `newBinaryArchiveWithDescriptor` costs a fixed ~40 ms per archive summed over 12 threads (~3 ms of wall time each,
+  contended), 4 s summed for 100 pipelines, hence one per segment. Mac mini (Apple M6), `SHARPLIGHT_LOAD_TIMING=1`, fresh store:
+
+  | | First run (compiles, stores) | Next runs |
+  |---|---|---|
+  | Qwen3-0.6B Q8_0, 100 pipelines | 3.3 s process, 1 entry of 3.3 MB | 1.24-1.29 s process, 100 / 100 from the store, 99 ms pipelines summed, 1.48 GB peak RSS |
+  | Gemma 4 12B QAT q4_0, 140 pipelines | `decode` 6.9 s | `decode` 0.5 s, 140 / 140 from a 5.5 MB entry, 2.0 s process |
+  | Qwen3-0.6B, one archive per pipeline (not kept) | 3.5 s | 1.53 s, 4.1 s pipelines summed |
+
+  Test processes still leave small `gpuarchiver-*` folders (Metal unit tests: 17 folders, 20 MB per run; the whole GPU suite on Metal
+  about 30 folders, 276 MB): Metal seems to delete them asynchronously after an archive is released, and processes that open and dispose
+  devices quickly exit first. CLI runs with fresh and warm stores (Qwen3-0.6B, Llama-3.1-8B, Gemma 4 12B) left none.
 - **Archive in the artifact store, measured on the Mac mini (#680).** Apple M6, macOS 27.2.1 (26B131), no Metal toolchain.
   `Sharplight.Metal.Tests` (cold `SHARPLIGHT_COMPILATION_CACHE`, as CI's first run, then warm): 55 tests, 0 failed, 2 skipped
   (`ProviderIsUnavailableOffMacOS`, `PrecompiledMetallibsReplaceTheSourceCompileAtLoad`: no toolchain), exit 0, 31 s cold / 5 s

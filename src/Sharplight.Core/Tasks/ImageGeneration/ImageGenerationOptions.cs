@@ -100,6 +100,13 @@ public sealed record ImageGenerationOptions
     /// </summary>
     public float? ControlEnd { get; init; }
 
+    /// <summary>
+    /// For union ControlNets (<see cref="ImageGenerationDefaults.ControlModes"/>: InstantX / Shakker-Labs FLUX.1 Union): the control mode of
+    /// <see cref="ImageGenerationRequest.ControlImage"/> (and of conditions without their own), numbered as the ControlNet's model card does
+    /// (diffusers' <c>control_mode</c>); required by union ControlNets, ignored by others.
+    /// </summary>
+    public int? ControlMode { get; init; }
+
     /// <summary>The defaults.</summary>
     public static ImageGenerationOptions Default { get; } = new();
 }
