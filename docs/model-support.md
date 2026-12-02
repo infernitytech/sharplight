@@ -6855,8 +6855,8 @@ max padding 8, the second stream two words ahead), `LMGen`'s stream delays and d
 (`final_padding`), and the Mimi decode from frame 16 with two frames dropped, cut at the end step. Sampling: `lm_gen_config` temperature 0.6 for text (top-k 25) and
 audio (top-k 250). `SpeechSynthesisOptions.GuidanceScale` picks the `cfg` value (default 2.0; others are rejected), `Voice` the voice (default
 `expresso/ex03-ex01_happy_001_channel1_334s.wav` when present). Texts longer than 200 words are spoken in several generations split at sentence ends; streaming yields
-every 25 frames (2 s). Not covered: the package's real CFG (models without the `cfg` condition, `cfg_coef` ≠ 1: the doubled batch, `cfg_is_no_text`,
-`cfg_is_masked_until`, the depformer's guided logits), audio-prefix voices (`kyutai/tts-0.75b-en-public`), multi-speaker scripts, multistream models and Hibiki.
+every 25 frames (2 s). Real CFG, audio-prefix voices (`kyutai/tts-0.75b-en-public`) and voice files by path: section 45.3.1. Not covered: multi-speaker
+scripts, multistream models and Hibiki.
 
 References: `tools/make-tiny-moshi-tts.py` (a tiny random model in the release's layout: widths 256 / 128, 2 layers each, context 24 so the window shows, the release's
 schedule, low rank 32, conditioners and second stream; Mimi from `stt-1b-en_fr`, the same checkpoint, and a random voice) and
@@ -6874,4 +6874,48 @@ audio). On the Mac mini: `~/models/s2s/tiny-moshi-tts` with `tiny-moshi-tts-ref`
 | streamed vs whole synthesis, `.slm` round trip | equal |
 
 Artifact `models/tiny-moshi-tts-and-ref-issue-930.tar.gz` (into `~/models/s2s`; add the Mimi file as its description says). The real `kyutai/tts-1.6b-en_fr`, the
-CUDA / Vulkan rows and the catalog entry: #1040; Metal: #1041; real CFG, audio-prefix voices (`tts-0.75b-en-public`) and voice files by path: #1042.
+CUDA / Vulkan rows and the catalog entry: #1040; Metal: #1041; real CFG, audio-prefix voices (`tts-0.75b-en-public`) and voice files by path: #1042 (section 45.3.1).
+
+### 45.3.1 Kyutai TTS: real CFG, audio-prefix voices, voice files by path (2026-12-02, issue #1042)
+
+**`kyutai/tts-0.75b-en-public`** (CC-BY-4.0; 24 layers of width 1024, 16 heads; depformer 4 × 1024 on the schedule `[0..7, 8 × 8]`, low rank 128, demuxed second
+text stream; English) differs from tts-1.6b-en_fr in its `config.json`: no conditioners and no cross-attention (`conditioners: {}`, empty fuser), 16 Mimi codebooks
+(delays `[0, 0, 2 × 15]`), and a text head of only the state machine's tokens (`text_card_out` 5; the input table keeps 8001 rows). `MoshiImporter` now takes
+`text_card_out` for TTS models (`moshi.text_card_out`) and TTS configs without a cross condition; `MoshiAdapter` routes on `model_type` `tts`, builds the temporal step
+without cross-attention (`MoshiTtsParameters.CrossAttention`) and adds the Mimi encoder (`codec-encoder`) for the voices:
+- audio-prefix voices (`TTSModel.get_prefix`, as `simple_generate` runs models without `speaker_wavs`): the recording at 24 kHz mono, padded to whole frames, Mimi-encoded
+  (windows with 128 frames of context; one window up to 10 s), its last two frames dropped, at most 250 frames (20 s). Its codes are forced into the audio streams
+  after the audio delay plus each stream's delay, the text stream is zero for the prefix's frames (the state machine waits; the depformer's first step embeds the zero
+  token as zeros: new graph input `token_scale`), and the kept audio starts after the prefix (frames from `delay + 2 + prefix` to `delay + 2 + end step`). The voice comes
+  from `SpeechSynthesisOptions.ReferenceAudio`, a WAV path in `Voice`, or a `VoiceProfile` (`IVoiceCloner.CreateVoiceAsync`: architecture `moshi-tts`, tensor `codes`
+  [frames, codebooks]); without one the model speaks unprompted. Script entries carry no speaker token (`multi_speaker` false).
+- real classifier-free guidance for models without the `cfg` condition (`TTSModel.cfg_coef` = `GuidanceScale`, default 2, 1 = off): the null branch runs on a second
+  compiled temporal step (its own KV cache) with every condition dropped (`dropout_all_conditions`: each LUT condition's padding, the voice slots all learnt padding plus
+  positions), the text stream zeroed past step 0 (`cfg_is_no_text`) and, with a prefix, every stream zeroed until the prefix and the audio delay have passed
+  (`cfg_is_masked_until`); the text token is sampled from the conditioned logits alone (no-text CFG leaves them unguided); each codebook runs the depformer for both
+  branches with the same input token and samples `null + (conditioned − null) · scale`. Distilled models (tts-1.6b-en_fr) keep the `cfg` condition.
+- voice files by path: `Voice` naming an existing kyutai/tts-voices `.safetensors` file (`speaker_wavs` [1, 512, frames], f32 / bf16 / f16; `MoshiVoiceFile`) works for
+  voice-embedding models besides the imported voices. Their voice encoder is not released, so those models offer no `IVoiceCloner` (`GetService` returns null) and
+  reject recordings and saved voices.
+
+References: `tools/make-tiny-moshi-tts.py` on 0.75b's config.json (`tiny-moshi-tts-public`) and on tiny-moshi-tts's with `--drop-condition cfg` (`tiny-moshi-tts-nocfg`:
+cross-attended voice, real CFG with dropped conditions), `make_moshi_tts_reference.py` (moshi 0.2.13, CPU, f32, seed 0, cfg 2; `--prefix voice.wav`, `--make-wav`
+writes the 2.4 s test recording; records both branches and the guided depformer logits). `MoshiTtsGuidanceTests` (CPU, EPYC 7543); the real 0.75b with jfk.wav as
+the voice (`SHARPLIGHT_MOSHI_TTS_PUBLIC` / `_REF`):
+
+| check | tiny public (prefix + CFG, 117 steps) | tiny nocfg (voice + CFG, 130 steps) | tts-0.75b-en-public (jfk.wav prefix, 206 steps) |
+|---|---|---|---|
+| prefix codes / dropped conditions and null voice rows | 0 of 448 differ | 0 / 1.9e-8 | 0 of 2176 differ |
+| teacher forced: input tokens of both branches, depformer inputs, frames, end step, transcript | identical | identical | identical |
+| text logits, conditioned / null branch (relative RMS) | 1.1e-3 / 1.4e-3 (5 entries) | 2.0e-4 / 2.2e-4 | 7.8e-5 / 3.1e-5 |
+| temporal output, conditioned / null | 5.0e-4 / 5.0e-4 | 2.0e-4 / 2.2e-4 | 2.9e-4 / 1.7e-4 |
+| guided depformer logits | 5.6e-4 | 3.7e-4 | 2.3e-4 |
+| Mimi decode of the frames vs the package's audio | 2.3e-6 | 1.5e-6 | 2.2e-2 (see below) |
+| voice by path = by recording / by name, saved voice = recording, `.slm` round trip | equal | equal | |
+
+The package decodes the whole stream (from the audio delay on) with Mimi's streaming state; the engine decodes windows with `DecodeContextFrames` of context, now 128
+(one window of the decoder transformer; 32 before). After a long prefix the kept audio starts 138 frames into the stream, and the decoder transformer's 8 stacked windows
+remember further back than any window: 0.14 relative RMS with 32 frames, 2.2e-2 with 128, 2.6e-3 with 200. A streaming Mimi (#955) would make it exact.
+
+Artifacts `models/tiny-moshi-tts-guidance-issue-1042.tar.gz` (into `~/models/s2s`; add the Mimi file as its description says) and `refs/moshi-tts-075b-ref-issue-1042.tar.gz`
+(the real model's references; the release's own files go beside them in `~/models/s2s/tts-0.75b-en-public`, `~/models/audio/jfk.wav` is whisper.cpp's sample).
