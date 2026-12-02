@@ -293,7 +293,7 @@ public sealed partial class GraphLowerer
         // Split-K decoding merges the partials in the last workgroup of each row instead of a combine launch, where that
         // workgroup's share (its heads one after another) stays small; see FusedDecodeCombineMaxWidth.
         var arrivals = decode is not null && decode.Kernel == "decode" && keySplits == 1 && !plan.Cross && DiagnosticSwitches.AttentionDecodeFusedCombine && _opt.CrossWorkgroupFences
-                       && long.Parse(decode.Macros["HPW"], CultureInfo.InvariantCulture) * plan.DV <= (DiagnosticSwitches.AttentionDecodeFusedWidth ?? FusedDecodeCombineMaxWidth)
+                       && FusedDecodeCombine(long.Parse(decode.Macros["HPW"], CultureInfo.InvariantCulture) * plan.DV)
             ? DecodeArrivals(Math.Max(Math.Min(maxRows, decode.MaxRows) * decode.Groups, tailTiles > 0 ? NativeTailCounters(plan, tailTiles) : 0)) : null;
         var tailArrivals = tailTiles > 0 ? arrivals ?? DecodeArrivals(NativeTailCounters(plan, tailTiles)) : null;
         var splitMacros = new Dictionary<string, string>(plan.Macros) { ["SPLITS"] = splits.ToString(CultureInfo.InvariantCulture) };
@@ -1029,20 +1029,54 @@ public sealed partial class GraphLowerer
     /// <summary>
     /// Bindings for which the flash variant is chosen (when the device supports it). Causal attention keeps rows up to
     /// <see cref="InvariantRows"/> on the kernel of single rows: flash attention rounds differently, so a verification step of
-    /// 8 rows (one run) would not reproduce the single-row logits (#450).
+    /// 8 rows (one run) would not reproduce the single-row logits (#450). With split-K decoding, steps of fewer than
+    /// <see cref="AttentionPlan.FlashRows"/> rows stay on it too (<see cref="FlashRowsFor"/>, #546).
     /// </summary>
     private Func<Bindings, bool> FlashWhen(AttentionPlan plan)
     {
         var q = plan.Q;
         var runs = plan.Runs;
         long fewRows = plan.Full ? SplitMaxRows : SplitRows;
+        long flashRows = plan.FlashRows;
         if (runs is null)
         {
-            return b => Rows(b, q) > fewRows;
+            return b => Rows(b, q) > fewRows && Rows(b, q) >= flashRows;
         }
 
-        return b => DiagnosticSwitches.AttentionSequenceFlash && Rows(b, q) > fewRows && Rows(b, q) >= 8 * Rows(b, runs);
+        return b => DiagnosticSwitches.AttentionSequenceFlash && Rows(b, q) > fewRows && Rows(b, q) >= 8 * Rows(b, runs)
+                    && Rows(b, q) >= flashRows;
     }
+
+    /// <summary>
+    /// Rows of a step (all runs together) from which causal attention takes flash attention instead of split-K decoding, or 0 for the general
+    /// rule (<see cref="FlashWhen"/>: 8 rows per run). Flash attention gives a head's whole key range to one workgroup per run and query
+    /// tile, so a few rows take as long as a tile of them and most of a large GPU idles; split-K decoding spreads the keys, and its time
+    /// grows with rows x (heads, and key / value heads: each reads K / V once). Both grow with the context, so the row count at which they
+    /// meet hardly depends on it (from about 1000 keys; at 256 keys decode costs 0 to 9 % of a step, 0.1-0.3 ms). Measured on 188 SMs in
+    /// rows (benchmarks.md §290): Vulkan 24 at 32 heads / 8 KV heads, 40 at 28 / 4, 38 at 16 / 8, beyond 64 at 4 / 1; CUDA 20-30, 46, -, beyond 64.
+    /// The rule stays at or below these and follows the compute units (below 8 rows or without a count: the general rule). On CUDA only
+    /// the hand-written decode kernel gains beyond 8 rows; <c>decode</c> with the fused combine (2 x 128 heads per workgroup and narrower) does not.
+    /// </summary>
+    private long FlashRowsFor(AttentionPlan plan, long headsPerGroup)
+    {
+        if (DiagnosticSwitches.AttentionFlashRows is { } forced)
+        {
+            return Math.Min(forced, DecodeMaxSequenceRows + 1);
+        }
+
+        bool native = NativeDecodeForm(plan) && headsPerGroup <= 8
+                      && !(DiagnosticSwitches.AttentionDecodeFusedCombine && _opt.CrossWorkgroupFences && FusedDecodeCombine(headsPerGroup * plan.DV));
+        if (_opt.ComputeUnits <= 0 || (_opt.Target == ShaderTarget.Ptx && !native))
+        {
+            return 0;
+        }
+
+        long rows = 16L * _opt.ComputeUnits / (3 * (2 * plan.HKV + plan.HQ));
+        return rows <= 8 ? 0 : Math.Min(rows, DecodeMaxSequenceRows + 1);
+    }
+
+    /// <summary>Whether split-K decoding may merge partials of <paramref name="width"/> values per workgroup itself (<see cref="FusedDecodeCombineMaxWidth"/>).</summary>
+    private static bool FusedDecodeCombine(long width) => width <= (DiagnosticSwitches.AttentionDecodeFusedWidth ?? FusedDecodeCombineMaxWidth);
 
     /// <summary>
     /// Split-K flash decoding (<c>decode</c> in attention.slang): one workgroup per (GQA group, query row, key range), so
@@ -1138,7 +1172,8 @@ public sealed partial class GraphLowerer
         long minKeys = Math.Max(batch, (minKeysTarget + batch - 1) / batch * batch);
 
         var q = plan.Q;
-        long maxRows = plan.Seq is null ? SplitRows : Math.Min(DecodeMaxSequenceRows, sliceRows);
+        plan.FlashRows = flash ? FlashRowsFor(plan, headsPerGroup) : 0;
+        long maxRows = plan.Seq is null ? Math.Max(SplitRows, plan.FlashRows - 1) : Math.Min(DecodeMaxSequenceRows, sliceRows);
         // Sliding-window layers whose window fits one key range never split (decode_split_keys: a range has DEC_MIN_KEYS keys at least).
         long window = long.Parse(plan.Macros.GetValueOrDefault("WINDOW", "0"), CultureInfo.InvariantCulture);
         var flashWhen = flash ? FlashWhen(plan) : null;

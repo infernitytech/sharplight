@@ -882,6 +882,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static long? AttentionMixedRunRows { get; } = Read("SHARPLIGHT_ATTN_MIXED_RUN_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
 
+    /// <summary>
+    /// Rows of a step from which causal attention takes flash attention instead of the split-K decode kernel (<c>SHARPLIGHT_ATTN_FLASH_ROWS=n</c>,
+    /// up to 65; 0: from 8 rows per run on any device, the rule before #546; unset: the lowering's choice per attention).
+    /// </summary>
+    public static long? AttentionFlashRows { get; } = Read("SHARPLIGHT_ATTN_FLASH_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
+
     /// <summary>True when multi-sequence batches may use flash attention.</summary>
     public static bool AttentionSequenceFlash { get; } = IsNotZero("SHARPLIGHT_ATTN_SEQ_FA");
 
