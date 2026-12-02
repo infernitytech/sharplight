@@ -39,6 +39,7 @@ internal static class HfArchitectureMappings
         Register(table, new MiniCpmVResamplerHfMapping());
         Register(table, new Lfm3VlHfMapping());
         Register(table, new InternVlHfMapping());
+        Register(table, new GotOcr2HfMapping());
         Register(table, new KimiVlHfMapping());
         Register(table, new MiniMaxHfMapping());
         Register(table, new MambaHfMapping());

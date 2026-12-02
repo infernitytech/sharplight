@@ -33479,6 +33479,107 @@
       ]
     },
     {
+      "id": "got-ocr-2.0",
+      "name": "GOT-OCR 2.0",
+      "kind": "text-generation",
+      "family": "GOT-OCR",
+      "architecture": "qwen2",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "StepFun",
+        "countryOfOrigin": "CN",
+        "url": "https://www.stepfun.com"
+      },
+      "tags": [
+        "vision",
+        "ocr"
+      ],
+      "variants": [
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 1691934845,
+          "companions": [],
+          "repository": "stepfun-ai/GOT-OCR-2.0-hf",
+          "revision": "d3017ef2c2c1395888c8d635c5e0508bcb0ac78d",
+          "include": [
+            "config.json",
+            "generation_config.json",
+            "model.safetensors",
+            "preprocessor_config.json",
+            "special_tokens_map.json",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 608,
+              "gitOid": "7ef8853e38fd8f079d1c3fdb876811aafc889db4"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 74,
+              "gitOid": "ad351c881ba0f8894f365a3585560e9e27c237a3"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 1121114488,
+              "sha256": "6175ac7868a4e75735f5d59f78c465081ad3427eb4f312d072a0f1d16b333ba4"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 439,
+              "gitOid": "e8a43aa873e54e03b1d24ab2dd9fb7a7ae5963a8"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 213,
+              "gitOid": "83d5f7dc41b50e3755784ddf2a748d5d07eac7da"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 18702549,
+              "sha256": "36b382a3c48c9a143c30139dac6c8230ddfb0b46a3dc43082af6052abe99d9de"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 39228,
+              "gitOid": "646ebbd36ef2eb39a0b3ffbe279b6e3d8b88b9a7"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "greedy plain-OCR and format (markdown / LaTeX) text of a synthetic document page identical to transformers, token for token, also through ITextRecognizer and from an .slm; projected image rows within 5e-6 relative RMS",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "image-to-text through the chat and generator path and, as ITextRecognizer (tasks text and format), through the task layer; one 1024 px view (the image is stretched to the square), 256 image rows; crop_to_patches, multi-page and box / color prompts are not modelled; the checkpoint ships no chat template, the importer writes GotOcr2Processor\u0027s prompt as one",
+      "doc": [
+        {
+          "section": "1.3",
+          "cells": {
+            "repositories": "stepfun-ai/GOT-OCR-2.0-hf",
+            "formats": "safetensors",
+            "verification": "greedy text of plain OCR and format identical to transformers (CPU, .slm), ITextRecognizer",
+            "notes": "SAM ViT-B tower \u002B Qwen2 decoder; OCR queries \u0022OCR:\u0022 and \u0022OCR with format:\u0022; single 1024 px view, no crop_to_patches"
+          }
+        }
+      ]
+    },
+    {
       "id": "rf-detr-large",
       "name": "RF-DETR large",
       "kind": "object-detection",
