@@ -48,7 +48,7 @@ internal sealed class AudioLanguageSpeechRecognizer : ISpeechRecognizer
     {
         _model = model;
         _services = services;
-        _features = AudioFeatureExtractors.Create(model);
+        _features = AudioFeatureExtractors.CreateRecognizerFrontEnd(model);
         var encoder = model.Description.Component(ModelComponentRoles.Encoder);
         _layout = new ChunkedAudioLayout(encoder.ConfigValue("chunkFrames", 100), encoder.ConfigValue("windowFrames", 800), encoder.ConfigValue("convCount", 3),
             encoder.ConfigValue("melBins", 128));
@@ -290,6 +290,7 @@ internal sealed class AudioLanguageSpeechRecognizer : ISpeechRecognizer
         _disposed = true;
         _session?.Dispose();
         _encoder?.Dispose();
+        (_features as IDisposable)?.Dispose();
         _gate.Dispose();
     }
 

@@ -15,33 +15,55 @@ internal sealed unsafe class DftOp(TRef x, TRef y, int length, int outBins, bool
 
     public override string Name => "Dft";
 
+    /// <summary>Rows per parallel task (one FFT each).</summary>
+    private const int RowsPerTask = 16;
+
+    [ThreadStatic]
+    private static Complex[]? t_buffer;
+
+    [ThreadStatic]
+    private static Complex[]? t_scratch;
+
+    private long _rows;
+    private Action<int>? _body;
+
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public override void Run(RunParameters p)
     {
-        long rows = x.Elements(p) / (_inLength * _inComponents);
-        var buffer = new Complex[length];
-        var scratch = new Complex[_plan.ScratchLength];
+        _rows = x.Elements(p) / (_inLength * _inComponents);
+        _body ??= Body;
+        CpuParallel.For((int)((_rows + RowsPerTask - 1) / RowsPerTask), _body);
+    }
+
+    // Rows [task · RowsPerTask, ...): the work buffers are per thread, the plan is read-only.
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void Body(int task)
+    {
+        var buffer = t_buffer is { } b && b.Length >= length ? b : t_buffer = new Complex[length];
+        var scratch = t_scratch is { } s && s.Length >= _plan.ScratchLength ? s : t_scratch = new Complex[_plan.ScratchLength];
+        var row = buffer.AsSpan(0, length);
+        var work = scratch.AsSpan(0, _plan.ScratchLength);
         float* input = (float*)x.P;
         float* output = (float*)y.P;
         int outComponents = realOutput ? 1 : 2;
-        for (long r = 0; r < rows; r++)
+        double scale = inverse ? 1.0 / length : 1.0;
+        long end = Math.Min(_rows, (long)(task + 1) * RowsPerTask);
+        for (long r = (long)task * RowsPerTask; r < end; r++)
         {
-            Load(input + (r * _inLength * _inComponents), buffer);
-            _plan.Transform(buffer, inverse, scratch);
+            Load(input + (r * _inLength * _inComponents), row);
+            _plan.Transform(row, inverse, work);
             float* o = output + (r * outBins * outComponents);
-            double scale = inverse ? 1.0 / length : 1.0;
             for (int k = 0; k < outBins; k++)
             {
-                o[k * outComponents] = (float)(buffer[k].Real * scale);
+                o[k * outComponents] = (float)(row[k].Real * scale);
                 if (!realOutput)
                 {
-                    o[(k * 2) + 1] = (float)(buffer[k].Imaginary * scale);
+                    o[(k * 2) + 1] = (float)(row[k].Imaginary * scale);
                 }
             }
         }
     }
 
-    /// <summary>The row as a length-L complex signal: truncated or zero-padded, or the Hermitian extension of a one-sided spectrum.</summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void Load(float* row, Span<Complex> buffer)
     {
