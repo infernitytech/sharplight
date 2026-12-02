@@ -33,6 +33,18 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (CollectionPerAssembly) whatever `-maxThreads` says. `tests/Shared/xunit.runner.json` (4 tests at once) is linked by the Vulkan, Cuda, Metal,
   Families and Vision suites; Families at 4 threads instead of 32: 32.4 -> 20.6 GB peak RSS, same time. Test weights: `tests/Shared/MemSource.cs`
   (pinned object heap; never pin with a GCHandle nobody frees).
+- Scratch space (#1049): `SHARPLIGHT_SCRATCH` is the machine's scratch root (default `/tmp/sharplight`, `%TEMP%\sharplight` on Windows;
+  point it at a disk-backed volume where `/tmp` is a small tmpfs, as on fedora-ws). Every test process compiles in `tests/Shared/TestScratch.cs`
+  (Directory.Build.targets), which points its temp folder (`Path.GetTempPath()`, `Directory.CreateTempSubdirectory`, child processes) at
+  `$SHARPLIGHT_SCRATCH/tests/<pid>` and deletes that at exit; the next test process deletes the folders of crashed ones. So in tests write
+  temporary files under `Path.GetTempPath()` (never beside the test binaries or into `~/models`) and still delete large ones in `finally` /
+  `Dispose`: the folder only goes away at the end of the run, and runs that leave more than `SHARPLIGHT_TEST_TEMP_REPORT_MB` (256) print their
+  largest leftovers on stderr ("TestScratch: ... left N MB"). `SHARPLIGHT_TEST_KEEP_TEMP=1` keeps the folder. Bench scripts and agents put
+  intermediates (converted packages, cut checkpoints, references, llama.cpp outputs) under `$SHARPLIGHT_SCRATCH/<issue or name>` too, not
+  in ad-hoc `/tmp/<x>` folders. Before `complete_work`, delete your scratch outputs and, when large, your workspace's `bin/` / `obj/`;
+  keep models in the shared `~/models` layout (download or extract there once) instead of private copies, and put results worth keeping
+  in the artifact store. `tools/clean-scratch.sh [--days N] [--dry-run] [--bin-obj DIR]` deletes dead test folders, scratch entries older
+  than N days (2) and old `sharplight-*` / `sl-*` / `tmp*.slm|gguf` leftovers in the temp folders; run it from cron / launchd on agent machines.
 - Sharplight.Studio.Tests (#762): Avalonia's headless session runs one UI action at a time, so the window tests of all collections queue on one thread:
   a full run is ~5.5 min on the Mac mini with minutes of near-0 % CPU and no output (not a hang; `-longRunning 60` shows what is running).
   `HeadlessApp.RunAsync` fails an action after 180 s of its own run time (`SHARPLIGHT_STUDIO_UI_TIMEOUT_S`) and every later UI test at once.

@@ -45,4 +45,11 @@
   <ItemGroup Condition="'$(EnablePackageValidation)' == 'true' And Exists('$(ApiCompatSuppressionOutputFile)')">
     <ApiCompatSuppressionFile Include="$(ApiCompatSuppressionOutputFile)" />
   </ItemGroup>
+  <!--
+    Scratch space (#1049, tests/Shared/TestScratch.cs, CLAUDE.md "Scratch space"): every test suite gets a temp folder of its own under
+    $SHARPLIGHT_SCRATCH/tests/<pid>, deleted at process exit (and by the next run after a crash).
+  -->
+  <ItemGroup Condition="'$(IsTestProject)' == 'true' And ($(MSBuildProjectDirectory.Contains('/tests/')) Or $(MSBuildProjectDirectory.Contains('\tests\')))">
+    <Compile Include="$(MSBuildThisFileDirectory)tests/Shared/TestScratch.cs" Link="Shared/TestScratch.cs" />
+  </ItemGroup>
 </Project>
