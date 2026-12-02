@@ -224,7 +224,7 @@ one package per source format: `Sharplight.Import.Gguf`, `.HuggingFace`, `.Onnx`
 `Sharplight.Onnx` before, and the conversion API as `Sharplight.Package.Import`. Their namespaces moved with them
 (`Sharplight.Import.Gguf`, ...; the conversion types are in `Sharplight.Package` now); there are no forwarding packages.
 
-**Versions and breaking changes.** Sharplight is on 0.x: a minor version (0.4, 0.5) may break the API, patch versions of a release
+**Versions and breaking changes.** Sharplight is on 0.x: a minor version (0.6, 0.7) may break the API, patch versions of a release
 never do. Every break is listed per version, old → new, in [docs/migration.md](docs/migration.md) (with renamed packages and changed
 defaults); CI checks each package against the last published version and fails on a break that is not listed there. Release notes
 per version: [docs/release-notes](docs/release-notes), [CHANGELOG.md](CHANGELOG.md).
