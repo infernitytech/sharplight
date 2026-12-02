@@ -6885,17 +6885,22 @@ without cross-attention (`MoshiTtsParameters.CrossAttention`) and adds the Mimi 
 
 References: `tools/make-tiny-moshi-tts.py` on 0.75b's config.json (`tiny-moshi-tts-public`) and on tiny-moshi-tts's with `--drop-condition cfg` (`tiny-moshi-tts-nocfg`:
 cross-attended voice, real CFG with dropped conditions), `make_moshi_tts_reference.py` (moshi 0.2.13, CPU, f32, seed 0, cfg 2; `--prefix voice.wav`, `--make-wav`
-writes the 2.4 s test recording; records both branches and the guided depformer logits). `MoshiTtsGuidanceTests` (CPU, this machine):
+writes the 2.4 s test recording; records both branches and the guided depformer logits). `MoshiTtsGuidanceTests` (CPU, EPYC 7543); the real 0.75b with jfk.wav as
+the voice (`SHARPLIGHT_MOSHI_TTS_PUBLIC` / `_REF`):
 
-| check | public (prefix + CFG, 117 steps) | nocfg (voice + CFG, 130 steps) |
-|---|---|---|
-| prefix codes (28 frames × 16) / dropped conditions and null voice rows | 0 differ | 0 / 1.9e-8 |
-| teacher forced: input tokens of both branches, depformer inputs, frames, end step, transcript | identical | identical |
-| text logits, conditioned / null branch (relative RMS) | 1.1e-3 / 1.4e-3 (5 entries) | 2.0e-4 / 2.2e-4 |
-| temporal output, conditioned / null | 5.0e-4 / 5.0e-4 | 2.0e-4 / 2.2e-4 |
-| guided depformer logits | 5.6e-4 | 3.7e-4 |
-| Mimi decode of the frames vs the package's audio | | 1.5e-6 |
-| voice by path = by recording / by name, saved voice = recording, `.slm` round trip | equal | equal |
+| check | tiny public (prefix + CFG, 117 steps) | tiny nocfg (voice + CFG, 130 steps) | tts-0.75b-en-public (jfk.wav prefix, 206 steps) |
+|---|---|---|---|
+| prefix codes / dropped conditions and null voice rows | 0 of 448 differ | 0 / 1.9e-8 | 0 of 2176 differ |
+| teacher forced: input tokens of both branches, depformer inputs, frames, end step, transcript | identical | identical | identical |
+| text logits, conditioned / null branch (relative RMS) | 1.1e-3 / 1.4e-3 (5 entries) | 2.0e-4 / 2.2e-4 | 7.8e-5 / 3.1e-5 |
+| temporal output, conditioned / null | 5.0e-4 / 5.0e-4 | 2.0e-4 / 2.2e-4 | 2.9e-4 / 1.7e-4 |
+| guided depformer logits | 5.6e-4 | 3.7e-4 | 2.3e-4 |
+| Mimi decode of the frames vs the package's audio | 2.3e-6 | 1.5e-6 | 2.2e-2 (see below) |
+| voice by path = by recording / by name, saved voice = recording, `.slm` round trip | equal | equal | |
 
-Artifact `models/tiny-moshi-tts-guidance-issue-1042.tar.gz` (into `~/models/s2s`; add the Mimi file as its description says). `SHARPLIGHT_MOSHI_TTS_PUBLIC` / `_REF` point
-the public cases at the real model.
+The package decodes the whole stream (from the audio delay on) with Mimi's streaming state; the engine decodes windows with `DecodeContextFrames` of context, now 128
+(one window of the decoder transformer; 32 before). After a long prefix the kept audio starts 138 frames into the stream, and the decoder transformer's 8 stacked windows
+remember further back than any window: 0.14 relative RMS with 32 frames, 2.2e-2 with 128, 2.6e-3 with 200. A streaming Mimi (#955) would make it exact.
+
+Artifacts `models/tiny-moshi-tts-guidance-issue-1042.tar.gz` (into `~/models/s2s`; add the Mimi file as its description says) and `refs/moshi-tts-075b-ref-issue-1042.tar.gz`
+(the real model's references; the release's own files go beside them in `~/models/s2s/tts-0.75b-en-public`, `~/models/audio/jfk.wav` is whisper.cpp's sample).

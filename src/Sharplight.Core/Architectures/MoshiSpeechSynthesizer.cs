@@ -65,8 +65,12 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <summary>Frames decoded per streamed chunk.</summary>
     public const int StreamFrames = 25;
 
-    /// <summary>Frames of context before each decoded chunk.</summary>
-    public const int DecodeContextFrames = 32;
+    /// <summary>
+    /// Frames of context before each decoded chunk: one whole window of Mimi's decoder transformer (250 rows = 125 frames). The package decodes the whole stream with
+    /// streaming state, whose stacked windows reach further back still: audio that starts deep into the stream (after a long audio prefix) is within ~2e-2 relative RMS of
+    /// it (32 frames: 0.14); a streaming Mimi is #955.
+    /// </summary>
+    public const int DecodeContextFrames = 128;
 
     /// <summary>The voice used when a request names none and the model has it (<c>run_tts.py</c>'s default).</summary>
     public const string PreferredVoice = "expresso/ex03-ex01_happy_001_channel1_334s.wav";
