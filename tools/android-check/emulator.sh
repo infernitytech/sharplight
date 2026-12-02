@@ -34,10 +34,12 @@ done
 if [[ -n "${CHECK:-}" ]]; then
     adb push "$CHECK" "$dir/check" > /dev/null
     adb shell "chmod 755 $dir/check"
-    if adb shell "cd $dir && HOME=$dir/home ./check $dir/android.json ${model_args[*]}"; then
+    if adb shell "cd $dir && HOME=$dir/home ./check $dir/android.json ${model_args[*]}" 2>&1 | tee "$out/check.txt"; [[ ${PIPESTATUS[0]} -eq 0 ]]; then
         adb pull "$dir/android.json" "$out/android.json" > /dev/null
+        # The check's own lines (CPU, the memory the planner sees, the LLM's time and text, ONNX), readable without a token.
+        note "x86_64 check: $(grep '^android-check: ' "$out/check.txt" | tr -d '\r' | sed 's/^android-check: //' | cut -c1-300 | tr '\n' '|' | sed 's/|/ | /g')"
     else
-        echo "::error title=android-check emulator::Sharplight.AndroidCheck failed on the emulator"
+        echo "::error title=android-check emulator::Sharplight.AndroidCheck failed on the emulator: $(tail -3 "$out/check.txt" | tr -d '\r' | tr '\n' ' ' | cut -c1-600)"
         failures=$((failures + 1))
     fi
 fi

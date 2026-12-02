@@ -119,6 +119,27 @@ First CI runs (#797; runs 46830241643 and 46831253133 of main, GitHub's ubuntu-2
   The sample's csproj now sets `TreatWarningsAsErrors` for its own code instead. In run 46833556079 (#807) the publish passed (2:42 min,
   31 MB APK with `lib/arm64-v8a` and `lib/x86_64`) and the emulator's self-test passed in 21 s (results in "Sample app" below).
 
+Second round (#851; runs 46833556079 and 46948769959 of main, the first ones with #797's fixes):
+
+- **build / sample app:** green (library publish 2:17 min arm64, 3:15 min x64; APK publish 3:46 min, 31 MB; self-test 21 s, `isa=v128`,
+  digit 7 p=0.9999, "The capital of France is Paris." with 1309 ms to the first token, 11.1 tok/s).
+- **container (both arches):** the prepared image works: the C smoke test passes in Android's user space ("smoke test passed") on both
+  runners. The step still failed on stderr: termux-docker's `/entrypoint.sh` asks termux's own `id` (readable by uid 1000 only) whether
+  it runs as root (`/entrypoint.sh[9]: id: not found`), and the smoke test's engine without a log callback wrote the Information line
+  "No kernel compiler: Slang ... GPU providers run only precompiled kernels" (#798, no Slang in bionic packages) to stderr, as documented
+  for engines without a callback. The prepared image now has its own entry point (`/sharplight-entrypoint.sh`, image tag suffix `-2`) and
+  that engine logs from Warning up. The `log 3 ... Model 'model-3' failed to load: Tensor 'rope_freqs.weight' extends beyond the end of the
+  file` line quoted with the failure is the smoke test's own truncated-file case on stdout, not the cause. The CPU comparisons
+  (`android-check linux-bionic-* container`) have not run yet: they come after the smoke step.
+- **emulator:** the C smoke test passes (`chat: ... prompt 124 (cached 110), generated 31, prefill 453 ms, decode 1790 ms`), the arm64
+  build runs through the native bridge, and the new `cpu:` notice reads "Android virtual processor, v3 flags present: avx f16c abm" (no
+  AVX2, FMA, BMI1/2, MOVBE: x86-64-v2 is right), MemTotal 4014408 kB, MemAvailable 1926044 kB at `ram-size` 4096M, cgroup v1 `memory:/`.
+  The x64 AndroidCheck ran (the `emulator x86_64` step passed). "CPU check against the desktop" failed with only "exit code 1" readable;
+  the desktop run and the tier now report through `ci-step.sh` / annotations, and emulator.sh annotates the x64 check's own lines
+  (memory, LLM text, ONNX). Separately, main from #781 on could not open any GGUF through `AddGgufImporter()` (MiniCPM-o's token2wav
+  importer had the format name "gguf", and `ModelImporterCatalog` keeps one importer per format), which would have failed every desktop
+  check; fixed in #851 (`GgufImporterRegistrationTests`).
+
 ## Sample app
 
 `samples/android/Sharplight.AndroidSample` (#709) is a one-screen .NET for Android app (`net11.0-android`, min API 24, CoreCLR + JIT,

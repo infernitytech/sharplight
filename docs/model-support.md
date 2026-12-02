@@ -1295,8 +1295,13 @@ this recording?" + jfk.wav, 305 prompt rows / 275 audio rows; "Transcribe the re
 audio rows 1.0e-5 / 2.4e-5 relative RMS, greedy answers identical ("The speaker says, "And so my fellow Americans, ask not what your country can do for
 you, ask what you can do for your country.""), top-5 log-probabilities within 7.1e-3 / 7.4e-3. A tiny random checkpoint (`make-tiny`; 11-s, 44-s and
 2.3-s clips, the last ending in a part-filled chunk, and an image + audio turn whose positions cover the image grid): rows 3e-7, log-probabilities
-3e-4, ids and positions identical. Assets: artifacts `models/tiny-random-qwen2_5-omni-issue-869.tar.gz` (into `~/models/hf`) and
-`refs/qwen25-omni-3b-refs-issue-869.tar.gz` (into `~/models/hf/Qwen2.5-Omni-3B`).
+3e-4, ids and positions identical. Qwen2.5-Omni-7B (#965, fedora-blackwell, same two cases; its reference with `--bf16` peaks at 22 GB RSS, the test
+at 16.6 GB): audio rows 1.9e-5 / 1.9e-5, all 32 greedy tokens identical on both ("The speaker says:\n\n"And so my fellow Americans, ask not what your
+country can do for you; ask what you can do for your country."\n\nThis is a" / "The transcription of the recording is: ..."), top-5 log-probabilities
+within 1.6e-2 / 9.5e-3; the 3B passes there too (rows 2.4e-5 / 4.3e-5, log-probabilities 6.1e-3 / 7.2e-3). Both are catalog entries (section 1.3 of
+docs/compatible-models.md; the 3B under the Qwen Research licence, the 7B Apache-2.0). Assets: artifacts `models/tiny-random-qwen2_5-omni-issue-869.tar.gz`
+(into `~/models/hf`), `refs/qwen25-omni-3b-refs-issue-869.tar.gz` (into `~/models/hf/Qwen2.5-Omni-3B`) and `refs/qwen25-omni-7b-refs-issue-965.tar.gz`
+(into `~/models/hf/Qwen2.5-Omni-7B`; `SHARPLIGHT_QWEN25_OMNI_7B_DIR` points the test elsewhere).
 
 **MiniCPM-V resampler safetensors (#172).** openbmb's remote-code releases (`model_type` `minicpmv`, class `MiniCPMV`: `vpm.*` tower, `resampler.*`,
 `llm.*` text model) import through `MiniCpmVResamplerHfMapping` into the same canonical `decoder` + `vision.resampler.*` model as the GGUF pair. The

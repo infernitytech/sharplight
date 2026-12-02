@@ -35134,6 +35134,317 @@
       ]
     },
     {
+      "id": "qwen2.5-omni-3b",
+      "name": "Qwen2.5-Omni 3B",
+      "kind": "text-generation",
+      "family": "Qwen2.5-Omni",
+      "architecture": "qwen2",
+      "level": "verified",
+      "license": "other",
+      "gated": false,
+      "publisher": {
+        "name": "Alibaba Cloud (Qwen)",
+        "countryOfOrigin": "CN",
+        "url": "https://qwenlm.github.io"
+      },
+      "tags": [
+        "vision",
+        "audio"
+      ],
+      "variants": [
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 14171514348,
+          "companions": [],
+          "repository": "Qwen/Qwen2.5-Omni-3B",
+          "revision": "f75b40e3da2003cdd6e1829b1f420ca70797c34e",
+          "include": [
+            "added_tokens.json",
+            "chat_template.json",
+            "config.json",
+            "generation_config.json",
+            "merges.txt",
+            "model-00001-of-00003.safetensors",
+            "model-00002-of-00003.safetensors",
+            "model-00003-of-00003.safetensors",
+            "model.safetensors.index.json",
+            "preprocessor_config.json",
+            "special_tokens_map.json",
+            "spk_dict.pt",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "vocab.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "added_tokens.json",
+              "size": 579,
+              "gitOid": "4562256351969d3b68f81fd5623ae42a9c7fbb25"
+            },
+            {
+              "path": "chat_template.json",
+              "size": 1313,
+              "gitOid": "e696060ab7ab6e20f60e4e09b18e5da4c1830000"
+            },
+            {
+              "path": "config.json",
+              "size": 13183,
+              "gitOid": "b384ba8df87edb013db2077327643bc3c885e49c"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 74,
+              "gitOid": "1c1ac9d737684b833c80a438e30fc3ba53e89bd4"
+            },
+            {
+              "path": "merges.txt",
+              "size": 1671853,
+              "gitOid": "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7"
+            },
+            {
+              "path": "model-00001-of-00003.safetensors",
+              "size": 4994850880,
+              "sha256": "349972cebff443030e9e96e1e930d7230979c6961cf046fa29fc580e4bcf49a6"
+            },
+            {
+              "path": "model-00002-of-00003.safetensors",
+              "size": 4999787448,
+              "sha256": "b29a76dfefb3aa33a5bd0faa19c681d039a44de57223653ea0e933df728c6d8c"
+            },
+            {
+              "path": "model-00003-of-00003.safetensors",
+              "size": 1978024880,
+              "sha256": "8f2138170a87ec604b53232491a96d6dcf19e0724aca37e69aace143e508b170"
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 241817,
+              "gitOid": "0f020dad805c3e7ed7f3b5b5f151e51ca58bad6c"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 667,
+              "gitOid": "63c79f1c43bce173ab13d94096dea54b3688436f"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 832,
+              "gitOid": "8c2a71eaac0f526df324364d953503def113b7a1"
+            },
+            {
+              "path": "spk_dict.pt",
+              "size": 259544,
+              "sha256": "6a05609b28f5d42b7b748f0f07592545c8f1f6885b9ae8fff64baf56e86b2a18"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 11421870,
+              "sha256": "8441917e39ae0244e06d704b95b3124795cec478e297f9afac39ba670d7e9d99"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 6469,
+              "gitOid": "22c6d3668a32e4fe6dc09331bff96e7cc3a2290f"
+            },
+            {
+              "path": "vocab.json",
+              "size": 2776833,
+              "gitOid": "4783fe10ac3adce15ac8f358ef5462739852c569"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "chat with jfk.wav (one recording, and four times over: 44 s, three audio tower passes): prompt ids and M-RoPE positions identical to transformers, audio rows within 4.3e-5 relative RMS, greedy answers identical, top-5 log-probabilities within 7.4e-3 (bf16 weights, float32 activations)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "thinker only (chat with audio and image input; the Qwen2.5-VL tower, the chunked Whisper audio tower); the talker / token2wav (speech output, #870) and video input are not supported yet, but their weights are in the same shards, so the variant takes the whole release (the memory estimate counts them)",
+      "licenseNotice": "Qwen Research License: the weights are free for non-commercial use (research or evaluation) only; any commercial use needs a separate licence from Alibaba Cloud. If you use the model or its outputs to train a model you release, you must show \u0022Built with Qwen\u0022 or \u0022Improved using Qwen\u0022.",
+      "doc": [
+        {
+          "section": "1.3",
+          "cells": {
+            "repositories": "Qwen/Qwen2.5-Omni-3B",
+            "formats": "safetensors (BF16)",
+            "verification": "prompt, M-RoPE positions, audio rows and greedy answers identical to transformers on jfk.wav (11 s and 44 s); tiny Qwen2.5-Omni with an image + audio turn vs transformers",
+            "notes": "thinker only (audio and image input); speech output (talker / token2wav, #870) and video input are not supported"
+          }
+        }
+      ]
+    },
+    {
+      "id": "qwen2.5-omni-7b",
+      "name": "Qwen2.5-Omni 7B",
+      "kind": "text-generation",
+      "family": "Qwen2.5-Omni",
+      "architecture": "qwen2",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Alibaba Cloud (Qwen)",
+        "countryOfOrigin": "CN",
+        "url": "https://qwenlm.github.io"
+      },
+      "tags": [
+        "vision",
+        "audio"
+      ],
+      "variants": [
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 26120242030,
+          "companions": [],
+          "repository": "Qwen/Qwen2.5-Omni-7B",
+          "revision": "ae9e1690543ffd5c0221dc27f79834d0294cba00",
+          "include": [
+            "added_tokens.json",
+            "chat_template.json",
+            "config.json",
+            "generation_config.json",
+            "merges.txt",
+            "model-00001-of-00005.safetensors",
+            "model-00002-of-00005.safetensors",
+            "model-00003-of-00005.safetensors",
+            "model-00004-of-00005.safetensors",
+            "model-00005-of-00005.safetensors",
+            "model.safetensors.index.json",
+            "preprocessor_config.json",
+            "special_tokens_map.json",
+            "spk_dict.pt",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "vocab.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "added_tokens.json",
+              "size": 579,
+              "gitOid": "4562256351969d3b68f81fd5623ae42a9c7fbb25"
+            },
+            {
+              "path": "chat_template.json",
+              "size": 1313,
+              "gitOid": "e696060ab7ab6e20f60e4e09b18e5da4c1830000"
+            },
+            {
+              "path": "config.json",
+              "size": 13186,
+              "gitOid": "633e1b2b157826cce16b51dee904750f02a7ac9c"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 74,
+              "gitOid": "1c1ac9d737684b833c80a438e30fc3ba53e89bd4"
+            },
+            {
+              "path": "merges.txt",
+              "size": 1671853,
+              "gitOid": "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7"
+            },
+            {
+              "path": "model-00001-of-00005.safetensors",
+              "size": 4985055504,
+              "sha256": "5edb02fd7c98803239468375cc9dc1bff492865c2aa086b78f348597021d6cbc"
+            },
+            {
+              "path": "model-00002-of-00005.safetensors",
+              "size": 4991496800,
+              "sha256": "7c99b55c6e5bc63fd4b19d4dc23cdc3ddac4b0101bb3c0958cc2b5d05c2bbafe"
+            },
+            {
+              "path": "model-00003-of-00005.safetensors",
+              "size": 4991496904,
+              "sha256": "ad00c3ac296300db905934ed213c4077ff49b85d30c0099270c814e2c77ec812"
+            },
+            {
+              "path": "model-00004-of-00005.safetensors",
+              "size": 4969489824,
+              "sha256": "152bc7d81441eaba22547d8d96c03d32dd592ce0e0e1d0e449347a4b23a532d3"
+            },
+            {
+              "path": "model-00005-of-00005.safetensors",
+              "size": 2425322160,
+              "sha256": "b8b18276481ba8cdf4fe2c98ac4c7a2da6e0d1c8a51850d162a391760cb2b81e"
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 233160,
+              "gitOid": "e8728f00dd29744bb14d7ed4f374c4f05c75b6c5"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 667,
+              "gitOid": "63c79f1c43bce173ab13d94096dea54b3688436f"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 832,
+              "gitOid": "8c2a71eaac0f526df324364d953503def113b7a1"
+            },
+            {
+              "path": "spk_dict.pt",
+              "size": 259544,
+              "sha256": "6a05609b28f5d42b7b748f0f07592545c8f1f6885b9ae8fff64baf56e86b2a18"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 11421870,
+              "sha256": "8441917e39ae0244e06d704b95b3124795cec478e297f9afac39ba670d7e9d99"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 6469,
+              "gitOid": "22c6d3668a32e4fe6dc09331bff96e7cc3a2290f"
+            },
+            {
+              "path": "vocab.json",
+              "size": 2776833,
+              "gitOid": "4783fe10ac3adce15ac8f358ef5462739852c569"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "chat with jfk.wav (one recording, and four times over: 44 s, three audio tower passes): prompt ids and M-RoPE positions identical to transformers, audio rows within 1.9e-5 relative RMS, 32 greedy tokens identical, top-5 log-probabilities within 1.6e-2 (bf16 weights, float32 activations)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "thinker only (chat with audio and image input; the Qwen2.5-VL tower, the chunked Whisper audio tower); the talker / token2wav (speech output, #870) and video input are not supported yet, but their weights are in the same shards, so the variant takes the whole release (the memory estimate counts them)",
+      "doc": [
+        {
+          "section": "1.3",
+          "cells": {
+            "repositories": "Qwen/Qwen2.5-Omni-7B",
+            "formats": "safetensors (BF16)",
+            "verification": "prompt, M-RoPE positions, audio rows and 32 greedy tokens identical to transformers on jfk.wav (11 s and 44 s)",
+            "notes": "thinker only (audio and image input); speech output (talker / token2wav, #870) and video input are not supported"
+          }
+        }
+      ]
+    },
+    {
       "id": "rf-detr-large",
       "name": "RF-DETR large",
       "kind": "object-detection",
