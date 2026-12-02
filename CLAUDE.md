@@ -203,6 +203,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   code predictor ignores `--temp` (samples at 1 from the top k): only `--top-k 1` is deterministic. Greedy 0.6B Qwen3-TTS without a built-in speaker settles into
   near silence in both engines — compare codes, not audio. The text GGUF's text rows are already projected (`qwen3_tts.text_rows.weight`); the mmproj's `codec.*`
   weights are split off into the codec source by `Qwen3TtsAdapter.Combine`.
+  The 1.7B pairs (#926, `qwen3-tts-1.7b-{customvoice,base,voicedesign}-f32.gguf` + `mmproj-…`, not in the artifact store: converting one takes ~1 min from the HF
+  release) are checked by `Qwen3TtsGgufTests` and `Qwen3TtsVariantTests`' `*-gguf` cases; references (qwen_tts 0.1.1 venv `~/venvs/qwentts` on fedora-blackwell):
+  artifact `refs/qwen3-tts-1.7b-refs-issue-926.tar.gz` (`qwen3-tts-ref-1.7b-customvoice`, `qwen3-tts-variants-ref/{design-1.7b,base-1.7b-clone}`; into `~/models/tts`).
 - Moshi / speech-to-speech (#21, docs/model-support.md section 45): kind `speech-to-speech`, `ISpeechConversation` (`MoshiImporter` → `MoshiAdapter` →
   `MoshiConversation`). On 68a2a82ba96a: `~/models/s2s/moshiko-pytorch-bf16` (15 GB), `tiny-moshi` (`tools/make-tiny-moshi.py`) and their references
   `moshiko-ref` / `tiny-moshi-ref` (`tests/Sharplight.TextToSpeech.Tests/tools/make_moshi_reference.py`; torch from `~/venvs/diffusers-cuda` with
