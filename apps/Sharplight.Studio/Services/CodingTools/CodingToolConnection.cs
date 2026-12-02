@@ -1,12 +1,5 @@
 namespace Sharplight.Studio.Services.CodingTools;
 
-/// <summary>The state file: every tool Studio points at its server, with what to put back.</summary>
-internal sealed record CodingToolsStateFile
-{
-    /// <summary>The connected tools.</summary>
-    public List<CodingToolConnection> Connections { get; init; } = [];
-}
-
 /// <summary>One connected tool: the file Studio edited, the values it found there and the values it wrote.</summary>
 internal sealed record CodingToolConnection
 {
