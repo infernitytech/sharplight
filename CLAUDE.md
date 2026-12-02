@@ -1143,6 +1143,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   once per 32-weight product, llama.cpp's `kernel_mul_mv_mma_blk` layout); Q4_K / Q8_0 have it behind `SHARPLIGHT_MV_MACROS=MM_BLK=1` (Q4_K's
   mins cost more than the form saves), `MM_BLK=0` forces the f32 `load8` form for A/B (`bench/results/s921/ab.sh`). Never reduce across a
   simdgroup with lane shuffles per chunk there: an MMA with an all-ones A sums the B rows far cheaper (Q4_K x sums: 40 % → 0 % overhead).
+  Single decode rows on Metal follow the GPU family (#1051, §330): `MetalMatvecTuning` (Sharplight.Metal) → `LoweringOptions.Matvec` (`MatvecTuning`,
+  internal); Apple10 = Q4_0 half-block steps + `matvec_sk` 8 SIMD-groups from K = 2048, Apple7-9 the old layout until M1 numbers arrive (#1104).
+  Every split-K matvec of a compile must take the same step macros (`AddMatvecTuningMacros`: single rows, buckets, multi, fused bias) or
+  row invariance breaks. `SHARPLIGHT_MTL_MV_*` switches (docs/macos.md), `matvec_nr` = llama.cpp's mul_mv layout (plain compiles only).
+  Profile on the shared Mac mini by per-kernel sums (`SHARPLIGHT_MTL_PROFILE=1`), best of rounds: other agents' builds inflate whole runs 1.5-3x.
   Batched decode attention on Metal (#920, §323) is `decode` split-K + a separate `decode_combine` at every row count up to 64 (no flash, no
   fused combine there; at 9 rows only the split count changes). It is linear in rows because every sequence reads its own cache, at 117-129 GB/s
   (depth ~300) / 135-139 GB/s (~1100) against the M6's 143-145 GB/s read peak (`bench/results/s323/bw.swift`): judge its kernels by GB/s, not by row growth.

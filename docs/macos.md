@@ -891,6 +891,12 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   barriers), `SHARPLIGHT_MTL_FAST_MATH=1`, `SHARPLIGHT_MTL_TRACE=1`, `SHARPLIGHT_MTL_PROFILE=1` (one command buffer per launch,
   per-kernel GPU times in `--bench`), `SHARPLIGHT_MTL_DUMP_SOURCE=dir`, `SHARPLIGHT_MTL_ARCHIVE_STORE=0` (#655: no binary archive
   in the artifact store), `SHARPLIGHT_MTL_SLANG_KEEP_LOCALS=0` (#827: Slang may then fold groupshared loads past barriers).
+- **Decode matvec layout per GPU family** (#1051, benchmarks §330, `MetalMatvecTuning`): single decode rows run the split-K `matvec_sk`;
+  Apple10 (M5 / M6) takes Q4_0 half-block steps and 8 SIMD-groups per row from K = 2048 (Gemma 4 12B QAT 18.8 → 19.5 tok/s on the M6),
+  Apple7-9 the layout of before until measured. Switches for measuring other layouts without a rebuild: `SHARPLIGHT_MTL_MV_NR=q4_0|all`
+  (llama.cpp's mul_mv layout, `matvec_nr`; `_NR_R0` / `_NR_SG` its rows per SIMD-group / SIMD-groups; breaks bit-equality of speculative
+  verification with plain decoding), `SHARPLIGHT_MTL_MV_SK_SG=1|2|4|8`, `SHARPLIGHT_MTL_MV_Q4_HALF=1|0`, `SHARPLIGHT_MTL_MV_MACROS=NAME=v,...`,
+  `SHARPLIGHT_MTL_MV_FAMILY=n` (another family's defaults); `bench/results/s330/matvec-ab.sh` runs them interleaved.
 - **Asynchronous submission (#624; the default since #683, `SHARPLIGHT_MTL_ASYNC=0` turns it off).** On the Mac mini (M6) both modes
   decode at the same speed in warm, interleaved runs (Llama-3.1-8B Q4_K_M 28.2-28.5 vs 27.4-28.6 tok/s, Gemma 4 12B and Qwen3-0.6B within
   1 %; benchmarks.md §297): the M6's host gap is 0.2-0.4 ms per step. It is the default because it costs nothing there, hides the host
