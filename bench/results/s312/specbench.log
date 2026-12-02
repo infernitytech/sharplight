@@ -1,0 +1,34 @@
+# SpecBench <model> --provider metal --method ngram --drafts 0,3,7 --depths 16 --reps 3 --ctx 1024 [--exact-q8 0]
+# "--exact-q8 0" = single rows on the int-dot matvec (the form before #816); "" = the #816 default (f32 matvec). Two interleaved rounds.
+== Qwen3-0.6B-Q4_K_M.gguf round 1 [--exact-q8 0]
+ngram k=0 depth=46: tg median 265.7 min 253.4 max 265.8 tok/s, prompt + 1 token 12 ms (min 12)
+ngram k=3 depth=46: tg median 242.9 min 233.2 max 265.3 tok/s, prompt + 1 token 11 ms (min 11) acceptance 0.33 (45/137)
+ngram k=7 depth=46: tg median 96.5 min 76.5 max 97.8 tok/s, prompt + 1 token 11 ms (min 11) acceptance 0.46 (128/277)
+== Qwen3-0.6B-Q4_K_M.gguf round 1 []
+ngram k=0 depth=46: tg median 255.7 min 255.2 max 256.0 tok/s, prompt + 1 token 12 ms (min 12)
+ngram k=3 depth=46: tg median 440.5 min 272.8 max 683.5 tok/s, prompt + 1 token 11 ms (min 11) acceptance 0.80 (168/211)
+ngram k=7 depth=46: tg median 260.9 min 251.9 max 668.2 tok/s, prompt + 1 token 11 ms (min 11) acceptance 0.41 (125/304)
+== Qwen3-0.6B-Q4_K_M.gguf round 2 [--exact-q8 0]
+ngram k=0 depth=46: tg median 264.4 min 264.2 max 264.6 tok/s, prompt + 1 token 12 ms (min 12)
+ngram k=3 depth=46: tg median 242.6 min 234.9 max 265.7 tok/s, prompt + 1 token 11 ms (min 11) acceptance 0.33 (45/137)
+ngram k=7 depth=46: tg median 96.7 min 76.5 max 97.9 tok/s, prompt + 1 token 11 ms (min 11) acceptance 0.46 (128/277)
+== Qwen3-0.6B-Q4_K_M.gguf round 2 []
+ngram k=0 depth=46: tg median 255.1 min 254.6 max 256.1 tok/s, prompt + 1 token 12 ms (min 12)
+ngram k=3 depth=46: tg median 438.9 min 272.2 max 682.4 tok/s, prompt + 1 token 11 ms (min 11) acceptance 0.80 (168/211)
+ngram k=7 depth=46: tg median 259.5 min 251.5 max 666.9 tok/s, prompt + 1 token 11 ms (min 11) acceptance 0.41 (125/304)
+== Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf round 1 [--exact-q8 0]
+ngram k=0 depth=46: tg median 29.2 min 29.2 max 29.2 tok/s, prompt + 1 token 94 ms (min 94)
+ngram k=3 depth=46: tg median 29.1 min 29.1 max 29.1 tok/s, prompt + 1 token 93 ms (min 93) acceptance 0.22 (24/107)
+ngram k=7 depth=46: tg median 18.2 min 16.4 max 18.3 tok/s, prompt + 1 token 93 ms (min 93) acceptance 0.10 (29/280)
+== Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf round 1 []
+ngram k=0 depth=46: tg median 28.8 min 28.8 max 28.8 tok/s, prompt + 1 token 94 ms (min 94)
+ngram k=3 depth=46: tg median 30.1 min 30.0 max 30.2 tok/s, prompt + 1 token 93 ms (min 93) acceptance 0.26 (24/92)
+ngram k=7 depth=46: tg median 27.2 min 27.0 max 27.3 tok/s, prompt + 1 token 93 ms (min 93) acceptance 0.10 (29/280)
+== Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf round 2 [--exact-q8 0]
+ngram k=0 depth=46: tg median 29.3 min 29.3 max 29.3 tok/s, prompt + 1 token 94 ms (min 94)
+ngram k=3 depth=46: tg median 29.1 min 29.1 max 29.1 tok/s, prompt + 1 token 93 ms (min 93) acceptance 0.22 (24/107)
+ngram k=7 depth=46: tg median 18.2 min 16.4 max 18.3 tok/s, prompt + 1 token 93 ms (min 93) acceptance 0.10 (29/280)
+== Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf round 2 []
+ngram k=0 depth=46: tg median 28.8 min 28.8 max 28.8 tok/s, prompt + 1 token 94 ms (min 94)
+ngram k=3 depth=46: tg median 29.8 min 29.7 max 29.9 tok/s, prompt + 1 token 93 ms (min 93) acceptance 0.26 (24/92)
+ngram k=7 depth=46: tg median 26.5 min 26.5 max 26.6 tok/s, prompt + 1 token 94 ms (min 94) acceptance 0.10 (29/280)

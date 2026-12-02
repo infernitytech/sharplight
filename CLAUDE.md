@@ -785,7 +785,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Its stream-K launches may run on fewer blocks than SMs (#559, §309: about √(K / 64) blocks per tile where the SMs' blocks would get < 8 K steps;
   fixup estimated as 2 + blocks per tile steps; `SHARPLIGHT_STREAM_K_FEWER=0` off). Such a split can sum in gemm_cm2's split-K order, so "native vs
   generated outputs differ" is no proof the native GEMM ran: check the CUDA segment's profile labels (`CudaCodeTests.NativeF16GemmMatchesTheCpu`).
-  Per-shape A/B: `BenchTests.MatMulPrefill` with `SHARPLIGHT_TEST_PROVIDER=cuda SHARPLIGHT_BENCH_SHAPES=K,N;...` (`bench/results/s559/sweep.sh`).
+  Per-shape A/B: `BenchTests.MatMulPrefill` with `SHARPLIGHT_TEST_PROVIDER=cuda SHARPLIGHT_BENCH_SHAPES=K,N;...` (`bench/results/s898/sweep.sh`,
+  `TYPES=f8e4m3_b128` for FP8; `tab2.py` reads µs from the TFLOP/s column). Checked on 82 SMs (#898, §311): no f16 cell slower. The FP8 tensor-copy
+  GEMM (`F8N_SK`) takes the same rule with a fixup of 2 + 2 × blocks per tile (`StreamKCost.FewerFixupPerBlock`; `SHARPLIGHT_STREAM_K_FEWER_FP8=0` off,
+  fitted on 82 SMs only, 188 SMs: #903); there it moves narrow long-K products from 64-row tiles to 128-row stream-K tiles (`bench/results/s898/fp8model.py <sms>`).
 - CUDA C++ kernels (`.cu`): no `#if` between `extern "C"` and the entry's `{`, and no mention (comments included) of the dependent-launch wait
   instruction unless the kernel issues it: `NvrtcTranslator.WaitForPrevious` inserts the wait textually and a kernel without it races the previous
   launch (#500; intermittent, so repeat new CUDA tests ~10 times).
@@ -849,7 +852,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Metal (#800, benchmarks §302): Apple GPUs have no packed int8 dot, and from 4 columns Apple's compiler makes the K-quant kernels 10-30x
   slower per column (Q6_K even with one weight row per workgroup), so Metal compiles stop the matvec at 2 rows for every format except
   Q8_0 (4; `MetalIntDotMaxRows`, `SHARPLIGHT_MMVQ_METAL_MAX_ROWS` / `_Q8_MAX_ROWS`) and the f32 matvec (nearly flat in rows there) takes
-  3-8; from 4 columns one weight row per workgroup (`SHARPLIGHT_MMVQ_METAL_ROWS=0` shares). Row-invariant rows still stay on the matvec.
+  3-8; from 4 columns one weight row per workgroup (`SHARPLIGHT_MMVQ_METAL_ROWS=0` shares). Single rows of every format take the f32 matvec on Metal
+  (`ExactSingleRows` as for Q8_0, #816 §312: plain decode 1.5-2.4 % slower), so row-invariant (verification) rows leave the int-dot matvec too
+  (Llama-3.1-8B 8 verification rows 278 → 79 ms); `ExactSingleRowActivations = false` / SpecBench `--exact-q8 0` brings back the old form.
   `BatchBench --profile` lists Metal kernels too.
 - CUDA int8 prompt GEMMs (`native_gemm_int8`, set for compute capability 8.9 and 12.x; `gemm_mmq_native.cu`, `GraphLowerer.NativeMmq.cs`;
   #182 / #215, benchmarks §147 / §155): on Ada (`native_gemm_int8_preferred` too) Q4_K / Q5_K / Q6_K / Q8_0 products from 65 rows run on
@@ -941,7 +946,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `loadAligned<16>`) or `LOAD_U4_ALIGNED` for addresses that are 16-byte aligned (#160, benchmarks §139: Q4_K gemm_cm2 up to
   -14 % on Vulkan). The effect varies by kernel and format (gemm_cm2's `GEMM_X_ALIGN` / `GEMM_W_ALIGN`), so measure. Stores too:
   `STORE16A(p, v)` (conv_cl's 16-byte items: reduced-precision resnet50 b8 -23 % on Vulkan, #468 §265). Not everywhere: conv_cm's weight loads
-  with `LOAD16A` were 3-8 % slower on Vulkan (#575 §311). Tools:
+  with `LOAD16A` were 3-8 % slower on Vulkan (#575 §313). Tools:
   `SHARPLIGHT_DUMP_KERNELS=dir` also writes each kernel's `.spv` (`spirv-dis`); `SHARPLIGHT_CUDA_TRACE=1` prints CUDA register
   counts; `BenchTests.MatMulPrefill` runs on both providers (`bench/results/s139/mb.sh`).
   Outside the GEMM fetch paths (#189) the matvecs (`MV`), gemm_kq (`KQ`), the skinny GEMM (`SK`), mmvq (`MQ`) and attention K / V loads
@@ -952,7 +957,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (common.slang lists what guarantees each): a wrong declaration gives wrong results on NVIDIA Vulkan. CUDA reading the address as a vector is not enough,
   check for lowering gates on `AlignedVectorAccess` (int-dot matvecs at K % 64 != 0 run on Vulkan only, `MQ_X4`).
   Vulkan device indices are not stable (fedora-blackwell's NVIDIA card was index 0 in #517, the RADV iGPU 1): pin with `VK_DRIVER_FILES`, check the `device:` line.
-- conv_cl inputs (#575, benchmarks §311): a value read by conv_cl gets its channels-last 16-bit form (plain `YS_PLAIN`, or the scaled
+- conv_cl inputs (#575, benchmarks §313): a value read by conv_cl gets its channels-last 16-bit form (plain `YS_PLAIN`, or the scaled
   form's `YS` + exponents) from its producer's store (conv_cl / conv_cm / conv_dw / pool / Resize, `ScaledOutputFor`), and concatenation parts
   are written into their channel ranges. A staging launch (`conv_cl_stage`) per conv cost reduced precision ~20 % on NVIDIA Vulkan. A new
   producer kernel of such inputs takes the `YS` macros (conv_epilogue.slang / conv_ys.slang); `SHARPLIGHT_CONV_CL_SHARED=0` /

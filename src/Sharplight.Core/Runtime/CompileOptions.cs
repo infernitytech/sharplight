@@ -90,7 +90,10 @@ public sealed record CompileOptions
     /// the backend's choice (#157) — Vulkan (SPIR-V) compiles take the int-dot matvec, where row-invariant speculative verification
     /// (<see cref="RowInvariantRows"/>) then keeps every verification row on its single-row layout and runs at int-dot speed (NVIDIA's
     /// Vulkan driver runs the f32 split-K matvec slowly at 2-4 columns); CUDA and the other backends keep the f32 matvec, which is
-    /// faster for single rows there. The 8-bit activations move logits by about 0.1-0.2, so the two forms give different greedy output.
+    /// faster for single rows there. On Metal the choice covers the K-quant and block formats too (#816): their single rows on the int-dot
+    /// matvec would keep row-invariant verification rows on it, which Apple's compiler makes 10-30x slower from 4 columns (Llama-3.1-8B
+    /// Q4_K_M, 8 verification rows: 278 ms against 79 ms on the f32 matvec), while the f32 matvec costs single rows 1.5-2.4 %.
+    /// The 8-bit activations move logits by about 0.1-0.2, so the two forms give different greedy output.
     /// </summary>
     public bool? ExactSingleRowActivations { get; init; }
 

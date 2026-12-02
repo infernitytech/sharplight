@@ -5,7 +5,7 @@ using Sharplight.Tensors;
 namespace Sharplight.Vulkan.Tests;
 
 /// <summary>
-/// The plain channels-last 16-bit inputs of reduced precision's conv_cl convolutions written once per value (#575, benchmarks §311):
+/// The plain channels-last 16-bit inputs of reduced precision's conv_cl convolutions written once per value (#575, benchmarks §313):
 /// producers (conv_cl's store or split-K reduce, a conv_cm stem, conv_dw, pool, Resize) store the readers' f16 (bf16) items themselves
 /// (<c>YS_PLAIN</c>: " cl out only" when nothing else reads the f32 output, " +cl out" when something does), several readers share one
 /// staging, and the parts of channel concatenations read by conv_cl (C2f / SPPF blocks) are written into their channel ranges by

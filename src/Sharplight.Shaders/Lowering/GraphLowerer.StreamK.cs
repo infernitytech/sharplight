@@ -36,17 +36,26 @@ public sealed partial class GraphLowerer
     /// <summary>
     /// Estimated stream-K costs of the FP8 tensor-copy GEMM (gemm_fp8_tma.cu <c>F8N_SK</c>): a K step of the shared range costs 1.12 of a
     /// tile-by-tile step and a block's fixup 4 steps. Fitted on the RTX PRO 4500 Blackwell (Qwen3-8B-FP8 projections at 256 and 266 rows,
-    /// benchmarks.md section 104: shared-range time = 1.11-1.14 x steps + 4).
+    /// benchmarks.md section 104: shared-range time = 1.11-1.14 x steps + 4). On fewer blocks than SMs a tile's fixup costs 2 steps per
+    /// block sharing it (#898: fitted on the RTX PRO 4500's 82 SMs against the 64-row tiles at 138-896 rows, K 2,048-4,096, 2.7-5.8 blocks
+    /// per tile; benchmarks.md section 311).
     /// </summary>
-    private static readonly (double Step, double Fixup) s_fp8StreamKCost = (1.12, 4);
+    private static readonly StreamKCost s_fp8StreamKCost = new(1.12, 4, 2);
 
     /// <summary>
     /// Estimated stream-K costs of the hand-written f16 GEMM (<c>H_SK</c>): a K step as a tile-by-tile one, a block's fixup 8 steps.
     /// Llama-3.1-8B, Qwen3-8B and gpt-oss-20b prompt steps of 128-2,048 rows (benchmarks.md section 104): the gains at 256-2,048 rows
     /// hold from 4 to 21 steps; above 8 the q / k / v GEMMs at 256 rows lose stream-K, below it a 2,880-output projection at 266 rows is
-    /// 9 % slower stream-K.
+    /// 9 % slower stream-K. On fewer blocks than SMs a tile's fixup costs 1 step per block sharing it (#559, benchmarks.md section 309).
     /// </summary>
-    private static readonly (double Step, double Fixup) s_f16StreamKCost = (1.0, 8);
+    private static readonly StreamKCost s_f16StreamKCost = new(1.0, 8, 1);
+
+    /// <summary>
+    /// Estimated stream-K costs of a GEMM kernel, in K steps of a tile-by-tile block: a K step of the shared range (<paramref name="Step"/>),
+    /// a block's fixup (<paramref name="Fixup"/>) and, on fewer blocks than SMs, the fixup per block sharing a tile
+    /// (<paramref name="FewerFixupPerBlock"/>, <see cref="FewerBlocksFixup"/>).
+    /// </summary>
+    private readonly record struct StreamKCost(double Step, double Fixup, double FewerFixupPerBlock);
 
     /// <summary>Fewest K steps of a stream-K block's range: shorter ranges are mostly fixup.</summary>
     private const long StreamKMinSteps = 8;
@@ -80,7 +89,7 @@ public sealed partial class GraphLowerer
     /// <summary>
     /// Blocks of a stream-K launch of <paramref name="tiles"/> output tiles (<paramref name="tokenTiles"/> token tiles) of
     /// <paramref name="kSteps"/> K steps each, where the launch may run on fewer blocks than <see cref="StreamKBlocks(long)"/>
-    /// (<paramref name="fewerBlocks"/>, the f16 GEMM): when the shared K steps would give the SMs' blocks fewer than
+    /// (<paramref name="fewerBlocks"/>, the f16 GEMM and, since #898, the FP8 tensor-copy GEMM): when the shared K steps would give the SMs' blocks fewer than
     /// <see cref="StreamKMinSteps"/> each, about √<paramref name="kSteps"/> blocks per tile (a multiple of the token tiles, at most the
     /// SMs' blocks), the fewest estimated steps of <see cref="FewerBlocksFixup"/>, instead of no stream-K at all. Long-K products with
     /// few tiles otherwise walk each tile on one SM (a 3,072 → 768 projection at 138-368 rows: 12-18 tiles of 48 steps on 188 SMs,
@@ -107,11 +116,12 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// Estimated fixup, in K steps, of a stream-K launch on fewer blocks than SMs (<see cref="StreamKBlocks(long, long, long, bool)"/>)
-    /// with <paramref name="blocksPerTile"/> blocks sharing each tile: 2 + one step per block of a tile (the tile's first block adds the
-    /// others' partial sums in turn). Fitted on the f16 GEMM at 138-368 rows on the RTX PRO 6000 (188 SMs; K 768-4,096, 1-24 blocks per
-    /// tile: 3,072 → 768 at 138 rows 25 µs with 6-8 blocks per tile, 27 / 36 µs with 12 / 16; benchmarks.md section 309).
+    /// with <paramref name="blocksPerTile"/> blocks sharing each tile: 2 + <paramref name="perBlock"/> steps per block of a tile (the tile's first
+    /// block adds the others' partial sums in turn). The f16 GEMM's 1 step is fitted at 138-368 rows on the RTX PRO 6000 (188 SMs; K 768-4,096,
+    /// 1-24 blocks per tile: 3,072 → 768 at 138 rows 25 µs with 6-8 blocks per tile, 27 / 36 µs with 12 / 16; benchmarks.md section 309) and
+    /// holds on the RTX PRO 4500's 82 SMs (#898, section 311); the FP8 GEMM's 2 steps on the RTX PRO 4500 (section 311).
     /// </summary>
-    private static double FewerBlocksFixup(double blocksPerTile) => 2 + blocksPerTile;
+    private static double FewerBlocksFixup(double blocksPerTile, double perBlock) => 2 + perBlock * blocksPerTile;
 
     /// <summary>
     /// The estimated time, in K steps of one block, of a launch of <paramref name="tiles"/> output tiles (<paramref name="tokenTiles"/>
@@ -120,7 +130,7 @@ public sealed partial class GraphLowerer
     /// of the full waves, then an even share of the rest's K steps at the kernel's <paramref name="cost"/> plus its fixup). Infinity for a
     /// stream-K launch that does not apply or whose blocks would get fewer than <see cref="StreamKMinSteps"/> K steps of the shared range.
     /// </summary>
-    private double TileWalkSteps(long tiles, long tokenTiles, long kSteps, bool streamK, (double Step, double Fixup) cost, bool fewerBlocks = false)
+    private double TileWalkSteps(long tiles, long tokenTiles, long kSteps, bool streamK, StreamKCost cost, bool fewerBlocks = false)
     {
         long sms = Math.Max(1, _opt.ComputeUnits);
         if (!streamK)
@@ -137,7 +147,7 @@ public sealed partial class GraphLowerer
         if (fewerBlocks && FewerStreamKBlocks(tiles, kSteps, StreamKBlocks(tokenTiles)))
         {
             // Fewer blocks than SMs: no whole tiles (fewer than two blocks' worth of tiles), an even share of all K steps and the fixup.
-            return Grid.Div(tiles * kSteps, blocks) * cost.Step + FewerBlocksFixup((double)blocks / tiles);
+            return Grid.Div(tiles * kSteps, blocks) * cost.Step + FewerBlocksFixup((double)blocks / tiles, cost.FewerFixupPerBlock);
         }
 
         long whole = StreamKWholeTiles(tiles, blocks);
@@ -156,7 +166,7 @@ public sealed partial class GraphLowerer
     /// faster than walking them tile by tile, by at least <see cref="StreamKMinGain"/> (keyed on tile and wave counts and K only).
     /// <c>SHARPLIGHT_STREAM_K=0</c> turns it off.
     /// </summary>
-    private bool UseStreamK(long tiles, long tokenTiles, long kSteps, (double Step, double Fixup) cost, bool fewerBlocks = false)
+    private bool UseStreamK(long tiles, long tokenTiles, long kSteps, StreamKCost cost, bool fewerBlocks = false)
         => StreamKEnabled
            && TileWalkSteps(tiles, tokenTiles, kSteps, true, cost, fewerBlocks) < TileWalkSteps(tiles, tokenTiles, kSteps, false, cost) * (1 - StreamKMinGain);
 
@@ -189,6 +199,6 @@ public sealed partial class GraphLowerer
     }
 
     /// <summary>The estimated time of <see cref="TileWalkSteps"/> with the walk <see cref="UseStreamK"/> picks.</summary>
-    private double BestTileWalkSteps(long tiles, long tokenTiles, long kSteps, (double Step, double Fixup) cost)
-        => TileWalkSteps(tiles, tokenTiles, kSteps, UseStreamK(tiles, tokenTiles, kSteps, cost), cost);
+    private double BestTileWalkSteps(long tiles, long tokenTiles, long kSteps, StreamKCost cost, bool fewerBlocks = false)
+        => TileWalkSteps(tiles, tokenTiles, kSteps, UseStreamK(tiles, tokenTiles, kSteps, cost, fewerBlocks), cost, fewerBlocks);
 }
