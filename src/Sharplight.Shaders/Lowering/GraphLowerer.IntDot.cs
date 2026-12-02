@@ -19,7 +19,7 @@ public sealed partial class GraphLowerer
     /// that of speculative verification rows: those keep the single-row arithmetic (<see cref="InvariantRows"/>), so greedy MTP
     /// output still equals plain decoding; where single rows take this matvec (<see cref="IntDotMinRows"/>), the row-invariant rows
     /// above 4 stay on it too (#440). K-quants on CUDA C++ compiles (not Ada) likewise keep 1-4 rows (and the row-invariant ones) where the
-    /// skinny GEMM takes 5-8 rows (<see cref="KQuantSkinnyFromFiveRows"/>).
+    /// skinny GEMM takes 5-8 rows (<see cref="KQuantSkinnyFromFiveRows"/>). Metal compiles cap it by format (<see cref="MetalIntDotMaxRows"/>).
     /// </summary>
     private long IntDotMaxRows(DataType type, long k, long n)
     {
@@ -28,6 +28,39 @@ public sealed partial class GraphLowerer
             return forced;
         }
 
+        if (_opt.Target == ShaderTarget.Metal)
+        {
+            long portable = Plain(() => PortableIntDotMaxRows(type, k, n));
+            return Math.Max(Math.Min(MetalIntDotMaxRows(type), portable), IntDotMinRows(type) == 1 ? InvariantRows : 0);
+        }
+
+        return PortableIntDotMaxRows(type, k, n);
+    }
+
+    /// <summary>
+    /// Largest row count of the integer-dot matvec on Metal for weights of <paramref name="type"/> (#800, benchmarks §301). Apple's GPUs
+    /// have no packed int8 dot product (the quad products are byte extractions and integer multiplies), and from 4 activation columns
+    /// Apple's compiler turns the K-quant kernels into code that runs 10-30x slower per column (Q6_K even with one weight row per
+    /// workgroup): Llama-3.1-8B Q4_K_M decode steps of 3-4 rows took 436 ms, of 5-8 rows ~1030 ms, against 36 ms at 2. The f32 matvec,
+    /// nearly flat in the rows there, serves 3-8 rows at 42-77 ms and also beats the int-dot matvec's best layout for Q4_K and Q4_0
+    /// (Gemma 4 12B QAT at 4 rows: 67 against 74 ms). So every format stops at 2 rows (<c>SHARPLIGHT_MMVQ_METAL_MAX_ROWS</c>) except Q8_0,
+    /// whose 3-4 rows stay on the int-dot matvec (6-8 % faster on Qwen3-0.6B; <c>SHARPLIGHT_MMVQ_METAL_Q8_MAX_ROWS</c>), with one weight
+    /// row per workgroup there (<see cref="IntDotLayout"/>). Row-invariant rows stay on the matvec where single rows take it (<see cref="IntDotMaxRows"/>).
+    /// </summary>
+    private static long MetalIntDotMaxRows(DataType type)
+        => type == ShaderTypes.Q8_0R || type == DataType.Q8_0
+            ? DiagnosticSwitches.MetalQ8IntDotMaxRows ?? MetalQ8IntDotMaxRowsDefault
+            : DiagnosticSwitches.MetalIntDotMaxRows ?? MetalIntDotMaxRowsDefault;
+
+    /// <summary>Default of <see cref="MetalIntDotMaxRows"/> for the formats other than Q8_0.</summary>
+    private const long MetalIntDotMaxRowsDefault = 2;
+
+    /// <summary>Default of <see cref="MetalIntDotMaxRows"/> for Q8_0.</summary>
+    private const long MetalQ8IntDotMaxRowsDefault = 4;
+
+    /// <summary><see cref="IntDotMaxRows"/> of the targets without a rule of their own.</summary>
+    private long PortableIntDotMaxRows(DataType type, long k, long n)
+    {
         if (type != ShaderTypes.Q8_0R && type != DataType.Q8_0)
         {
             return KQuantSkinnyFromFiveRows(type, k, n) ? Math.Max(CudaKQuantIntDotMaxRows, InvariantRows) : 8;
@@ -617,7 +650,14 @@ public sealed partial class GraphLowerer
         }
 
         // Several weight rows per workgroup share each activation load (2-4x fewer), when there are rows enough to fill the GPU.
+        // Metal compiles keep one from 4 columns (the Q8_0 rows of MetalIntDotMaxRows, row-invariant rows): Apple's compiler makes the
+        // 4-row form of the 4- and 8-column buckets 4-20x slower (Gemma 4 12B QAT Q4_0 gate / up at 4 rows 2.2 ms against 0.56 ms; #800).
         int rowsPerGroup = n < 4096 ? 1 : columns >= 4 && n % 4 == 0 ? 4 : columns >= 2 && n % 2 == 0 ? 2 : 1;
+        if (columns > 2 && _opt.Target == ShaderTarget.Metal && DiagnosticSwitches.MetalIntDotSingleRow)
+        {
+            rowsPerGroup = 1;
+        }
+
         long workgroups = (n + rowsPerGroup - 1) / rowsPerGroup;
         int subgroups = 1;
         while (subgroups < 8 && workgroups * subgroups * _opt.SubgroupSize < IntDotTargetThreads && chunks >= subgroups * 2 * _opt.SubgroupSize)

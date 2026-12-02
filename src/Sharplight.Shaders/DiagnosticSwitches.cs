@@ -60,6 +60,9 @@ namespace Sharplight.Shaders;
 /// skinny GEMM takes 5-8 rows).</item>
 /// <item><c>SHARPLIGHT_CUDA_KQ_SKINNY=0|1</c>: CUDA K-quant matmuls keep the integer-dot matvec up to 8 rows (0) or take the skinny GEMM from 5
 /// rows (1); default 0 on Ada (compute capability 8.9), 1 elsewhere.</item>
+/// <item><c>SHARPLIGHT_MMVQ_METAL_MAX_ROWS=n</c> / <c>SHARPLIGHT_MMVQ_METAL_Q8_MAX_ROWS=n</c>: largest activation row count of the integer-dot matvec
+/// on Metal for every format but Q8_0 (default 2) / for Q8_0 (default 4); <c>SHARPLIGHT_MMVQ_METAL_ROWS=0</c>: several weight rows per workgroup
+/// from 4 rows there (default one; #800).</item>
 /// <item><c>SHARPLIGHT_MMVQ_LAYOUT=rows,subgroups</c>: force the integer-dot matvec's weight rows and subgroups per workgroup.</item>
 /// <item><c>SHARPLIGHT_MMVQ_CUDA_ROWS_TABLE=4:1,8:2,d8:1</c>: weight rows per workgroup of the CUDA integer-dot matvec by bucket
 /// (<c>d</c> = dual gate / up), replacing the default rule for the listed buckets.</item>
@@ -372,6 +375,18 @@ internal static class DiagnosticSwitches
 
     /// <summary>Forced largest activation row count served by the integer-dot matvec, or null for the per-format default.</summary>
     public static long? IntDotMaxRows { get; } = Read("SHARPLIGHT_MMVQ_MAX_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
+
+    /// <summary>Largest activation row count of the integer-dot matvec for Q8_0 on Metal (<c>SHARPLIGHT_MMVQ_METAL_Q8_MAX_ROWS</c>, default 4; #800).</summary>
+    public static long? MetalQ8IntDotMaxRows { get; } = Read("SHARPLIGHT_MMVQ_METAL_Q8_MAX_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
+
+    /// <summary>Largest activation row count of the integer-dot matvec for the formats other than Q8_0 on Metal (<c>SHARPLIGHT_MMVQ_METAL_MAX_ROWS</c>, default 2; #800).</summary>
+    public static long? MetalIntDotMaxRows { get; } = Read("SHARPLIGHT_MMVQ_METAL_MAX_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
+
+    /// <summary>
+    /// <c>SHARPLIGHT_MMVQ_METAL_ROWS=0</c> gives Metal compiles of the integer-dot matvec several weight rows per workgroup from 4 activation
+    /// rows, as on SPIR-V (default: one, #800).
+    /// </summary>
+    public static bool MetalIntDotSingleRow { get; } = IsNotZero("SHARPLIGHT_MMVQ_METAL_ROWS");
 
     /// <summary>
     /// <c>SHARPLIGHT_MMVQ_CUDA_ROWS=0</c> gives CUDA C++ compiles of the integer-dot matvec several weight rows per workgroup at 2-8
