@@ -12,7 +12,10 @@ namespace Sharplight.Llm.Serving.Speculative;
 /// greedy token, or the best path through its candidate lattice (<see cref="Models.WellKnown.DraftLatticeCandidates"/>). The block rows are
 /// cut from the drafter's cache afterwards. A drafter with a DSpark Markov head (<see cref="Models.WellKnown.DraftMarkovHead"/>) chains its
 /// drafts in the graph; its block rows carry the mask embedding index and the target features of the last observed position, and its logits
-/// rows link to the previous block row. Drafts are greedy, which the engine's verification keeps distribution-exact for any sampling
+/// rows link to the previous block row. A DSpark drafter that samples from the anchor
+/// (<see cref="Models.WellKnown.DraftSampleFromAnchor"/>) reads its drafts from every block row, the pending token's included, so a block of n
+/// rows drafts n tokens; one with a confidence head (<see cref="Models.WellKnown.DraftConfidence"/>) stops a proposal at the first draft whose
+/// confidence is below <see cref="MinConfidence"/>. Drafts are greedy, which the engine's verification keeps distribution-exact for any sampling
 /// (see <see cref="ISpeculator"/>).
 /// </remarks>
 public sealed class BlockDraftSpeculator : ISpeculator
@@ -23,6 +26,8 @@ public sealed class BlockDraftSpeculator : ISpeculator
     private readonly int _convTaps;
     private readonly int _lattice;    // candidates per lattice row, 0 = greedy tokens
     private readonly bool _markov;    // DSpark Markov head: five more columns, block rows with the last observed features
+    private readonly bool _anchor;    // the pending token's row is a prediction slot (DSpark sample_from_anchor)
+    private readonly bool _confidence; // the logits rows carry the confidence head's column after the draft
     private readonly float[][] _lastFeatures;
     private readonly bool[] _hasLast;
     private readonly int _mask;
@@ -36,27 +41,29 @@ public sealed class BlockDraftSpeculator : ISpeculator
     private int[] _tokens;
 
     internal BlockDraftSpeculator(MultiSequenceDecoder draft, int draftTokens, int blockSize, int maskToken, int convTaps, int latticeCandidates,
-        int[]? tokenMap = null, bool markovHead = false)
+        int[]? tokenMap = null, bool markovHead = false, bool sampleFromAnchor = false, bool confidence = false)
     {
         _draft = draft;
         _width = draft.HiddenInputSize;
         _convTaps = convTaps;
         _lattice = latticeCandidates;
         _markov = markovHead;
+        _anchor = markovHead && sampleFromAnchor;
+        _confidence = markovHead && confidence;
         _features = _width - 1 - (2 * convTaps) - (latticeCandidates > 0 ? 2 : 0) - (markovHead ? Architectures.DflashDraftHead.MarkovColumns : 0);
         if (_features <= 0)
         {
             throw new ArgumentException("The draft decoder's hidden-states input is narrower than its block columns.", nameof(draft));
         }
 
-        if (draft.VocabSize != (latticeCandidates > 0 ? latticeCandidates + (latticeCandidates * latticeCandidates) : 1))
+        if (draft.VocabSize != (latticeCandidates > 0 ? latticeCandidates + (latticeCandidates * latticeCandidates) : _confidence ? 2 : 1))
         {
             throw new ArgumentException("The draft decoder's logits rows do not match its block drafting form.", nameof(draft));
         }
 
         _mask = maskToken;
         _tokenMap = tokenMap;
-        MaxDraftTokens = Math.Clamp(draftTokens, 1, blockSize - 1);
+        MaxDraftTokens = Math.Clamp(draftTokens, 1, _anchor ? blockSize : blockSize - 1);
         if (BlockRows > draft.MaxBatchTokens)
         {
             throw new ArgumentException($"A block of {BlockRows} rows exceeds the draft decoder's {draft.MaxBatchTokens} rows per step.", nameof(draft));
@@ -73,8 +80,17 @@ public sealed class BlockDraftSpeculator : ISpeculator
     /// <inheritdoc/>
     public int MaxDraftTokens { get; }
 
-    /// <summary>Rows of a block: the pending token and one mask row per draft.</summary>
-    private int BlockRows => MaxDraftTokens + 1;
+    /// <summary>
+    /// Smallest confidence a draft of a drafter with a confidence head needs (llama.cpp <c>--spec-draft-p-min</c>): a proposal ends before the
+    /// first draft below it. 0 (default): every draft is proposed. Without a confidence head it has no effect.
+    /// </summary>
+    public float MinConfidence { get; set; }
+
+    /// <summary>Whether the drafter predicts the acceptance of its drafts (<see cref="MinConfidence"/> applies).</summary>
+    public bool HasConfidence => _confidence;
+
+    /// <summary>Rows of a block: the pending token and one mask row per draft (one fewer when the pending row drafts too).</summary>
+    private int BlockRows => _anchor ? MaxDraftTokens : MaxDraftTokens + 1;
 
     /// <summary>Width of the target features the drafter reads (the target's draft hidden source).</summary>
     public int HiddenSize => _features;
@@ -217,7 +233,7 @@ public sealed class BlockDraftSpeculator : ISpeculator
                     m[0] = Math.Max(0, i - 1);
                     m[1] = i > 0 ? 1f : 0f;
                     m[2] = logitsRow + Math.Max(0, i - 1);
-                    m[3] = i <= 1 ? 1f : 0f;
+                    m[3] = (_anchor ? i == 0 : i <= 1) ? 1f : 0f;
                     m[4] = r.Context[^1];
                 }
             }
@@ -263,7 +279,13 @@ public sealed class BlockDraftSpeculator : ISpeculator
         int predecessor = 0;
         for (int i = 1; i <= count; i++)
         {
-            var row = block.Slice(i * width, width);
+            var row = block.Slice((_anchor ? i - 1 : i) * width, width);
+            if (_confidence && MinConfidence > 0f && row[1] < MinConfidence)
+            {
+                count = i - 1;
+                break;
+            }
+
             int token;
             if (_lattice == 0)
             {

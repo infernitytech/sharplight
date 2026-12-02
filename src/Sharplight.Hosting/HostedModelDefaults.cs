@@ -131,6 +131,9 @@ public sealed class HostedModelDefaults
     /// <summary>Draft length of multi-token-prediction speculation (models with an MTP head); 0 disables it.</summary>
     public int MtpDraftTokens { get; set; }
 
+    /// <summary>Smallest confidence of a draft from a block drafter with a confidence head (DSpark); 0 disables the cutoff.</summary>
+    public float DraftMinConfidence { get; set; }
+
     /// <summary>Speculate only while at most this many sequences decode.</summary>
     public int SpeculationMaxBatch { get; set; } = 16;
 

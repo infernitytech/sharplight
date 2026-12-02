@@ -58,6 +58,7 @@ internal sealed class NativeEngine : IDisposable
         NativeLibraries.Register();
         _log = log;
         _log.Write(LogLevel.Debug, Category, NativeLibraries.Describe());
+        _log.Write(LogLevel.Debug, Category, NativeHeapPolicy.Apply());
         var services = new ServiceCollection();
         services.AddSharplightStorage(StorageLayout.Create(StorageMode.Custom, storageRoot, StorageEnvironment.Process));
         services.AddSingleton<ILoggerFactory>(new CallbackLoggerFactory(log));

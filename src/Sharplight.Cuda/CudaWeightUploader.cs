@@ -139,7 +139,13 @@ internal sealed unsafe class CudaWeightUploader : IDisposable
     /// <summary>Frees the staging buffers and events after waiting for the queued copies.</summary>
     public void Dispose()
     {
-        CudaApi.cuStreamSynchronize(_dev.Stream);
+        // A device whose context was reset after a loss has no stream, events or page-locked staging left to wait for or free.
+        bool gone = _dev.IsDisposed;
+        if (!gone)
+        {
+            CudaApi.cuStreamSynchronize(_dev.Stream);
+        }
+
         for (int i = 0; i < MaxSlots; i++)
         {
             if (_staging[i] != null)
@@ -150,7 +156,11 @@ internal sealed unsafe class CudaWeightUploader : IDisposable
 
             if (_done[i] != 0)
             {
-                CudaApi.cuEventDestroy(_done[i]);
+                if (!gone)
+                {
+                    CudaApi.cuEventDestroy(_done[i]);
+                }
+
                 _done[i] = 0;
             }
         }
