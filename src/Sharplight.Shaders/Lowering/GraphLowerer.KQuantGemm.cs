@@ -33,6 +33,8 @@ public sealed partial class GraphLowerer
     /// <paramref name="type"/>, or null: CUDA C++ compiles whose int-dot matvec stops at 4 rows (so not Ada, not row-invariant rows) and whose
     /// skinny GEMM reads the f16 copy of x. On the 82-SM RTX PRO 4500 its 16-row tile at 5-8 rows costs what it costs at 9 rows, and the skinny
     /// GEMM 25 % more per decode step (Qwen3-8B Q4_K_M at 8 rows 9.99 ms against 7.82 ms at 9, #599, benchmarks §276).
+    /// No SM-count gate: on the 188-SM RTX PRO 6000 it still beats the skinny GEMM at every row of 5-8 (Qwen3-8B Q4_K_M at 8 rows 6.27 against
+    /// 7.19 ms, Gemma 4 31B -15 %; #600, benchmarks §276.1).
     /// </summary>
     private (long Min, long Max)? NativeKQuantSkinnyRange(DataType type, long n, long k, long skinnyMin, TensorRef w)
     {
