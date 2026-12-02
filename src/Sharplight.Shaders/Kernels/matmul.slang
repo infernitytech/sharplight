@@ -1018,6 +1018,60 @@ groupshared half sgA[SBM * SGS];
 groupshared half sgB[SBN * SGS];
 groupshared float sgC[8 * 64];
 
+#ifndef GEMM_TM
+#define GEMM_TM 0
+#endif
+#if GEMM_TM
+// GEMM_TM (DeviceFeatures.MatrixTensorOps: Metal 4 mpp::tensor_ops::matmul2d on the M5 / M6 neural accelerators): the same tiles, staging
+// and split-K, but each K step's 64 x 128 product runs as one matmul2d over the staged threadgroup tiles, executed by all 8 SIMD-groups.
+// Slang does not model MSL 4 tensors, so the product and the store are prelude functions reached through __intrinsic_asm. The
+// destination cooperative tensor lives only inside a step; its elements (SGT_CAP per thread, the same order in every step) are carried in a
+// thread array between steps, which Apple's compiler keeps in registers (as fast as a cooperative tensor held across the loop: 12.8 TFLOPS
+// on a 512 x 4096 x 4096 f16 GEMM on the M6 against gemm_sg's ~4.4). The pipeline needs Metal language version 4.0 (MetalDevice sets it for
+// sources including MetalPerformancePrimitives).
+#define SGT_CAP (SBM * SBN / 256)
+// The template arguments of the prelude calls are SBM, SBN, SBK and SGS (string literals: keep them in step).
+#define SGT_PRELUDE R"(
+#include <metal_tensor>
+#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>
+template <int BM, int BN, int BK, int S>
+using sl_tm_op = mpp::tensor_ops::matmul2d<mpp::tensor_ops::matmul2d_descriptor(BM, BN, BK, false, true, false,
+    mpp::tensor_ops::matmul2d_descriptor::mode::multiply_accumulate), metal::execution_simdgroups<8>>;
+template <int BM, int BN, int BK, int S, typename A>
+static inline void sl_tm_step(threadgroup half* sA, threadgroup half* sB, thread A& acc)
+{
+    typedef metal::tensor<threadgroup half, metal::dextents<int32_t, 2>, metal::tensor_inline> T;
+    sl_tm_op<BM, BN, BK, S> mm;
+    auto tA = T(sA, metal::dextents<int32_t, 2>(BK, BM), metal::array<int, 2>({1, S}));
+    auto tB = T(sB, metal::dextents<int32_t, 2>(BK, BN), metal::array<int, 2>({1, S}));
+    auto c = mm.template get_destination_cooperative_tensor<decltype(tA), decltype(tB), float>();
+    for (int i = 0; i < c.get_capacity(); i++) c[i] = acc[i];
+    mm.run(tA, tB, c);
+    for (int i = 0; i < c.get_capacity(); i++) acc[i] = c[i];
+}
+template <int BM, int BN, int BK, int S, typename A>
+static inline void sl_tm_store(thread A& acc, device float* y, int rows, int columns, int stride)
+{
+    typedef metal::tensor<threadgroup half, metal::dextents<int32_t, 2>, metal::tensor_inline> T;
+    sl_tm_op<BM, BN, BK, S> mm;
+    auto c = mm.template get_destination_cooperative_tensor<T, T, float>();
+    for (int i = 0; i < c.get_capacity(); i++) c[i] = acc[i];
+    auto tY = metal::tensor(y, metal::dextents<int32_t, 2>(columns, rows), metal::array<int, 2>({1, stride}));
+    c.store(tY);
+}
+)"
+// acc += sgA (64 tokens x 32, row stride SGS) x sgB (128 rows x 32)^T.
+void sg_tm_step<let NA : int, let NB : int>(__constref groupshared half[NA] a, __constref groupshared half[NB] b, inout float acc[SGT_CAP])
+{
+    __target_switch { case metal: __requirePrelude(SGT_PRELUDE); __intrinsic_asm "sl_tm_step<64, 128, 32, 40>(&(*($0))[0], &(*($1))[0], *($2))"; }
+}
+// y[r * stride + c] = acc for r < rows, c < columns of the 64 x 128 tile.
+void sg_tm_store(float acc[SGT_CAP], float* y, int rows, int columns, int stride)
+{
+    __target_switch { case metal: __requirePrelude(SGT_PRELUDE); __intrinsic_asm "sl_tm_store<64, 128, 32, 40>($0, $1, $2, $3, $4)"; }
+}
+#endif
+
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
@@ -1031,8 +1085,13 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
     uint wm = (sg / 4) * 32;
     uint wn = (sg % 4) * 32;
 
+#if GEMM_TM
+    float tacc[SGT_CAP];
+    [ForceUnroll] for (int i = 0; i < SGT_CAP; i++) tacc[i] = 0;
+#else
     SgC acc[4][4];
     [ForceUnroll] for (int i = 0; i < 4; i++) [ForceUnroll] for (int j = 0; j < 4; j++) acc[i][j] = SgC(0.0);
+#endif
 
 #if GEMM_SPLITK > 1
     const uint kShare = ((K + SBK - 1) / SBK + GEMM_SPLITK - 1) / GEMM_SPLITK * SBK;
@@ -1083,6 +1142,9 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
         }
         GroupMemoryBarrierWithGroupSync();
 
+#if GEMM_TM
+        sg_tm_step(sgA, sgB, tacc);
+#else
         [ForceUnroll]
         for (uint kk = 0; kk < SBK; kk += 8)
         {
@@ -1092,9 +1154,14 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
             [ForceUnroll] for (int j = 0; j < 4; j++) b[j] = SgB.Load<CoopMatMatrixLayout.ColumnMajor>(sgB, (wn + j * 8) * SGS + kk, SGS);
             [ForceUnroll] for (int i = 0; i < 4; i++) [ForceUnroll] for (int j = 0; j < 4; j++) acc[i][j] = coopMatMulAdd<float, false>(a[i], b[j], acc[i][j]);
         }
+#endif
         GroupMemoryBarrierWithGroupSync();
     }
 
+#if GEMM_TM
+    // The tensor store clips the tile to its extents (partial token / row tiles).
+    sg_tm_store(tacc, yb + uint64_t(t0) * yStride + n0, int(min(uint(SBM), p.T - t0)), int(min(uint(SBN), uint(N) - n0)), int(yStride));
+#else
     if (t0 + SBM <= p.T && (N % SBN == 0 || n0 + SBN <= N))
     {
         float* y = yb + uint64_t(t0 + wm) * yStride + n0 + wn;
@@ -1121,6 +1188,7 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
             GroupMemoryBarrierWithGroupSync();
         }
     }
+#endif
 }
 #endif
 

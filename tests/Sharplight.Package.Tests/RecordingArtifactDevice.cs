@@ -11,7 +11,10 @@ namespace Sharplight.Package.Tests;
 /// <param name="inner">The CPU device that really compiles.</param>
 /// <param name="driver">Driver version; part of the binary tier's descriptor.</param>
 /// <param name="index">Device index (display name "Recording GPU index").</param>
-public sealed class RecordingArtifactDevice(IComputeDevice inner, string driver = "1", int index = 0) : IComputeDevice
+/// <param name="sizeDependent">Also records a <c>kernel/&lt;graph&gt;/&lt;segment&gt;/C&lt;context&gt;</c> entry per segment, whose key depends on
+/// the compilation's context length: a kernel whose macros depend on the load's sizes (Vulkan's cache writes and rope rows
+/// at another <c>--ctx</c> / <c>--slots</c>, #857).</param>
+public sealed class RecordingArtifactDevice(IComputeDevice inner, string driver = "1", int index = 0, bool sizeDependent = false) : IComputeDevice
 {
     public DeviceInfo Info { get; } = new()
     {
@@ -37,9 +40,13 @@ public sealed class RecordingArtifactDevice(IComputeDevice inner, string driver 
     {
         // As the kernel compiler does: entries the cache already has (stored with the model) are served, not put again.
         var key = $"kernel/{segment.Graph.Name}/{segment.Index}";
-        if (options.CacheFor?.Invoke(this) is { } cache && !cache.TryGet(key, out _))
+        if (options.CacheFor?.Invoke(this) is { } cache)
         {
-            cache.Put(key, new byte[] { 1 });
+            string[] keys = sizeDependent ? [key, $"{key}/C{options.ContextLength}"] : [key];
+            foreach (var k in keys.Where(k => !cache.TryGet(k, out _)))
+            {
+                cache.Put(k, new byte[] { 1 });
+            }
         }
 
         return inner.Compile(segment, options);

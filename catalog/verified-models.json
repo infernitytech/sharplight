@@ -26565,7 +26565,7 @@
           "Sharplight.AudioModels.Tests.MusicGenTests"
         ]
       },
-      "notes": "Text to 32 kHz mono music up to 40 s, \u0060IMusicGenerator\u0060: prompt, duration, guidance (default 3), top-k sampling or greedy, seed; streams the audio in windows. medium (same mapping) is not run; stereo and melody models are not implemented.",
+      "notes": "Text to 32 kHz mono music up to 40 s, \u0060IMusicGenerator\u0060: prompt, duration, guidance (default 3), top-k sampling or greedy, seed; streams the audio in windows. medium, large and the stereo models have entries of their own; the melody model is not implemented.",
       "licenseNotice": "CC BY-NC 4.0: the MusicGen weights are for non-commercial use only.",
       "doc": [
         {
@@ -26679,6 +26679,336 @@
           "section": "6",
           "cells": {
             "repositories": "facebook/musicgen-medium",
+            "kind": "music generation"
+          }
+        }
+      ]
+    },
+    {
+      "id": "musicgen-large",
+      "name": "MusicGen large",
+      "kind": "music-generation",
+      "family": "MusicGen",
+      "architecture": "musicgen",
+      "level": "verified",
+      "license": "cc-by-nc-4.0",
+      "gated": false,
+      "publisher": {
+        "name": "Meta",
+        "countryOfOrigin": "US",
+        "url": "https://ai.meta.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pt",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 16180004949,
+          "companions": [],
+          "repository": "facebook/musicgen-large",
+          "revision": "15ccdc92099879e47b6da12c350cdb71d4eab3ca",
+          "include": [
+            "config.json",
+            "generation_config.json",
+            "preprocessor_config.json",
+            "special_tokens_map.json",
+            "spiece.model",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "pytorch_model-00001-of-00002.bin",
+            "pytorch_model-00002-of-00002.bin",
+            "pytorch_model.bin.index.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 7866,
+              "gitOid": "358fd569d7ca1f1c6a797d247b31f218893df530"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 224,
+              "gitOid": "45e996eaadd56e1cdaab46cb5e97d295541d40a3"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 275,
+              "gitOid": "296a202be3a7ff052df56d1639995608e4f075f0"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 2201,
+              "gitOid": "2c19eb6e3b583f52d34b903b5978d3d30b6b7682"
+            },
+            {
+              "path": "spiece.model",
+              "size": 791656,
+              "sha256": "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 2422095,
+              "gitOid": "698d7a6a181bc68bbeb97703edc841c911e39a0c"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 2366,
+              "gitOid": "7e32cb31870e521addd427d5f5198e43e03a0473"
+            },
+            {
+              "path": "pytorch_model-00001-of-00002.bin",
+              "size": 9987827539,
+              "sha256": "a7ed8a0d95eff206263d1ae62955a7b8a7dab11a6b55e953887aea6ed54f85bd"
+            },
+            {
+              "path": "pytorch_model-00002-of-00002.bin",
+              "size": 3731608779,
+              "sha256": "f9923d2947297a9883404abfd4041a32cf486c763d36e00eb4f178823bf6bdac"
+            },
+            {
+              "path": "pytorch_model.bin.index.json",
+              "size": 98104,
+              "gitOid": "c0e4c92ef48442f97097a01fe5be371ce6b948fa"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "greedy codes with classifier-free guidance 3 token-exact against MusicgenForConditionalGeneration.generate (57 frames, 228 codes), decoded 32 kHz audio within 2e-6 relative RMS (CPU, CUDA)",
+        "providers": [
+          "CPU",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.MusicGenTests"
+        ]
+      },
+      "notes": "3.3 B decoder (48 layers, width 2048) over the same T5 encoder and EnCodec 32 kHz codec as small; text to 32 kHz mono music up to 40 s, \u0060IMusicGenerator\u0060. The two pytorch_model shards (14 GB, f32) are read directly (no pickled code runs); the audiocraft state_dict.bin files are not used.",
+      "licenseNotice": "CC BY-NC 4.0: the MusicGen weights are for non-commercial use only.",
+      "doc": [
+        {
+          "section": "6",
+          "cells": {
+            "repositories": "facebook/musicgen-large",
+            "kind": "music generation"
+          }
+        }
+      ]
+    },
+    {
+      "id": "musicgen-stereo-small",
+      "name": "MusicGen stereo small",
+      "kind": "music-generation",
+      "family": "MusicGen",
+      "architecture": "musicgen",
+      "level": "verified",
+      "license": "cc-by-nc-4.0",
+      "gated": false,
+      "publisher": {
+        "name": "Meta",
+        "countryOfOrigin": "US",
+        "url": "https://ai.meta.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f16-safetensors",
+          "label": "F16 safetensors",
+          "format": "safetensors",
+          "quantization": "F16",
+          "recommended": true,
+          "memoryBytes": 1800841487,
+          "companions": [],
+          "repository": "facebook/musicgen-stereo-small",
+          "revision": "3a110c0092820d470372c880c5ea06ce21a78ddd",
+          "include": [
+            "config.json",
+            "generation_config.json",
+            "preprocessor_config.json",
+            "special_tokens_map.json",
+            "spiece.model",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "model.safetensors"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 7747,
+              "gitOid": "f9d6ee0d5a2b76b1b0a4dcb01129b62baf9c1bed"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 224,
+              "gitOid": "f315161c63c819d267f60e377a17df4998f71731"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 275,
+              "gitOid": "28b0ab1e2dc4452de91b472b8a3943613d40ebf0"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 2201,
+              "gitOid": "2c19eb6e3b583f52d34b903b5978d3d30b6b7682"
+            },
+            {
+              "path": "spiece.model",
+              "size": 791656,
+              "sha256": "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 2422123,
+              "gitOid": "42281914a90e1c1d5b5264ce9c08a045f5d3aad0"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 20788,
+              "gitOid": "05ecf3c06609db6d4b34bf4dbd646a8cc41cba5c"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 1215815916,
+              "sha256": "0130758fdb8e4fda25f813b5f2301da70b197fef8ce7d92b6e8b97489ec745de"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "greedy codes with classifier-free guidance 3 token-exact against MusicgenForConditionalGeneration.generate (57 frames, 456 codes), decoded 32 kHz stereo audio within 1.1e-5 (CPU) / 1.7e-3 (CUDA, f16 weights with f16 activations; 4e-6 with MatrixPrecision.Full) relative RMS",
+        "providers": [
+          "CPU",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.MusicGenTests"
+        ]
+      },
+      "notes": "Stereo MusicGen small: eight codebooks, left and right interleaved with one delay per pair, each channel decoded by the mono EnCodec 32 kHz codec; text to 32 kHz stereo music up to 40 s, \u0060IMusicGenerator\u0060 (interleaved \u0060AudioBuffer\u0060, \u0060CodecCodes\u0060 in the decoder order L0, R0, L1, R1, ...). The f16 model.safetensors is used (model.fp32.safetensors holds the same values in f32).",
+      "licenseNotice": "CC BY-NC 4.0: the MusicGen weights are for non-commercial use only.",
+      "doc": [
+        {
+          "section": "6",
+          "cells": {
+            "repositories": "facebook/musicgen-stereo-small",
+            "kind": "music generation"
+          }
+        }
+      ]
+    },
+    {
+      "id": "musicgen-stereo-medium",
+      "name": "MusicGen stereo medium",
+      "kind": "music-generation",
+      "family": "MusicGen",
+      "architecture": "musicgen",
+      "level": "verified",
+      "license": "cc-by-nc-4.0",
+      "gated": false,
+      "publisher": {
+        "name": "Meta",
+        "countryOfOrigin": "US",
+        "url": "https://ai.meta.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f16-safetensors",
+          "label": "F16 safetensors",
+          "format": "safetensors",
+          "quantization": "F16",
+          "recommended": true,
+          "memoryBytes": 5084853164,
+          "companions": [],
+          "repository": "facebook/musicgen-stereo-medium",
+          "revision": "2747e613fbaadc43b14257224326ef58c5c11b81",
+          "include": [
+            "config.json",
+            "generation_config.json",
+            "preprocessor_config.json",
+            "special_tokens_map.json",
+            "spiece.model",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "model.safetensors"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 7747,
+              "gitOid": "0cd4acc30b20fb5363d7e284805ee6f4bcc6fd72"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 224,
+              "gitOid": "f315161c63c819d267f60e377a17df4998f71731"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 275,
+              "gitOid": "28b0ab1e2dc4452de91b472b8a3943613d40ebf0"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 2201,
+              "gitOid": "2c19eb6e3b583f52d34b903b5978d3d30b6b7682"
+            },
+            {
+              "path": "spiece.model",
+              "size": 791656,
+              "sha256": "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 2422123,
+              "gitOid": "42281914a90e1c1d5b5264ce9c08a045f5d3aad0"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 20788,
+              "gitOid": "05ecf3c06609db6d4b34bf4dbd646a8cc41cba5c"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 4071478244,
+              "sha256": "6523842dae8a5b1003c00eb6a65d7fe753c2063b6ea55e320df8f16057f11771"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "greedy codes with classifier-free guidance 3 token-exact against MusicgenForConditionalGeneration.generate (57 frames, 456 codes), decoded 32 kHz stereo audio within 9e-7 (CPU) / 1.8e-5 (CUDA) relative RMS",
+        "providers": [
+          "CPU",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.MusicGenTests"
+        ]
+      },
+      "notes": "Stereo MusicGen medium (1.5 B decoder): eight codebooks, left and right interleaved, each channel decoded by the mono EnCodec 32 kHz codec; text to 32 kHz stereo music up to 40 s, \u0060IMusicGenerator\u0060.",
+      "licenseNotice": "CC BY-NC 4.0: the MusicGen weights are for non-commercial use only.",
+      "doc": [
+        {
+          "section": "6",
+          "cells": {
+            "repositories": "facebook/musicgen-stereo-medium",
             "kind": "music generation"
           }
         }
@@ -33971,7 +34301,8 @@
           "recommended": true,
           "memoryBytes": 454959195,
           "companions": [
-            "recognizer"
+            "recognizer",
+            "orientation"
           ],
           "repository": "PaddlePaddle/PP-OCRv5_mobile_det_safetensors",
           "revision": "c5041d225cf951ff06900ab81a3c7d543c45e2ad",
@@ -34032,6 +34363,38 @@
               "gitOid": "991eeccbed6db294f038dfb5edb8003c112828f4"
             }
           ]
+        },
+        {
+          "id": "orientation",
+          "role": "text-line-orientation",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "label": "PP-LCNet x1.0 text-line orientation classifier",
+          "repository": "PaddlePaddle/PP-LCNet_x1_0_textline_ori_safetensors",
+          "revision": "9f1b0e272ba4e5d89aef7cf52998c6646862c5a7",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 652,
+              "gitOid": "e2a1b55186be391cd68670e7c915f375f4c6ae0c"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 6759480,
+              "sha256": "e7d580a52aeeff4ee4f03f2ccfe897194e2fc9c8b18ff65ab0d4e46f868a5373"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 783,
+              "gitOid": "c014f5749d7aba44b6d04cc79194e10d19dfaccf"
+            }
+          ]
         }
       ],
       "verification": {
@@ -34043,7 +34406,7 @@
         "date": "2026-12-02",
         "tests": []
       },
-      "notes": "page OCR: DB text detection (boxes per line, reading order) and the SVTR / CTC recognizer (18383 characters: Chinese, English, Japanese, digits, symbols) through ITextRecognizer (TextRecognition.Regions with boxes and confidence); the recognizer alone reads one text line",
+      "notes": "page OCR: DB text detection (boxes per line, reading order) and the SVTR / CTC recognizer (18383 characters: Chinese, English, Japanese, digits, symbols) through ITextRecognizer (TextRecognition.Regions with boxes and confidence); the recognizer alone reads one text line; lines the PP-LCNet text-line orientation companion scores as upside down are turned before they are read (PaddleOCR\u0027s use_textline_orientation)",
       "doc": [
         {
           "section": "5",
@@ -34118,13 +34481,232 @@
         "date": "2026-12-02",
         "tests": []
       },
-      "notes": "text-line recognizer (HGNetV2 \u002B SVTR, CTC); reads one line per image; also the recognizer of a page OCR pair when given as \u0060text-recognizer\u0060 auxiliary beside PP-OCRv5_mobile_det",
+      "notes": "text-line recognizer (HGNetV2 \u002B SVTR, CTC); reads one line per image; also the recognizer of a page OCR pair when given as \u0060text-recognizer\u0060 auxiliary beside PP-OCRv5_mobile_det or PP-OCRv5_server_det",
       "doc": [
         {
           "section": "5",
           "cells": {
             "repositories": "PaddlePaddle/PP-OCRv5_server_rec_safetensors",
             "task": "text-line recognition"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pp-lcnet-textline-ori",
+      "name": "PP-LCNet text-line orientation classifier",
+      "kind": "image-classification",
+      "family": "PP-OCR",
+      "architecture": "pp_lcnet_cls",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Baidu (PaddlePaddle)",
+        "countryOfOrigin": "CN",
+        "url": "https://github.com/PaddlePaddle/PaddleOCR"
+      },
+      "tags": [
+        "vision",
+        "ocr"
+      ],
+      "variants": [
+        {
+          "id": "x1.0",
+          "label": "PP-LCNet x1.0",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 410426585,
+          "companions": [],
+          "repository": "PaddlePaddle/PP-LCNet_x1_0_textline_ori_safetensors",
+          "revision": "9f1b0e272ba4e5d89aef7cf52998c6646862c5a7",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 652,
+              "gitOid": "e2a1b55186be391cd68670e7c915f375f4c6ae0c"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 6759480,
+              "sha256": "e7d580a52aeeff4ee4f03f2ccfe897194e2fc9c8b18ff65ab0d4e46f868a5373"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 783,
+              "gitOid": "c014f5749d7aba44b6d04cc79194e10d19dfaccf"
+            }
+          ]
+        },
+        {
+          "id": "x0.25",
+          "label": "PP-LCNet x0.25",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": false,
+          "memoryBytes": 403804297,
+          "companions": [],
+          "repository": "PaddlePaddle/PP-LCNet_x0_25_textline_ori_safetensors",
+          "revision": "1e6737131dedda1e87f7c01de171c20e81789c49",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 653,
+              "gitOid": "3c0d7f826d6a5e670e86995889cd9a2b66dbb19b"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 1000968,
+              "sha256": "a8c88d333e4dce56fb34dff926040d73757d75fe6c794e1a327ce56adccf8984"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 783,
+              "gitOid": "c014f5749d7aba44b6d04cc79194e10d19dfaccf"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "labels equal and logits within 7e-6 (relative to the largest) of transformers on upright and upside-down text lines (CPU)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "0 / 180 degree classifier for cropped text lines (80 x 160 input); as an image classifier on its own, or the text-line-orientation companion of a PP-OCR page model",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "repositories": "PaddlePaddle/PP-LCNet_x1_0_textline_ori_safetensors, PP-LCNet_x0_25_textline_ori_safetensors",
+            "task": "text-line orientation (0 / 180 degrees)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pp-ocrv5-server",
+      "name": "PP-OCRv5 server (detection \u002B recognition)",
+      "kind": "ocr",
+      "family": "PP-OCR",
+      "architecture": "pp_ocr_det",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Baidu (PaddlePaddle)",
+        "countryOfOrigin": "CN",
+        "url": "https://github.com/PaddlePaddle/PaddleOCR"
+      },
+      "tags": [
+        "vision",
+        "ocr"
+      ],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 600955278,
+          "companions": [
+            "recognizer"
+          ],
+          "repository": "PaddlePaddle/PP-OCRv5_server_det_safetensors",
+          "revision": "cbea9f3c3254c6ff7b0016cfbf90549e1ad4c5bb",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1591,
+              "gitOid": "2f6174b9a274bb5962772e0e89ea644feced5288"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 87994336,
+              "sha256": "06e7a44aa5c4146531e88703140e0f7329910b92f84f8bf2756bfd37cec5cb0a"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 812,
+              "gitOid": "c9f9f47091a5f6191111cd95d8d9c713bca96219"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "recognizer",
+          "role": "text-recognizer",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "label": "PP-OCRv5 server recognizer",
+          "repository": "PaddlePaddle/PP-OCRv5_server_rec_safetensors",
+          "revision": "542979d7cc3791732bb12af35313a6840952d79f",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 768,
+              "gitOid": "3eb42b76c9da799d4b5db185c7eae98ea49109dc"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 84442268,
+              "sha256": "da94c5dd42c88b00c44081942b157bee8eda9ccd0481dbd0af3824f6c241aa91"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 202967,
+              "gitOid": "1215557fcbe5e8b7d5967a7a3433120c95fe950c"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "transformers",
+        "summary": "page OCR on a synthetic page: same lines and texts as transformers\u0027 detector \u002B model-card crop \u002B recognizer pipeline; detector probability map within 5e-5, recognizer CTC ids equal and probabilities within 5e-5 (CPU)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "page OCR: DB text detection on HGNetV2 with the LKPAN neck and PFHead (boxes per line, reading order) and the HGNetV2 SVTR / CTC recognizer (18383 characters: Chinese, English, Japanese, digits, symbols) through ITextRecognizer (TextRecognition.Regions with boxes and confidence); larger and more accurate than the mobile pair",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "repositories": "PaddlePaddle/PP-OCRv5_server_det_safetensors \u002B PP-OCRv5_server_rec_safetensors (\u0060text-recognizer\u0060 auxiliary)",
+            "task": "page OCR (text lines with boxes)"
           }
         }
       ]
