@@ -62,6 +62,15 @@ public sealed record TokenizerData
     /// <summary>WordPiece: strip accents (default: same as <see cref="Lowercase"/>).</summary>
     public bool? StripAccents { get; init; }
 
+    /// <summary>
+    /// Ids of special / added tokens that absorb the whitespace to their left when matched in text (<see cref="CanonicalKeys.TokenizerLstripIds"/>),
+    /// or <see langword="null"/> for none.
+    /// </summary>
+    public int[]? LstripIds { get; init; }
+
+    /// <summary>Ids of special / added tokens that absorb the whitespace to their right (<see cref="CanonicalKeys.TokenizerRstripIds"/>), or <see langword="null"/> for none.</summary>
+    public int[]? RstripIds { get; init; }
+
     /// <summary>Id of the beginning-of-sequence token, if any.</summary>
     public int? BosId { get; init; }
 
@@ -162,6 +171,8 @@ public sealed record TokenizerData
             UnicodeNormalization = TokenizerMetadataReader.GetString(md, CanonicalKeys.TokenizerUnicodeNormalization),
             SplitPunctuation = TokenizerMetadataReader.GetBool(md, CanonicalKeys.TokenizerSplitPunctuation),
             StripAccents = TokenizerMetadataReader.GetBool(md, CanonicalKeys.TokenizerStripAccents),
+            LstripIds = TokenizerMetadataReader.GetIntArray(md, CanonicalKeys.TokenizerLstripIds),
+            RstripIds = TokenizerMetadataReader.GetIntArray(md, CanonicalKeys.TokenizerRstripIds),
             BosId = TokenizerMetadataReader.GetInt(md, CanonicalKeys.TokenizerBosId),
             EosId = eos,
             EosIds = eosIds.ToArray(),
