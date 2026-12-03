@@ -38,7 +38,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   counts; `BenchTests.MatMulPrefill` runs on both providers (`bench/results/s139/mb.sh`).
   Outside the GEMM fetch paths (#189) the matvecs (`MV`), gemm_kq (`KQ`), the skinny GEMM (`SK`), mmvq (`MQ`) and attention K / V loads
   (`ATT`) have aligned forms (`MV_U4` / `MQ_F4` / ... in common.slang, macro `SL_A16_<family>`). The lowering sets MQ and MV on devices with
-  `aligned_vector_loads` (Vulkan on Blackwell and Ada, #517 / #626, benchmarks §287 / §379): Q4_K_M steps of 1-8 rows -3 to -30 %; SK for E4M3
+  `aligned_vector_loads` (Vulkan on Blackwell and Ada, #517 / #626, benchmarks §287 / §380): Q4_K_M steps of 1-8 rows -3 to -30 %; SK for E4M3
   weights only with `aligned_skinny_loads` (Blackwell; the RTX 4090 loses 0.4-1.8 %). SK loses 2 % on Q8_0, KQ / ATT gain nothing. `SHARPLIGHT_ALIGNED_LOADS=MV,MQ,...` (SPIR-V / Metal only) replaces that choice, `0` turns all off.
   Check with `AlignedLoadKernelCodeTests` (no device). New such loads must be provably 16-byte aligned
   (common.slang lists what guarantees each): a wrong declaration gives wrong results on NVIDIA Vulkan. CUDA reading the address as a vector is not enough,

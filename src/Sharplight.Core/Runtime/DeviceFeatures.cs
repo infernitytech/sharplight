@@ -75,7 +75,7 @@ public static class DeviceFeatures
     public const string AlignedVectorLoads = "aligned_vector_loads";
     /// <summary>
     /// With <see cref="AlignedVectorLoads"/>: the E4M3 skinny GEMM declares the 16 bytes too, measured to gain on NVIDIA Blackwell on Vulkan
-    /// (#517, benchmarks §287) and to lose 0.4-1.8 % on the RTX 4090 (#626, benchmarks §379).
+    /// (#517, benchmarks §287) and to lose 0.4-1.8 % on the RTX 4090 (#626, benchmarks §380).
     /// </summary>
     public const string AlignedSkinnyLoads = "aligned_skinny_loads";
     /// <summary>

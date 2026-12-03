@@ -1,5 +1,5 @@
 #!/bin/bash
-# benchmarks §379 (#626): §287's per-family A/B on the RTX 4090 (Vulkan), from the repository root after building bench/BatchBench.
+# benchmarks §380 (#626): §287's per-family A/B on the RTX 4090 (Vulkan), from the repository root after building bench/BatchBench.
 # Vulkan index 0 is CUDA GPU 0 on fedora-ws (check the `device:` line). ab/: ARMS="off MV MQ SK"; new/: ARMS="off NEW" ./run.sh new (after #626).
 export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/nvidia_icd.x86_64.json SHARPLIGHT_VK_DEVICES=${SHARPLIGHT_VK_DEVICES:-0}
 export ARMS=${ARMS:-off MV MQ SK}

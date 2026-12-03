@@ -1,0 +1,22 @@
+device: cuda:0 NVIDIA GeForce RTX 5090 (DiscreteGpu, 32110 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 151936, device sampling: True, KV paged 4096 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 20 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 1+0: 20.5 ms; recorded True replayed False record 8.2 submit 0.0 wait 1.0 gpu 10.2
+[run 2] 1+0: 10.6 ms; recorded False replayed True record 0.0 submit 6.3 wait 4.2 gpu 4.4
+[run 3] 1+0: 4.4 ms; recorded False replayed True record 0.0 submit 0.0 wait 4.3 gpu 4.3
+[run 4] 1+0: 4.4 ms; recorded False replayed True record 0.0 submit 0.1 wait 4.3 gpu 4.3
+| 1 | 0 (0) | 20.5 | 689 / 0 | 4.35 / 4.35, 4.29; mean 4.36 ± 0.01 |  |
+[first] 16+0: 9.3 ms; recorded True replayed False record 7.0 submit 0.0 wait 2.1 gpu 9.2
+[run 2] 16+0: 9.7 ms; recorded False replayed True record 0.0 submit 5.2 wait 4.4 gpu 4.6
+[run 3] 16+0: 4.6 ms; recorded False replayed True record 0.0 submit 0.0 wait 4.5 gpu 4.6
+[run 4] 16+0: 4.6 ms; recorded False replayed True record 0.0 submit 0.0 wait 4.5 gpu 4.6
+| 16 | 0 (0) | 9.3 | 582 / 0 | 4.61 / 4.63, 4.56; mean 4.63 ± 0.01 |  |
+[first] 64+0: 10.6 ms; recorded True replayed False record 7.1 submit 1.1 wait 2.2 gpu 10.4
+[run 2] 64+0: 10.8 ms; recorded False replayed True record 0.0 submit 5.2 wait 5.5 gpu 5.7
+[run 3] 64+0: 5.8 ms; recorded False replayed True record 0.0 submit 0.0 wait 5.7 gpu 5.7
+[run 4] 64+0: 5.8 ms; recorded False replayed True record 0.0 submit 0.0 wait 5.7 gpu 5.7
+| 64 | 0 (0) | 10.6 | 547 / 0 | 5.76 / 5.78, 5.69; mean 5.97 ± 0.88 |  |
