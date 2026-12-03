@@ -16602,6 +16602,84 @@
       ]
     },
     {
+      "id": "kyutai-tts-0.75b-en-public",
+      "name": "Kyutai TTS 0.75B (English, public)",
+      "kind": "speech-synthesis",
+      "family": "Kyutai TTS",
+      "architecture": "moshi",
+      "level": "verified",
+      "license": "cc-by-4.0",
+      "gated": false,
+      "publisher": {
+        "name": "Kyutai",
+        "countryOfOrigin": "FR",
+        "url": "https://kyutai.org"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 2639041012,
+          "companions": [],
+          "repository": "kyutai/tts-0.75b-en-public",
+          "revision": "816a8498066d454249a08d10ed614bda5276be0e",
+          "include": [
+            "config.json",
+            "dsm_tts_d6ef30c7@1000.safetensors",
+            "tokenizer-e351c8d8-checkpoint125.safetensors",
+            "tokenizer_spm_8k_en_fr_audio.model"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1549,
+              "gitOid": "4c22d6682d77215de37139c3efbf934bdbcad061"
+            },
+            {
+              "path": "dsm_tts_d6ef30c7@1000.safetensors",
+              "size": 1560040168,
+              "sha256": "ee4342f0fd9bd244a1d540993beadaf02dcb8116b376fa91b28f4b2568f3f571"
+            },
+            {
+              "path": "tokenizer-e351c8d8-checkpoint125.safetensors",
+              "size": 384644900,
+              "sha256": "09b782f0629851a271227fb9d36db65c041790365f11bbe5d3d59369cf863f50"
+            },
+            {
+              "path": "tokenizer_spm_8k_en_fr_audio.model",
+              "size": 120378,
+              "sha256": "cd87dd5d17169151782ac700280ec057e5d658a9afbe238a048ea5ff318cce69"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "moshi package 0.2.13 (CPU, f32, seed 0, cfg 2)",
+        "summary": "with whisper.cpp\u0027s jfk.wav as the audio-prefix voice, teacher forced over 206 steps: prefix codes 0 of 2176 differ; the input tokens of both CFG branches, depformer inputs, frames, end step and transcript identical; text logits relative RMS 7.8e-5 (conditioned) / 3.1e-5 (null branch), temporal output 2.9e-4 / 1.7e-4, guided depformer logits 2.3e-4; Mimi decode of the frames vs the package\u0027s streamed audio 2.2e-2 (windowed decoder with 128 frames of context); tiny random model in the release\u0027s layout within 1.1e-3, its Mimi decode 2.3e-6; voice by path = by recording, saved voice = recording, .slm round trip identical",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "No built-in voices: the voice is an audio prefix, a recording (SpeechSynthesisOptions.ReferenceAudio, a WAV path in Voice) Mimi-encoded as the start of the audio stream that the model continues (at most 20 s), or a saved voice (IVoiceCloner, VoiceLibrary); without one the model speaks in a voice of its own. Real classifier-free guidance (GuidanceScale, default 2, 1 = off). English only. The distilled kyutai/tts-1.6b-en_fr (voice embeddings, English and French) is not yet verified.",
+      "doc": [
+        {
+          "section": "3",
+          "cells": {
+            "repositories": "kyutai/tts-0.75b-en-public",
+            "formats": "safetensors folder (moshi package layout), \u0060.slm\u0060"
+          }
+        }
+      ]
+    },
+    {
       "id": "moshiko",
       "name": "Moshi (Moshiko, male voice)",
       "kind": "speech-to-speech",
