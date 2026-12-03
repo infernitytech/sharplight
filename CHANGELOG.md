@@ -10,6 +10,12 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Qwen2.5-Omni talker (#1028, docs/model-support.md section 45.4): a release folder's `talker.*` opens from the path `<folder>/talker`
+  (`Qwen25OmniTalkerImporter`, format `qwen25-omni-talker`) as `qwen25_omni_talker`; `Qwen25OmniTalker` turns the thinker's hidden states and input
+  embeddings into the codec codes token2wav (#870) decodes (teacher-forced and greedy codes equal to transformers). `TorchCheckpointFile` also returns
+  the integers stored beside the tensors (`Integers`), and `PackageTools.Convert` accepts a path an importer claims without a file of its own.
+  Not yet wired into chat speech output (#1029).
+
 MiniCPM-o 2.6 speech decoder (#995, docs/model-support.md section 12.7): the checkpoint's `tts.*` tensors (ChatTTS decoder: Llama, four codebooks,
   DVAE) with the release's Vocos import from their own folder (`tools/fetch_minicpmo26_tts.py`) as `minicpmo_chattts`; `MiniCpmoChatTts` turns the
   ChatTTS-tokenized text and the LLM's hidden state at `<|spk|>` into 24 kHz audio (greedy codes, mel and audio equal to openbmb's remote code). HF

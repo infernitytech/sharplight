@@ -22,7 +22,8 @@ public sealed class PackageTools(ModelLoader loader)
     /// Opens <paramref name="sourcePath"/> (plus auxiliary sources such as a vision projector), builds the model and writes it as a package;
     /// the precompiled artifact sets of a package source are kept unless <see cref="PackageWriteOptions.KeepArtifacts"/> is off.
     /// </summary>
-    /// <param name="sourcePath">A model file or directory any registered importer can open.</param>
+    /// <param name="sourcePath">A model file or directory any registered importer can open (or a path an importer claims without a file of its own, such as
+    /// a Qwen2.5-Omni release folder's <c>talker</c>).</param>
     /// <param name="destinationPath">The package to write; replaced atomically.</param>
     /// <param name="options">Build options, or <see langword="null"/> for the defaults.</param>
     /// <param name="auxiliary">Auxiliary files by role (e.g. <see cref="Vision.AuxiliaryRoles.Mmproj"/>), or <see langword="null"/>.</param>
@@ -34,7 +35,7 @@ public sealed class PackageTools(ModelLoader loader)
     public ConversionResult Convert(string sourcePath, string destinationPath, ConversionOptions? options = null,
         IEnumerable<KeyValuePair<string, string>>? auxiliary = null, IProgress<PackageProgress>? progress = null, CancellationToken cancellationToken = default)
     {
-        if (!File.Exists(sourcePath) && !Directory.Exists(sourcePath))
+        if (!File.Exists(sourcePath) && !Directory.Exists(sourcePath) && !loader.Importers.TryFind(sourcePath, out _))
         {
             throw new FileNotFoundException($"Source '{sourcePath}' does not exist.", sourcePath);
         }

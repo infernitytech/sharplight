@@ -300,7 +300,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `<|AUDIO|>` rows that `AudioPrompts.WithVideoAudio` fills, and transformers' chunking can split a slice (`ImageMedia` sub-ranges). Reference
   `qwen25_omni_reference.py ref ... --video-frames N [--audio-in-video]` (fedora-ws `~/venvs/ppocr`), artifact `models/tiny-random-qwen2_5-omni-issue-964.tar.gz`.
   Its token2wav (#870, section 45.2): open the release folder's `spk_dict.pt` (`Qwen25OmniToken2WavImporter`) → decode-only `IAudioCodec` `Qwen25OmniToken2Wav`
-  (DiT flow + BigVGAN; voices from `spk_dict.pt`, whose `bos_token` ints the importer does not read yet). References `tests/Sharplight.TextToSpeech.Tests/tools/make_qwen25_omni_token2wav_reference.py`
+  (DiT flow + BigVGAN; voices from `spk_dict.pt`). Its talker (#1028, section 45.4): `<folder>/talker` (a path that need not exist;
+  `Qwen25OmniTalkerImporter`, `PackageTools.Convert` accepts it) → `Qwen25OmniTalker` (Qwen2 decoder with `decoder.embedding_input`, projection and codec
+  embedding on the host; `spk_dict.pt`'s `bos_token` ints via `TorchCheckpointFile.Integers`). Its reference (`make_..._reference.py talker`) must restore
+  the attention mask transformers 5.x `generate` drops: without it the talker's forward skips `get_rope_index` and the `codec_pad` / `codec_bos` additions. References `tests/Sharplight.TextToSpeech.Tests/tools/make_qwen25_omni_token2wav_reference.py`
   (`~/venvs/diffusers`; `make-tiny` writes `tiny-random-qwen2_5-omni-speech`), artifacts `models/tiny-random-qwen2_5-omni-speech-issue-870.tar.gz` / `refs/qwen25-omni-3b-token2wav-refs-issue-870.tar.gz`.
   openbmb's remote code pieces run without loading the model (`tests/Sharplight.Families.Tests/tools/minicpmo_audio_remote_check.py` execs the classes).
 
