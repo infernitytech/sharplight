@@ -63,6 +63,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
 - Largest buffer (#758 / #766, docs/macos.md "Weight splitting under a largest buffer"): weights, the activation arena and Metal's wrapped mapped-file
   runs are each one buffer of at most `IComputeDevice.LargestWeightBuffer`; weights split at placement, automatic rows per pass shrink to fit the arena
   (below the 512-row floor pass `--batch`), `MappedWeightRuns.Plan` caps runs. Emulate a phone with `SHARPLIGHT_LIMIT_MAX_ALLOCATION`.
+- Automatic rows per pass (#1262, docs/benchmarks.md §364): Metal on unified memory reports `DeviceInfo.PreferredPrefillRows` 512
+  (`MetalDeviceProperties.UnifiedMemoryPrefillRows`); from 3B up, 2048-row passes prefill 5-18 % slower per token on the M6 and hold
+  0.2-0.65 GB more. Re-measure with `sharplight <gguf> --bench 2048 --batch 512|1024|2048` before changing it.
 
 - macOS native heap (#809, docs/c-api.md "Native heap (macOS, #809)"): macOS 27's xzone malloc ignores `malloc_zone_pressure_relief` (`NativeHeap.Trim`
   is a no-op there) and keeps freed memory in the footprint until system pressure; only `MallocSpaceEfficient=1` in the process environment at start

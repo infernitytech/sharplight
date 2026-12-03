@@ -36955,3 +36955,42 @@ Accuracy is unchanged:
 
 Measured with a throw-away test that loads the model on the CPU and times `CompileComponent(VisionEncoder, SemanticSegmentGraph).Run` (the
 "before" arm swaps main's `DinatBackbone.cs` into the same build).
+
+## 364. Rows per pass on Metal by measured benefit (#1262, follow-up of #1153): the automatic choice stays at 512 rows on unified memory — Gemma 4 12B QAT Q4_0 server (ctx 8192, 2 slots, q8_0 KV) footprint 1,753-1,760 → 1,109-1,112 MB, resident 8,068 → 7,424 MiB; 2,000-token prompt 3.93 → 3.59 s (Apple M6, Metal) (2026-12-03)
+
+Issue #1262. Mac mini (Apple M6, 16 GB), Metal, branch issue-1262 on main dee462413. After #1153's activation estimate, the automatic rows per
+pass (`LlmModel.BatchTokens`, `MaxBatchTokens` 0) went from 512 to 2048 on 16 GB Macs: "it fits". On the customer's M1 Pro that held
+0.68 GB more on the GPU for no gain. Larger passes do not pay on Apple GPUs: per-token prefill peaks at 512 rows for every model from 3B up.
+
+**Prefill per row count.** `sharplight <model> --bench N --ctx N+256 --batch B`, best of 5 per process, two processes per cell (the second
+shown; the first differs by ≤ 1 %). Footprint is `/usr/bin/time -l`'s peak memory footprint. Weights are mapped in place, so it counts
+caches, activations and kernels.
+
+| model (Q4_K_M unless noted) | pp512 at 512 rows | 2048-token prompt in passes of 512 / 1024 / 2048 rows (tok/s) | peak footprint 512 / 1024 / 2048 (MiB) |
+| --- | --- | --- | --- |
+| Gemma 3 1B | 5,841 | 5,633 / 6,021 / 6,060 | 641 / 741 / 853 |
+| Llama-3.2-3B | 1,855 | **1,760** / 1,747 / 1,587 | 1,095 / 1,186 / 1,329 |
+| Qwen3-4B | 1,412 | **1,256** / 1,245 / 1,189 | 652 / 746 / 919 |
+| Llama-3.1-8B | 784 | **722** / 717 / 675 | 1,607 / 1,715 / 1,954 |
+| Gemma 4 12B QAT Q4_0 | 584 | **553** / 539 / 455 | 1,192 / 1,358 / 1,610 |
+
+Only the 1B model gains from larger passes (+7 % at 1024 rows). It prefills a 2,048-token prompt in 0.36 s either way. From 3B up, 2048
+rows are 5-18 % slower per token than 512, which matches the customer's M1 Pro (Gemma 4 12B pp2048 slower per token than pp512).
+
+**Change.** `DeviceInfo.PreferredPrefillRows` is the rows per pass beyond which a device's prompt passes stop paying (0 = no preference).
+`LlmModel.ResolveBatchTokens` caps the automatic choice at the smallest preference of the placement's devices, still at least 512 and a
+prefix model's `PrefixPassRows`. It then halves as before when the footprint or the arena does not fit. Metal reports 512 on unified memory
+(`MetalDeviceProperties.UnifiedMemoryPrefillRows`, live and profile devices alike). Discrete GPUs, CUDA, Vulkan and phones report none
+and keep the largest that fits, so #1153's phone fix stands (`PhoneAllocationLimitTests`: Adreno profile still at 2048). An explicit
+`MaxBatchTokens` / `--batch` is taken as given. Experts on disk keep the largest pass (§144).
+
+**Customer setup.** `sharplight serve gemma-4-12b-it-qat-q4_0.gguf --ctx 8192 --slots 2 --kv-type q8_0`. Footprint is `top`'s MEM;
+"resident" is `/v1/models` `resident_bytes`.
+
+| rows per pass | after load | after a 320-token prompt (time) | after a 2,000-token prompt (time) | resident |
+| --- | --- | --- | --- | --- |
+| 2048 (main's automatic choice; `--batch 2048`) | 1,721 MB | 1,760 MB (1.06 s) | 1,753 MB (3.93 s) | 8,068 MiB |
+| automatic, #1262 (log: "512 (automatic, 11099 MiB available, largest buffer 9093.13 MiB, device preference 512)") | 1,073 MB | 1,109 MB (1.07 s) | 1,112 MB (3.59 s) | 7,424 MiB |
+
+That is −644 MiB resident and −650 MB footprint, the customer's 0.68 GB / 650 MB. Short prompts take the same time; the 2,000-token prompt
+is 9 % faster.
