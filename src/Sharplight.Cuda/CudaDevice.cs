@@ -419,10 +419,10 @@ internal sealed unsafe class CudaDevice : IComputeDevice
             throw;
         }
 
-        if (DiagnosticSwitches.LoadTiming)
+        if (DiagnosticSwitches.TimingLog(options) is { } timingLog)
         {
             var (nvrtcKernels, nvrtcTime) = NvrtcTranslator.Statistics;
-            Console.Error.WriteLine($"[load] kernels segment {segment.Index}: waited {waitTimer.ElapsedMilliseconds} ms for {kernels.Count} kernels; slang {SlangCompiler.Statistics}; nvrtc {nvrtcKernels} kernels {nvrtcTime.TotalMilliseconds:F0} ms; {CubinsLinked} linked, {CubinsFromCache} cubins cached, {(double)KernelLoadTicks / Stopwatch.Frequency * 1000:F0} ms summed");
+            timingLog($"[load] kernels segment {segment.Index}: waited {waitTimer.ElapsedMilliseconds} ms for {kernels.Count} kernels; slang {SlangCompiler.Statistics}; nvrtc {nvrtcKernels} kernels {nvrtcTime.TotalMilliseconds:F0} ms; {CubinsLinked} linked, {CubinsFromCache} cubins cached, {(double)KernelLoadTicks / Stopwatch.Frequency * 1000:F0} ms summed");
         }
 
         return compiled;
