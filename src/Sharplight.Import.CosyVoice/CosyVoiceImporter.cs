@@ -189,7 +189,8 @@ internal sealed partial class CosyVoiceImporter : IModelImporter
         }
     }
 
-    private static void MapOnnx(string file, string prefix, Func<string, string> rename, Dictionary<string, WeightInfo> weights, List<IDisposable> owned)
+    /// <summary>Adds the parameters of an ONNX export of the S3 tokenizer or CAM++ under <paramref name="prefix"/> (renamed by <paramref name="rename"/>).</summary>
+    internal static void MapOnnx(string file, string prefix, Func<string, string> rename, Dictionary<string, WeightInfo> weights, List<IDisposable> owned)
     {
         var source = OnnxImporter.Open(file);
         owned.AddRange(source.OwnedResources);
@@ -201,7 +202,7 @@ internal sealed partial class CosyVoiceImporter : IModelImporter
     }
 
     // The S3 tokenizer v3's module names in the layout of the S3 tokenizer graph (s3tokenizer's S3TokenizerV3: encoder.*, quantizer._codebook.*).
-    private static string SpeechTokenizerName(string name)
+    internal static string SpeechTokenizerName(string name)
         => name.StartsWith("quantizer.project_in.", StringComparison.Ordinal)
             ? "quantizer._codebook.project_down." + name["quantizer.project_in.".Length..]
             : "encoder." + name;
