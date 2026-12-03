@@ -1574,6 +1574,8 @@ once as its copy. LLM files of other formats (Gemma 4 12B QAT Q4_0) are read in 
   per mapping into runs of consecutive weights (joined across gaps up to 256 KiB, so a layer's norms join its matrices, while a repacked
   matrix splits the run); runs under 1 MiB are copied instead of wrapped. `MetalDevice.TryWrapMapping` wraps a run's pages once per
   device and reuses a wrapped range that already holds a weight (the encoder / decoder / joint graphs of one file share them).
+  Only weights whose first byte is 16-byte aligned are read in place (#1344): the kernels' 16-byte vector loads need it, and safetensors
+  files do not align their tensors; misaligned weights are copied.
   `SHARPLIGHT_LOAD_TIMING=1` prints `[load] mapping range wrapped: N MB at offset of size`. The file pages of repacked weights stay
   ordinary page cache (clean, reclaimable, not wired); nothing needs releasing.
 - **The repack stays.** It pays off on the M6: Whisper large-v3-turbo Q8_0, jfk.wav, 0.43 s per window with it against 0.62 s with

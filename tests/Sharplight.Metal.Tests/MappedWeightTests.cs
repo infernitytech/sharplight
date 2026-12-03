@@ -115,6 +115,134 @@ public sealed unsafe class MappedWeightTests
         Assert.Single(MappedWeightRuns.Plan([a, b, c, d]).Values.Distinct());
     }
 
+    /// <summary>
+    /// Weights whose first byte is not 16-byte aligned (safetensors files align nothing: a 2-byte bf16 scalar shifts every tensor behind
+    /// it) are copied, not wrapped (#1344): the kernels' vector loads read them wrong in place.
+    /// </summary>
+    [Fact]
+    public void MisalignedWeightsAreNotPlannedInPlace()
+    {
+        const long MiB = 1 << 20;
+        var aligned = Weight("aligned", 0, 4 * MiB);
+        var twoBytes = Weight("twoBytes", (4 * MiB) + 16 + 2, 4 * MiB);
+        var eightBytes = Weight("eightBytes", (8 * MiB) + 64 + 8, 4 * MiB);
+        var sixteenBytes = Weight("sixteenBytes", (12 * MiB) + 128 + 16, 4 * MiB);
+
+        var runs = MappedWeightRuns.Plan([aligned, twoBytes, eightBytes, sixteenBytes]);
+
+        Assert.Equal([aligned, sixteenBytes], runs.Keys.OrderBy(b => b.Id));
+        Assert.Null(MappedWeightRuns.InPlace(twoBytes));
+        Assert.Null(MappedWeightRuns.InPlace(eightBytes));
+    }
+
+    /// <summary>
+    /// A mapped file laid out like an unaligned safetensors checkpoint (#1344, unsloth/gemma-4-E4B-it-NVFP4 gave garbage on Metal): bf16 and
+    /// f32 matrices at offsets 2, 4 and 6 bytes past a 16-byte boundary give the results of copies of the same bytes, bit for bit, at a
+    /// matvec and a prompt-sized row count; only the aligned matrix is wrapped.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(64)]
+    public void MisalignedWeightsOfAMappedFileGiveTheCopiesResults(int rows)
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
+        var metal = new MetalProvider();
+        Assert.SkipUnless(metal.CheckAvailability().IsAvailable, "No usable Metal device.");
+
+        const int K = 1024;
+        (string Name, DataType Type, int Seed)[] specs =
+            [("aligned", DataType.F32, 11), ("bf16_2", DataType.BF16, 12), ("f32_4", DataType.F32, 13), ("bf16_6", DataType.BF16, 14)];
+        var data = specs.Select(w => Rnd.WeightBytes(w.Type, (long)K * K, w.Seed, 0.05f)).ToArray();
+        var offsets = new long[specs.Length];
+        long end = 0;
+        for (int i = 0; i < specs.Length; i++)
+        {
+            long misalign = i * 2;
+            offsets[i] = ((end + 4095) / 4096 * 4096) + 32 + misalign;
+            end = offsets[i] + data[i].Length;
+        }
+
+        Assert.Equal([0L, 2L, 4L, 6L], offsets.Select(o => o % 16));
+        long fileBytes = end;
+        string path = Path.Combine(Path.GetTempPath(), $"sharplight-misaligned-weights-{Environment.ProcessId}-{Guid.NewGuid():N}.bin");
+        try
+        {
+            using (var stream = File.Create(path))
+            {
+                for (int i = 0; i < specs.Length; i++)
+                {
+                    stream.Position = offsets[i];
+                    stream.Write(data[i]);
+                }
+            }
+
+            using var file = MemoryMappedFile.CreateFromFile(path, FileMode.Open, null, 0, MemoryMappedFileAccess.Read);
+            using var view = file.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
+            byte* mapping = null;
+            view.SafeMemoryMappedViewHandle.AcquirePointer(ref mapping);
+            try
+            {
+                mapping += view.PointerOffset;
+                Assert.Equal(0, (long)mapping % 4096);
+                using var device = metal.OpenDevice(metal.GetDevices()[0]);
+                var mapped = Run(device, (offset, bytes) => new MappedSource(mapping, fileBytes, offset, bytes), out long wrapped);
+                var copied = Run(device, (offset, bytes) => new MemSource(new ReadOnlySpan<byte>(mapping + offset, (int)bytes).ToArray(), zeroCopy: false), out long none);
+
+                for (int i = 0; i < specs.Length; i++)
+                {
+                    Assert.True(copied[i].SequenceEqual(mapped[i]), $"{specs[i].Name} (offset {offsets[i]}): mapped results differ from the copy's.");
+                }
+
+                long page = Environment.SystemPageSize;
+                Assert.Equal(0, none);
+                Assert.InRange(wrapped, data[0].Length, data[0].Length + (2 * page));
+            }
+            finally
+            {
+                view.SafeMemoryMappedViewHandle.ReleasePointer();
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+
+        float[][] Run(IComputeDevice device, Func<long, long, IWeightSource> source, out long wrappedBytes)
+        {
+            var tg = new TG("misaligned");
+            for (int i = 0; i < specs.Length; i++)
+            {
+                tg.Weights[specs[i].Name] = new() { Name = specs[i].Name, Type = specs[i].Type, Shape = new Shape(K, K), Source = source(offsets[i], data[i].Length) };
+            }
+
+            var x = tg.InF("x", TG.T, K);
+            foreach (var w in specs)
+            {
+                tg.B.Output(w.Name, tg.B.MatMul(x, tg.B.Weight(w.Name)));
+            }
+
+            var graph = tg.B.Build();
+            using var model = CompiledModel.Compile(graph, new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = device }],
+                Compile = new CompileOptions { MaxTokens = 64, ContextLength = 64 },
+                DeviceReserveBytes = 0,
+            });
+            wrappedBytes = ((MetalDevice)device).WrappedMappingBytes;
+            float[] input = [.. Enumerable.Range(0, rows * K).Select(i => MathF.Sin(i * 0.37f))];
+            model.SetInput(graph.Inputs[0], MemoryMarshal.AsBytes(input.AsSpan()));
+            var parameters = new RunParameters();
+            parameters.Symbols["T"] = rows;
+            model.Run(parameters);
+            return [.. specs.Select(w =>
+            {
+                var y = new float[rows * K];
+                model.GetOutput<float>(w.Name, y);
+                return y;
+            })];
+        }
+    }
+
     [Fact]
     public void RepackedWeightsOfAMappedFileAreNotWrapped()
     {
