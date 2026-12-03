@@ -45,10 +45,7 @@ internal static class VoiceApi
     /// The library a chat model's own voice speaks saved voices from (<see cref="Llm.Serving.Chat.IChatSpeechOutput.BeginAnswerAsync"/>): the request's own
     /// (<see cref="RequestLibrary"/>), an empty one when the request has saved voices off (built-in voices only, #1225), else <see langword="null"/> (the model's).
     /// </summary>
-    public static VoiceLibrary? OwnVoiceLibrary(HttpContext http) => SavedVoicesDisabled(http) ? s_noSavedVoices : RequestLibrary(http);
-
-    // Never created: lists no voice and holds none (nothing saves to it; the routes are 404 with saved voices off).
-    private static readonly VoiceLibrary s_noSavedVoices = new(Path.Combine(Path.GetTempPath(), "sharplight-no-saved-voices-" + Guid.NewGuid().ToString("N")));
+    public static VoiceLibrary? OwnVoiceLibrary(HttpContext http) => SavedVoicesDisabled(http) ? VoiceLibrary.Empty : RequestLibrary(http);
 
     /// <summary>
     /// <paramref name="voice"/> as a saved voice profile when <paramref name="synthesizer"/> clones voices, has no voice of that name and the library holds one of its
