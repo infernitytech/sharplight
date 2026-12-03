@@ -41,6 +41,11 @@ internal sealed unsafe class PhysicalDeviceInfo
     public bool PipelineBinaries { get; }
     /// <summary>The driver prefers its internal cache over application-managed pipeline binaries (pipelineBinaryPrefersInternalCache).</summary>
     public bool PrefersInternalPipelineCache { get; }
+    /// <summary>
+    /// The driver's internal pipeline cache can be turned off at device creation (pipelineBinaryInternalCacheControl), which the device
+    /// does while its own device code persists the pipelines (#1324).
+    /// </summary>
+    public bool PipelineBinaryInternalCacheControl { get; }
     public uint SubgroupSize { get; }
     public uint MinSubgroupSize { get; }
     public uint MaxSubgroupSize { get; }
@@ -420,7 +425,7 @@ internal sealed unsafe class PhysicalDeviceInfo
         DeviceLocalBytes = local;
         DeviceLocalHeap = heap;
         MemoryBudgetExt = Extensions.Contains("VK_EXT_memory_budget");
-        (PipelineBinaries, PrefersInternalPipelineCache) = DetectPipelineBinaries(api, pd);
+        (PipelineBinaries, PrefersInternalPipelineCache, PipelineBinaryInternalCacheControl) = DetectPipelineBinaries(api, pd);
         var driver = new VkPhysicalDeviceDriverProperties();
         var driverProperties = new VkPhysicalDeviceProperties2 { pNext = &driver };
         api.vkGetPhysicalDeviceProperties2(pd, &driverProperties);
@@ -435,13 +440,16 @@ internal sealed unsafe class PhysicalDeviceInfo
         }
     }
 
-    /// <summary>Whether VK_KHR_pipeline_binary is usable (extension, maintenance5 and the pipelineBinaries feature) and whether the driver prefers its internal cache.</summary>
-    private (bool Supported, bool PrefersInternalCache) DetectPipelineBinaries(VkInstanceApi api, VkPhysicalDevice pd)
+    /// <summary>
+    /// Whether VK_KHR_pipeline_binary is usable (extension, maintenance5 and the pipelineBinaries feature), whether the driver prefers its
+    /// internal cache and whether that cache can be turned off.
+    /// </summary>
+    private (bool Supported, bool PrefersInternalCache, bool InternalCacheControl) DetectPipelineBinaries(VkInstanceApi api, VkPhysicalDevice pd)
     {
         bool maintenance5 = ApiVersion >= VkVersion.Version_1_4 || Extensions.Contains("VK_KHR_maintenance5");
         if (!Extensions.Contains("VK_KHR_pipeline_binary") || !maintenance5)
         {
-            return (false, false);
+            return (false, false, false);
         }
 
         var binaryFeatures = new VkPhysicalDevicePipelineBinaryFeaturesKHR();
@@ -451,7 +459,8 @@ internal sealed unsafe class PhysicalDeviceInfo
         var binaryProperties = new VkPhysicalDevicePipelineBinaryPropertiesKHR();
         var properties = new VkPhysicalDeviceProperties2 { pNext = &binaryProperties };
         api.vkGetPhysicalDeviceProperties2(pd, &properties);
-        return (binaryFeatures.pipelineBinaries && maintenance5Features.maintenance5, binaryProperties.pipelineBinaryPrefersInternalCache);
+        return (binaryFeatures.pipelineBinaries && maintenance5Features.maintenance5, binaryProperties.pipelineBinaryPrefersInternalCache,
+            binaryProperties.pipelineBinaryInternalCacheControl);
     }
 
     /// <summary>
