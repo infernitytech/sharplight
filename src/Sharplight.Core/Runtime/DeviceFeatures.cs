@@ -78,6 +78,13 @@ public static class DeviceFeatures
     /// measured faster there (NVIDIA Blackwell on Vulkan, #556, benchmarks §308: state pass -4 ... -15 %; slower on the RTX 4090, §229).
     /// </summary>
     public const string NarrowStateRegisterSplit = "narrow_state_register_split";
+    /// <summary>
+    /// f16 / bf16 tensor-core products with f32 accumulation run at half the rate of the f16-accumulating ones (NVIDIA GeForce cards;
+    /// professional and data-center GPUs run both at full rate). Kernels may then sum small correction terms in f16: the CUDA row form of
+    /// the chunked delta rule's state pass sums its cross products in f16 only here (<c>DCR_COR16</c>; RTX 4090 two parts 338 → 269 µs,
+    /// while on the RTX PRO 6000 the f32 sums are 6-16 % faster, benchmarks §351).
+    /// </summary>
+    public const string HalfRateF32Accumulation = "half_rate_f32_accumulation";
     /// <summary>The kernel can pin the subgroup size.</summary>
     public const string SubgroupSizeControl = "subgroup_size_control";
     /// <summary>

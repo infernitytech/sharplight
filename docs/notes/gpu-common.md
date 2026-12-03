@@ -52,7 +52,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   solves side by side, Tb written from the solve's registers; `DeltaChunkPrepHeads`, `SHARPLIGHT_DELTA_CHUNK_PREP_HEADS=1` off).
   CUDA's state pass of the gated delta rule runs in the row form where the batch has enough head-runs (`delta_chunk_rows.cu`, #1116,
   benchmarks §340; `DeltaChunkRowsWarps`): 16 state rows per warp in registers as the MMA A operand, K / Q / Tb / P staged once per block of
-  4 or 8 warps, the next chunk's V prefetched into L2, the two-part cross products summed per 16 x 16 block in f16 (`DCR_COR16`).
+  4 or 8 warps, the next chunk's V prefetched into L2, the two-part cross products summed per 16 x 16 block in f16 (`DCR_COR16`) on devices with `half_rate_f32_accumulation` (GeForce),
+  in f32 elsewhere (faster on the RTX PRO 6000, #1155 §351).
   `SHARPLIGHT_DELTA_CHUNK_ROWS=0` keeps `delta_chunk_state`, `=2|4|8` forces the row form. Changes to the chunk algebra or the plane layout of
   `chunked.slang` (qk_off / tp_off, the lo scale, the lower-triangular Tb / P) must be mirrored there; its tests are the 64-value-head cases
   of `ChunkedDeltaRuleTests` (fewer heads stay on `delta_chunk_state` by default). Keep its fragment addresses at a lane base plus a
