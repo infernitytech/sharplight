@@ -35735,6 +35735,53 @@ bench/results/s515/ab.sh cuda 3 mxfp4 > cuda_mxfp4.txt
 bench/results/s515/ab.sh cuda 3 "q4_k q6_k" SHARPLIGHT_NATIVE_MMQ=0 SHARPLIGHT_MMQ=0 > cuda_forced.txt
 VKDEV=1 bench/results/s515/ab.sh vulkan 3 "f16 bf16 q4_k q6_k mxfp4 q8_0" > vulkan.txt
 bench/results/s515/summarize.py vulkan.txt
+
+## 348. `fm` without K / V staging and with an f16 query copy (#910, follow-up of §315): K / V tiles read from device memory (f16 caches in place, quantized caches through an f16 copy written by `fm_kv16`), 32-key tiles with 16 lanes per score row — profiled pp2048 attention Gemma 4 12B q8_0 329 → 262 ms, Llama-3.1-8B q8_0 240 → 133, f16 214 → 134; head size 512 23.4 → 15.7 ms per layer (Apple M6, Metal) (2026-12-03)
+
+Mac mini (Apple M6), Metal, `--ctx 8192 --batch 512 --bench 2048` (4 passes of 512 prompt rows), `SHARPLIGHT_MTL_PROFILE=1` for the
+attention times (one command buffer per launch), an unprofiled run for pp2048. `bench/results/s910/attn.sh`; "staged" is
+`SHARPLIGHT_ATTN_FM_TM_KVDEV=0` on the same build (the K / V tiles staged per tile as in §315; it keeps this issue's f16 query copy at head
+size 512). Two interleaved rounds, both shown (the machine was shared with other agents' builds and tests; the small models swing most).
+Attention includes the conversion pass (`kv16`) where it runs.
+
+| model, cache | staged attention ms | device K / V attention ms | of it `kv16` | per layer and 4 passes | pp2048 tok/s staged → new |
+| --- | ---: | ---: | ---: | --- | --- |
+| Gemma 4 12B QAT q4_0, q8_0 | 329 / 370 | 262 / 272 | 12.2 / 14.5 | 256: 5.2-5.8 → 3.3-3.4; 512: 15.4-17.2 → 14.7-15.3 | 399 / 440 → 439 / 418 |
+| Gemma 4 12B, f16 | 354 / 375 | 271 / 301 | – | 256: 5.3-5.6 → 4.0-4.6; 512: 17.7-18.7 → 14.1-14.6 | 465 / 450 → 513 / 450 |
+| Llama-3.1-8B Q4_K_M, q8_0 | 252 / 240 | 133 / 147 | 4.3 / 5.1 | 7.5-7.9 → 4.0-4.4 | 731 / 616 → 670 / 661 |
+| Llama-3.1-8B, f16 | 214 / 226 | 134 / 150 | – | 6.7-7.1 → 4.2-4.7 | 662 / 648 → 677 / 735 |
+| Qwen3-0.6B Q8_0, q8_0 | 240 / 353 | 208 / 69 | 5.3 / 5.0 | | 6887 / 6933 → 7919 / 8076 |
+| Qwen3-0.6B, f16 | 341 / 323 | 123 / 197 | – | | 6987 / 6904 → 8228 / 8175 |
+
+Head size 512 (Gemma 4's global layers, item 1 of the issue): the score product read the f32 queries from device memory (`FM_TQD=1`,
+32 staged f16 rows of 512 leave no room for a K / V tile). An f16 copy of Q·SCALE that each workgroup writes into the attention scratch at
+its start (`FM_TQD=2`, read by `matmul2d` as `device half`) took 23.4 → 15.7-16.2 ms per layer over the 4 passes (same build, interleaved,
+q8_0); at head size 256 the copy (5.5) stays behind staged queries (5.2). 64 queries at 512 (128 accumulators per thread) spilled: 115 ms.
+The remaining gap to the ≈ 5.4 ms FLOP time stays open: 32-key tiles at 512 took 30 ms against 14 for 16 keys (also with the P·V
+product split into two 16-key runs: 35 ms).
+
+K / V staging (item 2): the products now take their K / V tiles straight from device memory (`FMT_KVDEV`: tensors over the cache with row
+stride HKV·D, extents clipped to the tile's keys; two barriers per tile). Quantized caches go through a conversion pass (`fm_kv16`, 512
+workgroups striding over the rows [first window row, n_past + T) of the step's sequence, written by key position, so paged and
+multi-sequence caches work) for single-run prompt steps; steps of several runs keep the staged kernel. The pass costs 4-5 ms of
+Llama-3.1-8B's 133-147 ms and 12-14 ms of Gemma 4's 262-272 (its rows are 256 / 512 wide).
+
+32-key tiles (item 3): with a whole SIMD-group per score row (as §315 had it) a 32-key tile doubled the passes of the softmax loop and the
+live row state (4 rows per lane at 32 queries). Measured on the f16 KVDEV path, Gemma 4 head size 256 per layer: 32 keys, 32 lanes per row
+5.52 ms; the score product as two 16-key `matmul2d` runs 4.66; 16 lanes per row as well 3.77 (16-key tiles 4.47); 16 lanes without the
+split 5.25. Splitting the P·V product into two 16-key runs was slower (5.63). The split helps only the product with both operands in device
+memory (`sl_fmt_qk_dd`); with staged queries one 32-key product is as fast (Llama-3.1-8B f16, 32 x 32 staged queries: 126 ms, 64 x 32:
+129, 64 x 16: 191). Over staged K / V 32-key tiles stay slower even with 16 lanes (Llama-3.1-8B q8_0 64 x 32 334 ms against 64 x 16 237),
+so staged tiles keep 16 keys.
+
+### 348.1 Reproduce
+
+```
+SHARPLIGHT_CLI=samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll
+for kv in q8_0 f16; do for e in SHARPLIGHT_ATTN_FM_TM_KVDEV=0 X=1; do
+  KVT=$kv bench/results/s910/attn.sh ~/models/gguf/gemma-4-12b-it-qat-q4_0/gemma-4-12b-it-qat-q4_0.gguf $e
+done; done
+# head size 512 query forms: SHARPLIGHT_ATTN_FM_TM_CFG=32,16,1 (f32 device queries) vs 32,16,2 (f16 copy)
 ```
 
 ## 348. FP4 prompt GEMM, round 2 (#1125, follow-up of §338): four stages of 128 values of K over a planar FP4 activation layout — isolated GEMMs -3 to -5 %, 2,048-row Qwen3-8B-FP4 prompt step 56.7 → 55.2 ms GPU, prefill 0.76 → 0.79x of vLLM 0.33 CUTLASS at 2,048 tokens; a missing async-proxy fence made deeper rings read stale stages (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
