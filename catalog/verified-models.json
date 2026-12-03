@@ -6844,7 +6844,7 @@
       "companions": [],
       "verification": {
         "reference": "transformers 5.24.1 Inkling2ForConditionalGeneration with inkling2_loop\u0027s expert dequantization (tools/inkling2-reference.py)",
-        "summary": "Release weights cut to 12 of 48 layers (both expert formats) and 16 of 384 experts: next-token log-probabilities equal transformers (float32 on the dequantized weights) within 0.003 on CPU, Vulkan and CUDA; the same cut of the unsloth Q8_0 GGUF equals transformers on that file\u0027s weights within 0.003 (Vulkan), 0.015 (CUDA), 0.076 (CPU); the whole model (390 GB) was not run",
+        "summary": "Release weights cut to 12 of 48 layers (both expert formats) and 16 of 384 experts: next-token log-probabilities equal transformers (float32 on the dequantized weights) within 0.003 on CPU, Vulkan and CUDA; the same cut of the unsloth Q8_0 GGUF equals transformers on that file\u0027s weights within 0.003 (Vulkan), 0.015 (CUDA), 0.002 (CPU without its 8-bit activations, which move this cut 0.1-0.2 depending on the tier, #1079); the whole model (390 GB) was not run",
         "providers": [
           "CPU",
           "Vulkan",
