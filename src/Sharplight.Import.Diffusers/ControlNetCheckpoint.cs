@@ -1,3 +1,4 @@
+using Sharplight.Import.PyTorch;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -37,10 +38,11 @@ internal static partial class ControlNetCheckpoint
 
     /// <summary>Opens the file as a ControlNet source.</summary>
     /// <param name="path">The safetensors file (its <c>config.json</c> beside it).</param>
+    /// <param name="torch">The configured pickle limits for PyTorch files, or <see langword="null"/> for the defaults.</param>
     /// <exception cref="NotSupportedException">The file is not a supported ControlNet.</exception>
-    public static ModelSource Open(string path)
+    public static ModelSource Open(string path, TorchCheckpointOptions? torch)
     {
-        var tensors = new CheckpointTensors();
+        var tensors = new CheckpointTensors(torch);
         try
         {
             tensors.Add(path);

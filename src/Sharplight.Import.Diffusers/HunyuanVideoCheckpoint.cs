@@ -1,3 +1,4 @@
+using Sharplight.Import.PyTorch;
 using Sharplight.ImageGeneration;
 using Sharplight.Models;
 
@@ -19,9 +20,10 @@ internal static class HunyuanVideoCheckpoint
 
     /// <summary>Opens the file as a transformer-only canonical <c>hunyuan_video</c> source (configured from the tensor shapes).</summary>
     /// <param name="path">The checkpoint.</param>
-    public static ModelSource Open(string path)
+    /// <param name="torch">The configured pickle limits for PyTorch files, or <see langword="null"/> for the defaults.</param>
+    public static ModelSource Open(string path, TorchCheckpointOptions? torch)
     {
-        var tensors = new CheckpointTensors();
+        var tensors = new CheckpointTensors(torch);
         try
         {
             tensors.Add(path);

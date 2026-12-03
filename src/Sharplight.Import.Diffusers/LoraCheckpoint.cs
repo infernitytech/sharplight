@@ -1,3 +1,4 @@
+using Sharplight.Import.PyTorch;
 using System.Runtime.InteropServices;
 using Sharplight.Models;
 using Sharplight.Tensors;
@@ -81,10 +82,11 @@ internal static class LoraCheckpoint
 
     /// <summary>Opens the file as a LoRA source.</summary>
     /// <param name="path">The safetensors file.</param>
+    /// <param name="torch">The configured pickle limits for PyTorch files, or <see langword="null"/> for the defaults.</param>
     /// <exception cref="NotSupportedException">A module without its matrices.</exception>
-    public static ModelSource Open(string path)
+    public static ModelSource Open(string path, TorchCheckpointOptions? torch)
     {
-        var tensors = new CheckpointTensors();
+        var tensors = new CheckpointTensors(torch);
         try
         {
             tensors.Add(path);

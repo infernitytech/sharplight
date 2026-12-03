@@ -11,9 +11,20 @@ namespace Sharplight.Import.Diffusers;
 /// </summary>
 internal static class TorchCheckpoints
 {
-    /// <summary>The reader options of a file: the state dict under <c>state_dict</c>, Lightning and numpy objects inert.</summary>
+    private static readonly string[] s_inertPrefixes = ["pytorch_lightning", "lightning", "numpy"];
+
+    /// <summary>
+    /// The reader options of a file: a copy of the configured options (<see cref="TorchCheckpointOptions.CopyOf"/>, so the pickle limits come
+    /// from the container) with Lightning and numpy objects inert in addition to the configured inert prefixes.
+    /// </summary>
+    /// <param name="torch">The configured options, or <see langword="null"/> for the defaults.</param>
     /// <returns>A new instance, so no state is shared between files.</returns>
-    public static TorchCheckpointOptions NewOptions() => new() { InertModulePrefixes = ["pytorch_lightning", "lightning", "numpy"] };
+    public static TorchCheckpointOptions NewOptions(TorchCheckpointOptions? torch)
+    {
+        var options = TorchCheckpointOptions.CopyOf(torch);
+        options.InertModulePrefixes = [.. options.InertModulePrefixes.Union(s_inertPrefixes, StringComparer.Ordinal)];
+        return options;
+    }
 
     /// <summary>Whether <paramref name="path"/> has a PyTorch checkpoint extension.</summary>
     /// <param name="path">A file.</param>
@@ -26,7 +37,8 @@ internal static class TorchCheckpoints
 
     /// <summary>Opens a checkpoint with <see cref="NewOptions"/>.</summary>
     /// <param name="path">The file.</param>
-    public static TorchCheckpointFile Open(string path) => TorchCheckpointFile.Open(path, NewOptions());
+    /// <param name="torch">The configured options, or <see langword="null"/> for the defaults.</param>
+    public static TorchCheckpointFile Open(string path, TorchCheckpointOptions? torch) => TorchCheckpointFile.Open(path, NewOptions(torch));
 
     /// <summary>A zero-copy weight view of <paramref name="entry"/>, or <see langword="null"/> for dtypes without a Sharplight equivalent.</summary>
     /// <param name="file">The open checkpoint.</param>
