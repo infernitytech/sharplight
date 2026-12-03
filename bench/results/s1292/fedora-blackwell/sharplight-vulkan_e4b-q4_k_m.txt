@@ -1,0 +1,21 @@
+# e628d6cb6 <repo>/bench/../samples/Sharplight.Cli/bin/Release/net11.0/sharplight --provider vulkan --batch 2048 
+[N=512] # gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 3387 MiB, 196.54 W, 2340 MHz, 14001 MHz, 73, P0
+[N=512] # 2968, (desktop process), 137 MiB
+[N=512] # 463511, (desktop process)
+[N=512] # loadavg: 9.48 6.31 3.96 2/2419 564949
+[N=512] prefill 512 tok: best 19 ms = 26453.5 tok/s | decode: best 265.58, median 263.31, mean 262.91 tok/s | GPU ms/step: best 3.59, median 3.60, wall best 3.77 | prefill median of 5: 19.4 ms = 26416.5 tok/s | per run: prefill 26421.9 ± 25.3 tok/s of 5, decode 262.91 ± 0.70 tok/s of 3 (263.28, 262.11, 263.34)
+[N=4096] # gpu util,memused,power,smclk,memclk,temp,pstate: 96 %, 3386 MiB, 269.10 W, 2242 MHz, 14001 MHz, 71, P0
+[N=4096] # 2968, (desktop process), 137 MiB
+[N=4096] # 463511, (desktop process)
+[N=4096] # loadavg: 9.13 6.38 4.02 2/2433 565129
+[N=4096] prefill 4096 tok: best 125 ms = 32693.9 tok/s | decode: best 257.29, median 255.17, mean 254.93 tok/s | GPU ms/step: best 3.71, median 3.73, wall best 3.89 | prefill median of 5: 135.3 ms = 30262.8 tok/s | per run: prefill 30772.1 ± 1121.9 tok/s of 5, decode 254.93 ± 0.64 tok/s of 3 (254.30, 255.58, 254.92)
+[N=16384] # gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 3386 MiB, 259.59 W, 2295 MHz, 14001 MHz, 72, P0
+[N=16384] # 2968, (desktop process), 137 MiB
+[N=16384] # 463511, (desktop process)
+[N=16384] # loadavg: 8.56 6.31 4.01 5/2424 565232
+[N=16384] prefill 16384 tok: best 607 ms = 27013.9 tok/s | decode: best 230.56, median 228.87, mean 228.46 tok/s | GPU ms/step: best 4.16, median 4.18, wall best 4.34 | prefill median of 5: 622.3 ms = 26326.1 tok/s | per run: prefill 26448.6 ± 320.5 tok/s of 5, decode 228.46 ± 0.20 tok/s of 3 (228.68, 228.31, 228.39)
+[N=32768] # gpu util,memused,power,smclk,memclk,temp,pstate: 97 %, 3387 MiB, 294.47 W, 1687 MHz, 14001 MHz, 78, P0
+[N=32768] # 2968, (desktop process), 137 MiB
+[N=32768] # 463511, (desktop process)
+[N=32768] # loadavg: 7.62 6.18 4.00 3/2429 565392
+[N=32768] prefill 32768 tok: best 1426 ms = 22982.8 tok/s | decode: best 215.24, median 213.54, mean 213.35 tok/s | GPU ms/step: best 4.47, median 4.49, wall best 4.65 | prefill median of 5: 1445.6 ms = 22666.9 tok/s | per run: prefill 22706.5 ± 164.7 tok/s of 5, decode 213.35 ± 0.10 tok/s of 3 (213.41, 213.24, 213.41)

@@ -30,6 +30,14 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
 
 0.6 is the first published version since 0.3.3; 0.5 ("0.5" in the tables below) was never published.
 
+### Packages
+
+- **`Sharplight.Architectures.VideoEnhancement` is removed** (#1338): SeedVR2 (`SeedVrAdapter` and its `IVideoEnhancer` factory) moved
+  into `Sharplight.Core` (namespace `Sharplight.Architectures`, was `Sharplight.Architectures.VideoEnhancement`) and is registered by
+  `services.AddSharplightArchitectures()` like every other built-in architecture. Drop the package reference;
+  `AddVideoEnhancementArchitectures()` and `SharplightOptions.VideoEnhancement` are gone (see "Registration" below). The `Sharplight`
+  package needs no change.
+
 ### Changed behavior and defaults
 
 - **Hosting reserve per device** (#1333, follows #1297): with no `reserve` configured, the host (`ModelHost` admission, `PlanFit` /
@@ -310,8 +318,9 @@ Collections on options (#1081): options classes that bind from configuration exp
 
 | Old (0.5) | New (0.6) | Kind |
 |---|---|---|
-| `SharplightServiceCollectionExtensions.AddSharplightModelFormats()` (importers, the built-in architectures and the video-enhancement architectures) | `AddSharplightImporters()` (importers only) + `AddSharplightArchitectures()` + `AddVideoEnhancementArchitectures()`; `AddSharplight()` calls all three | source / binary |
-| `SharplightServiceCollectionExtensions.AddSharplight()` | `AddSharplight(Action<SharplightOptions>? configure = null)`: `SharplightOptions` turns `Metal`, `Vulkan`, `Audio`, `Video`, `VideoEnhancement` off (calls without arguments compile unchanged). CUDA stays the `Sharplight.Cuda` package's `AddCudaProvider()` | binary |
+| `SharplightServiceCollectionExtensions.AddSharplightModelFormats()` (importers, the built-in architectures and the video-enhancement architectures) | `AddSharplightImporters()` (importers only) + `AddSharplightArchitectures()` (SeedVR2 included since #1338); `AddSharplight()` calls both | source / binary |
+| `VideoEnhancementArchitectureServiceCollectionExtensions.AddVideoEnhancementArchitectures()` (package `Sharplight.Architectures.VideoEnhancement`) | removed with the package (#1338): `AddSharplightArchitectures()` registers SeedVR2 | source / binary |
+| `SharplightServiceCollectionExtensions.AddSharplight()` | `AddSharplight(Action<SharplightOptions>? configure = null)`: `SharplightOptions` turns `Metal`, `Vulkan`, `Audio`, `Video` off (calls without arguments compile unchanged; the `VideoEnhancement` switch of 0.5 is gone, #1338: SeedVR2 is a built-in architecture). CUDA stays the `Sharplight.Cuda` package's `AddCudaProvider()` | binary |
 | `ArchitectureServiceCollectionExtensions.AddBuiltinArchitectures()` | `AddSharplightArchitectures()` | source / binary |
 | `AudioServiceCollectionExtensions.AddWavAudio()` | `AddWavAudioCodecs()`; `AddSharplightTasks()` now calls it | source / binary |
 | `VideoServiceCollectionExtensions.AddVideoEncoders()` (it also registered the `VideoDecoderCatalog`) | `AddVideoCodecCatalogs()`; `AddSharplightTasks()` calls it | source / binary |

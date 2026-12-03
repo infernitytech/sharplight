@@ -28,6 +28,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   counts whole waves of blocks × K / 64 against the split tiles' steps / SMs + 24; fitted on the 128-SM RTX 4090 only (Blackwell: #1304).
   It moved Qwen3-30B-A3B-NVFP4's 8K-token PPL at 2,048-row steps 9.3491 → 9.4182 (router [2048 → 128]): noise, not precision (#1308,
   §389) — router logits x (1 ± 1e-6) alone span 9.365-9.424 there; at 32K tokens both forms agree to 0.03 %. Judge NVFP4 MoE PPL shifts at 32K tokens.
+- PPL checks of hybrid DeltaNet models (Qwen3.5 / 3.8, #1329, §393): any rounding-level change moves each 2,048-token window's NLL by
+  1.3-2.1 %, so the 4-window `PplBench --score-from 1024` PPL carries ±0.8 % of noise (switches flip order with the window count). Judge a
+  precision switch on all 145 wikitext-2 windows (`bench/s1329/ppl.sh` with `PPL_ARGS="--tokens 1000000"`, ~4 min on the RTX PRO 6000 when the
+  host is idle) and `bench/s1329/paired.py` (window-by-window ΔNLL ± standard error), against vLLM's PPL on the same ids (`bench/s1329/vllm_ppl.py`).
+  The bf16 planes (#1229 / #1247 / #1300) cost nothing measurable there; the block-scaled FP8 MMA's UE8M0 weight requantization costs ~0.3-0.5 %
+  on per-channel FP8 checkpoints (lossless form: #1339).
 - CUDA FP4 prompt GEMM (`gemm_fp4_native.cu`, #1106, benchmarks §338): above 64 rows `F4_TMA` (persistent blocks, one copy warp, full / empty
   mbarriers per stage, `SHARPLIGHT_NATIVE_FP4_TMA=0` for `cp.async`), bit-identical. Tensor maps take an optional sixth field `0` for unswizzled
   boxes, `64` for the 64-byte swizzle (`CudaTensorMapSpec.Swizzle`). #1125 (§348): four stages of 128 values of K over the planar FP4 activation

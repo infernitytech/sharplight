@@ -24,7 +24,7 @@ public static class SharplightServiceCollectionExtensions
     {
         /// <summary>
         /// Adds the storage layout (<c>services.AddSharplightStorage()</c>), the image codecs (<c>services.AddImageCodecs()</c>), the model importers (<see cref="AddSharplightImporters"/>),
-        /// the architectures (<c>services.AddSharplightArchitectures()</c> and <c>services.AddVideoEnhancementArchitectures()</c>), the
+        /// the architectures (<c>services.AddSharplightArchitectures()</c>, SeedVR2 video enhancement included), the
         /// execution providers (Metal, Vulkan, CPU), the task layer (<c>services.AddSharplightTasks()</c>), the native audio codecs and
         /// devices (<c>services.AddSharplightAudio()</c>) and the FFmpeg video codecs (<c>services.AddSharplightVideo()</c>).
         /// <paramref name="configure"/> leaves parts out (<see cref="SharplightOptions"/>). Idempotent: a second call only adds what the
@@ -38,10 +38,6 @@ public static class SharplightServiceCollectionExtensions
             var options = new SharplightOptions();
             configure?.Invoke(options);
             services.AddSharplightStorage().AddImageCodecs().AddSharplightImporters().AddSharplightArchitectures();
-            if (options.VideoEnhancement)
-            {
-                services.AddVideoEnhancementArchitectures();
-            }
 
             if (options.Metal)
             {
