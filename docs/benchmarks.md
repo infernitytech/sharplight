@@ -31076,7 +31076,13 @@ Gemma 4 31B Q4_K_M (`--ctx 512` to fit 24 GB with 16 slots; `bench/results/s601/
   against 7.07 ms for the native GEMM's 5-row step). Row-invariant rows stay on the matvec as before.
 - After the change the default reproduces the `KQ_SKINNY=1` arm (`q8b-q4km-after.txt`, Qwen3-8B 5 / 8 rows 7.03 / 7.16 ms; `KQ_SKINNY=0` 8.04 / 8.52).
   `SHARPLIGHT_CUDA_KQ_SKINNY=0` still forces the matvec to 8 rows.
-TESTS_PLACEHOLDER
+- Tests (`SHARPLIGHT_TEST_PROVIDER=cuda`, RTX 4090): Vulkan.Tests `RowInvarianceTests`, `KQuantDecodeGemmTests`, `DualGemmTests` and the GPU smoke
+  classes (Elementwise / FullAttention / MatMul / Norm / Rope) 981 run, 27 skipped; Families `VerificationRowInvarianceTests` +
+  `SpeculativeRowInvarianceTests` 25 passed, 8 skipped (models not on this host); Cuda.Tests `*KQuant*` 22/22. `MatMulTests.FewRowsExactActivations`
+  (q6_k [2048 → 2056] at 5 / 8 rows, #1178 on Blackwell) and `FewRowSiblingProjections` (q4_k / q6_k at 5 / 8 rows) now failed here too: their
+  f32-tight bounds assume the matvec, and `gemm_kq_native` multiplies the weights rounded to f16 (relative RMS error 2.2-2.9e-4 against the
+  CPU, what f16 rounding of the weights gives, ~2^-11 / sqrt(3)). Where it can take the rows (CUDA, K-quant, 5-8 rows, from 1,024 outputs)
+  those cases now bound the relative RMS error by 1e-3 instead. `FewRowSiblingProjections(q8_0, 5 / 8)` fails on main as well (#1190, not K-quant).
 
 ## 277. MTP verification on the 27B with the transposed matvec sums (#508): k = 3 +6.9 % (FP8 86.9 → 92.9 tok/s) and +6.6 % (Q8_0 f32 93.1 → 99.3), k = 1 +3 %, k = 0 +1.3 to +1.7 %, outputs identical; the 27B FP8's 4-row step is still 11 % behind the skinny GEMM, unlike §238's 8B (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-01)
 
