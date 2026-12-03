@@ -1203,7 +1203,7 @@ tokens (`<|audio_start|>` … `<|vad_end|>`, ids 151685-151697); its placeholder
 (448×448), 1.8e-4 (896×448), 1.5e-3 (700×448) against the MiniCPM-o-2_6 remote code, prompt layout equal to the processor's placeholder, and against
 libmtmd (llama.cpp b12774, CPU) 48 greedy tokens identical on 896×448; on 448×448 " in" / " and" / " with" lie within 0.04 logits at step 25
 (llama.cpp's margin 0.003), teacher forced every other step agrees. Vulkan on MoltenVK misses these towers (0.2 relative rms here, 4-5e-3 on the tiny
-resampler models; #843). Not done: MiniCPM-o's TTS (token2wav: section 12.5, #781) and audio chat input (#777; the tower is below), video (4.5's temporal ids).
+resampler models; #843). Not done: MiniCPM-o's spoken answers in chat (token2wav: section 12.5, #781; the token generator: section 12.6, #992) and audio chat input (#777; the tower is below), video (4.5's temporal ids).
 
 **MiniCPM-o audio tower (#171, 2026-12-02).** openbmb's MiniCPM-o 4.5 audio GGUF (`MiniCPM-o-4_5-gguf/audio/MiniCPM-o-4_5-audio-F16.gguf`, written by
 their llama.cpp-omni fork: `general.architecture` `whisper` with unprefixed keys, the mel filter bank in `filters`, openai-whisper tensor names plus
@@ -2493,12 +2493,56 @@ References: artifact `refs/minicpmo45-token2wav-ref-issue-781.tar.gz`. Extract i
 `SHARPLIGHT_MINICPMO_T2W` / `_REF` point the tests elsewhere.
 
 Not done yet (follow-ups):
-- the TTS model that turns LLM hidden states into S3 tokens;
 - streaming chunks;
 - voices from a recording;
 - MiniCPM-o 2.6's ChatTTS + Vocos;
 - GPU runs;
 - the chat speech-output API.
+
+### 12.6 MiniCPM-o 4.5 TTS: LLM hidden states → S3 tokens (2026-12-03, #992)
+
+The part that makes token2wav's tokens: `MiniCPMTTS` of the release's `modeling_minicpmo.py`, as openbmb ships it in `MiniCPM-o-4_5-gguf/tts/`
+(`MiniCPM-o-4_5-tts-F16.gguf`, `general.architecture` `llama`). The plain GGUF importer hands such a file (a `llama` file with `emb_code.0`, `head_code.0` and
+`emb_text`) to `MiniCpmoTtsGgufMapping` (`DecoderGgufMapping.ForLayout`), which maps it to architecture `minicpmo_tts` (`MiniCpmoTtsAdapter`, kind
+`speech-synthesis`, client `MiniCpmoTts`; no `ISpeechSynthesizer`, since it needs the LLM's hidden states):
+- the Llama backbone (20 layers of 768, 12 heads, rope 10000) as llama's, q / k rows un-permuted, built by `DecoderAdapter` over embedding rows;
+- `emb_code.0` (6562 rows: 6561 S3 codes and the end token) → `token_embedding.weight`, `head_code.0` (weight norm folded, stored transposed) → `lm_head.weight`;
+- `emb_text` (the LLM vocabulary, 152064 rows) and `projector_semantic.linear{1,2}` (4096 → 768, ReLU, 768) → `minicpmo_tts.*`, read on the host;
+- not imported: `token_embd` (unused by the generator) and `projector_spk` (4.5's condition has no speaker rows). The separate
+  `tts/MiniCPM-o-4_5-projector-F16.gguf` holds `projector_semantic`'s four tensors bit for bit (the test checks it), so the TTS GGUF alone is the model.
+- The release's ids and settings that the file lacks (`tts_config`: audio start 151687, text end 151692, `normalize_projected_hidden`; `TTSSamplingParams`;
+  `min_new_token` 50, `max_new_token` 2048; the three silence tokens 4218 MiniCPM-o puts before each turn's tokens) are written as `minicpmo_tts.*` keys.
+
+`MiniCpmoTts` follows `_generate_speech_non_streaming` (`condition_type` `hidden_text_merge`): one condition row per spoken LLM token,
+`emb_text(token) + normalize(projector(hidden))` where `hidden` is the LLM's final hidden state (after the final norm) at that token's position, then the
+text-end and audio-start rows (`Condition`); then `MiniCPMTTS.generate`'s loop (`SpeechTokens`): S3 tokens one by one, each fed back through the code
+embedding, until the end token, which is masked for the first 50 steps. `MiniCpmoTtsSampler` reproduces the reference's choice: temperature 0.8;
+from the second token on, the repetition penalty of `CustomRepetitionPenaltyLogitsProcessorRepeat` (1.05 to the power of each code's count over the
+last 16 tokens), then top-p 0.85 and top-k 25 (each keeps at least 3); the first token is drawn from the plain softmax. Temperature 0 is the arg max after
+the penalty. `WithSilence` puts the silence prefix in front for `MiniCpmoToken2Wav`.
+
+Checked by `MiniCpmoTtsTests` (TextToSpeech.Tests, CPU) against `MiniCPMTTS` from the remote code, float32 on the GGUF's weights
+(`tests/Sharplight.TextToSpeech.Tests/tools/make_minicpmo_tts_reference.py`). The input is fixed: the 14 LLM tokens of a sentence and seeded N(0, 2²) hidden
+states. The reference's draw is replaced by the arg max, so the comparison is greedy after the repetition penalty:
+
+| Check | Result |
+|---|---|
+| condition rows | relative RMS 4.1e-8 |
+| first step's logits | relative RMS 7.1e-5 |
+| greedy tokens (149, max_new_token 150) | all equal; every teacher-forced step's choice equal |
+
+On the checkpoint's own bf16 weights (`--weights` a safetensors file of `tts.*`) the remote code's greedy tokens leave the GGUF ones after 10 tokens: the
+GGUF's folded head differs from the bf16 weight norm by up to 1.2e-3 of 0.17, enough to flip near ties.
+
+End to end (`Speaks_a_sentence_end_to_end`, CPU): the MiniCPM-o LLM (`MiniCPM-o-4_5-Q4_K_M.gguf`) reads a teacher-forced answer
+(`<|tts_bos|>` sentence `<|tts_eos|>`, as `chat(teacher_forcing=True)` builds it) with `InferenceSession.CaptureHidden`. Its hidden states at the sentence's
+tokens give 87 sampled tokens (seed 992), and token2wav decodes them after the silence prefix into 3.6 s of audio. whisper.cpp base.en hears "The quick brown fox jumps over the lazy dog."
+
+References: artifact `refs/minicpmo45-tts-ref-issue-992.tar.gz` (`tts-ref/`; extract it into `~/models/gguf/MiniCPM-o-4_5/`). The GGUFs come from the Hub.
+`SHARPLIGHT_MINICPMO_TTS` / `_TTS_REF` / `_LLM` point the tests elsewhere. The remote code runs in `~/venvs/minicpmv` (torch 2.6, transformers 4.51, + gguf).
+
+Not done yet: the chat speech output with MiniCPM-o's own voice (LLM → TTS → token2wav while the answer is generated), streaming generation
+(`streaming_generate`'s chunked text windows), GPU runs of the token parity.
 
 ## 13. Speech to text (task kind `speech-recognition`)
 

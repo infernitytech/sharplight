@@ -22,6 +22,10 @@ internal sealed partial class DecoderGgufMapping : IGgufArchitectureMapping, IGg
     /// <inheritdoc/>
     public string Architecture => "decoder";
 
+    /// <inheritdoc/>
+    /// <remarks>openbmb's MiniCPM-o TTS GGUF is a <c>llama</c> file with code embeddings and a code head (<see cref="MiniCpmoTtsGgufMapping"/>).</remarks>
+    public IGgufArchitectureMapping ForLayout(GgufMetadataView gguf) => MiniCpmoTtsGgufMapping.Matches(gguf) ? MiniCpmoTtsGgufMapping.Instance : this;
+
     private static bool IsGemma(string architecture) => architecture is "gemma2" or "gemma3";
 
     /// <summary>Both architectures store q/k rows permuted for llama.cpp's interleaved ("normal") rope.</summary>
