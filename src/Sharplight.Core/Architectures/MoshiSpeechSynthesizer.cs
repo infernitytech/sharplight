@@ -181,9 +181,10 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <inheritdoc/>
     public string VoiceArchitecture => VoiceFamily;
 
-    /// <summary>The CFG values the model was distilled for (its <c>cfg</c> condition), empty when it has none.</summary>
+    /// <inheritdoc/>
+    /// <remarks>The CFG values the model was distilled for (its <c>cfg</c> condition), empty when it has none (real guidance takes any value).</remarks>
     public IReadOnlyList<float> GuidanceScales
-        => _conditionValues.TryGetValue("cfg", out var values) ? [.. values.Select(v => float.Parse(v, CultureInfo.InvariantCulture))] : [];
+        => _conditionValues.TryGetValue("cfg", out var values) ? [.. values.Select(v => float.Parse(v, CultureInfo.InvariantCulture)).Order()] : [];
 
     /// <summary>Whether <paramref name="model"/> is a Kyutai TTS model.</summary>
     /// <param name="model">A loaded speech-synthesis model.</param>

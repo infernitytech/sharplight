@@ -29,79 +29,74 @@ namespace Sharplight.Cpu;
 internal static class DiagnosticSwitches
 {
     /// <summary>Rows from which codebook products run the dense GEMM (<c>SHARPLIGHT_CPU_CODEBOOK_GEMM_MIN_ROWS</c>, 0: never), null: the tier's default.</summary>
-    public static readonly int? CodebookGemmMinRows = int.TryParse(FeatureToggles.Read("SHARPLIGHT_CPU_CODEBOOK_GEMM_MIN_ROWS"), out int rows) && rows >= 0 ? rows : null;
+    public static readonly int? CodebookGemmMinRows = FeatureToggles.ReadInt("SHARPLIGHT_CPU_CODEBOOK_GEMM_MIN_ROWS") is { } rows && rows >= 0 ? rows : null;
 
     /// <summary>
     /// Whether decode-sized codebook products warm every last-level cache with the codebooks and split their rows per cache
     /// (<c>SHARPLIGHT_CPU_CODEBOOK_WARM=1|0</c>; default: with more than two last-level caches, e.g. the eight CCDs of an EPYC 7663, #530).
     /// </summary>
-    public static readonly bool CodebookWarm = FeatureToggles.Read("SHARPLIGHT_CPU_CODEBOOK_WARM") switch
-    {
-        "1" or "true" => true,
-        "0" or "false" => false,
-        _ => CpuTopology.LastLevelCaches > 2,
-    };
+    public static readonly bool CodebookWarm = FeatureToggles.ReadBool("SHARPLIGHT_CPU_CODEBOOK_WARM") ?? CpuTopology.LastLevelCaches > 2;
 
     /// <summary><c>SHARPLIGHT_CPU_PIN</c>: pool worker pinning (<see cref="CpuAffinity.Mode"/>); empty = off.</summary>
     public static readonly string CpuPin = FeatureToggles.Read("SHARPLIGHT_CPU_PIN") ?? "";
 
     /// <summary>True when elementwise fusion is disabled.</summary>
-    public static readonly bool NoFusion = FeatureToggles.Read("SHARPLIGHT_CPU_NO_FUSION") == "1";
+    public static readonly bool NoFusion = FeatureToggles.ReadBool("SHARPLIGHT_CPU_NO_FUSION") is true;
 
     /// <summary>
     /// True when producers of channel-concat inputs always write buffers of their own (<c>SHARPLIGHT_CPU_NO_CONCAT_IN_PLACE=1</c>),
     /// as before #291; the concat then copies every input.
     /// </summary>
-    public static readonly bool NoConcatInPlace = FeatureToggles.Read("SHARPLIGHT_CPU_NO_CONCAT_IN_PLACE") == "1";
+    public static readonly bool NoConcatInPlace = FeatureToggles.ReadBool("SHARPLIGHT_CPU_NO_CONCAT_IN_PLACE") is true;
 
     /// <summary>
     /// True when large activation buffers are placed best fit (<c>SHARPLIGHT_CPU_NO_ARENA_RECENT_SPACE=1</c>), as before #505, instead of on
     /// the most recently released bytes of the arena.
     /// </summary>
-    public static readonly bool NoArenaRecentSpace = FeatureToggles.Read("SHARPLIGHT_CPU_NO_ARENA_RECENT_SPACE") == "1";
+    public static readonly bool NoArenaRecentSpace = FeatureToggles.ReadBool("SHARPLIGHT_CPU_NO_ARENA_RECENT_SPACE") is true;
 
     /// <summary>True when matmul weight prepacking is disabled.</summary>
-    public static readonly bool NoPrepack = FeatureToggles.Read("SHARPLIGHT_CPU_NO_PREPACK") == "1";
+    public static readonly bool NoPrepack = FeatureToggles.ReadBool("SHARPLIGHT_CPU_NO_PREPACK") is true;
 
     /// <summary>
     /// True when the L2 row blocking of GEMMs on prepacked f32 weights is disabled (<c>SHARPLIGHT_CPU_NO_GEMM_L2=1</c>): each task then
     /// runs one panel over all rows of its block, as before #74.
     /// </summary>
-    public static readonly bool NoGemmL2Blocking = FeatureToggles.Read("SHARPLIGHT_CPU_NO_GEMM_L2") == "1";
+    public static readonly bool NoGemmL2Blocking = FeatureToggles.ReadBool("SHARPLIGHT_CPU_NO_GEMM_L2") is true;
 
     /// <summary>
     /// True when GEMMs on prepacked f32 weights never split K into chunks whose packed operand slices fit the last-level cache
     /// (<c>SHARPLIGHT_CPU_NO_GEMM_K_CHUNK=1</c>), as before #304.
     /// </summary>
-    public static readonly bool NoGemmKChunk = FeatureToggles.Read("SHARPLIGHT_CPU_NO_GEMM_K_CHUNK") == "1";
+    public static readonly bool NoGemmKChunk = FeatureToggles.ReadBool("SHARPLIGHT_CPU_NO_GEMM_K_CHUNK") is true;
 
     /// <summary>True when paired expert projections (gate and up of one layer, see <c>PairedMatMulId</c>) are disabled.</summary>
-    public static readonly bool NoExpertPairs = FeatureToggles.Read("SHARPLIGHT_CPU_NO_PAIR") is "1" or "true";
+    public static readonly bool NoExpertPairs = FeatureToggles.ReadBool("SHARPLIGHT_CPU_NO_PAIR") is true;
 
     /// <summary>
     /// True when channels-last pooling keeps the direct window loop for every window (<c>SHARPLIGHT_CPU_NO_POOL_SEPARABLE=1</c>), as
     /// before #65, instead of the separable form for windows where it reads less.
     /// </summary>
-    public static readonly bool NoPoolSeparable = FeatureToggles.Read("SHARPLIGHT_CPU_NO_POOL_SEPARABLE") == "1";
+    public static readonly bool NoPoolSeparable = FeatureToggles.ReadBool("SHARPLIGHT_CPU_NO_POOL_SEPARABLE") is true;
 
     /// <summary>
     /// True when the channels-last conv's tasks do not prefetch their next weight chunk into L2 (<c>SHARPLIGHT_CPU_NO_CONV_PREFETCH=1</c>),
     /// as before #289.
     /// </summary>
-    public static readonly bool NoConvPrefetch = FeatureToggles.Read("SHARPLIGHT_CPU_NO_CONV_PREFETCH") == "1";
+    public static readonly bool NoConvPrefetch = FeatureToggles.ReadBool("SHARPLIGHT_CPU_NO_CONV_PREFETCH") is true;
 
     /// <summary>
     /// True when Winograd convs split their tasks into one range per participant (<c>SHARPLIGHT_CPU_NO_WINOGRAD_CACHE_SPLIT=1</c>),
     /// as before #318, instead of one range per last-level cache.
     /// </summary>
-    public static readonly bool NoWinogradCacheSplit = FeatureToggles.Read("SHARPLIGHT_CPU_NO_WINOGRAD_CACHE_SPLIT") == "1";
+    public static readonly bool NoWinogradCacheSplit = FeatureToggles.ReadBool("SHARPLIGHT_CPU_NO_WINOGRAD_CACHE_SPLIT") is true;
 
     /// <summary>
     /// Bound of a Winograd task's scratch in KiB (<c>SHARPLIGHT_CPU_WINOGRAD_SCRATCH_KB=n</c>, n &gt; 0) instead of the built-in one,
     /// for task-size sweeps (#333); 0 = built-in.
     /// </summary>
     public static readonly int WinogradScratchKb =
-        int.TryParse(FeatureToggles.Read("SHARPLIGHT_CPU_WINOGRAD_SCRATCH_KB"), out var kb) && kb > 0 ? kb : 0;
+        FeatureToggles.ReadInt("SHARPLIGHT_CPU_WINOGRAD_SCRATCH_KB") is { } kb && kb > 0 ? kb : 0;
 
     /// <summary>
     /// The by-lane multiply-add micro-kernels of the tiled attention on the 128-bit tier (#303): <c>SHARPLIGHT_CPU_ATTENTION_LANE_FMA=0</c>
@@ -114,7 +109,7 @@ internal static class DiagnosticSwitches
     /// True when the tiled attention converts f16 K / V blocks in every task (<c>SHARPLIGHT_CPU_NO_ATTENTION_CONVERT=1</c>), as before
     /// #303, instead of converting the visible rows of a prompt pass to f32 once.
     /// </summary>
-    public static readonly bool NoAttentionConvert = FeatureToggles.Read("SHARPLIGHT_CPU_NO_ATTENTION_CONVERT") == "1";
+    public static readonly bool NoAttentionConvert = FeatureToggles.ReadBool("SHARPLIGHT_CPU_NO_ATTENTION_CONVERT") is true;
 
     /// <summary>
     /// Lane groups per task of the tiled attention at 512 bits (<c>SHARPLIGHT_CPU_ATTENTION_LANE_GROUPS=1|2</c>: sixteen / up to thirty-two
@@ -131,15 +126,15 @@ internal static class DiagnosticSwitches
     /// True when attention over packed sequences (i32 spans) and with DeBERTa's disentangled bias keeps the general per-(query, head)
     /// path (<c>SHARPLIGHT_CPU_NO_TILED_SPANS=1</c>), as before #275, instead of the tiled kernel.
     /// </summary>
-    public static readonly bool NoTiledSpans = FeatureToggles.Read("SHARPLIGHT_CPU_NO_TILED_SPANS") == "1";
+    public static readonly bool NoTiledSpans = FeatureToggles.ReadBool("SHARPLIGHT_CPU_NO_TILED_SPANS") is true;
 
     /// <summary>
     /// True when decode-sized cached attention splits its tasks by KV head (<c>SHARPLIGHT_CPU_ATTENTION_BY_HEAD=1</c>), as before #369,
     /// instead of by key range over all KV heads (each task then reads its positions' K / V rows as one contiguous block).
     /// </summary>
-    public static readonly bool AttentionByHead = FeatureToggles.Read("SHARPLIGHT_CPU_ATTENTION_BY_HEAD") == "1";
+    public static readonly bool AttentionByHead = FeatureToggles.ReadBool("SHARPLIGHT_CPU_ATTENTION_BY_HEAD") is true;
 
     /// <summary>Key-range tasks per thread of the by-position decode attention (<c>SHARPLIGHT_CPU_ATTENTION_SPLITS_PER_THREAD=n</c>, default 1: one contiguous range per thread; #369).</summary>
     public static readonly int AttentionSplitsPerThread =
-        int.TryParse(FeatureToggles.Read("SHARPLIGHT_CPU_ATTENTION_SPLITS_PER_THREAD"), out var n) && n > 0 ? n : 1;
+        FeatureToggles.ReadInt("SHARPLIGHT_CPU_ATTENTION_SPLITS_PER_THREAD") is { } n && n > 0 ? n : 1;
 }

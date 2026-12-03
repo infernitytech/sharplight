@@ -51,7 +51,7 @@ internal static unsafe partial class IntGemm
     private static readonly int s_kind = SelectKind();
 
     /// <summary><c>SHARPLIGHT_CPU_INT_GEMM_SUB_SCALES=0</c> keeps Q6_K's float epilogue per 16 values on <c>sdot</c> (A/B, #343).</summary>
-    private static readonly bool s_subScales = FeatureToggles.Read("SHARPLIGHT_CPU_INT_GEMM_SUB_SCALES") != "0";
+    private static readonly bool s_subScales = FeatureToggles.ReadBool("SHARPLIGHT_CPU_INT_GEMM_SUB_SCALES") is not false;
 
     private static readonly bool s_wide = FeatureToggles.Read("SHARPLIGHT_CPU_INT_GEMM_VECTORS") is { } v ? v == "2"
         : s_kind is Kind512Vnni or Kind256Vnni or KindNeonDot or KindSdotEmulated;
@@ -68,7 +68,7 @@ internal static unsafe partial class IntGemm
     /// Whether the host tier has an integer tile and <c>SHARPLIGHT_CPU_INT_GEMM</c> is not <c>0</c> (that switch keeps prompt-sized
     /// quantized matmuls on the f32 GEMM, for comparisons).
     /// </summary>
-    public static bool Enabled { get; } = s_kind != KindNone && FeatureToggles.Read("SHARPLIGHT_CPU_INT_GEMM") != "0";
+    public static bool Enabled { get; } = s_kind != KindNone && FeatureToggles.ReadBool("SHARPLIGHT_CPU_INT_GEMM") is not false;
 
     /// <summary>
     /// Whether the tier shifts the codes of formats whose codes reach 128 by -128 (the 128 · a · sum(q) goes into the offsets):
@@ -538,7 +538,7 @@ internal static unsafe partial class IntGemm
     private static int SelectKind()
     {
         // The emulation runs on the v128 tier only: the epilogues' vectors are then 4 lanes wide, as on NEON.
-        if (FeatureToggles.Read("SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT") == "1" && Ssse3.IsSupported
+        if (FeatureToggles.ReadBool("SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT") is true && Ssse3.IsSupported
             && Vector128.IsHardwareAccelerated && CpuIsa.Level == CpuIsaLevel.Vector128)
         {
             return KindSdotEmulated;

@@ -261,7 +261,7 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
 
         return Architectures.Qwen25OmniChatSpeech.Speaks(model.Definition)
             ? new Architectures.Qwen25OmniChatSpeech(model.Definition, Load, lifetime)
-            : new Architectures.MiniCpmoChatSpeech(Load, lifetime);
+            : new Architectures.MiniCpmoChatSpeech(Load, lifetime, _chat.VoiceLibrary);
     }
 
     private Tasks.TaskLoadOptions PairedLoadOptions() => new()

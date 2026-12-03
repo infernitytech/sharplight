@@ -46,7 +46,16 @@ node counts (`ModelOptimizationResult.Statistics`).
 ## Container (version 3)
 
 Unchanged header and section table (v1 and v2 files stay readable; any write, including `PackageTools.AddArtifacts` and `Strip`, stores the
-current version). Sections:
+current version). All integers are little-endian:
+
+- Header, 64 bytes at offset 0: magic `SHARPLM\0` (8 bytes), `u32` format version, `u32` header size (64), `u64` absolute offset of the
+  section table, `u32` section count; the rest is zero.
+- Section table (written last, after the sections; a crash-safe write appends a new table and then rewrites the header), one entry per
+  section: `u32` kind, `u32` name length, `u64` absolute offset, `u64` length, then the UTF-8 name. Kinds a reader does not know are
+  skipped. Bytes no section or table covers are padding or dead space (superseded sets, old tables) that `Compact` removes.
+
+Tools that show the layout read these two structures themselves (Studio's Sections tab: `PackageLayout`; `sharplight-convert info`:
+`SectionTable`); the engine's inspection API describes the model, not the file layout (#1131). Sections:
 
 | kind | name | content |
 |---|---|---|
@@ -490,8 +499,8 @@ and kinds they do not know, so packages with sets for newer providers stay loada
 ## Public inspection API (Sharplight.Package)
 
 `ModelPackage.Inspect(path)` → `PackageInfo` (a snapshot; the file is closed again; no weight or artifact entry bytes are read):
-`Version`, `FileSize`, `ReclaimableBytes` (what `Compact` would remove), `Sections` (`PackageSectionInfo`: kind tag, name, offset,
-length), `Weights` (`PackageWeightInfo`: name, type, shape, offset, bytes), `CodebookWeights`
+`Version`, `FileSize`, `ReclaimableBytes` (what `Compact` would remove), `Weights` (`PackageWeightInfo`: name, type, shape, bytes),
+`Attachments` (`PackageAttachmentInfo`: name, size), `CodebookWeights`
 (`PackageCodebookWeightInfo`: dense weights stored only as a codebook form), `ParameterCount` (those weights count with their dense shape), `ArtifactSets` (`ArtifactSetInfo`: id, descriptor,
 provider/tier/kind, entry count, total bytes, `ArtifactEntryInfo` key + size), and `Definition` (`DefinitionInfo`,
 decoded on first access: architecture, name, states, raw properties and metadata with `DefinitionInfo.FormatValue` for display,
@@ -500,11 +509,9 @@ counts, a lazily built node table of `NodeInfo` (id, op, group, attributes, inpu
 `GraphInfo.Ir`: one `IrLine` per line of `ComputeGraph.Dump` (depth, kind, text, scope, node id, defined and used value ids;
 control-flow subgraphs get their own scope)). Used by `sharplight-convert info` and the Studio package inspector.
 
-For viewers that show the whole file: `PackageInfo.HeaderLength`, `SectionTableOffset` and `SectionTableLength` locate the
-header and the section table (together with `Sections` they cover the file, apart from unused gaps);
-`ModelPackage.SectionKinds` lists the tags of every section kind this version defines (any other tag is an unknown
-kind, shown raw); `ArtifactEntryInfo.Offset` is an entry's absolute file offset; and `NodeInfo.InputValues`
-(`NodeInputInfo`: value id, kind, name, type, shape, producing node id or -1) gives the dataflow edges of a graph.
+`NodeInfo.InputValues` (`NodeInputInfo`: value id, kind, name, type, shape, producing node id or -1) gives the dataflow edges of a
+graph. File offsets (sections, the section table, weights, attachments, artifact sets and entries) are not part of the API (#1131): a
+viewer that shows the whole file reads the header and section table described under "Container" above.
 
 ## Tools
 

@@ -222,7 +222,7 @@ of an `.slm` package) into a `TaskModel`. What an application calls is a **task 
 | `text-reranking` | `ITextReranker` | `RerankAsync(query, documents)` | - | `TextRerankingOptions` (instruction, truncation) | `TextRerankingResult` |
 | `multi-vector-embedding` | `IMultiVectorEmbedder` (also `ITextReranker`) | `EmbedAsync(texts)` (queries with `InputType = EmbeddingInputType.Query`); visual models `IVisualDocumentEmbedder.EmbedImagesAsync(images)` | - | `MultiVectorEmbeddingOptions` (query / document `InputType`, truncation) | `MultiVectorEmbeddingResult` (`LateInteraction.MaxSim`) |
 | `sparse-embedding` | `ISparseEmbedder` | `EmbedAsync(texts)` | - | `SparseEmbeddingOptions` (query / document `InputType`, truncation, pruning) | `SparseEmbeddingResult` (`SparseVector`) |
-| `span-scoring` | `ISpanScorer` | `ScoreAsync(PromptSegment[])` (questions and their options in one prompt) | - | `SpanScoringOptions` (special-token parsing) | `SpanScoringResult` (one score per option, `Best(question)`, `Probabilities()`) |
+| `span-scoring` | `ISpanScorer` | `ScoreAsync(PromptSegment[])` (questions and their options in one prompt), `DecideAsync(DecisionRequest)` (typed questions) | - | `SpanScoringOptions` (special-token parsing) | `SpanScoringResult` (one score per option, `Best(question)`, `Probabilities()`) |
 | `3d-generation` | `IMeshGenerator`; multi-view reconstruction models also `ISceneReconstructor` | `GenerateAsync(MeshGenerationRequest)` → `MeshGenerationResult` (the `Mesh3D` and the seed used; the request holds `Views` of `MeshGenerationView` (image, cut-out, side) up to `Capabilities.MaxImages`, and/or a prompt; `Capabilities` says what the model takes, `Defaults` (`MeshGenerationDefaults`) its steps, guidance and grid); `ISceneReconstructor.ReconstructAsync` → `SceneReconstructionResult` (per view `ReconstructedView`: depth, world points, both confidences, `CameraParameters` with the OpenCV [R \| t], focal lengths and the pose encoding; plus the point cloud) | - (`IProgress<double>` reports the stages) | `MeshGenerationOptions` (surface grid resolution, background removal, foreground ratio; `Diffusion` (`MeshDiffusionOptions`: steps, guidance, seed) for diffusion models; `Reconstruction` (`SceneReconstructionOptions`: confidence percentile, point source, view fit) for reconstruction models) | `Mesh3D` (positions, triangle indices or none for a point cloud, vertex colours, normals); `MeshFiles` writes PLY, OBJ and binary glTF (`Write*` to a `Stream`) and reads PLY. TripoSR (`triposr`, image → coloured mesh; model-support section 36), VGGT (`vggt`, 1-32 views → cameras, depth, point maps, coloured point cloud; section 42), Hunyuan3D 2.0 / 2mini / 2mv / 2.1 (`hunyuan3d`, image → uncoloured mesh by diffusion; 2mv takes up to 4 views of the object's sides, `MeshGenerationView.Side` (`ObjectSide`) and per-view cut-outs (`MeshGenerationView.ForegroundAlpha`); section 43); TRELLIS is planned |
 | `time-series` | `ITimeSeriesForecaster` | `ForecastAsync(TimeSeriesForecastRequest)` (targets and covariates; NaN = missing), helpers `ForecastSeriesAsync(history)` and `ForecastSeriesBatchAsync(histories)` | - | `TimeSeriesForecastOptions` (horizon, quantile levels; samples, temperature, top-k, seed for sampling models) | `TimeSeriesForecastResult` (per target a `TimeSeriesForecast`: per quantile level the forecast of every step, `Mean`) |
 
@@ -658,9 +658,27 @@ using var model = TaskModel.Load(loader, new TaskLoadOptions
   `force_zeros_for_empty_prompt`); an explicit `NegativePrompt = ""` encodes the empty prompt.
 - `sharplight-generate-image` (samples/Sharplight.GenerateImage) is a command-line front end for all of this.
 - HTTP: `services.AddSharplightImageGenerator(name: "sd15")` serves the container's `IImageGenerator` on the OpenAI-compatible
-  `POST /v1/images/generations` (`prompt`, `n`, `size`, `response_format: "b64_json"` with PNG data, plus the extensions
-  `negative_prompt`, `steps`, `guidance_scale`, `seed` and `sampler`); `MapSharplightServer()` maps it when a generator is registered
-  (`SharplightEndpointOptions.Images`). Requests to one generator run one at a time.
+  `POST /v1/images/generations` and `POST /v1/images/edits` (`prompt`, `n`, `size`, `response_format: "b64_json"` with PNG data, plus the extensions
+  `negative_prompt`, `steps`, `guidance_scale`, `seed`, `sampler`, `image_guidance_scale`, `aesthetic_score`, `negative_aesthetic_score`,
+  `refiner_start` and `tiny_autoencoder`); `MapSharplightServer()` maps them when a generator is registered (`SharplightEndpointOptions.Images`;
+  host task models with `ServeHostModels`). Requests to one generator run one at a time. Image inputs (#1151): both routes take a JSON body
+  (images as base64 or data URLs; remote URLs are not fetched) or a multipart form (images as file parts, numbers as text, `controls` as a JSON
+  text field):
+  - `image` + `mask` + `strength` → `ImageGenerationRequest.Image` / `Mask` / `Strength` (image-to-image, inpainting). A mask with transparency
+    is read as OpenAI's (transparent pixels are regenerated), an opaque one as the engine's (bright pixels are regenerated). `/v1/images/edits`
+    is OpenAI's edit form: `image` (or `image[]`) is required; an image with transparency and no mask is its own mask; without a mask, the
+    images of an editing model (`MaxReferenceImages` > 0: FLUX.1 Kontext, FLUX.2) become its reference images.
+  - `reference_images` (array) → `ReferenceImages`, at most the model's `MaxReferenceImages`.
+  - `controls: [{"image", "scale", "mode", "start", "end"}]` → `Controls` (condition k runs ControlNet k), or the single-condition shorthand
+    `control_image` + `control_scale` / `control_mode` / `control_start` / `control_end`. With an inpainting ControlNet
+    (`SupportsInpaintingControl`) the ControlNet's input is `image` + `mask`: a control image is refused, and the control settings without an
+    image set the scale and step range of that condition.
+  PNG inputs need no codec; other formats use the host's `IImageDecoder` (`AddImageCodecs()`). Limits: `ImageApiOptions.MaxRequestBodyBytes`
+  (32 MB) and `MaxInputPixels` (4096 × 4096). Model info: a loaded image-generation host model carries `image_generation` (in the
+  `sharplight` extension of `GET /v1/models[/{id}]`, and in `/admin/models`) with its `ImageGenerationDefaults` and
+  `ImageGenerationCapabilities`: `width`, `height`, `steps`, `guidance_scale`, `sampler`, `classifier_free_guidance`,
+  `image_guidance_scale` / `aesthetic_score` (null when the model has none), `reference_images` (the maximum), `controlnet`, `controlnets`,
+  `control_modes`, `inpainting_controlnet`, `tiny_autoencoder`. Models load on first use, so an unloaded model has no entry yet.
 
 ### Video generation
 
@@ -1145,6 +1163,23 @@ video (Qwen2.5-Omni) hear the track unless the request sets `"use_audio_in_video
   abandons the session. Authentication, the `sharplight-realtime` / `sharplight-insecure-api-key.<key>` subprotocols, back-pressure and
   `app.UseWebSockets()` work as on the conversation WebSocket below; the usage record's API name is `openai.audio.transcriptions` for both forms.
 
+### Saved voices over HTTP
+
+With `ServeHostModels`, `/v1/audio/voices` (#1163) keeps voices taken from recordings in the server's `VoiceLibrary` (a registered `VoiceLibrary` service,
+else `StorageLayout`'s `voices` folder, the one Studio uses; 501 without either):
+
+- `POST` (multipart): `model`, `name`, `file` (the recording, any format the registered decoder reads) and optional `reference_text`. The model is a host task
+  model with an `IVoiceCloner` client (voice-cloning speech synthesizers, MiniCPM-o 4.5's token2wav codec when imported with its ONNX encoders) or a chat model
+  whose own voice takes voices (`IChatSpeechOutput.VoiceArchitecture`, MiniCPM-o 4.5). The voice is saved (replacing one of that name) and described as
+  `{"id", "object": "voice", "name", "architecture", "created_at", "model"}`; the recording is metered as input audio. 404 for a task model that takes no
+  voices, 400 for a built-in voice's name or a chat model without a cloning voice.
+- `GET` (optional `?architecture=`): `{"object": "list", "data": [voice, ...]}`.
+- `DELETE /v1/audio/voices/{name}`: `{"id", "object": "voice", "deleted": true}`, 404 when there is none.
+
+A saved voice's name then works as `voice` of `/v1/audio/speech` and `audio.voice` of chat completions: for a voice-cloning synthesizer that has no voice of
+that name, the library's voice of its `VoiceArchitecture` is passed as `SpeechVoice.FromProfile`; a chat model's own voice (MiniCPM-o 4.5) lists the
+library's `minicpmo-token2wav` voices among its voices and streams them from the library's file (`ChatModelOptions.VoiceLibrary`, set by hosting).
+
 ### Spoken conversation over HTTP
 
 `/v1/audio/conversation` (#876) serves `speech-to-speech` models (`ISpeechConversation`, Moshi): registered ones
@@ -1450,8 +1485,8 @@ each, at most `SpanScoringApiOptions.MaxPrompts`, 64), and `parse_special_tokens
 response has the classification envelope; `data[i]` holds `options` (`[{"index", "question", "score", "probability"}]` in option order: the raw
 score and the softmax among the options of its question, `SpanScoringResult.Probabilities()`) and `questions` (`[{"index", "kind", "best",
 "probability"}]`: the best option and its probability), `usage.prompt_tokens` the tokens of all prompts. The segments are the model's own prompt
-format (the server builds no prompt), so the request is the `ISpanScorer` call; llama.cpp's `/v1/systemone` instead takes typed questions
-(`state`, `questions: {id: {type, instructions, criteria}}`) and renders the prompt itself. The route is not `/v1/score`, which vLLM uses for
+format (the server builds no prompt), so the request is the `ISpanScorer` call; the typed `/v1/systemone` (below) renders the prompt
+instead. The route is not `/v1/score`, which vLLM uses for
 cross-encoder text pairs. A prompt without a question, a question without an option, an empty question or option text, an unknown `role` /
 `kind`, more questions or options than the model's `MaxQuestions` / `MaxOptions` are 400 errors with `param` `segments` (or `prompts` /
 `prompts[i]`); a prompt over `MaxPromptTokens` is a 400 with code `context_length_exceeded`. Register scorers with
@@ -1469,6 +1504,36 @@ POST /v1/score/spans
     "questions": [{"index": 0, "kind": "choice", "best": 0, "probability": 0.96}]}],
    "usage": {"prompt_tokens": 27, "total_tokens": 27}}
 ```
+
+Typed decisions (#1150, `Sharplight.Scoring.DecisionPrompts`, `ISpanScorer.DecideAsync`): a `DecisionRequest` holds a `State` (text or a JSON
+value) and `DecisionQuestion`s (`Choice(id, instructions, options)`, `Score(id, instructions, levels)` with the keys "0", "1", ...,
+`Binary(id, instructions, descriptions)`, llama.cpp's "noul"). `DecisionPrompts.Render(format, request)` turns them into `PromptSegment`s in
+the model's own format, `ISpanScorer.DecisionFormat` (from the span head type): `Clef` (`joint_schema`: one ChatML prompt with every question,
+decided jointly; choices sorted by key, yes/no as [true, false]) or `VllmDecision2` (`endpoint`: one prompt per question, the options before the
+question; request order, yes/no as [false, true] unless the criteria describe "true" first). The prompts follow the models' reference encoders
+(cloudflare/clef-flash `encode_record`, Decision-2.0 `segments`) and llama.cpp's "systemone" templates: a value that is not a string becomes
+compact JSON with sorted keys (`json.dumps(sort_keys=True, separators=(',', ':'), ensure_ascii=False)`). `DecideAsync` scores the prompts and
+returns a `DecisionAnswer` per question: the softmax over its options (`Probabilities`, model order), `Choice` and `Confidence` ((p_max - 1/n) /
+(1 - 1/n); Decision 2.0: the normalized entropy), `Score` (Σ level · p), `Legend` and `Confidence` (1 - mean distance to the mode / that of a
+uniform distribution; Decision 2.0: entropy), or `ProbabilityTrue`. The probabilities are not calibrated (temperature 1, no score biases).
+
+```csharp
+var result = await scorer.DecideAsync(new DecisionRequest("Customer message: I was charged twice.", [
+    DecisionQuestion.Choice("route", "Which team?", new DecisionOption("billing", "payments"), new DecisionOption("shipping")),
+    DecisionQuestion.Binary("angry", "Is the customer angry?"),
+    DecisionQuestion.Score("urgency", "How urgent?", "can wait", "this week", "today", "right now"),
+]));
+string? team = result.Answers[0].Choice;
+```
+
+Over HTTP (Sharplight.AspNetCore `DecisionApi`) the same request is llama.cpp's `POST /v1/systemone` ("TypeSafe-compatible System One API"):
+`{"model", "state", "questions": {id: {"type": "choice" | "score" | "noul", "instructions", "criteria"}}}` → `{"model", "answers": {id: {"type",
+"choice", "probabilities", "confidence"} | {"type", "score", "legend", "probabilities", "confidence"} | {"type", "noul"}}, "usage": {"input_tokens",
+"output_tokens": 0}}`, answers in request order. Errors: 400 for an invalid request (llama.cpp's rules, `param` `state`, `questions` or
+`questions.<id>`; Decision 2.0 also wants text / object / array payloads), 501 for a model that is not a decision model (no known prompt format,
+or a host model of another kind) and for `files` / `images` (no media yet). Served for the same models as `/v1/score/spans`;
+`SharplightEndpointOptions.Decisions` switches the route. `GET /v1/models` marks the host's decision models (task kind `span-scoring`, or loaded
+with an `ISpanScorer`) as llama.cpp does: `"architecture": {"input_modalities": ["text"], "output_modalities": ["decisions"]}`.
 
 ## 6. Microsoft.Extensions.AI
 

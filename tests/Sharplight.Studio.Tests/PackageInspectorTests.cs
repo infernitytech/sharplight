@@ -1,5 +1,6 @@
 using Sharplight.Graph;
 using Sharplight.Package;
+using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Inspection;
 using Sharplight.Studio.Services.Library;
 using Sharplight.Studio.Tests.Fakes;
@@ -78,7 +79,10 @@ public sealed class PackageInspectorTests
         var kernel = code.Entries.Single(e => e.Key == TestPackages.CodeKernelKey);
         Assert.Equal("00112233445566778899aabbccddeeff", kernel.Hash);
         Assert.Equal("kernel/", kernel.Prefix);
-        Assert.InRange(kernel.Offset, code.SectionOffset, code.SectionOffset + code.SectionLength);
+        var codeSection = Assert.IsType<PackageLayoutSection>(code.Section);
+        Assert.Equal(("ARTS", code.Id), (codeSection.Kind, codeSection.Name));
+        Assert.InRange(code.TotalBytes, 1, codeSection.Length);
+        Assert.EndsWith($"at offset {ByteFormat.Number(codeSection.Offset)}", code.Sizes, StringComparison.Ordinal);
         code.SortBy("Size");
         Assert.Equal(64, code.Entries[0].Bytes);
         code.EntryFilter = "ffee";
@@ -90,14 +94,14 @@ public sealed class PackageInspectorTests
         Assert.Equal(SectionViews.HeaderKind, sections.Rows[0].Kind);
         Assert.Contains(sections.Rows, r => r.Kind == SectionViews.TableKind);
         Assert.Equal(["ARTS", "ARTS", "DEFN", "WDAT", "WIDX"],
-            sections.Rows.Where(r => ModelPackage.SectionKinds.Contains(r.Kind)).Select(r => r.Kind).Order(StringComparer.Ordinal));
+            sections.Rows.Where(r => PackageLayout.KnownKinds.Contains(r.Kind)).Select(r => r.Kind).Order(StringComparer.Ordinal));
         Assert.Equal(package.Info.FileSize, sections.Rows.Sum(r => r.Length));
         for (int i = 1; i < sections.Rows.Count; i++)
         {
             Assert.Equal(sections.Rows[i - 1].Offset + sections.Rows[i - 1].Length, sections.Rows[i].Offset);
         }
 
-        inspector.ShowSection(sections.Rows.First(r => r.Kind == "ARTS" && r.Offset == code.SectionOffset));
+        inspector.ShowSection(sections.Rows.First(r => r.Kind == "ARTS" && r.Name == code.Id));
         Assert.Equal((int)InspectorTab.Artifacts, inspector.SelectedTab);
         Assert.Same(code, artifacts.SelectedSet);
         inspector.ShowSection(sections.Rows.Single(r => r.Kind == "WIDX"));
@@ -170,8 +174,9 @@ public sealed class PackageInspectorTests
     [Fact]
     public void EverySectionKindOfTheFormat_HasAView()
     {
-        Assert.NotEmpty(ModelPackage.SectionKinds);
-        foreach (var kind in ModelPackage.SectionKinds)
+        // Studio reads the section table itself (#1131): its kind table must match the engine's.
+        Assert.Equal(ModelPackage.SectionKinds, PackageLayout.KnownKinds);
+        foreach (var kind in PackageLayout.KnownKinds)
         {
             var view = SectionViews.For(kind);
             Assert.True(view.IsDecoded, kind);

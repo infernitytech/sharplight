@@ -89,6 +89,13 @@ public sealed class ChatModelOptions
     public EngineOptions Engine { get; set; } = new();
     /// <summary>Name reported by the API is the registration name; the other settings (chat template override, tool formats, default max tokens) apply.</summary>
     public ModelServiceOptions Service { get; set; } = new();
+
+    /// <summary>
+    /// Where the model's own voice (MiniCPM-o 4.5's speech models found beside it, <see cref="ModelServiceOptions.SpeechOutput"/>) saves the voices it takes from
+    /// recordings (<see cref="IChatSpeechOutput.CreateVoiceAsync"/>) and finds saved ones by name; <see langword="null"/> (default) keeps them in memory.
+    /// Hosting sets the application's library (<c>StorageLayout</c>'s <c>voices</c> folder, shared with Studio).
+    /// </summary>
+    public Speech.VoiceLibrary? VoiceLibrary { get; set; }
     /// <summary>
     /// N-gram (prompt lookup) speculation: draft tokens per step copied from the sequence's own context where its last tokens occurred before,
     /// verified by the model in one pass; 0 (default) for none. Used for models without a draft head, or when <see cref="MtpDraftTokens"/> is 0.

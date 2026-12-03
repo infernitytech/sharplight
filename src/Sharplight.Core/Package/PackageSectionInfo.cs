@@ -5,4 +5,4 @@ namespace Sharplight.Package;
 /// <param name="Name">Section name: the artifact-set id for ARTS, empty otherwise.</param>
 /// <param name="Offset">Absolute file offset.</param>
 /// <param name="Length">Length in bytes.</param>
-public sealed record PackageSectionInfo(string Kind, string Name, long Offset, long Length);
+internal sealed record PackageSectionInfo(string Kind, string Name, long Offset, long Length);

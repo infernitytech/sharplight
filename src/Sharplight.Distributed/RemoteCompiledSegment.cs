@@ -216,7 +216,7 @@ internal sealed class RemoteCompiledSegment : ICompiledSegment, IDeviceForwardin
     /// </summary>
     public bool TryForwardFrom(Value input, ICompiledSegment producer)
     {
-        if (producer is not RemoteCompiledSegment remote || !_device.Options.PeerForwarding)
+        if (producer is not RemoteCompiledSegment remote || !_device.Options.ResolvedPeerForwarding)
         {
             return false;
         }

@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Audio;
+using Sharplight.Import.HuggingFace;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
@@ -8,10 +9,11 @@ using Xunit;
 namespace Sharplight.Speech.Tests;
 
 /// <summary>
-/// Canary (FastConformer encoder, transformer decoder with a prompt template) of Hugging Face transformers against transformers itself
-/// (fixtures from <c>tools/make_canary_fixtures.py</c>) on jfk.wav and a 29 s LibriSpeech recording, each one variable-length window: the
-/// encoder output and token-exact greedy decoding of an English transcription with punctuation, through the speech-recognition task client
-/// of the service container, on the CPU and on Vulkan.
+/// Canary (FastConformer encoder, transformer decoder with a prompt template) of Hugging Face transformers against transformers' encoder
+/// and NeMo's own greedy decoding (<c>EncDecMultiTaskModel.transcribe</c> of the <c>.nemo</c>; fixtures from <c>tools/make_canary_fixtures.py</c>)
+/// on jfk.wav and a 29 s LibriSpeech recording, each one variable-length window: the encoder output and token-exact greedy decoding of an
+/// English transcription with punctuation (NeMo's prompt, which starts with the "▁" transformers' processor leaves out, #1100), through the
+/// speech-recognition task client of the service container, on the CPU and on Vulkan.
 /// </summary>
 public sealed class CanaryParityTests
 {
@@ -52,10 +54,10 @@ public sealed class CanaryParityTests
         Assert.True(error < 1e-3 * scale, $"encoder max abs error {error:G3} of max |value| {scale:G3} on {device}");
     }
 
-    /// <summary>Greedy decoding through the task client gives transformers' tokens and text.</summary>
+    /// <summary>Greedy decoding through the task client gives NeMo's prompt, tokens and text.</summary>
     [Theory]
     [MemberData(nameof(Cases))]
-    public async Task GreedyTokensMatchTransformers(string clip, string device)
+    public async Task GreedyTokensMatchNeMo(string clip, string device)
     {
         string path = SpeechEnvironment.HuggingFace(Model);
         Skip(path, clip, device);
@@ -77,6 +79,35 @@ public sealed class CanaryParityTests
         int end = ids.Length > 0 && ids[^1] == 3 ? ids.Length - 1 : ids.Length;
         Assert.Equal(ids[..end], result.Segments.SelectMany(s => s.Tokens).ToArray());
         Assert.Equal(expected.GetProperty("text").GetString()!.Trim(), result.Text);
+    }
+
+    /// <summary>The imported prompt template, with English as source and target, is NeMo's decoder prompt ("▁" first, #1100).</summary>
+    [Fact]
+    public void PromptMatchesNeMo()
+    {
+        string path = SpeechEnvironment.HuggingFace(Model);
+        if (!Directory.Exists(path))
+        {
+            Assert.Skip($"{path} is missing.");
+        }
+
+        using var fixture = SpeechEnvironment.Fixture($"{Model}.json");
+        int[] prompt = [.. fixture.RootElement.GetProperty(SpeechEnvironment.JfkName).GetProperty("prompt").EnumerateArray().Select(e => e.GetInt32())];
+        var source = HuggingFaceImporter.Open(path);
+        try
+        {
+            var metadata = source.Metadata;
+            var languages = (string[])metadata[SpeechKeys.Languages];
+            int english = ((int[])metadata[SpeechKeys.LanguageIds])[Array.IndexOf(languages, "en")];
+            Assert.Equal(prompt, ((int[])metadata[SpeechKeys.PromptTemplateIds]).Select(id => id is -1 or -2 ? english : id).ToArray());
+        }
+        finally
+        {
+            foreach (var resource in source.OwnedResources)
+            {
+                resource.Dispose();
+            }
+        }
     }
 
     private static void Skip(string path, string clip, string device)

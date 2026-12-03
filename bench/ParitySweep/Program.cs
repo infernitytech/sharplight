@@ -90,7 +90,7 @@ var sw = System.Diagnostics.Stopwatch.StartNew();
 if (convert is not null)
 {
     // Convert to a .slm package first and run every check on the package instead of the original files.
-    runtime.Converter.Convert(modelPath, convert);
+    runtime.Packages.Convert(modelPath, convert);
     result["convert_ms"] = sw.ElapsedMilliseconds;
     result["package_bytes"] = new FileInfo(convert).Length;
     modelPath = convert;
@@ -124,7 +124,7 @@ foreach (var node in spec["texts"]?.AsArray() ?? [])
         entry["error"] = error.GetType().Name + ": " + error.Message;
     }
 
-    texts.Add(entry);
+    texts.Add((JsonNode)entry);
 }
 
 result["texts"] = texts;
@@ -213,7 +213,7 @@ if (!noGen)
             entry["error"] = error.GetType().Name + ": " + error.Message;
         }
 
-        greedy.Add(entry);
+        greedy.Add((JsonNode)entry);
     }
 
     result["greedy"] = greedy;
@@ -243,7 +243,7 @@ if (!noGen)
                     text.Append(chunk.Text);
                 }
 
-                speculative.Add(new JsonObject { ["prompt"] = name, ["text"] = text.ToString() });
+                speculative.Add((JsonNode)new JsonObject { ["prompt"] = name, ["text"] = text.ToString() });
             }
 
             var metrics = engine.GetMetrics();
@@ -279,15 +279,15 @@ if (!noGen)
                 foreach (var pair in top5[step]!.AsArray())
                 {
                     int id = pair![0]!.GetValue<int>();
-                    row.Add(new JsonArray(id, Math.Round(logits[id], 4)));
+                    row.Add((JsonNode)new JsonArray(id, Math.Round(logits[id], 4)));
                 }
 
                 int best = Array.IndexOf(logits, logits.Max());
-                steps.Add(new JsonObject { ["at_ref"] = row, ["argmax"] = best, ["max"] = Math.Round(logits[best], 4) });
+                steps.Add((JsonNode)new JsonObject { ["at_ref"] = row, ["argmax"] = best, ["max"] = Math.Round(logits[best], 4) });
                 logits = session.Process([refIds[step]]);
             }
 
-            forced.Add(new JsonObject { ["prompt"] = node["prompt"]!.GetValue<string>(), ["steps"] = steps });
+            forced.Add((JsonNode)new JsonObject { ["prompt"] = node["prompt"]!.GetValue<string>(), ["steps"] = steps });
         }
 
         result["teacher"] = forced;
@@ -334,5 +334,6 @@ static object? ToClr(JsonNode? node)
         JsonValue v when v.TryGetValue(out long n) => n,
         JsonValue v when v.TryGetValue(out double d) => d,
         JsonValue v => v.GetValue<string>(),
+        _ => throw new NotSupportedException(node.GetType().Name),
     };
 }

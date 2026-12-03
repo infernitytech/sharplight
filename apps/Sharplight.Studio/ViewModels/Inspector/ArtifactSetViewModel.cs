@@ -12,12 +12,12 @@ internal sealed partial class ArtifactSetViewModel : ObservableObject
 {
     private const string KeyColumn = "Key";
     private const string SizeColumn = "Size";
-    private const string OffsetColumn = "Offset";
 
     private readonly IReadOnlyList<ArtifactEntryRow> _allEntries;
 
     /// <param name="set">The stored set.</param>
-    public ArtifactSetViewModel(ArtifactSetInfo set)
+    /// <param name="section">Its section in the file (<see cref="PackageLayout.ArtifactSet"/>), or null when the layout is not known.</param>
+    public ArtifactSetViewModel(ArtifactSetInfo set, PackageLayoutSection? section = null)
     {
         Id = set.Id;
         Provider = set.Provider;
@@ -25,8 +25,7 @@ internal sealed partial class ArtifactSetViewModel : ObservableObject
         Kind = set.Kind;
         EntryCount = set.EntryCount;
         TotalBytes = set.TotalBytes;
-        SectionOffset = set.Offset;
-        SectionLength = set.Length;
+        Section = section;
         Descriptor = [.. set.Descriptor.OrderBy(kv => Order(kv.Key)).ThenBy(kv => kv.Key, StringComparer.Ordinal)
             .Select(kv => new FactRow(ArtifactDescriptorLabels.Label(kv.Key), ArtifactDescriptorLabels.Value(kv.Key, kv.Value)))];
         var distinguishing = set.Descriptor
@@ -34,9 +33,10 @@ internal sealed partial class ArtifactSetViewModel : ObservableObject
             .OrderBy(kv => Order(kv.Key)).ThenBy(kv => kv.Key, StringComparer.Ordinal)
             .Select(kv => $"{ArtifactDescriptorLabels.Label(kv.Key).ToLowerInvariant()} {ArtifactDescriptorLabels.Value(kv.Key, kv.Value)}");
         BuiltFor = string.Join(" · ", distinguishing);
-        _allEntries = [.. set.Entries.Select(e => new ArtifactEntryRow(e.Key, e.Size, e.Offset))];
+        _allEntries = [.. set.Entries.Select(e => new ArtifactEntryRow(e.Key, e.Size))];
         Entries = _allEntries;
-        Sizes = $"{ByteFormat.Count(set.EntryCount, "entry", "entries")} · {ByteFormat.Exact(set.TotalBytes)} · section {ByteFormat.Format(set.Length)} at offset {ByteFormat.Number(set.Offset)}";
+        Sizes = $"{ByteFormat.Count(set.EntryCount, "entry", "entries")} · {ByteFormat.Exact(set.TotalBytes)}"
+            + (section is null ? "" : $" · section {ByteFormat.Format(section.Length)} at offset {ByteFormat.Number(section.Offset)}");
         EntrySummary = ByteFormat.Count(_allEntries.Count, "entry", "entries");
     }
 
@@ -58,11 +58,8 @@ internal sealed partial class ArtifactSetViewModel : ObservableObject
     /// <summary>Sum of the entry sizes.</summary>
     public long TotalBytes { get; }
 
-    /// <summary>Absolute offset of the section.</summary>
-    public long SectionOffset { get; }
-
-    /// <summary>Length of the section.</summary>
-    public long SectionLength { get; }
+    /// <summary>The ARTS section holding the set, or null when the file layout is not known.</summary>
+    public PackageLayoutSection? Section { get; }
 
     /// <summary>
     /// The precompilation stage the set holds: portable code (code tier, generated for a device profile), device code (binary tier,
@@ -92,7 +89,7 @@ internal sealed partial class ArtifactSetViewModel : ObservableObject
     /// <summary>The device, driver or code target the set was built for (the descriptor without provider, tier and kind).</summary>
     public string BuiltFor { get; }
 
-    /// <summary>Entry count, entry bytes, section size and offset.</summary>
+    /// <summary>Entry count, entry bytes, and the section's size and offset when known.</summary>
     public string Sizes { get; }
 
     /// <summary>The descriptor with readable labels.</summary>
@@ -188,7 +185,7 @@ internal sealed partial class ArtifactSetViewModel : ObservableObject
     [ObservableProperty]
     public partial string EntrySummary { get; private set; }
 
-    /// <summary>The sort column (<c>Key</c>, <c>Size</c> or <c>Offset</c>).</summary>
+    /// <summary>The sort column (<c>Key</c> or <c>Size</c>).</summary>
     [ObservableProperty]
     public partial string SortColumn { get; private set; } = KeyColumn;
 
@@ -202,9 +199,6 @@ internal sealed partial class ArtifactSetViewModel : ObservableObject
     /// <summary>Header of the size column.</summary>
     public string SizeHeader => Header(SizeColumn, "Size");
 
-    /// <summary>Header of the offset column.</summary>
-    public string OffsetHeader => Header(OffsetColumn, "Offset");
-
     /// <summary>Sorts by a column; the same column again reverses the order.</summary>
     [RelayCommand]
     public void SortBy(string column)
@@ -214,7 +208,6 @@ internal sealed partial class ArtifactSetViewModel : ObservableObject
         Refresh();
         OnPropertyChanged(nameof(KeyHeader));
         OnPropertyChanged(nameof(SizeHeader));
-        OnPropertyChanged(nameof(OffsetHeader));
     }
 
     partial void OnEntryFilterChanged(string? value) => Refresh();
@@ -225,7 +218,6 @@ internal sealed partial class ArtifactSetViewModel : ObservableObject
         IEnumerable<ArtifactEntryRow> ordered = SortColumn switch
         {
             SizeColumn => shown.OrderBy(e => e.Bytes).ThenBy(e => e.Key, StringComparer.Ordinal),
-            OffsetColumn => shown.OrderBy(e => e.Offset),
             _ => shown.OrderBy(e => e.Key, StringComparer.Ordinal),
         };
         Entries = SortDescending ? [.. ordered.Reverse()] : [.. ordered];

@@ -176,6 +176,9 @@ internal static unsafe partial class CudaApi
     /// <summary><c>CU_TENSOR_MAP_SWIZZLE_NONE</c>.</summary>
     public const int TensorMapSwizzleNone = 0;
 
+    /// <summary><c>CU_TENSOR_MAP_SWIZZLE_64B</c>.</summary>
+    public const int TensorMapSwizzle64 = 2;
+
     /// <summary><c>CU_TENSOR_MAP_SWIZZLE_128B</c>.</summary>
     public const int TensorMapSwizzle128 = 3;
 

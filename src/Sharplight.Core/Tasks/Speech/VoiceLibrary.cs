@@ -120,6 +120,30 @@ public sealed class VoiceLibrary
         };
     }
 
+    /// <summary>
+    /// Opens a saved voice without reading its tensors: each is a source that reads its range of <c>tensors.bin</c> on demand, for clients that stream
+    /// large conditioning from the file (MiniCPM-o 4.5's token2wav caches) instead of holding it in memory (<see cref="Load"/>).
+    /// </summary>
+    /// <param name="name">The voice's name.</param>
+    /// <exception cref="FileNotFoundException">No voice of that name is saved.</exception>
+    internal (string Name, string Architecture, DateTimeOffset Created, IReadOnlyDictionary<string, Models.IWeightSource> Tensors) Open(string name)
+    {
+        string folder = FolderOf(name);
+        var manifest = TryReadManifest(folder) ?? throw new FileNotFoundException($"No saved voice named '{name}'.", folder);
+        string path = Path.Combine(folder, TensorFile);
+        var tensors = new Dictionary<string, Models.IWeightSource>(StringComparer.Ordinal);
+        foreach (var (key, entry) in manifest.Tensors)
+        {
+            tensors[key] = new Models.FileRangeWeightSource(path, entry.Offset, entry.Length);
+        }
+
+        return (manifest.Name, manifest.Architecture, manifest.Created, tensors);
+    }
+
+    /// <summary>The architecture family of a saved voice, or <see langword="null"/> when none of that name is saved.</summary>
+    /// <param name="name">The voice's name.</param>
+    public string? ArchitectureOf(string name) => TryReadManifest(FolderOf(name))?.Architecture;
+
     /// <summary>Deletes a saved voice; nothing happens when there is none.</summary>
     /// <param name="name">The voice's name.</param>
     /// <returns>Whether a voice was deleted.</returns>

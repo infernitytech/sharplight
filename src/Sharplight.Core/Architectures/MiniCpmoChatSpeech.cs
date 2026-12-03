@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Sharplight.Audio;
 using Sharplight.Llm.Serving.Chat;
+using Sharplight.Speech;
 using Sharplight.Tasks;
 
 namespace Sharplight.Architectures;
@@ -18,6 +19,7 @@ internal sealed class MiniCpmoChatSpeech : IChatSpeechOutput, IDisposable
 
     private readonly Func<CancellationToken, (TaskModel Generator, TaskModel Decoder)> _load;
     private readonly CancellationToken _lifetime;
+    private readonly VoiceLibrary? _library;
     private readonly Lock _gate = new();
     private Task<Loaded>? _loadTask;
     private bool _disposed;
@@ -25,25 +27,61 @@ internal sealed class MiniCpmoChatSpeech : IChatSpeechOutput, IDisposable
     /// <summary>Creates the voice; nothing is loaded yet.</summary>
     /// <param name="load">Loads the TTS model and token2wav with the model's lifetime token (the caller's load token, not a request's).</param>
     /// <param name="lifetime">The chat model's lifetime token, passed to <paramref name="load"/>.</param>
-    public MiniCpmoChatSpeech(Func<CancellationToken, (TaskModel Generator, TaskModel Decoder)> load, CancellationToken lifetime)
+    /// <param name="library">
+    /// Where voices taken from recordings are saved and found by name (token2wav voices, <see cref="MiniCpmoToken2Wav.VoiceFamily"/>; streamed from the file), or
+    /// <see langword="null"/> to keep them in memory.
+    /// </param>
+    public MiniCpmoChatSpeech(Func<CancellationToken, (TaskModel Generator, TaskModel Decoder)> load, CancellationToken lifetime, VoiceLibrary? library = null)
     {
         ArgumentNullException.ThrowIfNull(load);
         _load = load;
         _lifetime = lifetime;
+        _library = library;
     }
 
     /// <inheritdoc/>
     public string DefaultVoice => MiniCpmoToken2Wav.DefaultVoice;
 
     /// <inheritdoc/>
+    public string? VoiceArchitecture => MiniCpmoToken2Wav.VoiceFamily;
+
+    /// <inheritdoc/>
+    /// <remarks>Without a library token2wav's voices; with one its built-in voices and the library's saved token2wav voices.</remarks>
     public async ValueTask<IReadOnlyList<string>> GetVoicesAsync(CancellationToken cancellationToken = default)
-        => (await LoadAsync(cancellationToken).ConfigureAwait(false)).Decoder.Voices;
+    {
+        var decoder = (await LoadAsync(cancellationToken).ConfigureAwait(false)).Decoder;
+        return _library is null ? decoder.Voices
+            : [.. decoder.BuiltInVoices.Union(_library.List(MiniCpmoToken2Wav.VoiceFamily), StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>token2wav's prompt pass (<see cref="MiniCpmoToken2Wav.CreateVoiceAsync"/>); with a library the voice is saved and then streamed from there.</remarks>
+    public async Task<VoiceProfile> CreateVoiceAsync(string name, AudioBuffer recording, CancellationToken cancellationToken = default)
+    {
+        var decoder = (await LoadAsync(cancellationToken).ConfigureAwait(false)).Decoder;
+        var profile = await decoder.CreateVoiceAsync(name, recording, cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (_library is not null)
+        {
+            await Task.Run(() =>
+            {
+                _library.Save(profile);
+                decoder.AddVoice(_library, name);
+            }, CancellationToken.None).ConfigureAwait(false);
+        }
+
+        return profile;
+    }
 
     /// <inheritdoc/>
     public async ValueTask<ChatSpokenAnswer> BeginAnswerAsync(string? voice = null, CancellationToken cancellationToken = default)
     {
         var loaded = await LoadAsync(cancellationToken).ConfigureAwait(false);
         voice ??= DefaultVoice;
+        if (_library is not null && voice != DefaultVoice)
+        {
+            await Task.Run(() => UseSavedVoice(loaded.Decoder, voice), cancellationToken).ConfigureAwait(false);
+        }
+
         if (!loaded.Decoder.Voices.Contains(voice))
         {
             throw new ArgumentException($"The model has no voice '{voice}'; it has {string.Join(", ", loaded.Decoder.Voices)}.", nameof(voice));
@@ -113,6 +151,20 @@ internal sealed class MiniCpmoChatSpeech : IChatSpeechOutput, IDisposable
         finally
         {
             await producer.ConfigureAwait(false);
+        }
+    }
+
+    // A saved voice joins token2wav's voices on its first use (streamed from the library); one deleted from the library leaves them (built-in voices stay).
+    private void UseSavedVoice(MiniCpmoToken2Wav decoder, string voice)
+    {
+        string? architecture = _library!.ArchitectureOf(voice);
+        if (architecture is null)
+        {
+            decoder.RemoveVoice(voice);
+        }
+        else if (architecture == MiniCpmoToken2Wav.VoiceFamily && !decoder.Voices.Contains(voice))
+        {
+            decoder.AddVoice(_library, voice);
         }
     }
 

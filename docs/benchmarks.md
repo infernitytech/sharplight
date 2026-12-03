@@ -25559,7 +25559,7 @@ the triangular solve. Three launches:
   chunk; snapshots cut a chunk at their row. BV = 16 on CUDA (8 on Vulkan, not measured there).
 * `wkv7_chunk_out` per (head, chunk): y += Qe S0ᵀ.
 
-Runs of at least `SHARPLIGHT_DELTA_CHUNK_MIN` (64; 128 by default since §207.1 / §207.2) rows take it; multi-sequence steps hand shorter runs to the token kernel
+Runs of at least `SHARPLIGHT_DELTA_CHUNK_MIN` (64; 128 by default since §207.1 / §207.2, 160 on CUDA before compute capability 9.0 since §207.3) rows take it; multi-sequence steps hand shorter runs to the token kernel
 (`SEQ_MAX_ROWS`), and the rollback form replays the committed rows with the token kernel first, as for the delta rule and SSD.
 `SHARPLIGHT_WKV_CHUNK=0` turns it off, `SHARPLIGHT_WKV_CHUNK_BV=8|16` forces the scan width.
 
@@ -25646,8 +25646,38 @@ median of 5 runs); in brackets the range of the per-round gains. `bench/results/
 A run of 64 rows loses in every round on both models; 96 is +2.1 / -1.8 %; from 128 nothing loses. The RTX PRO 4500 (§207: -2.0 % at 64,
 +1.0 % at 128) agrees, so CUDA takes the chunked form from 128 rows too (`WkvChunkDefaultMinRows`, no longer Vulkan only;
 `SHARPLIGHT_WKV_CHUNK=1` lifts the limit). The gain on 1.5b is larger than on the RTX PRO 4500 at long runs (+40-44 % against +12-13 %),
-on 7.2b +7-8 %, so no head-count gate. The RTX 4090 was not reachable from this machine and its CUDA wall time is still open (#586): its
+on 7.2b +7-8 %, so no head-count gate. The RTX 4090 was not reachable from this machine and its CUDA wall time was open (#586, now §207.3): its
 profile deficit at 64 rows and near tie at 192 only speak for a minimum of 128 or more. Raw data: `bench/results/s207/blackwell6000/wall.txt`.
+
+**207.3 CUDA minimum on the RTX 4090 (2026-12-03, #586).** Same script and settings as §207.2 on GPU 0 of fedora-ws (RTX 4090, 128 SMs,
+450 W, driver 610.57, CUDA provider), unprofiled prefill tok/s, token by token → chunked, median of 7 rounds; in brackets the range of the
+per-round gains. The host ran other agents' CPU work (load average 20-35), so single rounds scatter by several percent at short runs:
+
+| T | 1.5b (32 heads) | 7.2b (64 heads) |
+|---|---|---|
+| 64 | 13676 → 12664, -7.4 % (-13.7 .. -1.5) | 5201 → 4963, -4.6 % (-15.2 .. +0.7) |
+| 96 | 13438 → 13201, -1.8 % (-3.7 .. -0.9) | 5779 → 5883, +1.8 % (-8.0 .. +3.8) |
+| 128 | 15564 → 15316, -1.6 % (-4.5 .. +26.9) | 7179 → 6923, -3.6 % (-8.6 .. +2.8) |
+| 192 | 18646 → 19736, +5.8 % (-10.7 .. +11.6) | 7321 → 7643, +4.4 % (-8.2 .. +6.6) |
+| 256 | 22749 → 24665, +8.4 % (+5.5 .. +13.0) | 8900 → 9384, +5.4 % (+0.9 .. +5.8) |
+| 512 | 29064 → 33498, +15.3 % (+11.0 .. +20.7) | 9900 → 10086, +1.9 % (+0.2 .. +6.3) |
+| 2048 | 24666 → 30887, +25.2 % (+21.9 .. +26.0) | 8288 → 8333, +0.5 % (+0.4 .. +0.8) |
+| 8192 | 21829 → 26336, +20.6 % (+20.5 .. +21.1) | 7791 → 7831, +0.5 % (+0.3 .. +0.7) |
+
+Around the crossover, 9 more rounds (`TS="128 160 192"`):
+
+| T | 1.5b | 7.2b |
+|---|---|---|
+| 128 | 15558 → 15370, -1.2 % (-2.4 .. +4.8; 4 of 9 rounds gain) | 7190 → 6960, -3.2 % (-8.1 .. +2.0; 1 of 9) |
+| 160 | 17245 → 17358, +0.7 % (-5.0 .. +7.3; 7 of 9) | 6883 → 6956, +1.1 % (+0.5 .. +3.6; 9 of 9) |
+| 192 | 19308 → 19873, +2.9 % (-4.2 .. +5.3; 7 of 9) | 7763 → 7898, +1.7 % (+0.9 .. +2.1; 9 of 9) |
+
+Unlike on both Blackwell cards, 128 rows lose on the RTX 4090 (7.2b in 8 of 9 rounds), and from 160 rows both models gain, so the
+profile sums' 192-row crossover was too high for 1.5b. Long runs gain less than on the RTX PRO 6000 (1.5b +21-25 % against +40-44 %;
+7.2b +0.5 % against +7-8 %, where the profile sums had predicted a loss up to 2048 rows), but they never lose. The gate is by device, not by head count: CUDA devices without
+`DeviceFeatures.TensorCopies` (compute capability below 9.0: Ada, Ampere; Ampere not measured) take the chunked form from 160 rows
+(`WkvChunkPreHopperMinRows`); Blackwell (and Hopper, not measured) and Vulkan keep 128. Checked with `SHARPLIGHT_CUDA_PROFILE=1` on 1.5b:
+128 rows run `wkv7`, 160 rows `wkv7_chunk_*`. Raw data: `bench/results/s207/rtx4090/wall.txt`, `wall-128-192.txt`.
 
 ## 208. f32-accurate activations for f16 / bf16 weights: `MatrixPrecision.Full` (GEMMs 1.0-3.6x, model prefill 1.1-2.4x the default's time; logits 37-127x closer to the f32 CPU path) (RTX 4090) (2026-11-30)
 
@@ -26976,8 +27006,20 @@ on = the default choice, from 1024 rows as on CUDA):
 | 4096 | 34.25 → 32.27 | -5.8 % | 36.8 → 35.0 |
 | 8192 | 72.93 → 68.77 | -5.7 % | 77.1 → 72.7 |
 
-The two extra launches and barriers per layer eat the gain of short runs, so on Vulkan the form starts at 2048 rows (`SsdSegmentMinRows`). CUDA keeps
-1024: §224 measured kernel minima there, not unprofiled passes, at that length on the RTX 4090 (follow-up #563). tiny T = 8192 is unchanged (307.8-308.1 ms; 32 × 4 in two forced: 308.6).
+The two extra launches and barriers per layer eat the gain of short runs, so on Vulkan the form starts at 2048 rows (`SsdSegmentMinRows`).
+
+**Unprofiled on CUDA** (#563, 2026-12-03; RTX 4090, driver 610.57; `bench/results/s563/`: `plain.sh` with `--provider cuda` and
+`SHARPLIGHT_BENCH_PREFILL_REPEATS=100`, `prefill-gpu-ms.patch` taking the GPU time from every profiled segment, CudaSegment included; three rounds in
+rotated order, `plain.txt`). §224 had set CUDA's minimum to 1024 rows from kernel minima only:
+
+| T | GPU ms off → on (median, three rounds) | | wall ms off → on |
+|---|---|---|---|
+| 1024 | 8.657 → 8.878 | +2.6 % | 9.1 → 9.0 |
+| 1536 | 12.817 → 12.825 | ±0 % | 13.2 → 13.1 |
+| 2048 | 16.384 → 16.020 | -2.2 % | 16.9 → 16.8 |
+
+The spread between rounds is below 0.05 ms in every arm (wall times are host noise at this length). As on Vulkan the form loses at 1024 rows and ties at 1536, so
+CUDA now starts it at 2048 rows too (a forced `SHARPLIGHT_SSD_SEGMENTS=n` still applies from 1024). tiny T = 8192 is unchanged (307.8-308.1 ms; 32 × 4 in two forced: 308.6).
 Four segments of 32 × 4 are 0.6-2.3 % faster than the chosen 2 × 32 × 8 (350m, forced, one round: 17.77 / 31.76 / 68.35 ms at T = 2048 / 4096 / 8192).
 The model rates the two equal (0.525), so no constant was fitted to one GPU and one model.
 
@@ -35650,3 +35692,82 @@ bench/results/s515/ab.sh cuda 3 "q4_k q6_k" SHARPLIGHT_NATIVE_MMQ=0 SHARPLIGHT_M
 VKDEV=1 bench/results/s515/ab.sh vulkan 3 "f16 bf16 q4_k q6_k mxfp4 q8_0" > vulkan.txt
 bench/results/s515/summarize.py vulkan.txt
 ```
+
+## 348. FP4 prompt GEMM, round 2 (#1125, follow-up of §338): four stages of 128 values of K over a planar FP4 activation layout — isolated GEMMs -3 to -5 %, 2,048-row Qwen3-8B-FP4 prompt step 56.7 → 55.2 ms GPU, prefill 0.76 → 0.79x of vLLM 0.33 CUTLASS at 2,048 tokens; a missing async-proxy fence made deeper rings read stale stages (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
+
+Issue #1125. RTX PRO 6000 Blackwell Max-Q (188 SMs, **300 W cap**), CUDA 13.2, vLLM 0.33 in `~/.venvs/vllm` (`--linear-backend cutlass`), one GPU reserved
+for this session. Raw data: [`bench/results/s1125/`](../bench/results/s1125) (`harness/`, `micro/`, `gap/`, `prof/`). Checkpoint `nvidia/Qwen3-8B-FP4`
+(ModelOpt NVFP4_GS). §338 measured the RTX 5090 (575 W); this GPU hits its power cap in these GEMMs (SM clock 2.2 → 1.33 GHz within a second of
+back-to-back launches, `nvidia-smi` reason 0x4), so its "sustained" numbers measure energy per GEMM as much as issue rate. A 5090 re-measure is #1189.
+
+### 348.1 What changed
+
+* **FP4 activation layout** (`quantize_fp4.cu`, `ActivationCode.Fp4`): groups of 128 rows, each holding its rows' K / 2 code bytes, a scale plane
+  (per 128 values of K a 1 KB block of the 128 rows' 8 E4M3 scales) and the rows' f32 global scales — K-contiguous codes and a compact scale layout
+  like CUTLASS's, instead of 160-byte records per 256 values (16 bytes of padding each) and a 32-byte row tail. 9K/16 + 4 instead of 10K/16 + 32
+  bytes per row; buffers hold whole groups. Every FP4 GEMM form reads it (decode tiles and the grouped MoE form copy two 8-byte scale pieces per
+  256-value step with `cp.async.ca`).
+* **`F4_TMA` stages of 128 values**: per stage a 64-byte-wide box of the tile's activation codes (3-D tensor map over the groups, 64-byte swizzle,
+  `ldmatrix` XORs the 16-byte chunk with bits 1-2 of the row), one bulk copy (`cp.async.bulk`) of the tile's 1 KB scale block, and 96-byte weight boxes
+  from the 32-byte boundary at or before each row's 72 (NVFP4) or 80 (NVFP4_GS) bytes of the step — the existing blocks, no repack. 21 KB per
+  stage at 128 x 128, so four stages fit (two of 40 KB before). TMA row rates here (`micro/tmabw.cu`, 4 stages x 128 rows): 64 / 96 / 128 / 160 bytes
+  6.8-7.0 TB/s, 112 bytes 5.5 (a partial sector per row).
+* **Tiles**: with tensor copies 64 x 128 x 4 stages up to 192 rows, 128 x 128 x 4 above (was 64 x 128 x 3 up to 256 rows, 128 x 128 x 2 above);
+  the `cp.async` tiles are unchanged. Tensor maps take a 64-byte swizzle (`CudaTensorMapSpec.Swizzle`: sixth field `0`, `64` or `128`).
+* **Proxy fence before a stage's release.** With three or four stages the tensor-copy GEMM read a stale K step now and then (1-8 of 8 runs at
+  4,096 rows, relative error 1e-3-2e-2 on whole tiles; §338's kernel with three 30 KB stages at 128 x 64 too, 1 of 8). Releasing after the stage's
+  MMAs, all 32 lanes arriving, or `shared::cluster` copies did not help. The waits and parities were right: a `fence.proxy.async.shared::cta` before
+  the empty-barrier arrive (one lane, after `__syncwarp`) fixed it (0 of 52 runs), as did a copy thread that waited for each stage to land before the next (it
+  serializes the copies). PTX orders generic-proxy accesses before later async-proxy writes to the same shared memory only with that fence; the
+  two-stage ring rarely had two copies in flight to expose it. The fence costs nothing measurable.
+
+### 348.2 Results
+
+Isolated, 2,048 rows, µs (`harness/run.sh`; "best" = min of 5 after an L2 flush, "sustained" = mean of 400 back-to-back launches, power-capped):
+
+| shape | #1106 F4_TMA sustained / best | #1125 F4_TMA sustained / best | vLLM CUTLASS sustained / best | #1125 / CUTLASS (sustained) |
+|---|---:|---:|---:|---:|
+| gate / up dual [4096 → 12288] x 2 + SiLU·mul | 563 / 502 | 548 / 475 | 409 / 381 | 1.34 |
+| down [12288 → 4096] | 235 / 229 | 224 / 211 | 212 / 220 | 1.06 |
+| q / k / v [4096 → 6144] | 138 / 135 | 133 / 127 | 114 / 119 | 1.17 |
+| o [4096 → 4096] | 87 / 84 | 84 / 78 | 76 / 80 | 1.10 |
+
+Smaller batches, dual [4096 → 12288] x 2, sustained µs: 256 rows 88 → 76 (now a 128-row tile), 512 rows 140 → 136, 1,024 rows 265 → 253; the decode tiles read
+the smaller layout faster: 16 rows 23.6 → 19.4, 64 rows 40.7 → 37.6, 256 rows (`cp.async`) 106.5 → 105.5. 96 / 128 / 192 rows (64 x 128 tile): 49-72 µs either way.
+
+2,048-row prompt step (BatchBench `--mixed 0+256x8 --profile 0`, `prof/`): 56.7 → 55.2 ms GPU. FP4 GEMMs per step 41.0 → 39.1 ms (gate / up 21.4 → 20.0,
+down 10.1 → 9.9, q / k / v 6.1 → 5.9, o 3.4 → 3.3); the quantization of the 12,288-wide rows 50.9 → 54.9 µs (min; its byte-wise scale-plane stores).
+
+Prefill and decode (`bench/s42_gap.sh`, tok/s, median of 5; `gap/`, `gap/main/`):
+
+| | pp512 | pp2048 | pp8192 | tg (depth 512 / 8,192) |
+|---|---:|---:|---:|---:|
+| Sharplight main | 31,508 | 32,689 | 24,342 | 215 / 195 |
+| Sharplight #1125 | 32,434 | 34,039 | 25,132 | 217 / 196 |
+| vLLM 0.33 CUTLASS | 30,448 | 42,976 | 33,670 | 128 / 124 |
+| ratio #1125 / vLLM (main / vLLM) | 1.07 (1.03) | **0.79** (0.76) | **0.75** (0.72) | 1.70 / 1.58 |
+
+Correctness: `Fp4GemmTests` on CUDA, 33 cases with tensor copies and 33 with `SHARPLIGHT_NATIVE_FP4_TMA=0` (the `cp.async` form on the new layout),
+all equal to the CPU oracle; the harness at 300 / 1,000 / 2,048 / 2,100 / 4,096 rows exact to f32 rounding in the single, dual and NVFP4 forms.
+
+### 348.3 Where the rest goes
+
+Ablations of the dual shape (sustained µs): compute only (fragment loads + MMAs, stale stages) 438, copies + fragment loads only (no MMA) 492, both
+544; CUTLASS's whole kernel 409. So even perfect overlap would leave us slower than CUTLASS here. Tried and not kept: 256 x 128 tiles (3 stages fit,
+but 128 accumulators per thread spill: 1022 µs), 64 x 64 warp tiles (605), 32 x 64 (554), and B loads split across half-warps so the 96-byte rows'
+2-way bank conflicts go away (no change). What still differs from CUTLASS: our weight steps cost 96 bytes per row per 128 values against its 72
+(K-contiguous codes plus a separate scale layout), and our B fragments take three 32-bit shared loads each where it uses `ldmatrix`, because the
+40-byte NVFP4_GS blocks put the codes 8 bytes off a 16-byte boundary. Both need the weights repacked at load (#1188).
+
+### 348.4 Reproduce
+
+```bash
+export CUDA_VISIBLE_DEVICES=0 M=~/models/hfsnap/Qwen3-8B-FP4
+SL_ARGS="--provider cuda" bench/s42_gap.sh bench/results/s1125/gap q8nvfp4 sharplight $M
+CUDA_HOME=~/.local/cuda-13.2 PATH=~/.local/cuda-13.2/bin:$PATH NVCC_PREPEND_FLAGS="-ccbin g++-15" VLLM_VENV=~/.venvs/vllm VLLM_USE_DEEP_GEMM=0 \
+  VLLM_USE_FLASHINFER_SAMPLER=0 VLLM_ARGS="--gpu-util 0.6 --linear-backend cutlass --moe-backend cutlass" bench/s42_gap.sh bench/results/s1125/gap q8nvfp4 vllm $M
+bench/BatchBench/bin/Release/net11.0/BatchBench $M --provider cuda --slots 64 --ctx 512 --batch 2048 --modes greedy --reps 10 --text \
+  --mixed 0+256x8 --profile 0 --profile-top 20
+NVFLAGS="-ccbin g++-15" bench/results/s1125/harness/run.sh   # after replacing <tree>; vLLM: $VLLM_VENV/bin/python -I bench/results/s1106/micro/vllm_fp4.py 2048
+```
+(vLLM's FlashInfer attention JIT-compiles on fedora-blackwell: it needs `CUDA_HOME` and an nvcc that accepts the host compiler, hence `-ccbin g++-15`.)

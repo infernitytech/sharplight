@@ -125,7 +125,7 @@ internal static class ChatAudioOutput
         }
 
         var (synthesizer, lease) = await AudioApi.AcquireSynthesizerAsync(http, models, name, "audio.model", admit: false);   // the request is admitted and metered for its chat model
-        return new Speaker(synthesizer, lease, new SpeechSynthesisOptions { Voice = request.Voice }, request.Format, ServerAudioFiles.Encoder(http))
+        return new Speaker(synthesizer, lease, new SpeechSynthesisOptions { Voice = VoiceApi.Resolve(http, synthesizer, request.Voice) }, request.Format, ServerAudioFiles.Encoder(http))
         {
             Usage = usage,
         };

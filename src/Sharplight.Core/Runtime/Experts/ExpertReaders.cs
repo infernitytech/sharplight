@@ -26,7 +26,7 @@ public static class ExpertReaders
     /// The reads in flight forced for the process (<c>SHARPLIGHT_EXPERT_READ_DEPTH</c>, a measurement override of
     /// <see cref="Tasks.ExpertOptions.ReadDepth"/>), or null.
     /// </summary>
-    internal static int? DepthOverride => int.TryParse(FeatureToggles.Read("SHARPLIGHT_EXPERT_READ_DEPTH"), out int d) && d > 0 ? d : null;
+    internal static int? DepthOverride => FeatureToggles.ReadInt("SHARPLIGHT_EXPERT_READ_DEPTH") is { } d && d > 0 ? d : null;
 
     /// <summary>Creates the reader to use.</summary>
     /// <param name="log">Receives why io_uring is not used, or null.</param>
@@ -43,10 +43,8 @@ public static class ExpertReaders
         ArgumentOutOfRangeException.ThrowIfLessThan(depth ?? 1, 1, nameof(depth));
         var choice = ProcessOverrides.ExpertReader ?? kind ?? ExpertReaderKind.Auto;
         depth = DepthOverride ?? depth;
-        double limit = double.TryParse(FeatureToggles.Read(ReadLimitVariable), System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.InvariantCulture, out double mbps) && mbps > 0 ? mbps * 1e6 : 0;
-        double latency = double.TryParse(FeatureToggles.Read(ReadLatencyVariable), System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.InvariantCulture, out double us) && us > 0 ? us * 1e-6 : 0;
+        double limit = FeatureToggles.ReadDouble(ReadLimitVariable) is { } mbps && mbps > 0 ? mbps * 1e6 : 0;
+        double latency = FeatureToggles.ReadDouble(ReadLatencyVariable) is { } us && us > 0 ? us * 1e-6 : 0;
         bool emulates = limit > 0 || latency > 0;
         if (choice != ExpertReaderKind.Threads && (!emulates || choice == ExpertReaderKind.IoUring) && OperatingSystem.IsLinux())
         {
