@@ -206,6 +206,55 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Package.CodeSetSummary</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Package.ModelConverter</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Package.ModelPackageReader</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Package.PackagePrecompiler</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Package.PackagePrecompileReport</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Runtime.CompilationCache</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Runtime.ICompilationCacheStore</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
     <Target>T:Sharplight.Speech.ISpeechLanguageList</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
@@ -284,6 +333,20 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>F:Sharplight.Llm.LlmModel.AutomaticMinBatchTokens</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>F:Sharplight.Runtime.ArtifactDescriptorKeys.LegacyKernelSetKind</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>F:Sharplight.Runtime.ArtifactTiers.Mixed</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -1893,7 +1956,175 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Models.ModelSource.get_CompilationCaches</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Models.ModelSource.set_CompilationCaches(Sharplight.Runtime.ICompilationCacheStore)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Package.ArtifactSetInfo.get_IsLegacy</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Package.ConversionOptions.get_Log</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Package.ConversionOptions.set_Log(System.Action{System.String})</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Package.DevicePrecompileResult.#ctor(System.String,System.String,Sharplight.Package.CodeSetSummary,Sharplight.Package.CodeSetSummary,System.String)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Package.DevicePrecompileResult.Deconstruct(System.String@,System.String@,Sharplight.Package.CodeSetSummary@,Sharplight.Package.CodeSetSummary@,System.String@)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Package.DevicePrecompileResult.get_DeviceCode</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Package.DevicePrecompileResult.get_Portable</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Package.ModelPackage.AddArtifacts(System.String,System.Collections.Generic.IEnumerable{Sharplight.Runtime.CompilationCache})</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Package.ModelPackage.Compact(System.String)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Package.ModelPackage.ReadArtifactSets(System.String)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Package.ModelPackage.Save(System.String,Sharplight.Models.ModelDefinition,System.Collections.Generic.IEnumerable{Sharplight.Runtime.CompilationCache},System.Action{System.String})</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Package.ModelPackage.Strip(System.String,System.String,System.String)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Package.PrecompileOptions.get_DisabledFeatures</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Package.PrecompileOptions.get_Log</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Package.PrecompileOptions.get_Progress</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Package.PrecompileOptions.set_Log(System.Action{System.String})</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Package.PrecompileOptions.set_Progress(System.IProgress{Sharplight.Runtime.LoadProgress})</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Runtime.CodeSet.ToArtifactSet</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Runtime.CompilationArtifacts.#ctor(Sharplight.Runtime.ICompilationCacheStore)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Runtime.CompilationArtifacts.Export(System.Collections.Generic.IReadOnlySet{System.String})</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Runtime.CompilationArtifacts.get_Recorded</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Runtime.CompilationArtifacts.get_Stored</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Runtime.CompilationArtifacts.Matching(Sharplight.Runtime.ICompilationCacheStore,Sharplight.Runtime.IComputeDevice,Sharplight.Runtime.ArtifactTarget)</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -1998,6 +2229,13 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Runtime.IComputeDevice.get_CompilationTarget</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Runtime.IComputeDevice.get_CopiesFromExpertCache</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
@@ -2041,6 +2279,20 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Runtime.PlacementPlan.set_StreamsPrefill(System.Boolean)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Runtime.PortableCodeSet.FromArtifactSet(Sharplight.Runtime.CompilationCache)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Runtime.PortableCompilationRequest.get_Stored</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -2706,6 +2958,13 @@
   <Suppression>
     <DiagnosticId>CP0008</DiagnosticId>
     <Target>T:Sharplight.Llm.Serving.Hosting.ModelHostOptions</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0008</DiagnosticId>
+    <Target>T:Sharplight.Runtime.ArtifactStore</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>

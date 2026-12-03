@@ -477,7 +477,7 @@ cancellation, `ModelPackage.Inspect`, version 1 kernel sets retired)
 | `PackagePrecompiler.PrecompileAsync` (four overloads: providers / providers + `DeviceProfileTarget`s / provider + device / provider + profile), `DeviceProfileTarget` | `packages.PrecompileAsync(path, targets, options, progress, ct)` with `PrecompileTarget.AllDevices(provider)`, `PrecompileTarget.Device(provider, device)`, `PrecompileTarget.Profile(provider, profile)` (`PackagePrecompiler` is internal) | source / binary |
 | `PackagePrecompileException` (a single device or profile that failed) | removed: every failed target is in `PackagePrecompileResult.Skipped` with `Failed = true`, its error a progress message; a profile its provider does not compile for is skipped instead of throwing `NotSupportedException` | source / binary |
 | `PackagePrecompileReport`, `PackagePrecompileReport.Failures` | `PackagePrecompileResult`; `Skipped.Where(s => s.Failed)` | source / binary |
-| `CodeSetSummary` | `ArtifactSetSummary` | source / binary |
+| `CodeSetSummary` (also the type of `DevicePrecompileResult.Portable` / `DeviceCode` and its constructor) | `ArtifactSetSummary` | source / binary |
 | `ModelPackage.AddArtifacts`, `Strip`, `RemoveArtifactSets`, `Compact` | `packages.AddArtifacts`, `Strip`, `RemoveArtifactSets`, `Compact` (each with `progress` and a `CancellationToken`) | source / binary |
 | `ModelPackage.Save(path, definition, artifacts, Action<string>? log)` | `Save(path, definition, artifacts, IProgress<PackageProgress>? progress, CancellationToken)` | source / binary |
 | `ModelPackageReader.Open(path)`, `ModelPackageReader.SectionKinds` | `ModelPackage.Inspect(path)`, `ModelPackage.SectionKinds` | source / binary |
@@ -486,6 +486,7 @@ cancellation, `ModelPackage.Inspect`, version 1 kernel sets retired)
 | `CompilationCache` | `ArtifactSet` (`ModelPackage.ReadArtifactSets`, `CompilationArtifacts.Recorded` / `Export`, `CodeSet.ToArtifactSet()` return it); `ICompilationCache` / `FileCompilationCache` keep their names (the driver-level key/value cache) | source / binary |
 | `ICompilationCacheStore` | `IArtifactSetStore` (`ArtifactStore`, `CompilationArtifacts.Stored`, `PortableCompilationRequest.Stored`, `IExecutionProvider.CompletePortableCodeAsync` / `StoreDeviceCodeAsync`, `ArtifactCompatibility.Check`) | source / binary |
 | `ModelSource.CompilationCaches` | `ModelSource.Artifacts` | source / binary |
+| `PortableCodeSet.FromArtifactSet(CompilationCache)`, `new ModelPuller(hub, downloader, store, ModelConverter)` | the same with `ArtifactSet` / `PackageTools` | source / binary |
 | `CompilationArtifacts.Matching(store, device, target)` | `Matching(store, target)` | source / binary |
 | `ArtifactCompatibility.IdOf(descriptor)` | `ArtifactDescriptor.Id(descriptor)` | source / binary |
 | `ArtifactTiers.Mixed`, `ArtifactDescriptorKeys.LegacyKernelSetKind`, `ArtifactSetInfo.IsLegacy`, `IComputeDevice.CompilationTarget` | removed with the version 1 kernel sets (see "Changed behavior") | source / binary |
