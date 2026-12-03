@@ -15,10 +15,20 @@ Slang for Android, opt-in (#1114, docs/android.md "Shipping the Android Slang"):
   and the NuGet package `Sharplight.Native.KernelCompiler.Android`, so the Vulkan provider can compile kernels on the device. .NET for Android
   builds (`android-*` RIDs) no longer copy SlangShaderSharp's glibc `libslang-*.so` into the APK (~30 MB per ABI that could not load).
 
+Feature toggles parse alike everywhere (#1121, #1091 follow-up): the remaining on / off switches accept `1|true|on|yes` / `0|false|off|no`
+  (`FeatureToggles.ReadBool`, each switch keeps its default), and numeric switches (e.g. `SHARPLIGHT_COMPILE_IDLE_MS`, `SHARPLIGHT_MMVQ_*_MAX_ROWS`,
+  `SHARPLIGHT_SSD_PREP_HEADS`) parse in the invariant culture and ignore a malformed value instead of throwing on the first read
+  (`ReadInt` / `ReadLong` / `ReadDouble`). `tools/check-feature-toggles.py` flags `int.Parse` / `long.Parse` / `double.Parse` of a toggle.
+
 MiniCPM-o 4.5 speaks its own answers (#1058, docs/api-overview.md "Spoken chat answers"): with `tts/*.gguf` and `token2wav-gguf/` beside the text
   GGUF, `/v1/chat/completions` with `modalities: ["text", "audio"]` and no `audio.model` speaks in the model's own voice, from the answer tokens' hidden
   states (TTS → S3 tokens → streamed token2wav chunks). New API: `IChatSpeechOutput`, `ChatSpokenAnswer`, `ChatRequest.Speech`,
   `ModelServiceOptions.SpeechOutput`, `IModelImporter.FindPairedModels`, `AuxiliaryRoles.SpeechGenerator` / `SpeechDecoder`.
+
+Kyutai TTS 0.75B in the catalog and Studio (#1069): verified catalog entry `kyutai-tts-0.75b-en-public` (kyutai/tts-0.75b-en-public, CC-BY-4.0; #1042's
+  CPU check). `ISpeechSynthesizer.GuidanceScales` (default empty) lists the only guidance values a distilled model takes (Kyutai tts-1.6b-en_fr: 1 to 4 in
+  steps of 0.5); Studio's Speak page shows *Guidance* for Kyutai TTS (default 2), limited to those values or open to any, and lists saved voices only for
+  models that offer a voice cloner (docs/studio.md).
 
 Sharplight.Native alphas on nuget.org (#1074, docs/releasing.md "Prerelease feed"): the C API package gets the managed packages' daily
   `0.6.0-alpha.<height>` (c-api.yml's schedule repacks the newest green `main` run's seven runtime archives; no build).

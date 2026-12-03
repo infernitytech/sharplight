@@ -99,6 +99,14 @@ public static class FeatureToggles
             ? value : null;
 
     /// <summary>
+    /// The value of a 64-bit integer toggle (as <see cref="ReadInt"/>), or null when the toggle is unset, empty or not an integer.
+    /// </summary>
+    /// <param name="name">The toggle name, with or without the prefix.</param>
+    internal static long? ReadLong(string name)
+        => long.TryParse(Read(name)?.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long value)
+            ? value : null;
+
+    /// <summary>
     /// The value of a floating-point toggle (as <see cref="Read"/>, invariant culture, surrounding blanks ignored), or null when the toggle is
     /// unset, empty or not a finite number.
     /// </summary>

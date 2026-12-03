@@ -32,7 +32,7 @@ internal sealed class WorkerSession : IDisposable
     private uint _nextHandle;
     private int _disposed;
 
-    /// <summary>The lane of compilations (handles start at 1), and of every request without <see cref="SegmentWorkerOptions.ConcurrentSegments"/>.</summary>
+    /// <summary>The lane of compilations (handles start at 1), and of every request without <see cref="SegmentWorker.ConcurrentSegments"/>.</summary>
     private const uint CompileLane = 0;
 
     public WorkerSession(SegmentWorker worker, ISegmentConnection connection)
@@ -113,7 +113,7 @@ internal sealed class WorkerSession : IDisposable
     /// </summary>
     private void Enqueue(Frame frame)
     {
-        uint key = !_worker.Options.ConcurrentSegments || frame.Kind == FrameKind.Compile || frame.Payload.Length < sizeof(uint)
+        uint key = !_worker.ConcurrentSegments || frame.Kind == FrameKind.Compile || frame.Payload.Length < sizeof(uint)
             ? CompileLane
             : new PayloadReader(frame.Payload).UInt32();
         var request = new Request(frame, Interlocked.Increment(ref _enqueued), Stopwatch.GetTimestamp());

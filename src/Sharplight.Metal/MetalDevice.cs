@@ -355,9 +355,9 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         }
 
         _archiveSaves?.Request();
-        if (DiagnosticSwitches.LoadTiming)
+        if (DiagnosticSwitches.TimingLog(options) is { } timingLog)
         {
-            Console.Error.WriteLine($"[load] kernels and pipelines segment {segment.Index}: waited {waitTimer.ElapsedMilliseconds} ms for {kernels.Count} kernels; slang {SlangCompiler.Statistics}; {PipelinesCreated} pipelines ({PipelinesFromArchive} from binary archives, {PipelinesFromStoredArchive} of them from the artifact store's, {LibrariesFromMetallibs} libraries from metallibs, {RejectedMetallibs} metallibs refused), {(double)PipelineTicks / Stopwatch.Frequency * 1000:F0} ms summed; segment built in {Stopwatch.GetElapsedTime(0, segmentTicks).TotalMilliseconds:F0} ms, stored archive opened in {Stopwatch.GetElapsedTime(0, _storedArchiveOpenTicks).TotalMilliseconds:F0} ms");
+            timingLog($"[load] kernels and pipelines segment {segment.Index}: waited {waitTimer.ElapsedMilliseconds} ms for {kernels.Count} kernels; slang {SlangCompiler.Statistics}; {PipelinesCreated} pipelines ({PipelinesFromArchive} from binary archives, {PipelinesFromStoredArchive} of them from the artifact store's, {LibrariesFromMetallibs} libraries from metallibs, {RejectedMetallibs} metallibs refused), {(double)PipelineTicks / Stopwatch.Frequency * 1000:F0} ms summed; segment built in {Stopwatch.GetElapsedTime(0, segmentTicks).TotalMilliseconds:F0} ms, stored archive opened in {Stopwatch.GetElapsedTime(0, _storedArchiveOpenTicks).TotalMilliseconds:F0} ms");
         }
 
         return compiled;
