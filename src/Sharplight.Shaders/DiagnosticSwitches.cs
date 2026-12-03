@@ -472,8 +472,8 @@ internal static class DiagnosticSwitches
     public static string? NativeMmq { get; } = Read("SHARPLIGHT_NATIVE_MMQ");
 
     /// <summary>
-    /// <c>SHARPLIGHT_NATIVE_MMQ_FORMATS=q4_k,q5_k,q6_k,q8_0</c>: the weight formats the hand-written int8 MMA GEMM serves, or null
-    /// (the default: all four where it is preferred — <c>DeviceFeatures.NativeGemmInt8Preferred</c> or <c>SHARPLIGHT_NATIVE_MMQ=1</c> — else all but Q6_K).
+    /// <c>SHARPLIGHT_NATIVE_MMQ_FORMATS=q4_k,q5_k,q6_k,q8_0,iq4_nl,iq4_xs</c>: the weight formats the hand-written int8 MMA GEMM serves, or null
+    /// (the default: all six where it is preferred — <c>DeviceFeatures.NativeGemmInt8Preferred</c> or <c>SHARPLIGHT_NATIVE_MMQ=1</c> — else all but Q6_K).
     /// </summary>
     public static IReadOnlySet<string>? NativeMmqFormats { get; } = Read("SHARPLIGHT_NATIVE_MMQ_FORMATS") is { } v
         ? v.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(f => f.ToLowerInvariant()).ToHashSet()

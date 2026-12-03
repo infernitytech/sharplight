@@ -1,7 +1,7 @@
 // Int8 tensor-core prompt GEMM written in CUDA C++ for the CUDA provider (DeviceFeatures.NativeGemmInt8, NVRTC):
 // y[t, n] = sum_k x[t, k] * W[n, k] for prefill-sized batches, with x quantized to q8_1 (quantize_q8_1 in mmvq.slang: per row
-// [K int8 q][K/32 float2 (d, d * sum q)]) and Q4_K / Q5_K / Q6_K / Q8_0R weights (MQN_FMT 4 / 5 / 6 / 8) unpacked to int8 codes in
-// shared memory. This is the MMQ scheme of llama.cpp: one mma.sync.m16n8k32 s8 per 16 tokens x 8 weight rows x 32 values, its
+// [K int8 q][K/32 float2 (d, d * sum q)]) and Q4_K / Q5_K / Q6_K / Q8_0R / IQ4_NL / IQ4_XS weights (MQN_FMT 4 / 5 / 6 / 8 / 20 / 23)
+// unpacked to int8 codes in shared memory (IQ4: through the codebook, #1291). This is the MMQ scheme of llama.cpp: one mma.sync.m16n8k32 s8 per 16 tokens x 8 weight rows x 32 values, its
 // int32 sums scaled into f32 accumulators per 32-value block with the weight's sub-block scale and the activation block's scale:
 //     acc[t, n] += d_x[t] * (d_w[n] * C[t, n]) - s_x[t] * m_w[n]          (m_w: the K-quant minimum term, dmin * m; s_x = d_x * sum q)
 // Q6_K has a scale per 16 values: its 32-value block takes two m16n8k16 MMAs (the low and the high 16 values) with their own scales.
@@ -9,7 +9,8 @@
 // The int32 -> f32 conversion costs nothing: every MMA starts from C = 0x4B400000 (the bits of 1.5 * 2^23), so the sum's bits read
 // as the float 1.5 * 2^23 + C exactly (|C| < 2^22: 32 * 127 * 128 at most). With M = 1.5 * 2^23, d_w * C = fma(F, d_w, -M * d_w), and
 // M * d_w is exact (d_w = f16 d times a 6- or 8-bit integer scale), so the product rounds once as from an exact integer. Per
-// accumulator and block that is three FFMAs (Q4_K / Q5_K), two (Q8_0R), or three FFMAs and an add (Q6_K: both halves exact).
+// accumulator and block that is three FFMAs (Q4_K / Q5_K), two (Q8_0R, IQ4_NL, IQ4_XS: no minimum term), or three FFMAs and an add
+// (Q6_K: both halves exact). IQ4 codes reach -127, so |C| <= 32 * 127 * 127 < 2^22 holds too, and IQ4_XS's d_w = d * (ls - 32) is exact.
 //
 // Block = 256 threads (8 warps) over a tile of MQN_BM tokens (64 or 128) x 128 weight rows; warp (wt, ww) takes MQN_TM tokens x 32 weight
 // rows (MQN_FM A fragments of 16 tokens, interleaved with the other warp row's: MQN_FROW; 4 B fragments of 8 rows). K steps of 128
@@ -20,6 +21,8 @@
 // B fragments are built from the code nibbles (Q5_K: plus the high bits, Q6_K: plus the qh bit pairs) and the block scales decoded
 // into a small table one step ahead (main loop). Bit-identical to the staged form; 11-13 % fewer cycles on the RTX 4090 for Q4_K
 // (#352), see docs/benchmarks.md for Q5_K (#357) and Q6_K (#378). Q8_0R stays staged: its codes and scales come by cp.async.
+// IQ4_NL / IQ4_XS (#1291) are staged too: the codebook lookup (__byte_perm, 7 per 4 code bytes) runs once per weight value in
+// wstore rather than once per MMA, as it would when B fragments were built from raw nibbles.
 //
 // MQN_DUAL: the gate / up form over two matrices of one format (w, w_1): tile rows alternate between them (even rows w's, odd w_1's),
 // so each thread holds both products of an output and stores MQN_EPI2(gate, up) into y (N columns). Each product is summed exactly
@@ -48,7 +51,8 @@
 // Specialization macros: K (a multiple of 256; Q8_0R: 128), N (MQN_MULTI: all rows), Y_STRIDE, ROW_BYTES, MQN_FMT, MQN_BM, MQN_DUAL,
 // MQN_SPLIT, MQN_RAW, MQN_MULTI, MULTI_O1, MULTI_O2, MQN_S0, MQN_S1, MQN_S2, MQN_SKIP.
 // Dynamic shared memory: MQN_SMEM_BYTES (NativeMmqSharedBytes in GraphLowerer.NativeMmq.cs).
-// Requires 16-byte aligned x and q8_1 rows (K % 64 == 0), weights 16-byte aligned (Q6_K: 2-byte aligned blocks). Grid: x = token
+// Requires 16-byte aligned x and q8_1 rows (K % 64 == 0), weights 16-byte aligned (Q6_K: 2-byte aligned blocks; IQ4_XS: 136-byte
+// superblocks, so rows are only 8-byte aligned when K % 512 != 0, and it loads 8 bytes at a time). Grid: x = token
 // tiles, y = weight tiles (128 rows; the dual form 64 outputs), z = K splits.
 #ifndef MQN_BM
 #define MQN_BM 128
@@ -74,9 +78,11 @@
 #if MQN_Y8 && (!MQN_DUAL || N % 32 != 0)
 #error "gemm_mmq_native: MQN_Y8 needs the dual form and N % 32 == 0"
 #endif
-#if MQN_FMT != 4 && MQN_FMT != 5 && MQN_FMT != 6 && MQN_FMT != 8
-#error "gemm_mmq_native: MQN_FMT 4, 5, 6 or 8"
+#if MQN_FMT != 4 && MQN_FMT != 5 && MQN_FMT != 6 && MQN_FMT != 8 && MQN_FMT != 20 && MQN_FMT != 23
+#error "gemm_mmq_native: MQN_FMT 4, 5, 6, 8, 20 (IQ4_NL) or 23 (IQ4_XS)"
 #endif
+// The K-quant minimum term (dmin * m, Q4_K / Q5_K): one more FFMA per accumulator and block.
+#define MQN_MIN (MQN_FMT == 4 || MQN_FMT == 5)
 #define MQN_BN 128
 #define MQN_BK 128
 #define MQN_THREADS 256
@@ -470,6 +476,117 @@ static __device__ __forceinline__ void wstore(const WRegs& r, mq_u32 tid, mq_u32
         }
     }
 }
+#elif MQN_FMT == 20 || MQN_FMT == 23
+// IQ4 codebook {-127,-104,-83,-65,-49,-35,-22,-10,1,13,25,38,53,69,89,113} as four words of int8 bytes (common.slang's IQ4_KV0..3).
+#define MQN_KV0 0xBFAD9881u
+#define MQN_KV1 0xF6EADDCFu
+#define MQN_KV2 0x26190D01u
+#define MQN_KV3 0x71594535u
+
+// The codes of 4 code bytes q: lo the low nibbles' (bytes in order), hi the high ones'. llama.cpp's get_int_from_table_16: the low 3
+// bits of a nibble pick a byte of KV0:KV1 and of KV2:KV3, bit 3 picks between them, two permutes split low and high nibbles. A
+// run-time indexed array would live in local memory (#1277).
+static __device__ __forceinline__ void mq_iq4_pair(mq_u32 q, mq_u32& lo, mq_u32& hi)
+{
+    const mq_u32 sel = 0x32103210u | ((q & 0x88888888u) >> 1);
+    const mq_u32 t0 = __byte_perm(__byte_perm(MQN_KV0, MQN_KV1, q), __byte_perm(MQN_KV2, MQN_KV3, q), sel);
+    const mq_u32 t1 = __byte_perm(__byte_perm(MQN_KV0, MQN_KV1, q >> 16), __byte_perm(MQN_KV2, MQN_KV3, q >> 16), sel >> 16);
+    lo = __byte_perm(t0, t1, 0x6420);
+    hi = __byte_perm(t0, t1, 0x7531);
+}
+
+// The 32 codes of one IQ4 block's 16 code bytes q[0..3] into its 32-byte slot of an int8 weight row: values 0..15 are the low
+// nibbles, 16..31 the high ones.
+static __device__ __forceinline__ void mq_iq4_store(mq_u32 addr, const mq_u32* q)
+{
+    mq_u32 lo[4], hi[4];
+#pragma unroll
+    for (int e = 0; e < 4; e++)
+    {
+        mq_iq4_pair(q[e], lo[e], hi[e]);
+    }
+    mq_sts16(addr, lo[0], lo[1], lo[2], lo[3]);
+    mq_sts16(addr + 16, hi[0], hi[1], hi[2], hi[3]);
+}
+
+#if MQN_FMT == 23
+// IQ4_XS: superblocks of 256 values = { f16 d; u16 scales_h; u8 scales_l[4]; u8 qs[128] } (136 bytes, 8-byte aligned), eight 32-value
+// sub-blocks with the scale d * (ls - 32), ls = 4 bits of scales_l | 2 bits of scales_h << 4. Step s is half s & 1 of superblock
+// s / 2: sub-blocks 4 half .. 4 half + 3.
+#define MQN_BB 136
+#define MQN_UNITS 2
+struct WRegs
+{
+    uint2 q[MQN_UNITS][2];   // the sub-block's 16 code bytes
+    uint2 head[MQN_UNITS];   // d, scales_h, scales_l
+};
+
+static __device__ __forceinline__ void wload(const MqnW& p, WRegs& r, mq_u32 tid, mq_u32 s)
+{
+    const mq_u32 sb = s >> 1, half = s & 1;
+#pragma unroll
+    for (int i = 0; i < MQN_UNITS; i++)
+    {
+        // Unit u: row u / 4, sub-block c of the step.
+        const mq_u32 u = tid + i * MQN_THREADS, row = u >> 2, c = u & 3;
+        const unsigned char* b = mq_wrow(p, row) + (mq_u64)sb * MQN_BB;
+        const unsigned char* q = b + 8 + (half * 4 + c) * 16;
+        r.head[i] = __ldg((const uint2*)b);
+        r.q[i][0] = __ldg((const uint2*)q);
+        r.q[i][1] = __ldg((const uint2*)(q + 8));
+    }
+}
+
+static __device__ __forceinline__ void wstore(const WRegs& r, mq_u32 tid, mq_u32 s, mq_u32 ws, mq_u32 wd)
+{
+    const mq_u32 half = s & 1;
+#pragma unroll
+    for (int i = 0; i < MQN_UNITS; i++)
+    {
+        const mq_u32 u = tid + i * MQN_THREADS, row = u >> 2, c = u & 3, ib = half * 4 + c;
+        const mq_u32 q[4] = { r.q[i][0].x, r.q[i][0].y, r.q[i][1].x, r.q[i][1].y };
+        mq_iq4_store(ws + row * MQN_RS + c * 32, q);
+        // scales_l is head.y: sub-block ib's 4 bits start at bit 4 ib; scales_h's 2 bits at bit 2 ib of head.x's high half.
+        const mq_u32 ls = ((r.head[i].y >> (4 * ib)) & 0xFu) | (((r.head[i].x >> (16 + 2 * ib)) & 3u) << 4);
+        const float dw = mq_h2f(r.head[i].x) * (float)((int)ls - 32);
+        mq_sts16f(wd + (c * MQN_BN + row) * 16, dw, -MQN_MAGICF * dw, 0.0f, 0.0f);
+    }
+}
+#else
+// IQ4_NL: blocks of 32 values = { f16 d; u8 qs[16] } (18 bytes). A step's 4 blocks of a row are 72 bytes at an 8-byte aligned offset
+// (rows of K / 32 * 18 bytes, K % 256 == 0: multiples of 144); thread tid takes blocks 2 j, 2 j + 1 (j = tid & 1) of row tid / 2,
+// the 36 bytes from offset 36 j as 9 aligned words.
+struct WRegs
+{
+    mq_u32 w[9];
+};
+
+static __device__ __forceinline__ void wload(const MqnW& p, WRegs& r, mq_u32 tid, mq_u32 s)
+{
+    const mq_u32 row = tid >> 1, j = tid & 1;
+    const mq_u32* a = (const mq_u32*)(mq_wrow(p, row) + (mq_u64)s * 72 + j * 36);
+#pragma unroll
+    for (int i = 0; i < 9; i++)
+    {
+        r.w[i] = __ldg(a + i);
+    }
+}
+
+static __device__ __forceinline__ void wstore(const WRegs& r, mq_u32 tid, mq_u32 s, mq_u32 ws, mq_u32 wd)
+{
+    (void)s;
+    const mq_u32 row = tid >> 1, j = tid & 1;
+    // Block 2 j: d in bytes 0..1, codes in bytes 2..17 (words shifted by 16 bits); block 2 j + 1: d in bytes 18..19, codes in words 5..8.
+    const mq_u32 qa[4] = { __funnelshift_r(r.w[0], r.w[1], 16), __funnelshift_r(r.w[1], r.w[2], 16),
+                           __funnelshift_r(r.w[2], r.w[3], 16), __funnelshift_r(r.w[3], r.w[4], 16) };
+    const mq_u32 qb[4] = { r.w[5], r.w[6], r.w[7], r.w[8] };
+    mq_iq4_store(ws + row * MQN_RS + (2 * j) * 32, qa);
+    mq_iq4_store(ws + row * MQN_RS + (2 * j + 1) * 32, qb);
+    const float da = mq_h2f(r.w[0]), db = mq_h2f(r.w[4] >> 16);
+    mq_sts16f(wd + ((2 * j) * MQN_BN + row) * 16, da, -MQN_MAGICF * da, 0.0f, 0.0f);
+    mq_sts16f(wd + ((2 * j + 1) * MQN_BN + row) * 16, db, -MQN_MAGICF * db, 0.0f, 0.0f);
+}
+#endif
 #else
 // Q8_0R: [K/32 f16 scales][K int8] per row; the codes and the scales go to shared memory by cp.async (codes into the stage, the
 // step's 8 scale bytes per row two steps ahead into a slot, decoded into the stage's scale words one step ahead, see the main loop).
@@ -1219,7 +1336,7 @@ MQN_UNROLL(MQN_KB_UNROLL)
                             const float2 xv = xsc[i][e >> 1];
                             const float gsum = fmaf(__int_as_float(c[e]), wv.x, wv.y);
                             acc[i][j][e] = fmaf(gsum, xv.x, acc[i][j][e]);
-#if MQN_FMT != 8
+#if MQN_MIN
                             acc[i][j][e] = fmaf(wv.z, xv.y, acc[i][j][e]);
 #endif
                         }
