@@ -19,6 +19,9 @@ MoE experts on disk, decode tier on CUDA (#1099, benchmarks §376): between prom
   `--gpu-mem 6` on an RTX 4090: 12.0 → 12.6 tok/s at a 0.6G cache, 3.72 → 4.11 on a 1.5 GB/s drive, 17.9 → 18.4 at 4G. Decoded text can
   differ from the CPU-only run at near-ties. `SHARPLIGHT_SPARSE_EXPERT_ROWS=0` turns it off (with every decode split).
 
+CUDA FP4 decode GEMM tiles (#1268, benchmarks §379): the `cp.async` tiles (9-64 rows) copy two activation rows' scales per 16-byte copy;
+  isolated Qwen3-8B NVFP4 GEMMs −2 to −6 % at 9-32 rows on the RTX 5090, decode step −0.5 to −0.8 % at 16 / 64 rows, the same results.
+
 CUDA NVFP4 expert stacks in the planar layout (#1267, benchmarks §375): MoE expert weights [E, N, K] with N % 128 == 0 are repacked per
   expert into #1188's planar 128-row groups where the FP4 GEMM serves them; the grouped FP4 GEMM, the expert matvecs and the decoding MoE
   kernels read them. RTX 5090, Qwen3-30B-A3B-NVFP4: 64-row decode step 9.86 → 9.40 ms, 2,048-row prompt step 35.2 → 33.4 ms, the same

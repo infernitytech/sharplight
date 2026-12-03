@@ -1,0 +1,12 @@
+T=1920: sustained 340.1 us T=1920 best 325.7 us  207 GB/s  1187.0 TFLOPS
+T=2048: sustained 374.2 us T=2048 best 346.1 us  195 GB/s  1191.2 TFLOPS
+T=2176: sustained 394.0 us T=2176 best 368.7 us  184 GB/s  1188.3 TFLOPS
+SMS=170: sustained 373.0 us T=2048 best 346.1 us  195 GB/s  1191.2 TFLOPS
+SMS=160: sustained 382.6 us T=2048 best 352.3 us  192 GB/s  1170.4 TFLOPS
+SMS=154: sustained 376.9 us T=2048 best 356.4 us  190 GB/s  1156.9 TFLOPS
+SMS=128: sustained 411.1 us T=2048 best 395.3 us  171 GB/s  1043.1 TFLOPS
+SMS=85: sustained 560.0 us T=2048 best 563.2 us  120 GB/s  732.1 TFLOPS
+SMS=170 clocks: 2062 MHz, 574.98 W, 0x0000000000000004
+sustained 404.8 us T=2048 best 346.1 us  195 GB/s  1191.2 TFLOPS
+SMS=85 clocks: 2842 MHz, 574.96 W, 0x0000000000000004
+sustained 574.5 us T=2048 best 567.3 us  119 GB/s  726.8 TFLOPS
