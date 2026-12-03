@@ -12,7 +12,7 @@ namespace Sharplight.Llm.Serving;
 /// Whether the rows go through the language model's media weight set where it has one (<see cref="Models.InputRole.MediaWeightMask"/>, CogVLM's
 /// visual experts); ignored by other models.
 /// </param>
-public readonly record struct EmbeddingRun(int Row, ReadOnlyMemory<float> Values, bool MediaWeights = true)
+internal readonly record struct EmbeddingRun(int Row, ReadOnlyMemory<float> Values, bool MediaWeights = true)
 {
     /// <summary>Number of rows of width <paramref name="width"/> the run holds.</summary>
     /// <param name="width">The decoder's <see cref="IBatchDecoder.EmbeddingWidth"/>.</param>

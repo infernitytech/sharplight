@@ -8,4 +8,4 @@ namespace Sharplight.Llm.Serving;
 /// <param name="Start">First prompt position of the content.</param>
 /// <param name="Length">Prompt positions it occupies.</param>
 /// <param name="Hash">Hash of the content (collision resistant, e.g. 128 bits of SHA-256).</param>
-public readonly record struct PromptContentKey(int Start, int Length, UInt128 Hash);
+internal readonly record struct PromptContentKey(int Start, int Length, UInt128 Hash);

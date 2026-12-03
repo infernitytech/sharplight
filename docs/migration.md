@@ -130,6 +130,13 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
   or `SharplightChatClientOptions.DefaultReasoning`, and stays off without either. On a Gemma 4 chat template the built-in tool-call parsing
   uses only the Gemma 4 parser (before, the JSON and XML parsers were also tried on Gemma 4 blocks).
 
+- **Serving engine tuning keys** (#1093): the hosting JSON keys `stepFloor`, `stepRowsPerSequence` and `stepShapeBuckets` (defaults and
+  per model), the CLI's serve options for the step floor and rows per sequence and Studio's *Step floor* / *Step rows* load options are
+  gone. Their engine settings are measurement switches now and are set process-wide through feature toggles (hosting `featureToggles`, CLI
+  `--toggle`): `SHARPLIGHT_STEP_FLOOR_WAVES` (`1` waves, `0` always, `full`), `SHARPLIGHT_STEP_ROWS_PER_SEQUENCE=n` and the new
+  `SHARPLIGHT_STEP_SHAPE_BUCKETS=0|1`. The defaults are unchanged. A configuration file that still has one of the keys fails to bind
+  where unknown keys are rejected; remove the key.
+
 ### C API (ABI 2)
 
 The C API (`sharplight.h`, `Sharplight.Native`, docs/c-api.md) is not covered by ApiCompat, so its changes are listed here by hand
@@ -491,6 +498,24 @@ cancellation, `ModelPackage.Inspect`, version 1 kernel sets retired)
 | `ArtifactCompatibility.IdOf(descriptor)` | `ArtifactDescriptor.Id(descriptor)` | source / binary |
 | `ArtifactTiers.Mixed`, `ArtifactDescriptorKeys.LegacyKernelSetKind`, `ArtifactSetInfo.IsLegacy`, `IComputeDevice.CompilationTarget` | removed with the version 1 kernel sets (see "Changed behavior") | source / binary |
 | `Sharplight.Hub.PrecompileTarget(providers, options, progress)`, `PullOptions.Precompile` | `PullPrecompile(targets, options, progress)` (`IReadOnlyList<PrecompileTarget>`, `IProgress<PackageProgress>`) | source / binary |
+
+**Serving engine surface** (#1093, area 14 of docs/api-review-0.6.md: one way to build an engine, the decoders, speculators and prompt
+assembly internal). The engine comes from `LlmModel.CreateEngine(ChatModelOptions)` (slots, KV cache, `EngineOptions`, speculation,
+micro-batches, image / audio input), the same engine a hosted chat model serves. Custom speculators and the token-level media path are no
+longer public.
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `new InferenceEngine(model.CreateBatchDecoder(slots, ...), model.Tokenizer, options)`, `new InferenceEngine(IReadOnlyList<IBatchDecoder>, ...)` | `model.CreateEngine(new ChatModelOptions { Slots = slots, KvCacheTokens = ..., MicroBatches = ..., Engine = options })` | source / binary |
+| `LlmModel.CreateBatchDecoder(...)`, `IBatchDecoder`, `MultiSequenceDecoder`, `SessionBatchDecoder`, `SequenceInput`, `EmbeddingRun` | internal (`LlmModel.CreateEngine`) | source / binary |
+| `new ModelService(engine, chatTemplate, options, images[, audio])` | `new ModelService(engine, options)`: the model's chat template and the image / audio prompts come with an engine from `CreateEngine` (`ModelServiceOptions.ChatTemplate` still overrides the template) | source / binary |
+| `LlmModel.CreateSession`, `InferenceSession`, `Generator` (single-sequence generation over raw logits) | `LlmModel.CreateTextGenerator()` (`ITextGenerator.GenerateAsync` / `GenerateStreamingAsync`), or `CreateEngine` | source / binary |
+| `ChatModelOptions.Speculator` (`Func<LlmModel, ISpeculator?>`), `EngineOptions.Speculator` | `ChatModelOptions.NgramDraftTokens` (n-gram drafts; `MtpDraftTokens` keeps precedence for models with a draft head). A `SpeculationMode` enum as the review suggested would have needed a second draft count for the fallback that hosting, the CLI and Studio all use, so the two counts stay | source / binary |
+| `NgramSpeculator`, `MtpSpeculator`, `BlockDraftSpeculator`, `ISpeculator`, `SpeculationRequest`, `LlmModel.CreateMtpSpeculator` | internal (`ChatModelOptions.NgramDraftTokens`, `MtpDraftTokens`, `DraftMinConfidence`) | source / binary |
+| `EngineOptions.StepFloor`, `BatchTokensPerSequence`, `BatchTokensGranule`, `TileAwarePrompts`, `PricedPromptChunks`, `SmallChunkRowsPerSequence`, `StepShapeBuckets`, `PricedStepShapes`, `PrepareDecodeSteps`, `FairShareHalfLife`; `StepFloorPolicy` | internal (defaults unchanged; process-wide toggles, see "Changed behavior") | source / binary |
+| `GenerationRequest.PromptContent`, `PromptMedia`, `PromptPositions`, `NextPosition`, `PromptMediaWeights`, `PromptLookahead`, `BypassPrefixCache`; `PromptLayout`, `PromptMedia`, `PromptContentKey`, `MediaContent`, `EncodedMedia`, `IMediaEncoder`, `ImagePrompts`, `AudioPrompts`, `LlmModel.CreateAudioPrompts` | internal: image and audio input go through `ModelService` (chat parts) over an engine created with `ChatModelOptions.ImageInput` / `AudioInput` | source / binary |
+| `HostedModelTuning.StepFloor`, `StepRowsPerSequence`, `StepShapeBuckets` (`Sharplight.Hosting`) | removed (toggles, see "Changed behavior") | source / binary |
+| `ChatOutputParser`, `ChatOutputParserOptions`, `Gemma4Values`, `JsonClr` | internal (used by `ModelService`, `Sharplight.Extensions.AI` and `Sharplight.AspNetCore`) | source / binary |
 
 ## 0.4 → 0.5
 

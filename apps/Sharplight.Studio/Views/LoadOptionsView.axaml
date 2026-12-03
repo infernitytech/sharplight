@@ -220,25 +220,6 @@
                           ToolTip.ShowOnDisabled="True" ToolTip.Tip="{Binding Fp4ActivationsHint}" />
           </StackPanel>
           <StackPanel x:Name="StepBudget" Spacing="4">
-            <Grid ColumnDefinitions="*,10,*">
-              <StackPanel>
-                <TextBlock Classes="label" Text="Step floor" />
-                <ComboBox x:Name="StepFloorPicker" ItemsSource="{Binding StepFloorChoices}" SelectedItem="{Binding StepFloor}" HorizontalAlignment="Stretch"
-                          IsEnabled="{Binding CanTuneSteps}" ToolTip.ShowOnDisabled="True" ToolTip.Tip="{Binding StepTuningHint}">
-                  <ComboBox.ItemTemplate>
-                    <DataTemplate x:DataType="mvm:StepFloorChoice">
-                      <TextBlock Text="{Binding Name}" ToolTip.Tip="{Binding Description}" />
-                    </DataTemplate>
-                  </ComboBox.ItemTemplate>
-                </ComboBox>
-              </StackPanel>
-              <StackPanel Grid.Column="2">
-                <TextBlock Classes="label" Text="Rows per slot" />
-                <NumericUpDown x:Name="StepRowsInput" Value="{Binding StepRowsPerSequence}" Minimum="0" Maximum="4096" Increment="16" FormatString="0"
-                               IsEnabled="{Binding CanTuneSteps}" ToolTip.ShowOnDisabled="True"
-                               ToolTip.Tip="Prompt rows per busy slot a step may carry while few slots are busy (0 = engine default, 48). Larger values prefill prompt waves in fewer, longer steps (lower inter-token latency tail), smaller ones give a shorter time to first token." />
-              </StackPanel>
-            </Grid>
             <StackPanel>
               <TextBlock Classes="label" Text="When the KV cache is full" />
               <ComboBox x:Name="KvAdmissionPicker" ItemsSource="{Binding KvAdmissionChoices}" SelectedItem="{Binding KvAdmission}" HorizontalAlignment="Stretch"
@@ -250,7 +231,6 @@
                 </ComboBox.ItemTemplate>
               </ComboBox>
             </StackPanel>
-            <TextBlock Classes="caption" Text="{Binding StepTuningHint}" TextWrapping="Wrap" />
           </StackPanel>
         </StackPanel>
         <StackPanel Spacing="4" IsVisible="{Binding NeedsCompanions}">

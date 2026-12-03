@@ -5,7 +5,7 @@ namespace Sharplight.Llm.Serving;
 /// before prefill: every content a step's prompt chunks need and that is not cached yet is encoded in one call per encoder, and the
 /// rows are cached by <see cref="MediaContent.Hash"/>. Called on the engine's scheduler thread only.
 /// </summary>
-public interface IMediaEncoder
+internal interface IMediaEncoder
 {
     /// <summary>Width of one embedding row (the decoder's <see cref="IBatchDecoder.EmbeddingWidth"/>).</summary>
     public int EmbeddingWidth { get; }
