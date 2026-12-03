@@ -24467,7 +24467,7 @@ Decode is unchanged (it does not run this kernel).
 
 ## 192. CUDA int8 MMA GEMM: the q / k / v multi-output form (one launch over the members' rows, each with its own K split; kernel alone 132.6 → 61.4 µs at 128 rows, 177 → 133 µs at 512 for Qwen3-8B's [4096 → 4096 + 1024 + 1024]), which end to end gains only where the concurrent lanes do not already overlap the separate launches (Qwen3-8B Q4_K_M pp128 +3.9 %, pp512 +1.2 %, 256-2048 within noise; RTX 4090) (2026-11-29)
 
-Issue #353, fedora-ws, one RTX 4090 (24 GB, 128 SMs, sm_89), host shared with other agents. Raw output: `bench/results/s353/`.
+Issue #353, fedora-ws, one RTX 4090 (24 GB, 128 SMs, sm_89), host shared with other agents. Raw output: `bench/results/s354/`.
 Follow-up of §147.2 / §187 (idea 3 of #216).
 
 ### 192.1 The form
@@ -24482,7 +24482,7 @@ q / k pair in those layers (Qwen3-8B: 18 triples, 18 pairs). Biases (Qwen2) run 
 To stay bit-identical to the members' own launches, each member splits K by `NativeMmqSplitOf` whether or not the form runs. The
 widest member keeps its own split (`NativeMmqSplit` of its grid). The others split clamp(SMs / their tiles together, 1, 4) ways, since
 in the one grid they run behind it. Alone, k and v [4096 → 1024] at 512 rows split 4 ways each (32 tiles), which in the combined grid
-means 256 short blocks behind q's 128. The harness (`bench/results/s353/harness.sh` over `bench/s216_mmq/bench_mmq.cu`, L2 flushed,
+means 256 short blocks behind q's 128. The harness (`bench/results/s354/harness.sh` over `bench/s216_mmq/bench_mmq.cu`, L2 flushed,
 µs on the merged #352 raw ring; per-member hashes equal the members' single launches for Q4_K and Q6_K):
 
 | rows | q alone (split) | k or v alone (split) | separate, serial | multi, members' own splits | multi, `NativeMmqSplitOf` | q + k separate | q + k multi |
@@ -36237,4 +36237,115 @@ B=bench/BatchBench/bin/Release/net11.0/BatchBench
 [$OFF] SL_ARGS="--provider cuda" bench/s42_gap.sh bench/results/s1126/gap[/off] q8nvfp4 sharplight $M
 [$OFF] bench/PplBench/bin/Release/net11.0/PplBench $M --provider cuda --text wikitext2_test.txt --seq 3072 --chunk 1024 --tokens 49152
 
+## 353. Hybrid gated DeltaNet layer, gated norm and conv1d (#1215, follow-up of §341 / #1146): short-row norms on one subgroup per row (27B-shaped gated norm at 512 rows 24.4 → 14.0 µs), `conv1d_tokens` loads its rows before its stores (Qwen3.5-0.8B 98-100 → 96 µs); at 2,048 rows both are at DRAM bandwidth on the RTX 4090, and the gap to vLLM is the f32 planes (#1229) (RTX 4090, CUDA) (2026-12-03)
+
+#1146 (§351) put the per-head gated output norm of Qwen3.8-27B-FP8 (`RmsNorm+fused[Silu,Mul]`, writes the out projection's E4M3 rows) at
+120 µs per layer and `conv1d_tokens` + `conv1d_state` at 123 µs. vLLM's kernels take 26 µs and 52 + 37 µs (RTX PRO 6000, 2,048-row prompt step).
+The 27B does not fit the RTX 4090, so this round measures a BenchTests case at the 27B's norm shape and the Qwen3.5-0.8B layer (bf16, and a
+block-128 FP8 copy made as in #1214: in-projection and out projection fp8, β / α bf16).
+
+**Changes:**
+1. Row norms over short rows on CUDA (`RowNormKernelSource.SubgroupRows`): rows of up to 256 values (a multiple of 32, of 128 with an E4M3
+   copy, no q8_1 copy) run one 32-lane subgroup per row, four rows per 128-thread workgroup. Lane l holds values l + 32 j in registers,
+   the sums of squares are subgroup sums (no shared memory, no barriers), and each 128-value E4M3 group is four of a lane's values, so
+   its scale is a subgroup maximum and its codes are e4m3_pack4's arithmetic, stored a byte per value. Before, one 64-thread workgroup
+   ran per row (two values per thread), with two barriers and a pass through shared memory for the quantization. The layout is the same
+   at every row count, so a row's result does not depend on the batch. `SHARPLIGHT_NORM_SUBGROUP_ROWS=0` restores the old layout;
+   `=n` sets the rows per workgroup (2 / 4 / 8 measured the same).
+2. `conv1d_tokens` loads its TOK (8) rows of x before the first store. y may alias x as far as the compiler knows, so the loads between
+   the stores waited for them. The multi-sequence loop was not even unrolled. The arithmetic is unchanged, so the results are the same bit for bit.
+
+**Kernel times** (per-launch minimum, µs; alternated runs, toggle off / on; conv: before / after builds):
+
+| case | before | after |
+|---|---:|---:|
+| BenchTests `GatedNormIntoFp8Projection` (48 heads x 128 → E4M3, 6144 → 5120 fp8 GEMM), norm at T = 16 | 3.1 | 3.1 |
+| same, T = 512 (28 MB, L2-resident) | 24.4 / 24.4 | 14.0 / 14.0 (2 rows: 14.1, 8: 14.3) |
+| same, T = 2048 (113 MB) | 146.4 / 147.2 | 146.4 / 146.4 |
+| Qwen3.5-0.8B bf16, 2,048-row step: gated norm (f32 out) | 33.8 / 33.8 | 33.8 / 33.7 |
+| Qwen3.5-0.8B-FP8, 2,048-row step: gated norm (E4M3 out) | 32.7 / 32.1 | 31.7 / 31.7 |
+| Qwen3.5-0.8B bf16, `conv1d_tokens` | 99.3 / 100.2 / 98.3 / 99.3 | 96.3 / 96.0 |
+| Qwen3.5-0.8B bf16 step, GPU ms min | 22.19-22.21 | 22.10-22.11 |
+
+Decode steps (Qwen3.5-0.8B-FP8, 1 / 16 / 64 rows, `--text`) are unchanged: 1.53 / 2.46 / 5.10-5.11 ms GPU min with the layout off and on.
+
+**Why 2,048 rows do not move on the RTX 4090.** At the 27B's shape the norm moves 113 MB per launch (f32 delta-rule output 50.3 MB, f32
+z gate 50.3 MB, 12.6 MB of E4M3) in 146 µs: 0.78 TB/s on a ~1 TB/s card, and the same in both layouts. The 0.8B's norm moves 38-50 MB
+and its conv ~101 MB (f32 in-projection rows 50 MB, f32 v 16.8 MB, two-part q / k planes 33.5 MB), both at or above DRAM speed because of
+L2. So on Ada the layout helps only where the planes sit in L2 (the 512-row case). On the RTX PRO 6000 the old norm ran at ~0.95 TB/s
+of ~1.6 TB/s, which looks latency-bound: half the values in flight per thread and two barriers per row. The subgroup layout should help
+there. #1219's Blackwell profile will show it (`SHARPLIGHT_NORM_SUBGROUP_ROWS=0` for the A/B).
+
+**The remaining gap is f32 bytes.** On the 27B, the norm and the conv move about 280 MB per layer. vLLM's bf16 planes (the GEMM writes the
+gate and the conv input in bf16; one-part q / k) halve that. #1229 covers it:
+* the in-projection storing the z member (read only by the gated norm) and the conv input in bf16;
+* the delta rule writing its output in bf16 where its only reader is the E4M3-writing norm;
+* v and the one-part planes under `MatrixPrecision.Reduced`.
+
+**Tests** (CUDA, RTX 4090): `NormTests.ShortRowsFused` (new: 32-256-value rows, gated per-head norm, a head norm with a pass-1 output,
+partly empty last workgroup; against the CPU, with the layout on and off) and `GroupedNormCopyTests`: the norm-written E4M3 rows are still
+bit-identical to `quantize_fp8`'s, with the layout on and off. Also `ConvQkPlanesTests`, `ChunkedDeltaRuleTests` and
+`RecurrentFormInvarianceTests` on CUDA and Vulkan.
+
+```bash
+SHARPLIGHT_TEST_PROVIDER=cuda SHARPLIGHT_BENCH=1 dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll \
+  -method Sharplight.Vulkan.Tests.BenchTests.GatedNormIntoFp8Projection          # SHARPLIGHT_NORM_SUBGROUP_ROWS=0 for "before"
+dotnet bench/BatchBench/bin/Release/net11.0/BatchBench.dll ~/models/hf/Qwen3.5-0.8B --provider cuda --slots 64 --ctx 512 --batch 2048 \
+  --mixed 0+256x8 --profile 0
+dotnet bench/BatchBench/bin/Release/net11.0/BatchBench.dll <Qwen3.5-0.8B-FP8> --provider cuda --slots 64 --ctx 512 --depth 256 \
+  --sizes 1,16,64 --modes greedy --reps 20 --text
 ```
+
+## 354. Fused decode combine on Metal (#934, follow-up of §323): MSL 3.2's coherent device memory and device-scope fences let the last key range of a row merge the split partials inside `decode` — no `decode_combine` launch, attention −1.3 to −4.1 % per step, Qwen3-0.6B batched decode steps −0.5 to −1.6 % at 8-64 rows, never slower (Apple M6, Metal) (2026-12-03)
+
+Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet, GPU reserved for the session. Sharplight main `76891b99` + this change.
+
+**Question.** §323: split-K batched decode attention (`decode`) runs a separate `decode_combine` per layer on Metal (4.7 µs at 8-9 rows,
+7.5 µs at 16), because `LoweringOptions.CrossWorkgroupFences` is false there (the fused combine once failed on the CI's paravirtual GPU,
+docs/macos.md). Can Metal hand partials across threadgroups of one dispatch correctly, and is the fused combine faster?
+
+**Memory model.** Slang lowers `DeviceMemoryBarrier()` to `threadgroup_barrier(mem_flags::mem_device | ...)`, which orders device memory
+only within the threadgroup, and its atomics are relaxed. MSL 3.2 (macOS 15) adds `coherent(device)` pointers and `atomic_thread_fence`
+with `thread_scope_device`. `bench/results/s354/xwg_stress.swift` runs the hand-off pattern (512 rows x 16 threadgroups, the last to
+arrive sums the partials, 300 launches) in four forms:
+
+| accesses | fence | wrong sums |
+|---|---|---:|
+| plain | `threadgroup_barrier(mem_device)` | 0 |
+| `coherent(device)` | `threadgroup_barrier(mem_device)` | 34,615,108 |
+| plain | `atomic_thread_fence(thread_scope_device)` | 0 |
+| `coherent(device)` | `atomic_thread_fence(thread_scope_device)` | 0 |
+
+The M6 happens to pass the plain form, but only the last one is what the language guarantees, so that is what the kernels use: with
+`DeviceFeatures.CoherentDeviceMemory` (Metal on macOS 15+, known-family profiles from driver 15) the lowering sets `SL_METAL_COHERENT`,
+and common.slang's `XWG_LOAD` / `XWG_STORE` / `XWG_FENCE` become coherent accesses and device-scope fences; `decode`'s counting thread
+fences once more before its arrival (Metal's fences order the issuing thread). `SHARPLIGHT_DISABLE_FEATURES=coherent_device_memory`
+brings back the separate combine.
+
+**Correctness.** `StatefulTests.CachedAttentionFusedCombineMatchesTheCombineLaunch` (Qwen3-0.6B's shape, 16 query / 8 KV heads of 128, ~3,100
+keys, 1-16 rows per step): four fused runs give the same bits as the separate launch. The whole `StatefulTests` class on Metal passed three
+times in a row with the fused combine.
+
+**Rotated A/B** (`bench/results/s323/ab.sh` with `ARMS="fused separate"`, four rounds, Qwen3-0.6B Q4_K_M, `--slots 64`; means of the rounds;
+`bench/results/s354/{sums,wall}-d{256,1024}.txt`). Step wall ms are BatchBench's minimum, attention the per-launch minima of decode
+(+ combine) summed over the 28 layers:
+
+| depth | rows | wall separate | wall fused | Δ | attention separate | attention fused | Δ |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 256 | 8 | 5.89 | 5.86 | −0.5 % | 2.18 | 2.09 | −4.1 % |
+| 256 | 9 | 7.93 | 7.93 | 0.0 % | 2.74 | 2.63 | −4.0 % |
+| 256 | 16 | 10.24 | 10.17 | −0.7 % | 4.82 | 4.71 | −2.3 % |
+| 256 | 32 | 19.27 | 19.00 | −1.4 % | 9.48 | 9.23 | −2.6 % |
+| 256 | 64 | 30.93 | 30.42 | −1.6 % | 19.02 | 18.47 | −2.9 % |
+| 1024 | 8 | 10.89 | 10.83 | −0.6 % | 7.18 | 7.07 | −1.5 % |
+| 1024 | 9 | 13.60 | 13.46 | −1.0 % | 8.32 | 8.20 | −1.4 % |
+| 1024 | 16 | 20.05 | 19.88 | −0.8 % | 14.59 | 14.34 | −1.7 % |
+| 1024 | 32 | 40.64 | 40.42 | −0.5 % | 29.36 | 28.96 | −1.4 % |
+| 1024 | 64 | 72.55 | 71.81 | −1.0 % | 58.51 | 57.77 | −1.3 % |
+
+Fused was faster in 4 of 4 rounds everywhere except depth 256 at 9 rows (2 of 4) and 16 rows (3 of 4). The decode launch itself does not
+get slower from the merge (its last workgroups do the combine's work while others still stream keys), so the fused combine is the default
+wherever the feature is. §323's other idea, one key range per row at short depths, is not needed for the combine any more and was not pursued.
+
+**Left.** The other fused reductions (splitk, gemm_kq, multi-GEMM, the FP8 split-K) still need `CrossWorkgroupFences` and call
+`DeviceMemoryBarrier()` directly; porting them to `XWG_FENCE` would open them on Metal too (docs/notes/metal.md "Cross-threadgroup hand-offs").

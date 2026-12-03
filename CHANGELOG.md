@@ -10,10 +10,37 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Metal offline toolchain behind the Command Line Tools (#1235): when `xcode-select` points at the Command Line Tools and `DEVELOPER_DIR`
+is unset, `MetalToolchain` retries `xcrun` with an installed Xcode's developer directory (child processes only), so portable stages get
+metallibs on Macs with Xcode.app without `sudo xcode-select -s` or a `DEVELOPER_DIR` export.
+
+Metallibs for MSL 3.2 kernels (#1233): the offline Metal compiler builds kernels with `coherent(device)` accesses or device-scope fences (#934's
+  fused decode combine) at `-std=metal3.2 -mmacosx-version-min=15.0`; at the macOS 13 target they were rejected and only loaded from MSL.
+
+Fused decode combine on Metal (#934, docs/benchmarks.md section 354): on macOS 15+ split-K decode attention merges its key ranges in the
+  last threadgroup of a row through MSL 3.2's coherent device memory and device-scope fences (`DeviceFeatures.CoherentDeviceMemory`) instead of
+  a separate `decode_combine` launch per layer: Qwen3-0.6B batched decode steps −0.5 to −1.6 % at 8-64 rows on an M6.
+  `SHARPLIGHT_DISABLE_FEATURES=coherent_device_memory` keeps the separate launch.
+
+Short-row norms and the token-parallel conv1d (#1215, docs/benchmarks.md section 353): CUDA row norms over rows of up to 256 values (a gated DeltaNet
+  layer's per-head gated norm) run one subgroup per row, four rows per workgroup, with no barriers, and quantize their E4M3 copy from
+  registers. `conv1d_tokens` loads its rows before the first store. Qwen3.8-27B-shaped gated norm at 512 rows: 24.4 → 14.0 µs (RTX 4090);
+  Qwen3.5-0.8B `conv1d_tokens` 98-100 → 96 µs. `SHARPLIGHT_NORM_SUBGROUP_ROWS=0` restores the old norm layout.
+
+Per-request voice libraries for chat models' own voices (#1222, docs/api-overview.md "Saved voices over HTTP"): `IChatSpeechOutput.GetVoicesAsync` /
+  `BeginAnswerAsync` / `CreateVoiceAsync` take a `VoiceLibrary` per call, so `/v1/audio/voices` and chat `audio.voice` with MiniCPM-o 4.5 use the
+  request's library (a tenant's) instead of refusing (400); token2wav reads saved voices per answer instead of registering them by name.
+
+Added tokens' `single_word` and GGUF strip attributes (#1226): the Hugging Face importer stores `single_word` as `tokenizer.single_word_token_ids`
+  (`TokenizerData.SingleWordIds`; such a token only matches where no letter, digit or `_` touches it, as in tokenizers), and the GGUF importer
+  derives `tokenizer.lstrip_token_ids` / `rstrip_token_ids` with llama.cpp's name rules (`<mask>` lstrip for jina-v2-de/es/code, mmbert,
+  nomic-bert-moe and jina-bert-v3, `[MASK]` lstrip for modern-bert, rstrip special tokens for Phi-3). GGUF models imported before keep the old behaviour.
+
 Fused FP4 activation quantization on CUDA (#1126, docs/benchmarks.md section 352): the add + RmsNorm in front of NVFP4 q / k / v and gate / up
   writes the FP4 GEMM's activation rows itself, and the dual gate / up FP4 GEMM stores the down projection's FP4 rows (a 6 µs `fp4_rescale` sets
   the row scales), so three of the four `quantize_fp4` launches per layer go. Qwen3-8B-FP4 on an RTX 5090: 2,048-row prompt step GPU time
   41.6-41.8 → 38.7-39.9 ms, prefill +4.6 % at 2,048 tokens; wikitext-2 PPL unchanged (9.3211 → 9.3318 on 49k tokens).
+
 Added tokens' `lstrip` / `rstrip` (#1224): the Hugging Face importer stores them as `tokenizer.lstrip_token_ids` / `tokenizer.rstrip_token_ids`
   (`TokenizerData.LstripIds` / `RstripIds`), and every tokenizer that splits on special tokens takes the neighbouring whitespace into the token,
   as transformers and llama.cpp (`LLAMA_TOKEN_ATTR_LSTRIP` / `RSTRIP`) do: RoBERTa's and ModernBERT / Ettin's mask tokens no longer leave a `Ġ`

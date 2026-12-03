@@ -92,7 +92,7 @@ internal sealed partial class UnigramTokenizer : ITokenizer
         _splitPunctuation = data.SplitPunctuation ?? false;
         _prefixFirstPieceOnly = data.SpacePrefixScheme == "first";
         _eog = EosId is int e ? [e] : [];
-        _specials = new SpecialTokens(_tokens, i => _types[i], lstripIds: data.LstripIds, rstripIds: data.RstripIds);
+        _specials = new SpecialTokens(_tokens, i => _types[i], lstripIds: data.LstripIds, rstripIds: data.RstripIds, singleWordIds: data.SingleWordIds);
     }
 
     private void Insert(string piece, int id)

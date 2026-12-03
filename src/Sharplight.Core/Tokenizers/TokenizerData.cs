@@ -71,6 +71,9 @@ public sealed record TokenizerData
     /// <summary>Ids of special / added tokens that absorb the whitespace to their right (<see cref="CanonicalKeys.TokenizerRstripIds"/>), or <see langword="null"/> for none.</summary>
     public int[]? RstripIds { get; init; }
 
+    /// <summary>Ids of added tokens that only match as a whole word (<see cref="CanonicalKeys.TokenizerSingleWordIds"/>), or <see langword="null"/> for none.</summary>
+    public int[]? SingleWordIds { get; init; }
+
     /// <summary>Id of the beginning-of-sequence token, if any.</summary>
     public int? BosId { get; init; }
 
@@ -173,6 +176,7 @@ public sealed record TokenizerData
             StripAccents = TokenizerMetadataReader.GetBool(md, CanonicalKeys.TokenizerStripAccents),
             LstripIds = TokenizerMetadataReader.GetIntArray(md, CanonicalKeys.TokenizerLstripIds),
             RstripIds = TokenizerMetadataReader.GetIntArray(md, CanonicalKeys.TokenizerRstripIds),
+            SingleWordIds = TokenizerMetadataReader.GetIntArray(md, CanonicalKeys.TokenizerSingleWordIds),
             BosId = TokenizerMetadataReader.GetInt(md, CanonicalKeys.TokenizerBosId),
             EosId = eos,
             EosIds = eosIds.ToArray(),

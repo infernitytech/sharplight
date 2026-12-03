@@ -1,7 +1,7 @@
 namespace Sharplight.Architectures;
 
 /// <summary>
-/// The state of one token2wav stream (<see cref="MiniCpmoToken2Wav.OpenStream"/>), what MiniCPM-o keeps between <c>Token2wav.stream</c> calls: the flow's
+/// The state of one token2wav stream (<see cref="MiniCpmoToken2Wav.OpenStream(string)"/>), what MiniCPM-o keeps between <c>Token2wav.stream</c> calls: the flow's
 /// cache (the voice's prompt cache plus what the chunks added, trimmed as the reference trims it) and HiFT's overlap (the last mel frames, their source
 /// and the held-back samples). Independent of other streams; one chunk of a stream runs at a time.
 /// </summary>

@@ -78,6 +78,13 @@ public static class DeviceFeatures
     /// measured faster there (NVIDIA Blackwell on Vulkan, #556, benchmarks §308: state pass -4 ... -15 %; slower on the RTX 4090, §229).
     /// </summary>
     public const string NarrowStateRegisterSplit = "narrow_state_register_split";
+    /// <summary>
+    /// Workgroups of one dispatch can hand data to each other through coherent device-memory accesses and device-scope fences of the
+    /// target language where the backend otherwise has no cross-workgroup fences (Metal: MSL 3.2's <c>coherent(device)</c> and
+    /// <c>atomic_thread_fence(..., thread_scope_device)</c>, macOS 15 on). Split-K decode attention then merges its key ranges in the last
+    /// workgroup of a row instead of a separate combine launch (#934).
+    /// </summary>
+    public const string CoherentDeviceMemory = "coherent_device_memory";
     /// <summary>The kernel can pin the subgroup size.</summary>
     public const string SubgroupSizeControl = "subgroup_size_control";
     /// <summary>
