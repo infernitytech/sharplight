@@ -17,7 +17,6 @@ ALLOWED = {
     "src/Sharplight.Core/Runtime/FileCompilationCache.cs",  # cache folder (DeviceOptions.KernelCacheDirectory)
     "src/Sharplight.Audio/Native/NativeAudioLibrary.cs",  # native library path
     "src/Sharplight.Cuda/Interop/CudaLibraries.cs",  # CUDA library folders
-    "src/Sharplight.Vulkan/VulkanLibrary.cs",  # Vulkan loader path
     "src/Sharplight.Video/Ffmpeg/FfmpegLoader.cs",  # FFmpeg folder
     "src/Sharplight.Hub/HubClientOptions.cs",  # credentials / endpoint
     "src/Sharplight.Hub/ModelStore.cs",  # model folder

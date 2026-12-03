@@ -4,7 +4,7 @@
 
 use std::os::raw::{c_char, c_void};
 
-pub const SHARPLIGHT_ABI_VERSION: u32 = 1;
+pub const SHARPLIGHT_ABI_VERSION: u32 = 2;
 
 pub type sharplight_status = i32;
 pub const SHARPLIGHT_OK: sharplight_status = 0;
@@ -46,25 +46,35 @@ pub struct sharplight_engine_options {
     pub provider_count: usize,
     pub log_callback: sharplight_log_callback,
     pub log_user_data: *mut c_void,
+    /// Process-wide device settings; NULL / 0 = unchanged.
+    pub vulkan_library: *const c_char,
+    pub vulkan_devices: *const u32,
+    pub vulkan_device_count: usize,
+    pub device_memory_limit: u64,
+    pub max_allocation: u64,
+    pub feature_toggles: *const *const c_char,
+    pub feature_toggle_count: usize,
     pub log_level: sharplight_log_level,
     pub reserved: u32,
 }
 
+pub const SHARPLIGHT_MODEL_CPU_OFFLOAD: u32 = 1;
+
 #[repr(C)]
 pub struct sharplight_model_options {
     pub struct_size: u32,
-    pub context_length: i32,
+    pub flags: u32,
     pub path: *const c_char,
+    /// NULL or "chat" = a chat model; "speech-recognition" = a speech recognizer.
+    pub task: *const c_char,
     pub device: *const c_char,
     pub kv_type: *const c_char,
     pub projector: *const c_char,
     pub kv_tokens: i64,
+    pub context_length: i32,
     pub slots: i32,
     pub batch_tokens: i32,
-    pub cpu_offload: i32,
     pub reserved: u32,
-    /// NULL or "chat" = a chat model; "speech-recognition" = a speech recognizer (since 0.6).
-    pub task: *const c_char,
 }
 
 #[repr(C)]
@@ -82,7 +92,7 @@ pub type sharplight_progress_callback = Option<unsafe extern "C" fn(user_data: *
 #[repr(C)]
 pub struct sharplight_load_options {
     pub struct_size: u32,
-    pub reserved: u32,
+    pub flags: u32,
     pub progress: sharplight_progress_callback,
     pub progress_user_data: *mut c_void,
     pub cancellation: *mut sharplight_cancellation,
@@ -103,6 +113,10 @@ pub struct sharplight_chat_request {
     pub messages: *const sharplight_chat_message,
     pub message_count: usize,
     pub json_schema: *const c_char,
+    pub seed: u64,
+    pub cancellation: *mut sharplight_cancellation,
+    pub on_text: sharplight_text_callback,
+    pub user_data: *mut c_void,
     pub max_tokens: i32,
     pub temperature: f32,
     pub top_p: f32,
@@ -111,36 +125,32 @@ pub struct sharplight_chat_request {
     pub repetition_penalty: f32,
     pub timeout_ms: u32,
     pub reserved: u32,
-    pub seed: u64,
-    pub cancellation: *mut sharplight_cancellation,
-    pub on_text: sharplight_text_callback,
-    pub user_data: *mut c_void,
 }
 
 #[repr(C)]
 pub struct sharplight_chat_result {
     pub struct_size: u32,
     pub finish_reason: i32,
-    pub prompt_tokens: u32,
-    pub cached_tokens: u32,
-    pub generated_tokens: u32,
-    pub reserved: u32,
     pub queue_ms: f64,
     pub prefill_ms: f64,
     pub decode_ms: f64,
     pub total_ms: f64,
     pub text: *const c_char,
     pub reasoning: *const c_char,
+    pub prompt_tokens: u32,
+    pub cached_tokens: u32,
+    pub generated_tokens: u32,
+    pub reserved: u32,
 }
 
 #[repr(C)]
 pub struct sharplight_restart_required {
     pub struct_size: u32,
     pub restart_required: i32,
-    pub device_count: u32,
-    pub reserved: u32,
     pub device_id: *const c_char,
     pub reason: *const c_char,
+    pub device_count: u32,
+    pub reserved: u32,
 }
 
 #[repr(C)]
@@ -165,8 +175,8 @@ pub struct sharplight_transcript_update {
 
 pub type sharplight_transcript_callback = Option<unsafe extern "C" fn(user_data: *mut c_void, update: *const sharplight_transcript_update)>;
 
-pub const SHARPLIGHT_LIVE_NO_PARTIALS: u32 = 1;
-pub const SHARPLIGHT_LIVE_TRANSLATE: u32 = 2;
+/// Live flags besides SHARPLIGHT_TRANSCRIBE_TRANSLATE.
+pub const SHARPLIGHT_LIVE_NO_PARTIALS: u32 = 2;
 
 #[repr(C)]
 pub struct sharplight_live_transcription_options {
@@ -174,13 +184,13 @@ pub struct sharplight_live_transcription_options {
     pub flags: u32,
     pub language: *const c_char,
     pub prompt: *const c_char,
+    pub cancellation: *mut sharplight_cancellation,
+    pub on_update: sharplight_transcript_callback,
+    pub user_data: *mut c_void,
     pub update_interval_ms: u32,
     pub max_pending_audio_ms: u32,
     pub agreement_passes: i32,
     pub reserved: u32,
-    pub cancellation: *mut sharplight_cancellation,
-    pub on_update: sharplight_transcript_callback,
-    pub user_data: *mut c_void,
 }
 
 pub const SHARPLIGHT_TRANSCRIBE_TRANSLATE: u32 = 1;
@@ -237,7 +247,7 @@ extern "C" {
         error: *mut *mut c_char,
     ) -> sharplight_status;
     pub fn sharplight_engine_destroy(engine: *mut sharplight_engine, error: *mut *mut c_char) -> sharplight_status;
-    pub fn sharplight_engine_restart_required(
+    pub fn sharplight_engine_get_restart_required(
         engine: *mut sharplight_engine,
         result: *mut *mut sharplight_restart_required,
         error: *mut *mut c_char,
@@ -274,13 +284,13 @@ extern "C" {
         result: *mut *mut sharplight_transcription_result,
         error: *mut *mut c_char,
     ) -> sharplight_status;
-    pub fn sharplight_transcription_live_start(
+    pub fn sharplight_live_transcription_start(
         model: *mut sharplight_model,
         options: *const sharplight_live_transcription_options,
         live: *mut *mut sharplight_live_transcription,
         error: *mut *mut c_char,
     ) -> sharplight_status;
-    pub fn sharplight_transcription_live_push(
+    pub fn sharplight_live_transcription_push(
         live: *mut sharplight_live_transcription,
         samples: *const f32,
         frames: usize,
@@ -288,5 +298,5 @@ extern "C" {
         channels: u32,
         error: *mut *mut c_char,
     ) -> sharplight_status;
-    pub fn sharplight_transcription_live_finish(live: *mut sharplight_live_transcription, error: *mut *mut c_char) -> sharplight_status;
+    pub fn sharplight_live_transcription_finish(live: *mut sharplight_live_transcription, error: *mut *mut c_char) -> sharplight_status;
 }

@@ -325,6 +325,13 @@ backend pair is `TextGenerationBackendRequest` / `TextGenerationBackendResult`; 
 
 ### 11. C API (#1090, medium; ABI 2)
 
+Done in #1090 (migration.md "C API (ABI 2)"). Decisions: `engine_prepare` → `engine_precompile` (the .NET name), `model_warm_up` stays
+(`ModelService.WarmUpAsync`); queries are `get_` (`engine_get_devices`, `engine_get_restart_required`; `model_info` would clash with the
+struct's name in C); one translate flag (`SHARPLIGHT_TRANSCRIBE_TRANSLATE`) for both transcription kinds; `drain_ms` stays a parameter; CUDA
+text removed (the C API keeps Metal, Vulkan, CPU; adding CUDA is #1120); the environment-only settings are engine option fields
+applied as process-wide feature toggles (`SHARPLIGHT_VULKAN_LIBRARY` is now read through `FeatureToggles`), to be moved onto area 12's typed
+options when they land.
+
 Breaks are allowed until 1.0, so do them once with `SHARPLIGHT_ABI_VERSION` 2 in 0.6:
 
 - Names: `sharplight_transcription_live_*` functions vs the `sharplight_live_transcription` type; `model_warm_up` vs `engine_prepare`;
