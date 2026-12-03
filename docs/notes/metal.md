@@ -190,7 +190,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   Loads warn about such files (#938, `ModelFileFragmentation`: background extent count, log line prefix `ModelFileFragmentation.WarningPrefix`,
   which hosting / Studio route to their loggers as warnings; P/Invokes of variadic C functions on Apple arm64 must put the variadic arguments on the stack).
   Metal wraps only the runs of weights its kernels read in place (#940, `MappedWeightRuns`, docs/macos.md "Weights held once"): a wrapped
-  range is wired while resident, so wrapping whole files held every repacked (Q8_0) weight twice. Speech memory bound: `SpeechMemoryTests`
+  range is wired while resident, so wrapping whole files held every repacked (Q8_0) weight twice. Only weights whose first byte is 16-byte aligned are read in place
+  (#1344, `MappedWeightRuns.InPlaceAlignment`): kernels bind a weight at its offset in the wrapped range and use 16-byte vector loads, and
+  safetensors aligns nothing (a 2-byte bf16 scalar shifts every tensor behind it) — misaligned weights read in place gave silently wrong
+  products (unsloth/gemma-4-E4B-it-NVFP4: garbage on Metal, correct on CPU). Such weights are copied. Suspect this first when a safetensors
+  checkpoint is wrong on Metal only and `SHARPLIGHT_MTL_NO_COPY=0` fixes it. Speech memory bound: `SpeechMemoryTests`
   (`SHARPLIGHT_TEST_PROVIDER=metal`, transcribe.cpp's Q8_0 GGUFs in `~/models/speech-gguf` on the Mac mini); measure with
   `GetMemoryInfo().Usage` (`currentAllocatedSize`), not `phys_footprint`, which leaves out wired file pages.
   Studio (#946) badges such library models and offers *Defragment (copy)* (`IModelMaintenance.DefragmentAsync`): never `File.Copy` for it, .NET clones on APFS
