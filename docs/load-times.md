@@ -98,6 +98,47 @@ Medians of 3 interleaved rounds. "Pipelines" is the summed creation time of the 
 - Wall time includes process start, import, the 0.63 GB weight upload from a network volume and one token. The first cold run
   of a file that is not in the page cache can be up to 3 s slower, which the medians smooth out.
 
+## Vulkan device code on NVIDIA: pipeline cache instead of pipeline binaries (#1324, 2026-12-03)
+
+On an RTX 4090 with driver 610.57.04 a precompiled Qwen3-0.6B Q8_0 package grew by 397 MiB (196 kernel binaries of ~2.1 MB each),
+against 4.7 MiB for 128 kernels on the RTX PRO 4500 above. Two driver behaviours, both depending on the NVIDIA shader disk cache
+(`~/.cache/nvidia/GLCache`, 1 GiB on this machine):
+
+- **Size.** Once that cache is large, the driver adds the same 2 MiB binary (key `..._NVDICT_`, a compression dictionary) to every
+  captured pipeline. The stored bytes were exactly what `vkGetPipelineBinaryDataKHR` returned; the entry format now stores each
+  binary's data once per set under its SHA-256 (`vulkan/pipeline_binary/data/<sha-256>`, docs/model-format.md), so that set is
+  6.4 MiB (196 kernel entries + 182 data entries). With an empty or disabled disk cache the driver adds no dictionary at all
+  (the test package: 24 binaries, 0.7 MB) — which is why the C API prepare of #704 stored 5 MB.
+- **Portability.** Binaries captured in that state are compressed against the dictionary of the capturing process's disk cache: a
+  process whose disk cache lacks it rejects every one of them (`VK_PIPELINE_COMPILE_REQUIRED`, also when the dictionary binary is
+  passed first), so the package is compiled from SPIR-V on every other machine — and, with the internal cache turned off, even on
+  the capturing one. A pipeline cache captured in the same state loads everywhere. NVIDIA's proprietary driver therefore gets the
+  driver workaround `nvidia-pipeline-binaries-not-portable` (`VulkanDriverWorkarounds`): its device code is the pipeline cache
+  (`kind=pipeline-cache`, 5.9 MiB for this model). `SHARPLIGHT_VK_WORKAROUNDS=0` brings the binaries back for measurements.
+
+Where the driver lets us (`pipelineBinaryInternalCacheControl`), the device now also turns its internal pipeline cache off whenever
+our own device code persists the pipelines (kernel binaries, or the pipeline cache saved to the artifact store): with it on, pipeline
+creation from a stored pipeline cache took 3.6 s summed instead of 0.15-0.25 s. The 2026-11-15 measurements above loaded the
+packages on the machine that precompiled them, so they could not see the portability problem.
+
+Qwen3-0.6B Q8_0 `.slm`, `sharplight <model> --provider vulkan -p hi -n 1`, `SHARPLIGHT_LOAD_TIMING=1`, every run with an empty
+artifact store and a new `__GL_SHADER_DISK_CACHE_PATH` (a machine that has never run the model), 3 runs each (range); precompiled
+on the same machine with its 1 GiB disk cache, except where noted. RTX 4090, Ryzen 9 7950X, other agents busy on the machine.
+"Pipelines" is the summed creation time of the 137 pipelines of the load, across threads.
+
+| Package device code | Build | Size | `Compiled 'decode'` (ms) | Pipelines (ms summed) | From binaries / rejected |
+|---|---|---:|---:|---:|---:|
+| none (SPIR-V only) | new | - | 1320-1380 | 15300-17800 | 0 / 0 |
+| pipeline binaries, inline (format 1) | main | 397.3 MiB | 1525-1613 | 19700-23700 | 0 / 136 |
+| same, loaded with the capturing machine's disk cache | main | 397.3 MiB | 945-1544 | 11100-19100 | 136 / 0 (1 of 3 runs: 0 / 136) |
+| pipeline binaries, format 2 | new, workarounds off | 6.4 MiB | 1414-1571 | 20000-24600 | 0 / 136 |
+| pipeline binaries, format 2, captured with an empty disk cache | new, workarounds off | 6.6 MiB | 710-893 | 440-540 | 137 / 0 |
+| pipeline cache, internal cache on | main | 5.9 MiB | 828-840 | 3600-3850 | - |
+| **pipeline cache (the default now)** | new | 5.9 MiB | 717-929 | 154-166 | - |
+
+Second load of the GGUF with a warm artifact store (SPIR-V and the saved pipeline cache) and a new disk cache: main 738-788 ms,
+7400-8800 ms summed; new 711-718 ms, 188-200 ms summed. The cold load is unchanged (4.9 s `Compiled 'decode'`, 7.6 s summed).
+
 ## Why some conv models are slow cold (DenseNet-9, U2-Net-P, and per the ONNX survey PP-OCRv5, ResNet101-DUC, Zipformer)
 
 Conv kernels are specialised with per-layer macros (`C`, `H`, `W`, `O`, `HO`, `WO`, `XS_N`, `XS_C`, `ROW_BYTES`, `SPLITK`, `KPS`

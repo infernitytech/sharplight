@@ -6,6 +6,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
 - NVIDIA Vulkan timings (#629, benchmarks §288): after ~3 s idle (a compile) the GPU is at P3 and the first ~0.2 s of steps run up to 1.7x slower; CUDA is not affected. `--bench` warms up
   for 1 s (`SHARPLIGHT_BENCH_WARMUP_MS`); other tools need enough warm-up. `SHARPLIGHT_BENCH_STEPS=1` prints the GPU time of every decode step.
 
+- Device code on NVIDIA (#1324, docs/load-times.md): the proprietary driver's VK_KHR_pipeline_binary binaries depend on the capturing
+  process's shader disk cache (`~/.cache/nvidia/GLCache`): once it is large the driver adds a 2 MiB `_NVDICT_` dictionary binary to every
+  pipeline and other processes reject them all (`VK_PIPELINE_COMPILE_REQUIRED`). The driver workaround `nvidia-pipeline-binaries-not-portable`
+  stores the pipeline cache instead; the binary tests of `TwoStagePrecompilationTests` skip there unless `SHARPLIGHT_VK_WORKAROUNDS=0`.
+  To reproduce a "new machine", point `__GL_SHADER_DISK_CACHE_PATH` at an empty directory (in-process tests can't: the capturing
+  process always has its own dictionary). The device turns the driver's internal cache off where it can and our device code persists
+  pipelines (`_driverCacheOff`): 15-20x faster pipeline creation from a stored pipeline cache.
+
 - Vulkan `a / b` is only 2.5-ULP accurate (RADV, RTX 4090; the Blackwell driver happens to be exact). Where an exact
   IEEE quotient matters (index/tie math that must match the CPU), prefer computing it on the host and passing it as
   constants (nearest Resize reads `ResizeNearestTable` index arrays, #67: the `div_rn` residual fma step in
@@ -37,9 +45,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `SHARPLIGHT_DUMP_KERNELS=dir` also writes each kernel's `.spv` (`spirv-dis`); `SHARPLIGHT_CUDA_TRACE=1` prints CUDA register
   counts; `BenchTests.MatMulPrefill` runs on both providers (`bench/results/s139/mb.sh`).
   Outside the GEMM fetch paths (#189) the matvecs (`MV`), gemm_kq (`KQ`), the skinny GEMM (`SK`), mmvq (`MQ`) and attention K / V loads
-  (`ATT`) have aligned forms (`MV_U4` / `MQ_F4` / ... in common.slang, macro `SL_A16_<family>`). The lowering sets MQ and MV, and SK for E4M3
-  weights, on devices with `aligned_vector_loads` (Vulkan on Blackwell, #517, benchmarks §287; Ada unmeasured): Q4_K_M steps of 1-8 rows -3 to -30 %;
-  SK loses 2 % on Q8_0, KQ / ATT gain nothing. `SHARPLIGHT_ALIGNED_LOADS=MV,MQ,...` (SPIR-V / Metal only) replaces that choice, `0` turns all off.
+  (`ATT`) have aligned forms (`MV_U4` / `MQ_F4` / ... in common.slang, macro `SL_A16_<family>`). The lowering sets MQ and MV on devices with
+  `aligned_vector_loads` (Vulkan on Blackwell and Ada, #517 / #626, benchmarks §287 / §380): Q4_K_M steps of 1-8 rows -3 to -30 %; SK for E4M3
+  weights only with `aligned_skinny_loads` (Blackwell; the RTX 4090 loses 0.4-1.8 %). SK loses 2 % on Q8_0, KQ / ATT gain nothing. `SHARPLIGHT_ALIGNED_LOADS=MV,MQ,...` (SPIR-V / Metal only) replaces that choice, `0` turns all off.
   Check with `AlignedLoadKernelCodeTests` (no device). New such loads must be provably 16-byte aligned
   (common.slang lists what guarantees each): a wrong declaration gives wrong results on NVIDIA Vulkan. CUDA reading the address as a vector is not enough,
   check for lowering gates on `AlignedVectorAccess` (int-dot matvecs at K % 64 != 0 run on Vulkan only, `MQ_X4`).

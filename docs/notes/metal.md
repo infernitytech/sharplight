@@ -91,6 +91,17 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   array between K steps (as fast as a held cooperative tensor). Sources naming MetalPerformancePrimitives compile at language 4.0. Pass
   groupshared arrays to such helpers as parameters (`&(*($0))[0]`), never by name. `SHARPLIGHT_GEMM_TM=0` / `SHARPLIGHT_MTL_TENSOR_OPS=0|1`.
   The M6 reports `MTLGPUFamilyApple11`.
+  `gemm_sg` form 2 (#1310, benchmarks §381, default; `SHARPLIGHT_GEMM_TM_FORM=1` = the 64 x 128 form): 128 tokens x 64 rows on 4
+  SIMD-groups, only W staged (dequantized f16), `matmul2d` reads x from device memory (the f16 copy, as llama.cpp's tensor kernel); K steps of
+  64 where K allows (`SG_TM2_K`); tiles in groups of 8 token tiles (`SG_TM2_G`; column-fastest order re-reads x: ffn_down 10.1 → 8.5 ms).
+  Slang cannot build an `__intrinsic_asm` string from adjacent literals: one full-string macro per (BN, K, SIMD-groups) case. The dual form
+  (`EmitDualSmallMatrixGemm`, `SHARPLIGHT_GEMM_SG_DUAL=0`) runs a gate / up pair as 128 x 32 tiles of each matrix with the epilogue and the
+  f16 copy for the down projection in its store; 64 rows of each spill (2-3x slower) and 128 x 32 tiles on 8 SIMD-groups gave NaN.
+  #1317 (benchmarks §385): the rest of E4B's gap to llama.cpp was its graph (llama.cpp runs Gemma 4's 18 KV-shared layers on the output rows
+  only), not the kernels: time llama.cpp's Metal graph per op with `bench/results/s1317/llama-metal-profile-ops.patch` before tuning a kernel
+  against `test-backend-ops perf`. `GemmThroughputTests` with `SHARPLIGHT_MTL_PROFILE=1` prints each launch's GPU time.
+  Norm-written f16 copies (`NormCopyDevice`) also cover `TensorOpsGemm` devices (Metal has no `MatrixF16`). A gemm_sg kernel that fails to
+  compile falls back to a SIMT form that gave NaN outputs during #1310's development (not investigated).
   `moe_gemm_cm` on tensor operations (#855, `MOE_TM`, benchmarks §337): 32-item tiles on 4 SIMD-groups, 64-item tiles on 8 (the routing's
   usual tile choice). The simdgroup form (#892, benchmarks §339) stages contiguous 8x8 fragments (`MOE_LAYOUT 2`) and runs 32 x 128 or, from
   160 items per expert, 64 x 64 tiles on 4 SIMD-groups (16 accumulators each; `CoopMoeLayout`, `SmallFragmentMoeTile`). The store scatters the destination cooperative tensor by element coordinates
@@ -168,7 +179,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   "Residency after the prefault"): under memory pressure the pages it read were evicted again, and `requestResidency` (which wires them)
   faulted them back in at ~1 GB/s (1.2-3.9 s for 7 GB). `SHARPLIGHT_MTL_PREFAULT_LOCK=0` off; `SHARPLIGHT_LOAD_TIMING` prints `[load] residency set: ...`.
   The prefault starts at compile start (#936, `IMappedWeightPrefetch` → `MappedFileEarlyPrefault`, beside lowering), locking all Metal weights
-  of the mapping; the first wrap waits for it and takes its locks over. Keep it off the load threads (`LoadThreads.Scheduler` is what lowering
+  of the mapping; the first wrap waits for it and takes its locks over. Before committing its residency set the segment unlocks the sources of
+  every weight it copies (#1307, `MetalSegment.ReleaseCopiedSourceLocks`): held through the commit, a repacked Q8_0 model was locked and
+  resident at once (Gemma 4 E4B Q8_0: 8.2 + 8.7 GB wired) and the 16 GB Mac mini hung in a kernel watchdog panic. Keep it off the load threads (`LoadThreads.Scheduler` is what lowering
   and kernel loads run on). `SHARPLIGHT_MTL_PREFAULT_EARLY=0` off. Measure with cold files, interleaved (`bench/results/s355/ab.sh`).
   Loads warn about such files (#938, `ModelFileFragmentation`: background extent count, log line prefix `ModelFileFragmentation.WarningPrefix`,
   which hosting / Studio route to their loggers as warnings; P/Invokes of variadic C functions on Apple arm64 must put the variadic arguments on the stack).

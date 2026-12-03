@@ -86,12 +86,32 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   batches / runs, rollback), or the forms stop rounding at one point; `CheckBf16Planes` throws when a planned plane got no bf16 reader.
   `SHARPLIGHT_DELTA_OUT_BF16=0` off; `DeltaOutputBf16Tests`, `RecurrentFormInvarianceTests.GatedDeltaRuleIntoFp8GatedNorm`.
   The z gate (#1247, benchmarks §370): a weight matmul whose only reader is a reshape read only inside such a norm group (`GemmOutputBf16MinRows`;
-  `Bf16NormInputs` matches views of a plane by root, same bytes, dense) stores bf16 where its GEMM can: so far only the single-matrix
-  tiles of gemm_fp8_native.cu (`Y16_MIN` / `Y16_ALL`, CUDA FP8 without tensor copies = Ada), from 65 rows (above its decode form);
-  store 8-byte words of 4 columns per lane (quad shuffles), a 4-byte store per lane made the GEMM slower. Kernels that store
+  `Bf16NormInputs` matches views of a plane by root, same bytes, dense) stores bf16 where its GEMM can: the CUDA FP8 GEMMs from 65 rows
+  (above their decode form) — gemm_fp8_native.cu's single-matrix tiles (`Y16_MIN` / `Y16_ALL`) and, on tensor copies (Blackwell, #1300,
+  benchmarks §386), gemm_fp8_tma.cu's 128-row tiles, stream-K (one store path: the fix-up falls through to the tile epilogue) and the tall
+  multi-output form with one threshold per member (`Y16_MIN`, `Y16_MIN_1`, `Y16_MIN_2`; 0 never, 1 every step; `MultiGemmTallPart.Y16Min`,
+  `TmaY16Min`), so in the merged [qkv | z] launch z stores bf16 and, under Reduced with a conv reader, qkv too. Both kernels
+  store 8-byte words of 4 columns per lane (quad shuffles, in every lane before the per-row test), a 4-byte store per lane made the GEMM slower. Kernels that store
   bf16 go into `_bf16StoreKernels`; `GuardBf16Writers` (in `Emit`) makes every other launch of the matmul writing the plane throw if it
   would run from the plane's rows on — so a new writer path (TMA tiles, stream-K, multi-output forms, split-K, f16 native) must either
   store bf16 and register its kernel, or the plan must not be made for it. `SHARPLIGHT_GEMM_OUT_BF16=0` off; `GemmOutputBf16Tests`.
+  The conv's v (#1248, benchmarks §372; `MatrixPrecision.Reduced` only, v feeds the recurrent state): a `GatedDeltaRule` (every form)
+  whose v is a view chain of a `CausalConv1d` output read only by the rule's q / k / v first views (`PlanConvValueBf16`) gets v stored
+  as bf16 by every conv kernel (`conv_store`: walk and `conv1d_tokens`) from `NormCopyPrefillMinRows` step rows on, and loaded so by
+  every rule kernel (`v_load` in state16.slang: `delta_rule`, `delta_chunk_state`; delta_chunk_rows.cu). Layout differs from the planes
+  above: per row, in the first half of that row's v bytes (element i of row t at 16-bit word 2 t VS0 + i from v), so the q / k f32
+  rows the conv still writes are never overlapped. `conv1d_tokens` and `delta_chunk_rows` have a variant per form (`V16_ALL`); the
+  runtime branch cost ~4 us on the state pass. `DeltaValueBf16MinRows` throws when the rule reads another view than the conv wrote.
+  `SHARPLIGHT_CONV_V_BF16=0` off; `ConvQkPlanesTests` (reduced cases, `ReducedPrecisionStoresValueAsBf16`),
+  `RecurrentFormInvarianceTests.ConvIntoGatedDeltaRuleReduced`.
+  The conv input (#1305; `MatrixPrecision.Reduced` only): a weight matmul whose only reader is a `CausalConv1d` reading it as x (the
+  value itself, no view; `ConvInputReader`, a branch of `GemmOutputBf16MinRows`) stores bf16 where its GEMM can (same writer rules as
+  the z gate: the CUDA FP8 GEMMs from 65 rows), dense word layout as the z gate (element (t, c) = word
+  t C + c). Every conv kernel loads x through `x_load` in recurrent.slang (`X16_MIN`; walk with its rollback records, `conv1d_tokens`,
+  `conv1d_state` / `conv_in`); `ConvTokenForms` makes one `conv1d_tokens` variant per interval of the V16 / X16 thresholds (`*_ALL`).
+  `ConvInputBf16` throws when the conv reads another view than the GEMM wrote (e.g. a `DenseTemp`). `SHARPLIGHT_CONV_IN_BF16=0` off;
+  `ConvInputBf16Tests`, `RecurrentFormInvarianceTests.ConvIntoGatedDeltaRuleReduced(projected: true)`, benchmarks §374. Blackwell's in-projection is the
+  merged [qkv | z] multi-output `gemm_fp8_tma` launch, whose per-member thresholds store each planned member as bf16 (#1300).
   Narrow sibling products (#1214): `NarrowProductMerging` (Core, run by `CompiledModel.CompilePlaced` before weight splitting) joins
   `MatMul`s of one x over F32 / F16 / BF16 weights of one K, each under 128 rows (a GDN layer's β / α), into one product over the
   concatenated rows plus a `Slice` per member (merged weights cached per source tuple, so prompt / decode compilations share one buffer;
@@ -246,9 +266,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   CUDA C++ split-K matvecs (`matvec_sk`, `matvec_sk_multi` members) sum all of a thread's accumulators in one transposed xor butterfly
   (`mv_wave_sums`, `MV_XSUM`, #77, benchmarks §238): bit-identical to Slang's CUDA `WaveActiveSum` per value, 4-row verification steps
   9-12 % faster on Qwen3-8B (27B on the RTX PRO 6000: 6-8 %, #508 §277); `SHARPLIGHT_MV_XSUM=0` off. Their 2-8-row buckets then take 4 output rows per workgroup (dual pairs 2; `InvariantSplitKMatvecRows`, #604 §321): x is re-read per workgroup and no longer fits in L1 at K = 17408 (27B FP8 4-row step -12 %, level with the skinny GEMM; `SHARPLIGHT_CUDA_MV_INVARIANT_ROWS=0` off). What is left of the gap is launch overlap: the plain compile gains 1.25 ms from concurrent launches, the buckets 0.5. A new reduction there must keep each value's pairwise tree (offsets 16 .. 1).
-  Vulkan on NVIDIA Blackwell does the same (feature `subgroup_sum_tree`, #510, benchmarks §283: MTP k = 3 on the 27B +9-10 %) with offsets 1 .. 16, the tree
+  Vulkan on NVIDIA Blackwell and Ada does the same (feature `subgroup_sum_tree`, #510, benchmarks §283: MTP k = 3 on the 27B +9-10 %) with offsets 1 .. 16, the tree
   NVIDIA and RADV give `WaveActiveSum`, and the explicit `dot8_dual` sum for gate / up pairs (code next to the butterfly changes how the compiler contracts
-  the plain one). Byte-identical to `SHARPLIGHT_MV_XSUM=0`; `RowInvarianceTests` checks it per case. Ada / RADV stay off (unchecked).
+  the plain one). Byte-identical to `SHARPLIGHT_MV_XSUM=0`; `RowInvarianceTests` checks it per case. Ada has the same tree and contraction
+  (#616, §377: PCI ids 2680-28FF, row-invariant 2-4-row steps -3 to -13 %); RADV and Hopper stay off (unchecked). Timing it with BatchBench needs
+  `SHARPLIGHT_ROW_INVARIANT_STEPS=0` since #794 (`bench/results/s616/run.sh`), or its non-speculative steps take the plain kernels.
   Plain CUDA compiles use those buckets for block-scaled FP8 too (`PlainMatvecRows`, #509 §280: 2 rows on Blackwell, up to 4 on ≤ 128 SMs, bounded by K; Qwen3-8B-FP8 2 rows -7 %),
   and on Blackwell with ≤ 128 SMs for f16 / bf16 too (#609 §280.4: 82 SMs, bf16 2-4 rows -2 to -4.5 %, pairs to K = 5120);
   `SHARPLIGHT_FP8_MATVEC_ROWS=0` / `SHARPLIGHT_HALF_MATVEC_ROWS=0` = the skinny GEMM from 2 rows. A rule there must depend on K only, or matmuls sharing x stop sharing its f16 copy.

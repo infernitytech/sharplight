@@ -198,6 +198,7 @@ public sealed record CompileOptions
         Models.WellKnown.ContextSymbol => ContextLength,
         _ when SymbolBounds.TryGetValue(symbol, out var v) => v,
         Models.WellKnown.LookaheadSymbol => MaxTokens,
+        Models.WellKnown.PrunedSymbol => MaxTokens,
         Models.WellKnown.RowInvariantStepSymbol => 1,
         Models.WellKnown.EmptyRunsStepSymbol => 1,
         _ when !Tensors.SymbolicExpression.IsSymbolName(symbol) => Tensors.SymbolicExpression.Parse(symbol).UpperBound(Bound),
@@ -205,7 +206,7 @@ public sealed record CompileOptions
     };
 
     /// <summary>Whether <see cref="Bound"/> knows a bound for the symbol or for every symbol of the expression.</summary>
-    public bool HasBound(string symbol) => symbol is Models.WellKnown.TokenSymbol or Models.WellKnown.ContextSymbol or Models.WellKnown.LookaheadSymbol
+    public bool HasBound(string symbol) => symbol is Models.WellKnown.TokenSymbol or Models.WellKnown.ContextSymbol or Models.WellKnown.LookaheadSymbol or Models.WellKnown.PrunedSymbol
                                                  or Models.WellKnown.RowInvariantStepSymbol or Models.WellKnown.EmptyRunsStepSymbol || SymbolBounds.ContainsKey(symbol)
         || (!Tensors.SymbolicExpression.IsSymbolName(symbol) && Tensors.SymbolicExpression.Parse(symbol).Atoms().All(HasBound));
 

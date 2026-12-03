@@ -326,6 +326,9 @@ public sealed class Fp4GemmTests
     /// and prompt sizes: on CUDA with <c>block_scaled_fp4</c> the grouped FP4 GEMM (the gate / up pair as one dual launch), whose FP4
     /// activations put the result about 10 % (relative L2) from the oracle; a wrong routing tile, expert offset or epilogue is of order 1.
     /// 300 tokens put 75 items on each expert: the 128-row routing tiles' rows past 64 (which #1107's grouped GEMM never stored, #1160).
+    /// Every stack has N % 128 == 0, so there the stacks are repacked per expert into the planar 128-row groups (#1267): the per-item
+    /// integer-dot matvec (12 tokens), the grouped FP4 GEMM's tensor-copy tiles (16 / 32 rows) and its 128-row cp.async tiles read them
+    /// from each expert's base.
     /// </summary>
     [Theory]
     [InlineData("nvfp4_gs", 12)]
@@ -333,6 +336,17 @@ public sealed class Fp4GemmTests
     [InlineData("nvfp4", 200)]
     [InlineData("nvfp4_gs", 300)]
     public void RoutedExperts(string fmt, int t) => RoutedExpertMlp(fmt, t, weighted: false);
+
+    /// <summary>
+    /// <see cref="RoutedExperts"/> with gate / up stacks of N = 192 rows per expert, which stay in the stored blocks (the planar layout
+    /// needs N % 128 == 0): the grouped FP4 GEMM's block-reading form, with a weight tile past the expert's last row. The down projection
+    /// (K = 192) runs on the decoding kernels.
+    /// </summary>
+    [Theory]
+    [InlineData("nvfp4_gs", 12)]
+    [InlineData("nvfp4", 70)]
+    [InlineData("nvfp4_gs", 300)]
+    public void RoutedExpertsBlocks(string fmt, int t) => RoutedExpertMlp(fmt, t, weighted: false, n: 192);
 
     /// <summary>
     /// <see cref="RoutedExperts"/> with router weights per (token, slot) multiplying the down product before the slot sum (the MoE block of
@@ -345,10 +359,10 @@ public sealed class Fp4GemmTests
     [InlineData("nvfp4", 200)]
     public void WeightedRoutedExperts(string fmt, int t) => RoutedExpertMlp(fmt, t, weighted: true);
 
-    private static void RoutedExpertMlp(string fmt, int t, bool weighted)
+    private static void RoutedExpertMlp(string fmt, int t, bool weighted, int n = 256)
     {
         Gpu.Require();
-        var (graph, x, ids, routeWeights) = RoutedExpertGraph(fmt, weighted);
+        var (graph, x, ids, routeWeights) = RoutedExpertGraph(fmt, weighted, n);
         var steps = new[] { RoutedExpertStep(t, x, ids, routeWeights) };
         var gpu = Diff.RunVulkan(graph, steps, maxTokens: Math.Max(256, t))[0];
         var cpu = Diff.RunCpu(graph, steps, maxTokens: Math.Max(256, t))[0];
@@ -390,13 +404,13 @@ public sealed class Fp4GemmTests
     }
 
     /// <summary>
-    /// The routed expert MLP of <see cref="RoutedExperts"/>: K = 512, N = 256, 8 experts, 2 slots, with router weights multiplying the down
-    /// product when <paramref name="weighted"/>.
+    /// The routed expert MLP of <see cref="RoutedExperts"/>: K = 512, N = <paramref name="n"/> (256), 8 experts, 2 slots, with router weights
+    /// multiplying the down product when <paramref name="weighted"/>.
     /// </summary>
-    private static (Sharplight.Graph.ComputeGraph Graph, Sharplight.Graph.Value X, Sharplight.Graph.Value Ids, Sharplight.Graph.Value? RouteWeights) RoutedExpertGraph(string fmt, bool weighted)
+    private static (Sharplight.Graph.ComputeGraph Graph, Sharplight.Graph.Value X, Sharplight.Graph.Value Ids, Sharplight.Graph.Value? RouteWeights) RoutedExpertGraph(string fmt, bool weighted, int n = 256)
     {
         const int K = 512;
-        const int N = 256;
+        int N = n;
         const int Experts = 8;
         const int Slots = 2;
         var tg = new TG();

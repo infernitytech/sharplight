@@ -50,6 +50,15 @@
 #ifndef O16_ALL
 #define O16_ALL 0
 #endif
+// V16_MIN (#1248): from steps of V16_MIN rows, v holds bf16 values in the first half of each row's bytes (element i of row t at 16-bit
+// word 2 t VS0 + i; state16.slang v_load), written by its causal conv1d. V16_ALL: at every step (the lowering launches this variant
+// only from V16_MIN rows on, so the kernel has no f32 load path).
+#ifndef V16_MIN
+#define V16_MIN 0
+#endif
+#ifndef V16_ALL
+#define V16_ALL 0
+#endif
 #ifndef CHUNK_MIN
 #define CHUNK_MIN 0
 #endif
@@ -482,6 +491,9 @@ extern "C" __global__ void __launch_bounds__(DCR_THREADS, 1) delta_chunk_rows(Dc
         }
     }
 
+#if V16_MIN
+    const bool v16 = V16_ALL || p.T >= V16_MIN;
+#endif
     while (c0 < n)
     {
         const dcr_u32 row0 = first + c0, nv = c1 - c0;
@@ -495,6 +507,13 @@ extern "C" __global__ void __launch_bounds__(DCR_THREADS, 1) delta_chunk_rows(Dc
             for (int e = 0; e < 4; e++)
             {
                 dcr_u32 t = n8 * 8 + 2 * c + (e & 1), j = jw + g + 8 * (e >> 1);
+#if V16_MIN
+                if (v16)
+                {
+                    W[n8][e] = t < nv ? dcr_bf2f(((const unsigned short*)p.v)[2 * (dcr_u64)(row0 + t) * VS0 + (dcr_u64)h * VS1 + j]) : 0.0f;
+                    continue;
+                }
+#endif
                 W[n8][e] = t < nv ? p.v[(dcr_u64)(row0 + t) * VS0 + (dcr_u64)h * VS1 + j] : 0.0f;
             }
         }
@@ -507,7 +526,13 @@ extern "C" __global__ void __launch_bounds__(DCR_THREADS, 1) delta_chunk_rows(Dc
             const dcr_u32 lines = (16 * DCR_WARPS) / 32, nNext = min(n - c1, (dcr_u32)DCR_CH);
             for (dcr_u32 i = tid; i < nNext * lines; i += DCR_THREADS)
             {
-                const float* line = p.v + (dcr_u64)(first + c1 + i / lines) * VS0 + (dcr_u64)h * VS1 + blockIdx.y * (16 * DCR_WARPS) + (i % lines) * 32;
+                const dcr_u64 off = (dcr_u64)(first + c1 + i / lines) * VS0 + (dcr_u64)h * VS1 + blockIdx.y * (16 * DCR_WARPS) + (i % lines) * 32;
+#if V16_MIN
+                // bf16 rows: the same values in half the bytes (some lines then twice).
+                const void* line = v16 ? (const void*)((const unsigned short*)p.v + off + (dcr_u64)(first + c1 + i / lines) * VS0) : (const void*)(p.v + off);
+#else
+                const float* line = p.v + off;
+#endif
                 asm volatile("prefetch.global.L2 [%0];\n" :: "l"(line));
             }
         }

@@ -66,6 +66,7 @@ internal sealed partial class GraphLowerer
             list.Add((matmul, unit.BiasAdd is not null));
         }
 
+        FindCodebookMultiGemmGroups(units);
         foreach (var candidates in byInput.Values)
         {
             foreach (var kind in candidates.GroupBy(c => (c.MatMul.Inputs[1].Type, c.MatMul.Inputs[1].Shape[1].Fixed, c.Bias)))
@@ -433,6 +434,12 @@ internal sealed partial class GraphLowerer
             }
 
             group.AfterEmit.Clear();
+            foreach (var panel in group.Panels)
+            {
+                _alloc.Free(panel, _unitIndex >= 0 ? _unitIndex : null);
+            }
+
+            group.Panels.Clear();
         }
     }
 
@@ -993,9 +1000,12 @@ internal sealed partial class GraphLowerer
         var rowsOf = first.Rows;
         Func<Bindings, bool> serves = b => parts.All(pt => pt.Serves(b)) && NativeFp8TileRows(rowsOf(b), n, k, false) == NativeFp8Tile;
         bool uniform = parts.All(pt => pt.UniformScales);
-        var variants = NativeFp8TmaVariants(n, k, null, xcap, serves, rowsOf, uniformScales: uniform, multiWidths: widths, streamK: false);
+        // Members whose output a bf16 reader loads (#1300: the z gate's norm, under Reduced the conv's in-projection) store bf16 from their
+        // plane's rows on; every step the form serves has at least MinRows rows.
+        long[] y16 = [.. parts.Select(pt => TmaY16Min(pt.Y16Min, first.MinRows))];
+        var variants = NativeFp8TmaVariants(n, k, null, xcap, serves, rowsOf, uniformScales: uniform, multiWidths: widths, streamK: false, y16Min: y16);
         var streamKVariants = NativeFp8StreamKUsed(n, k, first.MinRows, first.MaxRows)
-            ? NativeFp8TmaVariants(n, k, null, xcap, serves, rowsOf, uniformScales: uniform, multiWidths: widths, streamK: true) : [];
+            ? NativeFp8TmaVariants(n, k, null, xcap, serves, rowsOf, uniformScales: uniform, multiWidths: widths, streamK: true, y16Min: y16) : [];
         KernelArg[] weights = [.. parts.Skip(1).Select(pt => Pointer(pt.Weight))];
         KernelArg[] outputs = [.. parts.Skip(1).Select(pt => Pointer(pt.Output))];
         var outer = _launchCondition;

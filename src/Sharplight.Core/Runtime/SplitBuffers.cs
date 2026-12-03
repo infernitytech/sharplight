@@ -14,6 +14,8 @@ internal sealed class SplitBuffers(int idBytes, long outBytes)
     public byte[] GpuWeights { get; } = new byte[idBytes];
     /// <summary>The slot weights of the CPU's share (the GPU's slots zero).</summary>
     public byte[] CpuWeights { get; } = new byte[idBytes];
+    /// <summary>Per slot (id), whether the GPU's share takes it.</summary>
+    public bool[] OnGpu { get; } = new bool[idBytes / sizeof(int)];
     /// <summary>The GPU's outputs, added to the CPU's.</summary>
     public byte[] Out { get; } = new byte[outBytes];
 }
