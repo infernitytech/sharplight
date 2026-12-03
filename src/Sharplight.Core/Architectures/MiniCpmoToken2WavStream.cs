@@ -1,0 +1,179 @@
+namespace Sharplight.Architectures;
+
+/// <summary>
+/// The state of one token2wav stream (<see cref="MiniCpmoToken2Wav.OpenStream"/>), what MiniCPM-o keeps between <c>Token2wav.stream</c> calls: the flow's
+/// cache (the voice's prompt cache plus what the chunks added, trimmed as the reference trims it) and HiFT's overlap (the last mel frames, their source
+/// and the held-back samples). Independent of other streams; one chunk of a stream runs at a time.
+/// </summary>
+/// <remarks>
+/// Cache trimming (after every chunk): the estimator's keys and values keep the prompt's frame count of leading rows and the last
+/// <see cref="HistoryFrames"/> rows once they exceed both (the estimator puts a chunk's rows in front of the cached ones, so the leading rows are the
+/// newest); the conformer's keep the prompt and the last <see cref="HistoryFrames"/> frames (half as many token-rate rows), each scale trimmed on its
+/// own (minicpmo-utils 1.0.7's fix of the conformer trim).
+/// </remarks>
+internal sealed class MiniCpmoToken2WavStream
+{
+    /// <summary>The newest frames kept after the prompt when a cache is trimmed.</summary>
+    public const int HistoryFrames = 100;
+
+    private const int RowWidth = MiniCpmoToken2WavGraphs.Heads * 2 * MiniCpmoToken2WavGraphs.HeadDim;
+    private readonly MiniCpmoToken2WavVoice _voice;
+    private readonly int _layers;
+    private readonly float[]?[] _blockKv;
+    private readonly float[]?[] _blockConv;
+
+    /// <summary>Starts a stream at a voice's prompt cache.</summary>
+    /// <param name="voice">The voice.</param>
+    /// <param name="layers">Conformer layers at the token rate.</param>
+    /// <param name="upLayers">Conformer layers at the frame rate.</param>
+    /// <param name="steps">Euler steps.</param>
+    /// <param name="blocks">Estimator blocks.</param>
+    public MiniCpmoToken2WavStream(MiniCpmoToken2WavVoice voice, int layers, int upLayers, int steps, int blocks)
+    {
+        _voice = voice;
+        _layers = layers;
+        Steps = steps;
+        Blocks = blocks;
+        ConformerTokens = voice.PromptTokens;
+        EstimatorFrames = voice.PromptFrames;
+        LookaheadCache = voice.LookaheadCache;
+        UpsampleCache = voice.UpsampleCache;
+        LayerCaches = [.. Enumerable.Range(0, layers + upLayers).Select(voice.LayerCache)];
+        _blockKv = new float[]?[2 * steps * blocks];
+        _blockConv = new float[]?[2 * steps * blocks];
+    }
+
+    /// <summary>The voice's x-vector.</summary>
+    public float[] Speaker => _voice.Speaker;
+
+    /// <summary>Euler steps (one estimator cache per step).</summary>
+    public int Steps { get; }
+
+    /// <summary>Estimator blocks.</summary>
+    public int Blocks { get; }
+
+    /// <summary>Rows of the token-rate conformer caches (the frame-rate ones have twice as many).</summary>
+    public int ConformerTokens { get; private set; }
+
+    /// <summary>Rows of the estimator caches.</summary>
+    public int EstimatorFrames { get; private set; }
+
+    /// <summary>The chunks decoded so far.</summary>
+    public int Chunks { get; private set; }
+
+    /// <summary>Whether the last chunk was decoded (the stream takes no more).</summary>
+    public bool Finished { get; private set; }
+
+    /// <summary>The last two pre-lookahead rows [2, 512].</summary>
+    public float[] LookaheadCache { get; private set; }
+
+    /// <summary>The last four upsampled rows [4, 512].</summary>
+    public float[] UpsampleCache { get; private set; }
+
+    /// <summary>The conformer layers' keys | values [rows, heads, 128] (token-rate layers first).</summary>
+    public float[][] LayerCaches { get; }
+
+    /// <summary>HiFT's cached mel frames [≤ 8, 80] (vocoded again in front of the next chunk).</summary>
+    public float[] VocoderMel { get; private set; } = [];
+
+    /// <summary>HiFT's merged source over the cached frames' samples.</summary>
+    public float[] VocoderSource { get; private set; } = [];
+
+    /// <summary>The last samples of the previous chunk, the next chunk's cross-fade partner (held back from its output unless it was the last chunk).</summary>
+    public float[] VocoderSpeech { get; private set; } = [];
+
+    /// <summary>The keys | values [C, heads, 128] and convolution rows [2, 1024] of a block's cache (the voice's until a chunk replaced them).</summary>
+    /// <param name="batch">0 for the conditional evaluation, 1 for the unconditional one.</param>
+    /// <param name="step">The Euler step.</param>
+    /// <param name="block">The block.</param>
+    public (float[] Kv, float[] Conv) BlockCache(int batch, int step, int block)
+    {
+        int index = Index(batch, step, block);
+        return _blockKv[index] is { } kv ? (kv, _blockConv[index]!) : _voice.ReadBlockCache(batch, step, block);
+    }
+
+    /// <summary>Puts a chunk's keys | values [F, heads, 128] in front of a block's cache and replaces its convolution rows (the cache's row count changes in <see cref="CompleteChunk"/>).</summary>
+    /// <param name="batch">0 for the conditional evaluation, 1 for the unconditional one.</param>
+    /// <param name="step">The Euler step.</param>
+    /// <param name="block">The block.</param>
+    /// <param name="cached">The block's cache before the chunk (<see cref="BlockCache"/>).</param>
+    /// <param name="chunk">The chunk's keys | values.</param>
+    /// <param name="conv">The next convolution rows.</param>
+    public void AppendBlock(int batch, int step, int block, float[] cached, float[] chunk, float[] conv)
+    {
+        int index = Index(batch, step, block);
+        _blockKv[index] = [.. chunk, .. cached];
+        _blockConv[index] = conv;
+    }
+
+    /// <summary>Appends a chunk's conformer rows after the cached ones and replaces the convolution rows.</summary>
+    /// <param name="tokens">The chunk's tokens (T).</param>
+    /// <param name="lookahead">The next pre-lookahead cache [2, 512].</param>
+    /// <param name="upsample">The next upsampling cache [4, 512].</param>
+    /// <param name="layers">Each layer's keys | values of the chunk ([T or 2T, heads, 128]).</param>
+    public void AppendConformer(int tokens, float[] lookahead, float[] upsample, float[][] layers)
+    {
+        for (int l = 0; l < LayerCaches.Length; l++)
+        {
+            LayerCaches[l] = [.. LayerCaches[l], .. layers[l]];
+        }
+
+        LookaheadCache = lookahead;
+        UpsampleCache = upsample;
+        ConformerTokens += tokens;
+    }
+
+    /// <summary>Ends a chunk: counts its frames into the estimator caches, trims the caches, and marks the stream finished after the last chunk.</summary>
+    /// <param name="frames">The chunk's mel frames (0 for the last chunk, which adds nothing).</param>
+    /// <param name="last">Whether it was the last chunk.</param>
+    public void CompleteChunk(int frames, bool last)
+    {
+        Chunks++;
+        Finished = last;
+        if (last)
+        {
+            return;
+        }
+
+        EstimatorFrames += frames;
+        int prompt = _voice.PromptFrames;
+        if (EstimatorFrames > prompt + HistoryFrames)
+        {
+            for (int i = 0; i < _blockKv.Length; i++)
+            {
+                _blockKv[i] = KeepEnds(_blockKv[i]!, EstimatorFrames, prompt, HistoryFrames);
+            }
+
+            EstimatorFrames = prompt + HistoryFrames;
+        }
+
+        if (2 * ConformerTokens > prompt + HistoryFrames)
+        {
+            for (int l = 0; l < LayerCaches.Length; l++)
+            {
+                LayerCaches[l] = l < _layers
+                    ? KeepEnds(LayerCaches[l], ConformerTokens, prompt / 2, HistoryFrames / 2)
+                    : KeepEnds(LayerCaches[l], 2 * ConformerTokens, prompt, HistoryFrames);
+            }
+
+            ConformerTokens = (prompt / 2) + (HistoryFrames / 2);
+        }
+    }
+
+    /// <summary>Replaces HiFT's overlap state after a chunk.</summary>
+    /// <param name="mel">The cached mel frames.</param>
+    /// <param name="source">Their merged source.</param>
+    /// <param name="speech">The held-back samples.</param>
+    public void SetVocoderCache(float[] mel, float[] source, float[] speech)
+    {
+        VocoderMel = mel;
+        VocoderSource = source;
+        VocoderSpeech = speech;
+    }
+
+    // The first `head` and the last `tail` of `rows` rows.
+    private static float[] KeepEnds(float[] cache, int rows, int head, int tail)
+        => [.. cache.AsSpan(0, head * RowWidth), .. cache.AsSpan((rows - tail) * RowWidth, tail * RowWidth)];
+
+    private int Index(int batch, int step, int block) => (((batch * Steps) + step) * Blocks) + block;
+}

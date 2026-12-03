@@ -2457,9 +2457,14 @@ S3 tokenizer is not in the set). The files: `encoder.gguf` → `flow.encoder.*`,
 `prompt_cache.gguf` → attachments `voices/default/*` (the built-in voice). The flow weights are bit-identical to `assets/token2wav/flow.pt`.
 
 Graphs (`MiniCpmoToken2WavGraphs`, `MiniCpmoToken2WavAdapter`):
-- `t2w_encode`, the `UpsampleConformerEncoderV2.forward_chunk` of the last chunk. It runs over the voice's cached conformer keys / values and convolution rows.
-- `t2w_estimate`, one DiT evaluation: adaLN-zero blocks, q / k LayerNorms, a causal conv block and a tanh-GELU MLP, over the cached keys and conv rows of that Euler step.
-- `t2w_hift` / `t2w_hift_f0`, `ChatterboxVocoderGraph` with the `hift.` prefix and `hostSines`. CosyVoice 2's SineGen2 sums the phase at the frame rate and interpolates it, so `MiniCpmoToken2Wav.Sines` computes it on the host in torch's float order.
+- `t2w_encode`, `UpsampleConformerEncoderV2.forward_chunk` of one chunk: its tokens plus 3 pre-lookahead tokens (`lookahead_mask` zeroes those rows for the
+  last chunk). It runs over the stream's cached conformer keys / values and convolution rows and also outputs the chunk's keys / values and the next
+  convolution rows.
+- `t2w_estimate`, one DiT evaluation: adaLN-zero blocks, q / k LayerNorms, a causal conv block and a tanh-GELU MLP, over the cached keys and conv rows of
+  that Euler step; it also outputs each block's chunk keys / values and next conv rows.
+- `t2w_hift` / `t2w_hift_f0`, `ChatterboxVocoderGraph` with the `hift.` prefix, `hostSines` and `sourceCache`. CosyVoice 2's SineGen2 sums the phase at the
+  frame rate and interpolates it, so `MiniCpmoToken2Wav.Sines` computes it on the host in torch's float order. `sourceCache` swaps in an earlier call's
+  merged source over the first samples and outputs the source.
 
 The relative-position attention keeps the generic `RelativeAttention` op, which needs as many queries as keys. So the chunk's queries come first,
 padded with the cached keys, the distance table is shifted by the prompt length, and the first T rows are gathered.
@@ -2489,12 +2494,38 @@ last chunk (`inference_chunk(last_chunk=True)`) after the default voice's cache,
 
 End to end, whisper.cpp base.en transcribes the decoded audio as the recording's sentence. The CPU decode is cold: 11 s of audio in 24 s.
 
-References: artifact `refs/minicpmo45-token2wav-ref-issue-781.tar.gz`. Extract it into `~/models/gguf/MiniCPM-o-4_5/`. The GGUFs come from the Hub.
-`SHARPLIGHT_MINICPMO_T2W` / `_REF` point the tests elsewhere.
+Streaming (#993). This is how MiniCPM-o 4.5 calls `Token2wav.stream`, as minicpmo-utils 1.0.6 does it. 1.0.6 is the version that vocodes with the
+original HiFT, which is the only `hift.pt` openbmb ships; 1.0.7 streams through a causal CosyVoice 3 vocoder whose checkpoint is not in the release.
+- `MiniCpmoToken2Wav.OpenStream` returns a `MiniCpmoToken2WavStream`, the per-stream cache. `DecodeChunk(stream, tokens, last)` is one `stream` call;
+  `DecodeStreamingAsync(IAsyncEnumerable<int>)` drives the chunking.
+- A chunk that is not the last carries 25 fresh tokens and the next 3 as pre-lookahead; the next chunk starts with those 3 again. The remaining tokens go
+  as the last chunk, with zero lookahead rows.
+- The chunk's conformer keys / values are appended after the cache. The estimator's go in front of it, as the reference does.
+- After each chunk the caches are trimmed:
+  - the estimator keeps its first prompt-frames rows and its last 100 rows;
+  - the conformer keeps the prompt and the last 100 frames (50 token rows), each scale trimmed separately. This is 1.0.7's fix; 1.0.6 slices the packed
+    `[cache, cache]` token rows as if they were frames.
+- HiFT, per chunk:
+  - vocodes the previous chunk's last 8 mel frames again in front of the chunk, with their cached source;
+  - cross-fades the first 3840 samples with the previous tail (float64 Hamming window of 7680);
+  - holds back the last 3840 samples for the next chunk.
+- Each non-last chunk returns 1 s of audio. The first starts with 160 ms of silence; the last returns everything left.
+- MiniCPM-o's caller prepends three silence tokens (4218) to the token stream. That is the caller's choice, so `DecodeStreamingAsync` does not add them.
+
+Checked against the same tokens streamed by the reference script (11 chunks; the cache trims start at chunk 3), CPU on fedora-ws:
+- mel per chunk: relative RMS error 3.5e-7 to 5.6e-7, for the reference noise taken at the estimator cache's offset;
+- audio per chunk: 1.1e-4 to 7.5e-3, for the reference source noise;
+- cache lengths after each trim: equal;
+- `DecodeStreamingAsync` end to end: 11 chunks, 275 × 960 + 3840 samples, and whisper base.en hears the sentence.
+
+The streamed state holds 2 (cond / uncond) × 5 steps × 16 blocks estimator caches of up to 402 + 50 frames, about 300 MB per stream.
+
+References: artifact `refs/minicpmo45-token2wav-ref-issue-993.tar.gz`, a superset of #781's that adds `stream/` and was regenerated with torch 2.15 CPU from
+#781's `tokens.bin`. Extract it into `~/models/gguf/MiniCPM-o-4_5/`. The GGUFs come from the Hub. `SHARPLIGHT_MINICPMO_T2W` / `_REF` point the tests
+elsewhere.
 
 Not done yet (follow-ups):
 - the TTS model that turns LLM hidden states into S3 tokens;
-- streaming chunks;
 - voices from a recording;
 - MiniCPM-o 2.6's ChatTTS + Vocos;
 - GPU runs;

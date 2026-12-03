@@ -10,7 +10,9 @@ namespace Sharplight.TextToSpeech.Tests;
 /// MiniCPM-o 4.5's token2wav (openbmb's <c>token2wav-gguf/</c> set, built-in voice) against openbmb's minicpmo-utils 1.0.7 (reference tensors from
 /// <c>tools/make_minicpmo_token2wav_reference.py</c>, float32 on the CPU, the S3 tokens of jfk.wav decoded as one last chunk): the encoder's mean,
 /// the first Euler step's guided pair, the flow's mel for the reference noise, HiFT's F0 and waveform for the reference mel and source noise, and
-/// the whole decode through the task client (transcribed by whisper.cpp base.en when present).
+/// the whole decode through the task client (transcribed by whisper.cpp base.en when present); and the same tokens streamed as MiniCPM-o streams them
+/// (<c>stream/</c>: chunks of 25 tokens plus 3 pre-lookahead tokens, the rest as the last chunk; each chunk's mel, cache lengths after the trims, and
+/// audio with HiFT's overlap and cross-fade).
 /// </summary>
 public class MiniCpmoToken2WavTests
 {
@@ -25,6 +27,10 @@ public class MiniCpmoToken2WavTests
     private static float[] Floats(string name) => MemoryMarshal.Cast<byte, float>(File.ReadAllBytes(Path.Combine(Reference, name + ".bin"))).ToArray();
 
     private static int[] Ints(string name) => MemoryMarshal.Cast<byte, int>(File.ReadAllBytes(Path.Combine(Reference, name + ".bin"))).ToArray();
+
+    private static float[] StreamFloats(int chunk, string name) => Floats(Path.Combine("stream", $"chunk{chunk}_{name}"));
+
+    private static void RequireStream() => TtsModels.Require(Path.Combine(Model, "prompt_cache.gguf"), Path.Combine(Reference, "stream", "stream.json"));
 
     private static void RequireAll() => TtsModels.Require(Path.Combine(Model, "prompt_cache.gguf"), Path.Combine(Reference, "audio.bin"));
 
@@ -142,6 +148,101 @@ public class MiniCpmoToken2WavTests
         var text = (await recognizer.TranscribeAsync(audio, null, TestContext.Current.CancellationToken)).Text;
         ParityReport.Write($"MiniCPM-o token2wav end to end {Provider(gpu)}: whisper base.en hears \"{text.Trim()}\"");
         Assert.Contains("what your country can do for you", text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The chunks of a stream one by one against the reference: each chunk's mel for the reference noise (after the cache the earlier chunks left, so
+    /// the cache outputs, the pre-lookahead and the trims all count), the cache lengths after the trims, and each chunk's audio for the reference
+    /// source noise (the cached mel frames vocoded again, the cached source, the cross-fade and the held-back tail).
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Streamed_chunks_match_the_reference(bool gpu)
+    {
+        RequireStream();
+        using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Reference, "stream", "stream.json")));
+        var chunks = json.RootElement.GetProperty("chunks").EnumerateArray().ToArray();
+        using var model = TtsModels.Load(TtsModels.Open(gpu), Model);
+        using var codec = Codec(model);
+        var stream = codec.OpenStream();
+        double worstMel = 0;
+        double worstAudio = 0;
+        bool trimmed = false;
+        for (int i = 0; i < chunks.Length; i++)
+        {
+            bool last = chunks[i].GetProperty("last").GetBoolean();
+            var tokens = MemoryMarshal.Cast<byte, int>(File.ReadAllBytes(Path.Combine(Reference, "stream", $"chunk{i}_tokens.bin"))).ToArray();
+            int before = stream.EstimatorFrames;
+            var mel = codec.MelChunk(stream, tokens, last, StreamFloats(i, "noise"));
+            var referenceMel = StreamFloats(i, "mel");
+            Assert.Equal(referenceMel.Length, mel.Length);
+            double melError = RelativeError(referenceMel, mel);
+            if (!last)
+            {
+                Assert.Equal(chunks[i].GetProperty("estimator_cache").GetInt32(), stream.EstimatorFrames);
+                Assert.Equal(chunks[i].GetProperty("conformer_cache").GetInt32(), 2 * stream.ConformerTokens);
+                trimmed |= stream.EstimatorFrames < before + (mel.Length / 80);
+            }
+
+            var audio = codec.VocodeChunk(stream, mel, last, StreamFloats(i, "source_noise"));
+            var referenceAudio = StreamFloats(i, "audio");
+            Assert.Equal(referenceAudio.Length, audio.Length);
+            double audioError = RelativeError(referenceAudio, audio);
+            ParityReport.Write($"MiniCPM-o token2wav stream {Provider(gpu)} chunk {i}{(last ? " (last)" : "")}: mel relative RMS error {melError:E2}, audio {audioError:E2}");
+            worstMel = Math.Max(worstMel, melError);
+            worstAudio = Math.Max(worstAudio, audioError);
+        }
+
+        Assert.True(trimmed, "the reference stream never trimmed its caches");
+        Assert.True(stream.Finished);
+        Assert.True(worstMel < 1e-3, $"worst chunk mel relative RMS error {worstMel:E2}");
+        Assert.True(worstAudio < 2e-2, $"worst chunk audio relative RMS error {worstAudio:E2}");
+    }
+
+    /// <summary>Streaming through <see cref="MiniCpmoToken2Wav.DecodeStreamingAsync"/>: one second per chunk, 160 ms of lead-in, intelligible.</summary>
+    [Fact]
+    public async Task Streams_speech_tokens_end_to_end()
+    {
+        RequireAll();
+        var tokens = Ints("tokens");
+        using var model = TtsModels.Load(TtsModels.Open(false), Model);
+        using var codec = Codec(model);
+        var chunks = new List<float[]>();
+        await foreach (var chunk in codec.DecodeStreamingAsync(tokens.ToAsyncEnumerable(), cancellationToken: TestContext.Current.CancellationToken))
+        {
+            chunks.Add(chunk.Samples.ToArray());
+        }
+
+        int full = MiniCpmoToken2Wav.ChunkTokens * codec.SamplesPerFrame;
+        Assert.Equal((tokens.Length - codec.LookaheadTokens) / MiniCpmoToken2Wav.ChunkTokens + 1, chunks.Count);
+        Assert.All(chunks.SkipLast(1), c => Assert.Equal(full, c.Length));
+        var samples = chunks.SelectMany(c => c).ToArray();
+        Assert.Equal((tokens.Length * codec.SamplesPerFrame) + (MiniCpmoToken2Wav.VocoderOverlapFrames * codec.SamplesPerFrame / 2), samples.Length);
+        Assert.Contains(samples, v => MathF.Abs(v) > 0.05f);
+        if (!File.Exists(Whisper))
+        {
+            return;
+        }
+
+        using var whisper = TtsModels.Load(TtsModels.Open(false), Whisper);
+        using var recognizer = TtsModels.Recognizer(whisper);
+        var text = (await recognizer.TranscribeAsync(new AudioBuffer(samples, codec.SampleRate), null, TestContext.Current.CancellationToken)).Text;
+        ParityReport.Write($"MiniCPM-o token2wav streamed: whisper base.en hears \"{text.Trim()}\"");
+        Assert.Contains("what your country can do for you", text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void A_chunk_without_its_lookahead_or_after_the_last_one_is_rejected()
+    {
+        RequireAll();
+        using var model = TtsModels.Load(TtsModels.Open(false), Model);
+        using var codec = Codec(model);
+        var stream = codec.OpenStream();
+        Assert.Throws<ArgumentException>(() => codec.MelChunk(stream, [1, 2, 3], false));
+        codec.MelChunk(stream, [1, 2, 3], true);
+        Assert.True(stream.Finished);
+        Assert.Throws<InvalidOperationException>(() => codec.MelChunk(stream, [1], true));
     }
 
     private static string Provider(bool gpu) => gpu ? "gpu" : "cpu";
