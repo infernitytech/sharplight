@@ -37578,3 +37578,64 @@ RLIST="128 512 1024 2048 4096 8192" bench/results/s1283/sweep.sh | sort -k3,3n -
 dotnet bench/BatchBench/bin/Release/net11.0/BatchBench.dll ~/models/hf/Qwen3.5-0.8B --provider cuda --slots 64 --ctx 512 --batch 2048 \
   --mixed 0+256x8 [--profile 0] [--toggle SHARPLIGHT_NATIVE_F16_NARROW=0]
 ```
+
+## 372. bf16 v from the gated DeltaNet conv under `MatrixPrecision.Reduced` (#1248, piece 3 of #1229, follow-up of §367 / §370): the causal conv stores the delta rule's v as bf16 at prefill sizes and every rule kernel loads it so — Qwen3.8-27B layer at 2,048 rows `conv1d_tokens` 89.5-90.8 → 76.1-76.2 µs, `delta_chunk_rows` 95.8-96.7 → 92.5-92.6 µs; Qwen3.5-0.8B-FP8 step unchanged (planes in L2), PPL +0.004 % (RTX 5090, CUDA) (2026-12-03)
+
+§353 / §367 left the conv's f32 v plane (50.3 MB per 2,048-row step at Qwen3.8-27B's shape, written by `conv1d_tokens` and read by the
+delta rule) and its f32 input (83.9 MB). This round halves the v plane under `MatrixPrecision.Reduced`; the input, written by the merged
+[qkv | z] in-projection (a multi-output `gemm_fp8_tma` here, which #1247's single-matrix bf16 store does not cover), is #1305.
+
+**Change.** Only under Reduced: v feeds the recurrent state, which the other precisions keep f32-accurate. A `GatedDeltaRule` (single,
+multi-sequence and rollback form) whose v is a slice / reshape chain of a `CausalConv1d` output that only the rule's q / k / v views read
+gets v stored as bf16 from `NormCopyPrefillMinRows` (17) step rows on (`PlanConvValueBf16`, `ConvValueBf16`). Every conv kernel stores so
+(`conv_store`: the walk and `conv1d_tokens`) and every rule kernel loads so (`v_load`: `delta_rule`, `delta_chunk_state`;
+delta_chunk_rows.cu), so the forms still round at one point. Layout: per row, in the first half of that row's v bytes (element i of row t at
+16-bit word 2 t VS0 + i from v), so the f32 q / k rows the conv still writes for the token-by-token rule are never overlapped.
+`conv1d_tokens` and `delta_chunk_rows` get a kernel per form (`V16_ALL`): with a runtime branch the 0.8B step was 0.1 ms slower
+(`delta_chunk_rows` 35.5 → 40 µs, `conv1d_tokens` +1-3 µs). Item 3 of #1248: the chunked rule now takes one f16 part under Reduced
+whatever the activation precision (it did only with f16 activations, `HalfActivations`), and the conv's q / k planes follow the same plan.
+`SHARPLIGHT_CONV_V_BF16=0` turns it off.
+
+**27B-shaped kernels** (BenchTests `ConvIntoDeltaRule`: 10,240-channel conv, 16 key / 48 value heads of 128, Reduced, single sequence;
+per-launch minima, µs, two alternated runs off / on):
+
+| T | `conv1d_tokens` | state pass |
+|---:|---:|---:|
+| 512 | 12.3-13.6 / 13.7-15.8 | 45.2-45.6 / 47.2-47.4 |
+| 2048 | 85.8-88.7 / 73.7-75.1 | 167.8-171.0 / 171.5-172.0 |
+
+At 512 rows v (12.6 MB) stays in the RTX 5090's L2, so the bf16 form gains nothing and costs 1-2 µs.
+
+**Qwen3.8-27B-NVFP4** (`unsloth/Qwen3.8-27B-NVFP4`, Reduced, 2,048-row step = 8 prompts of 256, two alternated runs off / on): `conv1d_tokens`
+89.5-90.8 / 76.1-76.2 µs, `delta_chunk_rows` 95.8-96.7 / 92.5-92.6 µs per layer, about −17 µs × 48 layers. The step (150.1-152.2 /
+151.4-151.8 ms GPU min) varies by more than that.
+
+**Qwen3.5-0.8B-FP8** (block-128 FP8 copy of the in-projections, out projections and MLP as in §353, made with
+bench/results/s103/scripts/to_fp8.py plus `in_proj_qkv`, `in_proj_z`, `out_proj`; Reduced, same step, three alternated runs): step GPU min
+7.42-7.43 / 7.41-7.43 ms, `conv1d_tokens` 38.9-41.2 / 38.5-39.6 µs, `delta_chunk_rows` 35.9-38.0 / 35.3-35.6 µs. The planes sit in L2.
+
+**Quality** (PplBench, wikitext-2, 32 × 2,048 tokens in 2,048-row steps; KL over the first sequence's logits):
+
+| | PPL | KL to bf16 | top-1 to bf16 |
+|---|---:|---:|---:|
+| Qwen3.5-0.8B bf16 | 17.8661 | — | — |
+| FP8 copy, Strict | 17.9819 | | |
+| FP8 copy, Reduced, f32 v | 17.9738 | 2.307e-2 | 89.99 % |
+| FP8 copy, Reduced, bf16 v | 17.9745 | 2.250e-2 | 91.01 % |
+
+The two Reduced runs differ by KL 1.19e-2, about half of what each differs from bf16: propagated rounding noise, not a bias.
+
+**Tests** (RTX 5090, CUDA): `ConvQkPlanesTests` (new reduced cases single and multi-sequence against the CPU; `ReducedPrecisionStoresValueAsBf16`:
+the lowering's PTX has 16-bit stores in the conv walk and 16-bit loads in `delta_rule` under Reduced only, and not with another reader of the
+conv output), `RecurrentFormInvarianceTests.ConvIntoGatedDeltaRuleReduced` (new: single, multi-sequence and rollback forms bit-identical under
+Reduced), `ChunkedDeltaRuleTests`, `DeltaOutputBf16Tests`, `DeltaChunkPartsTests`. A mutation (plane marked read, the rule's `V16_MIN` dropped)
+fails exactly the 4 reduced CPU cases. Vulkan was not run (no NVIDIA Vulkan on this machine; the nightly covers it).
+
+```bash
+SHARPLIGHT_TEST_PROVIDER=cuda SHARPLIGHT_BENCH=1 SHARPLIGHT_CONV_V_BF16=0|1 dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll \
+  -method Sharplight.Vulkan.Tests.BenchTests.ConvIntoDeltaRule
+SHARPLIGHT_MATRIX_PRECISION=reduced dotnet bench/BatchBench/bin/Release/net11.0/BatchBench.dll <Qwen3.5-0.8B-FP8 | Qwen3.8-27B-NVFP4> --provider cuda \
+  --slots 64 (27B: 16) --ctx 512 --batch 2048 --mixed 0+256x8 --profile 0 --toggle SHARPLIGHT_CONV_V_BF16=0|1
+SHARPLIGHT_MATRIX_PRECISION=reduced dotnet bench/PplBench/bin/Release/net11.0/PplBench.dll <model> --provider cuda --text ~/data/wikitext2_test.txt \
+  --seq 2048 --chunk 2048 --tokens 65536 --dump <out.f16> --toggle SHARPLIGHT_CONV_V_BF16=0|1
+```

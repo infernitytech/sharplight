@@ -92,6 +92,15 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   bf16 go into `_bf16StoreKernels`; `GuardBf16Writers` (in `Emit`) makes every other launch of the matmul writing the plane throw if it
   would run from the plane's rows on — so a new writer path (TMA tiles, stream-K, multi-output forms, split-K, f16 native) must either
   store bf16 and register its kernel, or the plan must not be made for it. `SHARPLIGHT_GEMM_OUT_BF16=0` off; `GemmOutputBf16Tests`.
+  The conv's v (#1248, benchmarks §372; `MatrixPrecision.Reduced` only, v feeds the recurrent state): a `GatedDeltaRule` (every form)
+  whose v is a view chain of a `CausalConv1d` output read only by the rule's q / k / v first views (`PlanConvValueBf16`) gets v stored
+  as bf16 by every conv kernel (`conv_store`: walk and `conv1d_tokens`) from `NormCopyPrefillMinRows` step rows on, and loaded so by
+  every rule kernel (`v_load` in state16.slang: `delta_rule`, `delta_chunk_state`; delta_chunk_rows.cu). Layout differs from the planes
+  above: per row, in the first half of that row's v bytes (element i of row t at 16-bit word 2 t VS0 + i from v), so the q / k f32
+  rows the conv still writes are never overlapped. `conv1d_tokens` and `delta_chunk_rows` have a variant per form (`V16_ALL`); the
+  runtime branch cost ~4 us on the state pass. `DeltaValueBf16MinRows` throws when the rule reads another view than the conv wrote.
+  `SHARPLIGHT_CONV_V_BF16=0` off; `ConvQkPlanesTests` (reduced cases, `ReducedPrecisionStoresValueAsBf16`),
+  `RecurrentFormInvarianceTests.ConvIntoGatedDeltaRuleReduced`. The conv input (in-projection writer) is #1305.
   Narrow sibling products (#1214): `NarrowProductMerging` (Core, run by `CompiledModel.CompilePlaced` before weight splitting) joins
   `MatMul`s of one x over F32 / F16 / BF16 weights of one K, each under 128 rows (a GDN layer's β / α), into one product over the
   concatenated rows plus a `Slice` per member (merged weights cached per source tuple, so prompt / decode compilations share one buffer;
