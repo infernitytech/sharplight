@@ -34,40 +34,37 @@ internal readonly record struct PredictionGate(bool Enabled, int MaxRows, double
         get
         {
             var gate = Default;
-            if (FeatureToggles.Read("SHARPLIGHT_EXPERT_PREDICT_GATE") is "0" or "off" or "false")
+            if (FeatureToggles.ReadBool("SHARPLIGHT_EXPERT_PREDICT_GATE") is false)
             {
                 gate = gate with { Enabled = false };
             }
 
-            if (int.TryParse(FeatureToggles.Read("SHARPLIGHT_EXPERT_PREDICT_GATE_ROWS"), out int rows) && rows >= 0)
+            if (FeatureToggles.ReadInt("SHARPLIGHT_EXPERT_PREDICT_GATE_ROWS") is { } rows && rows >= 0)
             {
                 gate = gate with { MaxRows = rows };
             }
 
-            if (double.TryParse(FeatureToggles.Read("SHARPLIGHT_EXPERT_PREDICT_GATE_READS"), System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out double reads) && reads >= 0)
+            if (FeatureToggles.ReadDouble("SHARPLIGHT_EXPERT_PREDICT_GATE_READS") is { } reads && reads >= 0)
             {
                 gate = gate with { Reads = reads };
             }
 
-            if (double.TryParse(FeatureToggles.Read("SHARPLIGHT_EXPERT_PREDICT_GATE_DECAY"), System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out double decay) && decay is >= 0 and < 1)
+            if (FeatureToggles.ReadDouble("SHARPLIGHT_EXPERT_PREDICT_GATE_DECAY") is { } decay && decay is >= 0 and < 1)
             {
                 gate = gate with { Decay = decay };
             }
 
-            if (int.TryParse(FeatureToggles.Read("SHARPLIGHT_EXPERT_PREDICT_GATE_TRIAL"), out int trial) && trial >= 0)
+            if (FeatureToggles.ReadInt("SHARPLIGHT_EXPERT_PREDICT_GATE_TRIAL") is { } trial && trial >= 0)
             {
                 gate = gate with { TrialPasses = trial };
             }
 
-            if (int.TryParse(FeatureToggles.Read("SHARPLIGHT_EXPERT_PREDICT_GATE_RUN"), out int run) && run >= 0)
+            if (FeatureToggles.ReadInt("SHARPLIGHT_EXPERT_PREDICT_GATE_RUN") is { } run && run >= 0)
             {
                 gate = gate with { RunPasses = run };
             }
 
-            if (double.TryParse(FeatureToggles.Read("SHARPLIGHT_EXPERT_PREDICT_GATE_MARGIN"), System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out double margin) && margin is >= 0 and < 1)
+            if (FeatureToggles.ReadDouble("SHARPLIGHT_EXPERT_PREDICT_GATE_MARGIN") is { } margin && margin is >= 0 and < 1)
             {
                 gate = gate with { Margin = margin };
             }

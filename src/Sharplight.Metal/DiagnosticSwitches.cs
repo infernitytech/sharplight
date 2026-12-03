@@ -42,13 +42,13 @@ namespace Sharplight.Metal;
 /// </summary>
 internal static class DiagnosticSwitches
 {
-    public static bool NoCopyWeights { get; } = Read("SHARPLIGHT_MTL_NO_COPY") != "0";
+    public static bool NoCopyWeights { get; } = ReadBool("SHARPLIGHT_MTL_NO_COPY") is not false;
 
-    public static bool PrefaultRead { get; } = Read("SHARPLIGHT_MTL_PREFAULT_READ") != "0";
+    public static bool PrefaultRead { get; } = ReadBool("SHARPLIGHT_MTL_PREFAULT_READ") is not false;
 
-    public static bool ResidencySet { get; } = Read("SHARPLIGHT_MTL_RESIDENCY_SET") != "0";
+    public static bool ResidencySet { get; } = ReadBool("SHARPLIGHT_MTL_RESIDENCY_SET") is not false;
 
-    public static bool PrefaultLock { get; } = Read("SHARPLIGHT_MTL_PREFAULT_LOCK") != "0";
+    public static bool PrefaultLock { get; } = ReadBool("SHARPLIGHT_MTL_PREFAULT_LOCK") is not false;
 
     public static bool Serial { get; } = IsSet("SHARPLIGHT_MTL_SERIAL");
 
@@ -58,13 +58,13 @@ internal static class DiagnosticSwitches
 
     public static bool Profile { get; } = IsSet("SHARPLIGHT_MTL_PROFILE");
 
-    public static bool Asynchronous { get; } = Read("SHARPLIGHT_MTL_ASYNC") != "0";
+    public static bool Asynchronous { get; } = ReadBool("SHARPLIGHT_MTL_ASYNC") is not false;
 
     public static bool SingleCommandBuffer { get; } = IsSet("SHARPLIGHT_MTL_SINGLE_COMMAND_BUFFER");
 
-    public static bool Metallibs { get; } = Read("SHARPLIGHT_MTL_METALLIB") != "0";
+    public static bool Metallibs { get; } = ReadBool("SHARPLIGHT_MTL_METALLIB") is not false;
 
-    public static bool StoreArchive { get; } = Read("SHARPLIGHT_MTL_ARCHIVE_STORE") != "0";
+    public static bool StoreArchive { get; } = ReadBool("SHARPLIGHT_MTL_ARCHIVE_STORE") is not false;
 
     public static string? DumpSourceDirectory { get; } = Read("SHARPLIGHT_MTL_DUMP_SOURCE");
 
@@ -91,7 +91,7 @@ internal static class DiagnosticSwitches
     public static int? MatvecSplitKSimdgroups { get; } = ReadInt("SHARPLIGHT_MTL_MV_SK_SG");
 
     /// <summary><c>SHARPLIGHT_MTL_MV_Q4_HALF</c>: Q4_0 half-block steps in the split-K matvecs (1 / 0), or null.</summary>
-    public static bool? MatvecQ4HalfSteps { get; } = Read("SHARPLIGHT_MTL_MV_Q4_HALF") is { } v ? v != "0" : null;
+    public static bool? MatvecQ4HalfSteps { get; } = ReadBool("SHARPLIGHT_MTL_MV_Q4_HALF");
 
     /// <summary><c>SHARPLIGHT_MTL_MV_MACROS=NAME=value,...</c>: extra macros of the single-row matvecs.</summary>
     public static IReadOnlyDictionary<string, string> MatvecExtraMacros { get; } = (Read("SHARPLIGHT_MTL_MV_MACROS") ?? "")
@@ -105,8 +105,9 @@ internal static class DiagnosticSwitches
                                          || MatvecSplitKSimdgroups is not null || MatvecQ4HalfSteps is not null || MatvecExtraMacros.Count > 0 || MatvecFamily is not null;
 
     private static string? Read(string name) => FeatureToggles.Read(name);
+    private static bool? ReadBool(string name) => FeatureToggles.ReadBool(name);
 
-    private static bool IsSet(string name) => Read(name) == "1";
+    private static bool IsSet(string name) => ReadBool(name) is true;
 
-    private static int? ReadInt(string name) => Read(name) is { } v ? int.Parse(v, System.Globalization.CultureInfo.InvariantCulture) : null;
+    private static int? ReadInt(string name) => FeatureToggles.ReadInt(name);
 }

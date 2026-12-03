@@ -57,10 +57,10 @@ internal static class DiagnosticSwitches
     public static bool NoBarriers { get; } = IsSet("SHARPLIGHT_VK_NO_BARRIERS");
 
     /// <summary>True when recording may move independent launches into earlier barrier batches.</summary>
-    public static bool ReorderLaunches { get; } = Read("SHARPLIGHT_VK_REORDER") != "0";
+    public static bool ReorderLaunches { get; } = ReadBool("SHARPLIGHT_VK_REORDER") is not false;
 
     /// <summary>Number of launches recorded per command buffer; <see cref="int.MaxValue"/> records all.</summary>
-    public static int MaxLaunches { get; } = int.TryParse(Read("SHARPLIGHT_VK_MAX_LAUNCHES"), out int max) ? max : int.MaxValue;
+    public static int MaxLaunches { get; } = ReadInt("SHARPLIGHT_VK_MAX_LAUNCHES") is { } max ? max : int.MaxValue;
 
     /// <summary>Prints each recorded launch.</summary>
     public static bool ListLaunches { get; } = IsSet("SHARPLIGHT_VK_LIST_LAUNCHES");
@@ -69,7 +69,7 @@ internal static class DiagnosticSwitches
     public static bool PortabilityRewrite { get; } = Read("SHARPLIGHT_VK_SPIRV_PORTABILITY") != "0";
 
     /// <summary>True when MoltenVK's fast math is turned off on macOS (the default; <c>SHARPLIGHT_VK_PORTABILITY_FAST_MATH=1</c> keeps it).</summary>
-    public static bool PortabilityStrictMath { get; } = Read("SHARPLIGHT_VK_PORTABILITY_FAST_MATH") != "1";
+    public static bool PortabilityStrictMath { get; } = ReadBool("SHARPLIGHT_VK_PORTABILITY_FAST_MATH") is not true;
 
     /// <summary>True when <see cref="SpirvPortability.Rewrite"/> applies on every device (<c>SHARPLIGHT_VK_SPIRV_PORTABILITY=all</c>).</summary>
     public static bool PortabilityRewriteAll { get; } = Read("SHARPLIGHT_VK_SPIRV_PORTABILITY") == "all";
@@ -95,7 +95,7 @@ internal static class DiagnosticSwitches
     private static readonly Action<string> StandardError = line => Console.Error.WriteLine(line);
 
     /// <summary>True when <see cref="VulkanDriverWorkarounds"/> apply (the default; <c>SHARPLIGHT_VK_WORKAROUNDS=0</c> turns the table off).</summary>
-    public static bool DriverWorkarounds { get; } = Read("SHARPLIGHT_VK_WORKAROUNDS") != "0";
+    public static bool DriverWorkarounds { get; } = ReadBool("SHARPLIGHT_VK_WORKAROUNDS") is not false;
 
     /// <summary>The Vulkan enumeration indices listed by <c>SHARPLIGHT_VK_DEVICES</c> (fallback of <see cref="VulkanProviderOptions.VisibleDevices"/>), or null to list every device.</summary>
     public static IReadOnlySet<int>? VisibleDevices { get; } = ParseIndices(Read("SHARPLIGHT_VK_DEVICES"));
@@ -119,6 +119,8 @@ internal static class DiagnosticSwitches
     }
 
     private static string? Read(string name) => FeatureToggles.Read(name);
+    private static bool? ReadBool(string name) => FeatureToggles.ReadBool(name);
+    private static int? ReadInt(string name) => FeatureToggles.ReadInt(name);
 
-    private static bool IsSet(string name) => Read(name) == "1";
+    private static bool IsSet(string name) => ReadBool(name) is true;
 }
