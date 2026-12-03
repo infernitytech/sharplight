@@ -1,7 +1,7 @@
 {
   "$schema": "./verified-models.schema.json",
   "schemaVersion": 1,
-  "updated": "2026-12-02",
+  "updated": "2026-12-03",
   "docSections": [
     {
       "id": "1.1",
@@ -30546,6 +30546,70 @@
         "tests": []
       },
       "notes": "HF convnext format",
+      "doc": []
+    },
+    {
+      "id": "dinat-mini-in1k-224",
+      "name": "DiNAT Mini 224 (ImageNet-1k)",
+      "kind": "image-classification",
+      "family": "DiNAT",
+      "architecture": "dinat",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "SHI Labs (NATTEN)",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/SHI-Labs/Neighborhood-Attention-Transformer"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 494705330,
+          "companions": [],
+          "repository": "shi-labs/dinat-mini-in1k-224",
+          "revision": "3f3b40b077e01ab6b02780f081cc878d17ab483b",
+          "include": [
+            "config.json",
+            "pytorch_model.bin",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 70024,
+              "gitOid": "b0e237dedae5d4d6b14f54978a2090827b8a243c"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 80045345,
+              "sha256": "f2cb106bc508332230cc83a5854950de87ad82c5c583dccec33ee09048a6c4e6"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 239,
+              "gitOid": "294caa65af3759d572bd1c691c840a81b74c18ba"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "logits \u003C 2e-3 vs transformers 4.46 \u002B NATTEN 0.17, same top-1",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-03",
+        "tests": []
+      },
+      "notes": "dilated neighborhood attention as gathers of each query\u0027s kernel\u00B2 keys (Core DinatBackbone); fixed 224 px input",
       "doc": []
     },
     {

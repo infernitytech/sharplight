@@ -47,6 +47,7 @@ public class ImageEncoderTests
     [InlineData("resnet-18")]
     [InlineData("convnext-tiny-224")]
     [InlineData("convnext_tiny.fb_in1k")]
+    [InlineData("dinat-mini-in1k-224")]
     [InlineData("mobilenetv3_small_100.lamb_in1k")]
     [InlineData("mobilenetv3_large_100.ra_in1k")]
     [InlineData("efficientnet_b0.ra_in1k")]
