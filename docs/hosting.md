@@ -188,7 +188,7 @@ The step floor policy, the prompt rows per sequence and the shape buckets are no
 Chat users watching a stream notice stalls (the inter-token latency tail, ITL p99) more than the time to the first token (TTFT); batch jobs
 care about tokens per second only. The engine's defaults favour TTFT: a prompt that arrives while others stream is prefilled in the steps
 the running streams decode in, so it streams its first token after a few tens of milliseconds, and those steps are longer for everyone.
-Measured on the RTX PRO 6000 against vLLM 0.33 (Qwen3-8B-FP8 and Llama-3.1-8B bf16 at 16 and 64 streams, benchmarks.md §337):
+Measured on the RTX PRO 6000 against vLLM 0.33 (Qwen3-8B-FP8 and Llama-3.1-8B bf16 at 16 and 64 streams, benchmarks.md §338):
 
 | Traffic and goal | Setting | Effect (against vLLM) |
 |---|---|---|

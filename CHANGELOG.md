@@ -10,7 +10,7 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
-Latency-bounded serving steps (#1024, docs/hosting.md "Streaming latency or throughput", benchmarks.md §337): `EngineOptions.MaxInterTokenLatency`
+Latency-bounded serving steps (#1024, docs/hosting.md "Streaming latency or throughput", benchmarks.md §338): `EngineOptions.MaxInterTokenLatency`
   (hosting `maxInterTokenLatency`, `serve --max-itl-ms`, off by default) caps a step's rows while some sequence decodes, so the steps
   prompts ride stay within the target on the engine's measured step prices (Poisson arrivals at 16 / 64 streams: ITL p99 0.43-0.79x of vLLM's).
 
