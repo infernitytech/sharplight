@@ -1,5 +1,6 @@
 using Sharplight.CatalogTool;
 using Sharplight.Hub.Catalog;
+using Sharplight.Models;
 using Sharplight.Package;
 
 namespace Sharplight.Hub.Tests;
@@ -120,7 +121,7 @@ public sealed class CatalogInstallTests : IDisposable
             .WithSize("apex-0.1-cp39-cp39-linux_x86_64.whl", 2_000);
         var variant = new CatalogVariant
         {
-            Id = "official", Label = "Official checkpoint (F32)", Format = CatalogFormats.PyTorch, Repository = "owner/SeedVR2-7B",
+            Id = "official", Label = "Official checkpoint (F32)", Format = ModelFormats.PyTorch, Repository = "owner/SeedVR2-7B",
             Include = ["seedvr2_ema_7b.pth", "ema_vae.pth"], Companions = ["text-embeddings"],
         };
         var companion = new CatalogCompanion
@@ -168,7 +169,7 @@ public sealed class CatalogInstallTests : IDisposable
         _hub.Add("microsoft/deberta-v3-small", commit: VaeCommit).With("config.json", "{}").WithSize("spm.model", 2_000).WithSize("pytorch_model.bin", 9_000);
         var variant = new CatalogVariant
         {
-            Id = "f32-pytorch", Label = "F32 PyTorch", Format = CatalogFormats.PyTorch, Repository = "urchade/gliner_small-v2.1",
+            Id = "f32-pytorch", Label = "F32 PyTorch", Format = ModelFormats.PyTorch, Repository = "urchade/gliner_small-v2.1",
             Include = ["gliner_config.json", "pytorch_model.bin"], Companions = ["backbone"],
         };
         var companion = new CatalogCompanion
@@ -216,8 +217,8 @@ public sealed class CatalogInstallTests : IDisposable
     public void StoreTagFollowsThePullNaming()
     {
         var gguf = CatalogSamples.Variant() with { Quantization = "Q8_0" };
-        var folder = CatalogSamples.Variant("bf16-safetensors") with { Format = CatalogFormats.Safetensors, Repository = "owner/Model" };
-        var single = CatalogSamples.Variant("single-file") with { Format = CatalogFormats.SingleFile, Repository = "owner/Model" };
+        var folder = CatalogSamples.Variant("bf16-safetensors") with { Format = ModelFormats.Safetensors, Repository = "owner/Model" };
+        var single = CatalogSamples.Variant("single-file") with { Format = ModelFormats.SingleFile, Repository = "owner/Model" };
         var entry = CatalogSamples.Entry("model", gguf, folder, single);
 
         Assert.Equal("owner/Model-GGUF:Q8_0", CatalogInstallPlan.For(entry, gguf).Reference.ToString());

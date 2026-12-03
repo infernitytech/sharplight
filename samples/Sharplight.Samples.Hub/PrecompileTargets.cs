@@ -29,7 +29,7 @@ public static class PrecompileTargets
                 ContextLength = contextLength,
                 BatchTokens = batchTokens,
                 Slots = ServeSlots,
-                DisabledFeatures = disabledFeatures,
+                DisabledFeatures = new HashSet<string>(disabledFeatures, StringComparer.OrdinalIgnoreCase),
                 // Kernels compiled now also serve later compiles; the stored sets still hold only this model's.
                 UseUserKernelCache = true,
             };

@@ -72,8 +72,8 @@ public sealed record PrecompileOptions
     /// </summary>
     public StorageLayout? Storage { get; init; }
 
-    /// <summary>Device features never to use (see <c>DeviceFeatures</c>); the stored code is keyed by the features in use.</summary>
-    public IReadOnlyCollection<string> DisabledFeatures { get; init; } = [];
+    /// <summary>Device features never to use (see <c>DeviceFeatures</c>, case-insensitive); the stored code is keyed by the features in use.</summary>
+    public IReadOnlySet<string> DisabledFeatures { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Receives the session's messages (set by the session from its progress receiver).</summary>
     internal Action<string>? Log { get; init; }

@@ -88,7 +88,7 @@ internal sealed class Qwen3TtsAdapter : ICompositeModelAdapter
     public string? DescribeMissingSources(ModelSourceSet sources)
         => sources.Primary.Architecture != Architecture
             ? null
-            : sources.Primary.Format == "gguf"
+            : sources.Primary.Format == ModelFormats.Gguf
                 ? "This Qwen3-TTS model is llama.cpp's text GGUF (general.architecture qwen3tts): it needs its gen projector (the mmproj GGUF with "
                   + $"clip.gen.audio.projector_type qwen3tts_gen, found beside it when its name contains 'mmproj') as auxiliary source '{AuxiliaryRoles.Mmproj}'."
                 : $"This Qwen3-TTS model needs its 12 Hz speech tokenizer (the '{Qwen3TtsCodecParameters.Architecture}' folder speech_tokenizer/) as auxiliary source "

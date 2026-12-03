@@ -43,7 +43,8 @@ public static class SpeechKeys
     public const string MaxTextTokens = "speech.max_text_tokens";
     /// <summary>
     /// The decoder prompt of models whose prompt is a fixed template (Canary), as token ids (int[]): -1 stands for the source language's
-    /// token, -2 for the target language's (the source language, or English when translating). Without it the prompt is start, language,
+    /// token, -2 for the target language's (the source language, or English when translating), -3 for the task token (<see cref="TranslateId"/>
+    /// when translating, else <see cref="TranscribeId"/>; canary-1b). Without it the prompt is start, language,
     /// task and no-timestamps tokens (Whisper).
     /// </summary>
     public const string PromptTemplateIds = "speech.prompt_template_ids";

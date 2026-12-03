@@ -191,7 +191,7 @@ internal sealed class PrecompileService(ISettingsService settings, EngineService
         ContextLength = settings.DefaultLoad.ContextLength,
         BatchTokens = settings.DefaultLoad.BatchTokens,
         Slots = settings.DefaultLoad.Slots,
-        DisabledFeatures = settings.DisabledFeatures,
+        DisabledFeatures = new HashSet<string>(settings.DisabledFeatures, StringComparer.OrdinalIgnoreCase),
         FallbackDevice = fallback,
         UseUserKernelCache = settings.UseCompilationCache,
         Storage = storage,

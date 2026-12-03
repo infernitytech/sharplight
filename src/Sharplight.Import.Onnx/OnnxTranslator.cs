@@ -178,7 +178,7 @@ internal sealed partial class OnnxTranslator
 
         if (_opts.ConstantInputs.TryGetValue(info.Name, out var pinned))
         {
-            long[] dims = _opts.InputShapes.GetValueOrDefault(info.Name) ?? info.Shape!.Select(d => d.Value ?? 1).ToArray();
+            long[] dims = _opts.InputShape(info.Name) ?? info.Shape!.Select(d => d.Value ?? 1).ToArray();
             var constant = OnnxType.IsFloat(info.ElemType)
                 ? OnnxConst.FromFloats(info.ElemType, dims, pinned, info.Name)
                 : OnnxConst.FromInts(info.ElemType, dims, pinned.Select(v => (long)v).ToArray(), info.Name);
@@ -209,7 +209,7 @@ internal sealed partial class OnnxTranslator
         var value = _b.Input(info.Name, role, isInt ? DataType.I32 : DataType.F32, shape);
         var tensor = TranslatedTensor.Dyn(value);
         tensor.ElemType = info.ElemType;
-        if ((_opts.InputShapes.GetValueOrDefault(info.Name)?.Length ?? info.Shape?.Count) == 0)
+        if ((_opts.InputShape(info.Name)?.Length ?? info.Shape?.Count) == 0)
         {
             tensor.Scalar = true;
         }
@@ -289,7 +289,7 @@ internal sealed partial class OnnxTranslator
     /// </summary>
     private long[]? EmptyInputDims(OnnxValueInfo vi)
     {
-        var pinned = _opts.InputShapes.GetValueOrDefault(vi.Name);
+        var pinned = _opts.InputShape(vi.Name);
         if (pinned is null || !pinned.Contains(0L))
         {
             return null;
@@ -308,7 +308,7 @@ internal sealed partial class OnnxTranslator
 
     private Shape InputShape(OnnxValueInfo vi)
     {
-        long[]? ov = _opts.InputShapes.GetValueOrDefault(vi.Name);
+        long[]? ov = _opts.InputShape(vi.Name);
         int rank = ov?.Length ?? vi.Shape?.Count ?? throw new NotSupportedException($"Graph input '{vi.Name}' has no shape; supply one through OnnxImportOptions.InputShapes.");
         if (rank == 0)
         {

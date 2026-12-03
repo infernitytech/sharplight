@@ -49,6 +49,14 @@ public interface IExecutionProvider : IDisposable
     public DeviceMemoryInfo? QueryMemory(DeviceInfo device) => null;
 
     /// <summary>
+    /// Whether the provider has kernels for weights stored as <paramref name="type"/>, so that a model with such weights can load on it. A
+    /// capability query that needs no device. The default answers <see langword="true"/> (the provider makes no claim); the CPU provider,
+    /// which every GPU provider falls back to for ops it lacks, answers from its kernels, so a type it rejects cannot load anywhere.
+    /// </summary>
+    /// <param name="type">The stored element type of a weight.</param>
+    public bool SupportsWeightType(Sharplight.Tensors.DataType type) => true;
+
+    /// <summary>
     /// The portable code format the provider generates in <see cref="CompilePortableAsync"/> (the <see cref="DeviceProfile.CodeTarget"/>
     /// of its profiles, e.g. <c>spirv_1_6</c>), or <see langword="null"/> when it has no portable stage (the CPU).
     /// </summary>

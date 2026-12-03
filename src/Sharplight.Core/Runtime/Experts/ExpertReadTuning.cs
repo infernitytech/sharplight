@@ -40,10 +40,13 @@ public static class ExpertReadTuning
     /// <param name="requestedDepth">The store's <see cref="ExpertStore.ReadDepth"/>.</param>
     public static bool ChoosesDepthFor(int? requestedDepth) => ChoosesDepth && requestedDepth is null;
 
-    /// <summary>Whether the ranks are the tuning's to choose (neither <c>SHARPLIGHT_EXPERT_PREDICT_RANKS</c> nor <c>SHARPLIGHT_EXPERT_PREDICT_MASS</c> is set).</summary>
+    /// <summary>
+    /// Whether the ranks are the tuning's to choose: neither <c>SHARPLIGHT_EXPERT_PREDICT_RANKS</c> nor <c>SHARPLIGHT_EXPERT_PREDICT_MASS</c>
+    /// holds a positive number (what <see cref="ExpertPrediction.AdmissionAt"/> would use).
+    /// </summary>
     public static bool ChoosesRanks
-        => IsEnabled && string.IsNullOrEmpty(FeatureToggles.Read("SHARPLIGHT_EXPERT_PREDICT_RANKS"))
-            && string.IsNullOrEmpty(FeatureToggles.Read("SHARPLIGHT_EXPERT_PREDICT_MASS"));
+        => IsEnabled && FeatureToggles.ReadInt("SHARPLIGHT_EXPERT_PREDICT_RANKS") is not > 0
+            && FeatureToggles.ReadDouble("SHARPLIGHT_EXPERT_PREDICT_MASS") is not > 0;
 
     /// <summary>
     /// Whether a doubled depth may still pay: the throughput at <paramref name="depth"/> is at least half of what <paramref name="depth"/>

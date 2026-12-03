@@ -34,6 +34,11 @@ public sealed partial class DemucsImporter(HuggingFaceImportOptions? options = n
     public int Priority => 20;
 
     /// <inheritdoc/>
+    /// <remarks>Recognizes what <see cref="CanOpen"/> accepts and reports its kind from the folder layout; nothing else is checked before the import.</remarks>
+    public ModelInspection? Inspect(ModelInspectionSource source)
+        => source.Path is { } path && CanOpen(path) ? new ModelInspection { Format = Format, Kind = ModelKinds.AudioSeparation, Support = SupportLevel.Supported } : null;
+
+    /// <inheritdoc/>
     public bool CanOpen(string path)
     {
         try
@@ -46,15 +51,11 @@ public sealed partial class DemucsImporter(HuggingFaceImportOptions? options = n
         }
     }
 
-    /// <inheritdoc/>
-    public ModelSource Open(string path) => Open(path, options);
-
     /// <summary>Opens a Demucs model folder (or its bag yaml / single safetensors file).</summary>
     /// <param name="path">The folder, its <c>.yaml</c> bag definition or one model's <c>.safetensors</c> file.</param>
-    /// <param name="options">Import options, or <see langword="null"/> for the defaults.</param>
     /// <returns>The canonical source; it owns the memory-mapped weights.</returns>
     /// <exception cref="NotSupportedException">The files are not a supported Demucs model.</exception>
-    public static ModelSource Open(string path, HuggingFaceImportOptions? options)
+    public ModelSource Open(string path)
     {
         options ??= HuggingFaceImportOptions.Default;
         var (name, files, bagWeights) = Find(path) ?? throw new NotSupportedException($"'{path}' is not a Demucs model (a bag .yaml with one .safetensors per model, demucs.hf layout).");

@@ -326,7 +326,7 @@ coopmat shapes, ...; never used for compilation).
   `SpirvCodeGenerator` with the live `VulkanDevice` (the one place that turns subgroup size, shared memory, enabled features and budget
   into `LoweringOptions`, lowers, and builds the code-tier `ArtifactTarget`), so the descriptor and every `kernel/<hash>` key are
   identical to a live device of that profile. It lowers, waits for Slang and returns segments that cannot run; no VkInstance,
-  VkDevice, memory or pipelines. `DeviceOptions.DisabledFeatures` and the `submission_budget_ms` setting apply as on a live device.
+  VkDevice, memory or pipelines. `DeviceOptions.DisabledFeatures` and `DeviceOptions.SubmissionBudget` apply as on a live device.
 - `sharplight-convert precompile <slm> --profile <file|name>` stores the code tier for the profile, and the binary tier where the
   provider compiles device code without the device (`IOfflineDeviceCodeCompiler`: CUDA's per-architecture cubins, `kind=cubin-arch`,
   [cuda.md](cuda.md#two-stage-precompilation)); for other providers the binaries need the driver (`precompile --device`).
@@ -415,7 +415,8 @@ entry that fails its checksum or names another key is a miss and is deleted. Dev
 validation as device code from a package. A driver update gives new descriptors, so stale device code is never consulted and is
 eventually evicted. All writes go to a temporary file that atomically replaces the target, so several processes can share the
 store. It is size capped at 2 GiB over all sets: past the cap the least recently used entries are deleted, and descriptors are
-kept. `SHARPLIGHT_COMPILATION_CACHE=<dir>` moves the store and `=off` turns it off. `DeviceOptions.KernelCacheDirectory` picks the
+kept. The store is the storage layout's (`StorageLayout`, or `DeviceOptions.Storage`); the process override
+`SHARPLIGHT_COMPILATION_CACHE=<dir>` moves it and `=off` turns it off. `DeviceOptions.KernelCacheDirectory` picks the
 directory per device, and `DeviceOptions.UseCompilationCache = false` turns the store off for a device (`sharplight-convert precompile` and
 `PackageTools.PrecompileAsync` compile into a fresh temporary store unless `--use-kernel-cache` / `PrecompileOptions.UseUserKernelCache`
 says otherwise; either way the stored sets hold exactly the model's kernels).

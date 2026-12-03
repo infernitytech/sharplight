@@ -5,7 +5,7 @@ using Sharplight.Tensors;
 namespace Sharplight.Import.PyTorch;
 
 /// <summary>Helpers for checkpoints whose convolutions use weight normalization (<c>weight_g</c> / <c>weight_v</c>, or the parametrization's <c>original0</c> / <c>original1</c>).</summary>
-public static class TorchWeightNorm
+internal static class TorchWeightNorm
 {
     /// <summary>The shape of a tensor entry.</summary>
     /// <param name="entry">The entry.</param>

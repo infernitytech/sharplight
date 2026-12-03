@@ -82,15 +82,15 @@ public sealed class AndroidProfileDeviceTests
         {
             var options = new DeviceOptions();
             options.DisabledFeatures.UnionWith(MobileDisabledFeatures);
-            options.Settings["concurrent_workgroups"] = "64";
+            options.ConcurrentWorkgroups = 64;
             if (subgroupSize != 0)
             {
-                options.Settings["subgroup_size"] = subgroupSize.ToString(CultureInfo.InvariantCulture);
+                options.SubgroupSize = subgroupSize;
             }
 
             if (sharedMemory != 0)
             {
-                options.Settings["max_shared_memory"] = sharedMemory.ToString(CultureInfo.InvariantCulture);
+                options.MaxSharedMemoryBytes = sharedMemory;
             }
 
             using var device = (VulkanDevice)provider.OpenDevice(info, options);
@@ -208,9 +208,9 @@ public sealed class AndroidProfileDeviceTests
         var info = provider.GetDevices().FirstOrDefault(IsMesaReference);
         Assert.SkipWhen(info is null, "No llvmpipe or RADV device");
         var options = new DeviceOptions();
-        options.Settings["subgroup_size"] = "256";
+        options.SubgroupSize = 256;
         Assert.Throws<ArgumentException>(() => provider.OpenDevice(info, options));
-        options.Settings["subgroup_size"] = "24";
+        options.SubgroupSize = 24;
         Assert.Throws<ArgumentException>(() => provider.OpenDevice(info, options));
     }
 

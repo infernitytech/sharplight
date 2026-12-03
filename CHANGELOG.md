@@ -39,7 +39,8 @@ Live speech recognition (#948, docs/model-support.md section 13 "Live transcript
 Canary as GGUF (#943, docs/model-support.md section 13): transcribe.cpp's `canary` GGUF files (handy-computer/canary-1b-v2-gguf,
   canary-180m-flash-gguf, canary-1b-flash) import as speech-recognition models, the same canonical model as the Hugging Face checkpoint
   (greedy ids identical to transformers for canary-1b-v2 F16). Studio's library marks transcribe.cpp's `parakeet`, `canary` and `qwen3_asr`
-  GGUF files as speech recognition before load (they were listed as language models).
+  GGUF files as speech recognition before load (they were listed as language models). canary-1b's GGUF (handy-computer/canary-1b-gguf, the
+  older `canary` prompt format with a task token; CC-BY-NC) imports too (#975), and the files run on Metal with the CPU's transcripts (#975).
 
 Mask2Former on ResNet backbones (#790, docs/model-support.md section 14): checkpoints whose `backbone_config` is transformers' ResNet (basic or
   bottleneck blocks) import with their batch norms folded and get the semantic, instance and panoptic outputs of the Swin models.

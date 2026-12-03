@@ -1,3 +1,5 @@
+using Sharplight.Models;
+
 namespace Sharplight.Hub.Catalog;
 
 /// <summary>
@@ -65,7 +67,7 @@ public sealed record CatalogInstallPlan
         }
 
         bool shared = entry.Variants.Any(other => !ReferenceEquals(other, variant) && string.Equals(other.Repository, variant.Repository, StringComparison.OrdinalIgnoreCase));
-        string tag = variant.Format == CatalogFormats.Gguf && variant.Quantization is { Length: > 0 } quantization ? quantization
+        string tag = variant.Format == ModelFormats.Gguf && variant.Quantization is { Length: > 0 } quantization ? quantization
             : shared ? variant.Id
             : "";
         return new CatalogInstallPlan(entry, variant, companions, tag);

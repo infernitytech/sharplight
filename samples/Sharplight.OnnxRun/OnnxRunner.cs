@@ -97,7 +97,7 @@ internal sealed class OnnxRunner
 
     private IComputeDevice OpenDevice()
     {
-        IExecutionProvider provider = _settings.Provider == OnnxProvider.Vulkan ? new VulkanProvider() : new CpuProvider();
+        IExecutionProvider provider = _settings.Provider == OnnxProvider.Vulkan ? new VulkanProvider() : new CpuProvider(new CpuProviderOptions(), new OnnxImageDecoder());
         var availability = provider.CheckAvailability();
         if (!availability.IsAvailable)
         {
