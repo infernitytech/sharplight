@@ -157,8 +157,8 @@ internal sealed partial class GraphLowerer
                 continue;
             }
 
-            // Single rows on the rows-per-subgroup matvec (#1051) stay in the members' own launches.
-            if (columns == 1 && UseRowsPerSubgroupMatvec(first.Weight.Type, k))
+            // Single rows and row-invariant buckets on the rows-per-subgroup matvec (#1051, #1104) stay in the members' own launches.
+            if (RowsPerSubgroupBucket(first.Weight.Type, k, columns))
             {
                 previous = columns;
                 continue;

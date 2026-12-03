@@ -179,7 +179,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   Studio (#946) badges such library models and offers *Defragment (copy)* (`IModelMaintenance.DefragmentAsync`): never `File.Copy` for it, .NET clones on APFS
   and the clone keeps every extent; tests fake the measurement through `IFragmentationProbe`.
 - Single decode rows on Metal follow the GPU family (#1051, benchmarks §332): `MetalMatvecTuning` (Sharplight.Metal) → `LoweringOptions.Matvec` (`MatvecTuning`,
-  internal); Apple10 = Q4_0 half-block steps + `matvec_sk` 8 SIMD-groups from K = 2048, Apple7-9 the old layout until M1 numbers arrive (#1104).
+  internal); Apple10 = Q4_0 half-block steps + `matvec_sk` 8 SIMD-groups from K = 2048, Apple7 = `matvec_nr` (llama.cpp's mul_mv layout)
+  for every format (#1104, §332.1, measured on a customer's M1 Pro), Apple8-9 the old layout until measured.
   Every split-K matvec of a compile must take the same step macros (`AddMatvecTuningMacros`: single rows, buckets, multi, fused bias) or
-  row invariance breaks. `SHARPLIGHT_MTL_MV_*` switches (docs/macos.md), `matvec_nr` = llama.cpp's mul_mv layout (plain compiles only).
+  row invariance breaks. Where `matvec_nr` serves a format (`RowsPerSubgroupBucket`), it serves the single rows and the row-invariant buckets
+  (`MV_COLS` 2-8) both, and those rows leave `matvec_sk_multi` and the fused-bias `matvec_sk`; its sums are explicit fmas (no compiler
+  contraction), so a bucket row equals the single row. Check with `SHARPLIGHT_MTL_MV_FAMILY=7` on Vulkan.Tests RowInvarianceTests /
+  PlainMatvecRowsTests / MatMulTests / DualGemmTests (`SHARPLIGHT_TEST_PROVIDER=metal`). `SHARPLIGHT_MTL_MV_*` switches: docs/macos.md.
   Profile on the shared Mac mini by per-kernel sums (`SHARPLIGHT_MTL_PROFILE=1`), best of rounds: other agents' builds inflate whole runs 1.5-3x.

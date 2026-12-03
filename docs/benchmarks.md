@@ -34757,6 +34757,50 @@ row-invariant buckets first.
 the layout of before, since nothing has been measured there. The M1 Pro numbers of `bench/results/s332/matvec-ab.sh` (decode at depth 512 /
 2048, KV f16 / q8_0, GPU ms per step, per variant) decide the Apple7 default; they go here as §332.1 (follow-up #1104).
 
+### 332.1 M1 Pro (Apple7): llama.cpp's layout for every format becomes the Apple7 default (#1104)
+
+A customer ran `bench/results/s332/matvec-ab.sh <gemma-4-12b-it-qat-q4_0.gguf> 2` and the profile run (`VARIANTS="base fam10 half sg8 nr nrall"
+KVS=f16 DEPTHS=512 PROFILE=1`) on their M1 Pro (Apple7, 16 GB, macOS 27.0, main `b03180d45` with #1051), two interleaved rounds, best round per
+cell (35 of 44 cells agree within 0.3 tok/s, median 0.04). Every switched run printed its `[mtl] matvec (Apple family 7)` line. The machine
+was swapping (9.8-16 GB) from other applications; decode was not visibly affected. Raw file: the customer's `m1pro-matvec.txt` (by mail;
+summary on #1104).
+
+| decode tok/s (GPU ms per step) | KV f16 d=512 | KV f16 d=2048 | KV q8_0 d=512 | KV q8_0 d=2048 |
+|---|---:|---:|---:|---:|
+| base (Apple7 default before) | 12.88 (77.0) | 12.20 (81.0) | 12.76 (77.7) | 12.04 (82.4) |
+| fam10 (the M6's defaults) | 13.22 (75.0) +3 % | 12.55 (79.1) +3 % | 13.10 (75.7) +3 % | 12.34 (80.5) +2 % |
+| half (Q4_0 half-block steps) | 14.14 (70.2) +10 % | 13.37 (74.2) +10 % | 13.98 (70.9) +10 % | 13.13 (75.5) +9 % |
+| sg8 (8 SIMD-groups per row) | 12.11 (82.0) −6 % | 11.57 (85.9) −5 % | 12.00 (82.7) −6 % | 11.38 (87.3) −5 % |
+| sg2 | 13.35 (74.3) +4 % | 12.64 (78.3) +4 % | 13.23 (75.0) +4 % | 12.46 (79.6) +3 % |
+| rows1 (`SHARPLIGHT_MV_ROWS=1`) | 11.74 (84.6) −9 % | 11.21 (88.6) −8 % | 11.64 (85.4) −9 % | 11.04 (90.0) −8 % |
+| nr (`matvec_nr` q4_0) | 18.56 (52.9) +44 % | 17.17 (57.7) +41 % | 18.36 (53.8) +44 % | 16.91 (58.5) +40 % |
+| **nrall** (`matvec_nr` every format, 4 x 2) | **19.05 (52.0) +48 %** | **17.51 (56.0) +44 %** | **18.69 (52.9) +46 %** | **17.05 (57.9) +42 %** |
+| nr2 (2 rows per SIMD-group) | 17.85 (55.4) +39 % | 16.75 (59.2) +37 % | 17.66 (55.7) +38 % | 16.28 (60.6) +35 % |
+| nr8 (8 rows per SIMD-group) | 9.74 (101.8) −24 % | 9.39 (105.6) −23 % | 9.70 (102.5) −24 % | 9.27 (107.3) −23 % |
+| nrsg4 (4 SIMD-groups) | 18.71 (52.5) +45 % | 17.51 (56.4) +44 % | 18.51 (53.4) +45 % | 17.08 (57.6) +42 % |
+
+llama.cpp b12774 with KV f16 (§332): 20.5 tok/s at depth 512, 19.3 at 2048, so nrall reaches 0.91-0.93x (base 0.63x). The profile run (one
+round, KV f16, d=512) agrees: base 12.76, fam10 13.20, half 14.08, sg8 12.08, nr 18.13, nrall 18.41. Its per-kernel sums: with `matvec_nr`
+gate / up 47.6 → 26.8 ms per step and ffn_out 22.7 → 13.7 ms; the Q6_K logits drop only with nrall (13.5 → 11.4 ms). Profile-mode totals on
+the M1 Pro (77-120 ms) are inflated and don't keep their order, so only kernels within one profile compare. On G13 the split-K layout is the
+loss: with llama.cpp's whole-row SIMD-groups (no threadgroup reduction) the same ~7 GB of weights per step take 52 instead of 77 ms.
+
+**Default (`MetalMatvecTuning.FamilyDefault(7)`): nrall** — ahead or level in every cell; nr and nrsg4 are within noise of it. Apple8-9 stay
+on the layout of before (not measured); Apple10 keeps the M6's choice.
+
+`matvec_nr` sums in another order than `matvec_sk`, so it could only become a default with row invariance kept: it now has an `MV_COLS` form
+(each weight load applied to 2-8 rows of x, every row's arithmetic the same as alone, all products and partial sums explicit fmas), and where
+a compile picks it for a format, the row-invariant buckets run it too (`GraphLowerer.RowsPerSubgroupBucket`); those rows leave the q / k / v
+`matvec_sk_multi` launch and the fused-bias `matvec_sk` (biased projections then add the bias in their own launch). Plain 2-3-row buckets
+(`MetalPlainMatvecRows`) keep `matvec_sk`.
+
+Checks on the Mac mini M6 (branch `issue-1104`): `Sharplight.Vulkan.Tests` with `SHARPLIGHT_TEST_PROVIDER=metal SHARPLIGHT_MTL_MV_FAMILY=7`:
+RowInvarianceTests + PlainMatvecRowsTests 433 / 433 (also with `SHARPLIGHT_MULTI_MATVEC_MAX_ROWS=8`: RowInvarianceTests 413 / 413),
+MatMulTests + DualGemmTests + QuantFormatTests + MatvecStepKernelCodeTests 603 passed, 1 skipped; the same RowInvarianceTests + PlainMatvecRowsTests
+with the M6's own defaults 433 / 433. Gemma 4 12B QAT q4_0 on the M6 (`--bench 512`, KV f16, two rounds): M6 default 19.24-19.69 tok/s (GPU
+50.5-51.7 ms; §332: 19.46), Apple7 defaults 17.65-18.06 (the §332 `matvec_nr` q4_0 figure: 17.93-18.04, so the multi-row form and the explicit
+fmas cost nothing measurable); greedy text of a chat prompt identical under both.
+
 ## 333. The stale vLLM points re-measured on current main (#1021, follow-up of §329): NVFP4 serving at 16 streams 1.17-1.34x (was 0.93-1.01), at 64 0.89-0.98x (was 0.75-0.85); the hybrid Qwen3.8-27B-FP8 0.98 / 0.94 / 0.86 / 0.93x at 1 / 4 / 16 / 64 (was 0.81 / 0.82 / 0.69 / 0.77); 8B serving after #270 0.92-1.05x; four kernel-level gaps named (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
 
 Issue #1021. Main at 2418dc73 (Release build of the CLI and BatchBench), vLLM 0.33.0 in `~/.venvs/vllm`, one gated round with `bench/s234_gate.sh`
