@@ -113,6 +113,8 @@ public static class ArchitectureServiceCollectionExtensions
                 .AddTaskClientFactory<MiniCpmoToken2WavFactory>()
                 .AddModelAdapter<MiniCpmoTtsAdapter>()
                 .AddTaskClientFactory<MiniCpmoTtsFactory>()
+                .AddModelAdapter<MiniCpmoChatTtsAdapter>()
+                .AddTaskClientFactory<MiniCpmoChatTtsFactory>()
                 .AddModelAdapter<Qwen25OmniToken2WavAdapter>()
                 .AddTaskClientFactory<Qwen25OmniToken2WavFactory>()
                 .AddAuxiliaryArchitecture(SnacParameters.Architecture, AuxiliaryRoles.Vocoder)
