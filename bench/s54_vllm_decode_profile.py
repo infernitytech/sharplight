@@ -38,7 +38,8 @@ def run_vllm(a):
     trace_dir = tempfile.mkdtemp(prefix="vllm-prof-", dir=os.environ.get("TMPDIR"))
     from vllm import LLM, SamplingParams, TokensPrompt
 
-    llm = LLM(a.model, max_model_len=a.ctx, gpu_memory_utilization=a.gpu_util, max_num_seqs=max(a.seqs, 64), enable_prefix_caching=False,
+    kw = {k: v for k, v in (("linear_backend", a.linear_backend), ("moe_backend", a.moe_backend), ("kv_cache_dtype", a.kv)) if v}
+    llm = LLM(a.model, max_model_len=a.ctx, gpu_memory_utilization=a.gpu_util, max_num_seqs=max(a.seqs, 64), enable_prefix_caching=False, **kw,
               profiler_config={"profiler": "torch", "torch_profiler_dir": trace_dir})
     rng = random.Random(1)
     params = SamplingParams(max_tokens=1 if a.prefill else a.steps, ignore_eos=True, temperature=0)
@@ -82,6 +83,9 @@ def main():
     ap.add_argument("--prefill", type=int, default=0, help="profile the prefill of --seqs prompts of this many tokens instead")
     ap.add_argument("--skip", type=int, default=0,
                     help="leave out the first N decode steps (their routing is more concentrated: section 73; BatchBench warms up 5)")
+    ap.add_argument("--linear-backend", help="vLLM kernel config, e.g. cutlass (FlashInfer's JIT FP4 GEMMs fail to build on fedora-blackwell)")
+    ap.add_argument("--moe-backend", help="vLLM kernel config, e.g. cutlass")
+    ap.add_argument("--kv", help="vLLM kv_cache_dtype, e.g. fp8")
     a = ap.parse_args()
 
     if a.trace:

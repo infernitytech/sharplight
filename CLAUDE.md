@@ -984,6 +984,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - Against vLLM (#1020, benchmarks §329 = current gap table and open follow-ups): vLLM 0.33 is in `~/.venvs/vllm` on fedora-blackwell only.
   `bench/s234_gate.sh gap|serve <out>` runs `s42_gap.sh` / `s16_serve.sh` for both engines gated on foreign SM use of the measured GPU
   (`MODELS` = table names or `name=checkpoint-dir` pairs, `VLLM_ARGS` / `VLLM_SERVE_ARGS` / `SL_SERVE_ARGS`, `CONCS`, `PMON_GPU`); compare within one gated hold, never across days.
+  #1021 (§330): the NVFP4 checkpoints are in `~/models/hfsnap/{Qwen3-8B-FP4,Qwen3-8B-NVFP4,Qwen3-30B-A3B-NVFP4}`; vLLM runs them with `--linear-backend cutlass
+  --moe-backend cutlass` (FlashInfer's FP4 JIT fails), the ModelOpt one also with `JIT_MODELS=<name>` (its FP8-KV attention is JIT-compiled). fedora-blackwell is a
+  desktop shared with other agents: ~27 GB of the GPU is taken (vLLM `--gpu-memory-utilization 0.6`), its load average sits at 9-14 (`MAX_LOAD=16`), an
+  agent's leftover `llama-server` makes `s16_serve.sh` refuse to start (rc=2, the queue moves on), and GPU-free suites must pin Vulkan to llvmpipe.
+  Per-kernel profiles of both engines: `bench/results/s1021/profile.sh` (vLLM side without FlashInfer's sampler, like `s16_serve.sh`); `bench/s1021_summarize.py`
+  pools serving rounds of several passes. Scrub non-engine process names from `*.pmon.txt` / `*.gpu.txt` before committing (the desktop's apps show up).
 - CUDA f16 prompt GEMM (`gemm_f16_native.cu`, #500, benchmarks §270): tensor copies (`H_TMA`, from 9.0; `SHARPLIGHT_NATIVE_F16_TMA=0` for
   `cp.async`) with a stage released and refilled right after the last `ldmatrix` of its K step (tensor copies alone -4.5 %, with the early release
   -8 % in the prototype), bit-identical to `cp.async` per tile configuration. The tile choice uses its own speeds (`s_nativeF16TmaSpeed`, fitted on the RTX
