@@ -48,7 +48,7 @@ public class InternVlVisionTests
         {
             ModelPath = gguf,
             Devices = [slot!], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        }));
+        }, cancellationToken: TestContext.Current.CancellationToken));
         CheckAgainstReference(model, png, refPath, $"InternVL3 1B f16 {size}", gpu);
     }
 
@@ -70,7 +70,7 @@ public class InternVlVisionTests
         Assert.SkipUnless(File.Exists(Path.Combine(dir, "model.safetensors")) && File.Exists(png) && File.Exists(refPath), $"InternVL3-1B-hf, moon-{size}.png or its reference not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [slot!], ContextLength = 2048 }));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [slot!], ContextLength = 2048 }, cancellationToken: TestContext.Current.CancellationToken));
         CheckAgainstReference(model, png, refPath, $"InternVL3 1B hf {size}", gpu);
     }
 
@@ -136,7 +136,7 @@ public class InternVlVisionTests
         {
             ModelPath = gguf,
             Devices = [slot!], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        }));
+        }, cancellationToken: TestContext.Current.CancellationToken));
         using var vision = model.CreateVisionEncoder();
         var image = PngCodec.Read(png);
         var pre = vision.Preprocess(image);
@@ -176,7 +176,7 @@ public class InternVlVisionTests
         {
             ModelPath = gguf,
             Devices = [Env.Cpu()], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        }));
+        }, cancellationToken: TestContext.Current.CancellationToken));
         Assert.False(new ChatTemplate(model.ChatTemplate!, "", "").TakesImageParts);
         using var vision = model.CreateVisionEncoder();
         using var images = new ImagePrompts(vision, model.Tokenizer);

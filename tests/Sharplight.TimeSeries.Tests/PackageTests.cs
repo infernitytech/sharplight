@@ -23,7 +23,7 @@ public class PackageTests
         string path = Path.Combine(folder, $"{name}-{Guid.NewGuid():N}.slm");
         try
         {
-            TimeSeriesModels.Services.GetRequiredService<PackageTools>().Convert(TimeSeriesModels.Model(name), path);
+            TimeSeriesModels.Services.GetRequiredService<PackageTools>().Convert(TimeSeriesModels.Model(name), path, cancellationToken: TestContext.Current.CancellationToken);
             Assert.Equal(ModelKinds.TimeSeriesForecasting, ModelPackage.Inspect(path).Definition.Description!.Kind);
             var history = TimeSeriesModels.Cases(name)[0].History;
             var options = new TimeSeriesForecastOptions { Horizon = 80, SampleCount = 4, Seed = 11 };

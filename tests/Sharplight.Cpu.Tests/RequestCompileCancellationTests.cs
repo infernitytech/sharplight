@@ -69,7 +69,7 @@ public class RequestCompileCancellationTests
     public void CancelledRequest_Throws_AndTheModelStaysUsable()
     {
         var device = new TokenRecordingDevice(Kit.Device);
-        using var model = Model(device);
+        using var model = Model(device, TestContext.Current.CancellationToken);
         using var request = new CancellationTokenSource();
         request.Cancel();
         Assert.ThrowsAny<OperationCanceledException>(() => model.CompileComponent("model", null, null, cancellationToken: request.Token));
@@ -84,7 +84,7 @@ public class RequestCompileCancellationTests
     {
         using var request = new CancellationTokenSource();
         var device = new TokenRecordingDevice(Kit.Device) { BeforeCompile = request.Cancel };
-        using var model = Model(device);
+        using var model = Model(device, TestContext.Current.CancellationToken);
         Assert.ThrowsAny<OperationCanceledException>(() => model.CompileComponent("model", null, null, cancellationToken: request.Token));
         Assert.False(model.CancellationToken.IsCancellationRequested);
 
@@ -120,7 +120,7 @@ public class RequestCompileCancellationTests
         using var abandon = new CancellationTokenSource();
         using var model = Model(new TokenRecordingDevice(Kit.Device), abandon.Token);
         abandon.Cancel();
-        Assert.ThrowsAny<OperationCanceledException>(() => model.CompileComponent("model"));
+        Assert.ThrowsAny<OperationCanceledException>(() => model.CompileComponent("model", cancellationToken: TestContext.Current.CancellationToken));
     }
 
     [Fact]

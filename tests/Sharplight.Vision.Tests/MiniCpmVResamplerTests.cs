@@ -116,7 +116,7 @@ public class MiniCpmVResamplerTests
                 Architecture = src.Architecture, Weights = src.Weights, Properties = properties,
                 Graphs = new Dictionary<string, Graph.ComputeGraph> { [WellKnown.VisionEncodeGraph] = VisionTowerGraph.Build(p, src.Weight) },
             };
-            using var vision = VisionEncoder.Create(def, [slot!]);
+            using var vision = VisionEncoder.Create(def, [slot!], cancellationToken: TestContext.Current.CancellationToken);
             using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(refPath));
             var root = doc.RootElement;
             var image = vision.Preprocess(PngCodec.Read(png));
@@ -169,7 +169,7 @@ public class MiniCpmVResamplerTests
         {
             ModelPath = gguf,
             Devices = [Env.Cpu()], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        }));
+        }, cancellationToken: TestContext.Current.CancellationToken));
         DescribeTestImage(model, release, size, expected);
     }
 
@@ -198,7 +198,7 @@ public class MiniCpmVResamplerTests
         var greedy = root.GetProperty("greedy").EnumerateArray().Select(e => e.GetInt32()).ToArray();
         var margins = root.GetProperty("greedy_margins").EnumerateArray().Select(e => e.GetSingle()).ToArray();
 
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [Env.Cpu()], ContextLength = 2048 }));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [Env.Cpu()], ContextLength = 2048 }, cancellationToken: TestContext.Current.CancellationToken));
         using var vision = model.CreateVisionEncoder();
         var pre = vision.Preprocess(PngCodec.Read(png));
         // The BOS string as the serving path passes it: MiniCPM-Llama3-V 2.5's template writes bos_token itself.

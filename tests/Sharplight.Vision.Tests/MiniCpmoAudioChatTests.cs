@@ -45,7 +45,7 @@ public class MiniCpmoAudioChatTests
 
         // The audio GGUF comes as a companion found beside the text GGUF.
         Assert.True(TestHost.Loader.Importers.FindCompanions(gguf!).ContainsKey(AuxiliaryRoles.Audio));
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = gguf!, Devices = [Env.Cpu()], ContextLength = 2048 }));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = gguf!, Devices = [Env.Cpu()], ContextLength = 2048 }, cancellationToken: TestContext.Current.CancellationToken));
         Assert.True(model.SupportsAudio);
         Assert.True(model.SupportsMediaInput);
         using var audio = model.CreateAudioPrompts();
@@ -93,7 +93,7 @@ public class MiniCpmoAudioChatTests
         string? gguf = TextGguf();
         string rows = Path.Combine(Dir, "chat-reference", "jfk.audio.f32");
         Assert.SkipUnless(gguf is not null && File.Exists(rows), "MiniCPM-o 4.5 GGUFs or chat references not available");
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = gguf!, Devices = [Env.Cpu()], ContextLength = 512 }));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = gguf!, Devices = [Env.Cpu()], ContextLength = 512 }, cancellationToken: TestContext.Current.CancellationToken));
         using var audio = model.CreateAudioPrompts();
         var wav = WavFile.Read(Path.Combine(Dir, "chat-reference", "jfk.wav"));
         int tokens = audio.RowsFor(wav);

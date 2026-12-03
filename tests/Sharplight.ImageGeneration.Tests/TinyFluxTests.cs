@@ -252,7 +252,7 @@ public sealed class TinyFluxTests
         try
         {
             // The companions beside the transformer are found and merged; the package needs nothing else.
-            TestHost.Packages.Convert(Path.Combine(folder, "flux-tiny-Q8_0.gguf"), package);
+            TestHost.Packages.Convert(Path.Combine(folder, "flux-tiny-Q8_0.gguf"), package, cancellationToken: TestContext.Current.CancellationToken);
             var info = Sharplight.Package.ModelPackage.Inspect(package);
             Assert.Equal(ModelKinds.ImageGeneration, info.Definition.Description.Kind);
             Assert.Equal(["text-encoder", "text-encoder-2", "tokenizer", "tokenizer-2", "denoiser", "vae", "scheduler"],

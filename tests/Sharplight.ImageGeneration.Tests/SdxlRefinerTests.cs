@@ -44,7 +44,7 @@ public sealed class SdxlRefinerTests
         Assert.Equal(1280, denoise.Inputs.Single(i => i.Name == DiffusionGraphs.Context).Shape[2].Fixed);
         var text = model.ComponentGraph(ModelComponentRoles.TextEncoder, DiffusionGraphs.TextEncode);
         Assert.True(text.Outputs.ContainsKey(DiffusionGraphs.Pooled));
-        Assert.False(model.Description.Component(ModelComponentRoles.TextEncoder).Graphs.Contains(DiffusionGraphs.TextEncode2));
+        Assert.DoesNotContain(DiffusionGraphs.TextEncode2, model.Description.Component(ModelComponentRoles.TextEncoder).Graphs);
         using var generator = Env.Clients.Create<IImageGenerator>(model);
         var defaults = generator.Defaults;
         Assert.Equal(6f, defaults.AestheticScore);

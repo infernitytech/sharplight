@@ -35,15 +35,15 @@ public sealed class AlignedLoadKernelCodeTests
 
         // Explicit 0: SHARPLIGHT_ALIGNED_LOADS only adds the families a compile does not set itself.
         macros["SL_A16_" + family] = "0";
-        var plain = AlignedVectorLoads(compiler.CompileLibrary(file, entry, ShaderTarget.SpirV, macros).Code);
+        var plain = AlignedVectorLoads(compiler.CompileLibrary(file, entry, ShaderTarget.SpirV, macros, null, TestContext.Current.CancellationToken).Code);
         macros["SL_A16_" + family] = "1";
-        var aligned = AlignedVectorLoads(compiler.CompileLibrary(file, entry, ShaderTarget.SpirV, macros).Code);
+        var aligned = AlignedVectorLoads(compiler.CompileLibrary(file, entry, ShaderTarget.SpirV, macros, null, TestContext.Current.CancellationToken).Code);
         Assert.True(aligned.Loads == plain.Loads, $"{entry}: {plain.Loads} vector loads without the macro, {aligned.Loads} with it");
         Assert.True(aligned.Aligned16 > plain.Aligned16, $"{entry}: {plain.Aligned16} 16-byte-aligned vector loads without the macro, {aligned.Aligned16} with it");
         // gemm_kq is the cooperative-matrix form (CUDA runs gemm_kq_native.cu); the others also compile for CUDA C++ with the macro set.
         if (file != "gemm_kq.slang")
         {
-            Assert.True(compiler.CompileLibrary(file, entry, ShaderTarget.CudaSource, macros).Code.Length > 0, $"{entry} CUDA C++ with the macro");
+            Assert.True(compiler.CompileLibrary(file, entry, ShaderTarget.CudaSource, macros, null, TestContext.Current.CancellationToken).Code.Length > 0, $"{entry} CUDA C++ with the macro");
         }
     }
 
@@ -71,7 +71,7 @@ public sealed class AlignedLoadKernelCodeTests
             macros[kv[0]] = kv[1];
         }
 
-        var loads = AlignedVectorLoads(new SlangCompiler().CompileLibrary("mmvq.slang", entry, ShaderTarget.SpirV, macros).Code);
+        var loads = AlignedVectorLoads(new SlangCompiler().CompileLibrary("mmvq.slang", entry, ShaderTarget.SpirV, macros, null, TestContext.Current.CancellationToken).Code);
         Assert.True(loads.Aligned16 > 0 == aligned, $"K {k}: {loads.Aligned16} of {loads.Loads} vector loads declare 16 bytes");
     }
 

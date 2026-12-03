@@ -33,7 +33,7 @@ public sealed class AudioLanguageBatchedTests
         }
 
         var ct = TestContext.Current.CancellationToken;
-        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }], ContextLength = 1024 });
+        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }], ContextLength = 1024 }, TestContext.Current.CancellationToken);
         using var recognizer = new AudioLanguageSpeechRecognizer(model);
         var extractor = AudioFeatureExtractors.Create(model);
         using var llm = new LlmModel(model, leaveOpen: true);
@@ -45,7 +45,7 @@ public sealed class AudioLanguageBatchedTests
             var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ConvertTo(extractor.SampleRate, 1).Samples.ToArray();
             var features = extractor.Extract(samples);
             int frames = Math.Min(features.Frames, 10 * extractor.SampleRate / extractor.HopLength);
-            var embeddings = recognizer.Encode(features, 0, frames);
+            var embeddings = recognizer.Encode(features, 0, frames, TestContext.Current.CancellationToken);
             int rows = recognizer.AudioRows(frames);
             foreach (string? language in new[] { null, "en" })
             {

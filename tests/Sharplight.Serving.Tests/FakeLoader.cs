@@ -12,7 +12,6 @@ internal sealed class FakeLoader : IHostedModelLoader
     public int Prepares, Loads;
     public long? LastLimit;
     public Func<FakeBatchDecoder>? MakeDecoder;
-    public TimeSpan LoadDelay;
     /// <summary>When set, every load throws it (a new instance per load).</summary>
     public Func<Exception>? LoadError;
     /// <summary>When set, a load signals <see cref="LoadStarted"/> and then blocks until this is set or the load is cancelled.</summary>
@@ -51,11 +50,6 @@ internal sealed class FakeLoader : IHostedModelLoader
             if (o.LoadError is { } error)
             {
                 throw error();
-            }
-
-            if (o.LoadDelay > TimeSpan.Zero)
-            {
-                Thread.Sleep(o.LoadDelay);
             }
 
             o.LoadStarted.Set();

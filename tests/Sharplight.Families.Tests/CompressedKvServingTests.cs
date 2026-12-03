@@ -33,7 +33,7 @@ public class CompressedKvServingTests
         {
             ModelPath = path,
             Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 16, KvCacheType = f32Kv ? Sharplight.Tensors.DataType.F32 : null,
-        }));
+        }, cancellationToken: TestContext.Current.CancellationToken));
         var rng = new Random(5);
         int[][] prompts = [.. new[] { 6, 23, 45, 141 }.Select(n => Enumerable.Range(0, n).Select(_ => rng.Next(10, 1000)).ToArray())];
         var ct = TestContext.Current.CancellationToken;

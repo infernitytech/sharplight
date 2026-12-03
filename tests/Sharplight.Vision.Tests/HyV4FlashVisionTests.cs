@@ -39,7 +39,7 @@ public class HyV4FlashVisionTests
         {
             ModelPath = gguf,
             Devices = [slot!], ContextLength = 1024, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        }));
+        }, cancellationToken: TestContext.Current.CancellationToken));
         Assert.True(model.Definition.Graphs.ContainsKey(WellKnown.DecodeMultimodalGraph));
         Assert.Equal(4, model.Definition.Property(WellKnown.PositionAxes, 1));
         using var vision = model.CreateVisionEncoder();

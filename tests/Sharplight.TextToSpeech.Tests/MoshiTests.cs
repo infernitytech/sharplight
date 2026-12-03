@@ -76,7 +76,7 @@ public class MoshiTests
         using var conversation = (MoshiConversation)TtsModels.Conversation(model);
         int frames = Meta().GetProperty("frames").GetInt32();
         var input = Floats("input.f32");
-        var codes = conversation.Encode(input, 0, frames);
+        var codes = conversation.Encode(input, 0, frames, TestContext.Current.CancellationToken);
         var expected = UserFrames(frames);
         int differing = Enumerable.Range(0, frames).Count(f => !codes[f].SequenceEqual(expected[f]));
 
@@ -86,7 +86,7 @@ public class MoshiTests
         {
             int context = Math.Min(MoshiConversation.EncodeContextFrames, f);
             var window = input.AsSpan((f - context) * conversation.FrameSamples, (context + 1) * conversation.FrameSamples).ToArray();
-            streamDiffering += conversation.Encode(window, context, 1)[0].SequenceEqual(expected[f]) ? 0 : 1;
+            streamDiffering += conversation.Encode(window, context, 1, TestContext.Current.CancellationToken)[0].SequenceEqual(expected[f]) ? 0 : 1;
         }
 
         var audio = conversation.Decode(expected, 0, frames);
@@ -322,7 +322,7 @@ public class MoshiTests
         string path = Path.Combine(folder, $"moshi-{Guid.NewGuid():N}.slm");
         try
         {
-            TtsModels.Services.GetRequiredService<PackageTools>().Convert(TtsModels.TinyMoshi, path);
+            TtsModels.Services.GetRequiredService<PackageTools>().Convert(TtsModels.TinyMoshi, path, cancellationToken: TestContext.Current.CancellationToken);
             Assert.Equal(ModelKinds.SpeechToSpeech, ModelPackage.Inspect(path).Definition.Description.Kind);
             var options = new SpeechConversationOptions { AudioSampling = new SamplingOptions { Seed = 3 }, ListenAfter = TimeSpan.FromSeconds(0.5) };
             var input = new AudioBuffer(Floats("input.f32", TtsModels.TinyMoshiReference), 24000);

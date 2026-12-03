@@ -21,7 +21,7 @@ public class EncodecTests
         Assert.Equal(320, codec.SamplesPerFrame);
         var input = new AudioBuffer(AudioModels.Floats("encodec_in.f32"), 24000);
 
-        var codes = await codec.EncodeAsync(input, new AudioCodecOptions { Codebooks = codebooks });
+        var codes = await codec.EncodeAsync(input, new AudioCodecOptions { Codebooks = codebooks }, TestContext.Current.CancellationToken);
         var expected = AudioModels.Ints($"encodec_codes_{bandwidth}.i32");
         Assert.Equal(expected.Length, codes.Values.Length);
         int wrong = expected.Where((v, i) => v != codes.Values.Span[i]).Count();
@@ -33,7 +33,7 @@ public class EncodecTests
 
         // The decoder alone, from the reference codes.
         var reference = AudioModels.Floats($"encodec_dec_{bandwidth}.f32");
-        var fromReference = await codec.DecodeAsync(new CodecCodes(codebooks, expected.Length / codebooks, expected));
+        var fromReference = await codec.DecodeAsync(new CodecCodes(codebooks, expected.Length / codebooks, expected), TestContext.Current.CancellationToken);
         Assert.Equal(reference.Length, fromReference.Samples.Length);
         double error = AudioModels.RelativeRms(fromReference.Samples.Span, reference);
         ParityReport.Write($"encodec {AudioModels.Provider(gpu)} {codebooks} codebooks: decoded audio relative RMS {error:E2}");
@@ -46,9 +46,9 @@ public class EncodecTests
         AudioModels.Require(AudioModels.Model(Model), AudioModels.Reference("encodec_in.f32"));
         using var model = AudioModels.Load(AudioModels.Open(gpu: false), AudioModels.Model(Model));
         using var codec = AudioModels.Client<IAudioCodec>(model);
-        var codes = await codec.EncodeAsync(new AudioBuffer(AudioModels.Floats("encodec_in.f32"), 24000), new AudioCodecOptions { Codebooks = 32 });
+        var codes = await codec.EncodeAsync(new AudioBuffer(AudioModels.Floats("encodec_in.f32"), 24000), new AudioCodecOptions { Codebooks = 32 }, TestContext.Current.CancellationToken);
         var truncated = new CodecCodes(8, codes.Frames, codes.Values[..(8 * codes.Frames)]);
-        var decoded = await codec.DecodeAsync(truncated);
+        var decoded = await codec.DecodeAsync(truncated, TestContext.Current.CancellationToken);
         double error = AudioModels.RelativeRms(decoded.Samples.Span, AudioModels.Floats("encodec_dec_6.f32"));
         Assert.True(error < 1e-3, $"relative RMS {error}");
     }

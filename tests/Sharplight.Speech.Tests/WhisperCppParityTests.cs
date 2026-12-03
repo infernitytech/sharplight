@@ -43,7 +43,7 @@ public sealed class WhisperCppParityTests
         using var fixture = SpeechEnvironment.Fixture("jfk.whisper.cpp.json");
         var expected = fixture.RootElement.GetProperty(name).GetProperty("segments").EnumerateArray()
             .Select(s => (s.GetProperty("from").GetInt32(), s.GetProperty("to").GetInt32(), s.GetProperty("text").GetString()!.Trim())).ToArray();
-        var result = await recognizer.TranscribeAsync(WavFile.Read(SpeechEnvironment.Jfk), new SpeechRecognitionOptions { Language = Language(name) });
+        var result = await recognizer.TranscribeAsync(WavFile.Read(SpeechEnvironment.Jfk), new SpeechRecognitionOptions { Language = Language(name) }, TestContext.Current.CancellationToken);
         var actual = result.Segments.Select(s => ((int)Math.Round(s.Start.TotalMilliseconds), (int)Math.Round(s.End.TotalMilliseconds), s.Text.Trim())).ToArray();
         if (IsQuantized(name))
         {
@@ -62,8 +62,7 @@ public sealed class WhisperCppParityTests
         using var model = Load(name, device);
         using var recognizer = (ISpeechRecognizer)new EncoderDecoderSpeechRecognizerFactory().Create(model);
         using var fixture = SpeechEnvironment.Fixture("jfk.whisper.cpp.json");
-        var result = await recognizer.TranscribeAsync(WavFile.Read(SpeechEnvironment.Jfk),
-            new SpeechRecognitionOptions { Language = Language(name), Timestamps = TimestampGranularity.None });
+        var result = await recognizer.TranscribeAsync(WavFile.Read(SpeechEnvironment.Jfk), new SpeechRecognitionOptions { Language = Language(name), Timestamps = TimestampGranularity.None }, TestContext.Current.CancellationToken);
         string expected = fixture.RootElement.GetProperty(name).GetProperty("text").GetString()!;
         if (IsQuantized(name))
         {
@@ -90,8 +89,7 @@ public sealed class WhisperCppParityTests
         using var model = Load(name, device);
         using var recognizer = (ISpeechRecognizer)new EncoderDecoderSpeechRecognizerFactory().Create(model);
         var audio = WavFile.Read(SpeechEnvironment.Jfk);
-        var result = await recognizer.TranscribeAsync(audio,
-            new SpeechRecognitionOptions { Language = Language(name), Timestamps = TimestampGranularity.Word });
+        var result = await recognizer.TranscribeAsync(audio, new SpeechRecognitionOptions { Language = Language(name), Timestamps = TimestampGranularity.Word }, TestContext.Current.CancellationToken);
         Assert.NotEmpty(result.Segments);
         var previous = TimeSpan.Zero;
         foreach (var segment in result.Segments)

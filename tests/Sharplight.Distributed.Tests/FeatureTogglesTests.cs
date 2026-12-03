@@ -89,14 +89,14 @@ public class FeatureTogglesTests
         using var connection = await WorkerConnection.OpenAsync(new TcpSegmentTransport(), worker.Endpoint, new RemoteSegmentOptions(), TestContext.Current.CancellationToken);
         try
         {
-            connection.SendFeatureToggles();
+            connection.SendFeatureToggles(TestContext.Current.CancellationToken);
             long idle = connection.BytesSent;
             FeatureToggles.Set(first, "1");
-            connection.SendFeatureToggles();
+            connection.SendFeatureToggles(TestContext.Current.CancellationToken);
             long sent = connection.BytesSent;
             Assert.True(sent > idle + first.Length);
             FeatureToggles.Set(second, "2");
-            connection.SendFeatureToggles();
+            connection.SendFeatureToggles(TestContext.Current.CancellationToken);
             Assert.InRange(connection.BytesSent - sent, second.Length, (2 * second.Length) - 1);
         }
         finally

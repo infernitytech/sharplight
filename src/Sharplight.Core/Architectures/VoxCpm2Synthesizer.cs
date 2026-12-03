@@ -626,7 +626,7 @@ internal sealed class VoxCpm2Synthesizer : ISpeechSynthesizer, IVoiceCloner
         {
             var samples = recording.ConvertTo(_inputRate, 1).Samples.ToArray();
             var reference = EncodeAudio(samples, padStart: false, cancellationToken);
-            (string, float[])? continuation = string.IsNullOrWhiteSpace(options.Voice?.RecordingText) ? null : (options.Voice?.RecordingText, EncodeAudio(samples, padStart: true, cancellationToken));
+            (string, float[])? continuation = string.IsNullOrWhiteSpace(options.Voice?.RecordingText) ? null : (options.Voice!.RecordingText!, EncodeAudio(samples, padStart: true, cancellationToken));
             return (reference, continuation);
         }
 

@@ -138,7 +138,7 @@ public class TinyQwenVlImageTests
             ModelPath = dir,
             Devices = [slot!], ContextLength = 256, ImageTokens = new ImageTokenLimits(null, 128),
             KvCacheType = f32Kv ? Sharplight.Tensors.DataType.F32 : null,
-        }));
+        }, cancellationToken: TestContext.Current.CancellationToken));
         CheckImagePrompt(model, refPath, name, gpu);
     }
 
@@ -203,7 +203,7 @@ public class TinyQwenVlImageTests
         {
             ModelPath = gguf,
             Devices = [slot!], ContextLength = 256, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj }, ImageTokens = new ImageTokenLimits(null, 128),
-        }));
+        }, cancellationToken: TestContext.Current.CancellationToken));
         CheckImagePrompt(model, refPath, name + " GGUF", gpu);
     }
 

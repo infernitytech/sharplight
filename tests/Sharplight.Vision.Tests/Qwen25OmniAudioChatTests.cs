@@ -58,7 +58,7 @@ public class Qwen25OmniAudioChatTests
         var generated = Ints(reference.GetProperty("generated_ids"));
         string? imageFile = reference.GetProperty("image").ValueKind == JsonValueKind.String ? reference.GetProperty("image").GetString() : null;
 
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [Env.Cpu()], ContextLength = 2048 }));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [Env.Cpu()], ContextLength = 2048 }, cancellationToken: TestContext.Current.CancellationToken));
         Assert.True(model.SupportsAudio);
         using var audio = model.CreateAudioPrompts();
         using var images = imageFile is null ? null : new ImagePrompts(model.CreateVisionEncoder(), model.Tokenizer, ownsEncoder: true);
@@ -209,7 +209,7 @@ public class Qwen25OmniAudioChatTests
         int height = v.GetProperty("height").GetInt32();
         bool inVideo = v.GetProperty("audio_in_video").GetBoolean();
 
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [Env.Cpu()], ContextLength = 2048 }));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [Env.Cpu()], ContextLength = 2048 }, cancellationToken: TestContext.Current.CancellationToken));
         using var audio = model.CreateAudioPrompts();
         using var images = new ImagePrompts(model.CreateVisionEncoder(), model.Tokenizer, ownsEncoder: true);
         Assert.True(images.Encoder.Parameters.TakesAudioInVideo);

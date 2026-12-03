@@ -39,23 +39,23 @@ public class ChatterboxCloningTests
         string device = gpu ? "vulkan" : "cpu";
 
         int veFrames = info.GetProperty("ve_frames").GetInt32();
-        var partials = cloning.PartialEmbeddings(Floats("ve_mel.f32"), veFrames);
+        var partials = cloning.PartialEmbeddings(Floats("ve_mel.f32"), veFrames, TestContext.Current.CancellationToken);
         var referencePartials = Floats("ve_partials.f32");
         Assert.Equal(info.GetProperty("ve_partials").GetInt32(), partials.Count);
         double partialError = RelativeError(referencePartials, [.. partials.SelectMany(p => p)]);
-        double speakerError = RelativeError(Floats("ve_embed.f32"), cloning.SpeakerEmbedding(Floats("ve_mel.f32"), veFrames));
+        double speakerError = RelativeError(Floats("ve_embed.f32"), cloning.SpeakerEmbedding(Floats("ve_mel.f32"), veFrames, cancellationToken: TestContext.Current.CancellationToken));
         ParityReport.Write($"Chatterbox cloning {device}: voice encoder partials {partialError:E2}, speaker embedding {speakerError:E2}");
         Assert.True(partialError < 1e-4, $"voice encoder partial embeddings relative RMS error {partialError:E2}");
         Assert.True(speakerError < 1e-4, $"speaker embedding relative RMS error {speakerError:E2}");
 
-        var t3Tokens = cloning.SpeechTokens(Floats("t3_mel.f32"), info.GetProperty("t3_frames").GetInt32());
+        var t3Tokens = cloning.SpeechTokens(Floats("t3_mel.f32"), info.GetProperty("t3_frames").GetInt32(), TestContext.Current.CancellationToken);
         var referenceTokens = Ints("t3_tokens.i32");
         int agree = t3Tokens.Zip(referenceTokens).Count(p => p.First == p.Second);
         ParityReport.Write($"Chatterbox cloning {device}: {agree} of {referenceTokens.Length} T3 prompt tokens identical");
         Assert.Equal(referenceTokens.Length, t3Tokens.Length);
         Assert.True(agree >= referenceTokens.Length - 2, $"{agree} of {referenceTokens.Length} speech tokens identical");
 
-        double xvectorError = RelativeError(Floats("xvector.f32"), cloning.XVector(Floats("cam_fbank.f32"), info.GetProperty("fbank_frames").GetInt32()));
+        double xvectorError = RelativeError(Floats("xvector.f32"), cloning.XVector(Floats("cam_fbank.f32"), info.GetProperty("fbank_frames").GetInt32(), cancellationToken: TestContext.Current.CancellationToken));
         ParityReport.Write($"Chatterbox cloning {device}: x-vector {xvectorError:E2}");
         Assert.True(xvectorError < 1e-4, $"x-vector relative RMS error {xvectorError:E2}");
     }
@@ -71,14 +71,14 @@ public class ChatterboxCloningTests
         var trimmed = ChatterboxVoiceCloning.Trim(Floats("ref16.f32"), 20);
         Assert.Equal(Floats("ve_trimmed.f32").Length, trimmed.Length);
 
-        double speakerError = RelativeError(Floats("ve_embed.f32"), cloning.SpeakerEmbedding(Floats("ref16.f32")));
-        var tokens = cloning.SpeechTokens(Floats("ref16.f32").AsSpan(0, 6 * 16000), 150);
+        double speakerError = RelativeError(Floats("ve_embed.f32"), cloning.SpeakerEmbedding(Floats("ref16.f32"), cancellationToken: TestContext.Current.CancellationToken));
+        var tokens = cloning.SpeechTokens(Floats("ref16.f32").AsSpan(0, 6 * 16000), 150, TestContext.Current.CancellationToken);
         int agree = tokens.Zip(Ints("t3_tokens.i32")).Count(p => p.First == p.Second);
-        double xvectorError = RelativeError(Floats("xvector.f32"), cloning.XVector(Floats("dec16.f32")));
+        double xvectorError = RelativeError(Floats("xvector.f32"), cloning.XVector(Floats("dec16.f32"), cancellationToken: TestContext.Current.CancellationToken));
         var promptMel = cloning.PromptMel(Floats("dec24.f32"), out int frames);
         Assert.Equal(info.GetProperty("prompt_frames").GetInt32(), frames);
         double melError = RelativeError(Floats("prompt_feat.f32"), promptMel);
-        var flowTokens = cloning.SpeechTokens(Floats("dec16.f32"), maxTokens: null);
+        var flowTokens = cloning.SpeechTokens(Floats("dec16.f32"), maxTokens: null, cancellationToken: TestContext.Current.CancellationToken);
         int flowAgree = flowTokens.Zip(Ints("prompt_tokens.i32")).Count(p => p.First == p.Second);
         ParityReport.Write($"Chatterbox cloning front ends: speaker embedding {speakerError:E2}, {agree} of 150 T3 tokens, x-vector {xvectorError:E2}, "
             + $"prompt mel {melError:E2}, {flowAgree} of {Ints("prompt_tokens.i32").Length} flow tokens");

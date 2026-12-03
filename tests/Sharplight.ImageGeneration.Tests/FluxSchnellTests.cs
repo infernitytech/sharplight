@@ -175,7 +175,7 @@ public sealed class FluxSchnellTests
         Assert.SkipWhen(slot is null, "FLUX.1-schnell GGUF or a Vulkan GPU missing");
         using var model = Env.Load(ModelPath("gguf"), slot!);
         var dims = new Dictionary<string, long> { [DiffusionGraphs.Height] = size, [DiffusionGraphs.Width] = size };
-        using var compiled = model.CompileComponent(ModelComponentRoles.Denoiser, DiffusionGraphs.Denoise, null, dims);
+        using var compiled = model.CompileComponent(ModelComponentRoles.Denoiser, DiffusionGraphs.Denoise, null, dims, TestContext.Current.CancellationToken);
         var random = new Random(1);
         foreach (var input in compiled.Graph.Inputs)
         {

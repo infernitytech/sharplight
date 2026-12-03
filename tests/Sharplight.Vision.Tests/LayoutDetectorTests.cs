@@ -34,10 +34,10 @@ public class LayoutDetectorTests
             {
                 Directory.CreateDirectory(scratch);
                 path = Path.Combine(scratch, "model.slm");
-                TestHost.Packages.Convert(Dir, path);
+                TestHost.Packages.Convert(Dir, path, cancellationToken: TestContext.Current.CancellationToken);
             }
 
-            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [slot!] });
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [slot!] }, TestContext.Current.CancellationToken);
             Assert.Equal("object-detection", model.Description.Kind);
             using var detector = new TaskClientProvider([.. Env.TaskFactories()]).Create<IObjectDetector>(model);
             var result = await detector.DetectAsync(image, new ObjectDetectionOptions { ScoreThreshold = 0.5f }, TestContext.Current.CancellationToken);

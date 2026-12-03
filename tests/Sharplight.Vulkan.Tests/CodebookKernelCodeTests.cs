@@ -34,7 +34,7 @@ public sealed class CodebookKernelCodeTests
             };
             foreach (var target in Targets)
             {
-                var kernel = compiler.CompileLibrary("codebook.slang", "codebook_matmul", target, macros);
+                var kernel = compiler.CompileLibrary("codebook.slang", "codebook_matmul", target, macros, null, TestContext.Current.CancellationToken);
                 Assert.True(kernel.Code.Length > 0, $"codebook_matmul {target} {f}");
             }
         }
