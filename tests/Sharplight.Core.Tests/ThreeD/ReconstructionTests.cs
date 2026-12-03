@@ -14,10 +14,10 @@ public sealed class ReconstructionTests
         float fovH = 2 * MathF.Atan(0.5f);   // focal y = height
         float fovW = 2 * MathF.Atan(259f / 350f);   // focal x = 350
         var camera = MultiViewReconstructionClient.DecodeCamera([0, 0, 0, 0, 0, 0, 1, fovH, fovW], 518, 350);
-        Assert.Equal([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], camera.Extrinsic);
+        Assert.Equal([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], camera.Extrinsic.ToArray());
         Assert.Equal(350f, camera.FocalY, 3);
         Assert.Equal(350f, camera.FocalX, 3);
-        Assert.Equal(0f, MultiViewReconstructionClient.DecodeCamera([0, 0, 0, 0, 0, 0, 1, fovH, -0.3f], 518, 350).PoseEncoding[8]);   // the field of view's ReLU
+        Assert.Equal(0f, MultiViewReconstructionClient.DecodeCamera([0, 0, 0, 0, 0, 0, 1, fovH, -0.3f], 518, 350).PoseEncoding.Span[8]);   // the field of view's ReLU
         Assert.Equal((259f, 175f), (camera.PrincipalX, camera.PrincipalY));
         Assert.Equal(Vector3.Zero, camera.Center);
         var p = camera.Unproject(259f + 35f, 175f, 2f);
@@ -32,7 +32,7 @@ public sealed class ReconstructionTests
         float s = MathF.Sqrt(0.5f);
         var camera = MultiViewReconstructionClient.DecodeCamera([1, 0, 0, 0, s, 0, s, 1f, 1f], 100, 100);
         var world = new Vector3(0.3f, -0.2f, 1.7f);
-        var e = camera.Extrinsic;
+        var e = camera.Extrinsic.Span;
         var c = new Vector3((e[0] * world.X) + (e[1] * world.Y) + (e[2] * world.Z) + e[3], (e[4] * world.X) + (e[5] * world.Y) + (e[6] * world.Z) + e[7],
             (e[8] * world.X) + (e[9] * world.Y) + (e[10] * world.Z) + e[11]);
         float u = (c.X / c.Z * camera.FocalX) + camera.PrincipalX;
@@ -50,21 +50,23 @@ public sealed class ReconstructionTests
         => Assert.Equal(expected, MultiViewReconstructionClient.Percentile([4f, 1f, 3f, 2f], percentile), 5);
 
     [Fact]
-    public void Views_PreferImages()
+    public void FromImage_IsOneViewWithItsCutOut()
     {
-        var a = new ImageInput(1, 1, new byte[] { 1, 2, 3 });
-        var b = new ImageInput(1, 1, new byte[] { 4, 5, 6 });
+        var a = new RgbImage(1, 1, new byte[] { 1, 2, 3 });
         Assert.Empty(new MeshGenerationRequest().Views);
-        Assert.Same(a, Assert.Single(new MeshGenerationRequest { Image = a }.Views));
-        Assert.Equal([b, a], new MeshGenerationRequest { Image = a, Images = [b, a] }.Views);
-        Assert.Same(a, Assert.Single(new MeshGenerationRequest { Image = a, Images = [] }.Views));
+        var plain = Assert.Single(MeshGenerationRequest.FromImage(a).Views);
+        Assert.Same(a, plain.Image);
+        Assert.True(plain.ForegroundAlpha.IsEmpty);
+        Assert.Null(plain.Side);
+        var cut = Assert.Single(MeshGenerationRequest.FromImage(a, new byte[] { 255 }).Views);
+        Assert.Equal([(byte)255], cut.ForegroundAlpha.ToArray());
     }
 
     [Fact]
     public void Prepare_CropsPadsAndEvensOutSizes()
     {
-        var wide = new ImageInput(779, 520, new byte[779 * 520 * 3]);
-        var tall = new ImageInput(300, 900, new byte[300 * 900 * 3]);
+        var wide = new RgbImage(779, 520, new byte[779 * 520 * 3]);
+        var tall = new RgbImage(300, 900, new byte[300 * 900 * 3]);
         var (crop, w, h) = MultiViewPreparation.Prepare([wide], ViewFit.Crop, 518, 14);
         Assert.Equal((518, 350), (w, h));
         Assert.Equal(518 * 350 * 3, crop[0].Length);

@@ -108,23 +108,22 @@ public sealed class ControlNetTests
         int height = index.GetProperty("height").GetInt32();
         using var model = LoadWith(family, slot!);
         using var generator = Env.Clients.Create<IImageGenerator>(model);
-        Assert.True(generator.Defaults.ControlNet);
+        Assert.True(generator.Capabilities.SupportsControl);
         var result = await generator.GenerateAsync(new ImageGenerationRequest
         {
             Prompt = index.GetProperty("prompt").GetString()!,
             NegativePrompt = index.GetProperty("negative_prompt").GetString(),
-            ControlImage = PngCodec.Read(Path.Combine(Reference(family), "control.png")),
+            Controls = [new ControlCondition(PngCodec.Read(Path.Combine(Reference(family), "control.png"))) { Scale = index.GetProperty("scale").GetSingle() }],
         }, new ImageGenerationOptions
         {
             Steps = index.GetProperty("steps").GetInt32(),
             GuidanceScale = index.GetProperty("guidance_scale").GetSingle(),
-            ControlScale = index.GetProperty("scale").GetSingle(),
-            Scheduler = Samplers.Euler,
+            Sampler = Samplers.Euler,
             InitialNoise = Tensor(family, "noise"),
         }, TestContext.Current.CancellationToken);
         Assert.Equal(width, result.Images[0].Width);
         Assert.Equal(height, result.Images[0].Height);
-        var expected = PlanarImage.FromPlanar(Tensor(family, "image"), width, height, 0f, 1f);
+        var expected = RgbImage.FromPlanar(Tensor(family, "image"), width, height, 0f, 1f);
         string output = Environment.GetEnvironmentVariable("SHARPLIGHT_SD_TEST_OUTPUT") ?? "";
         if (output.Length > 0)
         {
@@ -200,9 +199,9 @@ public sealed class ControlNetTests
             Assert.Equal([DiffusionGraphs.DenoiseControl], model.Description.Component(DiffusionGraphs.ControlNetRole).Graphs);
             using var generator = Env.Clients.Create<IImageGenerator>(model);
             // Another size rebuilds the ControlNet's graph from the package's metadata and weights; the control image sets the size.
-            var control = new ImageInput(64, 128, new byte[64 * 128 * 3]);
-            var result = await generator.GenerateAsync(new ImageGenerationRequest { Prompt = "a bird", ControlImage = control },
-                new ImageGenerationOptions { Steps = 1, Seed = 3, ControlScale = 0.5f }, TestContext.Current.CancellationToken);
+            var control = new RgbImage(64, 128, new byte[64 * 128 * 3]);
+            var result = await generator.GenerateAsync(new ImageGenerationRequest { Prompt = "a bird", Controls = [new ControlCondition(control) { Scale = 0.5f }] },
+                new ImageGenerationOptions { Steps = 1, Seed = 3 }, TestContext.Current.CancellationToken);
             Assert.Equal(64, result.Images[0].Width);
             Assert.Equal(128, result.Images[0].Height);
         }

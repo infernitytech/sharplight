@@ -1,3 +1,4 @@
+using Sharplight.ImageCodecs;
 using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
@@ -74,7 +75,7 @@ public sealed class Krea2ImageTests
     }
 
     /// <summary>Recognizes, loads (companions from the load panel) and generates one image through the page.</summary>
-    private static async Task<ImageInput> GenerateAsync(string file, string pipeline, string size, int steps, string id, bool expectFolderCompanions = true)
+    private static async Task<RgbImage> GenerateAsync(string file, string pipeline, string size, int steps, string id, bool expectFolderCompanions = true)
     {
         using var fakes = new TestServices();
         using var runtime = new EngineModelRuntime(EngineServices.From(TestHost.Services), () => new ResidencySettings());
@@ -116,6 +117,6 @@ public sealed class Krea2ImageTests
         await item.Completion.WaitAsync(TimeSpan.FromMinutes(10), ct);
         Assert.True(item.Status == RunStatus.Completed, item.Detail);
         var generated = Assert.Single(page.Images);
-        return PngCodec.Decode(generated.Png);
+        return ImageCodec.Decode(generated.Png);
     }
 }

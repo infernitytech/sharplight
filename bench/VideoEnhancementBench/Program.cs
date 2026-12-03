@@ -91,7 +91,7 @@ for (int run = 0; run < options.Warmup + options.Runs; run++)
     var write = Stopwatch.StartNew();
     if (options.OutputVideo is { } video)
     {
-        await encoders.SaveAsync(last!.ToClip(), video);
+        await encoders.SaveAsync(last!.Video, video);
     }
 
     times["write"] = write.Elapsed.TotalSeconds;
@@ -109,7 +109,7 @@ Console.WriteLine($"median of {runs.Count}: {string.Join(", ", median.Select(t =
 if (options.OutputU8 is { } raw)
 {
     using var stream = File.Create(raw);
-    foreach (var frame in last!.Frames)
+    foreach (var frame in last!.Video.Frames)
     {
         stream.Write(frame.Rgb.Span);
     }
@@ -123,8 +123,8 @@ if (options.Json is { } json)
         ["provider"] = provider.Name,
         ["device"] = device.Info.Name,
         ["load_seconds"] = loadSeconds,
-        ["frames"] = last!.Frames.Count,
-        ["output"] = $"{last.Width}x{last.Height}",
+        ["frames"] = last!.Video.Frames.Count,
+        ["output"] = $"{last.Video.Width}x{last.Video.Height}",
         ["runs"] = runs,
         ["median"] = median,
     }, new JsonSerializerOptions { WriteIndented = true }));
@@ -146,14 +146,14 @@ static float[] ReadFloats(string path)
     return values;
 }
 
-static async Task<(List<ImageInput> Frames, double Fps)> ReadAsync(VideoDecoderCatalog decoders, Options options)
+static async Task<(List<RgbImage> Frames, double Fps)> ReadAsync(VideoDecoderCatalog decoders, Options options)
 {
     if (options.Input.EndsWith(".u8", StringComparison.OrdinalIgnoreCase))
     {
         var bytes = await File.ReadAllBytesAsync(options.Input);
         int[] shape = [.. options.InputShape!.Split('x').Select(int.Parse)];
         int frameBytes = shape[1] * shape[2] * 3;
-        return ([.. Enumerable.Range(0, shape[0]).Select(f => new ImageInput(shape[2], shape[1], bytes.AsSpan(f * frameBytes, frameBytes).ToArray()))], 24);
+        return ([.. Enumerable.Range(0, shape[0]).Select(f => new RgbImage(shape[2], shape[1], bytes.AsSpan(f * frameBytes, frameBytes).ToArray()))], 24);
     }
 
     var clip = await decoders.ReadClipAsync(options.Input);

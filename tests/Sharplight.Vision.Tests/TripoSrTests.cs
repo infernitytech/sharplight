@@ -51,8 +51,8 @@ public class TripoSrTests
             using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = ModelDir, Devices = [slot] });
             Assert.Equal("3d-generation", model.Description.Kind);
             using var generator = new TaskClientProvider([.. Env.TaskFactories()]).Create<IMeshGenerator>(model);
-            Assert.True(generator.Capabilities.AcceptsImage);
-            Assert.False(generator.Capabilities.AcceptsPrompt);
+            Assert.True(generator.Capabilities.SupportsImage);
+            Assert.False(generator.Capabilities.SupportsPrompt);
             var client = Assert.IsType<TriplaneMeshGeneratorClient>(generator);
 
             var planes = client.Triplanes(prepared);
@@ -81,11 +81,11 @@ public class TripoSrTests
 
             // End to end at TripoSR's default resolution, compared with the reference mesh (turned like the engine's output).
             var progress = new Progress<double>(_ => { });
-            await generator.GenerateAsync(new MeshGenerationRequest { Image = prepared }, new MeshGenerationOptions { RemoveBackground = false }, null,
+            await generator.GenerateAsync(MeshGenerationRequest.FromImage(prepared), new MeshGenerationOptions { RemoveBackground = false }, null,
                 TestContext.Current.CancellationToken);   // warm-up: compiles the density and point graphs
             var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-            var mesh = await generator.GenerateAsync(new MeshGenerationRequest { Image = prepared }, new MeshGenerationOptions { RemoveBackground = false }, progress,
-                TestContext.Current.CancellationToken);
+            var mesh = (await generator.GenerateAsync(MeshGenerationRequest.FromImage(prepared), new MeshGenerationOptions { RemoveBackground = false }, progress,
+                TestContext.Current.CancellationToken)).Mesh;
             TestContext.Current.SendDiagnosticMessage($"TripoSR {backend}: image to 256³ mesh in {stopwatch.ElapsedMilliseconds} ms");
             var expected = Turn(referenceMesh);
             double vertexRatio = (double)mesh.VertexCount / expected.VertexCount;
@@ -128,16 +128,16 @@ public class TripoSrTests
             var client = Assert.IsType<TriplaneMeshGeneratorClient>(generator);
             var (_, _, rms) = Env.Compare(client.Triplanes(prepared), expectedPlanes);
             Assert.True(rms < 2e-3, $"package: triplanes rel rms {rms}");
-            var coarse = await generator.GenerateAsync(new MeshGenerationRequest { Image = prepared }, new MeshGenerationOptions { Resolution = 96, RemoveBackground = false },
-                null, TestContext.Current.CancellationToken);
-            var fine = await generator.GenerateAsync(new MeshGenerationRequest { Image = prepared }, new MeshGenerationOptions { Resolution = 160, RemoveBackground = false },
-                null, TestContext.Current.CancellationToken);
+            var coarse = (await generator.GenerateAsync(MeshGenerationRequest.FromImage(prepared), new MeshGenerationOptions { Resolution = 96, RemoveBackground = false },
+                null, TestContext.Current.CancellationToken)).Mesh;
+            var fine = (await generator.GenerateAsync(MeshGenerationRequest.FromImage(prepared), new MeshGenerationOptions { Resolution = 160, RemoveBackground = false },
+                null, TestContext.Current.CancellationToken)).Mesh;
             Assert.True(coarse.VertexCount > 1000);
             Assert.True(fine.VertexCount > 2 * coarse.VertexCount);
             Assert.True(MeshMetrics.Chamfer(coarse, fine) < 0.01, "the resolutions disagree on the surface");
             // A background removed from the prepared image's flat gray keeps the object.
-            var removed = await generator.GenerateAsync(new MeshGenerationRequest { Image = prepared }, new MeshGenerationOptions { Resolution = 96 },
-                null, TestContext.Current.CancellationToken);
+            var removed = (await generator.GenerateAsync(MeshGenerationRequest.FromImage(prepared), new MeshGenerationOptions { Resolution = 96 },
+                null, TestContext.Current.CancellationToken)).Mesh;
             Assert.True(removed.VertexCount > 1000);
             await Assert.ThrowsAsync<ArgumentException>(() => generator.GenerateAsync(new MeshGenerationRequest { Prompt = "a chair" }, null, null,
                 TestContext.Current.CancellationToken));
@@ -151,7 +151,7 @@ public class TripoSrTests
     /// <summary>
     /// A photo with a textured background (TripoSR's <c>examples/captured.jpeg</c> at 768×1024 as <c>sharplight-photo/photo.png</c>), matted by BiRefNet
     /// (<c>~/models/vision/BiRefNet</c>, or the folder named by <c>SHARPLIGHT_TRIPOSR_MATTING</c>) through <see cref="ISemanticSegmenter"/> and rounded to
-    /// bytes as Studio's 3D page does, then generated with <see cref="MeshGenerationRequest.ForegroundAlpha"/>. The reference is TripoSR's run.py path
+    /// bytes as Studio's 3D page does, then generated with <see cref="MeshGenerationView.ForegroundAlpha"/>. The reference is TripoSR's run.py path
     /// fed the same cut-out: with <c>SHARPLIGHT_TRIPOSR_WRITE_CUTOUT=1</c> this test writes <c>matte.u8</c> and the RGBA <c>cutout.png</c> next to the
     /// photo, then <c>tools/triposr-reference.py SRC MODEL_DIR sharplight-photo/cutout.png sharplight-photo</c> writes the reference beside them.
     /// Skipped without the checkpoint, the matting model, the photo or its reference.
@@ -236,15 +236,15 @@ public class TripoSrTests
             Assert.True(rms < 2e-3, $"{backend}: triplanes rel rms {rms}");
 
             // End to end from the photo and this run's matte, as Studio chains them (on the GPU once more, timed without the graph compilation).
-            var request = new MeshGenerationRequest { Image = photo, ForegroundAlpha = alpha };
+            var request = MeshGenerationRequest.FromImage(photo, alpha);
             var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-            var mesh = await generator.GenerateAsync(request, null, null, TestContext.Current.CancellationToken);
+            var mesh = (await generator.GenerateAsync(request, null, null, TestContext.Current.CancellationToken)).Mesh;
             long first = stopwatch.ElapsedMilliseconds;
             string again = "";
             if (backend == "gpu")
             {
                 stopwatch.Restart();
-                mesh = await generator.GenerateAsync(request, null, null, TestContext.Current.CancellationToken);
+                mesh = (await generator.GenerateAsync(request, null, null, TestContext.Current.CancellationToken)).Mesh;
                 again = $", again {stopwatch.ElapsedMilliseconds} ms";
             }
 
@@ -263,8 +263,8 @@ public class TripoSrTests
         }
     }
 
-    // The matte as Studio's 3D page takes it (ThreeDPageViewModel.RemoveBackgroundAsync): SemanticSegmentation.Alpha rounded to bytes.
-    private static async Task<byte[]> Matte(string mattingDir, ImageInput photo)
+    // The matte as Studio's 3D page takes it (ThreeDPageViewModel.RemoveBackgroundAsync): SemanticSegmentationResult.Alpha rounded to bytes.
+    private static async Task<byte[]> Matte(string mattingDir, RgbImage photo)
     {
         using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = mattingDir, Devices = [Env.Vulkan() ?? Env.Cpu()] });
         using var segmenter = new TaskClientProvider([.. Env.TaskFactories()]).Create<ISemanticSegmenter>(model);

@@ -19,6 +19,9 @@ internal sealed class FakeImageGenerator : IImageGenerator
     /// <summary>The model defaults reported (a regular, guided model).</summary>
     public ImageGenerationDefaults Defaults { get; set; } = new(64, 64, 20, 7.5f, "euler");
 
+    /// <summary>What the model reports it accepts (a regular, guided model).</summary>
+    public ImageGenerationCapabilities Capabilities { get; set; } = new() { SupportsClassifierFreeGuidance = true };
+
     /// <summary>When set, the stream waits on it after the first step (until cancelled).</summary>
     public TaskCompletionSource? Gate { get; set; }
 
@@ -68,7 +71,7 @@ internal sealed class FakeImageGenerator : IImageGenerator
     {
     }
 
-    internal static ImageInput Gradient(int width, int height, int tint)
+    internal static RgbImage Gradient(int width, int height, int tint)
     {
         var rgb = new byte[3 * width * height];
         for (int y = 0; y < height; y++)
@@ -82,6 +85,6 @@ internal sealed class FakeImageGenerator : IImageGenerator
             }
         }
 
-        return new ImageInput(width, height, rgb);
+        return new RgbImage(width, height, rgb);
     }
 }

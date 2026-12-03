@@ -57,7 +57,7 @@ internal sealed class LayoutDetectorClient : IObjectDetector
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public Task<ObjectDetection> DetectAsync(ImageInput image, ObjectDetectionOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<ObjectDetectionResult> DetectAsync(RgbImage image, ObjectDetectionOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         image.Validate();
@@ -81,7 +81,7 @@ internal sealed class LayoutDetectorClient : IObjectDetector
                 for (int c = 0; c < _classes; c++)
                 {
                     float score = 1f / (1f + MathF.Exp(-logits[(q * _classes) + c]));
-                    if (score >= settings.ScoreThreshold)
+                    if (score >= (settings.ScoreThreshold ?? ObjectDetectionOptions.DefaultScoreThreshold))
                     {
                         found.Add((q, c, score));
                     }
@@ -89,9 +89,10 @@ internal sealed class LayoutDetectorClient : IObjectDetector
             }
 
             var sorted = found.OrderBy(f => ranks[f.Query]).ThenByDescending(f => f.Score).ToList();
-            if (settings.MaxDetections > 0 && sorted.Count > settings.MaxDetections)
+            int maxDetections = settings.MaxDetections ?? ObjectDetectionOptions.DefaultMaxDetections;
+            if (maxDetections > 0 && sorted.Count > maxDetections)
             {
-                sorted = sorted.GetRange(0, settings.MaxDetections);
+                sorted = sorted.GetRange(0, maxDetections);
             }
 
             float[]? embeddings = null;
@@ -112,7 +113,7 @@ internal sealed class LayoutDetectorClient : IObjectDetector
                 objects.Add(new DetectedObject(cls, cls < Labels.Count ? Labels[cls] : $"class {cls}", score, box, mask, objects.Count));
             }
 
-            return new ObjectDetection(objects);
+            return new ObjectDetectionResult(objects);
         }, cancellationToken);
     }
 
@@ -147,7 +148,7 @@ internal sealed class LayoutDetectorClient : IObjectDetector
     }
 
     // The query's mask logits on the prototype map (positive inside), carried to the pixels of the image inside the box by nearest sampling.
-    private SegmentMask BuildMask(ReadOnlySpan<float> embedding, float[] features, BoundingBox box, ImageInput image, float score)
+    private SegmentMask BuildMask(ReadOnlySpan<float> embedding, float[] features, BoundingBox box, RgbImage image, float score)
     {
         int cells = _side * _side;
         var logits = new float[cells];

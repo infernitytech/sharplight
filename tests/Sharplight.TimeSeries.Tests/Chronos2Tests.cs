@@ -18,7 +18,7 @@ public class Chronos2Tests
         using var forecaster = TimeSeriesModels.Client<ITimeSeriesForecaster>(model);
         Assert.True(forecaster.SupportsCovariates);
         Assert.Equal(8192, forecaster.ContextLength);
-        Assert.Equal(1024, forecaster.PredictionLength);
+        Assert.Equal(1024, forecaster.DefaultHorizon);
         Assert.Equal(21, forecaster.QuantileLevels.Count);
         foreach (var reference in TimeSeriesModels.MultivariateCases(Name))
         {
@@ -47,7 +47,7 @@ public class Chronos2Tests
         using var forecaster = TimeSeriesModels.Client<ITimeSeriesForecaster>(model);
         var history = TimeSeriesModels.Cases(Name)[0].History;
         var options = new TimeSeriesForecastOptions { Horizon = 40 };
-        var single = await forecaster.ForecastAsync(history, options, TestContext.Current.CancellationToken);
+        var single = await forecaster.ForecastSeriesAsync(history, options, TestContext.Current.CancellationToken);
         var request = await forecaster.ForecastAsync(TimeSeriesForecastRequest.Univariate(history), options, TestContext.Current.CancellationToken);
         Assert.Equal(single.Quantiles, request.Targets[0].Quantiles);
         Assert.Equal(single.Mean, request.Targets[0].Mean);
@@ -96,8 +96,8 @@ public class Chronos2Tests
         var a = cases[0].History;
         var b = a.Select(v => (2 * v) + 1).ToArray();
         var forecast = await forecaster.ForecastAsync(new TimeSeriesForecastRequest { Targets = [a, b] }, cancellationToken: token);
-        Assert.Equal((await forecaster.ForecastAsync(a, cancellationToken: token)).Quantiles, forecast.Targets[0].Quantiles);
-        Assert.Equal((await forecaster.ForecastAsync(b, cancellationToken: token)).Quantiles, forecast.Targets[1].Quantiles);
+        Assert.Equal((await forecaster.ForecastSeriesAsync(a, cancellationToken: token)).Quantiles, forecast.Targets[0].Quantiles);
+        Assert.Equal((await forecaster.ForecastSeriesAsync(b, cancellationToken: token)).Quantiles, forecast.Targets[1].Quantiles);
         await Assert.ThrowsAsync<NotSupportedException>(() => forecaster.ForecastAsync(new TimeSeriesForecastRequest
         {
             Targets = [a],

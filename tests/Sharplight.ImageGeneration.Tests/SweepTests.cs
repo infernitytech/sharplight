@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Sharplight.Imaging;
+using Sharplight.Vision;
 
 namespace Sharplight.ImageGeneration.Tests;
 
@@ -56,7 +57,7 @@ public sealed class SweepTests
             Height = size,
             Steps = index.GetProperty("steps").GetInt32(),
             GuidanceScale = index.GetProperty("guidance").GetSingle(),
-            Scheduler = index.GetProperty("sampler").GetString(),
+            Sampler = index.GetProperty("sampler").GetString(),
             InitialNoise = Tensor("noise"),
         };
         var request = new ImageGenerationRequest
@@ -66,7 +67,7 @@ public sealed class SweepTests
         };
         var result = await generator.GenerateAsync(request, options, TestContext.Current.CancellationToken);
         double seconds = stopwatch.Elapsed.TotalSeconds;
-        var expected = PlanarImage.FromPlanar(Tensor("image"), size, size, 0f, 1f);
+        var expected = RgbImage.FromPlanar(Tensor("image"), size, size, 0f, 1f);
         string output = Environment.GetEnvironmentVariable("SHARPLIGHT_SD_TEST_OUTPUT") ?? "";
         if (output.Length > 0)
         {

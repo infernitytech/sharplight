@@ -128,7 +128,9 @@ public class VggtTests
         }
     }
 
-    private static void Check(string backend, Case c, SceneReconstruction result)
+    private static MeshGenerationRequest RequestOf(IEnumerable<RgbImage> photos) => new() { Views = [.. photos.Select(p => new MeshGenerationView(p))] };
+
+    private static void Check(string backend, Case c, SceneReconstructionResult result)
     {
         int views = c.Views.Length;
         int pixels = c.Width * c.Height;
@@ -139,7 +141,7 @@ public class VggtTests
         var depthConf = c.Floats("depth_conf");
         var points = c.Floats("world_points");
         var pointsConf = c.Floats("world_points_conf");
-        float[] Gather(Func<ReconstructedView, float[]> pick) => [.. result.Views.SelectMany(pick)];
+        float[] Gather(Func<ReconstructedView, ReadOnlyMemory<float>> pick) => [.. result.Views.SelectMany(v => pick(v).ToArray())];
         var ourPose = Gather(v => v.Camera.PoseEncoding);
         var ourExtrinsic = Gather(v => v.Camera.Extrinsic);
         double maxPose = ourPose.Zip(pose).Max(p => Math.Abs(p.First - p.Second));
@@ -193,21 +195,25 @@ public class VggtTests
             // From the PNGs through the public API: the same views, the point map branch, every pixel kept.
             var photos = c.Info.GetProperty("images").EnumerateArray().Select(f => PngCodec.Read(Path.Combine(ReferenceDir, "images", f.GetString()!))).ToArray();
             var progress = new List<double>();
-            var scene = await reconstructor.ReconstructAsync(new MeshGenerationRequest { Images = photos },
-                new MeshGenerationOptions { PointSource = ReconstructionPointSource.PointMap, ConfidencePercentile = 0 }, new SyncProgress(progress.Add),
+            var scene = await reconstructor.ReconstructAsync(RequestOf(photos),
+                new SceneReconstructionOptions { PointSource = ReconstructionPointSource.PointMap, ConfidencePercentile = 0 }, new SyncProgress(progress.Add),
                 TestContext.Current.CancellationToken);
             Assert.Equal(2 * c.Width * c.Height, scene.PointCloud.VertexCount);
             Assert.Equal(1.0, progress[^1]);
-            var (_, _, rms) = Env.Compare([.. scene.Views.SelectMany(v => v.WorldPoints)], c.Floats("world_points"));
+            var (_, _, rms) = Env.Compare([.. scene.Views.SelectMany(v => v.WorldPoints.ToArray())], c.Floats("world_points"));
             Assert.True(rms < 1e-2, $"photos: world points rel rms {rms}");
             // The first camera is the world frame: identity rotation, zero translation.
             var first = scene.Views[0].Camera;
             Assert.True(first.Center.Length() < 1e-2f, $"first camera centre {first.Center}");
 
-            var mesh = await generator.GenerateAsync(new MeshGenerationRequest { Images = photos }, null, null, TestContext.Current.CancellationToken);
+            var mesh = (await generator.GenerateAsync(RequestOf(photos), null, null, TestContext.Current.CancellationToken)).Mesh;
             Assert.Equal(MeshOutputKind.PointCloud, mesh.Kind);
             string ply = Path.Combine(dir, "cloud.ply");
-            File.WriteAllBytes(ply, MeshFiles.ToPly(mesh));
+            using (var file = File.Create(ply))
+            {
+                MeshFiles.WritePly(mesh, file);
+            }
+
             var back = MeshFiles.ReadPly(File.ReadAllBytes(ply));
             Assert.Equal(mesh.VertexCount, back.VertexCount);
             await Assert.ThrowsAsync<ArgumentException>(() => generator.GenerateAsync(new MeshGenerationRequest(), null, null, TestContext.Current.CancellationToken));
@@ -255,7 +261,7 @@ public class VggtTests
                 var (_, _, _, frames) = MultiViewPreparation.PrepareWithFrames(photos, ViewFit.Crop, 518, 14);
                 var q = c.Floats("query_points");
                 var queries = Enumerable.Range(0, q.Length / 2).Select(i => frames[0].ToImage(new(q[2 * i], q[(2 * i) + 1]))).ToArray();
-                var request = new MeshGenerationRequest { Images = photos, TrackQueries = queries };
+                var request = RequestOf(photos) with { TrackQueries = queries };
                 var scene = await generator.ReconstructAsync(request, null, null, TestContext.Current.CancellationToken);
 
                 // Again, compiled: the time of a reconstruction with tracks.
@@ -297,7 +303,7 @@ public class VggtTests
 
     private const int VggtTrackQueries = Architectures.VggtAdapter.MaxTrackQueries;
 
-    private static void CheckTracks(string backend, Case c, SceneReconstruction scene, int queries, double featureRms)
+    private static void CheckTracks(string backend, Case c, SceneReconstructionResult scene, int queries, double featureRms)
     {
         int views = c.Views.Length;
         var track = c.Floats("track");

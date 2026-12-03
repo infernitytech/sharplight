@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Sharplight.Architectures;
-using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.Tasks;
 using Sharplight.Vision;
@@ -199,9 +198,9 @@ public sealed class TinyCogVideoXTests
         {
             Prompt = index.GetProperty("prompt").GetString()!,
             NegativePrompt = index.GetProperty("negative_prompt").GetString(),
-            Image = ImageToVideo(variant) ? new ImageInput(width, height, File.ReadAllBytes(Path.Combine(Root(variant), "reference", "image.rgb"))) : null,
+            Image = ImageToVideo(variant) ? new RgbImage(width, height, File.ReadAllBytes(Path.Combine(Root(variant), "reference", "image.rgb"))) : null,
         };
-        Assert.Equal(ImageToVideo(variant), generator.Defaults.RequiresImage);
+        Assert.Equal(ImageToVideo(variant), generator.Capabilities.RequiresImage);
         var options = configure(new VideoGenerationOptions
         {
             Width = width,
@@ -212,13 +211,13 @@ public sealed class TinyCogVideoXTests
             InitialNoise = Tensor(variant, "noise"),
         });
         var result = await generator.GenerateAsync(request, options, TestContext.Current.CancellationToken);
-        Assert.Equal(frames, result.Frames.Count);
+        Assert.Equal(frames, result.Video.Frames.Count);
         var expected = Tensor(variant, reference);
         int frameValues = 3 * width * height;
         for (int f = 0; f < frames; f++)
         {
-            var target = PlanarImage.FromPlanar(expected.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f);
-            double psnr = Env.Psnr(result.Frames[f].Rgb.AsArray(), target.Rgb.AsArray());
+            var target = RgbImage.FromPlanar(expected.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f);
+            double psnr = Env.Psnr(result.Video.Frames[f].Rgb.AsArray(), target.Rgb.AsArray());
             Assert.True(psnr > 40, $"CogVideoX {variant} {folder} on {device} against {reference}: frame {f} PSNR {psnr:F1} dB");
         }
     }

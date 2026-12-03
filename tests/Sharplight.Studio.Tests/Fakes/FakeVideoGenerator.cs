@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Sharplight.Tasks;
+using Sharplight.Video;
 using Sharplight.VideoGeneration;
 using Sharplight.Vision;
 
@@ -9,7 +10,10 @@ namespace Sharplight.Studio.Tests.Fakes;
 internal sealed class FakeVideoGenerator : IVideoGenerator
 {
     /// <summary>The defaults the model reports.</summary>
-    public VideoGenerationDefaults Defaults { get; set; } = new(64, 48, 9, 12, 4, 5f, "unipc", 16, 4, true, "blurry, static");
+    public VideoGenerationDefaults Defaults { get; set; } = new(64, 48, 9, 12, 4, 5f, "unipc", "blurry, static");
+
+    /// <summary>What the model reports it accepts.</summary>
+    public VideoGenerationCapabilities Capabilities { get; set; } = new() { SupportsImage = true, SizeMultiple = 16, FrameStep = 4 };
 
     /// <summary>The requests and options received.</summary>
     public List<(VideoGenerationRequest Request, VideoGenerationOptions Options)> Requests { get; } = [];
@@ -33,7 +37,7 @@ internal sealed class FakeVideoGenerator : IVideoGenerator
         {
             await Task.Yield();
             cancellationToken.ThrowIfCancellationRequested();
-            var preview = options.PreviewInterval > 0 && step % options.PreviewInterval == 0 ? new[] { Frame(8, 8, step) } : null;
+            var preview = options.PreviewInterval > 0 && step % options.PreviewInterval == 0 ? new VideoClip([Frame(8, 8, step)], 1) : null;
             yield return new VideoGenerationUpdate(VideoGenerationPhase.Denoising, step, steps, Preview: preview);
             if (step == 1 && Gate is { } gate)
             {
@@ -45,13 +49,14 @@ internal sealed class FakeVideoGenerator : IVideoGenerator
         int height = options.Height ?? Defaults.Height;
         int count = options.Frames ?? Defaults.Frames;
         var frames = Enumerable.Range(0, count).Select(i => Frame(width, height, i * 20)).ToList();
+        double fps = options.FramesPerSecond ?? Defaults.FramesPerSecond;
         for (int start = 0; start < count; start += 4)
         {
-            yield return new VideoGenerationUpdate(VideoGenerationPhase.Decoding, Math.Min(count, start + 4), count, Frames: frames.Skip(start).Take(4).ToList());
+            yield return new VideoGenerationUpdate(VideoGenerationPhase.Decoding, Math.Min(count, start + 4), count, Preview: new VideoClip(frames.Skip(start).Take(4).ToList(), fps));
         }
 
         long seed = options.Seed ?? 424242;
-        var result = new VideoGenerationResult(frames, options.FramesPerSecond ?? Defaults.FramesPerSecond, seed);
+        var result = new VideoGenerationResult(new VideoClip(frames, fps), seed);
         yield return new VideoGenerationUpdate(VideoGenerationPhase.Completed, steps, steps, result);
     }
 
@@ -61,5 +66,5 @@ internal sealed class FakeVideoGenerator : IVideoGenerator
     {
     }
 
-    private static ImageInput Frame(int width, int height, int tint) => FakeImageGenerator.Gradient(width, height, tint);
+    private static RgbImage Frame(int width, int height, int tint) => FakeImageGenerator.Gradient(width, height, tint);
 }

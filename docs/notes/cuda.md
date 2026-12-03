@@ -21,6 +21,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `TYPES=f8e4m3_b128` for FP8; `tab2.py` reads µs from the TFLOP/s column). Checked on 82 SMs (#898, §311): no f16 cell slower. The FP8 tensor-copy
   GEMM (`F8N_SK`) takes the same rule with a fixup of 2 + 2 × blocks per tile (`StreamKCost.FewerFixupPerBlock`; `SHARPLIGHT_STREAM_K_FEWER_FP8=0` off,
   fitted on 82 SMs only, 188 SMs: #903); there it moves narrow long-K products from 64-row tiles to 128-row stream-K tiles (`bench/results/s898/fp8model.py <sms>`).
+- CUDA FP4 prompt GEMM (`gemm_fp4_native.cu`, #1106, benchmarks §338): above 64 rows `F4_TMA` (persistent blocks, one copy warp, full / empty
+  mbarriers per stage, `SHARPLIGHT_NATIVE_FP4_TMA=0` for `cp.async`), bit-identical. Tensor maps take an optional sixth field `0` for unswizzled
+  boxes (`CudaTensorMapSpec.Swizzled`). Copy rules measured on the RTX 5090 (`bench/results/s1106/micro/`): TMA box rows of 16 / 32 / 80 bytes copy at
+  1.8 / 3.7 / 4.2 TB/s against 7.3 for 64-, 128- or 160-byte rows on 32-byte boundaries (keep boxes record-wide, never a separate 16-byte
+  scale box); `cp.async` of one 16-byte half of each 32-byte sector moves 1.9 TB/s of useful bytes against 7.0 for whole sectors. Without
+  performance counters (none on the agent machines), split a kernel's time with ablations: loads only (no MMA), MMA only (stale stages, no
+  waits), no stores; the FP4 GEMM at 2,048 rows had loads ≈ compute per stage, with only two 40 KB stages fitting in 99 KB.
 
 - CUDA C++ kernels (`.cu`): no `#if` between `extern "C"` and the entry's `{`, and no mention (comments included) of the dependent-launch wait
   instruction unless the kernel issues it: `NvrtcTranslator.WaitForPrevious` inserts the wait textually and a kernel without it races the previous
@@ -142,7 +149,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   store epilogue of the conv only the Add reads (`FoldConvEpilogues`, #573: mobilenetv2's Add(shortcut conv, project conv)), so its output writes `YS` too. The scaled form steps 64 K (`CL_SINGLE`) from 64-value reductions and splits K down to
   128 per part only for outputs of ≤ 3 · 2^16 values (#469, §249; `SHARPLIGHT_CONV_CL_SCALED_TBK=32|64` forces the step). `SHARPLIGHT_CONV_CL_MACROS` passes experiment macros to conv_cl.
 
-- Row norms whose readers take several norm rows as one row through a reshape (#1117, benchmarks §338: the per-head gated RmsNorm before
+- Row norms whose readers take several norm rows as one row through a reshape (#1117, benchmarks §341: the per-head gated RmsNorm before
   a gated DeltaNet's fp8 output projection, 128-value rows read as [T, heads · 128]) write the fp8 GEMM's E4M3 rows as parts of the reader
   row (`RowNormKernelSource.Fp8Output.Group`, `_copyRowGroups`; row-count guards scale by the group) and skip their f32 rows;
   `SHARPLIGHT_NORM_GROUPED_COPY=0` off, `GroupedNormCopyTests` checks it bit for bit against `quantize_fp8`. f16 copies are not grouped

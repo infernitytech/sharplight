@@ -9,6 +9,8 @@ namespace Sharplight.Hub;
 /// </summary>
 public sealed class ModelManifest
 {
+    private string _directory = "";
+
     /// <summary>Version of the manifest layout written by this library.</summary>
     public const int CurrentSchema = 1;
 
@@ -74,7 +76,14 @@ public sealed class ModelManifest
 
     /// <summary>The model's directory in the store (set when the manifest is read; not stored).</summary>
     [JsonIgnore]
-    public string Directory { get; set; } = "";
+    public string Directory
+    {
+        get => _directory;
+        init => _directory = value;
+    }
+
+    /// <summary>Sets <see cref="Directory"/> on a manifest read from disk (the store knows where it found it).</summary>
+    internal void AssignDirectory(string directory) => _directory = directory;
 
     /// <summary><c>owner/name:tag</c>, or <c>owner/name</c> for a single-variant repository.</summary>
     [JsonIgnore]

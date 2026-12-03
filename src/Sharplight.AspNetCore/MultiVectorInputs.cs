@@ -91,7 +91,7 @@ internal sealed class MultiVectorInputs
         {
             // Small files can decode to huge images, so a group holds at most one image limit's worth of pixels.
             var group = new List<int>();
-            var images = new List<ImageInput>();
+            var images = new List<RgbImage>();
             long pixels = 0;
             for (int i = 0; i < _items.Count; i++)
             {
@@ -168,12 +168,11 @@ internal sealed class MultiVectorInputs
         return OpenAiApi.ParseImageUrl(image.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ? image : "data:," + image)!.Bytes.ToArray();
     }
 
-    private static ImageInput Decode(byte[] encoded, long maxPixels, int index)
+    private static RgbImage Decode(byte[] encoded, long maxPixels, int index)
     {
         try
         {
-            var image = ImageCodec.Decode(encoded, ImagePixelFormat.Rgb, maxPixels);
-            return new ImageInput(image.Width, image.Height, image.Pixels);
+            return ImageCodec.Decode(encoded, maxPixels);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {

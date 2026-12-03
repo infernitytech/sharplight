@@ -60,7 +60,7 @@ public class GotOcr2Tests
         Assert.False(p.Sam.Newlines);
         var rgb = new byte[3 * width * height];
         new Random(1).NextBytes(rgb);
-        var image = ViewPreprocessor.Process(p, new ImageInput(width, height, rgb));
+        var image = ViewPreprocessor.Process(p, new RgbImage(width, height, rgb));
         Assert.Equal(0, image.TileColumns * image.TileRows);
         Assert.Equal(256, image.TokenCount);
         Assert.Equal(3 * 1024 * 1024, image.Patches.Length);
@@ -173,11 +173,11 @@ public class GotOcr2Tests
         var image = PngCodec.Read(Path.Combine(Dir, "sharplight-sample.png"));
         using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Dir, Devices = [slot], ContextLength = 1024 }, TestContext.Current.CancellationToken);
         using var recognizer = new TaskClientProvider([.. Env.TaskFactories()]).Create<ITextRecognizer>(model);
-        Assert.Equal(["text", "format"], recognizer.Tasks);
+        Assert.Equal(["text", "format"], recognizer.Modes);
         var options = new TextRecognitionOptions { MaxTokens = 160 };
         var plain = await recognizer.RecognizeAsync(image, options, TestContext.Current.CancellationToken);
         Assert.Equal(tasks.GetProperty("text").GetProperty("text").GetString()!.Trim(), plain.Text);
-        var formatted = await recognizer.RecognizeAsync(image, options with { Task = "format" }, TestContext.Current.CancellationToken);
+        var formatted = await recognizer.RecognizeAsync(image, options with { Mode = "format" }, TestContext.Current.CancellationToken);
         Assert.Equal(tasks.GetProperty("format").GetProperty("text").GetString()!.Trim(), formatted.Text);
     }
 }

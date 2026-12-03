@@ -1,4 +1,5 @@
 using Sharplight.Embeddings;
+using Sharplight.ImageCodecs;
 using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
@@ -176,7 +177,7 @@ public sealed class SearchRetrievalModelTests
         Assert.Equal("3 documents, 3 passages, fake-colbert (token vectors)", other.IndexSummary);
 
         static void Page(string path, byte topic, int width = 8)
-            => File.WriteAllBytes(path, PngCodec.Encode(new ImageInput(width, 2, Enumerable.Repeat(topic, width * 2 * 3).ToArray())));
+            => File.WriteAllBytes(path, PngCodec.Encode(new RgbImage(width, 2, Enumerable.Repeat(topic, width * 2 * 3).ToArray())));
     }
 
     [Fact]
@@ -186,7 +187,7 @@ public sealed class SearchRetrievalModelTests
         services.Runtime.Add(new FakeModel("fake-colpali") { Kind = ModelKinds.MultiVectorEmbedding, Clients = { [typeof(IMultiVectorEmbedder)] = new FakeVisualDocumentEmbedder() } });
         string folder = Documents(services);
         string scan = Path.Combine(folder, "scan.png");
-        byte[] png = PngCodec.Encode(new ImageInput(8, 2, Enumerable.Repeat((byte)5, 8 * 2 * 3).ToArray()));
+        byte[] png = PngCodec.Encode(new RgbImage(8, 2, Enumerable.Repeat((byte)5, 8 * 2 * 3).ToArray()));
         File.WriteAllBytes(scan, png);
         var page = new SearchPageViewModel(services.Services, new FakeNavigator());
         await page.ActivateAsync();
@@ -204,7 +205,7 @@ public sealed class SearchRetrievalModelTests
         Assert.Empty(vision.Messages[0].Images);
         var image = Assert.Single(vision.Messages[^1].Images);
         Assert.Equal("image/png", image.MediaType);
-        Assert.Equal(PngCodec.Decode(png).Rgb, PngCodec.Decode(image.Data).Rgb);
+        Assert.Equal(ImageCodec.Decode(png).Rgb, ImageCodec.Decode(image.Data).Rgb);
         Assert.Contains("[1] scan.png\n(a page image: attached image 1)\n\n[2] ", vision.Messages[^1].Text, StringComparison.Ordinal);
         Assert.Contains("attached", vision.Messages[0].Text, StringComparison.Ordinal);
         Assert.Equal("1", page.History.Items[0].Record.Metadata["page images read"]);

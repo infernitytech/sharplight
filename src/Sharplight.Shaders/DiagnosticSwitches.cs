@@ -738,7 +738,8 @@ internal static class DiagnosticSwitches
     public static int GemmTileGroup { get; } = int.Parse(Read("SHARPLIGHT_GEMM_GROUP") ?? "16", CultureInfo.InvariantCulture);
 
     /// <summary>
-    /// Extra macros for the tensor-core GEMM kernels (<c>SHARPLIGHT_GEMM_MACROS=NAME=value,NAME=value</c>), for kernel experiments.
+    /// Extra macros for the tensor-core GEMM kernels and the grouped expert GEMM <c>moe_gemm_cm</c> (<c>SHARPLIGHT_GEMM_MACROS=NAME=value,NAME=value</c>,
+    /// e.g. <c>MOE_LAYOUT=0</c>), for kernel experiments.
     /// </summary>
     public static IReadOnlyDictionary<string, string> GemmExtraMacros { get; } = (Read("SHARPLIGHT_GEMM_MACROS") ?? "")
         .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
@@ -1137,6 +1138,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static int DeltaChunkPrepHeads { get; } = int.Parse(Read("SHARPLIGHT_DELTA_CHUNK_PREP_HEADS") ?? "0", CultureInfo.InvariantCulture);
 
+    /// <summary>
+    /// The CUDA row form of the chunked gated delta rule's state pass (<c>delta_chunk_rows.cu</c>, #1116; <c>SHARPLIGHT_DELTA_CHUNK_ROWS</c>):
+    /// unset = chosen by the lowering, 0 = off (<c>delta_chunk_state</c> only), 2 / 4 / 8 = always, with that many warps per block.
+    /// </summary>
+    public static int? DeltaChunkRows { get; } = FeatureToggles.ReadInt("SHARPLIGHT_DELTA_CHUNK_ROWS");
+
     /// <summary>Threads per workgroup (128 or 256) of the sequential pass of the chunked delta rule (0 = by column block).</summary>
     public static int DeltaChunkThreads { get; } = int.Parse(Read("SHARPLIGHT_DELTA_CHUNK_THREADS") ?? "0", CultureInfo.CurrentCulture);
 
@@ -1475,6 +1482,13 @@ internal static class DiagnosticSwitches
 
     /// <summary><c>SHARPLIGHT_NATIVE_FP4=0</c>: keep NVFP4 matmuls off the FP4 GEMM (<c>gemm_fp4_native.cu</c>) where the device has <c>block_scaled_fp4</c>.</summary>
     public static bool NativeFp4 { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_TMA=0</c> keeps the prompt tiles (above 64 rows) of the FP4 GEMM on per-thread asynchronous copies where the
+    /// device has <c>tensor_copies</c> (default: tensor copies by a copy warp and persistent blocks, <c>F4_TMA</c> of gemm_fp4_native.cu; the
+    /// same results bit for bit).
+    /// </summary>
+    public static bool NativeFp4Tma { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_TMA");
 
     /// <summary><c>SHARPLIGHT_NATIVE_FP4_MOE=0</c>: keep NVFP4 expert products off the grouped FP4 GEMM (the dense ones keep it).</summary>
     public static bool NativeFp4Moe { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_MOE");

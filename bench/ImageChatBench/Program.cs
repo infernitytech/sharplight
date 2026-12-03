@@ -14,6 +14,7 @@ using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight;
 using Sharplight.Bench;
+using Sharplight.ImageCodecs;
 using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
@@ -62,9 +63,9 @@ using var vision = model.CreateVisionEncoder();
 var template = new ChatTemplate(model.ChatTemplate!, "", "");
 string prompt = template.Render([new ChatMessage("user", Parts: [ChatContentPart.Image(), ChatContentPart.FromText(question)])], addGenerationPrompt: true,
     new Dictionary<string, object?> { ["enable_thinking"] = false });
-var baseImage = Opt("--image") is { } png ? PngCodec.Read(png) : null;
+var baseImage = Opt("--image") is { } png ? ImageCodec.Read(png) : null;
 var images = Enumerable.Range(0, streams).Select(i => same ? Image(0) : Image(i)).ToList();
-Console.WriteLine($"{Path.GetFileName(argv[0])}: {streams} streams x {tokens} tokens, image {images[0].Width}x{images[0].Height} -> {vision.Preprocess(images[0]).TokenCount} rows, "
+Console.WriteLine($"{Path.GetFileName(argv[0])}: {streams} streams x {tokens} tokens, image {images[0].Width}x{images[0].Height} -> {vision.Encode(images[0]).Length / vision.EmbeddingSize} rows, "
     + $"prompt {prompt.Length} chars, device {device.Info.Name}");
 
 foreach (var mode in modes)
@@ -79,7 +80,7 @@ foreach (var mode in modes)
     }
 }
 
-ImageInput Image(int i)
+RgbImage Image(int i)
 {
     if (baseImage is not null)
     {
@@ -101,10 +102,10 @@ ImageInput Image(int i)
         }
     }
 
-    return new ImageInput(Side, Side, rgb);
+    return new RgbImage(Side, Side, rgb);
 }
 
-static ImageInput Shift(ImageInput image, int by)
+static RgbImage Shift(RgbImage image, int by)
 {
     var rgb = new byte[image.Rgb.Length];
     for (int k = 0; k < rgb.Length; k++)
@@ -112,7 +113,7 @@ static ImageInput Shift(ImageInput image, int by)
         rgb[k] = (byte)(image.Rgb.Span[k] ^ (by * 37));
     }
 
-    return new ImageInput(image.Width, image.Height, rgb);
+    return new RgbImage(image.Width, image.Height, rgb);
 }
 
 void RunSingle()

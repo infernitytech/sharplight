@@ -81,22 +81,21 @@ public sealed class FluxDevControlNetTests
         int height = index.GetProperty("height").GetInt32();
         using var model = Load(slot!);
         using var generator = Env.Clients.Create<IImageGenerator>(model);
-        Assert.True(generator.Defaults.ControlNet);
+        Assert.True(generator.Capabilities.SupportsControl);
         var result = await generator.GenerateAsync(new ImageGenerationRequest
         {
             Prompt = index.GetProperty("prompt").GetString()!,
-            ControlImage = PngCodec.Read(Path.Combine(Reference, "control.png")),
+            Controls = [new ControlCondition(PngCodec.Read(Path.Combine(Reference, "control.png"))) { Scale = index.GetProperty("scale").GetSingle() }],
         }, new ImageGenerationOptions
         {
             Steps = index.GetProperty("steps").GetInt32(),
             GuidanceScale = index.GetProperty("guidance").GetSingle(),
-            ControlScale = index.GetProperty("scale").GetSingle(),
             InitialNoise = Tensor("noise"),
         }, TestContext.Current.CancellationToken);
         Assert.Equal(width, result.Images[0].Width);
         Assert.Equal(height, result.Images[0].Height);
-        var expected = PlanarImage.FromPlanar(Tensor("image"), width, height, 0f, 1f);
-        var uncontrolled = PlanarImage.FromPlanar(Tensor("image_base"), width, height, 0f, 1f);
+        var expected = RgbImage.FromPlanar(Tensor("image"), width, height, 0f, 1f);
+        var uncontrolled = RgbImage.FromPlanar(Tensor("image_base"), width, height, 0f, 1f);
         string output = Environment.GetEnvironmentVariable("SHARPLIGHT_SD_TEST_OUTPUT") ?? "";
         if (output.Length > 0)
         {

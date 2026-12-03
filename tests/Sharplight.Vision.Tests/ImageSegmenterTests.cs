@@ -38,7 +38,7 @@ public class ImageSegmenterTests
         {
             using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(name), Devices = [slot] });
             Assert.Equal("image-segmentation", model.Description.Kind);
-            using var segmenter = new TaskClientProvider([.. Env.TaskFactories()]).Create<IImageSegmenter>(model);
+            using var segmenter = new TaskClientProvider([.. Env.TaskFactories()]).Create<IPromptableSegmenter>(model);
             var encoded = await segmenter.EncodeImageAsync(image, TestContext.Current.CancellationToken);
             foreach (var expected in reference.GetProperty("prompts").EnumerateArray())
             {
@@ -49,7 +49,7 @@ public class ImageSegmenterTests
                 Assert.Equal(masks.Length, result.Masks.Count);
                 for (int i = 0; i < masks.Length; i++)
                 {
-                    double iou = Iou(result.Masks[i].Pixels, masks[i]);
+                    double iou = Iou(result.Masks[i].Pixels.Span, masks[i]);
                     TestContext.Current.SendDiagnosticMessage($"{name} {backend} {expected.GetProperty("name").GetString()} mask {i}: IoU {iou:f4}, score {result.Masks[i].Score:f4} vs {scores[i]:f4}");
                     Assert.True(iou > 0.98, $"{backend} {expected.GetProperty("name").GetString()} mask {i}: IoU {iou}");
                     Assert.True(Math.Abs(result.Masks[i].Score - scores[i]) < 0.02, $"{backend}: score {result.Masks[i].Score} vs {scores[i]}");
@@ -73,7 +73,7 @@ public class ImageSegmenterTests
 
         var image = PngCodec.Read(Path.Combine(Model(Name), "sharplight-sample.png"));
         using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(Name), Devices = [Env.Cpu()] });
-        using var segmenter = new TaskClientProvider([.. Env.TaskFactories()]).Create<IImageSegmenter>(model);
+        using var segmenter = new TaskClientProvider([.. Env.TaskFactories()]).Create<IPromptableSegmenter>(model);
         var result = await segmenter.SegmentAsync(image, SegmentationPrompt.FromPoint(450, 200), null, TestContext.Current.CancellationToken);
         Assert.Equal(3, result.Masks.Count);
         Assert.All(result.Masks, m => Assert.True(m.Area > 1000));
@@ -105,7 +105,7 @@ public class ImageSegmenterTests
         return bits;
     }
 
-    private static double Iou(bool[] a, bool[] b)
+    private static double Iou(ReadOnlySpan<bool> a, bool[] b)
     {
         int inter = 0;
         int union = 0;

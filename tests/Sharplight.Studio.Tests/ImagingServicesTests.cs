@@ -1,4 +1,5 @@
 using Sharplight.Hosting.Loaders;
+using Sharplight.ImageCodecs;
 using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
@@ -22,7 +23,7 @@ public sealed class ImagingServicesTests
         var text = PngMetadata.Read(tagged);
         Assert.Equal("a lighthouse", text["Prompt"]);
         Assert.Equal("Größe: 3 – ünïcode ✓", text["Note"]);
-        Assert.Equal(image.Rgb, PngCodec.Decode(tagged).Rgb);
+        Assert.Equal(image.Rgb, ImageCodec.Decode(tagged).Rgb);
         Assert.Empty(PngMetadata.Read(png));
         Assert.Throws<InvalidDataException>(() => PngMetadata.Embed([1, 2, 3], []));
     }
@@ -55,7 +56,7 @@ public sealed class ImagingServicesTests
     [Fact]
     public void Annotator_DrawsBoxesInTheClassColor_WithoutTouchingTheOriginal()
     {
-        var image = new ImageInput(40, 30, new byte[40 * 30 * 3]);
+        var image = new RgbImage(40, 30, new byte[40 * 30 * 3]);
         var annotator = new ImageAnnotator(image);
         annotator.DrawBox(new BoundingBox(5, 10, 30, 25), 0, "cat 93%");
         var drawn = annotator.ToImage();

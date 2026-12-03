@@ -6,12 +6,12 @@ using Sharplight.Tasks;
 namespace Sharplight.Vision;
 
 /// <summary>
-/// The built-in <see cref="IImageSegmenter"/> over the promptable segmentation contract: <see cref="WellKnown.SegmentEncodeGraph"/> (image stage) and
+/// The built-in <see cref="IPromptableSegmenter"/> over the promptable segmentation contract: <see cref="WellKnown.SegmentEncodeGraph"/> (image stage) and
 /// <see cref="WellKnown.SegmentDecodeGraph"/> (prompt stage), a <see cref="ModelComponentRoles.FeatureExtractor"/> with the <see cref="ImageProcessorConfig"/>.
 /// The candidate masks are the decoder's low-resolution logits, resampled bilinearly (through the model input size, as the reference does) to the
 /// image and thresholded at 0. Which model produced the graphs is irrelevant here.
 /// </summary>
-internal sealed class ImageSegmenterClient : IImageSegmenter
+internal sealed class ImageSegmenterClient : IPromptableSegmenter
 {
     // The stability thresholds of the single-mask choice (SAM 2's dynamic multimask output).
     private const float StabilityDelta = 0.05f;
@@ -59,7 +59,7 @@ internal sealed class ImageSegmenterClient : IImageSegmenter
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public Task<SegmentationImage> EncodeImageAsync(ImageInput image, CancellationToken cancellationToken = default)
+    public Task<SegmentationImage> EncodeImageAsync(RgbImage image, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         image.Validate();
@@ -77,7 +77,7 @@ internal sealed class ImageSegmenterClient : IImageSegmenter
         }, cancellationToken);
     }
 
-    public Task<ImageSegmentation> SegmentAsync(SegmentationImage image, SegmentationPrompt prompt, ImageSegmentationOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<ImageSegmentationResult> SegmentAsync(SegmentationImage image, SegmentationPrompt prompt, ImageSegmentationOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         ArgumentNullException.ThrowIfNull(prompt);
@@ -113,7 +113,7 @@ internal sealed class ImageSegmenterClient : IImageSegmenter
         _decoder.Dispose();
     }
 
-    private ImageSegmentation Decode(SegmentationImage image, SegmentationPrompt prompt, ImageSegmentationOptions options)
+    private ImageSegmentationResult Decode(SegmentationImage image, SegmentationPrompt prompt, ImageSegmentationOptions options)
     {
         float sx = (float)_inputSize / image.Width;
         float sy = (float)_inputSize / image.Height;
@@ -160,7 +160,7 @@ internal sealed class ImageSegmenterClient : IImageSegmenter
             masks.Add(ToMask(logits.AsSpan(row * plane, plane).ToArray(), scores[row], image.Width, image.Height));
         }
 
-        return new ImageSegmentation(masks, objectScore[0]);
+        return new ImageSegmentationResult(masks, objectScore[0]);
     }
 
     // The single-mask candidate (row 0) when its mask is stable, else the multi-mask candidate with the highest predicted IoU.

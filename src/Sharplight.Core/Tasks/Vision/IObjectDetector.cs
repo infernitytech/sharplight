@@ -15,5 +15,5 @@ public interface IObjectDetector : ITaskClient
     /// <param name="image">The image, any size.</param>
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Cancels the request before it runs.</param>
-    public Task<ObjectDetection> DetectAsync(ImageInput image, ObjectDetectionOptions? options = null, CancellationToken cancellationToken = default);
+    public Task<ObjectDetectionResult> DetectAsync(RgbImage image, ObjectDetectionOptions? options = null, CancellationToken cancellationToken = default);
 }

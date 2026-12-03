@@ -25,17 +25,17 @@ namespace Sharplight.Studio.ViewModels.ThreeD;
 /// point cloud it returns is shown in an orbit viewer (<see cref="MeshViewer"/>) and exported as glTF, OBJ or PLY. Built from the shared inference blocks (picker,
 /// parameters, queue, history, outputs); every run keeps <c>mesh.ply</c> (restored by the history), <c>mesh.glb</c> and a <c>preview.png</c> for the gallery.
 /// With <c>Remove background</c> on and a resident matting model (BiRefNet / RMBG-2.0, kind <c>image-segmentation-semantic</c>) chosen in
-/// <see cref="BackgroundModels"/>, the page runs that model first and hands its matte to the generator (<see cref="MeshGenerationRequest.ForegroundAlpha"/>);
+/// <see cref="BackgroundModels"/>, the page runs that model first and hands its matte to the generator (<see cref="MeshGenerationView.ForegroundAlpha"/>);
 /// the run then also keeps the cut-out as <c>cutout.png</c>. An input file that is already cut out (an RGBA PNG / WebP whose alpha is not all-opaque,
 /// <see cref="ImageInputViewModel.Alpha"/>) is its own matte: with <c>Remove background</c> on its alpha goes to the generator and no background model runs,
 /// as TripoSR's <c>run.py</c> skips rembg for such files. Without either the generator's own (heuristic) background removal applies.
-/// Multi-view reconstruction models (VGGT, <see cref="MeshGeneratorCapabilities.MaxImages"/> &gt; 1) take further views of the scene (<see cref="ExtraViews"/>, added
+/// Multi-view reconstruction models (VGGT, <see cref="MeshGenerationCapabilities.MaxImages"/> &gt; 1) take further views of the scene (<see cref="ExtraViews"/>, added
 /// with <c>Add views…</c> or dropped one by one): the main image is the first view and sets the world frame, and their settings (confidence share, point
 /// source, fit) replace the mesh settings; the point cloud they return is shown like a mesh. Multi-view shape models (Hunyuan3D-2mv: a triangle mesh, no
 /// <see cref="ISceneReconstructor"/>) take the further views as the object's other sides in the order front (the main image), left, back, right
-/// (<see cref="MeshGenerationRequest.Sides"/>), keep the mesh settings and use each view file's own transparency as its cut-out
-/// (<see cref="MeshGenerationRequest.ForegroundAlphas"/>); the background model is for single-image runs.
-/// Reconstruction models with a tracking head (VGGT, <see cref="MeshGeneratorCapabilities.MaxTrackQueries"/> &gt; 0) also follow points: the user clicks them on the
+/// (<see cref="MeshGenerationView.Side"/>), keep the mesh settings and use each view file's own transparency as its cut-out
+/// (<see cref="MeshGenerationView.ForegroundAlpha"/>); the background model is for single-image runs.
+/// Reconstruction models with a tracking head (VGGT, <see cref="MeshGenerationCapabilities.MaxTrackQueries"/> &gt; 0) also follow points: the user clicks them on the
 /// first view (<see cref="PlaceTrackPoint"/>, or a grid), the run sends them as <see cref="MeshGenerationRequest.TrackQueries"/> through
 /// <see cref="ISceneReconstructor.ReconstructAsync"/>, and every view shows where each point landed (<see cref="TrackViews"/>: faded where the model thinks
 /// it hidden, dashed where it is unsure); the viewer marks the points in the scene (<see cref="SceneMarkers"/>).
@@ -60,7 +60,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
     private const int PreviewSize = 320;
     private static readonly string[] s_diffusionKeys = ["steps", "guidance", "seed"];
 
-    // The page's defaults, for models that give none of their own (MeshGeneratorCapabilities.DefaultSteps …).
+    // The page's defaults, for models that give none of their own (<see cref="MeshGenerationDefaults"/> …).
     private const int DefaultSteps = 30;
     private const double DefaultGuidance = 5;
     private const int DefaultResolution = 256;
@@ -76,9 +76,9 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
 
     private static readonly int[] s_trackGridSides = [3, 4, 6, 8, 12, 16];
 
-    private MeshGeneratorCapabilities? _capabilities;
+    private MeshGenerationCapabilities? _capabilities;
     private readonly List<Vector2> _trackQueries = [];
-    private ImageInput? _trackImage;   // the first view the queries were placed on
+    private RgbImage? _trackImage;   // the first view the queries were placed on
 
     /// <param name="services">The services.</param>
     /// <param name="navigator">Moves to the library and Discover.</param>
@@ -396,14 +396,14 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
                 }
 
                 _capabilities = capabilities;
-                AcceptsImage = capabilities.AcceptsImage;
-                AcceptsPrompt = capabilities.AcceptsPrompt;
+                AcceptsImage = capabilities.SupportsImage;
+                AcceptsPrompt = capabilities.SupportsPrompt;
                 MaxImages = Math.Max(1, capabilities.MaxImages);
                 ReconstructsScene = AcceptsViews && reconstructs;
                 MaxTrackQueries = ReconstructsScene && lease.Client is ISceneReconstructor ? Math.Max(0, capabilities.MaxTrackQueries) : 0;
                 foreach (string key in s_diffusionKeys)
                 {
-                    Panel.SetVisible(key, capabilities.Denoises);
+                    Panel.SetVisible(key, capabilities.SupportsDenoising);
                 }
 
                 foreach (string key in s_meshKeys)
@@ -416,7 +416,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
                     Panel.SetVisible(key, ReconstructsScene);
                 }
 
-                string input = (capabilities.AcceptsImage, capabilities.AcceptsPrompt) switch
+                string input = (capabilities.SupportsImage, capabilities.SupportsPrompt) switch
                 {
                     (true, true) => "image and prompt",
                     (false, true) => "prompt",
@@ -425,7 +425,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
                     _ => "image",
                 };
                 ModelInfo = $"{input} to {(capabilities.Output == MeshOutputKind.PointCloud ? "point cloud" : "mesh")}";
-                ApplyModelDefaults(capabilities);
+                ApplyModelDefaults(lease.Client.Defaults);
                 OnInputChanged();
             });
         }
@@ -436,12 +436,12 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
     }
 
     /// <summary>
-    /// Takes the model's own steps, guidance and grid resolution (<see cref="MeshGeneratorCapabilities.DefaultSteps"/> …, the page's defaults where it gives none) as
+    /// Takes the model's own steps, guidance and grid resolution (<see cref="MeshGenerationDefaults.Steps"/> …, the page's defaults where it gives none) as
     /// the defaults of the parameters and fits the built-in presets to them. A value still at the old default follows; a value the user changed stays.
     /// </summary>
-    private void ApplyModelDefaults(MeshGeneratorCapabilities capabilities)
+    private void ApplyModelDefaults(MeshGenerationDefaults defaults)
     {
-        var (steps, guidance, resolution) = ModelDefaults(capabilities);
+        var (steps, guidance, resolution) = ModelDefaults(defaults);
         var detail = Panel.Parameters.OfType<ChoiceParameterViewModel>().Single(parameter => parameter.Key == "resolution");
         string detailValue = resolution.ToString(CultureInfo.InvariantCulture);
         // The fixed grids plus the model's own when it is not one of them; a grid an earlier model added stays while the user keeps it chosen.
@@ -460,10 +460,10 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
             .OrderBy(choice => int.Parse(choice.Value, CultureInfo.InvariantCulture))];
 
     /// <summary>The steps, guidance and grid resolution a model asks for, the page's defaults where it gives none (clamped to the ranges of the parameters).</summary>
-    internal static (int Steps, double Guidance, int Resolution) ModelDefaults(MeshGeneratorCapabilities capabilities)
-        => (Math.Clamp(capabilities.DefaultSteps ?? DefaultSteps, MinSteps, MaxSteps),
-            Math.Clamp(capabilities.DefaultGuidanceScale is { } g && float.IsFinite(g) ? Math.Round(g * 2) / 2 : DefaultGuidance, MinGuidance, MaxGuidance),
-            capabilities.DefaultResolution is > 0 and var r ? r : DefaultResolution);
+    internal static (int Steps, double Guidance, int Resolution) ModelDefaults(MeshGenerationDefaults defaults)
+        => (Math.Clamp(defaults.Steps ?? DefaultSteps, MinSteps, MaxSteps),
+            Math.Clamp(defaults.GuidanceScale is { } g && float.IsFinite(g) ? Math.Round(g * 2) / 2 : DefaultGuidance, MinGuidance, MaxGuidance),
+            defaults.Resolution is > 0 and var r ? r : DefaultResolution);
 
     /// <summary>Draft, Default and Fine around the model's defaults: half and 5/3 of its steps, the next coarser and finer grid.</summary>
     private static ParameterPreset[] Presets(int steps, double guidance, int resolution, IReadOnlyList<ParameterChoice> resolutions)
@@ -513,21 +513,32 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
 
         Panel.Persist();
         Notice = "";
-        var request = new MeshGenerationRequest { Image = image, Prompt = prompt.Length > 0 ? prompt : null, ForegroundAlpha = fileAlpha };
+        var request = new MeshGenerationRequest
+        {
+            Views = image is null ? [] : [new MeshGenerationView(image, fileAlpha)],
+            Prompt = prompt.Length > 0 ? prompt : null,
+        };
         TrackViewSource[]? trackViews = null;
         if (image is not null && AcceptsViews)
         {
             var extra = ExtraViews.Where(v => v.Image is not null).ToList();
             if (extra.Count > 0)
             {
-                request = request with { Images = [image, .. extra.Select(v => v.Image!)], ForegroundAlpha = null };
-                if (!ReconstructsScene)
+                if (ReconstructsScene)
+                {
+                    request = request with { Views = [new MeshGenerationView(image), .. extra.Select(v => new MeshGenerationView(v.Image!))] };
+                }
+                else
                 {
                     // The object's sides in order, each view's own transparency as its cut-out.
+                    bool cutOut = options.RemoveBackground == true;
                     request = request with
                     {
-                        Sides = [.. Enum.GetValues<ObjectSide>().Take(extra.Count + 1)],
-                        ForegroundAlphas = options.RemoveBackground == true ? [fileAlpha, .. extra.Select(v => v.Alpha)] : null,
+                        Views =
+                        [
+                            new MeshGenerationView(image, cutOut ? fileAlpha : null, ObjectSide.Front),
+                            .. extra.Select((v, i) => new MeshGenerationView(v.Image!, cutOut ? v.Alpha : null, (ObjectSide)(i + 1))),
+                        ],
                     };
                 }
 
@@ -564,15 +575,15 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
         byte[]? cutout = null;
         try
         {
-            if (request.ForegroundAlpha is { } fileAlpha && request.Image is { } cut)
+            if (request.Views is [{ ForegroundAlpha.IsEmpty: false } cutView])
             {
                 backgroundNote = FileAlphaNote;
-                cutout = PngCodec.EncodeRgba(cut, fileAlpha, System.IO.Compression.CompressionLevel.Fastest);
+                cutout = PngCodec.EncodeRgba(cutView.Image, cutView.ForegroundAlpha.ToArray(), System.IO.Compression.CompressionLevel.Fastest);
             }
-            else if (remover is not null && request.Image is { } image)
+            else if (remover is not null && request.Views is [{ } single])
             {
                 context.Report(null, "Removing the background");
-                (request, cutout, backgroundNote) = await RemoveBackgroundAsync(remover, request, image, context.CancellationToken).ConfigureAwait(false);
+                (request, cutout, backgroundNote) = await RemoveBackgroundAsync(remover, request, single.Image, context.CancellationToken).ConfigureAwait(false);
             }
 
             context.Report(null, "Loading the model");
@@ -582,18 +593,18 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
             if (trackViews is not null && request.TrackQueries is { Count: > 0 } && lease.Client is ISceneReconstructor reconstructor)
             {
                 // The tracks come with the reconstruction (VGGT's tracking head); the point cloud is the same GenerateAsync returns.
-                var scene = await reconstructor.ReconstructAsync(request, options, progress, context.CancellationToken).ConfigureAwait(false);
+                var scene = await reconstructor.ReconstructAsync(request, options.Reconstruction, progress, context.CancellationToken).ConfigureAwait(false);
                 mesh = scene.PointCloud.WithNormals();
                 if (scene.Tracks is { } tracks)
                 {
                     tracked = [.. tracks.Take(trackViews.Length).Select((track, v) => new TrackViewViewModel(trackViews[v].Title, trackViews[v].Preview,
                         trackViews[v].Width, trackViews[v].Height, TrackDrawing.Markers(track), TrackDrawing.Summarize(track)))];
-                    sceneMarkers = TrackDrawing.ScenePoints(scene, options.PointSource ?? ReconstructionPointSource.DepthAndCameras);
+                    sceneMarkers = TrackDrawing.ScenePoints(scene, options.Reconstruction?.PointSource ?? ReconstructionPointSource.DepthAndCameras);
                 }
             }
             else
             {
-                mesh = (await lease.Client.GenerateAsync(request, options, progress, context.CancellationToken).ConfigureAwait(false)).WithNormals();
+                mesh = (await lease.Client.GenerateAsync(request, options, progress, context.CancellationToken).ConfigureAwait(false)).Mesh.WithNormals();
             }
         }
         catch (OperationCanceledException)
@@ -625,8 +636,8 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
             files = new Dictionary<string, byte[]>
             {
                 [PreviewName] = RenderPreview(mesh),
-                [GlbName] = MeshFiles.ToGlb(mesh),
-                [PlyName] = MeshFiles.ToPly(mesh),
+                [GlbName] = Export(mesh, MeshFiles.WriteGlb),
+                [PlyName] = Export(mesh, MeshFiles.WritePly),
             };
             if (cutout is not null)
             {
@@ -674,14 +685,14 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
     }
 
     /// <summary>
-    /// Runs the background model on the request's image and returns the request with its matte as <see cref="MeshGenerationRequest.ForegroundAlpha"/>, the
+    /// Runs the background model on the request's image and returns the request with its matte as <see cref="MeshGenerationView.ForegroundAlpha"/>, the
     /// cut-out as an RGBA PNG and a note for the run's metadata. A model that gives no matte (a semantic segmenter such as SegFormer) or fails leaves the
     /// request as it is, so the generator's own background removal applies; the note says why.
     /// </summary>
     private async Task<(MeshGenerationRequest Request, byte[]? Cutout, string Note)> RemoveBackgroundAsync(ILoadedModel remover, MeshGenerationRequest request,
-        ImageInput image, CancellationToken cancellationToken)
+        RgbImage image, CancellationToken cancellationToken)
     {
-        SemanticSegmentation result;
+        SemanticSegmentationResult result;
         try
         {
             using var lease = await remover.AcquireClientAsync<ISemanticSegmenter>(cancellationToken).ConfigureAwait(false);
@@ -708,7 +719,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
             alpha[i] = (byte)Math.Clamp((matte[i] * 255f) + 0.5f, 0, 255);
         }
 
-        return (request with { ForegroundAlpha = alpha }, PngCodec.EncodeRgba(image, alpha, System.IO.Compression.CompressionLevel.Fastest), remover.Id);
+        return (request with { Views = [request.Views[0] with { ForegroundAlpha = alpha }] }, PngCodec.EncodeRgba(image, alpha, System.IO.Compression.CompressionLevel.Fastest), remover.Id);
     }
 
     /// <summary>Shows <paramref name="mesh"/> in the viewer, with the run's tracks when it has any.</summary>
@@ -832,22 +843,29 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
             rgb[(3 * i) + 2] = (byte)pixels[i];
         }
 
-        return ImageFiles.ToPng(new ImageInput(PreviewSize, PreviewSize, rgb));
+        return ImageFiles.ToPng(new RgbImage(PreviewSize, PreviewSize, rgb));
     }
 
     private static string Shorten(string text) => text.Length <= 40 ? text : text[..40].TrimEnd() + "…";
 
     /// <summary>Saves the shown object as binary glTF where the user chooses.</summary>
     [RelayCommand]
-    private Task ExportGlbAsync() => ExportAsync("glb", MeshFiles.ToGlb);
+    private Task ExportGlbAsync() => ExportAsync("glb", mesh => Export(mesh, MeshFiles.WriteGlb));
 
     /// <summary>Saves the shown object as Wavefront OBJ where the user chooses.</summary>
     [RelayCommand]
-    private Task ExportObjAsync() => ExportAsync("obj", mesh => new System.Text.UTF8Encoding(false).GetBytes(MeshFiles.ToObj(mesh)));
+    private Task ExportObjAsync() => ExportAsync("obj", mesh => Export(mesh, MeshFiles.WriteObj));
 
     /// <summary>Saves the shown object as PLY where the user chooses.</summary>
     [RelayCommand]
-    private Task ExportPlyAsync() => ExportAsync("ply", MeshFiles.ToPly);
+    private Task ExportPlyAsync() => ExportAsync("ply", mesh => Export(mesh, MeshFiles.WritePly));
+
+    private static byte[] Export(Mesh3D mesh, Action<Mesh3D, Stream> write)
+    {
+        using var stream = new MemoryStream();
+        write(mesh, stream);
+        return stream.ToArray();
+    }
 
     private async Task ExportAsync(string extension, Func<Mesh3D, byte[]> write)
     {
@@ -937,12 +955,18 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
                 Resolution = int.Parse(panel.GetChoice("resolution"), CultureInfo.InvariantCulture),
                 RemoveBackground = panel.GetBool("background"),
                 ForegroundRatio = (float)(panel.GetNumber("foreground") / 100),
-                Steps = panel.GetInt("steps"),
-                GuidanceScale = (float)panel.GetNumber("guidance"),
-                Seed = seed,
-                ConfidencePercentile = (float)panel.GetNumber("confidence"),
-                PointSource = panel.GetChoice("points") == "pointmap" ? ReconstructionPointSource.PointMap : ReconstructionPointSource.DepthAndCameras,
-                ViewFit = panel.GetChoice("fit") == "pad" ? ViewFit.Pad : ViewFit.Crop,
+                Diffusion = new MeshDiffusionOptions
+                {
+                    Steps = panel.GetInt("steps"),
+                    GuidanceScale = (float)panel.GetNumber("guidance"),
+                    Seed = seed,
+                },
+                Reconstruction = new SceneReconstructionOptions
+                {
+                    ConfidencePercentile = (float)panel.GetNumber("confidence"),
+                    PointSource = panel.GetChoice("points") == "pointmap" ? ReconstructionPointSource.PointMap : ReconstructionPointSource.DepthAndCameras,
+                    ViewFit = panel.GetChoice("fit") == "pad" ? ViewFit.Pad : ViewFit.Crop,
+                },
             };
         }, presets);
     }

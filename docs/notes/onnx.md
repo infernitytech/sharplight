@@ -43,10 +43,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   I/O `name.keys` / `name.values`, ZipMap's sequence of maps `[C]` keys + `[N, C]` values). `tools/gen-onnx-ml-tests.py` writes the map
   cases (MapProto / SequenceProto data). ImageDecoder folds constant bytes and decodes runtime bytes in the IR `ImageDecode` op (CPU only,
   #237; fixed `[H, W, C]` with `OnnxImportOptions.ImageSizes` / a declared shape, else flattened `[H·W, C]` + `OnnxOutputLayout.OuterSymbols`).
-  Codecs live in the leaf project `Sharplight.ImageCodecs` (`ImageCodec.Decode`): own JPEG, JPEG 2000, WebP, Netpbm and TIFF decoders
+  Codecs live in `Sharplight.ImageCodecs` (on top of Core since #1085: public `ImageCodec.Decode` / `Read` return an `RgbImage`; the op uses the internal
+  `DecodeSamples` with its gray / BGR layouts): own JPEG, JPEG 2000, WebP, Netpbm and TIFF decoders
   bit-exact with Pillow (libjpeg-turbo / OpenJPEG / libwebp), which the node tests compare exactly — StbImageSharp's JPEG is ±2 off, so keep
   it for PNG / BMP / GIF only. `Sharplight.ImageCodecs.Tests` compares fixtures with Pillow decodes (`tools/gen-jpeg2000-tests.py`,
-  `tools/gen-webp-tests.py`; a venv with `pillow numpy` is enough). `ImageCodec.Decode(data, maxPixels)` checks the header's size before
+  `tools/gen-webp-tests.py`; a venv with `pillow numpy` is enough). `ImageCodec.DecodeSamples(data, maxPixels)` checks the header's size before
   any image-sized allocation (`ImageTooLargeException`, #255; `ImageDecodeOp` passes its compiled bound) — a new decoder must call
   `PixelLimit.Check` right after parsing its dimensions. JPEG 2000 tier-1 runs code-blocks in parallel and the wavelet column passes on
   `Vector<T>` lanes; keep them bit-exact (no FMA, same operation order as the scalar lines). Tier-1 (`CodeBlockDecoder`, #297, benchmarks §173) uses OpenJPEG's

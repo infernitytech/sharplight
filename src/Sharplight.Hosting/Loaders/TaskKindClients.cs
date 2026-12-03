@@ -31,7 +31,7 @@ public static class TaskKindClients
         [ModelKinds.ImageEmbedding] = typeof(IImageEmbedder),
         [ModelKinds.ObjectDetection] = typeof(IObjectDetector),
         [ModelKinds.DepthEstimation] = typeof(IDepthEstimator),
-        [ModelKinds.ImageSegmentation] = typeof(IImageSegmenter),
+        [ModelKinds.ImageSegmentation] = typeof(IPromptableSegmenter),
         [ModelKinds.SemanticSegmentation] = typeof(ISemanticSegmenter),
         [ModelKinds.Ocr] = typeof(ITextRecognizer),
         [ModelKinds.ImageUpscaling] = typeof(IImageUpscaler),

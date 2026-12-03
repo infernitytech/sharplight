@@ -1,3 +1,5 @@
+using Sharplight.Video;
+
 namespace Sharplight.Llm.Serving.Chat;
 
 /// <summary>
@@ -9,11 +11,11 @@ namespace Sharplight.Llm.Serving.Chat;
 public sealed record VideoData(ReadOnlyMemory<byte> Bytes, string? MediaType)
 {
     /// <summary>Decoded frames (sampled for the model, with their rate and optional audio track); they win over <see cref="Bytes"/>.</summary>
-    public Vision.VideoInput? Frames { get; init; }
+    public VideoClip? Frames { get; init; }
 
     /// <summary>A video given as decoded frames.</summary>
     /// <param name="frames">The frames, their rate and optional audio track.</param>
-    public static VideoData FromFrames(Vision.VideoInput frames)
+    public static VideoData FromFrames(VideoClip frames)
     {
         ArgumentNullException.ThrowIfNull(frames);
         return new VideoData(ReadOnlyMemory<byte>.Empty, null) { Frames = frames };

@@ -82,7 +82,7 @@ internal sealed class DenseDetectorClient : IObjectDetector
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public Task<ObjectDetection> DetectAsync(ImageInput image, ObjectDetectionOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<ObjectDetectionResult> DetectAsync(RgbImage image, ObjectDetectionOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         cancellationToken.ThrowIfCancellationRequested();
@@ -118,7 +118,7 @@ internal sealed class DenseDetectorClient : IObjectDetector
         _gate.Dispose();
     }
 
-    private ObjectDetection DecodeChannelsFirst(float[] raw, float[]? protos, ProcessedImage processed, ImageInput image, ObjectDetectionOptions options)
+    private ObjectDetectionResult DecodeChannelsFirst(float[] raw, float[]? protos, ProcessedImage processed, RgbImage image, ObjectDetectionOptions options)
     {
         int classes = _channels - 4 - _masks;
         var boxes = new List<BoundingBox>();
@@ -139,7 +139,7 @@ internal sealed class DenseDetectorClient : IObjectDetector
                 }
             }
 
-            if (score < options.ScoreThreshold)
+            if (score < (options.ScoreThreshold ?? ObjectDetectionOptions.DefaultScoreThreshold))
             {
                 continue;
             }
@@ -151,9 +151,10 @@ internal sealed class DenseDetectorClient : IObjectDetector
         }
 
         int[] keep = BoxUtilities.NonMaxSuppression(boxes, scores, options.NmsIouThreshold ?? DefaultIou, options.ClassAgnosticNms ? null : classIndices);
-        if (options.MaxDetections > 0 && keep.Length > options.MaxDetections)
+        int maxDetections = options.MaxDetections ?? ObjectDetectionOptions.DefaultMaxDetections;
+        if (maxDetections > 0 && keep.Length > maxDetections)
         {
-            keep = keep[..options.MaxDetections];
+            keep = keep[..maxDetections];
         }
 
         var objects = new List<DetectedObject>(keep.Length);
@@ -174,31 +175,32 @@ internal sealed class DenseDetectorClient : IObjectDetector
             objects.Add(Make(classIndices[k], scores[k], boxes[k], processed, image, mask));
         }
 
-        return new ObjectDetection(objects);
+        return new ObjectDetectionResult(objects);
     }
 
-    private ObjectDetection DecodeEndToEnd(float[] raw, ProcessedImage processed, ImageInput image, ObjectDetectionOptions options)
+    private ObjectDetectionResult DecodeEndToEnd(float[] raw, ProcessedImage processed, RgbImage image, ObjectDetectionOptions options)
     {
         var objects = new List<DetectedObject>();
         for (int q = 0; q < _cells; q++)
         {
             var row = raw.AsSpan(q * _channels, _channels);
-            if (row[4] >= options.ScoreThreshold)
+            if (row[4] >= (options.ScoreThreshold ?? ObjectDetectionOptions.DefaultScoreThreshold))
             {
                 objects.Add(Make((int)row[5], row[4], new BoundingBox(row[0], row[1], row[2], row[3]), processed, image, null));
             }
         }
 
         objects = [.. objects.OrderByDescending(o => o.Score)];
-        if (options.MaxDetections > 0 && objects.Count > options.MaxDetections)
+        int maxDetections = options.MaxDetections ?? ObjectDetectionOptions.DefaultMaxDetections;
+        if (maxDetections > 0 && objects.Count > maxDetections)
         {
-            objects = objects.GetRange(0, options.MaxDetections);
+            objects = objects.GetRange(0, maxDetections);
         }
 
-        return new ObjectDetection(objects);
+        return new ObjectDetectionResult(objects);
     }
 
-    private DetectedObject Make(int index, float score, BoundingBox inputBox, ProcessedImage processed, ImageInput image, SegmentMask? mask)
+    private DetectedObject Make(int index, float score, BoundingBox inputBox, ProcessedImage processed, RgbImage image, SegmentMask? mask)
     {
         // Model input coordinates to source pixels: undo the crop / padding offset, then the scale.
         var box = new BoundingBox((inputBox.X1 + processed.OffsetX) / processed.ScaleX, (inputBox.Y1 + processed.OffsetY) / processed.ScaleY,
@@ -207,7 +209,7 @@ internal sealed class DenseDetectorClient : IObjectDetector
     }
 
     /// <summary>The mask of one detection: the coefficients over the prototypes, sampled bilinearly (as the logit map upsampled to the input) at every source pixel, cut at the box.</summary>
-    private SegmentMask BuildMask(float[] coefficients, float[] protos, BoundingBox inputBox, ProcessedImage processed, ImageInput image, float score)
+    private SegmentMask BuildMask(float[] coefficients, float[] protos, BoundingBox inputBox, ProcessedImage processed, RgbImage image, float score)
     {
         int plane = _protoHeight * _protoWidth;
         var logits = new float[plane];

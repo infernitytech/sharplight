@@ -69,17 +69,19 @@ internal sealed class TriplaneMeshGeneratorClient : IMeshGenerator
 
     public TaskClientMetadata Metadata { get; }
 
-    public MeshGeneratorCapabilities Capabilities => new(AcceptsImage: true, AcceptsPrompt: false, MeshOutputKind.TriangleMesh, HasColors: true, Denoises: false,
-        DefaultResolution: _builtResolution);
+    public MeshGenerationCapabilities Capabilities { get; } = new(SupportsImage: true, SupportsPrompt: false, MeshOutputKind.TriangleMesh, SupportsColors: true, SupportsDenoising: false);
+
+    public MeshGenerationDefaults Defaults => new(Resolution: _builtResolution);
 
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public Task<Mesh3D> GenerateAsync(MeshGenerationRequest request, MeshGenerationOptions? options = null, IProgress<double>? progress = null,
+    public Task<MeshGenerationResult> GenerateAsync(MeshGenerationRequest request, MeshGenerationOptions? options = null, IProgress<double>? progress = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var image = request.Views.Count > 0 ? request.Views[0] : throw new ArgumentException("TripoSR reconstructs an object from an image; the request has none.", nameof(request));
+        var view = request.Views.Count > 0 ? request.Views[0] : throw new ArgumentException("TripoSR reconstructs an object from an image; the request has none.", nameof(request));
+        var image = view.Image;
         image.Validate();
         int resolution = options?.Resolution ?? _builtResolution;
         if (resolution < MinResolution || resolution > MaxResolution)
@@ -94,7 +96,7 @@ internal sealed class TriplaneMeshGeneratorClient : IMeshGenerator
         }
 
         bool removeBackground = options?.RemoveBackground ?? true;
-        var alpha = request.ForegroundAlpha;
+        byte[]? alpha = view.ForegroundAlpha.IsEmpty ? null : view.ForegroundAlpha.AsArray();
         if (alpha is not null && alpha.Length != image.Width * image.Height)
         {
             throw new ArgumentException($"The foreground alpha has {alpha.Length} entries; the {image.Width}x{image.Height} image needs {image.Width * image.Height}.",
@@ -102,11 +104,11 @@ internal sealed class TriplaneMeshGeneratorClient : IMeshGenerator
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        return BackgroundCompute.RunAsync(_gate, () => Generate(image, alpha, removeBackground, ratio, resolution, progress, cancellationToken), cancellationToken);
+        return BackgroundCompute.RunAsync(_gate, () => new MeshGenerationResult(Generate(image, alpha, removeBackground, ratio, resolution, progress, cancellationToken)), cancellationToken);
     }
 
     /// <summary>The triplanes [3, C, H, W] of a prepared image (tests compare them with the reference).</summary>
-    internal float[] Triplanes(Vision.ImageInput prepared)
+    internal float[] Triplanes(Vision.RgbImage prepared)
     {
         _triplane.SetInput<float>(_patchesInput, TriplaneImagePreparation.Patches(prepared, _imageSize, _patchSize));
         _triplane.Run(new RunParameters());
@@ -162,7 +164,7 @@ internal sealed class TriplaneMeshGeneratorClient : IMeshGenerator
         return field;
     }
 
-    private Mesh3D Generate(Vision.ImageInput image, byte[]? alpha, bool removeBackground, float ratio, int resolution, IProgress<double>? progress, CancellationToken cancellationToken)
+    private Mesh3D Generate(Vision.RgbImage image, byte[]? alpha, bool removeBackground, float ratio, int resolution, IProgress<double>? progress, CancellationToken cancellationToken)
     {
         var prepared = TriplaneImagePreparation.Prepare(image, alpha, removeBackground, ratio);
         var planes = Triplanes(prepared);

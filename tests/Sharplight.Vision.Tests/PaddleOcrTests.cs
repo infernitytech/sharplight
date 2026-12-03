@@ -358,7 +358,7 @@ public class PaddleOcrTests
         }
 
         var page = PngCodec.Read(Path.Combine(Refs, "sharplight-ocr-page.png"));
-        var turned = new ImageInput(page.Width, page.Height, PaddleOcrRecognizerClient.Turn(page.Rgb.Span));
+        var turned = new RgbImage(page.Width, page.Height, PaddleOcrRecognizerClient.Turn(page.Rgb.Span));
         var texts = Reference($"{det}+{rec}").GetProperty("texts").EnumerateArray().Select(t => t.GetString()!).Order(StringComparer.Ordinal).ToList();
         foreach (var (backend, slot) in Backends())
         {

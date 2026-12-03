@@ -7,9 +7,9 @@ namespace Sharplight.Cli;
 /// <summary>Decodes image files into the raw RGB pixels the vision encoder takes.</summary>
 internal static class ImageLoader
 {
-    public static List<ImageInput> Load(IEnumerable<string> paths)
+    public static List<RgbImage> Load(IEnumerable<string> paths)
     {
-        var images = new List<ImageInput>();
+        var images = new List<RgbImage>();
         foreach (var path in paths)
         {
             images.Add(LoadOne(path));
@@ -18,7 +18,7 @@ internal static class ImageLoader
         return images;
     }
 
-    private static ImageInput LoadOne(string path)
+    private static RgbImage LoadOne(string path)
     {
         if (!File.Exists(path))
         {
@@ -28,7 +28,7 @@ internal static class ImageLoader
         try
         {
             var image = ImageResult.FromMemory(File.ReadAllBytes(path), ColorComponents.RedGreenBlue);
-            return new ImageInput(image.Width, image.Height, image.Data);
+            return new RgbImage(image.Width, image.Height, image.Data);
         }
         catch (InvalidOperationException error)
         {

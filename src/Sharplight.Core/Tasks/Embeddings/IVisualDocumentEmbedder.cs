@@ -25,5 +25,5 @@ public interface IVisualDocumentEmbedder : IMultiVectorEmbedder
     /// <param name="cancellationToken">Cancels the request before it runs and between batches.</param>
     /// <returns>One multi-vector embedding per image (image rows carry the image placeholder's token id) and the row counts.</returns>
     /// <exception cref="ArgumentException">An image takes more rows than one batch holds (<see cref="Tasks.TaskLoadOptions.MaxBatchTokens"/>).</exception>
-    public Task<MultiVectorEmbeddingResult> EmbedImagesAsync(IReadOnlyList<ImageInput> images, CancellationToken cancellationToken = default);
+    public Task<MultiVectorEmbeddingResult> EmbedImagesAsync(IReadOnlyList<RgbImage> images, CancellationToken cancellationToken = default);
 }

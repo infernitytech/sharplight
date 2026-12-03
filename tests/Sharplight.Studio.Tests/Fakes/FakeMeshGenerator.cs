@@ -8,7 +8,9 @@ internal sealed class FakeMeshGenerator : IMeshGenerator
 {
     public TaskClientMetadata Metadata { get; } = new(Sharplight.Models.ModelKinds.ThreeDGeneration, "fake-triposr", "triposr");
 
-    public MeshGeneratorCapabilities Capabilities { get; init; } = new(AcceptsImage: true, AcceptsPrompt: false, MeshOutputKind.TriangleMesh);
+    public MeshGenerationCapabilities Capabilities { get; init; } = new(SupportsImage: true, SupportsPrompt: false, MeshOutputKind.TriangleMesh);
+
+    public MeshGenerationDefaults Defaults { get; init; } = new();
 
     /// <summary>When set, the generation throws it.</summary>
     public Exception? Failure { get; set; }
@@ -19,7 +21,7 @@ internal sealed class FakeMeshGenerator : IMeshGenerator
     /// <summary>The options of every request.</summary>
     public List<MeshGenerationOptions?> Options { get; } = [];
 
-    public Task<Mesh3D> GenerateAsync(MeshGenerationRequest request, MeshGenerationOptions? options = null, IProgress<double>? progress = null,
+    public Task<MeshGenerationResult> GenerateAsync(MeshGenerationRequest request, MeshGenerationOptions? options = null, IProgress<double>? progress = null,
         CancellationToken cancellationToken = default)
     {
         Requests.Add(request);
@@ -31,7 +33,7 @@ internal sealed class FakeMeshGenerator : IMeshGenerator
 
         progress?.Report(1);
         var torus = Torus(48, 24);
-        return Task.FromResult(Capabilities.Output == MeshOutputKind.PointCloud ? new Mesh3D(torus.Positions, ReadOnlyMemory<int>.Empty, torus.Colors) : torus);
+        return Task.FromResult(new MeshGenerationResult(Capabilities.Output == MeshOutputKind.PointCloud ? new Mesh3D(torus.Positions, ReadOnlyMemory<int>.Empty, torus.Colors) : torus));
     }
 
     /// <summary>A torus around the Y axis (outer radius 1, tube 0.35), coloured from warm at the top to cool at the bottom.</summary>

@@ -6,6 +6,7 @@
     <ProjectReference Include="../Sharplight.Shaders/Sharplight.Shaders.csproj" />
     <PackageReference Include="Vortice.Vulkan" />
     <InternalsVisibleTo Include="Sharplight.Vulkan.Tests" />
+    <InternalsVisibleTo Include="Sharplight.Families.Tests" />
   </ItemGroup>
   <!--
     MoltenVK (Vulkan on macOS) is not a dependency (#661): applications that run the Vulkan provider on macOS add the

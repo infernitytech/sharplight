@@ -37,20 +37,21 @@ internal sealed class ImageUpscalerClient : IImageUpscaler
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public Task<ImageInput> UpscaleAsync(ImageInput image, ImageUpscalingOptions? options = null, IProgress<double>? progress = null,
+    public Task<RgbImage> UpscaleAsync(RgbImage image, ImageUpscalingOptions? options = null, IProgress<double>? progress = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         image.Validate();
-        options ??= new ImageUpscalingOptions();
-        ArgumentOutOfRangeException.ThrowIfNegative(options.TileSize);
-        ArgumentOutOfRangeException.ThrowIfNegative(options.TilePadding);
+        int tileSize = options?.TileSize ?? ImageUpscalingOptions.DefaultTileSize;
+        int tilePadding = options?.TilePadding ?? ImageUpscalingOptions.DefaultTilePadding;
+        ArgumentOutOfRangeException.ThrowIfNegative(tileSize);
+        ArgumentOutOfRangeException.ThrowIfNegative(tilePadding);
         cancellationToken.ThrowIfCancellationRequested();
         return Task.Run(() =>
         {
             lock (_gate)
             {
-                return Upscale(image, options, progress, cancellationToken);
+                return Upscale(image, tileSize, tilePadding, progress, cancellationToken);
             }
         }, cancellationToken);
     }
@@ -68,7 +69,7 @@ internal sealed class ImageUpscalerClient : IImageUpscaler
         }
     }
 
-    private ImageInput Upscale(ImageInput image, ImageUpscalingOptions options, IProgress<double>? progress, CancellationToken cancellationToken)
+    private RgbImage Upscale(RgbImage image, int tileSize, int tilePadding, IProgress<double>? progress, CancellationToken cancellationToken)
     {
         // The network wants multiples of its unshuffle factor: the missing edge pixels repeat the last ones and are cut off again.
         int sourceWidth = image.Width;
@@ -81,19 +82,19 @@ internal sealed class ImageUpscalerClient : IImageUpscaler
             planes = Crop(planes, sourceWidth, sourceHeight, 0, 0, width, height);
         }
 
-        int pad = options.TilePadding;
+        int pad = tilePadding;
         int outWidth = width * Scale;
         int outHeight = height * Scale;
         float[] result;
-        if (options.TileSize == 0 || (width <= options.TileSize && height <= options.TileSize))
+        if (tileSize == 0 || (width <= tileSize && height <= tileSize))
         {
             result = Run(planes, width, height, cancellationToken);
             progress?.Report(1);
         }
         else
         {
-            int canvasWidth = Math.Min(width, RoundUp(options.TileSize + (2 * pad), _multiple));
-            int canvasHeight = Math.Min(height, RoundUp(options.TileSize + (2 * pad), _multiple));
+            int canvasWidth = Math.Min(width, RoundUp(tileSize + (2 * pad), _multiple));
+            int canvasHeight = Math.Min(height, RoundUp(tileSize + (2 * pad), _multiple));
             var xs = Starts(width, canvasWidth, pad);
             var ys = Starts(height, canvasHeight, pad);
             result = new float[3 * outWidth * outHeight];
@@ -218,7 +219,7 @@ internal sealed class ImageUpscalerClient : IImageUpscaler
 
     private static int RoundUp(int value, int multiple) => (value + multiple - 1) / multiple * multiple;
 
-    private static float[] ToPlanes(ImageInput image)
+    private static float[] ToPlanes(RgbImage image)
     {
         int count = image.Width * image.Height;
         var planes = new float[3 * count];
@@ -253,7 +254,7 @@ internal sealed class ImageUpscalerClient : IImageUpscaler
         return result;
     }
 
-    private static ImageInput ToImage(float[] planes, int width, int height)
+    private static RgbImage ToImage(float[] planes, int width, int height)
     {
         int count = width * height;
         var rgb = new byte[3 * count];
@@ -265,6 +266,6 @@ internal sealed class ImageUpscalerClient : IImageUpscaler
             }
         }
 
-        return new ImageInput(width, height, rgb);
+        return new RgbImage(width, height, rgb);
     }
 }

@@ -187,11 +187,14 @@ public sealed class CogVideoXTests
             PreviewInterval = steps,
         };
         var request = new VideoGenerationRequest { Prompt = index.GetProperty("prompt").GetString()!, NegativePrompt = index.GetProperty("negative_prompt").GetString() };
-        IReadOnlyList<ImageInput>? preview = null;
+        IReadOnlyList<RgbImage>? preview = null;
         VideoGenerationResult? result = null;
         await foreach (var update in generator.GenerateStreamingAsync(request, options, TestContext.Current.CancellationToken))
         {
-            preview = update.Preview ?? preview;
+            if (update.Phase == VideoGenerationPhase.Denoising)
+            {
+                preview = update.Preview?.Frames ?? preview;
+            }
             result ??= update.Result;
         }
 
@@ -201,7 +204,7 @@ public sealed class CogVideoXTests
         double worst = double.MaxValue, worstMean = 0;
         for (int k = 0; k < preview.Count; k++)
         {
-            var frame = result.Frames[Math.Max(4 * k - 3, 0)];
+            var frame = result.Video.Frames[Math.Max(4 * k - 3, 0)];
             var small = BoxDownscale(frame, preview[k].Width, preview[k].Height);
             byte[] rgb = preview[k].Rgb.AsArray();
             double psnr = Env.Psnr(rgb, small.Rgb.AsArray());
@@ -237,7 +240,7 @@ public sealed class CogVideoXTests
     }
 
     /// <summary>An RGB image box-filtered down by whole factors.</summary>
-    private static ImageInput BoxDownscale(ImageInput image, int width, int height)
+    private static RgbImage BoxDownscale(RgbImage image, int width, int height)
     {
         int fx = image.Width / width, fy = image.Height / height;
         byte[] source = image.Rgb.AsArray();
@@ -262,7 +265,7 @@ public sealed class CogVideoXTests
             }
         }
 
-        return new ImageInput(width, height, target);
+        return new RgbImage(width, height, target);
     }
 
     private static async Task RunAgainstReference(string variant, string reference, Runtime.DeviceSlot slot, string device, bool? tiledDecode)
@@ -276,7 +279,7 @@ public sealed class CogVideoXTests
         {
             Prompt = index.GetProperty("prompt").GetString()!,
             NegativePrompt = index.GetProperty("negative_prompt").GetString(),
-            Image = ImageToVideo(variant) ? new ImageInput(width, height, StartImage(reference)) : null,
+            Image = ImageToVideo(variant) ? new RgbImage(width, height, StartImage(reference)) : null,
         };
         var options = new VideoGenerationOptions
         {
@@ -293,18 +296,18 @@ public sealed class CogVideoXTests
         double seconds = stopwatch.Elapsed.TotalSeconds;
         var expected = Tensor(reference, "video");
         int frameValues = 3 * width * height;
-        Assert.Equal(expected.Length / frameValues, result.Frames.Count);
+        Assert.Equal(expected.Length / frameValues, result.Video.Frames.Count);
         double worst = double.MaxValue, sum = 0;
-        for (int f = 0; f < result.Frames.Count; f++)
+        for (int f = 0; f < result.Video.Frames.Count; f++)
         {
-            var referenceFrame = PlanarImage.FromPlanar(expected.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f);
-            double psnr = Env.Psnr(result.Frames[f].Rgb.AsArray(), referenceFrame.Rgb.AsArray());
+            var referenceFrame = RgbImage.FromPlanar(expected.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f);
+            double psnr = Env.Psnr(result.Video.Frames[f].Rgb.AsArray(), referenceFrame.Rgb.AsArray());
             worst = Math.Min(worst, psnr);
             sum += psnr;
         }
 
         TestContext.Current.SendDiagnosticMessage(
-            $"CogVideoX-{reference} {device} {width}x{height}x{result.Frames.Count}: {seconds:F1} s (incl. compilation), worst frame {worst:F1} dB, mean {sum / result.Frames.Count:F1} dB");
+            $"CogVideoX-{reference} {device} {width}x{height}x{result.Video.Frames.Count}: {seconds:F1} s (incl. compilation), worst frame {worst:F1} dB, mean {sum / result.Video.Frames.Count:F1} dB");
         Assert.True(worst > 25, $"CogVideoX-{reference}: worst frame PSNR {worst:F1} dB");
     }
 }

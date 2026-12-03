@@ -134,8 +134,8 @@ public sealed class TinyWanTests
         Assert.SkipWhen(slot is null, "no Vulkan device");
         using var model = Env.Load(Path.Combine(Root("ti2v"), "diffusers"), slot!);
         using var generator = Env.Clients.Create<IVideoGenerator>(model);
-        var defaults = generator.Defaults;
-        Assert.True(defaults.SupportsImage);
+        var capabilities = generator.Capabilities;
+        Assert.True(capabilities.SupportsImage);
         var index = Index("ti2v");
         var image = PngCodec.Decode(File.ReadAllBytes(Path.Combine(Root("ti2v"), "reference", "input.png")));
         var request = new VideoGenerationRequest
@@ -192,7 +192,7 @@ public sealed class TinyWanTests
         }
         else
         {
-            Assert.Equal(index.GetProperty("frames").GetInt32(), result.Frames.Count);
+            Assert.Equal(index.GetProperty("frames").GetInt32(), result.Video.Frames.Count);
         }
     }
 
@@ -238,7 +238,7 @@ public sealed class TinyWanTests
         Assert.SkipWhen(slot is null, "no Vulkan device");
         using var model = Env.Load(Path.Combine(Root("i2v"), "diffusers"), slot!);
         using var generator = Env.Clients.Create<IVideoGenerator>(model);
-        Assert.True(generator.Defaults.SupportsImage);
+        Assert.True(generator.Capabilities.SupportsImage);
         var index = Index("i2v");
         var request = new VideoGenerationRequest
         {
@@ -302,9 +302,9 @@ public sealed class TinyWanTests
         Assert.True(rms < 1e-4, $"transformer: max {maxAbs}, relative RMS {rms}");
 
         using var generator = Env.Clients.Create<IVideoGenerator>(model);
-        var defaults = generator.Defaults;
-        Assert.True(defaults.RequiresImage);
-        Assert.Equal(last is not null, defaults.SupportsLastImage);
+        var capabilities = generator.Capabilities;
+        Assert.True(capabilities.RequiresImage);
+        Assert.Equal(last is not null, capabilities.SupportsLastImage);
         var request = new VideoGenerationRequest
         {
             Prompt = index.GetProperty("prompt").GetString()!,
@@ -332,7 +332,7 @@ public sealed class TinyWanTests
         Frames = index.GetProperty("frames").GetInt32(),
         Steps = index.GetProperty("steps").GetInt32(),
         GuidanceScale = index.GetProperty("guidance_scale").GetSingle(),
-        Scheduler = sampler,
+        Sampler = sampler,
         InitialNoise = Tensor(variant, "noise"),
     };
 
@@ -341,12 +341,12 @@ public sealed class TinyWanTests
         int width = index.GetProperty("width").GetInt32();
         int height = index.GetProperty("height").GetInt32();
         int frames = index.GetProperty("frames").GetInt32();
-        Assert.Equal(frames, result.Frames.Count);
+        Assert.Equal(frames, result.Video.Frames.Count);
         int frameValues = 3 * width * height;
         for (int f = 0; f < frames; f++)
         {
-            var reference = PlanarImage.FromPlanar(expected.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f);
-            double psnr = Env.Psnr(result.Frames[f].Rgb.AsArray(), reference.Rgb.AsArray());
+            var reference = RgbImage.FromPlanar(expected.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f);
+            double psnr = Env.Psnr(result.Video.Frames[f].Rgb.AsArray(), reference.Rgb.AsArray());
             Assert.True(psnr > 40, $"{what}: frame {f} PSNR {psnr:F1} dB");
         }
     }

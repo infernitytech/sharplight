@@ -5,8 +5,8 @@ namespace Sharplight.Samples.Hub;
 
 /// <summary>
 /// <c>store</c>: shows where the model store is and why; <c>store use default|user|DIR</c> chooses it in the shared settings
-/// file of the tools; <c>store migrate [--copy]</c> moves the models of the previous store (the system store, or the folder next to
-/// the executable of earlier versions) into it. Where everything else is kept is the <c>storage</c> command's business.
+/// file of the tools; <c>store migrate [--copy]</c> moves the models of the previous store (the system store or the portable store)
+/// into it. Where everything else is kept is the <c>storage</c> command's business.
 /// </summary>
 public sealed class StoreCommand(StoreOptionSet store)
 {
@@ -23,7 +23,7 @@ public sealed class StoreCommand(StoreOptionSet store)
     private readonly Option<string?> _from = new("--from")
     {
         HelpName = "dir",
-        Description = "The store to take the models from (default: the system store, or the folder next to the executable of earlier versions).",
+        Description = "The store to take the models from (default: the system store or the portable store).",
     };
 
     private readonly Option<bool> _copy = new("--copy") { Description = "Copy the models instead of moving them." };
@@ -87,7 +87,7 @@ public sealed class StoreCommand(StoreOptionSet store)
             }
 
             bool copy = parseResult.GetValue(_copy);
-            int count = ModelStoreTransfer.Transfer(source, destination, move: !copy, Console.WriteLine, cancellationToken);
+            int count = ModelStoreTransfer.Transfer(source, destination, move: !copy, new LineLogger(Console.WriteLine), cancellationToken);
             Console.WriteLine($"{count} model(s) {(copy ? "copied" : "moved")} from {source.Root} to {destination.Root}.");
             return Task.FromResult(ExitCodes.Success);
         }));

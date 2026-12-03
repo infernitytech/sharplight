@@ -10,7 +10,7 @@ internal sealed class FakeForecaster : ITimeSeriesForecaster
 
     public int ContextLength => 512;
 
-    public int PredictionLength => 64;
+    public int DefaultHorizon => 64;
 
     public IReadOnlyList<float> QuantileLevels { get; } = [0.1f, 0.5f, 0.9f];
 
@@ -23,7 +23,14 @@ internal sealed class FakeForecaster : ITimeSeriesForecaster
     /// <summary>The options of every request.</summary>
     public List<TimeSeriesForecastOptions?> Requests { get; } = [];
 
-    public Task<TimeSeriesForecast> ForecastAsync(ReadOnlyMemory<float> history, TimeSeriesForecastOptions? options = null, CancellationToken cancellationToken = default)
+    public async Task<TimeSeriesForecastResult> ForecastAsync(TimeSeriesForecastRequest request, TimeSeriesForecastOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        await Task.CompletedTask;
+        return new TimeSeriesForecastResult([.. request.Targets.Select(target => Forecast(target, options))]);
+    }
+
+    private TimeSeriesForecast Forecast(ReadOnlyMemory<float> history, TimeSeriesForecastOptions? options)
     {
         Histories.Add(history.ToArray());
         Requests.Add(options);
@@ -32,12 +39,12 @@ internal sealed class FakeForecaster : ITimeSeriesForecaster
             throw failure;
         }
 
-        int horizon = options?.Horizon ?? PredictionLength;
+        int horizon = options?.Horizon ?? DefaultHorizon;
         var levels = options?.QuantileLevels ?? QuantileLevels;
         float last = history.Span[^1];
         float[] mean = [.. Enumerable.Range(1, horizon).Select(step => last + step)];
         var quantiles = levels.Select(level => mean.Select(value => value + ((level - 0.5f) * 10)).ToArray()).ToList();
-        return Task.FromResult(new TimeSeriesForecast([.. levels], quantiles, mean));
+        return new TimeSeriesForecast([.. levels], quantiles, mean);
     }
 
     public object? GetService(Type serviceType, object? serviceKey = null) => null;

@@ -1,6 +1,6 @@
 using System.Text.Json;
-using Sharplight.Imaging;
 using Sharplight.Models;
+using Sharplight.Vision;
 
 namespace Sharplight.ImageGeneration.Tests;
 
@@ -104,11 +104,11 @@ public sealed class TinyXlTests
             Height = 64,
             Steps = index.GetProperty("steps").GetInt32(),
             GuidanceScale = index.GetProperty("guidance_scale").GetSingle(),
-            Scheduler = sampler,
+            Sampler = sampler,
             InitialNoise = Tensor("noise"),
         };
         var result = await generator.GenerateAsync(request, options, TestContext.Current.CancellationToken);
-        var expected = PlanarImage.FromPlanar(Tensor(sampler + (negative ? "" : "_noneg") + "_image"), 64, 64, 0f, 1f);
+        var expected = RgbImage.FromPlanar(Tensor(sampler + (negative ? "" : "_noneg") + "_image"), 64, 64, 0f, 1f);
         double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
         Assert.True(psnr > 40, $"{sampler} on {device} (negative prompt: {negative}): PSNR {psnr:F1} dB");
     }

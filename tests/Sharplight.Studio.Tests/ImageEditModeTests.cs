@@ -1,4 +1,4 @@
-using Sharplight.Imaging;
+using Sharplight.ImageCodecs;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Runtime;
@@ -49,7 +49,7 @@ public sealed class ImageEditModeTests
             pixels[i] = (i * 37 % 101) / 100f;
         }
 
-        page.EditImage.Set(PlanarImage.FromPlanar(pixels, 96, 64, 0f, 1f), "picture.png");
+        page.EditImage.Set(RgbImage.FromPlanar(pixels, 96, 64, 0f, 1f), "picture.png");
         Assert.True(page.IsEditing);
         Assert.False(page.ShowImageToImage);
         var edited = await RunAsync(page, ct);
@@ -62,7 +62,7 @@ public sealed class ImageEditModeTests
 
     private static readonly string s_pix2pix = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models/imagegen-edit/instruct-pix2pix");
 
-    private static ImageInput Picture(int seed)
+    private static RgbImage Picture(int seed)
     {
         var pixels = new float[3 * 64 * 96];
         for (int i = 0; i < pixels.Length; i++)
@@ -70,7 +70,7 @@ public sealed class ImageEditModeTests
             pixels[i] = (i * (37 + seed) % 101) / 100f;
         }
 
-        return PlanarImage.FromPlanar(pixels, 96, 64, 0f, 1f);
+        return RgbImage.FromPlanar(pixels, 96, 64, 0f, 1f);
     }
 
     [Fact]
@@ -137,13 +137,13 @@ public sealed class ImageEditModeTests
         await runtime.UnloadAsync("pix2pix");
     }
 
-    private static async Task<ImageInput> RunAsync(ImagePageViewModel page, CancellationToken ct)
+    private static async Task<RgbImage> RunAsync(ImagePageViewModel page, CancellationToken ct)
     {
         int before = page.Queue.Items.Count;
         page.RunCommand.Execute(null);
         var item = page.Queue.Items.Skip(before).Single();
         await item.Completion.WaitAsync(TimeSpan.FromMinutes(5), ct);
         Assert.True(item.Status == RunStatus.Completed, item.Detail);
-        return PngCodec.Decode(Assert.Single(page.Images).Png);
+        return ImageCodec.Decode(Assert.Single(page.Images).Png);
     }
 }

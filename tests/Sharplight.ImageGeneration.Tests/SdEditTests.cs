@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Sharplight.Imaging;
 using Sharplight.Models;
+using Sharplight.Vision;
 
 namespace Sharplight.ImageGeneration.Tests;
 
@@ -107,7 +108,7 @@ public sealed class SdEditTests
         using var model = Env.Load(Model("instruct-pix2pix"), slot!);
         var input = PngCodec.Read(Path.Combine(Reference("instruct-pix2pix"), "input.png"));
         var planes = new float[3 * input.Width * input.Height];
-        PlanarImage.ToPlanar(input, planes, 0f, 1f);
+        input.ToPlanar(planes, 0f, 1f);
         var encoded = GraphRunner.Run(model, ModelComponentRoles.Vae, DiffusionGraphs.VaeEncode, DiffusionGraphs.Latent, 1, (DiffusionGraphs.Image, planes));
         float scaling = model.Description.Component(ModelComponentRoles.Vae).ConfigValue(DiffusionConfigKeys.ScalingFactor, 1f);
         Assert.Equal(0.18215f, scaling, 4);
@@ -140,10 +141,10 @@ public sealed class SdEditTests
             Steps = index.GetProperty("steps").GetInt32(),
             GuidanceScale = index.GetProperty("guidance_scale").GetSingle(),
             ImageGuidanceScale = kind == "instruct-pix2pix" ? index.GetProperty("image_guidance_scale").GetSingle() : null,
-            Scheduler = kind == "inpaint" ? Samplers.Ddim : Samplers.Euler,
+            Sampler = kind == "inpaint" ? Samplers.Ddim : Samplers.Euler,
             InitialNoise = Tensor(kind, "noise"),
         }, TestContext.Current.CancellationToken);
-        var expected = PlanarImage.FromPlanar(Tensor(kind, "image"), size, size, 0f, 1f);
+        var expected = RgbImage.FromPlanar(Tensor(kind, "image"), size, size, 0f, 1f);
         string output = Environment.GetEnvironmentVariable("SHARPLIGHT_SD_TEST_OUTPUT") ?? "";
         if (output.Length > 0)
         {
@@ -179,7 +180,7 @@ public sealed class SdEditTests
                 Mask = Inpainting(kind) ? PngCodec.Read(Path.Combine(Reference(kind), "mask.png")) : null,
                 Strength = 1f,
             };
-            var options = new ImageGenerationOptions { Steps = 3, Seed = 5, Width = 256, Height = 256, Scheduler = Samplers.Euler };
+            var options = new ImageGenerationOptions { Steps = 3, Seed = 5, Width = 256, Height = 256, Sampler = Samplers.Euler };
             var ct = TestContext.Current.CancellationToken;
             byte[] expected;
             using (var folderModel = Env.Load(Model(kind), slot!))

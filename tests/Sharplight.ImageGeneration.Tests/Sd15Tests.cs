@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Sharplight.Imaging;
 using Sharplight.Models;
+using Sharplight.Vision;
 
 namespace Sharplight.ImageGeneration.Tests;
 
@@ -78,11 +79,11 @@ public sealed class Sd15Tests
             {
                 Steps = index.GetProperty("steps").GetInt32(),
                 GuidanceScale = index.GetProperty("guidance_scale").GetSingle(),
-                Scheduler = sampler,
+                Sampler = sampler,
                 InitialNoise = Tensor("noise"),
             },
             TestContext.Current.CancellationToken);
-        var expected = PlanarImage.FromPlanar(Tensor(sampler + "_image"), 512, 512, 0f, 1f);
+        var expected = RgbImage.FromPlanar(Tensor(sampler + "_image"), 512, 512, 0f, 1f);
         string output = Environment.GetEnvironmentVariable("SHARPLIGHT_SD_TEST_OUTPUT") ?? "";
         if (output.Length > 0)
         {

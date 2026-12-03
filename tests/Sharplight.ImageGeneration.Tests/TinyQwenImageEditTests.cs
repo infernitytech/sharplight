@@ -102,8 +102,8 @@ public sealed class TinyQwenImageEditTests
         var index = Index(variant);
         int height = index.GetProperty("height").GetInt32();
         int width = index.GetProperty("width").GetInt32();
-        var defaults = generator.Defaults;
-        Assert.Equal(3, defaults.ReferenceImages);
+        var capabilities = generator.Capabilities;
+        Assert.Equal(3, capabilities.MaxReferenceImages);
         var images = new[] { PngCodec.Read(Path.Combine(Root(variant), "reference", "ref_0.png")), PngCodec.Read(Path.Combine(Root(variant), "reference", "ref_1.png")) };
         foreach (int n in source == "gguf" ? new[] { 2 } : new[] { 1, 2 })
         {
@@ -120,7 +120,7 @@ public sealed class TinyQwenImageEditTests
                 GuidanceScale = index.GetProperty("guidance").GetSingle(),
                 InitialNoise = Tensor(variant, "noise"),
             }, TestContext.Current.CancellationToken);
-            var expected = PlanarImage.FromPlanar(Tensor(variant, source == "gguf" ? "q8_image_2" : $"image_{n}"), width, height, 0f, 1f);
+            var expected = RgbImage.FromPlanar(Tensor(variant, source == "gguf" ? "q8_image_2" : $"image_{n}"), width, height, 0f, 1f);
             string output = Environment.GetEnvironmentVariable("SHARPLIGHT_SD_TEST_OUTPUT") ?? "";
             if (output.Length > 0)
             {

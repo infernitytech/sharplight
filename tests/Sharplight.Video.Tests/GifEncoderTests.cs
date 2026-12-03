@@ -60,7 +60,7 @@ public sealed class GifEncoderTests
         var random = new Random(7);
         var rgb = new byte[200 * 150 * 3];
         random.NextBytes(rgb);
-        var clip = new VideoClip([new Sharplight.Vision.ImageInput(200, 150, rgb)], 10);
+        var clip = new VideoClip([new Sharplight.Vision.RgbImage(200, 150, rgb)], 10);
         using var stream = new MemoryStream();
 
         await new GifVideoEncoder().EncodeAsync(clip, stream, new VideoEncodeOptions { Quality = 100 }, TestContext.Current.CancellationToken);

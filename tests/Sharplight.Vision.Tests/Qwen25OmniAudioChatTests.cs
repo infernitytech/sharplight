@@ -3,6 +3,7 @@ using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Tasks;
+using Sharplight.Video;
 
 namespace Sharplight.Vision.Tests;
 
@@ -222,7 +223,7 @@ public class Qwen25OmniAudioChatTests
         var original = Frames(Path.Combine(refs, name + ".video.rgb"), frameCount, width, height);
         var resized = Frames(Path.Combine(refs, name + ".video.resized.rgb"), frameCount, resizedWidth, resizedHeight);
         var p = images.Encoder.Parameters;
-        var slicesFromOriginal = images.Encoder.Preprocessor.ProcessVideo(new VideoInput(original, v.GetProperty("fps").GetDouble())).Slices;
+        var slicesFromOriginal = images.Encoder.Preprocessor.ProcessVideo(new VideoClip(original, v.GetProperty("fps").GetDouble())).Slices;
         Assert.All(slicesFromOriginal, s => Assert.Equal((resizedWidth, resizedHeight), (s.Width, s.Height)));
         int differing = 0;
         int largest = 0;
@@ -244,7 +245,7 @@ public class Qwen25OmniAudioChatTests
         Assert.True(largest <= 2 && share < 0.05, $"resized frames differ in {share:P2} of the bytes, by up to {largest}");
 
         // The rest runs on the processor's resized frames, so the tower and the answer see the same pixels as the reference.
-        var video = new VideoInput(resized, v.GetProperty("fps").GetDouble())
+        var video = new VideoClip(resized, v.GetProperty("fps").GetDouble())
         {
             Audio = inVideo ? Sharplight.Audio.WavFile.Read(new MemoryStream(File.ReadAllBytes(Path.Combine(refs, name + ".wav")))) : null,
         };
@@ -306,12 +307,12 @@ public class Qwen25OmniAudioChatTests
     }
 
     /// <summary>The frames of a raw uint8 RGB file (frame after frame).</summary>
-    private static List<ImageInput> Frames(string path, int count, int width, int height)
+    private static List<RgbImage> Frames(string path, int count, int width, int height)
     {
         var rgb = File.ReadAllBytes(path);
         int frameBytes = width * height * 3;
         Assert.Equal(count * frameBytes, rgb.Length);
-        return [.. Enumerable.Range(0, count).Select(f => new ImageInput(width, height, rgb.AsMemory(f * frameBytes, frameBytes)))];
+        return [.. Enumerable.Range(0, count).Select(f => new RgbImage(width, height, rgb.AsMemory(f * frameBytes, frameBytes)))];
     }
 
     /// <summary>Relative RMS of <paramref name="ours"/> against the row-major f32 file <paramref name="path"/>.</summary>

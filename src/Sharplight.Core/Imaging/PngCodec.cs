@@ -5,11 +5,10 @@ using Sharplight.Vision;
 namespace Sharplight.Imaging;
 
 /// <summary>
-/// PNG encoding and decoding for 8-bit RGB images (<see cref="ImageInput"/>) with the BCL's zlib, so generated images can be saved and
-/// image inputs read without an imaging dependency. Encoding writes truecolor RGB. Decoding reads non-interlaced PNGs with 8 bits
-/// per sample (gray, gray + alpha, RGB, RGBA, 8-bit palette); <see cref="Decode(ReadOnlySpan{byte})"/> drops the alpha channel,
-/// <see cref="Decode(ReadOnlySpan{byte}, out byte[])"/> returns it as a separate plane (alpha channels and <c>tRNS</c> transparency). Other files
-/// (16-bit, Adam7 interlacing, low bit depths) are rejected, and other image formats are the host's job.
+/// PNG encoding for 8-bit RGB images (<see cref="RgbImage"/>) with the BCL's zlib, so generated images can be saved without an imaging
+/// dependency; encoding writes truecolor RGB (or RGBA with <see cref="EncodeRgba"/>). Decoding image files is <c>Sharplight.ImageCodecs.ImageCodec</c>'s
+/// job (every format, PNG included); the engine's own decoder here (non-interlaced 8-bit PNGs, alpha as a separate plane) is internal and serves the
+/// chat layer's default image decoder, which cannot depend on that package.
 /// </summary>
 public static class PngCodec
 {
@@ -27,7 +26,7 @@ public static class PngCodec
     /// <param name="image">The image (validated: positive size, <c>3 · Width · Height</c> bytes).</param>
     /// <param name="level">The zlib compression level.</param>
     /// <exception cref="ArgumentException">The image has no pixels or the wrong number of bytes.</exception>
-    public static byte[] Encode(ImageInput image, CompressionLevel level = CompressionLevel.Optimal)
+    public static byte[] Encode(RgbImage image, CompressionLevel level = CompressionLevel.Optimal)
     {
         using var stream = new MemoryStream();
         Write(stream, image, level);
@@ -39,7 +38,7 @@ public static class PngCodec
     /// <param name="alpha">The opacity of every pixel, <c>Width · Height</c> bytes (255 opaque).</param>
     /// <param name="level">The zlib compression level.</param>
     /// <exception cref="ArgumentException">The image or the alpha plane has the wrong size.</exception>
-    public static byte[] EncodeRgba(ImageInput image, ReadOnlySpan<byte> alpha, CompressionLevel level = CompressionLevel.Optimal)
+    public static byte[] EncodeRgba(RgbImage image, ReadOnlySpan<byte> alpha, CompressionLevel level = CompressionLevel.Optimal)
     {
         ArgumentNullException.ThrowIfNull(image);
         image.Validate();
@@ -86,7 +85,7 @@ public static class PngCodec
     /// <param name="image">The image.</param>
     /// <param name="level">The zlib compression level.</param>
     /// <exception cref="ArgumentException">The image has no pixels or the wrong number of bytes.</exception>
-    public static void Write(string path, ImageInput image, CompressionLevel level = CompressionLevel.Optimal)
+    public static void Write(string path, RgbImage image, CompressionLevel level = CompressionLevel.Optimal)
     {
         using var stream = File.Create(path);
         Write(stream, image, level);
@@ -97,7 +96,7 @@ public static class PngCodec
     /// <param name="image">The image.</param>
     /// <param name="level">The zlib compression level.</param>
     /// <exception cref="ArgumentException">The image has no pixels or the wrong number of bytes.</exception>
-    public static void Write(Stream stream, ImageInput image, CompressionLevel level = CompressionLevel.Optimal)
+    public static void Write(Stream stream, RgbImage image, CompressionLevel level = CompressionLevel.Optimal)
     {
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentNullException.ThrowIfNull(image);
@@ -116,7 +115,7 @@ public static class PngCodec
     /// <summary>Decodes PNG bytes (the alpha channel, if any, is dropped).</summary>
     /// <param name="png">The file contents.</param>
     /// <exception cref="InvalidDataException">The data is not a PNG this decoder supports, or it is damaged (bad CRC, truncated).</exception>
-    public static ImageInput Decode(ReadOnlySpan<byte> png) => Decode(png, out _);
+    internal static RgbImage Decode(ReadOnlySpan<byte> png) => Decode(png, out _);
 
     /// <summary>Decodes PNG bytes and returns the file's transparency as a separate plane.</summary>
     /// <param name="png">The file contents.</param>
@@ -125,7 +124,7 @@ public static class PngCodec
     /// (palette entries, a gray or RGB colour key); null when the file has no transparency or every pixel is opaque.
     /// </param>
     /// <exception cref="InvalidDataException">The data is not a PNG this decoder supports, or it is damaged (bad CRC, truncated).</exception>
-    public static ImageInput Decode(ReadOnlySpan<byte> png, out byte[]? alpha)
+    internal static RgbImage Decode(ReadOnlySpan<byte> png, out byte[]? alpha)
     {
         if (png.Length < Signature.Length || !png[..Signature.Length].SequenceEqual(Signature))
         {
@@ -196,9 +195,9 @@ public static class PngCodec
     /// <summary>Reads a PNG file.</summary>
     /// <param name="path">The file.</param>
     /// <exception cref="InvalidDataException">The file is not a PNG this decoder supports, or it is damaged.</exception>
-    public static ImageInput Read(string path) => Decode(File.ReadAllBytes(path));
+    internal static RgbImage Read(string path) => Decode(File.ReadAllBytes(path));
 
-    internal static byte[] CompressRows(ImageInput image, CompressionLevel level)
+    internal static byte[] CompressRows(RgbImage image, CompressionLevel level)
     {
         int stride = image.Width * 3;
         using var compressed = new MemoryStream();
@@ -277,7 +276,7 @@ public static class PngCodec
         return distanceUp <= distanceUpLeft ? up : upLeft;
     }
 
-    private static ImageInput ToRgb(byte[] samples, PngHeader header, byte[]? palette)
+    private static RgbImage ToRgb(byte[] samples, PngHeader header, byte[]? palette)
     {
         int pixels = header.Width * header.Height;
         var rgb = new byte[pixels * 3];
@@ -310,11 +309,11 @@ public static class PngCodec
             }
         }
 
-        return new ImageInput(header.Width, header.Height, rgb);
+        return new RgbImage(header.Width, header.Height, rgb);
     }
 
     /// <summary>The alpha plane of the decoded samples, or null when every pixel is opaque.</summary>
-    private static byte[]? AlphaOf(byte[] samples, ImageInput image, PngHeader header, byte[]? transparency)
+    private static byte[]? AlphaOf(byte[] samples, RgbImage image, PngHeader header, byte[]? transparency)
     {
         int pixels = header.Width * header.Height;
         var alpha = new byte[pixels];

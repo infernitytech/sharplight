@@ -20,7 +20,7 @@ public class ReferencePreprocessingTests(ITestOutputHelper output)
             LayerCount = 1, HiddenSize = 64, FfnHiddenSize = 64, HeadCount = 1, PatchSize = 16, TemporalPatchSize = 2, SpatialMergeSize = 2,
             PositionEmbeddingCount = 2304, OutHiddenSize = 64, MinPixels = 65536, MaxPixels = 16777216,
         };
-        var im = new VisionPreprocessor(p).Process(new ImageInput(640, 488, File.ReadAllBytes(rgbPath)));
+        var im = new VisionPreprocessor(p).Process(new RgbImage(640, 488, File.ReadAllBytes(rgbPath)));
         Assert.Equal(expected.Length, im.Patches.Length);
         var (abs, rel, rms) = Env.Compare(im.Patches, expected);
         // Values are in [-1, 1] steps of 2/255; our filter vs torch's antialiased bicubic differ by at most a rounding step.

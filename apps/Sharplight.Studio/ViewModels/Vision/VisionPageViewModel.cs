@@ -45,7 +45,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
     ];
 
     private VisionResultFile? _file;
-    private ImageInput? _shown;
+    private RgbImage? _shown;
     private byte[]? _shownPng;
     private byte[]? _storedMain;
     private byte[]? _storedDepth;
@@ -335,7 +335,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
         RunCommand.NotifyCanExecuteChanged();
     }
 
-    private async Task AnalyzeAsync(ILoadedModel model, VisionMode mode, ImageInput image, byte[]? png, string name, string path, VisionOptions options,
+    private async Task AnalyzeAsync(ILoadedModel model, VisionMode mode, RgbImage image, byte[]? png, string name, string path, VisionOptions options,
         Dictionary<string, string> values, IReadOnlyList<string> candidates, double threshold, SegmentationPrompt? prompt, int maskChoice, RunContext context)
     {
         var watch = Stopwatch.StartNew();
@@ -344,7 +344,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
         DepthMap? depth = null;
         IReadOnlyList<SegmentMask> masks = [];
         IReadOnlyList<SegmentMask?> objectMasks = [];
-        ImageInput? upscaled = null;
+        RgbImage? upscaled = null;
         byte[]? semanticPng = null;
         string? note = null;
         RunOutcome outcome = RunOutcome.Completed;
@@ -385,7 +385,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
                         }
 
                         context.Report(null, "Embedding");
-                        var vector = await lease.Client.EmbedImageAsync(image, options.Embedding, token).ConfigureAwait(false);
+                        var vector = (await lease.Client.EmbedImageAsync(image, options.Embedding, token).ConfigureAwait(false)).Embedding;
                         file.Mode = "embedding";
                         file.Dimensions = vector.Length;
                         file.Embedding = vector.ToArray();
@@ -400,7 +400,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
                     context.Report(null, "Detecting");
                     var floor = new ObjectDetectionOptions
                     {
-                        ScoreThreshold = Math.Min(DetectionFloor, options.Detection.ScoreThreshold),
+                        ScoreThreshold = Math.Min(DetectionFloor, options.Detection.ScoreThreshold ?? DetectionFloor),
                         MaxDetections = options.Detection.MaxDetections,
                         NmsIouThreshold = options.Detection.NmsIouThreshold,
                         ClassAgnosticNms = options.Detection.ClassAgnosticNms,
@@ -423,7 +423,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
 
                 case VisionMode.Segment:
                 {
-                    using var lease = await model.AcquireClientAsync<IImageSegmenter>(token).ConfigureAwait(false);
+                    using var lease = await model.AcquireClientAsync<IPromptableSegmenter>(token).ConfigureAwait(false);
                     var result = await SegmentAsync(lease.Client, model.Id, image, prompt!, options.Segmentation, context, token).ConfigureAwait(false);
                     masks = result.Masks;
                     file.Mode = "segmentation";
@@ -445,8 +445,8 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
                     else if (segmentOutput == SegmentOutputInstances && lease.Client is IUniversalSegmenter instanceSegmenter)
                     {
                         context.Report(null, "Finding instances");
-                        var floor = new ObjectDetectionOptions { ScoreThreshold = Math.Min(DetectionFloor, options.Detection.ScoreThreshold), MaxDetections = options.Detection.MaxDetections };
-                        var found = await instanceSegmenter.SegmentInstancesAsync(image, floor, token).ConfigureAwait(false);
+                        var floor = new ObjectDetectionOptions { ScoreThreshold = Math.Min(DetectionFloor, options.Detection.ScoreThreshold ?? DetectionFloor), MaxDetections = options.Detection.MaxDetections };
+                        var found = await instanceSegmenter.DetectAsync(image, floor, token).ConfigureAwait(false);
                         objectMasks = SetDetection(file, found, threshold);
                         break;
                     }
@@ -474,7 +474,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
                 case VisionMode.Ocr:
                 {
                     using var lease = await model.AcquireClientAsync<ITextRecognizer>(token).ConfigureAwait(false);
-                    var tasks = lease.Client.Tasks;
+                    var tasks = lease.Client.Modes;
                     if (tasks.Count > 0 && !tasks.SequenceEqual(_recognitionTasks))
                     {
                         // Tasks the model only told once it loaded (a sleeping model's list is empty until then).
@@ -668,7 +668,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
     /// <param name="boxes">The objects.</param>
     /// <param name="threshold">Objects below this score are not drawn.</param>
     /// <param name="masks">The objects' masks by the index in <paramref name="boxes"/> (instance segmentation), drawn under the boxes; empty for none.</param>
-    private static ImageInput Annotate(ImageInput image, IReadOnlyList<VisionBoxRecord> boxes, float threshold, IReadOnlyList<SegmentMask?> masks)
+    private static RgbImage Annotate(RgbImage image, IReadOnlyList<VisionBoxRecord> boxes, float threshold, IReadOnlyList<SegmentMask?> masks)
     {
         var annotator = new ImageAnnotator(image);
         for (int i = 0; i < boxes.Count && i < masks.Count; i++)
@@ -690,7 +690,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
     /// <summary>Draws the located lines of a page OCR result (their text as label) on a copy of the image.</summary>
     /// <param name="image">The image.</param>
     /// <param name="regions">The lines with their boxes.</param>
-    private static ImageInput AnnotateText(ImageInput image, IReadOnlyList<VisionBoxRecord> regions)
+    private static RgbImage AnnotateText(RgbImage image, IReadOnlyList<VisionBoxRecord> regions)
     {
         var annotator = new ImageAnnotator(image);
         foreach (var region in regions)
@@ -702,7 +702,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
     }
 
     /// <summary>Stores a detection (or instance segmentation) in the result file; returns the objects' masks by index (all <see langword="null"/> for box detectors).</summary>
-    private static IReadOnlyList<SegmentMask?> SetDetection(VisionResultFile file, ObjectDetection result, double threshold)
+    private static IReadOnlyList<SegmentMask?> SetDetection(VisionResultFile file, ObjectDetectionResult result, double threshold)
     {
         file.Mode = "detection";
         file.Boxes = [.. result.Objects.Select(item => new VisionBoxRecord(item.ClassIndex, item.Label, item.Score, item.Box.X1, item.Box.Y1, item.Box.X2, item.Box.Y2))];
@@ -724,7 +724,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
         var file = PageJson.Read(path, StudioJsonContext.Default.VisionResultFile);
         Panel.Apply(record.Options);
         Candidates = file.Candidates is { Count: > 0 } ? string.Join(", ", file.Candidates) : "";
-        ImageInput? image = null;
+        RgbImage? image = null;
         if (record.Input.TryGetValue("path", out var source) && File.Exists(source))
         {
             try
@@ -755,7 +755,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
     /// Shows a result. A depth map is kept to re-color it; a detection's boxes to move the threshold. For a stored run whose input is
     /// gone only the stored PNGs are shown.
     /// </summary>
-    private void Show(VisionResultFile file, ImageInput? image, byte[]? imagePng, DepthMap? depth, byte[]? storedMain, byte[]? storedDepth, string summary, byte[]? storedAfter = null)
+    private void Show(VisionResultFile file, RgbImage? image, byte[]? imagePng, DepthMap? depth, byte[]? storedMain, byte[]? storedDepth, string summary, byte[]? storedAfter = null)
     {
         _version++;
         _file = file;
@@ -984,7 +984,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
             panel.GetChoice("colormap"),
             panel.GetBool("invert"),
             new ImageSegmentationOptions { MultipleMasks = true },
-            new TextRecognitionOptions { MaxTokens = panel.GetInt("maxtokens"), Task = panel.GetChoice("ocrtask") is { Length: > 0 } task ? task : null },
+            new TextRecognitionOptions { MaxTokens = panel.GetInt("maxtokens"), Mode = panel.GetChoice("ocrtask") is { Length: > 0 } task ? task : null },
             new ImageUpscalingOptions { TileSize = panel.GetInt("tile"), TilePadding = panel.GetInt("tilepad") }), presets);
     }
 }

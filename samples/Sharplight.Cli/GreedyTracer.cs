@@ -16,11 +16,11 @@ namespace Sharplight.Cli;
 /// </summary>
 internal static class GreedyTracer
 {
-    public static void Run(LoadedModel loaded, GenerationSettings settings, IReadOnlyList<ImageInput> images, string outputPath, TextWriter output, TextWriter log, CancellationToken cancellationToken)
+    public static void Run(LoadedModel loaded, GenerationSettings settings, IReadOnlyList<RgbImage> images, string outputPath, TextWriter output, TextWriter log, CancellationToken cancellationToken)
     {
         var tokenizer = loaded.Model.Tokenizer;
         using var vision = images.Count > 0 ? loaded.Model.CreateVisionEncoder() : null;
-        string text = vision is not null ? TextGenerator.RenderImageChat(loaded, settings, images.Count, vision.Parameters.ImageToken)
+        string text = vision is not null ? TextGenerator.RenderImageChat(loaded, settings, images.Count, vision.ImageToken)
             : settings.UseChatTemplate ? TextGenerator.RenderChat(loaded, settings.Prompt) : settings.Prompt;
         int[] prompt;
         Func<float[]> prefillPrompt;

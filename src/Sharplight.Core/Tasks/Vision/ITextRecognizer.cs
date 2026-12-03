@@ -9,12 +9,12 @@ namespace Sharplight.Vision;
 /// </summary>
 public interface ITextRecognizer : ITaskClient
 {
-    /// <summary>The tasks of a prompted model (<see cref="TextRecognitionOptions.Task"/>), the default first; empty for models that only read text.</summary>
-    public IReadOnlyList<string> Tasks => [];
+    /// <summary>The modes (tasks) of a prompted model (<see cref="TextRecognitionOptions.Mode"/>), the default first; empty for models that only read text.</summary>
+    public IReadOnlyList<string> Modes => [];
 
     /// <summary>Reads the text of an image.</summary>
     /// <param name="image">The image, any size.</param>
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Cancels the request, also between the generated tokens.</param>
-    public Task<TextRecognition> RecognizeAsync(ImageInput image, TextRecognitionOptions? options = null, CancellationToken cancellationToken = default);
+    public Task<TextRecognitionResult> RecognizeAsync(RgbImage image, TextRecognitionOptions? options = null, CancellationToken cancellationToken = default);
 }

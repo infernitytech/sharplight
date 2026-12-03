@@ -1,4 +1,5 @@
 using Sharplight.Architectures;
+using Sharplight.Video;
 
 namespace Sharplight.Vision.Tests;
 
@@ -11,11 +12,11 @@ public class VideoPreprocessingTests
         ["v.temporal_patch_size"] = 2, ["v.spatial_merge_size"] = 2, ["v.out_hidden_size"] = 64, ["v.video.token"] = "<|video_pad|>",
     }, "v.")!;
 
-    private static ImageInput Frame(int width, int height, byte value)
+    private static RgbImage Frame(int width, int height, byte value)
     {
         var rgb = new byte[width * height * 3];
         Array.Fill(rgb, value);
-        return new ImageInput(width, height, rgb);
+        return new RgbImage(width, height, rgb);
     }
 
     [Fact]
@@ -25,7 +26,7 @@ public class VideoPreprocessingTests
         Assert.True(p.TakesVideo);
         Assert.False(p.TakesAudioInVideo);
         // Five 56 x 56 frames at 1 fps: three slices of 2 s, the last one frame 4 twice; the frames grow to the video minimum (128 merged tokens).
-        var video = new VisionPreprocessor(p).ProcessVideo(new VideoInput([.. Enumerable.Range(0, 5).Select(f => Frame(56, 56, (byte)(40 * f)))], 1.0));
+        var video = new VisionPreprocessor(p).ProcessVideo(new VideoClip([.. Enumerable.Range(0, 5).Select(f => Frame(56, 56, (byte)(40 * f)))], 1.0));
         Assert.Equal(3, video.Slices.Count);
         Assert.Equal(2f, video.SecondsPerSlice);
         var slice = video.Slices[0];
@@ -45,12 +46,12 @@ public class VideoPreprocessingTests
         {
             ["v.layer_count"] = 1, ["v.hidden_size"] = 32, ["v.head_count"] = 2, ["v.patch_size"] = 14, ["v.spatial_merge_size"] = 2, ["v.out_hidden_size"] = 64,
         }, "v.")!;
-        Assert.Throws<NotSupportedException>(() => new VisionPreprocessor(p).ProcessVideo(new VideoInput([Frame(56, 56, 1)])));
+        Assert.Throws<NotSupportedException>(() => new VisionPreprocessor(p).ProcessVideo(new VideoClip([Frame(56, 56, 1)], 2.0)));
     }
 
     [Fact]
     public void Video_frames_must_share_one_size()
-        => Assert.Throws<ArgumentException>(() => new VideoInput([Frame(56, 56, 1), Frame(28, 56, 1)]));
+        => Assert.Throws<ArgumentException>(() => new VideoClip([Frame(56, 56, 1), Frame(28, 56, 1)], 2.0));
 
     [Fact]
     public void Chunks_advance_by_one_at_most_per_row_as_in_transformers()

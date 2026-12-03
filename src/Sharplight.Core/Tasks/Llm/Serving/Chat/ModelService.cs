@@ -4,6 +4,7 @@ using Sharplight.Llm.Structured;
 using Sharplight.Runtime;
 using Sharplight.Templating;
 using Sharplight.Tokenizers;
+using Sharplight.Video;
 
 namespace Sharplight.Llm.Serving.Chat;
 
@@ -201,9 +202,9 @@ public sealed class ModelService
     /// The frames of a video part, its audio track at the audio tower's rate when the model hears it (<see cref="SupportsAudioInVideo"/>), else without it.
     /// </summary>
     /// <exception cref="EngineException">The part has no frames and no decoder takes its file, or decoding fails (code <c>invalid_request</c>).</exception>
-    private Vision.VideoInput DecodeVideo(VideoData? video)
+    private VideoClip DecodeVideo(VideoData? video)
     {
-        Vision.VideoInput frames;
+        VideoClip frames;
         if (video?.Frames is { } given)
         {
             frames = given;
@@ -229,7 +230,7 @@ public sealed class ModelService
         }
 
         var track = SupportsAudioInVideo && frames.Audio is { FrameCount: > 0 } audio ? audio.ConvertTo(_audio!.SampleRate, 1) : null;
-        return ReferenceEquals(track, frames.Audio) ? frames : new Vision.VideoInput(frames.Frames, frames.FramesPerSecond) { Audio = track };
+        return ReferenceEquals(track, frames.Audio) ? frames : frames with { Audio = track };
     }
 
     /// <summary>
@@ -314,7 +315,7 @@ public sealed class ModelService
 
     /// <summary>The pixels of an image part.</summary>
     /// <exception cref="EngineException">The part has no inline image, or it cannot be decoded (code <c>invalid_request</c>).</exception>
-    private Vision.ImageInput DecodeImage(ImageData? image)
+    private Vision.RgbImage DecodeImage(ImageData? image)
     {
         if (image?.Bytes is not { Length: > 0 })
         {

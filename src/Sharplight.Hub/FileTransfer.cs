@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Net;
+using Microsoft.Extensions.Logging;
 
 namespace Sharplight.Hub;
 
@@ -15,20 +16,20 @@ internal sealed class FileTransfer : IAsyncDisposable
     private readonly HubClientOptions _options;
     private readonly DownloadRequest _request;
     private readonly IProgress<DownloadProgress>? _progress;
-    private readonly Action<string>? _log;
+    private readonly ILogger? _logger;
     private readonly string _name;
     private readonly FileStream _file;
     private readonly ContentHasher _hasher;
     private long _received;
     private long _resumed;
 
-    public FileTransfer(HttpClient http, HubClientOptions options, DownloadRequest request, IProgress<DownloadProgress>? progress, Action<string>? log)
+    public FileTransfer(HttpClient http, HubClientOptions options, DownloadRequest request, IProgress<DownloadProgress>? progress, ILogger? logger)
     {
         _http = http;
         _options = options;
         _request = request;
         _progress = progress;
-        _log = log;
+        _logger = logger;
         _name = Path.GetFileName(request.DestinationPath);
         _file = new FileStream(request.PartialPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read, BufferSize, useAsync: true);
         _hasher = ContentHasher.For(request);
@@ -60,7 +61,8 @@ internal sealed class FileTransfer : IAsyncDisposable
                 }
 
                 var delay = RetryPolicy.Delay(_options.Retry, failures, error);
-                _log?.Invoke($"{_name}: {RetryPolicy.Describe(error)}; retrying in {delay.TotalSeconds:F0} s (attempt {failures + 1} of {_options.Retry.MaxAttempts})");
+                _logger?.LogWarning("{Name}: {Reason}; retrying in {Seconds:F0} s (attempt {Attempt} of {MaxAttempts})", _name, RetryPolicy.Describe(error), delay.TotalSeconds,
+                    failures + 1, _options.Retry.MaxAttempts);
                 await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
             }
         }

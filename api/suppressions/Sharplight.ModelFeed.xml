@@ -3,7 +3,119 @@
 <Suppressions xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
   <Suppression>
     <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.ModelFeed.Client.FolderFeedTransport</Target>
+    <Left>lib/net11.0/Sharplight.ModelFeed.dll</Left>
+    <Right>lib/net11.0/Sharplight.ModelFeed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.ModelFeed.Client.HttpFeedTransport</Target>
+    <Left>lib/net11.0/Sharplight.ModelFeed.dll</Left>
+    <Right>lib/net11.0/Sharplight.ModelFeed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
     <Target>T:Sharplight.ModelFeed.FeedDigest</Target>
+    <Left>lib/net11.0/Sharplight.ModelFeed.dll</Left>
+    <Right>lib/net11.0/Sharplight.ModelFeed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.ModelFeed.FeedJsonContext</Target>
+    <Left>lib/net11.0/Sharplight.ModelFeed.dll</Left>
+    <Right>lib/net11.0/Sharplight.ModelFeed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.ModelFeed.Publishing.FeedMirror</Target>
+    <Left>lib/net11.0/Sharplight.ModelFeed.dll</Left>
+    <Right>lib/net11.0/Sharplight.ModelFeed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.ModelFeed.Publishing.FeedPublisher</Target>
+    <Left>lib/net11.0/Sharplight.ModelFeed.dll</Left>
+    <Right>lib/net11.0/Sharplight.ModelFeed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.ModelFeed.Publishing.FeedPublishOptions</Target>
+    <Left>lib/net11.0/Sharplight.ModelFeed.dll</Left>
+    <Right>lib/net11.0/Sharplight.ModelFeed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.ModelFeed.Publishing.FeedPublishResult</Target>
+    <Left>lib/net11.0/Sharplight.ModelFeed.dll</Left>
+    <Right>lib/net11.0/Sharplight.ModelFeed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.ModelFeed.Publishing.FeedVerifier</Target>
+    <Left>lib/net11.0/Sharplight.ModelFeed.dll</Left>
+    <Right>lib/net11.0/Sharplight.ModelFeed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.ModelFeed.Publishing.PackageFileHasher</Target>
+    <Left>lib/net11.0/Sharplight.ModelFeed.dll</Left>
+    <Right>lib/net11.0/Sharplight.ModelFeed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.ModelFeed.Signing.DetachedSignature</Target>
+    <Left>lib/net11.0/Sharplight.ModelFeed.dll</Left>
+    <Right>lib/net11.0/Sharplight.ModelFeed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.ModelFeed.Signing.FeedKeyFile</Target>
+    <Left>lib/net11.0/Sharplight.ModelFeed.dll</Left>
+    <Right>lib/net11.0/Sharplight.ModelFeed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.ModelFeed.Signing.FeedSigningKey</Target>
+    <Left>lib/net11.0/Sharplight.ModelFeed.dll</Left>
+    <Right>lib/net11.0/Sharplight.ModelFeed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.ModelFeed.Signing.FeedTrust</Target>
+    <Left>lib/net11.0/Sharplight.ModelFeed.dll</Left>
+    <Right>lib/net11.0/Sharplight.ModelFeed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.ModelFeed.Signing.JwsHeader</Target>
+    <Left>lib/net11.0/Sharplight.ModelFeed.dll</Left>
+    <Right>lib/net11.0/Sharplight.ModelFeed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.ModelFeed.Client.FeedClient.get_StateKey</Target>
+    <Left>lib/net11.0/Sharplight.ModelFeed.dll</Left>
+    <Right>lib/net11.0/Sharplight.ModelFeed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.ModelFeed.Client.FeedClient.get_Transport</Target>
     <Left>lib/net11.0/Sharplight.ModelFeed.dll</Left>
     <Right>lib/net11.0/Sharplight.ModelFeed.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -11,6 +123,20 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.ModelFeed.Client.FeedClient.VerifyManifest(Sharplight.ModelFeed.Client.FeedSnapshot,System.Byte[],System.Byte[],Sharplight.ModelFeed.Index.FeedPackageVersion)</Target>
+    <Left>lib/net11.0/Sharplight.ModelFeed.dll</Left>
+    <Right>lib/net11.0/Sharplight.ModelFeed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.ModelFeed.FeedJson.Read``1(System.ReadOnlySpan{System.Byte},System.Text.Json.Serialization.Metadata.JsonTypeInfo{``0},System.String)</Target>
+    <Left>lib/net11.0/Sharplight.ModelFeed.dll</Left>
+    <Right>lib/net11.0/Sharplight.ModelFeed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.ModelFeed.FeedJson.Write``1(``0,System.Text.Json.Serialization.Metadata.JsonTypeInfo{``0})</Target>
     <Left>lib/net11.0/Sharplight.ModelFeed.dll</Left>
     <Right>lib/net11.0/Sharplight.ModelFeed.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>

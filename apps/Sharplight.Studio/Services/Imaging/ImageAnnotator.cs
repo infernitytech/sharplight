@@ -17,7 +17,7 @@ internal sealed class ImageAnnotator
 
     /// <summary>Starts from a copy of <paramref name="image"/>.</summary>
     /// <param name="image">The image to draw on.</param>
-    public ImageAnnotator(ImageInput image)
+    public ImageAnnotator(RgbImage image)
     {
         ArgumentNullException.ThrowIfNull(image);
         _width = image.Width;
@@ -73,7 +73,7 @@ internal sealed class ImageAnnotator
 
         const float Opacity = 0.45f;
         var color = s_palette[Math.Abs(colorIndex) % s_palette.Length];
-        var pixels = mask.Pixels;
+        var pixels = mask.Pixels.Span;
         for (int i = 0; i < pixels.Length; i++)
         {
             if (pixels[i])
@@ -86,7 +86,7 @@ internal sealed class ImageAnnotator
     }
 
     /// <summary>The annotated image.</summary>
-    public ImageInput ToImage() => new(_width, _height, (byte[])_rgb.Clone());
+    public RgbImage ToImage() => new(_width, _height, (byte[])_rgb.Clone());
 
     private void FillRectangle(int x1, int y1, int x2, int y2, (byte R, byte G, byte B) color)
     {

@@ -63,9 +63,6 @@ internal sealed record DiffusionRun
     /// <summary>Whether the image is decoded (and an input image encoded) by the tiny autoencoder.</summary>
     public bool TinyAutoencoder { get; init; }
 
-    /// <summary>The scale of the ControlNet's residuals.</summary>
-    public float ControlScale { get; init; } = 1f;
-
     /// <summary>
     /// The control conditions of the run with their scales and modes resolved (empty without control): one for UNet ControlNets; for FLUX
     /// ControlNets one per pass of the graph (several ControlNets: one per ControlNet, idle ones at scale 0 with no image).
@@ -76,7 +73,7 @@ internal sealed record DiffusionRun
     /// The request's mask when an inpainting ControlNet takes the request's image and mask (SD3 <c>extra_conditioning_channels</c>): the run
     /// starts from noise, and the ControlNet's input is the masked image's latents plus the inverted mask. <see langword="null"/> otherwise.
     /// </summary>
-    public Sharplight.Vision.ImageInput? ControlMask { get; init; }
+    public Sharplight.Vision.RgbImage? ControlMask { get; init; }
 
     /// <summary>Denoiser rows per evaluation: 1 unguided, 2 with classifier-free guidance, 3 with image guidance as well.</summary>
     public int Rows => !Guided ? 1 : ImageGuidance > 0 ? 3 : 2;

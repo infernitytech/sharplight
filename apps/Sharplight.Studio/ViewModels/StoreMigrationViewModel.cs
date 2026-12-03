@@ -6,7 +6,7 @@ using Sharplight.Studio.Services;
 namespace Sharplight.Studio.ViewModels;
 
 /// <summary>
-/// The one-time offer shown when the model store in effect is empty while another store (the system store, or the folder next to the app of earlier versions)
+/// The one-time offer shown when the model store in effect is empty while another store (the system store or the portable store)
 /// has models: keep using that store, or move or copy its models into the store in effect.
 /// </summary>
 internal sealed partial class StoreMigrationViewModel : ObservableObject

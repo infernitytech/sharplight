@@ -166,7 +166,7 @@ public class TinyDeepseekOcrImageTests
 
         using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [Env.Cpu()], ContextLength = 64 }));
         var p = VisionParameters.Of(model.Definition)!;
-        var image = new VisionPreprocessor(p).Process(new ImageInput(width, height, rgb));
+        var image = new VisionPreprocessor(p).Process(new RgbImage(width, height, rgb));
         bool tiled = columns * rows > 1;
         Assert.Equal(tiled ? (columns, rows) : (0, 0), (image.TileColumns, image.TileRows));
         Assert.Equal(expected.Length, image.Patches.Length);
@@ -225,7 +225,7 @@ public class TinyDeepseekOcrImageTests
         using var vision = model.CreateVisionEncoder();
         using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
         var ids = new Generator(session, model.Tokenizer, vision)
-            .Generate(r.GetProperty("prompt").GetString()!, [new ImageInput(width, height, rgb)], new TextGenerationOptions { MaxTokens = expected.Length, Sampling = SamplingOptions.Greedy })
+            .Generate(r.GetProperty("prompt").GetString()!, [new RgbImage(width, height, rgb)], new TextGenerationOptions { MaxTokens = expected.Length, Sampling = SamplingOptions.Greedy })
             .Select(t => t.Id).ToArray();
         Assert.Equal(r.GetProperty("prompt_ids").GetArrayLength(), session.Position - ids.Length + 1);
         Assert.Equal(expected, ids);

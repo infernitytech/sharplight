@@ -62,7 +62,7 @@ public class ImageUpscalerTests
         }
     }
 
-    private static double Psnr(ImageInput a, ImageInput b)
+    private static double Psnr(RgbImage a, RgbImage b)
     {
         double sum = 0;
         for (int i = 0; i < a.Rgb.Length; i++)

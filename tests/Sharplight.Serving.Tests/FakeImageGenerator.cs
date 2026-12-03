@@ -12,6 +12,8 @@ internal sealed class FakeImageGenerator : IImageGenerator
 
     public ImageGenerationDefaults Defaults { get; } = new(64, 64, 20, 7.5f, "euler");
 
+    public ImageGenerationCapabilities Capabilities { get; } = new() { SupportsClassifierFreeGuidance = true };
+
     public List<(ImageGenerationRequest Request, ImageGenerationOptions Options)> Calls { get; } = [];
 
     public Task<ImageGenerationResult> GenerateAsync(ImageGenerationRequest request, ImageGenerationOptions? options = null,
@@ -22,7 +24,7 @@ internal sealed class FakeImageGenerator : IImageGenerator
         long seed = options.Seed ?? 1;
         int width = options.Width ?? 8;
         int height = options.Height ?? 8;
-        var images = new List<ImageInput>();
+        var images = new List<RgbImage>();
         for (int i = 0; i < options.Count; i++)
         {
             var rgb = new byte[width * height * 3];
@@ -31,7 +33,7 @@ internal sealed class FakeImageGenerator : IImageGenerator
                 rgb[p] = (byte)((seed + i) % 256);
             }
 
-            images.Add(new ImageInput(width, height, rgb));
+            images.Add(new RgbImage(width, height, rgb));
         }
 
         return Task.FromResult(new ImageGenerationResult(images, seed));

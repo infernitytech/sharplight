@@ -98,7 +98,7 @@ public class BatchedMultimodalTests
     }
 
     /// <summary>The shapes test image mirrored left to right (a second, different image).</summary>
-    internal static ImageInput Mirrored(ImageInput image)
+    internal static RgbImage Mirrored(RgbImage image)
     {
         var rgb = new byte[image.Rgb.Length];
         for (int y = 0; y < image.Height; y++)
@@ -113,11 +113,11 @@ public class BatchedMultimodalTests
             }
         }
 
-        return new ImageInput(image.Width, image.Height, rgb);
+        return new RgbImage(image.Width, image.Height, rgb);
     }
 
     /// <summary>The single-sequence path: a generator over a fresh session (multimodal with the vision encoder for image prompts).</summary>
-    internal static int[] SessionGreedy(LlmModel model, VisionEncoder vision, string prompt, ImageInput? image, int count, bool stopAtEog = false)
+    internal static int[] SessionGreedy(LlmModel model, VisionEncoder vision, string prompt, RgbImage? image, int count, bool stopAtEog = false)
     {
         using var session = model.CreateSession(image is null ? WellKnown.DecodeGraph : WellKnown.DecodeMultimodalGraph);
         var generator = new Generator(session, model.Tokenizer, vision);
@@ -126,7 +126,7 @@ public class BatchedMultimodalTests
         return [.. tokens.Where(t => t.Id >= 0).Select(t => t.Id)];
     }
 
-    internal static GenerationRequest Request(LlmModel model, ImagePrompts images, string prompt, ImageInput? image, int count, bool stopAtEog = false)
+    internal static GenerationRequest Request(LlmModel model, ImagePrompts images, string prompt, RgbImage? image, int count, bool stopAtEog = false)
     {
         var request = new GenerationRequest
         {
@@ -158,7 +158,7 @@ public class BatchedMultimodalTests
         using var vision = model.CreateVisionEncoder();
         var shapes = Env.Shapes();
         var mirrored = Mirrored(shapes);
-        var cases = new (string Prompt, ImageInput? Image)[]
+        var cases = new (string Prompt, RgbImage? Image)[]
         {
             (ImagePrompt(model, "Describe this image."), shapes),
             (ImagePrompt(model, "What colours do you see?"), mirrored),
@@ -195,7 +195,7 @@ public class BatchedMultimodalTests
     /// The engine's tokens equal the single-session path's, except that at a near tie of the single-session logits (a top-2 margin below
     /// <see cref="NearTie"/>, where the GPU's batched kernels may round the other way) the rest is not compared.
     /// </summary>
-    private static void AssertGreedyEqual(LlmModel model, VisionEncoder vision, string prompt, ImageInput? image, int[] expected, int[] actual)
+    private static void AssertGreedyEqual(LlmModel model, VisionEncoder vision, string prompt, RgbImage? image, int[] expected, int[] actual)
     {
         int at = 0;
         while (at < expected.Length && at < actual.Length && expected[at] == actual[at])
@@ -214,7 +214,7 @@ public class BatchedMultimodalTests
     }
 
     /// <summary>The single-session path's top-1 minus top-2 logit at generated token <paramref name="index"/>.</summary>
-    private static float SessionMargin(LlmModel model, VisionEncoder vision, string prompt, ImageInput? image, int index)
+    private static float SessionMargin(LlmModel model, VisionEncoder vision, string prompt, RgbImage? image, int index)
     {
         using var session = model.CreateSession(image is null ? WellKnown.DecodeGraph : WellKnown.DecodeMultimodalGraph);
         var tokens = model.Tokenizer.Encode(prompt, addSpecial: true, parseSpecial: true);

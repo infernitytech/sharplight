@@ -66,7 +66,7 @@ public sealed class WanImageToVideoTests
     private static Runtime.DeviceSlot? Gpu(string variant)
         => File.Exists(ModelPath(variant)) && Directory.Exists(Companion) && File.Exists(Path.Combine(Reference(variant), "index.json")) ? Env.Vulkan() : null;
 
-    private static ImageInput Image(string variant, string name) => PngCodec.Read(Path.Combine(Reference(variant), name));
+    private static RgbImage Image(string variant, string name) => PngCodec.Read(Path.Combine(Reference(variant), name));
 
     private static Dictionary<string, long> Dimensions(JsonElement index) => new()
     {
@@ -171,15 +171,15 @@ public sealed class WanImageToVideoTests
         int frameValues = 3 * width * height;
         double worst = double.MaxValue;
         var perFrame = new List<string>();
-        for (int f = 0; f < result.Frames.Count; f++)
+        for (int f = 0; f < result.Video.Frames.Count; f++)
         {
-            var reference = PlanarImage.FromPlanar(expected.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f);
-            double psnr = Env.Psnr(result.Frames[f].Rgb.AsArray(), reference.Rgb.AsArray());
+            var reference = RgbImage.FromPlanar(expected.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f);
+            double psnr = Env.Psnr(result.Video.Frames[f].Rgb.AsArray(), reference.Rgb.AsArray());
             perFrame.Add($"{psnr:F1}");
             worst = Math.Min(worst, psnr);
         }
 
-        TestContext.Current.SendDiagnosticMessage($"Wan {variant} {width}x{height}x{result.Frames.Count}: {seconds:F1} s (incl. compilation), worst frame {worst:F1} dB "
+        TestContext.Current.SendDiagnosticMessage($"Wan {variant} {width}x{height}x{result.Video.Frames.Count}: {seconds:F1} s (incl. compilation), worst frame {worst:F1} dB "
             + $"(frames: {string.Join(" ", perFrame)})");
         Assert.True(worst > 20, $"Wan {variant}: worst frame PSNR {worst:F1} dB");
     }

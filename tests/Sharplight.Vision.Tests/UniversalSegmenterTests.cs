@@ -82,7 +82,7 @@ public class UniversalSegmenterTests
             using var segmenter = provider.Create<IUniversalSegmenter>(model);
             CheckQueries(model, image, reference, backend);
 
-            var instances = await segmenter.SegmentInstancesAsync(image, null, TestContext.Current.CancellationToken);
+            var instances = await segmenter.DetectAsync(image, null, TestContext.Current.CancellationToken);
             var expected = reference.GetProperty("instances").EnumerateArray()
                 .Select(e => (Label: e.GetProperty("label_id").GetInt32(), Score: e.GetProperty("score").GetSingle(), Area: e.GetProperty("area").GetInt32()))
                 .OrderByDescending(e => e.Score).ToArray();
@@ -219,7 +219,7 @@ public class UniversalSegmenterTests
             }
 
             // Instances: OneFormer's segments, in order.
-            var instances = await segmenter.SegmentInstancesAsync(image, null, TestContext.Current.CancellationToken);
+            var instances = await segmenter.DetectAsync(image, null, TestContext.Current.CancellationToken);
             var expectedInstances = reference.GetProperty("instances").EnumerateArray().ToArray();
             TestContext.Current.SendDiagnosticMessage($"{name} {backend}: instances {string.Join(", ", instances.Objects.Select(o => $"{o.Label} {o.Score:f3} ({o.Mask!.Area} px)"))}");
             Assert.Equal(expectedInstances.Length, instances.Objects.Count);
@@ -273,7 +273,7 @@ public class UniversalSegmenterTests
     }
 
     // The raw segment_queries outputs: all class logits, every 7th mask logit.
-    private static void CheckQueries(TaskModel model, ImageInput image, JsonElement reference, string backend, int[]? task = null)
+    private static void CheckQueries(TaskModel model, RgbImage image, JsonElement reference, string backend, int[]? task = null)
     {
         var extractor = model.Description.Component(Models.ModelComponentRoles.FeatureExtractor);
         var processor = new ImageProcessor(ImageProcessorConfig.FromJson(extractor.Config[ImageProcessor.ComponentKey]));

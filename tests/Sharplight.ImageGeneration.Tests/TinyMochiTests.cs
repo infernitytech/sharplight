@@ -1,8 +1,8 @@
 using System.Text.Json;
-using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.Tasks;
 using Sharplight.VideoGeneration;
+using Sharplight.Vision;
 
 namespace Sharplight.ImageGeneration.Tests;
 
@@ -105,13 +105,13 @@ public sealed class TinyMochiTests
             InitialNoise = Tensor("noise"),
         };
         var result = await generator.GenerateAsync(request, options, TestContext.Current.CancellationToken);
-        Assert.Equal(frames, result.Frames.Count);
+        Assert.Equal(frames, result.Video.Frames.Count);
         var expected = Tensor("video");
         int frameValues = 3 * width * height;
         for (int f = 0; f < frames; f++)
         {
-            var reference = PlanarImage.FromPlanar(expected.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f);
-            double psnr = Env.Psnr(result.Frames[f].Rgb.AsArray(), reference.Rgb.AsArray());
+            var reference = RgbImage.FromPlanar(expected.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f);
+            double psnr = Env.Psnr(result.Video.Frames[f].Rgb.AsArray(), reference.Rgb.AsArray());
             Assert.True(psnr > 40, $"Mochi on {device}: frame {f} PSNR {psnr:F1} dB");
         }
     }

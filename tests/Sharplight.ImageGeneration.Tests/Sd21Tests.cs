@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Sharplight.Imaging;
 using Sharplight.Models;
+using Sharplight.Vision;
 
 namespace Sharplight.ImageGeneration.Tests;
 
@@ -81,12 +82,12 @@ public sealed class Sd21Tests
             {
                 Steps = index.GetProperty("steps").GetInt32(),
                 GuidanceScale = index.GetProperty("guidance_scale").GetSingle(),
-                Scheduler = sampler,
+                Sampler = sampler,
                 InitialNoise = Tensor("noise"),
             },
             TestContext.Current.CancellationToken);
         Assert.Equal(768, result.Images[0].Width);   // the 768-v model's native size
-        var expected = PlanarImage.FromPlanar(Tensor(sampler + "_image"), 768, 768, 0f, 1f);
+        var expected = RgbImage.FromPlanar(Tensor(sampler + "_image"), 768, 768, 0f, 1f);
         string output = Environment.GetEnvironmentVariable("SHARPLIGHT_SD_TEST_OUTPUT") ?? "";
         if (output.Length > 0)
         {

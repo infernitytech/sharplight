@@ -665,7 +665,7 @@ internal sealed class InferenceSession : IDisposable
     /// from <paramref name="imageEmbeddings"/> (per image, [tokens, hidden] row-major, as produced by <see cref="VisionEncoder"/>).
     /// Requires a session on the <see cref="WellKnown.DecodeMultimodalGraph"/>. Returns the logits of the last row.
     /// </summary>
-    public float[] Process(MultimodalPrompt prompt, IReadOnlyList<float[]> imageEmbeddings)
+    internal float[] Process(MultimodalPrompt prompt, IReadOnlyList<float[]> imageEmbeddings)
     {
         if (!SupportsEmbeddings)
         {

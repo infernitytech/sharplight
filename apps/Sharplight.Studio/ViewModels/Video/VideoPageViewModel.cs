@@ -46,7 +46,7 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
 
     private readonly VideoEncoderCatalog _encoders;
     private readonly VideoDecoderCatalog _decoders;
-    private VideoGenerationDefaults? _defaults;
+    private VideoGenerationCapabilities? _capabilities;
 
     /// <summary>The model whose defaults the panel was set to (they are applied once per model, not on every state change of it).</summary>
     private string? _defaultsOf;
@@ -118,7 +118,7 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
         var entry = item.Entry;
         _ = Task.Run(async () =>
         {
-            ImageInput frame;
+            RgbImage frame;
             try
             {
                 frame = ImageFiles.Decode(_store.ReadPng(entry));
@@ -212,7 +212,7 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
             Height = file.Height,
             Frames = file.Frames,
             FramesPerSecond = file.FramesPerSecond,
-            Sampler = plan.Options.Scheduler ?? "",
+            Sampler = plan.Options.Sampler ?? "",
             Seconds = Math.Round(seconds, 2),
             Options = new Dictionary<string, string>(file.Options),
         };
@@ -332,10 +332,12 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
     private async Task ApplyModelDefaultsAsync(ILoadedModel model)
     {
         VideoGenerationDefaults defaults;
+        VideoGenerationCapabilities capabilities;
         try
         {
             using var lease = await model.AcquireClientAsync<IVideoGenerator>(CancellationToken.None).ConfigureAwait(false);
             defaults = lease.Client.Defaults;
+            capabilities = lease.Client.Capabilities;
         }
         catch (Exception error) when (error is InvalidOperationException or NotSupportedException or ObjectDisposedException)
         {
@@ -349,7 +351,7 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
                 return;
             }
 
-            _defaults = defaults;
+            _capabilities = capabilities;
             bool cogVideoX = Samplers.CogVideoX.Contains(defaults.Sampler);
             Panel.Parameters.OfType<ChoiceParameterViewModel>().First(candidate => candidate.Key == "sampler")
                 .SetChoices(cogVideoX ? s_cogVideoXSamplers : s_samplers);
@@ -363,14 +365,14 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
                 ["guidance"] = defaults.GuidanceScale.ToString(CultureInfo.InvariantCulture),
                 ["sampler"] = Samplers.Flow.Contains(defaults.Sampler) || cogVideoX ? defaults.Sampler : "",
             });
-            SupportsImage = defaults.SupportsImage;
-            if (!defaults.SupportsImage)
+            SupportsImage = capabilities.SupportsImage;
+            if (!capabilities.SupportsImage)
             {
                 Source.Clear();
             }
 
-            SupportsLastImage = defaults.SupportsLastImage;
-            if (!defaults.SupportsLastImage)
+            SupportsLastImage = capabilities.SupportsLastImage;
+            if (!capabilities.SupportsLastImage)
             {
                 LastSource.Clear();
             }
@@ -456,8 +458,8 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
     /// <summary>The options with width and height on the model's size multiple and the frame count on 1 + k * frame step.</summary>
     private VideoGenerationOptions SnapToModel(VideoGenerationOptions options)
     {
-        int multiple = _defaults?.SizeMultiple ?? DefaultSizeMultiple;
-        int step = _defaults?.FrameStep ?? DefaultFrameStep;
+        int multiple = _capabilities?.SizeMultiple ?? DefaultSizeMultiple;
+        int step = _capabilities?.FrameStep ?? DefaultFrameStep;
         return options with
         {
             Width = SnapSize(options.Width ?? DefaultSizeMultiple, multiple),
@@ -470,7 +472,7 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
     {
         var watch = Stopwatch.StartNew();
         VideoGenerationResult? result = null;
-        var received = new List<ImageInput>();
+        var received = new List<RgbImage>();
         RunOutcome outcome = RunOutcome.Completed;
         string? error = null;
         try
@@ -529,7 +531,7 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
         await FinishAsync(model, plan, title, result!, seconds, context.CancellationToken).ConfigureAwait(false);
     }
 
-    private void ShowProgress(RunContext context, VideoGenerationUpdate update, List<ImageInput> received, int requestedFrames)
+    private void ShowProgress(RunContext context, VideoGenerationUpdate update, List<RgbImage> received, int requestedFrames)
     {
         string text;
         double? fraction;
@@ -544,8 +546,8 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
                 fraction = update.TotalSteps > 0 ? 0.05 + 0.85 * update.Step / update.TotalSteps : null;
                 break;
             case VideoGenerationPhase.Decoding:
-                text = $"Decoding: {received.Count + (update.Frames?.Count ?? 0)} frames";
-                fraction = requestedFrames > 0 ? 0.9 + 0.1 * Math.Min(1, (received.Count + (update.Frames?.Count ?? 0)) / (double)requestedFrames) : null;
+                text = $"Decoding: {received.Count + (update.Preview?.Frames.Count ?? 0)} frames";
+                fraction = requestedFrames > 0 ? 0.9 + 0.1 * Math.Min(1, (received.Count + (update.Preview?.Frames.Count ?? 0)) / (double)requestedFrames) : null;
                 break;
             default:
                 text = "Done";
@@ -554,15 +556,16 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
         }
 
         context.Report(fraction, text);
-        ImageInput[]? shown = null;
-        if (update.Frames is { Count: > 0 } decoded)
+        RgbImage[]? shown = null;
+        if (update is { Phase: VideoGenerationPhase.Decoding, Preview: { } decoded })
         {
-            received.AddRange(decoded);
+            // While decoding, the updates carry the final frames, chunk after chunk.
+            received.AddRange(decoded.Frames);
             shown = [.. received];
         }
-        else if (update.Preview is { Count: > 0 } preview && received.Count == 0)
+        else if (update.Preview is { } preview && received.Count == 0)
         {
-            shown = [.. preview];
+            shown = [.. preview.Frames];
         }
 
         Services.Dispatcher.Post(() =>
@@ -577,7 +580,8 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
 
     private async Task FinishAsync(ILoadedModel model, GenerationPlan plan, string title, VideoGenerationResult finished, double seconds, CancellationToken cancellationToken)
     {
-        var first = finished.Frames[0];
+        var video = finished.Video;
+        var first = video.Frames[0];
         var file = new VideoParametersFile
         {
             Model = model.Id,
@@ -586,8 +590,8 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
             Seed = finished.Seed,
             Width = first.Width,
             Height = first.Height,
-            Frames = finished.Frames.Count,
-            FramesPerSecond = finished.FramesPerSecond,
+            Frames = video.Frames.Count,
+            FramesPerSecond = video.FramesPerSecond,
             ImageToVideo = plan.Image is not null,
             Options = new Dictionary<string, string>(plan.Values) { ["seed"] = finished.Seed.ToString(CultureInfo.InvariantCulture) },
         };
@@ -609,7 +613,7 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
         {
             _last = file;
             _result = finished;
-            Player.Load(finished.Frames, finished.FramesPerSecond);
+            Player.Load(video.Frames, video.FramesPerSecond);
             StepText = "";
             ResultSummary = summary;
             OnPropertyChanged(nameof(Result));
@@ -622,9 +626,9 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
             [StillName] = ImageFiles.ToPng(first),
             [ParametersName] = JsonSerializer.SerializeToUtf8Bytes(file, StudioJsonContext.Default.VideoParametersFile),
         };
-        if (await TryEncodeAsync(finished, cancellationToken).ConfigureAwait(false) is { } video)
+        if (await TryEncodeAsync(finished, cancellationToken).ConfigureAwait(false) is { } encoded)
         {
-            files[video.Name] = video.Bytes;
+            files[encoded.Name] = encoded.Bytes;
         }
 
         StoreInGallery(file, plan, files[StillName], files.Keys.FirstOrDefault(name => name.StartsWith("video.", StringComparison.Ordinal)) is { } name ? (name, files[name]) : null, seconds);
@@ -644,7 +648,7 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
             try
             {
                 using var stream = new MemoryStream();
-                await encoder.EncodeAsync(result.ToClip(), stream, null, cancellationToken).ConfigureAwait(false);
+                await encoder.EncodeAsync(result.Video, stream, null, cancellationToken).ConfigureAwait(false);
                 return ($"video.{encoder.FileExtensions[0].TrimStart('.')}", stream.ToArray());
             }
             catch (Exception error) when (error is NotSupportedException or IOException or PlatformNotSupportedException or ArgumentException)
@@ -741,7 +745,7 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
 
         try
         {
-            var clip = result.ToClip();
+            var clip = result.Video;
             await Task.Run(() => _encoders.SaveAsync(clip, path, options)).ConfigureAwait(true);
             Notice = "";
             StepText = $"Saved {Path.GetFileName(path)}";
@@ -770,7 +774,7 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
     /// <param name="first">The first frame instead of the last one (the last continues the video).</param>
     internal async Task UseVideoFrameAsync(string path, bool first)
     {
-        if (!_decoders.TryGet(out IVideoDecoder? decoder))
+        if (!_decoders.TryFind(out IVideoDecoder? decoder))
         {
             Notice = "Videos cannot be read: the bundled FFmpeg libraries are missing from this installation.";
             return;
@@ -778,7 +782,7 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
 
         try
         {
-            ImageInput frame = await Task.Run(() => ReadFrameAsync(decoder, path, first)).ConfigureAwait(true);
+            RgbImage frame = await Task.Run(() => ReadFrameAsync(decoder, path, first)).ConfigureAwait(true);
             Source.Set(frame, $"{Path.GetFileName(path)} ({(first ? "first" : "last")} frame)");
         }
         catch (Exception failure) when (failure is InvalidDataException or IOException or PlatformNotSupportedException or UnauthorizedAccessException)
@@ -787,7 +791,7 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
         }
     }
 
-    private static async Task<ImageInput> ReadFrameAsync(IVideoDecoder decoder, string path, bool first)
+    private static async Task<RgbImage> ReadFrameAsync(IVideoDecoder decoder, string path, bool first)
     {
         VideoInfo info = await decoder.ProbeAsync(path).ConfigureAwait(false);
         double frameSeconds = info.FramesPerSecond > 0 ? 1 / info.FramesPerSecond : 0.1;
@@ -823,11 +827,11 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
             FramesPerSecond = panel.GetNumber("fps"),
             Steps = panel.GetInt("steps"),
             GuidanceScale = (float)panel.GetNumber("guidance"),
-            Scheduler = panel.GetChoice("sampler") is { Length: > 0 } sampler ? sampler : null,
+            Sampler = panel.GetChoice("sampler") is { Length: > 0 } sampler ? sampler : null,
         });
     }
 
     /// <summary>Everything one run needs, read from the page when it starts.</summary>
-    private sealed record GenerationPlan(string Prompt, string NegativePrompt, VideoGenerationOptions Options, long? Seed, ImageInput? Image, ImageInput? LastImage,
+    private sealed record GenerationPlan(string Prompt, string NegativePrompt, VideoGenerationOptions Options, long? Seed, RgbImage? Image, RgbImage? LastImage,
         Dictionary<string, string> Values, bool Preview);
 }

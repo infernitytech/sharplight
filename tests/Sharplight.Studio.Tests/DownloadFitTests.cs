@@ -71,7 +71,7 @@ public sealed class DownloadFitTests
 
     private static async Task<HubSearchViewModel> SearchAsync(TestServices services)
     {
-        services.Hub.Results.Add(new HubModelSummary("Qwen/Qwen3-8B-GGUF", 1, 1, false, "gguf", "text-generation", 8_190_000_000, [ModelFormat.Gguf], ["Q4_K_M", "Q5_K_M", "Q8_0"]));
+        services.Hub.Results.Add(new HubModelSummary { Id = "Qwen/Qwen3-8B-GGUF", Downloads = 1, Likes = 1, Library = "gguf", Pipeline = "text-generation", Parameters = 8_190_000_000, Formats = [ModelFormat.Gguf], Variants = ["Q4_K_M", "Q5_K_M", "Q8_0"] });
         var search = new HubSearchViewModel(services.Services, new DownloadsViewModel(services.Services), () => new HashSet<string>());
         search.Query = "qwen3";
         await search.SearchCommand.ExecuteAsync(null);
@@ -207,11 +207,11 @@ public sealed class DownloadFitTests
         const long Model = 4L << 30, Projector = 800L << 20;
         services.Hub.Variants = _ => [new VariantInfo("Q4_K_M", Model + Projector, 2, true, true, "model-Q4_K_M.gguf")];
         services.Hub.Details = repository => new RepositoryDetails(
-            new HubRepository(repository, "main", "abc", false, [new HubFile("model-Q4_K_M.gguf", Model, null, null), new HubFile("mmproj-f16.gguf", Projector, null, null)], "qwen3"),
+            new HubRepository { Id = repository, Revision = "main", Commit = "abc", Files = [new HubFile("model-Q4_K_M.gguf", Model, null, null), new HubFile("mmproj-f16.gguf", Projector, null, null)], Architecture = "qwen3" },
             ModelFormat.Gguf, services.Hub.Variants(repository));
         services.Hub.Header = _ => [new byte[] { 1 }];
         services.Runtime.HeaderEstimator = (_, _) => new ModelFootprint(Model, GiB, GiB);
-        services.Hub.Results.Add(new HubModelSummary("Qwen/Qwen3-8B-GGUF", 1, 1, false, "gguf", "text-generation", Model + Projector, [ModelFormat.Gguf], ["Q4_K_M"]));
+        services.Hub.Results.Add(new HubModelSummary { Id = "Qwen/Qwen3-8B-GGUF", Downloads = 1, Likes = 1, Library = "gguf", Pipeline = "text-generation", Parameters = Model + Projector, Formats = [ModelFormat.Gguf], Variants = ["Q4_K_M"] });
         var search = new HubSearchViewModel(services.Services, new DownloadsViewModel(services.Services), () => new HashSet<string>());
         search.Query = "qwen3";
         await search.SearchCommand.ExecuteAsync(null);

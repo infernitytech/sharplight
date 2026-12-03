@@ -6,7 +6,7 @@ using Sharplight.Vision;
 namespace Sharplight.Studio.Tests.Fakes;
 
 /// <summary>A video decoder that "reads" any <c>.mp4</c> path as the given frames (no FFmpeg needed).</summary>
-internal sealed class FakeVideoDecoder(IReadOnlyList<ImageInput> frames, double framesPerSecond) : IVideoDecoder
+internal sealed class FakeVideoDecoder(IReadOnlyList<RgbImage> frames, double framesPerSecond) : IVideoDecoder
 {
     public bool IsAvailable => true;
 

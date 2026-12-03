@@ -16,15 +16,16 @@ internal static class SegmentationOverlay
     /// <param name="mask">The mask to show (at the size of the image), or <see langword="null"/> for none.</param>
     /// <param name="points">The prompt's points.</param>
     /// <param name="box">The prompt's box, or <see langword="null"/>.</param>
-    public static ImageInput Render(ImageInput image, SegmentMask? mask, IEnumerable<SegmentationPoint> points, BoundingBox? box)
+    public static RgbImage Render(RgbImage image, SegmentMask? mask, IEnumerable<SegmentationPoint> points, BoundingBox? box)
     {
         ArgumentNullException.ThrowIfNull(image);
         var rgb = image.Rgb.ToArray();
         if (mask is not null && mask.Width == image.Width && mask.Height == image.Height)
         {
-            for (int i = 0; i < mask.Pixels.Length; i++)
+            var pixels = mask.Pixels.Span;
+            for (int i = 0; i < pixels.Length; i++)
             {
-                if (!mask.Pixels[i])
+                if (!pixels[i])
                 {
                     continue;
                 }
@@ -46,7 +47,7 @@ internal static class SegmentationOverlay
             Dot(rgb, image.Width, image.Height, (int)MathF.Round(point.X), (int)MathF.Round(point.Y), (3 * scale) + 1, point.IsPositive ? s_positive : s_negative);
         }
 
-        return new ImageInput(image.Width, image.Height, rgb);
+        return new RgbImage(image.Width, image.Height, rgb);
     }
 
     private static byte Mix(byte source, byte color) => (byte)((source * (1 - Opacity)) + (color * Opacity) + 0.5f);

@@ -19,14 +19,14 @@ public interface IImageEmbedder : ITaskClient
     /// <param name="image">The image, any size.</param>
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Cancels the request before it runs.</param>
-    public Task<ReadOnlyMemory<float>> EmbedImageAsync(ImageInput image, ImageEmbeddingOptions? options = null, CancellationToken cancellationToken = default);
+    public Task<ImageEmbeddingResult> EmbedImageAsync(RgbImage image, ImageEmbeddingOptions? options = null, CancellationToken cancellationToken = default);
 
     /// <summary>Embeds a text into the image embedding space.</summary>
     /// <param name="text">The text (a caption or a class prompt such as "a photo of a dog").</param>
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Cancels the request before it runs.</param>
     /// <exception cref="NotSupportedException">The model has no text tower.</exception>
-    public Task<ReadOnlyMemory<float>> EmbedTextAsync(string text, ImageEmbeddingOptions? options = null, CancellationToken cancellationToken = default);
+    public Task<ImageEmbeddingResult> EmbedTextAsync(string text, ImageEmbeddingOptions? options = null, CancellationToken cancellationToken = default);
 
     /// <summary>Scores an image against candidate class prompts (zero-shot classification).</summary>
     /// <param name="image">The image.</param>
@@ -34,6 +34,6 @@ public interface IImageEmbedder : ITaskClient
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Cancels the request before it runs.</param>
     /// <exception cref="NotSupportedException">The model has no text tower.</exception>
-    public Task<ImageClassification> ClassifyZeroShotAsync(ImageInput image, IReadOnlyList<string> candidates, ImageClassificationOptions? options = null,
+    public Task<ImageClassificationResult> ClassifyZeroShotAsync(RgbImage image, IReadOnlyList<string> candidates, ImageClassificationOptions? options = null,
         CancellationToken cancellationToken = default);
 }

@@ -12,11 +12,11 @@ public static class VideoEnhancerExtensions
         /// <param name="options">Output size, seed, colour correction, ..., or <see langword="null"/> for the model's defaults.</param>
         /// <param name="cancellationToken">Stops the request between stages.</param>
         /// <returns>The enhanced image.</returns>
-        public async Task<ImageInput> EnhanceImageAsync(ImageInput image, VideoEnhancementOptions? options = null, CancellationToken cancellationToken = default)
+        public async Task<RgbImage> EnhanceImageAsync(RgbImage image, VideoEnhancementOptions? options = null, CancellationToken cancellationToken = default)
         {
             ArgumentNullException.ThrowIfNull(enhancer);
             var result = await enhancer.EnhanceAsync(VideoEnhancementRequest.FromImage(image), options, cancellationToken).ConfigureAwait(false);
-            return result.Frames[0];
+            return result.Video.Frames[0];
         }
     }
 }

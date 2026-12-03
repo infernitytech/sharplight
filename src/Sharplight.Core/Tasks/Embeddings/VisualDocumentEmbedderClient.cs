@@ -127,7 +127,7 @@ internal sealed class VisualDocumentEmbedderClient : IVisualDocumentEmbedder, IT
         return BackgroundCompute.RunAsync(_gate, () => Result(seqs, _runner.Run(seqs)), cancellationToken);
     }
 
-    public Task<MultiVectorEmbeddingResult> EmbedImagesAsync(IReadOnlyList<ImageInput> images, CancellationToken cancellationToken = default)
+    public Task<MultiVectorEmbeddingResult> EmbedImagesAsync(IReadOnlyList<RgbImage> images, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(images);
         foreach (var image in images)
@@ -140,7 +140,7 @@ internal sealed class VisualDocumentEmbedderClient : IVisualDocumentEmbedder, IT
         return BackgroundCompute.RunAsync(_gate, () => EmbedImages(images, cancellationToken), cancellationToken);
     }
 
-    private MultiVectorEmbeddingResult EmbedImages(IReadOnlyList<ImageInput> images, CancellationToken cancellationToken)
+    private MultiVectorEmbeddingResult EmbedImages(IReadOnlyList<RgbImage> images, CancellationToken cancellationToken)
     {
         _vision ??= CompileVision(_model);
         var embeddings = new List<MultiVectorEmbedding>(images.Count);

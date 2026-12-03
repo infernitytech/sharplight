@@ -15,7 +15,7 @@ internal static class ClipPixels
     /// to <paramref name="paddedWidth"/> × <paramref name="paddedHeight"/> and the clip by repeating its last frame to <paramref name="paddedFrames"/>.
     /// </summary>
     /// <returns>The clip [paddedFrames, 3, paddedHeight, paddedWidth] in [−1, 1].</returns>
-    public static float[] Prepare(IReadOnlyList<ImageInput> frames, int width, int height, int paddedWidth, int paddedHeight, int paddedFrames)
+    public static float[] Prepare(IReadOnlyList<RgbImage> frames, int width, int height, int paddedWidth, int paddedHeight, int paddedFrames)
     {
         int planeSize = paddedWidth * paddedHeight;
         long frameSize = 3L * planeSize;
@@ -39,10 +39,10 @@ internal static class ClipPixels
     /// Frames [n, 3, paddedHeight, paddedWidth] in [0, 1] (or in [−1, 1] when <paramref name="signed"/>) → 8-bit frames, cropped to
     /// <paramref name="width"/> × <paramref name="height"/>, the first <paramref name="count"/> frames.
     /// </summary>
-    public static List<ImageInput> ToImages(float[] clip, int count, int paddedWidth, int paddedHeight, int width, int height, bool signed)
+    public static List<RgbImage> ToImages(float[] clip, int count, int paddedWidth, int paddedHeight, int width, int height, bool signed)
     {
         long frameSize = 3L * paddedWidth * paddedHeight;
-        var images = new ImageInput[count];
+        var images = new RgbImage[count];
         Parallel.For(0, count, f =>
         {
             var rgb = new byte[3 * width * height];
@@ -61,13 +61,13 @@ internal static class ClipPixels
                 }
             }
 
-            images[f] = new ImageInput(width, height, rgb);
+            images[f] = new RgbImage(width, height, rgb);
         });
         return [.. images];
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static void ResizeFrame(ImageInput frame, Span<float> output, int width, int height, int paddedWidth, int paddedHeight, ResampleTaps rows,
+    private static void ResizeFrame(RgbImage frame, Span<float> output, int width, int height, int paddedWidth, int paddedHeight, ResampleTaps rows,
         ResampleTaps columns)
     {
         int inWidth = frame.Width;

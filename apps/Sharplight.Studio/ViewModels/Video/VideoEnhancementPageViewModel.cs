@@ -221,7 +221,7 @@ internal sealed partial class VideoEnhancementPageViewModel : InferencePageViewM
                 return false;
             }
 
-            if (!_decoders.TryGet(out IVideoDecoder? decoder))
+            if (!_decoders.TryFind(out IVideoDecoder? decoder))
             {
                 Notice = VideoSupportNotice;
                 return false;
@@ -234,7 +234,7 @@ internal sealed partial class VideoEnhancementPageViewModel : InferencePageViewM
                 return false;
             }
 
-            ImageInput? first = await Task.Run(() => ReadFirstFrameAsync(decoder, path)).ConfigureAwait(true);
+            RgbImage? first = await Task.Run(() => ReadFirstFrameAsync(decoder, path)).ConfigureAwait(true);
             long frames = info.FrameCount > 0 ? info.FrameCount : (long)Math.Round(info.Duration.TotalSeconds * info.FramesPerSecond);
             Accept(new EnhancementInput(path, null, info.Width, info.Height, Math.Max(1, frames), info.FramesPerSecond), first is null ? [] : [first], info.FramesPerSecond);
             return true;
@@ -246,7 +246,7 @@ internal sealed partial class VideoEnhancementPageViewModel : InferencePageViewM
         }
     }
 
-    private void Accept(EnhancementInput input, IReadOnlyList<ImageInput> preview, double framesPerSecond)
+    private void Accept(EnhancementInput input, IReadOnlyList<RgbImage> preview, double framesPerSecond)
     {
         Notice = "";
         Input = input;
@@ -264,7 +264,7 @@ internal sealed partial class VideoEnhancementPageViewModel : InferencePageViewM
         }
     }
 
-    private static async Task<ImageInput?> ReadFirstFrameAsync(IVideoDecoder decoder, string path)
+    private static async Task<RgbImage?> ReadFirstFrameAsync(IVideoDecoder decoder, string path)
     {
         await foreach (VideoFrame frame in decoder.ReadFramesAsync(path, new VideoDecodeOptions { MaxFrames = 1 }).ConfigureAwait(false))
         {
@@ -424,7 +424,7 @@ internal sealed partial class VideoEnhancementPageViewModel : InferencePageViewM
         try
         {
             VideoEnhancementRequest request;
-            IReadOnlyList<ImageInput> originals;
+            IReadOnlyList<RgbImage> originals;
             if (plan.Input.Image is { } image)
             {
                 request = VideoEnhancementRequest.FromImage(image);
@@ -447,7 +447,7 @@ internal sealed partial class VideoEnhancementPageViewModel : InferencePageViewM
             await foreach (var update in lease.Client.EnhanceStreamingAsync(request, plan.Options, context.CancellationToken).ConfigureAwait(false))
             {
                 ShowProgress(context, update);
-                if (update.Frames is { Count: > 0 } frames)
+                if (update.Preview?.Frames is { Count: > 0 } frames)
                 {
                     Compare.Add(firstIndex: finished, originals, frames);
                     finished += frames.Count;
@@ -456,10 +456,10 @@ internal sealed partial class VideoEnhancementPageViewModel : InferencePageViewM
                 result = update.Result ?? result;
             }
 
-            if (finished == 0 && result is { Frames.Count: > 0 })
+            if (finished == 0 && result is { Video.Frames.Count: > 0 })
             {
                 // A model that streams no batches: compare its result as a whole.
-                Compare.Add(firstIndex: 0, originals, result.Frames);
+                Compare.Add(firstIndex: 0, originals, result.Video.Frames);
             }
         }
         catch (OperationCanceledException)
@@ -497,13 +497,13 @@ internal sealed partial class VideoEnhancementPageViewModel : InferencePageViewM
 
     private void ShowProgress(RunContext context, VideoEnhancementUpdate update)
     {
-        int total = Math.Max(1, update.TotalBatches);
-        string batch = total > 1 ? $"Batch {update.Batch + 1} of {total}: " : "";
+        int total = Math.Max(1, update.TotalSteps);
+        string batch = total > 1 ? $"Batch {update.Step + 1} of {total}: " : "";
         (string text, double fraction) = update.Phase switch
         {
-            VideoEnhancementPhase.Encoding => ($"{batch}encoding", (update.Batch + 0.05) / total),
-            VideoEnhancementPhase.Restoring => ($"{batch}restoring", (update.Batch + 0.15) / total),
-            VideoEnhancementPhase.Decoding => ($"{batch}decoding", (update.Batch + (update.Frames is null ? 0.85 : 1.0)) / total),
+            VideoEnhancementPhase.Encoding => ($"{batch}encoding", (update.Step + 0.05) / total),
+            VideoEnhancementPhase.Restoring => ($"{batch}restoring", (update.Step + 0.15) / total),
+            VideoEnhancementPhase.Decoding => ($"{batch}decoding", (update.Step + (update.Preview is null ? 0.85 : 1.0)) / total),
             _ => ("Done", 1.0),
         };
         context.Report(Math.Min(1, fraction), text);
@@ -527,8 +527,8 @@ internal sealed partial class VideoEnhancementPageViewModel : InferencePageViewM
 
         var metadata = new Dictionary<string, string>
         {
-            ["size"] = $"{plan.Input.Width} × {plan.Input.Height} → {finished.Width} × {finished.Height}",
-            ["frames"] = finished.Frames.Count.ToString(CultureInfo.InvariantCulture),
+            ["size"] = $"{plan.Input.Width} × {plan.Input.Height} → {finished.Video.Width} × {finished.Video.Height}",
+            ["frames"] = finished.Video.Frames.Count.ToString(CultureInfo.InvariantCulture),
             ["seed"] = finished.Seed.ToString(CultureInfo.InvariantCulture),
             ["time"] = $"{seconds:0.0} s",
         };
@@ -546,7 +546,7 @@ internal sealed partial class VideoEnhancementPageViewModel : InferencePageViewM
             Notice = writeError is null ? "" : $"The result could not be written: {writeError}";
         });
 
-        var files = new Dictionary<string, byte[]> { [ResultStillName] = ImageFiles.ToPng(finished.Frames[0]) };
+        var files = new Dictionary<string, byte[]> { [ResultStillName] = ImageFiles.ToPng(finished.Video.Frames[0]) };
         Archived(NewRecord(title, model, plan, RunOutcome.Completed, seconds, null, [.. files.Keys], metadata), files);
     }
 
@@ -555,11 +555,11 @@ internal sealed partial class VideoEnhancementPageViewModel : InferencePageViewM
     {
         string folder = Services.Pages.GenerationsDirectory("enhanced");
         Directory.CreateDirectory(folder);
-        string stem = $"{Path.GetFileNameWithoutExtension(input.Path)}-{result.Width}x{result.Height}-{DateTime.Now:yyyyMMdd-HHmmss}";
+        string stem = $"{Path.GetFileNameWithoutExtension(input.Path)}-{result.Video.Width}x{result.Video.Height}-{DateTime.Now:yyyyMMdd-HHmmss}";
         if (!input.IsVideo)
         {
             string png = Path.Combine(folder, stem + ".png");
-            await File.WriteAllBytesAsync(png, ImageFiles.ToPng(result.Frames[0]), cancellationToken).ConfigureAwait(false);
+            await File.WriteAllBytesAsync(png, ImageFiles.ToPng(result.Video.Frames[0]), cancellationToken).ConfigureAwait(false);
             return png;
         }
 
@@ -571,7 +571,7 @@ internal sealed partial class VideoEnhancementPageViewModel : InferencePageViewM
             }
 
             string path = Path.Combine(folder, stem + "." + encoder.FileExtensions[0].TrimStart('.'));
-            var clip = new VideoClip(result.Frames, result.FramesPerSecond) { Audio = format == VideoFormats.Gif ? null : audio };
+            var clip = result.Video with { Audio = format == VideoFormats.Gif ? null : audio };
             await _encoders.SaveAsync(clip, path, null, cancellationToken).ConfigureAwait(false);
             return path;
         }

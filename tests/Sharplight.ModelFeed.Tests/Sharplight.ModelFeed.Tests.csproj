@@ -10,6 +10,6 @@
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />
-    <ProjectReference Include="../../src/Sharplight.ModelFeed/Sharplight.ModelFeed.csproj" />
+    <ProjectReference Include="../../src/Sharplight.ModelFeed.Publishing/Sharplight.ModelFeed.Publishing.csproj" />
   </ItemGroup>
 </Project>

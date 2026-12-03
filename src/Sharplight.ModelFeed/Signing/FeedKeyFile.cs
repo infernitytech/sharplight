@@ -1,7 +1,7 @@
 namespace Sharplight.ModelFeed.Signing;
 
 /// <summary>A key file (JSON): the public key, and the private key for signing keys. Private key files never belong in a repository.</summary>
-public sealed record FeedKeyFile
+internal sealed record FeedKeyFile
 {
     /// <summary>Schema version (1).</summary>
     public int SchemaVersion { get; init; } = 1;

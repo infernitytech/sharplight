@@ -24,7 +24,7 @@ public sealed class TinyFluxControlNetKindsTests
 
     private static float[] Tensor(string folder, string name) => Env.ReadFloats(Path.Combine(folder, "reference", name + ".f32"));
 
-    private static ImageInput Control(string folder, string name = "control") => PngCodec.Read(Path.Combine(folder, "reference", name + ".png"));
+    private static RgbImage Control(string folder, string name = "control") => PngCodec.Read(Path.Combine(folder, "reference", name + ".png"));
 
     public static TheoryData<string, string> Runs()
     {
@@ -83,7 +83,7 @@ public sealed class TinyFluxControlNetKindsTests
     private static async Task Check(TaskModel model, string folder, JsonElement index, ImageGenerationRequest request, ImageGenerationOptions options, string expected, string label)
     {
         using var generator = Env.Clients.Create<IImageGenerator>(model);
-        Assert.True(generator.Defaults.ControlNet);
+        Assert.True(generator.Capabilities.SupportsControl);
         int width = index.GetProperty("width").GetInt32();
         int height = index.GetProperty("height").GetInt32();
         var result = await generator.GenerateAsync(request with { Prompt = index.GetProperty("prompt").GetString()! }, options with
@@ -94,8 +94,8 @@ public sealed class TinyFluxControlNetKindsTests
         }, TestContext.Current.CancellationToken);
         Assert.Equal(width, result.Images[0].Width);
         Assert.Equal(height, result.Images[0].Height);
-        var reference = PlanarImage.FromPlanar(Tensor(folder, expected), width, height, 0f, 1f);
-        var uncontrolled = PlanarImage.FromPlanar(Tensor(folder, "image_base"), width, height, 0f, 1f);
+        var reference = RgbImage.FromPlanar(Tensor(folder, expected), width, height, 0f, 1f);
+        var uncontrolled = RgbImage.FromPlanar(Tensor(folder, "image_base"), width, height, 0f, 1f);
         double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), reference.Rgb.AsArray());
         double fromBase = Env.Psnr(result.Images[0].Rgb.AsArray(), uncontrolled.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"{label}: {psnr:F1} dB from diffusers, {fromBase:F1} dB from the image without control");
@@ -103,12 +103,19 @@ public sealed class TinyFluxControlNetKindsTests
         Assert.True(fromBase < psnr - 10, $"{label}: the control barely changes the image ({fromBase:F1} dB from the uncontrolled one)");
     }
 
-    private static ImageGenerationOptions RunOptions(JsonElement settings) => new()
+    private static ImageGenerationRequest RunRequest(string folder, JsonElement settings) => new()
     {
-        ControlScale = settings.GetProperty("scale").GetSingle(),
-        ControlStart = settings.GetProperty("start").GetSingle(),
-        ControlEnd = settings.GetProperty("end").GetSingle(),
-        ControlMode = settings.TryGetProperty("mode", out var mode) ? mode.GetInt32() : null,
+        Prompt = "",
+        Controls =
+        [
+            new ControlCondition(Control(folder))
+            {
+                Scale = settings.GetProperty("scale").GetSingle(),
+                Start = settings.GetProperty("start").GetSingle(),
+                End = settings.GetProperty("end").GetSingle(),
+                Mode = settings.TryGetProperty("mode", out var mode) ? mode.GetInt32() : null,
+            },
+        ],
     };
 
     /// <summary>A union ControlNet (InstantX / Shakker-Labs Union layout) with the control mode of the request.</summary>
@@ -122,11 +129,11 @@ public sealed class TinyFluxControlNetKindsTests
         using var model = Env.Load(Dev, slot, new Dictionary<string, string> { [AuxiliaryRoles.ControlNet] = Union });
         using (var generator = Env.Clients.Create<IImageGenerator>(model))
         {
-            Assert.Equal(1, generator.Defaults.ControlNets);
-            Assert.Equal([4], generator.Defaults.ControlModes);
+            Assert.Equal(1, generator.Capabilities.ControlNets);
+            Assert.Equal([4], generator.Capabilities.ControlModes);
         }
 
-        await Check(model, Union, index, new ImageGenerationRequest { Prompt = "", ControlImage = Control(Union) }, RunOptions(index.GetProperty(run)), "image_" + run,
+        await Check(model, Union, index, RunRequest(Union, index.GetProperty(run)), new ImageGenerationOptions(), "image_" + run,
             $"union FLUX ControlNet {run} on {device}");
     }
 
@@ -141,7 +148,7 @@ public sealed class TinyFluxControlNetKindsTests
         string controlNet = layout == "original" ? Path.Combine(XLabs, "original", "flux-tiny-controlnet.safetensors") : XLabs;
         using var model = Env.Load(Path.Combine(Env.TinyFlux, "dev3", "diffusers"), slot, new Dictionary<string, string> { [AuxiliaryRoles.ControlNet] = controlNet });
         Assert.False(model.Description.Component(DiffusionGraphs.ControlNetRole).ConfigValue(DiffusionGraphs.ControlLatentConfigKey, false));
-        await Check(model, XLabs, index, new ImageGenerationRequest { Prompt = "", ControlImage = Control(XLabs) }, RunOptions(index.GetProperty(run)), "image_" + run,
+        await Check(model, XLabs, index, RunRequest(XLabs, index.GetProperty(run)), new ImageGenerationOptions(), "image_" + run,
             $"XLabs FLUX ControlNet ({layout}) {run} on {device}");
     }
 
@@ -175,10 +182,12 @@ public sealed class TinyFluxControlNetKindsTests
         using var documentScope = document;
         using var model = Env.Load(Dev, slot, new Dictionary<string, string> { [AuxiliaryRoles.ControlNet] = Union });
         using var generator = Env.Clients.Create<IImageGenerator>(model);
-        var request = new ImageGenerationRequest { Prompt = "a cat", ControlImage = Control(Union) };
-        var error = await Assert.ThrowsAsync<ArgumentException>(() => generator.GenerateAsync(request, new ImageGenerationOptions { Steps = 1 }, TestContext.Current.CancellationToken));
-        Assert.Contains("ControlMode", error.Message, StringComparison.Ordinal);
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => generator.GenerateAsync(request, new ImageGenerationOptions { Steps = 1, ControlMode = 4 },
+        var control = new ControlCondition(Control(Union));
+        var request = new ImageGenerationRequest { Prompt = "a cat", Controls = [control] };
+        var options = new ImageGenerationOptions { Steps = 1 };
+        var error = await Assert.ThrowsAsync<ArgumentException>(() => generator.GenerateAsync(request, options, TestContext.Current.CancellationToken));
+        Assert.Contains("Mode", error.Message, StringComparison.Ordinal);
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => generator.GenerateAsync(request with { Controls = [control with { Mode = 4 }] }, options,
             TestContext.Current.CancellationToken));
     }
 

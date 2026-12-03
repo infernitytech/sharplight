@@ -69,13 +69,13 @@ public class GlmOcrTests
         var image = PngCodec.Read(Path.Combine(Dir, "sharplight-sample.png"));
         using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Dir, Devices = [slot!], ContextLength = 1024 });
         using var recognizer = new TaskClientProvider([.. Env.TaskFactories()]).Create<ITextRecognizer>(model);
-        Assert.Equal(["text", "formula", "table"], recognizer.Tasks);
+        Assert.Equal(["text", "formula", "table"], recognizer.Modes);
         var options = new TextRecognitionOptions { MaxTokens = maxTokens };
         var plain = await recognizer.RecognizeAsync(image, options, TestContext.Current.CancellationToken);
         Assert.Equal(reference.GetProperty("text").GetString()!.Trim(), plain.Text);
         foreach (var name in new[] { "formula", "table" })
         {
-            var result = await recognizer.RecognizeAsync(image, options with { Task = name }, TestContext.Current.CancellationToken);
+            var result = await recognizer.RecognizeAsync(image, options with { Mode = name }, TestContext.Current.CancellationToken);
             Assert.Equal(tasks.GetProperty(name).GetString()!.Trim(), result.Text);
         }
     }
@@ -106,12 +106,12 @@ public class GlmOcrTests
 
         using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = gguf, Devices = [slot!], ContextLength = 1024 });
         using var recognizer = new TaskClientProvider([.. Env.TaskFactories()]).Create<ITextRecognizer>(model);
-        Assert.Equal(["text", "formula", "table"], recognizer.Tasks);
+        Assert.Equal(["text", "formula", "table"], recognizer.Modes);
         var plain = await recognizer.RecognizeAsync(image, new TextRecognitionOptions { MaxTokens = 64 }, TestContext.Current.CancellationToken);
         Assert.Equal(reference.GetProperty("text").GetString()!.Trim(), plain.Text);
     }
 
-    private static void Check(string path, DeviceSlot slot, bool gpu, bool package, string expected, ImageInput image)
+    private static void Check(string path, DeviceSlot slot, bool gpu, bool package, string expected, RgbImage image)
     {
         using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [slot], ContextLength = 1024 }));
         using var vision = model.CreateVisionEncoder();

@@ -1,3 +1,5 @@
+using Sharplight.Video;
+
 namespace Sharplight.Vision;
 
 /// <summary>
@@ -9,7 +11,7 @@ namespace Sharplight.Vision;
 /// layout. Two-stage towers of fixed-size views (<see cref="VisionParameters.Sam"/>) get a global view and local tiles instead (see
 /// <see cref="PreprocessedImage.TileColumns"/>).
 /// </summary>
-public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? limits = null)
+internal sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? limits = null)
 {
     /// <summary>The vision tower parameters this preprocessor follows.</summary>
     public VisionParameters Parameters => p;
@@ -106,7 +108,7 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
     /// <param name="image">The decoded image.</param>
     /// <exception cref="ArgumentException">The image has no pixels or its byte count does not match its size.</exception>
     /// <exception cref="NotSupportedException">The tower does not take 3-channel input.</exception>
-    public PreprocessedImage Process(ImageInput image)
+    public PreprocessedImage Process(RgbImage image)
     {
         var result = ProcessImage(image);
         result.OriginalWidth = image.Width;
@@ -114,7 +116,7 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
         return result;
     }
 
-    private PreprocessedImage ProcessImage(ImageInput image)
+    private PreprocessedImage ProcessImage(RgbImage image)
     {
         image.Validate();
         if (p.InChannels != 3)
@@ -171,7 +173,7 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
     /// <param name="video">The decoded video.</param>
     /// <exception cref="ArgumentException">A frame has no pixels or its byte count does not match its size.</exception>
     /// <exception cref="NotSupportedException">The tower takes no video (<see cref="VisionParameters.TakesVideo"/>) or lays images out in views / tiles.</exception>
-    public PreprocessedVideo ProcessVideo(VideoInput video)
+    public PreprocessedVideo ProcessVideo(VideoClip video)
     {
         ArgumentNullException.ThrowIfNull(video);
         if (!p.TakesVideo || p.InChannels != 3 || p.Sam is not null || p.TileLayout.Length > 0 || p.TileSize > 0 || p.ImageSize > 0
@@ -223,7 +225,7 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
     /// normalization). Only an image whose padded area exceeds the pixel bound is first resized within it (as llama.cpp does; the reference processor
     /// never resizes). <see cref="VisionParameters.NavitResize"/> (MoonViT) first scales the image down by its own rule (<see cref="NavitSize"/>).
     /// </summary>
-    private PreprocessedImage ProcessPadded(ImageInput image)
+    private PreprocessedImage ProcessPadded(RgbImage image)
     {
         int factor = p.PatchSize * p.SpatialMergeSize;
         static int Align(int v, int f) => (v + f - 1) / f * f;
@@ -386,7 +388,7 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
     }
 
     /// <summary>Tiled towers (Idefics3): resizes the image, cuts it into tiles and adds the overview (see <see cref="VisionParameters.TileSize"/>).</summary>
-    private PreprocessedImage ProcessTiles(ImageInput image)
+    private PreprocessedImage ProcessTiles(RgbImage image)
     {
         int T = p.TileSize;
         var (rw, rh, w, h) = TiledSize(image.Width, image.Height);
@@ -537,7 +539,7 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
     /// InternVL (see <see cref="VisionParameters.InternVlTileLayout"/>): the image resized to its tile grid and cut into tiles, then the thumbnail (the
     /// image resized to one tile); a 1 × 1 grid is the resized image alone.
     /// </summary>
-    private PreprocessedImage ProcessInternVl(ImageInput image)
+    private PreprocessedImage ProcessInternVl(RgbImage image)
     {
         int T = p.TileSize;
         var (columns, rows) = InternVlGrid(image.Width, image.Height);
@@ -632,7 +634,7 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
     /// Llama 4 (see <see cref="VisionParameters.Llama4TileLayout"/>): the image resized into its tile canvas, padded with black on the right and bottom
     /// and cut into tiles, then, with more than one tile, the global view (the image resized to one tile); a 1 × 1 canvas is its tile alone.
     /// </summary>
-    private PreprocessedImage ProcessLlama4(ImageInput image)
+    private PreprocessedImage ProcessLlama4(RgbImage image)
     {
         int T = p.TileSize;
         var (columns, rows, rw, rh) = Llama4Canvas(image.Width, image.Height);
@@ -738,7 +740,7 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
     /// MiniCPM-V (see <see cref="VisionParameters.MiniCpmVTileLayout"/>): the overview (the image resized), then, for a sliced image, the slices cut in
     /// raster order from the image resized to the slice grid.
     /// </summary>
-    private PreprocessedImage ProcessMiniCpmV(ImageInput image)
+    private PreprocessedImage ProcessMiniCpmV(RgbImage image)
     {
         var (ow, oh, columns, rows, rw, rh) = MiniCpmVLayout(image.Width, image.Height);
         byte[] Resized(int w, int h) => image.Width == w && image.Height == h ? image.Rgb.AsArray() : Resize(image.Rgb.AsArray(), image.Width, image.Height, w, h, p.ResizeFilter, PillowOrder);
@@ -767,7 +769,7 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
     }
 
     /// <summary>LFM2-VL (see <see cref="VisionParameters.Lfm2TileLayout"/>): one smart-resized view, or the tiles of a grid and the thumbnail.</summary>
-    private PreprocessedImage ProcessLfm2(ImageInput image)
+    private PreprocessedImage ProcessLfm2(RgbImage image)
     {
         int T = p.TileSize;
         var (sw, sh, columns, rows) = Lfm2Layout(image.Width, image.Height);

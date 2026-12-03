@@ -20,19 +20,19 @@ public sealed record VideoFrame
     /// <summary>The layout of <see cref="Data"/>.</summary>
     public required VideoFrameFormat Format { get; init; }
 
-    /// <summary>The pixels in <see cref="Format"/>; owned by the frame.</summary>
-    public required byte[] Data { get; init; }
+    /// <summary>The pixels in <see cref="Format"/>. Not copied: the frame shares the buffer it was created with.</summary>
+    public required ReadOnlyMemory<byte> Data { get; init; }
 
     /// <summary>The frame as an RGB image (shares <see cref="Data"/>).</summary>
     /// <returns>The image.</returns>
     /// <exception cref="InvalidOperationException">The frame is not <see cref="VideoFrameFormat.Rgb24"/>.</exception>
-    public ImageInput ToImage()
+    public RgbImage ToImage()
     {
         if (Format != VideoFrameFormat.Rgb24)
         {
             throw new InvalidOperationException($"Only {nameof(VideoFrameFormat.Rgb24)} frames convert to an image; decode with that format.");
         }
 
-        return new ImageInput(Width, Height, Data);
+        return new RgbImage(Width, Height, Data);
     }
 }

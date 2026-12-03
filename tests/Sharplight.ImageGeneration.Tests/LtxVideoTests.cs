@@ -1,8 +1,8 @@
 using System.Diagnostics;
 using System.Text.Json;
-using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.VideoGeneration;
+using Sharplight.Vision;
 
 namespace Sharplight.ImageGeneration.Tests;
 
@@ -98,13 +98,13 @@ public sealed class LtxVideoTests
         var expected = Tensor(variant, "video");
         int frameValues = 3 * width * height;
         double worst = double.MaxValue;
-        for (int f = 0; f < result.Frames.Count; f++)
+        for (int f = 0; f < result.Video.Frames.Count; f++)
         {
-            var reference = PlanarImage.FromPlanar(expected.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f);
-            worst = Math.Min(worst, Env.Psnr(result.Frames[f].Rgb.AsArray(), reference.Rgb.AsArray()));
+            var reference = RgbImage.FromPlanar(expected.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f);
+            worst = Math.Min(worst, Env.Psnr(result.Video.Frames[f].Rgb.AsArray(), reference.Rgb.AsArray()));
         }
 
-        TestContext.Current.SendDiagnosticMessage($"LTX {variant} {width}x{height}x{result.Frames.Count}: {seconds:F1} s (incl. compilation), worst frame {worst:F1} dB");
+        TestContext.Current.SendDiagnosticMessage($"LTX {variant} {width}x{height}x{result.Video.Frames.Count}: {seconds:F1} s (incl. compilation), worst frame {worst:F1} dB");
         Assert.True(worst > 25, $"LTX: worst frame PSNR {worst:F1} dB");
     }
 }

@@ -42,7 +42,7 @@ public sealed class SharplightChatClientOptions
     public IList<IToolCallParser>? ToolCallParsers { get; set; }
 
     /// <summary>Decodes image bytes (PNG/JPEG/...) to RGB. Default uses StbImageSharp.</summary>
-    public Func<DataContent, ImageInput> ImageDecoder { get; set; } = ImageDecoding.DecodeWithStb;
+    public Func<DataContent, RgbImage> ImageDecoder { get; set; } = ImageDecoding.DecodeWithStb;
 
     /// <summary>Extra variables passed to the chat template for every request.</summary>
     public IDictionary<string, object?> TemplateVariables { get; set; } = new Dictionary<string, object?>();

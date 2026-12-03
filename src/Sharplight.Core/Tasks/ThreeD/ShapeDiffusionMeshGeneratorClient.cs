@@ -80,18 +80,21 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
         _tokensPerView = (int)tokens[0].Fixed;
         _contextWidth = (int)tokens[1].Fixed;
         Metadata = TaskClientMetadata.For(model.Definition);
-        Capabilities = new MeshGeneratorCapabilities(AcceptsImage: true, AcceptsPrompt: false, MeshOutputKind.TriangleMesh, HasColors: false, Denoises: true,
-            MaxImages: _viewCount, DefaultSteps: _defaultSteps, DefaultGuidanceScale: _defaultGuidance, DefaultResolution: _defaultResolution);
+        Capabilities = new MeshGenerationCapabilities(SupportsImage: true, SupportsPrompt: false, MeshOutputKind.TriangleMesh, SupportsColors: false, SupportsDenoising: true,
+            MaxImages: _viewCount);
+        Defaults = new MeshGenerationDefaults(Steps: _defaultSteps, GuidanceScale: _defaultGuidance, Resolution: _defaultResolution);
     }
 
     public TaskClientMetadata Metadata { get; }
 
-    public MeshGeneratorCapabilities Capabilities { get; }
+    public MeshGenerationCapabilities Capabilities { get; }
+
+    public MeshGenerationDefaults Defaults { get; }
 
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public Task<Mesh3D> GenerateAsync(MeshGenerationRequest request, MeshGenerationOptions? options = null, IProgress<double>? progress = null,
+    public Task<MeshGenerationResult> GenerateAsync(MeshGenerationRequest request, MeshGenerationOptions? options = null, IProgress<double>? progress = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -102,13 +105,13 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
             throw new ArgumentOutOfRangeException(nameof(options), $"The grid resolution must be between {MinResolution} and {MaxResolution}, got {resolution}.");
         }
 
-        int steps = options?.Steps ?? _defaultSteps;
+        int steps = options?.Diffusion?.Steps ?? _defaultSteps;
         if (steps is < 1 or > MaxSteps)
         {
             throw new ArgumentOutOfRangeException(nameof(options), $"The step count must be between 1 and {MaxSteps}, got {steps}.");
         }
 
-        float guidance = options?.GuidanceScale ?? _defaultGuidance;
+        float guidance = options?.Diffusion?.GuidanceScale ?? _defaultGuidance;
         if (!float.IsFinite(guidance) || guidance < 0)
         {
             throw new ArgumentOutOfRangeException(nameof(options), $"The guidance scale must be finite and not negative, got {guidance}.");
@@ -121,7 +124,7 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
         }
 
         bool removeBackground = options?.RemoveBackground ?? true;
-        long seed = options?.Seed ?? Random.Shared.NextInt64();
+        long seed = options?.Diffusion?.Seed ?? Random.Shared.NextInt64();
         cancellationToken.ThrowIfCancellationRequested();
         return BackgroundCompute.RunAsync(_gate, () =>
         {
@@ -130,12 +133,12 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
                 : EncodeViews([.. views.Select(v => (v.Side, ShapeImagePreparation.Prepare(v.Image, v.Alpha, removeBackground, ratio, _preparedSize)))]);
             progress?.Report(0.05);
             var latents = Denoise(context, LatentNoise.Draw(seed, 0, LatentLength), steps, guidance, Span(progress, 0.05, 0.75), cancellationToken);
-            return Extract(latents, resolution, dense: false, Span(progress, 0.75, 0.97), cancellationToken, progress);
+            return new MeshGenerationResult(Extract(latents, resolution, dense: false, Span(progress, 0.75, 0.97), cancellationToken, progress), seed);
         }, cancellationToken);
     }
 
     // The views a request carries with their sides and cut-outs, checked; single-view models take the first.
-    private List<(ObjectSide Side, Vision.ImageInput Image, byte[]? Alpha)> Views(MeshGenerationRequest request)
+    private List<(ObjectSide Side, Vision.RgbImage Image, byte[]? Alpha)> Views(MeshGenerationRequest request)
     {
         var images = request.Views;
         if (images.Count == 0)
@@ -149,24 +152,24 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
             throw new ArgumentException($"The model takes at most {_viewCount} views (front, left, back, right), got {images.Count}.", nameof(request));
         }
 
-        var sides = request.Sides;
-        if (_viewCount > 1 && sides is not null && sides.Count != images.Count)
+        bool sided = _viewCount > 1 && images.Any(v => v.Side is not null);
+        if (sided && images.Any(v => v.Side is null))
         {
-            throw new ArgumentException($"The request names {sides.Count} sides for {images.Count} views.", nameof(request));
+            throw new ArgumentException("Either every view names its side or none does.", nameof(request));
         }
 
-        var views = new List<(ObjectSide, Vision.ImageInput, byte[]?)>();
+        var views = new List<(ObjectSide, Vision.RgbImage, byte[]?)>();
         for (int i = 0; i < count; i++)
         {
-            var side = _viewCount > 1 && sides is not null ? sides[i] : (ObjectSide)i;
+            var side = sided ? images[i].Side!.Value : (ObjectSide)i;
             if (!Enum.IsDefined(side) || (int)side >= _viewCount || views.Any(v => v.Item1 == side))
             {
                 throw new ArgumentException($"View {i}: the side {side} is unknown or taken by another view.", nameof(request));
             }
 
-            var image = images[i];
+            var image = images[i].Image;
             image.Validate();
-            var alpha = request.ViewAlpha(i);
+            byte[]? alpha = images[i].ForegroundAlpha.IsEmpty ? null : images[i].ForegroundAlpha.AsArray();
             if (alpha is not null && alpha.Length != image.Width * image.Height)
             {
                 throw new ArgumentException($"The foreground alpha of view {i} has {alpha.Length} entries; the {image.Width}x{image.Height} image needs {image.Width * image.Height}.",
@@ -183,7 +186,7 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
     internal int LatentLength => Length(Input(_denoise, ShapeDiffusionGraphs.Latent));
 
     /// <summary>The image tokens of a prepared image.</summary>
-    internal float[] Encode(Vision.ImageInput prepared)
+    internal float[] Encode(Vision.RgbImage prepared)
     {
         _condition.SetInput<float>(Input(_condition, ShapeDiffusionGraphs.PatchesInput), TriplaneImagePreparation.Patches(prepared, _imageSize, _patchSize));
         _condition.Run(new RunParameters());
@@ -196,7 +199,7 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
     /// The tokens of a multi-view model for prepared views: each view's tokens plus its side's view embedding, the views in side order (as the authors'
     /// processor sorts them).
     /// </summary>
-    internal float[] EncodeViews(IReadOnlyList<(ObjectSide Side, Vision.ImageInput Prepared)> views)
+    internal float[] EncodeViews(IReadOnlyList<(ObjectSide Side, Vision.RgbImage Prepared)> views)
     {
         int length = _tokensPerView * _contextWidth;
         var context = new float[views.Count * length];

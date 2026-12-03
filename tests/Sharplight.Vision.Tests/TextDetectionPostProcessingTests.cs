@@ -80,7 +80,7 @@ public sealed class TextDetectionPostProcessingTests
         Assert.True(worst <= 3, $"max channel difference {worst}");
     }
 
-    private static ImageInput Gradient(int w, int h)
+    private static RgbImage Gradient(int w, int h)
     {
         var rgb = new byte[3 * w * h];
         for (int y = 0; y < h; y++)
@@ -94,7 +94,7 @@ public sealed class TextDetectionPostProcessingTests
             }
         }
 
-        return new ImageInput(w, h, rgb);
+        return new RgbImage(w, h, rgb);
     }
 
     [Fact]

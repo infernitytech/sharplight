@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Sharplight.CatalogTool;
 using Sharplight.Hub.Catalog;
 
@@ -201,9 +202,9 @@ public sealed class VerifiedCatalogTests
     [Fact]
     public void DocumentTablesKeepTheProseAroundThem()
     {
-        var catalog = CatalogSamples.Catalog(CatalogSamples.Entry() with { Doc = [new CatalogDocRow { Section = "t", Cells = new Dictionary<string, string> { ["notes"] = "a|b" } }] }) with
+        var catalog = CatalogSamples.Catalog(CatalogSamples.Entry() with { Doc = JsonNode.Parse("""[{ "section": "t", "cells": { "notes": "a|b" } }]""")!.AsArray() }) with
         {
-            DocSections = [new CatalogDocSection { Id = "t", Columns = [new() { Key = "model", Title = "Model" }, new() { Key = "notes", Title = "Notes" }, new() { Key = "date", Title = "Verified" }] }],
+            DocSections = JsonNode.Parse("""[{ "id": "t", "columns": [{ "key": "model", "title": "Model" }, { "key": "notes", "title": "Notes" }, { "key": "date", "title": "Verified" }] }]""")!.AsArray(),
         };
         var document = $"# Title\n\nProse.\n\n{CompatibleModelsDocument.BeginPrefix}t -->\n| old |\n{CompatibleModelsDocument.EndMarker}\n\nMore prose.\n";
 

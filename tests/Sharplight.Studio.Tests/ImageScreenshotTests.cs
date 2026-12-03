@@ -45,7 +45,7 @@ public sealed class ImageScreenshotTests
         var clip = new FakeModel("clip-vit-base-patch32") { Kind = ModelKinds.ImageEmbedding };
         clip.Clients[typeof(IImageEmbedder)] = vision;
         var sam = new FakeModel("sam2.1-hiera-tiny") { Kind = ModelKinds.ImageSegmentation };
-        sam.Clients[typeof(IImageSegmenter)] = vision;
+        sam.Clients[typeof(IPromptableSegmenter)] = vision;
         var trocr = new FakeModel("trocr-base-printed") { Kind = ModelKinds.Ocr };
         trocr.Clients[typeof(ITextRecognizer)] = vision;
         var esrgan = new FakeModel("realesrgan-x4plus") { Kind = ModelKinds.ImageUpscaling };
@@ -168,7 +168,7 @@ public sealed class ImageScreenshotTests
         Assert.True(sink.Messages.Count == 0, string.Join("\n", sink.Messages.Distinct()));
     });
 
-    private static ImageInput Scene(int width, int height)
+    private static RgbImage Scene(int width, int height)
     {
         var rgb = new byte[3 * width * height];
         for (int y = 0; y < height; y++)
@@ -183,7 +183,7 @@ public sealed class ImageScreenshotTests
             }
         }
 
-        return new ImageInput(width, height, rgb);
+        return new RgbImage(width, height, rgb);
     }
 
     private static void Save(MainWindow window, string name)

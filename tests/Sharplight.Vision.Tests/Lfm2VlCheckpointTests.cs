@@ -37,7 +37,7 @@ public class Lfm2VlCheckpointTests
             }
         }
 
-        var image = new ImageInput(width, height, rgb);
+        var image = new RgbImage(width, height, rgb);
         const string prompt = "<|startoftext|><|im_start|>user\n<image>Describe this image.<|im_end|>\n<|im_start|>assistant\n";
         var (hfEmbeddings, hfTiles, hfGreedy, hfText) = Run(new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = hf, Devices = [Env.Cpu()], ContextLength = 2048 })), image, prompt);
         var (ggufEmbeddings, ggufTiles, ggufGreedy, ggufText) = Run(
@@ -54,7 +54,7 @@ public class Lfm2VlCheckpointTests
         Assert.Equal(ggufGreedy, hfGreedy);
     }
 
-    private static (float[] Embeddings, (int Columns, int Rows) Tiles, int[] Greedy, string Text) Run(LlmModel model, ImageInput input, string prompt)
+    private static (float[] Embeddings, (int Columns, int Rows) Tiles, int[] Greedy, string Text) Run(LlmModel model, RgbImage input, string prompt)
     {
         using (model)
         {
