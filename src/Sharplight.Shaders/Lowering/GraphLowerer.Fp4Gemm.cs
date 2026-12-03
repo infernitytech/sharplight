@@ -140,10 +140,12 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// Emits the dual FP4 GEMM of a matmul pair sharing x (gate / up) with the elementwise group as its store (<paramref name="cudaEpilogue"/>,
     /// <see cref="DualEpilogueCudaSource"/>) for batches from <see cref="NativeFp4MinRows"/> rows, and returns the row counts it serves
-    /// (none when it does not apply).
+    /// (none when it does not apply). From <see cref="Fp4StoreMinRows"/> rows (when every reader of <paramref name="output"/> is the FP4 GEMM)
+    /// the launch stores the readers' FP4 activation rows instead of f32 rows (<c>F4_QOUT</c>) and <c>fp4_rescale</c> completes their scales
+    /// (#1126): the f32 round trip and the readers' <c>quantize_fp4</c> launches go.
     /// </summary>
     private Func<long, bool> EmitDualFp4Gemm(string label, Node[] nodes, Value source, TensorRef x, long xStride, long rowsPerLead, TensorRef weightA,
-        TensorRef weightB, TensorRef y, long n, long k, string? cudaEpilogue)
+        TensorRef weightB, TensorRef y, long n, long k, string? cudaEpilogue, Value? output = null)
     {
         long rowsMax = x.Shape[0] * rowsPerLead;
         long minRows = NativeFp4MinRows;
@@ -154,9 +156,37 @@ internal sealed partial class GraphLowerer
 
         var quantized = QuantizedActivations(label, nodes, source, x, xStride, rowsPerLead, k, minRows, rowsMax, ActivationCode.Fp4);
         Func<Bindings, long> rows = b => Rows(b, x) * rowsPerLead;
-        Emit($"{label} fp4", nodes, NativeFp4Variants(weightA.Type, n, k, n, cudaEpilogue, minRows, rowsMax, rows, [n]),
-            [Pointer(quantized), Pointer(weightA), Pointer(weightB), Pointer(y), TokenArg(x, rowsPerLead)],
-            [quantized, weightA, weightB], [y]);
+        long storeMin = Math.Max(minRows, Fp4StoreMinRows(output, y, n));
+        if (storeMin > rowsMax)
+        {
+            storeMin = long.MaxValue;
+        }
+
+        if (storeMin > minRows)
+        {
+            long below = Math.Min(rowsMax, storeMin - 1);
+            Emit($"{label} fp4", nodes, NativeFp4Variants(weightA.Type, n, k, n, cudaEpilogue, minRows, below, rows, [n]),
+                [Pointer(quantized), Pointer(weightA), Pointer(weightB), Pointer(y), TokenArg(x, rowsPerLead)],
+                [quantized, weightA, weightB], [y]);
+        }
+
+        if (storeMin != long.MaxValue)
+        {
+            // The readers' FP4 rows (as AddFp4CopyOutput allocates them for a norm) and the groups' f32 scales, written by this launch from
+            // storeMin rows; fp4_rescale turns the scales into the rows' E4M3 scale plane and global scales. The readers quantize smaller steps
+            // into the same rows (ProducerFp4Copy).
+            long outRows = y.Shape.Aggregate(1L, (a, d) => a * d) / n;
+            var copy = AllocateFp4Copy(output!, outRows, n, y.Symbol);
+            var scales = Temp(DataType.U8, [outRows, n / 4], y.Symbol);
+            var store = new Dictionary<string, string> { ["F4_QOUT"] = "1" };
+            Emit($"{label} fp4 out", nodes, NativeFp4Variants(weightA.Type, n, k, n, cudaEpilogue, storeMin, rowsMax, rows, [n], store),
+                [Pointer(quantized), Pointer(weightA), Pointer(weightB), Pointer(copy), Pointer(scales), TokenArg(x, rowsPerLead)],
+                [quantized, weightA, weightB], [copy, scales]);
+            Emit($"{label} fp4 rescale", nodes, [new KernelVariant(b => rows(b) >= storeMin, Fp4RescaleKernel(n), b => new Grid((uint)rows(b)))],
+                [Pointer(scales), Pointer(copy), TokenArg(x, rowsPerLead)], [scales], [copy]);
+            _fp4Copies[output!] = (copy, n, storeMin);
+        }
+
         return r => r >= minRows;
     }
 

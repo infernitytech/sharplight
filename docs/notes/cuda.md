@@ -33,6 +33,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   scale box); `cp.async` of one 16-byte half of each 32-byte sector moves 1.9 TB/s of useful bytes against 7.0 for whole sectors. Without
   performance counters (none on the agent machines), split a kernel's time with ablations: loads only (no MMA), MMA only (stale stages, no
   waits), no stores; the FP4 GEMM at 2,048 rows had loads ≈ compute per stage, with only two 40 KB stages fitting in 99 KB.
+- Fused FP4 activation quantization (#1126, benchmarks §348): a row norm whose every reader is the FP4 GEMM writes the FP4 rows itself above the
+  wide (1024-thread) norm steps, i.e. rows > SM count (`RowNormKernelSource.Fp4Output`, `fp4_group` in e4m3.slang: quantize_fp4's arithmetic in software; the f32 rows are
+  skipped when every reader takes the copy), and the dual gate / up FP4 GEMM stores its down projection's FP4 rows from 65 rows (`F4_QOUT`, then
+  `fp4_rescale.cu`; `_fp4Copies`, `SHARPLIGHT_NORM_FP4_COPY=0` / `SHARPLIGHT_FP4_QSTORE_MIN_ROWS=0`). The row maximum spans the GEMM's tiles, so
+  each group is coded against its exact scale and the rescale sets gx = max scale / 448: keep the row maximum exact — power-of-two row scales
+  with codes against the rounded scales cost 0.6 % PPL. **The CUDA provider loads a `.cu` source's first `.entry` only** (`CudaPtx.Parse`):
+  one `extern "C"` kernel per file, or `CompileCuda(..., entryPoint)` silently runs the first one.
 - NVFP4 MoE experts (#1107, benchmarks §346): every expert product above the matvec range runs `gemm_fp4_native.cu`'s `F4_MOE` form. Its
   single-product epilogue (router weights, expert bias rows) is the `NM_EPI1` / `NM_EPI_FIELDS` CUDA source of `gemm_moe_native.cu`
   (`ExpertSumEpilogueSource(cuda: true)`, `BiasEpilogueCudaSource`), so a new epilogue needs only that one CUDA form. Routing tiles: 16 / 32 / 128

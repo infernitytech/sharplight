@@ -35645,3 +35645,88 @@ bench/BatchBench/bin/Release/net11.0/BatchBench $M --provider cuda --slots 64 --
 NVFLAGS="-ccbin g++-15" bench/results/s1125/harness/run.sh   # after replacing <tree>; vLLM: $VLLM_VENV/bin/python -I bench/results/s1106/micro/vllm_fp4.py 2048
 ```
 (vLLM's FlashInfer attention JIT-compiles on fedora-blackwell: it needs `CUDA_HOME` and an nvcc that accepts the host compiler, hence `-ccbin g++-15`.)
+
+## 348. Fused FP4 activation quantization (#1126, follow-up of §336 / §347): the add + RmsNorm writes the FP4 GEMM's activation rows, the dual gate / up FP4 GEMM stores the down projection's — three of four `quantize_fp4` launches per layer gone, Qwen3-8B-FP4 2,048-row prompt step 41.6-41.8 → 38.7-39.9 ms GPU, prefill +3.4-4.6 % at 2,048 / 8,192 tokens, PPL unchanged (RTX 5090, CUDA) (2026-12-03)
+
+Issue #1126, on top of #1125's planar FP4 activation layout (§347; its branch is merged into issue-1126). RTX 5090 (GPU 0 of 9031898e6dc8,
+EPYC 7543 shared with another agent slot: load average 15-97, so wall times are noisy and GPU minima are compared), CUDA 13.2,
+nvidia/Qwen3-8B-FP4 (ModelOpt NVFP4_GS). "off" = the same build with `SHARPLIGHT_NORM_FP4_COPY=0 SHARPLIGHT_FP4_QSTORE_MIN_ROWS=0` (main's
+launches). Raw data: [`bench/results/s1126/`](../bench/results/s1126).
+
+### 348.1 What changed
+
+* **Norm-written FP4 rows** (`RowNormKernelSource.Fp4Output`, `GraphLowerer.Fp4Copies.cs`): `PrefillCopyCode` now knows the FP4 GEMM as a
+  reader form (`ActivationCode.Fp4`). A row norm all of whose readers are FP4 GEMMs (q / k / v, gate / up) stages its row in shared memory,
+  reduces the row maximum and codes each 16-value group with quantize_fp4's arithmetic (`fp4_group` in e4m3.slang: software E2M1 / E4M3,
+  two scale candidates), writing the planar layout directly. It skips the f32 rows when every reader takes the copy. Written above the
+  1024-thread "wide" norm steps (rows > SM count; 17+ for shorter rows): at 64 decode rows the wide workgroup codes on a quarter of its
+  threads and the norm went 3.3 → 6.9 µs, more than the two launches it saves (decode step 6.14 → 6.39 ms), so those steps keep `quantize_fp4`.
+* **FP4 rows stored by the dual gate / up GEMM** (`F4_QOUT` in gemm_fp4_native.cu, `fp4_rescale.cu`): in the 128-column tiles (above 64
+  rows) a warp holds 16 consecutive outputs of each row, one scale group; the quad of lanes holding a group reduces its maximum, picks the
+  scale candidate by squared error (quad shuffles) and stores 8 code bytes, plus the group's exact f32 scale. The row's maximum spans
+  tiles, so a 5 µs `fp4_rescale` launch per step sets gx = max scale / 448 and rounds each scale / gx to E4M3. The f32 product rows are no
+  longer written.
+* Toggles: `SHARPLIGHT_NORM_FP4_COPY=0`, `SHARPLIGHT_FP4_QSTORE_MIN_ROWS=n` (0 = never, default 65).
+
+### 348.2 Results
+
+BatchBench, GPU ms min per step (two alternated runs each):
+
+| step | off | #1126 |
+|---|---:|---:|
+| 2,048-row prompt (`--mixed 0+256x8`) | 41.56 / 41.82 | **38.65 / 39.93** |
+| 64-row decode | 6.15 / 6.16 | 6.17 / 6.18 |
+| 128-row decode | 8.02 / 8.05 | **7.89 / 7.90** |
+
+Per prompt step (profile, per-launch minima × 36 layers): `quantize_fp4` 3.87 → 0.58 ms (only the o projection's remains), add + RmsNorm
+4.12 → 3.44 ms (no f32 rows), dual gate / up 383 → 410 µs per layer (+1.0 ms: the FP4 store epilogue), `fp4_rescale` +0.19 ms.
+
+`bench/s42_gap.sh` (Sharplight side; prefill median of 5, tok/s): pp512 40,765 → 40,938, pp2048 42,998 → **44,956**, pp8192 28,156 →
+**29,101**; single-sequence decode unchanged (GPU 4.43-4.81 ms per step both).
+
+### 348.3 Perplexity
+
+PplBench, wikitext-2, 1,024-row prompt chunks (every projection on the prompt GEMMs and both fusions active):
+
+| variant | 4 x 3,072 tokens | 16 x 3,072 tokens |
+|---|---:|---:|
+| off (main's launches) | 9.0712 | 9.3211 |
+| norm-written rows only | 9.0815 | 9.3245 |
+| both, kept (exact group scales, gx = max / 448) | | **9.3318** (+0.11 %) |
+| GEMM store with exact scales only | 9.0721 | |
+| GEMM store, first try: power-of-two gx, codes against 3-bit-mantissa scales | 9.1223 (+0.56 %) | |
+
+The first store design coded each group against its scale rounded to 3 mantissa bits with an unbounded exponent and gave every row a
+power-of-two gx (exact rescaling, no mismatch between codes and scales). It cost 0.6 % PPL: quantize_fp4's gx puts the row's largest group
+at exactly 448, so the row maximum (the outlier that matters for the down projection) is coded exactly, and power-of-two rows lose that. The
+kept form codes against exact scales; only the E4M3 rounding of the non-maximal groups' scales (≤ 1/16) is not seen by their codes.
+
+### 348.4 Correctness and tests
+
+* `Fp4GemmTests.NormWrittenActivations` (new): add + RmsNorm in front of a q / k / v group and a gate / up pair, FP4-exact activations (FP4
+  coding is invariant to the row's scale, so the norm's outputs stay exact): oracle to f32 rounding at 12 (quantize_fp4 into the norm's
+  rows) / 40 / 130 / 300 rows.
+* `Fp4GemmTests.StoredFp4Rows` (new): gate / up → down at 130 / 300 / 2,100 rows against the 64-row run (quantize_fp4) on the same rows:
+  relative L2 from the oracle 0.158-0.160 both ways.
+* Fp4GemmTests on CUDA 43/43; the affected Vulkan.Tests classes on CUDA 751: 8 failures, all also on main (`FewRowSiblingProjections`
+  q4_k / q6_k / q8_0 T=5/8, #1190; `FewRowsExactActivations` q6_k, #1161 / #1178); Cuda.Tests' affected classes 155/155 (5 skipped:
+  no cuBLASLt); Core.Tests 1856 and Cpu.Tests 2647 whole, 0 failed.
+* Kernel rule found: the CUDA provider loads a `.cu` source's first `.entry` only, so `fp4_rescale` has a file of its own (as first written
+  inside quantize_fp4.cu, `CompileCuda(..., "fp4_rescale")` silently ran quantize_fp4).
+
+### 348.5 Left
+
+* The FP4 store epilogue costs 27 µs per layer on the dual GEMM (two candidates of 4 E2M1 conversions and quad shuffles per row and fragment).
+* The o projection's input (attention output) still runs `quantize_fp4` (0.58 ms per prompt step).
+* Decode batches (17-170 rows on the 5090) keep the separate launches: a cheaper wide-workgroup coding (all 1024 threads) would cover them.
+
+### 348.6 Reproduce
+
+```bash
+M=~/models/hfsnap/Qwen3-8B-FP4; OFF="env SHARPLIGHT_NORM_FP4_COPY=0 SHARPLIGHT_FP4_QSTORE_MIN_ROWS=0"
+B=bench/BatchBench/bin/Release/net11.0/BatchBench
+[$OFF] $B $M --provider cuda --slots 64 --ctx 512 --batch 2048 --modes greedy --reps 10 --text --mixed 0+256x8 --profile 0 --profile-top 20
+[$OFF] $B $M --provider cuda --slots 128 --ctx 512 --depth 256 --sizes 64,128 --modes greedy --reps 20 --text --profile 64 --profile-mode greedy
+[$OFF] SL_ARGS="--provider cuda" bench/s42_gap.sh bench/results/s1126/gap[/off] q8nvfp4 sharplight $M
+[$OFF] bench/PplBench/bin/Release/net11.0/PplBench $M --provider cuda --text wikitext2_test.txt --seq 3072 --chunk 1024 --tokens 49152
+```

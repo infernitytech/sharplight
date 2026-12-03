@@ -57,7 +57,7 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// The activation form the GEMMs reading <paramref name="value"/> as x take at prefill sizes when they all agree on one
     /// that a row norm can write: <see cref="ActivationCode.F16"/> (tensor-core GEMMs over 16-bit or decoded quantized weights),
-    /// <see cref="ActivationCode.Fp8"/> (the fp8 GEMM); else null. A prediction: whether a reader actually takes the copy is
+    /// <see cref="ActivationCode.Fp8"/> (the fp8 GEMM), <see cref="ActivationCode.Fp4"/> (the FP4 GEMM of NVFP4 weights, #1126); else null. A prediction: whether a reader actually takes the copy is
     /// checked after lowering (<see cref="ReadersUseCopy"/>) before the norm skips its f32 rows. MaxRows bounds the steps the form
     /// serves: a reader that takes the int8 GEMMs only from a row count above <see cref="NormCopyPrefillMinRows"/> (the hand-written
     /// int8 MMA GEMM's <see cref="MmqMinRowsFor"/>, e.g. 128 rows for Q8_0 on Blackwell) reads the f16 copy below it.
@@ -120,7 +120,8 @@ internal sealed partial class GraphLowerer
                 var w = node.Inputs[1];
                 var type = _refs.TryGetValue(w, out var stored) ? stored.Type : w.Type;
                 long n = w.Shape.Rank > 0 ? w.Shape.Dims[0].Fixed : 0;
-                ActivationCode reader = UseFp8Gemm(w.Weight, type, readerK) && !UseMmq(type, n, readerK) ? ActivationCode.Fp8
+                ActivationCode reader = UseNativeFp4Gemm(node, type, n, readerK, readerK, n) ? ActivationCode.Fp4
+                    : UseFp8Gemm(w.Weight, type, readerK) && !UseMmq(type, n, readerK) ? ActivationCode.Fp8
                     : UseMmq(type, n, readerK) ? ActivationCode.Q8_1 : ActivationCode.F16;
                 if (reader == ActivationCode.Q8_1 && MmqMinRowsFor(type, n, readerK) - 1 >= NormCopyPrefillMinRows)
                 {
@@ -480,7 +481,8 @@ internal sealed partial class GraphLowerer
         bool fp8 = _fp8Copies.TryGetValue(root, out var f) && f.Copy.ByteOffset == result.ByteOffset;
         bool q8 = _producerQ8Copies.TryGetValue(root, out var q) && q.Copy.ByteOffset == result.ByteOffset;
         bool split = _splitCopies.TryGetValue(root, out var sc) && sc.Copy.ByteOffset == result.ByteOffset;
-        if (result.Buffer != _arena || (!half && !fp8 && !q8 && !split))
+        bool fp4 = _fp4Copies.TryGetValue(root, out var f4) && f4.Copy.ByteOffset == result.ByteOffset;
+        if (result.Buffer != _arena || (!half && !fp8 && !q8 && !split && !fp4))
         {
             return;
         }
