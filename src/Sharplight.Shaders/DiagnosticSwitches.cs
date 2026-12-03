@@ -1132,6 +1132,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static int DeltaChunkPrepHeads { get; } = int.Parse(Read("SHARPLIGHT_DELTA_CHUNK_PREP_HEADS") ?? "0", CultureInfo.InvariantCulture);
 
+    /// <summary>
+    /// The CUDA row form of the chunked gated delta rule's state pass (<c>delta_chunk_rows.cu</c>, #1116; <c>SHARPLIGHT_DELTA_CHUNK_ROWS</c>):
+    /// unset = chosen by the lowering, 0 = off (<c>delta_chunk_state</c> only), 2 / 4 / 8 = always, with that many warps per block.
+    /// </summary>
+    public static int? DeltaChunkRows { get; } = FeatureToggles.ReadInt("SHARPLIGHT_DELTA_CHUNK_ROWS");
+
     /// <summary>Threads per workgroup (128 or 256) of the sequential pass of the chunked delta rule (0 = by column block).</summary>
     public static int DeltaChunkThreads { get; } = int.Parse(Read("SHARPLIGHT_DELTA_CHUNK_THREADS") ?? "0", CultureInfo.CurrentCulture);
 
