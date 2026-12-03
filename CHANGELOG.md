@@ -10,7 +10,7 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
-Gated DeltaNet z gate at prefill sizes (#1247, benchmarks §369): on CUDA FP8 (Ada) the in-projection's z GEMM stores z as bf16 from 65-row
+Gated DeltaNet z gate at prefill sizes (#1247, benchmarks §370): on CUDA FP8 (Ada) the in-projection's z GEMM stores z as bf16 from 65-row
   steps on where only the gated output norm's group reads it and the norm writes an fp8 output projection's E4M3 rows. Qwen3.5-0.8B-FP8: gated
   norm 26 → 17.4 µs, 2,048-row step 13.89 → 13.50 ms GPU (RTX 4090). `SHARPLIGHT_GEMM_OUT_BF16=0` turns it off.
 
@@ -40,6 +40,11 @@ DiNAT / NAT neighborhood attention as one op (#1280, docs/benchmarks.md section 
   generated kernel for Metal, Vulkan and CUDA, stored in `.slm` like every op) reads each query's kernel² window straight from k and v. DiNAT
   no longer gathers 121 keys and values per query in 128 MiB chunks: OneFormer DiNAT-L's semantic graph went from 6,673 to 1,923 nodes, and
   6.4 → 3.2 s per run on the CPU (Apple M6), with the same outputs.
+
+FP4 decode GEMM, 17-64 rows (#1237, docs/benchmarks.md section 369): the dense CUDA FP4 GEMM's decode tiles choose their stage count
+  (2-4) and blocks per SM from the device's SMs and shared memory so the grid runs in the fewest waves, and the single / q / k / v forms
+  take narrower tiles up to 32 rows. Qwen3-8B-FP4 on the RTX 5090: isolated gate / up 39.9-44.4 → 37.0-38.8 µs per layer, o / down / q-k-v
+  −1 to −13 %, decode step −2 to −3 % at 24 / 32 / 64 rows, 32 / 64-stream serving +1.5 / +1.9 %.
 
 IQ4_XS / IQ4_NL GGUF weights on the GPU (#1277, docs/benchmarks.md section 368): the IQ4 codebook is no longer looked up through a local
   array (CUDA byte permutes, selects on Vulkan / Metal), and IQ4_XS decode products run on the integer-dot matvec. unsloth's

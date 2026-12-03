@@ -51,8 +51,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
 - FP4 decode GEMM tiles (#1176, benchmarks §360): the 9-64-row tiles are bound by **blocks per SM** more than by instructions: #1106's 144-byte
   activation rows let the dual 16-row tile (64 weight rows, 4 stages, 50,176 B) fit two blocks per SM (sm_120: 100 KB per SM, 1 KB reserved
   per block), which cost 2 µs per [4096 → 12288] x 2 layer, while compiling out the persistent scaffolding (1,496 → 872 SASS instructions)
-  gained nothing. Sweep tile shapes (`NativeFp4Tile`) in isolation before touching kernel code; stage counts are erratic (3 stages
-  slower than 2 or 4 at the same tile). Rows past T are not copied: a clamped last row read by every block is an L2 hot spot.
+  gained nothing. Sweep tile shapes (`NativeFp4Tile`) in isolation before touching kernel code. The "erratic" stage counts are grid
+  waves (#1237, benchmarks §369): a stage that costs a block per SM loses when it adds a wave (dual [4096 → 12288] x 2 = 384 blocks: 3 stages
+  = 2 blocks per SM = 340 slots on 170 SMs = two waves). The dense 17-64-row tiles (`NativeFp4DecodeTile`) therefore pick the deepest ring
+  (2-4 stages) with the fewest waves from the SM count and shared memory; sweeps: `bench/results/s1237/harness` (planar weights, q / k / v,
+  a ring past L2). Rows past T are not copied: a clamped last row read by every block is an L2 hot spot.
 - NVFP4 MoE experts (#1107, benchmarks §346): every expert product above the matvec range runs `gemm_fp4_native.cu`'s `F4_MOE` form. Its
   single-product epilogue (router weights, expert bias rows) is the `NM_EPI1` / `NM_EPI_FIELDS` CUDA source of `gemm_moe_native.cu`
   (`ExpertSumEpilogueSource(cuda: true)`, `BiasEpilogueCudaSource`), so a new epilogue needs only that one CUDA form. Routing tiles: 16 / 32 / 128

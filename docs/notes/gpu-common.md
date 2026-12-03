@@ -85,7 +85,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `Bf16NormInputs`). Every writer of the output at such a step must store bf16, in every form (chunked, token by token for short
   batches / runs, rollback), or the forms stop rounding at one point; `CheckBf16Planes` throws when a planned plane got no bf16 reader.
   `SHARPLIGHT_DELTA_OUT_BF16=0` off; `DeltaOutputBf16Tests`, `RecurrentFormInvarianceTests.GatedDeltaRuleIntoFp8GatedNorm`.
-  The z gate (#1247, benchmarks §369): a weight matmul whose only reader is a reshape read only inside such a norm group (`GemmOutputBf16MinRows`;
+  The z gate (#1247, benchmarks §370): a weight matmul whose only reader is a reshape read only inside such a norm group (`GemmOutputBf16MinRows`;
   `Bf16NormInputs` matches views of a plane by root, same bytes, dense) stores bf16 where its GEMM can: so far only the single-matrix
   tiles of gemm_fp8_native.cu (`Y16_MIN` / `Y16_ALL`, CUDA FP8 without tensor copies = Ada), from 65 rows (above its decode form);
   store 8-byte words of 4 columns per lane (quad shuffles), a 4-byte store per lane made the GEMM slower. Kernels that store
