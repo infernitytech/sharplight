@@ -34,6 +34,7 @@ public sealed class DecisionApiTests : IAsyncLifetime
     private readonly FakeSpanScorer _decision2 = new(DecisionPromptFormat.VllmDecision2, maxTokens: 100_000, maxQuestions: 64, maxOptions: 512);
     private readonly FakeSpanScorer _plain = new();
     private readonly FakeSpanScorer _hostScorer = new(DecisionPromptFormat.Clef, maxTokens: 100_000, maxQuestions: 64, maxOptions: 512);
+    private readonly FakeSpanScorer _hostVisionScorer = new(DecisionPromptFormat.Clef, maxTokens: 100_000, maxQuestions: 64, maxOptions: 512, images: true);
     private ModelHost _host = null!;
     private WebApplication _app = null!;
     private HttpClient _client = null!;
@@ -55,6 +56,7 @@ public sealed class DecisionApiTests : IAsyncLifetime
         await _app.StartAsync();
         _client = _app.GetTestClient();
         _host.Register(new ModelRegistration { Name = "host-decision", Loader = new FakeTaskLoader(HostedModelKind.TaskModel, () => new FakeTaskLoaded(_hostScorer)) });
+        _host.Register(new ModelRegistration { Name = "host-decision-vision", Loader = new FakeTaskLoader(HostedModelKind.TaskModel, () => new FakeTaskLoaded(_hostVisionScorer)) });
         _host.Register(new ModelRegistration { Name = "host-sentiment", Loader = new FakeTaskLoader(HostedModelKind.TaskModel, () => new FakeTaskLoaded(new FakeTextClassifier())) });
     }
 
@@ -270,16 +272,29 @@ public sealed class DecisionApiTests : IAsyncLifetime
     {
         var (status, _) = await Post($$"""{"model":"host-decision","state":{{State}},"questions":{{Questions}}}""");
         Assert.Equal(HttpStatusCode.OK, status);
+        (status, _) = await Post($$"""{"model":"host-decision-vision","state":{{State}},"images":["{{Png1}}"],"questions":{{Questions}}}""");
+        Assert.Equal(HttpStatusCode.OK, status);
         using var response = await _client.GetAsync("/v1/models", TestContext.Current.CancellationToken);
         using var list = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         var models = list.RootElement.GetProperty("data").EnumerateArray().ToDictionary(m => m.GetProperty("id").GetString()!);
-        Assert.Equal(["decisions"], models["host-decision"].GetProperty("architecture").GetProperty("output_modalities").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(["decisions"], Modalities(models["host-decision"], "output_modalities"));
+        Assert.Equal(["text"], Modalities(models["host-decision"], "input_modalities"));
+        Assert.Equal(["decisions"], Modalities(models["host-decision-vision"], "output_modalities"));
+        Assert.Equal(["text", "image"], Modalities(models["host-decision-vision"], "input_modalities"));
         Assert.False(models["host-sentiment"].TryGetProperty("architecture", out _));
 
         using var single = await _client.GetAsync("/v1/models/host-decision", TestContext.Current.CancellationToken);
         using var one = JsonDocument.Parse(await single.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
-        Assert.Equal("decisions", one.RootElement.GetProperty("architecture").GetProperty("output_modalities")[0].GetString());
+        Assert.Equal(["decisions"], Modalities(one.RootElement, "output_modalities"));
+        Assert.Equal(["text"], Modalities(one.RootElement, "input_modalities"));
+
+        using var singleVision = await _client.GetAsync("/v1/models/host-decision-vision", TestContext.Current.CancellationToken);
+        using var oneVision = JsonDocument.Parse(await singleVision.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(["text", "image"], Modalities(oneVision.RootElement, "input_modalities"));
     }
+
+    private static string?[] Modalities(JsonElement model, string name)
+        => [.. model.GetProperty("architecture").GetProperty(name).EnumerateArray().Select(e => e.GetString())];
 
     [Fact]
     public void UsageIsNamedSystemOne()

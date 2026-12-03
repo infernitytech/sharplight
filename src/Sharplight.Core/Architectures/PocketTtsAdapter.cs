@@ -11,6 +11,7 @@ namespace Sharplight.Architectures;
 /// speech ends, and the Mimi decoder (<see cref="MimiGraph.BuildLatentDecoder"/>, weights under <c>codec.</c>) turns the latents into 24 kHz audio at 12.5 frames per second. A voice is a
 /// key-value cache of the transformer computed from a recording (attachments <see cref="VoicePrefix"/><c>{name}/{layer}.f32</c>), written into the caches before the text,
 /// or (llama.cpp's GGUF) the transformer's input rows that give such a cache (<see cref="VoiceFramesPrefix"/><c>{name}.f32</c>), prompted before the text.
+/// Checkpoints with the Mimi encoder and the speaker projection (the gated <c>kyutai/pocket-tts</c>) also clone voices from recordings (<see cref="VoiceEncoderRole"/>).
 /// <see cref="PocketTtsSynthesizer"/> runs it. llama.cpp's GGUF pair (text model + gen projector) loads as primary + <see cref="AuxiliaryRoles.Mmproj"/> (<see cref="Combine"/>).
 /// </summary>
 /// <remarks>
@@ -22,7 +23,9 @@ namespace Sharplight.Architectures;
 /// <c>self_attn.in_proj.weight</c> [3 · hidden, hidden] or <c>self_attn.{q,k,v}_proj.weight</c> [hidden, hidden] each, <c>self_attn.out_proj.weight</c>, <c>linear1.weight</c>,
 /// <c>linear2.weight</c>; <c>out_norm</c>, <c>out_eos</c>, <c>input_linear.weight</c> [hidden, latent], <c>conditioner.embed.weight</c> [text rows, hidden], <c>bos_emb</c> [latent]
 /// or <c>bos_row</c> [hidden] (the start latent already through <c>input_linear</c>, as llama.cpp's GGUF stores it), <c>bos_before_voice</c> [hidden], <c>emb_mean</c> / <c>emb_std</c>
-/// [latent], <c>flow_net.*</c>) and the Mimi decoder's canonical names under <c>codec.</c> (plus <c>quantizer.output_proj.weight</c> [hidden, latent, 1]).
+/// [latent], <c>flow_net.*</c>) and the Mimi decoder's canonical names under <c>codec.</c> (plus <c>quantizer.output_proj.weight</c> [hidden, latent, 1]); for voice cloning
+/// also the Mimi encoder's (<c>codec.encoder.layers.*</c>, <c>codec.encoder_transformer.layers.*</c>, <c>codec.downsample.weight</c> [encoder width, hidden, 2 · stride]) and
+/// <see cref="SpeakerProjection"/>.
 /// </remarks>
 internal sealed class PocketTtsAdapter : IModelAdapter
 {
@@ -40,6 +43,18 @@ internal sealed class PocketTtsAdapter : IModelAdapter
 
     /// <summary>The role of the codec decoder component.</summary>
     public const string CodecRole = "codec-decoder";
+
+    /// <summary>
+    /// The role of the voice encoder component (models that clone voices): <see cref="AudioCodecGraphs.EncodeGraph"/>, the Mimi encoder up to the continuous latent followed by
+    /// <see cref="SpeakerProjection"/> (<see cref="MimiGraph.BuildLatentEncoder"/>): 24 kHz audio to the voice's prompt rows [frames, hidden].
+    /// </summary>
+    public const string VoiceEncoderRole = "voice-encoder";
+
+    /// <summary>The speaker projection [hidden, latent width] from the Mimi encoder's latent to the transformer's input rows (voice cloning).</summary>
+    public const string SpeakerProjection = "flow_lm.speaker_proj_weight";
+
+    /// <summary>The most frames the voice encoder takes in one run (30 s of recording plus the appended pause, the reference's <c>truncate</c> length).</summary>
+    public const int MaxCloneFrames = 376;
 
     /// <summary>The prefix of the codec's weights in the model.</summary>
     public const string CodecPrefix = "codec.";
@@ -89,6 +104,12 @@ internal sealed class PocketTtsAdapter : IModelAdapter
             [PocketTtsGraph.FlowGraph] = PocketTtsGraph.BuildFlow(p, weights.GetValueOrDefault),
             [AudioCodecGraphs.DecodeGraph] = MimiGraph.BuildLatentDecoder(mimi, p.LatentDim, n => weights.GetValueOrDefault(CodecPrefix + n)),
         };
+        bool cloning = weights.ContainsKey(SpeakerProjection) && weights.ContainsKey(CodecPrefix + "encoder.layers.0.weight") && weights.ContainsKey(CodecPrefix + "downsample.weight");
+        if (cloning)
+        {
+            graphs[AudioCodecGraphs.EncodeGraph] = MimiGraph.BuildLatentEncoder(mimi, n => weights.GetValueOrDefault(n == SpeakerProjection ? n : CodecPrefix + n), SpeakerProjection);
+        }
+
         var config = new List<(string, object)>
         {
             ("family", Family), ("hidden", p.Hidden), ("layers", p.Layers), ("heads", p.Heads), ("headDim", p.HeadDim), ("latent", p.LatentDim), ("flowWidth", p.FlowDim),
@@ -103,6 +124,20 @@ internal sealed class PocketTtsAdapter : IModelAdapter
             .Order(StringComparer.Ordinal).ToDictionary(k => k, k => k, StringComparer.Ordinal);
         var codecConfig = ComponentConfig.Of((AudioCodecGraphs.SampleRateKey, mimi.SampleRate), (AudioCodecGraphs.SamplesPerFrameKey, (int)mimi.SamplesPerFrame),
             (AudioCodecGraphs.PositionsNumeratorKey, (int)mimi.LatentStride), (AudioCodecGraphs.PositionsDenominatorKey, 1));
+        List<ModelComponent> voiceEncoder = [];
+        if (cloning)
+        {
+            voiceEncoder.Add(new ModelComponent
+            {
+                Role = VoiceEncoderRole,
+                Graphs = [AudioCodecGraphs.EncodeGraph],
+                WeightPrefixes = [CodecPrefix + "encoder", CodecPrefix + "downsample.", SpeakerProjection],
+                Config = ComponentConfig.Of((AudioCodecGraphs.SampleRateKey, mimi.SampleRate), (AudioCodecGraphs.SamplesPerFrameKey, (int)mimi.SamplesPerFrame),
+                    (AudioCodecGraphs.PositionsNumeratorKey, 1), (AudioCodecGraphs.PositionsDenominatorKey, (int)mimi.SamplesPerConvFrame)),
+                SymbolBounds = new Dictionary<string, long> { [WellKnown.TokenSymbol] = MaxCloneFrames * mimi.SamplesPerFrame },
+            });
+        }
+
         var description = new ModelDescription
         {
             Kind = ModelKinds.SpeechSynthesis,
@@ -132,10 +167,11 @@ internal sealed class PocketTtsAdapter : IModelAdapter
                 {
                     Role = CodecRole,
                     Graphs = [AudioCodecGraphs.DecodeGraph],
-                    WeightPrefixes = [CodecPrefix],
+                    WeightPrefixes = [CodecPrefix + "decoder", CodecPrefix + "upsample.", CodecPrefix + "quantizer."],
                     Config = codecConfig,
                     SymbolBounds = new Dictionary<string, long> { [WellKnown.TokenSymbol] = CodecChunkFrames + CodecContextFrames },
                 },
+                .. voiceEncoder,
             ],
             Config = ComponentConfig.Of(("sampleRate", mimi.SampleRate)),
         };
