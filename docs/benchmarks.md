@@ -36149,6 +36149,7 @@ export OUT_ROOT=$PWD/bench/results/s1146 MAX_LOAD=16 MODELS="qwen38-27b-fp8=$HOM
 VLLM_ARGS="--gpu-util 0.6" bench/s234_gate.sh gap gap_27b
 VLLM_SERVE_ARGS="--gpu-memory-utilization 0.6" CONCS="16 64" bench/s234_gate.sh serve serve_27b
 python3 bench/s42_summarize.py bench/results/s1146/gap_27b qwen38-27b-fp8:vllm:fp8; python3 bench/s1021_summarize.py bench/results/s1146/serve_27b
+```
 
 ## 352. Fused FP4 activation quantization (#1126, follow-up of §336 / §348): the add + RmsNorm writes the FP4 GEMM's activation rows, the dual gate / up FP4 GEMM stores the down projection's — three of four `quantize_fp4` launches per layer gone, Qwen3-8B-FP4 2,048-row prompt step 41.6-41.8 → 38.7-39.9 ms GPU, prefill +3.4-4.6 % at 2,048 / 8,192 tokens, PPL unchanged (RTX 5090, CUDA) (2026-12-03)
 
