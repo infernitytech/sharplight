@@ -114,7 +114,7 @@ internal sealed class FakeHub : IHubService
 
     public Task<RepositoryDetails> GetDetailsAsync(string repository, CancellationToken cancellationToken) =>
         Task.FromResult(Details?.Invoke(repository)
-            ?? new RepositoryDetails(new HubRepository(repository, "main", "abc", false, [], "qwen3"), ModelFormat.Gguf, Variants(repository)));
+            ?? new RepositoryDetails(new HubRepository { Id = repository, Revision = "main", Commit = "abc", Files = [], Architecture = "qwen3" }, ModelFormat.Gguf, Variants(repository)));
 
     public async Task<ModelManifest> PullAsync(ModelReference reference, IProgress<PullUpdate> progress, CancellationToken cancellationToken)
     {

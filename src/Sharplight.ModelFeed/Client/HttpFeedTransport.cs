@@ -4,7 +4,7 @@ using System.Net.Http.Headers;
 namespace Sharplight.ModelFeed.Client;
 
 /// <summary>A feed on an HTTP(S) server or object storage; package files are read with range requests. Thread safe.</summary>
-public sealed class HttpFeedTransport : IFeedTransport
+internal sealed class HttpFeedTransport : IFeedTransport
 {
     private readonly HttpClient _http;
     private readonly Uri _base;

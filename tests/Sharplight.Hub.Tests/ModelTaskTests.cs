@@ -67,7 +67,7 @@ public sealed class ModelTaskTests
     [Fact]
     public void SummaryExposesItsTask()
     {
-        var summary = new HubModelSummary("a/whisper-small", 1, 1, false, null, "automatic-speech-recognition", null, [], []);
+        var summary = new HubModelSummary { Id = "a/whisper-small", Downloads = 1, Likes = 1, Pipeline = "automatic-speech-recognition" };
         Assert.Equal(ModelTask.SpeechToText, summary.Task);
     }
 

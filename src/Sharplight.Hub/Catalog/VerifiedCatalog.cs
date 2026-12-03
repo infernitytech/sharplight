@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace Sharplight.Hub.Catalog;
@@ -21,8 +22,11 @@ public sealed record VerifiedCatalog
     /// <summary>When the catalog was last changed, <c>yyyy-MM-dd</c>; a newer copy replaces an older one.</summary>
     public string Updated { get; init; } = "";
 
-    /// <summary>The generated tables of docs/compatible-models.md.</summary>
-    public IReadOnlyList<CatalogDocSection> DocSections { get; init; } = [];
+    /// <summary>
+    /// The generated tables of docs/compatible-models.md, kept as written: only the catalog tool reads them (Studio ignores them), and
+    /// they survive a read and write of the file unchanged.
+    /// </summary>
+    public JsonArray? DocSections { get; init; }
 
     /// <summary>The models.</summary>
     public IReadOnlyList<CatalogEntry> Entries { get; init; } = [];

@@ -128,7 +128,17 @@ public sealed partial class HubClient
             page = next;
         }
 
-        return new HubRepository(id, revision, info.Commit, info.Gated, files, info.Architecture, info.License, info.BaseModel);
+        return new HubRepository
+        {
+            Id = id,
+            Revision = revision,
+            Commit = info.Commit,
+            Gated = info.Gated,
+            Files = files,
+            Architecture = info.Architecture,
+            License = info.License,
+            BaseModel = info.BaseModel,
+        };
     }
 
     /// <summary>Downloads a small text file (e.g. a safetensors index) of a resolved repository.</summary>

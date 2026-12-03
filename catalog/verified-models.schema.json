@@ -17,37 +17,10 @@
       "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$"
     },
     "docSections": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "columns": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "key": {
-                  "type": "string"
-                },
-                "title": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "key",
-                "title"
-              ]
-            }
-          }
-        },
-        "required": [
-          "id",
-          "columns"
-        ]
-      }
+      "type": [
+        "array",
+        "null"
+      ]
     },
     "entries": {
       "type": "array",
@@ -439,24 +412,10 @@
             ]
           },
           "doc": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "section": {
-                  "type": "string"
-                },
-                "cells": {
-                  "type": "object",
-                  "additionalProperties": {
-                    "type": "string"
-                  }
-                }
-              },
-              "required": [
-                "section"
-              ]
-            }
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "isInstallable": {
             "type": "boolean"
