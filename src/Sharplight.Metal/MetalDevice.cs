@@ -72,6 +72,9 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     /// <summary>Saves that wrote pipelines into the artifact store (diagnostics, tests).</summary>
     internal int StoredArchiveSaves => _recorder?.Saves ?? 0;
 
+    /// <summary>The Metal work directories of the archives this device wrote, deleted when each archive was disposed (#1072; diagnostics, tests).</summary>
+    internal ArchiveWorkDirectoryLog ArchiveWorkDirectories { get; } = new();
+
     /// <summary>Pipelines this device wrote into the artifact store (diagnostics, tests).</summary>
     internal int PipelinesStored => _recorder?.Stored ?? 0;
 
@@ -751,7 +754,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         {
             var store = artifactStore.EntriesFor(CreateArchiveTarget());
             store.Remove(BinaryArchiveKey);
-            var recorder = new PipelineArchiveRecorder(store, () => MetalBinaryArchive.CreateEmpty(Properties.Handle, Options.Storage), Foundation.Release);
+            var recorder = new PipelineArchiveRecorder(store, () => MetalBinaryArchive.CreateEmpty(Properties.Handle, Options.Storage, ArchiveWorkDirectories), Foundation.Release);
             _archiveSaves = new ArchiveSaveSchedule(() => recorder.HasPending, recorder.Save);
             _recorder = recorder;
             _storedPipelines = store;
@@ -843,7 +846,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
             }, cancellationToken).GetAwaiter().GetResult();
             cancellationToken.ThrowIfCancellationRequested();
 
-            using var archive = MetalBinaryArchive.CreateEmpty(Properties.Handle, Options.Storage);
+            using var archive = MetalBinaryArchive.CreateEmpty(Properties.Handle, Options.Storage, ArchiveWorkDirectories);
             foreach (var (_, function) in functions)
             {
                 cancellationToken.ThrowIfCancellationRequested();
