@@ -10,6 +10,10 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Gated DeltaNet z gate at prefill sizes (#1247, benchmarks §369): on CUDA FP8 (Ada) the in-projection's z GEMM stores z as bf16 from 65-row
+  steps on where only the gated output norm's group reads it and the norm writes an fp8 output projection's E4M3 rows. Qwen3.5-0.8B-FP8: gated
+  norm 26 → 17.4 µs, 2,048-row step 13.89 → 13.50 ms GPU (RTX 4090). `SHARPLIGHT_GEMM_OUT_BF16=0` turns it off.
+
 Gated DeltaNet layers at prefill sizes (#1229, benchmarks §367): where only the gated output norm reads the delta rule's output and the norm writes an
   fp8 output projection's E4M3 rows, the rule stores that output as bf16 from 17-row steps on. At Qwen3.8-27B's shape the norm takes 142 → 104 µs per
   2,048-row step. `SHARPLIGHT_DELTA_OUT_BF16=0` turns it off.

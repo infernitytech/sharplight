@@ -37403,3 +37403,50 @@ Tests:
 * `FusionTests.IntDotMatvecEpilogue` (iq4_xs).
 * `Iq4CodebookCodeTests` (CUDA source uses `__byte_perm`).
 * `MetalCodeTests.Iq4KernelsCompileToMsl`.
+
+## 369. bf16 z gate for the gated output norm (#1247, piece 1 of #1229, follow-up of §367): the CUDA FP8 GEMM stores the z gate as bf16 at prefill sizes where only the gated norm's group reads it — Qwen3.5-0.8B-FP8 gated norm at 2,048 rows 25.6-26.6 → 17.4-18.4 µs, z GEMM 39.9-41.0 → 37.7-37.9 µs, step 13.88-13.89 → 13.49-13.50 ms GPU, PPL +0.05 % (RTX 4090, CUDA) (2026-12-03)
+
+§367 made the gated DeltaNet layer's delta-rule output bf16 for the gated output norm (`RmsNorm+fused[Silu,Mul]`). This round does the same for
+its other input, the z gate (`linear_attention.z`, `z = Linear(h)`, read through a reshape by the norm group's Silu / Sigmoid).
+
+**Change.** `GemmOutputBf16MinRows` plans a bf16 plane for a weight matmul whose only reader is a reshape read only inside the group of a fused
+head norm, when that group feeds fp8 GEMMs (the norm writes their E4M3 rows; same rule as §367). Its GEMM stores the plane where it can: so far
+the single-matrix tiles of gemm_fp8_native.cu (`Y16_MIN` / `Y16_ALL`), i.e. CUDA FP8 without tensor copies (Ada), from 65 rows (above the
+decode form). In the store, the quad of lanes holding a row's two 8-column fragments trades column pairs, so each lane stores 4 adjacent values
+as one 8-byte word and each row's 32 bytes are one full sector. A first version with a 4-byte store per lane (two 16-byte halves per row)
+made the GEMM ~2 µs slower; the traded form makes it 2-3 µs faster. The values sit in the first half of the f32 tensor's bytes, as in §367.
+`Bf16NormInputs` now also matches views of a plane (same root, bytes and step-row size). `GuardBf16Writers` (in `Emit`) makes every other
+launch of the matmul that writes the plane throw if it would run at those rows, so a writer path that cannot store bf16 fails loudly instead
+of handing f32 bytes to the norm. Blackwell's TMA tiles / stream-K / tall multi-output form (#1300) and bf16 models' f16 GEMMs (#1301) keep
+f32 for now (the plan is not made there). `SHARPLIGHT_GEMM_OUT_BF16=0` turns it off.
+
+**Qwen3.5-0.8B-FP8** (the block-128 FP8 copy of §367, 2,048-row step = 8 prompts of 256; BatchBench, alternated runs, off / on):
+
+| | off | on |
+|---|---:|---:|
+| gated norm (min µs, 5 runs each) | 25.6-26.6 | 17.4-18.4 |
+| z GEMM `[1024→2048]` (min µs, 2 runs each, final store) | 39.9-41.0 | 37.7-37.9 |
+| step GPU min (ms, 3 runs each) | 13.88-13.89 | 13.49-13.50 |
+
+The step gains more than the two launches (18 GDN layers x ~11 µs = 0.2 ms); the rest is probably L2: 8 MB of z per layer less to write and read.
+
+**Quality** (PplBench, wikitext-2, 32 × 2,048 tokens in 2,048-row steps; KL over the first sequence's logits; delta output bf16 in both):
+
+| | PPL | KL to bf16 | top-1 to bf16 |
+|---|---:|---:|---:|
+| Qwen3.5-0.8B bf16 | 17.8660 | — | — |
+| FP8 copy, f32 z | 17.9347 | 1.227e-2 | 93.04 % |
+| FP8 copy, bf16 z | 17.9441 | 1.238e-2 | 93.49 % |
+
+The two FP8 runs differ from each other by KL 9.2e-3, the same noise of moved E4M3 codes as in §367.
+
+**Tests** (RTX 4090, CUDA): `GemmOutputBf16Tests` (new): single sequences against the CPU at 4 and 16 value heads, with and without a second
+projection of the same activations (a multi-output group), steps on both sides of 65 rows; multi-sequence steps; child runs with the switch on
+and off show steps of up to 64 rows bit-identical and larger ones changed.
+
+```bash
+dotnet bench/BatchBench/bin/Release/net11.0/BatchBench.dll <Qwen3.5-0.8B-FP8> --provider cuda --slots 64 --ctx 512 --batch 2048 \
+  --mixed 0+256x8 [--profile 0] --toggle SHARPLIGHT_GEMM_OUT_BF16=0|1
+dotnet bench/PplBench/bin/Release/net11.0/PplBench.dll <model> --provider cuda --text ~/data/wikitext2_test.txt --seq 2048 --chunk 2048 \
+  --tokens 65536 --dump <out.f16> --toggle SHARPLIGHT_GEMM_OUT_BF16=0|1
+```
