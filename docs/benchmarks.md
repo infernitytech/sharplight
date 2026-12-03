@@ -38037,9 +38037,14 @@ Checkpoints: `nvfp4`: unsloth/gemma-4-E4B-it-NVFP4; `nvfp4-gguf`: FreedomAISVR/G
 - **Safetensors on Metal**: W4A16 (Google's QAT compressed-tensors), FP8-dynamic and NVFP4 all load on Sharplight Metal. No
   same-file reference exists on this host (vllm-metal reads MLX only), so they have no ratio. FP8-dynamic uploads 11.2 GB of weights
   (the file is 12 GB); 16K was stopped by the wired guard at 13.1 GB wired and 32K is refused ("does not fit") — 16 GB limit, not a
-  Sharplight bug.
+  Sharplight bug. Decode speed on these formats: W4A16 35.0 tok/s vs Q4_K_M's 42.0 at the same bits, FP8 25.0 vs Q8_0's 27.0,
+  and W4A16 prefill at 0.57x of vllm-metal's MLX 4-bit. **#1314**.
 - **vllm-metal at 32K**: the 8-bit MLX file's 32K KV cache does not fit (1.76 GiB needed, 1.63 / 1.54 GiB left at
   `gpu_memory_utilization` 0.90 / 0.95); NVFP4 fits at 0.95 (run so), 4-bit at the default 0.90.
+
+- **Tracking (#1312)**: one issue per gap, each needs the Mac mini. GGUF prompt GEMMs **#1310**, NVFP4 matvecs (GGUF and
+  safetensors) **#1311**, safetensors W4A16 / FP8 decode and prefill **#1314**. Related, on other models: prefill host gaps
+  **#1296**, the 16 GB device reserve **#1297**, IQ2 matvecs **#1298**.
 
 ### 378.2 The 16 GB Mac mini and Q8_0 (#1307)
 
