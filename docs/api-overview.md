@@ -625,7 +625,8 @@ await foreach (var update in generator.GenerateStreamingAsync(request, options))
   way as FLUX.1's latent ControlNets, multi-ControlNet included. An SD3 inpainting ControlNet (alimama-creative/SD3-Controlnet-Inpainting,
   `extra_conditioning_channels` 1; #842) takes `ImageGenerationRequest.Image` + `Mask` (white = regenerate) instead of a control image: the run
   starts from noise and the ControlNet sees the masked image and the mask (diffusers' `StableDiffusion3ControlNetInpaintingPipeline`); a control
-  image with it is refused, and it runs alone (no multi-ControlNet).
+  image with it is refused, and it runs alone (no multi-ControlNet). `ImageGenerationDefaults.InpaintingControlNet` (#986) tells a front end
+  that the loaded ControlNet is one, so it offers image + mask for it instead of a control image (Studio's Image page does).
   Both add-ons are stored in a `.slm` like the model's own components.
 
 ```csharp

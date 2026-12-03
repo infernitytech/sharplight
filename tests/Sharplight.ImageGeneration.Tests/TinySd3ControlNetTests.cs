@@ -62,6 +62,7 @@ public sealed class TinySd3ControlNetTests
     {
         using var generator = Env.Clients.Create<IImageGenerator>(model);
         Assert.True(generator.Defaults.ControlNet);
+        Assert.Equal(folder == Inpaint, generator.Defaults.InpaintingControlNet);
         int width = index.GetProperty("width").GetInt32();
         int height = index.GetProperty("height").GetInt32();
         var result = await generator.GenerateAsync(request with { Prompt = index.GetProperty("prompt").GetString()! }, options with
@@ -150,6 +151,9 @@ public sealed class TinySd3ControlNetTests
         using (var model = Env.Load(Sd3, slot, new Dictionary<string, string> { [AuxiliaryRoles.ControlNet] = Inpaint }))
         {
             using var generator = Env.Clients.Create<IImageGenerator>(model);
+            // Front ends read it to offer image + mask instead of a control image (#986).
+            Assert.True(generator.Defaults.ControlNet);
+            Assert.True(generator.Defaults.InpaintingControlNet);
             var image = Control(Inpaint, "image");
             var options = new ImageGenerationOptions { Width = image.Width, Height = image.Height, Steps = 1 };
             var alone = await Assert.ThrowsAsync<ArgumentException>(async () => await generator.GenerateAsync(
