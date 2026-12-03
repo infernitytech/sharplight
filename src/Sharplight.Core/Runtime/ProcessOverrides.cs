@@ -58,5 +58,5 @@ internal static class ProcessOverrides
     };
 
     /// <summary>A size toggle given in MiB, in bytes; null when unset, negative or not a number.</summary>
-    private static long? Mebibytes(string name) => long.TryParse(FeatureToggles.Read(name), out long mib) && mib >= 0 ? mib << 20 : null;
+    private static long? Mebibytes(string name) => FeatureToggles.ReadLong(name) is { } mib && mib >= 0 ? mib << 20 : null;
 }
