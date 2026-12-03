@@ -1,7 +1,7 @@
 namespace Sharplight.Studio.Services.Inspection;
 
 /// <summary>
-/// The view of each section kind of the package format (<see cref="Sharplight.Package.ModelPackage.SectionKinds"/>), plus
+/// The view of each section kind of the package format (<see cref="PackageLayout.KnownKinds"/>), plus
 /// the regions that are not sections (header, section table, unused space). Unknown kinds are shown as raw byte ranges.
 /// </summary>
 internal static class SectionViews

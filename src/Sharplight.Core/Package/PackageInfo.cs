@@ -1,8 +1,9 @@
 namespace Sharplight.Package;
 
 /// <summary>
-/// Everything about a package file short of its weight bytes and artifact entry bytes: produced by
-/// <see cref="ModelPackage.Inspect"/>. A snapshot: the file is closed when it is returned. Thread-safe.
+/// What a package file holds, short of its weight bytes and artifact entry bytes: produced by <see cref="ModelPackage.Inspect"/>. It describes
+/// the model (definition, weights, attachments, artifact sets), not the file layout: the header and section table format is documented in
+/// docs/model-format.md for tools that show it. A snapshot: the file is closed when it is returned. Thread-safe.
 /// </summary>
 public sealed class PackageInfo
 {
@@ -42,16 +43,16 @@ public sealed class PackageInfo
     public int Version { get; }
 
     /// <summary>Bytes of the file header at offset 0 (magic, format version, section table location).</summary>
-    public int HeaderLength => ModelPackage.HeaderSize;
+    internal int HeaderLength => ModelPackage.HeaderSize;
 
     /// <summary>Absolute file offset of the section table (written last, after the sections).</summary>
-    public long SectionTableOffset { get; }
+    internal long SectionTableOffset { get; }
 
     /// <summary>Length of the section table in bytes.</summary>
-    public long SectionTableLength { get; }
+    internal long SectionTableLength { get; }
 
     /// <summary>The section table in file-table order.</summary>
-    public IReadOnlyList<PackageSectionInfo> Sections { get; }
+    internal IReadOnlyList<PackageSectionInfo> Sections { get; }
 
     /// <summary>The stored model: graphs, states, properties, metadata. Decoded on first access (the bytes are already in memory).</summary>
     /// <exception cref="InvalidDataException">The definition does not decode with this version of Sharplight (e.g. an unknown op).</exception>
