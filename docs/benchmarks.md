@@ -36386,3 +36386,83 @@ slow beside the reads (1.1 s), Gemma waited 0.98 s instead of 1.82 s. Variants m
 **Left.** The import (0.6 s for Gemma) still runs before the placement is known. Starting the reads when the `.slm` is opened would need
 the Metal placement guessed before compiling.
 
+
+## 356. Metal `matvec_mma` per-block form, round 2 (#949, follow-up of §324): Q4_0 and Q4_K in the one-tile form, Q4_0's 4-row steps on it instead of the single-row bucket, Q8_0's two-tile form — Gemma 4 12B QAT 4 / 8 rows 65.5 / 63.5 → 58.8 / 62.3 ms, Llama-3.1-8B Q4_K_M 3 / 4 rows −2.6 to −2.9 %, Qwen3-0.6B Q4_K_M 3-8 rows −2.5 %; double-buffering 1-2 % slower (Apple M6, Metal) (2026-12-03)
+
+Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet, GPU reserved for the session; other slots ran CPU test suites, so
+every A/B rotated its arms and waited for a 1-minute load average below 12 (`bench/results/s949/ab.sh`, `QUIET_LOAD=12`; at a load of
+~20 two arms with the same kernel differed by 10 %). Sharplight main `4d3486a2` + #949. Steps: BatchBench `--slots 16 --ctx 1024
+--depth 256 --reps 30 --modes greedy --feedback`; `summary.py`: median over the rounds of GPU ms min. Raw rows and the scripts:
+`bench/results/s949/`.
+
+**1. Double-buffering** (as llama.cpp's `kernel_mul_mv_mma_blk`: the next chunk's weight words and x loaded before this chunk's MMAs, as a
+macro on the per-block loop). Slower everywhere it runs by default:
+
+| | 9 | 12 | 16 |
+|---|---:|---:|---:|
+| Gemma 4 12B QAT, next weights + x (4 rounds) | 88.0 → 88.9 | 92.2 → 93.8 | 99.8 → 101.4 |
+| Gemma 4 12B QAT, next weights only (3 rounds) | 88.0 → 88.8 | | 99.3 → 100.2 |
+| Llama-3.1-8B Q4_K_M, `MM_BLK=1`, next weights + x (4 rounds) | 65.4 → 66.6 | 67.8 → 68.4 | 73.1 → 72.5 |
+
+The M6 hides the load latency with its 8-16 SIMD-groups per workgroup already; the extra live registers cost more. Not kept.
+
+**2. Q4_K's min term.** Variants of the per-block form (5 rounds, Llama-3.1-8B Q4_K_M, against the default with Q4_K on the f32 form):
+
+| | 4 | 8 | 12 | 16 |
+|---|---:|---:|---:|---:|
+| default (Q4_K f32 form) | 39.9 | 42.7 | 65.0 | 70.7 |
+| §324's per-block form (`MM_BLK=1`) | 39.1 | 41.6 | 68.0 | 73.1 |
+| V1: sc · q folded into the half A (≤ 945, exact), one tile per sub-block pair, d once, mins from the x sums | 38.8 | 41.4 | 68.6 | 73.0 |
+| V2: V1 + mins (≤ 63) as a half A against the lanes' partial sums, second chained tile, −dmin once | 39.5 | 42.1 | 72.4 | 77.2 |
+
+(4-8 rows: `MM_BLK=1` also moves Q6_K, see 3.) V1 is as fast as §324's form and simpler, so it replaces it; V2's two extra MMAs per weight tile
+cost more than the all-ones MMA per x tile. In the two-tile form Q4_K still trails the f32 form by 3-5 %: the blocks' x sums are 4 of 36 MMAs
+per chunk (12 %). Q4_K stays on the f32 form at 9-16 rows.
+
+**3. The one-tile form per format** (`MM_BLK_ONE` bits, 4 rounds):
+
+| | 3 | 4 | 8 |
+|---|---:|---:|---:|
+| Gemma: default | 53.3 | 64.5 | 64.1 |
+| Gemma: Q4_0 one-tile | 53.3 | 64.5 | **63.0** |
+| Gemma: Q6_K one-tile | 53.5 | 64.8 | 64.3 |
+| Gemma: no single-row bucket (`SHARPLIGHT_METAL_MATVEC_ROWS=0`), f32 form | 59.0 | 60.8 | 64.1 |
+| Gemma: no single-row bucket, Q4_0 one-tile | 59.0 | **59.5** | 63.0 |
+| Llama: default | 39.2 | 39.5 | 41.5 |
+| Llama: Q4_K one-tile (V1) | **38.0** | **38.5** | 41.2 |
+| Llama: Q4_K one-tile (V2) | 38.8 | 39.3 | 41.9 |
+| Llama: Q6_K one-tile | 39.5 | 39.8 | 41.6 |
+
+Q4_0's 4-row steps run faster on `matvec_mma` than in #904's 4-column single-row bucket (§319 measured the opposite before the per-block
+form); the 3-row steps keep the bucket (Q4_0's MMA kernel from 3 rows: 57.7 against 54.9 ms, 5 rounds). The bucket kernel serves every row
+count up to its columns, so `GraphLowerer.MatvecBucketRows` now lets a bucket that only Metal's single-row rule asks for stop at
+`MetalPlainMatvecRows` (Q4_0: 3; the multi-output matvec follows the same limit). Q6_K's one-tile form gains nothing.
+
+**4. Q8_0** decode weights are repacked to Q8_0R (int-dot matvec up to 4 rows, f32 forms above). With `SHARPLIGHT_NO_REPACK=1`
+(Qwen3-0.6B Q8_0, 4 rounds) the per-block two-tile form beats both:
+
+| | 4 | 8 | 12 | 16 |
+|---|---:|---:|---:|---:|
+| default (Q8_0R) | 6.08 | 7.08 | 9.50 | 10.75 |
+| not repacked, f32 form | 6.54 | 7.21 | 9.36 | 10.63 |
+| not repacked, per-block form | 6.54 | 7.21 | **9.00** | **10.27** |
+
+So Q8_0's two-tile form is on by default (Q8_0 weights that are not repacked). Q8_0R itself has no per-block form yet (#1256).
+
+**Defaults now** (`MM_BLK_ONE` 5 = Q4_0 + Q4_K, `MM_BLK_TWO` 11 = Q4_0 + Q8_0 + Q6_K; Q4_0's single-row bucket up to 3 rows). Against a
+build of main (`BB=` arm, 4 rounds):
+
+| model | 3 | 4 | 8 | 9 | 16 |
+|---|---:|---:|---:|---:|---:|
+| Gemma 4 12B QAT q4_0 | 53.5 → 53.5 | 65.5 → **58.8** | 63.5 → **62.3** | 89.5 → 89.5 | 100.1 → 100.1 |
+| Llama-3.1-8B Q4_K_M | 39.0 → **37.9** | 39.3 → **38.3** | 41.3 → 41.1 | 62.6 → 62.6 | 70.4 → 70.4 |
+| Qwen3-0.6B Q4_K_M | 4.45 → **4.33** | 4.83 → **4.71** | 5.92 → **5.76** | 7.89 → 7.89 | 10.02 → 10.02 |
+
+Gemma's 4-row step is now faster than its 8-row step was before.
+
+**Tests on the M6** (`SHARPLIGHT_TEST_PROVIDER=metal`): `FewRowsExactActivations` 63 / 0 failed by default, with `MM_BLK=1` and `MM_BLK=0`
+(fails 21 times with the min term dropped, so it covers Q4_K's mins); `MatMulTests`, `RowInvarianceTests`, `DualGemmTests`, `FusionTests`,
+`QuantFormatTests`, `PlainMatvecRowsTests`, `IntDotMultiMatvecTests`, `KQuantDecodeGemmTests`, `MatvecStepKernelCodeTests`, `ElementwiseTests`,
+`FullAttentionTests`, `NormTests`, `RopeTests` 1324 / 0 failed / 1 skipped; new `MetalFewRowKernelTests` (Q4_0 3 rows `matvec_sk`, 4-8 rows
+`matvec_mma`; Q4_K 3-8 `matvec_mma`) 2 / 0; `Sharplight.Metal.Tests` 153 / 2 failed (`CausalPromptAttentionTakesTheFragmentFlashKernel`
+q8_0 with tensor ops, fails on main too: #1254) / 1 skipped.

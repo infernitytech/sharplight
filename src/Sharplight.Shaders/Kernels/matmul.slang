@@ -364,19 +364,38 @@ float2 mm_get(MmC m)
 
 // MM_BLK (#921; Q4_0, Q8_0, Q4_K, Q6_K): half A fragments built straight from the raw quants instead of f32 weights from load8, as llama.cpp
 // b12774's kernel_mul_mv_mma_blk: per 32-weight (sub-)block, 4 MMA steps of f16 quants (exact: integers below 2048) times f32 x into a zero
-// tile, whose sums get the block scale once (fma into the f32 registers; Q4_K also subtracts min * the block's x sums, Q6_K scales each half
-// of 16 on its own). Layout (llama.cpp's q4_0): a lane holds the 8 quants 2 fn .. 2 fn + 3 (word w0) and 16 + 2 fn .. 16 + 2 fn + 3 (w1) of
+// tile, whose sums get the block scale once (fma into the f32 registers; Q4_K folds its 6-bit sub-block scales into the half A, so one tile
+// covers a pair of sub-blocks, and subtracts dmin * the mins * the blocks' x sums; Q6_K scales each half of 16 on its own). Layout (llama.cpp's q4_0): a lane holds the 8 quants 2 fn .. 2 fn + 3 (word w0) and 16 + 2 fn .. 16 + 2 fn + 3 (w1) of
 // a block as unsigned bytes (quant + MM_BIAS); MMA step s takes bytes s % 2 and s % 2 + 2 of word s / 2, so column j of step s is block value
 // 16 (s / 2) + 2 j + s % 2, and B row fm holds x values 2 fm, 2 fm + 1 (steps 0, 1) and 16 + 2 fm, 16 + 2 fm + 1 (steps 2, 3) of the block.
 // A byte b becomes the half 1024 + b by setting the exponent bits (0x6400), minus 1024 + MM_BIAS: exact, without integer-to-float
 // conversions. The block scale moves from every weight to the block's product, which changes the rounding (not the f32-exact cases).
-// Default: Q4_0 and Q6_K in the two-tile form (MM_RT 2, 9-16 rows; #921, benchmarks §324: Gemma 4 12B QAT q4_0 steps -14 %, Llama-3.1-8B
-// Q4_K_M -1 to -5 %, Qwen3-0.6B Q4_K_M -4 %). The one-tile form keeps the f32 weights: there the per-block form made Q6_K's 3-4-row steps
-// 3-7 % slower (Llama-3.1-8B, Gemma 4 12B logits). Q4_K and Q8_0 only with MM_BLK=1 (SHARPLIGHT_MV_MACROS / _MV_MMA2_MACROS): Q4_K's mins
-// (the blocks' x sums and an fma per block) leave it 0-9 % slower than the f32 form (llama.cpp keeps q4_K on its f32 kernel too); Q8_0
-// weights are repacked (Q8_0R) for decode, so its form is unmeasured. MM_BLK=0 forces the f32 form.
+// Defaults (#949, benchmarks §356; MM_BLK_ONE / MM_BLK_TWO below): the one-tile form (3-8 rows) for Q4_0 (Gemma 4 12B QAT 4 rows -13 %,
+// 8 rows -2.4 %) and Q4_K (Llama-3.1-8B Q4_K_M, Qwen3-0.6B -2.4 to -4.3 % per step); the two-tile form (MM_RT 2, 9-16 rows; #921, §324) for
+// Q4_0 (Gemma steps -14 %), Q6_K (Llama-3.1-8B -1 to -5 %) and Q8_0 (where not repacked to Q8_0R: Qwen3-0.6B Q8_0 with SHARPLIGHT_NO_REPACK
+// -4 %). Q6_K's one-tile form gains nothing (+0.3-0.6 %), Q4_K's two-tile form stays 3-5 % behind the f32 form (its blocks' x sums: one
+// all-ones MMA per block and x tile), Q8_0's few-row steps up to 4 rows take the int-dot matvec. MM_BLK=0 forces the f32 form, MM_BLK=1 the
+// per-block form for every listed format and row count (SHARPLIGHT_MV_MACROS / _MV_MMA2_MACROS). MM_BLK_ONE / MM_BLK_TWO: the formats of each
+// form's default as bits, 1 Q4_0, 2 Q8_0, 4 Q4_K, 8 Q6_K (SHARPLIGHT_MV_MACROS=MM_BLK_ONE=n,MM_BLK_TWO=n for measurements).
+#ifndef MM_BLK_ONE
+#define MM_BLK_ONE 5
+#endif
+#ifndef MM_BLK_TWO
+#define MM_BLK_TWO 11
+#endif
+#if defined(WFMT) && WFMT == FMT_Q4_0
+#define MM_FMT_BIT 1
+#elif defined(WFMT) && WFMT == FMT_Q8_0
+#define MM_FMT_BIT 2
+#elif defined(WFMT) && WFMT == FMT_Q4_K
+#define MM_FMT_BIT 4
+#elif defined(WFMT) && WFMT == FMT_Q6_K
+#define MM_FMT_BIT 8
+#else
+#define MM_FMT_BIT 0
+#endif
 #ifndef MM_BLK
-#if defined(WFMT) && (WFMT == FMT_Q4_0 || WFMT == FMT_Q6_K) && MM_RT > 1
+#if (MM_RT > 1 && (MM_BLK_TWO & MM_FMT_BIT)) || (MM_RT == 1 && (MM_BLK_ONE & MM_FMT_BIT))
 #define MM_BLK 1
 #else
 #define MM_BLK 0
@@ -418,6 +437,7 @@ struct MmBlk
     float s0[2];
     float s1[2];
     float mn[2];
+    float dm;   // Q4_K: dmin (s0 / mn hold the 6-bit scales / mins, s1 d)
 };
 
 MmBlk mm_blk_load(uint8_t* r, uint ch, uint fn)
@@ -449,6 +469,7 @@ MmBlk mm_blk_load(uint8_t* r, uint ch, uint fn)
     uint pr = ch & 3;
     float d = h2f(*(uint16_t*)blk);
     float dmin = h2f(*(uint16_t*)(blk + 2));
+    q.dm = dmin;
     // The 6-bit scales and mins of sub-blocks 2 pr and 2 pr + 1 (ggml get_scale_min_k4) as byte pairs: bytes 2 (pr % 2), + 1 of the three
     // scale words.
     uint sh = 16 * (pr & 1);
@@ -463,7 +484,7 @@ MmBlk mm_blk_load(uint8_t* r, uint ch, uint fn)
         float sc = float((scs >> (8 * h)) & 0xFFu), mn = float((mns >> (8 * h)) & 0xFFu);
         q.w0[h] = (a >> (4 * h)) & 0x0F0F0F0Fu;
         q.w1[h] = (b >> (4 * h)) & 0x0F0F0F0Fu;
-        q.s0[h] = d * sc; q.s1[h] = d * sc; q.mn[h] = dmin * mn;
+        q.s0[h] = sc; q.s1[h] = d; q.mn[h] = mn;
     }
 #elif WFMT == FMT_Q6_K
     uint8_t* blk = r + uint64_t(ch >> 2) * 210;
@@ -502,6 +523,32 @@ half2 mm_blk_frag(uint w0, uint w1, int s)
 // One weight matrix's chunk for every x tile: c[rt] += the lane's outputs of both blocks.
 void mm_blk_chunk(MmBlk q, MmB bm[MM_RT][2][4], float2 xs[MM_RT][2], inout float2 c[MM_RT])
 {
+#if WFMT == FMT_Q4_K
+    // sc · q folded into the half A (at most 63 · 15 = 945, exact), so one tile serves both sub-blocks and d is applied once (#949). The
+    // mins: -dmin · (mn_0 · Σx_0 + mn_1 · Σx_1) with the blocks' x sums (xs). Mins as a half A against the lanes' partial sums in a second
+    // chained tile (no all-ones MMA) were 9-11 % slower at 12-16 rows (Llama-3.1-8B, benchmarks §356).
+    MmC tc[MM_RT];
+    [ForceUnroll]
+    for (int h = 0; h < 2; h++)
+    {
+        half2 sc = half2(half(q.s0[h]));
+        [ForceUnroll]
+        for (int s = 0; s < 4; s++)
+        {
+            MmAh am;
+            mm_set_ah(am, mm_blk_frag(q.w0[h], q.w1[h], s) * sc);
+            [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) tc[rt] = coopMatMulAdd<float, false>(am, bm[rt][h][s], h == 0 && s == 0 ? MmC(0.0) : tc[rt]);
+        }
+    }
+    [ForceUnroll]
+    for (int rt = 0; rt < MM_RT; rt++)
+    {
+        float2 v = mm_get(tc[rt]);
+        float2 m = q.mn[0] * xs[rt][0] + q.mn[1] * xs[rt][1];
+        c[rt] = float2(fma(q.s1[0], v.x, c[rt].x), fma(q.s1[0], v.y, c[rt].y));
+        c[rt] = float2(fma(-q.dm, m.x, c[rt].x), fma(-q.dm, m.y, c[rt].y));
+    }
+#else
     [ForceUnroll]
     for (int h = 0; h < 2; h++)
     {
@@ -529,8 +576,63 @@ void mm_blk_chunk(MmBlk q, MmB bm[MM_RT][2][4], float2 xs[MM_RT][2], inout float
         {
             float2 v = mm_get(tc[rt]);
             c[rt] = float2(fma(q.s1[h], v.x, c[rt].x), fma(q.s1[h], v.y, c[rt].y));
+        }
+    }
+#endif
+}
+
+// A chunk's x values as a lane loads them (see MM_BLK): per x tile rt and block h, values 2 fm, 2 fm + 1 (a0 / b0) and 16 + 2 fm, + 1
+// (a1 / b1) of x rows fn (a) and fn + 1 (b).
+struct MmX
+{
+    float4 a[MM_RT][2];
+    float4 b[MM_RT][2];
+};
+
+MmX mm_x_load(float* xr0[MM_RT], float* xr1[MM_RT], uint ch)
+{
+    MmX x;
+    [ForceUnroll]
+    for (int rt = 0; rt < MM_RT; rt++)
+    {
+        [ForceUnroll]
+        for (int h = 0; h < 2; h++)
+        {
+            float2 a0 = *(float2*)(xr0[rt] + ch * 64 + 32 * h), a1 = *(float2*)(xr0[rt] + ch * 64 + 32 * h + 16);
+            float2 b0 = *(float2*)(xr1[rt] + ch * 64 + 32 * h), b1 = *(float2*)(xr1[rt] + ch * 64 + 32 * h + 16);
+            x.a[rt][h] = float4(a0, a1);
+            x.b[rt][h] = float4(b0, b1);
+        }
+    }
+    return x;
+}
+
+// The B fragments of a chunk's x and (Q4_K) the blocks' x sums.
 #if WFMT == FMT_Q4_K
-            c[rt] = float2(fma(-q.mn[h], xs[rt][h].x, c[rt].x), fma(-q.mn[h], xs[rt][h].y, c[rt].y));
+void mm_x_frags(MmX x, out MmB bm[MM_RT][2][4], out float2 xs[MM_RT][2], MmAh ones)
+#else
+void mm_x_frags(MmX x, out MmB bm[MM_RT][2][4], out float2 xs[MM_RT][2])
+#endif
+{
+    [ForceUnroll]
+    for (int rt = 0; rt < MM_RT; rt++)
+    {
+        [ForceUnroll]
+        for (int h = 0; h < 2; h++)
+        {
+            float4 a = x.a[rt][h], b = x.b[rt][h];
+            mm_set_b(bm[rt][h][0], float2(a.x, b.x));
+            mm_set_b(bm[rt][h][1], float2(a.y, b.y));
+            mm_set_b(bm[rt][h][2], float2(a.z, b.z));
+            mm_set_b(bm[rt][h][3], float2(a.w, b.w));
+#if WFMT == FMT_Q4_K
+            // The lanes' partial sums (B row fm) times an all-ones A: every output row holds the block's sums of x rows fn, fn + 1
+            // (3 lane shuffles per sum instead made Q4_K's 8-row launches 40 % slower than the f32 form, #921).
+            MmB bs;
+            mm_set_b(bs, float2((a.x + a.y) + (a.z + a.w), (b.x + b.y) + (b.z + b.w)));
+            xs[rt][h] = mm_get(coopMatMulAdd<float, false>(ones, bs, MmC(0.0)));
+#else
+            xs[rt][h] = float2(0.0);
 #endif
         }
     }
@@ -589,33 +691,16 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
     MmAh ones;
     mm_set_ah(ones, half2(1.0h));
 #endif
+    // Loading the next chunk's weight words (and x) before this chunk's MMAs, as llama.cpp double-buffers, was 1-2 % slower (#949, §356).
     for (uint ch = sg; ch < K / 64; ch += MM_NSG)
     {
         MmB bm[MM_RT][2][4];
-        float2 xs[MM_RT][2];   // Q4_K: the sums of each block's x over x rows fn, fn + 1
-        [ForceUnroll]
-        for (int rt = 0; rt < MM_RT; rt++)
-        {
-            [ForceUnroll]
-            for (int h = 0; h < 2; h++)
-            {
-                float2 a0 = *(float2*)(xr0[rt] + ch * 64 + 32 * h), a1 = *(float2*)(xr0[rt] + ch * 64 + 32 * h + 16);
-                float2 b0 = *(float2*)(xr1[rt] + ch * 64 + 32 * h), b1 = *(float2*)(xr1[rt] + ch * 64 + 32 * h + 16);
-                mm_set_b(bm[rt][h][0], float2(a0.x, b0.x));
-                mm_set_b(bm[rt][h][1], float2(a0.y, b0.y));
-                mm_set_b(bm[rt][h][2], float2(a1.x, b1.x));
-                mm_set_b(bm[rt][h][3], float2(a1.y, b1.y));
+        float2 xs[MM_RT][2];
 #if WFMT == FMT_Q4_K
-                // The lanes' partial sums (B row fm) times an all-ones A: every output row holds the block's sums of x rows fn, fn + 1
-                // (3 lane shuffles per sum instead made Q4_K's 8-row launches 40 % slower than the f32 form, #921).
-                MmB bs;
-                mm_set_b(bs, float2((a0.x + a0.y) + (a1.x + a1.y), (b0.x + b0.y) + (b1.x + b1.y)));
-                xs[rt][h] = mm_get(coopMatMulAdd<float, false>(ones, bs, MmC(0.0)));
+        mm_x_frags(mm_x_load(xr0, xr1, ch), bm, xs, ones);
 #else
-                xs[rt][h] = float2(0.0);
+        mm_x_frags(mm_x_load(xr0, xr1, ch), bm, xs);
 #endif
-            }
-        }
         [ForceUnroll]
         for (int t = 0; t < MM_NT; t++)
         {

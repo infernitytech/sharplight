@@ -23,7 +23,7 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// Rows up to which small batches of [.., <paramref name="k"/>] weights of <paramref name="type"/> run the f32 split-K matvec's
-    /// multi-column buckets (<see cref="MatvecBucket"/>, the kernels of row-invariant rows) instead of the skinny GEMM; 0 for none.
+    /// multi-column buckets (<see cref="MatvecBucketRows"/>, the kernels of row-invariant rows) instead of the skinny GEMM; 0 for none.
     /// Blackwell (<c>block_scaled_fp8</c>) with CUDA C++ only, whose transposed subgroup sums (<c>MV_XSUM</c>) made them faster there.
     /// Block-scaled FP8, RTX PRO 6000 (188 SMs), Qwen3-8B-FP8 at 2 / 3 / 4 rows: 7.62 → 7.08 / 7.74 → 7.66 / 7.84 → 8.18 ms with all
     /// matmuls moved, so 2 rows there; the gate / up pairs of Qwen3.8 27B (K = 5120) lose 1-2 % at 2 rows, its single matmuls are level,
