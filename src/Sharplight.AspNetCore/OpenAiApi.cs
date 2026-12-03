@@ -562,7 +562,7 @@ internal static class OpenAiApi
             message ?? (reason == FinishReason.Cancelled ? CancelledMessage : "generation failed")));
     }
 
-    private static (int Status, string Type, string Message, string? Code, int? RetryAfter)? FailureOf(IReadOnlyList<ChatChoice> choices)
+    internal static (int Status, string Type, string Message, string? Code, int? RetryAfter)? FailureOf(IReadOnlyList<ChatChoice> choices)
     {
         foreach (var c in choices)
         {

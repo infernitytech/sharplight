@@ -20,7 +20,7 @@ namespace Sharplight.Families.Tests;
 /// </summary>
 public class PrefixCacheParityTests
 {
-    /// <summary>One greedy generation: its tokens, the reference's best two alternatives per token and the cached prompt tokens.</summary>
+    /// <summary>One greedy generation: its tokens, the best alternatives per token and the cached prompt tokens.</summary>
     private sealed record Generated(int[] Tokens, IReadOnlyList<TokenAlternative>[] Alternatives, int Cached);
 
     private static readonly string Models = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models");
@@ -64,13 +64,16 @@ public class PrefixCacheParityTests
     public Task RealModels_DecodeIdentically_WithAndWithoutTheCache(string name, bool recurrent) => Run(name, recurrent, true, 512, NearTie);
 
     /// <summary>
-    /// Greedy margin (nats between the reference's best and second-best token) below which a real checkpoint may pick the
-    /// runner-up with the cache. A cached prefix changes how many rows a step computes (a fully cached prompt recomputes one
-    /// row, a decode-shaped matvec step, where the reference ran a many-row prefill GEMM), and the quantized GEMM and matvec
-    /// paths round differently: Qwen3-0.6B Q8_0 moves a first-token logprob by ~0.02 that way, which flips a reference margin of
-    /// 0.015 on an RTX 4090 (Vulkan and CUDA, #163). The tiny f32 models keep exact parity.
+    /// Greedy margin (nats between the reference's best token and the one the cached run picked) below which a real checkpoint may part
+    /// from the reference. A cached prefix changes how many rows a step computes (a fully cached prompt recomputes one row, a
+    /// decode-shaped matvec step, where the reference ran a many-row prefill GEMM), and the quantized GEMM and matvec paths round
+    /// differently. Qwen3-0.6B Q8_0 has a three-way tie at the first token of prompt 1 (ids 11 / 198 / 220 within 0.03-0.055 nats on
+    /// the CPU, Vulkan and CUDA), and the one-row recompute reorders it on every provider, the CPU included: it moves one candidate's
+    /// logprob against another's by up to 0.05 (CPU 0.026, Vulkan 0.018, CUDA 0.048; CUDA's 147-row prefill of three copies 0.06 against
+    /// its 49-row one), so on an RTX 4090 the cached CUDA run picks the reference's third token, 0.055 below its best (#163, #525).
+    /// The tiny f32 models keep exact parity.
     /// </summary>
-    private const double NearTie = 0.05;
+    private const double NearTie = 0.08;
 
     private static async Task Run(string name, bool recurrent, bool gpu, int maxBatch, double nearTie)
     {
@@ -142,35 +145,14 @@ public class PrefixCacheParityTests
         return engine.GetMetrics().QueueDepth >= count;
     }
 
-    /// <summary>
-    /// Asserts that <paramref name="actual"/> decodes the reference's greedy tokens. With <paramref name="nearTie"/> &gt; 0 the
-    /// two may part at a position where the reference's best two tokens are closer than that and the actual one picked the
-    /// runner-up; the continuations differ from there on, so the comparison stops.
-    /// </summary>
     private static void AssertSameGreedy(Generated expected, Generated actual, double nearTie)
-    {
-        Assert.Equal(expected.Tokens.Length, actual.Tokens.Length);
-        for (int i = 0; i < expected.Tokens.Length; i++)
-        {
-            if (expected.Tokens[i] == actual.Tokens[i])
-            {
-                continue;
-            }
-
-            var alt = expected.Alternatives[i];
-            double margin = alt.Count > 1 ? alt[0].Logprob - alt[1].Logprob : double.PositiveInfinity;
-            bool tie = nearTie > 0 && margin < nearTie && alt.Count > 1 && alt[1].Id == actual.Tokens[i];
-            Assert.True(tie, $"token {i}: {actual.Tokens[i]} instead of {expected.Tokens[i]} (reference margin {margin:F4}, near-tie bound {nearTie}); "
-                + $"expected [{string.Join(", ", expected.Tokens)}], actual [{string.Join(", ", actual.Tokens)}]");
-            return;
-        }
-    }
+        => GreedyNearTie.AssertSameGreedy(expected.Tokens, expected.Alternatives, actual.Tokens, nearTie);
 
     private static async Task<Generated> Generate(InferenceEngine engine, int[] prompt, CancellationToken ct)
     {
         var r = await engine.Submit(new GenerationRequest
         {
-            PromptTokens = prompt, MaxTokens = 16, StopAtEog = false, Logprobs = true, TopLogprobs = 2, Sampling = SamplingOptions.Greedy,
+            PromptTokens = prompt, MaxTokens = 16, StopAtEog = false, Logprobs = true, TopLogprobs = GreedyNearTie.TopAlternatives, Sampling = SamplingOptions.Greedy,
         }, ct).CompleteAsync(ct);
         Assert.Null(r.Failure);
         return new Generated([.. r.Logprobs.Select(l => l.Id)], [.. r.Logprobs.Select(l => l.TopAlternatives)], r.Usage.CachedTokens);

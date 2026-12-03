@@ -13,7 +13,7 @@ namespace Sharplight.AspNetCore;
 
 /// <summary>
 /// ASP.NET Core integration: adds the cross-cutting middleware and maps the
-/// OpenAI-compatible (<c>/v1/chat/completions</c>, <c>/v1/completions</c>, <c>/v1/models</c>), Anthropic-compatible
+/// OpenAI-compatible (<c>/v1/chat/completions</c>, <c>/v1/responses</c>, <c>/v1/completions</c>, <c>/v1/models</c>), Anthropic-compatible
 /// (<c>/v1/messages</c>), embedding / rerank, audio, image, time-series, classification, admin, health and metrics endpoints. The models and
 /// options are registered with <c>services.AddSharplightServer(...)</c>.
 /// </summary>
@@ -118,6 +118,7 @@ public static class SharplightServerExtensions
             if (openAi)
             {
                 api.MapOpenAi();
+                api.MapOpenAiResponses();
             }
 
             if (anthropic)

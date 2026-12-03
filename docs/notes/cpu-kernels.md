@@ -26,7 +26,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   N2 / M1 they win at T = 512 (1.3-1.8x over `=0`) and in the encoder, and tie at T = 1 (#337 table in §171).
   In `IFloatLanes` kernels write `TL.FmaBroadcast(a, p, c)`, not `TL.Fma(a, TL.Broadcast(*p), c)`: only the former folds the load into
   the FMA (`vfmadd231ps …{1to16}`); the struct broadcast costs a `vbroadcastss` per FMA (~30 % of the tiled attention kernels, #305 §176).
-  At 512 bits its tasks hold up to two lane groups (32 query rows, `TwoLaneGroups`: 1.1-1.3x on Zen 5, #331 §237; `SHARPLIGHT_CPU_ATTENTION_LANE_GROUPS=1|2`).
+  At 512 bits its tasks hold up to two lane groups (32 query rows, `TwoLaneGroups`: 1.1-1.3x on Zen 5, #331 §237; 1.02-1.06x on Zen 4, §237.1; `SHARPLIGHT_CPU_ATTENTION_LANE_GROUPS=1|2`).
   Op timings of < 100 µs move ±6 % with the JIT's code placement alone; compare several process forms before believing a small-case difference.
   Softmax probabilities use `VectorExp.ExpNonPositive` (arguments ≤ 0, ≤ 3e-7 relative, about half of `Exp`'s instructions); so does SiLU
   (`UnaryVectorLoops.SiluV`: e = e^-|x|, x / (1 + e) or x e / (1 + e); #376 §193.1, ~1.9x the old `Exp` form). The SiLU op, the MoE gated

@@ -31,6 +31,13 @@
     </array>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.developer-tools</string>
+    <!-- macOS keeps freed malloc memory (Metal kernel compilation: 400-500 MiB) in the footprint unless the process starts with this;
+         applies to launches through LaunchServices (Finder, Dock, open), the executable relaunches itself otherwise (#902, docs/macos.md). -->
+    <key>LSEnvironment</key>
+    <dict>
+        <key>MallocSpaceEfficient</key>
+        <string>1</string>
+    </dict>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSSupportsAutomaticGraphicsSwitching</key>

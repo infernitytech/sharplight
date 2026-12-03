@@ -59,7 +59,7 @@ public sealed class RowInvarianceTests
     /// <summary>Shapes for <see cref="SharedInputMatMul"/>: K and the widths of two or three projections of one x.</summary>
     public static IEnumerable<object[]> SharedInputCases()
     {
-        foreach (var fmt in new[] { "f32", "f16", "bf16", "q4_0", "q8_0", "f8e4m3_b128" })
+        foreach (var fmt in new[] { "f32", "f16", "bf16", "q4_0", "q4_k", "q8_0", "f8e4m3_b128" })
         {
             foreach (var (k, widths) in new[] { (5120, "4096,1024,1024"), (2048, "2048,1101"), (1024, "1024,512,256"), (5120, "10240,6144") })
             {
