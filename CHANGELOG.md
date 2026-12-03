@@ -23,6 +23,9 @@ GPU `Dft` FFT above 1024 points (#1172): the workgroup FFT takes every 2 / 3 / 5
   workgroup memory (up to 2048 on Metal and llvmpipe, 3072 on NVIDIA) instead of stopping at 1024, so WavTokenizer's 1280-point iSTFT,
   2048-point vocoders and 1500-point ONNX DFTs leave the direct O(L²) kernel.
 
+`GET /v1/models` lists `"input_modalities": ["text", "image"]` for a loaded decision model whose span scorer takes images (#1250; Clef with its
+  vision tower, `ISpanScorer.SupportsImages`); other decision models stay `["text"]`.
+
 Images in typed decisions for Clef (#1204): `POST /v1/systemone` takes `"images"` / `"files"` (up to 8 data URLs, llama.cpp's shape) for Clef
   loaded with its vision tower (Clef-Flash's HF checkpoint, or a GGUF with its mmproj), instead of answering 501; `DecisionRequest.Images`,
   `ISpanScorer.SupportsImages` / `ScoreWithImagesAsync`, `PromptSegmentRole.Media`. The Qwen3.5 adapter builds a `score_spans_multimodal` graph

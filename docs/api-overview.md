@@ -1561,7 +1561,9 @@ per image and a newline after `STATE:\n` (a `PromptSegmentRole.Media` segment, e
 expands each placeholder into the image's rows (M-RoPE positions of the model's image layout) and scores on the model's
 `score_spans_multimodal` graph; image rows count as input tokens. Decision 2.0 takes no images (501). Served for the same models as `/v1/score/spans`;
 `SharplightEndpointOptions.Decisions` switches the route. `GET /v1/models` marks the host's decision models (task kind `span-scoring`, or loaded
-with an `ISpanScorer`) as llama.cpp does: `"architecture": {"input_modalities": ["text"], "output_modalities": ["decisions"]}`.
+with an `ISpanScorer`) as llama.cpp does: `"architecture": {"input_modalities": ["text"], "output_modalities": ["decisions"]}`; a loaded one
+whose scorer takes images (`ISpanScorer.SupportsImages`, Clef with its tower, #1250) lists `"input_modalities": ["text", "image"]` (a model not
+loaded yet is listed as text: whether it has a tower is known only once loaded).
 
 ## 6. Microsoft.Extensions.AI
 
