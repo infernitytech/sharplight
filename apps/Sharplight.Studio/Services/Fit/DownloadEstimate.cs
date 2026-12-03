@@ -21,9 +21,10 @@ internal static class DownloadEstimate
     /// <summary>The estimated footprint.</summary>
     /// <param name="downloadBytes">The variant's download size (weights, plus a vision projector when it has one).</param>
     /// <param name="shape">The dimensions, when they could be read.</param>
-    /// <param name="settings">The default load settings (context, slots, KV cache type, batch).</param>
+    /// <param name="settings">The default load settings (context, slots, KV cache type, batch); an Auto KV cache is sized as f16 (conservative:
+    /// a checkpoint that declares an FP8 cache gets a smaller one).</param>
     public static ModelFootprint Estimate(long downloadBytes, ModelShape? shape, LoadSettings settings)
-        => FootprintEstimate.Approximate(downloadBytes, Context(shape, settings), settings.Slots, settings.KvCacheType, settings.BatchTokens,
+        => FootprintEstimate.Approximate(downloadBytes, Context(shape, settings), settings.Slots, settings.ConcreteKvCacheType(), settings.BatchTokens,
             shape?.Layers, shape?.KvElementsPerTokenLayer, shape?.HiddenSize, shape?.VocabularySize);
 
     /// <summary>Bytes per KV cache element of a cache type (block-quantized types with their scales).</summary>

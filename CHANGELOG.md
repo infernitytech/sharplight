@@ -15,6 +15,11 @@ MiniCPM-o 4.5 speaks its own answers (#1058, docs/api-overview.md "Spoken chat a
   states (TTS → S3 tokens → streamed token2wav chunks). New API: `IChatSpeechOutput`, `ChatSpokenAnswer`, `ChatRequest.Speech`,
   `ModelServiceOptions.SpeechOutput`, `IModelImporter.FindPairedModels`, `AuxiliaryRoles.SpeechGenerator` / `SpeechDecoder`.
 
+Studio KV cache Auto (#1056, docs/studio.md): the load panel and *Settings* offer *Auto (model's default)*, the new default; it loads with no
+  KV cache type, so checkpoints that declare an FP8 KV cache (ModelOpt `kv_cache_quant_algo: FP8`, compressed-tensors 8-bit float) get
+  `f8e4m3_b32` as with `serve` and the CLI (#1023). Saved explicit choices stay. Estimates size Auto with the type the model gets, and a loaded
+  model's line shows the type it built.
+
 NVFP4 MoE experts on CUDA (#1107, docs/benchmarks.md section 346): the down projection (with the router weights or expert bias rows in its
   store) runs on the grouped FP4 GEMM instead of the dequantizing `gemm_cm2`, and prompt batches use 128-row routing tiles.
   Qwen3-30B-A3B-NVFP4 on an RTX PRO 6000: 2,048-row prompt step 70.9 → 43.3 ms, prefill 1.07-1.11x of vLLM's CUTLASS backend (was 0.68-0.85x).

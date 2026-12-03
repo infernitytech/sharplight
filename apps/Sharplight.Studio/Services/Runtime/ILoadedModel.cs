@@ -39,6 +39,12 @@ internal interface ILoadedModel
     /// </summary>
     public IReadOnlyList<string> RecognitionTasks => [];
 
+    /// <summary>
+    /// The KV cache type the loaded model built (its KV cache states: an Auto setting resolves to the model's own type), or null before it
+    /// loaded and for models without KV caches.
+    /// </summary>
+    public string? KvCacheType => null;
+
     /// <summary>Context length per sequence in tokens.</summary>
     public int ContextLength { get; }
 

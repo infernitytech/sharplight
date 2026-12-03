@@ -140,7 +140,7 @@ public sealed class LoadOptionsFeaturesTests
         var panel = await OpenAsync(services);
         var fp8 = panel.KvCacheChoices.Single(choice => choice.Value == "f8e4m3_b32");
         Assert.Contains("FP8", fp8.Name, StringComparison.Ordinal);
-        Assert.Equal("f16", panel.KvCache.Value);
+        Assert.Equal(LoadSettings.AutoKvCacheType, panel.KvCache.Value);
 
         panel.KvCache = fp8;
         Assert.Equal("f8e4m3_b32", panel.ToRequest().Settings.KvCacheType);
