@@ -37213,6 +37213,7 @@ fit the 12,124 MiB, though llama.cpp runs the point (#1297).
   82 ms, so decode is at the bandwidth limit and 1.01-1.06x llama.cpp. IQ2_S / IQ2_XXS reach only 112 / 95 GB/s, a few ms per step here (#1298).
 * **Prefill**: the GPU is at llama.cpp's speed (pp4096 profile: 17.83 s of GPU time = 230 tok/s), but the 4K prompt takes 19.1 s:
   ~150 ms per 512-row pass goes outside the GPU, hence 0.92x (#1296). At one pass (pp512) the engines are at parity.
+  **Update (§386):** there is no host gap. The profile sum leaves out the GPU's sustained-load slowdown. After #1310, prefill is 1.14-1.24x llama.cpp.
 * Raw data: [`bench/results/s1251/Mac-mini/`](../bench/results/s1251/Mac-mini) (`*-b512-reserve512*` is the 16K run with the smaller reserve).
   Commands:
 ```
@@ -38509,3 +38510,59 @@ mutation of the pruned tables fails all four cases.
 - The per-layer-embedding projections (f32 weights, 52 of the 868 ms; llama.cpp 15) are #1318.
 - With 24 full layers left, per kind Sharplight is at or ahead of llama.cpp except those projections; attention at 16K / 32K is no longer
   behind (1.23 / 1.32x whole-pass).
+
+## 386. Metal prefill between prompt passes (#1296, follow-up of §364.7): no host gap — the 4K prompt is GPU time from pass to pass; since #1310 Qwen3.8-27B UD-IQ3_XXS prefill is 1.14-1.24x llama.cpp (was 0.92-0.98x), decode 0.90-0.92x (#1299) (Apple M6, Metal) (2026-12-03)
+
+§364.7 found a 4,096-token prompt of `unsloth/Qwen3.8-27B-GGUF` `Qwen3.8-27B-UD-IQ3_XXS.gguf` (`--batch 512`, eight passes) taking 19.1 s
+wall against 17.8 s summed by `SHARPLIGHT_MTL_PROFILE=1`. It read the difference as ~150 ms of host work per pass.
+
+**Where the time goes.** Mac mini M6 16 GB, main 7816f18da, the same model, `--bench 4096 --ctx 4224 --batch 512`. A temporary timestamp
+around `CompiledModel.Run` in `InferenceSession.Execute`, one line per pass, showed:
+- Each pass's wall time equals its GPU time (first to last command) within 1 ms.
+- Recording / submission takes 0.4-1.7 ms per pass.
+- Consecutive passes start right after each other.
+- Only the first pass of the process records its command buffers (9 ms).
+
+The new `--bench --segment-timing` prefill line says the same over the timed prefills: 40 passes, **0.37 ms host per pass**, device 1,869 ms,
+wait 1,869 ms. So there is nothing between passes to remove.
+
+**Why profile sums and wall time disagree.** Two effects, both on the GPU, neither at one pass:
+- **Sustained load slows the GPU.** Seventeen identical 512-token prefills back to back (`SHARPLIGHT_BENCH_PREFILL_REPEATS=16`, `--bench 512`):
+  1,725 ms GPU per pass for the first ~15 s, then rising steadily to 1,852 ms (+7 %) by the 19th pass (~33 s in). The profile mode runs every
+  launch in a command buffer of its own, with the CPU waiting in between, so the GPU idles between kernels and its per-kernel sum misses this
+  slowdown. Compare engines in the same thermal state (interleaved, same protocol); profile sums only rank kernels.
+- **Attention grows with the context.** In one 4K prompt the pass GPU time rises from 1,736 ms (pass 1) to 1,895 ms (pass 8), part of it
+  attention over the longer cache and part the slowdown above.
+
+The smaller models show no gap either (wall vs profile GPU sum, pp4096): Qwen3.5-4B UD-IQ3_XXS (hybrid, same quant family) 2,479 vs
+2,503 ms; Gemma 4 12B QAT Q4_0 6,219 vs 6,319 ms; Qwen3-4B Q4_K_M 2,535 vs 2,557 ms. The 27B profile sum on this commit is 14,980 ms against
+15,130 ms wall.
+
+**Re-measure** (`BATCH=512 bench/s1251_matrix.sh`, s1251 protocol, mean ± sd; 16K with `SHARPLIGHT_DEVICE_RESERVE_MIB=512`, #1297),
+llama.cpp b12774 Metal run right after, tok/s:
+
+| test | Sharplight §364.7 (9f2e130af) | Sharplight now (7816f18da) | llama.cpp b12774 now | now / llama.cpp |
+|---|---:|---:|---:|---:|
+| pp512 | 234 ± 0 | 295 ± 2 | 238 ± 1 | **1.24x** |
+| pp4096 | 214 ± 2 | 266 ± 2 | 232 ± 0 | **1.14x** |
+| pp16384 | 206 ± 1 | 256 ± 0 | 215 ± 0 | **1.19x** |
+| tg512 | 12.1 ± 0.0 | 10.8 ± 0.2 | 11.9 ± 0.0 | **0.90x** |
+| tg4096 | 11.6 ± 0.0 | 10.7 ± 0.0 | 11.6 ± 0.1 | **0.92x** |
+| tg16384 | 10.9 ± 0.0 | 10.2 ± 0.0 | 10.4 ± 0.0 | **0.98x** |
+
+* **Prefill** gained 1.24-1.26x since §364.7, from #1310's tensor-operation `gemm_sg` (the IQ3 / IQ2 / IQ4 prompt GEMMs too): pass 1 of
+  a prompt went from ~2,190 to ~1,730 GPU ms. The relative drop from pp512 to pp4096 is now 10 % for Sharplight and 3 % for llama.cpp.
+  The difference is the sustained-load slowdown at Sharplight's higher GPU load, plus attention.
+* **Decode regressed**: 82 → 90-92 GPU ms per step, 12.1 → 10.8 tok/s at 512, behind llama.cpp now. The only Metal decode change in
+  between is #1277 (IQ4_XS decode matvecs on the emulated integer-dot `mmvq`; this file's FFN weights are partly IQ4_XS). That check is
+  #1299, which has these numbers.
+* `--segment-timing` with `--bench` now prints the host time per segment over the timed prefills ("prefill host time per segment (passes of
+  up to N rows)", one run = one prompt pass) next to the decode line.
+* Raw data: [`bench/results/s1296/Mac-mini/`](../bench/results/s1296/Mac-mini). Commands:
+```
+M=~/models/gguf/Qwen3.8-27B/Qwen3.8-27B-UD-IQ3_XXS.gguf; export OUT_DIR=bench/results/s1296/Mac-mini
+BATCH=512 CTXS="512 4096" bench/s1251_matrix.sh sharplight-metal 27b-ud-iq3xxs-b512 $M
+SHARPLIGHT_DEVICE_RESERVE_MIB=512 BATCH=512 CTXS=16384 bench/s1251_matrix.sh sharplight-metal 27b-ud-iq3xxs-b512-reserve512 $M
+LLAMA_DIR=~/src/llama.cpp-b12774/build/bin BATCH=512 CTXS="512 4096 16384" bench/s1251_matrix.sh llama-metal 27b-ud-iq3xxs-b512 $M
+sharplight $M --provider metal --bench 4096 --ctx 4224 --batch 512 --segment-timing     # per-pass host vs device time
+```

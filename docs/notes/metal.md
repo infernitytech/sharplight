@@ -200,3 +200,6 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   contraction), so a bucket row equals the single row. Check with `SHARPLIGHT_MTL_MV_FAMILY=7` on Vulkan.Tests RowInvarianceTests /
   PlainMatvecRowsTests / MatMulTests / DualGemmTests (`SHARPLIGHT_TEST_PROVIDER=metal`). `SHARPLIGHT_MTL_MV_*` switches: docs/macos.md.
   Profile on the shared Mac mini by per-kernel sums (`SHARPLIGHT_MTL_PROFILE=1`), best of rounds: other agents' builds inflate whole runs 1.5-3x.
+  Per-kernel sums leave out the sustained-load slowdown (#1296, benchmarks §386): the profile mode idles the GPU between launches, while
+  15+ s of back-to-back prompt passes on the M6 slow identical passes down by up to 7 %. So a profile sum below a long prompt's wall time
+  is not host overhead. `--bench --segment-timing` prints the host vs device time per prompt pass.

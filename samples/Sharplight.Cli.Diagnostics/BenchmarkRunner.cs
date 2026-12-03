@@ -89,11 +89,18 @@ internal sealed class BenchmarkRunner
         PrintSegmentStatistics();
 
         ResetProfiles();
+        _session.Compiled.TakeSegmentTimings();
         double firstPrefillSeconds = TimeSeconds(() => _session.Process(_promptTokens));
         PrintProfiles($"prefill T={_promptTokens.Length}");
 
         ResetProfiles();
         var prefillSeconds = MeasurePrefills(firstPrefillSeconds, cancellationToken);
+        if (_session.Compiled.TakeSegmentTimings() is { } prefillTimings)
+        {
+            // Per prompt pass (up to MaxBatchTokens rows each, #1296): host time per run against the device's time shows whether the wall
+            // time between passes goes to the host (inputs, submission, read-back) or to the GPU.
+            _log.WriteLine($"--- prefill host time per segment (passes of up to {_session.MaxBatchTokens} rows)\n{prefillTimings}");
+        }
 
         if (_diskExperts is not null)
         {
