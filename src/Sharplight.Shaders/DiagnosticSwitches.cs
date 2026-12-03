@@ -1126,6 +1126,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool DeltaChunkKvShared { get; } = IsNotZero("SHARPLIGHT_DELTA_CHUNK_KV_SHARED");
 
+    /// <summary>
+    /// Value heads of one key head per prep workgroup of the chunked gated delta rule (<c>SHARPLIGHT_DELTA_CHUNK_PREP_HEADS</c>; 0 = the
+    /// largest divisor of the value heads per key head up to four that fits the shared memory, 1 = one workgroup per value head; #1108).
+    /// </summary>
+    public static int DeltaChunkPrepHeads { get; } = int.Parse(Read("SHARPLIGHT_DELTA_CHUNK_PREP_HEADS") ?? "0", CultureInfo.InvariantCulture);
+
     /// <summary>Threads per workgroup (128 or 256) of the sequential pass of the chunked delta rule (0 = by column block).</summary>
     public static int DeltaChunkThreads { get; } = int.Parse(Read("SHARPLIGHT_DELTA_CHUNK_THREADS") ?? "0", CultureInfo.CurrentCulture);
 
