@@ -42,8 +42,9 @@ internal sealed class NativeEngine : IDisposable
     /// <summary>Creates the engine.</summary>
     /// <param name="storageRoot">The folder of everything the engine writes.</param>
     /// <param name="providers">The providers to register; empty = all.</param>
+    /// <param name="processSettings">The process-wide settings of the options as feature toggles, applied once the other options are valid.</param>
     /// <param name="log">The log; owned by the engine.</param>
-    public NativeEngine(string storageRoot, IReadOnlyList<string> providers, LogSink log)
+    public NativeEngine(string storageRoot, IReadOnlyList<string> providers, IReadOnlyList<KeyValuePair<string, string>> processSettings, LogSink log)
     {
         if (!Path.IsPathFullyQualified(storageRoot))
         {
@@ -58,6 +59,16 @@ internal sealed class NativeEngine : IDisposable
         if (!StorageWriteProbe.CanWrite(storageRoot))
         {
             throw new NativeApiException(NativeStatus.File, $"The storage folder '{storageRoot}' cannot be created or written.");
+        }
+
+        try
+        {
+            // All or none; a value already read with another one (by an earlier engine, or the environment) cannot change any more.
+            FeatureToggles.Apply(processSettings);
+        }
+        catch (InvalidOperationException exception)
+        {
+            throw new NativeApiException(NativeStatus.InvalidState, $"A process-wide setting of the engine options differs from the one in use: {exception.Message}");
         }
 
         NativeLibraries.Register();
@@ -214,7 +225,7 @@ internal sealed class NativeEngine : IDisposable
     }
 
     /// <summary>Precompiles a model for its device; devices opened for it close afterwards when no model is loaded.</summary>
-    public ModelPrecompileResult Prepare(HostedModelOptions options, bool intoPackage, ProgressSink? progress, CancellationToken cancellationToken)
+    public ModelPrecompileResult Precompile(HostedModelOptions options, bool intoPackage, ProgressSink? progress, CancellationToken cancellationToken)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token);
         linked.Token.ThrowIfCancellationRequested();

@@ -130,17 +130,17 @@ int main(int argc, char **argv) {
     live_options.on_update = on_update;
     live_options.update_interval_ms = 1000; /* a decode per second of new audio */
     sharplight_live_transcription *live;
-    check("start", sharplight_transcription_live_start(model, &live_options, &live, &error), error);
+    check("start", sharplight_live_transcription_start(model, &live_options, &live, &error), error);
 
     /* As a microphone delivers it: 100 ms at a time. push copies the samples and returns at once. */
     size_t piece = rate / 10;
     for (size_t at = 0; at < frames; at += piece) {
         size_t count = frames - at < piece ? frames - at : piece;
-        check("push", sharplight_transcription_live_push(live, samples + at * channels, count, rate, channels, &error), error);
+        check("push", sharplight_live_transcription_push(live, samples + at * channels, count, rate, channels, &error), error);
         sleep_ms(100);
     }
     /* The rest is transcribed, its last updates are final ones; then the handle is released. */
-    check("finish", sharplight_transcription_live_finish(live, &error), error);
+    check("finish", sharplight_live_transcription_finish(live, &error), error);
     printf("\n");
 
     free(samples);

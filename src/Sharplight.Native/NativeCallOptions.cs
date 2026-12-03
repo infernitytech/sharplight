@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace Sharplight.Native;
 
-/// <summary><c>sharplight_load_options</c> and <c>sharplight_prepare_options</c> (the same layout; the first's flags are reserved).</summary>
+/// <summary><c>sharplight_load_options</c> and <c>sharplight_precompile_options</c> (the same layout; the first has no flags yet).</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct NativeCallOptions
 {

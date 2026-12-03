@@ -30,6 +30,7 @@ internal static class FeatureTogglesCodec
         "SHARPLIGHT_SEGMENT_RESERVE_MIB",
         "SHARPLIGHT_SEGMENT_TRANSPORT",
         "SHARPLIGHT_VK_DEVICES",
+        "SHARPLIGHT_VULKAN_LIBRARY",
         "SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS",
     }.ToFrozenSet(StringComparer.Ordinal);
 

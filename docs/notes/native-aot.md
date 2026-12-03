@@ -65,7 +65,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `GLIBC_MAX` is 2.34 (Slang's floor; without the sysroot ubuntu-24.04 needs 2.38 for `fmod` / `fmodf`, #696). First run (#706): both Linux packages `GLIBC_2.34`; the `floor` job runs the linux-x64 package's smoke test in `almalinux:9` / `ubuntu:22.04` containers; the ubuntu-24.04-arm image needs `libvulkan1` installed for lavapipe. First CI run (#696): Windows'
   import library comes from `bin/.../native/` via the csproj's `PublishImportLibrary`, Slang's `libslang-glslang.dylib` is a Mach-O bundle;
   passing package steps put their report into the `aot-step` notice;
-  samples in `samples/c-api` (C, Rust without crates); live transcription (#959, c-api.md "Live transcription"): `sharplight_model_options.task`
+  samples in `samples/c-api` (C, Rust without crates). ABI 2 (#1090, 0.6): names `sharplight_<object>_<verb>` / `_get_<what>`, booleans as
+  `flags` bits, `reserved` padding only last (or right after `struct_size`); the engine options' process-wide fields (`vulkan_library`,
+  `vulkan_devices`, `device_memory_limit`, `max_allocation`, `feature_toggles`) become `FeatureToggles.Apply` in `NativeEngine`'s constructor
+  (`InvalidOperationException` → `INVALID_STATE`); every C API rename goes into migration.md "C API (ABI 2)" by hand (no ApiCompat); live transcription (#959, c-api.md "Live transcription"): `sharplight_model_options.task`
   = "speech-recognition" registers a `ModelKind.Task` model, `NativeEngine.StartLive` leases it and `NativeLiveTranscription` feeds pushes
   through an unbounded `Channel<AudioBuffer>` into `TranscribeLiveAsync` on a task of its own (callbacks there; one per model via
   `NativeModel.Live`; `Release` drains then aborts it). Check with `SHARPLIGHT_SMOKE_SPEECH_MODEL=~/models/speech-gguf/canary-180m-flash-Q8_0.gguf

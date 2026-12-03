@@ -104,7 +104,7 @@ static void SHARPLIGHT_CALL on_log(void *user_data, sharplight_log_level level, 
     if (current != NULL) {
         /* The API refuses calls from callbacks. */
         sharplight_device_list *list = (sharplight_device_list *)1;
-        atomic_store(&reentry_status, sharplight_engine_devices(current, &list, NULL));
+        atomic_store(&reentry_status, sharplight_engine_get_devices(current, &list, NULL));
         CHECK(list == NULL);
     }
 }
@@ -155,7 +155,7 @@ static void *list_devices(void *engine) {
     for (int i = 0; i < 20; i++) {
         sharplight_device_list *list;
         char *error;
-        EXPECT(sharplight_engine_devices(engine, &list, &error), SHARPLIGHT_OK);
+        EXPECT(sharplight_engine_get_devices(engine, &list, &error), SHARPLIGHT_OK);
         CHECK(list->count >= 1);
         sharplight_free(list);
     }
@@ -464,6 +464,12 @@ static void check_plan_fit(sharplight_engine *engine, const char *header, const 
     options.slots = -1;
     EXPECT(sharplight_engine_plan_fit(engine, &options, &fit, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     options.slots = 2;
+    options.flags = 1u << 9; /* unknown */
+    EXPECT(sharplight_engine_plan_fit(engine, &options, &fit, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.flags = SHARPLIGHT_MODEL_CPU_OFFLOAD;
+    EXPECT(sharplight_engine_plan_fit(engine, &options, &fit, &error), SHARPLIGHT_OK);
+    sharplight_free(fit);
+    options.flags = 0;
     options.device = "nothing:9";
     EXPECT(sharplight_engine_plan_fit(engine, &options, &fit, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     options.device = "cpu";
@@ -734,17 +740,17 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
     sharplight_cancellation *cancellation;
     EXPECT(sharplight_cancellation_create(&cancellation, &error), SHARPLIGHT_OK);
     EXPECT(sharplight_cancellation_cancel(cancellation, &error), SHARPLIGHT_OK);
-    sharplight_prepare_options prepare = SHARPLIGHT_PREPARE_OPTIONS_INIT;
-    sharplight_prepare_result *result;
+    sharplight_precompile_options prepare = SHARPLIGHT_PRECOMPILE_OPTIONS_INIT;
+    sharplight_precompile_result *result;
     prepare.cancellation = cancellation;
-    EXPECT(sharplight_engine_prepare(engine, &options, &prepare, &result, &error), SHARPLIGHT_ERROR_CANCELLED);
+    EXPECT(sharplight_engine_precompile(engine, &options, &prepare, &result, &error), SHARPLIGHT_ERROR_CANCELLED);
     CHECK(result == NULL);
     EXPECT(sharplight_cancellation_destroy(cancellation, &error), SHARPLIGHT_OK);
     prepare.flags = 1u << 7;
-    EXPECT(sharplight_engine_prepare(engine, &options, &prepare, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
-    prepare.flags = SHARPLIGHT_PREPARE_INTO_PACKAGE; /* a GGUF file is no package */
+    EXPECT(sharplight_engine_precompile(engine, &options, &prepare, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    prepare.flags = SHARPLIGHT_PRECOMPILE_INTO_PACKAGE; /* a GGUF file is no package */
     prepare.cancellation = NULL;
-    EXPECT(sharplight_engine_prepare(engine, &options, &prepare, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_engine_precompile(engine, &options, &prepare, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     prepare.flags = 0;
 
     progress_log log = {0};
@@ -752,7 +758,7 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
     prepare.progress = on_progress;
     prepare.progress_user_data = &log;
     prepare.cancellation = log.cancel_at_kernels;
-    sharplight_status status = sharplight_engine_prepare(engine, &options, &prepare, &result, &error);
+    sharplight_status status = sharplight_engine_precompile(engine, &options, &prepare, &result, &error);
     if (log.kernel_reports > 0) {
         expect(status, SHARPLIGHT_ERROR_CANCELLED, error);
     } else {
@@ -767,8 +773,8 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
         progress_log prepared = {0};
         prepare.progress_user_data = &prepared;
         prepare.cancellation = NULL;
-        EXPECT(sharplight_engine_prepare(engine, &options, &prepare, &result, &error), SHARPLIGHT_OK);
-        CHECK(result->struct_size >= sizeof(sharplight_prepare_result) && result->device_count == 1);
+        EXPECT(sharplight_engine_precompile(engine, &options, &prepare, &result, &error), SHARPLIGHT_OK);
+        CHECK(result->struct_size >= sizeof(sharplight_precompile_result) && result->device_count == 1);
         printf("prepare %d on %s: %llu kernels (%llu compiled), %llu device programs (%lld stored already, %llu bytes), %llu ms (kernels %llu, device stage %llu), "
                "%d progress reports, resident %ld MiB%s\n",
                run, result->device_id, (unsigned long long)result->kernels, (unsigned long long)result->kernels_compiled,
@@ -970,7 +976,7 @@ static void SHARPLIGHT_CALL on_transcript(void *user_data, const sharplight_tran
     }
     if (log->live != NULL) {
         float silence[16] = {0};
-        atomic_store(&log->reentry_status, sharplight_transcription_live_push(log->live, silence, 16, 16000, 1, NULL));
+        atomic_store(&log->reentry_status, sharplight_live_transcription_push(log->live, silence, 16, 16000, 1, NULL));
         log->live = NULL;
     }
     if (log->cancel_after_first != NULL) {
@@ -986,7 +992,7 @@ static void push_wav(sharplight_live_transcription *live, const wav *audio, unsi
     for (size_t at = 0; at < audio->frames; at += piece) {
         size_t frames = audio->frames - at < piece ? audio->frames - at : piece;
         double started = now_ms();
-        EXPECT(sharplight_transcription_live_push(live, audio->samples + at * audio->channels, frames, audio->sample_rate, audio->channels, &error),
+        EXPECT(sharplight_live_transcription_push(live, audio->samples + at * audio->channels, frames, audio->sample_rate, audio->channels, &error),
                SHARPLIGHT_OK);
         slowest = now_ms() - started > slowest ? now_ms() - started : slowest;
         if (pace > 0) {
@@ -1107,18 +1113,18 @@ static void check_live_arguments(sharplight_engine *engine, const char *header) 
     sharplight_live_transcription_options live_options = SHARPLIGHT_LIVE_TRANSCRIPTION_OPTIONS_INIT;
     live_options.on_update = on_transcript;
     live_options.user_data = &log;
-    EXPECT(sharplight_transcription_live_start(model, &live_options, &live, &error), SHARPLIGHT_ERROR_INVALID_STATE); /* not loaded */
+    EXPECT(sharplight_live_transcription_start(model, &live_options, &live, &error), SHARPLIGHT_ERROR_INVALID_STATE); /* not loaded */
     CHECK(live == NULL);
-    EXPECT(sharplight_transcription_live_start(model, NULL, &live, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
-    EXPECT(sharplight_transcription_live_start(model, &live_options, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_live_transcription_start(model, NULL, &live, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_live_transcription_start(model, &live_options, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     live_options.on_update = NULL;
-    EXPECT(sharplight_transcription_live_start(model, &live_options, &live, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_live_transcription_start(model, &live_options, &live, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     live_options.on_update = on_transcript;
     live_options.flags = 0x80;
-    EXPECT(sharplight_transcription_live_start(model, &live_options, &live, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_live_transcription_start(model, &live_options, &live, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     live_options.flags = 0;
     live_options.update_interval_ms = 5;
-    EXPECT(sharplight_transcription_live_start(model, &live_options, &live, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_live_transcription_start(model, &live_options, &live, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     live_options.update_interval_ms = 0;
     /* Whole-recording transcription (#982): the same checks. */
     float samples[4] = {0};
@@ -1135,9 +1141,9 @@ static void check_live_arguments(sharplight_engine *engine, const char *header) 
     EXPECT(sharplight_model_transcribe(model, samples, 4, 16000, 1, &transcribe_options, &transcribed, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     EXPECT(sharplight_model_transcribe(NULL, samples, 4, 16000, 1, NULL, &transcribed, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
-    EXPECT(sharplight_transcription_live_push(NULL, samples, 4, 16000, 1, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
-    EXPECT(sharplight_transcription_live_push(NULL, samples, 4, 0, 1, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
-    EXPECT(sharplight_transcription_live_finish(NULL, &error), SHARPLIGHT_OK);
+    EXPECT(sharplight_live_transcription_push(NULL, samples, 4, 16000, 1, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_live_transcription_push(NULL, samples, 4, 0, 1, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_live_transcription_finish(NULL, &error), SHARPLIGHT_OK);
 }
 
 /* Left running when the engine is destroyed: its handle must be stale afterwards. */
@@ -1181,9 +1187,9 @@ static void check_live_transcription(sharplight_engine *engine, const char *path
     live_options.user_data = &log;
     live_options.update_interval_ms = 1000;
     sharplight_live_transcription *live, *second;
-    EXPECT(sharplight_transcription_live_start(model, &live_options, &live, &error), SHARPLIGHT_OK);
+    EXPECT(sharplight_live_transcription_start(model, &live_options, &live, &error), SHARPLIGHT_OK);
     log.live = live;
-    EXPECT(sharplight_transcription_live_start(model, &live_options, &second, &error), SHARPLIGHT_ERROR_INVALID_STATE); /* one at a time */
+    EXPECT(sharplight_live_transcription_start(model, &live_options, &second, &error), SHARPLIGHT_ERROR_INVALID_STATE); /* one at a time */
     sharplight_transcription_result *transcribed;
     EXPECT(sharplight_model_transcribe(model, audio.samples, audio.frames, audio.sample_rate, audio.channels, NULL, &transcribed, &error),
            SHARPLIGHT_ERROR_INVALID_STATE); /* not beside a live transcription */
@@ -1192,7 +1198,7 @@ static void check_live_transcription(sharplight_engine *engine, const char *path
     push_wav(live, &audio, 100, pace ? atof(pace) : 0);
     atomic_store(&log.pushed_done, 1);
     double pushed = now_ms();
-    EXPECT(sharplight_transcription_live_finish(live, &error), SHARPLIGHT_OK);
+    EXPECT(sharplight_live_transcription_finish(live, &error), SHARPLIGHT_OK);
     printf("live transcription: %d updates (%d partial), %d final before the input ended; pushed in %.0f ms, finished %.0f ms later\n",
            log.updates, log.partials, log.finals_before_end, pushed - started, now_ms() - pushed);
     printf("transcript: %s\n", log.finals);
@@ -1202,14 +1208,14 @@ static void check_live_transcription(sharplight_engine *engine, const char *path
         CHECK(strstr(log.finals, getenv("SHARPLIGHT_SMOKE_SPEECH_EXPECT")) != NULL);
     }
     float silence[160] = {0};
-    EXPECT(sharplight_transcription_live_push(live, silence, 160, 16000, 1, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT); /* stale */
-    EXPECT(sharplight_transcription_live_finish(live, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_live_transcription_push(live, silence, 160, 16000, 1, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT); /* stale */
+    EXPECT(sharplight_live_transcription_finish(live, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
 
     /* Only final updates; the input ends at once (no audio at all). */
     memset(&log, 0, sizeof(log));
     live_options.flags = SHARPLIGHT_LIVE_NO_PARTIALS;
-    EXPECT(sharplight_transcription_live_start(model, &live_options, &live, &error), SHARPLIGHT_OK);
-    EXPECT(sharplight_transcription_live_finish(live, &error), SHARPLIGHT_OK);
+    EXPECT(sharplight_live_transcription_start(model, &live_options, &live, &error), SHARPLIGHT_OK);
+    EXPECT(sharplight_live_transcription_finish(live, &error), SHARPLIGHT_OK);
     CHECK(log.partials == 0 && log.finals[0] == 0);
     live_options.flags = 0;
 
@@ -1217,28 +1223,28 @@ static void check_live_transcription(sharplight_engine *engine, const char *path
     memset(&log, 0, sizeof(log));
     EXPECT(sharplight_cancellation_create(&log.cancel_after_first, &error), SHARPLIGHT_OK);
     live_options.cancellation = log.cancel_after_first;
-    EXPECT(sharplight_transcription_live_start(model, &live_options, &live, &error), SHARPLIGHT_OK);
+    EXPECT(sharplight_live_transcription_start(model, &live_options, &live, &error), SHARPLIGHT_OK);
     push_wav(live, &audio, 500, 0);
-    EXPECT(sharplight_transcription_live_finish(live, &error), log.updates > 0 ? SHARPLIGHT_ERROR_CANCELLED : SHARPLIGHT_OK);
+    EXPECT(sharplight_live_transcription_finish(live, &error), log.updates > 0 ? SHARPLIGHT_ERROR_CANCELLED : SHARPLIGHT_OK);
     printf("cancelled after %d update(s)\n", log.updates);
     EXPECT(sharplight_cancellation_destroy(log.cancel_after_first, &error), SHARPLIGHT_OK);
     live_options.cancellation = NULL;
 
     /* Unloading stops it after the drain time; the model can run another one after loading again. */
     memset(&log, 0, sizeof(log));
-    EXPECT(sharplight_transcription_live_start(model, &live_options, &live, &error), SHARPLIGHT_OK);
+    EXPECT(sharplight_live_transcription_start(model, &live_options, &live, &error), SHARPLIGHT_OK);
     push_wav(live, &audio, 1000, 0);
     EXPECT(sharplight_model_unload(model, 100, &error), SHARPLIGHT_OK);
     expect_state(model, SHARPLIGHT_MODEL_UNLOADED);
-    EXPECT(sharplight_transcription_live_push(live, silence, 160, 16000, 1, &error), SHARPLIGHT_ERROR_INVALID_STATE);
-    EXPECT(sharplight_transcription_live_finish(live, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    EXPECT(sharplight_live_transcription_push(live, silence, 160, 16000, 1, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    EXPECT(sharplight_live_transcription_finish(live, &error), SHARPLIGHT_ERROR_INVALID_STATE);
     EXPECT(sharplight_model_load(model, NULL, &error), SHARPLIGHT_OK);
 
     /* Left running: the engine's destruction ends it. */
     static transcript_log abandoned;
     memset(&abandoned, 0, sizeof(abandoned));
     live_options.user_data = &abandoned;
-    EXPECT(sharplight_transcription_live_start(model, &live_options, &abandoned_live, &error), SHARPLIGHT_OK);
+    EXPECT(sharplight_live_transcription_start(model, &live_options, &abandoned_live, &error), SHARPLIGHT_OK);
     push_wav(abandoned_live, &audio, 1000, 0);
     free(audio.samples);
 }
@@ -1296,7 +1302,29 @@ int main(int argc, char **argv) {
     options.struct_size = sizeof(options);
     options.log_level = 99;
     expect_create(&options, SHARPLIGHT_ERROR_INVALID_ARGUMENT);
-    options.log_level = SHARPLIGHT_LOG_DEFAULT;
+    options.log_level = 0; /* not a level (ABI 2) */
+    expect_create(&options, SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.log_level = SHARPLIGHT_LOG_INFO;
+    /* Process-wide settings: malformed ones are refused before anything is applied. */
+    const char *malformed_toggles[] = {"NO_EQUALS_SIGN"};
+    options.feature_toggles = malformed_toggles;
+    options.feature_toggle_count = 1;
+    expect_create(&options, SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.feature_toggles = NULL;
+    expect_create(&options, SHARPLIGHT_ERROR_INVALID_ARGUMENT); /* NULL with a count */
+    const char *twice_toggles[] = {"LIMIT_MAX_ALLOCATION=1G"};
+    options.feature_toggles = twice_toggles;
+    options.max_allocation = 1ull << 30;
+    expect_create(&options, SHARPLIGHT_ERROR_INVALID_ARGUMENT); /* the typed field and a toggle name the same setting */
+    options.feature_toggles = NULL;
+    options.feature_toggle_count = 0;
+    options.max_allocation = 0;
+    options.vulkan_device_count = 1;
+    expect_create(&options, SHARPLIGHT_ERROR_INVALID_ARGUMENT); /* vulkan_devices NULL with a count */
+    options.vulkan_device_count = 0;
+    options.vulkan_library = "";
+    expect_create(&options, SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.vulkan_library = NULL;
     const char *unknown[] = {"cpu", "gpu-of-the-future"};
     options.providers = unknown;
     options.provider_count = 2;
@@ -1321,6 +1349,21 @@ int main(int argc, char **argv) {
     EXPECT(sharplight_engine_create(&newer.options, &engine, &error), SHARPLIGHT_OK);
     EXPECT(sharplight_engine_destroy(engine, &error), SHARPLIGHT_OK);
 
+    /* Feature toggles: one nothing reads is accepted (and may be given again with the same value); one the first engine read with
+       another value (SHARPLIGHT_KERNEL_COMPILER, read at engine creation) cannot change any more. */
+    const char *unused_toggles[] = {"SMOKE_UNUSED_SWITCH=1"};
+    newer.options.feature_toggles = unused_toggles;
+    newer.options.feature_toggle_count = 1;
+    EXPECT(sharplight_engine_create(&newer.options, &engine, &error), SHARPLIGHT_OK);
+    EXPECT(sharplight_engine_destroy(engine, &error), SHARPLIGHT_OK);
+    EXPECT(sharplight_engine_create(&newer.options, &engine, &error), SHARPLIGHT_OK);
+    EXPECT(sharplight_engine_destroy(engine, &error), SHARPLIGHT_OK);
+    const char *late_toggles[] = {"KERNEL_COMPILER=smoke-changed-too-late"};
+    newer.options.feature_toggles = late_toggles;
+    expect_create(&newer.options, SHARPLIGHT_ERROR_INVALID_STATE);
+    newer.options.feature_toggles = NULL;
+    newer.options.feature_toggle_count = 0;
+
     /* An engine with every provider. */
     options.providers = NULL;
     options.provider_count = 0;
@@ -1329,7 +1372,7 @@ int main(int argc, char **argv) {
     options.log_level = SHARPLIGHT_LOG_TRACE;
     EXPECT(sharplight_engine_create(&options, &engine, &error), SHARPLIGHT_OK);
     sharplight_device_list *list;
-    EXPECT(sharplight_engine_devices(engine, &list, &error), SHARPLIGHT_OK);
+    EXPECT(sharplight_engine_get_devices(engine, &list, &error), SHARPLIGHT_OK);
     int cpus = 0;
     for (size_t i = 0; i < list->count; i++) {
         const sharplight_device *device = sharplight_device_at(list, i);
@@ -1352,16 +1395,16 @@ int main(int argc, char **argv) {
     EXPECT(sharplight_engine_select_device(engine, "nothing:7", &device, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     EXPECT(sharplight_engine_select_device(engine, "cpu,cpu", &device, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     CHECK(sharplight_engine_select_device(engine, "nothing", &device, NULL) == SHARPLIGHT_ERROR_INVALID_ARGUMENT);
-    EXPECT(sharplight_engine_devices(engine, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_engine_get_devices(engine, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
 
     /* No device was lost: no restart required (#757). */
     sharplight_restart_required *restart;
-    EXPECT(sharplight_engine_restart_required(engine, &restart, &error), SHARPLIGHT_OK);
+    EXPECT(sharplight_engine_get_restart_required(engine, &restart, &error), SHARPLIGHT_OK);
     CHECK(restart->struct_size == sizeof(sharplight_restart_required));
     CHECK(restart->restart_required == 0 && restart->device_count == 0);
     CHECK(restart->device_id == NULL && restart->reason == NULL);
     sharplight_free(restart);
-    EXPECT(sharplight_engine_restart_required(engine, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_engine_get_restart_required(engine, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
 
     /* Threads .NET does not know. */
     thread threads[4];
@@ -1387,17 +1430,17 @@ int main(int argc, char **argv) {
     atomic_store(&destroyed, 1);
 
     /* Stale and NULL handles. */
-    EXPECT(sharplight_engine_devices(engine, &list, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_engine_get_devices(engine, &list, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     CHECK(list == NULL);
-    EXPECT(sharplight_engine_devices(NULL, &list, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
-    EXPECT(sharplight_engine_restart_required(engine, &restart, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_engine_get_devices(NULL, &list, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_engine_get_restart_required(engine, &restart, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     CHECK(restart == NULL);
     EXPECT(sharplight_engine_destroy(engine, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     EXPECT(sharplight_engine_destroy(NULL, &error), SHARPLIGHT_OK);
     if (abandoned_live != NULL) {
         float silence[160] = {0};
-        EXPECT(sharplight_transcription_live_push(abandoned_live, silence, 160, 16000, 1, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
-        EXPECT(sharplight_transcription_live_finish(abandoned_live, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+        EXPECT(sharplight_live_transcription_push(abandoned_live, silence, 160, 16000, 1, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+        EXPECT(sharplight_live_transcription_finish(abandoned_live, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     }
     printf("smoke test passed\n");
     return 0;

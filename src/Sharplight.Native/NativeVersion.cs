@@ -6,7 +6,7 @@ namespace Sharplight.Native;
 internal static unsafe class NativeVersion
 {
     /// <summary><c>SHARPLIGHT_ABI_VERSION</c>.</summary>
-    public const uint Abi = 1;
+    public const uint Abi = 2;
 
     /// <summary>The Sharplight version with the commit.</summary>
     public static string Text { get; } = typeof(NativeVersion).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
