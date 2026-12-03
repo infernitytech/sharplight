@@ -1,9 +1,9 @@
-Graph optimization (sharplight-ir/1): decode 1325 -> 1325 nodes, decode_embeddings 1319 -> 1319 nodes, embed 1274 -> 1274 nodes, classify 1277 -> 1277 nodes [30 ms]
-Loaded gemma-4-E4B-it-FP8-dynamic (decoder, text-generation, components decoder): 720 tensors, 11.22 GB [605 ms]
-Compiling 300 / 300, 300 cached (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Graph optimization (sharplight-ir/1): decode 1327 -> 1327 nodes, decode_embeddings 1319 -> 1319 nodes, embed 1274 -> 1274 nodes, classify 1277 -> 1277 nodes [30 ms]
+Loaded gemma-4-E4B-it-FP8-dynamic (decoder, text-generation, components decoder): 720 tensors, 11.22 GB [570 ms]
+Compiling 302 / 302, 302 cached (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
 Uploading weights 11.16 / 11.16 GB (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
-Compiled 'decode', window-sized caches of 2576 rows for the 512-key window layers in 2427 ms
+Compiled 'decode', window-sized caches of 2576 rows for the 512-key window layers in 2574 ms
 slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 44 groups, 10.74 GiB weights+state
-1 segment(s): [0@0: 1326 nodes]
+1 segment(s): [0@0: 1328 nodes]
 Ready (decode)
-segment 0: 630 dispatches, 576 barriers per step
+segment 0: 633 dispatches, 578 barriers per step

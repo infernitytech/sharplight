@@ -38576,3 +38576,197 @@ dotnet bench/PplBench/bin/Release/net11.0/PplBench.dll <model> --provider cuda -
   --tokens 65536 --dump <out.f16> --toggle SHARPLIGHT_GEMM_OUT_BF16=0|1
 dotnet bench/PplBench/bin/Release/net11.0/PplBench.dll --compare <a.f16> <b.f16> --vocab 248320
 ```
+
+## 387. #1292 benchmark matrix, CUDA + Vulkan (#1293): Qwen3.8-27B and Gemma 4 E4B at 4-bit / 8-bit-FP8 / NVFP4 from 512 to 32K tokens, Sharplight against llama.cpp b12948 (same GGUF) and vLLM 0.33.0 (same safetensors). Qwen: Sharplight CUDA leads llama.cpp (prefill 1.16-1.48x, decode 0.99-1.14x) and matches vLLM on FP8 (prefill 1.02-1.08x, decode 0.98-1.01x), but trails vLLM on W4A16 prefill (0.80-0.86x, #1330) and NVFP4 prefill (0.92-1.00x, #1329); Vulkan leads llama.cpp Vulkan (prefill 0.99-1.14x, decode 1.11-1.45x). Gemma 4 E4B after #1317: Sharplight leads every same-file cell (prefill 1.12-1.45x llama.cpp, 1.25-2.31x vLLM; decode 1.08-1.34x) except Vulkan with an FP8 KV cache (#1325). PPL equal to llama.cpp's on every GGUF (RTX PRO 6000 Blackwell Max-Q, CUDA + Vulkan) (2026-12-03)
+
+Issue #1293, the CUDA / Vulkan part of #1292 ("Benchmarks", human request). The Metal part is #1294 (Mac mini), the merged table #1295.
+Harness: `bench/s1292/` (README.md, models.tsv, run.sh, table.py), protocol of §364 (`bench/s1251_matrix.sh`).
+
+**Setup.** RTX PRO 6000 Blackwell Max-Q Workstation Edition (96 GB, sm_120, 300 W limit, driver 610.57.04); the GPU also drives the
+machine's desktop. Sharplight main 26244d75d, and e628d6cb6 (with #1317) for the Gemma Sharplight rows (`dotnet build samples/Sharplight.Cli
+-c Release`, .NET 11.0.100). llama.cpp b12948 (18264f8ee), official `ubuntu-cuda-12.8-x64` / `ubuntu-vulkan-x64` release builds. vLLM 0.33.0
+(FlashInfer 0.7.2.post1, torch 2.14.0+cu130) in `~/.venvs/vllm` with its default kernels: Marlin for W4A16, FlashInfer CUTLASS for NVFP4,
+FLASH_ATTN attention for bf16 KV and FLASHINFER for FP8 KV, FlashInfer GDN prefill, CUDA graphs. No Triton fallback in any log. Vulkan pinned
+to the PRO 6000 (`SHARPLIGHT_VK_DEVICES=0`, `GGML_VK_VISIBLE_DEVICES=0`; the host also has an AMD iGPU).
+
+**Protocol** (§364, the same for every engine): `ppN` = N random tokens from an empty cache at 2,048 rows per pass, `tgN` = 64 greedy decode
+steps at depth N, one sequence, all layers on the GPU, flash attention, no speculation, no prefix cache. KV cache: f16 for GGUFs, the
+checkpoint's choice for safetensors (FP8 for the two NVFP4 checkpoints, which declare an FP8 `kv_cache_scheme`; vLLM `auto`). Values are
+mean ± sd of the runs (Sharplight: 5 prefills and 3 decode runs per process; llama-bench `-r 3`), vLLM the median of 3.
+
+**Two passes.** The desktop shares the GPU, and parts of the first pass ran up to 20 % slow with no trace in the per-point GPU samples:
+Qwen Q8_0 CUDA decode was 42.4 in the first pass and 51.5 tok/s in a re-run, and llama.cpp 39.3 vs 49.0. So the whole matrix ran twice. Per
+engine and checkpoint the faster pass counts (`bench/s1292/best_pass.py`: the higher geometric mean over all 8 points; `passes.tsv` lists
+both). The rule is the same for every engine. After the merge, no point is more than 5 % below the same point of the other pass.
+
+**Checkpoints.** As in bench/s1292/README.md, except the NVFP4 GGUFs. llama.cpp b12948 reads NVFP4 only with per-tensor weight scales, and the
+published files (cdiamond's Qwen MTP GGUF; FreedomAISVR's and WhiskyAKM's E4B) predate that layout: "tensor ... of type nvfp4 requires a
+weight scale ... re-convert the model". The Qwen row uses `williamliao/Qwen3.8-27B-NVFP4-GGUF` (Qwen3.8-27B-Nvidia-NVFP4.gguf, 21.5 GB),
+which loads. The E4B row is unsloth/gemma-4-E4B-it-NVFP4 (the `nvfp4` row's weights) converted by b12948's `convert_hf_to_gguf.py`
+(`bench/s1292/convert_e4b_nvfp4.sh`). That needed a two-hunk patch for the checkpoint's int8 per-layer-embedding group; its FP8 attention
+is stored as Q8_0. The file is in the artifact store: `models/s1292/gemma-4-E4B-it-NVFP4-b12948.gguf`.
+
+**vLLM needs nvcc.** fedora-blackwell has no `/usr/local/cuda`. Without nvcc, FlashInfer's JIT modules can't build. vLLM then fails on
+Qwen3.8-27B-NVFP4 ("Could not find nvcc") and picks other NVFP4 kernels for E4B. `s1251_matrix.sh` now takes CUDA_HOME from the venv's
+`nvidia/cu13` wheel, which has nvcc 13.5 but runtime headers 13.0 and no `libcudart.so` link. It therefore also sets
+`FLASHINFER_EXTRA_CUDAFLAGS=-DCCCL_DISABLE_CTK_COMPATIBILITY_CHECK`, a `-L` folder with that link, and `MAX_JOBS=4` (cicc runs out of
+memory at the default). Every vLLM number here comes from runs with nvcc.
+
+**Quality gate** (`bench/s1292/quality.sh cuda vulkan`; `quality.tsv`). PplBench `--score-from 1024 --bos auto` vs `llama-perplexity -c 2048
+-b 2048 -ub 2048 --chunks 4 -fa on`, wikitext-2, 4 x 2,048 tokens. `--bos auto` is new: like llama-perplexity, it starts every window with
+BOS when the vocabulary adds one. Without it, Gemma's PPL is 4x llama.cpp's (291.7 vs 72.2 on Q4_K_M); Qwen adds no BOS, so §364's numbers
+don't change.
+
+| file | Sharplight CUDA | llama.cpp CUDA | Sharplight Vulkan | llama.cpp Vulkan |
+|---|---:|---:|---:|---:|
+| Qwen Q4_K_M | 6.2750 | 6.2775 | 6.2779 | 6.2808 |
+| Qwen Q8_0 | 6.2281 | 6.2190 | 6.2260 | 6.2342 |
+| Qwen NVFP4 GGUF | 6.4045 | 6.3794 | 6.2710 | 6.2617 |
+| Qwen W4A16 / FP8 / NVFP4 (safetensors, Sharplight only) | 6.3051 / 6.2708 / 6.5153 | | 6.3048 / 6.2827 / 6.3952 | |
+| E4B Q4_K_M | 72.32 | 72.24 | 72.33 | 72.21 |
+| E4B Q8_0 | 63.67 | 63.51 | 63.67 | 63.60 |
+| E4B NVFP4 GGUF | 65.09 | 64.42 | 64.22 | 64.20 |
+| E4B W4A16 / FP8 / NVFP4 (safetensors, Sharplight only) | 39.22 / 62.34 / 63.58 | | 39.21 / 62.96 / 62.95 | |
+
+Every GGUF matches llama.cpp on the same backend within 0.1-0.4 %, except E4B NVFP4 on CUDA (+1.0 %). NVFP4 on CUDA scores 1-2 % above Vulkan
+in both engines: CUDA quantizes the activations to FP4 for the FP4 MMA, as llama.cpp and vLLM do, while Vulkan keeps them in 16 bits. A
+greedy chat answer per Sharplight row and backend (`chat_*.txt`) is coherent in all 24 cases. After #1317, the 12 E4B answers are
+byte-identical to those before it.
+
+Qwen3.8-27B-NVFP4 (safetensors) on Sharplight CUDA scores 6.5153 here, against 6.4316 in §364 (RTX 5090, main 378e9286). Of that,
+`SHARPLIGHT_DELTA_OUT_BF16=0` takes back 6.5153 → 6.4785 (#1229's bf16 delta-rule output costs +0.57 % on this model, where §367 measured
++0.07 % on the 0.8B), and `SHARPLIGHT_DELTA_CHUNK_PARTS=2` another 0.2 % (6.4660). #1329 follows this up together with the NVFP4 speed gap.
+
+Commands (raw data: [`bench/results/s1292/fedora-blackwell/`](../bench/results/s1292/fedora-blackwell); the pre-#1317 Gemma Sharplight
+files are in its `pre-1317/`; tables: `python3 bench/s1292/table.py bench/results/s1292`; artifact `reports/s1292-matrix-fedora-blackwell`
+with matrix.md / .html / .csv):
+```
+SHARPLIGHT_VK_DEVICES=0 GGML_VK_VISIBLE_DEVICES=0 LLAMA_DIR=~/llama-ref/b12948 LLAMA_BUILD=b12948 VLLM_VENV=~/.venvs/vllm \
+  bench/s1292/run.sh cuda vulkan                      # pass 1 into bench/results/s1292/fedora-blackwell, pass 2 with OUT_DIR=<scratch>
+python3 bench/s1292/best_pass.py bench/results/s1292/fedora-blackwell <pass1> <pass2>
+SHARPLIGHT_VK_DEVICES=0 LLAMA_DIR=~/llama-ref/b12948 bench/s1292/quality.sh cuda vulkan
+```
+
+Values in tok/s (ppN = prefill of N tokens, tgN = decode at depth N); (x.xx×) = Sharplight / the reference on the same checkpoint and backend (llama.cpp for GGUFs, vLLM for safetensors, vllm-metal's MLX file of the same bits on Metal).
+
+### 387.1 Qwen3.8-27B (dense): 4-bit
+
+| backend | engine | checkpoint | pp 512 | pp 4K | pp 16K | pp 32K | tg 512 | tg 4K | tg 16K | tg 32K | note |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| CUDA | Sharplight | q4_k_m | 3,861 ± 27 (1.22×) | 3,988 ± 13 (1.20×) | 3,726 ± 27 (1.19×) | 3,474 ± 9 (1.20×) | 78.6 ± 0.1 (1.14×) | 76.3 ± 0.1 (1.11×) | 72.5 ± 0.0 (1.10×) | 68.9 ± 0.1 (1.09×) |  |
+| CUDA | Sharplight | w4a16 | 3,365 ± 22 (0.80×) | 3,655 ± 3 (0.85×) | 3,459 ± 32 (0.86×) | 3,226 ± 41 (0.86×) | 74.2 ± 0.1 (1.02×) | 73.0 ± 0.1 (1.02×) | 69.8 ± 0.1 (1.04×) | 66.2 ± 0.1 (1.00×) |  |
+| CUDA | llama.cpp | q4_k_m | 3,168 ± 21 | 3,319 ± 4 | 3,139 ± 7 | 2,894 ± 10 | 69.0 ± 0.2 | 68.6 ± 0.1 | 66.2 ± 0.1 | 63.1 ± 0.2 |  |
+| CUDA | vLLM | w4a16 | 4,206 | 4,318 | 4,024 | 3,734 | 72.8 | 71.4 | 67.4 | 66.3 |  |
+| Vulkan | Sharplight | q4_k_m | 2,965 ± 23 (1.07×) | 3,166 ± 6 (1.03×) | 2,918 ± 11 (1.00×) | 2,652 ± 2 (0.99×) | 75.3 ± 0.1 (1.14×) | 74.3 ± 0.1 (1.14×) | 70.5 ± 0.1 (1.13×) | 67.5 ± 0.1 (1.13×) |  |
+| Vulkan | Sharplight | w4a16 | 3,302 ± 40 | 3,518 ± 17 | 3,196 ± 32 | 2,841 ± 40 | 72.9 ± 0.1 | 71.6 ± 0.3 | 67.5 ± 0.1 | 64.1 ± 0.0 |  |
+| Vulkan | llama.cpp | q4_k_m | 2,777 ± 21 | 3,080 ± 2 | 2,917 ± 13 | 2,689 ± 5 | 65.8 ± 0.3 | 65.2 ± 0.1 | 62.4 ± 0.3 | 59.5 ± 0.3 |  |
+| Vulkan | vLLM | w4a16 |  |  |  |  |  |  |  |  | n/a: vLLM has no Vulkan backend |
+
+Checkpoints: `q4_k_m`: lmstudio-community/Qwen3.8-27B-GGUF / Qwen3.8-27B-Q4_K_M.gguf; `w4a16`: cyankiwi/Qwen3.8-27B-AWQ-INT4
+
+### 387.2 Qwen3.8-27B (dense): 8-bit (Q8_0 / FP8)
+
+| backend | engine | checkpoint | pp 512 | pp 4K | pp 16K | pp 32K | tg 512 | tg 4K | tg 16K | tg 32K | note |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| CUDA | Sharplight | q8_0 | 4,084 ± 36 (1.20×) | 4,203 ± 13 (1.17×) | 3,914 ± 29 (1.16×) | 3,591 ± 8 (1.17×) | 51.5 ± 0.0 (1.05×) | 50.5 ± 0.1 (1.04×) | 48.8 ± 0.1 (1.03×) | 47.1 ± 0.1 (1.03×) |  |
+| CUDA | Sharplight | fp8 | 6,802 ± 303 (1.08×) | 7,168 ± 22 (1.02×) | 6,524 ± 52 (1.03×) | 5,775 ± 59 (1.03×) | 47.6 ± 0.0 (0.99×) | 47.2 ± 0.1 (0.99×) | 46.0 ± 0.1 (1.01×) | 44.5 ± 0.1 (0.98×) |  |
+| CUDA | llama.cpp | q8_0 | 3,404 ± 28 | 3,579 ± 3 | 3,370 ± 14 | 3,077 ± 5 | 49.0 ± 0.0 | 48.7 ± 0.0 | 47.2 ± 0.1 | 45.7 ± 0.1 |  |
+| CUDA | vLLM | fp8 | 6,287 | 7,009 | 6,323 | 5,589 | 48.1 | 47.5 | 45.3 | 45.2 |  |
+| Vulkan | Sharplight | q8_0 | 2,981 ± 30 (1.09×) | 3,171 ± 6 (1.04×) | 2,896 ± 15 (1.01×) | 2,653 ± 7 (1.00×) | 51.2 ± 0.0 (1.12×) | 50.5 ± 0.1 (1.12×) | 48.7 ± 0.0 (1.11×) | 47.2 ± 0.0 (1.11×) |  |
+| Vulkan | Sharplight | fp8 | 4,252 ± 200 | 4,482 ± 16 | 3,977 ± 30 | 3,499 ± 20 | 48.5 ± 0.0 | 48.0 ± 0.1 | 46.4 ± 0.0 | 44.9 ± 0.0 |  |
+| Vulkan | llama.cpp | q8_0 | 2,747 ± 22 | 3,052 ± 7 | 2,873 ± 16 | 2,654 ± 5 | 45.6 ± 0.2 | 45.2 ± 0.1 | 43.7 ± 0.1 | 42.4 ± 0.1 |  |
+| Vulkan | vLLM | fp8 |  |  |  |  |  |  |  |  | n/a: vLLM has no Vulkan backend |
+
+Checkpoints: `q8_0`: lmstudio-community/Qwen3.8-27B-GGUF / Qwen3.8-27B-Q8_0.gguf; `fp8`: Qwen/Qwen3.8-27B-FP8
+
+### 387.3 Qwen3.8-27B (dense): NVFP4
+
+| backend | engine | checkpoint | pp 512 | pp 4K | pp 16K | pp 32K | tg 512 | tg 4K | tg 16K | tg 32K | note |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| CUDA | Sharplight | nvfp4 | 9,017 ± 551 (1.00×) | 9,288 ± 26 (0.92×) | 8,066 ± 66 (0.93×) | 6,772 ± 66 (0.95×) | 62.9 ± 0.0 (1.00×) | 62.4 ± 0.0 (1.00×) | 60.4 ± 0.1 (1.00×) | 58.2 ± 0.2 (0.96×) |  |
+| CUDA | Sharplight | nvfp4-gguf | 7,634 ± 445 (1.48×) | 7,675 ± 18 (1.43×) | 6,956 ± 42 (1.41×) | 6,119 ± 46 (1.40×) | 68.7 ± 0.1 (1.03×) | 67.3 ± 0.0 (1.01×) | 64.3 ± 0.1 (1.00×) | 60.9 ± 0.1 (0.99×) |  |
+| CUDA | llama.cpp | nvfp4-gguf | 5,173 ± 57 | 5,358 ± 2 | 4,922 ± 9 | 4,363 ± 19 | 66.9 ± 0.1 | 66.5 ± 0.1 | 64.1 ± 0.1 | 61.2 ± 0.1 |  |
+| CUDA | vLLM | nvfp4 | 8,980 | 10,094 | 8,661 | 7,147 | 62.7 | 62.4 | 60.3 | 60.5 |  |
+| Vulkan | Sharplight | nvfp4 | 3,434 ± 72 | 3,556 ± 13 | 2,916 ± 24 | 2,379 ± 6 | 60.0 ± 0.1 | 58.9 ± 0.1 | 56.3 ± 0.0 | 54.6 ± 0.0 |  |
+| Vulkan | Sharplight | nvfp4-gguf | 2,988 ± 26 (1.12×) | 3,224 ± 8 (1.14×) | 2,945 ± 15 (1.11×) | 2,690 ± 6 (1.08×) | 62.0 ± 0.0 (1.45×) | 61.2 ± 0.1 (1.44×) | 58.7 ± 0.0 (1.43×) | 56.5 ± 0.1 (1.42×) |  |
+| Vulkan | llama.cpp | nvfp4-gguf | 2,666 ± 104 | 2,829 ± 8 | 2,658 ± 13 | 2,486 ± 6 | 42.8 ± 0.2 | 42.5 ± 0.1 | 41.0 ± 0.1 | 39.9 ± 0.1 |  |
+| Vulkan | vLLM | nvfp4 |  |  |  |  |  |  |  |  | n/a: vLLM has no Vulkan backend |
+
+Checkpoints: `nvfp4`: unsloth/Qwen3.8-27B-NVFP4; `nvfp4-gguf`: williamliao/Qwen3.8-27B-NVFP4-GGUF / Qwen3.8-27B-Nvidia-NVFP4.gguf
+
+### 387.4 Gemma 4 E4B-it: 4-bit
+
+| backend | engine | checkpoint | pp 512 | pp 4K | pp 16K | pp 32K | tg 512 | tg 4K | tg 16K | tg 32K | note |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| CUDA | Sharplight | q4_k_m | 29,492 ± 4,508 (1.39×) | 37,404 ± 690 (1.45×) | 33,566 ± 139 (1.40×) | 29,603 ± 92 (1.40×) | 285 ± 3 (1.22×) | 277 ± 4 (1.21×) | 258 ± 2 (1.21×) | 239 ± 2 (1.20×) |  |
+| CUDA | Sharplight | w4a16 | 26,758 ± 3,870 (1.25×) | 34,863 ± 548 (1.54×) | 31,693 ± 107 (1.79×) | 28,220 ± 83 (1.98×) | 247 ± 2 (1.25×) | 240 ± 2 (1.23×) | 225 ± 2 (1.34×) | 211 ± 2 (1.15×) |  |
+| CUDA | llama.cpp | q4_k_m | 21,281 ± 1,161 | 25,762 ± 131 | 23,966 ± 29 | 21,197 ± 34 | 234 ± 0 | 228 ± 1 | 212 ± 2 | 199 ± 1 |  |
+| CUDA | vLLM | w4a16 | 21,393 | 22,608 | 17,673 | 14,265 | 197 | 195 | 168 | 183 |  |
+| Vulkan | Sharplight | q4_k_m | 26,422 ± 25 (1.33×) | 30,772 ± 1,122 (1.35×) | 26,449 ± 320 (1.28×) | 22,706 ± 165 (1.31×) | 263 ± 1 (1.20×) | 255 ± 1 (1.20×) | 228 ± 0 (1.14×) | 213 ± 0 (1.14×) |  |
+| Vulkan | Sharplight | w4a16 | 26,864 ± 46 | 33,115 ± 1,223 | 28,336 ± 346 | 24,251 ± 191 | 230 ± 0 | 224 ± 0 | 203 ± 1 | 191 ± 2 |  |
+| Vulkan | llama.cpp | q4_k_m | 19,823 ± 158 | 22,869 ± 360 | 20,600 ± 20 | 17,349 ± 24 | 220 ± 1 | 212 ± 3 | 200 ± 3 | 187 ± 2 |  |
+| Vulkan | vLLM | w4a16 |  |  |  |  |  |  |  |  | n/a: vLLM has no Vulkan backend |
+| Metal | Sharplight | q4_k_m | 1,240 ± 0 (0.55×) | 1,130 ± 2 (0.59×) | 944 ± 5 (0.56×) | 824 ± 1 (0.62×) | 42.0 ± 0.1 (1.00×) | 40.5 ± 0.1 (1.01×) | 36.4 ± 0.0 (1.01×) | 31.4 ± 0.5 (1.00×) |  |
+| Metal | Sharplight | w4a16 | 1,414 ± 2 | 1,233 ± 3 | 1,029 ± 8 | 882 ± 1 | 35.0 ± 0.2 | 34.2 ± 0.1 | 31.4 ± 0.0 | 28.3 ± 0.0 |  |
+| Metal | llama.cpp | q4_k_m | 2,261 ± 3 | 1,928 ± 23 | 1,683 ± 5 | 1,330 ± 3 | 42.0 ± 0.0 | 40.3 ± 0.1 | 36.1 ± 0.0 | 31.5 ± 0.0 |  |
+| Metal | vLLM | mlx-4bit | 2,465 | 2,705 | 2,081 | 1,610 | 28.3 | 27.0 | 21.6 | 16.1 |  |
+
+Checkpoints: `q4_k_m`: unsloth/gemma-4-E4B-it-GGUF / gemma-4-E4B-it-Q4_K_M.gguf; `w4a16`: google/gemma-4-E4B-it-qat-w4a16-ct; `mlx-4bit`: lmstudio-community/gemma-4-E4B-it-MLX-4bit
+
+### 387.5 Gemma 4 E4B-it: 8-bit (Q8_0 / FP8)
+
+| backend | engine | checkpoint | pp 512 | pp 4K | pp 16K | pp 32K | tg 512 | tg 4K | tg 16K | tg 32K | note |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| CUDA | Sharplight | q8_0 | 24,138 ± 3,216 (1.12×) | 30,771 ± 389 (1.14×) | 28,140 ± 99 (1.12×) | 25,229 ± 80 (1.14×) | 218 ± 0 (1.17×) | 213 ± 1 (1.16×) | 201 ± 1 (1.16×) | 188 ± 1 (1.15×) |  |
+| CUDA | Sharplight | fp8 | 41,571 ± 7,693 (1.39×) | 59,917 ± 3,202 (1.75×) | 50,247 ± 356 (2.01×) | 42,147 ± 161 (2.31×) | 207 ± 1 (1.14×) | 202 ± 0 (1.12×) | 192 ± 1 (1.19×) | 180 ± 0 (1.27×) |  |
+| CUDA | llama.cpp | q8_0 | 21,508 ± 1,037 | 27,066 ± 81 | 25,161 ± 37 | 22,197 ± 21 | 187 ± 0 | 184 ± 1 | 173 ± 1 | 164 ± 1 |  |
+| CUDA | vLLM | fp8 | 29,823 | 34,286 | 24,938 | 18,237 | 183 | 180 | 162 | 142 |  |
+| Vulkan | Sharplight | q8_0 | 23,761 ± 6 (1.26×) | 28,938 ± 1,076 (1.25×) | 25,012 ± 290 (1.21×) | 21,726 ± 149 (1.25×) | 198 ± 0 (1.12×) | 192 ± 0 (1.13×) | 176 ± 0 (1.08×) | 167 ± 0 (1.08×) |  |
+| Vulkan | Sharplight | fp8 | 29,842 ± 366 | 39,860 ± 943 | 33,248 ± 158 | 27,794 ± 84 | 192 ± 0 | 187 ± 0 | 172 ± 0 | 161 ± 0 |  |
+| Vulkan | llama.cpp | q8_0 | 18,792 ± 128 | 23,087 ± 90 | 20,691 ± 14 | 17,388 ± 33 | 176 ± 1 | 170 ± 2 | 163 ± 2 | 154 ± 2 |  |
+| Vulkan | vLLM | fp8 |  |  |  |  |  |  |  |  | n/a: vLLM has no Vulkan backend |
+| Metal | Sharplight | q8_0 | 1,362 ± 3 (0.60×) | 1,186 ± 3 (0.58×) | 975 ± 19 (0.54×) | 849 ± 1 (0.60×) | 27.0 ± 0.0 (1.02×) | 26.3 ± 0.0 (1.03×) | 24.6 ± 0.1 (1.03×) | 22.7 ± 0.0 (1.07×) |  |
+| Metal | Sharplight | fp8 | 1,377 ± 1 | 1,193 ± 4 |  |  | 25.0 ± 0.1 | 24.8 ± 0.0 |  |  | partial (2/4): 16K: killed by wired-guard.sh at 13.1 GB wired (11.2 GB of weights); 32K: Unhandled exception: System.InsufficientMemoryException: Model does not fit: needs 10.99 GiB, group 'layers.40' (0.09 GiB) has no room and no fallback device is configured. |
+| Metal | llama.cpp | q8_0 | 2,264 ± 7 | 2,030 ± 25 | 1,807 ± 14 | 1,422 ± 17 | 26.4 ± 0.0 | 25.7 ± 0.1 | 23.8 ± 0.0 | 21.3 ± 0.0 |  |
+| Metal | vLLM | mlx-8bit | 2,498 | 2,672 | 2,079 |  | 25.0 | 23.8 | 19.5 |  | partial (3/4): 32K: the KV cache does not fit (1.76 GiB needed, 1.63 / 1.54 GiB available at gpu_memory_utilization 0.90 / 0.95; vllm-metal_e4b-mlx-8bit_32768-nofit.log) |
+
+Checkpoints: `q8_0`: unsloth/gemma-4-E4B-it-GGUF / gemma-4-E4B-it-Q8_0.gguf; `fp8`: axteam/gemma-4-E4B-it-FP8-dynamic; `mlx-8bit`: lmstudio-community/gemma-4-E4B-it-MLX-8bit
+
+### 387.6 Gemma 4 E4B-it: NVFP4
+
+| backend | engine | checkpoint | pp 512 | pp 4K | pp 16K | pp 32K | tg 512 | tg 4K | tg 16K | tg 32K | note |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| CUDA | Sharplight | nvfp4 | 44,094 ± 9,746 (1.30×) | 67,392 ± 4,597 (1.39×) | 53,602 ± 169 (1.45×) | 42,287 ± 164 (1.51×) | 231 ± 1 (1.15×) | 226 ± 1 (1.13×) | 212 ± 1 (1.10×) | 199 ± 1 (1.08×) |  |
+| CUDA | Sharplight | nvfp4-gguf | 32,914 ± 5,603 (1.36×) | 45,197 ± 1,790 (1.42×) | 39,625 ± 121 (1.34×) | 34,350 ± 72 (1.35×) | 251 ± 1 (1.16×) | 245 ± 1 (1.16×) | 229 ± 1 (1.16×) | 209 ± 8 (1.12×) |  |
+| CUDA | llama.cpp | nvfp4-gguf | 24,270 ± 1,786 | 31,721 ± 10 | 29,500 ± 49 | 25,423 ± 72 | 216 ± 0 | 211 ± 2 | 197 ± 1 | 186 ± 1 |  |
+| CUDA | vLLM | nvfp4 | 33,974 | 48,622 | 36,875 | 28,012 | 200 | 200 | 192 | 185 |  |
+| Vulkan | Sharplight | nvfp4 | 22,656 ± 166 | 11,504 ± 154 | 3,207 ± 26 | 1,651 ± 2 | 213 ± 0 | 207 ± 0 | 193 ± 1 | 183 ± 0 |  |
+| Vulkan | Sharplight | nvfp4-gguf | 25,361 ± 38 (1.42×) | 30,436 ± 1,210 (1.42×) | 26,222 ± 300 (1.35×) | 22,704 ± 141 (1.37×) | 224 ± 1 (1.28×) | 218 ± 0 (1.28×) | 198 ± 0 (1.21×) | 187 ± 0 (1.21×) |  |
+| Vulkan | llama.cpp | nvfp4-gguf | 17,917 ± 41 | 21,491 ± 169 | 19,437 ± 23 | 16,524 ± 19 | 175 ± 2 | 170 ± 1 | 164 ± 1 | 155 ± 2 |  |
+| Vulkan | vLLM | nvfp4 |  |  |  |  |  |  |  |  | n/a: vLLM has no Vulkan backend |
+| Metal | Sharplight | nvfp4 | 1,228 ± 1 | 1,106 ± 1 | 930 ± 6 | 814 ± 1 | 26.0 ± 0.0 | 25.6 ± 0.0 | 24.4 ± 0.0 | 23.1 |  |
+| Metal | Sharplight | nvfp4-gguf | 1,149 ± 0 (0.48×) | 1,062 ± 0 (0.53×) | 909 ± 9 (0.50×) | 794 ± 0 (0.55×) | 32.3 ± 0.0 (0.73×) | 31.5 ± 0.0 (0.75×) | 28.9 ± 0.0 (0.77×) | 25.9 ± 0.0 (0.79×) |  |
+| Metal | llama.cpp | nvfp4-gguf | 2,391 ± 6 | 2,022 ± 17 | 1,812 ± 5 | 1,457 ± 10 | 44.1 ± 0.0 | 42.1 ± 0.4 | 37.7 ± 0.0 | 32.7 ± 0.0 |  |
+| Metal | vLLM | mlx-nvfp4 | 2,697 | 2,917 | 2,235 | 1,691 | 42.2 | 39.5 | 27.9 | 20.1 |  |
+
+Checkpoints: `nvfp4`: unsloth/gemma-4-E4B-it-NVFP4; `nvfp4-gguf`: local/gemma-4-E4B-it-NVFP4-GGUF-b12948 / gemma-4-E4B-it-NVFP4.gguf; `mlx-nvfp4`: mlx-community/gemma-4-e4b-it-nvfp4
+
+### 387.7 Conclusions
+
+* **Qwen3.8-27B on CUDA.** Against llama.cpp on the same GGUF, Sharplight leads every cell. Prefill: Q4_K_M 1.19-1.22x, Q8_0 1.16-1.20x,
+  NVFP4 GGUF 1.40-1.48x. Decode: Q4_K_M 1.09-1.14x, Q8_0 1.03-1.05x, NVFP4 GGUF 0.99-1.03x. Against vLLM: FP8 is at parity (prefill
+  1.02-1.08x, decode 0.98-1.01x). W4A16 prefill is behind (0.80-0.86x, vLLM's Marlin; decode 1.00-1.04x), see #1330. NVFP4 prefill is behind
+  from 4K up (0.92-0.95x, decode 0.96-1.00x), where §364 on the RTX 5090 was 4-6 % ahead, see #1329.
+* **Qwen3.8-27B on Vulkan.** Against llama.cpp Vulkan: prefill Q4_K_M 0.99-1.07x, Q8_0 1.00-1.09x, NVFP4 GGUF 1.08-1.14x; decode 1.11-1.14x
+  and 1.42-1.45x on NVFP4 (llama.cpp's Vulkan NVFP4 decode is slow). Sharplight also runs the safetensors checkpoints on Vulkan, which vLLM
+  can't. FP8 there gives 4,252-4,482 prefill and 44.9-48.5 decode, about 63 % / 100 % of CUDA.
+* **Gemma 4 E4B, with #1317's pruning of the KV-shared layers' non-output rows** (llama.cpp's prune_shared). It raised Sharplight's E4B
+  prefill 1.4-1.75x on CUDA and Vulkan, with decode unchanged. Before it, the GGUF prefill was 0.66-0.89x llama.cpp on CUDA and 0.71-0.88x
+  on Vulkan (`pre-1317/`). Now, against llama.cpp: prefill CUDA Q4_K_M 1.39-1.45x, Q8_0 1.12-1.14x, NVFP4 GGUF 1.34-1.42x; Vulkan
+  1.21-1.42x; decode 1.08-1.28x. Against vLLM: prefill W4A16 1.25-1.98x, FP8 1.39-2.31x, NVFP4 1.30-1.51x; decode 1.08-1.34x. vLLM's E4B
+  prefill falls off with context faster than both GGUF engines, e.g. FP8 34.3K at 4K → 18.2K tok/s at 32K.
+* **Gap: Vulkan with an FP8 KV cache on Gemma 4** (#1325). On the unsloth NVFP4 checkpoint, which declares FP8 KV, Sharplight Vulkan prefill
+  falls from 22.7K tok/s at 512 tokens to 1.65K at 32K. With f16 KV (the FP8-dynamic and GGUF rows) it stays at 22.7-27.8K. CUDA and
+  decode are unaffected.
+* **Loading.** Every engine loaded every checkpoint it is meant to run; the only gaps are the vLLM Vulkan cells (`n/a`, no Vulkan
+  backend). The NVFP4 GGUF rows needed the replacement files described above.
