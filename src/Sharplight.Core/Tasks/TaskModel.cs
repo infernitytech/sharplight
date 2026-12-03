@@ -31,7 +31,6 @@ namespace Sharplight.Tasks;
 /// </example>
 public sealed class TaskModel : IDisposable
 {
-    private const long DefaultReserve = 1L << 30;
     private const string ActivationRangeKeyPrefix = "activation-range|";
     private readonly ConcurrentDictionary<string, Lazy<ModelDefinition>> _variants = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Lazy<ActivationPrecision>> _activationPrecisions = new(StringComparer.Ordinal);
@@ -508,7 +507,7 @@ public sealed class TaskModel : IDisposable
         {
             Devices = [.. Options.Devices],
             Fallback = Options.Fallback,
-            DeviceReserveBytes = Options.DeviceReserveBytes ?? DefaultReserve,
+            DeviceReserveBytes = Options.DeviceReserveBytes ?? PlacementOptions.DefaultReserveFor(Options.Devices),
             SegmentReserveBytes = Options.PlacementSegmentReserveBytes(),
             SplitExperts = Options.PlacementSplitExperts(),
             Compile = new CompileOptions

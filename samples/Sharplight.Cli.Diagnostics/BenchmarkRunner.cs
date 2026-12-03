@@ -120,7 +120,25 @@ internal sealed class BenchmarkRunner
             _log.WriteLine($"--- decode host time per segment\n{timings}");
         }
 
+        PrintDeviceMemory();
         return FormatSummary(prefillSeconds, decode);
+    }
+
+    /// <summary>
+    /// What every device of the session holds after the run against the placement's weights and state (#1297): the difference is the
+    /// activation arena, segment I/O and driver allocations the device reserve has to cover.
+    /// </summary>
+    private void PrintDeviceMemory()
+    {
+        var plan = _session.Compiled.Plan;
+        for (int s = 0; s < plan.Slots.Count; s++)
+        {
+            var device = plan.Slots[s].Device;
+            var memory = device.GetMemoryInfo();
+            long planned = plan.BytesPerSlot.GetValueOrDefault(s);
+            _log.WriteLine($"device memory, slot {s} {device.Info.Name}: holds {memory.Usage >> 20} MiB of {memory.Budget >> 20} MiB "
+                + $"(weights+state {planned >> 20} MiB, beyond {(memory.Usage - planned) >> 20} MiB; {memory})");
+        }
     }
 
     /// <summary>

@@ -86,6 +86,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   Gemma 4 12B QAT q4_0 is in `~/models/gguf/gemma-4-12b-it-qat-q4_0/`, and the run scripts and traces are in `~/scratch/i676`. Metal and llama.cpp Metal are 0.003 RMS apart there.
   16 GB memory (#1279, benchmarks §364.7): Metal's working set is 12,713 MB, so a dense 27B fits only at ≤ 3 bits (UD-IQ3_XXS, 10.9 GB, up to 16K
   context at 512 rows per pass); llama.cpp OOMs there from 4K at `-ub 2048`.
+  Device reserve (#1297, benchmarks §388): Metal on unified memory reports `DeviceInfo.PlacementReserveBytes` = 512 MiB
+  (`MetalDeviceProperties.UnifiedMemoryReserveBytes`), which a load without `TaskLoadOptions.DeviceReserveBytes` keeps free instead of 1 GiB
+  (`PlacementOptions.DefaultReserveFor`; a mixed placement with a device without an estimate keeps 1 GiB). `sharplight --bench` ends with a
+  "device memory" line per device (held vs weights+state): what the reserve must cover. `SHARPLIGHT_DEVICE_RESERVE_MIB` still overrides it.
   Metal 4 tensor ops (#717, docs/macos.md "Metal 4 tensor operations"): `DeviceFeatures.MatrixTensorOps` (GPU family ≥ 10 + Metal 4 + a probe
   compile, `MetalTensorOps`); `gemm_sg` `GEMM_TM` multiplies on `matmul2d` through a `__requirePrelude` helper, accumulators carried in a thread
   array between K steps (as fast as a held cooperative tensor). Sources naming MetalPerformancePrimitives compile at language 4.0. Pass

@@ -38632,3 +38632,43 @@ SHARPLIGHT_DEVICE_RESERVE_MIB=512 BATCH=512 CTXS=16384 bench/s1251_matrix.sh sha
 LLAMA_DIR=~/src/llama.cpp-b12774/build/bin BATCH=512 CTXS="512 4096 16384" bench/s1251_matrix.sh llama-metal 27b-ud-iq3xxs-b512 $M
 sharplight $M --provider metal --bench 4096 --ctx 4224 --batch 512 --segment-timing     # per-pass host vs device time
 ```
+
+## 388. Device reserve on unified-memory Metal (#1297, follow-up of §364.7): 512 MiB instead of 1 GiB — Qwen3.8-27B UD-IQ3_XXS loads at a 16K context on the 16 GB Mac mini, as llama.cpp does; Metal holds 202 MiB beyond the plan at 512 rows per pass, 739 MiB at 2048, no out-of-memory (Apple M6, Metal) (2026-12-03)
+
+§364.7: `sharplight Qwen3.8-27B-UD-IQ3_XXS.gguf --provider metal --bench 16384 --ctx 16512 --batch 512` (and `--batch 2048`) was refused by
+the placement ("needs 11.00 GiB, group 'output' (0.67 GiB) has no room"): the device reports its working set, 12,124 MiB
+(`recommendedMaxWorkingSetSize` 12,713 MB of 16 GB), and the load kept the 1 GiB default reserve free on top. llama.cpp b12774 runs the
+point at `-ub 512`.
+
+**What the reserve has to cover.** `--bench` now ends with a "device memory" line per device: what the process holds on the GPU (Metal's
+`currentAllocatedSize`, or our tally if larger) against the plan's weights and state. The Metal buffers are allocated at compilation and kept,
+so the figure after the run is the peak. Mac mini M6 16 GB, 16K context, `SHARPLIGHT_BENCH_PREFILL_REPEATS=1`:
+
+| rows per pass | weights+state | held | beyond the plan | free of the working set | prefill pp16384 | decode tg@16384 |
+|---:|---:|---:|---:|---:|---:|---:|
+| 512 | 11,264 MiB | 11,466 MiB | **202 MiB** | 657 MiB | 254 tok/s | 10.16 tok/s |
+| 2048 | 11,264 MiB | 12,004 MiB | **739 MiB** | 119 MiB | 245 tok/s | 10.06 tok/s |
+
+At 512 rows the activation arena, segment I/O and driver objects take 202 MiB. On CUDA (§62) cuBLASLt workspaces and driver allocations
+left 60-570 MiB of the 1 GiB unused; Metal has no library workspaces. At 2048 rows the arena is larger, but the planner counts the
+arena beyond the reserve's 256 MiB (`ActivationsInReserve`) as overhead. So 2048 rows also fit, with 119 MiB of the working set left.
+Neither run had command buffer errors (no `kIOGPUCommandBufferCallbackErrorOutOfMemory`) or high host load. llama.cpp itself OOMs at
+`-ub 2048` from 4K on this machine. The automatic rows per pass on unified memory are 512 (#1262).
+
+**Change.** `DeviceInfo.PlacementReserveBytes`: a provider's estimate of the reserve, 0 = none. Metal on unified memory reports 512 MiB
+(profiles too). A load without `TaskLoadOptions.DeviceReserveBytes` takes `PlacementOptions.DefaultReserveFor(devices)`: the largest
+estimate when every device reports one, else 1 GiB (`DefaultDeviceReserveBytes`). With a fallback device it is at most 512 MiB, as before.
+LLM, task-model and span-scoring loads all use it. Every other provider keeps 1 GiB. The 16K point now loads with the default (rows `def_b512` /
+`def_b2048`); the numbers are the same as with `SHARPLIGHT_DEVICE_RESERVE_MIB=512` (`r512_*`).
+
+**PplBench.** `--seq 2048 --chunk 2048` threw "Step has more than 256 rows". The decoder with logits for every row (248,320-entry
+vocabulary) did not fit, so the load halved its rows per step (`LlmModel.FitDecoder`). With the 512 MiB reserve it now gets 512 rows. PplBench
+clamps `--chunk` to the decoder's rows per step and logits rows and says so on stderr ("--chunk 2048: the decoder takes at most 512 rows per
+step ... steps of 512 rows"). On `docs/notes/metal.md`, 2 x 2048 tokens: PPL 16.9693 in 512-row steps, 16.9694 in 256-row steps.
+
+Raw data: [`bench/results/s1297/Mac-mini/`](../bench/results/s1297/Mac-mini). Commands:
+```
+M=~/models/gguf/Qwen3.8-27B/Qwen3.8-27B-UD-IQ3_XXS.gguf
+SHARPLIGHT_BENCH_PREFILL_REPEATS=1 sharplight $M --provider metal --bench 16384 --ctx 16512 --batch 512    # and --batch 2048
+dotnet bench/PplBench/bin/Release/net11.0/PplBench.dll $M --provider metal --text docs/notes/metal.md --seq 2048 --chunk 2048 --tokens 4096
+```
