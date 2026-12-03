@@ -301,8 +301,9 @@ internal static class AudioApi
 
     /// <summary>
     /// The synthesizer named <paramref name="requested"/>: a registered one, else the host's task model of that name (leased; dispose the lease after the response),
-    /// else the default registered synthesizer when <paramref name="requested"/> is null or only one is registered. Shared by <c>/v1/audio/speech</c> and the spoken
-    /// answers of <c>/v1/chat/completions</c> (<see cref="ChatAudioOutput"/>, which passes <c>admit</c> false: the request was admitted and is metered for its chat model).
+    /// else the request context's <see cref="SharplightRequestContext.RemoteSynthesizer"/> (the synthesizer is the lease), else the default registered synthesizer
+    /// when <paramref name="requested"/> is null or only one is registered. Shared by <c>/v1/audio/speech</c> and the spoken answers of <c>/v1/chat/completions</c>
+    /// (<see cref="ChatAudioOutput"/>, which passes <c>admit</c> false: the request was admitted and is metered for its chat model).
     /// </summary>
     /// <exception cref="ApiException">404 when no such synthesizer exists.</exception>
     internal static async Task<(ISpeechSynthesizer Synthesizer, IDisposable? Lease)> AcquireSynthesizerAsync(HttpContext http, AudioApiOptions models, string? requested, string? parameter = "model",
@@ -316,6 +317,25 @@ internal static class AudioApi
         if (await HostTaskModels.TryAcquireAsync<ISpeechSynthesizer>(http, requested, "speech synthesis", admit) is { } hosted)
         {
             return hosted;
+        }
+
+        if (requested is not null && SharplightRequestFeature.Of(http)?.Context.RemoteSynthesizer?.Invoke(requested) is { } remote)
+        {
+            // A model that runs elsewhere (a cluster's other node, #1181): admitted here like a host model, the synthesizer is the lease.
+            if (admit)
+            {
+                try
+                {
+                    await SharplightServerContext.AdmitAsync(http, requested);
+                }
+                catch
+                {
+                    remote.Dispose();
+                    throw;
+                }
+            }
+
+            return (remote, remote);
         }
 
         if (models.Synthesizers.Count > 0 && (requested is null || models.Synthesizers.Count == 1))

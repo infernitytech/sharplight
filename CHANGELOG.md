@@ -15,6 +15,15 @@ Qwen2.5-Omni speaks (#1029, docs/model-support.md section 45.5): the thinker's a
   turn-based `ISpeechConversation`. New: `SpeechConversationOptions.Voice`; the engine's hidden-state sink can take the prompt's rows; token2wav decodes in
   streamed chunks (`Qwen25OmniToken2Wav.DecodeStreamingAsync`).
 
+Remote speech synthesizers per request (#1181, docs/api-overview.md "Spoken chat answers"): `SharplightRequestContext.RemoteSynthesizer` lets a resolver
+  serve a speech-synthesis name the host does not hold (the enterprise server's cluster: a replica on another node) for chat audio output and
+  `/v1/audio/speech`.
+
+Audio quotas end live speech sessions (#1177, docs/serving-multitenant.md "Usage and metrics"): an `IRequestAdmission` attaches an `ILiveAudioBudget`
+  (`HttpContext.SetSharplightAudioBudget`); live transcription / conversation WebSockets report their audio to it every
+  `AudioApiOptions.LiveAudioReportInterval` (1 s) and end with an `error` event (code `quota_exceeded`) and close 1008 when it is used up;
+  `SharplightUsage.MeteredAudioSeconds` is what was reported.
+
 Studio Classify shows GLiNER bi-encoders (#1169, docs/studio.md "Classify"): in entity mode a model whose extractor reports
   `PrecomputesEntityTypes` gets the hint that its entity types are encoded once and reused.
 
