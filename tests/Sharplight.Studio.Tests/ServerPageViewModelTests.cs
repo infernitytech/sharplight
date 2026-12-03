@@ -86,6 +86,7 @@ public sealed class ServerPageViewModelTests
 
         List<string>? At(string path) => server.Endpoints.Single(endpoint => endpoint.Path == path).Models?.ToList();
         Assert.Equal(["qwen"], At("/v1/chat/completions"));
+        Assert.Equal(["qwen"], At("/v1/responses"));
         Assert.Equal(["qwen"], At("/v1/messages"));
         Assert.Equal(["whisper"], At("/v1/audio/transcriptions"));
         Assert.Equal(["whisper"], At("/v1/audio/translations"));
@@ -102,6 +103,6 @@ public sealed class ServerPageViewModelTests
         Assert.Empty(At("/v1/images/generations")!);
         server.Anthropic = false;
         Assert.DoesNotContain(server.Endpoints, endpoint => endpoint.Path == "/v1/messages");
-        Assert.Equal("/v1/chat/completions  /v1/completions", server.Models.Single(model => model.Id == "qwen").EndpointsText);
+        Assert.Equal("/v1/chat/completions  /v1/responses  /v1/completions", server.Models.Single(model => model.Id == "qwen").EndpointsText);
     }
 }
