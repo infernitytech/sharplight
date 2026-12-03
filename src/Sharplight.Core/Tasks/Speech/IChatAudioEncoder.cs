@@ -3,7 +3,7 @@ namespace Sharplight.Speech;
 /// <summary>
 /// The audio tower of a language model with chat audio input (<see cref="Llm.Serving.AudioPrompts"/>): a recording at <see cref="SampleRate"/> → its
 /// embedding rows. MiniCPM-o's pooled Whisper tower (<see cref="PooledWhisperAudioEncoder"/>), Qwen2.5-Omni's chunked Whisper tower
-/// (<see cref="ChunkedWhisperAudioEncoder"/>) and Gemma 4's encoder-free waveform frames (<see cref="WaveformFramesAudioEncoder"/>).
+/// (<see cref="ChunkedWhisperAudioEncoder"/>), Gemma 4 unified's encoder-free waveform frames (<see cref="WaveformFramesAudioEncoder"/>) and Gemma 4 E2B / E4B's conformer (<see cref="Gemma4AudioEncoder"/>).
 /// </summary>
 internal interface IChatAudioEncoder : IDisposable
 {

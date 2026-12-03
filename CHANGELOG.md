@@ -10,6 +10,11 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Gemma 4 E2B / E4B take chat audio (#1337): the `gemma4a` conformer in their llama.cpp mmproj (unsloth/gemma-4-E4B-it-GGUF `mmproj-F16.gguf`)
+  is now imported and runs as the model's audio tower (log-mel front end, 12 conformer blocks with chunked local attention and clamped linears,
+  30-s segments), so `LlmModel.SupportsAudio` is true with the mmproj and chat audio parts work as with Gemma 4 unified. E4B's rows match libmtmd
+  within 1.06e-3 relative rms on the CPU, and a transcription prompt gives libmtmd's greedy text.
+
 Gemma 4 E2B / E4B mmproj files load (#1335): the llama.cpp converter's `gemma4v` towers of E2B / E4B clamp the input and output of every
   linear (`*.input_min` / `*.output_max` scalars, now applied by the vision tower), have no standardization tensors (now optional) and carry
   a `gemma4a` audio conformer, which the importer leaves out (images only; audio is #1337). E4B's tower matches libmtmd within 5.4e-3 relative rms.

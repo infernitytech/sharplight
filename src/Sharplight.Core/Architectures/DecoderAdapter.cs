@@ -217,7 +217,7 @@ internal sealed class DecoderAdapter : IModelAdapter
         }
 
         // Chat audio input (MiniCPM-o's pooled Whisper tower, #777): in an auxiliary "audio" source (openbmb's audio GGUF) or the primary (a package
-        // saved from such a pair). Gemma 4 unified's encoder-free waveform frames (#882) come with the mmproj, whose other half is the vision tower.
+        // saved from such a pair). Gemma 4 unified's encoder-free waveform frames (#882) and E2B / E4B's conformer (#1337) come with the mmproj, whose other half is the vision tower.
         // The tower's graph joins the definition; LlmModel.CreateAudioPrompts compiles it and the rows enter through the multimodal graph.
         var metadata = src.Metadata;
         var attachments = src.Attachments;
@@ -250,6 +250,11 @@ internal sealed class DecoderAdapter : IModelAdapter
             if (chatAudio.Tower == AudioTowerParameters.WaveformFrames)
             {
                 tower = WaveformFramesAudioTowerGraph.Build(chatAudio, merged.GetValueOrDefault);
+            }
+            else if (chatAudio.Tower == AudioTowerParameters.Gemma4Conformer)
+            {
+                // Gemma 4 E2B / E4B (#1337): the gemma4a conformer of the llama.cpp mmproj, 30-s segments encoded on their own.
+                tower = Gemma4AudioTowerGraph.Build(chatAudio, merged.GetValueOrDefault);
             }
             else if (chatAudio.Tower == AudioTowerParameters.ChunkedWhisper)
             {

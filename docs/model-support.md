@@ -562,7 +562,7 @@ Recommended order: Wave 1a first (it is also what Qwen3.6-35B-A3B needs), then `
 
 ## 7. Multimodal projectors (mmproj)
 
-llama.cpp `tools/mtmd/models/` implements these vision/audio front ends (file names = projector families). As of 2026-11-27 (llama.cpp HEAD b12798) llama.cpp knows 99 `clip.projector_type` values; Sharplight's mmproj importer (`ClipGgufMapping`) handles 25: `qwen2vl_merger`, `qwen2.5vl_merger`, `qwen3vl_merger` (incl. DeepStack), `gemma4v`, `gemma4uv` (#867; its audio half `gemma4ua` #882), `glm4v`, `paddleocr`, `deepseekocr`, `deepseekocr2`, `hunyuanvl`, `cogvlm`, `gemma3`, `idefics3` (#86), `lfm2` (#99), `pixtral` (#87), `internvl` (#100), `minicpmv4_6` (#101, see below), `minicpmv4_7` (#140, see below), `inkling2v` (#129, section 26), `kimivl` / `kimik25` / `kimik31` (#131, see below) and `llama4` (#130, see below) and `resampler` (#141, the older MiniCPM-V releases' perceiver resampler, see below) and `hy_v4_flash` (#127, see below). The remaining SigLIP / LLaVA-like tower is #109 (lfm3vl); bidirectional image attention (Gemma 3) is done (#98), Gemma 4's sliding-layer form too (#104); pixtral (#87), llama4 (#130) and kimivl / kimik25 / kimik31 (#131) are done; the 16 types added after 8ca5a80 are almost all audio generation (#16, #21) plus `hy_v4_flash` (#127, done; its text model is #83) and `inkling2v` (#85). The status column below predates several of those rows.
+llama.cpp `tools/mtmd/models/` implements these vision/audio front ends (file names = projector families). As of 2026-11-27 (llama.cpp HEAD b12798) llama.cpp knows 99 `clip.projector_type` values; Sharplight's mmproj importer (`ClipGgufMapping`) handles 25: `qwen2vl_merger`, `qwen2.5vl_merger`, `qwen3vl_merger` (incl. DeepStack), `gemma4v`, `gemma4uv` (#867; its audio half `gemma4ua` #882), `gemma4a` (#1337, the audio half of the E2B / E4B `gemma4v` files), `glm4v`, `paddleocr`, `deepseekocr`, `deepseekocr2`, `hunyuanvl`, `cogvlm`, `gemma3`, `idefics3` (#86), `lfm2` (#99), `pixtral` (#87), `internvl` (#100), `minicpmv4_6` (#101, see below), `minicpmv4_7` (#140, see below), `inkling2v` (#129, section 26), `kimivl` / `kimik25` / `kimik31` (#131, see below) and `llama4` (#130, see below) and `resampler` (#141, the older MiniCPM-V releases' perceiver resampler, see below) and `hy_v4_flash` (#127, see below). The remaining SigLIP / LLaVA-like tower is #109 (lfm3vl); bidirectional image attention (Gemma 3) is done (#98), Gemma 4's sliding-layer form too (#104); pixtral (#87), llama4 (#130) and kimivl / kimik25 / kimik31 (#131) are done; the 16 types added after 8ca5a80 are almost all audio generation (#16, #21) plus `hy_v4_flash` (#127, done; its text model is #83) and `inkling2v` (#85). The status column below predates several of those rows.
 
 | Family | llama.cpp projector files | Used by | Status |
 |---|---|---|---|
@@ -696,9 +696,18 @@ image rows differ from the 4th token ("medium shot" for "full shot") and all-lay
 from the larger ones in three ways the importer now handles: every linear carries clamp scalars `v.blk.N.<linear>.{input,output}_{min,max}`
 (Gemma 3n's clippable linears; canonical `vision.layers.N.<linear>.input_min` ..., the tower graph clamps the input before and the output after
 each product, llama.cpp's gemma4v `build_mm`), there is no `v.std_bias` / `v.std_scale` (`standardize` false, as llama.cpp skips it), and the
-file's `gemma4a` audio conformer (`a.*`, `mm.a.*`) is left out, so the file serves images only (audio: #1337). Verified: the E4B tower on the
+file also carries a `gemma4a` audio conformer (`a.*`, `mm.a.*`; chat audio since #1337, below). Verified: the E4B tower on the
 moon-landing image at 912×672 (266 rows) vs libmtmd (llama.cpp HEAD 15fcfc735, CPU) at 5.4e-3 relative rms on the CPU, where the clamps
 themselves move libmtmd's embeddings by 0.74 (`Gemma4E4bVisionTests`); clamp mapping and semantics on a tiny file (`Gemma4ClippableLinearTests`).
+**Gemma 4 E2B / E4B audio chat (`gemma4a`, #1337).** The mmproj's audio half is llama.cpp's `mtmd_graph_gemma4a` conformer (E4B: 12 blocks, width
+1024, 8 heads, 128 mel bins), tower `gemma4-conformer` (`Gemma4AudioTowerGraph`, host `Gemma4AudioEncoder`): log-mel of 20-ms Hann frames in a
+512-point FFT every 10 ms (HTK mel, ln(max(mel, 0.001))), two stride-2 3×3 convolutions with channel LayerNorms, conformer blocks (two half-step
+FFNs, chunked local attention over 12-row blocks with the previous block as context, relative positions and a 50 soft cap, a causal depthwise
+convolution module), every linear clamped like the vision tower's, then `a.pre_encode.out`, a weightless RMS norm and `mm.a.input_projection`:
+one row per 40 ms. Recordings are encoded in independent 30-s segments (libmtmd's `segment_seconds`), all rows in one `<|audio>` … `<audio|>`
+group, causal like `gemma4ua`. The attention is built blocked (only the block count is symbolic). Verified on the E4B Q8_0 GGUF (`Gemma4E4bAudioTests`,
+CPU, Mac mini M6): whisper.cpp's 11-s jfk.wav gives libmtmd's 275 rows (llama.cpp b12774 CPU) at 1.06e-3 relative rms, and the chat answer to
+"Transcribe this audio." is libmtmd's greedy text word for word (291 prompt rows on both). GPU providers: not yet run.
 **Gemma 4 unified (`gemma4uv`, #867).** Google's own gemma-4-*-it-qat-q4_0-gguf mmproj files carry an encoder-free tower (llama.cpp's
 `clip_graph_gemma4uv`, b11177): no transformer blocks; 48×48 patches (`clip.vision.patch_size` 16 times the pooling kernel 3, the projector's
 `PatchScale`) of the pixels in [0, 1], LayerNorm `v.patch_norm.1` (canonical `vision.patch_input_norm`, a norm of the raw patch rows) → `v.patch_embd`
