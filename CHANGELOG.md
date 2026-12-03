@@ -10,6 +10,11 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Added tokens' `lstrip` / `rstrip` (#1224): the Hugging Face importer stores them as `tokenizer.lstrip_token_ids` / `tokenizer.rstrip_token_ids`
+  (`TokenizerData.LstripIds` / `RstripIds`), and every tokenizer that splits on special tokens takes the neighbouring whitespace into the token,
+  as transformers and llama.cpp (`LLAMA_TOKEN_ATTR_LSTRIP` / `RSTRIP`) do: RoBERTa's and ModernBERT / Ettin's mask tokens no longer leave a `Ġ`
+  before them, and tokens with `rstrip` (Whisper's special tokens) swallow the whitespace after them. Models imported before keep the old behaviour.
+
 Gated DeltaNet prompt steps (#1214, docs/notes/gpu-common.md): narrow sibling products of one input (β / α projections) run as one product,
   and a pre-norm read by fp8 and 16-bit GEMMs writes both activation copies itself (no `quantize_fp8` / `to_f16` launches). Qwen3.5-0.8B-FP8,
   2,048-row prompt step on an RTX 4090: 414 → 342 launches, β / α + conversions 0.75 → 0.32 ms (profiled); logits bit-identical.

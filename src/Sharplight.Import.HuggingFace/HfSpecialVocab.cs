@@ -54,8 +54,31 @@ internal sealed class HfSpecialVocab
 
         vocab.ReadConfigJsonIds(config);
         vocab.WriteTo(md);
+        AddStripIds(md, addedTokens);
         // TODO: normalizer flags (NFC/lowercase/strip_accents), clean_up_tokenization_spaces and metaspace prepend scheme
         // are not part of the canonical vocabulary yet, so they are not emitted.
+    }
+
+    /// <summary>
+    /// The ids of added tokens with <c>lstrip</c> / <c>rstrip</c> (they take the neighbouring whitespace into the match, e.g. RoBERTa's and
+    /// ModernBERT's mask token) as <see cref="CanonicalKeys.TokenizerLstripIds"/> / <see cref="CanonicalKeys.TokenizerRstripIds"/>.
+    /// </summary>
+    private static void AddStripIds(IDictionary<string, object> md, JsonElement[] addedTokens)
+    {
+        static int[] Ids(JsonElement[] added, string flag) => added
+            .Where(a => a.TryGetProperty(flag, out var v) && v.ValueKind == JsonValueKind.True && a.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.Number)
+            .Select(a => a.GetProperty("id").GetInt32())
+            .ToArray();
+
+        if (Ids(addedTokens, "lstrip") is { Length: > 0 } lstrip)
+        {
+            md[CanonicalKeys.TokenizerLstripIds] = lstrip;
+        }
+
+        if (Ids(addedTokens, "rstrip") is { Length: > 0 } rstrip)
+        {
+            md[CanonicalKeys.TokenizerRstripIds] = rstrip;
+        }
     }
 
     private static bool Has(string? value) => !string.IsNullOrEmpty(value);
