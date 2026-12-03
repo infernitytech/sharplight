@@ -14,6 +14,10 @@ Studio chat in MiniCPM-o's own voice (#1180, docs/studio.md "Read aloud"): a cha
   reads its answers aloud itself, with no text-to-speech model needed. The request carries the spoken answer (`ChatRequest.Speech`), and the
   audio from token2wav plays once the text is complete.
 
+GLiNER with ModernBERT / Ettin text encoders (#1167, docs/model-support.md section 44.1): knowledgator/gliner-bi-edge / -small / -base /
+  -large-v2.0 and modern-gliner-bi-base / -large-v1.0 import (the backbone runs as the bidirectional decoder) and are verified catalog
+  entries (new label tokenizer companion all-MiniLM-L12-v2); words get the leading space of a ByteLevel `add_prefix_space` tokenizer.
+
 Remote speech synthesizers per request (#1181, docs/api-overview.md "Spoken chat answers"): `SharplightRequestContext.RemoteSynthesizer` lets a resolver
   serve a speech-synthesis name the host does not hold (the enterprise server's cluster: a replica on another node) for chat audio output and
   `/v1/audio/speech`.
