@@ -476,7 +476,7 @@ Trait abbreviations: GQA/MQA/MHA, MLA (latent attention), SWA (sliding window), 
 
 | Arch | Models | llama.cpp blocks | Status | Missing in Sharplight | HF type | Test assets |
 |---|---|---|---|---|---|---|
-| `clef` | clef (decision head, GDN hybrid) | GDN hybrid + decision-order scoring head | **supported** (text, through `ISpanScorer`) | - | clef (joint_head_config.json) | hf/tiny-random-clef, gguf/tiny-random-clef-f32 |
+| `clef` | clef (decision head, GDN hybrid) | GDN hybrid + decision-order scoring head | **supported** (text, through `ISpanScorer`) | - | clef (joint_head_config.json) | hf/tiny-random-clef, hf/tiny-random-clef-vl (images), gguf/tiny-random-clef-f32 |
 | `vllm-decision2` | vllm-decision2 | LayerNorm transformer + decision head | **supported** (through `ISpanScorer`) | - | Decision 2.0 package layout | hf/tiny-random-vllm-decision2, gguf/tiny-random-vllm-decision2-f32 |
 | `metis16` | metis16 | Mamba2 + HC + memory/route retrieval | **supported** (GGUF) | - | - (remote code) | gguf/tiny-random-metis16-f32 (numpy reference of the llama.cpp graph, llama.cpp 8ca5a80) |
 | `hrm_text` | HRM-Text 1B | alternating low/high stacks, H/L cycles | **supported** | - | hrm_text | hf/tiny-random-hrm-text, gguf/tiny-random-hrm-text-f32 |
