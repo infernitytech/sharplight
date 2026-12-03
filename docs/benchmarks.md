@@ -37731,3 +37731,17 @@ its row rule is Q4_K's by analogy.
 Tests: `MmqTests` (iq4_nl / iq4_xs at 65-1000 rows, split-K, odd widths, K = 256 i.e. 8-byte aligned IQ4_XS rows),
 `DualGemmTests` (iq4_xs / iq4_nl dual vs separate bitwise, K = 768, down projection on the dual's q8_1 rows, steps across the row
 thresholds with a q5_k down projection), `CudaCodeTests.NativeMmqMultiGemmMatchesItsMembers` (iq4_xs / iq4_nl q / k / v).
+
+### 373.1 RTX 5090 (Blackwell, 170 SMs) check of the row rule (reviewer, 9031898e6dc8)
+
+Same `BenchTests.MatMulPrefill` runs on the RTX 5090 (CUDA), µs, previous path (`SHARPLIGHT_NATIVE_MMQ_FORMATS=q4_k,q5_k,q6_k,q8_0`)
+→ native; Blackwell above 128 SMs serves IQ4 from 96 rows (Q4_K's rule), and it wins at every measured size:
+
+| T | iq4_xs 5120→17408 | iq4_xs 17408→5120 | iq4_xs 5120→6144 | iq4_nl 5120→17408 | iq4_nl 17408→5120 | q4_k 5120→17408 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 96 | 112 → 68 | 100 → 70 | 58 → 38 | 118 → 81 | 104 → 78 | 63 |
+| 128 | 121 → 82 | 107 → 86 | 65 → 47 | 127 → 96 | 110 → 87 | 74 |
+| 192 | 185 → 164 | 181 → 154 | 86 → 82 | 201 → 172 | 186 → 160 | 150 |
+| 512 | 427 → 324 | 410 → 286 | 174 → 162 | 443 → 377 | 420 → 328 | 305 |
+| 2048 | 1,276 → 1,076 | 1,424 → 1,166 | 497 → 428 | 1,358 → 1,246 | 1,495 → 1,289 | 988 |
+
