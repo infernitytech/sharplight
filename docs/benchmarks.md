@@ -28013,7 +28013,40 @@ Other tiers, main → this build, single thread (`ab-1thread-{avx2,v128}.txt`, b
 v128 1.02x / 1.03x and 1.02x / 1.03x; their T=1 rows read 1.00-1.02x (avx2) and 0.97-0.98x (v128) although `RowTask` is untouched (noise).
 
 One and two groups are bit-identical per row (same FMA chain, same key blocks) unless the key split or the first visible key of the task
-differs (`StatefulOpTests.TiledAttentionLaneGroups`). Zen 4 was not re-measured with the op itself.
+differs (`StatefulOpTests.TiledAttentionLaneGroups`). Zen 4: §237.1.
+
+### 237.1 Zen 4 (Ryzen 9 7950X): two lane groups confirmed, no gate (#507, 2026-12-03)
+
+Same `ab.sh` against the same base (5e2c9f46 with this branch's `BenchTests.cs`), both Release, on fedora-ws: single thread on core 15,
+8 threads on cores 8-15 (one CCD); best of 4 interleaved rounds of the p10 (`ab-1thread-zen4.txt`, `ab-8threads-zen4.txt`), the packed cases
+again with 6 rounds of one / two only (`packed-1thread-zen4.txt`, min and median). Shared host: other jobs ran on the remaining cores (about
+10 % per core when sampled before the runs), so single processes spread up to 20-40 %; the minima below agree with the repeat run within ±4 %.
+"default" picks two groups for T=512 / 128, the encoders, packed 8x128 / 4x256 / 5x203 (span mean ≥ 128) and one group for the other packed rows.
+
+| case (µs) | 1 thread: main | one group | two | default | 8 threads: main | one | two | default |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| EncoderAttention 1500 rows x 6 x 64 | 27761 | 26337 | 25523 | 25650 (1.08x) | 3633 | 3459 | 3405 | 3387 (1.07x) |
+| EncoderAttention 197 x 12 x 64 | 1194 | 1177 | 1115 | 1110 (1.08x) | 161.0 | 154.2 | 150.7 | 148.0 (1.09x) |
+| packed 64 x 16 rows, 12 x 64 | 1651 | 1615 | 1752 | 1577 | 218.1 | 215.3 | 240.4 | 213.8 |
+| packed 32 x 32 | 1790 | 1738 | 1704 | 1744 | 242.8 | 233.0 | 247.0 | 231.7 |
+| packed 14 x 75 | 3580 | 3625 | 3868 | 3563 | 478.5 | 460.5 | 497.0 | 461.7 |
+| packed 9 x 113 | 4415 | 4352 | 4627 | 4377 | 636.6 | 564.4 | 592.7 | 564.9 |
+| packed 8 x 128 | 4192 | 3926 | 3854 | 4042 (1.04x) | 539.0 | 517.2 | 517.5 | 508.1 (1.06x) |
+| packed 5 x 203 | 6525 | 6260 | 6418 | 6477 (1.01x) | 843.8 | 816.6 | 840.4 | 834.4 (1.01x) |
+| packed 4 x 256 | 7252 | 6834 | 6713 | 6748 (1.07x) | 939.5 | 891.8 | 870.8 | 875.9 (1.07x) |
+| Attention T=512, f16 cache, 16 / 8 x 128 | 8968 | 8973 | 8606 | 8599 (1.04x) | 1187 | 1182 | 1135 | 1133 (1.05x) |
+| Attention T=512, 14 / 2 x 64 | 4758 | 4597 | 4338 | 4317 (1.10x) | 689.2 | 665.4 | 639.3 | 638.2 (1.08x) |
+| Attention T=128, 16 / 8 x 128 and 14 / 2 x 64 | 822 / 423 | 830 / 411 | 817 / 393 | 816 / 395 | 112.3 / 61.0 | 110.9 / 60.2 | 111.8 / 58.7 | 110.9 / 58.7 |
+| Attention T=64, 16 / 8 x 128 and 14 / 2 x 64 | 295 / 145 | 298 / 149 | 297 / 140 | 293 / 146 | 40.3 / 23.7 | 41.2 / 24.1 | 42.0 / 24.3 | 40.0 / 23.4 |
+| Attention T=24, 16 / 8 x 128 | 82.7 | 84.1 | 84.9 | 82.9 | 12.7 | 13.3 | 13.2 | 12.7 |
+| Attention T=1, past 512 / 4096 (row kernel) | 144 / 1147 | 147 / 1163 | 145 / 1163 | 146 / 1161 | 23.4 / 153 | 23.6 / 154 | 23.9 / 155 | 23.8 / 156 |
+
+Two against one group, Zen 4: T=512 1.04-1.06x (1 and 8 threads), encoders 1.02-1.06x, packed 8x128 1.02x / 1.00x (6-round repeat 1.05x min,
+1.02x median), 4x256 1.02-1.05x — smaller than Zen 5's 1.1-1.3x (one 512-bit FMA per cycle, §176), but nowhere a loss where the default picks
+two groups, except packed 5 x 203 at 0.97-0.98x (repeat: 0.976x min, 0.989x median; a 32-row task over 203-row sequences straddles a boundary
+more often than a 16-row one), which is within the noise. Where the union of key ranges is long relative to the sequences (64x16, 14x75,
+9x113: 0.88-0.95x with two groups) the 128-key rule already keeps one group. So `TwoLaneGroups` stays ungated by CPU and `MinTwoGroupKeys`
+stays 128. The 1-thread T=512 / encoder gains over main of 1.04-1.10x include §237's block max (one group alone: 1.00-1.05x).
 
 ## 238. Row-invariant verification rows on CUDA: the split-K matvec's subgroup sums as one transposed butterfly — 4-row steps 12 % (FP8) / 9 % (Q8_0) faster, FP8 verification now ahead of the skinny GEMM it gave up in §28.1, logits bit-identical (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 
