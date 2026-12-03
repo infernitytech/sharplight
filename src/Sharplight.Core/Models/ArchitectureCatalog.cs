@@ -7,7 +7,7 @@ namespace Sharplight.Models;
 
 /// <summary>
 /// The model architectures a host supports: the <see cref="IModelAdapter"/>, <see cref="IMultimodalArchitecture"/> and
-/// <see cref="AuxiliaryArchitecture"/> services registered with the container (<c>services.AddBuiltinArchitectures()</c>, or
+/// <see cref="AuxiliaryArchitecture"/> services registered with the container (<c>services.AddSharplightArchitectures()</c>, or
 /// <c>services.AddModelAdapter&lt;T&gt;()</c> and friends). Registered as a singleton by every architecture registration; thread-safe.
 /// </summary>
 public sealed class ArchitectureCatalog
@@ -341,7 +341,7 @@ public sealed class ArchitectureCatalog
         if (_adapters.Length == 0)
         {
             return new NotSupportedException($"No adapter for architecture '{source.Architecture}': no architecture adapters are registered. Register them "
-                + "with services.AddSharplight() (Sharplight) or services.AddBuiltinArchitectures() (Sharplight.Architectures).");
+                + "with services.AddSharplight() (Sharplight) or services.AddSharplightArchitectures() (Sharplight.Core).");
         }
 
         return new NotSupportedException($"No adapter for architecture '{source.Architecture}'. Registered: {string.Join(", ", _byArchitecture.Keys)}");

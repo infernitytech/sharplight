@@ -5,6 +5,7 @@ using Sharplight.Llm;
 using Sharplight.Runtime;
 using Sharplight.Samples;
 using Sharplight.Speech;
+using Sharplight.Tasks;
 using Sharplight.Vision;
 
 namespace Sharplight.Speak;
@@ -15,27 +16,32 @@ internal static class SpeakApplication
     public static async Task<int> RunAsync(SpeakSettings settings, CancellationToken cancellationToken)
     {
         var progress = new ConsoleLoadProgress();
-        using var runtime = new SampleRuntime(services => services.AddSpeechSynthesizer((options, container) =>
+        using var runtime = new SampleRuntime(services =>
         {
-            var provider = SampleRuntime.SelectProvider(container.GetRequiredService<ExecutionProviderCatalog>(), settings.UseCpu);
-            var device = provider.OpenDevice(SampleRuntime.GetDevice(provider, settings.DeviceIndex));
-            options.ModelPath = settings.ModelPath;
-            options.Devices = [new DeviceSlot { Device = device }];
-            if (settings.VocoderPath is { } vocoder)
+            // The load options open a device of the container's providers, so they are configured through the options builder.
+            services.AddSpeechSynthesizer();
+            services.AddOptions<TaskLoadOptions>(TaskLoadOptions.NameFor<ISpeechSynthesizer>()).Configure<ExecutionProviderCatalog>((options, providers) =>
             {
-                options.Auxiliary[AuxiliaryRoles.Vocoder] = vocoder;
-            }
+                var provider = SampleRuntime.SelectProvider(providers, settings.UseCpu);
+                var device = provider.OpenDevice(SampleRuntime.GetDevice(provider, settings.DeviceIndex));
+                options.ModelPath = settings.ModelPath;
+                options.Devices = [new DeviceSlot { Device = device }];
+                if (settings.VocoderPath is { } vocoder)
+                {
+                    options.Auxiliary[AuxiliaryRoles.Vocoder] = vocoder;
+                }
 
-            if (settings.ProjectorPath is { } projector)
-            {
-                options.Auxiliary[AuxiliaryRoles.Mmproj] = projector;
-            }
+                if (settings.ProjectorPath is { } projector)
+                {
+                    options.Auxiliary[AuxiliaryRoles.Mmproj] = projector;
+                }
 
-            options.Log = progress.Log;
-            options.Progress = progress;
-            // Ctrl+C cancels a cold load (and the model's later compilations) instead of waiting for it.
-            options.CancellationToken = cancellationToken;
-        }));
+                options.Log = progress.Log;
+                options.Progress = progress;
+                // Ctrl+C cancels a cold load (and the model's later compilations) instead of waiting for it.
+                options.CancellationToken = cancellationToken;
+            });
+        });
         var container = runtime.Services;
 
         var stopwatch = Stopwatch.StartNew();

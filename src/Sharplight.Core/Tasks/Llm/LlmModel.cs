@@ -182,7 +182,7 @@ public sealed class LlmModel : IDisposable
 
     /// <summary>
     /// Loads a model through the loader's importers and architectures (the host registers the formats and architectures it supports:
-    /// <c>services.AddSharplight()</c> of the Sharplight package, or e.g. <c>services.AddGgufImporter().AddBuiltinArchitectures()</c>).
+    /// <c>services.AddSharplight()</c> of the Sharplight package, or e.g. <c>services.AddGgufImporter().AddSharplightArchitectures()</c>).
     /// </summary>
     /// <param name="loader">The model loader (from the service container).</param>
     /// <param name="path">Model file (GGUF, ...) or directory (Hugging Face layout), as understood by the registered importers.</param>
