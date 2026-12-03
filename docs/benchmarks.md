@@ -37213,7 +37213,7 @@ fit the 12,124 MiB, though llama.cpp runs the point (#1297).
   82 ms, so decode is at the bandwidth limit and 1.01-1.06x llama.cpp. IQ2_S / IQ2_XXS reach only 112 / 95 GB/s, a few ms per step here (#1298).
 * **Prefill**: the GPU is at llama.cpp's speed (pp4096 profile: 17.83 s of GPU time = 230 tok/s), but the 4K prompt takes 19.1 s:
   ~150 ms per 512-row pass goes outside the GPU, hence 0.92x (#1296). At one pass (pp512) the engines are at parity.
-  **Update (§386):** there is no host gap. The profile sum leaves out the GPU's sustained-load slowdown. After #1310, prefill is 1.14-1.24x llama.cpp.
+  **Update (§387):** there is no host gap. The profile sum leaves out the GPU's sustained-load slowdown. After #1310, prefill is 1.14-1.24x llama.cpp.
 * Raw data: [`bench/results/s1251/Mac-mini/`](../bench/results/s1251/Mac-mini) (`*-b512-reserve512*` is the 16K run with the smaller reserve).
   Commands:
 ```
@@ -38442,7 +38442,6 @@ bench/results/s1320/batch.sh 3 0 24 128
 bench/results/s1320/cli.sh 3 128 24 0
 ```
 
-
 ## 385. Gemma 4's KV-shared layers compute only the output rows (#1317, follow-up of §381): llama.cpp's E4B prompt pass runs 24 of its 42 layers over the prompt rows — the token decode graph now prunes the same way, on every provider — E4B prefill 1.6-1.7x (Q4_K_M 1,703 → 2,759 tok/s at 512, 1,009 → 1,743 at 32K), now 1.17-1.39x of llama.cpp (Apple M6, Metal) (2026-12-03)
 
 §381 left Gemma 4 E4B prefill at 0.72-0.82x of llama.cpp b12774 on the M6, with its big GEMMs already faster than llama.cpp's isolated
@@ -38511,7 +38510,74 @@ mutation of the pruned tables fails all four cases.
 - With 24 full layers left, per kind Sharplight is at or ahead of llama.cpp except those projections; attention at 16K / 32K is no longer
   behind (1.23 / 1.32x whole-pass).
 
-## 386. Metal prefill between prompt passes (#1296, follow-up of §364.7): no host gap — the 4K prompt is GPU time from pass to pass; since #1310 Qwen3.8-27B UD-IQ3_XXS prefill is 1.14-1.24x llama.cpp (was 0.92-0.98x), decode 0.90-0.92x (#1299) (Apple M6, Metal) (2026-12-03)
+## 386. bf16 z gate on Blackwell (#1300, follow-up of §370 / §374): the tensor-copy FP8 GEMM (`gemm_fp8_tma.cu`) stores bf16 in its 128-row tiles, stream-K and the merged [qkv | z] multi-output launch — Qwen3.5-0.8B-FP8 gated norm at 2,048 rows 12.7-13.3 → 11.6-11.8 µs, step 7.42-7.43 → 7.36-7.37 ms GPU, PPL +0.10 %; under `MatrixPrecision.Reduced` the conv input too: merged in-projection 57.7-58.9 → 54.3-54.6 µs, step 7.37-7.39 → 7.27-7.28 ms (RTX 5090, CUDA) (2026-12-03)
+
+§370 (z gate) and §374 (conv input under Reduced) plan a bf16 plane for a weight matmul's output, but only Ada's single-matrix
+`gemm_fp8_native.cu` tiles stored one, so on tensor copies (Blackwell) the plan was not made. There every prompt-sized batch of a gated
+DeltaNet in-projection runs `gemm_fp8_tma.cu`: 128-row tiles tile by tile, the stream-K walk, or (for the q / k / v group with z, both
+reading the pre-norm's E4M3 rows) one tall multi-output launch `[1024→6144+2048]`.
+
+**Change.** `gemm_fp8_tma.cu` gets the bf16 store of `gemm_fp8_native.cu` (quad shuffles, one 8-byte word of 4 columns per lane, element e =
+16-bit word e of the f32 tensor's bytes) in its tile epilogue. The stream-K fix-up (both forms: partial sums and the chain) falls through to that
+epilogue, so one store covers all three paths. The thresholds are per member: `Y16_MIN` (single form, member 0), `Y16_MIN_1`, `Y16_MIN_2`.
+0 means never and 1 means every step, folded at compile time; the lowering sets 1 where no step the launch serves has fewer rows (`TmaY16Min`).
+In the merged launch, z (member 1 in the model) stores bf16 and, under Reduced with the conv reading it, so does qkv (member 0). The rest of the
+lowering: `MultiGemmTallPart.Y16Min`, `NativeFp8TmaVariants(y16Min:)`, the kernels registered in `_bf16StoreKernels`, and
+`NativeFp8MemberVariants` calling `GemmOutputBf16MinRows` on tensor copies too.
+
+**A bug the tests first missed.** In the multi-output form the f32 store offsets the member's output pointer by minus its first column, in floats.
+Cast to 16-bit words, that offset is 2 x first, so a member other than the first wrote its bf16 rows at the wrong place. The test model had
+z as member 0, and the merged launch only runs at row counts where the 128-row tiles win. PplBench on the real model gave NaN. The fix takes the
+member's base in words. `GemmOutputBf16Tests` gained cases with z as the second member (q / k / v reach the norm through a pre-norm and a
+second norm, so they come first in the group, as in the layer) and a K = 4,096 case whose 300 / 2,048-row steps run stream-K (both fix-up forms)
+and the merged launch. The z-second stream-K case fails on the old kernel.
+
+**Qwen3.5-0.8B-FP8** (2,048-row step = 8 prompts of 256; BatchBench, 3 alternated runs each; profile min µs per launch, step GPU min):
+
+| | off | on |
+|---|---:|---:|
+| gated norm `RmsNorm+fused[Silu,Mul]` | 12.7-13.3 | 11.6-11.8 |
+| `[1024→6144+2048]` merged in-projection | 58.7-59.6 | 58.6-59.7 |
+| step GPU min (ms) | 7.42-7.43 | 7.36-7.37 |
+| *Reduced, z bf16 in both:* `SHARPLIGHT_CONV_IN_BF16` | 0 | 1 |
+| merged in-projection (qkv and z bf16) | 57.7-58.9 | 54.3-54.6 |
+| `conv1d_tokens` | 38.5-39.0 | 40.0-40.4 |
+| step GPU min (ms) | 7.37-7.39 | 7.27-7.28 |
+
+The norm gains 1.2 µs of the 4090's 8 µs (§370): the RTX 5090's 96 MB L2 holds the 16 MB f32 z anyway. The step still gains 0.06 ms,
+more than the 18 GDN layers' launches add up to (~0.02 ms), so probably less L2 traffic. On this GPU `conv1d_tokens` gets 1.5 µs slower reading
+bf16 x (the 4090 gained 45 µs at the 27B shape, §374), but the in-projection's halved store wins more and the step gains 0.10 ms.
+
+**Quality** (PplBench, wikitext-2, 32 × 2,048 tokens in 2,048-row steps; KL over the first sequence's logits against Qwen3.5-0.8B bf16):
+
+| | PPL | KL to bf16 | top-1 to bf16 |
+|---|---:|---:|---:|
+| Qwen3.5-0.8B bf16 | 17.8660 | — | — |
+| FP8 copy, f32 z | 17.9774 | 1.662e-2 | 93.85 % |
+| FP8 copy, bf16 z | 17.9946 | 1.675e-2 | 93.60 % |
+| FP8 copy, Reduced, bf16 z, f32 conv input | 18.0123 | 1.656e-2 | 94.63 % |
+| FP8 copy, Reduced, bf16 z, bf16 conv input | 17.9593 | 1.681e-2 | 94.09 % |
+
+Each off / on pair differs by KL 1.03e-2 (z) and 9.7e-3 (conv input): moved E4M3 codes, the same noise as §367 / §370 (9.2e-3). PPL moves
++0.10 % and −0.29 %, within that noise.
+
+**Not measured here:** Qwen3.8-27B-FP8 (the issue's model) is not on this machine and does not fit the RTX 5090's 32 GB. The gated-norm and
+step measurement at 2,048 rows on the RTX PRO 6000 is #1327.
+
+**Tests** (RTX 5090, CUDA provider): `GemmOutputBf16Tests` 11/11, also with `SHARPLIGHT_FP8_TALL_COST=0.01` (128-row tiles at every size,
+with and without `SHARPLIGHT_MULTI_GEMM_TALL=0`) and `SHARPLIGHT_NATIVE_FP8_PARTIAL=0`; `ConvInputBf16Tests`, `RecurrentFormInvarianceTests`,
+`DeltaOutputBf16Tests`, `ConvQkPlanesTests` and `GroupedNormCopyTests` (53 with the earlier `GemmOutputBf16Tests`, all passed).
+`GuardBf16Writers` throws at record time if a writer without the store serves a planned step, so a missed path fails loudly.
+
+```bash
+dotnet bench/BatchBench/bin/Release/net11.0/BatchBench.dll <Qwen3.5-0.8B-FP8> --provider cuda --slots 64 --ctx 512 --batch 2048 --modes greedy \
+  --reps 10 --text --mixed 0+256x8 [--profile 0 --profile-top 60] --toggle SHARPLIGHT_GEMM_OUT_BF16=0|1
+#   Reduced: --toggle SHARPLIGHT_MATRIX_PRECISION=reduced --toggle SHARPLIGHT_CONV_IN_BF16=0|1
+dotnet bench/PplBench/bin/Release/net11.0/PplBench.dll <model> --provider cuda --text ~/data/wikitext2_test.txt --seq 2048 --chunk 2048 \
+  --tokens 65536 --dump <out.f16> --toggle SHARPLIGHT_GEMM_OUT_BF16=0|1
+dotnet bench/PplBench/bin/Release/net11.0/PplBench.dll --compare <a.f16> <b.f16> --vocab 248320
+
+## 387. Metal prefill between prompt passes (#1296, follow-up of §364.7): no host gap — the 4K prompt is GPU time from pass to pass; since #1310 Qwen3.8-27B UD-IQ3_XXS prefill is 1.14-1.24x llama.cpp (was 0.92-0.98x), decode 0.90-0.92x (#1299) (Apple M6, Metal) (2026-12-03)
 
 §364.7 found a 4,096-token prompt of `unsloth/Qwen3.8-27B-GGUF` `Qwen3.8-27B-UD-IQ3_XXS.gguf` (`--batch 512`, eight passes) taking 19.1 s
 wall against 17.8 s summed by `SHARPLIGHT_MTL_PROFILE=1`. It read the difference as ~150 ms of host work per pass.
