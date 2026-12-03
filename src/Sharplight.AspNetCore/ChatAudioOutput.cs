@@ -103,7 +103,7 @@ internal static class ChatAudioOutput
             ChatSpokenAnswer answer;
             try
             {
-                answer = await own.BeginAnswerAsync(request.Voice, VoiceApi.RequestLibrary(http), http.RequestAborted);
+                answer = await own.BeginAnswerAsync(request.Voice, VoiceApi.OwnVoiceLibrary(http), http.RequestAborted);
             }
             catch (ArgumentException e)
             {

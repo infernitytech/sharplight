@@ -9,6 +9,7 @@ using Sharplight.Models;
 using Sharplight.Package;
 using Sharplight.Speech;
 using Sharplight.Tasks;
+using Sharplight.Tests;
 using Sharplight.Vision;
 
 namespace Sharplight.TextToSpeech.Tests;
@@ -22,6 +23,12 @@ namespace Sharplight.TextToSpeech.Tests;
 public class Qwen3TtsGgufTests
 {
     private const float NearTie = 0.01f;
+
+    /// <summary>
+    /// The top-two margin below which a different choice is no real disagreement (the teacher-forced check's bound). GPU logits differ from the CPU's by up to ~1.6e-2
+    /// (#925: Metal's worst top logit error 1.56e-2 vs the reference), so a margin the CPU sees as a near tie can exceed <see cref="NearTie"/> there.
+    /// </summary>
+    private const float Disagreement = 0.05f;
 
     private static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models", "tts", "qwen3-tts-gguf");
 
@@ -78,6 +85,8 @@ public class Qwen3TtsGgufTests
 
         return Math.Sqrt(error / energy);
     }
+
+    private static string Provider(bool gpu) => gpu ? TestGpu.ProviderName : "cpu";
 
     private static ModelImporterCatalog Importers => TtsModels.Services.GetRequiredService<ModelImporterCatalog>();
 
@@ -392,14 +401,15 @@ public class Qwen3TtsGgufTests
     /// reference's frames up to its first near tie.
     /// </summary>
     [Theory]
-    [InlineData("0.6b")]
-    [InlineData("1.7b")]
-    [InlineData("1.7b-safetensors")]
-    public void Logits_and_greedy_frames_match_the_reference(string @case)
+    [InlineData("0.6b", false)]
+    [InlineData("0.6b", true)]
+    [InlineData("1.7b", false)]
+    [InlineData("1.7b-safetensors", false)]
+    public void Logits_and_greedy_frames_match_the_reference(string @case, bool gpu)
     {
         var (path, folder) = CustomVoiceCase(@case);
         TtsModels.Require(Path.Combine(folder, "codes.bin"));
-        using var model = TtsModels.Load(TtsModels.Open(false), path);
+        using var model = TtsModels.Load(TtsModels.Open(gpu), path);
         using var synthesizer = (Qwen3TtsSynthesizer)TtsModels.Synthesizer(model);
         var info = Info(folder);
         string text = info.GetProperty("text").GetString()!;
@@ -421,7 +431,7 @@ public class Qwen3TtsGgufTests
         foreach (var _ in synthesizer.GenerateFrames(text, options, CancellationToken.None, frames, (logits, predictor) =>
         {
             var masked = logits.ToArray();
-            if (Sampler.ArgMax(masked) != top2[2 * step] && top2Values[2 * step] - top2Values[(2 * step) + 1] > 0.05f)
+            if (Sampler.ArgMax(masked) != top2[2 * step] && top2Values[2 * step] - top2Values[(2 * step) + 1] > Disagreement)
             {
                 hard++;
             }
@@ -430,7 +440,7 @@ public class Qwen3TtsGgufTests
             for (int g = 0; g < predictor.Count; g++)
             {
                 int row = (step * 15) + g;
-                if (Sampler.ArgMax(predictor[g]) != predictorTop2[2 * row] && predictorValues[2 * row] - predictorValues[(2 * row) + 1] > 0.05f)
+                if (Sampler.ArgMax(predictor[g]) != predictorTop2[2 * row] && predictorValues[2 * row] - predictorValues[(2 * row) + 1] > Disagreement)
                 {
                     predictorHard++;
                 }
@@ -444,7 +454,7 @@ public class Qwen3TtsGgufTests
         }
 
         Assert.Equal(frames.Count + 1, step);
-        ParityReport.Write($"Qwen3-TTS GGUF cpu ({@case}): teacher forced over {frames.Count} frames, talker disagreements {hard}, code predictor {predictorHard}, worst top logit error {worst:E2}");
+        ParityReport.Write($"Qwen3-TTS GGUF {Provider(gpu)} ({@case}): teacher forced over {frames.Count} frames, talker disagreements {hard}, code predictor {predictorHard}, worst top logit error {worst:E2}");
         Assert.Equal(0, hard);
         Assert.Equal(0, predictorHard);
         Assert.True(worst < 0.1, $"worst top logit error {worst:E2}");
@@ -463,23 +473,25 @@ public class Qwen3TtsGgufTests
             tie++;
         }
 
-        ParityReport.Write($"Qwen3-TTS GGUF cpu ({@case}): greedy frames {greedy.Count} (reference {frames.Count}), identical prefix {same}, first reference near tie at frame {tie}");
+        ParityReport.Write($"Qwen3-TTS GGUF {Provider(gpu)} ({@case}): greedy frames {greedy.Count} (reference {frames.Count}), identical prefix {same}, first reference near tie at frame {tie}");
         Assert.True(same >= tie, $"greedy frames diverge at {same}, before the reference's first near tie at {tie}");
     }
 
     /// <summary>The GGUF codec (f16 convolutions, folded snake parameters) decodes the reference's frames to the package's audio.</summary>
-    [Fact]
-    public void Decoded_audio_of_the_reference_frames_matches()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Decoded_audio_of_the_reference_frames_matches(bool gpu)
     {
         RequireFiles();
         TtsModels.Require(Path.Combine(TtsModels.Qwen3TtsReference, "audio.bin"));
-        using var model = LoadGguf(false);
+        using var model = LoadGguf(gpu);
         using var synthesizer = (Qwen3TtsSynthesizer)TtsModels.Synthesizer(model);
         var audio = synthesizer.Decode(ReferenceFrames(), TestContext.Current.CancellationToken);
         var reference = Floats("audio");
         Assert.Equal(reference.Length, audio.Samples.Length);
         double error = RelativeRms(audio.Samples.Span, reference);
-        ParityReport.Write($"Qwen3-TTS GGUF codec cpu: relative RMS {error:E2}");
+        ParityReport.Write($"Qwen3-TTS GGUF codec {Provider(gpu)}: relative RMS {error:E2}");
         Assert.True(error < 1e-2, $"relative RMS {error:E2}");
     }
 
@@ -492,9 +504,11 @@ public class Qwen3TtsGgufTests
     /// silence in both engines; the frames before it carry the comparison.
     /// </summary>
     [Theory]
-    [InlineData("custom")]
-    [InlineData("clone")]
-    public void Greedy_frames_match_llama_tts(string @case)
+    [InlineData("custom", false)]
+    [InlineData("custom", true)]
+    [InlineData("clone", false)]
+    [InlineData("clone", true)]
+    public void Greedy_frames_match_llama_tts(string @case, bool gpu)
     {
         RequireFiles();
         bool clone = @case == "clone";
@@ -505,7 +519,7 @@ public class Qwen3TtsGgufTests
         TtsModels.Require(codes, wav, recording, BaseText);
         var expected = File.ReadAllLines(codes).Where(l => l.Length > 0)
             .Select(l => l.Split(' ').Select(v => int.Parse(v, CultureInfo.InvariantCulture)).ToArray()).ToList();
-        using var model = TtsModels.Load(TtsModels.Open(false), clone ? BaseText : Text);
+        using var model = TtsModels.Load(TtsModels.Open(gpu), clone ? BaseText : Text);
         using var synthesizer = (Qwen3TtsSynthesizer)TtsModels.Synthesizer(model);
         var options = new SpeechSynthesisOptions
         {
@@ -560,11 +574,12 @@ public class Qwen3TtsGgufTests
         int n = Math.Min(audio.Length, reference.Length);
         double error = RelativeRms(audio.AsSpan(0, n), reference.AsSpan(0, n));
         double level = Math.Sqrt(reference.Average(v => (double)v * v));
-        ParityReport.Write($"Qwen3-TTS GGUF cpu vs llama-tts greedy, {@case}: {frames.Count} frames (llama.cpp {expected.Count}), identical frames {same}, identical first codes "
+        ParityReport.Write($"Qwen3-TTS GGUF {Provider(gpu)} vs llama-tts greedy, {@case}: {frames.Count} frames (llama.cpp {expected.Count}), identical frames {same}, identical first codes "
             + $"{firstCodes}; audio {audio.Length} samples (llama.cpp {reference.Length}), relative RMS {error:E2} at RMS level {20 * Math.Log10(level + 1e-12):F0} dB{divergence}");
         Assert.Equal(expected.Count, frames.Count);
         Assert.Equal(expected.Count, firstCodes);
-        Assert.True(same == expected.Count || divergenceMargin < NearTie, $"frames part at {same} on a margin of {divergenceMargin:F4}");
+        // On a GPU the margin of the code where the engines part moves by the device's logit error (Metal: 0.0012 on the CPU -> 0.0114, the same codes chosen).
+        Assert.True(same == expected.Count || divergenceMargin < (gpu ? Disagreement : NearTie), $"frames part at {same} on a margin of {divergenceMargin:F4}");
         Assert.Equal(reference.Length, audio.Length);
     }
 

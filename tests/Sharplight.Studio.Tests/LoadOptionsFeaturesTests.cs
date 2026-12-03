@@ -204,6 +204,25 @@ public sealed class LoadOptionsFeaturesTests
     }
 
     [Fact]
+    public async Task OwnVoice_IsOnByDefault_AndReachesTheRequest_ForLanguageModels()
+    {
+        using var services = new TestServices();
+        var llm = await OpenAsync(services, Entry() with { Path = "/models/llm/model.gguf" });
+        Assert.True(llm.IsLanguageModel);
+        Assert.True(llm.OwnVoice);
+        Assert.True(llm.ToRequest().Settings.OwnVoice);
+
+        llm.OwnVoice = false;
+        Assert.False(llm.ToRequest().Settings.OwnVoice);
+
+        // Other kinds have no own voice: the switch is hidden and sent as the default.
+        var speech = await OpenAsync(services, Entry() with { Path = "/models/speech/whisper.slm", Kind = Sharplight.Models.ModelKinds.SpeechRecognition });
+        Assert.False(speech.IsLanguageModel);
+        speech.OwnVoice = false;
+        Assert.True(speech.ToRequest().Settings.OwnVoice);
+    }
+
+    [Fact]
     public async Task MatrixPrecisionAndExpertReads_ReachTheRequest()
     {
         using var services = new TestServices();

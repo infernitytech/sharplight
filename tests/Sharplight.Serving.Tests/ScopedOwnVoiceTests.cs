@@ -51,14 +51,15 @@ public sealed class ScopedOwnVoiceTests : IAsyncLifetime
         _app = builder.Build();
         _app.UseSharplightServer();
         var models = new Dictionary<string, string> { ["omni"] = "omni" };
-        foreach (var (tenant, library) in new[] { ("1", new VoiceLibrary(Tenant1)), ("2", new VoiceLibrary(Tenant2) { MaxVoices = 1 }) })
+        // Tenant 3 has saved voices off (#1225) although its context names tenant 1's library.
+        foreach (var (tenant, library, off) in new[] { ("1", new VoiceLibrary(Tenant1), false), ("2", new VoiceLibrary(Tenant2) { MaxVoices = 1 }, false), ("3", new VoiceLibrary(Tenant1), true) })
         {
             _app.MapGroup($"/t{tenant}").MapSharplightServer(o =>
             {
                 o.Operations = false;
                 o.Admin = false;
                 o.KeyValidator = new ScopeKeyValidator($"scope-{tenant}", $"key-{tenant}");
-                o.Resolver = new ScopeResolver(new SharplightRequestContext { Models = models, VoiceLibrary = library });
+                o.Resolver = new ScopeResolver(new SharplightRequestContext { Models = models, VoiceLibrary = library, SavedVoicesDisabled = off });
             });
         }
 
@@ -160,6 +161,23 @@ public sealed class ScopedOwnVoiceTests : IAsyncLifetime
             Assert.Equal(HttpStatusCode.Conflict, full.StatusCode);
         }
 
+        // With saved voices off the model's built-in voices still speak, saved names do not.
+        using (var saved = await ChatAsync(3, "anna"))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, saved.StatusCode);
+        }
+
+        using (var builtIn = await ChatAsync(3, "warm"))
+        {
+            Assert.Equal(HttpStatusCode.OK, builtIn.StatusCode);
+        }
+
+        using (var created = await CreateAsync(3, "dora", 8000))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, created.StatusCode);
+        }
+
+        Assert.Equal(("warm", null), _voice.Answers[^1]);
         Assert.Equal(["anna"], new VoiceLibrary(Tenant2).List());
         var creations = _usage.Usages.Where(usage => usage.Api == SharplightApiNames.AudioVoices && usage.StatusCode == 200).ToList();
         Assert.Contains(creations, usage => usage is { Scope: "scope-1", InputAudioSeconds: 1 });

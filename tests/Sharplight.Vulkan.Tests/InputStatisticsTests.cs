@@ -14,10 +14,14 @@ public sealed class InputStatisticsTests
 {
     private const int K = 256, N = 512, E = 8, S = 2;
 
-    /// <summary>q4_k: on Ada / Blackwell CUDA the gate / up pair runs the dual int8 GEMM, which would write only q8_1 rows for the down projection.</summary>
+    /// <summary>
+    /// q4_k: on Ada / Blackwell CUDA the gate / up pair runs the dual int8 GEMM, which would write only q8_1 rows for the down projection.
+    /// nvfp4: on Blackwell CUDA the dual FP4 GEMM would store only the down projection's FP4 rows at the 128-row step (<c>F4_QOUT</c>, #1126).
+    /// </summary>
     [Theory]
     [InlineData("q8_0")]
     [InlineData("q4_k")]
+    [InlineData("nvfp4")]
     public void GpuSumsMatchTheCpu(string format)
     {
         Gpu.Require();
@@ -55,6 +59,17 @@ public sealed class InputStatisticsTests
             Assert.Equal(expected.Counts, got.Counts);
             // Graph inputs reach the products unchanged; "down" reads the gated product, which the providers compute differently.
             // Signed sums cancel, so theirs is relative to the largest sum.
+            if (format == "nvfp4" && name == "down")
+            {
+                // The GPU's gate / up products read FP4-quantized x: each column's sums are some percent off (up to ~20 %), the whole
+                // vectors under 10 % (relative L2). Unwritten f32 rows (the FP4 store without f32 rows, #1126) put them 86 % off.
+                double squares = RelativeL2(expected.SumSquares, got.SumSquares), sums = RelativeL2(expected.Sums, got.Sums);
+                TestContext.Current.SendDiagnosticMessage($"nvfp4 down: squares {squares:E2}, sums {sums:E2} (relative L2)");
+                Assert.True(squares < 0.1, $"{name} squares: {squares:E2} (relative L2) from the CPU's");
+                Assert.True(sums < 0.2, $"{name} sums: {sums:E2} (relative L2) from the CPU's");
+                continue;
+            }
+
             bool computed = name == "down";
             Close(name + " squares", expected.SumSquares, got.SumSquares, computed ? 2e-2 : 1e-5, 1e-6);
             Close(name + " sums", expected.Sums, got.Sums, computed ? 2e-2 : 1e-5, computed ? 2e-2 : 1e-6);
@@ -108,6 +123,19 @@ public sealed class InputStatisticsTests
         p.Symbols["R"] = t;
         p.Scalars["n_past"] = 0;
         return p;
+    }
+
+    private static double RelativeL2(float[] expected, float[] got)
+    {
+        Assert.Equal(expected.Length, got.Length);
+        double error = 0, norm = 0;
+        for (int i = 0; i < expected.Length; i++)
+        {
+            error += (expected[i] - (double)got[i]) * (expected[i] - got[i]);
+            norm += (double)expected[i] * expected[i];
+        }
+
+        return Math.Sqrt(error / norm);
     }
 
     private static void Close(string what, float[] expected, float[] got, double rtol, double scaled)

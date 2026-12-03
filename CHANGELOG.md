@@ -14,6 +14,26 @@ Per-request voice libraries for chat models' own voices (#1222, docs/api-overvie
   `BeginAnswerAsync` / `CreateVoiceAsync` take a `VoiceLibrary` per call, so `/v1/audio/voices` and chat `audio.voice` with MiniCPM-o 4.5 use the
   request's library (a tenant's) instead of refusing (400); token2wav reads saved voices per answer instead of registering them by name.
 
+Added tokens' `single_word` and GGUF strip attributes (#1226): the Hugging Face importer stores `single_word` as `tokenizer.single_word_token_ids`
+  (`TokenizerData.SingleWordIds`; such a token only matches where no letter, digit or `_` touches it, as in tokenizers), and the GGUF importer
+  derives `tokenizer.lstrip_token_ids` / `rstrip_token_ids` with llama.cpp's name rules (`<mask>` lstrip for jina-v2-de/es/code, mmbert,
+  nomic-bert-moe and jina-bert-v3, `[MASK]` lstrip for modern-bert, rstrip special tokens for Phi-3). GGUF models imported before keep the old behaviour.
+
+Fused FP4 activation quantization on CUDA (#1126, docs/benchmarks.md section 352): the add + RmsNorm in front of NVFP4 q / k / v and gate / up
+  writes the FP4 GEMM's activation rows itself, and the dual gate / up FP4 GEMM stores the down projection's FP4 rows (a 6 µs `fp4_rescale` sets
+  the row scales), so three of the four `quantize_fp4` launches per layer go. Qwen3-8B-FP4 on an RTX 5090: 2,048-row prompt step GPU time
+  41.6-41.8 → 38.7-39.9 ms, prefill +4.6 % at 2,048 tokens; wikitext-2 PPL unchanged (9.3211 → 9.3318 on 49k tokens).
+
+Added tokens' `lstrip` / `rstrip` (#1224): the Hugging Face importer stores them as `tokenizer.lstrip_token_ids` / `tokenizer.rstrip_token_ids`
+  (`TokenizerData.LstripIds` / `RstripIds`), and every tokenizer that splits on special tokens takes the neighbouring whitespace into the token,
+  as transformers and llama.cpp (`LLAMA_TOKEN_ATTR_LSTRIP` / `RSTRIP`) do: RoBERTa's and ModernBERT / Ettin's mask tokens no longer leave a `Ġ`
+  before them, and tokens with `rstrip` (Whisper's special tokens) swallow the whitespace after them. Models imported before keep the old behaviour.
+
+A chat model's own voice in the memory accounting, with a switch (#1187, docs/hosting.md `ownVoice`): MiniCPM-o 4.5's TTS and token2wav beside
+  the text GGUF are sized from their file starts and added to the model's primary-device requirement (`LlmChatModelLoader.EstimateOwnVoiceFootprint`,
+  also in `PlanFit`); they load on the first spoken answer on that device, or on the CPU fallback when the room is gone by then.
+  `ChatModelOptions.OwnVoice` (default on; off = not looked for), hosting `ownVoice`, `serve --model` key `own-voice`, Studio *Own voice*.
+
 Gated DeltaNet prompt steps (#1214, docs/notes/gpu-common.md): narrow sibling products of one input (β / α projections) run as one product,
   and a pre-norm read by fp8 and 16-bit GEMMs writes both activation copies itself (no `quantize_fp8` / `to_f16` launches). Qwen3.5-0.8B-FP8,
   2,048-row prompt step on an RTX 4090: 414 → 342 launches, β / α + conversions 0.75 → 0.32 ms (profiled); logits bit-identical.

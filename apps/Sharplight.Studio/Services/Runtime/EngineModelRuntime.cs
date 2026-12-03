@@ -550,6 +550,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
             Service = new ModelServiceOptions { DefaultMaxTokens = 0, ImageDecoder = ChatRequestMapper.DecodeImage, VideoDecoder = VideoDecoderFor(_engine.Services) },
             // A chat audio tower (the request's audio auxiliary, or the one the importer finds beside the GGUF) is loaded for audio parts.
             AudioInput = true,
+            OwnVoice = settings.OwnVoice,
             // A chat model's own voice (MiniCPM-o 4.5) saves voices taken from recordings to Studio's voice library and finds them there by name (#1205), the same
             // library the Speak and Audio pages and the server use.
             VoiceLibrary = _engine.Storage is { } storage ? new Sharplight.Speech.VoiceLibrary(storage) : null,
