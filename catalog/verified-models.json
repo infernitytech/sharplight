@@ -16590,7 +16590,7 @@
         "date": "2026-12-02",
         "tests": []
       },
-      "notes": "The 27 predefined voices of the English folder (key-value caches); no voice cloning (the gated kyutai/pocket-tts has the Mimi encoder). Other languages\u0027 folders import too (not verified).",
+      "notes": "The 27 predefined voices of the English folder (key-value caches); no voice cloning in this release (zeroed Mimi encoder). Checkpoints with the encoder (the gated kyutai/pocket-tts, its CC-BY-4.0 re-uploads) clone voices from recordings (IVoiceCloner, #739; verified with b6369a24: voice frames 3.4e-6, teacher forced with the cloned voice 2.4e-6, model-support.md 12.4). Other languages\u0027 folders import too (not verified).",
       "doc": [
         {
           "section": "3",

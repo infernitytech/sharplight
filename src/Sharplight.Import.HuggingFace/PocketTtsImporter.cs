@@ -10,19 +10,24 @@ namespace Sharplight.Import.HuggingFace;
 /// <c>model.safetensors</c> (the flow language model under <c>flow_lm.</c> and the Mimi codec under <c>mimi.</c>; no <c>config.json</c>), <c>tokenizer.json</c> and the predefined voices
 /// in <c>embeddings/*.safetensors</c> (key-value caches of the transformer) → canonical <c>pockettts</c> (documented on <c>PocketTtsAdapter</c>). Opens the language folder, its
 /// <c>model.safetensors</c>, or the repository folder (its <c>languages/english</c>). The hyper-parameters come from the tensor shapes and the reference package's per-language settings;
-/// the Mimi encoder (voice cloning) is not imported.
+/// the Mimi encoder (<c>mimi.encoder.*</c>, <c>mimi.encoder_transformer.*</c>, <c>mimi.downsample.*</c>) and <c>flow_lm.speaker_proj_weight</c> are imported for voice cloning when the
+/// encoder holds weights (<c>kyutai/pocket-tts</c> and its re-uploads; <c>kyutai/pocket-tts-without-voice-cloning</c> ships it zeroed, so it is left out there).
 /// </summary>
 public sealed partial class PocketTtsImporter : IModelImporter
 {
     /// <summary>The format id.</summary>
     public const string FormatName = "pocket-tts";
 
+    // The canonical architecture (the adapter's id and the metadata prefix), not the format id.
+    private const string ArchitectureName = Architectures.PocketTtsParameters.Architecture;
     private const string WeightsFile = "model.safetensors";
     private const string Marker = "flow_lm.bos_emb";
     private const int SampleRate = 24000;
     private const int HeadDim = 64;
     private const int CodecWindow = 250;
     private const float RopeBase = 10000f;
+    private const string SpeakerProjection = "flow_lm.speaker_proj_weight";
+    private const string Downsample = "mimi.downsample.conv.conv.weight";
 
     /// <inheritdoc/>
     public string Format => FormatName;
@@ -75,9 +80,9 @@ public sealed partial class PocketTtsImporter : IModelImporter
             var tensors = file.Tensors;
             var (weights, metadata) = Map(tensors);
             string language = Path.GetFileName(folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-            string a = FormatName + ".";
+            string a = ArchitectureName + ".";
             Architectures.PocketTtsLanguages.AddTo(metadata, language);
-            metadata[CanonicalKeys.Architecture] = FormatName;
+            metadata[CanonicalKeys.Architecture] = ArchitectureName;
             metadata[CanonicalKeys.Name] = "pocket-tts-" + language;
             HfTokenizerTranslator.AddTo(metadata, folder, HfConfig.Parse("{}", folder));
             var attachments = new Dictionary<string, IWeightSource>(StringComparer.Ordinal);
@@ -85,7 +90,7 @@ public sealed partial class PocketTtsImporter : IModelImporter
             return new ModelSource
             {
                 Format = FormatName,
-                Architecture = FormatName,
+                Architecture = ArchitectureName,
                 Metadata = metadata,
                 Weights = weights,
                 Attachments = attachments,
@@ -145,7 +150,7 @@ public sealed partial class PocketTtsImporter : IModelImporter
             throw new NotSupportedException($"Pocket TTS: only Lagrangian self-distillation heads (two time conditions) are supported, this one has {timeConditions}.");
         }
 
-        string a = FormatName + ".";
+        string a = ArchitectureName + ".";
         string c = a + "codec.";
         var ratios = Enumerable.Range(0, 64).Where(n => tensors.ContainsKey($"mimi.decoder.model.{n}.convtr.weight"))
             .Select(n => tensors[$"mimi.decoder.model.{n}.convtr.weight"].Shape[2] / 2).ToList();
@@ -193,12 +198,13 @@ public sealed partial class PocketTtsImporter : IModelImporter
             [c + "transformer.rope_style"] = "normal",
         };
 
+        bool cloning = HasEncoder(tensors);
         var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
         foreach (var (name, tensor) in tensors)
         {
             if (name.StartsWith("flow_lm.", StringComparison.Ordinal))
             {
-                if (name != "flow_lm.speaker_proj_weight")
+                if (name != SpeakerProjection || cloning)
                 {
                     Add(weights, HfTransforms.Plain(tensor.ToWeightInfo(), name));
                 }
@@ -206,7 +212,7 @@ public sealed partial class PocketTtsImporter : IModelImporter
                 continue;
             }
 
-            if (CodecName(name) is { } target)
+            if (CodecName(name, cloning) is { } target)
             {
                 var info = tensor.ToWeightInfo();
                 if (target.EndsWith(".self_attn.in_proj.weight", StringComparison.Ordinal))
@@ -229,10 +235,47 @@ public sealed partial class PocketTtsImporter : IModelImporter
 
     private static void Add(Dictionary<string, WeightInfo> weights, WeightInfo info) => weights[info.Name] = info;
 
-    // The canonical codec name of a Mimi tensor the decoder uses (codec. + MimiAdapter's names), or null for the encoder's.
-    private static string? CodecName(string name)
+    // Whether the checkpoint can clone voices: the speaker projection and the Mimi encoder are there and hold weights (the release without voice cloning zeroes the encoder).
+    private static unsafe bool HasEncoder(IReadOnlyDictionary<string, SafetensorsTensor> tensors)
+    {
+        if (!tensors.ContainsKey(SpeakerProjection) || !tensors.ContainsKey(Downsample))
+        {
+            return false;
+        }
+
+        foreach (string name in (string[])["mimi.encoder.model.0.conv.weight", "mimi.encoder_transformer.transformer.layers.0.self_attn.in_proj.weight"])
+        {
+            if (!tensors.TryGetValue(name, out var tensor) || new ReadOnlySpan<byte>(tensor.Pointer, checked((int)tensor.ByteLength)).IndexOfAnyExcept((byte)0) < 0)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // The canonical codec name of a Mimi tensor (codec. + MimiAdapter's names), or null for one that is not imported (the encoder's when the checkpoint cannot clone voices).
+    private static string? CodecName(string name, bool encoder)
     {
         const string p = "codec.";
+        if (encoder)
+        {
+            if (name == Downsample)
+            {
+                return p + "downsample.weight";
+            }
+
+            if (name.StartsWith("mimi.encoder.model.", StringComparison.Ordinal))
+            {
+                return p + "encoder.layers." + name["mimi.encoder.model.".Length..].Replace(".conv.", ".", StringComparison.Ordinal);
+            }
+
+            if (EncoderLayerTensor().Match(name) is { Success: true } e)
+            {
+                return $"{p}encoder_transformer.layers.{e.Groups[1].Value}.{TransformerName(e.Groups[2].Value)}";
+            }
+        }
+
         if (name == "mimi.quantizer.output_proj.weight")
         {
             return p + "quantizer.output_proj.weight";
@@ -250,25 +293,28 @@ public sealed partial class PocketTtsImporter : IModelImporter
 
         if (CodecLayerTensor().Match(name) is { Success: true } m)
         {
-            string rest = m.Groups[2].Value switch
-            {
-                "norm1.weight" => "input_layernorm.weight",
-                "norm1.bias" => "input_layernorm.bias",
-                "norm2.weight" => "post_attention_layernorm.weight",
-                "norm2.bias" => "post_attention_layernorm.bias",
-                "linear1.weight" => "mlp.fc1.weight",
-                "linear2.weight" => "mlp.fc2.weight",
-                "layer_scale_1.scale" => "self_attn_layer_scale.scale",
-                "layer_scale_2.scale" => "mlp_layer_scale.scale",
-                "self_attn.out_proj.weight" => "self_attn.o_proj.weight",
-                "self_attn.in_proj.weight" => "self_attn.in_proj.weight",
-                var other => throw new NotSupportedException($"Pocket TTS: unexpected Mimi decoder tensor '{other}'."),
-            };
-            return $"{p}decoder_transformer.layers.{m.Groups[1].Value}.{rest}";
+            return $"{p}decoder_transformer.layers.{m.Groups[1].Value}.{TransformerName(m.Groups[2].Value)}";
         }
 
         return null;
     }
+
+    // The canonical name of a Mimi transformer layer's tensor (the part after transformer.layers.{i}.).
+    private static string TransformerName(string name)
+        => name switch
+        {
+            "norm1.weight" => "input_layernorm.weight",
+            "norm1.bias" => "input_layernorm.bias",
+            "norm2.weight" => "post_attention_layernorm.weight",
+            "norm2.bias" => "post_attention_layernorm.bias",
+            "linear1.weight" => "mlp.fc1.weight",
+            "linear2.weight" => "mlp.fc2.weight",
+            "layer_scale_1.scale" => "self_attn_layer_scale.scale",
+            "layer_scale_2.scale" => "mlp_layer_scale.scale",
+            "self_attn.out_proj.weight" => "self_attn.o_proj.weight",
+            "self_attn.in_proj.weight" => "self_attn.in_proj.weight",
+            var other => throw new NotSupportedException($"Pocket TTS: unexpected Mimi transformer tensor '{other}'."),
+        };
 
     private static void AddVoices(string folder, int layers, Dictionary<string, IWeightSource> attachments, List<IDisposable> owned)
     {
@@ -314,6 +360,9 @@ public sealed partial class PocketTtsImporter : IModelImporter
 
     [GeneratedRegex(@"^mimi\.decoder_transformer\.transformer\.layers\.(\d+)\.(.+)$", RegexOptions.CultureInvariant)]
     private static partial Regex CodecLayerTensor();
+
+    [GeneratedRegex(@"^mimi\.encoder_transformer\.transformer\.layers\.(\d+)\.(.+)$", RegexOptions.CultureInvariant)]
+    private static partial Regex EncoderLayerTensor();
 
     [GeneratedRegex(@"^mimi\.decoder\.model\.(\d+)\.block\.1\.conv\.weight$", RegexOptions.CultureInvariant)]
     private static partial Regex DecoderBlock();
