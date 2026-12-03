@@ -108,7 +108,7 @@ internal sealed class TriplaneMeshGeneratorClient : IMeshGenerator
     }
 
     /// <summary>The triplanes [3, C, H, W] of a prepared image (tests compare them with the reference).</summary>
-    internal float[] Triplanes(Vision.ImageInput prepared)
+    internal float[] Triplanes(Vision.RgbImage prepared)
     {
         _triplane.SetInput<float>(_patchesInput, TriplaneImagePreparation.Patches(prepared, _imageSize, _patchSize));
         _triplane.Run(new RunParameters());
@@ -164,7 +164,7 @@ internal sealed class TriplaneMeshGeneratorClient : IMeshGenerator
         return field;
     }
 
-    private Mesh3D Generate(Vision.ImageInput image, byte[]? alpha, bool removeBackground, float ratio, int resolution, IProgress<double>? progress, CancellationToken cancellationToken)
+    private Mesh3D Generate(Vision.RgbImage image, byte[]? alpha, bool removeBackground, float ratio, int resolution, IProgress<double>? progress, CancellationToken cancellationToken)
     {
         var prepared = TriplaneImagePreparation.Prepare(image, alpha, removeBackground, ratio);
         var planes = Triplanes(prepared);

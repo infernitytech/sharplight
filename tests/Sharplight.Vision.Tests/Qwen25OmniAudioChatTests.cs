@@ -307,12 +307,12 @@ public class Qwen25OmniAudioChatTests
     }
 
     /// <summary>The frames of a raw uint8 RGB file (frame after frame).</summary>
-    private static List<ImageInput> Frames(string path, int count, int width, int height)
+    private static List<RgbImage> Frames(string path, int count, int width, int height)
     {
         var rgb = File.ReadAllBytes(path);
         int frameBytes = width * height * 3;
         Assert.Equal(count * frameBytes, rgb.Length);
-        return [.. Enumerable.Range(0, count).Select(f => new ImageInput(width, height, rgb.AsMemory(f * frameBytes, frameBytes)))];
+        return [.. Enumerable.Range(0, count).Select(f => new RgbImage(width, height, rgb.AsMemory(f * frameBytes, frameBytes)))];
     }
 
     /// <summary>Relative RMS of <paramref name="ours"/> against the row-major f32 file <paramref name="path"/>.</summary>

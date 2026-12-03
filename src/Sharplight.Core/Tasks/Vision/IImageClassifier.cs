@@ -16,5 +16,5 @@ public interface IImageClassifier : ITaskClient
     /// <param name="image">The image, any size; it is resized and normalized as the model's processor configuration says.</param>
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Cancels the request before it runs.</param>
-    public Task<ImageClassificationResult> ClassifyAsync(ImageInput image, ImageClassificationOptions? options = null, CancellationToken cancellationToken = default);
+    public Task<ImageClassificationResult> ClassifyAsync(RgbImage image, ImageClassificationOptions? options = null, CancellationToken cancellationToken = default);
 }

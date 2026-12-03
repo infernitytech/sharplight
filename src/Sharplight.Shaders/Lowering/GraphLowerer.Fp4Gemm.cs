@@ -282,7 +282,7 @@ internal sealed partial class GraphLowerer
     /// Routing tile rows of the grouped FP4 GEMM for <paramref name="items"/> routed items over <paramref name="experts"/> experts: 16-row
     /// tiles while experts see a few items on average (batched decode: each tile streams its expert's weights once), 32 below 32 items per
     /// expert, 128 (the dense prompt GEMM's tile, <see cref="NativeFp4Tile"/>) from there. Step GPU ms of Qwen3-30B-A3B-NVFP4 on the RTX PRO
-    /// 6000 (docs/benchmarks.md section 337) by tile 16 / 32 / 64 / 128: 64 decode rows (4 items per expert) 10.95 / 11.61 / 14.91 / 12.14;
+    /// 6000 (docs/benchmarks.md section 344) by tile 16 / 32 / 64 / 128: 64 decode rows (4 items per expert) 10.95 / 11.61 / 14.91 / 12.14;
     /// 256-row prompt (16) 14.59 / 14.14 / - / 16.32; 384 (24) 19.23 / 17.84 / - / 19.13; 512 (32) - / 20.66 / 22.57 / 20.23; 1,024 (64)
     /// - / 35.56 / 35.55 / 28.09; 2,048 (128) - / 66.49 / 61.74 / 44.23. The 64-row tile never wins.
     /// </summary>

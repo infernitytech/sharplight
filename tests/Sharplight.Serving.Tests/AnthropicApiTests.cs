@@ -200,4 +200,20 @@ public class AnthropicApiTests
         Assert.Equal(HttpStatusCode.BadRequest, st);
         Assert.Equal("invalid_request_error", b.GetProperty("error").GetProperty("type").GetString());
     }
+
+
+    [Fact]
+    public async Task Message_ToolUseOnlyAssistantTurn_RendersWithEmptyContent()
+    {
+        await using var h = await ApiHost.Create(template: OpenAiApiTests.ThinkSearchTemplate);
+        h.Decoder.Script("ok");
+        var (st, b) = await h.PostJson("/v1/messages", """
+            {"model":"m","max_tokens":5,"messages":[{"role":"user","content":"hi"},
+            {"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"f","input":{}}]},
+            {"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"done"}]}]}
+            """, Hdr);
+        Assert.True(st == HttpStatusCode.OK, b.ToString());
+        var ctx = System.Text.Encoding.UTF8.GetString([.. h.Decoder.Context(0).Concat(h.Decoder.Context(1)).Where(t => t < 128).Select(t => (byte)t)]);
+        Assert.Contains("<|im_start|>assistant\n[call f]<|im_end|>", ctx);
+    }
 }

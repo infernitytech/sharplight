@@ -3,7 +3,7 @@ namespace Sharplight.Video;
 /// <summary>The pixel layout of a decoded <see cref="VideoFrame"/>.</summary>
 public enum VideoFrameFormat
 {
-    /// <summary>Packed 8-bit RGB, 3 bytes per pixel, rows top to bottom without padding (the layout of <see cref="Vision.ImageInput"/>).</summary>
+    /// <summary>Packed 8-bit RGB, 3 bytes per pixel, rows top to bottom without padding (the layout of <see cref="Vision.RgbImage"/>).</summary>
     Rgb24,
 
     /// <summary>

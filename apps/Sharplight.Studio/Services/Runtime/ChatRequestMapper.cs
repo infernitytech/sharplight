@@ -57,7 +57,7 @@ internal static class ChatRequestMapper
     }
 
     /// <summary>Decodes an image part of a chat request (PNG, JPEG and the other formats the app accepts) to RGB pixels.</summary>
-    public static Vision.ImageInput DecodeImage(ImageData image)
+    public static Vision.RgbImage DecodeImage(ImageData image)
     {
         if (image.Bytes.IsEmpty)
         {
@@ -65,7 +65,7 @@ internal static class ChatRequestMapper
         }
 
         var decoded = StbImageSharp.ImageResult.FromMemory(image.Bytes.ToArray(), StbImageSharp.ColorComponents.RedGreenBlue);
-        return new Vision.ImageInput(decoded.Width, decoded.Height, decoded.Data);
+        return new Vision.RgbImage(decoded.Width, decoded.Height, decoded.Data);
     }
 
     /// <summary>Statistics from the engine's usage and timings.</summary>

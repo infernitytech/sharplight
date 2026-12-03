@@ -315,11 +315,18 @@ public sealed class ModelService
 
     /// <summary>The pixels of an image part.</summary>
     /// <exception cref="EngineException">The part has no inline image, or it cannot be decoded (code <c>invalid_request</c>).</exception>
-    private Vision.ImageInput DecodeImage(ImageData? image)
+    private Vision.RgbImage DecodeImage(ImageData? image)
     {
         if (image?.Bytes is not { Length: > 0 })
         {
             throw new EngineException("Image parts must carry the image inline (base64 data); image URLs are not fetched.", "invalid_request");
+        }
+
+        if (Options.ImageDecoder is null && !Imaging.PngCodec.IsPng(image.Bytes.Span))
+        {
+            throw new EngineException(
+                $"The image ({image.MediaType ?? "unknown type"}) can't be decoded: without an image decoder only PNG images are read. "
+                + Runtime.ImageDecoderExtensions.MissingDecoderMessage, "invalid_request");
         }
 
         try

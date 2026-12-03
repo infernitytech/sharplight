@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+using System.Runtime.CompilerServices;
 using Sharplight.Audio;
 using Sharplight.Graph;
 using Sharplight.Models;
@@ -9,22 +9,35 @@ namespace Sharplight.Architectures;
 
 /// <summary>
 /// MiniCPM-o 4.5's token2wav (<see cref="MiniCpmoToken2WavAdapter"/>) as a decode-only <see cref="IAudioCodec"/>: S3 speech tokens (one codebook of
-/// 6561 codes, 25 per second) to 24 kHz audio in a voice's timbre. As the reference streams (<c>Token2wav.stream</c> with <c>last_chunk=True</c>):
-/// the tokens are encoded after the voice's cached prompt (<see cref="MiniCpmoToken2WavGraphs.EncodeGraph"/>); starting from Gaussian noise, the
-/// voice's number of cosine-scheduled Euler steps (5 for openbmb's prompt cache) of the guided flow field (<c>(1 + 0.7) · cond − 0.7 · uncond</c>,
-/// each evaluation over that step's cached prompt keys and values) give the mel; HiFT turns it into audio (the F0 graph first, SineGen2's harmonics
-/// on the host, then the generator and the inverse STFT's overlap-add). Encoding needs the S3 tokenizer, which the GGUF set does not hold.
-/// One request runs at a time.
+/// 6561 codes, 25 per second) to 24 kHz audio in a voice's timbre, decoded in chunks the way MiniCPM-o streams them (<c>Token2wav.stream</c> of
+/// minicpmo-utils 1.0.6, the version that vocodes with the original HiFT openbmb ships): each chunk's tokens are encoded after the stream's cache (the
+/// voice's prompt cache plus the earlier chunks, <see cref="MiniCpmoToken2WavStream"/>) with the next chunk's first three tokens as the pre-lookahead
+/// (zero rows for the last chunk; <see cref="MiniCpmoToken2WavGraphs.EncodeGraph"/>); starting from Gaussian noise, the voice's number of
+/// cosine-scheduled Euler steps (5 for openbmb's prompt cache) of the guided flow field (<c>(1 + 0.7) · cond − 0.7 · uncond</c>, each evaluation over
+/// that step's cache) give the chunk's mel; the chunk's keys, values and convolution rows join the cache, which is then trimmed; HiFT vocodes the
+/// last eight mel frames of the previous chunk again in front of the chunk's (keeping their source), cross-fades the first 3840 samples with the
+/// previous chunk's held-back tail (Hamming window) and holds back its own last 3840 samples until the next chunk (the F0 graph first, SineGen2's
+/// harmonics on the host, then the generator and the inverse STFT's overlap-add). <see cref="Decode"/> runs a whole utterance as one last chunk.
+/// When the model was imported with the S3 tokenizer v2 and CAM++ (<see cref="SupportsCloning"/>), <see cref="CreateVoice(string, AudioBuffer, CancellationToken)"/>
+/// takes a voice from a recording (<see cref="MiniCpmoToken2WavCloning"/>) and <see cref="EncodeAsync"/> gives a recording's speech tokens; the GGUF set
+/// alone holds neither. One chunk runs at a time; streams are independent.
 /// </summary>
 internal sealed class MiniCpmoToken2Wav : IAudioCodec
 {
     /// <summary>The name of the built-in voice.</summary>
     public const string DefaultVoice = "default";
 
+    /// <summary>The fresh tokens of a streamed chunk (MiniCPM-o's <c>CHUNK_SIZE</c>, one second); the next chunk's first tokens follow as its pre-lookahead.</summary>
+    public const int ChunkTokens = 25;
+
+    /// <summary>The mel frames HiFT vocodes again in front of a chunk (160 ms).</summary>
+    public const int VocoderOverlapFrames = 8;
+
     private const float SineAmplitude = 0.1f;
     private readonly TaskModel _model;
     private readonly int _layers;
     private readonly int _upLayers;
+    private readonly int _lookahead;
     private readonly int _blocks;
     private readonly int _steps;
     private readonly float _guidance;
@@ -33,7 +46,10 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec
     private readonly int _hop;
     private readonly int _harmonics;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private readonly Dictionary<string, Voice> _voices = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, MiniCpmoToken2WavVoice> _voices = new(StringComparer.Ordinal);
+    private readonly string[] _builtInVoices;
+    private MiniCpmoToken2WavCloning? _cloning;
+    private double[]? _fade;
     private CompiledModel? _encoder;
     private CompiledModel? _estimator;
     private CompiledModel? _f0;
@@ -48,6 +64,7 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec
         var encoder = model.Description.Component(MiniCpmoToken2WavAdapter.EncoderRole);
         _layers = encoder.ConfigValue("layers", 6);
         _upLayers = encoder.ConfigValue("upLayers", 4);
+        _lookahead = encoder.ConfigValue("lookahead", 3);
         var estimator = model.Description.Component(MiniCpmoToken2WavAdapter.EstimatorRole);
         _blocks = estimator.ConfigValue("blocks", 16);
         _steps = estimator.ConfigValue("steps", 5);
@@ -59,11 +76,12 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec
         _harmonics = vocoder.ConfigValue("harmonics", 9);
         SampleRate = model.Description.ConfigValue(AudioCodecGraphs.SampleRateKey, 24000);
         CodebookSize = model.Description.ConfigValue(AudioCodecGraphs.CodebookSizeKey, 6561);
-        Voices = [.. vocoder.Attachments.Keys
+        _builtInVoices = [.. vocoder.Attachments.Keys
             .Where(k => k.EndsWith("/" + MiniCpmoToken2WavAdapter.SpeakerPart, StringComparison.Ordinal))
             .Select(k => k[MiniCpmoToken2WavAdapter.VoicePrefix.Length..^(MiniCpmoToken2WavAdapter.SpeakerPart.Length + 1)])
             .Order(StringComparer.Ordinal)];
         Metadata = TaskClientMetadata.For(model.Definition);
+        SupportsCloning = MiniCpmoToken2WavCloning.Supports(model);
     }
 
     /// <inheritdoc/>
@@ -87,14 +105,32 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec
     /// <inheritdoc/>
     public int CodebookSize { get; }
 
-    /// <summary>The voices (prompt caches) the model holds; <see cref="DefaultVoice"/> is openbmb's built-in one.</summary>
-    public IReadOnlyList<string> Voices { get; }
+    /// <summary>The voices (prompt caches): the model's built-in ones (<see cref="DefaultVoice"/> is openbmb's) and those taken from recordings.</summary>
+    public IReadOnlyList<string> Voices
+    {
+        get
+        {
+            lock (_voices)
+            {
+                return [.. _builtInVoices.Union(_voices.Keys, StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+            }
+        }
+    }
+
+    /// <summary>Whether the model can take voices from recordings and encode audio (imported with <c>speech_tokenizer_v2_25hz.onnx</c> and <c>campplus.onnx</c>).</summary>
+    public bool SupportsCloning { get; }
 
     /// <summary>The Euler steps of the flow (fixed by the voices' caches, one cache per step).</summary>
     public int FlowSteps => _steps;
 
+    /// <summary>The pre-lookahead tokens a streamed chunk carries after its fresh ones (3).</summary>
+    public int LookaheadTokens => _lookahead;
+
     /// <summary>Replaces the source of standard-normal noise (the flow's starting noise and HiFT's source noise; <c>count</c> values, <c>stream</c> 0 or 1).</summary>
     public Func<int, int, float[]>? NoiseSource { get; set; }
+
+    /// <summary>The samples HiFT holds back from a chunk and cross-fades into the next one (3840).</summary>
+    private int OverlapSamples => VocoderOverlapFrames * _samplesPerFrame;
 
     /// <summary>Whether <paramref name="model"/> is a token2wav model.</summary>
     /// <param name="model">A loaded model.</param>
@@ -108,9 +144,78 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec
     }
 
     /// <inheritdoc/>
-    /// <exception cref="NotSupportedException">Always: token2wav only decodes (MiniCPM-o's TTS model produces the tokens).</exception>
-    public Task<CodecCodes> EncodeAsync(AudioBuffer audio, AudioCodecOptions? options = null, CancellationToken cancellationToken = default)
-        => throw new NotSupportedException("MiniCPM-o's token2wav only decodes speech tokens; encoding needs the S3 speech tokenizer, which the GGUF set does not hold.");
+    /// <remarks>The S3 tokenizer v2's tokens of the audio mixed down and resampled to 16 kHz (at most <see cref="MiniCpmoToken2WavAdapter.MaxPromptSeconds"/> s).</remarks>
+    /// <exception cref="NotSupportedException">The model was imported without the S3 tokenizer (<see cref="SupportsCloning"/>).</exception>
+    public async Task<CodecCodes> EncodeAsync(AudioBuffer audio, AudioCodecOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(audio);
+        var cloning = Cloning();
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var tokens = await Task.Run(() => cloning.SpeechTokens(audio, cancellationToken), cancellationToken).ConfigureAwait(false);
+            return new CodecCodes(1, tokens.Length, tokens);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Takes a voice from a recording as MiniCPM-o's <c>Token2wav.set_stream_cache</c> does (<see cref="MiniCpmoToken2WavCloning"/>) and adds it to
+    /// <see cref="Voices"/> under <paramref name="name"/> (replacing an earlier voice of that name taken from a recording). The caller serializes calls.
+    /// </summary>
+    /// <param name="name">The voice's name (not a built-in voice's).</param>
+    /// <param name="recording">The recording: the speaker alone, at most <see cref="MiniCpmoToken2WavAdapter.MaxPromptSeconds"/> s, any rate.</param>
+    /// <param name="cancellationToken">Stops between stages and the flow's steps.</param>
+    /// <exception cref="NotSupportedException">The model was imported without the S3 tokenizer and CAM++ (<see cref="SupportsCloning"/>).</exception>
+    public void CreateVoice(string name, AudioBuffer recording, CancellationToken cancellationToken = default)
+    {
+        var (tokens, xvector, mel) = Cloning().Prepare(recording, cancellationToken);
+        CreateVoice(name, tokens, xvector, mel, null, cancellationToken);
+    }
+
+    /// <summary>
+    /// Takes a voice from a recording's parts (<c>flow.setup_cache</c>) and adds it to <see cref="Voices"/>: the encoder's mean over the prompt and the prompt
+    /// pass's mel are returned (both [2P, 80], time-major). The caller serializes calls.
+    /// </summary>
+    /// <param name="name">The voice's name (not a built-in voice's).</param>
+    /// <param name="tokens">The prompt's S3 speech tokens P.</param>
+    /// <param name="xvector">The CAM++ x-vector [192].</param>
+    /// <param name="mel">The prompt mel [2P, 80] (24 kHz Matcha mel, two frames per token).</param>
+    /// <param name="noise">The flow's starting noise [2P, 80], or <see langword="null"/> for the noise source's.</param>
+    /// <param name="cancellationToken">Stops between the flow's steps.</param>
+    public (float[] Mu, float[] Mel) CreateVoice(string name, int[] tokens, float[] xvector, float[] mel, float[]? noise = null, CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(tokens);
+        if (_builtInVoices.Contains(name, StringComparer.Ordinal))
+        {
+            throw new ArgumentException($"'{name}' is a built-in token2wav voice.", nameof(name));
+        }
+
+        var cloning = _cloning ??= new MiniCpmoToken2WavCloning(_model, _layers, _upLayers, _lookahead, _blocks, _steps, _guidance);
+        noise ??= (NoiseSource ?? ((n, s) => SpeechNoise.Gaussian(n, s)))(2 * tokens.Length * MiniCpmoToken2WavGraphs.MelBins, 0);
+        var (voice, mu, promptMel) = cloning.Build(tokens, xvector, mel, noise, cancellationToken);
+        lock (_voices)
+        {
+            _voices[name] = voice;
+        }
+
+        return (mu, promptMel);
+    }
+
+    /// <summary>
+    /// <c>_prepare_prompt</c>: a recording's S3 speech tokens, CAM++ x-vector [192] and prompt mel [2P, 80] (<see cref="MiniCpmoToken2WavCloning.Prepare"/>).
+    /// The caller serializes calls.
+    /// </summary>
+    /// <param name="recording">The recording (at most <see cref="MiniCpmoToken2WavAdapter.MaxPromptSeconds"/> s).</param>
+    /// <param name="cancellationToken">Stops between stages.</param>
+    /// <exception cref="NotSupportedException">The model was imported without the S3 tokenizer and CAM++.</exception>
+    public (int[] Tokens, float[] XVector, float[] Mel) PreparePrompt(AudioBuffer recording, CancellationToken cancellationToken = default)
+        => Cloning().Prepare(recording, cancellationToken);
 
     /// <inheritdoc/>
     public async Task<AudioBuffer> DecodeAsync(CodecCodes codes, CancellationToken cancellationToken = default)
@@ -133,118 +238,97 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec
         }
     }
 
-    /// <summary>The audio of speech tokens in a voice (the caller serializes calls).</summary>
+    /// <summary>
+    /// Decodes speech tokens as they arrive, the way MiniCPM-o streams them: whenever <see cref="ChunkTokens"/> fresh tokens and the
+    /// <see cref="LookaheadTokens"/> after them are there, a chunk of audio (one second; the first chunk starts with 160 ms of silence, and each chunk
+    /// holds back its last 160 ms for the next one's cross-fade); the remaining tokens as the last chunk when the source ends. Chunks of different
+    /// streams interleave.
+    /// </summary>
+    /// <param name="tokens">The S3 speech tokens.</param>
+    /// <param name="voice">The voice.</param>
+    /// <param name="cancellationToken">Stops between chunks and the flow's steps.</param>
+    public async IAsyncEnumerable<AudioBuffer> DecodeStreamingAsync(IAsyncEnumerable<int> tokens, string voice = DefaultVoice,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(tokens);
+        var stream = OpenStream(voice);
+        var buffer = new List<int>();
+        await foreach (int token in tokens.WithCancellation(cancellationToken).ConfigureAwait(false))
+        {
+            buffer.Add(token);
+            if (buffer.Count >= ChunkTokens + _lookahead)
+            {
+                var chunk = buffer.GetRange(0, ChunkTokens + _lookahead).ToArray();
+                buffer.RemoveRange(0, ChunkTokens);
+                yield return new AudioBuffer(await RunChunkAsync(stream, chunk, false, cancellationToken).ConfigureAwait(false), SampleRate);
+            }
+        }
+
+        if (buffer.Count > 0)
+        {
+            yield return new AudioBuffer(await RunChunkAsync(stream, [.. buffer], true, cancellationToken).ConfigureAwait(false), SampleRate);
+        }
+    }
+
+    /// <summary>The audio of speech tokens in a voice, decoded as one last chunk after the voice's prompt (the caller serializes calls).</summary>
     /// <param name="tokens">The S3 speech tokens.</param>
     /// <param name="voice">The voice.</param>
     /// <param name="cancellationToken">Stops between the flow's steps.</param>
     public AudioBuffer Decode(int[] tokens, string voice = DefaultVoice, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(tokens);
         if (tokens.Length == 0)
         {
             return new AudioBuffer(Array.Empty<float>(), SampleRate);
         }
 
-        var mel = Mel(tokens, voice, null, cancellationToken);
+        return new AudioBuffer(DecodeChunk(OpenStream(voice), tokens, true, cancellationToken: cancellationToken), SampleRate);
+    }
+
+    /// <summary>Starts a stream at a voice's prompt cache (<see cref="DecodeChunk"/>).</summary>
+    /// <param name="voice">The voice.</param>
+    public MiniCpmoToken2WavStream OpenStream(string voice = DefaultVoice)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return new MiniCpmoToken2WavStream(LoadVoice(voice), _layers, _upLayers, _steps, _blocks);
+    }
+
+    /// <summary>
+    /// One <c>Token2wav.stream</c> call: decodes a chunk of a stream and returns its audio. A chunk that is not the last holds its fresh tokens and then
+    /// <see cref="LookaheadTokens"/> more (the next chunk starts with them again); its audio covers the fresh tokens, shifted by 160 ms (the first
+    /// chunk starts with 160 ms of silence, the tail goes out with the next chunk). The last chunk holds only fresh tokens and returns everything left.
+    /// The caller serializes calls.
+    /// </summary>
+    /// <param name="stream">The stream (<see cref="OpenStream"/>).</param>
+    /// <param name="tokens">The chunk's tokens.</param>
+    /// <param name="last">Whether this is the last chunk.</param>
+    /// <param name="flowNoise">The flow's starting noise [2T, 80], or <see langword="null"/> for the noise source's.</param>
+    /// <param name="sourceNoise">SineGen2's noise [(cached + 2T) · 480, 9], or <see langword="null"/> for the noise source's.</param>
+    /// <param name="cancellationToken">Stops between the flow's steps (the stream is unusable after a cancellation).</param>
+    public float[] DecodeChunk(MiniCpmoToken2WavStream stream, int[] tokens, bool last, float[]? flowNoise = null, float[]? sourceNoise = null,
+        CancellationToken cancellationToken = default)
+    {
+        var mel = MelChunk(stream, tokens, last, flowNoise, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        return new AudioBuffer(Vocode(mel, null, cancellationToken).Samples, SampleRate);
+        return VocodeChunk(stream, mel, last, sourceNoise, cancellationToken);
     }
 
-    /// <summary>The encoder's mean [2 · tokens, 80] of speech tokens after a voice's prompt, and the voice's speaker condition [80].</summary>
-    /// <param name="tokens">The speech tokens.</param>
-    /// <param name="voice">The voice.</param>
-    /// <param name="cancellationToken">Cancels the lazy compilation of the encoder on the first call.</param>
-    public (float[] Mu, float[] Speaker) Encode(int[] tokens, string voice = DefaultVoice, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(tokens);
-        if (tokens.Length is 0 or > MiniCpmoToken2WavAdapter.MaxTokens)
-        {
-            throw new ArgumentException($"Between 1 and {MiniCpmoToken2WavAdapter.MaxTokens} speech tokens are decoded at once, got {tokens.Length}.", nameof(tokens));
-        }
-
-        foreach (int token in tokens)
-        {
-            if ((uint)token >= (uint)CodebookSize)
-            {
-                throw new ArgumentOutOfRangeException(nameof(tokens), $"Speech token {token} is outside the codebook of {CodebookSize}.");
-            }
-        }
-
-        var v = LoadVoice(voice);
-        var encoder = _encoder ??= _model.CompileComponent(MiniCpmoToken2WavAdapter.EncoderRole, null, null, cancellationToken: cancellationToken);
-        int prompt = v.PromptTokens;
-        encoder.SetInput<int>(Input(encoder, MiniCpmoToken2WavGraphs.TokensInput), tokens);
-        encoder.SetInput<int>(Input(encoder, MiniCpmoToken2WavGraphs.DistancesInput), Distances(prompt, tokens.Length));
-        encoder.SetInput<int>(Input(encoder, MiniCpmoToken2WavGraphs.UpDistancesInput), Distances(2 * prompt, 2 * tokens.Length));
-        encoder.SetInput<int>(Input(encoder, MiniCpmoToken2WavGraphs.RowsInput), [.. Enumerable.Range(0, tokens.Length)]);
-        encoder.SetInput<int>(Input(encoder, MiniCpmoToken2WavGraphs.UpRowsInput), [.. Enumerable.Range(0, 2 * tokens.Length)]);
-        encoder.SetInput<float>(Input(encoder, MiniCpmoToken2WavGraphs.LookaheadCacheInput), v.ConformerConv.AsSpan(0, 2 * MiniCpmoToken2WavGraphs.Hidden));
-        encoder.SetInput<float>(Input(encoder, MiniCpmoToken2WavGraphs.UpsampleCacheInput), v.ConformerConv.AsSpan(2 * MiniCpmoToken2WavGraphs.Hidden));
-        encoder.SetInput<float>(Input(encoder, MiniCpmoToken2WavGraphs.SpeakerInput), v.Speaker);
-        for (int i = 0; i < _layers + _upLayers; i++)
-        {
-            encoder.SetInput<float>(Input(encoder, MiniCpmoToken2WavGraphs.LayerCacheInput(i)), v.LayerCache(i));
-        }
-
-        var run = new RunParameters();
-        run.Symbols[WellKnown.TokenSymbol] = tokens.Length;
-        run.Symbols[MiniCpmoToken2WavGraphs.PromptSymbol] = prompt;
-        encoder.Run(run);
-        var mu = new float[2 * tokens.Length * MiniCpmoToken2WavGraphs.MelBins];
-        var speaker = new float[MiniCpmoToken2WavGraphs.MelBins];
-        encoder.GetOutput<float>(MiniCpmoToken2WavGraphs.MuOutput, mu);
-        encoder.GetOutput<float>(MiniCpmoToken2WavGraphs.SpeakerOutput, speaker);
-        return (mu, speaker);
-    }
-
-    /// <summary>One evaluation of the flow field [frames, 80] at an Euler step over the voice's cache of that step (time-major inputs).</summary>
-    /// <param name="step">The Euler step (selects the cached prompt keys and values).</param>
-    /// <param name="conditional">The conditional evaluation (else the unconditional one: pass zero <paramref name="mu"/> and <paramref name="speaker"/>).</param>
-    /// <param name="x">The current sample.</param>
-    /// <param name="mu">The encoder's mean.</param>
-    /// <param name="speaker">The speaker condition.</param>
-    /// <param name="t">The time.</param>
-    /// <param name="voice">The voice.</param>
-    /// <param name="cancellationToken">Cancels the lazy compilation of the estimator on the first call.</param>
-    public float[] Velocity(int step, bool conditional, float[] x, float[] mu, float[] speaker, float t, string voice = DefaultVoice, CancellationToken cancellationToken = default)
-    {
-        var v = LoadVoice(voice);
-        ArgumentOutOfRangeException.ThrowIfNegative(step);
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(step, _steps);
-        var estimator = _estimator ??= _model.CompileComponent(MiniCpmoToken2WavAdapter.EstimatorRole, null, null, cancellationToken: cancellationToken);
-        int frames = x.Length / MiniCpmoToken2WavGraphs.MelBins;
-        estimator.SetInput<float>(Input(estimator, MiniCpmoToken2WavGraphs.SampleInput), x);
-        estimator.SetInput<float>(Input(estimator, MiniCpmoToken2WavGraphs.MeanInput), mu);
-        estimator.SetInput<float>(Input(estimator, MiniCpmoToken2WavGraphs.ConditionSpeakerInput), speaker);
-        estimator.SetInput<float>(Input(estimator, MiniCpmoToken2WavGraphs.CondInput), new float[x.Length]);
-        estimator.SetInput<float>(Input(estimator, MiniCpmoToken2WavGraphs.TimeInput), [t]);
-        int batch = conditional ? 0 : 1;
-        var block = new float[v.BlockCacheLength];
-        var conv = new float[4 * MiniCpmoToken2WavGraphs.Hidden];
-        for (int i = 0; i < _blocks; i++)
-        {
-            v.ReadBlockCache(batch, step, i, block, conv);
-            estimator.SetInput<float>(Input(estimator, MiniCpmoToken2WavGraphs.BlockCacheInput(i)), block);
-            estimator.SetInput<float>(Input(estimator, MiniCpmoToken2WavGraphs.BlockConvInput(i)), conv);
-        }
-
-        var run = new RunParameters();
-        run.Symbols[MiniCpmoToken2WavGraphs.FrameSymbol] = frames;
-        run.Symbols[MiniCpmoToken2WavGraphs.CacheSymbol] = v.PromptFrames;
-        estimator.Run(run);
-        var output = new float[x.Length];
-        estimator.GetOutput<float>(MiniCpmoToken2WavGraphs.VelocityOutput, output);
-        return output;
-    }
-
-    /// <summary>The mel spectrogram [2 · tokens, 80] of speech tokens in a voice, starting from the given noise (or the noise source's), time-major.</summary>
-    /// <param name="tokens">The speech tokens.</param>
-    /// <param name="voice">The voice.</param>
-    /// <param name="noise">The starting noise [2 · tokens, 80], or <see langword="null"/>.</param>
+    /// <summary>The flow's part of <see cref="DecodeChunk"/>: the chunk's mel [2T, 80], time-major; the stream's flow cache advances (and is trimmed).</summary>
+    /// <param name="stream">The stream.</param>
+    /// <param name="tokens">The chunk's tokens (with the pre-lookahead unless <paramref name="last"/>).</param>
+    /// <param name="last">Whether this is the last chunk.</param>
+    /// <param name="noise">The starting noise [2T, 80], or <see langword="null"/>.</param>
     /// <param name="cancellationToken">Stops between steps.</param>
-    public float[] Mel(int[] tokens, string voice = DefaultVoice, float[]? noise = null, CancellationToken cancellationToken = default)
+    public float[] MelChunk(MiniCpmoToken2WavStream stream, int[] tokens, bool last, float[]? noise = null, CancellationToken cancellationToken = default)
     {
-        var (mu, speaker) = Encode(tokens, voice, cancellationToken);
+        ArgumentNullException.ThrowIfNull(stream);
+        if (stream.Finished)
+        {
+            throw new InvalidOperationException("The token2wav stream already decoded its last chunk.");
+        }
+
+        var (mu, speaker) = Encode(stream, tokens, last, cancellationToken);
         var x = noise ?? (NoiseSource ?? ((n, s) => SpeechNoise.Gaussian(n, s)))(mu.Length, 0);
         if (x.Length != mu.Length)
         {
@@ -261,8 +345,8 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec
         for (int step = 1; step <= _steps; step++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var conditioned = Velocity(step - 1, true, x, mu, speaker, t, voice, cancellationToken);
-            var unconditioned = Velocity(step - 1, false, x, zeros, noSpeaker, t, voice, cancellationToken);
+            var conditioned = Velocity(stream, step - 1, true, x, mu, speaker, t, !last, cancellationToken);
+            var unconditioned = Velocity(stream, step - 1, false, x, zeros, noSpeaker, t, !last, cancellationToken);
             for (int i = 0; i < x.Length; i++)
             {
                 x[i] += dt * ((conditionalWeight * conditioned[i]) - (_guidance * unconditioned[i]));
@@ -275,8 +359,156 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec
             }
         }
 
+        stream.CompleteChunk(x.Length / MiniCpmoToken2WavGraphs.MelBins, last);
         return x;
     }
+
+    /// <summary>
+    /// HiFT's part of <see cref="DecodeChunk"/>: vocodes the stream's cached mel frames and the chunk's (the cached frames keep their source),
+    /// cross-fades the start with the held-back samples and holds back the new tail unless <paramref name="last"/>.
+    /// </summary>
+    /// <param name="stream">The stream.</param>
+    /// <param name="mel">The chunk's mel [frames, 80].</param>
+    /// <param name="last">Whether this is the last chunk (nothing is held back).</param>
+    /// <param name="noise">SineGen2's noise over the cached and the chunk's frames, or <see langword="null"/>.</param>
+    /// <param name="cancellationToken">Cancels the lazy compilation of the vocoder on the first call.</param>
+    public float[] VocodeChunk(MiniCpmoToken2WavStream stream, float[] mel, bool last, float[]? noise = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        ArgumentNullException.ThrowIfNull(mel);
+        float[] full = [.. stream.VocoderMel, .. mel];
+        var (speech, _, source) = Vocode(full, noise, stream.VocoderSource, cancellationToken);
+        int overlap = OverlapSamples;
+        var held = stream.VocoderSpeech;
+        bool first = held.Length == 0;
+        if (!first)
+        {
+            var window = _fade ??= Hamming(2 * overlap);
+            int n = Math.Min(overlap, Math.Min(held.Length, speech.Length));
+            for (int i = 0; i < n; i++)
+            {
+                speech[i] = (float)((speech[i] * window[i]) + (held[held.Length - n + i] * window[overlap + i]));
+            }
+        }
+
+        int melFrames = full.Length / MiniCpmoToken2WavGraphs.MelBins;
+        stream.SetVocoderCache(
+            full[(Math.Max(0, melFrames - VocoderOverlapFrames) * MiniCpmoToken2WavGraphs.MelBins)..],
+            source[Math.Max(0, source.Length - overlap)..],
+            speech[Math.Max(0, speech.Length - overlap)..]);
+        if (last)
+        {
+            return speech;
+        }
+
+        var kept = speech.AsSpan(0, Math.Max(0, speech.Length - overlap));
+        return first ? [.. new float[overlap], .. kept] : kept.ToArray();
+    }
+
+    /// <summary>The encoder's mean [2 · tokens, 80] of speech tokens decoded as one last chunk after a voice's prompt, and the voice's speaker condition [80].</summary>
+    /// <param name="tokens">The speech tokens.</param>
+    /// <param name="voice">The voice.</param>
+    /// <param name="cancellationToken">Cancels the lazy compilation of the encoder on the first call.</param>
+    public (float[] Mu, float[] Speaker) Encode(int[] tokens, string voice = DefaultVoice, CancellationToken cancellationToken = default)
+        => Encode(OpenStream(voice), tokens, true, cancellationToken);
+
+    /// <summary>
+    /// The encoder's mean [2T, 80] of a chunk after a stream's cache and the speaker condition [80]; a chunk that is not the last carries
+    /// <see cref="LookaheadTokens"/> more tokens after its T fresh ones, and its keys, values and convolution rows join the stream's cache.
+    /// </summary>
+    /// <param name="stream">The stream.</param>
+    /// <param name="tokens">The chunk's tokens.</param>
+    /// <param name="last">Whether this is the last chunk (zero pre-lookahead rows).</param>
+    /// <param name="cancellationToken">Cancels the lazy compilation of the encoder on the first call.</param>
+    public (float[] Mu, float[] Speaker) Encode(MiniCpmoToken2WavStream stream, int[] tokens, bool last, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        ArgumentNullException.ThrowIfNull(tokens);
+        int count = last ? tokens.Length : tokens.Length - _lookahead;
+        if (count <= 0 || count > MiniCpmoToken2WavAdapter.MaxTokens)
+        {
+            throw new ArgumentException(last
+                ? $"Between 1 and {MiniCpmoToken2WavAdapter.MaxTokens} speech tokens are decoded at once, got {tokens.Length}."
+                : $"A chunk that is not the last holds between 1 and {MiniCpmoToken2WavAdapter.MaxTokens} fresh tokens and {_lookahead} pre-lookahead tokens, got {tokens.Length} tokens.", nameof(tokens));
+        }
+
+        foreach (int token in tokens)
+        {
+            if ((uint)token >= (uint)CodebookSize)
+            {
+                throw new ArgumentOutOfRangeException(nameof(tokens), $"Speech token {token} is outside the codebook of {CodebookSize}.");
+            }
+        }
+
+        const int hidden = MiniCpmoToken2WavGraphs.Hidden;
+        var encoder = _encoder ??= _model.CompileComponent(MiniCpmoToken2WavAdapter.EncoderRole, null, null, cancellationToken: cancellationToken);
+        int prompt = stream.ConformerTokens;
+        var padded = new int[count + _lookahead];
+        tokens.CopyTo(padded, 0);
+        var mask = new float[count + _lookahead];
+        mask.AsSpan(0, last ? count : mask.Length).Fill(1f);
+        encoder.SetInput<int>(Input(encoder, MiniCpmoToken2WavGraphs.TokensInput), padded);
+        encoder.SetInput<float>(Input(encoder, MiniCpmoToken2WavGraphs.LookaheadMaskInput), mask);
+        encoder.SetInput<int>(Input(encoder, MiniCpmoToken2WavGraphs.LookaheadTailInput), [count, count + 1]);
+        encoder.SetInput<int>(Input(encoder, MiniCpmoToken2WavGraphs.UpsampleTailInput), [.. Enumerable.Range(2 * count, 4)]);
+        encoder.SetInput<int>(Input(encoder, MiniCpmoToken2WavGraphs.DistancesInput), Distances(prompt, count));
+        encoder.SetInput<int>(Input(encoder, MiniCpmoToken2WavGraphs.UpDistancesInput), Distances(2 * prompt, 2 * count));
+        encoder.SetInput<int>(Input(encoder, MiniCpmoToken2WavGraphs.RowsInput), [.. Enumerable.Range(0, count)]);
+        encoder.SetInput<int>(Input(encoder, MiniCpmoToken2WavGraphs.UpRowsInput), [.. Enumerable.Range(0, 2 * count)]);
+        encoder.SetInput<float>(Input(encoder, MiniCpmoToken2WavGraphs.LookaheadCacheInput), stream.LookaheadCache);
+        encoder.SetInput<float>(Input(encoder, MiniCpmoToken2WavGraphs.UpsampleCacheInput), stream.UpsampleCache);
+        encoder.SetInput<float>(Input(encoder, MiniCpmoToken2WavGraphs.SpeakerInput), stream.Speaker);
+        for (int i = 0; i < _layers + _upLayers; i++)
+        {
+            encoder.SetInput<float>(Input(encoder, MiniCpmoToken2WavGraphs.LayerCacheInput(i)), stream.LayerCaches[i]);
+        }
+
+        var run = new RunParameters();
+        run.Symbols[WellKnown.TokenSymbol] = count;
+        run.Symbols[MiniCpmoToken2WavGraphs.PromptSymbol] = prompt;
+        encoder.Run(run);
+        var mu = new float[2 * count * MiniCpmoToken2WavGraphs.MelBins];
+        var speaker = new float[MiniCpmoToken2WavGraphs.MelBins];
+        encoder.GetOutput<float>(MiniCpmoToken2WavGraphs.MuOutput, mu);
+        encoder.GetOutput<float>(MiniCpmoToken2WavGraphs.SpeakerOutput, speaker);
+        if (!last)
+        {
+            var lookahead = new float[2 * hidden];
+            var upsample = new float[4 * hidden];
+            encoder.GetOutput<float>(MiniCpmoToken2WavGraphs.LookaheadCacheOutput, lookahead);
+            encoder.GetOutput<float>(MiniCpmoToken2WavGraphs.UpsampleCacheOutput, upsample);
+            var layers = new float[_layers + _upLayers][];
+            for (int i = 0; i < layers.Length; i++)
+            {
+                layers[i] = new float[(i < _layers ? count : 2 * count) * MiniCpmoToken2WavGraphs.Heads * 2 * MiniCpmoToken2WavGraphs.HeadDim];
+                encoder.GetOutput<float>(MiniCpmoToken2WavGraphs.LayerCacheOutput(i), layers[i]);
+            }
+
+            stream.AppendConformer(count, lookahead, upsample, layers);
+        }
+
+        return (mu, speaker);
+    }
+
+    /// <summary>One evaluation of the flow field [frames, 80] at an Euler step over a voice's prompt cache of that step (time-major inputs).</summary>
+    /// <param name="step">The Euler step (selects the cached prompt keys and values).</param>
+    /// <param name="conditional">The conditional evaluation (else the unconditional one: pass zero <paramref name="mu"/> and <paramref name="speaker"/>).</param>
+    /// <param name="x">The current sample.</param>
+    /// <param name="mu">The encoder's mean.</param>
+    /// <param name="speaker">The speaker condition.</param>
+    /// <param name="t">The time.</param>
+    /// <param name="voice">The voice.</param>
+    /// <param name="cancellationToken">Cancels the lazy compilation of the estimator on the first call.</param>
+    public float[] Velocity(int step, bool conditional, float[] x, float[] mu, float[] speaker, float t, string voice = DefaultVoice, CancellationToken cancellationToken = default)
+        => Velocity(OpenStream(voice), step, conditional, x, mu, speaker, t, false, cancellationToken);
+
+    /// <summary>The mel spectrogram [2 · tokens, 80] of speech tokens decoded as one last chunk in a voice, starting from the given noise (or the noise source's), time-major.</summary>
+    /// <param name="tokens">The speech tokens.</param>
+    /// <param name="voice">The voice.</param>
+    /// <param name="noise">The starting noise [2 · tokens, 80], or <see langword="null"/>.</param>
+    /// <param name="cancellationToken">Stops between steps.</param>
+    public float[] Mel(int[] tokens, string voice = DefaultVoice, float[]? noise = null, CancellationToken cancellationToken = default)
+        => MelChunk(OpenStream(voice), tokens, true, noise, cancellationToken);
 
     /// <summary>HiFT's F0 per mel frame.</summary>
     /// <param name="mel">The mel frames [frames, 80].</param>
@@ -300,32 +532,8 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec
     /// <param name="cancellationToken">Cancels the lazy compilation of the vocoder on the first call.</param>
     public (float[] Samples, float[] F0) Vocode(float[] mel, float[]? noise = null, CancellationToken cancellationToken = default)
     {
-        int frames = mel.Length / MiniCpmoToken2WavGraphs.MelBins;
-        int samples = frames * _samplesPerFrame;
-        var f0 = F0(mel, cancellationToken);
-        var vocoder = _vocoder ??= _model.CompileComponent(MiniCpmoToken2WavAdapter.VocoderRole, MiniCpmoToken2WavAdapter.VocoderGraph, null, cancellationToken: cancellationToken);
-        noise ??= (NoiseSource ?? ((n, s) => SpeechNoise.Gaussian(n, s)))(samples * _harmonics, 1);
-        vocoder.SetInput<float>(Input(vocoder, ChatterboxVocoderGraph.MelInput), mel);
-        vocoder.SetInput<float>(Input(vocoder, ChatterboxVocoderGraph.SinesInput), Sines(f0, _samplesPerFrame, _harmonics, SampleRate));
-        vocoder.SetInput<float>(Input(vocoder, ChatterboxVocoderGraph.NoiseInput), noise);
-        var run = new RunParameters();
-        run.Symbols[WellKnown.TokenSymbol] = frames;
-        vocoder.Run(run);
-        int stftFrames = (samples / _hop) + 1;
-        var spectrum = new float[stftFrames * _fftSize];
-        vocoder.GetOutput<float>(ChatterboxVocoderGraph.FramesOutput, spectrum);
-        var audio = OverlapAdd.Synthesize(spectrum, stftFrames, _fftSize, _hop, Window.Hann(_fftSize), _fftSize / 2);
-        if (audio.Length > samples)
-        {
-            audio = audio[..samples];
-        }
-
-        for (int i = 0; i < audio.Length; i++)
-        {
-            audio[i] = Math.Clamp(audio[i], -0.99f, 0.99f);
-        }
-
-        return (audio, f0);
+        var (samples, f0, _) = Vocode(mel, noise, [], cancellationToken);
+        return (samples, f0);
     }
 
     /// <summary>
@@ -386,11 +594,12 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec
         _estimator?.Dispose();
         _f0?.Dispose();
         _vocoder?.Dispose();
+        _cloning?.Dispose();
         _gate.Dispose();
     }
 
     // The cosine schedule 1 − cos(linspace(0, 1, n + 1) · π / 2) in float32.
-    private static float[] TimeSpan(int steps)
+    internal static float[] TimeSpan(int steps)
     {
         var span = new float[steps + 1];
         for (int i = 0; i <= steps; i++)
@@ -402,8 +611,20 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec
         return span;
     }
 
+    // numpy's hamming(n): 0.54 − 0.46 · cos(2πi / (n − 1)), in double as the reference's float64 window.
+    private static double[] Hamming(int n)
+    {
+        var window = new double[n];
+        for (int i = 0; i < n; i++)
+        {
+            window[i] = 0.54 - (0.46 * Math.Cos(2 * Math.PI * i / (n - 1)));
+        }
+
+        return window;
+    }
+
     // The distance table of a relative-position attention whose T queries sit after P cached keys: row r holds P + (P + T) − 1 − r.
-    private static int[] Distances(int prompt, int count)
+    internal static int[] Distances(int prompt, int count)
     {
         int keys = prompt + count;
         var distances = new int[(2 * keys) - 1];
@@ -417,111 +638,142 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec
 
     private static Value Input(CompiledModel compiled, string name) => compiled.Graph.Inputs.First(v => v.Input!.Name == name);
 
-    private Voice LoadVoice(string name)
+    // One estimator evaluation over a stream's cache of the step; with `collect` the chunk's keys, values and convolution rows join the cache.
+    private float[] Velocity(MiniCpmoToken2WavStream stream, int step, bool conditional, float[] x, float[] mu, float[] speaker, float t, bool collect,
+        CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(step);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(step, _steps);
+        var estimator = _estimator ??= _model.CompileComponent(MiniCpmoToken2WavAdapter.EstimatorRole, null, null, cancellationToken: cancellationToken);
+        int frames = x.Length / MiniCpmoToken2WavGraphs.MelBins;
+        estimator.SetInput<float>(Input(estimator, MiniCpmoToken2WavGraphs.SampleInput), x);
+        estimator.SetInput<float>(Input(estimator, MiniCpmoToken2WavGraphs.MeanInput), mu);
+        estimator.SetInput<float>(Input(estimator, MiniCpmoToken2WavGraphs.ConditionSpeakerInput), speaker);
+        estimator.SetInput<float>(Input(estimator, MiniCpmoToken2WavGraphs.CondInput), new float[x.Length]);
+        estimator.SetInput<float>(Input(estimator, MiniCpmoToken2WavGraphs.TimeInput), [t]);
+        estimator.SetInput<int>(Input(estimator, MiniCpmoToken2WavGraphs.ConvTailInput), [frames, frames + 1]);
+        int batch = conditional ? 0 : 1;
+        var cached = new float[_blocks][];
+        for (int i = 0; i < _blocks; i++)
+        {
+            var (kv, conv) = stream.BlockCache(batch, step, i);
+            cached[i] = kv;
+            estimator.SetInput<float>(Input(estimator, MiniCpmoToken2WavGraphs.BlockCacheInput(i)), kv);
+            estimator.SetInput<float>(Input(estimator, MiniCpmoToken2WavGraphs.BlockConvInput(i)), conv);
+        }
+
+        var run = new RunParameters();
+        run.Symbols[MiniCpmoToken2WavGraphs.FrameSymbol] = frames;
+        run.Symbols[MiniCpmoToken2WavGraphs.CacheSymbol] = stream.EstimatorFrames;
+        estimator.Run(run);
+        var output = new float[x.Length];
+        estimator.GetOutput<float>(MiniCpmoToken2WavGraphs.VelocityOutput, output);
+        if (collect)
+        {
+            for (int i = 0; i < _blocks; i++)
+            {
+                var kv = new float[frames * MiniCpmoToken2WavGraphs.Heads * 2 * MiniCpmoToken2WavGraphs.HeadDim];
+                var conv = new float[4 * MiniCpmoToken2WavGraphs.Hidden];
+                estimator.GetOutput<float>(MiniCpmoToken2WavGraphs.BlockCacheOutput(i), kv);
+                estimator.GetOutput<float>(MiniCpmoToken2WavGraphs.BlockConvOutput(i), conv);
+                stream.AppendBlock(batch, step, i, cached[i], kv, conv);
+            }
+        }
+
+        return output;
+    }
+
+    // HiFT over [frames, 80] with the first samples' source taken from `sourceCache`: the clamped waveform, the F0 per frame and the merged source.
+    private (float[] Samples, float[] F0, float[] Source) Vocode(float[] mel, float[]? noise, float[] sourceCache, CancellationToken cancellationToken)
+    {
+        int frames = mel.Length / MiniCpmoToken2WavGraphs.MelBins;
+        int samples = frames * _samplesPerFrame;
+        var f0 = F0(mel, cancellationToken);
+        var vocoder = _vocoder ??= _model.CompileComponent(MiniCpmoToken2WavAdapter.VocoderRole, MiniCpmoToken2WavAdapter.VocoderGraph, null, cancellationToken: cancellationToken);
+        noise ??= (NoiseSource ?? ((n, s) => SpeechNoise.Gaussian(n, s)))(samples * _harmonics, 1);
+        if (noise.Length != samples * _harmonics)
+        {
+            throw new ArgumentException($"The source noise has {noise.Length} values, {samples * _harmonics} are needed.", nameof(noise));
+        }
+
+        int cachedSamples = Math.Min(sourceCache.Length, samples);
+        var cache = new float[samples];
+        var keep = new float[samples];
+        sourceCache.AsSpan(0, cachedSamples).CopyTo(cache);
+        keep.AsSpan(cachedSamples).Fill(1f);
+        vocoder.SetInput<float>(Input(vocoder, ChatterboxVocoderGraph.MelInput), mel);
+        vocoder.SetInput<float>(Input(vocoder, ChatterboxVocoderGraph.SinesInput), Sines(f0, _samplesPerFrame, _harmonics, SampleRate));
+        vocoder.SetInput<float>(Input(vocoder, ChatterboxVocoderGraph.NoiseInput), noise);
+        vocoder.SetInput<float>(Input(vocoder, ChatterboxVocoderGraph.SourceCacheInput), cache);
+        vocoder.SetInput<float>(Input(vocoder, ChatterboxVocoderGraph.SourceKeepInput), keep);
+        var run = new RunParameters();
+        run.Symbols[WellKnown.TokenSymbol] = frames;
+        vocoder.Run(run);
+        int stftFrames = (samples / _hop) + 1;
+        var spectrum = new float[stftFrames * _fftSize];
+        vocoder.GetOutput<float>(ChatterboxVocoderGraph.FramesOutput, spectrum);
+        var source = new float[samples];
+        vocoder.GetOutput<float>(ChatterboxVocoderGraph.SourceOutput, source);
+        var audio = OverlapAdd.Synthesize(spectrum, stftFrames, _fftSize, _hop, Window.Hann(_fftSize), _fftSize / 2);
+        if (audio.Length > samples)
+        {
+            audio = audio[..samples];
+        }
+
+        for (int i = 0; i < audio.Length; i++)
+        {
+            audio[i] = Math.Clamp(audio[i], -0.99f, 0.99f);
+        }
+
+        return (audio, f0, source);
+    }
+
+    private async Task<float[]> RunChunkAsync(MiniCpmoToken2WavStream stream, int[] tokens, bool last, CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await Task.Run(() => DecodeChunk(stream, tokens, last, cancellationToken: cancellationToken), cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>A voice's prompt cache (built-in voices are read on first use).</summary>
+    /// <param name="name">The voice.</param>
+    internal MiniCpmoToken2WavVoice VoiceCache(string name) => LoadVoice(name);
+
+    // The cloning path, or NotSupportedException when the model lacks the S3 tokenizer and CAM++.
+    private MiniCpmoToken2WavCloning Cloning()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!SupportsCloning)
+        {
+            throw new NotSupportedException("This token2wav model was imported without speech_tokenizer_v2_25hz.onnx and campplus.onnx (openbmb/MiniCPM-o-4_5's assets/token2wav, beside the GGUF set or in a sibling token2wav/ folder), so it cannot encode audio or take a voice from a recording.");
+        }
+
+        return _cloning ??= new MiniCpmoToken2WavCloning(_model, _layers, _upLayers, _lookahead, _blocks, _steps, _guidance);
+    }
+
+    private MiniCpmoToken2WavVoice LoadVoice(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
         lock (_voices)
         {
             if (!_voices.TryGetValue(name, out var voice))
             {
-                if (!Voices.Contains(name))
+                if (!_builtInVoices.Contains(name, StringComparer.Ordinal))
                 {
                     throw new ArgumentException($"Unknown token2wav voice '{name}'; the model has {string.Join(", ", Voices)}.", nameof(name));
                 }
 
-                voice = new Voice(_model, $"{MiniCpmoToken2WavAdapter.VoicePrefix}{name}/", _layers, _upLayers, _blocks, _steps);
+                voice = new MiniCpmoToken2WavVoice(_model, $"{MiniCpmoToken2WavAdapter.VoicePrefix}{name}/", _layers, _upLayers, _blocks, _steps);
                 _voices[name] = voice;
             }
 
             return voice;
-        }
-    }
-
-    /// <summary>A voice's prompt cache: the small parts read once, the estimator's keys and values read per evaluation from the attachment.</summary>
-    private sealed class Voice
-    {
-        private readonly IWeightSource _estimatorKv;
-        private readonly float[] _estimatorConv;
-        private readonly float[][] _layerCaches;
-        private readonly int _blocks;
-        private readonly int _steps;
-        private float[]? _scratch;
-
-        public Voice(TaskModel model, string prefix, int layers, int upLayers, int blocks, int steps)
-        {
-            const int heads = MiniCpmoToken2WavGraphs.Heads;
-            const int width = 2 * MiniCpmoToken2WavGraphs.HeadDim;
-            _blocks = blocks;
-            _steps = steps;
-            var component = model.Description.Component(MiniCpmoToken2WavAdapter.VocoderRole);
-            IWeightSource Source(string part) => model.Definition.Attachments[component.Attachments[prefix + part]];
-            Speaker = Floats(Source(MiniCpmoToken2WavAdapter.SpeakerPart));
-            ConformerConv = Floats(Source(MiniCpmoToken2WavAdapter.ConformerConvPart));
-            _estimatorConv = Floats(Source(MiniCpmoToken2WavAdapter.EstimatorConvPart));
-            var kv = Floats(Source(MiniCpmoToken2WavAdapter.ConformerKvPart));
-            int doubled = kv.Length / ((layers + upLayers) * heads * width);
-            PromptTokens = doubled / 2;
-            _layerCaches = new float[layers + upLayers][];
-            for (int l = 0; l < _layerCaches.Length; l++)
-            {
-                // Token-rate layers hold their P rows twice ([cache, cache]); the frame-rate layers hold 2P rows.
-                int rows = l < layers ? PromptTokens : doubled;
-                var cache = new float[heads * rows * width];
-                for (int h = 0; h < heads; h++)
-                {
-                    for (int r = 0; r < rows; r++)
-                    {
-                        kv.AsSpan((((((l * heads) + h) * doubled) + r) * width), width).CopyTo(cache.AsSpan(((r * heads) + h) * width));
-                    }
-                }
-
-                _layerCaches[l] = cache;
-            }
-
-            _estimatorKv = Source(MiniCpmoToken2WavAdapter.EstimatorKvPart);
-            PromptFrames = (int)(_estimatorKv.ByteLength / sizeof(float) / (2L * steps * blocks * heads * width));
-            if (PromptFrames != 2 * PromptTokens || _estimatorConv.Length != 2 * steps * blocks * 2 * 2 * MiniCpmoToken2WavGraphs.Hidden)
-            {
-                throw new InvalidDataException($"The token2wav voice '{prefix}' does not fit the model: {PromptTokens} prompt tokens, {PromptFrames} cached frames for {steps} steps of {blocks} blocks.");
-            }
-        }
-
-        public float[] Speaker { get; }
-
-        public float[] ConformerConv { get; }
-
-        public int PromptTokens { get; }
-
-        public int PromptFrames { get; }
-
-        public int BlockCacheLength => MiniCpmoToken2WavGraphs.Heads * PromptFrames * 2 * MiniCpmoToken2WavGraphs.HeadDim;
-
-        public float[] LayerCache(int layer) => _layerCaches[layer];
-
-        /// <summary>Reads the keys | values [C, heads, 128] (stored [heads, C, 128]) and the convolution rows [2, 1024] of a block at a step for the conditional (0) or unconditional (1) evaluation.</summary>
-        public void ReadBlockCache(int batch, int step, int block, float[] kv, float[] conv)
-        {
-            const int heads = MiniCpmoToken2WavGraphs.Heads;
-            const int width = 2 * MiniCpmoToken2WavGraphs.HeadDim;
-            long index = (((long)batch * _steps) + step) * _blocks + block;
-            var stored = _scratch ??= new float[kv.Length];
-            _estimatorKv.Read(index * kv.Length * sizeof(float), MemoryMarshal.AsBytes(stored.AsSpan()));
-            for (int h = 0; h < heads; h++)
-            {
-                for (int r = 0; r < PromptFrames; r++)
-                {
-                    stored.AsSpan(((h * PromptFrames) + r) * width, width).CopyTo(kv.AsSpan(((r * heads) + h) * width));
-                }
-            }
-
-            _estimatorConv.AsSpan((int)(index * conv.Length), conv.Length).CopyTo(conv);
-        }
-
-        private static float[] Floats(IWeightSource source)
-        {
-            var values = new float[source.ByteLength / sizeof(float)];
-            source.Read(0, MemoryMarshal.AsBytes(values.AsSpan()));
-            return values;
         }
     }
 }

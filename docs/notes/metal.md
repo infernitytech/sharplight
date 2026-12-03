@@ -48,6 +48,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   is a no-op there) and keeps freed memory in the footprint until system pressure; only `MallocSpaceEfficient=1` in the process environment at start
   returns it (prepare footprint 550 → 25 MiB). Metal frees unloaded GPU memory asynchronously (seconds): measure idle footprints after a settle
   (`SHARPLIGHT_SMOKE_SETTLE_MS`; `SHARPLIGHT_SMOKE_SMAPS` dumps zones / VM tags on macOS, `vmmap` hangs for the agent account).
+  Studio and the CLI's `serve` / `run` / `segment-worker` relaunch themselves with `MallocSpaceEfficient=1` when neither malloc variable is set
+  (#902, `apps/Shared/SpaceEfficientMalloc.cs`, `LSEnvironment` in packaging/macos/Info.plist); A/B measurements of those commands need
+  `MallocSpaceEfficient=0` for the default allocator. Another process's footprint: `proc_pid_rusage(pid, RUSAGE_INFO_V2).ri_phys_footprint`.
 
 - Metal causal prompt attention (#656, docs/macos.md "Causal flash attention on 8x8 fragments", benchmarks §295): `fm` in attention.slang
   (`GraphLowerer.Frag8Flash`, 8x8 simdgroup matrices within 32 KiB, head sizes up to 512); `fa` needs 48 KiB from head size 256. MSL constructs
@@ -64,7 +67,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   groupshared arrays to such helpers as parameters (`&(*($0))[0]`), never by name. `SHARPLIGHT_GEMM_TM=0` / `SHARPLIGHT_MTL_TENSOR_OPS=0|1`.
   The M6 reports `MTLGPUFamilyApple11`.
   `moe_gemm_cm` on tensor operations (#855, `MOE_TM`, benchmarks §337): 32-item tiles on 4 SIMD-groups, 64-item tiles on 8 (the routing's
-  usual tile choice; the simdgroup form keeps 32 only). The store scatters the destination cooperative tensor by element coordinates
+  usual tile choice). The simdgroup form (#892, benchmarks §339) stages contiguous 8x8 fragments (`MOE_LAYOUT 2`) and runs 32 x 128 or, from
+  160 items per expert, 64 x 64 tiles on 4 SIMD-groups (16 accumulators each; `CoopMoeLayout`, `SmallFragmentMoeTile`). The store scatters the destination cooperative tensor by element coordinates
   (`is_valid_element` / `get_multidimensional_index`; there is no `get_mask` despite the MPP header comment). MSL compile errors of a rejected
   kernel are cut to their first line in the fallback notice: compile the `SHARPLIGHT_DUMP_KERNELS` `.metal` file with a few lines of Swift
   (`MTLDevice.makeLibrary(source:options:)`, language 4.0) to see them all; the CommandLineTools have no `metal` compiler.

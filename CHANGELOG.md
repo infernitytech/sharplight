@@ -10,9 +10,57 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
-NVFP4 MoE experts on CUDA (#1107, docs/benchmarks.md section 339): the down projection (with the router weights or expert bias rows in its
+<<<<<<< HEAD
+NVFP4 MoE experts on CUDA (#1107, docs/benchmarks.md section 344): the down projection (with the router weights or expert bias rows in its
   store) runs on the grouped FP4 GEMM instead of the dequantizing `gemm_cm2`, and prompt batches use 128-row routing tiles.
   Qwen3-30B-A3B-NVFP4 on an RTX PRO 6000: 2,048-row prompt step 70.9 → 43.3 ms, prefill 1.07-1.11x of vLLM's CUTLASS backend (was 0.68-0.85x).
+=======
+Speech usage (#1038, docs/serving-multitenant.md "Usage and metrics"): `SharplightUsage.InputAudioSeconds` / `OutputAudioSeconds` report the audio of
+  speech requests (transcriptions and translations: the upload; `/v1/audio/speech` and spoken chat answers: the generated speech; conversations: the
+  recording in and the reply out; the live transcription / conversation WebSockets when the socket ends), also as the `sharplight.server.audio` counter.
+  An accepted WebSocket reports status 200 instead of the HTTP/1.1 upgrade's 101.
+
+OpenAI Responses API (#1007, docs/api-overview.md "OpenAI Responses API"): `POST /v1/responses` over the chat engine, non-streaming and
+  streaming (`response.*` events), `input` as text or items (messages, reasoning, `function_call`, `function_call_output`), function tools,
+  `text.format`, `reasoning.effort`; stateless (`previous_response_id` refused). Studio's *Coding tools* now configures Codex CLI with
+  `wire_api = "responses"`, and the Server page lists the endpoint.
+
+macOS: Sharplight Studio and the CLI's `serve`, `run` and `segment-worker` start with `MallocSpaceEfficient=1` (#902, docs/macos.md "Freed
+  memory and MallocSpaceEfficient"): `LSEnvironment` in the app bundle, otherwise the process relaunches itself with the variable. Memory freed
+  by Metal kernel compilation goes back to macOS: a served model that compiled its kernels sits 400-500 MiB lower, loaded and unloaded.
+  `MallocSpaceEfficient=0` keeps the old behavior.
+
+GLiNER batching (#1015, docs/model-support.md section 44): `IEntityExtractor.ExtractAsync` packs the word windows of all texts into shared
+  passes of `extract_entities` (the BiLSTM runs per packed sequence; the `Lstm` op takes optional sequence spans on CPU and GPUs); ~4x the texts/s
+  of one window per pass for short texts on a CPU. `WellKnown.EntitySpanSymbol` is replaced by `EntityGroupSymbol` / `EntityGroupRows`.
+
+MiniCPM-o 2.6 speech decoder (#995, docs/model-support.md section 12.7): the checkpoint's `tts.*` tensors (ChatTTS decoder: Llama, four codebooks,
+  DVAE) with the release's Vocos import from their own folder (`tools/fetch_minicpmo26_tts.py`) as `minicpmo_chattts`; `MiniCpmoChatTts` turns the
+  ChatTTS-tokenized text and the LLM's hidden state at `<|spk|>` into 24 kHz audio (greedy codes, mel and audio equal to openbmb's remote code). HF
+  WordPiece tokenizers keep added tokens whose ids lie past the vocabulary. Not yet wired into chat speech output (#1162).
+
+Activation estimate (#1153, docs/hardware.md "Activations and states are not split"): `ModelFootprint.ActivationBytes` (`EstimateFootprint`,
+  fits, automatic rows per pass) counts the liveness-packed arena the GPU lowerings allocate (1.1-1.25x it on Vulkan / Metal / CUDA profiles)
+  instead of four largest outputs, and the automatic rows per pass count one logits row per slot. Phones and other 1 GiB-allocation devices get
+  2048 automatic rows per pass instead of 512, and the rows-per-pass choice no longer counts GiBs of logits that no decoder allocates
+  (Gemma 3 1B at 2048 rows: 8.3 GiB of estimated activations against a 207 MiB arena).
+
+`ImageInput` → `RgbImage` (#1092, API review area 13): the RGB image type of the task layer is also the type of results, so it is named
+  for what it is; `PlanarImage`'s converters are `RgbImage.FromPlanar` / `ToPlanar` (docs/migration.md "0.5 → 0.6").
+
+MiniCPM-o 4.5 token2wav voices from a recording (#994, docs/model-support.md section 12.5): with openbmb's `speech_tokenizer_v2_25hz.onnx` and
+  `campplus.onnx` beside the token2wav GGUF set (or in a sibling `token2wav/`), the model takes a voice from up to 30 s of audio the way
+  `Token2wav.set_stream_cache` does (S3 tokens, CAM++ x-vector, prompt mel, the flow's prompt pass filling the conformer and estimator caches), and
+  `EncodeAsync` returns a recording's S3 tokens. The cache matches minicpmo-utils 1.0.7 to float32 precision.
+
+MiniCPM-o 4.5 TTS token generator (#992, docs/model-support.md section 12.6): openbmb's `tts/MiniCPM-o-4_5-tts-F16.gguf` imports as
+  `minicpmo_tts`; `MiniCpmoTts` turns the LLM's tokens and final hidden states into S3 speech tokens for MiniCPM-o's token2wav (greedy tokens equal
+  to openbmb's remote code). Not yet wired into chat speech output.
+
+Inpainting ControlNets in front ends (#986): `ImageGenerationCapabilities.SupportsInpaintingControl` says that the loaded ControlNet takes
+  the request's image + mask instead of a control image (SD3's alimama-creative/SD3-Controlnet-Inpainting); Studio's Image page then hides the
+  control image and runs the ControlNet on the input image and mask, its control scale and step range sent as one condition repeating the image.
+>>>>>>> origin/main
 
 Span scoring over HTTP (#1115, docs/api-overview.md section 5): `POST /v1/score/spans` serves decision models (`ISpanScorer`: Clef, vLLM
   Decision 2.0) registered with `services.AddSharplightSpanScorer(scorer, name)` or hosted as `span-scoring` task models; a prompt is a list of

@@ -487,7 +487,7 @@ Anthropic endpoints switched on or off separately.
 
   | Model kind | Endpoint |
   |---|---|
-  | Text generation | `/v1/chat/completions`, `/v1/completions` (OpenAI), `/v1/messages`, `/v1/messages/count_tokens` (Anthropic) |
+  | Text generation | `/v1/chat/completions`, `/v1/responses`, `/v1/completions` (OpenAI), `/v1/messages`, `/v1/messages/count_tokens` (Anthropic) |
   | Speech to text | `POST /v1/audio/transcriptions`, `POST /v1/audio/translations` (multipart WAV upload, `json`, `text`, `srt`, `vtt` or `verbose_json`) |
   | Text to speech | `POST /v1/audio/speech` (`{"model", "input", "voice", "speed", "instructions", "response_format"}`; `instructions` describes the voice or the style for models that take one (VoxCPM2, OmniVoice, CosyVoice 3); `wav`, or `pcm` streamed while it is generated) |
   | Speech to speech | `/v1/audio/conversation` (Moshi: `POST` a WAV, the reply as JSON with text, words and base64 WAV or as `wav`; `GET` with a WebSocket for a live conversation, see docs/api-overview.md) |
@@ -573,7 +573,7 @@ compilation-cache options), *Engine* (load defaults, residency, device features)
   | Tool | File edited | What is set |
   |---|---|---|
   | Claude Code | `~/.claude/settings.json` (`$CLAUDE_CONFIG_DIR`) | `env`: `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` (the server's key, or a placeholder), `ANTHROPIC_MODEL` and the opus / sonnet / haiku / small-fast / subagent model variables; an `ANTHROPIC_API_KEY` there is removed while connected |
-  | Codex CLI | `~/.codex/config.toml` (`$CODEX_HOME`) | `model`, `model_provider = "sharplight-studio"` and `[model_providers.sharplight-studio]` (`base_url` …`/v1`, `wire_api = "chat"`, an `Authorization` header when the server has a key) |
+  | Codex CLI | `~/.codex/config.toml` (`$CODEX_HOME`) | `model`, `model_provider = "sharplight-studio"` and `[model_providers.sharplight-studio]` (`base_url` …`/v1`, `wire_api = "responses"` (the Responses API, `/v1/responses`), an `Authorization` header when the server has a key) |
   | OpenCode | `~/.config/opencode/opencode.json` (`$XDG_CONFIG_HOME`) | `model = "sharplight-studio/<id>"` and `provider.sharplight-studio` (`@ai-sdk/openai-compatible`) |
 
   Only those keys are touched; everything else in the files stays (TOML is edited line by line; JSON files with comments are refused).
@@ -776,7 +776,7 @@ without its second text encoder, fails on load naming what is missing; a `.slm` 
 
 ![Image](images/studio/studio-image.png)
 
-*ControlNet* (#722). SD 1.x / 2.x / XL and FLUX.1 models take a ControlNet, which steers the picture by a control image (an edge map,
+*ControlNet* (#722). SD 1.x / 2.x / XL, SD3 and FLUX.1 models take a ControlNet, which steers the picture by a control image (an edge map,
 depth map, pose skeleton, ... as the ControlNet was trained on). The library recognizes ControlNets as add-ons (kind `controlnet`, not
 runnable on their own, like LoRAs): diffusers `ControlNetModel` / `FluxControlNetModel` folders (`config.json` naming a ControlNet class),
 `.safetensors` files by their tensor names (diffusers `controlnet_cond_embedding.*` + `controlnet_mid_block.*`, the original
@@ -795,6 +795,10 @@ A steered image's gallery sidecar records the ControlNet (`GalleryEntry.ControlN
 (`ControlNet 0: "Model: canny, Weight: 0.7, Guidance Start: 0, Guidance End: 0.5"`). *Reuse settings* chooses that ControlNet again
 (*Apply* reloads when the model has another one) and puts the stored control image back; a missing ControlNet or control image is named
 in the notice, and an image made without a control image clears it.
+An inpainting ControlNet (`ImageGenerationCapabilities.SupportsInpaintingControl`: SD3's alimama-creative/SD3-Controlnet-Inpainting; #986) takes
+no control image: the page hides that input, says so in a caption and changes the *Mask* hint; choosing an *Input image* and a *Mask*
+runs the ControlNet on them (the run starts from noise, so *Strength* is hidden, and *Control scale* / *start* / *end* show). Its
+gallery sidecar records the ControlNet without a control image, and *Reuse settings* clears the control image without a notice.
 
 *Viewer.* The result is shown in a zoom and pan viewer (`ImageViewer`, shared control `ZoomPanView`): the mouse wheel and a pinch
 zoom around the pointer, dragging pans, a double click toggles fit and 100 %, the buttons give zoom out, zoom in, Fit and 100 %,

@@ -7,7 +7,7 @@ namespace Sharplight.ImageGeneration;
 /// scale, step range and, for union ControlNets, control mode.
 /// </summary>
 /// <param name="Image">The control image (a canny edge map, depth map, pose skeleton, ... as the ControlNet was trained on), resized to the output size.</param>
-public sealed record ControlCondition(ImageInput Image)
+public sealed record ControlCondition(RgbImage Image)
 {
     /// <summary>
     /// How strongly this condition steers the denoiser (the scale of its residuals, diffusers' <c>controlnet_conditioning_scale</c> entry), or

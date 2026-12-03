@@ -80,7 +80,7 @@ foreach (var mode in modes)
     }
 }
 
-ImageInput Image(int i)
+RgbImage Image(int i)
 {
     if (baseImage is not null)
     {
@@ -102,10 +102,10 @@ ImageInput Image(int i)
         }
     }
 
-    return new ImageInput(Side, Side, rgb);
+    return new RgbImage(Side, Side, rgb);
 }
 
-static ImageInput Shift(ImageInput image, int by)
+static RgbImage Shift(RgbImage image, int by)
 {
     var rgb = new byte[image.Rgb.Length];
     for (int k = 0; k < rgb.Length; k++)
@@ -113,7 +113,7 @@ static ImageInput Shift(ImageInput image, int by)
         rgb[k] = (byte)(image.Rgb.Span[k] ^ (by * 37));
     }
 
-    return new ImageInput(image.Width, image.Height, rgb);
+    return new RgbImage(image.Width, image.Height, rgb);
 }
 
 void RunSingle()

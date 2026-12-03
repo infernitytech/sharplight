@@ -184,6 +184,75 @@ public sealed class ControlNetTests
     }
 
     [Fact]
+    public async Task ImagePage_WithAnInpaintingControlNet_HidesTheControlImage_AndRunsTheImageAndMask()
+    {
+        using var services = new TestServices();
+        string inpaint = Directory.CreateDirectory(Path.Combine(services.Directory, "sd3-inpaint")).FullName;
+        var generator = new FakeImageGenerator
+        {
+            Capabilities = new ImageGenerationCapabilities
+            {
+                SupportsClassifierFreeGuidance = true,
+                SupportsControl = true,
+                ControlNets = 1,
+                SupportsInpaintingControl = true,
+            },
+        };
+        var model = new FakeModel("sd3-tiny") { Kind = ModelKinds.ImageGeneration, Auxiliary = [(AuxiliaryRoles.ControlNet, inpaint)] };
+        model.Clients[typeof(IImageGenerator)] = generator;
+        services.Runtime.Add(model);
+        var page = new ImagePageViewModel(services.Services, new FakeNavigator());
+        await page.ActivateAsync();
+        await page.ModelDefaults;
+        var store = new ImageGalleryStore(services.Services.Pages.GenerationsDirectory("images"));
+
+        Assert.True(page.SupportsControlNet);
+        Assert.True(page.InpaintingControlNet);
+        Assert.False(page.ShowControlImage);
+        Assert.True(page.ShowImageToImage);
+        Assert.Contains("inpainting ControlNet", page.Mask.Hint, StringComparison.Ordinal);
+        Assert.False(page.UsesControlNet);
+        Assert.False(page.Panel.Parameters.Single(parameter => parameter.Key == "controlScale").IsVisibleNow);
+
+        // A control image (left over from another model) is never sent to an inpainting ControlNet.
+        page.ControlImage.Set(FakeImageGenerator.Gradient(48, 32, 5), "edges.png");
+        Assert.False(page.UsesControlImage);
+
+        // The input image alone is image to image; with the mask the ControlNet inpaints: its scale / range show, the strength does not.
+        page.Source.Set(FakeImageGenerator.Gradient(64, 64, 1), "photo.png");
+        Assert.False(page.UsesInpaintingControlNet);
+        Assert.True(page.Panel.Parameters.Single(parameter => parameter.Key == "strength").IsVisibleNow);
+        page.Mask.Set(FakeImageGenerator.Gradient(64, 64, 2), "mask.png");
+        Assert.True(page.UsesInpaintingControlNet);
+        Assert.True(page.UsesControlNet);
+        Assert.True(page.Panel.Parameters.Single(parameter => parameter.Key == "controlScale").IsVisibleNow);
+        Assert.False(page.Panel.Parameters.Single(parameter => parameter.Key == "strength").IsVisibleNow);
+        page.Panel.Parameters.OfType<NumberParameterViewModel>().Single(parameter => parameter.Key == "controlScale").Value = 0.9;
+
+        page.Prompt = "a lighthouse";
+        page.Panel.Parameters.OfType<TextParameterViewModel>().Single(parameter => parameter.Key == "seed").Value = "3";
+        page.RunCommand.Execute(null);
+        await page.Queue.Items.Last().Completion.WaitAsync(TestContext.Current.CancellationToken);
+        var (request, _) = generator.Requests.Last();
+        Assert.Same(page.Source.Image, request.Image);
+        Assert.Same(page.Mask.Image, request.Mask);
+        // One condition repeating the request's image (the same instance) carries the ControlNet's scale; no stray control image is sent.
+        var condition = Assert.Single(request.Controls!);
+        Assert.Same(request.Image, condition.Image);
+        Assert.Equal(0.9f, condition.Scale!.Value, 3);
+        Assert.Contains("controlnet: sd3-inpaint @ 0.9", page.ResultSummary, StringComparison.Ordinal);
+
+        // The gallery records the ControlNet without a control image; reusing the entry clears the control image without a notice.
+        var stored = store.Load(TestContext.Current.CancellationToken).Single();
+        Assert.Equal(inpaint, stored.ControlNet);
+        Assert.Equal("", stored.ControlImage);
+        Assert.Equal("", stored.ControlImageName);
+        page.Generations.ReuseSettingsCommand.Execute(page.Generations.Visible.Single(candidate => candidate.Entry.Id == stored.Id));
+        Assert.False(page.ControlImage.HasImage);
+        Assert.DoesNotContain("control image", page.Notice, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ImagePage_RecordsTheControlNetAndControlImageInTheSidecar_AndReusesThem()
     {
         using var services = new TestServices();
@@ -294,7 +363,7 @@ public sealed class ControlNetTests
             }
         }
 
-        byte[] edges = CannyEdges.Detect(new ImageInput(32, 32, rgb)).Rgb.ToArray();
+        byte[] edges = CannyEdges.Detect(new RgbImage(32, 32, rgb)).Rgb.ToArray();
         bool At(int x, int y) => edges[3 * (y * 32 + x)] == 255;
         Assert.True(Enumerable.Range(10, 12).All(y => At(7, y) || At(8, y)), "left side");
         Assert.False(At(16, 16), "inside");

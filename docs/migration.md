@@ -50,6 +50,16 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
   an ONNX graph no longer installs one, and a hand-built provider that runs such graphs gets one explicitly
   (`new CpuProvider(options, new OnnxImageDecoder())`); without one the CPU provider rejects the op. Code that used `Sharplight.ImageCodecs`
   only through `Sharplight.Cpu` references the package itself.
+- **`Sharplight.Hosting` and `Sharplight.AspNetCore` no longer depend on image codecs** (#1055): Hosting dropped StbImageSharp and
+  AspNetCore dropped `Sharplight.ImageCodecs`, so a text-only host (Core + Hosting / AspNetCore + an importer + a provider) ships no
+  image codecs. Image inputs decode through the registered `Sharplight.Runtime.IImageDecoder`, which `services.AddImageCodecs()`
+  (`Sharplight.ImageCodecs`, implementation `ImageCodecDecoder`) registers; `services.AddSharplight()` calls it (and `AddOnnxImporter()`
+  registers `OnnxImageDecoder` over the same codecs). Hosts built from the individual packages that serve image inputs add
+  `services.AddImageCodecs()` (with `AddSharplightServer(host)`, to the server's container too). Without a decoder, hosted chat models
+  read PNG image parts only (the chat layer's built-in decoder) and refuse other formats with a 400 naming `AddImageCodecs()`, and
+  visual document embeddings (`{"image": ...}` inputs of `/v1/embeddings`, `/v1/multi-vector`) are refused with the same message.
+  Chat JPEGs now decode with the library's Pillow-exact JPEG decoder instead of StbImageSharp's, and WebP / TIFF / JPEG 2000 / Netpbm
+  image parts are accepted. Code that used `Sharplight.ImageCodecs` or `StbImageSharp` only through these packages references them itself.
 - **Importer format ids** (#1089): one kebab-case vocabulary (`ModelFormats`) for `IModelImporter.Format`, `ModelSource.Format`, the verified
   catalog and the Hub. Changed ids: `hf` → `safetensors` (the Hugging Face importer), `whisper.cpp` → `whisper-cpp`, `sharplight` → `slm`
   (packages), `esrgan` → `super-resolution`, `acestep` → `ace-step`, `f5tts` → `f5-tts`, `pockettts` → `pocket-tts`, `ultralytics-onnx` →
@@ -808,6 +818,17 @@ a 0.x goal; the extension interfaces (`IExecutionProvider`, `IComputeDevice`, `I
 | DSP and graph builders: `OverlapAdd`, `Window`, `HtkMelFilterBank`, `SlaneyMelFilterBank`, `PositionGridResampling`, `DiffusionGraphs`, `VideoDiffusionGraphs` | internal (the graph contracts are documented in api-overview.md / model-support.md by their names and values) | source / binary |
 | Storage seams: `StorageSelection`, `StoragePointer`, `StorageWriteProbe`; `StorageEnvironment.GetVariable` / `CanWrite` setters | internal (the getters stay public; tests set them through `InternalsVisibleTo`) | source / binary |
 | `WellKnown.ClassifierLabels` (`"classifier_labels"`, the label count) | `WellKnown.ClassifierLabelCount` (same key; `CanonicalKeys.ClassifierLabels` is the label names) | source |
+
+**`ImageInput` → `RgbImage`** (#1092, area 13 of docs/api-review-0.6.md). The 8-bit RGB image type is also the type of results (upscaled
+images, generated images, video frames), so it is no longer named an input. Same namespace (`Sharplight.Vision`), same members; the planar
+converters moved onto it. `ImageData` (chat image parts) is unchanged.
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `Sharplight.Vision.ImageInput` (every member and every API that takes or returns it) | `Sharplight.Vision.RgbImage` | source / binary |
+| Members whose signature only changed by the rename: `IImageUpscaler.UpscaleAsync`, `IDepthEstimator.EstimateAsync`, `DocumentReader.ReadAsync`, `VideoEnhancerExtensions.EnhanceImageAsync`, `VideoFrame.ToImage`, `PngCodec.EncodeRgba`, `ImageGenerationRequest.Mask`, `VideoGenerationRequest.LastImage`, the `ImageGenerationResult` / `ImageGenerationUpdate` constructors | the same members with `RgbImage` | binary (source where the type is named) |
+| `Sharplight.Imaging.PlanarImage.FromPlanar(planes, width, height, low, high)` | `RgbImage.FromPlanar(planes, width, height, low, high)` | source / binary |
+| `Sharplight.Imaging.PlanarImage.ToPlanar(image, planes, low, high)` | `image.ToPlanar(planes, low, high)` | source / binary |
 
 ## 0.4 → 0.5
 

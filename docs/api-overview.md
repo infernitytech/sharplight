@@ -68,7 +68,7 @@ they need no extra `using`):
 
 ## Video encoding
 
-`VideoClip` (frames as `ImageInput`, frames per second, optional `Audio` track) is what video generation produces; `IVideoEncoder` writes it
+`VideoClip` (frames as `RgbImage`, frames per second, optional `Audio` track) is what video generation produces; `IVideoEncoder` writes it
 in one file format and `VideoEncoderCatalog` (resolved from the container) picks the encoder by format id or file extension: the available
 one with the highest `Priority`, so the bundled FFmpeg encoders win and the managed GIF / APNG encoders are the fallback when the FFmpeg
 libraries are missing.
@@ -85,7 +85,7 @@ libraries are missing.
 ```csharp
 var services = new ServiceCollection().AddSharplight().BuildServiceProvider();   // or AddSharplightVideo() alone
 var videos = services.GetRequiredService<VideoEncoderCatalog>();
-var clip = new VideoClip(frames, framesPerSecond: 24) { Audio = soundTrack };      // frames: IReadOnlyList<ImageInput>, all the same size
+var clip = new VideoClip(frames, framesPerSecond: 24) { Audio = soundTrack };      // frames: IReadOnlyList<RgbImage>, all the same size
 await videos.SaveAsync(clip, "out.mp4", new VideoEncodeOptions { Codec = VideoCodecs.Av1, Preset = VideoPresets.Slow, Quality = 85 });
 if (videos.TryFindForPath("out.mp4", out IVideoEncoder? mp4))
 {
@@ -203,17 +203,17 @@ of an `.slm` package) into a `TaskModel`. What an application calls is a **task 
 | `speech-to-speech` | `ISpeechConversation` | `RespondAsync(AudioBuffer)` (the model's audio on the input's timeline, its text) | `RespondStreamingAsync(IAsyncEnumerable<AudioBuffer>)` → `SpeechConversationUpdate` (audio and text chunk by chunk while the user's audio streams in) | `SpeechConversationOptions` (audio / text sampling, listening time after the input, chunk frames) | `SpeechConversationResult` |
 | `image-generation` | `IImageGenerator` | `GenerateAsync(ImageGenerationRequest)` | `GenerateStreamingAsync` → `ImageGenerationUpdate` | `ImageGenerationOptions` | `ImageGenerationResult` |
 | `video-generation` | `IVideoGenerator` | `GenerateAsync(VideoGenerationRequest)` | `GenerateStreamingAsync` → `VideoGenerationUpdate` | `VideoGenerationOptions` | `VideoGenerationResult` |
-| `video-enhancement` | `IVideoEnhancer` | `EnhanceAsync(VideoEnhancementRequest)`, `EnhanceImageAsync(ImageInput)` | `EnhanceStreamingAsync` → `VideoEnhancementUpdate` (finished frames batch by batch as a `Preview` clip) | `VideoEnhancementOptions` (size or scale, frames per batch, colour correction, seed) | `VideoEnhancementResult` |
-| `image-classification` | `IImageClassifier` | `ClassifyAsync(ImageInput)` | - (one image, one result) | `ImageClassificationOptions` | `ImageClassificationResult` |
-| `image-embedding` | `IImageEmbedder` | `EmbedImageAsync(ImageInput)`, `EmbedTextAsync`, `ClassifyZeroShotAsync` | - | `ImageEmbeddingOptions` | `ImageEmbeddingResult` (`Embedding`), `ImageClassificationResult` |
-| `depth-estimation` | `IDepthEstimator` | `EstimateAsync(ImageInput)` | - | `DepthEstimationOptions` | `DepthMap` (per-pixel values, `ToGrayscale()`) |
-| `object-detection` | `IObjectDetector` | `DetectAsync(ImageInput)` | - | `ObjectDetectionOptions` (score threshold, max detections, optional NMS) | `ObjectDetectionResult` (`DetectedObject`: class, label, score, `BoundingBox` in pixels, `Mask` for instance segmentation models, `ReadingOrder` for document layout models: the objects then come back in reading order; `ObjectDetectionOptions.IncludeMasks`) |
-| `image-segmentation` | `IPromptableSegmenter` | `EncodeImageAsync(ImageInput)` once per image, then `SegmentAsync(SegmentationImage, SegmentationPrompt)` per prompt (or `SegmentAsync(ImageInput, SegmentationPrompt)`) | - | `ImageSegmentationOptions` (all candidate masks or the best one) | `ImageSegmentationResult` (`SegmentMask`: per-pixel mask at the image size, predicted IoU, area; object score) |
-| `ocr` | `ITextRecognizer` | `RecognizeAsync(ImageInput)` | - | `TextRecognitionOptions` (max tokens, `Mode`, `Input`) | `TextRecognitionResult` (text, `TextRegion`s with optional boxes); `Modes` lists a prompted model's modes; also implemented by decoder-only vision-language recognizers (GLM-OCR: modes `text`, `formula`, `table`; GOT-OCR 2.0: `text`, `format`). `DocumentReader(IObjectDetector layout, ITextRecognizer recognizer).ReadAsync(page)` runs layout, then OCR per region in reading order, and returns a `DocumentPage` of `DocumentRegion`s |
-| `image-upscaling` | `IImageUpscaler` | `UpscaleAsync(ImageInput)` | - (`IProgress<double>` reports finished tiles) | `ImageUpscalingOptions` (tile size, tile padding) | `ImageInput` at `Scale` times the size |
+| `video-enhancement` | `IVideoEnhancer` | `EnhanceAsync(VideoEnhancementRequest)`, `EnhanceImageAsync(RgbImage)` | `EnhanceStreamingAsync` → `VideoEnhancementUpdate` (finished frames batch by batch as a `Preview` clip) | `VideoEnhancementOptions` (size or scale, frames per batch, colour correction, seed) | `VideoEnhancementResult` |
+| `image-classification` | `IImageClassifier` | `ClassifyAsync(RgbImage)` | - (one image, one result) | `ImageClassificationOptions` | `ImageClassificationResult` |
+| `image-embedding` | `IImageEmbedder` | `EmbedImageAsync(RgbImage)`, `EmbedTextAsync`, `ClassifyZeroShotAsync` | - | `ImageEmbeddingOptions` | `ImageEmbeddingResult` (`Embedding`), `ImageClassificationResult` |
+| `depth-estimation` | `IDepthEstimator` | `EstimateAsync(RgbImage)` | - | `DepthEstimationOptions` | `DepthMap` (per-pixel values, `ToGrayscale()`) |
+| `object-detection` | `IObjectDetector` | `DetectAsync(RgbImage)` | - | `ObjectDetectionOptions` (score threshold, max detections, optional NMS) | `ObjectDetectionResult` (`DetectedObject`: class, label, score, `BoundingBox` in pixels, `Mask` for instance segmentation models, `ReadingOrder` for document layout models: the objects then come back in reading order; `ObjectDetectionOptions.IncludeMasks`) |
+| `image-segmentation` | `IPromptableSegmenter` | `EncodeImageAsync(RgbImage)` once per image, then `SegmentAsync(SegmentationImage, SegmentationPrompt)` per prompt (or `SegmentAsync(RgbImage, SegmentationPrompt)`) | - | `ImageSegmentationOptions` (all candidate masks or the best one) | `ImageSegmentationResult` (`SegmentMask`: per-pixel mask at the image size, predicted IoU, area; object score) |
+| `ocr` | `ITextRecognizer` | `RecognizeAsync(RgbImage)` | - | `TextRecognitionOptions` (max tokens, `Mode`, `Input`) | `TextRecognitionResult` (text, `TextRegion`s with optional boxes); `Modes` lists a prompted model's modes; also implemented by decoder-only vision-language recognizers (GLM-OCR: modes `text`, `formula`, `table`; GOT-OCR 2.0: `text`, `format`). `DocumentReader(IObjectDetector layout, ITextRecognizer recognizer).ReadAsync(page)` runs layout, then OCR per region in reading order, and returns a `DocumentPage` of `DocumentRegion`s |
+| `image-upscaling` | `IImageUpscaler` | `UpscaleAsync(RgbImage)` | - (`IProgress<double>` reports finished tiles) | `ImageUpscalingOptions` (tile size, tile padding) | `RgbImage` at `Scale` times the size |
 | `audio-codec` | `IAudioCodec` | `EncodeAsync(AudioBuffer)` → codes, `DecodeAsync(CodecCodes)` → `AudioBuffer` | - | `AudioCodecOptions` (number of codebooks) | `CodecCodes` (codebook-major i32 codes, per-chunk `Scales` of normalizing codecs) |
 | `voice-activity` | `IVoiceActivityDetector` | `DetectAsync(AudioBuffer)` → segments, `GetProbabilitiesAsync` | - | `VoiceActivityDetectionOptions` (thresholds, minimum speech and silence, padding, maximum segment) | `SpeechSegment` (start and end sample, `Start`, `End`) |
-| `image-segmentation-semantic` | `ISemanticSegmenter` | `SegmentAsync(ImageInput)` | - | `SemanticSegmentationOptions` (resize to the input, logits) | `SemanticSegmentationResult` (label map, `ClassNames`, `Mask(classId)`, `Alpha` for matting models) |
+| `image-segmentation-semantic` | `ISemanticSegmenter` | `SegmentAsync(RgbImage)` | - | `SemanticSegmentationOptions` (resize to the input, logits) | `SemanticSegmentationResult` (label map, `ClassNames`, `Mask(classId)`, `Alpha` for matting models) |
 | `audio-embedding` | `IAudioEmbedder` | `EmbedAudioAsync(AudioBuffer)`, `EmbedTextAsync`, `ClassifyZeroShotAsync` | - | `AudioEmbeddingOptions`, `AudioClassificationOptions` | `AudioEmbeddingResult` (`Embedding`), `AudioClassification` |
 | `audio-separation` | `IAudioSeparator` | `SeparateAsync(AudioBuffer)` | - (`IProgress<double>` reports the fraction done) | `AudioSeparationOptions` (chunk overlap) | `SeparatedStem`s (one per `Stems` entry) |
 | `audio-generation` | `IAudioGenerator` | `GenerateAsync(AudioGenerationRequest)` | `GenerateStreamingAsync` → `AudioGenerationUpdate` (denoising steps) | `AudioGenerationOptions` (steps, guidance, shift, seed, `PreviewInterval` as for images and videos; the built-in diffusion models make no previews); `Defaults` → `AudioGenerationDefaults`, `Capabilities` → `AudioGenerationCapabilities` | `AudioGenerationResult` (audio, seed) |
@@ -301,10 +301,13 @@ compilation artifacts of all of them are `model.Artifacts` (`Export(tiers)` to s
 Audio and image I/O for the task layer: `AudioBuffer` (interleaved float samples; `ToMono`, `Resample` (band-limited windowed sinc), `ConvertTo(rate, channels)`),
 `IAudioFileDecoder` / `IAudioFileEncoder` (audio files, resolved from the container: `services.AddWavAudioCodecs()` is the built-in WAV, read as integer PCM 8/16/24/32-bit and float 32/64-bit, plain or
 `WAVE_FORMAT_EXTENSIBLE`, written as `AudioEncodingFormat.WavPcm16`, `WavPcm24`, `WavPcm32` or `WavFloat32`; `services.AddSharplightAudio()` adds FLAC, MP3, Ogg Vorbis and Opus decoding and Ogg Opus encoding;
-`AudioEncodeOptions.BitrateKilobitsPerSecond` is null for the encoder's default), `PngCodec` (encode RGB or RGBA) and `PlanarImage` (8-bit interleaved RGB to and from `[3, height, width]` float planes in any value range).
+`AudioEncodeOptions.BitrateKilobitsPerSecond` is null for the encoder's default), `PngCodec` (encode RGB or RGBA); `RgbImage.FromPlanar` / `ToPlanar` convert 8-bit interleaved RGB to and from `[3, height, width]` float planes in any value range.
 Image files are decoded by `Sharplight.ImageCodecs.ImageCodec` (package `Sharplight.ImageCodecs`): `Decode(bytes)` / `Read(path)` return the
-`ImageInput` every vision task takes (PNG, JPEG, JPEG 2000, WebP, TIFF, Netpbm, BMP, GIF, PSD, TGA; gray replicated to RGB), `Decode(bytes, out alpha)`
+`RgbImage` every vision task takes (PNG, JPEG, JPEG 2000, WebP, TIFF, Netpbm, BMP, GIF, PSD, TGA; gray replicated to RGB), `Decode(bytes, out alpha)`
 also returns the transparency plane, and `maxPixels` rejects oversized headers before decoding (#1085: the one decode API; `PngCodec` only encodes).
+Engine layers that decode images (served chat image parts, visual document embeddings, the ONNX `ImageDecode` op) carry no codecs: they use the
+registered `Sharplight.Runtime.IImageDecoder` (`DecodeRgb(bytes, maxPixels)`), which `services.AddImageCodecs()` registers (`ImageCodecDecoder`;
+`AddSharplight()` includes it, #1055). Without it chat reads PNG only and other image inputs are refused with an error naming that call.
 
 ### Threading contract
 
@@ -636,6 +639,8 @@ await foreach (var update in generator.GenerateStreamingAsync(request, options))
   `extra_conditioning_channels` 1; #842) takes `ImageGenerationRequest.Image` + `Mask` (white = regenerate) instead of a control image: the run
   starts from noise and the ControlNet sees the masked image and the mask (diffusers' `StableDiffusion3ControlNetInpaintingPipeline`); a control
   image with it is refused (one condition repeating the request's `Image` sets its scale and step range), and it runs alone (no multi-ControlNet).
+  `ImageGenerationCapabilities.SupportsInpaintingControl` (#986) tells a front end that the loaded ControlNet is one, so it offers image + mask
+  for it instead of a control image (Studio's Image page does, with the control scale and step range sent as that one condition).
   Both add-ons are stored in a `.slm` like the model's own components.
 
 ```csharp
@@ -792,7 +797,7 @@ await foreach (var update in enhancer.EnhanceStreamingAsync(VideoEnhancementRequ
     }
 }
 
-ImageInput still = await enhancer.EnhanceImageAsync(ImageCodec.Read("photo.png"), new VideoEnhancementOptions { Scale = 2 });
+RgbImage still = await enhancer.EnhanceImageAsync(ImageCodec.Read("photo.png"), new VideoEnhancementOptions { Scale = 2 });
 ```
 
 - Options (`VideoEnhancementOptions`): `Width` / `Height` (one of them keeps the input's aspect ratio) or `Scale` (default: the model's, 2);
@@ -856,7 +861,7 @@ Console.WriteLine($"{result.Stats?.DecodeTokensPerSecond:F1} tok/s");
 ```
 
 Images and audio go through the engine and the chat layer (section 3): `LlmModel.CreateEngine` loads the vision and audio towers with the
-decoder (`ChatModelOptions.ImageInput` / `AudioInput`), and `ModelService` takes image and audio parts in chat messages.
+decoder (`ChatModelOptions.RgbImage` / `AudioInput`), and `ModelService` takes image and audio parts in chat messages.
 
 ## 3. Serve many requests: the engine
 
@@ -1060,7 +1065,7 @@ var chat = lease.As<IChatModel>().Service;
 
 ## 4. Serve over HTTP
 
-`Sharplight.AspNetCore` maps OpenAI-compatible (`/v1/chat/completions`, `/v1/completions`, `/v1/models`) and Anthropic-compatible
+`Sharplight.AspNetCore` maps OpenAI-compatible (`/v1/chat/completions`, `/v1/responses`, `/v1/completions`, `/v1/models`) and Anthropic-compatible
 (`/v1/messages`, `/v1/messages/count_tokens`) endpoints, `/v1/embeddings` and `/v1/rerank` for registered retrieval models, `/v1/audio/transcriptions` and `/v1/audio/translations` for
 registered speech recognizers (`services.AddSharplightSpeechRecognizer(name: "whisper-1")` serves the container's `ISpeechRecognizer`; multipart
 upload of any format the registered `IAudioFileDecoder` reads (`AddSharplightServer` registers the WAV one), `json`, `text`, `srt`, `vtt` and `verbose_json` responses (its `tokens` array is always empty); `timestamp_granularities[]=word` adds `words` to `verbose_json`, and
@@ -1073,6 +1078,30 @@ upload of any format the registered `IAudioFileDecoder` reads (`AddSharplightSer
 tenant; else the API key), `response_format` (`json_object`, `json_schema`), strict tools (`tools[].function.strict`), the
 vLLM guided-decoding fields (`guided_json`, `guided_regex`, `guided_grammar`, `guided_choice`, `structured_outputs`) and,
 on `/v1/messages`, `output_format` and `metadata.user_id`. A full queue answers 429 with `Retry-After`.
+
+### OpenAI Responses API
+
+`POST /v1/responses` (#1007) is the OpenAI Responses API over the same chat engine as `/v1/chat/completions` (mapped with the OpenAI API,
+`SharplightEndpointOptions.OpenAi`; usage records name it `openai.responses`), so clients that prefer it, such as Codex CLI
+(`wire_api = "responses"`, what Studio's *Settings > Coding tools* writes), need no chat wire API:
+
+- `input` is a string (one user message) or an item list: messages (`user`, `assistant`, `system`, `developer` = system; `input_text`,
+  `output_text`, `input_image` with an `image_url`), `reasoning` (its `reasoning_text` content, else its summary, is replayed as the next assistant
+  turn's reasoning), `function_call` and `function_call_output`. Assistant text, reasoning and function calls in a row form one assistant turn;
+  `instructions` and the system / developer messages before the conversation form one system message.
+- `tools` (function tools; hosted tools such as `web_search` are left out), `tool_choice` (`auto` / `none` / `required` / `{"type": "function", "name"}`),
+  `max_output_tokens`, `temperature`, `top_p` (and the sampling extensions of the chat endpoint), `text.format` (`text`, `json_object`, `json_schema`),
+  `reasoning.effort` (the request's thinking, as `reasoning_effort` on chat completions), `safety_identifier` / `user` (the fair-share tenant).
+- The answer is a `response` object whose `output` holds a `reasoning` item (the raw reasoning as `reasoning_text`; no summary, no encrypted
+  content), a `message` item (`output_text`) and `function_call` items (`call_id` is the chat API's tool-call id). The token limit ends it as
+  `status: "incomplete"` with `incomplete_details.reason = "max_output_tokens"`; a failed generation answers with the chat endpoint's error status.
+- `stream: true` sends OpenAI's named events, each with a `sequence_number`: `response.created`, `response.in_progress`, per item
+  `response.output_item.added` / `.done` with `response.content_part.added` / `.done` and `response.output_text.delta` / `.done` or
+  `response.reasoning_text.delta` / `.done`, `response.function_call_arguments.delta` / `.done` (the arguments arrive as one delta), and
+  `response.completed`, `response.incomplete` or `response.failed` (with `response.error`) at the end.
+- Stateless: no response is stored (`store` is answered as false), so `previous_response_id`, `conversation`, `item_reference` items and
+  `background` are refused with 400, and there is no `GET /v1/responses/{id}`. Send the whole conversation in `input`, as Codex does
+  (`store: false`).
 
 ### Live transcription over HTTP
 
@@ -1306,7 +1335,7 @@ Late-interaction and sparse retrieval (#26) are two more kinds. `IMultiVectorEmb
 colbertv2.0 and answerai-colbert-small-v1, PyLate models such as GTE-ModernColBERT-v1) keeps one normalized vector per token; queries
 and documents get their marker token, expanded queries are padded with [MASK], punctuation vectors are dropped from documents, and
 `LateInteraction.MaxSim` scores a pair. The same client is an `ITextReranker` (MaxSim logits, scores divided by the query's vector count).
-ColPali, ColQwen2 (#221) and ColModernVBERT (#560) embed page images: their client is also an `IVisualDocumentEmbedder` (`EmbedImagesAsync(images)`, RGB `ImageInput`s).
+ColPali, ColQwen2 (#221) and ColModernVBERT (#560) embed page images: their client is also an `IVisualDocumentEmbedder` (`EmbedImagesAsync(images)`, RGB `RgbImage`s).
 `ISparseEmbedder` (SPLADE: sentence-transformers SparseEncoder folders, BertForMaskedLM + SpladePooling) returns `SparseVector`s over the
 vocabulary (log(1 + relu(logits)) max-pooled in the graph, `sparse_embed`); `Tokenizer.TokenString(index)` names the terms, `MaxEntries` prunes.
 
@@ -1340,7 +1369,8 @@ tensor, Elasticsearch / OpenSearch `rank_features` with `return_tokens`. A dedic
 and a sparse request to a dense model (`encoding_format: "sparse"`) or the reverse is a 400. `POST /v1/multi-vector` is Jina's
 multi-vector API (`embedding_type`, `input_type`; items `{"object": "embeddings", "embeddings": [[...]]}`) and serves multi-vector models
 only. Image items (#528; Jina's shape) are documents (`input_type` `query` with an image is a 400), are never fetched from URLs, and are
-decoded by Sharplight.ImageCodecs (PNG, JPEG, WebP, TIFF, BMP, GIF...) within `RetrievalApiOptions.MaxImageInputs` (256 per request) and
+decoded by the registered `IImageDecoder` (`services.AddImageCodecs()`, part of `AddSharplight()`: PNG, JPEG, WebP, TIFF, BMP, GIF...; without one image
+items are a 400 naming that call) within `RetrievalApiOptions.MaxImageInputs` (256 per request) and
 `MaxImagePixels` (64 Mi per image; larger groups are embedded in parts); every other model answers them with a 400.
 Token-id inputs are refused for both kinds. A ColBERT model reranks on `/v1/rerank` (MaxSim) when it is registered with
 `AddSharplightTextReranker` (the client is an `ITextReranker`) or hosted as a `reranker` model.

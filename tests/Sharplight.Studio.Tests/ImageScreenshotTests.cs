@@ -168,7 +168,7 @@ public sealed class ImageScreenshotTests
         Assert.True(sink.Messages.Count == 0, string.Join("\n", sink.Messages.Distinct()));
     });
 
-    private static ImageInput Scene(int width, int height)
+    private static RgbImage Scene(int width, int height)
     {
         var rgb = new byte[3 * width * height];
         for (int y = 0; y < height; y++)
@@ -183,7 +183,7 @@ public sealed class ImageScreenshotTests
             }
         }
 
-        return new ImageInput(width, height, rgb);
+        return new RgbImage(width, height, rgb);
     }
 
     private static void Save(MainWindow window, string name)

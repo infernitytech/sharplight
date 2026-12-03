@@ -25856,6 +25856,281 @@
       "doc": []
     },
     {
+      "id": "mask2former-swin-tiny-coco-instance",
+      "name": "Mask2Former Swin-T COCO instance",
+      "kind": "image-segmentation-semantic",
+      "family": "Mask2Former",
+      "architecture": "mask2former",
+      "level": "verified",
+      "license": "other",
+      "gated": false,
+      "publisher": {
+        "name": "Meta AI (FAIR, Mask2Former)",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/facebookresearch/Mask2Former"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 621151077,
+          "companions": [],
+          "repository": "facebook/mask2former-swin-tiny-coco-instance",
+          "revision": "22c4a2f15dc88149b8b8d9f4d42c54431fbd66f6",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 79763,
+              "gitOid": "3ba17e5cefd8b9be3bc774edf7bda7663b30bd22"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 189998168,
+              "sha256": "3550e8b21381d082c4d12b06a4b7c5f0f4a530125eee4c5f264b1e5f43dfab80"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 537,
+              "gitOid": "3cbaa0c8455d138fccc8a92673ffef9d3b7862da"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "class logits 5e-7 / 3e-7, mask logits 1e-6 / 7e-7 relative (CPU / CUDA); instances and panoptic segments (plain and fused) identical, segment maps 100 % on a 384 px image",
+        "providers": [
+          "CPU",
+          "CUDA"
+        ],
+        "date": "2026-12-03",
+        "tests": []
+      },
+      "notes": "fixed 384 px square input; instance and panoptic outputs (\u0060IUniversalSegmenter\u0060), semantic too",
+      "licenseNotice": "The Hub repositories are tagged \u0060license: other\u0060 without a license text; the upstream Mask2Former model zoo (facebookresearch/Mask2Former) is MIT-licensed. Check the terms before shipping.",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "model": "Mask2Former Swin-T / Swin-L COCO instance / panoptic",
+            "repositories": "facebook/mask2former-swin-tiny-coco-instance, facebook/mask2former-swin-tiny-coco-panoptic, facebook/mask2former-swin-large-coco-instance, facebook/mask2former-swin-large-coco-panoptic",
+            "task": "image-segmentation-semantic",
+            "verification": "class logits \u2264 2e-6 (CPU) / \u2264 1e-4 (CUDA), mask logits \u2264 6e-6 / \u2264 1e-4 relative; instances and panoptic segments (plain and fused) identical, segment maps 100 % (CUDA Swin-T panoptic 99.998 %) on a 384 px image",
+            "notes": "fixed 384 px square input; instance and panoptic outputs (\u0060IUniversalSegmenter\u0060), semantic too; \u0060pytorch_model.bin\u0060 only for Swin-L panoptic"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mask2former-swin-tiny-coco-panoptic",
+      "name": "Mask2Former Swin-T COCO panoptic",
+      "kind": "image-segmentation-semantic",
+      "family": "Mask2Former",
+      "architecture": "mask2former",
+      "level": "verified",
+      "license": "other",
+      "gated": false,
+      "publisher": {
+        "name": "Meta AI (FAIR, Mask2Former)",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/facebookresearch/Mask2Former"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 621213986,
+          "companions": [],
+          "repository": "facebook/mask2former-swin-tiny-coco-panoptic",
+          "revision": "df6b1142ff50c3276559d9d78f35f6a579c75a77",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 82185,
+              "gitOid": "c205ccf06c0e0dd3d034b74ae0814fc375c3d005"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 190052872,
+              "sha256": "8e154c4f946f4fad9aa511a7d706c89c4254cc6eee28fd932e52c32394c5a29f"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 538,
+              "gitOid": "e2526468202159489ffbc54b1d3277523cb6069e"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "class logits 6e-7 / 1e-4, mask logits 2e-6 / 1e-4 relative (CPU / CUDA); instances and panoptic segments (plain and fused) identical, segment maps 100 % / 99.998 % on a 384 px image",
+        "providers": [
+          "CPU",
+          "CUDA"
+        ],
+        "date": "2026-12-03",
+        "tests": []
+      },
+      "notes": "fixed 384 px square input; instance and panoptic outputs (\u0060IUniversalSegmenter\u0060), semantic too",
+      "licenseNotice": "The Hub repositories are tagged \u0060license: other\u0060 without a license text; the upstream Mask2Former model zoo (facebookresearch/Mask2Former) is MIT-licensed. Check the terms before shipping.",
+      "doc": []
+    },
+    {
+      "id": "mask2former-swin-large-coco-instance",
+      "name": "Mask2Former Swin-L COCO instance",
+      "kind": "image-segmentation-semantic",
+      "family": "Mask2Former",
+      "architecture": "mask2former",
+      "level": "verified",
+      "license": "other",
+      "gated": false,
+      "publisher": {
+        "name": "Meta AI (FAIR, Mask2Former)",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/facebookresearch/Mask2Former"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1398765492,
+          "companions": [],
+          "repository": "facebook/mask2former-swin-large-coco-instance",
+          "revision": "d8f2bced294e26108e73d48bb7a7094c9bc7c71d",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 79768,
+              "gitOid": "b55980ba129b289c2f8fd4d8527a3323c947b2ca"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 866184616,
+              "sha256": "b49f0f6fae52be4499cfcb1ac60d97a88a742244a8f1ff219518aee9fc9b46db"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 537,
+              "gitOid": "3cbaa0c8455d138fccc8a92673ffef9d3b7862da"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "class logits 2e-6 / 3e-6, mask logits 4e-6 / 3e-5 relative (CPU / CUDA); instances and panoptic segments (plain and fused) identical, segment maps 100 % on a 384 px image",
+        "providers": [
+          "CPU",
+          "CUDA"
+        ],
+        "date": "2026-12-03",
+        "tests": []
+      },
+      "notes": "fixed 384 px square input; instance and panoptic outputs (\u0060IUniversalSegmenter\u0060), semantic too",
+      "licenseNotice": "The Hub repositories are tagged \u0060license: other\u0060 without a license text; the upstream Mask2Former model zoo (facebookresearch/Mask2Former) is MIT-licensed. Check the terms before shipping.",
+      "doc": []
+    },
+    {
+      "id": "mask2former-swin-large-coco-panoptic",
+      "name": "Mask2Former Swin-L COCO panoptic",
+      "kind": "image-segmentation-semantic",
+      "family": "Mask2Former",
+      "architecture": "mask2former",
+      "level": "verified",
+      "license": "other",
+      "gated": false,
+      "publisher": {
+        "name": "Meta AI (FAIR, Mask2Former)",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/facebookresearch/Mask2Former"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1399017532,
+          "companions": [],
+          "repository": "facebook/mask2former-swin-large-coco-panoptic",
+          "revision": "85b535928a783691eaf27467a573b26d543336ea",
+          "include": [
+            "config.json",
+            "pytorch_model.bin",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 82190,
+              "gitOid": "00a0f5d0abdbd4426e8b38c000c2c44d550f43e1"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 866403781,
+              "sha256": "2bdb3d36704e79e70a009e39bce41e8d887a9962259b08c959aa0ddf8ffe5d3b"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 538,
+              "gitOid": "e2526468202159489ffbc54b1d3277523cb6069e"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "class logits 2e-6 / 8e-7, mask logits 6e-6 / 3e-6 relative (CPU / CUDA); instances and panoptic segments (plain and fused) identical, segment maps 100 % on a 384 px image",
+        "providers": [
+          "CPU",
+          "CUDA"
+        ],
+        "date": "2026-12-03",
+        "tests": []
+      },
+      "notes": "fixed 384 px square input; instance and panoptic outputs (\u0060IUniversalSegmenter\u0060), semantic too; \u0060pytorch_model.bin\u0060 only",
+      "licenseNotice": "The Hub repositories are tagged \u0060license: other\u0060 without a license text; the upstream Mask2Former model zoo (facebookresearch/Mask2Former) is MIT-licensed. Check the terms before shipping.",
+      "doc": []
+    },
+    {
       "id": "oneformer-swin-tiny-ade",
       "name": "OneFormer Swin-T ADE20K",
       "kind": "image-segmentation-semantic",
@@ -25947,6 +26222,103 @@
           "cells": {
             "model": "OneFormer Swin-T ADE20K",
             "repositories": "shi-labs/oneformer_ade20k_swin_tiny",
+            "task": "image-segmentation-semantic"
+          }
+        }
+      ]
+    },
+    {
+      "id": "oneformer-dinat-large-ade",
+      "name": "OneFormer DiNAT-L ADE20K",
+      "kind": "image-segmentation-semantic",
+      "family": "OneFormer",
+      "architecture": "oneformer",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "SHI Labs (OneFormer)",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/SHI-Labs/OneFormer"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1429831910,
+          "companions": [],
+          "repository": "shi-labs/oneformer_ade20k_dinat_large",
+          "revision": "453055091607f8582e2e961ea1106e3bd87efd7d",
+          "include": [
+            "config.json",
+            "preprocessor_config.json",
+            "pytorch_model.bin",
+            "vocab.json",
+            "merges.txt",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 84661,
+              "gitOid": "fd0c206ba63cd0b324f849abd64b17869cbd1a73"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 8709,
+              "gitOid": "a3963e0b8f08a5ee62f5e50ea9e9856a9a5ec7ab"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 893198893,
+              "sha256": "45f461cea356d4ddcace9d275eac5c28bee345724f15804a78cd0eef5c988831"
+            },
+            {
+              "path": "vocab.json",
+              "size": 1059962,
+              "gitOid": "469be27c5c010538f845f518c4f5e8574c78f7c8"
+            },
+            {
+              "path": "merges.txt",
+              "size": 524619,
+              "gitOid": "76e821f1b6f0a9709293c3b6b51ed90980b3166b"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 809,
+              "gitOid": "ce1e025ad1f5b9c5310975df6e4560bda2b9e7ad"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 472,
+              "gitOid": "2c2130b544c0c5a72d5d00da071ba130a9800fb2"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "semantic scores 1.4e-6 relative, label map and panoptic segment maps 100 % equal, instances identical on a 640 px image (transformers 4.46 \u002B NATTEN 0.17)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-03",
+        "tests": []
+      },
+      "notes": "DiNAT-L backbone (dilated neighborhood attention, kernel 11, dilations up to 20); fixed 640 px square input (the processor\u0027s shortest edge); the task token needs the repository\u0027s \u0060vocab.json\u0060 \u002B \u0060merges.txt\u0060; semantic, instance and panoptic outputs (\u0060IUniversalSegmenter\u0060); \u0060pytorch_model.bin\u0060 only (the \u0060.pth\u0060 of the original release is not read)",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "model": "OneFormer DiNAT-L ADE20K",
+            "repositories": "shi-labs/oneformer_ade20k_dinat_large",
             "task": "image-segmentation-semantic"
           }
         }
@@ -30769,6 +31141,70 @@
         "tests": []
       },
       "notes": "HF convnext format",
+      "doc": []
+    },
+    {
+      "id": "dinat-mini-in1k-224",
+      "name": "DiNAT Mini 224 (ImageNet-1k)",
+      "kind": "image-classification",
+      "family": "DiNAT",
+      "architecture": "dinat",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "SHI Labs (NATTEN)",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/SHI-Labs/Neighborhood-Attention-Transformer"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 494705330,
+          "companions": [],
+          "repository": "shi-labs/dinat-mini-in1k-224",
+          "revision": "3f3b40b077e01ab6b02780f081cc878d17ab483b",
+          "include": [
+            "config.json",
+            "pytorch_model.bin",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 70024,
+              "gitOid": "b0e237dedae5d4d6b14f54978a2090827b8a243c"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 80045345,
+              "sha256": "f2cb106bc508332230cc83a5854950de87ad82c5c583dccec33ee09048a6c4e6"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 239,
+              "gitOid": "294caa65af3759d572bd1c691c840a81b74c18ba"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "logits \u003C 2e-3 vs transformers 4.46 \u002B NATTEN 0.17, same top-1",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-03",
+        "tests": []
+      },
+      "notes": "dilated neighborhood attention as gathers of each query\u0027s kernel\u00B2 keys (Core DinatBackbone); fixed 224 px input",
       "doc": []
     },
     {
@@ -36284,12 +36720,16 @@
       ],
       "verification": {
         "reference": "transformers",
-        "summary": "page OCR on a synthetic page: same lines and texts as transformers\u0027 detector \u002B model-card crop \u002B recognizer pipeline; detector probability map within 2e-4, recognizer CTC ids equal and probabilities within 5e-5 (CPU)",
+        "summary": "page OCR on a synthetic page: same lines and texts as transformers\u0027 detector \u002B model-card crop \u002B recognizer pipeline; detector probability map within 2e-4, recognizer CTC ids equal and probabilities within 5e-5 (CPU, CUDA and Vulkan on an RTX 4090)",
         "providers": [
-          "CPU"
+          "CPU",
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-02",
-        "tests": []
+        "date": "2026-12-03",
+        "tests": [
+          "PaddleOcrTests"
+        ]
       },
       "notes": "page OCR: DB text detection (boxes per line, reading order) and the SVTR / CTC recognizer (18383 characters: Chinese, English, Japanese, digits, symbols) through ITextRecognizer (TextRecognitionResult.Regions with boxes and confidence); the recognizer alone reads one text line; lines the PP-LCNet text-line orientation companion scores as upside down are turned before they are read (PaddleOCR\u0027s use_textline_orientation)",
       "doc": [
@@ -36359,12 +36799,16 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "CTC ids equal and probabilities within 5e-5 of transformers on 320 and 640 px lines (CPU)",
+        "summary": "CTC ids equal and probabilities within 5e-5 of transformers on 320 and 640 px lines (CPU, CUDA and Vulkan on an RTX 4090)",
         "providers": [
-          "CPU"
+          "CPU",
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-02",
-        "tests": []
+        "date": "2026-12-03",
+        "tests": [
+          "PaddleOcrTests"
+        ]
       },
       "notes": "text-line recognizer (HGNetV2 \u002B SVTR, CTC); reads one line per image; also the recognizer of a page OCR pair when given as \u0060text-recognizer\u0060 auxiliary beside PP-OCRv5_mobile_det or PP-OCRv5_server_det",
       "doc": [
@@ -44604,6 +45048,627 @@
             "model": "GLiNER multi v2.1",
             "repositories": "urchade/gliner_multi-v2.1",
             "task": "zero-shot entity extraction (any entity types, multilingual)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gliner-bi-small-v1.0",
+      "name": "GLiNER bi small v1.0",
+      "kind": "entity-extraction",
+      "family": "GLiNER",
+      "architecture": "gliner",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Knowledgator",
+        "url": "https://knowledgator.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1272643246,
+          "companions": [
+            "all-MiniLM-L6-v2"
+          ],
+          "repository": "knowledgator/gliner-bi-small-v1.0",
+          "revision": "0d52139208e57f28d9caa9fd375dec4f736277fd",
+          "include": [
+            "gliner_config.json",
+            "pytorch_model.bin",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "gliner_config.json",
+              "size": 5884,
+              "gitOid": "81ba2f1fb8eff5c98a1c9d39abb4de0aa1af7afb"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 756513098,
+              "sha256": "35dc537205997fdcf5d9ced0ce976a62faacb84c1f3d6dec492e3fe0be333f75"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 8648864,
+              "gitOid": "91cf6343ed019104bdb2f55473543ee1ce7e79ed"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1284,
+              "gitOid": "13d6406af565bd9e59dd649afd4c2b48bddb6a4c"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "all-MiniLM-L6-v2",
+          "role": "text-encoder",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": true,
+          "label": "all-MiniLM-L6-v2 tokenizer and config (the label encoder\u0027s; the release has its weights but not its tokenizer)",
+          "repository": "sentence-transformers/all-MiniLM-L6-v2",
+          "revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+          "include": [
+            "config.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 612,
+              "gitOid": "72b987fd805cfa2b58c4c8c952b274a11bfd5a00"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 466247,
+              "gitOid": "cb202bfe2e3c98645018a6d12f182a434c9d3e02"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 350,
+              "gitOid": "c79f2b6a0cea6f4b564fed1938984bace9d30ff0"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 231508,
+              "gitOid": "fb140275c155a9c7c5a3b3e0e77a9e839594a938"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "gliner",
+        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: text tokens, word rows and the label encoder\u0027s tokens identical, type embeddings within 1.8e-7 and span logits within 2.4e-6 of the largest on the CPU; predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-03",
+        "tests": [
+          "GlinerTests.Prompt_tokens_and_span_logits_match_gliner",
+          "GlinerTests.Entities_match_predict_entities",
+          "GlinerTests.Bi_encoder_label_tokens_and_type_embeddings_match_gliner"
+        ]
+      },
+      "notes": "Zero-shot entity extraction, bi-encoder (span mode markerV0 on a deberta-v3-small text encoder, label encoder sentence-transformers/all-MiniLM-L6-v2): entity types are encoded separately from the text, so a fixed set of types can be encoded once (IEntityExtractor.PrepareEntityTypesAsync) and reused for any number of texts. The label encoder\u0027s weights are in the checkpoint; its tokenizer installs as the folder all-MiniLM-L6-v2 beside the model, where the importer looks for it.",
+      "doc": [
+        {
+          "section": "1.6",
+          "cells": {
+            "model": "GLiNER bi small v1.0",
+            "repositories": "knowledgator/gliner-bi-small-v1.0",
+            "task": "zero-shot entity extraction (any entity types; bi-encoder, entity types encoded once)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gliner-bi-base-v1.0",
+      "name": "GLiNER bi base v1.0",
+      "kind": "entity-extraction",
+      "family": "GLiNER",
+      "architecture": "gliner",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Knowledgator",
+        "url": "https://knowledgator.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1517326373,
+          "companions": [
+            "bge-small-en-v1.5"
+          ],
+          "repository": "knowledgator/gliner-bi-base-v1.0",
+          "revision": "5ff380f7f81d5891bc4499bf16cf8300f5418296",
+          "include": [
+            "gliner_config.json",
+            "pytorch_model.bin",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "gliner_config.json",
+              "size": 5778,
+              "gitOid": "a8bd64775f17bbc828bcb2e5578e57ad7786a23a"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 969281034,
+              "sha256": "a6cb700ac9dea5cbf48738d6281ae64b096d1661df32e2a81a6ab3980afd349b"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 8648864,
+              "gitOid": "91cf6343ed019104bdb2f55473543ee1ce7e79ed"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1284,
+              "gitOid": "13d6406af565bd9e59dd649afd4c2b48bddb6a4c"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "bge-small-en-v1.5",
+          "role": "text-encoder",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": true,
+          "label": "bge-small-en-v1.5 tokenizer and config (the label encoder\u0027s; the release has its weights but not its tokenizer)",
+          "repository": "BAAI/bge-small-en-v1.5",
+          "revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+          "include": [
+            "config.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 743,
+              "gitOid": "3992bf890728a92476c700e6e657fd696eb94160"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 711396,
+              "gitOid": "688882a79f44442ddc1f60d70334a7ff5df0fb47"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 366,
+              "gitOid": "37fca74771bc76a8e01178ce3a6055a0995f8093"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 231508,
+              "gitOid": "fb140275c155a9c7c5a3b3e0e77a9e839594a938"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "gliner",
+        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: text tokens, word rows and the label encoder\u0027s tokens identical, type embeddings within 1.8e-7 and span logits within 1.8e-6 of the largest on the CPU; predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-03",
+        "tests": [
+          "GlinerTests.Prompt_tokens_and_span_logits_match_gliner",
+          "GlinerTests.Entities_match_predict_entities",
+          "GlinerTests.Bi_encoder_label_tokens_and_type_embeddings_match_gliner"
+        ]
+      },
+      "notes": "Zero-shot entity extraction, bi-encoder (span mode markerV0 on a deberta-v3-base text encoder, label encoder BAAI/bge-small-en-v1.5): entity types are encoded separately from the text, so a fixed set of types can be encoded once (IEntityExtractor.PrepareEntityTypesAsync) and reused for any number of texts. The label encoder\u0027s weights are in the checkpoint; its tokenizer installs as the folder bge-small-en-v1.5 beside the model, where the importer looks for it.",
+      "doc": [
+        {
+          "section": "1.6",
+          "cells": {
+            "model": "GLiNER bi base v1.0",
+            "repositories": "knowledgator/gliner-bi-base-v1.0",
+            "task": "zero-shot entity extraction (any entity types; bi-encoder, entity types encoded once)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gliner-bi-large-v1.0",
+      "name": "GLiNER bi large v1.0",
+      "kind": "entity-extraction",
+      "family": "GLiNER",
+      "architecture": "gliner",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Knowledgator",
+        "url": "https://knowledgator.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 3020662971,
+          "companions": [
+            "bge-base-en-v1.5"
+          ],
+          "repository": "knowledgator/gliner-bi-large-v1.0",
+          "revision": "0a3f74369c0f2c8e52db82224012a0fdf5420fc2",
+          "include": [
+            "gliner_config.json",
+            "pytorch_model.bin",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "gliner_config.json",
+              "size": 5819,
+              "gitOid": "01d81562b7cab94d1b97f24586287255c1cec775"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 2276530250,
+              "sha256": "7bd9e897a8e77b48d7e4d168454b46c70594862ee0f1a8d2983f0c8bd8fafe44"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 8648864,
+              "gitOid": "91cf6343ed019104bdb2f55473543ee1ce7e79ed"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1284,
+              "gitOid": "13d6406af565bd9e59dd649afd4c2b48bddb6a4c"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "bge-base-en-v1.5",
+          "role": "text-encoder",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": true,
+          "label": "bge-base-en-v1.5 tokenizer and config (the label encoder\u0027s; the release has its weights but not its tokenizer)",
+          "repository": "BAAI/bge-base-en-v1.5",
+          "revision": "a5beb1e3e68b9ab74eb54cfd186867f64f240e1a",
+          "include": [
+            "config.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 777,
+              "gitOid": "09a8200d8a549a3b9dba53b67156ca26810cc720"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 711396,
+              "gitOid": "688882a79f44442ddc1f60d70334a7ff5df0fb47"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 366,
+              "gitOid": "37fca74771bc76a8e01178ce3a6055a0995f8093"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 231508,
+              "gitOid": "fb140275c155a9c7c5a3b3e0e77a9e839594a938"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "gliner",
+        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: text tokens, word rows and the label encoder\u0027s tokens identical, type embeddings within 7.8e-7 and span logits within 1.7e-6 of the largest on the CPU; predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-03",
+        "tests": [
+          "GlinerTests.Prompt_tokens_and_span_logits_match_gliner",
+          "GlinerTests.Entities_match_predict_entities",
+          "GlinerTests.Bi_encoder_label_tokens_and_type_embeddings_match_gliner"
+        ]
+      },
+      "notes": "Zero-shot entity extraction, bi-encoder (span mode markerV0 on a deberta-v3-large text encoder, label encoder BAAI/bge-base-en-v1.5): entity types are encoded separately from the text, so a fixed set of types can be encoded once (IEntityExtractor.PrepareEntityTypesAsync) and reused for any number of texts. The label encoder\u0027s weights are in the checkpoint; its tokenizer installs as the folder bge-base-en-v1.5 beside the model, where the importer looks for it.",
+      "doc": [
+        {
+          "section": "1.6",
+          "cells": {
+            "model": "GLiNER bi large v1.0",
+            "repositories": "knowledgator/gliner-bi-large-v1.0",
+            "task": "zero-shot entity extraction (any entity types; bi-encoder, entity types encoded once)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gliner-biomed-bi-base-v1.0",
+      "name": "GLiNER-BioMed bi base v1.0",
+      "kind": "entity-extraction",
+      "family": "GLiNER",
+      "architecture": "gliner",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Ihor Stepanov",
+        "url": "https://huggingface.co/Ihor"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1517326373,
+          "companions": [
+            "bge-small-en-v1.5"
+          ],
+          "repository": "Ihor/gliner-biomed-bi-base-v1.0",
+          "revision": "75ae331f66c75336c5ec9cd806528e34e4f4db0d",
+          "include": [
+            "gliner_config.json",
+            "pytorch_model.bin",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "gliner_config.json",
+              "size": 6018,
+              "gitOid": "4bf0d63eab72e8db0dc80d70bb44d6fbaf737593"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 969281034,
+              "sha256": "81658fd6bf23cb8e369c4fc7c52ff01ea2c2008099ba56d0f2dfacda06f44737"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 8648864,
+              "gitOid": "91cf6343ed019104bdb2f55473543ee1ce7e79ed"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1314,
+              "gitOid": "83d9028af5f9126ad3b12b80d886d035dcee952e"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "bge-small-en-v1.5",
+          "role": "text-encoder",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": true,
+          "label": "bge-small-en-v1.5 tokenizer and config (the label encoder\u0027s; the release has its weights but not its tokenizer)",
+          "repository": "BAAI/bge-small-en-v1.5",
+          "revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+          "include": [
+            "config.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 743,
+              "gitOid": "3992bf890728a92476c700e6e657fd696eb94160"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 711396,
+              "gitOid": "688882a79f44442ddc1f60d70334a7ff5df0fb47"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 366,
+              "gitOid": "37fca74771bc76a8e01178ce3a6055a0995f8093"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 231508,
+              "gitOid": "fb140275c155a9c7c5a3b3e0e77a9e839594a938"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "gliner",
+        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: text tokens, word rows and the label encoder\u0027s tokens identical, type embeddings within 2.4e-7 and span logits within 1.3e-6 of the largest on the CPU; predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-03",
+        "tests": [
+          "GlinerTests.Prompt_tokens_and_span_logits_match_gliner",
+          "GlinerTests.Entities_match_predict_entities",
+          "GlinerTests.Bi_encoder_label_tokens_and_type_embeddings_match_gliner"
+        ]
+      },
+      "notes": "Zero-shot entity extraction, bi-encoder (span mode markerV0 on a deberta-v3-base text encoder, label encoder BAAI/bge-small-en-v1.5): entity types are encoded separately from the text, so a fixed set of types can be encoded once (IEntityExtractor.PrepareEntityTypesAsync) and reused for any number of texts. The label encoder\u0027s weights are in the checkpoint; its tokenizer installs as the folder bge-small-en-v1.5 beside the model, where the importer looks for it. Fine-tuned for biomedical text (GLiNER-BioMed, Knowledgator / Ihor Stepanov).",
+      "doc": [
+        {
+          "section": "1.6",
+          "cells": {
+            "model": "GLiNER-BioMed bi base v1.0",
+            "repositories": "Ihor/gliner-biomed-bi-base-v1.0",
+            "task": "zero-shot entity extraction, biomedical (bi-encoder, entity types encoded once)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gretel-gliner-bi-base-v1.0",
+      "name": "Gretel GLiNER bi base v1.0",
+      "kind": "entity-extraction",
+      "family": "GLiNER",
+      "architecture": "gliner",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Gretel",
+        "countryOfOrigin": "US",
+        "url": "https://gretel.ai"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1517320667,
+          "companions": [
+            "bge-small-en-v1.5"
+          ],
+          "repository": "gretelai/gretel-gliner-bi-base-v1.0",
+          "revision": "f8f94d6a3cd102e875308cb5581f365c9e9f4be9",
+          "include": [
+            "gliner_config.json",
+            "pytorch_model.bin",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "gliner_config.json",
+              "size": 5836,
+              "gitOid": "1dec4230dd9582ec7429705588c61aae99cc3723"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 969276073,
+              "sha256": "23837493eb30652a95482928e5563d867d347fdf8ed43ed2cfbd08429aa18365"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 8649019,
+              "gitOid": "d954755acb7f17d487932a78d3152a03bca2c522"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1389,
+              "gitOid": "a2af09fd90329de9b6ccd3d13a4be76be68861a4"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "bge-small-en-v1.5",
+          "role": "text-encoder",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": true,
+          "label": "bge-small-en-v1.5 tokenizer and config (the label encoder\u0027s; the release has its weights but not its tokenizer)",
+          "repository": "BAAI/bge-small-en-v1.5",
+          "revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+          "include": [
+            "config.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 743,
+              "gitOid": "3992bf890728a92476c700e6e657fd696eb94160"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 711396,
+              "gitOid": "688882a79f44442ddc1f60d70334a7ff5df0fb47"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 366,
+              "gitOid": "37fca74771bc76a8e01178ce3a6055a0995f8093"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 231508,
+              "gitOid": "fb140275c155a9c7c5a3b3e0e77a9e839594a938"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "gliner",
+        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: text tokens, word rows and the label encoder\u0027s tokens identical, type embeddings within 3.7e-7 and span logits within 4.9e-6 of the largest on the CPU; predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-03",
+        "tests": [
+          "GlinerTests.Prompt_tokens_and_span_logits_match_gliner",
+          "GlinerTests.Entities_match_predict_entities",
+          "GlinerTests.Bi_encoder_label_tokens_and_type_embeddings_match_gliner"
+        ]
+      },
+      "notes": "Zero-shot entity extraction, bi-encoder (span mode markerV0 on a deberta-v3-base text encoder, label encoder BAAI/bge-small-en-v1.5): entity types are encoded separately from the text, so a fixed set of types can be encoded once (IEntityExtractor.PrepareEntityTypesAsync) and reused for any number of texts. The label encoder\u0027s weights are in the checkpoint; its tokenizer installs as the folder bge-small-en-v1.5 beside the model, where the importer looks for it. Fine-tuned by Gretel for personally identifiable and protected health information (types such as \u0022name\u0022, \u0022email\u0022, \u0022ssn\u0022).",
+      "doc": [
+        {
+          "section": "1.6",
+          "cells": {
+            "model": "Gretel GLiNER bi base v1.0",
+            "repositories": "gretelai/gretel-gliner-bi-base-v1.0",
+            "task": "zero-shot entity extraction, PII / PHI detection (bi-encoder, entity types encoded once)"
           }
         }
       ]

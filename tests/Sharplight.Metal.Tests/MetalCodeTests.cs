@@ -102,6 +102,46 @@ public sealed class MetalCodeTests
         }
     }
 
+    /// <summary>
+    /// The workgroup FFT of Dft (#1022) compiles to MSL: Whisper's 400-point one-sided spectrum (radices 4, 4, 5, 5), an 840-point complex
+    /// transform (4, 2, 3, 5, 7) and a vocoder's 1024-point inverse with real output, with the row in threadgroup memory and the double-f32
+    /// products on fma.
+    /// </summary>
+    [Fact]
+    public async Task ProfileDeviceCompilesTheDftFft()
+    {
+        var provider = new MetalProvider();
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(true), DftWorkload), TestContext.Current.CancellationToken);
+
+        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal))
+            .Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).Where(source => source.Contains("fma(", StringComparison.Ordinal)).ToList();
+        Assert.Equal(3, sources.Count);
+        Assert.All(sources, source => Assert.Contains("threadgroup", source));
+    }
+
+    private static void DftWorkload(IComputeDevice device, CompilationArtifacts artifacts, CancellationToken cancellationToken)
+    {
+        using var model = CompiledModel.Compile(BuildDfts(), new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = device }],
+            Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256, CacheFor = artifacts.For },
+            DeviceReserveBytes = 0,
+        });
+    }
+
+    /// <summary>Dfts the workgroup FFT takes: a one-sided 400-point spectrum, an 840-point complex transform, a 1024-point inverse with real output.</summary>
+    private static ComputeGraph BuildDfts()
+    {
+        var tg = new TG("dft-fft");
+        var frames = tg.InF("frames", TG.T, 400, 1);
+        var complex = tg.InF("complex", TG.T, 840, 2);
+        var spectrum = tg.InF("spectrum", TG.T, 513, 2);
+        tg.B.Output("bins", tg.B.Emit1("Dft", [frames], Attributes.From(("length", 400L), ("out_bins", 201L))));
+        tg.B.Output("transform", tg.B.Emit1("Dft", [complex], Attributes.From(("length", 840L), ("out_bins", 840L))));
+        tg.B.Output("signal", tg.B.Emit1("Dft", [spectrum], Attributes.From(("length", 1024L), ("out_bins", 1024L), ("inverse", true), ("real_output", true))));
+        return tg.B.Build();
+    }
+
     private static (int A, int B) StagingSizes(string source)
     {
         static int Size(string source, string name)
@@ -171,6 +211,37 @@ public sealed class MetalCodeTests
         {
             // Both multiply the same f16 rows with f32 sums; only the summation order differs.
             Assert.True(Math.Abs(expected[i] - actual[i]) <= 2e-3 * scale, $"y[{i}] (item {i / width}): {actual[i]} vs {expected[i]} (rms {scale})");
+        }
+    }
+
+    /// <summary>
+    /// The grouped expert GEMM's 8x8 simdgroup form (<c>moe_gemm_cm</c> <c>MOE_FRAG8</c>, #892) stages contiguous fragments and runs 64 x 64
+    /// item tiles once experts average more than 160 items, 32 x 128 below: every output sums its K steps and 8x8 products in the same
+    /// order in both, so the rows of a small batch (32-item tiles) come out bit-identical as the first rows of a large one (64-item tiles).
+    /// </summary>
+    [Fact]
+    public void SimdgroupExpertGemmTilesAreRowInvariant()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
+        Assert.SkipWhen(Environment.GetEnvironmentVariable("SHARPLIGHT_MOE_TILE") is not null, "SHARPLIGHT_MOE_TILE fixes the item tile.");
+        var provider = new MetalProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No usable Metal device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.MatrixF16Small), "The device has no simdgroup matrices.");
+
+        var simdgroup = new DeviceOptions();
+        simdgroup.DisabledFeatures.Add(DeviceFeatures.MatrixTensorOps);
+        const int Width = 200; // not a multiple of the 64- and 128-row weight tiles
+        // 100 rows: 200 items over 8 experts (32-item tiles); 700 rows: 1400 items, 175 per expert (64-item tiles).
+        var small = RunExperts(provider.OpenDevice(info, simdgroup), 100, Width, out var smallSources, maxTokens: 700);
+        var large = RunExperts(provider.OpenDevice(info, simdgroup), 700, Width, out _, maxTokens: 700);
+
+        Assert.Contains(smallSources, source => source.Contains("moe_gemm_cm", StringComparison.Ordinal) && !MetalTensorOps.Uses(source));
+        double scale = Math.Sqrt(small.Average(v => (double)v * v));
+        Assert.True(scale > 0.1, $"rms {scale}");
+        for (int i = 0; i < small.Length; i++)
+        {
+            Assert.True(BitConverter.SingleToInt32Bits(small[i]) == BitConverter.SingleToInt32Bits(large[i]), $"y[{i}] (item {i / Width}): {large[i]} vs {small[i]}");
         }
     }
 
@@ -628,8 +699,10 @@ public sealed class MetalCodeTests
         Assert.Contains(sources, source => source.Contains("f16_range_unscale", StringComparison.Ordinal));
         Assert.Contains(sources, source => source.Contains("gemm_sg", StringComparison.Ordinal) && source.Contains("simdgroup_multiply_accumulate", StringComparison.Ordinal));
         Assert.Contains(sources, source => source.Contains("moe_gather_x16", StringComparison.Ordinal));
-        var experts = Assert.Single(sources, source => source.Contains("moe_gemm_cm", StringComparison.Ordinal));
-        Assert.Contains("gRowInverse", experts);
+        // Two item tiles of the 8x8 form (32 x 128 and 64 x 64, #892), both with contiguous 8x8 fragments (rows of 8 halves).
+        var experts = sources.Where(source => source.Contains("moe_gemm_cm", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, experts.Count);
+        Assert.All(experts, source => Assert.Contains("gRowInverse", source));
     }
 
     [Fact]
@@ -1210,7 +1283,7 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>Runs 8 q4_K experts [<paramref name="width"/> x 256] over <paramref name="rows"/> token rows routed to 2 experts each.</summary>
-    private static float[] RunExperts(IComputeDevice device, int rows, int width, out List<string> sources)
+    private static float[] RunExperts(IComputeDevice device, int rows, int width, out List<string> sources, int maxTokens = 320)
     {
         using (device)
         {
@@ -1230,7 +1303,7 @@ public sealed class MetalCodeTests
             using var model = CompiledModel.Compile(graph, new PlacementOptions
             {
                 Devices = [new DeviceSlot { Device = device }],
-                Compile = new CompileOptions { MaxTokens = 320, ContextLength = 512 },
+                Compile = new CompileOptions { MaxTokens = maxTokens, ContextLength = Math.Max(512, maxTokens) },
                 DeviceReserveBytes = 0,
             });
             var data = new float[rows * Hidden];

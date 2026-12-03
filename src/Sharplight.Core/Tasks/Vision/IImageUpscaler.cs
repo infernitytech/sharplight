@@ -18,6 +18,6 @@ public interface IImageUpscaler : ITaskClient
     /// <param name="progress">Receives the fraction of tiles done (0 to 1) after every tile, or <see langword="null"/>.</param>
     /// <param name="cancellationToken">Cancels the request, also between the tiles.</param>
     /// <returns>The image, <see cref="Scale"/> times as wide and high.</returns>
-    public Task<ImageInput> UpscaleAsync(ImageInput image, ImageUpscalingOptions? options = null, IProgress<double>? progress = null,
+    public Task<RgbImage> UpscaleAsync(RgbImage image, ImageUpscalingOptions? options = null, IProgress<double>? progress = null,
         CancellationToken cancellationToken = default);
 }

@@ -55,6 +55,10 @@
     <PackageReference Include="bblanchon.PDFium.$(StudioPdfium)" />
   </ItemGroup>
   <ItemGroup>
+    <!-- macOS: relaunch with MallocSpaceEfficient=1 (#902). -->
+    <Compile Include="../Shared/SpaceEfficientMalloc.cs" Link="Platform/SpaceEfficientMalloc.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../../src/Sharplight.Core/Sharplight.Core.csproj" />
     <!-- The OpenAI / Anthropic endpoints run in-process on Kestrel. -->
     <FrameworkReference Include="Microsoft.AspNetCore.App" />

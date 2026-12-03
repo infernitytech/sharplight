@@ -56,7 +56,7 @@ public sealed class ImagingServicesTests
     [Fact]
     public void Annotator_DrawsBoxesInTheClassColor_WithoutTouchingTheOriginal()
     {
-        var image = new ImageInput(40, 30, new byte[40 * 30 * 3]);
+        var image = new RgbImage(40, 30, new byte[40 * 30 * 3]);
         var annotator = new ImageAnnotator(image);
         annotator.DrawBox(new BoundingBox(5, 10, 30, 25), 0, "cat 93%");
         var drawn = annotator.ToImage();

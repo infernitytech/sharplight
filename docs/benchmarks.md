@@ -21856,10 +21856,54 @@ Tests on the RTX 4090 (Vulkan, `SHARPLIGHT_VK_DEVICES=1`, logs in `tests/`):
 | `IntDotAccuracyTests` (with `SHARPLIGHT_TEST_LARGE=1`) | Qwen3-0.6B Q8_0: top-1 88 / 89, max logit difference 2.28 % of the spread; Mistral-7B Q4_K_M 96 / 96, 1.46 %; 3 skip (models absent) |
 
 The default stays int-dot on Vulkan here: on the 4090 plain Q8_0 decode gives up about 2.5 % for verification rows that are 12-13 % faster
-at four rows. Whether that is the right default for Ada is for the product owner; `--exact-q8 1` restores the f32 rows. #470 (an int-dot q / k / v launch) could
-remove most of the loss without a choice.
+at four rows. Whether that is the right default for Ada is for the product owner; `--exact-q8 1` restores the f32 rows. #470 (an int-dot q / k / v launch, 158.8) did
+not remove the loss; the quantize launches do (#1173).
 
 Reproduce: `SHARPLIGHT_VK_DEVICES=<i> bench/results/s403/run.sh ~/models/gguf <out dir> 4`.
+
+### 158.8 One int-dot launch for q / k / v (#470, 2026-12-03)
+
+The int-dot q / k / v projections of a step of one row (and of the row-invariant 2-row bucket) now run as one multi-output launch, mmvq.slang
+`mmvq_multi`, the int-dot counterpart of `matvec_sk_multi`: each member keeps its own K split (its own launch's subgroups per row, packed
+as row teams into workgroups of the largest member's size) and its explicit chunk sum (`MQ_FMA_CHAIN`), so every output equals its own
+launch's. SPIR-V compiles of formats whose single rows take the int-dot matvec only (Q8_0 by default on Vulkan, the K-quants, the
+32-value block formats); `SHARPLIGHT_INTDOT_MULTI_MATVEC=0` keeps the separate launches.
+
+Qwen3-8B / Qwen3-14B Q8_0, RTX 4090 (GPU 0, which drives a desktop session; §158.7 ran on the display-less GPU), `main` at `0f2dce5e`.
+`multi` = the new default, `sep` = int-dot with separate launches (§158.7's form), `f32` = `--exact-q8 1`. Three rounds, the order of the
+three forms rotating. BatchBench greedy, 100 steps, wall ms, mean of the rounds' minima (raw: [`bench/results/s470/`](../bench/results/s470)):
+
+| model | rows | f32 | int-dot sep | int-dot multi | dispatches / barriers f32 / sep / multi |
+|---|---:|---:|---:|---:|---|
+| 8B | 1 | 9.51 | 9.75 | 9.72 | 401 / 328, 546 / 401, 474 / 401 |
+| 8B | 1, not row-invariant | 9.53 | 9.73 | 9.76 | |
+| 8B | 2 | 9.74 | 9.71 | 9.74 | |
+| 8B | 4 | 10.36 | 10.37 | 10.31 | 473 / 328, 546 / 401, 546 / 401 |
+| 14B | 1 | 16.70 | 17.10 | 17.12 | 445 / 364, 606 / 445, 526 / 445 |
+| 14B | 1, not row-invariant | 16.71 | 17.10 | 17.08 | |
+| 14B | 2 | 17.16 | 17.11 | 17.18 | |
+| 14B | 4 | 18.27 | 18.21 | 18.21 | 525 / 364, 606 / 445, 606 / 445 |
+
+Profiled, the merged launch costs what f32's `matvec_sk_multi` costs (8B: 29.9 µs mean per layer against 21.1 + 2 × 6.8 µs separately;
+14B 42.5 against 31.6 + 2 × 8.1 µs; profiled GPU time per 20 steps 203.5 → 199.8 / 352.1 → 348.0 ms), but the unprofiled steps do not
+change: the separate launches have no barrier between them and overlap (as §216 found for f32). On Qwen3-0.6B Q8_0, whose steps are
+bound by recording (wall 1.37-1.43 ms against 1.34 ms GPU), the 56 fewer dispatches gain a little: 1-row minimum 1.37-1.38 against
+1.39-1.43 ms, median 1.43-1.45 against 1.47-1.54 ms (three alternating rounds of 200 steps). So the launch stays as the default.
+
+What separates int-dot from f32 at one row is the two `quantize_q8_1` launches per layer (down and o_proj inputs; 1.0 µs each), each with
+its own dispatch and barrier: 73 dispatches and barriers per 8B step. Dropping them (a measurement hack, wrong results) gives 9.16 against
+9.65 ms, but that also drops the producer → consumer barriers (254 barriers, below f32's 328), so a copy written by the producing launch
+would land near f32's 9.5 ms. That is #1173 (arrival counters in the dual gate / up matvec; attention `decode` / `decode_combine`).
+
+Unlike §158.7, int-dot no longer wins at 2-4 rows here (f32 4 rows 11.36 → 10.36 ms, int-dot 9.96 → 10.3 ms). The desktop session on
+this GPU is a likely cause (not isolated); the 1-row difference between the forms is the same as in §158.7.
+
+Tests (Vulkan, RTX 4090): `RowInvarianceTests.SharedInput*` and `IntDotMatMul` 160 / 160 (q4_k added to the shared-input cases);
+`SharedInputMatMul` with `SHARPLIGHT_MULTI_MATVEC_MAX_ROWS=8` 28 / 28; `IntDotMultiMatvecTests` (lowering, no device) 6 / 6; `tools/affected-tests.py --run` (Core, Cpu whole; Vulkan classes incl. all of
+`RowInvarianceTests` and `MatMulTests`: 1016, 0 failed, 28 skipped); `VerificationRowInvarianceTests` (Families, Qwen3-0.6B Q8_0 /
+Q4_K_M) 19 pass, the 6 27B cases skip (absent). Logs: `bench/results/s470/tests/`.
+
+Reproduce: `SHARPLIGHT_VK_DEVICES=<i> bench/results/s470/run.sh ~/models/gguf <out dir> 3`.
 
 ## 159. ONNX LinearAttention: the linear / gated rules and grouped query heads on the chunked kernels (N = 1, T = 4096, 8 heads of 128, gated: 53.1 → 3.8 ms on Vulkan, 60.3 → 3.0 ms on CUDA; 32 query heads over 8: 106 → 16.4 ms / 125 → 13.4 ms; RTX 4090) (2026-11-29)
 
@@ -28013,7 +28057,40 @@ Other tiers, main → this build, single thread (`ab-1thread-{avx2,v128}.txt`, b
 v128 1.02x / 1.03x and 1.02x / 1.03x; their T=1 rows read 1.00-1.02x (avx2) and 0.97-0.98x (v128) although `RowTask` is untouched (noise).
 
 One and two groups are bit-identical per row (same FMA chain, same key blocks) unless the key split or the first visible key of the task
-differs (`StatefulOpTests.TiledAttentionLaneGroups`). Zen 4 was not re-measured with the op itself.
+differs (`StatefulOpTests.TiledAttentionLaneGroups`). Zen 4: §237.1.
+
+### 237.1 Zen 4 (Ryzen 9 7950X): two lane groups confirmed, no gate (#507, 2026-12-03)
+
+Same `ab.sh` against the same base (5e2c9f46 with this branch's `BenchTests.cs`), both Release, on fedora-ws: single thread on core 15,
+8 threads on cores 8-15 (one CCD); best of 4 interleaved rounds of the p10 (`ab-1thread-zen4.txt`, `ab-8threads-zen4.txt`), the packed cases
+again with 6 rounds of one / two only (`packed-1thread-zen4.txt`, min and median). Shared host: other jobs ran on the remaining cores (about
+10 % per core when sampled before the runs), so single processes spread up to 20-40 %; the minima below agree with the repeat run within ±4 %.
+"default" picks two groups for T=512 / 128, the encoders, packed 8x128 / 4x256 / 5x203 (span mean ≥ 128) and one group for the other packed rows.
+
+| case (µs) | 1 thread: main | one group | two | default | 8 threads: main | one | two | default |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| EncoderAttention 1500 rows x 6 x 64 | 27761 | 26337 | 25523 | 25650 (1.08x) | 3633 | 3459 | 3405 | 3387 (1.07x) |
+| EncoderAttention 197 x 12 x 64 | 1194 | 1177 | 1115 | 1110 (1.08x) | 161.0 | 154.2 | 150.7 | 148.0 (1.09x) |
+| packed 64 x 16 rows, 12 x 64 | 1651 | 1615 | 1752 | 1577 | 218.1 | 215.3 | 240.4 | 213.8 |
+| packed 32 x 32 | 1790 | 1738 | 1704 | 1744 | 242.8 | 233.0 | 247.0 | 231.7 |
+| packed 14 x 75 | 3580 | 3625 | 3868 | 3563 | 478.5 | 460.5 | 497.0 | 461.7 |
+| packed 9 x 113 | 4415 | 4352 | 4627 | 4377 | 636.6 | 564.4 | 592.7 | 564.9 |
+| packed 8 x 128 | 4192 | 3926 | 3854 | 4042 (1.04x) | 539.0 | 517.2 | 517.5 | 508.1 (1.06x) |
+| packed 5 x 203 | 6525 | 6260 | 6418 | 6477 (1.01x) | 843.8 | 816.6 | 840.4 | 834.4 (1.01x) |
+| packed 4 x 256 | 7252 | 6834 | 6713 | 6748 (1.07x) | 939.5 | 891.8 | 870.8 | 875.9 (1.07x) |
+| Attention T=512, f16 cache, 16 / 8 x 128 | 8968 | 8973 | 8606 | 8599 (1.04x) | 1187 | 1182 | 1135 | 1133 (1.05x) |
+| Attention T=512, 14 / 2 x 64 | 4758 | 4597 | 4338 | 4317 (1.10x) | 689.2 | 665.4 | 639.3 | 638.2 (1.08x) |
+| Attention T=128, 16 / 8 x 128 and 14 / 2 x 64 | 822 / 423 | 830 / 411 | 817 / 393 | 816 / 395 | 112.3 / 61.0 | 110.9 / 60.2 | 111.8 / 58.7 | 110.9 / 58.7 |
+| Attention T=64, 16 / 8 x 128 and 14 / 2 x 64 | 295 / 145 | 298 / 149 | 297 / 140 | 293 / 146 | 40.3 / 23.7 | 41.2 / 24.1 | 42.0 / 24.3 | 40.0 / 23.4 |
+| Attention T=24, 16 / 8 x 128 | 82.7 | 84.1 | 84.9 | 82.9 | 12.7 | 13.3 | 13.2 | 12.7 |
+| Attention T=1, past 512 / 4096 (row kernel) | 144 / 1147 | 147 / 1163 | 145 / 1163 | 146 / 1161 | 23.4 / 153 | 23.6 / 154 | 23.9 / 155 | 23.8 / 156 |
+
+Two against one group, Zen 4: T=512 1.04-1.06x (1 and 8 threads), encoders 1.02-1.06x, packed 8x128 1.02x / 1.00x (6-round repeat 1.05x min,
+1.02x median), 4x256 1.02-1.05x — smaller than Zen 5's 1.1-1.3x (one 512-bit FMA per cycle, §176), but nowhere a loss where the default picks
+two groups, except packed 5 x 203 at 0.97-0.98x (repeat: 0.976x min, 0.989x median; a 32-row task over 203-row sequences straddles a boundary
+more often than a 16-row one), which is within the noise. Where the union of key ranges is long relative to the sequences (64x16, 14x75,
+9x113: 0.88-0.95x with two groups) the 128-key rule already keeps one group. So `TwoLaneGroups` stays ungated by CPU and `MinTwoGroupKeys`
+stays 128. The 1-thread T=512 / encoder gains over main of 1.04-1.10x include §237's block max (one group alone: 1.00-1.05x).
 
 ## 238. Row-invariant verification rows on CUDA: the split-K matvec's subgroup sums as one transposed butterfly — 4-row steps 12 % (FP8) / 9 % (Q8_0) faster, FP8 verification now ahead of the skinny GEMM it gave up in §28.1, logits bit-identical (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 
@@ -32598,6 +32675,46 @@ threads, so host times vary 1.5-2x; CPU rows of these runs are not comparable to
 - The GPU graph is still the direct O(L²) `Dft` (2048 × 201 × 400 terms per Whisper pass); an FFT form would widen the margin, mostly on
   Vulkan / Metal.
 
+### 301.5 GPU `Dft` as a double-f32 mixed-radix FFT (#1022) (2026-12-03)
+
+fedora-blackwell, main `0f2dce5e` + #1022, Vulkan only (this session had no NVIDIA GPU): the Ryzen 9 9950X's integrated GPU (RADV
+RAPHAEL_MENDOCINO, 2 CUs, `SHARPLIGHT_VK_DEVICES=1`) and llvmpipe (`SHARPLIGHT_VK_DEVICES=2`). `SHARPLIGHT_DFT_DIRECT=1` restores the direct kernel
+of §301.3 / §301.4 for the A/B.
+
+`GraphLowerer.Fft.cs` lowers every `Dft` of length 2..1024 whose prime factors are 2, 3, 5, 7 (Whisper 400 = 4·4·5·5, NeMo 512 = 4⁴·2, the
+vocoders' iSTFTs) to a self-sorting Stockham FFT: one workgroup per row, the row in workgroup memory, one pass per radix (radix 2 / 4 multiply by ±i
+only, odd radices pair terms r and R − r), twiddles from a constant table rounded from f64 (no device sin / cos, #817). Other lengths (1500, 1280,
+2048, large prime factors) keep the direct kernel. A plain-f32 FFT was not accurate enough: its ~eps·‖x‖ per pass is more than the compensated
+direct sum leaves (Whisper 128 mels, 3 s: 2.68e-5 against the 2.76e-5 bound on llvmpipe). So every value is a double-f32 (hi + lo: TwoSum with
+`precise` sums, TwoProduct on `fma`). That is ~10x fewer operations than the direct sum at L = 400 and 16 KiB of workgroup memory at L = 1024.
+
+`GraphMatchesHost`, max abs error to the host extractor, 3 s / 47 s (the CPU graph's own error for reference):
+
+| Front end | CPU graph | RADV direct | RADV FFT | llvmpipe direct | llvmpipe f32 FFT | llvmpipe FFT | Bound |
+|---|---|---|---|---|---|---|---|
+| Whisper 80 mels | 3.99e-6 / 3.81e-6 | 4.59e-6 / 1.96e-5 | 3.99e-6 / 3.87e-6 | 4.71e-6 / 1.96e-5 | 8.82e-6 / 2.16e-5 | 3.4e-6 / 6.97e-6 | 2.66e-5 |
+| Whisper 128 mels | 6.62e-6 / 8.23e-6 | 9.95e-6 / 2.21e-5 | 6.62e-6 / 7.99e-6 | 1.01e-5 / 2.22e-5 | 2.68e-5 / 2.5e-5 | 1.31e-5 / 1.17e-5 | 2.76e-5 |
+| NeMo | 3.93e-6 / 9.54e-6 | 8.82e-6 / 1.86e-5 | 4.05e-6 / 9.3e-6 | 9.06e-6 / 1.79e-5 | 1.23e-5 / 3.22e-5 | 6.08e-6 / 1.43e-5 | 1e-3 |
+| GigaAM | 2.48e-5 / 4.2e-5 | 6.77e-5 / 2.52e-4 | 2.38e-5 / 4.29e-5 | 6.77e-5 / 2.5e-4 | 3.34e-5 / 1.54e-4 | 2.86e-5 / 6.58e-5 | 5e-3 |
+
+On RADV the GPU graph now matches the host as closely as the CPU graph (f64 FFT) does: the `Dft` no longer adds error. `DeviceExtendedOpsTests`
+(`LongRealDft_MatchesCpu` on the direct fallback, the new `FftDft_MatchesCpu` on radices 2-7, inverse, zero padding, one-sided and real
+output, bound 1e-5) pass on both devices. `MetalCodeTests` / `CudaCodeTests.ProfileDeviceCompilesTheDftFft` compile the kernels to MSL and PTX
+(`fma.rn.f32`).
+
+`FeatureTime` (best of 5), graph ms direct → FFT; host and CPU graph ms of the same runs:
+
+| Front end | Recording | Host | CPU graph | RADV direct → FFT | llvmpipe direct → FFT |
+|---|---|---|---|---|---|
+| Whisper | 30 s | 12.0-13.2 | 13.2 | 148.6 → 15.8 | 52.0 → 15.1 |
+| Whisper | 10 min | 126-135 | 84.4 | 1520.7 → 158.3 (9.6x) | 589.4 → 158.1 (3.7x) |
+| NeMo | 30 s | 9.7-10.5 | 6.1 | 123.3 → 12.0 | 63.1 → 14.3 |
+| NeMo | 10 min | 189-195 | 95.9 | 1847.6 → 179.7 (10.3x) | 988.6 → 244.7 (4.0x) |
+
+- On this 2-CU iGPU the `Dft` has stopped being the bottleneck: the graph is at the host's speed, and the rest of the pass (framing, power, mel
+  MatMul, log) dominates. The discrete GPUs of §301.3 / §301.4 (Metal ~5.5 / 8.3 ms per 2048-frame pass, RTX 4090 Vulkan) still need measuring
+  before Graph can become the default beyond CUDA. The default (`AudioFeatureExtraction.Auto`: graph on CUDA only) is unchanged.
+
 ## 302. Metal K-quant decode steps of 3-8 rows (#800): the int-dot matvec stops at 2 rows (Q8_0: 4), the f32 matvec takes 3-8 — Llama-3.1-8B Q4_K_M 3 / 4 / 5 / 8 rows 432 / 438 / 1060 / 1038 → 42.5 / 48.0 / 54.6 / 77.3 ms, 8 concurrent chats 7.3 → 59.4 completion tok/s (llama.cpp server 113-118) (Apple M6, Metal) (2026-12-02)
 
 Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet. Sharplight main `f9296083` + #800.
@@ -34930,7 +35047,266 @@ bench/BatchBench/bin/Release/net11.0/BatchBench $M --provider cuda --slots 64 --
 bench/results/s1106/harness/run.sh   # isolated shapes; vLLM: $VLLM_VENV/bin/python -I bench/results/s1106/micro/vllm_fp4.py 2048
 ```
 
-## 339. NVFP4 MoE expert GEMMs (#1107, follow-up of §333): the down projection on the grouped FP4 GEMM with the router weights in its store, 128-row routing tiles from 32 items per expert — Qwen3-30B-A3B-NVFP4 2,048-row prompt step 70.9 → 43.3 ms, prefill 0.68-0.85x → 1.07-1.11x of vLLM 0.33 CUTLASS, 64-row decode step 12.85 → 11.05 ms (vLLM 11.09), serving 0.91 → 0.93x at 64 streams (RTX PRO 6000 Blackwell, CUDA) (2026-12-03)
+## 339. Grouped MoE GEMM's 8x8 simdgroup form with `gemm_sg`'s staging (#892, follow-up of §307): contiguous 8x8 fragments and 64 x 64 item tiles — OLMoE-1B-7B Q4_K_M pp512 1347-1357 → 1451-1461 tok/s (+7.7 %, 0.83x llama.cpp's simdgroup path), pp2048 1495-1496 → 1648-1650 (+10.3 %, 0.99x) (Apple M6, Metal) (2026-12-03)
+
+Mac mini (Apple M6), `allenai/OLMoE-1B-7B-0924-Instruct-GGUF` q4_k_m (64 experts, top 8, Q4_K / Q6_K experts). The simdgroup path that M1-M4
+run: `SHARPLIGHT_GEMM_TM=0 SHARPLIGHT_MOE_TM=0 Sharplight.Cli <gguf> --provider metal --ctx 8192 --kv-type q8_0 --batch N --bench N` (prefill
+median of 5). The old form is `SHARPLIGHT_GEMM_MACROS=MOE_LAYOUT=0 SHARPLIGHT_MOE_TILE=32` (exactly main's kernel), interleaved with the new
+default, three rounds; llama.cpp b12774 `GGML_METAL_TENSOR_DISABLE=1 llama-bench -fa 1 -ctk q8_0 -ctv q8_0 -p 512,2048 -n 0 -r 3`.
+
+| prefill tok/s | old (row-major staging, 32 x 128) | new | llama.cpp (simdgroup) |
+|---|---:|---:|---:|
+| OLMoE-1B-7B Q4_K_M, 512 | 1347-1357 | 1451-1461 | 1753-1755 |
+| OLMoE-1B-7B Q4_K_M, 2048 | 1495-1496 | 1648-1650 | 1661-1670 |
+
+- **Kernel.** `moe_gemm_cm` `MOE_FRAG8` already had the double-buffered K loop with one barrier per step that `gemm_sg` got in #788 (`SG_DB`).
+  What it lacked was the contiguous fragment layout. Each 8x8 fragment is now 64 consecutive halves (`MOE_LAYOUT 2`, as `SG_LAYOUT 2`), and a
+  staged group of 8 values is one fragment row. The tensor-op form (`MOE_TM`) keeps the row-major tiles its `matmul2d` tensors read.
+- **Tiles** (16 8x8 accumulators per SIMD-group on 4 SIMD-groups; `SHARPLIGHT_MOE_TILE=n` forced, two rounds, tok/s):
+
+  | rows (items per expert) | 32 x 128 | 64 x 64 | 128 x 32 |
+  |---|---:|---:|---:|
+  | 512 (64) | 1460-1462 | 1356 | 999 |
+  | 768 (96) | 1539-1541 | 1487-1488 | |
+  | 1024 (128) | 1569 | 1558-1559 | |
+  | 1536 (192) | 1589-1594 | 1604-1624 | |
+  | 2048 (256) | 1599-1600 | 1646-1651 | 1495-1496 |
+
+  64 x 64 tiles dequantize half the weight rows per item but pad more item rows, so they take over from 160 items per expert on average
+  (`GraphLowerer.SmallFragmentMoeTile`). 128 x 32 (`gemm_sg`'s dense tile) never won and is not kept. 64 x 128 would need 32 accumulators,
+  which crashed Metal's backend compiler on the CI M1.
+- **Per kernel** (`SHARPLIGHT_MTL_PROFILE=1`, `bench/results/s295/profile_by_kernel.py`, sum of the expert GEMMs): 512 rows 165.5 → 144.5 ms
+  (-12.7 %), 2048 rows 522.9 → 451.6 ms (-13.6 %).
+- **Outputs** are bit-identical. Every output sums its K steps and 8x8 products in the same order for either layout and tile.
+  `MetalCodeTests.SimdgroupExpertGemmTilesAreRowInvariant` checks that the rows of a 100-row batch (32-item tiles) match the first rows of a
+  700-row batch (64-item tiles) bit for bit.
+- **What is left at 512 rows** (0.83x): the expert GEMMs are 144 of 352 ms (profiled). Gate and up still run as two grouped GEMMs plus
+  `fused[Silu,Mul]`, and the routing weight runs as its own `fused[Mul]` (§337).
+
+## 340. Chunked gated delta rule state pass in registers (#1116, follow-up of §336): `delta_chunk_rows.cu` holds 16 state rows per warp as the MMA A operand and stages K / Q / Tb / P once per block — state pass 392 → 266 µs per Qwen3.8-27B layer at 8 x 256 rows (two-part, -32 %), 476 → 358 µs at 1 x 2048, 214 → 162 µs one-part (RTX 4090, CUDA) (2026-12-03)
+
+§336 left the state pass at ~3/4 of the chunked rule's time and found its column-block plans at their best. This round replaces it on CUDA
+by the design #1116 proposed, FlashInfer's shape: the rows of the state are independent recurrences, so a warp keeps 16 value rows with
+all 128 key columns in its f32 accumulators for the whole run, and every product takes S, R^T or U^T straight from the accumulators as
+the A operand of `mma.m16n8k16` (S K^T, S Q^T, R^T Tb^T, U^T P^T, U'^T K). A block of 4 or 8 warps covers 64 or 128 value rows of
+one (head, run) and stages the chunk's K, Q, Tb and P planes once into shared memory (cp.async, XOR-swizzled rows, 96 KB at two parts),
+so the four column-block workgroups that each re-read them (~830 MB of L2 reads per layer, §336) are gone. CUDA C++
+(`delta_chunk_rows.cu`), selected per batch by `DeltaChunkRowsWarps`; `SHARPLIGHT_DELTA_CHUNK_ROWS=0` keeps `delta_chunk_state`,
+`=2|4|8` forces the warps. Snapshots, 16-bit states and grouped heads are served; SSD, LinearAttention (NO_DELTA / KV_REP) and head
+sizes other than 64 / 128 stay on `delta_chunk_state`.
+
+**State pass, µs** (`BenchTests.ChunkedDeltaRuleMultiSequence`, per-launch minimum of 20 profiled runs, 2,048 rows, 128 / 128). The
+first two columns come from one run each, back to back on the same build (the default, and `SHARPLIGHT_DELTA_CHUNK_ROWS=0`). The forced
+4 / 8-warp columns are from the sweep that set the rule (an earlier run; its `delta_chunk_state` times were 419 / 429 / 517 and 225 / 217 /
+245 µs at 48 heads, so clocks differed by a few percent):
+
+| heads (key / value) | batch | parts | delta_chunk_state | default | chosen | rows, 8 warps (sweep) | rows, 4 warps (sweep) |
+|---|---|---|---:|---:|---|---:|---:|
+| 16 / 48 | 8 x 256 | 2 | 392 | **266** | 8 warps | 269 | 311 |
+| 16 / 48 | 4 x 512 | 2 | 397 | **294** | 8 warps | 296 | 302 |
+| 16 / 48 | 1 x 2048 | 2 | 476 | **358** | 4 warps | 487 | 356 |
+| 16 / 48 | 8 x 256 | 1 | 214 | **162** | 4 warps | 166 | 161 |
+| 16 / 48 | 4 x 512 | 1 | 212 | **155** | 4 warps | 164 | 159 |
+| 16 / 48 | 1 x 2048 | 1 | 228 | **194** | 4 warps | 281 | 195 |
+| 4 / 16 | 8 x 256 | 2 | 136 | **101** | 8 warps | 93 | 116 |
+| 4 / 16 | 4 x 512 | 2 | 132 | **112** | 4 warps | 134 | 112 |
+| 4 / 16 | 1 x 2048 | 2 | 203 | 202 | state | 479 | 340 |
+| 4 / 16 | 8 x 256 | 1 | 72 | **46** | 4 warps | 52 | 39 |
+| 4 / 16 | 4 x 512 | 1 | 70 | **54** | 4 warps | 78 | 56 |
+| 4 / 16 | 1 x 2048 | 1 | 155 | 156 | state | 279 | 184 |
+
+(The 16-head sweep ran with 5 key heads, the final runs with 4; only `delta_chunk_prep` / `_qk` depend on that.)
+
+The rule (`DeltaChunkRowsWarps`): one 96 KB block fits a multiprocessor at two parts, two 48 KB blocks at one part. Two parts take 8 warps
+once those blocks fill the compute units, else 4 while 4-warp blocks fill at least half of them; one part takes 4 warps under the same
+rule; below that the column blocks of `delta_chunk_state` win (16 value heads x 1 run: 32 blocks of 4 warps for 128 units). A 27B prompt
+step of 8 x 256 rows saves about 48 x 130 µs ≈ 6 ms of state pass (19.8 ms on the RTX PRO 6000 in §333; not re-measured against vLLM here,
+#1155 does that on fedora-blackwell; #1156 is the next kernel round).
+
+**The steps that mattered** (two parts, 8 x 256, 8 warps):
+
+| step | µs |
+|---|---:|
+| first working kernel (staging once per chunk, V loaded per warp) | 421 |
+| cross products of each 16 x 16 block through a short-lived accumulator pair (S X^T kept two 32-register arrays live) | 392 |
+| next chunk's V rows prefetched into L2 at the chunk start (`prefetch.global.L2`; without the V loads at all: 311) | 349 |
+| 12 ldmatrix base registers per lane (k block mod 4) instead of ~50 per-fragment XOR addresses: spills 1 KB → 100 B per thread | 343 |
+| cross products summed in f16 (`DCR_COR16`, below) | 269 |
+
+Not kept: staging the next chunk's Q and Tb behind a second barrier after S Q^T, so that their copies overlap the last products (349 →
+363 µs: the barrier costs more than the overlap gains); loading V after S K^T instead of before (no change).
+
+**Precision.** The two-part form stays (hi*hi + (hi*lo + lo*hi) / 2048, ~22 mantissa bits), with one change: the cross products of each
+16 x 16 block (32 terms, ~2^-11 of the result) are summed with f16-accumulating MMAs, which the GeForce GPUs run at twice the rate of the
+f32-accumulating ones, and added to the f32 accumulators right away; the register operands enter them scaled by 1/16 (exact in f16) for
+16x headroom below 65504. CPU-oracle relative RMS of the strict `ChunkedDeltaRuleTests` cases at 128 / 128: `delta_chunk_state` 1.76e-6 /
+0.99e-6 / 5.4e-7, rows with f32 cross sums 1.76e-6 / 1.01e-6, with f16 cross sums 2.65e-6 / 1.03e-6 / 6.1e-7 (one part: 5.1e-4).
+`SHARPLIGHT_DELTA_CHUNK_MACROS=DCR_COR16=0` sums them in f32 (338 µs at 8 x 256). On GPUs whose f32-accumulating MMAs run at full rate
+the f16 sums gain nothing and cost nothing.
+
+**Where the rest goes** (two parts, 8 x 256): the MMAs alone need ~212 µs at the 4090's f32-accumulating rate (~141 µs with the f16 cross
+sums); V and O (50 MB each per layer) move through device memory once. Without restaging and without V the kernel takes 273 µs (before
+`DCR_COR16`), so the remaining gap is mostly the per-chunk serialization of a warp's five dependent products and the one block per SM that
+96 KB of staging leaves.
+
+Reproduce (any CUDA GPU):
+
+```bash
+dotnet build tests/Sharplight.Vulkan.Tests -c Release
+SHARPLIGHT_BENCH=1 SHARPLIGHT_TEST_PROVIDER=cuda dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll \
+  -method "*BenchTests.ChunkedDeltaRuleMultiSequence"            # SHARPLIGHT_DELTA_CHUNK_ROWS=0: delta_chunk_state; =4 / =8 forced
+```
+
+## 341. Hybrid gated DeltaNet layer launches (#1117, follow-up of §333 / §336): the conv writes the chunked rule's q / k planes (`delta_chunk_qk` gone), per-head gated norms write the fp8 output projection's E4M3 rows, short row norms on 64-thread workgroups — Qwen3.5-0.8B 2,048-row prompt step 24.16 → 23.02 ms (RTX 4090, CUDA) (2026-12-03)
+
+§333 put the hybrid layer's norm / conv / gate launches of Qwen3.8-27B-FP8 at 20.5 ms per 2,048-row prompt step against vLLM's ~9 ms,
+plus `delta_chunk_qk` at 1.3 ms. The 27B does not fit the RTX 4090, so this round measures the same layer on Qwen3.5-0.8B (bf16, 18 gated
+DeltaNet + 6 attention layers, 16 key / 16 value heads of 128) and leaves the 27B / vLLM re-measurement to #1146 (fedora-blackwell).
+
+**Where the time goes, and why.** Per 2,048-row step, all of these launches already run at memory bandwidth on f32 activations:
+* `fused[Add]+RmsNorm` (residual add + pre-norm, 2 per layer): reads the f32 residual and the sublayer's f32 output, writes the f32
+  residual and the GEMMs' copy. That is ~3.25 f32 planes per launch (27B: ~136 MB, ~66 µs on the RTX PRO 6000), against vLLM's bf16 residual
+  stream at about half. It is not a missing fusion. #1149 covers folding the add into the producing GEMM's store.
+* `RmsNorm+fused[Silu,Mul]` (the gated output norm): already one launch, but over 128-value rows on 256-thread workgroups (half the threads
+  idle). It wrote f32 rows that the output projection then converted again (`x→ranged f16` here; `x→fp8` `quantize_fp8` on the FP8 27B).
+  Its readers take [T, heads · 128] through a reshape, so the norm-written copies never matched them.
+* `conv1d_tokens` + `delta_chunk_qk`: the conv wrote f32 q / k / v, then `delta_chunk_qk` read q / k again in f32 and wrote the
+  normalized f16 planes (two parts for f32 activations).
+* The gates (`batch[fused[Sigmoid] fused[Add,Softplus,Mul]]`, 3 µs) are already one batched launch. The attention layers' output gate
+  `fused[Sigmoid,Mul]` (20 µs) is #1148.
+
+**Changes** (structural rules, no model names):
+1. `PlanConvQkPlanes`: a `GatedDeltaRule` whose q and k are slices / reshapes of one `CausalConv1d` output (before the absorbed L2 norms
+   and head repeats) has its token-parallel conv write the chunked form's q / k planes (`QK_PLANES` in recurrent.slang: DK-wide
+   workgroups, one head each, the L2 norm reduced over the workgroup, the planes' 64 zero rows past the batch). `delta_chunk_qk` runs only
+   for steps the conv did not cover. Where only the rule reads q / k, the conv leaves out their f32 rows for runs of at least the chunked
+   form's minimum (`QK_F32_ROWS`; the token-by-token kernel still gets them for shorter runs). `delta_chunk_qk` now sums squares in the
+   conv's order, so the planes are bit-identical whichever kernel writes them, and the rollback compiles (which keep `delta_chunk_qk`) stay
+   bit-identical with the plain ones. `SHARPLIGHT_CONV_QK_PLANES=0` turns it off.
+2. Grouped norm copies: a row norm whose fp8-GEMM readers take `group` of its rows as one row through a reshape writes their E4M3 rows
+   (norm row r = part r % group of reader row r / group; codes, scales and the dense scale copy placed as `quantize_fp8` places them) and
+   skips its f32 rows from the prefill copy rows on. `GroupedNormCopyTests` checks it bit for bit against the separate quantization.
+   `SHARPLIGHT_NORM_GROUPED_COPY=0` turns it off. f16 / bf16 weights need a row-ranged copy, because the gated product is unbounded (#1147).
+3. `RowNormThreadsFor`: prefill row norms halve their 256 threads, down to 64, while each thread keeps two values (128-value rows: 64).
+
+**Kernel times** (`BatchBench ~/models/hf/Qwen3.5-0.8B --provider cuda --slots 64 --ctx 512 --batch 2048 --mixed 0+256x8 --profile 0`,
+per-launch minimum of 10 profiled steps; before = the same build with `SHARPLIGHT_CONV_QK_PLANES=0 SHARPLIGHT_NORM_THREADS=256`, two runs each):
+
+| launch (per GDN layer) | before µs | after µs |
+|---|---:|---:|
+| `conv1d_tokens` | 84.9 | 95.2-96.3 |
+| `delta_chunk_qk` | 59.4 | — |
+| `RmsNorm+fused[Silu,Mul]` (128 → 256 / 64 threads) | 50.0-50.1 | 34.8-35.8 |
+| `fused[Add]+RmsNorm` (unchanged) | 15.4 | 14.3-15.4 |
+| **step GPU min / median, ms** | 24.16-24.17 / 24.38-24.59 | 23.02-23.09 / 23.17-23.40 |
+
+Per layer that is about −64 µs (−4.6 % of the step). Re-measured after merging #1116 (its `delta_chunk_rows` state pass reads the same
+planes): step GPU min / median 23.70 / 23.84 → 22.52 / 22.64 ms (−5.0 %), `conv1d_tokens` 84.9 → 96.9, `delta_chunk_qk` 59.6 → —, gated norm 50.0 → 33.8 µs. On the 27B (48 GDN layers, 3x the value width) the same changes should remove `delta_chunk_qk`
+(1.3 ms), the out projection's `quantize_fp8` and the gated norm's f32 stores (each about a third of the norm's 6.1 ms). #1146 measures it.
+
+**Tests.** `ConvQkPlanesTests` (single / multi-sequence against the CPU, grouped heads, DK 32-128, batches of both forms; lowering: no
+`delta_chunk_qk` launch at chunked sizes), `GroupedNormCopyTests` and the existing `ChunkedDeltaRuleTests` / `RecurrentFormInvarianceTests`
+(CUDA and Vulkan).
+
+
+## 342. MallocSpaceEfficient for Sharplight's own processes (#902, follow-up of #809): a served model that compiled its Metal kernels sits 400-500 MiB lower, loaded (Qwen3-0.6B Q8_0 2243-2353 → 1815-1818 MiB) and unloaded (614-725 → 182-186 MiB); load, prefill and decode times unchanged, Studio's UI suite 3.5-7.7 % slower (Apple M6, Metal) (2026-12-03)
+
+Mac mini (Apple M6, 16 GB, macOS 27.2), main 64717a98c. `phys_footprint` (`proc_pid_rusage(..., RUSAGE_INFO_V2)`) of
+`sharplight serve <gguf> --provider metal --slots 2 --lazy --idle-timeout 10`, measured from outside. Sequence: one chat request (16 tokens,
+it loads the model), the footprint right after and 5 s later, the idle unload, 5 s later, a second request (reload), 5 s, the second unload,
+5 s. "Cold" uses an empty `SHARPLIGHT_COMPILATION_CACHE`, so the first load compiles every kernel; "warm" a filled one. Default allocator /
+`MallocSpaceEfficient=1`, MiB and seconds:
+
+| Qwen3-0.6B Q8_0, ctx 4096 | cold, default (2 runs) | cold, `=1` (2 runs) | warm, default (2) | warm, `=1` (2) |
+| --- | --- | --- | --- | --- |
+| started (no model) | 61 | 57 | 61 | 57 |
+| first request (load + 16 tokens) | 2.43 s | 2.73-3.84 s | 0.90-0.95 s | 0.90-0.92 s |
+| loaded, right after | 2960-2963 | 2829-2840 | 1849 | 1829 |
+| loaded, 5 s later | 2243-2353 | 1815-1818 | 1827 | 1807 |
+| unloaded, 5 s later | 614-725 | 182-186 | 199-200 | 174 |
+| reload request | 0.39-0.40 s | 0.59-0.62 s | 0.46-0.49 s | 0.52-0.53 s |
+| reloaded, 5 s later | 2254-2365 | 1825-1826 | 1828-1832 | 1803-1805 |
+| unloaded again, 5 s later | 626-736 | 196-197 | 201-203 | 174-176 |
+
+| Gemma 4 12B QAT q4_0, ctx 8192 (1 run each) | cold, default | cold, `=1` | warm, default | warm, `=1` |
+| --- | --- | --- | --- | --- |
+| first request | 4.85 s | 4.50 s | 1.99 s | 2.16 s |
+| loaded, 5 s later | 1983 | 1480 | 1507 | 1475 |
+| unloaded, 5 s later | 746 | 242 | 271 | 235 |
+| reload request | 1.38 s | 1.37 s | 2.56 s | 1.61 s |
+| unloaded again, 5 s later | 769 | 243 | 298 | 235 |
+
+- **The difference is the compile.** With a filled compilation cache nothing is compiled and the allocators differ by 25-35 MiB. A load
+  that compiles frees ~0.5 GB of Slang and Metal compiler memory, which the default allocator keeps in the footprint until memory runs short.
+  Model memory itself (weights are mapped, GPU buffers) is the same.
+- **Times**: load times are within the noise of single runs (Gemma cold 4.85 vs 4.50 s; Qwen cold 2.43 vs 2.73-3.84 s on a machine where
+  other slots build). The reload of an in-process-cached model was 0.2 s slower in Qwen's cold runs and the same or faster elsewhere. #809
+  measured the compile part alone 10-18 % slower and request prefill / decode within 1 %; one-shot CLI runs keep the default allocator for that reason.
+- **Relaunch** (the CLI without the variable, `serve` relaunches itself): same process id, environment has `MallocSpaceEfficient=1`, cold
+  Qwen unloaded at 182 MiB as above; `MallocSpaceEfficient=0` opts out and behaves like the default (555-712 MiB). The relaunch adds
+  20-40 ms to the start (`sharplight run --help` 0.08-0.10 vs 0.06 s).
+- **Studio.app** (`build-app.sh`, launched with `open`, idle with no model, 10 s / 30 s after the start): 224-233 MiB default, 211-220 MiB
+  with the variable (`open --env` before the change, `LSEnvironment` after it); CPU time for the first 30 s 0.96-1.34 vs 0.88-1.37 s.
+  Studio's model loads go through the same engine and `ModelHost` as `serve`, so the table above applies to them.
+- **Studio's UI**: the whole headless UI suite (`Sharplight.Studio.Tests`, 1260 tests, windows created and rendered back to back, Avalonia
+  and Skia allocating) takes 421 / 427 s default and 442 / 454 s with the variable (+3.5-7.7 %, two runs each, alternating order). Single
+  interactions are milliseconds, so that is not noticeable, while a load that compiles saves ~0.5 GB of a 16 GB Mac. Decision: Studio's window
+  process and the CLI's long-lived commands run with the variable; one-shot CLI runs don't (docs/macos.md "Freed memory and MallocSpaceEfficient").
+
+## 343. The Qwen3-30B-A3B-NVFP4 16-stream "regression" (#1159, follow-up of §344.1): main is unchanged since §333; the serving number moves with the greedy text of the random-word prompts (MoE routing concentration), not with the kernels. Qwen3-8B-NVFP4 at 16 streams -2.5 % from #1106 (RTX PRO 6000 Blackwell, CUDA) (2026-12-03)
+
+Issue #1159. Machine fedora-blackwell (RTX PRO 6000 Blackwell Max-Q, 300 W). Raw data: [`bench/results/s1159/`](../bench/results/s1159)
+(README there names the builds). §344.1 reported Qwen3-30B-A3B-NVFP4 at 16 streams falling from §333's ~2,000 tok/s to 1,257-1,456 tok/s with
+#1107's down projection forced back to the old path, and suspected a change on main between 54747867d (§333) and 00feace49.
+
+**No regression on main.** `s16_serve.sh` (random words, 128 tokens, greedy, `ignore_eos`), builds alternated in one hold, tok/s per round:
+
+| build | 16 streams | 64 streams |
+|---|---|---|
+| 54747867d (§333) | 1664 / 1780, 1944 / 2114, 2051 / 2150, 1763 / 2118 / 2062, 1955 / 2125 / 2053 | 4039 / 3884 / 3816, 3952 / 3922 / 3887 |
+| main 84ed972a6 | 1719 / 2093, 1930 / 2138, 1958 / 2116, 1934 / 2087 / 2069, 1914 / 2140 / 2025 | 4034 / 3997 / 3785, 3942 / 3982 / 3879 |
+| #1107 (28015c8f3) | 1761 / 1754 / 1761, 1628 / 1817 / 1750, 1801 / 1824 | 3891 / 3895 / 3786, 3878 / 3897 / 3889, 3896 / 3927 |
+
+Through `s234_gate.sh serve` against vLLM 0.33 (CUTLASS backends, §344.2's arguments), main reproduces §333: 16 streams 2069 / 2129 / 1988 vs
+1746 / 1754 / 1717 tok/s (**1.18x**, §333 1.17x), 64 streams 3833 / 3883 / 3888 vs 4423 / 4320 / 4161 (**0.90x**, §333 0.91x); TTFT p50 / ITL p50 / p99
+62 / 6.2 / 31.6 and 156 / 12.1 / 77.5 ms (vLLM 110 / 8.4 / 10.2 and 298 / 12.0 / 22.5). The text check fails on both engines as in §333 (the
+" 1. 2. 3." prompt). Round 1 is usually the slowest (seed 1's prompts); an early unalternated pass (`serve_early/`) caught a 6-minute window in which
+main and 00feace49 both ran 1,650-1,850 / 3,320-3,470, so compare builds alternated, never against an old day's number.
+
+**Why #1107 is slower in serving although every step is faster.** BatchBench (GPU ms min): 16-row decode main 6.94 vs #1107 6.11-6.29 (slots 64,
+`--text`), 15 decode + 250 prompt rows 18.12 vs 16.23, 2,048 prompt rows 71.0 vs 43.2. The serving engine itself, though (`BatchBench --engine 16
+--gen 128 --depth 250`, the 16-stream wave), runs 1,915 / 1,679-1,941 tok/s on main and 1,532-1,749 on #1107, and its per-kernel profile
+(`--engine-profile`, new) of the 16-row decode steps has #1107's gate/up `gemm_fp4_native` at 65.8 µs per launch against main's 35.0 µs, the same
+kernel and routing tile. The text differs: greedy continuations of random words loop, and on main each of the 16 completions repeats ~2.9 distinct
+tokens (" car car car ...", 5.8 distinct tokens across the 16 rows per step), so the batch routes to few experts; #1107's 128-row prompt tile changes the
+prefill numerics and with them the loops ("1998-03-23 1998-03-23 ...", 14.6 distinct tokens per completion, 12.3 per step). In `s16_serve.sh`,
+`out_distinct_chunks_mean` (new in `bench/loadgen.py`) is 6-10 on main and 18 on #1107 at 16 streams. Taking only GraphLowerer.Fp4Gemm.cs (#1107's
+tile list and rule) back to main's restores main's ids exactly and ~1,900 tok/s. §344.1's "old path" (main's GraphLowerer.Moe.cs on #1107's tile
+list) is not the §333 path: its requests fail or end early (2-5 errors per engine run here; 7,309-7,689 of 8,192 completion tokens in §344.1), which
+is where its 1,257-1,456 tok/s came from.
+
+With natural instructions (`NATURAL=1`, prose, `out_distinct_chunks_mean` ~75) the order turns at 16 streams: #1107 2166 / 2104 vs main 1911 / 1892
+tok/s (ITL p50 7.2-7.4 vs 8.2-8.3 ms). At 64 streams main leads, 4902 / 4828 vs 4655 / 4534; #1107's natural completions are less varied there (45-48 vs 73-76
+distinct pieces), and both pass the text check. So #1107's kernels are faster; random-word MoE serving rounds measure the text as much as the
+engine. `docs/notes/serving.md` records the rule: check the diversity field, pin MoE kernel claims on BatchBench steps or natural serves.
+
+**Dense models.** Qwen3-8B-FP8 at 16 streams is unchanged (good 1612-1625, main 1607-1621 tok/s). Qwen3-8B-NVFP4 lost 2.5 %: good 2428-2488,
+main 2365-2412 tok/s (ITL p50 5.41-5.44 vs 5.56-5.68 ms). BatchBench's 16-row step puts it on the #1106 merge (b980e3dec): 5.38 → 5.52 ms
+median, its dual gate/up `gemm_fp4_native` [4096→12288]x2 48.0 → 51.0 µs per layer (the non-TMA path at 16 rows, after #1106's restructuring of the
+kernel around its tile context); follow-up #1176.
+
+### 343.1 Reproduce
+
+```bash
+B=<worktree of the build>; bench/results/s1159/ab.sh <tag> $B/samples/Sharplight.Cli/bin/Release/net11.0/sharplight "16 64"   # ROUNDS, NATURAL
+bench/BatchBench/bin/Release/net11.0/BatchBench ~/models/hfsnap/Qwen3-30B-A3B-NVFP4 --provider cuda --slots 16 --ctx 512 --batch 2048 \
+  --depth 250 --engine 16 --gen 128 [--engine-profile --profile-top 14] [--engine-out ids.txt]
+export OUT_ROOT=$PWD/bench/results/s1159 MAX_LOAD=16 M=~/models/hfsnap
+VLLM_SERVE_ARGS="--gpu-memory-utilization 0.6 --linear-backend cutlass --moe-backend cutlass" MODELS="q30nvfp4=$M/Qwen3-30B-A3B-NVFP4" \
+  bench/s234_gate.sh serve serve_nvfp4
+```
+
+## 344. NVFP4 MoE expert GEMMs (#1107, follow-up of §333): the down projection on the grouped FP4 GEMM with the router weights in its store, 128-row routing tiles from 32 items per expert — Qwen3-30B-A3B-NVFP4 2,048-row prompt step 70.9 → 43.3 ms, prefill 0.68-0.85x → 1.07-1.11x of vLLM 0.33 CUTLASS, 64-row decode step 12.85 → 11.05 ms (vLLM 11.09), serving 0.91 → 0.93x at 64 streams (RTX PRO 6000 Blackwell, CUDA) (2026-12-03)
 
 Issue #1107. Machine fedora-blackwell: RTX PRO 6000 Blackwell Max-Q (96 GB, sm_120, 300 W), the setup of §333 (vLLM 0.33 with
 `--linear-backend cutlass --moe-backend cutlass`, `RedHatAI/Qwen3-30B-A3B-NVFP4` from its Hugging Face folder). Raw data:
@@ -34978,7 +35354,7 @@ The 64-row tile never wins; it is replaced by the dense prompt GEMM's 128 x 128 
 The down projection's FP4 activation quantization (1.35 ms per prompt step, 3.2 µs per decode layer) is the one new launch; the f16 gather it
 replaces cost 1.7 ms.
 
-### 339.1 Serving and prefill (through `bench/s234_gate.sh`, before the merge with #1106 at 2fe1fa8f4)
+### 344.1 Serving and prefill (through `bench/s234_gate.sh`, before the merge with #1106 at 2fe1fa8f4)
 
 | | Sharplight | vLLM | ratio | §333 |
 |---|---|---|---:|---:|
@@ -34995,12 +35371,12 @@ Text check clean on Sharplight (§333: failed on both engines with the " 1. 2. 3
 were all flagged as disturbed (the desktop's 7-13 % of the SMs over runs of 2-3 s); their prefill medians agree within 3 % (pp2048 41,426-41,737),
 the table lists the last.
 
-**The 16-stream point fell from 1.17x to 1.04x, but not by this change.** Same tree, same day, `s16_serve.sh` at 16 streams with the down
-projection on the old path (a temporary switch) against the new one: 1,456 / 1,302 / 1,257 against 1,795 / 1,761 / 1,754 tok/s (`serve16_ab/`),
-+25 %. Both are below §333's ~2,000 tok/s at the same clocks (2,093 vs 1,963 MHz SM), so the drop came with main between 54747867d (§333)
-and 00feace49 (#1159).
+**The 16-stream point fell from 1.17x to 1.04x.** Corrected by §343 (#1159): main has no regression, and the "old path" A/B here is not
+valid (that switch made requests fail or end early). The drop is a benchmark artifact: the 128-row prompt tile changes prefill numerics and with
+them the greedy continuations of loadgen's random-word prompts, which route the 16 decode rows over more experts (gate / up 66 vs 35 µs per
+layer). With natural prompts (`NATURAL=1`) this change beats main at 16 streams (2166 / 2104 vs 1911 / 1892 tok/s); see §343.
 
-### 339.2 Reproduce
+### 344.2 Reproduce
 
 ```bash
 export OUT_ROOT=$PWD/bench/results/s1107 MAX_LOAD=16 M=~/models/hfsnap
@@ -35010,4 +35386,3 @@ VLLM_ARGS="--gpu-util 0.6 --linear-backend cutlass --moe-backend cutlass" MODELS
 python3 bench/s1021_summarize.py bench/results/s1107/serve_nvfp4
 ONLY=sl bench/results/s1021/profile.sh q30nvfp4 $M/Qwen3-30B-A3B-NVFP4          # ROWS=16 for the 16-row decode step
 bench/results/s1107/sweep/mixed.sh <tag> 2048 0+256x8                             # prompt steps; decode.sh <tag> <rows> for decode steps
-```

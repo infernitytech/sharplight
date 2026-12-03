@@ -32,8 +32,8 @@ internal sealed class CodexTool : CodingTool
         {
             "name = \"Sharplight Studio\"",
             $"base_url = {TomlConfigDocument.String(endpoint.BaseUrl + "/v1")}",
-            // Studio's server answers chat completions, not the Responses API.
-            "wire_api = \"chat\"",
+            // Codex's preferred wire API (its chat completions one is deprecated); Studio's server answers /v1/responses (#1007).
+            "wire_api = \"responses\"",
         };
         if (endpoint.ApiKey.Length > 0)
         {

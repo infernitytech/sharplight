@@ -179,6 +179,7 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_CONV_NO_MATRIX=1</c>: run convolutions on the SIMT conv_gemm instead of the cooperative-matrix conv_cm.</item>
 /// <item><c>SHARPLIGHT_MTL_SLANG_KEEP_LOCALS=0</c>: compile Metal kernels without Slang's standard debug information, which lets Slang fold
 /// groupshared loads past barriers (#827, <see cref="MetalKeepsLocals"/>).</item>
+/// <item><c>SHARPLIGHT_DFT_DIRECT=1</c>: lower every <c>Dft</c> to the direct O(L²) kernel instead of the mixed-radix FFT (#1022).</item>
 /// </list>
 /// </summary>
 internal static class DiagnosticSwitches
@@ -390,6 +391,9 @@ internal static class DiagnosticSwitches
 
     /// <summary>Disables reading row gathers (e.g. selected experts' biases) in place inside their fused consumer group.</summary>
     public static bool NoGatherFold { get; } = IsSet("SHARPLIGHT_NO_GATHER_FOLD");
+
+    /// <summary>Lowers every Dft to the direct O(L²) sum instead of the workgroup FFT (#1022).</summary>
+    public static bool DirectDft { get; } = IsSet("SHARPLIGHT_DFT_DIRECT");
 
     /// <summary>Disables level scheduling of units.</summary>
     public static bool NoSchedule { get; } = IsSet("SHARPLIGHT_NO_SCHEDULE");
@@ -738,7 +742,8 @@ internal static class DiagnosticSwitches
     public static int GemmTileGroup { get; } = int.Parse(Read("SHARPLIGHT_GEMM_GROUP") ?? "16", CultureInfo.InvariantCulture);
 
     /// <summary>
-    /// Extra macros for the tensor-core GEMM kernels (<c>SHARPLIGHT_GEMM_MACROS=NAME=value,NAME=value</c>), for kernel experiments.
+    /// Extra macros for the tensor-core GEMM kernels and the grouped expert GEMM <c>moe_gemm_cm</c> (<c>SHARPLIGHT_GEMM_MACROS=NAME=value,NAME=value</c>,
+    /// e.g. <c>MOE_LAYOUT=0</c>), for kernel experiments.
     /// </summary>
     public static IReadOnlyDictionary<string, string> GemmExtraMacros { get; } = (Read("SHARPLIGHT_GEMM_MACROS") ?? "")
         .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
@@ -1137,6 +1142,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static int DeltaChunkPrepHeads { get; } = int.Parse(Read("SHARPLIGHT_DELTA_CHUNK_PREP_HEADS") ?? "0", CultureInfo.InvariantCulture);
 
+    /// <summary>
+    /// The CUDA row form of the chunked gated delta rule's state pass (<c>delta_chunk_rows.cu</c>, #1116; <c>SHARPLIGHT_DELTA_CHUNK_ROWS</c>):
+    /// unset = chosen by the lowering, 0 = off (<c>delta_chunk_state</c> only), 2 / 4 / 8 = always, with that many warps per block.
+    /// </summary>
+    public static int? DeltaChunkRows { get; } = FeatureToggles.ReadInt("SHARPLIGHT_DELTA_CHUNK_ROWS");
+
     /// <summary>Threads per workgroup (128 or 256) of the sequential pass of the chunked delta rule (0 = by column block).</summary>
     public static int DeltaChunkThreads { get; } = int.Parse(Read("SHARPLIGHT_DELTA_CHUNK_THREADS") ?? "0", CultureInfo.CurrentCulture);
 
@@ -1166,6 +1177,18 @@ internal static class DiagnosticSwitches
 
     /// <summary>Whether prefill batches run the causal conv1d token-parallel (<c>SHARPLIGHT_CONV1D_PARALLEL=0</c> disables).</summary>
     public static bool Conv1dParallel { get; } = IsNotZero("SHARPLIGHT_CONV1D_PARALLEL");
+
+    /// <summary>
+    /// Whether the token-parallel conv1d feeding a chunked gated delta rule writes that rule's L2-normalized q / k operand planes
+    /// itself, instead of <c>delta_chunk_qk</c> re-reading its f32 output (#1117; <c>SHARPLIGHT_CONV_QK_PLANES=0</c> disables).
+    /// </summary>
+    public static bool ConvQkPlanes { get; } = IsNotZero("SHARPLIGHT_CONV_QK_PLANES");
+
+    /// <summary>
+    /// Whether a row norm writes the E4M3 rows of fp8 GEMMs that read several of its rows as one row of theirs through a reshape (#1117:
+    /// the per-head gated RmsNorm of a gated DeltaNet layer before its output projection; <c>SHARPLIGHT_NORM_GROUPED_COPY=0</c> disables).
+    /// </summary>
+    public static bool NormGroupedCopy { get; } = IsNotZero("SHARPLIGHT_NORM_GROUPED_COPY");
 
     /// <summary>
     /// Fewest output rows from which a dense Conv1d runs as an im2col copy and the GEMMs (#939; <c>SHARPLIGHT_CONV1D_GEMM_MIN_ROWS</c>,
@@ -1304,6 +1327,13 @@ internal static class DiagnosticSwitches
     /// of one multi-output matvec (matmul.slang <c>matvec_sk_multi</c>) for decode steps of one row.
     /// </summary>
     public static bool MultiMatvec { get; } = Read("SHARPLIGHT_MULTI_MATVEC") != "0";
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_INTDOT_MULTI_MATVEC=0</c>) keeps the members of a q / k / v group on their own int-dot matvec launches
+    /// (mmvq.slang <c>mmvq</c>) instead of one multi-output int-dot matvec (<c>mmvq_multi</c>, #470) for decode steps of one row and the
+    /// row-invariant buckets of <c>SHARPLIGHT_MULTI_MATVEC_MAX_ROWS</c>; <c>SHARPLIGHT_MULTI_MATVEC=0</c> turns it off too.
+    /// </summary>
+    public static bool IntDotMultiMatvec { get; } = Read("SHARPLIGHT_INTDOT_MULTI_MATVEC") != "0";
 
     /// <summary>
     /// <c>SHARPLIGHT_MULTI_MATVEC_MAX_ROWS=n</c>: the largest row-invariant bucket (rows of x) the multi-output split-K matvec serves

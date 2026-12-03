@@ -9,6 +9,9 @@ public static class SharplightApiNames
     /// <summary>OpenAI <c>POST /v1/chat/completions</c>.</summary>
     public const string OpenAiChatCompletions = "openai.chat.completions";
 
+    /// <summary>OpenAI <c>POST /v1/responses</c> (Responses API).</summary>
+    public const string OpenAiResponses = "openai.responses";
+
     /// <summary>OpenAI <c>POST /v1/completions</c>.</summary>
     public const string OpenAiCompletions = "openai.completions";
 
@@ -42,6 +45,9 @@ public static class SharplightApiNames
     /// <summary>Sharplight <c>POST /v1/classify/tokens</c>.</summary>
     public const string ClassifyTokens = "classify.tokens";
 
+    /// <summary>Sharplight <c>POST /v1/classify/entities</c> (zero-shot entity extraction, GLiNER).</summary>
+    public const string ClassifyEntities = "classify.entities";
+
     /// <summary>Sharplight <c>POST /v1/score/spans</c> (decision models).</summary>
     public const string ScoreSpans = "score.spans";
 
@@ -66,6 +72,7 @@ public static class SharplightApiNames
         ("/v1/messages", AnthropicMessages),
         ("/v1/chat/completions", OpenAiChatCompletions),
         ("/v1/completions", OpenAiCompletions),
+        ("/v1/responses", OpenAiResponses),
         ("/v1/embeddings", OpenAiEmbeddings),
         ("/v1/audio/transcriptions", OpenAiAudioTranscriptions),
         ("/v1/audio/translations", OpenAiAudioTranslations),
@@ -75,6 +82,7 @@ public static class SharplightApiNames
         ("/v1/timeseries/forecast", TimeSeriesForecast),
         ("/v1/classify/zero-shot", ClassifyZeroShot),
         ("/v1/classify/tokens", ClassifyTokens),
+        ("/v1/classify/entities", ClassifyEntities),
         ("/v1/classify", Classify),
         ("/v1/score/spans", ScoreSpans),
         ("/rerank", Rerank),

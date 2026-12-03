@@ -6,7 +6,7 @@ namespace Sharplight.Vision.Tests;
 public class CenterCropTests
 {
     // Pixel (x, y) holds x in the red channel; the crop's first column therefore tells the offset.
-    private static ImageInput Gradient(int width, int height)
+    private static RgbImage Gradient(int width, int height)
     {
         var rgb = new byte[width * height * 3];
         for (int y = 0; y < height; y++)
@@ -18,7 +18,7 @@ public class CenterCropTests
             }
         }
 
-        return new ImageInput(width, height, rgb);
+        return new RgbImage(width, height, rgb);
     }
 
     [Theory]

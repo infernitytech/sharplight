@@ -1,0 +1,19 @@
+ready=1 after 28 s
+{"concurrency": 16, "requests": 64, "errors": 0, "wall_s": 3.9601114759861957, "agg_tok_s": 2068.6286357532213, "out_tokens": 8192, "avg_out_tokens": 128.0, "avg_prompt_tokens": 250.03125, "shared_prefix_words": 0, "per_stream_tok_s": 141.1449877973416, "ttft_p50_ms": 66.77805450453889, "ttft_p95_ms": 222.17601949087114, "itl_mean_ms": 7.0849132909757815, "itl_p50_ms": 6.2200425018090755, "itl_p95
+{"concurrency": 16, "requests": 64, "errors": 0, "wall_s": 3.84870781598147, "agg_tok_s": 2128.5066031729757, "out_tokens": 8192, "avg_out_tokens": 128.0, "avg_prompt_tokens": 250.015625, "shared_prefix_words": 0, "per_stream_tok_s": 143.80681746820423, "ttft_p50_ms": 61.08782600495033, "ttft_p95_ms": 145.90895248547895, "itl_mean_ms": 6.953773246675879, "itl_p50_ms": 6.248525503906421, "itl_p95_m
+{"concurrency": 16, "requests": 64, "errors": 0, "wall_s": 4.121181479014922, "agg_tok_s": 1987.7794854979593, "out_tokens": 8192, "avg_out_tokens": 128.0, "avg_prompt_tokens": 250.078125, "shared_prefix_words": 0, "per_stream_tok_s": 134.10034290688205, "ttft_p50_ms": 62.19721649540588, "ttft_p95_ms": 156.69505729310913, "itl_mean_ms": 7.457102482537201, "itl_p50_ms": 6.814386491896585, "itl_p95_
+{"concurrency": 64, "requests": 192, "errors": 0, "wall_s": 6.412366189004388, "agg_tok_s": 3832.5945954461745, "out_tokens": 24576, "avg_out_tokens": 128.0, "avg_prompt_tokens": 250.015625, "shared_prefix_words": 0, "per_stream_tok_s": 66.6048925869598, "ttft_p50_ms": 154.7721704992, "ttft_p95_ms": 553.8956215721555, "itl_mean_ms": 15.013912059003669, "itl_p50_ms": 12.158935001934879, "itl_p95_ms
+{"concurrency": 64, "requests": 192, "errors": 0, "wall_s": 6.329562157974578, "agg_tok_s": 3882.733021120085, "out_tokens": 24576, "avg_out_tokens": 128.0, "avg_prompt_tokens": 250.03645833333334, "shared_prefix_words": 0, "per_stream_tok_s": 67.8290665302164, "ttft_p50_ms": 155.84568900521845, "ttft_p95_ms": 536.5894243455841, "itl_mean_ms": 14.74294209186148, "itl_p50_ms": 12.126770001486875, "
+{"concurrency": 64, "requests": 192, "errors": 0, "wall_s": 6.320782021997729, "agg_tok_s": 3888.126487271677, "out_tokens": 24576, "avg_out_tokens": 128.0, "avg_prompt_tokens": 250.046875, "shared_prefix_words": 0, "per_stream_tok_s": 68.02583759024466, "ttft_p50_ms": 155.7101209909888, "ttft_p95_ms": 561.0422279016339, "itl_mean_ms": 14.700296761114872, "itl_p50_ms": 12.019359492114745, "itl_p95
+textcheck wave 16: 1/16 identical to single-request, 1 part within 3 words, 2 garbage -> FAIL
+  #6 ['symbols:0.50']: ' 1. 2. 3. A: 1. 2. 3. A: 1. 2. 3. A: 1. 2. 3. A: 1. '
+  #14 ['symbols:0.50']: ' 1. 2. 3. 1. 2. 3. 1. 2. 3. 1. 2. 3. 1. 2. 3. 1.'
+textcheck wave 64: 7/64 identical to single-request, 4 part within 3 words, 6 garbage -> FAIL
+  #6 ['symbols:0.50']: ' 1. 2. 3. A: 1. 2. 3.\nA: 1. 2. 3.\nA: 1. 2. 3.\nA: 1. '
+  #22 ['symbols:0.48']: ' 1. 2. 3. 1. 2. 3.\nA: 1. 2. 3. 1. 2. 3.\nA: 1. 2. 3'
+  #30 ['symbols:0.48']: ' 1. 2. 3. 1. 2. 3.\nA: 1. 2. 3. 1. 2. 3.\nA: 1. 2. 3'
+  #46 ['symbols:0.48']: ' 1. 2. 3. 1. 2. 3.\nA: 1. 2. 3. 1. 2. 3.\nA: 1. 2. 3'
+  #54 ['symbols:0.48']: ' 1. 2. 3. 1. 2. 3.\nA: 1. 2. 3. 1. 2. 3.\nA: 1. 2. 3'
+  #62 ['symbols:0.48']: ' 1. 2. 3. 1. 2. 3.\nA: 1. 2. 3. 1. 2. 3.\nA: 1. 2. 3'
+textcheck: GARBAGE
+TEXT CHECK FAILED (rc=1): batched greedy text differs from single-request text, see <repo>/bench/results/s1159/serve_nvfp4/.try/serve_sharplight_q30nvfp4/serve_sharplight_q30nvfp4.textcheck.json

@@ -3,7 +3,7 @@ using Sharplight.Vision;
 namespace Sharplight.ImageCodecs;
 
 /// <summary>
-/// Decodes an encoded image file to an <see cref="ImageInput"/> (8-bit RGB, the pixels every vision task takes) by sniffing its format: the one way an
+/// Decodes an encoded image file to an <see cref="RgbImage"/> (8-bit RGB, the pixels every vision task takes) by sniffing its format: the one way an
 /// application turns image bytes into an image. JPEG, JPEG 2000, WebP, Netpbm and TIFF use this library's own decoders (bit-exact with Pillow and the
 /// libraries it wraps: libjpeg-turbo, OpenJPEG, libwebp); PNG, BMP, GIF (first frame), PSD and TGA go through StbImageSharp. Encoding PNG is
 /// <see cref="Imaging.PngCodec"/>'s job. Thread-safe (no shared state).
@@ -19,10 +19,10 @@ public static class ImageCodec
     /// <exception cref="NotSupportedException">The format (or a feature of it) is not supported.</exception>
     /// <exception cref="ImageTooLargeException">The header declares more than <paramref name="maxPixels"/> pixels.</exception>
     /// <exception cref="InvalidDataException">The data is malformed.</exception>
-    public static ImageInput Decode(ReadOnlySpan<byte> data, long maxPixels = PixelLimit.None)
+    public static RgbImage Decode(ReadOnlySpan<byte> data, long maxPixels = PixelLimit.None)
     {
         var image = DecodeSamples(data, ImagePixelFormat.Rgb, maxPixels);
-        return new ImageInput(image.Width, image.Height, image.Pixels);
+        return new RgbImage(image.Width, image.Height, image.Pixels);
     }
 
     /// <summary>Decodes an image file to 8-bit RGB and returns its transparency as a separate plane.</summary>
@@ -36,14 +36,14 @@ public static class ImageCodec
     /// <exception cref="NotSupportedException">The format (or a feature of it) is not supported.</exception>
     /// <exception cref="ImageTooLargeException">The header declares more than <paramref name="maxPixels"/> pixels.</exception>
     /// <exception cref="InvalidDataException">The data is malformed.</exception>
-    public static ImageInput Decode(ReadOnlySpan<byte> data, out byte[]? alpha, long maxPixels = PixelLimit.None)
+    public static RgbImage Decode(ReadOnlySpan<byte> data, out byte[]? alpha, long maxPixels = PixelLimit.None)
     {
         CheckLimit(maxPixels);
         if (data.Length >= 2 && IsStbFormat(data))
         {
             var (width, height, rgb, plane) = StbImageDecoder.DecodeWithAlpha(data, maxPixels);
             alpha = plane;
-            return new ImageInput(width, height, rgb);
+            return new RgbImage(width, height, rgb);
         }
 
         alpha = null;
@@ -56,7 +56,7 @@ public static class ImageCodec
     /// <exception cref="NotSupportedException">The format (or a feature of it) is not supported.</exception>
     /// <exception cref="ImageTooLargeException">The header declares more than <paramref name="maxPixels"/> pixels.</exception>
     /// <exception cref="InvalidDataException">The data is malformed.</exception>
-    public static ImageInput Read(string path, long maxPixels = PixelLimit.None) => Decode(File.ReadAllBytes(path), maxPixels);
+    public static RgbImage Read(string path, long maxPixels = PixelLimit.None) => Decode(File.ReadAllBytes(path), maxPixels);
 
     /// <summary>Decodes <paramref name="data"/> to 8-bit gray (1 channel) or RGB (3 channels) as stored; alpha is dropped (the ONNX <c>ImageDecoder</c> op).</summary>
     /// <param name="data">The encoded image (a complete file).</param>

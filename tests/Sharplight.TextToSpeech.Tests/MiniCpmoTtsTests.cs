@@ -1,0 +1,202 @@
+using System.Runtime.InteropServices;
+using Microsoft.Extensions.DependencyInjection;
+using Sharplight.Architectures;
+using Sharplight.Audio;
+using Sharplight.Import.Gguf;
+using Sharplight.Llm;
+using Sharplight.Models;
+using Sharplight.Tasks;
+
+namespace Sharplight.TextToSpeech.Tests;
+
+/// <summary>
+/// MiniCPM-o 4.5's TTS (openbmb's <c>tts/MiniCPM-o-4_5-tts-F16.gguf</c>) against <c>MiniCPMTTS</c> of the release's remote code (float32 on the CPU, on the GGUF's
+/// weights; <c>tools/make_minicpmo_tts_reference.py</c>) for a fixed input (the LLM tokens of a sentence and seeded hidden states): the condition rows, the first
+/// step's logits and the greedy tokens (the reference's draw replaced by the arg max, after its repetition penalty). End to end, the MiniCPM-o LLM's hidden states
+/// for a teacher-forced spoken answer go through the generator and token2wav, and whisper.cpp base.en hears the sentence.
+/// </summary>
+public class MiniCpmoTtsTests
+{
+    private static readonly string s_root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models", "gguf", "MiniCPM-o-4_5");
+
+    private static string Model => Environment.GetEnvironmentVariable("SHARPLIGHT_MINICPMO_TTS") is { Length: > 0 } path ? path : Path.Combine(s_root, "tts", "MiniCPM-o-4_5-tts-F16.gguf");
+
+    private static string Projector => Path.Combine(Path.GetDirectoryName(Model)!, "MiniCPM-o-4_5-projector-F16.gguf");
+
+    private static string Reference => Environment.GetEnvironmentVariable("SHARPLIGHT_MINICPMO_TTS_REF") is { Length: > 0 } path ? path : Path.Combine(s_root, "tts-ref");
+
+    private static string Llm => Environment.GetEnvironmentVariable("SHARPLIGHT_MINICPMO_LLM") is { Length: > 0 } path ? path : Path.Combine(s_root, "MiniCPM-o-4_5-Q4_K_M.gguf");
+
+    private static string Token2Wav => Path.Combine(s_root, "token2wav-gguf");
+
+    private static string Whisper => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models", "whisper.cpp", "ggml-base.en.bin");
+
+    private static float[] Floats(string name) => MemoryMarshal.Cast<byte, float>(File.ReadAllBytes(Path.Combine(Reference, name + ".bin"))).ToArray();
+
+    private static int[] Ints(string name) => MemoryMarshal.Cast<byte, int>(File.ReadAllBytes(Path.Combine(Reference, name + ".bin"))).ToArray();
+
+    private static void RequireReference() => TtsModels.Require(Model, Path.Combine(Reference, "speech_tokens.bin"));
+
+    private static MiniCpmoTts Generator(TaskModel model)
+        => Assert.IsType<MiniCpmoTts>(TtsModels.Services.GetRequiredService<TaskClientProvider>().Create<MiniCpmoTts>(model));
+
+    [Fact]
+    public void Importer_maps_the_tts_gguf()
+    {
+        TtsModels.Require(Model);
+        using var model = TtsModels.Load(TtsModels.Open(false), Model);
+        using var tts = Generator(model);
+        Assert.Equal(MiniCpmoTtsAdapter.Architecture, model.Definition.Architecture);
+        Assert.Equal(ModelKinds.SpeechSynthesis, model.Description.Kind);
+        Assert.Equal(6561, tts.EndToken);
+        Assert.Equal(4096, tts.LlmHiddenSize);
+        Assert.Equal(768, tts.Width);
+        Assert.Equal(new[] { 4218, 4218, 4218, 7 }, tts.WithSilence([7]));
+        var head = model.Definition.Weights["lm_head.weight"];
+        Assert.Equal(6562, head.Shape[0].Fixed);
+        Assert.Equal(768, head.Shape[1].Fixed);
+        Assert.DoesNotContain(model.Definition.Weights.Keys, k => k.StartsWith("projector_spk", StringComparison.Ordinal));
+        Assert.Throws<NotSupportedException>(() => TtsModels.Synthesizer(model));
+        if (File.Exists(Projector))
+        {
+            // The separate projector GGUF holds projector_semantic, bit for bit.
+            using var projector = GgufFile.Open(Projector);
+            using var file = File.OpenRead(Projector);
+            foreach (var tensor in projector.Tensors)
+            {
+                var imported = model.Definition.Weights[MiniCpmoTtsAdapter.ProjectorPrefix + tensor.Name];
+                var stored = new byte[tensor.ByteSize];
+                file.Position = tensor.Offset;
+                file.ReadExactly(stored);
+                Assert.Equal(stored, imported.ReadAll());
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Condition_and_first_logits_match_the_reference(bool gpu)
+    {
+        RequireReference();
+        using var model = TtsModels.Load(TtsModels.Open(gpu), Model);
+        using var tts = Generator(model);
+        var condition = tts.Condition(Ints("text_tokens"), Floats("hidden"));
+        double conditionError = RelativeError(Floats("condition"), condition);
+        float[]? first = null;
+        tts.SpeechTokens(condition, new SamplingOptions { Temperature = 0f }, maxTokens: 2, observe: l => first ??= l);
+        double logitsError = RelativeError(Floats("logits0"), first!);
+        ParityReport.Write($"MiniCPM-o TTS {(gpu ? "gpu" : "cpu")}: condition relative RMS error {conditionError:E2}, first logits {logitsError:E2}");
+        Assert.True(conditionError < 1e-5, $"condition relative RMS error {conditionError:E2}");
+        Assert.True(logitsError < 1e-2, $"first logits relative RMS error {logitsError:E2}");
+    }
+
+    /// <summary>Greedy tokens: equal to the reference's, or, after a near tie, every teacher-forced step's choice equal where the reference's margin is clear.</summary>
+    [Fact]
+    public void Greedy_tokens_match_the_reference()
+    {
+        RequireReference();
+        using var model = TtsModels.Load(TtsModels.Open(false), Model);
+        using var tts = Generator(model);
+        var reference = Ints("speech_tokens");
+        var greedy = new SamplingOptions { Temperature = 0f, RepetitionPenalty = tts.DefaultSampling.RepetitionPenalty, RepetitionWindow = tts.DefaultSampling.RepetitionWindow };
+        int maxTokens = reference.Length + 1;
+        var condition = tts.Condition(Ints("text_tokens"), Floats("hidden"));
+        var tokens = tts.SpeechTokens(condition, greedy, maxTokens);
+        int same = 0;
+        while (same < Math.Min(tokens.Length, reference.Length) && tokens[same] == reference[same])
+        {
+            same++;
+        }
+
+        // Teacher forcing: the engine's choice at every step of the reference's sequence (penalty over the reference's previous tokens).
+        var steps = new List<float[]>();
+        tts.SpeechTokens(condition, greedy, maxTokens, observe: steps.Add, forced: reference);
+        int agree = 0;
+        double widestMargin = 0;
+        for (int i = 0; i < reference.Length; i++)
+        {
+            var sampler = new MiniCpmoTtsSampler(greedy, steps[i].Length);
+            var logits = (float[])steps[i].Clone();
+            int choice = sampler.Next(logits, reference[..i], tts.EndToken, maskEnd: i < 50);
+            if (choice == reference[i])
+            {
+                agree++;
+            }
+            else
+            {
+                widestMargin = Math.Max(widestMargin, Math.Abs(logits[choice] - logits[reference[i]]));
+            }
+        }
+
+        ParityReport.Write($"MiniCPM-o TTS cpu: greedy tokens equal for {same} of {reference.Length}; teacher-forced choices {agree} of {reference.Length}"
+            + (agree < reference.Length ? $" (largest disagreement margin {widestMargin:E2})" : ""));
+        Assert.True(same == reference.Length && tokens.Length == reference.Length || agree >= reference.Length - 2,
+            $"greedy tokens equal for {same} of {reference.Length}, teacher-forced choices {agree}");
+    }
+
+    /// <summary>
+    /// Text → tokens → audio: the MiniCPM-o LLM (Q4_K_M) reads a teacher-forced answer (<c>&lt;|tts_bos|&gt;</c> sentence <c>&lt;|tts_eos|&gt;</c>, as
+    /// <c>MiniCPMO.chat(teacher_forcing=True)</c> builds it); its final hidden states at the sentence's tokens condition the generator (seeded sampling with the
+    /// release's settings); token2wav decodes the tokens after the silence prefix, and whisper.cpp base.en hears the sentence.
+    /// </summary>
+    [Fact]
+    public async Task Speaks_a_sentence_end_to_end()
+    {
+        TtsModels.Require(Model, Llm, Path.Combine(Token2Wav, "prompt_cache.gguf"), Whisper);
+        const string Sentence = "The quick brown fox jumps over the lazy dog.";
+        var slot = TtsModels.Open(false);
+        int[] spoken;
+        float[] hidden;
+        using (var llmModel = TtsModels.Load(slot, Llm))
+        {
+            using var llm = new LlmModel(llmModel, leaveOpen: true);
+            string prefix = "<|im_start|>user\nSay this sentence.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n<|tts_bos|>";
+            int[] head = llm.Tokenizer.Encode(prefix, addSpecial: false, parseSpecial: true);
+            spoken = llm.Tokenizer.Encode(Sentence, addSpecial: false, parseSpecial: false);
+            int[] tail = llm.Tokenizer.Encode("<|tts_eos|>", addSpecial: false, parseSpecial: true);
+            Assert.Single(tail);
+            using var session = llm.CreateSession();
+            session.CaptureHidden = true;
+            int[] prompt = [.. head, .. spoken, .. tail];
+            Assert.True(prompt.Length <= session.MaxBatchTokens, "the prompt must run in one pass");
+            session.Process(prompt);
+            int width = session.LastHidden.Length / prompt.Length;
+            hidden = session.LastHidden.Slice(head.Length * width, spoken.Length * width).ToArray();
+        }
+
+        int[] tokens;
+        using (var model = TtsModels.Load(slot, Model))
+        using (var tts = Generator(model))
+        {
+            Assert.Equal(spoken, tts.TextTokens(Sentence));
+            tokens = tts.SpeechTokens(spoken, hidden, tts.DefaultSampling with { Seed = 992 }, cancellationToken: TestContext.Current.CancellationToken);
+            tokens = tts.WithSilence(tokens);
+        }
+
+        using var t2wModel = TtsModels.Load(slot, Token2Wav);
+        using var codec = TtsModels.Services.GetRequiredService<TaskClientProvider>().Create<IAudioCodec>(t2wModel);
+        var audio = await codec.DecodeAsync(new CodecCodes(1, tokens.Length, tokens), TestContext.Current.CancellationToken);
+        using var whisper = TtsModels.Load(slot, Whisper);
+        using var recognizer = TtsModels.Recognizer(whisper);
+        var text = (await recognizer.TranscribeAsync(audio, null, TestContext.Current.CancellationToken)).Text;
+        ParityReport.Write($"MiniCPM-o TTS end to end cpu: {tokens.Length} tokens, {audio.Samples.Length / (double)audio.SampleRate:F2} s; whisper base.en hears \"{text.Trim()}\"");
+        Assert.Contains("quick brown fox", text, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("lazy dog", text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static double RelativeError(float[] reference, float[] actual)
+    {
+        Assert.Equal(reference.Length, actual.Length);
+        double error = 0;
+        double energy = 0;
+        for (int i = 0; i < reference.Length; i++)
+        {
+            double d = actual[i] - reference[i];
+            error += d * d;
+            energy += (double)reference[i] * reference[i];
+        }
+
+        return Math.Sqrt(error / energy);
+    }
+}

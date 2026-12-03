@@ -279,7 +279,16 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   outermost dim may be symbolic), so the cache K / V are passed as [rows, heads, 128]. `RelativeAttention` needs as many queries as keys: queries go first,
   padded with the cached keys, then a shifted distance table and a Gather of the first T rows. The Mac mini has the GGUFs and `assets/token2wav` in
   `~/models/gguf/MiniCPM-o-4_5/`. References: `tests/Sharplight.TextToSpeech.Tests/tools/make_minicpmo_token2wav_reference.py` (`~/venvs/diffusers` + einops /
-  onnx / onnxruntime; the minicpmo-utils sdist src, with stepaudio2 imported without its `__init__`); artifact `refs/minicpmo45-token2wav-ref-issue-781.tar.gz`.
+  onnx / onnxruntime; the minicpmo-utils sdist src, with stepaudio2 imported without its `__init__`; a `.bin` of i32 tokens instead of the recording skips
+  the S3 tokenizer); artifact `refs/minicpmo45-token2wav-ref-issue-993.tar.gz` (with `stream/`; fedora-ws has it and the set too). Streaming (#993): the
+  reference for MiniCPM-o's `Token2wav.stream` is minicpmo-utils **1.0.6**, whose stream vocodes with the original HiFT that the release ships. 1.0.7
+  streams through a causal CosyVoice 3 vocoder (`hift.pt` + `config.yaml` + `hift_original.pt`) that is not in openbmb's assets. Only the conformer
+  trim comes from 1.0.7. The DiT estimator caches its chunk rows *in front of* the old ones, so its trim keeps the newest rows. A forward hook that
+  returns a value replaces the module's output, so the reference script's capture hooks return None.
+  MiniCPM-o 4.5 TTS (#992, model-support section 12.6): openbmb's `tts/MiniCPM-o-4_5-tts-F16.gguf` is a `llama` file; `DecoderGgufMapping.ForLayout` hands it to
+  `MiniCpmoTtsGgufMapping` by its `emb_code.0` / `head_code.0` / `emb_text` tensors (`head_code` is stored transposed). Reference: `make_minicpmo_tts_reference.py`
+  imports the remote code as a package (`~/scratch/992/minicpmo45`: modeling, configuration, utils, navit_siglip, processing, tokenization files + config.json +
+  tokenizer.json) in `~/venvs/minicpmv` (+ gguf); the checkpoint's `tts.*` tensors (695 MB) can be fetched by byte ranges of shard 4. Artifact `refs/minicpmo45-tts-ref-issue-992.tar.gz`.
   `AudioTowerLayers` applies `p.Activation` to the encoder MLP: towers whose projector activation differs (MiniCPM-o: ReLU) pass `p with { Activation = "gelu" }`.
   Qwen2.5-Omni (#869, model-support section 7 "Qwen2.5-Omni thinker"): `Qwen25OmniHfMapping` (thinker only; talker / token2wav skipped) with the chat audio
   tower `whisper-chunked` (`ChunkedWhisperAudioEncoder`: 2-s chunks in 204-frame slots, ≤ 15 per pass). `audio.chat.marker` may be several special tokens,

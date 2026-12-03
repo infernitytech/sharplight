@@ -45,7 +45,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
     ];
 
     private VisionResultFile? _file;
-    private ImageInput? _shown;
+    private RgbImage? _shown;
     private byte[]? _shownPng;
     private byte[]? _storedMain;
     private byte[]? _storedDepth;
@@ -335,7 +335,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
         RunCommand.NotifyCanExecuteChanged();
     }
 
-    private async Task AnalyzeAsync(ILoadedModel model, VisionMode mode, ImageInput image, byte[]? png, string name, string path, VisionOptions options,
+    private async Task AnalyzeAsync(ILoadedModel model, VisionMode mode, RgbImage image, byte[]? png, string name, string path, VisionOptions options,
         Dictionary<string, string> values, IReadOnlyList<string> candidates, double threshold, SegmentationPrompt? prompt, int maskChoice, RunContext context)
     {
         var watch = Stopwatch.StartNew();
@@ -344,7 +344,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
         DepthMap? depth = null;
         IReadOnlyList<SegmentMask> masks = [];
         IReadOnlyList<SegmentMask?> objectMasks = [];
-        ImageInput? upscaled = null;
+        RgbImage? upscaled = null;
         byte[]? semanticPng = null;
         string? note = null;
         RunOutcome outcome = RunOutcome.Completed;
@@ -668,7 +668,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
     /// <param name="boxes">The objects.</param>
     /// <param name="threshold">Objects below this score are not drawn.</param>
     /// <param name="masks">The objects' masks by the index in <paramref name="boxes"/> (instance segmentation), drawn under the boxes; empty for none.</param>
-    private static ImageInput Annotate(ImageInput image, IReadOnlyList<VisionBoxRecord> boxes, float threshold, IReadOnlyList<SegmentMask?> masks)
+    private static RgbImage Annotate(RgbImage image, IReadOnlyList<VisionBoxRecord> boxes, float threshold, IReadOnlyList<SegmentMask?> masks)
     {
         var annotator = new ImageAnnotator(image);
         for (int i = 0; i < boxes.Count && i < masks.Count; i++)
@@ -690,7 +690,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
     /// <summary>Draws the located lines of a page OCR result (their text as label) on a copy of the image.</summary>
     /// <param name="image">The image.</param>
     /// <param name="regions">The lines with their boxes.</param>
-    private static ImageInput AnnotateText(ImageInput image, IReadOnlyList<VisionBoxRecord> regions)
+    private static RgbImage AnnotateText(RgbImage image, IReadOnlyList<VisionBoxRecord> regions)
     {
         var annotator = new ImageAnnotator(image);
         foreach (var region in regions)
@@ -724,7 +724,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
         var file = PageJson.Read(path, StudioJsonContext.Default.VisionResultFile);
         Panel.Apply(record.Options);
         Candidates = file.Candidates is { Count: > 0 } ? string.Join(", ", file.Candidates) : "";
-        ImageInput? image = null;
+        RgbImage? image = null;
         if (record.Input.TryGetValue("path", out var source) && File.Exists(source))
         {
             try
@@ -755,7 +755,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
     /// Shows a result. A depth map is kept to re-color it; a detection's boxes to move the threshold. For a stored run whose input is
     /// gone only the stored PNGs are shown.
     /// </summary>
-    private void Show(VisionResultFile file, ImageInput? image, byte[]? imagePng, DepthMap? depth, byte[]? storedMain, byte[]? storedDepth, string summary, byte[]? storedAfter = null)
+    private void Show(VisionResultFile file, RgbImage? image, byte[]? imagePng, DepthMap? depth, byte[]? storedMain, byte[]? storedDepth, string summary, byte[]? storedAfter = null)
     {
         _version++;
         _file = file;

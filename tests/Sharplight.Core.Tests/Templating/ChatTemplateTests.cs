@@ -59,6 +59,22 @@ public sealed class ChatTemplateTests
     }
 
     [Fact]
+    public void Call_only_assistant_turn_with_null_content_renders_like_empty_content()
+    {
+        // Qwen3's template tests '</think>' in message.content on assistant turns: content must reach it as "", not None (#1165).
+        var t = new ChatTemplate(TestData.ReadTemplate("Qwen-Qwen3-0.6B"), "", "<|im_end|>", TestData.ChatEnv());
+        ChatMessage[] Msgs(string? content) =>
+        [
+            new("user", "hi"),
+            new("assistant", content, ToolCalls: [new ChatToolCall("call_1", "f", new Dictionary<string, object?>())]),
+            new("tool", "ok", ToolCallId: "call_1"),
+        ];
+        var s = t.Render(Msgs(null), true);
+        Assert.Equal(t.Render(Msgs(""), true), s);
+        Assert.Contains("<tool_call>\n{\"name\": \"f\", \"arguments\": {}}\n</tool_call><|im_end|>", s);
+    }
+
+    [Fact]
     public void Multimodal_parts_render_vision_tokens()
     {
         var msgs = new ChatMessage[]
