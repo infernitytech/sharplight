@@ -11,7 +11,8 @@ namespace Sharplight.AspNetCore;
 /// One live audio session over a WebSocket (<c>/v1/audio/conversation</c>, the live <c>/v1/audio/transcriptions</c>): a receive loop turns binary PCM messages and
 /// <c>input_audio_buffer.append</c> / <c>.end</c> events into the model's input (<see cref="Input"/>, bounded: a client faster than the model is slowed by TCP), and
 /// <see cref="RunCoreAsync"/> sends the model's output back as events. Sends <c>session.created</c> first, closes with 1000 when done, sends an <c>error</c> event and
-/// closes with 1011 on a failure.
+/// closes with 1011 on a failure. With an audio quota on the request (<see cref="ILiveAudioBudget"/>, #1177) it reports its audio every
+/// <see cref="AudioReportInterval"/> and, when the quota is used up, sends an <c>error</c> event (<c>rate_limit_error</c>, code <c>quota_exceeded</c>) and closes with 1008.
 /// </summary>
 /// <param name="socket">The accepted socket.</param>
 /// <param name="inputFormat">The PCM format of the client's audio.</param>
@@ -37,6 +38,7 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
     private readonly PcmDecoder _decoder = new(inputFormat);
     private readonly TaskCompletionSource _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _inputEnded;
+    private int _quotaExceeded;
 
     /// <summary>The client's audio, in order; completes when the input ends.</summary>
     protected ChannelReader<AudioBuffer> Input => _input.Reader;
@@ -52,6 +54,9 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
     /// socket ends; <see langword="null"/> outside the server pipeline.
     /// </summary>
     internal SharplightRequestFeature? Usage { get; init; }
+
+    /// <summary>How often the session reports its audio to the request's <see cref="ILiveAudioBudget"/> (<see cref="AudioApiOptions.LiveAudioReportInterval"/>).</summary>
+    internal TimeSpan AudioReportInterval { get; init; } = TimeSpan.FromSeconds(1);
 
     /// <summary>The input event types the session takes, for the error on an unknown one.</summary>
     protected virtual string KnownEvents => "input_audio_buffer.append or input_audio_buffer.end";
@@ -77,11 +82,28 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(aborted);
         using var limit = maxDuration is { } duration ? new Timer(_ => EndInput(), null, duration, Timeout.InfiniteTimeSpan) : null;
         var receiving = ReceiveAsync(stop);
+        // The model's run stops on its own token when the audio quota is used up: cancelling the receive loop's token would abort the socket before the close.
+        using var run = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        using var metering = Usage?.AudioBudget is null ? null : new CancellationTokenSource();
+        var metered = metering is null ? Task.CompletedTask : MeterAsync(run, metering.Token);
         try
         {
-            await SendAsync(new JsonObject { ["type"] = "session.created", ["session"] = session }, stop.Token);
-            await RunCoreAsync(stop.Token);
-            await CloseAsync(WebSocketCloseStatus.NormalClosure, "done");
+            await SendAsync(new JsonObject { ["type"] = "session.created", ["session"] = session }, run.Token);
+            await RunCoreAsync(run.Token);
+            if (Volatile.Read(ref _quotaExceeded) != 0)
+            {
+                // The model finished just as the quota stopped it.
+                await CloseAsync(WebSocketCloseStatus.PolicyViolation, "quota exceeded");
+            }
+            else
+            {
+                await CloseAsync(WebSocketCloseStatus.NormalClosure, "done");
+            }
+        }
+        catch (Exception) when (Volatile.Read(ref _quotaExceeded) != 0)
+        {
+            // The audio quota ended the session (the error event is sent); whatever the model threw on the cancellation does not matter.
+            await CloseAsync(WebSocketCloseStatus.PolicyViolation, "quota exceeded");
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
         {
@@ -100,6 +122,12 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
         }
         finally
         {
+            if (metering is not null)
+            {
+                await metering.CancelAsync();
+                await metered;
+            }
+
             // Let the receive loop see the client's close reply, then stop it.
             if (!receiving.IsCompleted)
             {
@@ -115,6 +143,33 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
             {
                 // Already handled or irrelevant once the session is over.
             }
+        }
+    }
+
+    // Reports the audio used so far to the request's budget every interval; when it is used up, tells the client and stops the session (RunAsync closes with 1008).
+    private async Task MeterAsync(CancellationTokenSource run, CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(AudioReportInterval);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                if (Usage!.MeterAudio())
+                {
+                    continue;
+                }
+
+                // The error goes out before the run stops, so it precedes the close.
+                Volatile.Write(ref _quotaExceeded, 1);
+                await TrySendErrorAsync("rate_limit_error", "The audio quota of this request is used up; the session ends.", "quota_exceeded");
+                await run.CancelAsync();
+                EndInput();
+                return;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The session ended.
         }
     }
 
@@ -226,6 +281,12 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
 
     private async Task AppendAsync(byte[] bytes, CancellationToken cancellationToken)
     {
+        if (Volatile.Read(ref _quotaExceeded) != 0)
+        {
+            // The session is closing for its quota (the client was told); audio still in flight is dropped.
+            return;
+        }
+
         if (Volatile.Read(ref _inputEnded) != 0)
         {
             await TrySendErrorAsync("invalid_request_error", "The input already ended; audio after input_audio_buffer.end is ignored.", "input_ended");
@@ -260,7 +321,9 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
         await _send.WaitAsync(cancellationToken);
         try
         {
-            await socket.SendAsync(bytes, type, endOfMessage: true, cancellationToken);
+            // A message is sent whole even when the session stops meanwhile: a cancelled send aborts the socket (no close handshake). The request's abort still stops it.
+            cancellationToken.ThrowIfCancellationRequested();
+            await socket.SendAsync(bytes, type, endOfMessage: true, aborted);
         }
         finally
         {

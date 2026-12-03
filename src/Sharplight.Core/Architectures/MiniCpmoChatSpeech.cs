@@ -11,7 +11,10 @@ namespace Sharplight.Architectures;
 /// MiniCPM-o 4.5's own voice for its chat answers (#1058): the prompt ends in <c>&lt;|tts_bos|&gt;</c> (the template's <c>use_tts_template</c>, thinking off) and the
 /// answer stops at <c>&lt;|tts_eos|&gt;</c>, as <c>MiniCPMO.chat(generate_audio=True)</c> asks for it; the language model's final hidden states of the answer tokens
 /// condition the TTS model (<see cref="MiniCpmoTts"/>), whose S3 tokens (after the silence prefix) token2wav (<see cref="MiniCpmoToken2Wav"/>) decodes chunk by chunk
-/// as they are generated. Both models are loaded on the first spoken answer (or voice list) and live as long as this object; answers are spoken one at a time.
+/// as they are generated. By default the answer is spoken in MiniCPM-o's streaming mode (#1158, <c>MiniCPMO.streaming_generate</c>): the text goes to the TTS model
+/// in chunks of <see cref="MiniCpmoTts.StreamingTextChunk"/> tokens while the language model still generates it (<see cref="MiniCpmoTts.StreamSpeechTokens"/>), so
+/// the first audio follows the first chunk instead of the whole answer. Both models are loaded on the first spoken answer (or voice list) and live as long as this
+/// object; answers are spoken one at a time.
 /// </summary>
 internal sealed class MiniCpmoChatSpeech : IChatSpeechOutput, IDisposable
 {
@@ -20,6 +23,7 @@ internal sealed class MiniCpmoChatSpeech : IChatSpeechOutput, IDisposable
     private readonly Func<CancellationToken, (TaskModel Generator, TaskModel Decoder)> _load;
     private readonly CancellationToken _lifetime;
     private readonly VoiceLibrary? _library;
+    private readonly bool _streaming;
     private readonly Lock _gate = new();
     private Task<Loaded>? _loadTask;
     private bool _disposed;
@@ -31,12 +35,15 @@ internal sealed class MiniCpmoChatSpeech : IChatSpeechOutput, IDisposable
     /// Where voices taken from recordings are saved and found by name (token2wav voices, <see cref="MiniCpmoToken2Wav.VoiceFamily"/>; streamed from the file), or
     /// <see langword="null"/> to keep them in memory.
     /// </param>
-    public MiniCpmoChatSpeech(Func<CancellationToken, (TaskModel Generator, TaskModel Decoder)> load, CancellationToken lifetime, VoiceLibrary? library = null)
+    /// <param name="streaming">Whether answers are spoken while their text is generated (the streaming mode); false speaks each answer after its whole text.</param>
+    public MiniCpmoChatSpeech(
+        Func<CancellationToken, (TaskModel Generator, TaskModel Decoder)> load, CancellationToken lifetime, VoiceLibrary? library = null, bool streaming = true)
     {
         ArgumentNullException.ThrowIfNull(load);
         _load = load;
         _lifetime = lifetime;
         _library = library;
+        _streaming = streaming;
     }
 
     /// <inheritdoc/>
@@ -87,8 +94,9 @@ internal sealed class MiniCpmoChatSpeech : IChatSpeechOutput, IDisposable
             throw new ArgumentException($"The model has no voice '{voice}'; it has {string.Join(", ", loaded.Decoder.Voices)}.", nameof(voice));
         }
 
-        return new ChatSpokenAnswer(voice, loaded.Decoder.SampleRate, s_templateContext, ["<|tts_eos|>"],
-            (tokens, hidden, ct) => SpeakAsync(loaded, voice, tokens, hidden, ct));
+        return _streaming
+            ? new ChatSpokenAnswer(voice, loaded.Decoder.SampleRate, s_templateContext, ["<|tts_eos|>"], (stream, ct) => SpeakStreamingAsync(loaded, voice, stream, ct))
+            : new ChatSpokenAnswer(voice, loaded.Decoder.SampleRate, s_templateContext, ["<|tts_eos|>"], (tokens, hidden, ct) => SpeakAsync(loaded, voice, tokens, hidden, ct));
     }
 
     /// <inheritdoc/>
@@ -120,11 +128,37 @@ internal sealed class MiniCpmoChatSpeech : IChatSpeechOutput, IDisposable
     /// The audio of an answer: the TTS model's tokens (seeded by nothing: the release's sampling) stream into token2wav through a channel, with the silence prefix
     /// MiniCPM-o puts before each turn's tokens.
     /// </summary>
-    private static async IAsyncEnumerable<AudioBuffer> SpeakAsync(Loaded loaded, string voice, int[] tokens, float[] hidden, [EnumeratorCancellation] CancellationToken cancellationToken)
+    private static IAsyncEnumerable<AudioBuffer> SpeakAsync(Loaded loaded, string voice, int[] tokens, float[] hidden, CancellationToken cancellationToken)
+        => DecodeAsync(loaded, voice, produced => loaded.Generator.SpeechTokens(loaded.Generator.Condition(tokens, hidden), loaded.Generator.DefaultSampling,
+            cancellationToken: cancellationToken, produced: produced), cancellationToken);
+
+    /// <summary>
+    /// The audio of an answer in the streaming mode: the answer's final rows go to the TTS model in text chunks as the language model produces them (the thread
+    /// waits for each), and its tokens stream into token2wav.
+    /// </summary>
+    private static IAsyncEnumerable<AudioBuffer> SpeakStreamingAsync(Loaded loaded, string voice, ChatAnswerStream stream, CancellationToken cancellationToken)
+        => DecodeAsync(loaded, voice, produced => loaded.Generator.StreamSpeechTokens(TextChunks(stream, cancellationToken), loaded.Generator.DefaultSampling,
+            cancellationToken: cancellationToken, produced: produced), cancellationToken);
+
+    private static IEnumerable<(int[] Tokens, float[] Hidden, bool Last)> TextChunks(ChatAnswerStream stream, CancellationToken cancellationToken)
+    {
+        while (stream.TryNext(MiniCpmoTts.StreamingTextChunk, cancellationToken, out var tokens, out var hidden, out bool last))
+        {
+            yield return (tokens, hidden, last);
+            if (last)
+            {
+                yield break;
+            }
+        }
+    }
+
+    /// <summary>Runs <paramref name="generate"/> (which reports each speech token) on a worker thread and decodes its tokens, after the silence prefix, as they come.</summary>
+    private static async IAsyncEnumerable<AudioBuffer> DecodeAsync(Loaded loaded, string voice, Action<Action<int>> generate, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var codes = Channel.CreateUnbounded<int>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
         var tts = loaded.Generator;
-        var producer = Task.Run(() =>
+        // A thread of its own: in the streaming mode it waits for the language model's text between chunks.
+        var producer = Task.Factory.StartNew(() =>
         {
             try
             {
@@ -133,14 +167,14 @@ internal sealed class MiniCpmoChatSpeech : IChatSpeechOutput, IDisposable
                     codes.Writer.TryWrite(silence);
                 }
 
-                tts.SpeechTokens(tts.Condition(tokens, hidden), tts.DefaultSampling, cancellationToken: cancellationToken, produced: t => codes.Writer.TryWrite(t));
+                generate(t => codes.Writer.TryWrite(t));
                 codes.Writer.TryComplete();
             }
             catch (Exception e)
             {
                 codes.Writer.TryComplete(e);
             }
-        }, CancellationToken.None);
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         try
         {
             await foreach (var chunk in loaded.Decoder.DecodeStreamingAsync(codes.Reader.ReadAllAsync(cancellationToken), voice, cancellationToken).ConfigureAwait(false))

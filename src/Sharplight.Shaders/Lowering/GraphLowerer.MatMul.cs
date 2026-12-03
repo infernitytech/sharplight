@@ -394,7 +394,7 @@ internal sealed partial class GraphLowerer
         long dualSkinnyMin = dualIntDot ? IntDotSkinnyMinRows(weightA, K, N) : SkinnyMinRowsFor(weightA.Type, K, dual: true, epilogue: false);
         Func<long, bool>? kquantDual = null;
         if (dualIntDot && weightB.Type == weightA.Type && DiagnosticSwitches.SkinnyGemm && CoopUsable(a, weightA.Type, K)
-            && NativeKQuantSkinnyRange(weightA.Type, N, K, dualSkinnyMin, weightA) is { } kquantRange)
+            && NativeKQuantSkinnyRange(weightA.Type, N, K, dualSkinnyMin) is { } kquantRange)
         {
             // K-quant pairs past the int-dot matvec's 4 rows: the hand-written K-quant GEMM's dual form from there to 64 rows (#599),
             // instead of the dual skinny GEMM at 5-8 rows and the dual form from 9.

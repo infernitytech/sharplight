@@ -1221,7 +1221,9 @@ one up to `AudioApiOptions.ConversationQueueTimeout` (default 30 s), then gets 4
 `"audio": {"voice": ..., "format": "wav" | "pcm16"}` (both optional; `wav` is the default, streams need `pcm16`; `n` must be 1). The answer is spoken by a
 speech synthesis model: `audio.model` (extension) names a synthesizer registered with `AddSharplightSpeechSynthesizer` or (with `ServeHostModels`) a host
 model; without it the request context's `SharplightRequestContext.ChatSpeechModel` (a per-request default set by the resolver, e.g. per endpoint; #1060),
-else `SharplightServerOptions.ChatSpeechModel`, else the default registered synthesizer (none at all: 400, an unknown name: 404). Endpoints mapped with
+else `SharplightServerOptions.ChatSpeechModel`, else the default registered synthesizer (none at all: 400, an unknown name: 404). A name that is neither
+registered nor a host model may still be served by `SharplightRequestContext.RemoteSynthesizer` (a per-request factory of the resolver, e.g. a cluster node
+whose speech model runs on another node, #1181; also for `/v1/audio/speech`; the synthesizer is disposed after the response). Endpoints mapped with
 `SharplightEndpointOptions.Audio` off refuse audio output with 400 (`param` `modalities`). The spoken seconds are reported as
 `SharplightUsage.OutputAudioSeconds` of the `openai.chat.completions` request, next to its tokens, so they can be billed like `/v1/audio/speech`; a host-served
 synthesizer is leased without a second `IRequestAdmission` call, and the request's model (usage, response) stays the chat model. Markdown
@@ -1237,8 +1239,12 @@ markup and code blocks are not spoken (`SpeakableText`).
   on the chat model's first device, and are not counted in its footprint. `audio.voice` picks one of token2wav's prompt caches (`default`; an unknown voice
   is a 400 naming the voices). In code: `var answer = await service.Options.SpeechOutput!.BeginAnswerAsync(voice)`, then submit
   `request with { Speech = answer }` (n = 1). The prompt is rendered with `use_tts_template` (it ends in `<|tts_bos|>`, thinking off) and stops at
-  `<|tts_eos|>`. The engine keeps the final hidden states of the answer tokens (`GenerationRequest.HiddenStates`, a per-request sink). Once the text is
-  complete, the TTS model turns them into S3 tokens, and token2wav decodes those in one-second chunks as they arrive (`answer.ReadAudioAsync()`).
+  `<|tts_eos|>`. The engine keeps the final hidden states of the answer tokens (`GenerationRequest.HiddenStates`, a per-request sink). The TTS model
+  turns them into S3 tokens, and token2wav decodes those in one-second chunks as they arrive (`answer.ReadAudioAsync()`). MiniCPM-o's streaming mode
+  (#1158, `streaming_generate`) is the default: the text reaches the TTS model in chunks of 10 tokens while the answer is still generated, so speech
+  starts after the first chunk rather than after the whole text. A row counts once the engine's next step has begun after it, so rows a rejected draft
+  replaces are never spoken. A generation that fails or is cancelled keeps the audio already sent. `new MiniCpmoChatSpeech(..., streaming: false)` speaks
+  each answer only after its whole text.
   Streamed, the audio follows the whole transcript rather than each sentence.
 
 Control tokens in the text (#677): like llama.cpp's server and vLLM, generated control / special tokens are left out of the text
@@ -1511,7 +1517,12 @@ question; request order, yes/no as [false, true] unless the criteria describe "t
 compact JSON with sorted keys (`json.dumps(sort_keys=True, separators=(',', ':'), ensure_ascii=False)`). `DecideAsync` scores the prompts and
 returns a `DecisionAnswer` per question: the softmax over its options (`Probabilities`, model order), `Choice` and `Confidence` ((p_max - 1/n) /
 (1 - 1/n); Decision 2.0: the normalized entropy), `Score` (Σ level · p), `Legend` and `Confidence` (1 - mean distance to the mode / that of a
-uniform distribution; Decision 2.0: entropy), or `ProbabilityTrue`. The probabilities are not calibrated (temperature 1, no score biases).
+uniform distribution; Decision 2.0: entropy), or `ProbabilityTrue`. The probabilities are calibrated as llama.cpp's `/v1/systemone` does
+(#1203, `ISpanScorer.DecisionCalibration`, passed to `DecisionPrompts.Answer(format, question, options, scores, calibration)`): a score
+question with n levels first gets the model's score bias for n levels added to its scores (Decision 2.0's `score_bias.json`, GGUF
+`<arch>.decision.score_bias.<n>.<level>`), then every question's scores are divided by its temperature (GGUF `<arch>.decision.temperature.<kind>`
+or `<kind>.<bucket>`, buckets of the option count `2`, `3_5`, `6_10`, `11`; default 1) before the softmax. Models without them answer
+uncalibrated (`DecisionCalibration.None`).
 
 ```csharp
 var result = await scorer.DecideAsync(new DecisionRequest("Customer message: I was charged twice.", [

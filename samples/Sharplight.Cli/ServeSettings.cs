@@ -19,6 +19,7 @@ namespace Sharplight.Cli;
 /// <param name="PrefillChunk">Prompt rows per step and sequence.</param>
 /// <param name="StepTokens">Token budget per engine step; null uses the model's batch size.</param>
 /// <param name="MinStepTokens">Smallest token budget of the load-adaptive step; null: the engine's default, 0: always the full budget.</param>
+/// <param name="MaxItlMs">Latency-bounded steps while some sequence decodes, in milliseconds; null: off.</param>
 /// <param name="KvAdmission">How a paged KV cache admits requests when it runs short (<see cref="KvAdmissionPolicy"/>); null: the engine's default (queue).</param>
 /// <param name="KvCacheTokens">Paged KV cache size in tokens shared by the slots; null: the default (every slot's full context, paged
 /// with prefix caching where the device supports it); 0: the contiguous per-slot cache.</param>
@@ -58,6 +59,7 @@ internal sealed record ServeSettings(
     int PrefillChunk,
     int? StepTokens,
     int? MinStepTokens,
+    double? MaxItlMs,
     KvAdmissionPolicy? KvAdmission,
     long? KvCacheTokens,
     int NgramDraftTokens,

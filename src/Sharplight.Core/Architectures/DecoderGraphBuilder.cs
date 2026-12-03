@@ -219,6 +219,11 @@ internal sealed partial class DecoderGraphBuilder
                 packed[WellKnown.SparseEmbedGraph] = BuildPackedSparse();
             }
 
+            if (GlinerSpanHead.IsPresent(_src))
+            {
+                packed[WellKnown.ExtractEntitiesGraph] = BuildPackedEntities();
+            }
+
             if (IsDiffusion)
             {
                 packed[WellKnown.DenoiseGraph] = BuildDenoise();
@@ -600,6 +605,20 @@ internal sealed partial class DecoderGraphBuilder
         using (b.Group("output"))
         {
             TokenClassifierHead.Output(b, _src, OutputNorm(b, x), (v, weight) => _norm.Apply(b, v, weight, _hp.Eps, "token_classifier_norm"));
+        }
+
+        return b.Build();
+    }
+
+    // The extract_entities graph of a GLiNER model on a bidirectional encoder (ModernBERT / Ettin backbones): the packed layers, the output norm, the span head.
+    private ComputeGraph BuildPackedEntities()
+    {
+        var b = new GraphBuilder(WellKnown.ExtractEntitiesGraph, _src.Weight);
+        var inp = PackedSequences.Declare(b, tokenTypes: false);
+        var x = PackedLayers(b, inp);
+        using (b.Group("output"))
+        {
+            GlinerSpanHead.Output(b, _src, OutputNorm(b, x));
         }
 
         return b.Build();

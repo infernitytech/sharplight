@@ -69,6 +69,31 @@ public sealed class PagedAttentionTests
     }
 
     /// <summary>
+    /// Prompt steps of a single run in a shared paged pool (#910): on Metal with tensor operations `fm` converts the run's rows of a quantized
+    /// cache into an f16 copy by key position first (attention.slang <c>fm_kv16</c>) and reads that from device memory; steps of several runs
+    /// keep the staged tiles. A second sequence's prompt after the first's, one continuing over earlier blocks, and a window.
+    /// </summary>
+    [Theory]
+    [InlineData("q8_0", 128, 128, 16, 4, 0)]
+    [InlineData("q8_0", 256, 256, 8, 2, 40)]
+    [InlineData("q8_0", 512, 512, 16, 2, 0)]
+    [InlineData("q4_0", 288, 256, 8, 1, 0)]
+    [InlineData("f8e4m3_b32", 64, 64, 8, 2, 17)]
+    public void PagedSingleRunPrompts(string cacheType, int D, int valueDims, int Hq, int Hkv, int window)
+    {
+        var script = new List<(int Slot, int Tokens)[]>
+        {
+            new[] { (0, 70) },
+            new[] { (1, 100) },
+            new[] { (0, 1), (1, 1) },
+            new[] { (0, 66) },
+            new[] { (2, 40) },
+            new[] { (0, 1), (1, 1), (2, 1) },
+        };
+        Check(cacheType, D, valueDims, Hq, Hkv, ThreeSlots, ThreeSlotContext, ThreeSlotPoolBlocks, script, resetStep: -1, maxTokens: 192, window: window);
+    }
+
+    /// <summary>
     /// More sequences than the decode kernel's rows (64 on CUDA): short prompts of all of them (the mixed form, every run short), a
     /// decode row each (no run long enough for flash attention: its launch runs no blocks), decode rows next to one prompt chunk of 40
     /// rows (both halves of the mixed form), then decode rows again.
@@ -109,7 +134,7 @@ public sealed class PagedAttentionTests
     }
 
     private static void Check(string cacheType, int D, int valueDims, int Hq, int Hkv, int slots, int slotContext, int poolBlocks,
-        List<(int Slot, int Tokens)[]> script, int resetStep, int maxTokens, int blockSize = BlockSize)
+        List<(int Slot, int Tokens)[]> script, int resetStep, int maxTokens, int blockSize = BlockSize, int window = 0)
     {
         Gpu.Require();
         bool latent = valueDims != D;
@@ -122,6 +147,11 @@ public sealed class PagedAttentionTests
         tg.B.CacheWrite(kc, ki);
         tg.B.RuntimeScalar("n_past");
         var attrs = new List<(string, object)> { ("scale", 1f / MathF.Sqrt(D)), ("offset", "n_past") };
+        if (window > 0)
+        {
+            attrs.Add(("window", (long)window));
+        }
+
         Value vc = kc;
         if (latent)
         {

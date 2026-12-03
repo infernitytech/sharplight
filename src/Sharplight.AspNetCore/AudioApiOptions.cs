@@ -45,6 +45,12 @@ public sealed class AudioApiOptions
     /// <summary>Longest live transcription (<c>/v1/audio/transcriptions</c> WebSocket) before the server ends its input, or <see langword="null"/> (default) for no limit.</summary>
     public TimeSpan? MaxLiveTranscriptionDuration { get; set; }
 
+    /// <summary>
+    /// How often a live session (conversation or transcription WebSocket) reports its audio to the request's audio quota (<see cref="ILiveAudioBudget"/>, #1177) and
+    /// ends when it is used up; default 1 s. Without a budget nothing is reported.
+    /// </summary>
+    public TimeSpan LiveAudioReportInterval { get; set; } = TimeSpan.FromSeconds(1);
+
     /// <summary>Largest accepted request body (the uploaded audio).</summary>
     public long MaxRequestBodyBytes { get; set; } = 64 * 1024 * 1024;
 }

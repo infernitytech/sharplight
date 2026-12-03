@@ -67,9 +67,33 @@ internal sealed class FakeModel(string id, ModelCapabilities capabilities = Mode
     /// <summary>Inputs received.</summary>
     public List<ChatInput> Inputs { get; } = [];
 
+    /// <summary>
+    /// The audio of an answer spoken in the model's own voice (a request with <see cref="ChatInput.Voice"/>), attached before the text like the engine does;
+    /// null: the model ignores the voice.
+    /// </summary>
+    public IReadOnlyList<Sharplight.Audio.AudioBuffer>? OwnAudio { get; set; }
+
+    /// <summary>Set when the voice declines instead (its speech models failed to start).</summary>
+    public Exception? OwnVoiceFailure { get; set; }
+
+    /// <summary>Holds of the spoken answers not released yet (the engine keeps its lease until the audio was played).</summary>
+    public int OwnVoiceHolds => Volatile.Read(ref _ownVoiceHolds);
+
+    private int _ownVoiceHolds;
+
     public async IAsyncEnumerable<ChatStreamUpdate> StreamChatAsync(ChatInput input, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         Inputs.Add(input);
+        if (input.Voice is { } voice && OwnVoiceFailure is { } failure)
+        {
+            voice.Decline(failure);
+        }
+        else if (input.Voice is { } speaking && OwnAudio is { } audio)
+        {
+            Interlocked.Increment(ref _ownVoiceHolds);
+            speaking.Attach(Speak(audio), new Releaser(() => Interlocked.Decrement(ref _ownVoiceHolds)));
+        }
+
         for (int i = 0; i < Script.Count; i++)
         {
             await Task.Yield();
@@ -81,6 +105,15 @@ internal sealed class FakeModel(string id, ModelCapabilities capabilities = Mode
             cancellationToken.ThrowIfCancellationRequested();
             SlowWork.Block(StepWork);
             yield return Script[i];
+        }
+    }
+
+    private static async IAsyncEnumerable<Sharplight.Audio.AudioBuffer> Speak(IReadOnlyList<Sharplight.Audio.AudioBuffer> audio)
+    {
+        foreach (var chunk in audio)
+        {
+            await Task.Yield();
+            yield return chunk;
         }
     }
 

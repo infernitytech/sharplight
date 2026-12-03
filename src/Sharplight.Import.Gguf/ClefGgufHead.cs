@@ -59,7 +59,7 @@ internal static partial class ClefGgufHead
     [GeneratedRegex(@"^dec\.blk\.(\d+)\.([a-z_]+)\.(weight|bias)$")]
     private static partial Regex Block();
 
-    /// <summary>Adds the head's canonical hyper-parameters (<c>span_head.*</c>).</summary>
+    /// <summary>Adds the head's canonical hyper-parameters (<c>span_head.*</c>, the answer calibration of <see cref="DecisionGgufCalibration"/>).</summary>
     public static void AddHyperParameters(Dictionary<string, object> md, GgufMetadataView g)
     {
         md[CanonicalKeys.SpanHeadType] = "joint_schema";
@@ -67,6 +67,7 @@ internal static partial class ClefGgufHead
         md[CanonicalKeys.SpanHeadHeadCount] = g.Int("decision.head_count");
         md[CanonicalKeys.SpanHeadRoutingLayerCount] = g.Int("decision.routing_block_count");
         md[CanonicalKeys.SpanHeadLayerCount] = g.Int("decision.block_count");
+        DecisionGgufCalibration.Add(md, g);
     }
 
     /// <summary>The canonical name of a head tensor, or null when <paramref name="name"/> is not one.</summary>

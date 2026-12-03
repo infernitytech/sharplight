@@ -4,20 +4,19 @@ using Sharplight.Runtime;
 namespace Sharplight.Cli;
 
 /// <summary>
-/// A loaded model together with its decode session (compiled on first use) and the devices it runs on; disposing releases all of
-/// them in dependency order.
+/// A loaded model together with the devices it runs on; disposing releases both in dependency order. Generation compiles a serving engine
+/// (<see cref="LlmModel.CreateEngine(Llm.Serving.Hosting.ChatModelOptions)"/>); <c>--bench</c>, <c>--logits</c> and <c>--trace</c> compile a
+/// single-sequence session of <see cref="Graph"/> in Sharplight.Cli.Diagnostics.
 /// </summary>
 internal sealed class LoadedModel : IDisposable
 {
     private readonly IReadOnlyList<DeviceSlot> _devices;
     private readonly DeviceSlot? _fallback;
-    private readonly string _graph;
-    private InferenceSession? _session;
 
     public LoadedModel(LlmModel model, string graph, IReadOnlyList<DeviceSlot> devices, DeviceSlot? fallback)
     {
         Model = model;
-        _graph = graph;
+        Graph = graph;
         _devices = devices;
         _fallback = fallback;
     }
@@ -30,12 +29,14 @@ internal sealed class LoadedModel : IDisposable
     /// <summary>The CPU fallback slot (<c>--cpu-offload</c>), if any.</summary>
     public DeviceSlot? Fallback => _fallback;
 
-    /// <summary>The single-sequence session; speculative generation uses a batch decoder instead and never compiles it.</summary>
-    public InferenceSession Session => _session ??= Model.CreateSession(_graph);
+    /// <summary>The decode graph the step-by-step tools compile (the multimodal one when the command line has images).</summary>
+    public string Graph { get; }
+
+    /// <summary>Every device the model runs on: the pipeline slots, then the CPU fallback.</summary>
+    public IReadOnlyList<DeviceInfo> DeviceInfos => [.. (_fallback is { } fallback ? [.. _devices, fallback] : _devices).Select(slot => slot.Device.Info)];
 
     public void Dispose()
     {
-        _session?.Dispose();
         Model.Dispose();
         foreach (var slot in _devices)
         {

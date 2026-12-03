@@ -72,7 +72,7 @@ if [[ $# -gt 0 ]]; then
     curl -fsSN "$url/v1/chat/completions" -H 'Content-Type: application/json' -d "${request%\}}, \"stream\": true}" > "$out/stream.txt"
     grep -q '^data: \[DONE\]' "$out/stream.txt"
     curl -fsS "$url/health" > /dev/null
-    curl -fsS "$url/metrics" | grep -q '^sharplight_requests_submitted_total'
+    curl -fsS "$url/metrics" | grep -c '^sharplight_requests_submitted_total' > /dev/null
     # Structured output: constrained decoding makes even a tiny model's answer valid JSON of the schema. Thinking is off, so a reasoning
     # model (Qwen3) doesn't spend max_tokens in reasoning_content before the constrained answer starts.
     request="$(python3 -c 'import json, sys; print(json.dumps({"model": sys.argv[1], "max_tokens": 64, "temperature": 0,
