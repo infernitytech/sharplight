@@ -37225,7 +37225,7 @@ SHARPLIGHT_DEVICE_RESERVE_MIB=512 BATCH=512 CTXS=16384 bench/s1251_matrix.sh sha
 ### 364.8 RTX PRO 6000: Vulkan, CUDA and vLLM on the official FP8 checkpoint (#1278)
 
 The parts that need the 96 GB RTX PRO 6000 Blackwell Max-Q (fedora-blackwell): Vulkan, and vLLM on `Qwen/Qwen3.8-27B-FP8` (31 GB),
-plus this machine's own CUDA table. **These are #1293's measurements (§387), not a second run.** #1293 ran the #1292 matrix on the same
+plus this machine's own CUDA table. **These are #1293's measurements (§392), not a second run.** #1293 ran the #1292 matrix on the same
 machine with `bench/s1251_matrix.sh` and the same protocol (CTXS / BATCH / REPS unchanged), using the same llama.cpp build (b12948
 `ubuntu-cuda-12.8-x64` / `ubuntu-vulkan-x64` release builds). Its Qwen3.8-27B raw files are copied under the s1251 names
 (`qwen27b-q4_k_m` → `27b-q4km`, `q8_0` → `27b-q8`, `qwen27b-fp8` → `27b-fp8`, …), so `s1251_summarize.py` lines them up with §364.
@@ -37305,7 +37305,7 @@ moves the same way (6.3089 → 6.2775). So #1293 read a different `wiki.test.raw
 | tg32768 | 58.2 ± 0.2 | 60.5 | 54.6 ± 0.0 | **0.96x** |
 
 `27b-w4a16` (cyankiwi AWQ-INT4 against vLLM's Marlin, 0.80-0.86x prefill, #1330) and `27b-nvfp4-gguf` (against llama.cpp) are #1292 rows
-beyond #1278's plan. Their tables are in §387, and `s1251_summarize.py` prints them from the same folder.
+beyond #1278's plan. Their tables are in §392, and `s1251_summarize.py` prints them from the same folder.
 
 * **Vulkan vs llama.cpp Vulkan**: decode leads 1.11-1.14x at every depth (Q4_K_M and Q8_0). Prefill leads 1.07-1.09x at 512, but the
   lead shrinks with context, to parity at 16K and 0.99x / 1.00x at 32K. The GEMMs are the same per pass at every depth, so this points
