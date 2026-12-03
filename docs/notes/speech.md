@@ -82,13 +82,20 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   (`audio.model` → `ChatSpeechModel` → default; lookup shared with `/v1/audio/speech` via `AudioApi.AcquireSynthesizerAsync`); streamed, `InterleaveAsync` merges
   chat events and per-sentence PCM chunks (`SpeakableSentences`, Core) and holds the finish event until the speech is done. Tests: Serving.Tests
   `ChatAudioOutputTests` (`FakeSpeechSynthesizer`, `ApiHost.Create(services:)`), Core.Tests `SpeakableSentencesTests`. MiniCPM-o's native voice is not wired in yet: its token generator (`MiniCpmoTts`, #992) needs the LLM's final hidden states at the spoken tokens (`InferenceSession.CaptureHidden`), see model-support section 12.6.
+  MiniCPM-o 2.6 speaks differently (#995, model-support section 12.7): `MiniCpmoChatTts` (ChatTTS decoder + DVAE + Vocos, folder from
+  `tests/Sharplight.TextToSpeech.Tests/tools/fetch_minicpmo26_tts.py`) takes the LLM's hidden state at `<|spk|>` as its one speaker row; chat wiring is #1162.
+  Its streaming text mask (text revealed ten tokens per 50 audio steps) is a `CachedAttention` key `selection` input fed by the host, a pattern for other
+  decoders whose mask is not causal / windowed. Its reference needs transformers 4.44.2 (`~/venvs/minicpmo26-tts` on fedora-blackwell).
 
 - Graph log-mel front end (#752, model-support section 13 "Host"): `TaskLoadOptions.AudioFeatureExtraction = Graph` (toggle `SHARPLIGHT_AUDIO_FEATURES`; the default `Auto` is Graph on CUDA, #817; exposed as hosting `audioFeatureExtraction`, CLI `--audio-features`, Studio *Audio features*, #819)
   gives the speech recognizers `GraphLogMelSpectrogram` (`AudioFeatureExtractors.CreateRecognizerFrontEnd`; recognizers dispose it); other
   `AudioFeatureExtractors.Create` callers stay on the host. Whole-recording steps (Whisper clamp, per-channel norm) run on the host in
   `LogMelSpectrogram.Finish`; keep host and graph forms in step when adding log-mel options. Tests: `GraphLogMelSpectrogramTests` (no assets).
   Its power spectrum is one dense Mul of the [re, im] pairs into a mel MatMul over a column-doubled filter bank (#884, benchmarks §301.2).
-  The GPU `Dft` (`GraphLowerer.Signal.cs`) is a direct f32 sum: keep its quadrant-reduced twiddle and Kahan sums, Metal misses Whisper's bound without either (#818, §301.3),
+  The GPU `Dft` is a double-f32 mixed-radix FFT (`GraphLowerer.Fft.cs`, #1022, §301.5) for lengths ≤ 1024 with prime factors 2 / 3 / 5 / 7:
+  keep the hi + lo values (a plain-f32 FFT is less accurate than the compensated direct sum: Whisper 128 mels at 2.68e-5 of its 2.76e-5 bound),
+  the f64-rounded twiddle table (no device sin / cos), `precise` TwoSums and the TwoProduct on `fma`. `SHARPLIGHT_DFT_DIRECT=1` forces the direct form.
+  Other lengths take the direct f32 sum (`GraphLowerer.Signal.cs`): keep its quadrant-reduced twiddle and Kahan sums, Metal misses Whisper's bound without either (#818, §301.3),
   the `precise` Kahan temporaries and the polynomial sin / cos (NVIDIA's Vulkan driver folds the compensation away and its builtin sin / cos are
   the hardware approximation: Whisper misses its bound without either, #817, §301.4).
 

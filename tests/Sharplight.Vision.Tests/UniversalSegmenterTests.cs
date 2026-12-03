@@ -58,6 +58,8 @@ public class UniversalSegmenterTests
     [Theory]
     [InlineData("mask2former-swin-tiny-coco-instance")]
     [InlineData("mask2former-swin-tiny-coco-panoptic")]
+    [InlineData("mask2former-swin-large-coco-instance")]
+    [InlineData("mask2former-swin-large-coco-panoptic")]
     [InlineData("tiny-mask2former-resnet-bottleneck")]
     [InlineData("tiny-mask2former-resnet-basic")]
     [InlineData("tiny-mask2former-dinat")]

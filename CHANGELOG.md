@@ -15,6 +15,20 @@ OpenAI Responses API (#1007, docs/api-overview.md "OpenAI Responses API"): `POST
   `text.format`, `reasoning.effort`; stateless (`previous_response_id` refused). Studio's *Coding tools* now configures Codex CLI with
   `wire_api = "responses"`, and the Server page lists the endpoint.
 
+macOS: Sharplight Studio and the CLI's `serve`, `run` and `segment-worker` start with `MallocSpaceEfficient=1` (#902, docs/macos.md "Freed
+  memory and MallocSpaceEfficient"): `LSEnvironment` in the app bundle, otherwise the process relaunches itself with the variable. Memory freed
+  by Metal kernel compilation goes back to macOS: a served model that compiled its kernels sits 400-500 MiB lower, loaded and unloaded.
+  `MallocSpaceEfficient=0` keeps the old behavior.
+
+GLiNER batching (#1015, docs/model-support.md section 44): `IEntityExtractor.ExtractAsync` packs the word windows of all texts into shared
+  passes of `extract_entities` (the BiLSTM runs per packed sequence; the `Lstm` op takes optional sequence spans on CPU and GPUs); ~4x the texts/s
+  of one window per pass for short texts on a CPU. `WellKnown.EntitySpanSymbol` is replaced by `EntityGroupSymbol` / `EntityGroupRows`.
+
+MiniCPM-o 2.6 speech decoder (#995, docs/model-support.md section 12.7): the checkpoint's `tts.*` tensors (ChatTTS decoder: Llama, four codebooks,
+  DVAE) with the release's Vocos import from their own folder (`tools/fetch_minicpmo26_tts.py`) as `minicpmo_chattts`; `MiniCpmoChatTts` turns the
+  ChatTTS-tokenized text and the LLM's hidden state at `<|spk|>` into 24 kHz audio (greedy codes, mel and audio equal to openbmb's remote code). HF
+  WordPiece tokenizers keep added tokens whose ids lie past the vocabulary. Not yet wired into chat speech output (#1162).
+
 Activation estimate (#1153, docs/hardware.md "Activations and states are not split"): `ModelFootprint.ActivationBytes` (`EstimateFootprint`,
   fits, automatic rows per pass) counts the liveness-packed arena the GPU lowerings allocate (1.1-1.25x it on Vulkan / Metal / CUDA profiles)
   instead of four largest outputs, and the automatic rows per pass count one logits row per slot. Phones and other 1 GiB-allocation devices get

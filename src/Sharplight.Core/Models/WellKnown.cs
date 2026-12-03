@@ -396,27 +396,40 @@ public static class WellKnown
     /// </summary>
     public const string SpanHeadType = "span_head_type";
     /// <summary>
-    /// Zero-shot entity extraction (GLiNER): the packed-sequence inputs of <see cref="EmbedGraph"/> for one sequence (the prompt
-    /// <c>&lt;&lt;ENT&gt;&gt; type1 &lt;&lt;ENT&gt;&gt; type2 … &lt;&lt;SEP&gt;&gt; word1 word2 …</c> between the tokenizer's specials) plus three row tables
-    /// (<see cref="InputRole.Other"/>, by name): <see cref="EntityWordRowsInput"/> i32 [<see cref="EntityWordSymbol"/>] (the row of each text
-    /// word's first token), <see cref="EntityTypeRowsInput"/> i32 [C] (the row embedding each entity type; C is fixed by the graph, unused entries
-    /// name any row and their columns are ignored) and
-    /// <see cref="EntitySpansInput"/> i32 [<see cref="EntitySpanSymbol"/>, 2] (first and last word of each candidate span). Output
-    /// <see cref="LogitsOutput"/> [<see cref="EntitySpanSymbol"/>, C]: the logit of every span being an entity
-    /// of every type (a sigmoid gives the probability). Token-level heads (span mode "token_level") have no span input and output
-    /// [<see cref="EntityWordSymbol"/>, 3 · C]: the start, end and inside logits of every word for every type (type-major).
+    /// Zero-shot entity extraction (GLiNER): the packed-sequence inputs of <see cref="EmbedGraph"/> for <see cref="SequenceSymbol"/> sequences (each
+    /// the prompt <c>&lt;&lt;ENT&gt;&gt; type1 &lt;&lt;ENT&gt;&gt; type2 … &lt;&lt;SEP&gt;&gt; word1 word2 …</c> between the tokenizer's specials) plus row
+    /// tables (<see cref="InputRole.Other"/>, by name): <see cref="EntityWordRowsInput"/> i32 [<see cref="EntityWordSymbol"/>] (the token row of each
+    /// text word's first token, the words of all sequences one after the other), <see cref="EntityWordSpansInput"/> i32 [<see cref="SequenceSymbol"/>, 2]
+    /// (first word and word count of each sequence; only heads with a BiLSTM over the words have it), <see cref="EntityTypeRowsInput"/> i32
+    /// [C · <see cref="SequenceSymbol"/>] (per sequence the C rows embedding its entity types; C is fixed by the graph, unused entries name any row
+    /// and their columns are ignored) and <see cref="EntitySpansInput"/> i32 [<see cref="EntityGroupRows"/> · <see cref="EntityGroupSymbol"/>, 2]
+    /// (first and last word of each candidate span). Spans come in groups of <see cref="EntityGroupRows"/> spans of one sequence each
+    /// (<see cref="EntityGroupSequencesInput"/> i32 [<see cref="EntityGroupSymbol"/>] names it; unused rows of a group repeat any span of it). Output
+    /// <see cref="LogitsOutput"/> [<see cref="EntityGroupRows"/> · <see cref="EntityGroupSymbol"/>, C]: the logit of every span being an entity
+    /// of every type of its sequence (a sigmoid gives the probability). Token-level heads (span mode "token_level") have no span input but
+    /// <see cref="EntityGroupWordsInput"/> i32 [<see cref="EntityGroupRows"/> · <see cref="EntityGroupSymbol"/>] (groups of words of one sequence) and
+    /// output [<see cref="EntityGroupRows"/> · <see cref="EntityGroupSymbol"/>, 3 · C]: the start, end and inside logits of every grouped word for
+    /// every type (type-major).
     /// </summary>
     public const string ExtractEntitiesGraph = "extract_entities";
     /// <summary>Name of the word row input of <see cref="ExtractEntitiesGraph"/>.</summary>
     public const string EntityWordRowsInput = "word_rows";
+    /// <summary>Name of the input of <see cref="ExtractEntitiesGraph"/> with the first word and word count of every sequence.</summary>
+    public const string EntityWordSpansInput = "word_spans";
     /// <summary>Name of the entity type row input of <see cref="ExtractEntitiesGraph"/>.</summary>
     public const string EntityTypeRowsInput = "type_rows";
     /// <summary>Name of the candidate span input of <see cref="ExtractEntitiesGraph"/>.</summary>
     public const string EntitySpansInput = "spans";
+    /// <summary>Name of the input of <see cref="ExtractEntitiesGraph"/> with the sequence of every span (or word) group.</summary>
+    public const string EntityGroupSequencesInput = "group_sequences";
+    /// <summary>Name of the grouped word input of a token-level <see cref="ExtractEntitiesGraph"/>.</summary>
+    public const string EntityGroupWordsInput = "group_words";
     /// <summary>Symbol of the word count of <see cref="ExtractEntitiesGraph"/>.</summary>
     public const string EntityWordSymbol = "W";
-    /// <summary>Symbol of the candidate span count of <see cref="ExtractEntitiesGraph"/>.</summary>
-    public const string EntitySpanSymbol = "N";
+    /// <summary>Symbol of the span (or word) group count of <see cref="ExtractEntitiesGraph"/>.</summary>
+    public const string EntityGroupSymbol = "G";
+    /// <summary>Spans (or words) per group of <see cref="ExtractEntitiesGraph"/>.</summary>
+    public const int EntityGroupRows = 32;
     /// <summary>
     /// Entity type embeddings of a GLiNER bi-encoder (<see cref="CanonicalKeys.GlinerLabelsPrefix"/>): the packed-sequence inputs of
     /// <see cref="EmbedGraph"/> with one sequence per entity type (the label encoder's tokens, <c>[CLS] type [SEP]</c>), output
@@ -428,7 +441,8 @@ public static class WellKnown
     /// <summary>
     /// Name of the entity type input of a bi-encoder's <see cref="ExtractEntitiesGraph"/>: f32 [C, D], one row of
     /// <see cref="EncodeEntityTypesGraph"/>'s output per type (C fixed by the graph; unused rows are ignored). Bi-encoders have no
-    /// <see cref="EntityTypeRowsInput"/>, and their sequence is the text alone (no entity type prompt).
+    /// <see cref="EntityTypeRowsInput"/> and no <see cref="EntityGroupSequencesInput"/> (all sequences share the types), and their sequence is the
+    /// text alone (no entity type prompt).
     /// </summary>
     public const string EntityTypeEmbeddingsInput = "type_embeddings";
 }

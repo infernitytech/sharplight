@@ -13,12 +13,13 @@ internal static class Kit
     /// Compiles for the CPU. The integer-dot matmul (<see cref="DeviceFeatures.IntDot"/>, 8-bit activations) is off unless
     /// <paramref name="intDot"/> is set, so results compare against f32 references at f32 tolerances.
     /// </summary>
-    public static CompiledModel Compile(ComputeGraph g, long maxTokens = 64, long ctx = 64, bool intDot = false)
+    public static CompiledModel Compile(ComputeGraph g, long maxTokens = 64, long ctx = 64, bool intDot = false, IReadOnlyDictionary<string, long>? symbols = null)
     {
         var opts = new CompileOptions
         {
             MaxTokens = maxTokens,
             ContextLength = ctx,
+            SymbolBounds = symbols ?? new Dictionary<string, long>(),
             DisabledFeatures = intDot ? new HashSet<string>() : new HashSet<string> { DeviceFeatures.IntDot },
         };
         return CompiledModel.Compile(g, new PlacementOptions

@@ -841,7 +841,7 @@ internal sealed partial class GraphLowerer
             else
             {
                 EmitIntDotMatvec(MatMulLabel(plan), [n], n.Inputs[0], plan.X, plan.XStride, plan.RowsPerLead, [plan.W], plan.Y, plan.N, plan.K,
-                    macros => Lib("mmvq.slang", "mmvq", macros), yStride: long.Parse(plan.Macros["Y_STRIDE"], CultureInfo.InvariantCulture));
+                    macros => Lib("mmvq.slang", "mmvq", macros), yStride: long.Parse(plan.Macros["Y_STRIDE"], CultureInfo.InvariantCulture), member: n);
             }
 
             _launchCondition = b => (outer?.Invoke(b) ?? true) && outsideIntDot(b);

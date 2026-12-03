@@ -21,7 +21,7 @@ namespace Sharplight.Import.HuggingFace;
 /// prompt writes <c>&lt;image_id&gt;</c> ids and one <c>&lt;slice&gt;</c> block per slice from 2.6 on, 2.5 none and all slices in one block.
 /// MiniCPM-o 2.6 (HF <c>minicpmo</c>, class <c>MiniCPMO</c>, version 2.6) is MiniCPM-V 2.6's vision + Qwen2 text model plus speech parts
 /// (<c>apm.*</c> Whisper encoder, <c>audio_projection_layer.*</c>, <c>tts.*</c>): the audio tower and its projector map onto the canonical pooled
-/// Whisper tower (<c>MiniCpmVResamplerHfMapping.Audio.cs</c>, #780), the TTS is skipped.
+/// Whisper tower (<c>MiniCpmVResamplerHfMapping.Audio.cs</c>, #780), the TTS is skipped (it loads from a folder of its own: <see cref="MiniCpmoChatTtsImporter"/>, #995).
 /// </summary>
 internal sealed partial class MiniCpmVResamplerHfMapping : IHfArchitectureMapping
 {
