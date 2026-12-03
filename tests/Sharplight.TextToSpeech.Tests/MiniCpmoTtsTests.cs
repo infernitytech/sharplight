@@ -197,6 +197,10 @@ public class MiniCpmoTtsTests
     {
         TtsModels.Require(Model, Llm, Path.Combine(Token2Wav, "prompt_cache.gguf"), Whisper);
         var ct = TestContext.Current.CancellationToken;
+        // Hosting finds both speech models beside the text GGUF (the Hub repo's layout).
+        var paired = TtsModels.Services.GetRequiredService<ModelLoader>().Importers.FindPairedModels(Llm);
+        Assert.Equal(Path.GetFullPath(Model), Path.GetFullPath(paired[Vision.AuxiliaryRoles.SpeechGenerator]));
+        Assert.Equal(Path.GetFullPath(Token2Wav), Path.GetFullPath(paired[Vision.AuxiliaryRoles.SpeechDecoder]));
         var slot = TtsModels.Open(false);
         using var llmModel = TtsModels.Load(slot, Llm);
         using var llm = new LlmModel(llmModel, leaveOpen: true);
