@@ -10,6 +10,11 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+macOS: Sharplight Studio and the CLI's `serve`, `run` and `segment-worker` start with `MallocSpaceEfficient=1` (#902, docs/macos.md "Freed
+  memory and MallocSpaceEfficient"): `LSEnvironment` in the app bundle, otherwise the process relaunches itself with the variable. Memory freed
+  by Metal kernel compilation goes back to macOS: a served model that compiled its kernels sits 400-500 MiB lower, loaded and unloaded.
+  `MallocSpaceEfficient=0` keeps the old behavior.
+
 Span scoring over HTTP (#1115, docs/api-overview.md section 5): `POST /v1/score/spans` serves decision models (`ISpanScorer`: Clef, vLLM
   Decision 2.0) registered with `services.AddSharplightSpanScorer(scorer, name)` or hosted as `span-scoring` task models; a prompt is a list of
   `text` / `question` / `option` segments, the answer one score and probability per option and the best option per question

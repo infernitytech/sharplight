@@ -737,7 +737,8 @@ faster than the default offset table on both, #342).
 - a self-contained, ReadyToRun `osx-arm64` publish in `Contents/MacOS`;
 - the MIT license in `Contents/Resources`; no MoltenVK (#661: the app runs Metal + CPU, and the CI's "Check the bundle" step
   fails if anything named MoltenVK is in it). The Vulkan provider would still find a `libMoltenVK.dylib` in `Contents/Frameworks`;
-- `Info.plist` from `packaging/macos/Info.plist` (bundle id `io.github.infernitytech.sharplight.studio`, macOS 14+);
+- `Info.plist` from `packaging/macos/Info.plist` (bundle id `io.github.infernitytech.sharplight.studio`, macOS 14+, `LSEnvironment`
+  `MallocSpaceEfficient=1`: see "Freed memory and MallocSpaceEfficient" below);
 - `sharplight-studio.icns`, made with `sips` and `iconutil` from `packaging/linux/sharplight-studio.png` (256 px, so the
   icon set stops at 256 px; a 1024 px source is needed for a full set);
 - an **ad-hoc** signature (`codesign --sign -`), since Apple Silicon only runs signed code, and a zip
@@ -751,6 +752,26 @@ Releases use Velopack instead (`.github/workflows/studio.yml`, `osx-arm64` on `m
 `packaging/pack-studio.sh`): Metal + CPU only. Since #661 the publish carries no `libMoltenVK.dylib` (11 MB less), and the
 script fails if it finds one (a publish with `-p:SharplightBundleMoltenVK=true`); the CI's Velopack step checks the portable zip
 the same way.
+
+### Freed memory and MallocSpaceEfficient
+
+macOS's allocator keeps the memory a process freed in its footprint until the system runs short of memory, and only the environment at
+process start changes that ([c-api.md](c-api.md), "Native heap (macOS, #809)"). A model load that compiles Metal kernels frees 400-500 MiB
+of Slang and compiler memory, so without it the footprint stays that much higher while the model is loaded and after it is unloaded.
+Sharplight's own long-lived processes therefore start with `MallocSpaceEfficient=1` (#902, benchmarks §340):
+
+- **Sharplight Studio.app**: `LSEnvironment` in `Info.plist` sets it when LaunchServices starts the app (Finder, Dock, `open`); `build-app.sh`
+  takes it from packaging/macos/Info.plist, and `pack-studio.sh` copies it from there into the Info.plist `vpk bundle` writes. Run directly
+  (`Contents/MacOS/sharplight-studio`, `dotnet run`), the window process sets it and replaces itself with itself (`execv`: same process id
+  and arguments) before anything else starts. `--smoke` runs as started.
+- **The `sharplight` CLI**: `serve`, `run` (the chat REPL) and `segment-worker` relaunch themselves the same way. One-shot runs (a prompt,
+  `--bench`, `list`, ...) keep the default allocator: the process exits anyway, and its kernel compilation is 10-18 % faster.
+
+Setting `MallocSpaceEfficient` or `MallocLargeCache` to any value yourself, `MallocSpaceEfficient=0` included, keeps the process as it was
+started (`MallocSpaceEfficient=0` behaves like no variable). The variable is inherited by child processes. Model loads, prefill and decode
+are as fast as without it. Allocation-heavy UI work costs a few percent (Studio's headless UI test suite runs 3.5-7.7 % longer); an
+idle Studio window is unchanged. The enterprise server and applications using the libraries or the C API choose for
+themselves (`env MallocSpaceEfficient=1 ...`, `environment` of a launchd job, `LSEnvironment` of their own bundle).
 
 ### Opening the unsigned app
 
