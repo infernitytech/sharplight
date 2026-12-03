@@ -152,6 +152,82 @@ public sealed class Fp4GemmTests
     }
 
     /// <summary>
+    /// The residual add and RmsNorm in front of a q / k / v group and a gate / up pair whose every reader is the FP4 GEMM: on CUDA with
+    /// <c>block_scaled_fp4</c> the norm writes the FP4 activation rows itself from 17 rows (#1126; below, <c>quantize_fp4</c> fills the same
+    /// rows) and skips its f32 rows. Exact activations stay exact under a norm (FP4 coding is invariant to a row's scale), so every output
+    /// matches the oracle to f32 rounding; a wrong code, scale or row layout is of order 1.
+    /// </summary>
+    [Theory]
+    [InlineData("nvfp4", 12)]
+    [InlineData("nvfp4", 40)]
+    [InlineData("nvfp4_gs", 130)]
+    [InlineData("nvfp4", 300)]
+    public void NormWrittenActivations(string fmt, int t)
+    {
+        const int K = 1280;
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, K);
+        var type = DataType.Get(fmt);
+        var h = tg.B.RmsNorm(tg.B.Add(x, x), null, 1e-6f);
+        tg.B.Output("q", tg.B.MatMul(h, tg.RandW("wq", type, 1f, 512, K)));
+        tg.B.Output("k", tg.B.MatMul(h, tg.RandW("wk", type, 1f, 128, K)));
+        tg.B.Output("v", tg.B.MatMul(h, tg.RandW("wv", type, 1f, 128, K)));
+        var h2 = tg.B.RmsNorm(tg.B.Add(h, h), null, 1e-6f);
+        var gate = tg.B.MatMul(h2, tg.RandW("wg", type, 0.2f, 256, K));
+        var up = tg.B.MatMul(h2, tg.RandW("wu", type, 0.2f, 256, K));
+        tg.B.Output("y", tg.B.Mul(tg.B.Silu(gate), up));
+        Diff.Check("Fp4Gemm.norm." + fmt, tg.B.Build(), new Step(t, 0, (x, ExactFp4(t, K, 19))), atol: Atol(fmt) * 6, rtol: Rtol(fmt), maxTokens: 300,
+            what: $"T={t}");
+    }
+
+    /// <summary>
+    /// A gated MLP (gate / up with SiLU · mul, then down) of NVFP4 weights: on CUDA with <c>block_scaled_fp4</c>, from 65 rows the dual FP4 GEMM
+    /// stores the down projection's FP4 activation rows itself (<c>F4_QOUT</c>, then <c>fp4_rescale</c>; #1126) instead of f32 rows that
+    /// <c>quantize_fp4</c> converts, as it does at 64 rows. The product's FP4 activations put the result some percent (relative L2) from the
+    /// oracle; on the same rows the stored codes (each group coded against its exact scale) must be about as close as quantize_fp4's, while a wrong code, scale
+    /// or row layout is of order 1.
+    /// </summary>
+    [Theory]
+    [InlineData("nvfp4_gs", 300)]
+    [InlineData("nvfp4", 130)]
+    [InlineData("nvfp4_gs", 2100)]
+    public void StoredFp4Rows(string fmt, int t)
+    {
+        Gpu.Require();
+        const int K = 1024;
+        const int N = 512;
+        const int Small = 64;
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, K);
+        var type = DataType.Get(fmt);
+        var gate = tg.B.MatMul(x, tg.RandW("wg", type, 0.2f, N, K));
+        var up = tg.B.MatMul(x, tg.RandW("wu", type, 0.2f, N, K));
+        tg.B.Output("y", tg.B.MatMul(tg.B.Mul(tg.B.Silu(gate), up), tg.RandW("wd", type, 0.2f, K, N)));
+        var graph = tg.B.Build();
+        var data = Rnd.F((long)t * K, 23);
+        Step[] steps = [new Step(Small, 0, (x, data[..(Small * K)])), new Step(t, 0, (x, data))];
+        var gpu = Diff.RunVulkan(graph, steps, maxTokens: t);
+        var cpu = Diff.RunCpu(graph, steps, maxTokens: t);
+        double Relative(float[] a, float[] b, int count)
+        {
+            double error = 0, norm = 0;
+            for (int i = 0; i < count; i++)
+            {
+                error += (a[i] - (double)b[i]) * (a[i] - b[i]);
+                norm += (double)b[i] * b[i];
+            }
+
+            return Math.Sqrt(error / norm);
+        }
+
+        double separate = Relative(gpu[0], cpu[0], Small * K);
+        double storedSameRows = Relative(gpu[1], cpu[0], Small * K);
+        double stored = Relative(gpu[1], cpu[1], t * K);
+        Assert.True(stored < 0.2, $"{fmt}, T={t}: {stored:E2} (relative L2) away from the oracle");
+        Assert.True(storedSameRows < separate * 1.1 + 1e-3, $"{fmt}, T={t}: stored rows {storedSameRows:E2} vs quantize_fp4 {separate:E2} from the oracle");
+    }
+
+    /// <summary>
     /// Tolerances of the exact-activation checks: tight for NVFP4, the f16 products of NVFP4_GS weights on the other paths (outputs of
     /// thousands of terms of up to 60 that cancel to a few units, off by up to 0.3).
     /// </summary>
