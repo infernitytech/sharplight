@@ -60,6 +60,7 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
             });
             options.Defaults.MatrixPrecision = runtime.MatrixPrecision ?? options.Defaults.MatrixPrecision;
             options.Defaults.PackageGraphs = runtime.PackageGraphs ?? options.Defaults.PackageGraphs;
+            options.Defaults.AudioFeatureExtraction = runtime.AudioFeatureExtraction ?? options.Defaults.AudioFeatureExtraction;
             HostingOptionsBuilder.ApplyExperts(options.Defaults.Experts ??= new(), runtime);
             options.CpuThreads = runtime.Threads;
             options.ConfigureLoad = (_, load) =>
