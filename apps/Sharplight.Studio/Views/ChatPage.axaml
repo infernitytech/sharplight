@@ -467,6 +467,27 @@
               <TextBlock Classes="label" Text="Voice (read aloud)" />
               <ComboBox ItemsSource="{Binding Voices}" SelectedItem="{Binding SelectedVoice}" HorizontalAlignment="Stretch" />
             </StackPanel>
+            <!-- The chat model's own voice (MiniCPM-o 4.5): its voices, saved voices of its family, and new voices from a recording (#1205). -->
+            <StackPanel Spacing="6" IsVisible="{Binding HasOwnVoiceModel}">
+              <TextBlock Classes="label" Text="Chat model's own voice" />
+              <ComboBox ItemsSource="{Binding OwnVoices}" SelectedItem="{Binding SelectedOwnVoice}" HorizontalAlignment="Stretch"
+                        ToolTip.Tip="The voice the chat model reads its answers with" />
+              <Button Classes="small" Content="List the voices" Command="{Binding LoadOwnVoicesCommand}" IsVisible="{Binding !OwnVoicesLoaded}"
+                      ToolTip.Tip="Lists the model's voices and the saved ones (loads its speech models)" />
+              <Button Classes="small" Content="Delete the chosen voice" Command="{Binding DeleteOwnVoiceCommand}" IsVisible="{Binding IsSavedOwnVoiceChosen}" />
+              <StackPanel Spacing="6" IsVisible="{Binding CanCreateOwnVoice}">
+                <TextBlock Classes="caption" Text="New voice from a recording (the speaker alone, at most 30 s)" TextWrapping="Wrap" />
+                <DockPanel>
+                  <Button DockPanel.Dock="Right" Classes="small" Content="{Binding OwnVoiceRecordText}" Command="{Binding ToggleOwnVoiceRecordingCommand}" Margin="6,0,0,0" />
+                  <TextBox Text="{Binding OwnVoiceRecording}" PlaceholderText="Path to an audio file" />
+                </DockPanel>
+                <DockPanel>
+                  <Button DockPanel.Dock="Right" Classes="small" Content="Create voice" Command="{Binding SaveOwnVoiceCommand}" Margin="6,0,0,0" />
+                  <TextBox Text="{Binding OwnVoiceName}" PlaceholderText="Name of the new voice" />
+                </DockPanel>
+              </StackPanel>
+              <TextBlock Classes="caption" Text="{Binding OwnVoiceNotice}" TextWrapping="Wrap" IsVisible="{Binding OwnVoiceNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            </StackPanel>
             <ToggleSwitch Content="Read answers aloud" IsChecked="{Binding ReadAloud}" IsEnabled="{Binding CanReadAloud}"
                           ToolTip.Tip="With the text-to-speech model, or in the chat model's own voice when it has one (MiniCPM-o)" />
             <StackPanel IsVisible="{Binding CanReadAloud}">
