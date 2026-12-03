@@ -1361,6 +1361,7 @@ Decision models (`clef`, `vllm-decision2`; kind `span-scoring`, `Sharplight.Scor
 questions and their options as `PromptSegment`s in the model's prompt format, and `ISpanScorer.ScoreAsync` returns one score per option
 (`SpanScoringResult.Best(question)`, `Probabilities()` per question). Register it with `services.AddSpanScorer(o => ...)`; it loads with the
 encoder defaults, `MaxBatchTokens` bounds the prompt, and the graph takes up to `MaxQuestions` (64) questions and `MaxOptions` (512) options.
+Over HTTP they are served on `POST /v1/score/spans` (below).
 
 ```csharp
 services.AddSpanScorer(o => { o.ModelPath = "Decision-2.0-Kai-0.6B.gguf"; o.Devices = [slot]; });
@@ -1372,6 +1373,33 @@ var result = await scorer.ScoreAsync([
     new PromptSegment("\nDecision:", PromptSegmentRole.Question),
 ]);
 int best = result.Best(question: 0);
+```
+
+Span scoring over HTTP (#1115, Sharplight.AspNetCore `SpanScoringApi`): `POST /v1/score/spans` takes `model`, the prompt as `segments`
+(an array of `{"text", "role": "text" | "question" | "option", "kind": "binary" | "choice" | "score"}` objects, `kind` only on questions, default
+`choice`, `noul` accepted for `binary`; a plain string is a `text` segment) or several prompts as `prompts` (an array of such arrays, one forward pass
+each, at most `SpanScoringApiOptions.MaxPrompts`, 64), and `parse_special_tokens` (default true; set it false for untrusted text). The
+response has the classification envelope; `data[i]` holds `options` (`[{"index", "question", "score", "probability"}]` in option order: the raw
+score and the softmax among the options of its question, `SpanScoringResult.Probabilities()`) and `questions` (`[{"index", "kind", "best",
+"probability"}]`: the best option and its probability), `usage.prompt_tokens` the tokens of all prompts. The segments are the model's own prompt
+format (the server builds no prompt), so the request is the `ISpanScorer` call; llama.cpp's `/v1/systemone` instead takes typed questions
+(`state`, `questions: {id: {type, instructions, criteria}}`) and renders the prompt itself. The route is not `/v1/score`, which vLLM uses for
+cross-encoder text pairs. A prompt without a question, a question without an option, an empty question or option text, an unknown `role` /
+`kind`, more questions or options than the model's `MaxQuestions` / `MaxOptions` are 400 errors with `param` `segments` (or `prompts` /
+`prompts[i]`); a prompt over `MaxPromptTokens` is a 400 with code `context_length_exceeded`. Register scorers with
+`services.AddSharplightSpanScorer(scorer, name)` (limits in `SpanScoringApiOptions`), or serve the host's `task` models of kind `span-scoring`
+(`ServeHostModels`); `SharplightEndpointOptions.SpanScoring` switches the route.
+
+```json
+POST /v1/score/spans
+{"model": "decision", "segments": [
+  "Context: the app crashes on start.\nOptions:",
+  {"text": "\n<option>mobile</option>", "role": "option"}, {"text": "\n<option>billing</option>", "role": "option"},
+  {"text": "\nWhich team?\nDecision:", "role": "question", "kind": "choice"}]}
+→ {"object": "list", "model": "decision", "data": [{"index": 0,
+    "options": [{"index": 0, "question": 0, "score": 3.1, "probability": 0.96}, {"index": 1, "question": 0, "score": -0.1, "probability": 0.04}],
+    "questions": [{"index": 0, "kind": "choice", "best": 0, "probability": 0.96}]}],
+   "usage": {"prompt_tokens": 27, "total_tokens": 27}}
 ```
 
 ## 6. Microsoft.Extensions.AI

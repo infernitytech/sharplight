@@ -72,7 +72,7 @@ created itself. `task` models of kind `text-classification`, `zero-shot-classifi
 `IZeroShotTextClassifier`, `ITokenClassifier`) stay `TaskModel` models and load with the same encoder defaults; the server serves them on
 `/v1/classify`, `/v1/classify/zero-shot` and `/v1/classify/tokens` (a model hosts one kind: register an NLI checkpoint twice to use it for
 both `text-classification` and `zero-shot-classification`); `entity-extraction` (GLiNER, `IEntityExtractor`) likewise on `/v1/classify/entities`. Decision models (`span-scoring`, `ISpanScorer`: Clef, vLLM Decision 2.0) are `TaskModel` models with the
-same defaults too; a `task` model without a `task` whose graphs show a span scoring head is detected as one (no HTTP route yet).
+same defaults too; a `task` model without a `task` whose graphs show a span scoring head is detected as one; the server serves them on `/v1/score/spans`.
 A `task` model without a `task` gets the kind its graphs prove (`TaskKindClients.DetectTaskKind`, #833): `entity-extraction` for a model with
 the `extract_entities` graph, `token-classification` for one with `classify_tokens`, with the encoder defaults; any other model fails its load
 and has to name its kind (text and zero-shot classifiers share the `classify` graph with rerankers and language models).

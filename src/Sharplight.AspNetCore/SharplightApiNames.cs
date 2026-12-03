@@ -42,6 +42,9 @@ public static class SharplightApiNames
     /// <summary>Sharplight <c>POST /v1/classify/tokens</c>.</summary>
     public const string ClassifyTokens = "classify.tokens";
 
+    /// <summary>Sharplight <c>POST /v1/score/spans</c> (decision models).</summary>
+    public const string ScoreSpans = "score.spans";
+
     /// <summary>Anthropic <c>POST /v1/messages</c>.</summary>
     public const string AnthropicMessages = "anthropic.messages";
 
@@ -73,6 +76,7 @@ public static class SharplightApiNames
         ("/v1/classify/zero-shot", ClassifyZeroShot),
         ("/v1/classify/tokens", ClassifyTokens),
         ("/v1/classify", Classify),
+        ("/v1/score/spans", ScoreSpans),
         ("/rerank", Rerank),
         ("/v1/models/{id}", ModelsGet),
         ("/v1/models", ModelsList),
