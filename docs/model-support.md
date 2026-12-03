@@ -2547,7 +2547,19 @@ Checked by `MiniCpmoToken2WavVoiceTests` (TextToSpeech.Tests, CPU) against minic
 (`tests/Sharplight.TextToSpeech.Tests/tools/make_minicpmo_token2wav_voice_reference.py`, float32 CPU, seeded noise) on openbmb's `HT_ref_audio.wav`
 (6.0 s, 151 tokens):
 
-PARITY_TABLE
+| Check | Result |
+|---|---|
+| S3 tokens (`_prepare_prompt`) | 151 / 151 equal |
+| CAM++ x-vector | relative RMS 7.9e-6 |
+| prompt mel (our resampler for torchaudio's sinc resampler) | 1.2e-2 |
+| prompt pass, for the reference's tokens, x-vector, mel and noise: mu / mel | 4.3e-7 / 4.2e-7 |
+| conformer cnn / kv cache | 9.4e-7 / 6.8e-7 |
+| estimator cnn / kv cache | 1.6e-6 / 1.4e-6 |
+| jfk's 275 tokens decoded after the new voice (mel, reference noise) | 4.7e-7 |
+
+End to end (`Speaks_in_a_voice_from_a_recording`): a voice from openbmb's `system_ref_audio_2.wav` (10.7 s), then jfk's tokens in it. whisper.cpp
+base.en hears the sentence, and `EncodeAsync` of the result gives back about as many tokens. On the Mac mini's CPU, with the test classes running in
+parallel and everything cold, the voice took 151 s and the 11-s decode 300 s.
 
 openbmb's built-in `prompt_cache.gguf` has the same 151 tokens and comes from this recording: its x-vector is 1.7e-3 from the reference's (CAM++ run
 elsewhere), and its conformer rows match exactly except the last 3 tokens' (and so the conv tail rows and the estimator caches). The GGUF was built with
