@@ -1,0 +1,41 @@
+device: cuda:0 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24109 MiB)
+decoder: MultiSequenceDecoder, slots 16, vocab 248320, device sampling: True, KV paged 640 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 5 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 0+256x8: 29.0 ms; recorded True replayed False record 3.6 submit 0.0 wait 20.1 gpu 24.0
+[run 2] 0+256x8: 23.5 ms; recorded False replayed True record 0.0 submit 2.0 wait 21.4 gpu 21.4
+[run 3] 0+256x8: 21.4 ms; recorded False replayed True record 0.0 submit 0.0 wait 21.3 gpu 21.3
+[run 4] 0+256x8: 21.4 ms; recorded False replayed True record 0.0 submit 0.0 wait 21.4 gpu 21.4
+| 0 | 2048 (8) | 29.0 | 348 / 0 | 19.89 / 19.95, 19.80; mean 20.33 ± 0.66 |  |
+--- profile mixed 0+256x8 (greedy)
+GPU time 207.25 ms
+    52.225 ms  25.2%    240x  min    216.1 us  matmul2 [1024→3584]x2 f16 fused[Silu,Mul] native gemm_f16_native T=2048,U=8,R=8,empty_runs=0|2,3
+    33.188 ms  16.0%    180x  min    181.1 us  matmul [1024→6144] f16 native gemm_f16_native T=2048,U=8,R=8,empty_runs=0|2,3
+    24.066 ms  11.6%    240x  min     99.3 us  matmul [3584→1024] f16 native gemm_f16_native T=2048,U=8,R=8,empty_runs=0|2,3
+    14.675 ms   7.1%    240x  min     60.4 us  matmul [2048→1024] f16 native gemm_f16_native T=2048,U=8,R=8,empty_runs=0|2,3
+    13.949 ms   6.7%    180x  min     74.5 us  conv1d conv1d_tokens T=2048,U=8,R=8,empty_runs=0|2,3
+    11.306 ms   5.5%    180x  min     61.4 us  matmul [1024→2048] f16 native gemm_f16_native T=2048,U=8,R=8,empty_runs=0|2,3
+     9.214 ms   4.4%     60x  min    151.6 us  matmul [1024→4096+512+512] f16 native gemm_f16_native T=2048,U=8,R=8,empty_runs=0|2,3
+     8.039 ms   3.9%    480x  min     15.2 us  fused[Add]+RmsNorm main T=2048,U=8,R=8,empty_runs=0|2,3
+     7.534 ms   3.6%    180x  min     39.9 us  delta_chunk delta_chunk_rows T=2048,U=8,R=8,empty_runs=0|2,3
+     5.981 ms   2.9%     10x  min    597.0 us  matmul [1024→248320] bf16 skinny gemm_sk T=2048,U=8,R=8,empty_runs=0|2,3
+     5.894 ms   2.8%    180x  min     31.7 us  delta_chunk delta_chunk_prep T=2048,U=8,R=8,empty_runs=0|2,3
+     5.719 ms   2.8%    180x  min     30.7 us  RmsNorm+fused[Silu,Mul] main T=2048,U=8,R=8,empty_runs=0|2,3
+     2.798 ms   1.4%    240x  min     11.0 us  matmul [3584→1024] f16 x→ranged f16 to_f16_ranged T=2048,U=8,R=8,empty_runs=0|2,3
+     2.445 ms   1.2%     60x  min     39.9 us  attention attn_prefill_native T=2048,U=8,R=8,empty_runs=0|2,3
+     2.432 ms   1.2%    180x  min     12.3 us  matmul [1024→32] f16 split-k gemm_cm2 T=2048,U=8,R=8,empty_runs=0|2,3
+     1.978 ms   1.0%    240x  min      7.2 us  matmul [2048→1024] f16 x→ranged f16 to_f16_ranged T=2048,U=8,R=8,empty_runs=0|2,3
+     1.269 ms   0.6%     60x  min     20.5 us  fused[Sigmoid,Mul] main T=2048,U=8,R=8,empty_runs=0|2,3
+     1.082 ms   0.5%     60x  min     16.4 us  rope+qkv+cache_write rope_qkv T=2048,U=8,R=8,empty_runs=0|2,3
+     0.812 ms   0.4%    180x  min      3.9 us  conv1d conv1d_state T=2048,U=8,R=8,empty_runs=0|2,3
+     0.665 ms   0.3%    180x  min      3.0 us  batch[fused[Sigmoid] fused[Add,Softplus,Mul]] main T=2048,U=8,R=8,empty_runs=0|2,3
+     0.617 ms   0.3%    180x  min      2.9 us  delta_rule delta_rule T=2048,U=8,R=8,empty_runs=0|2,3
+     0.541 ms   0.3%    180x  min      2.0 us  matmul split-k reduce splitk_reduce T=2048,U=8,R=8,empty_runs=0|2,3
+     0.399 ms   0.2%     10x  min     38.9 us  sample sample T=2048,U=8,R=8,empty_runs=0|2,3
+     0.312 ms   0.2%     20x  min      3.0 us  gather gather T=2048,U=8,R=8,empty_runs=0|2,3
+     0.073 ms   0.0%     10x  min      6.1 us  RmsNorm main T=2048,U=8,R=8,empty_runs=0|2,3
+     0.034 ms   0.0%     10x  min      2.7 us  matmul [1024→248320] bf16 x→ranged f16 to_f16_ranged T=2048,U=8,R=8,empty_runs=0|2,3
+
