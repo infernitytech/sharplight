@@ -1563,7 +1563,7 @@ internal static class DiagnosticSwitches
     /// <summary>
     /// <c>SHARPLIGHT_FP4_PLANAR=0</c> keeps NVFP4 / NVFP4_GS matrices in their stored blocks where the FP4 GEMM serves them (default: the
     /// planar 128-row groups of <c>WeightRepack.Nvfp4Planar</c>, #1188: K-contiguous codes and a scale plane, read like the FP4 activation
-    /// rows; the same results bit for bit).
+    /// rows; the same results bit for bit; expert stacks with N % 128 == 0 per expert since #1267).
     /// </summary>
     public static bool Fp4Planar { get; } = IsNotZero("SHARPLIGHT_FP4_PLANAR");
 
