@@ -106,7 +106,7 @@ linux-arm64 and osx-arm64, and loaded by full path (`BundledFfmpeg`; `Sharplight
 of the same major versions; FFmpeg loads once per process, so set it before the first encoder or decoder). A system FFmpeg is never used.
 
 All registrations are idempotent. Options are Microsoft.Extensions.Options with settable properties (`TaskLoadOptions`,
-`LlmLoadOptions`, `SpanScorerLoadOptions`, `VulkanProviderOptions`, `HuggingFaceImportOptions`, `TorchCheckpointOptions`, `SharplightServerOptions`, ...), so they
+`LlmLoadOptions`, `VulkanProviderOptions`, `HuggingFaceImportOptions`, `TorchCheckpointOptions`, `SharplightServerOptions`, ...), so they
 also bind from configuration. What the container hands out:
 
 - `ModelLoader` is the one public way to open and build a model: `Open(path, auxiliary)` and `OpenHeader(path, auxiliary)` (the start of
@@ -119,7 +119,7 @@ also bind from configuration. What the container hands out:
   bytes of files read before a download (`FromFiles`, e.g. HTTP range requests of a GGUF header or a `config.json`) or an architecture name
   alone (`FromArchitecture`). Format ids are one kebab-case vocabulary, `ModelFormats` (`gguf`, `safetensors`, `pytorch`, `onnx`, `diffusers`,
   `single-file`, `whisper-cpp`, `slm`; family importers name their own, e.g. `gliner`). Every load takes it: `TaskModel.Load(loader, options)`
-  (the one model load; `LlmModel` and `SpanScorer` are constructed from the `TaskModel`), `new LlmChatModelLoader(loader, ...)`.
+  (the one model load; `LlmModel` is constructed from the `TaskModel`), `new LlmChatModelLoader(loader, ...)`.
 - `ExecutionProviderCatalog` lists the providers (`Discover()` → `DiscoveredProvider(Provider, Availability)`, `TryFind(name)`,
   `TryFindForProfile(profile, out provider)` for offline precompilation); the container owns the providers.
 - `PackageTools` holds every package operation (convert, optimize, quantize, rebuild, precompile, add / remove artifact sets, strip,
@@ -165,7 +165,7 @@ leak when instances are created repeatedly), so only the options of the provider
 | `ProviderRegistry.Discover()` (tuples), `ProviderRegistry.ForProfile(p)`, `devicePool.Open("vulkan", 0)` | `providers.Discover()` (`DiscoveredProvider`), `providers.TryFindForProfile(p, out var provider)`, `devicePool.Open(providers, "vulkan", 0)` |
 | `DiffusersImporter.Register()`, `WhisperCppImporter.Register()` | `services.AddDiffusersImporter()`, `.AddWhisperCppImporter()` |
 | `MultimodalRegistry.Find(arch)` | `model.Architectures.TryFindMultimodal(arch, out var m)`, or `visionEncoder.Multimodal` |
-| `LlmModel.Load(path, o)`, `SpanScorer.Load`, `TaskModel.Load(o)` | `TaskModel.Load(loader, o)` (path in `o.ModelPath`), then `new LlmModel(model)` / `new SpanScorer(model)` (0.6, see migration.md) |
+| `LlmModel.Load(path, o)`, `SpanScorer.Load`, `TaskModel.Load(o)` | `TaskModel.Load(loader, o)` (path in `o.ModelPath`), then `new LlmModel(model)`; decision models through the `ISpanScorer` task client (0.6, see migration.md) |
 | `ModelConverter.Convert(...)` (static), `new ModelPuller(hub, downloader, store)`, `PackagePrecompiler.Precompile(path, profile, o)` | `packages.Convert(...)` (`PackageTools` service), `new ModelPuller(hub, downloader, store, packages)`, `packages.PrecompileAsync(path, [PrecompileTarget.Profile(provider, profile)], o, progress, ct)` |
 | `Auxiliary = [("mmproj", path)]` | `Auxiliary = { [AuxiliaryRoles.Mmproj] = path }` (a dictionary, so it binds from configuration) |
 | `services.AddSharplight(host, ...)`, `app.UseSharplight()`, `app.MapSharplight()` (AspNetCore) | `services.AddSharplightServer(host, ...)`, `app.UseSharplightServer()`, `app.MapSharplightServer()` |
@@ -214,10 +214,11 @@ of an `.slm` package) into a `TaskModel`. What an application calls is a **task 
 | `audio-separation` | `IAudioSeparator` | `SeparateAsync(AudioBuffer)` | - (`IProgress<double>` reports the fraction done) | `AudioSeparationOptions` (chunk overlap) | `SeparatedStem`s (one per `Stems` entry) |
 | `audio-generation` | `IAudioGenerator` | `GenerateAsync(AudioGenerationRequest)` | `GenerateStreamingAsync` → `AudioGenerationUpdate` (denoising steps) | `AudioGenerationOptions` (steps, guidance, shift, seed); `Defaults` → `AudioGenerationDefaults` | `AudioGenerationResult` (audio, seed) |
 | `music-generation` | `IMusicGenerator` | `GenerateAsync(MusicGenerationRequest)` | `GenerateStreamingAsync` → `AudioGenerationUpdate` (code frames, audio pieces) | `MusicGenerationOptions` (guidance, sampling, seed); `Defaults` → `MusicGenerationDefaults` | `AudioGenerationResult` |
-| `text-embedding` | `ITextEmbedder` | `EmbedAsync(texts)`, `EmbedTokensAsync` | - | `TextEmbeddingOptions` (prompt, dimensions, truncation) | `TextEmbeddingResult` |
+| `text-embedding` | `ITextEmbedder` | `EmbedAsync(texts)`, `EmbedTokensAsync` | - | `TextEmbeddingOptions` (query / document `InputType`, prompt, dimensions, truncation) | `TextEmbeddingResult` (`Embeddings`) |
 | `text-reranking` | `ITextReranker` | `RerankAsync(query, documents)` | - | `TextRerankingOptions` (instruction, truncation) | `TextRerankingResult` |
-| `multi-vector-embedding` | `IMultiVectorEmbedder` (also `ITextReranker`) | `EmbedQueriesAsync(queries)`, `EmbedDocumentsAsync(documents)`; visual models `IVisualDocumentEmbedder.EmbedImagesAsync(images)` | - | `MultiVectorEmbeddingOptions` (truncation) | `MultiVectorEmbeddingResult` (`LateInteraction.MaxSim`) |
-| `sparse-embedding` | `ISparseEmbedder` | `EmbedAsync(texts)` | - | `SparseEmbeddingOptions` (truncation, pruning) | `SparseEmbeddingResult` (`SparseVector`) |
+| `multi-vector-embedding` | `IMultiVectorEmbedder` (also `ITextReranker`) | `EmbedAsync(texts)` (queries with `InputType = EmbeddingInputType.Query`); visual models `IVisualDocumentEmbedder.EmbedImagesAsync(images)` | - | `MultiVectorEmbeddingOptions` (query / document `InputType`, truncation) | `MultiVectorEmbeddingResult` (`LateInteraction.MaxSim`) |
+| `sparse-embedding` | `ISparseEmbedder` | `EmbedAsync(texts)` | - | `SparseEmbeddingOptions` (query / document `InputType`, truncation, pruning) | `SparseEmbeddingResult` (`SparseVector`) |
+| `span-scoring` | `ISpanScorer` | `ScoreAsync(PromptSegment[])` (questions and their options in one prompt) | - | `SpanScoringOptions` (special-token parsing) | `SpanScoringResult` (one score per option, `Best(question)`, `Probabilities()`) |
 | `3d-generation` | `IMeshGenerator`; multi-view reconstruction models also `ISceneReconstructor` | `GenerateAsync(MeshGenerationRequest)` (an `ImageInput`, several views in `Images` up to `Capabilities.MaxImages`, and/or a prompt, see `Capabilities`); `ISceneReconstructor.ReconstructAsync` → `SceneReconstruction` (per view `ReconstructedView`: depth, world points, both confidences, `CameraParameters` with the OpenCV [R \| t], focal lengths and the pose encoding; plus the point cloud) | - (`IProgress<double>` reports the stages) | `MeshGenerationOptions` (surface grid resolution, background removal, foreground ratio; steps, guidance, seed for diffusion models; confidence percentile, point source and view fit for reconstruction models) | `Mesh3D` (positions, triangle indices or none for a point cloud, vertex colours, normals); `MeshFiles` writes PLY, OBJ and binary glTF and reads PLY. TripoSR (`triposr`, image → coloured mesh; model-support section 36), VGGT (`vggt`, 1-32 views → cameras, depth, point maps, coloured point cloud; section 42), Hunyuan3D 2.0 / 2mini / 2mv / 2.1 (`hunyuan3d`, image → uncoloured mesh by diffusion; 2mv takes up to 4 views of the object's sides, `MeshGenerationRequest.Sides` (`ObjectSide`) and per-view cut-outs `ForegroundAlphas`; section 43); TRELLIS is planned |
 | `time-series` | `ITimeSeriesForecaster` | `ForecastAsync(history)` (one univariate series, NaN = missing), `ForecastBatchAsync(histories)` | - | `TimeSeriesForecastOptions` (horizon, quantile levels; samples, temperature, top-k, seed for sampling models) | `TimeSeriesForecast` (per quantile level the forecast of every step, `Mean`) |
 
@@ -290,7 +291,7 @@ Without task registrations: `using var model = TaskModel.Load(loader, new TaskLo
 `taskClientProvider.Create<ISpeechRecognizer>(model)`. Task implementations use `TaskModel.CompileComponent(role)` (compiles a
 component graph with the component's default bounds, consulting the package's precompiled artifacts), `CreateTokenizer(role)`,
 `Metadata(role)` and `ReadAttachment(role, name)`. `TaskModel` is the one loaded-model type: the lower-level text-generation API is a
-view of it (`new LlmModel(model)`, sessions, batch decoders), and so is the decision-model scorer (`new SpanScorer(model)`); the
+view of it (`new LlmModel(model)`, sessions, batch decoders); the
 compilation artifacts of all of them are `model.Artifacts` (`Export(tiers)` to store them with a package).
 
 Audio and image I/O for the task layer: `AudioBuffer` (interleaved float samples; `ToMono`, `Resample` (band-limited windowed sinc), `ConvertTo(rate, channels)`),
@@ -382,7 +383,7 @@ foreach (var segment in result.Segments)
 }
 ```
 
-The sample `samples/Sharplight.Transcribe` (`sharplight-transcribe model audio.wav [--language en] [--translate] [--beam-size 5] [--format srt]`) is this
+The sample `samples/Sharplight.Transcribe` (`sharplight-transcribe model audio.wav [--language en] [--translate] [--beam-size 5] [--format srt] [--audio-features auto|host|graph]`) is this
 in a command-line tool. Models of other speech families (audio LLMs) plug in as their own `ITaskClientFactory` for the
 same kind; the feature extraction sits behind a small internal interface so a graph-based front end can replace the host one.
 
@@ -974,7 +975,7 @@ one form, row-invariant for every step. Two speculators exist (`MtpDraftTokens` 
   the hyper-connected MTP head of Qwen3.8-Flash-Next (`qwen4exp`: reads the trunk's residual streams before the final mixer,
   the decode output `hidden_streams` named by `WellKnown.DraftHiddenSource`, and mixes its own streams before the LM head;
   `MtpDraftHead.BuildHyperConnected`), and the NextN layer of DeepSeek-V3 (`latent_decoder`), GLM-4.5 and MiMo-7B (`decoder`, any family whose checkpoint carries a NextN
-  layer after uniform layers; `MtpDraftHead.FirstNextnModule`). The head compiles against `LlmModel.SharedWeights`, so its
+  layer after uniform layers; `MtpDraftHead.FirstNextnModule`). The head compiles against the decoder's shared weight registry, so its
   embedding and LM head are the decoder's buffers (only its own layer adds device memory).
 
 Verification runs on the device when the decoder samples there (`LlmLoadOptions.DeviceSampling`, `IDeviceSamplingDecoder`):
@@ -997,11 +998,19 @@ own weights, KV cache and activations; the hosted loader uses it for admission w
 
 ### Weight sharing between compiled models
 
-`CompileOptions.SharedWeights` (a `SharedWeights` registry) lets compiled models of the same `ModelSource` use one device
-buffer per weight: buffers are keyed by device, weight source, type, size and the provider's layout (repack), reference
-counted, filled by the first holder and freed with the last. Providers opt in through `IComputeDevice.SharesWeights` (CPU and
-Vulkan do); placement does not count weights already resident. `LlmModel` passes its registry (`LlmModel.SharedWeights`) to
-every decoder and draft head it compiles.
+Compiled models of the same `ModelSource` use one device buffer per weight (an internal `SharedWeights` registry, passed in
+the internal `CompileOptions.SharedWeights` since #1096): buffers are keyed by device, weight source, type, size and the provider's
+layout (repack), reference counted, filled by the first holder and freed with the last. Providers opt in through
+`IComputeDevice.SharesWeights` (CPU and Vulkan do); placement does not count weights already resident. `LlmModel` passes its
+registry to every decoder and draft head it compiles.
+
+### Profiling compiled segments
+
+The GPU providers' segments (internal since #1096) implement `IProfiledSegment` (`Sharplight.Runtime`), the provider-neutral view
+benchmarks use: `compiled.Segments.OfType<IProfiledSegment>()`, then `Profile = true` (per-launch timestamps, synchronous),
+`ProfileData` / `ProfileReport(top)`, `ResetProfile()`, `LastGpuMs` (GPU time of the last non-profiled run), `Stats(tokens)`
+(launches and barriers per run) and `Schedule(tokens)` (launch order with barriers; Vulkan only). Diagnostics only: the keys and
+the report format are not stable.
 
 ### Several machines
 
@@ -1204,9 +1213,11 @@ returns the hosting status. Multi-tenant hosts map the APIs into route groups wi
 Text embeddings and reranking are task clients like every other kind (kinds `text-embedding` and `text-reranking`).
 `ITextEmbedder` runs encoder embedders (BERT family, bge, e5, MiniLM, nomic) and decoder embedders (Qwen3-Embedding):
 inputs are tokenized, truncated, packed and run in batches; pooling and normalization follow the model's metadata (override them
-with `TaskLoadOptions.Adapter.EmbeddingPooling` / `EmbeddingNormalize`). `AddTextEmbedder` / `AddTextReranker` start the load
-options from `TextEmbeddingLoadDefaults` (8192 tokens per batch, which also bounds the longest input, and F32 matrices stored as
-F16 on GPUs, `TaskLoadOptions.WeightStorage = WeightStorage.HalfOnGpu`).
+with `TaskLoadOptions.Adapter.EmbeddingPooling` / `EmbeddingNormalize`). `AddTextEmbedder` / `AddTextReranker` (and the hosting loader) start the load
+options from the encoder defaults (`TaskLoadOptions.ForKind(kind)`: 8192 tokens per batch, which also bounds the longest input, and F32
+matrices stored as F16 on GPUs, `TaskLoadOptions.WeightStorage = WeightStorage.HalfOnGpu`). The embedding clients live in `Sharplight.Embeddings`; queries and
+documents are told apart the same way on every embedder: `InputType = EmbeddingInputType.Query` / `Document` on the options (the
+model's "query" / "document" prompt, ColBERT's markers and query expansion, SPLADE's query side). `Tokenizer` is the model's tokenizer.
 
 ```csharp
 services.AddTextEmbedder(o => { o.ModelPath = "bge-small-en-v1.5"; o.Devices = [slot]; });
@@ -1214,8 +1225,8 @@ services.AddTextReranker(o => { o.ModelPath = "bge-reranker-v2-m3"; o.Devices = 
 var embedder = provider.GetRequiredService<ITextEmbedder>();
 
 TextEmbeddingResult result = await embedder.EmbedAsync(["first text", "second text"]);
-ReadOnlyMemory<float> vector = result.Vectors[0];         // embedder.Dimensions long, L2-normalized when the model says so
-var query = await embedder.EmbedAsync(["what is a vector?"], new TextEmbeddingOptions { Prompt = "query" });   // a prompt the model defines
+ReadOnlyMemory<float> vector = result.Embeddings[0];         // embedder.Dimensions long, L2-normalized when the model says so
+var query = await embedder.EmbedAsync(["what is a vector?"], new TextEmbeddingOptions { InputType = EmbeddingInputType.Query });   // the model's "query" prompt
 var small = await embedder.EmbedAsync(["text"], new TextEmbeddingOptions { Dimensions = 256 });                // Matryoshka cut
 ```
 
@@ -1235,7 +1246,9 @@ pipeline does (`TextClassificationOptions.Scoring`, `TopK`). `IZeroShotTextClass
 with the text, scored by the softmax of the entailment logits over the candidates, or with `MultiLabel` by (contradiction, entailment) per
 candidate. `ITokenClassifier` (`token-classification`, `*ForTokenClassification`) labels every token (softmax), finds its character offsets
 in the text and merges word pieces and BIO / IOB2 tags into entities with the pipeline's aggregation strategies (`TokenAggregation` None,
-Simple (default), First, Average, Max; "O" ignored); texts longer than the model's window are read in consecutive windows.
+Simple (default), First, Average, Max; "O" ignored); texts longer than the model's window are read in consecutive windows. The clients
+live in `Sharplight.Classification` and return one result per text (`TextClassificationResult.Predictions`, `TokenClassificationResult.Entities`,
+`EntityExtractionResult.Entities`; entities of both kinds are `TextEntity` records).
 
 ```csharp
 services.AddZeroShotTextClassifier(o => { o.ModelPath = "DeBERTa-v3-base-mnli-fever-anli"; o.Devices = [slot]; });
@@ -1281,20 +1294,20 @@ and documents get their marker token, expanded queries are padded with [MASK], p
 `LateInteraction.MaxSim` scores a pair. The same client is an `ITextReranker` (MaxSim logits, scores divided by the query's vector count).
 ColPali, ColQwen2 (#221) and ColModernVBERT (#560) embed page images: their client is also an `IVisualDocumentEmbedder` (`EmbedImagesAsync(images)`, RGB `ImageInput`s).
 `ISparseEmbedder` (SPLADE: sentence-transformers SparseEncoder folders, BertForMaskedLM + SpladePooling) returns `SparseVector`s over the
-vocabulary (log(1 + relu(logits)) max-pooled in the graph, `sparse_embed`); `TokenText` names the terms, `MaxEntries` prunes.
+vocabulary (log(1 + relu(logits)) max-pooled in the graph, `sparse_embed`); `Tokenizer.TokenString(index)` names the terms, `MaxEntries` prunes.
 
 ```csharp
 services.AddMultiVectorEmbedder(o => { o.ModelPath = "colbertv2.0"; o.Devices = [slot]; });   // ColPali / ColQwen2: the client is an IVisualDocumentEmbedder too
 services.AddSparseEmbedder(o => { o.ModelPath = "splade-cocondenser-ensembledistil"; o.Devices = [slot]; });
 
 var colbert = provider.GetRequiredService<IMultiVectorEmbedder>();
-var docs = await colbert.EmbedDocumentsAsync(["Paris is the capital of France.", "Berlin is the capital of Germany."]);
-var q = (await colbert.EmbedQueriesAsync(["capital of France"])).Embeddings[0];
+var docs = await colbert.EmbedAsync(["Paris is the capital of France.", "Berlin is the capital of Germany."]);
+var q = (await colbert.EmbedAsync(["capital of France"], new MultiVectorEmbeddingOptions { InputType = EmbeddingInputType.Query })).Embeddings[0];
 float best = docs.Embeddings.Max(d => LateInteraction.MaxSim(q, d));
 
 var splade = provider.GetRequiredService<ISparseEmbedder>();
 var r = await splade.EmbedAsync(["capital of France", "Paris is the capital of France."]);
-float score = r.Vectors[0].Dot(r.Vectors[1]);
+float score = r.Embeddings[0].Dot(r.Embeddings[1]);
 ```
 
 Over HTTP (#222) both kinds go through `/v1/embeddings` (register them with `services.AddSharplightSparseEmbedder(splade)` /
@@ -1335,13 +1348,31 @@ the names follow the transformers pipelines and the envelope is the embeddings o
 when `truncate` is false. Register classifiers with `services.AddSharplightTextClassifier(classifier, name)`,
 `AddSharplightZeroShotTextClassifier`, `AddSharplightTokenClassifier` and `AddSharplightEntityExtractor` (limits in `ClassificationApiOptions`), or serve the host's `task`
 models of kind `text-classification`, `zero-shot-classification`, `token-classification` and `entity-extraction` (`SharplightServerOptions.ServeHostModels`;
-they load with `TextEmbeddingLoadDefaults` like the retrieval kinds and stay `Task` models). A model of another kind than the route's is a
+they load with the encoder defaults of `TaskLoadOptions.ForKind` like the retrieval kinds and stay `Task` models). A model of another kind than the route's is a
 404, an unknown name too unless exactly one classifier of the route's kind is registered (it answers to any name). `MapSharplightServer` maps
 the routes (`SharplightEndpointOptions.Classification`).
 
 Language models describe themselves as `text-generation`; the embedding and reranking factories serve them too when they carry an
 `embed` / `classify` graph, so `TaskClientProvider.Create<ITextEmbedder>(model)` works on any such `TaskModel`. The server and the
 Microsoft.Extensions.AI adapter depend only on the interfaces, so a test double or a remote implementation can stand in.
+
+
+Decision models (`clef`, `vllm-decision2`; kind `span-scoring`, `Sharplight.Scoring`) score options instead of documents: a prompt holds
+questions and their options as `PromptSegment`s in the model's prompt format, and `ISpanScorer.ScoreAsync` returns one score per option
+(`SpanScoringResult.Best(question)`, `Probabilities()` per question). Register it with `services.AddSpanScorer(o => ...)`; it loads with the
+encoder defaults, `MaxBatchTokens` bounds the prompt, and the graph takes up to `MaxQuestions` (64) questions and `MaxOptions` (512) options.
+
+```csharp
+services.AddSpanScorer(o => { o.ModelPath = "Decision-2.0-Kai-0.6B.gguf"; o.Devices = [slot]; });
+var scorer = provider.GetRequiredService<ISpanScorer>();
+var result = await scorer.ScoreAsync([
+    new PromptSegment("Context: the app crashes on start.\nQuestion: which team?\nOptions:"),
+    new PromptSegment("\n<option>mobile</option>", PromptSegmentRole.Option),
+    new PromptSegment("\n<option>billing</option>", PromptSegmentRole.Option),
+    new PromptSegment("\nDecision:", PromptSegmentRole.Question),
+]);
+int best = result.Best(question: 0);
+```
 
 ## 6. Microsoft.Extensions.AI
 
@@ -1439,8 +1470,8 @@ foreach (var set in store?.ArtifactSets ?? [])
 - `InferenceEngine`, `ModelHost`, and `ModelService` are thread-safe (task clients serialize their requests). Sessions, generators and
   samplers are not: one thread at a time.
 - Request options are immutable records with defaults that work. Load and host options are classes with settable properties for
-  Microsoft.Extensions.Options: `TaskLoadOptions` and its kind-specific subclasses `LlmLoadOptions`,
-  `SpanScorerLoadOptions`, plus `AdapterOptions`, the provider and importer options and `SharplightServerOptions`.
+  Microsoft.Extensions.Options: `TaskLoadOptions` and its kind-specific subclass `LlmLoadOptions`
+  (`TaskLoadOptions.ForKind(kind)` gives a kind's defaults), plus `AdapterOptions`, the provider and importer options and `SharplightServerOptions`.
   Only `Devices` is required (checked when the model is compiled or loaded).
 - Collections on options: a settable options class has `ISet<string> DisabledFeatures { get; set; }` (`DeviceOptions`,
   `KnownDeviceOptions`, `TaskLoadOptions`), initialized empty and case-insensitive; an immutable record has
@@ -1494,10 +1525,12 @@ foreach (var set in store?.ArtifactSets ?? [])
   `SHARPLIGHT_STEP_TILE_AWARE`, `SHARPLIGHT_STEP_SHAPE_BUCKETS`). The overrides are read in one internal place (`ProcessOverrides`) when a load resolves
   its settings or `CompiledModel.Compile` runs, never in option initializers.
   Where loads are configured (#497, #1081): hosting JSON `defaults` / `models` entries `matrixPrecision` (`strict` / `fast` / `full` /
-  `reduced`), `experts` (`readDepth`, `predictionLayers`, `reader`, `cachePolicy`, `hostReserve`, `splitFromLayers`, ...) and the host-wide
+  `reduced`), `experts` (`readDepth`, `predictionLayers`, `reader`, `cachePolicy`, `hostReserve`, `splitFromLayers`, ...),
+  `audioFeatureExtraction` (`auto` / `host` / `graph`, #819) and the host-wide
   `cpuThreads`; the CLIs' `--matrix-precision`, `--expert-read-depth`,
-  `--expert-predict 0|1|2`, `--threads`, `--segment-timing` (`serve --model` keys `precision`, `expert-read-depth`, `expert-predict`);
-  Studio's load options (*Matrix precision*, *Experts on disk* depth / prediction) and *Settings > Engine > CPU threads*.
+  `--expert-predict 0|1|2`, `--threads`, `--segment-timing`, `--audio-features` (also `sharplight-transcribe`; `serve --model` keys `precision`,
+  `expert-read-depth`, `expert-predict`, `audio-features`);
+  Studio's load options (*Matrix precision*, *Experts on disk* depth / prediction, *Audio features* for speech recognizers) and *Settings > Engine > CPU threads*.
   Other ways in (#494): `--toggle NAME=VALUE` of the `sharplight` CLI and the bench tools (`FeatureToggles.ParseAssignment`), Studio's *Settings > Engine >
   Engine toggles*; segment workers get the coordinator's toggles ([multinode.md](multinode.md#feature-toggles)).
 - No provider assumes a memory topology or size: memory types, staging sizes and blocks adapt to the device, and

@@ -3,7 +3,7 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>Rows of a sequence from which the causal conv1d runs token-parallel (shorter runs walk their tokens).</summary>
     private const int Conv1dParallelMinRows = 16;

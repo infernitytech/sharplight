@@ -23,7 +23,7 @@ namespace Sharplight.Architectures;
 /// <c>{in,out}_proj.{hidden,output,residual}_layer.{weight,bias}</c>; multivariate graphs of every form (dimension
 /// <see cref="TimeSeriesGraphs.VariateColumnsDimension"/>) also read <c>encoder.layers.{i}.self_attn.var_attn_bias.emb.weight</c> [2, heads].
 /// </remarks>
-public sealed class MoiraiAdapter : IModelAdapter
+internal sealed class MoiraiAdapter : IModelAdapter
 {
     /// <inheritdoc/>
     public string Name => "Moirai forecaster";

@@ -3,7 +3,7 @@ using Sharplight.Runtime;
 namespace Sharplight.Shaders.Lowering;
 
 /// <summary>Target and device capabilities that <see cref="GraphLowerer"/> specializes kernels for.</summary>
-public sealed record LoweringOptions
+internal sealed record LoweringOptions
 {
     /// <summary>Code generation target.</summary>
     public ShaderTarget Target { get; init; } = ShaderTarget.SpirV;

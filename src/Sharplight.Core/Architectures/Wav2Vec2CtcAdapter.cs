@@ -23,7 +23,7 @@ namespace Sharplight.Architectures;
 /// folded), <c>encoder.norm.*</c>, per layer <c>encoder.layers.{i}.</c>: <c>attention.{q,k,v,o}.{weight,bias}</c>, <c>attention_norm.*</c>,
 /// <c>mlp.{up,down}.{weight,bias}</c>, <c>mlp_norm.*</c>; <c>ctc.weight</c> [tokens, H] and <c>ctc.bias</c>.</para>
 /// </remarks>
-public sealed class Wav2Vec2CtcAdapter : IModelAdapter
+internal sealed class Wav2Vec2CtcAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "wav2vec2_ctc";

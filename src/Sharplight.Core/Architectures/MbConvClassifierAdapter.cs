@@ -22,7 +22,7 @@ namespace Sharplight.Architectures;
 /// <see cref="CanonicalKeys.ImageProcessor"/>. Weights: <c>stem.*</c>, <c>blocks.{i}.{exp,dw,proj}.{weight, bias}</c> (convolutions with the batch norm folded),
 /// <c>blocks.{i}.se.{reduce,expand}.{weight [out, in], bias}</c>, <c>head.conv.{weight, bias}</c>, <c>classifier.{weight, bias}</c>.
 /// </remarks>
-public sealed class MbConvClassifierAdapter : IModelAdapter
+internal sealed class MbConvClassifierAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "mbconvnet";

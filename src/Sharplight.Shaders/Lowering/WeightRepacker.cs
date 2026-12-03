@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace Sharplight.Shaders.Lowering;
 
 /// <summary>Host-side weight layout transforms, applied row by row during upload (backend-neutral).</summary>
-public static class WeightRepacker
+internal static class WeightRepacker
 {
     /// <summary>Rows repacked together by <see cref="WeightRepack.Mxfp4Split"/>.</summary>
     public const int Mxfp4GroupRows = 16;

@@ -1,4 +1,4 @@
-using Sharplight.Llm.Classification;
+using Sharplight.Classification;
 using Sharplight.Models;
 using Sharplight.Tasks;
 
@@ -26,21 +26,21 @@ internal sealed class FakeEntityExtractor : IEntityExtractor
 
     public EntityExtractionOptions? LastOptions { get; private set; }
 
-    public Task<IReadOnlyList<EntityExtraction>> ExtractAsync(IReadOnlyList<string> texts, IReadOnlyList<string> entityTypes,
+    public Task<IReadOnlyList<EntityExtractionResult>> ExtractAsync(IReadOnlyList<string> texts, IReadOnlyList<string> entityTypes,
         EntityExtractionOptions? options = null, CancellationToken cancellationToken = default)
     {
         LastTexts = texts;
         LastEntityTypes = entityTypes;
         LastOptions = options ?? new EntityExtractionOptions();
-        var results = new List<EntityExtraction>();
+        var results = new List<EntityExtractionResult>();
         foreach (var text in texts)
         {
             string word = text.Split(' ', StringSplitOptions.RemoveEmptyEntries)[0];
             int start = text.IndexOf(word, StringComparison.Ordinal);
-            results.Add(new EntityExtraction([new ExtractedEntity(entityTypes[0], 0.9f, word, start, start + word.Length)], text.Length));
+            results.Add(new EntityExtractionResult([new TextEntity(entityTypes[0], 0.9f, word, start, start + word.Length)], text.Length));
         }
 
-        return Task.FromResult<IReadOnlyList<EntityExtraction>>(results);
+        return Task.FromResult<IReadOnlyList<EntityExtractionResult>>(results);
     }
 
     public object? GetService(Type serviceType, object? serviceKey = null) => null;

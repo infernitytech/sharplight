@@ -3,7 +3,7 @@ using Sharplight.Graph;
 namespace Sharplight.Shaders.Lowering;
 
 // Discrete Fourier transforms too long for the importer's dense basis matmul.
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>Longest DFT on the device: the twiddle index k·n mod L is formed in 32-bit integers.</summary>
     private const long MaxDeviceDftLength = 1 << 16;

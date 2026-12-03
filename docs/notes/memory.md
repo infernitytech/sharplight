@@ -22,7 +22,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   logits by ~0.1 RMS (#911, §316), so pass `--batch 2048` to the resident run. `--expert-prefill cpu` differs by design (disk layers' prompt rows on the CPU).
   Round 10 (#213, §151): `Experts.PredictionLayers = 2` / `SHARPLIGHT_EXPERT_PREDICT_AHEAD=2` (opt-in, `_RANKS2`) also predicts the routed layer after the next; it does
   not pay off where reads are bandwidth-bound. Emulate slow drives with `SHARPLIGHT_EXPERT_READ_LIMIT_MBPS` / `SHARPLIGHT_EXPERT_READ_LATENCY_US`
-  (thread reader) and replay with time (`expert_cache_sim.py --read-time T --read-latency L`, admission `A+B`).
+  (thread reader; on macOS its waits use a `NOTE_CRITICAL` kqueue timer, since plain sleeps of a utility / background QoS process such as
+  an agent runner are coalesced by up to ~150 ms, #1142) and replay with time (`expert_cache_sim.py --read-time T --read-latency L`, admission `A+B`).
   Round 11 (#235, §156): `ExpertReadTuning` — a store that owns its reader times single reads and batches at its first layout, doubles the
   reader's depth (up to 64; `IExpertReader.TryWiden`: threads start, io_uring's ring has room for 64 and caps in-flight reads in software, #257 §157) while throughput still scales, and sets
   `ExpertStore.PredictsAllRanks` when a read alone takes ≥ 8 reads' share of the bandwidth (`ExpertPrefetchOp` then reads every rank unless

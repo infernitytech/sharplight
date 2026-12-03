@@ -5,7 +5,7 @@ namespace Sharplight.Shaders;
 /// <see cref="Code"/> blocks until the binary is ready, <see cref="IsReady"/> and <see cref="CodeTask"/> do not.
 /// Thread-safe.
 /// </summary>
-public sealed class CompiledKernel
+internal sealed class CompiledKernel
 {
     private readonly TaskCompletionSource<byte[]> _code = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Lock _gate = new();

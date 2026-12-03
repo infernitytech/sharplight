@@ -4,7 +4,7 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>Query heads per key head from which shared-key-row attention runs on <c>fa_mqa</c>.</summary>
     private const long MqaMinGroup = 8;

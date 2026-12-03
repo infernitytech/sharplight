@@ -2,6 +2,7 @@ using System.CommandLine;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Samples;
+using Sharplight.Tasks;
 
 namespace Sharplight.Hosting.Tests;
 
@@ -104,6 +105,44 @@ public sealed class TypedLoadOptionTests
         Assert.Null(unset.ExpertPredictionLayers);
         Assert.False(unset.SegmentTiming);
         Assert.Null(unset.PackageGraphs);
+        Assert.Null(unset.AudioFeatureExtraction);
+    }
+
+    [Fact]
+    public void HostingJson_ReadsMergesAndWritesAudioFeatureExtraction()
+    {
+        // #819: TaskLoadOptions.AudioFeatureExtraction (#752 / #817) as audioFeatureExtraction in defaults and model entries.
+        Assert.Equal(AudioFeatureExtraction.Auto,
+            HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelTuning()).AudioFeatureExtraction);
+        var options = ModelHostingJson.Parse("""
+            {
+              "defaults": { "audioFeatureExtraction": "host" },
+              "models": [
+                { "name": "a", "path": "/a.slm", "kind": "task", "task": "speech-recognition" },
+                { "name": "b", "path": "/b.slm", "kind": "task", "task": "speech-recognition", "audioFeatureExtraction": "Graph" },
+              ],
+            }
+            """);
+        Assert.Equal(AudioFeatureExtraction.Host, HostedModelSettings.Resolve(options.Models[0], options.Defaults).AudioFeatureExtraction);
+        Assert.Equal(AudioFeatureExtraction.Graph, HostedModelSettings.Resolve(options.Models[1], options.Defaults).AudioFeatureExtraction);
+
+        var again = ModelHostingJson.Parse(ModelHostingJson.Serialize(options));
+        Assert.Equal(AudioFeatureExtraction.Host, again.Defaults.AudioFeatureExtraction);
+        Assert.Null(again.Models[0].AudioFeatureExtraction);
+        Assert.Equal(AudioFeatureExtraction.Graph, again.Models[1].AudioFeatureExtraction);
+
+        Assert.ThrowsAny<Exception>(() => ModelHostingJson.Parse("""{ "defaults": { "audioFeatureExtraction": "gpu" } }"""));
+    }
+
+    [Theory]
+    [InlineData("auto", AudioFeatureExtraction.Auto)]
+    [InlineData("host", AudioFeatureExtraction.Host)]
+    [InlineData("graph", AudioFeatureExtraction.Graph)]
+    public void CommandLine_ReadsAudioFeatures(string value, AudioFeatureExtraction expected)
+    {
+        var (options, result) = Parse("--audio-features", value);
+        Assert.Empty(result.Errors);
+        Assert.Equal(expected, options.Read(result).AudioFeatureExtraction);
     }
 
     [Theory]
@@ -121,6 +160,7 @@ public sealed class TypedLoadOptionTests
     [InlineData("--expert-predict", "3")]
     [InlineData("--matrix-precision", "tf32")]
     [InlineData("--package-graphs", "always")]
+    [InlineData("--audio-features", "gpu")]
     [InlineData("--threads", "0")]
     [InlineData("--expert-read-depth", "0")]
     public void CommandLine_RejectsInvalidValues(string option, string value)

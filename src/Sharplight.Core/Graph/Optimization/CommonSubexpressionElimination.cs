@@ -8,7 +8,7 @@ namespace Sharplight.Graph.Optimization;
 /// node's outputs), and constants with equal type, shape and bytes. Nodes that read or write state, own data-dependent symbols
 /// or run subgraphs are never merged, and a node whose output is a graph output is never the one that is dropped.
 /// </summary>
-public sealed class CommonSubexpressionElimination : IGraphPass
+internal sealed class CommonSubexpressionElimination : IGraphPass
 {
     /// <inheritdoc/>
     public string Name => "common-subexpressions";

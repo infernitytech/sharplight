@@ -6,7 +6,7 @@ namespace Sharplight.Runtime;
 /// report, and always when the total is reached. Reports are monotonic and never exceed the total. Without a progress receiver
 /// it only counts, so providers can use it unconditionally.
 /// </summary>
-public sealed class LoadProgressCounter
+internal sealed class LoadProgressCounter
 {
     private readonly IProgress<LoadProgress>? _progress;
     private readonly LoadStage _stage;

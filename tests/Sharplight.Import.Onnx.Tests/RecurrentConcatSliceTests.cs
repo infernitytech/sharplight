@@ -1,7 +1,5 @@
-using Sharplight.Cuda;
 using Sharplight.Graph;
 using Sharplight.Runtime;
-using Sharplight.Vulkan;
 using Xunit;
 
 namespace Sharplight.Import.Onnx.Tests;
@@ -76,14 +74,9 @@ public sealed class RecurrentConcatSliceTests
             DeviceReserveBytes = 128L << 20,
         });
         Assert.Single(compiled.Segments);
-        switch (compiled.Segments[0])
+        if (compiled.Segments[0] is IProfiledSegment profiled)
         {
-            case VulkanSegment vulkan:
-                vulkan.Profile = true;
-                break;
-            case CudaSegment cuda:
-                cuda.Profile = true;
-                break;
+            profiled.Profile = true;
         }
 
         for (int step = 0; step < 2; step++)
@@ -110,12 +103,7 @@ public sealed class RecurrentConcatSliceTests
             }
         }
 
-        IReadOnlyDictionary<string, (double Ms, int Count, double MinMs)>? profile = compiled.Segments[0] switch
-        {
-            VulkanSegment vulkan => vulkan.ProfileData,
-            CudaSegment cuda => cuda.ProfileData,
-            _ => null,
-        };
+        IReadOnlyDictionary<string, (double Ms, int Count, double MinMs)>? profile = (compiled.Segments[0] as IProfiledSegment)?.ProfileData;
         if (profile is not null)
         {
             // Per run: Y_h (and Y_c) stack the last states of both directions, at most one launch each; Y itself needs none (copies

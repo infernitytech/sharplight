@@ -1,7 +1,7 @@
 namespace Sharplight.Templating;
 
 /// <summary>Configuration shared by templates: whitespace options, undefined behavior, globals, filters and tests.</summary>
-public sealed class JinjaEnvironment
+internal sealed class JinjaEnvironment
 {
     /// <summary>Creates an environment with the built-in filters and tests and default options.</summary>
     public JinjaEnvironment()

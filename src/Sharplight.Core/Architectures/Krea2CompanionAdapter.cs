@@ -9,7 +9,7 @@ namespace Sharplight.Architectures;
 /// the pipeline's <c>text_encoder</c> folder, kept whole under <c>text_encoder.</c>) and the VAE (role <see cref="AuxiliaryRoles.Vae"/>, the
 /// Qwen-Image VAE: ComfyUI's <c>qwen_image_vae.safetensors</c> or the pipeline's file, architecture <c>wan_autoencoder</c>).
 /// </summary>
-public sealed class Krea2CompanionAdapter : DiffusionCompanionAdapter
+internal sealed class Krea2CompanionAdapter : DiffusionCompanionAdapter
 {
     private static readonly Dictionary<string, CompanionSlot> s_slots = new(StringComparer.Ordinal)
     {

@@ -85,8 +85,8 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
 - Layering: the core stays format-agnostic (format names only in `Sharplight.Import.*`); importers and
   architecture/graph generation stay outside `Sharplight.Core`; every model kind is storable in `.slm`
   (docs/model-format.md); task clients follow the one DI pattern (`services.AddSharplight()`, `Add<Client>`).
-- `Sharplight.Core` folders (#504): task-specific code is in `Tasks/<Area>` (Audio, ImageGeneration, Llm, Speech, ThreeD, TimeSeries,
-  VideoEnhancement, VideoGeneration, Vision; a new task area goes there too); the root holds only shared parts (Graph, Runtime, Models,
+- `Sharplight.Core` folders (#504): task-specific code is in `Tasks/<Area>` (Audio, Classification, Embeddings, ImageGeneration, Llm, Scoring,
+  Speech, ThreeD, TimeSeries, VideoEnhancement, VideoGeneration, Vision; a new task area goes there too; `Llm` is text generation only); the root holds only shared parts (Graph, Runtime, Models,
   Tokenizers, Imaging, Video, ...). Namespaces are public API and have no `Tasks` segment (`Tasks/Llm` is `Sharplight.Llm`).
 
 ## Rules
@@ -115,7 +115,8 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   (defaults and per model, `HostedExpertOptions`) and host `cpuThreads`, CLI `--matrix-precision` / `--expert-read-depth` / `--expert-predict` / `--threads` / `--segment-timing`
   (`RuntimeOptionSet`), Studio's load panel and *Settings > Engine > CPU threads*; a new typed load option belongs in all three.
   `AdapterOptions.PackageGraphs` too (#688): hosting `packageGraphs`, CLI `--package-graphs` / serve key `package-graphs`, Studio
-  *Package graphs* (`.slm` only).
+  *Package graphs* (`.slm` only). `TaskLoadOptions.AudioFeatureExtraction` too (#819): hosting `audioFeatureExtraction`, CLI
+  `--audio-features` (also `sharplight-transcribe`) / serve key `audio-features`, Studio *Audio features* (speech recognizers only).
   A/B runs: `--toggle NAME=VALUE` (CLI and every bench tool, `bench/Shared/BenchToggles.cs`).
   Coordinators send their toggles to segment workers (#494); list a switch that describes one machine (paths, devices, limits) in `FeatureTogglesCodec`.
 - This repository is mirrored PUBLICLY to github.com/infernitytech/sharplight — no secrets, tokens, personal data or

@@ -25,7 +25,7 @@ namespace Sharplight.Architectures;
 /// <c>default_frames</c>, <c>default_steps</c>, <c>default_guidance</c>, <c>frames_per_second</c>, <c>first_frame_conditioning</c>
 /// and <c>negative_prompt</c>.
 /// </remarks>
-public sealed class WanAdapter : IModelAdapter
+internal sealed class WanAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "wan";

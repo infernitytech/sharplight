@@ -45,7 +45,7 @@ namespace Sharplight.Architectures;
 /// from <see cref="AdapterOptions.Dimensions"/> (multiples of the VAE downscale; the UNet needs multiples of 8 latents).
 /// </para>
 /// </remarks>
-public sealed class LatentDiffusionAdapter : IModelAdapter
+internal sealed class LatentDiffusionAdapter : IModelAdapter
 {
     private const string Prefix = "latent_diffusion.";
     private const string TextEncoderPrefix = "text_encoder.";

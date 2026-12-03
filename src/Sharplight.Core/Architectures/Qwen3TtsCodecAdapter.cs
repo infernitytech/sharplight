@@ -17,7 +17,7 @@ namespace Sharplight.Architectures;
 /// A snake's parameters are <c>.alpha</c> / <c>.beta</c> (logarithms, the checkpoint's) or <c>.alpha_exp</c> / <c>.beta_inverse</c> (e^alpha and 1 / (e^beta + 1e-9), as llama.cpp's
 /// GGUF converter folds them; <c>Qwen3TtsGenGgufMapping</c>).
 /// </remarks>
-public sealed class Qwen3TtsCodecAdapter : IModelAdapter
+internal sealed class Qwen3TtsCodecAdapter : IModelAdapter
 {
     /// <summary>The largest number of frames one graph run covers (longer audio runs in segments).</summary>
     public const int MaxFrames = 250;

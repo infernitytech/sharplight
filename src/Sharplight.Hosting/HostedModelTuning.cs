@@ -84,6 +84,13 @@ public class HostedModelTuning
     public Models.PackageGraphs? PackageGraphs { get; set; }
 
     /// <summary>
+    /// Where speech recognizers with a log-mel front end compute their features: <c>auto</c> (built-in default; the graph when the model's
+    /// first device is a CUDA GPU, otherwise the host), <c>host</c> or <c>graph</c> (on the model's devices); see
+    /// <see cref="Tasks.TaskLoadOptions.AudioFeatureExtraction"/>. Other models ignore it. The toggle <c>SHARPLIGHT_AUDIO_FEATURES</c> overrides it.
+    /// </summary>
+    public Tasks.AudioFeatureExtraction? AudioFeatureExtraction { get; set; }
+
+    /// <summary>
     /// Unload the model after it served nothing for this long (it reloads on demand); zero = never, as is unset (the built-in default). JSON: a number
     /// of seconds, or a span such as <c>"90s"</c>, <c>"10m"</c>, <c>"1h"</c> or <c>"00:10:00"</c>.
     /// </summary>

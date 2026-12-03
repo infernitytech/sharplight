@@ -42,7 +42,7 @@ namespace Sharplight.Architectures;
 /// takes the token ids as input <c>task</c> f32 [1, 77], the ids of each task are in the vision encoder's component config (<see cref="TaskInputsKey"/>).
 /// </para>
 /// </remarks>
-public sealed class Mask2FormerAdapter : IModelAdapter
+internal sealed class Mask2FormerAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "mask2former";

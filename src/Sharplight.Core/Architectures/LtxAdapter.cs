@@ -19,7 +19,7 @@ namespace Sharplight.Architectures;
 /// <c>prompt_length</c>), the tokenizer under the canonical <c>tokenizer.*</c> keys, <c>ltx.scheduler.*</c> and the defaults
 /// <c>ltx.default_width</c>, <c>default_height</c>, <c>default_frames</c>, <c>default_steps</c>, <c>default_guidance</c>, <c>frames_per_second</c>.
 /// </remarks>
-public sealed class LtxAdapter : IModelAdapter
+internal sealed class LtxAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "ltx";

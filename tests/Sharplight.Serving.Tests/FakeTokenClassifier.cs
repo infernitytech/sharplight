@@ -1,4 +1,4 @@
-using Sharplight.Llm.Classification;
+using Sharplight.Classification;
 using Sharplight.Models;
 using Sharplight.Tasks;
 
@@ -18,15 +18,15 @@ internal sealed class FakeTokenClassifier : ITokenClassifier
 
     public List<TokenClassificationOptions> Calls { get; } = [];
 
-    public Task<IReadOnlyList<TokenClassification>> ClassifyAsync(IReadOnlyList<string> texts, TokenClassificationOptions? options = null,
+    public Task<IReadOnlyList<TokenClassificationResult>> ClassifyAsync(IReadOnlyList<string> texts, TokenClassificationOptions? options = null,
         CancellationToken cancellationToken = default)
     {
         options ??= new TokenClassificationOptions();
         Calls.Add(options);
-        var results = new List<TokenClassification>();
+        var results = new List<TokenClassificationResult>();
         foreach (var text in texts)
         {
-            var entities = new List<TokenEntity>();
+            var entities = new List<TextEntity>();
             int index = 0;
             int words = 0;
             int position = 0;
@@ -37,17 +37,17 @@ internal sealed class FakeTokenClassifier : ITokenClassifier
                 string label = char.IsUpper(word[0]) ? (options.Aggregation == TokenAggregation.None ? "B-PER" : "PER") : "O";
                 if (!options.IgnoreLabels.Contains(label))
                 {
-                    entities.Add(new TokenEntity(label, 0.75f, word, start, position, index));
+                    entities.Add(new TextEntity(label, 0.75f, word, start, position, index));
                 }
 
                 index++;
                 words++;
             }
 
-            results.Add(new TokenClassification(entities, words + 2));
+            results.Add(new TokenClassificationResult(entities, words + 2));
         }
 
-        return Task.FromResult<IReadOnlyList<TokenClassification>>(results);
+        return Task.FromResult<IReadOnlyList<TokenClassificationResult>>(results);
     }
 
     public object? GetService(Type serviceType, object? serviceKey = null) => null;

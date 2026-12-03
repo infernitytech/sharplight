@@ -1,9 +1,9 @@
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Sharplight.Embeddings;
 using Sharplight.Extensions.AI;
 using Sharplight.Llm;
-using Sharplight.Llm.Embeddings;
 using Sharplight.Models;
 using Sharplight.Speech;
 using Sharplight.Tasks;

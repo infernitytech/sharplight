@@ -3,7 +3,7 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// Concatenation input → (concatenation output, byte offset of its slice, strides of the slice or null for the output's own): the

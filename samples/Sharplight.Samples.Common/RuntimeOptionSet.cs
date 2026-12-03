@@ -11,7 +11,7 @@ namespace Sharplight.Samples;
 /// <c>--kv-type</c>, <c>--disable-features</c>, <c>--cpu-offload</c>, <c>--experts-on-disk</c>, <c>--expert-cache</c>,
 /// <c>--fp8-block-scaled</c>, <c>--provider</c>, <c>--threads</c>, <c>--matrix-precision</c>, <c>--package-graphs</c>, <c>--expert-read-depth</c>, <c>--expert-predict</c>,
 /// <c>--expert-reader</c>, <c>--expert-cache-policy</c>, <c>--expert-host-reserve</c>, <c>--split-experts</c>, <c>--load-timing</c>, <c>--weight-warmup</c>,
-/// <c>--fragmentation-check</c>, <c>--segment-timing</c>, <c>--toggle</c>.
+/// <c>--fragmentation-check</c>, <c>--audio-features</c>, <c>--segment-timing</c>, <c>--toggle</c>.
 /// </summary>
 public sealed class RuntimeOptionSet
 {
@@ -96,6 +96,9 @@ public sealed class RuntimeOptionSet
     /// <summary><c>--package-graphs</c>.</summary>
     public Option<string> PackageGraphs { get; } = CreatePackageGraphs();
 
+    /// <summary><c>--audio-features</c>.</summary>
+    public Option<string> AudioFeatures { get; } = OptionFactory.AudioFeatures();
+
     /// <summary><c>--expert-read-depth</c>.</summary>
     public Option<int?> ExpertReadDepth { get; } = OptionFactory.OptionalInteger("--expert-read-depth",
         "With --experts-on-disk: reads of experts in flight at most (default: the reader's own, 32 with io_uring or 8 threads, widened up to 64 "
@@ -175,6 +178,7 @@ public sealed class RuntimeOptionSet
         command.Options.Add(LoadTiming);
         command.Options.Add(WeightWarmup);
         command.Options.Add(FragmentationCheck);
+        command.Options.Add(AudioFeatures);
         command.Options.Add(SegmentTiming);
         command.Options.Add(Toggles);
     }
@@ -236,7 +240,8 @@ public sealed class RuntimeOptionSet
             OnOff(parseResult.GetValue(SplitExperts)),
             parseResult.GetValue(LoadTiming),
             OnOff(parseResult.GetValue(WeightWarmup)),
-            OnOff(parseResult.GetValue(FragmentationCheck)));
+            OnOff(parseResult.GetValue(FragmentationCheck)),
+            OptionFactory.ParseAudioFeatures(parseResult.GetValue(AudioFeatures)));
     }
 
     private static bool? OnOff(string? value)

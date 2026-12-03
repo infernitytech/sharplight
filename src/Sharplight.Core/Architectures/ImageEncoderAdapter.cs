@@ -25,7 +25,7 @@ namespace Sharplight.Architectures;
 /// optional <c>layer_scale_1.weight</c> [hidden], <c>post_attention_norm</c>, <c>mlp.{up,down}</c> (+ biases, and <c>mlp.gate</c> for gated MLPs), optional <c>layer_scale_2.weight</c>;
 /// <c>output_norm</c> (applied to every row before pooling); optional <c>classifier.out.{weight,bias}</c> [labels, hidden]. Norms are LayerNorms.</para>
 /// </remarks>
-public sealed class ImageEncoderAdapter : IModelAdapter
+internal sealed class ImageEncoderAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "vit";
