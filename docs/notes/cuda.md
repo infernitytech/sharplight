@@ -44,7 +44,15 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   single-product epilogue (router weights, expert bias rows) is the `NM_EPI1` / `NM_EPI_FIELDS` CUDA source of `gemm_moe_native.cu`
   (`ExpertSumEpilogueSource(cuda: true)`, `BiasEpilogueCudaSource`), so a new epilogue needs only that one CUDA form. Routing tiles: 16 / 32 / 128
   rows by items per expert (`NativeFp4MoeTileRows`). Choose decode tiles by the free-running step time, not by the serialized profile
-  (they disagree there).
+  (they disagree there). #1160 (§359): the 16- / 32-row tiles run `F4_MOE` with `F4_TMA` (persistent blocks; weights by tensor
+  copies over the stacks as one E x N matrix; the copy warp's lanes gather the routed x rows by `cp.async` and arrive with
+  `cp.async.mbarrier.arrive.noinc`, so the full barrier counts 33 arrivals), `SHARPLIGHT_NATIVE_FP4_MOE_TMA=n` = largest tile with them. A routing tile's
+  kernel shape comes from `NativeFp4MoeTile`, never from `NativeFp4Tile(rows)` (that gave the 128-row routing tile a 64-row kernel since #1107:
+  half its rows were never computed); without tensor copies the 128-row tile uses 4 x 2 warps (2 x 4 gives wrong NVFP4_GS products, cause
+  unknown). The dual gate / up's FP4 row store (`F4_QOUT` with `F4_MOE`, `_fp4ItemCopies`: MinRows counted in items) is off by default
+  (`SHARPLIGHT_NATIVE_FP4_MOE_QSTORE=n`; slower and PPL +1 %).
+  The serialized profile times the 16-row tile's launches ~15 % slower than they run in the step (nsys with `--cuda-graph-trace=node`).
+  A launch runs as a programmatic dependent only when it and the previous one are one wave (`CudaSegment`): big non-persistent grids never are.
 
 - CUDA C++ kernels (`.cu`): no `#if` between `extern "C"` and the entry's `{`, and no mention (comments included) of the dependent-launch wait
   instruction unless the kernel issues it: `NvrtcTranslator.WaitForPrevious` inserts the wait textually and a kernel without it races the previous

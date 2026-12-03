@@ -114,6 +114,13 @@ Added tokens' `single_word` and GGUF strip attributes (#1226): the Hugging Face 
   derives `tokenizer.lstrip_token_ids` / `rstrip_token_ids` with llama.cpp's name rules (`<mask>` lstrip for jina-v2-de/es/code, mmbert,
   nomic-bert-moe and jina-bert-v3, `[MASK]` lstrip for modern-bert, rstrip special tokens for Phi-3). GGUF models imported before keep the old behaviour.
 
+Grouped NVFP4 MoE GEMM fixes and tensor copies on CUDA (#1160, docs/benchmarks.md section 359): the 128-row routing tiles (from 32 items
+  per expert, e.g. Qwen3-30B-A3B prompts from 512 tokens per step) computed only their first 64 rows since #1107, so experts with more than 64
+  items in a step gave wrong outputs (Qwen3-30B-A3B-NVFP4 wikitext-2 PPL 26,438 → 9.35 at 2,048-row steps). Fixed; the 128-row tile now runs
+  1,024- / 2,048-row prompt steps 12 / 19 % faster than the 32-row one. The 16- / 32-row tiles run persistent blocks with a copy warp (tensor
+  copies of the expert weights, gathered activation rows): decode −1.7 / −2.3 % at 16 / 64 rows, 256-row prompt step 12.08 → 10.94 ms on an
+  RTX 5090. `fp4_rescale` runs a warp per row (19 → 7 µs per layer at 16k rows). The gate / up storing the down projection's FP4 rows
+  (`SHARPLIGHT_NATIVE_FP4_MOE_QSTORE`) measured slower and is off.
 Fused FP4 activation quantization on CUDA (#1126, docs/benchmarks.md section 352): the add + RmsNorm in front of NVFP4 q / k / v and gate / up
   writes the FP4 GEMM's activation rows itself, and the dual gate / up FP4 GEMM stores the down projection's FP4 rows (a 6 µs `fp4_rescale` sets
   the row scales), so three of the four `quantize_fp4` launches per layer go. Qwen3-8B-FP4 on an RTX 5090: 2,048-row prompt step GPU time

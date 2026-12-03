@@ -311,7 +311,7 @@ internal sealed partial class GraphLowerer
             : null;
         if (fp4Epilogue is not null)
         {
-            fused = LowerMatMulId(a, (Ref(bNode.Inputs[1]), dualY, [], "", [a, bNode, .. group], false, fp4Epilogue));
+            fused = LowerMatMulId(a, (Ref(bNode.Inputs[1]), dualY, [], "", [a, bNode, .. group], false, fp4Epilogue), dualOutput: output);
             if (fused is not null)
             {
                 // The integer-dot matvec above serves the other batches, so the partner and the group have nothing left to run.
@@ -662,10 +662,11 @@ internal sealed partial class GraphLowerer
     /// gemm_cm2 launches out (a dual launch of the partner serves those batches). With <paramref name="single"/>, the grouped
     /// launches apply an epilogue in their store and write <c>Y</c> instead of the product: without a source, the bias row of each
     /// tile's expert (table [E, N]); with one, its <c>MOE_EPI1</c> over the tables.
+    /// <paramref name="dualOutput"/>: the value the dual epilogue stores (the grouped FP4 GEMM may store its readers' FP4 rows instead).
     /// Returns the batches the dual or biased grouped launches serve (null when there are none).
     /// </summary>
     private Func<Bindings, bool>? LowerMatMulId(Node n, (TensorRef W2, TensorRef Y, TensorRef[] Tables, string Source, Node[] Nodes, bool Halves, string? Cuda)? dual = null,
-        bool skipGrouped = false, (TensorRef Y, TensorRef[] Tables, string? Source, Node[] Nodes, string? Cuda)? single = null)
+        bool skipGrouped = false, (TensorRef Y, TensorRef[] Tables, string? Source, Node[] Nodes, string? Cuda)? single = null, Value? dualOutput = null)
     {
         var x = Ref(n.Inputs[0]);
         var w = Ref(n.Inputs[1]);
@@ -787,7 +788,7 @@ internal sealed partial class GraphLowerer
             }
 
             EmitNativeFp4Moe(label, fp4Dual.Nodes ?? [n], n, x, xs, rowsPerLead, perSlot, w, ids, fp4Dual.Cuda is null ? y : fp4Dual.Y, maxTiles, mv, items, tile,
-                tiles, scratch, scratchArg, fp4Dual.Cuda is null ? null : (fp4Dual.W2, fp4Dual.Cuda));
+                tiles, scratch, scratchArg, fp4Dual.Cuda is null ? null : (fp4Dual.W2, fp4Dual.Cuda), output: fp4Dual.Cuda is null ? null : dualOutput);
             return fp4Dual.Cuda is null ? null : b => items(b) > mv;
         }
 

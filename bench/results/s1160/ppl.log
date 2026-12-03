@@ -1,0 +1,8 @@
+== ppl chunk 2048 final
+4 sequences of 2048 tokens (8192 tokens of text), steps of 2048 rows: 8188 predictions, mean NLL 2.23528, PPL 9.3491
+== ppl chunk 512 final
+4 sequences of 2048 tokens (8192 tokens of text), steps of 512 rows: 8188 predictions, mean NLL 2.23528, PPL 9.3491
+== ppl main chunk 2048
+4 sequences of 2048 tokens (8192 tokens of text), steps of 2048 rows: 8188 predictions, mean NLL 10.18257, PPL 26438.4405
+== ppl main chunk 512
+4 sequences of 2048 tokens (8192 tokens of text), steps of 512 rows: 8188 predictions, mean NLL 8.01543, PPL 3027.2987

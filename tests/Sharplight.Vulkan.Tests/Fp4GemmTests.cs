@@ -258,11 +258,13 @@ public sealed class Fp4GemmTests
     /// A routed expert MLP of NVFP4 expert stacks (gate / up with SiLU · mul, then down per slot, summed over the slots) at batched decode
     /// and prompt sizes: on CUDA with <c>block_scaled_fp4</c> the grouped FP4 GEMM (the gate / up pair as one dual launch), whose FP4
     /// activations put the result about 10 % (relative L2) from the oracle; a wrong routing tile, expert offset or epilogue is of order 1.
+    /// 300 tokens put 75 items on each expert: the 128-row routing tiles' rows past 64 (which #1107's grouped GEMM never stored, #1160).
     /// </summary>
     [Theory]
     [InlineData("nvfp4_gs", 12)]
     [InlineData("nvfp4_gs", 70)]
     [InlineData("nvfp4", 200)]
+    [InlineData("nvfp4_gs", 300)]
     public void RoutedExperts(string fmt, int t) => RoutedExpertMlp(fmt, t, weighted: false);
 
     /// <summary>
@@ -279,6 +281,53 @@ public sealed class Fp4GemmTests
     private static void RoutedExpertMlp(string fmt, int t, bool weighted)
     {
         Gpu.Require();
+        var (graph, x, ids, routeWeights) = RoutedExpertGraph(fmt, weighted);
+        var steps = new[] { RoutedExpertStep(t, x, ids, routeWeights) };
+        var gpu = Diff.RunVulkan(graph, steps, maxTokens: Math.Max(256, t))[0];
+        var cpu = Diff.RunCpu(graph, steps, maxTokens: Math.Max(256, t))[0];
+        double relative = RelativeL2(gpu, cpu, cpu.Length);
+        Assert.True(relative < 0.2, $"{fmt}, T={t}: {relative:E2} (relative L2) away from the oracle");
+    }
+
+    /// <summary>
+    /// <see cref="WeightedRoutedExperts"/> at 160 items per expert, where on CUDA with <c>block_scaled_fp4</c> the grouped dual gate / up FP4
+    /// GEMM (128-row routing tiles) stores the down projection's FP4 rows itself, one per item (<c>F4_QOUT</c> with
+    /// <c>F4_MOE</c>, then <c>fp4_rescale</c>; #1160), instead of f32 rows that <c>quantize_fp4</c> converts, as it does for the same tokens in a
+    /// step of 10 items per expert. On those tokens the stored codes must be about as close to the oracle as quantize_fp4's; a wrong code,
+    /// scale or item row is of order 1. The store is off by default (it measured slower) and needs the routing tiles'
+    /// tensor-copy form, so the test runs with <c>SHARPLIGHT_NATIVE_FP4_MOE_QSTORE=128</c> (or any value up to 160) and
+    /// <c>SHARPLIGHT_NATIVE_FP4_MOE_TMA=128</c> only.
+    /// </summary>
+    [Theory]
+    [InlineData("nvfp4")]
+    [InlineData("nvfp4_gs")]
+    public void RoutedExpertsStoreFp4Rows(string fmt)
+    {
+        Gpu.Require();
+        Assert.SkipUnless(Sharplight.Shaders.DiagnosticSwitches.NativeFp4MoeStorePerExpert is > 0 and <= 160 && Sharplight.Shaders.DiagnosticSwitches.NativeFp4MoeTma >= 128,
+            "the FP4 row store is off (SHARPLIGHT_NATIVE_FP4_MOE_QSTORE, SHARPLIGHT_NATIVE_FP4_MOE_TMA)");
+        const int K = 512;
+        const int Small = 40;
+        const int T = 640;
+        var (graph, x, ids, routeWeights) = RoutedExpertGraph(fmt, weighted: true);
+        var big = RoutedExpertStep(T, x, ids, routeWeights);
+        var small = RoutedExpertStep(Small, x, ids, routeWeights);
+        Step[] steps = [small, big];
+        var gpu = Diff.RunVulkan(graph, steps, maxTokens: T);
+        var cpu = Diff.RunCpu(graph, steps, maxTokens: T);
+        double separate = RelativeL2(gpu[0], cpu[0], Small * K);
+        double storedSameRows = RelativeL2(gpu[1], cpu[0], Small * K);
+        double stored = RelativeL2(gpu[1], cpu[1], T * K);
+        Assert.True(stored < 0.2, $"{fmt}, T={T}: {stored:E2} (relative L2) away from the oracle");
+        Assert.True(storedSameRows < separate * 1.1 + 1e-3, $"{fmt}: stored rows {storedSameRows:E2} vs quantize_fp4 {separate:E2} from the oracle");
+    }
+
+    /// <summary>
+    /// The routed expert MLP of <see cref="RoutedExperts"/>: K = 512, N = 256, 8 experts, 2 slots, with router weights multiplying the down
+    /// product when <paramref name="weighted"/>.
+    /// </summary>
+    private static (Sharplight.Graph.ComputeGraph Graph, Sharplight.Graph.Value X, Sharplight.Graph.Value Ids, Sharplight.Graph.Value? RouteWeights) RoutedExpertGraph(string fmt, bool weighted)
+    {
         const int K = 512;
         const int N = 256;
         const int Experts = 8;
@@ -298,7 +347,18 @@ public sealed class Fp4GemmTests
         }
 
         tg.B.Output("y", tg.B.Reshape(tg.B.Emit1("ReduceSum", [tg.B.Permute(down, 0, 2, 1)]), 0, K));
-        var graph = tg.B.Build();
+        return (tg.B.Build(), x, ids, routeWeights);
+    }
+
+    /// <summary>
+    /// A step of <paramref name="t"/> tokens of <see cref="RoutedExpertGraph"/>: token r routes to experts r % 8 and a second one, its inputs
+    /// depend on r only (so a shorter step holds the first tokens of a longer one).
+    /// </summary>
+    private static Step RoutedExpertStep(int t, Sharplight.Graph.Value x, Sharplight.Graph.Value ids, Sharplight.Graph.Value? routeWeights)
+    {
+        const int K = 512;
+        const int Experts = 8;
+        const int Slots = 2;
         var routes = new int[t * Slots];
         for (int r = 0; r < t; r++)
         {
@@ -306,20 +366,22 @@ public sealed class Fp4GemmTests
             routes[r * Slots + 1] = (r * 3 + 1) % Experts == r % Experts ? (r + 1) % Experts : (r * 3 + 1) % Experts;
         }
 
-        Step[] steps = routeWeights is null
-            ? [new Step(t, 0, (x, Rnd.F((long)t * K, 5)), (ids, routes))]
-            : [new Step(t, 0, (x, Rnd.F((long)t * K, 5)), (ids, routes), (routeWeights, Rnd.F((long)t * Slots, 6).Select(v => 0.25f + Math.Abs(v)).ToArray()))];
-        var gpu = Diff.RunVulkan(graph, steps, maxTokens: 256)[0];
-        var cpu = Diff.RunCpu(graph, steps, maxTokens: 256)[0];
+        var data = Rnd.F(Math.Max(t, 200L) * K, 5)[..(t * K)];
+        return routeWeights is null
+            ? new Step(t, 0, (x, data), (ids, routes))
+            : new Step(t, 0, (x, data), (ids, routes), (routeWeights, Rnd.F(Math.Max(t, 200L) * Slots, 6)[..(t * Slots)].Select(v => 0.25f + Math.Abs(v)).ToArray()));
+    }
+
+    private static double RelativeL2(float[] a, float[] b, int count)
+    {
         double error = 0, norm = 0;
-        for (int i = 0; i < cpu.Length; i++)
+        for (int i = 0; i < count; i++)
         {
-            error += (gpu[i] - (double)cpu[i]) * (gpu[i] - cpu[i]);
-            norm += (double)cpu[i] * cpu[i];
+            error += (a[i] - (double)b[i]) * (a[i] - b[i]);
+            norm += (double)b[i] * b[i];
         }
 
-        double relative = Math.Sqrt(error / norm);
-        Assert.True(relative < 0.2, $"{fmt}, T={t}: {relative:E2} (relative L2) away from the oracle");
+        return Math.Sqrt(error / norm);
     }
 
     /// <summary>
