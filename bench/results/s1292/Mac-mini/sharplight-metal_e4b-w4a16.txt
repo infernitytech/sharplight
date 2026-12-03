@@ -1,4 +1,4 @@
-# 8a31d193a ~/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/../samples/Sharplight.Cli/bin/Release/net11.0/sharplight --provider metal --batch 2048 
+# 8a31d193a <repo>/bench/../samples/Sharplight.Cli/bin/Release/net11.0/sharplight --provider metal --batch 2048 
 [N=512] # loadavg: { 1.56 0.91 1.16 }
 [N=512] prefill 512 tok: best 361 ms = 1417.5 tok/s | decode: best 35.32, median 35.07, mean 35.01 tok/s | GPU ms/step: best 28.09, median 28.28, wall best 28.31 | prefill median of 5: 362.3 ms = 1413.3 tok/s | per run: prefill 1414.2 ± 2.5 tok/s of 5, decode 35.01 ± 0.22 tok/s of 3 (34.75, 35.11, 35.16)
 [N=4096] # loadavg: { 1.43 0.93 1.16 }
