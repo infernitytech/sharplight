@@ -222,6 +222,7 @@ architecture adapters the error names `services.AddSharplightArchitectures()`.
 | Old (0.5) | New (0.6) | Kind |
 | --- | --- | --- |
 | `Sharplight.Vision.ImageClassification` | `ImageClassificationResult` | source / binary |
+| `IImageClassifier.ClassifyAsync`, `IImageEmbedder.ClassifyZeroShotAsync` → `Task<ImageClassification>`; `ITextRecognizer.RecognizeAsync` → `Task<TextRecognition>` | → `Task<ImageClassificationResult>`; → `Task<TextRecognitionResult>` (same members) | source / binary |
 | `Sharplight.Vision.ObjectDetection` | `ObjectDetectionResult` | source / binary |
 | `Sharplight.Vision.TextRecognition` | `TextRecognitionResult` | source / binary |
 | `Sharplight.Vision.ImageSegmentation` | `ImageSegmentationResult` | source / binary |
