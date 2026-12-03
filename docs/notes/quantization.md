@@ -92,3 +92,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   a new mapping with its own per-layer table belongs there and in `GgufLayerNamesTests.Architectures`.
   The pre-mainline `zaya` fork renumbers blocks (#413, `GgufLayerNames.BlockGgufNames` / `BlockCanonicalName` → `ZayaGgufMapping`): layer i's
   attention is `blk.2i`, its MoE `blk.2i+1`; `attention.v` is written under both `cca_val_proj1` / `cca_val_proj2` (same input), both read back into it.
+- Output heads of quantized HF checkpoints (#1314, benchmarks §399): `HfQuantizedHead` re-encodes a 16 / 32-bit `lm_head.weight` (or the tied
+  `token_embedding.weight`) as Q8_0 (llama.cpp's reference quantizer, row by row while read) when another matrix weight of the checkpoint is
+  block-quantized; `HuggingFaceImportOptions.QuantizeOutputHead` (default true, human decision on #1314) / `SHARPLIGHT_HF_QUANTIZED_HEAD=0|1`.
+  Tests comparing a quantized tiny checkpoint's logits against a bf16-head reference must expect Q8_0-level head error or turn it off.
+- Symmetric integer weights (#1314): the HF integer importers mark Q4Z / Q8Z weights whose zero points are all 2^(bits-1) (compressed-tensors
+  without `weight_zero_point`, GPTQ `sym`, Marlin) with `WeightInfo.SymmetricZero` (internal; kept by views, joins of parts that all have it,
+  not stored in packages). Metal's lowering reads such Q4Z_G32 / Q8Z_G32 weights as Q4_0 / Q8_0 (`LoweringOptions.SymmetricZeroBlocks`,
+  `SymmetricBlockSource`, `SHARPLIGHT_MTL_SYMMETRIC_BLOCKS=0` off); CUDA keeps Q4Z_G32 for its native MMQ GEMMs (#1330, no Q4_0 there).

@@ -28,6 +28,9 @@ internal static class ProcessOverrides
     /// <summary><c>SHARPLIGHT_NO_GRAPH_OPT=1</c>: false (skip the graph optimization phase) when set to an "on" value, true for an "off" value.</summary>
     public static bool? OptimizeGraphs => FeatureToggles.ReadBool(Graph.Optimization.GraphOptimizer.DisableEnvironmentVariable) is { } disabled ? !disabled : null;
 
+    /// <summary><c>SHARPLIGHT_HF_QUANTIZED_HEAD=0|1</c>: whether Hugging Face imports store a quantized checkpoint's 16-bit output head as Q8_0 (#1314).</summary>
+    public static bool? QuantizedOutputHead => FeatureToggles.ReadBool("SHARPLIGHT_HF_QUANTIZED_HEAD");
+
     /// <summary><c>SHARPLIGHT_WEIGHT_WARMUP=0|1</c>: whether memory-mapped weights are read ahead while a load compiles.</summary>
     public static bool? WeightWarmup => FeatureToggles.ReadBool("SHARPLIGHT_WEIGHT_WARMUP");
 
