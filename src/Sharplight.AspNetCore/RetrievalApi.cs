@@ -24,8 +24,9 @@ namespace Sharplight.AspNetCore;
 /// </summary>
 /// <example>
 /// <code>
-/// var load = new TaskLoadOptions { ModelPath = "bge-small-en-v1.5.slm", Devices = [slot] };
-/// EncoderLoadDefaults.Apply(load);   // then override what differs
+/// var load = TaskLoadOptions.ForKind(ModelKinds.TextEmbedding);   // the encoder defaults; then set what differs
+/// load.ModelPath = "bge-small-en-v1.5.slm";
+/// load.Devices = [slot];
 /// using var model = TaskModel.Load(loader, load);
 /// using var embedder = provider.Create&lt;ITextEmbedder&gt;(model);   // the TaskClientProvider
 /// builder.Services.AddSharplightTextEmbedder(embedder, name: "bge-small");
