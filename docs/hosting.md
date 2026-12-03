@@ -286,7 +286,10 @@ same `FitPlanner` Studio uses for its fit badges.
 Devices the host has not opened yet are read live through `IExecutionProvider.QueryMemory` (#642), without opening them: the CPU's
 available memory (Linux: MemAvailable within the process's cgroup limit; macOS: free, inactive and purgeable pages; Windows: free physical
 memory within the job object's limit), CUDA GPUs' free memory from NVML (no CUDA context), Vulkan's VK_EXT_memory_budget of the
-largest device-local heap; Metal and remote providers return null, which falls back to the installed memory. `FitPlacement.MemoryMode` /
+largest device-local heap read through `vkGetPhysicalDeviceMemoryProperties2` without a logical device (checked in #667 on an RTX 4090,
+NVIDIA 610: the heap budget equals `nvidia-smi`'s free memory and agrees with an opened device within 32 MiB; llvmpipe reports the host's
+available memory; `QueryMemoryTests`), Metal the system `MTLDevice`'s working set (#684); remote providers return null, which falls back to
+the installed memory. `FitPlacement.MemoryMode` /
 `fitMemory` choose what `DeviceMemory.UsableBytes` (the "fits this machine" figure, also the `auto` GPU choice) counts:
 `FitMemoryMode.Installed` the capacity once the host's own models are unloaded (the installed RAM / VRAM where nothing else is known),
 `FitMemoryMode.Available` only the free memory, what other applications hold taken off. Where the free
