@@ -15,7 +15,7 @@ a night instead:
      on stdin); without it an agent session files them from new-failures.json (docs/nightly-tests.md).
 
 usage: python3 tools/nightly/run.py --class cpu|cuda|vulkan|metal [--workdir DIR] [--ref origin/main] [--suites A,B]
-                                     [--no-bisect] [--max-probes N] [--suite-timeout MIN] [--upload] [--dry-run]
+                                     [--no-bisect] [--max-probes N] [--suite-timeout MIN] [--upload] [--state-store] [--dry-run]
 
 Classes (what CI already covers is noted: ci.yml runs every CPU suite on a hosted ubuntu runner without model assets, and the CUDA
 code generation; macos.yml runs the Metal unit tests and the MoltenVK suites on hosted M1 runners weekly and on Metal / MoltenVK / Cpu
@@ -26,8 +26,8 @@ pushes):
           mixed model suites.
   vulkan  the same on Vulkan (NVIDIA / RADV).
   metal   macOS: Sharplight.Metal.Tests, the kernel suite and the mixed suites on Metal (MoltenVK stays with macos.yml).
-GPU classes take the GPU in CUDA_VISIBLE_DEVICES / SHARPLIGHT_TEST_DEVICE: run them where no agent session holds that GPU (a board
-issue with "requires gpu" gets one exclusively).
+GPU classes run in a daily board issue per class (Q58, #1111; tools/nightly/board-issues.json): its session holds the GPU exclusively,
+runs this script with --upload --state-store and files new-failures.json with create_issue (each draft carries its fields).
 """
 
 import argparse
@@ -52,6 +52,8 @@ MIXED_GPU_SUITES = [
     "Sharplight.Import.HuggingFace.Tests", "Sharplight.Import.Onnx.Tests", "Sharplight.Serving.Tests", "Sharplight.Speech.Tests",
     "Sharplight.TextToSpeech.Tests", "Sharplight.TimeSeries.Tests", "Sharplight.Vision.Tests",
 ]
+# create_issue fields of a filed draft per class: the GPU classes' issues go to a machine of the same kind (docs/nightly-tests.md).
+CLASS_REQUIRES = {"cpu": [], "cuda": ["gpu", "cuda"], "vulkan": ["gpu", "nvidia"], "metal": ["gpu", "macos"]}
 CPU_ONLY_ENV = {"VK_DRIVER_FILES": "/nonexistent.json", "CUDA_VISIBLE_DEVICES": ""}
 BIG_SUITES = {"Sharplight.Families.Tests", "Sharplight.Vision.Tests", "Sharplight.Speech.Tests", "Sharplight.ImageGeneration.Tests"}
 
@@ -208,6 +210,9 @@ def main():
     parser.add_argument("--max-probes", type=int, default=8)
     parser.add_argument("--suite-timeout", type=float, default=90, help="minutes per suite")
     parser.add_argument("--upload", action="store_true", help="upload the run folder to the artifact store (mgent artifact put)")
+    parser.add_argument("--state-store", action="store_true",
+                        help="keep state.json in the artifact store as nightly/state/<class>-<host>.json (board-issue sessions, "
+                             "whose work folder may not survive until the next night)")
     parser.add_argument("--dry-run", action="store_true", help="print the plan and exit")
     options = parser.parse_args()
 
@@ -228,6 +233,13 @@ def main():
     run_dir.mkdir(parents=True, exist_ok=True)
     log = run_dir / "run.log"
     state_file = work / "state.json"
+    host = platform.node().split(".")[0]
+    state_artifact = f"nightly/state/{options.machine_class}-{host}.json"
+    if options.state_store and shutil.which("mgent"):
+        # The store's copy wins: the last run on this host may have used another work folder. None yet = a first run (baseline).
+        fetched = work / "state.fetched.json"
+        if subprocess.run(["mgent", "artifact", "get", state_artifact, str(fetched)], capture_output=True).returncode == 0:
+            fetched.replace(state_file)
     state = json.loads(state_file.read_text()) if state_file.exists() else {"tests": {}, "suites": {}}
 
     checkout(worktree, head)
@@ -279,7 +291,8 @@ def main():
             "", f"Reproduce: `{reproduce}`", "",
             "Filed by tools/nightly/run.py (#1064). Fix the test or the code; if the first bad merge is wrong (flaky test), say so here.",
         ])
-        drafts.append({"test": test, "suite": suite, "title": title, "body": body, "first_bad": bad, "issues": issues})
+        drafts.append({"test": test, "suite": suite, "title": title, "body": body, "first_bad": bad, "issues": issues,
+                       "priority": "high", "labels": ["nightly"], "requires": CLASS_REQUIRES[options.machine_class]})
 
     # Update the state: a suite that ran records the commit; each of its tests records its status.
     ran = {suite for suite, result in suite_results.items() if result.get("failed") is not None}
@@ -291,6 +304,9 @@ def main():
         if entry["status"] == "fail" and test not in current and entry.get("suite") in ran:
             known[test] = {"status": "pass", "suite": entry["suite"], "fixed_at": head}
     state_file.write_text(json.dumps(state, indent=1))
+    if options.state_store and shutil.which("mgent"):
+        subprocess.run(["mgent", "artifact", "put", str(state_file), state_artifact,
+                        "-m", f"nightly {options.machine_class} state on {host}, main {head[:9]}"])
 
     lines = [f"# Nightly {options.machine_class} run on {platform.node()}, main {head[:9]} ({stamp})", "",
              "| suite | tests | failed | minutes | |", "|---|---|---|---|---|"]
@@ -307,6 +323,7 @@ def main():
     (run_dir / "report.md").write_text("\n".join(lines) + "\n")
     (run_dir / "new-failures.json").write_text(json.dumps(drafts, indent=1))
     print("\n".join(lines))
+    print(f"\nrun folder: {run_dir}\ndrafts: {run_dir / 'new-failures.json'} ({len(drafts)})")
 
     hook = os.environ.get("SHARPLIGHT_NIGHTLY_FILE_ISSUE")
     if hook:
