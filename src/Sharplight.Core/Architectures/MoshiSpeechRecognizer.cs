@@ -49,7 +49,7 @@ internal sealed class MoshiSpeechRecognizer : ISpeechRecognizer
     {
         _model = model;
         _services = services;
-        _llm = LlmModel.FromTaskModel(model);
+        _llm = new LlmModel(model, leaveOpen: true);
         _tokenizer = _llm.Tokenizer;
         var text = model.Description.Component(MoshiAdapter.TextModelRole);
         _textCard = text.ConfigValue("textCard", 8000);

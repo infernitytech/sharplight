@@ -87,6 +87,28 @@ constructors and object initializers compile unchanged; read through `.Span`, co
 | `FeedDigest`, `FeedClient.VerifyManifest` | internal; `FeedClient` verifies manifests itself | source / binary |
 | `UltralyticsAdapter` | internal; `AddUltralyticsImporter()` registers it | source / binary |
 
+**Sharplight.Core: one model type, one load path** (#1080, docs/api-review-0.6.md area 1). `TaskModel` is the only loaded-model type;
+`LlmModel` and `SpanScorer` are views constructed from it. The model path is `TaskLoadOptions.ModelPath` (no separate path parameter).
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `LlmModel.Load(loader, path, options, token)` | `new LlmModel(TaskModel.Load(loader, options, token))` with `options.ModelPath = path` (the view disposes the model; `new LlmModel(model, leaveOpen: true)` leaves it to the caller) | source / binary |
+| `LlmModel.Load(loader, options, token)` | `new LlmModel(TaskModel.Load(loader, options, token))` | source / binary |
+| `LlmModel.Load(loader, ModelSourceSet sources, options, token)` | `new LlmModel(TaskModel.Load(loader, sources, options, token))` | source / binary |
+| `LlmModel.LoadHeader(loader, path, options, token)` | `new LlmModel(TaskModel.Load(loader, loader.OpenHeader(path, options.Auxiliary), options, token))` | source / binary |
+| `LlmModel.FromTaskModel(model)` | `new LlmModel(model, leaveOpen: true)` (the view shares `TaskModel.Artifacts` now, also when the options set none) | source / binary |
+| — | `LlmModel.Model`, `SpanScorer.Model`: the `TaskModel` behind the view | addition |
+| `LlmModel.ExportCompilation(tiers)`, `TaskModel.ExportCompilation(tiers)`, `SpanScorer.ExportCompilation(tiers)` | `model.Artifacts.Export(tiers)` (`TaskModel.Artifacts`; `LlmModel.Artifacts` is the same object) | source / binary |
+| `SpanScorer.Load(loader, path, SpanScorerLoadOptions)` | `new SpanScorer(TaskModel.Load(loader, options))` with `options.ModelPath = path` | source / binary |
+| `TaskModel.Compile(graph, bounds, maxTokens, contextLength)` and the overload with a `CancellationToken` | one method: `Compile(graph, symbolBounds = null, maxTokens = null, contextLength = null, cancellationToken = default)` | binary; source where the token was passed positionally after fewer arguments |
+| `TaskModel.CompileComponent` (4 overloads) | one method: `CompileComponent(role, graph = null, symbolBounds = null, dimensions = null, cancellationToken = default)`; pass a token by name (`cancellationToken: token`) when `dimensions` is not given | binary; source for `CompileComponent(role, graph, bounds, token)` |
+| `ModelLoader.Build(path, auxiliary, options)` | `loader.Build(loader.Open(path, auxiliary), options)` | source / binary |
+| `ModelLoader.Build(sources, options, log)` | unchanged; now also releases the sources when the build fails | behavior |
+| `ModelImporterCatalog.Open` / `OpenSet` / `OpenHeader` / `OpenHeaderSet` | internal; `ModelLoader.Open(path, auxiliary)` / `OpenHeader(path, auxiliary)` (`.Primary` for the one source) | source / binary |
+| `ArchitectureCatalog.Build` / `Rebuild` | internal; `ModelLoader.Build(sources, options, log)` (a hand-made loader: `new ModelLoader(new ModelImporterCatalog([]), new ArchitectureCatalog([adapter]))`); `PackageRebuilder` rebuilds packages | source / binary |
+| `TaskModel.Load` with empty `TaskLoadOptions.Devices` threw `ArgumentException` | loads (for inspection and sizing, as `LlmModel.Load` did); compiling throws `InvalidOperationException`. Task clients registered with `services.Add…(o => …)` still refuse a load without devices | behavior |
+| `Sharplight.Extensions.AI`: `SharplightChatClient.Load(loader, path, load, options)` | `new SharplightChatClient(new LlmModel(TaskModel.Load(loader, load)), options, ownsModel: true)` with `load.ModelPath = path` | source / binary |
+
 **Registration** (#1083, `Microsoft.Extensions.DependencyInjection`; the 0.6 API review area 4: one name per aggregate, one overload per adder)
 
 | Old (0.5) | New (0.6) | Kind |

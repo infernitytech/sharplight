@@ -57,7 +57,8 @@ public static class SharplightAIServiceCollectionExtensions
             {
                 var load = provider.GetRequiredService<IOptionsMonitor<LlmLoadOptions>>().Get(name);
                 var options = provider.GetRequiredService<IOptionsMonitor<SharplightChatClientOptions>>().Get(name);
-                return SharplightChatClient.Load(provider.GetRequiredService<ModelLoader>(), RequirePath(load.ModelPath), load, options);
+                RequirePath(load.ModelPath);
+                return new SharplightChatClient(new LlmModel(TaskModel.Load(provider.GetRequiredService<ModelLoader>(), load)), options, ownsModel: true);
             }
 
             return serviceKey is null ? services.AddChatClient(Create) : services.AddKeyedChatClient(serviceKey, Create);

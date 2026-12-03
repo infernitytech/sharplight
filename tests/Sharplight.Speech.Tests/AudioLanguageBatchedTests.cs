@@ -36,7 +36,7 @@ public sealed class AudioLanguageBatchedTests
         using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }], ContextLength = 1024 });
         using var recognizer = new AudioLanguageSpeechRecognizer(model);
         var extractor = AudioFeatureExtractors.Create(model);
-        using var llm = LlmModel.FromTaskModel(model);
+        using var llm = new LlmModel(model, leaveOpen: true);
 
         // Two recordings (the first 10 s of each), each with the language detected and with English forced.
         var prompts = new List<(int[] Tokens, float[] Embeddings, int Start)>();

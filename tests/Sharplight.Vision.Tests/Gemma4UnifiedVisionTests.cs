@@ -1,6 +1,7 @@
 using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Models;
+using Sharplight.Tasks;
 using Sharplight.Templating;
 
 namespace Sharplight.Vision.Tests;
@@ -171,9 +172,10 @@ public class Gemma4UnifiedVisionTests
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
         device = slot!.Device.Info;
-        return LlmModel.Load(TestHost.Loader, Gguf, new LlmLoadOptions
+        return new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = Gguf,
             Devices = [slot!], ContextLength = 1024, Auxiliary = { [AuxiliaryRoles.Mmproj] = Mmproj },
-        });
+        }));
     }
 }

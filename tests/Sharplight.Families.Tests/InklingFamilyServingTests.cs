@@ -5,6 +5,7 @@ using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Families.Tests;
@@ -63,7 +64,7 @@ public class InklingFamilyServingTests
         foreach (string path in new[] { hf, gguf })
         {
             using var device = OpenDevice(vulkan: false);
-            using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 64 });
+            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 64 }));
             Assert.Equal(1024, model.Tokenizer.VocabSize);
         }
     }
@@ -91,7 +92,7 @@ public class InklingFamilyServingTests
         for (int i = 0; i < paths.Length; i++)
         {
             using var device = OpenDevice(vulkan: false);
-            using var model = LlmModel.Load(TestHost.Loader, paths[i], new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 64 });
+            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = paths[i], Devices = [new DeviceSlot { Device = device }], ContextLength = 64 }));
             Assert.Equal(vocabularies[i], model.Tokenizer.VocabSize);
         }
     }
@@ -112,7 +113,7 @@ public class InklingFamilyServingTests
             float[] Logits(string path)
             {
                 using var device = OpenDevice(vulkan: false);
-                using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 64 });
+                using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 64 }));
                 using var session = model.CreateSession(WellKnown.DecodeGraph);
                 return session.Process(prompt);
             }
@@ -132,7 +133,7 @@ public class InklingFamilyServingTests
         string path = Path.Combine(Models, name);
         Assert.SkipUnless(Directory.Exists(path) || File.Exists(path), $"{path} not present");
         using var device = OpenDevice(vulkan);
-        using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 128, MaxBatchTokens = 16 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 128, MaxBatchTokens = 16 }));
         var rng = new Random(3);
         int[][] prompts = [.. new[] { 5, 13, 22, 37 }.Select(n => Enumerable.Range(0, n).Select(_ => rng.Next(10, 1000)).ToArray())];
         var ct = TestContext.Current.CancellationToken;

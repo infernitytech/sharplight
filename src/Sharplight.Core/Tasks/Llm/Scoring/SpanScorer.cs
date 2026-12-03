@@ -1,6 +1,5 @@
-using Sharplight.Llm.Embeddings;
 using Sharplight.Models;
-using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Tokenizers;
 
 namespace Sharplight.Llm.Scoring;
@@ -14,7 +13,7 @@ namespace Sharplight.Llm.Scoring;
 /// </summary>
 /// <example>
 /// <code>
-/// using var scorer = SpanScorer.Load(loader, "Decision-2.0-Kai-0.6B.gguf", new SpanScorerLoadOptions { Devices = [new DeviceSlot { Device = gpu }] });
+/// using var scorer = new SpanScorer(TaskModel.Load(loader, new SpanScorerLoadOptions { ModelPath = "Decision-2.0-Kai-0.6B.gguf", Devices = [new DeviceSlot { Device = gpu }] }));
 /// var result = scorer.Score([
 ///     new PromptSegment("Context:\nThe ticket says the app crashes on start.\n\nTask type: choice\nQuestion:\nWhich team?\nOptions:"),
 ///     new PromptSegment("\n<option>\n"), new PromptSegment("{\"description\":\"Mobile\",\"key\":\"mobile\"}\n</option>", PromptSegmentRole.Option),
@@ -27,8 +26,52 @@ namespace Sharplight.Llm.Scoring;
 public sealed class SpanScorer : IDisposable
 {
     private readonly SpanScoringRunner _runner;
-    private readonly CompilationArtifacts _artifacts;
+    private readonly bool _leaveOpen;
     private readonly Lock _lock = new();
+
+    /// <summary>
+    /// Compiles the span scoring graph of a loaded decision model (GGUF file, Hugging Face directory, ... loaded with
+    /// <see cref="TaskModel.Load(ModelLoader, TaskLoadOptions, CancellationToken)"/>, ideally with <see cref="SpanScorerLoadOptions"/>:
+    /// <see cref="TaskLoadOptions.MaxBatchTokens"/> bounds the prompt length).
+    /// </summary>
+    /// <param name="model">The loaded model.</param>
+    /// <param name="leaveOpen"><see langword="false"/> (the default): disposing the scorer disposes <paramref name="model"/>.</param>
+    /// <exception cref="NotSupportedException">The model has no span scoring head.</exception>
+    public SpanScorer(TaskModel model, bool leaveOpen = false)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        var def = model.Definition;
+        try
+        {
+            if (!def.Graphs.ContainsKey(WellKnown.ScoreSpansGraph))
+            {
+                throw new NotSupportedException($"Model '{def.Name}' ({def.Architecture}) has no '{WellKnown.ScoreSpansGraph}' graph (no span scoring head).");
+            }
+
+            Tokenizer = model.CreateTokenizer();
+            var options = model.Options as SpanScorerLoadOptions ?? new SpanScorerLoadOptions();
+            _runner = SpanScoringRunner.Compile(def, model.Options, options.MaxQuestions, options.MaxOptions, model.Artifacts.For, model.CancellationToken);
+        }
+        catch
+        {
+            // The scorer owns the model unless told otherwise: one that cannot be created releases it.
+            if (!leaveOpen)
+            {
+                model.Dispose();
+            }
+
+            throw;
+        }
+
+        Model = model;
+        _leaveOpen = leaveOpen;
+        Definition = def;
+        Name = def.Name;
+        HeadType = def.Property(WellKnown.SpanHeadType, "");
+    }
+
+    /// <summary>The loaded model (owner of the weights and of the compilation artifacts, <see cref="TaskModel.Artifacts"/>).</summary>
+    public TaskModel Model { get; }
 
     /// <summary>The model's definition (graphs, weights, metadata).</summary>
     public ModelDefinition Definition { get; }
@@ -40,50 +83,6 @@ public sealed class SpanScorer : IDisposable
     public string HeadType { get; }
     /// <summary>Longest prompt in tokens.</summary>
     public int MaxPromptTokens => _runner.MaxTokens;
-
-    private SpanScorer(ModelDefinition def, ITokenizer tok, SpanScoringRunner runner, CompilationArtifacts artifacts)
-    {
-        Definition = def;
-        Tokenizer = tok;
-        Name = def.Name;
-        HeadType = def.Property(WellKnown.SpanHeadType, "");
-        _runner = runner;
-        _artifacts = artifacts;
-    }
-
-    /// <summary>Loads a decision model (GGUF file, Hugging Face directory, ...) through the loader's importers and architectures and compiles its span scoring graph.</summary>
-    /// <exception cref="NotSupportedException">The model has no span scoring head.</exception>
-    /// <param name="loader">The model loader (from the service container: <c>services.AddSharplight()</c>).</param>
-    /// <param name="path">Model file or directory, as understood by the registered importers.</param>
-    /// <param name="options">Devices and batch settings.</param>
-    /// <returns>The loaded model; the caller disposes it.</returns>
-    public static SpanScorer Load(ModelLoader loader, string path, SpanScorerLoadOptions options)
-    {
-        var (def, source, tok) = PackedModelLoader.Open(loader, path, options, new AdapterOptions
-        {
-            KvCacheType = options.Adapter.KvCacheType, ContextLength = options.Adapter.ContextLength,
-        });
-        try
-        {
-            if (!def.Graphs.ContainsKey(WellKnown.ScoreSpansGraph))
-            {
-                throw new NotSupportedException($"Model '{def.Name}' ({def.Architecture}) has no '{WellKnown.ScoreSpansGraph}' graph (no span scoring head).");
-            }
-
-            var artifacts = options.Artifacts ?? new CompilationArtifacts(source.CompilationCaches);
-            var runner = SpanScoringRunner.Compile(def, options, artifacts.For);
-            return new SpanScorer(def, tok, runner, artifacts);
-        }
-        catch
-        {
-            foreach (var r in def.OwnedResources)
-            {
-                r.Dispose();
-            }
-
-            throw;
-        }
-    }
 
     /// <summary>
     /// Tokenizes <paramref name="segments"/> one by one (BOS first when the tokenizer adds one) and marks the question and option segments as
@@ -161,20 +160,13 @@ public sealed class SpanScorer : IDisposable
         return new SpanScoreResult(scores, [.. prompt.Options.Select(o => o.Question)], prompt.Tokens.Length);
     }
 
-    /// <summary>
-    /// Compilation artifacts of the compiled graph, one set per device artifact target, seeded from the sets stored with the model. Store them
-    /// with the model so later loads skip kernel compilation.
-    /// </summary>
-    /// <param name="tiers">Only sets of these tiers (<see cref="ArtifactTiers"/>), or <see langword="null"/> for all.</param>
-    public IReadOnlyList<CompilationCache> ExportCompilation(IReadOnlySet<string>? tiers = null) => _artifacts.Export(tiers);
-
-    /// <summary>Releases the compiled graph and the model files.</summary>
+    /// <summary>Releases the compiled graph and, unless the scorer was created with <c>leaveOpen: true</c>, the model.</summary>
     public void Dispose()
     {
         _runner.Dispose();
-        foreach (var r in Definition.OwnedResources)
+        if (!_leaveOpen)
         {
-            r.Dispose();
+            Model.Dispose();
         }
     }
 }

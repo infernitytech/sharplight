@@ -45,7 +45,7 @@ internal sealed class VibeVoiceRecognizer : ISpeechRecognizer
     public VibeVoiceRecognizer(TaskModel model)
     {
         _model = model;
-        _llm = LlmModel.FromTaskModel(model);
+        _llm = new LlmModel(model, leaveOpen: true);
         _tokenizer = _llm.Tokenizer;
         var text = model.Description.Component(VibeVoiceAsrAdapter.TextModelRole);
         _audioToken = text.ConfigValue("audioToken", 151648);
@@ -114,7 +114,7 @@ internal sealed class VibeVoiceRecognizer : ISpeechRecognizer
         try
         {
             var samples = audio.ToModelInput(SampleRate).Samples.ToArray();
-            _encoder ??= await Task.Run(() => _model.CompileComponent(VibeVoiceAsrAdapter.AudioEncoderRole, VibeVoiceAsrAdapter.EncodeGraph, null, cancellationToken), cancellationToken).ConfigureAwait(false);
+            _encoder ??= await Task.Run(() => _model.CompileComponent(VibeVoiceAsrAdapter.AudioEncoderRole, VibeVoiceAsrAdapter.EncodeGraph, null, cancellationToken: cancellationToken), cancellationToken).ConfigureAwait(false);
             _session ??= await Task.Run(() => _llm.CreateSession(WellKnown.DecodeMultimodalGraph), cancellationToken).ConfigureAwait(false);
             int windowRows = Math.Max(VibeVoiceAsrAdapter.EncodeFrames, (int)(_session.ContextLength * 0.4));
             long windowSamples = (long)windowRows * _hop;
@@ -142,7 +142,7 @@ internal sealed class VibeVoiceRecognizer : ISpeechRecognizer
     public float[] Encode(float[] samples, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(samples);
-        var encoder = _encoder ??= _model.CompileComponent(VibeVoiceAsrAdapter.AudioEncoderRole, VibeVoiceAsrAdapter.EncodeGraph, null, cancellationToken);
+        var encoder = _encoder ??= _model.CompileComponent(VibeVoiceAsrAdapter.AudioEncoderRole, VibeVoiceAsrAdapter.EncodeGraph, null, cancellationToken: cancellationToken);
         var caches = _acousticCaches ??= new VibeVoiceConvCaches(encoder, VibeVoiceAdapter.AcousticPrefix);
         var semanticCaches = _semanticCaches ??= new VibeVoiceConvCaches(encoder, VibeVoiceAdapter.SemanticPrefix);
         var graph = encoder.Graph;

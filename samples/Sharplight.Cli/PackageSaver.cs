@@ -26,7 +26,7 @@ internal static class PackageSaver
         // which the device stage then compiles from too.
         await model.Artifacts.CompletePortableCodeAsync(providers, cancellationToken);
         var deviceCode = await model.Artifacts.CompileDeviceCodeAsync(providers, cancellationToken);
-        var artifacts = model.ExportCompilation().Concat(deviceCode.Select(set => set.ToArtifactSet())).ToList();
+        var artifacts = model.Artifacts.Export().Concat(deviceCode.Select(set => set.ToArtifactSet())).ToList();
         if (IsSamePackage(model, savePath))
         {
             ModelPackage.AddArtifacts(savePath, artifacts);

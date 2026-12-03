@@ -29,7 +29,7 @@ internal sealed class ModelPrecompilation(HostedModelLoadContext context, IHoste
 
         var stopwatch = Stopwatch.StartNew();
         var loader = context.Services.GetRequiredService<ModelLoader>();
-        var sources = loader.Importers.OpenSet(settings.Path);
+        var sources = loader.Open(settings.Path);
         var providers = new HashSet<IExecutionProvider>();
         try
         {

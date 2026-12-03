@@ -157,6 +157,10 @@ public class TaskLoadOptions
     };
 
     /// <summary>The matrix precision compilations of this load use: <see cref="MatrixPrecision"/> unless <c>SHARPLIGHT_MATRIX_PRECISION</c> overrides it.</summary>
+    /// <summary>The adapter options a load builds the model with: <see cref="Adapter"/> with <see cref="ContextLength"/> when it sets none.</summary>
+    internal virtual Models.AdapterOptions LoadAdapter()
+        => ContextLength > 0 && Adapter.ContextLength == 0 ? Adapter.WithContext(ContextLength) : Adapter;
+
     internal MatrixPrecision CompileMatrixPrecision() => CompileOptions.MatrixPrecisionOverride() ?? MatrixPrecision;
 
     /// <summary>The reserve per extra device segment of this load's placements: <see cref="ReservePerSegment"/> unless <c>SHARPLIGHT_SEGMENT_RESERVE_MIB</c> overrides it.</summary>

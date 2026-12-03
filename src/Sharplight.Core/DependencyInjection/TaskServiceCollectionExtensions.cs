@@ -439,6 +439,13 @@ public static class TaskServiceCollectionExtensions
         services.AddKeyedSingleton(modelKey, static (provider, key) =>
         {
             var options = provider.GetRequiredService<IOptionsMonitor<TaskLoadOptions>>().Get(((TaskModelKey)key!).OptionsName);
+            if (options.Devices.Count == 0)
+            {
+                // A client runs its model: refuse the load up front (a model that is only inspected is loaded with TaskModel.Load).
+                throw new ArgumentException("TaskLoadOptions.Devices is empty: give at least one device in the registration's configure callback "
+                    + $"or its options (services.AddOptions<TaskLoadOptions>(\"{((TaskModelKey)key!).OptionsName}\")).", nameof(options));
+            }
+
             return TaskModel.Load(provider.GetRequiredService<ModelLoader>(), options);
         });
         if (serviceKey is null)
