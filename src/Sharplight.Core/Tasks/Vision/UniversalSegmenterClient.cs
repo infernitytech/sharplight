@@ -52,7 +52,7 @@ internal sealed class UniversalSegmenterClient : IUniversalSegmenter
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public Task<SemanticSegmentationResult> SegmentAsync(ImageInput image, SemanticSegmentationOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<SemanticSegmentationResult> SegmentAsync(RgbImage image, SemanticSegmentationOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         cancellationToken.ThrowIfCancellationRequested();
@@ -66,7 +66,7 @@ internal sealed class UniversalSegmenterClient : IUniversalSegmenter
         return semantic.SegmentAsync(image, options, cancellationToken);
     }
 
-    public Task<ObjectDetectionResult> DetectAsync(ImageInput image, ObjectDetectionOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<ObjectDetectionResult> DetectAsync(RgbImage image, ObjectDetectionOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         cancellationToken.ThrowIfCancellationRequested();
@@ -80,7 +80,7 @@ internal sealed class UniversalSegmenterClient : IUniversalSegmenter
         }, cancellationToken);
     }
 
-    public Task<PanopticSegmentationResult> SegmentPanopticAsync(ImageInput image, PanopticSegmentationOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<PanopticSegmentationResult> SegmentPanopticAsync(RgbImage image, PanopticSegmentationOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         cancellationToken.ThrowIfCancellationRequested();
@@ -106,7 +106,7 @@ internal sealed class UniversalSegmenterClient : IUniversalSegmenter
         _gate.Dispose();
     }
 
-    private Mask2FormerPostProcessing.QueryOutputs Run(ImageInput image, string task)
+    private Mask2FormerPostProcessing.QueryOutputs Run(RgbImage image, string task)
     {
         CompiledModel compiled;
         lock (_lock)

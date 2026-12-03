@@ -26,7 +26,7 @@ public sealed class VideoPlayerTests
 {
     private static readonly string? s_screenshots = Environment.GetEnvironmentVariable("SHARPLIGHT_STUDIO_SCREENSHOTS");
 
-    private static List<ImageInput> Clip(int count, int width = 16, int height = 12) => [.. Enumerable.Range(0, count).Select(i => FakeImageGenerator.Gradient(width, height, i))];
+    private static List<RgbImage> Clip(int count, int width = 16, int height = 12) => [.. Enumerable.Range(0, count).Select(i => FakeImageGenerator.Gradient(width, height, i))];
 
     private static async Task WaitAsync(Func<bool> condition)
     {

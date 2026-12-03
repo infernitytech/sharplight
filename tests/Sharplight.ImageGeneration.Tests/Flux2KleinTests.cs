@@ -151,7 +151,7 @@ public sealed class Flux2KleinTests
         stopwatch.Restart();
         result = await generator.GenerateAsync(request, options, TestContext.Current.CancellationToken);
         double second = stopwatch.Elapsed.TotalSeconds;
-        var expected = PlanarImage.FromPlanar(Tensor($"image_{size}"), size, size, 0f, 1f);
+        var expected = RgbImage.FromPlanar(Tensor($"image_{size}"), size, size, 0f, 1f);
         string output = Environment.GetEnvironmentVariable("SHARPLIGHT_SD_TEST_OUTPUT") ?? "";
         if (output.Length > 0)
         {

@@ -118,7 +118,7 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
         var entry = item.Entry;
         _ = Task.Run(async () =>
         {
-            ImageInput frame;
+            RgbImage frame;
             try
             {
                 frame = ImageFiles.Decode(_store.ReadPng(entry));
@@ -472,7 +472,7 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
     {
         var watch = Stopwatch.StartNew();
         VideoGenerationResult? result = null;
-        var received = new List<ImageInput>();
+        var received = new List<RgbImage>();
         RunOutcome outcome = RunOutcome.Completed;
         string? error = null;
         try
@@ -531,7 +531,7 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
         await FinishAsync(model, plan, title, result!, seconds, context.CancellationToken).ConfigureAwait(false);
     }
 
-    private void ShowProgress(RunContext context, VideoGenerationUpdate update, List<ImageInput> received, int requestedFrames)
+    private void ShowProgress(RunContext context, VideoGenerationUpdate update, List<RgbImage> received, int requestedFrames)
     {
         string text;
         double? fraction;
@@ -556,7 +556,7 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
         }
 
         context.Report(fraction, text);
-        ImageInput[]? shown = null;
+        RgbImage[]? shown = null;
         if (update is { Phase: VideoGenerationPhase.Decoding, Preview: { } decoded })
         {
             // While decoding, the updates carry the final frames, chunk after chunk.
@@ -782,7 +782,7 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
 
         try
         {
-            ImageInput frame = await Task.Run(() => ReadFrameAsync(decoder, path, first)).ConfigureAwait(true);
+            RgbImage frame = await Task.Run(() => ReadFrameAsync(decoder, path, first)).ConfigureAwait(true);
             Source.Set(frame, $"{Path.GetFileName(path)} ({(first ? "first" : "last")} frame)");
         }
         catch (Exception failure) when (failure is InvalidDataException or IOException or PlatformNotSupportedException or UnauthorizedAccessException)
@@ -791,7 +791,7 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
         }
     }
 
-    private static async Task<ImageInput> ReadFrameAsync(IVideoDecoder decoder, string path, bool first)
+    private static async Task<RgbImage> ReadFrameAsync(IVideoDecoder decoder, string path, bool first)
     {
         VideoInfo info = await decoder.ProbeAsync(path).ConfigureAwait(false);
         double frameSeconds = info.FramesPerSecond > 0 ? 1 / info.FramesPerSecond : 0.1;
@@ -832,6 +832,6 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
     }
 
     /// <summary>Everything one run needs, read from the page when it starts.</summary>
-    private sealed record GenerationPlan(string Prompt, string NegativePrompt, VideoGenerationOptions Options, long? Seed, ImageInput? Image, ImageInput? LastImage,
+    private sealed record GenerationPlan(string Prompt, string NegativePrompt, VideoGenerationOptions Options, long? Seed, RgbImage? Image, RgbImage? LastImage,
         Dictionary<string, string> Values, bool Preview);
 }

@@ -93,7 +93,7 @@ public class PngCodecTests
         Assert.Equal(new byte[] { 255, 0 }, alpha);
 
         // The round trip of EncodeRgba.
-        var rgb = new ImageInput(2, 1, new byte[] { 10, 20, 30, 40, 50, 60 });
+        var rgb = new RgbImage(2, 1, new byte[] { 10, 20, 30, 40, 50, 60 });
         image = PngCodec.Decode(PngCodec.EncodeRgba(rgb, [0, 200]), out alpha);
         Assert.Equal(rgb.Rgb, image.Rgb);
         Assert.Equal(new byte[] { 0, 200 }, alpha);
@@ -122,11 +122,11 @@ public class PngCodecTests
         Assert.Equal(2, BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20)));
     }
 
-    internal static ImageInput RandomImage(int width, int height, int seed)
+    internal static RgbImage RandomImage(int width, int height, int seed)
     {
         var rgb = new byte[width * height * 3];
         new Random(seed).NextBytes(rgb);
-        return new ImageInput(width, height, rgb);
+        return new RgbImage(width, height, rgb);
     }
 
     /// <summary>Writes PNGs the codec does not produce itself: other color types and row filters.</summary>

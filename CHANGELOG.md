@@ -15,6 +15,9 @@ MiniCPM-o 2.6 speech decoder (#995, docs/model-support.md section 12.7): the che
   ChatTTS-tokenized text and the LLM's hidden state at `<|spk|>` into 24 kHz audio (greedy codes, mel and audio equal to openbmb's remote code). HF
   WordPiece tokenizers keep added tokens whose ids lie past the vocabulary. Not yet wired into chat speech output (#1162).
 
+`ImageInput` → `RgbImage` (#1092, API review area 13): the RGB image type of the task layer is also the type of results, so it is named
+  for what it is; `PlanarImage`'s converters are `RgbImage.FromPlanar` / `ToPlanar` (docs/migration.md "0.5 → 0.6").
+
 MiniCPM-o 4.5 TTS token generator (#992, docs/model-support.md section 12.6): openbmb's `tts/MiniCPM-o-4_5-tts-F16.gguf` imports as
   `minicpmo_tts`; `MiniCpmoTts` turns the LLM's tokens and final hidden states into S3 speech tokens for MiniCPM-o's token2wav (greedy tokens equal
   to openbmb's remote code). Not yet wired into chat speech output.

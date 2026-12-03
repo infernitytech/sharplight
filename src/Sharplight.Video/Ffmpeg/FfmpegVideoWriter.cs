@@ -115,7 +115,7 @@ internal sealed unsafe class FfmpegVideoWriter : IDisposable
         {
             cancellationToken.ThrowIfCancellationRequested();
             WriteAudioUntil(i);
-            ImageInput image = _clip.Frames[i];
+            RgbImage image = _clip.Frames[i];
             ReadOnlySpan<byte> rgb = padded is null ? image.Rgb.Span : Pad(image, padded);
             if (_palette is not null)
             {
@@ -434,7 +434,7 @@ internal sealed unsafe class FfmpegVideoWriter : IDisposable
     }
 
     /// <summary>Copies the image into the even-sized buffer, repeating the last column and row.</summary>
-    private byte[] Pad(ImageInput image, byte[] padded)
+    private byte[] Pad(RgbImage image, byte[] padded)
     {
         int sourceStride = image.Width * 3;
         int stride = _plan.Width * 3;

@@ -17,7 +17,7 @@ public sealed class VideoClipTests
     [Fact]
     public void RejectsFramesOfDifferentSizes()
     {
-        var frames = new[] { new ImageInput(2, 2, new byte[12]), new ImageInput(3, 2, new byte[18]) };
+        var frames = new[] { new RgbImage(2, 2, new byte[12]), new RgbImage(3, 2, new byte[18]) };
 
         Assert.Throws<ArgumentException>(() => new VideoClip(frames, 10));
     }
@@ -26,8 +26,8 @@ public sealed class VideoClipTests
     public void RejectsEmptyClipsBadFrameDataAndBadRates()
     {
         Assert.Throws<ArgumentException>(() => new VideoClip([], 10));
-        Assert.Throws<ArgumentException>(() => new VideoClip([new ImageInput(2, 2, new byte[5])], 10));
-        Assert.Throws<ArgumentOutOfRangeException>(() => new VideoClip([new ImageInput(1, 1, new byte[3])], 0));
-        Assert.Throws<ArgumentOutOfRangeException>(() => new VideoClip([new ImageInput(1, 1, new byte[3])], double.NaN));
+        Assert.Throws<ArgumentException>(() => new VideoClip([new RgbImage(2, 2, new byte[5])], 10));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new VideoClip([new RgbImage(1, 1, new byte[3])], 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new VideoClip([new RgbImage(1, 1, new byte[3])], double.NaN));
     }
 }

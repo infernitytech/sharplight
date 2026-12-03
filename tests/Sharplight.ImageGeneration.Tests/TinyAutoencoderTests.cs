@@ -196,7 +196,7 @@ public sealed class TinyAutoencoderTests
             PreviewInterval = 10,
         };
         ImageGenerationResult? result = null;
-        var previews = new List<ImageInput>();
+        var previews = new List<RgbImage>();
         await foreach (var update in generator.GenerateStreamingAsync(new ImageGenerationRequest { Prompt = index.GetProperty("prompt").GetString()! }, options,
             TestContext.Current.CancellationToken))
         {
@@ -207,7 +207,7 @@ public sealed class TinyAutoencoderTests
             }
         }
 
-        var expected = PlanarImage.FromPlanar(Env.ReadFloats(Path.Combine(reference, "image.f32")), size, size, 0f, 1f);
+        var expected = RgbImage.FromPlanar(Env.ReadFloats(Path.Combine(reference, "image.f32")), size, size, 0f, 1f);
         string output = Environment.GetEnvironmentVariable("SHARPLIGHT_SD_TEST_OUTPUT") ?? "";
         if (output.Length > 0)
         {

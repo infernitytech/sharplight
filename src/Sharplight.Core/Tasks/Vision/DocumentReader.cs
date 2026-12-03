@@ -13,7 +13,7 @@ public sealed class DocumentReader(IObjectDetector layout, ITextRecognizer recog
     /// <param name="page">The page, any size.</param>
     /// <param name="options">Settings, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Cancels the request between regions.</param>
-    public async Task<DocumentPage> ReadAsync(ImageInput page, DocumentReaderOptions? options = null, CancellationToken cancellationToken = default)
+    public async Task<DocumentPage> ReadAsync(RgbImage page, DocumentReaderOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(page);
         options ??= new DocumentReaderOptions();
@@ -39,7 +39,7 @@ public sealed class DocumentReader(IObjectDetector layout, ITextRecognizer recog
     }
 
     // The pixels of the box grown by the padding and clipped to the page; null for an empty box.
-    private static ImageInput? Crop(ImageInput page, BoundingBox box, int padding)
+    private static RgbImage? Crop(RgbImage page, BoundingBox box, int padding)
     {
         int x0 = Math.Max(0, (int)MathF.Floor(box.X1) - padding);
         int y0 = Math.Max(0, (int)MathF.Floor(box.Y1) - padding);
@@ -57,6 +57,6 @@ public sealed class DocumentReader(IObjectDetector layout, ITextRecognizer recog
             page.Rgb.Span.Slice(3 * ((y * page.Width) + x0), 3 * width).CopyTo(rgb.AsSpan(3 * (y - y0) * width, 3 * width));
         }
 
-        return new ImageInput(width, y1 - y0, rgb);
+        return new RgbImage(width, y1 - y0, rgb);
     }
 }

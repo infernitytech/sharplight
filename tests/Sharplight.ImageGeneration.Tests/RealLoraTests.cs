@@ -77,8 +77,8 @@ public sealed class RealLoraTests
         };
         var result = await generator.GenerateAsync(new ImageGenerationRequest { Prompt = index.GetProperty("prompt").GetString()! }, options,
             TestContext.Current.CancellationToken);
-        var expected = PlanarImage.FromPlanar(Tensor("image"), size, size, 0f, 1f);
-        var unadapted = PlanarImage.FromPlanar(Tensor("image_base"), size, size, 0f, 1f);
+        var expected = RgbImage.FromPlanar(Tensor("image"), size, size, 0f, 1f);
+        var unadapted = RgbImage.FromPlanar(Tensor("image_base"), size, size, 0f, 1f);
         string output = Environment.GetEnvironmentVariable("SHARPLIGHT_SD_TEST_OUTPUT") ?? "";
         if (output.Length > 0)
         {

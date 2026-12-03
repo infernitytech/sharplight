@@ -27,7 +27,7 @@ internal sealed class TextGenerator
         _settings = settings;
     }
 
-    public void Run(IReadOnlyList<ImageInput> images, TextWriter output, TextWriter log, CancellationToken cancellationToken)
+    public void Run(IReadOnlyList<RgbImage> images, TextWriter output, TextWriter log, CancellationToken cancellationToken)
     {
         if (_settings.DraftTokens > 0 && images.Count == 0)
         {
@@ -126,7 +126,7 @@ internal sealed class TextGenerator
         };
     }
 
-    private IEnumerable<GeneratedToken> StartGeneration(Generator generator, VisionEncoder? vision, IReadOnlyList<ImageInput> images, TextGenerationOptions options, TextWriter output)
+    private IEnumerable<GeneratedToken> StartGeneration(Generator generator, VisionEncoder? vision, IReadOnlyList<RgbImage> images, TextGenerationOptions options, TextWriter output)
     {
         if (images.Count > 0)
         {

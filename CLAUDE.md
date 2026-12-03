@@ -119,6 +119,9 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   `--audio-features` (also `sharplight-transcribe`) / serve key `audio-features`, Studio *Audio features* (speech recognizers only).
   A/B runs: `--toggle NAME=VALUE` (CLI and every bench tool, `bench/Shared/BenchToggles.cs`).
   Coordinators send their toggles to segment workers (#494); list a switch that describes one machine (paths, devices, limits) in `FeatureTogglesCodec`.
+- Catalog edits (#1008): the model tables of docs/compatible-models.md are generated from catalog/verified-models.json (row order =
+  entry order in the JSON, deterministic). After changing the catalog run `dotnet run --project tools/catalog/Sharplight.CatalogTool -c Release -- docs`
+  and commit the doc with it; `docs --check` and Hub.Tests `CompatibleModelsTablesAreGeneratedFromTheCatalog` fail on a stale doc.
 - This repository is mirrored PUBLICLY to github.com/infernitytech/sharplight — no secrets, tokens, personal data or
   internal hostnames in commits.
 - The enterprise server lives in the private sibling repository `sharplight-server` (same workspace); it consumes the

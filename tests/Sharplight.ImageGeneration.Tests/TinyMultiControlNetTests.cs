@@ -41,7 +41,7 @@ public sealed class TinyMultiControlNetTests
 
     private static float[] Tensor(string name) => Env.ReadFloats(Path.Combine(Reference, name + ".f32"));
 
-    private static ImageInput Control(string name) => PngCodec.Read(Path.Combine(Reference, name + ".png"));
+    private static RgbImage Control(string name) => PngCodec.Read(Path.Combine(Reference, name + ".png"));
 
     private static (JsonDocument Document, DeviceSlot Slot) Prepare(string device)
     {
@@ -96,10 +96,10 @@ public sealed class TinyMultiControlNetTests
         }, TestContext.Current.CancellationToken);
         Assert.Equal(width, result.Images[0].Width);
         Assert.Equal(height, result.Images[0].Height);
-        var expected = PlanarImage.FromPlanar(Tensor("image_" + run), width, height, 0f, 1f);
+        var expected = RgbImage.FromPlanar(Tensor("image_" + run), width, height, 0f, 1f);
         double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
         var others = new[] { "base", "single", "pair", "range" }.Where(other => other != run)
-            .Select(other => (other, Env.Psnr(result.Images[0].Rgb.AsArray(), PlanarImage.FromPlanar(Tensor("image_" + other), width, height, 0f, 1f).Rgb.AsArray())))
+            .Select(other => (other, Env.Psnr(result.Images[0].Rgb.AsArray(), RgbImage.FromPlanar(Tensor("image_" + other), width, height, 0f, 1f).Rgb.AsArray())))
             .ToList();
         TestContext.Current.SendDiagnosticMessage($"{label}: {psnr:F1} dB from diffusers; from the other references: "
             + string.Join(", ", others.Select(o => $"{o.other} {o.Item2:F1} dB")));

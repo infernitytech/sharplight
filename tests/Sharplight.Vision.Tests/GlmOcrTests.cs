@@ -111,7 +111,7 @@ public class GlmOcrTests
         Assert.Equal(reference.GetProperty("text").GetString()!.Trim(), plain.Text);
     }
 
-    private static void Check(string path, DeviceSlot slot, bool gpu, bool package, string expected, ImageInput image)
+    private static void Check(string path, DeviceSlot slot, bool gpu, bool package, string expected, RgbImage image)
     {
         using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [slot], ContextLength = 1024 }));
         using var vision = model.CreateVisionEncoder();

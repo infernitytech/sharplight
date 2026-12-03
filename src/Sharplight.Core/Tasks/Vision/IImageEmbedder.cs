@@ -19,7 +19,7 @@ public interface IImageEmbedder : ITaskClient
     /// <param name="image">The image, any size.</param>
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Cancels the request before it runs.</param>
-    public Task<ImageEmbeddingResult> EmbedImageAsync(ImageInput image, ImageEmbeddingOptions? options = null, CancellationToken cancellationToken = default);
+    public Task<ImageEmbeddingResult> EmbedImageAsync(RgbImage image, ImageEmbeddingOptions? options = null, CancellationToken cancellationToken = default);
 
     /// <summary>Embeds a text into the image embedding space.</summary>
     /// <param name="text">The text (a caption or a class prompt such as "a photo of a dog").</param>
@@ -34,6 +34,6 @@ public interface IImageEmbedder : ITaskClient
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Cancels the request before it runs.</param>
     /// <exception cref="NotSupportedException">The model has no text tower.</exception>
-    public Task<ImageClassificationResult> ClassifyZeroShotAsync(ImageInput image, IReadOnlyList<string> candidates, ImageClassificationOptions? options = null,
+    public Task<ImageClassificationResult> ClassifyZeroShotAsync(RgbImage image, IReadOnlyList<string> candidates, ImageClassificationOptions? options = null,
         CancellationToken cancellationToken = default);
 }

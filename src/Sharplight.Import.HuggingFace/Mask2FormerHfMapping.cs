@@ -10,7 +10,7 @@ namespace Sharplight.Import.HuggingFace;
 /// or on transformers' ResNet backbone, #790) → canonical <c>mask2former</c> (documented on <c>Mask2FormerAdapter</c>), run as a semantic segmenter. The
 /// cross-attention's packed <c>in_proj</c> is split into q / k / v rows; the Swin relative position indices and the loss weights are not read; the ResNet's
 /// batch norms are folded into its convolutions. The processor (a fixed square resize, 384 px in the released checkpoints) and the class names are stored
-/// as canonical metadata. Not supported: DiNAT backbones, ResNets that downsample in the first stage or use another activation than ReLU, absolute
+/// as canonical metadata. DiNAT backbones (#971) have no public Mask2Former checkpoint and are tested on random ones (<c>tools/make-tiny-mask2former-dinat.py</c>). Not supported: ResNets that downsample in the first stage or use another activation than ReLU, absolute
 /// position embeddings in the Swin, pre-norm decoders and input projections in the transformer module. Every checkpoint (semantic, instance, panoptic: config.json does not say which)
 /// gets the semantic graph and the per-query graph, so all three outputs work (<c>Sharplight.Vision.IUniversalSegmenter</c>).
 /// </summary>
@@ -29,15 +29,23 @@ internal sealed partial class Mask2FormerHfMapping : IHfArchitectureMapping
     public IEnumerable<string> Validate(HfConfig c)
     {
         if (c.Get("backbone_config") is not { ValueKind: JsonValueKind.Object } backbone
-            || !backbone.TryGetProperty("model_type", out var type) || type.GetString() is not ("swin" or "resnet"))
+            || !backbone.TryGetProperty("model_type", out var type) || type.GetString() is not ("swin" or "resnet" or "dinat"))
         {
-            yield return "mask2former: only Swin and ResNet backbones are supported.";
+            yield return "mask2former: only Swin, ResNet and DiNAT backbones are supported.";
             yield break;
         }
 
         if (type.GetString() == "resnet")
         {
             foreach (string problem in ValidateResNet(backbone))
+            {
+                yield return problem;
+            }
+        }
+
+        if (type.GetString() == "dinat")
+        {
+            foreach (string problem in ValidateDinat(backbone, "mask2former"))
             {
                 yield return problem;
             }
@@ -61,6 +69,21 @@ internal sealed partial class Mask2FormerHfMapping : IHfArchitectureMapping
         if ((c.GetInt("common_stride") ?? 4) != 4 || Ints(c, "feature_strides") is { } strides && !strides.SequenceEqual([4, 8, 16, 32]))
         {
             yield return "mask2former: only feature strides 4, 8, 16, 32 with a common stride of 4 are supported.";
+        }
+    }
+
+    /// <summary>The problems of a DiNAT <c>backbone_config</c> (Mask2Former and OneFormer).</summary>
+    internal static IEnumerable<string> ValidateDinat(JsonElement backbone, string owner)
+    {
+        foreach (string problem in DinatHfMapping.ValidateBackbone(backbone, owner))
+        {
+            yield return problem;
+        }
+
+        if (backbone.TryGetProperty("out_features", out var outputs) && outputs.ValueKind == JsonValueKind.Array
+            && !outputs.EnumerateArray().Select(v => v.GetString()).SequenceEqual(["stage1", "stage2", "stage3", "stage4"]))
+        {
+            yield return $"{owner}: the DiNAT backbone must return all four stages (out_features stage1..stage4).";
         }
     }
 
@@ -116,6 +139,11 @@ internal sealed partial class Mask2FormerHfMapping : IHfArchitectureMapping
             md[a + "backbone.bottleneck"] = !backbone.TryGetProperty("layer_type", out var layer) || layer.GetString() == "bottleneck";
             md[a + "backbone.stride_in_first_conv"] = backbone.TryGetProperty("downsample_in_bottleneck", out var inBottleneck) && inBottleneck.ValueKind == JsonValueKind.True;
         }
+        else if (IsDinat(c))
+        {
+            md[a + "backbone.type"] = "dinat";
+            DinatHfMapping.BackboneHyperParameters(backbone, a + "backbone.", "norm_eps", md);
+        }
         else
         {
             md[a + "backbone.embed_dim"] = backbone.GetProperty("embed_dim").GetInt32();
@@ -140,6 +168,7 @@ internal sealed partial class Mask2FormerHfMapping : IHfArchitectureMapping
     {
         var collector = new HfWeightCollector();
         bool resnet = IsResNet(c);
+        bool dinat = IsDinat(c);
         foreach (var (rawName, tensor) in tensors)
         {
             if (rawName.EndsWith(".relative_position_index", StringComparison.Ordinal) || rawName == "criterion.empty_weight")
@@ -170,7 +199,7 @@ internal sealed partial class Mask2FormerHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            string? canonical = Rename(rawName);
+            string? canonical = Rename(rawName, dinat);
             if (canonical is null)
             {
                 collector.AddUnmapped(rawName);
@@ -185,6 +214,14 @@ internal sealed partial class Mask2FormerHfMapping : IHfArchitectureMapping
     }
 
     private const string Backbone = "model.pixel_level_module.encoder.";
+
+    /// <summary>Whether the checkpoint's backbone is a DiNAT (<c>backbone_config.model_type</c> <c>dinat</c>).</summary>
+    internal static bool IsDinat(HfConfig c)
+        => c.Get("backbone_config") is { ValueKind: JsonValueKind.Object } backbone && backbone.TryGetProperty("model_type", out var type) && type.GetString() == "dinat";
+
+    /// <summary>The canonical name of a backbone weight (the part after <c>model.pixel_level_module.encoder.</c>) of a Swin or DiNAT backbone.</summary>
+    internal static string? BackboneName(string name, bool dinat)
+        => dinat ? DinatHfMapping.BackboneName(name) is { } n ? "backbone." + n : null : SwinName(name);
 
     private static bool IsResNet(HfConfig c)
         => c.Get("backbone_config") is { ValueKind: JsonValueKind.Object } backbone && backbone.TryGetProperty("model_type", out var type) && type.GetString() == "resnet";
@@ -227,7 +264,7 @@ internal sealed partial class Mask2FormerHfMapping : IHfArchitectureMapping
     private static int[]? Ints(HfConfig c, string key)
         => c.Get(key) is { ValueKind: JsonValueKind.Array } v ? [.. v.EnumerateArray().Select(x => x.GetInt32())] : null;
 
-    private static string? Rename(string name)
+    private static string? Rename(string name, bool dinat)
     {
         const string Swin = "model.pixel_level_module.encoder.";
         const string Pixel = "model.pixel_level_module.decoder.";
@@ -239,7 +276,7 @@ internal sealed partial class Mask2FormerHfMapping : IHfArchitectureMapping
 
         if (name.StartsWith(Swin, StringComparison.Ordinal))
         {
-            return SwinName(name[Swin.Length..]);
+            return BackboneName(name[Swin.Length..], dinat);
         }
 
         if (name.StartsWith(Pixel, StringComparison.Ordinal))

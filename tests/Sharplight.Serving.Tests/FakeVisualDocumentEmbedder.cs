@@ -25,7 +25,7 @@ internal sealed class FakeVisualDocumentEmbedder : IVisualDocumentEmbedder
     public Task<MultiVectorEmbeddingResult> EmbedAsync(IReadOnlyList<string> texts, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
         => _texts.EmbedAsync(texts, options, cancellationToken);
 
-    public Task<MultiVectorEmbeddingResult> EmbedImagesAsync(IReadOnlyList<ImageInput> images, CancellationToken cancellationToken = default)
+    public Task<MultiVectorEmbeddingResult> EmbedImagesAsync(IReadOnlyList<RgbImage> images, CancellationToken cancellationToken = default)
     {
         ImageCalls.Add(images.Count);
         return Task.FromResult(new MultiVectorEmbeddingResult([.. images.Select(Embed)], [.. images.Select(image => image.Height)]));
@@ -35,6 +35,6 @@ internal sealed class FakeVisualDocumentEmbedder : IVisualDocumentEmbedder
 
     public void Dispose() => _texts.Dispose();
 
-    private static MultiVectorEmbedding Embed(ImageInput image)
+    private static MultiVectorEmbedding Embed(RgbImage image)
         => new(Enumerable.Range(0, image.Height).SelectMany(y => new float[] { image.Width, image.Height, image.Rgb.Span[3 * image.Width * y], image.Rgb.Span[(3 * image.Width * y) + 1] }).ToArray(), 4);
 }

@@ -345,7 +345,7 @@ public sealed class TinyWanTests
         int frameValues = 3 * width * height;
         for (int f = 0; f < frames; f++)
         {
-            var reference = PlanarImage.FromPlanar(expected.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f);
+            var reference = RgbImage.FromPlanar(expected.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f);
             double psnr = Env.Psnr(result.Video.Frames[f].Rgb.AsArray(), reference.Rgb.AsArray());
             Assert.True(psnr > 40, $"{what}: frame {f} PSNR {psnr:F1} dB");
         }

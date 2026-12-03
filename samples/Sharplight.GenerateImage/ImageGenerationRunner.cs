@@ -121,7 +121,7 @@ internal sealed class ImageGenerationRunner(GenerateImageSettings settings)
         PreviewInterval = settings.PreviewInterval,
     };
 
-    private static Vision.ImageInput ReadImage(string path)
+    private static Vision.RgbImage ReadImage(string path)
     {
         if (!File.Exists(path))
         {

@@ -4,12 +4,18 @@ using Sharplight.Runtime;
 namespace Sharplight.Shaders.Lowering;
 
 /// <summary>A segment compiled for a device profile (the compile-only devices of the GPU providers): its kernels exist, nothing else; it cannot run.</summary>
-internal sealed class CompileOnlySegment(GraphSegment segment, int launches) : ICompiledSegment
+internal sealed class CompileOnlySegment(GraphSegment segment, KernelProgram program) : ICompiledSegment
 {
     public GraphSegment Segment { get; } = segment;
 
     /// <summary>Kernel launches of the lowered program (diagnostics).</summary>
-    public int Launches { get; } = launches;
+    public int Launches { get; } = program.Launches.Count;
+
+    /// <summary>
+    /// The buffers a device with this profile would allocate for the segment, in the program's order (diagnostics, #990): weights after
+    /// splitting, each state, the activation arena, inputs, outputs. Sizes only, so the program is not kept alive.
+    /// </summary>
+    public IReadOnlyList<CompiledBufferSize> Buffers { get; } = [.. program.Buffers.Select(b => new CompiledBufferSize(b.Kind, b.Name, b.Bytes))];
 
     public long DeviceMemoryBytes => 0;
 

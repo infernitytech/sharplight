@@ -6,11 +6,13 @@ namespace Sharplight.Architectures;
 
 /// <summary>
 /// The flow of MiniCPM-o 4.5's token2wav (Step-Audio2's <c>CausalMaskedDiffWithXvec</c>) as graphs of generic ops, run the way the reference streams:
-/// a chunk of speech tokens after a voice's prompt cache (the keys and values the prompt left in every attention layer, and the rows its causal
-/// convolutions saw last), here always as the last chunk (the lookahead is zero-padded).
+/// a chunk of speech tokens after a cache (the keys and values the voice's prompt and the earlier chunks left in every attention layer, and the rows
+/// the causal convolutions saw last). Each graph also outputs what the chunk adds to the cache (its keys | values, its last convolution rows), which
+/// <see cref="MiniCpmoToken2Wav"/> appends and trims between chunks.
 /// <list type="bullet">
 /// <item><see cref="EncodeGraph"/>: <c>UpsampleConformerEncoderV2.forward_chunk</c> plus the projections: token embedding, linear + LayerNorm + √d, the
-/// pre-lookahead convolutions (the cached two rows in front of the second), six conformer layers with Transformer-XL relative-position attention over
+/// pre-lookahead convolutions (over the chunk's tokens and the next chunk's first three, whose rows <see cref="LookaheadMaskInput"/> zeroes for the last
+/// chunk; the cached two rows in front of the second convolution), six conformer layers with Transformer-XL relative-position attention over
 /// the cached prompt keys and the chunk's, a nearest ×2 upsampling with a five-tap convolution over the four cached upsampled rows, a second embedding
 /// and four layers at the mel frame rate, the final LayerNorm and <c>encoder_proj</c>: <c>mu</c> [2T, 80]; and the speaker condition (the normalized
 /// x-vector through <c>spk_embed_affine_layer</c>).</item>
@@ -31,7 +33,7 @@ internal static class MiniCpmoToken2WavGraphs
     /// <summary>The estimator graph's name.</summary>
     public const string EstimateGraph = "t2w_estimate";
 
-    /// <summary>The chunk's speech tokens [<see cref="WellKnown.TokenSymbol"/>].</summary>
+    /// <summary>The chunk's speech tokens followed by the pre-lookahead tokens (the next chunk's first ones; anything for the last chunk) [T + lookahead].</summary>
     public const string TokensInput = "tokens";
 
     /// <summary>The cached prompt tokens (symbol of the token-rate cache rows).</summary>
@@ -49,16 +51,34 @@ internal static class MiniCpmoToken2WavGraphs
     /// <summary>The row distances of the frame-rate layers [2(2P + 2T) − 1, 1].</summary>
     public const string UpDistancesInput = "up_distances";
 
-    /// <summary>0 … T − 1 [T] (the chunk's rows of the token-rate attention output).</summary>
+    /// <summary>0 … T − 1 [T] (the chunk's rows of the embedded tokens and of the token-rate attention output).</summary>
     public const string RowsInput = "rows";
 
     /// <summary>0 … 2T − 1 [2T] (the chunk's rows of the frame-rate attention output).</summary>
     public const string UpRowsInput = "up_rows";
 
-    /// <summary>The prompt's last two pre-lookahead rows (after the first convolution and leaky ReLU) [2, 512].</summary>
+    /// <summary>1 for the chunk's rows and the pre-lookahead rows, 0 for the pre-lookahead rows of the last chunk (zero padding) [T + lookahead, 1].</summary>
+    public const string LookaheadMaskInput = "lookahead_mask";
+
+    /// <summary>T, T + 1 [2]: the rows of [cache, first convolution's output] that become the next pre-lookahead cache.</summary>
+    public const string LookaheadTailInput = "lookahead_tail";
+
+    /// <summary>2T … 2T + 3 [4]: the rows of [cache, upsampled rows] that become the next upsampling cache.</summary>
+    public const string UpsampleTailInput = "upsample_tail";
+
+    /// <summary>The next pre-lookahead cache [2, 512].</summary>
+    public const string LookaheadCacheOutput = "lookahead_cache_out";
+
+    /// <summary>The next upsampling cache [4, 512].</summary>
+    public const string UpsampleCacheOutput = "upsample_cache_out";
+
+    /// <summary>F, F + 1 [2]: the rows of [cache, convolution input] that become a block's next convolution cache.</summary>
+    public const string ConvTailInput = "conv_tail";
+
+    /// <summary>The cached last two rows of the pre-lookahead layer's first convolution (after its leaky ReLU) [2, 512].</summary>
     public const string LookaheadCacheInput = "lookahead_cache";
 
-    /// <summary>The prompt's last four upsampled rows (before the up-layer convolution) [4, 512].</summary>
+    /// <summary>The cached last four upsampled rows (before the up-layer convolution) [4, 512].</summary>
     public const string UpsampleCacheInput = "upsample_cache";
 
     /// <summary>The speaker x-vector [1, 192].</summary>
@@ -98,6 +118,18 @@ internal static class MiniCpmoToken2WavGraphs
     /// <param name="layer">The layer, 0 … token layers + frame layers − 1.</param>
     public static string LayerCacheInput(int layer) => $"layer_kv.{layer}";
 
+    /// <summary>The chunk's keys | values of a conformer layer [T or 2T, heads, 2 · head dim] (appended after the cached rows).</summary>
+    /// <param name="layer">The layer.</param>
+    public static string LayerCacheOutput(int layer) => $"layer_kv_out.{layer}";
+
+    /// <summary>The chunk's keys | values of an estimator block [F, heads, 2 · head dim] (put in front of the cached rows, as the reference does).</summary>
+    /// <param name="block">The block.</param>
+    public static string BlockCacheOutput(int block) => $"block_kv_out.{block}";
+
+    /// <summary>The next convolution rows of an estimator block [2, 2 · hidden].</summary>
+    /// <param name="block">The block.</param>
+    public static string BlockConvOutput(int block) => $"block_conv_out.{block}";
+
     /// <summary>The cached keys | values of an estimator block [C, heads, 2 · head dim].</summary>
     /// <param name="block">The block.</param>
     public static string BlockCacheInput(int block) => $"block_kv.{block}";
@@ -119,7 +151,10 @@ internal static class MiniCpmoToken2WavGraphs
         var one = Dim.Of(1);
         var keys = P + T;
         var upKeys = keys + keys;
-        var tokens = b.Input(TokensInput, InputRole.TokenIds, DataType.I32, new Shape(T));
+        var tokens = b.Input(TokensInput, InputRole.TokenIds, DataType.I32, new Shape(T + Dim.Of(lookahead)));
+        var lookaheadMask = b.Input(LookaheadMaskInput, InputRole.Other, DataType.F32, new Shape(T + Dim.Of(lookahead), 1));
+        var lookaheadTail = b.Input(LookaheadTailInput, InputRole.Other, DataType.I32, new Shape(2));
+        var upsampleTail = b.Input(UpsampleTailInput, InputRole.Other, DataType.I32, new Shape(4));
         var distances = b.Input(DistancesInput, InputRole.Positions, DataType.I32, new Shape(keys + keys - one, 1));
         var upDistances = b.Input(UpDistancesInput, InputRole.Other, DataType.I32, new Shape(upKeys + upKeys - one, 1));
         var rows = b.Input(RowsInput, InputRole.Other, DataType.I32, new Shape(T));
@@ -133,29 +168,33 @@ internal static class MiniCpmoToken2WavGraphs
             caches[i] = b.Input(LayerCacheInput(i), InputRole.Other, DataType.F32, new Shape(i < layers ? P : P + P, Heads, 2 * HeadDim));
         }
 
-        var x = b.Gather(b.Weight(Flow + "input_embedding.weight"), tokens, "t2w.token_embedding");
-        x = Embed(b, x, Flow + "encoder.embed.out");
+        var embedded = b.Gather(b.Weight(Flow + "input_embedding.weight"), tokens, "t2w.token_embedding");
+        embedded = b.Mul(Embed(b, embedded, Flow + "encoder.embed.out"), lookaheadMask);
+        var x = b.Gather(embedded, rows);
         var positions = PositionEmbeddings(b, distances, "t2w.positions");
 
-        // PreLookaheadLayer.forward_chunk of the last chunk: zero lookahead rows, the cached rows in front of the second convolution.
+        // PreLookaheadLayer.forward_chunk: the lookahead rows (zero for the last chunk) after the chunk's, the cached rows in front of the second convolution.
         string pre = Flow + "encoder.pre_lookahead_layer.";
-        var h = Conv(b, x, pre + "conv1", 0, lookahead);
-        h = b.Emit1("LeakyRelu", [h], Attributes.From(("alpha", 0.01f)));
-        h = Conv(b, b.Concat(0, lookaheadCache, h), pre + "conv2", 0, 0);
+        var h = Conv(b, embedded, pre + "conv1", 0, 0);
+        h = b.Concat(0, lookaheadCache, b.Emit1("LeakyRelu", [h], Attributes.From(("alpha", 0.01f))));
+        b.Output(LookaheadCacheOutput, b.Gather(h, lookaheadTail));
+        h = Conv(b, h, pre + "conv2", 0, 0);
         x = b.Add(h, x);
         for (int i = 0; i < layers; i++)
         {
-            x = Layer(b, x, caches[i], positions, rows, $"{Flow}encoder.encoders.{i}.");
+            x = Layer(b, x, caches[i], positions, rows, $"{Flow}encoder.encoders.{i}.", LayerCacheOutput(i));
         }
 
         // Upsample1D.forward_chunk: nearest ×2, the four cached upsampled rows in front, a five-tap convolution.
         x = b.Emit1("Interpolate1d", [x], Attributes.From(("mode", "nearest"), ("up", 2L), ("down", 1L)));
-        x = Conv(b, b.Concat(0, upsampleCache, x), Flow + "encoder.up_layer.conv", 0, 0);
+        x = b.Concat(0, upsampleCache, x);
+        b.Output(UpsampleCacheOutput, b.Gather(x, upsampleTail));
+        x = Conv(b, x, Flow + "encoder.up_layer.conv", 0, 0);
         x = Embed(b, x, Flow + "encoder.up_embed.out");
         var upPositions = PositionEmbeddings(b, upDistances, "t2w.up_positions");
         for (int i = 0; i < upLayers; i++)
         {
-            x = Layer(b, x, caches[layers + i], upPositions, upRows, $"{Flow}encoder.up_encoders.{i}.");
+            x = Layer(b, x, caches[layers + i], upPositions, upRows, $"{Flow}encoder.up_encoders.{i}.", LayerCacheOutput(layers + i));
         }
 
         x = Norm(b, x, Flow + "encoder.after_norm", 1e-5f);
@@ -181,6 +220,7 @@ internal static class MiniCpmoToken2WavGraphs
         var speaker = b.Input(ConditionSpeakerInput, InputRole.Other, DataType.F32, new Shape(1, MelBins));
         var cond = b.Input(CondInput, InputRole.Other, DataType.F32, new Shape(F, MelBins));
         var time = b.Input(TimeInput, InputRole.Other, DataType.F32, new Shape(1, 1));
+        var convTail = b.Input(ConvTailInput, InputRole.Other, DataType.I32, new Shape(2));
         string e = Flow + "decoder.estimator.";
 
         // TimestepEmbedder: [cos, sin] of t · 1000 · 10000^(−i/128), then Linear, SiLU, Linear.
@@ -202,7 +242,7 @@ internal static class MiniCpmoToken2WavGraphs
         {
             var cache = b.Input(BlockCacheInput(i), InputRole.Other, DataType.F32, new Shape(C, Heads, 2 * HeadDim));
             var conv = b.Input(BlockConvInput(i), InputRole.Other, DataType.F32, new Shape(2, 2 * Hidden));
-            x = Block(b, x, activated, cache, conv, $"{e}blocks.{i}.");
+            x = Block(b, x, activated, cache, conv, convTail, $"{e}blocks.{i}.", i);
         }
 
         var final = b.Linear(activated, e + "final_layer.adaLN_modulation.1.weight", e + "final_layer.adaLN_modulation.1.bias");
@@ -212,7 +252,7 @@ internal static class MiniCpmoToken2WavGraphs
     }
 
     // DiTBlock.forward_chunk: attention, convolution block, MLP, each modulated, gated and added.
-    private static Value Block(GraphBuilder b, Value x, Value activated, Value cache, Value conv, string p)
+    private static Value Block(GraphBuilder b, Value x, Value activated, Value cache, Value conv, Value convTail, string p, int index)
     {
         using var _ = b.Group(p.TrimEnd('.'));
         var modulation = b.Linear(activated, p + "adaLN_modulation.1.weight", p + "adaLN_modulation.1.bias");
@@ -222,6 +262,7 @@ internal static class MiniCpmoToken2WavGraphs
         var q = HeadNorm(b, b.Reshape(b.Linear(h, p + "attn.to_q.weight", p + "attn.to_q.bias"), 0, Heads, HeadDim), p + "attn.q_norm");
         var k = HeadNorm(b, b.Reshape(b.Linear(h, p + "attn.to_k.weight", p + "attn.to_k.bias"), 0, Heads, HeadDim), p + "attn.k_norm");
         var v = b.Reshape(b.Linear(h, p + "attn.to_v.weight", p + "attn.to_v.bias"), 0, Heads, HeadDim);
+        b.Output(BlockCacheOutput(index), b.Concat(2, k, v));
         k = b.Concat(0, k, b.Slice(cache, 2, 0, HeadDim));
         v = b.Concat(0, v, b.Slice(cache, 2, HeadDim, HeadDim));
         var attention = b.Emit1("Attention", [q, k, v], Attributes.From(("scale", 1f / MathF.Sqrt(HeadDim)), ("causal", false)), p + "attn");
@@ -229,9 +270,13 @@ internal static class MiniCpmoToken2WavGraphs
         x = b.Add(x, b.Mul(Chunk(2), attention));
 
         h = Modulate(b, b.Emit1("LayerNorm", [x], Attributes.From(("eps", 1e-6f))), Chunk(6), Chunk(7));
-        h = Conv(b, b.Concat(0, b.Slice(conv, 1, 0, Hidden), h), p + "conv.block.1", 0, 0);
+        h = b.Concat(0, b.Slice(conv, 1, 0, Hidden), h);
+        var tail = b.Gather(h, convTail);
+        h = Conv(b, h, p + "conv.block.1", 0, 0);
         h = b.Unary("Mish", Norm(b, h, p + "conv.block.3", 1e-5f));
-        h = Conv(b, b.Concat(0, b.Slice(conv, 1, Hidden, Hidden), h), p + "conv.block.6", 0, 0);
+        h = b.Concat(0, b.Slice(conv, 1, Hidden, Hidden), h);
+        b.Output(BlockConvOutput(index), b.Concat(1, tail, b.Gather(h, convTail)));
+        h = Conv(b, h, p + "conv.block.6", 0, 0);
         x = b.Add(x, b.Mul(Chunk(8), h));
 
         h = Modulate(b, b.Emit1("LayerNorm", [x], Attributes.From(("eps", 1e-6f))), Chunk(3), Chunk(4));
@@ -245,13 +290,14 @@ internal static class MiniCpmoToken2WavGraphs
     private static Value HeadNorm(GraphBuilder b, Value x, string module) => Norm(b, x, module, 1e-5f);
 
     // A conformer layer over the cached keys: pre-norm relative-position attention and a SiLU feed-forward block.
-    private static Value Layer(GraphBuilder b, Value x, Value cache, Value positions, Value rows, string p)
+    private static Value Layer(GraphBuilder b, Value x, Value cache, Value positions, Value rows, string p, string cacheOutput)
     {
         using var _ = b.Group(p.TrimEnd('.'));
         var h = Norm(b, x, p + "norm_mha", 1e-12f);
         var q = b.Reshape(b.Linear(h, p + "self_attn.linear_q.weight", p + "self_attn.linear_q.bias"), 0, Heads, HeadDim);
         var k = b.Reshape(b.Linear(h, p + "self_attn.linear_k.weight", p + "self_attn.linear_k.bias"), 0, Heads, HeadDim);
         var v = b.Reshape(b.Linear(h, p + "self_attn.linear_v.weight", p + "self_attn.linear_v.bias"), 0, Heads, HeadDim);
+        b.Output(cacheOutput, b.Concat(2, k, v));
         var cachedKeys = b.Slice(cache, 2, 0, HeadDim);
         k = b.Concat(0, cachedKeys, k);
         v = b.Concat(0, b.Slice(cache, 2, HeadDim, HeadDim), v);
