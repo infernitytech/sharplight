@@ -163,7 +163,7 @@ public sealed class SeedVr2Tests
         await foreach (var update in enhancer.EnhanceStreamingAsync(new VideoEnhancementRequest { Frames = frames, FramesPerSecond = 12 },
             new VideoEnhancementOptions { Width = 210, Height = 115, FramesPerBatch = 1, Seed = 3 }, token))
         {
-            if (update.Frames is { } done)
+            if (update.Preview?.Frames is { } done)
             {
                 batches.Add(done.Count);
             }
