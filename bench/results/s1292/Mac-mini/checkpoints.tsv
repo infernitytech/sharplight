@@ -5,8 +5,8 @@ e4b-w4a16	sharplight-metal	google/gemma-4-E4B-it-qat-w4a16-ct	-
 e4b-q8_0	sharplight-metal	unsloth/gemma-4-E4B-it-GGUF	gemma-4-E4B-it-Q8_0.gguf
 e4b-q8_0	llama-metal	unsloth/gemma-4-E4B-it-GGUF	gemma-4-E4B-it-Q8_0.gguf
 e4b-fp8	sharplight-metal	axteam/gemma-4-E4B-it-FP8-dynamic	-
-e4b-mlx-8bit	vllm-metal	lmstudio-community/gemma-4-E4B-it-MLX-8bit	-
 e4b-nvfp4	sharplight-metal	unsloth/gemma-4-E4B-it-NVFP4	-
 e4b-nvfp4-gguf	sharplight-metal	FreedomAISVR/Gemma-4-E4B-it-NVFP4-GGUF	gemma-4-E4B-it-NVFP4.gguf
 e4b-nvfp4-gguf	llama-metal	FreedomAISVR/Gemma-4-E4B-it-NVFP4-GGUF	gemma-4-E4B-it-NVFP4.gguf
 e4b-mlx-nvfp4	vllm-metal	mlx-community/gemma-4-e4b-it-nvfp4	-
+e4b-mlx-8bit	vllm-metal	lmstudio-community/gemma-4-E4B-it-MLX-8bit	-

@@ -4,9 +4,9 @@ e4b-mlx-4bit	vllm-metal	ok	4/4
 e4b-w4a16	sharplight-metal	ok	4/4	
 e4b-q8_0	sharplight-metal	ok	4/4	
 e4b-q8_0	llama-metal	ok	4/4	
-e4b-fp8	sharplight-metal	partial	2/4	Unhandled exception: System.InsufficientMemoryException: Model does not fit: needs 10.99 GiB, group 'layers.40' (0.09 GiB) has no room and no fallback device is configured.
-e4b-mlx-8bit	vllm-metal	fail	0/4	W1203 17:15:01.363000 32696 torch/distributed/elastic/multiprocessing/redirects.py:35] NOTE: Redirects are currently not supported in MacOs.
+e4b-fp8	sharplight-metal	partial	2/4	16K: killed by wired-guard.sh at 13.1 GB wired (11.2 GB of weights); 32K: Unhandled exception: System.InsufficientMemoryException: Model does not fit: needs 10.99 GiB, group 'layers.40' (0.09 GiB) has no room and no fallback device is configured.
 e4b-nvfp4	sharplight-metal	ok	4/4	
 e4b-nvfp4-gguf	sharplight-metal	ok	4/4	
 e4b-nvfp4-gguf	llama-metal	ok	4/4	
-e4b-mlx-nvfp4	vllm-metal	fail	0/4	W1203 17:41:41.725000 71569 torch/distributed/elastic/multiprocessing/redirects.py:35] NOTE: Redirects are currently not supported in MacOs.
+e4b-mlx-nvfp4	vllm-metal	ok	4/4	run at VLLM_GPU_UTIL=0.95 (0.90 leaves 1.74 of the 1.76 GiB its 32K KV cache needs)
+e4b-mlx-8bit	vllm-metal	partial	3/4	32K: the KV cache does not fit (1.76 GiB needed, 1.63 / 1.54 GiB available at gpu_memory_utilization 0.90 / 0.95; vllm-metal_e4b-mlx-8bit_32768-nofit.log)
