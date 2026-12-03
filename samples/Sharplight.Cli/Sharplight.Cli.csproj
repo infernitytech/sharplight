@@ -24,6 +24,8 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Sharplight.Samples.Common/Sharplight.Samples.Common.csproj" />
+    <!-- The bench, logits dump and greedy trace (the only CLI code with access to Core internals, #1198). -->
+    <ProjectReference Include="../Sharplight.Cli.Diagnostics/Sharplight.Cli.Diagnostics.csproj" />
     <ProjectReference Include="../Sharplight.Samples.Hub/Sharplight.Samples.Hub.csproj" />
     <ProjectReference Include="../../src/Sharplight.Core/Sharplight.Core.csproj" />
     <ProjectReference Include="../../src/Sharplight.Metal/Sharplight.Metal.csproj" />

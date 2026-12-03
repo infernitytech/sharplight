@@ -173,8 +173,15 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `POST /v1/systemone` (`DecisionApi`). Tests: Families.Tests `DecisionPromptTests` (token ids of the tiny models' reference prompts; the tiny
   models come from `tests/Sharplight.Families.Tests/tools/mk_tiny_{clef,vllm_decision2}.py` with the repos' `joint_schema_model.py` /
   `decision2/_vendor/dev2model` and the Qwen3.5-0.8B / Qwen3-0.6B tokenizers in `~/models/hf`, transformers 5.25: `~/venvs/diffusers` on the
-  Mac mini), Serving.Tests `DecisionApiTests`. Not calibrated yet: llama.cpp applies `decision.temperature.*` and Decision 2.0's
-  `decision.score_bias.*`, which the importers drop. Not `/v1/score`: vLLM uses that for
+  Mac mini), Serving.Tests `DecisionApiTests`. Calibration (#1203): GGUF `decision.temperature.*` / `decision.score_bias.<n>.<level>`
+  (`DecisionGgufCalibration`, clef and vllm-decision2) and Decision 2.0's `score_bias.json` (`HfDecisionPackage`) import as canonical
+  `span_head.temperature.<name>` / `span_head.score_bias.<n>` (float[n]); the adapters copy them to the properties `decision_temperature.<name>` /
+  `decision_score_bias.<n>` (so `.slm` keeps them), `SpanScorerClient` reads them into `DecisionCalibration` and `DecisionPrompts.Answer`
+  applies them as `server-decision.cpp` `format_answer` (bias, then temperature). Clef's converter writes no temperatures; the only shipped
+  calibration so far is Decision 2.0's score bias. The tiny vllm-decision2 GGUF (`~/models/gguf/tiny-random-vllm-decision2-f32.gguf`) is
+  llama.cpp's `convert_hf_to_gguf.py --outtype f32` of the tiny HF package (artifact `models/tiny-random-vllm-decision2-f32-issue-1203.gguf`). Tests: Core.Tests `DecisionCalibrationTests`,
+  Import.Gguf.Tests `DecisionGgufCalibrationTests`, `DecisionPromptTests` (HF, GGUF and `.slm`: softmax(reference scores + offsets)).
+  Not `/v1/score`: vLLM uses that for
   cross-encoder pairs. Structure errors (no question, a question without options) are checked before the scorer runs, with the
   association rule of `SpanScorerClient.Encode`. Tests: Serving.Tests `SpanScoringApiTests` (`FakeSpanScorer`).
   #833: catalog entries for the four v2.1 releases install the backbone's config.json + spm.model as a `besideVariantFolder` companion (sibling folder

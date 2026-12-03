@@ -4,8 +4,9 @@ namespace Sharplight.Import.Gguf;
 
 /// <summary>
 /// llama.cpp <c>vllm-decision2</c> (vllm-sr Decision 2.0): the Qwen3 decoder with the "endpoint" span scoring head (<c>decision.*</c> tensors →
-/// <c>span_head.*</c>, its LayerNorm epsilon from <c>attention.layer_norm_epsilon</c>), run through the score_spans graph. The per-question score
-/// biases (<c>decision.score_bias.*</c>) are calibration offsets the caller applies to the scores of score questions; they are not imported.
+/// <c>span_head.*</c>, its LayerNorm epsilon from <c>attention.layer_norm_epsilon</c>), run through the score_spans graph. The answer calibration
+/// (<c>decision.score_bias.*</c>, <c>decision.temperature.*</c>) becomes <c>span_head.score_bias.*</c> / <c>span_head.temperature.*</c>
+/// (<see cref="DecisionGgufCalibration"/>), applied by <c>Sharplight.Scoring.DecisionPrompts.Answer</c>.
 /// </summary>
 internal sealed class VllmDecision2GgufMapping : GgufDecoderFamilyMapping
 {
@@ -34,5 +35,6 @@ internal sealed class VllmDecision2GgufMapping : GgufDecoderFamilyMapping
     {
         md[CanonicalKeys.SpanHeadType] = "endpoint";
         md[CanonicalKeys.SpanHeadNormEps] = g.Float("attention.layer_norm_epsilon", 1e-5f);
+        DecisionGgufCalibration.Add(md, g);
     }
 }

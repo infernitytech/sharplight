@@ -1577,7 +1577,8 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #define FM_SS FM_BK
 #define FM_PS FM_BK
 // Elements of the output cooperative tensor per thread: on the M6 (8 SIMD-groups) BQ * roundup(N, 64) / 256 for N = KVD columns, 8 at
-// least (measured for BQ 32 / 64 and every N = 16 .. 512; the copies take min(FMT_CAP, get_capacity())).
+// least (measured for BQ 32 / 64 and every N = 16 .. 512; the copies take min(FMT_CAP, get_capacity()), and sl_fmt_cap_guard turns
+// elements past FMT_CAP into NaN, #913).
 #define FMT_CAP (FM_BQ * ((FM_KVD + 63) / 64 * 64) / FM_T)
 // Lanes per score row: at most 16 (#910). A whole SIMD-group per row of a 32-key tile doubled the passes of the row loop (and the live row
 // state: 4 rows per lane at 32 queries) and made 32-key tiles 1.2-2.4x slower than 16-key ones; with 16 lanes and K / V read from device
@@ -1726,6 +1727,15 @@ static inline void sl_fmt_qk_dd(device half* q, int qstride, int rows, device ha
     mm.run(tq, tk, c);
     c.store(ts);
 }
+// #913: the output cooperative tensor's capacity is a runtime intrinsic (not constexpr, so no static_assert), and FMT_CAP was measured on the
+// M6 only. Elements past CAP are not carried between tiles: should a chip report more, they get NaN instead of stale registers, so the
+// valid ones among them reach the output as NaN (sampling then throws InvalidLogitsException) instead of a silently wrong attention. On
+// the M6 the capacity never exceeds CAP and the loop runs no iteration.
+template <size_t CAP, typename C>
+static inline void sl_fmt_cap_guard(thread C& c)
+{
+    for (int i = int(CAP); i < int(c.get_capacity()); i++) c[i] = NAN;
+}
 // FMT_KVDEV: acc = diag(r) acc + p · v with the V tile read as f16 from the cache (dv columns, keys rows vstride apart); kv only carries KS
 template <size_t BQ, size_t PS, size_t KR, size_t KS, size_t NSG, size_t RPS, size_t CAP>
 static inline void sl_fmt_pv_vd(threadgroup metal::array<metal::array<half, PS>, BQ>& p, device half* v, int vstride, int keys, int dv,
@@ -1737,6 +1747,7 @@ static inline void sl_fmt_pv_vd(threadgroup metal::array<metal::array<half, PS>,
     auto c = mm.template get_destination_cooperative_tensor<decltype(tp), decltype(tv), float>();
     int n = metal::min(int(CAP), int(c.get_capacity()));
     for (int i = 0; i < n; i++) c[i] = c.is_valid_element(i) ? acc[i] * (&r[0][0])[c.get_multidimensional_index(i)[1]] : 0.0f;
+    sl_fmt_cap_guard<CAP>(c);
     mm.run(tp, tv, c);
     for (int i = 0; i < n; i++) acc[i] = c[i];
 }
@@ -1751,6 +1762,7 @@ static inline void sl_fmt_pv(threadgroup metal::array<metal::array<half, PS>, BQ
     auto c = mm.template get_destination_cooperative_tensor<decltype(tp), decltype(tv), float>();
     int n = metal::min(int(CAP), int(c.get_capacity()));
     for (int i = 0; i < n; i++) c[i] = c.is_valid_element(i) ? acc[i] * (&r[0][0])[c.get_multidimensional_index(i)[1]] : 0.0f;
+    sl_fmt_cap_guard<CAP>(c);
     mm.run(tp, tv, c);
     for (int i = 0; i < n; i++) acc[i] = c[i];
 }
@@ -1763,6 +1775,7 @@ static inline void sl_fmt_store(threadgroup metal::array<metal::array<half, PS>,
     auto c = mm.template get_destination_cooperative_tensor<sl_fmt::TH, sl_fmt::TH, float>();
     int n = metal::min(int(CAP), int(c.get_capacity()));
     for (int i = 0; i < n; i++) c[i] = c.is_valid_element(i) ? acc[i] * (&r[0][0])[c.get_multidimensional_index(i)[1]] : 0.0f;
+    sl_fmt_cap_guard<CAP>(c);
     auto to = metal::tensor(o, metal::dextents<int32_t, 2>(cols, rows), metal::array<int, 2>({1, stride}));
     c.store(to);
 }
