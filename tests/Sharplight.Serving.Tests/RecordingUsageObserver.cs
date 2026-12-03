@@ -3,7 +3,7 @@ using Sharplight.AspNetCore;
 namespace Sharplight.Serving.Tests;
 
 /// <summary>Keeps every usage report.</summary>
-public sealed class RecordingUsageObserver : ISharplightUsageObserver
+public sealed class RecordingUsageObserver : IUsageObserver
 {
     private readonly List<SharplightUsage> _usages = [];
 

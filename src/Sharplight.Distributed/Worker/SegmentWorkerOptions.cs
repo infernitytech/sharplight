@@ -6,14 +6,14 @@ namespace Sharplight.Distributed.Worker;
 /// <summary>Settings of a <see cref="SegmentWorker"/>: where it listens and the local devices its segments run on.</summary>
 public sealed class SegmentWorkerOptions
 {
-    /// <summary>Address to listen on, <c>host:port</c> (<c>0.0.0.0:7070</c> for every interface; port 0 picks a free one). Default <c>0.0.0.0:7070</c>.</summary>
-    public string Listen { get; set; } = "0.0.0.0:7070";
+    /// <summary>Address to listen on (<c>0.0.0.0</c> for every interface; port 0 picks a free one). Default <c>0.0.0.0:7070</c>.</summary>
+    public SegmentEndpoint Listen { get; set; } = new("0.0.0.0", 7070);
 
     /// <summary>
     /// Address neighbouring workers use to reach this one, when it differs from the address the coordinator connects to (NAT, a separate
     /// data network); null (default) uses the coordinator's.
     /// </summary>
-    public string? Advertise { get; set; }
+    public SegmentEndpoint? Advertise { get; set; }
 
     /// <summary>The worker's name in messages and status. Default: the machine name.</summary>
     public string Name { get; set; } = Environment.MachineName;

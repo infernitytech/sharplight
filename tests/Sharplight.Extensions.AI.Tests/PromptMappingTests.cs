@@ -23,7 +23,7 @@ public class PromptMappingTests
     [Fact]
     public void DefaultsComeFromClientOptions()
     {
-        var o = new SharplightChatClientOptions { DefaultMaxOutputTokens = 99, Sampling = new() { Temperature = 0.3f } };
+        var o = new SharplightChatClientOptions { DefaultMaxOutputTokens = 99, DefaultSampling = new() { Temperature = 0.3f } };
         var g = PromptBuilder.MapOptions(null, o);
         Assert.Equal(99, g.MaxTokens);
         Assert.Equal(0.3f, g.Sampling.Temperature);

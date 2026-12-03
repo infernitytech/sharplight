@@ -26,20 +26,20 @@ namespace Sharplight.AspNetCore;
 /// Responses are <c>{"object": "list", "model", "data": [{"index", ...}], "usage": {"prompt_tokens", "total_tokens"}}</c>. Classifiers are registered
 /// with <c>services.AddSharplightTextClassifier(...)</c> and its siblings, or come from the server's <c>ModelHost</c> (task kinds
 /// <c>text-classification</c>, <c>zero-shot-classification</c>, <c>token-classification</c>, <c>entity-extraction</c>) when <see cref="SharplightServerOptions.ServeHostModels"/> is on;
-/// <c>MapSharplightServer</c> maps the endpoints, or call <see cref="MapSharplightClassification"/> directly.
+/// <c>MapSharplightServer</c> maps the endpoints (<see cref="SharplightEndpointOptions.Classification"/>).
 /// </summary>
 /// <example>
 /// <code>
 /// builder.Services.AddTextClassifier(o => { o.ModelPath = "distilbert-sst2"; o.Devices = [slot]; });
 /// builder.Services.AddSharplightTextClassifier(provider.GetRequiredService&lt;ITextClassifier&gt;(), "sentiment");
 /// var app = builder.Build();
-/// app.MapSharplightClassification();
+/// app.MapSharplightServer();
 /// // POST /v1/classify {"model": "sentiment", "input": ["I loved it"]}
 /// // → {"object": "list", "model": "sentiment", "data": [{"index": 0, "labels": [{"label": "POSITIVE", "score": 0.99, "logit": 4.1, "index": 1}, ...]}],
 /// //    "usage": {"prompt_tokens": 5, "total_tokens": 5}}
 /// </code>
 /// </example>
-public static class ClassificationApi
+internal static class ClassificationApi
 {
     extension(IEndpointRouteBuilder routes)
     {
@@ -48,11 +48,11 @@ public static class ClassificationApi
         /// when the server serves its models (<see cref="SharplightServerOptions.ServeHostModels"/>); a route is skipped when it has neither.
         /// </summary>
         /// <returns>The route builder.</returns>
-        public IEndpointRouteBuilder MapSharplightClassification()
+        internal IEndpointRouteBuilder MapSharplightClassification()
         {
             ArgumentNullException.ThrowIfNull(routes);
             bool host = HostTaskModels.Enabled(routes.ServiceProvider);
-            var models = routes.ServiceProvider.GetService<ClassificationModels>() ?? new ClassificationModels();
+            var models = routes.ServiceProvider.GetService<ClassificationApiOptions>() ?? new ClassificationApiOptions();
             if (host || models.TextClassifiers.Count > 0)
             {
                 routes.MapPost("/v1/classify", http => Handle(http, () => Classify(http, models)));
@@ -100,7 +100,7 @@ public static class ClassificationApi
 
     // ---- /v1/classify -------------------------------------------------------------------------------------------------
 
-    private static async Task Classify(HttpContext http, ClassificationModels models)
+    private static async Task Classify(HttpContext http, ClassificationApiOptions models)
     {
         using var document = await HttpJson.ReadBodyAsync(http, models.MaxRequestBodyBytes);
         var body = RequireObject(document);
@@ -142,7 +142,7 @@ public static class ClassificationApi
 
     // ---- /v1/classify/zero-shot ---------------------------------------------------------------------------------------
 
-    private static async Task ClassifyZeroShot(HttpContext http, ClassificationModels models)
+    private static async Task ClassifyZeroShot(HttpContext http, ClassificationApiOptions models)
     {
         using var document = await HttpJson.ReadBodyAsync(http, models.MaxRequestBodyBytes);
         var body = RequireObject(document);
@@ -225,7 +225,7 @@ public static class ClassificationApi
 
     // ---- /v1/classify/tokens ------------------------------------------------------------------------------------------
 
-    private static async Task ClassifyTokens(HttpContext http, ClassificationModels models)
+    private static async Task ClassifyTokens(HttpContext http, ClassificationApiOptions models)
     {
         using var document = await HttpJson.ReadBodyAsync(http, models.MaxRequestBodyBytes);
         var body = RequireObject(document);
@@ -275,7 +275,7 @@ public static class ClassificationApi
 
     // ---- /v1/classify/entities -----------------------------------------------------------------------------------------
 
-    private static async Task ExtractEntities(HttpContext http, ClassificationModels models)
+    private static async Task ExtractEntities(HttpContext http, ClassificationApiOptions models)
     {
         using var document = await HttpJson.ReadBodyAsync(http, models.MaxRequestBodyBytes);
         var body = RequireObject(document);

@@ -79,7 +79,7 @@ internal static class ChatAudioOutput
     /// <exception cref="ApiException">No synthesizer is named or registered (400), or the named one does not exist (404).</exception>
     public static async Task<Speaker> AcquireAsync(HttpContext http, SharplightServerContext ctx, Request request)
     {
-        var models = http.RequestServices.GetService<AudioModels>() ?? new AudioModels();
+        var models = http.RequestServices.GetService<AudioApiOptions>() ?? new AudioApiOptions();
         string? name = request.Model ?? ctx.Options.ChatSpeechModel;
         if (name is null && models.Synthesizers.Count == 0)
         {

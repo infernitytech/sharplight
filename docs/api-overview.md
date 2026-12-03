@@ -22,7 +22,7 @@ call `services.AddSharplight()`.
 | `Sharplight` | One registration entry point that wires up everything above | `services.AddSharplight()`, `SharplightDefaults.CreateServiceProvider()` |
 | `Sharplight.Hosting` | Model hosting for servers and apps: a `ModelHost` from options or JSON (chat, embedding, reranker and task models on shared devices), placement, fit planning, status for health checks and cluster coordinators ([hosting.md](hosting.md)) | `IModelHostManager`, `ModelHostingOptions`, `HostedModelOptions`, `ModelHostingJson`, `HostStatus`, `FitPlanner`, `services.AddSharplightHosting()` |
 | `Sharplight.Distributed` | Multi-node pipeline parallel inference ([multinode.md](multinode.md)): the remote execution provider whose devices are segment workers on other machines, the worker, the TCP transport (mutual TLS optional) | `RemoteProvider`, `RemoteComputeDevice`, `RemoteSegmentOptions`, `SegmentWorker`, `TcpSegmentTransport`, `services.AddRemoteSegments()` |
-| `Sharplight.AspNetCore` | OpenAI- and Anthropic-compatible HTTP endpoints for ASP.NET Core | `AddSharplightServer`, `UseSharplightServer`, `MapSharplightServer`, `AddSharplightEmbeddings`, `AddSharplightReranker`, `AddSharplightSpeechRecognizer` |
+| `Sharplight.AspNetCore` | OpenAI- and Anthropic-compatible HTTP endpoints for ASP.NET Core | `AddSharplightServer`, `UseSharplightServer`, `MapSharplightServer`, `AddSharplightTextEmbedder`, `AddSharplightTextReranker`, `AddSharplightSpeechRecognizer` |
 | `Sharplight.Hub` | Search and pull Hugging Face models into a local store ([model-hub.md](model-hub.md)) | `HubClient`, `ModelPuller`, `ModelStore` |
 | `Sharplight.Extensions.AI` | `Microsoft.Extensions.AI` adapters | `SharplightChatClient`, `SharplightEmbeddingGenerator`, `SharplightSpeechToTextClient`, `SharplightTextToSpeechClient`, `SharplightImageGenerator` |
 
@@ -62,9 +62,9 @@ they need no extra `using`):
 | `Sharplight` | `AddSharplightProviders()` | Metal, Vulkan, CPU (in that order) |
 | `Sharplight` | `AddSharplight(o => ...)` | all of the above: `AddSharplightStorage()`, `AddSharplightImporters()`, `AddSharplightArchitectures()`, `AddVideoEnhancementArchitectures()`, the Metal / Vulkan / CPU providers, `AddSharplightTasks()`, `AddSharplightAudio()`, `AddSharplightVideo()`. `SharplightOptions` turns parts off (`Metal`, `Vulkan`, `Audio`, `Video`, `VideoEnhancement`; all on by default). CUDA: reference `Sharplight.Cuda` and call `AddCudaProvider()` |
 | `Sharplight.Extensions.AI` | `AddSharplightChatClient(o => ...)` (`LlmLoadOptions` named `TaskLoadOptions.NameFor<IChatClient>(key)`), `AddSharplightEmbeddingGenerator(o => ...)`, `AddSharplightSpeechToTextClient()`, ... | Microsoft.Extensions.AI adapters |
-| `Sharplight.Distributed` | `AddRemoteSegments(o => ...)` | the `RemoteDevicePool` (segment workers as devices, reconnected after a failure) and `RemoteSegmentOptions` (transport and TLS, heartbeats, timeouts, weight verification); the remote provider stays out of the execution provider catalog |
+| `Sharplight.Distributed` | `AddSharplightRemoteSegments(o => ...)` | the `RemoteDevicePool` (segment workers as devices, reconnected after a failure) and `RemoteSegmentOptions` (transport and TLS, heartbeats, timeouts, weight verification); the remote provider stays out of the execution provider catalog |
 | `Sharplight.Hosting` | `AddSharplightHosting(o => ...)`, `AddSharplightHosting("hosting.json")` | the `IModelHostManager` and its `ModelHost`, the `DeviceInventory`, the placement policy, the chat / embedding / reranker / task loader factories and the startup loader ([hosting.md](hosting.md)) |
-| `Sharplight.AspNetCore` | `AddSharplightServer(host, o => ...)`, `AddSharplightServer(o => ...)` (the container's `ModelHost`), `AddSharplightEmbeddings`, `AddSharplightReranker` | the HTTP server (then `app.UseSharplightServer()`, `app.MapSharplightServer()`) |
+| `Sharplight.AspNetCore` | `AddSharplightServer(host, o => ...)`, `AddSharplightServer(o => ...)` (the container's `ModelHost`), `AddSharplightTextEmbedder`, `AddSharplightTextReranker` | the HTTP server (then `app.UseSharplightServer()`, `app.MapSharplightServer()`) |
 
 ## Video encoding
 
@@ -634,10 +634,10 @@ using var model = TaskModel.Load(loader, new TaskLoadOptions
 - Classifier-free guidance with SDXL: without a negative prompt the unconditional row is all zeros (the model's
   `force_zeros_for_empty_prompt`); an explicit `NegativePrompt = ""` encodes the empty prompt.
 - `sharplight-generate-image` (samples/Sharplight.GenerateImage) is a command-line front end for all of this.
-- HTTP: `services.AddSharplightImageGeneration(name: "sd15")` serves the container's `IImageGenerator` on the OpenAI-compatible
+- HTTP: `services.AddSharplightImageGenerator(name: "sd15")` serves the container's `IImageGenerator` on the OpenAI-compatible
   `POST /v1/images/generations` (`prompt`, `n`, `size`, `response_format: "b64_json"` with PNG data, plus the extensions
-  `negative_prompt`, `steps`, `guidance_scale`, `seed` and `sampler`); `MapSharplight()` maps it when a generator is registered,
-  `MapSharplightImages()` maps it alone. Requests to one generator run one at a time.
+  `negative_prompt`, `steps`, `guidance_scale`, `seed` and `sampler`); `MapSharplightServer()` maps it when a generator is registered
+  (`SharplightEndpointOptions.Images`). Requests to one generator run one at a time.
 
 ### Video generation
 
@@ -720,11 +720,11 @@ HTTP: `POST /v1/timeseries/forecast` (Sharplight.AspNetCore `TimeSeriesApi`; no 
 lets Moirai 1.x pick the patch size by validation loss, `TimeSeriesForecastOptions.AutoPatchSize`) and returns
 `{ "object": "timeseries.forecast", "model", "horizon", "quantile_levels", "forecasts": [{ "index", "mean", "quantiles": [per level, every step] }], "usage": { "series", "observations" } }`.
 The series go through `ForecastBatchAsync`; with `covariates` (`[{ "name", "history", "future" }]`) or `"joint": true` they are the targets of one
-`TimeSeriesForecastRequest`. Register forecasters with `services.AddSharplightTimeSeriesForecaster(forecaster, name)` (limits in `TimeSeriesModels`), or serve the
+`TimeSeriesForecastRequest`. Register forecasters with `services.AddSharplightTimeSeriesForecaster(forecaster, name)` (limits in `TimeSeriesApiOptions`), or serve the
 host's task models (`SharplightServerOptions.ServeHostModels`; `sharplight serve --model bolt=PATH,task=time-series` turns it on; with a per-request resolver
 whose context has aliases, `SharplightRequestContext.Models`, the `model` field is an alias of a host model and other names are not served, as for every
 host task model endpoint); `MapSharplightServer()` maps the
-endpoint (`SharplightEndpointOptions.TimeSeries`), `MapSharplightTimeSeries()` maps it alone.
+endpoint (`SharplightEndpointOptions.TimeSeries`).
 
 ```csharp
 using var forecaster = provider.GetRequiredService<TaskClientProvider>().Create<ITimeSeriesForecaster>(model);
@@ -1035,7 +1035,7 @@ var chat = lease.As<ChatModelInstance>().Service;
 
 `Sharplight.AspNetCore` maps OpenAI-compatible (`/v1/chat/completions`, `/v1/completions`, `/v1/models`) and Anthropic-compatible
 (`/v1/messages`, `/v1/messages/count_tokens`) endpoints, `/v1/embeddings` and `/v1/rerank` for registered retrieval models, `/v1/audio/transcriptions` and `/v1/audio/translations` for
-registered speech recognizers (`services.AddSharplightSpeechRecognizer("whisper-1")` serves the container's `ISpeechRecognizer`; multipart
+registered speech recognizers (`services.AddSharplightSpeechRecognizer(name: "whisper-1")` serves the container's `ISpeechRecognizer`; multipart
 upload of any format the registered `IAudioFileDecoder` reads (`AddSharplightServer` registers the WAV one), `json`, `text`, `srt`, `vtt` and `verbose_json` responses (its `tokens` array is always empty); `timestamp_granularities[]=word` adds `words` to `verbose_json`, and
 `temperature` 0 (the default) decodes greedily with the temperature fallback, as OpenAI documents it),
 `/health` (summary), `/health/live` and `/health/ready` (probes; ready answers 200 only while a model is resident, 503 while draining, loading or with every model unloaded; all three answer 503
@@ -1075,9 +1075,9 @@ on `/v1/messages`, `output_format` and `metadata.user_id`. A full queue answers 
   Times are seconds from the stream's first sample; `received` is the audio received when the update was made (latency = `received` − `end`).
   The event names are our own (`transcript.partial` / `.final`), since OpenAI's Realtime transcription deltas only append while partial text
   here is replaced. A recognizer runs one live transcription at a time: a connection waits for a free one up to
-  `AudioModels.LiveTranscriptionQueueTimeout` (default 30 s), then gets 429 `model_busy`; uploads are not gated (the recognizer queues them
+  `AudioApiOptions.LiveTranscriptionQueueTimeout` (default 30 s), then gets 429 `model_busy`; uploads are not gated (the recognizer queues them
   between passes). A hosted `speech-recognition` model has `slots` recognizers (default 1; docs/hosting.md), so it runs that many live
-  transcriptions at once, and uploads go to its least busy recognizer. `AudioModels.MaxLiveTranscriptionDuration` ends long sessions' input. Closing the socket before `input_audio_buffer.end`
+  transcriptions at once, and uploads go to its least busy recognizer. `AudioApiOptions.MaxLiveTranscriptionDuration` ends long sessions' input. Closing the socket before `input_audio_buffer.end`
   abandons the session. Authentication, the `sharplight-realtime` / `sharplight-insecure-api-key.<key>` subprotocols, back-pressure and
   `app.UseWebSockets()` work as on the conversation WebSocket below; the usage record's API name is `openai.audio.transcriptions` for both forms.
 
@@ -1086,7 +1086,7 @@ on `/v1/messages`, `output_format` and `metadata.user_id`. A full queue answers 
 `/v1/audio/conversation` (#876) serves `speech-to-speech` models (`ISpeechConversation`, Moshi): registered ones
 (`services.AddSharplightSpeechConversation(conversation, "moshi")`) and, with `ServeHostModels`, the host's (`task` models with `task`
 `speech-to-speech`; `slots` = concurrent conversations, [hosting.md](hosting.md)). A client runs one conversation at a time; a request waits for a free
-one up to `AudioModels.ConversationQueueTimeout` (default 30 s), then gets 429 `model_busy` with `Retry-After`.
+one up to `AudioApiOptions.ConversationQueueTimeout` (default 30 s), then gets 429 `model_busy` with `Retry-After`.
 
 - `POST` (multipart, like `/v1/audio/transcriptions`): `file` (any format the registered decoder reads, any rate / channels), `model`, `response_format` `json` (default:
   `{"text", "words": [{"text", "start"}], "duration", "sample_rate", "audio": <base64 WAV>}`) or `wav` (the reply alone), and the settings
@@ -1110,7 +1110,7 @@ one up to `AudioModels.ConversationQueueTimeout` (default 30 s), then gets 429 `
   | server → client | `{"type": "error", "error": {"type", "message", "code"}}` | an invalid client event (the conversation goes on) or a failure (then close 1011) |
 
   Closing the socket before `input_audio_buffer.end` abandons the conversation. Input is read only as fast as the model consumes it (32 buffers queued,
-  then the server stops reading the socket), so a client that sends faster than real time is slowed by TCP. `AudioModels.MaxConversationDuration`
+  then the server stops reading the socket), so a client that sends faster than real time is slowed by TCP. `AudioApiOptions.MaxConversationDuration`
   ends the input of long conversations. Browsers cannot set headers on a WebSocket: they offer the subprotocols `sharplight-realtime` (selected by the
   server) and `sharplight-insecure-api-key.<key>` (read as the API key), as with OpenAI's Realtime API. The WebSocket needs `app.UseWebSockets()`
   (`UseSharplightServer` adds it); it opens over HTTP/1.1 (`GET` upgrade) and over HTTP/2 (RFC 8441 extended `CONNECT`, which Kestrel offers over TLS and
@@ -1159,20 +1159,34 @@ model's distribution. The output parser drops the fence, so `content` is the JSO
 
 ```csharp
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddSharplightServer(host, o =>               // a ModelHost; or pass a ModelService for a single model
+builder.Services.AddSharplightServer(host, o =>               // a ModelHost the application owns (or none: the container's)
 {
     o.ApiKeys.Add("secret");
     o.DefaultSampling = new SamplingOptions { Temperature = 0.7f, TopP = 0.95f };
 });
 
 var app = builder.Build();
-app.UseSharplightServer();      // CORS, API keys, error mapping; call before the Map* methods
-app.MapSharplightServer();      // everything the options enable
+app.UseSharplightServer();                          // CORS, API keys, error mapping; call before MapSharplightServer
+app.MapSharplightServer(o => o.Anthropic = false);   // every API the endpoint options switch on
 app.Run();
 ```
 
-`SharplightServerOptions` switches the APIs on and off, sets keys, CORS origins, request limits and timeouts, and decides
-whether an unknown `model` falls back to the default one. Existing OpenAI / Anthropic clients only change their base URL.
+`SharplightServerOptions` sets keys, CORS origins, request limits and timeouts, default sampling, which host models are served
+(`ModelFilter`, `ServeHostModels`) and whether an unknown `model` falls back to the default one. Which APIs are mapped is decided per
+`MapSharplightServer` call by `SharplightEndpointOptions`, plain flags that are all on by default: `OpenAi`, `Anthropic`, `Retrieval`,
+`Audio`, `Images`, `TimeSeries`, `Classification`, `Operations` (`/health*`), `Metrics` (`/metrics`) and `Admin`. A single
+`ModelService` is served by adopting it into a host (`host.Adopt(service.ModelName, ChatModelInstance.Wrap(service))`, with
+`UnknownModelFallsBackToDefault` for clients that send arbitrary model names). Existing OpenAI / Anthropic clients only change their base URL.
+
+Task models the application created itself are registered next to the server with one method per client interface, named after it:
+`AddSharplightTextEmbedder`, `AddSharplightSparseEmbedder`, `AddSharplightMultiVectorEmbedder`, `AddSharplightTextReranker`,
+`AddSharplightTextClassifier`, `AddSharplightZeroShotTextClassifier`, `AddSharplightTokenClassifier`, `AddSharplightEntityExtractor`,
+`AddSharplightSpeechRecognizer`, `AddSharplightSpeechSynthesizer`, `AddSharplightSpeechConversation`, `AddSharplightImageGenerator` and
+`AddSharplightTimeSeriesForecaster`, each `(client, name, configure)`: the name defaults to the client's model name, and the speech
+recognizer, image generator and forecaster also take `null` for the container's client (e.g. from `services.AddSpeechRecognizer(...)`,
+served as `default` unless named). `configure` adjusts the endpoints' limits and default models: `AudioApiOptions`, `ImageApiOptions`,
+`RetrievalApiOptions`, `ClassificationApiOptions`, `TimeSeriesApiOptions` (also registrable as a container instance before any model,
+e.g. for a server whose task models all come from the host).
 
 With Sharplight.Hosting, `services.AddSharplightHosting(...)` plus `services.AddSharplightServer(o => ...)` serves the container's
 `ModelHost` (chat models, and embedding / reranker models of the host on `/v1/embeddings` and `/v1/rerank`, ColBERT also on
@@ -1279,8 +1293,8 @@ var r = await splade.EmbedAsync(["capital of France", "Paris is the capital of F
 float score = r.Vectors[0].Dot(r.Vectors[1]);
 ```
 
-Over HTTP (#222) both kinds go through `/v1/embeddings` (register them with `services.AddSharplightSparseEmbeddings(splade)` /
-`AddSharplightMultiVectorEmbeddings(colbert)`, or host them as `embedding` models: Sharplight.Hosting gives a model without a `task` the
+Over HTTP (#222) both kinds go through `/v1/embeddings` (register them with `services.AddSharplightSparseEmbedder(splade)` /
+`AddSharplightMultiVectorEmbedder(colbert)`, or host them as `embedding` models: Sharplight.Hosting gives a model without a `task` the
 client of what it is). The response keeps OpenAI's envelope (`object: list`, `data[i].index`, `usage`); only `embedding` changes shape:
 
 | Model | `embedding` | Request fields |
@@ -1295,10 +1309,10 @@ tensor, Elasticsearch / OpenSearch `rank_features` with `return_tokens`. A dedic
 and a sparse request to a dense model (`encoding_format: "sparse"`) or the reverse is a 400. `POST /v1/multi-vector` is Jina's
 multi-vector API (`embedding_type`, `input_type`; items `{"object": "embeddings", "embeddings": [[...]]}`) and serves multi-vector models
 only. Image items (#528; Jina's shape) are documents (`input_type` `query` with an image is a 400), are never fetched from URLs, and are
-decoded by Sharplight.ImageCodecs (PNG, JPEG, WebP, TIFF, BMP, GIF...) within `RetrievalModels.MaxImageInputs` (256 per request) and
+decoded by Sharplight.ImageCodecs (PNG, JPEG, WebP, TIFF, BMP, GIF...) within `RetrievalApiOptions.MaxImageInputs` (256 per request) and
 `MaxImagePixels` (64 Mi per image; larger groups are embedded in parts); every other model answers them with a 400.
 Token-id inputs are refused for both kinds. A ColBERT model reranks on `/v1/rerank` (MaxSim) when it is registered with
-`AddSharplightReranker` (the client is an `ITextReranker`) or hosted as a `reranker` model.
+`AddSharplightTextReranker` (the client is an `ITextReranker`) or hosted as a `reranker` model.
 
 Text, zero-shot and token classification have routes of their own (Sharplight.AspNetCore `ClassificationApi`; there is no OpenAI convention, so
 the names follow the transformers pipelines and the envelope is the embeddings one: `{"object": "list", "model", "data": [{"index", ...}],
@@ -1315,11 +1329,11 @@ the names follow the transformers pipelines and the envelope is the embeddings o
 (an unknown `function_to_apply` or `aggregation_strategy`, a `top_k` below 1, `text_pair` of another length than `input`, a
 `hypothesis_template` without `{}`, no `candidate_labels`) are 400 errors with the field as `param`, as are inputs over the model's length
 when `truncate` is false. Register classifiers with `services.AddSharplightTextClassifier(classifier, name)`,
-`AddSharplightZeroShotTextClassifier`, `AddSharplightTokenClassifier` and `AddSharplightEntityExtractor` (limits in `ClassificationModels`), or serve the host's `task`
+`AddSharplightZeroShotTextClassifier`, `AddSharplightTokenClassifier` and `AddSharplightEntityExtractor` (limits in `ClassificationApiOptions`), or serve the host's `task`
 models of kind `text-classification`, `zero-shot-classification`, `token-classification` and `entity-extraction` (`SharplightServerOptions.ServeHostModels`;
 they load with `TextEmbeddingLoadDefaults` like the retrieval kinds and stay `Task` models). A model of another kind than the route's is a
 404, an unknown name too unless exactly one classifier of the route's kind is registered (it answers to any name). `MapSharplightServer` maps
-the three routes (`SharplightEndpointOptions.Classification`), `MapSharplightClassification()` maps them alone.
+the routes (`SharplightEndpointOptions.Classification`).
 
 Language models describe themselves as `text-generation`; the embedding and reranking factories serve them too when they carry an
 `embed` / `classify` graph, so `TaskClientProvider.Create<ITextEmbedder>(model)` works on any such `TaskModel`. The server and the
@@ -1333,7 +1347,7 @@ images are `DataContent`. `SharplightEmbeddingGenerator` implements `IEmbeddingG
 
 ```csharp
 var services = new ServiceCollection().AddSharplight();
-services.AddSharplightChatClient(o => { o.ModelPath = "qwen3-4b-q4_k_m.gguf"; o.Devices = [slot]; }, client => client.EnableThinking = false)
+services.AddSharplightChatClient(o => { o.ModelPath = "qwen3-4b-q4_k_m.gguf"; o.Devices = [slot]; }, client => client.DefaultReasoning = ChatReasoning.Off)
     .UseFunctionInvocation();
 services.AddSharplightEmbeddingGenerator(o => { o.ModelPath = "bge-small-en-v1.5"; o.Devices = [slot]; });
 
@@ -1343,8 +1357,17 @@ var answer = await chat.GetResponseAsync("Why is the sky blue?");
 Console.WriteLine(answer.Text);
 ```
 
-The default backend runs one generation at a time. To let many concurrent callers share a model, implement
-`ITextGenerationBackend` over an `InferenceEngine` and pass it to the `SharplightChatClient` constructor. See also
+`ServingChatClient` is the `IChatClient` over the batched serving engine (a `ModelService`, e.g. a chat model of a `ModelHost`): calls share
+the model with every other request, queued per tenant and isolated in the prefix cache per partition. Both clients take options of the same
+shape, classes with settable properties and the same names for the same things: `ModelId`, `DefaultMaxOutputTokens`, `DefaultSampling`
+(`SamplingOptions`), `DefaultReasoning` (`ChatReasoning`; per call `ChatOptions.Reasoning`) and `ResponseFormatHint`; the serving client adds
+`Tenant`, `CachePartition`, `CacheSalt`, `Priority`, `DefaultSystemPrompt` and `Timeout`, the session client `ToolCallParsers`, `ImageDecoder`
+and `TemplateVariables`. A custom `IToolCallParser` names its own block markers (`StartMarker` / `EndMarker`); without a parser list the
+client picks the built-in parsers by chat template (Gemma 4, else Hermes / Qwen3 JSON and Qwen3.5 XML).
+
+The default backend of `SharplightChatClient` runs one generation at a time. To let many concurrent callers share a model, implement
+`ITextGenerationBackend` (`GenerateAsync(TextGenerationBackendRequest, TextGenerationBackendResult, ...)`) and pass it to the
+`SharplightChatClient` constructor (`ownsModel` disposes it with the client), or use `ServingChatClient`. See also
 [extensions-ai.md](extensions-ai.md).
 
 The other task kinds map the same way: `SharplightSpeechToTextClient` (`ISpeechToTextClient` over an `ISpeechRecognizer`, WAVE input),

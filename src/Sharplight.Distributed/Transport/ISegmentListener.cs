@@ -1,7 +1,7 @@
 namespace Sharplight.Distributed.Transport;
 
 /// <summary>Accepts the connections of coordinators and neighbouring workers.</summary>
-public interface ISegmentListener : IDisposable
+internal interface ISegmentListener : IDisposable
 {
     /// <summary>The bound address (with the port the system chose when 0 was asked for).</summary>
     public SegmentEndpoint LocalEndpoint { get; }

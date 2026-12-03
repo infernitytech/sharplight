@@ -32,9 +32,9 @@ public class DiffusionBackendTests
 
         using var client = new SharplightChatClient(model);
         var backend = Assert.IsType<DiffusionGenerationBackend>(client.Backend);
-        var result = new TextGenerationResult();
+        var result = new TextGenerationBackendResult();
         var text = new System.Text.StringBuilder();
-        await foreach (var piece in backend.GenerateAsync(new TextGenerationRequest { Prompt = prompt, Options = options }, result, TestContext.Current.CancellationToken))
+        await foreach (var piece in backend.GenerateAsync(new TextGenerationBackendRequest { Prompt = prompt, Options = options }, result, TestContext.Current.CancellationToken))
         {
             text.Append(piece);
         }

@@ -14,7 +14,7 @@ internal sealed class FakeBackend(params string[] pieces) : ITextGenerationBacke
         "{%- if m.tool_call_id %}[id:{{ m.tool_call_id }}]{% endif %}<|im_end|>\n{% endfor -%}" +
         "{%- if add_generation_prompt %}<|im_start|>assistant\n{% if enable_thinking %}<think>\n{% endif %}{% endif %}";
 
-    public TextGenerationRequest? Last { get; private set; }
+    public TextGenerationBackendRequest? Last { get; private set; }
     public string? TemplateSource { get; set; } = Template;
     public int PromptTokens { get; set; } = 11;
     public int GeneratedTokens { get; set; } = 5;
@@ -28,7 +28,7 @@ internal sealed class FakeBackend(params string[] pieces) : ITextGenerationBacke
     public bool SupportsImages => Images;
     public int ContextLength => 4096;
 
-    public async IAsyncEnumerable<string> GenerateAsync(TextGenerationRequest request, TextGenerationResult result, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    public async IAsyncEnumerable<string> GenerateAsync(TextGenerationBackendRequest request, TextGenerationBackendResult result, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         Last = request;
         foreach (var p in pieces)

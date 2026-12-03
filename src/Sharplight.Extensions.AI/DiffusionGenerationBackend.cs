@@ -11,7 +11,7 @@ namespace Sharplight.Extensions.AI;
 /// are not final before the last step). Generations are serialized; the denoising graph is compiled on the first request.
 /// <see cref="SharplightChatClient"/> picks this backend for diffusion models.
 /// </summary>
-public sealed class DiffusionGenerationBackend : ITextGenerationBackend
+internal sealed class DiffusionGenerationBackend : ITextGenerationBackend
 {
     private readonly LlmModel _model;
     private readonly bool _ownsModel;
@@ -50,7 +50,7 @@ public sealed class DiffusionGenerationBackend : ITextGenerationBackend
     public int ContextLength { get; private set; }
 
     /// <inheritdoc/>
-    public async IAsyncEnumerable<string> GenerateAsync(TextGenerationRequest request, TextGenerationResult result,
+    public async IAsyncEnumerable<string> GenerateAsync(TextGenerationBackendRequest request, TextGenerationBackendResult result,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
@@ -77,7 +77,7 @@ public sealed class DiffusionGenerationBackend : ITextGenerationBackend
         }
     }
 
-    private string Run(TextGenerationRequest request, TextGenerationResult result, CancellationToken ct)
+    private string Run(TextGenerationBackendRequest request, TextGenerationBackendResult result, CancellationToken ct)
     {
         var generator = _generator ??= _model.CreateTextDiffusionGenerator();
         ContextLength = generator.ContextLength;

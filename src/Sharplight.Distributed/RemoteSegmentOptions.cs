@@ -48,7 +48,7 @@ public sealed class RemoteSegmentOptions
 
     /// <summary>Reads a boundary precision name (<c>f32</c>, <c>f16</c>, <c>bf16</c>; null or empty: f32).</summary>
     /// <exception cref="ArgumentException">Another name.</exception>
-    public static BoundaryPrecision ParseBoundaryPrecision(string? name) => name?.Trim().ToLowerInvariant() switch
+    internal static BoundaryPrecision ParseBoundaryPrecision(string? name) => name?.Trim().ToLowerInvariant() switch
     {
         null or "" or "f32" or "float32" => BoundaryPrecision.Float32,
         "f16" or "fp16" or "half" or "float16" => BoundaryPrecision.Float16,

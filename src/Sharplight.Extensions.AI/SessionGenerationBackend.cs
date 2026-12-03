@@ -10,7 +10,7 @@ namespace Sharplight.Extensions.AI;
 /// are serialized (one at a time) and each runs from an empty context (no prefix reuse yet). The session
 /// (and the vision encoder, on the first image request) are compiled lazily.
 /// </summary>
-public sealed class SessionGenerationBackend : ITextGenerationBackend
+internal sealed class SessionGenerationBackend : ITextGenerationBackend
 {
     private readonly LlmModel _model;
     private readonly bool _ownsModel;
@@ -46,7 +46,7 @@ public sealed class SessionGenerationBackend : ITextGenerationBackend
     public GenerationStats? LastStats { get; private set; }
 
     /// <inheritdoc/>
-    public async IAsyncEnumerable<string> GenerateAsync(TextGenerationRequest request, TextGenerationResult result,
+    public async IAsyncEnumerable<string> GenerateAsync(TextGenerationBackendRequest request, TextGenerationBackendResult result,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
@@ -83,7 +83,7 @@ public sealed class SessionGenerationBackend : ITextGenerationBackend
         }
     }
 
-    private void Produce(TextGenerationRequest request, TextGenerationResult result, ChannelWriter<string> writer, CancellationToken ct)
+    private void Produce(TextGenerationBackendRequest request, TextGenerationBackendResult result, ChannelWriter<string> writer, CancellationToken ct)
     {
         try
         {

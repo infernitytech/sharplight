@@ -273,6 +273,13 @@ Server files named by the review: `Modules.Inference/InferenceModule.cs`, `Hosti
 
 ### 9. HTTP server, Microsoft.Extensions.AI, Distributed (#1088, medium; touches sharplight-server)
 
+Done in #1088 (migration.md "HTTP server, Microsoft.Extensions.AI, Distributed"). Decisions: `AddSharplightServer(ModelHost, ...)` stays (an
+application-owned host, as in Studio; a single `ModelService` is adopted into one); the endpoint switches are plain `bool`s on
+`SharplightEndpointOptions` only (`Media` dropped, `Metrics` split from `Operations`); the option classes are `{Kind}ApiOptions` and keep their
+own `MaxRequestBodyBytes` (the defaults differ: 64 MB audio, 1 MB images); `ISharplightUsageObserver` → `IUsageObserver`; both chat-client
+options are classes with `ModelId`, `DefaultMaxOutputTokens`, `DefaultSampling`, `DefaultReasoning`, `ResponseFormatHint`; the Extensions.AI
+backend pair is `TextGenerationBackendRequest` / `TextGenerationBackendResult`; `ISegmentTransport` stays public with internal members.
+
 - `AddSharplightServer` has three overloads (`ModelService`, `ModelHost`, container host); the `ModelService` one is the single-model
   compatibility path → remove (a single model is adopted into a `ModelHost`).
 - 13 instance registrations `AddSharplightEmbeddings`, `...Reranker`, `...ImageGeneration`, `...SpeechRecognizer` (two overloads, one

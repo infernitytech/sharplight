@@ -83,6 +83,13 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
 - **Failures carry an exception** (#1082): every `FinishReason.Error` (and a running request's timeout) has `Failure` set, an
   `EngineException` (or `TimeoutException`) when the engine had only a message.
 
+- **HTTP server, MEAI clients** (#1088): `AddSharplightImageGenerator(generator)`, `AddSharplightTimeSeriesForecaster(forecaster)` and
+  `AddSharplightSpeechRecognizer(recognizer)` without a name serve the client under its model name (`Metadata.ModelName`) instead of
+  `default`; the container's client (`null`) is still served as `default`. `SharplightChatClient` ignores
+  `ChatOptions.AdditionalProperties["enable_thinking"]`: thinking comes from `ChatOptions.Reasoning` (effort `None` = off, any other = on)
+  or `SharplightChatClientOptions.DefaultReasoning`, and stays off without either. On a Gemma 4 chat template the built-in tool-call parsing
+  uses only the Gemma 4 parser (before, the JSON and XML parsers were also tried on Gemma 4 blocks).
+
 ### API (old → new)
 
 **Sharplight.Core: arrays → read-only buffers** (#371, finishing #364's convention; arrays convert implicitly without a copy, so
@@ -254,6 +261,41 @@ architecture adapters the error names `services.AddSharplightArchitectures()`.
 Since 0.5 (not in a published version before): `TimeSeriesColumn.Values` (`ReadOnlyMemory<float>`), `SparseVector.Indices` / `Values`
 (`ReadOnlyMemory<int>` / `ReadOnlyMemory<float>`; the constructor still takes arrays), `EncodedMedia.Embeddings` (`ReadOnlyMemory<float>`)
 and `Sharplight.ImageCodecs.DecodedImage.Pixels` (`ReadOnlyMemory<byte>`) changed the same way.
+
+**HTTP server, Microsoft.Extensions.AI, Distributed** (#1088, area 9 of docs/api-review-0.6.md: one way to serve a model, registrations
+named after the client, one chat-client options shape)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `AddSharplightServer(ModelService model, configure)` | `var host = new ModelHost(); host.Adopt(service.ModelName, ChatModelInstance.Wrap(service)); services.AddSharplightServer(host, o => o.UnknownModelFallsBackToDefault = true)` | source / binary |
+| `SharplightServerOptions.OpenAi`, `Anthropic`, `Admin`, `Metrics` | `SharplightEndpointOptions.OpenAi`, `Anthropic`, `Admin`, `Metrics` (`app.MapSharplightServer(o => ...)`; every switch is a plain `bool`, on by default) | source / binary |
+| `SharplightEndpointOptions.OpenAi` / `Anthropic` (`bool?`, null = the server options), `Audio` / `Images` (`bool?`, null = `Media`) | `bool`, default true | source / binary |
+| `SharplightEndpointOptions.Media` | `Audio` and `Images` (set both) | source / binary |
+| `SharplightEndpointOptions.Operations` mapping `/metrics` too | `Operations` maps `/health*`, `Metrics` maps `/metrics` | behavior |
+| `AddSharplightEmbeddings`, `AddSharplightSparseEmbeddings`, `AddSharplightMultiVectorEmbeddings`, `AddSharplightReranker`, `AddSharplightImageGeneration` | `AddSharplightTextEmbedder`, `AddSharplightSparseEmbedder`, `AddSharplightMultiVectorEmbedder`, `AddSharplightTextReranker`, `AddSharplightImageGenerator` (named after the client interface, like the other per-kind registrations) | source / binary |
+| `AddSharplightSpeechRecognizer(string name, object? serviceKey, configure)` | `AddSharplightSpeechRecognizer(recognizer: null, name, configure)` serves the container's unkeyed `ISpeechRecognizer`; a keyed one: resolve it and pass the instance | source / binary |
+| `AddSharplightSpeechRecognizer(ISpeechRecognizer, ...)` | `AddSharplightSpeechRecognizer(ISpeechRecognizer? recognizer = null, ...)` | binary |
+| `AddSharplightImageGeneration(..., string name = "default", ...)`, `AddSharplightTimeSeriesForecaster(..., string name = "default", ...)` | `string? name = null` (see "Changed behavior") | binary |
+| `AudioModels`, `ImageModels`, `RetrievalModels`, `ClassificationModels`, `TimeSeriesModels` | `AudioApiOptions`, `ImageApiOptions`, `RetrievalApiOptions`, `ClassificationApiOptions`, `TimeSeriesApiOptions` (same limits and defaults) | source / binary |
+| their registries `AudioModels.Recognizers` / `Synthesizers` / `Conversations`, `ImageModels.Generators`, `RetrievalModels.Embedders` / `SparseEmbedders` / `MultiVectorEmbedders` / `Rerankers`, `ClassificationModels.TextClassifiers` / `ZeroShotClassifiers` / `TokenClassifiers` / `EntityExtractors`, `TimeSeriesModels.Forecasters` | internal: register models with the `AddSharplight{Client}` methods, or serve the host's (`SharplightServerOptions.ServeHostModels`) | source / binary |
+| `AudioApi.MapSharplightAudio()`, `ImageApi.MapSharplightImages()`, `RetrievalApi.MapSharplightRetrieval()`, `ClassificationApi.MapSharplightClassification()`, `TimeSeriesApi.MapSharplightTimeSeries()` (and the classes) | internal: `MapSharplightServer(o => ...)` with the endpoint switches | source / binary |
+| `StaticApiKeyValidator`, `DefaultModelEndpointResolver` | internal (the defaults when no `IApiKeyValidator` / `IModelEndpointResolver` is set) | source / binary |
+| `ISharplightUsageObserver` | `IUsageObserver` (as `IApiKeyValidator`, `IRequestAdmission`, `IModelEndpointResolver`); also the type of `SharplightEndpointOptions.UsageObserver` | source / binary |
+| `ServingChatClientOptions` (`sealed record`, `init`) | `sealed class` with settable properties (`ModelId`, `Tenant`, `CachePartition`, `CacheSalt`, `Priority`, `DefaultSampling`, `DefaultSystemPrompt`, `ResponseFormatHint`, `Timeout`: `init` → `set`; no `with`, no value equality) | source / binary |
+| `ServingChatClientOptions.DefaultMaxTokens` | `DefaultMaxOutputTokens` | source / binary |
+| `SharplightChatClientOptions.ModelName`, `Sampling` | `ModelId`, `DefaultSampling` (the names of `ServingChatClientOptions`) | source / binary |
+| `SharplightChatClientOptions.EnableThinking` (and per call `ChatOptions.AdditionalProperties["enable_thinking"]`) | `DefaultReasoning` (`ChatReasoning.On` / `Off` / `WithEffort(...)`; per call `ChatOptions.Reasoning`); also new on `ServingChatClientOptions` | source / binary |
+| `SharplightChatClientOptions.ResponseFormatHint` (`bool`, default true) | `bool?`, null = true | source / binary |
+| `SharplightChatClientOptions.ToolCallStart`, `ToolCallEnd` | `IToolCallParser.StartMarker`, `EndMarker` (new interface members) | source / binary |
+| `SharplightChatClientOptions.ToolCallParsers` (default `[JsonToolCallParser, XmlToolCallParser]`) | `IList<IToolCallParser>?`, null = the built-in parsers chosen by chat template | source / binary |
+| `JsonToolCallParser`, `XmlToolCallParser`, `Gemma4ToolCallParser` | internal (the built-in choice; implement `IToolCallParser` for other formats) | source / binary |
+| `new SharplightChatClient(backend, options, ownsBackend: true)` | `new SharplightChatClient(backend, options, ownsModel: true)` | named arguments |
+| `Sharplight.Extensions.AI.TextGenerationRequest`, `Sharplight.Extensions.AI.TextGenerationResult` | `TextGenerationBackendRequest`, `TextGenerationBackendResult` (no longer collide with `Sharplight.Llm.TextGenerationResult`) | source / binary |
+| `SessionGenerationBackend`, `DiffusionGenerationBackend` | internal: `new SharplightChatClient(llmModel, options, ownsModel)` picks one; implement `ITextGenerationBackend` for another engine | source / binary |
+| `DistributedServiceCollectionExtensions.AddRemoteSegments` | `AddSharplightRemoteSegments` | source / binary |
+| `SegmentWorkerOptions.Listen` (`string`), `Advertise` (`string?`) | `SegmentEndpoint` / `SegmentEndpoint?` (`SegmentEndpoint.Parse("host:port")`; default `0.0.0.0:7070`) | source / binary |
+| `RemoteSegmentOptions.ParseBoundaryPrecision` | internal (set `BoundaryPrecision`, or `SHARPLIGHT_REMOTE_BOUNDARY`) | source / binary |
+| `Frame`, `FrameKind`, `ISegmentConnection`, `ISegmentListener`, `ISegmentTransport.ConnectAsync` / `Listen`, `TcpSegmentTransport.ConnectAsync` / `Listen`, `RdmaSegmentTransport.ConnectAsync` / `Listen` | internal: the segment protocol is the package's own; choose a transport with `TcpSegmentTransport` / `RdmaSegmentTransport` (`ISegmentTransport` is implemented only by them) | source / binary |
 
 ## 0.4 → 0.5
 
