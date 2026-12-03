@@ -65,7 +65,7 @@ public static class TensorExtensions
   vectors, logits, label maps, mesh data, explicit noise; constructors and `init` accessors take arrays without copying, so keep them
   unchanged), `IReadOnlyList<T>` for small ones (forecast steps, token counts). An optional buffer is empty when absent, not
   `null` (no `ReadOnlyMemory<T>?`: a `null` array converts to an empty, non-null value). Methods that compute a new array the caller
-  owns (`DepthMap.ToGrayscale`, `SemanticSegmentation.Mask`, `Mesh3D.ComputeNormals`) return arrays. Inside the engine,
+  owns (`DepthMap.ToGrayscale`, `SemanticSegmentationResult.Mask`, `Mesh3D.ComputeNormals`) return arrays. Inside the engine,
   `ReadOnlyMemory<T>.AsArray()` (internal) gets the backing array back without a copy.
 - Cancellation: public members take `CancellationToken cancellationToken = default` as their last parameter (interface
   members and their implementations alike). Internal plumbing that must always forward its caller's token may keep it

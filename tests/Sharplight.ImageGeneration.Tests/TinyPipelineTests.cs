@@ -46,7 +46,7 @@ public sealed class TinyPipelineTests
             Height = index.GetProperty("height").GetInt32(),
             Steps = index.GetProperty("steps").GetInt32(),
             GuidanceScale = index.GetProperty("guidance_scale").GetSingle(),
-            Scheduler = sampler,
+            Sampler = sampler,
             InitialNoise = Env.TinyTensorOf(family, "noise"),
         };
         var result = await generator.GenerateAsync(request, options, TestContext.Current.CancellationToken);
@@ -63,7 +63,7 @@ public sealed class TinyPipelineTests
         using var model = Env.Load(Env.TinyDiffusers, Env.Cpu());
         using var generator = Env.Clients.Create<IImageGenerator>(model);
         var request = new ImageGenerationRequest { Prompt = "a red cube", NegativePrompt = "blurry" };
-        var options = new ImageGenerationOptions { Steps = 4, Seed = 7, Count = 2, Scheduler = Samplers.EulerAncestral, PreviewInterval = 2 };
+        var options = new ImageGenerationOptions { Steps = 4, Seed = 7, Count = 2, Sampler = Samplers.EulerAncestral, PreviewInterval = 2 };
         var updates = new List<ImageGenerationUpdate>();
         await foreach (var update in generator.GenerateStreamingAsync(request, options, TestContext.Current.CancellationToken))
         {
@@ -99,7 +99,7 @@ public sealed class TinyPipelineTests
         Assert.Equal(64, wide.Images[0].Height);
 
         var source = wide.Images[0];
-        var options = new ImageGenerationOptions { Steps = 4, Seed = 3, Scheduler = Samplers.Ddim };
+        var options = new ImageGenerationOptions { Steps = 4, Seed = 3, Sampler = Samplers.Ddim };
         // Strength 0 runs no step: the VAE round trip of the input (a random VAE does not reconstruct it).
         var roundTrip = (await generator.GenerateAsync(new ImageGenerationRequest { Prompt = "a landscape", Image = source, Strength = 0f }, options, ct)).Images[0];
         var low = await generator.GenerateAsync(new ImageGenerationRequest { Prompt = "a landscape", Image = source, Strength = 0.25f }, options, ct);

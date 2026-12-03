@@ -93,7 +93,7 @@ public sealed class SdxlTests
             {
                 Steps = index.GetProperty("steps").GetInt32(),
                 GuidanceScale = index.GetProperty("guidance_scale").GetSingle(),
-                Scheduler = sampler,
+                Sampler = sampler,
                 InitialNoise = Tensor("noise"),
             },
             TestContext.Current.CancellationToken);

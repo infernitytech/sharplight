@@ -1,4 +1,4 @@
-using Sharplight.Imaging;
+using Sharplight.ImageCodecs;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Gallery;
@@ -65,7 +65,7 @@ public sealed class LoraRealModelTests
         Assert.Equal("tiny-sd", page.SelectedModel?.Id);
 
         byte[] adapted = await GenerateAsync(page);
-        Assert.NotEqual(PngCodec.Decode(plain).Rgb, PngCodec.Decode(adapted).Rgb);
+        Assert.NotEqual(ImageCodec.Decode(plain).Rgb, ImageCodec.Decode(adapted).Rgb);
         var stored = new ImageGalleryStore(services.Pages.GenerationsDirectory("images")).Load();
         Assert.Equal(["peft"], stored.First().Loras.Select(item => item.Name));
         Assert.Empty(stored.Last().Loras);

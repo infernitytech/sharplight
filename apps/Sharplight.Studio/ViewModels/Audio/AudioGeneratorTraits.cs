@@ -16,7 +16,8 @@ internal sealed record AudioGeneratorTraits(bool Lyrics, bool NegativePrompt, bo
     {
         ArgumentNullException.ThrowIfNull(client);
         var defaults = client.Defaults;
-        return new AudioGeneratorTraits(defaults.SupportsLyrics, defaults.SupportsNegativePrompt, defaults.GuidanceScale is not null, defaults.SupportsShift,
-            defaults.GuidanceScale);
+        var capabilities = client.Capabilities;
+        return new AudioGeneratorTraits(capabilities.SupportsLyrics, capabilities.SupportsNegativePrompt, defaults.GuidanceScale is not null,
+            capabilities.SupportsShift, defaults.GuidanceScale);
     }
 }

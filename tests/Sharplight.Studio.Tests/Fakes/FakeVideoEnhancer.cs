@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Sharplight.Tasks;
+using Sharplight.Video;
 using Sharplight.VideoEnhancement;
 using Sharplight.Vision;
 
@@ -9,7 +10,9 @@ namespace Sharplight.Studio.Tests.Fakes;
 internal sealed class FakeVideoEnhancer : IVideoEnhancer
 {
     /// <summary>The defaults the model reports.</summary>
-    public VideoEnhancementDefaults Defaults { get; set; } = new(3f, 16, 4, VideoColorCorrection.Wavelet, 5);
+    public VideoEnhancementDefaults Defaults { get; set; } = new(3f, VideoColorCorrection.Wavelet, 5);
+
+    public VideoEnhancementCapabilities Capabilities { get; set; } = new() { SizeMultiple = 16, FrameMultiple = 4 };
 
     /// <summary>The requests and options received.</summary>
     public List<(VideoEnhancementRequest Request, VideoEnhancementOptions Options)> Requests { get; } = [];
@@ -57,7 +60,7 @@ internal sealed class FakeVideoEnhancer : IVideoEnhancer
             }
         }
 
-        var result = new VideoEnhancementResult(output, request.FramesPerSecond ?? 24, options.Seed ?? 777);
+        var result = new VideoEnhancementResult(new VideoClip(output, request.FramesPerSecond ?? 24), options.Seed ?? 777);
         yield return new VideoEnhancementUpdate(VideoEnhancementPhase.Completed, batches - 1, batches, Result: result);
     }
 

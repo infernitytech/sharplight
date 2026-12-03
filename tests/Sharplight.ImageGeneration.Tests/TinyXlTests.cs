@@ -104,7 +104,7 @@ public sealed class TinyXlTests
             Height = 64,
             Steps = index.GetProperty("steps").GetInt32(),
             GuidanceScale = index.GetProperty("guidance_scale").GetSingle(),
-            Scheduler = sampler,
+            Sampler = sampler,
             InitialNoise = Tensor("noise"),
         };
         var result = await generator.GenerateAsync(request, options, TestContext.Current.CancellationToken);

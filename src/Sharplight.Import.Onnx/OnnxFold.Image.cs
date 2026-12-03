@@ -14,7 +14,7 @@ internal static partial class OnnxFold
             throw new InvalidDataException($"ImageDecoder expects uint8 bytes, got {OnnxType.Name(encoded.ElemType)}");
         }
 
-        var image = ImageCodec.Decode(encoded.Bytes(), ImageDecoderPixelFormat(n));
+        var image = ImageCodec.DecodeSamples(encoded.Bytes(), ImageDecoderPixelFormat(n));
         return OnnxConst.FromBytes(OnnxType.UInt8, [image.Height, image.Width, image.Channels], image.Pixels.ToArray());
     }
 

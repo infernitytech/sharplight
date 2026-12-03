@@ -32,7 +32,7 @@ public interface IMusicGenerator : ITaskClient
     public Task<AudioGenerationResult> GenerateAsync(MusicGenerationRequest request, MusicGenerationOptions? options = null, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Generates the music, reporting the generated code frames and handing out the audio while it is being generated (<see cref="AudioGenerationUpdate.Audio"/>:
+    /// Generates the music, reporting the generated code frames and handing out the audio while it is being generated (<see cref="AudioGenerationUpdate.Preview"/>:
     /// the codes are decoded in windows with some context on both sides, so the concatenated pieces differ slightly from the result at the window borders); the
     /// last update carries the whole audio, decoded at once as <see cref="GenerateAsync"/> does.
     /// </summary>

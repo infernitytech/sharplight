@@ -379,6 +379,197 @@ Left for after 0.6: the positional `Fit` records (`MachineProfile`, `FitConfigur
 | `InferenceEngine.GenerateAsync(GenerationRequest, …)` (streams) | `InferenceEngine.GenerateStreamingAsync` | source / binary |
 | `ModelService.StartChat(ChatRequest, …)`, `ModelService.StartCompletion(CompletionRequest, …)` | `ModelService.Submit(ChatRequest, …)` / `Submit(CompletionRequest, …)` (the verb of `InferenceEngine.Submit`) | source / binary |
 
+**Vision, image / video / audio generation, 3D and time-series task clients** (#1085, area 6 of the 0.6 API review: `{Kind}Result` names,
+`{Kind}Defaults` vs `{Kind}Capabilities`, one control-image path, one forecast method, unset options = model default)
+
+**Area 6: Vision results named `{Kind}Result`**
+
+| Old (0.5) | New (0.6) | Kind |
+| --- | --- | --- |
+| `Sharplight.Vision.ImageClassification` | `ImageClassificationResult` | source / binary |
+| `IImageClassifier.ClassifyAsync`, `IImageEmbedder.ClassifyZeroShotAsync` → `Task<ImageClassification>`; `ITextRecognizer.RecognizeAsync` → `Task<TextRecognition>` | → `Task<ImageClassificationResult>`; → `Task<TextRecognitionResult>` (same members) | source / binary |
+| `Sharplight.Vision.ObjectDetection` | `ObjectDetectionResult` | source / binary |
+| `Sharplight.Vision.TextRecognition` | `TextRecognitionResult` | source / binary |
+| `Sharplight.Vision.ImageSegmentation` | `ImageSegmentationResult` | source / binary |
+| `Sharplight.Vision.SemanticSegmentation` | `SemanticSegmentationResult` | source / binary |
+| `Sharplight.Vision.PanopticSegmentation` | `PanopticSegmentationResult` | source / binary |
+| `IImageEmbedder.EmbedImageAsync` / `EmbedTextAsync` → `Task<ReadOnlyMemory<float>>` | → `Task<ImageEmbeddingResult>` (`result.Embedding`) | source / binary |
+
+**Area 6: Vision options: unset = default**
+
+| Old (0.5) | New (0.6) | Kind |
+| --- | --- | --- |
+| `ObjectDetectionOptions.ScoreThreshold` `float` (0.5) / `MaxDetections` `int` (100) | `float?` / `int?`, null = the default (0.5 / 100) | source / binary |
+| `ObjectDetectionOptions.NmsIouThreshold` null = no suppression | null = the model's default: none for set-based detectors, 0.7 for dense (YOLO) detectors (the behavior was already this) | doc |
+| `ImageUpscalingOptions.TileSize` `int` (192) / `TilePadding` `int` (16) | `int?` / `int?`, null = the default (192 / 16; 0 still runs the whole image) | source / binary |
+| `ImageClassificationOptions.TopK` `int` (5) | `int?`, null = 5 (0 still returns every class) | source / binary |
+| `PanopticSegmentationOptions.ScoreThreshold` / `MaskThreshold` / `OverlapThreshold` `float` (0.5 / 0.5 / 0.8) | `float?`, null = the default | source / binary |
+| `TextRecognitionOptions.MaxTokens` `int` (128) | `int?`, null = 128 | source / binary |
+| `DocumentReaderOptions.ScoreThreshold` `float` (0.5) / `MaxTokensPerRegion` `int` (1024) / `Padding` `int` (4) | `float?` (null = the layout detector's default) / `int?` (null = 1024) / `int?` (null = 4) | source / binary |
+
+**Area 6: OCR modes**
+
+| Old (0.5) | New (0.6) | Kind |
+| --- | --- | --- |
+| `TextRecognitionOptions.Task` | `TextRecognitionOptions.Mode` | source / binary / named arguments |
+| `ITextRecognizer.Tasks` | `ITextRecognizer.Modes` | source / binary |
+| `DocumentRegion.Task` (positional parameter `Task`) | `DocumentRegion.Mode` (parameter `Mode`) | source / binary / named arguments |
+| `DocumentReaderOptions.TaskByLabel` | `DocumentReaderOptions.ModeByLabel` | source / binary |
+
+**Area 6: Segmenters**
+
+| Old (0.5) | New (0.6) | Kind |
+| --- | --- | --- |
+| `IImageSegmenter` (prompted, SAM 2) | `IPromptableSegmenter` | source / binary |
+| `services.AddImageSegmenter(...)` | `services.AddPromptableSegmenter(...)` | source / binary |
+| `IUniversalSegmenter.SegmentInstancesAsync(image, options)` | `DetectAsync(image, options)` (the same instances with masks; `IUniversalSegmenter` is an `IObjectDetector`) | source / binary |
+| `SegmentMask(int, int, bool[], float)`, `SegmentMask.Pixels` `bool[]` | `SegmentMask(int, int, ReadOnlyMemory<bool>, float)`, `Pixels` `ReadOnlyMemory<bool>` (`.Span` to read) | source / binary |
+
+**Area 6: Video input of vision-language chats**
+
+| Old (0.5) | New (0.6) | Kind |
+| --- | --- | --- |
+| `Sharplight.Vision.VideoInput(frames, framesPerSecond = 2)` | `Sharplight.Video.VideoClip(frames, framesPerSecond)` (the rate is required; the Qwen2-VL processors assume 2), `Audio` as before | source / binary |
+| `VideoInput.DefaultFramesPerSecond` | removed (pass 2.0) | source / binary |
+| `VideoData.Frames` / `VideoData.FromFrames(VideoInput)` | `VideoClip` | source / binary |
+| `ModelServiceOptions.VideoDecoder` `Func<VideoData, VideoInput>` | `Func<VideoData, VideoClip>` | source / binary |
+| `ImagePrompts.WithImages(request, images, IReadOnlyList<VideoInput>?, ...)` | `IReadOnlyList<VideoClip>?` | source / binary |
+
+**Area 6: Image decoding: one API, one pixel container**
+
+| Old (0.5) | New (0.6) | Kind |
+| --- | --- | --- |
+| `ImageCodec.Decode(bytes, maxPixels)` → `DecodedImage` (gray or RGB as stored) | `ImageCodec.Decode(bytes, maxPixels)` → `ImageInput` (8-bit RGB, gray replicated) | source / binary |
+| `ImageCodec.Decode(bytes, ImagePixelFormat, maxPixels)` → `DecodedImage` | removed from the public API (internal, the ONNX `ImageDecoder` op); use `ImageCodec.Decode(bytes)` | source / binary |
+| `Sharplight.ImageCodecs.DecodedImage`, `ImagePixelFormat` | internal | source / binary |
+| `PngCodec.Decode(png)` / `PngCodec.Read(path)` | `ImageCodec.Decode(bytes)` / `ImageCodec.Read(path)` (package `Sharplight.ImageCodecs`, every format) | source / binary |
+| `PngCodec.Decode(png, out alpha)` | `ImageCodec.Decode(bytes, out alpha)` | source / binary |
+| — | `Sharplight.ImageCodecs` now depends on `Sharplight.Core` (for `ImageInput`) | package |
+
+**Area 6: Vision-language plumbing internal**
+
+| Old (0.5) | New (0.6) | Kind |
+| --- | --- | --- |
+| `IMultimodalArchitecture`, `MultimodalContext`, `MultimodalPrompt`, `VisionPreprocessor`, `PreprocessedImage`, `PreprocessedVideo`, `VisionParameters`, `SamParameters`, `Qwen35Multimodal` | internal (importers and tests reach them through `InternalsVisibleTo`) | source / binary |
+| `services.AddMultimodalArchitecture<T>()`, `ArchitectureCatalog.TryFindMultimodal` | internal | source / binary |
+| `new ArchitectureCatalog(adapters, multimodal, auxiliaryOnly, composites)` | `new ArchitectureCatalog(adapters, auxiliaryOnly, composites)` (multimodal handlers come from the DI registration) | source / binary / named arguments |
+| `VisionEncoder.Parameters` / `Preprocessor` / `Multimodal` / `Preprocess(ImageInput)` / `Encode(PreprocessedImage)` | internal; `VisionEncoder.ImageToken` (new) gives the template's image placeholder, `Encode(ImageInput)` stays | source / binary |
+| `InferenceSession.Process(MultimodalPrompt, IReadOnlyList<float[]>)` | internal | source / binary |
+
+**Area 6: Image generation: defaults and capabilities**
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `ImageGenerationDefaults(Width, Height, Steps, GuidanceScale, Sampler, ClassifierFreeGuidance, ReferenceImages, ImageGuidanceScale, AestheticScore, TinyAutoencoder, ControlNet)` | `ImageGenerationDefaults(Width, Height, Steps, GuidanceScale, Sampler, ImageGuidanceScale, AestheticScore)` (default values only) | source |
+| `ImageGenerationDefaults.ClassifierFreeGuidance` | `ImageGenerationCapabilities.SupportsClassifierFreeGuidance` (`IImageGenerator.Capabilities`) | source |
+| `ImageGenerationDefaults.ReferenceImages` | `ImageGenerationCapabilities.MaxReferenceImages` | source |
+| `ImageGenerationDefaults.ImageGuidanceScale > 0` (as "is an InstructPix2Pix editor") | `ImageGenerationCapabilities.SupportsImageGuidance` (the default value stays `ImageGenerationDefaults.ImageGuidanceScale`) | source |
+| `ImageGenerationDefaults.AestheticScore > 0` (as "is conditioned on an aesthetic score") | `ImageGenerationCapabilities.SupportsAestheticScore` (the default value stays `ImageGenerationDefaults.AestheticScore`) | source |
+| `ImageGenerationDefaults.TinyAutoencoder` | `ImageGenerationCapabilities.SupportsTinyAutoencoder` | source |
+| `ImageGenerationDefaults.ControlNet` | `ImageGenerationCapabilities.SupportsControl` | source |
+| `ImageGenerationDefaults.ControlNets` | `ImageGenerationCapabilities.ControlNets` | source |
+| `ImageGenerationDefaults.ControlModes` | `ImageGenerationCapabilities.ControlModes` | source |
+| (new) | `IImageGenerator.Capabilities` (implementations of `IImageGenerator` must add it) | source |
+
+**Area 6: Image generation: control images, sampler, refiner, strength**
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `ImageGenerationRequest.ControlImage` | `ImageGenerationRequest.Controls = [new ControlCondition(image)]` | source |
+| `ImageGenerationOptions.ControlScale` | `ControlCondition.Scale` (per condition; `null` = 1) | source |
+| `ImageGenerationOptions.ControlStart` / `ControlEnd` | `ControlCondition.Start` / `End` (per condition; `null` = 0 / 1) | source |
+| `ImageGenerationOptions.ControlMode` | `ControlCondition.Mode` (required for union ControlNets) | source |
+| SD3 inpainting ControlNet: `ControlScale` / `ControlStart` / `ControlEnd` on the options | one `ControlCondition` whose `Image` is the request's `Image` instance, with `Scale` / `Start` / `End` | source |
+| `ImageGenerationOptions.Scheduler` | `ImageGenerationOptions.Sampler` | source |
+| `ImageGenerationOptions.Refiner = refiner` | `generator.WithRefiner(refiner)` (`ImageGeneratorExtensions`; returns an `IImageGenerator` that does not own the two; `RefinerStart` stays on the options) | source |
+| `ImageGenerationRequest.Strength` (`float`, 0.75) | `ImageGenerationRequest.Strength` (`float?`, `null` = `ImageGenerationRequest.DefaultStrength`, 0.75) | source |
+
+**Area 6: Video generation**
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `VideoGenerationDefaults(Width, Height, Frames, FramesPerSecond, Steps, GuidanceScale, Sampler, SizeMultiple, FrameStep, SupportsImage, NegativePrompt, RequiresImage, SupportsLastImage, DynamicGuidance)` | `VideoGenerationDefaults(Width, Height, Frames, FramesPerSecond, Steps, GuidanceScale, Sampler, NegativePrompt, DynamicGuidance)` | source |
+| `VideoGenerationDefaults.SupportsImage` / `RequiresImage` / `SupportsLastImage` | `VideoGenerationCapabilities.SupportsImage` / `RequiresImage` / `SupportsLastImage` (`IVideoGenerator.Capabilities`) | source |
+| `VideoGenerationDefaults.SizeMultiple` / `FrameStep` | `VideoGenerationCapabilities.SizeMultiple` / `FrameStep` | source |
+| (new) | `IVideoGenerator.Capabilities` (implementations must add it) | source |
+| `VideoGenerationOptions.Scheduler` | `VideoGenerationOptions.Sampler` | source |
+| `VideoGenerationResult(IReadOnlyList<ImageInput> Frames, double FramesPerSecond, long Seed)` | `VideoGenerationResult(VideoClip Video, long Seed)` | source |
+| `VideoGenerationResult.Frames` / `FramesPerSecond` / `Duration` | `VideoGenerationResult.Video.Frames` / `.FramesPerSecond` / `.Duration` | source |
+| `VideoGenerationResult.ToClip()` | `VideoGenerationResult.Video` | source |
+| `VideoGenerationUpdate(Phase, Step, TotalSteps, Result, IReadOnlyList<ImageInput>? Preview, IReadOnlyList<ImageInput>? Frames)` | `VideoGenerationUpdate(Phase, Step, TotalSteps, Result, VideoClip? Preview)` | source |
+| `VideoGenerationUpdate.Preview` (denoising preview frames) | `VideoGenerationUpdate.Preview.Frames` on `Denoising` updates (a `VideoClip` at the latent frame rate) | source |
+| `VideoGenerationUpdate.Frames` (decoded frames) | `VideoGenerationUpdate.Preview.Frames` on `Decoding` updates (the final frames of the update) | source |
+
+**Area 6: Video enhancement**
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `VideoEnhancementDefaults(Scale, SizeMultiple, FrameMultiple, ColorCorrection, FramesPerBatch)` | `VideoEnhancementDefaults(Scale, ColorCorrection, FramesPerBatch)` | source |
+| `VideoEnhancementDefaults.SizeMultiple` / `FrameMultiple` | `VideoEnhancementCapabilities.SizeMultiple` / `FrameMultiple` (`IVideoEnhancer.Capabilities`) | source |
+| (new) | `IVideoEnhancer.Capabilities` (implementations must add it) | source |
+| `VideoEnhancementResult(IReadOnlyList<ImageInput> Frames, double FramesPerSecond, long Seed)` | `VideoEnhancementResult(VideoClip Video, long Seed)` | source |
+| `VideoEnhancementResult.Frames` / `FramesPerSecond` / `Width` / `Height` | `VideoEnhancementResult.Video.Frames` / `.FramesPerSecond` / `.Width` / `.Height` | source |
+| `VideoEnhancementResult.ToClip()` | `VideoEnhancementResult.Video` | source |
+
+**Area 6: Audio generation and audio embeddings**
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `AudioGenerationDefaults(Steps, GuidanceScale, SupportsLyrics, SupportsNegativePrompt, SupportsShift)` | `AudioGenerationDefaults(Steps, GuidanceScale)` | source |
+| `AudioGenerationDefaults.SupportsLyrics` / `SupportsNegativePrompt` / `SupportsShift` | `AudioGenerationCapabilities.SupportsLyrics` / `SupportsNegativePrompt` / `SupportsShift` (`IAudioGenerator.Capabilities`) | source |
+| (new) | `IAudioGenerator.Capabilities` (implementations must add it) | source |
+| (new) | `AudioGenerationOptions.PreviewInterval` (`int`, 0 = none; the built-in diffusion generators make no previews) | source |
+| `AudioGenerationUpdate(Step, TotalSteps, Result, AudioBuffer? Audio)` / `AudioGenerationUpdate.Audio` | `AudioGenerationUpdate(Step, TotalSteps, Result, AudioBuffer? Preview)` / `AudioGenerationUpdate.Preview` | source |
+| `Task<ReadOnlyMemory<float>> IAudioEmbedder.EmbedAudioAsync(...)` | `Task<AudioEmbeddingResult> IAudioEmbedder.EmbedAudioAsync(...)` (the vector is `AudioEmbeddingResult.Embedding`) | source |
+| `Task<ReadOnlyMemory<float>> IAudioEmbedder.EmbedTextAsync(...)` | `Task<AudioEmbeddingResult> IAudioEmbedder.EmbedTextAsync(...)` | source |
+
+**Area 6: Video files (Sharplight.Core `Sharplight.Video`, Sharplight.Video)**
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `VideoDecoderCatalog.TryGet(out IVideoDecoder?)` | `VideoDecoderCatalog.TryFind(out IVideoDecoder?)` | source |
+| `VideoEncoderCatalog.FindForPath(path)` | `VideoEncoderCatalog.TryFindForPath(path, out IVideoEncoder? encoder)` | source |
+| `VideoFrame.Data` (`byte[]`) | `VideoFrame.Data` (`ReadOnlyMemory<byte>`) | source |
+| `GifVideoEncoder`, `ApngVideoEncoder` (public) | internal: resolve the encoders through `VideoEncoderCatalog` (`AddVideoEncoders()`) | source |
+| `FfmpegVideoEncoder` (public, incl. `Formats`, `BundledPriority`), `FfmpegVideoDecoder` (public) | internal: `AddSharplightVideo()` registers them; resolve them through `VideoEncoderCatalog` / `VideoDecoderCatalog` | source |
+
+**Area 6: 3D (`Sharplight.ThreeD`)**
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `IMeshGenerator.GenerateAsync` returns `Task<Mesh3D>` | returns `Task<MeshGenerationResult>` (`Mesh`, `Seed`; `Seed` is 0 for models that draw no noise) | source / binary |
+| `MeshGeneratorCapabilities` | `MeshGenerationCapabilities` | source / binary |
+| `MeshGeneratorCapabilities.AcceptsImage` / `AcceptsPrompt` / `HasColors` / `Denoises` | `MeshGenerationCapabilities.SupportsImage` / `SupportsPrompt` / `SupportsColors` / `SupportsDenoising` (also constructor parameter names) | source / named arguments |
+| `MeshGeneratorCapabilities.DefaultSteps` / `DefaultGuidanceScale` / `DefaultResolution` | new `MeshGenerationDefaults` (`Steps`, `GuidanceScale`, `Resolution`) on the new `IMeshGenerator.Defaults` | source / binary |
+| `MeshGenerationRequest.Image`, `Images`, `Views` (computed), `ViewAlpha(int)` | `MeshGenerationRequest.Views` (`IReadOnlyList<MeshGenerationView>`, settable); `MeshGenerationRequest.FromImage(image, alpha)` for one image | source / binary |
+| `MeshGenerationRequest.ForegroundAlpha` (`byte[]?`), `ForegroundAlphas` (`IReadOnlyList<byte[]?>`) | `MeshGenerationView.ForegroundAlpha` (`ReadOnlyMemory<byte>`, empty = none) per view | source / binary |
+| `MeshGenerationRequest.Sides` | `MeshGenerationView.Side` (`ObjectSide?`) per view; set it on every view or on none | source / binary |
+| `MeshGenerationOptions.Steps` / `GuidanceScale` / `Seed` | `MeshGenerationOptions.Diffusion` (`MeshDiffusionOptions.Steps` / `GuidanceScale` / `Seed`) | source / binary |
+| `MeshGenerationOptions.ConfidencePercentile` / `PointSource` / `ViewFit` | `MeshGenerationOptions.Reconstruction` (`SceneReconstructionOptions.ConfidencePercentile` / `PointSource` / `ViewFit`) | source / binary |
+| `ISceneReconstructor.ReconstructAsync(request, MeshGenerationOptions? ...)` returning `SceneReconstruction` | `ReconstructAsync(request, SceneReconstructionOptions? ...)` returning `SceneReconstructionResult` | source / binary |
+| `SceneReconstruction` | `SceneReconstructionResult` | source / binary |
+| `CameraParameters(float[] Extrinsic, ..., float[] PoseEncoding)` | `CameraParameters(ReadOnlyMemory<float> Extrinsic, ..., ReadOnlyMemory<float> PoseEncoding)` (arrays still convert implicitly on construction; reading needs `.Span` / `.ToArray()`) | source / binary |
+| `ReconstructedView(..., byte[] Rgb, float[] Depth, float[] DepthConfidence, float[] WorldPoints, float[] PointConfidence, ...)` | the same members as `ReadOnlyMemory<byte>` / `ReadOnlyMemory<float>` | source / binary |
+
+**Area 6: `MeshFiles`**
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `MeshFiles.ToPly(mesh)` / `ToGlb(mesh)` (bytes), `ToObj(mesh)` (string) | removed: `WritePly(mesh, stream)` / `WriteGlb(mesh, stream)` / `WriteObj(mesh, stream)` into a `MemoryStream` | source / binary |
+| `MeshFiles.WriteObj(Mesh3D, TextWriter)` | `MeshFiles.WriteObj(Mesh3D, Stream)` (UTF-8 without byte-order mark; the stream stays open) | source / binary |
+
+**Area 6: Time series (`Sharplight.TimeSeries`)**
+
+| Old (0.5) | New (0.6) | Kind |
+| --- | --- | --- |
+| `ITimeSeriesForecaster.ForecastAsync(ReadOnlyMemory<float> history, options, ct)` returning `TimeSeriesForecast` | removed from the interface; extension `forecaster.ForecastSeriesAsync(history, options, ct)` (`TimeSeriesForecasterExtensions`) | source / binary |
+| `ITimeSeriesForecaster.ForecastBatchAsync(histories, options, ct)` | removed from the interface; extension `forecaster.ForecastSeriesBatchAsync(histories, options, ct)` (models without joint forecasting get one batched request; joint models one request per history) | source / binary |
+| `ITimeSeriesForecaster.ForecastAsync(TimeSeriesForecastRequest, options, ct)` (default interface method) returning `TimeSeriesMultivariateForecast` | the one abstract interface method, returning `TimeSeriesForecastResult`; implementers must provide it. Models without covariates (`SupportsCovariates` false) now forecast the targets independently and accept targets of different lengths | source / binary |
+| `TimeSeriesMultivariateForecast` | `TimeSeriesForecastResult` (same `Targets` property) | source / binary |
+| `ITimeSeriesForecaster.PredictionLength` | `ITimeSeriesForecaster.DefaultHorizon` (the name the option `TimeSeriesForecastOptions.Horizon` falls back to) | source / binary |
+| `TimeSeriesForecastOptions.Seed` (`int?`) | `long?` | source / binary |
+| HTTP `POST /v1/timeseries/forecast`: `seed` had to fit 32 bits | any 64-bit integer | behavior |
+
 Since 0.5 (not in a published version before): `TimeSeriesColumn.Values` (`ReadOnlyMemory<float>`), `SparseVector.Indices` / `Values`
 (`ReadOnlyMemory<int>` / `ReadOnlyMemory<float>`; the constructor still takes arrays), `EncodedMedia.Embeddings` (`ReadOnlyMemory<float>`)
 and `Sharplight.ImageCodecs.DecodedImage.Pixels` (`ReadOnlyMemory<byte>`) changed the same way.

@@ -43,7 +43,7 @@ internal sealed class SemanticSegmenterClient : ISemanticSegmenter
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public Task<SemanticSegmentation> SegmentAsync(ImageInput image, SemanticSegmentationOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<SemanticSegmentationResult> SegmentAsync(ImageInput image, SemanticSegmentationOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         cancellationToken.ThrowIfCancellationRequested();
@@ -72,7 +72,7 @@ internal sealed class SemanticSegmenterClient : ISemanticSegmenter
                 ArgMax(logits, width, height, labels);
             }
 
-            return new SemanticSegmentation(width, height, labels, ClassNames)
+            return new SemanticSegmentationResult(width, height, labels, ClassNames)
             {
                 Logits = options?.IncludeLogits == true ? logits : null,
                 LogitsWidth = _width,

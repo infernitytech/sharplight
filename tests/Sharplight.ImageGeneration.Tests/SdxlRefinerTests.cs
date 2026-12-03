@@ -6,7 +6,7 @@ namespace Sharplight.ImageGeneration.Tests;
 
 /// <summary>
 /// The SDXL refiner (stabilityai/stable-diffusion-xl-refiner-1.0: OpenCLIP bigG only, five size conditions ending with the aesthetic score)
-/// and the base + refiner ensemble (<see cref="ImageGenerationOptions.Refiner"/>) against diffusers' StableDiffusionXLPipeline with
+/// and the base + refiner ensemble (<see cref="ImageGeneratorExtensions"/>, <c>WithRefiner</c>) against diffusers' StableDiffusionXLPipeline with
 /// <c>denoising_end</c> and StableDiffusionXLImg2ImgPipeline with <c>denoising_start</c> (tools/make-sdxl-refiner-references.py: f32 on
 /// CUDA, Euler, the same initial noise). Skips without the folders: <c>~/models/sd/sdxl-diffusers</c>, <c>~/models/sd/sdxl-refiner-diffusers</c>
 /// and the references in <c>~/models/sd/sdxl-refiner-reference</c> (<c>SHARPLIGHT_SDXL_BASE</c>, <c>SHARPLIGHT_SDXL_REFINER</c>,
@@ -101,7 +101,7 @@ public sealed class SdxlRefinerTests
         int updates = 0;
         int total = 0;
         ImageGenerationResult? result = null;
-        await foreach (var update in generator.GenerateStreamingAsync(new ImageGenerationRequest
+        await foreach (var update in generator.WithRefiner(refiner).GenerateStreamingAsync(new ImageGenerationRequest
         {
             Prompt = index.GetProperty("prompt").GetString()!,
             NegativePrompt = index.GetProperty("negative_prompt").GetString(),
@@ -111,9 +111,8 @@ public sealed class SdxlRefinerTests
             Height = size,
             Steps = index.GetProperty("steps").GetInt32(),
             GuidanceScale = index.GetProperty("guidance_scale").GetSingle(),
-            Scheduler = Samplers.Euler,
+            Sampler = Samplers.Euler,
             InitialNoise = Tensor("noise"),
-            Refiner = refiner,
             RefinerStart = index.GetProperty("switch").GetSingle(),
         }, TestContext.Current.CancellationToken))
         {
@@ -140,12 +139,11 @@ public sealed class SdxlRefinerTests
     }
 
     [Fact]
-    public async Task RefinerRejectsItselfAndOtherLatentSpaces()
+    public void RefinerRejectsItselfAndOtherLatentSpaces()
     {
         Assert.SkipUnless(RefinerPresent, "SDXL refiner or its references missing");
         using var model = Env.Load(Refiner, Env.Cpu());
         using var generator = Env.Clients.Create<IImageGenerator>(model);
-        await Assert.ThrowsAsync<NotSupportedException>(async () => await generator.GenerateAsync(new ImageGenerationRequest { Prompt = "x" },
-            new ImageGenerationOptions { Width = 64, Height = 64, Steps = 1, Refiner = generator }, TestContext.Current.CancellationToken));
+        Assert.Throws<NotSupportedException>(() => generator.WithRefiner(generator));
     }
 }

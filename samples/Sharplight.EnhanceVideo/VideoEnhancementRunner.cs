@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
+using Sharplight.ImageCodecs;
 using Sharplight.Imaging;
 using Sharplight.Runtime;
 using Sharplight.Samples;
@@ -44,7 +45,7 @@ internal sealed class VideoEnhancementRunner(EnhanceVideoSettings settings)
 
         if (string.Equals(Path.GetExtension(settings.Input), ".png", StringComparison.OrdinalIgnoreCase))
         {
-            return VideoEnhancementRequest.FromImage(PngCodec.Read(settings.Input));
+            return VideoEnhancementRequest.FromImage(ImageCodec.Read(settings.Input));
         }
 
         if (!decoders.IsAvailable)
@@ -93,32 +94,33 @@ internal sealed class VideoEnhancementRunner(EnhanceVideoSettings settings)
     {
         string output = settings.Output;
         string extension = Path.GetExtension(output);
-        if (result.Frames.Count == 1 && string.Equals(extension, ".png", StringComparison.OrdinalIgnoreCase))
+        VideoClip video = result.Video;
+        if (video.Frames.Count == 1 && string.Equals(extension, ".png", StringComparison.OrdinalIgnoreCase))
         {
-            PngCodec.Write(output, result.Frames[0]);
-            Console.WriteLine($"wrote {output} ({result.Width}x{result.Height})");
+            PngCodec.Write(output, video.Frames[0]);
+            Console.WriteLine($"wrote {output} ({video.Width}x{video.Height})");
             return;
         }
 
         if (extension.Length > 0)
         {
-            if (encoders.FindForPath(output) is null)
+            if (!encoders.TryFindForPath(output, out _))
             {
                 throw new SampleException($"No available encoder writes '{extension}' files.", ExitCodes.InvalidInput);
             }
 
-            await encoders.SaveAsync(result.ToClip(), output, cancellationToken: cancellationToken);
-            Console.WriteLine($"wrote {output} ({result.Frames.Count} frames of {result.Width}x{result.Height} at {result.FramesPerSecond:F2} fps, seed {result.Seed})");
+            await encoders.SaveAsync(video, output, cancellationToken: cancellationToken);
+            Console.WriteLine($"wrote {output} ({video.Frames.Count} frames of {video.Width}x{video.Height} at {video.FramesPerSecond:F2} fps, seed {result.Seed})");
             return;
         }
 
         Directory.CreateDirectory(output);
-        for (int i = 0; i < result.Frames.Count; i++)
+        for (int i = 0; i < video.Frames.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            PngCodec.Write(Path.Combine(output, string.Create(CultureInfo.InvariantCulture, $"frame-{i:D4}.png")), result.Frames[i]);
+            PngCodec.Write(Path.Combine(output, string.Create(CultureInfo.InvariantCulture, $"frame-{i:D4}.png")), video.Frames[i]);
         }
 
-        Console.WriteLine($"wrote {result.Frames.Count} frames of {result.Width}x{result.Height} to {output}");
+        Console.WriteLine($"wrote {video.Frames.Count} frames of {video.Width}x{video.Height} to {output}");
     }
 }

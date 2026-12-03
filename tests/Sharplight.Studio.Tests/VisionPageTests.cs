@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sharplight.ImageCodecs;
 using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
@@ -167,7 +168,7 @@ public sealed class VisionPageTests
         string png = services.Directory + "/annotated.png";
         services.Platform.SaveTo = png;
         await page.ExportImageCommand.ExecuteAsync(null);
-        var decoded = PngCodec.Decode(await File.ReadAllBytesAsync(png, TestContext.Current.CancellationToken));
+        var decoded = ImageCodec.Decode(await File.ReadAllBytesAsync(png, TestContext.Current.CancellationToken));
         Assert.Equal((80, 64), (decoded.Width, decoded.Height));
         string json = services.Directory + "/result.json";
         services.Platform.SaveTo = json;
@@ -196,7 +197,7 @@ public sealed class VisionPageTests
         Assert.All(page.Rows, row => Assert.True(row.HasColor));
         Assert.NotEqual(page.Rows[0].Color, page.Rows[1].Color);
         Assert.Equal(0.5f, page.Rows[0].Score, 2);
-        var overlay = PngCodec.Decode(page.MainPng!);
+        var overlay = ImageCodec.Decode(page.MainPng!);
         Assert.Equal((80, 64), (overlay.Width, overlay.Height));
         Assert.NotEqual(overlay.Rgb[0..3], overlay.Rgb[(3 * 79)..(3 * 79 + 3)]);
         Assert.Single(client.Options);
@@ -204,7 +205,7 @@ public sealed class VisionPageTests
         string target = services.Directory + "/semantic.png";
         services.Platform.SaveTo = target;
         await page.ExportImageCommand.ExecuteAsync(null);
-        Assert.Equal(overlay.Rgb, PngCodec.Decode(await File.ReadAllBytesAsync(target, TestContext.Current.CancellationToken)).Rgb);
+        Assert.Equal(overlay.Rgb, ImageCodec.Decode(await File.ReadAllBytesAsync(target, TestContext.Current.CancellationToken)).Rgb);
     }
 
     [Fact]
@@ -212,6 +213,7 @@ public sealed class VisionPageTests
     {
         using var services = new TestServices();
         Vision(services, ModelKinds.SemanticSegmentation, typeof(ISemanticSegmenter), out var client);
+        client.InstanceMasks = true;
         var page = await OpenAsync(services);
         var output = page.Panel.Parameters.OfType<ChoiceParameterViewModel>().Single(parameter => parameter.Key == "segout");
         Assert.True(output.IsVisibleNow);
@@ -225,7 +227,7 @@ public sealed class VisionPageTests
         Assert.IsType<ObjectDetectionOptions>(client.Options[^1]);
         // The cat's mask tints the inside of its box (the gradient pixel there changes), the box outline is drawn on top.
         var plain = FakeImageGenerator.Gradient(80, 64, 2);
-        var annotated = PngCodec.Decode(page.MainPng!);
+        var annotated = ImageCodec.Decode(page.MainPng!);
         int inside = 3 * (20 * 80 + 20);
         Assert.NotEqual(plain.Rgb[inside..(inside + 3)], annotated.Rgb[inside..(inside + 3)]);
         int outside = 3 * (62 * 80 + 2);
@@ -268,13 +270,13 @@ public sealed class VisionPageTests
         Assert.True(page.ShowDepth);
         Assert.NotNull(page.MainPng);
         Assert.NotNull(page.DepthPng);
-        var turbo = PngCodec.Decode(page.DepthPng!);
+        var turbo = ImageCodec.Decode(page.DepthPng!);
         Assert.Equal((80, 64), (turbo.Width, turbo.Height));
         Assert.NotEqual(turbo.Rgb.Span[0], turbo.Rgb.Span[2]);
 
         page.Panel.Parameters.OfType<ChoiceParameterViewModel>().Single(parameter => parameter.Key == "colormap").Deserialize("gray");
         await page.Refresh.WaitAsync(TestContext.Current.CancellationToken);
-        var gray = PngCodec.Decode(page.DepthPng!);
+        var gray = ImageCodec.Decode(page.DepthPng!);
         Assert.Equal(gray.Rgb.Span[0], gray.Rgb.Span[2]);
         Assert.Equal(0, gray.Rgb.Span[0]);
         Assert.Equal(255, gray.Rgb.Span[^1]);
@@ -283,7 +285,7 @@ public sealed class VisionPageTests
         string target = services.Directory + "/depth.png";
         services.Platform.SaveTo = target;
         await page.ExportImageCommand.ExecuteAsync(null);
-        Assert.Equal(gray.Rgb, PngCodec.Decode(await File.ReadAllBytesAsync(target, TestContext.Current.CancellationToken)).Rgb);
+        Assert.Equal(gray.Rgb, ImageCodec.Decode(await File.ReadAllBytesAsync(target, TestContext.Current.CancellationToken)).Rgb);
         Assert.Equal(["depth.png", "result.json"], page.Gallery.Items[0].Files.Select(file => file.Name));
     }
 
@@ -336,7 +338,7 @@ public sealed class VisionPageTests
     public async Task Segmentation_StartsInTheMiddle_ThenFollowsClicksAndBoxesOfOneEncodedImage()
     {
         using var services = new TestServices();
-        Vision(services, ModelKinds.ImageSegmentation, typeof(IImageSegmenter), out var client);
+        Vision(services, ModelKinds.ImageSegmentation, typeof(IPromptableSegmenter), out var client);
         var page = await OpenAsync(services);
         Assert.Equal((VisionMode.Segment, "Segment"), (page.Mode, page.RunText));
         Assert.True(Visible(page, "segtool"));
@@ -346,7 +348,7 @@ public sealed class VisionPageTests
         Assert.True(page.CanPrompt);
         Assert.Equal(new SegmentationPoint(40, 32), client.Prompts[0].Points.Single());
         Assert.Equal(["Mask 1", "Mask 2", "Mask 3"], page.Rows.Select(row => row.Label));
-        var best = PngCodec.Decode(page.MainPng!);
+        var best = ImageCodec.Decode(page.MainPng!);
         Assert.Equal((80, 64), (best.Width, best.Height));
 
         // A click adds a point on the object; the image is not encoded again.
@@ -365,10 +367,10 @@ public sealed class VisionPageTests
         Assert.Equal(new BoundingBox(20, 16, 40, 48), client.Prompts[3].Box);
 
         // The mask choice redraws without a new run.
-        var before = PngCodec.Decode(page.MainPng!).Rgb;
+        var before = ImageCodec.Decode(page.MainPng!).Rgb;
         page.Panel.Parameters.OfType<ChoiceParameterViewModel>().Single(parameter => parameter.Key == "mask").Deserialize("3");
         await page.Refresh.WaitAsync(TestContext.Current.CancellationToken);
-        Assert.NotEqual(before, PngCodec.Decode(page.MainPng!).Rgb);
+        Assert.NotEqual(before, ImageCodec.Decode(page.MainPng!).Rgb);
         Assert.Equal(4, client.Prompts.Count);
 
         page.ClearPromptCommand.Execute(null);
@@ -401,7 +403,7 @@ public sealed class VisionPageTests
     {
         using var services = new TestServices();
         services.Runtime.Add(new FakeModel("chat", ModelCapabilities.Chat | ModelCapabilities.Vision));
-        var fake = new FakeVision { Tasks = ["text", "formula", "table"] };
+        var fake = new FakeVision { Modes = ["text", "formula", "table"] };
         var ocr = new FakeModel("glm-ocr", ModelCapabilities.Chat | ModelCapabilities.Vision | ModelCapabilities.TextRecognition)
         {
             RecognitionTasks = ["text", "formula", "table"],
@@ -419,10 +421,10 @@ public sealed class VisionPageTests
         Assert.Equal(["Default (Text)", "Text", "Formula", "Table"], task.Choices.Select(choice => choice.Label));
 
         await RunAsync(page);
-        Assert.Null(((TextRecognitionOptions)fake.Options[0]!).Task);
+        Assert.Null(((TextRecognitionOptions)fake.Options[0]!).Mode);
         task.Deserialize("formula");
         await RunAsync(page);
-        Assert.Equal("formula", ((TextRecognitionOptions)fake.Options[1]!).Task);
+        Assert.Equal("formula", ((TextRecognitionOptions)fake.Options[1]!).Mode);
         Assert.Equal("Hello Sharplight", page.ResultText);
     }
 
@@ -431,7 +433,7 @@ public sealed class VisionPageTests
     {
         using var services = new TestServices();
         // A sleeping model whose tasks are not known before it loads: the recognizer of the first run tells them.
-        var fake = new FakeVision { Tasks = ["text", "format"] };
+        var fake = new FakeVision { Modes = ["text", "format"] };
         var ocr = new FakeModel("got-ocr", ModelCapabilities.Chat | ModelCapabilities.Vision | ModelCapabilities.TextRecognition);
         ocr.Clients[typeof(ITextRecognizer)] = fake;
         services.Runtime.Add(ocr);
@@ -470,13 +472,13 @@ public sealed class VisionPageTests
         Assert.True(page.ShowAfter);
         var options = (ImageUpscalingOptions)client.Options[0]!;
         Assert.Equal((96, 8), (options.TileSize, options.TilePadding));
-        var after = PngCodec.Decode(page.AfterPng!);
+        var after = ImageCodec.Decode(page.AfterPng!);
         Assert.Equal((160, 128), (after.Width, after.Height));
-        Assert.Equal((80, 64), (PngCodec.Decode(page.MainPng!).Width, PngCodec.Decode(page.MainPng!).Height));
+        Assert.Equal((80, 64), (ImageCodec.Decode(page.MainPng!).Width, ImageCodec.Decode(page.MainPng!).Height));
         string target = services.Directory + "/up.png";
         services.Platform.SaveTo = target;
         await page.ExportImageCommand.ExecuteAsync(null);
-        Assert.Equal(160, PngCodec.Decode(await File.ReadAllBytesAsync(target, TestContext.Current.CancellationToken)).Width);
+        Assert.Equal(160, ImageCodec.Decode(await File.ReadAllBytesAsync(target, TestContext.Current.CancellationToken)).Width);
         Assert.Equal(["upscaled.png", "result.json"], page.Gallery.Items[0].Files.Select(file => file.Name));
     }
 }

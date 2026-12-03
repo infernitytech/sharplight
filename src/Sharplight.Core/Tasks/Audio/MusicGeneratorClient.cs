@@ -187,7 +187,7 @@ internal sealed class MusicGeneratorClient : IMusicGenerator, IMusicCodeGenerato
                     piece = new AudioBuffer(audio.Samples.Span.Slice(skip, count).ToArray(), SampleRate, _channels);
                 }
 
-                emit(new AudioGenerationUpdate(end, session.Frames, Audio: piece));
+                emit(new AudioGenerationUpdate(end, session.Frames, Preview: piece));
                 emitted = end;
             }
 

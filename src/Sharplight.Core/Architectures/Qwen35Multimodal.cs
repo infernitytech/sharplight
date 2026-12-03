@@ -29,7 +29,7 @@ namespace Sharplight.Architectures;
 /// the image's rows on one canvas of M-RoPE positions (<see cref="MiniCpmVCanvasPositions"/>). PaliGemma (<see cref="VisionParameters.PrefixImageAttention"/>) puts the images first and
 /// makes the whole prompt one bidirectional block.
 /// </summary>
-public sealed class Qwen35Multimodal : IMultimodalArchitecture
+internal sealed class Qwen35Multimodal : IMultimodalArchitecture
 {
     /// <inheritdoc/>
     public IReadOnlyList<string> Architectures => ["qwen3_5", "decoder", "hybrid", "block_residual_decoder", "latent_decoder"];

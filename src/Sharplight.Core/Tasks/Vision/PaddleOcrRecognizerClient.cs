@@ -74,7 +74,7 @@ internal sealed class PaddleOcrRecognizerClient : ITextRecognizer
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public Task<TextRecognition> RecognizeAsync(ImageInput image, TextRecognitionOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<TextRecognitionResult> RecognizeAsync(ImageInput image, TextRecognitionOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         image.Validate();
@@ -113,12 +113,12 @@ internal sealed class PaddleOcrRecognizerClient : ITextRecognizer
         }
     }
 
-    private TextRecognition Recognize(ImageInput image, CancellationToken cancellationToken)
+    private TextRecognitionResult Recognize(ImageInput image, CancellationToken cancellationToken)
     {
         if (_detectorProcessor is null)
         {
             var (text, score) = ReadLine(image, cancellationToken);
-            return new TextRecognition(text, [new TextRegion(text, null) { Confidence = score }]);
+            return new TextRecognitionResult(text, [new TextRegion(text, null) { Confidence = score }]);
         }
 
         var quads = Sort(Detect(image, cancellationToken));
@@ -146,7 +146,7 @@ internal sealed class PaddleOcrRecognizerClient : ITextRecognizer
             regions.Add(new TextRegion(text, new BoundingBox(x1, y1, x2, y2)) { Confidence = score });
         }
 
-        return new TextRecognition(string.Join('\n', regions.Select(r => r.Text)), regions);
+        return new TextRecognitionResult(string.Join('\n', regions.Select(r => r.Text)), regions);
     }
 
     /// <summary>PaddleOCR's detector input size: the shorter side raised to the limit (type <c>min</c>) or the longer one lowered to it (<c>max</c>), the longer
