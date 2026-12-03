@@ -25,4 +25,10 @@ public sealed record SpeechConversationOptions
     /// Default 4 (320 ms).
     /// </summary>
     public int ChunkFrames { get; init; } = 4;
+
+    /// <summary>
+    /// The voice the model answers in, for models that have several (Qwen2.5-Omni: Chelsie, Ethan; matched case-insensitively), or <see langword="null"/> for the
+    /// model's default. Models with one voice (Moshi) ignore it.
+    /// </summary>
+    public string? Voice { get; init; }
 }

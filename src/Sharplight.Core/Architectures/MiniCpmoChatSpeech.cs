@@ -50,7 +50,7 @@ internal sealed class MiniCpmoChatSpeech : IChatSpeechOutput, IDisposable
         }
 
         return new ChatSpokenAnswer(voice, loaded.Decoder.SampleRate, s_templateContext, ["<|tts_eos|>"],
-            (tokens, hidden, ct) => SpeakAsync(loaded, voice, tokens, hidden, ct));
+            (rows, ct) => SpeakAsync(loaded, voice, rows.Tokens, rows.Hidden, ct));
     }
 
     /// <inheritdoc/>

@@ -1193,6 +1193,10 @@ markup and code blocks are not spoken (`SpeakableText`).
   `<|tts_eos|>`. The engine keeps the final hidden states of the answer tokens (`GenerationRequest.HiddenStates`, a per-request sink). Once the text is
   complete, the TTS model turns them into S3 tokens, and token2wav decodes those in one-second chunks as they arrive (`answer.ReadAudioAsync()`).
   Streamed, the audio follows the whole transcript rather than each sentence.
+  Qwen2.5-Omni speaks too (#1029, docs/model-support.md section 45.5): hosting pairs a release folder with its talker (`<folder>/talker`) and token2wav
+  (`spk_dict.pt`); its voices are Chelsie (default) and Ethan. Its spoken answers add the release's speech system prompt when the conversation has none,
+  and the talker reads the hidden states of the whole turn (the prompt is computed in full, without prefix-cache reuse); token2wav streams about a second per chunk.
+  The same model is a turn-based `ISpeechConversation` (`TaskClientProvider.Create<ISpeechConversation>(thinker)`; `SpeechConversationOptions.Voice`).
 
 Control tokens in the text (#677): like llama.cpp's server and vLLM, generated control / special tokens are left out of the text
 (`skip_special_tokens`, default true on `/v1/chat/completions` and `/v1/completions`; `ChatRequest` / `CompletionRequest.SkipSpecialTokens`;

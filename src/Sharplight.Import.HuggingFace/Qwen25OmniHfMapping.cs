@@ -87,7 +87,54 @@ internal sealed class Qwen25OmniHfMapping : IHfArchitectureMapping
         md[a + "chat.row_token"] = AudioRow;
         md[a + "chat.end_token"] = AudioEnd;
         md[a + "chat.marker"] = AudioBegin + AudioRow + AudioEnd;
+        if (config.Root.TryGetProperty("talker_config", out var talker) && talker.ValueKind == JsonValueKind.Object)
+        {
+            // Speech output (#1029): the talker and token2wav (FindPairedModels) speak the thinker's answers.
+            md[Architecture + "." + Qwen25OmniChatSpeech.TalkerKey] = true;
+        }
+
         return md;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The release's own voice (#1029): <see cref="Vision.AuxiliaryRoles.SpeechGenerator"/> = the talker (<c>&lt;folder&gt;/talker</c>,
+    /// <see cref="Qwen25OmniTalkerImporter"/>) and <see cref="Vision.AuxiliaryRoles.SpeechDecoder"/> = token2wav (the folder's <c>spk_dict.pt</c>,
+    /// <see cref="Qwen25OmniToken2WavImporter"/>), when the folder has both (a <c>talker_config</c>, <c>spk_dict.pt</c> and, where the shard index lists them,
+    /// <c>talker.*</c> and <c>token2wav.*</c> tensors).
+    /// </remarks>
+    public IReadOnlyDictionary<string, string> FindPairedModels(string directory)
+    {
+        var paired = new Dictionary<string, string>(StringComparer.Ordinal);
+        string talker = Path.Combine(directory, Qwen25OmniTalkerImporter.PathName);
+        string speakers = Path.Combine(directory, Qwen25OmniToken2WavImporter.SpeakersFile);
+        if (!new Qwen25OmniTalkerImporter().CanOpen(talker) || !new Qwen25OmniToken2WavImporter().CanOpen(speakers) || !IndexLists(directory, "talker.", "token2wav."))
+        {
+            return paired;
+        }
+
+        paired[Vision.AuxiliaryRoles.SpeechGenerator] = talker;
+        paired[Vision.AuxiliaryRoles.SpeechDecoder] = speakers;
+        return paired;
+    }
+
+    // Whether the shard index (when there is one) has tensors with every prefix (a thinker-only export has no talker / token2wav).
+    private static bool IndexLists(string directory, params string[] prefixes)
+    {
+        string index = Path.Combine(directory, "model.safetensors.index.json");
+        if (!File.Exists(index))
+        {
+            return true;
+        }
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(index));
+        if (!doc.RootElement.TryGetProperty("weight_map", out var map) || map.ValueKind != JsonValueKind.Object)
+        {
+            return true;
+        }
+
+        var names = map.EnumerateObject().Select(p => p.Name).ToList();
+        return prefixes.All(prefix => names.Exists(n => n.StartsWith(prefix, StringComparison.Ordinal)));
     }
 
     /// <inheritdoc/>

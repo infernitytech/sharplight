@@ -146,6 +146,12 @@ public sealed class ModelService
             msgs = [.. msgs.Select(m => m.FlattenParts(imageToken))];
         }
 
+        if (r.Speech?.SystemPrompt is { } speechSystem && !msgs.Any(m => m.Role == "system"))
+        {
+            // A spoken answer needs the model's speech system prompt (Qwen2.5-Omni's "You are Qwen, a virtual human ..."), unless the caller wrote their own.
+            msgs.Insert(0, new Templating.ChatMessage("system", speechSystem));
+        }
+
         if (r.ResponseFormat?.PromptHint is { } hint && (r.ResponseFormat.AddsPromptHint ?? Options.ResponseFormatHint))
         {
             int sys = msgs.FindIndex(m => m.Role == "system");
@@ -449,8 +455,10 @@ public sealed class ModelService
             template = template with
             {
                 HiddenStates = speech,
+                BypassPrefixCache = template.BypassPrefixCache || speech.IncludesPrompt,
                 StopTokenIds = [.. template.StopTokenIds, .. speech.StopTokens.Select(Tokenizer.TokenId).OfType<int>().Where(id => !template.StopTokenIds.Contains(id))],
             };
+            speech.SetPrompt(template);
         }
 
         var parserOptions = new ChatOutputParserOptions

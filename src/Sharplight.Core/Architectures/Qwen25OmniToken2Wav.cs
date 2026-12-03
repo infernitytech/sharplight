@@ -102,6 +102,12 @@ internal sealed class Qwen25OmniToken2Wav : IAudioCodec
     /// <summary>The mel frames per code (2).</summary>
     public int FramesPerCode => _repeats;
 
+    /// <summary>The DiT's attention block in mel frames (24).</summary>
+    public int BlockSize => _blockSize;
+
+    /// <summary>The mel bins (80).</summary>
+    public int MelBins => _melBins;
+
     /// <summary>Replaces the source of the flow's standard-normal starting noise (<c>count</c> values, <c>stream</c> 0).</summary>
     public Func<int, int, float[]>? NoiseSource { get; set; }
 
@@ -224,7 +230,10 @@ internal sealed class Qwen25OmniToken2Wav : IAudioCodec
     /// <param name="conditions">The voice's condition rows (<see cref="Conditions"/>).</param>
     /// <param name="t">The flow time.</param>
     /// <param name="cancellationToken">Cancels the lazy compilation of the DiT.</param>
-    public (float[] Conditional, float[] Unconditional) Velocity(float[] x, int[] codes, float[] conditions, float t, CancellationToken cancellationToken = default)
+    /// <param name="firstFrame">The frame of the sample's first row in the whole mel (a window of a streamed decode: its rotary positions continue from there; a
+    /// multiple of the block size, so the attention blocks are the whole mel's).</param>
+    public (float[] Conditional, float[] Unconditional) Velocity(float[] x, int[] codes, float[] conditions, float t, CancellationToken cancellationToken = default,
+        int firstFrame = 0)
     {
         int frames = codes.Length * _repeats;
         if (x.Length != frames * _melBins)
@@ -244,7 +253,7 @@ internal sealed class Qwen25OmniToken2Wav : IAudioCodec
         {
             int frame = r % frames;
             halves[r] = r / frames;
-            positions[r] = frame;
+            positions[r] = firstFrame + frame;
             rowCodes[r] = r < frames ? codes[frame / _repeats] : 0;
         }
 
@@ -294,11 +303,17 @@ internal sealed class Qwen25OmniToken2Wav : IAudioCodec
             throw new ArgumentException($"The flow noise has {x.Length} values, {count} are needed.", nameof(noise));
         }
 
-        x = (float[])x.Clone();
+        return Integrate(codes, conditions, (float[])x.Clone(), 0, cancellationToken);
+    }
+
+    /// <summary>The flow from the noise <paramref name="x"/> (integrated in place) over a window of codes that starts at mel frame <paramref name="firstFrame"/>.</summary>
+    private float[] Integrate(int[] codes, float[] conditions, float[] x, int firstFrame, CancellationToken cancellationToken)
+    {
+        int count = x.Length;
         float[] Field(float t, float[] value)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var (c, u) = Velocity(value, codes, conditions, t, cancellationToken);
+            var (c, u) = Velocity(value, codes, conditions, t, cancellationToken, firstFrame);
             for (int i = 0; i < c.Length; i++)
             {
                 c[i] += (c[i] - u[i]) * _guidance;
@@ -344,6 +359,84 @@ internal sealed class Qwen25OmniToken2Wav : IAudioCodec
 
         return x;
     }
+
+    /// <summary>
+    /// The audio of the talker's codes as they arrive (<see cref="Qwen25OmniToken2WavStream"/>: the flow over windows of DiT blocks, BigVGAN over the new mel),
+    /// in chunks of about a second; holds the model for the whole stream.
+    /// </summary>
+    /// <param name="codes">The codes (the talker's, without its end token).</param>
+    /// <param name="voice">The voice.</param>
+    /// <param name="cancellationToken">Stops between DiT passes.</param>
+    public async IAsyncEnumerable<AudioBuffer> DecodeStreamingAsync(IAsyncEnumerable<int> codes, string voice = DefaultVoice,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(codes);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var stream = await Task.Run(() => new Qwen25OmniToken2WavStream(this, voice, cancellationToken), cancellationToken).ConfigureAwait(false);
+            await foreach (int code in codes.WithCancellation(cancellationToken).ConfigureAwait(false))
+            {
+                stream.Add(code);
+                if (stream.Ready)
+                {
+                    var samples = await Task.Run(() => stream.Next(false, cancellationToken), cancellationToken).ConfigureAwait(false);
+                    if (samples.Length > 0)
+                    {
+                        yield return new AudioBuffer(samples, SampleRate);
+                    }
+                }
+            }
+
+            if (stream.Codes > 0)
+            {
+                var rest = await Task.Run(() => stream.Next(true, cancellationToken), cancellationToken).ConfigureAwait(false);
+                if (rest.Length > 0)
+                {
+                    yield return new AudioBuffer(rest, SampleRate);
+                }
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>The mel a streamed decode computes (<see cref="Qwen25OmniToken2WavStream"/>, codes arriving one by one), to compare with <see cref="Mel"/>.</summary>
+    /// <param name="codes">The codes.</param>
+    /// <param name="voice">The voice.</param>
+    /// <param name="cancellationToken">Stops between DiT passes.</param>
+    internal float[] StreamedMel(int[] codes, string voice = DefaultVoice, CancellationToken cancellationToken = default)
+    {
+        var stream = new Qwen25OmniToken2WavStream(this, voice, cancellationToken);
+        foreach (int code in codes)
+        {
+            stream.Add(code);
+            if (stream.Ready)
+            {
+                stream.Next(false, cancellationToken);
+            }
+        }
+
+        stream.Next(true, cancellationToken);
+        return stream.Mel.ToArray();
+    }
+
+    /// <summary>The flow over one window of a streamed decode: codes of mel frames [firstFrame, firstFrame + 2 · codes) from their starting noise.</summary>
+    internal float[] Window(int[] codes, float[] conditions, float[] noise, int firstFrame, CancellationToken cancellationToken)
+    {
+        if (firstFrame % _blockSize != 0 || noise.Length != codes.Length * _repeats * _melBins || codes.Length * _repeats > _maxFrames)
+        {
+            throw new ArgumentException($"A window starts at a block ({firstFrame} frames), has noise for its frames and at most {_maxFrames} frames.", nameof(codes));
+        }
+
+        return Integrate(codes, conditions, noise, firstFrame, cancellationToken);
+    }
+
+    /// <summary>The flow's starting noise for a mel of <paramref name="frames"/> frames (the noise source's, as <see cref="Mel"/> takes it).</summary>
+    internal float[] StartingNoise(int frames) => (NoiseSource ?? ((n, s) => SpeechNoise.Gaussian(n, s)))(frames * _melBins, 0);
 
     /// <summary>BigVGAN over a mel [frames, 80] (time-major): the waveform [frames · 240], clamped to ±1. Mels longer than one pass go in overlapping windows.</summary>
     /// <param name="mel">The mel frames.</param>
