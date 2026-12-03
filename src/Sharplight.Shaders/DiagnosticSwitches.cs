@@ -65,7 +65,7 @@ namespace Sharplight.Shaders;
 /// Q8_0 16 on devices without the f16 tensor-core path and 4 where the direct skinny GEMM takes 5-8 rows; K-quants on CUDA 4 where the
 /// skinny GEMM takes 5-8 rows).</item>
 /// <item><c>SHARPLIGHT_CUDA_KQ_SKINNY=0|1</c>: CUDA K-quant matmuls keep the integer-dot matvec up to 8 rows (0) or take the skinny GEMM from 5
-/// rows (1); default 0 on Ada (compute capability 8.9), 1 elsewhere.</item>
+/// rows (1, there the hand-written K-quant GEMM since #599); default 1, on Ada (compute capability 8.9) only where the hand-written K-quant GEMM takes 5-8 rows (#601).</item>
 /// <item><c>SHARPLIGHT_MMVQ_METAL_MAX_ROWS=n</c> / <c>SHARPLIGHT_MMVQ_METAL_Q8_MAX_ROWS=n</c>: largest activation row count of the integer-dot matvec
 /// on Metal for every format but Q8_0 (default 2) / for Q8_0 (default 4); <c>SHARPLIGHT_MMVQ_METAL_ROWS=0</c>: several weight rows per workgroup
 /// from 4 rows there (default one; #800).</item>
@@ -446,7 +446,8 @@ internal static class DiagnosticSwitches
     /// <summary>
     /// <c>SHARPLIGHT_CUDA_KQ_SKINNY=0</c> keeps CUDA C++ compiles of K-quant (Q4_K / Q5_K / Q6_K) matmuls on the integer-dot matvec up to 8
     /// activation rows; <c>=1</c> keeps it up to 4 and takes the skinny GEMM from 5 where it serves 8 rows at the matmul's width
-    /// (benchmarks section 148). Null: the device's default (0 on Ada, section 218.4; 1 elsewhere).
+    /// (benchmarks section 148; the hand-written K-quant GEMM takes them there since #599). Null: the device's default (1; on Ada, section 218.4,
+    /// only where the hand-written K-quant GEMM takes 5-8 rows, section 276.2).
     /// </summary>
     public static bool? CudaKQuantSkinny { get; } = ReadBool("SHARPLIGHT_CUDA_KQ_SKINNY");
 
