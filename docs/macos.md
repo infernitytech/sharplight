@@ -1295,15 +1295,19 @@ two-stage contract ([model-format.md](model-format.md#two-stage-precompilation))
   Metal never deletes it: not when the archive is released, not when the device is, not at exit, with or without a serialization
   (macOS 27.2, Apple M6; the earlier "deleted asynchronously" was other processes' folders coming and going in the shared one). It holds
   open no file, and `serializeToURL` reads it (deleted before, the serialization fails with "cannot open .../PersistentState"). Loading an
-  archive, pipelines from archives (hits and misses) and plain compiles create none. So `MetalBinaryArchive` finds its folder by listing
-  the folder before and after each add and the serialization until it appeared (`GpuArchiverWorkDirectories`: serialized within the
-  process, re-listed only when the folder's mtime changed) and deletes it at disposal. When another process created one in the same
-  moment, nothing is deleted (its live archive still needs its folder); `MetalDevice.ArchiveWorkDirectories` counts those. Whole
-  `Sharplight.Metal.Tests` run (131 tests): 13 and 26 folders (14 MB) left before, 0 after, same time (13.8-14.5 s); the new
+  archive, pipelines from archives (hits and misses) and plain compiles create none. So `MetalBinaryArchive` lists the folder before and
+  after every add and the serialization (`ArchiveWorkDirectoryTracker`; all archives of the process serialized by one lock, re-listed only
+  when the folder's mtime changed) and collects the new entries. Since other processes create theirs in the same folder at any time (the
+  fleet: one every ~3 s), and a foreign folder deleted breaks that process's serialization, the archive deletes a folder at disposal only
+  if it was serialized successfully and exactly one new entry appeared across all its operations; two or more (one is foreign), or no
+  successful serialization (nothing added, cancelled, failed), delete nothing and count as unattributed in
+  `MetalDevice.ArchiveWorkDirectories` (`ArchiveWorkDirectoryTrackerTests` cover the rule on a faked listing). Whole
+  `Sharplight.Metal.Tests` run (131 tests): 13 and 26 folders (14 MB) left before, 0 after, same time (13.8-14.5 s); after the
+  attribution rule (141 tests, two runs, load ~9 from other slots): 0 folders, 20.6-25.0 s, `MetalCodeTests` 9.2-9.3 s; the new
   `WrittenArchivesDeleteTheirMetalWorkDirectories` writes 5 archives and finds and deletes 5 folders. `Sharplight.Vulkan.Tests` through
   MoltenVK (125 tests of `BatchMatMulTests`, `ConvTests`, `DataOpTests`, `DeviceLifetimeTests`) left none before the change: MoltenVK
   creates no archive it adds pipelines to. `tools/infra/disk-guard.sh` still removes leftovers older than 2 h (other programs, killed
-  processes, the rare unattributed folder).
+  processes, unattributed folders).
 - **Archive in the artifact store, measured on the Mac mini (#680).** Apple M6, macOS 27.2.1 (26B131), no Metal toolchain.
   `Sharplight.Metal.Tests` (cold `SHARPLIGHT_COMPILATION_CACHE`, as CI's first run, then warm): 55 tests, 0 failed, 2 skipped
   (`ProviderIsUnavailableOffMacOS`, `PrecompiledMetallibsReplaceTheSourceCompileAtLoad`: no toolchain), exit 0, 31 s cold / 5 s

@@ -106,8 +106,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `metal/pipeline/<key>` entries (prepare), written in the background (`PipelineArchiveRecorder`, `ArchiveSaveSchedule` with #552's pacing;
   last save at device disposal). Never go back to one archive shared by all models: Metal's open / extend cost grows with all an archive
   holds (169 MiB: 5-34 s per open, GBs of RSS, ~2 GB of `com.apple.gpuarchiver` work files leaked per merge, a full disk; docs/macos.md). `SHARPLIGHT_MTL_ARCHIVE_STORE=0` off. Metal never deletes the
-  `gpuarchiver-*` work folder it creates for each archive pipelines are added to (#1072): `MetalBinaryArchive` finds it (`GpuArchiverWorkDirectories`)
-  and deletes it at disposal, so create every written archive through `MetalBinaryArchive` and dispose it. On the Mac mini (#680) every pipeline of a new re-signed host
+  `gpuarchiver-*` work folder it creates for each archive pipelines are added to (#1072): `MetalBinaryArchive` watches the folder in all its adds and its serialization
+  (`ArchiveWorkDirectoryTracker`) and deletes it at disposal only if it was serialized and exactly one new entry appeared (the folder is shared
+  with other processes, whose live archives need theirs), so create every written archive through `MetalBinaryArchive` and dispose it. On the Mac mini (#680) every pipeline of a new re-signed host
   build came from it; `SHARPLIGHT_LOAD_TIMING` also prints `segment built in` / `stored archive opened in` (docs/macos.md).
   Cold loads (#932, docs/macos.md "Cold loads of large packages"): before wrapping a mapped model file, `MappedFilePrefault` reads each 8 MiB
   piece with `pread` (≤ 4 in flight), then touches it (disk speed, 3.3 GB/s; touching alone faults at 1-1.5 GB/s); `SHARPLIGHT_MTL_PREFAULT_READ=0` off.

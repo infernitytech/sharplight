@@ -12,73 +12,24 @@ namespace Sharplight.Metal;
 /// finds its directory here and deletes it once it is released.
 /// </summary>
 /// <remarks>
-/// The directory has a random name and no process holds it open, so it is found by listing the folder before and after each add to an
-/// archive and its serialization until it appeared (Metal creates it in the first add that compiles, or in the serialization when every
-/// pipeline was in its compiler cache). These operations are serialized in this process for that; another process (all bundle-less programs share
-/// the folder, all <c>dotnet x.dll</c> programs share <c>com.microsoft.dotnet.dotnet/</c>'s) can still create one in the same moment.
-/// Then nothing is deleted: a directory of another process's live archive must survive until that archive is serialized.
-/// <c>tools/infra/disk-guard.sh</c> removes such leftovers on the fleet's Mac.
+/// The directory has a random name and no process holds it open, so <see cref="ArchiveWorkDirectoryTracker"/> finds it by listing the folder
+/// before and after each operation of the archive; another process (all bundle-less programs share the folder, all <c>dotnet x.dll</c>
+/// programs share <c>com.microsoft.dotnet.dotnet/</c>'s) may create one in the same moment, and a directory of another process's live archive
+/// must survive, so a directory is only claimed when it certainly is the archive's own (the rule is on the tracker).
+/// <c>tools/infra/disk-guard.sh</c> removes the leftovers on the fleet's Mac.
 /// </remarks>
 internal static class GpuArchiverWorkDirectories
 {
-    private static readonly Lock s_lock = new();
-    private static readonly Lazy<string?> s_folder = new(ResolveFolder);
     private static FolderListing? s_listing;
+    private static readonly Lazy<string?> s_folder = new(ResolveFolder);
+
+    /// <summary>Serializes the operations of all archives of this process whose entries are watched, and the listings.</summary>
+    public static Lock Gate { get; } = new();
 
     /// <summary>The folder Metal puts this process's archive work directories in, or null when it cannot be determined.</summary>
     public static string? Folder => s_folder.Value;
 
-    /// <summary>
-    /// Runs <paramref name="operation"/>, an add to or the serialization of an archive whose work directory was not found yet, and then calls
-    /// <paramref name="found"/> with the work directory it created (null when there was none or it could not be told apart from another
-    /// process's) and whether that was the reason. <paramref name="found"/> is also called when <paramref name="operation"/> throws (Metal may
-    /// have created the directory anyway); the exception is passed on afterwards.
-    /// </summary>
-    public static void Attribute(Action operation, Action<string?, bool> found)
-    {
-        if (Folder is not { } folder)
-        {
-            operation();
-            found(null, false);
-            return;
-        }
-
-        lock (s_lock)
-        {
-            var before = Listing(folder);
-            try
-            {
-                operation();
-            }
-            finally
-            {
-                string? created = null;
-                bool ambiguous = false;
-                var after = Listing(folder);
-                if (!ReferenceEquals(after, before))
-                {
-                    foreach (string directory in after.Names)
-                    {
-                        if (!before.Names.Contains(directory))
-                        {
-                            if (created is not null)
-                            {
-                                ambiguous = true;
-                                created = null;
-                                break;
-                            }
-
-                            created = directory;
-                        }
-                    }
-                }
-
-                found(created is null ? null : Path.Combine(folder, created), ambiguous);
-            }
-        }
-    }
-
-    /// <summary>Deletes a work directory found by <see cref="Attribute"/>; whether it is gone. Never throws.</summary>
+    /// <summary>Deletes a work directory an archive owns; whether it is gone. Never throws.</summary>
     public static bool Delete(string directory)
     {
         try
@@ -98,9 +49,9 @@ internal static class GpuArchiverWorkDirectories
 
     /// <summary>
     /// The folder's <c>gpuarchiver-*</c> entries; listed again only when the folder's modification time changed (most adds create nothing, and
-    /// the folder may hold thousands of other processes' entries). Called under the lock.
+    /// the folder may hold thousands of other processes' entries): the same instance while it did not change. Called under <see cref="Gate"/>.
     /// </summary>
-    private static FolderListing Listing(string folder)
+    public static IReadOnlySet<string> Listing(string folder)
     {
         DateTime modified;
         try
@@ -114,7 +65,7 @@ internal static class GpuArchiverWorkDirectories
 
         if (s_listing is { } cached && cached.Modified == modified && modified != default)
         {
-            return cached;
+            return cached.Names;
         }
 
         var names = new HashSet<string>(StringComparer.Ordinal);
@@ -131,7 +82,7 @@ internal static class GpuArchiverWorkDirectories
         }
 
         s_listing = new FolderListing(modified, names);
-        return s_listing;
+        return names;
     }
 
     private static string? ResolveFolder()
