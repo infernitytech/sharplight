@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vLLM side of the #1251 context matrix (bench/s1251_matrix.sh, docs/benchmarks.md section 362), same protocol as
+"""vLLM side of the #1251 context matrix (bench/s1251_matrix.sh, docs/benchmarks.md section 364), same protocol as
 `sharplight --bench N` and `llama-bench -p N` / `-n 64 -d N`:
 
   ppN  = N random prompt tokens from an empty cache, max_tokens=1, prefix caching off (tok/s = N / time)
