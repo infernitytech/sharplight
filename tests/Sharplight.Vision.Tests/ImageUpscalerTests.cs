@@ -39,7 +39,7 @@ public class ImageUpscalerTests
         backends.Add(("cpu", Env.Cpu()));
         foreach (var (backend, slot) in backends)
         {
-            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Path.Combine(Model(Name), checkpoint), Devices = [slot] });
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Path.Combine(Model(Name), checkpoint), Devices = [slot] }, TestContext.Current.CancellationToken);
             Assert.Equal("image-upscaling", model.Description.Kind);
             using var upscaler = new TaskClientProvider([.. Env.TaskFactories()]).Create<IImageUpscaler>(model);
             Assert.Equal(4, upscaler.Scale);

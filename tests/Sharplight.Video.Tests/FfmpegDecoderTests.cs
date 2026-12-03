@@ -110,6 +110,39 @@ public sealed class FfmpegDecoderTests
     }
 
     [Fact]
+    public async Task FrameIndicesPickFramesWithRepeatsAndSkipThosePastTheEnd()
+    {
+        if (!BundledFfmpeg.IsAvailable)
+        {
+            return;
+        }
+
+        VideoClip clip = TestClips.MovingGradient(64, 48, 20, 10);
+        string path = await EncodeAsync(clip, ".mkv", VideoCodecs.Ffv1);
+        try
+        {
+            List<VideoFrame> picked = await ReadAsync(path, new VideoDecodeOptions { FrameIndices = [7, 2, 2, 19, 25] });
+            List<VideoFrame> fromStart = await ReadAsync(path, new VideoDecodeOptions { Start = TimeSpan.FromSeconds(1), FrameIndices = [0, 3] });
+
+            Assert.Equal(4, picked.Count);
+            Assert.Equal([0, 1, 2, 3], picked.Select(f => f.Index));
+            int[] sources = [2, 2, 7, 19];
+            for (int k = 0; k < sources.Length; k++)
+            {
+                Assert.True(picked[k].Data.Span.SequenceEqual(clip.Frames[sources[k]].Rgb.Span), $"pick {k}");
+            }
+
+            Assert.Equal(0.7, picked[2].Timestamp.TotalSeconds, 3);
+            Assert.True(fromStart[1].Data.Span.SequenceEqual(clip.Frames[13].Rgb.Span));
+            await Assert.ThrowsAsync<ArgumentException>(() => ReadAsync(path, new VideoDecodeOptions { FrameIndices = [0], FramesPerSecond = 2 }));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public async Task CatalogReadsAClipWithItsAudio()
     {
         if (!BundledFfmpeg.IsAvailable)

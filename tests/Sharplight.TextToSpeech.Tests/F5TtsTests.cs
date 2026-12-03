@@ -93,7 +93,7 @@ public class F5TtsTests
         var referenceMel = Floats("mel");
         Assert.Equal(referenceMel.Length, mel.Length);
         double melError = RelativeError(referenceMel[(frames * 100)..], mel[(frames * 100)..]);
-        var samples = synthesizer.Vocode(referenceMel[(frames * 100)..]);
+        var samples = synthesizer.Vocode(referenceMel[(frames * 100)..], TestContext.Current.CancellationToken);
         float gain = rms < 0.1f ? rms / 0.1f : 1f;
         samples = [.. samples.Select(v => v * gain)];
         var audio = Floats("audio");
@@ -117,8 +117,8 @@ public class F5TtsTests
         using var synthesizer = (F5Synthesizer)TtsModels.Synthesizer(model);
         float t = Floats("times")[0];
         var noise = Floats("noise");
-        double conditioned = RelativeError(Floats("dbg_v0"), synthesizer.Velocity(noise, Ints("text"), Floats("cond"), t, unconditional: false));
-        double unconditioned = RelativeError(Floats("dbg_v0_null"), synthesizer.Velocity(noise, Ints("text"), Floats("cond"), t, unconditional: true));
+        double conditioned = RelativeError(Floats("dbg_v0"), synthesizer.Velocity(noise, Ints("text"), Floats("cond"), t, unconditional: false, cancellationToken: TestContext.Current.CancellationToken));
+        double unconditioned = RelativeError(Floats("dbg_v0_null"), synthesizer.Velocity(noise, Ints("text"), Floats("cond"), t, unconditional: true, cancellationToken: TestContext.Current.CancellationToken));
         ParityReport.Write($"F5-TTS first step {(gpu ? "vulkan" : "cpu")}: velocity relative RMS error {conditioned:E2} (conditional), {unconditioned:E2} (unconditional)");
         Assert.True(conditioned < 1e-3, $"conditional velocity relative RMS error {conditioned:E2}");
         Assert.True(unconditioned < 1e-3, $"unconditional velocity relative RMS error {unconditioned:E2}");

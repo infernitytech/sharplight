@@ -54,7 +54,7 @@ public class SemanticSegmenterTests
 
         foreach (var (backend, slot) in backends)
         {
-            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(name), Devices = [slot] });
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(name), Devices = [slot] }, TestContext.Current.CancellationToken);
             Assert.Equal("image-segmentation-semantic", model.Description.Kind);
             using var segmenter = new TaskClientProvider([.. Env.TaskFactories()]).Create<ISemanticSegmenter>(model);
             var result = await segmenter.SegmentAsync(image, new SemanticSegmentationOptions { IncludeLogits = true }, TestContext.Current.CancellationToken);
@@ -108,7 +108,7 @@ public class SemanticSegmenterTests
 
         foreach (var (backend, slot) in backends)
         {
-            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(name), Devices = [slot] });
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(name), Devices = [slot] }, TestContext.Current.CancellationToken);
             Assert.Equal("image-segmentation-semantic", model.Description.Kind);
             using var segmenter = new TaskClientProvider([.. Env.TaskFactories()]).Create<ISemanticSegmenter>(model);
             var result = await segmenter.SegmentAsync(image, new SemanticSegmentationOptions { IncludeLogits = true }, TestContext.Current.CancellationToken);
@@ -156,7 +156,7 @@ public class SemanticSegmenterTests
         {
             Directory.CreateDirectory(dir);
             path = Path.Combine(dir, "model.slm");
-            TestHost.Packages.Convert(Model(name), path);
+            TestHost.Packages.Convert(Model(name), path, cancellationToken: TestContext.Current.CancellationToken);
         }
 
         try

@@ -98,13 +98,13 @@ public class PaddleOcrTests
         var reference = Reference(name);
         foreach (var (backend, slot) in Backends())
         {
-            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(name), Devices = [slot] });
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(name), Devices = [slot] }, TestContext.Current.CancellationToken);
             foreach (var line in reference.EnumerateObject())
             {
                 int width = int.Parse(line.Name, System.Globalization.CultureInfo.InvariantCulture);
                 var image = PngCodec.Read(Path.Combine(Refs, $"sharplight-line-{width}.png"));
                 var dimensions = new Dictionary<string, long> { [PpOcrAdapter.RecognizeWidthDimension] = width };
-                using var compiled = model.CompileComponent(PpOcrAdapter.RecognizerRole, PpOcrAdapter.RecognizeGraph, null, dimensions);
+                using var compiled = model.CompileComponent(PpOcrAdapter.RecognizerRole, PpOcrAdapter.RecognizeGraph, null, dimensions, TestContext.Current.CancellationToken);
                 var config = model.Description.Component(PpOcrAdapter.RecognizerRole).Config;
                 var processor = new ImageProcessor(ImageProcessorConfig.FromJson(config[ImageProcessor.ComponentKey]) with { Width = width, Height = 48 });
                 compiled.SetInput<float>(compiled.Graph.Inputs.First(v => v.Input!.Name == "pixels"), processor.Process(image).Planes.Span);
@@ -194,9 +194,9 @@ public class PaddleOcrTests
                 options.Auxiliary[AuxiliaryRoles.TextRecognizer] = Model(rec);
             }
 
-            using var model = TaskModel.Load(TestHost.Loader, options);
+            using var model = TaskModel.Load(TestHost.Loader, options, TestContext.Current.CancellationToken);
             var dimensions = new Dictionary<string, long> { [PpOcrAdapter.DetectHeightDimension] = page.Height, [PpOcrAdapter.DetectWidthDimension] = page.Width };
-            using (var compiled = model.CompileComponent(PpOcrAdapter.DetectorRole, PpOcrAdapter.DetectGraph, null, dimensions))
+            using (var compiled = model.CompileComponent(PpOcrAdapter.DetectorRole, PpOcrAdapter.DetectGraph, null, dimensions, TestContext.Current.CancellationToken))
             {
                 var config = model.Description.Component(PpOcrAdapter.DetectorRole).Config;
                 var processor = new ImageProcessor(ImageProcessorConfig.FromJson(config[ImageProcessor.ComponentKey]) with { Width = page.Width, Height = page.Height });
@@ -260,8 +260,8 @@ public class PaddleOcrTests
         try
         {
             string path = Path.Combine(scratch, "model.slm");
-            TestHost.Packages.Convert(Model(det), path);
-            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [Env.Cpu()] });
+            TestHost.Packages.Convert(Model(det), path, cancellationToken: TestContext.Current.CancellationToken);
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [Env.Cpu()] }, TestContext.Current.CancellationToken);
             using var client = new TaskClientProvider([.. Env.TaskFactories()]).Create<ITextRecognizer>(model);
             var page = PngCodec.Read(Path.Combine(Refs, "sharplight-ocr-page.png"));
             var result = await client.RecognizeAsync(page, cancellationToken: TestContext.Current.CancellationToken);
@@ -290,8 +290,8 @@ public class PaddleOcrTests
         try
         {
             string path = Path.Combine(scratch, "model.slm");
-            TestHost.Packages.Convert(Model(name), path);
-            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [Env.Cpu()] });
+            TestHost.Packages.Convert(Model(name), path, cancellationToken: TestContext.Current.CancellationToken);
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [Env.Cpu()] }, TestContext.Current.CancellationToken);
             using var client = new TaskClientProvider([.. Env.TaskFactories()]).Create<ITextRecognizer>(model);
             foreach (var line in Reference(name).EnumerateObject())
             {
@@ -323,7 +323,7 @@ public class PaddleOcrTests
         var reference = Reference(name);
         foreach (var (backend, slot) in Backends())
         {
-            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(name), Devices = [slot] });
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(name), Devices = [slot] }, TestContext.Current.CancellationToken);
             Assert.Equal(PpLcNetClassifierAdapter.Architecture, model.Definition.Architecture);
             using var client = new TaskClientProvider([.. Env.TaskFactories()]).Create<IImageClassifier>(model);
             foreach (var line in reference.EnumerateObject())
@@ -364,7 +364,7 @@ public class PaddleOcrTests
         {
             var options = new TaskLoadOptions { ModelPath = Model(det), Devices = [slot] };
             options.Auxiliary[AuxiliaryRoles.TextLineOrientation] = Model(cls);
-            using var model = TaskModel.Load(TestHost.Loader, options);
+            using var model = TaskModel.Load(TestHost.Loader, options, TestContext.Current.CancellationToken);
             Assert.True(model.Description.TryGetComponent(PpOcrAdapter.OrientationRole, out _));
             using var client = new TaskClientProvider([.. Env.TaskFactories()]).Create<ITextRecognizer>(model);
             var result = await client.RecognizeAsync(turned, cancellationToken: TestContext.Current.CancellationToken);
@@ -381,8 +381,8 @@ public class PaddleOcrTests
         try
         {
             string path = Path.Combine(scratch, "model.slm");
-            TestHost.Packages.Convert(Model(det), path);
-            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [Env.Cpu()] });
+            TestHost.Packages.Convert(Model(det), path, cancellationToken: TestContext.Current.CancellationToken);
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [Env.Cpu()] }, TestContext.Current.CancellationToken);
             Assert.True(model.Description.TryGetComponent(PpOcrAdapter.OrientationRole, out _));
             using var client = new TaskClientProvider([.. Env.TaskFactories()]).Create<ITextRecognizer>(model);
             var result = await client.RecognizeAsync(turned, cancellationToken: TestContext.Current.CancellationToken);

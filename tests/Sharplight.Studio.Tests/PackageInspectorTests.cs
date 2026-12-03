@@ -115,7 +115,7 @@ public sealed class PackageInspectorTests
 
         using var tmp = new TempDir();
         var path = tmp.File("whisper.slm");
-        TestHost.Packages.Convert(source, path);
+        TestHost.Packages.Convert(source, path, cancellationToken: TestContext.Current.CancellationToken);
         var inspector = new PackageInspectorViewModel(path, null, () => { });
         Assert.True(await inspector.LoadAsync(), inspector.Error);
         var overview = inspector.Package!.Overview;

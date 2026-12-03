@@ -30,7 +30,7 @@ public class RealModelTextGeneratorTests
         var slot = new DeviceSlot { Device = device };
 
         string expected;
-        using (var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = ModelPath, Devices = [slot], ContextLength = 1024 })))
+        using (var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = ModelPath, Devices = [slot], ContextLength = 1024 }, cancellationToken: TestContext.Current.CancellationToken)))
         {
             Assert.Equal(ModelKinds.TextGeneration, model.Description.Kind);
             using (var session = model.CreateSession())

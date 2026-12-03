@@ -46,7 +46,7 @@ public class Llama4VisionTests
                 Architecture = src.Architecture, Weights = src.Weights, Properties = properties,
                 Graphs = new Dictionary<string, Graph.ComputeGraph> { [WellKnown.VisionEncodeGraph] = VisionTowerGraph.Build(p, src.Weight) },
             };
-            using var vision = VisionEncoder.Create(def, [slot!]);
+            using var vision = VisionEncoder.Create(def, [slot!], cancellationToken: TestContext.Current.CancellationToken);
             Check(vision, png, refPath, $"{size} ({(gpu ? "Vulkan" : "CPU")})", gpu ? 1e-2 : 2e-3);
         }
         finally

@@ -48,7 +48,7 @@ public class TripoSrTests
         float threshold = reference.GetProperty("threshold").GetSingle();
         foreach (var (backend, slot) in Backends())
         {
-            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = ModelDir, Devices = [slot] });
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = ModelDir, Devices = [slot] }, TestContext.Current.CancellationToken);
             Assert.Equal("3d-generation", model.Description.Kind);
             using var generator = new TaskClientProvider([.. Env.TaskFactories()]).Create<IMeshGenerator>(model);
             Assert.True(generator.Capabilities.SupportsImage);
@@ -61,7 +61,7 @@ public class TripoSrTests
             Assert.True(rms < 2e-3, $"{backend}: triplanes rel rms {rms}");
 
             // The density grid on the reference's own triplanes, so the decoder is checked by itself.
-            var density = client.DensityGrid(expectedPlanes, 64);
+            var density = client.DensityGrid(expectedPlanes, 64, cancellationToken: TestContext.Current.CancellationToken);
             int agree = 0;
             int inside = 0;
             double logError = 0;
@@ -120,9 +120,9 @@ public class TripoSrTests
         try
         {
             string package = Path.Combine(dir, "triposr.slm");
-            TestHost.Packages.Convert(ModelDir, package);
+            TestHost.Packages.Convert(ModelDir, package, cancellationToken: TestContext.Current.CancellationToken);
             var slot = Env.Vulkan() ?? Env.Cpu();
-            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = package, Devices = [slot] });
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = package, Devices = [slot] }, TestContext.Current.CancellationToken);
             Assert.Equal("3d-generation", model.Description.Kind);
             using var generator = new TaskClientProvider([.. Env.TaskFactories()]).Create<IMeshGenerator>(model);
             var client = Assert.IsType<TriplaneMeshGeneratorClient>(generator);
@@ -228,7 +228,7 @@ public class TripoSrTests
         Assert.Equal(reference.GetProperty("vertices").GetInt32(), expected.VertexCount);
         foreach (var (backend, slot) in Backends())
         {
-            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = ModelDir, Devices = [slot] });
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = ModelDir, Devices = [slot] }, TestContext.Current.CancellationToken);
             using var generator = new TaskClientProvider([.. Env.TaskFactories()]).Create<IMeshGenerator>(model);
             var client = Assert.IsType<TriplaneMeshGeneratorClient>(generator);
             var (_, _, rms) = Env.Compare(client.Triplanes(prepared), expectedPlanes);

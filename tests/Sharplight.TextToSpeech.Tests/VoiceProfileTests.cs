@@ -92,7 +92,7 @@ public class VoiceProfileTests
                         Assert.Throws<ArgumentException>(() => synthesizer.SynthesizeAsync(Text, new SpeechSynthesisOptions
             {
                 Voice = new VoiceProfile { Name = "other", Architecture = "nothing", Tensors = voice.Tensors },
-            }).GetAwaiter().GetResult());
+            }, TestContext.Current.CancellationToken).GetAwaiter().GetResult());
         }
         finally
         {

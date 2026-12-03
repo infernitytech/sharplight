@@ -34,9 +34,9 @@ public class PackageOptimizerTests
         var p = tmp.File("redundant.slm");
         var set = new ArtifactSet(FakeArtifactDevice.Code());
         set.Put("kernel/1", new byte[] { 1, 2, 3 });
-        ModelPackage.Save(p, RedundantDefinition(), [set]);
+        ModelPackage.Save(p, RedundantDefinition(), [set], cancellationToken: TestContext.Current.CancellationToken);
 
-        var result = TestHost.Packages.Optimize(p);
+        var result = TestHost.Packages.Optimize(p, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(result.Optimized);
         Assert.Equal(p, result.PackagePath);
@@ -62,16 +62,16 @@ public class PackageOptimizerTests
     {
         using var tmp = new TempDir();
         var p = tmp.File("redundant.slm");
-        ModelPackage.Save(p, RedundantDefinition(), []);
-        Assert.True(TestHost.Packages.Optimize(p).Optimized);
+        ModelPackage.Save(p, RedundantDefinition(), [], cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(TestHost.Packages.Optimize(p, cancellationToken: TestContext.Current.CancellationToken).Optimized);
         long length = new FileInfo(p).Length;
 
-        var again = TestHost.Packages.Optimize(p);
+        var again = TestHost.Packages.Optimize(p, cancellationToken: TestContext.Current.CancellationToken);
         Assert.False(again.Optimized);
         Assert.Empty(again.Statistics);
         Assert.Equal(length, new FileInfo(p).Length);
 
-        var forced = TestHost.Packages.Optimize(p, options: new PackageOptimizeOptions { Force = true });
+        var forced = TestHost.Packages.Optimize(p, options: new PackageOptimizeOptions { Force = true }, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(forced.Optimized);
         Assert.Equal(forced.NodesBefore["decode"], forced.NodesAfter["decode"]);
     }
@@ -84,10 +84,10 @@ public class PackageOptimizerTests
         var dst = tmp.File("optimized.slm");
         var set = new ArtifactSet(FakeArtifactDevice.Code());
         set.Put("kernel/1", new byte[] { 1 });
-        ModelPackage.Save(p, RedundantDefinition(), [set]);
+        ModelPackage.Save(p, RedundantDefinition(), [set], cancellationToken: TestContext.Current.CancellationToken);
         long sourceLength = new FileInfo(p).Length;
 
-        var result = TestHost.Packages.Optimize(p, dst, new PackageOptimizeOptions { KeepArtifacts = false });
+        var result = TestHost.Packages.Optimize(p, dst, new PackageOptimizeOptions { KeepArtifacts = false }, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(result.Optimized);
         Assert.Equal(dst, result.PackagePath);

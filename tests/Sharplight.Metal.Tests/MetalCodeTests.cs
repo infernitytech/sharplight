@@ -36,7 +36,7 @@ public sealed class MetalCodeTests
     public void SamplingKernelCompilesToMsl()
     {
         var macros = new Dictionary<string, string> { ["V"] = "1000", ["WG"] = "256", ["NC"] = "1024", ["VEC"] = "1" };
-        var source = MetalKernelSource.Parse(new SlangCompiler().CompileLibrary("sample.slang", "sample", ShaderTarget.Metal, macros));
+        var source = MetalKernelSource.Parse(new SlangCompiler().CompileLibrary("sample.slang", "sample", ShaderTarget.Metal, macros, null, TestContext.Current.CancellationToken));
         Assert.Equal(256u, source.Threads);
     }
 
@@ -48,7 +48,7 @@ public sealed class MetalCodeTests
         {
             ["D"] = "64", ["R1"] = "1", ["S0"] = "64", ["S1"] = "64", ["EPS"] = "1e-6", ["MODE"] = "0", ["HAS_W"] = "1", ["SG"] = "32", ["ROWS_PER_WG"] = "4",
         };
-        var kernel = compiler.CompileLibrary("norm.slang", "main", ShaderTarget.Metal, macros);
+        var kernel = compiler.CompileLibrary("norm.slang", "main", ShaderTarget.Metal, macros, null, TestContext.Current.CancellationToken);
 
         var source = MetalKernelSource.Parse(kernel);
 
@@ -351,7 +351,7 @@ public sealed class MetalCodeTests
             macros["SPLITK"] = $"{splitK}";
         }
 
-        var source = MetalKernelSource.Parse(new SlangCompiler().CompileLibrary("matmul.slang", "gemm_cm2", ShaderTarget.Metal, macros));
+        var source = MetalKernelSource.Parse(new SlangCompiler().CompileLibrary("matmul.slang", "gemm_cm2", ShaderTarget.Metal, macros, null, TestContext.Current.CancellationToken));
         Assert.Equal((uint)(layout[0] * layout[1] * 32), source.Threads);
         AssertFragmentSplitGemm(source.Source);
     }
@@ -666,7 +666,7 @@ public sealed class MetalCodeTests
         {
             ["K"] = "256", ["X_STRIDE"] = "256", ["MIN_ROWS"] = "16", ["EXPERTS"] = $"{experts}", ["SLOTS"] = "2", ["X_PER_SLOT"] = "1", ["IDS_STRIDE"] = "2",
         };
-        var kernel = compiler.CompileLibrary("input_stats.slang", "input_stats", ShaderTarget.Metal, macros);
+        var kernel = compiler.CompileLibrary("input_stats.slang", "input_stats", ShaderTarget.Metal, macros, null, TestContext.Current.CancellationToken);
 
         var source = MetalKernelSource.Parse(kernel);
 

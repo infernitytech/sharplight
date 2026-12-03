@@ -41,7 +41,7 @@ public class PixtralHfVisionTests
         using var doc = JsonDocument.Parse(File.ReadAllBytes(refJson));
         var r = doc.RootElement;
 
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [slot!], ContextLength = 2048 }));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [slot!], ContextLength = 2048 }, cancellationToken: TestContext.Current.CancellationToken));
         using var vision = model.CreateVisionEncoder();
         var img = PngCodec.Read(png);
         var pre = vision.Preprocess(img);
@@ -89,7 +89,7 @@ public class PixtralHfVisionTests
         catch (InsufficientMemoryException error) when (gpu)
         {
             Console.Error.WriteLine($"{name} ({where}): {error.Message} Offloading the rest to the CPU.");
-            offloaded = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [slot!], Fallback = Env.Cpu(), ContextLength = 2048 }));
+            offloaded = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [slot!], Fallback = Env.Cpu(), ContextLength = 2048 }, cancellationToken: TestContext.Current.CancellationToken));
             try
             {
                 session = offloaded.CreateSession(WellKnown.DecodeMultimodalGraph);

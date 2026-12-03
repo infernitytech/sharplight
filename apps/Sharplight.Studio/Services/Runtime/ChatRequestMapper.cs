@@ -40,20 +40,34 @@ internal static class ChatRequestMapper
     }
 
     /// <summary>
-    /// A message as a chat turn: text only, or image parts, then the text, then audio parts (<see cref="ChatPart.FromAudio"/>): MiniCPM-o's
+    /// A message as a chat turn: text only, or image and video parts, then the text, then audio parts (<see cref="ChatPart.FromAudio"/>): MiniCPM-o's
     /// <c>chat</c> layout of a question about a recording, which the engine was checked against (#777).
     /// </summary>
     internal static ChatTurn ToTurn(ChatInputMessage message)
     {
-        if (message.Images.Count == 0 && message.Audio.Count == 0)
+        if (message.Images.Count == 0 && message.Audio.Count == 0 && message.Video.Count == 0)
         {
             return new ChatTurn(RoleName(message.Role), message.Text, Reasoning: message.Reasoning);
         }
 
         var parts = message.Images.Select(image => ChatPart.FromImage(new ImageData(image.Data, image.MediaType, null)))
+            .Concat(message.Video.Select(video => ChatPart.FromVideo(new VideoData(video.Data, video.MediaType))))
             .Append(ChatPart.FromText(message.Text))
             .Concat(message.Audio.Select(audio => ChatPart.FromAudio(new AudioData(audio.Data, audio.Format)))).ToList();
         return new ChatTurn(RoleName(message.Role), Parts: parts, Reasoning: message.Reasoning);
+    }
+
+    /// <summary>The media type of a video file by its extension (<c>video/mp4</c>, ...), or null for an unknown one.</summary>
+    public static string? VideoMediaType(string path)
+    {
+        return Path.GetExtension(path).ToLowerInvariant() switch
+        {
+            ".mp4" => "video/mp4",
+            ".webm" => "video/webm",
+            ".mov" => "video/quicktime",
+            ".mkv" => "video/x-matroska",
+            _ => null,
+        };
     }
 
     /// <summary>Decodes an image part of a chat request (PNG, JPEG and the other formats the app accepts) to RGB pixels.</summary>

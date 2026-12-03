@@ -55,9 +55,9 @@ public sealed class WindowKvCacheTests
         d.Script("0123");
         using var e = new InferenceEngine(d, new FakeTokenizer());
         string system = new('s', 64);
-        await e.Submit(Req(system + "A", max: 4)).CompleteAsync();
-        var other = await e.Submit(Req(new string('x', 40), max: 4)).CompleteAsync();
-        var again = await e.Submit(Req(system + "B", max: 4)).CompleteAsync();
+        await e.Submit(Req(system + "A", max: 4), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var other = await e.Submit(Req(new string('x', 40), max: 4), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var again = await e.Submit(Req(system + "B", max: 4), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(0, other.Usage.CachedTokens);
         Assert.Equal(64, again.Usage.CachedTokens);
         Assert.Equal("0123", again.Text);
@@ -70,8 +70,8 @@ public sealed class WindowKvCacheTests
         d.Script("0123456789");
         using var e = new InferenceEngine(d, new FakeTokenizer());
         string turn = new string('u', 30);
-        var first = await e.Submit(Req(turn)).CompleteAsync();
-        var second = await e.Submit(Req(turn + first.Text + "next")).CompleteAsync();
+        var first = await e.Submit(Req(turn), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var second = await e.Submit(Req(turn + first.Text + "next"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal("0123456789", second.Text);
         Assert.True(second.Usage.CachedTokens >= 28, $"cached {second.Usage.CachedTokens}");
     }
@@ -112,9 +112,9 @@ public sealed class WindowKvCacheTests
         var d = new FakeBatchDecoder(2, kvBlockSize: BlockSize, kvBlocks: 9, kvWindow: Window);
         d.Script("0123456789abcdefghij");
         using var e = new InferenceEngine(d, new FakeTokenizer());
-        var a = e.Submit(Req("pa", max: 20));
-        var b = e.Submit(Req("pb", max: 20));
-        var rs = await Task.WhenAll(a.CompleteAsync(), b.CompleteAsync());
+        var a = e.Submit(Req("pa", max: 20), TestContext.Current.CancellationToken);
+        var b = e.Submit(Req("pb", max: 20), TestContext.Current.CancellationToken);
+        var rs = await Task.WhenAll(a.CompleteAsync(cancellationToken: TestContext.Current.CancellationToken), b.CompleteAsync(cancellationToken: TestContext.Current.CancellationToken));
         Assert.All(rs, r => Assert.Equal("0123456789abcdefghij", r.Text));
         Assert.True(e.GetMetrics().Preemptions >= 1);
     }
@@ -144,10 +144,10 @@ public sealed class WindowKvCacheTests
         d.Script("0123456789");
         using var e = new InferenceEngine(d, new FakeTokenizer());
         string turn = new string('u', 30);
-        var first = await e.Submit(Req(turn)).CompleteAsync();
-        var second = await e.Submit(Req(turn + first.Text + "next")).CompleteAsync();
+        var first = await e.Submit(Req(turn), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var second = await e.Submit(Req(turn + first.Text + "next"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         // A prompt that leaves the context before the held window starts the slot over and attaches the cached blocks.
-        var third = await e.Submit(Req(turn + first.Text[..3] + "other")).CompleteAsync();
+        var third = await e.Submit(Req(turn + first.Text[..3] + "other"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal("0123456789", second.Text);
         Assert.Equal("0123456789", third.Text);
         Assert.True(second.Usage.CachedTokens >= 28, $"cached {second.Usage.CachedTokens}");
@@ -228,11 +228,11 @@ public sealed class WindowKvCacheTests
         using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { PrefillChunk = 16 });
         for (int i = 0; i < 4; i++)
         {
-            var r = await e.Submit(Req(new string((char)('a' + i), 50), max: 40)).CompleteAsync();
+            var r = await e.Submit(Req(new string((char)('a' + i), 50), max: 40), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
             Assert.Equal(Looped(40), r.Text);
         }
 
-        var last = await e.Submit(Req(new string('a', 50), max: 40)).CompleteAsync();
+        var last = await e.Submit(Req(new string('a', 50), max: 40), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(Looped(40), last.Text);
         Assert.True(d.PeakWindowBlocksHeld <= pool);
     }
@@ -314,10 +314,10 @@ public sealed class WindowKvCacheTests
         d.Script(Loop, loop: true);
         using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { PrefillChunk = 16 });
         string system = new('s', 64);
-        var first = await e.Submit(Req(system + new string('a', 40), max: 40)).CompleteAsync();
-        var second = await e.Submit(Req(system + new string('b', 40), max: 40)).CompleteAsync();
-        var third = await e.Submit(Req(system + new string('c', 40), max: 40)).CompleteAsync();
-        var repeat = await e.Submit(Req(system + new string('c', 40), max: 40)).CompleteAsync();
+        var first = await e.Submit(Req(system + new string('a', 40), max: 40), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var second = await e.Submit(Req(system + new string('b', 40), max: 40), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var third = await e.Submit(Req(system + new string('c', 40), max: 40), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var repeat = await e.Submit(Req(system + new string('c', 40), max: 40), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.All(new[] { first, second, third, repeat }, r => Assert.Equal(Looped(40), r.Text));
         Assert.Equal(pool, d.KvWindowBlocksTotal);
         Assert.True(d.PeakWindowBlocksHeld <= pool, $"window blocks held: {d.PeakWindowBlocksHeld} of {pool}");
@@ -350,7 +350,7 @@ public sealed class WindowKvCacheTests
         var rs = new List<GenerationResult>();
         foreach (char c in "abcabc")
         {
-            rs.Add(await e.Submit(Req(system + new string(c, 20), max: 80)).CompleteAsync());
+            rs.Add(await e.Submit(Req(system + new string(c, 20), max: 80), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken));
         }
 
         Assert.All(rs, r => Assert.Equal(Looped(80), r.Text));
@@ -379,7 +379,7 @@ public sealed class WindowKvCacheTests
         var rs = new List<GenerationResult>();
         foreach (char c in "abcabc")
         {
-            rs.Add(await e.Submit(Req(system + c, max: 1)).CompleteAsync());
+            rs.Add(await e.Submit(Req(system + c, max: 1), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken));
         }
 
         Assert.All(rs, r => Assert.Equal("0", r.Text));
@@ -503,12 +503,12 @@ public sealed class WindowKvCacheTests
         d.Script("0123456789");
         using var e = new InferenceEngine(d, new FakeTokenizer());
         string prompt = new('p', 31);   // 32 tokens with the marker
-        var first = await e.Submit(Req(prompt)).CompleteAsync();
+        var first = await e.Submit(Req(prompt), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(0, first.Usage.PromptTokens % BlockSize);
-        var again = await e.Submit(Req(prompt)).CompleteAsync();
+        var again = await e.Submit(Req(prompt), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(first.Text, again.Text);
         Assert.Equal(first.Usage.PromptTokens - 1, again.Usage.CachedTokens);
-        var third = await e.Submit(Req(prompt)).CompleteAsync();
+        var third = await e.Submit(Req(prompt), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(first.Text, third.Text);
         Assert.Equal(first.Usage.PromptTokens - 1, third.Usage.CachedTokens);
     }

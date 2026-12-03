@@ -80,7 +80,7 @@ public class VoxCpm2TinyModelTests
         using var synthesizer = (VoxCpm2Synthesizer)TtsModels.Synthesizer(model);
         var options = Options(c);
         string text = c.GetProperty("text").GetString()!;
-        float[]? reference = options.Voice?.Recording is { } recording ? synthesizer.EncodeAudio(recording.Samples.ToArray(), padStart: false) : null;
+        float[]? reference = options.Voice?.Recording is { } recording ? synthesizer.EncodeAudio(recording.Samples.ToArray(), padStart: false, cancellationToken: TestContext.Current.CancellationToken) : null;
         var prompt = synthesizer.BuildPrompt(VoxCpm2Synthesizer.TargetText(text, options), reference, null);
         Assert.Equal(c.GetProperty("tokens").EnumerateArray().Select(t => t.GetInt32()), prompt.Tokens);
 
@@ -133,7 +133,7 @@ public class VoxCpm2TinyModelTests
         string path = Path.Combine(folder, $"voxcpm2-{Guid.NewGuid():N}.slm");
         try
         {
-            TtsModels.Services.GetRequiredService<PackageTools>().Convert(ModelDirectory, path);
+            TtsModels.Services.GetRequiredService<PackageTools>().Convert(ModelDirectory, path, cancellationToken: TestContext.Current.CancellationToken);
             Assert.Equal(ModelKinds.SpeechSynthesis, ModelPackage.Inspect(path).Definition.Description.Kind);
             using var original = TtsModels.Load(TtsModels.Open(false), ModelDirectory);
             using var packaged = TtsModels.Load(TtsModels.Open(false), path);

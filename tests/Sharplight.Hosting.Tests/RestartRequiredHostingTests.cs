@@ -30,7 +30,7 @@ public sealed class RestartRequiredHostingTests
     }
 
     [Fact]
-    public void ADeviceTheDriverRefuses_IsReportedInTheStatus_AndEndsTheProcessWhenConfigured()
+    public async Task ADeviceTheDriverRefuses_IsReportedInTheStatus_AndEndsTheProcessWhenConfigured()
     {
         var exited = new TaskCompletionSource<int>();
         var (services, manager) = Create(recovers: false, options =>
@@ -45,8 +45,7 @@ public sealed class RestartRequiredHostingTests
         var device = manager.Devices.Open(manager.Devices.Devices[0]);
         manager.Host.Options.DeviceLost!("chat", new DeviceLostException(device, "CUDA_ERROR_ILLEGAL_ADDRESS"));
 
-        Assert.True(exited.Task.Wait(TimeSpan.FromSeconds(10)), "the process was not ended");
-        Assert.Equal(75, exited.Task.Result);
+        Assert.Equal(75, await exited.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken)); // a TimeoutException: the process was not ended
         var status = manager.GetStatus();
         Assert.True(status.RestartRequired);
         Assert.Contains("illegal memory access", status.RestartReason);
