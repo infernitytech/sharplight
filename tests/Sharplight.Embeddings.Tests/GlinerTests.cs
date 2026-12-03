@@ -63,33 +63,21 @@ public class GlinerTests
         { "modern-gliner-bi-large-v1.0", "cpu" }, { "modern-gliner-bi-large-v1.0", "vulkan" },
     };
 
-    private static readonly Dictionary<(string, string), (TaskModel Model, IEntityExtractor Client)> s_loaded = [];
-
     private static string Path(string model) => Env.Hf("gliner/" + (model.EndsWith(".slm", StringComparison.Ordinal) ? model[..^4] : model));
 
     private static EntityExtractorClient Load(string model, string device)
     {
-        lock (s_loaded)
+        // The package keeps the GLiNER head and its settings.
+        string? package = model.EndsWith(".slm", StringComparison.Ordinal) ? System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"sharplight-gliner-{model}") : null;
+        return (EntityExtractorClient)LoadedModels.Get("gliner/" + model, Env.Device(device), () =>
         {
-            if (!s_loaded.TryGetValue((model, device), out var h))
+            if (package is not null && !File.Exists(package))
             {
-                string path = Path(model);
-                if (model.EndsWith(".slm", StringComparison.Ordinal))
-                {
-                    // The package keeps the GLiNER head and its settings.
-                    path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"sharplight-gliner-{model}");
-                    if (!File.Exists(path))
-                    {
-                        TestHost.Packages.Convert(Path(model[..^4]), path);
-                    }
-                }
-
-                h = TestHost.Load<IEntityExtractor>(path, Env.Device(device), maxBatchTokens: 512);
-                s_loaded[(model, device)] = h;
+                TestHost.Packages.Convert(Path(model[..^4]), package);
             }
 
-            return (EntityExtractorClient)h.Client;
-        }
+            return TestHost.Load<IEntityExtractor>(package ?? Path(model), Env.Device(device), maxBatchTokens: 512);
+        }, package).Client;
     }
 
     // CPU: f32 throughout; GPUs: f16 GEMM inputs (logits relative to the largest).
