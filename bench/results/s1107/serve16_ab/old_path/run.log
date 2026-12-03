@@ -1,0 +1,8 @@
+ready=1 after 39 s
+{"concurrency": 16, "requests": 64, "errors": 0, "wall_s": 5.2732500359998085, "agg_tok_s": 1455.648783501052, "out_tokens": 7676, "avg_out_tokens": 119.9375, "avg_prompt_tokens": 250.0344827586207, "shared_prefix_words": 0, "per_stream_tok_s": 98.46652064169058, "ttft_p50_ms": 68.18872450094204, "ttft_p95_ms": 206.7340896610404, "itl_mean_ms": 10.15573611703917, "itl_p50_ms": 8.92376598494593, "i
+{"concurrency": 16, "requests": 64, "errors": 0, "wall_s": 5.904345492017455, "agg_tok_s": 1302.2611922685348, "out_tokens": 7689, "avg_out_tokens": 120.140625, "avg_prompt_tokens": 250.01694915254237, "shared_prefix_words": 0, "per_stream_tok_s": 83.75417445851413, "ttft_p50_ms": 84.80307650461327, "ttft_p95_ms": 172.7704695571447, "itl_mean_ms": 11.939703381535077, "itl_p50_ms": 9.7082800057251,
+{"concurrency": 16, "requests": 64, "errors": 0, "wall_s": 5.8157577000092715, "agg_tok_s": 1256.7579973265304, "out_tokens": 7309, "avg_out_tokens": 114.203125, "avg_prompt_tokens": 250.0566037735849, "shared_prefix_words": 0, "per_stream_tok_s": 80.65873796475786, "ttft_p50_ms": 77.81446550507098, "ttft_p95_ms": 171.00210543867433, "itl_mean_ms": 12.39791280192022, "itl_p50_ms": 10.2281399886123
+textcheck wave 16: 1/16 identical to single-request, 0 part within 3 words, 1 garbage -> FAIL
+  #6 ['symbols:0.50']: ' 1. 2. 3. 1. 2. 3. 1. 2. 3. 1. 2. 3. 1. 2. 3. 1.'
+textcheck: GARBAGE
+TEXT CHECK FAILED (rc=1): batched greedy text differs from single-request text, see /tmp/sharplight/s1107/serve_old1/serve_sharplight_q30nvfp4.textcheck.json

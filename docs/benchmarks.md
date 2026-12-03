@@ -34929,3 +34929,85 @@ bench/BatchBench/bin/Release/net11.0/BatchBench $M --provider cuda --slots 64 --
   --mixed 0+256x8 --profile 0 --profile-top 20 --toggle SHARPLIGHT_NATIVE_FP4_TMA=1   # and =0
 bench/results/s1106/harness/run.sh   # isolated shapes; vLLM: $VLLM_VENV/bin/python -I bench/results/s1106/micro/vllm_fp4.py 2048
 ```
+
+## 339. NVFP4 MoE expert GEMMs (#1107, follow-up of §333): the down projection on the grouped FP4 GEMM with the router weights in its store, 128-row routing tiles from 32 items per expert — Qwen3-30B-A3B-NVFP4 2,048-row prompt step 70.9 → 43.3 ms, prefill 0.68-0.85x → 1.07-1.11x of vLLM 0.33 CUTLASS, 64-row decode step 12.85 → 11.05 ms (vLLM 11.09), serving 0.91 → 0.93x at 64 streams (RTX PRO 6000 Blackwell, CUDA) (2026-12-03)
+
+Issue #1107. Machine fedora-blackwell: RTX PRO 6000 Blackwell Max-Q (96 GB, sm_120, 300 W), the setup of §333 (vLLM 0.33 with
+`--linear-backend cutlass --moe-backend cutlass`, `RedHatAI/Qwen3-30B-A3B-NVFP4` from its Hugging Face folder). Raw data:
+[`bench/results/s1107/`](../bench/results/s1107) (`serve_nvfp4/`, `gap_nvfp4/`, `prof/`, `sweep/` with its scripts, `serve16_ab/`; process names
+other than the engines' replaced by `other`).
+
+**Why the down projection ran `gemm_cm2`.** Qwen3's MoE block multiplies each slot's down product by its router weight before the slot sum,
+which the lowering folds into the expert product as a single-product epilogue (`LowerExpertSum`, as gpt-oss's expert bias rows in
+`LowerExpertBias`). `LowerMatMulId` sent products with such an epilogue to the grouped FP4 GEMM only when there was none (`single is null`),
+so the down projection fell through to the dequantizing `gemm_cm2` (prompts; 16-row decode batches to the skinny GEMM), with its f16 gather of
+the expert-sorted rows. Now `gemm_fp4_native.cu`'s grouped form (`F4_MOE`) takes `gemm_moe_native.cu`'s `NM_EPI1(m, e, n, t, s)` over the
+tables `NM_EPI_FIELDS` after y and stores that; an epilogue without a CUDA form stores the plain product on the FP4 GEMM and leaves the group
+to its own launch. `Fp4GemmTests.WeightedRoutedExperts` covers the path at 3 / 17 / 50 items per expert (all three tiles; with the store
+deliberately broken it fails at 1.5 relative L2).
+
+**Tiles against CUTLASS.** vLLM's grouped FP4 kernel on sm_120 is CUTLASS's `Sm120PtrArrayTmaWarpSpecialized` block-scaled GEMM with
+128 x 128 x 128 tiles (the only grouped shape in its `_C` library), at every batch. Ours routed 16-, 32- and 64-row tiles (64 x 64 weight
+rows for the 64-row one). Step GPU ms (unprofiled minimum) by routing tile, items per expert in brackets (`sweep/`):
+
+| step | 16 | 32 | 64 | 128 | now |
+|---|---:|---:|---:|---:|---|
+| decode, 32 rows (2) | **8.60** | 9.12 | 12.29 | 9.57 | 16 |
+| decode, 64 rows (4) | **10.95** | 11.61 | 14.91 | 12.14 | 16 |
+| prompt 8 x 32 (16) | 14.59 | **14.14** | - | 16.32 | 32 |
+| prompt 8 x 48 (24) | 19.23 | **17.84** | - | 19.13 | 32 |
+| prompt 8 x 64 (32) | - | 20.66 | 22.57 | **20.23** | 128 |
+| prompt 8 x 128 / 4 x 256 (64) | - | 35.56 / 35.74 | 35.55 / 35.28 | **28.09 / 28.35** | 128 |
+| prompt 8 x 256 (128) | - | 66.49 | 61.74 | **44.23** | 128 |
+
+The 64-row tile never wins; it is replaced by the dense prompt GEMM's 128 x 128 tile (two stages), used from 32 items per expert
+(`NativeFp4MoeTileRows`). At decode sizes the serialized profile puts the 128-row tile's kernels ahead (32 rows: 59.7 + 34.0 against
+66.6 + 40.7 µs per layer) but the free-running step behind, so the decode rule follows the step time.
+
+**Per kernel** (`bench/results/s1021/profile.sh`, Sharplight after the merge with #1106; vLLM's profiles of §333):
+
+| | before (§333) | now | vLLM |
+|---|---|---|---|
+| 64-row decode step (GPU) | 12.85 ms | **11.05 ms** | 11.09 ms |
+| its experts per layer: gate/up + down | 89.6 + 66.0 (`gemm_cm2`) = 155.6 µs | 75.7 + 47.2 = 122.9 µs | 2 × 47.4 = 94.8 µs |
+| 16-row decode step (GPU) | 8.16 ms (old path, same tree) | **6.99 ms** | - |
+| its down projection | 43.9 µs skinny + 3.7 µs gather | 33.3 µs | - |
+| 2,048-row prompt step (GPU) | 70.9 ms | **43.3 ms** | 40.95 ms for 1,792 rows (~46.8 per 2,048) |
+| its experts per step | 43.8 ms (gate/up 20.5, down 19.5 + 3.7 half tiles) | 19.4 ms (gate/up 10.7, down 8.7) | 15.4 ms for 1,792 rows (~17.6) |
+
+The down projection's FP4 activation quantization (1.35 ms per prompt step, 3.2 µs per decode layer) is the one new launch; the f16 gather it
+replaces cost 1.7 ms.
+
+### 339.1 Serving and prefill (through `bench/s234_gate.sh`, before the merge with #1106 at 2fe1fa8f4)
+
+| | Sharplight | vLLM | ratio | §333 |
+|---|---|---|---:|---:|
+| serving 16 streams, tok/s | 1789 / 1796 / 1802 | 1732 / 1741 / 1712 | **1.04** | 1.17 |
+| serving 64 streams, tok/s | 3907 / 3930 / 3859 | 4213 / 4266 / 4144 | **0.93** | 0.91 |
+| pp512 | 25602 | 23789 | **1.08** | 0.85 |
+| pp2048 | 41737 | 37741 | **1.11** | 0.68 |
+| pp8192 | 28127 | 26390 | **1.07** | 0.75 |
+| tg after 512 / at depth 16 | 342 | 145 | 2.36 | 2.36 |
+| tg at depth 8192 | 290 | 138 | 2.10 | 2.11 |
+
+Serving: TTFT p50 / ITL p50 / p99 51 / 7.9 / 25.5 ms (16 streams) and 102 / 13.7 / 49.9 ms (64), vLLM 100 / 8.5 / 10.3 and 297 / 12.4 / 17.9.
+Text check clean on Sharplight (§333: failed on both engines with the " 1. 2. 3." prompt), failed again on vLLM. The four Sharplight gap tries
+were all flagged as disturbed (the desktop's 7-13 % of the SMs over runs of 2-3 s); their prefill medians agree within 3 % (pp2048 41,426-41,737),
+the table lists the last.
+
+**The 16-stream point fell from 1.17x to 1.04x, but not by this change.** Same tree, same day, `s16_serve.sh` at 16 streams with the down
+projection on the old path (a temporary switch) against the new one: 1,456 / 1,302 / 1,257 against 1,795 / 1,761 / 1,754 tok/s (`serve16_ab/`),
++25 %. Both are below §333's ~2,000 tok/s at the same clocks (2,093 vs 1,963 MHz SM), so the drop came with main between 54747867d (§333)
+and 00feace49 (#1159).
+
+### 339.2 Reproduce
+
+```bash
+export OUT_ROOT=$PWD/bench/results/s1107 MAX_LOAD=16 M=~/models/hfsnap
+VLLM_SERVE_ARGS="--gpu-memory-utilization 0.6 --linear-backend cutlass --moe-backend cutlass" MODELS="q30nvfp4=$M/Qwen3-30B-A3B-NVFP4" \
+  bench/s234_gate.sh serve serve_nvfp4
+VLLM_ARGS="--gpu-util 0.6 --linear-backend cutlass --moe-backend cutlass" MODELS="q30nvfp4=$M/Qwen3-30B-A3B-NVFP4" bench/s234_gate.sh gap gap_nvfp4
+python3 bench/s1021_summarize.py bench/results/s1107/serve_nvfp4
+ONLY=sl bench/results/s1021/profile.sh q30nvfp4 $M/Qwen3-30B-A3B-NVFP4          # ROWS=16 for the 16-row decode step
+bench/results/s1107/sweep/mixed.sh <tag> 2048 0+256x8                             # prompt steps; decode.sh <tag> <rows> for decode steps
+```
