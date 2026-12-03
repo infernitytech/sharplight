@@ -154,7 +154,7 @@ public sealed class HostingConfigurationTests
     [Fact]
     public void SpansAndSizesRoundTripAsNumbers()
     {
-        var options = new SharplightHostingOptions { RestartExitDelay = TimeSpan.FromSeconds(2) };
+        var options = new SharplightHostingOptions { RestartExitDelay = TimeSpan.FromSeconds(2), ReserveBytes = GiB };
         options.Defaults.IdleTimeout = TimeSpan.FromMinutes(5);
         options.Defaults.Experts = new HostedExpertOptions { CacheBytes = 4 * GiB };
         var json = ModelHostingJson.Serialize(options);
@@ -165,6 +165,11 @@ public sealed class HostingConfigurationTests
         Assert.Equal(TimeSpan.FromSeconds(2), again.RestartExitDelay);
         Assert.Equal(TimeSpan.FromMinutes(5), again.Defaults.IdleTimeout);
         Assert.Equal(4 * GiB, again.Defaults.Experts?.CacheBytes);
+        Assert.Equal(GiB, again.ReserveBytes);
+        // Unset (#1333): not written, and read back as unset (each device's own reserve).
+        var unset = ModelHostingJson.Serialize(new SharplightHostingOptions());
+        Assert.DoesNotContain("\"reserve\"", unset, StringComparison.Ordinal);
+        Assert.Null(ModelHostingJson.Parse(unset).ReserveBytes);
     }
 
     [Fact]

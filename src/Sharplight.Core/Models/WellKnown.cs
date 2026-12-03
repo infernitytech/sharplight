@@ -116,6 +116,21 @@ public static class WellKnown
     /// (bounded by the maximum token count).
     /// </summary>
     public const string LookaheadSymbol = "A";
+    /// <summary>
+    /// Symbol of the row count of the layers that compute only the <see cref="InputRole.PrunedRows"/> (#1317), bounded by the maximum token count.
+    /// </summary>
+    public const string PrunedSymbol = "P";
+    /// <summary>
+    /// Runtime scalar of the single-sequence form of a graph with <see cref="InputRole.PrunedRows"/>: the position of the first pruned row
+    /// (<see cref="PastScalar"/> plus its row in the pass), the offset of the pruned layers' cached attention.
+    /// </summary>
+    public const string PrunedPastScalar = "pruned_past";
+
+    /// <summary>
+    /// Symbol of the length of the <see cref="InputRole.PrunedAttentionLookahead"/> input (#1326): <see cref="PrunedSymbol"/> when some pruned
+    /// row looks ahead, 1 otherwise (bounded by the maximum token count).
+    /// </summary>
+    public const string PrunedLookaheadSymbol = "PA";
 
     /// <summary>
     /// Symbol of a step's kernel form in programs compiled with <see cref="Runtime.CompileOptions.RowInvariantRows"/> (#794): 1 for a

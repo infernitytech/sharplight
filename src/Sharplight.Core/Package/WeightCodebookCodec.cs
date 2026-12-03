@@ -73,6 +73,7 @@ internal static class WeightCodebookCodec
             }
 
             weights[name] = new WeightInfo { Name = name, Type = stored.Type, Shape = stored.Shape, Source = stored.Source, Codebook = codebook };
+            Graph.Optimization.CodebookDensification.Remember(codebook.Codes, weights[name]);
 
             WeightInfo Tensor()
             {

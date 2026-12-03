@@ -1,0 +1,18 @@
+ 17 MB, 2 blocks/SM, flush memset: 16.0 us, 1116 GB/s
+ 17 MB, 2 blocks/SM, flush read : 14.3 us, 1243 GB/s
+ 17 MB, 4 blocks/SM, flush memset: 15.8 us, 1128 GB/s
+ 17 MB, 4 blocks/SM, flush read : 14.3 us, 1243 GB/s
+ 17 MB, 8 blocks/SM, flush memset: 15.8 us, 1130 GB/s
+ 17 MB, 8 blocks/SM, flush read : 13.8 us, 1289 GB/s
+ 50 MB, 2 blocks/SM, flush memset: 36.4 us, 1438 GB/s
+ 50 MB, 2 blocks/SM, flush read : 34.4 us, 1526 GB/s
+ 50 MB, 4 blocks/SM, flush memset: 38.5 us, 1362 GB/s
+ 50 MB, 4 blocks/SM, flush read : 34.8 us, 1507 GB/s
+ 50 MB, 8 blocks/SM, flush memset: 38.4 us, 1366 GB/s
+ 50 MB, 8 blocks/SM, flush read : 34.8 us, 1507 GB/s
+100 MB, 2 blocks/SM, flush memset: 71.7 us, 1463 GB/s
+100 MB, 2 blocks/SM, flush read : 67.2 us, 1561 GB/s
+100 MB, 4 blocks/SM, flush memset: 71.7 us, 1463 GB/s
+100 MB, 4 blocks/SM, flush read : 67.1 us, 1563 GB/s
+100 MB, 8 blocks/SM, flush memset: 71.7 us, 1463 GB/s
+100 MB, 8 blocks/SM, flush read : 67.0 us, 1566 GB/s

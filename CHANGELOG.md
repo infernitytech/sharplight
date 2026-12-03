@@ -10,6 +10,168 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Gemma 4 E2B / E4B mmproj files load (#1335): the llama.cpp converter's `gemma4v` towers of E2B / E4B clamp the input and output of every
+  linear (`*.input_min` / `*.output_max` scalars, now applied by the vision tower), have no standardization tensors (now optional) and carry
+  a `gemma4a` audio conformer, which the importer leaves out (images only; audio is #1337). E4B's tower matches libmtmd within 5.4e-3 relative rms.
+
+SeedVR2 moved into Core (#1338): the package `Sharplight.Architectures.VideoEnhancement` is gone; its adapter, graph builders and
+  `IVideoEnhancer` factory are built-in architectures of `Sharplight.Core` (namespace `Sharplight.Architectures`), registered by
+  `AddSharplightArchitectures()`. `AddVideoEnhancementArchitectures()` and `SharplightOptions.VideoEnhancement` are removed
+  ([migration.md](docs/migration.md)).
+
+Studio keeps each device's own reserve too (#1334, follows #1333): *Settings > Residency > Keep free per device* is *Automatic (per device)*
+  by default — fit estimates, the residency view, split weights and the model host keep each device's `DeviceInfo.PlacementReserveBytes`
+  free (512 MiB on unified-memory Metal), else 1 GiB, instead of a flat 1024 MiB; the page shows the figure per device. Settings files
+  that held the old default (1024) become automatic; other stored values stay.
+
+IQ4 decode on Metal back to its speed before #1277 (#1299, benchmarks §390): #1277's packed IQ4 codebook (selects) made the f32 matvec of
+  IQ4_XS / IQ4_NL weights 1.8x slower on Apple GPUs. Metal kernels now look the codebook up in a local array, one entry per call
+  (`SL_TARGET_METAL`, new target macro), also in the int-dot matvec. Qwen3.8-27B UD-IQ3_XXS on the M6: decode 10.3-10.6 → 11.4-11.6 tok/s
+  (83-86 GPU ms per step, as before #1277). Two-row steps keep IQ4_XS on the int-dot matvec (fused gate/up 998 → 705 µs). Elsewhere outside
+  CUDA, the f32 values look up only the nibbles they use.
+
+Hosting keeps each device's own reserve (#1333, follows #1297): `SharplightHostingOptions.ReserveBytes` and `ModelHostOptions.ReserveBytes`
+  are nullable and unset by default; the host's fit plans, admission, `auto` placement and status then keep a device's
+  `DeviceInfo.PlacementReserveBytes` free (512 MiB on unified-memory Metal) instead of a flat 1 GiB, so `PlanFit` agrees with what the load
+  itself does on a 16 GB Mac. `ReserveFor(device)` gives the effective figure, `DeviceStatus.ReserveBytes` reports it per device.
+
+Smaller device reserve on Apple GPUs (#1297, benchmarks §388): a load that sets no `DeviceReserveBytes` keeps 512 MiB free on Metal with
+  unified memory instead of 1 GiB (new `DeviceInfo.PlacementReserveBytes`, `PlacementOptions.DefaultReserveFor` /
+  `DefaultDeviceReserveBytes`). The working set the placement fills is already the system's headroom figure; Qwen3.8-27B UD-IQ3_XXS now
+  loads with a 16K context on a 16 GB Mac (Metal holds 202 MiB beyond the plan at 512 rows per pass, 739 MiB at 2048, no out-of-memory).
+  `sharplight --bench` prints each device's memory against the plan; PplBench steps at the decoder's rows per step when `--chunk` is larger.
+
+Vulkan prompt attention over FP8 KV caches at head size 512 (#1325, benchmarks §387): the register-softmax flash kernel `fe` takes
+  f8e4m3_b32 caches as it takes q8_0 (rows converted to its f16 tiles). Before, Gemma 4's global layers (head size 512) over an FP8 cache
+  (checkpoints that declare an FP8 `kv_cache_scheme`, e.g. unsloth/gemma-4-E4B-it-NVFP4) ran the per-(head, query) kernel, so prefill
+  fell with context: E4B NVFP4 on the RTX 4090 at 32K tokens 1,625 → 20,829 tok/s (f16 KV: 21,310). `SHARPLIGHT_ATTN_FE_Q8=0` restores the
+  old kernels.
+
+Gemma 4 KV-shared layers compute only the output rows (#1317, benchmarks §385): the last layers of Gemma 4 (E2B / E4B, and Gemma 3n) read the
+  KV caches of earlier layers and write none, so the token decode graph runs them for the rows whose outputs are read (each run's rows from
+  its first output row: one row per sequence in a prompt pass) instead of every row, as llama.cpp's `prune_shared` does. On every provider;
+  Gemma 4 E4B prefill on the Apple M6 (Metal) 1.6-1.7x (Q4_K_M 1,703 → 2,759 tok/s at 512 tokens, 1,009 → 1,743 at 32K), now 1.2-1.4x of
+  llama.cpp. Sessions and batch decoders fill the new inputs (`InputRole.PrunedRows` and its tables); runtimes that read the hidden states
+  of every row compute every row. `SHARPLIGHT_PRUNE_ROWS=0` builds the graphs without pruning.
+  The multimodal graph prunes the same layers (#1326), so models served with a projector (where serving runs every prompt on that graph)
+  get the gain too: the pruned layers read the pruned rows' image lookahead (`InputRole.PrunedAttentionLookahead`), media mask and DeepStack blocks.
+
+Vulkan device code on NVIDIA (#1324, docs/load-times.md): precompiled packages for NVIDIA GPUs store the driver pipeline cache instead of
+  VK_KHR_pipeline_binary binaries. NVIDIA's binaries (driver 610) are compressed against a dictionary of the capturing machine's shader disk
+  cache — a 2 MiB binary added to every pipeline, which made a Qwen3-0.6B package 397 MiB larger — and every other machine rejected them, so
+  the package compiled from SPIR-V there. Now 5.9 MiB, and its pipelines load on a fresh machine in 0.15 s summed (SPIR-V: 16 s).
+  Kernel binary sets store each binary's data once per set (entry format 2; format 1 sets are recompiled). Where the driver allows it,
+  its internal pipeline cache is off while our own device code persists pipelines: warm GGUF loads create their pipelines 40x faster
+  (7.4 s → 0.19 s summed).
+
+AQLM prompts on the decoded panels, fused forms (#635, benchmarks §382): from 9 rows the codebook products' panels run the dense path's
+  fused GEMMs — q / k / v as one multi-output GEMM, gate / up as one dual GEMM with SiLU · mul in its store, the RmsNorm writing the f16 copy
+  they read — and on CUDA the panels alternate between two slots so a panel's decode runs next to the previous GEMMs
+  (`SHARPLIGHT_CODEBOOK_PANEL_SLOTS=0|1`). TinyLlama AQLM prompt 512 on an RTX 4090: CUDA 44.3k → 47.1k tok/s (0.86x the dense path),
+  Vulkan 37.9k → 39.5k (0.81x); outputs equal the dense weights' products.
+
+AQLM on integrated GPUs (#630, benchmarks §243.6): the load picks the dense (dequantized) form of AQLM products when every accelerator of
+  the placement is an integrated GPU and the dense weights and states fit 80 % of its budget; discrete GPUs and the CPU keep the codebook
+  form. On the Ryzen 9950X iGPU (RADV) the codebook kernels decode TinyLlama-1.1B AQLM 1x16 at 3.4 tok/s against 18.2 dense (§243.4).
+  `SHARPLIGHT_AQLM_DENSE=1` now also takes the dense form for packages (WCBK) and for any placement; `=0` keeps the codebook form everywhere.
+
+Vulkan aligned matvec loads on NVIDIA Ada (#626, benchmarks §380): `aligned_vector_loads` (§287's 16-byte-aligned integer-dot and
+  matmul.slang matvec loads) now also on AD10x GPUs: RTX 4090 Q4_K_M decode steps of 1-8 rows 2-30 % faster, Q8_0 / FP8 level. The E4M3
+  skinny GEMM's aligned loads, 0.4-1.8 % slower on Ada, moved behind the new feature `aligned_skinny_loads` (Blackwell only).
+
+CUDA FP4 GEMM store (#1274, benchmarks §383): the f32 store of `gemm_fp4_native` writes through predicated stores instead of branching on
+  each lane's row. ptxas moved the last `mma.sync` into such a branch, so the grouped MoE GEMM's 128-row tile with 2 x 4 warps gave wrong
+  NVFP4_GS products on partial routing tiles (the shipped 4 x 2 shape was not affected and stays, 0.5-1 % faster). Same results bit for bit.
+  `SHARPLIGHT_DUMP_KERNELS` now also writes kernels written in CUDA C++ (`.cu` with headers and macros, `.cu.txt`).
+
+Vulkan split-K matvecs on NVIDIA Ada (#616, benchmarks §377): `subgroup_sum_tree` (the transposed subgroup sums of §283) now also on
+  AD10x GPUs (RTX 40 series, PCI ids 2680-28FF): logits byte-identical, row-invariant 2-4-row (verification) steps 3-13 % faster on the RTX 4090.
+
+MoE experts on disk, decode tier on CUDA (#1099, benchmarks §376): between prompt passes the streamed expert bank, idle during decode,
+  keeps the experts decode selects most (each at its own place in its layer's bank), and decode passes of the disk layers compute those
+  on the GPU in place while the CPU computes the rest; the next decode pass after a prompt refills it. Qwen3.6-35B-A3B UD-Q4_K_M at
+  `--gpu-mem 6` on an RTX 4090: 12.0 → 12.6 tok/s at a 0.6G cache, 3.72 → 4.11 on a 1.5 GB/s drive, 17.9 → 18.4 at 4G. Decoded text can
+  differ from the CPU-only run at near-ties. `SHARPLIGHT_SPARSE_EXPERT_ROWS=0` turns it off (with every decode split).
+
+CUDA FP4 decode GEMM tiles (#1268, benchmarks §379): the `cp.async` tiles (9-64 rows) copy two activation rows' scales per 16-byte copy;
+  isolated Qwen3-8B NVFP4 GEMMs −2 to −6 % at 9-32 rows on the RTX 5090, decode step −0.5 to −0.8 % at 16 / 64 rows, the same results.
+
+CUDA NVFP4 expert stacks in the planar layout (#1267, benchmarks §375): MoE expert weights [E, N, K] with N % 128 == 0 are repacked per
+  expert into #1188's planar 128-row groups where the FP4 GEMM serves them; the grouped FP4 GEMM, the expert matvecs and the decoding MoE
+  kernels read them. RTX 5090, Qwen3-30B-A3B-NVFP4: 64-row decode step 9.86 → 9.40 ms, 2,048-row prompt step 35.2 → 33.4 ms, the same
+  results. `SHARPLIGHT_FP4_PLANAR=0` keeps the stored blocks.
+
+CUDA IQ4_XS / IQ4_NL prompt GEMMs (#1291, benchmarks §373): from 65 rows on Ada (Blackwell: as Q4_K) they run the hand-written
+  int8 MMA GEMM (`gemm_mmq_native.cu`) with its dual gate / up and q / k / v forms instead of the generic `mmq.slang` GEMM. RTX 4090:
+  IQ4_XS [5120→17408] at 512 rows 637 → 458 µs (Q4_K 436), gate / up with SiLU 1,418 → 815 µs; unsloth Qwen3.8-27B-UD-Q4_K_M prefill
+  2,974 → 3,442 tok/s at 512 tokens, 3,291 → 3,846 at 4,096. `SHARPLIGHT_NATIVE_MMQ_FORMATS` without iq4_nl / iq4_xs restores the old path.
+
+Metal decode on M1 (Apple7) GPUs (#1104, benchmarks §332.1): single decode rows of every weight format run llama.cpp's mul_mv layout
+  (`matvec_nr`, 4 rows per SIMD-group) by default. A customer's M1 Pro decodes Gemma 4 12B QAT q4_0 at 19.05 instead of 12.88 tok/s
+  (depth 512, KV f16; llama.cpp b12774 20.5), +42-48 % at depth 512 / 2048 with KV f16 and q8_0. Speculative verification rows take the
+  same kernel (its new multi-row form), so they still reproduce plain decoding bit for bit. M2-M4 are unchanged (not measured);
+  `SHARPLIGHT_MTL_MV_NR=0` restores the previous layout on an M1.
+
+Narrow f16 products at prompt sizes on CUDA (#1283, benchmarks §371): products of at most 128 outputs (the merged β / α of gated DeltaNet
+  layers, routers) run their prompt batches on the hand-written f16 GEMM's 64 x 32 decode tiles with no K split, where estimated faster than the
+  split-K GEMM and its reduction. RTX 4090 at 2,048 rows: [5120 → 96] 34.1 → 27.6 µs, [1024 → 32] 15.1 → 7.2 µs; Qwen3.5-0.8B 2,048-row step
+  19.79 → 19.70 ms GPU. `SHARPLIGHT_NATIVE_F16_NARROW=0` turns it off.
+
+bf16 z gate and conv input on Blackwell (#1300, benchmarks §386): the tensor-copy FP8 GEMM (`gemm_fp8_tma.cu`: 128-row tiles, stream-K,
+  the merged [qkv | z] multi-output launch, one threshold per member) stores the planned outputs of #1247 / #1305 as bf16 too, so the
+  gated DeltaNet z gate (and under Reduced the conv's in-projection) no longer stays f32 on Blackwell. RTX 5090, Qwen3.5-0.8B-FP8 2,048-row
+  step: 7.43 → 7.37 ms GPU (Reduced 7.38 → 7.27 ms), gated norm 13 → 11.7 µs.
+
+Gated DeltaNet conv input at prefill sizes under `MatrixPrecision.Reduced` (#1305, benchmarks §374): on CUDA FP8 (Ada) the in-projection
+  GEMM read only by the causal conv stores its output as bf16 from 65-row steps on, and every conv kernel (walk, token-parallel, state) loads
+  it so. RTX 4090 at 2,048 rows: 27B-shaped `conv1d_tokens` 119.8 → 74.6 µs, in-projection 834 → 817 µs; Qwen3.5-0.8B-FP8 step 13.55 →
+  13.30 ms GPU. `SHARPLIGHT_CONV_IN_BF16=0` turns it off.
+
+Gated DeltaNet v at prefill sizes under `MatrixPrecision.Reduced` (#1248, benchmarks §372): the causal conv stores the delta rule's v as bf16
+  from 17-row steps on and every delta rule kernel loads it so; the chunked rule also takes one f16 part under every Reduced activation
+  precision. Qwen3.8-27B layer at 2,048 rows on the RTX 5090: `conv1d_tokens` 90 → 76 µs, state pass 96 → 93 µs. `SHARPLIGHT_CONV_V_BF16=0` turns it off.
+
+Gated DeltaNet z gate at prefill sizes (#1247, benchmarks §370): on CUDA FP8 (Ada) the in-projection's z GEMM stores z as bf16 from 65-row
+  steps on where only the gated output norm's group reads it and the norm writes an fp8 output projection's E4M3 rows. Qwen3.5-0.8B-FP8: gated
+  norm 26 → 17.4 µs, 2,048-row step 13.89 → 13.50 ms GPU (RTX 4090). `SHARPLIGHT_GEMM_OUT_BF16=0` turns it off.
+
+Gated DeltaNet layers at prefill sizes (#1229, benchmarks §367): where only the gated output norm reads the delta rule's output and the norm writes an
+  fp8 output projection's E4M3 rows, the rule stores that output as bf16 from 17-row steps on. At Qwen3.8-27B's shape the norm takes 142 → 104 µs per
+  2,048-row step. `SHARPLIGHT_DELTA_OUT_BF16=0` turns it off.
+
+CUDA NVFP4 fused quantization, round 2 (#1209, docs/benchmarks.md section 366): the dual gate / up FP4 GEMM's FP4 store epilogue
+  runs in phases over all of a lane's rows and picks the scale candidate with two quad shuffles instead of four, with per-lane 2-byte code
+  stores and hardware E2M1 decoding: 591-597 → 570-575 µs per layer at 2,048 rows (Qwen3-8B-FP4, RTX PRO 6000; the f32 store ~560),
+  2,048-row prompt step −0.2 to −0.8 ms. The 1024-thread decode norms can code their FP4 rows on all threads (four per group), opt-in with
+  `SHARPLIGHT_NORM_FP4_WIDE_MIN_ROWS` (no measurable decode gain on the RTX PRO 6000, so the default stays as in #1126).
+
+Automatic rows per pass by measured benefit (#1262, docs/benchmarks.md section 365): devices report the rows where prompt passes stop
+  paying (`DeviceInfo.PreferredPrefillRows`), and the automatic choice (`MaxBatchTokens` 0) stays at or below it instead of taking the
+  largest that fits. Metal on unified memory reports 512: from 3B up, 2048-row passes prefill 5-18 % slower per token on the M6. Gemma 4 12B
+  QAT q4_0 served with ctx 8192, 2 slots and q8_0 KV went back from 2048 to 512 rows, −650 MB footprint, with 2,000-token prompts 9 % faster.
+  CUDA, Vulkan and phones (Adreno: still 2048) are unchanged. Set `MaxBatchTokens` / `--batch` to choose the rows yourself.
+
+Text prompts with a projector loaded (#1258): a loaded mmproj no longer slows text-only prefill on Metal. The multimodal decode graph (which
+  serving compiles whenever a projector is loaded) gives Gemma 3 / 4's attention a lookahead input for image rows; its passes without image
+  rows kept that input in their kernel plan, which ruled out Metal's `fm` flash kernel, so every text prompt ran the per-(head, query) kernel
+  in the sliding-window layers. They now take the kernels of the text graph. Gemma 4 12B QAT q4_0 on the M6, 1,422-row prompt step:
+  5.2 → 2.9 s with the mmproj (2.8 s without); serving, ~1,430-token prompts: 296 → ~420 tok/s (~440 without); decode unchanged.
+
+DiNAT / NAT neighborhood attention as one op (#1280, docs/benchmarks.md section 363): the new `NeighborhoodAttention2D` op (CPU, and one
+  generated kernel for Metal, Vulkan and CUDA, stored in `.slm` like every op) reads each query's kernel² window straight from k and v. DiNAT
+  no longer gathers 121 keys and values per query in 128 MiB chunks: OneFormer DiNAT-L's semantic graph went from 6,673 to 1,923 nodes, and
+  6.4 → 3.2 s per run on the CPU (Apple M6), with the same outputs.
+
+FP4 decode GEMM, 17-64 rows (#1237, docs/benchmarks.md section 369): the dense CUDA FP4 GEMM's decode tiles choose their stage count
+  (2-4) and blocks per SM from the device's SMs and shared memory so the grid runs in the fewest waves, and the single / q / k / v forms
+  take narrower tiles up to 32 rows. Qwen3-8B-FP4 on the RTX 5090: isolated gate / up 39.9-44.4 → 37.0-38.8 µs per layer, o / down / q-k-v
+  −1 to −13 %, decode step −2 to −3 % at 24 / 32 / 64 rows, 32 / 64-stream serving +1.5 / +1.9 %.
+
+IQ4_XS / IQ4_NL GGUF weights on the GPU (#1277, docs/benchmarks.md section 368): the IQ4 codebook is no longer looked up through a local
+  array (CUDA byte permutes, selects on Vulkan / Metal), and IQ4_XS decode products run on the integer-dot matvec. unsloth's
+  Qwen3.8-27B-UD-Q4_K_M on the RTX 4090 (CUDA): decode 3.2 → 53.4 tok/s, prefill +13 % at 512 tokens. IQ4_NL decode matvecs ~15x faster,
+  IQ4 prompt GEMMs 26-29 % faster; on Vulkan the same model decodes at 49.7 instead of 24.2 tok/s.
+
 CUDA NVFP4 weights in a planar layout (#1188, docs/benchmarks.md section 361): on Blackwell (`block_scaled_fp4`), dense NVFP4 / NVFP4_GS
   matrices are repacked at upload into 128-row groups of K-contiguous codes and a scale plane, the layout of the FP4 activations. Weight
   tiles of the FP4 GEMM cost 72 instead of 96 bytes per row per 128 values and take `ldmatrix`; the decode matvec reads aligned codes. Same

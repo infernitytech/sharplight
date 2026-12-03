@@ -183,13 +183,15 @@ internal sealed partial class GraphLowerer
 
         // Rows that see later rows of their pass (Gemma 3's image rows): passes without them (the lookahead input bound to one entry: text
         // prompts, decode and verification steps) run the usual kernels; passes with them, which come once per image, the per-(head, query)
-        // kernel with the per-row key limit.
+        // kernel with the per-row key limit. The usual kernels get the plan without the lookahead, so they are chosen exactly as for the
+        // graph without media rows (#1258: with it Metal's fm was ruled out and every text prompt of Gemma 4 with a projector loaded ran
+        // the per-(head, query) kernel in its sliding-window layers, ~1/3 slower prefill).
         string symbol = lookahead.Symbol ?? throw new NotSupportedException("CachedAttention: the lookahead input needs a symbolic length.");
         var outer = _launchCondition;
         try
         {
             _launchCondition = b => (outer is null || outer(b)) && b[symbol] <= 1;
-            LowerAttentionPlan(plan);
+            LowerAttentionPlan(plan.With(lookahead: null, plan.Macros));
             _launchCondition = b => (outer is null || outer(b)) && b[symbol] > 1;
             EmitLookaheadAttention(plan, lookahead);
         }
@@ -219,14 +221,7 @@ internal sealed partial class GraphLowerer
             macros["LOOK_BLOCK"] = "1";
         }
 
-        var look = new AttentionPlan
-        {
-            Node = plan.Node, Full = plan.Full, Q = plan.Q, K = plan.K, V = plan.V, Output = plan.Output, Sinks = plan.Sinks, Seq = plan.Seq,
-            Runs = plan.Runs, Pages = plan.Pages, RelativeBias = plan.RelativeBias, PositionBias = plan.PositionBias, Selection = plan.Selection,
-            Disentangled = plan.Disentangled, DisentangledIndex = plan.DisentangledIndex,
-            Compressed = plan.Compressed, Lookahead = plan.Lookahead, Spans = plan.Spans, Mask = plan.Mask, SequenceRows = plan.SequenceRows,
-            Cross = plan.Cross, HQ = plan.HQ, HKV = plan.HKV, D = plan.D, DV = plan.DV, Macros = macros,
-        };
+        var look = plan.With(plan.Lookahead, macros);
         bool form = DiagnosticSwitches.AttentionLookaheadFlash && plan.Selection is null && plan.Compressed is null && plan.RelativeBias is null
                     && plan.Sinks is not { Rank: 2 } && a.Get("chunk", 0) == 0 && MqaAttention(plan) is null;
         bool frag8 = form && Frag8Flash(look, lookahead: true);
@@ -1273,8 +1268,10 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// K/V types, head sizes and shared memory of <c>fe</c> (f32 or f16 K/V, padded head sizes up to 128; up to 512 with the register
     /// softmax: 32-key tiles and 64-query blocks up to 256, above that 16-key tiles (32 with <see cref="FeSharedTiles"/>) and split head
-    /// dimensions). The register softmax also takes q8_0 caches (head sizes that are multiples of 32; each value d · q rounded once to
-    /// f16 in the tile, as the CUDA prefill kernel's FN_KVQ8), unless <c>SHARPLIGHT_ATTN_FE_Q8=0</c>.
+    /// dimensions). The register softmax also takes q8_0 and f8e4m3_b32 caches (head sizes that are multiples of 32; each value d · q
+    /// rounded once to f16 in the tile, as the CUDA prefill kernel's FN_KVQ8), unless <c>SHARPLIGHT_ATTN_FE_Q8=0</c>. Without it, f8e4m3_b32
+    /// caches at head size 512 (Gemma 4's global layers) had only the per-(head, query) kernel on Vulkan: unsloth/gemma-4-E4B-it-NVFP4
+    /// prefill fell from 13.4K tok/s at 512 tokens to 944 at 32K (#1325).
     /// </summary>
     private bool FlashTileFits(AttentionPlan plan)
     {
@@ -1284,8 +1281,8 @@ internal sealed partial class GraphLowerer
         if (RegisterSoftmax(plan))
         {
             // FE_BC-key K / V tiles (or the staged Q), and the score exchange of split heads (FE_KVSHARE: one tile at a time, the
-            // exchange in the same buffer). q8_0 rows are converted into the f16 tiles (whole 32-value blocks per row).
-            bool q8 = DiagnosticSwitches.AttentionFeQ8 && plan.K.Type == DataType.Q8_0 && plan.V.Type == DataType.Q8_0
+            // exchange in the same buffer). q8_0 and f8e4m3_b32 rows are converted into the f16 tiles (whole 32-value blocks per row).
+            bool q8 = DiagnosticSwitches.AttentionFeQ8 && FeByteQuantizedKv(plan.K.Type) && plan.V.Type == plan.K.Type
                       && plan.D % 32 == 0 && plan.DV % 32 == 0;
             long keys = FeRegisterKeys(plan);
             int split = FeDimensionSplit(plan);
@@ -1305,6 +1302,9 @@ internal sealed partial class GraphLowerer
         long sharedBytes = buffer + 4 * 16 * 36 * 4 + 4 * 16 * 40 * 2 * parts + 4 * 256 * 4;
         return kv && paddedD <= 128 && paddedDV <= 128 && sharedBytes <= _opt.MaxSharedMemory;
     }
+
+    /// <summary>The byte-per-value block cache types <c>fe</c> converts into its f16 tiles: q8_0 and f8e4m3_b32 (not q4_0).</summary>
+    private static bool FeByteQuantizedKv(DataType type) => type == DataType.Q8_0 || type == DataType.F8E4M3_B32;
 
     /// <summary>
     /// Whether bidirectional attention on a device without the tensor-core flash kernels runs the f32 encoder flash kernel

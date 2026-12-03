@@ -709,7 +709,7 @@ groupshared float fDtMax[G_BUFS * 2];
         for (uint i_ = 0; i_ < V_PER; i_++)                                                                          \
         {                                                                                                             \
             uint e_ = tid + i_ * NTC, t_ = e_ / BV, j_ = e_ % BV;                                                     \
-            vr[i_] = t_ < nv_ ? p.v[uint64_t(r0_ + t_) * VS0 + uint64_t(h / KV_REP) * VS1 + j0 + j_] : 0.0;         \
+            vr[i_] = t_ < nv_ ? v_load(p.v, p.T, uint64_t(r0_ + t_), uint64_t(h / KV_REP) * VS1 + j0 + j_) : 0.0;   \
         }                                                                                                             \
     }
 // Stores the state accumulators S^T into the state rows at dst (S^T(i, j) at dst[j * DK + i]); a 16-bit state goes through the f32
@@ -1177,7 +1177,7 @@ void delta_chunk_state(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
         for (uint e = tid; e < nv * BV; e += NTC)
         {
             uint t = e / BV, j = e % BV;
-            p.o[(uint64_t(row0 + t) * HV + h) * DV + j0 + j] = SCALE * exp(fG[gb + t]) * fX[(CH + t) * XS + j] + fX[t * XS + j];
+            out_store(p.o, p.T, (uint64_t(row0 + t) * HV + h) * DV + j0 + j, SCALE * exp(fG[gb + t]) * fX[(CH + t) * XS + j] + fX[t * XS + j]);
         }
 #endif
 #if !REG_SPLIT

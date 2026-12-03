@@ -58,7 +58,6 @@
     <InternalsVisibleTo Include="Sharplight.AspNetCore" />
     <InternalsVisibleTo Include="Sharplight.Extensions.AI" />
     <InternalsVisibleTo Include="Sharplight.Audio.Tests" />
-    <InternalsVisibleTo Include="Sharplight.Architectures.VideoEnhancement" />
     <InternalsVisibleTo Include="Sharplight.Distributed.Tests" />
     <!-- The step-by-step measurement tools of the CLI (bench, logits dump, greedy trace; #1198): they drive the single-sequence InferenceSession
          like the bench tools. The CLI itself uses the public API only (docs/api-review-0.6.md rule 7). -->

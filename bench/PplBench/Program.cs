@@ -1,5 +1,5 @@
 // PplBench <model> --text file.txt [--provider cuda|vulkan|cpu] [--seq 2048] [--chunk 2048] [--tokens 8192] [--dump out.f16 [--dump-seqs 1]]
-//          [--ids out.ids] [--kv-type f16|q8_0|f8e4m3_b32|...] [--exact-q8 0|1]
+//          [--ids out.ids] [--kv-type f16|q8_0|f8e4m3_b32|...] [--exact-q8 0|1] [--score-from N] [--bos 0|1|auto]
 // PplBench --compare a.f16 b.f16
 // Perplexity of a model on a fixed text through the prompt path: the text's tokens (no special tokens) are cut into sequences of --seq
 // tokens (up to --tokens in all), each a fresh context, fed in steps of --chunk rows with logits for every row (SequenceInput.LogitsRows),
@@ -11,6 +11,10 @@
 // --chunk of a few rows the steps read the cache through the decode kernels instead of the prompt kernels.
 // --exact-q8 1|0: single-row Q8_0 products (--chunk 1) on the f32 / the int-dot matvec (LlmLoadOptions.ExactSingleRowActivations; default: the
 // backend's choice, int-dot on Vulkan, f32 on CUDA).
+// --score-from N counts only the predictions from position N on (the logits of rows N..seq-2), as llama-perplexity does with N = seq / 2
+// (it scores the second half of each context), so the two PPLs compare (#1251).
+// --bos 1 puts the BOS token before the text and makes it the first token of every sequence, as llama-perplexity does for vocabularies
+// that add a BOS (Gemma: without it the PPL is ~4x llama-perplexity's); auto does so when the tokenizer adds a BOS; 0 (default) never (#1293).
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight;
@@ -39,6 +43,7 @@ if (Opt("--compare") is { } first)
 int seq = int.Parse(Opt("--seq", "2048")!);
 int chunk = int.Parse(Opt("--chunk", seq.ToString())!);
 int maxTokens = int.Parse(Opt("--tokens", "8192")!);
+int scoreFrom = int.Parse(Opt("--score-from", "0")!);
 using var services = SharplightDefaults.CreateServiceProvider(s => s.AddCudaProvider());
 var loader = services.GetRequiredService<ModelLoader>();
 string? providerName = Opt("--provider");
@@ -54,9 +59,22 @@ using var model = new LlmModel(TaskModel.Load(loader, new LlmLoadOptions
 }));
 // Two slots: a single slot gets the session decoder, which returns the last row's logits only.
 using var dec = model.CreateBatchDecoder(2, seq, maxLogitsRows: chunk, kvCacheTokens: 0);
+// The decoder may take fewer rows per step than asked: when the decoder with --chunk rows (logits for every row: 248,320 floats per row of a
+// Qwen3.8 vocabulary) does not fit the device, the load halves its rows until it does (LlmModel.FitDecoder). Steps then use its limit (#1297).
+int stepRows = Math.Min(chunk, Math.Min(dec.MaxBatchTokens, dec.MaxLogitsRows));
+if (stepRows < chunk)
+{
+    Console.Error.WriteLine($"--chunk {chunk}: the decoder takes at most {dec.MaxBatchTokens} rows per step ({dec.MaxLogitsRows} logits rows) on this device; "
+        + $"steps of {stepRows} rows.");
+    chunk = stepRows;
+}
+
 int vocab = dec.VocabSize;
 string text = File.ReadAllText(Opt("--text")!);
-var all = model.Tokenizer.Encode(text, addSpecial: false, parseSpecial: false).Take(maxTokens).ToArray();
+string bosMode = Opt("--bos", "0")!;
+int? bos = bosMode == "1" || (bosMode == "auto" && model.Tokenizer.AddBos) ? model.Tokenizer.BosId : null;
+var textIds = model.Tokenizer.Encode(text, addSpecial: false, parseSpecial: false);
+var all = (bos is { } b0 ? textIds.Prepend(b0) : textIds).Take(maxTokens).ToArray();
 if (Opt("--ids") is { } idsPath)
 {
     File.WriteAllText(idsPath, string.Join(",", all));
@@ -73,6 +91,11 @@ var argmax = new List<int>();
 for (int s = 0; s < sequences; s++)
 {
     var ids = all.AsSpan(s * seq, seq).ToArray();
+    if (bos is { } b)
+    {
+        ids[0] = b;
+    }
+
     dec.Reset(0);
     double nll = 0;
     int count = 0;
@@ -96,7 +119,7 @@ for (int s = 0; s < sequences; s++)
             }
 
             argmax.Add(best);
-            if (p + 1 < seq)
+            if (p + 1 < seq && p >= scoreFrom)
             {
                 double sum = 0;
                 for (int v = 0; v < vocab; v++)

@@ -37,6 +37,7 @@ internal sealed partial class GraphLowerer
 
         AbsorbIntoConsumers(units, consumers);
         PlanConvQkPlanes(consumers);
+        PlanConvValueBf16(consumers);
         if (!DiagnosticSwitches.NoRouterFusion)
         {
             FuseRouterTopK(units, consumers);
@@ -90,6 +91,8 @@ internal sealed partial class GraphLowerer
         }
 
         FindMultiGemmGroups(units);
+        PlanCodebookPanelSlots(units);
+        IndexNormHeadUnits(units);
         return units;
     }
 
@@ -402,7 +405,7 @@ internal sealed partial class GraphLowerer
 
             var inGroup = group.ToHashSet();
             var external = group.SelectMany(n => n.Inputs).Where(v => !inGroup.Contains(v.Producer!)).Distinct().ToList();
-            var products = external.Where(v => v.Producer is { Op.Name: "MatMul" or "MatMulId" }).ToList();
+            var products = external.Where(v => v.Producer is { Op.Name: "MatMul" or "MatMulId" or "CodebookMatMul" }).ToList();
             if (products.Count != 2 || products[0].Producer is not { } a || products[1].Producer is not { } b || a.Op.Name != b.Op.Name)
             {
                 continue;
@@ -410,7 +413,8 @@ internal sealed partial class GraphLowerer
 
             // Expert pairs may also read per-expert rows (the experts' biases) through the same routing in their epilogue.
             var gathers = external.Except(products).Select(v => v.Producer).ToList();
-            if (a.Op.Name == "MatMul" ? external.Count != 2 || !AreDualMatMulPair(a, b)
+            if (a.Op.Name == "CodebookMatMul" ? external.Count != 2 || !AreDualCodebookPair(a, b)
+                : a.Op.Name == "MatMul" ? external.Count != 2 || !AreDualMatMulPair(a, b)
                 : !AreDualExpertPair(a, b) || gathers.Any(g => g is null || !IsExpertEpilogueGather(g, a) || !unitOf.ContainsKey(g)))
             {
                 continue;

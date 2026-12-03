@@ -1,0 +1,7 @@
+device: cuda:0 NVIDIA GeForce RTX 5090 (DiscreteGpu, 32110 MiB)
+sequence 0: 1023 tokens, mean NLL 1.63528, PPL 5.1309
+sequence 1: 1023 tokens, mean NLL 1.96851, PPL 7.1600
+sequence 2: 1023 tokens, mean NLL 1.89493, PPL 6.6521
+sequence 3: 1023 tokens, mean NLL 1.78647, PPL 5.9683
+4 sequences of 2048 tokens (8192 tokens of text), steps of 2048 rows: 4092 predictions, mean NLL 1.82130, PPL 6.1799
+argmax hash 25eecde15b3a2edd

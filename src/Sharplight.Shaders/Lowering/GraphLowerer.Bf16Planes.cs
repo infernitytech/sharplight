@@ -1,0 +1,285 @@
+using Sharplight.Graph;
+using Sharplight.Runtime;
+using Sharplight.Tensors;
+
+namespace Sharplight.Shaders.Lowering;
+
+internal sealed partial class GraphLowerer
+{
+    /// <summary>The fused elementwise units that compute a row norm of their input in the same kernel, by norm node (<see cref="LoweringUnit.NormHead"/>).</summary>
+    private readonly Dictionary<Node, LoweringUnit> _normHeadUnits = [];
+
+    /// <summary>
+    /// f32 values whose writers store them as bf16 (element e as the 16-bit word e of the value's bytes) for steps of <c>MinRows</c>
+    /// rows or more (#1229), with the tensor they were written as, its rows per step row, and whether the reading row norm loads them so
+    /// (<see cref="Bf16NormInputs"/>). Checked after lowering: a plane nobody reads as bf16 is a planning error.
+    /// </summary>
+    private readonly Dictionary<Value, Bf16Plane> _bf16Planes = [];
+
+    /// <summary>A value stored as bf16 at prefill sizes (see <see cref="_bf16Planes"/>).</summary>
+    private sealed class Bf16Plane
+    {
+        public required TensorRef Ref { get; init; }
+
+        public required long MinRows { get; init; }
+
+        public bool Read { get; set; }
+
+        /// <summary>
+        /// The matmul writing the plane when its launches are checked (#1247, <see cref="GuardBf16Writers"/>): every launch of it that writes
+        /// the plane must run a kernel of <see cref="_bf16StoreKernels"/> at steps of <see cref="MinRows"/> rows or more; null for writers
+        /// whose kernels key the store on the rows themselves (the gated delta rule).
+        /// </summary>
+        public Node? Writer { get; init; }
+
+        /// <summary>The writer's step rows (with <see cref="Writer"/>).</summary>
+        public Func<Bindings, long>? Rows { get; init; }
+    }
+
+    /// <summary>Kernels that store their output as bf16 from the step rows of the plane they write (<see cref="Bf16Plane.MinRows"/>, #1247).</summary>
+    private readonly HashSet<CompiledKernel> _bf16StoreKernels = [];
+
+    /// <summary>Notes the units with a head norm (called once the units are formed).</summary>
+    private void IndexNormHeadUnits(List<LoweringUnit> units)
+    {
+        foreach (var unit in units)
+        {
+            if (unit.NormHead is { } norm)
+            {
+                _normHeadUnits[norm] = unit;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The first step (in rows) from which gated delta rule <paramref name="delta"/> stores its output <paramref name="o"/> as bf16
+    /// (#1229; 0: never): when the output's only reader is a row norm fused at the head of an elementwise group (the gated output norm
+    /// <c>RmsNorm+fused[Silu,Mul]</c>), and the group's output is read only by fp8 GEMMs, so that the norm writes their E4M3 rows (3
+    /// mantissa bits; bf16 inputs move single codes at rounding boundaries) from <see cref="NormCopyPrefillMinRows"/> rows on. Every
+    /// writer of the output (the chunked state passes and the token-by-token kernel of short runs) then stores bf16 from that step on
+    /// (<c>O16_MIN</c>), and the norm loads it so (<see cref="Bf16NormInputs"/>). Under every matrix precision: the reader is the E4M3
+    /// copy anyway. <c>SHARPLIGHT_DELTA_OUT_BF16=0</c> disables it.
+    /// </summary>
+    private long DeltaOutputBf16MinRows(Node delta, TensorRef o)
+    {
+        var y = delta.Output;
+        if (!DiagnosticSwitches.DeltaOutputBf16 || !DiagnosticSwitches.NormGroupedCopy || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize != 32
+            || o.Type != DataType.F32 || !o.IsDense || o.Buffer != _arena || o.Rank != 3 || _segmentOutputs.Contains(y) || _opt.MatMulInputStatistics is not null)
+        {
+            return 0;
+        }
+
+        Node? reader = null;
+        foreach (var node in _seg.Nodes)
+        {
+            foreach (var input in node.Inputs)
+            {
+                if (RootOf(input) != y)
+                {
+                    continue;
+                }
+
+                // One reader, of the value itself (no views).
+                if (reader is not null || input != y)
+                {
+                    return 0;
+                }
+
+                reader = node;
+            }
+        }
+
+        if (reader is not { Op.Name: "RmsNorm" } norm || norm.Inputs[0] != y || !_normHeadUnits.TryGetValue(norm, out var unit)
+            || unit.FusedOutputs is not [var gated] || gated.Type != DataType.F32 || unit.ExpertSum is not null)
+        {
+            return 0;
+        }
+
+        if (!NormGroupWritesFp8(gated, o.Shape[2]))
+        {
+            return 0;
+        }
+
+        long minRows = NormCopyPrefillMinRows;
+        _bf16Planes[y] = new Bf16Plane { Ref = o, MinRows = minRows };
+        return minRows;
+    }
+
+    /// <summary>
+    /// True when the norm group's output <paramref name="gated"/> (rows of <paramref name="k"/> values) is written as the E4M3 rows of fp8
+    /// GEMMs: its rows read directly, or several of them as one reader row through reshapes (AddFp8CopyOutput).
+    /// </summary>
+    private bool NormGroupWritesFp8(Value gated, long k)
+        => k % 128 == 0
+           && (PrefillCopyCode(gated, k)?.Code == ActivationCode.Fp8
+               || (PrefillCopyCode(gated, k, throughReshapes: true) is { Code: ActivationCode.Fp8 } grouped && grouped.ReaderK % 128 == 0));
+
+    /// <summary>
+    /// The first step (in rows) from which weight matmul <paramref name="p"/> stores its output as bf16 (#1247; 0: never), when its writers
+    /// from <paramref name="storeMin"/> rows on can (the caller's kernels, which it then adds to <see cref="_bf16StoreKernels"/>): when the
+    /// output's only reader is a reshape (a dense view of it) whose readers all lie in the elementwise group of a row norm fused at the
+    /// group's head (the gated DeltaNet layer's z gate, read by the Silu / Sigmoid of <c>RmsNorm+fused[Silu,Mul]</c>), and the group's
+    /// output is read only by fp8 GEMMs, so that the norm writes their E4M3 rows (as <see cref="DeltaOutputBf16MinRows"/>), from
+    /// <see cref="NormCopyPrefillMinRows"/> rows on. The norm loads it so (<see cref="Bf16NormInputs"/>); every other launch of the matmul
+    /// that writes the output is checked not to run at those steps (<see cref="GuardBf16Writers"/>). Also (#1305, under
+    /// <see cref="MatrixPrecision.Reduced"/>) when the output's only reader is a causal conv1d reading it as its input x (the gated DeltaNet
+    /// layer's q / k / v in-projection), from <paramref name="storeMin"/> rows on: every conv kernel loads it so (<see cref="ConvInputBf16"/>).
+    /// <c>SHARPLIGHT_GEMM_OUT_BF16=0</c> disables both, <c>SHARPLIGHT_CONV_IN_BF16=0</c> the conv input.
+    /// </summary>
+    private long GemmOutputBf16MinRows(MatMulPlan p, long storeMin)
+    {
+        var y = p.Node.Output;
+        if (!DiagnosticSwitches.GemmOutputBf16 || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize != 32
+            || p.Y.Type != DataType.F32 || !p.Y.IsDense || p.Y.Buffer != _arena || p.RowsPerLead != 1 || p.Y.Rank != 2 || p.Y.Shape[1] != p.N
+            || _segmentOutputs.Contains(y) || _columnSlices.Contains(y) || _opt.MatMulInputStatistics is not null || _bf16Planes.ContainsKey(y)
+            || p.Macros.GetValueOrDefault("Y_STRIDE") != p.N.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            || !_refs.TryGetValue(y, out var stored) || stored.Buffer != p.Y.Buffer || stored.ByteOffset != p.Y.ByteOffset)
+        {
+            return 0;
+        }
+
+        // The conv input of a causal conv1d (#1305): from the rows the caller's kernels store bf16 on, read by every conv kernel.
+        if (ConvInputReader(y) is { } conv)
+        {
+            if (storeMin > p.X.Shape[0] * p.RowsPerLead)
+            {
+                return 0;
+            }
+
+            _bf16Planes[y] = new Bf16Plane { Ref = p.Y, MinRows = storeMin, Writer = p.Node, Rows = p.RowCount };
+            _convInputPlanes[conv] = y;
+            return storeMin;
+        }
+
+        if (!DiagnosticSwitches.NormGroupedCopy)
+        {
+            return 0;
+        }
+
+        // One reshape of the value itself; every reader of the reshape inside one norm group.
+        Node? view = null;
+        var readers = new List<Node>();
+        foreach (var node in _seg.Nodes)
+        {
+            foreach (var input in node.Inputs)
+            {
+                if (RootOf(input) != y)
+                {
+                    continue;
+                }
+
+                if (input == y)
+                {
+                    if (view is not null || node.Op.Name != "Reshape" || node.Op.Category != OpCategory.View || _segmentOutputs.Contains(node.Output))
+                    {
+                        return 0;
+                    }
+
+                    view = node;
+                }
+                else if (view is null || input != view.Output)
+                {
+                    return 0;
+                }
+                else
+                {
+                    readers.Add(node);
+                }
+            }
+        }
+
+        if (view is null || readers.Count == 0
+            || _normHeadUnits.Values.FirstOrDefault(u => u.Fused is { } f && readers.All(f.Contains)) is not { } unit
+            || unit.FusedOutputs is not [var gated] || gated.Type != DataType.F32 || unit.ExpertSum is not null
+            || view.Output.Shape.Rank < 2 || view.Output.Shape[view.Output.Shape.Rank - 1].IsSymbolic
+            || !NormGroupWritesFp8(gated, view.Output.Shape[view.Output.Shape.Rank - 1].Fixed))
+        {
+            return 0;
+        }
+
+        long minRows = Math.Max(NormCopyPrefillMinRows, storeMin);
+        if (minRows > p.X.Shape[0] * p.RowsPerLead)
+        {
+            return 0;
+        }
+
+        _bf16Planes[y] = new Bf16Plane { Ref = p.Y, MinRows = minRows, Writer = p.Node, Rows = p.RowCount };
+        return minRows;
+    }
+
+    /// <summary>
+    /// <paramref name="variants"/> of a launch of <paramref name="nodes"/> writing <paramref name="writes"/>: where it writes a plane whose
+    /// matmul writer is checked (<see cref="Bf16Plane.Writer"/>), the variants whose kernels do not store bf16 throw when they would run at
+    /// a step from the plane's rows on (a lowering error: the norm would read f32 bytes as bf16).
+    /// </summary>
+    private IReadOnlyList<KernelVariant> GuardBf16Writers(Node[] nodes, IReadOnlyList<KernelVariant> variants, BufferRange[] writes)
+    {
+        foreach (var (value, plane) in _bf16Planes)
+        {
+            if (plane is not { Writer: { } writer, Rows: { } rows } || !nodes.Contains(writer) || !writes.Any(w => w.Overlaps(Range(plane.Ref))))
+            {
+                continue;
+            }
+
+            long minRows = plane.MinRows;
+            variants = [.. variants.Select(v => _bf16StoreKernels.Contains(v.Kernel) ? v : v with
+            {
+                When = b => v.When(b) && (rows(b) < minRows
+                    ? true
+                    : throw new InvalidOperationException($"{value.Name}: a launch storing f32 runs at {rows(b)} rows, where the norm reads bf16 (from {minRows})."))
+            })];
+        }
+
+        return variants;
+    }
+
+    /// <summary>
+    /// The inputs (by index, <paramref name="inputIndex"/>) of a row norm launch over <paramref name="shape"/> that hold a bf16 plane at
+    /// prefill sizes (<see cref="_bf16Planes"/>), with the norm row count from which they do; marks those planes read.
+    /// </summary>
+    private Dictionary<int, long> Bf16NormInputs(Dictionary<Value, int> inputIndex, List<TensorRef> inputs, long[] shape)
+    {
+        var found = new Dictionary<int, long>();
+        if (_bf16Planes.Count == 0 || shape.Length == 0 || shape[^1] == 0)
+        {
+            return found;
+        }
+
+        foreach (var (value, i) in inputIndex)
+        {
+            // The plane itself, or a view of it (a reshape: same bytes, dense, as many elements per step row).
+            if (!_bf16Planes.TryGetValue(value, out var plane) && !_bf16Planes.TryGetValue(RootOf(value), out plane))
+            {
+                continue;
+            }
+
+            var input = inputs[i];
+            var r = plane.Ref;
+            if (input.Buffer != r.Buffer || input.ByteOffset != r.ByteOffset || input.Type != DataType.F32 || !input.IsDense || !r.IsDense
+                || input.Symbol != r.Symbol || !input.Shape.SequenceEqual(shape) || r.Shape[0] != shape[0]
+                || r.Shape.Aggregate(1L, (a, d) => a * d) != shape.Aggregate(1L, (a, d) => a * d))
+            {
+                continue;
+            }
+
+            // p.rows counts norm rows: a step row of the plane's writer holds Shape[1..] values.
+            long perStepRow = r.Shape.Skip(1).Aggregate(1L, (a, d) => a * d) / shape[^1];
+            found[i] = plane.MinRows * perStepRow;
+            plane.Read = true;
+        }
+
+        return found;
+    }
+
+    /// <summary>Throws when a value was stored as bf16 but no reader loaded it so (a planning error: the reader would see garbage).</summary>
+    private void CheckBf16Planes()
+    {
+        foreach (var (value, plane) in _bf16Planes)
+        {
+            if (!plane.Read)
+            {
+                throw new InvalidOperationException($"{value.Name}: its writer stores bf16 at prefill sizes, but no reader loads it so.");
+            }
+        }
+    }
+}

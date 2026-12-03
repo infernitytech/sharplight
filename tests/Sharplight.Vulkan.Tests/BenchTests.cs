@@ -33,38 +33,53 @@ public sealed class BenchTests
         DeviceReserveBytes = 0,
     });
 
-    /// <summary>Runs the model repeatedly with profiling on; returns average GPU ms per execution and the report.</summary>
+    /// <summary>
+    /// Runs the model repeatedly with profiling on; returns the GPU ms of one execution (per profile key the fastest run's time,
+    /// summed over the keys) and the report.
+    /// </summary>
     private static (double Ms, string Report) Profile(CompiledModel m, int n, int iters = 20)
     {
         var p = new RunParameters();
         p.Symbols["T"] = n;
         p.Scalars["n_past"] = 0;
         m.Run(p);   // warmup (pipelines)
-        if (m.Segments[0] is Cuda.CudaSegment cuda)
-        {
-            cuda.Profile = true;
-            cuda.ResetProfile();
-            for (int i = 0; i < iters; i++)
-            {
-                m.Run(p);
-            }
+        var seg = (IProfiledSegment)m.Segments[0];
+        // Minimum over runs, not the average: the GPU is shared, so averages pick up other processes' work.
+        double total = MinPerRun(seg, () => m.Run(p), iters).Values.Sum();
+        return (total, seg.ProfileReport(12));
+    }
 
-            cuda.Profile = false;
-            return (cuda.ProfileData.Values.Sum(v => v.MinMs * v.Count / iters), cuda.ProfileReport(12));
-        }
-
-        var seg = (VulkanSegment)m.Segments[0];
+    /// <summary>
+    /// Runs <paramref name="run"/> <paramref name="iters"/> times with profiling on and returns, per profile key, the smallest
+    /// per-run total (ms). A key can take several launches per run: launches of the same kind merge under one key, and on devices
+    /// with a submission budget (RADV) a long launch is split into unequal pieces under its key, so the per-launch minimum times
+    /// the launch count would report the smallest (remainder) piece times the number of pieces (#621).
+    /// </summary>
+    private static Dictionary<string, double> MinPerRun(IProfiledSegment seg, Action run, int iters)
+    {
         seg.Profile = true;
         seg.ResetProfile();
-        for (int i = 0; i < iters; i++)
+        var best = new Dictionary<string, double>();
+        var before = new Dictionary<string, double>();
+        try
         {
-            m.Run(p);
+            for (int i = 0; i < iters; i++)
+            {
+                run();
+                foreach (var (key, v) in seg.ProfileData)
+                {
+                    double ms = v.Ms - before.GetValueOrDefault(key);
+                    before[key] = v.Ms;
+                    best[key] = best.TryGetValue(key, out double b) ? Math.Min(b, ms) : ms;
+                }
+            }
+        }
+        finally
+        {
+            seg.Profile = false;
         }
 
-        seg.Profile = false;
-        // Sum of the per-dispatch minimum times: the GPU is shared, so averages pick up other processes' work.
-        double total = seg.ProfileData.Values.Sum(v => v.MinMs * v.Count / iters);
-        return (total, seg.ProfileReport(12));
+        return best;
     }
 
     private static void Feed(CompiledModel m, Value x, long n) => m.SetInput(x, MemoryMarshal.AsBytes(Rnd.F(n, 1).AsSpan()));
@@ -94,6 +109,8 @@ public sealed class BenchTests
     [InlineData("q5_k")]
     [InlineData("q6_k")]
     [InlineData("iq4_xs")]
+    [InlineData("iq4_nl")]
+    [InlineData("q4_0")]
     [InlineData("f8e4m3_b128")]
     [InlineData("f8e4m3_b32")]
     [InlineData("f8e4m3")]
@@ -781,6 +798,109 @@ public sealed class BenchTests
             var (data, report) = ProfileRuns(m.Segments[0], () => m.Run(p), 20);
             string Us(string kernel) => string.Join(" / ", data.Where(e => e.Key.Contains(kernel, StringComparison.Ordinal)).Select(e => $"{e.Value.MinMs * 1e3:F1}"));
             Console.WriteLine($"BENCH gated_norm {TestSwitches.Provider} T={rows}: norm {Us("RmsNorm")} us\n{report}");
+        }
+    }
+
+    /// <summary>
+    /// The gated delta rule feeding the per-head gated RmsNorm and the fp8 output projection at Qwen3.8-27B's shapes (16 key / 48 value heads
+    /// of 128, out projection 6144 → 5120 E4M3; #1229): per-launch minima of the rule's state pass and the norm at T = 512 / 2048. From the
+    /// prefill copy rows on the rule stores its output as bf16 and the norm loads it so; <c>SHARPLIGHT_DELTA_OUT_BF16=0</c> for "before".
+    /// </summary>
+    [Fact]
+    public void DeltaRuleIntoGatedNorm()
+    {
+        RequireBenchVulkanOrCuda();
+        Assert.SkipUnless(Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.MatrixFp8), "The device has no fp8 matrices.");
+        const int hk = 16;
+        const int hv = 48;
+        const int d = 128;
+        const int n = 5120;
+        const int maxRows = 2048;
+        var tg = new TG();
+        var b = tg.B;
+        var q = tg.InF("q", TG.T, hk, d);
+        var k = tg.InF("k", TG.T, hk, d);
+        var v = tg.InF("v", TG.T, hv, d);
+        var g = tg.InF("g", TG.T, hv);
+        var beta = tg.InF("beta", TG.T, hv);
+        var z = tg.InF("z", TG.T, hv * d);
+        var st = tg.State("ssm", DataType.F32, StateKind.Recurrent, hv, d, d);
+        var o = b.Emit("GatedDeltaRule", [b.L2Norm(q, 1e-6f), b.L2Norm(k, 1e-6f), v, g, beta, st], Attributes.From(("scale", 1f / MathF.Sqrt(d))), writes: [st])[0];
+        var gated = b.Mul(b.RmsNorm(o, tg.RandW("nw", DataType.F32, 1f, d), 1e-6f), b.Silu(b.Reshape(z, 0, hv, d)));
+        var w = tg.W("wo", DataType.F8E4M3_B128, new Shape(n, hv * d), Rnd.WeightBytes(DataType.F8E4M3_B128, (long)n * hv * d, 61, 0.05f));
+        b.Output("y", b.MatMul(b.Reshape(gated, 0, (long)hv * d), w));
+        using var m = Compile(b.Build(), maxRows);
+        Feed(m, q, (long)maxRows * hk * d);
+        Feed(m, k, (long)maxRows * hk * d);
+        Feed(m, v, (long)maxRows * hv * d);
+        Feed(m, g, (long)maxRows * hv);
+        Feed(m, beta, (long)maxRows * hv);
+        Feed(m, z, (long)maxRows * hv * d);
+        foreach (int rows in new[] { 512, 2048 })
+        {
+            var p = new RunParameters();
+            p.Symbols["T"] = rows;
+            m.Run(p);
+            var (data, report) = ProfileRuns(m.Segments[0], () => m.Run(p), 20);
+            string Us(string kernel) => string.Join(" / ", data.Where(e => e.Key.Contains(kernel, StringComparison.Ordinal)).Select(e => $"{e.Value.MinMs * 1e3:F1}"));
+            Console.WriteLine($"BENCH delta_gated_norm {TestSwitches.Provider} T={rows}: state {Us("delta_chunk_state")}{Us("delta_chunk_rows")} us, norm {Us("RmsNorm")} us\n{report}");
+        }
+    }
+
+    /// <summary>
+    /// The gated DeltaNet mixer's conv and delta rule at Qwen3.8-27B's shapes (16 key / 48 value heads of 128: a 10,240-channel conv, v 6,144
+    /// channels of it) under <see cref="MatrixPrecision.Reduced"/> (#1248): per-launch minima of <c>conv1d_tokens</c> and the rule's state
+    /// pass at T = 512 / 2048. From the prefill copy rows on the conv stores v as bf16 and the rule loads it so;
+    /// <c>SHARPLIGHT_CONV_V_BF16=0</c> for "before". With <paramref name="projected"/> (#1305) the conv input is the product of the 27B
+    /// layer's fp8 in-projection [5120 → 10240], which (on the CUDA FP8 GEMM of Ada) stores it as bf16 from 65 rows on; the GEMM's µs are
+    /// printed too. <c>SHARPLIGHT_CONV_IN_BF16=0</c> for "before".
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ConvIntoDeltaRule(bool projected)
+    {
+        RequireBenchVulkanOrCuda();
+        const int hidden = 5120;
+        const int hk = 16;
+        const int hv = 48;
+        const int d = 128;
+        const int taps = 4;
+        const int maxRows = 2048;
+        int keyWidth = hk * d, channels = (2 * keyWidth) + (hv * d);
+        var tg = new TG();
+        var b = tg.B;
+        var input = tg.InF(projected ? "h" : "x", TG.T, projected ? hidden : channels);
+        var x = projected
+            ? b.MatMul(input, tg.W("wqkv", DataType.F8E4M3_B128, new Shape(channels, hidden), Rnd.WeightBytes(DataType.F8E4M3_B128, (long)channels * hidden, 71, 0.05f)))
+            : input;
+        var g = tg.InF("g", TG.T, hv);
+        var beta = tg.InF("beta", TG.T, hv);
+        var cs = tg.State("cs", DataType.F32, StateKind.Recurrent, taps - 1, channels);
+        var st = tg.State("ssm", DataType.F32, StateKind.Recurrent, hv, d, d);
+        var mixed = b.Emit("CausalConv1d", [x, tg.RandW("cw", DataType.F32, 1f, channels, taps), cs], Attributes.From(("activation", "silu")), writes: [cs])[0];
+        var q = b.L2Norm(b.Reshape(b.Slice(mixed, 1, 0, keyWidth), 0, hk, d), 1e-6f);
+        var k = b.L2Norm(b.Reshape(b.Slice(mixed, 1, keyWidth, keyWidth), 0, hk, d), 1e-6f);
+        var v = b.Reshape(b.Slice(mixed, 1, 2L * keyWidth, (long)hv * d), 0, hv, d);
+        b.Output("o", b.Emit("GatedDeltaRule", [q, k, v, g, beta, st], Attributes.From(("scale", 1f / MathF.Sqrt(d))), writes: [st])[0]);
+        using var m = CompiledModel.Compile(b.Build(), new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = Gpu.Device! }],
+            Compile = new CompileOptions { MaxTokens = maxRows, MatrixPrecision = MatrixPrecision.Reduced },
+            DeviceReserveBytes = 0,
+        });
+        Feed(m, input, (long)maxRows * (projected ? hidden : channels));
+        Feed(m, g, (long)maxRows * hv);
+        Feed(m, beta, (long)maxRows * hv);
+        foreach (int rows in new[] { 512, 2048 })
+        {
+            var p = new RunParameters();
+            p.Symbols["T"] = rows;
+            m.Run(p);
+            var (data, report) = ProfileRuns(m.Segments[0], () => m.Run(p), 20);
+            string Us(string kernel) => string.Join(" / ", data.Where(e => e.Key.Contains(kernel, StringComparison.Ordinal)).Select(e => $"{e.Value.MinMs * 1e3:F1}"));
+            Console.WriteLine($"BENCH conv_delta {TestSwitches.Provider} T={rows}{(projected ? " projected" : "")}: conv1d_tokens {Us("conv1d_tokens")} us, "
+                + $"state {Us("delta_chunk_state")}{Us("delta_chunk_rows")} us{(projected ? $", in-projection {Us("gemm_fp8_native")} us" : "")}\n{report}");
         }
     }
 

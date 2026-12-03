@@ -26,6 +26,7 @@ public sealed class ConvQkPlanesTests
     [InlineData(1, 3, 128, 64, true, false)]
     [InlineData(2, 4, 64, 64, false, true)]
     [InlineData(2, 6, 32, 32, true, false)]
+    [InlineData(2, 2, 128, 128, false, true)]
     public void ConvPlanesMatchCpu(int hk, int hv, int dk, int dv, bool grouped, bool reduced)
     {
         Gpu.Require();
@@ -37,10 +38,16 @@ public sealed class ConvQkPlanesTests
             what: $"Hk={hk} Hv={hv} Dk={dk} Dv={dv} grouped={grouped} reduced={reduced}", allowReducedPrecision: reduced);
     }
 
+    /// <summary>
+    /// Also under <see cref="MatrixPrecision.Reduced"/> (#1248): the conv then stores v as bf16 from 17 step rows on, in the walk (short
+    /// runs) and the token-parallel kernel alike, and the token-by-token and chunked rules load it so.
+    /// </summary>
     [Theory]
-    [InlineData(2, 2, 128, 128, false)]
-    [InlineData(1, 3, 64, 64, true)]
-    public void ConvPlanesMultiSequenceMatchCpu(int hk, int hv, int dk, int dv, bool grouped)
+    [InlineData(2, 2, 128, 128, false, false)]
+    [InlineData(1, 3, 64, 64, true, false)]
+    [InlineData(2, 2, 128, 128, false, true)]
+    [InlineData(1, 3, 64, 64, true, true)]
+    public void ConvPlanesMultiSequenceMatchCpu(int hk, int hv, int dk, int dv, bool grouped, bool reduced)
     {
         Gpu.Require();
         var (single, _, _) = Build(hk, hv, dk, dv, grouped);
@@ -90,8 +97,8 @@ public sealed class ConvQkPlanesTests
             steps.Add(new Step(rows, 0, [.. data]) { Symbols = new Dictionary<string, long> { [WellKnown.RunSymbol] = step.Length } });
         }
 
-        Diff.Check("CausalConv1d+GatedDeltaRule.planes.multi", g, steps, atol: 2e-4, rtol: 2e-3, maxTokens: 256,
-            what: $"Hk={hk} Hv={hv} Dk={dk} Dv={dv} grouped={grouped}");
+        Diff.Check("CausalConv1d+GatedDeltaRule.planes.multi", g, steps, atol: reduced ? 2e-2 : 2e-4, rtol: reduced ? 5e-2 : 2e-3, maxTokens: 256,
+            what: $"Hk={hk} Hv={hv} Dk={dk} Dv={dv} grouped={grouped} reduced={reduced}", allowReducedPrecision: reduced);
     }
 
     /// <summary>
@@ -134,6 +141,49 @@ public sealed class ConvQkPlanesTests
             Assert.Contains(names, n => n.EndsWith("conv1d_tokens", StringComparison.Ordinal));
             Assert.Contains(names, n => n.EndsWith("delta_chunk_state", StringComparison.Ordinal));
         }
+    }
+
+    /// <summary>
+    /// The lowering (NVRTC only, no device) of the conv's v channels under <see cref="MatrixPrecision.Reduced"/> (#1248): the conv's walk
+    /// stores 16-bit values and the token-by-token rule loads them (both have no other 16-bit memory accesses here); under
+    /// <see cref="MatrixPrecision.Strict"/> neither does. With another reader of the conv output, v stays f32.
+    /// </summary>
+    [Theory]
+    [InlineData(MatrixPrecision.Reduced, false, true)]
+    [InlineData(MatrixPrecision.Strict, false, false)]
+    [InlineData(MatrixPrecision.Reduced, true, false)]
+    public void ReducedPrecisionStoresValueAsBf16(MatrixPrecision precision, bool convOutputRead, bool bf16)
+    {
+        Assert.SkipUnless(Sharplight.Shaders.DiagnosticSwitches.ConvValueBf16, "SHARPLIGHT_CONV_V_BF16=0");
+        Assert.SkipWhen(NvrtcTranslator.NvrtcVersion is null, "NVRTC is not installed (Sharplight.Cuda.Runtime).");
+        var translator = new NvrtcTranslator(89);
+        var (graph, _, outputs) = Build(2, 2, 128, 128, grouped: false, convOutputRead);
+        var segment = new GraphSegment { Graph = graph, Index = 0, Nodes = graph.Nodes, Inputs = [.. graph.Inputs], Outputs = outputs, DeviceSlot = 0 };
+        KernelProgram program;
+        try
+        {
+            program = GraphLowerer.Lower(segment, new SlangCompiler(translator), new LoweringOptions
+            {
+                Target = ShaderTarget.Ptx,
+                Features = new HashSet<string> { DeviceFeatures.MatrixF16, DeviceFeatures.MatrixMmaLayout, DeviceFeatures.Float16, DeviceFeatures.SubgroupOps },
+                MaxSharedMemory = 101376,
+                ComputeUnits = 128,
+                SubgroupSize = 32,
+                Compile = new CompileOptions { MaxTokens = 256, MatrixPrecision = precision },
+            });
+        }
+        catch (DllNotFoundException e)
+        {
+            Assert.Skip(e.Message);
+            return;
+        }
+
+        string Ptx(string entry) => System.Text.Encoding.UTF8.GetString(program.Launches.SelectMany(l => l.Variants).Select(v => v.Kernel)
+            .First(k => k.EntryPoint == entry).Code);
+        var store16 = new System.Text.RegularExpressions.Regex(@"st\.global\.(u16|b16)");
+        var load16 = new System.Text.RegularExpressions.Regex(@"ld\.global(\.nc)?\.(u16|b16)");
+        Assert.Equal(bf16, store16.IsMatch(Ptx("conv1d")));
+        Assert.Equal(bf16, load16.IsMatch(Ptx("delta_rule")));
     }
 
     /// <summary>

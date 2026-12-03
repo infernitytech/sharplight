@@ -127,7 +127,7 @@ internal sealed partial class GraphLowerer
             return DiagnosticSwitches.DeltaChunkParts;
         }
 
-        return HalfActivations || (values is not null && _opt.Compile.MatrixPrecision != MatrixPrecision.Full && DeltaRuleFromRoundedWeights(values)) ? 1 : 2;
+        return _opt.Compile.AllowReducedPrecision || (values is not null && _opt.Compile.MatrixPrecision != MatrixPrecision.Full && DeltaRuleFromRoundedWeights(values)) ? 1 : 2;
     }
 
     /// <summary>
@@ -378,16 +378,49 @@ internal sealed partial class GraphLowerer
         {
             int Warps(Bindings b) => DeltaChunkRowsWarps(plan.Parts, hv * Runs(b), dv);
             var rowVariants = new List<KernelVariant>();
+            // A bf16 output (O16_MIN, #1229) and a bf16 v (V16_MIN, #1248): one kernel per store / load form, so neither carries the
+            // other's path (a runtime branch cost the RTX 4090 ~10 us per 27B-shaped 2,048-row pass for the store, the RTX 5090 ~4 us per
+            // 0.8B-shaped one for the loads).
+            long o16Min = macros.TryGetValue("O16_MIN", out var o16) ? long.Parse(o16, CultureInfo.InvariantCulture) : 0;
+            long v16Min = macros.TryGetValue("V16_MIN", out var v16) ? long.Parse(v16, CultureInfo.InvariantCulture) : 0;
+            var forms = (from outForm in o16Min > 0 ? new[] { false, true } : [false]
+                         from inForm in v16Min > 0 ? new[] { false, true } : [false]
+                         where o16Min != v16Min || outForm == inForm
+                         select (Out16: outForm, In16: inForm)).ToList();
             foreach (int warps in DeltaChunkRowsWarpOptions(plan.Parts, dv))
             {
-                var rowMacros = new Dictionary<string, string>(macros, StringComparer.Ordinal) { ["DCR_WARPS"] = warps.ToString(CultureInfo.InvariantCulture) };
-                // The two-part cross products in f16 only where f32 accumulation runs at half rate (RTX 4090: 338 → 269 µs at 8 x 256); at
-                // full rate (RTX PRO 6000) the f32 sums are faster and more precise (benchmarks §358). SHARPLIGHT_DELTA_CHUNK_MACROS overrides.
-                rowMacros.TryAdd("DCR_COR16", _opt.Has(DeviceFeatures.HalfRateF32Accumulation) ? "1" : "0");
-                var kernel = _compiler.CompileCuda("delta_chunk_rows.cu", "", "delta_chunk_rows", warps * 32, (int)DeltaChunkRowsSharedBytes(dk, plan.Parts),
-                    _opt.Target, rowMacros, _opt.Cache, null, _opt.Compile.CancellationToken);
-                int w = warps;
-                rowVariants.Add(new KernelVariant(b => when(b) && Warps(b) == w, kernel, b => new Grid((uint)hv, (uint)(dv / (16 * w)), Runs(b))));
+                foreach (var (out16, in16) in forms)
+                {
+                    var rowMacros = new Dictionary<string, string>(macros, StringComparer.Ordinal) { ["DCR_WARPS"] = warps.ToString(CultureInfo.InvariantCulture) };
+                    // The two-part cross products in f16 only where f32 accumulation runs at half rate (RTX 4090: 338 → 269 µs at 8 x 256); at
+                    // full rate (RTX PRO 6000) the f32 sums are faster and more precise (benchmarks §358). SHARPLIGHT_DELTA_CHUNK_MACROS overrides.
+                    rowMacros.TryAdd("DCR_COR16", _opt.Has(DeviceFeatures.HalfRateF32Accumulation) ? "1" : "0");
+                    if (o16Min > 0 && !out16)
+                    {
+                        rowMacros.Remove("O16_MIN");
+                    }
+                    else if (out16)
+                    {
+                        rowMacros["O16_ALL"] = "1";
+                    }
+
+                    if (v16Min > 0 && !in16)
+                    {
+                        rowMacros.Remove("V16_MIN");
+                    }
+                    else if (in16)
+                    {
+                        rowMacros["V16_ALL"] = "1";
+                    }
+
+                    var kernel = _compiler.CompileCuda("delta_chunk_rows.cu", "", "delta_chunk_rows", warps * 32, (int)DeltaChunkRowsSharedBytes(dk, plan.Parts),
+                        _opt.Target, rowMacros, _opt.Cache, null, _opt.Compile.CancellationToken);
+                    int w = warps;
+                    bool store16 = out16, load16 = in16;
+                    rowVariants.Add(new KernelVariant(b => when(b) && Warps(b) == w && (o16Min == 0 || (QRows(b) >= o16Min) == store16)
+                                                           && (v16Min == 0 || (QRows(b) >= v16Min) == load16), kernel,
+                        b => new Grid((uint)hv, (uint)(dv / (16 * w)), Runs(b))));
+                }
             }
 
             if (rowVariants.Count > 0)

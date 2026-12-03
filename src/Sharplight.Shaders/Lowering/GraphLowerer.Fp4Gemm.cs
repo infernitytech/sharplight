@@ -68,17 +68,25 @@ internal sealed partial class GraphLowerer
     /// the layout too. Isolated on the RTX PRO 6000 Max-Q, 2,048 rows, sustained µs: dual [4096 → 12288] x 2 550 → 508, down 226 → 210,
     /// q / k / v 133 → 124, o 84 → 77; Qwen3-8B-FP4 prefill +4-6 %, decode +4 % (benchmarks.md section 361). Same byte size, the same
     /// results bit for bit. <c>SHARPLIGHT_FP4_PLANAR=0</c> keeps the stored blocks.
+    /// Expert stacks [E, N, K] (N % 128 == 0) read only by expert products (MatMulId) are repacked per expert (#1267): the repacker's
+    /// 128-row groups never span two experts, so each expert's matrix is planar at its own offset (the blocks' EXPERT_BYTES apart), which
+    /// every expert reader addresses from the expert's base with the expert's row: the grouped FP4 GEMM (<c>F4_MOE</c> with <c>F4_WP</c>),
+    /// the integer-dot expert matvec (<c>moe_mmvq</c>, <c>load_chunk</c>) and the decoding kernels (<c>moe_matvec</c>, <c>moe_gemm*</c>,
+    /// grouped <c>gemm_cm2</c>, skinny GEMM; <c>load8</c> / <c>load16h</c>).
     /// </summary>
     private bool NativeFp4PlanarWeight(Value weight)
     {
         var w = weight.Weight!;
+        int rank = w.Shape.Rank;
         if (!DiagnosticSwitches.Fp4Planar || DiagnosticSwitches.NoWeightRepack || !UsesNativeFp4(w, w.Type) || IsPlanarFp4(w.Type)
             || _opt.MaxSharedMemory < NativeFp4SharedBytes
-            || w.Shape.Rank != 2 || w.Shape.Dims.Any(d => d.IsSymbolic) || w.Shape[0].Fixed % WeightRepacker.Fp4GroupRows != 0
-            || w.Shape[1].Fixed % 256 != 0 || w.Shape[1].Fixed > 65536)
+            || rank is not (2 or 3) || w.Shape.Dims.Any(d => d.IsSymbolic) || w.Shape[-2].Fixed % WeightRepacker.Fp4GroupRows != 0
+            || w.Shape[-1].Fixed % 256 != 0 || w.Shape[-1].Fixed > 65536)
         {
             return false;
         }
+
+        string reader = rank == 2 ? "MatMul" : "MatMulId";
 
         bool any = false;
         foreach (var node in _seg.Nodes)
@@ -90,7 +98,7 @@ internal sealed partial class GraphLowerer
                     continue;
                 }
 
-                if (node.Op.Name != "MatMul" || i != 1 || !QuantizedActivationsAllowed(node))
+                if (node.Op.Name != reader || i != 1 || !QuantizedActivationsAllowed(node))
                 {
                     return false;
                 }
@@ -258,7 +266,8 @@ internal sealed partial class GraphLowerer
     /// The dense dual form up to 16 rows takes 32-row weight tiles of two warps (16 outputs per block, three blocks per SM): RTX PRO 6000
     /// Max-Q, dual [4096 → 12288] x 2 at 16 rows 48.1 → 42.2 µs (the 64-row tiles of four warps run two blocks per SM since #1106's
     /// 144-byte activation rows and lost 2 µs against one per SM; benchmarks.md section 360). The expert-grouped form
-    /// (<paramref name="moe"/>) keeps the 64-row tiles.
+    /// (<paramref name="moe"/>) keeps the 64-row tiles. The dense forms' 17-64 row tiles without tensor copies come from
+    /// <see cref="NativeFp4DecodeTile"/> (stages by the grid's waves on the device); the entries here serve the grouped form.
     /// </summary>
     private static (int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) NativeFp4Tile(long rows, bool dual, bool tma = false, bool moe = false) => rows switch
     {
@@ -298,7 +307,9 @@ internal sealed partial class GraphLowerer
             }
 
             bool tma = NativeFp4TensorCopies(low);
-            var tile = NativeFp4Tile(low, dual, tma);
+            var tile = !tma && low > 16 && low <= 64
+                ? NativeFp4DecodeTile(Math.Min(high, maxRows), n, dual, IsPlanarFp4(type))
+                : NativeFp4Tile(low, dual, tma);
             int outputs = dual ? tile.Bn / 2 : tile.Bn;
             var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", yStride), ("F4_BM", tile.Bm), ("F4_BN", tile.Bn), ("F4_WM", tile.Wm), ("F4_WN", tile.Wn),
                 ("F4_STAGES", tile.Stages), ("F4_MINB", tile.MinBlocks), ("F4_GS", HasFp4RowScale(type) ? 1 : 0), ("DUAL", dual ? 1 : 0),
@@ -330,6 +341,51 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
+    /// The <c>cp.async</c> tile of the dense FP4 GEMM for decode batches of 17 to 64 rows (#1237, benchmarks.md section 369), up to
+    /// <paramref name="rows"/> rows over <paramref name="n"/> weight rows (the dual form: of each matrix): 32 token rows over 64 weight rows of
+    /// 2 x 4 warps (the dual form's gate / up pairs, and the single and q / k / v forms from 33 rows), 16 token rows over 32 weight rows of
+    /// four warps (the single forms up to 32 rows). These kernels are bound by bytes in flight, and the grid's waves decide the stage count:
+    /// a tile runs best with the deepest ring (at most four stages) that still lets the fewest waves of blocks cover the grid, given the
+    /// SMs (<see cref="LoweringOptions.ComputeUnits"/>; unknown: 170) and how many blocks of that ring fit on one (shared memory, threads,
+    /// 80 registers per thread). One more stage that costs a block per SM and adds a wave loses more than the deeper ring gains: RTX 5090,
+    /// isolated, NVFP4_GS: dual [4096 → 12288] x 2 (384 blocks up to 32 rows) 2 stages, three blocks per SM, 37.0 µs; 3 stages (two per SM,
+    /// two waves) 37.7-38.6, 4 stages (one per SM) 40.0-41.2. q / k / v [4096 → 6144] from 33 rows (192 blocks of 32 x 64): 4 stages one
+    /// per SM 14.7-15.2 µs, 3 stages 11.2-11.5. The tile then also gets the blocks per SM as its minimum (<c>F4_MINB</c>).
+    /// </summary>
+    private (int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) NativeFp4DecodeTile(long rows, long n, bool dual, bool planar)
+    {
+        (int bm, int bn, int wm, int wn) = dual || rows > 32 ? (32, 64, 2, 4) : (16, 32, 1, 4);
+        long blocks = (long)Grid.Div(rows, bm) * Grid.Div(n, dual ? bn / 2 : bn);
+        long sms = _opt.ComputeUnits > 0 ? _opt.ComputeUnits : 170;
+        int threads = wm * wn * 32;
+        // Shared memory per SM: the per-block limit plus the 1 KB NVIDIA reserves per block (sm_89 / sm_120: 99 + 1 of 100 KB).
+        long perSm = _opt.MaxSharedMemory + NativeFp4ReservedShared;
+        int best = 0;
+        long bestWaves = long.MaxValue;
+        int bestBlocks = 1;
+        for (int stages = 2; stages <= 4; stages++)
+        {
+            int shared = NativeFp4Shared((bm, bn, wm, wn, stages, 1), false, planar);
+            if (shared > _opt.MaxSharedMemory)
+            {
+                break;
+            }
+
+            long perSmBlocks = Math.Min(perSm / (shared + NativeFp4ReservedShared), Math.Min(1536 / threads, 65536 / (threads * 80)));
+            long waves = Grid.Div(blocks, Math.Max(1L, sms * perSmBlocks));
+            if (waves <= bestWaves)
+            {
+                (best, bestWaves, bestBlocks) = (stages, waves, (int)Math.Max(1L, perSmBlocks));
+            }
+        }
+
+        return best == 0 ? NativeFp4Tile(rows, dual) : (bm, bn, wm, wn, best, bestBlocks);
+    }
+
+    /// <summary>Shared memory NVIDIA GPUs reserve per resident block (1 KB from sm_80).</summary>
+    private const int NativeFp4ReservedShared = 1024;
+
+    /// <summary>
     /// True when the FP4 GEMM's tiles for batches from <paramref name="rows"/> rows run with tensor copies and persistent blocks
     /// (<c>F4_TMA</c> of <c>gemm_fp4_native.cu</c>, <see cref="DeviceFeatures.TensorCopies"/>): the prompt tiles (above 64 rows), where a copy
     /// warp's tensor copies fill four stages of 128 values of K and leave the computing warps' shared-memory pipe to their fragment loads.
@@ -344,10 +400,16 @@ internal sealed partial class GraphLowerer
     /// 128 values of K (72 bytes per row) and 96 bytes per weight row (the step's 72 or 80 from the 32-byte boundary at or before them),
     /// then the stages' full and empty barriers; otherwise 256 values of K: 144 bytes per activation row and 160 per weight row. Planar
     /// weights (<paramref name="planar"/>, <see cref="WeightRepack.Nvfp4Planar"/>) take the activation rows' bytes: 72 or 144 per row.
+    /// The grouped form (<paramref name="moe"/>) with tensor copies and planar weights rounds the activation part and the stage up to
+    /// 512 bytes (the B box's 64-byte swizzle; <c>F4_XBYTES</c> in gemm_fp4_native.cu).
     /// </summary>
-    private static int NativeFp4Shared((int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) tile, bool tma, bool planar)
-        => tma ? tile.Stages * (tile.Bm * 72 + tile.Bn * (planar ? 72 : 96)) + NativeFp4BarrierBytes
+    private static int NativeFp4Shared((int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) tile, bool tma, bool planar, bool moe = false)
+        => tma && planar && moe ? tile.Stages * Round512(Round512(tile.Bm * 72) + tile.Bn * 72) + NativeFp4BarrierBytes
+            : tma ? tile.Stages * (tile.Bm * 72 + tile.Bn * (planar ? 72 : 96)) + NativeFp4BarrierBytes
             : tile.Stages * (tile.Bm * 144 + tile.Bn * (planar ? 144 : 160));
+
+    /// <summary><paramref name="bytes"/> rounded up to a multiple of 512.</summary>
+    private static int Round512(int bytes) => (bytes + 511) / 512 * 512;
 
     /// <summary>Full and empty barriers of the FP4 GEMM's tensor-copy form (two per stage, at most four stages) after its stages.</summary>
     private const int NativeFp4BarrierBytes = 64;
@@ -423,9 +485,11 @@ internal sealed partial class GraphLowerer
     /// dense GEMM's shape whose token rows are the routing tile's (16, 32, or its largest prompt tile for 128). Not <see cref="NativeFp4Tile"/> of
     /// the routing rows themselves: for 128 that gives the 64-row tile of 65-256-row batches, and the blocks then computed and stored only the
     /// first 64 rows of each 128-row routing tile (#1107's grouped GEMM above 64 items per expert, found in #1160). Without tensor copies the
-    /// 128-row tile has 4 x 2 warps of 32 x 64 outputs instead of the dense 2 x 4 of 64 x 32: the latter gives wrong NVFP4_GS products on
-    /// partial routing tiles (Fp4GemmTests.RoutedExperts, cause not found yet), and the former runs Qwen3-30B-A3B-NVFP4's 1,024- and 2,048-row
-    /// prompt steps as fast (RTX 5090: 20.8-21.0 vs 20.8-21.2 ms, 35.2-35.9 vs 35.3-35.5 ms). It has no F4_QOUT form (32 outputs per warp).
+    /// 128-row tile has 4 x 2 warps of 32 x 64 outputs instead of the dense 2 x 4 of 64 x 32, which is 0.5-1 % faster on Qwen3-30B-A3B-NVFP4's
+    /// 512- to 2,048-row prompt steps (RTX 5090, docs/benchmarks.md section 383: 2,048 rows 33.38-33.44 vs 33.75-33.93 ms). The 2 x 4 shape
+    /// gave wrong NVFP4_GS products on partial routing tiles until #1274: ptxas moved the last mma.sync of the down projection's fragments
+    /// (K = 256, one K step) into the store's branch on each lane's row, so half-warps ran the MMA (gemm_fp4_native.cu f4n_st2; the store now
+    /// has no such branch and both shapes give the same results bit for bit). The 4 x 2 shape has no F4_QOUT form (32 outputs per warp).
     /// </summary>
     private static (int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) NativeFp4MoeTile(int tileRows, bool dual, bool tma)
     {
@@ -506,12 +570,13 @@ internal sealed partial class GraphLowerer
             _deferredCopyChecks.Add(() => qOnly = ReadersUseCopy(output!, storeMin, maxItems));
         }
 
+        bool planar = IsPlanarFp4(w.Type);
         foreach (int bm in NativeFp4MoeTiles)
         {
             bool tma = NativeFp4MoeTensorCopies(bm, isDual);
             var shape = NativeFp4MoeTile(bm, isDual, tma);
             var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("F4_BM", shape.Bm), ("F4_BN", shape.Bn), ("F4_WM", shape.Wm), ("F4_WN", shape.Wn),
-                ("F4_STAGES", shape.Stages), ("F4_MINB", shape.MinBlocks), ("F4_GS", w.Type == DataType.NVFP4_GS ? 1 : 0), ("DUAL", isDual ? 1 : 0), ("F4_MOE", 1),
+                ("F4_STAGES", shape.Stages), ("F4_MINB", shape.MinBlocks), ("F4_GS", HasFp4RowScale(w.Type) ? 1 : 0), ("F4_WP", planar ? 1 : 0), ("DUAL", isDual ? 1 : 0), ("F4_MOE", 1),
                 ("EXPERT_BYTES", w.Type.ByteSize(k) * n + "ull"), ("S", slots), ("MAXTILES", maxTiles), ("X_TOKEN", perSlot ? 0 : 1));
             int columns = isDual ? shape.Bn / 2 : shape.Bn;
             string? maps = null;
@@ -523,7 +588,7 @@ internal sealed partial class GraphLowerer
             }
 
             var kernel = _compiler.CompileCuda("gemm_fp4_native.cu", dual?.Epilogue.Replace("F8N_EPI2", "F4N_EPI2", StringComparison.Ordinal) ?? single?.Epilogue ?? "", "gemm_fp4_native",
-                (shape.Wm * shape.Wn + (tma ? 1 : 0)) * 32, NativeFp4Shared(shape, tma, false), _opt.Target, macros, _opt.Cache, maps, _opt.Compile.CancellationToken);
+                (shape.Wm * shape.Wn + (tma ? 1 : 0)) * 32, NativeFp4Shared(shape, tma, planar, moe: true), _opt.Target, macros, _opt.Cache, maps, _opt.Compile.CancellationToken);
             long weightTiles = Grid.Div(n, columns);
             long resident = Math.Max(1L, _opt.ComputeUnits) * shape.MinBlocks;
             // Tensor copies: persistent blocks (at most MinBlocks per SM) walk the (routing tile, weight tile) pairs the routing words list.
@@ -534,7 +599,7 @@ internal sealed partial class GraphLowerer
             {
                 var storeMacros = new Dictionary<string, string>(macros) { ["F4_QOUT"] = "1" };
                 var storeKernel = _compiler.CompileCuda("gemm_fp4_native.cu", dual!.Value.Epilogue.Replace("F8N_EPI2", "F4N_EPI2", StringComparison.Ordinal), "gemm_fp4_native",
-                    (shape.Wm * shape.Wn + (tma ? 1 : 0)) * 32, NativeFp4Shared(shape, tma, false), _opt.Target, storeMacros, _opt.Cache, maps, _opt.Compile.CancellationToken);
+                    (shape.Wm * shape.Wn + (tma ? 1 : 0)) * 32, NativeFp4Shared(shape, tma, planar, moe: true), _opt.Target, storeMacros, _opt.Cache, maps, _opt.Compile.CancellationToken);
                 storeVariants.Add(new KernelVariant(b => qOnly && items(b) > matvecMaxItems && tile(b) == bm && items(b) >= storeMin, storeKernel, grid));
             }
         }

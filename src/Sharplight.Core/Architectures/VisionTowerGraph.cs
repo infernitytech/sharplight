@@ -109,7 +109,7 @@ internal static class VisionTowerGraph
                 patches = Norm(b, p, patches, "vision.patch_input_norm");
             }
 
-            x = b.Linear(patches, "vision.patch_embed.weight", "vision.patch_embed.bias", "patch_embed");
+            x = Linear(b, patches, "vision.patch_embed.weight", "vision.patch_embed.bias", "patch_embed");
             if (b.HasWeight("vision.patch_norm.weight"))
             {
                 x = Norm(b, p, x, "vision.patch_norm");
@@ -177,8 +177,8 @@ internal static class VisionTowerGraph
             {
                 string d = $"vision.deepstack.{il}.";
                 var merged = Norm(b, p, Merge(b, x, p), d + "norm");
-                var dsUp = b.Linear(merged, d + "up.weight", d + "up.bias");
-                deepstack.Add(b.Linear(Activation(b, dsUp, p.MergerActivation), d + "down.weight", d + "down.bias", $"{d}out"));
+                var dsUp = Linear(b, merged, d + "up.weight", d + "up.bias");
+                deepstack.Add(Linear(b, Activation(b, dsUp, p.MergerActivation), d + "down.weight", d + "down.bias", $"{d}out"));
             }
         }
 
@@ -218,31 +218,31 @@ internal static class VisionTowerGraph
             if (!b.HasWeight("vision.merger.up.weight"))
             {
                 // Idefics3: the merged rows (pixel shuffle) projected by one linear map.
-                b.Output(VisionParameters.EmbeddingsOutput, b.Linear(h, "vision.merger.out.weight", "vision.merger.out.bias", "merger_out"));
+                b.Output(VisionParameters.EmbeddingsOutput, Linear(b, h, "vision.merger.out.weight", "vision.merger.out.bias", "merger_out"));
                 return b.Build();
             }
 
             if (b.HasWeight("vision.merger.downsample.weight"))
             {
                 // A stride-m convolution over each m×m window (GLM-4V), i.e. a linear map of the merged row.
-                h = b.Linear(h, "vision.merger.downsample.weight", "vision.merger.downsample.bias");
+                h = Linear(b, h, "vision.merger.downsample.weight", "vision.merger.downsample.bias");
             }
 
             if (b.HasWeight("vision.merger.proj.weight"))
             {
                 // GLM-4V: linear → LayerNorm → exact GELU before the MLP.
-                var proj = b.Linear(h, "vision.merger.proj.weight", "vision.merger.proj.bias");
+                var proj = Linear(b, h, "vision.merger.proj.weight", "vision.merger.proj.bias");
                 var normed = b.Emit1("LayerNorm", [proj, b.Weight("vision.merger.proj_norm.weight"), b.Weight("vision.merger.proj_norm.bias")],
                     Attributes.From(("eps", p.MergerNormEps ?? p.NormEps)));
                 h = b.Unary("Gelu", normed);
             }
 
-            var up = b.Linear(h, "vision.merger.up.weight", "vision.merger.up.bias");
+            var up = Linear(b, h, "vision.merger.up.weight", "vision.merger.up.bias");
             var act = b.HasWeight("vision.merger.gate.weight")
-                ? b.Mul(Activation(b, b.Linear(h, "vision.merger.gate.weight", "vision.merger.gate.bias"), p.MergerActivation), up)
+                ? b.Mul(Activation(b, Linear(b, h, "vision.merger.gate.weight", "vision.merger.gate.bias"), p.MergerActivation), up)
                 : Activation(b, up, p.MergerActivation);
             bool outputStage = layout is not null || b.HasWeight("vision.merger.out.weight") || b.HasWeight("vision.merger.out_norm.weight");
-            var down = b.Linear(act, "vision.merger.down.weight", "vision.merger.down.bias", outputStage ? "merger_down" : VisionParameters.EmbeddingsOutput);
+            var down = Linear(b, act, "vision.merger.down.weight", "vision.merger.down.bias", outputStage ? "merger_down" : VisionParameters.EmbeddingsOutput);
             if (p.MergerDownActivation)
             {
                 // Llama 4's adapter: the activation after both of its layers.
@@ -281,7 +281,7 @@ internal static class VisionTowerGraph
         }
 
         var normed = b.RmsNorm(pooled, b.HasWeight("vision.merger.pool_norm.weight") ? b.Weight("vision.merger.pool_norm.weight") : null, p.MergerNormEps ?? p.NormEps);
-        return b.Linear(normed, "vision.merger.out.weight", "vision.merger.out.bias", "merger_out");
+        return Linear(b, normed, "vision.merger.out.weight", "vision.merger.out.bias", "merger_out");
     }
 
     /// <summary>
@@ -299,7 +299,7 @@ internal static class VisionTowerGraph
 
         if (b.HasWeight("vision.merger.out.weight"))
         {
-            table = b.Linear(table, "vision.merger.out.weight", "vision.merger.out.bias", "merger_out");
+            table = Linear(b, table, "vision.merger.out.weight", "vision.merger.out.bias", "merger_out");
         }
 
         if (p.ImageBoundary)
@@ -345,9 +345,9 @@ internal static class VisionTowerGraph
         Value v;
         if (kvHeads > 0 && kvHeads != heads)
         {
-            var gq = b.Reshape(b.Linear(h, w + "attention.q.weight", w + "attention.q.bias"), n, heads, D);
-            var gk = b.Reshape(b.Linear(h, w + "attention.k.weight", w + "attention.k.bias"), n, kvHeads, D);
-            var gv = b.Reshape(b.Linear(h, w + "attention.v.weight", w + "attention.v.bias"), n, kvHeads, D);
+            var gq = b.Reshape(Linear(b, h, w + "attention.q.weight", w + "attention.q.bias"), n, heads, D);
+            var gk = b.Reshape(Linear(b, h, w + "attention.k.weight", w + "attention.k.bias"), n, kvHeads, D);
+            var gv = b.Reshape(Linear(b, h, w + "attention.v.weight", w + "attention.v.bias"), n, kvHeads, D);
             if (p.QkNorm)
             {
                 // Per-head RMS norms of the queries and keys (LFM3-VL), before the rotation.
@@ -362,7 +362,7 @@ internal static class VisionTowerGraph
             }
 
             var ga = b.Emit1("Attention", mask is not null ? [gq, gk, gv, mask] : [gq, gk, gv], Attributes.From(("scale", scale), ("causal", false)), $"{w}attn");
-            var go = LayerScale(b, b.Linear(b.Reshape(ga, n, (long)heads * D), w + "attention.o.weight", w + "attention.o.bias"), w + "attention.layer_scale");
+            var go = LayerScale(b, Linear(b, b.Reshape(ga, n, (long)heads * D), w + "attention.o.weight", w + "attention.o.bias"), w + "attention.layer_scale");
             return Mlp(b, p, b.Add(x, go, $"{w}attn_residual"), w);
         }
 
@@ -370,7 +370,7 @@ internal static class VisionTowerGraph
         bool rowQkNorm = p.QkNorm && b.Weight(w + "attention.q_norm.weight").Shape[0].Fixed == H && H != D;
         if (b.HasWeight(w + "attention.qkv.weight"))
         {
-            var qkv = b.Linear(h, w + "attention.qkv.weight", w + "attention.qkv.bias");          // [N, 3H]: q | k | v
+            var qkv = Linear(b, h, w + "attention.qkv.weight", w + "attention.qkv.bias");          // [N, 3H]: q | k | v
             var qkRows = b.Slice(qkv, 1, 0, 2L * H);
             if (rowQkNorm)
             {
@@ -383,8 +383,8 @@ internal static class VisionTowerGraph
         }
         else
         {
-            var q1 = b.Linear(h, w + "attention.q.weight", w + "attention.q.bias");
-            var k1 = b.Linear(h, w + "attention.k.weight", w + "attention.k.bias");
+            var q1 = Linear(b, h, w + "attention.q.weight", w + "attention.q.bias");
+            var k1 = Linear(b, h, w + "attention.k.weight", w + "attention.k.bias");
             if (rowQkNorm)
             {
                 q1 = b.RmsNorm(q1, b.Weight(w + "attention.q_norm.weight"), p.NormEps);
@@ -392,7 +392,7 @@ internal static class VisionTowerGraph
             }
 
             qk = b.Concat(1, b.Reshape(q1, n, heads, D), b.Reshape(k1, n, heads, D));
-            v = b.Reshape(b.Linear(h, w + "attention.v.weight", w + "attention.v.bias"), n, heads, D);
+            v = b.Reshape(Linear(b, h, w + "attention.v.weight", w + "attention.v.bias"), n, heads, D);
         }
 
         if (p.QkNorm && !rowQkNorm)
@@ -415,7 +415,7 @@ internal static class VisionTowerGraph
         var q = b.Slice(qk, 1, 0, heads);
         var k = b.Slice(qk, 1, heads, heads);
         var attn = b.Emit1("Attention", windowSpans is not null ? [q, k, v, windowSpans] : [q, k, v], Attributes.From(("scale", scale), ("causal", false)), $"{w}attn");
-        var o = LayerScale(b, b.Linear(b.Reshape(attn, n, H), w + "attention.o.weight", w + "attention.o.bias"), w + "attention.layer_scale");
+        var o = LayerScale(b, Linear(b, b.Reshape(attn, n, H), w + "attention.o.weight", w + "attention.o.bias"), w + "attention.layer_scale");
         if (sandwich)
         {
             o = Norm(b, p, o, w + "attention.post_norm");
@@ -435,7 +435,7 @@ internal static class VisionTowerGraph
         int H = p.HiddenSize;
         string w = $"vision.layers.{il}.";
         var h = Norm(b, p, x, w + "input_norm");
-        var proj = b.Linear(h, w + "conv.in_proj.weight", w + "conv.in_proj.bias");                 // [N, 3H]: a | b | c
+        var proj = Linear(b, h, w + "conv.in_proj.weight", w + "conv.in_proj.bias");                 // [N, 3H]: a | b | c
         var gated = b.Mul(b.Slice(proj, 1, 0, H), b.Slice(proj, 1, 2L * H, H), $"{w}conv_gated");
         Value conv = gated;
         if (b.HasWeight(w + "conv.spatial.weight"))
@@ -454,7 +454,7 @@ internal static class VisionTowerGraph
             conv = sum!;
         }
 
-        var o = b.Linear(b.Mul(b.Slice(proj, 1, H, H), conv), w + "conv.out_proj.weight", w + "conv.out_proj.bias");
+        var o = Linear(b, b.Mul(b.Slice(proj, 1, H, H), conv), w + "conv.out_proj.weight", w + "conv.out_proj.bias");
         return Mlp(b, p, b.Add(x, o, $"{w}conv_residual"), w);
     }
 
@@ -462,11 +462,11 @@ internal static class VisionTowerGraph
     {
         bool postNorm = p.NormPlacement == "post";
         var h = postNorm ? x : Norm(b, p, x, w + "post_attention_norm");
-        var up = b.Linear(h, w + "mlp.up.weight", w + "mlp.up.bias");
+        var up = Linear(b, h, w + "mlp.up.weight", w + "mlp.up.bias");
         var act = b.HasWeight(w + "mlp.gate.weight")
-            ? b.Mul(Activation(b, b.Linear(h, w + "mlp.gate.weight", w + "mlp.gate.bias"), p.Activation), up)
+            ? b.Mul(Activation(b, Linear(b, h, w + "mlp.gate.weight", w + "mlp.gate.bias"), p.Activation), up)
             : Activation(b, up, p.Activation);
-        var down = b.Linear(act, w + "mlp.down.weight", w + "mlp.down.bias");
+        var down = Linear(b, act, w + "mlp.down.weight", w + "mlp.down.bias");
         if (p.NormPlacement == "sandwich")
         {
             down = Norm(b, p, down, w + "mlp.post_norm");
@@ -488,11 +488,11 @@ internal static class VisionTowerGraph
         const string w = "vision.vit_merger.";
         int H = p.HiddenSize;
         var h = Norm(b, p, x, w + "input_norm");
-        var q = b.Reshape(b.Linear(h, w + "attention.q.weight", w + "attention.q.bias"), 0, p.HeadCount, p.HeadDim);
-        var k = b.Reshape(b.Linear(h, w + "attention.k.weight", w + "attention.k.bias"), 0, p.HeadCount, p.HeadDim);
-        var v = b.Reshape(b.Linear(h, w + "attention.v.weight", w + "attention.v.bias"), 0, p.HeadCount, p.HeadDim);
+        var q = b.Reshape(Linear(b, h, w + "attention.q.weight", w + "attention.q.bias"), 0, p.HeadCount, p.HeadDim);
+        var k = b.Reshape(Linear(b, h, w + "attention.k.weight", w + "attention.k.bias"), 0, p.HeadCount, p.HeadDim);
+        var v = b.Reshape(Linear(b, h, w + "attention.v.weight", w + "attention.v.bias"), 0, p.HeadCount, p.HeadDim);
         var attn = b.Emit1("Attention", [q, k, v, spans], Attributes.From(("scale", 1f / MathF.Sqrt(p.HeadDim)), ("causal", false)), $"{w}attn");
-        x = b.Add(x, b.Linear(b.Reshape(attn, 0, H), w + "attention.o.weight", w + "attention.o.bias"), $"{w}attn_residual");
+        x = b.Add(x, Linear(b, b.Reshape(attn, 0, H), w + "attention.o.weight", w + "attention.o.bias"), $"{w}attn_residual");
         var windows = b.Emit1("Reshape", [x], Attributes.From(("shape", new long[] { 0, 4L * H }), ("outer_symbol", VisionParameters.VitMergedSymbol)));
         Value sum = b.Slice(windows, 1, 0, H);
         for (int i = 1; i < 4; i++)
@@ -500,8 +500,8 @@ internal static class VisionTowerGraph
             sum = b.Add(sum, b.Slice(windows, 1, (long)i * H, H));
         }
 
-        var up = b.Linear(Norm(b, p, windows, w + "merged_norm"), w + "up.weight", w + "up.bias");
-        var down = b.Linear(Activation(b, up, "gelu_tanh"), w + "down.weight", w + "down.bias");
+        var up = Linear(b, Norm(b, p, windows, w + "merged_norm"), w + "up.weight", w + "up.bias");
+        var down = Linear(b, Activation(b, up, "gelu_tanh"), w + "down.weight", w + "down.bias");
         return b.Add(down, b.Scale(sum, 0.25f, 0f), $"{w}out");
     }
 
@@ -526,7 +526,7 @@ internal static class VisionTowerGraph
             omega[i] = 1f / MathF.Pow(10000f, (float)i / f);
         }
 
-        var values = Norm(b, p, b.Linear(x, w + "kv_proj.weight"), w + "kv_norm");
+        var values = Norm(b, p, Linear(b, x, w + "kv_proj.weight"), w + "kv_norm");
         var pos = b.Emit1("Cast", [positions], Attributes.From(("type", DataType.F32.Name)));
         var cw = b.Constant("resampler_omega", DataType.F32, new Shape(1, f), Bytes(omega));
         var col = b.Mul(b.Slice(pos, 1, 1, 1), cw);
@@ -534,12 +534,44 @@ internal static class VisionTowerGraph
         var sincos = b.Concat(1, b.Unary("Sin", col), b.Unary("Cos", col), b.Unary("Sin", row), b.Unary("Cos", row));
         var keys = b.Add(values, sincos, "resampler_keys");
         var query = Norm(b, p, b.Weight(w + "query"), w + "q_norm");
-        var q = b.Reshape(b.Gather(b.Linear(query, w + "attention.q.weight", w + "attention.q.bias"), queries, "resampler_queries"), 0, heads, hd);
-        var k = b.Reshape(b.Linear(keys, w + "attention.k.weight", w + "attention.k.bias"), 0, heads, hd);
-        var v = b.Reshape(b.Linear(values, w + "attention.v.weight", w + "attention.v.bias"), 0, heads, hd);
+        var q = b.Reshape(b.Gather(Linear(b, query, w + "attention.q.weight", w + "attention.q.bias"), queries, "resampler_queries"), 0, heads, hd);
+        var k = b.Reshape(Linear(b, keys, w + "attention.k.weight", w + "attention.k.bias"), 0, heads, hd);
+        var v = b.Reshape(Linear(b, values, w + "attention.v.weight", w + "attention.v.bias"), 0, heads, hd);
         var attn = b.Emit1("Attention", [q, k, v, spans], Attributes.From(("scale", 1f / MathF.Sqrt(hd)), ("causal", false)), "resampler_attn");
-        var o = b.Linear(b.Reshape(attn, 0, width), w + "attention.o.weight", w + "attention.o.bias");
-        return b.Linear(Norm(b, p, o, w + "post_norm"), w + "proj.weight", null, "resampler_out");
+        var o = Linear(b, b.Reshape(attn, 0, width), w + "attention.o.weight", w + "attention.o.bias");
+        return Linear(b, Norm(b, p, o, w + "post_norm"), w + "proj.weight", null, "resampler_out");
+    }
+
+    /// <summary>
+    /// A linear map (<see cref="GraphBuilder.Linear"/>) with the optional clamps of Gemma 4's clippable linears (#1335): when the model has
+    /// <c>{stem}.input_min</c> / <c>.input_max</c> (stem = the weight name without <c>.weight</c>) the input is clamped to them before the
+    /// product, with <c>.output_min</c> / <c>.output_max</c> the product (bias included) after it; a missing bound is unbounded (llama.cpp's
+    /// gemma4v <c>build_mm</c>, ±FLT_MAX). Each bound is a one-element weight broadcast over the rows.
+    /// </summary>
+    private static Value Linear(GraphBuilder b, Value x, string weight, string? biasWeight = null, string? name = null)
+    {
+        string stem = weight.EndsWith(".weight", StringComparison.Ordinal) ? weight[..^".weight".Length] : weight;
+        x = Clamp(b, x, b.TryWeight(stem + ".input_min"), b.TryWeight(stem + ".input_max"), null);
+        var lo = b.TryWeight(stem + ".output_min");
+        var hi = b.TryWeight(stem + ".output_max");
+        bool clampOutput = lo is not null || hi is not null;
+        var y = b.Linear(x, weight, biasWeight, clampOutput ? null : name);
+        return clampOutput ? Clamp(b, y, lo, hi, name) : y;
+    }
+
+    private static Value Clamp(GraphBuilder b, Value x, Value? lo, Value? hi, string? name)
+    {
+        if (lo is not null)
+        {
+            x = b.Binary("Max", x, lo, hi is null ? name : null);
+        }
+
+        if (hi is not null)
+        {
+            x = b.Binary("Min", x, hi, name);
+        }
+
+        return x;
     }
 
     // A residual branch times its per-channel layer scale (InternViT's ls1 / ls2), when the tower has one.

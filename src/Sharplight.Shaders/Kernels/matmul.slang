@@ -1071,13 +1071,16 @@ void matvec_sk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
 #endif
 
 // ---------------------------------------------------------------------------------------------
-// Rows-per-SIMD-group matvec (#1051, one row of x; Metal behind SHARPLIGHT_MTL_MV_NR): llama.cpp's mul_mv layout. Each SIMD-group computes
-// MV_NR_R0 whole output rows (no K split across SIMD-groups, so no threadgroup memory and no barrier; one simd_sum per row), MV_NR_SG
-// SIMD-groups per workgroup. Every activation value a lane loads is applied to all MV_NR_R0 rows. Q4_0 runs llama.cpp's
+// Rows-per-SIMD-group matvec (#1051, #1104; Metal: the Apple7 default, SHARPLIGHT_MTL_MV_NR elsewhere): llama.cpp's mul_mv layout. Each SIMD-group
+// computes MV_NR_R0 whole output rows (no K split across SIMD-groups, so no threadgroup memory and no barrier; one simd_sum per row), MV_NR_SG
+// SIMD-groups per workgroup. Every activation value a lane loads is applied to all MV_NR_R0 rows, and every weight it loads to all MV_COLS rows
+// of x (1 for single rows; 2-8 in the row-invariant buckets, which serve up to p.T rows). Q4_0 runs llama.cpp's
 // kernel_mul_mv_q4_0_f32 step: a lane takes half a block (16 weights: 8 code bytes as four 16-bit loads, low nibbles = values il..il + 7,
 // high nibbles = values il + 16..il + 23), multiplies the masked nibbles in place by x pre-scaled by 1 / 16, 1 / 256, 1 / 4096 (exact powers
 // of two) and applies the -8 offset once through the sum of x; 16 lanes cover 16 blocks per iteration. Other formats walk 8-weight groups
-// (load8) lane by lane. Sums in another order than matvec_sk: plain compiles only (never row-invariant rows).
+// (load8) lane by lane. It sums in another order than matvec_sk, so where a compile picks it for a format, its single rows and its
+// row-invariant buckets both run this kernel: every product and partial sum is an explicit fma or a plain add (no contraction left to the
+// compiler), in the same order at every MV_COLS, so a row of a bucket equals that row alone (RowInvarianceTests with SHARPLIGHT_MTL_MV_NR=all).
 #ifdef KERNEL_MATVEC_NR
 #ifndef MV_NR_R0
 #define MV_NR_R0 4
@@ -1095,11 +1098,11 @@ void matvec_nr(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
     if (row0 >= N) return;
     uint rows[MV_NR_R0];
     [ForceUnroll] for (int r = 0; r < MV_NR_R0; r++) rows[r] = min(row0 + uint(r), uint(N) - 1);   // rows past N read the last row, not stored
-    float acc[MV_NR_R0];
-    [ForceUnroll] for (int r = 0; r < MV_NR_R0; r++) acc[r] = 0;
+    float acc[MV_NR_R0][MV_COLS];
+    [ForceUnroll] for (int r = 0; r < MV_NR_R0; r++) [ForceUnroll] for (int c = 0; c < MV_COLS; c++) acc[r][c] = 0;
 #if DUAL
-    float acc2[MV_NR_R0];
-    [ForceUnroll] for (int r = 0; r < MV_NR_R0; r++) acc2[r] = 0;
+    float acc2[MV_NR_R0][MV_COLS];
+    [ForceUnroll] for (int r = 0; r < MV_NR_R0; r++) [ForceUnroll] for (int c = 0; c < MV_COLS; c++) acc2[r][c] = 0;
 #endif
 #if WFMT == FMT_Q4_0
     uint ix = lane / 2;          // block of the lane within 16
@@ -1107,82 +1110,113 @@ void matvec_nr(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
     [unroll(MV_UNROLL)]
     for (uint ib = ix; ib < K / 32; ib += SG / 2)
     {
-        float* xb = p.x + ib * 32 + il;
-        float4 x0 = MV_F4((float4*)xb), x1 = MV_F4((float4*)(xb + 4)), x2 = MV_F4((float4*)(xb + 16)), x3 = MV_F4((float4*)(xb + 20));
-        float sumy = (x0.x + x0.y + x0.z + x0.w) + (x1.x + x1.y + x1.z + x1.w) + (x2.x + x2.y + x2.z + x2.w) + (x3.x + x3.y + x3.z + x3.w);
-        // yl[2i], yl[2i + 1]: values il + 2i, il + 2i + 1 (low nibbles of 16-bit word i: bits 0-3, 8-11);
-        // yl[8 + 2i], yl[9 + 2i]: values il + 16 + 2i, il + 17 + 2i (high nibbles: bits 4-7, 12-15).
-        float yl[16] = {
-            x0.x, x0.y / 256.0, x0.z, x0.w / 256.0, x1.x, x1.y / 256.0, x1.z, x1.w / 256.0,
-            x2.x / 16.0, x2.y / 4096.0, x2.z / 16.0, x2.w / 4096.0, x3.x / 16.0, x3.y / 4096.0, x3.z / 16.0, x3.w / 4096.0 };
+        // yl[c][2i], yl[c][2i + 1]: values il + 2i, il + 2i + 1 of row c of x (low nibbles of 16-bit word i: bits 0-3, 8-11);
+        // yl[c][8 + 2i], yl[c][9 + 2i]: values il + 16 + 2i, il + 17 + 2i (high nibbles: bits 4-7, 12-15). Columns past p.T read row 0.
+        float sumy[MV_COLS];
+        float yl[MV_COLS][16];
+        [ForceUnroll]
+        for (int c = 0; c < MV_COLS; c++)
+        {
+            float* xb = p.x + uint64_t(c < p.T ? c : 0) * X_STRIDE + ib * 32 + il;
+            float4 x0 = MV_F4((float4*)xb), x1 = MV_F4((float4*)(xb + 4)), x2 = MV_F4((float4*)(xb + 16)), x3 = MV_F4((float4*)(xb + 20));
+            sumy[c] = (x0.x + x0.y + x0.z + x0.w) + (x1.x + x1.y + x1.z + x1.w) + (x2.x + x2.y + x2.z + x2.w) + (x3.x + x3.y + x3.z + x3.w);
+            yl[c][0] = x0.x; yl[c][1] = x0.y / 256.0; yl[c][2] = x0.z; yl[c][3] = x0.w / 256.0;
+            yl[c][4] = x1.x; yl[c][5] = x1.y / 256.0; yl[c][6] = x1.z; yl[c][7] = x1.w / 256.0;
+            yl[c][8] = x2.x / 16.0; yl[c][9] = x2.y / 4096.0; yl[c][10] = x2.z / 16.0; yl[c][11] = x2.w / 4096.0;
+            yl[c][12] = x3.x / 16.0; yl[c][13] = x3.y / 4096.0; yl[c][14] = x3.z / 16.0; yl[c][15] = x3.w / 4096.0;
+        }
         [ForceUnroll]
         for (int r = 0; r < MV_NR_R0; r++)
         {
             uint8_t* blk = p.w + ROW_BYTES * rows[r] + uint64_t(ib) * 18;
             float d = h2f(*(uint16_t*)blk);
-            uint16_t* qs = (uint16_t*)(blk + 2 + il);
-            float a0 = 0, a1 = 0, a2 = 0, a3 = 0;
-            [ForceUnroll]
-            for (int i = 0; i < 4; i++)
-            {
-                uint q = uint(qs[i]);
-                a0 += yl[2 * i] * float(q & 0x000Fu);
-                a1 += yl[2 * i + 1] * float(q & 0x0F00u);
-                a2 += yl[8 + 2 * i] * float(q & 0x00F0u);
-                a3 += yl[9 + 2 * i] * float(q & 0xF000u);
-            }
-            acc[r] += d * (sumy * -8.0 + a0 + a1 + a2 + a3);
+            uint16_t* qsp = (uint16_t*)(blk + 2 + il);
+            uint qs[4];
+            [ForceUnroll] for (int i = 0; i < 4; i++) qs[i] = uint(qsp[i]);
 #if DUAL
             uint8_t* blk2 = p.w2 + ROW_BYTES * rows[r] + uint64_t(ib) * 18;
             float d2 = h2f(*(uint16_t*)blk2);
-            uint16_t* qs2 = (uint16_t*)(blk2 + 2 + il);
-            float b0 = 0, b1 = 0, b2 = 0, b3 = 0;
-            [ForceUnroll]
-            for (int i = 0; i < 4; i++)
-            {
-                uint q = uint(qs2[i]);
-                b0 += yl[2 * i] * float(q & 0x000Fu);
-                b1 += yl[2 * i + 1] * float(q & 0x0F00u);
-                b2 += yl[8 + 2 * i] * float(q & 0x00F0u);
-                b3 += yl[9 + 2 * i] * float(q & 0xF000u);
-            }
-            acc2[r] += d2 * (sumy * -8.0 + b0 + b1 + b2 + b3);
+            uint16_t* qsp2 = (uint16_t*)(blk2 + 2 + il);
+            uint qs2[4];
+            [ForceUnroll] for (int i = 0; i < 4; i++) qs2[i] = uint(qsp2[i]);
 #endif
+            [ForceUnroll]
+            for (int c = 0; c < MV_COLS; c++)
+            {
+                float a0 = 0, a1 = 0, a2 = 0, a3 = 0;
+                [ForceUnroll]
+                for (int i = 0; i < 4; i++)
+                {
+                    a0 = fma(yl[c][2 * i], float(qs[i] & 0x000Fu), a0);
+                    a1 = fma(yl[c][2 * i + 1], float(qs[i] & 0x0F00u), a1);
+                    a2 = fma(yl[c][8 + 2 * i], float(qs[i] & 0x00F0u), a2);
+                    a3 = fma(yl[c][9 + 2 * i], float(qs[i] & 0xF000u), a3);
+                }
+                acc[r][c] = fma(d, fma(sumy[c], -8.0, a0) + a1 + a2 + a3, acc[r][c]);
+#if DUAL
+                float b0 = 0, b1 = 0, b2 = 0, b3 = 0;
+                [ForceUnroll]
+                for (int i = 0; i < 4; i++)
+                {
+                    b0 = fma(yl[c][2 * i], float(qs2[i] & 0x000Fu), b0);
+                    b1 = fma(yl[c][2 * i + 1], float(qs2[i] & 0x0F00u), b1);
+                    b2 = fma(yl[c][8 + 2 * i], float(qs2[i] & 0x00F0u), b2);
+                    b3 = fma(yl[c][9 + 2 * i], float(qs2[i] & 0xF000u), b3);
+                }
+                acc2[r][c] = fma(d2, fma(sumy[c], -8.0, b0) + b1 + b2 + b3, acc2[r][c]);
+#endif
+            }
         }
     }
 #else
     [unroll(MV_UNROLL)]
     for (uint g = lane; g < K / 8; g += SG)
     {
-        float4* xp = (float4*)(p.x + g * 8);
-        float4 a = MV_F4(xp), b = MV_F4(xp + 1);
+        float4 a[MV_COLS], b[MV_COLS];
+        [ForceUnroll]
+        for (int c = 0; c < MV_COLS; c++)
+        {
+            float4* xp = (float4*)(p.x + uint64_t(c < p.T ? c : 0) * X_STRIDE + g * 8);
+            a[c] = MV_F4(xp);
+            b[c] = MV_F4(xp + 1);
+        }
         [ForceUnroll]
         for (int r = 0; r < MV_NR_R0; r++)
         {
             float w[8];
             load8(p.w, ROW_BYTES, rows[r], g, w);
-            acc[r] += dot8(w, a, b);
 #if DUAL
             float w2[8];
             load8(p.w2, ROW_BYTES, rows[r], g, w2);
-            acc2[r] += dot8(w2, a, b);
 #endif
+            [ForceUnroll]
+            for (int c = 0; c < MV_COLS; c++)
+            {
+                acc[r][c] += dot8_chain(w, a[c], b[c]);
+#if DUAL
+                acc2[r][c] += dot8_chain(w2, a[c], b[c]);
+#endif
+            }
         }
     }
 #endif
     [ForceUnroll]
     for (int r = 0; r < MV_NR_R0; r++)
     {
-        float s = WaveActiveSum(acc[r]);
-#if DUAL && !MOE
-        s = epi2(s, WaveActiveSum(acc2[r]));
-#endif
-        if (lane == 0 && row0 + uint(r) < N)
+        [ForceUnroll]
+        for (int c = 0; c < MV_COLS; c++)
         {
-#if BIAS
-            s = s + p.bias[row0 + uint(r)];
+            float s = WaveActiveSum(acc[r][c]);
+#if DUAL && !MOE
+            s = epi2(s, WaveActiveSum(acc2[r][c]));
 #endif
-            p.y[row0 + uint(r)] = s;
+            if (lane == 0 && row0 + uint(r) < N && c < p.T)
+            {
+#if BIAS
+                s = s + p.bias[row0 + uint(r)];
+#endif
+                p.y[uint64_t(c) * Y_STRIDE + row0 + uint(r)] = s;
+            }
         }
     }
 }
@@ -1632,12 +1666,31 @@ using namespace linalg;
 #ifndef GEMM_TM
 #define GEMM_TM 0
 #endif
-#if GEMM_TM
+#if GEMM_TM == 1
 // The tensor operation reads one row-major staged 64 x 128 tile (SG_LAYOUT 0, no second buffer).
 #define SG_TBM 64
 #define SG_TBN 128
 #define SG_LAYOUT 0
 #define SG_DB 0
+#elif GEMM_TM == 2
+// GEMM_TM 2: 128 tokens x 64 rows on 4 SIMD-groups; only W is staged (row-major), the tensor operation reads x from device memory.
+#define SG_TBM 128
+// The dual form (two weight matrices) multiplies 128 tokens x 32 rows of each: E4B's gate / up at 2,048 rows 13.0 ms, against 14.1 ms
+// for 64 rows of each on 8 SIMD-groups and 19.9 ms on 4 (two sets of 64 accumulators per thread).
+#ifndef SG_TM2_BN
+#if DUAL
+#define SG_TM2_BN 32
+#else
+#define SG_TM2_BN 64
+#endif
+#endif
+#define SG_TBN SG_TM2_BN
+#define SG_LAYOUT 0
+#define SG_DB 0
+#ifndef SG_TM2_SG
+#define SG_TM2_SG 4
+#endif
+#define SG_THREADS (SG_TM2_SG * 32)
 #endif
 #ifndef SG_TBM
 #define SG_TBM 128
@@ -1655,10 +1708,22 @@ using namespace linalg;
 #endif
 #define SBM SG_TBM
 #define SBN SG_TBN
+#ifndef SG_TM2_K
+#define SG_TM2_K 64
+#endif
+#ifndef SG_TM2_G
+#define SG_TM2_G 8
+#endif
+#if GEMM_TM == 2
+#define SBK SG_TM2_K
+#else
 #define SBK 32
+#endif
 #define SGS (SBK + 8)
 #define SG_COLS (SBN / 32)
+#ifndef SG_THREADS
 #define SG_THREADS (SBM * SBN / 32)
+#endif
 // 8-value groups of x and of W per thread and K step (g = tid + i * SG_THREADS: tile row g / 4, K group g % 4).
 #define SG_XG (SBM * SBK / 8 / SG_THREADS)
 #define SG_WG (SBN * SBK / 8 / SG_THREADS)
@@ -1682,10 +1747,17 @@ typealias SgC = CoopMat<float, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.Matr
 #define SG_FRAG(r, c) ((((r) >> 3) * (SBK / 8) + ((c) >> 3)) * 64)
 #define SG_FSTRIDE 8
 #endif
+#if GEMM_TM == 2
+groupshared half sgA[8];
+#else
 groupshared half sgA[SG_ASIZE * (SG_DB + 1)];
-groupshared half sgB[SG_BSIZE * (SG_DB + 1)];
+#endif
+groupshared half sgB[SG_BSIZE * (SG_DB + 1) * (DUAL + 1)];
 groupshared float sgC[SG_THREADS / 32 * 64];
 
+#if DUAL && (GEMM_TM != 2 || GEMM_SPLITK != 1)
+#error "dual gemm_sg needs GEMM_TM 2 without K splits"
+#endif
 #if GEMM_TM
 // GEMM_TM (DeviceFeatures.MatrixTensorOps: Metal 4 mpp::tensor_ops::matmul2d on the M5 / M6 neural accelerators): 64 x 128 tiles of
 // 8 SIMD-groups staged row-major in one buffer, split-K as above; each K step's product runs as one matmul2d over the staged threadgroup
@@ -1695,7 +1767,7 @@ groupshared float sgC[SG_THREADS / 32 * 64];
 // thread array between steps, which Apple's compiler keeps in registers (as fast as a cooperative tensor held across the loop: 12.8 TFLOPS
 // on a 512 x 4096 x 4096 f16 GEMM on the M6 against gemm_sg's ~4.4). The pipeline needs Metal language version 4.0 (MetalDevice sets it for
 // sources including MetalPerformancePrimitives).
-#define SGT_CAP (SBM * SBN / 256)
+#define SGT_CAP (SBM * SBN / SG_THREADS)
 // The template arguments of the prelude calls are SBM, SBN, SBK and SGS (string literals: keep them in step).
 #define SGT_PRELUDE R"(
 #include <metal_tensor>
@@ -1726,6 +1798,97 @@ static inline void sl_tm_store(thread A& acc, device float* y, int rows, int col
     c.store(tY);
 }
 )"
+#if GEMM_TM == 2
+// GEMM_TM 2: x (f16, rows of xs halves, `tokens` valid rows from x) straight from device memory against the staged W tile(s). The
+// prelude templates take the tile (BM tokens x BN rows), the K step BK, the staged row stride S and the SIMD-groups SG; the call strings
+// below spell them from SBM, SBN, SBK, SGS and SG_TM2_SG (string literals: keep the cases in step with the macros).
+#define SGT2_PRELUDE R"(
+#include <metal_tensor>
+#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>
+template <int BM, int BN, int BK, int SG>
+using sl_tm2_op = mpp::tensor_ops::matmul2d<mpp::tensor_ops::matmul2d_descriptor(BM, BN, BK, false, true, false,
+    mpp::tensor_ops::matmul2d_descriptor::mode::multiply_accumulate), metal::execution_simdgroups<SG>>;
+template <typename XT>
+using sl_tm2_x = metal::tensor<device XT, metal::dextents<int32_t, 2>, metal::tensor_inline>;
+typedef metal::tensor<threadgroup half, metal::dextents<int32_t, 2>, metal::tensor_inline> sl_tm2_w;
+template <int BM, int BN, int BK, int S, int SG, typename XT, typename A>
+static inline void sl_tm2_step(device XT* x, int tokens, int xs, threadgroup half* sB, thread A& acc)
+{
+    sl_tm2_op<BM, BN, BK, SG> mm;
+    auto tA = sl_tm2_x<XT>(x, metal::dextents<int32_t, 2>(BK, tokens), metal::array<int, 2>({1, xs}));
+    auto tB = sl_tm2_w(sB, metal::dextents<int32_t, 2>(BK, BN), metal::array<int, 2>({1, S}));
+    auto c = mm.template get_destination_cooperative_tensor<sl_tm2_x<XT>, sl_tm2_w, float>();
+    for (int i = 0; i < c.get_capacity(); i++) c[i] = acc[i];
+    mm.run(tA, tB, c);
+    for (int i = 0; i < c.get_capacity(); i++) acc[i] = c[i];
+}
+template <int BM, int BN, int BK, int S, int SG, typename XT>
+static inline int sl_tm2_at(device XT*, int i)
+{
+    sl_tm2_op<BM, BN, BK, SG> mm;
+    auto c = mm.template get_destination_cooperative_tensor<sl_tm2_x<XT>, sl_tm2_w, float>();
+    if (i >= c.get_capacity() || !c.is_valid_element(i)) return -1;
+    auto at = c.get_multidimensional_index(i);
+    return int(at[1]) * BN + int(at[0]);
+}
+template <int BM, int BN, int BK, int S, int SG, typename XT, typename A>
+static inline void sl_tm2_store(device XT*, thread A& acc, device float* y, int rows, int columns, int stride)
+{
+    sl_tm2_op<BM, BN, BK, SG> mm;
+    auto c = mm.template get_destination_cooperative_tensor<sl_tm2_x<XT>, sl_tm2_w, float>();
+    for (int i = 0; i < c.get_capacity(); i++) c[i] = acc[i];
+    auto tY = metal::tensor(y, metal::dextents<int32_t, 2>(columns, rows), metal::array<int, 2>({1, stride}));
+    c.store(tY);
+}
+)"
+#if SBM == 128 && SBN == 64 && SBK == 64 && SG_TM2_SG == 4
+#define SGT2_STEP "sl_tm2_step<128, 64, 64, 72, 4>($0, $1, $2, &(*($3))[$4], *($5))"
+#define SGT2_AT "sl_tm2_at<128, 64, 64, 72, 4>($0, $1)"
+#define SGT2_STORE "sl_tm2_store<128, 64, 64, 72, 4>($0, $1, $2, $3, $4, $5)"
+#elif SBM == 128 && SBN == 64 && SBK == 64 && SG_TM2_SG == 8
+#define SGT2_STEP "sl_tm2_step<128, 64, 64, 72, 8>($0, $1, $2, &(*($3))[$4], *($5))"
+#define SGT2_AT "sl_tm2_at<128, 64, 64, 72, 8>($0, $1)"
+#define SGT2_STORE "sl_tm2_store<128, 64, 64, 72, 8>($0, $1, $2, $3, $4, $5)"
+#elif SBM == 128 && SBN == 64 && SBK == 32 && SG_TM2_SG == 4
+#define SGT2_STEP "sl_tm2_step<128, 64, 32, 40, 4>($0, $1, $2, &(*($3))[$4], *($5))"
+#define SGT2_AT "sl_tm2_at<128, 64, 32, 40, 4>($0, $1)"
+#define SGT2_STORE "sl_tm2_store<128, 64, 32, 40, 4>($0, $1, $2, $3, $4, $5)"
+#elif SBM == 128 && SBN == 64 && SBK == 32 && SG_TM2_SG == 8
+#define SGT2_STEP "sl_tm2_step<128, 64, 32, 40, 8>($0, $1, $2, &(*($3))[$4], *($5))"
+#define SGT2_AT "sl_tm2_at<128, 64, 32, 40, 8>($0, $1)"
+#define SGT2_STORE "sl_tm2_store<128, 64, 32, 40, 8>($0, $1, $2, $3, $4, $5)"
+#elif SBM == 128 && SBN == 32 && SBK == 64 && SG_TM2_SG == 4
+#define SGT2_STEP "sl_tm2_step<128, 32, 64, 72, 4>($0, $1, $2, &(*($3))[$4], *($5))"
+#define SGT2_AT "sl_tm2_at<128, 32, 64, 72, 4>($0, $1)"
+#define SGT2_STORE "sl_tm2_store<128, 32, 64, 72, 4>($0, $1, $2, $3, $4, $5)"
+#elif SBM == 128 && SBN == 32 && SBK == 32 && SG_TM2_SG == 4
+#define SGT2_STEP "sl_tm2_step<128, 32, 32, 40, 4>($0, $1, $2, &(*($3))[$4], *($5))"
+#define SGT2_AT "sl_tm2_at<128, 32, 32, 40, 4>($0, $1)"
+#define SGT2_STORE "sl_tm2_store<128, 32, 32, 40, 4>($0, $1, $2, $3, $4, $5)"
+#else
+// (128 x 32 tiles on 8 SIMD-groups gave NaN outputs: not offered.)
+#error "gemm_sg GEMM_TM 2: no prelude call strings for this tile"
+#endif
+// acc += x (tokens x SBK from device memory) * (the staged W tile from element `at` of b)^T.
+#if X_F16
+typealias SgXT = half;
+#else
+typealias SgXT = float;
+#endif
+void sg_tm2_step<let NB : int>(SgXT* x, int tokens, int xs, __constref groupshared half[NB] b, int at, inout float acc[SGT_CAP])
+{
+    __target_switch { case metal: __requirePrelude(SGT2_PRELUDE); __intrinsic_asm SGT2_STEP; }
+}
+// Tile coordinates of accumulator element i: row * SBN + column, -1 for an element the thread does not hold.
+int sg_tm2_at(SgXT* x, int i)
+{
+    __target_switch { case metal: __requirePrelude(SGT2_PRELUDE); __intrinsic_asm SGT2_AT; }
+}
+void sg_tm2_store2(SgXT* x, float acc[SGT_CAP], float* y, int rows, int columns, int stride)
+{
+    __target_switch { case metal: __requirePrelude(SGT2_PRELUDE); __intrinsic_asm SGT2_STORE; }
+}
+#endif
 // acc += sgA (64 tokens x 32, row stride SGS) x sgB (128 rows x 32)^T.
 void sg_tm_step<let NA : int, let NB : int>(__constref groupshared half[NA] a, __constref groupshared half[NB] b, inout float acc[SGT_CAP])
 {
@@ -1844,6 +2007,25 @@ void sg_load_stage(Params p, uint t0, uint n0, uint k0, uint tid)
     }
 }
 
+// GEMM_TM 2: stages only W (the tensor operation reads x from device memory).
+void sg_load_w(Params p, uint n0, uint k0, uint tid)
+{
+    [ForceUnroll]
+    for (uint it = 0; it < SG_WG; it++)
+    {
+        uint g = tid + it * SG_THREADS;
+        uint rr = g / (SBK / 8), qq = g % (SBK / 8);
+        float w[8];
+        if (N % SBN == 0 || n0 + rr < N) load8(p.w, ROW_BYTES, n0 + rr, k0 / 8 + qq, w);
+        else { [ForceUnroll] for (int i = 0; i < 8; i++) w[i] = 0; }
+        [ForceUnroll] for (int i = 0; i < 8; i++) sgB[SG_AIDX(rr, qq * 8 + i)] = half(w[i]);
+#if DUAL
+        if (N % SBN == 0 || n0 + rr < N) load8(p.w2, ROW_BYTES, n0 + rr, k0 / 8 + qq, w);
+        [ForceUnroll] for (int i = 0; i < 8; i++) sgB[SG_BSIZE + SG_AIDX(rr, qq * 8 + i)] = half(w[i]);
+#endif
+    }
+}
+
 [shader("compute")]
 [numthreads(SG_THREADS, 1, 1)]
 void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
@@ -1852,14 +2034,31 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
     uint tid = ltid.x;
     uint sg = tid / 32;
     uint lane = tid % 32;
+#if GEMM_TM == 2
+    // Tile order: groups of SG_TM2_G token tiles, the column tiles of a group in turn, its token tiles fastest within each. Running
+    // tiles then share x rows and weight rows within an L2-sized set: E4B's ffn_down [10240→2560] at 2,048 rows 10.1 → 8.5 ms on the
+    // M6 against plain column-fastest order (where the 40 column tiles of a token tile re-read its 2.6 MB of x from memory; 4, 6, 12
+    // and 16 token tiles per group were slower).
+    uint colTiles = (uint(N) + SBN - 1) / SBN, tokTiles = (p.T + SBM - 1) / SBM;
+    uint lin = gid.y * colTiles + gid.x;
+    uint grp = lin / (SG_TM2_G * colTiles), rem = lin % (SG_TM2_G * colTiles);
+    uint gsize = min(uint(SG_TM2_G), tokTiles - grp * SG_TM2_G);
+    uint n0 = (rem / gsize) * SBN;
+    uint t0 = (grp * SG_TM2_G + rem % gsize) * SBM;
+#else
     uint n0 = gid.x * SBN;
     uint t0 = gid.y * SBM;
+#endif
     uint wm = (sg / SG_COLS) * 32;
     uint wn = (sg % SG_COLS) * 32;
 
 #if GEMM_TM
     float tacc[SGT_CAP];
     [ForceUnroll] for (int i = 0; i < SGT_CAP; i++) tacc[i] = 0;
+#if DUAL
+    float tacc2[SGT_CAP];
+    [ForceUnroll] for (int i = 0; i < SGT_CAP; i++) tacc2[i] = 0;
+#endif
 #else
     SgC acc[4][4];
     [ForceUnroll] for (int i = 0; i < 4; i++) [ForceUnroll] for (int j = 0; j < 4; j++) acc[i][j] = SgC(0.0);
@@ -1901,6 +2100,19 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
         GroupMemoryBarrierWithGroupSync();
         cur = 1 - cur;
     }
+#elif GEMM_TM == 2
+    int tokens = int(min(uint(SBM), p.T - t0));
+    SgXT* xt = (SgXT*)(uint64_t(p.x) + uint64_t(t0) * X_STRIDE * sizeof(SgXT));
+    for (uint k0 = kBegin; k0 < kEnd; k0 += SBK)
+    {
+        sg_load_w(p, n0, k0, tid);
+        GroupMemoryBarrierWithGroupSync();
+        sg_tm2_step(xt + k0, tokens, int(X_STRIDE), sgB, 0, tacc);
+#if DUAL
+        sg_tm2_step(xt + k0, tokens, int(X_STRIDE), sgB, SG_BSIZE, tacc2);
+#endif
+        GroupMemoryBarrierWithGroupSync();
+    }
 #else
     for (uint k0 = kBegin; k0 < kEnd; k0 += SBK)
     {
@@ -1924,7 +2136,35 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
     }
 #endif
 
-#if GEMM_TM
+#if GEMM_TM == 2 && DUAL
+    // The pair's epilogue per element (epi2 of both products), stored as f32 y and with DUAL_Y16 as the f16 copy the next GEMM reads
+    // (row-ranged with DUAL_Y16_RANGE: a value from 2^15 on raises its row's flag to the bits of its magnitude, see gemm_cm2).
+    [ForceUnroll]
+    for (int i = 0; i < SGT_CAP; i++)
+    {
+        int at = sg_tm2_at(xt, i);
+        if (at < 0) continue;
+        uint t = t0 + uint(at) / SBN, n = n0 + uint(at) % SBN;
+        if (t >= p.T || n >= N) continue;
+#ifdef X_RS
+        // x is row-ranged: undo the row's scale before the (nonlinear) epilogue, as f16_range_unscale does after a separate GEMM.
+        uint rs = *(uint*)(uint64_t(p.x) + X_RS + uint64_t(t) * 4);
+        float inv = rs != 0 ? f16_range_inverse(rs) : 1.0;
+        float v = rs != 0 ? epi2(tacc[i] * inv, tacc2[i] * inv) : epi2(tacc[i], tacc2[i]);
+#else
+        float v = epi2(tacc[i], tacc2[i]);
+#endif
+        yb[uint64_t(t) * yStride + n] = v;
+#if DUAL_Y16
+        *(uint16_t*)(p.y16 + (uint64_t(t) * N + n) * 2) = uint16_t(f32tof16(v));
+#if DUAL_Y16_RANGE
+        if (abs(v) >= 32768.0) InterlockedMax(p.y16_flags[t], asuint(abs(v)));
+#endif
+#endif
+    }
+#elif GEMM_TM == 2
+    sg_tm2_store2(xt, tacc, yb + uint64_t(t0) * yStride + n0, int(min(uint(SBM), p.T - t0)), int(min(uint(SBN), uint(N) - n0)), int(yStride));
+#elif GEMM_TM
     // The tensor store clips the tile to its extents (partial token / row tiles).
     sg_tm_store(tacc, yb + uint64_t(t0) * yStride + n0, int(min(uint(SBM), p.T - t0)), int(min(uint(SBN), uint(N) - n0)), int(yStride));
 #else

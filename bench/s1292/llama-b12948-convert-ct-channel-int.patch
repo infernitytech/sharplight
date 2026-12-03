@@ -1,0 +1,30 @@
+diff --git a/conversion/base.py b/conversion/base.py
+index 025dc4790..79c8e3951 100644
+--- a/conversion/base.py
++++ b/conversion/base.py
+@@ -601,6 +601,16 @@ class ModelBase:
+                         and g.get("weights", {}).get("type") == "float"
+                         and g.get("weights", {}).get("num_bits") == 8
+                     ]
++                    # s1293 local patch: channel-wise int pack-quantized groups (e.g. Gemma 4's per-layer embeddings)
++                    for g in groups.values():
++                        if isinstance(g, dict) and g.get("format") == "pack-quantized" and g["weights"].get("strategy") == "channel":
++                            nb = g["weights"]["num_bits"]
++                            for name in list(self.model_tensors.keys()):
++                                if name.endswith(".weight_packed") and name.replace("_packed", "_shape") in self.model_tensors:
++                                    base_name = name.removesuffix("_packed")
++                                    w = self.model_tensors[name]; scale = self.model_tensors[base_name + "_scale"]; shape = self.model_tensors[base_name + "_shape"]
++                                    new_tensors[base_name] = (lambda w=w, scale=scale, shape=shape, nb=nb: dequant_packed(w(), scale(), shape(), None, nb, int(w().shape[1]) * (32 // nb)))
++                                    tensors_to_remove += [base_name + n for n in ("_packed", "_shape", "_scale")]
+                     dequant_fp8(fp8_configs)
+                 elif len(groups) > 1:
+                     raise NotImplementedError("Can't handle multiple config groups for compressed-tensors yet")
+@@ -1601,7 +1611,7 @@ class ModelBase:
+                 for name in list(self.model_tensors.keys()):
+                     if name.endswith(".weight_packed"):
+                         weight_name = name.removesuffix("_packed")
+-                        if weight_name not in self.model_tensors:
++                        if weight_name not in self.model_tensors and (weight_name + "_shape") not in self.model_tensors:
+                             self.model_tensors[weight_name] = self.model_tensors.pop(name)
+                     elif name.endswith(".weight_global_scale"):
+                         scale2_name = name.replace(".weight_global_scale", ".weight_scale_2")

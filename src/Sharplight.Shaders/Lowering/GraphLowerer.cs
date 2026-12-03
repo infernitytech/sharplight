@@ -188,6 +188,8 @@ internal sealed partial class GraphLowerer
             check();
         }
 
+        CheckBf16Planes();
+
         _arena.Bytes = Math.Max(256, _alloc.HighWater);
         var resetLaunches = BuildResetLaunches();
         return new KernelProgram
@@ -424,6 +426,10 @@ internal sealed partial class GraphLowerer
             if (dual.A.Op.Name == "MatMulId")
             {
                 LowerDualMatMulId(dual.A, dual.B, unit.Gathers ?? [], unit.Fused!, unit.FusedOutputs![0]);
+            }
+            else if (dual.A.Op.Name == "CodebookMatMul")
+            {
+                LowerDualCodebookMatMul(dual.A, dual.B, unit.Fused!, unit.FusedOutputs![0]);
             }
             else
             {
@@ -813,6 +819,8 @@ internal sealed partial class GraphLowerer
 
         BufferRange[] written = [.. writes.Select(Range)];
         BufferRange[] read = [.. reads.Select(Range)];
+        Node[] launchNodes = [.. nodes];
+        variants = GuardBf16Writers(launchNodes, variants, written);
         FlushBatchBefore(read, written);
         object? group = _writeGroup;
         if (group is null && written.Length > 0 && _sliceWriteGroups.TryGetValue(written[0].Buffer, out var sliceGroup)
@@ -828,7 +836,7 @@ internal sealed partial class GraphLowerer
             Args = WithGridArgument(args),
             Reads = read,
             Writes = written,
-            Nodes = [.. nodes],
+            Nodes = launchNodes,
             WriteGroup = group,
         });
     }

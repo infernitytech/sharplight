@@ -1,0 +1,27 @@
+device: cuda:0 NVIDIA GeForce RTX 5090 (DiscreteGpu, 32110 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 151936, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 40 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 32 | 17.3 | 583 / 0 | 5.15 / 5.24, 5.10; mean 5.24 ± 0.03 |
+--- profile batch 32 (greedy)
+GPU time 144.90 ms
+    29.827 ms  20.6%    720x  min     39.0 us  matmul2 [4096→12288]x2 nvfp4p_gs fused[Silu,Mul] fp4 gemm_fp4_native T=32,U=32,R=32,empty_runs=0|2,3
+    19.255 ms  13.3%    720x  min     24.2 us  attention attn_decode_native T=32,U=32,R=32,empty_runs=0|2,3
+    17.325 ms  12.0%    720x  min     22.0 us  matmul [12288→4096] nvfp4p_gs fp4 gemm_fp4_native T=32,U=32,R=32,empty_runs=0|2,3
+    15.194 ms  10.5%     20x  min    754.8 us  matmul [4096→151936] f16 gemm_cm2 T=32,U=32,R=32,empty_runs=0|2,3
+    10.584 ms   7.3%    720x  min     12.5 us  matmul [4096→4096+1024+1024] nvfp4p_gs fp4 gemm_fp4_native T=32,U=32,R=32,empty_runs=0|2,3
+     8.463 ms   5.8%   1440x  min      3.6 us  cache_write cache_write_q T=32,U=32,R=32,empty_runs=0|2,3
+     7.906 ms   5.5%    720x  min      8.8 us  matmul [4096→4096] nvfp4p_gs fp4 gemm_fp4_native T=32,U=32,R=32,empty_runs=0|2,3
+     7.050 ms   4.9%   1440x  min      2.8 us  rope+norm rope_row T=32,U=32,R=32,empty_runs=0|2,3
+     6.941 ms   4.8%   1440x  min      2.8 us  matmul [4096→4096] nvfp4p_gs x→fp4 quantize_fp4 T=32,U=32,R=32,empty_runs=0|2,3
+     6.840 ms   4.7%   1440x  min      2.7 us  fused[Add]+RmsNorm main T=32,U=32,R=32,empty_runs=0|2,3
+     5.967 ms   4.1%    720x  min      5.8 us  matmul [12288→4096] nvfp4p_gs x→fp4 quantize_fp4 T=32,U=32,R=32,empty_runs=0|2,3
+     4.939 ms   3.4%    720x  min      4.7 us  attention combine decode_combine T=32,U=32,R=32,empty_runs=0|2,3
+     3.438 ms   2.4%    720x  min      2.8 us  matmul2 [4096→12288]x2 nvfp4p_gs fused[Silu,Mul] x→fp4 quantize_fp4 T=32,U=32,R=32,empty_runs=0|2,3
+     0.590 ms   0.4%     20x  min     28.7 us  sample sample T=32,U=32,R=32,empty_runs=0|2,3
+     0.251 ms   0.2%     40x  min      3.3 us  gather gather T=32,U=32,R=32,empty_runs=0|2,3
+     0.127 ms   0.1%     20x  min      4.8 us  matmul [4096→151936] f16 f16 range f16_range_unscale T=32,U=32,R=32,empty_runs=0|2,3
+     0.107 ms   0.1%     20x  min      4.0 us  RmsNorm main T=32,U=32,R=32,empty_runs=0|2,3
+     0.094 ms   0.1%     20x  min      4.1 us  matmul [4096→151936] f16 x→ranged f16 to_f16_ranged T=32,U=32,R=32,empty_runs=0|2,3
+

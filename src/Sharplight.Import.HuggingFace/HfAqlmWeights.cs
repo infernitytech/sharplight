@@ -14,7 +14,9 @@ namespace Sharplight.Import.HuggingFace;
 /// are decoded on demand from the memory-mapped tensors (<see cref="CodebookWeight.ToDense"/>) and nothing is cached. It is the fallback: the weight also carries the codes,
 /// codebooks and scales as its <see cref="WeightInfo.Codebook"/> (#186), so its products run as <c>CodebookMatMul</c> on them and the
 /// dense bytes are only read where a path does not know the form (fused row slices, stacks, requantization).
-/// <c>SHARPLIGHT_AQLM_DENSE=1</c> leaves the codebook form out (dense products, as before #186).
+/// The load turns the codebook products back into dense ones where the placement calls for it (integrated GPUs, #630:
+/// <c>Graph.Optimization.CodebookDensification</c>). <c>SHARPLIGHT_AQLM_DENSE=1</c> leaves the codebook form out here already (dense
+/// products and dense packages, as before #186); the load honours it for packages too.
 /// </remarks>
 internal static class HfAqlmWeights
 {

@@ -1,0 +1,4 @@
+toggle: SHARPLIGHT_MV_XSUM=0
+device: vulkan:0 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24564 MiB)
+ngram k=0 depth=47: tg median 58.8 min 58.8 max 58.9 tok/s, prompt + 1 token 26 ms (min 26)
+ngram k=3 depth=47: tg median 65.9 min 65.5 max 66.4 tok/s, prompt + 1 token 25 ms (min 25) acceptance 0.48 (86/181)

@@ -40,6 +40,37 @@ public sealed class MetalCodeTests
         Assert.Equal(256u, source.Threads);
     }
 
+    /// <summary>
+    /// The IQ4_NL / IQ4_XS int-dot matvec and split-K matvec compile to MSL (#1277), with Metal's codebook lookup (#1299): one local-array
+    /// entry per call (<c>iq4_code</c>, <c>iq4_value</c>), not the packed words picked by selects, which made both kernels compute-bound on the M6.
+    /// </summary>
+    [Theory]
+    [InlineData("mmvq.slang", "mmvq", 23)]
+    [InlineData("mmvq.slang", "mmvq", 20)]
+    [InlineData("matmul.slang", "matvec_sk", 23)]
+    public void Iq4KernelsCompileToMsl(string file, string entry, int format)
+    {
+        var macros = new Dictionary<string, string>
+        {
+            ["WFMT"] = format.ToString(System.Globalization.CultureInfo.InvariantCulture), ["K"] = "1024", ["N"] = "256", ["Y_STRIDE"] = "256",
+            ["ROW_BYTES"] = (format == 23 ? 1024 / 256 * 136 : 1024 / 32 * 18) + "ull", ["X_STRIDE"] = "1024", ["SG"] = "32",
+        };
+        if (entry == "mmvq")
+        {
+            foreach (var (name, value) in new[] { ("MQ_COLS", "2"), ("MQ_ROWS", "1"), ("MQ_SG", "2"), ("MQ_LPR", "32"), ("DUAL", "0"), ("KERNEL_MMVQ", "1") })
+            {
+                macros[name] = value;
+            }
+        }
+
+        var source = MetalKernelSource.Parse(new SlangCompiler().CompileLibrary(file, entry, ShaderTarget.Metal, macros, null, TestContext.Current.CancellationToken));
+
+        Assert.Contains("[[kernel]]", source.Source);
+        Assert.Contains(entry == "mmvq" ? "iq4_code" : "iq4_value", source.Source);
+        Assert.DoesNotContain("3215890561", source.Source);
+        Assert.DoesNotContain("bfad9881", source.Source, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Fact]
     public void LibraryKernelCompilesToMslWithItsThreadgroupSize()
     {
@@ -180,6 +211,42 @@ public sealed class MetalCodeTests
         tg.B.Output("signal", tg.B.Emit1("Dft", [spectrum], Attributes.From(("length", 1024L), ("out_bins", 1024L), ("inverse", true), ("real_output", true))));
         tg.B.Output("wide_signal", tg.B.Emit1("Dft", [wide], Attributes.From(("length", 2048L), ("out_bins", 2048L), ("inverse", true), ("real_output", true))));
         return tg.B.Build();
+    }
+
+    /// <summary>
+    /// NeighborhoodAttention2D (#1280) compiles to MSL on the compile-only device: one kernel per (grid, kernel, dilation, head size), the window table a
+    /// buffer, nothing gathered (DiNAT's 11 x 11 window with dilation 1 and 3 on a 40 x 40 grid, heads of 32).
+    /// </summary>
+    [Fact]
+    public async Task ProfileDeviceCompilesNeighborhoodAttention()
+    {
+        var provider = new MetalProvider();
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(true), NeighborhoodWorkload), TestContext.Current.CancellationToken);
+
+        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal))
+            .Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).ToList();
+        Assert.Equal(2, sources.Count(source => source.Contains("exp(", StringComparison.Ordinal) && source.Contains("1600U", StringComparison.Ordinal)));
+    }
+
+    private static void NeighborhoodWorkload(IComputeDevice device, CompilationArtifacts artifacts, CancellationToken cancellationToken)
+    {
+        var tg = new TG("natten");
+        var q = tg.InF("q", 1600, 64);
+        var k = tg.InF("k", 1600, 64);
+        var v = tg.InF("v", 1600, 64);
+        var rpb = tg.InF("rpb", 2, 21, 21);
+        foreach (long dilation in new long[] { 1, 3 })
+        {
+            tg.B.Output($"y{dilation}", tg.B.Emit1("NeighborhoodAttention2D", [q, k, v, rpb], Attributes.From(("height", 40L), ("width", 40L), ("kernel", 11L),
+                ("dilation", dilation), ("heads", 2L))));
+        }
+
+        using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = device }],
+            Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256, CacheFor = artifacts.For },
+            DeviceReserveBytes = 0,
+        });
     }
 
     private static (int A, int B) StagingSizes(string source)
@@ -486,6 +553,61 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>
+    /// Cached attention with a lookahead input (#1258, the multimodal decode graph of Gemma 3 / 4, which a loaded projector serves every request
+    /// with): passes without rows that look ahead (text prompts) take the same kernels as the attention without the input, <c>fm</c> included.
+    /// Before, the plain passes kept the lookahead in their plan, which ruled out <c>fm</c>: every text prompt ran the per-(head, query) kernel
+    /// in the sliding-window layers (Gemma 4 12B on the M6: 3.0 → 5.2 s per 1,422-row prompt step).
+    /// </summary>
+    [Theory]
+    [InlineData(256, "q8_0", false)]
+    [InlineData(256, "f16", true)]
+    [InlineData(512, "q8_0", true)]
+    public async Task LookaheadAttentionKeepsThePlainFlashKernelsForTextPasses(int headSize, string cacheType, bool tensorOps)
+    {
+        var plain = await FlashSources(lookahead: false);
+        var look = await FlashSources(lookahead: true);
+        Assert.NotEmpty(plain);
+        Assert.Subset(look, plain);
+
+        async Task<HashSet<string>> FlashSources(bool lookahead)
+        {
+            var provider = new MetalProvider();
+            var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix: true, tensorOps), (device, artifacts, _) =>
+            {
+                var tg = new TG("metal-lookahead-attention");
+                var q = tg.InF("q", TG.T, 8, headSize);
+                var k = tg.InF("k", TG.T, 4, headSize);
+                var v = tg.InF("v", TG.T, 4, headSize);
+                var kc = tg.State("kc", DataType.Get(cacheType), StateKind.KeyCache, Dim.Sym("ctx"), 4, headSize);
+                var vc = tg.State("vc", DataType.Get(cacheType), StateKind.ValueCache, Dim.Sym("ctx"), 4, headSize);
+                tg.B.CacheWrite(kc, k);
+                tg.B.CacheWrite(vc, v);
+                tg.B.RuntimeScalar("n_past");
+                var attrs = new List<(string, object)> { ("scale", 1f / MathF.Sqrt(headSize)), ("offset", "n_past"), ("window", 1024) };
+                Value[] inputs = [q, kc, vc];
+                if (lookahead)
+                {
+                    attrs.Add(("lookahead", true));
+                    inputs = [q, kc, vc, tg.B.Input("look", InputRole.AttentionLookahead, DataType.I32, new Shape(Dim.Sym(WellKnown.LookaheadSymbol)))];
+                }
+
+                tg.B.Output("o", tg.B.Emit1("CachedAttention", inputs, Attributes.From([.. attrs])));
+                using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+                {
+                    Devices = [new DeviceSlot { Device = device }],
+                    Compile = new CompileOptions { MaxTokens = 512, ContextLength = 4096, CacheFor = artifacts.For },
+                    DeviceReserveBytes = 0,
+                });
+            }), TestContext.Current.CancellationToken);
+
+            return portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal))
+                .Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span))
+                .Where(source => source.Contains("thread_elements", StringComparison.Ordinal) || source.Contains("sl_fmt_pv(", StringComparison.Ordinal))
+                .ToHashSet(StringComparer.Ordinal);
+        }
+    }
+
+    /// <summary>
     /// K-quant matmuls on Metal (#816): single rows take the f32 matvec like Q8_0's (exact single-row activations), so row-invariant
     /// (speculative verification) rows of 4-8-row steps leave the integer-dot matvec, which Apple's compiler makes 10-30x slower from 4
     /// columns. Plain compiles keep 2-row steps on it (one <c>mmvq</c> bucket); <c>ExactSingleRowActivations = false</c> brings back
@@ -638,15 +760,24 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>
-    /// The single-row matvec layout is chosen per Apple GPU family (#1051, <see cref="MetalMatvecTuning"/>): family 10 (M5 / M6, measured on
-    /// the M6) takes Q4_0 half-block steps and 8 SIMD-groups per row from K = 2048, families 7-9 keep the layout of before until measured,
-    /// so the known profiles' <c>matvec_sk</c> kernels of a Q4_0 [3840 → 2048] matmul differ between apple10 and the others only.
+    /// The single-row matvec layout is chosen per Apple GPU family (#1051, #1104, <see cref="MetalMatvecTuning"/>): family 10 (M5 / M6, measured
+    /// on the M6) takes Q4_0 half-block steps and 8 SIMD-groups per row from K = 2048, family 7 (M1, measured on an M1 Pro) llama.cpp's
+    /// rows-per-SIMD-group <c>matvec_nr</c> for every format, families 8-9 keep the layout of before until measured. So the known profiles'
+    /// single-row matvec kernels of a Q4_0 [3840 → 2048] matmul differ between apple7, apple9 and apple10, and only apple7 compiles
+    /// <c>matvec_nr</c>, in plain and row-invariant compiles alike.
     /// </summary>
     [Fact]
     public async Task SingleRowMatvecLayoutFollowsTheGpuFamily()
     {
-        Assert.Equal(MatvecTuning.Default, MetalMatvecTuning.FamilyDefault(7));
+        Assert.Equal(MatvecTuning.Default, MetalMatvecTuning.FamilyDefault(8));
         Assert.Equal(MatvecTuning.Default, MetalMatvecTuning.FamilyDefault(9));
+        var m1 = MetalMatvecTuning.FamilyDefault(7);
+        Assert.True(m1.RowsPerSubgroupFor(DataType.Q4_0));
+        Assert.True(m1.RowsPerSubgroupFor(DataType.Q6_K));
+        Assert.Equal(4, m1.RowsPerSubgroup);
+        Assert.Equal(2, m1.RowsPerSubgroupSubgroups);
+        Assert.False(m1.Q4HalfSteps);
+        Assert.Null(m1.SplitKSubgroups);
         var m6 = MetalMatvecTuning.FamilyDefault(10);
         Assert.True(m6.Q4HalfSteps);
         Assert.Equal(8, m6.SplitKSubgroups);
@@ -654,7 +785,7 @@ public sealed class MetalCodeTests
         Assert.Empty(m6.RowsPerSubgroupFormats);
 
         var provider = new MetalProvider();
-        async Task<string> SingleRowKernel(string family)
+        async Task<string> SingleRowKernel(string family, int rowInvariantRows = 0)
         {
             var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(provider.CreateKnownProfile(family), (device, artifacts, _) =>
             {
@@ -664,20 +795,27 @@ public sealed class MetalCodeTests
                 using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
                 {
                     Devices = [new DeviceSlot { Device = device }],
-                    Compile = new CompileOptions { MaxTokens = 1, ContextLength = 16, CacheFor = artifacts.For },
+                    Compile = new CompileOptions { MaxTokens = Math.Max(1, rowInvariantRows), ContextLength = 16, CacheFor = artifacts.For, RowInvariantRows = rowInvariantRows },
                     DeviceReserveBytes = 0,
                 });
             }), TestContext.Current.CancellationToken);
             var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal))
                 .Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span))
-                .Where(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmatvec_sk\(")).Order(StringComparer.Ordinal).ToList();
+                .Where(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmatvec_(sk|nr)\(")).Order(StringComparer.Ordinal).ToList();
             Assert.NotEmpty(sources);
             return string.Join("\n----\n", sources);
         }
 
+        static bool RowsPerSimdgroup(string sources) => System.Text.RegularExpressions.Regex.IsMatch(sources, @"\bmatvec_nr\(");
         string apple7 = await SingleRowKernel("apple7");
-        Assert.Equal(apple7, await SingleRowKernel("apple9"));
-        Assert.NotEqual(apple7, await SingleRowKernel("apple10"));
+        string apple9 = await SingleRowKernel("apple9");
+        string apple10 = await SingleRowKernel("apple10");
+        Assert.True(RowsPerSimdgroup(apple7));
+        Assert.False(RowsPerSimdgroup(apple9));
+        Assert.False(RowsPerSimdgroup(apple10));
+        Assert.NotEqual(apple9, apple10);
+        Assert.True(RowsPerSimdgroup(await SingleRowKernel("apple7", rowInvariantRows: 4)));
+        Assert.False(RowsPerSimdgroup(await SingleRowKernel("apple9", rowInvariantRows: 4)));
     }
 
     /// <summary>

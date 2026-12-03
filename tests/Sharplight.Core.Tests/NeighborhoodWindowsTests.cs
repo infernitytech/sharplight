@@ -1,5 +1,5 @@
 using Xunit;
-using Sharplight.Architectures;
+using Sharplight.Graph;
 
 namespace Sharplight.Core.Tests;
 

@@ -16,6 +16,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   the feed models are in `~/models/gguf/feed/`, #4 / benchmarks §137); a llama.cpp checkout at the pinned parity commit 8ca5a80 sits unbuilt in
   `~/scratch/llama.cpp`. On fedora-blackwell the b11177 release builds sit in `~/llama-ref/{cuda12,vulkan}/llama-b11177` (CUDA 12.8 build
   with its cudart libraries copied in; the CUDA 13.4 build needs a newer driver than 610.57; #97); run with `LD_LIBRARY_PATH` set to that folder.
+  b12948 (reads the current NVFP4 GGUF layout) is in `~/llama-ref/b12948/runtime.llama-b12948-{cuda12,vulkan}` (`LLAMA_DIR=~/llama-ref/b12948`,
+  #1293). The #1292 checkpoints are in `~/models/s1292`. fedora-blackwell has no `/usr/local/cuda`: vLLM's FlashInfer JIT uses the venv's
+  `nvidia/cu13` nvcc (13.5 against 13.0 runtime headers; `bench/s1251_matrix.sh` sets CUDA_HOME, the CCCL check flag and a libcudart link).
+  The GPU also drives the desktop: measure in two passes and keep the faster one per engine (`bench/s1292/best_pass.py`).
 
 - 68a2a82ba96a (RTX PRO 4500 container): `dotnet` is `~/.dotnet/dotnet` (not on PATH), the NVIDIA Vulkan ICD does not
   initialize, so GPU work runs on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`, `bench/ParitySweep ... --cuda`, `SpecBench --provider cuda`; Vulkan suites skip).
@@ -23,3 +27,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `LLAMA_CUDA_BUILD=cuda12`; the CUDA 13.4 build needs a newer driver); Gemma 4 31B Q4_K_M is in `~/models/gguf/gemma-4-31B/`. ONNX GPU baselines (#70): `~/venvs/ort` has onnxruntime-gpu 1.32 + TensorRT 10.16 (`tensorrt-cu13-libs<11`); `source bench/onnx/env.sh` with `TRT_LIB=~/venvs/ort/lib/python3.12/site-packages/tensorrt_libs` for `ort-trt` (`bench/results/s213/trt.sh`). For the #24 sweep an upstream llama.cpp HEAD CUDA build was made with `cmake -B build -DGGML_CUDA=ON
   -DCMAKE_CUDA_ARCHITECTURES=120 -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc` (`tools/parity/llama_reference.py` takes a
   `LLAMA_ROOT` folder holding `runtime.llama-<commit>-cuda13` → `build/bin`).
+
+- 9031898e6dc8 (RTX 5090 container, #1251): `dotnet` is `~/.dotnet/dotnet` (prepend it to PATH, set `DOTNET_ROOT`). NVIDIA Vulkan does not
+  initialize (the loader finds `libGLX_nvidia.so.0` but gets no `vkCreateInstance`), so Vulkan work goes to fedora-blackwell / fedora-ws.
+  `LLAMA_ROOT=~/.local/share/llama.cpp` holds the b12948 `runtime.llama-b12948-cuda12` (release build plus its cudart; the CUDA 13.5 build
+  needs a newer driver than 595) and `-vulkan` builds. Qwen3.8-27B GGUFs (lmstudio Q4_K_M / Q8_0, unsloth UD-Q4_K_M) are in `~/models/gguf/Qwen3.8-27B/`,
+  `unsloth/Qwen3.8-27B-NVFP4` in `~/models/hfsnap/`, Qwen3.5-0.8B (bf16) and its block-128 FP8 copy `Qwen3.5-0.8B-FP8` in `~/models/hf/` (#1248), wikitext-2 in `~/data/wikitext2_test.txt`. Context-matrix harness: `bench/s1251_matrix.sh`
+  (docs/benchmarks.md section 364).

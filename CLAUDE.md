@@ -87,8 +87,9 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   `python3 tools/check-one-type-per-file.py && python3 tools/check-single-line-scopes.py` (CI runs them too).
 - NativeAOT (#628): every `src/` library is `IsAotCompatible`; IL2xxx / IL3xxx are build errors. Rules for AOT, the C API and
   ICU-free text (`string.Normalize` is a no-op; use `Sharplight.Text.UnicodeNormalizer`): docs/notes/native-aot.md.
-- Layering: the core stays format-agnostic (format names only in `Sharplight.Import.*`); importers and
-  architecture/graph generation stay outside `Sharplight.Core`; every model kind is storable in `.slm`
+- Layering: the core stays format-agnostic (format names only in `Sharplight.Import.*`); importers stay outside `Sharplight.Core`;
+  architectures (adapters, graph builders, their task client factories) live in `Sharplight.Core/Architectures` (namespace
+  `Sharplight.Architectures`, registered by `AddSharplightArchitectures()`; no separate architecture packages, #1338); every model kind is storable in `.slm`
   (docs/model-format.md); task clients follow the one DI pattern (`services.AddSharplight()`, `Add<Client>`).
 - `Sharplight.Core` folders (#504): task-specific code is in `Tasks/<Area>` (Audio, Classification, Embeddings, ImageGeneration, Llm, Scoring,
   Speech, ThreeD, TimeSeries, VideoEnhancement, VideoGeneration, Vision; a new task area goes there too; `Llm` is text generation only); the root holds only shared parts (Graph, Runtime, Models,
@@ -160,7 +161,7 @@ Details: docs/notes/machines.md. GPU sessions get their GPU(s) assigned; Vulkan 
 `CUDA_VISIBLE_DEVICES`, so pin Vulkan work with `SHARPLIGHT_VK_DEVICES` (docs/notes/testing.md).
 - fedora-ws (2x RTX 4090): .NET 11 from dotnetup (see "Build and test"); `/tmp` is a small tmpfs, so point `SHARPLIGHT_SCRATCH` at disk;
   the stored HF token is expired (`HF_HUB_DISABLE_IMPLICIT_TOKEN=1`); `LLAMA_ROOT=~/.local/share/llama.cpp`.
-- fedora-blackwell (RTX PRO 6000): llama.cpp b11177 builds in `~/llama-ref/{cuda12,vulkan}/llama-b11177`; vLLM in `~/.venvs/vllm`
+- fedora-blackwell (RTX PRO 6000): llama.cpp b11177 builds in `~/llama-ref/{cuda12,vulkan}/llama-b11177`, b12948 in `~/llama-ref/b12948` (#1293); vLLM in `~/.venvs/vllm`
   (docs/notes/serving.md); llama.cpp HEAD CPU build in `~/scratch/llama.cpp-up` (docs/notes/llm-families.md).
 - 68a2a82ba96a (RTX PRO 4500 container): `dotnet` is `~/.dotnet/dotnet`; NVIDIA Vulkan does not initialize, so GPU work runs on CUDA.
 - Mac mini (Apple M6, `requires: macos, gpu`): Metal work and macOS CI notes in docs/notes/metal.md.

@@ -507,6 +507,12 @@ public sealed unsafe class ExpertStore : IDisposable
         complete = true;
         foreach (int e in experts)
         {
+            if (predicted && tensor.OnDevice[e])
+            {
+                // A device holds it for the predicted pass (DeviceExpertTier): the CPU's share will not select it.
+                continue;
+            }
+
             if (tensor.SlotOf[e] is int cached and >= 0)
             {
                 if (keepCached && !pool[cached].Predicted)

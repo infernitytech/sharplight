@@ -1,0 +1,60 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 3383 MiB, 224.83 W, 2340 MHz, 14001 MHz, 84, P0
+2968, (desktop process), 137 MiB
+463511, (desktop process)
+loadavg: 2.99 2.58 2.55 2/2340 551502
+[N=512] # gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 3383 MiB, 224.83 W, 2340 MHz, 14001 MHz, 84, P0
+[N=512] # 2968, (desktop process), 137 MiB
+[N=512] # 463511, (desktop process)
+[N=512] # loadavg: 2.99 2.58 2.55 3/2342 551513
+load_backend: loaded RPC backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-rpc.so
+ggml_vulkan: Found 1 Vulkan devices:
+ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
+load_backend: loaded Vulkan backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-vulkan.so
+load_backend: loaded CPU backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-cpu-zen4.so
+load_backend: loaded RPC backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-rpc.so
+ggml_vulkan: Found 1 Vulkan devices:
+ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
+load_backend: loaded Vulkan backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-vulkan.so
+load_backend: loaded CPU backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-cpu-zen4.so
+[N=4096] # gpu util,memused,power,smclk,memclk,temp,pstate: 2 %, 3383 MiB, 277.44 W, 2205 MHz, 14001 MHz, 82, P0
+[N=4096] # 2968, (desktop process), 137 MiB
+[N=4096] # 463511, (desktop process)
+[N=4096] # loadavg: 2.99 2.58 2.55 3/2362 551608
+load_backend: loaded RPC backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-rpc.so
+ggml_vulkan: Found 1 Vulkan devices:
+ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
+load_backend: loaded Vulkan backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-vulkan.so
+load_backend: loaded CPU backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-cpu-zen4.so
+load_backend: loaded RPC backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-rpc.so
+ggml_vulkan: Found 1 Vulkan devices:
+ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
+load_backend: loaded Vulkan backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-vulkan.so
+load_backend: loaded CPU backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-cpu-zen4.so
+[N=16384] # gpu util,memused,power,smclk,memclk,temp,pstate: 97 %, 3383 MiB, 297.78 W, 2250 MHz, 14001 MHz, 84, P0
+[N=16384] # 2968, (desktop process), 137 MiB
+[N=16384] # 463511, (desktop process)
+[N=16384] # loadavg: 3.07 2.60 2.56 2/2339 551682
+load_backend: loaded RPC backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-rpc.so
+ggml_vulkan: Found 1 Vulkan devices:
+ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
+load_backend: loaded Vulkan backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-vulkan.so
+load_backend: loaded CPU backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-cpu-zen4.so
+load_backend: loaded RPC backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-rpc.so
+ggml_vulkan: Found 1 Vulkan devices:
+ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
+load_backend: loaded Vulkan backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-vulkan.so
+load_backend: loaded CPU backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-cpu-zen4.so
+[N=32768] # gpu util,memused,power,smclk,memclk,temp,pstate: 97 %, 3383 MiB, 247.27 W, 2295 MHz, 14001 MHz, 80, P0
+[N=32768] # 2968, (desktop process), 137 MiB
+[N=32768] # 463511, (desktop process)
+[N=32768] # loadavg: 2.98 2.60 2.56 2/2326 551754
+load_backend: loaded RPC backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-rpc.so
+ggml_vulkan: Found 1 Vulkan devices:
+ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
+load_backend: loaded Vulkan backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-vulkan.so
+load_backend: loaded CPU backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-cpu-zen4.so
+load_backend: loaded RPC backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-rpc.so
+ggml_vulkan: Found 1 Vulkan devices:
+ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
+load_backend: loaded Vulkan backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-vulkan.so
+load_backend: loaded CPU backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-cpu-zen4.so

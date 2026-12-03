@@ -66,7 +66,7 @@ public unsafe class CodebookMatMulTests
         Assert.SkipUnless(Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH") == "1", "set SHARPLIGHT_BENCH=1 to run benchmarks");
         foreach (var (codebooks, size, codeBytes) in new[] { (1, 65536, 2), (1, 4096, 2), (1, 256, 1), (2, 256, 1), (4, 256, 1), (2, 4096, 2), (2, 65536, 2) })
         {
-            foreach (int m in new[] { 1, 2, 4, 8, 13, 16, 24, 32, 48, 64, 128, 256 })
+            foreach (int m in new[] { 1, 2, 4, 8, 13, 16, 24, 32, 40, 48, 64, 96, 128, 256 })
             {
                 using var product = new Product(codebooks, size, codeBytes, 1, 2048, 704, 8, false, m, 1);
                 var times = new double[50];

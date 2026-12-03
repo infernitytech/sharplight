@@ -21,6 +21,41 @@
 #define KEY_HEAD(h) ((h) % HK)
 #endif
 
+// O16_MIN (#1229): from steps of O16_MIN rows (T, every run), the delta rule's output is stored as bf16 (round to nearest even) in
+// the first half of o's bytes, element i at 16-bit word i; its only reader (the gated row norm) loads it from there at those steps.
+// 0: always f32.
+#ifndef O16_MIN
+#define O16_MIN 0
+#endif
+void out_store(float* o, uint T, uint64_t i, float x)
+{
+#if O16_MIN
+    if (T >= O16_MIN)
+    {
+        uint b = asuint(x);
+        ((uint16_t*)o)[i] = (b & 0x7FFFFFFFu) > 0x7F800000u ? uint16_t((b >> 16) | 0x40u) : uint16_t((b + 0x7FFFu + ((b >> 16) & 1u)) >> 16);
+        return;
+    }
+#endif
+    o[i] = x;
+}
+
+// V16_MIN (#1248): from steps of V16_MIN rows (T, every run) on, v ([T, HV, DV], row stride VS0) holds bf16 values in the first half
+// of each row's bytes, written by its causal conv1d (recurrent.slang conv_store): element i of row t (i = h VS1 + j) at 16-bit word
+// 2 t VS0 + i. 0: always f32.
+#ifndef V16_MIN
+#define V16_MIN 0
+#endif
+#ifdef VS0
+float v_load(float* v, uint T, uint64_t t, uint64_t i)
+{
+#if V16_MIN
+    if (T >= V16_MIN) return bf2f(((uint16_t*)v)[2 * t * VS0 + i]);
+#endif
+    return v[t * VS0 + i];
+}
+#endif
+
 #ifndef STATE_FMT
 #define STATE_FMT 0
 #endif

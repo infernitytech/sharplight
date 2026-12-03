@@ -12,7 +12,7 @@ With --prefill N (section 56) it profiles instead the prefill of --seqs prompts 
 ranges annotated "execute_context_<seqs>(<N * seqs>)_generation_0(0)", kernels summed per prefill step.
 
 usage: CUDA_VISIBLE_DEVICES=1 python s54_vllm_decode_profile.py <model dir> [--seqs 64] [--depth 256] [--steps 64] [--top 40]
-       [--prefill N] [--skip N] [--gpu-util 0.85]
+       [--prefill N] [--skip N] [--gpu-util 0.85] [--batch N]
 """
 import argparse
 import re
@@ -38,7 +38,8 @@ def run_vllm(a):
     trace_dir = tempfile.mkdtemp(prefix="vllm-prof-", dir=os.environ.get("TMPDIR"))
     from vllm import LLM, SamplingParams, TokensPrompt
 
-    kw = {k: v for k, v in (("linear_backend", a.linear_backend), ("moe_backend", a.moe_backend), ("kv_cache_dtype", a.kv)) if v}
+    kw = {k: v for k, v in (("linear_backend", a.linear_backend), ("moe_backend", a.moe_backend), ("kv_cache_dtype", a.kv),
+                                             ("max_num_batched_tokens", a.batch)) if v}
     llm = LLM(a.model, max_model_len=a.ctx, gpu_memory_utilization=a.gpu_util, max_num_seqs=max(a.seqs, 64), enable_prefix_caching=False, **kw,
               profiler_config={"profiler": "torch", "torch_profiler_dir": trace_dir})
     rng = random.Random(1)
@@ -86,6 +87,7 @@ def main():
     ap.add_argument("--linear-backend", help="vLLM kernel config, e.g. cutlass (FlashInfer's JIT FP4 GEMMs fail to build on fedora-blackwell)")
     ap.add_argument("--moe-backend", help="vLLM kernel config, e.g. cutlass")
     ap.add_argument("--kv", help="vLLM kv_cache_dtype, e.g. fp8")
+    ap.add_argument("--batch", type=int, help="vLLM max_num_batched_tokens (rows per step), e.g. 2048 as BatchBench --batch 2048 (#1329)")
     a = ap.parse_args()
 
     if a.trace:

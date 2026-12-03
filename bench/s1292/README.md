@@ -1,0 +1,97 @@
+# #1292 benchmark matrix: Qwen3.8-27B and Gemma 4 E4B on every backend
+
+Sharplight against llama.cpp and vLLM for two models at three quantization families. Each benchmark runs at several context
+sizes (512 / 4K / 16K / 32K tokens by default). The protocol is #1251's (`bench/s1251_matrix.sh`, docs/benchmarks.md §364):
+
+- **ppN**: prefill of N random tokens from an empty cache, at 2,048 rows per pass.
+- **tgN**: 64 decode steps at depth N.
+- Same for every engine: all layers on the GPU, flash attention, f16 KV for GGUFs, one sequence, no speculation, no prefix cache.
+
+| file | what |
+| --- | --- |
+| `models.tsv` | the checkpoints: one line per file, its family (q4 / 8bit / nvfp4) and the engines that load it |
+| `fetch.py` | downloads one manifest line from huggingface.co (standard library only, skips mmproj files) |
+| `run.sh` | runs this host's backends over the manifest and writes `bench/results/s1292/<host>/` with `status.tsv` |
+| `table.py` | merges host folders into Markdown, HTML (`--html`) and long-form CSV (`--csv`) tables |
+| `quality.sh` | the quality gate: PplBench vs llama-perplexity (wikitext-2) per backend and a greedy chat answer per Sharplight row (#1293) |
+| `best_pass.py` | merges two or more passes of one host: per engine and checkpoint the pass with the higher geometric mean (#1293) |
+| `convert_e4b_nvfp4.sh` | makes the Gemma 4 E4B NVFP4 GGUF for llama.cpp b12948 from unsloth's checkpoint (+ `llama-b12948-convert-ct-channel-int.patch`) |
+
+## Checkpoints (searched on huggingface.co, 2026-12-03)
+
+| model | family | row | checkpoint | engines |
+| --- | --- | --- | --- | --- |
+| Qwen3.8-27B | 4-bit | `q4_k_m` | lmstudio-community/Qwen3.8-27B-GGUF Q4_K_M | Sharplight, llama.cpp |
+| | | `w4a16` | cyankiwi/Qwen3.8-27B-AWQ-INT4 (compressed-tensors, group 32) | vLLM CUDA, Sharplight |
+| | 8-bit | `q8_0` | lmstudio-community/Qwen3.8-27B-GGUF Q8_0 | Sharplight, llama.cpp |
+| | | `fp8` | Qwen/Qwen3.8-27B-FP8 (official) | vLLM CUDA, Sharplight |
+| | NVFP4 | `nvfp4` | unsloth/Qwen3.8-27B-NVFP4 (as in §364; nvidia/Qwen3.8-27B-NVFP4 (ModelOpt) also exists) | vLLM CUDA, Sharplight |
+| | | `nvfp4-gguf` | williamliao/Qwen3.8-27B-NVFP4-GGUF Qwen3.8-27B-Nvidia-NVFP4.gguf (#1293: cdiamond's MTP file has the old NVFP4 layout, see below) | llama.cpp, Sharplight |
+| Gemma 4 E4B-it | 4-bit | `q4_k_m` | unsloth/gemma-4-E4B-it-GGUF Q4_K_M | Sharplight, llama.cpp |
+| | | `w4a16` | google/gemma-4-E4B-it-qat-w4a16-ct (official QAT) | vLLM CUDA, Sharplight |
+| | | `mlx-4bit` | lmstudio-community/gemma-4-E4B-it-MLX-4bit | vllm-metal |
+| | 8-bit | `q8_0` | unsloth/gemma-4-E4B-it-GGUF Q8_0 | Sharplight, llama.cpp |
+| | | `fp8` | axteam/gemma-4-E4B-it-FP8-dynamic (no official FP8 exists) | vLLM CUDA, Sharplight |
+| | | `mlx-8bit` | lmstudio-community/gemma-4-E4B-it-MLX-8bit | vllm-metal |
+| | NVFP4 | `nvfp4` | unsloth/gemma-4-E4B-it-NVFP4 (compressed-tensors) | vLLM CUDA, Sharplight |
+| | | `nvfp4-gguf` | local: unsloth/gemma-4-E4B-it-NVFP4 converted by `convert_e4b_nvfp4.sh` (#1293; artifact `models/s1292/gemma-4-E4B-it-NVFP4-b12948.gguf`) | llama.cpp, Sharplight |
+| | | `mlx-nvfp4` | mlx-community/gemma-4-e4b-it-nvfp4 | vllm-metal |
+
+NVFP4 GGUFs (#1293): llama.cpp b12948 reads NVFP4 only with per-tensor weight scales (`<tensor>.scale`). The earlier published files
+(cdiamond's Qwen MTP GGUF, FreedomAISVR's and WhiskyAKM's E4B GGUFs) lack them and fail with "requires a weight scale ... re-convert the
+model". No current-layout E4B NVFP4 GGUF existed on 2026-12-03, so `convert_e4b_nvfp4.sh` converts unsloth's checkpoint, the same weights
+as the `nvfp4` row. A manifest repo `local/<dir>` means a file made on the host: `fetch.py` only checks that it is there.
+
+Why several files per family:
+
+- llama.cpp reads only GGUF, and vLLM (CUDA) reads no GGUF of these architectures. So every family has a GGUF row and a
+  safetensors row.
+- Sharplight runs both, so each of its numbers has a same-file reference: llama.cpp for the GGUFs, vLLM for the safetensors.
+- llama.cpp has no FP8 type, so its 8-bit cells are Q8_0.
+
+**vLLM has no Vulkan backend** (its install docs cover CUDA, ROCm, XPU, CPU and Apple Silicon only), so the vLLM Vulkan
+cells are recorded as `n/a`.
+
+On Metal, vLLM is the [vllm-metal](https://docs.vllm.ai/projects/vllm-metal) plugin. It runs MLX files, so the table compares
+Sharplight's GGUF of the same bit width against it (`table.py` `MLX_PAIRS`). Qwen3.8-27B is not run on the 16 GB Mac mini; #1279
+covers it.
+
+## Running
+
+```bash
+dotnet build samples/Sharplight.Cli -c Release      # run.sh builds it when missing
+# CUDA + Vulkan host (fedora-blackwell): vLLM from ~/.venvs/vllm, llama.cpp release builds as runtime.llama-<build>-{cuda12,vulkan}
+SHARPLIGHT_VK_DEVICES=<gpu> LLAMA_DIR=<dir> LLAMA_BUILD=<build> VLLM_VENV=~/.venvs/vllm bench/s1292/run.sh cuda vulkan
+# Mac mini (Gemma 4 E4B only): llama.cpp Metal build, vllm-metal venv
+MODELS=e4b LLAMA_DIR=~/src/llama.cpp-b12774/build/bin VLLM_METAL_VENV=<venv> DELETE_AFTER=1 bench/s1292/run.sh metal
+# tables over every host folder
+python3 bench/s1292/table.py bench/results/s1292 --md matrix.md --html matrix.html --csv matrix.csv
+```
+
+Useful variables:
+
+- `DRY_RUN=1` prints the plan.
+- `MODELS`, `ROWS` and `ENGINES` select a subset.
+- `CTXS` / `CTXS_<model>` set the context sizes.
+- `DELETE_AFTER=1` deletes each checkpoint after its runs.
+- An engine left out of `ENGINES` keeps its earlier status line (#1293).
+
+A re-run replaces that engine's files and its `status.tsv` line.
+
+Engines that produce no number keep their status (`fail` / `partial` with the first error line, `n/a`). The table shows them
+as such, so a gap is visible rather than missing.
+
+Quality gate and passes (#1293):
+
+```bash
+SHARPLIGHT_VK_DEVICES=0 LLAMA_DIR=<dir> bench/s1292/quality.sh cuda vulkan      # quality.tsv, ppl_*.log, chat_*.txt
+OUT_DIR=<scratch>/pass2/<host> ... bench/s1292/run.sh cuda vulkan             # a second pass on a shared desktop GPU
+python3 bench/s1292/best_pass.py bench/results/s1292/<host> <scratch>/pass1/<host> <scratch>/pass2/<host>
+```
+
+PplBench runs with `--bos auto`: llama-perplexity starts each window with BOS where the vocabulary adds one, and without it Gemma's PPL
+is ~4x higher. On a host without `/usr/local/cuda`, the vLLM runs take nvcc from the venv's `nvidia/cu13` wheel (see `s1251_matrix.sh`).
+Without nvcc, FlashInfer's JIT modules fail to build, and vLLM fails on the NVFP4 checkpoints or picks other kernels.
+
+Results without a matching quality check don't count as a comparison (§364: PPL against llama-perplexity). This matters most
+for the new formats here: `w4a16`, `nvfp4-gguf` and the FP8 Gemma.

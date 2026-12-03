@@ -89,11 +89,18 @@ internal sealed class BenchmarkRunner
         PrintSegmentStatistics();
 
         ResetProfiles();
+        _session.Compiled.TakeSegmentTimings();
         double firstPrefillSeconds = TimeSeconds(() => _session.Process(_promptTokens));
         PrintProfiles($"prefill T={_promptTokens.Length}");
 
         ResetProfiles();
         var prefillSeconds = MeasurePrefills(firstPrefillSeconds, cancellationToken);
+        if (_session.Compiled.TakeSegmentTimings() is { } prefillTimings)
+        {
+            // Per prompt pass (up to MaxBatchTokens rows each, #1296): host time per run against the device's time shows whether the wall
+            // time between passes goes to the host (inputs, submission, read-back) or to the GPU.
+            _log.WriteLine($"--- prefill host time per segment (passes of up to {_session.MaxBatchTokens} rows)\n{prefillTimings}");
+        }
 
         if (_diskExperts is not null)
         {
@@ -113,7 +120,25 @@ internal sealed class BenchmarkRunner
             _log.WriteLine($"--- decode host time per segment\n{timings}");
         }
 
+        PrintDeviceMemory();
         return FormatSummary(prefillSeconds, decode);
+    }
+
+    /// <summary>
+    /// What every device of the session holds after the run against the placement's weights and state (#1297): the difference is the
+    /// activation arena, segment I/O and driver allocations the device reserve has to cover.
+    /// </summary>
+    private void PrintDeviceMemory()
+    {
+        var plan = _session.Compiled.Plan;
+        for (int s = 0; s < plan.Slots.Count; s++)
+        {
+            var device = plan.Slots[s].Device;
+            var memory = device.GetMemoryInfo();
+            long planned = plan.BytesPerSlot.GetValueOrDefault(s);
+            _log.WriteLine($"device memory, slot {s} {device.Info.Name}: holds {memory.Usage >> 20} MiB of {memory.Budget >> 20} MiB "
+                + $"(weights+state {planned >> 20} MiB, beyond {(memory.Usage - planned) >> 20} MiB; {memory})");
+        }
     }
 
     /// <summary>
