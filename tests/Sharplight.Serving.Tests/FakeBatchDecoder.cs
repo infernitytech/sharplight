@@ -256,13 +256,15 @@ internal sealed class FakeBatchDecoder : IBatchDecoder, ISimulatedStepTime
         }
     }
 
-    public void KeepKvWindow(int slot, int from, int to)
+    public void KeepKvWindow(int slot, int from, int to, bool firm)
     {
         if (_kv is { CachesBlocks: true })
         {
-            _kv.KeepWindow(slot, from, Math.Min(to, _ctx[slot].Count));
+            _kv.KeepWindow(slot, from, Math.Min(to, _ctx[slot].Count), firm);
         }
     }
+
+    public void LoosenKeptKvWindows() => _kv?.LoosenWindows();
 
     public void DropPublishedKv() => _kv?.DropPublished();
 

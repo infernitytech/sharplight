@@ -400,9 +400,12 @@ internal sealed class KvBlockCache
 
     /// <summary>
     /// Keeps the window blocks a continuation of the slot at a block boundary in [<paramref name="from"/>, <paramref name="to"/>] reads cached
-    /// longest (<see cref="KvWindowBlocks.Keep"/>; no-op without window-sized caches).
+    /// long, <paramref name="firm"/>: longest (<see cref="KvWindowBlocks.Keep"/>; no-op without window-sized caches).
     /// </summary>
-    public void KeepWindow(int slot, long from, long to) => _window?.Keep(slot, from, to);
+    public void KeepWindow(int slot, long from, long to, bool firm = true) => _window?.Keep(slot, from, to, firm);
+
+    /// <summary>Turns the firm marks of the cached window blocks into plain ones (<see cref="KvBlockPool.Loosen"/>; no-op without window-sized caches).</summary>
+    public void LoosenWindows() => _window?.Loosen();
 
     /// <summary>Forgets all published content: no block is found by its hash any more and no state snapshot is restored.</summary>
     public void DropPublished()

@@ -165,6 +165,42 @@ public class PocketTtsCloningTests
         }
     }
 
+    /// <summary>
+    /// english_2026-01's config pads short inputs (<c>pad_with_spaces_for_short_inputs</c>, #1246): fewer than 5 words get 8 leading spaces, as the package's
+    /// <c>prepare_text_prompt</c> with that config gives (outputs of pocket-tts 4.0.1).
+    /// </summary>
+    [Fact]
+    public void Short_text_is_padded_as_the_variant_config_says()
+    {
+        TtsModels.Require(Path.Combine(TtsModels.PocketTtsCloning, "model.safetensors"));
+        using var model = TtsModels.Load(TtsModels.Open(false), TtsModels.PocketTtsCloning);
+        using var synthesizer = (PocketTtsSynthesizer)TtsModels.Synthesizer(model);
+        var text = synthesizer.Text;
+        Assert.Equal(("        Hello there.", 3), text.Prepare("hello there"));
+        Assert.Equal(("        It's done.", 3), text.Prepare("it’s done,"));
+        Assert.Equal(("        One two three four.", 3), text.Prepare("one two three four"));
+        Assert.Equal(("One two three four five.", 1), text.Prepare("one two three four five"));
+    }
+
+    /// <summary>The per-variant settings of the package's configs override the language's (#1246); unknown variants fall back to the language prefix.</summary>
+    [Theory]
+    [InlineData("english", false, -4f, 2)]
+    [InlineData("english_2026-10", false, -4f, 2)]
+    [InlineData("english_2026-01", true, -4f, 2)]
+    [InlineData("english_7m_refl_2026-10", false, -1f, 4)]
+    [InlineData("english_2m_2026-10", false, -1f, 4)]
+    [InlineData("german_24l", false, -4f, 14)]
+    public void Variant_settings_override_the_language(string variant, bool padShort, float eosThreshold, int replacements)
+    {
+        var metadata = new Dictionary<string, object>(StringComparer.Ordinal);
+        PocketTtsLanguages.AddTo(metadata, variant);
+        Assert.Equal(padShort, metadata["pockettts.text.pad_short"]);
+        Assert.Equal(eosThreshold, metadata["pockettts.eos_threshold"]);
+        Assert.Equal(0.3f, metadata["pockettts.sampling.temperature"]);
+        Assert.Equal(replacements, PocketTtsTextOptions.ParseReplacements((string)metadata["pockettts.text.replace"]).Count);
+        Assert.Equal(variant, metadata["pockettts.language"]);
+    }
+
     /// <summary>end_on_pause: the trailing quiet frames are cut, the last 20 ms fade out, 80 ms of zeros follow; a prompt shorter than one frame stays as it is.</summary>
     [Fact]
     public void End_on_pause_follows_the_reference()

@@ -1299,6 +1299,8 @@ public sealed class InferenceEngine : IDisposable
 
             if (KeepsWindows && !seq.Request.BypassPrefixCache)
             {
+                // The windows earlier requests kept firmly rank below this prompt's from now on (its context released them above).
+                _decoder.LoosenKeptKvWindows();
                 WantWindows(seq, sharedBlocks, keep);
             }
         }
@@ -1312,6 +1314,9 @@ public sealed class InferenceEngine : IDisposable
     /// reuses or attached (<paramref name="keep"/> tokens), and at the prompt's end (its last two full blocks: a conversation's next turn
     /// diverges a few tokens before it, see <see cref="WantSnapshots"/>) are kept cached longest once the slot gets there, so later prompts
     /// with those prefixes still attach them after this sequence's context went on beyond its window (#714: one slot, a shared system prompt).
+    /// The window blocks of every other block boundary of the prompt are kept too, below those (and the windows earlier requests kept,
+    /// <see cref="IBatchDecoder.LoosenKeptKvWindows"/>) but above the reply's: a later prompt that branches inside this one (the same request
+    /// without a schema hint, an edited message) attaches the longest prefix whose window survived instead of nothing (#1259).
     /// </summary>
     private void WantWindows(EngineSequence seq, int shared, int keep)
     {
@@ -1334,22 +1339,46 @@ public sealed class InferenceEngine : IDisposable
         }
 
         seq.WindowKeeps = keeps.Count > 0 ? keeps : null;
+        seq.PromptWindowsKept = 0;
     }
 
-    /// <summary>Marks the window blocks of the slot's sequence's <see cref="EngineSequence.WindowKeeps"/> that its context has reached.</summary>
+    /// <summary>
+    /// Marks the window blocks of the slot's sequence's <see cref="EngineSequence.WindowKeeps"/> that its context has reached, and those of the
+    /// prompt's block boundaries it has reached (<see cref="EngineSequence.PromptWindowsKept"/>; every step, before the window leaves them).
+    /// </summary>
     private void KeepWindows(EngineSlot slot)
     {
-        if (slot.Active is not { WindowKeeps: { } keeps } seq)
+        if (slot.Active is not { } seq || (seq.WindowKeeps is null && seq.PromptWindowsKept < 0))
         {
             return;
         }
 
         int length = Math.Min(slot.Tokens.Count, _decoder.Length(slot.Index));
+        if (seq.PromptWindowsKept >= 0)
+        {
+            int to = Math.Min(length, seq.Prompt.Length);
+            if (to > seq.PromptWindowsKept)
+            {
+                _decoder.KeepKvWindow(slot.Index, seq.PromptWindowsKept, to, firm: false);
+                seq.PromptWindowsKept = to;
+            }
+
+            if (to == seq.Prompt.Length)
+            {
+                seq.PromptWindowsKept = -1;
+            }
+        }
+
+        if (seq.WindowKeeps is not { } keeps)
+        {
+            return;
+        }
+
         for (int i = keeps.Count - 1; i >= 0; i--)
         {
             if (keeps[i].To <= length)
             {
-                _decoder.KeepKvWindow(slot.Index, keeps[i].From, keeps[i].To);
+                _decoder.KeepKvWindow(slot.Index, keeps[i].From, keeps[i].To, firm: true);
                 keeps.RemoveAt(i);
             }
         }

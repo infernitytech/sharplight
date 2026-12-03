@@ -16,6 +16,16 @@ Prefix cache on models with recurrent state (#1266, docs/kv-cache.md 2.6): a lon
   prompt-end snapshot a chunk takes (an in-step one plus one at the cut chunk's end), only where the cost model says the extra pass pays
   (weighted by how often branch snapshots were restored), and are speculative: they never push out a wanted snapshot.
 
+Prefix cache on sliding-window models (#1259): a prompt that branches inside an earlier prompt (the same request without a schema hint,
+  an edited message) attaches the shared part after a reply longer than the window, instead of recomputing the whole prompt. The window
+  blocks of every block boundary of a prompt now stay cached below its prompt end and shared prefix (and above the reply's), and the windows
+  earlier requests kept firmly rank below those of the prompts admitted later, so a request's own branch points outlast older conversations'
+  prompt ends in a one-slot pool (Gemma 4 12B on Metal: 0 cached tokens after a 269-token reply).
+
+Pocket TTS per-variant settings (#1246): the importers take the settings of the package's variant configs (pocket-tts 4.0.1) by the full folder / GGUF variant
+  name, falling back to the language: english_2026-01 pads inputs under 5 words with 8 spaces (`pockettts.text.pad_short`), the 18m / 7m / 2m English models
+  (and their REFL versions) end speech at threshold -1 instead of -4 and also replace en / em dashes by commas.
+
 Fit plans on unified memory (#1263): `FitPlanner` counts the GPU's stable budget (Metal: the working set less this process's use,
   `DeviceMemoryInfo.StableAvailable` → `DeviceMemory.StableFreeBytes` / `PlanningFreeBytes`) instead of the host's free pages of the moment,
   so a model that fits the working set no longer flips between `Fits`, `NeedsOffload` and `DoesNotFit` (16 GB Macs). Needing reclaimed

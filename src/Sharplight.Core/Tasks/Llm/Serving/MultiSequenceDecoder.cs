@@ -722,14 +722,17 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
     }
 
     /// <inheritdoc/>
-    public void KeepKvWindow(int slot, int from, int to)
+    public void KeepKvWindow(int slot, int from, int to, bool firm)
     {
         Check(slot);
         if (_pool is { CachesBlocks: true })
         {
-            _pool.KeepWindow(slot, from, Math.Min(to, _length[slot]));
+            _pool.KeepWindow(slot, from, Math.Min(to, _length[slot]), firm);
         }
     }
+
+    /// <inheritdoc/>
+    public void LoosenKeptKvWindows() => _pool?.LoosenWindows();
 
     /// <inheritdoc/>
     public bool SaveKvStateSnapshot(int slot, UInt128 hash, bool speculative = false)
