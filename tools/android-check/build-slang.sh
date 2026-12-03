@@ -6,6 +6,7 @@
 #   OUT/linux-bionic-arm64/libslang-compiler.so   (and linux-bionic-x64 for emulators / Chromebooks)
 #   OUT/linux-bionic-*/symbols/*.dwarf                                   split debug information, not needed at run time
 #   OUT/LICENSE-slang.txt, OUT/BUILD-INFO.txt                           Slang's license (Apache-2.0 WITH LLVM-exception), the build's tag and flags
+#   OUT/include/                                                         Slang's headers of the tag (to build tools/android-check/slang-smoke.cpp)
 #
 #   tools/android-check/build-slang.sh [work dir (~/scratch/slang-android)] [out dir (WORK/out)] [ABIs (arm64-v8a x86_64)]
 #   SLANG_VERSION=2026.22   default: SlangShaderSharp's version in Directory.Packages.props (the bindings and the library must match)
@@ -111,6 +112,7 @@ for abi in "${abis[@]}"; do
 done
 
 cp "$src/LICENSE" "$out/LICENSE-slang.txt"
+rm -rf "$out/include" && cp -r "$src/include" "$out/include"
 {
     echo "Slang v$version ($(git -C "$src" rev-parse HEAD)), https://github.com/shader-slang/slang"
     echo "Built by sharplight tools/android-check/build-slang.sh with $(sed -n 's/^Pkg.Revision *= *//p' "$ANDROID_NDK_HOME/source.properties" | sed 's/^/NDK /'), API $api, ABIs ${abis[*]}"

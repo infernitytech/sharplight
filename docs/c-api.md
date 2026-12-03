@@ -50,7 +50,7 @@ Every runtime is built, packaged and tested on its own runner by `.github/workfl
 | `osx-arm64` | macos-15 | Metal, CPU (no MoltenVK, #661) | Metal, CPU; signed with the hardened runtime, no `allow-jit` |
 | `win-x64` | windows-latest | Vulkan, CPU | CPU |
 | `win-arm64` | windows-11-arm | Vulkan, CPU | CPU |
-| `linux-bionic-arm64` | ubuntu-24.04 (NDK), checked on ubuntu-24.04-arm | CPU (the library alone, no Slang) | CPU, in Android's user space (termux-docker) |
+| `linux-bionic-arm64` | ubuntu-24.04 (NDK), checked on ubuntu-24.04-arm | CPU (the library alone, no Slang; opt-in Slang below) | CPU, in Android's user space (termux-docker) |
 | `linux-bionic-x64` | ubuntu-24.04 (NDK) | CPU (x86-64-v2, no Slang) | CPU, in Android's user space (termux-docker) |
 
 The Android rows (#708, [android.md](android.md) "Build") come from `.github/workflows/android.yml`, which c-api.yml calls as its
@@ -58,7 +58,8 @@ The Android rows (#708, [android.md](android.md) "Build") come from `.github/wor
 in android.yml's own runs) so that only packages that passed their checks ship (#799). `linux-bionic-x64` ships too: emulators, Chromebooks
 (ARC / ARCVM) and other x86_64 Android devices. Without Slang, Vulkan there runs only models precompiled with
 `sharplight-convert precompile x.slm --profile vulkan:android-*` and fails other loads with a message saying so ([android.md](android.md)
-"Vulkan kernels on the device", #798).
+"Vulkan kernels on the device", #798). Slang built for Android ships separately and opt-in (#1114, below), so the default Android packages
+stay the library alone.
 
 The Linux builds link against an older sysroot than the runner's (below, #697). Each build is shipped two ways, with the same files:
 
@@ -79,6 +80,22 @@ The Linux builds link against an older sysroot than the runner's (below, #697). 
   (`prerelease.yml`). It is skipped when nuget.org has that version already, and fails above nuget.org's 250 MB limit.
   Without the Android folders such an app would have received linux-arm64's glibc library and Slang, which cannot load there. An Android app
   normally uses the managed packages instead (android.md "Build"); the C API in an APK is for apps whose code calls C (JNI, Rust, Flutter FFI).
+- **Opt-in: Slang built for Android** (#849, #1114, [android.md](android.md) "Shipping the Android Slang"), so the Vulkan provider can
+  compile kernels on the device (GGUF / ONNX on the phone's GPU without a precompile step). ~26 MB (arm64) / ~30 MB (x64) per ABI, so it is
+  not in the default packages:
+  - release assets `sharplight-c-<version>-linux-bionic-arm64-slang.tar.gz` / `-linux-bionic-x64-slang.tar.gz` (`lib/libslang-compiler.so`,
+    `BUILD-INFO.txt`, `licenses/`, `THIRD-PARTY-NOTICES.md`; `packaging/c-api/package-slang-android.sh`): copy `lib/libslang-compiler.so`
+    next to `libSharplight.Native.so`;
+  - NuGet package `Sharplight.Native.KernelCompiler.Android` (`runtimes/linux-bionic-arm64/native/libslang-compiler.so` and `-x64`, same
+    feeds and versions as `Sharplight.Native`): NuGet unions native assets across packages, so it puts the file next to
+    `Sharplight.Native`'s library. A .NET for Android app of the managed packages references it next to Sharplight.Vulkan (Sharplight.Shaders
+    drops SlangShaderSharp's glibc libraries from `android-*` builds).
+
+  Built by android.yml's `slang` job (`tools/android-check/build-slang.sh`, NDK r28, API 28, cached by Slang version, NDK revision and
+  script) and checked there: the container jobs compare its SPIR-V with the desktop Slang's on a sample of the Android profiles' kernels.
+  The `nuget` job packs the package from the archives (`pack-nuget.sh`; `CAPI_REQUIRE_SLANG_ANDROID=false` makes it optional, as for the
+  nightly repack of runs that predate it). Needs Android 9 (API 28, Slang calls `posix_spawn`); on older devices it does not load and the
+  provider runs precompiled kernels only.
 
 `packaging/c-api/package.sh` builds a package from a publish folder and fails when the publish has a file it does not list (a new native
 dependency is added there on purpose), when MoltenVK comes along, when a binary is not built for the runtime's architecture, when a Linux

@@ -28,7 +28,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   GGUF (the C API smoke model) is no chat model (repeats ChatML prompts, in llama.cpp too): chat samples use unsloth's file.
   Vulkan mobile (#710, docs/android.md "Vulkan mobile profiles"): `vulkan:android-*` known profiles (`VulkanMobileProfiles`), `AndroidProfileTests`
   checks every kernel's SPIR-V against them without a device; no Slang in the Android packages (#798; an NDK build of Slang is opt-in, #849: `tools/android-check/build-slang.sh`, API 28, `libslang-compiler.so` only,
-  `SLANG_BIONIC_DIR` for package.sh, same SPIR-V as the desktop by `slang-compare.sh`): `KernelCompiler.IsAvailable` false → only stored kernels
+  `SLANG_BIONIC_DIR` for package.sh, same SPIR-V as the desktop by `slang-compare.sh`; CI-built, cached and shipped opt-in since #1114: android.yml
+  `slang` job, `-slang` release archives, NuGet `Sharplight.Native.KernelCompiler.Android`; Sharplight.Shaders' buildTransitive targets drop
+  SlangShaderSharp's glibc libraries from `android-*` builds): `KernelCompiler.IsAvailable` false → only stored kernels
   run, others fail with `KernelCompilerUnavailableException` naming `--profile vulkan:android-*` (`SHARPLIGHT_KERNEL_COMPILER=off` emulates it;
   checked end to end on lavapipe, CLI and C API, #848: kernels depend on `--ctx` / `--slots`, so precompile with the load's sizes; repeated
   `precompile` runs merge their code-tier sets, so one package can hold several sizes, #857; the CLI tools print the
