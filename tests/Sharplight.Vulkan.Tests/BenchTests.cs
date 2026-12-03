@@ -743,23 +743,24 @@ public sealed class BenchTests
             m.Run(p);
             var (data, report) = ProfileRuns(m.Segments[0], () => m.Run(p), 20);
             string Us(string kernel) => string.Join(" / ", data.Where(e => e.Key.Contains(kernel, StringComparison.Ordinal)).Select(e => $"{e.Value.MinMs * 1e3:F1}"));
-            Console.WriteLine($"BENCH delta_chunk {TestSwitches.Provider} parts={(reduced ? 1 : 2)} T={rows}: state {Us("delta_chunk_state")} us, "
+            Console.WriteLine($"BENCH delta_chunk {TestSwitches.Provider} parts={(reduced ? 1 : 2)} T={rows}: state {Us("delta_chunk_state")}{Us("delta_chunk_rows")} us, "
                 + $"prep {Us("delta_chunk_prep")} us, qk {Us("delta_chunk_qk")} us\n{report}");
         }
     }
 
     /// <summary>
     /// <see cref="ChunkedDeltaRule"/> on multi-sequence batches (#1108): prompts of 256 / 512 / 2048 rows, 8 / 4 / 1 of them per step
-    /// (2,048 rows; the serving benchmark's prompt step is 8 x 256), each from a fresh state.
+    /// (2,048 rows; the serving benchmark's prompt step is 8 x 256), each from a fresh state. 4 key / 16 value heads size the grids of a smaller
+    /// model, where the state pass's form changes with the batch (#1116, <c>DeltaChunkRowsWarps</c>).
     /// </summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void ChunkedDeltaRuleMultiSequence(bool reduced)
+    [InlineData(false, 16, 48)]
+    [InlineData(true, 16, 48)]
+    [InlineData(false, 4, 16)]
+    [InlineData(true, 4, 16)]
+    public void ChunkedDeltaRuleMultiSequence(bool reduced, int hk, int hv)
     {
         RequireBenchVulkanOrCuda();
-        const int hk = 16;
-        const int hv = 48;
         const int dk = 128;
         const int dv = 128;
         const int rows = 2048;
@@ -819,7 +820,7 @@ public sealed class BenchTests
             m.Run(p);
             var (data, report) = ProfileRuns(m.Segments[0], () => m.Run(p), 20);
             string Us(string kernel) => string.Join(" / ", data.Where(e => e.Key.Contains(kernel, StringComparison.Ordinal)).Select(e => $"{e.Value.MinMs * 1e3:F1}"));
-            Console.WriteLine($"BENCH delta_chunk {TestSwitches.Provider} parts={(reduced ? 1 : 2)} {runs} x {runRows}: state {Us("delta_chunk_state")} us, "
+            Console.WriteLine($"BENCH delta_chunk {TestSwitches.Provider} parts={(reduced ? 1 : 2)} heads={hv} {runs} x {runRows}: state {Us("delta_chunk_state")}{Us("delta_chunk_rows")} us, "
                 + $"prep {Us("delta_chunk_prep")} us, qk {Us("delta_chunk_qk")} us\n{report}");
         }
     }
