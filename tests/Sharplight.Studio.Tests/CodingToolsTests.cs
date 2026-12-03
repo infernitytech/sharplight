@@ -161,7 +161,7 @@ public sealed class CodingToolsTests : IDisposable
         Assert.Contains("model_provider = \"sharplight-studio\"", text, StringComparison.Ordinal);
         Assert.Contains("[model_providers.sharplight-studio]", text, StringComparison.Ordinal);
         Assert.Contains("base_url = \"http://127.0.0.1:8080/v1\"", text, StringComparison.Ordinal);
-        Assert.Contains("wire_api = \"chat\"", text, StringComparison.Ordinal);
+        Assert.Contains("wire_api = \"responses\"", text, StringComparison.Ordinal);
         Assert.Contains("\"Authorization\" = \"Bearer sk-studio\"", text, StringComparison.Ordinal);
         Assert.Contains("model = \"gpt-5.5-mini\"", text, StringComparison.Ordinal);
         // The top-level keys stay before the first table.

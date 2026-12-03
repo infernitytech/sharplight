@@ -6,8 +6,8 @@ namespace Sharplight.Studio.Services.Server;
 /// <summary>Which HTTP endpoints serve the models of each kind (what the embedded server maps over the runtime's host).</summary>
 internal static class ServedEndpoints
 {
-    /// <summary>Chat and completion endpoints of the OpenAI API.</summary>
-    public static IReadOnlyList<string> OpenAiText { get; } = ["/v1/chat/completions", "/v1/completions"];
+    /// <summary>Chat, Responses and completion endpoints of the OpenAI API.</summary>
+    public static IReadOnlyList<string> OpenAiText { get; } = ["/v1/chat/completions", "/v1/responses", "/v1/completions"];
 
     /// <summary>Messages endpoints of the Anthropic API.</summary>
     public static IReadOnlyList<string> AnthropicText { get; } = ["/v1/messages", "/v1/messages/count_tokens"];
