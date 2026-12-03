@@ -12,7 +12,7 @@ public sealed record ImageGenerationRequest
     public string? NegativePrompt { get; init; }
 
     /// <summary>An input image for image-to-image generation, or <see langword="null"/> for text-to-image.</summary>
-    public ImageInput? Image { get; init; }
+    public RgbImage? Image { get; init; }
 
     /// <summary>
     /// For image-to-image: how much of <see cref="Image"/> is replaced, in [0, 1] (1 = ignore the input entirely), or <see langword="null"/> for
@@ -28,14 +28,14 @@ public sealed record ImageGenerationRequest
     /// thresholded at half intensity per latent pixel), or <see langword="null"/> to regenerate the whole image. Requires
     /// <see cref="Image"/>.
     /// </summary>
-    public ImageInput? Mask { get; init; }
+    public RgbImage? Mask { get; init; }
 
     /// <summary>
     /// For editing models (<see cref="ImageGenerationCapabilities.MaxReferenceImages"/>; FLUX.1 Kontext, FLUX.2): the images the prompt
     /// describes changes to (the instruction), resized to the output size; the output size defaults to the first one's. <see langword="null"/>
     /// or empty for text-to-image.
     /// </summary>
-    public IReadOnlyList<ImageInput>? ReferenceImages { get; init; }
+    public IReadOnlyList<RgbImage>? ReferenceImages { get; init; }
 
     /// <summary>
     /// For models with ControlNets (<see cref="ImageGenerationCapabilities.SupportsControl"/>): the control conditions, each a control image (a

@@ -32,7 +32,7 @@ internal sealed class FakeVision : IImageClassifier, IImageEmbedder, IObjectDete
         new(2, "cup", 0.21f, new BoundingBox(1, 1, 12, 12)),
     ];
 
-    public Task<ImageClassificationResult> ClassifyAsync(ImageInput image, ImageClassificationOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<ImageClassificationResult> ClassifyAsync(RgbImage image, ImageClassificationOptions? options = null, CancellationToken cancellationToken = default)
     {
         Options.Add(options);
         SlowWork.Block(StepWork, cancellationToken);
@@ -40,7 +40,7 @@ internal sealed class FakeVision : IImageClassifier, IImageEmbedder, IObjectDete
         return Task.FromResult(new ImageClassificationResult([new(0, "tabby cat", 0.71f, 2f), new(1, "tiger cat", 0.2f, 1f), new(2, "Egyptian cat", 0.09f, 0f)]));
     }
 
-    public Task<ImageEmbeddingResult> EmbedImageAsync(ImageInput image, ImageEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<ImageEmbeddingResult> EmbedImageAsync(RgbImage image, ImageEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
     {
         Options.Add(options);
         return Task.FromResult(new ImageEmbeddingResult(Enumerable.Range(0, Dimensions).Select(i => i / 10f).ToArray()));
@@ -49,7 +49,7 @@ internal sealed class FakeVision : IImageClassifier, IImageEmbedder, IObjectDete
     public Task<ImageEmbeddingResult> EmbedTextAsync(string text, ImageEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
         => Task.FromResult(new ImageEmbeddingResult(new float[Dimensions]));
 
-    public Task<ImageClassificationResult> ClassifyZeroShotAsync(ImageInput image, IReadOnlyList<string> candidates, ImageClassificationOptions? options = null,
+    public Task<ImageClassificationResult> ClassifyZeroShotAsync(RgbImage image, IReadOnlyList<string> candidates, ImageClassificationOptions? options = null,
         CancellationToken cancellationToken = default)
     {
         Options.Add(options);
@@ -63,7 +63,7 @@ internal sealed class FakeVision : IImageClassifier, IImageEmbedder, IObjectDete
     /// <summary>Whether detection answers like a Mask2Former model (instance segmentation: each object with a mask filling its box).</summary>
     public bool InstanceMasks { get; set; }
 
-    public Task<ObjectDetectionResult> DetectAsync(ImageInput image, ObjectDetectionOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<ObjectDetectionResult> DetectAsync(RgbImage image, ObjectDetectionOptions? options = null, CancellationToken cancellationToken = default)
     {
         Options.Add(options);
         float threshold = options?.ScoreThreshold ?? 0.5f;
@@ -75,7 +75,7 @@ internal sealed class FakeVision : IImageClassifier, IImageEmbedder, IObjectDete
 
     IReadOnlyList<string> ISemanticSegmenter.ClassNames => ["sky", "road"];
 
-    public Task<SemanticSegmentationResult> SegmentAsync(ImageInput image, SemanticSegmentationOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<SemanticSegmentationResult> SegmentAsync(RgbImage image, SemanticSegmentationOptions? options = null, CancellationToken cancellationToken = default)
     {
         Options.Add(options);
         var labels = new int[image.Width * image.Height];
@@ -91,7 +91,7 @@ internal sealed class FakeVision : IImageClassifier, IImageEmbedder, IObjectDete
     }
 
     /// <summary>Instance segmentation: the detection's objects above the threshold, each with a mask filling its box.</summary>
-    private ObjectDetectionResult Instances(ImageInput image, float threshold)
+    private ObjectDetectionResult Instances(RgbImage image, float threshold)
     {
         return new ObjectDetectionResult([.. Objects.Where(item => item.Score >= threshold).Select(item =>
         {
@@ -109,7 +109,7 @@ internal sealed class FakeVision : IImageClassifier, IImageEmbedder, IObjectDete
     }
 
     /// <summary>Panoptic segmentation: segment 1 "sky" on the left half, segment 2 "road" on the right half.</summary>
-    public Task<PanopticSegmentationResult> SegmentPanopticAsync(ImageInput image, PanopticSegmentationOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<PanopticSegmentationResult> SegmentPanopticAsync(RgbImage image, PanopticSegmentationOptions? options = null, CancellationToken cancellationToken = default)
     {
         Options.Add(options);
         var ids = new int[image.Width * image.Height];
@@ -123,7 +123,7 @@ internal sealed class FakeVision : IImageClassifier, IImageEmbedder, IObjectDete
             [new PanopticSegment(1, 0, "sky", 0.9f, false, half), new PanopticSegment(2, 1, "road", 0.8f, false, ids.Length - half)], ["sky", "road"]));
     }
 
-    public Task<DepthMap> EstimateAsync(ImageInput image, DepthEstimationOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<DepthMap> EstimateAsync(RgbImage image, DepthEstimationOptions? options = null, CancellationToken cancellationToken = default)
     {
         Options.Add(options);
         var values = new float[image.Width * image.Height];
@@ -149,7 +149,7 @@ internal sealed class FakeVision : IImageClassifier, IImageEmbedder, IObjectDete
 
     public int Scale => 2;
 
-    public Task<SegmentationImage> EncodeImageAsync(ImageInput image, CancellationToken cancellationToken = default)
+    public Task<SegmentationImage> EncodeImageAsync(RgbImage image, CancellationToken cancellationToken = default)
     {
         Encodings++;
         return Task.FromResult(NewSegmentationImage(image));
@@ -176,7 +176,7 @@ internal sealed class FakeVision : IImageClassifier, IImageEmbedder, IObjectDete
         return Task.FromResult(new ImageSegmentationResult([Mask(image.Width / 2, 0.95f), Mask(image.Width / 4, 0.8f), Mask(image.Width, 0.6f)], 4f));
     }
 
-    public Task<TextRecognitionResult> RecognizeAsync(ImageInput image, TextRecognitionOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<TextRecognitionResult> RecognizeAsync(RgbImage image, TextRecognitionOptions? options = null, CancellationToken cancellationToken = default)
     {
         Options.Add(options);
         SlowWork.Block(StepWork, cancellationToken);
@@ -184,7 +184,7 @@ internal sealed class FakeVision : IImageClassifier, IImageEmbedder, IObjectDete
         return Task.FromResult(new TextRecognitionResult(Text, [new TextRegion(Text, null)]));
     }
 
-    public Task<ImageInput> UpscaleAsync(ImageInput image, ImageUpscalingOptions? options = null, IProgress<double>? progress = null,
+    public Task<RgbImage> UpscaleAsync(RgbImage image, ImageUpscalingOptions? options = null, IProgress<double>? progress = null,
         CancellationToken cancellationToken = default)
     {
         Options.Add(options);
@@ -193,7 +193,7 @@ internal sealed class FakeVision : IImageClassifier, IImageEmbedder, IObjectDete
         progress?.Report(1);
         var rgb = new byte[3 * image.Width * Scale * image.Height * Scale];
         Array.Fill(rgb, (byte)200);
-        return Task.FromResult(new ImageInput(image.Width * Scale, image.Height * Scale, rgb));
+        return Task.FromResult(new RgbImage(image.Width * Scale, image.Height * Scale, rgb));
     }
 
     public object? GetService(Type serviceType, object? serviceKey = null) => null;
@@ -203,7 +203,7 @@ internal sealed class FakeVision : IImageClassifier, IImageEmbedder, IObjectDete
     }
 
     // SegmentationImage has no public constructor (only a segmenter makes them): the fake builds one through its internal one.
-    private SegmentationImage NewSegmentationImage(ImageInput image)
+    private SegmentationImage NewSegmentationImage(RgbImage image)
         => (SegmentationImage)Activator.CreateInstance(typeof(SegmentationImage), System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, null,
             [this, image.Width, image.Height, Array.Empty<float>(), Array.Empty<float>(), Array.Empty<float>()], null)!;
 }

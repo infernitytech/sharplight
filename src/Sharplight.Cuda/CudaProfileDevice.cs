@@ -104,7 +104,7 @@ internal sealed class CudaProfileDevice : IComputeDevice
             Console.Error.WriteLine($"[load] kernels segment {segment.Index}: waited {stopwatch.ElapsedMilliseconds} ms for {kernels.Count} kernels; slang {SlangCompiler.Statistics}");
         }
 
-        return new CompileOnlySegment(segment, program.Launches.Count);
+        return new CompileOnlySegment(segment, program);
     }
 
     public DeviceProfile CreateProfile() => Profile;

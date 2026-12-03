@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
@@ -154,7 +153,7 @@ public sealed class TinySd3Tests
         };
         var request = new ImageGenerationRequest { Prompt = index.GetProperty("prompt").GetString()! };
         var result = await generator.GenerateAsync(request, options, TestContext.Current.CancellationToken);
-        var expected = PlanarImage.FromPlanar(Tensor(variant, source == "gguf" ? "q8_image" : "image"), width, height, 0f, 1f);
+        var expected = RgbImage.FromPlanar(Tensor(variant, source == "gguf" ? "q8_image" : "image"), width, height, 0f, 1f);
         double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
         Assert.True(psnr > 40, $"{variant} from {source} on {device}: PSNR {psnr:F1} dB");
     }
@@ -188,7 +187,7 @@ public sealed class TinySd3Tests
             };
             var result = await generator.GenerateAsync(new ImageGenerationRequest { Prompt = index.GetProperty("prompt").GetString()! }, options,
                 TestContext.Current.CancellationToken);
-            double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), PlanarImage.FromPlanar(Tensor("sd35", "q8_image"), width, height, 0f, 1f).Rgb.AsArray());
+            double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), RgbImage.FromPlanar(Tensor("sd35", "q8_image"), width, height, 0f, 1f).Rgb.AsArray());
             Assert.True(psnr > 40, $"package: PSNR {psnr:F1} dB");
         }
         finally

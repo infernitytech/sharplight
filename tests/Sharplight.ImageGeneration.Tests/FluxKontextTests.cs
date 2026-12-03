@@ -77,14 +77,14 @@ public sealed class FluxKontextTests
             GuidanceScale = index.GetProperty("guidance_scale").GetSingle(),
             InitialNoise = Tensor($"noise_{size}"),
         };
-        var input = PlanarImage.FromPlanar(Tensor("edit_input"), size, size, 0f, 1f);
+        var input = RgbImage.FromPlanar(Tensor("edit_input"), size, size, 0f, 1f);
         var request = new ImageGenerationRequest { Prompt = index.GetProperty("prompt").GetString()!, ReferenceImages = [input] };
         var result = await generator.GenerateAsync(request, options, TestContext.Current.CancellationToken);
         double first = stopwatch.Elapsed.TotalSeconds;
         stopwatch.Restart();
         result = await generator.GenerateAsync(request, options, TestContext.Current.CancellationToken);
         double second = stopwatch.Elapsed.TotalSeconds;
-        var expected = PlanarImage.FromPlanar(Tensor($"image_{size}"), size, size, 0f, 1f);
+        var expected = RgbImage.FromPlanar(Tensor($"image_{size}"), size, size, 0f, 1f);
         string output = Environment.GetEnvironmentVariable("SHARPLIGHT_SD_TEST_OUTPUT") ?? "";
         if (output.Length > 0)
         {

@@ -24,7 +24,7 @@ public sealed class TinyFluxControlNetKindsTests
 
     private static float[] Tensor(string folder, string name) => Env.ReadFloats(Path.Combine(folder, "reference", name + ".f32"));
 
-    private static ImageInput Control(string folder, string name = "control") => PngCodec.Read(Path.Combine(folder, "reference", name + ".png"));
+    private static RgbImage Control(string folder, string name = "control") => PngCodec.Read(Path.Combine(folder, "reference", name + ".png"));
 
     public static TheoryData<string, string> Runs()
     {
@@ -94,8 +94,8 @@ public sealed class TinyFluxControlNetKindsTests
         }, TestContext.Current.CancellationToken);
         Assert.Equal(width, result.Images[0].Width);
         Assert.Equal(height, result.Images[0].Height);
-        var reference = PlanarImage.FromPlanar(Tensor(folder, expected), width, height, 0f, 1f);
-        var uncontrolled = PlanarImage.FromPlanar(Tensor(folder, "image_base"), width, height, 0f, 1f);
+        var reference = RgbImage.FromPlanar(Tensor(folder, expected), width, height, 0f, 1f);
+        var uncontrolled = RgbImage.FromPlanar(Tensor(folder, "image_base"), width, height, 0f, 1f);
         double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), reference.Rgb.AsArray());
         double fromBase = Env.Psnr(result.Images[0].Rgb.AsArray(), uncontrolled.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"{label}: {psnr:F1} dB from diffusers, {fromBase:F1} dB from the image without control");

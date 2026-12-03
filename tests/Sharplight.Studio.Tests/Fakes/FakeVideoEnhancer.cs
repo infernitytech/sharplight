@@ -38,7 +38,7 @@ internal sealed class FakeVideoEnhancer : IVideoEnhancer
         int height = options.Height ?? (int)(input.Height * (options.Scale ?? Defaults.Scale));
         int perBatch = options.FramesPerBatch is > 0 and var frames ? frames : request.Frames.Count;
         int batches = (request.Frames.Count + perBatch - 1) / perBatch;
-        var output = new List<ImageInput>();
+        var output = new List<RgbImage>();
         for (int batch = 0; batch < batches; batch++)
         {
             yield return new VideoEnhancementUpdate(VideoEnhancementPhase.Encoding, batch, batches);

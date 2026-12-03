@@ -47,13 +47,13 @@ internal sealed class ApngVideoEncoder : IVideoEncoder
         PngCodec.WriteChunk(stream, "acTL"u8, control);
 
         int sequence = 0;
-        ImageInput? previous = null;
+        RgbImage? previous = null;
         for (int i = 0; i < clip.Frames.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            ImageInput frame = clip.Frames[i];
+            RgbImage frame = clip.Frames[i];
             (int x, int y, int width, int height) = previous is null ? (0, 0, frame.Width, frame.Height) : ChangedRegion(previous, frame);
-            ImageInput region = x == 0 && y == 0 && width == frame.Width && height == frame.Height ? frame : Crop(frame, x, y, width, height);
+            RgbImage region = x == 0 && y == 0 && width == frame.Width && height == frame.Height ? frame : Crop(frame, x, y, width, height);
             WriteFrameControl(stream, sequence++, region, x, y, clip.FramesPerSecond);
             byte[] compressed = PngCodec.CompressRows(region, level);
             if (i == 0)
@@ -77,7 +77,7 @@ internal sealed class ApngVideoEncoder : IVideoEncoder
 
     private static ReadOnlySpan<byte> PngSignature => [0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
-    private static void WriteFrameControl(Stream stream, int sequence, ImageInput region, int x, int y, double framesPerSecond)
+    private static void WriteFrameControl(Stream stream, int sequence, RgbImage region, int x, int y, double framesPerSecond)
     {
         // The delay is the fraction numerator / denominator seconds: exact (1 / fps) for whole rates, milliseconds otherwise.
         bool whole = framesPerSecond == Math.Floor(framesPerSecond) && framesPerSecond <= ushort.MaxValue;
@@ -97,7 +97,7 @@ internal sealed class ApngVideoEncoder : IVideoEncoder
     }
 
     /// <summary>The smallest rectangle containing every pixel that differs from the previous frame (one pixel when nothing changed).</summary>
-    private static (int X, int Y, int Width, int Height) ChangedRegion(ImageInput previous, ImageInput current)
+    private static (int X, int Y, int Width, int Height) ChangedRegion(RgbImage previous, RgbImage current)
     {
         int width = current.Width;
         int height = current.Height;
@@ -130,7 +130,7 @@ internal sealed class ApngVideoEncoder : IVideoEncoder
         return maxX < 0 ? (0, 0, 1, 1) : (minX, minY, maxX - minX + 1, maxY - minY + 1);
     }
 
-    private static ImageInput Crop(ImageInput image, int x, int y, int width, int height)
+    private static RgbImage Crop(RgbImage image, int x, int y, int width, int height)
     {
         var rgb = new byte[width * height * 3];
         for (int row = 0; row < height; row++)
@@ -138,6 +138,6 @@ internal sealed class ApngVideoEncoder : IVideoEncoder
             image.Rgb.Span.Slice(((y + row) * image.Width + x) * 3, width * 3).CopyTo(rgb.AsSpan(row * width * 3));
         }
 
-        return new ImageInput(width, height, rgb);
+        return new RgbImage(width, height, rgb);
     }
 }

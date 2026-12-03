@@ -166,7 +166,7 @@ internal sealed partial class EnhancementComparisonViewModel : ObservableObject
     /// <param name="firstIndex">The clip index of <paramref name="enhanced"/>[0].</param>
     /// <param name="originals">All input frames, by index (a still image is one frame); not modified.</param>
     /// <param name="enhanced">The batch's finished frames, in order.</param>
-    public void Add(int firstIndex, IReadOnlyList<ImageInput> originals, IReadOnlyList<ImageInput> enhanced)
+    public void Add(int firstIndex, IReadOnlyList<RgbImage> originals, IReadOnlyList<RgbImage> enhanced)
     {
         if (enhanced.Count == 0 || originals.Count == 0)
         {
@@ -205,7 +205,7 @@ internal sealed partial class EnhancementComparisonViewModel : ObservableObject
     }
 
     /// <summary>Resizes a batch to the preview size (thread pool) and hands it to the UI thread.</summary>
-    private void Prepare(int generation, int firstIndex, IReadOnlyList<ImageInput> originals, IReadOnlyList<ImageInput> enhanced, TaskCompletionSource done)
+    private void Prepare(int generation, int firstIndex, IReadOnlyList<RgbImage> originals, IReadOnlyList<RgbImage> enhanced, TaskCompletionSource done)
     {
         bool handedOver = false;
         try

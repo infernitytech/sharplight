@@ -93,7 +93,7 @@ public static class VisionApplication
                 rgb[3 * i] = rgb[3 * i + 1] = rgb[3 * i + 2] = gray[i];
             }
 
-            PngCodec.Write(settings.OutputPath, new ImageInput(depth.Width, depth.Height, rgb));
+            PngCodec.Write(settings.OutputPath, new RgbImage(depth.Width, depth.Height, rgb));
         }
 
         return ExitCodes.Success;
@@ -194,7 +194,7 @@ public static class VisionApplication
         return [.. parts.Select(p => float.Parse(p, System.Globalization.CultureInfo.InvariantCulture))];
     }
 
-    private static ImageInput ReadImage(VisionSettings settings)
+    private static RgbImage ReadImage(VisionSettings settings)
         => File.Exists(settings.ImagePath) ? ImageCodec.Read(settings.ImagePath) : throw new SampleException($"Image '{settings.ImagePath}' not found.", ExitCodes.InvalidInput);
 
     /// <summary>

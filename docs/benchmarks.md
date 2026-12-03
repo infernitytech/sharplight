@@ -34833,3 +34833,209 @@ Decode is unchanged (157-159 tok/s at 512 context; the expert matvecs). Greedy o
 - **Tests on the M6.** `Sharplight.Metal.Tests` `MetalCodeTests` 79 / 0 failed / 2 skipped (new: `TensorOpsExpertGemmMatchesTheSimdgroupMatrixForm`,
   32- and 64-item tiles, partial expert widths and item tiles); `SHARPLIGHT_TEST_PROVIDER=metal` Sharplight.Vulkan.Tests `MoeTests`, `F16RangeTests`,
   `QuantFormatTests`, `RowInvarianceTests`, `MatMulTests`, `SplitHalfGemmTests` and the affected-tests smoke classes 1441 / 0 / 108.
+
+## 338. FP4 prompt GEMM with tensor copies (#1106, follow-up of §333): a copy warp, persistent blocks and record-wide TMA boxes — 2,048-row Qwen3-8B-FP4 prompt step 48.8 → 42.9 ms, prefill 0.78 → 0.88x of vLLM 0.34 CUTLASS at 2,048 tokens and 0.73 → 0.78x at 8,192; the isolated GEMMs 1.24-1.41x of CUTLASS (were 1.42-1.64x) (RTX 5090, CUDA) (2026-12-03)
+
+Issue #1106. RTX 5090 (170 SMs, 575 W), CUDA 13.2 driver, vLLM 0.34.0 in `~/.venvs/vllm` (`--linear-backend cutlass`), one GPU reserved for
+this session; the host's other agents kept its load average at 20-30 of 120 CPUs. Raw data: [`bench/results/s1106/`](../bench/results/s1106)
+(`gap/`, `prof/`, `harness/`, `micro/`). Checkpoint `nvidia/Qwen3-8B-FP4` (ModelOpt NVFP4_GS, loaded from its Hugging Face folder; vLLM uses the
+checkpoint's FP8 KV cache, we use f16).
+
+### 338.1 Why `gemm_fp4_native` trailed CUTLASS
+
+Isolated GEMMs, [4096 → 12288] NVFP4_GS at 2,048 rows. Without performance counters (none on this machine), the split comes from ablations of the
+128 x 128 tile (8 warps, 2 stages of 40 KB):
+
+| variant | µs (sustained) |
+|---|---:|
+| `main` (cp.async copies by every thread) | 236-245 |
+| loads only (no MMA, no fragment loads) | 192-197 |
+| MMA + fragment loads only (stale stages, no copies) | 163-176 |
+| the same, persistent blocks | 141 |
+| vLLM `cutlass_scaled_fp4_mm` (128 x 128 x 128 tiles, 4 stages, TMA, warp-specialized) | 145-147 |
+| peak of the block-scaled MMA from registers (`micro/peak2.cu`) | ~103 (2,000 TFLOPS) |
+
+Loads alone and compute alone each took longer than CUTLASS's whole kernel, and together they barely overlapped. Measured copy limits
+(`micro/l2bw.cu`, `micro/sector.cu`, `micro/tmabw.cu`): `cp.async` from L2 reaches 7.0-7.3 TB/s contiguous and 5.9 TB/s over strided 160-byte
+rows (the GEMM's pattern). Copying one 16-byte half of each 32-byte sector moves only 1.9 TB/s of useful bytes. TMA boxes copy 7.3 TB/s with
+64-, 128- or 160-byte rows on 32-byte boundaries, but 4.2 TB/s with 80-byte rows, 3.7 with 32-byte and 1.8 with 16-byte rows. One 40 KB stage
+takes about as long to copy (0.95 µs at 7.3 TB/s / 170 SMs) as to compute (0.97 µs). With two stages, the most that fit in 99 KB at K = 256,
+any stall shows up in the step.
+
+Tried and not kept: 192 x 128 and 128 x 64 / 64 x 128 tiles with cp.async (≤ 4 % better or worse), conflict-free B fragment loads (no change),
+other block orders (no change), persistent blocks alone (no change with cp.async), a separate 16-byte scale box per stage (the slow TMA rows),
+a block barrier per stage instead of empty barriers (compute 141 → 176 µs), and 128-value half steps with 4 stages (80-byte weight rows: loads
+280 µs, total 294 µs).
+
+### 338.2 What changed
+
+`F4_TMA` (all prompt tiles above 64 rows, where the device has `tensor_copies`; `SHARPLIGHT_NATIVE_FP4_TMA=0` for the old copies):
+* persistent blocks (a 1-D grid of at most one per SM) walk the tiles, with one pipeline over all of a block's K steps;
+* one thread of an extra copy warp issues per stage one TMA box of the activation records (160-byte rows: codes, scales and padding,
+  unswizzled) and one per weight matrix (160-byte rows from the 32-byte boundary at or before the step, so NVFP4 steps that start on a
+  sector's second half land 16 bytes in, as with the old copies);
+* full barriers count the bytes, and each computing warp arrives on the stage's empty barrier as soon as it holds its last fragments, so
+  the computing warps never wait for each other;
+* the dual gate / up B tile holds the w rows, then the w2 rows.
+
+The products and the order of every sum are unchanged: the results are the same bit for bit. Tensor maps take an optional sixth field `0`
+for unswizzled boxes (`CudaTensorMapSpec.Swizzled`). The cp.async form now loads only the 16 scale bytes of each record, not the padding.
+
+### 338.3 Results
+
+Isolated, 2,048 rows, µs sustained (`harness/run.sh`):
+
+| shape | cp.async | F4_TMA | CUTLASS | F4_TMA / CUTLASS |
+|---|---:|---:|---:|---:|
+| gate / up dual [4096 → 12288] x 2 + SiLU·mul | 481 | 413 | 293 | 1.41 |
+| down [12288 → 4096] | 251 | 204 | 156 | 1.31 |
+| q / k / v [4096 → 6144] | 120 | 104 | 84 | 1.24 |
+| o [4096 → 4096] | 88 | 74 | 57 | 1.29 |
+
+The dual form also gains at 128 / 256 rows (48 → 40.5, 78 → 70 µs; 64 x 128 tile) and at 512 / 1,024 / 4,096 rows (118 → 103, 248 → 207, 979 → 866 µs).
+
+The 2,048-row prompt step (BatchBench `--mixed 0+256x8 --profile 0`, `prof/`): 48.82 → 42.89 ms GPU. The FP4 GEMMs take 34.7 → 29.0 ms per step:
+gate / up 17.1 → 14.5, down 9.4 → 7.5, q / k / v 4.7 → 4.0, o 3.5 → 3.0 ms.
+
+Prefill and decode (`bench/s42_gap.sh`, single stream, tok/s, median of 5; `gap/`, `gap/tma0/`, `gap/tma1b/`):
+
+| | pp512 | pp2048 | pp8192 | tg (depth 512 / 8,192) |
+|---|---:|---:|---:|---:|
+| Sharplight, F4_TMA | 39,563 / 39,656 | 41,840 / 41,756 | 27,680 | 218 / 205 |
+| Sharplight, cp.async | 36,120 | 37,334 | 25,764 | 221 / 195 |
+| vLLM 0.34 CUTLASS | 22,028 | 47,728 | 35,400 | 150 / 145 |
+| ratio, F4_TMA / vLLM | 1.80 | **0.88** (was 0.78) | **0.78** (was 0.73) | 1.45 / 1.41 |
+
+(The first F4_TMA run's pp8192 median, 20,538, was disturbed: its best was 27,397. The rerun `gap/tma1b` is listed. Decode runs no FP4 GEMM; its 195 vs 205 tok/s at depth 8,192 is run-to-run noise.)
+Correctness: `Fp4GemmTests` on CUDA, 33 cases, among them the new `PersistentTiles` (2,100 rows: more tiles than SMs in the single, dual
+and q / k / v forms, NVFP4 and NVFP4_GS, K = 1,280 with sector-shifted NVFP4 steps), all equal to the CPU oracle at f32 rounding.
+
+### 338.4 Left
+
+* The GEMMs are still 1.24-1.41x of CUTLASS: two 40 KB stages cannot absorb load jitter when loads ≈ compute. CUTLASS's four 18 KB stages need
+  K-contiguous codes with a separate scale layout, and our 40-byte NVFP4_GS blocks make 128-value steps slow TMA rows. Options (load-time
+  repack, an activation scale plane, 192 x 128 tiles, stream-K for the 9.04-wave tail) are in #1125.
+* The FP4 activation quantization fused into the producing norm / SiLU·mul (§106.8 item 2; 4.0 vs ~1.6 ms per prompt step): #1126.
+* Serving against vLLM at 16 / 64 streams was not re-run here; the 64-stream gap of §333 (0.89x) was in the prompt rows this changes.
+
+### 338.5 Reproduce
+
+```bash
+export CUDA_VISIBLE_DEVICES=0 VLLM_VENV=~/.venvs/vllm VLLM_USE_DEEP_GEMM=0 VLLM_USE_FLASHINFER_SAMPLER=0 M=~/models/hfsnap/Qwen3-8B-FP4
+SL_ARGS="--provider cuda" bench/s42_gap.sh bench/results/s1106/gap q8nvfp4 sharplight $M
+SL_ARGS="--provider cuda --toggle SHARPLIGHT_NATIVE_FP4_TMA=0" bench/s42_gap.sh bench/results/s1106/gap/tma0 q8nvfp4 sharplight $M
+VLLM_ARGS="--gpu-util 0.6 --linear-backend cutlass --moe-backend cutlass" bench/s42_gap.sh bench/results/s1106/gap q8nvfp4 vllm $M
+bench/BatchBench/bin/Release/net11.0/BatchBench $M --provider cuda --slots 64 --ctx 512 --batch 2048 --modes greedy --reps 10 --text \
+  --mixed 0+256x8 --profile 0 --profile-top 20 --toggle SHARPLIGHT_NATIVE_FP4_TMA=1   # and =0
+bench/results/s1106/harness/run.sh   # isolated shapes; vLLM: $VLLM_VENV/bin/python -I bench/results/s1106/micro/vllm_fp4.py 2048
+```
+
+## 339. Grouped MoE GEMM's 8x8 simdgroup form with `gemm_sg`'s staging (#892, follow-up of §307): contiguous 8x8 fragments and 64 x 64 item tiles — OLMoE-1B-7B Q4_K_M pp512 1347-1357 → 1451-1461 tok/s (+7.7 %, 0.83x llama.cpp's simdgroup path), pp2048 1495-1496 → 1648-1650 (+10.3 %, 0.99x) (Apple M6, Metal) (2026-12-03)
+
+Mac mini (Apple M6), `allenai/OLMoE-1B-7B-0924-Instruct-GGUF` q4_k_m (64 experts, top 8, Q4_K / Q6_K experts). The simdgroup path that M1-M4
+run: `SHARPLIGHT_GEMM_TM=0 SHARPLIGHT_MOE_TM=0 Sharplight.Cli <gguf> --provider metal --ctx 8192 --kv-type q8_0 --batch N --bench N` (prefill
+median of 5). The old form is `SHARPLIGHT_GEMM_MACROS=MOE_LAYOUT=0 SHARPLIGHT_MOE_TILE=32` (exactly main's kernel), interleaved with the new
+default, three rounds; llama.cpp b12774 `GGML_METAL_TENSOR_DISABLE=1 llama-bench -fa 1 -ctk q8_0 -ctv q8_0 -p 512,2048 -n 0 -r 3`.
+
+| prefill tok/s | old (row-major staging, 32 x 128) | new | llama.cpp (simdgroup) |
+|---|---:|---:|---:|
+| OLMoE-1B-7B Q4_K_M, 512 | 1347-1357 | 1451-1461 | 1753-1755 |
+| OLMoE-1B-7B Q4_K_M, 2048 | 1495-1496 | 1648-1650 | 1661-1670 |
+
+- **Kernel.** `moe_gemm_cm` `MOE_FRAG8` already had the double-buffered K loop with one barrier per step that `gemm_sg` got in #788 (`SG_DB`).
+  What it lacked was the contiguous fragment layout. Each 8x8 fragment is now 64 consecutive halves (`MOE_LAYOUT 2`, as `SG_LAYOUT 2`), and a
+  staged group of 8 values is one fragment row. The tensor-op form (`MOE_TM`) keeps the row-major tiles its `matmul2d` tensors read.
+- **Tiles** (16 8x8 accumulators per SIMD-group on 4 SIMD-groups; `SHARPLIGHT_MOE_TILE=n` forced, two rounds, tok/s):
+
+  | rows (items per expert) | 32 x 128 | 64 x 64 | 128 x 32 |
+  |---|---:|---:|---:|
+  | 512 (64) | 1460-1462 | 1356 | 999 |
+  | 768 (96) | 1539-1541 | 1487-1488 | |
+  | 1024 (128) | 1569 | 1558-1559 | |
+  | 1536 (192) | 1589-1594 | 1604-1624 | |
+  | 2048 (256) | 1599-1600 | 1646-1651 | 1495-1496 |
+
+  64 x 64 tiles dequantize half the weight rows per item but pad more item rows, so they take over from 160 items per expert on average
+  (`GraphLowerer.SmallFragmentMoeTile`). 128 x 32 (`gemm_sg`'s dense tile) never won and is not kept. 64 x 128 would need 32 accumulators,
+  which crashed Metal's backend compiler on the CI M1.
+- **Per kernel** (`SHARPLIGHT_MTL_PROFILE=1`, `bench/results/s295/profile_by_kernel.py`, sum of the expert GEMMs): 512 rows 165.5 → 144.5 ms
+  (-12.7 %), 2048 rows 522.9 → 451.6 ms (-13.6 %).
+- **Outputs** are bit-identical. Every output sums its K steps and 8x8 products in the same order for either layout and tile.
+  `MetalCodeTests.SimdgroupExpertGemmTilesAreRowInvariant` checks that the rows of a 100-row batch (32-item tiles) match the first rows of a
+  700-row batch (64-item tiles) bit for bit.
+- **What is left at 512 rows** (0.83x): the expert GEMMs are 144 of 352 ms (profiled). Gate and up still run as two grouped GEMMs plus
+  `fused[Silu,Mul]`, and the routing weight runs as its own `fused[Mul]` (§337).
+
+## 340. Chunked gated delta rule state pass in registers (#1116, follow-up of §336): `delta_chunk_rows.cu` holds 16 state rows per warp as the MMA A operand and stages K / Q / Tb / P once per block — state pass 392 → 266 µs per Qwen3.8-27B layer at 8 x 256 rows (two-part, -32 %), 476 → 358 µs at 1 x 2048, 214 → 162 µs one-part (RTX 4090, CUDA) (2026-12-03)
+
+§336 left the state pass at ~3/4 of the chunked rule's time and found its column-block plans at their best. This round replaces it on CUDA
+by the design #1116 proposed, FlashInfer's shape: the rows of the state are independent recurrences, so a warp keeps 16 value rows with
+all 128 key columns in its f32 accumulators for the whole run, and every product takes S, R^T or U^T straight from the accumulators as
+the A operand of `mma.m16n8k16` (S K^T, S Q^T, R^T Tb^T, U^T P^T, U'^T K). A block of 4 or 8 warps covers 64 or 128 value rows of
+one (head, run) and stages the chunk's K, Q, Tb and P planes once into shared memory (cp.async, XOR-swizzled rows, 96 KB at two parts),
+so the four column-block workgroups that each re-read them (~830 MB of L2 reads per layer, §336) are gone. CUDA C++
+(`delta_chunk_rows.cu`), selected per batch by `DeltaChunkRowsWarps`; `SHARPLIGHT_DELTA_CHUNK_ROWS=0` keeps `delta_chunk_state`,
+`=2|4|8` forces the warps. Snapshots, 16-bit states and grouped heads are served; SSD, LinearAttention (NO_DELTA / KV_REP) and head
+sizes other than 64 / 128 stay on `delta_chunk_state`.
+
+**State pass, µs** (`BenchTests.ChunkedDeltaRuleMultiSequence`, per-launch minimum of 20 profiled runs, 2,048 rows, 128 / 128). The
+first two columns come from one run each, back to back on the same build (the default, and `SHARPLIGHT_DELTA_CHUNK_ROWS=0`). The forced
+4 / 8-warp columns are from the sweep that set the rule (an earlier run; its `delta_chunk_state` times were 419 / 429 / 517 and 225 / 217 /
+245 µs at 48 heads, so clocks differed by a few percent):
+
+| heads (key / value) | batch | parts | delta_chunk_state | default | chosen | rows, 8 warps (sweep) | rows, 4 warps (sweep) |
+|---|---|---|---:|---:|---|---:|---:|
+| 16 / 48 | 8 x 256 | 2 | 392 | **266** | 8 warps | 269 | 311 |
+| 16 / 48 | 4 x 512 | 2 | 397 | **294** | 8 warps | 296 | 302 |
+| 16 / 48 | 1 x 2048 | 2 | 476 | **358** | 4 warps | 487 | 356 |
+| 16 / 48 | 8 x 256 | 1 | 214 | **162** | 4 warps | 166 | 161 |
+| 16 / 48 | 4 x 512 | 1 | 212 | **155** | 4 warps | 164 | 159 |
+| 16 / 48 | 1 x 2048 | 1 | 228 | **194** | 4 warps | 281 | 195 |
+| 4 / 16 | 8 x 256 | 2 | 136 | **101** | 8 warps | 93 | 116 |
+| 4 / 16 | 4 x 512 | 2 | 132 | **112** | 4 warps | 134 | 112 |
+| 4 / 16 | 1 x 2048 | 2 | 203 | 202 | state | 479 | 340 |
+| 4 / 16 | 8 x 256 | 1 | 72 | **46** | 4 warps | 52 | 39 |
+| 4 / 16 | 4 x 512 | 1 | 70 | **54** | 4 warps | 78 | 56 |
+| 4 / 16 | 1 x 2048 | 1 | 155 | 156 | state | 279 | 184 |
+
+(The 16-head sweep ran with 5 key heads, the final runs with 4; only `delta_chunk_prep` / `_qk` depend on that.)
+
+The rule (`DeltaChunkRowsWarps`): one 96 KB block fits a multiprocessor at two parts, two 48 KB blocks at one part. Two parts take 8 warps
+once those blocks fill the compute units, else 4 while 4-warp blocks fill at least half of them; one part takes 4 warps under the same
+rule; below that the column blocks of `delta_chunk_state` win (16 value heads x 1 run: 32 blocks of 4 warps for 128 units). A 27B prompt
+step of 8 x 256 rows saves about 48 x 130 µs ≈ 6 ms of state pass (19.8 ms on the RTX PRO 6000 in §333; not re-measured against vLLM here,
+#1155 does that on fedora-blackwell; #1156 is the next kernel round).
+
+**The steps that mattered** (two parts, 8 x 256, 8 warps):
+
+| step | µs |
+|---|---:|
+| first working kernel (staging once per chunk, V loaded per warp) | 421 |
+| cross products of each 16 x 16 block through a short-lived accumulator pair (S X^T kept two 32-register arrays live) | 392 |
+| next chunk's V rows prefetched into L2 at the chunk start (`prefetch.global.L2`; without the V loads at all: 311) | 349 |
+| 12 ldmatrix base registers per lane (k block mod 4) instead of ~50 per-fragment XOR addresses: spills 1 KB → 100 B per thread | 343 |
+| cross products summed in f16 (`DCR_COR16`, below) | 269 |
+
+Not kept: staging the next chunk's Q and Tb behind a second barrier after S Q^T, so that their copies overlap the last products (349 →
+363 µs: the barrier costs more than the overlap gains); loading V after S K^T instead of before (no change).
+
+**Precision.** The two-part form stays (hi*hi + (hi*lo + lo*hi) / 2048, ~22 mantissa bits), with one change: the cross products of each
+16 x 16 block (32 terms, ~2^-11 of the result) are summed with f16-accumulating MMAs, which the GeForce GPUs run at twice the rate of the
+f32-accumulating ones, and added to the f32 accumulators right away; the register operands enter them scaled by 1/16 (exact in f16) for
+16x headroom below 65504. CPU-oracle relative RMS of the strict `ChunkedDeltaRuleTests` cases at 128 / 128: `delta_chunk_state` 1.76e-6 /
+0.99e-6 / 5.4e-7, rows with f32 cross sums 1.76e-6 / 1.01e-6, with f16 cross sums 2.65e-6 / 1.03e-6 / 6.1e-7 (one part: 5.1e-4).
+`SHARPLIGHT_DELTA_CHUNK_MACROS=DCR_COR16=0` sums them in f32 (338 µs at 8 x 256). On GPUs whose f32-accumulating MMAs run at full rate
+the f16 sums gain nothing and cost nothing.
+
+**Where the rest goes** (two parts, 8 x 256): the MMAs alone need ~212 µs at the 4090's f32-accumulating rate (~141 µs with the f16 cross
+sums); V and O (50 MB each per layer) move through device memory once. Without restaging and without V the kernel takes 273 µs (before
+`DCR_COR16`), so the remaining gap is mostly the per-chunk serialization of a warp's five dependent products and the one block per SM that
+96 KB of staging leaves.
+
+Reproduce (any CUDA GPU):
+
+```bash
+dotnet build tests/Sharplight.Vulkan.Tests -c Release
+SHARPLIGHT_BENCH=1 SHARPLIGHT_TEST_PROVIDER=cuda dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll \
+  -method "*BenchTests.ChunkedDeltaRuleMultiSequence"            # SHARPLIGHT_DELTA_CHUNK_ROWS=0: delta_chunk_state; =4 / =8 forced
+```

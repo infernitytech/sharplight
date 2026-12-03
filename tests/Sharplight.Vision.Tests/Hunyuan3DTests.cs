@@ -190,13 +190,13 @@ public class Hunyuan3DTests
     }
 
     // The views of a multi-view reference (prepared-<side>.png), in side order; none for a single-image one.
-    private static List<(ObjectSide Side, string Tag, ImageInput Prepared)> Views(string directory)
+    private static List<(ObjectSide Side, string Tag, RgbImage Prepared)> Views(string directory)
         => [.. Enum.GetValues<ObjectSide>().Select(side => (side, Tag: side.ToString().ToLowerInvariant()))
             .Where(v => File.Exists(Path.Combine(directory, $"prepared-{v.Tag}.png")))
             .Select(v => (v.side, v.Tag, PngCodec.Read(Path.Combine(directory, $"prepared-{v.Tag}.png"))))];
 
     // A multi-view request end to end: the RGBA views in another order with their sides and cut-outs give the object of the views in side order.
-    private static async Task GeneratesFromViews(IMeshGenerator generator, string directory, List<(ObjectSide Side, string Tag, ImageInput Prepared)> views)
+    private static async Task GeneratesFromViews(IMeshGenerator generator, string directory, List<(ObjectSide Side, string Tag, RgbImage Prepared)> views)
     {
         var token = TestContext.Current.CancellationToken;
         var sided = SidedViews(directory, views);
@@ -215,7 +215,7 @@ public class Hunyuan3DTests
     }
 
     // The RGBA views of the reference folder with their sides and cut-outs.
-    private static MeshGenerationView[] SidedViews(string directory, List<(ObjectSide Side, string Tag, ImageInput Prepared)> views)
+    private static MeshGenerationView[] SidedViews(string directory, List<(ObjectSide Side, string Tag, RgbImage Prepared)> views)
         => [.. views.Select(v =>
         {
             var image = PngCodec.Decode(File.ReadAllBytes(Path.Combine(directory, $"image-{v.Tag}.png")), out var alpha);
@@ -238,7 +238,7 @@ public class Hunyuan3DTests
         Compare(ShapeImagePreparation.Prepare(image, alpha, true, 0.85f, 512), PngCodec.Read(Path.Combine(directory, "prepared.png")), 4, "prepared");
     }
 
-    private static void Compare(ImageInput actual, ImageInput expected, int tolerance, string what)
+    private static void Compare(RgbImage actual, RgbImage expected, int tolerance, string what)
     {
         Assert.Equal((expected.Width, expected.Height), (actual.Width, actual.Height));
         int max = 0;

@@ -88,7 +88,7 @@ internal static class PdfCheckCommand
         }
     }
 
-    private static int Pixel(Sharplight.Vision.ImageInput page, int x, int y)
+    private static int Pixel(Sharplight.Vision.RgbImage page, int x, int y)
     {
         var rgb = page.Rgb.Span;
         int o = ((y * page.Width) + x) * 3;

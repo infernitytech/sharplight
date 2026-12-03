@@ -206,6 +206,13 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Extensions.AI.SharplightChatClientOptions.get_ImageDecoder</Target>
+    <Left>lib/net11.0/Sharplight.Extensions.AI.dll</Left>
+    <Right>lib/net11.0/Sharplight.Extensions.AI.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Extensions.AI.SharplightChatClientOptions.get_ModelName</Target>
     <Left>lib/net11.0/Sharplight.Extensions.AI.dll</Left>
     <Right>lib/net11.0/Sharplight.Extensions.AI.dll</Right>

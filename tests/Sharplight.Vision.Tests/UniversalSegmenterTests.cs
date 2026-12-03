@@ -273,7 +273,7 @@ public class UniversalSegmenterTests
     }
 
     // The raw segment_queries outputs: all class logits, every 7th mask logit.
-    private static void CheckQueries(TaskModel model, ImageInput image, JsonElement reference, string backend, int[]? task = null)
+    private static void CheckQueries(TaskModel model, RgbImage image, JsonElement reference, string backend, int[]? task = null)
     {
         var extractor = model.Description.Component(Models.ModelComponentRoles.FeatureExtractor);
         var processor = new ImageProcessor(ImageProcessorConfig.FromJson(extractor.Config[ImageProcessor.ComponentKey]));

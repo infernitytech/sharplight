@@ -98,3 +98,6 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   Row-split banks stream on Vulkan (#991): a piece's experts are read from the mapped bank it was cut from (`WeightSourceMemory.PartPointer` /
   `TryGetHostRange`: one host import per bank), so CPU expert layers keep sparse / selected-expert streamed compilations
   (`StreamedExpertsTests.RowSplitExpertBanksStreamSelectedExperts`); CUDA / Metal still copy such pieces whole or skip sparse (#1009).
+- States and the activation arena are not split (#990, measured in docs/hardware.md): a K/V cache above 1 GiB implies >= 2 · layers GiB
+  of KV in total, so the memory budget binds first. The profile devices' `CompileOnlySegment.Buffers` list every buffer a device of that
+  profile would allocate (kind, name, bytes): measure buffer sizes for a phone without one there (`PhoneAllocationLimitTests`, Families).

@@ -66,5 +66,5 @@ internal sealed class FakeVideoGenerator : IVideoGenerator
     {
     }
 
-    private static ImageInput Frame(int width, int height, int tint) => FakeImageGenerator.Gradient(width, height, tint);
+    private static RgbImage Frame(int width, int height, int tint) => FakeImageGenerator.Gradient(width, height, tint);
 }

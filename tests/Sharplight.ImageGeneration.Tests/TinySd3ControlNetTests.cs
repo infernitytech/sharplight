@@ -46,7 +46,7 @@ public sealed class TinySd3ControlNetTests
 
     private static float[] Tensor(string folder, string name) => Env.ReadFloats(Path.Combine(folder, "reference", name + ".f32"));
 
-    private static ImageInput Control(string folder, string name = "control") => PngCodec.Read(Path.Combine(folder, "reference", name + ".png"));
+    private static RgbImage Control(string folder, string name = "control") => PngCodec.Read(Path.Combine(folder, "reference", name + ".png"));
 
     private static (JsonDocument Document, DeviceSlot Slot) Prepare(string folder, string device)
     {
@@ -62,6 +62,7 @@ public sealed class TinySd3ControlNetTests
     {
         using var generator = Env.Clients.Create<IImageGenerator>(model);
         Assert.True(generator.Capabilities.SupportsControl);
+        Assert.Equal(folder == Inpaint, generator.Capabilities.SupportsInpaintingControl);
         int width = index.GetProperty("width").GetInt32();
         int height = index.GetProperty("height").GetInt32();
         var result = await generator.GenerateAsync(request with { Prompt = index.GetProperty("prompt").GetString()! }, options with
@@ -74,8 +75,8 @@ public sealed class TinySd3ControlNetTests
         }, TestContext.Current.CancellationToken);
         Assert.Equal(width, result.Images[0].Width);
         Assert.Equal(height, result.Images[0].Height);
-        var reference = PlanarImage.FromPlanar(Tensor(folder, expected), width, height, 0f, 1f);
-        var uncontrolled = PlanarImage.FromPlanar(Tensor(baseFolder, "image_base"), width, height, 0f, 1f);
+        var reference = RgbImage.FromPlanar(Tensor(folder, expected), width, height, 0f, 1f);
+        var uncontrolled = RgbImage.FromPlanar(Tensor(baseFolder, "image_base"), width, height, 0f, 1f);
         double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), reference.Rgb.AsArray());
         double fromBase = Env.Psnr(result.Images[0].Rgb.AsArray(), uncontrolled.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"{label}: {psnr:F1} dB from diffusers, {fromBase:F1} dB from the image without control");
@@ -155,6 +156,9 @@ public sealed class TinySd3ControlNetTests
         using (var model = Env.Load(Sd3, slot, new Dictionary<string, string> { [AuxiliaryRoles.ControlNet] = Inpaint }))
         {
             using var generator = Env.Clients.Create<IImageGenerator>(model);
+            // Front ends read it to offer image + mask instead of a control image (#986).
+            Assert.True(generator.Capabilities.SupportsControl);
+            Assert.True(generator.Capabilities.SupportsInpaintingControl);
             var image = Control(Inpaint, "image");
             var options = new ImageGenerationOptions { Width = image.Width, Height = image.Height, Steps = 1 };
             var alone = await Assert.ThrowsAsync<ArgumentException>(async () => await generator.GenerateAsync(
@@ -228,7 +232,7 @@ public sealed class TinySd3ControlNetTests
             GuidanceScale = index.GetProperty("guidance").GetSingle(),
             InitialNoise = Tensor(InstantX, "noise"),
         }, TestContext.Current.CancellationToken);
-        double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), PlanarImage.FromPlanar(Tensor(InstantX, "image_base"), width, height, 0f, 1f).Rgb.AsArray());
+        double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), RgbImage.FromPlanar(Tensor(InstantX, "image_base"), width, height, 0f, 1f).Rgb.AsArray());
         Assert.True(psnr > 40, $"SD3 with an unused ControlNet: PSNR {psnr:F1} dB");
     }
 

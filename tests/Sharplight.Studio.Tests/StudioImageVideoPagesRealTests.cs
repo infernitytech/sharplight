@@ -15,7 +15,7 @@ namespace Sharplight.Studio.Tests;
 [Collection(LargeModelCollection.Name)]
 public sealed class StudioImageVideoPagesRealTests
 {
-    private static ImageInput Gradient(int width, int height, int phase)
+    private static RgbImage Gradient(int width, int height, int phase)
     {
         byte[] rgb = new byte[width * height * 3];
         for (int y = 0; y < height; y++)
@@ -29,10 +29,10 @@ public sealed class StudioImageVideoPagesRealTests
             }
         }
 
-        return new ImageInput(width, height, rgb);
+        return new RgbImage(width, height, rgb);
     }
 
-    private static ImageInput HalfMask(int width, int height)
+    private static RgbImage HalfMask(int width, int height)
     {
         byte[] rgb = new byte[width * height * 3];
         for (int y = 0; y < height; y++)
@@ -44,7 +44,7 @@ public sealed class StudioImageVideoPagesRealTests
             }
         }
 
-        return new ImageInput(width, height, rgb);
+        return new RgbImage(width, height, rgb);
     }
 
     private static async Task<byte[]> GenerateAsync(ImagePageViewModel page)

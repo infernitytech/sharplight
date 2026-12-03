@@ -253,12 +253,12 @@ public sealed class SeedVr2Tests
 
         public float[] Tensor(string name) => Env.ReadFloats(Path.Combine(folder, name + ".f32"));
 
-        public List<ImageInput> InputFrames()
+        public List<RgbImage> InputFrames()
         {
             var shape = Shape("input_frames");
             var bytes = File.ReadAllBytes(Path.Combine(folder, "input_frames.u8"));
             int frameBytes = shape[1] * shape[2] * 3;
-            return [.. Enumerable.Range(0, shape[0]).Select(f => new ImageInput(shape[2], shape[1], bytes.AsSpan(f * frameBytes, frameBytes).ToArray()))];
+            return [.. Enumerable.Range(0, shape[0]).Select(f => new RgbImage(shape[2], shape[1], bytes.AsSpan(f * frameBytes, frameBytes).ToArray()))];
         }
 
         private static JsonElement ReadIndex(string folder)

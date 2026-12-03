@@ -37,7 +37,7 @@ internal sealed class ImageUpscalerClient : IImageUpscaler
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public Task<ImageInput> UpscaleAsync(ImageInput image, ImageUpscalingOptions? options = null, IProgress<double>? progress = null,
+    public Task<RgbImage> UpscaleAsync(RgbImage image, ImageUpscalingOptions? options = null, IProgress<double>? progress = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
@@ -69,7 +69,7 @@ internal sealed class ImageUpscalerClient : IImageUpscaler
         }
     }
 
-    private ImageInput Upscale(ImageInput image, int tileSize, int tilePadding, IProgress<double>? progress, CancellationToken cancellationToken)
+    private RgbImage Upscale(RgbImage image, int tileSize, int tilePadding, IProgress<double>? progress, CancellationToken cancellationToken)
     {
         // The network wants multiples of its unshuffle factor: the missing edge pixels repeat the last ones and are cut off again.
         int sourceWidth = image.Width;
@@ -219,7 +219,7 @@ internal sealed class ImageUpscalerClient : IImageUpscaler
 
     private static int RoundUp(int value, int multiple) => (value + multiple - 1) / multiple * multiple;
 
-    private static float[] ToPlanes(ImageInput image)
+    private static float[] ToPlanes(RgbImage image)
     {
         int count = image.Width * image.Height;
         var planes = new float[3 * count];
@@ -254,7 +254,7 @@ internal sealed class ImageUpscalerClient : IImageUpscaler
         return result;
     }
 
-    private static ImageInput ToImage(float[] planes, int width, int height)
+    private static RgbImage ToImage(float[] planes, int width, int height)
     {
         int count = width * height;
         var rgb = new byte[3 * count];
@@ -266,6 +266,6 @@ internal sealed class ImageUpscalerClient : IImageUpscaler
             }
         }
 
-        return new ImageInput(width, height, rgb);
+        return new RgbImage(width, height, rgb);
     }
 }

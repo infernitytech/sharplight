@@ -60,7 +60,7 @@ public class GotOcr2Tests
         Assert.False(p.Sam.Newlines);
         var rgb = new byte[3 * width * height];
         new Random(1).NextBytes(rgb);
-        var image = ViewPreprocessor.Process(p, new ImageInput(width, height, rgb));
+        var image = ViewPreprocessor.Process(p, new RgbImage(width, height, rgb));
         Assert.Equal(0, image.TileColumns * image.TileRows);
         Assert.Equal(256, image.TokenCount);
         Assert.Equal(3 * 1024 * 1024, image.Patches.Length);

@@ -7,7 +7,7 @@ namespace Sharplight.VideoEnhancement;
 public sealed record VideoEnhancementRequest
 {
     /// <summary>The frames in display order; at least one, all of the same size. One frame enhances a still image.</summary>
-    public required IReadOnlyList<ImageInput> Frames { get; init; }
+    public required IReadOnlyList<RgbImage> Frames { get; init; }
 
     /// <summary>The playback rate of the clip, passed through to the result; <see langword="null"/> when unknown (the result then reports 24).</summary>
     public double? FramesPerSecond { get; init; }
@@ -22,7 +22,7 @@ public sealed record VideoEnhancementRequest
 
     /// <summary>A request for one still image.</summary>
     /// <param name="image">The image.</param>
-    public static VideoEnhancementRequest FromImage(ImageInput image)
+    public static VideoEnhancementRequest FromImage(RgbImage image)
     {
         ArgumentNullException.ThrowIfNull(image);
         return new VideoEnhancementRequest { Frames = [image] };

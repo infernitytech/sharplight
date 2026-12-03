@@ -65,7 +65,7 @@ internal sealed class ImagePrompts : IMediaEncoder, IDisposable
     /// </param>
     /// <exception cref="ArgumentException">The number of placeholders differs from the number of images or videos.</exception>
     /// <exception cref="NotSupportedException">Videos (or audio in video) were given and the model takes none.</exception>
-    public GenerationRequest WithImages(GenerationRequest request, IReadOnlyList<ImageInput> images, IReadOnlyList<VideoClip>? videos = null,
+    public GenerationRequest WithImages(GenerationRequest request, IReadOnlyList<RgbImage> images, IReadOnlyList<VideoClip>? videos = null,
         IReadOnlyList<int>? videoAudioRows = null)
     {
         ArgumentNullException.ThrowIfNull(request);

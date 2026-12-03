@@ -45,7 +45,7 @@ internal sealed class LanguageModelTextRecognizerClient : ITextRecognizer
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public Task<TextRecognitionResult> RecognizeAsync(ImageInput image, TextRecognitionOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<TextRecognitionResult> RecognizeAsync(RgbImage image, TextRecognitionOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         image.Validate();
@@ -66,7 +66,7 @@ internal sealed class LanguageModelTextRecognizerClient : ITextRecognizer
         _vision?.Dispose();
     }
 
-    private TextRecognitionResult Recognize(ImageInput image, TextRecognitionOptions options, CancellationToken cancellationToken)
+    private TextRecognitionResult Recognize(RgbImage image, TextRecognitionOptions options, CancellationToken cancellationToken)
     {
         string task = options.Mode ?? _tasks.Keys.First();
         if (!_tasks.TryGetValue(task, out var prompt))

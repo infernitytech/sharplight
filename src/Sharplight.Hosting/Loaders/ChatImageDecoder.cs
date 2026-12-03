@@ -8,7 +8,7 @@ internal static class ChatImageDecoder
 {
     /// <summary>The pixels of an inline image.</summary>
     /// <exception cref="ArgumentException">The image has no inline bytes.</exception>
-    public static ImageInput Decode(ImageData image)
+    public static RgbImage Decode(ImageData image)
     {
         if (image.Bytes.IsEmpty)
         {
@@ -16,6 +16,6 @@ internal static class ChatImageDecoder
         }
 
         var decoded = StbImageSharp.ImageResult.FromMemory(image.Bytes.ToArray(), StbImageSharp.ColorComponents.RedGreenBlue);
-        return new ImageInput(decoded.Width, decoded.Height, decoded.Data);
+        return new RgbImage(decoded.Width, decoded.Height, decoded.Data);
     }
 }

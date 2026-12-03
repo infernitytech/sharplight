@@ -11,7 +11,7 @@ public sealed record VideoClip
     /// <param name="framesPerSecond">The playback rate in frames per second (positive, finite).</param>
     /// <exception cref="ArgumentException">There are no frames, the frames differ in size or have the wrong byte count.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The frame rate is not positive and finite.</exception>
-    public VideoClip(IReadOnlyList<ImageInput> frames, double framesPerSecond)
+    public VideoClip(IReadOnlyList<RgbImage> frames, double framesPerSecond)
     {
         ArgumentNullException.ThrowIfNull(frames);
         if (frames.Count == 0)
@@ -28,7 +28,7 @@ public sealed record VideoClip
         int height = frames[0].Height;
         for (int i = 0; i < frames.Count; i++)
         {
-            ImageInput frame = frames[i];
+            RgbImage frame = frames[i];
             ArgumentNullException.ThrowIfNull(frame);
             frame.Validate();
             if (frame.Width != width || frame.Height != height)
@@ -42,7 +42,7 @@ public sealed record VideoClip
     }
 
     /// <summary>The frames in display order (never empty); every frame has <see cref="Width"/> x <see cref="Height"/> pixels.</summary>
-    public IReadOnlyList<ImageInput> Frames { get; }
+    public IReadOnlyList<RgbImage> Frames { get; }
 
     /// <summary>The playback rate in frames per second.</summary>
     public double FramesPerSecond { get; }
