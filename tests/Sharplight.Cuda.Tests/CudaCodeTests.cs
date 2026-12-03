@@ -841,6 +841,40 @@ public sealed class CudaCodeTests
         }
     }
 
+    /// <summary>
+    /// The narrow form of the hand-written f16 GEMM (#1283): prompt batches of narrow bf16 products (96 outputs, as Qwen3.8's merged β / α
+    /// product, or 40, which ends inside a 32-row weight tile) that gemm_cm2 would split over K run on the decode form's 64 x 32 tiles with
+    /// no K split, the bias in the store; batches that end inside a token tile included.
+    /// </summary>
+    [Theory]
+    [InlineData(2048, 96, true)]
+    [InlineData(2000, 96, false)]
+    [InlineData(2000, 40, true)]
+    public void NativeF16NarrowGemmMatchesTheCpu(int rows, int width, bool bias)
+    {
+        var provider = new CudaProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmF16), "The GPU has no hand-written f16 GEMM (compute capability below 8.0).");
+        var cpuProvider = new Cpu.CpuProvider();
+
+        int[] widths = [width];
+        var expected = RunBiasProjections(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]), rows, widths, maxTokens: 2048, bias: bias);
+        var launches = new List<string>();
+        var actual = RunBiasProjections(provider.OpenDevice(info), rows, widths, maxTokens: 2048, bias: bias, launches: launches);
+        var generated = new DeviceOptions();
+        generated.DisabledFeatures.Add(DeviceFeatures.NativeGemmF16);
+        var reference = RunBiasProjections(provider.OpenDevice(info, generated), rows, widths, maxTokens: 2048, bias: bias);
+        Assert.Contains(launches, l => l.Contains("native narrow", StringComparison.Ordinal));
+        Assert.DoesNotContain(launches, l => l.Contains("split-k", StringComparison.Ordinal));
+        double scale = expected[0].Max(MathF.Abs);
+        for (int i = 0; i < expected[0].Length; i++)
+        {
+            Assert.True(Math.Abs(expected[0][i] - actual[0][i]) <= 2e-3 * scale, $"y[{i}]: {actual[0][i]} vs {expected[0][i]}");
+            Assert.True(Math.Abs(reference[0][i] - actual[0][i]) <= 1e-4 * scale, $"y[{i}]: {actual[0][i]} vs the generated GEMM's {reference[0][i]}");
+        }
+    }
+
     [Theory]
     [InlineData("q4_k", 9, false)]
     [InlineData("q4_k", 32, false)]
@@ -1331,7 +1365,7 @@ public sealed class CudaCodeTests
     /// y_o = x · W_oᵀ + b_o for bf16 weights [<paramref name="widths"/>[o], 2880] and f32 bias rows of the same activations (the
     /// projections of <see cref="NativeF16DecodeGemmMatchesTheCpu"/>) on <paramref name="rows"/> rows.
     /// </summary>
-    private static float[][] RunBiasProjections(IComputeDevice device, int rows, int[] widths, int maxTokens = 256, bool bias = true)
+    private static float[][] RunBiasProjections(IComputeDevice device, int rows, int[] widths, int maxTokens = 256, bool bias = true, List<string>? launches = null)
     {
         using (device)
         {
@@ -1359,7 +1393,20 @@ public sealed class CudaCodeTests
             model.SetInput(graph.Inputs.Single(), System.Runtime.InteropServices.MemoryMarshal.AsBytes(input.AsSpan()));
             var parameters = new RunParameters();
             parameters.Symbols["T"] = rows;
+            var cuda = launches is null ? [] : model.Segments.OfType<CudaSegment>().ToArray();
+            foreach (var segment in cuda)
+            {
+                segment.Profile = true;
+                segment.ResetProfile();
+            }
+
             model.Run(parameters);
+            foreach (var segment in cuda)
+            {
+                launches!.AddRange(segment.ProfileData.Keys);
+                segment.Profile = false;
+            }
+
             var outputs = new float[widths.Length][];
             for (int o = 0; o < widths.Length; o++)
             {
