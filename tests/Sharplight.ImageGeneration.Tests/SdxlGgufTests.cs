@@ -96,7 +96,7 @@ public sealed class SdxlGgufTests
             {
                 Steps = index.GetProperty("steps").GetInt32(),
                 GuidanceScale = index.GetProperty("guidance_scale").GetSingle(),
-                Scheduler = Samplers.Euler,
+                Sampler = Samplers.Euler,
                 InitialNoise = Tensor(reference, "noise"),
             },
             TestContext.Current.CancellationToken);

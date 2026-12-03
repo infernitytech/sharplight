@@ -877,8 +877,15 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   known profiles assume it for `apple10` from `--driver 26` on (a code tier of their own). `SHARPLIGHT_MTL_TENSOR_OPS=0` drops the feature,
   `=1` offers it on any Metal 4 GPU (llama.cpp measured no gain on Apple7-9; unmeasured here), `SHARPLIGHT_GEMM_TM=0` keeps the simdgroup
   products. Prefill on the M6 (benchmarks.md §305): Gemma 4 12B QAT q4_0 pp512 188 → 568 tok/s (llama.cpp with its tensor kernels 587),
-  Llama-3.1-8B Q4_K_M 287 → 775 (840), Qwen3-0.6B Q8_0 3.9k → 9.1k (9.5k). The 8x8 MoE GEMM and the other 8x8 kernels still run on
-  simdgroup matrices (#855); attention moved in #854 (next item).
+  Llama-3.1-8B Q4_K_M 287 → 775 (840), Qwen3-0.6B Q8_0 3.9k → 9.1k (9.5k). The grouped MoE GEMM moved in #855 (below), attention in #854
+  (next item); `conv_cm`, `fa`'s `FA_FRAG8` form and the 8x8 forms in matmul.slang still run on simdgroup matrices.
+- **Grouped MoE GEMM on tensor operations (`moe_gemm_cm` `MOE_TM`, #855).** With `matrix_tensor_ops` the expert GEMM's 8x8 form multiplies
+  each K step's staged item x weight-row tiles with one `matmul2d` (same double-buffered f16 staging, expert-sorted row-ranged f16 rows and
+  routing as `MOE_FRAG8`; prelude `MTM_PRELUDE` in moe.slang). The store needs no shared staging: each element of the destination cooperative
+  tensor is scattered to its item row through `get_multidimensional_index` (scaled by the row's inverse range factor), which frees the 32 KiB
+  for 64-item tiles on 8 SIMD-groups (64 x 128, as `gemm_sg`); routings with few items per expert keep 32-item tiles on 4 SIMD-groups.
+  OLMoE-1B-7B Q4_K_M on the M6 (benchmarks.md §337): pp512 1.50k → 3.03k tok/s (llama.cpp with its tensor kernels 3.2-3.4k), pp2048
+  1.66k → 3.19k (2.8-3.2k); the expert GEMMs themselves ~2.5x. `SHARPLIGHT_MOE_TM=0` keeps the simdgroup matrices.
 - **Causal flash attention on tensor operations (`fm` `FM_TM`, #854).** With `matrix_tensor_ops` `fm` runs S = Q·Kᵀ and O += P·V as
   `matmul2d` over threadgroup tiles executed by 8 SIMD-groups (the shape of llama.cpp's `fa_tensor`): per tile of 16 keys K is staged as f16
   (any KV format, paged caches, windows, multi-sequence runs, sinks and lookahead as before), the scores go to threadgroup memory as f32, the
@@ -978,7 +985,8 @@ counted and a miss compiles from MSL; `kernel_binaries` turns it off), zero-copy
 GEMM's single-product form (`CONV_FRAG8`, reduced precision; strict f32 convolutions kept the SIMT kernel on Metal until round 5). An 8x8
 form of the MoE GEMM (`moe_gemm_cm` with 2 x 2 fragments per 16x16 tile) crashed Metal's backend compiler on the CI GPU with
 its 64-row tile (32 accumulators per SIMD-group; "Compilation failed" at pipeline creation, run 44063648291), after which every
-later pipeline of the process failed too.
+later pipeline of the process failed too. (#892 later added a 64 x 64 tile with 16 accumulators per SIMD-group, as `gemm_sg`'s,
+benchmarks §339.)
 
 Round 4 (branch `macos/metal-r4`):
 - **Compile guard.** A pipeline Metal fails to create is tried once more after 250 ms (the compiler service may be restarting

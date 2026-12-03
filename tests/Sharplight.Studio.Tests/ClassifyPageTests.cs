@@ -1,6 +1,6 @@
 using Avalonia;
 using Avalonia.Logging;
-using Sharplight.Llm.Classification;
+using Sharplight.Classification;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Platform;

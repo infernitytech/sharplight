@@ -1,4 +1,4 @@
-using Sharplight.Llm.Embeddings;
+using Sharplight.Embeddings;
 
 namespace Sharplight.Llm.Serving;
 

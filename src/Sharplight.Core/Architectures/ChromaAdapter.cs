@@ -22,7 +22,7 @@ namespace Sharplight.Architectures;
 /// A transformer-only source (as the GGUF files are distributed) gets the T5 encoder and the VAE as auxiliary sources
 /// (<see cref="ChromaCompanionAdapter"/>).
 /// </remarks>
-public sealed class ChromaAdapter : IModelAdapter
+internal sealed class ChromaAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "chroma";

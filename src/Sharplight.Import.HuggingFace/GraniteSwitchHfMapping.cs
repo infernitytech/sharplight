@@ -119,7 +119,7 @@ internal sealed partial class GraniteSwitchHfMapping : HfDecoderFamilyMapping
     // The checkpoint's layers with weights (num_hidden_layers also counts the weightless switch layers).
     private static int WeightLayerCount(HfConfig c)
     {
-        using var checkpoint = SafetensorsCheckpoint.Open(c.Directory);
+        using var checkpoint = SafetensorsCheckpoint.Open(c.Directory, c.Torch);
         return checkpoint.Tensors.Keys.Select(name => LayerIndex().Match(name)).Where(m => m.Success).Select(m => int.Parse(m.Groups[1].Value) + 1)
             .DefaultIfEmpty(c.Int("num_hidden_layers")).Max();
     }

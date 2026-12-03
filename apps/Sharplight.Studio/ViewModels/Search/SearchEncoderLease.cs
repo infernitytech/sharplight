@@ -1,4 +1,4 @@
-using Sharplight.Llm.Embeddings;
+using Sharplight.Embeddings;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Runtime;
 

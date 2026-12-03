@@ -20,8 +20,8 @@ public sealed record VideoFrame
     /// <summary>The layout of <see cref="Data"/>.</summary>
     public required VideoFrameFormat Format { get; init; }
 
-    /// <summary>The pixels in <see cref="Format"/>; owned by the frame.</summary>
-    public required byte[] Data { get; init; }
+    /// <summary>The pixels in <see cref="Format"/>. Not copied: the frame shares the buffer it was created with.</summary>
+    public required ReadOnlyMemory<byte> Data { get; init; }
 
     /// <summary>The frame as an RGB image (shares <see cref="Data"/>).</summary>
     /// <returns>The image.</returns>

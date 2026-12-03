@@ -7,7 +7,7 @@ namespace Sharplight.Shaders.Lowering;
 /// The backend-neutral part of a GPU segment's <see cref="MatMulInputStatistics"/> flush: downloads each
 /// <see cref="InputStatisticsBuffer"/> of the program, adds it to its entry and zeroes the device sums.
 /// </summary>
-public static class InputStatisticsReadback
+internal static class InputStatisticsReadback
 {
     /// <summary>
     /// Registers <paramref name="program"/>'s statistics buffers with their collector (null when the program collects none).

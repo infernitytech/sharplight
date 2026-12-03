@@ -7,7 +7,7 @@ using Sharplight.Tensors;
 namespace Sharplight.Shaders.Lowering;
 
 /// <summary>Lowering of the expert-indexed matrix product (MatMulId, see kernels/moe.slang).</summary>
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     private const int MoeMaxExperts = 1024;
     private const int MoeMinTile = 16;
@@ -230,6 +230,33 @@ public sealed partial class GraphLowerer
             : MoeSkinnyItems(w, k) > quarter ? quarter
             : MoeTensorCoreGemm(w, k) ? Math.Clamp(experts / 2, 16, 128) : 128, slots);
     }
+
+    /// <summary>
+    /// True when <c>moe_gemm_cm</c>'s 8x8 form runs each K step's product as one Metal 4 <c>matmul2d</c> over the staged tiles
+    /// (<c>MOE_TM</c>, <see cref="DeviceFeatures.MatrixTensorOps"/>, #855); <c>SHARPLIGHT_MOE_TM=0</c> keeps the simdgroup matrices.
+    /// </summary>
+    private bool TensorOpsMoe => DiagnosticSwitches.TensorOpsMoe && SmallFragments && _opt.Target == ShaderTarget.Metal && _opt.Has(DeviceFeatures.MatrixTensorOps);
+
+    /// <summary>
+    /// SIMD-group grid and 16x16 accumulators per SIMD-group (warps M, warps N, fragments M, fragments N) of <c>moe_gemm_cm</c> for
+    /// <paramref name="tileRows"/>-item tiles. The tensor-op form (<c>MOE_TM</c>) runs 64 x 128 on 8 SIMD-groups. The 8x8 simdgroup form
+    /// keeps 16 8x8 accumulators per SIMD-group on 4 SIMD-groups, as <c>gemm_sg</c>: 32 x 128 and 64 x 64 (#892; a 64 x 128 tile with 32
+    /// accumulators crashed Metal's backend compiler on the CI M1, and 128 x 32 was slower than both at every OLMoE prompt size on the M6).
+    /// The 16x16 form (Vulkan / CUDA without gemm_cm2) runs 32 x 128 and 64 x 128.
+    /// </summary>
+    private (int WarpsM, int WarpsN, int FragM, int FragN) CoopMoeLayout(int tileRows)
+        => TensorOpsMoe && tileRows == 64 ? (2, 4, 2, 2)
+            : SmallFragments && !TensorOpsMoe && tileRows == 64 ? (2, 2, 2, 2)
+            : (2, 2, tileRows / 32, 4);
+
+    /// <summary>
+    /// Item tile of <c>moe_gemm_cm</c>'s 8x8 simdgroup form (#892) for <paramref name="items"/> routed items over
+    /// <paramref name="experts"/> experts: 64 x 64 tiles dequantize half the weight rows per item of 32 x 128 ones but pad more item rows,
+    /// so they take over from 160 items per expert on average (OLMoE-1B-7B Q4_K_M on the M6: 32 x 128 ahead up to 128 items per expert,
+    /// 1024-row prompts; 64 x 64 ahead from 192, +3 % at 256; benchmarks §339).
+    /// </summary>
+    private static int SmallFragmentMoeTile(long items, long experts)
+        => items <= 160 * experts ? 32 : 64;
 
     /// <summary>Whether the expert products of <paramref name="w"/> (inner size <paramref name="k"/>) run the tensor-core grouped GEMM.</summary>
     private bool MoeTensorCoreGemm(TensorRef w, long k)
@@ -692,9 +719,11 @@ public sealed partial class GraphLowerer
         // Tile rows per expert: small tiles when experts see few rows on average (less wasted MMA work). The grouped gemm_cm2
         // also has 128-row tiles for experts that see many rows.
         bool gemm2 = coop && DiagnosticSwitches.MoeGemm2 && !SmallFragments;
-        // 8x8 fragments (Metal) keep to the 32-row tile: 16 accumulators per SIMD-group, as gemm_sg (the 64-row tile's 32 crashed
-        // Metal's backend compiler on the CI GPU).
-        int[] coopTiles = gemm2 ? [32, 64, 128] : SmallFragments ? [32] : [32, 64];
+        // 8x8 fragments (Metal) keep 16 accumulators per SIMD-group, as gemm_sg (32 crashed Metal's backend compiler on the CI GPU):
+        // 32 x 128 and 64 x 64 tiles on 4 SIMD-groups (CoopMoeLayout, SmallFragmentMoeTile; #892). Their tensor-op form (MOE_TM) has no
+        // shared output staging, so the 64-row tile's double-buffered tiles fit in 32 KiB; it runs on 8 SIMD-groups (64 x 128 as gemm_sg,
+        // a few % faster than the 32-row tile at OLMoE's 512 and 2048 rows on the M6; on 4 SIMD-groups it was slower; benchmarks §337).
+        int[] coopTiles = gemm2 ? [32, 64, 128] : [32, 64];
         // Few items per expert (batched decode): 16-row expert tiles on the expert-grouped skinny GEMM, which reads the weights
         // at the matvec's bandwidth instead of through gemm_cm2's 32-row tiles.
         // The hand-written grouped MXFP4 GEMM (CUDA, many rows per expert) takes over from the skinny GEMM at nativeMinItems.
@@ -720,8 +749,8 @@ public sealed partial class GraphLowerer
         routeTiles = [.. routeTiles.Distinct()];
         Func<Bindings, int> tile = b => fp4Moe ? NativeFp4MoeTileRows(items(b), E)
             : !coop ? 64
-            : SmallFragments ? 32
             : DiagnosticSwitches.MoeTile != 0 ? DiagnosticSwitches.MoeTile
+            : SmallFragments && !TensorOpsMoe ? SmallFragmentMoeTile(items(b), E)
             : skinnyMoe && items(b) <= skinnyItems ? MoeSkinnyTile
             : isWide(b) ? wideTile
             : nativeRows(b) ? NativeMoeTileRowsFor(items(b), E)
@@ -1138,14 +1167,25 @@ public sealed partial class GraphLowerer
                 }
             }
 
+            foreach (var (name, value) in DiagnosticSwitches.GemmExtraMacros)
+            {
+                cmMacros[name] = value;
+            }
+
             Emit(label + " gemm-cm", [n],
-                [.. coopTiles.Select(t => new KernelVariant(b => items(b) > mv && tile(b) == t,
-                    Lib("moe.slang", "moe_gemm_cm", new Dictionary<string, string>(cmMacros)
-                    {
-                        ["WARPS_M"] = "2", ["WARPS_N"] = "2", ["FRAG_M"] = (t / 32).ToString(CultureInfo.InvariantCulture), ["FRAG_N"] = "4",
-                        ["MOE_FRAG8"] = SmallFragments ? "1" : "0",
-                    }),
-                    b => new Grid(Grid.Div(N, 128), tiles(b))))],
+                [.. coopTiles.Select(t =>
+                {
+                    var (warpsM, warpsN, fragM, fragN) = CoopMoeLayout(t);
+                    return new KernelVariant(b => items(b) > mv && tile(b) == t,
+                        Lib("moe.slang", "moe_gemm_cm", new Dictionary<string, string>(cmMacros)
+                        {
+                            ["WARPS_M"] = warpsM.ToString(CultureInfo.InvariantCulture), ["WARPS_N"] = warpsN.ToString(CultureInfo.InvariantCulture),
+                            ["FRAG_M"] = fragM.ToString(CultureInfo.InvariantCulture), ["FRAG_N"] = fragN.ToString(CultureInfo.InvariantCulture),
+                            ["MOE_FRAG8"] = SmallFragments ? "1" : "0",
+                            ["MOE_TM"] = TensorOpsMoe ? "1" : "0",
+                        }),
+                        b => new Grid(Grid.Div(N, (uint)(warpsN * fragN * 16)), tiles(b)));
+                })],
                 gargs, [cmX, w, scratch], [y]);
         }
         else

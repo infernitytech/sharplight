@@ -51,7 +51,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   The gated delta rule's prep runs `PREP_HPW` value heads of one key head per workgroup (#1108, benchmarks §336: K Kᵀ / Q Kᵀ once, the
   solves side by side, Tb written from the solve's registers; `DeltaChunkPrepHeads`, `SHARPLIGHT_DELTA_CHUNK_PREP_HEADS=1` off).
   CUDA's state pass of the gated delta rule runs in the row form where the batch has enough head-runs (`delta_chunk_rows.cu`, #1116,
-  benchmarks §337; `DeltaChunkRowsWarps`): 16 state rows per warp in registers as the MMA A operand, K / Q / Tb / P staged once per block of
+  benchmarks §340; `DeltaChunkRowsWarps`): 16 state rows per warp in registers as the MMA A operand, K / Q / Tb / P staged once per block of
   4 or 8 warps, the next chunk's V prefetched into L2, the two-part cross products summed per 16 x 16 block in f16 (`DCR_COR16`).
   `SHARPLIGHT_DELTA_CHUNK_ROWS=0` keeps `delta_chunk_state`, `=2|4|8` forces the row form. Changes to the chunk algebra or the plane layout of
   `chunked.slang` (qk_off / tp_off, the lo scale, the lower-triangular Tb / P) must be mirrored there; its tests are the 64-value-head cases
@@ -162,6 +162,17 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   segfaults (exit 139 after every test passed, #853). `SlangWorkerPool.Shutdown` (ProcessExit hook of `Shared`; Vulkan tests' `DeviceTeardown`
   calls it first) fails queued / later jobs with `OperationCanceledException`, releases no more sessions and waits (30 s) for running ones.
 
+- SPIR-V optimization (#1112): `SlangKernelSession` compiles SPIR-V at optimization level 0, so Slang never runs spirv-opt and never loads
+  `slang-glslang` (SPIRV-Tools). Applications leave that library out (`src/Sharplight.Shaders/buildTransitive/Sharplight.Shaders.targets`,
+  imported for project references by `Directory.Build.targets`; `SharplightKeepSlangGlslang=true` keeps it; C API packages and the
+  CLI / Studio publishes lose 6-10 MB per runtime). Before #1112 Slang 2026.22 opened it as `libslang-glslang-2026.22.so` / `.dylib` on Linux
+  and macOS but as `slang-glslang.dll` on Windows (`slang-glslang-compiler.cpp`), and SlangShaderSharp ships the unversioned names, so only
+  Windows ran spirv-opt: its SPIR-V differed from every other OS under the same kernel cache keys. Level 0 gives the old Linux / macOS bytes
+  (8 kernels compared on macOS, with and without a versioned copy present), so stored code and cache keys stay valid. With spirv-opt (a
+  versioned copy and the default level, Mac mini): compile time the same within noise (~0.8 s for the 8 kernels), output 159 -> 190 KB:
+  `data.slang:gather` 4312 -> 2964 bytes, `quantize_q8_1` 4644 -> 3892, but `gemm_sk` 18440 -> 37520 and `mmvq` 16648 -> 24916 (unrolled).
+  Run-time effect: #1137; turning it on needs the optimization level in the kernel cache key
+  (`SlangCompiler` key / `CompilerId`), the versioned file name in every package, and the package exclusion removed.
 - Sharplight.Vulkan.Tests also runs on the CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda` (same lowering, NVRTC).
   Speculative (MTP) output equals plain decoding only while row-invariant compiles reproduce the plain single-row
   arithmetic bit for bit. Driver contraction differs per kernel variant and per compiler (NVIDIA Vulkan, RADV and NVRTC

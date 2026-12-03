@@ -36,6 +36,8 @@ namespace Sharplight.Samples;
 /// <param name="LoadTiming">Write timing lines of the load phases to the log (<c>TaskLoadOptions.LoadTiming</c>).</param>
 /// <param name="WeightWarmup"><c>TaskLoadOptions.WeightWarmup</c>, or null for the default (true).</param>
 /// <param name="FragmentationCheck"><c>TaskLoadOptions.FragmentationCheck</c>, or null for the default (true).</param>
+/// <param name="AudioFeatureExtraction">Where speech recognizers compute their log-mel features (<c>TaskLoadOptions.AudioFeatureExtraction</c>),
+/// or null for the default (<c>auto</c>).</param>
 public sealed record RuntimeSettings(
     bool UseCpu,
     int? DeviceIndex,
@@ -62,4 +64,5 @@ public sealed record RuntimeSettings(
     bool? SplitExperts = null,
     bool LoadTiming = false,
     bool? WeightWarmup = null,
-    bool? FragmentationCheck = null);
+    bool? FragmentationCheck = null,
+    Tasks.AudioFeatureExtraction? AudioFeatureExtraction = null);

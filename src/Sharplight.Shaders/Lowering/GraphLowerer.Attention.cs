@@ -8,7 +8,7 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>Queries up to which decode attention splits the keys over several workgroups (flash decoding).</summary>
     private const long SplitMaxRows = 4;
@@ -1026,7 +1026,7 @@ public sealed partial class GraphLowerer
     /// <summary>
     /// True when the matrix kernels run on 8x8 fragments (<see cref="DeviceFeatures.MatrixF16Small"/> without
     /// <see cref="DeviceFeatures.MatrixF16"/>: Metal): the kernels with such a form (<c>fa</c> FA_FRAG8, <c>conv_cm</c> CONV_FRAG8,
-    /// <c>moe_gemm_cm</c> MOE_FRAG8 on 32-row tiles, <c>gemm_sg</c>) take it; <c>fe</c> and <c>gemm_cm2</c> are not used, and causal
+    /// <c>moe_gemm_cm</c> MOE_FRAG8 on 32- and 64-row tiles, <c>gemm_sg</c>) take it; <c>fe</c> and <c>gemm_cm2</c> are not used, and causal
     /// prompt rows run <c>fm</c> (see <see cref="Frag8Flash"/>).
     /// </summary>
     private bool SmallFragments => !_opt.Has(DeviceFeatures.MatrixF16) && _opt.Has(DeviceFeatures.MatrixF16Small);

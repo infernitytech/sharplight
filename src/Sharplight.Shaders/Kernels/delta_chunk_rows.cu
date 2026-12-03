@@ -1,5 +1,5 @@
 // State pass of the chunked gated delta rule (chunked.slang's delta_chunk_state) in CUDA C++ for the CUDA provider, with the state
-// rows in registers (#1116, benchmarks §337). Same chunk algebra and operands (the f16 planes of delta_chunk_qk / delta_chunk_prep, G in
+// rows in registers (#1116, benchmarks §340). Same chunk algebra and operands (the f16 planes of delta_chunk_qk / delta_chunk_prep, G in
 // gc); see chunked.slang's header. In the row form, with S [DV, DK] the state (value rows j, key columns i) at the chunk start:
 //   W   = S K^T                                [DV, 64]
 //   R^T = V^T - W diag(exp(G))                 (columns t >= nv zero)

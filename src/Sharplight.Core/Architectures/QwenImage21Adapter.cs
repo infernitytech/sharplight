@@ -20,7 +20,7 @@ namespace Sharplight.Architectures;
 /// <c>qwen_image21.default_steps</c> and <c>qwen_image21.default_guidance</c>. Transformer-only files get the text encoder and the VAE as
 /// auxiliary sources (<see cref="QwenImage21CompanionAdapter"/>).
 /// </remarks>
-public sealed class QwenImage21Adapter : IModelAdapter
+internal sealed class QwenImage21Adapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "qwen_image21";

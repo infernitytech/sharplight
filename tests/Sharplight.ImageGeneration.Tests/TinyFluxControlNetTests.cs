@@ -45,18 +45,23 @@ public sealed class TinyFluxControlNetTests
         int height = index.GetProperty("height").GetInt32();
         using var model = Env.Load(Path.Combine(Env.TinyFlux, "dev", "diffusers"), slot!, new Dictionary<string, string> { [AuxiliaryRoles.ControlNet] = Folder });
         using var generator = Env.Clients.Create<IImageGenerator>(model);
-        Assert.True(generator.Defaults.ControlNet);
+        Assert.True(generator.Capabilities.SupportsControl);
         var result = await generator.GenerateAsync(new ImageGenerationRequest
         {
             Prompt = index.GetProperty("prompt").GetString()!,
-            ControlImage = PngCodec.Read(Path.Combine(Folder, "reference", "control.png")),
+            Controls =
+            [
+                new ControlCondition(PngCodec.Read(Path.Combine(Folder, "reference", "control.png")))
+                {
+                    Scale = settings.GetProperty("scale").GetSingle(),
+                    Start = settings.GetProperty("start").GetSingle(),
+                    End = settings.GetProperty("end").GetSingle(),
+                },
+            ],
         }, new ImageGenerationOptions
         {
             Steps = index.GetProperty("steps").GetInt32(),
             GuidanceScale = index.GetProperty("guidance").GetSingle(),
-            ControlScale = settings.GetProperty("scale").GetSingle(),
-            ControlStart = settings.GetProperty("start").GetSingle(),
-            ControlEnd = settings.GetProperty("end").GetSingle(),
             InitialNoise = Tensor("noise"),
         }, TestContext.Current.CancellationToken);
         Assert.Equal(width, result.Images[0].Width);
@@ -94,12 +99,11 @@ public sealed class TinyFluxControlNetTests
             var result = await generator.GenerateAsync(new ImageGenerationRequest
             {
                 Prompt = index.GetProperty("prompt").GetString()!,
-                ControlImage = PngCodec.Read(Path.Combine(Folder, "reference", "control.png")),
+                Controls = [new ControlCondition(PngCodec.Read(Path.Combine(Folder, "reference", "control.png"))) { Scale = settings.GetProperty("scale").GetSingle() }],
             }, new ImageGenerationOptions
             {
                 Steps = index.GetProperty("steps").GetInt32(),
                 GuidanceScale = index.GetProperty("guidance").GetSingle(),
-                ControlScale = settings.GetProperty("scale").GetSingle(),
                 InitialNoise = Tensor("noise"),
             }, TestContext.Current.CancellationToken);
             var expected = PlanarImage.FromPlanar(Tensor("image_full"), index.GetProperty("width").GetInt32(), index.GetProperty("height").GetInt32(), 0f, 1f);

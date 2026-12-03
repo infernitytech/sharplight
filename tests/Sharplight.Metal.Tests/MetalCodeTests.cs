@@ -141,6 +141,70 @@ public sealed class MetalCodeTests
         }
     }
 
+    /// <summary>
+    /// The grouped expert GEMM's tensor-op form (<c>moe_gemm_cm</c> <c>MOE_TM</c>, #855): matmul2d products and a store that scatters
+    /// each element to its item row by its tile coordinates, against the 8x8 simdgroup-matrix form, on both item tiles (32 and 64), for
+    /// expert widths that are and are not multiples of the 128-row tile and partial item tiles.
+    /// </summary>
+    [Theory]
+    [InlineData(300, 128)]  // 600 items over 8 experts: 64-item tiles on 8 SIMD-groups
+    [InlineData(80, 200)]   // 160 items: 32-item tiles on 4 SIMD-groups, an expert width that is not a multiple of 128
+    public void TensorOpsExpertGemmMatchesTheSimdgroupMatrixForm(int rows, int width)
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
+        var provider = new MetalProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No usable Metal device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.MatrixTensorOps), "The device has no Metal 4 tensor operations on matrix units.");
+
+        var simdgroup = new DeviceOptions();
+        simdgroup.DisabledFeatures.Add(DeviceFeatures.MatrixTensorOps);
+        var expected = RunExperts(provider.OpenDevice(info, simdgroup), rows, width, out var expectedSources);
+        var actual = RunExperts(provider.OpenDevice(info), rows, width, out var actualSources);
+
+        Assert.Contains(expectedSources, source => source.Contains("moe_gemm_cm", StringComparison.Ordinal) && !MetalTensorOps.Uses(source));
+        Assert.Contains(actualSources, source => source.Contains("moe_gemm_cm", StringComparison.Ordinal) && MetalTensorOps.Uses(source));
+        Assert.Equal(expected.Length, actual.Length);
+        double scale = Math.Sqrt(expected.Average(v => (double)v * v));
+        Assert.True(scale > 0.1, $"rms {scale}");
+        for (int i = 0; i < expected.Length; i++)
+        {
+            // Both multiply the same f16 rows with f32 sums; only the summation order differs.
+            Assert.True(Math.Abs(expected[i] - actual[i]) <= 2e-3 * scale, $"y[{i}] (item {i / width}): {actual[i]} vs {expected[i]} (rms {scale})");
+        }
+    }
+
+    /// <summary>
+    /// The grouped expert GEMM's 8x8 simdgroup form (<c>moe_gemm_cm</c> <c>MOE_FRAG8</c>, #892) stages contiguous fragments and runs 64 x 64
+    /// item tiles once experts average more than 160 items, 32 x 128 below: every output sums its K steps and 8x8 products in the same
+    /// order in both, so the rows of a small batch (32-item tiles) come out bit-identical as the first rows of a large one (64-item tiles).
+    /// </summary>
+    [Fact]
+    public void SimdgroupExpertGemmTilesAreRowInvariant()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
+        Assert.SkipWhen(Environment.GetEnvironmentVariable("SHARPLIGHT_MOE_TILE") is not null, "SHARPLIGHT_MOE_TILE fixes the item tile.");
+        var provider = new MetalProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No usable Metal device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.MatrixF16Small), "The device has no simdgroup matrices.");
+
+        var simdgroup = new DeviceOptions();
+        simdgroup.DisabledFeatures.Add(DeviceFeatures.MatrixTensorOps);
+        const int Width = 200; // not a multiple of the 64- and 128-row weight tiles
+        // 100 rows: 200 items over 8 experts (32-item tiles); 700 rows: 1400 items, 175 per expert (64-item tiles).
+        var small = RunExperts(provider.OpenDevice(info, simdgroup), 100, Width, out var smallSources, maxTokens: 700);
+        var large = RunExperts(provider.OpenDevice(info, simdgroup), 700, Width, out _, maxTokens: 700);
+
+        Assert.Contains(smallSources, source => source.Contains("moe_gemm_cm", StringComparison.Ordinal) && !MetalTensorOps.Uses(source));
+        double scale = Math.Sqrt(small.Average(v => (double)v * v));
+        Assert.True(scale > 0.1, $"rms {scale}");
+        for (int i = 0; i < small.Length; i++)
+        {
+            Assert.True(BitConverter.SingleToInt32Bits(small[i]) == BitConverter.SingleToInt32Bits(large[i]), $"y[{i}] (item {i / Width}): {large[i]} vs {small[i]}");
+        }
+    }
+
     [Theory]
     [InlineData(MatrixPrecision.Strict)]
     [InlineData(MatrixPrecision.Fast)]
@@ -595,8 +659,10 @@ public sealed class MetalCodeTests
         Assert.Contains(sources, source => source.Contains("f16_range_unscale", StringComparison.Ordinal));
         Assert.Contains(sources, source => source.Contains("gemm_sg", StringComparison.Ordinal) && source.Contains("simdgroup_multiply_accumulate", StringComparison.Ordinal));
         Assert.Contains(sources, source => source.Contains("moe_gather_x16", StringComparison.Ordinal));
-        var experts = Assert.Single(sources, source => source.Contains("moe_gemm_cm", StringComparison.Ordinal));
-        Assert.Contains("gRowInverse", experts);
+        // Two item tiles of the 8x8 form (32 x 128 and 64 x 64, #892), both with contiguous 8x8 fragments (rows of 8 halves).
+        var experts = sources.Where(source => source.Contains("moe_gemm_cm", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, experts.Count);
+        Assert.All(experts, source => Assert.Contains("gRowInverse", source));
     }
 
     [Fact]
@@ -1173,6 +1239,56 @@ public sealed class MetalCodeTests
                 sources = [.. compiled];
                 return outputs;
             }
+        }
+    }
+
+    /// <summary>Runs 8 q4_K experts [<paramref name="width"/> x 256] over <paramref name="rows"/> token rows routed to 2 experts each.</summary>
+    private static float[] RunExperts(IComputeDevice device, int rows, int width, out List<string> sources, int maxTokens = 320)
+    {
+        using (device)
+        {
+            const int Hidden = 256;
+            const int Experts = 8;
+            var tg = new TG("metal-experts-run");
+            var x = tg.InF("x", TG.T, Hidden);
+            var ids = tg.In("ids", DataType.I32, TG.T, 2);
+            tg.B.Output("y", tg.B.Emit1("MatMulId", [x, tg.RandW("experts", DataType.Q4_K, 0.3f, Experts, width, Hidden), ids]));
+            var graph = tg.B.Build();
+            var compiled = new System.Collections.Concurrent.ConcurrentBag<string>();
+            ((MetalDevice)device).InvalidSourceFor = kernel =>
+            {
+                compiled.Add(System.Text.Encoding.UTF8.GetString(kernel.Code));
+                return false;
+            };
+            using var model = CompiledModel.Compile(graph, new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = device }],
+                Compile = new CompileOptions { MaxTokens = maxTokens, ContextLength = Math.Max(512, maxTokens) },
+                DeviceReserveBytes = 0,
+            });
+            var data = new float[rows * Hidden];
+            for (int i = 0; i < data.Length; i++)
+            {
+                data[i] = MathF.Sin(i * 0.37f);
+            }
+
+            // Skewed routing: expert 0 sees most rows (several full tiles), the others partial tiles.
+            var route = new int[rows * 2];
+            for (int t = 0; t < rows; t++)
+            {
+                route[2 * t] = t % 5 == 4 ? (t * 3) % Experts : 0;
+                route[2 * t + 1] = 1 + (t * 7) % (Experts - 1);
+            }
+
+            model.SetInput(graph.Inputs[0], System.Runtime.InteropServices.MemoryMarshal.AsBytes(data.AsSpan()));
+            model.SetInput(graph.Inputs[1], System.Runtime.InteropServices.MemoryMarshal.AsBytes(route.AsSpan()));
+            var parameters = new RunParameters();
+            parameters.Symbols["T"] = rows;
+            model.Run(parameters);
+            var values = new float[rows * 2 * width];
+            model.GetOutput<float>("y", values);
+            sources = [.. compiled];
+            return values;
         }
     }
 

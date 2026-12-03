@@ -156,7 +156,7 @@ public sealed class TinyAutoencoderTests
             var component = model.Description.Component(DiffusionGraphs.TinyVaeRole);
             Assert.Equal([DiffusionGraphs.TinyVaeDecode, DiffusionGraphs.TinyVaeEncode], component.Graphs);
             using var generator = Env.Clients.Create<IImageGenerator>(model);
-            Assert.True(generator.Defaults.TinyAutoencoder);
+            Assert.True(generator.Capabilities.SupportsTinyAutoencoder);
             // Another size rebuilds the tiny autoencoder's graphs from the package's metadata and weights.
             var latent = Env.ReadFloats(Path.Combine(Reference("taesd"), "latent.f32")).AsSpan(0, 4 * 8 * 16).ToArray();
             var dims = new Dictionary<string, long> { [DiffusionGraphs.Height] = 64, [DiffusionGraphs.Width] = 128 };
@@ -190,7 +190,7 @@ public sealed class TinyAutoencoderTests
             Height = size,
             Steps = index.GetProperty("steps").GetInt32(),
             GuidanceScale = index.GetProperty("guidance_scale").GetSingle(),
-            Scheduler = Samplers.Euler,
+            Sampler = Samplers.Euler,
             InitialNoise = Env.ReadFloats(Path.Combine(reference, "noise.f32")),
             TinyAutoencoder = true,
             PreviewInterval = 10,

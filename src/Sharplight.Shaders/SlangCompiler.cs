@@ -15,7 +15,7 @@ namespace Sharplight.Shaders;
 /// text, macros, compiler and target: the package's artifact sets, then the per-user <see cref="Runtime.ArtifactStore"/>, see
 /// <see cref="Runtime.CompilationArtifacts"/>) and only then compiled. Shared by all providers.
 /// </summary>
-public sealed class SlangCompiler : IDisposable
+internal sealed class SlangCompiler : IDisposable
 {
     private static long s_compileTicks;
     private static int s_compiled;
@@ -257,8 +257,8 @@ public sealed class SlangCompiler : IDisposable
     /// Start of the header line of a CUDA C++ kernel whose parameters end in tensor maps (<c>CUtensorMap</c>, 64-byte aligned after the
     /// 32-bit scalars), followed by one description per map, separated by <c>;</c>: the index of the pointer argument it covers, the
     /// rank, the dimensions innermost first, the byte strides of the outer dimensions and the box, each a comma-separated list
-    /// (<c>// sharplight-tensormaps: 0 2 4096,2048 4224 128,128</c>). Elements are bytes; the copies swizzle 128-byte rows. The
-    /// translator keeps the line in front of the PTX after the shared memory line.
+    /// (<c>// sharplight-tensormaps: 0 2 4096,2048 4224 128,128</c>), and optionally <c>0</c> for unswizzled boxes. Elements are bytes;
+    /// by default the copies swizzle 128-byte rows. The translator keeps the line in front of the PTX after the shared memory line.
     /// </summary>
     public const string CudaTensorMapsHeader = "// sharplight-tensormaps: ";
 

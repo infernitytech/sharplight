@@ -5,7 +5,7 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>Rows per chunk of the chunked delta rule (fixed by <c>chunked.slang</c>).</summary>
     private const int DeltaChunkRows = 64;
@@ -365,7 +365,7 @@ public sealed partial class GraphLowerer
     /// same rule. RTX 4090 (128 units), Qwen3.8-27B shapes (48 value heads, 128 / 128), state pass µs, delta_chunk_state → rows:
     /// two parts 8 x 256 419 → 269 (8 warps; 311 with 4), 4 x 512 429 → 296 (302), 1 x 2048 517 → 356 (4 warps; 487 with 8);
     /// one part 225 → 161, 217 → 159, 245 → 195 (4 warps). 16 value heads: two parts 8 x 256 146 → 93, 4 x 512 149 → 112 (4 warps),
-    /// 1 x 2048 225 (rows: 340); one part 68 → 39, 65 → 56, 1 x 2048 110 (rows: 184). Benchmarks §337.
+    /// 1 x 2048 225 (rows: 340); one part 68 → 39, 65 → 56, 1 x 2048 110 (rows: 184). Benchmarks §340.
     /// </summary>
     private int DeltaChunkRowsWarps(int parts, long headRuns, long dv)
     {

@@ -1,3 +1,4 @@
+using Sharplight.Import.PyTorch;
 using System.Text.Json;
 using Sharplight.Models;
 
@@ -23,77 +24,78 @@ internal static class DiffusersFolder
 
     /// <summary>Opens the folder as a canonical source.</summary>
     /// <param name="path">The pipeline folder.</param>
+    /// <param name="torch">The configured pickle limits for PyTorch files, or <see langword="null"/> for the defaults.</param>
     /// <exception cref="NotSupportedException">The pipeline is not a single-text-encoder UNet pipeline.</exception>
-    public static ModelSource Open(string path)
+    public static ModelSource Open(string path, TorchCheckpointOptions? torch)
     {
         if (FluxFolder.IsFolder(path))
         {
-            return FluxFolder.Open(path);
+            return FluxFolder.Open(path, torch);
         }
 
         if (StableAudioFolder.IsFolder(path))
         {
-            return StableAudioFolder.Open(path);
+            return StableAudioFolder.Open(path, torch);
         }
 
         if (Sd3Folder.IsFolder(path))
         {
-            return Sd3Folder.Open(path);
+            return Sd3Folder.Open(path, torch);
         }
 
         if (ChromaFolder.IsFolder(path))
         {
-            return ChromaFolder.Open(path);
+            return ChromaFolder.Open(path, torch);
         }
 
         if (ZImageFolder.IsFolder(path))
         {
-            return ZImageFolder.Open(path);
+            return ZImageFolder.Open(path, torch);
         }
 
         if (QwenImageFolder.IsFolder(path))
         {
-            return QwenImageFolder.Open(path);
+            return QwenImageFolder.Open(path, torch);
         }
 
         if (QwenImage21Folder.IsFolder(path))
         {
-            return QwenImage21Folder.Open(path);
+            return QwenImage21Folder.Open(path, torch);
         }
 
         if (Flux2Folder.IsFolder(path))
         {
-            return Flux2Folder.Open(path);
+            return Flux2Folder.Open(path, torch);
         }
 
         if (Krea2Folder.IsFolder(path))
         {
-            return Krea2Folder.Open(path);
+            return Krea2Folder.Open(path, torch);
         }
 
         if (WanFolder.IsFolder(path))
         {
-            return WanFolder.Open(path);
+            return WanFolder.Open(path, torch);
         }
 
         if (LtxFolder.IsFolder(path))
         {
-            return LtxFolder.Open(path);
+            return LtxFolder.Open(path, torch);
         }
 
         if (HunyuanVideoFolder.IsFolder(path))
         {
-            return HunyuanVideoFolder.Open(path);
+            return HunyuanVideoFolder.Open(path, torch);
         }
 
         if (CogVideoXFolder.IsFolder(path))
         {
-            return CogVideoXFolder.Open(path);
+            return CogVideoXFolder.Open(path, torch);
         }
 
         if (MochiFolder.IsFolder(path))
         {
-            return MochiFolder.Open(path);
+            return MochiFolder.Open(path, torch);
         }
 
         // The SDXL refiner has only the second encoder (OpenCLIP bigG with its projection) and its tokenizer.
@@ -106,7 +108,7 @@ internal static class DiffusersFolder
 
         bool xl = !onlySecond && Directory.Exists(Path.Combine(path, "text_encoder_2"));
 
-        var tensors = new CheckpointTensors();
+        var tensors = new CheckpointTensors(torch);
         try
         {
             AddComponent(tensors, path, "unet");

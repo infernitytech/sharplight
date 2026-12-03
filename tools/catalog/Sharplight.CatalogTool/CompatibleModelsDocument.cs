@@ -39,7 +39,7 @@ internal static class CompatibleModelsDocument
             }
 
             var id = line[BeginPrefix.Length..].Split(' ', 2)[0];
-            var section = catalog.DocSections.FirstOrDefault(candidate => candidate.Id == id)
+            var section = CatalogDocuments.Sections(catalog).FirstOrDefault(candidate => candidate.Id == id)
                 ?? throw new InvalidDataException($"The document names the unknown catalog section '{id}' (line {i + 1}).");
             int end = Array.FindIndex(lines, i + 1, candidate => candidate == EndMarker);
             if (end < 0)
@@ -67,7 +67,7 @@ internal static class CompatibleModelsDocument
         table.Append('|').AppendJoin("", section.Columns.Select(_ => "---|")).Append('\n');
         foreach (var entry in catalog.Entries)
         {
-            foreach (var row in entry.Doc.Where(row => row.Section == section.Id))
+            foreach (var row in CatalogDocuments.Rows(entry).Where(row => row.Section == section.Id))
             {
                 AppendRow(table, section.Columns.Select(column => Escape(Cell(entry, row, column.Key))));
             }

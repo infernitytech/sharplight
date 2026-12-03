@@ -390,15 +390,48 @@ typealias Acc2 = CoopMat<float, MemoryScope.Subgroup, 16, 16, CoopMatMatrixUse.M
 #endif
 // MOE_FRAG8 (DeviceFeatures.MatrixF16Small, Metal simdgroup_matrix): each 16x16 accumulator is 2 x 2 fragments of 8x8 over K steps
 // of 8, and the tiles are staged as half arrays (Slang's Metal target cannot load fragments from packed uint4 arrays).
+// #892 gave it gemm_sg's #788 staging: each 8x8 fragment staged contiguously (MOE_LAYOUT 2) and, besides 32 x 128 tiles, 64 x 64 ones
+// for experts that see many items (both 16 8x8 accumulators per SIMD-group); the double-buffered K loop with one barrier per step was
+// already there. OLMoE-1B-7B Q4_K_M prefill on the M6 (simdgroup path): 512 rows +7.7 %, 2048 rows +10 % (benchmarks §339). Every
+// output sums its K steps and 8x8 products in the same order for any layout and tile, so the results are bit-identical.
+// Experiments: SHARPLIGHT_GEMM_MACROS=MOE_LAYOUT=0 is the old padded row-major staging.
 #ifndef MOE_FRAG8
 #define MOE_FRAG8 0
+#endif
+#ifndef MOE_TM
+#define MOE_TM 0
 #endif
 #if MOE_FRAG8
 typealias Mat8A = CoopMat<half, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixA>;
 typealias Mat8B = CoopMat<half, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixB>;
 typealias Acc8 = CoopMat<float, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixAccumulator>;
-groupshared half gA[2 * GBM * GAS];
-groupshared half gB[2 * GBN * GAS];
+// Staging layout of the simdgroup form (#892, as gemm_sg's SG_LAYOUT): 2 = each 8x8 fragment contiguous (64 halves, rows of 8; a staged
+// group of 8 values is one fragment row), 0 = row-major tiles with rows of GAS halves. MOE_TM's tensors read the row-major tiles.
+#ifndef MOE_LAYOUT
+#define MOE_LAYOUT 2
+#endif
+#if MOE_TM
+#undef MOE_LAYOUT
+#define MOE_LAYOUT 0
+#endif
+#if MOE_LAYOUT == 2
+#define GA_SIZE (GBM * GBK)
+#define GB_SIZE (GBN * GBK)
+// Offset of the 8x8 fragment holding (r, c) of a tile, and of element (r, c).
+#define GFRAG(r, c) ((((r) >> 3) * GQ + ((c) >> 3)) * 64)
+#define GIDX(r, c) (GFRAG(r, c) + ((r) & 7) * 8 + ((c) & 7))
+#define GFSTRIDE 8
+#elif MOE_LAYOUT == 0
+#define GA_SIZE (GBM * GAS)
+#define GB_SIZE (GBN * GAS)
+#define GFRAG(r, c) ((r) * GAS + (c))
+#define GIDX(r, c) ((r) * GAS + (c))
+#define GFSTRIDE GAS
+#else
+#error "MOE_LAYOUT is 0 or 2"
+#endif
+groupshared half gA[2 * GA_SIZE];
+groupshared half gB[2 * GB_SIZE];
 // 8 packed halves into a half array at `index`.
 #define PUT8H(arr, index, v) \
     { uint4 pv = (v); uint pw[4] = { pv.x, pv.y, pv.z, pv.w }; \
@@ -407,10 +440,96 @@ groupshared half gB[2 * GBN * GAS];
 groupshared uint4 gA[2 * GBM * GAS / 8];
 groupshared uint4 gB[2 * GBN * GAS / 8];
 #endif
+// MOE_TM (DeviceFeatures.MatrixTensorOps, on top of MOE_FRAG8's half staging; #855): each K step's GBM x GBN x 32 product runs as one
+// Metal 4 mpp::tensor_ops::matmul2d over the staged tiles, executed by all SIMD-groups, as gemm_sg's GEMM_TM (matmul.slang SGT_PRELUDE):
+// the destination cooperative tensor lives only inside a step, its elements (MTM_CAP per thread, the same order in every step) carried in
+// a thread array between steps. The store scatters each element to its item row by its coordinates in the tile (no shared staging), which
+// leaves room for 64-item tiles (64 x 128 on 8 SIMD-groups, as gemm_sg; 2.5x the simdgroup products on the M6, benchmarks §337).
+#ifndef MOE_TM
+#define MOE_TM 0
+#endif
+#if MOE_TM && !MOE_FRAG8
+#error "MOE_TM multiplies the half tiles MOE_FRAG8 stages"
+#endif
+#if !MOE_TM
 groupshared float gC[WARPS_M * WARPS_N * 256];
+#endif
 groupshared uint sItem[GBM];
 #ifdef X_RS
 groupshared float gRowInverse[GBM];
+#endif
+
+#if MOE_TM
+#define MTM_CAP (GBM * GBN / GTHREADS)
+// Template arguments of the prelude calls: GBM, GBN, GBK, GAS and the SIMD-group count (string literals: keep them in step).
+#if GBM == 32 && GBN == 128 && GTHREADS == 128
+#define MTM_STEP "sl_moe_tm_step<32, 128, 32, 40, 4>(&(*($0))[0] + $1, &(*($2))[0] + $3, *($4))"
+#define MTM_STORE "sl_moe_tm_store<32, 128, 32, 40, 4>($0, $1, &(*($2))[0], $3, $4)"
+#define MTM_STORE_RS "sl_moe_tm_store_rs<32, 128, 32, 40, 4>($0, $1, &(*($2))[0], &(*($3))[0], $4, $5)"
+#elif GBM == 64 && GBN == 128 && GTHREADS == 128
+#define MTM_STEP "sl_moe_tm_step<64, 128, 32, 40, 4>(&(*($0))[0] + $1, &(*($2))[0] + $3, *($4))"
+#define MTM_STORE "sl_moe_tm_store<64, 128, 32, 40, 4>($0, $1, &(*($2))[0], $3, $4)"
+#define MTM_STORE_RS "sl_moe_tm_store_rs<64, 128, 32, 40, 4>($0, $1, &(*($2))[0], &(*($3))[0], $4, $5)"
+#elif GBM == 64 && GBN == 128 && GTHREADS == 256
+#define MTM_STEP "sl_moe_tm_step<64, 128, 32, 40, 8>(&(*($0))[0] + $1, &(*($2))[0] + $3, *($4))"
+#define MTM_STORE "sl_moe_tm_store<64, 128, 32, 40, 8>($0, $1, &(*($2))[0], $3, $4)"
+#define MTM_STORE_RS "sl_moe_tm_store_rs<64, 128, 32, 40, 8>($0, $1, &(*($2))[0], &(*($3))[0], $4, $5)"
+#else
+#error "MOE_TM: no prelude arguments for this tile"
+#endif
+#define MTM_PRELUDE R"(
+#include <metal_tensor>
+#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>
+template <int BM, int BN, int BK, int SG>
+using sl_moe_tm_op = mpp::tensor_ops::matmul2d<mpp::tensor_ops::matmul2d_descriptor(BM, BN, BK, false, true, false,
+    mpp::tensor_ops::matmul2d_descriptor::mode::multiply_accumulate), metal::execution_simdgroups<SG>>;
+typedef metal::tensor<threadgroup half, metal::dextents<int32_t, 2>, metal::tensor_inline> sl_moe_tm_tile;
+template <int BM, int BN, int BK, int S, int SG, typename A>
+static inline void sl_moe_tm_step(threadgroup half* sA, threadgroup half* sB, thread A& acc)
+{
+    sl_moe_tm_op<BM, BN, BK, SG> mm;
+    auto tA = sl_moe_tm_tile(sA, metal::dextents<int32_t, 2>(BK, BM), metal::array<int, 2>({1, S}));
+    auto tB = sl_moe_tm_tile(sB, metal::dextents<int32_t, 2>(BK, BN), metal::array<int, 2>({1, S}));
+    auto c = mm.template get_destination_cooperative_tensor<decltype(tA), decltype(tB), float>();
+    for (int i = 0; i < c.get_capacity(); i++) c[i] = acc[i];
+    mm.run(tA, tB, c);
+    for (int i = 0; i < c.get_capacity(); i++) acc[i] = c[i];
+}
+template <int BM, int BN, int BK, int S, int SG, typename A>
+static inline void sl_moe_tm_store_rs(thread A& acc, device float* y, threadgroup uint* items, threadgroup float* inverse, uint n0, uint N)
+{
+    sl_moe_tm_op<BM, BN, BK, SG> mm;
+    auto c = mm.template get_destination_cooperative_tensor<sl_moe_tm_tile, sl_moe_tm_tile, float>();
+    for (int i = 0; i < c.get_capacity(); i++)
+    {
+        if (!c.is_valid_element(i)) continue;
+        auto at = c.get_multidimensional_index(i);
+        uint r = uint(at[1]), n = n0 + uint(at[0]);
+        uint item = items[r];
+        if (item != 0xFFFFFFFFu && n < N) y[ulong(item) * N + n] = inverse ? acc[i] * inverse[r] : acc[i];
+    }
+}
+template <int BM, int BN, int BK, int S, int SG, typename A>
+static inline void sl_moe_tm_store(thread A& acc, device float* y, threadgroup uint* items, uint n0, uint N)
+{
+    sl_moe_tm_store_rs<BM, BN, BK, S, SG>(acc, y, items, (threadgroup float*)nullptr, n0, N);
+}
+)"
+// acc += gA[ao..] (GBM items x 32, row stride GAS) x gB[bo..] (GBN rows x 32)^T.
+void moe_tm_step<let NA : int, let NB : int>(__constref groupshared half[NA] a, uint ao, __constref groupshared half[NB] b, uint bo, inout float acc[MTM_CAP])
+{
+    __target_switch { case metal: __requirePrelude(MTM_PRELUDE); __intrinsic_asm MTM_STEP; }
+}
+// y[items[r] * N + n0 + c] = acc (r, c) for valid items and n0 + c < N.
+void moe_tm_store(float acc[MTM_CAP], float* y, __constref groupshared uint[GBM] items, uint n0, uint n)
+{
+    __target_switch { case metal: __requirePrelude(MTM_PRELUDE); __intrinsic_asm MTM_STORE; }
+}
+// The same, each row multiplied by its inverse range scale (X_RS).
+void moe_tm_store_rs(float acc[MTM_CAP], float* y, __constref groupshared uint[GBM] items, __constref groupshared float[GBM] inverse, uint n0, uint n)
+{
+    __target_switch { case metal: __requirePrelude(MTM_PRELUDE); __intrinsic_asm MTM_STORE_RS; }
+}
 #endif
 
 uint4 load8h(uint8_t* w, uint row, uint g)
@@ -447,7 +566,10 @@ void moe_gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform 
 #endif
     GroupMemoryBarrierWithGroupSync();
 
-#if MOE_FRAG8
+#if MOE_TM
+    float tacc[MTM_CAP];
+    [ForceUnroll] for (int i = 0; i < MTM_CAP; i++) tacc[i] = 0;
+#elif MOE_FRAG8
     Acc8 acc[2 * FRAG_M][2 * FRAG_N];
     [ForceUnroll] for (int i = 0; i < 2 * FRAG_M; i++) [ForceUnroll] for (int j = 0; j < 2 * FRAG_N; j++) acc[i][j] = Acc8(0.0);
 #else
@@ -495,12 +617,12 @@ void moe_gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform 
     [ForceUnroll] for (uint it = 0; it < GA_PER_T; it++)                                                \
     {                                                                                                   \
         uint idx = tid + it * GTHREADS, r = idx / GQ, q = idx % GQ;                                     \
-        PUT8H(gA, (buf) * GBM * GAS + r * GAS + q * 8, xs[it])                                          \
+        PUT8H(gA, (buf) * GA_SIZE + GIDX(r, q * 8), xs[it])                                             \
     }                                                                                                   \
     [ForceUnroll] for (uint it = 0; it < GB_PER_T; it++)                                                \
     {                                                                                                   \
         uint idx = tid + it * GTHREADS, r = idx / GQ, q = idx % GQ;                                     \
-        PUT8H(gB, (buf) * GBN * GAS + r * GAS + q * 8, ws[it])                                          \
+        PUT8H(gB, (buf) * GB_SIZE + GIDX(r, q * 8), ws[it])                                             \
     }
 #else
     #define STAGE(buf)                                                                                  \
@@ -525,17 +647,23 @@ void moe_gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform 
     {
         bool more = k0 + GBK < K;
         if (more) { FETCH(k0 + GBK) }
-        uint ba = cur * GBM * GAS, bb = cur * GBN * GAS;
 #if MOE_FRAG8
+        uint ba = cur * GA_SIZE, bb = cur * GB_SIZE;
+#else
+        uint ba = cur * GBM * GAS, bb = cur * GBN * GAS;
+#endif
+#if MOE_TM
+        moe_tm_step(gA, ba, gB, bb, tacc);
+#elif MOE_FRAG8
         [ForceUnroll]
         for (uint kk = 0; kk < GBK; kk += 8)
         {
             Mat8B b[2 * FRAG_N];
-            [ForceUnroll] for (int j = 0; j < 2 * FRAG_N; j++) b[j] = Mat8B.Load<CoopMatMatrixLayout.ColumnMajor>(gB, bb + (wn + j * 8) * GAS + kk, GAS);
+            [ForceUnroll] for (int j = 0; j < 2 * FRAG_N; j++) b[j] = Mat8B.Load<CoopMatMatrixLayout.ColumnMajor>(gB, bb + GFRAG(wn + j * 8, kk), GFSTRIDE);
             [ForceUnroll]
             for (int i = 0; i < 2 * FRAG_M; i++)
             {
-                Mat8A a = Mat8A.Load<CoopMatMatrixLayout.RowMajor>(gA, ba + (wm + i * 8) * GAS + kk, GAS);
+                Mat8A a = Mat8A.Load<CoopMatMatrixLayout.RowMajor>(gA, ba + GFRAG(wm + i * 8, kk), GFSTRIDE);
                 [ForceUnroll] for (int j = 0; j < 2 * FRAG_N; j++) acc[i][j] = coopMatMulAdd<float, false>(a, b[j], acc[i][j]);
             }
         }
@@ -561,6 +689,13 @@ void moe_gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform 
     #undef FETCH_X
     #undef STAGE
 
+#if MOE_TM
+#ifdef X_RS
+    moe_tm_store_rs(tacc, p.y, sItem, gRowInverse, n0, N);
+#else
+    moe_tm_store(tacc, p.y, sItem, n0, N);
+#endif
+#else
     // Each subgroup stages its accumulators through its own shared slice and scatters the rows.
     [ForceUnroll]
     for (int i = 0; i < FRAG_M; i++)
@@ -590,5 +725,6 @@ void moe_gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform 
             GroupMemoryBarrierWithGroupSync();
         }
     }
+#endif
 }
 #endif

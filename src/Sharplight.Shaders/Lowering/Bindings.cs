@@ -6,7 +6,7 @@ namespace Sharplight.Shaders.Lowering;
 /// Binding of symbolic dimensions for one recorded execution. The symbol values must not change while it is in use: evaluated
 /// expressions are memoized (recording evaluates the same count expressions for every launch argument and grid).
 /// </summary>
-public sealed class Bindings(IReadOnlyDictionary<string, long> symbols)
+internal sealed class Bindings(IReadOnlyDictionary<string, long> symbols)
 {
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> _evaluated = new(StringComparer.Ordinal);
 

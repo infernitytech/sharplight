@@ -17,7 +17,7 @@ namespace Sharplight.Architectures;
 /// <see cref="CanonicalKeys.ImageProcessor"/>. Weights: <c>stem.conv.*</c>, <c>stem.norm.*</c>, <c>stages.{s}.down.{norm,conv}.*</c> (s &gt; 0), <c>stages.{s}.blocks.{j}.{dw,norm,pw1,pw2}.*</c> and the optional
 /// <c>stages.{s}.blocks.{j}.gamma.weight</c>, <c>head.norm.*</c>, <c>classifier.{weight, bias}</c>.
 /// </remarks>
-public sealed class ConvNextClassifierAdapter : IModelAdapter
+internal sealed class ConvNextClassifierAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "convnext";

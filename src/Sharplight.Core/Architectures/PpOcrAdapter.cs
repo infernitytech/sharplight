@@ -44,7 +44,7 @@ namespace Sharplight.Architectures;
 /// (<see cref="PpLcNetClassifierAdapter"/>, the <see cref="AuxiliaryRoles.TextLineOrientation"/> source) gets the component <see cref="OrientationRole"/>; graph
 /// <see cref="OrientGraph"/> takes <c>pixels</c> [1, 3, 80, 160] and returns <see cref="OrientationLogitsOutput"/> [1, classes] (class 1: 180 degrees).</para>
 /// </remarks>
-public sealed class PpOcrAdapter : IModelAdapter
+internal sealed class PpOcrAdapter : IModelAdapter
 {
     /// <summary>The detector's canonical architecture.</summary>
     public const string DetectorArchitecture = "pp_ocr_det";

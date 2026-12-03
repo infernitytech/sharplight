@@ -1,7 +1,7 @@
 namespace Sharplight.Audio;
 
 /// <summary>Analysis and synthesis windows of signal processing.</summary>
-public static class Window
+internal static class Window
 {
     /// <summary>The periodic Hann window <c>0.5 · (1 - cos(2πn / length))</c> (torch's <c>hann_window</c>, the window of STFT / ISTFT).</summary>
     /// <param name="length">The window length.</param>

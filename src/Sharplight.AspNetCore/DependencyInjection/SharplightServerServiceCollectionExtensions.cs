@@ -3,10 +3,11 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Sharplight.AspNetCore;
+using Sharplight.Classification;
+using Sharplight.Embeddings;
 using Sharplight.ImageGeneration;
-using Sharplight.Llm.Classification;
-using Sharplight.Llm.Embeddings;
 using Sharplight.Llm.Serving.Hosting;
+using Sharplight.Scoring;
 using Sharplight.Speech;
 using Sharplight.TimeSeries;
 
@@ -172,6 +173,21 @@ public static class SharplightServerServiceCollectionExtensions
             var models = services.ClassificationOptions();
             models.EntityExtractors[name ?? extractor.Metadata.ModelName] = extractor;
             models.DefaultEntityExtractor ??= name ?? extractor.Metadata.ModelName;
+            configure?.Invoke(models);
+            return services;
+        }
+
+        /// <summary>Serves <paramref name="scorer"/> (a decision model) on <c>/v1/score/spans</c> under <paramref name="name"/> (default: its own name).</summary>
+        /// <param name="scorer">The span scorer; the caller keeps ownership.</param>
+        /// <param name="name">The model name clients request, or <see langword="null"/> for the scorer's name.</param>
+        /// <param name="configure">Adjusts the registered <see cref="SpanScoringApiOptions"/> (default model, limits), or <see langword="null"/>.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddSharplightSpanScorer(ISpanScorer scorer, string? name = null, Action<SpanScoringApiOptions>? configure = null)
+        {
+            ArgumentNullException.ThrowIfNull(scorer);
+            var models = services.SingletonInstance<SpanScoringApiOptions>();
+            models.SpanScorers[name ?? scorer.Metadata.ModelName] = scorer;
+            models.DefaultSpanScorer ??= name ?? scorer.Metadata.ModelName;
             configure?.Invoke(models);
             return services;
         }

@@ -33,7 +33,7 @@ namespace Sharplight.Architectures;
 /// Hyper-parameters (<c>depth_memory.*</c>): <c>layer_count</c> (physical layers), <c>pass_count</c>, <c>hidden_size</c>, <c>norm_eps</c>,
 /// <c>context_length</c>, <c>ssm.*</c> with <c>ssm.norm_eps</c>, <c>attention.*</c>, <c>moe.*</c>, <c>continuation.logit_limit</c>.
 /// </remarks>
-public sealed class DepthMemoryAdapter : IModelAdapter
+internal sealed class DepthMemoryAdapter : IModelAdapter
 {
     /// <inheritdoc/>
     public string Name => "Depth memory (multi-pass Mamba-2 / attention streams with latent experts)";

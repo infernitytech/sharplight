@@ -1,0 +1,15 @@
+<Project>
+  <!--
+    Slang's slang-glslang library (SPIRV-Tools: spirv-opt, SPIR-V linking and validation) stays out of builds and publishes (#1112).
+    Sharplight compiles SPIR-V at optimization level 0 (SlangKernelSession), which never loads it, and the CUDA / Metal source targets
+    never use it. The SlangShaderSharp package ships it for every runtime (7-10 MB each). Before #1112, Linux and macOS never loaded it
+    anyway (Slang looks for libslang-glslang-<version>.so / .dylib there, the package ships it unversioned) and only Windows ran spirv-opt.
+    Keep it with SharplightKeepSlangGlslang=true (e.g. to experiment with spirv-opt; see docs/notes/gpu-common.md "SPIR-V optimization").
+  -->
+  <Target Name="SharplightDropSlangGlslang" AfterTargets="ResolvePackageAssets" Condition="'$(SharplightKeepSlangGlslang)' != 'true'">
+    <ItemGroup>
+      <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="'%(Filename)' == 'libslang-glslang' Or '%(Filename)' == 'slang-glslang'" />
+      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)" Condition="'%(Filename)' == 'libslang-glslang' Or '%(Filename)' == 'slang-glslang'" />
+    </ItemGroup>
+  </Target>
+</Project>

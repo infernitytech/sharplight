@@ -6,7 +6,7 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// Largest activation row count served by the integer-dot matvec for weights of <paramref name="type"/>, depth

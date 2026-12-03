@@ -9,7 +9,7 @@ namespace Sharplight.Architectures;
 /// <c>text_encoder</c> folder, kept whole under <c>text_encoder.</c>) and the VAE (role <see cref="AuxiliaryRoles.Vae"/>, the FLUX.2 KL
 /// autoencoder with its batch-norm statistics).
 /// </summary>
-public sealed class Flux2CompanionAdapter : DiffusionCompanionAdapter
+internal sealed class Flux2CompanionAdapter : DiffusionCompanionAdapter
 {
     private static readonly Dictionary<string, CompanionSlot> s_slots = new(StringComparer.Ordinal)
     {

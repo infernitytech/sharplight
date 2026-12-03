@@ -83,15 +83,6 @@ public static class MeshFiles
         }
     }
 
-    /// <summary>The PLY bytes of <paramref name="mesh"/>.</summary>
-    /// <param name="mesh">The mesh.</param>
-    public static byte[] ToPly(Mesh3D mesh)
-    {
-        using var stream = new MemoryStream();
-        WritePly(mesh, stream);
-        return stream.ToArray();
-    }
-
     /// <summary>
     /// Reads a PLY file (ASCII or binary little-endian): the vertex element's <c>x y z</c>, optional <c>nx ny nz</c> and <c>red green blue</c> (uchar), and the
     /// face element's index lists (polygons are fanned into triangles). Other properties and elements are skipped.
@@ -113,13 +104,14 @@ public static class MeshFiles
         return ReadPly(stream);
     }
 
-    /// <summary>Writes <paramref name="mesh"/> as Wavefront OBJ text (vertex colours as <c>v x y z r g b</c> with 0-1 values, normals as <c>vn</c>).</summary>
+    /// <summary>Writes <paramref name="mesh"/> as Wavefront OBJ text (<c>.obj</c>) (vertex colours as <c>v x y z r g b</c> with 0-1 values, normals as <c>vn</c>).</summary>
     /// <param name="mesh">The mesh.</param>
-    /// <param name="writer">Where to write.</param>
-    public static void WriteObj(Mesh3D mesh, TextWriter writer)
+    /// <param name="stream">Where to write (UTF-8 without byte-order mark; the stream stays open).</param>
+    public static void WriteObj(Mesh3D mesh, Stream stream)
     {
         ArgumentNullException.ThrowIfNull(mesh);
-        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(stream);
+        using var writer = new StreamWriter(stream, new UTF8Encoding(false), 4096, leaveOpen: true);
         var culture = CultureInfo.InvariantCulture;
         writer.Write("# written by Sharplight\n");
         ReadOnlySpan<float> positions = mesh.Positions.Span;
@@ -168,15 +160,6 @@ public static class MeshFiles
 
             writer.Write('\n');
         }
-    }
-
-    /// <summary>The OBJ text of <paramref name="mesh"/>.</summary>
-    /// <param name="mesh">The mesh.</param>
-    public static string ToObj(Mesh3D mesh)
-    {
-        using var writer = new StringWriter(CultureInfo.InvariantCulture);
-        WriteObj(mesh, writer);
-        return writer.ToString();
     }
 
     /// <summary>
@@ -294,15 +277,6 @@ public static class MeshFiles
 
         WriteChunkHeader(stream, binary.Length, BinChunk);
         stream.Write(binary);
-    }
-
-    /// <summary>The binary glTF bytes of <paramref name="mesh"/>.</summary>
-    /// <param name="mesh">The mesh.</param>
-    public static byte[] ToGlb(Mesh3D mesh)
-    {
-        using var stream = new MemoryStream();
-        WriteGlb(mesh, stream);
-        return stream.ToArray();
     }
 
     private static void WriteChunkHeader(Stream stream, int length, uint type)

@@ -157,6 +157,7 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
         var decision = translated is null ? HfDecisionPackage.Find(dir) : null;
         string weightsDir = decision?.BackboneDirectory ?? dir;
         using var config = translated ?? HfConfig.Load(weightsDir);
+        config.Torch = torch;
         var mapping = HfArchitectureMappings.Find(config)
             ?? throw new UnsupportedArchitectureException(config.ModelType ?? string.Join(", ", config.Architectures),
                 $"Hugging Face model_type '{config.ModelType}' ({string.Join(", ", config.Architectures)}) is not supported. " +

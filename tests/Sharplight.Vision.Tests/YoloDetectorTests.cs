@@ -80,9 +80,10 @@ public class YoloDetectorTests
                         var expectedMask = Convert.FromHexString(rle.GetString()!);
                         long inter = 0;
                         long union = 0;
-                        for (int i = 0; i < match.Mask.Pixels.Length; i++)
+                        var maskPixels = match.Mask.Pixels.Span;
+                        for (int i = 0; i < maskPixels.Length; i++)
                         {
-                            bool a = match.Mask.Pixels[i];
+                            bool a = maskPixels[i];
                             bool b = (expectedMask[i >> 3] & (0x80 >> (i & 7))) != 0;
                             inter += a && b ? 1 : 0;
                             union += a || b ? 1 : 0;

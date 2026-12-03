@@ -29,20 +29,21 @@ out="$(cd "$4" && pwd)"
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 
-# Run-time files (lib/), debug files (symbols archive) and files left out, per runtime.
+# Run-time files (lib/), debug files (symbols archive) and files left out, per runtime. No slang-glslang (SPIRV-Tools): Sharplight compiles
+# SPIR-V at optimization level 0, which never loads it, and the build leaves it out (#1112, src/Sharplight.Shaders/buildTransitive).
 case "$rid" in
     linux-bionic-*)
         runtime=(libSharplight.Native.so)
         symbols=(libSharplight.Native.so.dbg)
-        dropped='^libslang-(compiler|glslang)\.so$' ;;
+        dropped='^libslang-compiler\.so$' ;;
     linux-*)
-        runtime=(libSharplight.Native.so libslang-compiler.so libslang-glslang.so)
+        runtime=(libSharplight.Native.so libslang-compiler.so)
         symbols=(libSharplight.Native.so.dbg) ;;
     osx-*)
-        runtime=(libSharplight.Native.dylib libslang-compiler.dylib libslang-glslang.dylib)
+        runtime=(libSharplight.Native.dylib libslang-compiler.dylib)
         symbols=(libSharplight.Native.dylib.dSYM) ;;
     win-*)
-        runtime=(Sharplight.Native.dll Sharplight.Native.lib slang-compiler.dll slang-glslang.dll)
+        runtime=(Sharplight.Native.dll Sharplight.Native.lib slang-compiler.dll)
         symbols=(Sharplight.Native.pdb) ;;
     *) echo "package: unknown RID $rid" >&2; exit 1 ;;
 esac
@@ -145,8 +146,7 @@ case "$rid" in
         fi ;;
     osx-*)
         for file in "$package"/lib/*.dylib; do
-            # Slang's glslang module is a bundle (MH_BUNDLE): Slang loads it with dlopen, nothing links against it.
-            file -b "$file" | grep -qE 'Mach-O 64-bit (dynamically linked shared library|bundle) arm64' \
+            file -b "$file" | grep -qE 'Mach-O 64-bit dynamically linked shared library arm64' \
                 || { echo "package: $file is not an arm64 Mach-O library: $(file -b "$file")" >&2; exit 1; }
             # Dependencies: the system, or the package's own folder (@rpath / @loader_path); never MoltenVK or Homebrew.
             if bad="$(otool -L "$file" | tail -n +2 | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/Library/|@rpath/|@loader_path/)')"; then

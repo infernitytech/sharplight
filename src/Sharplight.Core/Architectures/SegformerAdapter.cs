@@ -20,7 +20,7 @@ namespace Sharplight.Architectures;
 /// <c>stages.{i}.blocks.{j}.{norm1, attn.q, attn.k, attn.v, attn.o, attn.sr (convolution, absent when the ratio is 1), attn.sr_norm, norm2, mlp.up, mlp.dw (depthwise convolution),
 /// mlp.down}</c>, <c>stages.{i}.norm</c>, <c>decode.proj.{i}</c>, <c>decode.fuse</c> (convolution with the batch norm folded in), <c>decode.classifier</c> (convolution).
 /// </remarks>
-public sealed class SegformerAdapter : IModelAdapter
+internal sealed class SegformerAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "segformer";

@@ -22,9 +22,9 @@ public sealed class PillowFixtureTests
     private static void Check(string file)
     {
         string path = Path.Combine(AppContext.BaseDirectory, "Fixtures", file);
-        var reference = ImageCodec.Decode(File.ReadAllBytes(Path.ChangeExtension(path, ".png")));
+        var reference = ImageCodec.DecodeSamples(File.ReadAllBytes(Path.ChangeExtension(path, ".png")));
         var format = reference.Channels == 1 ? ImagePixelFormat.Grayscale : ImagePixelFormat.Rgb;
-        var actual = ImageCodec.Decode(File.ReadAllBytes(path), format);
+        var actual = ImageCodec.DecodeSamples(File.ReadAllBytes(path), format);
 
         Assert.Equal((reference.Width, reference.Height, reference.Channels), (actual.Width, actual.Height, actual.Channels));
         int mismatches = 0;

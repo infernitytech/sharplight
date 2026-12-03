@@ -1,7 +1,7 @@
 namespace Sharplight.Shaders.Lowering;
 
 /// <summary>Where a buffer lives / how a backend should allocate it.</summary>
-public enum BufferKind
+internal enum BufferKind
 {
     /// <summary>Model parameter; uploaded once, device local, read-only.</summary>
     Weight,

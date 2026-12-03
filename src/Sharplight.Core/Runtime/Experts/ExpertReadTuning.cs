@@ -12,7 +12,7 @@ namespace Sharplight.Runtime.Experts;
 /// <c>SHARPLIGHT_EXPERT_READ_DEPTH</c>) keeps the depth, an explicit
 /// <c>SHARPLIGHT_EXPERT_PREDICT_RANKS</c> / <c>SHARPLIGHT_EXPERT_PREDICT_MASS</c> the ranks. Only a store that owns its reader tunes it.
 /// </remarks>
-public static class ExpertReadTuning
+internal static class ExpertReadTuning
 {
     /// <summary>The environment variable that turns the tuning off (<c>0</c>, <c>off</c>, <c>false</c>).</summary>
     public const string Variable = "SHARPLIGHT_EXPERT_READ_AUTO";

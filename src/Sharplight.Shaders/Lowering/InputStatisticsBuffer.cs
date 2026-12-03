@@ -10,7 +10,7 @@ namespace Sharplight.Shaders.Lowering;
 /// </summary>
 /// <param name="Buffer">The device buffer.</param>
 /// <param name="Entry">The entry its sums are added to.</param>
-public sealed record InputStatisticsBuffer(BufferDecl Buffer, MatMulInputStatistics.Entry Entry)
+internal sealed record InputStatisticsBuffer(BufferDecl Buffer, MatMulInputStatistics.Entry Entry)
 {
     /// <summary>Byte offset of the sums (after the squares).</summary>
     public long SumsOffset => (long)Entry.Experts * Entry.Columns * 4;

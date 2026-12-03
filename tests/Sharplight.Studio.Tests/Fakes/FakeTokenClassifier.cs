@@ -1,4 +1,4 @@
-using Sharplight.Llm.Classification;
+using Sharplight.Classification;
 using Sharplight.Tasks;
 
 namespace Sharplight.Studio.Tests.Fakes;
@@ -15,19 +15,19 @@ internal sealed class FakeTokenClassifier : ITokenClassifier
     /// <summary>The options of every request.</summary>
     public List<TokenClassificationOptions?> Requests { get; } = [];
 
-    public Task<IReadOnlyList<TokenClassification>> ClassifyAsync(IReadOnlyList<string> texts, TokenClassificationOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<TokenClassificationResult>> ClassifyAsync(IReadOnlyList<string> texts, TokenClassificationOptions? options = null, CancellationToken cancellationToken = default)
     {
         Requests.Add(options);
-        IReadOnlyList<TokenClassification> results = [.. texts.Select(text => new TokenClassification([.. Find(text, "Ada", "PER"), .. Find(text, "Paris", "LOC")], 7))];
+        IReadOnlyList<TokenClassificationResult> results = [.. texts.Select(text => new TokenClassificationResult([.. Find(text, "Ada", "PER"), .. Find(text, "Paris", "LOC")], 7))];
         return Task.FromResult(results);
     }
 
-    private static IEnumerable<TokenEntity> Find(string text, string word, string label)
+    private static IEnumerable<TextEntity> Find(string text, string word, string label)
     {
         int start = text.IndexOf(word, StringComparison.Ordinal);
         if (start >= 0)
         {
-            yield return new TokenEntity(label, 0.98f, word, start, start + word.Length, 1);
+            yield return new TextEntity(label, 0.98f, word, start, start + word.Length, 1);
         }
     }
 

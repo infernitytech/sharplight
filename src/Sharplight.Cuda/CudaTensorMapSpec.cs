@@ -10,7 +10,9 @@ namespace Sharplight.Cuda;
 /// <param name="Dims">Dimensions, innermost first (elements = bytes).</param>
 /// <param name="Strides">Byte strides of the dimensions after the innermost.</param>
 /// <param name="Box">Box copied per tensor copy, innermost first.</param>
-internal sealed record CudaTensorMapSpec(int Pointer, ulong[] Dims, ulong[] Strides, uint[] Box)
+/// <param name="Swizzled">True when the copies swizzle 128-byte rows (the default); false when they write the box rows unswizzled (a
+/// description's optional sixth field <c>0</c>).</param>
+internal sealed record CudaTensorMapSpec(int Pointer, ulong[] Dims, ulong[] Strides, uint[] Box, bool Swizzled = true)
 {
     /// <summary>Parses the descriptions of a tensor-map header line (without its prefix).</summary>
     /// <exception cref="FormatException">A description is malformed.</exception>
@@ -20,15 +22,16 @@ internal sealed record CudaTensorMapSpec(int Pointer, ulong[] Dims, ulong[] Stri
     private static CudaTensorMapSpec Parse(string description)
     {
         var parts = description.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        int rank = parts.Length == 5 ? int.Parse(parts[1], CultureInfo.InvariantCulture) : 0;
-        var dims = parts.Length == 5 ? parts[2].Split(',').Select(v => ulong.Parse(v, CultureInfo.InvariantCulture)).ToArray() : [];
-        var strides = parts.Length == 5 ? parts[3].Split(',').Select(v => ulong.Parse(v, CultureInfo.InvariantCulture)).ToArray() : [];
-        var box = parts.Length == 5 ? parts[4].Split(',').Select(v => uint.Parse(v, CultureInfo.InvariantCulture)).ToArray() : [];
-        if (rank < 1 || rank > 5 || dims.Length != rank || strides.Length != rank - 1 || box.Length != rank)
+        bool valid = parts.Length is 5 or 6;
+        int rank = valid ? int.Parse(parts[1], CultureInfo.InvariantCulture) : 0;
+        var dims = valid ? parts[2].Split(',').Select(v => ulong.Parse(v, CultureInfo.InvariantCulture)).ToArray() : [];
+        var strides = valid ? parts[3].Split(',').Select(v => ulong.Parse(v, CultureInfo.InvariantCulture)).ToArray() : [];
+        var box = valid ? parts[4].Split(',').Select(v => uint.Parse(v, CultureInfo.InvariantCulture)).ToArray() : [];
+        if (rank < 1 || rank > 5 || dims.Length != rank || strides.Length != rank - 1 || box.Length != rank || (parts.Length == 6 && parts[5] is not ("0" or "128")))
         {
             throw new FormatException($"Malformed tensor map description '{description}'.");
         }
 
-        return new CudaTensorMapSpec(int.Parse(parts[0], CultureInfo.InvariantCulture), dims, strides, box);
+        return new CudaTensorMapSpec(int.Parse(parts[0], CultureInfo.InvariantCulture), dims, strides, box, parts.Length == 5 || parts[5] == "128");
     }
 }

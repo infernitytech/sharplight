@@ -50,7 +50,7 @@ public sealed class LayoutTests
         Add("depth", ModelKinds.DepthEstimation, typeof(IDepthEstimator));
         Add("vit", ModelKinds.ImageClassification, typeof(IImageClassifier));
         Add("segformer", ModelKinds.SemanticSegmentation, typeof(ISemanticSegmenter));
-        Add("sam", ModelKinds.ImageSegmentation, typeof(IImageSegmenter));
+        Add("sam", ModelKinds.ImageSegmentation, typeof(IPromptableSegmenter));
         Add("trocr", ModelKinds.Ocr, typeof(ITextRecognizer));
         Add("esrgan", ModelKinds.ImageUpscaling, typeof(IImageUpscaler));
         string photo = services.Directory + "/street.png";

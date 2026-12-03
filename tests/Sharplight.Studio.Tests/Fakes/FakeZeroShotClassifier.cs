@@ -1,4 +1,4 @@
-using Sharplight.Llm.Classification;
+using Sharplight.Classification;
 using Sharplight.Tasks;
 
 namespace Sharplight.Studio.Tests.Fakes;
@@ -16,13 +16,13 @@ internal sealed class FakeZeroShotClassifier : IZeroShotTextClassifier
     /// <summary>The options of every request.</summary>
     public List<ZeroShotClassificationOptions?> Requests { get; } = [];
 
-    public Task<IReadOnlyList<TextClassification>> ClassifyAsync(IReadOnlyList<string> texts, IReadOnlyList<string> candidateLabels, ZeroShotClassificationOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<TextClassificationResult>> ClassifyAsync(IReadOnlyList<string> texts, IReadOnlyList<string> candidateLabels, ZeroShotClassificationOptions? options = null, CancellationToken cancellationToken = default)
     {
         Candidates.Add(candidateLabels);
         Requests.Add(options);
         // Ascending order on purpose: the page ranks them itself.
         var predictions = candidateLabels.Select((label, index) => new TextLabelScore(index, label, 1f / (index + 2), 0f)).Reverse().ToList();
-        IReadOnlyList<TextClassification> results = [.. texts.Select(_ => new TextClassification(predictions, 9))];
+        IReadOnlyList<TextClassificationResult> results = [.. texts.Select(_ => new TextClassificationResult(predictions, 9))];
         return Task.FromResult(results);
     }
 

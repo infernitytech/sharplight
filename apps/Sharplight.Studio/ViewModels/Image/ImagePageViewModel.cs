@@ -59,13 +59,18 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
     /// <summary>The chosen model whose defaults were read, or null.</summary>
     private ILoadedModel? _defaultsReadFrom;
 
+    private const string MaskHint = "Optional: with an input image, bright areas are regenerated, the rest stays (inpainting).";
+
+    private const string InpaintingControlNetMaskHint =
+        "The inpainting ControlNet's mask: bright areas are regenerated from the input image's surroundings, the rest stays. Needed with the input image.";
+
     /// <param name="services">The services.</param>
     /// <param name="navigator">Moves to the library and Discover.</param>
     public ImagePageViewModel(StudioServices services, INavigator navigator)
         : base(services, navigator, ModelKinds.ImageGeneration, "image", CreateParameters(services))
     {
         Source = new ImageInputViewModel(services.Platform, text => Notice = text, "Input image", "Optional: start from an image (image to image). Drop a file here or choose one.", OnSourceChanged);
-        Mask = new ImageInputViewModel(services.Platform, text => Notice = text, "Mask", "Optional: with an input image, bright areas are regenerated, the rest stays (inpainting).", OnSourceChanged);
+        Mask = new ImageInputViewModel(services.Platform, text => Notice = text, "Mask", MaskHint, OnSourceChanged);
         EditImage = new ImageInputViewModel(services.Platform, text => Notice = text, "Image to edit",
             "Edit mode: the prompt is the instruction (for example: make the sky stormy, keep everything else). Drop a picture here or choose one.", OnSourceChanged);
         EditImage2 = new ImageInputViewModel(services.Platform, text => Notice = text, "Second image",
@@ -365,6 +370,13 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
             notices.Add($"ControlNet not found: {(entry.ControlNetName.Length > 0 ? entry.ControlNetName : entry.ControlNet)}.");
         }
 
+        if (entry.ControlImage.Length == 0 && entry.ControlImageName.Length == 0)
+        {
+            // Made with an inpainting ControlNet: its condition was the input image and mask, there is no control image.
+            ControlImage.Clear();
+            return;
+        }
+
         string control = entry.ControlImage.Length > 0 ? _store.PathOfControlImage(entry) : "";
         try
         {
@@ -412,12 +424,24 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
     /// <summary>A third reference image of an editing model that takes several.</summary>
     public ImageInputViewModel EditImage3 { get; }
 
-    /// <summary>The control image of a model loaded with a ControlNet (<see cref="ImageGenerationRequest.ControlImage"/>).</summary>
+    /// <summary>The control image of a model loaded with a ControlNet (<see cref="ImageGenerationRequest.Controls"/>).</summary>
     public ImageInputViewModel ControlImage { get; }
 
-    /// <summary>The chosen model has a ControlNet (<see cref="ImageGenerationDefaults.ControlNet"/>): the control image and its parameters are shown.</summary>
+    /// <summary>The chosen model has a ControlNet (<see cref="ImageGenerationCapabilities.SupportsControl"/>): the control image and its parameters are shown.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowControlImage))]
     public partial bool SupportsControlNet { get; set; }
+
+    /// <summary>
+    /// The chosen model's ControlNet is an inpainting ControlNet (<see cref="ImageGenerationCapabilities.SupportsInpaintingControl"/>): it takes the
+    /// input image and the mask as its condition, so the control image is hidden and the image-to-image inputs steer it.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowControlImage))]
+    public partial bool InpaintingControlNet { get; set; }
+
+    /// <summary>The control image input is shown (the model has a ControlNet that takes one, not an inpainting ControlNet).</summary>
+    public bool ShowControlImage => SupportsControlNet && !InpaintingControlNet;
 
     /// <summary>The Canny edge map of the control image is being computed.</summary>
     [ObservableProperty]
@@ -425,6 +449,12 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
     public partial bool IsDetectingEdges { get; set; }
 
     partial void OnSupportsControlNetChanged(bool value) => OnSourceChanged();
+
+    partial void OnInpaintingControlNetChanged(bool value)
+    {
+        Mask.Hint = value ? InpaintingControlNetMaskHint : MaskHint;
+        OnSourceChanged();
+    }
 
     private bool CanCanny() => ControlImage.HasImage && !IsDetectingEdges;
 
@@ -458,7 +488,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
     public partial bool SupportsSeveralEditImages { get; set; }
 
     /// <summary>
-    /// The chosen model is an InstructPix2Pix-style editor (<see cref="ImageGenerationDefaults.ImageGuidanceScale"/>): the picture goes in as
+    /// The chosen model is an InstructPix2Pix-style editor (<see cref="ImageGenerationCapabilities.SupportsImageGuidance"/>): the picture goes in as
     /// the request's image (not as a reference image) and the image guidance parameter is shown.
     /// </summary>
     [ObservableProperty]
@@ -535,8 +565,17 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
     /// <summary>The selected image's seed can be taken over.</summary>
     public bool CanReuseSeed => SelectedImage is not null;
 
-    /// <summary>The run is steered by the ControlNet (the model has one and a control image is chosen).</summary>
-    public bool UsesControlImage => SupportsControlNet && ControlImage.HasImage;
+    /// <summary>The run is steered by the ControlNet through a control image (the model has one that takes it and a control image is chosen).</summary>
+    public bool UsesControlImage => ShowControlImage && ControlImage.HasImage;
+
+    /// <summary>
+    /// The run inpaints with the model's inpainting ControlNet (<see cref="InpaintingControlNet"/>): an input image and a mask are chosen, they
+    /// are the ControlNet's condition and the run starts from noise.
+    /// </summary>
+    public bool UsesInpaintingControlNet => SupportsControlNet && InpaintingControlNet && !IsEditing && Source.HasImage && Mask.HasImage;
+
+    /// <summary>The ControlNet steers the run (a control image, or the image and mask of an inpainting ControlNet).</summary>
+    public bool UsesControlNet => UsesControlImage || UsesInpaintingControlNet;
 
     /// <summary>The run is image to image or inpainting (an input image is chosen).</summary>
     public bool UsesInputImage => Source.HasImage;
@@ -554,6 +593,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
             SupportsSeveralEditImages = false;
             SupportsImageGuidance = false;
             SupportsControlNet = false;
+            InpaintingControlNet = false;
         }
 
         OnPropertyChanged(nameof(RunHint));
@@ -604,17 +644,19 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
     private async Task ApplyModelDefaultsAsync(ILoadedModel model)
     {
         ImageGenerationDefaults defaults;
+        ImageGenerationCapabilities capabilities;
         try
         {
             using var lease = await model.AcquireClientAsync<IImageGenerator>(CancellationToken.None).ConfigureAwait(false);
             defaults = lease.Client.Defaults;
+            capabilities = lease.Client.Capabilities;
         }
         catch (Exception error) when (error is InvalidOperationException or NotSupportedException or ObjectDisposedException)
         {
             return;
         }
 
-        bool distilled = defaults.GuidanceScale <= 1f || !defaults.ClassifierFreeGuidance;
+        bool distilled = defaults.GuidanceScale <= 1f || !capabilities.SupportsClassifierFreeGuidance;
         Services.Dispatcher.Post(() =>
         {
             if (SelectedModel?.Id != model.Id)
@@ -622,10 +664,11 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
                 return;
             }
 
-            SupportsEditing = defaults.ReferenceImages > 0 || defaults.ImageGuidanceScale > 0;
-            SupportsSeveralEditImages = defaults.ReferenceImages > 1;
-            SupportsImageGuidance = defaults.ImageGuidanceScale > 0;
-            SupportsControlNet = defaults.ControlNet;
+            SupportsEditing = capabilities.MaxReferenceImages > 0 || capabilities.SupportsImageGuidance;
+            SupportsSeveralEditImages = capabilities.MaxReferenceImages > 1;
+            SupportsImageGuidance = capabilities.SupportsImageGuidance;
+            SupportsControlNet = capabilities.SupportsControl;
+            InpaintingControlNet = capabilities.SupportsControl && capabilities.SupportsInpaintingControl;
             Panel.SetVisible("imageGuidance", SupportsImageGuidance);
             if (SupportsImageGuidance)
             {
@@ -708,14 +751,17 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
 
     private void OnSourceChanged()
     {
-        Panel.SetVisible("strength", Source.HasImage && !IsEditing);
+        // An inpainting ControlNet's run starts from noise: the strength does not apply.
+        Panel.SetVisible("strength", Source.HasImage && !IsEditing && !UsesInpaintingControlNet);
         Panel.SetVisible("imageGuidance", SupportsImageGuidance);
-        bool controlled = UsesControlImage;
+        bool controlled = UsesControlNet;
         Panel.SetVisible("controlScale", controlled);
         Panel.SetVisible("controlStart", controlled);
         Panel.SetVisible("controlEnd", controlled);
         CannyCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(UsesControlImage));
+        OnPropertyChanged(nameof(UsesInpaintingControlNet));
+        OnPropertyChanged(nameof(UsesControlNet));
         OnPropertyChanged(nameof(UsesInputImage));
         OnPropertyChanged(nameof(IsEditing));
         OnPropertyChanged(nameof(ShowImageToImage));
@@ -738,15 +784,25 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
         var options = Panel.Options;
         var values = Panel.Snapshot();
         bool editing = IsEditing;
-        var control = UsesControlImage ? ControlImage.Image : null;
+        // A control image is the condition of a regular ControlNet; an inpainting ControlNet takes the input image and mask, and one condition
+        // repeating that same image instance carries its scale and step range.
+        bool inpaintingControl = !UsesControlImage && UsesInpaintingControlNet;
+        var controlSource = UsesControlImage ? ControlImage.Image : inpaintingControl ? Source.Image : null;
+        var control = controlSource is not null
+            ? new ControlCondition(controlSource)
+            {
+                Scale = (float)Panel.GetNumber("controlScale"),
+                Start = (float)Panel.GetNumber("controlStart"),
+                End = (float)Panel.GetNumber("controlEnd"),
+            }
+            : null;
         if (control is null)
         {
-            options = options with { ControlScale = null, ControlStart = null, ControlEnd = null };
             values.Remove("controlScale");
             values.Remove("controlStart");
             values.Remove("controlEnd");
         }
-        else if (options.ControlStart >= options.ControlEnd)
+        else if (control.Start >= control.End)
         {
             Notice = "The ControlNet's start must come before its end.";
             return;
@@ -761,7 +817,8 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
         var plan = new GenerationPlan(Prompt.Trim(), NegativePrompt.Trim(), options, seed, editing ? null : Source.Image,
             !editing && Source.Image is not null ? Mask.Image : null, (float)Panel.GetNumber("strength"), values, Panel.GetBool("preview"),
             editing ? EditImage.Image : null, editing && SupportsSeveralEditImages ? [EditImage2.Image, EditImage3.Image] : [], SupportsImageGuidance,
-            editing ? null : SelectedRefiner.Model, control, control is null ? null : ControlNetRoles.Of(model.Auxiliary) ?? ControlNet.Path, ControlImage.Name);
+            editing ? null : SelectedRefiner.Model, control, control is not null ? ControlNetRoles.Of(model.Auxiliary) ?? ControlNet.Path : null,
+            inpaintingControl || control is null ? "" : ControlImage.Name, inpaintingControl);
         if (plan.Refiner is { } refiner)
         {
             values["refiner"] = refiner.Id;
@@ -790,6 +847,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
             using var lease = await model.AcquireClientAsync<IImageGenerator>(context.CancellationToken).ConfigureAwait(false);
             // The refiner finishes the denoising on the chosen model's latents (the SDXL refiner after the SDXL base).
             using var refinerLease = plan.Refiner is null ? null : await plan.Refiner.AcquireClientAsync<IImageGenerator>(context.CancellationToken).ConfigureAwait(false);
+            var generator = refinerLease is null ? lease.Client : lease.Client.WithRefiner(refinerLease.Client);
             var request = new ImageGenerationRequest
             {
                 Prompt = plan.Prompt,
@@ -799,17 +857,16 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
                 Strength = plan.Strength,
                 Mask = plan.Mask,
                 ReferenceImages = plan.Edit is null || plan.InstructEdit ? null : [plan.Edit, .. plan.MoreEdits?.OfType<ImageInput>() ?? []],
-                ControlImage = plan.Control,
+                Controls = plan.Control is null ? null : [plan.Control],
             };
             var options = plan.Options with
             {
                 Seed = plan.Seed,
                 PreviewInterval = plan.Preview ? Math.Max(1, (plan.Options.Steps ?? 20) / 10) : 0,
-                Refiner = refinerLease?.Client,
                 RefinerStart = refinerLease is null ? null : plan.Options.RefinerStart,
             };
             context.Report(0, "Starting");
-            await foreach (var update in lease.Client.GenerateStreamingAsync(request, options, context.CancellationToken).ConfigureAwait(false))
+            await foreach (var update in generator.GenerateStreamingAsync(request, options, context.CancellationToken).ConfigureAwait(false))
             {
                 string step = $"Step {update.Step} of {update.TotalSteps}";
                 context.Report(update.TotalSteps > 0 ? (double)update.Step / update.TotalSteps : null, step);
@@ -867,7 +924,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
             Seed = finished.Seed,
             Steps = plan.Options.Steps ?? 0,
             Guidance = plan.Options.GuidanceScale ?? 0,
-            Sampler = plan.Options.Scheduler ?? "",
+            Sampler = plan.Options.Sampler ?? "",
             Width = first.Width,
             Height = first.Height,
             Strength = plan.Image is null ? null : plan.Strength,
@@ -879,7 +936,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
         var files = new Dictionary<string, byte[]>();
         var stored = new List<GalleryEntry>();
         var loras = LoraRoles.Adapters(model.Auxiliary);
-        byte[]? controlPng = plan.Control is null ? null : ImageFiles.ToPng(plan.Control);
+        byte[]? controlPng = plan.ControlImage is null ? null : ImageFiles.ToPng(plan.ControlImage);
         for (int i = 0; i < finished.Images.Count; i++)
         {
             var image = finished.Images[i];
@@ -910,11 +967,11 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
             metadata["loras"] = string.Join(", ", loras.Select(lora => $"{lora.Name} @ {lora.Scale.ToString("0.##", CultureInfo.InvariantCulture)}"));
         }
 
-        if (plan.Control is not null)
+        if (plan.Control is { } usedControl)
         {
-            string scale = (plan.Options.ControlScale ?? 1f).ToString("0.##", CultureInfo.InvariantCulture);
-            string range = (plan.Options.ControlStart ?? 0f) > 0f || (plan.Options.ControlEnd ?? 1f) < 1f
-                ? $" from {(plan.Options.ControlStart ?? 0f).ToString("0.##", CultureInfo.InvariantCulture)} to {(plan.Options.ControlEnd ?? 1f).ToString("0.##", CultureInfo.InvariantCulture)}"
+            string scale = (usedControl.Scale ?? 1f).ToString("0.##", CultureInfo.InvariantCulture);
+            string range = (usedControl.Start ?? 0f) > 0f || (usedControl.End ?? 1f) < 1f
+                ? $" from {(usedControl.Start ?? 0f).ToString("0.##", CultureInfo.InvariantCulture)} to {(usedControl.End ?? 1f).ToString("0.##", CultureInfo.InvariantCulture)}"
                 : "";
             metadata["controlnet"] = $"{plan.ControlNetName} @ {scale}{range}";
         }
@@ -968,9 +1025,9 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
             Height = image.Height,
             Sampler = file.Sampler,
             Loras = [.. loras.Select(lora => new GalleryLora { Name = lora.Name, Scale = lora.Scale, Path = lora.Path })],
-            ControlNet = plan.Control is null ? "" : plan.ControlNetPath ?? "",
-            ControlNetName = plan.Control is null ? "" : plan.ControlNetName,
-            ControlImageName = plan.Control is null ? "" : plan.ControlImageName,
+            ControlNet = plan.ControlNetPath ?? "",
+            ControlNetName = plan.ControlNetName,
+            ControlImageName = plan.ControlImage is null ? "" : plan.ControlImageName,
             Seconds = Math.Round(seconds, 2),
             Options = new Dictionary<string, string>(file.Options) { ["seed"] = seed.ToString(CultureInfo.InvariantCulture) },
         };
@@ -999,9 +1056,9 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
             input["input image"] = $"{plan.Image.Width} × {plan.Image.Height}";
         }
 
-        if (plan.Control is not null)
+        if (plan.ControlImage is { } controlImage)
         {
-            input["control image"] = $"{plan.Control.Width} × {plan.Control.Height}";
+            input["control image"] = $"{controlImage.Width} × {controlImage.Height}";
         }
 
         return new RunRecord
@@ -1039,13 +1096,13 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
             text.Append(", Denoising strength: ").Append(strength.ToString("0.0#", CultureInfo.InvariantCulture));
         }
 
-        if (plan?.Control is not null)
+        if (plan?.Control is { } unit)
         {
             // As A1111's ControlNet extension writes its units (only the fields Sharplight has).
             text.Append(", ControlNet 0: \"Model: ").Append(plan.ControlNetName)
-                .Append(", Weight: ").Append((plan.Options.ControlScale ?? 1f).ToString("0.##", CultureInfo.InvariantCulture))
-                .Append(", Guidance Start: ").Append((plan.Options.ControlStart ?? 0f).ToString("0.##", CultureInfo.InvariantCulture))
-                .Append(", Guidance End: ").Append((plan.Options.ControlEnd ?? 1f).ToString("0.##", CultureInfo.InvariantCulture))
+                .Append(", Weight: ").Append((unit.Scale ?? 1f).ToString("0.##", CultureInfo.InvariantCulture))
+                .Append(", Guidance Start: ").Append((unit.Start ?? 0f).ToString("0.##", CultureInfo.InvariantCulture))
+                .Append(", Guidance End: ").Append((unit.End ?? 1f).ToString("0.##", CultureInfo.InvariantCulture))
                 .Append('"');
         }
 
@@ -1176,12 +1233,9 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
                 Steps = panel.GetInt("steps"),
                 GuidanceScale = (float)panel.GetNumber("guidance"),
                 ImageGuidanceScale = (float)panel.GetNumber("imageGuidance"),
-                Scheduler = panel.GetChoice("sampler") is { Length: > 0 } sampler ? sampler : null,
+                Sampler = panel.GetChoice("sampler") is { Length: > 0 } sampler ? sampler : null,
                 Count = panel.GetInt("count"),
                 RefinerStart = (float)panel.GetNumber("refinerStart"),
-                ControlScale = (float)panel.GetNumber("controlScale"),
-                ControlStart = (float)panel.GetNumber("controlStart"),
-                ControlEnd = (float)panel.GetNumber("controlEnd"),
             };
         }, presets);
     }
@@ -1189,9 +1243,16 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
     /// <summary>Everything one run needs, read from the page when it starts.</summary>
     private sealed record GenerationPlan(string Prompt, string NegativePrompt, ImageGenerationOptions Options, long? Seed, ImageInput? Image, ImageInput? Mask, float Strength,
         Dictionary<string, string> Values, bool Preview, ImageInput? Edit = null, IReadOnlyList<ImageInput?>? MoreEdits = null, bool InstructEdit = false,
-        ILoadedModel? Refiner = null, ImageInput? Control = null, string? ControlNetPath = null, string ControlImageName = "")
+        ILoadedModel? Refiner = null, ControlCondition? Control = null, string? ControlNetPath = null, string ControlImageName = "",
+        bool InpaintingControl = false)
     {
-        /// <summary>The ControlNet's name as shown, or empty when no control image steers the run.</summary>
+        /// <summary>
+        /// The ControlNet's name as shown, or empty when no ControlNet steers the run. <see cref="Control"/> and <see cref="ControlNetPath"/> are
+        /// set for a control image and for an inpainting ControlNet (<see cref="InpaintingControl"/>: the condition repeats the input image).
+        /// </summary>
         public string ControlNetName => ControlNetPath is null ? "" : ControlNetPickerViewModel.NameOf(ControlNetPath);
+
+        /// <summary>The control image of the run, or null without one (an inpainting ControlNet's condition is the input image).</summary>
+        public ImageInput? ControlImage => InpaintingControl ? null : Control?.Image;
     }
 }

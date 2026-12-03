@@ -79,6 +79,9 @@ internal static class ModelSpecParser
                 case "package-graphs":
                     model.PackageGraphs = Enum.Parse<Models.PackageGraphs>(value, ignoreCase: true);
                     break;
+                case "audio-features":
+                    model.AudioFeatureExtraction = Enum.Parse<Tasks.AudioFeatureExtraction>(value, ignoreCase: true);
+                    break;
                 case "expert-read-depth":
                     (model.Experts ??= new()).ReadDepth = int.Parse(value, CultureInfo.InvariantCulture);
                     break;

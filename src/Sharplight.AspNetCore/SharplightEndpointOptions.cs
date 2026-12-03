@@ -35,6 +35,9 @@ public sealed class SharplightEndpointOptions
     /// </summary>
     public bool Classification { get; set; } = true;
 
+    /// <summary>Map the span scoring endpoint <c>/v1/score/spans</c> of decision models (when span scorers are registered or the host's models are served). Default on.</summary>
+    public bool SpanScoring { get; set; } = true;
+
     /// <summary>Map <c>/health</c>, <c>/health/live</c> and <c>/health/ready</c> (turn off for tenant route groups). Default on.</summary>
     public bool Operations { get; set; } = true;
 

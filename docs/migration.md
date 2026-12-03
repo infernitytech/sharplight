@@ -58,9 +58,12 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
   string literal or registers its own importer under one of the old ids updates the string.
 - **Pickle limits reach every importer** (#1089): `TorchCheckpointOptions` configured in the container (`services.Configure<TorchCheckpointOptions>`)
   now apply to every importer that reads PyTorch pickles (Chatterbox, ACE-Step, XTTS, Kokoro, SNAC, SeedVR, CosyVoice, VoxCpm, F5-TTS / Vocos,
-  Hugging Face, GLiNER, Qwen2.5-Omni token2wav, Hunyuan3D, super-resolution, TripoSR); before, several built their own defaults, and
+  Hugging Face, GLiNER, Qwen2.5-Omni token2wav, Hunyuan3D, super-resolution, TripoSR, Diffusers (#1122: single-file `.ckpt` / `.pt` / `.pth`
+  checkpoints, `pytorch_model*.bin` components of diffusers folders, Stable Audio)); before, several built their own defaults, and
   `AddHuggingFaceImporter()` overwrote a user's `HuggingFaceImportOptions.PyTorch` with the container's value. XTTS's inert module prefixes are
-  added to the configured ones. The Diffusers importer's pickle path still uses the defaults (#1122).
+  added to the configured ones, and so are the Diffusers importer's (Lightning, numpy). `DiffusersImporter` takes the limits as a constructor
+  parameter (`new DiffusersImporter(TorchCheckpointOptions? torch = null)`; `AddDiffusersImporter()` passes the container's value), so the
+  parameterless constructor is gone as a binary signature (source-compatible).
 - **`AddHuggingFaceImporter()` registers only the Hugging Face importers** (#1089): it no longer adds the super-resolution and TripoSR importers
   (`AddSharplightImporters()` still registers them; alone: `AddSuperResolutionImporter()` / `AddTripoSrImporter()`).
 - **Speech log-mel features on the GPU under CUDA** (#817): `TaskLoadOptions.AudioFeatureExtraction` has a new default,
@@ -129,6 +132,9 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
   `ChatOptions.AdditionalProperties["enable_thinking"]`: thinking comes from `ChatOptions.Reasoning` (effort `None` = off, any other = on)
   or `SharplightChatClientOptions.DefaultReasoning`, and stays off without either. On a Gemma 4 chat template the built-in tool-call parsing
   uses only the Gemma 4 parser (before, the JSON and XML parsers were also tried on Gemma 4 blocks).
+- **Model store** (#1095): the store no longer looks for the models that earlier versions kept in the `data` or `models` folder next to the
+  executable (`ModelStore.FindPreviousStore`, the `store migrate` default and Studio's one-time offer now find the system store and the
+  portable store only). Point `store migrate --from <dir>` at such a folder, or move the models by hand.
 
 - **Serving engine tuning keys** (#1093): the hosting JSON keys `stepFloor`, `stepRowsPerSequence` and `stepShapeBuckets` (defaults and
   per model), the CLI's serve options for the step floor and rows per sequence and Studio's *Step floor* / *Step rows* load options are
@@ -247,7 +253,7 @@ Collections on options (#1081): options classes that bind from configuration exp
 | `UltralyticsAdapter` | internal; `AddUltralyticsImporter()` registers it | source / binary |
 
 **Sharplight.Core: one model type, one load path** (#1080, docs/api-review-0.6.md area 1). `TaskModel` is the only loaded-model type;
-`LlmModel` and `SpanScorer` are views constructed from it. The model path is `TaskLoadOptions.ModelPath` (no separate path parameter).
+`LlmModel` is a view constructed from it (the span scorer became a task client in #1086, below). The model path is `TaskLoadOptions.ModelPath` (no separate path parameter).
 
 | Old (0.5) | New (0.6) | Kind |
 |---|---|---|
@@ -256,9 +262,9 @@ Collections on options (#1081): options classes that bind from configuration exp
 | `LlmModel.Load(loader, ModelSourceSet sources, options, token)` | `new LlmModel(TaskModel.Load(loader, sources, options, token))` | source / binary |
 | `LlmModel.LoadHeader(loader, path, options, token)` | `new LlmModel(TaskModel.Load(loader, loader.OpenHeader(path, options.Auxiliary), options, token))` | source / binary |
 | `LlmModel.FromTaskModel(model)` | `new LlmModel(model, leaveOpen: true)` (the view shares `TaskModel.Artifacts` now, also when the options set none) | source / binary |
-| — | `LlmModel.Model`, `SpanScorer.Model`: the `TaskModel` behind the view | addition |
-| `LlmModel.ExportCompilation(tiers)`, `TaskModel.ExportCompilation(tiers)`, `SpanScorer.ExportCompilation(tiers)` | `model.Artifacts.Export(tiers)` (`TaskModel.Artifacts`; `LlmModel.Artifacts` is the same object) | source / binary |
-| `SpanScorer.Load(loader, path, SpanScorerLoadOptions)` | `new SpanScorer(TaskModel.Load(loader, options))` with `options.ModelPath = path` | source / binary |
+| — | `LlmModel.Model`: the `TaskModel` behind the view | addition |
+| `LlmModel.ExportCompilation(tiers)`, `TaskModel.ExportCompilation(tiers)`, `SpanScorer.ExportCompilation(tiers)` (`SpanScorer`: see #1086 below) | `model.Artifacts.Export(tiers)` (`TaskModel.Artifacts`; `LlmModel.Artifacts` is the same object) | source / binary |
+| `SpanScorer.Load(loader, path, SpanScorerLoadOptions)` | an `ISpanScorer` task client (#1086 below) | source / binary |
 | `TaskModel.Compile(graph, bounds, maxTokens, contextLength)` and the overload with a `CancellationToken` | one method: `Compile(graph, symbolBounds = null, maxTokens = null, contextLength = null, cancellationToken = default)` | binary; source where the token was passed positionally after fewer arguments |
 | `TaskModel.CompileComponent` (4 overloads) | one method: `CompileComponent(role, graph = null, symbolBounds = null, dimensions = null, cancellationToken = default)`; pass a token by name (`cancellationToken: token`) when `dimensions` is not given | binary; source for `CompileComponent(role, graph, bounds, token)` |
 | `ModelLoader.Build(path, auxiliary, options)` | `loader.Build(loader.Open(path, auxiliary), options)` | source / binary |
@@ -376,8 +382,240 @@ Left for after 0.6: the positional `Fit` records (`MachineProfile`, `FitConfigur
 | `InferenceEngine.GenerateAsync(GenerationRequest, …)` (streams) | `InferenceEngine.GenerateStreamingAsync` | source / binary |
 | `ModelService.StartChat(ChatRequest, …)`, `ModelService.StartCompletion(CompletionRequest, …)` | `ModelService.Submit(ChatRequest, …)` / `Submit(CompletionRequest, …)` (the verb of `InferenceEngine.Submit`) | source / binary |
 
+**Vision, image / video / audio generation, 3D and time-series task clients** (#1085, area 6 of the 0.6 API review: `{Kind}Result` names,
+`{Kind}Defaults` vs `{Kind}Capabilities`, one control-image path, one forecast method, unset options = model default)
+
+**Area 6: Vision results named `{Kind}Result`**
+
+| Old (0.5) | New (0.6) | Kind |
+| --- | --- | --- |
+| `Sharplight.Vision.ImageClassification` | `ImageClassificationResult` | source / binary |
+| `IImageClassifier.ClassifyAsync`, `IImageEmbedder.ClassifyZeroShotAsync` → `Task<ImageClassification>`; `ITextRecognizer.RecognizeAsync` → `Task<TextRecognition>` | → `Task<ImageClassificationResult>`; → `Task<TextRecognitionResult>` (same members) | source / binary |
+| `Sharplight.Vision.ObjectDetection` | `ObjectDetectionResult` | source / binary |
+| `Sharplight.Vision.TextRecognition` | `TextRecognitionResult` | source / binary |
+| `Sharplight.Vision.ImageSegmentation` | `ImageSegmentationResult` | source / binary |
+| `Sharplight.Vision.SemanticSegmentation` | `SemanticSegmentationResult` | source / binary |
+| `Sharplight.Vision.PanopticSegmentation` | `PanopticSegmentationResult` | source / binary |
+| `IImageEmbedder.EmbedImageAsync` / `EmbedTextAsync` → `Task<ReadOnlyMemory<float>>` | → `Task<ImageEmbeddingResult>` (`result.Embedding`) | source / binary |
+
+**Area 6: Vision options: unset = default**
+
+| Old (0.5) | New (0.6) | Kind |
+| --- | --- | --- |
+| `ObjectDetectionOptions.ScoreThreshold` `float` (0.5) / `MaxDetections` `int` (100) | `float?` / `int?`, null = the default (0.5 / 100) | source / binary |
+| `ObjectDetectionOptions.NmsIouThreshold` null = no suppression | null = the model's default: none for set-based detectors, 0.7 for dense (YOLO) detectors (the behavior was already this) | doc |
+| `ImageUpscalingOptions.TileSize` `int` (192) / `TilePadding` `int` (16) | `int?` / `int?`, null = the default (192 / 16; 0 still runs the whole image) | source / binary |
+| `ImageClassificationOptions.TopK` `int` (5) | `int?`, null = 5 (0 still returns every class) | source / binary |
+| `PanopticSegmentationOptions.ScoreThreshold` / `MaskThreshold` / `OverlapThreshold` `float` (0.5 / 0.5 / 0.8) | `float?`, null = the default | source / binary |
+| `TextRecognitionOptions.MaxTokens` `int` (128) | `int?`, null = 128 | source / binary |
+| `DocumentReaderOptions.ScoreThreshold` `float` (0.5) / `MaxTokensPerRegion` `int` (1024) / `Padding` `int` (4) | `float?` (null = the layout detector's default) / `int?` (null = 1024) / `int?` (null = 4) | source / binary |
+
+**Area 6: OCR modes**
+
+| Old (0.5) | New (0.6) | Kind |
+| --- | --- | --- |
+| `TextRecognitionOptions.Task` | `TextRecognitionOptions.Mode` | source / binary / named arguments |
+| `ITextRecognizer.Tasks` | `ITextRecognizer.Modes` | source / binary |
+| `DocumentRegion.Task` (positional parameter `Task`) | `DocumentRegion.Mode` (parameter `Mode`) | source / binary / named arguments |
+| `DocumentReaderOptions.TaskByLabel` | `DocumentReaderOptions.ModeByLabel` | source / binary |
+
+**Area 6: Segmenters**
+
+| Old (0.5) | New (0.6) | Kind |
+| --- | --- | --- |
+| `IImageSegmenter` (prompted, SAM 2) | `IPromptableSegmenter` | source / binary |
+| `services.AddImageSegmenter(...)` | `services.AddPromptableSegmenter(...)` | source / binary |
+| `IUniversalSegmenter.SegmentInstancesAsync(image, options)` | `DetectAsync(image, options)` (the same instances with masks; `IUniversalSegmenter` is an `IObjectDetector`) | source / binary |
+| `SegmentMask(int, int, bool[], float)`, `SegmentMask.Pixels` `bool[]` | `SegmentMask(int, int, ReadOnlyMemory<bool>, float)`, `Pixels` `ReadOnlyMemory<bool>` (`.Span` to read) | source / binary |
+
+**Area 6: Video input of vision-language chats**
+
+| Old (0.5) | New (0.6) | Kind |
+| --- | --- | --- |
+| `Sharplight.Vision.VideoInput(frames, framesPerSecond = 2)` | `Sharplight.Video.VideoClip(frames, framesPerSecond)` (the rate is required; the Qwen2-VL processors assume 2), `Audio` as before | source / binary |
+| `VideoInput.DefaultFramesPerSecond` | removed (pass 2.0) | source / binary |
+| `VideoData.Frames` / `VideoData.FromFrames(VideoInput)` | `VideoClip` | source / binary |
+| `ModelServiceOptions.VideoDecoder` `Func<VideoData, VideoInput>` | `Func<VideoData, VideoClip>` | source / binary |
+| `ImagePrompts.WithImages(request, images, IReadOnlyList<VideoInput>?, ...)` | `IReadOnlyList<VideoClip>?` | source / binary |
+
+**Area 6: Image decoding: one API, one pixel container**
+
+| Old (0.5) | New (0.6) | Kind |
+| --- | --- | --- |
+| `ImageCodec.Decode(bytes, maxPixels)` → `DecodedImage` (gray or RGB as stored) | `ImageCodec.Decode(bytes, maxPixels)` → `ImageInput` (8-bit RGB, gray replicated) | source / binary |
+| `ImageCodec.Decode(bytes, ImagePixelFormat, maxPixels)` → `DecodedImage` | removed from the public API (internal, the ONNX `ImageDecoder` op); use `ImageCodec.Decode(bytes)` | source / binary |
+| `Sharplight.ImageCodecs.DecodedImage`, `ImagePixelFormat` | internal | source / binary |
+| `PngCodec.Decode(png)` / `PngCodec.Read(path)` | `ImageCodec.Decode(bytes)` / `ImageCodec.Read(path)` (package `Sharplight.ImageCodecs`, every format) | source / binary |
+| `PngCodec.Decode(png, out alpha)` | `ImageCodec.Decode(bytes, out alpha)` | source / binary |
+| — | `Sharplight.ImageCodecs` now depends on `Sharplight.Core` (for `ImageInput`) | package |
+
+**Area 6: Vision-language plumbing internal**
+
+| Old (0.5) | New (0.6) | Kind |
+| --- | --- | --- |
+| `IMultimodalArchitecture`, `MultimodalContext`, `MultimodalPrompt`, `VisionPreprocessor`, `PreprocessedImage`, `PreprocessedVideo`, `VisionParameters`, `SamParameters`, `Qwen35Multimodal` | internal (importers and tests reach them through `InternalsVisibleTo`) | source / binary |
+| `services.AddMultimodalArchitecture<T>()`, `ArchitectureCatalog.TryFindMultimodal` | internal | source / binary |
+| `new ArchitectureCatalog(adapters, multimodal, auxiliaryOnly, composites)` | `new ArchitectureCatalog(adapters, auxiliaryOnly, composites)` (multimodal handlers come from the DI registration) | source / binary / named arguments |
+| `VisionEncoder.Parameters` / `Preprocessor` / `Multimodal` / `Preprocess(ImageInput)` / `Encode(PreprocessedImage)` | internal; `VisionEncoder.ImageToken` (new) gives the template's image placeholder, `Encode(ImageInput)` stays | source / binary |
+| `InferenceSession.Process(MultimodalPrompt, IReadOnlyList<float[]>)` | internal | source / binary |
+
+**Area 6: Image generation: defaults and capabilities**
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `ImageGenerationDefaults(Width, Height, Steps, GuidanceScale, Sampler, ClassifierFreeGuidance, ReferenceImages, ImageGuidanceScale, AestheticScore, TinyAutoencoder, ControlNet)` | `ImageGenerationDefaults(Width, Height, Steps, GuidanceScale, Sampler, ImageGuidanceScale, AestheticScore)` (default values only) | source |
+| `ImageGenerationDefaults.ClassifierFreeGuidance` | `ImageGenerationCapabilities.SupportsClassifierFreeGuidance` (`IImageGenerator.Capabilities`) | source |
+| `ImageGenerationDefaults.ReferenceImages` | `ImageGenerationCapabilities.MaxReferenceImages` | source |
+| `ImageGenerationDefaults.ImageGuidanceScale > 0` (as "is an InstructPix2Pix editor") | `ImageGenerationCapabilities.SupportsImageGuidance` (the default value stays `ImageGenerationDefaults.ImageGuidanceScale`) | source |
+| `ImageGenerationDefaults.AestheticScore > 0` (as "is conditioned on an aesthetic score") | `ImageGenerationCapabilities.SupportsAestheticScore` (the default value stays `ImageGenerationDefaults.AestheticScore`) | source |
+| `ImageGenerationDefaults.TinyAutoencoder` | `ImageGenerationCapabilities.SupportsTinyAutoencoder` | source |
+| `ImageGenerationDefaults.ControlNet` | `ImageGenerationCapabilities.SupportsControl` | source |
+| `ImageGenerationDefaults.ControlNets` | `ImageGenerationCapabilities.ControlNets` | source |
+| `ImageGenerationDefaults.ControlModes` | `ImageGenerationCapabilities.ControlModes` | source |
+| (new) | `IImageGenerator.Capabilities` (implementations of `IImageGenerator` must add it) | source |
+
+**Area 6: Image generation: control images, sampler, refiner, strength**
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `ImageGenerationRequest.ControlImage` | `ImageGenerationRequest.Controls = [new ControlCondition(image)]` | source |
+| `ImageGenerationOptions.ControlScale` | `ControlCondition.Scale` (per condition; `null` = 1) | source |
+| `ImageGenerationOptions.ControlStart` / `ControlEnd` | `ControlCondition.Start` / `End` (per condition; `null` = 0 / 1) | source |
+| `ImageGenerationOptions.ControlMode` | `ControlCondition.Mode` (required for union ControlNets) | source |
+| SD3 inpainting ControlNet: `ControlScale` / `ControlStart` / `ControlEnd` on the options | one `ControlCondition` whose `Image` is the request's `Image` instance, with `Scale` / `Start` / `End` | source |
+| `ImageGenerationOptions.Scheduler` | `ImageGenerationOptions.Sampler` | source |
+| `ImageGenerationOptions.Refiner = refiner` | `generator.WithRefiner(refiner)` (`ImageGeneratorExtensions`; returns an `IImageGenerator` that does not own the two; `RefinerStart` stays on the options) | source |
+| `ImageGenerationRequest.Strength` (`float`, 0.75) | `ImageGenerationRequest.Strength` (`float?`, `null` = `ImageGenerationRequest.DefaultStrength`, 0.75) | source |
+
+**Area 6: Video generation**
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `VideoGenerationDefaults(Width, Height, Frames, FramesPerSecond, Steps, GuidanceScale, Sampler, SizeMultiple, FrameStep, SupportsImage, NegativePrompt, RequiresImage, SupportsLastImage, DynamicGuidance)` | `VideoGenerationDefaults(Width, Height, Frames, FramesPerSecond, Steps, GuidanceScale, Sampler, NegativePrompt, DynamicGuidance)` | source |
+| `VideoGenerationDefaults.SupportsImage` / `RequiresImage` / `SupportsLastImage` | `VideoGenerationCapabilities.SupportsImage` / `RequiresImage` / `SupportsLastImage` (`IVideoGenerator.Capabilities`) | source |
+| `VideoGenerationDefaults.SizeMultiple` / `FrameStep` | `VideoGenerationCapabilities.SizeMultiple` / `FrameStep` | source |
+| (new) | `IVideoGenerator.Capabilities` (implementations must add it) | source |
+| `VideoGenerationOptions.Scheduler` | `VideoGenerationOptions.Sampler` | source |
+| `VideoGenerationResult(IReadOnlyList<ImageInput> Frames, double FramesPerSecond, long Seed)` | `VideoGenerationResult(VideoClip Video, long Seed)` | source |
+| `VideoGenerationResult.Frames` / `FramesPerSecond` / `Duration` | `VideoGenerationResult.Video.Frames` / `.FramesPerSecond` / `.Duration` | source |
+| `VideoGenerationResult.ToClip()` | `VideoGenerationResult.Video` | source |
+| `VideoGenerationUpdate(Phase, Step, TotalSteps, Result, IReadOnlyList<ImageInput>? Preview, IReadOnlyList<ImageInput>? Frames)` | `VideoGenerationUpdate(Phase, Step, TotalSteps, Result, VideoClip? Preview)` | source |
+| `VideoGenerationUpdate.Preview` (denoising preview frames) | `VideoGenerationUpdate.Preview.Frames` on `Denoising` updates (a `VideoClip` at the latent frame rate) | source |
+| `VideoGenerationUpdate.Frames` (decoded frames) | `VideoGenerationUpdate.Preview.Frames` on `Decoding` updates (the final frames of the update) | source |
+
+**Area 6: Video enhancement**
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `VideoEnhancementDefaults(Scale, SizeMultiple, FrameMultiple, ColorCorrection, FramesPerBatch)` | `VideoEnhancementDefaults(Scale, ColorCorrection, FramesPerBatch)` | source |
+| `VideoEnhancementDefaults.SizeMultiple` / `FrameMultiple` | `VideoEnhancementCapabilities.SizeMultiple` / `FrameMultiple` (`IVideoEnhancer.Capabilities`) | source |
+| (new) | `IVideoEnhancer.Capabilities` (implementations must add it) | source |
+| `VideoEnhancementResult(IReadOnlyList<ImageInput> Frames, double FramesPerSecond, long Seed)` | `VideoEnhancementResult(VideoClip Video, long Seed)` | source |
+| `VideoEnhancementResult.Frames` / `FramesPerSecond` / `Width` / `Height` | `VideoEnhancementResult.Video.Frames` / `.FramesPerSecond` / `.Width` / `.Height` | source |
+| `VideoEnhancementResult.ToClip()` | `VideoEnhancementResult.Video` | source |
+| `VideoEnhancementUpdate(Phase, Batch, TotalBatches, Result, IReadOnlyList<ImageInput>? Frames)` | `VideoEnhancementUpdate(Phase, Step, TotalSteps, Result, VideoClip? Preview)` (#1135; `Step` is still the 0-based batch) | source |
+| `VideoEnhancementUpdate.Batch` / `TotalBatches` / `Frames` | `VideoEnhancementUpdate.Step` / `TotalSteps` / `Preview.Frames` | source |
+
+**Area 6: Audio generation and audio embeddings**
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `AudioGenerationDefaults(Steps, GuidanceScale, SupportsLyrics, SupportsNegativePrompt, SupportsShift)` | `AudioGenerationDefaults(Steps, GuidanceScale)` | source |
+| `AudioGenerationDefaults.SupportsLyrics` / `SupportsNegativePrompt` / `SupportsShift` | `AudioGenerationCapabilities.SupportsLyrics` / `SupportsNegativePrompt` / `SupportsShift` (`IAudioGenerator.Capabilities`) | source |
+| (new) | `IAudioGenerator.Capabilities` (implementations must add it) | source |
+| `IMusicGenerator.AcceptsMelody` | `IMusicGenerator.Capabilities.SupportsMelody` (`MusicGenerationCapabilities`, #1135) | source |
+| (new) | `IMusicGenerator.Capabilities` (implementations must add it; `AcceptsMelody` had a default) | source |
+| (new) | `AudioGenerationOptions.PreviewInterval` (`int`, 0 = none; the built-in diffusion generators make no previews) | source |
+| `AudioGenerationUpdate(Step, TotalSteps, Result, AudioBuffer? Audio)` / `AudioGenerationUpdate.Audio` | `AudioGenerationUpdate(Step, TotalSteps, Result, AudioBuffer? Preview)` / `AudioGenerationUpdate.Preview` | source |
+| `Task<ReadOnlyMemory<float>> IAudioEmbedder.EmbedAudioAsync(...)` | `Task<AudioEmbeddingResult> IAudioEmbedder.EmbedAudioAsync(...)` (the vector is `AudioEmbeddingResult.Embedding`) | source |
+| `Task<ReadOnlyMemory<float>> IAudioEmbedder.EmbedTextAsync(...)` | `Task<AudioEmbeddingResult> IAudioEmbedder.EmbedTextAsync(...)` | source |
+
+**Area 6: Video files (Sharplight.Core `Sharplight.Video`, Sharplight.Video)**
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `VideoDecoderCatalog.TryGet(out IVideoDecoder?)` | `VideoDecoderCatalog.TryFind(out IVideoDecoder?)` | source |
+| `VideoEncoderCatalog.FindForPath(path)` | `VideoEncoderCatalog.TryFindForPath(path, out IVideoEncoder? encoder)` | source |
+| `VideoFrame.Data` (`byte[]`) | `VideoFrame.Data` (`ReadOnlyMemory<byte>`) | source |
+| `GifVideoEncoder`, `ApngVideoEncoder` (public) | internal: resolve the encoders through `VideoEncoderCatalog` (`AddVideoEncoders()`) | source |
+| `FfmpegVideoEncoder` (public, incl. `Formats`, `BundledPriority`), `FfmpegVideoDecoder` (public) | internal: `AddSharplightVideo()` registers them; resolve them through `VideoEncoderCatalog` / `VideoDecoderCatalog` | source |
+
+**Area 6: 3D (`Sharplight.ThreeD`)**
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `IMeshGenerator.GenerateAsync` returns `Task<Mesh3D>` | returns `Task<MeshGenerationResult>` (`Mesh`, `Seed`; `Seed` is 0 for models that draw no noise) | source / binary |
+| `MeshGeneratorCapabilities` | `MeshGenerationCapabilities` | source / binary |
+| `MeshGeneratorCapabilities.AcceptsImage` / `AcceptsPrompt` / `HasColors` / `Denoises` | `MeshGenerationCapabilities.SupportsImage` / `SupportsPrompt` / `SupportsColors` / `SupportsDenoising` (also constructor parameter names) | source / named arguments |
+| `MeshGeneratorCapabilities.DefaultSteps` / `DefaultGuidanceScale` / `DefaultResolution` | new `MeshGenerationDefaults` (`Steps`, `GuidanceScale`, `Resolution`) on the new `IMeshGenerator.Defaults` | source / binary |
+| `MeshGenerationRequest.Image`, `Images`, `Views` (computed), `ViewAlpha(int)` | `MeshGenerationRequest.Views` (`IReadOnlyList<MeshGenerationView>`, settable); `MeshGenerationRequest.FromImage(image, alpha)` for one image | source / binary |
+| `MeshGenerationRequest.ForegroundAlpha` (`byte[]?`), `ForegroundAlphas` (`IReadOnlyList<byte[]?>`) | `MeshGenerationView.ForegroundAlpha` (`ReadOnlyMemory<byte>`, empty = none) per view | source / binary |
+| `MeshGenerationRequest.Sides` | `MeshGenerationView.Side` (`ObjectSide?`) per view; set it on every view or on none | source / binary |
+| `MeshGenerationOptions.Steps` / `GuidanceScale` / `Seed` | `MeshGenerationOptions.Diffusion` (`MeshDiffusionOptions.Steps` / `GuidanceScale` / `Seed`) | source / binary |
+| `MeshGenerationOptions.ConfidencePercentile` / `PointSource` / `ViewFit` | `MeshGenerationOptions.Reconstruction` (`SceneReconstructionOptions.ConfidencePercentile` / `PointSource` / `ViewFit`) | source / binary |
+| `ISceneReconstructor.ReconstructAsync(request, MeshGenerationOptions? ...)` returning `SceneReconstruction` | `ReconstructAsync(request, SceneReconstructionOptions? ...)` returning `SceneReconstructionResult` | source / binary |
+| `SceneReconstruction` | `SceneReconstructionResult` | source / binary |
+| `CameraParameters(float[] Extrinsic, ..., float[] PoseEncoding)` | `CameraParameters(ReadOnlyMemory<float> Extrinsic, ..., ReadOnlyMemory<float> PoseEncoding)` (arrays still convert implicitly on construction; reading needs `.Span` / `.ToArray()`) | source / binary |
+| `ReconstructedView(..., byte[] Rgb, float[] Depth, float[] DepthConfidence, float[] WorldPoints, float[] PointConfidence, ...)` | the same members as `ReadOnlyMemory<byte>` / `ReadOnlyMemory<float>` | source / binary |
+
+**Area 6: `MeshFiles`**
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `MeshFiles.ToPly(mesh)` / `ToGlb(mesh)` (bytes), `ToObj(mesh)` (string) | removed: `WritePly(mesh, stream)` / `WriteGlb(mesh, stream)` / `WriteObj(mesh, stream)` into a `MemoryStream` | source / binary |
+| `MeshFiles.WriteObj(Mesh3D, TextWriter)` | `MeshFiles.WriteObj(Mesh3D, Stream)` (UTF-8 without byte-order mark; the stream stays open) | source / binary |
+
+**Area 6: Time series (`Sharplight.TimeSeries`)**
+
+| Old (0.5) | New (0.6) | Kind |
+| --- | --- | --- |
+| `ITimeSeriesForecaster.ForecastAsync(ReadOnlyMemory<float> history, options, ct)` returning `TimeSeriesForecast` | removed from the interface; extension `forecaster.ForecastSeriesAsync(history, options, ct)` (`TimeSeriesForecasterExtensions`) | source / binary |
+| `ITimeSeriesForecaster.ForecastBatchAsync(histories, options, ct)` | removed from the interface; extension `forecaster.ForecastSeriesBatchAsync(histories, options, ct)` (models without joint forecasting get one batched request; joint models one request per history) | source / binary |
+| `ITimeSeriesForecaster.ForecastAsync(TimeSeriesForecastRequest, options, ct)` (default interface method) returning `TimeSeriesMultivariateForecast` | the one abstract interface method, returning `TimeSeriesForecastResult`; implementers must provide it. Models without covariates (`SupportsCovariates` false) now forecast the targets independently and accept targets of different lengths | source / binary |
+| `TimeSeriesMultivariateForecast` | `TimeSeriesForecastResult` (same `Targets` property) | source / binary |
+| `ITimeSeriesForecaster.PredictionLength` | `ITimeSeriesForecaster.DefaultHorizon` (the name the option `TimeSeriesForecastOptions.Horizon` falls back to) | source / binary |
+| `TimeSeriesForecastOptions.Seed` (`int?`) | `long?` | source / binary |
+| HTTP `POST /v1/timeseries/forecast`: `seed` had to fit 32 bits | any 64-bit integer | behavior |
+
+**Embeddings, reranking, classification, span scoring** (#1086, the 0.6 API review area 7). The task kinds that are not text generation
+leave `Sharplight.Llm`: `Sharplight.Llm.Embeddings` → `Sharplight.Embeddings` (text embedding, reranking, multi-vector and sparse
+embedding), `Sharplight.Llm.Classification` → `Sharplight.Classification`, `Sharplight.Llm.Scoring` → `Sharplight.Scoring` (type names
+unchanged unless listed). Results are `{Kind}Result`; a result's item list is named after its items (`Embeddings`, `Predictions`,
+`Entities`, `Scores`); a result for one input has `TokenCount`, a batch result `TokenCounts` (per input) and `TotalTokens`. Queries vs
+documents is one option on every embedder: `InputType` (`EmbeddingInputType.Query` / `Document`). Signatures that take the moved types
+change with them (source compatible with the new `using`, binary breaks): `PromptSegment`, `PromptSegmentRole` (now `Sharplight.Scoring`),
+AspNetCore's `AddSharplightEmbeddings(ITextEmbedder, ...)`, `AddSharplightReranker(ITextReranker, ...)`, `RetrievalModels.Embedders` /
+`Rerankers`, the classification registrations and `ClassificationModels`, and Extensions.AI's `SharplightEmbeddingGenerator(ITextEmbedder, ...)`.
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `using Sharplight.Llm.Embeddings;` / `.Classification;` / `.Scoring;` | `using Sharplight.Embeddings;` / `Sharplight.Classification;` / `Sharplight.Scoring;` | source / binary |
+| `TextClassification`, `TokenClassification`, `EntityExtraction` (the per-text results of `ITextClassifier`, `IZeroShotTextClassifier`, `ITokenClassifier`, `IEntityExtractor`) | `TextClassificationResult`, `TokenClassificationResult`, `EntityExtractionResult` | source / binary |
+| `TokenEntity` (token classification) and `ExtractedEntity` (entity extraction) | one record `TextEntity(Label, Score, Text, Start, End, int? TokenIndex = null)`; `TokenIndex` is null for extracted entities | source / binary |
+| `TextEmbeddingResult.Vectors`, `SparseEmbeddingResult.Vectors` | `.Embeddings` (as `MultiVectorEmbeddingResult.Embeddings`) | source / binary |
+| `TextEmbeddingOptions.Prefix` (literal text instead of a named prompt) | removed: put literal text in the input (`"query: " + text`); `Prompt` names one of the model's prompts | source / binary |
+| `TextEmbeddingOptions { Prompt = "query" }` for queries | `TextEmbeddingOptions { InputType = EmbeddingInputType.Query }` (the model's "query" prompt; `Document` picks "document", else "passage"); `Prompt` still names any prompt and takes precedence | addition |
+| `SparseEmbeddingOptions.Query` (bool) | `SparseEmbeddingOptions.InputType` (`EmbeddingInputType?`, null = documents) | source / binary |
+| `IMultiVectorEmbedder.EmbedQueriesAsync(queries, options, token)` / `EmbedDocumentsAsync(documents, options, token)` | `EmbedAsync(texts, new MultiVectorEmbeddingOptions { InputType = EmbeddingInputType.Query }, token)` (null / `Document` = documents) | source / binary |
+| `ITextEmbedder.Tokenize(text, options)`, `ISparseEmbedder.Tokenize(text, options)` / `TokenText(index)`, `IMultiVectorEmbedder.Tokenize(text, query, options)` (synchronous, on async clients) | `Tokenizer` (`ITokenizer`) on the three interfaces: `embedder.Tokenizer.Encode(text)` (without the client's prompt / marker), `TokenText(i)` → `Tokenizer.TokenString(i)` | source / binary |
+| `SparseVector(int[] indices, float[] values)` kept the caller's arrays | `SparseVector(ReadOnlySpan<int>, ReadOnlySpan<float>)` copies them (arrays and collection expressions convert) | binary; behavior |
+| `TextEmbeddingLoadDefaults.Apply(options)` / `TextEmbeddingLoadDefaults.MaxBatchTokens` | the registrations (`AddTextEmbedder`, ...) and the hosting loader apply the encoder defaults themselves; for a load by hand `var options = TaskLoadOptions.ForKind(ModelKinds.TextEmbedding)` (8192 tokens per batch, F16 matrices on GPUs) | source / binary |
+| `PackedModelLoadOptions` | removed (no users; its batch settings are the encoder defaults of `TaskLoadOptions.ForKind`) | source / binary |
+| `SpanScorer` (a synchronous class: `new SpanScorer(model)`, `Score(segments)`, `Score(SpanPrompt)`, `Encode`, `Tokenizer`, `HeadType`, `Model`, `Definition`) | the task client `ISpanScorer` (kind `ModelKinds.SpanScoring`, `"span-scoring"`): `services.AddSpanScorer(o => ...)`, or `TaskClientProvider.Create<ISpanScorer>(model)`; `await scorer.ScoreAsync(segments, options, token)`; the model through `GetService(typeof(TaskModel))`. Hosted as a `TaskModel` model with `"task": "span-scoring"` (detected from its graphs when no task is named) | source / binary |
+| `SpanScorerLoadOptions` (`MaxQuestions` 64, `MaxOptions` 512) | removed: `TaskLoadOptions` (`TaskLoadOptions.ForKind(ModelKinds.SpanScoring)`); the graph is compiled for 64 questions and 512 options (`ISpanScorer.MaxQuestions` / `MaxOptions`) | source / binary |
+| `SpanScoreResult` | `SpanScoringResult` | source / binary |
+| `SpanQuestionKind` | `QuestionKind` | source / binary |
+| `SpanPrompt`, `SpanQuestion`, `SpanOption` (the tokenized prompt) | internal: pass `PromptSegment`s to `ScoreAsync`; `SpanScoringOptions.ParseSpecialTokens` replaces `Encode(segments, parseSpecial)` | source / binary |
+| `TaskKindClients.UsesEncoderDefaults(kind)` (Sharplight.Hosting) | `TaskLoadOptions.ForKind(kind)` | source / binary |
+
+New: `EmbeddingInputType`, `TextEmbeddingOptions.InputType`, `MultiVectorEmbeddingOptions.InputType`, `ITextEmbedder.Tokenizer`,
+`ISparseEmbedder.Tokenizer`, `IMultiVectorEmbedder.Tokenizer` / `EmbedAsync`, `TaskLoadOptions.ForKind`, `ModelKinds.SpanScoring`,
+`ISpanScorer`, `SpanScoringOptions`, `AddSpanScorer`. Behavior: `input_type` on `/v1/embeddings` and the Extensions.AI embedding
+generator now sets `InputType` (a "passage" prompt counts as the document prompt; another `input_type` that names one of the model's
+prompts still selects it).
+
 Since 0.5 (not in a published version before): `TimeSeriesColumn.Values` (`ReadOnlyMemory<float>`), `SparseVector.Indices` / `Values`
-(`ReadOnlyMemory<int>` / `ReadOnlyMemory<float>`; the constructor still takes arrays), `EncodedMedia.Embeddings` (`ReadOnlyMemory<float>`)
+(`ReadOnlyMemory<int>` / `ReadOnlyMemory<float>`; the constructor takes spans and copies them since #1086), `EncodedMedia.Embeddings` (`ReadOnlyMemory<float>`)
 and `Sharplight.ImageCodecs.DecodedImage.Pixels` (`ReadOnlyMemory<byte>`) changed the same way.
 
 **HTTP server, Microsoft.Extensions.AI, Distributed** (#1088, area 9 of docs/api-review-0.6.md: one way to serve a model, registrations
@@ -516,6 +754,60 @@ longer public.
 | `GenerationRequest.PromptContent`, `PromptMedia`, `PromptPositions`, `NextPosition`, `PromptMediaWeights`, `PromptLookahead`, `BypassPrefixCache`; `PromptLayout`, `PromptMedia`, `PromptContentKey`, `MediaContent`, `EncodedMedia`, `IMediaEncoder`, `ImagePrompts`, `AudioPrompts`, `LlmModel.CreateAudioPrompts` | internal: image and audio input go through `ModelService` (chat parts) over an engine created with `ChatModelOptions.ImageInput` / `AudioInput` | source / binary |
 | `HostedModelTuning.StepFloor`, `StepRowsPerSequence`, `StepShapeBuckets` (`Sharplight.Hosting`) | removed (toggles, see "Changed behavior") | source / binary |
 | `ChatOutputParser`, `ChatOutputParserOptions`, `Gemma4Values`, `JsonClr` | internal (used by `ModelService`, `Sharplight.Extensions.AI` and `Sharplight.AspNetCore`) | source / binary |
+
+**Sharplight.Hub** (#1095)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `FileDownloader.DownloadAsync(request, progress, Action<string>? log, cancellationToken)` | `DownloadAsync(request, progress, ILogger? logger, cancellationToken)` (`Microsoft.Extensions.Logging`; retry notices are warnings) | source / binary |
+| `PullOptions.Log` (`Action<string>?`) | `PullOptions.Logger` (`ILogger?`; stage messages at `Information`, precompile problems at `Warning`) | source / binary |
+| `ModelStoreTransfer.Transfer(source, destination, move, Action<string>? log, cancellationToken)` | `Transfer(source, destination, move, ILogger? logger, cancellationToken)` | source / binary |
+| `ModelPuller.InstallAsync(CatalogInstallPlan, PullOptions?, CancellationToken)` | `ModelPuller.PullAsync(CatalogInstallPlan, PullOptions?, CancellationToken)` (an overload of `PullAsync(ModelReference, ...)`) | source / binary |
+| `ModelManifest.Directory { get; set; }` | `{ get; init; }` (the store sets it when it reads a manifest) | source / binary |
+| `new HubModelSummary(id, downloads, likes, gated, library, pipeline, parameters, formats, variants, ...)` (positional record) | init properties: `new HubModelSummary { Id = ..., Downloads = ..., ... }` (`Id` is `required`; the rest default to 0, `false`, `null`, empty); the constructor and `Deconstruct` are gone | source / binary |
+| `new HubRepository(id, revision, commit, gated, files, architecture, license, baseModel)` (positional record) | init properties: `new HubRepository { Id = ..., Revision = ..., Commit = ..., Files = ... }` (`Id`, `Revision`, `Commit`, `Files` are `required`); the constructor and `Deconstruct` are gone | source / binary |
+| `CatalogQualityTiers` | internal (the tiers are the feed's `Sharplight.ModelFeed.PackageQualityTiers`) | source / binary |
+| `CatalogDocSection`, `CatalogDocRow`, `CatalogDocColumn` | internal types of the catalog tool (`tools/catalog`): the documentation tables are tooling | source / binary |
+| `VerifiedCatalog.DocSections` (`IReadOnlyList<CatalogDocSection>`), `CatalogEntry.Doc` (`IReadOnlyList<CatalogDocRow>`) | `JsonArray?`: kept as written in the file and ignored by the library; only the catalog tool reads them | source / binary |
+| (new) | `services.AddSharplightHub(Action<HubClientOptions>? configure = null)` (`HubServiceCollectionExtensions`): registers `HubClientOptions`, `HubClient`, `FileDownloader`, `ModelStore` and `ModelPuller` on one container-owned `HttpClient` | new |
+
+**Sharplight.ModelFeed: publishing in its own package, client registration** (#1095; applications that only read feeds keep
+`Sharplight.ModelFeed`, feed operators and tools add `Sharplight.ModelFeed.Publishing`)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `FeedPublisher`, `FeedPublishOptions`, `FeedPublishResult`, `FeedMirror`, `FeedVerifier`, `PackageFileHasher` (namespace `Sharplight.ModelFeed.Publishing`) in package `Sharplight.ModelFeed` | same names and namespace in the new package `Sharplight.ModelFeed.Publishing` | source (add the package) / binary |
+| `FeedSigningKey` (namespace `Sharplight.ModelFeed.Signing`) in package `Sharplight.ModelFeed` | same name and namespace in package `Sharplight.ModelFeed.Publishing` | source (add the package) / binary |
+| `services.AddModelFeed()` registered `FeedPublisher` | not registered (`new FeedPublisher(time)` where a feed is written) | source where the publisher was resolved |
+| `FeedMirror.CopyAsync(client, folder, filter, Action<string>? log, ct)`, `FeedVerifier.VerifyAsync(client, packageFiles, Action<string>? log, ct)` | `ILogger? logger` (Microsoft.Extensions.Logging) | source / binary |
+| `FeedJsonContext` (public, a `JsonTypeInfo` per document type) | internal; read and write documents with `FeedJson.Read<T>(bytes, what)` / `FeedJson.Write<T>(value)` | source |
+| `FeedJson.Read<T>(bytes, JsonTypeInfo<T> type, what)`, `FeedJson.Write<T>(value, JsonTypeInfo<T> type)` | `FeedJson.Read<T>(bytes, what)`, `FeedJson.Write<T>(value)` (`NotSupportedException` for a type that is no feed document) | source / binary |
+| `HttpFeedTransport`, `FolderFeedTransport` | internal; `FeedTransports.Create(location, http)` | source |
+| `FeedTransports.Create(string location, HttpClient http)` | `Create(string location, HttpClient? http = null)` (folders need no client; an HTTP(S) location without one throws `ArgumentException`) | binary |
+| `FeedClient.Transport` | internal; keep the `IFeedTransport` you passed to the constructor (e.g. for `PackageDownloader`) | source |
+| `FeedClient.StateKey` | internal (the key passed to `IFeedStateStore`: the location, plus `#channel`) | source |
+| `DetachedSignature`, `FeedTrust`, `FeedKeyFile`, `JwsHeader` (Sharplight.ModelFeed.Signing) | internal: signing is `FeedSigningKey.SignDocument`, verification happens in `FeedClient` | source |
+| (none) | new: `services.AddModelFeedClient(o => { o.Location = ...; o.Channel = ...; o.TrustedRoots = [...]; })` registers one `FeedClient`; `FeedClientOptions.Location` | addition |
+
+**Core internals sweep** (#1096, API review area 17): types only the engine's own packages use became internal (with
+`InternalsVisibleTo` for the providers, importers and tests that need them). Third-party execution providers and architectures are not
+a 0.x goal; the extension interfaces (`IExecutionProvider`, `IComputeDevice`, `ICompiledSegment`, `IModelAdapter`, `ICompositeModelAdapter`,
+`IMultimodalArchitecture`) stay public.
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| Architectures: `AceStepAdapter`, `BiRefNetAdapter`, `ChromaAdapter`, `ChromaCompanionAdapter`, `ClapAdapter`, `CompanionSlot`, `ConformerAsrAdapter`, `ConvNextClassifierAdapter`, `Da3DepthAdapter`, `DacAdapter`, `DecoderAdapter`, `DemucsAdapter`, `DepthEstimationAdapter`, `DepthMemoryAdapter`, `DetrAdapter`, `DiffusionCompanionAdapter`, `Eagle3DraftHead`, `EncodecAdapter`, `EncoderAdapter`, `EncoderDecoderAdapter`, `Flux2Adapter`, `Flux2CompanionAdapter`, `FluxAdapter`, `FluxCompanionAdapter`, `HiggsAudioCodecAdapter`, `HunyuanVideoAdapter`, `HunyuanVideoCompanionAdapter`, `HybridAdapter`, `ImageEncoderAdapter`, `ImageTextAdapter`, `Krea2Adapter`, `Krea2CompanionAdapter`, `LatentDecoderAdapter`, `LatentDiffusionAdapter`, `LtxAdapter`, `LtxCompanionAdapter`, `MbConvClassifierAdapter`, `MimiAdapter`, `MusicGenAdapter`, `NemotronHAdapter`, `PpDocLayoutAdapter`, `Qwen35Adapter`, `Qwen35Multimodal`, `Qwen3TtsCodecAdapter`, `QwenImage21Adapter`, `QwenImage21CompanionAdapter`, `QwenImageAdapter`, `QwenImageCompanionAdapter`, `ResNetClassifierAdapter`, `RfDetrAdapter`, `RrdbNetAdapter`, `RtDetrAdapter`, `Rwkv6Adapter`, `Rwkv7Adapter`, `Sam2Adapter`, `Sd3Adapter`, `Sd3CompanionAdapter`, `SegformerAdapter`, `SharedKvDraftHead`, `SileroVadAdapter`, `StableAudio3Adapter`, `StableAudioAdapter`, `SwinIrAdapter`, `WanAdapter`, `WanCompanionAdapter`, `Wav2Vec2CtcAdapter`, `YolosAdapter`, `ZImageAdapter`, `ZImageCompanionAdapter` | internal; `services.AddBuiltinArchitectures()` registers them, models load through the importers | source / binary |
+| Graph passes: `ConstantFolding`, `CommonSubexpressionElimination`, `DeadNodeElimination`, `IdentityElimination`, `ViewChainSimplification`, `IGraphPass`; `GraphOptimizer` constructor, `Passes`, `CreateDefaultPasses`, `PipelineId`, `OptimizedProperty`, `DisableEnvironmentVariable`, `MaxRounds` | internal; `GraphOptimizer.Default`, `Optimize`, `IsOptimized`, `PrepareForLoad` stay (`SHARPLIGHT_NO_GRAPH_OPT` still disables the phase) | source / binary |
+| `MultiSequence`, `SamplingHead`, `RecurrentRollback`, `RecurrentSnapshots` | internal (graph helpers of the batch decoders) | source / binary |
+| Jinja: `JinjaEnvironment`, `JinjaTemplate`, `JinjaDict`, `JinjaJson`, `JinjaValue`, `CallArgs`, `FilterFunction`, `TestFunction`; `ChatTemplate(source, bos, eos, JinjaEnvironment? environment)`, `ChatTemplate.Environment`, `ChatTemplate.CreateDefaultEnvironment()` | internal; `new ChatTemplate(source, bosToken, eosToken)` (custom filters and tests are no longer registrable) | source / binary |
+| Provider helpers: `SharedArena<T>`, `SharedArenaBuffer<T>`, `SharedWeights`, `SharedWeightLease<T>`, `WeightBufferKey`, `LoadProgressCounter`, `SegmentIoPlan`, `ExpertReadTuning`, `ExpertAdmission`, `ActivationRangeProbe`; `CompileOptions.SharedWeights` / `SegmentIo`, `LlmModel.SharedWeights`, `TaskModel.SharedWeights` | internal (the models share weights between their compilations themselves) | source / binary |
+| `VulkanSegment`, `MetalSegment`, `CudaSegment` (public for profiling) | internal; profile through `IProfiledSegment` (`compiled.Segments.OfType<IProfiledSegment>()`: `Profile`, `LastGpuMs`, `ProfileData`, `ResetProfile()`, `ProfileReport(top)`, `Stats(tokens)`, `Schedule(tokens)`) | source / binary |
+| `CudaException` (raw `CUresult`) | internal; failed work of a CUDA segment throws `DeviceExecutionException` (device losses stay `DeviceLostException`), the driver's code is in the inner exception | source / behavior |
+| Sharplight.Shaders: `SlangCompiler`, `KernelCompiler`, `Bindings`, `BufferDecl`, `BufferKind`, `BufferRange`, `CompileStatistics`, `CompiledKernel`, `FloatArg`, `Grid`, `KernelArg`, `KernelCompilationException`, `KernelLaunch`, `KernelProgram`, `KernelVariant`, `LibraryKernel`, `LoweringOptions`, `PointerArg`, `ShaderTarget`, `ShaderTypes`, `SymbolArg`, `TensorRef`, `UIntArg`, `WeightRepack`, `WeightRepacker` and the rest of `Sharplight.Shaders.Lowering` | internal (used by the GPU providers only); `KernelCompilerUnavailableException` stays public | source / binary |
+| Importer helpers: `LatentAttentionWeights`, `AdapterTokenTable`, `CodebookWeight` (and `WeightInfo.Codebook`), `RopeScaling`, `IStoredBlockEncoding` (and `IWeightSource.TryGetEncodedFileRange`), `OcrRecognitionTasks`, `WeightPatches` | internal | source / binary |
+| DSP and graph builders: `OverlapAdd`, `Window`, `HtkMelFilterBank`, `SlaneyMelFilterBank`, `PositionGridResampling`, `DiffusionGraphs`, `VideoDiffusionGraphs` | internal (the graph contracts are documented in api-overview.md / model-support.md by their names and values) | source / binary |
+| Storage seams: `StorageSelection`, `StoragePointer`, `StorageWriteProbe`; `StorageEnvironment.GetVariable` / `CanWrite` setters | internal (the getters stay public; tests set them through `InternalsVisibleTo`) | source / binary |
+| `WellKnown.ClassifierLabels` (`"classifier_labels"`, the label count) | `WellKnown.ClassifierLabelCount` (same key; `CanonicalKeys.ClassifierLabels` is the label names) | source |
 
 ## 0.4 → 0.5
 

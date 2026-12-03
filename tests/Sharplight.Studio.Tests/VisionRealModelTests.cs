@@ -1,4 +1,4 @@
-using Sharplight.Imaging;
+using Sharplight.ImageCodecs;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Library;
@@ -80,8 +80,8 @@ public sealed class VisionRealModelTests
     public Task Upscaling_RunsWithARealRealEsrganModel() => RunAsync("realesrgan-x4plus", "RealESRGAN_x4plus.pth", ModelKinds.ImageUpscaling, VisionMode.Upscale, page =>
     {
         Assert.NotNull(page.AfterPng);
-        var input = PngCodec.Decode(page.MainPng!);
-        var output = PngCodec.Decode(page.AfterPng!);
+        var input = ImageCodec.Decode(page.MainPng!);
+        var output = ImageCodec.Decode(page.AfterPng!);
         Assert.Equal((input.Width * 4, input.Height * 4), (output.Width, output.Height));
     });
 
@@ -89,8 +89,8 @@ public sealed class VisionRealModelTests
     public Task Upscaling_RunsWithARealSwinIrModel() => RunAsync("swinir-classical-x4", "001_classicalSR_DF2K_s64w8_SwinIR-M_x4.pth", ModelKinds.ImageUpscaling, VisionMode.Upscale, page =>
     {
         Assert.NotNull(page.AfterPng);
-        var input = PngCodec.Decode(page.MainPng!);
-        var output = PngCodec.Decode(page.AfterPng!);
+        var input = ImageCodec.Decode(page.MainPng!);
+        var output = ImageCodec.Decode(page.AfterPng!);
         Assert.Equal((input.Width * 4, input.Height * 4), (output.Width, output.Height));
     });
 

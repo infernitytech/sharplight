@@ -16,7 +16,7 @@ namespace Sharplight.Cuda;
 /// state or runs again, and before another segment of its compiled model on the device runs (<see cref="CudaDevice.PendingOf"/>; segments
 /// of other models share no buffers with it and run concurrently). Profiled executions wait at once.
 /// </summary>
-public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment, IDeviceForwardingSegment
+internal sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment, IDeviceForwardingSegment, IProfiledSegment
 {
     /// <summary>
     /// Most steps kept recorded per segment (one per distinct symbol binding): the decode steps of every batch size of a 64-slot
@@ -294,7 +294,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
     {
         get
         {
-            WaitForCompletion();
+            WaitForExecution();
             return _lastGpuMs;
         }
         private set => _lastGpuMs = value;
@@ -306,7 +306,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
     {
         get
         {
-            WaitForCompletion();
+            WaitForExecution();
             return _lastRunTimings;
         }
     }
@@ -333,6 +333,9 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
 
     /// <summary>Accumulated GPU time per launch name (key: "&lt;launch&gt; T=&lt;tokens&gt;").</summary>
     public Dictionary<string, (double Ms, int Count, double MinMs)> ProfileData { get; } = [];
+
+    /// <inheritdoc />
+    IReadOnlyDictionary<string, (double Ms, int Count, double MinMs)> IProfiledSegment.ProfileData => ProfileData;
 
     /// <summary>Clears <see cref="ProfileData"/>.</summary>
     public void ResetProfile() => ProfileData.Clear();
@@ -1015,6 +1018,19 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
     /// <exception cref="ArgumentException">The data exceeds the size compiled for (see <see cref="CompileOptions.MaxTokens"/>).</exception>
     public void SetInput(Value value, ReadOnlySpan<byte> data)
     {
+        try
+        {
+            SetInputCore(value, data);
+        }
+        catch (CudaException e)
+        {
+            throw ExecutionFailure(e);
+        }
+    }
+
+    /// <summary>The body of the public method of the same name without the <c>Core</c> suffix.</summary>
+    private void SetInputCore(Value value, ReadOnlySpan<byte> data)
+    {
         if (!_program.InputRefs.TryGetValue(value, out var r))
         {
             return;
@@ -1088,6 +1104,19 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
     /// <inheritdoc />
     public void GetOutput(Value value, long byteOffset, Span<byte> destination)
     {
+        try
+        {
+            GetOutputCore(value, byteOffset, destination);
+        }
+        catch (CudaException e)
+        {
+            throw ExecutionFailure(e);
+        }
+    }
+
+    /// <summary>The body of the public method of the same name without the <c>Core</c> suffix.</summary>
+    private void GetOutputCore(Value value, long byteOffset, Span<byte> destination)
+    {
         if (destination.IsEmpty)
         {
             return;
@@ -1123,6 +1152,19 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
     /// <inheritdoc />
     /// <remarks>The small outputs not in <paramref name="skipDownloads"/> are downloaded after the launches, on the stream (see <see cref="CudaHostStaging"/>).</remarks>
     public void Execute(RunParameters parameters, IReadOnlySet<Value> skipDownloads)
+    {
+        try
+        {
+            ExecuteCore(parameters, skipDownloads);
+        }
+        catch (CudaException e)
+        {
+            throw ExecutionFailure(e);
+        }
+    }
+
+    /// <summary>The body of the public method of the same name without the <c>Core</c> suffix.</summary>
+    private void ExecuteCore(RunParameters parameters, IReadOnlySet<Value> skipDownloads)
     {
         foreach (var (name, slot) in _program.ScalarSlots)
         {
@@ -1308,6 +1350,19 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
     /// (2-5 ms of an 8B model's step), the second captures its graph.
     /// </remarks>
     public void Prepare(RunParameters parameters, IReadOnlySet<Value> skipDownloads)
+    {
+        try
+        {
+            PrepareCore(parameters, skipDownloads);
+        }
+        catch (CudaException e)
+        {
+            throw ExecutionFailure(e);
+        }
+    }
+
+    /// <summary>The body of the public method of the same name without the <c>Core</c> suffix.</summary>
+    private void PrepareCore(RunParameters parameters, IReadOnlySet<Value> skipDownloads)
     {
         if (Profile)
         {
@@ -1670,6 +1725,19 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
     /// <inheritdoc />
     public void ResetState()
     {
+        try
+        {
+            ResetStateCore();
+        }
+        catch (CudaException e)
+        {
+            throw ExecutionFailure(e);
+        }
+    }
+
+    /// <summary>The body of the public method of the same name without the <c>Core</c> suffix.</summary>
+    private void ResetStateCore()
+    {
         WaitForCompletion();
         _dev.Enter();
         RunLaunches(_program.ResetLaunches);
@@ -1681,6 +1749,19 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
     /// <inheritdoc/>
     /// <remarks>Device-to-device copies on the segment's stream, waited for (another segment's stream may read the state next).</remarks>
     public void CopyStateRows(IReadOnlyCollection<string> states, int from, int to, int count)
+    {
+        try
+        {
+            CopyStateRowsCore(states, from, to, count);
+        }
+        catch (CudaException e)
+        {
+            throw ExecutionFailure(e);
+        }
+    }
+
+    /// <summary>The body of the public method of the same name without the <c>Core</c> suffix.</summary>
+    private void CopyStateRowsCore(IReadOnlyCollection<string> states, int from, int to, int count)
     {
         var regions = StateRowCopies.Regions(_program, _borrowedStates, states, from, to, count, b => _alloc[b].Bytes);
         if (regions.Count == 0)
@@ -1820,7 +1901,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
         return packed;
     }
 
-    /// <summary>Encodes a tensor map of byte elements with 128-byte swizzled boxes over <paramref name="address"/>.</summary>
+    /// <summary>Encodes a tensor map of byte elements (boxes with 128-byte swizzled rows unless the spec says unswizzled) over <paramref name="address"/>.</summary>
     private static void EncodeTensorMap(byte* map, CudaTensorMapSpec spec, ulong address, string launch)
     {
         int rank = spec.Dims.Length;
@@ -1840,7 +1921,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
         }
 
         int result = CudaApi.cuTensorMapEncodeTiled(map, CudaApi.TensorMapUInt8, (uint)rank, address, dims, strides, box, elementStrides, 0,
-            CudaApi.TensorMapSwizzle128, CudaApi.TensorMapL2Promotion256, 0);
+            spec.Swizzled ? CudaApi.TensorMapSwizzle128 : CudaApi.TensorMapSwizzleNone, CudaApi.TensorMapL2Promotion256, 0);
         if (result != 0)
         {
             throw new CudaException(result, $"Tensor map of {launch} (address 0x{address:x}, dims {string.Join(',', spec.Dims)}) could not be encoded: {CudaApi.ErrorText(result)}");
@@ -2249,6 +2330,26 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
         var bindings = new Bindings(_program.Symbols.ToDictionary(s => s, _ => tokens));
         return (HazardTracker.Order(_program.Launches, bindings, reorder: false).Count, 0);
     }
+
+    /// <summary>The public members' wait for the pending execution: <see cref="WaitForCompletion"/> with CUDA failures as <see cref="DeviceExecutionException"/>.</summary>
+    private void WaitForExecution()
+    {
+        try
+        {
+            WaitForCompletion();
+        }
+        catch (CudaException e)
+        {
+            throw ExecutionFailure(e);
+        }
+    }
+
+    /// <summary>
+    /// A failed CUDA call of this segment's work as the provider-neutral <see cref="DeviceExecutionException"/> (the driver's code stays in
+    /// the internal <see cref="CudaException"/> inside); device losses are already <see cref="DeviceLostException"/>s.
+    /// </summary>
+    /// <param name="error">The failed call.</param>
+    private DeviceExecutionException ExecutionFailure(CudaException error) => new(_dev.Info.Name, error.Message, error);
 
     /// <inheritdoc />
     public void Dispose()

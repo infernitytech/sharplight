@@ -1,6 +1,6 @@
 using System.Text;
+using Sharplight.ImageCodecs;
 using Sharplight.ImageGeneration;
-using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Gallery;
@@ -116,7 +116,7 @@ public sealed class ControlNetTests
         using var services = new TestServices();
         string canny = Directory.CreateDirectory(Path.Combine(services.Directory, "canny")).FullName;
         string depth = Directory.CreateDirectory(Path.Combine(services.Directory, "depth")).FullName;
-        var generator = new FakeImageGenerator { Defaults = new ImageGenerationDefaults(64, 64, 20, 7.5f, "euler", ControlNet: true) };
+        var generator = new FakeImageGenerator { Capabilities = new ImageGenerationCapabilities { SupportsClassifierFreeGuidance = true, SupportsControl = true } };
         var model = new FakeModel("sd-tiny") { Kind = ModelKinds.ImageGeneration, Auxiliary = [("lora@0.8", "style.safetensors"), (AuxiliaryRoles.ControlNet, canny)] };
         model.Clients[typeof(IImageGenerator)] = generator;
         services.Runtime.Add(model);
@@ -136,8 +136,7 @@ public sealed class ControlNetTests
         page.Panel.Parameters.OfType<TextParameterViewModel>().Single(parameter => parameter.Key == "seed").Value = "3";
         page.RunCommand.Execute(null);
         await page.Queue.Items.Last().Completion.WaitAsync(TestContext.Current.CancellationToken);
-        Assert.Null(generator.Requests.Last().Request.ControlImage);
-        Assert.Null(generator.Requests.Last().Options.ControlScale);
+        Assert.Null(generator.Requests.Last().Request.Controls);
 
         var photo = FakeImageGenerator.Gradient(48, 32, 5);
         page.ControlImage.Set(photo, "photo.png");
@@ -154,11 +153,12 @@ public sealed class ControlNetTests
 
         page.RunCommand.Execute(null);
         await page.Queue.Items.Last().Completion.WaitAsync(TestContext.Current.CancellationToken);
-        var (request, options) = generator.Requests.Last();
-        Assert.Same(page.ControlImage.Image, request.ControlImage);
-        Assert.Equal(0.7f, options.ControlScale!.Value, 3);
-        Assert.Equal(0f, options.ControlStart);
-        Assert.Equal(0.5f, options.ControlEnd!.Value, 3);
+        var (request, _) = generator.Requests.Last();
+        var control = Assert.Single(request.Controls!);
+        Assert.Same(page.ControlImage.Image, control.Image);
+        Assert.Equal(0.7f, control.Scale!.Value, 3);
+        Assert.Equal(0f, control.Start);
+        Assert.Equal(0.5f, control.End!.Value, 3);
         Assert.Contains("controlnet: canny @ 0.7 from 0 to 0.5", page.ResultSummary, StringComparison.Ordinal);
 
         // A start after the end is refused.
@@ -184,12 +184,81 @@ public sealed class ControlNetTests
     }
 
     [Fact]
+    public async Task ImagePage_WithAnInpaintingControlNet_HidesTheControlImage_AndRunsTheImageAndMask()
+    {
+        using var services = new TestServices();
+        string inpaint = Directory.CreateDirectory(Path.Combine(services.Directory, "sd3-inpaint")).FullName;
+        var generator = new FakeImageGenerator
+        {
+            Capabilities = new ImageGenerationCapabilities
+            {
+                SupportsClassifierFreeGuidance = true,
+                SupportsControl = true,
+                ControlNets = 1,
+                SupportsInpaintingControl = true,
+            },
+        };
+        var model = new FakeModel("sd3-tiny") { Kind = ModelKinds.ImageGeneration, Auxiliary = [(AuxiliaryRoles.ControlNet, inpaint)] };
+        model.Clients[typeof(IImageGenerator)] = generator;
+        services.Runtime.Add(model);
+        var page = new ImagePageViewModel(services.Services, new FakeNavigator());
+        await page.ActivateAsync();
+        await page.ModelDefaults;
+        var store = new ImageGalleryStore(services.Services.Pages.GenerationsDirectory("images"));
+
+        Assert.True(page.SupportsControlNet);
+        Assert.True(page.InpaintingControlNet);
+        Assert.False(page.ShowControlImage);
+        Assert.True(page.ShowImageToImage);
+        Assert.Contains("inpainting ControlNet", page.Mask.Hint, StringComparison.Ordinal);
+        Assert.False(page.UsesControlNet);
+        Assert.False(page.Panel.Parameters.Single(parameter => parameter.Key == "controlScale").IsVisibleNow);
+
+        // A control image (left over from another model) is never sent to an inpainting ControlNet.
+        page.ControlImage.Set(FakeImageGenerator.Gradient(48, 32, 5), "edges.png");
+        Assert.False(page.UsesControlImage);
+
+        // The input image alone is image to image; with the mask the ControlNet inpaints: its scale / range show, the strength does not.
+        page.Source.Set(FakeImageGenerator.Gradient(64, 64, 1), "photo.png");
+        Assert.False(page.UsesInpaintingControlNet);
+        Assert.True(page.Panel.Parameters.Single(parameter => parameter.Key == "strength").IsVisibleNow);
+        page.Mask.Set(FakeImageGenerator.Gradient(64, 64, 2), "mask.png");
+        Assert.True(page.UsesInpaintingControlNet);
+        Assert.True(page.UsesControlNet);
+        Assert.True(page.Panel.Parameters.Single(parameter => parameter.Key == "controlScale").IsVisibleNow);
+        Assert.False(page.Panel.Parameters.Single(parameter => parameter.Key == "strength").IsVisibleNow);
+        page.Panel.Parameters.OfType<NumberParameterViewModel>().Single(parameter => parameter.Key == "controlScale").Value = 0.9;
+
+        page.Prompt = "a lighthouse";
+        page.Panel.Parameters.OfType<TextParameterViewModel>().Single(parameter => parameter.Key == "seed").Value = "3";
+        page.RunCommand.Execute(null);
+        await page.Queue.Items.Last().Completion.WaitAsync(TestContext.Current.CancellationToken);
+        var (request, _) = generator.Requests.Last();
+        Assert.Same(page.Source.Image, request.Image);
+        Assert.Same(page.Mask.Image, request.Mask);
+        // One condition repeating the request's image (the same instance) carries the ControlNet's scale; no stray control image is sent.
+        var condition = Assert.Single(request.Controls!);
+        Assert.Same(request.Image, condition.Image);
+        Assert.Equal(0.9f, condition.Scale!.Value, 3);
+        Assert.Contains("controlnet: sd3-inpaint @ 0.9", page.ResultSummary, StringComparison.Ordinal);
+
+        // The gallery records the ControlNet without a control image; reusing the entry clears the control image without a notice.
+        var stored = store.Load(TestContext.Current.CancellationToken).Single();
+        Assert.Equal(inpaint, stored.ControlNet);
+        Assert.Equal("", stored.ControlImage);
+        Assert.Equal("", stored.ControlImageName);
+        page.Generations.ReuseSettingsCommand.Execute(page.Generations.Visible.Single(candidate => candidate.Entry.Id == stored.Id));
+        Assert.False(page.ControlImage.HasImage);
+        Assert.DoesNotContain("control image", page.Notice, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ImagePage_RecordsTheControlNetAndControlImageInTheSidecar_AndReusesThem()
     {
         using var services = new TestServices();
         string canny = Directory.CreateDirectory(Path.Combine(services.Directory, "canny")).FullName;
         string depth = Directory.CreateDirectory(Path.Combine(services.Directory, "depth")).FullName;
-        var generator = new FakeImageGenerator { Defaults = new ImageGenerationDefaults(64, 64, 20, 7.5f, "euler", ControlNet: true) };
+        var generator = new FakeImageGenerator { Capabilities = new ImageGenerationCapabilities { SupportsClassifierFreeGuidance = true, SupportsControl = true } };
         var model = new FakeModel("sd-tiny") { Kind = ModelKinds.ImageGeneration, Auxiliary = [(AuxiliaryRoles.ControlNet, canny)] };
         model.Clients[typeof(IImageGenerator)] = generator;
         services.Runtime.Add(model);
@@ -220,7 +289,7 @@ public sealed class ControlNetTests
         Assert.Equal("canny", stored.ControlNetName);
         Assert.Equal("edges.png", stored.ControlImageName);
         Assert.Equal(stored.Id + ".control.png", stored.ControlImage);
-        Assert.Equal(control.Rgb.ToArray(), PngCodec.Decode(File.ReadAllBytes(store.PathOfControlImage(stored))).Rgb.ToArray());
+        Assert.Equal(control.Rgb.ToArray(), ImageCodec.Decode(File.ReadAllBytes(store.PathOfControlImage(stored))).Rgb.ToArray());
         Assert.Contains("ControlNet 0: \"Model: canny, Weight: 0.7, Guidance Start: 0, Guidance End: 0.5\"",
             PngMetadata.Read(store.ReadPng(stored))["parameters"], StringComparison.Ordinal);
 
@@ -266,8 +335,8 @@ public sealed class ControlNetTests
     {
         // Fixtures/make_canny_reference.py: cv2.Canny(rgb, 100, 200) on an RGB image with shapes, gradients and noise.
         string folder = Path.Combine(AppContext.BaseDirectory, "Fixtures");
-        var input = PngCodec.Read(Path.Combine(folder, "canny-input.png"));
-        var expected = PngCodec.Read(Path.Combine(folder, "canny-opencv.png"));
+        var input = ImageCodec.Read(Path.Combine(folder, "canny-input.png"));
+        var expected = ImageCodec.Read(Path.Combine(folder, "canny-opencv.png"));
         var edges = CannyEdges.Detect(input);
         Assert.Equal((expected.Width, expected.Height), (edges.Width, edges.Height));
         var want = expected.Rgb.Span;
@@ -331,10 +400,10 @@ public sealed class ControlNetTests
         byte[] plain = await RunAsync(page, ct);
 
         string control = Path.Combine(s_tinyFluxControlNet, "reference", "control.png");
-        var image = File.Exists(control) ? PngCodec.Read(control) : FakeImageGenerator.Gradient(64, 64, 3);
+        var image = File.Exists(control) ? ImageCodec.Read(control) : FakeImageGenerator.Gradient(64, 64, 3);
         page.ControlImage.Set(image, "control.png");
         byte[] controlled = await RunAsync(page, ct);
-        Assert.NotEqual(PngCodec.Decode(plain).Rgb.ToArray(), PngCodec.Decode(controlled).Rgb.ToArray());
+        Assert.NotEqual(ImageCodec.Decode(plain).Rgb.ToArray(), ImageCodec.Decode(controlled).Rgb.ToArray());
         Assert.Contains("controlnet: controlnet @ 1", page.ResultSummary, StringComparison.Ordinal);
         await runtime.UnloadAsync("flux-tiny");
     }
