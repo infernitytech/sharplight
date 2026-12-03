@@ -383,7 +383,7 @@ internal sealed unsafe class FfmpegVideoWriter : IDisposable
         Check(ffmpeg.av_frame_make_writable(_frame), "reuse the video frame");
         fixed (byte* pixels = rgb)
         {
-            ffmpeg.sws_scale(_scale, FfmpegPlanes.Packed(pixels), FfmpegPlanes.Packed(_plan.Width * 3), 0, _plan.Height, FfmpegPlanes.Data(_frame), FfmpegPlanes.Strides(_frame));
+            Check(FfmpegPlanes.Scale(_scale, FfmpegPlanes.Packed(pixels), FfmpegPlanes.Packed(_plan.Width * 3), 0, _plan.Height, FfmpegPlanes.Data(_frame), FfmpegPlanes.Strides(_frame)), "convert the frame");
         }
 
         _frame->pts = index;

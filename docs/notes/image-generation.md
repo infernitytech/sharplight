@@ -54,7 +54,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   (built by `native/ffmpeg/build.sh`; rebuild and re-upload when the FFmpeg pins in third_party/sources.json change).
   To build it yourself (~10 min): `ZIG=$(native/sharplight_audio/install-zig.sh ~/.local/share/sharplight/zig | tail -1)
   native/ffmpeg/build.sh linux-x64 --jobs 16` (needs cmake, ninja, a host cc (for nasm), pkg-config, python3-venv).
-- FFmpeg.AutoGen fixed arrays (#1185): never pass `frame->data` / `frame->linesize` where a `byte*[]` / `int[]` is expected. The implicit
-  conversion copies the struct by value and reads `&_0` as an array; the .NET 11 rc.3 JIT kept only plane 0 ("bad src/dst image pointers", black
-  frames, segfaults). Use `FfmpegPlanes` (reads through the frame's address, always 4 entries, as FFmpeg reads 4 planes); indexing in place
-  (`frame->data[0] = ...`) is fine.
+- FFmpeg.AutoGen and `sws_scale` (#1185): never call `ffmpeg.sws_scale`; call `FfmpegPlanes.Scale`. The binding is a delegate taking `byte*[]`,
+  and the .NET 11 rc.3 delegate marshaller passes pointer-element arrays wrongly (element 0 mangled, the rest zero, nothing copied back; `int[]` is
+  fine). That gave "bad src/dst image pointers", black frames (6.4 dB round trips) and segfaults in Video.Tests on rc.3, while 11.0.0 GA was fine.
+  `FfmpegPlanes.Scale` pins the arrays and calls the export through a `delegate* unmanaged`, which works on both. Avoid any other FFmpeg.AutoGen
+  binding with a `T*[]` parameter the same way (`FfmpegLoader.Export`). Build plane / stride arrays with `FfmpegPlanes.Data` / `Strides` / `Packed`:
+  always 4 entries (FFmpeg reads 4 planes), and a frame's planes are read through its address, not FFmpeg.AutoGen's by-value `byte_ptrArray8` →
+  `byte*[]` conversion; indexing in place (`frame->data[0] = ...`) is fine. To check a runtime-specific failure, run the built test dll on another
+  runtime: unpack the runtime tarball and `DOTNET_ROOT=<dir> <dir>/dotnet exec --fx-version <version> Sharplight.Video.Tests.dll`.
