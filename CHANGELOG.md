@@ -10,6 +10,11 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+CUDA gated delta rule state pass per device (#1155, benchmarks §358): the row form (`delta_chunk_rows.cu`) sums its two-part cross products
+  in f16 only on GPUs with the new device feature `half_rate_f32_accumulation` (GeForce cards); professional / data-center GPUs sum them in f32,
+  faster there and more precise (RTX PRO 6000: 246 → 231 µs per Qwen3.8-27B layer at 8 x 256 rows, 413 → 350 at 1 x 2048). Eight warps per
+  block once four-warp blocks need a second wave (16 value heads, 8 x 256: 106 → 74 µs).
+
 Long recordings with frame recognizers (#1257): no word is lost or doubled at a window cut any more. A window keeps the words up to 1 s
   past its cut (`FrameWindowing.OverlapSeconds`), the windows' word sequences are aligned by text and time at the threshold, and words the
   next window skips at its start come from the earlier one (a German "damit" on the cut was lost on Parakeet).
@@ -109,7 +114,7 @@ Added tokens' `single_word` and GGUF strip attributes (#1226): the Hugging Face 
   derives `tokenizer.lstrip_token_ids` / `rstrip_token_ids` with llama.cpp's name rules (`<mask>` lstrip for jina-v2-de/es/code, mmbert,
   nomic-bert-moe and jina-bert-v3, `[MASK]` lstrip for modern-bert, rstrip special tokens for Phi-3). GGUF models imported before keep the old behaviour.
 
-Grouped NVFP4 MoE GEMM fixes and tensor copies on CUDA (#1160, docs/benchmarks.md section 358): the 128-row routing tiles (from 32 items
+Grouped NVFP4 MoE GEMM fixes and tensor copies on CUDA (#1160, docs/benchmarks.md section 359): the 128-row routing tiles (from 32 items
   per expert, e.g. Qwen3-30B-A3B prompts from 512 tokens per step) computed only their first 64 rows since #1107, so experts with more than 64
   items in a step gave wrong outputs (Qwen3-30B-A3B-NVFP4 wikitext-2 PPL 26,438 → 9.35 at 2,048-row steps). Fixed; the 128-row tile now runs
   1,024- / 2,048-row prompt steps 12 / 19 % faster than the 32-row one. The 16- / 32-row tiles run persistent blocks with a copy warp (tensor

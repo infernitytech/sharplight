@@ -18,7 +18,9 @@
 // added to the f32 accumulators right away; DCR_COR16 (default) sums them in f16, at twice the f32-accumulating MMA rate of GeForce GPUs,
 // with the register operands scaled by 1/16 for headroom: they are ~2^-11 of the result, so f16 keeps them to ~2^-21 of it (CPU-oracle
 // relative RMS of the strict ChunkedDeltaRuleTests cases at 128 / 128: 1.8e-6 -> 2.7e-6 and 1.0e-6 -> 1.0e-6; one part: 5e-4).
-// DCR_COR16=0 (SHARPLIGHT_DELTA_CHUNK_MACROS) sums them in f32 (two parts at 8 x 256: 338 instead of 269 us on the RTX 4090).
+// DCR_COR16=0 sums them in f32 (two parts at 8 x 256: 338 instead of 269 us on the RTX 4090). The lowering sets DCR_COR16=1 only on devices
+// with half-rate f32 accumulation (half_rate_f32_accumulation, GeForce): on the RTX PRO 6000 the f32 sums are faster (246 -> 231 us,
+// 1 x 2048: 412 -> 350 us; benchmarks section 358). SHARPLIGHT_DELTA_CHUNK_MACROS=DCR_COR16=0|1 overrides.
 // STATE_FMT: a 16-bit state is widened on load and rounded to its format after every chunk (as delta_chunk_state). SNAPSHOT: the state
 // after the run's row k is also stored into state row `row` (the run's first chunk is shortened so that a chunk ends there).
 // Not served (they stay on delta_chunk_state): SSD, NO_DELTA, KV_REP / KV_SHARED, SEGS, DK other than 64 / 128.

@@ -77,7 +77,7 @@ public class StepStateSnapshotTests
     private static void Run(string relativePath, string ops, bool gpu, int keep, DataType? stateType)
     {
         string path = Path.Combine(Home, "models", relativePath);
-        Assert.SkipUnless(File.Exists(path) || Directory.Exists(path), $"{path} not present");
+        Assert.SkipUnless(Sharplight.Tests.ModelFiles.HasWeights(path), $"{path} not present");
         using var device = OpenDevice(gpu);
         using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {

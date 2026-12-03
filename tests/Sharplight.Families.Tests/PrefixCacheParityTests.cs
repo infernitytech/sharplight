@@ -78,7 +78,7 @@ public class PrefixCacheParityTests
     private static async Task Run(string name, bool recurrent, bool gpu, int maxBatch, double nearTie)
     {
         string path = Path.Combine(Models, name);
-        Assert.SkipUnless(Directory.Exists(path) || File.Exists(path), $"{path} not present");
+        Assert.SkipUnless(Sharplight.Tests.ModelFiles.HasWeights(path), $"{path} not present");
         using var device = OpenDevice(gpu);
         using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = maxBatch }));
         var rng = new Random(5);
@@ -151,7 +151,7 @@ public class PrefixCacheParityTests
     public async Task FirstPromptBranchingInsideAnEarlierOne_RestoresABranchSnapshot(string name)
     {
         string path = Path.Combine(Models, name);
-        Assert.SkipUnless(Directory.Exists(path) || File.Exists(path), $"{path} not present");
+        Assert.SkipUnless(Sharplight.Tests.ModelFiles.HasWeights(path), $"{path} not present");
         using var device = OpenDevice(gpu: false);
         using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 512 }, TestContext.Current.CancellationToken));
         var rng = new Random(7);

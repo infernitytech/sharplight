@@ -44,7 +44,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   single-product epilogue (router weights, expert bias rows) is the `NM_EPI1` / `NM_EPI_FIELDS` CUDA source of `gemm_moe_native.cu`
   (`ExpertSumEpilogueSource(cuda: true)`, `BiasEpilogueCudaSource`), so a new epilogue needs only that one CUDA form. Routing tiles: 16 / 32 / 128
   rows by items per expert (`NativeFp4MoeTileRows`). Choose decode tiles by the free-running step time, not by the serialized profile
-  (they disagree there). #1160 (§358): the 16- / 32-row tiles run `F4_MOE` with `F4_TMA` (persistent blocks; weights by tensor
+  (they disagree there). #1160 (§359): the 16- / 32-row tiles run `F4_MOE` with `F4_TMA` (persistent blocks; weights by tensor
   copies over the stacks as one E x N matrix; the copy warp's lanes gather the routed x rows by `cp.async` and arrive with
   `cp.async.mbarrier.arrive.noinc`, so the full barrier counts 33 arrivals), `SHARPLIGHT_NATIVE_FP4_MOE_TMA=n` = largest tile with them. A routing tile's
   kernel shape comes from `NativeFp4MoeTile`, never from `NativeFp4Tile(rows)` (that gave the 128-row routing tile a 64-row kernel since #1107:

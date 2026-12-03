@@ -36514,7 +36514,118 @@ Gemma's 4-row step is now faster than its 8-row step was before.
 `matvec_mma`; Q4_K 3-8 `matvec_mma`) 2 / 0; `Sharplight.Metal.Tests` 153 / 2 failed (`CausalPromptAttentionTakesTheFragmentFlashKernel`
 q8_0 with tensor ops, fails on main too: #1254) / 1 skipped.
 
-## 358. Grouped FP4 MoE GEMM with tensor copies (#1160, follow-up of §346): the 128-row routing tile computed only 64 of its rows since #1107 (Qwen3-30B-A3B-NVFP4 wikitext-2 PPL 26,438 → 9.349 at 2,048-row steps); with it fixed the 128-row tile is 2-19 % faster than the 32-row one from 32 items per expert. Persistent blocks with a copy warp for the 16- / 32-row tiles: decode −1.7 / −2.3 % at 16 / 64 rows, 256-row prompt step 12.08 → 10.94 ms. The dual gate / up storing the down projection's FP4 rows measured slower and stays off (RTX 5090, CUDA) (2026-12-03)
+## 358. The CUDA row-form state pass on the RTX PRO 6000 (#1155, follow-up of §340): f32 cross sums are faster there (`DCR_COR16` now only on GPUs with half-rate f32 accumulation, a new `half_rate_f32_accumulation` feature for GeForce cards), and 8 warps once 4-warp blocks need a second wave — state pass at 8 x 256 rows 246 → 231 µs (Qwen3.8-27B shapes) and 106 → 74 µs (16 value heads), Qwen3.8-27B-FP8 2,048-row prompt step −1.1 ms of state pass; the chunked rule 18.3 ms per step against FlashInfer's 7.2, prefill 0.97x / serving 0.98x of vLLM 0.33 (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
+
+§340 tuned `delta_chunk_rows.cu` and its warp rule on the RTX 4090 (128 SMs, GeForce: f16 MMAs with f32 accumulation at half rate). This is
+the same benchmark on fedora-blackwell (188 SMs, professional part: f32 accumulation at full rate), then the 27B-FP8 prompt step and serving
+against vLLM. Builds: main at 66b88c3e and this change on top of it (before #1214's β / α change merged). Raw data: [`bench/results/s1155/`](../bench/results/s1155) (`delta_chunk/` the bench sweep, `prof/` the 27B profiles,
+`gap_27b/`, `serve_27b/`).
+
+### 358.1 State pass, µs
+
+`BenchTests.ChunkedDeltaRuleMultiSequence` (per-launch minimum of 20 profiled runs, 2,048 rows, 128 / 128; key / value heads 16 / 48 and
+4 / 16), two runs of each column. All but the last two columns come from main's build (66b88c3e), the forced columns with `SHARPLIGHT_DELTA_CHUNK_ROWS`,
+"f32" = `SHARPLIGHT_DELTA_CHUNK_MACROS=DCR_COR16=0`; **new default** is this change's build (`delta_chunk/sweep.sh`, `new.*`):
+
+| value heads | batch | parts | `delta_chunk_state` | default (main) | 4 warps | 8 warps | 4 warps, f32 | 8 warps, f32 | **new default** | chosen |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| 48 | 8 x 256 | 2 | 354-364 | 244-248 | 289-291 | 246-249 | 252-254 | 229-230 | **231-232** | 8 warps, f32 |
+| 48 | 4 x 512 | 2 | 392 | 303-308 | 332-336 | 303-305 | 287-290 | 288 | **289-290** | 8 warps, f32 |
+| 48 | 1 x 2048 | 2 | 500 | 412-414 | 412 | 528-529 | 352 | 506 | **349-351** | 4 warps, f32 |
+| 48 | 8 x 256 | 1 | 178-182 | 102 | 100-102 | 106-108 | 101-102 | 106 | **102** | 4 warps |
+| 48 | 4 x 512 | 1 | 198-201 | 119 | 119 | 129-132 | 118 | 128-129 | **119** | 4 warps |
+| 48 | 1 x 2048 | 1 | 268-269 | 182-183 | 183 | 226 | 183-184 | 225-226 | **183-184** | 4 warps |
+| 16 | 8 x 256 | 2 | 114-115 | 106 | 106-107 | 77-78 | 102-103 | 74-75 | **74** | 8 warps, f32 |
+| 16 | 4 x 512 | 2 | 126-127 | 99-100 | 99 | 133-134 | 98 | 131 | **97-98** | 4 warps, f32 |
+| 16 | 1 x 2048 | 2 | 195 | 195 | 331-332 | 501-502 | 338 | 488 | **195** | state |
+| 16 | 8 x 256 | 1 | 58-59 | 30 | 30 | 33-34 | 30 | 33-34 | **30** | 4 warps |
+| 16 | 4 x 512 | 1 | 67-68 | 44 | 44 | 59 | 43-44 | 59 | **43** | 4 warps |
+| 16 | 1 x 2048 | 1 | 125 | 125 | 153-154 | 215 | 153 | 215 | **125** | state |
+
+* **f16 cross sums (`DCR_COR16`).** On the PRO 6000 the f32-accumulating MMAs run at full rate, and summing the cross products in f32 is
+  not just even but faster: two parts 8 x 256 246 → 231 µs (−6 %), 4 x 512 305 → 288, 1 x 2048 413 → 350 (−15 %), 16 heads 77 → 75. The f16
+  path's extra work (the scaled register operands, the f16 → f32 add of each 16 x 16 block's sum) is no longer paid back by a doubled MMA
+  rate. One part has no cross products (equal columns). Since the f32 sums are also the more precise form (strict `ChunkedDeltaRuleTests`
+  relative RMS 1.76e-6 against 2.65e-6, §340), `DCR_COR16` is now per device: the lowering sets it only where the new device feature
+  `half_rate_f32_accumulation` is present. CUDA reports it for GeForce cards from compute capability 8.0 (by the model name: the
+  professional and data-center parts of the same compute capabilities run f32 accumulation at full rate), so the RTX 4090 / 5090 keep §340's
+  f16 sums and every RTX PRO / A-series / data-center GPU gets the f32 ones. `SHARPLIGHT_DELTA_CHUNK_MACROS=DCR_COR16=0|1` still overrides.
+  (The RTX 5090 is a GeForce card, so it keeps `DCR_COR16=1` unmeasured; NVIDIA lists its f32-accumulating f16 rate at half.)
+* **Warp rule.** One row missed the fastest form: 16 value heads, 8 x 256, two parts took 4 warps (106 µs) where 8 warps take 77. §340's
+  rule took 8 warps only once the 8-warp blocks fill the compute units (128 blocks < 188 SMs here). With one 96 KB block per SM, 256 4-warp
+  blocks need two waves on 188 SMs while 128 8-warp blocks need one. The rule is now: two parts take 8 warps once the 4-warp blocks
+  outnumber the compute units (they no longer fit one wave), else 4 warps while those fill half of the units, else `delta_chunk_state`.
+  It picks the same forms as before on every row of §340's RTX 4090 table and the fastest form on every row above (4 x 512 at 48 heads:
+  8 and 4 warps are even with f32 sums, 288 / 289).
+
+### 358.2 Qwen3.8-27B-FP8, 2,048-row prompt step (8 x 256)
+
+BatchBench `--mixed 0+256x8 --profile 0` as `bench/results/s1021/profile.sh` (ONLY=sl), this branch with the default and with
+`SHARPLIGHT_DELTA_CHUNK_MACROS=DCR_COR16=1` (what main runs for this shape: 8 warps, f16 cross sums), interleaved, two rounds each. The
+host was shared (1-min load average 12-20 from other agents' builds); between rounds the Max-Q clocks moved the whole step by ~6 ms.
+
+| per step (48 GDN layers) | `DCR_COR16=1` (main) | **this branch** | vLLM 0.33 (§333's profile) |
+|---|---:|---:|---:|
+| `delta_chunk_rows` (state pass), ms (mean µs per layer) | 14.08 / 14.22 (293 / 296) | **12.99 / 13.15 (271 / 274)** | |
+| `delta_chunk_prep` | 5.04 / 5.04 (105) | 5.02 / 5.04 (105) | |
+| `delta_rule` (the token-by-token kernel's empty pass) | 0.31 | 0.31 | |
+| `delta_chunk_qk` | — (the conv writes the planes, §341 / §351) | — | |
+| chunked delta rule, total | 19.43 / 19.57 | **18.32 / 18.50** | FlashInfer GDN 7.20 |
+| step, GPU min (unprofiled), ms | 289.18 / 294.56 | **285.38 / 292.03** | 267.96 |
+
+In isolation (`BenchTests`, minimum per launch) the same shapes take 231 µs state pass, 84 µs prep and 31 µs qk; in the model the profiled
+mean is ~270 µs (serialized launches with the GEMMs' heat in between, Max-Q clocks). The state pass is −1.1 ms per step; the unprofiled
+step moved by −2.5 to −3.8 ms between paired runs, within the round-to-round drift.
+
+**The remaining gap to FlashInfer's fused GDN kernel** (`FullyFusedDeltaRuleSm120`, 7.20 ms per step in §333's vLLM profile, 150 µs per
+layer for its whole prefill: L2 norms, gates, the chunk solve and the state pass in one launch): 18.3 ms against 7.2, +11.1 ms (§351: +12.1).
+Of ours, the state pass is 13.0 ms (271 µs per layer) and the prep 5.0 (105 µs: K Kᵀ / Q Kᵀ and the triangular solve as their own launch,
+whose Tb / P planes the state pass reads back). Most of the rest is the two-part precision: every product is three MMAs (hi·hi + hi·lo +
+lo·hi) where FlashInfer, on bf16 inputs, does one. With `SHARPLIGHT_DELTA_CHUNK_PARTS=1` the same step runs the chunked rule in 9.3 ms
+(state pass 5.34 ms = 111 µs per layer, prep 3.69, `prof/sl_prompt2048_parts1.txt`) and the step's GPU min is 279.75 ms (−5.6 ms); the
+cost is precision (strict CPU-oracle RMS ~1.8e-6 → ~5e-4, §340), so whether FP8 / bf16 checkpoints take one part is #1228's decision.
+The kernel ideas for the two-part form (two blocks per SM, overlapped staging, the 16-head single-run case) stay in #1156.
+
+### 358.3 Prefill and serving against vLLM (`bench/s234_gate.sh`, one gated round, foreign SM ≤ 1.1 % mean)
+
+Same commands as §351 (`OUT_ROOT=bench/results/s1155`), vLLM 0.33.0 `--gpu-util 0.6` (it logs that FlashInfer's JIT kernels are off —
+no nvcc — and still takes its GDN prefill kernel, as in §351's run):
+
+| | §351 (#1146, same day) Sharplight / vLLM | **this change** Sharplight / vLLM |
+|---|---|---|
+| pp512 tok/s | 6468 / 6310 = 1.03 | 6478 / 6252 = **1.04** |
+| pp2048 | 6941 / 7200 = 0.96 | 6984 / 7174 = **0.97** |
+| pp8192 | 6577 / 7166 = 0.92 | 6604 / 7119 = **0.93** |
+| tg after 512 / at depth 8192 | 48 / 48, 47 / 47 | 48 / 48, 47 / 46 (1.01) |
+| serving, 16 streams (tok/s of 3 rounds) | 542-564 / 553-569 = 0.98 | 541-565 / 555-569 = **0.98** |
+| serving, 64 streams | 1091-1111 / 1153-1162 = 0.96 | 1079-1109 / 1157-1166 = **0.95** |
+
+Serving TTFT p50 / ITL p50 / ITL p99 (ms): 16 streams Sharplight 137 / 23.7 / 69.4, vLLM 575 / 24.2 / 25.7; 64 streams 674 / 38.9 / 329.3
+against 1704 / 37.4 / 45.1. Text check ok on both. The state pass's −1.1 ms per 2,048 rows (0.4 % of the step) is within the run-to-run
+spread of these points; serving moves only in its prompt chunks and does not change.
+
+### 358.4 Tests (RTX PRO 6000, CUDA)
+
+`SHARPLIGHT_TEST_PROVIDER=cuda` Sharplight.Vulkan.Tests: `ChunkedDeltaRuleTests` 26 / 0 failed (also 26 / 0 with `DCR_COR16=1` forced, the
+GeForce form), `RecurrentFormInvarianceTests` 12 / 0, `FusionTests.RepeatedKeyHeadsInDeltaRule` 3 / 0; Sharplight.Cuda.Tests
+`KnownGpuProfileTests` 17 / 0 (the RTX 4090 profile now carries `half_rate_f32_accumulation`, the RTX PRO 4500 does not).
+
+### 358.5 Reproduce
+
+```bash
+dotnet build tests/Sharplight.Vulkan.Tests -c Release && dotnet build bench/BatchBench -c Release && dotnet build samples/Sharplight.Cli -c Release
+bench/results/s1155/delta_chunk/sweep.sh            # the state-pass table (main's build: def / r* columns; this build: the default)
+BB=bench/BatchBench/bin/Release/net11.0/BatchBench; M=~/models/hf/Qwen3.8-27B-FP8
+for env in "" SHARPLIGHT_DELTA_CHUNK_MACROS=DCR_COR16=1 SHARPLIGHT_DELTA_CHUNK_PARTS=1; do
+  env $env $BB $M --provider cuda --slots 64 --ctx 512 --batch 2048 --modes greedy --reps 10 --text --mixed 0+256x8 --profile 0 --profile-top 60
+done
+export OUT_ROOT=$PWD/bench/results/s1155 MAX_LOAD=16 MODELS="qwen38-27b-fp8=$HOME/models/hf/Qwen3.8-27B-FP8"
+VLLM_ARGS="--gpu-util 0.6" bench/s234_gate.sh gap gap_27b
+VLLM_SERVE_ARGS="--gpu-memory-utilization 0.6" CONCS="16 64" bench/s234_gate.sh serve serve_27b
+python3 bench/s42_summarize.py bench/results/s1155/gap_27b qwen38-27b-fp8:vllm:fp8; python3 bench/s1021_summarize.py bench/results/s1155/serve_27b
+```
+
+## 359. Grouped FP4 MoE GEMM with tensor copies (#1160, follow-up of §346): the 128-row routing tile computed only 64 of its rows since #1107 (Qwen3-30B-A3B-NVFP4 wikitext-2 PPL 26,438 → 9.349 at 2,048-row steps); with it fixed the 128-row tile is 2-19 % faster than the 32-row one from 32 items per expert. Persistent blocks with a copy warp for the 16- / 32-row tiles: decode −1.7 / −2.3 % at 16 / 64 rows, 256-row prompt step 12.08 → 10.94 ms. The dual gate / up storing the down projection's FP4 rows measured slower and stays off (RTX 5090, CUDA) (2026-12-03)
 
 Issue #1160. Machine 9031898e6dc8: RTX 5090 (32 GB, sm_120, 1.79 TB/s), `RedHatAI/Qwen3-30B-A3B-NVFP4` (imported as NVFP4_GS), BatchBench as in
 §346 (`bench/results/s1160/dec.sh` / `mix.sh`: the profile scripts of §346 with `--slots 8` for prompt steps, which do not fit 32 GB at 64
@@ -36605,3 +36716,4 @@ step time. (At 32 decode rows the experts see at most 64 items, so these 128-row
 **Left.** The cause of the 2 x 4-warp tile's NVFP4_GS error without tensor copies; the down projection's f32 per-item rows (134 MB per layer at
 2,048 rows) summed over the slots by a separate pass; the RTX PRO 6000 re-measure of the prompt steps against vLLM, since §346's were
 measured with the broken tile.
+

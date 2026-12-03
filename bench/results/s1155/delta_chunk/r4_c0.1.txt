@@ -1,0 +1,60 @@
+BENCH delta_chunk cuda parts=2 heads=48 8 x 256: state 253.8 us, prep 85.4 us, qk 30.8 us
+GPU time 7.63 ms
+     5.122 ms  67.1%     20x  min    253.8 us  delta_chunk delta_chunk_rows T=2048,U=8|
+     1.726 ms  22.6%     20x  min     85.4 us  delta_chunk delta_chunk_prep T=2048,U=8|
+     0.657 ms   8.6%     20x  min     30.8 us  delta_chunk delta_chunk_qk T=2048,U=8|
+BENCH delta_chunk cuda parts=2 heads=48 4 x 512: state 290.5 us, prep 84.0 us, qk 31.3 us
+GPU time 8.30 ms
+     5.852 ms  70.5%     20x  min    290.5 us  delta_chunk delta_chunk_rows T=2048,U=4|
+     1.712 ms  20.6%     20x  min     84.0 us  delta_chunk delta_chunk_prep T=2048,U=4|
+     0.654 ms   7.9%     20x  min     31.3 us  delta_chunk delta_chunk_qk T=2048,U=4|
+BENCH delta_chunk cuda parts=2 heads=48 1 x 2048: state 351.9 us, prep 81.6 us, qk 30.4 us
+GPU time 9.41 ms
+     7.078 ms  75.2%     20x  min    351.9 us  delta_chunk delta_chunk_rows T=2048,U=1|
+     1.646 ms  17.5%     20x  min     81.6 us  delta_chunk delta_chunk_prep T=2048,U=1|
+     0.618 ms   6.6%     20x  min     30.4 us  delta_chunk delta_chunk_qk T=2048,U=1|
+BENCH delta_chunk cuda parts=1 heads=48 8 x 256: state 100.8 us, prep 61.4 us, qk 29.1 us
+GPU time 4.03 ms
+     2.057 ms  51.0%     20x  min    100.8 us  delta_chunk delta_chunk_rows T=2048,U=8|
+     1.256 ms  31.2%     20x  min     61.4 us  delta_chunk delta_chunk_prep T=2048,U=8|
+     0.591 ms  14.7%     20x  min     29.1 us  delta_chunk delta_chunk_qk T=2048,U=8|
+BENCH delta_chunk cuda parts=1 heads=48 4 x 512: state 118.5 us, prep 59.1 us, qk 28.4 us
+GPU time 4.25 ms
+     2.395 ms  56.4%     20x  min    118.5 us  delta_chunk delta_chunk_rows T=2048,U=4|
+     1.193 ms  28.1%     20x  min     59.1 us  delta_chunk delta_chunk_prep T=2048,U=4|
+     0.576 ms  13.6%     20x  min     28.4 us  delta_chunk delta_chunk_qk T=2048,U=4|
+BENCH delta_chunk cuda parts=1 heads=48 1 x 2048: state 184.0 us, prep 55.6 us, qk 26.9 us
+GPU time 5.51 ms
+     3.693 ms  67.0%     20x  min    184.0 us  delta_chunk delta_chunk_rows T=2048,U=1|
+     1.171 ms  21.3%     20x  min     55.6 us  delta_chunk delta_chunk_prep T=2048,U=1|
+     0.570 ms  10.3%     20x  min     26.9 us  delta_chunk delta_chunk_qk T=2048,U=1|
+BENCH delta_chunk cuda parts=2 heads=16 8 x 256: state 102.6 us, prep 30.4 us, qk 6.8 us
+GPU time 2.97 ms
+     2.111 ms  71.1%     20x  min    102.6 us  delta_chunk delta_chunk_rows T=2048,U=8|
+     0.619 ms  20.8%     20x  min     30.4 us  delta_chunk delta_chunk_prep T=2048,U=8|
+     0.159 ms   5.4%     20x  min      6.8 us  delta_chunk delta_chunk_qk T=2048,U=8|
+BENCH delta_chunk cuda parts=2 heads=16 4 x 512: state 98.0 us, prep 28.5 us, qk 6.6 us
+GPU time 2.77 ms
+     1.973 ms  71.3%     20x  min     98.0 us  delta_chunk delta_chunk_rows T=2048,U=4|
+     0.582 ms  21.0%     20x  min     28.5 us  delta_chunk delta_chunk_prep T=2048,U=4|
+     0.157 ms   5.7%     20x  min      6.6 us  delta_chunk delta_chunk_qk T=2048,U=4|
+BENCH delta_chunk cuda parts=2 heads=16 1 x 2048: state 337.9 us, prep 28.4 us, qk 6.8 us
+GPU time 7.60 ms
+     6.816 ms  89.7%     20x  min    337.9 us  delta_chunk delta_chunk_rows T=2048,U=1|
+     0.576 ms   7.6%     20x  min     28.4 us  delta_chunk delta_chunk_prep T=2048,U=1|
+     0.163 ms   2.1%     20x  min      6.8 us  delta_chunk delta_chunk_qk T=2048,U=1|
+BENCH delta_chunk cuda parts=1 heads=16 8 x 256: state 30.1 us, prep 24.3 us, qk 5.9 us
+GPU time 1.32 ms
+     0.618 ms  46.8%     20x  min     30.1 us  delta_chunk delta_chunk_rows T=2048,U=8|
+     0.494 ms  37.4%     20x  min     24.3 us  delta_chunk delta_chunk_prep T=2048,U=8|
+     0.130 ms   9.8%     20x  min      5.9 us  delta_chunk delta_chunk_qk T=2048,U=8|
+BENCH delta_chunk cuda parts=1 heads=16 4 x 512: state 43.6 us, prep 22.2 us, qk 5.9 us
+GPU time 1.54 ms
+     0.899 ms  58.4%     20x  min     43.6 us  delta_chunk delta_chunk_rows T=2048,U=4|
+     0.462 ms  30.0%     20x  min     22.2 us  delta_chunk delta_chunk_prep T=2048,U=4|
+     0.128 ms   8.3%     20x  min      5.9 us  delta_chunk delta_chunk_qk T=2048,U=4|
+BENCH delta_chunk cuda parts=1 heads=16 1 x 2048: state 153.3 us, prep 22.2 us, qk 5.9 us
+GPU time 3.71 ms
+     3.077 ms  83.0%     20x  min    153.3 us  delta_chunk delta_chunk_rows T=2048,U=1|
+     0.453 ms  12.2%     20x  min     22.2 us  delta_chunk delta_chunk_prep T=2048,U=1|
+     0.131 ms   3.5%     20x  min      5.9 us  delta_chunk delta_chunk_qk T=2048,U=1|
