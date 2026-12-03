@@ -10,6 +10,10 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+GPU `Dft` FFT above 1024 points (#1172): the workgroup FFT takes every 2 / 3 / 5 / 7-smooth length whose row fits the device's
+  workgroup memory (up to 2048 on Metal and llvmpipe, 3072 on NVIDIA) instead of stopping at 1024, so WavTokenizer's 1280-point iSTFT,
+  2048-point vocoders and 1500-point ONNX DFTs leave the direct O(L²) kernel.
+
 Metal cold loads start the prefault at compile start (#936, docs/benchmarks.md section 355): the read + touch of the mapped model file runs
   beside graph lowering and kernel loads instead of after them, and locks the weights as it reads them; the first wrap waits for it. Cold
   `.slm` loads with cached kernels on an M6: Llama-3.1-8B −0.15 to −0.25 s, Gemma 4 12B −0.1 to −0.6 s. `SHARPLIGHT_MTL_PREFAULT_EARLY=0` off.

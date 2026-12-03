@@ -141,7 +141,8 @@ public sealed class MetalCodeTests
 
     /// <summary>
     /// The workgroup FFT of Dft (#1022) compiles to MSL: Whisper's 400-point one-sided spectrum (radices 4, 4, 5, 5), an 840-point complex
-    /// transform (4, 2, 3, 5, 7) and a vocoder's 1024-point inverse with real output, with the row in threadgroup memory and the double-f32
+    /// transform (4, 2, 3, 5, 7) and vocoders' 1024- and 2048-point inverses with real output (2048 fills the 32 KiB of threadgroup memory,
+    /// #1172), with the row in threadgroup memory and the double-f32
     /// products on fma.
     /// </summary>
     [Fact]
@@ -152,7 +153,7 @@ public sealed class MetalCodeTests
 
         var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal))
             .Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).Where(source => source.Contains("fma(", StringComparison.Ordinal)).ToList();
-        Assert.Equal(3, sources.Count);
+        Assert.Equal(4, sources.Count);
         Assert.All(sources, source => Assert.Contains("threadgroup", source));
     }
 
@@ -166,16 +167,18 @@ public sealed class MetalCodeTests
         });
     }
 
-    /// <summary>Dfts the workgroup FFT takes: a one-sided 400-point spectrum, an 840-point complex transform, a 1024-point inverse with real output.</summary>
+    /// <summary>Dfts the workgroup FFT takes: a one-sided 400-point spectrum, an 840-point complex transform, 1024- and 2048-point inverses with real output.</summary>
     private static ComputeGraph BuildDfts()
     {
         var tg = new TG("dft-fft");
         var frames = tg.InF("frames", TG.T, 400, 1);
         var complex = tg.InF("complex", TG.T, 840, 2);
         var spectrum = tg.InF("spectrum", TG.T, 513, 2);
+        var wide = tg.InF("wide", TG.T, 1025, 2);
         tg.B.Output("bins", tg.B.Emit1("Dft", [frames], Attributes.From(("length", 400L), ("out_bins", 201L))));
         tg.B.Output("transform", tg.B.Emit1("Dft", [complex], Attributes.From(("length", 840L), ("out_bins", 840L))));
         tg.B.Output("signal", tg.B.Emit1("Dft", [spectrum], Attributes.From(("length", 1024L), ("out_bins", 1024L), ("inverse", true), ("real_output", true))));
+        tg.B.Output("wide_signal", tg.B.Emit1("Dft", [wide], Attributes.From(("length", 2048L), ("out_bins", 2048L), ("inverse", true), ("real_output", true))));
         return tg.B.Build();
     }
 
