@@ -34564,7 +34564,7 @@ export OUT_ROOT=$PWD/bench/results/s1021 MAX_LOAD=16 M=~/models/hfsnap   # nvidi
 VLLM_SERVE_ARGS="--gpu-memory-utilization 0.6 --linear-backend cutlass --moe-backend cutlass" JIT_MODELS=q8nvfp4 \
   MODELS="q8nvfp4=$M/Qwen3-8B-FP4 q8nvfp4rh=$M/Qwen3-8B-NVFP4 q30nvfp4=$M/Qwen3-30B-A3B-NVFP4" bench/s234_gate.sh serve serve_nvfp4   # + ENGINES="vllm sharplight" … serve_nvfp4_b
 VLLM_SERVE_ARGS="--gpu-memory-utilization 0.6" bench/s234_gate.sh serve serve_8b                                                 # + ENGINES="vllm sharplight" … serve_8b_b
-VLLM_SERVE_ARGS="--gpu-memory-utilization 0.6" CONCS="1 4 16 64" MODELS="qwen38-27b-fp8=~/models/hf/Qwen3.8-27B-FP8" bench/s234_gate.sh serve serve_27b
+VLLM_SERVE_ARGS="--gpu-memory-utilization 0.6" CONCS="1 4 16 64" MODELS="qwen38-27b-fp8=$HOME/models/hf/Qwen3.8-27B-FP8" bench/s234_gate.sh serve serve_27b
 VLLM_ARGS="--gpu-util 0.6 --linear-backend cutlass --moe-backend cutlass" JIT_MODELS=q8nvfp4 MODELS="…the three FP4 pairs…" bench/s234_gate.sh gap gap_nvfp4
 VLLM_ARGS="--gpu-util 0.6" MODELS="qwen38-27b-fp8=…" bench/s234_gate.sh gap gap_27b
 python3 bench/s1021_summarize.py bench/results/s1021/serve_nvfp4 bench/results/s1021/serve_nvfp4_b
