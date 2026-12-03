@@ -80,7 +80,7 @@ public sealed class RemoteProvider : IExecutionProvider
     /// <summary>
     /// Opens a worker as a device (the connection made while listing, or a new one). The device owns the connection; disposing it makes the
     /// worker release what was compiled on it. The feature toggles set from code in this process
-    /// (<see cref="FeatureToggles.Set"/>, <c>ModelHostingOptions.FeatureToggles</c>) are sent to the worker (docs/multinode.md "Feature toggles").
+    /// (<see cref="FeatureToggles.Set"/>, <c>SharplightHostingOptions.FeatureToggles</c>) are sent to the worker (docs/multinode.md "Feature toggles").
     /// </summary>
     /// <exception cref="ArgumentException">The device is not one of this provider's.</exception>
     /// <exception cref="SegmentWorkerException">The worker cannot be reached, or already read a feature toggle with another value.</exception>

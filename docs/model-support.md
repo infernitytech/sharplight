@@ -2737,7 +2737,7 @@ the next partial) and `Final` (confirmed text, appended; texts carry their leadi
   characters of confirmed text; a detected language is kept for later passes. Segment-only recognizers spread a segment's time over its words by length.
   Over HTTP (#958): the `/v1/audio/transcriptions` WebSocket (`transcript.partial` / `transcript.final` / `transcript.done` events) and `stream=true` on
   the upload (OpenAI's `transcript.text.delta` / `.done`); docs/api-overview.md "Live transcription over HTTP".
-  From C (#959): `sharplight_transcription_live_start` / `_push` / `_finish` with a callback per update; docs/c-api.md "Live transcription".
+  From C (#959): `sharplight_live_transcription_start` / `_push` / `_finish` with a callback per update; docs/c-api.md "Live transcription".
 
 | Check | Result |
 |---|---|

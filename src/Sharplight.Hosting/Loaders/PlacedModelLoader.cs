@@ -10,11 +10,11 @@ namespace Sharplight.Hosting.Loaders;
 /// <param name="context">The model and the placement policy.</param>
 /// <param name="estimatedBytes">A rough footprint for choosing devices.</param>
 /// <param name="create">Creates the loader for one placement.</param>
-public sealed class PlacedModelLoader(ModelKind kind, HostedModelLoadContext context, Func<long> estimatedBytes, Func<DevicePlacement, IHostedModelLoader> create)
+internal sealed class PlacedModelLoader(HostedModelKind kind, HostedModelLoadContext context, Func<long> estimatedBytes, Func<DevicePlacement, IHostedModelLoader> create)
     : IHostedModelLoader
 {
     /// <inheritdoc/>
-    public ModelKind Kind => kind;
+    public HostedModelKind Kind => kind;
 
     /// <inheritdoc/>
     public IPreparedModel Prepare(CancellationToken cancellationToken = default)

@@ -5,7 +5,7 @@ using Sharplight.Runtime;
 namespace Sharplight.Hosting.Tests;
 
 /// <summary>
-/// <see cref="IModelHostManager.PlanFit(ModelFootprint, string?, bool, bool, FitMemoryMode?)"/> against devices nobody opened yet: their live free memory comes from the provider
+/// <see cref="IModelHostManager.PlanFit(ModelFootprint, FitPlacement?)"/> against devices nobody opened yet: their live free memory comes from the provider
 /// (<see cref="IExecutionProvider.QueryMemory"/>), and <see cref="FitMemoryMode.Available"/> counts only that, not the installed memory (#642).
 /// </summary>
 public sealed class FitMemoryModeTests
@@ -18,18 +18,18 @@ public sealed class FitMemoryModeTests
         using var services = Services(cpuTotal: 64 * GiB, cpuFree: 8 * GiB);
         var manager = services.GetRequiredService<IModelHostManager>();
 
-        var installed = manager.PlanFit(new ModelFootprint(16 * GiB, 0, 0), "cpu");
+        var installed = manager.PlanFit(new ModelFootprint(16 * GiB, 0, 0), new() { Device = "cpu" });
         var cpu = Assert.Single(installed.Devices);
         Assert.Equal(8 * GiB, cpu.Device.FreeBytes);
         Assert.Equal(64 * GiB, cpu.Device.UsableBytes);
         Assert.Equal(FitVerdict.DoesNotFit, installed.Verdict);
 
-        var available = manager.PlanFit(new ModelFootprint(16 * GiB, 0, 0), "cpu", memoryMode: FitMemoryMode.Available);
+        var available = manager.PlanFit(new ModelFootprint(16 * GiB, 0, 0), new() { Device = "cpu", MemoryMode = FitMemoryMode.Available });
         cpu = Assert.Single(available.Devices);
         Assert.Equal(FitMemoryMode.Available, cpu.Device.Mode);
         Assert.Equal(8 * GiB, cpu.Device.UsableBytes);
 
-        Assert.Equal(FitVerdict.Fits, manager.PlanFit(new ModelFootprint(4 * GiB, 0, 0), "cpu", memoryMode: FitMemoryMode.Available).Verdict);
+        Assert.Equal(FitVerdict.Fits, manager.PlanFit(new ModelFootprint(4 * GiB, 0, 0), new() { Device = "cpu", MemoryMode = FitMemoryMode.Available }).Verdict);
     }
 
     [Fact]
@@ -40,8 +40,8 @@ public sealed class FitMemoryModeTests
         var manager = services.GetRequiredService<IModelHostManager>();
         var footprint = new ModelFootprint(8 * GiB, 0, 0);
 
-        Assert.Equal("vulkan:0", Assert.Single(manager.PlanFit(footprint, "auto").Devices).Device.Id);
-        var available = manager.PlanFit(footprint, "auto", memoryMode: FitMemoryMode.Available);
+        Assert.Equal("vulkan:0", Assert.Single(manager.PlanFit(footprint, new() { Device = "auto" }).Devices).Device.Id);
+        var available = manager.PlanFit(footprint, new() { Device = "auto", MemoryMode = FitMemoryMode.Available });
         Assert.Equal("vulkan:1", Assert.Single(available.Devices).Device.Id);
         Assert.Equal(FitVerdict.Fits, available.Verdict);
     }
@@ -52,9 +52,9 @@ public sealed class FitMemoryModeTests
         using var services = Services(cpuTotal: 64 * GiB, cpuFree: 8 * GiB, mode: FitMemoryMode.Available);
         var manager = services.GetRequiredService<IModelHostManager>();
 
-        var cpu = Assert.Single(manager.PlanFit(new ModelFootprint(GiB, 0, 0), "cpu").Devices);
+        var cpu = Assert.Single(manager.PlanFit(new ModelFootprint(GiB, 0, 0), new() { Device = "cpu" }).Devices);
         Assert.Equal(8 * GiB, cpu.Device.UsableBytes);
-        cpu = Assert.Single(manager.PlanFit(new ModelFootprint(GiB, 0, 0), "cpu", memoryMode: FitMemoryMode.Installed).Devices);
+        cpu = Assert.Single(manager.PlanFit(new ModelFootprint(GiB, 0, 0), new() { Device = "cpu", MemoryMode = FitMemoryMode.Installed }).Devices);
         Assert.Equal(64 * GiB, cpu.Device.UsableBytes);
     }
 
@@ -88,11 +88,11 @@ public sealed class FitMemoryModeTests
 
         // vulkan:1 has no live figures; cpu:0 has.
         var footprint = new ModelFootprint(GiB, 0, 0);
-        manager.PlanFit(footprint, "vulkan:1");
+        manager.PlanFit(footprint, new() { Device = "vulkan:1" });
         Assert.Empty(log);
-        var report = manager.PlanFit(footprint, "vulkan:1", memoryMode: FitMemoryMode.Available);
-        manager.PlanFit(footprint, "vulkan:1", memoryMode: FitMemoryMode.Available);
-        manager.PlanFit(footprint, "cpu", memoryMode: FitMemoryMode.Available);
+        var report = manager.PlanFit(footprint, new() { Device = "vulkan:1", MemoryMode = FitMemoryMode.Available });
+        manager.PlanFit(footprint, new() { Device = "vulkan:1", MemoryMode = FitMemoryMode.Available });
+        manager.PlanFit(footprint, new() { Device = "cpu", MemoryMode = FitMemoryMode.Available });
 
         var device = Assert.Single(report.Devices).Device;
         Assert.True(device.IsFreeUnknown);
@@ -114,14 +114,14 @@ public sealed class FitMemoryModeTests
         using var provider = services.BuildServiceProvider();
         var manager = provider.GetRequiredService<IModelHostManager>();
         var footprint = new ModelFootprint(8 * GiB, 0, 0);
-        var before = Assert.Single(manager.PlanFit(footprint, "metal:0").Devices).Device;
+        var before = Assert.Single(manager.PlanFit(footprint, new() { Device = "metal:0" }).Devices).Device;
 
         manager.Devices.Open(manager.Devices.Devices[0]);
-        var installed = Assert.Single(manager.PlanFit(footprint, "metal:0").Devices).Device;
+        var installed = Assert.Single(manager.PlanFit(footprint, new() { Device = "metal:0" }).Devices).Device;
         Assert.Equal(4 * GiB, installed.FreeBytes);
         Assert.Equal(before.UsableBytes, installed.UsableBytes);
         Assert.Equal(12 * GiB, installed.UsableBytes);
-        Assert.Equal(4 * GiB, Assert.Single(manager.PlanFit(footprint, "metal:0", memoryMode: FitMemoryMode.Available).Devices).Device.UsableBytes);
+        Assert.Equal(4 * GiB, Assert.Single(manager.PlanFit(footprint, new() { Device = "metal:0", MemoryMode = FitMemoryMode.Available }).Devices).Device.UsableBytes);
     }
 
     /// <summary>A device whose placement figure (<see cref="IComputeDevice.AvailableMemory"/>) exceeds its reported free memory.</summary>

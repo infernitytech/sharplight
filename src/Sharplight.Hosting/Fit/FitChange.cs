@@ -8,4 +8,4 @@ namespace Sharplight.Hosting.Fit;
 /// <param name="Verdict">The verdict with the change.</param>
 /// <param name="Footprint">The estimated footprint with the change.</param>
 /// <param name="Report">The plan with the change; for <see cref="FitChangeKind.CpuOffload"/> the plan as configured (whose CPU share applies).</param>
-public sealed record FitChange(FitChangeKind Kind, FitSettings Settings, FitVerdict Verdict, ModelFootprint Footprint, FitReport? Report = null);
+public sealed record FitChange(FitChangeKind Kind, FitConfiguration Settings, FitVerdict Verdict, ModelFootprint Footprint, FitReport? Report = null);

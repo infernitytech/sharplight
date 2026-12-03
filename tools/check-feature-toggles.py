@@ -2,7 +2,7 @@
 """Feature toggles are read through Sharplight.Runtime.FeatureToggles, never straight from the environment (#491).
 
 The engine (src/) must not call Environment.GetEnvironmentVariable for a SHARPLIGHT_* switch: FeatureToggles.Read gives the same
-environment fallback but lets hosts set the switch from code (FeatureToggles.Set, ModelHostingOptions.FeatureToggles). The files listed in ALLOWED read locations (paths, credentials, endpoints), not feature toggles.
+environment fallback but lets hosts set the switch from code (FeatureToggles.Set, SharplightHostingOptions.FeatureToggles). The files listed in ALLOWED read locations (paths, credentials, endpoints), not feature toggles.
 
 usage: check-feature-toggles.py [root]   (default: the repository root)
 """
@@ -16,7 +16,6 @@ ALLOWED = {
     # native library locations: the fallback of a provider / package option (#1091), read where the static loader resolves
     "src/Sharplight.Audio/Native/NativeAudioLibrary.cs",  # NativeAudioDeviceOptions.LibraryPath
     "src/Sharplight.Cuda/Interop/CudaLibraries.cs",  # CudaProviderOptions.RuntimeDirectory / BlasDirectory
-    "src/Sharplight.Vulkan/VulkanLibrary.cs",  # VulkanProviderOptions.LibraryPath
     "src/Sharplight.Video/Ffmpeg/FfmpegLoader.cs",  # SharplightVideoOptions.FfmpegDirectory
     "src/Sharplight.Hub/HubClientOptions.cs",  # credentials / endpoint
     "src/Sharplight.Hub/ModelStore.cs",  # model folder

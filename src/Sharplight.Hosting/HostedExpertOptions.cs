@@ -1,12 +1,12 @@
+using System.Text.Json.Serialization;
 using Sharplight.Runtime.Experts;
 using Sharplight.Tasks;
 
 namespace Sharplight.Hosting;
 
 /// <summary>
-/// The routed-expert settings of hosted models (<see cref="HostedModelOptions.Experts"/> per model, <see cref="HostedModelDefaults.Experts"/> for
-/// all): the hosting form of <see cref="ExpertOptions"/>, with sizes in GiB. A null member takes the defaults' value, then the engine's default.
-/// JSON: <c>"experts": { "onDisk": true, "cacheGiB": 64, "readDepth": 32, ... }</c>.
+/// The routed-expert settings of hosted models (<see cref="HostedModelTuning.Experts"/> per model and in <see cref="SharplightHostingOptions.Defaults"/>): the hosting form of <see cref="ExpertOptions"/>. A null member takes the defaults' value, then the engine's default.
+/// JSON: <c>"experts": { "onDisk": true, "cache": "64G", "readDepth": 32, ... }</c>.
 /// </summary>
 public sealed class HostedExpertOptions
 {
@@ -19,11 +19,21 @@ public sealed class HostedExpertOptions
     /// </summary>
     public bool? OnDisk { get; set; }
 
-    /// <summary>With <see cref="OnDisk"/>: GiB of host memory for the cache of experts read from disk; null = sized from the free host memory.</summary>
-    public double? CacheGiB { get; set; }
+    /// <summary>
+    /// With <see cref="OnDisk"/>: bytes of host memory for the cache of experts read from disk (JSON <c>cache</c>: a number of bytes or <c>"64G"</c>);
+    /// null or 0 = sized from the free host memory.
+    /// </summary>
+    [JsonPropertyName("cache")]
+    [JsonConverter(typeof(NullableMemorySizeJsonConverter))]
+    public long? CacheBytes { get; set; }
 
-    /// <summary>With <see cref="OnDisk"/>: GiB of host memory kept free beside the cache (<see cref="ExpertOptions.HostReserveBytes"/>, default 4).</summary>
-    public double? HostReserveGiB { get; set; }
+    /// <summary>
+    /// With <see cref="OnDisk"/>: bytes of host memory kept free beside the cache (JSON <c>hostReserve</c>: bytes or <c>"4G"</c>;
+    /// <see cref="ExpertOptions.HostReserveBytes"/>, default 4 GiB).
+    /// </summary>
+    [JsonPropertyName("hostReserve")]
+    [JsonConverter(typeof(NullableMemorySizeJsonConverter))]
+    public long? HostReserveBytes { get; set; }
 
     /// <summary>With <see cref="OnDisk"/>: whether CUDA GPUs run the prefill of layers with experts on disk (<see cref="ExpertOptions.PrefillOnDevices"/>, default true).</summary>
     public bool? PrefillOnDevices { get; set; }
@@ -55,8 +65,8 @@ public sealed class HostedExpertOptions
         {
             SplitFromLayers = model?.SplitFromLayers ?? defaults?.SplitFromLayers ?? engine.SplitFromLayers,
             OnDisk = model?.OnDisk ?? defaults?.OnDisk ?? engine.OnDisk,
-            CacheBytes = (model?.CacheGiB ?? defaults?.CacheGiB) is double cache && cache > 0 ? Bytes(cache) : null,
-            HostReserveBytes = (model?.HostReserveGiB ?? defaults?.HostReserveGiB) is double reserve && reserve >= 0 ? Bytes(reserve) : null,
+            CacheBytes = (model?.CacheBytes ?? defaults?.CacheBytes) is long cache && cache > 0 ? cache : null,
+            HostReserveBytes = (model?.HostReserveBytes ?? defaults?.HostReserveBytes) is long reserve && reserve >= 0 ? reserve : null,
             PrefillOnDevices = model?.PrefillOnDevices ?? defaults?.PrefillOnDevices ?? engine.PrefillOnDevices,
             Reader = model?.Reader ?? defaults?.Reader ?? engine.Reader,
             ReadDepth = model?.ReadDepth ?? defaults?.ReadDepth,
@@ -73,13 +83,11 @@ public sealed class HostedExpertOptions
             throw new ArgumentException($"Model '{name}': experts.predictionLayers must be 0, 1 or 2.");
         }
 
-        if ((model?.CacheGiB ?? defaults?.CacheGiB) is < 0 || (model?.HostReserveGiB ?? defaults?.HostReserveGiB) is < 0)
+        if ((model?.CacheBytes ?? defaults?.CacheBytes) is < 0 || (model?.HostReserveBytes ?? defaults?.HostReserveBytes) is < 0)
         {
-            throw new ArgumentException($"Model '{name}': experts.cacheGiB and experts.hostReserveGiB must not be negative.");
+            throw new ArgumentException($"Model '{name}': experts.cache and experts.hostReserve must not be negative.");
         }
 
         return resolved;
     }
-
-    private static long Bytes(double gib) => (long)(gib * (1L << 30));
 }

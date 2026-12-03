@@ -39,7 +39,7 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
         services.AddSharplightHosting(options =>
         {
             // One model the user asked for: no memory kept back, the host only refuses what does not fit at all.
-            options.Reserve = 0;
+            options.ReserveBytes = 0;
             options.DisabledFeatures.AddRange(runtime.DisabledFeatures);
             options.Models.Add(new HostedModelOptions
             {
@@ -60,7 +60,7 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
             });
             options.Defaults.MatrixPrecision = runtime.MatrixPrecision ?? options.Defaults.MatrixPrecision;
             options.Defaults.PackageGraphs = runtime.PackageGraphs ?? options.Defaults.PackageGraphs;
-            HostingOptionsBuilder.ApplyExperts(options.Defaults.Experts, runtime);
+            HostingOptionsBuilder.ApplyExperts(options.Defaults.Experts ??= new(), runtime);
             options.CpuThreads = runtime.Threads;
             options.ConfigureLoad = (_, load) =>
             {
@@ -73,8 +73,8 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
 
         await using var provider = services.BuildServiceProvider();
         var manager = provider.GetRequiredService<IModelHostManager>();
-        using var lease = await manager.Host.AcquireAsync(settings.Model, ModelKind.Chat, cancellationToken);
-        var service = ((IChatModel)lease.As<Llm.Serving.Hosting.LoadedModel>()).Service;
+        using var lease = await manager.Host.AcquireAsync(settings.Model, HostedModelKind.Chat, cancellationToken);
+        var service = lease.As<IChatModel>().Service;
         if (!service.HasChatTemplate)
         {
             throw new SampleException("The model has no chat template; it cannot be used for chat.");

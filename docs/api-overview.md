@@ -20,7 +20,7 @@ call `services.AddSharplight()`.
 | `Sharplight.Vulkan.MoltenVK` | MoltenVK for the Vulkan provider on macOS (native library only; inactive elsewhere) | none (opt-in: Mac applications that run the Vulkan provider add it; `Sharplight.Vulkan` does not reference it, #661) |
 | `Sharplight.Audio` | Native audio: decoders (WAV, FLAC, MP3, Ogg Vorbis, Ogg Opus), encoders (WAV, Ogg Opus), playback and capture devices | `IAudioFileDecoder`, `IAudioFileEncoder`, `IAudioDeviceProvider`, `services.AddSharplightAudio()` |
 | `Sharplight` | One registration entry point that wires up everything above | `services.AddSharplight()`, `SharplightDefaults.CreateServiceProvider()` |
-| `Sharplight.Hosting` | Model hosting for servers and apps: a `ModelHost` from options or JSON (chat, embedding, reranker and task models on shared devices), placement, fit planning, status for health checks and cluster coordinators ([hosting.md](hosting.md)) | `IModelHostManager`, `ModelHostingOptions`, `HostedModelOptions`, `ModelHostingJson`, `HostStatus`, `FitPlanner`, `services.AddSharplightHosting()` |
+| `Sharplight.Hosting` | Model hosting for servers and apps: a `ModelHost` from options or JSON (chat, embedding, reranker and task models on shared devices), placement, fit planning, status for health checks and cluster coordinators ([hosting.md](hosting.md)) | `IModelHostManager`, `SharplightHostingOptions`, `HostedModelOptions`, `ModelHostingJson`, `HostStatus`, `FitPlanner`, `services.AddSharplightHosting()` |
 | `Sharplight.Distributed` | Multi-node pipeline parallel inference ([multinode.md](multinode.md)): the remote execution provider whose devices are segment workers on other machines, the worker, the TCP transport (mutual TLS optional) | `RemoteProvider`, `RemoteComputeDevice`, `RemoteSegmentOptions`, `SegmentWorker`, `TcpSegmentTransport`, `services.AddRemoteSegments()` |
 | `Sharplight.AspNetCore` | OpenAI- and Anthropic-compatible HTTP endpoints for ASP.NET Core | `AddSharplightServer`, `UseSharplightServer`, `MapSharplightServer`, `AddSharplightTextEmbedder`, `AddSharplightTextReranker`, `AddSharplightSpeechRecognizer` |
 | `Sharplight.Hub` | Search and pull Hugging Face models into a local store ([model-hub.md](model-hub.md)) | `HubClient`, `ModelPuller`, `ModelStore` |
@@ -320,7 +320,7 @@ Task clients are safe to call from a UI thread, and implementations (built-in or
   throws `OperationCanceledException` after releasing what it allocated. Cancel it only to abandon the model. `ModelHost.CancelLoad(name)`
   (`IModelHostManager.CancelLoad`) stops a hosted load; `UnloadAsync` of a loading model cancels it too (a pinned one's only with `force`), and so
   does the host's disposal. The model goes back to `Unloaded` and the requests waiting for it get `ModelLoadCanceledException`
-  (`model_load_canceled`, HTTP 503). Hosted loaders observe the token of `IHostedModelLoader.Prepare` through `IPreparedModel.Load(limit, token)`.
+  (`model_load_canceled`, HTTP 503). Hosted loaders observe the token of `IHostedModelLoader.Prepare` through `IPreparedModel.Load(limit, cancellationToken)`.
   A cancel that sees the load in progress always wins: if the load finishes in between, the host disposes the instance instead of publishing a
   model whose token is cancelled (#647). The token of `ModelHost.LoadAsync` / `IModelHostManager.LoadAsync` ends the wait and, when no other
   caller (a request, another `LoadAsync`) still waits for that load, cancels it too; a request's own token (`AcquireAsync`) only ends its wait, so
@@ -1028,7 +1028,7 @@ host.Register(new ModelRegistration
 });
 
 using var lease = await host.AcquireAsync("qwen3-4b");            // loads if needed
-var chat = lease.As<ChatModelInstance>().Service;
+var chat = lease.As<IChatModel>().Service;
 ```
 
 ## 4. Serve over HTTP
@@ -1175,7 +1175,7 @@ app.Run();
 (`ModelFilter`, `ServeHostModels`) and whether an unknown `model` falls back to the default one. Which APIs are mapped is decided per
 `MapSharplightServer` call by `SharplightEndpointOptions`, plain flags that are all on by default: `OpenAi`, `Anthropic`, `Retrieval`,
 `Audio`, `Images`, `TimeSeries`, `Classification`, `Operations` (`/health*`), `Metrics` (`/metrics`) and `Admin`. A single
-`ModelService` is served by adopting it into a host (`host.Adopt(service.ModelName, ChatModelInstance.Wrap(service))`, with
+`ModelService` is served by adopting it into a host (`host.Adopt(service.ModelName, service)`, with
 `UnknownModelFallsBackToDefault` for clients that send arbitrary model names). Existing OpenAI / Anthropic clients only change their base URL.
 
 Task models the application created itself are registered next to the server with one method per client interface, named after it:
@@ -1461,7 +1461,7 @@ foreach (var set in store?.ArtifactSets ?? [])
   every fallback.
 - Feature toggles (#491): the engine's diagnostic, tuning and A/B switches (`SHARPLIGHT_NO_DUAL`, `SHARPLIGHT_CPU_INT_GEMM`, ...,
   documented on each project's `DiagnosticSwitches`) are process-wide and read through `Sharplight.Runtime.FeatureToggles`. Hosts set
-  them process-wide — `ModelHostingOptions.FeatureToggles` (`"featureToggles": { "NO_DUAL": "1" }` in the hosting JSON / configuration
+  them process-wide — `SharplightHostingOptions.FeatureToggles` (`"featureToggles": { "NO_DUAL": "1" }` in the hosting JSON / configuration
   section) or `FeatureToggles.Set` / `Apply` at startup; names may leave out the `SHARPLIGHT_` prefix. Options carry no toggles (#1081:
   `TaskLoadOptions.FeatureToggles`, #1091: `DeviceOptions.FeatureToggles` are gone — a second model or device with other values could only
   fail). Reading is engine-internal (#1091: `Read`, `Peek`, `Normalize`, `Prefix` are internal; `FeatureToggles.ParseAssignment(name + "=").Key`
@@ -1489,7 +1489,7 @@ foreach (var set in store?.ArtifactSets ?? [])
   `TileAwarePrompts` / `BatchTokensPerSequence`. The overrides are read in one internal place (`ProcessOverrides`) when a load resolves
   its settings or `CompiledModel.Compile` runs, never in option initializers.
   Where loads are configured (#497, #1081): hosting JSON `defaults` / `models` entries `matrixPrecision` (`strict` / `fast` / `full` /
-  `reduced`), `experts` (`readDepth`, `predictionLayers`, `reader`, `cachePolicy`, `hostReserveGiB`, `splitFromLayers`, ...) and the host-wide
+  `reduced`), `experts` (`readDepth`, `predictionLayers`, `reader`, `cachePolicy`, `hostReserve`, `splitFromLayers`, ...) and the host-wide
   `cpuThreads`; the CLIs' `--matrix-precision`, `--expert-read-depth`,
   `--expert-predict 0|1|2`, `--threads`, `--segment-timing` (`serve --model` keys `precision`, `expert-read-depth`, `expert-predict`);
   Studio's load options (*Matrix precision*, *Experts on disk* depth / prediction) and *Settings > Engine > CPU threads*.

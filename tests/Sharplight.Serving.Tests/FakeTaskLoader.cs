@@ -3,9 +3,9 @@ using Sharplight.Llm.Serving.Hosting;
 namespace Sharplight.Serving.Tests;
 
 /// <summary>Loads a <see cref="FakeTaskLoaded"/> (or any instance) of a given kind without device memory.</summary>
-internal sealed class FakeTaskLoader(ModelKind kind, Func<LoadedModel> create) : IHostedModelLoader
+internal sealed class FakeTaskLoader(HostedModelKind kind, Func<LoadedModel> create) : IHostedModelLoader
 {
-    public ModelKind Kind => kind;
+    public HostedModelKind Kind => kind;
 
     public int Loads { get; private set; }
 
@@ -17,7 +17,7 @@ internal sealed class FakeTaskLoader(ModelKind kind, Func<LoadedModel> create) :
 
         public bool CanOffload => false;
 
-        public LoadedModel Load(long? limit)
+        public LoadedModel Load(long? limit, CancellationToken cancellationToken = default)
         {
             owner.Loads++;
             return owner._create();

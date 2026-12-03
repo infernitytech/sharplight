@@ -26,7 +26,7 @@ public static class SharplightServerServiceCollectionExtensions
         /// <summary>
         /// Registers a model host the application owns (several models, loaded on demand within the device memory budget) and the server options,
         /// e.g. a desktop app's host whose models are also used outside the server. The caller disposes the host after the server stops. A single
-        /// model is served by adopting it into a host: <c>host.Adopt(service.ModelName, ChatModelInstance.Wrap(service))</c>, with
+        /// model is served by adopting it into a host: <c>host.Adopt(service.ModelName, service)</c>, with
         /// <see cref="SharplightServerOptions.UnknownModelFallsBackToDefault"/> for clients that send arbitrary model names.
         /// </summary>
         /// <param name="host">The models to serve; clients select one with the <c>model</c> request field.</param>

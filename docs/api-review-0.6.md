@@ -81,7 +81,7 @@ duplicates the `path` parameter. api-overview.md promises "one model concept, on
 - **Naming decision (made here):** the task is "text generation" everywhere else (`ITextGenerator`, `ModelKinds.TextGeneration`). Keep the
   `Llm` names (`LlmModel`, `LlmLoadOptions`, namespace `Sharplight.Llm`) — they are what users search for and every doc uses them — but
   move the non-generation task kinds out of `Sharplight.Llm` (`Sharplight.Llm.Embeddings`, `.Classification`, `.Scoring` → area 7).
-- The hosting enum `Sharplight.Llm.Serving.Hosting.ModelKind` (`Chat`, `Embedding`, `Reranker`, `Task`) is easily confused with
+- The hosting enum `Sharplight.Llm.Serving.Hosting.HostedModelKind` (`Chat`, `Embedding`, `Reranker`, `Task`) is easily confused with
   `Sharplight.Models.ModelKinds` (area 8 renames it).
 
 ### 2. Load options (#1081, high)
@@ -247,6 +247,10 @@ from DI (`AddWavAudioCodecs`, `AddSharplightAudio`); `SpeakableText` / `Speakabl
 
 ### 8. Hosting (#1087, high for custom hosts; touches sharplight-server)
 
+Done in #1087 (old → new in migration.md "Hosting"): `SharplightHostingOptions`, one tuning shape `HostedModelTuning` for a model and the
+defaults, `TimeSpan` spans and byte sizes, `Lazy` only, `HostedModelKind`, `AddSharplightHosting(IConfiguration)`, `IPreparedModel.Load` with a
+defaulted token; `IChatModel` is the public chat model (`ChatModelInstance` internal). The positional `Fit` records stay for after 0.6.
+
 - `ModelHostingOptions` (Hosting) vs `ModelHostOptions` (Core) differ by one letter and map fields (`Reserve` → `ReserveBytes`,
   `IdleTimeoutSeconds` → `IdleTimeout`).
 - Four settings types for one model: `HostedModelOptions` (per model), `HostedModelDefaults` (~14 keys that cannot be set per model, and
@@ -256,7 +260,7 @@ from DI (`AddWavAudioCodecs`, `AddSharplightAudio`); `SpeakableText` / `Speakabl
   `"4G"` sizes everywhere else.
 - `Lazy` vs `LoadStartupModels` (two switches for one behavior); Core `ModelRegistration.LoadAtStartup` vs Hosting `Lazy` (opposite
   polarity); `HostedModelSettings.ConversationSlots` (= `Slots` for any task model).
-- `HostedModelOptions.Kind` (`ModelKind.Chat` / `Embedding` / `Reranker` / `Task`) + `Task` (the task kind string): rename the enum
+- `HostedModelOptions.Kind` (`HostedModelKind.Chat` / `Embedding` / `Reranker` / `Task`) + `Task` (the task kind string): rename the enum
   (`HostedModelKind`) and its `Task` member at least; one kind string is the long-term form.
 - `ModelHostingJson.CopyTo` is public, replaces `Models` and misses `FitMemory` (bug: `"fitMemory"` in a hosting file is ignored);
   `AddSharplightHosting(string configurationFile)` reads the file at registration → `IConfiguration` binding as the file route.
@@ -320,6 +324,13 @@ backend pair is `TextGenerationBackendRequest` / `TextGenerationBackendResult`; 
 - `UltralyticsAdapter` (DI only) was made internal by #1062. `OnnxImporter.NodeParameters` stays public for now (Import.CosyVoice uses it); #1089 decides whether it becomes internal with an `InternalsVisibleTo`.
 
 ### 11. C API (#1090, medium; ABI 2)
+
+Done in #1090 (migration.md "C API (ABI 2)"). Decisions: `engine_prepare` → `engine_precompile` (the .NET name), `model_warm_up` stays
+(`ModelService.WarmUpAsync`); queries are `get_` (`engine_get_devices`, `engine_get_restart_required`; `model_info` would clash with the
+struct's name in C); one translate flag (`SHARPLIGHT_TRANSCRIBE_TRANSLATE`) for both transcription kinds; `drain_ms` stays a parameter; CUDA
+text removed (the C API keeps Metal, Vulkan, CPU; adding CUDA is #1120); the environment-only settings are engine option fields
+applied as process-wide feature toggles (`SHARPLIGHT_VULKAN_LIBRARY` is now read through `FeatureToggles`), to be moved onto area 12's typed
+options when they land.
 
 Breaks are allowed until 1.0, so do them once with `SHARPLIGHT_ABI_VERSION` 2 in 0.6:
 

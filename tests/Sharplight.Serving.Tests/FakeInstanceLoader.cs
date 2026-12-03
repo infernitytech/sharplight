@@ -3,9 +3,9 @@ using Sharplight.Llm.Serving.Hosting;
 namespace Sharplight.Serving.Tests;
 
 /// <summary>Loads whatever instance <see cref="Create"/> returns (embedding and reranker instances of fakes), charging no memory.</summary>
-public sealed class FakeInstanceLoader(ModelKind kind, Func<LoadedModel> create) : IHostedModelLoader, IPreparedModel
+public sealed class FakeInstanceLoader(HostedModelKind kind, Func<LoadedModel> create) : IHostedModelLoader, IPreparedModel
 {
-    public ModelKind Kind => kind;
+    public HostedModelKind Kind => kind;
 
     public Func<LoadedModel> Create => create;
 
@@ -15,7 +15,7 @@ public sealed class FakeInstanceLoader(ModelKind kind, Func<LoadedModel> create)
 
     public IPreparedModel Prepare(CancellationToken cancellationToken) => this;
 
-    public LoadedModel Load(long? primaryLimit) => create();
+    public LoadedModel Load(long? primaryLimit, CancellationToken cancellationToken = default) => create();
 
     public void Dispose()
     {

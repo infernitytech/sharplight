@@ -6,7 +6,7 @@ namespace Sharplight.Runtime;
 /// The process-wide feature toggles: the diagnostic, tuning and A/B switches of the engine (kernel choices, fusions, scheduler
 /// policies, CPU paths, ...). Every switch has a name such as <c>SHARPLIGHT_NO_DUAL</c>; the engine reads them only through
 /// internal readers (<c>Read</c>, <c>ReadBool</c>, <c>ReadInt</c>: one syntax for on / off and numbers everywhere). A value set from code
-/// (<see cref="Set"/> / <see cref="Apply"/>, or <c>ModelHostingOptions.FeatureToggles</c>, applied before the host's devices open) takes
+/// (<see cref="Set"/> / <see cref="Apply"/>, or <c>SharplightHostingOptions.FeatureToggles</c>, applied before the host's devices open) takes
 /// precedence over the environment variable of the same name, which stays the fallback for command-line experiments. Toggles are not
 /// part of the API promise: a choice an application makes per deployment or model is a typed option (provider, device or load options).
 /// </summary>

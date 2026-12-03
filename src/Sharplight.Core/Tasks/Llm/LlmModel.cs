@@ -784,7 +784,7 @@ public sealed class LlmModel : IDisposable
     /// Rows per forward pass of this model's sessions and batch decoders (prompts are prefilled in chunks of this many tokens):
     /// <see cref="TaskLoadOptions.MaxBatchTokens"/>, or when that is 0 (the default of <see cref="LlmLoadOptions"/>) the largest of
     /// <c>AutomaticMaxBatchTokens</c>, 1024 and <c>AutomaticMinBatchTokens</c> (at most the context length times
-    /// <see cref="LlmLoadOptions.Sequences"/>) whose
+    /// <see cref="LlmLoadOptions.Slots"/>) whose
     /// estimated footprint (<see cref="PlacementPlanner.Estimate"/>: weights, one sequence's state, activations) fits the devices'
     /// available memory and whose activations fit the devices' largest buffer (<see cref="IComputeDevice.LargestWeightBuffer"/>: the activation
     /// arena is one buffer). With routed experts that may stay on disk (<see cref="DiskExperts"/>) on a placement that offloads anyway (CPU only,
@@ -817,7 +817,7 @@ public sealed class LlmModel : IDisposable
         var devices = _options.Devices.Where(slot => slot.Device.Info.Kind != DeviceKind.Cpu).ToList();
         int context = _options.ContextLength > 0 ? _options.ContextLength : AutomaticMaxBatchTokens;
         // Rows of one step may come from every sequence decoded together (serving slots), each up to its context.
-        long stepRows = (long)context * Math.Max(1, _options.Sequences);
+        long stepRows = (long)context * Math.Max(1, _options.Slots);
         int rows = (int)Math.Max(floor, Math.Min(AutomaticMaxBatchTokens, stepRows));
         long reserve = _options.DeviceReserveBytes ?? DefaultReserve;
         long capacity = devices.Sum(slot => Math.Max(0, (slot.MemoryLimit ?? slot.Device.AvailableMemory) - reserve));
