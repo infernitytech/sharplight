@@ -112,7 +112,7 @@ internal static class HostingOptionsBuilder
         defaults.NgramDraftTokens = Pick(fromFile, settings.NgramDraftTokens, 0, defaults.NgramDraftTokens);
         defaults.MtpDraftTokens = Pick(fromFile, settings.MtpDraftTokens, 0, defaults.MtpDraftTokens);
         defaults.SpeculationMaxBatch = Pick(fromFile, settings.SpeculationMaxBatch, ServeOptionSet.DefaultSpeculationMaxBatch, defaults.SpeculationMaxBatch);
-        defaults.KvCacheType = Pick(fromFile, runtime.KvCacheType.Name, RuntimeOptionSet.DefaultKvCacheType, defaults.KvCacheType ?? RuntimeOptionSet.DefaultKvCacheType);
+        defaults.KvCacheType = runtime.KvCacheType?.Name ?? defaults.KvCacheType;
         defaults.CpuOffload |= runtime.CpuOffload;
         defaults.ExpertsOnDisk |= runtime.ExpertsOnDisk;
         defaults.ReducedPrecision |= runtime.ReducedPrecision;

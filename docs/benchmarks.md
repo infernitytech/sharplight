@@ -34253,9 +34253,11 @@ to the serving runs, so the follow-ups can run it on other checkpoints, with oth
 | model (CUDA, RTX PRO 6000 unless noted) | prefill pp512 / 2048 / 8192 | decode | serving tok/s at 16 / 64 streams | source, age |
 |---|---|---|---|---|
 | Qwen3-8B-FP8 | 1.09 / 1.15 / 0.99 (pp32768 1.05-1.09, §143) | 1.08-1.13 | 0.95 / 1.02 | §234, 2026-11-30 |
+| the same, both FP8 KV (ours `f8e4m3_b32`, vLLM 0.34 `--kv-cache-dtype fp8`), RTX 5090; f16 KV against vLLM fp8 | | | 0.96-0.97 / 1.03-1.04 (128: 1.02); 0.95-0.98 / 0.98 | §334, 2026-12-02 |
 | Llama-3.1-8B bf16 | 1.16 / 1.02 / 1.01 | 1.13 | 1.03 / 0.97 (before #270's prompt GEMM) | §270, §234 |
 | gpt-oss-20b (MXFP4 MoE) | 1.23 / 1.09 / 0.97 | 1.26-1.28 | 1.03 / 0.96 | §234 |
 | Qwen3-8B NVFP4, ModelOpt (vLLM: FP8 KV) / RedHat (both 16-bit KV) | | 1.07 at 1 stream | 0.93 / **0.75**, 0.97 / **0.85** | §106.6, 2026-11-24 |
+| the same ModelOpt checkpoint, both FP8 KV (ours by default since #1023), RTX 5090 | | | 1.36 / 1.04-1.17 (128: **0.90-0.95**) | §334, 2026-12-02 |
 | Qwen3-30B-A3B NVFP4 (MoE) | | 1.58 at 1 stream | 1.01 / **0.82** | §106.6 |
 | Qwen3.8-27B-FP8 (hybrid, delta rule) | 0.83 / 0.72 (Vulkan, §22.2) | | **0.69 / 0.77** (1 / 4 streams 0.81 / 0.82) | §28.6, 2026-11-14 |
 | saturation 128-256 streams, Qwen3-8B-FP8 / Llama / gpt-oss | | | 0.97-1.05 fixed load, 1.04-1.22 length mix | §105.2 |
@@ -34286,14 +34288,16 @@ Qwen3-8B-FP8 34.1 against 9.5 ms at 16 streams, Llama-3.1-8B 142.5 against 33.7 
   the trade to be reachable and documented.
 * **Coverage**: every comparison since round 8 ran on Blackwell (sm_120). Ada (sm_89, the GeForce cards Studio users have) runs other
   code paths (no tensor copies, no block-scaled MMA) and was never compared with vLLM. Not compared at all: bf16 / FP8 MoE beyond gpt-oss
-  (Qwen3-30B-A3B), Gemma-class models, the FP8 KV cache in serving (§109.4 left it pending).
+  (Qwen3-30B-A3B), Gemma-class models. The FP8 KV cache in serving (§109.4 left it pending) was measured in §334: checkpoints that
+  declare it now get it by default, +2-6 % at 64-128 streams, Qwen3-8B-FP8 and ModelOpt NVFP4 at or above vLLM's FP8-cache servers at
+  64 streams on an RTX 5090; NVFP4 at 128 streams stays 0.90-0.95x.
 
 ### 329.3 Follow-ups
 
 | issue | what | requires |
 |---|---|---|
 | #1021 | re-baseline the stale points on current main (NVFP4 dense / MoE, hybrid 27B FP8, 8B serving after #270), per-kernel split of every point below 0.95x | gpu, blackwell |
-| #1023 | FP8 KV cache like vLLM: take a checkpoint's FP8 KV setting (ModelOpt `kv_cache_quant_algo`, compressed-tensors `kv_cache_scheme`), serve with `f8e4m3_b32` against `--kv-cache-dtype fp8` | gpu, blackwell |
+| #1023 | done (§334): a checkpoint's FP8 KV setting gives `f8e4m3_b32`; served against `--kv-cache-dtype fp8`. Follow-ups #1056 (Studio "auto" KV type), #1057 (garbage in bucketed steps, fixed), #1076 (quantizing `rope_qkv` cache write) | gpu, blackwell |
 | #1024 | ITL tail: TTFT / ITL Pareto of the existing step-budget knobs, a latency-bounded scheduling option if none reaches vLLM's p99 | gpu, blackwell |
 | #1025 | vLLM baseline on Ada (RTX 4090, fedora-ws): §234's tables plus Qwen3-30B-A3B | gpu, ada |
 | #1106 | (from #1021) NVFP4 dense prompt GEMM `gemm_fp4_native`: 49.2 vs 31.9 ms per 2,048-row Qwen3-8B step | gpu, blackwell |
@@ -34608,4 +34612,112 @@ VLLM_ARGS="--gpu-util 0.6" MODELS="qwen38-27b-fp8=…" bench/s234_gate.sh gap ga
 python3 bench/s1021_summarize.py bench/results/s1021/serve_nvfp4 bench/results/s1021/serve_nvfp4_b
 python3 bench/s42_summarize.py bench/results/s1021/gap_nvfp4 q8nvfp4:vllm:nvfp4 q8nvfp4rh:vllm:nvfp4 q30nvfp4:vllm:nvfp4
 bench/results/s1021/profile.sh q8nvfp4 $M/Qwen3-8B-FP4 --gpu-util 0.6 --linear-backend cutlass --moe-backend cutlass   # ROWS=16 for 16-row decode
+
+## 334. FP8 KV cache like vLLM (#1023, follow-up of §329 / §109): checkpoints that declare an FP8 KV cache now load with `f8e4m3_b32`; serving with it +2-6 % at 64-128 streams, Qwen3-8B-FP8 1.02-1.04x and ModelOpt NVFP4 1.04-1.17x of vLLM 0.34 `--kv-cache-dtype fp8` at 64 streams (0.90-0.95x at 128); perplexity +0.2-0.4 % (prompt path), ±0.2 % (decode path) (RTX 5090, CUDA) (2026-12-02)
+
+Issue #1023. Machine 9031898e6dc8: RTX 5090 (32 GB, sm_120, 170 SMs, driver for CUDA 13.2), EPYC 7543 host shared with other
+containers (load average ~15-35 throughout). vLLM 0.34.0 (torch 2.14 cu130, FlashInfer 0.7.3 with its prebuilt sm_120 kernels:
+`vllm download-kernels`, since the machine has no nvcc / ninja for FlashInfer's JIT). Checkpoints: `Qwen/Qwen3-8B-FP8` (128 x 128
+block FP8, no KV declaration) and `nvidia/Qwen3-8B-FP4` (ModelOpt 0.35 NVFP4, `kv_cache_quant_algo: "FP8"`). Raw output in
+[`bench/results/s1023/`](../bench/results/s1023) (`<model>_<config>_<pass>/`, `ppl/`, `scripts/`, `summary_{a,b,c}.md`).
+
+### 334.1 Import: the checkpoint's KV setting
+
+ModelOpt (`hf_quant_config.json` or `quantization_config` with `kv_cache_quant_algo: "FP8"`) and compressed-tensors (`kv_cache_scheme`
+with `num_bits` 8 / `type` float) declare an FP8 KV cache, and vLLM's default `--kv-cache-dtype auto` follows them (its log: "Using
+fp8_e4m3 data type to store kv cache"). The Hugging Face importer now records the declaration (`general.kv_cache_quantization` = `fp8`,
+`HfKvCacheScheme`), and `ArchitectureCatalog` builds the caches as `f8e4m3_b32` when the load sets no KV cache type (`LlmLoadOptions.KvCacheType`
+null, hosting `kvCacheType` unset, no CLI `--kv-type`; the CLI's option lost its `f16` default for this). An explicit type, f16 included,
+wins and is logged; other declarations (ModelOpt `NVFP4` KV, int8 schemes) are logged and keep f16. The checkpoints' static per-tensor
+`k_scale` / `v_scale` are not read: `f8e4m3_b32` scales every 32 values dynamically (vLLM itself warns that these checkpoints give it
+no q scale and uses scale 1.0). docs/kv-cache.md 2.4. Studio still sends f16 explicitly (follow-up #1056). Tests: `KvCacheSchemeTests`
+(Import.HuggingFace.Tests, 16 cases: declarations in config.json / `hf_quant_config.json` / a nested `text_config`, the built caches with
+and without a requested type). On the real checkpoint the CLI logs `KV cache: f8e4m3_b32 (the checkpoint declares an FP8 KV cache; ...)` and
+completes "The capital of France is" with "Paris. The capital of Germany is Berlin. ...".
+
+### 334.2 Serving: f16 KV against f8e4m3_b32 against vLLM
+
+`bench/s234_gate.sh serve` (gated on foreign SM use of the GPU: 0.0 % in every run; `MAX_LOAD=200` for this host) around `bench/s16_serve.sh`:
+one server per configuration with 128 slots of 512 tokens, closed loop, ~250-token random-word prompts, 128 output tokens, `ignore_eos`,
+3 rounds per stream count. The serving binary is main de38b9e4 + this change (passes a, b) and the same merged with main at 97f2bdfd
+(pass c, with #1057). Sharplight `--provider cuda --max-queue 4096 --kv-type f16|f8e4m3_b32`; vLLM `--gpu-memory-utilization 0.6
+--kv-cache-dtype fp8|bfloat16`, its default linear backends (FlashInfer / CUTLASS kernels prebuilt for sm_120). Two passes in one
+session (a: all configurations, model by model; b: the Sharplight configurations and vLLM fp8 again). Median tok/s of the three rounds
+(range), TTFT p50 and ITL mean / p99 in ms (medians over the rounds):
+
+| Qwen3-8B-FP8, streams | Sharplight f16 KV (a / b) | Sharplight f8e4m3_b32 KV (a / b) | vLLM fp8 KV (a / b) | vLLM bf16 KV (a) |
+|---|---:|---:|---:|---:|
+| 16 tok/s | 1901 / 1944 | 1910 / 1921 | 2000 / 1989 | 1861 |
+| 64 tok/s | 4871 / 4862 | **5145 / 5078** | 4967 / 4949 | 4459 |
+| 128 tok/s | 5810 / 5800 | **6061 / 5998** | 5949 / 5910 | 5412 |
+| 16: TTFT p50, ITL mean / p99 (b) | 47, 7.7 / 22.5 | 49, 7.8 / 23.2 | 128, 7.1 / 11.8 | |
+| 64: TTFT p50, ITL mean / p99 (b) | 178, 11.3 / 50.4 | 189, 10.8 / 65.5 | 395, 9.8 / 79.5 | |
+| 128: TTFT p50, ITL mean / p99 (b) | 505, 18.0 / 68.4 | 515, 17.0 / 70.6 | 734, 15.6 / 81.4 | |
+
+| nvidia/Qwen3-8B-FP4 (ModelOpt NVFP4), streams | Sharplight f16 KV (b) | Sharplight f8e4m3_b32 KV (a / b) | vLLM fp8 KV (a / b) | vLLM bf16 KV (a) |
+|---|---:|---:|---:|---:|
+| 16 tok/s | 2677 (2613-2700) | 2516 / 2666 | 2052 / 1955 (1940-2129) | 2052 |
+| 64 tok/s | 6100 (6050-6137) | **6348 / 6235** | 5440 / 5971 (5330-6190) | 5734 |
+| 128 tok/s | 7413 (7320-7424) | 7194 / 7741 | **7535 / 8634** (7593-8661) | 7785 |
+| 16: TTFT p50, ITL mean / p99 (b) | 46, 5.5 / 20.3 | 48, 5.5 / 20.6 | 154, 7.0 / 48.2 | |
+| 64: TTFT p50, ITL mean / p99 (b) | 234, 8.6 / 53.3 | 273, 8.1 / 54.0 | 367, 7.8 / 47.0 | |
+| 128: TTFT p50, ITL mean / p99 (b) | 450, 13.3 / 56.7 | 481, 12.3 / 58.6 | 587, 10.5 / 50.1 | |
+
+Pass a's NVFP4 f16-KV server is left out: its GPU was 25-40 % busy during the rounds (821 / 2012 / 2672 tok/s, ITL p99 84-204 ms), a
+host-side stall of that process (the next server, f8, ran normally); pass b repeated it cleanly. Pass a's f8 128-stream round 1 (5298)
+is low for the same kind of reason. The vLLM NVFP4 server varies most between rounds (up to 14 %).
+
+* **The FP8 cache pays where decode attention is a large share of the step**: f8/f16 1.04-1.06x at 64 streams and 1.03-1.04x at 128 on
+  Qwen3-8B-FP8, 1.02x / 1.04x on NVFP4 (whose GEMMs are cheaper, so attention weighs more, but whose 64-stream steps here are not
+  attention-bound on the 5090's 1.8 TB/s); 0.99-1.01x at 16 streams. The prompt-step cost of §109.2 (+3-4 %) does not show in throughput;
+  TTFT p50 is +2-17 % with the FP8 cache (49 against 47 ms at 16 streams, 273 against 234 at 64 on NVFP4). The quantizing write inside
+  `rope_qkv` and a register conversion in the prompt kernel are therefore a low-priority follow-up (#1076), not done here.
+* **Against vLLM with the same FP8 cache**: Qwen3-8B-FP8 0.96x / 1.03x / 1.02x at 16 / 64 / 128 streams (with f16 KV 0.95-0.98x);
+  NVFP4 1.36x / 1.04-1.17x / 0.90-0.95x. §106.6's 0.75x at 64 streams (RTX PRO 6000, f16 against vLLM's FP8 cache, 2026-11-24) is
+  1.04-1.17x on this machine with the FP8 cache (1.02-1.12x even with f16); the GPU differs, so the remaining NVFP4 gap is at 128 streams,
+  where vLLM's steps are shorter (ITL mean 10.5 against 12.3 ms) — #1021 profiles that point.
+* **vLLM's own FP8 cache**: +7-11 % over bf16 on Qwen3-8B-FP8, none on NVFP4 (1.00x / 0.95-1.04x / 0.97-1.11x) — FlashInfer's FP8 decode
+  (XQA) and the FP4 GEMMs leave it little to gain at these depths (~300-380 tokens).
+* **Latency**: Sharplight's TTFT p50 is 0.3-0.8x of vLLM's at every point (prompts ride the decode steps). ITL p99 on Qwen3-8B-FP8 is
+  1.9x vLLM's at 16 streams (22-23 against 12 ms; §329's ITL tail, #1024) and lower at 64-128 (50-71 against 80-81 ms); on NVFP4 it is
+  lower at 16 (20 against 48 ms, vLLM's NVFP4 server is the noisy one) and 1.1-1.2x at 64-128.
+* Ratios against vLLM are taken within a pass (the same hour, same host load); across passes the NVFP4 points move by up to 14 %.
+* **Text check** (`bench/textcheck.py`, waves of 16 and 128): every vLLM server passed; in passes a and b every Sharplight server passed
+  the 16 wave and failed the 128 wave with 9-12 garbage texts from the first token, with f16 and with FP8 caches, on both checkpoints
+  (raw logs in `textcheck-garbage-128/`). Not a KV-type bug: #1057 found it (bucketed serving steps fill the runs table with empty runs,
+  so the mixed-step flash half was skipped while a padded prompt run was long) and was merged during this session. **Pass c** repeated
+  the four Sharplight servers on the build with #1057: all text checks clean (128 wave: 0 garbage, 50-56 of 128 identical on Qwen3-8B-FP8),
+  throughput within the passes' noise:
+
+| pass c (with #1057), median tok/s at 16 / 64 / 128 | f16 KV | f8e4m3_b32 KV | f8 / f16 |
+|---|---|---|---|
+| Qwen3-8B-FP8 | 1929 / 4961 / 5849 | 1915 / 5085 / 6009 | 0.99 / 1.03 / 1.03 |
+| nvidia/Qwen3-8B-FP4 | 2710 / 6126 / 7555 | 2675 / 6284 / 7911 | 0.99 / 1.03 / 1.05 |
+
+
+### 334.3 Perplexity (the cells §109.3 left pending)
+
+PplBench, wikitext-2 test (`~/data/wikitext2_test.txt` from `Salesforce/wikitext` `wikitext-2-raw-v1`: the f16 rows reproduce §109.3's
+8.7358 and §106.4's 9.0315 to the digit), `--seq 3072`; `--chunk 1024` (4 x 3,072 tokens, the prompt kernel) and `--chunk 8` (2 x 3,072,
+steps of 8 rows: split-K decode); `ppl/`.
+
+| model | path | f16 KV | f8e4m3_b32 KV | q8_0 KV |
+|---|---|---|---|---|
+| Qwen3-8B-FP8 | prompt (chunk 1,024) | 8.7358 | 8.7533 (+0.20 %) | 8.7216 (-0.16 %) |
+| Qwen3-8B-FP8 | decode (chunk 8) | 10.0187 | 10.0142 (-0.04 %; §109.3 on the RTX PRO 4500: 10.0213) | |
+| nvidia/Qwen3-8B-FP4 | prompt (chunk 1,024) | 9.0315 | 9.0712 (+0.44 %) | |
+| nvidia/Qwen3-8B-FP4 | decode (chunk 8) | 10.1564 | 10.1729 (+0.16 %) | |
+
+vLLM's ModelOpt server (FP8 cache, the checkpoint's static activation scales) scored 9.0370 on the prompt path (§106.4), between our f16
+and FP8-cache numbers. Llama-3.1-8B was +0.09-0.13 % (§109.3).
+
+### 334.4 Reproduce
+
+```bash
+export PATH=$HOME/.dotnet:$PATH DOTNET_ROOT=$HOME/.dotnet CUDA_VISIBLE_DEVICES=0
+dotnet build samples/Sharplight.Cli -c Release; dotnet build bench/PplBench -c Release
+M=~/models/hfsnap bench/results/s1023/scripts/serve.sh      # pass a (serve_b.sh / serve_c.sh: passes b / c); VLLM_VENV=~/.venvs/vllm
+python3 bench/results/s1023/scripts/summ.py bench/results/s1023 a
+M=~/models/hfsnap TEXT=~/data/wikitext2_test.txt bench/results/s1023/scripts/ppl.sh
+sharplight ~/models/hfsnap/Qwen3-8B-FP4 --provider cuda -p "The capital of France is" -n 16 --temp 0   # logs the KV cache choice
 ```
