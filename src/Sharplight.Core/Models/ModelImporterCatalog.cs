@@ -4,7 +4,7 @@ namespace Sharplight.Models;
 
 /// <summary>
 /// The model formats a host supports: the <see cref="IModelImporter"/> services registered with the container
-/// (<c>services.AddGgufImporter()</c>, <c>services.AddHuggingFaceImporter()</c>, ... or <c>services.AddModelImporter&lt;T&gt;()</c>).
+/// (<c>services.AddSharplightImporters()</c>, <c>services.AddGgufImporter()</c>, ... or <c>services.AddModelImporter&lt;T&gt;()</c>).
 /// Registered as a singleton by every importer registration; thread-safe. Opening a model goes through <see cref="ModelLoader.Open"/>.
 /// </summary>
 public sealed class ModelImporterCatalog
@@ -54,9 +54,13 @@ public sealed class ModelImporterCatalog
     {
         if (!TryFind(path, out var importer))
         {
-            string formats = _importers.Length == 0 ? "(none; register importers with services.AddSharplight() or services.AddGgufImporter() and friends)"
+            string formats = _importers.Length == 0
+                ? "(none; register importers with services.AddSharplight(), services.AddSharplightImporters() or services.AddGgufImporter() and friends)"
                 : string.Join(", ", _importers.Select(i => i.Format));
-            throw new NotSupportedException($"No registered importer can open '{path}'. Registered formats: {formats}");
+            string? hint = WellKnownModelFormats.MissingRegistration(path, _importers.Select(i => i.Format));
+            throw new NotSupportedException(hint is null
+                ? $"No registered importer can open '{path}'. Registered formats: {formats}"
+                : $"No registered importer can open '{path}': {hint} Registered formats: {formats}");
         }
 
         return importer;

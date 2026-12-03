@@ -97,7 +97,7 @@ rows per head are not whole 32-value blocks stays F16, and `TaskModel.Load` logs
 MLA latent cache (one row holds keys and values) is quantised as a whole. `EstimateFootprint` and placement size states from
 their types, so the smaller cache shows up in the slot / layer budget.
 
-Checkpoints that declare an FP8 KV cache (#1023, benchmarks.md §333): NVIDIA ModelOpt exports (`hf_quant_config.json` /
+Checkpoints that declare an FP8 KV cache (#1023, benchmarks.md §334): NVIDIA ModelOpt exports (`hf_quant_config.json` /
 `quantization_config` `kv_cache_quant_algo: "FP8"`, e.g. nvidia/Qwen3-8B-FP4) and compressed-tensors checkpoints with a `kv_cache_scheme`
 of `num_bits` 8 / `type` float. The Hugging Face importer records the declaration as `general.kv_cache_quantization` (`fp8`; other
 declarations, e.g. ModelOpt `NVFP4` or an int8 scheme, keep their own token and are only logged), and `ArchitectureCatalog` builds such
