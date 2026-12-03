@@ -325,7 +325,7 @@ internal sealed partial class GraphLowerer
     /// <c>gemm_fp8_decode.cu</c>: weight rows streamed into registers by every warp, no shared-memory stages, K split across the warps
     /// of a block. Single matmuls and the dual gate / up pair (#1109: RTX 5090 at 16 rows, µs per launch with the split of
     /// <see cref="Fp8DecodeConfig"/>, against the 32-row token tiles of <c>gemm_fp8_native.cu</c>: Qwen3-8B gate / up [4096 → 2 x 12288]
-    /// 85 → 66, Qwen3.8-27B [5120 → 2 x 17408] 135 → 114; benchmarks.md §343). <c>SHARPLIGHT_FP8_DECODE_KERNEL=0</c> keeps
+    /// 85 → 66, Qwen3.8-27B [5120 → 2 x 17408] 135 → 114; benchmarks.md §345). <c>SHARPLIGHT_FP8_DECODE_KERNEL=0</c> keeps
     /// <c>gemm_fp8_native.cu</c>.
     /// </summary>
     private static bool UseFp8DecodeKernel(long n, long k) => (DiagnosticSwitches.Fp8DecodeKernel ?? true) && n % 128 == 0 && k % 512 == 0;

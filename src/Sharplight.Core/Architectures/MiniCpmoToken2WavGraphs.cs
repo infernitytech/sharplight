@@ -200,10 +200,7 @@ internal static class MiniCpmoToken2WavGraphs
         x = Norm(b, x, Flow + "encoder.after_norm", 1e-5f);
         b.Output(MuOutput, b.Linear(x, Flow + "encoder_proj.weight", Flow + "encoder_proj.bias", MuOutput));
 
-        // F.normalize then the affine layer.
-        var norm = b.Unary("Sqrt", b.Scale(b.Emit1("Reduce", [b.Unary("Square", speaker)], Attributes.From(("mode", "sum"), ("axes", new long[] { 1 }), ("keepdims", true))), 1f, 1e-24f));
-        var normalized = b.Mul(speaker, b.Unary("Recip", norm));
-        b.Output(SpeakerOutput, b.Linear(normalized, Flow + "spk_embed_affine_layer.weight", Flow + "spk_embed_affine_layer.bias", SpeakerOutput));
+        b.Output(SpeakerOutput, SpeakerCondition(b, speaker));
         return b.Build();
     }
 
@@ -223,18 +220,7 @@ internal static class MiniCpmoToken2WavGraphs
         var convTail = b.Input(ConvTailInput, InputRole.Other, DataType.I32, new Shape(2));
         string e = Flow + "decoder.estimator.";
 
-        // TimestepEmbedder: [cos, sin] of t · 1000 · 10000^(−i/128), then Linear, SiLU, Linear.
-        const int half = 128;
-        var frequencies = new float[half];
-        for (int i = 0; i < half; i++)
-        {
-            frequencies[i] = MathF.Exp(-MathF.Log(10000f) * i / half);
-        }
-
-        var angles = b.Mul(b.Scale(time, 1000f), b.Constant("t2w.time_frequencies", DataType.F32, new Shape(1, half), KokoroBlocks.Bytes(frequencies)));
-        var c = b.Concat(1, b.Unary("Cos", angles), b.Unary("Sin", angles));
-        c = b.Linear(b.Silu(b.Linear(c, e + "t_embedder.mlp.0.weight", e + "t_embedder.mlp.0.bias")), e + "t_embedder.mlp.2.weight", e + "t_embedder.mlp.2.bias");
-        var activated = b.Silu(c);
+        var activated = TimeCondition(b, time, e);
 
         var spread = b.Add(b.Scale(mu, 0f), speaker);
         var x = b.Linear(b.Concat(1, sample, mu, spread, cond), e + "in_proj.weight", e + "in_proj.bias");
@@ -245,10 +231,49 @@ internal static class MiniCpmoToken2WavGraphs
             x = Block(b, x, activated, cache, conv, convTail, $"{e}blocks.{i}.", i);
         }
 
+        b.Output(VelocityOutput, FinalLayer(b, x, activated, e));
+        return b.Build();
+    }
+
+    /// <summary>The speaker condition [1, 80]: the x-vector [1, 192] through <c>F.normalize</c> and <c>spk_embed_affine_layer</c>.</summary>
+    /// <param name="b">The graph builder.</param>
+    /// <param name="speaker">The x-vector.</param>
+    internal static Value SpeakerCondition(GraphBuilder b, Value speaker)
+    {
+        var norm = b.Unary("Sqrt", b.Scale(b.Emit1("Reduce", [b.Unary("Square", speaker)], Attributes.From(("mode", "sum"), ("axes", new long[] { 1 }), ("keepdims", true))), 1f, 1e-24f));
+        var normalized = b.Mul(speaker, b.Unary("Recip", norm));
+        return b.Linear(normalized, Flow + "spk_embed_affine_layer.weight", Flow + "spk_embed_affine_layer.bias", SpeakerOutput);
+    }
+
+    /// <summary>The DiT's activated time condition SiLU(TimestepEmbedder(t)): [cos, sin] of t · 1000 · 10000^(−i/128), then Linear, SiLU, Linear.</summary>
+    /// <param name="b">The graph builder.</param>
+    /// <param name="time">The flow time [1, 1].</param>
+    /// <param name="e">The estimator's weight prefix.</param>
+    internal static Value TimeCondition(GraphBuilder b, Value time, string e)
+    {
+        const int half = 128;
+        var frequencies = new float[half];
+        for (int i = 0; i < half; i++)
+        {
+            frequencies[i] = MathF.Exp(-MathF.Log(10000f) * i / half);
+        }
+
+        var angles = b.Mul(b.Scale(time, 1000f), b.Constant("t2w.time_frequencies", DataType.F32, new Shape(1, half), KokoroBlocks.Bytes(frequencies)));
+        var c = b.Concat(1, b.Unary("Cos", angles), b.Unary("Sin", angles));
+        c = b.Linear(b.Silu(b.Linear(c, e + "t_embedder.mlp.0.weight", e + "t_embedder.mlp.0.bias")), e + "t_embedder.mlp.2.weight", e + "t_embedder.mlp.2.bias");
+        return b.Silu(c);
+    }
+
+    /// <summary>The DiT's modulated final layer: the velocity [F, 80].</summary>
+    /// <param name="b">The graph builder.</param>
+    /// <param name="x">The last block's output.</param>
+    /// <param name="activated">The activated time condition.</param>
+    /// <param name="e">The estimator's weight prefix.</param>
+    internal static Value FinalLayer(GraphBuilder b, Value x, Value activated, string e)
+    {
         var final = b.Linear(activated, e + "final_layer.adaLN_modulation.1.weight", e + "final_layer.adaLN_modulation.1.bias");
         x = Modulate(b, b.Emit1("LayerNorm", [x], Attributes.From(("eps", 1e-6f))), b.Slice(final, 1, 0, Hidden), b.Slice(final, 1, Hidden, Hidden));
-        b.Output(VelocityOutput, b.Linear(x, e + "final_layer.linear.weight", e + "final_layer.linear.bias", VelocityOutput));
-        return b.Build();
+        return b.Linear(x, e + "final_layer.linear.weight", e + "final_layer.linear.bias", VelocityOutput);
     }
 
     // DiTBlock.forward_chunk: attention, convolution block, MLP, each modulated, gated and added.
@@ -285,9 +310,9 @@ internal static class MiniCpmoToken2WavGraphs
     }
 
     // x · (1 + scale) + shift.
-    private static Value Modulate(GraphBuilder b, Value x, Value shift, Value scale) => b.Add(b.Mul(x, b.Scale(scale, 1f, 1f)), shift);
+    internal static Value Modulate(GraphBuilder b, Value x, Value shift, Value scale) => b.Add(b.Mul(x, b.Scale(scale, 1f, 1f)), shift);
 
-    private static Value HeadNorm(GraphBuilder b, Value x, string module) => Norm(b, x, module, 1e-5f);
+    internal static Value HeadNorm(GraphBuilder b, Value x, string module) => Norm(b, x, module, 1e-5f);
 
     // A conformer layer over the cached keys: pre-norm relative-position attention and a SiLU feed-forward block.
     private static Value Layer(GraphBuilder b, Value x, Value cache, Value positions, Value rows, string p, string cacheOutput)
@@ -313,21 +338,21 @@ internal static class MiniCpmoToken2WavGraphs
     }
 
     // LinearNoSubsampling: linear, LayerNorm, then the relative positional encoding's x · √d.
-    private static Value Embed(GraphBuilder b, Value x, string module)
+    internal static Value Embed(GraphBuilder b, Value x, string module)
     {
         x = b.Linear(x, module + ".0.weight", module + ".0.bias");
         x = Norm(b, x, module + ".1", 1e-5f);
         return b.Scale(x, MathF.Sqrt(Hidden));
     }
 
-    private static Value Conv(GraphBuilder b, Value x, string module, long padLeft, long padRight)
+    internal static Value Conv(GraphBuilder b, Value x, string module, long padLeft, long padRight)
         => b.Emit1("Conv1d", [x, b.Weight(module + ".weight"), b.Weight(module + ".bias")], Attributes.From(("pad_left", padLeft), ("pad_right", padRight)));
 
-    private static Value Norm(GraphBuilder b, Value x, string module, float eps)
+    internal static Value Norm(GraphBuilder b, Value x, string module, float eps)
         => b.Emit1("LayerNorm", [x, b.Weight(module + ".weight"), b.Weight(module + ".bias")], Attributes.From(("eps", eps)));
 
     // ESPnet's relative positional encoding: sin and cos of distance · 10000^(−2i/d), interleaved: [rows, d].
-    private static Value PositionEmbeddings(GraphBuilder b, Value distances, string name)
+    internal static Value PositionEmbeddings(GraphBuilder b, Value distances, string name)
     {
         int half = Hidden / 2;
         var frequencies = new float[half];
