@@ -38049,3 +38049,44 @@ so the file is wired on top of its uploaded copy (#1307). `run.sh` now exports `
 `SHARPLIGHT_MTL_NO_COPY=0` on Metal (the line first ran before its `has()` helper was defined, so the sixth attempt still had the
 lock on); Q8_0 then peaks at 10.0 GB wired at 512 tokens and 10.6 GB at 32K. Neither switch changes the kernels that run.
 `bench/s1292/wired-guard.sh` SIGKILLs the engines above a wired limit (it fired once, on FP8 at 16K).
+
+## 379. 16-byte-aligned loads on NVIDIA Ada (#626, follow-up of §287): the integer-dot matvec gains as on Blackwell — Q4_K_M steps of 1-8 rows -2 to -30 % — the f32 matvecs measure level, and the E4M3 skinny GEMM is 0.4-1.8 % slower: `aligned_vector_loads` now also on Ada, SK behind the new Blackwell-only `aligned_skinny_loads` (RTX 4090, Vulkan) (2026-12-03)
+
+RTX 4090 (GPU 0 of fedora-ws, Vulkan index 0, `SHARPLIGHT_VK_DEVICES=0`, `VK_DRIVER_FILES=.../nvidia_icd.x86_64.json`), driver 610.57.04, the second 4090 used by
+another agent. GPU min ms of BatchBench greedy steps (depth 256, 40 steps), one build, `bench/results/s517/ab.sh` with `ARMS="off MV MQ SK"` (three rounds,
+arm order rotated, round 0 compiles and is not counted), `bench/results/s626/run.sh`, `sum.py`. 64 slots x 1024 context; Qwen3-14B-FP8 (no Qwen3.8-27B-FP8
+on this machine) 16 slots, rows up to 16.
+
+### 379.1 Families one at a time
+
+Median of the per-round change against no family, in percent, per decode rows (per-round ranges within ±0.3 of the median):
+
+| model | family | 1 | 2 | 3 | 4 | 5 | 8 | 16 | 32 | 64 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Qwen3-8B Q4_K_M | MQ | -2.3 | -3.2 | -9.4 | -9.0 | -8.6 | -11.0 | +0.1 | 0 | +0.1 |
+| Llama-3.2-3B Q4_K_M | MQ | -2.7 | -7.4 | -17.6 | -17.0 | -29.7 | -27.7 | 0 | 0 | 0 |
+| Qwen3-8B Q8_0 | MQ | -0.1 | -0.2 | -0.4 | -0.5 | 0 | 0 | 0 | -0.1 | -0.3 |
+| Qwen3-8B Q8_0 `--exact-q8 1` | MV | -0.2 | 0 | 0 | 0 | 0 | 0 | 0 | -0.1 | -0.1 |
+| Qwen3-14B-FP8 | MV | -0.2 | +0.1 | +0.1 | 0 | +0.1 | +0.1 | +0.1 | | |
+| Qwen3-14B-FP8 | SK | +0.1 | +0.4 | +0.7 | +0.7 | +1.0 | +0.7 | +1.8 | | |
+| Qwen3-8B Q8_0 | SK | 0 | -0.1 | 0 | 0 | +2.3 | +2.2 | +1.9 | -0.1 | -0.1 |
+
+MV on the Q4_K_M models and SK on them, MQ on FP8: within ±0.3 (they leave these models' kernels alone). Unlike Blackwell (§287.1: Qwen3.8-27B FP8 SK
+-0.1 to -2.3 %), the E4M3 skinny GEMM loses on Ada at every row count, as Q8_0's does on both. MV on f32 projections (MoE routers) was not measured:
+no MoE model that fits next to its KV on 24 GB at 64 slots.
+
+### 379.2 The new default against `SHARPLIGHT_ALIGNED_LOADS=0`
+
+`PhysicalDeviceInfo` sets `aligned_vector_loads` for Ada (PCI ids 2680-28FF) and Blackwell; the skinny GEMM's `SL_A16_SK` for E4M3 weights now also
+needs `aligned_skinny_loads`, Blackwell only (so Blackwell's default is unchanged). Same runs, `ARMS="off NEW"` (`new/`):
+
+| model | 1 | 2 | 3 | 4 | 5 | 8 | 16 | 32 | 64 |
+|---|---|---|---|---|---|---|---|---|---|
+| Qwen3-8B Q4_K_M | -2.4 | -3.0 | -9.4 | -9.1 | -8.7 | -11.5 | 0 | +0.1 | +0.1 |
+| Llama-3.2-3B Q4_K_M | -2.7 | -7.4 | -17.6 | -17.2 | -29.9 | -27.8 | -0.2 | -0.2 | 0 |
+| Qwen3-8B Q8_0 | -0.1 | -0.2 | -0.5 | -0.5 | -0.2 | -0.1 | -0.1 | -0.1 | 0 |
+| Qwen3-14B-FP8 | -0.2 | -0.1 | 0 | -0.1 | -0.1 | 0 | 0 | | |
+
+Tests (Vulkan, RTX 4090, feature on): `RowInvarianceTests` (plain-compared cases also byte-compared to a compile without each of `subgroup_sum_tree`,
+`aligned_vector_loads`, `aligned_skinny_loads` the device has) and `AlignedLoadKernelCodeTests` 427 / 0 failed; Families `VerificationRowInvarianceTests`
+with `SHARPLIGHT_TEST_LARGE=1` 25 / 0 failed, 6 skipped (Qwen3.8-27B Q8_0 / FP8 not on fedora-ws).

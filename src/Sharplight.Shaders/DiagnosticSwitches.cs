@@ -75,8 +75,8 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_MMVQ_MACROS=NAME=value,...</c>: extra macros for the integer-dot matvec's 2-8-row buckets (kernel experiments).</item>
 /// <item><c>SHARPLIGHT_ALIGNED_LOADS=MV,KQ,SK,MQ,ATT</c>: kernel families whose 16-byte vector loads declare 16-byte alignment on
 /// SPIR-V / Metal (matvecs, gemm_kq, the skinny GEMM, the integer-dot matvec, attention K / V; #189, common.slang <c>SL_A16_*</c>),
-/// replacing the default (<c>MQ</c>, <c>MV</c> and, for E4M3 weights, <c>SK</c> on devices with <c>aligned_vector_loads</c>: NVIDIA
-/// Blackwell on Vulkan, #517); <c>0</c>: none.</item>
+/// replacing the default (<c>MQ</c> and <c>MV</c> on devices with <c>aligned_vector_loads</c>: NVIDIA Ada and Blackwell on Vulkan, #517 /
+/// #626; for E4M3 weights also <c>SK</c> with <c>aligned_skinny_loads</c>: Blackwell); <c>0</c>: none.</item>
 /// <item><c>SHARPLIGHT_MMQ=0|all|fmt,fmt</c>: weight formats whose prefill matmuls use the int8 tensor-core GEMM (q8_1
 /// activations, <c>mmq.slang</c>) instead of the f16 one: none, every supported format (q8_0, q4_k, q5_k, q6_k, iq4_nl, iq4_xs),
 /// or a list (default: iq4_nl, iq4_xs, and q8_0 for matmuls with N and K of at least 4096; an explicit list drops that size
@@ -826,7 +826,8 @@ internal static class DiagnosticSwitches
     /// <summary>
     /// Kernel families whose 16-byte vector loads declare their 16-byte alignment on SPIR-V / Metal (<c>SHARPLIGHT_ALIGNED_LOADS=MV,KQ,SK,MQ,ATT</c>,
     /// #189): NVIDIA's Vulkan compiler splits a load that declares only the element alignment into 4-byte loads. Null (unset): the lowering's
-    /// choice (MQ, MV and, for E4M3 weights, SK on devices with <see cref="Runtime.DeviceFeatures.AlignedVectorLoads"/>, #517); set, exactly the
+    /// choice (MQ and MV on devices with <see cref="Runtime.DeviceFeatures.AlignedVectorLoads"/>, #517 / #626, and for E4M3 weights SK with
+    /// <see cref="Runtime.DeviceFeatures.AlignedSkinnyLoads"/>); set, exactly the
     /// listed families (<c>0</c>: none).
     /// </summary>
     public static IReadOnlyList<string>? AlignedLoads { get; } = Read("SHARPLIGHT_ALIGNED_LOADS")?
