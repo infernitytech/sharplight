@@ -305,6 +305,9 @@ Audio and image I/O for the task layer: `AudioBuffer` (interleaved float samples
 Image files are decoded by `Sharplight.ImageCodecs.ImageCodec` (package `Sharplight.ImageCodecs`): `Decode(bytes)` / `Read(path)` return the
 `RgbImage` every vision task takes (PNG, JPEG, JPEG 2000, WebP, TIFF, Netpbm, BMP, GIF, PSD, TGA; gray replicated to RGB), `Decode(bytes, out alpha)`
 also returns the transparency plane, and `maxPixels` rejects oversized headers before decoding (#1085: the one decode API; `PngCodec` only encodes).
+Engine layers that decode images (served chat image parts, visual document embeddings, the ONNX `ImageDecode` op) carry no codecs: they use the
+registered `Sharplight.Runtime.IImageDecoder` (`DecodeRgb(bytes, maxPixels)`), which `services.AddImageCodecs()` registers (`ImageCodecDecoder`;
+`AddSharplight()` includes it, #1055). Without it chat reads PNG only and other image inputs are refused with an error naming that call.
 
 ### Threading contract
 
@@ -1342,7 +1345,8 @@ tensor, Elasticsearch / OpenSearch `rank_features` with `return_tokens`. A dedic
 and a sparse request to a dense model (`encoding_format: "sparse"`) or the reverse is a 400. `POST /v1/multi-vector` is Jina's
 multi-vector API (`embedding_type`, `input_type`; items `{"object": "embeddings", "embeddings": [[...]]}`) and serves multi-vector models
 only. Image items (#528; Jina's shape) are documents (`input_type` `query` with an image is a 400), are never fetched from URLs, and are
-decoded by Sharplight.ImageCodecs (PNG, JPEG, WebP, TIFF, BMP, GIF...) within `RetrievalApiOptions.MaxImageInputs` (256 per request) and
+decoded by the registered `IImageDecoder` (`services.AddImageCodecs()`, part of `AddSharplight()`: PNG, JPEG, WebP, TIFF, BMP, GIF...; without one image
+items are a 400 naming that call) within `RetrievalApiOptions.MaxImageInputs` (256 per request) and
 `MaxImagePixels` (64 Mi per image; larger groups are embedded in parts); every other model answers them with a 400.
 Token-id inputs are refused for both kinds. A ColBERT model reranks on `/v1/rerank` (MaxSim) when it is registered with
 `AddSharplightTextReranker` (the client is an `ITextReranker`) or hosted as a `reranker` model.

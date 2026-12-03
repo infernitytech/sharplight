@@ -5,7 +5,7 @@ namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// The one registration entry point for hosts that want Sharplight with its defaults: <c>services.AddSharplight()</c> registers the
-/// storage layout, the model importers, the architectures, the execution providers, the task layer and the native audio and video
+/// storage layout, the image codecs, the model importers, the architectures, the execution providers, the task layer and the native audio and video
 /// codecs; task clients for concrete models are added on top (<c>services.AddTextGenerator(...)</c>,
 /// <c>services.AddSpeechRecognizer(...)</c>, ...).
 /// </summary>
@@ -23,7 +23,7 @@ public static class SharplightServiceCollectionExtensions
     extension(IServiceCollection services)
     {
         /// <summary>
-        /// Adds the storage layout (<c>services.AddSharplightStorage()</c>), the model importers (<see cref="AddSharplightImporters"/>),
+        /// Adds the storage layout (<c>services.AddSharplightStorage()</c>), the image codecs (<c>services.AddImageCodecs()</c>), the model importers (<see cref="AddSharplightImporters"/>),
         /// the architectures (<c>services.AddSharplightArchitectures()</c> and <c>services.AddVideoEnhancementArchitectures()</c>), the
         /// execution providers (Metal, Vulkan, CPU), the task layer (<c>services.AddSharplightTasks()</c>), the native audio codecs and
         /// devices (<c>services.AddSharplightAudio()</c>) and the FFmpeg video codecs (<c>services.AddSharplightVideo()</c>).
@@ -37,7 +37,7 @@ public static class SharplightServiceCollectionExtensions
             ArgumentNullException.ThrowIfNull(services);
             var options = new SharplightOptions();
             configure?.Invoke(options);
-            services.AddSharplightStorage().AddSharplightImporters().AddSharplightArchitectures();
+            services.AddSharplightStorage().AddImageCodecs().AddSharplightImporters().AddSharplightArchitectures();
             if (options.VideoEnhancement)
             {
                 services.AddVideoEnhancementArchitectures();

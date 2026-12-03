@@ -111,13 +111,20 @@ internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
             DraftMinConfidence = settings.DraftMinConfidence,
             Service = new ModelServiceOptions
             {
-                ChatTemplate = settings.ChatTemplate is { } path ? ReadTemplate(path) : null, ImageDecoder = ChatImageDecoder.Decode,
+                ChatTemplate = settings.ChatTemplate is { } path ? ReadTemplate(path) : null, ImageDecoder = ImageDecoder(context),
                 ResponseFormatHint = settings.ResponseFormatHint ?? true,
             },
         };
         context.Options.ConfigureChat?.Invoke(settings, chat);
         return chat;
     }
+
+    /// <summary>
+    /// Chat image parts decode through the registered <see cref="IImageDecoder"/> (<c>services.AddImageCodecs()</c>, which
+    /// <c>AddSharplight()</c> includes); without one the chat layer reads PNG only and refuses other formats with an error naming that call (#1055).
+    /// </summary>
+    private static Func<ImageData, RgbImage>? ImageDecoder(HostedModelLoadContext context) =>
+        context.Services.GetService<IImageDecoder>() is { } decoder ? image => decoder.DecodeRgb(image.Bytes.Span) : null;
 
     /// <summary>Writes requests that failed, timed out or ended without a token to the host's log (<c>ConfigureChat</c> can set another callback).</summary>
     private static Action<FinishedRequest>? LogFailures(HostedModelLoadContext context)
