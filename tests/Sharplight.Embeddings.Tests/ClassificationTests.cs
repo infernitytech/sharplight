@@ -48,7 +48,7 @@ public class ClassificationTests
                     string package = Path.Combine(Path.GetTempPath(), $"sharplight-classification-{model}.slm");
                     if (!File.Exists(package))
                     {
-                        TestHost.Converter.Convert(path, package);
+                        TestHost.Packages.Convert(path, package);
                     }
 
                     path = package;

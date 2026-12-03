@@ -243,7 +243,7 @@ public sealed unsafe class VulkanProvider : IExecutionProvider, IKnownDeviceCata
 
     /// <inheritdoc />
     /// <remarks>Kernel by kernel: code in the device's artifact store or stored with the model is not compiled again.</remarks>
-    public Task<DeviceCodeStorage> StoreDeviceCodeAsync(IComputeDevice device, PortableCodeSet portable, ICompilationCacheStore? stored = null,
+    public Task<DeviceCodeStorage> StoreDeviceCodeAsync(IComputeDevice device, PortableCodeSet portable, IArtifactSetStore? stored = null,
         IProgress<LoadProgress>? progress = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(device);

@@ -4,7 +4,7 @@ using Sharplight.Samples;
 
 namespace Sharplight.Convert;
 
-/// <summary><c>info &lt;slm&gt;</c>: prints the structure of a package (<see cref="ModelPackageReader"/>).</summary>
+/// <summary><c>info &lt;slm&gt;</c>: prints the structure of a package (<see cref="ModelPackage"/>).</summary>
 internal sealed class InfoCommand
 {
     private readonly Argument<string> _package = PackageArgument.Create();
@@ -45,7 +45,7 @@ internal sealed class InfoCommand
     {
         try
         {
-            return ModelPackageReader.Open(path);
+            return ModelPackage.Inspect(path);
         }
         catch (InvalidDataException error)
         {

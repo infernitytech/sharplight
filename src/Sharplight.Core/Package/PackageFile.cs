@@ -7,7 +7,7 @@ using Sharplight.Runtime;
 namespace Sharplight.Package;
 
 /// <summary>An open, memory-mapped package.</summary>
-internal sealed unsafe class PackageFile : IDisposable, ICompilationCacheStore
+internal sealed unsafe class PackageFile : IDisposable, IArtifactSetStore
 {
     private readonly MemoryMappedFile _mmf;
     private readonly MemoryMappedViewAccessor _view;
@@ -19,7 +19,7 @@ internal sealed unsafe class PackageFile : IDisposable, ICompilationCacheStore
     public IReadOnlyDictionary<string, WeightInfo> Weights { get; }
     /// <summary>The stored model; owns this file (disposing the definition's resources closes it).</summary>
     public ModelDefinition Definition { get; }
-    /// <summary>Stored artifact sets (ARTS and legacy KSET sections), newest first.</summary>
+    /// <summary>Stored artifact sets (ARTS sections), newest first.</summary>
     public IReadOnlyList<StoredArtifactSet> ArtifactSets { get; }
     /// <summary>Artifact sections this reader cannot decode (id and reason), skipped by <see cref="ArtifactSets"/>.</summary>
     public IReadOnlyList<(string Id, string Reason)> UnreadableArtifactSets { get; }

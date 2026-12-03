@@ -24,7 +24,7 @@ public sealed class PortableCompilationRequest
     /// Artifact sets already stored with the model, or <see langword="null"/>: matching code is reused instead of generated again
     /// (<see cref="CodeSet.ReusedEntries"/>).
     /// </summary>
-    public ICompilationCacheStore? Stored { get; init; }
+    public IArtifactSetStore? Stored { get; init; }
 
     /// <summary>
     /// Options of the compile-only device (disabled features, kernel cache directory, provider settings), or <see langword="null"/> for

@@ -56,7 +56,7 @@ public class GlinerTests
                     path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"sharplight-gliner-{model}");
                     if (!File.Exists(path))
                     {
-                        TestHost.Converter.Convert(Path(model[..^4]), path);
+                        TestHost.Packages.Convert(Path(model[..^4]), path);
                     }
                 }
 

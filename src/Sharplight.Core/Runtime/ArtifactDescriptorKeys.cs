@@ -15,7 +15,7 @@ public static class ArtifactDescriptorKeys
     /// <summary>What the entries are (e.g. <c>spirv</c>, <c>pipeline-cache</c>).</summary>
     public const string Kind = "kind";
 
-    /// <summary>Code generation target of a code tier (e.g. <c>spirv1.6</c>); for legacy kernel sets the version 1 device target string.</summary>
+    /// <summary>Code generation target of a code tier (e.g. <c>spirv1.6</c>).</summary>
     public const string Target = "target";
 
     /// <summary>Lanes per subgroup the code was specialized for.</summary>
@@ -58,7 +58,4 @@ public static class ArtifactDescriptorKeys
     /// the driver can no longer import binaries it exported before.
     /// </summary>
     public const string BinaryKey = "binary_key";
-
-    /// <summary>Kind of legacy (version 1) kernel sets, whose descriptor is synthesized when they are read.</summary>
-    public const string LegacyKernelSetKind = "kernel-set";
 }

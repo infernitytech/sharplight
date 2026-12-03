@@ -1,6 +1,6 @@
 namespace Sharplight.Package;
 
-/// <summary>The result of <see cref="PackageQuantizer.Quantize"/>.</summary>
+/// <summary>The result of <see cref="PackageTools.Quantize"/>.</summary>
 /// <param name="PackagePath">The package that was written (with <see cref="PackageQuantizeOptions.DryRun"/>, the unchanged input).</param>
 /// <param name="Weights">What happened to every weight of the package, by name.</param>
 /// <param name="BytesBefore">Weight bytes of the input package.</param>

@@ -83,7 +83,7 @@ internal static class ImportFailure
 
             if (path.EndsWith(".slm", StringComparison.OrdinalIgnoreCase))
             {
-                return FromPackage(ModelPackageReader.Open(path));
+                return FromPackage(ModelPackage.Inspect(path));
             }
 
             return null;

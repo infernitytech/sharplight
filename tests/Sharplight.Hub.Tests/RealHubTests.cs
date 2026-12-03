@@ -51,7 +51,7 @@ public sealed class RealHubTests
         using var http = HubClientOptions.CreateHttpClient();
         var options = HubClientOptions.FromEnvironment();
         var store = new ModelStore(directory.Path);
-        var puller = new ModelPuller(new HubClient(http, options), new FileDownloader(http, options), store, TestHost.Converter);
+        var puller = new ModelPuller(new HubClient(http, options), new FileDownloader(http, options), store, TestHost.Packages);
 
         var result = await puller.PullAsync(ModelReference.Parse(SmallModel), cancellationToken: TestContext.Current.CancellationToken);
 
@@ -60,7 +60,7 @@ public sealed class RealHubTests
         Assert.Equal(40, manifest.Commit.Length);
         Assert.Equal(64, Assert.Single(manifest.SourceFiles).Sha256!.Length);
         Assert.False(Directory.Exists(Path.Combine(manifest.Directory, ModelStore.SourceDirectoryName)));
-        var package = ModelPackageReader.Open(manifest.PackagePath);
+        var package = ModelPackage.Inspect(manifest.PackagePath);
         Assert.Contains(package.Definition.Graphs, graph => graph.Name == "decode");
         Assert.Equal(manifest.Name, store.Find("qwen3-0.6b:q8_0")?.Name);
     }

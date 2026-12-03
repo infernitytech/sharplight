@@ -3,8 +3,7 @@
 Creates, inspects and maintains Sharplight model packages (`.slm`, see [docs/model-format.md](../../docs/model-format.md)): a
 portable model (IR graphs and weights) plus optional precompiled artifact sets per device, in a code tier (driver-independent
 kernels, e.g. SPIR-V) and a binary tier (driver pipeline cache).
-Conversion, optimization and precompilation live in the `Sharplight.Package` library (`ModelConverter`, `PackageOptimizer`,
-`PackagePrecompiler`), which `sharplight pull` uses as well.
+Conversion, optimization and precompilation live in the `Sharplight.Package` library (the `PackageTools` service), which `sharplight pull` uses as well.
 
 ```sh
 C="dotnet run -c Release --project samples/Sharplight.Convert --"

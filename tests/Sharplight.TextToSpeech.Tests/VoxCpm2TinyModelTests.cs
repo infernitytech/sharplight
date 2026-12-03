@@ -133,8 +133,8 @@ public class VoxCpm2TinyModelTests
         string path = Path.Combine(folder, $"voxcpm2-{Guid.NewGuid():N}.slm");
         try
         {
-            TtsModels.Services.GetRequiredService<ModelConverter>().Convert(ModelDirectory, path);
-            Assert.Equal(ModelKinds.SpeechSynthesis, ModelPackageReader.Open(path).Definition.Description.Kind);
+            TtsModels.Services.GetRequiredService<PackageTools>().Convert(ModelDirectory, path);
+            Assert.Equal(ModelKinds.SpeechSynthesis, ModelPackage.Inspect(path).Definition.Description.Kind);
             using var original = TtsModels.Load(TtsModels.Open(false), ModelDirectory);
             using var packaged = TtsModels.Load(TtsModels.Open(false), path);
             using var a = (VoxCpm2Synthesizer)TtsModels.Synthesizer(original);

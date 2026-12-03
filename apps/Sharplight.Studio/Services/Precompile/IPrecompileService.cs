@@ -22,7 +22,7 @@ internal interface IPrecompileService
     /// <param name="cancellationToken">Cancels before anything is written.</param>
     /// <returns>What was produced, stored and skipped.</returns>
     /// <exception cref="InvalidOperationException">The package is already being precompiled.</exception>
-    public Task<PackagePrecompileReport> PrecompileAsync(string path, IProgress<PrecompileProgress> progress, CancellationToken cancellationToken);
+    public Task<PackagePrecompileResult> PrecompileAsync(string path, IProgress<PrecompileProgress> progress, CancellationToken cancellationToken);
 
     /// <summary>
     /// Precompiles the package at <paramref name="path"/> for <paramref name="targets"/> in one run and stores the code in it (crash-safe
@@ -34,7 +34,7 @@ internal interface IPrecompileService
     /// <param name="cancellationToken">Cancels before anything is written.</param>
     /// <returns>What was produced, stored and skipped.</returns>
     /// <exception cref="InvalidOperationException">The package is already being precompiled.</exception>
-    public Task<PackagePrecompileReport> PrecompileAsync(string path, PrecompileTargets targets, IProgress<PrecompileProgress> progress,
+    public Task<PackagePrecompileResult> PrecompileAsync(string path, PrecompileTargets targets, IProgress<PrecompileProgress> progress,
         CancellationToken cancellationToken);
 
     /// <summary>The device models the registered providers can build profiles for without having them (CUDA GPUs), in listing order.</summary>
