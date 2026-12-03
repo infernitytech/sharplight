@@ -10,6 +10,20 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Fit plans on unified memory (#1263): `FitPlanner` counts the GPU's stable budget (Metal: the working set less this process's use,
+  `DeviceMemoryInfo.StableAvailable` → `DeviceMemory.StableFreeBytes` / `PlanningFreeBytes`) instead of the host's free pages of the moment,
+  so a model that fits the working set no longer flips between `Fits`, `NeedsOffload` and `DoesNotFit` (16 GB Macs). Needing reclaimed
+  memory is a warning, `FitReport.IsTight` / `DeviceFit.IsTight` (Studio: "(tight)"). `DeviceMemoryInfo.Capacity` counts the stable figure too.
+
+Daily nuget.org alphas are event-driven (#1261, docs/releasing.md "Prerelease feed"): the first green CI push run of `main` once nuget.org
+  has no alpha from the last 20 h publishes `0.6.0-alpha.<height>` next to its GitHub Packages build, instead of the 03:17 UTC schedule,
+  which GitHub starts many hours late or not at all on this repository (it stays as a fallback). A recheck right before the push keeps
+  it at about one alpha a day; *Run workflow* → *publish-nuget-org* still publishes at once.
+
+`Sharplight.Native`'s daily nuget.org alpha is event-driven too (#1265, docs/releasing.md "Prerelease feed"): the first green `c-api.yml`
+  push run of `main` once nuget.org has no `Sharplight.Native` alpha from the last 20 h repacks its archives as `0.6.0-alpha.<height>` and
+  publishes them (with the same recheck), instead of the 03:47 UTC schedule, which never fired (it stays as a fallback).
+
 Pocket TTS voice cloning (#739, docs/model-support.md 12.4): checkpoints with the Mimi encoder (the gated `kyutai/pocket-tts`, its CC-BY-4.0
   re-uploads) import it with `speaker_proj_weight`, and the synthesizer is an `IVoiceCloner` (`get_state_for_audio_prompt`: 24 kHz, `end_on_pause`, the encoder up to the
   continuous latent, `MimiGraph.BuildLatentEncoder`, and the speaker projection); saved voices hold the projected frames, `SpeechVoice.FromRecording` clones per request.
