@@ -37335,3 +37335,71 @@ dotnet bench/BatchBench/bin/Release/net11.0/BatchBench.dll <Qwen3.5-0.8B-FP8> --
   --mixed 0+256x8 --profile 0 --toggle SHARPLIGHT_DELTA_OUT_BF16=0|1
 dotnet bench/PplBench/bin/Release/net11.0/PplBench.dll <model> --provider cuda --text ~/data/wikitext2_test.txt --seq 2048 --chunk 2048 \
   --tokens 65536 --dump <out.f16> --toggle SHARPLIGHT_DELTA_OUT_BF16=0|1
+
+## 368. IQ4_XS / IQ4_NL codebook without local arrays (#1277, follow-up of §364 / #1251): IQ4_XS on the integer-dot matvec, codebook by byte permutes on CUDA and by selects elsewhere — unsloth Qwen3.8-27B-UD-Q4_K_M decode 3.21 → 53.4 tok/s, prefill 2,663 → 3,003 tok/s at 512 tokens (RTX 4090, CUDA) (2026-12-03)
+
+Issue #1277. fedora-ws, RTX 4090 (GPU 0 of 2, driver 610.57.04), main 03c07ef3f against branch issue-1277.
+
+**Cause.** Every GPU decoder of the IQ4 codebook (`kvalues = {-127, …, 113}`) looked the nibble up in a local array (`const int kv[16]`
+in `iq4_value`, `const uint kv[4]` in mmq.slang's `iq4_bytes`) or in a vector indexed at run time (mmvq.slang's `codebook_bytes`). NVRTC keeps such
+arrays in local memory and stores the constants again on every call, and the Vulkan driver was not much better. So the decode GEMV of IQ4_XS, which had no
+integer-dot form and ran the f32 split-K `matvec_sk`, took 130x Q4_0's time. IQ4_NL's int-dot matvec took 15x, and every prompt GEMM of both
+formats was slower too.
+
+**Change.**
+* `common.slang` holds one codebook for every kernel. `iq4_pair(q)` gives the int8 codes of a word's eight nibbles. On CUDA that is seven
+  `__byte_perm` (llama.cpp's `get_int_from_table_16`); elsewhere `iq4_bytes` picks each code's word with two selects and its byte with a shift.
+  It is used by `iq4_codes` (int-dot matvec, int8 GEMM) and `iq4_values8` (the f32 decoders `load8_iq4_nl` / `load8_iq4_xs`).
+* IQ4_XS joins the integer-dot matvec (`UseIntDotMatvec`, K a multiple of 256). It works by 32-value sub-blocks like IQ4_NL, with the scale
+  d·(ls − 32). This covers the single and dual (gate / up with SiLU) forms, the multi-output form, store epilogues and the expert matvec `moe_mmvq`.
+
+Isolated matmuls, `BenchTests.MatMulPrefill` (`SHARPLIGHT_TEST_PROVIDER=cuda SHARPLIGHT_BENCH=1 SHARPLIGHT_BENCH_ROWS=<T>
+SHARPLIGHT_BENCH_SHAPES="5120,17408;17408,5120"`, the Qwen3.8-27B FFN shapes). Times are the minimum per launch, in µs. One weight copy fits
+the 4090's 72 MB L2; `SHARPLIGHT_BENCH_COPIES=4` reads the weights from DRAM:
+
+| T | shape | kernel | main | #1277 |
+| --- | --- | --- | --- | --- |
+| 1 | iq4_xs 5120→17408 | matvec_sk → int-dot mmvq | 2,619 | 17.4 (q4_0 15.4, q5_k 20.4) |
+| 1 | iq4_xs 17408→5120 | matvec_sk → int-dot mmvq | 2,500 | 20.5 (q4_0 18.2, q5_k 22.5) |
+| 1 | iq4_nl 5120→17408 / 17408→5120 | int-dot mmvq | 294 / 296 | 18.4 / 20.5 |
+| 1, 4 copies | iq4_xs / q4_0, both shapes | int-dot mmvq | – | 55 / 54 against q4_0 57 / 57 |
+| 2 / 4 / 8, dual, 4 copies | iq4_xs 5120→2x17408 | int-dot mmvq | – | 107 / 110 / 135 (q4_k 115 / 116 / 127, q4_0 112 / 114 / 133) |
+| 16 | iq4_xs 5120→17408 / 17408→5120 | skinny gemm_sk (load8) | 2,870 / 3,031 | 69 / 84 |
+| 16 | iq4_nl, same | skinny gemm_sk (load8) | 2,687 / 2,813 | 75 / 87 |
+| 512 | iq4_xs, same | int8 gemm_mmq | 859 / 892 | 634 / 716 |
+| 512 | iq4_nl, same | int8 gemm_mmq | 890 / 928 | 678 / 752 |
+| 2048 | iq4_xs, same | int8 gemm_mmq | 3,132 / 3,261 | 2,301 / 2,316 |
+| 2048 | iq4_nl, same | int8 gemm_mmq | 3,003 / 3,088 | 2,246 / 2,446 |
+
+Q4_K's hand-written `gemm_mmq_native` takes 421 / 551 µs at 512 rows and 1,415 / 1,387 µs at 2,048 rows. Moving IQ4 onto that GEMM is #1291.
+
+Vulkan (same GPU, `SHARPLIGHT_VK_DEVICES=0`), one row. Timings vary more there between runs, so these are the best of several runs:
+iq4_xs `matvec_sk` 873 / 924 µs → int-dot 43-51 µs; iq4_nl int-dot 174 / 176 → 43 / 44 µs; q4_0 27-35 µs.
+
+**Model.** unsloth `Qwen3.8-27B-UD-Q4_K_M.gguf` (16.6 GB; 142 IQ4_XS, 142 Q5_K, 74 Q4_K, 107 Q8_0, 9 IQ4_NL, 28 Q6_K, 2 Q3_K and 2 IQ3_S
+tensors). Measured with #1251's `bench/s1251_matrix.sh sharplight-cuda 27b-ud-q4km <gguf>`: best of 4 prefills, mean of 3 runs of 64
+decode steps, `--batch 2048`. The baseline is main's CLI at N = 512, 1 run. llama.cpp is b11177 CUDA on the same GPU
+(`llama-bench -fa 1 -b 2048 -ub 2048 -p 512 -n 64`, 3 repetitions):
+
+| N | prefill tok/s main | prefill #1277 | decode tok/s main | decode #1277 | GPU ms per decode step #1277 |
+| --- | --- | --- | --- | --- | --- |
+| 512 | 2,663 | 3,003 | 3.21 | 53.4 | 18.3 |
+| 4,096 | | 3,285 | | 52.9 | 18.6 |
+| 16,384 | | 3,114 | | 50.7 | 19.5 |
+| 32,768 | | 2,909 | | 47.8 | 20.6 |
+| llama.cpp b11177, 512 | 2,971 ± 304 | | 49.1 | | |
+
+Vulkan, same script (`sharplight-vulkan`, `SHARPLIGHT_VK_DEVICES=0`, N = 512, 1 run per arm): prefill 2,194 → 2,379 tok/s, decode
+24.2 → 49.7 tok/s (GPU 39.1 → 18.7 ms per step).
+
+18.3 ms per step for 16.6 GB of weights is about 90 % of the 4090's memory bandwidth. A greedy chat answer is coherent. The RTX 5090 row of
+§364 (4.5 tok/s against llama.cpp b12948's 82.7) still has to be measured again on that card. Its profile had the same IQ4_XS `matvec_sk` launches.
+
+Tests:
+* `MatMulTests.IntDotExactActivations` (iq4_xs at 1 / 3 / 8 rows).
+* `FewRowsExactActivations` (iq4_xs [2048 → 2056] and dual [1024 → 200], iq4_nl dual [1024 → 136] at 3-8 rows).
+* `MoeTests.IntDotExactActivations` (iq4_xs expert matvec).
+* `RowInvarianceTests` (iq4_xs int-dot rows, expert rows).
+* `FusionTests.IntDotMatvecEpilogue` (iq4_xs).
+* `Iq4CodebookCodeTests` (CUDA source uses `__byte_perm`).
+* `MetalCodeTests.Iq4KernelsCompileToMsl`.

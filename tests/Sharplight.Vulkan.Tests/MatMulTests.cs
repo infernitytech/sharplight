@@ -73,6 +73,9 @@ public sealed class MatMulTests
     [InlineData("q5_0", 1)]
     [InlineData("q5_0", 4)]
     [InlineData("iq4_nl", 2)]
+    [InlineData("iq4_xs", 1)]
+    [InlineData("iq4_xs", 3)]
+    [InlineData("iq4_xs", 8)]
     [InlineData("mxfp4", 1)]
     [InlineData("mxfp4", 8)]
     [InlineData("nvfp4", 1)]
@@ -103,7 +106,7 @@ public sealed class MatMulTests
             {
                 ("q4_k", 200, 1024, false), ("q4_k", 200, 1024, true), ("q6_k", 2056, 2048, false), ("q5_k", 72, 512, false),
                 ("q8_0", 136, 1024, true), ("q4_0", 8200, 256, false), ("f16", 96, 576, false), ("f32", 40, 64, true),
-                ("q4_k", 72, 8192, true),
+                ("q4_k", 72, 8192, true), ("iq4_xs", 2056, 2048, false), ("iq4_xs", 200, 1024, true), ("iq4_nl", 136, 1024, true),
             }
            from t in new[] { 3, 4, 5, 8, 9, 12, 16 }
            select new object[] { c.Fmt, c.N, c.K, c.Dual, t };
