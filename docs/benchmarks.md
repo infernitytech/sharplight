@@ -34747,3 +34747,32 @@ The 11 s clip is at par; on the 29 s clip (~80 tokens, a 368-row encoder window)
 decoder layers make decoding the larger share — a follow-up profiles it. Transcripts: canary-1b-v2 F16 greedy ids equal transformers' on Metal
 (`CanaryGgufParityTests`, encoder within 5.5e-3 of the largest value); every Q8_0 transcript equals transcribe.cpp's except canary-1b-flash on the
 29 s clip ("up guards" for "Up Guards", a near tie; ggml multiplies Q8_0 weights with Q8_0-quantized activations).
+
+## 336. Grouped MoE GEMM on Metal 4 tensor operations (#855): `moe_gemm_cm` multiplies on `matmul2d` — OLMoE-1B-7B Q4_K_M pp512 1501 → 3039 tok/s (llama.cpp tensor API 3237-3447), pp2048 1678 → 3224 (2817-3155) (Apple M6, Metal) (2026-12-03)
+
+Mac mini (Apple M6, Metal 4), `allenai/OLMoE-1B-7B-0924-Instruct-GGUF` q4_k_m (64 experts, top 8, Q4_K / Q6_K experts). Sharplight
+`Sharplight.Cli <gguf> --provider metal --ctx 8192 --kv-type q8_0 --batch N --bench N` (prefill median of 5), `SHARPLIGHT_MOE_TM=0|1`
+interleaved, three rounds; llama.cpp b12774 `llama-bench -fa 1 -ctk q8_0 -ctv q8_0 -p 512,2048 -n 0 -r 3` (two runs, its tensor kernels).
+The machine was shared with other agents' builds: whole runs vary ~10 %.
+
+| prefill tok/s | `MOE_TM=0` (simdgroup matrices) | `MOE_TM=1` (matmul2d) | llama.cpp (tensor API) |
+|---|---:|---:|---:|
+| OLMoE-1B-7B Q4_K_M, 512 | 1471-1502 | 2971-3039 | 3237-3447 |
+| OLMoE-1B-7B Q4_K_M, 2048 | 1551-1678 | 2964-3224 | 2817-3155 |
+
+Decode is unchanged (157-159 tok/s at 512 context; the expert matvecs). Greedy output of a ~300-token prompt is identical with either form.
+
+- **Kernel.** The 8x8 form's double-buffered f16 staging (32-wide K steps, rows of 40 halves) is kept; each step's product is one `matmul2d`
+  executed by all SIMD-groups, its destination cooperative tensor carried in a thread array between steps (as `gemm_sg` `GEMM_TM`, §305). The
+  store scatters each element to its item row by its tile coordinates (no 32 x 32 shared staging), which leaves room for 64 x 128 tiles.
+- **Tiles** (per-kernel GPU time, `SHARPLIGHT_MTL_PROFILE=1`, sum of the 27 listed expert GEMMs' minimums): simdgroup 32 x 128 164 ms at 512
+  rows / 522 ms at 2048; `matmul2d` 32 x 128 on 4 SIMD-groups 64 / 211; 64 x 128 on 8 SIMD-groups 63 / 197 (kept: the routing's usual tile
+  choice, 64 items once experts average more than 24 rows); 64 x 128 on 4 SIMD-groups was slower than 32 x 128 end to end. A single-buffer
+  K loop (load, stage, barrier, product) was even with the double-buffered one within the noise and was not kept.
+- **What is left at 512 rows.** The 48 expert GEMMs take ~115 of 177 ms GPU (~6.9 TFLOPS each); the rest is mostly the unfused routing
+  weight `fused[Mul]` (16 x 0.46 ms) and `fused[Silu,Mul]` (16 x 0.35 ms) — gate and up run as two grouped GEMMs on Metal (the CUDA / Vulkan
+  `gemm_cm2` has the dual form and the epilogues).
+- **Tests on the M6.** `Sharplight.Metal.Tests` `MetalCodeTests` 79 / 0 failed / 2 skipped (new: `TensorOpsExpertGemmMatchesTheSimdgroupMatrixForm`,
+  32- and 64-item tiles, partial expert widths and item tiles); `SHARPLIGHT_TEST_PROVIDER=metal` Sharplight.Vulkan.Tests `MoeTests`, `F16RangeTests`,
+  `QuantFormatTests`, `RowInvarianceTests`, `MatMulTests`, `SplitHalfGemmTests` and the affected-tests smoke classes 1441 / 0 / 108.
+
