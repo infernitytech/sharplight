@@ -88,7 +88,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   The z gate (#1247, benchmarks §370): a weight matmul whose only reader is a reshape read only inside such a norm group (`GemmOutputBf16MinRows`;
   `Bf16NormInputs` matches views of a plane by root, same bytes, dense) stores bf16 where its GEMM can: the CUDA FP8 GEMMs from 65 rows
   (above their decode form) — gemm_fp8_native.cu's single-matrix tiles (`Y16_MIN` / `Y16_ALL`) and, on tensor copies (Blackwell, #1300,
-  benchmarks §385), gemm_fp8_tma.cu's 128-row tiles, stream-K (one store path: the fix-up falls through to the tile epilogue) and the tall
+  benchmarks §386), gemm_fp8_tma.cu's 128-row tiles, stream-K (one store path: the fix-up falls through to the tile epilogue) and the tall
   multi-output form with one threshold per member (`Y16_MIN`, `Y16_MIN_1`, `Y16_MIN_2`; 0 never, 1 every step; `MultiGemmTallPart.Y16Min`,
   `TmaY16Min`), so in the merged [qkv | z] launch z stores bf16 and, under Reduced with a conv reader, qkv too. Both kernels
   store 8-byte words of 4 columns per lane (quad shuffles, in every lane before the per-row test), a 4-byte store per lane made the GEMM slower. Kernels that store

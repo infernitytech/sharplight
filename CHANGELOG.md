@@ -10,6 +10,13 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Gemma 4 KV-shared layers compute only the output rows (#1317, benchmarks §385): the last layers of Gemma 4 (E2B / E4B, and Gemma 3n) read the
+  KV caches of earlier layers and write none, so the token decode graph runs them for the rows whose outputs are read (each run's rows from
+  its first output row: one row per sequence in a prompt pass) instead of every row, as llama.cpp's `prune_shared` does. On every provider;
+  Gemma 4 E4B prefill on the Apple M6 (Metal) 1.6-1.7x (Q4_K_M 1,703 → 2,759 tok/s at 512 tokens, 1,009 → 1,743 at 32K), now 1.2-1.4x of
+  llama.cpp. Sessions and batch decoders fill the new inputs (`InputRole.PrunedRows` and its tables); runtimes that read the hidden states
+  of every row compute every row. `SHARPLIGHT_PRUNE_ROWS=0` builds the graphs without pruning.
+
 Vulkan device code on NVIDIA (#1324, docs/load-times.md): precompiled packages for NVIDIA GPUs store the driver pipeline cache instead of
   VK_KHR_pipeline_binary binaries. NVIDIA's binaries (driver 610) are compressed against a dictionary of the capturing machine's shader disk
   cache — a 2 MiB binary added to every pipeline, which made a Qwen3-0.6B package 397 MiB larger — and every other machine rejected them, so
@@ -71,7 +78,7 @@ Narrow f16 products at prompt sizes on CUDA (#1283, benchmarks §371): products 
   split-K GEMM and its reduction. RTX 4090 at 2,048 rows: [5120 → 96] 34.1 → 27.6 µs, [1024 → 32] 15.1 → 7.2 µs; Qwen3.5-0.8B 2,048-row step
   19.79 → 19.70 ms GPU. `SHARPLIGHT_NATIVE_F16_NARROW=0` turns it off.
 
-bf16 z gate and conv input on Blackwell (#1300, benchmarks §385): the tensor-copy FP8 GEMM (`gemm_fp8_tma.cu`: 128-row tiles, stream-K,
+bf16 z gate and conv input on Blackwell (#1300, benchmarks §386): the tensor-copy FP8 GEMM (`gemm_fp8_tma.cu`: 128-row tiles, stream-K,
   the merged [qkv | z] multi-output launch, one threshold per member) stores the planned outputs of #1247 / #1305 as bf16 too, so the
   gated DeltaNet z gate (and under Reduced the conv's in-projection) no longer stays f32 on Blackwell. RTX 5090, Qwen3.5-0.8B-FP8 2,048-row
   step: 7.43 → 7.37 ms GPU (Reduced 7.38 → 7.27 ms), gated norm 13 → 11.7 µs.

@@ -38441,7 +38441,75 @@ bench/results/s1320/batch.sh 3 0 24 128
 bench/results/s1320/cli.sh 3 128 24 0
 ```
 
-## 385. bf16 z gate on Blackwell (#1300, follow-up of §370 / §374): the tensor-copy FP8 GEMM (`gemm_fp8_tma.cu`) stores bf16 in its 128-row tiles, stream-K and the merged [qkv | z] multi-output launch — Qwen3.5-0.8B-FP8 gated norm at 2,048 rows 12.7-13.3 → 11.6-11.8 µs, step 7.42-7.43 → 7.36-7.37 ms GPU, PPL +0.10 %; under `MatrixPrecision.Reduced` the conv input too: merged in-projection 57.7-58.9 → 54.3-54.6 µs, step 7.37-7.39 → 7.27-7.28 ms (RTX 5090, CUDA) (2026-12-03)
+## 385. Gemma 4's KV-shared layers compute only the output rows (#1317, follow-up of §381): llama.cpp's E4B prompt pass runs 24 of its 42 layers over the prompt rows — the token decode graph now prunes the same way, on every provider — E4B prefill 1.6-1.7x (Q4_K_M 1,703 → 2,759 tok/s at 512, 1,009 → 1,743 at 32K), now 1.17-1.39x of llama.cpp (Apple M6, Metal) (2026-12-03)
+
+§381 left Gemma 4 E4B prefill at 0.72-0.82x of llama.cpp b12774 on the M6, with its big GEMMs already faster than llama.cpp's isolated
+ones (`test-backend-ops perf`): a 2,048-row pass took 1,247 GPU ms against llama.cpp's ~1,052 ms wall.
+
+### 385.1 llama.cpp's own graph, per op
+
+`bench/results/s1317/llama-metal-profile-ops.patch` (on b12774's `ggml-metal-context.m`): with `GGML_METAL_PROFILE_OPS=1` every fusable group
+of nodes runs in a command buffer of its own and prints its GPU time, kind, name and operand shapes (`llama_profile_agg.py` sums the last
+graph by kind). `llama-bench -p 2048 -n 0 -ub 2048 -b 2048 -fa 1` on E4B Q4_K_M: 1,014-1,037 ms per pass, against 1,247 for Sharplight's
+per-launch profile. By kind the gap was not where §381 looked:
+
+| kind (ms per 2,048-row pass) | Sharplight before | llama.cpp |
+|---|---|---|
+| gate / up [2560→10240] (+ GeGLU) | 537 (42 dual launches) | 380 + 45, of which **24** layers at 2,048 rows (7.9 ms each) and 18 at **1 row** |
+| ffn_down [10240→2560] Q4_K + Q6_K | 304 | 331 (24 layers at 2,048 rows: 9.0 / 6.7 ms each) |
+| attention | 75 | 46 (24 at 2,048 rows, 18 single-row) |
+| per-layer-embedding projections (f32) | 77 | 15 |
+| q / attn_out / k / v | 146 | ~112 |
+
+llama.cpp's gemma4 graph (`prune_shared`, src/models/gemma4.cpp) gathers the output rows (`inp_out_ids`, one row in a prompt pass) before the
+first KV-shared layer: E4B's last 18 layers read the KV caches of layers 22 / 23 and write none, so no later token depends on their other rows.
+Its GEMMs are slower than Sharplight's per layer (gate 7.9 against 6.4 ms, ffn_down 9.0 against 7.5 ms); it runs 24 layers' worth of them.
+
+### 385.2 What changed
+
+- `DecoderGraphBuilder.PruneLayer`: the first layer from which every layer reads another layer's KV cache (and the graph exports no layer
+  inputs, keys or draft hidden states, and has no media / lookahead / value-embedding inputs). The token decode graph (`decode`) gathers the
+  hidden rows, the per-layer inputs and the positions (`pruned_positions`) of the new input `InputRole.PrunedRows` (symbol `P`) before that
+  layer; the pruned layers' cached attention takes the offset `pruned_past` (single-sequence form) or, after `MultiSequence.Transform`, the
+  pruned rows / runs tables (`InputRole.PrunedSequenceRows` / `PrunedSequenceRuns`). The output rows then index the pruned rows.
+- The pruned rows are each run's rows from its first output row (a suffix, so the attention kernels see consecutive positions as before: no
+  kernel changes on any provider). `PrunedRowInputs` computes them for `InferenceSession` (the last row) and `MultiSequenceDecoder` (every run
+  of a step: a prompt chunk without logits contributes none, a decode row itself); runtimes that read the hidden states of every row
+  (`CaptureHidden`, `CaptureHiddenStates`) compute every row, and a step padded to a shape bucket rounds the pruned rows up to a 64-row
+  bucket (suffixes started earlier, last run first) so it keeps a bucketed shape. `SHARPLIGHT_PRUNE_ROWS=0` builds the graphs unpruned.
+- `GemmThroughputTests` prints each launch's fastest GPU time with `SHARPLIGHT_MTL_PROFILE=1` (the wall-clock number includes the output copy)
+  and has E4B's attn_out shape and an f16 [2560→10240] case: our gate / up kernel runs at 18.3 TFLOPS with f16 weights too, so
+  dequantization was not its limit.
+
+### 385.3 Results
+
+`bench/results/s1317/vs_llama.sh` (§381's `ctx.sh` protocol interleaved with `llama-bench -fa 1 -b / -ub 2048`, mean of 3), Apple M6 16 GB,
+quiet machine (load average < 2), tok/s:
+
+| file | Sharplight §381 pp512 / 4K / 16K / 32K | now | llama.cpp b12774 | now / llama.cpp |
+|---|---|---|---|---|
+| unsloth gemma-4-E4B-it Q4_K_M | 1,703 / 1,580 / 1,208 / 1,009 | 2,759 / 2,680 / 2,083 / 1,743 | 2,257 / 1,926 / 1,689 / 1,318 | 1.22 / 1.39 / 1.23 / 1.32 |
+| unsloth gemma-4-E4B-it Q8_0 | 1,745 / 1,583 / 1,272 / 1,027 | 2,727 / 2,672 / 2,126 / 1,740 | 2,279 / 2,044 / 1,818 / 1,453 | 1.20 / 1.31 / 1.17 / 1.20 |
+
+Decode is unchanged (Q4_K_M 42.1 / 40.7 / 36.6 / 32.1 tok/s at the four depths; Q8_0 26.9 / 26.5 / 24.8 / 22.9). Rotated A/B under load
+(load average ~17): `SHARPLIGHT_PRUNE_ROWS=0` 1,446 / 1,371 at pp512 and 1,124 / 1,168 at pp4096 against 2,748 / 2,243 and 2,288 / 1,965
+pruned; decode 39.4 / 39.0 against 41.1 / 38.5. The 2,048-row pass's GPU time (`s1310/profile.sh`): 1,247 → 868 ms.
+
+Correctness: last-token logits of §381's 1,700-word prompt (`s1310/logits.sh`, one 2,048-row pass) against `SHARPLIGHT_PRUNE_ROWS=0`: RMS
+difference 0.0033 (relative 0.0003), max 0.018, same top 5 (the pruned layers' single row takes the matvec instead of the GEMM).
+`PrunedRowsTests` (Families): a tiny Gemma 4 with its last two layers KV-shared gives the unpruned graph's logits in sessions of several passes
+past the sliding window and its greedy tokens in batched steps mixing prompt chunks and decode rows, on the CPU and Metal; an offset
+mutation of the pruned tables fails all four cases.
+
+### 385.4 What is left
+
+- The multimodal graph (`decode_multimodal`, which serving uses for every prompt when a projector is loaded) is not pruned: its lookahead
+  and media inputs are per row (follow-up issue).
+- The per-layer-embedding projections (f32 weights, 52 of the 868 ms; llama.cpp 15) are #1318.
+- With 24 full layers left, per kind Sharplight is at or ahead of llama.cpp except those projections; attention at 16K / 32K is no longer
+  behind (1.23 / 1.32x whole-pass).
+
+## 386. bf16 z gate on Blackwell (#1300, follow-up of §370 / §374): the tensor-copy FP8 GEMM (`gemm_fp8_tma.cu`) stores bf16 in its 128-row tiles, stream-K and the merged [qkv | z] multi-output launch — Qwen3.5-0.8B-FP8 gated norm at 2,048 rows 12.7-13.3 → 11.6-11.8 µs, step 7.42-7.43 → 7.36-7.37 ms GPU, PPL +0.10 %; under `MatrixPrecision.Reduced` the conv input too: merged in-projection 57.7-58.9 → 54.3-54.6 µs, step 7.37-7.39 → 7.27-7.28 ms (RTX 5090, CUDA) (2026-12-03)
 
 §370 (z gate) and §374 (conv input under Reduced) plan a bf16 plane for a weight matmul's output, but only Ada's single-matrix
 `gemm_fp8_native.cu` tiles stored one, so on tensor copies (Blackwell) the plan was not made. There every prompt-sized batch of a gated

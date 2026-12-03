@@ -32,10 +32,18 @@ namespace Sharplight.Llm;
 /// overriding <see cref="Serving.EngineOptions.KvAdmission"/>.</item>
 /// <item><c>SHARPLIGHT_FP8_BLOCK_SCALED=1|0</c>: the block-scaled FP8 mode on (where the device has it) or off for every load of the
 /// process, overriding <see cref="Tasks.TaskLoadOptions.DisabledFeatures"/> for <see cref="DeviceFeatures.BlockScaledFp8"/>.</item>
+/// <item><c>SHARPLIGHT_PRUNE_ROWS=0</c>: token decode graphs compute every row in all layers, also in the last layers that write no state
+/// (Gemma 4's KV-shared layers; by default they compute only the output rows, #1317). Read whenever a model's graphs are built.</item>
 /// </list>
 /// </summary>
 internal static class DiagnosticSwitches
 {
+    /// <summary>
+    /// False when the decode graphs must not prune rows in layers that write no state (<c>SHARPLIGHT_PRUNE_ROWS=0</c>, #1317); peeked at every graph
+    /// build, not recorded as read, so tests can build a reference without pruning (<see cref="FeatureToggles.Set"/>) next to pruned models.
+    /// </summary>
+    public static bool PruneRows => FeatureToggles.ParseBool(FeatureToggles.Peek("SHARPLIGHT_PRUNE_ROWS")) is not false;
+
     /// <summary>The device reserve forced for the process in bytes, or null (<c>SHARPLIGHT_DEVICE_RESERVE_MIB</c>).</summary>
     public static long? DeviceReserve { get; } = FeatureToggles.ReadLong("SHARPLIGHT_DEVICE_RESERVE_MIB") is { } mib && mib >= 0 ? mib << 20 : null;
 
