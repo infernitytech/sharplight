@@ -59,7 +59,7 @@ namespace Sharplight.Architectures;
 /// <see cref="Qwen35Multimodal"/>.</item>
 /// </list>
 /// </remarks>
-public sealed class Qwen35Adapter : IModelAdapter
+internal sealed class Qwen35Adapter : IModelAdapter
 {
     private const string MtpPrefix = "mtp.";
     private static readonly IMlpActivation s_silu = MlpActivations.Create("silu");

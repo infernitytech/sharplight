@@ -2,7 +2,7 @@ using Sharplight.Graph;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>Slang expression of an elementwise node applied to operand expressions.</summary>
     private static string OpExpr(Node node, string[] args)

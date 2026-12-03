@@ -316,7 +316,7 @@ public static class WellKnown
     /// <summary>Whether attention of the packed-sequence graphs is causal (decoder-based embedders) (bool).</summary>
     public const string CausalAttention = "causal_attention";
     /// <summary>Label count of <see cref="ClassifyGraph"/> (int; the vocabulary size for decoders).</summary>
-    public const string ClassifierLabels = "classifier_labels";
+    public const string ClassifierLabelCount = "classifier_labels";
 
     /// <summary>
     /// Encoder pass of an encoder-decoder model (T5, BART): input token ids [T] (the whole source sequence, bidirectional attention)

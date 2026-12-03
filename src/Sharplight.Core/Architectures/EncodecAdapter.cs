@@ -17,7 +17,7 @@ namespace Sharplight.Architectures;
 /// convolutions (residual units: <c>.block.1</c>, <c>.block.3</c>, <c>.shortcut</c>; weight normalization folded), <c>.lstm.weight_ih_l{k}</c>, <c>.lstm.weight_hh_l{k}</c> and
 /// <c>.lstm.bias_l{k}</c> (the two biases summed) for the bottleneck, and <c>quantizer.layers.{q}.codebook.embed</c> [size, dim].
 /// </remarks>
-public sealed class EncodecAdapter : IModelAdapter
+internal sealed class EncodecAdapter : IModelAdapter
 {
     /// <summary>The largest number of frames one graph run covers (longer audio runs in segments).</summary>
     public const int MaxFrames = 1500;

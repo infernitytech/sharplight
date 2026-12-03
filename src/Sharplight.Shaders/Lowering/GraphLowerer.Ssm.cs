@@ -4,7 +4,7 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// Support check of the Mamba-2 scan: f32 inputs and an f32, f16 or bf16 state (anything else is partitioned to the CPU provider).

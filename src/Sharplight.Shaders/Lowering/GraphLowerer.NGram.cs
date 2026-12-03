@@ -4,7 +4,7 @@ using Sharplight.Graph;
 namespace Sharplight.Shaders.Lowering;
 
 /// <summary>Lowering of the hashed n-gram row ids (NGramHash): one thread per (token, head), constants baked into the kernel.</summary>
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     private void LowerNGramHash(Node n)
     {

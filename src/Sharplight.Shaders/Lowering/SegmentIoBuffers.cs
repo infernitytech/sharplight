@@ -3,7 +3,7 @@ using Sharplight.Runtime;
 namespace Sharplight.Shaders.Lowering;
 
 /// <summary>The input and output buffers of a compiled segment that live in the memory of its graph's <see cref="SegmentIoPlan"/>.</summary>
-public static class SegmentIoBuffers
+internal static class SegmentIoBuffers
 {
     /// <summary>
     /// The buffers of <paramref name="program"/> that hold exactly one boundary value the plan gives a place, with their offsets in the

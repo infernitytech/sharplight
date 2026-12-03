@@ -11,7 +11,7 @@ namespace Sharplight.Shaders.Lowering;
 /// share x between four concatenations per refinement step; computing the parts in place (<see cref="PlanConcatSlices(List{LoweringUnit})"/>)
 /// can serve only one of them, the others copied x (8 MB) each.
 /// </summary>
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// A concatenation that its conv readers read from its parts: two, or (#567) more when every reader is a scaled conv_cl

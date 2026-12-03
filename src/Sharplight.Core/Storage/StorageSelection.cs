@@ -4,7 +4,7 @@ namespace Sharplight.Storage;
 /// Records the storage mode for the next start: the portable marker next to the package, or the pointer file in the system
 /// configuration folder (see <see cref="StorageLayout.Resolve"/>). Moving existing files is <see cref="StorageMigration"/>'s job.
 /// </summary>
-public static class StorageSelection
+internal static class StorageSelection
 {
     /// <summary>Makes <paramref name="mode"/> the storage of the package <paramref name="current"/> belongs to.</summary>
     /// <param name="current">The layout in effect (gives the package folder and the pointer file).</param>

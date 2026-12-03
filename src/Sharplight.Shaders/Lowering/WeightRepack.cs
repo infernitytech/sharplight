@@ -1,7 +1,7 @@
 namespace Sharplight.Shaders.Lowering;
 
 /// <summary>Device-friendly weight layouts the lowering may choose (same byte size as the source format).</summary>
-public enum WeightRepack
+internal enum WeightRepack
 {
     /// <summary>No repacking: the weight is used in its stored layout.</summary>
     None,

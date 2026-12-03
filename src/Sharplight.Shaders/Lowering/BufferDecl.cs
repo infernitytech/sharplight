@@ -3,7 +3,7 @@ using Sharplight.Models;
 namespace Sharplight.Shaders.Lowering;
 
 /// <summary>A logical buffer of a <see cref="KernelProgram"/>. Backends map it to device memory.</summary>
-public sealed class BufferDecl
+internal sealed class BufferDecl
 {
     /// <summary>Index of the buffer in <see cref="KernelProgram.Buffers"/>.</summary>
     public required int Id { get; init; }

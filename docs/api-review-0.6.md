@@ -448,6 +448,21 @@ Mechanical `internal` (with `InternalsVisibleTo` where needed), ~1,500 public me
 - `CanonicalKeys.ClassifierLabels` (`"classifier.labels"`) vs `WellKnown.ClassifierLabels` (`"classifier_labels"`): two different keys
   with the same member name.
 
+Done in #1096 (migration.md "Core internals sweep"). Decisions: the architecture types are internal and `AddBuiltinArchitectures` stays
+the entry point; no architecture-id constants type was needed (the importers outside Core's IVT use their own literals and name the
+adapters only in doc comments). `GraphOptimizer` keeps `Default`, `Id`, `Optimize`, `IsOptimized` and `PrepareForLoad`. `ChatTemplate` has one
+public constructor `(source, bosToken, eosToken)`. Profiling goes through `IProfiledSegment` (Core, `Sharplight.Runtime`: `Profile`,
+`LastGpuMs`, `ProfileData`, `ResetProfile`, `ProfileReport`, `Stats`, `Schedule`), so the three provider segments are internal; CUDA
+segment failures reach callers as `DeviceExecutionException` with the internal `CudaException` inside. `StorageEnvironment.GetVariable` /
+`CanWrite` keep public getters (Studio reads them) with internal `init`. `CompileOptions.SharedWeights` / `SegmentIo`,
+`LlmModel.SharedWeights`, `TaskModel.SharedWeights`, `IWeightSource.TryGetEncodedFileRange` and `WeightInfo.Codebook` became internal with the
+types they expose. `WellKnown.ClassifierLabels` → `ClassifierLabelCount` (the key string is unchanged). Studio parses LoRA roles itself
+(`LoraRoles`) instead of `WeightPatches`. IVT added: Core → Import.PyTorch, the speech importers Chatterbox / CosyVoice / F5Tts / Xtts (mel
+filter banks), ConvBench / VideoEnhancementBench and the test suites that needed it; Shaders → Native, `sharplight-convert`, Cuda.Tests,
+Families.Tests (Metal already had Core's IVT). Left public on purpose: `StoredArtifactSet`, `DeviceCodeStorage` and `OfflineCodeSets` appear
+in `IArtifactSetStore` / `IExecutionProvider.StoreDeviceCodeAsync` / `IOfflineDeviceCodeCompiler`, which Hosting's `ModelPrecompilation` calls
+(#1094 kept them public).
+
 ## Environment variables
 
 About 440 distinct `SHARPLIGHT_*` names are read in `src/` (Shaders ~290, Core ~60, Cpu ~40, Distributed ~19 — mostly the toggle

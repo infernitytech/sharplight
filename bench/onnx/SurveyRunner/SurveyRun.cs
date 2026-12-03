@@ -286,13 +286,7 @@ internal sealed class SurveyRun
 
     private void Profile(CompiledModel compiled, RunParameters run)
     {
-        foreach (var segment in compiled.Segments.OfType<VulkanSegment>())
-        {
-            segment.Profile = true;
-            segment.ResetProfile();
-        }
-
-        foreach (var segment in compiled.Segments.OfType<CudaSegment>())
+        foreach (var segment in compiled.Segments.OfType<IProfiledSegment>())
         {
             segment.Profile = true;
             segment.ResetProfile();
@@ -303,7 +297,6 @@ internal sealed class SurveyRun
             compiled.Run(run);
         }
 
-        _result["profile"] = string.Join("\n", compiled.Segments.OfType<VulkanSegment>().Select(segment => segment.ProfileReport(12))
-            .Concat(compiled.Segments.OfType<CudaSegment>().Select(segment => segment.ProfileReport(12))));
+        _result["profile"] = string.Join("\n", compiled.Segments.OfType<IProfiledSegment>().Select(segment => segment.ProfileReport(12)));
     }
 }

@@ -16,7 +16,7 @@ namespace Sharplight.Architectures;
 /// Weights keep the names of the reference implementation: <c>conv_first</c>, <c>body.{i}.rdb{1,2,3}.conv{1..5}</c>, <c>conv_body</c>, <c>conv_up1</c>,
 /// <c>conv_up2</c>, <c>conv_hr</c>, <c>conv_last</c> (each <c>.weight</c> [O, I, 3, 3] and <c>.bias</c>).
 /// </remarks>
-public sealed class RrdbNetAdapter : IModelAdapter
+internal sealed class RrdbNetAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "rrdbnet";

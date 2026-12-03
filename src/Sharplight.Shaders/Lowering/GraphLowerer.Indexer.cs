@@ -4,7 +4,7 @@ using Sharplight.Tensors;
 namespace Sharplight.Shaders.Lowering;
 
 /// <summary>Lightning-indexer key selection (IndexerTopK, kernels in indexer.slang) and the NVFP4 rounding of sparse-attention keys (RoundNvfp4).</summary>
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>Threads per workgroup of the indexer kernels (one key position per thread when scoring; the radix selection needs 256).</summary>
     private const int IndexerWorkgroup = 256;

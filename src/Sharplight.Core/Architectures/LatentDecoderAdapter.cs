@@ -99,7 +99,7 @@ namespace Sharplight.Architectures;
 /// rank-3 <c>mlp.experts.{gate,up,down}.weight</c> [E, N, K] and optional shared experts <c>mlp.shared.{gate,up,down}.weight</c>
 /// (one MLP every token passes through, added to the routed sum).
 /// </remarks>
-public sealed class LatentDecoderAdapter : IModelAdapter
+internal sealed class LatentDecoderAdapter : IModelAdapter
 {
     /// <inheritdoc/>
     public string Name => "Decoder-only transformer with multi-head latent attention";

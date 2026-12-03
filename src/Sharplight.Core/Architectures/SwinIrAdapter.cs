@@ -18,7 +18,7 @@ namespace Sharplight.Architectures;
 /// <c>layers.{i}.conv</c>, <c>norm</c>, <c>conv_after_body</c>, <c>conv_before_upsample.0</c>, <c>upsample.{0,2,..}</c> or <c>conv_up1</c>, <c>conv_up2</c>, <c>conv_hr</c>, <c>conv_last</c>).
 /// The relative position index and the shift masks are rebuilt for the graph's size.
 /// </remarks>
-public sealed class SwinIrAdapter : IModelAdapter
+internal sealed class SwinIrAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "swinir";
