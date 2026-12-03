@@ -1113,6 +1113,29 @@ internal sealed unsafe class MetalDevice : IComputeDevice, IMappedWeightPrefetch
         return started.Count == 0 ? null : new EarlyPrefaults(this, started);
     }
 
+    /// <summary>
+    /// Unlocks the pages of <paramref name="ranges"/> (the mapped sources of weights a segment copies) that the early prefaults of their
+    /// mappings still hold (#1307); waits for those prefaults' reads first, so that they lock nothing there afterwards. Returns the bytes
+    /// unlocked.
+    /// </summary>
+    /// <param name="ranges">The sources' first bytes and sizes, by mapping.</param>
+    internal long UnlockEarlyPrefaults(IReadOnlyDictionary<nint, List<(nint Start, long Bytes)>> ranges)
+    {
+        var prefaults = new List<(MappedFileEarlyPrefault Prefault, List<(nint Start, long Bytes)> Ranges)>();
+        lock (_mappings)
+        {
+            foreach (var (mappingBase, mappingRanges) in ranges)
+            {
+                if (_earlyPrefaults.TryGetValue(mappingBase, out var prefault))
+                {
+                    prefaults.Add((prefault, mappingRanges));
+                }
+            }
+        }
+
+        return prefaults.Sum(p => p.Prefault.UnlockInside(p.Ranges));
+    }
+
     /// <summary>Stops <paramref name="prefaults"/> and forgets those no wrap awaited.</summary>
     private void StopEarlyPrefaults(List<MappedFileEarlyPrefault> prefaults)
     {

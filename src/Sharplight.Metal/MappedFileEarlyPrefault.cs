@@ -14,8 +14,9 @@ namespace Sharplight.Metal;
 /// Locking (#1052): which ranges Metal wraps is only known after lowering, so the early prefault locks every weight of the device's segments
 /// in the mapping (<see cref="LockRanges"/>) as it reads them, and the wrap takes the locks over (<see cref="TakeLocks"/>): the segment
 /// unlocks them once its residency set is committed, as it does its own. Locking afterwards in the wrap's prefault cost 150-190 ms for the
-/// 4.9 GB Llama-3.1-8B package on the Mac mini, most of what the early start gained. Weights that end up copied (repacked) stay locked
-/// only until then.
+/// 4.9 GB Llama-3.1-8B package on the Mac mini, most of what the early start gained. The sources of weights that end up copied (repacked)
+/// are unlocked before the segment commits its residency set (#1307, <see cref="UnlockInside"/>): held while the copies were wired, they
+/// wired a Q8_0 model twice.
 /// </remarks>
 internal sealed unsafe class MappedFileEarlyPrefault
 {
@@ -117,6 +118,17 @@ internal sealed unsafe class MappedFileEarlyPrefault
             _locked.Clear();
             return true;
         }
+    }
+
+    /// <summary>
+    /// Waits for the reads and unlocks the pages of <paramref name="ranges"/> this prefault locked (#1307, the sources of copied weights,
+    /// <see cref="MappedFilePrefault.UnlockInside"/>); returns the bytes unlocked.
+    /// </summary>
+    /// <param name="ranges">The ranges to unlock.</param>
+    public long UnlockInside(IReadOnlyCollection<(nint Start, long Bytes)> ranges)
+    {
+        _ = Wait();
+        return MappedFilePrefault.UnlockInside(_locked, ranges, Environment.SystemPageSize);
     }
 
     /// <summary>
