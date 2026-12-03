@@ -93,8 +93,11 @@ internal sealed class SharplightRequestPipeline(IServiceProvider services, Sharp
             InputTokens = feature?.InputTokens ?? 0,
             CachedInputTokens = feature?.CachedInputTokens ?? 0,
             OutputTokens = feature?.OutputTokens ?? 0,
+            InputAudioSeconds = feature?.InputAudio.TotalSeconds ?? 0,
+            OutputAudioSeconds = feature?.OutputAudio.TotalSeconds ?? 0,
             Streaming = feature?.Streaming ?? false,
-            StatusCode = http.Response.StatusCode,
+            // An accepted WebSocket answers 101 over HTTP/1.1 and 200 over HTTP/2 (RFC 8441): both are the session's success.
+            StatusCode = http.Response.StatusCode == StatusCodes.Status101SwitchingProtocols ? StatusCodes.Status200OK : http.Response.StatusCode,
             Duration = elapsed,
             TimeToFirstToken = feature?.TimeToFirstToken,
         };

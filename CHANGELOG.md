@@ -10,6 +10,11 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Speech usage (#1038, docs/serving-multitenant.md "Usage and metrics"): `SharplightUsage.InputAudioSeconds` / `OutputAudioSeconds` report the audio of
+  speech requests (transcriptions and translations: the upload; `/v1/audio/speech` and spoken chat answers: the generated speech; conversations: the
+  recording in and the reply out; the live transcription / conversation WebSockets when the socket ends), also as the `sharplight.server.audio` counter.
+  An accepted WebSocket reports status 200 instead of the HTTP/1.1 upgrade's 101.
+
 GLiNER batching (#1015, docs/model-support.md section 44): `IEntityExtractor.ExtractAsync` packs the word windows of all texts into shared
   passes of `extract_entities` (the BiLSTM runs per packed sequence; the `Lstm` op takes optional sequence spans on CPU and GPUs); ~4x the texts/s
   of one window per pass for short texts on a CPU. `WellKnown.EntitySpanSymbol` is replaced by `EntityGroupSymbol` / `EntityGroupRows`.

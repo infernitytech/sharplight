@@ -61,7 +61,10 @@ internal static class LiveTranscriptionApi
             SharplightRequestFeature.Of(http)?.MarkStreaming();
             string? protocol = http.WebSockets.WebSocketRequestedProtocols.Contains(AudioConversationApi.Subprotocol) ? AudioConversationApi.Subprotocol : null;
             using var socket = await http.WebSockets.AcceptWebSocketAsync(protocol);
-            var session = new LiveSession(socket, recognizer, settings, inputFormat, rate, models.MaxLiveTranscriptionDuration, http.RequestAborted);
+            var session = new LiveSession(socket, recognizer, settings, inputFormat, rate, models.MaxLiveTranscriptionDuration, http.RequestAborted)
+            {
+                Usage = SharplightRequestFeature.Of(http),
+            };
             var description = settings.Describe();
             description["model"] = SharplightRequestFeature.Of(http)?.Model ?? Get("model") ?? recognizer.Metadata.ModelName;
             description["sample_rate"] = recognizer.SampleRate;
