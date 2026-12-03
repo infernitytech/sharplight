@@ -41,14 +41,17 @@ dotnet add package Sharplight --prerelease
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Llm;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 
 var services = new ServiceCollection()
     .AddSharplight()
-    .AddTextGenerator((o, sp) =>
+    .AddTextGenerator(o => o.ModelPath = "Qwen3-0.6B-Q8_0.gguf");   // a GGUF file, a Hugging Face folder or a .slm package
+// Load options that need other services (here: a device of the first available provider, Vulkan when a GPU is present,
+// otherwise the CPU) are configured through the options builder of the registration.
+services.AddOptions<TaskLoadOptions>(TaskLoadOptions.NameFor<ITextGenerator>())
+    .Configure<ExecutionProviderCatalog>((o, providers) =>
     {
-        // The first available provider: Vulkan when a GPU is present, otherwise the CPU.
-        var provider = sp.GetRequiredService<ExecutionProviderCatalog>().Discover().First(d => d.Availability.IsAvailable).Provider;
-        o.ModelPath = "Qwen3-0.6B-Q8_0.gguf";          // a GGUF file, a Hugging Face folder or a .slm package
+        var provider = providers.Discover().First(d => d.Availability.IsAvailable).Provider;
         o.Devices = [new DeviceSlot { Device = provider.OpenDevice(provider.GetDevices()[0]) }];
     });
 await using var container = services.BuildServiceProvider();

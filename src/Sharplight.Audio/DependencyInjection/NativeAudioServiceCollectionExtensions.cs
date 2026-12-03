@@ -13,7 +13,7 @@ public static class NativeAudioServiceCollectionExtensions
         /// Adds <see cref="IAudioDecoder"/> (WAV, FLAC, MP3, Ogg Vorbis, Ogg Opus), <see cref="IAudioEncoder"/> (WAV, Ogg Opus) and
         /// <see cref="IAudioDeviceProvider"/> (playback and capture) over the native library. When the native library cannot be loaded on
         /// this platform, the decoder and encoder fall back to the built-in WAV implementations and the device provider reports
-        /// <see cref="IAudioDeviceProvider.IsAvailable"/> false. Replaces the services of <c>AddWavAudio()</c>; idempotent.
+        /// <see cref="IAudioDeviceProvider.IsAvailable"/> false. Replaces the services of <c>AddWavAudioCodecs()</c>; idempotent.
         /// </summary>
         /// <param name="configure">Optional settings of the device provider.</param>
         /// <returns>The service collection.</returns>
@@ -26,7 +26,7 @@ public static class NativeAudioServiceCollectionExtensions
                 services.Configure(configure);
             }
 
-            services.AddWavAudio();
+            services.AddWavAudioCodecs();
             if (!services.Any(d => d.ServiceType == typeof(NativeAudioRegistration)))
             {
                 services.TryAddSingleton<NativeAudioRegistration>();

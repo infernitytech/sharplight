@@ -68,10 +68,10 @@ if (llm is not null)
 {
     var services = new ServiceCollection()
         .AddCpuProvider()
-        .AddBuiltinArchitectures()
+        .AddSharplightArchitectures()
         .AddGgufImporter()
         .AddSharplightTasks()
-        .AddTextGenerator((o, sp) =>
+        .AddTextGenerator(o =>
         {
             o.ModelPath = llm;
             o.Devices = [new DeviceSlot { Device = cpu.OpenDevice(info) }];
