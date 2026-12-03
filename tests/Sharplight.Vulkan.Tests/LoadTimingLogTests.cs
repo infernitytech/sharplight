@@ -20,7 +20,18 @@ public sealed class LoadTimingLogTests
         using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
         {
             Devices = [new DeviceSlot { Device = Gpu.Device! }],
-            Compile = new CompileOptions { MaxTokens = 4, ContextLength = 4, TimingLog = line => { lock (lines) { lines.Add(line); } } },
+            Compile = new CompileOptions
+            {
+                MaxTokens = 4,
+                ContextLength = 4,
+                TimingLog = line =>
+                {
+                    lock (lines)
+                    {
+                        lines.Add(line);
+                    }
+                },
+            },
         });
 
         Assert.Contains(lines, l => l.StartsWith("[load] lower segment", StringComparison.Ordinal));
