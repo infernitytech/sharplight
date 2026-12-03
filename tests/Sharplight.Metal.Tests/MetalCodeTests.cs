@@ -547,6 +547,61 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>
+    /// Cached attention with a lookahead input (#1258, the multimodal decode graph of Gemma 3 / 4, which a loaded projector serves every request
+    /// with): passes without rows that look ahead (text prompts) take the same kernels as the attention without the input, <c>fm</c> included.
+    /// Before, the plain passes kept the lookahead in their plan, which ruled out <c>fm</c>: every text prompt ran the per-(head, query) kernel
+    /// in the sliding-window layers (Gemma 4 12B on the M6: 3.0 → 5.2 s per 1,422-row prompt step).
+    /// </summary>
+    [Theory]
+    [InlineData(256, "q8_0", false)]
+    [InlineData(256, "f16", true)]
+    [InlineData(512, "q8_0", true)]
+    public async Task LookaheadAttentionKeepsThePlainFlashKernelsForTextPasses(int headSize, string cacheType, bool tensorOps)
+    {
+        var plain = await FlashSources(lookahead: false);
+        var look = await FlashSources(lookahead: true);
+        Assert.NotEmpty(plain);
+        Assert.Subset(look, plain);
+
+        async Task<HashSet<string>> FlashSources(bool lookahead)
+        {
+            var provider = new MetalProvider();
+            var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix: true, tensorOps), (device, artifacts, _) =>
+            {
+                var tg = new TG("metal-lookahead-attention");
+                var q = tg.InF("q", TG.T, 8, headSize);
+                var k = tg.InF("k", TG.T, 4, headSize);
+                var v = tg.InF("v", TG.T, 4, headSize);
+                var kc = tg.State("kc", DataType.Get(cacheType), StateKind.KeyCache, Dim.Sym("ctx"), 4, headSize);
+                var vc = tg.State("vc", DataType.Get(cacheType), StateKind.ValueCache, Dim.Sym("ctx"), 4, headSize);
+                tg.B.CacheWrite(kc, k);
+                tg.B.CacheWrite(vc, v);
+                tg.B.RuntimeScalar("n_past");
+                var attrs = new List<(string, object)> { ("scale", 1f / MathF.Sqrt(headSize)), ("offset", "n_past"), ("window", 1024) };
+                Value[] inputs = [q, kc, vc];
+                if (lookahead)
+                {
+                    attrs.Add(("lookahead", true));
+                    inputs = [q, kc, vc, tg.B.Input("look", InputRole.AttentionLookahead, DataType.I32, new Shape(Dim.Sym(WellKnown.LookaheadSymbol)))];
+                }
+
+                tg.B.Output("o", tg.B.Emit1("CachedAttention", inputs, Attributes.From([.. attrs])));
+                using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+                {
+                    Devices = [new DeviceSlot { Device = device }],
+                    Compile = new CompileOptions { MaxTokens = 512, ContextLength = 4096, CacheFor = artifacts.For },
+                    DeviceReserveBytes = 0,
+                });
+            }), TestContext.Current.CancellationToken);
+
+            return portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal))
+                .Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span))
+                .Where(source => source.Contains("thread_elements", StringComparison.Ordinal) || source.Contains("sl_fmt_pv(", StringComparison.Ordinal))
+                .ToHashSet(StringComparer.Ordinal);
+        }
+    }
+
+    /// <summary>
     /// K-quant matmuls on Metal (#816): single rows take the f32 matvec like Q8_0's (exact single-row activations), so row-invariant
     /// (speculative verification) rows of 4-8-row steps leave the integer-dot matvec, which Apple's compiler makes 10-30x slower from 4
     /// columns. Plain compiles keep 2-row steps on it (one <c>mmvq</c> bucket); <c>ExactSingleRowActivations = false</c> brings back

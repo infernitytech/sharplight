@@ -30,7 +30,7 @@ Whatever the exit code, one ::notice (title "xunit-trace NAME") gives the order 
 and device losses, and neither the tail nor the failures annotation, which lists failures by class, showed what failed first or the
 driver's text after the error line): the first failed tests with their first message line and the minute they failed, the first
 line of each kind of driver error ("[mvk-error] ...", "VK_ERROR_...") with the lines printed after it, and the test process's
-resident memory (peak, every 10 minutes with macOS's used swap, at the first failure and the first driver error; `ps`).
+resident memory (with its child processes, so the test host under `dotnet run` counts; peak, every 10 minutes with macOS's used swap, at the first failure and the first driver error; `ps`).
 
 Metal's "[mtl] fallback N, segment S: ... pipeline of KERNEL:ENTRY ..." lines (MetalDevice.Compile: a pipeline Metal would not build,
 the segment compiled again on the portable SIMT kernels, so every test still passes) are repeated as one ::warning (title
@@ -87,12 +87,38 @@ def describe(code):
 
 
 def rss_kb(pid):
-    """Resident memory of the process in KB, or None (exited, no ps)."""
+    """Resident memory in KB of the process and all its descendants, or None (exited, no ps).
+
+    The command is often a wrapper (`dotnet run`, `systemd-run --scope`) whose test host is a child process: sampling only the
+    wrapper's own RSS reported 0.17 GB for a test host that was OOM-killed at 35 GB (#1285).
+    """
     try:
-        out = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True, timeout=10).stdout.strip()
-        return int(out) if out else None
-    except (OSError, ValueError, subprocess.SubprocessError):
+        out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,rss="], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
         return None
+    children = collections.defaultdict(list)
+    rss = {}
+    for row in out.splitlines():
+        fields = row.split()
+        if len(fields) != 3:
+            continue
+        try:
+            child, parent, kb = int(fields[0]), int(fields[1]), int(fields[2])
+        except ValueError:
+            continue
+        rss[child] = kb
+        children[parent].append(child)
+    if pid not in rss:
+        return None
+    total, pending, seen = 0, [pid], set()
+    while pending:
+        current = pending.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        total += rss.get(current, 0)
+        pending.extend(children.get(current, ()))
+    return total
 
 
 def swap_used():

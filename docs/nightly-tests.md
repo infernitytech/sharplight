@@ -145,7 +145,9 @@ Where it runs:
   | Serving | 1.0 | Import.HuggingFace | 0.3 | AudioModels | 0.0 |
 
   - Its failures are on the board, grouped by cause: #1285 (Embeddings.Tests on Vulkan climbs to ~49 GB RSS / ~20 GB VRAM within a
-    minute and is OOM-killed, also when run alone, so the suite has no baseline yet), #1286 (device memory builds up within Speech /
+    minute and is OOM-killed, also when run alone, so the suite has no baseline yet;
+    fixed by #1285: the test classes' unbounded model caches became one LRU of 2 models per device, `LoadedModels.cs`; alone on the
+    RTX PRO 6000 peak RSS 39 → 20.6 GB, VRAM 24.8 → 18.5 GB, 336 → 185 s), #1286 (device memory builds up within Speech /
     Vision: GigaAM-Multilingual-v2 ×3, Gemma4_26b gpu and tiny-random-gemma3-vl run out of VRAM in the suite but pass alone), #1287
     (PagedAttention ManySequencesLongContextsDecode f8e4m3_b32, deterministic), and the existing #1190 (FewRowSiblingProjections q8_0
     T=5 / T=8).
@@ -172,12 +174,43 @@ script and files the drafts with `create_issue`.
 - **Session steps** (the issue body): `python3 tools/nightly/run.py --class <class> --upload --state-store`, then
   `create_issue` for each draft in the printed `new-failures.json` (each draft carries `title`, `body`, `priority`, `labels` and
   `requires`; skip tests that already have an open issue), `report.md` as a comment, no commits, `complete_work`.
+- **GPU pinning (#1288):** the board hands the session its GPU through `CUDA_VISIBLE_DEVICES`, which Vulkan ignores (the tests
+  default to the first discrete Vulkan device, `tests/Shared/TestGpu.cs`). For `cuda` and `vulkan`, when `SHARPLIGHT_VK_DEVICES` is
+  unset and `CUDA_VISIBLE_DEVICES` lists GPUs, run.py maps each of them (index or `GPU-<uuid>`) to its Vulkan enumeration index by UUID
+  (`nvidia-smi --query-gpu=index,uuid`, `vulkaninfo --summary` `deviceUUID`) and sets `SHARPLIGHT_VK_DEVICES` for every suite and
+  bisect probe. The mapping is the first line of the output, run.log and report.md; "WARNING: Vulkan devices NOT pinned" means it
+  failed (no vulkaninfo, unknown GPU): set `SHARPLIGHT_VK_DEVICES` by hand. A value set by the caller is kept. The pin is left out of
+  the drafts' reproduce commands (another machine picks its own GPU).
+- **Work folder:** `--workdir`, else `$SHARPLIGHT_SCRATCH/nightly/<class>` (`/tmp/sharplight/nightly/<class>`), holds the worktree, the
+  builds and the runs. run.py warns (stderr, run.log, report.md) when it lies on a tmpfs; on fedora-ws `/tmp` is a small tmpfs, so
+  the session sets `SHARPLIGHT_SCRATCH` to a disk-backed folder (the issue bodies say so).
 - **Baseline per host:** `--state-store` keeps `state.json` in the artifact store as `nightly/state/<class>-<host>.json`. It is
   fetched before the run and put back after it, because an agent session's work folder (`$SHARPLIGHT_SCRATCH`, else `/tmp/sharplight`)
   may not survive until the class next lands on that host. The baseline is per host, not per class, because the GPUs differ (an
   sm_89-only failure such as #1230 must not flip between "new" and "fixed" as the issue moves between machines). A host's first run is
   its baseline: its failures go into the report and are not filed. A host that last ran several nights ago bisects over all the
   merges since then.
+- **fedora-ws, `cuda`, RTX 4090 (24 GB, sm_89)**, first run (the baseline, #1239): main 695f0c10e on 2026-12-03, 224 min wall
+  clock (222 min of it in the suites, the build of the 13 test projects about 2), from an agent session holding GPU 1 (`CUDA_VISIBLE_DEVICES=1`,
+  `SHARPLIGHT_VK_DEVICES=1`, `SHARPLIGHT_SCRATCH` on disk, `--workdir ~/scratch/nightly/cuda`). Baseline: `nightly/state/cuda-fedora-ws.json`,
+  run folder `nightly/cuda-2026-12-03.tar.gz`.
+
+  | suite | min | suite | min | suite | min |
+  |---|---|---|---|---|---|
+  | Families | 50.6 | Speech | 16.4 | Onnx import | 7.1 |
+  | Vulkan (provider cuda) | 44.2 | Embeddings | 9.0 | TimeSeries | 4.8 |
+  | ImageGeneration | 43.9 | Cuda | 8.8 | TextToSpeech | 3.8 |
+  | Vision | 29.6 | Serving | 3.0 | HuggingFace import, AudioModels | ≤ 0.8 each |
+
+  - 10,227 cases, 33 failed (16 tests in report.md, which counts a theory once): 30 of them are one cause, #1289 (GPU memory
+    accumulates over a suite: late in Embeddings, Speech and Vision every GPU case fails with "Model does not fit ... no room" or a
+    cuMemAlloc OOM with the test process holding 23.2 of 24 GB; each passes on its own). Plus #1290 (AQLM codebook product not row
+    invariant on CUDA at T=2) and #1190 (Vulkan.Tests `FewRowSiblingProjections(q8_0)`, already open; the suite runs its provider-neutral
+    cases on CUDA).
+  - Notable skips: most model cases whose assets aren't in `~/models` (#1130): AudioModels 140 of 145, TextToSpeech 327 of 359,
+    ImageGeneration 605 of 766 (tiny LoRA / FLUX / SD references), Import.HuggingFace 281. Cuda.Tests: 12 sm_89 skips (no hand-written
+    FP8 / FP4 GEMM with tensor copies below sm_90 / sm_120) and 3 for cuBLASLt not installed (`Sharplight.Cuda.Blas`). Vulkan.Tests: 97
+    benchmarks (`SHARPLIGHT_BENCH`), 62 Vulkan-internal cases (provider is cuda). Families: 19 large models (`SHARPLIGHT_TEST_LARGE`).
 - The `cpu` class stays on fedora-ws's systemd timer: it needs no GPU. Its drafts still wait for an agent to file them, because
   `SHARPLIGHT_NIGHTLY_FILE_ISSUE` is unset. Folding it into the daily issues (requires empty) is possible if that turns out simpler.
 

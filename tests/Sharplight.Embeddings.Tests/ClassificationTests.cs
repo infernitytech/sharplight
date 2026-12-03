@@ -31,34 +31,21 @@ public class ClassificationTests
 
     public static TheoryData<string> Devices => new() { "cpu", "vulkan" };
 
-    private static readonly Dictionary<(string, string, string), (TaskModel Model, object Client)> s_loaded = [];
-
     private static (TaskModel Model, T Client) Load<T>(string model, string format, string device)
         where T : class, ITaskClient
     {
-        lock (s_loaded)
+        string path = Env.Hf(model);
+        Env.RequireModel(path);
+        string? package = format == "slm" ? Path.Combine(Path.GetTempPath(), $"sharplight-classification-{model}.slm") : null;
+        return LoadedModels.Get($"classification/{model}/{format}/{typeof(T).Name}", Env.Device(device), () =>
         {
-            if (!s_loaded.TryGetValue((model + "/" + format, device, typeof(T).Name), out var h))
+            if (package is not null && !File.Exists(package))
             {
-                string path = Env.Hf(model);
-                Env.RequireModel(path);
-                if (format == "slm")
-                {
-                    string package = Path.Combine(Path.GetTempPath(), $"sharplight-classification-{model}.slm");
-                    if (!File.Exists(package))
-                    {
-                        TestHost.Packages.Convert(path, package);
-                    }
-
-                    path = package;
-                }
-
-                var loaded = TestHost.Load<T>(path, Env.Device(device), maxBatchTokens: 2048);
-                s_loaded[(model + "/" + format, device, typeof(T).Name)] = h = (loaded.Model, loaded.Client);
+                TestHost.Packages.Convert(path, package);
             }
 
-            return (h.Model, (T)h.Client);
-        }
+            return TestHost.Load<T>(package ?? path, Env.Device(device), maxBatchTokens: 2048);
+        }, package);
     }
 
     private static JsonElement Reference(string model) => Env.Reference("classification-" + model);
