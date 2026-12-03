@@ -10,6 +10,12 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Activation estimate (#1153, docs/hardware.md "Activations and states are not split"): `ModelFootprint.ActivationBytes` (`EstimateFootprint`,
+  fits, automatic rows per pass) counts the liveness-packed arena the GPU lowerings allocate (1.1-1.25x it on Vulkan / Metal / CUDA profiles)
+  instead of four largest outputs, and the automatic rows per pass count one logits row per slot. Phones and other 1 GiB-allocation devices get
+  2048 automatic rows per pass instead of 512, and the rows-per-pass choice no longer counts GiBs of logits that no decoder allocates
+  (Gemma 3 1B at 2048 rows: 8.3 GiB of estimated activations against a 207 MiB arena).
+
 Inpainting ControlNets in front ends (#986): `ImageGenerationCapabilities.SupportsInpaintingControl` says that the loaded ControlNet takes
   the request's image + mask instead of a control image (SD3's alimama-creative/SD3-Controlnet-Inpainting); Studio's Image page then hides the
   control image and runs the ControlNet on the input image and mask, its control scale and step range sent as one condition repeating the image.
