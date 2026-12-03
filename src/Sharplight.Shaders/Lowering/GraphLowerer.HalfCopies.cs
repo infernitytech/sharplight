@@ -81,7 +81,8 @@ internal sealed partial class GraphLowerer
         long maxRows = long.MaxValue;
         long readerK = k;
         bool any = false;
-        var views = new HashSet<Value> { value };
+        // Reshapes of the value read through (throughReshapes only; otherwise readers are matched by root, as always).
+        var views = throughReshapes ? new HashSet<Value> { value } : [];
         foreach (var node in _seg.Nodes)
         {
             for (int i = 0; i < node.Inputs.Length; i++)

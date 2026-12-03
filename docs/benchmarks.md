@@ -34833,3 +34833,53 @@ Decode is unchanged (157-159 tok/s at 512 context; the expert matvecs). Greedy o
 - **Tests on the M6.** `Sharplight.Metal.Tests` `MetalCodeTests` 79 / 0 failed / 2 skipped (new: `TensorOpsExpertGemmMatchesTheSimdgroupMatrixForm`,
   32- and 64-item tiles, partial expert widths and item tiles); `SHARPLIGHT_TEST_PROVIDER=metal` Sharplight.Vulkan.Tests `MoeTests`, `F16RangeTests`,
   `QuantFormatTests`, `RowInvarianceTests`, `MatMulTests`, `SplitHalfGemmTests` and the affected-tests smoke classes 1441 / 0 / 108.
+
+## 338. Hybrid gated DeltaNet layer launches (#1117, follow-up of §333 / §336): the conv writes the chunked rule's q / k planes (`delta_chunk_qk` gone), per-head gated norms write the fp8 output projection's E4M3 rows, short row norms on 64-thread workgroups — Qwen3.5-0.8B 2,048-row prompt step 24.16 → 23.02 ms (RTX 4090, CUDA) (2026-12-03)
+
+§333 put the hybrid layer's norm / conv / gate launches of Qwen3.8-27B-FP8 at 20.5 ms per 2,048-row prompt step against vLLM's ~9 ms,
+plus `delta_chunk_qk` at 1.3 ms. The 27B does not fit the RTX 4090, so this round measures the same layer on Qwen3.5-0.8B (bf16, 18 gated
+DeltaNet + 6 attention layers, 16 key / 16 value heads of 128) and leaves the 27B / vLLM re-measurement to #1146 (fedora-blackwell).
+
+**Where the time goes, and why.** Per 2,048-row step, all of these launches already run at memory bandwidth on f32 activations:
+* `fused[Add]+RmsNorm` (residual add + pre-norm, 2 per layer): reads the f32 residual and the sublayer's f32 output, writes the f32
+  residual and the GEMMs' copy. That is ~3.25 f32 planes per launch (27B: ~136 MB, ~66 µs on the RTX PRO 6000), against vLLM's bf16 residual
+  stream at about half. It is not a missing fusion. #1149 covers folding the add into the producing GEMM's store.
+* `RmsNorm+fused[Silu,Mul]` (the gated output norm): already one launch, but over 128-value rows on 256-thread workgroups (half the threads
+  idle). It wrote f32 rows that the output projection then converted again (`x→ranged f16` here; `x→fp8` `quantize_fp8` on the FP8 27B).
+  Its readers take [T, heads · 128] through a reshape, so the norm-written copies never matched them.
+* `conv1d_tokens` + `delta_chunk_qk`: the conv wrote f32 q / k / v, then `delta_chunk_qk` read q / k again in f32 and wrote the
+  normalized f16 planes (two parts for f32 activations).
+* The gates (`batch[fused[Sigmoid] fused[Add,Softplus,Mul]]`, 3 µs) are already one batched launch. The attention layers' output gate
+  `fused[Sigmoid,Mul]` (20 µs) is #1148.
+
+**Changes** (structural rules, no model names):
+1. `PlanConvQkPlanes`: a `GatedDeltaRule` whose q and k are slices / reshapes of one `CausalConv1d` output (before the absorbed L2 norms
+   and head repeats) has its token-parallel conv write the chunked form's q / k planes (`QK_PLANES` in recurrent.slang: DK-wide
+   workgroups, one head each, the L2 norm reduced over the workgroup, the planes' 64 zero rows past the batch). `delta_chunk_qk` runs only
+   for steps the conv did not cover. Where only the rule reads q / k, the conv leaves out their f32 rows for runs of at least the chunked
+   form's minimum (`QK_F32_ROWS`; the token-by-token kernel still gets them for shorter runs). `delta_chunk_qk` now sums squares in the
+   conv's order, so the planes are bit-identical whichever kernel writes them, and the rollback compiles (which keep `delta_chunk_qk`) stay
+   bit-identical with the plain ones. `SHARPLIGHT_CONV_QK_PLANES=0` turns it off.
+2. Grouped norm copies: a row norm whose fp8-GEMM readers take `group` of its rows as one row through a reshape writes their E4M3 rows
+   (norm row r = part r % group of reader row r / group; codes, scales and the dense scale copy placed as `quantize_fp8` places them) and
+   skips its f32 rows from the prefill copy rows on. `GroupedNormCopyTests` checks it bit for bit against the separate quantization.
+   `SHARPLIGHT_NORM_GROUPED_COPY=0` turns it off. f16 / bf16 weights need a row-ranged copy, because the gated product is unbounded (#1147).
+3. `RowNormThreadsFor`: prefill row norms halve their 256 threads, down to 64, while each thread keeps two values (128-value rows: 64).
+
+**Kernel times** (`BatchBench ~/models/hf/Qwen3.5-0.8B --provider cuda --slots 64 --ctx 512 --batch 2048 --mixed 0+256x8 --profile 0`,
+per-launch minimum of 10 profiled steps; before = the same build with `SHARPLIGHT_CONV_QK_PLANES=0 SHARPLIGHT_NORM_THREADS=256`, two runs each):
+
+| launch (per GDN layer) | before µs | after µs |
+|---|---:|---:|
+| `conv1d_tokens` | 84.9 | 95.2-96.3 |
+| `delta_chunk_qk` | 59.4 | — |
+| `RmsNorm+fused[Silu,Mul]` (128 → 256 / 64 threads) | 50.0-50.1 | 34.8-35.8 |
+| `fused[Add]+RmsNorm` (unchanged) | 15.4 | 14.3-15.4 |
+| **step GPU min / median, ms** | 24.16-24.17 / 24.38-24.59 | 23.02-23.09 / 23.17-23.40 |
+
+Per layer that is about −64 µs (−4.6 % of the step). On the 27B (48 GDN layers, 3x the value width) the same changes should remove `delta_chunk_qk`
+(1.3 ms), the out projection's `quantize_fp8` and the gated norm's f32 stores (each about a third of the norm's 6.1 ms). #1146 measures it.
+
+**Tests.** `ConvQkPlanesTests` (single / multi-sequence against the CPU, grouped heads, DK 32-128, batches of both forms; lowering: no
+`delta_chunk_qk` launch at chunked sizes), `GroupedNormCopyTests` and the existing `ChunkedDeltaRuleTests` / `RecurrentFormInvarianceTests`
+(CUDA and Vulkan).

@@ -3,7 +3,7 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// A causal conv1d whose output feeds a gated delta rule's q and k through views only (<see cref="PlanConvQkPlanes"/>): the
