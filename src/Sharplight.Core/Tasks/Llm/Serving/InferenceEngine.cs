@@ -38,7 +38,7 @@ namespace Sharplight.Llm.Serving;
 /// </summary>
 /// <example>
 /// <code>
-/// using var model = LlmModel.Load(loader, path, loadOptions);
+/// using var model = new LlmModel(TaskModel.Load(loader, new LlmLoadOptions { ModelPath = path, Devices = [slot] }));
 /// using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 4), model.Tokenizer);
 /// var request = new GenerationRequest
 /// {

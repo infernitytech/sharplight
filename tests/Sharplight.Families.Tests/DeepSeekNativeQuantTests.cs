@@ -6,6 +6,7 @@ using Sharplight.Cpu;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Families.Tests;
@@ -79,11 +80,12 @@ public sealed partial class DeepSeekNativeQuantTests : IDisposable
         var slot = new DeviceSlot { Device = provider.OpenDevice(info) };
         try
         {
-            using var model = LlmModel.Load(TestHost.Loader, directory, new LlmLoadOptions
+            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
             {
+                ModelPath = directory,
                 Devices = [slot], ContextLength = 256, MaxBatchTokens = 64, KvCacheType = Sharplight.Tensors.DataType.F32,
                 DisabledFeatures = new HashSet<string> { DeviceFeatures.IntDot },
-            });
+            }));
             using var session = model.CreateSession(WellKnown.DecodeGraph);
             var logits = new List<float[]> { session.Process(ids.AsSpan(0, PrefillChunk)).ToArray() };
             for (int i = PrefillChunk; i < ids.Length; i++)

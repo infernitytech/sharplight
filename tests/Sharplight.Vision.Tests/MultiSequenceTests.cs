@@ -1,6 +1,7 @@
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 
 namespace Sharplight.Vision.Tests;
 
@@ -83,11 +84,12 @@ public class MultiSequenceTests
         // same way and serve K-quant batches from a row count that depends on the SM count (CUDA Blackwell Q4_K: 65 rows up to 128 SMs,
         // 96 above), so step 1's 72 rows took them on an 82-SM RTX PRO 4500 but not on a 188-SM RTX PRO 6000: RWKV-7 Q4_K_M then
         // differed from the per-token sessions by rms 0.012-0.015 (#728). They are off for the same reason.
-        using var llm = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions
+        using var llm = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = path,
             Devices = [slot!], ContextLength = 256, MaxBatchTokens = 128,
             DisabledFeatures = new HashSet<string> { DeviceFeatures.IntDot, DeviceFeatures.MatrixInt8 },
-        });
+        }));
         using var dec = llm.CreateBatchDecoder(4, 256, kvCacheTokens: kvCacheTokens);
         Assert.IsType<MultiSequenceDecoder>(dec);
         Assert.Equal(kvCacheTokens is 0 ? 0 : MultiSequenceDecoder.DefaultKvBlockSize, dec.KvBlockSize);

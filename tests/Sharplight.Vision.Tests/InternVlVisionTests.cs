@@ -4,6 +4,7 @@ using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Models;
+using Sharplight.Tasks;
 using Sharplight.Templating;
 
 namespace Sharplight.Vision.Tests;
@@ -43,10 +44,11 @@ public class InternVlVisionTests
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(png) && File.Exists(refPath), $"InternVL3-1B-Instruct f16 GGUF, mmproj, moon-{size}.png or its reference not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = gguf,
             Devices = [slot!], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        });
+        }));
         CheckAgainstReference(model, png, refPath, $"InternVL3 1B f16 {size}", gpu);
     }
 
@@ -68,7 +70,7 @@ public class InternVlVisionTests
         Assert.SkipUnless(File.Exists(Path.Combine(dir, "model.safetensors")) && File.Exists(png) && File.Exists(refPath), $"InternVL3-1B-hf, moon-{size}.png or its reference not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        using var model = LlmModel.Load(TestHost.Loader, dir, new LlmLoadOptions { Devices = [slot!], ContextLength = 2048 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [slot!], ContextLength = 2048 }));
         CheckAgainstReference(model, png, refPath, $"InternVL3 1B hf {size}", gpu);
     }
 
@@ -130,10 +132,11 @@ public class InternVlVisionTests
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(png), $"InternVL3-1B-Instruct GGUF, mmproj or {file} not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = gguf,
             Devices = [slot!], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        });
+        }));
         using var vision = model.CreateVisionEncoder();
         var image = PngCodec.Read(png);
         var pre = vision.Preprocess(image);
@@ -169,10 +172,11 @@ public class InternVlVisionTests
         string mmproj = Path.Combine(Dir, "mmproj-InternVL3-1B-Instruct-f16.gguf");
         string png = Path.Combine(Dir, "moon-448x448.png");
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(png), "InternVL3-1B-Instruct GGUF, mmproj or moon-448x448.png not available");
-        using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = gguf,
             Devices = [Env.Cpu()], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        });
+        }));
         Assert.False(new ChatTemplate(model.ChatTemplate!, "", "").TakesImageParts);
         using var vision = model.CreateVisionEncoder();
         using var images = new ImagePrompts(vision, model.Tokenizer);

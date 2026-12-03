@@ -3,6 +3,7 @@ using Sharplight.Llm.Serving;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Families.Tests;
@@ -89,10 +90,11 @@ public class VerificationRowInvarianceTests(ITestOutputHelper output)
         var devices = provider.GetDevices();
         var info = devices.FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu) ?? devices[0];
         using var device = provider.OpenDevice(info);
-        using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = path,
             Devices = [new DeviceSlot { Device = device }], ContextLength = promptLength + 64, MaxBatchTokens = 512, DeviceSampling = false,
-        });
+        }));
         var rng = new Random(3);
         int[] tokens = [.. Enumerable.Range(0, promptLength + Warm + Steps * (drafts + 1)).Select(_ => rng.Next(100, 20000))];
 
