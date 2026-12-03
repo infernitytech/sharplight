@@ -10,6 +10,9 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Metallibs for MSL 3.2 kernels (#1233): the offline Metal compiler builds kernels with `coherent(device)` accesses or device-scope fences (#934's
+  fused decode combine) at `-std=metal3.2 -mmacosx-version-min=15.0`; at the macOS 13 target they were rejected and only loaded from MSL.
+
 Short-row norms and the token-parallel conv1d (#1215, docs/benchmarks.md section 353): CUDA row norms over rows of up to 256 values (a gated DeltaNet
   layer's per-head gated norm) run one subgroup per row, four rows per workgroup, with no barriers, and quantize their E4M3 copy from
   registers. `conv1d_tokens` loads its rows before the first store. Qwen3.8-27B-shaped gated norm at 512 rows: 24.4 → 14.0 µs (RTX 4090);

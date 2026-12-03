@@ -784,6 +784,39 @@ public sealed class MetalCodeTests
         Assert.Equal([1], MetalLibraries.Find(storedOnly, "kernel/a")?.ToArray());
     }
 
+    /// <summary>
+    /// MSL 3.2's cross-threadgroup accesses (#934's <c>SL_METAL_COHERENT</c>: <c>coherent(device)</c> pointers, device-scope fences) are
+    /// rejected at the macOS 13 deployment target's default language version, so such kernels compile with <c>-std=metal3.2</c> at macOS 15
+    /// (#1233), tensor-operations kernels at 4.0 / macOS 26, every other kernel at <see cref="MetalToolchain.DeploymentTarget"/>.
+    /// </summary>
+    [Fact]
+    public void CoherentDeviceKernelsCompileAtMetal32()
+    {
+        Assert.True(MetalToolchain.UsesCoherentDevice(CoherentKernel));
+        Assert.True(MetalToolchain.UsesCoherentDevice("atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, thread_scope_device);"));
+        Assert.False(MetalToolchain.UsesCoherentDevice("kernel void k(device float* p [[buffer(0)]]) { p[0] = 1; }"));
+        Assert.Equal(["-c", "-fno-fast-math", "-std=metal3.2", "-mmacosx-version-min=15.0", "-w"], MetalToolchain.CompilerArguments(CoherentKernel));
+        Assert.Equal(["-c", "-fno-fast-math", $"-mmacosx-version-min={MetalToolchain.DeploymentTarget}", "-w"], MetalToolchain.CompilerArguments("kernel void k() {}"));
+        Assert.Contains("-std=metal4.0", MetalToolchain.CompilerArguments("#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>\n" + CoherentKernel));
+
+        var toolchain = MetalToolchain.Default;
+        Assert.SkipWhen(toolchain is null, $"No Metal toolchain: {MetalToolchain.MissingReason}");
+        byte[]? library = toolchain.Compile(CoherentKernel, out string? error, TestContext.Current.CancellationToken);
+        Assert.True(library is { Length: > 0 }, error);
+    }
+
+    // The accesses common.slang's xwg_load_metal / xwg_store_metal / xwg_fence_metal emit (#934).
+    private const string CoherentKernel = """
+        #include <metal_stdlib>
+        using namespace metal;
+        kernel void xwg(device float* p [[buffer(0)]], uint i [[thread_position_in_grid]])
+        {
+            float v = (*((coherent(device) device float*)(p + i)));
+            (*((coherent(device) device float*)(p + i + 1)) = (v + 1));
+            atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, thread_scope_device);
+        }
+        """;
+
     [Fact]
     public async Task CompletingALoadsRecordingGivesThePortableStagesCode()
     {
