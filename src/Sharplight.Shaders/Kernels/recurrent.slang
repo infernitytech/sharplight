@@ -51,6 +51,30 @@ struct ConvParams
 #endif
 };
 
+// V16_MIN (#1248, MatrixPrecision.Reduced): from steps of V16_MIN rows (p.T, every run) on, the output channels [V_C0, V_C1) (a delta
+// rule's v, read by nothing else) are stored as bf16 (round to nearest even) in the first half of each row's v bytes: channel c of row t at
+// 16-bit word 2 t C + V_C0 + c of y, i.e. word 2 t VS0 + (c - V_C0) from v's first element (state16.slang v_load). The other channels
+// and smaller steps keep f32. Every conv kernel (the walk, conv1d_tokens) stores through conv_store, so the forms round at one point.
+// V16_ALL: at every step (a conv1d_tokens variant the lowering launches only from V16_MIN rows on).
+#ifndef V16_MIN
+#define V16_MIN 0
+#endif
+#ifndef V16_ALL
+#define V16_ALL 0
+#endif
+void conv_store(ConvParams p, uint t, uint c, float s)
+{
+#if V16_MIN
+    if ((V16_ALL || p.T >= V16_MIN) && c >= V_C0 && c < V_C1)
+    {
+        uint b = asuint(s);
+        ((uint16_t*)p.y)[2 * uint64_t(t) * C + V_C0 + c] = (b & 0x7FFFFFFFu) > 0x7F800000u ? uint16_t((b >> 16) | 0x40u) : uint16_t((b + 0x7FFFu + ((b >> 16) & 1u)) >> 16);
+        return;
+    }
+#endif
+    p.y[uint64_t(t) * C + c] = s;
+}
+
 [shader("compute")]
 [numthreads(128, 1, 1)]
 void conv1d(uint3 dtid : SV_DispatchThreadID, uniform ConvParams p)
@@ -117,7 +141,7 @@ void conv1d(uint3 dtid : SV_DispatchThreadID, uniform ConvParams p)
 #if ACT_SILU
         s = s / (1.0 + exp(-s));
 #endif
-        p.y[uint64_t(t) * C + c] = s;
+        conv_store(p, t, c, s);
         [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = win[j + 1];
 #if SNAPSHOT
         if (snapK > 0 && t + 1 == tBeg + uint(snapK))
@@ -247,7 +271,7 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
 #if QK_PLANES && QK_F32_ROWS > 0
             if (which != 0 && run.z >= QK_F32_ROWS) continue;
 #endif
-            p.y[uint64_t(t) * C + c] = s;
+            conv_store(p, t, c, s);
         }
     }
 #else
@@ -288,7 +312,7 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
             s = s / (1.0 + exp(-s));
 #endif
             sv[i] = s;
-            if (keepF32) p.y[uint64_t(t) * C + c] = s;
+            if (keepF32) conv_store(p, t, c, s);
             [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = win[j + 1];
         }
     }
@@ -547,7 +571,7 @@ void delta_rule(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform D
 #if ROLLBACK
             if (r < replay) { sv[i] = recIn[uint64_t(r) * RW + DK + gid.y * DVB + c]; continue; }
 #endif
-            sv[i] = p.v[(tBeg + r - replay) * uint64_t(VS0) + uint64_t(h) * VS1 + gid.y * DVB + c];
+            sv[i] = v_load(p.v, p.T, uint64_t(tBeg + r - replay), uint64_t(h) * VS1 + gid.y * DVB + c);
 #if ROLLBACK
             if (tentative) recOut[uint64_t(r - replay) * RW + DK + gid.y * DVB + c] = sv[i];
 #endif

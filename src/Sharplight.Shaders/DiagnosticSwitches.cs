@@ -1202,6 +1202,13 @@ internal static class DiagnosticSwitches
     public static bool ConvQkPlanes { get; } = IsNotZero("SHARPLIGHT_CONV_QK_PLANES");
 
     /// <summary>
+    /// Whether, under <c>MatrixPrecision.Reduced</c>, the causal conv1d feeding a gated delta rule's v stores those channels as bf16 at
+    /// prefill sizes, and every delta rule kernel loads them so (#1248: halves the conv's v stores and the rule's v loads).
+    /// <c>SHARPLIGHT_CONV_V_BF16=0</c> keeps them f32.
+    /// </summary>
+    public static bool ConvValueBf16 { get; } = IsNotZero("SHARPLIGHT_CONV_V_BF16");
+
+    /// <summary>
     /// Whether a row norm writes the E4M3 rows of fp8 GEMMs that read several of its rows as one row of theirs through a reshape (#1117:
     /// the per-head gated RmsNorm of a gated DeltaNet layer before its output projection; <c>SHARPLIGHT_NORM_GROUPED_COPY=0</c> disables).
     /// </summary>

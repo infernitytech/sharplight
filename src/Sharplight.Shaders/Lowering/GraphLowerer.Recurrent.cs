@@ -87,6 +87,12 @@ internal sealed partial class GraphLowerer
             }
         }
 
+        // v as bf16 at prefill sizes under MatrixPrecision.Reduced (#1248): every conv kernel of every form stores it so.
+        foreach (var (key, value) in ConvValueBf16(n, y))
+        {
+            macros[key] = value;
+        }
+
         var k = Lib("recurrent.slang", "conv1d", macros);
         KernelArg[] args = [Pointer(x), Pointer(w), Pointer(st), Pointer(y), Pointer(cb ?? y), .. qkPlanes is { } planeArg ? [Pointer(planeArg.Planes)] : (KernelArg[])[],
             .. SeqArgs(runs, commits, records, snaps), TokenArg(x), .. runs is null ? [] : (KernelArg[])[TokenArg(runs)]];
@@ -107,19 +113,33 @@ internal sealed partial class GraphLowerer
         // Prefill: token-parallel outputs, then the state update (a run walks its tokens in turn only for short batches,
         // where the extra launch would cost more than the walk).
         Func<Bindings, bool> parallel = runs is null ? b => Rows(b, x) >= parallelMin : b => Rows(b, x) - Rows(b, runs) + 1 >= parallelMin;
-        var tokens = Lib("recurrent.slang", "conv1d_tokens", macros);
         var state = Lib("recurrent.slang", "conv1d_state", macros);
+        // A bf16 v (V16_MIN, #1248): one token-parallel kernel per store form, so neither carries the other's path.
+        KernelVariant[] tokenVariants = [new KernelVariant(parallel, Lib("recurrent.slang", "conv1d_tokens", macros), TokenGrid)];
+        long v16Min = macros.TryGetValue("V16_MIN", out var v16) ? long.Parse(v16, System.Globalization.CultureInfo.InvariantCulture) : 0;
+        if (v16Min > 0)
+        {
+            var f32Macros = new Dictionary<string, string>(macros, StringComparer.Ordinal);
+            f32Macros.Remove("V16_MIN");
+            var bf16Macros = new Dictionary<string, string>(macros, StringComparer.Ordinal) { ["V16_ALL"] = "1" };
+            tokenVariants =
+            [
+                new KernelVariant(b => parallel(b) && Rows(b, x) >= v16Min, Lib("recurrent.slang", "conv1d_tokens", bf16Macros), TokenGrid),
+                new KernelVariant(b => parallel(b) && Rows(b, x) < v16Min, Lib("recurrent.slang", "conv1d_tokens", f32Macros), TokenGrid),
+            ];
+        }
+
         if (records is not null)
         {
             // The walk first (replay, short runs, records), then the long runs from the replayed state.
             Emit($"conv1d {n.Output.Name}", [n], [Always(k, b => new Grid(Grid.Div(C, 128), 1, Runs(b)))], args, reads, [y, st, .. recordWrites]);
-            Emit($"conv1d {n.Output.Name}", [n], [new KernelVariant(parallel, tokens, TokenGrid)], args, reads, [y]);
+            Emit($"conv1d {n.Output.Name}", [n], tokenVariants, args, reads, [y]);
         }
         else
         {
             TensorRef[] planeWrites = qkPlanes is { } written ? [written.Planes] : [];
             Emit($"conv1d {n.Output.Name}", [n],
-                [new KernelVariant(parallel, tokens, TokenGrid),
+                [.. tokenVariants,
                  new KernelVariant(_ => true, k, b => new Grid(Grid.Div(C, 128), 1, Runs(b)))],
                 args, reads, [y, st, .. planeWrites]);
             if (qkPlanes is { } wrote)
@@ -209,6 +229,13 @@ internal sealed partial class GraphLowerer
         if (o16Min > 0)
         {
             common["O16_MIN"] = o16Min.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        // v as bf16 where its conv stored it so (#1248): every kernel of every form loads it so from the same step size.
+        long v16Min = DeltaValueBf16MinRows(n, v);
+        if (v16Min > 0)
+        {
+            common["V16_MIN"] = v16Min.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
         // The conv producing q and k may have written the chunked form's q / k planes (#1117).

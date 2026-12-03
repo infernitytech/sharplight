@@ -40,6 +40,22 @@ void out_store(float* o, uint T, uint64_t i, float x)
     o[i] = x;
 }
 
+// V16_MIN (#1248): from steps of V16_MIN rows (T, every run) on, v ([T, HV, DV], row stride VS0) holds bf16 values in the first half
+// of each row's bytes, written by its causal conv1d (recurrent.slang conv_store): element i of row t (i = h VS1 + j) at 16-bit word
+// 2 t VS0 + i. 0: always f32.
+#ifndef V16_MIN
+#define V16_MIN 0
+#endif
+#ifdef VS0
+float v_load(float* v, uint T, uint64_t t, uint64_t i)
+{
+#if V16_MIN
+    if (T >= V16_MIN) return bf2f(((uint16_t*)v)[2 * t * VS0 + i]);
+#endif
+    return v[t * VS0 + i];
+}
+#endif
+
 #ifndef STATE_FMT
 #define STATE_FMT 0
 #endif
