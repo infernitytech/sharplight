@@ -7,7 +7,7 @@ public sealed class AddSharplightHubTests
     private static ServiceCollection Services()
     {
         var services = new ServiceCollection();
-        services.AddSingleton(TestHost.Converter);
+        services.AddSingleton(TestHost.Packages);
         return services;
     }
 

@@ -17,7 +17,7 @@ public static class HubServiceCollectionExtensions
         /// the <see cref="ModelStore"/> and the <see cref="ModelPuller"/>. The store is resolved like the tools do
         /// (<c>SHARPLIGHT_MODELS</c>, the <c>store.json</c> setting, else the models folder of the registered <see cref="StorageLayout"/>
         /// or of <see cref="StorageLayout.Resolve"/>); register your own <see cref="ModelStore"/> first to choose another directory. The puller
-        /// converts with the <see cref="ModelConverter"/>, which <c>services.AddSharplight()</c> registers. Idempotent: services that are
+        /// converts with the <see cref="PackageTools"/>, which <c>services.AddSharplight()</c> registers. Idempotent: services that are
         /// registered already are kept, and <paramref name="configure"/> only applies the first time.
         /// </summary>
         /// <param name="configure">Adjusts the connection options (token, endpoint, timeouts), or <see langword="null"/>.</param>
@@ -40,7 +40,7 @@ public static class HubServiceCollectionExtensions
                 return new ModelStore(ModelStore.Resolve(null, settings, layout).Root);
             });
             services.TryAddSingleton(provider => new ModelPuller(provider.GetRequiredService<HubClient>(), provider.GetRequiredService<FileDownloader>(),
-                provider.GetRequiredService<ModelStore>(), provider.GetRequiredService<ModelConverter>()));
+                provider.GetRequiredService<ModelStore>(), provider.GetRequiredService<PackageTools>()));
             return services;
         }
     }

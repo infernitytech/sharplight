@@ -11,7 +11,8 @@
 // All exponents are <= 0. Three launches:
 //   delta_chunk_qk     normalized q, k rows as f16 planes (zeros for the 64 rows past T, which chunk tiles may read)
 //   delta_chunk_prep   per (value head, chunk), all chunks in parallel: G, Tb and P as f16 planes (the triangular inverse in
-//                      f32 by forward substitution, one column per thread in registers, no workgroup barriers)
+//                      f32 by forward substitution, one column per thread in registers, no workgroup barriers); PREP_HPW value
+//                      heads of one key head share a workgroup and its K K^T / Q K^T (#1108)
 //   delta_chunk_state  per (value head, BV state columns, run), sequential over the run's chunks: the products with the state,
 //                      which stays in f32 accumulators for the whole run.
 // PARTS = 2: every matrix operand is split into f16 hi + lo (about 22 mantissa bits; hi*hi + hi*lo + lo*hi), close to f32.
@@ -283,35 +284,72 @@ void delta_chunk_qk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unifo
 
 #if defined(KERNEL_DELTA_CHUNK_PREP) && !SSD
 // ---------------------------------------------------------------------------------------------
-// Workgroup (value head h, chunk c of run z): G, Tb = (I + L)^-1 diag(beta) and P of the chunk. Subgroup sg computes the
-// 16x16 tiles (sg / 2, 2 (sg % 2) + {0, 1}) of K K^T and Q K^T (tiles above the diagonal are skipped).
+// Workgroup (PREP_HPW value heads of one key head, chunk c of run z): G, Tb = (I + L)^-1 diag(beta) and P of the chunk for each of
+// its value heads. K K^T and Q K^T depend only on the key head, so they are computed once for the workgroup's value heads (#1108):
+// subgroup sg computes the 16x16 tiles (sg / 2, 2 (sg % 2) + {0, 1}) of both (tiles above the diagonal are skipped). The
+// heads' triangular solves then run side by side (64 threads each), every thread writing its column of Tb from registers.
+// PREP_HPW: value heads per workgroup (divides HV / HK, at most 4; 1 with KV_SHARED, which groups query heads instead).
+#ifndef PREP_HPW
+#define PREP_HPW 1
+#endif
+#if PREP_HPW > 1 && (KV_SHARED || NO_DELTA)
+#error PREP_HPW needs the delta rule without KV_SHARED
+#endif
+// Value head r of key head hk (the inverse of KEY_HEAD).
+#if GROUPED_HEADS
+#define VALUE_HEAD(hk, r) ((hk) * (HV / HK) + (r))
+#else
+#define VALUE_HEAD(hk, r) ((hk) + (r) * HK)
+#endif
 #define PAS (CH + 4)
 #define KB (DK / 16)
-groupshared float pA[CH * PAS];     // K K^T -> L, later Q K^T
+#define PREP_T (PREP_HPW * CH * PAS)
+groupshared float pA[PREP_T];       // K K^T -> L per head (tile i: head i; tile 0 in place), later Q K^T in tile 0
 #if !NO_DELTA
-groupshared float pX[CH * PAS];     // (I + L)^-1
-groupshared float pB[CH];
+groupshared float pB[PREP_HPW * CH];
 #endif
-groupshared float pG[CH];
+groupshared float pG[PREP_HPW * CH];
 
-// P of head h_ = SCALE exp(G_t - G_s) (Q K^T)_ts (Q K^T in pA) for the live rows, lower triangular.
-#define STORE_P(h_)                                                                                                   \
-    for (uint e_ = tid; e_ < nv * CH; e_ += NTC)                                                                      \
+// P of nh_ heads, head hh_ = hexpr_ (an expression of hh_) with G at pG[hh_ * CH + t]: SCALE exp(G_t - G_s) (Q K^T)_ts (Q K^T in
+// pA tile 0) for the live rows, four columns per thread (one 8-byte store per part; entry (row t, head hh_, columns s0..s0+3), so
+// that consecutive threads write adjacent halves). The tiles above the diagonal are not written: delta_chunk_state skips them.
+#define STORE_P(nh_, hexpr_)                                                                                          \
+    for (uint e_ = tid; e_ < nv * (nh_) * (CH / 4); e_ += NTC)                                                        \
     {                                                                                                                 \
-        uint t_ = e_ / CH, s_ = e_ % CH;                                                                              \
-        float pv_ = s_ <= t_ ? SCALE * exp(pG[t_] - pG[s_]) * pA[t_ * PAS + s_] : 0.0;                                \
-        half hi_, lo_;                                                                                                \
-        split2(pv_, hi_, lo_);                                                                                        \
-        p.tp[tp_off(0, 1, row0 + t_, h_) + s_] = hi_;                                                                 \
-        if (PARTS > 1) p.tp[tp_off(1, 1, row0 + t_, h_) + s_] = lo_;                                                  \
+        uint s0_ = (e_ % (CH / 4)) * 4, hh_ = (e_ / (CH / 4)) % (nh_), t_ = e_ / (CH / 4 * (nh_));                    \
+        if (s0_ / 16 > t_ / 16) continue;                                                                             \
+        float gt_ = pG[hh_ * CH + t_];                                                                                \
+        uint hiBits_[2], loBits_[2];                                                                                  \
+        [ForceUnroll]                                                                                                 \
+        for (uint i_ = 0; i_ < 4; i_++)                                                                               \
+        {                                                                                                             \
+            uint s_ = s0_ + i_;                                                                                       \
+            float pv_ = s_ <= t_ ? SCALE * exp(gt_ - pG[hh_ * CH + s_]) * pA[t_ * PAS + s_] : 0.0;                    \
+            half hi_, lo_;                                                                                            \
+            split2(pv_, hi_, lo_);                                                                                    \
+            uint sh_ = (i_ % 2) * 16;                                                                                 \
+            hiBits_[i_ / 2] = (i_ % 2 == 0 ? 0u : hiBits_[i_ / 2]) | (uint(asuint16(hi_)) << sh_);                    \
+            loBits_[i_ / 2] = (i_ % 2 == 0 ? 0u : loBits_[i_ / 2]) | (uint(asuint16(lo_)) << sh_);                    \
+        }                                                                                                             \
+        *(uint2*)(p.tp + tp_off(0, 1, row0 + t_, hexpr_) + s0_) = uint2(hiBits_[0], hiBits_[1]);                     \
+        if (PARTS > 1) *(uint2*)(p.tp + tp_off(1, 1, row0 + t_, hexpr_) + s0_) = uint2(loBits_[0], loBits_[1]);       \
     }
 
 [shader("compute")]
 [numthreads(NTC, 1, 1)]
 void delta_chunk_prep(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform ChunkParams p)
 {
+#if PREP_HPW > 1
+    // Workgroup x: head block gid.x % (HV / HK / PREP_HPW) of key head gid.x / (HV / HK / PREP_HPW).
+    uint hk = gid.x / (HV / HK / PREP_HPW), r0 = gid.x % (HV / HK / PREP_HPW) * PREP_HPW;
+    uint h = VALUE_HEAD(hk, r0);
+#define PREP_HEAD(i) VALUE_HEAD(hk, r0 + (i))
+#else
     // KV_SHARED: workgroup x is key/value head gid.x; h is its first virtual head (the query heads are h + g, g < KV_REP).
-    uint h = KV_SHARED ? gid.x * KV_REP : gid.x, hk = KEY_HEAD(h), c = gid.y;
+    uint h = KV_SHARED ? gid.x * KV_REP : gid.x, hk = KEY_HEAD(h);
+#define PREP_HEAD(i) h
+#endif
+    uint c = gid.y;
     uint tid = ltid.x, sg = tid / 32;
     int4 run = chunk_run(p, gid.z);
     uint n = uint(run.z);
@@ -322,13 +360,16 @@ void delta_chunk_prep(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uni
     uint row0 = uint(run.y) + start;
     uint nv = min((c + 1) * CH - shift, n) - start;
     const uint64_t qkStride = uint64_t(HK) * DK;
+    // This thread's head (of the workgroup's) and row / column in the per-head phases.
+    uint hi = tid / CH, ht = tid % CH;
+    uint hh = PREP_HEAD(min(hi, uint(PREP_HPW - 1)));
 
-    // Chunk-local inclusive cumulative log decay (two 32-row subgroup scans) and beta.
-    if (tid < CH)
+    // Chunk-local inclusive cumulative log decay (two 32-row subgroup scans per head) and beta.
+    if (tid < PREP_HPW * CH)
     {
-        float gv = tid < nv ? p.g[uint64_t(row0 + tid) * G_TS + (h / KV_REP) * G_HS] : 0.0;
+        float gv = ht < nv ? p.g[uint64_t(row0 + ht) * G_TS + (hh / KV_REP) * G_HS] : 0.0;
 #if !NO_DELTA
-        pB[tid] = tid < nv ? p.beta[uint64_t(row0 + tid) * B_TS + (h / KV_REP) * B_HS] : 0.0;
+        pB[tid] = ht < nv ? p.beta[uint64_t(row0 + ht) * B_TS + (hh / KV_REP) * B_HS] : 0.0;
 #endif
         pG[tid] = WavePrefixSum(gv) + gv;
     }
@@ -378,51 +419,58 @@ void delta_chunk_prep(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uni
         }
     }
     GroupMemoryBarrierWithGroupSync();
-    if (tid >= 32 && tid < CH) pG[tid] += pG[31];
+    if (tid < PREP_HPW * CH && ht >= 32) pG[tid] += pG[tid - ht + 31];
     GroupMemoryBarrierWithGroupSync();
-    if (tid < nv) p.gc[uint64_t(row0 + tid) * HV + h] = pG[tid];
+    if (tid < PREP_HPW * CH && ht < nv) p.gc[uint64_t(row0 + ht) * HV + hh] = pG[tid];
 
 #if !NO_DELTA
-    // L (in place).
+    // L per head: heads 1.. into their own tiles first (they read K K^T in tile 0), then head 0 in place.
+#if PREP_HPW > 1
+    for (uint e = tid; e < (PREP_HPW - 1) * CH * CH; e += NTC)
+    {
+        uint i = e / (CH * CH) + 1, t = e / CH % CH, s = e % CH;
+        pA[i * CH * PAS + t * PAS + s] = t < nv && s < t ? pB[i * CH + t] * exp(pG[i * CH + t] - pG[i * CH + s]) * pA[t * PAS + s] : 0.0;
+    }
+    GroupMemoryBarrierWithGroupSync();
+#endif
     for (uint e = tid; e < CH * CH; e += NTC)
     {
         uint t = e / CH, s = e % CH;
         pA[t * PAS + s] = t < nv && s < t ? pB[t] * exp(pG[t] - pG[s]) * pA[t * PAS + s] : 0.0;
     }
     GroupMemoryBarrierWithGroupSync();
-    // X = (I + L)^-1 by forward substitution without workgroup barriers: thread j solves column j in registers
-    // (fully unrolled, so x stays in registers; L is read as a broadcast). Two partial sums halve the dependency chain.
-    if (tid < CH)
+    // X = (I + L)^-1 by forward substitution without workgroup barriers: thread j of head i solves column j in registers
+    // (fully unrolled, so x stays in registers; L is read as a broadcast) and writes Tb = X diag(beta) for the live rows as soon as a
+    // row is done. Two partial sums halve the dependency chain (four or eight measured equal, #1108).
+    if (tid < PREP_HPW * CH)
     {
+        uint lb = hi * CH * PAS;
+        float bj = pB[tid];
         float x[CH];
         [ForceUnroll]
         for (uint i = 0; i < CH; i++)
         {
-            float a0 = i == tid ? 1.0 : 0.0, a1 = 0.0;
+            float a0 = i == ht ? 1.0 : 0.0, a1 = 0.0;
             [ForceUnroll]
             for (uint s = 0; s + 1 < i; s += 2)
             {
-                a0 -= pA[i * PAS + s] * x[s];
-                a1 -= pA[i * PAS + s + 1] * x[s + 1];
+                a0 -= pA[lb + i * PAS + s] * x[s];
+                a1 -= pA[lb + i * PAS + s + 1] * x[s + 1];
             }
-            if ((i & 1) != 0) a0 -= pA[i * PAS + i - 1] * x[i - 1];
+            if ((i & 1) != 0) a0 -= pA[lb + i * PAS + i - 1] * x[i - 1];
             x[i] = a0 + a1;
-            pX[i * PAS + tid] = x[i];
+            if (i < nv)
+            {
+                half th, tl;
+                split2(x[i] * bj, th, tl);
+                p.tp[tp_off(0, 0, row0 + i, hh) + ht] = th;
+#if PARTS > 1
+                p.tp[tp_off(1, 0, row0 + i, hh) + ht] = tl;
+#endif
+            }
         }
     }
     GroupMemoryBarrierWithGroupSync();
-
-    // Tb = X diag(beta) for the live rows.
-    for (uint e = tid; e < nv * CH; e += NTC)
-    {
-        uint t = e / CH, s = e % CH;
-        half hi, lo;
-        split2(pX[t * PAS + s] * pB[s], hi, lo);
-        p.tp[tp_off(0, 0, row0 + t, h) + s] = hi;
-#if PARTS > 1
-        p.tp[tp_off(1, 0, row0 + t, h) + s] = lo;
-#endif
-    }
 #endif
 
     [ForceUnroll]
@@ -432,7 +480,7 @@ void delta_chunk_prep(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uni
         if (cb <= rb) qkT[j].Store<CoopMatMatrixLayout.RowMajor>(pA, rb * 16 * PAS + cb * 16, PAS);
     }
     GroupMemoryBarrierWithGroupSync();
-    STORE_P(h)
+    STORE_P(PREP_HPW, PREP_HEAD(hh_))
 #if KV_SHARED
     // The other query heads of the key/value head: Q_g K^T through pA, then their P planes.
     for (uint g = 1; g < KV_REP; g++)
@@ -467,7 +515,7 @@ void delta_chunk_prep(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uni
             }
         }
         GroupMemoryBarrierWithGroupSync();
-        STORE_P(h + g)
+        STORE_P(1, h + g)
     }
 #endif
 }

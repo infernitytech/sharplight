@@ -11,7 +11,7 @@ namespace Sharplight.Hub;
 /// checks the free disk space, downloads (resumable, verified), converts to a package with graph optimization, verifies that
 /// the package opens, optionally precompiles it for a device, registers it (manifest written last) and deletes the sources.
 /// An interrupted pull leaves the model unregistered; running it again resumes the downloads. Conversion goes through the
-/// <see cref="ModelConverter"/>, so the formats and architectures it can convert are the ones registered with the container
+/// <see cref="PackageTools"/>, so the formats and architectures it can convert are the ones registered with the container
 /// (<c>services.AddSharplight()</c>).
 /// </summary>
 public sealed class ModelPuller
@@ -25,14 +25,14 @@ public sealed class ModelPuller
     private readonly HubClient _hub;
     private readonly FileDownloader _downloader;
     private readonly ModelStore _store;
-    private readonly ModelConverter _converter;
+    private readonly PackageTools _converter;
 
     /// <summary>Creates a puller.</summary>
     /// <param name="hub">Resolves repositories and file addresses.</param>
     /// <param name="downloader">Downloads the files.</param>
     /// <param name="store">Receives the models.</param>
-    /// <param name="converter">Converts the downloaded files to packages.</param>
-    public ModelPuller(HubClient hub, FileDownloader downloader, ModelStore store, ModelConverter converter)
+    /// <param name="converter">Converts the downloaded files to packages and precompiles them.</param>
+    public ModelPuller(HubClient hub, FileDownloader downloader, ModelStore store, PackageTools converter)
     {
         ArgumentNullException.ThrowIfNull(hub);
         ArgumentNullException.ThrowIfNull(downloader);
@@ -313,17 +313,17 @@ public sealed class ModelPuller
         return progress.Transferred;
     }
 
-    private static async Task<IReadOnlyList<string>> PrecompileAsync(string package, PrecompileTarget target, ILogger? logger,
+    private async Task<IReadOnlyList<string>> PrecompileAsync(string package, PullPrecompile target, ILogger? logger,
         CancellationToken cancellationToken)
     {
         try
         {
-            var report = await Task.Run(() => PackagePrecompiler.PrecompileAsync(package, target.Providers, target.Options, target.Progress, cancellationToken),
+            var report = await Task.Run(() => _converter.PrecompileAsync(package, target.Targets, target.Options, target.Progress, cancellationToken),
                 cancellationToken).ConfigureAwait(false);
             logger?.LogInformation("Precompiled for {DeviceCount} device(s): {SetCount} artifact set(s), {Size}",
                 report.Devices.Count(d => d.Portable is not null || d.DeviceCode is not null), report.StoredSets.Count + report.UnchangedSets.Count,
                 ByteCount.Format(report.StoredBytes));
-            foreach (var failure in report.Failures)
+            foreach (var failure in report.Skipped.Where(skipped => skipped.Failed))
             {
                 logger?.LogWarning("Precompiling for {Provider} {Device} {Reason}; its kernels are compiled at the first load instead.", failure.Provider, failure.Device,
                     failure.Reason);
@@ -381,12 +381,12 @@ public sealed class ModelPuller
 
     private ConversionResult ConvertAndVerify(string primary, string? projector, string? audio, string destination, Action<string>? log)
     {
-        var options = new ConversionOptions { Log = log };
+        var options = new ConversionOptions();
         ConversionResult result;
         try
         {
             result = projector is null && audio is null
-                ? _converter.Convert(primary, destination, options)
+                ? _converter.Convert(primary, destination, options, progress: PackageLogProgress.For(log))
                 : ConvertWithAuxiliaries(primary, projector, audio, destination, options, log);
         }
         catch (NotSupportedException error)
@@ -403,7 +403,7 @@ public sealed class ModelPuller
         ConversionResult result;
         try
         {
-            result = _converter.Convert(primary, destination, new ConversionOptions { Log = log }, auxiliary.Count == 0 ? null : auxiliary);
+            result = _converter.Convert(primary, destination, new ConversionOptions(), auxiliary.Count == 0 ? null : auxiliary, PackageLogProgress.For(log));
         }
         catch (NotSupportedException error)
         {
@@ -434,7 +434,7 @@ public sealed class ModelPuller
         {
             try
             {
-                return _converter.Convert(primary, destination, options, auxiliary);
+                return _converter.Convert(primary, destination, options, auxiliary, PackageLogProgress.For(log));
             }
             catch (NotSupportedException error)
             {
@@ -446,7 +446,7 @@ public sealed class ModelPuller
             }
         }
 
-        return _converter.Convert(primary, destination, options);
+        return _converter.Convert(primary, destination, options, progress: PackageLogProgress.For(log));
     }
 
     /// <summary>Checks that the package opens and holds at least one graph.</summary>
@@ -454,7 +454,7 @@ public sealed class ModelPuller
     {
         try
         {
-            var info = ModelPackageReader.Open(package);
+            var info = ModelPackage.Inspect(package);
             if (info.Definition.Graphs.Count == 0)
             {
                 throw new InvalidDataException("the package has no graphs");

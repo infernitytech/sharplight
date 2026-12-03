@@ -81,7 +81,7 @@ public static class WeightPatches
             FormatData = primary.FormatData,
             Path = primary.Path,
             Definition = primary.Definition,
-            CompilationCaches = primary.CompilationCaches,
+            Artifacts = primary.Artifacts,
         };
         return new ModelSourceSet
         {

@@ -37,6 +37,13 @@
     <IsBaselineSuppression>true</IsBaselineSuppression>
   </Suppression>
   <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Hub.PrecompileTarget</Target>
+    <Left>lib/net11.0/Sharplight.Hub.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hub.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Hub.Catalog.CatalogEntry.get_Doc</Target>
     <Left>lib/net11.0/Sharplight.Hub.dll</Left>
@@ -94,6 +101,13 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hub.ModelPuller.#ctor(Sharplight.Hub.HubClient,Sharplight.Hub.FileDownloader,Sharplight.Hub.ModelStore,Sharplight.Package.ModelConverter)</Target>
+    <Left>lib/net11.0/Sharplight.Hub.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hub.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Hub.ModelPuller.InstallAsync(Sharplight.Hub.Catalog.CatalogInstallPlan,Sharplight.Hub.PullOptions,System.Threading.CancellationToken)</Target>
     <Left>lib/net11.0/Sharplight.Hub.dll</Left>
     <Right>lib/net11.0/Sharplight.Hub.dll</Right>
@@ -123,6 +137,13 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Hub.PullOptions.get_Log</Target>
+    <Left>lib/net11.0/Sharplight.Hub.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hub.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hub.PullOptions.get_Precompile</Target>
     <Left>lib/net11.0/Sharplight.Hub.dll</Left>
     <Right>lib/net11.0/Sharplight.Hub.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>

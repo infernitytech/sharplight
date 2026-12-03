@@ -3,9 +3,18 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Package;
 
-/// <summary>How <see cref="PackageQuantizer"/> re-quantizes the weights of a package.</summary>
-public sealed class PackageQuantizeOptions
+/// <summary>
+/// How <see cref="PackageTools.Quantize"/> re-quantizes the weights of a package. <see cref="PackageWriteOptions.KeepArtifacts"/> defaults to
+/// false here: the re-typed graphs need other kernels, so most code entries of the old sets are dead weight; precompile the result instead.
+/// </summary>
+public sealed class PackageQuantizeOptions : PackageWriteOptions
 {
+    /// <summary>Creates the options (<see cref="PackageWriteOptions.KeepArtifacts"/> off).</summary>
+    public PackageQuantizeOptions()
+    {
+        KeepArtifacts = false;
+    }
+
     /// <summary>The storage type matrix weights are converted to (e.g. <see cref="DataType.Q4_K"/>).</summary>
     public required DataType Type { get; set; }
 
@@ -60,15 +69,6 @@ public sealed class PackageQuantizeOptions
     /// </summary>
     public bool AllowUpcast { get; set; }
 
-    /// <summary>
-    /// Store the package's precompiled artifact sets with the result (default false). The re-typed graphs need other kernels, so
-    /// most code entries of the old sets are dead weight; precompile the result instead.
-    /// </summary>
-    public bool KeepArtifacts { get; set; }
-
     /// <summary>Report what would be converted without writing a package.</summary>
     public bool DryRun { get; set; }
-
-    /// <summary>Receives progress messages, or <see langword="null"/>.</summary>
-    public Action<string>? Log { get; set; }
 }

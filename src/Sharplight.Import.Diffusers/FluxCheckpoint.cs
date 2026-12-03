@@ -1,3 +1,4 @@
+using Sharplight.Import.PyTorch;
 using Sharplight.Models;
 
 namespace Sharplight.Import.Diffusers;
@@ -19,9 +20,10 @@ internal static class FluxCheckpoint
 
     /// <summary>Opens the file as a (transformer-only) canonical source.</summary>
     /// <param name="path">The safetensors or GGUF file.</param>
-    public static ModelSource Open(string path)
+    /// <param name="torch">The configured pickle limits for PyTorch files, or <see langword="null"/> for the defaults.</param>
+    public static ModelSource Open(string path, TorchCheckpointOptions? torch)
     {
-        var tensors = new CheckpointTensors();
+        var tensors = new CheckpointTensors(torch);
         try
         {
             tensors.Add(path);

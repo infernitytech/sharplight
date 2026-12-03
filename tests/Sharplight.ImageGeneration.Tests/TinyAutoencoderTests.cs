@@ -151,7 +151,7 @@ public sealed class TinyAutoencoderTests
         string path = Path.Combine(folder, $"sd15-taesd-{Guid.NewGuid():N}.slm");
         try
         {
-            TestHost.Converter.Convert(Env.Sd15Diffusers, path, auxiliary: new Dictionary<string, string> { [AuxiliaryRoles.TinyVae] = Folder("taesd") });
+            TestHost.Packages.Convert(Env.Sd15Diffusers, path, auxiliary: new Dictionary<string, string> { [AuxiliaryRoles.TinyVae] = Folder("taesd") });
             using var model = Env.Load(path, Env.Cpu());
             var component = model.Description.Component(DiffusionGraphs.TinyVaeRole);
             Assert.Equal([DiffusionGraphs.TinyVaeDecode, DiffusionGraphs.TinyVaeEncode], component.Graphs);

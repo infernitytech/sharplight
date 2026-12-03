@@ -47,7 +47,7 @@ public class ModelDescriptionPackageTests
             Assert.Equal(MelFilters().Length, filters.ByteLength);
         }
 
-        var info = ModelPackageReader.Open(path);
+        var info = ModelPackage.Inspect(path);
         Assert.True(info.Definition.HasDescription);
         Assert.Equal(ModelKinds.SpeechRecognition, info.Definition.Description.Kind);
         Assert.Equal(["encoder", "decoder", "tokenizer", "feature-extractor"], info.Definition.Description.Components.Select(c => c.Role));
@@ -55,8 +55,8 @@ public class ModelDescriptionPackageTests
         Assert.All(info.Attachments, a => Assert.Equal(0, a.Offset % (64 * 1024)));
         Assert.Contains(info.Sections, s => s.Kind == "DESC" && s.Name == "model.json");
         Assert.Equal(2, info.Sections.Count(s => s.Kind == "ATCH"));
-        Assert.Contains("DESC", ModelPackageReader.SectionKinds);
-        Assert.Contains("ATCH", ModelPackageReader.SectionKinds);
+        Assert.Contains("DESC", ModelPackage.SectionKinds);
+        Assert.Contains("ATCH", ModelPackage.SectionKinds);
     }
 
     [Fact]
@@ -66,7 +66,7 @@ public class ModelDescriptionPackageTests
         var path = tmp.File("llm.slm");
         ModelPackage.Save(path, PackageTests.SmallDefinition(), []);
 
-        var info = ModelPackageReader.Open(path);
+        var info = ModelPackage.Inspect(path);
         Assert.Equal(["DEFN", "WIDX", "WDAT"], info.Sections.Select(s => s.Kind));
         Assert.False(info.Definition.HasDescription);
         Assert.Equal(ModelKinds.TextGeneration, info.Definition.Description.Kind);
@@ -97,11 +97,11 @@ public class ModelDescriptionPackageTests
         using var tmp = new TempDir();
         var path = tmp.File("speech.slm");
         ModelPackage.Save(path, SpeechDefinition(), []);
-        var set = new CompilationCache(FakeArtifactDevice.Code());
+        var set = new ArtifactSet(FakeArtifactDevice.Code());
         set.Put("kernel/x", new byte[100]);
-        ModelPackage.AddArtifacts(path, [set]);
-        ModelPackage.AddArtifacts(path, [set]);
-        Assert.True(ModelPackage.Compact(path) > 0);
+        TestHost.Packages.AddArtifacts(path, [set]);
+        TestHost.Packages.AddArtifacts(path, [set]);
+        Assert.True(TestHost.Packages.Compact(path) > 0);
 
         using var file = new PackageFile(path);
         Assert.Equal(ModelKinds.SpeechRecognition, file.Definition.Description!.Kind);
@@ -168,7 +168,7 @@ public class ModelDescriptionPackageTests
         var path = tmp.File("speech.slm");
         ModelPackage.Save(path, SpeechDefinition(), []);
         var provider = new FakeCodeProvider(s_cpu.Value, ["1"]);
-        var result = await PackagePrecompiler.PrecompileAsync(path, [provider], new PrecompileOptions
+        var result = await TestHost.Packages.PrecompileAsync(path, [PrecompileTarget.AllDevices(provider)], new PrecompileOptions
         {
             SymbolBounds = new Dictionary<string, long> { ["T"] = 4 },
             Tiers = new HashSet<string> { ArtifactTiers.Code },

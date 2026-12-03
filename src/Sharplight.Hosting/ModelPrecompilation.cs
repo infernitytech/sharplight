@@ -37,7 +37,7 @@ internal sealed class ModelPrecompilation(HostedModelLoadContext context, IHoste
             foreach (var target in targets)
             {
                 providers.Add(target.Provider);
-                results.Add(await CompileAsync(target, sources.Primary.CompilationCaches, cancellationToken).ConfigureAwait(false));
+                results.Add(await CompileAsync(target, sources.Primary.Artifacts, cancellationToken).ConfigureAwait(false));
             }
 
             return new ModelPrecompileResult { Devices = results, Duration = stopwatch.Elapsed, StoredInPackage = options.StoreInPackage };
@@ -56,7 +56,7 @@ internal sealed class ModelPrecompilation(HostedModelLoadContext context, IHoste
         }
     }
 
-    private async Task<DevicePrecompileCounts> CompileAsync(HostDevice target, ICompilationCacheStore? stored, CancellationToken cancellationToken)
+    private async Task<DevicePrecompileCounts> CompileAsync(HostDevice target, IArtifactSetStore? stored, CancellationToken cancellationToken)
     {
         var provider = target.Provider;
         var counts = new DevicePrecompileCounts { DeviceId = target.Id, DeviceName = target.Name };
@@ -78,7 +78,7 @@ internal sealed class ModelPrecompilation(HostedModelLoadContext context, IHoste
             }
 
             var fallback = context.Settings.CpuOffload && target.IsGpu && devices.Cpu is { } cpu ? new DeviceSlot { Device = devices.Open(cpu) } : null;
-            IReadOnlyList<CompilationCache> recorded = [];
+            IReadOnlyList<ArtifactSet> recorded = [];
             var request = new PortableCompilationRequest(profile, (compileDevice, artifacts, token) =>
             {
                 factory.Compile(context, new DevicePlacement([new DeviceSlot { Device = compileDevice }], fallback), artifacts, options.Progress, token);
@@ -106,7 +106,7 @@ internal sealed class ModelPrecompilation(HostedModelLoadContext context, IHoste
                 var sets = new CodeSet[] { portable, deviceCode }.Where(set => !set.IsEmpty).Select(set => set.ToArtifactSet()).ToList();
                 if (sets.Count > 0)
                 {
-                    ModelPackage.AddArtifacts(context.Settings.Path, sets);
+                    context.Services.GetRequiredService<PackageTools>().AddArtifacts(context.Settings.Path, sets, cancellationToken: cancellationToken);
                 }
 
                 return counts with

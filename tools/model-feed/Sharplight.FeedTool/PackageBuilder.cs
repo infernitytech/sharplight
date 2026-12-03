@@ -35,7 +35,7 @@ internal sealed class PackageBuilder(string storeRoot, Action<string> log, bool 
         {
             using var http = HubClientOptions.CreateHttpClient();
             var options = HubClientOptions.FromEnvironment();
-            var puller = new ModelPuller(new HubClient(http, options), new FileDownloader(http, options), new ModelStore(storeRoot), services.GetRequiredService<ModelConverter>());
+            var puller = new ModelPuller(new HubClient(http, options), new FileDownloader(http, options), new ModelStore(storeRoot), services.GetRequiredService<PackageTools>());
             var result = await puller.PullAsync(plan, new PullOptions { Logger = new LineLogger(log) }, cancellationToken).ConfigureAwait(false);
             packagePath = result.Manifest.PackagePath;
             storeDirectory = result.Manifest.Directory;
@@ -111,7 +111,7 @@ internal sealed class PackageBuilder(string storeRoot, Action<string> log, bool 
     /// <summary>The engine version (informational version of the package reader's assembly, without build metadata).</summary>
     public static string EngineVersion()
     {
-        var attribute = typeof(ModelPackageReader).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+        var attribute = typeof(ModelPackage).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
             .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault();
         var version = attribute?.InformationalVersion ?? "0.0.0";
         var plus = version.IndexOf('+', StringComparison.Ordinal);

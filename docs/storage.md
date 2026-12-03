@@ -148,7 +148,7 @@ The registered layout then applies everywhere the engine writes (#644):
 - **Hosting.** `DeviceInventory` passes it to every device it opens (`DeviceOptions.Storage`), so `ModelHost` and the HTTP server use it.
 - **Devices.** A device keeps its compiled kernels (`ArtifactStore`), the extracted kernel sources and the temporary files of driver
   caches there. `DeviceOptions.KernelCacheDirectory` still overrides the artifact store alone.
-- **Precompilation.** `PackagePrecompiler` gets the layout through `PrecompileOptions.Storage`. Hosts pass the one they registered.
+- **Precompilation.** `PackageTools.PrecompileAsync` gets the layout through `PrecompileOptions.Storage`. Hosts pass the one they registered.
 - **The C API** (#649, [c-api.md](c-api.md)) takes it as `storage_root`.
 
 A layout from `StorageLayout.Create` has `Source = Explicit`, so `SHARPLIGHT_COMPILATION_CACHE` neither relocates nor disables its

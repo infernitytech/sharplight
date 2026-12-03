@@ -22,8 +22,8 @@ public class PackageTests
         string path = TempPackage("clap");
         try
         {
-            AudioModels.Services.GetRequiredService<ModelConverter>().Convert(AudioModels.Model("clap-htsat-unfused"), path);
-            Assert.Equal(ModelKinds.AudioEmbedding, ModelPackageReader.Open(path).Definition.Description.Kind);
+            AudioModels.Services.GetRequiredService<PackageTools>().Convert(AudioModels.Model("clap-htsat-unfused"), path);
+            Assert.Equal(ModelKinds.AudioEmbedding, ModelPackage.Inspect(path).Definition.Description.Kind);
             var audio = new AudioBuffer(AudioModels.Floats("clap_in.f32"), 48000);
             using var original = AudioModels.Load(AudioModels.Open(gpu: false), AudioModels.Model("clap-htsat-unfused"));
             using var packaged = AudioModels.Load(AudioModels.Open(gpu: false), path);
@@ -45,8 +45,8 @@ public class PackageTests
         string path = TempPackage("musicgen");
         try
         {
-            AudioModels.Services.GetRequiredService<ModelConverter>().Convert(AudioModels.Model("musicgen-small"), path);
-            Assert.Equal(ModelKinds.MusicGeneration, ModelPackageReader.Open(path).Definition.Description.Kind);
+            AudioModels.Services.GetRequiredService<PackageTools>().Convert(AudioModels.Model("musicgen-small"), path);
+            Assert.Equal(ModelKinds.MusicGeneration, ModelPackage.Inspect(path).Definition.Description.Kind);
             var request = new MusicGenerationRequest { Prompt = "80s pop track with bassy drums and synth", Duration = TimeSpan.FromSeconds(0.5) };
             var options = new MusicGenerationOptions { Greedy = true };
             using var original = AudioModels.Load(AudioModels.Open(gpu: false), AudioModels.Model("musicgen-small"));
@@ -68,8 +68,8 @@ public class PackageTests
         string path = TempPackage("htdemucs");
         try
         {
-            AudioModels.Services.GetRequiredService<ModelConverter>().Convert(AudioModels.Model("htdemucs"), path);
-            Assert.Equal(ModelKinds.AudioSeparation, ModelPackageReader.Open(path).Definition.Description.Kind);
+            AudioModels.Services.GetRequiredService<PackageTools>().Convert(AudioModels.Model("htdemucs"), path);
+            Assert.Equal(ModelKinds.AudioSeparation, ModelPackage.Inspect(path).Definition.Description.Kind);
             var planar = AudioModels.Floats("demucs_in.f32");
             int length = 44100 * 2;
             var interleaved = new float[length * 2];

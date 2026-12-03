@@ -67,7 +67,7 @@ public sealed class FeedLiveTests
         Assert.Equal(ModelFormat.Slm, whisperModel.Format);
 
         // Ready to load: the library lists it as a package of the speech kind, and the engine loads it as is.
-        var entry = (await new ModelLibrary(fakes.Settings, TestHost.Converter).ListAsync(ct)).Single(candidate => candidate.Manifest?.FeedPackage == whisper.Id);
+        var entry = (await new ModelLibrary(fakes.Settings, TestHost.Packages).ListAsync(ct)).Single(candidate => candidate.Manifest?.FeedPackage == whisper.Id);
         Assert.Equal(ModelKinds.SpeechRecognition, entry.Kind);
         Assert.SkipWhen(runtime.Devices.Count == 0, "no compute device");
         var device = runtime.Devices[0];

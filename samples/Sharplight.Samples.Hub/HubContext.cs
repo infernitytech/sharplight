@@ -14,7 +14,7 @@ public sealed class HubContext : IDisposable
     public HubContext(SampleRuntime runtime, string storeRoot)
     {
         var services = new ServiceCollection();
-        services.AddSingleton(runtime.Converter);
+        services.AddSingleton(runtime.Packages);
         services.AddSingleton(new ModelStore(storeRoot));
         services.AddSharplightHub();
         _services = services.BuildServiceProvider();

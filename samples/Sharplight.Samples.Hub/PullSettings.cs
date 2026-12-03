@@ -8,7 +8,7 @@ namespace Sharplight.Samples.Hub;
 /// <param name="KeepSource">Keep the downloaded source files next to the package.</param>
 /// <param name="Force">Convert again even when the stored model is at the resolved commit.</param>
 /// <param name="Precompile">Factory for the device to precompile for (null result: no precompile); receives the log callback.</param>
-public sealed record PullSettings(bool AllowPull, string Revision, bool KeepSource, bool Force, Func<Action<string>, PrecompileTarget?> Precompile)
+public sealed record PullSettings(bool AllowPull, string Revision, bool KeepSource, bool Force, Func<Action<string>, PullPrecompile?> Precompile)
 {
     /// <summary>Pull options that report to <paramref name="printer"/>.</summary>
     public PullOptions ToOptions(PullProgressPrinter printer)

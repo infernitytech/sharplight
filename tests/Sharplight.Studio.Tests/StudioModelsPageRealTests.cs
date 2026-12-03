@@ -42,7 +42,7 @@ public sealed class StudioModelsPageRealTests
         });
         using var runtime = new EngineModelRuntime(EngineServices.From(TestHost.Services), () => new ResidencySettings());
         Assert.SkipWhen(runtime.Devices.Count == 0, "no compute device");
-        var services = fakes.Services with { Feed = feed, Runtime = runtime, Library = new ModelLibrary(fakes.Settings, TestHost.Converter) };
+        var services = fakes.Services with { Feed = feed, Runtime = runtime, Library = new ModelLibrary(fakes.Settings, TestHost.Packages) };
         var page = new ModelsPageViewModel(services, new Fakes.FakeNavigator());
         await page.ActivateAsync();
         var catalog = page.Discover.Feed;

@@ -1,3 +1,4 @@
+using Sharplight.Import.PyTorch;
 using Sharplight.ImageGeneration;
 using Sharplight.Models;
 
@@ -42,9 +43,10 @@ internal static class LtxCheckpoint
 
     /// <summary>Opens a transformer-only file or a stand-alone VAE file as a canonical <c>ltx</c> source.</summary>
     /// <param name="path">The checkpoint.</param>
-    public static ModelSource Open(string path)
+    /// <param name="torch">The configured pickle limits for PyTorch files, or <see langword="null"/> for the defaults.</param>
+    public static ModelSource Open(string path, TorchCheckpointOptions? torch)
     {
-        var tensors = new CheckpointTensors();
+        var tensors = new CheckpointTensors(torch);
         try
         {
             tensors.Add(path);

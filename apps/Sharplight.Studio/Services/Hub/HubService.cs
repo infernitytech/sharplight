@@ -3,7 +3,6 @@ using Sharplight.Hub;
 using Sharplight.Hub.Catalog;
 using Sharplight.Models;
 using Sharplight.Package;
-using Sharplight.Runtime;
 using Sharplight.Studio.Services.Compatibility;
 using Sharplight.Studio.Services.Precompile;
 using Sharplight.Studio.Services.Runtime;
@@ -231,7 +230,7 @@ internal sealed class HubService : IHubService, IDisposable
         var clientOptions = ClientOptions();
         var client = new HubClient(_http, clientOptions);
         var store = new ModelStore(_settings.StoreRoot);
-        var puller = new ModelPuller(client, new FileDownloader(_http, clientOptions), store, _engine.Converter);
+        var puller = new ModelPuller(client, new FileDownloader(_http, clientOptions), store, _engine.Packages);
         var tracker = new PullProgressTracker(progress);
         var options = new PullOptions
         {
@@ -300,10 +299,24 @@ internal sealed class HubService : IHubService, IDisposable
     /// Precompiles a pulled package for every device of every available execution provider (portable code, then device code), with the
     /// options the library's Precompile action uses (<see cref="PrecompileService.CreateOptions"/>).
     /// </summary>
-    private PrecompileTarget CreatePrecompileTarget(PullProgressTracker tracker)
+    private PullPrecompile CreatePrecompileTarget(PullProgressTracker tracker)
     {
-        var providers = _engine.Providers.Discover().Select(p => p.Provider).ToList();
-        var options = PrecompileService.CreateOptions(_settings.Current, _engine.Storage, null, tracker.Log, new SynchronousProgress<LoadProgress>(tracker.Report));
-        return new PrecompileTarget(providers, options, new SynchronousProgress<PrecompileProgress>(tracker.Report));
+        var targets = _engine.Providers.Discover().Select(p => PrecompileTarget.AllDevices(p.Provider)).ToList();
+        var options = PrecompileService.CreateOptions(_settings.Current, _engine.Storage, null);
+        return new PullPrecompile(targets, options, new SynchronousProgress<PackageProgress>(update =>
+        {
+            if (update is PrecompileProgress stage)
+            {
+                tracker.Report(stage);
+                if (stage.Kernels is { } kernels)
+                {
+                    tracker.Report(kernels);
+                }
+            }
+            else
+            {
+                tracker.Log(update.Message);
+            }
+        }));
     }
 }

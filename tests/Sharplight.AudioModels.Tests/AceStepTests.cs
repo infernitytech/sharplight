@@ -87,8 +87,8 @@ public class AceStepTests
         string path = Path.Combine(folder, $"acestep-{Guid.NewGuid():N}.slm");
         try
         {
-            AudioModels.Services.GetRequiredService<ModelConverter>().Convert(AudioModels.Model(Model), path);
-            Assert.Equal(ModelKinds.AudioGeneration, ModelPackageReader.Open(path).Definition.Description.Kind);
+            AudioModels.Services.GetRequiredService<PackageTools>().Convert(AudioModels.Model(Model), path);
+            Assert.Equal(ModelKinds.AudioGeneration, ModelPackage.Inspect(path).Definition.Description.Kind);
             var request = new AudioGenerationRequest { Prompt = Caption, Duration = TimeSpan.FromSeconds(1.2) };
             var options = new AudioGenerationOptions { Steps = 2, Seed = 3 };
             using var original = AudioModels.Load(AudioModels.Open(gpu: false), AudioModels.Model(Model));

@@ -1,3 +1,4 @@
+using Sharplight.Import.PyTorch;
 using Sharplight.Models;
 
 namespace Sharplight.Import.Diffusers;
@@ -16,7 +17,8 @@ namespace Sharplight.Import.Diffusers;
 /// <c>model.diffusion_model.</c> UNet) and ranks above the generic importers (<see cref="Priority"/>).
 /// </para>
 /// </summary>
-public sealed class DiffusersImporter : IModelImporter
+/// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
+public sealed class DiffusersImporter(TorchCheckpointOptions? torch = null) : IModelImporter
 {
     /// <summary>The format id.</summary>
     public const string FormatName = ModelFormats.Diffusers;
@@ -27,14 +29,13 @@ public sealed class DiffusersImporter : IModelImporter
     /// <inheritdoc/>
     public int Priority => 10;
 
-
     /// <inheritdoc/>
     /// <remarks>
     /// Also claims single-file checkpoints of the diffusion transformers that are not supported yet (Qwen-Image, video DiTs, ...), which
     /// <see cref="Open"/> rejects by name, instead of leaving them to an importer that would fail on an unknown architecture.
     /// </remarks>
     public bool CanOpen(string path)
-        => DiffusersFolder.IsFolder(path) || ComponentFolder.WeightsFile(path) is not null || SingleFileCheckpoint.Kind(path) is not null || DiffusionTransformerCheckpoint.FamilyOf(path) is not null;
+        => DiffusersFolder.IsFolder(path) || ComponentFolder.WeightsFile(path) is not null || SingleFileCheckpoint.Kind(path, torch) is not null || DiffusionTransformerCheckpoint.FamilyOf(path) is not null;
 
     /// <summary>Opens a diffusers folder, a single-file checkpoint, a transformer-only FLUX file or a stand-alone component file.</summary>
     /// <param name="path">The pipeline folder, or a <c>.safetensors</c> / <c>.ckpt</c> / <c>.gguf</c> checkpoint.</param>
@@ -49,10 +50,10 @@ public sealed class DiffusersImporter : IModelImporter
 
         if (Directory.Exists(path))
         {
-            return DiffusersFolder.Open(path);
+            return DiffusersFolder.Open(path, torch);
         }
 
-        string? kind = SingleFileCheckpoint.Kind(path);
+        string? kind = SingleFileCheckpoint.Kind(path, torch);
         string? family = DiffusionTransformerCheckpoint.FamilyOf(path);
         bool supported = (kind == FluxConfig.Architecture && family?.StartsWith("FLUX", StringComparison.Ordinal) == true)
             || (kind == Sd3Config.Architecture && family?.StartsWith("Stable Diffusion 3", StringComparison.Ordinal) == true)
@@ -68,23 +69,23 @@ public sealed class DiffusersImporter : IModelImporter
 
         return kind switch
         {
-            FluxConfig.Architecture or ChromaConfig.Architecture => FluxCheckpoint.Open(path),
-            Sd3Config.Architecture => Sd3Checkpoint.Open(path),
-            ZImageConfig.Architecture => ZImageCheckpoint.Open(path),
-            QwenImageConfig.Architecture => QwenImageCheckpoint.Open(path),
-            QwenImage21Config.Architecture => QwenImage21Checkpoint.Open(path),
-            Flux2Config.Architecture => Flux2Checkpoint.Open(path),
-            Krea2Config.Architecture => Krea2Checkpoint.Open(path),
-            LoraCheckpoint.Architecture => LoraCheckpoint.Open(path),
-            TinyAutoencoderCheckpoint.Architecture => TinyAutoencoderCheckpoint.Open(path),
-            ControlNetCheckpoint.Architecture => ControlNetCheckpoint.Open(path),
-            WanConfig.Architecture => WanCheckpoint.Open(path),
-            HunyuanVideoFolder.Architecture => HunyuanVideoCheckpoint.Open(path),
-            CogVideoXFolder.Architecture => CogVideoXCheckpoint.Open(path),
-            LtxFolder.Architecture => LtxCheckpoint.Open(path),
+            FluxConfig.Architecture or ChromaConfig.Architecture => FluxCheckpoint.Open(path, torch),
+            Sd3Config.Architecture => Sd3Checkpoint.Open(path, torch),
+            ZImageConfig.Architecture => ZImageCheckpoint.Open(path, torch),
+            QwenImageConfig.Architecture => QwenImageCheckpoint.Open(path, torch),
+            QwenImage21Config.Architecture => QwenImage21Checkpoint.Open(path, torch),
+            Flux2Config.Architecture => Flux2Checkpoint.Open(path, torch),
+            Krea2Config.Architecture => Krea2Checkpoint.Open(path, torch),
+            LoraCheckpoint.Architecture => LoraCheckpoint.Open(path, torch),
+            TinyAutoencoderCheckpoint.Architecture => TinyAutoencoderCheckpoint.Open(path, torch),
+            ControlNetCheckpoint.Architecture => ControlNetCheckpoint.Open(path, torch),
+            WanConfig.Architecture => WanCheckpoint.Open(path, torch),
+            HunyuanVideoFolder.Architecture => HunyuanVideoCheckpoint.Open(path, torch),
+            CogVideoXFolder.Architecture => CogVideoXCheckpoint.Open(path, torch),
+            LtxFolder.Architecture => LtxCheckpoint.Open(path, torch),
             ComponentCheckpoint.ClipArchitecture or ComponentCheckpoint.AutoencoderArchitecture or ComponentCheckpoint.T5Architecture
-                or ComponentCheckpoint.WanAutoencoderArchitecture => ComponentCheckpoint.Open(path),
-            _ => SingleFileCheckpoint.Open(path),
+                or ComponentCheckpoint.WanAutoencoderArchitecture => ComponentCheckpoint.Open(path, torch),
+            _ => SingleFileCheckpoint.Open(path, torch),
         };
     }
 
@@ -92,7 +93,7 @@ public sealed class DiffusersImporter : IModelImporter
     /// <param name="path">The model file.</param>
     public IReadOnlyList<CompanionFile> DescribeCompanions(string path)
     {
-        string? kind = File.Exists(path) ? SingleFileCheckpoint.Kind(path) : null;
+        string? kind = File.Exists(path) ? SingleFileCheckpoint.Kind(path, torch) : null;
         return kind switch
         {
             FluxConfig.Architecture => DiffusionCompanions.Describe(CompanionFamily.Flux),
@@ -100,7 +101,7 @@ public sealed class DiffusersImporter : IModelImporter
             ZImageConfig.Architecture => DiffusionCompanions.Describe(CompanionFamily.ZImage),
             QwenImageConfig.Architecture => DiffusionCompanions.Describe(CompanionFamily.QwenImage),
             QwenImage21Config.Architecture => DiffusionCompanions.Describe(CompanionFamily.QwenImage21),
-            Flux2Config.Architecture => DiffusionCompanions.Describe(Flux2Checkpoint.IsDev(path) ? CompanionFamily.Flux2Dev : CompanionFamily.Flux2),
+            Flux2Config.Architecture => DiffusionCompanions.Describe(Flux2Checkpoint.IsDev(path, torch) ? CompanionFamily.Flux2Dev : CompanionFamily.Flux2),
             Krea2Config.Architecture => DiffusionCompanions.Describe(CompanionFamily.Krea2),
             Sd3Config.Architecture => DiffusionCompanions.Describe(CompanionFamily.Sd3),
             _ => [],
@@ -111,7 +112,7 @@ public sealed class DiffusersImporter : IModelImporter
     /// <param name="path">The model file.</param>
     public IReadOnlyDictionary<string, string> FindCompanions(string path)
     {
-        string? kind = File.Exists(path) ? SingleFileCheckpoint.Kind(path) : null;
+        string? kind = File.Exists(path) ? SingleFileCheckpoint.Kind(path, torch) : null;
         return kind switch
         {
             FluxConfig.Architecture => DiffusionCompanions.Find(path, CompanionFamily.Flux),
@@ -119,7 +120,7 @@ public sealed class DiffusersImporter : IModelImporter
             ZImageConfig.Architecture => DiffusionCompanions.Find(path, CompanionFamily.ZImage),
             QwenImageConfig.Architecture => DiffusionCompanions.Find(path, CompanionFamily.QwenImage),
             QwenImage21Config.Architecture => DiffusionCompanions.Find(path, CompanionFamily.QwenImage21),
-            Flux2Config.Architecture => DiffusionCompanions.Find(path, Flux2Checkpoint.IsDev(path) ? CompanionFamily.Flux2Dev : CompanionFamily.Flux2),
+            Flux2Config.Architecture => DiffusionCompanions.Find(path, Flux2Checkpoint.IsDev(path, torch) ? CompanionFamily.Flux2Dev : CompanionFamily.Flux2),
             Krea2Config.Architecture => DiffusionCompanions.Find(path, CompanionFamily.Krea2),
             Sd3Config.Architecture => DiffusionCompanions.Find(path, CompanionFamily.Sd3),
             _ => new Dictionary<string, string>(),

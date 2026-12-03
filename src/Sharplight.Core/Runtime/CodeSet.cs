@@ -60,10 +60,10 @@ public abstract class CodeSet
     /// <summary>The stable id of <see cref="Descriptor"/> (<see cref="ArtifactDescriptor.Id"/>): sets with equal ids hold interchangeable code.</summary>
     public string Id => Descriptor.Count == 0 ? "" : ArtifactDescriptor.Id(Descriptor);
 
-    /// <summary>The set as an artifact set to store with a model (e.g. <c>ModelPackage.AddArtifacts</c>).</summary>
-    public CompilationCache ToArtifactSet()
+    /// <summary>The set as an artifact set to store with a model (e.g. <c>PackageTools.AddArtifacts</c>).</summary>
+    public ArtifactSet ToArtifactSet()
     {
-        var set = new CompilationCache(Descriptor);
+        var set = new ArtifactSet(Descriptor);
         foreach (var (key, data) in Entries)
         {
             set.Put(key, data);

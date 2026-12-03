@@ -63,7 +63,7 @@ public sealed class PackageInspectorViewTests
             }
 
             // The artifacts tab after a check on this machine: a stale set highlighted, the prune action offered.
-            services.Precompiler.ArtifactCheck = p => InspectorArtifactCheckTests.Check(Sharplight.Package.ModelPackageReader.Open(p).ArtifactSets);
+            services.Precompiler.ArtifactCheck = p => InspectorArtifactCheckTests.Check(Sharplight.Package.ModelPackage.Inspect(p).ArtifactSets);
             inspector.SelectedTab = (int)InspectorTab.Artifacts;
             var artifacts = inspector.Package.Artifacts;
             await artifacts.CheckDevicesCommand.ExecuteAsync(null);

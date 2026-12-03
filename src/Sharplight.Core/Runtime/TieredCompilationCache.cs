@@ -6,11 +6,11 @@ namespace Sharplight.Runtime;
 /// </summary>
 internal sealed class TieredCompilationCache : ICompilationCache
 {
-    private readonly IReadOnlyList<(ArtifactTarget Target, CompilationCache Set)> _tiers;
-    private readonly CompilationCache _unclaimed;
+    private readonly IReadOnlyList<(ArtifactTarget Target, ArtifactSet Set)> _tiers;
+    private readonly ArtifactSet _unclaimed;
 
     /// <param name="tiers">The device's targets with their recording sets, in the device's order; not empty.</param>
-    public TieredCompilationCache(IReadOnlyList<(ArtifactTarget Target, CompilationCache Set)> tiers)
+    public TieredCompilationCache(IReadOnlyList<(ArtifactTarget Target, ArtifactSet Set)> tiers)
     {
         _tiers = tiers;
         // Keys no prefix claims go to the catch-all tier, else to the last (most device-specific) one.
@@ -21,7 +21,7 @@ internal sealed class TieredCompilationCache : ICompilationCache
 
     public void Put(string key, ReadOnlyMemory<byte> data) => Route(key).Put(key, data);
 
-    private CompilationCache Route(string key)
+    private ArtifactSet Route(string key)
     {
         foreach (var (target, set) in _tiers)
         {

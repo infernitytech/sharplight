@@ -8,7 +8,6 @@ public sealed class ArtifactSetInfo
     internal ArtifactSetInfo(ArtifactSetDirectory directory)
     {
         Id = directory.Section.Name;
-        IsLegacy = directory.Section.Kind == PackageSectionKind.KernelSet;
         Offset = directory.Section.Offset;
         Length = directory.Section.Length;
         Descriptor = directory.Descriptor;
@@ -16,11 +15,8 @@ public sealed class ArtifactSetInfo
         TotalBytes = Entries.Sum(e => e.Size);
     }
 
-    /// <summary>Section name: the descriptor id (<see cref="ArtifactDescriptor.Id"/>), or the device target of a version 1 kernel set.</summary>
+    /// <summary>Section name: the descriptor id (<see cref="ArtifactDescriptor.Id"/>).</summary>
     public string Id { get; }
-
-    /// <summary>Whether this is a version 1 kernel set (KSET), read with tier <see cref="ArtifactTiers.Mixed"/>.</summary>
-    public bool IsLegacy { get; }
 
     /// <summary>The descriptor (see <see cref="ArtifactDescriptorKeys"/>).</summary>
     public IReadOnlyDictionary<string, string> Descriptor { get; }

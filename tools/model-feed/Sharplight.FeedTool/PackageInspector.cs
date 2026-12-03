@@ -21,7 +21,7 @@ internal static class PackageInspector
     /// <exception cref="InvalidDataException">The file is not a readable package.</exception>
     public static PackageInspection Inspect(string path)
     {
-        var info = ModelPackageReader.Open(path);
+        var info = Sharplight.Package.ModelPackage.Inspect(path);
         var definition = info.Definition;
         var properties = definition.Properties.Concat(definition.Metadata).ToList();
         var parameters = info.ParameterCount;

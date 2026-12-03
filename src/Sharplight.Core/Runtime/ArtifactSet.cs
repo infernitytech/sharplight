@@ -12,7 +12,7 @@ namespace Sharplight.Runtime;
 /// The persistent set of the same descriptor (<see cref="ArtifactStore"/>), consulted after <paramref name="fallbacks"/> and written
 /// through by <see cref="Put"/>, or <see langword="null"/>. Entries served from it count as new (they are not stored with the model yet).
 /// </param>
-public sealed class CompilationCache(IReadOnlyDictionary<string, string> descriptor, IEnumerable<ICompilationCache>? fallbacks = null,
+public sealed class ArtifactSet(IReadOnlyDictionary<string, string> descriptor, IEnumerable<ICompilationCache>? fallbacks = null,
     ICompilationCache? shared = null) : ICompilationCache
 {
     private readonly ConcurrentDictionary<string, ReadOnlyMemory<byte>> _entries = new(StringComparer.Ordinal);
