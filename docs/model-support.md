@@ -1281,7 +1281,7 @@ explicit `PromptLookahead` (0 for audio rows, each earlier image's span as the i
 
 **Qwen2.5-Omni thinker (#869, 2026-12-02).** The HF release folders (`Qwen/Qwen2.5-Omni-3B`, `-7B`; `model_type` `qwen2_5_omni`, class
 `Qwen2_5OmniModel`) import through `Qwen25OmniHfMapping` as a `decoder` chat model that takes audio and images: the thinker only (`thinker.*`);
-`talker.*` and `token2wav.*` (speech output) are skipped here (token2wav opens through the folder's `spk_dict.pt`, section 45.2; talker #1028), as is the audio tower's `audio_bos_eos_token` table, which only the talker reads. The
+`talker.*` and `token2wav.*` (speech output) are skipped here (token2wav opens through the folder's `spk_dict.pt`, section 45.2; the talker through `<folder>/talker`, section 45.4), as is the audio tower's `audio_bos_eos_token` table, which only the talker reads. The
 thinker's Qwen2 language model and the Qwen2.5-VL tower (`thinker.visual.*`, separate `attn.q/k/v`, placeholder `<|IMAGE|>`) go through the
 Qwen2.5-VL rules (`rope.sections` from `mrope_section`). The audio tower `Qwen2_5OmniAudioEncoder` is the chat audio tower `whisper-chunked`
 (`AudioTowerParameters.ChunkedWhisper`, `ChunkedWhisperAudioTowerGraph`, `ChunkedWhisperAudioEncoder`): Whisper's log-mel (128 bins) over the whole
@@ -7090,7 +7090,7 @@ noise; it loads only the `token2wav.*` tensors), relative RMS:
 
 The tiny folder `~/models/hf/tiny-random-qwen2_5-omni-speech` (the #869 tiny thinker plus a random talker and token2wav, `make_..._reference.py make-tiny`) is artifact
 `models/tiny-random-qwen2_5-omni-speech-issue-870.tar.gz` (into `~/models/hf`), the 3B references `refs/qwen25-omni-3b-token2wav-refs-issue-870.tar.gz`
-(into `~/models/hf/Qwen2.5-Omni-3B`). Not done: the talker (#1028), the conversation (thinker → talker → token2wav as `ISpeechConversation`, chat audio
+(into `~/models/hf/Qwen2.5-Omni-3B`). The talker is section 45.4 (#1028). Not done: the conversation (thinker → talker → token2wav as `ISpeechConversation`, chat audio
 output, streaming; #1029; catalog entry there), GPU rows (#1030).
 
 ### 45.3 Kyutai delayed-streams TTS (2026-12-02, issue #930)
@@ -7183,3 +7183,43 @@ remember further back than any window: 0.14 relative RMS with 32 frames, 2.2e-2 
 
 Artifacts `models/tiny-moshi-tts-guidance-issue-1042.tar.gz` (into `~/models/s2s`; add the Mimi file as its description says) and `refs/moshi-tts-075b-ref-issue-1042.tar.gz`
 (the real model's references; the release's own files go beside them in `~/models/s2s/tts-0.75b-en-public`, `~/models/audio/jfk.wav` is whisper.cpp's sample).
+
+### 45.4 Qwen2.5-Omni talker (2026-12-03, issue #1028)
+
+The middle of Qwen2.5-Omni's speech output (`Qwen2_5OmniTalkerForConditionalGeneration`, `talker.*` in the release shards, bf16): thinker hidden states → codec
+codes for token2wav (section 45.2). The release folder opens as the thinker (section 7) and its `spk_dict.pt` as token2wav, so the talker opens from the path
+`<folder>/talker`, which need not exist (`Qwen25OmniTalkerImporter`, format `qwen25-omni-talker`; `PackageTools.Convert` takes it too). It gives the
+`speech-synthesis` model `qwen25_omni_talker` (`Qwen25OmniTalkerAdapter`) whose client `Qwen25OmniTalker` needs the thinker's states, so it is no `ISpeechSynthesizer`:
+- decoder: Qwen2 (3B: 24 layers of 896, 14 / 2 heads of 64, SiLU MLP 4864, rope θ 1e6) with sectioned M-RoPE (`mrope_section` [16, 16, 0]) through the Qwen2-VL
+  mapping, `codec_head` as the head (8448 codes), `decoder.embedding_input` (every input row is a host-computed row; the graph's token table is one zero row);
+- host: `thinker_to_talker_proj` (Linear 2048 → 896 with bias) on every row, the codec embedding (`embed_tokens` [8448, 2048], the thinker's width) and the thinker's
+  embedding rows of the voices' text bos (`spk_dict.pt` `bos_token`: Chelsie 151872, Ethan 151870, read through `TorchCheckpointFile.Integers`), text eos (151861)
+  and text pad (151859);
+- `Input(hidden, embeddings, P, voice)`: prompt row i = thinker hidden state (after its final norm) + input embedding (media rows zeroed) for the P prompt tokens, the
+  voice's bos row, the first reply row; the decode rows are the later reply rows, then the eos row, then the pad row forever;
+- `Codes(input, positions)`: `codec_pad` / `codec_bos` embeddings added to the last two prompt rows, the thinker's M-RoPE positions for them (`get_rope_index` over the
+  prompt ids + bos + first reply id, [P + 2, 3]), each step the previous code's embedding + the next reply row at the largest position + 1 + step; generate's sampling
+  (repetition penalty 1.05 over the prompt's codec ids and the codes, `codec_bos` suppressed, temperature 0.9, top-k 40, top-p 0.8), up to 4096 codes, ending at
+  `codec_pad` (8292) or `codec_end` (8294).
+
+transformers 5.x `generate` drops the talker's all-ones attention mask, and its forward then skips `get_rope_index` and the codec additions (sequential positions, no
+`codec_pad` / `codec_bos`); transformers 4.57 and Qwen's release keep them. The reference (`make_qwen25_omni_token2wav_reference.py talker`) gives the forward its mask
+back, and Sharplight follows the release. Greedy codes without a repetition penalty loop on one code and never end on the 3B, so its references use generate's 1.05.
+
+Checked (`Qwen25OmniTalkerTests`, Sharplight.TextToSpeech.Tests, CPU on fedora-blackwell) against `make_qwen25_omni_token2wav_reference.py talker` (transformers 5.25,
+the thinker greedy on one question with the release's speech system prompt, then the talker greedy; inputs captured where generate calls the talker; the 3B with `--bf16`,
+f32 compute on the bf16 weights). Cases: `text` ("What is the capital of France? Answer in one short sentence.") and `jfk` (a question about jfk.wav: 280 audio rows
+with zeroed embeddings and TMRoPE positions).
+
+| check | tiny random text / jfk (40 codes, penalty 1.0) | Qwen2.5-Omni-3B text (574 codes) | Qwen2.5-Omni-3B jfk (680 codes) |
+|---|---|---|---|
+| text bos / eos / pad rows, `Input` layout | exact | exact | — |
+| teacher-forced choices (penalty, `codec_bos` suppressed), end included | 40 / 40, 40 / 40 | 574 of 575 (step 252: three codes within 4e-4 at 19.70, engine gap 4e-5) | 681 / 681 |
+| top-5 raw logits, error relative to the top logit | 2.1e-5 / 1.6e-5 | 8.7e-5 | 9.5e-5 |
+| greedy codes | identical | identical up to the step-252 tie | identical |
+| greedy codes → token2wav (Chelsie) → whisper.cpp base.en | — | the thinker's answer word for word (8.1 s) | the thinker's answer word for word (13.6 s) |
+| `.slm` round trip | same codes | — | — |
+
+The whole class runs in 155 s on the Ryzen 9 9950X. Artifacts: `models/tiny-random-qwen2_5-omni-speech-issue-1028.tar.gz` (into `~/models/hf`; the tiny folder
+with `token2wav-reference/` and `talker-reference/`, supersedes `-issue-870`) and `refs/qwen25-omni-3b-talker-refs-issue-1028.tar.gz` (into
+`~/models/hf/Qwen2.5-Omni-3B`). Not done: the conversation (the thinker's hidden states and positions from the engine, thinker → talker → token2wav, #1029), GPU rows (#1030).

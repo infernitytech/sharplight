@@ -304,8 +304,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   transformers 5's Qwen2-VL / 2.5-VL `get_rope_index` puts the text after a video at start + max(h, w) / merge, not after its largest time position:
   compare positions with the script's `positions` (original rule), not `transformers_positions`.
   Its token2wav (#870, section 45.2): open the release folder's `spk_dict.pt` (`Qwen25OmniToken2WavImporter`) → decode-only `IAudioCodec` `Qwen25OmniToken2Wav`
-  (DiT flow + BigVGAN; voices from `spk_dict.pt`, whose `bos_token` ints the importer does not read yet). References `tests/Sharplight.TextToSpeech.Tests/tools/make_qwen25_omni_token2wav_reference.py`
-  (`~/venvs/diffusers`; `make-tiny` writes `tiny-random-qwen2_5-omni-speech`), artifacts `models/tiny-random-qwen2_5-omni-speech-issue-870.tar.gz` / `refs/qwen25-omni-3b-token2wav-refs-issue-870.tar.gz`.
+  (DiT flow + BigVGAN; voices from `spk_dict.pt`). Its talker (#1028, section 45.4): `<folder>/talker` (a path that need not exist;
+  `Qwen25OmniTalkerImporter`, `PackageTools.Convert` accepts it) → `Qwen25OmniTalker` (Qwen2 decoder with `decoder.embedding_input`, projection and codec
+  embedding on the host; `spk_dict.pt`'s `bos_token` ints via `TorchCheckpointFile.Integers`). Its reference (`make_..._reference.py talker`) must restore
+  the attention mask transformers 5.x `generate` drops: without it the talker's forward skips `get_rope_index` and the `codec_pad` / `codec_bos` additions. References `tests/Sharplight.TextToSpeech.Tests/tools/make_qwen25_omni_token2wav_reference.py`
+  (`~/venvs/diffusers`; `make-tiny` writes `tiny-random-qwen2_5-omni-speech`), artifacts `models/tiny-random-qwen2_5-omni-speech-issue-1028.tar.gz` (adds `talker-reference/`) / `refs/qwen25-omni-3b-token2wav-refs-issue-870.tar.gz` / `refs/qwen25-omni-3b-talker-refs-issue-1028.tar.gz`; fedora-blackwell runs the script in `~/venvs/audioref`.
   openbmb's remote code pieces run without loading the model (`tests/Sharplight.Families.Tests/tools/minicpmo_audio_remote_check.py` execs the classes).
 
 - Sizing from a file's start (#641): `GgufImporter.OpenHeader` (truncated file or bytes) / `ModelLoader.OpenHeader` + `TaskModel.Load(loader, sources, options)` / `IModelHostManager.PlanFit(HostedModelOptions)`

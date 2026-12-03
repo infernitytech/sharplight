@@ -33,6 +33,7 @@ public static class HuggingFaceServiceCollectionExtensions
             services.AddModelImporter(provider => new DemucsImporter(provider.GetRequiredService<IOptions<HuggingFaceImportOptions>>().Value));
             services.AddModelImporter(provider => new MiniCpmoChatTtsImporter(Torch(provider)));
             services.AddModelImporter(provider => new Qwen25OmniToken2WavImporter(provider.GetRequiredService<IOptions<HuggingFaceImportOptions>>().Value, Torch(provider)));
+            services.AddModelImporter(provider => new Qwen25OmniTalkerImporter(Torch(provider)));
             return services.AddModelImporter(provider => new HuggingFaceImporter(provider.GetRequiredService<IOptions<HuggingFaceImportOptions>>().Value, Torch(provider)));
         }
     }
