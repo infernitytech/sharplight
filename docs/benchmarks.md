@@ -36890,14 +36890,251 @@ bench/BatchBench/bin/Release/net11.0/BatchBench $M --provider cuda --slots 64 --
   --mixed 0+256x8 --profile 0 --profile-top 20 --toggle SHARPLIGHT_FP4_PLANAR=1   # and =0; decode: --ctx 1024 --reps 20 --mixed 1+0,16+0,64+0
 # isolated (replace <tree> in harness/wrap_*.cu first; nvcc of CUDA 12.8+, PATH=~/.local/cuda-13.2/bin:$PATH on fedora-blackwell)
 cd bench/results/s1188/harness && NVFLAGS="-ccbin g++-15" ./sweep.sh && NOCHECK=1 NVFLAGS="-ccbin g++-15" ./perf.sh
-## 362. Fused FP4 quantization, round 2 (#1209, follow-up of §352): the dual gate / up GEMM's FP4 store epilogue in phases with a two-shuffle scale choice — 591-597 → 570-575 µs per layer at 2,048 rows (the f32 store ~560), prompt step −0.2 to −0.8 ms; quad-coded FP4 rows in the 1024-thread decode norms gain nothing measurable and stay opt-in (Qwen3-8B-FP4, RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
+
+## 362. GPU activation arena with many independent branches (#1273): reshape copies released with their input, graph order when level order would hold far more — OneFormer DiNAT-L at 640 px 57,186 MiB → 560 MiB on Metal, fits the M6's 9,093 MiB largest buffer (Apple M6, Metal) (2026-12-03)
+
+The first Metal nightly (#1241) failed `UniversalSegmenterTests.OneFormerMatchesTransformers(oneformer-ade20k-dinat-large)`: segment 0 asked for a 57,186 MiB arena.
+DiNAT's neighborhood attention (`DinatBackbone`) gathers every query's 11 x 11 keys and values in chunks of queries that fit 128 MiB
+(stage 0: 160 x 160 queries x 121 keys x 192 channels = 2.4 GB per projection, ~20 chunks of 8,664 queries), and the lowering made two
+mistakes with it (instrumented `ActivationAllocator`, per high-water GiB the live set):
+
+- The reshape of the permuted window ([count, 121, heads, 32] → [count·heads, 121, 32]) is not a view, so `LowerReshape` copies it; the
+  copy was allocated as the output's own block and never freed ("only costs arena space"). All 41 layers' copies stayed: 56,731 MiB even
+  in graph order (`SHARPLIGHT_NO_SCHEDULE=1`). The copy is now scratch of its input's root (`RootScratch`) and released with it.
+- `Schedule` sorts units by dependency level, so every chunk's gathers (they all depend only on the k / v projections) ran at one level
+  before any chunk's products: 18,222 MiB with the copies fixed. `PrefersGraphOrder` estimates both orders' activation peaks and keeps
+  graph order when level order's is > 2x and > 256 MiB more (estimate: 455 MiB graph vs 9,527 MiB level).
+
+| OneFormer DiNAT-L segment 0 (640 px, Metal) | arena |
+| --- | ---: |
+| main (level order, copies kept) | 57,186 MiB (fails: largest buffer 9,093 MiB) |
+| graph order, copies kept | 56,731 MiB |
+| level order, copies released | 18,222 MiB |
+| graph order, copies released (this change) | 560 MiB |
+
+Over the whole Vision suite on Metal (226 lowered segments) three other segments switch to graph order (estimated level / graph peaks
+532 / 90, 596 / 196, 881 / 284 MiB; arenas 99, 209, 303 MiB); every other estimate is within 1.44x except one at 2.10x below the slack (86 / 40 MiB).
+CUDA and Vulkan use the same lowering, so they asked for the same arena (the 32 GB RTX 5090 could not have run the case either); the CPU
+provider plans its own arena and passed. Vision.Tests on Metal: 839 / 0 failed / 486 skipped (models not on the Mac mini), the DiNAT case
+passes in ~75 s for the three OneFormer cases.
+
+## 363. Neighborhood attention as one op (#1280, follow-up of §362 / #1273): DiNAT's gathers of 121 keys and values per query replaced by `NeighborhoodAttention2D` — OneFormer DiNAT-L semantic graph 6,673 → 1,923 nodes, 6.35–6.54 → 3.13–3.41 s per run on the CPU; GPU timing pending (#1281 Metal, #1282 CUDA) (Apple M6, CPU) (2026-12-03)
+
+Issue #1280. Mac mini (Apple M6, 12 cores, 16 GB), CPU provider. The machine was shared with other agent slots (load average 10-13), so the two
+arms ran back to back, each twice. The #1280 session had no GPU slot, so the GPU kernel has only been compiled so far (MSL and SPIR-V on the
+compile-only devices). The GPU runs and timings are #1281 (Metal) and #1282 (CUDA).
+
+**Before.** `DinatBackbone.Attention` gathered every query's kernel² keys and values (`Gather` with `NeighborhoodWindows.Keys`), in chunks
+that kept the gathered rows of a layer under 128 MiB. A permuted reshape copied each gathered block again (`LowerReshape` fallback), then
+came two batched one-row products with a bias gather and a softmax in between. At 640 px, stage 0 has 160 x 160 queries, so a block
+gathered 25,600 x 121 x 192 f32 = 2.4 GB of keys and as much of values. That is ~10 GB of memory traffic and ~20 chunks x 6 ops per
+stage-0 block, on every provider.
+
+**After.** One op per block, `NeighborhoodAttention2D` (q, k, v [H·W, C], rpb [heads, 2k − 1, 2k − 1]; attributes height, width, kernel,
+dilation, heads, scale). The window rules are unchanged: `NeighborhoodWindows.Start` / `BiasStart` = NATTEN's `get_window_start` /
+`get_pb_start`, now in `Sharplight.Graph`.
+* CPU (`NeighborhoodAttentionOp`): runs in parallel over (query, head). Each pair reads its 121 key rows straight from k with the window starts
+  per grid row and column, then does the softmax and the weighted sum of the value rows.
+* GPU (`GraphLowerer.NeighborhoodAttention.cs`, one Slang kernel for Metal, Vulkan and CUDA): one thread per (query, head), 64 consecutive
+  queries of one head per workgroup. The scaled query and the value accumulator stay in registers, with an online softmax over the window. The
+  window starts come from a [rowStart, rowBias, colStart, colBias] table, uploaded once per (grid, kernel, dilation). Neighbouring queries
+  reuse each other's keys through the caches, and nothing is gathered.
+
+| OneFormer DiNAT-L ADE20K, semantic graph, 512 px sample (CPU, M6) | graph nodes | run (4 runs after compile, two processes each) |
+| --- | --- | --- |
+| main 378e9286 (gathers) | 6,673 | 6,489 / 6,537 / 6,408 / 6,353 and 6,380 / 6,407 / 6,361 / 6,349 ms |
+| #1280 (`NeighborhoodAttention2D`) | 1,923 | 3,216 / 3,262 / 3,270 / 3,222 and 3,132 / 3,227 / 3,336 / 3,409 ms |
+
+Accuracy is unchanged:
+* `UniversalSegmenterTests.OneFormerMatchesTransformers(oneformer-ade20k-dinat-large)` on the CPU: semantic scores 1.02e-6 relative RMS, label
+  map and panoptic segment maps 100 % equal.
+* tiny Mask2Former-DiNAT: 4.1e-7.
+* The DiNAT classifier passes.
+* `NeighborhoodAttentionTests` (Cpu.Tests) checks the op against a float64 reference over the old gather indices, on plain and dilated grids
+  and on lengths the dilation does not divide.
+
+Measured with a throw-away test that loads the model on the CPU and times `CompileComponent(VisionEncoder, SemanticSegmentGraph).Run` (the
+"before" arm swaps main's `DinatBackbone.cs` into the same build).
+
+## 364. Context matrix, round 1 (#1251): Qwen3.8-27B at 4 and 8 bits from 512 to 32K tokens, Sharplight CUDA against llama.cpp CUDA (same GGUF) and vLLM (same NVFP4 checkpoint), one fixed protocol for every engine. Sharplight leads every cell on the standard quants (prefill 1.19-3.2x llama.cpp, decode 1.03-1.07x; NVFP4 prefill 1.04-1.06x and decode 1.01-1.05x vLLM from 4K up), with PPL equal to llama.cpp's. unsloth's UD-Q4_K_M decodes at 4.5 tok/s, slow IQ4_XS kernels (#1277) (RTX 5090, CUDA) (2026-12-03)
+
+Issue #1251 ("a benchmark run that is constrained for our numbers"). The human decision on #1251: the dense 27B only, at 8-bit and 4-bit
+quants (no MoE). This round is the CUDA part on the RTX 5090. Vulkan and vLLM on the official FP8 checkpoint need the 96 GB RTX PRO 6000 (#1278:
+NVIDIA Vulkan doesn't initialize in the 5090 machine's container, and the 31 GB FP8 checkpoint doesn't fit 32 GB). Metal on the 16 GB Mac
+mini is #1279 (neither the Q4_K_M nor the Q8_0 fits there).
+
+**Setup.** RTX 5090 (32 GB, sm_120, 575 W limit, driver 595.112.07; SM clock 2.93-2.97 GHz in the samples taken before each point), one GPU
+reserved for the session. The host is shared with other containers: load average 19-51 during the runs, logged before every point. Sharplight
+main 378e9286 (`dotnet build samples/Sharplight.Cli -c Release`). llama.cpp b12948 (18264f8ee), official `ubuntu-cuda-12.8-x64` release
+build with its cudart. vLLM 0.34.0 in `~/.venvs/vllm`, default kernels: FlashInfer attention / CUTLASS NVFP4 GEMM, CUDA graphs, FP8 KV cache
+from the checkpoint.
+
+**Protocol** (`bench/s1251_matrix.sh`; every engine gets the same settings, changeable only for all at once):
+* `ppN`: N random prompt tokens from an empty cache, at most 2,048 rows per forward pass (Sharplight `--batch 2048`, llama-bench
+  `-b 2048 -ub 2048`, vLLM `max_num_batched_tokens=2048`). `tgN`: 64 greedy decode steps after an N-token prompt (depth N). One sequence,
+  all layers on the GPU, flash attention, no speculation, no prefix cache. KV cache: f16 for the GGUFs in both engines; FP8 (the
+  checkpoint's `kv_cache_scheme`) in both engines for the NVFP4 checkpoint.
+* N = 512, 4,096, 16,384, 32,768. Values are tok/s, llama-bench's statistic: mean ± sample standard deviation of the runs (Sharplight:
+  5 prefills, 3 decode runs, one process per N; llama-bench `-r 3`); vLLM: median of 3.
+* Same weights per pair. GGUFs: `lmstudio-community/Qwen3.8-27B-GGUF` Q4_K_M (16.8 GB, Q4_K / Q6_K) and Q8_0 (29.0 GB), plus
+  `unsloth/Qwen3.8-27B-GGUF` UD-Q4_K_M (16.6 GB, the most downloaded 27B GGUF, with IQ4_XS / Q5_K / Q8_0 mixed in). vLLM can't load these
+  GGUFs, so it runs against Sharplight on `unsloth/Qwen3.8-27B-NVFP4` (22.6 GB, compressed-tensors: NVFP4 MLPs, FP8 attention / linear
+  attention projections).
+* **Quality gate**: a speed number counts only if the engine computes the same thing. `PplBench --score-from 1024` (new option: scores the
+  second half of each window, as llama-perplexity does) against `llama-perplexity -c 2048 -b 2048 -ub 2048 --chunks 4`, wikitext-2,
+  4 x 2,048 tokens, prompt path at 2,048-row steps:
+
+| file | Sharplight CUDA | llama.cpp CUDA |
+|---|---:|---:|
+| Q4_K_M | 6.3133 | 6.3089 ± 0.234 |
+| Q8_0 | 6.1799 | 6.1794 ± 0.228 |
+| NVFP4 (Sharplight only; vLLM not scored) | 6.4316 | |
+
+Commands (raw data: [`bench/results/s1251/9031898e6dc8/`](../bench/results/s1251/9031898e6dc8), tables: `python3 bench/s1251_summarize.py <dir>`):
+```
+LLAMA_DIR=~/.local/share/llama.cpp bench/s1251_matrix.sh llama-cuda 27b-q4km Qwen3.8-27B-Q4_K_M.gguf
+bench/s1251_matrix.sh sharplight-cuda 27b-q4km Qwen3.8-27B-Q4_K_M.gguf
+VLLM_VENV=~/.venvs/vllm bench/s1251_matrix.sh vllm 27b-nvfp4 <Qwen3.8-27B-NVFP4 dir>
+bench/s1251_matrix.sh sharplight-cuda 27b-nvfp4 <Qwen3.8-27B-NVFP4 dir>
+```
+
+### 364.1 4-bit: Q4_K_M against llama.cpp
+
+| test | sharplight-cuda | llama-cuda | cuda SL / llama |
+|---|---:|---:|---:|
+| pp512 | 4994 ± 431 | 1876 ± 498 | **2.66x** |
+| pp4096 | 5437 ± 46 | 3918 ± 243 | **1.39x** |
+| pp16384 | 5111 ± 16 | 4074 ± 63 | **1.25x** |
+| pp32768 | 4680 ± 19 | 3795 ± 7 | **1.23x** |
+| tg512 | 87.1 ± 0.6 | 81.5 ± 1.2 | **1.07x** |
+| tg4096 | 85.3 ± 1.0 | 80.2 ± 0.1 | **1.06x** |
+| tg16384 | 82.1 ± 0.7 | 77.2 ± 0.2 | **1.06x** |
+| tg32768 | 77.8 ± 0.5 | 73.4 ± 0.4 | **1.06x** |
+
+### 364.2 8-bit: Q8_0 against llama.cpp
+
+| test | sharplight-cuda | llama-cuda | cuda SL / llama |
+|---|---:|---:|---:|
+| pp512 | 5515 ± 393 | 1708 ± 14 | **3.23x** |
+| pp4096 | 5783 ± 71 | 4083 ± 55 | **1.42x** |
+| pp16384 | 5403 ± 15 | 4322 ± 53 | **1.25x** |
+| pp32768 | 4927 ± 18 | 4128 ± 45 | **1.19x** |
+| tg512 | 55.8 ± 0.3 | 54.0 ± 0.3 | **1.03x** |
+| tg4096 | 55.5 ± 0.3 | 53.4 ± 0.2 | **1.04x** |
+| tg16384 | 53.8 ± 0.2 | 52.1 ± 0.3 | **1.03x** |
+| tg32768 | 51.8 ± 0.2 | 50.2 ± 0.3 | **1.03x** |
+
+Q8_0 needs 28.8 GiB of weights and state, but every point up to 32K fits the 32 GB card in both engines.
+
+### 364.3 4-bit against vLLM: NVFP4
+
+| test | sharplight-cuda | vllm | cuda SL / vllm |
+|---|---:|---:|---:|
+| pp512 | 11682 ± 1642 | 5046 | **2.32x** |
+| pp4096 | 12419 ± 188 | 11685 | **1.06x** |
+| pp16384 | 10467 ± 23 | 9937 | **1.05x** |
+| pp32768 | 8517 ± 30 | 8204 | **1.04x** |
+| tg512 | 73.0 ± 0.7 | 69.5 | **1.05x** |
+| tg4096 | 71.9 ± 0.6 | 70.0 | **1.03x** |
+| tg16384 | 70.7 ± 0.5 | 69.3 | **1.02x** |
+| tg32768 | 68.6 ± 0.6 | 67.7 | **1.01x** |
+
+* From 4K up the lead is small (prefill +4-6 %, decode +1-5 %). The 2.3x at pp512 is mostly vLLM's fixed per-request cost in the offline
+  `LLM.generate` path (a 512-token prompt takes 101 ms there, 44 ms in Sharplight). Compare at 4K and above.
+* vLLM's backends matter. In a first run with FlashInfer's JIT unavailable (no ninja on PATH), vLLM fell back to `TRITON_ATTN` and lost
+  10-20 % (pp4096 10,999, tg512 61.3). The script now puts the venv's ninja and nvcc on PATH. Check vLLM's "Using ... backend" log lines
+  before trusting a vLLM number.
+
+### 364.4 unsloth UD-Q4_K_M: the IQ4_XS gap (#1277)
+
+| test | sharplight-cuda | llama-cuda | cuda SL / llama |
+|---|---:|---:|---:|
+| pp512 | 3435 ± 231 | 1813 ± 187 | **1.89x** |
+| pp4096 | 3760 ± 44 | 4077 ± 436 | **0.92x** |
+| pp16384 | 3605 ± 8 | 4194 ± 13 | **0.86x** |
+| pp32768 | 3389 ± 11 | 3944 ± 35 | **0.86x** |
+| tg512 | 4.5 | 84.1 ± 0.4 | **0.05x** |
+| tg4096 | 4.5 | 83.4 ± 0.6 | **0.05x** |
+| tg16384 | 4.5 | 80.0 ± 0.3 | **0.06x** |
+| tg32768 | 4.5 | 75.4 ± 1.1 | **0.06x** |
+
+The UD file stores 142 of its matrices (most FFN weights) as IQ4_XS. CUDA decodes those on the generic `matvec_sk` kernel at ~3.5 ms per
+dual gate / up matvec. IQ4_XS isn't in the int-dot matvec types (`GraphLowerer.IntDot.cs`), so a decode step takes 220 ms where the Q4_K_M
+needs 11.5 ms. The IQ4_XS prompt GEMM (`gemm_mmq` split-k, 604 µs for [5120→17408] at 512 rows vs 291 µs for Q4_K's `gemm_mmq_native`) puts
+long prompts at 0.86x llama.cpp. Many popular unsloth "UD" quants use IQ4_XS, so #1277 (high) has the profile and the fix list.
+
+### 364.5 Not in the plan: Qwen3.8-35B-A3B-Distill Q4_K_M (MoE)
+
+This was measured before the decision to drop the MoE, kept here because it costs nothing. The checkpoint is the community
+`empero-ai/Qwen3.8-35B-A3B-Distill-GGUF` Q4_K_M (Qwen has no mid-size Qwen3.8 MoE). PPL 6.1303 vs llama.cpp 6.1092 ± 0.228.
+
+| test | sharplight-cuda | llama-cuda | cuda SL / llama |
+|---|---:|---:|---:|
+| pp512 | 13819 ± 2431 | 2347 ± 251 | **5.89x** |
+| pp4096 | 21103 ± 1885 | 6829 ± 68 | **3.09x** |
+| pp16384 | 19400 ± 135 | 7247 ± 308 | **2.68x** |
+| pp32768 | 16893 ± 49 | 7661 ± 336 | **2.21x** |
+| tg512 | 397 ± 31 | 322 ± 13 | **1.23x** |
+| tg4096 | 395 ± 19 | 313 ± 11 | **1.26x** |
+| tg16384 | 368 ± 13 | 275 ± 19 | **1.34x** |
+| tg32768 | 331 ± 23 | 262 ± 10 | **1.26x** |
+
+### 364.6 Conclusions
+
+* On the RTX 5090, Sharplight CUDA is ahead of llama.cpp b12948 CUDA in every cell on standard GGUF quants. Prefill leads 1.19-1.42x from 4K
+  up and more at 512, where llama.cpp's fixed per-ubatch cost dominates. Decode leads 1.03-1.07x and holds at 32K. PPL matches llama.cpp
+  within 0.1 %.
+* Against vLLM on the same NVFP4 checkpoint, Sharplight is at parity to slightly ahead (1.01-1.06x from 4K up).
+* The one large gap is IQ4_XS (unsloth UD quants): decode 0.05x, long prefill 0.86x. That is #1277.
+* Still open: Vulkan and FP8 vs vLLM on the RTX PRO 6000 (#1278), Metal on the Mac mini (#1279).
+
+## 365. Rows per pass on Metal by measured benefit (#1262, follow-up of #1153): the automatic choice stays at 512 rows on unified memory — Gemma 4 12B QAT Q4_0 server (ctx 8192, 2 slots, q8_0 KV) footprint 1,753-1,760 → 1,109-1,112 MB, resident 8,068 → 7,424 MiB; 2,000-token prompt 3.93 → 3.59 s (Apple M6, Metal) (2026-12-03)
+
+Issue #1262. Mac mini (Apple M6, 16 GB), Metal, branch issue-1262 on main dee462413. After #1153's activation estimate, the automatic rows per
+pass (`LlmModel.BatchTokens`, `MaxBatchTokens` 0) went from 512 to 2048 on 16 GB Macs: "it fits". On the customer's M1 Pro that held
+0.68 GB more on the GPU for no gain. Larger passes do not pay on Apple GPUs: per-token prefill peaks at 512 rows for every model from 3B up.
+
+**Prefill per row count.** `sharplight <model> --bench N --ctx N+256 --batch B`, best of 5 per process, two processes per cell (the second
+shown; the first differs by ≤ 1 %). Footprint is `/usr/bin/time -l`'s peak memory footprint. Weights are mapped in place, so it counts
+caches, activations and kernels.
+
+| model (Q4_K_M unless noted) | pp512 at 512 rows | 2048-token prompt in passes of 512 / 1024 / 2048 rows (tok/s) | peak footprint 512 / 1024 / 2048 (MiB) |
+| --- | --- | --- | --- |
+| Gemma 3 1B | 5,841 | 5,633 / 6,021 / 6,060 | 641 / 741 / 853 |
+| Llama-3.2-3B | 1,855 | **1,760** / 1,747 / 1,587 | 1,095 / 1,186 / 1,329 |
+| Qwen3-4B | 1,412 | **1,256** / 1,245 / 1,189 | 652 / 746 / 919 |
+| Llama-3.1-8B | 784 | **722** / 717 / 675 | 1,607 / 1,715 / 1,954 |
+| Gemma 4 12B QAT Q4_0 | 584 | **553** / 539 / 455 | 1,192 / 1,358 / 1,610 |
+
+Only the 1B model gains from larger passes (+7 % at 1024 rows). It prefills a 2,048-token prompt in 0.36 s either way. From 3B up, 2048
+rows are 5-18 % slower per token than 512, which matches the customer's M1 Pro (Gemma 4 12B pp2048 slower per token than pp512).
+
+**Change.** `DeviceInfo.PreferredPrefillRows` is the rows per pass beyond which a device's prompt passes stop paying (0 = no preference).
+`LlmModel.ResolveBatchTokens` caps the automatic choice at the smallest preference of the placement's devices, still at least 512 and a
+prefix model's `PrefixPassRows`. It then halves as before when the footprint or the arena does not fit. Metal reports 512 on unified memory
+(`MetalDeviceProperties.UnifiedMemoryPrefillRows`, live and profile devices alike). Discrete GPUs, CUDA, Vulkan and phones report none
+and keep the largest that fits, so #1153's phone fix stands (`PhoneAllocationLimitTests`: Adreno profile still at 2048). An explicit
+`MaxBatchTokens` / `--batch` is taken as given. Experts on disk keep the largest pass (§144).
+
+**Customer setup.** `sharplight serve gemma-4-12b-it-qat-q4_0.gguf --ctx 8192 --slots 2 --kv-type q8_0`. Footprint is `top`'s MEM;
+"resident" is `/v1/models` `resident_bytes`.
+
+| rows per pass | after load | after a 320-token prompt (time) | after a 2,000-token prompt (time) | resident |
+| --- | --- | --- | --- | --- |
+| 2048 (main's automatic choice; `--batch 2048`) | 1,721 MB | 1,760 MB (1.06 s) | 1,753 MB (3.93 s) | 8,068 MiB |
+| automatic, #1262 (log: "512 (automatic, 11099 MiB available, largest buffer 9093.13 MiB, device preference 512)") | 1,073 MB | 1,109 MB (1.07 s) | 1,112 MB (3.59 s) | 7,424 MiB |
+
+That is −644 MiB resident and −650 MB footprint, the customer's 0.68 GB / 650 MB. Short prompts take the same time; the 2,000-token prompt
+is 9 % faster.
+
+## 366. Fused FP4 quantization, round 2 (#1209, follow-up of §352): the dual gate / up GEMM's FP4 store epilogue in phases with a two-shuffle scale choice — 591-597 → 570-575 µs per layer at 2,048 rows (the f32 store ~560), prompt step −0.2 to −0.8 ms; quad-coded FP4 rows in the 1024-thread decode norms gain nothing measurable and stay opt-in (Qwen3-8B-FP4, RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
 
 Issue #1209. RTX PRO 6000 Blackwell Max-Q (GPU 0 of fedora-blackwell, 188 SMs), CUDA 13.3 driver, nvidia/Qwen3-8B-FP4 (ModelOpt NVFP4_GS).
 "main" = a worktree of origin/main at b03180d45 (with #1126), "off" = this branch with `SHARPLIGHT_NORM_FP4_COPY=0 SHARPLIGHT_FP4_QSTORE_MIN_ROWS=0`.
 The Max-Q card heats up over a round (every variant 1-1.5 ms slower in the third round of a prompt series), so variants alternate and
 are compared within a round. Raw data: [`bench/results/s1209/`](../bench/results/s1209).
 
-### 362.1 What changed
+### 366.1 What changed
 
 * **`F4_QOUT` epilogue** (gemm_fp4_native.cu). §352's form ran per (fragment, row half): products, amax (2 quad shuffles), two scale
   candidates of 2 E2M1 conversions, 4 software decodes and 2 shuffles each, then 2 shuffles gathering the quad's 8 code bytes into lane 0.
@@ -36914,7 +37151,7 @@ are compared within a round. Raw data: [`bench/results/s1209/`](../bench/results
   wide kernel when it is used (compiled in but unused it cost the 16-row step 0.03 ms). The 256-thread prefill norms keep one thread per
   group (four quad rounds there made the 2,048-row norm slower).
 
-### 362.2 Results
+### 366.2 Results
 
 Dual gate / up `[4096 → 12288] x 2` at 2,048 rows, µs per launch (BatchBench `--mixed 0+256x8 --profile 0`, 360 launches per run, three
 alternated rounds; "exact choice" = the phased form with §352's arithmetic and four shuffles, bit-identical to main):
@@ -36947,7 +37184,7 @@ form went 3.3 → 6.9 µs on the RTX 5090), and two `quantize_fp4` launches per 
 20 steps), but the steps gain nothing measurable: the per-launch profile shows the norm's average at 7.8 µs against 4.3 (its slow launches
 are not explained; the step times agree with no gain). So the default stays.
 
-### 362.3 Perplexity
+### 366.3 Perplexity
 
 PplBench, wikitext-2 (test split of Salesforce/wikitext `wikitext-2-raw-v1`), 3,072-token sequences in 1,024-row prompt chunks. "Exact
 choice" (§352's arithmetic in the phased form) reproduces main bit for bit (9.3318, same argmax hash); "other tie-break" = #1209's criterion
@@ -36962,13 +37199,13 @@ with §352's inverse scales (`1 / (amax / 6)` instead of `6 / amax`):
 
 The criterion picks the candidate with the smaller squared error in both forms; they differ only in the rounding of near ties, which
 moves the 16-sequence PPL by ±0.1-0.2 % in either direction and the whole text by at most 0.05 % (off, without any fusion, lands in the
-same range). Main's bit-identical exact-choice form keeps half of the gain (579-587 µs, 362.2), so #1209 keeps the cheaper criterion.
+same range). Main's bit-identical exact-choice form keeps half of the gain (579-587 µs, 366.2), so #1209 keeps the cheaper criterion.
 
 Wide norms with quad coding (`SHARPLIGHT_NORM_FP4_WIDE_MIN_ROWS=17`), 64-row prompt chunks (every step on the wide norms), 4 x 3,072
-tokens: 9.0215 against 9.0661 with `quantize_fp4` (default and off are identical there). The codes are right (362.4); the gap is larger
+tokens: 9.0215 against 9.0661 with `quantize_fp4` (default and off are identical there). The codes are right (366.4); the gap is larger
 than the tie-break noise above and is not explained — one more reason the form stays opt-in.
 
-### 362.4 Correctness and tests
+### 366.4 Correctness and tests
 
 * `Fp4GemmTests.NormWrittenWideRows` (new): add + RmsNorm over 4096-value rows in front of q / k and gate / up at 24 / 64 rows, FP4-exact
   activations, oracle to f32 rounding: by default the wide steps' `quantize_fp4` path, with `SHARPLIGHT_NORM_FP4_WIDE_MIN_ROWS=17` set for
@@ -36978,13 +37215,13 @@ than the tie-break noise above and is not explained — one more reason the form
   FewRowSiblingProjections` q8_0 T=5 / 8, failing on main too: #1190), 30 skipped; Core.Tests 1890 and Cpu.Tests 2653 whole, 0 failed;
   Cuda.Tests / Metal.Tests code classes 21 / 85, 0 failed.
 
-### 362.5 Left
+### 366.5 Left
 
 * The o projection's input (attention output) still runs `quantize_fp4` (16 µs per layer here): #1276.
-* The quad-coded wide norms: no step gain on the RTX PRO 6000 and an unexplained 0.5 % PPL difference at 64-row steps (362.3); the
+* The quad-coded wide norms: no step gain on the RTX PRO 6000 and an unexplained 0.5 % PPL difference at 64-row steps (366.3); the
   RTX 5090 (where #1126's form doubled the norm) is unmeasured.
 
-### 362.6 Reproduce
+### 366.6 Reproduce
 
 ```bash
 M=~/models/hfsnap/Qwen3-8B-FP4; B=bench/BatchBench/bin/Release/net11.0/BatchBench

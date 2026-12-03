@@ -234,7 +234,7 @@ internal sealed partial class GraphLowerer
         // The FP4 rows only above the wide workgroups' steps (decode batches) by default. #1126: a 1024-thread workgroup per row coded its
         // row's groups on a quarter of its threads (RTX 5090, Qwen3-8B-FP4 at 64 rows: norm 3.3 → 6.9 µs). #1209 codes them on all threads,
         // four per group (Fp4QuadCoding): the norm's fastest launches stay at 3.6-3.8 µs, but the decode steps gain nothing measurable
-        // over the two quantize_fp4 launches they save (RTX PRO 6000, 16-128 rows within ±1 %; benchmarks.md section 362), so it stays
+        // over the two quantize_fp4 launches they save (RTX PRO 6000, 16-128 rows within ±1 %; benchmarks.md section 366), so it stays
         // opt-in (SHARPLIGHT_NORM_FP4_WIDE_MIN_ROWS).
         long fp4MinRows = wideThreads > 0 ? Math.Max(prefillRows, DiagnosticSwitches.NormFp4WideMinRows ?? wideMaxRows + 1) : prefillRows;
         bool fp4WideCoding = wideThreads > 0 && fp4MinRows <= wideMaxRows;

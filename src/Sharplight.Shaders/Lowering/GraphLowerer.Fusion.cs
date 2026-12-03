@@ -1230,8 +1230,9 @@ internal sealed partial class GraphLowerer
     /// <see cref="Schedule(List{LoweringUnit})"/>, where a concatenation input in <paramref name="inPlace"/> (computed in its slice through
     /// a view, <see cref="_permutedSliceInputs"/>; the concatenation's launch does not read it) puts the concatenation at the level of
     /// the units that write the slice instead of after them, so its copies of the other inputs run next to those kernels.
+    /// With <paramref name="byLevel"/> false the levels are set but the order is kept (<see cref="PrefersGraphOrder"/>).
     /// </summary>
-    private static List<LoweringUnit> Schedule(List<LoweringUnit> units, Dictionary<Value, Value[]>? inPlace)
+    private static List<LoweringUnit> Schedule(List<LoweringUnit> units, Dictionary<Value, Value[]>? inPlace, bool byLevel = true)
     {
         var producer = new Dictionary<Value, int>();
         for (int i = 0; i < units.Count; i++)
@@ -1293,7 +1294,7 @@ internal sealed partial class GraphLowerer
             units[i].Level = lv;
             finish[i] = lv + (units[i].IsView ? 0 : 1);
         }
-        if (DiagnosticSwitches.NoSchedule)
+        if (DiagnosticSwitches.NoSchedule || !byLevel)
         {
             return units;
         }

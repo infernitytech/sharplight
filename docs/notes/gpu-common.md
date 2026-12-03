@@ -9,6 +9,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `SHARPLIGHT_VK_DEVICES` keep the provider's order. RADV reports an iGPU's shared memory as device-local (here 32 of 96 GB, all "available"):
   don't rank an iGPU against a discrete GPU by memory.
 
+- Unit order and arena (#1273): `GraphLowerer.Schedule` sorts units by dependency level so independent launches share a batch, which
+  hoists every independent branch's first steps together. `PrefersGraphOrder` estimates the activation peak of both orders
+  (`EstimatePeakActivations`) and keeps graph order (levels still set) when the level order's is above 2x and 256 MiB more
+  (`ScheduleMemoryRatio` / `ScheduleMemorySlack`): DiNAT's chunked neighborhood attention gathered all ~20 chunks of a layer at one level
+  (OneFormer DiNAT-L 640 px: 18 GB in level order vs 560 MiB, benchmarks §362). A reshape that is a copy (`LowerReshape`'s fallback) is scratch of its input's
+  root (`RootScratch`), released with it; it used to stay in the arena for the whole segment (56 GB there). Graph builders that chunk work to
+  bound memory can rely on graph order being kept when the chunks' sizes matter; `SHARPLIGHT_NO_SCHEDULE=1` forces graph order for A/B.
+
 - `DeviceInfo.ConcurrentWorkgroups` (#73, benchmarks §210) is derived from compute units x resident threads / 256
   (`DeviceInfo.ConcurrentWorkgroupsOf`; Vulkan NV / AMD core properties, CUDA SM attributes), 64 / 0 by device type only where the
   driver reports neither; discrete GPUs now have a nonzero hint (RTX PRO 4500: 492). Lowering rules meant for small devices must test a
@@ -241,7 +249,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   for A/Bs; `bench/VerifyStep ... plain <runs>` + `bench/results/s546/run.sh` time such steps.
   The same holds between a kernel's single-sequence, multi-sequence and rollback compiles: NVRTC contracted `conv1d_tokens`' plain tap sum
   differently in each (#438: session vs decoder prompt logits of the 27B), so recurrent kernels' sums of products need explicit `fma`;
-  `RecurrentFormInvarianceTests` compares the forms bit for bit (add new recurrent ops to it). A program compiled with `RowInvariantRows`
+  `RecurrentFormInvarianceTests` compares the forms bit for bit (add new recurrent ops to it). AQLM `codebook_matmul` (1-8 rows per tile) likewise multiplies each
+  input group as an explicit `fma` chain (#1290: the RTX 4090's NVRTC fused another product of the plain sum in the 2-row tile than in the 1-row one;
+  `AqlmCodebookTests` checks each row against its single-row product). A program compiled with `RowInvariantRows`
   holds two lowerings of each GPU segment (#794, `RowInvariantSteps.Merge`, `KernelProgram.PlainStepLaunches`): the row-invariant one for steps
   binding `WellKnown.RowInvariantStepSymbol` 1 or not at all, the plain one (`GraphLowerer` with `plainRows`) over the same buffers for steps binding 0;
   `MultiSequenceDecoder.Step` binds 1 only when an input is `Speculative`, so its 2-8 row prompt chunks equal a session's (#536 was that limit;

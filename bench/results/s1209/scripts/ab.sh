@@ -1,5 +1,5 @@
 #!/bin/bash
-# ab.sh <tag> <rounds> (#1209, benchmarks.md section 362): 2,048-row prompt step + decode steps, alternating main (a worktree of
+# ab.sh <tag> <rounds> (#1209, benchmarks.md section 366): 2,048-row prompt step + decode steps, alternating main (a worktree of
 # origin/main at $S/main-wt with its BatchBench built) / this branch / the wide-norm FP4 rows on / both fusions off. From the repository root.
 S=${SHARPLIGHT_SCRATCH:-/tmp/sharplight}/1209; M=~/models/hfsnap/Qwen3-8B-FP4
 BR=$PWD/bench/BatchBench/bin/Release/net11.0/BatchBench

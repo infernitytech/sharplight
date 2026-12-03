@@ -1,4 +1,4 @@
-namespace Sharplight.Architectures;
+namespace Sharplight.Graph;
 
 /// <summary>
 /// The constants of (dilated) 2-D neighborhood attention as NATTEN computes it (<c>natten2dqkrpb</c> / <c>natten2dav</c>, used by DiNAT and NAT): every query

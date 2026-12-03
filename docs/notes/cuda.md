@@ -43,7 +43,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   each group is coded against its exact scale and the rescale sets gx = max scale / 448: keep the row maximum exact — power-of-two row scales
   with codes against the rounded scales cost 0.6 % PPL. **The CUDA provider loads a `.cu` source's first `.entry` only** (`CudaPtx.Parse`):
   one `extern "C"` kernel per file, or `CompileCuda(..., entryPoint)` silently runs the first one.
-  #1209 (§362): a per-row epilogue with shuffles runs row after row (the compiler does not interleave unrolled iterations around
+  #1209 (§366): a per-row epilogue with shuffles runs row after row (the compiler does not interleave unrolled iterations around
   `shfl.sync` and the SiLU's IEEE division branches): write such epilogues in phases over all the lane's rows (values, shuffles, codes,
   shuffles, stores) — F4_QOUT 591 → 570 µs. FP4 PPL moves ±0.1-0.2 % with tie-breaking alone (the same criterion summed in another order),
   so compare bit-exact replicas when a change should not alter numerics. Wide (1024-thread) decode norms can code FP4 four threads per group

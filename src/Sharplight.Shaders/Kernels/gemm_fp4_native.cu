@@ -69,7 +69,7 @@
 // groups' scales (f32, N / 16 per row): since the row's maximum spans tiles, each group is coded against its own exact scale, amax / 6
 // or amax / 4 (of the two the one with the smaller squared error, as quantize_fp4.cu chooses; the quad sums the difference of both
 // candidates' errors in units of their scales, and the epilogue runs in phases over all the lane's rows so their shuffles and conversions
-// overlap: 591-597 → 570-575 µs per dual [4096 → 12288] x 2 at 2,048 rows, the plain f32 store ~560; #1209, benchmarks.md section 362).
+// overlap: 591-597 → 570-575 µs per dual [4096 → 12288] x 2 at 2,048 rows, the plain f32 store ~560; #1209, benchmarks.md section 366).
 // fp4_rescale (fp4_rescale.cu) then sets
 // the row's global scale gx = max scale / 448 (quantize_fp4's amax(row) / 2688) and rounds each scale / gx to E4M3: the row's largest
 // group keeps its exact scale 448, as with quantize_fp4; the others' scales are off by the E4M3 rounding (at most 1/16) against the

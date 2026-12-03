@@ -17,9 +17,14 @@ internal sealed partial class GraphLowerer
         }
         catch (NotSupportedException)
         {
-            // The output becomes its own root (its memory is not tracked by the view-root liveness of the input; it is
-            // simply never reused, which only costs arena space).
-            var dst = Produce(n.Output);
+            // A copy: the output stays a view of its input's root for liveness (its readers count as that root's uses), so the copy
+            // is that root's scratch and is released with it. Before #1273 it was never released: DiNAT's chunked neighborhood
+            // attention copies every chunk's gathered keys and values (127 MiB each) this way, and the copies of all 41 layers
+            // stayed in the arena (56 GB at 640 px).
+            var output = n.Output;
+            var dst = _refs.ContainsKey(output) || _segmentOutputs.Contains(output) || _concatSlices.ContainsKey(output) || _sharedConcatBuffers.ContainsKey(output)
+                ? Produce(output)
+                : _refs[output] = RootScratch(output.Type, BoundShape(output.Shape), output.Shape.Symbol, output);
             EmitCopy(src, dst with { Shape = src.Shape, Strides = TensorRef.DenseStrides(src.Shape), Symbol = src.Symbol }, "reshape-copy", [n]);
         }
     }
