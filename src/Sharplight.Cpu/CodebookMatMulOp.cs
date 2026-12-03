@@ -43,7 +43,7 @@ internal sealed unsafe class CodebookMatMulOp : CpuOp
     /// Rows from which the weight is decoded panel by panel into the dense GEMM (<see cref="MatMulOp"/>) instead of row blocks for dots
     /// (<c>SHARPLIGHT_CPU_CODEBOOK_GEMM_MIN_ROWS</c>, 0: never; at least <see cref="MatMulOp.GemmMinRows"/>; #519, benchmarks §243.5). 24 on
     /// vector tiers: x86 (even with the dots at 16-24 rows on AVX2 / AVX-512) and NEON (Apple M6: dots win at 16 rows, the GEMM from 24,
-    /// 1.1x there and 1.7x at 128; #1320, benchmarks §383); never on the scalar tier, where it is slower.
+    /// 1.1x there and 1.7x at 128; #1320, benchmarks §384); never on the scalar tier, where it is slower.
     /// </summary>
     private static readonly int s_gemmMinRows = (DiagnosticSwitches.CodebookGemmMinRows ?? (CpuIsa.Use128 ? 24 : 0)) is > 0 and var rows
         ? Math.Max(rows, MatMulOp.GemmMinRows) : 0;

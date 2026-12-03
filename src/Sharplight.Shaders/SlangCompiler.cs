@@ -228,6 +228,15 @@ internal sealed class SlangCompiler : IDisposable
         string source = text.ToString();
         string key = CacheKey(KernelLibrary.Digest(source), entryPoint, target, new Dictionary<string, string>(), translator.Id);
         string ckey = KernelKeyPrefix + key;
+        string? dumpPath = null;
+        if (DiagnosticSwitches.DumpKernelsDirectory is { } dumpDirectory)
+        {
+            // The CUDA C++ source with its headers and macros (#1274), then the code it compiled to next to it.
+            Directory.CreateDirectory(dumpDirectory);
+            dumpPath = Path.Combine(dumpDirectory, $"{Path.GetFileNameWithoutExtension(file)}_{entryPoint}_{key[..12]}");
+            File.WriteAllText(dumpPath + ".cu", source);
+        }
+
         var kernel = GetOrQueue(key, () => new CompiledKernel(file, entryPoint, target, key), cancellationToken, fresh =>
         {
             if (cache is not null && cache.TryGet(ckey, out var stored))
@@ -238,6 +247,11 @@ internal sealed class SlangCompiler : IDisposable
 
             Enqueue(fresh, () => fresh.Complete(translator.Translate(file, entryPoint, Encoding.UTF8.GetBytes(source))));
         });
+
+        if (dumpPath is not null)
+        {
+            kernel.WhenReady(code => File.WriteAllBytes(dumpPath + ".cu.txt", code));
+        }
 
         if (cache is not null && !cache.TryGet(ckey, out _))
         {

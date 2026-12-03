@@ -25,6 +25,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   Surfaced (#686) in Studio's inspector (*Artifacts* → *Check on this machine* / *Prune*: `IPrecompileService.CheckArtifactsAsync` /
   `PruneArtifactSetsAsync`, `ArtifactsViewModel`), hosting (`LoadedModel.LoadStatistics` → `HostedModelStatus.LoadStatistics`; a new
   `LoadedModel` subclass wrapping a model should override it) and the C API (`sharplight_model_get_load_statistics`).
+  Checked on a real Vulkan GPU (#704, RTX 4090): `InspectorArtifactCheckGpuTests` (Studio.Tests, skips without a Vulkan GPU) precompiles
+  for the first Vulkan GPU, re-stores the pipeline-binary set under another `binary_key` (what a driver update leaves), checks, prunes
+  with compaction and re-checks with the real `PrecompileService`; `SHARPLIGHT_TEST_ARTIFACT_SLM=<x.slm>` runs it on a real package.
 
 - Offline precompilation for GPUs that are not present (#34): CUDA profiles of known models come from `CudaKnownGpus`
   (`sharplight-convert precompile x.slm --profile cuda:rtx-4090`, `profile --known`/`--list`). Metal (#252): `MetalKnownFamilies`

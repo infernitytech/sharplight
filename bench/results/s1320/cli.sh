@@ -1,6 +1,6 @@
 #!/bin/bash
 # usage (repo root): cli.sh <rounds> [min rows...]: CPU --bench 512 of TinyLlama AQLM 1x16 per first GEMM row
-# (SHARPLIGHT_CPU_CODEBOOK_GEMM_MIN_ROWS; 128 = before #1320 on NEON, 24 = after, 0 = dots only), interleaved (benchmarks §383)
+# (SHARPLIGHT_CPU_CODEBOOK_GEMM_MIN_ROWS; 128 = before #1320 on NEON, 24 = after, 0 = dots only), interleaved (benchmarks §384)
 S=samples/Sharplight.Cli/bin/Release/net11.0/sharplight; M=~/models/hf/quant/aqlm/TinyLlama-1.1B-AQLM-2Bit-1x16
 export DOTNET_ROOT=${DOTNET_ROOT:-$(dirname "$(readlink -f "$(command -v dotnet)")")}
 for r in $(seq 1 $1); do for t in ${@:2}; do
