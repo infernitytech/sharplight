@@ -1236,7 +1236,7 @@ public sealed class LlmModel : IDisposable
     /// <summary>
     /// True when the model takes chat audio input: a language model with MiniCPM-o's audio tower (loaded together with the audio GGUF as the
     /// <see cref="AuxiliaryRoles.Audio"/> auxiliary file, or from a package saved from such a pair) or Gemma 4 unified's encoder-free one (the <c>gemma4ua</c>
-    /// half of Google's QAT mmproj, loaded as the <see cref="AuxiliaryRoles.Mmproj"/> file). Speech recognizers built on an audio language
+    /// half of Google's QAT mmproj, loaded as the <see cref="AuxiliaryRoles.Mmproj"/> file) or Gemma 4 E2B / E4B's conformer (the <c>gemma4a</c> half of llama.cpp's mmproj). Speech recognizers built on an audio language
     /// model (Qwen3-ASR) are not: they load as speech-recognition models.
     /// </summary>
     public bool SupportsAudio => Definition.Description is null && Definition.Graphs.ContainsKey(ChunkedAudioTowerGraph.AudioEncodeGraph)
@@ -1253,10 +1253,11 @@ public sealed class LlmModel : IDisposable
         var bounds = p.Tower switch
         {
             AudioTowerParameters.WaveformFrames => Speech.WaveformFramesAudioEncoder.SymbolBounds(p),
+            AudioTowerParameters.Gemma4Conformer => Speech.Gemma4AudioEncoder.SymbolBounds(p),
             AudioTowerParameters.ChunkedWhisper => Speech.ChunkedWhisperAudioEncoder.SymbolBounds(p),
             _ => Speech.PooledWhisperAudioEncoder.SymbolBounds(p),
         };
-        int maxTokens = p.Tower == AudioTowerParameters.ChunkedWhisper ? (int)bounds[WellKnown.AudioFrameSymbol] : p.WindowFrames;
+        int maxTokens = p.Tower is AudioTowerParameters.ChunkedWhisper or AudioTowerParameters.Gemma4Conformer ? (int)bounds[WellKnown.AudioFrameSymbol] : p.WindowFrames;
         return PlacementPlanner.Estimate(Definition.Graph(ChunkedAudioTowerGraph.AudioEncodeGraph),
             new CompileOptions { MaxTokens = maxTokens, ContextLength = 1, SymbolBounds = bounds }, 1, 0);
     }
@@ -1290,6 +1291,7 @@ public sealed class LlmModel : IDisposable
         Speech.IChatAudioEncoder encoder = AudioTowerParameters.From(src)?.Tower switch
         {
             AudioTowerParameters.WaveformFrames => Speech.WaveformFramesAudioEncoder.Create(Definition, placement),
+            AudioTowerParameters.Gemma4Conformer => Speech.Gemma4AudioEncoder.Create(Definition, placement),
             AudioTowerParameters.ChunkedWhisper => Speech.ChunkedWhisperAudioEncoder.Create(Definition, placement),
             _ => Speech.PooledWhisperAudioEncoder.Create(Definition, placement),
         };

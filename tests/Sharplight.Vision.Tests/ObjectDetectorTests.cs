@@ -2,6 +2,7 @@ using System.Text.Json;
 using Sharplight.Imaging;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
+using Sharplight.Tests;
 
 namespace Sharplight.Vision.Tests;
 
@@ -118,9 +119,9 @@ public class ObjectDetectorTests
         var expectedSample = reference.GetProperty("depth_resized_sample").EnumerateArray().Select(v => v.GetSingle()).ToArray();
         var image = PngCodec.Read(Path.Combine(Model(Name), "sharplight-sample.png"));
         var backends = new List<(string, DeviceSlot)> { ("cpu", Env.Cpu()) };
-        if (Env.Vulkan() is { } vulkan)
+        if (Env.Vulkan() is { } gpu)
         {
-            backends.Add(("vulkan", vulkan));
+            backends.Add((TestGpu.ProviderName, gpu));
         }
 
         foreach (var (backend, slot) in backends)

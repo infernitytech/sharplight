@@ -6,7 +6,7 @@ namespace Sharplight.Vision.Tests;
 
 /// <summary>
 /// unsloth/gemma-4-E4B-it-GGUF (<c>gemma-4-E4B-it-Q4_K_M.gguf</c> with <c>mmproj-F16.gguf</c>, issue #1335): the <c>gemma4v</c> tower with
-/// clamped linears, without standardization and with a <c>gemma4a</c> audio half the importer leaves out, on llama.cpp's moon-landing image
+/// clamped linears, without standardization and with a <c>gemma4a</c> audio half (Gemma4E4bAudioTests, #1337), on llama.cpp's moon-landing image
 /// at 912×672 (266 rows), against libmtmd's embeddings (tests/Sharplight.Families.Tests/tools/mtmd_image_embeddings.c, llama.cpp HEAD 15fcfc735,
 /// CPU: <c>reference-moon-912x672.bin</c>). Skipped without the files in models/gguf/gemma-4-E4B-it (artifact
 /// <c>references/gemma-4-E4B-it-moon-issue-1335.tar.gz</c> holds the image and the reference).
