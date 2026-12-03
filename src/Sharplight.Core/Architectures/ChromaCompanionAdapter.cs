@@ -9,7 +9,7 @@ namespace Sharplight.Architectures;
 /// has no CLIP encoder) and the VAE (role <see cref="AuxiliaryRoles.Vae"/>, FLUX's), renamed into the <c>chroma</c> vocabulary of
 /// <see cref="ChromaAdapter"/>.
 /// </summary>
-public sealed class ChromaCompanionAdapter : DiffusionCompanionAdapter
+internal sealed class ChromaCompanionAdapter : DiffusionCompanionAdapter
 {
     private static readonly Dictionary<string, CompanionSlot> s_slots = new(StringComparer.Ordinal)
     {

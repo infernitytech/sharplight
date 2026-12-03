@@ -3,7 +3,7 @@ using Sharplight.Runtime;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// Bytes the detached weight prefetch takes by default: about the DRAM traffic of the window between the end of a decode layer's

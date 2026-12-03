@@ -33,7 +33,7 @@ namespace Sharplight.Architectures;
 /// [4J, J] (gates in the order input, forget, cell, output) with optional <c>.bias</c>, <c>decoder.projection.weight</c> [J, J] with optional
 /// <c>.bias</c>, <c>joint.output.weight</c> [tokens + durations, J] and <c>.bias</c>.</para>
 /// </remarks>
-public sealed class ConformerAsrAdapter : IModelAdapter
+internal sealed class ConformerAsrAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "conformer_asr";

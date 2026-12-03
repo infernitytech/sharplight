@@ -91,23 +91,12 @@ internal static class GraphProfiler
 
     private static void SetProfile(ICompiledSegment segment, bool on)
     {
-        switch (segment)
+        if (segment is IProfiledSegment profiled)
         {
-            case CudaSegment cuda:
-                cuda.ResetProfile();
-                cuda.Profile = on;
-                break;
-            case VulkanSegment vulkan:
-                vulkan.ResetProfile();
-                vulkan.Profile = on;
-                break;
+            profiled.ResetProfile();
+            profiled.Profile = on;
         }
     }
 
-    private static string Report(ICompiledSegment segment, int top) => segment switch
-    {
-        CudaSegment cuda => cuda.ProfileReport(top),
-        VulkanSegment vulkan => vulkan.ProfileReport(top),
-        _ => "(no profile for this provider)",
-    };
+    private static string Report(ICompiledSegment segment, int top) => (segment as IProfiledSegment)?.ProfileReport(top) ?? "(no profile for this provider)";
 }

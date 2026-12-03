@@ -11,7 +11,7 @@ namespace Sharplight.Runtime;
 /// A segment that needs more than the current buffer holds gets a new, larger buffer, which later segments share; the earlier
 /// segments keep theirs. Every holder calls <see cref="SharedArenaBuffer{T}.Release"/> once; the last one frees the buffer. Thread-safe.
 /// </remarks>
-public sealed class SharedArena<T>
+internal sealed class SharedArena<T>
     where T : class
 {
     private readonly Lock _lock = new();

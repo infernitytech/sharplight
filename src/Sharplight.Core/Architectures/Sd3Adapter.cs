@@ -25,7 +25,7 @@ namespace Sharplight.Architectures;
 /// (<see cref="Sd3CompanionAdapter"/>).
 /// </para>
 /// </remarks>
-public sealed class Sd3Adapter : IModelAdapter
+internal sealed class Sd3Adapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "sd3";

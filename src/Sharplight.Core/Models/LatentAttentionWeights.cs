@@ -9,7 +9,7 @@ namespace Sharplight.Models;
 /// maps a query's non-rotary part into latent space) and <c>attention.v_up.weight</c> [H, v, kv_lora] (maps the attended latent
 /// back to the value head).
 /// </summary>
-public static class LatentAttentionWeights
+internal static class LatentAttentionWeights
 {
     /// <summary>
     /// Splits a combined key/value up-projection into the canonical per-head key and value up-projections, the key part in f16

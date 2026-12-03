@@ -198,22 +198,15 @@ static (double Ms, string Report) Measure(IComputeDevice device, ConvCase c, Dat
 
 static void SetProfile(ICompiledSegment segment, bool on)
 {
-    switch (segment)
+    if (segment is IProfiledSegment profiled)
     {
-        case CudaSegment cuda:
-            cuda.ResetProfile();
-            cuda.Profile = on;
-            break;
-        case VulkanSegment vulkan:
-            vulkan.ResetProfile();
-            vulkan.Profile = on;
-            break;
+        profiled.ResetProfile();
+        profiled.Profile = on;
     }
 }
 
-static (Dictionary<string, (double Ms, int Count, double MinMs)> Data, string Report) Profile(ICompiledSegment segment) => segment switch
+static (IReadOnlyDictionary<string, (double Ms, int Count, double MinMs)> Data, string Report) Profile(ICompiledSegment segment) => segment switch
 {
-    CudaSegment cuda => (cuda.ProfileData, cuda.ProfileReport(8)),
-    VulkanSegment vulkan => (vulkan.ProfileData, vulkan.ProfileReport(8)),
-    _ => ([], ""),
+    IProfiledSegment profiled => (profiled.ProfileData, profiled.ProfileReport(8)),
+    _ => (new Dictionary<string, (double Ms, int Count, double MinMs)>(), ""),
 };

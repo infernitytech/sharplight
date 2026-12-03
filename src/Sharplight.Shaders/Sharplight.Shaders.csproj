@@ -13,6 +13,11 @@
     <InternalsVisibleTo Include="Sharplight.Vulkan.Tests" />
     <!-- MatvecTuning, the per-family matvec choices of the Metal provider (MetalCodeTests, #1051). -->
     <InternalsVisibleTo Include="Sharplight.Metal.Tests" />
+    <!-- KernelCompiler.UnavailableReason and the native resolver (NativeEngine, NativeLibraries); SlangCompiler.Statistics in the precompile report (Sharplight.Convert). -->
+    <InternalsVisibleTo Include="Sharplight.Native" />
+    <InternalsVisibleTo Include="sharplight-convert" />
+    <InternalsVisibleTo Include="Sharplight.Cuda.Tests" />
+    <InternalsVisibleTo Include="Sharplight.Families.Tests" />
     <EmbeddedResource Include="Kernels/**/*.slang" LogicalName="Sharplight.Kernels.%(RecursiveDir)%(Filename)%(Extension)" />
     <!-- Kernels written in CUDA C++ for the CUDA provider (SlangCompiler.CompileCuda). -->
     <EmbeddedResource Include="Kernels/**/*.cu" LogicalName="Sharplight.Kernels.%(RecursiveDir)%(Filename)%(Extension)" />

@@ -15,9 +15,19 @@ public sealed class ChatTemplate
     /// <param name="source">Jinja template text.</param>
     /// <param name="bosToken">Text exposed to the template as <c>bos_token</c>, or null.</param>
     /// <param name="eosToken">Text exposed to the template as <c>eos_token</c>, or null.</param>
+    /// <exception cref="TemplateSyntaxException">The template does not parse.</exception>
+    public ChatTemplate(string source, string? bosToken, string? eosToken)
+        : this(source, bosToken, eosToken, null)
+    {
+    }
+
+    /// <summary>Compiles <paramref name="source"/> in <paramref name="environment"/>.</summary>
+    /// <param name="source">Jinja template text.</param>
+    /// <param name="bosToken">Text exposed to the template as <c>bos_token</c>, or null.</param>
+    /// <param name="eosToken">Text exposed to the template as <c>eos_token</c>, or null.</param>
     /// <param name="environment">Environment to compile in; defaults to <see cref="CreateDefaultEnvironment"/>.</param>
     /// <exception cref="TemplateSyntaxException">The template does not parse.</exception>
-    public ChatTemplate(string source, string? bosToken, string? eosToken, JinjaEnvironment? environment = null)
+    internal ChatTemplate(string source, string? bosToken, string? eosToken, JinjaEnvironment? environment)
     {
         Environment = environment ?? CreateDefaultEnvironment();
         _template = Environment.Compile(source);
@@ -63,10 +73,10 @@ public sealed class ChatTemplate
     }
 
     /// <summary>The environment the template was compiled in; use it to register custom filters and tests.</summary>
-    public JinjaEnvironment Environment { get; }
+    internal JinjaEnvironment Environment { get; }
 
     /// <summary>Environment with the HF settings (trim_blocks=True, lstrip_blocks=True).</summary>
-    public static JinjaEnvironment CreateDefaultEnvironment() => new() { TrimBlocks = true, LstripBlocks = true };
+    internal static JinjaEnvironment CreateDefaultEnvironment() => new() { TrimBlocks = true, LstripBlocks = true };
 
     /// <summary>
     /// Renders the prompt. Template variables: <c>messages</c>, <c>add_generation_prompt</c>, <c>bos_token</c>, <c>eos_token</c>,

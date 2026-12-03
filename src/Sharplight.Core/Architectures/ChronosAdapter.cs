@@ -14,7 +14,7 @@ namespace Sharplight.Architectures;
 /// <c>forecast.special_tokens</c>, <c>forecast.pad_token</c>, <c>forecast.end_token</c> (-1: none), <c>forecast.low_limit</c>, <c>forecast.high_limit</c> (the outer bin
 /// centers), <c>forecast.sample_count</c>, <c>forecast.temperature</c> and <c>forecast.top_k</c> (sampling defaults). Weights: those of <see cref="EncoderDecoderAdapter"/>.
 /// </remarks>
-public sealed class ChronosAdapter : IModelAdapter
+internal sealed class ChronosAdapter : IModelAdapter
 {
     private const string OutputRowsSymbol = "R";
 

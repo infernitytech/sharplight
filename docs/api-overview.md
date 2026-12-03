@@ -974,7 +974,7 @@ one form, row-invariant for every step. Two speculators exist (`MtpDraftTokens` 
   the hyper-connected MTP head of Qwen3.8-Flash-Next (`qwen4exp`: reads the trunk's residual streams before the final mixer,
   the decode output `hidden_streams` named by `WellKnown.DraftHiddenSource`, and mixes its own streams before the LM head;
   `MtpDraftHead.BuildHyperConnected`), and the NextN layer of DeepSeek-V3 (`latent_decoder`), GLM-4.5 and MiMo-7B (`decoder`, any family whose checkpoint carries a NextN
-  layer after uniform layers; `MtpDraftHead.FirstNextnModule`). The head compiles against `LlmModel.SharedWeights`, so its
+  layer after uniform layers; `MtpDraftHead.FirstNextnModule`). The head compiles against the decoder's shared weight registry, so its
   embedding and LM head are the decoder's buffers (only its own layer adds device memory).
 
 Verification runs on the device when the decoder samples there (`LlmLoadOptions.DeviceSampling`, `IDeviceSamplingDecoder`):
@@ -997,11 +997,19 @@ own weights, KV cache and activations; the hosted loader uses it for admission w
 
 ### Weight sharing between compiled models
 
-`CompileOptions.SharedWeights` (a `SharedWeights` registry) lets compiled models of the same `ModelSource` use one device
-buffer per weight: buffers are keyed by device, weight source, type, size and the provider's layout (repack), reference
-counted, filled by the first holder and freed with the last. Providers opt in through `IComputeDevice.SharesWeights` (CPU and
-Vulkan do); placement does not count weights already resident. `LlmModel` passes its registry (`LlmModel.SharedWeights`) to
-every decoder and draft head it compiles.
+Compiled models of the same `ModelSource` use one device buffer per weight (an internal `SharedWeights` registry, passed in
+the internal `CompileOptions.SharedWeights` since #1096): buffers are keyed by device, weight source, type, size and the provider's
+layout (repack), reference counted, filled by the first holder and freed with the last. Providers opt in through
+`IComputeDevice.SharesWeights` (CPU and Vulkan do); placement does not count weights already resident. `LlmModel` passes its
+registry to every decoder and draft head it compiles.
+
+### Profiling compiled segments
+
+The GPU providers' segments (internal since #1096) implement `IProfiledSegment` (`Sharplight.Runtime`), the provider-neutral view
+benchmarks use: `compiled.Segments.OfType<IProfiledSegment>()`, then `Profile = true` (per-launch timestamps, synchronous),
+`ProfileData` / `ProfileReport(top)`, `ResetProfile()`, `LastGpuMs` (GPU time of the last non-profiled run), `Stats(tokens)`
+(launches and barriers per run) and `Schedule(tokens)` (launch order with barriers; Vulkan only). Diagnostics only: the keys and
+the report format are not stable.
 
 ### Several machines
 

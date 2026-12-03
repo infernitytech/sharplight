@@ -4,7 +4,7 @@ using System.Text;
 namespace Sharplight.Templating;
 
 /// <summary>JSON writing with the exact output format of Python's <c>json.dumps</c>, and a plain JSON reader.</summary>
-public static class JinjaJson
+internal static class JinjaJson
 {
     /// <summary>
     /// Serializes like <c>json.dumps(value, ensure_ascii=..., indent=..., separators=..., sort_keys=...)</c>.

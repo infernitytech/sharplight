@@ -14,7 +14,7 @@ namespace Sharplight.Shaders.Lowering;
 /// recycled (<see cref="LowerUnits"/>), so the parts of a batch never alias each other's live values. <c>SHARPLIGHT_NO_LAUNCH_BATCH=1</c>
 /// emits every part on its own.
 /// </summary>
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// Most elements (threads) of a part: the batches are for latency-bound launches; larger ones keep their own launch (and the

@@ -7,7 +7,7 @@ namespace Sharplight.Models;
 /// <see cref="IWeightSource.TryGetEncodedFileRange"/>, so that a reader with its own file I/O (routed experts on disk) can read the stored bytes
 /// and decode them itself.
 /// </summary>
-public interface IStoredBlockEncoding
+internal interface IStoredBlockEncoding
 {
     /// <summary>Bytes of one stored block.</summary>
     public int StoredBlockBytes { get; }

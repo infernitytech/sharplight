@@ -2,7 +2,7 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>Constant buffers holding the IQ lookup grids (see <see cref="GridTables"/>), by grid key.</summary>
     private readonly Dictionary<string, BufferDecl> _gridBuffers = [];

@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using Sharplight.Cuda;
 using Sharplight.Llm;
-using Sharplight.Metal;
+using Sharplight.Runtime;
 using Sharplight.Runtime.Experts;
 using Sharplight.Vulkan;
 
@@ -66,11 +66,9 @@ internal sealed class BenchmarkRunner
             ? milliseconds
             : DefaultWarmUpMilliseconds;
 
-    private IEnumerable<VulkanSegment> VulkanSegments => _session.Compiled.Segments.OfType<VulkanSegment>();
+    private IEnumerable<IProfiledSegment> ProfiledSegments => _session.Compiled.Segments.OfType<IProfiledSegment>();
 
-    private IEnumerable<MetalSegment> MetalSegments => _session.Compiled.Segments.OfType<MetalSegment>();
-
-    private IEnumerable<CudaSegment> CudaSegments => _session.Compiled.Segments.OfType<CudaSegment>();
+    private string ProviderOf(IProfiledSegment segment) => _session.Compiled.Plan.Slots[segment.Segment.DeviceSlot].Device.Info.Provider;
 
     /// <summary>Runs the benchmark and returns the one-line summary.</summary>
     public string Run(CancellationToken cancellationToken)
@@ -144,7 +142,7 @@ internal sealed class BenchmarkRunner
     /// </summary>
     private void RaiseDeviceClocks()
     {
-        if (_diskExperts is not null || !VulkanSegments.Any())
+        if (_diskExperts is not null || !ProfiledSegments.Any(segment => ProviderOf(segment) == VulkanProvider.ProviderName))
         {
             return;
         }
@@ -203,8 +201,7 @@ internal sealed class BenchmarkRunner
                 double stepTime = TimeSeconds(() => _session.Process([token]));
                 seconds += stepTime;
                 stepSeconds.Add(stepTime);
-                gpuMilliseconds.Add(VulkanSegments.Sum(segment => segment.LastGpuMs) + MetalSegments.Sum(segment => segment.LastGpuMs)
-                    + CudaSegments.Sum(segment => segment.LastGpuMs));
+                gpuMilliseconds.Add(ProfiledSegments.Sum(segment => segment.LastGpuMs));
             }
 
             runSeconds.Add(seconds);
@@ -256,17 +253,7 @@ internal sealed class BenchmarkRunner
 
     private void ResetProfiles()
     {
-        foreach (var segment in VulkanSegments)
-        {
-            segment.ResetProfile();
-        }
-
-        foreach (var segment in MetalSegments)
-        {
-            segment.ResetProfile();
-        }
-
-        foreach (var segment in CudaSegments)
+        foreach (var segment in ProfiledSegments)
         {
             segment.ResetProfile();
         }
@@ -276,19 +263,7 @@ internal sealed class BenchmarkRunner
     {
         // SHARPLIGHT_PROFILE_TOP=n prints the n heaviest entries instead of 30 (the Vulkan entries are per node).
         int top = int.TryParse(Environment.GetEnvironmentVariable(ProfileTopVariable), out int n) && n > 0 ? n : 30;
-        foreach (var segment in VulkanSegments.Where(segment => segment.Profile))
-        {
-            _log.WriteLine($"--- {phase} profile, segment {segment.Segment.Index}");
-            _log.WriteLine(segment.ProfileReport(top));
-        }
-
-        foreach (var segment in MetalSegments.Where(segment => segment.Profile))
-        {
-            _log.WriteLine($"--- {phase} profile, segment {segment.Segment.Index}");
-            _log.WriteLine(segment.ProfileReport(top));
-        }
-
-        foreach (var segment in CudaSegments.Where(segment => segment.Profile))
+        foreach (var segment in ProfiledSegments.Where(segment => segment.Profile))
         {
             _log.WriteLine($"--- {phase} profile, segment {segment.Segment.Index}");
             _log.WriteLine(segment.ProfileReport(top));
@@ -298,30 +273,21 @@ internal sealed class BenchmarkRunner
     private void PrintSegmentStatistics()
     {
         bool dumpSchedule = Environment.GetEnvironmentVariable(DumpScheduleVariable) == "1";
-        foreach (var segment in VulkanSegments)
+        foreach (var segment in ProfiledSegments)
         {
             var (dispatches, barriers) = segment.Stats(1);
-            _log.WriteLine($"segment {segment.Segment.Index}: {dispatches} dispatches, {barriers} barriers per step");
+            string provider = ProviderOf(segment);
+            _log.WriteLine(provider == CudaProvider.ProviderName
+                ? $"segment {segment.Segment.Index}: {dispatches} launches per step (cuda, one stream)"
+                : $"segment {segment.Segment.Index}: {dispatches} dispatches, {barriers} barriers per step{(provider == VulkanProvider.ProviderName ? "" : $" ({provider})")}");
             if (dumpSchedule)
             {
                 PrintSchedule(segment);
             }
         }
-
-        foreach (var segment in MetalSegments)
-        {
-            var (dispatches, barriers) = segment.Stats(1);
-            _log.WriteLine($"segment {segment.Segment.Index}: {dispatches} dispatches, {barriers} barriers per step (metal)");
-        }
-
-        foreach (var segment in CudaSegments)
-        {
-            var (launches, _) = segment.Stats(1);
-            _log.WriteLine($"segment {segment.Segment.Index}: {launches} launches per step (cuda, one stream)");
-        }
     }
 
-    private void PrintSchedule(VulkanSegment segment)
+    private void PrintSchedule(IProfiledSegment segment)
     {
         foreach (var (name, barrierBefore) in segment.Schedule())
         {

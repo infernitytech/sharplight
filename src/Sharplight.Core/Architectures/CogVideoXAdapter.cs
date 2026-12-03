@@ -23,7 +23,7 @@ namespace Sharplight.Architectures;
 /// <c>cogvideox.scheduler.*</c> and the defaults <c>cogvideox.default_width</c>, <c>default_height</c>, <c>default_frames</c>,
 /// <c>default_steps</c>, <c>default_guidance</c>, <c>frames_per_second</c>.
 /// </remarks>
-public sealed class CogVideoXAdapter : IModelAdapter
+internal sealed class CogVideoXAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "cogvideox";

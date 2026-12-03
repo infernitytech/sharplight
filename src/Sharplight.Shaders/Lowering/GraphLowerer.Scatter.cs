@@ -11,7 +11,7 @@ namespace Sharplight.Shaders.Lowering;
 /// tensor) is lowered as one gather kernel per chain: a constant map gives, for every output element, the update
 /// element that writes it last (or "keep the data element"). Runtime indices use a parallel scatter kernel.
 /// </summary>
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>Update tensors (distinct buffers) one gather kernel can read; longer chains are split into in-place passes.</summary>
     private const int ScatterGatherMaxSources = 8;
