@@ -1,7 +1,8 @@
 #!/bin/bash
 # Wired-memory guard for the 16 GB Mac mini (#1294): SIGKILLs the benchmark engines when wired memory passes a limit.
-# Four #1294 attempts ended in kernel watchdog panics with ~15.9 of 16 GB wired while sharplight loaded gemma-4-E4B-it-Q8_0.gguf
-# (panic-full reports: memoryPages.wired 976k x 16 KiB, no memory pressure). Run it in the background during bench/s1292/run.sh:
+# Five #1294 attempts ended in kernel watchdog panics with ~15.9 of 16 GB wired while sharplight loaded gemma-4-E4B-it-Q8_0.gguf
+# (panic-full: memoryPages.wired 977k x 16 KiB). Cause: the Metal prefault lock (#1307); run.sh now sets SHARPLIGHT_MTL_PREFAULT_LOCK=0. The
+# guard did not catch the fifth (one jump past 14 GB faster than the 0.1 s poll); it remains a log of the peaks. Run it in the background:
 #   bench/s1292/wired-guard.sh &      env: WIRED_LIMIT_MB (14000), GUARD_LOG (/tmp/wired-guard.log)
 LIMIT_MB=${WIRED_LIMIT_MB:-14000}; LOG=${GUARD_LOG:-/tmp/wired-guard.log}
 PAGE=$(sysctl -n hw.pagesize); peak=0
