@@ -292,6 +292,12 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
     /// <summary>App version.</summary>
     public string Version => typeof(SettingsPageViewModel).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "dev";
 
+    /// <summary>The third-party software Studio ships or is built on (#1243).</summary>
+    public IReadOnlyList<ThirdPartyCredit> Credits => ThirdPartyCredits.All;
+
+    /// <summary>The repository's overview of the vendored and built third-party sources.</summary>
+    public string ThirdPartyNoticesUrl => ThirdPartyCredits.NoticesUrl;
+
     /// <summary>.NET runtime.</summary>
     public string Runtime => System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription;
 
@@ -438,6 +444,16 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
 
     /// <summary>The folder with Studio's log files (follows the storage mode).</summary>
     public string LogsDirectory => _services.StorageLocation.Current.LogsDirectory;
+
+    /// <summary>Opens a third-party project's page.</summary>
+    [RelayCommand]
+    private void OpenCreditLink(string? url)
+    {
+        if (!string.IsNullOrEmpty(url))
+        {
+            _services.Platform.Open(url);
+        }
+    }
 
     [RelayCommand]
     private void OpenLogsDirectory()

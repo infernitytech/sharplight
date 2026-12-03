@@ -34,9 +34,11 @@ internal static class OpenAiApi
     /// <summary>
     /// The OpenAI model object of <paramref name="m"/>; with <paramref name="host"/>, a loaded image generator also carries its defaults and
     /// capabilities (<c>sharplight.image_generation</c>, <see cref="ImageApi.Describe"/>). <paramref name="decisions"/> marks a decision model as
-    /// llama.cpp does (<c>architecture.output_modalities</c> <c>["decisions"]</c>: serve it with <c>/v1/systemone</c>, <see cref="DecisionApi"/>).
+    /// llama.cpp does (<c>architecture.output_modalities</c> <c>["decisions"]</c>: serve it with <c>/v1/systemone</c>, <see cref="DecisionApi"/>);
+    /// <paramref name="images"/> adds <c>"image"</c> to its <c>input_modalities</c> (a decision model whose span scorer takes images,
+    /// <see cref="Scoring.ISpanScorer.SupportsImages"/>: Clef with its vision tower).
     /// </summary>
-    internal static JsonNode ModelObject(ModelInfo m, ModelHost? host = null, bool decisions = false)
+    internal static JsonNode ModelObject(ModelInfo m, ModelHost? host = null, bool decisions = false, bool images = false)
     {
         // Extension: loaded or not, and what kind (models are loaded on first use).
         var extension = new JsonObject { ["kind"] = HostedModelKindNames.Of(m.Kind), ["state"] = m.State.ToString().ToLowerInvariant(), ["resident_bytes"] = m.ResidentBytes };
@@ -48,7 +50,7 @@ internal static class OpenAiApi
         var o = new JsonObject { ["id"] = m.Name, ["object"] = "model", ["created"] = Created, ["owned_by"] = "sharplight" };
         if (decisions)
         {
-            o["architecture"] = new JsonObject { ["input_modalities"] = new JsonArray("text"), ["output_modalities"] = new JsonArray("decisions") };
+            o["architecture"] = new JsonObject { ["input_modalities"] = images ? new JsonArray("text", "image") : new JsonArray("text"), ["output_modalities"] = new JsonArray("decisions") };
         }
 
         o["sharplight"] = extension;
@@ -58,32 +60,36 @@ internal static class OpenAiApi
     internal static JsonNode ModelList(SharplightServerContext ctx, HttpContext http)
     {
         var decisions = DecisionModels(ctx, http);
-        return new JsonObject { ["object"] = "list", ["data"] = new JsonArray([.. ctx.ListModels(http).Select(m => ModelObject(m, ctx.Host, decisions.Contains(m.Name)))]) };
+        return new JsonObject { ["object"] = "list", ["data"] = new JsonArray([.. ctx.ListModels(http).Select(m => ModelObject(m, ctx.Host, decisions.ContainsKey(m.Name), decisions.GetValueOrDefault(m.Name)))]) };
     }
 
     /// <summary>
     /// Names of the host's decision models (task kind <c>span-scoring</c> in the hosting settings, or loaded with an <see cref="Scoring.ISpanScorer"/>),
-    /// under the names the request uses (its aliases, <see cref="SharplightRequestContext.Models"/>, when it has them).
+    /// under the names the request uses (its aliases, <see cref="SharplightRequestContext.Models"/>, when it has them), each with whether it takes
+    /// images (only known once loaded: its span scorer's <see cref="Scoring.ISpanScorer.SupportsImages"/>; false for one that is not loaded).
     /// </summary>
-    internal static HashSet<string> DecisionModels(SharplightServerContext ctx, HttpContext http)
+    internal static Dictionary<string, bool> DecisionModels(SharplightServerContext ctx, HttpContext http)
     {
-        var names = new HashSet<string>(StringComparer.Ordinal);
+        var names = new Dictionary<string, bool>(StringComparer.Ordinal);
         if (http.RequestServices.GetService<Hosting.IModelHostManager>() is { } manager)
         {
-            names.UnionWith(manager.GetStatus().Models.Where(m => m.Task == Models.ModelKinds.SpanScoring).Select(m => m.Name));
+            foreach (var m in manager.GetStatus().Models.Where(m => m.Task == Models.ModelKinds.SpanScoring))
+            {
+                names.TryAdd(m.Name, false);
+            }
         }
 
         foreach (var (name, instance) in ctx.Host.LoadedInstances())
         {
-            if (instance is Hosting.Loaders.ITaskClientModel task && task.FindClient<Scoring.ISpanScorer>() is not null)
+            if (instance is Hosting.Loaders.ITaskClientModel task && task.FindClient<Scoring.ISpanScorer>() is { } scorer)
             {
-                names.Add(name);
+                names[name] = scorer.SupportsImages;
             }
         }
 
         if (SharplightServerContext.Aliases(http, out _) is { } aliases)
         {
-            return [.. aliases.Where(alias => names.Contains(alias.Value)).Select(alias => alias.Key)];
+            return aliases.Where(alias => names.ContainsKey(alias.Value)).ToDictionary(alias => alias.Key, alias => names[alias.Value], StringComparer.Ordinal);
         }
 
         return names;
