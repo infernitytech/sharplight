@@ -35,7 +35,7 @@ they need no extra `using`):
 | package | registration | registers |
 |---|---|---|
 | `Sharplight.Core` | `AddSharplightTasks()` | `TaskClientProvider`, the built-in factories (text generation, speech recognition: prompted encoder-decoders such as Whisper, Moonshine and Canary, and frame-aligned CTC / transducer models such as Parakeet, image classification/embedding, object detection, depth estimation, latent-diffusion image generation, video diffusion generation), the `ModelLoader`, the WAV audio codecs (`AddWavAudioCodecs()`) and the video codec catalogs (`AddVideoCodecCatalogs()`). Not the formats and architectures: add `AddSharplightImporters()` (or single importers) and `AddSharplightArchitectures()` |
-| | `AddModelImporter<T>()`, `AddModelAdapter<T>()`, `AddCompositeModelAdapter<T>()` (each also with a `Func<IServiceProvider, T>` factory), `AddMultimodalArchitecture<T>()`, `AddAuxiliaryArchitecture(arch, role)` | one format / architecture (for importer and architecture packages); each also adds the `ModelLoader` and the `ModelConverter` |
+| | `AddModelImporter<T>()`, `AddModelAdapter<T>()`, `AddCompositeModelAdapter<T>()` (each also with a `Func<IServiceProvider, T>` factory), `AddMultimodalArchitecture<T>()`, `AddAuxiliaryArchitecture(arch, role)` | one format / architecture (for importer and architecture packages); each also adds the `ModelLoader` and the `PackageTools` |
 | | `AddTaskClientFactory<TFactory>()`, `AddTaskClientFactory(factory)`, `AddTaskClientDelegate<TClient>(kind, create, canCreate)` | one task implementation (for architecture packages): a factory type, a factory instance, or delegates |
 | | `AddExecutionProvider<T>()` (also with a `Func<IServiceProvider, T>` factory) | one execution provider (for provider packages) |
 | | `AddTaskClient<TClient>(o => ...)`, `AddTextGenerator`, `AddSpeechRecognizer`, `AddSpeechSynthesizer`, `AddImageClassifier`, `AddImageEmbedder`, `AddObjectDetector`, `AddDepthEstimator`, `AddImageSegmenter`, `AddSemanticSegmenter`, `AddTextRecognizer`, `AddImageUpscaler`, `AddImageGenerator`, `AddVideoGenerator`, `AddVideoEnhancer`, `AddAudioCodec`, `AddVoiceActivityDetector`, `AddAudioEmbedder`, `AddAudioSeparator`, `AddAudioGenerator`, `AddMusicGenerator`, `AddTextEmbedder`, `AddTextReranker`, `AddMultiVectorEmbedder`, `AddSparseEmbedder`, `AddTextClassifier`, `AddZeroShotTextClassifier`, `AddTokenClassifier`, `AddEntityExtractor` (one form each: `(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)`) | a task client for one configured model; settings that need other services go through the options builder of `TaskLoadOptions.NameFor<TClient>(serviceKey)` (below) |
@@ -116,7 +116,8 @@ also bind from configuration. What the container hands out:
   (the one model load; `LlmModel` and `SpanScorer` are constructed from the `TaskModel`), `new LlmChatModelLoader(loader, ...)`.
 - `ExecutionProviderCatalog` lists the providers (`Discover()` → `DiscoveredProvider(Provider, Availability)`, `TryFind(name)`,
   `TryFindForProfile(profile, out provider)` for offline precompilation); the container owns the providers.
-- `ModelConverter` converts any loadable model to `.slm`; `ModelPuller` (Sharplight.Hub) takes one.
+- `PackageTools` holds every package operation (convert, optimize, quantize, rebuild, precompile, add / remove artifact sets, strip,
+  compact; progress through `IProgress<PackageProgress>`); `ModelPuller` (Sharplight.Hub) takes one.
 
 ```csharp
 var services = new ServiceCollection()
@@ -159,7 +160,7 @@ leak when instances are created repeatedly), so only the options of the provider
 | `DiffusersImporter.Register()`, `WhisperCppImporter.Register()` | `services.AddDiffusersImporter()`, `.AddWhisperCppImporter()` |
 | `MultimodalRegistry.Find(arch)` | `model.Architectures.TryFindMultimodal(arch, out var m)`, or `visionEncoder.Multimodal` |
 | `LlmModel.Load(path, o)`, `SpanScorer.Load`, `TaskModel.Load(o)` | `TaskModel.Load(loader, o)` (path in `o.ModelPath`), then `new LlmModel(model)` / `new SpanScorer(model)` (0.6, see migration.md) |
-| `ModelConverter.Convert(...)` (static), `new ModelPuller(hub, downloader, store)`, `PackagePrecompiler.Precompile(path, profile, o)` | `converter.Convert(...)` (service), `new ModelPuller(hub, downloader, store, converter)`, `PackagePrecompiler.Precompile(path, providers, profile, o)` |
+| `ModelConverter.Convert(...)` (static), `new ModelPuller(hub, downloader, store)`, `PackagePrecompiler.Precompile(path, profile, o)` | `packages.Convert(...)` (`PackageTools` service), `new ModelPuller(hub, downloader, store, packages)`, `packages.PrecompileAsync(path, [PrecompileTarget.Profile(provider, profile)], o, progress, ct)` |
 | `Auxiliary = [("mmproj", path)]` | `Auxiliary = { [AuxiliaryRoles.Mmproj] = path }` (a dictionary, so it binds from configuration) |
 | `services.AddSharplight(host, ...)`, `app.UseSharplight()`, `app.MapSharplight()` (AspNetCore) | `services.AddSharplightServer(host, ...)`, `app.UseSharplightServer()`, `app.MapSharplightServer()` |
 | `services.AddSharplightChatClient(path, load, ...)` | `services.AddSharplightChatClient(o => { o.ModelPath = path; o.Devices = [...]; }, client => ...)` |
@@ -173,7 +174,7 @@ leak when instances are created repeatedly), so only the options of the provider
 | `services.AddWavAudio()` | `services.AddWavAudioCodecs()` (`AddSharplightTasks()` calls it) |
 | `services.AddVideoEncoders()` | `services.AddVideoCodecCatalogs()` (`AddSharplightTasks()` calls it) |
 | `services.AddModelLoader()` | internal: every importer / architecture registration and `AddSharplightTasks()` add the loader |
-| `services.AddPackageImporter()` also adding `ModelConverter` | the loader brings the `ModelConverter`; `AddPackageImporter()` adds only the `.slm` importer |
+| `services.AddPackageImporter()` also adding `ModelConverter` | `PackageTools` (the renamed `ModelConverter`) is registered by `AddPackageImporter()` and by every importer / architecture registration |
 | `services.AddTextGenerator((o, sp) => ...)` (every task-client adder, `AddTaskClient<T>`, `AddSharplightChatClient`, `AddSharplightEmbeddingGenerator`) | `services.AddTextGenerator(o => ...)`; for services: `services.AddOptions<TaskLoadOptions>(TaskLoadOptions.NameFor<ITextGenerator>(key)).Configure<TDep>((o, dep) => ...)` (`LlmLoadOptions` / `NameFor<IChatClient>` for the chat client) |
 | `services.AddTaskClientFactory<TClient>(kind, create, canCreate)` | `services.AddTaskClientDelegate<TClient>(kind, create, canCreate)` |
 | `services.AddSharplight()` with no switches | `services.AddSharplight(o => { o.Vulkan = false; o.Audio = false; ... })` (`SharplightOptions`) |
@@ -1391,14 +1392,14 @@ foreach (var (provider, availability) in services.GetRequiredService<ExecutionPr
         PortableCodeSet portable = await provider.CompilePortableAsync(new PortableCompilationRequest(device.CreateProfile(), workload), ct);
         // Stage 2: the driver's compiled form for exactly this device and driver (Vulkan: pipeline binaries or a pipeline cache).
         DeviceCodeSet binaries = await provider.CompileDeviceSpecificAsync(device, portable, ct);
-        ModelPackage.AddArtifacts(path, [portable.ToArtifactSet(), binaries.ToArtifactSet()]);
+        packages.AddArtifacts(path, [portable.ToArtifactSet(), binaries.ToArtifactSet()]); // PackageTools from the container
     }
 }
 ```
 
 `workload` (a `CompilationWorkload`) compiles the model's graphs on the device it is given, recording into the
-`CompilationArtifacts` it is given. For packages, `PackagePrecompiler.PrecompileAsync(path, providers, options, progress, ct)` does
-all of this: the loaders' graphs as the workload, identical devices sharing their sets, a `PackagePrecompileReport`, and one
+`CompilationArtifacts` it is given. For packages, `PackageTools.PrecompileAsync(path, [PrecompileTarget.AllDevices(provider)], options, progress, ct)` does
+all of this: the loaders' graphs as the workload, identical devices sharing their sets, a `PackagePrecompileResult`, and one
 crash-safe in-place write. Loads pick the best stored stage per kernel on their own (device binary, else portable code, else
 compile), and validate device code before the driver sees it. After a load, `CompilationArtifacts.CompileDeviceCodeAsync(providers)`
 turns what it compiled into device code (`LlmModel.Artifacts`, `TaskModel.Artifacts`).

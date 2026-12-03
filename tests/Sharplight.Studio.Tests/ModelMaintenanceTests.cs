@@ -24,8 +24,8 @@ public sealed class ModelMaintenanceTests
 
         var store = overview.Locations.Single(location => location.Title == "Model store");
         long Slice(string key) => store.Items.Single(item => item.Key == key).Bytes;
-        var infoPlain = ModelPackageReader.Open(plain.PackagePath);
-        var infoCompiled = ModelPackageReader.Open(compiled.PackagePath);
+        var infoPlain = ModelPackage.Inspect(plain.PackagePath);
+        var infoCompiled = ModelPackage.Inspect(compiled.PackagePath);
         long artifacts = infoCompiled.ArtifactSets.Sum(set => set.Length);
         Assert.True(artifacts > 0);
         Assert.Equal(artifacts, Slice(UsageKeys.PackageArtifacts));
@@ -48,7 +48,7 @@ public sealed class ModelMaintenanceTests
         var breakdown = await fixture.Maintenance.GetBreakdownAsync(entry, Token);
 
         Assert.True(breakdown.IsPackage);
-        var info = ModelPackageReader.Open(manifest.PackagePath);
+        var info = ModelPackage.Inspect(manifest.PackagePath);
         Assert.Equal(info.FileSize, breakdown.TotalBytes);
         Assert.Equal(info.WeightBytes, breakdown.WeightBytes);
         // The portable (code) set and the device (binary) set have different descriptors, so they are two lines.
@@ -151,7 +151,7 @@ public sealed class ModelMaintenanceTests
 
         long freed = await fixture.Maintenance.StripPrecompiledAsync(entry, Token);
 
-        var info = ModelPackageReader.Open(manifest.PackagePath);
+        var info = ModelPackage.Inspect(manifest.PackagePath);
         Assert.Empty(info.ArtifactSets);
         Assert.Equal(before - freed, info.FileSize);
         // The estimate is the artifact bytes and the dead space; the section tables the rewrite drops add a few bytes.
@@ -237,13 +237,13 @@ public sealed class ModelMaintenanceTests
         Assert.Equal(new FileInfo(manifest.PackagePath).Length, fullSize);
         Assert.Equal(File.ReadAllBytes(manifest.PackagePath), File.ReadAllBytes(full));
         Assert.True(leanSize < fullSize);
-        Assert.Empty(ModelPackageReader.Open(lean).ArtifactSets);
-        Assert.Equal(2, ModelPackageReader.Open(full).ArtifactSets.Count);
+        Assert.Empty(ModelPackage.Inspect(lean).ArtifactSets);
+        Assert.Equal(2, ModelPackage.Inspect(full).ArtifactSets.Count);
         Assert.NotEmpty(reports);
         Assert.Equal(fullSize, reports[^1].Done);
         Assert.Empty(Directory.EnumerateFiles(Path.Combine(fixture.Root, "out"), "*.export"));
         // The source package is untouched by the lean export.
-        Assert.Equal(2, ModelPackageReader.Open(manifest.PackagePath).ArtifactSets.Count);
+        Assert.Equal(2, ModelPackage.Inspect(manifest.PackagePath).ArtifactSets.Count);
 
         // Import both into a second, empty store.
         using var other = new MaintenanceFixture();

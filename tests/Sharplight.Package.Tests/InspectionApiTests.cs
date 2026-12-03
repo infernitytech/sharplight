@@ -10,7 +10,7 @@ public class InspectionApiTests
     [Fact]
     public void SectionKindsListEveryKindOfTheFormat()
     {
-        Assert.Equal(["DEFN", "WIDX", "WDAT", "KSET", "ARTS", "DESC", "ATCH", "WLAY", "WACT", "WCBK", "BILD"], ModelPackageReader.SectionKinds);
+        Assert.Equal(["DEFN", "WIDX", "WDAT", "ARTS", "DESC", "ATCH", "WLAY", "WACT", "WCBK", "BILD"], ModelPackage.SectionKinds);
     }
 
     [Fact]
@@ -18,16 +18,16 @@ public class InspectionApiTests
     {
         using var tmp = new TempDir();
         var p = tmp.File("a.slm");
-        var code = new CompilationCache(FakeArtifactDevice.Code());
+        var code = new ArtifactSet(FakeArtifactDevice.Code());
         code.Put("kernel/1", new byte[] { 1, 2, 3 });
         code.Put("kernel/2", new byte[40]);
         ModelPackage.Save(p, PackageTests.SmallDefinition(), [code]);
-        var info = ModelPackageReader.Open(p);
+        var info = ModelPackage.Inspect(p);
 
         Assert.Equal(64, info.HeaderLength);
         Assert.True(info.SectionTableOffset >= info.Sections.Max(s => s.Offset + s.Length));
         Assert.Equal(info.FileSize, info.SectionTableOffset + info.SectionTableLength);
-        Assert.All(info.Sections, s => Assert.Contains(s.Kind, ModelPackageReader.SectionKinds));
+        Assert.All(info.Sections, s => Assert.Contains(s.Kind, ModelPackage.SectionKinds));
 
         var set = Assert.Single(info.ArtifactSets);
         foreach (var entry in set.Entries)
@@ -44,7 +44,7 @@ public class InspectionApiTests
         using var tmp = new TempDir();
         var p = tmp.File("a.slm");
         ModelPackage.Save(p, PackageTests.SmallDefinition(), []);
-        var graph = ModelPackageReader.Open(p).Definition.Graphs.Single();
+        var graph = ModelPackage.Inspect(p).Definition.Graphs.Single();
         var ids = graph.Nodes.Select(n => n.Id).ToHashSet();
         foreach (var node in graph.Nodes)
         {

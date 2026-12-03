@@ -227,8 +227,8 @@ public class VibeVoiceTests
         string path = Path.Combine(folder, $"vibevoice-{Guid.NewGuid():N}.slm");
         try
         {
-            TtsModels.Services.GetRequiredService<ModelConverter>().Convert(TtsModels.VibeVoice, path);
-            Assert.Equal(ModelKinds.SpeechSynthesis, ModelPackageReader.Open(path).Definition.Description.Kind);
+            TtsModels.Services.GetRequiredService<PackageTools>().Convert(TtsModels.VibeVoice, path);
+            Assert.Equal(ModelKinds.SpeechSynthesis, ModelPackage.Inspect(path).Definition.Description.Kind);
             var options = new SpeechSynthesisOptions { TextNormalizer = Sharplight.Speech.Normalization.TextNormalizers.None, Sampling = new SamplingOptions { Seed = 7 } };
             using var original = TtsModels.Load(TtsModels.Open(false), TtsModels.VibeVoice);
             using var packaged = TtsModels.Load(TtsModels.Open(false), path);

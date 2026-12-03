@@ -50,7 +50,7 @@ public class RetrievalReferenceTests
                     string package = Path.Combine(Path.GetTempPath(), $"sharplight-retrieval-{model}.slm");
                     if (!File.Exists(package))
                     {
-                        TestHost.Converter.Convert(path, package);
+                        TestHost.Packages.Convert(path, package);
                     }
 
                     path = package;

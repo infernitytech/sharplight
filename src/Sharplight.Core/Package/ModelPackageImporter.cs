@@ -26,7 +26,7 @@ public sealed class ModelPackageImporter : IModelImporter
                 Definition = file.Definition,
                 OwnedResources = [file],
                 Path = path,
-                CompilationCaches = file,
+                Artifacts = file,
             };
         }
         catch

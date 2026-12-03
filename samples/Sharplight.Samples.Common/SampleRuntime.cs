@@ -38,7 +38,7 @@ public sealed class SampleRuntime : IDisposable
     public ExecutionProviderCatalog Providers => _services.GetRequiredService<ExecutionProviderCatalog>();
 
     /// <summary>Converts models to <c>.slm</c> packages.</summary>
-    public ModelConverter Converter => _services.GetRequiredService<ModelConverter>();
+    public PackageTools Packages => _services.GetRequiredService<PackageTools>();
 
     /// <summary>
     /// Registers this runtime's model loader, execution providers and task client provider in another container (e.g. a web

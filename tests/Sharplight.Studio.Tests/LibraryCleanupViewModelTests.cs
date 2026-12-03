@@ -176,7 +176,7 @@ public sealed class LibraryCleanupViewModelTests
         var compiled = library.Entries.Single(item => item.Entry.Id == "compiled");
         var plain = library.Entries.Single(item => item.Entry.Id == "plain");
         Assert.True(compiled.IsPrecompiled);
-        long artifacts = ModelPackageReader.Open(manifest.PackagePath).ArtifactSets.Sum(set => set.Length);
+        long artifacts = ModelPackage.Inspect(manifest.PackagePath).ArtifactSets.Sum(set => set.Length);
 
         await library.StripPrecompiledCommand.ExecuteAsync(plain);
         Assert.Null(library.Confirmation);
@@ -187,7 +187,7 @@ public sealed class LibraryCleanupViewModelTests
         await library.Confirmation.ConfirmCommand.ExecuteAsync(null);
 
         Assert.True(File.Exists(manifest.PackagePath));
-        Assert.Empty(ModelPackageReader.Open(manifest.PackagePath).ArtifactSets);
+        Assert.Empty(ModelPackage.Inspect(manifest.PackagePath).ArtifactSets);
         Assert.False(compiled.IsPrecompiled);
         Assert.Contains("freed", library.Status, StringComparison.Ordinal);
         Assert.Equal(2, library.Entries.Count);
@@ -260,9 +260,9 @@ public sealed class LibraryCleanupViewModelTests
         await library.ExportAsync(entry, includePrecompiled: false, lean);
 
         Assert.Contains("without precompiled artifacts", library.Status, StringComparison.Ordinal);
-        Assert.Equal(2, ModelPackageReader.Open(full).ArtifactSets.Count);
-        Assert.Empty(ModelPackageReader.Open(lean).ArtifactSets);
-        Assert.Equal(2, ModelPackageReader.Open(manifest.PackagePath).ArtifactSets.Count);
+        Assert.Equal(2, ModelPackage.Inspect(full).ArtifactSets.Count);
+        Assert.Empty(ModelPackage.Inspect(lean).ArtifactSets);
+        Assert.Equal(2, ModelPackage.Inspect(manifest.PackagePath).ArtifactSets.Count);
 
         // Cancelling the save dialog exports nothing.
         fixture.Test.Platform.SaveTo = null;

@@ -36,7 +36,7 @@ internal static class OnnxExec
             var source = new ModelPackageImporter().Open(path);
             def = source.Definition!;
             graph = def.Graph(OnnxGraphAdapter.MainGraph);
-            artifacts ??= new CompilationArtifacts(source.CompilationCaches);
+            artifacts ??= new CompilationArtifacts(source.Artifacts);
         }
         else
         {

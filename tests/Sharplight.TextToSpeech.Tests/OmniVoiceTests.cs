@@ -242,8 +242,8 @@ public class OmniVoiceTests
         string path = Path.Combine(folder, $"omnivoice-{Guid.NewGuid():N}.slm");
         try
         {
-            TtsModels.Services.GetRequiredService<ModelConverter>().Convert(TtsModels.OmniVoice, path);
-            Assert.Equal(ModelKinds.SpeechSynthesis, ModelPackageReader.Open(path).Definition.Description.Kind);
+            TtsModels.Services.GetRequiredService<PackageTools>().Convert(TtsModels.OmniVoice, path);
+            Assert.Equal(ModelKinds.SpeechSynthesis, ModelPackage.Inspect(path).Definition.Description.Kind);
             var settings = OmniVoiceGenerationSettings.Greedy with { Steps = 4 };
             using var original = TtsModels.Load(TtsModels.Open(false), TtsModels.OmniVoice);
             using var packaged = TtsModels.Load(TtsModels.Open(false), path);

@@ -53,7 +53,7 @@ public sealed class TaskModel : IDisposable
         Source = source;
         Options = options;
         Description = ModelDescription.Resolve(definition);
-        Artifacts = options.Artifacts ?? new CompilationArtifacts(source.CompilationCaches);
+        Artifacts = options.Artifacts ?? new CompilationArtifacts(source.Artifacts);
         _diskExperts = new Lazy<Runtime.Experts.ExpertStore?>(() => Runtime.Experts.ExpertStore.ForLoad(options));
     }
 
@@ -91,7 +91,7 @@ public sealed class TaskModel : IDisposable
 
     /// <summary>
     /// The precompiled-artifact routing every compilation of this model consults and records into. <see cref="CompilationArtifacts.Export"/>
-    /// gives the artifact sets recorded so far, e.g. to store with <c>ModelPackage.AddArtifacts</c> so later loads skip kernel compilation.
+    /// gives the artifact sets recorded so far, e.g. to store with <c>PackageTools.AddArtifacts</c> so later loads skip kernel compilation.
     /// </summary>
     public CompilationArtifacts Artifacts { get; }
 
@@ -459,7 +459,7 @@ public sealed class TaskModel : IDisposable
             Weights = Definition.Weights,
             FormatData = Source.FormatData,
             Path = Source.Path,
-            CompilationCaches = Source.CompilationCaches,
+            Artifacts = Source.Artifacts,
         };
         var definition = Architectures.Build(new ModelSourceSet { Primary = source }, Options.Adapter.WithDimensions(dimensions), Options.Log);
         Options.Log?.Invoke($"Rebuilt {Definition.Name} for {string.Join(", ", dimensions.Select(d => $"{d.Key}={d.Value}"))} [{stopwatch.ElapsedMilliseconds} ms]");

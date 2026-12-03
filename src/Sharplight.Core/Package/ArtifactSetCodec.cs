@@ -5,7 +5,7 @@ namespace Sharplight.Package;
 
 /// <summary>
 /// Encodes artifact sections. ARTS (version 2): <c>i32 format</c>, descriptor (<c>i32 count</c>, key/value strings), then the
-/// entry directory and blobs. KSET (version 1, read only): entry directory and blobs. The directory is <c>i32 count</c>, then
+/// entry directory and blobs (KSET, the kernel sets of version 1 packages, is no longer read). The directory is <c>i32 count</c>, then
 /// per entry the key, <c>i64 offset</c> (relative to the section start) and <c>i64 length</c>; blobs are 16-byte aligned.
 /// </summary>
 internal static class ArtifactSetCodec
@@ -14,7 +14,7 @@ internal static class ArtifactSetCodec
     private const long BlobAlignment = 16;
 
     /// <summary>Appends <paramref name="set"/> as an ARTS section named by its descriptor id.</summary>
-    public static PackageSection Write(FileStream fs, CompilationCache set)
+    public static PackageSection Write(FileStream fs, ArtifactSet set)
     {
         var entries = set.Entries.OrderBy(e => e.Key, StringComparer.Ordinal).ToList();
         var descriptor = set.Descriptor;
@@ -66,36 +66,27 @@ internal static class ArtifactSetCodec
         return ms.ToArray();
     }
 
-    /// <summary>Reads the descriptor and entry directory of an ARTS or KSET section; <paramref name="r"/> is positioned at its start.</summary>
+    /// <summary>Reads the descriptor and entry directory of an ARTS section; <paramref name="r"/> is positioned at its start.</summary>
     /// <exception cref="InvalidDataException">The section is malformed or of an unknown format version.</exception>
     public static ArtifactSetDirectory ReadDirectory(BinaryReader r, PackageSection section)
     {
-        IReadOnlyDictionary<string, string> descriptor;
-        if (section.Kind == PackageSectionKind.KernelSet)
+        int format = r.ReadInt32();
+        if (format != FormatVersion)
         {
-            descriptor = LegacyDescriptor(section.Name);
+            throw new InvalidDataException($"Artifact set '{section.Name}' has unsupported format {format}.");
         }
-        else
+
+        int pairs = r.ReadInt32();
+        if (pairs < 0 || pairs > section.Length / 8)
         {
-            int format = r.ReadInt32();
-            if (format != FormatVersion)
-            {
-                throw new InvalidDataException($"Artifact set '{section.Name}' has unsupported format {format}.");
-            }
+            throw new InvalidDataException($"Artifact set '{section.Name}' has an invalid descriptor size {pairs}.");
+        }
 
-            int pairs = r.ReadInt32();
-            if (pairs < 0 || pairs > section.Length / 8)
-            {
-                throw new InvalidDataException($"Artifact set '{section.Name}' has an invalid descriptor size {pairs}.");
-            }
-
-            var d = new Dictionary<string, string>(pairs, StringComparer.Ordinal);
-            for (int i = 0; i < pairs; i++)
-            {
-                string key = MetadataCodec.ReadString(r);
-                d[key] = MetadataCodec.ReadString(r);
-            }
-            descriptor = d;
+        var descriptor = new Dictionary<string, string>(pairs, StringComparer.Ordinal);
+        for (int i = 0; i < pairs; i++)
+        {
+            string key = MetadataCodec.ReadString(r);
+            descriptor[key] = MetadataCodec.ReadString(r);
         }
 
         int count = r.ReadInt32();
@@ -126,7 +117,7 @@ internal static class ArtifactSetCodec
     /// package stays readable.
     /// </summary>
     /// <param name="r">Positioned at the section's start.</param>
-    /// <param name="section">The ARTS or KSET section.</param>
+    /// <param name="section">The ARTS section.</param>
     /// <param name="directory">The directory, or <see langword="null"/> when the section cannot be read.</param>
     /// <param name="error">Why the section cannot be read, or <see langword="null"/>.</param>
     public static bool TryReadDirectory(BinaryReader r, PackageSection section, out ArtifactSetDirectory? directory, out string? error)
@@ -151,11 +142,6 @@ internal static class ArtifactSetCodec
     /// </summary>
     public static IReadOnlyDictionary<string, string> DescriptorFromId(PackageSection section)
     {
-        if (section.Kind == PackageSectionKind.KernelSet)
-        {
-            return LegacyDescriptor(section.Name);
-        }
-
         var descriptor = new Dictionary<string, string>(StringComparer.Ordinal);
         var parts = section.Name.Split('.');
         if (parts.Length == 4)
@@ -167,16 +153,4 @@ internal static class ArtifactSetCodec
 
         return descriptor;
     }
-
-    /// <summary>
-    /// Descriptor of a version 1 kernel set: tier <see cref="ArtifactTiers.Mixed"/>, the provider taken from the target string
-    /// (<c>provider|device|driver|features</c>, see <see cref="IComputeDevice.CompilationTarget"/>), and the target itself.
-    /// </summary>
-    public static IReadOnlyDictionary<string, string> LegacyDescriptor(string target) => new Dictionary<string, string>(StringComparer.Ordinal)
-    {
-        [ArtifactDescriptorKeys.Provider] = target.Split('|')[0],
-        [ArtifactDescriptorKeys.Tier] = ArtifactTiers.Mixed,
-        [ArtifactDescriptorKeys.Kind] = ArtifactDescriptorKeys.LegacyKernelSetKind,
-        [ArtifactDescriptorKeys.Target] = target,
-    };
 }

@@ -69,7 +69,7 @@ public class VisualRetrievalTests
             if (format == "slm")
             {
                 package = Path.Combine(Path.GetTempPath(), $"sharplight-visual-{model}-{Guid.NewGuid():N}.slm");
-                TestHost.Converter.Convert(path, package);
+                TestHost.Packages.Convert(path, package);
                 path = package;
             }
 

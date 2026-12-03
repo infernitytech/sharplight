@@ -51,7 +51,7 @@ public sealed class WelcomeLiveTests
         });
         using var runtime = new EngineModelRuntime(EngineServices.From(TestHost.Services), () => new ResidencySettings());
         Assert.SkipWhen(runtime.Devices.Count == 0, "no compute device");
-        var services = fakes.Services with { Feed = feed, Runtime = runtime, Library = new ModelLibrary(fakes.Settings, TestHost.Converter) };
+        var services = fakes.Services with { Feed = feed, Runtime = runtime, Library = new ModelLibrary(fakes.Settings, TestHost.Packages) };
         string preferences = services.StorageLocation.Paths.StarterModelsFile;
         Directory.CreateDirectory(Path.GetDirectoryName(preferences)!);
         await File.WriteAllTextAsync(preferences, Preferences, ct);

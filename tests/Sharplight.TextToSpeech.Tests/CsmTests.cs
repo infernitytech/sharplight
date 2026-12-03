@@ -164,8 +164,8 @@ public class CsmTests
         string path = Path.Combine(folder, $"csm-{Guid.NewGuid():N}.slm");
         try
         {
-            TtsModels.Services.GetRequiredService<ModelConverter>().Convert(TtsModels.Csm, path);
-            Assert.Equal(ModelKinds.SpeechSynthesis, ModelPackageReader.Open(path).Definition.Description.Kind);
+            TtsModels.Services.GetRequiredService<PackageTools>().Convert(TtsModels.Csm, path);
+            Assert.Equal(ModelKinds.SpeechSynthesis, ModelPackage.Inspect(path).Definition.Description.Kind);
             var options = new SpeechSynthesisOptions { Voice = "0", TextNormalizer = Sharplight.Speech.Normalization.TextNormalizers.None, Sampling = new SamplingOptions { Temperature = 0f } };
             using var original = TtsModels.Load(TtsModels.Open(false), TtsModels.Csm);
             using var packaged = TtsModels.Load(TtsModels.Open(false), path);

@@ -91,7 +91,7 @@ internal sealed class OnnxRunner
         }
 
         var source = new ModelPackageImporter().Open(_settings.ModelPath);
-        _artifacts = new CompilationArtifacts(source.CompilationCaches);
+        _artifacts = new CompilationArtifacts(source.Artifacts);
         return source;
     }
 

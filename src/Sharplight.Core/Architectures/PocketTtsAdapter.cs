@@ -194,7 +194,7 @@ internal sealed class PocketTtsAdapter : IModelAdapter
                 OwnedResources = [.. primary.OwnedResources, .. projector.OwnedResources],
                 Path = primary.Path,
                 FormatData = primary.FormatData,
-                CompilationCaches = primary.CompilationCaches,
+                Artifacts = primary.Artifacts,
             };
         }
 

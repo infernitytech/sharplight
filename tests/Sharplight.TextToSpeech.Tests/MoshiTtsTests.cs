@@ -201,8 +201,8 @@ public class MoshiTtsTests
         string path = Path.Combine(folder, $"moshi-tts-{Guid.NewGuid():N}.slm");
         try
         {
-            TtsModels.Services.GetRequiredService<ModelConverter>().Convert(Model, path);
-            Assert.Equal(ModelKinds.SpeechSynthesis, ModelPackageReader.Open(path).Definition.Description.Kind);
+            TtsModels.Services.GetRequiredService<PackageTools>().Convert(Model, path);
+            Assert.Equal(ModelKinds.SpeechSynthesis, ModelPackage.Inspect(path).Definition.Description.Kind);
             var options = new SpeechSynthesisOptions { Voice = Voice, Sampling = new SamplingOptions { Seed = 7 }, GuidanceScale = 3f };
             string text = "Hello there. How are you?";
             using var original = TtsModels.Load(TtsModels.Open(false), Model);

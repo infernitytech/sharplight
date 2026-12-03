@@ -168,8 +168,8 @@ public sealed class TinySd3Tests
         string package = Path.Combine(folder, "sd3-tiny.slm");
         try
         {
-            TestHost.Converter.Convert(Path.Combine(Root("sd35"), "single", "sd3-Q8_0.gguf"), package, auxiliary: Companions("sd35"));
-            var info = Sharplight.Package.ModelPackageReader.Open(package);
+            TestHost.Packages.Convert(Path.Combine(Root("sd35"), "single", "sd3-Q8_0.gguf"), package, auxiliary: Companions("sd35"));
+            var info = Sharplight.Package.ModelPackage.Inspect(package);
             Assert.Equal(ModelKinds.ImageGeneration, info.Definition.Description.Kind);
             Assert.Equal(["text-encoder", "text-encoder-3", "tokenizer", "tokenizer-3", "denoiser", "vae", "scheduler"],
                 info.Definition.Description.Components.Select(c => c.Role));

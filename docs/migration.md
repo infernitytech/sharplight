@@ -32,6 +32,10 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
 
 ### Changed behavior and defaults
 
+- **Version 1 kernel sets are no longer read** (#1094): the KSET sections of version 1 packages held only recompilable kernels. They are now
+  skipped like an unknown section kind (inspection lists them as kind `4`), never used by loads, and dropped from the section table by
+  the next rewrite (appending artifact sets, stripping, compacting). Weights, graphs and metadata of version 1 packages stay readable;
+  precompile such a package again to store its kernels as artifact sets.
 - **CPU threads on Arm64 big.LITTLE processors** (#32): on Linux / Android Arm64 hosts whose cores differ in capacity (phones, some
   Arm laptops and boards), CPU devices opened without `DeviceOptions.Threads` now use one thread per performance core instead of one
   per logical processor; homogeneous hosts (Arm servers, x86, macOS) are unchanged. Set `SHARPLIGHT_CPU_THREADS` or `DeviceOptions.Threads`
@@ -390,6 +394,32 @@ named after the client, one chat-client options shape)
 | `SegmentWorkerOptions.Listen` (`string`), `Advertise` (`string?`) | `SegmentEndpoint` / `SegmentEndpoint?` (`SegmentEndpoint.Parse("host:port")`; default `0.0.0.0:7070`) | source / binary |
 | `RemoteSegmentOptions.ParseBoundaryPrecision` | internal (set `BoundaryPrecision`, or `SHARPLIGHT_REMOTE_BOUNDARY`) | source / binary |
 | `Frame`, `FrameKind`, `ISegmentConnection`, `ISegmentListener`, `ISegmentTransport.ConnectAsync` / `Listen`, `TcpSegmentTransport.ConnectAsync` / `Listen`, `RdmaSegmentTransport.ConnectAsync` / `Listen` | internal: the segment protocol is the package's own; choose a transport with `TcpSegmentTransport` / `RdmaSegmentTransport` (`ISegmentTransport` is implemented only by them) | source / binary |
+
+**Package API** (#1094, area 15 of the 0.6 API review: one name for artifact sets, the package operations as one service with progress and
+cancellation, `ModelPackage.Inspect`, version 1 kernel sets retired)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `ModelConverter` | `PackageTools`: the one service of every package operation (singleton of `AddPackageImporter()` and every importer / architecture registration); `Convert(...)` gains `IProgress<PackageProgress>? progress` and a `CancellationToken` | source / binary |
+| `PackageOptimizer.Optimize(path, dst, options)` | `packages.Optimize(path, dst, options, progress, ct)` (`PackageOptimizer` is internal) | source / binary |
+| `PackageQuantizer.Quantize(path, dst, options)`, `PackageQuantizer.Plan(definition, options)` | `packages.Quantize(path, dst, options, progress, ct)`; the plan: `PackageQuantizeOptions.DryRun` (`PackageQuantizer` is internal) | source / binary |
+| `PackageRebuilder.Rebuild(loader, path, dst, PackageRebuildOptions)`, `PackageRebuildOptions` | `packages.Rebuild(path, dst, PackageBuildOptions, progress, ct)` (the loader is the service's) | source / binary |
+| `PackagePrecompiler.PrecompileAsync` (four overloads: providers / providers + `DeviceProfileTarget`s / provider + device / provider + profile), `DeviceProfileTarget` | `packages.PrecompileAsync(path, targets, options, progress, ct)` with `PrecompileTarget.AllDevices(provider)`, `PrecompileTarget.Device(provider, device)`, `PrecompileTarget.Profile(provider, profile)` (`PackagePrecompiler` is internal) | source / binary |
+| `PackagePrecompileException` (a single device or profile that failed) | removed: every failed target is in `PackagePrecompileResult.Skipped` with `Failed = true`, its error a progress message; a profile its provider does not compile for is skipped instead of throwing `NotSupportedException` | source / binary |
+| `PackagePrecompileReport`, `PackagePrecompileReport.Failures` | `PackagePrecompileResult`; `Skipped.Where(s => s.Failed)` | source / binary |
+| `CodeSetSummary` | `ArtifactSetSummary` | source / binary |
+| `ModelPackage.AddArtifacts`, `Strip`, `RemoveArtifactSets`, `Compact` | `packages.AddArtifacts`, `Strip`, `RemoveArtifactSets`, `Compact` (each with `progress` and a `CancellationToken`) | source / binary |
+| `ModelPackage.Save(path, definition, artifacts, Action<string>? log)` | `Save(path, definition, artifacts, IProgress<PackageProgress>? progress, CancellationToken)` | source / binary |
+| `ModelPackageReader.Open(path)`, `ModelPackageReader.SectionKinds` | `ModelPackage.Inspect(path)`, `ModelPackage.SectionKinds` | source / binary |
+| `ConversionOptions.Log`, `PackageOptimizeOptions.Log`, `PackageQuantizeOptions.Log`, `PrecompileOptions.Log`, `PrecompileOptions.Progress` | the operation's `IProgress<PackageProgress>`; precompilation reports `PrecompileProgress` (now a `PackageProgress`, with the kernel counts in `Kernels`) and plain messages | source / binary |
+| `ConversionOptions.KvCacheType` (`DataType`, default f16) | `DataType?` on the new base `PackageBuildOptions` (null = f16, or the package source's own); `ConversionOptions : PackageBuildOptions : PackageWriteOptions` (`KeepArtifacts`); `PackageOptimizeOptions` and `PackageQuantizeOptions` derive from `PackageWriteOptions` | source / binary |
+| `CompilationCache` | `ArtifactSet` (`ModelPackage.ReadArtifactSets`, `CompilationArtifacts.Recorded` / `Export`, `CodeSet.ToArtifactSet()` return it); `ICompilationCache` / `FileCompilationCache` keep their names (the driver-level key/value cache) | source / binary |
+| `ICompilationCacheStore` | `IArtifactSetStore` (`ArtifactStore`, `CompilationArtifacts.Stored`, `PortableCompilationRequest.Stored`, `IExecutionProvider.CompletePortableCodeAsync` / `StoreDeviceCodeAsync`, `ArtifactCompatibility.Check`) | source / binary |
+| `ModelSource.CompilationCaches` | `ModelSource.Artifacts` | source / binary |
+| `CompilationArtifacts.Matching(store, device, target)` | `Matching(store, target)` | source / binary |
+| `ArtifactCompatibility.IdOf(descriptor)` | `ArtifactDescriptor.Id(descriptor)` | source / binary |
+| `ArtifactTiers.Mixed`, `ArtifactDescriptorKeys.LegacyKernelSetKind`, `ArtifactSetInfo.IsLegacy`, `IComputeDevice.CompilationTarget` | removed with the version 1 kernel sets (see "Changed behavior") | source / binary |
+| `Sharplight.Hub.PrecompileTarget(providers, options, progress)`, `PullOptions.Precompile` | `PullPrecompile(targets, options, progress)` (`IReadOnlyList<PrecompileTarget>`, `IProgress<PackageProgress>`) | source / binary |
 
 ## 0.4 → 0.5
 

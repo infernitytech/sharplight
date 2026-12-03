@@ -23,5 +23,5 @@ internal static class TestHost
     public static ExecutionProviderCatalog Providers => Services.GetRequiredService<ExecutionProviderCatalog>();
 
     /// <summary>Converts models to packages.</summary>
-    public static ModelConverter Converter => Services.GetRequiredService<ModelConverter>();
+    public static PackageTools Packages => Services.GetRequiredService<PackageTools>();
 }

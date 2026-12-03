@@ -885,7 +885,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     /// (those there or in <paramref name="stored"/> already are kept), else the pipelines go into this device's own pipeline cache, which
     /// its saver writes to the store (as a load does; the driver does not tell which were in it already).
     /// </summary>
-    internal DeviceCodeStorage StoreDeviceCode(PortableCodeSet portable, ICompilationCacheStore? stored, IProgress<LoadProgress>? progress, CancellationToken cancellationToken)
+    internal DeviceCodeStorage StoreDeviceCode(PortableCodeSet portable, IArtifactSetStore? stored, IProgress<LoadProgress>? progress, CancellationToken cancellationToken)
     {
         var kernels = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).ToList();
         if (kernels.Count == 0)
@@ -934,10 +934,10 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     }
 
     private DeviceCodeStorage StoreKernelBinaries(List<KeyValuePair<string, ReadOnlyMemory<byte>>> kernels, FileCompilationCache binaries,
-        ICompilationCacheStore? stored, IProgress<LoadProgress>? progress, CancellationToken cancellationToken)
+        IArtifactSetStore? stored, IProgress<LoadProgress>? progress, CancellationToken cancellationToken)
     {
         var target = ArtifactTargets.Single(t => t.Kind == PipelineBinaryKind);
-        var model = stored is null ? [] : CompilationArtifacts.Matching(stored, this, target);
+        var model = stored is null ? [] : CompilationArtifacts.Matching(stored, target);
         var counter = new LoadProgressCounter(progress, LoadStage.DeviceCompiling, kernels.Count, Info.Name);
         int reused = 0;
         long bytes = 0;

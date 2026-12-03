@@ -110,7 +110,7 @@ public abstract class DiffusionCompanionAdapter : ICompositeModelAdapter
             OwnedResources = resources,
             Path = primary.Path,
             FormatData = primary.FormatData,
-            CompilationCaches = primary.CompilationCaches,
+            Artifacts = primary.Artifacts,
         };
         // Add-ons (a tiny autoencoder, a ControlNet) are namespaced and join the merged source as they are.
         return BuildMerged(DiffusionAddOns.Merge(merged, sources.Auxiliary, AcceptsControlNet), options);

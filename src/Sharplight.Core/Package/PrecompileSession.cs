@@ -5,7 +5,7 @@ using Sharplight.Runtime;
 namespace Sharplight.Package;
 
 /// <summary>
-/// One run of <see cref="PackagePrecompiler"/>: keeps the package open (its stored sets are reused and compared), runs the two stages
+/// One run of <see cref="PackageTools.PrecompileAsync"/>: keeps the package open (its stored sets are reused and compared), runs the two stages
 /// per device with sharing between identical devices, and writes every new set in one append at the end.
 /// </summary>
 internal sealed class PrecompileSession : IDisposable
@@ -14,7 +14,7 @@ internal sealed class PrecompileSession : IDisposable
 
     private readonly string _path;
     private readonly PrecompileOptions _options;
-    private readonly IProgress<PrecompileProgress>? _progress;
+    private readonly IProgress<PackageProgress>? _progress;
     private readonly CancellationToken _cancellationToken;
     private readonly ModelSource _source;
     private readonly string? _temporaryCache;
@@ -25,14 +25,12 @@ internal sealed class PrecompileSession : IDisposable
     private readonly Dictionary<string, (DeviceCodeSet Set, string Device)> _deviceCode = new(StringComparer.Ordinal);
     private readonly List<DevicePrecompileResult> _results = [];
     private readonly List<SkippedProvider> _skipped = [];
-    /// <summary>The error of the first failed device or profile (<see cref="SkippedProvider.Failed"/>), for callers that compile one target.</summary>
-    private Exception? _firstFailure;
 
-    public PrecompileSession(string path, PrecompileOptions options, IProgress<PrecompileProgress>? progress, CancellationToken cancellationToken)
+    public PrecompileSession(string path, PrecompileOptions options, IProgress<PackageProgress>? progress, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         _path = path;
-        _options = options;
+        _options = options with { Log = PackageProgress.Log(progress), Progress = null };
         _progress = progress;
         _cancellationToken = cancellationToken;
         _source = new ModelPackageImporter().Open(path);
@@ -100,7 +98,7 @@ internal sealed class PrecompileSession : IDisposable
     /// The portable stage for a profile (no device), and the device stage too where the provider compiles device code without the
     /// device (<see cref="IOfflineDeviceCodeCompiler"/>: CUDA's per-architecture cubins) and the binary tier is wanted.
     /// </summary>
-    public async Task CompileProfileAsync(IExecutionProvider provider, DeviceProfile profile)
+    private async Task CompileProfileAsync(IExecutionProvider provider, DeviceProfile profile)
     {
         if (WantsDeviceCode && provider is IOfflineDeviceCodeCompiler offline && Safe(() => offline.CanCompileDeviceCodeFor(profile), _ => false))
         {
@@ -110,7 +108,7 @@ internal sealed class PrecompileSession : IDisposable
 
         var (portable, elapsed) = await CompilePortableAsync(provider, profile, profile.Name).ConfigureAwait(false);
         _portable[portable.Id] = (portable, profile.Name);
-        _results.Add(new DevicePrecompileResult(provider.Name, profile.Name, CodeSetSummary.Of(portable, null, elapsed), null,
+        _results.Add(new DevicePrecompileResult(provider.Name, profile.Name, ArtifactSetSummary.Of(portable, null, elapsed), null,
             portable.IsEmpty ? "nothing to precompile" : "device code needs the device"));
         Report(provider.Name, profile.Name, PrecompileStage.Completed, $"{portable.Entries.Count} kernels");
     }
@@ -138,25 +136,11 @@ internal sealed class PrecompileSession : IDisposable
         }
     }
 
-    /// <summary>
-    /// Throws when a device or profile failed: for the calls that compile one target the caller asked for, which must not end as a
-    /// quiet success with nothing stored.
-    /// </summary>
-    /// <exception cref="PackagePrecompileException">A device or profile failed.</exception>
-    public void ThrowIfFailed()
-    {
-        if (_firstFailure is not null)
-        {
-            var failure = _skipped.First(s => s.Failed);
-            throw new PackagePrecompileException($"Precompiling for {failure.Provider} {failure.Device} {failure.Reason}", _firstFailure);
-        }
-    }
-
     /// <summary>Writes the new sets into the package (one crash-safe append) and builds the report.</summary>
-    public PackagePrecompileReport Store()
+    public PackagePrecompileResult Store()
     {
         _cancellationToken.ThrowIfCancellationRequested();
-        var stored = _source.CompilationCaches;
+        var stored = _source.Artifacts;
         var produced = new List<CodeSet>();
         if (StoresCode)
         {
@@ -183,7 +167,7 @@ internal sealed class PrecompileSession : IDisposable
             _options.Log?.Invoke(kept == 0 ? $"Stored {set}" : $"Stored {set} with {kept} entries of the stored set kept ({artifacts.Entries.Count} in all)");
         }
 
-        return new PackagePrecompileReport(_path, [.. _results], [.. _skipped], [.. write.Select(s => ArtifactDescriptor.Format(s.Descriptor))], unchanged,
+        return new PackagePrecompileResult(_path, [.. _results], [.. _skipped], [.. write.Select(s => ArtifactDescriptor.Format(s.Descriptor))], unchanged,
             write.Sum(s => s.TotalBytes), new FileInfo(_path).Length, _stopwatch.Elapsed);
     }
 
@@ -194,10 +178,10 @@ internal sealed class PrecompileSession : IDisposable
     /// of compiler, source, entry point, target and macros), so an entry of an earlier run is still correct. Device code keeps the replace
     /// semantics: single-blob sets (Metal's binary archive, Vulkan's pipeline cache) must hold one session's content (#736).
     /// </summary>
-    private List<(CodeSet Code, CompilationCache Set, int Kept)> WithStoredCode(List<CodeSet> write)
+    private List<(CodeSet Code, ArtifactSet Set, int Kept)> WithStoredCode(List<CodeSet> write)
     {
         var ids = write.Where(s => s is PortableCodeSet).Select(s => s.Id).ToHashSet(StringComparer.Ordinal);
-        var stored = new Dictionary<string, CompilationCache>(StringComparer.Ordinal);
+        var stored = new Dictionary<string, ArtifactSet>(StringComparer.Ordinal);
         if (ids.Count > 0)
         {
             // Oldest first: the last set with an id is the one a load reads.
@@ -207,7 +191,7 @@ internal sealed class PrecompileSession : IDisposable
             }
         }
 
-        var result = new List<(CodeSet, CompilationCache, int)>();
+        var result = new List<(CodeSet, ArtifactSet, int)>();
         foreach (var code in write)
         {
             var artifacts = code.ToArtifactSet();
@@ -256,17 +240,17 @@ internal sealed class PrecompileSession : IDisposable
         var codeTarget = device.ArtifactTargets.FirstOrDefault(t => t.Tier == ArtifactTiers.Code);
         var profile = device.CreateProfile();
         PortableCodeSet portable;
-        CodeSetSummary? portableSummary;
+        ArtifactSetSummary? portableSummary;
         if (codeTarget is not null && _portable.TryGetValue(codeTarget.Id, out var shared))
         {
             portable = shared.Set;
-            portableSummary = CodeSetSummary.Of(portable, shared.Device, TimeSpan.Zero);
+            portableSummary = ArtifactSetSummary.Of(portable, shared.Device, TimeSpan.Zero);
         }
         else
         {
             var (compiled, elapsed) = await CompilePortableAsync(provider, profile, name).ConfigureAwait(false);
             portable = compiled;
-            portableSummary = CodeSetSummary.Of(portable, null, elapsed);
+            portableSummary = ArtifactSetSummary.Of(portable, null, elapsed);
             if (!portable.IsEmpty)
             {
                 _portable[portable.Id] = (portable, name);
@@ -274,21 +258,21 @@ internal sealed class PrecompileSession : IDisposable
         }
 
         var identity = CompilationArtifacts.DeviceCodeIdentity(device);
-        CodeSetSummary? deviceSummary = null;
+        ArtifactSetSummary? deviceSummary = null;
         if (!WantsDeviceCode)
         {
             deviceSummary = null;
         }
         else if (identity.Length > 0 && _deviceCode.TryGetValue(identity, out var sharedCode))
         {
-            deviceSummary = CodeSetSummary.Of(sharedCode.Set, sharedCode.Device, TimeSpan.Zero);
+            deviceSummary = ArtifactSetSummary.Of(sharedCode.Set, sharedCode.Device, TimeSpan.Zero);
         }
         else
         {
             Report(provider.Name, name, PrecompileStage.DeviceSpecific, $"Compiling device code for {name}");
             var stopwatch = Stopwatch.StartNew();
             var deviceCode = await provider.CompileDeviceSpecificAsync(device, portable, _cancellationToken).ConfigureAwait(false);
-            deviceSummary = CodeSetSummary.Of(deviceCode, null, stopwatch.Elapsed);
+            deviceSummary = ArtifactSetSummary.Of(deviceCode, null, stopwatch.Elapsed);
             if (identity.Length > 0 && !deviceCode.IsEmpty)
             {
                 _deviceCode[identity] = (deviceCode, name);
@@ -317,8 +301,8 @@ internal sealed class PrecompileSession : IDisposable
             _deviceCode[sets.DeviceCode.Id] = (sets.DeviceCode, profile.Name);
         }
 
-        var portableSummary = CodeSetSummary.Of(sets.Portable, null, elapsed);
-        var deviceSummary = sets.DeviceCode.IsEmpty ? null : CodeSetSummary.Of(sets.DeviceCode, null, elapsed);
+        var portableSummary = ArtifactSetSummary.Of(sets.Portable, null, elapsed);
+        var deviceSummary = sets.DeviceCode.IsEmpty ? null : ArtifactSetSummary.Of(sets.DeviceCode, null, elapsed);
         bool nothing = sets.Portable.IsEmpty && deviceSummary is null;
         string? note = nothing ? "nothing to precompile" : deviceSummary is null ? "no device code for this profile" : null;
         _results.Add(new DevicePrecompileResult(provider.Name, profile.Name, portableSummary, deviceSummary, note));
@@ -339,13 +323,12 @@ internal sealed class PrecompileSession : IDisposable
     {
         var kernels = new ForwardingProgress(kernelProgress =>
         {
-            _options.Progress?.Report(kernelProgress);
             Report(provider.Name, device, PrecompileStage.Portable, kernelProgress.Stage.ToString(), kernelProgress);
         });
         var compilation = new ModelCompilation(_path, _source.Definition!, _options.WithProgress(kernels));
         var request = new PortableCompilationRequest(profile, compilation.Workload)
         {
-            Stored = _source.CompilationCaches,
+            Stored = _source.Artifacts,
             DeviceOptions = DeviceOptions(includeCache: true),
         };
         return request;
@@ -358,7 +341,7 @@ internal sealed class PrecompileSession : IDisposable
     /// changes with the session's options, graphs and kernels (#736). Writing a device set replaces the stored set with its descriptor id; a
     /// portable set is merged with it (<see cref="WithStoredCode"/>).
     /// </summary>
-    private static bool IsStored(CodeSet set, ICompilationCacheStore? stored)
+    private static bool IsStored(CodeSet set, IArtifactSetStore? stored)
     {
         if (set is PortableCodeSet && set.ReusedEntries == set.Entries.Count)
         {
@@ -384,24 +367,21 @@ internal sealed class PrecompileSession : IDisposable
     private void Skip(string provider, string device, string reason)
     {
         _skipped.Add(new SkippedProvider(provider, device, reason));
-        _options.Log?.Invoke(device.Length == 0 ? $"Skipped {provider}: {reason}" : $"Skipped {provider} {device}: {reason}");
         Report(provider, device, PrecompileStage.Skipped, reason);
     }
 
-    /// <summary>A device or profile whose compilation failed: reported as a failure (<see cref="SkippedProvider.Failed"/>), with the error in the log.</summary>
+    /// <summary>A device or profile whose compilation failed: reported as a failure (<see cref="SkippedProvider.Failed"/>), then the error as a message.</summary>
     private void Fail(string provider, string device, string reason, Exception error)
     {
-        _firstFailure ??= error;
         _skipped.Add(new SkippedProvider(provider, device, reason) { Failed = true });
-        _options.Log?.Invoke($"Failed {provider} {device}: {reason}");
-        _options.Log?.Invoke(error.ToString());
         Report(provider, device, PrecompileStage.Failed, reason);
+        _options.Log?.Invoke(error.ToString());
     }
 
     private void Report(string provider, string device, PrecompileStage stage, string message, LoadProgress? kernels = null)
         => _progress?.Report(new PrecompileProgress(provider, device, stage, message, kernels));
 
-    private static string Summary(CodeSetSummary? portable, CodeSetSummary? device)
+    private static string Summary(ArtifactSetSummary? portable, ArtifactSetSummary? device)
     {
         var parts = new List<string>();
         if (portable is not null && portable.Entries > 0)

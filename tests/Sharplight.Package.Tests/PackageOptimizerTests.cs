@@ -32,11 +32,11 @@ public class PackageOptimizerTests
     {
         using var tmp = new TempDir();
         var p = tmp.File("redundant.slm");
-        var set = new CompilationCache(FakeArtifactDevice.Code());
+        var set = new ArtifactSet(FakeArtifactDevice.Code());
         set.Put("kernel/1", new byte[] { 1, 2, 3 });
         ModelPackage.Save(p, RedundantDefinition(), [set]);
 
-        var result = PackageOptimizer.Optimize(p);
+        var result = TestHost.Packages.Optimize(p);
 
         Assert.True(result.Optimized);
         Assert.Equal(p, result.PackagePath);
@@ -63,15 +63,15 @@ public class PackageOptimizerTests
         using var tmp = new TempDir();
         var p = tmp.File("redundant.slm");
         ModelPackage.Save(p, RedundantDefinition(), []);
-        Assert.True(PackageOptimizer.Optimize(p).Optimized);
+        Assert.True(TestHost.Packages.Optimize(p).Optimized);
         long length = new FileInfo(p).Length;
 
-        var again = PackageOptimizer.Optimize(p);
+        var again = TestHost.Packages.Optimize(p);
         Assert.False(again.Optimized);
         Assert.Empty(again.Statistics);
         Assert.Equal(length, new FileInfo(p).Length);
 
-        var forced = PackageOptimizer.Optimize(p, options: new PackageOptimizeOptions { Force = true });
+        var forced = TestHost.Packages.Optimize(p, options: new PackageOptimizeOptions { Force = true });
         Assert.True(forced.Optimized);
         Assert.Equal(forced.NodesBefore["decode"], forced.NodesAfter["decode"]);
     }
@@ -82,12 +82,12 @@ public class PackageOptimizerTests
         using var tmp = new TempDir();
         var p = tmp.File("redundant.slm");
         var dst = tmp.File("optimized.slm");
-        var set = new CompilationCache(FakeArtifactDevice.Code());
+        var set = new ArtifactSet(FakeArtifactDevice.Code());
         set.Put("kernel/1", new byte[] { 1 });
         ModelPackage.Save(p, RedundantDefinition(), [set]);
         long sourceLength = new FileInfo(p).Length;
 
-        var result = PackageOptimizer.Optimize(p, dst, new PackageOptimizeOptions { KeepArtifacts = false });
+        var result = TestHost.Packages.Optimize(p, dst, new PackageOptimizeOptions { KeepArtifacts = false });
 
         Assert.True(result.Optimized);
         Assert.Equal(dst, result.PackagePath);

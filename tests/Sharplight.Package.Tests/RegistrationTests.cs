@@ -74,7 +74,7 @@ public class RegistrationTests
     {
         using var provider = new ServiceCollection().AddGgufImporter().BuildServiceProvider();
         Assert.NotNull(provider.GetRequiredService<ModelLoader>());
-        Assert.NotNull(provider.GetRequiredService<ModelConverter>());
+        Assert.NotNull(provider.GetRequiredService<PackageTools>());
     }
 
     /// <summary>

@@ -41,7 +41,7 @@ public sealed class ModelSource
     /// </summary>
     public ModelDefinition? Definition { get; init; }
     /// <summary>Precompiled artifact sets stored with the model (code and binaries for any providers), or <see langword="null"/>.</summary>
-    public Runtime.ICompilationCacheStore? CompilationCaches { get; init; }
+    public Runtime.IArtifactSetStore? Artifacts { get; init; }
 
     /// <summary>Whether the metadata contains <paramref name="key"/>.</summary>
     public bool Has(string key) => Metadata.ContainsKey(key);

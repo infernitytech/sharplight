@@ -4,8 +4,8 @@ namespace Sharplight.Package;
 
 /// <summary>
 /// An artifact section this version of Sharplight cannot decode (a newer ARTS format, a damaged directory). Artifact sets are optional
-/// caches, so the package stays readable and loadable without it: loads skip it, <see cref="ModelPackage.Compact"/> keeps its bytes,
-/// <see cref="ModelPackage.Strip"/> and <see cref="ModelPackage.RemoveArtifactSets"/> can remove it by the provider, tier and kind its id names.
+/// caches, so the package stays readable and loadable without it: loads skip it, <see cref="PackageTools.Compact"/> keeps its bytes,
+/// <see cref="PackageTools.Strip"/> and <see cref="PackageTools.RemoveArtifactSets"/> can remove it by the provider, tier and kind its id names.
 /// </summary>
 public sealed class UnreadableArtifactSetInfo
 {
