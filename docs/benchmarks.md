@@ -38842,3 +38842,84 @@ real file — only image embeddings through it would be wrong (none are encoded 
   It is not GPU time: the fastest step GPU time is the same (CUDA 0+2048 pruned 58.96 vs 58.92 ms, Vulkan 83.98 vs 83.57 ms). Every
   step of the multimodal graph uploads the embedding-row input (`MultiSequenceDecoder.UploadEmbeddings`: rows × 2,560 f32, 21 MB of zeros
   at 2,048 rows) even when no row is media — follow-up #1336.
+
+## 392. Qwen3.8-27B-NVFP4 quality and prefill against vLLM on the RTX PRO 6000 (#1329, #1293 finding, after §364 / §367 / §386): the bf16 planes cost nothing measurable — the 4-sequence PPL moves ±1 % with any rounding change; over the whole wikitext-2 test Sharplight is +0.57 ± 0.20 % above vLLM's PPL, which the block-scaled FP8 MMA's power-of-two weight requantization explains; prefill 0.91-0.94x vLLM is the FP4 and FP8 GEMMs at the 300 W cap (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
+
+**Question** (#1329): on the #1292 matrix, `unsloth/Qwen3.8-27B-NVFP4` (compressed-tensors: NVFP4 MLPs with dynamic FP4 activations,
+per-channel FP8 attention / linear-attention / last-8-MLP weights with per-token FP8 activations, FP8 KV) scored PPL 6.5153 on 4 x 2,048
+tokens against §364's 6.4316, with `SHARPLIGHT_DELTA_OUT_BF16=0` 6.4785 and `+ SHARPLIGHT_DELTA_CHUNK_PARTS=2` 6.4660: do #1229's bf16
+delta-rule output and #1228's one-part f16 delta chunk cost 0.5-0.8 %? And prefill was 0.92-0.95x vLLM 0.33.0 where §364 (RTX 5090) had
+1.04-1.06x.
+
+**Setup.** RTX PRO 6000 Blackwell Max-Q (96 GB, 300 W cap), main 04ac255e4. PplBench `--provider cuda --score-from 1024` (2,048-token
+windows, 2,048-row steps, the second half of each window scored, as llama-perplexity does), on 4, 32 and all 145 windows of
+wikitext-2-raw `wiki.test.raw` (148,335 predictions). vLLM 0.33.0 scores the same token ids (`PplBench --ids`) with `prompt_logprobs`
+(`bench/s1329/vllm_ppl.py`, FlashInfer CUTLASS FP4 GEMM, FlashInfer attention, the checkpoint's FP8 KV, 2,048-token steps). Every window is
+a fresh context, so `bench/s1329/paired.py` compares two runs window by window: mean ΔNLL ± its standard error over the windows.
+
+**The 4-window PPL can't tell these switches apart.** Any rounding-level change (the bf16 planes, a different delta-chunk split) moves each
+2,048-token window's NLL by 1.3-2.1 % on this hybrid model (mean |ΔNLL| per window 0.014-0.021) — the same chaos §389 found on
+Qwen3-30B-A3B-NVFP4 — so 4 windows carry about ±0.8 % of noise, and the order of the switches flips with the window count:
+
+| switches (on main 04ac255e4) | 4 windows | 32 windows | 145 windows | Δ vs default (145) | Δ vs vLLM (145) |
+|---|---:|---:|---:|---:|---:|
+| vLLM 0.33.0 (same token ids) | 6.5109 | 6.3597 | **6.4815** | | |
+| default | 6.5700 | 6.3955 | **6.5185** | | +0.57 ± 0.20 % |
+| `SHARPLIGHT_GEMM_OUT_BF16=0` (#1300's bf16 z gate; = the issue's default on 26244d75d) | 6.5153 | 6.3535 | 6.5289 | +0.16 ± 0.25 % | +0.73 ± 0.28 % |
+| `SHARPLIGHT_DELTA_OUT_BF16=0` | 6.4500 | 6.3721 | 6.5310 | +0.19 ± 0.18 % | +0.76 ± 0.20 % |
+| both bf16 planes off | 6.4785 | 6.4221 | 6.5424 | +0.37 ± 0.21 % | +0.94 ± 0.25 % |
+| both off, `SHARPLIGHT_DELTA_CHUNK_PARTS=2` | 6.4660 | 6.3571 | 6.5247 | +0.10 ± 0.27 % | +0.67 ± 0.30 % |
+| `SHARPLIGHT_NATIVE_FP4=0` | | | 6.5222 | +0.06 ± 0.21 % | +0.63 ± 0.24 % |
+| `--kv-type f16` | | | 6.5121 | −0.10 ± 0.20 % | +0.47 ± 0.25 % |
+| `SHARPLIGHT_FP8_BLOCK_SCALED=0` | | | **6.4880** | **−0.47 ± 0.24 %** | **+0.10 ± 0.24 %** |
+| `FP8_BLOCK_SCALED=0` + `SHARPLIGHT_FP8_UE8M0_WEIGHTS=1` | | | 6.5079 | −0.16 ± 0.25 % | +0.41 ± 0.25 % |
+
+So: the bf16 delta-rule output, the bf16 z gate and the one-part delta chunk stay on (none is distinguishable from zero; switched off
+together they are, if anything, 0.37 % worse). §364's 6.4316 was the same noise: vLLM itself scores 6.5109 on those 4 windows, and
+Sharplight 26244d75d's 6.5153 matched it. Over all 145 windows Sharplight is 0.57 ± 0.20 % above vLLM; the one switch that removes the
+gap is the block-scaled FP8 MMA (`SHARPLIGHT_FP8_BLOCK_SCALED=0`: +0.10 ± 0.24 %, level). Its weights are requantized at load to
+power-of-two scales per 128 values (`WeightRepack.Fp8B128GroupedUe8m0`): with per-channel checkpoint scales that re-rounds every E4M3 code
+(the factor between the old and the new scale is not a power of two), about 0.31 % of the 0.47 % (`FP8_UE8M0_WEIGHTS=1` alone, f32
+kernels); the activations' power-of-two scales lose nothing in relative precision (E4M3 is floating point) and the rest is within noise.
+The block-scaled MMA is worth 2.3 % of prefill here (pp4096 best 9,158-9,263 against 8,976-9,030 tok/s without it), so it stays the
+default; a lossless form for per-channel (and per-tensor) checkpoints — keep the codes with a power-of-two scale and multiply each output
+column by the residual factor in the GEMM's epilogue — is #1339.
+
+**Prefill against vLLM** (`sharplight --bench N --batch 2048`, best / mean of 5; `bench/s1251_vllm.py`, median of 3; the same hour):
+
+| | pp4096 | pp32768 | tg32768 |
+|---|---:|---:|---:|
+| Sharplight (04ac255e4) | 9,158-9,263 best, 8,882-9,120 mean | 7,056 best, 6,926 ± 109 | 58.0 |
+| vLLM 0.33.0 | 10,106 | 7,357 | 56.8 |
+| ratio | **0.90-0.92** | **0.94** | 1.02 |
+
+The 32K decode gap of #1278 (58.2 vs 60.5) does not repeat: vLLM's own tg32768 moved 60.5 → 56.8 between runs. No recent default is
+involved in prefill: with all bf16 planes and mixed norm copies off (`GEMM_OUT_BF16`, `DELTA_OUT_BF16`, `CONV_IN_BF16`, `CONV_V_BF16`,
+`NORM_MIXED_COPIES` = 0) pp4096 is 8,708-9,260 best, the default 9,158-9,189 (power-cap noise, `prof/pp4096_bf16toggles.txt`).
+
+**Profile of a 2,048-row prompt step** (one 2,048-token prompt; BatchBench `--mixed 0+2048x1 --profile 0`, serialized launches, against
+`bench/s54_vllm_decode_profile.py --prefill 2048 --seqs 1 --batch 2048`, the new `--batch` = `max_num_batched_tokens`): 214.7 ms
+against 186.9 ms. Norms, quantization, the delta rule (Sharplight 21 ms with conv and prep, vLLM 20.6 ms) and attention (5.5 vs 6.1 ms)
+are level; the gap is the GEMMs, per call (`prof/gemm_shapes.md`):
+
+| GEMM (per call, µs) | Sharplight | vLLM | SL / vLLM |
+|---|---:|---:|---:|
+| FP8 linear-attention in-projection [5120 → 10240+6144], x48 | 802 | 686 | 1.17 |
+| FP8 attention q / k / v [5120 → 14336], x16 | 716 | 614 | 1.17 |
+| FP8 out / o-projection [6144 → 5120] x64 + MLP down [17408 → 5120] x8 | 362 (mean) | 334 (mean) | 1.08 |
+| FP8 MLP gate / up [5120 → 17408] x 2, x8 (vLLM + its SiLU·mul·quant) | 1,767 | 1,695 | 1.04 |
+| NVFP4 MLP gate / up [5120 → 17408] x 2, x56 (Sharplight fused SiLU·mul + FP4 store; vLLM + its triton quant) | 946 | 798 | 1.19 |
+| NVFP4 MLP down [17408 → 5120], x56 (vLLM + its FP4 quant) | 467 | 391 | 1.19 |
+| per step: FP8 GEMMs / FP4 GEMMs with quantization, ms | 90.7 / 79.8 | 80.3 / 67.4 | 1.13 / 1.18 |
+
+Both engines run these steps at the 300 W cap (throttle reason SW power cap; sustained 32K prefill: Sharplight 296 W at 1,615 MHz mean,
+vLLM 294 W at 1,653 MHz), so vLLM's CUTLASS sm120 kernels (persistent, TMA, warp-specialized) do more work per joule than
+`gemm_fp4_native.cu` / `gemm_fp8_tma.cu`; on the RTX 5090 (575 W) §364 / §379 had Sharplight's GEMMs ahead. Follow-ups: #1340 (FP4 prompt
+GEMM energy at the power cap), #1341 (FP8 prompt GEMM, same).
+
+**vLLM's PPL on fedora-blackwell** needs FlashInfer's JIT for its FP4 GEMM / xqa kernels: `CUDA_HOME=~/.local/cuda-13.2`, the CUDA and venv
+`bin` on `PATH`, `NVCC_CCBIN=/usr/bin/g++-15 CXX=/usr/bin/g++-15 CC=/usr/bin/gcc-15` (CUDA 13.2 rejects the system's gcc 16) and `MAX_JOBS=6`
+(the default parallel build ran out of memory); `--linear-backend cutlass` alone is not enough (attention JITs too).
+
+Raw data and scripts: `bench/results/s1329/fedora-blackwell/` (`ppl/` per-window logs of every run, `prof/` profiles, power samples,
+`vllm_4k_32k.json`), `bench/s1329/` (`ppl.sh`, `paired.py`, `vllm_ppl.py`).
