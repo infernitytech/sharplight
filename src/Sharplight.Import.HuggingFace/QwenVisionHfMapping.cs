@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Models;
 using Sharplight.Tensors;
+using Sharplight.Vision;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -112,6 +113,73 @@ internal static partial class QwenVisionHfMapping
         md[a + "rope.base"] = theta;
         // transformers 5 folders (tomaarsen's ColQwen3-VL-Embedding) keep the image processor only in processor_config.json.
         AddProcessorConfig(c, md, a);
+        AddVideo(c, vc, md, a);
+    }
+
+    /// <summary>
+    /// Video input (#1068) of Qwen2-VL and Qwen2.5-VL checkpoints: the template's <c>&lt;|video_pad|&gt;</c>, M-RoPE time positions at
+    /// <c>vision_config.tokens_per_second</c> (Qwen2.5-VL; transformers' default 4 when the config omits it, 2 in the releases) or the slice index
+    /// (Qwen2-VL, 0 positions per second), and the frame bounds of <c>video_preprocessor_config.json</c> (or the <c>video_processor</c> of
+    /// <c>processor_config.json</c>) when the checkpoint has one, else the video processor's 128 · 28² / 768 · 28². Without a video processor
+    /// config transformers falls back to <c>preprocessor_config.json</c>'s image bounds (3136 / 12845056); we keep the video processor's own
+    /// bounds, as qwen-vl-utils does. Qwen3-VL writes timestamps into its video prompt and Qwen2.5-Omni sets its own keys: neither is handled here.
+    /// </summary>
+    private static void AddVideo(HfConfig c, JsonElement vc, IDictionary<string, object> md, string a)
+    {
+        string type = c.ModelType ?? "";
+        if (type is not ("qwen2_vl" or "qwen2_5_vl"))
+        {
+            return;
+        }
+
+        md[a + "video.token"] = "<|video_pad|>";
+        md[a + "video.positions_per_second"] = type == "qwen2_vl" ? 0f
+            : vc.TryGetProperty("tokens_per_second", out var tps) && tps.ValueKind == JsonValueKind.Number ? (float)tps.GetDouble() : 4f;
+        md[a + "video.min_pixels"] = VisionParameters.DefaultVideoMinPixels;
+        md[a + "video.max_pixels"] = VisionParameters.DefaultVideoMaxPixels;
+        using var video = VideoProcessorConfig(c);
+        if (video is null)
+        {
+            return;
+        }
+
+        var (min, max) = PixelBounds(video.RootElement.TryGetProperty("video_processor", out var nested) && nested.ValueKind == JsonValueKind.Object
+            ? nested : video.RootElement);
+        if (min is { } mi)
+        {
+            md[a + "video.min_pixels"] = mi;
+        }
+
+        if (max is { } ma)
+        {
+            md[a + "video.max_pixels"] = ma;
+        }
+    }
+
+    /// <summary>The checkpoint's video processor config: <c>video_preprocessor_config.json</c>, else <c>processor_config.json</c> when it nests a <c>video_processor</c>.</summary>
+    private static JsonDocument? VideoProcessorConfig(HfConfig c)
+    {
+        var options = new JsonDocumentOptions { AllowTrailingCommas = true };
+        string path = Path.Combine(c.Directory, "video_preprocessor_config.json");
+        if (File.Exists(path))
+        {
+            return JsonDocument.Parse(File.ReadAllBytes(path), options);
+        }
+
+        path = Path.Combine(c.Directory, "processor_config.json");
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        var doc = JsonDocument.Parse(File.ReadAllBytes(path), options);
+        if (doc.RootElement.TryGetProperty("video_processor", out var nested) && nested.ValueKind == JsonValueKind.Object)
+        {
+            return doc;
+        }
+
+        doc.Dispose();
+        return null;
     }
 
     /// <summary>Image preprocessing from <c>preprocessor_config.json</c> (normalization and pixel bounds), over the defaults already in <paramref name="md"/>.</summary>
@@ -166,6 +234,24 @@ internal static partial class QwenVisionHfMapping
             md[a + "image_std"] = std;
         }
 
+        var (min, max) = PixelBounds(r);
+        if (min is { } mi)
+        {
+            md[a + "min_pixels"] = mi;
+        }
+
+        if (max is { } ma)
+        {
+            md[a + "max_pixels"] = ma;
+        }
+    }
+
+    /// <summary>
+    /// The resize bounds in pixels of a Qwen2-VL image or video processor config: <c>size.shortest_edge</c> / <c>size.longest_edge</c>, overridden by
+    /// <c>min_pixels</c> / <c>max_pixels</c> (null when absent).
+    /// </summary>
+    private static (long? Min, long? Max) PixelBounds(JsonElement r)
+    {
         long? min = null;
         long? max = null;
         if (r.TryGetProperty("size", out var size) && size.ValueKind == JsonValueKind.Object)
@@ -191,15 +277,7 @@ internal static partial class QwenVisionHfMapping
             max = xp.GetInt64();
         }
 
-        if (min is { } mi)
-        {
-            md[a + "min_pixels"] = mi;
-        }
-
-        if (max is { } ma)
-        {
-            md[a + "max_pixels"] = ma;
-        }
+        return (min, max);
     }
 
     /// <summary>Vision tensors outside the blocks, HF name (without the optional <c>model.</c> prefix) to canonical name.</summary>

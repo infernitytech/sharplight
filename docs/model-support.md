@@ -1307,7 +1307,22 @@ a 4-s clip alone, with a 5-s track, and 5 frames at 0.5 fps with a 7-s track (sp
 rows 9e-7 and audio rows 2e-7 relative RMS, greedy ids identical (log-probabilities 4e-5). The resize is the shared image resize (float), which differs
 from the video processor's fixed-point uint8 torchvision resize by ≤ 2 levels in ~1 % of the bytes on 3.5x upscaled frames; the test checks that
 separately and runs the rest on the processor's resized frames. Not done: decoding video files and sampling frames in the front ends (#1067),
-Qwen2-VL / Qwen2.5-VL video (#1068), the talker / conversation (#1028, #1029; token2wav: section 45.2), GPU runs.
+the talker / conversation (#1028, #1029; token2wav: section 45.2), GPU runs.
+Qwen2-VL / Qwen2.5-VL video (#1068): the importers set the same keys for `qwen2_vl` / `qwen2_5_vl` checkpoints (`QwenVisionHfMapping`) and the
+`qwen2vl_merger` / `qwen2.5vl_merger` mmprojs (`ClipGgufMapping`): `video.token` `<|video_pad|>` (the release template writes
+`<|vision_start|><|video_pad|><|vision_end|>`), `video.positions_per_second` 0 for Qwen2-VL (slice t at time position t) and
+`vision_config.tokens_per_second` for Qwen2.5-VL (2 in the releases, transformers' default 4 when absent; GGUF files do not store it: 2), the frame
+bounds from `video_preprocessor_config.json` (or `processor_config.json`'s `video_processor`), else 128 · 28² … 768 · 28². Without a video
+processor config transformers 5.25 falls back to `preprocessor_config.json`'s image bounds (3136 … 12845056); we keep the video processor's own
+bounds (qwen-vl-utils' too). Positions: transformers 5.25's Qwen2-VL / Qwen2.5-VL `get_rope_index` continues the text after a video at
+start + max(h, w) / merge, below the video's largest time position when Qwen2.5-VL slices are more than one position apart or a Qwen2-VL video has
+more slices than merged rows / columns, so later text reuses positions; Qwen's original code (transformers 4.x) and vLLM continue at the largest
+position + 1, and so does `Qwen35Multimodal`. Checked by `TinyQwenVlVideoTests` (tiny `mk_tiny_qwen2_vl.py` checkpoints, CPU;
+`tests/Sharplight.Families.Tests/tools/qwen2_vl_video_reference.py`, which renders the release template and, where the positions differ, takes the
+greedy ids from an explicit-position loop that reproduces `generate()` on transformers' own positions): 4 frames at 2 fps, 8 at 1 fps and 4 frames
+of 320×240 shrunk to the 50176-pixel bound of the checkpoints' `video_preprocessor_config.json`, each for both models: resized frames (≤ 1 level in
+1.3 % of the bytes), prompt text, ids, positions and `NextPosition` identical, video rows 6e-7 relative RMS, greedy ids identical (top-5
+log-probabilities within 0.045: the tiny models' lm_head is scaled by 4). Qwen3-VL (timestamps written as text) takes no video yet.
 Checked (`Qwen25OmniAudioChatTests`, CPU, Mac mini) against `tests/Sharplight.Families.Tests/tools/qwen25_omni_reference.py` (transformers 5.25
 `Qwen2_5OmniThinkerForConditionalGeneration`, float32 activations; the 3B with `--bf16`: bf16 weights upcast per module call): rendered prompt text,
 prompt ids, `get_rope_index` positions, audio rows, greedy ids and every step's top-5 log-probabilities. Qwen2.5-Omni-3B ("What does the speaker say in

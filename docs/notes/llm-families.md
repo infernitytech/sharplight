@@ -299,6 +299,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   (vision keys `video.*`; `IMultimodalArchitecture.Assemble` with videos: `ImageIndex` counts images, then every video's slices); audio in video leaves
   `<|AUDIO|>` rows that `AudioPrompts.WithVideoAudio` fills, and transformers' chunking can split a slice (`ImageMedia` sub-ranges). Reference
   `qwen25_omni_reference.py ref ... --video-frames N [--audio-in-video]` (fedora-ws `~/venvs/ppocr`), artifact `models/tiny-random-qwen2_5-omni-issue-964.tar.gz`.
+  Qwen2-VL / Qwen2.5-VL video (#1068, docs/model-support.md): `qwen2_vl_video_reference.py ref <tiny dir> <tiny dir>/reference-video <case> --video-frames N`
+  (fedora-blackwell `~/venvs/audioref`); checkpoints from `mk_tiny_qwen2_vl.py` made before #1068 need `qwen2_vl_video_reference.py video-config <dir>` first.
+  transformers 5's Qwen2-VL / 2.5-VL `get_rope_index` puts the text after a video at start + max(h, w) / merge, not after its largest time position:
+  compare positions with the script's `positions` (original rule), not `transformers_positions`.
   Its token2wav (#870, section 45.2): open the release folder's `spk_dict.pt` (`Qwen25OmniToken2WavImporter`) → decode-only `IAudioCodec` `Qwen25OmniToken2Wav`
   (DiT flow + BigVGAN; voices from `spk_dict.pt`, whose `bos_token` ints the importer does not read yet). References `tests/Sharplight.TextToSpeech.Tests/tools/make_qwen25_omni_token2wav_reference.py`
   (`~/venvs/diffusers`; `make-tiny` writes `tiny-random-qwen2_5-omni-speech`), artifacts `models/tiny-random-qwen2_5-omni-speech-issue-870.tar.gz` / `refs/qwen25-omni-3b-token2wav-refs-issue-870.tar.gz`.
