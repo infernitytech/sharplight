@@ -10,6 +10,10 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Studio read aloud while generating (#1059): with *Read answers aloud* on, the chat speaks each answer sentence by sentence while it is still
+  generated (`SpeakableSentences` into one streamed playback; Stop or the next answer ends it) and prefers a chat model's own voice
+  (`ModelCapabilities.SpeechOutput`) to the chosen text-to-speech model.
+
 Speech usage (#1038, docs/serving-multitenant.md "Usage and metrics"): `SharplightUsage.InputAudioSeconds` / `OutputAudioSeconds` report the audio of
   speech requests (transcriptions and translations: the upload; `/v1/audio/speech` and spoken chat answers: the generated speech; conversations: the
   recording in and the reply out; the live transcription / conversation WebSockets when the socket ends), also as the `sharplight.server.audio` counter.

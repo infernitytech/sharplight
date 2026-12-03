@@ -81,7 +81,7 @@ public sealed class ChatMediaTests
     }
 
     [Fact]
-    public async Task ReadAloud_SpeaksFinishedAnswers_WithoutMarkup_AndStreamsThePlayback()
+    public async Task ReadAloud_SpeaksTheAnswerSentenceBySentence_WithoutMarkup_AndStreamsThePlayback()
     {
         using var services = new TestServices();
         var chatModel = Chat(services);
@@ -97,10 +97,137 @@ public sealed class ChatMediaTests
         await chat.SendCommand.ExecuteAsync(null);
         await WaitFor(() => services.Audio.Streamed.Count > 0 && !media.IsSpeaking);
 
-        var request = Assert.Single(tts.Requests);
-        Assert.True(request.Streaming);
-        Assert.Equal("Hello there, see docs. done", request.Text);
+        Assert.Equal(["Hello there, see docs.", "done"], tts.Requests.Select(request => request.Text));   // the code block is not read
+        Assert.All(tts.Requests, request => Assert.True(request.Streaming));
         Assert.Equal(5, services.Audio.Streamed.Count);
+    }
+
+    [Fact]
+    public async Task ReadAloud_StartsWhileTheAnswerIsGenerated_AndPlaysTheSentencesInOrder()
+    {
+        using var services = new TestServices();
+        var chatModel = Chat(services);
+        chatModel.Script.Clear();
+        chatModel.Script.Add(ChatStreamUpdate.Content("The first sentence is here. And the sec"));
+        chatModel.Script.Add(ChatStreamUpdate.Content("ond one follows! A third"));
+        chatModel.Script.Add(ChatStreamUpdate.Content(" one ends it"));
+        chatModel.Script.Add(ChatStreamUpdate.Finished(new MessageStats { PromptTokens = 1, CompletionTokens = 9 }));
+        chatModel.Gate = new TaskCompletionSource();
+        Synthesizer(services, out var tts);
+        tts.LabelChunks = true;
+        var media = new ChatMediaViewModel(services.Services) { ReadAloud = true };
+        var chat = Create(services, media, () => chatModel);
+
+        chat.InputText = "hi";
+        var sending = chat.SendCommand.ExecuteAsync(null);
+
+        // The first sentence is spoken while the model still generates (the stream waits on the gate).
+        await WaitFor(() => services.Audio.Streamed.Count == 5);
+        Assert.True(chat.IsGenerating);
+        Assert.True(media.IsSpeaking);
+        Assert.Equal(["The first sentence is here."], tts.Requests.Select(request => request.Text));
+
+        chatModel.Gate.SetResult();
+        await sending;
+        await WaitFor(() => !media.IsSpeaking);
+
+        Assert.Equal(["The first sentence is here.", "And the second one follows!", "A third one ends it"], tts.Requests.Select(request => request.Text));
+        Assert.All(tts.Requests, request => Assert.Null(request.Options));
+        var played = services.Audio.Streamed.Select(chunk => ((int)chunk.Samples.Span[0], (int)chunk.Samples.Span[1])).ToList();
+        Assert.Equal([(1, 0), (1, 1), (1, 2), (1, 3), (1, 4), (2, 0), (2, 1), (2, 2), (2, 3), (2, 4), (3, 0), (3, 1), (3, 2), (3, 3), (3, 4)], played);
+    }
+
+    [Fact]
+    public async Task ReadAloud_Stop_OrAFailedAnswer_EndsTheSpeech_AndTheNextAnswerReplacesIt()
+    {
+        using var services = new TestServices();
+        var chatModel = Chat(services);
+        chatModel.Script.Clear();
+        chatModel.Script.Add(ChatStreamUpdate.Content("The first sentence is here. "));
+        chatModel.Script.Add(ChatStreamUpdate.Content("This one is never read"));
+        chatModel.Script.Add(ChatStreamUpdate.Finished(new MessageStats { PromptTokens = 1, CompletionTokens = 9 }));
+        chatModel.Gate = new TaskCompletionSource();
+        Synthesizer(services, out var tts);
+        var media = new ChatMediaViewModel(services.Services) { ReadAloud = true };
+        var chat = Create(services, media, () => chatModel);
+
+        // Stop while the answer is generated: nothing more is read, the answer still completes.
+        chat.InputText = "hi";
+        var sending = chat.SendCommand.ExecuteAsync(null);
+        await WaitFor(() => tts.Requests.Count == 1 && media.IsSpeaking);
+        media.StopSpeaking();
+        await WaitFor(() => !media.IsSpeaking);
+        chatModel.Gate.SetResult();
+        await sending;
+        Assert.Single(tts.Requests);
+        Assert.Contains("never read", chat.Messages[1].Content, StringComparison.Ordinal);
+
+        // A failed answer stops reading.
+        chatModel.Script[^1] = ChatStreamUpdate.Finished(new MessageStats(), "the device was lost");
+        chatModel.Gate = new TaskCompletionSource();
+        chat.InputText = "again";
+        sending = chat.SendCommand.ExecuteAsync(null);
+        await WaitFor(() => tts.Requests.Count == 2);
+        chatModel.Gate.SetResult();
+        await sending;
+        await WaitFor(() => !media.IsSpeaking);
+        Assert.Equal(2, tts.Requests.Count);
+
+        // A new answer replaces the one being read.
+        chatModel.Script[^1] = ChatStreamUpdate.Finished(new MessageStats { PromptTokens = 1, CompletionTokens = 9 });
+        chatModel.Gate = new TaskCompletionSource();
+        var first = media.BeginSpeaking(chatModel, _ => { })!;
+        first.Append("An answer nobody finishes. ");
+        await WaitFor(() => tts.Requests.Count == 3);
+        var second = media.BeginSpeaking(chatModel, _ => { })!;
+        await first.Playback.WaitAsync(TestContext.Current.CancellationToken);
+        Assert.True(media.IsSpeaking);
+        second.Append("The next answer. ");
+        second.Complete();
+        await second.Playback.WaitAsync(TestContext.Current.CancellationToken);
+        Assert.False(media.IsSpeaking);
+        Assert.Equal("The next answer.", tts.Requests[^1].Text);
+    }
+
+    [Fact]
+    public async Task ReadAloud_PrefersTheChatModelsOwnVoice_AndFallsBackToTheChosenModel()
+    {
+        using var services = new TestServices();
+        var own = new FakeSynthesizer("minicpmo");
+        var chatModel = services.Runtime.Add(new FakeModel("minicpm-o", ModelCapabilities.Chat | ModelCapabilities.SpeechOutput));
+        chatModel.Clients[typeof(ISpeechSynthesizer)] = own;
+        Synthesizer(services, out var tts);
+        tts.Voices = ["af_heart"];
+        var media = new ChatMediaViewModel(services.Services) { ReadAloud = true };
+        await media.RefreshVoicesAsync();
+        media.SelectedVoice = "af_heart";
+        var chat = Create(services, media, () => chatModel);
+
+        chat.InputText = "hi";
+        await chat.SendCommand.ExecuteAsync(null);
+        await WaitFor(() => !media.IsSpeaking && own.Requests.Count > 0);
+        Assert.Equal("Hello there!", Assert.Single(own.Requests).Text);
+        Assert.Null(own.Requests[0].Options);   // the chosen voice belongs to the chosen model
+        Assert.Empty(tts.Requests);
+
+        // Its voice is not available (no companions): the chosen model reads, with the chosen voice.
+        chatModel.Clients.Clear();
+        chat.InputText = "again";
+        await chat.SendCommand.ExecuteAsync(null);
+        await WaitFor(() => !media.IsSpeaking && tts.Requests.Count > 0);
+        Assert.Equal("af_heart", Assert.Single(tts.Requests).Options!.Voice);
+
+        // A chat model with a voice of its own reads even without a speech-synthesis model.
+        using var alone = new TestServices();
+        var speaking = alone.Runtime.Add(new FakeModel("minicpm-o", ModelCapabilities.Chat | ModelCapabilities.SpeechOutput));
+        speaking.Clients[typeof(ISpeechSynthesizer)] = own;
+        var aloneMedia = new ChatMediaViewModel(alone.Services) { ReadAloud = true };
+        Assert.Null(aloneMedia.BeginSpeaking(new FakeModel("qwen3"), _ => { }));   // nothing can read
+        var answer = aloneMedia.BeginSpeaking(speaking, _ => { })!;
+        answer.Append("Spoken by itself.");
+        answer.Complete();
+        await answer.Playback.WaitAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("Spoken by itself.", own.Requests[^1].Text);
     }
 
     [Fact]
