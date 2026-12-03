@@ -6,20 +6,27 @@ namespace Sharplight.Llm.Serving;
 /// keeps its rows and can be taken back by <see cref="Retain"/> until <see cref="Allocate"/> reuses it. Free blocks form one
 /// queue ordered for eviction: blocks without content first, then cached blocks least recently released first, so releasing a
 /// sequence's blocks from its last to its first (as <see cref="KvBlockCache"/> does) evicts its tail before its prefix. Cached blocks
-/// marked by <see cref="Keep"/> wait in a second queue that is evicted only once the first is empty (the window blocks of prompt ends and
-/// shared prefixes, #714). Not thread-safe.
+/// marked by <see cref="Keep"/> wait in queues of their own that are evicted only once the lower ones are empty: plainly kept blocks (the
+/// window blocks of the prompts, #1259) before firmly kept ones (the window blocks of prompt ends and shared prefixes, #714). Not thread-safe.
 /// </summary>
 internal sealed class KvBlockPool
 {
     private const int None = -1;
+    /// <summary>Eviction tier of a free block without a <see cref="Keep"/> mark.</summary>
+    private const byte Plain = 0;
+    /// <summary>Eviction tier of plainly kept blocks: evicted after the plain ones.</summary>
+    private const byte Kept = 1;
+    /// <summary>Eviction tier of firmly kept blocks: evicted last.</summary>
+    private const byte Firm = 2;
     private readonly int[] _refs;
     private readonly int[] _prev, _next;   // the free queues (doubly linked), head = evicted first
     private readonly bool[] _hashed;
-    private readonly bool[] _keep;     // published blocks evicted after all other free ones (Keep)
-    private readonly bool[] _inKeep;   // free and linked into the keep queue
+    private readonly byte[] _keep;     // KeepLevel of a published block: its free queue (Keep)
+    private readonly byte[] _queue;    // the free queue the block is linked into (a free block only)
     private readonly UInt128[] _hash;
     private readonly Dictionary<UInt128, int> _byHash = [];
-    private int _head = None, _tail = None, _keepHead = None, _keepTail = None, _free, _cached;
+    private readonly int[] _heads = [None, None, None], _tails = [None, None, None];   // per KeepLevel
+    private int _free, _cached;
 
     /// <param name="blocks">Number of blocks in the cache.</param>
     public KvBlockPool(int blocks)
@@ -29,8 +36,8 @@ internal sealed class KvBlockPool
         _prev = new int[blocks];
         _next = new int[blocks];
         _hashed = new bool[blocks];
-        _keep = new bool[blocks];
-        _inKeep = new bool[blocks];
+        _keep = new byte[blocks];
+        _queue = new byte[blocks];
         _hash = new UInt128[blocks];
         for (int b = 0; b < blocks; b++)
         {
@@ -66,24 +73,45 @@ internal sealed class KvBlockPool
     public bool TryFind(UInt128 hash, out int block) => _byHash.TryGetValue(hash, out block);
 
     /// <summary>Whether <paramref name="block"/> is marked by <see cref="Keep"/>.</summary>
-    public bool IsKept(int block) => _keep[block];
+    public bool IsKept(int block) => _keep[block] != Plain;
+
+    /// <summary>Whether <paramref name="block"/> is marked firmly (<see cref="Keep"/> with <c>firm</c>, not loosened since).</summary>
+    public bool IsKeptFirmly(int block) => _keep[block] == Firm;
 
     /// <summary>
-    /// Marks a published block to stay cached longest: once free, it is evicted only after every free block without the mark (least
-    /// recently released first among the marked ones). The mark lasts until the block's content is dropped. Ignored for unpublished blocks.
+    /// Marks a published block to stay cached long: once free, it is evicted only after every free block without the mark (least recently
+    /// released first among the marked ones), and a <paramref name="firm"/> mark only after every plainly marked one too. A mark never
+    /// weakens here (see <see cref="Loosen"/>); it lasts until the block's content is dropped. Ignored for unpublished blocks.
     /// </summary>
-    public void Keep(int block)
+    public void Keep(int block, bool firm = true)
     {
-        if (!_hashed[block] || _keep[block])
+        byte level = firm ? Firm : Kept;
+        if (!_hashed[block] || _keep[block] >= level)
         {
             return;
         }
 
-        _keep[block] = true;
+        _keep[block] = level;
         if (_refs[block] == 0)
         {
             Unlink(block);
-            AppendKeep(block);
+            Append(block, level);
+        }
+    }
+
+    /// <summary>
+    /// Turns the firm marks of the free blocks into plain ones, least recently released first, behind the plainly kept blocks that are free
+    /// now: the windows an earlier request marked firmly then rank below those of the prompts that run from now on (#1259), and still above
+    /// every unmarked block. Blocks sequences hold keep their mark.
+    /// </summary>
+    public void Loosen()
+    {
+        while (_heads[Firm] != None)
+        {
+            int b = _heads[Firm];
+            Unlink(b);
+            _keep[b] = Kept;
+            Append(b, Kept);
         }
     }
 
@@ -94,7 +122,7 @@ internal sealed class KvBlockPool
     /// <exception cref="InvalidOperationException">No block is free.</exception>
     public int Allocate()
     {
-        int block = _head != None ? _head : _keepHead;
+        int block = _heads[Plain] != None ? _heads[Plain] : _heads[Kept] != None ? _heads[Kept] : _heads[Firm];
         if (block == None)
         {
             throw new InvalidOperationException("The KV cache has no free block.");
@@ -148,15 +176,7 @@ internal sealed class KvBlockPool
 
         if (_hashed[block])
         {
-            if (_keep[block])
-            {
-                AppendKeep(block);
-            }
-            else
-            {
-                Append(block);
-            }
-
+            Append(block, _keep[block]);
             _cached++;
         }
         else
@@ -196,7 +216,7 @@ internal sealed class KvBlockPool
 
         _byHash.Remove(_hash[block]);
         _hashed[block] = false;
-        _keep[block] = false;
+        _keep[block] = Plain;
     }
 
     /// <summary>Drops the content hash of every block, held or cached (cached blocks become plain free ones).</summary>
@@ -206,81 +226,60 @@ internal sealed class KvBlockPool
         Array.Clear(_keep);
         _byHash.Clear();
         _cached = 0;
-        while (_keepHead != None)
+        foreach (byte level in (ReadOnlySpan<byte>)[Kept, Firm])
         {
-            int b = _keepHead;
-            Unlink(b);
-            Prepend(b);
+            while (_heads[level] != None)
+            {
+                int b = _heads[level];
+                Unlink(b);
+                Prepend(b);
+            }
         }
     }
 
-    private void AppendKeep(int block)
+    private void Append(int block, byte level = Plain)
     {
-        _inKeep[block] = true;
-        _prev[block] = _keepTail;
+        _queue[block] = level;
+        _prev[block] = _tails[level];
         _next[block] = None;
-        if (_keepTail == None)
+        if (_tails[level] == None)
         {
-            _keepHead = block;
+            _heads[level] = block;
         }
         else
         {
-            _next[_keepTail] = block;
+            _next[_tails[level]] = block;
         }
 
-        _keepTail = block;
-        _free++;
-    }
-
-    private void Append(int block)
-    {
-        _prev[block] = _tail;
-        _next[block] = None;
-        if (_tail == None)
-        {
-            _head = block;
-        }
-        else
-        {
-            _next[_tail] = block;
-        }
-
-        _tail = block;
+        _tails[level] = block;
         _free++;
     }
 
     private void Prepend(int block)
     {
-        _next[block] = _head;
+        _queue[block] = Plain;
+        _next[block] = _heads[Plain];
         _prev[block] = None;
-        if (_head == None)
+        if (_heads[Plain] == None)
         {
-            _tail = block;
+            _tails[Plain] = block;
         }
         else
         {
-            _prev[_head] = block;
+            _prev[_heads[Plain]] = block;
         }
 
-        _head = block;
+        _heads[Plain] = block;
         _free++;
     }
 
     private void Unlink(int block)
     {
         int p = _prev[block], n = _next[block];
-        bool keep = _inKeep[block];
-        _inKeep[block] = false;
+        byte level = _queue[block];
         if (p == None)
         {
-            if (keep)
-            {
-                _keepHead = n;
-            }
-            else
-            {
-                _head = n;
-            }
+            _heads[level] = n;
         }
         else
         {
@@ -289,14 +288,7 @@ internal sealed class KvBlockPool
 
         if (n == None)
         {
-            if (keep)
-            {
-                _keepTail = p;
-            }
-            else
-            {
-                _tail = p;
-            }
+            _tails[level] = p;
         }
         else
         {
