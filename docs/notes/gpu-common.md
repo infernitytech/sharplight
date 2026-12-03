@@ -181,6 +181,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   Per-layer tables with fewer rows than the vocabulary (HF Gemma 3n) are gathered with ids mapped to row 0 past them (#614, `PerLayerTokens`),
   so they do not lower the bound.
 
+- Small lookup tables in kernels (#1277, benchmarks §368): never index a local array or a vector by a runtime value (`const int kv[16]`,
+  `uint4 kv; kv[n >> 2]`). NVRTC puts such arrays in local memory and rebuilds them on every call, and the Vulkan drivers' dynamic extracts are
+  not much better: the IQ4 codebook lookup made IQ4_XS's split-K matvec 130x and IQ4_NL's int-dot matvec 15x slower than Q4_0's. Pack the
+  table into words and pick the word with selects (`iq4_bytes`, common.slang), or on CUDA permute bytes (`iq4_pair`: `__byte_perm`, 7 per 8 codes).
 - Output buffers come from a reused arena: a GPU kernel that leaves part of its output unwritten gives a right first run and drifting later
   runs (#111, rank-3 `Gather` tables; now gathered as `[V, prod(rest)]` rows). Tests for such ops should run two steps with different inputs.
 
