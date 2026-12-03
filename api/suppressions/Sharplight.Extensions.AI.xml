@@ -31,6 +31,13 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Extensions.AI.ServingChatClientOptions.get_DefaultSampling</Target>
+    <Left>lib/net11.0/Sharplight.Extensions.AI.dll</Left>
+    <Right>lib/net11.0/Sharplight.Extensions.AI.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Extensions.AI.SharplightChatClient.Load(Sharplight.Models.ModelLoader,System.String,Sharplight.Llm.LlmLoadOptions,Sharplight.Extensions.AI.SharplightChatClientOptions)</Target>
     <Left>lib/net11.0/Sharplight.Extensions.AI.dll</Left>
     <Right>lib/net11.0/Sharplight.Extensions.AI.dll</Right>
