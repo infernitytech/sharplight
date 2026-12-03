@@ -31,15 +31,56 @@ internal static class OpenAiApi
         }
     }
 
-    internal static JsonNode ModelObject(ModelInfo m) => new JsonObject
+    internal static JsonNode ModelObject(ModelInfo m, bool decisions = false)
     {
-        ["id"] = m.Name, ["object"] = "model", ["created"] = Created, ["owned_by"] = "sharplight",
+        var o = new JsonObject
+        {
+            ["id"] = m.Name, ["object"] = "model", ["created"] = Created, ["owned_by"] = "sharplight",
+        };
+        // llama.cpp's marker of native decision models: serve them with /v1/systemone (DecisionApi).
+        if (decisions)
+        {
+            o["architecture"] = new JsonObject { ["input_modalities"] = new JsonArray("text"), ["output_modalities"] = new JsonArray("decisions") };
+        }
+
         // Extension: loaded or not, and what kind (models are loaded on first use).
-        ["sharplight"] = new JsonObject { ["kind"] = HostedModelKindNames.Of(m.Kind), ["state"] = m.State.ToString().ToLowerInvariant(), ["resident_bytes"] = m.ResidentBytes },
-    };
+        o["sharplight"] = new JsonObject { ["kind"] = HostedModelKindNames.Of(m.Kind), ["state"] = m.State.ToString().ToLowerInvariant(), ["resident_bytes"] = m.ResidentBytes };
+        return o;
+    }
 
     internal static JsonNode ModelList(SharplightServerContext ctx, HttpContext http)
-        => new JsonObject { ["object"] = "list", ["data"] = new JsonArray(ctx.ListModels(http).Select(m => ModelObject(m)).ToArray()) };
+    {
+        var decisions = DecisionModels(ctx, http);
+        return new JsonObject { ["object"] = "list", ["data"] = new JsonArray([.. ctx.ListModels(http).Select(m => ModelObject(m, decisions.Contains(m.Name)))]) };
+    }
+
+    /// <summary>
+    /// Names of the host's decision models (task kind <c>span-scoring</c> in the hosting settings, or loaded with an <see cref="Scoring.ISpanScorer"/>),
+    /// under the names the request uses (its aliases, <see cref="SharplightRequestContext.Models"/>, when it has them).
+    /// </summary>
+    internal static HashSet<string> DecisionModels(SharplightServerContext ctx, HttpContext http)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        if (http.RequestServices.GetService<Hosting.IModelHostManager>() is { } manager)
+        {
+            names.UnionWith(manager.GetStatus().Models.Where(m => m.Task == Models.ModelKinds.SpanScoring).Select(m => m.Name));
+        }
+
+        foreach (var (name, instance) in ctx.Host.LoadedInstances())
+        {
+            if (instance is Hosting.Loaders.ITaskClientModel task && task.FindClient<Scoring.ISpanScorer>() is not null)
+            {
+                names.Add(name);
+            }
+        }
+
+        if (SharplightServerContext.Aliases(http, out _) is { } aliases)
+        {
+            return [.. aliases.Where(alias => names.Contains(alias.Value)).Select(alias => alias.Key)];
+        }
+
+        return names;
+    }
 
     // ---- request parsing --------------------------------------------------------------------------------------------
 

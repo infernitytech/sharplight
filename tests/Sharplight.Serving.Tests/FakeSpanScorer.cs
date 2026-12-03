@@ -6,18 +6,20 @@ namespace Sharplight.Serving.Tests;
 
 /// <summary>
 /// A span scorer whose option score is the number of exclamation marks in the option's text; a prompt costs one token per character.
-/// Options belong to questions by <see cref="ISpanScorer.ScoreAsync"/>'s rule. At most 2 questions, 4 options and 64 tokens per prompt (over
-/// 64 tokens throws like the real scorer). Records the segments and options of every call.
+/// Options belong to questions by <see cref="ISpanScorer.ScoreAsync"/>'s rule. By default at most 2 questions, 4 options and 64 tokens per
+/// prompt (over the token limit throws like the real scorer) and no decision prompt format. Records the segments and options of every call.
 /// </summary>
-internal sealed class FakeSpanScorer : ISpanScorer
+internal sealed class FakeSpanScorer(DecisionPromptFormat? format = null, int maxTokens = 64, int maxQuestions = 2, int maxOptions = 4) : ISpanScorer
 {
     public TaskClientMetadata Metadata { get; } = new(ModelKinds.SpanScoring, "fake-decision", "fake");
 
-    public int MaxPromptTokens => 64;
+    public DecisionPromptFormat? DecisionFormat => format;
 
-    public int MaxQuestions => 2;
+    public int MaxPromptTokens => maxTokens;
 
-    public int MaxOptions => 4;
+    public int MaxQuestions => maxQuestions;
+
+    public int MaxOptions => maxOptions;
 
     public List<(IReadOnlyList<PromptSegment> Segments, SpanScoringOptions? Options)> Calls { get; } = [];
 
