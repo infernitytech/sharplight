@@ -112,7 +112,13 @@ also bind from configuration. What the container hands out:
 - `ModelLoader` is the one public way to open and build a model: `Open(path, auxiliary)` and `OpenHeader(path, auxiliary)` (the start of
   the files, e.g. of a partial download) give a `ModelSourceSet`, `Build(sources, adapterOptions, log)` its `ModelDefinition`. Its
   `Importers` (`ModelImporterCatalog`: `TryFind`, `FindCompanions`, `DescribeCompanions`) and `Architectures` (`ArchitectureCatalog`:
-  `TryFindAdapter`, `TryFindMultimodal`) only look up formats and architectures. Every load takes it: `TaskModel.Load(loader, options)`
+  `TryFindAdapter`, `TryFindMultimodal`) only look up formats and architectures.
+  `ModelImporterCatalog.Inspect` (#1089) tells what a model is before opening it, from the importer that reads it (`IModelImporter.Inspect`):
+  a `ModelInspection` with the architecture, kind, support level, quantization, the problems the import would hit, stored weight types,
+  dimensions and whether it is a companion (mmproj, audio tower) or a drafter. Sources: a path (`ModelInspectionSource.FromPath`), the first
+  bytes of files read before a download (`FromFiles`, e.g. HTTP range requests of a GGUF header or a `config.json`) or an architecture name
+  alone (`FromArchitecture`). Format ids are one kebab-case vocabulary, `ModelFormats` (`gguf`, `safetensors`, `pytorch`, `onnx`, `diffusers`,
+  `single-file`, `whisper-cpp`, `slm`; family importers name their own, e.g. `gliner`). Every load takes it: `TaskModel.Load(loader, options)`
   (the one model load; `LlmModel` and `SpanScorer` are constructed from the `TaskModel`), `new LlmChatModelLoader(loader, ...)`.
 - `ExecutionProviderCatalog` lists the providers (`Discover()` → `DiscoveredProvider(Provider, Availability)`, `TryFind(name)`,
   `TryFindForProfile(profile, out provider)` for offline precompilation); the container owns the providers.

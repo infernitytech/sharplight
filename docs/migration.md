@@ -56,7 +56,7 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
   now apply to every importer that reads PyTorch pickles (Chatterbox, ACE-Step, XTTS, Kokoro, SNAC, SeedVR, CosyVoice, VoxCpm, F5-TTS / Vocos,
   Hugging Face, GLiNER, Qwen2.5-Omni token2wav, Hunyuan3D, super-resolution, TripoSR); before, several built their own defaults, and
   `AddHuggingFaceImporter()` overwrote a user's `HuggingFaceImportOptions.PyTorch` with the container's value. XTTS's inert module prefixes are
-  added to the configured ones. The Diffusers importer's pickle path still uses the defaults (follow-up).
+  added to the configured ones. The Diffusers importer's pickle path still uses the defaults (#1122).
 - **`AddHuggingFaceImporter()` registers only the Hugging Face importers** (#1089): it no longer adds the super-resolution and TripoSR importers
   (`AddSharplightImporters()` still registers them; alone: `AddSuperResolutionImporter()` / `AddTripoSrImporter()`).
 - **Speech log-mel features on the GPU under CUDA** (#817): `TaskLoadOptions.AudioFeatureExtraction` has a new default,
