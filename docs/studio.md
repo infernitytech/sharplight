@@ -327,16 +327,16 @@ the engine gains a kind, its card opens a page of its own, built from the shared
 
   ![Discover with an unsupported architecture](images/studio/studio-discover-unsupported.png)
 
-  The checks come from the importers, not from lists in Studio:
-  - GGUF: `general.architecture` against the registered mappings (`GgufSupport`). Partial support is what a mapping declares (none
+  The checks come from the importers, not from lists in Studio (`ModelImporterCatalog.Inspect`, #1089):
+  - GGUF: `general.architecture` against the registered mappings (the GGUF importer's `Inspect`). Partial support is what a mapping declares (none
     does at the moment). When the recommended quantization is opened, or another one is selected, its whole tensor table is read too (of every shard of a split GGUF): a prefix of up to
     64 MiB per file, fetched in steps. Every ggml type id must be known and have CPU kernels
     (the CPU provider's `IExecutionProvider.SupportsWeightType`). Every provider falls back to the CPU, so a type without CPU kernels, such as `Q8_K`,
-    cannot load. The header then goes through the importer's own mapping steps (`GgufSupport.Validate`): the mapping's feature and
+    cannot load. The header then goes through the importer's own mapping steps: the mapping's feature and
     hyper-parameter checks (`IGgufArchitectureMapping.Validate`, which the importer runs too) and the canonical name of every tensor.
     A tensor the mapping does not know gives *Unsupported variant of &lt;architecture&gt;*. When part of a tensor table lies beyond
     what was read, the verdict is *Unknown*, never *Supported*.
-  - Hugging Face checkpoints: the `model_type` against the mappings (`HfSupport`), and the quantization in `config.json` (and
+  - Hugging Face checkpoints: the `model_type` against the mappings (the Hugging Face importer's `Inspect`), and the quantization in `config.json` (and
     ModelOpt's `hf_quant_config.json`). FP8 (block scales, compressed-tensors with 8-bit float weights, ModelOpt FP8) and MXFP4 for
     gpt-oss are read. GPTQ, AWQ, bitsandbytes, MLX, integer or 4-bit compressed-tensors, ModelOpt NVFP4 and similar packed formats
     are not, and the importer now rejects them with that reason. A method that is not known gives *Unknown*.

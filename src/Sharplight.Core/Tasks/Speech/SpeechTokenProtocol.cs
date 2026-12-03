@@ -95,7 +95,7 @@ internal sealed class SpeechTokenProtocol
     /// <summary>Token ids of the languages; empty for single-language models.</summary>
     public int[] LanguageIds { get; }
 
-    /// <summary>The prompt template (-1: source language, -2: target language), or null for the start / language / task prompt.</summary>
+    /// <summary>The prompt template (-1: source language, -2: target language, -3: task token), or null for the start / language / task prompt.</summary>
     public int[]? PromptTemplate { get; }
 
     /// <summary>The language used when a request names none, for models that cannot detect it; null when the model detects languages.</summary>
@@ -141,6 +141,8 @@ internal sealed class SpeechTokenProtocol
             {
                 -1 => source,
                 -2 => target,
+                -3 when translate => TranslateId ?? throw new NotSupportedException("The model cannot translate (it has no translate task token)."),
+                -3 => TranscribeId ?? throw new InvalidDataException($"The speech prompt template has a task slot but no {SpeechKeys.TranscribeId}."),
                 _ => id,
             })];
         }

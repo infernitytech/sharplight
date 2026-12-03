@@ -12,10 +12,11 @@ internal sealed class CpuDevice : IComputeDevice
 {
     private readonly DeviceOptions? _options;
 
-    internal CpuDevice(DeviceInfo info, DeviceOptions? options, int? defaultThreads = null)
+    internal CpuDevice(DeviceInfo info, DeviceOptions? options, int? defaultThreads = null, IImageDecoder? imageDecoder = null)
     {
         Info = info;
         _options = options;
+        ImageDecoder = imageDecoder;
         EnabledFeatures = DeviceFeatures.Effective(info.Features, options?.DisabledFeatures);
         if (options?.Threads is { } typed)
         {
@@ -29,6 +30,9 @@ internal sealed class CpuDevice : IComputeDevice
     }
 
     public DeviceInfo Info { get; }
+
+    /// <summary>The decoder of the <c>ImageDecode</c> op the provider was created with, or null (the op is then unsupported).</summary>
+    internal IImageDecoder? ImageDecoder { get; }
 
     /// <summary>The collector of product input statistics the device was opened with (<see cref="DeviceOptions.MatMulInputStatistics"/>), or null.</summary>
     internal MatMulInputStatistics? MatMulInputStatistics => _options?.MatMulInputStatistics;
@@ -132,7 +136,13 @@ internal sealed class CpuDevice : IComputeDevice
 
     public ICompiledSegment Compile(GraphSegment segment, CompileOptions options) => new CpuCompiledSegment(segment, options, this);
 
-    public OpSupport Supports(Node node) => CpuOpSupport.Check(node);
+    public OpSupport Supports(Node node) => node.Op.Name == "ImageDecode" && ImageDecoder is null
+        ? OpSupport.No(MissingImageDecoder)
+        : CpuOpSupport.Check(node);
+
+    /// <summary>Why the <c>ImageDecode</c> op can't run on a device without an <see cref="IImageDecoder"/>.</summary>
+    internal const string MissingImageDecoder =
+        "ImageDecode needs an image decoder: register the ONNX importer (AddOnnxImporter) with AddCpuProvider, or pass an IImageDecoder (OnnxImageDecoder) to the CpuProvider constructor";
 
     public void Dispose()
     {

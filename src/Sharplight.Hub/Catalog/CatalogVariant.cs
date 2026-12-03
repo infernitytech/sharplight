@@ -1,3 +1,5 @@
+using Sharplight.Models;
+
 namespace Sharplight.Hub.Catalog;
 
 /// <summary>One downloadable form of a catalog entry (a format and quantization) with its companions.</summary>
@@ -9,7 +11,7 @@ public sealed record CatalogVariant : CatalogFileSet
     /// <summary>What a user picks, e.g. <c>Q4_K_M GGUF</c>.</summary>
     public required string Label { get; init; }
 
-    /// <summary>The file format, one of <see cref="CatalogFormats.All"/>.</summary>
+    /// <summary>The file format, one of <see cref="ModelFormats.All"/>.</summary>
     public required string Format { get; init; }
 
     /// <summary>The weight quantization (<c>Q4_K_M</c>, <c>BF16</c>, <c>FP8</c>, ...), or <see langword="null"/> when not meaningful.</summary>

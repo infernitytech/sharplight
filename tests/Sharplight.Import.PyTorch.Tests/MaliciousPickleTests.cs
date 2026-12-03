@@ -7,7 +7,7 @@ namespace Sharplight.Import.PyTorch.Tests;
 public sealed class MaliciousPickleTests
 {
     private static UnsafePickleException Refuse(byte[] pickle) =>
-        Assert.Throws<UnsafePickleException>(() => new RestrictedUnpickler(pickle, 0, TorchCheckpointOptions.Default).Load());
+        Assert.Throws<UnsafePickleException>(() => new RestrictedUnpickler(pickle, 0, new TorchCheckpointOptions()).Load());
 
     private static byte[] Call(string module, string name, string argument) =>
         new PickleBuilder().Proto(2).Global(module, name).Text(argument).Tuple(1).Reduce().Stop().ToArray();

@@ -11,5 +11,8 @@
     <InternalsVisibleTo Include="Sharplight.Studio.Tests" />
     <InternalsVisibleTo Include="Sharplight.Vision.Tests" />
     <InternalsVisibleTo Include="Sharplight.Import.Diffusers" />
+    <InternalsVisibleTo Include="Sharplight.Families.Tests" />
+    <InternalsVisibleTo Include="ModelSweep" />
+    <InternalsVisibleTo Include="sharplight-ggufdump" />
   </ItemGroup>
 </Project>

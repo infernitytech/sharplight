@@ -137,7 +137,7 @@ internal static class ComponentCheckpoint
 
             return new ModelSource
             {
-                Format = "safetensors",
+                Format = ModelFormats.Safetensors,
                 Architecture = kind,
                 Metadata = metadata,
                 Weights = weights.Weights,
@@ -268,7 +268,7 @@ internal static class ComponentCheckpoint
 
         return new ModelSource
         {
-            Format = "safetensors",
+            Format = ModelFormats.Safetensors,
             Architecture = T5Architecture,
             Metadata = metadata,
             Weights = weights.Weights,

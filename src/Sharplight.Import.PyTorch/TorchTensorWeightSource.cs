@@ -3,7 +3,7 @@ using Sharplight.Models;
 namespace Sharplight.Import.PyTorch;
 
 /// <summary>Zero-copy view of one tensor inside a memory-mapped PyTorch checkpoint (<see cref="IWeightSource"/>); reads fail once the file is disposed.</summary>
-public sealed unsafe class TorchTensorWeightSource(TorchCheckpointFile file, TorchTensorEntry entry) : IWeightSource
+internal sealed unsafe class TorchTensorWeightSource(TorchCheckpointFile file, TorchTensorEntry entry) : IWeightSource
 {
     /// <inheritdoc/>
     public long ByteLength => entry.ByteLength;

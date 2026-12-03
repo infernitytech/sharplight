@@ -323,6 +323,15 @@ backend pair is `TextGenerationBackendRequest` / `TextGenerationBackendResult`; 
   there is none) → a decoder service passed through the container.
 - `UltralyticsAdapter` (DI only) was made internal by #1062. `OnnxImporter.NodeParameters` stays public for now (Import.CosyVoice uses it); #1089 decides whether it becomes internal with an `InternalsVisibleTo`.
 
+Done in #1089 (migration.md "Importers", format ids under "Changed behavior and defaults"). Decisions: `IModelImporter.Inspect(ModelInspectionSource)`
+→ `ModelInspection` in Core, with three sources (a path, the first bytes of files read before a download, an architecture name alone) so
+Studio's Hub probes use it too; Studio asks the catalog of `AddSharplightImporters()` (`Services/Compatibility/ModelInspections.cs`). Format ids:
+`ModelFormats` in Core (the HF importer is `safetensors`), Hub's `ModelFormat` enum stays as the store's typed view (`ModelFormat.FromId` / `.Id`);
+packages' build records with old ids are read through `ModelFormats.Normalize`. `OnnxOpsetScanner` stays public as the reduced surface for
+probing an ONNX file by ranges (it seeks over the graph, which a prefix cannot do). `OnnxGraphAdapter` keeps its static `Build`; `OnnxOutputLayout`
+stays public (documented for dynamic shapes). IVT: bench/ModelSweep and samples/Sharplight.GgufDump (`sharplight-ggufdump`) reach the GGUF readers.
+Open: the Diffusers importer's pickle path still uses default `TorchCheckpointOptions` (#1122).
+
 ### 11. C API (#1090, medium; ABI 2)
 
 Done in #1090 (migration.md "C API (ABI 2)"). Decisions: `engine_prepare` → `engine_precompile` (the .NET name), `model_warm_up` stays

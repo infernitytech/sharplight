@@ -42,7 +42,7 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
 
         IExecutionProvider provider = arguments.Provider switch
         {
-            "cpu" => new CpuProvider(),
+            "cpu" => new CpuProvider(new CpuProviderOptions(), new OnnxImageDecoder()),
             CudaProvider.ProviderName => new CudaProvider(),
             _ => new VulkanProvider(),
         };
@@ -58,7 +58,7 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
         using var device = provider.OpenDevice(deviceInfo);
         result["device"] = deviceInfo.ToString();
         // Ops without a GPU kernel (data-dependent ones) run on the CPU, as in the ONNX tests.
-        var cpu = new CpuProvider();
+        var cpu = new CpuProvider(new CpuProviderOptions(), new OnnxImageDecoder());
         using var fallback = arguments.Provider == "cpu" ? null : cpu.OpenDevice(cpu.GetDevices()[0]);
 
         var (definition, graph, compiled) = Compile(device, fallback, batch);
