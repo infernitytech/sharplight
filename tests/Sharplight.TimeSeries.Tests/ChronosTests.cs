@@ -23,11 +23,11 @@ public class ChronosTests
         using var model = TimeSeriesModels.Load(TimeSeriesModels.Open(gpu), TimeSeriesModels.Model(name));
         using var forecaster = TimeSeriesModels.Client<ITimeSeriesForecaster>(model);
         Assert.Equal(512, forecaster.ContextLength);
-        Assert.Equal(64, forecaster.PredictionLength);
+        Assert.Equal(64, forecaster.DefaultHorizon);
         foreach (var reference in TimeSeriesModels.Cases(name))
         {
             var options = new TimeSeriesForecastOptions { Horizon = reference.Horizon, QuantileLevels = reference.Levels, SampleCount = 1, TopK = 1 };
-            var forecast = await forecaster.ForecastAsync(reference.History, options, TestContext.Current.CancellationToken);
+            var forecast = await forecaster.ForecastSeriesAsync(reference.History, options, TestContext.Current.CancellationToken);
             Assert.Equal(reference.Horizon, forecast.Horizon);
             double error = TimeSeriesModels.RelativeError(forecast.Quantiles, reference.Quantiles);
             TestContext.Current.TestOutputHelper?.WriteLine($"{reference.Name}: error {error:E2} (of the forecast's range)");
@@ -44,8 +44,8 @@ public class ChronosTests
         using var forecaster = TimeSeriesModels.Client<ITimeSeriesForecaster>(model);
         var history = TimeSeriesModels.Cases(name)[0].History;
         var options = new TimeSeriesForecastOptions { Horizon = 24, SampleCount = 8, Seed = 3 };
-        var a = await forecaster.ForecastAsync(history, options, TestContext.Current.CancellationToken);
-        var b = await forecaster.ForecastAsync(history, options, TestContext.Current.CancellationToken);
+        var a = await forecaster.ForecastSeriesAsync(history, options, TestContext.Current.CancellationToken);
+        var b = await forecaster.ForecastSeriesAsync(history, options, TestContext.Current.CancellationToken);
         Assert.Equal(a.Quantiles, b.Quantiles);
         Assert.Equal(9, a.QuantileLevels.Count);
         for (int t = 0; t < 24; t++)
@@ -74,7 +74,7 @@ public class ChronosTests
         {
             var cases = group.ToArray();
             var options = new TimeSeriesForecastOptions { Horizon = cases[0].Horizon, QuantileLevels = cases[0].Levels, SampleCount = 3, TopK = 1 };
-            var forecasts = await forecaster.ForecastBatchAsync([.. cases.Select(c => (ReadOnlyMemory<float>)c.History)], options, TestContext.Current.CancellationToken);
+            var forecasts = await forecaster.ForecastSeriesBatchAsync([.. cases.Select(c => (ReadOnlyMemory<float>)c.History)], options, TestContext.Current.CancellationToken);
             for (int i = 0; i < cases.Length; i++)
             {
                 double error = TimeSeriesModels.RelativeError(forecasts[i].Quantiles, cases[i].Quantiles);

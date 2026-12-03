@@ -19,12 +19,12 @@ public class TimesFmTests
         using var model = TimeSeriesModels.Load(TimeSeriesModels.Open(gpu), TimeSeriesModels.Model(name));
         using var forecaster = TimeSeriesModels.Client<ITimeSeriesForecaster>(model);
         Assert.Equal(name.Contains("2.5", StringComparison.Ordinal) ? 15360 : 2048, forecaster.ContextLength);
-        Assert.Equal(128, forecaster.PredictionLength);
+        Assert.Equal(128, forecaster.DefaultHorizon);
         Assert.Equal([0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f], forecaster.QuantileLevels);
         const double bound = 1e-4;
         foreach (var expected in TimeSeriesModels.Cases(reference))
         {
-            var forecast = await forecaster.ForecastAsync(expected.History, new TimeSeriesForecastOptions { Horizon = expected.Horizon, QuantileLevels = expected.Levels },
+            var forecast = await forecaster.ForecastSeriesAsync(expected.History, new TimeSeriesForecastOptions { Horizon = expected.Horizon, QuantileLevels = expected.Levels },
                 TestContext.Current.CancellationToken);
             Assert.Equal(expected.Levels, forecast.QuantileLevels);
             Assert.Equal(expected.Horizon, forecast.Horizon);

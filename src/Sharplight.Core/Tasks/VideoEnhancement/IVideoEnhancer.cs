@@ -12,10 +12,13 @@ namespace Sharplight.VideoEnhancement;
 public interface IVideoEnhancer : ITaskClient
 {
     /// <summary>
-    /// The model's own defaults (native size, steps, guidance, sampler and what it supports), which the <see langword="null"/> values of the
-    /// per-request options resolve to.
+    /// The model's own defaults (scale, colour correction, frames per batch), which the <see langword="null"/> values of the per-request options
+    /// resolve to.
     /// </summary>
     public VideoEnhancementDefaults Defaults { get; }
+
+    /// <summary>The sizes and frame counts the model works on.</summary>
+    public VideoEnhancementCapabilities Capabilities { get; }
 
     /// <summary>Enhances a clip.</summary>
     /// <param name="request">The frames to enhance.</param>

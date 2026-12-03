@@ -72,7 +72,7 @@ public sealed class RealLoraTests
             Height = size,
             Steps = index.GetProperty("steps").GetInt32(),
             GuidanceScale = index.GetProperty("guidance").GetSingle(),
-            Scheduler = index.TryGetProperty("sampler", out var sampler) ? sampler.GetString() : null,
+            Sampler = index.TryGetProperty("sampler", out var sampler) ? sampler.GetString() : null,
             InitialNoise = Tensor("noise"),
         };
         var result = await generator.GenerateAsync(new ImageGenerationRequest { Prompt = index.GetProperty("prompt").GetString()! }, options,

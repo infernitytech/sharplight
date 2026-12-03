@@ -41,7 +41,7 @@ public sealed class RecognitionTasksTests
     public void ChatRequest_IsTheImageAndTheTasksPrompt_Greedy()
     {
         using var recognizer = new EngineChatTextRecognizer(null!, RecognitionTasks.Read(s_glmOcr), new TaskClientMetadata(ModelKinds.TextGeneration, "glm-ocr", "glm4v"));
-        Assert.Equal(["text", "formula", "table"], recognizer.Tasks);
+        Assert.Equal(["text", "formula", "table"], recognizer.Modes);
         var image = new ImageInput(4, 2, new byte[4 * 2 * 3]);
 
         var request = recognizer.ToChatRequest(image, new TextRecognitionOptions { MaxTokens = 700 });
@@ -53,8 +53,8 @@ public sealed class RecognitionTasksTests
         Assert.True(request.Sampling.IsGreedy);
         Assert.Equal(700, request.MaxTokens);
 
-        Assert.Equal("Table Recognition:", recognizer.ToChatRequest(image, new TextRecognitionOptions { Task = "table" }).Messages[0].Parts![1].Text);
-        Assert.Throws<ArgumentException>(() => recognizer.ToChatRequest(image, new TextRecognitionOptions { Task = "caption" }));
+        Assert.Equal("Table Recognition:", recognizer.ToChatRequest(image, new TextRecognitionOptions { Mode = "table" }).Messages[0].Parts![1].Text);
+        Assert.Throws<ArgumentException>(() => recognizer.ToChatRequest(image, new TextRecognitionOptions { Mode = "caption" }));
     }
 
     /// <summary>

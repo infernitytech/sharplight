@@ -18,11 +18,11 @@ public class ChronosBoltTests
         using var model = TimeSeriesModels.Load(TimeSeriesModels.Open(gpu), TimeSeriesModels.Model(name));
         using var forecaster = TimeSeriesModels.Client<ITimeSeriesForecaster>(model);
         Assert.Equal(2048, forecaster.ContextLength);
-        Assert.Equal(64, forecaster.PredictionLength);
+        Assert.Equal(64, forecaster.DefaultHorizon);
         Assert.Equal([0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f], forecaster.QuantileLevels);
         foreach (var reference in TimeSeriesModels.Cases(name))
         {
-            var forecast = await forecaster.ForecastAsync(reference.History, new TimeSeriesForecastOptions { Horizon = reference.Horizon, QuantileLevels = reference.Levels },
+            var forecast = await forecaster.ForecastSeriesAsync(reference.History, new TimeSeriesForecastOptions { Horizon = reference.Horizon, QuantileLevels = reference.Levels },
                 TestContext.Current.CancellationToken);
             Assert.Equal(reference.Levels, forecast.QuantileLevels);
             Assert.Equal(reference.Horizon, forecast.Horizon);
@@ -48,16 +48,16 @@ public class ChronosBoltTests
         var ct = TestContext.Current.CancellationToken;
         int horizon = cases.Max(c => c.Horizon);
         var options = new TimeSeriesForecastOptions { Horizon = horizon };
-        var batch = await forecaster.ForecastBatchAsync([.. cases.Select(c => (ReadOnlyMemory<float>)c.History)], options, ct);
+        var batch = await forecaster.ForecastSeriesBatchAsync([.. cases.Select(c => (ReadOnlyMemory<float>)c.History)], options, ct);
         Assert.Equal(cases.Count, batch.Count);
         for (int i = 0; i < cases.Count; i++)
         {
-            var single = await forecaster.ForecastAsync(cases[i].History, options, ct);
+            var single = await forecaster.ForecastSeriesAsync(cases[i].History, options, ct);
             double error = TimeSeriesModels.RelativeError(batch[i].Quantiles, single.Quantiles);
             Assert.True(error < 1e-5, $"{cases[i].Name}: batch vs single error {error:E2}");
             // The first block does not depend on the horizon, so shorter references compare with the forecast's first steps (native levels only).
             var reference = cases[i];
-            if (reference.Levels.SequenceEqual(forecaster.QuantileLevels) && (reference.Horizon <= forecaster.PredictionLength || reference.Horizon == horizon))
+            if (reference.Levels.SequenceEqual(forecaster.QuantileLevels) && (reference.Horizon <= forecaster.DefaultHorizon || reference.Horizon == horizon))
             {
                 var levels = reference.Levels.Select(level => batch[i].Quantile(level).Take(reference.Horizon).ToArray()).ToArray();
                 double referenceError = TimeSeriesModels.RelativeError(levels, reference.Quantiles);
@@ -77,7 +77,7 @@ public class ChronosBoltTests
         var history = TimeSeriesModels.Cases(name)[0].History;
         const int Count = 70;
         var histories = Enumerable.Range(0, Count).Select(i => (ReadOnlyMemory<float>)history.Select(v => (v * (1 + i)) + (10 * i)).ToArray()).ToArray();
-        var forecasts = await forecaster.ForecastBatchAsync(histories, cancellationToken: TestContext.Current.CancellationToken);
+        var forecasts = await forecaster.ForecastSeriesBatchAsync(histories, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(Count, forecasts.Count);
         for (int i = 0; i < Count; i++)
         {
@@ -86,8 +86,8 @@ public class ChronosBoltTests
             Assert.True(error < 1e-4, $"series {i}: error {error:E2}");
         }
 
-        await Assert.ThrowsAsync<ArgumentException>(() => forecaster.ForecastBatchAsync([history, new[] { float.NaN }], cancellationToken: TestContext.Current.CancellationToken));
-        await Assert.ThrowsAsync<ArgumentException>(() => forecaster.ForecastBatchAsync([], cancellationToken: TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<ArgumentException>(() => forecaster.ForecastSeriesBatchAsync([history, new[] { float.NaN }], cancellationToken: TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<ArgumentException>(() => forecaster.ForecastSeriesBatchAsync([], cancellationToken: TestContext.Current.CancellationToken));
     }
 
     [Theory(Explicit = true)]
@@ -118,18 +118,18 @@ public class ChronosBoltTests
         using (var fresh = TimeSeriesModels.Load(slot, TimeSeriesModels.Model(name)))
         using (var client = TimeSeriesModels.Client<ITimeSeriesForecaster>(fresh))
         {
-            await client.ForecastAsync(histories[0], options, token);
+            await client.ForecastSeriesAsync(histories[0], options, token);
             foreach (int n in new[] { 16, 32, 64 })
             {
-                double first = await Once(() => client.ForecastBatchAsync(histories[..n], options, token));
-                double second = await Once(() => client.ForecastBatchAsync(histories[..n], options, token));
+                double first = await Once(() => client.ForecastSeriesBatchAsync(histories[..n], options, token));
+                double second = await Once(() => client.ForecastSeriesBatchAsync(histories[..n], options, token));
                 growth.Add($"{n}: first {first:F0} ms, again {second:F0} ms");
             }
         }
 
         using var model = TimeSeriesModels.Load(slot, TimeSeriesModels.Model(name));
         using var forecaster = TimeSeriesModels.Client<ITimeSeriesForecaster>(model);
-        await forecaster.ForecastBatchAsync(histories, options, token);
+        await forecaster.ForecastSeriesBatchAsync(histories, options, token);
         async Task<double> Best(Func<Task> run)
         {
             var best = double.MaxValue;
@@ -145,10 +145,10 @@ public class ChronosBoltTests
         {
             foreach (var history in histories)
             {
-                await forecaster.ForecastAsync(history, options, token);
+                await forecaster.ForecastSeriesAsync(history, options, token);
             }
         });
-        double batched = await Best(() => forecaster.ForecastBatchAsync(histories, options, token));
+        double batched = await Best(() => forecaster.ForecastSeriesBatchAsync(histories, options, token));
         TestContext.Current.TestOutputHelper?.WriteLine(
             $"{name} {(gpu ? "GPU" : "CPU")}: 64 series one by one {serial:F0} ms, in one batch {batched:F0} ms ({serial / batched:F1}x); bound growth {string.Join("; ", growth)}");
     }
@@ -160,7 +160,7 @@ public class ChronosBoltTests
         TimeSeriesModels.Require(TimeSeriesModels.Model(name));
         using var model = TimeSeriesModels.Load(TimeSeriesModels.Open(gpu: false), TimeSeriesModels.Model(name));
         using var forecaster = TimeSeriesModels.Client<ITimeSeriesForecaster>(model);
-        await Assert.ThrowsAsync<ArgumentException>(() => forecaster.ForecastAsync(new[] { float.NaN, float.NaN }, cancellationToken: TestContext.Current.CancellationToken));
-        await Assert.ThrowsAsync<ArgumentException>(() => forecaster.ForecastAsync(Array.Empty<float>(), cancellationToken: TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<ArgumentException>(() => forecaster.ForecastSeriesAsync(new[] { float.NaN, float.NaN }, cancellationToken: TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<ArgumentException>(() => forecaster.ForecastSeriesAsync(Array.Empty<float>(), cancellationToken: TestContext.Current.CancellationToken));
     }
 }

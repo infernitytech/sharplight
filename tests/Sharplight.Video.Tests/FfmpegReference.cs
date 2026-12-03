@@ -25,7 +25,7 @@ internal static class FfmpegReference
         var frames = new List<byte[]>();
         await foreach (VideoFrame frame in new FfmpegVideoDecoder().ReadFramesAsync(path))
         {
-            frames.Add(frame.Data);
+            frames.Add(frame.Data.ToArray());
         }
 
         return frames;

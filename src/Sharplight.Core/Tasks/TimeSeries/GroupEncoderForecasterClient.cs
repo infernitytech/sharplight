@@ -7,7 +7,7 @@ namespace Sharplight.TimeSeries;
 /// <summary>
 /// The built-in <see cref="ITimeSeriesForecaster"/> over the group-encoder form of <see cref="TimeSeriesGraphs"/> (Chronos-2), following chronos-forecasting's
 /// <c>Chronos2Pipeline</c>: the targets and covariates of a request form one group (targets first, then past-only, then known-future covariates), one pass
-/// predicts up to <see cref="PredictionLength"/> steps of every series, and longer horizons unroll: every series' context is extended by its forecast at each of
+/// predicts up to <see cref="DefaultHorizon"/> steps of every series, and longer horizons unroll: every series' context is extended by its forecast at each of
 /// the levels 0.1 … 0.9 (one group per level; known future covariate values replace their forecasts), the groups run packed in one pass, and the weighted
 /// quantiles of all level-by-level forecasts give the next block.
 /// </summary>
@@ -37,7 +37,7 @@ internal sealed class GroupEncoderForecasterClient : ITimeSeriesForecaster
         ContextLength = component.ConfigValue(TimeSeriesGraphs.ContextLengthKey, 0);
         _patchSize = component.ConfigValue(TimeSeriesGraphs.PatchSizeKey, 0);
         _maxOutputPatches = component.ConfigValue(TimeSeriesGraphs.MaxOutputPatchesKey, 1);
-        PredictionLength = component.ConfigValue(TimeSeriesGraphs.PredictionLengthKey, _maxOutputPatches * _patchSize);
+        DefaultHorizon = component.ConfigValue(TimeSeriesGraphs.PredictionLengthKey, _maxOutputPatches * _patchSize);
         _timeScale = component.ConfigValue(TimeSeriesGraphs.TimeEncodingScaleKey, ContextLength);
         _arcsinh = component.ConfigValue(TimeSeriesGraphs.ArcsinhKey, false);
         _register = component.ConfigValue(TimeSeriesGraphs.RegisterTokenKey, true);
@@ -51,7 +51,7 @@ internal sealed class GroupEncoderForecasterClient : ITimeSeriesForecaster
 
     public int ContextLength { get; }
 
-    public int PredictionLength { get; }
+    public int DefaultHorizon { get; }
 
     public IReadOnlyList<float> QuantileLevels => _levels;
 
@@ -60,19 +60,12 @@ internal sealed class GroupEncoderForecasterClient : ITimeSeriesForecaster
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public async Task<TimeSeriesForecast> ForecastAsync(ReadOnlyMemory<float> history, TimeSeriesForecastOptions? options = null, CancellationToken cancellationToken = default)
-    {
-        TimeSeriesHistory.Validate(history.Span);
-        var forecast = await ForecastAsync(TimeSeriesForecastRequest.Univariate(history), options, cancellationToken).ConfigureAwait(false);
-        return forecast.Targets[0];
-    }
-
-    public Task<TimeSeriesMultivariateForecast> ForecastAsync(TimeSeriesForecastRequest request, TimeSeriesForecastOptions? options = null,
+    public Task<TimeSeriesForecastResult> ForecastAsync(TimeSeriesForecastRequest request, TimeSeriesForecastOptions? options = null,
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(request);
-        int horizon = TimeSeriesHistory.Horizon(request, options, PredictionLength);
+        int horizon = TimeSeriesHistory.Horizon(request, options, DefaultHorizon);
         TimeSeriesHistory.Validate(request, horizon);
         var levels = TimeSeriesQuantiles.Requested(options?.QuantileLevels, _levels);
 
@@ -107,7 +100,7 @@ internal sealed class GroupEncoderForecasterClient : ITimeSeriesForecaster
         _gate.Dispose();
     }
 
-    private TimeSeriesMultivariateForecast Forecast(float[][] contexts, float[]?[] futures, int targets, int horizon, IReadOnlyList<float> levels,
+    private TimeSeriesForecastResult Forecast(float[][] contexts, float[]?[] futures, int targets, int horizon, IReadOnlyList<float> levels,
         CancellationToken cancellationToken)
     {
         int series = contexts.Length;
@@ -226,7 +219,7 @@ internal sealed class GroupEncoderForecasterClient : ITimeSeriesForecaster
         }
     }
 
-    private TimeSeriesMultivariateForecast Result(float[][][] native, IReadOnlyList<float> levels)
+    private TimeSeriesForecastResult Result(float[][][] native, IReadOnlyList<float> levels)
     {
         int median = TimeSeriesQuantiles.IndexOf(_levels, 0.5f);
         var forecasts = new TimeSeriesForecast[native.Length];
@@ -235,7 +228,7 @@ internal sealed class GroupEncoderForecasterClient : ITimeSeriesForecaster
             forecasts[s] = new TimeSeriesForecast(levels, Select(native[s], levels), median >= 0 ? (float[])native[s][median].Clone() : Select(native[s], [0.5f])[0]);
         }
 
-        return new TimeSeriesMultivariateForecast(forecasts);
+        return new TimeSeriesForecastResult(forecasts);
     }
 
     // The requested levels: the native ones as they are, others interpolated as Chronos2Pipeline.predict_quantiles does.

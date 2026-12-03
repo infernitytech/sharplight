@@ -24,7 +24,7 @@ public class DocumentReaderTests
         using var recognizer = new FakeRecognizer();
         var result = await new DocumentReader(layout, recognizer).ReadAsync(page, null, TestContext.Current.CancellationToken);
         Assert.Equal(["text", "table", "image"], result.Regions.Select(r => r.Label));
-        Assert.Equal(["text", "table", null], result.Regions.Select(r => r.Task));
+        Assert.Equal(["text", "table", null], result.Regions.Select(r => r.Mode));
         Assert.Equal(["text:58x28", "table:58x48", null], result.Regions.Select(r => r.Text));
         Assert.Equal("text:58x28\n\ntable:58x48", result.Text);
         Assert.Equal([0, 1, 2], result.Regions.Select(r => r.Order));
@@ -54,10 +54,10 @@ public class DocumentReaderTests
         using var layout = provider.Create<IObjectDetector>(layoutModel);
         using var recognizer = provider.Create<ITextRecognizer>(ocrModel);
         var result = await new DocumentReader(layout, recognizer).ReadAsync(page, new DocumentReaderOptions { MaxTokensPerRegion = 160 }, TestContext.Current.CancellationToken);
-        TestContext.Current.SendDiagnosticMessage(string.Join("\n", result.Regions.Select(r => $"{r.Order} {r.Label} {r.Task}: {r.Text?.Replace("\n", " ⏎ ")}")));
+        TestContext.Current.SendDiagnosticMessage(string.Join("\n", result.Regions.Select(r => $"{r.Order} {r.Label} {r.Mode}: {r.Text?.Replace("\n", " ⏎ ")}")));
         Assert.Equal("paragraph_title", result.Regions[0].Label);
         Assert.Contains("Sample Document", result.Regions[0].Text);
-        Assert.Contains(result.Regions, r => r.Label == "table" && r.Task == "table" && r.Text!.Contains("<t", StringComparison.Ordinal));
+        Assert.Contains(result.Regions, r => r.Label == "table" && r.Mode == "table" && r.Text!.Contains("<t", StringComparison.Ordinal));
         Assert.Contains(result.Regions, r => r.Label == "image" && r.Text is null);
     }
 
@@ -69,8 +69,8 @@ public class DocumentReaderTests
 
         public object? GetService(Type serviceType, object? serviceKey = null) => null;
 
-        public Task<ObjectDetection> DetectAsync(ImageInput image, ObjectDetectionOptions? options = null, CancellationToken cancellationToken = default)
-            => Task.FromResult(new ObjectDetection(objects));
+        public Task<ObjectDetectionResult> DetectAsync(ImageInput image, ObjectDetectionOptions? options = null, CancellationToken cancellationToken = default)
+            => Task.FromResult(new ObjectDetectionResult(objects));
 
         public void Dispose()
         {
@@ -81,12 +81,12 @@ public class DocumentReaderTests
     {
         public TaskClientMetadata Metadata => new("ocr", "fake", "fake");
 
-        public IReadOnlyList<string> Tasks => ["text", "table"];
+        public IReadOnlyList<string> Modes => ["text", "table"];
 
         public object? GetService(Type serviceType, object? serviceKey = null) => null;
 
-        public Task<TextRecognition> RecognizeAsync(ImageInput image, TextRecognitionOptions? options = null, CancellationToken cancellationToken = default)
-            => Task.FromResult(new TextRecognition($"{options!.Task}:{image.Width}x{image.Height}", []));
+        public Task<TextRecognitionResult> RecognizeAsync(ImageInput image, TextRecognitionOptions? options = null, CancellationToken cancellationToken = default)
+            => Task.FromResult(new TextRecognitionResult($"{options!.Mode}:{image.Width}x{image.Height}", []));
 
         public void Dispose()
         {
