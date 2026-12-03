@@ -155,6 +155,7 @@ public sealed class ConvQkPlanesTests
     public void ReducedPrecisionStoresValueAsBf16(MatrixPrecision precision, bool convOutputRead, bool bf16)
     {
         Assert.SkipUnless(Sharplight.Shaders.DiagnosticSwitches.ConvValueBf16, "SHARPLIGHT_CONV_V_BF16=0");
+        Assert.SkipWhen(NvrtcTranslator.NvrtcVersion is null, "NVRTC is not installed (Sharplight.Cuda.Runtime).");
         var translator = new NvrtcTranslator(89);
         var (graph, _, outputs) = Build(2, 2, 128, 128, grouped: false, convOutputRead);
         var segment = new GraphSegment { Graph = graph, Index = 0, Nodes = graph.Nodes, Inputs = [.. graph.Inputs], Outputs = outputs, DeviceSlot = 0 };
