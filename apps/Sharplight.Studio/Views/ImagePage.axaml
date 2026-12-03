@@ -35,10 +35,12 @@
                   <TextBlock Classes="caption" VerticalAlignment="Center" Text="The model reloads with the ControlNet." />
                 </StackPanel>
                 <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !SupportsControlNet}"
-                           Text="SD 1.x / 2.x / XL and FLUX.1 models take a ControlNet; once the model is loaded with one, its control image appears below the prompt." />
+                           Text="SD 1.x / 2.x / XL, SD3 and FLUX.1 models take a ControlNet; once the model is loaded with one, its control image appears below the prompt." />
               </StackPanel>
             </Expander>
-            <StackPanel Spacing="6" IsVisible="{Binding SupportsControlNet}">
+            <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding InpaintingControlNet}"
+                       Text="This ControlNet inpaints: choose an input image and a mask (bright areas are regenerated) below; it takes them instead of a control image, and the run starts from noise." />
+            <StackPanel Spacing="6" IsVisible="{Binding ShowControlImage}">
               <iv:ImageInputView DataContext="{Binding ControlImage}" />
               <StackPanel Orientation="Horizontal" Spacing="8">
                 <Button Classes="small" Content="Canny edges" Command="{Binding CannyCommand}"

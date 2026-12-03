@@ -174,6 +174,37 @@ public sealed class MetalCodeTests
         }
     }
 
+    /// <summary>
+    /// The grouped expert GEMM's 8x8 simdgroup form (<c>moe_gemm_cm</c> <c>MOE_FRAG8</c>, #892) stages contiguous fragments and runs 64 x 64
+    /// item tiles once experts average more than 160 items, 32 x 128 below: every output sums its K steps and 8x8 products in the same
+    /// order in both, so the rows of a small batch (32-item tiles) come out bit-identical as the first rows of a large one (64-item tiles).
+    /// </summary>
+    [Fact]
+    public void SimdgroupExpertGemmTilesAreRowInvariant()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
+        Assert.SkipWhen(Environment.GetEnvironmentVariable("SHARPLIGHT_MOE_TILE") is not null, "SHARPLIGHT_MOE_TILE fixes the item tile.");
+        var provider = new MetalProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No usable Metal device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.MatrixF16Small), "The device has no simdgroup matrices.");
+
+        var simdgroup = new DeviceOptions();
+        simdgroup.DisabledFeatures.Add(DeviceFeatures.MatrixTensorOps);
+        const int Width = 200; // not a multiple of the 64- and 128-row weight tiles
+        // 100 rows: 200 items over 8 experts (32-item tiles); 700 rows: 1400 items, 175 per expert (64-item tiles).
+        var small = RunExperts(provider.OpenDevice(info, simdgroup), 100, Width, out var smallSources, maxTokens: 700);
+        var large = RunExperts(provider.OpenDevice(info, simdgroup), 700, Width, out _, maxTokens: 700);
+
+        Assert.Contains(smallSources, source => source.Contains("moe_gemm_cm", StringComparison.Ordinal) && !MetalTensorOps.Uses(source));
+        double scale = Math.Sqrt(small.Average(v => (double)v * v));
+        Assert.True(scale > 0.1, $"rms {scale}");
+        for (int i = 0; i < small.Length; i++)
+        {
+            Assert.True(BitConverter.SingleToInt32Bits(small[i]) == BitConverter.SingleToInt32Bits(large[i]), $"y[{i}] (item {i / Width}): {large[i]} vs {small[i]}");
+        }
+    }
+
     [Theory]
     [InlineData(MatrixPrecision.Strict)]
     [InlineData(MatrixPrecision.Fast)]
@@ -628,8 +659,10 @@ public sealed class MetalCodeTests
         Assert.Contains(sources, source => source.Contains("f16_range_unscale", StringComparison.Ordinal));
         Assert.Contains(sources, source => source.Contains("gemm_sg", StringComparison.Ordinal) && source.Contains("simdgroup_multiply_accumulate", StringComparison.Ordinal));
         Assert.Contains(sources, source => source.Contains("moe_gather_x16", StringComparison.Ordinal));
-        var experts = Assert.Single(sources, source => source.Contains("moe_gemm_cm", StringComparison.Ordinal));
-        Assert.Contains("gRowInverse", experts);
+        // Two item tiles of the 8x8 form (32 x 128 and 64 x 64, #892), both with contiguous 8x8 fragments (rows of 8 halves).
+        var experts = sources.Where(source => source.Contains("moe_gemm_cm", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, experts.Count);
+        Assert.All(experts, source => Assert.Contains("gRowInverse", source));
     }
 
     [Fact]
@@ -1210,7 +1243,7 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>Runs 8 q4_K experts [<paramref name="width"/> x 256] over <paramref name="rows"/> token rows routed to 2 experts each.</summary>
-    private static float[] RunExperts(IComputeDevice device, int rows, int width, out List<string> sources)
+    private static float[] RunExperts(IComputeDevice device, int rows, int width, out List<string> sources, int maxTokens = 320)
     {
         using (device)
         {
@@ -1230,7 +1263,7 @@ public sealed class MetalCodeTests
             using var model = CompiledModel.Compile(graph, new PlacementOptions
             {
                 Devices = [new DeviceSlot { Device = device }],
-                Compile = new CompileOptions { MaxTokens = 320, ContextLength = 512 },
+                Compile = new CompileOptions { MaxTokens = maxTokens, ContextLength = Math.Max(512, maxTokens) },
                 DeviceReserveBytes = 0,
             });
             var data = new float[rows * Hidden];
