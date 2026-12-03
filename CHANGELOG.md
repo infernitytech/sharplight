@@ -10,11 +10,20 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
-<<<<<<< HEAD
-NVFP4 MoE experts on CUDA (#1107, docs/benchmarks.md section 344): the down projection (with the router weights or expert bias rows in its
+NVFP4 MoE experts on CUDA (#1107, docs/benchmarks.md section 346): the down projection (with the router weights or expert bias rows in its
   store) runs on the grouped FP4 GEMM instead of the dequantizing `gemm_cm2`, and prompt batches use 128-row routing tiles.
   Qwen3-30B-A3B-NVFP4 on an RTX PRO 6000: 2,048-row prompt step 70.9 → 43.3 ms, prefill 1.07-1.11x of vLLM's CUTLASS backend (was 0.68-0.85x).
-=======
+
+Qwen2.5-Omni talker (#1028, docs/model-support.md section 45.4): a release folder's `talker.*` opens from the path `<folder>/talker`
+  (`Qwen25OmniTalkerImporter`, format `qwen25-omni-talker`) as `qwen25_omni_talker`; `Qwen25OmniTalker` turns the thinker's hidden states and input
+  embeddings into the codec codes token2wav (#870) decodes (teacher-forced and greedy codes equal to transformers). `TorchCheckpointFile` also returns
+  the integers stored beside the tensors (`Integers`), and `PackageTools.Convert` accepts a path an importer claims without a file of its own.
+  Not yet wired into chat speech output (#1029).
+
+Studio read aloud while generating (#1059): with *Read answers aloud* on, the chat speaks each answer sentence by sentence while it is still
+  generated (`SpeakableSentences` into one streamed playback; Stop or the next answer ends it) and prefers a chat model's own voice
+  (`ModelCapabilities.SpeechOutput`) to the chosen text-to-speech model.
+
 Speech usage (#1038, docs/serving-multitenant.md "Usage and metrics"): `SharplightUsage.InputAudioSeconds` / `OutputAudioSeconds` report the audio of
   speech requests (transcriptions and translations: the upload; `/v1/audio/speech` and spoken chat answers: the generated speech; conversations: the
   recording in and the reply out; the live transcription / conversation WebSockets when the socket ends), also as the `sharplight.server.audio` counter.
@@ -60,7 +69,6 @@ MiniCPM-o 4.5 TTS token generator (#992, docs/model-support.md section 12.6): op
 Inpainting ControlNets in front ends (#986): `ImageGenerationCapabilities.SupportsInpaintingControl` says that the loaded ControlNet takes
   the request's image + mask instead of a control image (SD3's alimama-creative/SD3-Controlnet-Inpainting); Studio's Image page then hides the
   control image and runs the ControlNet on the input image and mask, its control scale and step range sent as one condition repeating the image.
->>>>>>> origin/main
 
 Span scoring over HTTP (#1115, docs/api-overview.md section 5): `POST /v1/score/spans` serves decision models (`ISpanScorer`: Clef, vLLM
   Decision 2.0) registered with `services.AddSharplightSpanScorer(scorer, name)` or hosted as `span-scoring` task models; a prompt is a list of

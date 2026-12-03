@@ -1,4 +1,4 @@
-# #1107 routing-tile sweep (docs/benchmarks.md section 344)
+# #1107 routing-tile sweep (docs/benchmarks.md section 346)
 
 BatchBench profiles of Qwen3-30B-A3B-NVFP4 with the grouped FP4 GEMM's routing tile fixed by a temporary override (`SL_TMP_F4TILE=<rows>`
 in `NativeFp4MoeTileRows`, not committed). The file name gives the tile:
