@@ -3,7 +3,7 @@ using System.Diagnostics;
 namespace Sharplight.Llm.Serving;
 
 /// <summary>
-/// The engine's wait queue. <see cref="TakeNext"/> picks the highest <see cref="GenerationRequest.Priority"/>; among equal
+/// The engine's wait queue. <see cref="TakeNext"/> picks the highest <see cref="GenerationRequestBase.Priority"/>; among equal
 /// priorities the tenant with the least recent usage (tokens charged with <see cref="Charge"/>, decaying with a half-life)
 /// goes first, then the earliest submission. Not thread-safe: the engine guards it with its lock.
 /// </summary>

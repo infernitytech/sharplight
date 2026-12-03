@@ -1,4 +1,4 @@
-using Sharplight.Llm.Serving;
+using Sharplight.Llm;
 
 namespace Sharplight.AspNetCore;
 
@@ -29,7 +29,7 @@ public sealed class SharplightServerOptions
     /// <summary>Total time budget per request (queue + generation); null = none.</summary>
     public TimeSpan? RequestTimeout { get; set; }
     /// <summary>Applied when a request leaves a sampling parameter out.</summary>
-    public SamplingParams DefaultSampling { get; set; } = new();
+    public SamplingOptions DefaultSampling { get; set; } = new();
     /// <summary>
     /// Default of the requests' <c>response_format_hint</c>: false leaves the JSON instruction of <c>response_format</c> /
     /// <c>output_format</c> out of the system prompt (the grammar still enforces the format); null = each model's

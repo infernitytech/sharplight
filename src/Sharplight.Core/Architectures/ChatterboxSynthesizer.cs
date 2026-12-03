@@ -526,7 +526,7 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
     {
         text = options.NormalizedText(text);
         var voice = VoiceFor(options, cancellationToken);
-        var sampling = options.SamplingOr(new SamplingOptions { Temperature = 0.8f, TopK = 0, TopP = 1f, MinP = 0.05f, RepetitionPenalty = 1.2f });
+        var sampling = options.SamplingOr(new SamplingOptions { Temperature = 0.8f, TopK = 0, TopP = 1f, MinP = 0.05f, RepetitionPenalty = 1.2f, RepetitionWindow = 64 });
         var condition = ConditionRows(voice, DefaultExaggeration, cancellationToken);
         var speech = SpeechTokens(TextTokens(text), condition, sampling, cancellationToken);
         if (speech.Length == 0)
@@ -564,7 +564,7 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
     private void StreamSentence(string sentence, SpeechSynthesisOptions? options, Action<AudioBuffer> emit, CancellationToken cancellationToken)
     {
         var voice = VoiceFor(options, cancellationToken);
-        var sampling = options.SamplingOr(new SamplingOptions { Temperature = 0.8f, TopK = 0, TopP = 1f, MinP = 0.05f, RepetitionPenalty = 1.2f });
+        var sampling = options.SamplingOr(new SamplingOptions { Temperature = 0.8f, TopK = 0, TopP = 1f, MinP = 0.05f, RepetitionPenalty = 1.2f, RepetitionWindow = 64 });
         var condition = ConditionRows(voice, DefaultExaggeration, cancellationToken);
         int emitted = 0;
         int next = FirstStreamTokens;

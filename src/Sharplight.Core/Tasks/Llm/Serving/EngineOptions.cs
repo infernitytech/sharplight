@@ -98,7 +98,7 @@ public sealed class EngineOptions
     public int PrefillChunk { get; set; }
     /// <summary>
     /// Prefix caching: reuse the KV blocks (and, for models with recurrent state, state snapshots) of earlier prompts that share a
-    /// prefix with a new one, within the same cache namespace (<see cref="GenerationRequest.CachePartition"/>, <see cref="GenerationRequest.CacheSalt"/>).
+    /// prefix with a new one, within the same cache namespace (<see cref="GenerationRequestBase.CachePartition"/>, <see cref="GenerationRequestBase.CacheSalt"/>).
     /// </summary>
     public bool PrefixCache { get; set; } = true;
     /// <summary>
@@ -127,11 +127,11 @@ public sealed class EngineOptions
     public int MediaEncodeRowsPerStep { get; set; }
     /// <summary>The step cost estimate the engine starts from and keeps learning (null: defaults); tests pass a frozen one.</summary>
     internal StepCostModel? StepCost { get; set; }
-    /// <summary>Applied to requests without their own <see cref="GenerationRequest.Timeout"/>.</summary>
+    /// <summary>Applied to requests without their own <see cref="GenerationRequestBase.Timeout"/>.</summary>
     public TimeSpan? DefaultTimeout { get; set; }
-    /// <summary>Applied to requests without their own <see cref="GenerationRequest.QueueTimeout"/>.</summary>
+    /// <summary>Applied to requests without their own <see cref="GenerationRequestBase.QueueTimeout"/>.</summary>
     public TimeSpan? DefaultQueueTimeout { get; set; }
-    /// <summary>Half-life of the per-tenant usage that fair queuing compares (see <see cref="GenerationRequest.Tenant"/>).</summary>
+    /// <summary>Half-life of the per-tenant usage that fair queuing compares (see <see cref="GenerationRequestBase.Tenant"/>).</summary>
     public TimeSpan FairShareHalfLife { get; set; } = TimeSpan.FromSeconds(60);
     /// <summary>
     /// Speculative decoding: proposes draft tokens that the target model verifies in one pass (the engine takes ownership).

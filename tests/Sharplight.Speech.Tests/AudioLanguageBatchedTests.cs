@@ -64,14 +64,14 @@ public sealed class AudioLanguageBatchedTests
         var results = await Task.WhenAll(handles.Select(h => h.CompleteAsync(ct)));
         for (int i = 0; i < prompts.Count; i++)
         {
-            Assert.Null(results[i].Error);
-            var ids = results[i].Logprobs.Select(l => l.TokenId).ToArray();
+            Assert.Null(results[i].Failure);
+            var ids = results[i].Logprobs.Select(l => l.Id).ToArray();
             TestContext.Current.TestOutputHelper?.WriteLine($"{device} prompt {i}: {llm.Tokenizer.Decode(ids)}");
             Assert.Equal(expected[i], ids);
         }
 
         var again = await engine.Submit(requests[0], ct).CompleteAsync(ct);
-        Assert.Equal(expected[0], again.Logprobs.Select(l => l.TokenId).ToArray());
+        Assert.Equal(expected[0], again.Logprobs.Select(l => l.Id).ToArray());
         Assert.True(again.Usage.CachedTokens >= requests[0].PromptMedia[0].End, $"cached {again.Usage.CachedTokens} prompt tokens");
     }
 
@@ -114,7 +114,7 @@ public sealed class AudioLanguageBatchedTests
         PromptPositions = Positions(tokens.Length, axes),
         MaxTokens = MaxTokens,
         Logprobs = true,
-        Sampling = SamplingParams.GreedyDefault,
+        Sampling = SamplingOptions.Greedy,
     };
 
     /// <summary>Every row's position is its index, on every axis (the recognizer's prompt layout).</summary>

@@ -83,7 +83,7 @@ internal sealed class TextGenerator
         {
             PromptTokens = prompt,
             MaxTokens = _settings.MaxNewTokens,
-            Sampling = temperature <= 0 ? SamplingParams.GreedyDefault : new SamplingParams { Temperature = temperature, Seed = SamplingSeed },
+            Sampling = temperature <= 0 ? SamplingOptions.Greedy : new SamplingOptions { Temperature = temperature, Seed = SamplingSeed },
             ReasoningEffort = _settings.ReasoningEffort,
         };
         var sw = Stopwatch.StartNew();
@@ -98,9 +98,9 @@ internal sealed class TextGenerator
                 usage = u;
             }
 
-            if (chunk.Error is { } error)
+            if (chunk.Failure is { } failure)
             {
-                throw new SampleException(error);
+                throw new SampleException(failure.Message);
             }
         }
 
@@ -120,7 +120,7 @@ internal sealed class TextGenerator
         float temperature = _settings.Temperature;
         return new TextGenerationOptions
         {
-            MaxNewTokens = _settings.MaxNewTokens,
+            MaxTokens = _settings.MaxNewTokens,
             ReasoningEffort = _settings.ReasoningEffort,
             Sampling = temperature <= 0 ? SamplingOptions.Greedy : new SamplingOptions { Temperature = temperature, Seed = SamplingSeed },
         };

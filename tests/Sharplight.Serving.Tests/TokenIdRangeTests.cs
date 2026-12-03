@@ -1,4 +1,5 @@
 using System.Net;
+using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 
 namespace Sharplight.Serving.Tests;
@@ -10,7 +11,7 @@ namespace Sharplight.Serving.Tests;
 /// </summary>
 public class TokenIdRangeTests
 {
-    private static GenerationRequest Req(int[] tokens) => new() { PromptTokens = tokens, MaxTokens = 4, Sampling = SamplingParams.GreedyDefault };
+    private static GenerationRequest Req(int[] tokens) => new() { PromptTokens = tokens, MaxTokens = 4, Sampling = SamplingOptions.Greedy };
 
     [Theory]
     [InlineData(-1)]
@@ -34,7 +35,7 @@ public class TokenIdRangeTests
         var d = new FakeBatchDecoder(1) { EmbeddingRows = 200 };
         using var e = new InferenceEngine(d, new FakeTokenizer());
         var r = await e.Submit(Req([104, 199])).CompleteAsync(TestContext.Current.CancellationToken);
-        Assert.Null(r.Error);
+        Assert.Null(r.Failure);
         Assert.Equal(199, d.Context(0)[1]);
     }
 

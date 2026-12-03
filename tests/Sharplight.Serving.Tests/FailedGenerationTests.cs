@@ -34,18 +34,18 @@ public sealed class FailedGenerationTests
         return data;
     }
 
-    private static SamplingParams Sampling(string name) => name switch
+    private static SamplingOptions Sampling(string name) => name switch
     {
-        "greedy" => SamplingParams.GreedyDefault,
-        "penalized" => SamplingParams.GreedyDefault with { RepetitionPenalty = 1.2f },
-        "top-k" => new SamplingParams { Temperature = 1, TopK = 40, Seed = 1 },
-        "top-p" => new SamplingParams { Temperature = 1, TopP = 0.9f, Seed = 1 },
-        _ => new SamplingParams { Temperature = 1, Seed = 1 },
+        "greedy" => SamplingOptions.Greedy,
+        "penalized" => SamplingOptions.Greedy with { RepetitionPenalty = 1.2f },
+        "top-k" => new SamplingOptions { Temperature = 1, TopK = 40, Seed = 1 },
+        "top-p" => new SamplingOptions { Temperature = 1, TopP = 0.9f, Seed = 1 },
+        _ => new SamplingOptions { Temperature = 1, Seed = 1 },
     };
 
-    private static GenerationRequest Req(string prompt, SamplingParams? sampling = null, bool json = false, int max = 100) => new()
+    private static GenerationRequest Req(string prompt, SamplingOptions? sampling = null, bool json = false, int max = 100) => new()
     {
-        PromptTokens = T.Prompt(prompt), MaxTokens = max, Sampling = sampling ?? SamplingParams.GreedyDefault,
+        PromptTokens = T.Prompt(prompt), MaxTokens = max, Sampling = sampling ?? SamplingOptions.Greedy,
         Constraint = json ? new GrammarConstraint(Grammar.FromJsonSchema(Schema), new FakeTokenizer()) : null,
     };
 
@@ -80,7 +80,7 @@ public sealed class FailedGenerationTests
                 var r = await e.Submit(Req("x", Sampling(sampling), json)).CompleteAsync(TestContext.Current.CancellationToken);
                 Assert.Equal(FinishReason.Error, r.Finish);
                 Assert.Equal(from, r.Usage.CompletionTokens);
-                Assert.Contains("logits", r.Error);
+                Assert.Contains("logits", r.Failure?.Message);
 
                 d.Corrupt = null;
                 var next = await e.Submit(Req("x", json: json)).CompleteAsync(TestContext.Current.CancellationToken);
@@ -168,7 +168,7 @@ public sealed class FailedGenerationTests
         fail = true;
         var failed = await e.Submit(Req(new string('x', 70))).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(FinishReason.Error, failed.Finish);
-        Assert.Contains("command buffer failed", failed.Error);
+        Assert.Contains("command buffer failed", failed.Failure?.Message);
         fail = false;
         var after = await e.Submit(Req(System + "B")).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal((FinishReason.Stop, 0), (after.Finish, after.Usage.CachedTokens));
@@ -185,7 +185,7 @@ public sealed class FailedGenerationTests
         d.ResetFault = _ => throw new DeviceExecutionException("fake", "reset failed");
         var r = await e.Submit(Req("other")).CompleteAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
         Assert.Equal(FinishReason.Error, r.Finish);
-        Assert.Contains("reset failed", r.Error);
+        Assert.Contains("reset failed", r.Failure?.Message);
         d.ResetFault = null;
         var next = await e.Submit(Req("third")).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal((FinishReason.Stop, """{"city":"Rome"}"""), (next.Finish, next.Text));
@@ -219,7 +219,7 @@ public sealed class FailedGenerationTests
                 .CompleteAsync(TestContext.Current.CancellationToken);
             if (r.Finish == FinishReason.Error)
             {
-                Assert.NotNull(r.Error);
+                Assert.NotNull(r.Failure?.Message);
                 Interlocked.Increment(ref errors);
             }
             else

@@ -1,3 +1,4 @@
+using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 
 namespace Sharplight.Serving.Tests;
@@ -12,7 +13,7 @@ public sealed class PrefixCacheTests
 {
     private static GenerationRequest Req(string prompt, string? partition = null, string? salt = null, int max = 4) => new()
     {
-        PromptTokens = T.Prompt(prompt), MaxTokens = max, Sampling = SamplingParams.GreedyDefault, CachePartition = partition, CacheSalt = salt,
+        PromptTokens = T.Prompt(prompt), MaxTokens = max, Sampling = SamplingOptions.Greedy, CachePartition = partition, CacheSalt = salt,
     };
 
     private static readonly string System = new('s', 64);

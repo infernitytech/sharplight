@@ -16,7 +16,7 @@ internal sealed class TextGenerator : ITextGenerator
     private readonly bool _ownsModel;
     private InferenceSession? _session;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private DiffusionGenerator? _diffusion;
+    private TextDiffusionGenerator? _diffusion;
     private bool _disposed;
 
     /// <summary>Creates the generator; nothing is compiled until the first request.</summary>
@@ -87,7 +87,7 @@ internal sealed class TextGenerator : ITextGenerator
     {
         if (_model.IsDiffusion)
         {
-            _diffusion ??= await Task.Run(_model.CreateDiffusionGenerator, cancellationToken).ConfigureAwait(false);
+            _diffusion ??= await Task.Run(_model.CreateTextDiffusionGenerator, cancellationToken).ConfigureAwait(false);
             var generated = await Task.Run(() => _diffusion.Generate(prompt, options), cancellationToken).ConfigureAwait(false);
             reportStats(null);
             yield return new GeneratedToken(-1, generated);

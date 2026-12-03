@@ -1,13 +1,14 @@
+using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 
 namespace Sharplight.Serving.Tests;
 
-/// <summary>The prefix cache is partitioned by <see cref="GenerationRequest.CachePartition"/>: no reuse or block sharing across scopes.</summary>
+/// <summary>The prefix cache is partitioned by <see cref="GenerationRequestBase.CachePartition"/>: no reuse or block sharing across scopes.</summary>
 public sealed class CachePartitionTests
 {
     private static GenerationRequest Req(string prompt, string? partition) => new()
     {
-        PromptTokens = T.Prompt(prompt), MaxTokens = 100, Sampling = SamplingParams.GreedyDefault, CachePartition = partition,
+        PromptTokens = T.Prompt(prompt), MaxTokens = 100, Sampling = SamplingOptions.Greedy, CachePartition = partition,
     };
 
     [Fact]

@@ -53,9 +53,9 @@ public class DiffusionGenerationTests
         int[] expected = r.GetProperty("ids").EnumerateArray().Select(e => e.GetInt32()).ToArray();
         var options = new TextGenerationOptions
         {
-            MaxNewTokens = r.GetProperty("span").GetInt32(),
+            MaxTokens = r.GetProperty("span").GetInt32(),
             StopAtEog = false,
-            Diffusion = new DiffusionOptions
+            TextDiffusion = new TextDiffusionOptions
             {
                 Steps = r.GetProperty("steps").GetInt32(),
                 BlockLength = r.GetProperty("block_length").GetInt32(),
@@ -91,7 +91,7 @@ public class DiffusionGenerationTests
         {
             using var llm = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions { Devices = [slot], ContextLength = 64, MaxBatchTokens = 64 });
             Assert.True(llm.IsDiffusion);
-            using var generator = llm.CreateDiffusionGenerator();
+            using var generator = llm.CreateTextDiffusionGenerator();
             var ids = generator.Generate(prompt, options);
             Assert.Equal(expected, ids);
         }

@@ -3,9 +3,9 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Cpu;
 using Sharplight.Import.Onnx;
+using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
-using Sharplight.Llm;
 
 // The CPU check of the Android build (#708, docs/android.md "Build"): one NativeAOT executable that runs the same way on a desktop and
 // on an Android device (adb shell), so the two outputs can be compared (compare.py).
@@ -81,7 +81,7 @@ if (llm is not null)
     var started = DateTime.UtcNow;
     var result = await generator.GenerateAsync(Prompt, new TextGenerationOptions
     {
-        MaxNewTokens = NewTokens,
+        MaxTokens = NewTokens,
         Sampling = SamplingOptions.Greedy,
         StopAtEog = false,
     });

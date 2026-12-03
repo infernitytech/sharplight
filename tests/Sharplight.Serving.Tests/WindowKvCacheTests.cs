@@ -1,3 +1,4 @@
+using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 
 namespace Sharplight.Serving.Tests;
@@ -14,7 +15,7 @@ public sealed class WindowKvCacheTests
 
     private static GenerationRequest Req(string prompt, int max = 10) => new()
     {
-        PromptTokens = T.Prompt(prompt), MaxTokens = max, Sampling = SamplingParams.GreedyDefault,
+        PromptTokens = T.Prompt(prompt), MaxTokens = max, Sampling = SamplingOptions.Greedy,
     };
 
     private static StepCostModel CostlyRows() => new(fixedMs: 1, perRowMs: 1, copyMs: 0, frozen: true);

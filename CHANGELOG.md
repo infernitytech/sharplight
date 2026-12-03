@@ -442,7 +442,7 @@ Task API round 2 (breaking):
   New: `TextEmbeddingLoadDefaults`, `TaskLoadOptions.HalfPrecisionMatrices`, `TaskKindClients.HostedKind`.
 - `SharplightEmbeddingGenerator.Load` is removed; `AddSharplightEmbeddingGenerator(o => ...)` takes `TaskLoadOptions` and registers
   the embedder with `AddTextEmbedder`.
-- Seeds are `long?` everywhere: `SamplingOptions.Seed`, `SamplingParams.Seed` (LLM, speech, TTS), `AudioGenerationOptions.Seed`,
+- Seeds are `long?` everywhere: `SamplingOptions.Seed`, `SamplingOptions.Seed` (LLM, speech, TTS), `AudioGenerationOptions.Seed`,
   `MusicGenerationOptions.Seed`. Seeds within the `int` range reproduce the output of earlier releases bit for bit.
 - Audio and music generation follow the image / video shape: `GenerateAsync(request, options)` returns an `AudioGenerationResult`
   (audio and seed), `GenerateStreamingAsync(request, options)` yields `AudioGenerationUpdate(Step, TotalSteps, Result, Audio)`, and

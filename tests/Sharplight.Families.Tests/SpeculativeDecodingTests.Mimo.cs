@@ -1,4 +1,4 @@
-using Sharplight.Llm.Serving;
+using Sharplight.Llm;
 using Sharplight.Models;
 
 namespace Sharplight.Families.Tests;
@@ -15,7 +15,7 @@ public partial class SpeculativeDecodingTests
     [InlineData(false)]
     [InlineData(true)]
     public async Task MimoMtpHead_GreedyOutput_Matches_NonSpeculativeDecoding(bool vulkan)
-        => await Matches_NonSpeculativeDecoding(MimoModelPath, vulkan, "mtp", vulkan, SamplingParams.GreedyDefault,
+        => await Matches_NonSpeculativeDecoding(MimoModelPath, vulkan, "mtp", vulkan, SamplingOptions.Greedy,
             m => Assert.Equal(1, m.Definition.Properties[WellKnown.DraftLayers]));
 
     /// <summary>

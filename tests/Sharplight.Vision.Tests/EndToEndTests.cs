@@ -4,8 +4,8 @@ using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Package;
 using Sharplight.Runtime;
-using Sharplight.Tensors;
 using Sharplight.Templating;
+using Sharplight.Tensors;
 
 namespace Sharplight.Vision.Tests;
 
@@ -23,7 +23,7 @@ public class EndToEndTests
         var prompt = template.Render([new ChatMessage("user", Parts: [ChatContentPart.Image(), ChatContentPart.FromText(Question)])], addGenerationPrompt: true,
             new Dictionary<string, object?> { ["enable_thinking"] = false });
         var sb = new StringBuilder();
-        foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxNewTokens = maxTokens, Sampling = SamplingOptions.Greedy }))
+        foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxTokens = maxTokens, Sampling = SamplingOptions.Greedy }))
         {
             sb.Append(t.Text);
         }
@@ -250,7 +250,7 @@ public class EndToEndTests
         {
             using var session = model.CreateSession(graph);
             var sb = new StringBuilder();
-            foreach (var t in new Generator(session, model.Tokenizer).Generate("The capital of France is", new TextGenerationOptions { MaxNewTokens = 8, Sampling = SamplingOptions.Greedy }))
+            foreach (var t in new Generator(session, model.Tokenizer).Generate("The capital of France is", new TextGenerationOptions { MaxTokens = 8, Sampling = SamplingOptions.Greedy }))
             {
                 sb.Append(t.Text);
             }

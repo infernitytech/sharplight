@@ -3,8 +3,9 @@ using Sharplight.Graph;
 namespace Sharplight.Llm;
 
 /// <summary>
-/// CPU-side token sampler over a logits vector: repetition penalty, temperature, top-K, min-P and top-P. Keeps the recent token
-/// history for the penalty. For the serving engine's richer sampler see <see cref="Serving.SamplingParams"/>. Not thread-safe.
+/// CPU-side token sampler over a logits vector: logit bias, repetition / presence / frequency penalties, temperature, top-K, min-P and
+/// top-P. Keeps the recent token history for the repetition penalty and counts the tokens it sampled for the presence and frequency
+/// penalties. Not thread-safe.
 /// </summary>
 public sealed class Sampler
 {
@@ -12,6 +13,7 @@ public sealed class Sampler
     private readonly Random _rng;
     private readonly uint _deviceSeed;
     private readonly List<int> _history = [];
+    private readonly Dictionary<int, int> _sampled = [];
     private (int Id, float Logit)[] _cand = [];
 
     /// <summary>Creates a sampler; a <see cref="SamplingOptions.Seed"/> makes its choices reproducible.</summary>
@@ -39,7 +41,7 @@ public sealed class Sampler
     /// </summary>
     internal SamplingRow? DeviceRow(int counter)
     {
-        if (_o.RepetitionPenalty != 1f)
+        if (AdjustsLogits)
         {
             return null;
         }
@@ -70,8 +72,22 @@ public sealed class Sampler
     /// <exception cref="InvalidLogitsException">No entry has a finite value.</exception>
     public int Sample(ReadOnlySpan<float> logits)
     {
+        int token = Choose(logits);
+        if (_o.PresencePenalty != 0 || _o.FrequencyPenalty != 0)
+        {
+            _sampled[token] = _sampled.GetValueOrDefault(token) + 1;
+        }
+
+        return token;
+    }
+
+    /// <summary>True when the options change logits before sampling (bias or penalties), which the device sampling row cannot do.</summary>
+    private bool AdjustsLogits => _o.RepetitionPenalty != 1f || _o.PresencePenalty != 0 || _o.FrequencyPenalty != 0 || _o.LogitBias is { Count: > 0 };
+
+    private int Choose(ReadOnlySpan<float> logits)
+    {
         int n = logits.Length;
-        if (_o.Temperature <= 0 && _o.RepetitionPenalty == 1f)
+        if (_o.Temperature <= 0 && !AdjustsLogits)
         {
             int greedy = Serving.LogitsMath.ArgMax(logits);
             Serving.LogitsMath.RequireFinite(logits[greedy]);
@@ -94,6 +110,22 @@ public sealed class Sampler
             {
                 var l = _cand[t].Logit;
                 _cand[t].Logit = l > 0 ? l / _o.RepetitionPenalty : l * _o.RepetitionPenalty;
+            }
+        }
+
+        foreach (var (t, count) in _sampled)
+        {
+            _cand[t].Logit -= _o.PresencePenalty + _o.FrequencyPenalty * count;
+        }
+
+        if (_o.LogitBias is { } bias)
+        {
+            foreach (var (t, b) in bias)
+            {
+                if ((uint)t < (uint)n)
+                {
+                    _cand[t].Logit += b;
+                }
             }
         }
 

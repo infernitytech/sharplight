@@ -23,11 +23,12 @@ public sealed class OutputFormat
     private readonly string _text;
     private readonly IReadOnlyList<string> _choices;
 
-    private OutputFormat(FormatKind kind, string text, IReadOnlyList<string>? choices = null)
+    private OutputFormat(FormatKind kind, string text, IReadOnlyList<string>? choices = null, bool? addsPromptHint = null)
     {
         _kind = kind;
         _text = text;
         _choices = choices ?? [];
+        AddsPromptHint = addsPromptHint;
     }
 
     /// <summary>Any JSON object.</summary>
@@ -51,8 +52,8 @@ public sealed class OutputFormat
     /// <summary>
     /// The instruction the chat layers append to the system prompt for a JSON format (the schema included for <see cref="JsonSchema"/>), or
     /// null for the other formats. The grammar enforces the format either way; the hint keeps models from spending tokens fighting the
-    /// mask, at the cost of the prompt tokens. Switch it off per request (<c>ChatRequest.ResponseFormatHint</c>, HTTP
-    /// <c>response_format_hint</c>) or per model (<c>ModelServiceOptions.ResponseFormatHint</c>). One wording for every chat layer, so the
+    /// mask, at the cost of the prompt tokens. Switch it off per request (<see cref="WithPromptHint"/>, HTTP <c>response_format_hint</c>) or
+    /// per model (<c>ModelServiceOptions.ResponseFormatHint</c>). One wording for every chat layer, so the
     /// same request renders the same prompt (and hits the same prefix cache) through each of them.
     /// </summary>
     public string? PromptHint => _kind switch
@@ -61,6 +62,16 @@ public sealed class OutputFormat
         FormatKind.JsonObject => "Respond only with a single valid JSON object and no other text.",
         _ => null,
     };
+
+    /// <summary>
+    /// Whether the chat layer appends <see cref="PromptHint"/> to the system prompt for this format; null = the model's default
+    /// (<c>ModelServiceOptions.ResponseFormatHint</c>). Enforcement by the grammar is the same either way. With false the rendered prompt equals
+    /// the one without a response format, so a warm-up request without it shares the whole prefix.
+    /// </summary>
+    public bool? AddsPromptHint { get; }
+
+    /// <summary>The same format with <see cref="AddsPromptHint"/> set (null = the model's default).</summary>
+    public OutputFormat WithPromptHint(bool? add) => add == AddsPromptHint ? this : new(_kind, _text, _choices, add);
 
     /// <summary>Identifies the format for caching compiled grammars.</summary>
     internal string CacheKey => $"{_kind}\u0001{_text}\u0001{string.Join('\u0001', _choices)}";

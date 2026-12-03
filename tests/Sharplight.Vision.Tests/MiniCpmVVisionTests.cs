@@ -322,6 +322,6 @@ public class MiniCpmVVisionTests
             }
         }
 
-        static TextGenerationOptions Greedy(int count) => new() { MaxNewTokens = count, Sampling = SamplingOptions.Greedy };
+        static TextGenerationOptions Greedy(int count) => new() { MaxTokens = count, Sampling = SamplingOptions.Greedy };
     }
 }

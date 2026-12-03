@@ -57,4 +57,18 @@
     <Right>lib/net11.0/Sharplight.AspNetCore.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
   </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.AspNetCore.SharplightRequestDefaults.get_Sampling</Target>
+    <Left>lib/net11.0/Sharplight.AspNetCore.dll</Left>
+    <Right>lib/net11.0/Sharplight.AspNetCore.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.AspNetCore.SharplightServerOptions.get_DefaultSampling</Target>
+    <Left>lib/net11.0/Sharplight.AspNetCore.dll</Left>
+    <Right>lib/net11.0/Sharplight.AspNetCore.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
 </Suppressions>

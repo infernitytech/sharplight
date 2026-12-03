@@ -1,4 +1,4 @@
-using Sharplight.Llm.Serving;
+using Sharplight.Llm;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
 
@@ -564,8 +564,8 @@ public class ModelHostTests
         {
             using var lease = await host.AcquireAsync(model);
             var svc = ((FakeLoaded)lease.Model).Service;
-            var res = await svc.StartChat(new ChatRequest { Messages = [new ChatTurn("user", "hi")], Sampling = SamplingParams.GreedyDefault, MaxTokens = 60 }).CompleteAsync();
-            return res.Choices[0].Content;
+            var res = await svc.Submit(new ChatRequest { Messages = [new ChatTurn("user", "hi")], Sampling = SamplingOptions.Greedy, MaxTokens = 60 }).CompleteAsync();
+            return res.Choices[0].Text;
         }
         await Ask("a"); await Ask("b");   // load both (and warm up)
 

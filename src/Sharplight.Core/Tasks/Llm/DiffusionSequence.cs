@@ -1,16 +1,16 @@
 namespace Sharplight.Llm;
 
 /// <summary>
-/// The state of one masked-diffusion generation (<see cref="DiffusionOptions"/>): the prompt followed by a span that starts as mask tokens,
+/// The state of one masked-diffusion generation (<see cref="TextDiffusionOptions"/>): the prompt followed by a span that starts as mask tokens,
 /// the block and step the schedule is at, and the rule that turns one denoising pass's logits into revealed positions. The caller runs the
 /// model's <see cref="Models.WellKnown.DenoiseGraph"/> over <see cref="Tokens"/> and hands every row's logits to <see cref="Apply"/> until
-/// <see cref="Done"/>; several sequences can share one pass. Shared by <see cref="DiffusionGenerator"/> and the serving engine.
+/// <see cref="Done"/>; several sequences can share one pass. Shared by <see cref="TextDiffusionGenerator"/> and the serving engine.
 /// </summary>
 internal sealed class DiffusionSequence
 {
     private readonly int _maskToken;
     private readonly bool _shiftLogits;
-    private readonly DiffusionOptions _options;
+    private readonly TextDiffusionOptions _options;
     private readonly bool _timestep;
     private readonly int _blockLength;
     private readonly int _blocks;
@@ -23,7 +23,7 @@ internal sealed class DiffusionSequence
 
     /// <summary>Starts a generation of <paramref name="span"/> tokens after <paramref name="prompt"/>.</summary>
     /// <exception cref="ArgumentException">The prompt is empty, the span is not positive, or the block schedule does not divide the span or the steps.</exception>
-    public DiffusionSequence(ReadOnlySpan<int> prompt, int span, DiffusionOptions options, int maskToken, bool shiftLogits)
+    public DiffusionSequence(ReadOnlySpan<int> prompt, int span, TextDiffusionOptions options, int maskToken, bool shiftLogits)
     {
         if (prompt.IsEmpty || span <= 0)
         {
@@ -57,7 +57,7 @@ internal sealed class DiffusionSequence
     }
 
     /// <summary>Whether <paramref name="span"/> tokens can be generated on the schedule of <paramref name="options"/>.</summary>
-    public static bool FitsSchedule(int span, DiffusionOptions options)
+    public static bool FitsSchedule(int span, TextDiffusionOptions options)
     {
         int steps = options.Steps > 0 ? options.Steps : span;
         int block = options.BlockLength > 0 ? options.BlockLength : span;
@@ -150,7 +150,7 @@ internal sealed class DiffusionSequence
     }
 
     /// <summary>The most likely token of one row and the confidence the unmasking rule gives it.</summary>
-    private static (int Token, float Confidence) Predict(ReadOnlySpan<float> logits, DiffusionUnmasking unmasking)
+    private static (int Token, float Confidence) Predict(ReadOnlySpan<float> logits, TextDiffusionUnmasking unmasking)
     {
         int best = 0;
         float max = float.NegativeInfinity, second = float.NegativeInfinity;
@@ -181,9 +181,9 @@ internal sealed class DiffusionSequence
 
         float confidence = unmasking switch
         {
-            DiffusionUnmasking.Margin => (float)((1.0 - Math.Exp(second - max)) / sum),
+            TextDiffusionUnmasking.Margin => (float)((1.0 - Math.Exp(second - max)) / sum),
             // Σ p·log p = Σ e·z / sum − log sum (z = logit − max, e = exp z).
-            DiffusionUnmasking.Entropy => (float)(weighted / sum - Math.Log(sum)),
+            TextDiffusionUnmasking.Entropy => (float)(weighted / sum - Math.Log(sum)),
             _ => (float)(1.0 / sum),
         };
         return (best, confidence);

@@ -45,7 +45,7 @@ internal static class SsePump
     /// <summary>Usage and time to first token of a streamed chat run, for the request's usage report.</summary>
     private static void Track(SharplightRequestFeature feature, ChatEvent chat)
     {
-        if (chat.Content is not null || chat.Reasoning is not null || chat.ToolCall is not null)
+        if (chat.Text is not null || chat.Reasoning is not null || chat.ToolCall is not null)
         {
             feature.MarkFirstToken();
         }

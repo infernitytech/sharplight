@@ -27,7 +27,7 @@ public sealed class ModelServiceOptions
     /// </summary>
     public Func<VideoData, Vision.VideoInput>? VideoDecoder { get; set; }
     /// <summary>
-    /// Default of <see cref="ChatRequest.ResponseFormatHint"/>: requests with a JSON response format append its instruction
+    /// Default of <see cref="Structured.OutputFormat.AddsPromptHint"/>: requests with a JSON response format append its instruction
     /// (<see cref="Structured.OutputFormat.PromptHint"/>) to the system prompt (default true; the grammar enforces the format either way).
     /// </summary>
     public bool ResponseFormatHint { get; set; } = true;
