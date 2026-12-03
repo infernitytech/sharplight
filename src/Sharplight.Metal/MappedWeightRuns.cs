@@ -22,18 +22,29 @@ internal static class MappedWeightRuns
     /// </summary>
     internal const long MinRunBytes = 1 << 20;
 
+    /// <summary>
+    /// Alignment a weight's first byte needs to be read in place (#1344): the kernels bind it at its offset in the wrapped range and load
+    /// with vector reads of up to 16 bytes (<c>uint4</c>, <c>float4</c>), which Metal requires to be aligned to their size. GGUF aligns
+    /// tensors to 32 bytes; safetensors does not align them at all (a 2-byte bf16 scalar shifts every tensor behind it), and a misaligned
+    /// weight read in place gave wrong values without any error. Such weights are copied into their own buffer instead.
+    /// </summary>
+    internal const int InPlaceAlignment = 16;
+
     /// <summary>A weight's bytes in its mapped file, when Metal may use them in place.</summary>
     /// <param name="Pointer">The weight's first byte.</param>
     /// <param name="MappingBase">The mapping's first byte.</param>
     /// <param name="MappingLength">The mapping's size.</param>
     internal readonly record struct InPlaceWeight(nint Pointer, nint MappingBase, long MappingLength);
 
-    /// <summary>The mapped bytes of <paramref name="b"/> when its kernels read it as stored, else null.</summary>
+    /// <summary>
+    /// The mapped bytes of <paramref name="b"/> when its kernels read it as stored and its first byte is aligned to
+    /// <see cref="InPlaceAlignment"/>, else null.
+    /// </summary>
     internal static InPlaceWeight? InPlace(BufferDecl b)
     {
         if (!DiagnosticSwitches.NoCopyWeights || b.Kind != BufferKind.Weight || b.Repack != WeightRepack.None || b.InitialData is not null
             || b.Weight is not { } w || w.ByteSize != b.Bytes || w.Source?.TryGetPointer() is not { } pointer || pointer == 0
-            || !w.Source.TryGetMapping(out nint mappingBase, out long mappingLength))
+            || pointer % InPlaceAlignment != 0 || !w.Source.TryGetMapping(out nint mappingBase, out long mappingLength))
         {
             return null;
         }

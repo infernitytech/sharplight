@@ -23447,11 +23447,13 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "depth map 5.4e-4 (CPU)",
+        "summary": "depth map 5.4e-4 (CPU, Vulkan and CUDA on an RTX 4090)",
         "providers": [
-          "CPU"
+          "CPU",
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-02",
+        "date": "2026-12-03",
         "tests": []
       },
       "notes": "BiT ResNet stem \u002B ViT-B/16; fixed 384 px canvas; relative inverse depth; safetensors from the Hub conversion bot (refs/pr/8)",
@@ -23519,11 +23521,13 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "depth map 3.9e-4 (CPU)",
+        "summary": "depth map 3.9e-4 (CPU, Vulkan and CUDA on an RTX 4090)",
         "providers": [
-          "CPU"
+          "CPU",
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-02",
+        "date": "2026-12-03",
         "tests": []
       },
       "notes": "BEiT-L/16 backbone with relative position bias; fixed 384 px canvas; relative inverse depth",
@@ -23813,11 +23817,13 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "depth map 6.5e-5 (CPU)",
+        "summary": "depth map 6.5e-5 (CPU, Vulkan and CUDA on an RTX 4090)",
         "providers": [
-          "CPU"
+          "CPU",
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-02",
+        "date": "2026-12-03",
         "tests": []
       },
       "notes": "metric indoor depth (NYUv2); run on a fixed 518 px square (transformers pads the unresized image); safetensors from the Hub conversion bot (refs/pr/2)",
@@ -23885,11 +23891,13 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "depth map 1.0e-4 (CPU)",
+        "summary": "depth map 1.0e-4 (CPU, Vulkan and CUDA on an RTX 4090)",
         "providers": [
-          "CPU"
+          "CPU",
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-02",
+        "date": "2026-12-03",
         "tests": []
       },
       "notes": "metric outdoor depth (KITTI); run on a fixed 518 px square (transformers pads the unresized image)",

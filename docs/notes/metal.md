@@ -190,13 +190,18 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   Loads warn about such files (#938, `ModelFileFragmentation`: background extent count, log line prefix `ModelFileFragmentation.WarningPrefix`,
   which hosting / Studio route to their loggers as warnings; P/Invokes of variadic C functions on Apple arm64 must put the variadic arguments on the stack).
   Metal wraps only the runs of weights its kernels read in place (#940, `MappedWeightRuns`, docs/macos.md "Weights held once"): a wrapped
-  range is wired while resident, so wrapping whole files held every repacked (Q8_0) weight twice. Speech memory bound: `SpeechMemoryTests`
+  range is wired while resident, so wrapping whole files held every repacked (Q8_0) weight twice. Only weights whose first byte is 16-byte aligned are read in place
+  (#1344, `MappedWeightRuns.InPlaceAlignment`): kernels bind a weight at its offset in the wrapped range and use 16-byte vector loads, and
+  safetensors aligns nothing (a 2-byte bf16 scalar shifts every tensor behind it) — misaligned weights read in place gave silently wrong
+  products (unsloth/gemma-4-E4B-it-NVFP4: garbage on Metal, correct on CPU). Such weights are copied. Suspect this first when a safetensors
+  checkpoint is wrong on Metal only and `SHARPLIGHT_MTL_NO_COPY=0` fixes it. Speech memory bound: `SpeechMemoryTests`
   (`SHARPLIGHT_TEST_PROVIDER=metal`, transcribe.cpp's Q8_0 GGUFs in `~/models/speech-gguf` on the Mac mini); measure with
   `GetMemoryInfo().Usage` (`currentAllocatedSize`), not `phys_footprint`, which leaves out wired file pages.
   Studio (#946) badges such library models and offers *Defragment (copy)* (`IModelMaintenance.DefragmentAsync`): never `File.Copy` for it, .NET clones on APFS
   and the clone keeps every extent; tests fake the measurement through `IFragmentationProbe`.
 - Single decode rows on Metal follow the GPU family (#1051, benchmarks §332): `MetalMatvecTuning` (Sharplight.Metal) → `LoweringOptions.Matvec` (`MatvecTuning`,
-  internal); Apple10 = Q4_0 half-block steps + `matvec_sk` 8 SIMD-groups from K = 2048, Apple7 = `matvec_nr` (llama.cpp's mul_mv layout)
+  internal); Apple10 = Q4_0 half-block steps + NVFP4 sub-block steps (#1311, `MV_FP4_SUB`, §396: a lane decodes a whole 16-value sub-block,
+  codes through half bits; byte-wise `load8_nvfp4` ran the dual gate / up at 2/3 of Q4_K's bandwidth) + `matvec_sk` 8 SIMD-groups from K = 2048, Apple7 = `matvec_nr` (llama.cpp's mul_mv layout)
   for every format (#1104, §332.1, measured on a customer's M1 Pro), Apple8-9 the old layout until measured.
   Every split-K matvec of a compile must take the same step macros (`AddMatvecTuningMacros`: single rows, buckets, multi, fused bias) or
   row invariance breaks. Where `matvec_nr` serves a format (`RowsPerSubgroupBucket`), it serves the single rows and the row-invariant buckets

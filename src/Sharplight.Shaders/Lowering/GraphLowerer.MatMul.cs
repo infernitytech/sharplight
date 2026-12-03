@@ -289,7 +289,8 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// Adds the device's split-K step and experiment macros (<see cref="MatvecTuning.Q4HalfSteps"/>, <see cref="MatvecTuning.ExtraMacros"/>) to a
+    /// Adds the device's split-K step and experiment macros (<see cref="MatvecTuning.Q4HalfSteps"/>, <see cref="MatvecTuning.Fp4SubBlockSteps"/>,
+    /// <see cref="MatvecTuning.ExtraMacros"/>) to a
     /// single-row matvec's: every split-K matvec of a compile takes them (single rows, row-invariant buckets, the multi-output and fused-bias
     /// launches), so a row's sum stays the same in all of them.
     /// </summary>
@@ -298,6 +299,11 @@ internal sealed partial class GraphLowerer
         if (_opt.Matvec.Q4HalfSteps)
         {
             macros["MV_Q4_HALF"] = "1";
+        }
+
+        if (_opt.Matvec.Fp4SubBlockSteps)
+        {
+            macros["MV_FP4_SUB"] = "1";
         }
 
         foreach (var (name, value) in _opt.Matvec.ExtraMacros)

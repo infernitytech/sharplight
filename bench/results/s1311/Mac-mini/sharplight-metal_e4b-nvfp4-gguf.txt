@@ -1,0 +1,9 @@
+# 54d44a58b /Users/m1/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/../samples/Sharplight.Cli/bin/Release/net11.0/sharplight --provider metal --batch 2048 
+[N=512] # loadavg: { 12.93 4.46 3.45 }
+[N=512] prefill 512 tok: best 192 ms = 2667.9 tok/s | decode: best 45.44, median 45.17, mean 45.13 tok/s | GPU ms/step: best 21.76, median 21.86, wall best 22.01 | prefill median of 5: 192.0 ms = 2666.7 tok/s | per run: prefill 2665.5 ± 2.7 tok/s of 5, decode 45.13 ± 0.10 tok/s of 3 (45.22, 45.03, 45.15)
+[N=4096] # loadavg: { 11.01 4.33 3.41 }
+[N=4096] prefill 4096 tok: best 1566 ms = 2615.8 tok/s | decode: best 43.94, median 43.69, mean 43.62 tok/s | GPU ms/step: best 22.56, median 22.60, wall best 22.76 | prefill median of 5: 1568.9 ms = 2610.7 tok/s | per run: prefill 2611.4 ± 3.2 tok/s of 5, decode 43.62 ± 0.13 tok/s of 3 (43.47, 43.69, 43.70)
+[N=16384] # loadavg: { 8.20 4.11 3.36 }
+[N=16384] prefill 16384 tok: best 7529 ms = 2176.1 tok/s | decode: best 39.32, median 37.85, mean 37.66 tok/s | GPU ms/step: best 25.16, median 26.10, wall best 25.43 | prefill median of 5: 7756.1 ms = 2112.4 tok/s | per run: prefill 2123.9 ± 34.9 tok/s of 5, decode 37.70 ± 1.52 tok/s of 3 (39.15, 36.12, 37.83)
+[N=32768] # loadavg: { 3.21 3.42 3.15 }
+[N=32768] prefill 32768 tok: best 18767 ms = 1746.1 tok/s | decode: best 34.89, median 34.65, mean 34.59 tok/s | GPU ms/step: best 28.44, median 28.62, wall best 28.66 | prefill median of 5: 18922.5 ms = 1731.7 tok/s | per run: prefill 1731.9 ± 12.0 tok/s of 5, decode 34.59 ± 0.07 tok/s of 3 (34.62, 34.65, 34.51)

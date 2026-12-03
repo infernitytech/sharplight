@@ -36492,7 +36492,7 @@ the same two-part model with a different prompt step size (a different reduction
   spread over two step sizes (5.5332 / 5.5295) brackets the two-part values (5.5305 / 5.5311).
 * For scale: `MatrixPrecision.Reduced` (16-bit products, bf16 recurrent state) on the 0.8B gives KL 3.4e-5 growing over the context
   (1.2e-5 → 5.8e-5 per quarter), top-1 99.65 %, PPL 15.9483 — the bf16 state, not the operand parts, is what accumulates.
-* The Qwen3.8-27B-FP8 (Blackwell, vLLM reference) re-measure with the new default is §396 (#1238): no quality cost there either.
+* The Qwen3.8-27B-FP8 (Blackwell, vLLM reference) re-measure with the new default is §397 (#1238): no quality cost there either.
 
 **Decision.** The parts follow the projection, not the model (`GraphLowerer.DeltaChunkParts` / `DeltaRuleFromRoundedWeights`): one f16 part
 when the rule's value input comes (through views, the causal conv1d and activations) from a `MatMul` / `MatMulId` on non-f32 weights
@@ -39117,7 +39117,7 @@ Checkpoints: `q8_0`: unsloth/gemma-4-E4B-it-GGUF / gemma-4-E4B-it-Q8_0.gguf; `fp
 | Metal | llama.cpp | nvfp4-gguf | 2,391 ± 6 | 2,022 ± 17 | 1,812 ± 5 | 1,457 ± 10 | 44.1 ± 0.0 | 42.1 ± 0.4 | 37.7 ± 0.0 | 32.7 ± 0.0 |  |
 | Metal | vLLM | mlx-nvfp4 | 2,697 | 2,917 | 2,235 | 1,691 | 42.2 | 39.5 | 27.9 | 20.1 |  |
 
-Checkpoints: `nvfp4`: unsloth/gemma-4-E4B-it-NVFP4; `nvfp4-gguf`: local/gemma-4-E4B-it-NVFP4-GGUF-b12948 / gemma-4-E4B-it-NVFP4.gguf; `mlx-nvfp4`: mlx-community/gemma-4-e4b-it-nvfp4
+Checkpoints: `nvfp4`: unsloth/gemma-4-E4B-it-NVFP4; `nvfp4-gguf`: FreedomAISVR/Gemma-4-E4B-it-NVFP4-GGUF / gemma-4-E4B-it-NVFP4.gguf (Mac-mini); local/gemma-4-E4B-it-NVFP4-GGUF-b12948 / gemma-4-E4B-it-NVFP4.gguf (fedora-blackwell) (different files per host); `mlx-nvfp4`: mlx-community/gemma-4-e4b-it-nvfp4
 
 ### 392.7 Conclusions
 
@@ -39138,6 +39138,66 @@ Checkpoints: `nvfp4`: unsloth/gemma-4-E4B-it-NVFP4; `nvfp4-gguf`: local/gemma-4-
   decode are unaffected.
 * **Loading.** Every engine loaded every checkpoint it is meant to run; the only gaps are the vLLM Vulkan cells (`n/a`, no Vulkan
   backend). The NVFP4 GGUF rows needed the replacement files described above.
+
+### 392.8 Merged matrix and summary (#1295)
+
+Issue #1295 merges both hosts (`bench/results/s1292/fedora-blackwell/` from #1293, `bench/results/s1292/Mac-mini/` from #1294; §378 has the
+Metal setup) into one report: artifact **`reports/s1292-benchmark-matrix`** (`matrix.html`, `matrix.md`, `matrix.csv`). The tables
+§392.1-§392.6 above are its per-family tables. `table.py --summary` (new) puts a summary on top. For each model, family and backend, it shows
+Sharplight's fastest checkpoint of the family against the fastest reference engine on that backend: llama.cpp or vLLM, on any checkpoint of
+the family (GGUF, safetensors or MLX). A cell names the faster reference. So 8-bit on CUDA compares Sharplight FP8 with the faster of
+vLLM FP8 and llama.cpp Q8_0, which answers "what is fastest at this bit width". The tables above keep the same-file ratios.
+
+```bash
+python3 bench/s1292/table.py bench/results/s1292 --summary --note "..." --md matrix.md --html matrix.html --csv matrix.csv
+```
+
+Every requested cell is present: a number, or a status with its reason. vLLM Vulkan is `n/a` (no Vulkan backend). Sharplight Metal E4B
+FP8-dynamic is `partial` (16K / 32K don't fit in 16 GB) and vllm-metal MLX 8-bit is `partial` (no 32K KV cache). Qwen3.8-27B was not run on
+the 16 GB Mac mini (#1279). The E4B `nvfp4-gguf` row is two different files. CUDA / Vulkan use unsloth's checkpoint, converted for llama.cpp
+b12948. Metal uses FreedomAISVR's old-layout file, which b12774 still reads.
+
+**Sharplight / best reference** (tok/s ratio, >1 = Sharplight faster):
+
+| model | family | backend | pp 512 | pp 4K | pp 16K | pp 32K | tg 512 | tg 4K | tg 16K | tg 32K |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Qwen3.8-27B | 4-bit | CUDA | 0.92× vLLM | 0.92× vLLM | 0.93× vLLM | 0.93× vLLM | 1.08× vLLM | 1.07× vLLM | 1.08× vLLM | 1.04× vLLM |
+| | 4-bit | Vulkan | 1.19× llama.cpp | 1.14× llama.cpp | 1.10× llama.cpp | 1.06× llama.cpp | 1.14× llama.cpp | 1.14× llama.cpp | 1.13× llama.cpp | 1.13× llama.cpp |
+| | 8-bit | CUDA | 1.08× vLLM | 1.02× vLLM | 1.03× vLLM | 1.03× vLLM | 1.05× llama.cpp | 1.04× llama.cpp | 1.03× llama.cpp | 1.03× llama.cpp |
+| | 8-bit | Vulkan | 1.55× llama.cpp | 1.47× llama.cpp | 1.38× llama.cpp | 1.32× llama.cpp | 1.12× llama.cpp | 1.12× llama.cpp | 1.11× llama.cpp | 1.11× llama.cpp |
+| | NVFP4 | CUDA | 1.00× vLLM | 0.92× vLLM | 0.93× vLLM | 0.95× vLLM | 1.03× llama.cpp | 1.01× llama.cpp | 1.00× llama.cpp | 0.99× llama.cpp |
+| | NVFP4 | Vulkan | 1.29× llama.cpp | 1.26× llama.cpp | 1.11× llama.cpp | 1.08× llama.cpp | 1.45× llama.cpp | 1.44× llama.cpp | 1.43× llama.cpp | 1.42× llama.cpp |
+| Gemma 4 E4B | 4-bit | CUDA | 1.38× vLLM | 1.45× llama.cpp | 1.40× llama.cpp | 1.40× llama.cpp | 1.22× llama.cpp | 1.21× llama.cpp | 1.21× llama.cpp | 1.20× llama.cpp |
+| | 4-bit | Vulkan | 1.36× llama.cpp | 1.45× llama.cpp | 1.38× llama.cpp | 1.40× llama.cpp | 1.20× llama.cpp | 1.20× llama.cpp | 1.14× llama.cpp | 1.14× llama.cpp |
+| | 4-bit | Metal * | 0.57× vLLM | 0.46× vLLM | 0.49× vLLM | 0.55× vLLM | 1.00× llama.cpp | 1.01× llama.cpp | 1.01× llama.cpp | 1.00× llama.cpp |
+| | 8-bit | CUDA | 1.39× vLLM | 1.75× vLLM | 2.00× llama.cpp | 1.90× llama.cpp | 1.17× llama.cpp | 1.16× llama.cpp | 1.16× llama.cpp | 1.15× llama.cpp |
+| | 8-bit | Vulkan | 1.59× llama.cpp | 1.73× llama.cpp | 1.61× llama.cpp | 1.60× llama.cpp | 1.12× llama.cpp | 1.13× llama.cpp | 1.08× llama.cpp | 1.08× llama.cpp |
+| | 8-bit | Metal * | 0.55× vLLM | 0.45× vLLM | 0.47× vLLM | 0.60× llama.cpp | 1.02× llama.cpp | 1.03× llama.cpp | 1.03× llama.cpp | 1.07× llama.cpp |
+| | NVFP4 | CUDA | 1.30× vLLM | 1.39× vLLM | 1.45× vLLM | 1.51× vLLM | 1.16× llama.cpp | 1.16× llama.cpp | 1.16× llama.cpp | 1.12× llama.cpp |
+| | NVFP4 | Vulkan | 1.42× llama.cpp | 1.42× llama.cpp | 1.35× llama.cpp | 1.37× llama.cpp | 1.28× llama.cpp | 1.28× llama.cpp | 1.21× llama.cpp | 1.21× llama.cpp |
+| | NVFP4 | Metal * | 0.46× vLLM | 0.38× vLLM | 0.42× vLLM | 0.48× vLLM | 0.73× llama.cpp | 0.75× llama.cpp | 0.77× llama.cpp | 0.79× llama.cpp |
+
+\* Stale: the Sharplight Metal rows were measured at b5883fa25-28a57fd67, before #1310 (§381) and #1317 (§385). Those two changes raised
+E4B Metal prefill about 2.2x: Q4_K_M 1,240 → 2,759 tok/s at 512 tokens, 1.17-1.39x llama.cpp in §385's own runs. With §385's Q4_K_M
+numbers the 4-bit prefill cells would read about 1.1x vllm-metal (2,759 vs 2,465 tok/s at 512, 1,743 vs 1,610 at 32K). Re-run: **#1342**. Decode is not affected.
+
+**Conclusions.**
+
+* **CUDA (RTX PRO 6000).** Sharplight is the fastest engine in 40 of 48 summary cells. Gemma 4 E4B: prefill 1.30-2.00x, decode 1.12-1.22x
+  the best reference at every bit width. Qwen3.8-27B 8-bit: at or above the best reference everywhere. Its two gaps are 4-bit prefill (0.92-0.93x vLLM's Marlin
+  W4A16; Sharplight's Q4_K_M at 3.5-4.0K tok/s is its fastest 4-bit prompt path, **#1330**) and NVFP4 prefill from 4K (0.92-0.95x vLLM;
+  **#1329**). NVFP4 decode is at parity with llama.cpp (0.99-1.03x).
+* **Vulkan (RTX PRO 6000).** Sharplight leads llama.cpp Vulkan in every cell (prefill 1.06-1.73x, decode 1.08-1.45x). The 8-bit and NVFP4
+  leads include Sharplight's safetensors paths (FP8 on Vulkan has no equivalent in either reference). The Qwen GGUF lead shrinks with
+  context (Q4_K_M 1.07x → 0.99x same-file, **#1332**). The NVFP4 safetensors row with an FP8 KV cache collapses with context, fixed since by
+  **#1325** (§387; re-measure **#1343**).
+* **Metal (Mac mini M6).** Decode is at llama.cpp parity on Q4_K_M / Q8_0 (1.00-1.07x) and well ahead of vllm-metal from 16K up. NVFP4 decode
+  is 0.73-0.79x (**#1311**). The safetensors formats decode below their GGUF counterparts at equal bits (**#1314**). Prefill in this
+  table is stale (above), the GGUF prompt GEMMs were **#1310**.
+
+**Issues filed for Sharplight gaps:** #1310 (Metal prompt GEMMs, done), #1311 (Metal NVFP4 matvecs), #1314 (Metal safetensors W4A16 / FP8),
+#1317 (Gemma 4 KV-shared row pruning, done), #1325 (Vulkan FP8-KV prompt attention, done), #1329 (Qwen NVFP4 CUDA prefill / PPL, §393),
+#1330 (CUDA W4A16 prompt GEMMs), #1332 (Vulkan Qwen prefill vs context); re-measures #1342 (Metal) and #1343 (Vulkan NVFP4).
 
 ## 393. Qwen3.8-27B-NVFP4 quality and prefill against vLLM on the RTX PRO 6000 (#1329, #1293 finding, after §364 / §367 / §386): the bf16 planes cost nothing measurable — the 4-sequence PPL moves ±1 % with any rounding change; over the whole wikitext-2 test Sharplight is +0.57 ± 0.20 % above vLLM's PPL, which the block-scaled FP8 MMA's power-of-two weight requantization explains; prefill 0.91-0.94x vLLM is the FP4 and FP8 GEMMs at the 300 W cap (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
 
@@ -39421,7 +39481,64 @@ VLLM_ARGS="--gpu-util 0.6" bench/s234_gate.sh gap gap_27b
 VLLM_SERVE_ARGS="--gpu-memory-utilization 0.6" CONCS="16 64" bench/s234_gate.sh serve serve_27b
 python3 bench/s42_summarize.py bench/results/s1219/gap_27b qwen38-27b-fp8:vllm:fp8; python3 bench/s1021_summarize.py bench/results/s1219/serve_27b
 
-## 396. One-part chunked delta rule on Qwen3.8-27B-FP8 (#1238, Blackwell re-measure of §356 / #1228): no quality cost — wikitext-2 over 8,192-token contexts PPL 6.1165 (two parts) → 6.1083 (one part), vLLM 6.1089 on the same tokens, KL between the two 4.8e-3 against 4.4e-3 for a reduction-order change alone; `delta_chunk_rows` + `_prep` 18.6 → 9.7 ms and the 2,048-row step −8.6 ms (~3 %); prefill 1.04 / 0.99 / 0.94x → 1.09 / 1.03 / 0.98x of vLLM 0.33 at 512 / 2,048 / 8,192 tokens (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
+## 396. NVFP4 decode matvecs on Metal (#1311, #1294 finding): a lane decodes one whole 16-value sub-block — Gemma 4 E4B NVFP4 GGUF fused gate / up 327 → 199 µs per layer (Q4_K: 221-227), decode 0.73-0.79x → 1.00-1.06x llama.cpp b12774 at depths 512-32K (Apple M6, Metal) (2026-12-03)
+
+On Metal every format's single decode rows run the f32 split-K matvec `matvec_sk` (`IntDotMinRows`, #816). For NVFP4 its 8-weight steps
+went through `load8_nvfp4`: eight byte loads, `fp4_value` (selects) per code and a UE4M3 scale decode per 8 weights, with lanes 2j and
+2j + 1 loading the same 8 code bytes and scale (low and high nibbles). The M6 read NVFP4 at about 90 GB/s there, Q4_K (same 4.5 bits per
+weight) at 133. The step is now one 16-value sub-block per lane (`MV_FP4_SUB`, matmul.slang `load_step` / `step_x` / `mv_fp4_word`,
+`MV_STEP_GROUPS` 2 as for Q4_0's half blocks): one scale decode, two aligned 32-bit code loads, and each code's 3 magnitude bits and sign
+put into half bits (value · 2^-14, subnormals included; bytes 0 / 2 and 1 / 3 of a word are one `half2` each without moving bytes). The
+half value is exact in f32, so every weight equals `load8`'s (`fp4_value(code) · d`, one rounding). Only the order of the sums changes, and
+every split-K matvec of a compile takes the step (`AddMatvecTuningMacros`: single rows, row-invariant buckets, `matvec_sk_multi`, fused
+bias, the dual gate / up). It covers NVFP4, NVFP4_GS and their planar forms. Apple GPU family 10 has it by default
+(`MatvecTuning.Fp4SubBlockSteps`, `MetalMatvecTuning`); `SHARPLIGHT_MTL_MV_FP4_SUB=0|1` switches it.
+
+**Per kernel** (`SHARPLIGHT_MTL_PROFILE=1`, FreedomAISVR/Gemma-4-E4B-it-NVFP4-GGUF `gemma-4-E4B-it-NVFP4.gguf`, `--bench 512 --ctx 640`,
+64 decode steps, min per launch):
+
+| kernel | 8-weight steps | sub-block steps | Q4_K_M file (#1294) |
+|---|---:|---:|---:|
+| matmul2 [2560→10240]x2 nvfp4 fused[GeluTanh,Mul] (x42) | 327 µs | **199 µs** | 221-227 µs |
+| matmul multi [2560→2048+512+512] nvfp4 (x20 per step) | 53.9 µs | **31.7 µs** | 38 µs |
+| matmul multi [2560→4096+1024+1024] nvfp4 (x4 per step) | 102.8 µs | **61.5 µs** | 70 µs |
+| decode GPU sum, 64 steps | 1,990 ms | **1,416 ms** | — |
+
+The q6_k logits (3.65 ms per step, ~151 GB/s) are unchanged. 4 SIMD-groups per row instead of 8 (at K = 2560 a row has 160 sub-block
+steps, so 96 of the 256 lanes idle) were slower: 44.4 against 45.2 tok/s (`SHARPLIGHT_MTL_MV_SK_SG=4`, two interleaved rounds).
+
+**Context matrix** (#1292 protocol, `bench/s1251_matrix.sh`, `--batch 2048`, tgN = 64 decode steps at depth N, mean of 3 decode runs;
+before = `SHARPLIGHT_MTL_MV_FP4_SUB=0`; llama.cpp b12774 Metal `llama-bench`, same file, same session; results in `bench/results/s1311/Mac-mini`):
+
+| tok/s | tg512 | tg4K | tg16K | tg32K |
+|---|---:|---:|---:|---:|
+| Sharplight Metal, before | 32.2 | 31.5 | 29.0 | 25.9 |
+| Sharplight Metal, after | **45.1** | **43.6** | **37.7** | **34.6** |
+| llama.cpp b12774 Metal | 44.0 | 42.0 | 37.6 | 32.6 |
+| after / llama.cpp | 1.03x | 1.04x | 1.00x | 1.06x |
+
+The tg16K point ran with other agents' builds starting (load 8; its runs gave 39.3 best, 37.9 median). Prefill does not use the matvec
+and is unchanged (pp512 2,611 / 2,668, pp32K 1,756 / 1,746 tok/s). Greedy output (chat prompt, 100 tokens) is token for token the same
+with and without the change.
+
+**Safetensors.** unsloth/gemma-4-E4B-it-NVFP4 loads on Metal as a mix: NVFP4_GS (the gate / up of some layers, now 220 µs on the same
+kernel; NVFP4_GS is 5 bits per weight), `f8e4m3_b128r` for q / k / v and most gate / up (363 µs), and bf16 logits (8.9 ms of a ~33 ms
+step). Decode 26.0 → 30.4 tok/s; the rest is the FP8 and bf16 matrices (#1314). Its output on Metal is wrong with and without this change
+(prompt logits: top-1 " designed" 6.2 against CPU's " Paris" 28.0), filed as #1344.
+
+Tests on the M6 (`SHARPLIGHT_TEST_PROVIDER=metal`): RowInvarianceTests with nvfp4 / nvfp4_gs cases (single, dual, shared-input, bias),
+MatMulTests (nvfp4 / nvfp4_gs IntDotExactActivations at T = 1, K = 1024: the new step against the CPU), MatvecStepKernelCodeTests (the
+NVFP4 forms compile for SPIR-V, CUDA C++ and Metal), MetalCodeTests.
+
+Commands:
+```
+M=~/models/s1292/Gemma-4-E4B-it-NVFP4-GGUF/gemma-4-E4B-it-NVFP4.gguf
+SHARPLIGHT_MTL_PROFILE=1 [SHARPLIGHT_MTL_MV_FP4_SUB=0] sharplight $M --provider metal --bench 512 --ctx 640
+OUT_DIR=bench/results/s1311/Mac-mini SHARPLIGHT_MTL_MV_FP4_SUB=0 bench/s1251_matrix.sh sharplight-metal e4b-nvfp4-gguf-before $M
+OUT_DIR=bench/results/s1311/Mac-mini bench/s1251_matrix.sh sharplight-metal e4b-nvfp4-gguf $M
+OUT_DIR=bench/results/s1311/Mac-mini LLAMA_DIR=~/src/llama.cpp-b12774/build/bin LLAMA_BUILD=b12774 bench/s1251_matrix.sh llama-metal e4b-nvfp4-gguf $M
+
+## 397. One-part chunked delta rule on Qwen3.8-27B-FP8 (#1238, Blackwell re-measure of §356 / #1228): no quality cost — wikitext-2 over 8,192-token contexts PPL 6.1165 (two parts) → 6.1083 (one part), vLLM 6.1089 on the same tokens, KL between the two 4.8e-3 against 4.4e-3 for a reduction-order change alone; `delta_chunk_rows` + `_prep` 18.6 → 9.7 ms and the 2,048-row step −8.6 ms (~3 %); prefill 1.04 / 0.99 / 0.94x → 1.09 / 1.03 / 0.98x of vLLM 0.33 at 512 / 2,048 / 8,192 tokens (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
 
 §356 (#1228) made the chunked gated delta rule take one f16 product per step instead of the hi / lo split when its values come from a projection
 on non-f32 weights (`GraphLowerer.DeltaChunkParts`), measured on the RTX 4090 with Qwen3.5-0.8B bf16 and Qwen3.6-35B-A3B Q4_K_M. The 27B FP8
@@ -39429,7 +39546,7 @@ model does not fit there. This is the re-measure on fedora-blackwell, main at `0
 CLI, `SHARPLIGHT_DELTA_CHUNK_PARTS=2` (`--toggle DELTA_CHUNK_PARTS=2`) for the old form. Raw data: [`bench/results/s1238/`](../bench/results/s1238)
 (`ppl/`, `prof/`, `gap_27b/`, `gap_27b_parts2/`).
 
-### 396.1 Quality
+### 397.1 Quality
 
 PplBench, wikitext-2 test (`Salesforce/wikitext` `wikitext-2-raw-v1`, the test split's rows joined), 8 contexts of 8,192 tokens (65,528
 predictions), prompt path, `Strict`; logits of the first context compared with `bench/results/s1228/cmp.py` (KL(first ‖ second) over its 8,192 rows,
@@ -39457,7 +39574,7 @@ Two parts at 1,024-row steps: 6.1165, one part at 1,024: 6.1083 (both bit-identi
 * **Perplexity:** the four Sharplight arms span 6.1083-6.1218 and bracket vLLM's 6.1089; every paired shift is within ~1 standard error. One
   part is not worse than two (−0.13 % here, +0.22 % with the old norm layout). §356's decision stands; the rule needs no revisit.
 
-### 396.2 Prompt step and prefill
+### 397.2 Prompt step and prefill
 
 `bench/results/s1238/prof.sh`: BatchBench `--batch 2048 --mixed 0+256x8 --profile 0` (`--slots 64 --ctx 512 --reps 10`), the default against two
 parts, four rounds default → two parts and two reversed. Kernel rows per step (profile totals over 10 steps / 10; ≤ 0.07 ms across rounds),
@@ -39493,7 +39610,7 @@ with `SHARPLIGHT_DELTA_CHUNK_PARTS=2` in the environment, Sharplight only, same 
 One part is worth +4 % prefill at every length; it is what takes the 27B past vLLM at 2,048 tokens. Decode is unaffected (the recurrent
 single-token rule has no parts).
 
-### 396.3 Reproduce
+### 397.3 Reproduce
 
 ```bash
 dotnet build bench/PplBench -c Release && dotnet build bench/BatchBench -c Release && dotnet build samples/Sharplight.Cli -c Release

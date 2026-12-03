@@ -208,7 +208,8 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
         // file's [2, rows, hidden]), a split-halves 2-D rope (base 100), 3×3 average pooling scaled by √hidden, standardization (v.std_bias /
         // v.std_scale; E2B / E4B have none), then a weightless RMS norm and mm.input_projection. E2B / E4B's linears carry clamp bounds
         // (v.blk.N.<linear>.{input,output}_{min,max}, Gemma 3n's clippable linears), applied around each product. The processor feeds 2·pixel − 1 (mean and std 0.5 here), resizes to the
-        // largest image within 280 tokens (280·3²·16² pixels) and frames the rows with <|image> / <image|>.
+        // largest image within 280 tokens (280·3²·16² pixels) and frames the rows with <|image> / <image|>. E2B / E4B files carry the gemma4a audio
+        // conformer too (#1337, AudioKeys).
         ["gemma4v"] = new("decoder", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 280L * 9 * 256, RopeBase: 100f, NormType: "rms", AxialPositions: true,
             Names: new Dictionary<string, string>(StringComparer.Ordinal)
             {
@@ -785,15 +786,31 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
     /// recording as <c>&lt;|audio&gt;</c> rows <c>&lt;audio|&gt;</c> (mtmd's <c>aud_beg</c> / <c>aud_end</c>) where the template wrote <c>&lt;|audio|&gt;</c>
     /// (transformers' Gemma 4 processor: one <c>&lt;|audio|&gt;</c> per row); the rows stay causal (<c>mtmd_decode_use_non_causal</c> is false for audio).
     /// </summary>
+    /// <remarks>
+    /// Gemma 4 E2B / E4B's <c>gemma4a</c> (llama.cpp's <c>mtmd_graph_gemma4a</c>, #1337) is the <c>gemma4-conformer</c> tower: <c>clip.audio.block_count</c>
+    /// conformer blocks of <c>clip.audio.embedding_length</c> with <c>clip.audio.attention.head_count</c> heads over <c>clip.audio.num_mel_bins</c> log-mel
+    /// bins; its norms use eps 1e-6 whatever <c>clip.audio.attention.layer_norm_epsilon</c> says (llama.cpp: a converter mistake). Same prompt frame.
+    /// </remarks>
     private static void AudioKeys(GgufMetadataView g, string a, Dictionary<string, object> md)
     {
-        if (g.Raw("audio.projector_type") is not "gemma4ua" || g.Tensor("mm.a.input_projection.weight") is not { } projection)
+        if (IsGemma4Conformer(g))
+        {
+            md[a + "tower"] = "gemma4-conformer";
+            md[a + "layer_count"] = (int)g.Int("audio.block_count");
+            md[a + "hidden_size"] = (int)g.Int("audio.embedding_length");
+            md[a + "head_count"] = (int)g.Int("audio.attention.head_count");
+            md[a + "mel_bins"] = (int)g.Int("audio.num_mel_bins");
+        }
+        else if (g.Raw("audio.projector_type") is "gemma4ua" && g.Tensor("mm.a.input_projection.weight") is { } projection)
+        {
+            md[a + "tower"] = "waveform-frames";
+            md[a + "hidden_size"] = (int)projection.Shape[1].Fixed;
+        }
+        else
         {
             return;
         }
 
-        md[a + "tower"] = "waveform-frames";
-        md[a + "hidden_size"] = (int)projection.Shape[1].Fixed;
         md[a + "norm_eps"] = 1e-6f;
         md[a + "sample_rate"] = 16000;
         md[a + "chat.begin_token"] = "<|audio>";
@@ -872,14 +889,87 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
 
     /// <inheritdoc/>
     /// <remarks>
-    /// The audio half of a vision mmproj whose audio projector is not read (<see cref="AudioKeys"/> reads only <c>gemma4ua</c>): the
-    /// <c>a.*</c> and <c>mm.a.*</c> tensors of e.g. Gemma 4 E2B / E4B's <c>gemma4a</c> conformer are left out, so the file serves images
-    /// (#1335; the conformer is #1337).
+    /// The audio half of a vision mmproj whose audio projector is not read (<see cref="AudioKeys"/> reads <c>gemma4ua</c> and <c>gemma4a</c>): its
+    /// <c>a.*</c> and <c>mm.a.*</c> tensors are left out, so the file serves images (#1335).
     /// </remarks>
     public bool IgnoresTensor(string ggufName, GgufMetadataView gguf)
         => (ggufName.StartsWith("a.", StringComparison.Ordinal) || ggufName.StartsWith("mm.a.", StringComparison.Ordinal))
-            && gguf.Raw("audio.projector_type") is string audio && audio != "gemma4ua"
+            && gguf.Raw("audio.projector_type") is string audio && audio is not ("gemma4ua" or "gemma4a")
             && (gguf.Raw("projector_type") ?? gguf.Raw("vision.projector_type")) is string;
+
+    /// <summary>Whether the file's audio half is Gemma 4 E2B / E4B's conformer (<c>gemma4a</c>) next to a vision tower.</summary>
+    private static bool IsGemma4Conformer(GgufMetadataView g)
+        => g.Raw("audio.projector_type") is "gemma4a" && (g.Raw("projector_type") ?? g.Raw("vision.projector_type")) is string;
+
+    /// <summary>
+    /// The canonical name of a <c>gemma4a</c> conformer tensor (<see cref="Architectures.Gemma4AudioTowerGraph"/>'s <c>audio.*</c> names), or null. llama.cpp's
+    /// converter swaps the convolution module's two norms: <c>conv_norm</c> is the module's input norm, <c>norm_conv</c> the norm after the depthwise
+    /// convolution (mtmd_model_loader reads them in reverse). Biases llama.cpp's graph ignores (FFN, q / k / v, pointwise) are not mapped.
+    /// </summary>
+    private static string? MapGemma4AudioName(string name)
+    {
+        if (s_gemma4Audio.TryGetValue(name, out var global))
+        {
+            return global;
+        }
+
+        if (Gemma4AudioConv().Match(name) is { Success: true } conv)
+        {
+            return $"audio.conv.{conv.Groups[1].Value}.{conv.Groups[2].Value}";
+        }
+
+        return Gemma4AudioBlock().Match(name) is { Success: true } m && s_gemma4AudioLayer.TryGetValue(m.Groups[2].Value, out var c)
+            ? $"audio.layers.{m.Groups[1].Value}.{c}"
+            : null;
+    }
+
+    [GeneratedRegex(@"^a\.conv1d\.(\d+)\.(weight|bias|norm\.weight)$")]
+    private static partial Regex Gemma4AudioConv();
+
+    [GeneratedRegex(@"^a\.blk\.(\d+)\.(.+)$")]
+    private static partial Regex Gemma4AudioBlock();
+
+    /// <summary>The <c>gemma4a</c> tensors outside the blocks, GGUF name to canonical name.</summary>
+    private static readonly Dictionary<string, string> s_gemma4Audio = new(StringComparer.Ordinal)
+    {
+        ["a.input_projection.weight"] = "audio.conv_out.weight",
+        ["a.input_projection.bias"] = "audio.conv_out.bias",
+        ["a.pre_encode.out.weight"] = "audio.output_proj.weight",
+        ["a.pre_encode.out.bias"] = "audio.output_proj.bias",
+        ["mm.a.soft_emb_norm.weight"] = "audio.projector_norm.weight",
+        ["mm.a.input_projection.weight"] = "audio.projector.weight",
+    };
+
+    /// <summary>The <c>gemma4a</c> block tensors, GGUF suffix to canonical suffix.</summary>
+    private static readonly Dictionary<string, string> s_gemma4AudioLayer = new(StringComparer.Ordinal)
+    {
+        ["ffn_norm.weight"] = "mlp.norm.weight",
+        ["ffn_up.weight"] = "mlp.up.weight",
+        ["ffn_down.weight"] = "mlp.down.weight",
+        ["ffn_post_norm.weight"] = "mlp.post_norm.weight",
+        ["attn_pre_norm.weight"] = "attention.norm.weight",
+        ["ln1.weight"] = "attention.norm.weight",
+        ["attn_q.weight"] = "attention.q.weight",
+        ["attn_k.weight"] = "attention.k.weight",
+        ["attn_v.weight"] = "attention.v.weight",
+        ["attn_out.weight"] = "attention.o.weight",
+        ["attn_out.bias"] = "attention.o.bias",
+        ["per_dim_scale.weight"] = "attention.q_scale",
+        ["per_dim_k_scale.weight"] = "attention.k_scale",
+        ["attn_k_rel.weight"] = "attention.relative_k.weight",
+        ["attn_post_norm.weight"] = "attention.post_norm.weight",
+        ["conv_norm.weight"] = "conv.norm.weight",
+        ["conv_pw1.weight"] = "conv.pointwise1.weight",
+        ["conv_dw.weight"] = "conv.depthwise.weight",
+        ["conv_dw.bias"] = "conv.depthwise.bias",
+        ["norm_conv.weight"] = "conv.depthwise_norm.weight",
+        ["conv_pw2.weight"] = "conv.pointwise2.weight",
+        ["ffn_norm_1.weight"] = "mlp2.norm.weight",
+        ["ffn_up_1.weight"] = "mlp2.up.weight",
+        ["ffn_down_1.weight"] = "mlp2.down.weight",
+        ["ffn_post_norm_1.weight"] = "mlp2.post_norm.weight",
+        ["ln2.weight"] = "output_norm.weight",
+    };
 
     /// <inheritdoc/>
     public string? MapWeightName(string name, GgufMetadataView g)
@@ -896,6 +986,11 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
             return MapWeightName(name[..^clamp.Length] + ".weight", g) is { } weight && weight.EndsWith(".weight", StringComparison.Ordinal)
                 ? weight[..^".weight".Length] + clamp
                 : null;
+        }
+
+        if ((name.StartsWith("a.", StringComparison.Ordinal) || name.StartsWith("mm.a.", StringComparison.Ordinal)) && IsGemma4Conformer(g))
+        {
+            return MapGemma4AudioName(name);
         }
 
         if (Find(g).Names is { } names && names.TryGetValue(name, out var projectorName))
@@ -939,6 +1034,16 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
         }
 
         weights.Remove(UnusedWeight);
+        foreach (var name in weights.Keys.Where(k => k.StartsWith("audio.layers.", StringComparison.Ordinal) && k.EndsWith(".conv.depthwise.weight", StringComparison.Ordinal)).ToArray())
+        {
+            // Gemma 4's depthwise kernel [C, K] (ggml_ssm_conv's) as Conv1d's [C, 1, K].
+            var depthwise = weights[name];
+            if (depthwise.Shape.Rank == 2)
+            {
+                weights[name] = depthwise.As(name, new Shape(depthwise.Shape[0].Fixed, 1, depthwise.Shape[1].Fixed));
+            }
+        }
+
         if (weights.TryGetValue("vision.position_embedding.weight", out var tables) && tables.Shape.Rank == 3)
         {
             // Gemma 4's two tables [2, rows, hidden] (x then y) as one [2·rows, hidden] table; Kimi K2.5's grid [H, W, hidden] in raster order.

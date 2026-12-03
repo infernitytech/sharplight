@@ -10,6 +10,17 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Metal reads only 16-byte aligned weights in place (#1344): the zero-copy wrap of memory-mapped model files (#940) bound every weight at
+  its file offset, and safetensors does not align tensors (a 2-byte bf16 scalar shifts every tensor behind it), so the kernels' vector loads
+  read misaligned weights wrong without an error. unsloth/gemma-4-E4B-it-NVFP4 gave garbage on Metal (prompt top-1 " designed" 6.2 instead
+  of " Paris" 28.0) and is now correct (" Paris" 28.06, CPU 28.04; decode 30.4 tok/s on the M6). Misaligned weights are copied instead;
+  GGUF files (32-byte aligned) are unaffected.
+
+Gemma 4 E2B / E4B take chat audio (#1337): the `gemma4a` conformer in their llama.cpp mmproj (unsloth/gemma-4-E4B-it-GGUF `mmproj-F16.gguf`)
+  is now imported and runs as the model's audio tower (log-mel front end, 12 conformer blocks with chunked local attention and clamped linears,
+  30-s segments), so `LlmModel.SupportsAudio` is true with the mmproj and chat audio parts work as with Gemma 4 unified. E4B's rows match libmtmd
+  within 1.06e-3 relative rms on the CPU, and a transcription prompt gives libmtmd's greedy text.
+
 Gemma 4 E2B / E4B mmproj files load (#1335): the llama.cpp converter's `gemma4v` towers of E2B / E4B clamp the input and output of every
   linear (`*.input_min` / `*.output_max` scalars, now applied by the vision tower), have no standardization tensors (now optional) and carry
   a `gemma4a` audio conformer, which the importer leaves out (images only; audio is #1337). E4B's tower matches libmtmd within 5.4e-3 relative rms.
@@ -23,6 +34,12 @@ Studio keeps each device's own reserve too (#1334, follows #1333): *Settings > R
   by default — fit estimates, the residency view, split weights and the model host keep each device's `DeviceInfo.PlacementReserveBytes`
   free (512 MiB on unified-memory Metal), else 1 GiB, instead of a flat 1024 MiB; the page shows the figure per device. Settings files
   that held the old default (1024) become automatic; other stored values stay.
+
+NVFP4 decode on Apple M5 / M6 (#1311, benchmarks §396): the split-K matvec of NVFP4 weights (GGUF NVFP4 and the NVFP4 / NVFP4_GS
+  safetensors) now has each lane decode one whole 16-value sub-block (one scale, two 32-bit code loads, codes through half bits) instead of
+  8 weights byte by byte. Same weights and greedy output; Gemma 4 E4B NVFP4 GGUF decode on the M6 32.2 / 31.4 / 29.0 / 25.9 →
+  45.1 / 43.6 / 37.7 / 34.6 tok/s at depths 512 / 4K / 16K / 32K (1.00-1.06x llama.cpp b12774), fused gate/up 327 → 199 µs per
+  layer. Apple GPU family 10 default (`MatvecTuning.Fp4SubBlockSteps`), `SHARPLIGHT_MTL_MV_FP4_SUB=0` off.
 
 IQ4 decode on Metal back to its speed before #1277 (#1299, benchmarks §390): #1277's packed IQ4 codebook (selects) made the f32 matvec of
   IQ4_XS / IQ4_NL weights 1.8x slower on Apple GPUs. Metal kernels now look the codebook up in a local array, one entry per call
