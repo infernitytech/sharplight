@@ -37,6 +37,15 @@ internal sealed class RunCommand(StoreOptionSet store, SampleRuntime sampleRunti
         DefaultValueFactory = _ => [],
     };
 
+    private readonly Option<string[]> _video = new("--video")
+    {
+        HelpName = "file",
+        Description = "Video file (MP4, WebM, ...) to attach to the first message; repeatable (models with video input, such as Qwen2.5-Omni, which "
+            + "also hears its audio track). Frames are sampled at 2 per second. In the chat, /video FILE attaches one to the next message.",
+        AllowMultipleArgumentsPerToken = false,
+        DefaultValueFactory = _ => [],
+    };
+
     private readonly Option<string?> _audioTower = new("--audio-tower")
     {
         HelpName = "file",
@@ -45,7 +54,7 @@ internal sealed class RunCommand(StoreOptionSet store, SampleRuntime sampleRunti
 
     public Command Build()
     {
-        var command = new Command("run", "Chats with a model in the terminal (/clear resets the conversation, /bye or Ctrl+D quits). "
+        var command = new Command("run", "Chats with a model in the terminal (/clear resets the conversation, /audio FILE and /video FILE attach a recording or a video to the next message, /bye or Ctrl+D quits). "
             + "Models that are not stored are pulled first. Lines piped to stdin are sent as successive messages.");
         command.Arguments.Add(_model);
         _runtime.AddTo(command);
@@ -56,6 +65,7 @@ internal sealed class RunCommand(StoreOptionSet store, SampleRuntime sampleRunti
         command.Options.Add(_prompt);
         command.Options.Add(_noThink);
         command.Options.Add(_audio);
+        command.Options.Add(_video);
         command.Options.Add(_audioTower);
         command.SetAction(HubGuard.Guard(async (parseResult, cancellationToken) =>
         {
@@ -83,6 +93,7 @@ internal sealed class RunCommand(StoreOptionSet store, SampleRuntime sampleRunti
             parseResult.GetValue(_prompt),
             !parseResult.GetValue(_noThink),
             parseResult.GetValue(_audio) ?? [],
+            parseResult.GetValue(_video) ?? [],
             parseResult.GetValue(_audioTower));
     }
 }

@@ -13,5 +13,6 @@
     <Using Include="Xunit" />
     <ProjectReference Include="../../src/Sharplight.Video/Sharplight.Video.csproj" />
     <ProjectReference Include="../../src/Sharplight.ImageCodecs/Sharplight.ImageCodecs.csproj" />
+    <Content Include="Fixtures/**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

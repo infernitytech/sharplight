@@ -1306,7 +1306,11 @@ fills them. Checked by `Qwen25OmniAudioChatTests.Chat_with_video_matches_transfo
 a 4-s clip alone, with a 5-s track, and 5 frames at 0.5 fps with a 7-s track (split slices): prompt ids, positions and `NextPosition` identical, video
 rows 9e-7 and audio rows 2e-7 relative RMS, greedy ids identical (log-probabilities 4e-5). The resize is the shared image resize (float), which differs
 from the video processor's fixed-point uint8 torchvision resize by ≤ 2 levels in ~1 % of the bytes on 3.5x upscaled frames; the test checks that
-separately and runs the rest on the processor's resized frames. Not done: decoding video files and sampling frames in the front ends (#1067),
+separately and runs the rest on the processor's resized frames. Video files (#1067): `ChatVideoDecoder` (hosting's `ModelServiceOptions.VideoDecoder`,
+HTTP `video_url` data URLs, CLI `--video` / `/video`, Studio attachments) decodes them with the bundled FFmpeg and samples as qwen-omni-utils 0.0.x
+(`ChatVideoSampling`: `smart_nframes` with 2 fps, 4 … 768 frames, `linspace` indices, `fetch_video`'s `smart_resize` with the 128,000-token pixel
+budget, torchvision's antialiased bicubic; checked against qwen-omni-utils by `ChatVideoDecoderTests`), the track as mono (`use_audio_in_video: false`
+/ `VideoData.UseAudio` drops it); `Qwen25OmniVideoFileTests` runs a clip with sound end to end on the tiny model. Not done:
 Qwen2-VL / Qwen2.5-VL video (#1068), the talker / conversation (#1028, #1029; token2wav: section 45.2), GPU runs.
 Checked (`Qwen25OmniAudioChatTests`, CPU, Mac mini) against `tests/Sharplight.Families.Tests/tools/qwen25_omni_reference.py` (transformers 5.25
 `Qwen2_5OmniThinkerForConditionalGeneration`, float32 activations; the 3B with `--bf16`: bf16 weights upcast per module call): rendered prompt text,

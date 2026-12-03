@@ -1079,6 +1079,14 @@ tenant; else the API key), `response_format` (`json_object`, `json_schema`), str
 vLLM guided-decoding fields (`guided_json`, `guided_regex`, `guided_grammar`, `guided_choice`, `structured_outputs`) and,
 on `/v1/messages`, `output_format` and `metadata.user_id`. A full queue answers 429 with `Retry-After`.
 
+Chat media parts on `/v1/chat/completions`: `image_url`, `input_audio` and (#1067) `video_url` as vLLM takes it, `{"type": "video_url",
+"video_url": {"url": "data:video/mp4;base64,..."}}` (base64 data URLs only; remote URLs are refused, never fetched). Video files are decoded by
+`ModelServiceOptions.VideoDecoder`, which hosting sets to a `ChatVideoDecoder` over the registered `IVideoDecoder` (`AddSharplightVideo()`, part of
+`AddSharplight()`: the bundled FFmpeg): frames sampled as qwen-omni-utils does (`ChatVideoSampling`: 2 per second, 4 … 768 frames in multiples of 2,
+smart-resized to multiples of 28 within a pixel budget; the clip's rate is the sampled one) and the audio track as mono. Models with audio in
+video (Qwen2.5-Omni) hear the track unless the request sets `"use_audio_in_video": false` (also accepted in vLLM's `mm_processor_kwargs`;
+`VideoData.UseAudio` per part in .NET).
+
 ### OpenAI Responses API
 
 `POST /v1/responses` (#1007) is the OpenAI Responses API over the same chat engine as `/v1/chat/completions` (mapped with the OpenAI API,

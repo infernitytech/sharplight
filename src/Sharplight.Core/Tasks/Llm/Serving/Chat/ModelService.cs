@@ -199,7 +199,7 @@ public sealed class ModelService
     }
 
     /// <summary>
-    /// The frames of a video part, its audio track at the audio tower's rate when the model hears it (<see cref="SupportsAudioInVideo"/>), else without it.
+    /// The frames of a video part, its audio track at the audio tower's rate when the model hears it (<see cref="SupportsAudioInVideo"/> and <see cref="VideoData.UseAudio"/>), else without it.
     /// </summary>
     /// <exception cref="EngineException">The part has no frames and no decoder takes its file, or decoding fails (code <c>invalid_request</c>).</exception>
     private VideoClip DecodeVideo(VideoData? video)
@@ -221,7 +221,7 @@ public sealed class ModelService
         {
             try
             {
-                frames = decode(video);
+                frames = decode(SupportsAudioInVideo ? video : video with { UseAudio = false });
             }
             catch (Exception e) when (e is not EngineException and not OutOfMemoryException)
             {
@@ -229,7 +229,7 @@ public sealed class ModelService
             }
         }
 
-        var track = SupportsAudioInVideo && frames.Audio is { FrameCount: > 0 } audio ? audio.ConvertTo(_audio!.SampleRate, 1) : null;
+        var track = SupportsAudioInVideo && video?.UseAudio != false && frames.Audio is { FrameCount: > 0 } audio ? audio.ConvertTo(_audio!.SampleRate, 1) : null;
         return ReferenceEquals(track, frames.Audio) ? frames : frames with { Audio = track };
     }
 

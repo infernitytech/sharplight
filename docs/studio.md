@@ -82,6 +82,10 @@ different models run at the same time. Images, recordings and documents can be a
   companion), shows the **Audio** badge before the model is loaded, lists the tower in the load panel and loads it as the model's
   `audio` auxiliary file; Discover marks variants that download one, and a standalone audio tower GGUF is judged a projector,
   not a model.
+- Videos (MP4, WebM, MOV, Matroska, AVI; #1067) need a model with the **Video** badge: a video-capable vision chat model (Qwen) and a video decoder (the
+  bundled FFmpeg). The file picker offers video files only for such a model; with any other model a video is refused with an explanation. A video shows as a
+  chip with its name and size, is stored with the conversation and sent as a video part (`ChatPart.FromVideo`, before the message text); the engine samples it
+  at 2 frames per second (`ChatVideoDecoder`) and, for models that hear audio in video, passes its audio track.
 - Documents (PDF, DOCX, HTML, text and code) are extracted to text and trimmed to the context window.
 
 *Voice and pictures.* Resident models of other kinds extend the chat; the *Voice and pictures* card of the chat settings picks which
