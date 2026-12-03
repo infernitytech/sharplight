@@ -1382,8 +1382,8 @@ foreach (var set in store?.ArtifactSets ?? [])
   measurement override: `DeviceOptions.Threads` (CPU kernel threads; `SHARPLIGHT_CPU_THREADS` is the default for devices opened without it),
   `TaskLoadOptions.MatrixPrecision` (`SHARPLIGHT_MATRIX_PRECISION`), `.ExpertReadDepth` (`SHARPLIGHT_EXPERT_READ_DEPTH`),
   `.ExpertPredictionLayers` 0 / 1 / 2 (`SHARPLIGHT_EXPERT_PREDICT`, `_PREDICT_AHEAD`), `.ReservePerSegment` (`SHARPLIGHT_SEGMENT_RESERVE_MIB`),
-  `.SegmentTiming` (`CompileOptions.SegmentTiming`, `SHARPLIGHT_SEGMENT_TIMING`), `.AudioFeatureExtraction` `Host` / `Graph` (speech recognizers'
-  log-mel front end, `SHARPLIGHT_AUDIO_FEATURES=host|graph`, #752), next to the older `BlockScaledFp8`, `ReservePerDevice`,
+  `.SegmentTiming` (`CompileOptions.SegmentTiming`, `SHARPLIGHT_SEGMENT_TIMING`), `.AudioFeatureExtraction` `Auto` / `Host` / `Graph` (speech recognizers'
+  log-mel front end, `SHARPLIGHT_AUDIO_FEATURES=auto|host|graph`, #752; `Auto`, the default, is the graph on CUDA, #817), next to the older `BlockScaledFp8`, `ReservePerDevice`,
   `LlmLoadOptions.DeviceSampling` / `RecurrentStateType` and `EngineOptions.StepFloor` / `KvAdmission` / `TileAwarePrompts` /
   `BatchTokensPerSequence`.
   Where loads are configured (#497): hosting JSON `defaults` / `models` entries `matrixPrecision` (`strict` / `fast` / `full`),

@@ -3,7 +3,7 @@ namespace Sharplight.Tasks;
 /// <summary>Where a speech recognizer computes its log-mel features (<see cref="TaskLoadOptions.AudioFeatureExtraction"/>).</summary>
 public enum AudioFeatureExtraction
 {
-    /// <summary>On the host CPU in double precision (the default).</summary>
+    /// <summary>On the host CPU in double precision.</summary>
     Host,
 
     /// <summary>
@@ -11,4 +11,10 @@ public enum AudioFeatureExtraction
     /// per-channel normalization, which need the whole recording, stay on the host. Models whose front end is not log-mel ignore it.
     /// </summary>
     Graph,
+
+    /// <summary>
+    /// The default: <see cref="Graph"/> when the model's first device is a CUDA GPU (faster than the host there with the same parity bounds,
+    /// docs/benchmarks.md §301.4), otherwise <see cref="Host"/> (the CPU, Vulkan and Metal graphs do not win consistently).
+    /// </summary>
+    Auto,
 }

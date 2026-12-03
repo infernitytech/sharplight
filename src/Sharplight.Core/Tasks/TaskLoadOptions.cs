@@ -127,19 +127,38 @@ public class TaskLoadOptions
     public bool SegmentTiming { get; set; }
 
     /// <summary>
-    /// Where speech recognizers with a log-mel front end compute their features: <see cref="Tasks.AudioFeatureExtraction.Host"/> (default)
-    /// or <see cref="Tasks.AudioFeatureExtraction.Graph"/> (on the model's devices; docs/model-support.md section 13). The feature toggle
-    /// <c>SHARPLIGHT_AUDIO_FEATURES=host|graph</c> overrides it.
+    /// Where speech recognizers with a log-mel front end compute their features: <see cref="Tasks.AudioFeatureExtraction.Auto"/> (default:
+    /// the graph when the first device is a CUDA GPU, otherwise the host), <see cref="Tasks.AudioFeatureExtraction.Host"/> or
+    /// <see cref="Tasks.AudioFeatureExtraction.Graph"/> (on the model's devices; docs/model-support.md section 13). The feature toggle
+    /// <c>SHARPLIGHT_AUDIO_FEATURES=host|graph|auto</c> overrides it.
     /// </summary>
-    public AudioFeatureExtraction AudioFeatureExtraction { get; set; }
+    public AudioFeatureExtraction AudioFeatureExtraction { get; set; } = AudioFeatureExtraction.Auto;
 
-    /// <summary>The front end speech recognizers of this load use: <see cref="AudioFeatureExtraction"/> unless <c>SHARPLIGHT_AUDIO_FEATURES</c> overrides it.</summary>
-    internal AudioFeatureExtraction EffectiveAudioFeatureExtraction() => Runtime.FeatureToggles.Read("SHARPLIGHT_AUDIO_FEATURES")?.Trim().ToLowerInvariant() switch
+    /// <summary>
+    /// The front end speech recognizers of this load use: <see cref="AudioFeatureExtraction"/> unless <c>SHARPLIGHT_AUDIO_FEATURES</c> overrides
+    /// it, <see cref="Tasks.AudioFeatureExtraction.Auto"/> resolved against the first device (never <see cref="Tasks.AudioFeatureExtraction.Auto"/>).
+    /// </summary>
+    internal AudioFeatureExtraction EffectiveAudioFeatureExtraction()
     {
-        "graph" => AudioFeatureExtraction.Graph,
-        "host" => AudioFeatureExtraction.Host,
-        _ => AudioFeatureExtraction,
-    };
+        var extraction = Runtime.FeatureToggles.Read("SHARPLIGHT_AUDIO_FEATURES")?.Trim().ToLowerInvariant() switch
+        {
+            "graph" => AudioFeatureExtraction.Graph,
+            "host" => AudioFeatureExtraction.Host,
+            "auto" => AudioFeatureExtraction.Auto,
+            _ => AudioFeatureExtraction,
+        };
+        if (extraction != AudioFeatureExtraction.Auto)
+        {
+            return extraction;
+        }
+
+        // #817 (benchmarks §301.4): on CUDA the graph is 1.3-9x faster than the host within the parity bounds; on Vulkan (RTX 4090) it
+        // is 0.7-3.2x, on Metal slower than the CPU graph (§301.3), on the CPU the 30 s Whisper case loses.
+        var first = Devices.Count > 0 ? Devices[0].Device : null;
+        return first is not null && string.Equals(first.Info.Provider, "cuda", StringComparison.OrdinalIgnoreCase)
+            ? AudioFeatureExtraction.Graph
+            : AudioFeatureExtraction.Host;
+    }
 
     /// <summary>The matrix precision compilations of this load use: <see cref="MatrixPrecision"/> unless <c>SHARPLIGHT_MATRIX_PRECISION</c> overrides it.</summary>
     internal MatrixPrecision CompileMatrixPrecision() => CompileOptions.MatrixPrecisionOverride() ?? MatrixPrecision;
