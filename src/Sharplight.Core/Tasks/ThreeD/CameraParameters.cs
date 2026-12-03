@@ -12,14 +12,14 @@ namespace Sharplight.ThreeD;
 /// <param name="PrincipalX">Principal point x in pixels.</param>
 /// <param name="PrincipalY">Principal point y in pixels.</param>
 /// <param name="PoseEncoding">The model's own encoding (VGGT: translation, rotation quaternion x, y, z, w, vertical and horizontal field of view in radians).</param>
-public sealed record CameraParameters(float[] Extrinsic, float FocalX, float FocalY, float PrincipalX, float PrincipalY, float[] PoseEncoding)
+public sealed record CameraParameters(ReadOnlyMemory<float> Extrinsic, float FocalX, float FocalY, float PrincipalX, float PrincipalY, ReadOnlyMemory<float> PoseEncoding)
 {
     /// <summary>The camera centre in world coordinates (−Rᵀ t).</summary>
     public Vector3 Center
     {
         get
         {
-            var e = Extrinsic;
+            var e = Extrinsic.Span;
             var t = new Vector3(e[3], e[7], e[11]);
             return -new Vector3((e[0] * t.X) + (e[4] * t.Y) + (e[8] * t.Z), (e[1] * t.X) + (e[5] * t.Y) + (e[9] * t.Z), (e[2] * t.X) + (e[6] * t.Y) + (e[10] * t.Z));
         }
@@ -31,7 +31,7 @@ public sealed record CameraParameters(float[] Extrinsic, float FocalX, float Foc
     /// <param name="depth">The depth.</param>
     public Vector3 Unproject(float u, float v, float depth)
     {
-        var e = Extrinsic;
+        var e = Extrinsic.Span;
         float x = ((u - PrincipalX) * depth / FocalX) - e[3];
         float y = ((v - PrincipalY) * depth / FocalY) - e[7];
         float z = depth - e[11];

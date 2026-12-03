@@ -55,13 +55,13 @@ public sealed class MeshFilesTests
     public void Ply_RoundTripsPositionsNormalsColorsAndTriangles()
     {
         var square = Square().WithNormals();
-        var back = MeshFiles.ReadPly(MeshFiles.ToPly(square));
+        var back = MeshFiles.ReadPly(ToPly(square));
         Assert.Equal(square.Positions.ToArray(), back.Positions.ToArray());
         Assert.Equal(square.Normals.ToArray(), back.Normals.ToArray());
         Assert.Equal(square.Colors.ToArray(), back.Colors.ToArray());
         Assert.Equal(square.Indices.ToArray(), back.Indices.ToArray());
 
-        var cloud = MeshFiles.ReadPly(MeshFiles.ToPly(new Mesh3D(new float[] { 1, 2, 3 }, ReadOnlyMemory<int>.Empty)));
+        var cloud = MeshFiles.ReadPly(ToPly(new Mesh3D(new float[] { 1, 2, 3 }, ReadOnlyMemory<int>.Empty)));
         Assert.Equal([1f, 2f, 3f], cloud.Positions.ToArray());
         Assert.True(cloud.Indices.IsEmpty);
         Assert.True(cloud.Colors.IsEmpty);
@@ -103,19 +103,19 @@ public sealed class MeshFilesTests
     [Fact]
     public void Obj_WritesColoredVerticesNormalsAndOneBasedFaces()
     {
-        string obj = MeshFiles.ToObj(Square().WithNormals());
+        string obj = ToObj(Square().WithNormals());
         string[] lines = obj.Split('\n', StringSplitOptions.RemoveEmptyEntries);
         Assert.Equal("v 0 0 0 1 0 0", lines[1]);
         Assert.Equal(4, lines.Count(line => line.StartsWith("vn ", StringComparison.Ordinal)));
         Assert.Equal("f 1//1 2//2 3//3", lines[^2]);
         Assert.Equal("f 1//1 3//3 4//4", lines[^1]);
-        Assert.EndsWith("p 1 2\n", MeshFiles.ToObj(new Mesh3D(new float[] { 0, 0, 0, 1, 1, 1 }, ReadOnlyMemory<int>.Empty)), StringComparison.Ordinal);
+        Assert.EndsWith("p 1 2\n", ToObj(new Mesh3D(new float[] { 0, 0, 0, 1, 1, 1 }, ReadOnlyMemory<int>.Empty)), StringComparison.Ordinal);
     }
 
     [Fact]
     public void Glb_HasTheGltfLayout_WithBoundsColorsAndIndices()
     {
-        byte[] glb = MeshFiles.ToGlb(Square().WithNormals());
+        byte[] glb = ToGlb(Square().WithNormals());
         Assert.Equal(0x46546C67u, BinaryPrimitives.ReadUInt32LittleEndian(glb));
         Assert.Equal(2u, BinaryPrimitives.ReadUInt32LittleEndian(glb.AsSpan(4)));
         Assert.Equal((uint)glb.Length, BinaryPrimitives.ReadUInt32LittleEndian(glb.AsSpan(8)));
@@ -145,11 +145,24 @@ public sealed class MeshFilesTests
             Assert.Equal(0, view.GetProperty("byteOffset").GetInt32() % 4);
         }
 
-        using var points = JsonDocument.Parse(PointsJson(MeshFiles.ToGlb(new Mesh3D(new float[] { 0, 0, 0, 1, 1, 1 }, ReadOnlyMemory<int>.Empty))));
+        using var points = JsonDocument.Parse(PointsJson(ToGlb(new Mesh3D(new float[] { 0, 0, 0, 1, 1, 1 }, ReadOnlyMemory<int>.Empty))));
         var pointPrimitive = points.RootElement.GetProperty("meshes")[0].GetProperty("primitives")[0];
         Assert.Equal(0, pointPrimitive.GetProperty("mode").GetInt32());
         Assert.False(pointPrimitive.TryGetProperty("indices", out _));
     }
+
+    private static byte[] Write(Mesh3D mesh, Action<Mesh3D, Stream> write)
+    {
+        using var stream = new MemoryStream();
+        write(mesh, stream);
+        return stream.ToArray();
+    }
+
+    private static byte[] ToPly(Mesh3D mesh) => Write(mesh, MeshFiles.WritePly);
+
+    private static string ToObj(Mesh3D mesh) => Encoding.UTF8.GetString(Write(mesh, MeshFiles.WriteObj));
+
+    private static byte[] ToGlb(Mesh3D mesh) => Write(mesh, MeshFiles.WriteGlb);
 
     private static ReadOnlyMemory<byte> PointsJson(byte[] glb) => glb.AsMemory(20, BinaryPrimitives.ReadInt32LittleEndian(glb.AsSpan(12)));
 }
