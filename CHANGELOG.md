@@ -157,6 +157,14 @@ Inpainting ControlNets in front ends (#986): `ImageGenerationCapabilities.Suppor
   the request's image + mask instead of a control image (SD3's alimama-creative/SD3-Controlnet-Inpainting); Studio's Image page then hides the
   control image and runs the ControlNet on the input image and mask, its control scale and step range sent as one condition repeating the image.
 
+Latency-bounded serving steps (#1024, docs/hosting.md "Streaming latency or throughput", benchmarks.md §349): `EngineOptions.MaxInterTokenLatency`
+  (hosting `maxInterTokenLatency`, `serve --max-itl-ms`, off by default) caps a step's rows while some sequence decodes, so the steps
+  prompts ride stay within the target on the engine's measured step prices (Poisson arrivals at 16 / 64 streams: ITL p99 0.43-0.79x of vLLM's).
+
+Serving default wave policy re-measured (#1138, benchmarks.md §350): unchanged. §349's 6 % throughput gap of the defaults at 16 closed-loop
+  streams (Qwen3-8B-FP8) was host load; the defaults are level with every step setting in tokens per second and keep the lowest TTFT, and
+  no setting improves the closed-loop ITL p99 without giving TTFT up.
+
 Span scoring over HTTP (#1115, docs/api-overview.md section 5): `POST /v1/score/spans` serves decision models (`ISpanScorer`: Clef, vLLM
   Decision 2.0) registered with `services.AddSharplightSpanScorer(scorer, name)` or hosted as `span-scoring` task models; a prompt is a list of
   `text` / `question` / `option` segments, the answer one score and probability per option and the best option per question
