@@ -21,7 +21,7 @@ namespace Sharplight.Architectures;
 /// Melody models (MusicGen melody) add <c>chroma.{bins, rows, sample_rate, fft_size, hop_length, max_samples}</c> and the weights <c>chroma.projection.{weight,bias}</c>;
 /// their decoder has no cross-attention and takes the conditioning rows as a prefix pass of its step graphs (see <see cref="MusicGenerationGraphs"/>).
 /// </remarks>
-public sealed class MusicGenAdapter : IModelAdapter
+internal sealed class MusicGenAdapter : IModelAdapter
 {
     private const string TokenizerAttachment = "tokenizer/tokenizer.json";
 

@@ -125,7 +125,7 @@ namespace Sharplight.Architectures;
 /// rotate-half (neox) order per head, whatever <c>rope.style</c> says about the pairing the rope op uses on them is the
 /// importer's concern (a llama.cpp "normal"-rope checkpoint is un-permuted on import so canonical weights are format independent).
 /// </remarks>
-public sealed class DecoderAdapter : IModelAdapter
+internal sealed class DecoderAdapter : IModelAdapter
 {
     /// <inheritdoc/>
     public string Name => "Decoder-only transformer";

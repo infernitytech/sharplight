@@ -17,7 +17,7 @@ namespace Sharplight.Architectures;
 /// <see cref="EncoderDecoderAdapter"/> (<c>token_embedding.weight</c> [2, H]: row 0 the decoder start, row 1 the register token) and the residual blocks
 /// <c>{input,output}_patch_embedding.{hidden,output,residual}_layer.{weight,bias}</c>.
 /// </remarks>
-public sealed class ChronosBoltAdapter : IModelAdapter
+internal sealed class ChronosBoltAdapter : IModelAdapter
 {
     /// <inheritdoc/>
     public string Name => "Chronos-Bolt forecaster";

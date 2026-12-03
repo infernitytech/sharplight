@@ -21,7 +21,7 @@ namespace Sharplight.Architectures;
 /// A transformer-only source (as the GGUF files are distributed) gets the text encoder (any decoder source, such as a Qwen3-4B GGUF) and
 /// the VAE as auxiliary sources (<see cref="ZImageCompanionAdapter"/>).
 /// </remarks>
-public sealed class ZImageAdapter : IModelAdapter
+internal sealed class ZImageAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "zimage";

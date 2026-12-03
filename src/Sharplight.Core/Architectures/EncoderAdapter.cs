@@ -48,7 +48,7 @@ namespace Sharplight.Architectures;
 /// <see cref="CanonicalKeys.SparseHeadActivation"/> (default <c>mlp.activation</c>), LayerNorm, the vocabulary projection, max over each
 /// sequence's rows, then the activation; relu and log1p are monotonic, so pooling first is exact).</para>
 /// </remarks>
-public sealed class EncoderAdapter : IModelAdapter
+internal sealed class EncoderAdapter : IModelAdapter
 {
     /// <inheritdoc/>
     public string Name => "Bidirectional transformer encoder";

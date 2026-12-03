@@ -12,7 +12,7 @@ namespace Sharplight.Architectures;
 /// into the canonical source, which <see cref="WanAdapter"/> builds, so the model is rebuilt for other sizes and saved as one
 /// <c>.slm</c> like a complete checkpoint.
 /// </summary>
-public sealed class WanCompanionAdapter : ICompositeModelAdapter
+internal sealed class WanCompanionAdapter : ICompositeModelAdapter
 {
     private const string Prefix = WanAdapter.Architecture + ".";
     private const string TokenizerKeys = "tokenizer.";

@@ -20,7 +20,7 @@ namespace Sharplight.Architectures;
 /// Weights keep the names of the Hugging Face layout (<c>vision_encoder.backbone.*</c>, <c>vision_encoder.neck.convs.*</c>, <c>mask_decoder.*</c>,
 /// <c>prompt_encoder.*</c>, <c>shared_image_embedding.positional_embedding</c>, <c>no_memory_embedding</c>).
 /// </remarks>
-public sealed class Sam2Adapter : IModelAdapter
+internal sealed class Sam2Adapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "sam2";

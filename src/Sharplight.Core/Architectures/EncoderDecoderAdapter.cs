@@ -64,7 +64,7 @@ namespace Sharplight.Architectures;
 /// reference's <c>attention_mask</c>); masked rows keep their positions. The decoder's cross-attention has no such input: the host passes it the encoder
 /// output of the unmasked rows only, which is exact.</para>
 /// </remarks>
-public sealed class EncoderDecoderAdapter : IModelAdapter
+internal sealed class EncoderDecoderAdapter : IModelAdapter
 {
     /// <summary>The f32 key-bias input [T] of the encode graph of a model with <c>encoder.key_bias</c> (see the remarks).</summary>
     public const string KeyBiasInput = "key_bias";

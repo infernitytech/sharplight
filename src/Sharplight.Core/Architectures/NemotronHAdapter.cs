@@ -30,7 +30,7 @@ namespace Sharplight.Architectures;
 /// Weights of the k selected experts are their sigmoid scores (not the biased ones), renormalized to sum 1 and scaled.</item>
 /// </list>
 /// </remarks>
-public sealed class NemotronHAdapter : IModelAdapter
+internal sealed class NemotronHAdapter : IModelAdapter
 {
     /// <inheritdoc/>
     public string Name => "Nemotron-H (Mamba-2 / attention / MLP hybrid)";

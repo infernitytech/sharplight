@@ -18,7 +18,7 @@ namespace Sharplight.Architectures;
 /// <c>post_attention_layernorm</c>, <c>mlp.fc1.weight</c>, <c>mlp.fc2.weight</c>, <c>mlp_layer_scale.scale</c>), <c>downsample.weight</c>, <c>upsample.weight</c>,
 /// <c>quantizer.{semantic,acoustic}.{input_proj,output_proj}.weight</c> and <c>quantizer.{semantic,acoustic}.layers.{q}.embed</c> [size, dim].
 /// </remarks>
-public sealed class MimiAdapter : IModelAdapter
+internal sealed class MimiAdapter : IModelAdapter
 {
     /// <summary>The largest number of frames one graph run covers (longer audio runs in segments).</summary>
     public const int MaxFrames = 250;
