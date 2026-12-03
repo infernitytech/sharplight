@@ -203,7 +203,7 @@ internal static class SearchIndexStore
                     values[i] = (float)reader.ReadHalf();
                 }
 
-                return chunk with { Sparse = new Sharplight.Llm.Embeddings.SparseVector(indices, values) };
+                return chunk with { Sparse = new Sharplight.Embeddings.SparseVector(indices, values) };
             }
 
             case IndexVectors.MultiVector:

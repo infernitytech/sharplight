@@ -1,4 +1,4 @@
-using Sharplight.Llm.Embeddings;
+using Sharplight.Embeddings;
 using Sharplight.Studio.Services.Imaging;
 
 namespace Sharplight.Studio.ViewModels.Search;

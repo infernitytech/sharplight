@@ -120,6 +120,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
         SplitExperts = defaults.SplitExperts;
         MatrixPrecision = MatrixPrecisionChoice.All.FirstOrDefault(choice => choice.Value == defaults.MatrixPrecision) ?? MatrixPrecisionChoice.All[0];
         PackageGraphs = PackageGraphsChoice.All.FirstOrDefault(choice => choice.Value == defaults.PackageGraphs) ?? PackageGraphsChoice.All[0];
+        AudioFeatures = AudioFeaturesChoice.All.FirstOrDefault(choice => choice.Value == defaults.AudioFeatureExtraction) ?? AudioFeaturesChoice.All[0];
         NgramDraftTokens = defaults.NgramDraftTokens;
         MtpDraftTokens = defaults.MtpDraftTokens;
         BlockScaledFp8 = defaults.BlockScaledFp8;
@@ -274,6 +275,16 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
 
     /// <summary>The package graph choices.</summary>
     public IReadOnlyList<PackageGraphsChoice> PackageGraphsChoices => PackageGraphsChoice.All;
+
+    /// <summary>The model is a speech recognizer, so the choice of where its log-mel features are computed applies.</summary>
+    public bool IsSpeechRecognizer => Entry.Entry.Kind == Sharplight.Models.ModelKinds.SpeechRecognition;
+
+    /// <summary>Where the speech recognizer computes its log-mel features (only for <see cref="IsSpeechRecognizer"/>).</summary>
+    [ObservableProperty]
+    public partial AudioFeaturesChoice AudioFeatures { get; set; }
+
+    /// <summary>The audio feature choices.</summary>
+    public IReadOnlyList<AudioFeaturesChoice> AudioFeaturesChoices => AudioFeaturesChoice.All;
 
     /// <summary>Prompt-lookup draft tokens (0 = off).</summary>
     [ObservableProperty]
@@ -437,6 +448,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
             SplitExperts = SplitExperts,
             MatrixPrecision = MatrixPrecision.Value,
             PackageGraphs = IsPackage ? PackageGraphs.Value : default,
+            AudioFeatureExtraction = IsSpeechRecognizer ? AudioFeatures.Value : Sharplight.Tasks.AudioFeatureExtraction.Auto,
             NgramDraftTokens = Math.Max(0, (int)NgramDraftTokens),
             MtpDraftTokens = Math.Max(0, (int)MtpDraftTokens),
             BlockScaledFp8 = BlockScaledFp8 || !CanUseBlockScaledFp8,

@@ -1,6 +1,6 @@
+using Sharplight.Embeddings;
 using Sharplight.ImageCodecs;
 using Sharplight.Imaging;
-using Sharplight.Llm.Embeddings;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Documents;
@@ -87,7 +87,7 @@ public sealed class SearchRetrievalModelTests
         page.SetFolder(folder);
         await RunAsync(page, page.IndexCommand);
         Assert.Equal("4 documents, 4 passages, fake-colbert (token vectors)", page.IndexSummary);
-        Assert.All(colbert.Documents, document => Assert.True(colbert.Tokenize(document, query: false).Length < colbert.DocumentLength, document));
+        Assert.All(colbert.Documents, document => Assert.True(colbert.Tokenizer.Encode(document).Length + 1 < colbert.DocumentLength, document));
 
         page.Query = "ship engine";
         await RunAsync(page, page.SearchCommand);

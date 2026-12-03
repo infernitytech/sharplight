@@ -16,4 +16,7 @@ public sealed record TranscribeSettings(string ModelPath, string AudioPath, bool
 {
     /// <summary>The GPU provider to run on (<c>--provider</c>), or <see langword="null"/> for the first available GPU provider.</summary>
     public string? ProviderName { get; init; }
+
+    /// <summary>Where the model computes its log-mel features (<c>--audio-features</c>, <see cref="Tasks.TaskLoadOptions.AudioFeatureExtraction"/>).</summary>
+    public Tasks.AudioFeatureExtraction AudioFeatureExtraction { get; init; } = Tasks.AudioFeatureExtraction.Auto;
 }

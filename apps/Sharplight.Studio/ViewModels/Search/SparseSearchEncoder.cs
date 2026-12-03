@@ -1,4 +1,4 @@
-using Sharplight.Llm.Embeddings;
+using Sharplight.Embeddings;
 
 namespace Sharplight.Studio.ViewModels.Search;
 
@@ -18,13 +18,13 @@ internal sealed class SparseSearchEncoder(ISparseEmbedder embedder) : ISearchEnc
     /// <inheritdoc/>
     public async Task<IReadOnlyList<SearchVector>> EncodeDocumentsAsync(IReadOnlyList<string> passages, CancellationToken cancellationToken)
     {
-        var pieces = passages.Select(passage => LongTextSplitter.Split(passage, text => embedder.Tokenize(text).Length, embedder.MaxSequenceLength)).ToList();
+        var pieces = passages.Select(passage => LongTextSplitter.Split(passage, text => embedder.Tokenizer.Encode(text).Length, embedder.MaxSequenceLength)).ToList();
         var result = await embedder.EmbedAsync([.. pieces.SelectMany(piece => piece)], cancellationToken: cancellationToken).ConfigureAwait(false);
         var vectors = new List<SearchVector>(passages.Count);
         int next = 0;
         foreach (var piece in pieces)
         {
-            vectors.Add(new SearchVector([], Max(result.Vectors.Skip(next).Take(piece.Count).ToList())));
+            vectors.Add(new SearchVector([], Max(result.Embeddings.Skip(next).Take(piece.Count).ToList())));
             next += piece.Count;
         }
 
@@ -34,8 +34,8 @@ internal sealed class SparseSearchEncoder(ISparseEmbedder embedder) : ISearchEnc
     /// <inheritdoc/>
     public async Task<SearchVector> EncodeQueryAsync(string query, CancellationToken cancellationToken)
     {
-        var result = await embedder.EmbedAsync([query], new SparseEmbeddingOptions { Query = true }, cancellationToken).ConfigureAwait(false);
-        return new SearchVector([], result.Vectors[0]);
+        var result = await embedder.EmbedAsync([query], new SparseEmbeddingOptions { InputType = EmbeddingInputType.Query }, cancellationToken).ConfigureAwait(false);
+        return new SearchVector([], result.Embeddings[0]);
     }
 
     /// <summary>The entry-wise maximum of sparse vectors.</summary>
