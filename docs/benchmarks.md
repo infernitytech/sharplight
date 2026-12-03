@@ -34253,7 +34253,7 @@ Qwen3-8B-FP8 34.1 against 9.5 ms at 16 streams, Llama-3.1-8B 142.5 against 33.7 
 | issue | what | requires |
 |---|---|---|
 | #1021 | re-baseline the stale points on current main (NVFP4 dense / MoE, hybrid 27B FP8, 8B serving after #270), per-kernel split of every point below 0.95x | gpu, blackwell |
-| #1023 | done (§330): a checkpoint's FP8 KV setting gives `f8e4m3_b32`; served against `--kv-cache-dtype fp8`. Follow-ups #1056 (Studio "auto" KV type), #1057 (garbage at > 64 short prompts per pass), #1076 (quantizing `rope_qkv` cache write) | gpu, blackwell |
+| #1023 | done (§330): a checkpoint's FP8 KV setting gives `f8e4m3_b32`; served against `--kv-cache-dtype fp8`. Follow-ups #1056 (Studio "auto" KV type), #1057 (garbage in bucketed steps, fixed), #1076 (quantizing `rope_qkv` cache write) | gpu, blackwell |
 | #1024 | ITL tail: TTFT / ITL Pareto of the existing step-budget knobs, a latency-bounded scheduling option if none reaches vLLM's p99 | gpu, blackwell |
 | #1025 | vLLM baseline on Ada (RTX 4090, fedora-ws): §234's tables plus Qwen3-30B-A3B | gpu, ada |
 
@@ -34265,7 +34265,7 @@ Issue #1023. Machine 9031898e6dc8: RTX 5090 (32 GB, sm_120, 170 SMs, driver for 
 containers (load average ~15-35 throughout). vLLM 0.34.0 (torch 2.14 cu130, FlashInfer 0.7.3 with its prebuilt sm_120 kernels:
 `vllm download-kernels`, since the machine has no nvcc / ninja for FlashInfer's JIT). Checkpoints: `Qwen/Qwen3-8B-FP8` (128 x 128
 block FP8, no KV declaration) and `nvidia/Qwen3-8B-FP4` (ModelOpt 0.35 NVFP4, `kv_cache_quant_algo: "FP8"`). Raw output in
-[`bench/results/s1023/`](../bench/results/s1023) (`<model>_<config>_<pass>/`, `ppl/`, `scripts/`, `summary_{a,b}.md`).
+[`bench/results/s1023/`](../bench/results/s1023) (`<model>_<config>_<pass>/`, `ppl/`, `scripts/`, `summary_{a,b,c}.md`).
 
 ### 330.1 Import: the checkpoint's KV setting
 
@@ -34285,7 +34285,8 @@ completes "The capital of France is" with "Paris. The capital of Germany is Berl
 
 `bench/s234_gate.sh serve` (gated on foreign SM use of the GPU: 0.0 % in every run; `MAX_LOAD=200` for this host) around `bench/s16_serve.sh`:
 one server per configuration with 128 slots of 512 tokens, closed loop, ~250-token random-word prompts, 128 output tokens, `ignore_eos`,
-3 rounds per stream count. Sharplight `--provider cuda --max-queue 4096 --kv-type f16|f8e4m3_b32`; vLLM `--gpu-memory-utilization 0.6
+3 rounds per stream count. The serving binary is main de38b9e4 + this change (passes a, b) and the same merged with main at 97f2bdfd
+(pass c, with #1057). Sharplight `--provider cuda --max-queue 4096 --kv-type f16|f8e4m3_b32`; vLLM `--gpu-memory-utilization 0.6
 --kv-cache-dtype fp8|bfloat16`, its default linear backends (FlashInfer / CUTLASS kernels prebuilt for sm_120). Two passes in one
 session (a: all configurations, model by model; b: the Sharplight configurations and vLLM fp8 again). Median tok/s of the three rounds
 (range), TTFT p50 and ITL mean / p99 in ms (medians over the rounds):
@@ -34327,11 +34328,18 @@ is low for the same kind of reason. The vLLM NVFP4 server varies most between ro
   1.9x vLLM's at 16 streams (22-23 against 12 ms; §329's ITL tail, #1024) and lower at 64-128 (50-71 against 80-81 ms); on NVFP4 it is
   lower at 16 (20 against 48 ms, vLLM's NVFP4 server is the noisy one) and 1.1-1.2x at 64-128.
 * Ratios against vLLM are taken within a pass (the same hour, same host load); across passes the NVFP4 points move by up to 14 %.
-* **Text check** (`bench/textcheck.py`, waves of 16 and 128): every vLLM server passed; every Sharplight server passed the 16 wave and
-  failed the 128 wave with 9-12 garbage texts from the first token, with f16 and with FP8 caches, on both checkpoints. The check's prompts
-  are ~25 tokens, so one 2,048-row prompt pass packs ~70-80 of them (the speed rounds' 250-token prompts at most ~8): a prompt-path bug
-  above ~64 sequences per pass, not a KV-type one (#1057, high; raw logs in `textcheck-garbage-128/`). The speed numbers are unaffected
-  (their prompts never form such passes), but no Sharplight server here is clean at 128 concurrent short requests until #1057 is fixed.
+* **Text check** (`bench/textcheck.py`, waves of 16 and 128): every vLLM server passed; in passes a and b every Sharplight server passed
+  the 16 wave and failed the 128 wave with 9-12 garbage texts from the first token, with f16 and with FP8 caches, on both checkpoints
+  (raw logs in `textcheck-garbage-128/`). Not a KV-type bug: #1057 found it (bucketed serving steps fill the runs table with empty runs,
+  so the mixed-step flash half was skipped while a padded prompt run was long) and was merged during this session. **Pass c** repeated
+  the four Sharplight servers on the build with #1057: all text checks clean (128 wave: 0 garbage, 50-56 of 128 identical on Qwen3-8B-FP8),
+  throughput within the passes' noise:
+
+| pass c (with #1057), median tok/s at 16 / 64 / 128 | f16 KV | f8e4m3_b32 KV | f8 / f16 |
+|---|---|---|---|
+| Qwen3-8B-FP8 | 1929 / 4961 / 5849 | 1915 / 5085 / 6009 | 0.99 / 1.03 / 1.03 |
+| nvidia/Qwen3-8B-FP4 | 2710 / 6126 / 7555 | 2675 / 6284 / 7911 | 0.99 / 1.03 / 1.05 |
+
 
 ### 330.3 Perplexity (the cells §109.3 left pending)
 
@@ -34354,7 +34362,7 @@ and FP8-cache numbers. Llama-3.1-8B was +0.09-0.13 % (§109.3).
 ```bash
 export PATH=$HOME/.dotnet:$PATH DOTNET_ROOT=$HOME/.dotnet CUDA_VISIBLE_DEVICES=0
 dotnet build samples/Sharplight.Cli -c Release; dotnet build bench/PplBench -c Release
-M=~/models/hfsnap bench/results/s1023/scripts/serve.sh      # pass a (serve_b.sh: pass b); VLLM_VENV=~/.venvs/vllm
+M=~/models/hfsnap bench/results/s1023/scripts/serve.sh      # pass a (serve_b.sh / serve_c.sh: passes b / c); VLLM_VENV=~/.venvs/vllm
 python3 bench/results/s1023/scripts/summ.py bench/results/s1023 a
 M=~/models/hfsnap TEXT=~/data/wikitext2_test.txt bench/results/s1023/scripts/ppl.sh
 sharplight ~/models/hfsnap/Qwen3-8B-FP4 --provider cuda -p "The capital of France is" -n 16 --temp 0   # logs the KV cache choice

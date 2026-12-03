@@ -32,7 +32,6 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   9031898e6dc8 (RTX 5090, #1023) has vLLM 0.34 in `~/.venvs/vllm` (FlashInfer kernels from `vllm download-kernels`: no nvcc / ninja there), .NET 11 in
   `~/.dotnet` (`PATH` + `DOTNET_ROOT`), Qwen3-8B-FP8 / nvidia/Qwen3-8B-FP4 in `~/models/hfsnap`, wikitext-2 in `~/data/wikitext2_test.txt`; its host load
   average is ~30 from other containers, so run the gate with `MAX_LOAD=200`. `sharplight serve` needs `--max-queue` above the stream count beyond 64.
-  Textcheck waves of 128 short prompts fail there (#1057); speed rounds are unaffected.
 - KV cache type from the checkpoint (#1023, docs/kv-cache.md 2.4): `general.kv_cache_quantization` (`fp8` from ModelOpt `kv_cache_quant_algo` /
   compressed-tensors `kv_cache_scheme`) makes `ArchitectureCatalog.WithCheckpointKvCache` build `f8e4m3_b32` caches when the load sets no type
   (`AdapterOptions.RequireKvCacheType` false). Front ends must pass null, not "f16", for "the model's default" (CLI `--kv-type` has no default value now).
