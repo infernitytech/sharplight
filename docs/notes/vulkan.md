@@ -6,6 +6,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
 - NVIDIA Vulkan timings (#629, benchmarks §288): after ~3 s idle (a compile) the GPU is at P3 and the first ~0.2 s of steps run up to 1.7x slower; CUDA is not affected. `--bench` warms up
   for 1 s (`SHARPLIGHT_BENCH_WARMUP_MS`); other tools need enough warm-up. `SHARPLIGHT_BENCH_STEPS=1` prints the GPU time of every decode step.
 
+- Device code on NVIDIA (#1324, docs/load-times.md): the proprietary driver's VK_KHR_pipeline_binary binaries depend on the capturing
+  process's shader disk cache (`~/.cache/nvidia/GLCache`): once it is large the driver adds a 2 MiB `_NVDICT_` dictionary binary to every
+  pipeline and other processes reject them all (`VK_PIPELINE_COMPILE_REQUIRED`). The driver workaround `nvidia-pipeline-binaries-not-portable`
+  stores the pipeline cache instead; the binary tests of `TwoStagePrecompilationTests` skip there unless `SHARPLIGHT_VK_WORKAROUNDS=0`.
+  To reproduce a "new machine", point `__GL_SHADER_DISK_CACHE_PATH` at an empty directory (in-process tests can't: the capturing
+  process always has its own dictionary). The device turns the driver's internal cache off where it can and our device code persists
+  pipelines (`_driverCacheOff`): 15-20x faster pipeline creation from a stored pipeline cache.
+
 - Vulkan `a / b` is only 2.5-ULP accurate (RADV, RTX 4090; the Blackwell driver happens to be exact). Where an exact
   IEEE quotient matters (index/tie math that must match the CPU), prefer computing it on the host and passing it as
   constants (nearest Resize reads `ResizeNearestTable` index arrays, #67: the `div_rn` residual fma step in

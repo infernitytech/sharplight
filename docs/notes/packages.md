@@ -28,6 +28,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   Checked on a real Vulkan GPU (#704, RTX 4090): `InspectorArtifactCheckGpuTests` (Studio.Tests, skips without a Vulkan GPU) precompiles
   for the first Vulkan GPU, re-stores the pipeline-binary set under another `binary_key` (what a driver update leaves), checks, prunes
   with compaction and re-checks with the real `PrecompileService`; `SHARPLIGHT_TEST_ARTIFACT_SLM=<x.slm>` runs it on a real package.
+- Vulkan device-code size and portability (#1324, docs/load-times.md): kernel binary data is content-addressed once per set
+  (`vulkan/pipeline_binary/data/<sha-256>`, `PipelineBinaryCodec` format 2); NVIDIA stores the pipeline cache instead (driver workaround),
+  so on NVIDIA GPUs a precompiled Vulkan package has a `pipeline-cache` set. Check precompiled packages on a fresh driver cache
+  (`__GL_SHADER_DISK_CACHE_PATH=<empty dir>`), not only on the machine that built them.
 
 - Offline precompilation for GPUs that are not present (#34): CUDA profiles of known models come from `CudaKnownGpus`
   (`sharplight-convert precompile x.slm --profile cuda:rtx-4090`, `profile --known`/`--list`). Metal (#252): `MetalKnownFamilies`
