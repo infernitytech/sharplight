@@ -122,6 +122,7 @@ public sealed class RowInvarianceTests
     [InlineData("q4_k")]
     [InlineData("iq1_s")]
     [InlineData("iq4_nl")]
+    [InlineData("iq4_xs")]
     public void ExpertMatMul(string fmt)
     {
         const int K = 512;
@@ -140,7 +141,7 @@ public sealed class RowInvarianceTests
     {
         foreach (var fmt in new[]
                  {
-                     "q4_k", "q5_k", "q6_k", "q4_0", "q5_0", "iq4_nl", "mxfp4", "q8_0", "nvfp4", "q4z_g32", "q4z_g128", "q8z_g32", "q8z_g128",
+                     "q4_k", "q5_k", "q6_k", "q4_0", "q5_0", "iq4_nl", "iq4_xs", "mxfp4", "q8_0", "nvfp4", "q4z_g32", "q4z_g128", "q8z_g32", "q8z_g128",
                  })
         {
             foreach (var (k, n) in new[] { (256, 64), (2048, 48), (2048, 256), (1024, 1536), (4096, 4096), (5120, 1024), (3072, 8192), (12288, 512) })

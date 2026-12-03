@@ -40,6 +40,31 @@ public sealed class MetalCodeTests
         Assert.Equal(256u, source.Threads);
     }
 
+    /// <summary>The IQ4_NL / IQ4_XS int-dot matvec and split-K matvec with the codebook looked up by selects (#1277) compile to MSL.</summary>
+    [Theory]
+    [InlineData("mmvq.slang", "mmvq", 23)]
+    [InlineData("mmvq.slang", "mmvq", 20)]
+    [InlineData("matmul.slang", "matvec_sk", 23)]
+    public void Iq4KernelsCompileToMsl(string file, string entry, int format)
+    {
+        var macros = new Dictionary<string, string>
+        {
+            ["WFMT"] = format.ToString(System.Globalization.CultureInfo.InvariantCulture), ["K"] = "1024", ["N"] = "256", ["Y_STRIDE"] = "256",
+            ["ROW_BYTES"] = (format == 23 ? 1024 / 256 * 136 : 1024 / 32 * 18) + "ull", ["X_STRIDE"] = "1024", ["SG"] = "32",
+        };
+        if (entry == "mmvq")
+        {
+            foreach (var (name, value) in new[] { ("MQ_COLS", "2"), ("MQ_ROWS", "1"), ("MQ_SG", "2"), ("MQ_LPR", "32"), ("DUAL", "0"), ("KERNEL_MMVQ", "1") })
+            {
+                macros[name] = value;
+            }
+        }
+
+        var source = MetalKernelSource.Parse(new SlangCompiler().CompileLibrary(file, entry, ShaderTarget.Metal, macros, null, TestContext.Current.CancellationToken));
+
+        Assert.Contains("[[kernel]]", source.Source);
+    }
+
     [Fact]
     public void LibraryKernelCompilesToMslWithItsThreadgroupSize()
     {
