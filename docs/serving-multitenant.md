@@ -72,7 +72,7 @@ return new SharplightRequestContext
     Scope = authentication.Scope,
     Principal = authentication.Principal,
     Models = new Dictionary<string, string> { ["chat"] = "qwen3-4b", ["embed"] = "bge-small" },
-    Defaults = new SharplightRequestDefaults { Sampling = new SamplingParams { Temperature = 0.3f }, MaxTokensLimit = 4096 },
+    Defaults = new SharplightRequestDefaults { Sampling = new SamplingOptions { Temperature = 0.3f }, MaxTokensLimit = 4096 },
     AllowedTools = new HashSet<string> { "search" },
     Properties = new Dictionary<string, object?> { ["endpoint"] = endpointId },
 };

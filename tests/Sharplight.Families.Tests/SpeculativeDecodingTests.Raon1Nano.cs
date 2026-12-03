@@ -1,4 +1,4 @@
-using Sharplight.Llm.Serving;
+using Sharplight.Llm;
 using Sharplight.Models;
 
 namespace Sharplight.Families.Tests;
@@ -55,7 +55,7 @@ public partial class SpeculativeDecodingTests
     [InlineData("gguf", true)]
     public async Task Raon1NanoMtpHead_GreedyOutput_Matches_NonSpeculativeDecoding(string variant, bool vulkan)
     {
-        await Matches_NonSpeculativeDecoding(Raon1NanoVariant(variant), vulkan, "mtp", vulkan, SamplingParams.GreedyDefault,
+        await Matches_NonSpeculativeDecoding(Raon1NanoVariant(variant), vulkan, "mtp", vulkan, SamplingOptions.Greedy,
             m => Assert.Equal(1, m.Definition.Properties[WellKnown.DraftLayers]));
     }
 }

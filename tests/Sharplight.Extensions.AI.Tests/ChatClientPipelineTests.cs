@@ -21,7 +21,7 @@ public class ChatClientPipelineTests
         Assert.Equal("fake", r.ModelId);
         Assert.Contains("<|im_start|>user\nhi<|im_end|>", backend.Last!.Prompt);
         Assert.EndsWith("<|im_start|>assistant\n", backend.Last.Prompt);
-        Assert.Equal(8, backend.Last.Options.MaxNewTokens);
+        Assert.Equal(8, backend.Last.Options.MaxTokens);
         Assert.Equal(0, backend.Last.Options.Sampling.Temperature);
     }
 

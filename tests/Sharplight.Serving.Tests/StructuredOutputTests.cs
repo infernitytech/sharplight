@@ -262,9 +262,9 @@ public class StructuredOutputTests
         IReadOnlyList<ChatTurn> messages = systemMessage ? [new("system", "Be brief."), new("user", "hi")] : [new("user", "hi")];
         var format = OutputFormat.JsonSchema(CitySchema);
         string plain = h.Model.BuildPrompt(new ChatRequest { Messages = messages }).Text;
-        string off = h.Model.BuildPrompt(new ChatRequest { Messages = messages, ResponseFormat = format, ResponseFormatHint = false }).Text;
+        string off = h.Model.BuildPrompt(new ChatRequest { Messages = messages, ResponseFormat = format.WithPromptHint(false) }).Text;
         string on = h.Model.BuildPrompt(new ChatRequest { Messages = messages, ResponseFormat = format }).Text;
-        string jsonModeOff = h.Model.BuildPrompt(new ChatRequest { Messages = messages, JsonMode = true, ResponseFormatHint = false }).Text;
+        string jsonModeOff = h.Model.BuildPrompt(new ChatRequest { Messages = messages, ResponseFormat = OutputFormat.JsonObject.WithPromptHint(false) }).Text;
         Assert.Equal(plain, off);
         Assert.Equal(plain, jsonModeOff);
         Assert.Contains(format.PromptHint!, on);
@@ -279,7 +279,7 @@ public class StructuredOutputTests
         string plain = h.Model.BuildPrompt(new ChatRequest { Messages = messages }).Text;
         Assert.Equal(plain, h.Model.BuildPrompt(new ChatRequest { Messages = messages, ResponseFormat = OutputFormat.JsonObject }).Text);
         Assert.Contains(OutputFormat.JsonObject.PromptHint!,
-            h.Model.BuildPrompt(new ChatRequest { Messages = messages, ResponseFormat = OutputFormat.JsonObject, ResponseFormatHint = true }).Text);
+            h.Model.BuildPrompt(new ChatRequest { Messages = messages, ResponseFormat = OutputFormat.JsonObject.WithPromptHint(true) }).Text);
     }
 
     [Fact]

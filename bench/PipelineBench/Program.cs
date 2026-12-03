@@ -282,7 +282,7 @@ if (Opt("--engine") is { } engineArg)
             var watch = Stopwatch.StartNew();
             var handles = Enumerable.Range(0, concurrent).Select(_ => engine.Submit(new GenerationRequest
             {
-                PromptTokens = Toks(depth), MaxTokens = gen, Sampling = SamplingParams.GreedyDefault,   // no MinTokens: its EOS mask samples on the host
+                PromptTokens = Toks(depth), MaxTokens = gen, Sampling = SamplingOptions.Greedy,   // no MinTokens: its EOS mask samples on the host
             })).ToArray();
             Task.WhenAll(handles.Select(h => h.CompleteAsync())).GetAwaiter().GetResult();
             double seconds = watch.Elapsed.TotalSeconds;

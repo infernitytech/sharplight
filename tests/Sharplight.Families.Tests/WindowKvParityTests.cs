@@ -136,10 +136,10 @@ public class WindowKvParityTests
     {
         var r = await engine.Submit(new GenerationRequest
         {
-            PromptTokens = prompt, MaxTokens = 40, StopAtEog = false, Logprobs = true, Sampling = SamplingParams.GreedyDefault,
+            PromptTokens = prompt, MaxTokens = 40, StopAtEog = false, Logprobs = true, Sampling = SamplingOptions.Greedy,
         }, ct).CompleteAsync(ct);
-        Assert.Null(r.Error);
-        return ([.. r.Logprobs.Select(l => l.TokenId)], r.Usage.CachedTokens);
+        Assert.Null(r.Failure);
+        return ([.. r.Logprobs.Select(l => l.Id)], r.Usage.CachedTokens);
     }
 
     /// <summary>

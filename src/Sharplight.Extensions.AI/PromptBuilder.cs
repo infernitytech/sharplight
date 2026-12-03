@@ -80,7 +80,7 @@ internal static class PromptBuilder
         }
         return new TextGenerationOptions
         {
-            MaxNewTokens = Math.Max(1, o?.MaxOutputTokens ?? client.DefaultMaxOutputTokens),
+            MaxTokens = Math.Max(1, o?.MaxOutputTokens ?? client.DefaultMaxOutputTokens),
             Sampling = s,
             StopStrings = o?.StopSequences is { Count: > 0 } ss ? [.. ss] : [],
             // The backend keeps the control tokens the chat template and the stop strings name (#677).

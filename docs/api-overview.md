@@ -272,7 +272,7 @@ var services = new ServiceCollection()
 await using var provider = services.BuildServiceProvider();
 
 var generator = provider.GetRequiredService<ITextGenerator>();
-TextGenerationResult completion = await generator.GenerateAsync("The capital of France is", new TextGenerationOptions { MaxNewTokens = 32 });
+TextGenerationResult completion = await generator.GenerateAsync("The capital of France is", new TextGenerationOptions { MaxTokens = 32 });
 
 var recognizer = provider.GetRequiredKeyedService<ISpeechRecognizer>("whisper");
 var decoder = provider.GetRequiredService<IAudioFileDecoder>();   // services.AddWavAudioCodecs() or AddSharplightAudio()
@@ -334,7 +334,7 @@ Task clients are safe to call from a UI thread, and implementations (built-in or
   A cancel during a cold load's kernel compiles takes effect at the next kernel (CUDA, Qwen3-0.6B, no compilation cache: ~0.1 s after the
   cancel; before #647 the load waited ~14 s for the queued compiles of its state-reset kernels).
 - `TaskModel.LoadAsync` loads on a background thread; the synchronous `TaskModel.Load` and `CreateTokenizer`/`CompileComponent` block
-  and belong on a worker, never on a UI thread. Synchronous serving calls (`ModelService.StartChat`, which builds and tokenizes the
+  and belong on a worker, never on a UI thread. Synchronous serving calls (`ModelService.Submit`, which builds and tokenizes the
   prompt) likewise.
 
 Sharplight Studio follows the same rule on its side: every page runs engine work on workers (the run queue, `Task.Run` around service
@@ -820,8 +820,8 @@ using var session = model.CreateSession();
 var generator = new Generator(session, model.Tokenizer);
 var options = new TextGenerationOptions
 {
-    MaxNewTokens = 128,
-    Sampling = new SamplingOptions { Temperature = 0.7f, TopP = 0.95f, Seed = 42 },
+    MaxTokens = 128,
+    Sampling = new SamplingOptions { Temperature = 0.7f, TopP = 0.95f, Seed = 42 },   // defaults: the model's distribution; SamplingOptions.Greedy = arg-max
     StopStrings = ["\n\n"],
 };
 foreach (var token in generator.Generate("The capital of France is", options))
@@ -860,7 +860,7 @@ var request = new GenerationRequest
     Priority = 1,                            // higher runs first when requests queue
     Timeout = TimeSpan.FromSeconds(30),
 };
-await foreach (var chunk in engine.GenerateAsync(request))
+await foreach (var chunk in engine.GenerateStreamingAsync(request))   // or engine.Submit(request) for a handle
 {
     Console.Write(chunk.Text);               // the last chunk carries Finish and Usage
 }
@@ -871,8 +871,8 @@ var snapshot = engine.GetMetrics();          // queue depth, slot use, TTFT / in
 Admission failures are exceptions with a machine-readable `Code` (`QueueFullException`, `PromptTooLongException`,
 `EngineStoppedException`, all deriving from `EngineException`). `DrainAsync` stops admission and waits for running requests.
 
-A request that fails ends with `FinishReason.Error`, the message in `Error` and, where the engine has it, the exception in
-`GenerationChunk.Failure` / `GenerationResult.Failure` (also `ChatEvent.Failure`, `ChatChoice.Failure`). Failed work on a device is a
+A request that fails ends with `FinishReason.Error` and the exception in `GenerationChunk.Failure` / `GenerationResult.Failure` (also
+`ChatEvent.Failure`, `ChatChoice.Failure`; its `Message` is the error text). Failed work on a device is a
 `DeviceExecutionException` (the device stays usable; the engine drops cached contexts and keeps serving) or a `DeviceLostException`
 (#668: Vulkan `VK_ERROR_DEVICE_LOST` from any device call, a Metal command buffer whose device was removed or whose GPU access was revoked,
 CUDA results that leave the context unusable: 46, 214, 700, 702, 714-719, 999). After a loss every running and waiting request ends with it,
@@ -889,13 +889,26 @@ channel: the call's start marker then ends the reasoning (`ReasoningMarkers.Ends
 
 ```csharp
 var service = new ModelService(engine, model.ChatTemplate, new ModelServiceOptions { ModelName = "qwen3" });
-var result = await service.StartChat(new ChatRequest
+var result = await service.Submit(new ChatRequest
 {
     Messages = [new ChatTurn("system", "Answer briefly."), new ChatTurn("user", "Name three primary colours.")],
     MaxTokens = 128,
 }).CompleteAsync();
-Console.WriteLine(result.Choices[0].Content);          // also .Reasoning, .ToolCalls, .Usage
+Console.WriteLine(result.Choices[0].Text);             // also .Reasoning, .ToolCalls, .Usage
 ```
+
+The three request types (`GenerationRequest` for tokens, `ChatRequest`, `CompletionRequest`) derive from `GenerationRequestBase`, which
+holds what they share with one name and one default each (#1082): `Sampling` (one `SamplingOptions` record for every generation path:
+temperature, top-k / top-p / min-p, repetition / presence / frequency penalties, logit bias, seed; the defaults leave the model's
+distribution as it is, `SamplingOptions.Greedy` is arg-max), `StopStrings`, `StopTokenIds`, `StopAtEog` (false = OpenAI `ignore_eos`),
+`MinTokens`, `SkipSpecialTokens` (true everywhere, also on `TextGenerationOptions`), `Priority`, `Tenant`, `CachePartition`, `CacheSalt`,
+`Timeout`, `QueueTimeout`, `Logprobs` / `TopLogprobs` and `TextDiffusion`. Chat controls: `ToolChoice` (`ToolChoice.Auto` / `None` /
+`Required` / `Function("name")`), `Reasoning` (`ChatReasoning.On` / `Off` / `WithEffort("high")`: the template's `enable_thinking` and the
+effort of models that steer by it; null = the model's default) and `ResponseFormat` (`OutputFormat.JsonObject` is JSON mode;
+`WithPromptHint(false)` keeps its instruction out of the prompt). Results: one `FinishReason` (with `ToolCalls` for chat), `Text` for
+generated text on `GenerationChunk` / `GenerationResult` / `ChatEvent` / `ChatChoice`, `Failure` (the exception) for errors, and
+`TokenLogprob(Id, Text, ...)` like `GeneratedToken(Id, Text)`. `InferenceEngine.Submit` / `ModelService.Submit` return handles,
+`InferenceEngine.GenerateStreamingAsync` streams.
 
 ### Scheduling
 
@@ -1123,7 +1136,8 @@ false renders them). A chat keeps the ones its chat template writes and the outp
 tool-call markers; `SpecialTokenSets.ReferencedBy`), and every request keeps those a stop string names. Token ids and logprobs report
 all tokens. Example: Gemma 4 12B QAT greedily emits the image-end token `<image|>` inside German answers ("auf<image|>die"); the
 text is now "aufdie", as in llama-server. The Microsoft.Extensions.AI clients (`SharplightChatClient`, `ServingChatClient`) and Studio
-do the same; the `sharplight` CLI and `Generator` render every token unless `TextGenerationOptions.SkipSpecialTokens` is set.
+do the same, and so do `Generator` and the raw engine since #1082 (`TextGenerationOptions` / `GenerationRequest.SkipSpecialTokens` default
+to true too); set it to false to see every token.
 
 JSON response formats and the prompt (#650): a grammar enforces `response_format` / `output_format` while the answer is sampled, and
 by default the JSON instruction `OutputFormat.PromptHint` ("Respond only with valid JSON that matches this JSON schema, and no other
@@ -1133,7 +1147,7 @@ conversation without a format, so prefix-cache warm-ups without it miss its tail
 (both APIs) leaves it out: the rendered prompt is then identical to the request without a format, and the output still matches the
 schema. Defaults, most specific first: the request field, `SharplightRequestDefaults.ResponseFormatHint` (per endpoint / model from an
 `IModelEndpointResolver`), `SharplightServerOptions.ResponseFormatHint`, the model's `ModelServiceOptions.ResponseFormatHint` (hosting
-JSON `responseFormatHint`, defaults or per model; on by default). In process: `ChatRequest.ResponseFormatHint`; Extensions.AI clients
+JSON `responseFormatHint`, defaults or per model; on by default). In process: `OutputFormat.WithPromptHint(bool?)` on `ChatRequest.ResponseFormat`; Extensions.AI clients
 `ServingChatClientOptions.ResponseFormatHint` / `SharplightChatClientOptions.ResponseFormatHint` and per call
 `ChatOptions.AdditionalProperties[ServingChatClient.ResponseFormatHintProperty]` (`"sharplight.response_format_hint"`, a bool).
 `SharplightChatClient` does not constrain decoding, so there the hint is the only thing asking for JSON. Both clients and the HTTP
@@ -1148,7 +1162,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSharplightServer(host, o =>               // a ModelHost; or pass a ModelService for a single model
 {
     o.ApiKeys.Add("secret");
-    o.DefaultSampling = new SamplingParams { Temperature = 0.7f, TopP = 0.95f };
+    o.DefaultSampling = new SamplingOptions { Temperature = 0.7f, TopP = 0.95f };
 });
 
 var app = builder.Build();

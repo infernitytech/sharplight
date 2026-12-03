@@ -1,7 +1,6 @@
 using Sharplight.Cpu;
 using Sharplight.Cuda;
 using Sharplight.Llm;
-using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Runtime;
@@ -128,13 +127,13 @@ public sealed class OffloadTeardownRealTests
         var request = new ChatRequest
         {
             Messages = [new ChatTurn("user", "Count from one to one hundred in words.")],
-            Sampling = SamplingParams.GreedyDefault,
+            Sampling = SamplingOptions.Greedy,
             MaxTokens = tokens,
-            IgnoreEos = true,
-            EnableThinking = false,
+            StopAtEog = false,
+            Reasoning = ChatReasoning.Off,
         };
-        var result = await service.StartChat(request).CompleteAsync();
-        return result.Choices[0].Content;
+        var result = await service.Submit(request).CompleteAsync();
+        return result.Choices[0].Text;
     }
 
     /// <summary>Waits until the host's model is decoding a request (bounded).</summary>

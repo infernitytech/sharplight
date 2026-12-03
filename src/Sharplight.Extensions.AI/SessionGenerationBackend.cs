@@ -116,7 +116,7 @@ public sealed class SessionGenerationBackend : ITextGenerationBackend
                     throw new InvalidOperationException($"The prompt ({ids.Length} tokens) does not fit the context ({session.ContextLength}).");
                 }
 
-                options = options with { MaxNewTokens = Math.Min(options.MaxNewTokens, session.ContextLength - ids.Length) };
+                options = options with { MaxTokens = Math.Min(options.MaxTokens, session.ContextLength - ids.Length) };
                 result.PromptTokens = ids.Length;
                 tokens = gen.Generate(ids, options);
             }
@@ -146,7 +146,7 @@ public sealed class SessionGenerationBackend : ITextGenerationBackend
                     result.PromptTokens = s.PromptTokens;
                     result.GeneratedTokens = s.GeneratedTokens;
                     // The generator counts a terminating EOG token but does not yield it.
-                    result.ReachedTokenLimit = s.GeneratedTokens >= options.MaxNewTokens && visible == s.GeneratedTokens;
+                    result.ReachedTokenLimit = s.GeneratedTokens >= options.MaxTokens && visible == s.GeneratedTokens;
                 }
             }
             writer.TryComplete();

@@ -89,7 +89,7 @@ public class KimiK31PromptTests
         var chat = new ChatRequest
         {
             Messages = [new ChatTurn("user", Parts: [new ChatPart("text", "Look:"), new ChatPart("image", Image: new ImageData(png, "image/png", null)), new ChatPart("text", "What is it?")])],
-            Sampling = SamplingParams.GreedyDefault, MaxTokens = 4,
+            Sampling = SamplingOptions.Greedy, MaxTokens = 4,
         };
         var prompt = service.BuildPrompt(chat);
         Assert.Equal("Look:<|media_pad|>What is it?", prompt.Text);
@@ -127,7 +127,7 @@ public class KimiK31PromptTests
         using var vision = model.CreateVisionEncoder();
         using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
         var ids = new Generator(session, model.Tokenizer, vision)
-            .Generate("Look:<|kimi_image_placeholder|>What is it?", [Png(size)], new TextGenerationOptions { MaxNewTokens = expected.Length, Sampling = SamplingOptions.Greedy })
+            .Generate("Look:<|kimi_image_placeholder|>What is it?", [Png(size)], new TextGenerationOptions { MaxTokens = expected.Length, Sampling = SamplingOptions.Greedy })
             .Select(t => t.Id).ToArray();
         Assert.Equal(expected, ids);
     }

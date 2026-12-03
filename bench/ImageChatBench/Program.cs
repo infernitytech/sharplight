@@ -119,7 +119,7 @@ void RunSingle()
 {
     using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
     var generator = new Generator(session, model.Tokenizer, vision);
-    var options = new TextGenerationOptions { MaxNewTokens = tokens, Sampling = SamplingOptions.Greedy, StopAtEog = false };
+    var options = new TextGenerationOptions { MaxTokens = tokens, Sampling = SamplingOptions.Greedy, StopAtEog = false };
     var ttft = new List<double>();
     var itl = new List<double>();
     int generated = 0;
@@ -176,7 +176,7 @@ async Task RunEngine()
         {
             var request = builder.WithImages(new GenerationRequest
             {
-                PromptTokens = promptTokens, MaxTokens = tokens, StopAtEog = false, Sampling = SamplingParams.GreedyDefault,
+                PromptTokens = promptTokens, MaxTokens = tokens, StopAtEog = false, Sampling = SamplingOptions.Greedy,
             }, [image]);
             var handle = engine.Submit(request);
             double last = 0;

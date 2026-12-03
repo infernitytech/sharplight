@@ -1,3 +1,4 @@
+using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 
 namespace Sharplight.Serving.Tests;
@@ -46,11 +47,11 @@ public class SpeculativeSamplingTests
             var handles = Enumerable.Range(batch, 200).Select(i => engine.Submit(new GenerationRequest
             {
                 PromptTokens = prompt, MaxTokens = Length, StopAtEog = false, Logprobs = true,
-                Sampling = new SamplingParams { Temperature = 1f, Seed = i },
+                Sampling = new SamplingOptions { Temperature = 1f, Seed = i },
             }, ct)).ToList();
             foreach (var r in await Task.WhenAll(handles.Select(h => h.CompleteAsync(ct))))
             {
-                string key = string.Concat(r.Logprobs.Select(l => (char)l.TokenId));
+                string key = string.Concat(r.Logprobs.Select(l => (char)l.Id));
                 counts[key] = counts.GetValueOrDefault(key) + 1;
             }
         }

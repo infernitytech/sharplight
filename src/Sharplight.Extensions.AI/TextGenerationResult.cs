@@ -9,6 +9,6 @@ public sealed class TextGenerationResult
     public int PromptTokens { get; set; }
     /// <summary>Generated tokens, including a terminating end-of-generation token.</summary>
     public int GeneratedTokens { get; set; }
-    /// <summary>True when generation ended because <see cref="TextGenerationOptions.MaxNewTokens"/> was reached.</summary>
+    /// <summary>True when generation ended because <see cref="TextGenerationOptions.MaxTokens"/> was reached.</summary>
     public bool ReachedTokenLimit { get; set; }
 }

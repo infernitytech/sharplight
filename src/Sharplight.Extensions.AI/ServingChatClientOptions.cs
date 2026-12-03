@@ -1,3 +1,4 @@
+using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 
 namespace Sharplight.Extensions.AI;
@@ -13,20 +14,20 @@ public sealed record ServingChatClientOptions
     /// <summary>Model id reported in responses (default: the service's model name).</summary>
     public string? ModelId { get; init; }
 
-    /// <summary>Fair-share tenant of the requests (<see cref="GenerationRequest.Tenant"/>), or null.</summary>
+    /// <summary>Fair-share tenant of the requests (<see cref="GenerationRequestBase.Tenant"/>), or null.</summary>
     public string? Tenant { get; init; }
 
-    /// <summary>Prefix-cache partition of the requests (<see cref="GenerationRequest.CachePartition"/>), e.g. a tenant's isolation scope.</summary>
+    /// <summary>Prefix-cache partition of the requests (<see cref="GenerationRequestBase.CachePartition"/>), e.g. a tenant's isolation scope.</summary>
     public string? CachePartition { get; init; }
 
-    /// <summary>Additional prefix-cache key within the partition (<see cref="GenerationRequest.CacheSalt"/>), or null.</summary>
+    /// <summary>Additional prefix-cache key within the partition (<see cref="GenerationRequestBase.CacheSalt"/>), or null.</summary>
     public string? CacheSalt { get; init; }
 
     /// <summary>Scheduling priority (higher runs first).</summary>
     public int Priority { get; init; }
 
     /// <summary>Sampling parameters a call leaves out.</summary>
-    public SamplingParams DefaultSampling { get; init; } = new();
+    public SamplingOptions DefaultSampling { get; init; } = new();
 
     /// <summary>Generated tokens when a call names no limit (0 = up to the context).</summary>
     public int DefaultMaxTokens { get; init; }
@@ -35,7 +36,7 @@ public sealed record ServingChatClientOptions
     public string? DefaultSystemPrompt { get; init; }
 
     /// <summary>
-    /// Whether a JSON response format appends its instruction to the system prompt (<see cref="Sharplight.Llm.Serving.Chat.ChatRequest.ResponseFormatHint"/>;
+    /// Whether a JSON response format appends its instruction to the system prompt (<see cref="Sharplight.Llm.Structured.OutputFormat.AddsPromptHint"/>;
     /// per call <see cref="ServingChatClient.ResponseFormatHintProperty"/>); null = the service's
     /// <see cref="Sharplight.Llm.Serving.Chat.ModelServiceOptions.ResponseFormatHint"/>. The grammar enforces the format either way.
     /// </summary>

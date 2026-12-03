@@ -5,7 +5,7 @@ using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Structured;
 using Sharplight.Runtime;
 using MeaiFinishReason = Microsoft.Extensions.AI.ChatFinishReason;
-using ServingFinishReason = Sharplight.Llm.Serving.Chat.ChatFinishReason;
+using ServingFinishReason = Sharplight.Llm.Serving.FinishReason;
 
 namespace Sharplight.Extensions.AI;
 
@@ -35,7 +35,7 @@ public sealed class ServingChatClient : IChatClient
     /// <summary><see cref="ChatOptions.AdditionalProperties"/> key overriding the prefix-cache partition of one call (a string).</summary>
     public const string CachePartitionProperty = "sharplight.cache_partition";
 
-    /// <summary><see cref="ChatOptions.AdditionalProperties"/> key overriding the prefix-cache salt of one call (a string, see <see cref="Sharplight.Llm.Serving.GenerationRequest.CacheSalt"/>).</summary>
+    /// <summary><see cref="ChatOptions.AdditionalProperties"/> key overriding the prefix-cache salt of one call (a string, see <see cref="Sharplight.Llm.Serving.GenerationRequestBase.CacheSalt"/>).</summary>
     public const string CacheSaltProperty = "sharplight.cache_salt";
 
     /// <summary><see cref="ChatOptions.AdditionalProperties"/> key overriding the priority of one call (an int).</summary>
@@ -50,7 +50,7 @@ public sealed class ServingChatClient : IChatClient
 
     /// <summary>
     /// <see cref="ChatOptions.AdditionalProperties"/> key (a bool) choosing for one call whether a JSON <see cref="ChatOptions.ResponseFormat"/>
-    /// appends its instruction (<see cref="OutputFormat.PromptHint"/>) to the system prompt (see <see cref="ChatRequest.ResponseFormatHint"/>).
+    /// appends its instruction (<see cref="OutputFormat.PromptHint"/>) to the system prompt (see <see cref="OutputFormat.AddsPromptHint"/>).
     /// Also read by <see cref="SharplightChatClient"/>.
     /// </summary>
     public const string ResponseFormatHintProperty = "sharplight.response_format_hint";
@@ -106,7 +106,7 @@ public sealed class ServingChatClient : IChatClient
             ModelId = model,
         };
 
-        var run = _service.StartChat(request, cancellationToken);
+        var run = _service.Submit(request, cancellationToken);
         await foreach (var chat in run.ReadAllAsync(cancellationToken).ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -161,9 +161,9 @@ public sealed class ServingChatClient : IChatClient
             throw lost.Again();
         }
 
-        if (chat.Error is not null || chat.Finish is ServingFinishReason.Error or ServingFinishReason.Timeout or ServingFinishReason.Cancelled)
+        if (chat.Failure is not null || chat.Finish is ServingFinishReason.Error or ServingFinishReason.Timeout or ServingFinishReason.Cancelled)
         {
-            throw new InvalidOperationException(chat.Error ?? $"Generation ended with {chat.Finish}.", chat.Failure);
+            throw new InvalidOperationException(chat.Failure?.Message ?? $"Generation ended with {chat.Finish}.", chat.Failure);
         }
 
         var contents = new List<AIContent>();
@@ -172,9 +172,9 @@ public sealed class ServingChatClient : IChatClient
             contents.Add(new TextReasoningContent(chat.Reasoning));
         }
 
-        if (!string.IsNullOrEmpty(chat.Content))
+        if (!string.IsNullOrEmpty(chat.Text))
         {
-            contents.Add(new TextContent(chat.Content));
+            contents.Add(new TextContent(chat.Text));
         }
 
         if (chat.ToolCall is { } call)
@@ -211,32 +211,29 @@ public sealed class ServingChatClient : IChatClient
     }
 
     /// <summary>
-    /// The engine's thinking switch and effort name of a call: models that steer by effort (Raon-1) take its name, others only see the
-    /// switch; <see cref="ReasoningModelDefaultProperty"/> turns thinking on and leaves the effort to the model. Internal for tests.
+    /// The engine's reasoning option of a call (<see cref="ChatRequest.Reasoning"/>): models that steer by effort (Raon-1) take its effort,
+    /// others only see thinking on or off; <see cref="ReasoningModelDefaultProperty"/> turns thinking on and leaves the effort to the model;
+    /// null = the model's default. Internal for tests.
     /// </summary>
-    internal static (bool? EnableThinking, string? ReasoningEffort) Reasoning(ChatOptions? options)
+    internal static ChatReasoning? Reasoning(ChatOptions? options)
     {
         var effort = options?.Reasoning?.Effort;
         if (effort is null or ReasoningEffort.Medium
             && options?.AdditionalProperties?.TryGetValue(ReasoningModelDefaultProperty, out var flag) == true && flag is true)
         {
-            return (true, null);
+            return ChatReasoning.On;
         }
 
-        return (effort switch
+        return effort switch
         {
             null => null,
-            ReasoningEffort.None => false,
-            _ => true,
-        }, effort switch
-        {
-            ReasoningEffort.None => "none",
-            ReasoningEffort.Low => "low",
-            ReasoningEffort.Medium => "medium",
-            ReasoningEffort.High => "high",
-            ReasoningEffort.ExtraHigh => "xhigh",
-            _ => null,
-        });
+            ReasoningEffort.None => ChatReasoning.Off,
+            ReasoningEffort.Low => ChatReasoning.WithEffort("low"),
+            ReasoningEffort.Medium => ChatReasoning.WithEffort("medium"),
+            ReasoningEffort.High => ChatReasoning.WithEffort("high"),
+            ReasoningEffort.ExtraHigh => ChatReasoning.WithEffort("xhigh"),
+            _ => ChatReasoning.On,
+        };
     }
 
     /// <summary>The serving request of one call (internal for tests).</summary>
@@ -259,37 +256,33 @@ public sealed class ServingChatClient : IChatClient
         };
         var tools = (options?.Tools ?? []).OfType<AIFunctionDeclaration>()
             .Select(tool => new ToolSpec(tool.Name, tool.Description, tool.JsonSchema.GetRawText())).ToList();
-        var (mode, function) = options?.ToolMode switch
+        var toolChoice = options?.ToolMode switch
         {
-            NoneChatToolMode => (ToolChoiceMode.None, (string?)null),
-            RequiredChatToolMode { RequiredFunctionName: { } name } => (ToolChoiceMode.Function, name),
-            RequiredChatToolMode => (ToolChoiceMode.Required, null),
-            _ => (ToolChoiceMode.Auto, null),
+            NoneChatToolMode => ToolChoice.None,
+            RequiredChatToolMode { RequiredFunctionName: { } name } => ToolChoice.Function(name),
+            RequiredChatToolMode => ToolChoice.Required,
+            _ => ToolChoice.Auto,
         };
-        var (thinking, effort) = Reasoning(options);
         return new ChatRequest
         {
             Messages = turns,
             Tools = tools,
-            ToolChoice = mode,
-            ToolChoiceFunction = function,
+            ToolChoice = toolChoice,
             Sampling = sampling,
             MaxTokens = options?.MaxOutputTokens ?? _options.DefaultMaxTokens,
             StopStrings = [.. options?.StopSequences ?? []],
-            ResponseFormat = options?.ResponseFormat switch
+            ResponseFormat = (options?.ResponseFormat switch
             {
                 ChatResponseFormatJson { Schema: { } schema } => OutputFormat.JsonSchema(schema.GetRawText()),
                 ChatResponseFormatJson => OutputFormat.JsonObject,
                 _ => null,
-            },
-            ResponseFormatHint = options?.AdditionalProperties?.TryGetValue(ResponseFormatHintProperty, out var hint) == true && hint is bool on ? on : _options.ResponseFormatHint,
+            })?.WithPromptHint(options?.AdditionalProperties?.TryGetValue(ResponseFormatHintProperty, out var hint) == true && hint is bool on ? on : _options.ResponseFormatHint),
             Tenant = Property<string>(options, TenantProperty) ?? _options.Tenant,
             CachePartition = Property<string>(options, CachePartitionProperty) ?? _options.CachePartition,
             CacheSalt = Property<string>(options, CacheSaltProperty) ?? _options.CacheSalt,
             Priority = options?.AdditionalProperties?.TryGetValue(PriorityProperty, out var priority) == true && priority is int value ? value : _options.Priority,
             Timeout = _options.Timeout,
-            EnableThinking = thinking,
-            ReasoningEffort = effort,
+            Reasoning = Reasoning(options),
         };
     }
 

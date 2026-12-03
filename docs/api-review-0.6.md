@@ -149,6 +149,10 @@ The same knobs under different names on `TextGenerationOptions`, `GenerationRequ
 
 Server: `EngineChatModelProvider`, `ServingChatClient` users and the gateway build these requests; AspNetCore and Extensions.AI map them.
 
+Done in #1082 (migration.md, 0.5 → 0.6, "Text generation requests and results"): `GenerationRequestBase`, one `SamplingOptions`,
+`ToolChoice`, `ChatReasoning`, `OutputFormat.WithPromptHint`, one `FinishReason`, `Failure`, `Text`, `TokenLogprob(Id, Text, ...)`,
+`InferenceEngine.GenerateStreamingAsync`, `ModelService.Submit`, `TextDiffusion*`; `SkipSpecialTokens` defaults to true everywhere.
+
 ### 4. Registration (#1083, high)
 
 - `AddSharplightModelFormats()` also registers the architectures and video enhancement and registers the PyTorch importer twice →

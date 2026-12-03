@@ -68,6 +68,21 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
 - **Segment protocol 5** (#1081): coordinators and segment workers must both run 0.6 (reduced precision travels as `MatrixPrecision`).
 
 
+- **Sampling defaults** (#1082): `SamplingOptions` (now the only sampling type) defaults to the model's distribution: temperature 1, no
+  top-k (0), top-p 1, repetition window 256, as `SamplingParams` did. The old `Sharplight.Llm.SamplingOptions` defaulted to temperature 0.7,
+  top-k 40, top-p 0.95 and a window of 64, so `TextGenerationOptions` / `Generator` runs and speech models given a `SamplingOptions` with
+  some values set sample differently; set those values explicitly for the old behavior. `Sampler` (the single-sequence path) now also
+  applies `PresencePenalty`, `FrequencyPenalty` and `LogitBias`.
+- **`SkipSpecialTokens` is true on every generation type** (#1082): `TextGenerationOptions` and `GenerationRequest` hide control tokens from
+  the generated text by default, as `ChatRequest` and `CompletionRequest` (and vLLM's `skip_special_tokens`) already did; token ids and
+  logprobs still report them. Set it to false to see the raw output.
+- **Chat reasoning** (#1082): `ChatReasoning.WithEffort(...)` (OpenAI `reasoning_effort` other than `none`) also passes `enable_thinking = true`
+  to the chat template; before, an effort alone left the template's default. `ChatRequest.Reasoning` wins over an `enable_thinking` in
+  `TemplateContext` (before, the context won); the HTTP `chat_template_kwargs.enable_thinking` is mapped to `Reasoning`, and a
+  `reasoning_effort` in the same request wins over it (`"medium"` with `enable_thinking: false` now thinks at medium).
+- **Failures carry an exception** (#1082): every `FinishReason.Error` (and a running request's timeout) has `Failure` set, an
+  `EngineException` (or `TimeoutException`) when the engine had only a message.
+
 ### API (old → new)
 
 **Sharplight.Core: arrays → read-only buffers** (#371, finishing #364's convention; arrays convert implicitly without a copy, so
@@ -213,6 +228,28 @@ architecture adapters the error names `services.AddSharplightArchitectures()`.
 | `AudioLabelScore`, `Sharplight.Vision.ImageLabelScore` | `Sharplight.Tasks.LabelScore` (same members); `AudioClassification` / `ImageClassification` (constructor, `Predictions`, `Top`) carry it | source / binary |
 
 `SpeakableText` and `SpeakableSentences` stay public: every application that speaks an LLM's answer needs them (the ASP.NET Core package does).
+
+**Text generation requests and results** (#1082, area 3 of docs/api-review-0.6.md: one sampling type, one name per knob, one finish enum)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `Sharplight.Llm.Serving.SamplingParams` | `Sharplight.Llm.SamplingOptions` (one record for every generation path, with `PresencePenalty`, `FrequencyPenalty`, `LogitBias`; `using Sharplight.Llm;`); also the type of `SharplightServerOptions.DefaultSampling`, `ServingChatClientOptions.DefaultSampling` and `SharplightRequestDefaults.Sampling` | source / binary |
+| `SamplingParams.GreedyDefault`, `SamplingParams.Greedy = true` | `SamplingOptions.Greedy` (or `Temperature = 0`); read `IsGreedy` | source / binary |
+| `TextGenerationOptions.MaxNewTokens` | `TextGenerationOptions.MaxTokens` | source / binary |
+| `TextGenerationOptions.Diffusion`, `GenerationRequest.Diffusion`, `ChatRequest.Diffusion`, `CompletionRequest.Diffusion` | `TextDiffusion` (on `GenerationRequestBase` for the requests) | source / binary |
+| `DiffusionGenerator`, `DiffusionOptions`, `DiffusionUnmasking`, `LlmModel.CreateDiffusionGenerator()` | `TextDiffusionGenerator`, `TextDiffusionOptions`, `TextDiffusionUnmasking`, `LlmModel.CreateTextDiffusionGenerator()` | source / binary |
+| `ChatRequest.IgnoreEos`, `CompletionRequest.IgnoreEos` | `StopAtEog` (inverted: `IgnoreEos = true` → `StopAtEog = false`) | source / binary |
+| `GenerationRequest`, `ChatRequest`, `CompletionRequest` members `Sampling`, `StopStrings`, `StopTokenIds`, `StopAtEog`, `MinTokens`, `SkipSpecialTokens`, `Priority`, `Tenant`, `CachePartition`, `CacheSalt`, `Timeout`, `QueueTimeout`, `Logprobs`, `TopLogprobs` | inherited from the new `GenerationRequestBase` (object initializers compile unchanged; `ChatRequest` / `CompletionRequest` gained `QueueTimeout`); `ChatRequest` and `CompletionRequest` are now records (value equality, `with`) | binary |
+| `ChatRequest.ToolChoice` (`ToolChoiceMode`) + `ChatRequest.ToolChoiceFunction` | `ChatRequest.ToolChoice` (`ToolChoice.Auto` / `None` / `Required` / `Function("name")`; `ToolChoice.Mode` is the `ToolChoiceMode`) | source / binary |
+| `ChatRequest.EnableThinking`, `ChatRequest.ReasoningEffort` (and `enable_thinking` in `TemplateContext`) | `ChatRequest.Reasoning` (`ChatReasoning.On` / `Off` / `WithEffort("high")`; it overrides `enable_thinking` in the template context) | source / binary |
+| `ChatRequest.JsonMode` | `ResponseFormat = OutputFormat.JsonObject` | source / binary |
+| `ChatRequest.ResponseFormatHint` | `ResponseFormat = format.WithPromptHint(false)` (`OutputFormat.AddsPromptHint`; null = `ModelServiceOptions.ResponseFormatHint`) | source / binary |
+| `Sharplight.Llm.Serving.Chat.ChatFinishReason` (`ChatEvent.Finish`, `ChatChoice.Finish`) | `Sharplight.Llm.Serving.FinishReason` (gained `ToolCalls`) | source / binary |
+| `GenerationChunk.Error`, `GenerationResult.Error`, `ChatEvent.Error`, `ChatChoice.Error` (string) | `Failure` (the exception; `Failure?.Message` is the old text; a positional parameter of `GenerationChunk` / `ChatEvent` now) | source / binary |
+| `ChatEvent.Content`, `ChatChoice.Content` | `Text` (as on `GenerationChunk` / `GenerationResult`) | source / binary |
+| `TokenLogprob.TokenId`, `TokenLogprob.Token`, `TokenAlternative.TokenId`, `TokenAlternative.Token` | `Id`, `Text` (as on `GeneratedToken`) | source / binary |
+| `InferenceEngine.GenerateAsync(GenerationRequest, …)` (streams) | `InferenceEngine.GenerateStreamingAsync` | source / binary |
+| `ModelService.StartChat(ChatRequest, …)`, `ModelService.StartCompletion(CompletionRequest, …)` | `ModelService.Submit(ChatRequest, …)` / `Submit(CompletionRequest, …)` (the verb of `InferenceEngine.Submit`) | source / binary |
 
 Since 0.5 (not in a published version before): `TimeSeriesColumn.Values` (`ReadOnlyMemory<float>`), `SparseVector.Indices` / `Values`
 (`ReadOnlyMemory<int>` / `ReadOnlyMemory<float>`; the constructor still takes arrays), `EncodedMedia.Embeddings` (`ReadOnlyMemory<float>`)
