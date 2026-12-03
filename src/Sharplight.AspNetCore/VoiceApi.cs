@@ -18,13 +18,21 @@ namespace Sharplight.AspNetCore;
 /// <item><c>GET /v1/audio/voices</c> (optional <c>architecture</c> query): the saved voices.</item>
 /// <item><c>DELETE /v1/audio/voices/{name}</c>.</item>
 /// </list>
-/// A saved voice is then a <c>voice</c> of <c>/v1/audio/speech</c> and <c>audio.voice</c> of chat completions for models of its architecture.
+/// A saved voice is then a <c>voice</c> of <c>/v1/audio/speech</c> and <c>audio.voice</c> of chat completions for models of its architecture. A request whose context
+/// has a library of its own (<see cref="SharplightRequestContext.VoiceLibrary"/>, a multi-tenant server's per-tenant library, #1206) uses that one instead; a voice that
+/// does not fit its bounds is refused with 409 <c>voice_library_full</c>.
 /// </summary>
 internal static class VoiceApi
 {
-    /// <summary>The host's voice library, or <see langword="null"/> when no storage layout is registered.</summary>
+    /// <summary>
+    /// The request's voice library (<see cref="SharplightRequestContext.VoiceLibrary"/>), else the host's, or <see langword="null"/> when there is neither (no storage
+    /// layout is registered).
+    /// </summary>
     public static VoiceLibrary? Library(HttpContext http)
-        => http.RequestServices.GetService<VoiceLibrary>() ?? (http.RequestServices.GetService<StorageLayout>() is { } storage ? new VoiceLibrary(storage) : null);
+        => RequestLibrary(http) ?? http.RequestServices.GetService<VoiceLibrary>()
+            ?? (http.RequestServices.GetService<StorageLayout>() is { } storage ? new VoiceLibrary(storage) : null);
+
+    private static VoiceLibrary? RequestLibrary(HttpContext http) => SharplightRequestFeature.Of(http)?.Context.VoiceLibrary;
 
     /// <summary>
     /// <paramref name="voice"/> as a saved voice profile when <paramref name="synthesizer"/> clones voices, has no voice of that name and the library holds one of its
@@ -91,6 +99,7 @@ internal static class VoiceApi
         string name = form["name"].FirstOrDefault()?.Trim() is { Length: > 0 } n ? n : throw ApiException.BadRequest("'name' is required.", "name");
         string? referenceText = form["reference_text"].FirstOrDefault() is { Length: > 0 } t ? t : null;
         var file = form.Files.GetFile("file") ?? throw ApiException.BadRequest("Missing the 'file' field (the recording).", "file");
+        library.EnsureRoomFor(name);   // before the model pass; the save checks again with the voice's size
         AudioBuffer recording;
         await using (var upload = file.OpenReadStream())
         {
@@ -99,7 +108,6 @@ internal static class VoiceApi
             recording = ServerAudioFiles.Decode(http, buffer);
         }
 
-        SharplightRequestFeature.Of(http)?.AddInputAudio(recording.Duration);
         VoiceProfile profile;
         if (await HostTaskModels.TryAcquireVoiceClonerAsync(http, model) is { } cloner)
         {
@@ -107,6 +115,9 @@ internal static class VoiceApi
             {
                 profile = await cloner.Client.CreateVoiceAsync(name, recording, referenceText, http.RequestAborted);
             }
+
+            // Metered once the model has taken the voice (also when the library then refuses it): a refused request before the model pass costs nothing.
+            SharplightRequestFeature.Of(http)?.AddInputAudio(recording.Duration);
 
             await Task.Run(() => library.Save(profile), CancellationToken.None);
         }
@@ -120,8 +131,15 @@ internal static class VoiceApi
                 throw ApiException.BadRequest($"The model '{model}' takes no voices from recordings.", "model");
             }
 
+            if (RequestLibrary(http) is not null)
+            {
+                // The model's own voice keeps the voices it takes in the model's library, which every request of the model shares: not the request's.
+                throw ApiException.BadRequest($"The model '{model}' keeps its voices for all users of the model; this server takes voices only with voice-cloning speech models.", "model");
+            }
+
             // The model's own voice saves to the same library (ChatModelOptions.VoiceLibrary) and streams the voice from there.
             profile = await speech.CreateVoiceAsync(name, recording, http.RequestAborted);
+            SharplightRequestFeature.Of(http)?.AddInputAudio(recording.Duration);
             if (!library.Contains(profile.Name))
             {
                 await Task.Run(() => library.Save(profile), CancellationToken.None);
@@ -161,6 +179,10 @@ internal static class VoiceApi
         catch (ApiException ex)
         {
             await ApiErrors.WriteAsync(http, ex);
+        }
+        catch (VoiceLibraryFullException ex)
+        {
+            await ApiErrors.WriteAsync(http, 409, "invalid_request_error", ex.Message, code: "voice_library_full");
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or InvalidDataException)
         {
