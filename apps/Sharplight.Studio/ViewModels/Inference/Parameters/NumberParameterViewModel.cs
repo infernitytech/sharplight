@@ -26,13 +26,13 @@ internal sealed partial class NumberParameterViewModel : ParameterViewModel
     }
 
     /// <summary>The lowest value.</summary>
-    public double Minimum { get; }
+    public double Minimum { get; private set; }
 
     /// <summary>The highest value.</summary>
-    public double Maximum { get; }
+    public double Maximum { get; private set; }
 
     /// <summary>The step of the slider.</summary>
-    public double Step { get; }
+    public double Step { get; private set; }
 
     /// <summary>The number format of the shown value.</summary>
     public string Format => Step >= 1 ? "0" : Step >= 0.1 ? "0.0" : "0.00";
@@ -61,6 +61,27 @@ internal sealed partial class NumberParameterViewModel : ParameterViewModel
 
     /// <summary>The value <see cref="Reset"/> sets.</summary>
     public double DefaultValue => _default;
+
+    /// <summary>Changes the range and step (a model with other limits); the value and the default are clamped into the range and snapped to the step.</summary>
+    /// <param name="minimum">The lowest value.</param>
+    /// <param name="maximum">The highest value.</param>
+    /// <param name="step">The step from <paramref name="minimum"/>.</param>
+    public void SetRange(double minimum, double maximum, double step)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maximum, minimum);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(step);
+        Minimum = minimum;
+        Maximum = maximum;
+        Step = step;
+        _default = Snap(_default);
+        OnPropertyChanged(nameof(Minimum));
+        OnPropertyChanged(nameof(Maximum));
+        OnPropertyChanged(nameof(Step));
+        OnPropertyChanged(nameof(Format));
+        Value = Snap(Value);
+    }
+
+    private double Snap(double value) => Math.Round(Math.Clamp(Minimum + (Math.Round((value - Minimum) / Step) * Step), Minimum, Maximum), 6);
 
     /// <summary>Replaces the default (a page takes it from the chosen model); the value follows when it still is the old default, so a value the user chose stays.</summary>
     /// <param name="value">The new default, clamped to the range.</param>

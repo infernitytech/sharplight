@@ -143,18 +143,22 @@ internal sealed partial class SpeakPageViewModel : InferencePageViewModel
 
     private void ApplyTraits(SpeechModelTraits traits, IReadOnlyList<string> voices)
     {
-        // A model with another default guidance than the one before resets the guidance to its own (the user's value stays while the model does).
-        bool newGuidance = traits.DiffusionOptions && (Traits is not { DiffusionOptions: true } previous || previous.DefaultGuidance != traits.DefaultGuidance);
+        // A model with another default guidance or other guidance values than the one before resets the guidance to its own (the user's value stays while
+        // the model does).
+        bool newGuidance = traits.ShowsGuidance && (Traits is not { ShowsGuidance: true } previous || previous.DefaultGuidance != traits.DefaultGuidance
+            || !previous.GuidanceScales.SequenceEqual(traits.GuidanceScales));
         Traits = traits;
         _builtInVoices = voices;
         Panel.SetVisible("diffsteps", traits.DiffusionOptions);
-        Panel.SetVisible("guidance", traits.DiffusionOptions);
+        Panel.SetVisible("guidance", traits.ShowsGuidance);
         Panel.SetVisible("language", traits.Languages.Count > 0);
         Panel.SetVisible("design", traits.VoiceDesign);
         Panel.SetVisible("instructions", !traits.VoiceDesign);
         if (newGuidance)
         {
-            Panel.Parameters.OfType<NumberParameterViewModel>().First(candidate => candidate.Key == "guidance").Value = traits.DefaultGuidance;
+            var guidance = Panel.Parameters.OfType<NumberParameterViewModel>().First(candidate => candidate.Key == "guidance");
+            SetGuidanceRange(guidance, traits.GuidanceScales);
+            guidance.Value = traits.GuidanceScales.Count == 0 || traits.GuidanceScales.Contains((float)traits.DefaultGuidance) ? traits.DefaultGuidance : traits.GuidanceScales[0];
         }
 
         var language = Panel.Parameters.OfType<ChoiceParameterViewModel>().First(candidate => candidate.Key == "language");
@@ -173,6 +177,25 @@ internal sealed partial class SpeakPageViewModel : InferencePageViewModel
         OnPropertyChanged(nameof(HasScriptHint));
         OnPropertyChanged(nameof(HasSpeakers));
     }
+
+    /// <summary>
+    /// Limits the guidance slider to a model's distilled scales (their range, in their smallest spacing: Kyutai tts-1.6b-en_fr 1 to 4 in steps of 0.5), or opens it
+    /// to any value from 1 (off) to <see cref="GuidanceMaximum"/> in steps of 0.1 when the model takes any value.
+    /// </summary>
+    private static void SetGuidanceRange(NumberParameterViewModel guidance, IReadOnlyList<float> scales)
+    {
+        if (scales.Count == 0)
+        {
+            guidance.SetRange(1, GuidanceMaximum, 0.1);
+            return;
+        }
+
+        double step = scales.Count == 1 ? 0.1 : scales.Zip(scales.Skip(1), (a, b) => Math.Round(b - (double)a, 4)).Where(gap => gap > 0).DefaultIfEmpty(0.1).Min();
+        guidance.SetRange(scales[0], Math.Max(scales[^1], scales[0]), step);
+    }
+
+    /// <summary>The highest guidance the slider offers for models that take any value.</summary>
+    private const double GuidanceMaximum = 5;
 
     /// <summary>The page is synthesizing (a run is queued or running).</summary>
     public bool IsSynthesizing => Queue.IsBusy;
@@ -392,7 +415,8 @@ internal sealed partial class SpeakPageViewModel : InferencePageViewModel
             try
             {
                 using var lease = await model.AcquireClientAsync<ISpeechSynthesizer>(CancellationToken.None);
-                architecture = lease.Client is IVoiceCloner cloner ? cloner.VoiceArchitecture : lease.Client.GetService(typeof(IVoiceCloner)) is IVoiceCloner other ? other.VoiceArchitecture : "";
+                // The cloner the client offers decides (a Kyutai TTS model with voice embeddings implements the interface but offers none: it takes no saved voices).
+                architecture = lease.Client.GetService(typeof(IVoiceCloner)) is IVoiceCloner cloner ? cloner.VoiceArchitecture : "";
             }
             catch (Exception error) when (error is NotSupportedException or InvalidOperationException)
             {
@@ -758,9 +782,9 @@ internal sealed partial class SpeakPageViewModel : InferencePageViewModel
             new NumberParameterViewModel("repetition", "Repetition penalty", "Above 1 discourages repeating audio tokens.", 1, 1.5, 0.05, 1.1),
             new ChoiceParameterViewModel("language", "Language", "The language of the text, for models that take one (OmniVoice speaks more than 600).", [new("", "Automatic")]),
             new NumberParameterViewModel("diffsteps", "Diffusion steps", "Denoising steps per audio frame of models with a diffusion head (VibeVoice, VoxCPM2): more steps cost more time.", 1, 50, 1, 10),
-            new NumberParameterViewModel("guidance", "Guidance", "Classifier-free guidance of models with a diffusion head (VibeVoice 1.3, VoxCPM2 2.0 by default); 1 turns it off.", 1, 5, 0.1, 1.3),
+            new NumberParameterViewModel("guidance", "Guidance", "Classifier-free guidance of models with a diffusion head (VibeVoice 1.3, VoxCPM2 2.0 by default) and of Kyutai TTS (2.0 by default; tts-1.6b-en_fr takes 1 to 4 in steps of 0.5); 1 turns it off.", 1, GuidanceMaximum, 0.1, 1.3),
             new TextParameterViewModel("seed", "Seed", "A whole number for repeatable output; empty is random.", "Random"),
-            new TextParameterViewModel("reference", "Reference recording", "A WAV file of the voice to speak with (CosyVoice 3, F5-TTS, Chatterbox, XTTS, OmniVoice, VoxCPM2).", "Path to a .wav file"),
+            new TextParameterViewModel("reference", "Reference recording", "A WAV file of the voice to speak with (CosyVoice 3, F5-TTS, Chatterbox, XTTS, OmniVoice, VoxCPM2; Kyutai tts-0.75b-en-public continues it, up to 20 s).", "Path to a .wav file"),
             new TextParameterViewModel("referencetext", "Reference text", "The words spoken in the reference recording (CosyVoice 3 zero-shot, F5-TTS; OmniVoice needs them; VoxCPM2 then also continues the recording).", "Optional"),
             new TextParameterViewModel("design", "Voice design", "Describes the voice to make instead of cloning one, e.g. \"female, young adult, british accent\" (OmniVoice: a reference recording or a saved voice replaces it; VoxCPM2: with a reference recording it steers the style, e.g. \"slightly faster, cheerful tone\").", "e.g. female, low pitch, british accent"),
             new TextParameterViewModel("instructions", "Instructions", "How to speak, e.g. \"Please speak as fast as possible.\" (CosyVoice 3); the voice to design, e.g. \"female, british accent\" (OmniVoice).", "Optional"),
