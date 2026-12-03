@@ -1,5 +1,7 @@
 using System.Net;
 using System.Text.Json;
+using Sharplight.AspNetCore;
+using Sharplight.Llm.Serving.Chat;
 
 namespace Sharplight.Serving.Tests;
 
@@ -268,6 +270,33 @@ public class OpenAiApiTests
         var (s5, b5) = await h.PostJson("/v1/chat/completions", """{"messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"format":"wav"}}]}]}""");
         Assert.Equal(HttpStatusCode.BadRequest, s5);
         Assert.Contains("input_audio.data", b5.GetProperty("error").GetProperty("message").GetString());
+        // video_url parts (#1067): base64 data URLs parse (a model without video input rejects them), remote URLs are refused.
+        var (s6, b6) = await h.PostJson("/v1/chat/completions", """{"messages":[{"role":"user","content":[{"type":"video_url","video_url":{"url":"data:video/mp4;base64,AAAA"}},{"type":"text","text":"Describe."}]}]}""");
+        Assert.Equal(HttpStatusCode.BadRequest, s6);
+        Assert.Contains("Video inputs are not supported", b6.GetProperty("error").GetProperty("message").GetString());
+        var (s7, b7) = await h.PostJson("/v1/chat/completions", """{"messages":[{"role":"user","content":[{"type":"video_url","video_url":{"url":"https://example.com/a.mp4"}}]}]}""");
+        Assert.Equal(HttpStatusCode.BadRequest, s7);
+        Assert.Contains("data URL", b7.GetProperty("error").GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public void VideoUrlPartsAndUseAudioInVideoParse()
+    {
+        var video = OpenAiApi.ParseVideoUrl(JsonDocument.Parse("""{"url":"data:video/webm;base64,AAEC"}""").RootElement, 0);
+        Assert.Equal("video/webm", video.MediaType);
+        Assert.Equal(new byte[] { 0, 1, 2 }, video.Bytes.ToArray());
+        Assert.True(video.UseAudio);
+        Assert.Equal("video/mp4", OpenAiApi.ParseVideoUrl(JsonDocument.Parse("\"data:video/mp4;base64,AAEC\"").RootElement, 0).MediaType);
+
+        List<ChatTurn> messages = [new ChatTurn("user", Parts: [ChatPart.FromText("Hi"), ChatPart.FromVideo(video)])];
+        Assert.Same(messages, OpenAiApi.ApplyAudioInVideo(JsonDocument.Parse("{}").RootElement, messages));
+        Assert.Same(messages, OpenAiApi.ApplyAudioInVideo(JsonDocument.Parse("""{"use_audio_in_video":true}""").RootElement, messages));
+        foreach (string body in new[] { """{"use_audio_in_video":false}""", """{"mm_processor_kwargs":{"use_audio_in_video":false}}""" })
+        {
+            var muted = OpenAiApi.ApplyAudioInVideo(JsonDocument.Parse(body).RootElement, messages);
+            Assert.False(muted[0].Parts![1].Video!.UseAudio);
+            Assert.Equal("Hi", muted[0].Parts![0].Text);
+        }
     }
 
     [Fact]

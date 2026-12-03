@@ -10,6 +10,12 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Video files in chat (#1067, docs/api-overview.md "Serve over HTTP"): `ChatVideoDecoder` turns video files into model input with the bundled
+  FFmpeg, sampled as qwen-omni-utils does (`ChatVideoSampling`: 2 frames per second, multiples of 2, Qwen's resize) plus the audio track; hosting
+  sets it as `ModelServiceOptions.VideoDecoder`. `/v1/chat/completions` takes `video_url` parts (base64 data URLs) and `use_audio_in_video`
+  (`VideoData.UseAudio`), the CLI `--video FILE` (also `run --video`, `/video FILE`), Studio video attachments for models with
+  `ModelCapabilities.VideoInput`. `VideoDecodeOptions.FrameIndices` decodes chosen frames only.
+
 Studio KV cache Auto (#1056, docs/studio.md): the load panel and *Settings* offer *Auto (model's default)*, the new default; it loads with no
   KV cache type, so checkpoints that declare an FP8 KV cache (ModelOpt `kv_cache_quant_algo: FP8`, compressed-tensors 8-bit float) get
   `f8e4m3_b32` as with `serve` and the CLI (#1023). Saved explicit choices stay. Estimates size Auto with the type the model gets, and a loaded
