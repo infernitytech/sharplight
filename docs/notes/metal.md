@@ -104,6 +104,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   #1317 (benchmarks §385): the rest of E4B's gap to llama.cpp was its graph (llama.cpp runs Gemma 4's 18 KV-shared layers on the output rows
   only), not the kernels: time llama.cpp's Metal graph per op with `bench/results/s1317/llama-metal-profile-ops.patch` before tuning a kernel
   against `test-backend-ops perf`. `GemmThroughputTests` with `SHARPLIGHT_MTL_PROFILE=1` prints each launch's GPU time.
+  f32 weights under strict precision (#1318, benchmarks §403): `gemm_sg` form 2 with `GEMM_SPLIT` (`MatMulPlan.TensorOpsSplit`,
+  `SHARPLIGHT_GEMM_SPLIT_TM=0` keeps the f32 SIMT GEMM) multiplies split_rows' hi / lo x rows against the host-split W parts as three
+  `matmul2d` per K step (lo·hi, hi·lo, hi·hi) on the f32 accumulators; error against f64 at or below the SIMT GEMM's
+  (`SplitHalfTensorOpsGemmTests`), ~2x its speed from 128 rows. Call the three products as separate prelude calls: one helper running all
+  three into a destination started from zero (summed into the accumulators after the step) was 3x slower. Rows 9-16 stay on the f32
+  `matvec_mma`. The 8x8-fragment split form (`GEMM_FRAG8`) stays for fast precision and devices without tensor operations.
   Norm-written f16 copies (`NormCopyDevice`) also cover `TensorOpsGemm` devices (Metal has no `MatrixF16`). A gemm_sg kernel that fails to
   compile falls back to a SIMT form that gave NaN outputs during #1310's development (not investigated).
   `moe_gemm_cm` on tensor operations (#855, `MOE_TM`, benchmarks §337): 32-item tiles on 4 SIMD-groups, 64-item tiles on 8 (the routing's

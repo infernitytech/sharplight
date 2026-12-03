@@ -31,6 +31,17 @@ public sealed class GemmThroughputTests(ITestOutputHelper output)
         { "q4_k", 2048, 2560, 2048 },   // E4B q
         { "q4_k", 2560, 2048, 2048 },   // E4B attn_out (#1317)
         { "f16", 10240, 2560, 2048 },   // E4B gate / up shape without dequantization (#1317)
+        { "f32", 256, 2560, 2048 },     // E4B per-layer-embedding gate (f32 weights, strict precision: split-f16 on tensor operations, #1318)
+        { "f32", 2560, 256, 2048 },     // E4B per-layer-embedding projection
+        { "f32", 256, 2560, 512 },
+        { "f32", 2560, 256, 512 },
+        { "f32", 2560, 256, 64 },
+        { "f32", 256, 2560, 64 },
+        { "f32", 2560, 256, 16 },
+        { "f32", 256, 2560, 16 },
+        { "f32", 256, 2560, 128 },
+        { "f32", 2560, 256, 128 },
+        { "f32", 4096, 4096, 512 },
     };
 
     [Theory(Explicit = true)]
@@ -40,7 +51,7 @@ public sealed class GemmThroughputTests(ITestOutputHelper output)
         Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
         var provider = new MetalProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No usable Metal device.");
-        var type = format switch { "q4_k" => DataType.Q4_K, "q6_k" => DataType.Q6_K, "q8_0" => DataType.Q8_0, "q4_0" => DataType.Q4_0, _ => DataType.F16 };
+        var type = format switch { "q4_k" => DataType.Q4_K, "q6_k" => DataType.Q6_K, "q8_0" => DataType.Q8_0, "q4_0" => DataType.Q4_0, "f32" => DataType.F32, _ => DataType.F16 };
         using var device = provider.OpenDevice(provider.GetDevices()[0]);
         var tg = new TG("gemm-bench");
         var x = tg.InF("x", TG.T, k);

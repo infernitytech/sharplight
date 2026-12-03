@@ -1799,12 +1799,27 @@ typealias SgC = CoopMat<float, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.Matr
 #define SG_FRAG(r, c) ((((r) >> 3) * (SBK / 8) + ((c) >> 3)) * 64)
 #define SG_FSTRIDE 8
 #endif
+// GEMM_SPLIT (f32 weights under strict precision, GEMM_TM 2 only; #1318): the split-f16 form of gemm_cm2's GEMM_SPLIT on tensor
+// operations. x is split_rows' rows (per row: K hi halves, K lo halves, the f32 inverse row scale; 4K + 16 bytes), W the host-split
+// parts (per row K hi halves, then K lo halves; p.ws the row scales). Each K step stages the hi and the lo W tile and runs
+// lo·hi, hi·lo, hi·hi as three matmul2d on the f32 accumulators; the store undoes both row scales (and applies MM_EPI without K
+// splits). Relative error against float64 at or below the f32 SIMT GEMM's (SplitHalfTensorOpsGemmTests); about 2x its speed on the M6.
+#if GEMM_SPLIT
+#if GEMM_TM != 2 || DUAL || SPLIT_W16 || (defined(SPLIT_PARTS) && SPLIT_PARTS != 3) || X_BLOCKS || Y_SPLIT || MOE
+#error "gemm_sg GEMM_SPLIT is the three-product split-f16 form on GEMM_TM 2 (no dual, SPLIT_W16, SPLIT_PARTS, X_BLOCKS, Y_SPLIT, MOE)"
+#endif
+#define SG_SPLIT 1
+// Bytes of one split x row.
+#define SG_SPLIT_ROW (4 * uint64_t(K) + 16)
+#else
+#define SG_SPLIT 0
+#endif
 #if GEMM_TM == 2
 groupshared half sgA[8];
 #else
 groupshared half sgA[SG_ASIZE * (SG_DB + 1)];
 #endif
-groupshared half sgB[SG_BSIZE * (SG_DB + 1) * (DUAL + 1)];
+groupshared half sgB[SG_BSIZE * (SG_DB + 1) * (DUAL + SG_SPLIT + 1)];
 groupshared float sgC[SG_THREADS / 32 * 64];
 
 #if DUAL && (GEMM_TM != 2 || GEMM_SPLITK != 1)
@@ -1922,7 +1937,7 @@ static inline void sl_tm2_store(device XT*, thread A& acc, device float* y, int 
 #error "gemm_sg GEMM_TM 2: no prelude call strings for this tile"
 #endif
 // acc += x (tokens x SBK from device memory) * (the staged W tile from element `at` of b)^T.
-#if X_F16
+#if X_F16 || SG_SPLIT
 typealias SgXT = half;
 #else
 typealias SgXT = float;
@@ -2078,6 +2093,38 @@ void sg_load_w(Params p, uint n0, uint k0, uint tid)
     }
 }
 
+#if SG_SPLIT
+// GEMM_SPLIT: stages the hi parts of W (sgB) and the lo parts (sgB + SG_BSIZE) of the K step.
+void sg_load_w_split(Params p, uint n0, uint k0, uint tid)
+{
+    [ForceUnroll]
+    for (uint it = 0; it < SG_WG; it++)
+    {
+        uint g = tid + it * SG_THREADS;
+        uint rr = g / (SBK / 8), qq = g % (SBK / 8);
+        uint4 hi = 0, lo = 0;
+        if (N % SBN == 0 || n0 + rr < N)
+        {
+            uint64_t a = uint64_t(p.w) + (uint64_t(n0 + rr) * 2 * K + k0 + qq * 8) * 2;
+            hi = *(uint4*)a;
+            lo = *(uint4*)(a + 2 * uint64_t(K));
+        }
+        uint hw[4] = { hi.x, hi.y, hi.z, hi.w };
+        uint lw[4] = { lo.x, lo.y, lo.z, lo.w };
+        [ForceUnroll]
+        for (uint e = 0; e < 4; e++)
+        {
+            half2 h = bit_cast<half2>(hw[e]);
+            half2 l = bit_cast<half2>(lw[e]);
+            sgB[SG_AIDX(rr, qq * 8 + 2 * e)] = h.x;
+            sgB[SG_AIDX(rr, qq * 8 + 2 * e + 1)] = h.y;
+            sgB[SG_BSIZE + SG_AIDX(rr, qq * 8 + 2 * e)] = l.x;
+            sgB[SG_BSIZE + SG_AIDX(rr, qq * 8 + 2 * e + 1)] = l.y;
+        }
+    }
+}
+#endif
+
 [shader("compute")]
 [numthreads(SG_THREADS, 1, 1)]
 void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
@@ -2152,6 +2199,20 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
         GroupMemoryBarrierWithGroupSync();
         cur = 1 - cur;
     }
+#elif GEMM_TM == 2 && SG_SPLIT
+    int tokens = int(min(uint(SBM), p.T - t0));
+    SgXT* xt = (SgXT*)(uint64_t(p.x) + uint64_t(t0) * SG_SPLIT_ROW);
+    for (uint k0 = kBegin; k0 < kEnd; k0 += SBK)
+    {
+        sg_load_w_split(p, n0, k0, tid);
+        GroupMemoryBarrierWithGroupSync();
+        // lo·hi, hi·lo, then hi·hi: three tensor operations on the f32 accumulators (one helper running all three in a destination
+        // started from zero and added after the step cost 3x the time: 9.3 against 2.9 ms on [4096→4096] at 512 rows, M6).
+        sg_tm2_step(xt + K + k0, tokens, int(SG_SPLIT_ROW / 2), sgB, 0, tacc);
+        sg_tm2_step(xt + k0, tokens, int(SG_SPLIT_ROW / 2), sgB, SG_BSIZE, tacc);
+        sg_tm2_step(xt + k0, tokens, int(SG_SPLIT_ROW / 2), sgB, 0, tacc);
+        GroupMemoryBarrierWithGroupSync();
+    }
 #elif GEMM_TM == 2
     int tokens = int(min(uint(SBM), p.T - t0));
     SgXT* xt = (SgXT*)(uint64_t(p.x) + uint64_t(t0) * X_STRIDE * sizeof(SgXT));
@@ -2213,6 +2274,19 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
         if (abs(v) >= 32768.0) InterlockedMax(p.y16_flags[t], asuint(abs(v)));
 #endif
 #endif
+    }
+#elif GEMM_TM == 2 && SG_SPLIT
+    // Undo the row scales of x (split_rows' inverse scale) and of W (1 / p.ws) per element; MM_STORE applies the epilogue (none with
+    // K splits: the partial slices are reduced by splitk_reduce, which applies it).
+    [ForceUnroll]
+    for (int i = 0; i < SGT_CAP; i++)
+    {
+        int at = sg_tm2_at(xt, i);
+        if (at < 0) continue;
+        uint t = t0 + uint(at) / SBN, n = n0 + uint(at) % SBN;
+        if (t >= p.T || n >= N) continue;
+        float xr = *(float*)(uint64_t(p.x) + uint64_t(t) * SG_SPLIT_ROW + 4 * uint64_t(K));
+        yb[uint64_t(t) * yStride + n] = MM_STORE(tacc[i] * xr * (1.0 / p.ws[n]), t, n);
     }
 #elif GEMM_TM == 2
     sg_tm2_store2(xt, tacc, yb + uint64_t(t0) * yStride + n0, int(min(uint(SBM), p.T - t0)), int(min(uint(SBN), uint(N) - n0)), int(yStride));
