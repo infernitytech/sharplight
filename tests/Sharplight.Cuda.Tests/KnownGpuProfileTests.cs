@@ -41,8 +41,10 @@ public sealed class KnownGpuProfileTests
         Assert.Equal("13.0", profile.Properties["cuda_driver"]);
         Assert.Equal("cuda:rtx-4090", profile.Properties["known_device"]);
         Assert.False(profile.Properties.ContainsKey("pci_bus_id"));
-        // Without cuBLASLt on the target the library GEMM is left out; everything else is the compute capability's feature set.
-        Assert.Equal(DeviceFeatures.Effective(CudaDeviceProperties.FeaturesFor(89)).Order(StringComparer.Ordinal), profile.Features);
+        // Without cuBLASLt on the target the library GEMM is left out; everything else is the compute capability's feature set, plus the
+        // half-rate f32 accumulation of a GeForce card.
+        Assert.Equal(DeviceFeatures.Effective(new HashSet<string>(CudaDeviceProperties.FeaturesFor(89)) { DeviceFeatures.HalfRateF32Accumulation })
+            .Order(StringComparer.Ordinal), profile.Features);
     }
 
     [Fact]
@@ -62,6 +64,8 @@ public sealed class KnownGpuProfileTests
         Assert.Contains(DeviceFeatures.BlockScaledFp8, profile.Features);
         Assert.Contains(DeviceFeatures.BlockScaledFp4, profile.Features);
         Assert.DoesNotContain(DeviceFeatures.NativeAttention, profile.Features);
+        // A professional card: f32 accumulation at full rate.
+        Assert.DoesNotContain(DeviceFeatures.HalfRateF32Accumulation, profile.Features);
         Assert.True(provider.CanCompileFor(profile));
         // The JSON round trip keeps what compilation reads.
         var copy = DeviceProfile.FromJson(profile.ToJson());

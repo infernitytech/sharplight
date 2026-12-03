@@ -27,7 +27,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   layout (groups of 128 rows: K-contiguous codes, a 1 KB scale block per 128 values, row scales; `quantize_fp4.cu` writes it, every FP4 form reads
   it) and 96-byte weight boxes over the unchanged blocks (112-byte rows copy at 5.5 TB/s: partial sectors). **Any tensor-copy ring of three or more
   stages needs `fence.proxy.async.shared::cta` before the consumers' empty-barrier arrive** (without it stale K steps were read now and then;
-  check a pipeline change with repeated runs at 4,096 rows, `bench/results/s1125/harness`). #1188 (§358): dense NVFP4 weights in the planar
+  check a pipeline change with repeated runs at 4,096 rows, `bench/results/s1125/harness`). #1188 (§361): dense NVFP4 weights in the planar
   128-row groups (`WeightRepack.Nvfp4Planar` / `Nvfp4GsPlanar`, types `nvfp4p` / `nvfp4p_gs`, `F4_WP`); every kernel that may read such a weight
   decodes it (FP4 GEMM, `mmvq`, `load8`, `load16h`), so a new NVFP4 reader must handle `FMT_NVFP4P*` too or the weight must fail
   `NativeFp4PlanarWeight` (`bench/results/s1188/harness`: `sweep.sh` = every tile planar vs blocks, `perf.sh`). The RTX PRO 6000 Max-Q hits its 300 W cap in these
@@ -43,11 +43,24 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   each group is coded against its exact scale and the rescale sets gx = max scale / 448: keep the row maximum exact — power-of-two row scales
   with codes against the rounded scales cost 0.6 % PPL. **The CUDA provider loads a `.cu` source's first `.entry` only** (`CudaPtx.Parse`):
   one `extern "C"` kernel per file, or `CompileCuda(..., entryPoint)` silently runs the first one.
+- FP4 decode GEMM tiles (#1176, benchmarks §360): the 9-64-row tiles are bound by **blocks per SM** more than by instructions: #1106's 144-byte
+  activation rows let the dual 16-row tile (64 weight rows, 4 stages, 50,176 B) fit two blocks per SM (sm_120: 100 KB per SM, 1 KB reserved
+  per block), which cost 2 µs per [4096 → 12288] x 2 layer, while compiling out the persistent scaffolding (1,496 → 872 SASS instructions)
+  gained nothing. Sweep tile shapes (`NativeFp4Tile`) in isolation before touching kernel code; stage counts are erratic (3 stages
+  slower than 2 or 4 at the same tile). Rows past T are not copied: a clamped last row read by every block is an L2 hot spot.
 - NVFP4 MoE experts (#1107, benchmarks §346): every expert product above the matvec range runs `gemm_fp4_native.cu`'s `F4_MOE` form. Its
   single-product epilogue (router weights, expert bias rows) is the `NM_EPI1` / `NM_EPI_FIELDS` CUDA source of `gemm_moe_native.cu`
   (`ExpertSumEpilogueSource(cuda: true)`, `BiasEpilogueCudaSource`), so a new epilogue needs only that one CUDA form. Routing tiles: 16 / 32 / 128
   rows by items per expert (`NativeFp4MoeTileRows`). Choose decode tiles by the free-running step time, not by the serialized profile
-  (they disagree there).
+  (they disagree there). #1160 (§359): the 16- / 32-row tiles run `F4_MOE` with `F4_TMA` (persistent blocks; weights by tensor
+  copies over the stacks as one E x N matrix; the copy warp's lanes gather the routed x rows by `cp.async` and arrive with
+  `cp.async.mbarrier.arrive.noinc`, so the full barrier counts 33 arrivals), `SHARPLIGHT_NATIVE_FP4_MOE_TMA=n` = largest tile with them. A routing tile's
+  kernel shape comes from `NativeFp4MoeTile`, never from `NativeFp4Tile(rows)` (that gave the 128-row routing tile a 64-row kernel since #1107:
+  half its rows were never computed); without tensor copies the 128-row tile uses 4 x 2 warps (2 x 4 gives wrong NVFP4_GS products, cause
+  unknown). The dual gate / up's FP4 row store (`F4_QOUT` with `F4_MOE`, `_fp4ItemCopies`: MinRows counted in items) is off by default
+  (`SHARPLIGHT_NATIVE_FP4_MOE_QSTORE=n`; slower and PPL +1 %).
+  The serialized profile times the 16-row tile's launches ~15 % slower than they run in the step (nsys with `--cuda-graph-trace=node`).
+  A launch runs as a programmatic dependent only when it and the previous one are one wave (`CudaSegment`): big non-persistent grids never are.
 
 - CUDA C++ kernels (`.cu`): no `#if` between `extern "C"` and the entry's `{`, and no mention (comments included) of the dependent-launch wait
   instruction unless the kernel issues it: `NvrtcTranslator.WaitForPrevious` inserts the wait textually and a kernel without it races the previous
@@ -146,6 +159,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   form from 5 to 64 rows; q / k / v stay separate launches below 9 rows); `SHARPLIGHT_NATIVE_KQ_MIN_ROWS=9` restores the skinny GEMM; also the winner on 188 SMs (#600, §276.1: no SM-count gate). Vulkan keeps the matvec to 8
   rows: tight per-output test bounds there need `Rnd.ExactInt8` activations (random ones: an RMS bound; #620, §276). Its dual gate / up form takes the K split of one member's own launch (not of
   its 2 n-row grid), so it stays bit-identical to the separate launches (#387, `DualGemmTests`).
+  `gemm_kq_native` (like `gemm_sk`) multiplies the weights rounded to f16: about 2^-11 / sqrt(3) = 2.8e-4 relative RMS against an f32 oracle, so
+  f32-exact test activations do not make its 5-8-row outputs f32-tight (#1161: q6_k [2048 -> 2056] on the RTX PRO 6000 2.9e-4 relative RMS, single
+  outputs off by 0.34 at RMS 1.1e3; the int-dot matvec, `SHARPLIGHT_CUDA_KQ_SKINNY=0`, 1.4e-7 / 8e-7). Tests bound such cases by relative RMS
+  (`MatMulTests.KQuantF16Weights`).
 
 - CUDA prefill attention (`attn_prefill_native.cu`): single-sequence passes of 16-64 query tiles split the last wave's tiles into key
   ranges (`FN_TAIL`, #59, benchmarks §141; `SHARPLIGHT_ATTN_TAIL=0` off, `=1` forced) where `TailSplitModel` (host replay of the block

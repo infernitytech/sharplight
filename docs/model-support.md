@@ -2879,8 +2879,16 @@ Round 2 (2026-11-16): the other speech families on the same engine and task clie
 - Recordings longer than a window (30 s): the frame recognizers (Parakeet, GigaAM, Nemotron ASR, wav2vec2 CTC) cut at quiet points (#941,
   `FrameWindowing`): each cut lies at the quietest 0.1 s of the 4 s before the window end less 3 s; a window encodes 3 s past its cut (so
   no sentence end is forced at its edge and a word across the cut stays whole) and the next window starts at the cut, in the pause.
-  Each word belongs to the window it starts in, against the previous window's last word with a 0.25 s jitter allowance, or from its end when
-  it runs past the cut (a stop closure inside a word can be quieter than a noisy pause), so a word on a cut is neither doubled nor lost.
+  Each word is kept by one window (#1257, `FrameWordMerge`): a window keeps the words that start up to 1 s past its cut
+  (`FrameWindowing.OverlapSeconds`; the next window would hear them at its very edge — a customer's German "damit" on the cut was lost there),
+  the next one keeps from a threshold halfway between the last kept word and the one after it (at least a row before the end of the last kept
+  one), the two windows' word sequences are aligned at that threshold (same text, start within 0.25 s) where their estimates fall on
+  different sides of it, and words the next window skips at its start (parakeet-tdt-0.6b-v3 drops whole phrases of a window that starts in
+  speech) are taken from the earlier window, which heard them whole. `FrameWindowingTests.WordMergeKeepsEveryWordOnce` checks the rule on
+  2000 synthetic cases and `SweptCutKeepsEveryWordOnce` sweeps a cut through speech in 0.04 s steps (parakeet-tdt-0.6b-v3 before #1257:
+  84-90 of 89 words, after: 89 at every offset). The rows above #1257 were measured with the earlier merge; with the new one
+  (CPU, fedora-ws, the same 12 chapters) parakeet-tdt-0.6b-v3 goes from 2.00 % to 1.86 %, parakeet-ctc-0.6b stays at 1.84 % (Nemotron and
+  wav2vec2 were not re-measured).
   Each window gets the features of its own audio (as transformers and NeMo give chunks). Recordings within one window are decoded exactly
   as before. The encoder-decoder families with `speech.chunk_seconds` cut on the waveform at quiet points (`WaveformChunking`); Whisper
   keeps its timestamp-driven long-form loop.
@@ -2897,6 +2905,8 @@ Round 2 (2026-11-16): the other speech families on the same engine and task clie
   | **context 3 s (default)** | **2.00 %** | **1.84 %** | **3.15 %** | **3.13 %** |
   | context 2 s, cut at the latest point (no search) | 7.71 % | 2.20 % | 4.40 % | 3.39 % |
   | context 2 s before and after the cut | 4.24 % | 1.84 % | 3.49 % | 3.11 % |
+  | **default, merge of #1257 (overlap 1 s)** | **1.86 %** | **1.84 %** | — | — |
+  | default, merge of #1257, no overlap | 1.88 % | 1.86 % | — | — |
 
   parakeet-tdt-0.6b-v3 skips whole sentences of a window that starts in the middle of speech (transformers' `ParakeetForTDT` drops the
   same sentence of the same 30.00-60.00 s slice), hence the cuts in pauses and no context before them; its numbers move by ~0.5 % with one

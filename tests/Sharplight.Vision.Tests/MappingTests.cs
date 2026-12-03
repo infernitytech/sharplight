@@ -8,7 +8,7 @@ namespace Sharplight.Vision.Tests;
 /// <summary>The Hugging Face importer and the GGUF mmproj importer must produce the same canonical vision description.</summary>
 public class MappingTests
 {
-    private static bool Have(string p) => File.Exists(p) || Directory.Exists(p);
+    private static bool Have(string p) => Sharplight.Tests.ModelFiles.HasWeights(p);
 
     [Fact]
     public void Hf_and_mmproj_give_the_same_canonical_tower()

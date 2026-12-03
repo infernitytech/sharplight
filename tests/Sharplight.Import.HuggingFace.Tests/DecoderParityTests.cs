@@ -44,7 +44,7 @@ public class DecoderParityTests
     {
         string h = Path.Combine(Home, "models", hf);
         string g = Path.Combine(Home, "models", gguf);
-        if (!Directory.Exists(h) || !File.Exists(g))
+        if (!Sharplight.Tests.ModelFiles.IsHfCheckpoint(h) || !File.Exists(g))
         {
             return null;
         }

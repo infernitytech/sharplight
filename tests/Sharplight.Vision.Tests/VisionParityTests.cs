@@ -13,7 +13,7 @@ public class VisionParityTests(ITestOutputHelper output)
     [Fact]
     public void Cpu_embeddings_match_torch()
     {
-        Assert.SkipUnless(Directory.Exists(Env.Hf08), "Qwen3.5-0.8B (HF) not available");
+        Assert.SkipUnless(Sharplight.Tests.ModelFiles.IsHfCheckpoint(Env.Hf08), "Qwen3.5-0.8B (HF) not available");
         using var model = LoadHf(Env.Cpu());
         using var enc = model.CreateVisionEncoder();
         var got = enc.Encode(Env.Shapes());
@@ -26,7 +26,7 @@ public class VisionParityTests(ITestOutputHelper output)
     [Fact]
     public void Vulkan_embeddings_match_torch()
     {
-        Assert.SkipUnless(Directory.Exists(Env.Hf08), "Qwen3.5-0.8B (HF) not available");
+        Assert.SkipUnless(Sharplight.Tests.ModelFiles.IsHfCheckpoint(Env.Hf08), "Qwen3.5-0.8B (HF) not available");
         var slot = Env.Vulkan();
         Assert.SkipUnless(slot is not null, "no Vulkan device");
         using var model = LoadHf(slot!);
@@ -42,7 +42,7 @@ public class VisionParityTests(ITestOutputHelper output)
     [Fact]
     public void Vulkan_matches_cpu_on_a_large_non_square_image()
     {
-        Assert.SkipUnless(Directory.Exists(Env.Hf08), "Qwen3.5-0.8B (HF) not available");
+        Assert.SkipUnless(Sharplight.Tests.ModelFiles.IsHfCheckpoint(Env.Hf08), "Qwen3.5-0.8B (HF) not available");
         var slot = Env.Vulkan();
         Assert.SkipUnless(slot is not null, "no Vulkan device");
         int w = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_W") is { } sw ? int.Parse(sw) : 640;
