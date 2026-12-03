@@ -10,6 +10,35 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Gated DeltaNet prompt steps (#1214, docs/notes/gpu-common.md): narrow sibling products of one input (β / α projections) run as one product,
+  and a pre-norm read by fp8 and 16-bit GEMMs writes both activation copies itself (no `quantize_fp8` / `to_f16` launches). Qwen3.5-0.8B-FP8,
+  2,048-row prompt step on an RTX 4090: 414 → 342 launches, β / α + conversions 0.75 → 0.32 ms (profiled); logits bit-identical.
+
+Calibrated typed decisions (#1203, docs/api-overview.md "Typed decisions"): `/v1/systemone` and `ISpanScorer.DecideAsync` apply the model's
+  score biases (Decision 2.0's `score_bias.json`, GGUF `decision.score_bias.*`) and answer temperatures (GGUF `decision.temperature.*`) as
+  llama.cpp does; `ISpanScorer.DecisionCalibration` exposes them, `DecisionPrompts.Answer` takes them.
+
+CLI on the public API (#1198): plain `sharplight -p ...` generation runs through a one-slot `InferenceEngine` (as `--speculate-*` already did)
+  and `--image` through a `ModelService` chat (reasoning of `--think` goes to stderr, as with `--audio`); `--bench`, `--logits` and `--trace`
+  moved into `samples/Sharplight.Cli.Diagnostics`, which replaces `Sharplight.Cli` in Sharplight.Core's `InternalsVisibleTo`.
+
+Metal prompt attention without K / V staging (#910, docs/macos.md "`fm` without K / V staging"): on Apple M5 / M6 the tensor form of `fm`
+  reads K / V tiles from device memory (f16 caches in place, quantized caches through an f16 copy a pass of its own writes for single-run prompt
+  steps) with 32-key tiles, and above head size 256 an f16 copy of the queries. Profiled pp2048 attention: Gemma 4 12B q8_0 329 → 262 ms,
+  Llama-3.1-8B q8_0 240 → 133 ms (benchmarks §348). `SHARPLIGHT_ATTN_FM_TM_KVDEV=0` / `SHARPLIGHT_ATTN_FM_TM_KVCONV=0` restore staging.
+
+Studio chat in MiniCPM-o's own voice (#1180, docs/studio.md "Read aloud"): a chat model with speech companions (`tts/` + `token2wav-gguf/`)
+  reads its answers aloud itself, with no text-to-speech model needed. The request carries the spoken answer (`ChatRequest.Speech`), and the
+  audio from token2wav plays once the text is complete.
+
+GLiNER with ModernBERT / Ettin text encoders (#1167, docs/model-support.md section 44.1): knowledgator/gliner-bi-edge / -small / -base /
+  -large-v2.0 and modern-gliner-bi-base / -large-v1.0 import (the backbone runs as the bidirectional decoder) and are verified catalog
+  entries (new label tokenizer companion all-MiniLM-L12-v2); words get the leading space of a ByteLevel `add_prefix_space` tokenizer.
+
+Remote speech synthesizers per request (#1181, docs/api-overview.md "Spoken chat answers"): `SharplightRequestContext.RemoteSynthesizer` lets a resolver
+  serve a speech-synthesis name the host does not hold (the enterprise server's cluster: a replica on another node) for chat audio output and
+  `/v1/audio/speech`.
+
 Audio quotas end live speech sessions (#1177, docs/serving-multitenant.md "Usage and metrics"): an `IRequestAdmission` attaches an `ILiveAudioBudget`
   (`HttpContext.SetSharplightAudioBudget`); live transcription / conversation WebSockets report their audio to it every
   `AudioApiOptions.LiveAudioReportInterval` (1 s) and end with an `error` event (code `quota_exceeded`) and close 1008 when it is used up;
@@ -42,6 +71,10 @@ Feature toggles parse alike everywhere (#1121, #1091 follow-up): the remaining o
   (`FeatureToggles.ReadBool`, each switch keeps its default), and numeric switches (e.g. `SHARPLIGHT_COMPILE_IDLE_MS`, `SHARPLIGHT_MMVQ_*_MAX_ROWS`,
   `SHARPLIGHT_SSD_PREP_HEADS`) parse in the invariant culture and ignore a malformed value instead of throwing on the first read
   (`ReadInt` / `ReadLong` / `ReadDouble`). `tools/check-feature-toggles.py` flags `int.Parse` / `long.Parse` / `double.Parse` of a toggle.
+
+MiniCPM-o 4.5 speaks while it writes (#1158, docs/model-support.md section 12.6): its own voice now runs in the model's streaming mode. The answer's
+  text goes to the TTS model in chunks of 10 tokens while it is generated, as `streaming_generate` does it, so speech starts after the first chunk. The
+  speech tokens match the remote code's `TTSStreamingGenerator` (252 of 252 greedy). `MiniCpmoChatSpeech(..., streaming: false)` keeps the old path.
 
 MiniCPM-o 4.5 speaks its own answers (#1058, docs/api-overview.md "Spoken chat answers"): with `tts/*.gguf` and `token2wav-gguf/` beside the text
   GGUF, `/v1/chat/completions` with `modalities: ["text", "audio"]` and no `audio.model` speaks in the model's own voice, from the answer tokens' hidden
@@ -126,6 +159,14 @@ MiniCPM-o 4.5 TTS token generator (#992, docs/model-support.md section 12.6): op
 Inpainting ControlNets in front ends (#986): `ImageGenerationCapabilities.SupportsInpaintingControl` says that the loaded ControlNet takes
   the request's image + mask instead of a control image (SD3's alimama-creative/SD3-Controlnet-Inpainting); Studio's Image page then hides the
   control image and runs the ControlNet on the input image and mask, its control scale and step range sent as one condition repeating the image.
+
+Latency-bounded serving steps (#1024, docs/hosting.md "Streaming latency or throughput", benchmarks.md §349): `EngineOptions.MaxInterTokenLatency`
+  (hosting `maxInterTokenLatency`, `serve --max-itl-ms`, off by default) caps a step's rows while some sequence decodes, so the steps
+  prompts ride stay within the target on the engine's measured step prices (Poisson arrivals at 16 / 64 streams: ITL p99 0.43-0.79x of vLLM's).
+
+Serving default wave policy re-measured (#1138, benchmarks.md §350): unchanged. §349's 6 % throughput gap of the defaults at 16 closed-loop
+  streams (Qwen3-8B-FP8) was host load; the defaults are level with every step setting in tokens per second and keep the lowest TTFT, and
+  no setting improves the closed-loop ITL p99 without giving TTFT up.
 
 Span scoring over HTTP (#1115, docs/api-overview.md section 5): `POST /v1/score/spans` serves decision models (`ISpanScorer`: Clef, vLLM
   Decision 2.0) registered with `services.AddSharplightSpanScorer(scorer, name)` or hosted as `span-scoring` task models; a prompt is a list of

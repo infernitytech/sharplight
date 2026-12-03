@@ -29,7 +29,7 @@ for abi in $abis; do
         esac
         unzip -q -o "$apk" "lib/$abi/libslang-compiler.so" -d "$work"
         lib="$work/lib/$abi/libslang-compiler.so"
-        "$readelf" -h "$lib" | grep -qE "Machine:.*($machine)" || { echo "apk-slang: lib/$abi/libslang-compiler.so is not $machine" >&2; status=1; }
+        "$readelf" -h "$lib" | grep -cE "Machine:.*($machine)" > /dev/null || { echo "apk-slang: lib/$abi/libslang-compiler.so is not $machine" >&2; status=1; }
         needed=$("$readelf" -d "$lib" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | sort | tr '\n' ' ')
         for n in $needed; do
             [[ "$n" =~ ^lib(c|m|dl|log)\.so$ ]] || { echo "apk-slang: lib/$abi/libslang-compiler.so needs $n (a glibc build?)" >&2; status=1; }

@@ -193,9 +193,8 @@ public sealed class ChatMediaTests
     public async Task ReadAloud_PrefersTheChatModelsOwnVoice_AndFallsBackToTheChosenModel()
     {
         using var services = new TestServices();
-        var own = new FakeSynthesizer("minicpmo");
-        var chatModel = services.Runtime.Add(new FakeModel("minicpm-o", ModelCapabilities.Chat | ModelCapabilities.SpeechOutput));
-        chatModel.Clients[typeof(ISpeechSynthesizer)] = own;
+        var spoken = new AudioBuffer(new float[480], 24000);
+        var chatModel = services.Runtime.Add(new FakeModel("minicpm-o", ModelCapabilities.Chat | ModelCapabilities.SpeechOutput) { OwnAudio = [spoken, spoken] });
         Synthesizer(services, out var tts);
         tts.Voices = ["af_heart"];
         var media = new ChatMediaViewModel(services.Services) { ReadAloud = true };
@@ -203,31 +202,91 @@ public sealed class ChatMediaTests
         media.SelectedVoice = "af_heart";
         var chat = Create(services, media, () => chatModel);
 
+        // The voice rides on the chat request; the model's audio is played, nothing goes to the chosen model, and the model's hold ends after playback.
         chat.InputText = "hi";
         await chat.SendCommand.ExecuteAsync(null);
-        await WaitFor(() => !media.IsSpeaking && own.Requests.Count > 0);
-        Assert.Equal("Hello there!", Assert.Single(own.Requests).Text);
-        Assert.Null(own.Requests[0].Options);   // the chosen voice belongs to the chosen model
+        await WaitFor(() => !media.IsSpeaking && services.Audio.Streamed.Count == 2);
+        Assert.NotNull(chatModel.Inputs[^1].Voice);
+        Assert.Null(chatModel.Inputs[^1].Voice!.Name);   // the chosen voice belongs to the chosen model
         Assert.Empty(tts.Requests);
+        Assert.Same(spoken, services.Audio.Streamed[0]);
+        await WaitFor(() => chatModel.OwnVoiceHolds == 0);
 
-        // Its voice is not available (no companions): the chosen model reads, with the chosen voice.
-        chatModel.Clients.Clear();
+        // The model ignores the voice (no companions after all): the chosen model reads the sentences, with the chosen voice.
+        chatModel.OwnAudio = null;
         chat.InputText = "again";
         await chat.SendCommand.ExecuteAsync(null);
         await WaitFor(() => !media.IsSpeaking && tts.Requests.Count > 0);
-        Assert.Equal("af_heart", Assert.Single(tts.Requests).Options!.Voice);
+        Assert.Equal("Hello there!", Assert.Single(tts.Requests).Text);
+        Assert.Equal("af_heart", tts.Requests[0].Options!.Voice);
 
-        // A chat model with a voice of its own reads even without a speech-synthesis model.
+        // Its voice fails to start: the chosen model reads too.
+        chatModel.OwnVoiceFailure = new InvalidOperationException("token2wav is missing");
+        chat.InputText = "once more";
+        await chat.SendCommand.ExecuteAsync(null);
+        await WaitFor(() => !media.IsSpeaking && tts.Requests.Count == 2);
+
+        // A plain chat model gets no voice on its requests.
+        var plain = services.Runtime.Add(new FakeModel("qwen3"));
+        var plainChat = Create(services, media, () => plain);
+        plainChat.InputText = "hi";
+        await plainChat.SendCommand.ExecuteAsync(null);
+        Assert.Null(plain.Inputs[^1].Voice);
+
+        // A chat model with a voice of its own reads even without a speech-synthesis model; a failed voice is reported then.
         using var alone = new TestServices();
-        var speaking = alone.Runtime.Add(new FakeModel("minicpm-o", ModelCapabilities.Chat | ModelCapabilities.SpeechOutput));
-        speaking.Clients[typeof(ISpeechSynthesizer)] = own;
+        var speaking = alone.Runtime.Add(new FakeModel("minicpm-o", ModelCapabilities.Chat | ModelCapabilities.SpeechOutput) { OwnAudio = [spoken] });
         var aloneMedia = new ChatMediaViewModel(alone.Services) { ReadAloud = true };
+        Assert.True(aloneMedia.CanReadAloud);
+        Assert.False(aloneMedia.CanSpeak);
         Assert.Null(aloneMedia.BeginSpeaking(new FakeModel("qwen3"), _ => { }));   // nothing can read
-        var answer = aloneMedia.BeginSpeaking(speaking, _ => { })!;
-        answer.Append("Spoken by itself.");
+        var aloneChat = Create(alone, aloneMedia, () => speaking);
+        aloneChat.InputText = "hi";
+        await aloneChat.SendCommand.ExecuteAsync(null);
+        await WaitFor(() => !aloneMedia.IsSpeaking && alone.Audio.Streamed.Count == 1);
+
+        speaking.OwnVoiceFailure = new InvalidOperationException("token2wav is missing");
+        string? notice = null;
+        var answer = aloneMedia.BeginSpeaking(speaking, text => notice ??= text)!;
+        answer.OwnVoice!.Decline(speaking.OwnVoiceFailure);
         answer.Complete();
         await answer.Playback.WaitAsync(TestContext.Current.CancellationToken);
-        Assert.Equal("Spoken by itself.", own.Requests[^1].Text);
+        Assert.Contains("token2wav is missing", notice, StringComparison.Ordinal);
+
+        // Stopping releases what the model holds for its audio.
+        speaking.OwnVoiceFailure = null;
+        var stopped = aloneMedia.BeginSpeaking(speaking, _ => { })!;
+        int holds = 0;
+        stopped.OwnVoice!.Attach(Silence(TestContext.Current.CancellationToken), new Releaser(() => holds++));
+        aloneMedia.StopSpeaking();
+        await stopped.Playback.WaitAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(1, holds);
+    }
+
+    [Fact]
+    public async Task OwnVoice_LeaseIsReleasedWithItsLastHolder_AndALateAttachIsReleasedAtOnce()
+    {
+        int released = 0;
+        var lease = new SharedLease(new Releaser(() => released++));
+        var hold = lease.Share();
+        lease.Dispose();
+        Assert.Equal(0, released);   // the spoken answer still holds it
+        hold.Dispose();
+        hold.Dispose();
+        Assert.Equal(1, released);
+
+        var voice = new ChatVoice();
+        voice.Dispose();
+        int late = 0;
+        voice.Attach(Silence(TestContext.Current.CancellationToken), new Releaser(() => late++));
+        Assert.Equal(1, late);
+        Assert.Null(await voice.Audio);
+    }
+
+    private static async IAsyncEnumerable<AudioBuffer> Silence([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
+        yield break;
     }
 
     [Fact]

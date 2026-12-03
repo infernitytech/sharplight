@@ -134,6 +134,17 @@ public static class CanonicalKeys
     public const string SpanHeadType = "span_head.type";
     /// <summary>LayerNorm epsilon of the span scoring head (float, default 1e-5).</summary>
     public const string SpanHeadNormEps = "span_head.norm_eps";
+    /// <summary>
+    /// Prefix of the answer temperatures of a decision model (float, &gt; 0; llama.cpp <c>&lt;arch&gt;.decision.temperature.&lt;name&gt;</c>):
+    /// <c>span_head.temperature.&lt;kind&gt;</c> or <c>span_head.temperature.&lt;kind&gt;.&lt;bucket&gt;</c> (kind "choice", "score", "noul";
+    /// buckets of the option count "2", "3_5", "6_10", "11"), <c>span_head.temperature.image</c> for requests with media.
+    /// </summary>
+    public const string SpanHeadTemperaturePrefix = "span_head.temperature.";
+    /// <summary>
+    /// Prefix of the score biases of a decision model (float[n]; llama.cpp <c>&lt;arch&gt;.decision.score_bias.&lt;n&gt;.&lt;level&gt;</c>, Decision 2.0's
+    /// <c>score_bias.json</c>): <c>span_head.score_bias.&lt;n&gt;</c> holds the offsets added to the scores of a score question with n levels.
+    /// </summary>
+    public const string SpanHeadScoreBiasPrefix = "span_head.score_bias.";
     /// <summary>Attention heads of the layers of a "joint_schema" span scoring head (int).</summary>
     public const string SpanHeadHeadCount = "span_head.head_count";
     /// <summary>Routing layers (options attending to the prompt) of a "joint_schema" span scoring head (int).</summary>
@@ -164,6 +175,12 @@ public static class CanonicalKeys
     /// How a GLiNER model splits text into words (string): "whitespace" (the regex <c>\w+(?:[-_]\w+)*|\S</c>, GLiNER's WhitespaceTokenSplitter).
     /// </summary>
     public const string GlinerWordSplitter = "gliner.word_splitter";
+    /// <summary>
+    /// Whether every word and entity type is tokenized with a leading space (bool, default false): GLiNER tokenizes them as pre-split words
+    /// (<c>is_split_into_words</c>), and a byte-level BPE whose ByteLevel pre-tokenizer has <c>add_prefix_space</c> (the Ettin encoders of
+    /// knowledgator's gliner-bi-*-v2.0) prefixes each of them with a space.
+    /// </summary>
+    public const string GlinerWordPrefixSpace = "gliner.word_prefix_space";
     /// <summary>
     /// Prefix of the label encoder of a GLiNER bi-encoder (gliner's <c>labels_encoder</c>, e.g. a MiniLM sentence encoder): its canonical
     /// <c>encoder.*</c> hyper-parameters and <c>tokenizer.*</c> keys are stored below this prefix, its weights too (<c>gliner.labels.token_embedding.weight</c>,

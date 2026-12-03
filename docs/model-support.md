@@ -1256,7 +1256,7 @@ README's ASR question): prompt ids equal on an 11-s clip (138 ids) and a 40-s tw
 code, greedy answers equal with f32 CPU activations; with the default 8-bit activations the 40-s answer flips one comma near tie and keeps the words.
 `chat(do_sample=False)` is 3-beam search with repetition penalty 1.2 (`prepare_generation_config`): compare with `num_beams=1, repetition_penalty=1.0`.
 References: artifact `refs/minicpmo45-audio-chat-issue-777.tar.gz` (into `~/models/gguf/MiniCPM-o-4_5/`; the GGUFs come from the Hub).
-Front ends (#846): CLI `--audio FILE` (repeatable; one-shot through a one-slot engine + `ModelService`, `AudioChat`) and `--audio-tower FILE`, `run --audio` /
+Front ends (#846): CLI `--audio FILE` (repeatable; one-shot through a one-slot engine + `ModelService`, `MediaChat`) and `--audio-tower FILE`, `run --audio` /
 `/audio FILE`, `serve --audio-tower` / per-model key `audio=`; Studio audio attachments (docs/studio.md); `ServingChatClient` maps `audio/*` `DataContent`; the
 server's tools bridge maps `input_audio` parts; Hub pulls of a GGUF repo fetch `audio/*.gguf` and convert with it as the `audio` auxiliary.
 
@@ -2663,8 +2663,27 @@ tokens give 87 sampled tokens (seed 992), and token2wav decodes them after the s
 References: artifact `refs/minicpmo45-tts-ref-issue-992.tar.gz` (`tts-ref/`; extract it into `~/models/gguf/MiniCPM-o-4_5/`). The GGUFs come from the Hub.
 `SHARPLIGHT_MINICPMO_TTS` / `_TTS_REF` / `_LLM` point the tests elsewhere. The remote code runs in `~/venvs/minicpmv` (torch 2.6, transformers 4.51, + gguf).
 
-Not done yet: the chat speech output with MiniCPM-o's own voice (LLM → TTS → token2wav while the answer is generated), streaming generation
-(`streaming_generate`'s chunked text windows), GPU runs of the token parity.
+Chat speech output in the model's own voice: #1058. Streaming mode (#1158): `MiniCpmoTts.StreamSpeechTokens` follows `TTSStreamingGenerator.generate_with_buffer`
+with the release's `attention_type: full_attention`, as `streaming_generate` feeds it:
+- The text comes in chunks of 10 tokens (`generate_chunk_size`). Each chunk's condition rows are its tokens' rows, then the text end row (on the last chunk
+  only), then the audio start row. They continue the same KV after the previous chunk's speech tokens.
+- Each chunk generates until its own end token, at most 500 tokens. The end token is not fed.
+- There is no minimum length. The repetition window and the warpers look at the turn's tokens across chunks, and the turn's first token is drawn from the plain softmax.
+- The config's `streaming_text_chunk_min/max` (3/7) belong to `_generate_mel_spec`, not to this path.
+
+Parity (`Streaming_tokens_match_the_reference`, CPU; reference from `make_minicpmo_tts_reference.py --streaming 10 --max-tokens 120`, artifact
+`refs/minicpmo45-tts-stream-ref-issue-1158.tar.gz` → `tts-stream-ref/`):
+- Input: a 25-token sentence in chunks of 10 / 10 / 5, which give 63 / 105 / 84 speech tokens.
+- Greedy tokens equal 252 of 252; teacher-forced choices 255 of 255.
+- Each chunk's first logits are within 2.4e-4 relative RMS.
+
+Time to first audio (`Chat_answer_is_spoken_in_the_models_own_voice`, Mac mini M6 CPU, shared with other jobs; a 23-token answer after a warm-up answer):
+- Streaming: 5.9-6.0 s, with the text done after 2.5-3.0 s.
+- After the whole text: 6.1 s, with the text done after 1.8 s.
+- On the CPU, TTS plus token2wav's first chunk (25 tokens) costs about 3.5-4 s in both modes. That dominates for short answers; the saving grows with the
+  answer's length (every text token after the first chunk). Running the TTS on the CPU at the same time as the LLM slows the text.
+
+Not done yet: GPU runs of the token parity and the time-to-first-audio measurement on a GPU.
 
 ### 12.7 MiniCPM-o 2.6 TTS: ChatTTS decoder + Vocos (2026-12-03, #995)
 
@@ -3133,7 +3152,10 @@ transformers >= 5.4); the Hub repository also ships remote code, which is not ne
   `encoder.projection.{weight,bias}` applied at the end of the encode graph (`EncoderDecoderAdapter`); no new ops.
 - **Prompt**: the processor's template as `speech.prompt_template_ids`: "▁" (the decoder start token), `<|startofcontext|>`,
   `<|startoftranscript|>`, `<|emo:undefined|>`, source and target language, `<|pnc|>`, `<|noitn|>`, `<|notimestamp|>`, `<|nodiarize|>`. Requests
-  without a language are English. Punctuation is always on (`<|nopnc|>` is not exposed: `SpeechRecognitionOptions` has no switch for it).
+  without a language are English. Every reference starts with "▁" (13764), as NeMo's canary2 formatter does for Canary (#1100; checked in #1199):
+  the Hub's remote code tokenizes the prompt string with `split_special_tokens` so SentencePiece's dummy prefix puts `▁` first (`[13764, 7, 4,
+  16, 62, 62, 5, 9, 11, 13]` for English) and `generate` starts from that first id, transformers' native processor lists `▁` explicitly, and
+  `generation_config.json`'s `decoder_start_token_id` is 13764; the repository has no `.nemo`. Punctuation is always on (`<|nopnc|>` is not exposed: `SpeechRecognitionOptions` has no switch for it).
 - **Long recordings** (new, generic: `SpeechKeys.ChunkSeconds`, `ChunkSearchSeconds`, `ChunkEnergyWindow`, `UnspacedLanguages`, implemented by
   `WaveformChunking` in `EncoderDecoderSpeechRecognizer`): as transformers' feature extractor does, a recording longer than 35 s is cut on the
   waveform, each cut at the start of the quietest 0.1 s (lowest RMS) in the last 5 s before the limit, and every chunk gets its own features
@@ -6987,6 +7009,12 @@ same entities as names, and a type's embedding is the same whatever it is packed
 | knowledgator/gliner-bi-large-v1.0 (deberta-v3-large + BAAI/bge-base-en-v1.5; #1018) | 1.7e-6 | 7.8e-7 | 2.3e-6 | | |
 | Ihor/gliner-biomed-bi-base-v1.0 (biomedical fine-tune, deberta-v3-base + bge-small-en-v1.5; #1018) | 1.3e-6 | 2.4e-7 | 1.9e-6 | | |
 | gretelai/gretel-gliner-bi-base-v1.0 (PII / PHI fine-tune, deberta-v3-base + bge-small-en-v1.5; #1018) | 4.9e-6 | 3.7e-7 | 4.7e-6 | | |
+| knowledgator/gliner-bi-edge-v2.0 (Ettin jhu-clsp/ettin-encoder-32m + all-MiniLM-L6-v2; #1167; also as `.slm`) | 1.6e-6 | 2.1e-7 | | | |
+| knowledgator/gliner-bi-small-v2.0 (ettin-encoder-68m + sentence-transformers/all-MiniLM-L12-v2; #1167) | 1.3e-6 | 1.8e-7 | | | |
+| knowledgator/gliner-bi-base-v2.0 (ettin-encoder-150m + bge-small-en-v1.5; #1167) | 2.8e-6 | 1.8e-7 | | | |
+| knowledgator/gliner-bi-large-v2.0 (ettin-encoder-400m + bge-base-en-v1.5; #1167) | 7.3e-6 | 6.0e-7 | | | |
+| knowledgator/modern-gliner-bi-base-v1.0 (answerdotai/ModernBERT-base + bge-small-en-v1.5; #1167) | 2.2e-6 | 3.0e-7 | | | |
+| knowledgator/modern-gliner-bi-large-v1.0 (answerdotai/ModernBERT-large + bge-base-en-v1.5; #1167) | 1.9e-6 | 6.6e-7 | | | |
 
 Releases (#1018; `labels_encoder` and `span_mode` of each gliner_config.json, Hub listing of 2026-12-03). gliner 0.2.30 on transformers 5.22.2;
 CPU and Vulkan on llvmpipe (every logits, type embedding and entity check passes; the RTX columns are #1168); models in `~/models/hf/gliner`
@@ -6996,14 +7024,24 @@ tokenizer.json, tokenizer_config.json and the companion folder; no Hugging Face 
 
 - Same architecture, not run: the other sizes of the fine-tunes (Ihor/gliner-biomed-bi-small / -large-v1.0, gretelai/gretel-gliner-bi-small /
   -large-v1.0: deberta-v3-small / -large with all-MiniLM-L6-v2 / bge-base-en-v1.5). All are span (`markerV0`) models with a BERT label encoder.
-- Not supported (text encoder not DeBERTa): knowledgator/gliner-bi-{edge,small,base,large}-v2.0 (Ettin, i.e. ModernBERT, encoders
-  jhu-clsp/ettin-encoder-32m to -400m, with all-MiniLM-L6-v2 / -L12-v2, bge-small / bge-base), modern-gliner-bi-base / -large-v1.0
-  (answerdotai/ModernBERT-base / -large with bge-small / bge-base) and gliner-bi-llama-v1.0 (Sheared-LLaMA encoder). Their label encoders are
-  BERT models, so the ModernBERT ones only need a ModernBERT text encoder in `GlinerImporter` (#1167).
-- Catalog (#1018): gliner-bi-small / -base / -large-v1.0, gliner-biomed-bi-base-v1.0 and gretel-gliner-bi-base-v1.0 are verified entries. The
+- ModernBERT text encoders (#1167): knowledgator/gliner-bi-{edge,small,base,large}-v2.0 (Ettin encoders jhu-clsp/ettin-encoder-32m to -400m,
+  i.e. ModernBERT, with all-MiniLM-L6-v2 / -L12-v2, bge-small / bge-base) and modern-gliner-bi-base / -large-v1.0 (answerdotai/ModernBERT-base /
+  -large with bge-small / bge-base). `GlinerImporter` maps a `modernbert` backbone (`encoder_config`) through `ModernBertHfMapping`, so the
+  model is the canonical bidirectional `decoder` (pre-norm, rope, GeGLU, alternating global / local attention); `DecoderGraphBuilder` builds
+  `extract_entities` on its normed final hidden states and `DecoderAdapter` adds the BERT label encoder's `encode_entity_types` (built by
+  `EncoderAdapter`, as for DeBERTa models). Bi-encoders do not use `<<ENT>>` / `<<SEP>>`, and these tokenizer.json files do not have them.
+  Tokens: gliner tokenizes the words as pre-split words (`is_split_into_words`). The v2.0 tokenizers (Ettin's) have a ByteLevel pre-tokenizer with
+  `add_prefix_space` true, so every word gets a leading space (`ĠCristiano`), while modern-gliner-bi-*-v1.0's ModernBERT tokenizer has it
+  false (`Cristiano`). Sharplight's byte-level BPE does not apply `add_prefix_space`, so the importer records it as `gliner.word_prefix_space`
+  (`CanonicalKeys.GlinerWordPrefixSpace`) and `EntityExtractorClient` encodes " " + word. Plain text encoding with such a tokenizer
+  (e.g. Ettin embedding models) is #1212.
+  Batching (`Batched_texts_give_the_entities_of_one_by_one`) and the `.slm` round trip are checked with gliner-bi-edge-v2.0.
+- Not supported: gliner-bi-llama-v1.0 (Sheared-LLaMA encoder).
+- Catalog (#1018, #1167): gliner-bi-small / -base / -large-v1.0, gliner-biomed-bi-base-v1.0, gretel-gliner-bi-base-v1.0, gliner-bi-edge /
+  -small / -base / -large-v2.0 and modern-gliner-bi-base / -large-v1.0 are verified entries. The
   releases ship the text tokenizer (tokenizer.json) and the label encoder's weights and config, but not its tokenizer, so each entry installs
   the label encoder's config.json, tokenizer.json, tokenizer_config.json and vocab.txt as a companion folder beside the model folder, named like
-  the `labels_encoder` repository (`besideVariantFolder`: `all-MiniLM-L6-v2`, `bge-small-en-v1.5`, `bge-base-en-v1.5`).
+  the `labels_encoder` repository (`besideVariantFolder`: `all-MiniLM-L6-v2`, `all-MiniLM-L12-v2`, `bge-small-en-v1.5`, `bge-base-en-v1.5`).
 
 ## 45. Speech to speech: Moshi (2026-12-02, issue #21)
 
