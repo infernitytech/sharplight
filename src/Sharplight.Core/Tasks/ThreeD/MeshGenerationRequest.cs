@@ -30,6 +30,6 @@ public sealed record MeshGenerationRequest
     /// <summary>A request for one image, optionally with its cut-out (see <see cref="MeshGenerationView.ForegroundAlpha"/>).</summary>
     /// <param name="image">The image.</param>
     /// <param name="foregroundAlpha">The cut-out, or empty.</param>
-    public static MeshGenerationRequest FromImage(ImageInput image, ReadOnlyMemory<byte> foregroundAlpha = default)
+    public static MeshGenerationRequest FromImage(RgbImage image, ReadOnlyMemory<byte> foregroundAlpha = default)
         => new() { Views = [new MeshGenerationView(image, foregroundAlpha)] };
 }

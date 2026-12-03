@@ -15,7 +15,7 @@ internal static class FrameBitmaps
     /// <param name="frame">The frame.</param>
     /// <param name="reuse">A bitmap of an earlier frame, or null.</param>
     /// <returns>The bitmap holding the frame.</returns>
-    public static WriteableBitmap Fill(ImageInput frame, WriteableBitmap? reuse)
+    public static WriteableBitmap Fill(RgbImage frame, WriteableBitmap? reuse)
     {
         var size = new PixelSize(frame.Width, frame.Height);
         var bitmap = reuse is not null && reuse.PixelSize == size

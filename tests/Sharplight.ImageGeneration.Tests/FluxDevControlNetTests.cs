@@ -94,8 +94,8 @@ public sealed class FluxDevControlNetTests
         }, TestContext.Current.CancellationToken);
         Assert.Equal(width, result.Images[0].Width);
         Assert.Equal(height, result.Images[0].Height);
-        var expected = PlanarImage.FromPlanar(Tensor("image"), width, height, 0f, 1f);
-        var uncontrolled = PlanarImage.FromPlanar(Tensor("image_base"), width, height, 0f, 1f);
+        var expected = RgbImage.FromPlanar(Tensor("image"), width, height, 0f, 1f);
+        var uncontrolled = RgbImage.FromPlanar(Tensor("image_base"), width, height, 0f, 1f);
         string output = Environment.GetEnvironmentVariable("SHARPLIGHT_SD_TEST_OUTPUT") ?? "";
         if (output.Length > 0)
         {

@@ -10,7 +10,7 @@ namespace Sharplight.Vision;
 internal static class ViewPreprocessor
 {
     /// <summary>Preprocesses a decoded image.</summary>
-    public static PreprocessedImage Process(VisionParameters p, ImageInput image)
+    public static PreprocessedImage Process(VisionParameters p, RgbImage image)
     {
         var sam = p.Sam!;
         int G = sam.GlobalSize;

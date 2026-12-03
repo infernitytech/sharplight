@@ -26,7 +26,7 @@ public sealed class EnhancementComparisonTests
     private const int ClipFrames = 7;
 
     /// <summary>The input frames: frame i has the blue value (byte)(i · 30 · 37) everywhere.</summary>
-    private static readonly IReadOnlyList<ImageInput> s_clip = [.. Enumerable.Range(0, ClipFrames).Select(i => FakeImageGenerator.Gradient(InputWidth, InputHeight, i * 30))];
+    private static readonly IReadOnlyList<RgbImage> s_clip = [.. Enumerable.Range(0, ClipFrames).Select(i => FakeImageGenerator.Gradient(InputWidth, InputHeight, i * 30))];
 
     /// <summary>The blue value of input frame <paramref name="index"/>.</summary>
     private static byte OriginalBlue(int index) => (byte)(index * 30 * 37);
@@ -34,7 +34,7 @@ public sealed class EnhancementComparisonTests
     /// <summary>The blue value of the fake enhancer's frame <paramref name="index"/>.</summary>
     private static byte EnhancedBlue(int index) => (byte)(index * 10 * 37);
 
-    private static byte Blue(ImageInput image) => image.Rgb.Span[2];
+    private static byte Blue(RgbImage image) => image.Rgb.Span[2];
 
     private static FakeVideoEnhancer AddEnhancer(TestServices services)
     {
@@ -198,13 +198,13 @@ public sealed class EnhancementComparisonTests
     [Fact]
     public async Task MemoryCap_ReducesBothLayersAlike_AndLetsTheOldestFramesGo()
     {
-        static ImageInput[] Frames(int first, int count, int width, int height)
+        static RgbImage[] Frames(int first, int count, int width, int height)
             => [.. Enumerable.Range(first, count).Select(i => FakeImageGenerator.Gradient(width, height, i))];
 
         // Ten 720 × 360 pairs expected, room for ten 360 × 180 pairs: both layers are kept at half size.
         long pairBytes = 360 * 180 * 6;
         var compare = new EnhancementComparisonViewModel(new FakePlatform()) { MemoryBudgetBytes = 10 * pairBytes };
-        ImageInput[] originals = Frames(0, 15, 72, 36);
+        RgbImage[] originals = Frames(0, 15, 72, 36);
         compare.Begin(expectedFrames: 10, framesPerSecond: 8);
         compare.Add(0, originals, Frames(0, 4, 720, 360));
         await compare.Idle;

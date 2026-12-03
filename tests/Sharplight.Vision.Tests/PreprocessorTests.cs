@@ -71,7 +71,7 @@ public class PreprocessorTests
             }
         }
 
-        var im = new VisionPreprocessor(p).Process(new ImageInput(w, h, rgb));
+        var im = new VisionPreprocessor(p).Process(new RgbImage(w, h, rgb));
         Assert.Equal((6, 4, 3, 2), (im.GridHeight, im.GridWidth, im.MergedHeight, im.MergedWidth));
         Assert.Equal(24, im.PatchCount);
         Assert.Equal(6, im.TokenCount);
@@ -107,7 +107,7 @@ public class PreprocessorTests
     public void Position_taps_are_bilinear_with_align_corners()
     {
         var p = Qwen with { MinPixels = 0, MaxPixels = 0 };
-        var im = new VisionPreprocessor(p).Process(new ImageInput(64, 96, new byte[64 * 96 * 3]));   // 6 rows × 4 cols
+        var im = new VisionPreprocessor(p).Process(new RgbImage(64, 96, new byte[64 * 96 * 3]));   // 6 rows × 4 cols
         for (int i = 0; i < im.PatchCount; i++)
         {
             float sum = 0;
@@ -174,7 +174,7 @@ public class PreprocessorTests
     [Fact]
     public void Image_validation_and_parameter_round_trip()
     {
-        Assert.Throws<ArgumentException>(() => new VisionPreprocessor(Qwen).Process(new ImageInput(10, 10, new byte[5])));
+        Assert.Throws<ArgumentException>(() => new VisionPreprocessor(Qwen).Process(new RgbImage(10, 10, new byte[5])));
         var props = new Dictionary<string, object>();
         Tiny.Vision.WriteProperties(props);
         var back = VisionParameters.FromProperties(props)!;
@@ -191,7 +191,7 @@ public class PreprocessorTests
         const int End = 12;
         var ctx = new MultimodalContext(Tiny.Build(true, false), s => s switch { "<|image_pad|>" => Pad, _ => null });
         var p = Qwen with { MinPixels = 0, MaxPixels = 0 };
-        var im = new VisionPreprocessor(p).Process(new ImageInput(96, 64, new byte[96 * 64 * 3]));   // 4 rows × 6 cols of patches → 2 × 3 tokens
+        var im = new VisionPreprocessor(p).Process(new RgbImage(96, 64, new byte[96 * 64 * 3]));   // 4 rows × 6 cols of patches → 2 × 3 tokens
         Assert.Equal((2, 3), (im.MergedHeight, im.MergedWidth));
         IMultimodalArchitecture arch = new Qwen35Multimodal();
         var prompt = arch.Assemble(ctx, [1, 2, Start, Pad, End, 3], [im], startPosition: 5);

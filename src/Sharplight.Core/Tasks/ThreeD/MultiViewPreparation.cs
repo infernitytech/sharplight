@@ -17,7 +17,7 @@ internal static class MultiViewPreparation
     /// <param name="fit">Crop or pad.</param>
     /// <param name="side">The network's side (518).</param>
     /// <param name="patch">The patch size (14).</param>
-    public static (byte[][] Rgb, int Width, int Height) Prepare(IReadOnlyList<ImageInput> views, ViewFit fit, int side, int patch)
+    public static (byte[][] Rgb, int Width, int Height) Prepare(IReadOnlyList<RgbImage> views, ViewFit fit, int side, int patch)
     {
         var (rgb, width, height, _) = PrepareWithFrames(views, fit, side, patch);
         return (rgb, width, height);
@@ -28,7 +28,7 @@ internal static class MultiViewPreparation
     /// <param name="fit">Crop or pad.</param>
     /// <param name="side">The network's side (518).</param>
     /// <param name="patch">The patch size (14).</param>
-    public static (byte[][] Rgb, int Width, int Height, ViewFrame[] Frames) PrepareWithFrames(IReadOnlyList<ImageInput> views, ViewFit fit, int side, int patch)
+    public static (byte[][] Rgb, int Width, int Height, ViewFrame[] Frames) PrepareWithFrames(IReadOnlyList<RgbImage> views, ViewFit fit, int side, int patch)
     {
         var fitted = new (byte[] Rgb, int Width, int Height, ViewFrame Frame)[views.Count];
         for (int i = 0; i < views.Count; i++)
@@ -86,7 +86,7 @@ internal static class MultiViewPreparation
         return patches;
     }
 
-    private static (byte[] Rgb, int Width, int Height, ViewFrame Frame) Fit(ImageInput image, ViewFit fit, int side, int patch)
+    private static (byte[] Rgb, int Width, int Height, ViewFrame Frame) Fit(RgbImage image, ViewFit fit, int side, int patch)
     {
         int w = image.Width;
         int h = image.Height;

@@ -18,7 +18,7 @@ internal sealed class StepDisplay : IDisposable
     private readonly UpdateThrottle _throttle;
     private readonly Lock _lock = new();
     private string _step = "";
-    private ImageInput? _preview;
+    private RgbImage? _preview;
 
     /// <param name="dispatcher">Runs <paramref name="show"/> on the UI thread.</param>
     /// <param name="show">Shows a step text and, when not null, a new preview PNG (on the UI thread).</param>
@@ -32,7 +32,7 @@ internal sealed class StepDisplay : IDisposable
     /// <summary>Records a step (any thread).</summary>
     /// <param name="step">The step text.</param>
     /// <param name="preview">The step's preview, or null.</param>
-    public void Report(string step, ImageInput? preview)
+    public void Report(string step, RgbImage? preview)
     {
         lock (_lock)
         {
@@ -52,7 +52,7 @@ internal sealed class StepDisplay : IDisposable
     private void Fire()
     {
         string step;
-        ImageInput? preview;
+        RgbImage? preview;
         lock (_lock)
         {
             step = _step;

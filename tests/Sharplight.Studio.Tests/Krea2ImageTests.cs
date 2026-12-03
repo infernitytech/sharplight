@@ -75,7 +75,7 @@ public sealed class Krea2ImageTests
     }
 
     /// <summary>Recognizes, loads (companions from the load panel) and generates one image through the page.</summary>
-    private static async Task<ImageInput> GenerateAsync(string file, string pipeline, string size, int steps, string id, bool expectFolderCompanions = true)
+    private static async Task<RgbImage> GenerateAsync(string file, string pipeline, string size, int steps, string id, bool expectFolderCompanions = true)
     {
         using var fakes = new TestServices();
         using var runtime = new EngineModelRuntime(EngineServices.From(TestHost.Services), () => new ResidencySettings());

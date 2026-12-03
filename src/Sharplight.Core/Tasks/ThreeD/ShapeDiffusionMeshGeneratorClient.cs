@@ -138,7 +138,7 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
     }
 
     // The views a request carries with their sides and cut-outs, checked; single-view models take the first.
-    private List<(ObjectSide Side, Vision.ImageInput Image, byte[]? Alpha)> Views(MeshGenerationRequest request)
+    private List<(ObjectSide Side, Vision.RgbImage Image, byte[]? Alpha)> Views(MeshGenerationRequest request)
     {
         var images = request.Views;
         if (images.Count == 0)
@@ -158,7 +158,7 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
             throw new ArgumentException("Either every view names its side or none does.", nameof(request));
         }
 
-        var views = new List<(ObjectSide, Vision.ImageInput, byte[]?)>();
+        var views = new List<(ObjectSide, Vision.RgbImage, byte[]?)>();
         for (int i = 0; i < count; i++)
         {
             var side = sided ? images[i].Side!.Value : (ObjectSide)i;
@@ -186,7 +186,7 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
     internal int LatentLength => Length(Input(_denoise, ShapeDiffusionGraphs.Latent));
 
     /// <summary>The image tokens of a prepared image.</summary>
-    internal float[] Encode(Vision.ImageInput prepared)
+    internal float[] Encode(Vision.RgbImage prepared)
     {
         _condition.SetInput<float>(Input(_condition, ShapeDiffusionGraphs.PatchesInput), TriplaneImagePreparation.Patches(prepared, _imageSize, _patchSize));
         _condition.Run(new RunParameters());
@@ -199,7 +199,7 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
     /// The tokens of a multi-view model for prepared views: each view's tokens plus its side's view embedding, the views in side order (as the authors'
     /// processor sorts them).
     /// </summary>
-    internal float[] EncodeViews(IReadOnlyList<(ObjectSide Side, Vision.ImageInput Prepared)> views)
+    internal float[] EncodeViews(IReadOnlyList<(ObjectSide Side, Vision.RgbImage Prepared)> views)
     {
         int length = _tokensPerView * _contextWidth;
         var context = new float[views.Count * length];

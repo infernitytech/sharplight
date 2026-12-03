@@ -4,10 +4,10 @@ using Sharplight.Vision;
 namespace Sharplight.ImageCodecs.Tests;
 
 /// <summary>
-/// The public decode API (#1085): <see cref="ImageCodec.Decode(ReadOnlySpan{byte}, long)"/> returns the <see cref="ImageInput"/> the vision tasks take, for
+/// The public decode API (#1085): <see cref="ImageCodec.Decode(ReadOnlySpan{byte}, long)"/> returns the <see cref="RgbImage"/> the vision tasks take, for
 /// every format, and <see cref="ImageCodec.Decode(ReadOnlySpan{byte}, out byte[], long)"/> the transparency plane besides.
 /// </summary>
-public sealed class ImageInputDecodeTests
+public sealed class RgbImageDecodeTests
 {
     [Fact]
     public void Png_DecodesToTheEncodedRgb()
@@ -46,7 +46,7 @@ public sealed class ImageInputDecodeTests
         Assert.Equal(image.Rgb.ToArray(), ImageCodec.Read(path).Rgb.ToArray());
     }
 
-    private static ImageInput Gradient(int width, int height)
+    private static RgbImage Gradient(int width, int height)
     {
         var rgb = new byte[3 * width * height];
         for (int i = 0; i < rgb.Length; i++)
@@ -54,6 +54,6 @@ public sealed class ImageInputDecodeTests
             rgb[i] = (byte)(i * 7);
         }
 
-        return new ImageInput(width, height, rgb);
+        return new RgbImage(width, height, rgb);
     }
 }

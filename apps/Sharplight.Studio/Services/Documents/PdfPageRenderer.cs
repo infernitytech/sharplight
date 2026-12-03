@@ -58,7 +58,7 @@ internal static partial class PdfPageRenderer
     /// <param name="path">The file.</param>
     /// <param name="page">The page number (1-based).</param>
     /// <param name="maxPixels">The longest side of the image.</param>
-    public static ImageInput? TryRender(string path, int page, int maxPixels = MaxPixels)
+    public static RgbImage? TryRender(string path, int page, int maxPixels = MaxPixels)
     {
         if (!IsAvailable || page < 1 || !File.Exists(path))
         {
@@ -126,7 +126,7 @@ internal static partial class PdfPageRenderer
         /// <param name="dpi">The resolution.</param>
         /// <param name="maxPixels">The longest side of the image; the page is scaled down to it.</param>
         /// <exception cref="InvalidDataException">The page cannot be read.</exception>
-        public ImageInput Render(int index, int dpi = Dpi, int maxPixels = MaxPixels)
+        public RgbImage Render(int index, int dpi = Dpi, int maxPixels = MaxPixels)
         {
             ArgumentOutOfRangeException.ThrowIfNegative(index);
             ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, PageCount);
@@ -185,7 +185,7 @@ internal static partial class PdfPageRenderer
             }
         }
 
-        private static ImageInput ToRgb(nint bitmap, int width, int height)
+        private static RgbImage ToRgb(nint bitmap, int width, int height)
         {
             // FPDFBitmap_Create without alpha makes BGRx rows of FPDFBitmap_GetStride bytes.
             nint buffer = FPDFBitmap_GetBuffer(bitmap);
@@ -204,7 +204,7 @@ internal static partial class PdfPageRenderer
                 }
             }
 
-            return new ImageInput(width, height, rgb);
+            return new RgbImage(width, height, rgb);
         }
     }
 

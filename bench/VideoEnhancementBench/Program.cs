@@ -146,14 +146,14 @@ static float[] ReadFloats(string path)
     return values;
 }
 
-static async Task<(List<ImageInput> Frames, double Fps)> ReadAsync(VideoDecoderCatalog decoders, Options options)
+static async Task<(List<RgbImage> Frames, double Fps)> ReadAsync(VideoDecoderCatalog decoders, Options options)
 {
     if (options.Input.EndsWith(".u8", StringComparison.OrdinalIgnoreCase))
     {
         var bytes = await File.ReadAllBytesAsync(options.Input);
         int[] shape = [.. options.InputShape!.Split('x').Select(int.Parse)];
         int frameBytes = shape[1] * shape[2] * 3;
-        return ([.. Enumerable.Range(0, shape[0]).Select(f => new ImageInput(shape[2], shape[1], bytes.AsSpan(f * frameBytes, frameBytes).ToArray()))], 24);
+        return ([.. Enumerable.Range(0, shape[0]).Select(f => new RgbImage(shape[2], shape[1], bytes.AsSpan(f * frameBytes, frameBytes).ToArray()))], 24);
     }
 
     var clip = await decoders.ReadClipAsync(options.Input);

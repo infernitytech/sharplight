@@ -363,7 +363,7 @@ public sealed class ControlNetTests
             }
         }
 
-        byte[] edges = CannyEdges.Detect(new ImageInput(32, 32, rgb)).Rgb.ToArray();
+        byte[] edges = CannyEdges.Detect(new RgbImage(32, 32, rgb)).Rgb.ToArray();
         bool At(int x, int y) => edges[3 * (y * 32 + x)] == 255;
         Assert.True(Enumerable.Range(10, 12).All(y => At(7, y) || At(8, y)), "left side");
         Assert.False(At(16, 16), "inside");

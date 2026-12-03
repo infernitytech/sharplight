@@ -240,7 +240,7 @@ internal sealed class ComparisonView : UserControl
         UpdateLayers();
     }
 
-    private WriteableBitmap Convert(ImageInput frame, int slot, int layer)
+    private WriteableBitmap Convert(RgbImage frame, int slot, int layer)
     {
         var bitmap = FrameBitmaps.Fill(frame, _buffers[slot, layer]);
         _buffers[slot, layer] = bitmap;
