@@ -308,9 +308,9 @@ internal sealed unsafe class FfmpegVideoReader : IDisposable
         byte[] data = rgb ? new byte[width * height * 3] : new byte[width * height + 2 * chromaWidth * chromaHeight];
         fixed (byte* pixels = data)
         {
-            byte*[] planes = rgb ? [pixels] : [pixels, pixels + width * height, pixels + width * height + chromaWidth * chromaHeight];
-            int[] strides = rgb ? [width * 3] : [width, chromaWidth, chromaWidth];
-            ffmpeg.sws_scale(_scale, frame->data, frame->linesize, 0, frame->height, planes, strides);
+            byte*[] planes = rgb ? FfmpegPlanes.Packed(pixels) : [pixels, pixels + width * height, pixels + width * height + chromaWidth * chromaHeight, null];
+            int[] strides = rgb ? FfmpegPlanes.Packed(width * 3) : [width, chromaWidth, chromaWidth, 0];
+            FfmpegError.Check(FfmpegPlanes.Scale(_scale, FfmpegPlanes.Data(frame), FfmpegPlanes.Strides(frame), 0, frame->height, planes, strides), "convert the frame");
         }
 
         return new VideoFrame
