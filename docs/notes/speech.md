@@ -83,7 +83,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   chat events and per-sentence PCM chunks (`SpeakableSentences`, Core) and holds the finish event until the speech is done. Tests: Serving.Tests
   `ChatAudioOutputTests` (`FakeSpeechSynthesizer`, `ApiHost.Create(services:)`), Core.Tests `SpeakableSentencesTests`. MiniCPM-o's native voice is not wired in (#992).
 
-- Graph log-mel front end (#752, model-support section 13 "Host"): `TaskLoadOptions.AudioFeatureExtraction = Graph` (toggle `SHARPLIGHT_AUDIO_FEATURES`; the default `Auto` is Graph on CUDA, #817)
+- Graph log-mel front end (#752, model-support section 13 "Host"): `TaskLoadOptions.AudioFeatureExtraction = Graph` (toggle `SHARPLIGHT_AUDIO_FEATURES`; the default `Auto` is Graph on CUDA, #817; exposed as hosting `audioFeatureExtraction`, CLI `--audio-features`, Studio *Audio features*, #819)
   gives the speech recognizers `GraphLogMelSpectrogram` (`AudioFeatureExtractors.CreateRecognizerFrontEnd`; recognizers dispose it); other
   `AudioFeatureExtractors.Create` callers stay on the host. Whole-recording steps (Whisper clamp, per-channel norm) run on the host in
   `LogMelSpectrogram.Finish`; keep host and graph forms in step when adding log-mel options. Tests: `GraphLogMelSpectrogramTests` (no assets).

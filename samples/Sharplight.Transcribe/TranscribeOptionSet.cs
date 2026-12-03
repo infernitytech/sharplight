@@ -54,6 +54,9 @@ public sealed class TranscribeOptionSet
         DefaultValueFactory = _ => TranscriptFormat.Text,
     };
 
+    /// <summary><c>--audio-features</c>.</summary>
+    public Option<string> AudioFeatures { get; } = OptionFactory.AudioFeatures();
+
     /// <summary><c>--verbose</c>.</summary>
     public Option<bool> Verbose { get; } = new("--verbose", "-v") { Description = "Print load and compile messages to standard error." };
 
@@ -67,7 +70,7 @@ public sealed class TranscribeOptionSet
         var command = new RootCommand("Transcribes a WAV file with a speech-recognition model (Whisper and compatible).");
         command.Arguments.Add(Model);
         command.Arguments.Add(Audio);
-        foreach (Option option in new Option[] { Cpu, Provider, Device, Language, Translate, NoTimestamps, Prompt, ConditionOnPreviousText, BeamSize, Format, Verbose, Repeat })
+        foreach (Option option in new Option[] { Cpu, Provider, Device, Language, Translate, NoTimestamps, Prompt, ConditionOnPreviousText, BeamSize, AudioFeatures, Format, Verbose, Repeat })
         {
             command.Options.Add(option);
         }
@@ -88,10 +91,10 @@ public sealed class TranscribeOptionSet
             BeamSize = parseResult.GetValue(BeamSize),
         };
         return new TranscribeSettings(parseResult.GetValue(Model)!, parseResult.GetValue(Audio)!, parseResult.GetValue(Cpu), parseResult.GetValue(Device),
-            
             recognition, parseResult.GetValue(Format), parseResult.GetValue(Verbose), parseResult.GetValue(Repeat))
         {
             ProviderName = parseResult.GetValue(Provider),
+            AudioFeatureExtraction = OptionFactory.ParseAudioFeatures(parseResult.GetValue(AudioFeatures)) ?? Tasks.AudioFeatureExtraction.Auto,
         };
     }
 }
