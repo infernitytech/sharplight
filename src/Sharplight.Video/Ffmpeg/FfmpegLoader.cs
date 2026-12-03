@@ -5,7 +5,8 @@ namespace Sharplight.Video.Ffmpeg;
 
 /// <summary>
 /// Loads Sharplight's own FFmpeg build (native/ffmpeg) once per process and binds FFmpeg.AutoGen to it. The libraries are opened by full
-/// path in dependency order from, in turn: the <see cref="BundledFfmpeg.DirectoryVariable"/> directory, the application directory (where
+/// path in dependency order from, in turn: <see cref="SharplightVideoOptions.FfmpegDirectory"/> (else the
+/// <see cref="BundledFfmpeg.DirectoryVariable"/> directory), the application directory (where
 /// publishing puts the <c>runtimes/&lt;rid&gt;/native</c> assets), <c>runtimes/&lt;rid&gt;/native</c> under it (development builds), then the host's native probing of the NuGet assets. A system FFmpeg is never used: the major versions must be
 /// those the bindings were generated for.
 /// </summary>
@@ -15,6 +16,33 @@ internal static class FfmpegLoader
     internal static readonly string[] Libraries = ["avutil", "swresample", "swscale", "avcodec", "avformat", "avfilter"];
 
     private static readonly Lazy<LoadResult> s_result = new(Load, LazyThreadSafetyMode.ExecutionAndPublication);
+    private static readonly Lock s_lock = new();
+    private static string? s_configured;
+
+    /// <summary>
+    /// Sets the directory of <see cref="SharplightVideoOptions.FfmpegDirectory"/>. Null leaves the configuration as it is. Before FFmpeg is
+    /// loaded the last directory wins; afterwards only the one in effect may be set again.
+    /// </summary>
+    /// <param name="directory">The directory, or null.</param>
+    /// <exception cref="InvalidOperationException">FFmpeg was already loaded and <paramref name="directory"/> differs.</exception>
+    public static void Configure(string? directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory))
+        {
+            return;
+        }
+
+        lock (s_lock)
+        {
+            if (s_result.IsValueCreated && !string.Equals(s_configured, directory, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"SharplightVideoOptions.FfmpegDirectory '{directory}' comes too late: FFmpeg was already loaded ({s_result.Value.Directory ?? "from the default directories"}) and stays for the process.");
+            }
+
+            s_configured = directory;
+        }
+    }
 
     /// <summary>The outcome of the one load attempt of this process.</summary>
     public static LoadResult Result => s_result.Value;
@@ -53,7 +81,13 @@ internal static class FfmpegLoader
     public static IReadOnlyList<string> SearchDirectories()
     {
         var directories = new List<string>();
-        string? configured = Environment.GetEnvironmentVariable(BundledFfmpeg.DirectoryVariable);
+        string? configured;
+        lock (s_lock)
+        {
+            configured = s_configured;
+        }
+
+        configured ??= Environment.GetEnvironmentVariable(BundledFfmpeg.DirectoryVariable);
         if (!string.IsNullOrWhiteSpace(configured))
         {
             directories.Add(configured);

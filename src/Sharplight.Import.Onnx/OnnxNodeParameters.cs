@@ -7,7 +7,7 @@ namespace Sharplight.Import.Onnx;
 /// importer can find the parameters of an export whose initializers carry generated names (<c>onnx::MatMul_1234</c>) by the node that reads them
 /// (<c>/blocks.0/attn/query/MatMul</c>). See <see cref="OnnxImporter.NodeParameters"/>.
 /// </summary>
-public sealed class OnnxNodeParameters
+internal sealed class OnnxNodeParameters
 {
     /// <summary>The node name (often the module path of the exported model).</summary>
     public required string Name { get; init; }

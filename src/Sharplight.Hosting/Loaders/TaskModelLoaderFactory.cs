@@ -53,14 +53,14 @@ internal sealed class TaskModelLoaderFactory : IHostedModelLoaderFactory
                 Devices = [.. placement.Devices],
                 Fallback = placement.Fallback,
                 Experts = settings.Experts.Clone(),
-                DisabledFeatures = new HashSet<string>(settings.DisabledFeatures, StringComparer.Ordinal),
-                MatrixPrecision = settings.MatrixPrecision,
+                    MatrixPrecision = settings.MatrixPrecision,
                 Adapter = { PackageGraphs = settings.PackageGraphs },
                 ContextLength = settings.ContextLength,
                 MaxBatchTokens = settings.BatchTokens > 0 ? settings.BatchTokens : retrieval ? TextEmbeddingLoadDefaults.MaxBatchTokens : new TaskLoadOptions().MaxBatchTokens,
                 WeightStorage = retrieval ? WeightStorage.HalfOnGpu : WeightStorage.Stored,
                 Auxiliary = new Dictionary<string, string>(settings.Auxiliary, StringComparer.Ordinal),
             };
+            options.DisabledFeatures.UnionWith(settings.DisabledFeatures);
             context.Options.ConfigureLoad?.Invoke(settings, options);
             options.Log ??= HostedLoadWarnings.For(context);
             IReadOnlyList<IMemoryDomain> pools = [.. placement.Devices.Select(slot => new ComputeDeviceMemoryDomain(slot.Device))];

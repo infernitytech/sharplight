@@ -8,7 +8,7 @@ namespace Sharplight.Import.Gguf;
 /// <summary>
 /// llama.cpp's importance matrix files (<c>llama-imatrix</c> output, the <c>--imatrix</c> input of <c>llama-quantize</c>): the GGUF format
 /// (<c>&lt;tensor&gt;.in_sum2</c> / <c>&lt;tensor&gt;.counts</c> pairs) and the legacy <c>.dat</c> format. <see cref="Load"/> returns the
-/// values llama-quantize quantizes with (sums divided by the counts, per expert for stacked experts); <see cref="ToCanonical(IReadOnlyDictionary{string, float[]}, out IReadOnlyList{string}, string?)"/> renames
+/// values llama-quantize quantizes with (sums divided by the counts, per expert for stacked experts); <see cref="ToCanonical(IReadOnlyDictionary{string, float[]}, string?)"/> renames
 /// llama.cpp's tensor names (<c>blk.N.ffn_down.weight</c>) to the canonical names of a package (<c>layers.N.mlp.down.weight</c>), and
 /// <see cref="ToGgufName(string, string?)"/> back. <see cref="Save"/> writes collected statistics (<see cref="MatMulInputStatistics"/>) in the GGUF format.
 /// </summary>
@@ -92,7 +92,7 @@ public static partial class ImportanceMatrixFile
         => a.Columns == b.Columns && a.Counts.AsSpan().SequenceEqual(b.Counts) && a.SumSquares.AsSpan().SequenceEqual(b.SumSquares) && a.Sums.AsSpan().SequenceEqual(b.Sums);
 
     /// <summary>
-    /// The llama.cpp tensor name of a canonical weight name (the inverse of <see cref="ToCanonical(IReadOnlyDictionary{string, float[]}, out IReadOnlyList{string}, string?)"/>):
+    /// The llama.cpp tensor name of a canonical weight name (the inverse of <see cref="ToCanonical(IReadOnlyDictionary{string, float[]}, string?)"/>):
     /// <c>layers.N.mlp.down.weight</c> → <c>blk.N.ffn_down.weight</c>, <c>layers.N.ssm.in.weight</c> → <c>blk.N.ssm_in.weight</c>,
     /// <c>lm_head.weight</c> → <c>output.weight</c>; names with no llama.cpp counterpart are returned as they are. The recurrent and hybrid
     /// mixers' names come from <see cref="GgufLayerNames"/>; where llama.cpp names a canonical weight differently per architecture,
@@ -169,26 +169,25 @@ public static partial class ImportanceMatrixFile
     /// (they may already be canonical).
     /// </summary>
     /// <param name="values">The entries by llama.cpp tensor name (<see cref="Load"/>).</param>
-    /// <param name="unmapped">Receives the llama.cpp block tensor names with no canonical name.</param>
     /// <param name="sourceArchitecture">The GGUF architecture the importance matrix was made for, or null when unknown.</param>
-    public static IReadOnlyDictionary<string, float[]> ToCanonical(IReadOnlyDictionary<string, float[]> values, out IReadOnlyList<string> unmapped,
-        string? sourceArchitecture = null)
-        => ToCanonical(values, [], sourceArchitecture, null, out unmapped);
+    /// <returns>The renamed entries and the llama.cpp block tensor names with no canonical name.</returns>
+    public static ImportanceMatrixMapping ToCanonical(IReadOnlyDictionary<string, float[]> values, string? sourceArchitecture = null)
+        => ToCanonical(values, [], sourceArchitecture, null);
 
     /// <summary>
     /// The entries of <paramref name="values"/> under the package's weight names: an entry whose name is <see cref="ToGgufName(string, string?)"/>
     /// of one of <paramref name="weightNames"/> takes that weight's name (exact, also where one llama.cpp name stands for different canonical
     /// names in different layers, as <c>attn_q</c> in delta-attention hybrids); the others are renamed as by
-    /// <see cref="ToCanonical(IReadOnlyDictionary{string, float[]}, out IReadOnlyList{string}, string?)"/>. The entry of a tensor that the importer
+    /// <see cref="ToCanonical(IReadOnlyDictionary{string, float[]}, string?)"/>. The entry of a tensor that the importer
     /// splits (<c>blk.N.ssm_ba.weight</c>) is given to each of its parts that has none of its own (the parts read the same input).
     /// </summary>
     /// <param name="values">The entries by llama.cpp tensor name (<see cref="Load"/>).</param>
     /// <param name="weightNames">The package's weight names.</param>
     /// <param name="sourceArchitecture">The GGUF architecture the package came from (<c>general.source_architecture</c>), or null when unknown.</param>
     /// <param name="fusedTensors">The package's <see cref="Models.CanonicalKeys.SourceFusedTensors"/>, or null when it has none.</param>
-    /// <param name="unmapped">Receives the llama.cpp block tensor names with no canonical name.</param>
-    public static IReadOnlyDictionary<string, float[]> ToCanonical(IReadOnlyDictionary<string, float[]> values, IEnumerable<string> weightNames,
-        string? sourceArchitecture, IReadOnlyList<string>? fusedTensors, out IReadOnlyList<string> unmapped)
+    /// <returns>The renamed entries and the llama.cpp block tensor names with no canonical name.</returns>
+    public static ImportanceMatrixMapping ToCanonical(IReadOnlyDictionary<string, float[]> values, IEnumerable<string> weightNames,
+        string? sourceArchitecture, IReadOnlyList<string>? fusedTensors)
     {
         ArgumentNullException.ThrowIfNull(values);
         ArgumentNullException.ThrowIfNull(weightNames);
@@ -236,8 +235,7 @@ public static partial class ImportanceMatrixFile
             }
         }
 
-        unmapped = missing;
-        return result;
+        return new ImportanceMatrixMapping(result, missing);
     }
 
     private static string? Canonical(string name, string? sourceArchitecture)

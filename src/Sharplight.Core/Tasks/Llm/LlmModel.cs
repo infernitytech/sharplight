@@ -117,7 +117,6 @@ public sealed class LlmModel : IDisposable
             ContextLength = load.ContextLength > 0 ? load.ContextLength : Math.Min(8192, model.Definition.Property(WellKnown.ContextLength, 8192)),
             MaxBatchTokens = load.MaxBatchTokens,
             Adapter = load.Adapter,
-            DisabledFeatures = new HashSet<string>(load.DisabledFeatures, StringComparer.Ordinal),
             MatrixPrecision = load.MatrixPrecision,
             KvCacheType = load.KvCacheType,
             RecurrentStateType = load.RecurrentStateType,
@@ -133,6 +132,10 @@ public sealed class LlmModel : IDisposable
             Artifacts = model.Artifacts,
             Experts = load.Experts,
         };
+        if (!ReferenceEquals(options, load))
+        {
+            options.DisabledFeatures.UnionWith(load.DisabledFeatures);
+        }
         Model = model;
         _leaveOpen = leaveOpen;
         // The task model's token already holds its options' token: the view's compilations are cancelled with the task model's.

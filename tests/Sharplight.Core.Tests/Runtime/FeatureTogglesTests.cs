@@ -103,4 +103,47 @@ public sealed class FeatureTogglesTests
         FeatureToggles.Set(name, "1");
         Assert.Equal("1", FeatureToggles.Read(name));
     }
+
+    [Theory]
+    [InlineData("1", true)]
+    [InlineData("true", true)]
+    [InlineData(" ON ", true)]
+    [InlineData("yes", true)]
+    [InlineData("0", false)]
+    [InlineData("False", false)]
+    [InlineData("off", false)]
+    [InlineData("no", false)]
+    [InlineData("2", null)]
+    [InlineData("", null)]
+    public void OnOffTogglesParseTheSameSpellingsEverywhere(string value, bool? expected)
+    {
+        string name = UniqueName();
+        FeatureToggles.Set(name, value);
+        Assert.Equal(expected, FeatureToggles.ReadBool(name));
+        Assert.Equal(expected, FeatureToggles.ParseBool(value));
+    }
+
+    [Theory]
+    [InlineData("12", 12)]
+    [InlineData(" -3 ", -3)]
+    [InlineData("off", null)]
+    [InlineData("1.5", null)]
+    [InlineData("", null)]
+    public void IntegerTogglesIgnoreMalformedValues(string value, int? expected)
+    {
+        string name = UniqueName();
+        FeatureToggles.Set(name, value);
+        Assert.Equal(expected, FeatureToggles.ReadInt(name));
+    }
+
+    [Fact]
+    public void NumberTogglesUseTheInvariantCulture()
+    {
+        string name = UniqueName();
+        FeatureToggles.Set(name, "0.25");
+        Assert.Equal(0.25, FeatureToggles.ReadDouble(name));
+        string other = UniqueName();
+        FeatureToggles.Set(other, "NaN");
+        Assert.Null(FeatureToggles.ReadDouble(other));
+    }
 }

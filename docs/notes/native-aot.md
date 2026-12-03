@@ -27,7 +27,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   workload); android.yml builds the APK and runs its logcat self-test on the emulator (`tools/android-check/sample-app.sh`). bartowski's SmolLM2-135M-Instruct
   GGUF (the C API smoke model) is no chat model (repeats ChatML prompts, in llama.cpp too): chat samples use unsloth's file.
   Vulkan mobile (#710, docs/android.md "Vulkan mobile profiles"): `vulkan:android-*` known profiles (`VulkanMobileProfiles`), `AndroidProfileTests`
-  checks every kernel's SPIR-V against them without a device; no Slang on Android (#798): `KernelCompiler.IsAvailable` false → only stored kernels
+  checks every kernel's SPIR-V against them without a device; no Slang in the Android packages (#798; an NDK build of Slang is opt-in, #849: `tools/android-check/build-slang.sh`, API 28, `libslang-compiler.so` only,
+  `SLANG_BIONIC_DIR` for package.sh, same SPIR-V as the desktop by `slang-compare.sh`): `KernelCompiler.IsAvailable` false → only stored kernels
   run, others fail with `KernelCompilerUnavailableException` naming `--profile vulkan:android-*` (`SHARPLIGHT_KERNEL_COMPILER=off` emulates it;
   checked end to end on lavapipe, CLI and C API, #848: kernels depend on `--ctx` / `--slots`, so precompile with the load's sizes; repeated
   `precompile` runs merge their code-tier sets, so one package can hold several sizes, #857; the CLI tools print the
@@ -35,7 +36,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   and declare no `Float16` without the fp16 feature: `f16tof32` / `f32tof16` are fine (without fp16 `SlangCompiler.SpirvWithoutFloat16` rewrites them
   to `UnpackHalf2x16` / `PackHalf2x16`, `SpirvHalfConversions`, #746; the pack's rounding is the driver's, RADV truncates, so the rewrite
   rounds to nearest even with integer ops first, #980), `half` arithmetic, loads or vectors only behind `DeviceFeatures.Float16`. Driver bugs go into `VulkanDriverWorkarounds.All`, not into lowering vendor checks.
-  `AndroidProfileDeviceTests` (#748) runs them live on llvmpipe / RADV with mobile limits; Vulkan device settings `subgroup_size` / `max_shared_memory`
+  `AndroidProfileDeviceTests` (#748) runs them live on llvmpipe / RADV with mobile limits; Vulkan device options `DeviceOptions.SubgroupSize` / `MaxSharedMemoryBytes`
   pin another subgroup size of the driver's range / cap shared memory (diagnostics). llvmpipe at `LP_NATIVE_VECTOR_WIDTH=512` (subgroup 16) aborts in Mesa's `lp_build_pack` before Mesa 27 (fix 06cfd2aee, not in 26.3.1; #761); the test skips such drivers, `tools/android-check/build-lavapipe.sh` builds Mesa main's lavapipe without root.
 
 - NativeAOT (#628, docs/native-aot.md): every `src/` library is `IsAotCompatible`; IL2xxx / IL3xxx are build errors there (#657,

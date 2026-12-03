@@ -99,8 +99,8 @@ public class TaskLoadOptions
     /// </summary>
     public AdapterOptions Adapter { get; set; } = new();
 
-    /// <summary>Device features (<see cref="DeviceFeatures"/>) not to use when compiling.</summary>
-    public ISet<string> DisabledFeatures { get; set; } = new HashSet<string>(StringComparer.Ordinal);
+    /// <summary>Device features (<see cref="DeviceFeatures"/>) not to use when compiling (case-insensitive).</summary>
+    public ISet<string> DisabledFeatures { get; set; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// The one precision setting of the load (<see cref="CompileOptions.MatrixPrecision"/>): the default <see cref="Runtime.MatrixPrecision.Strict"/>
@@ -221,7 +221,7 @@ public class TaskLoadOptions
     /// </summary>
     internal HashSet<string> CompileDisabledFeatures()
     {
-        var features = new HashSet<string>(DisabledFeatures, StringComparer.Ordinal);
+        var features = new HashSet<string>(DisabledFeatures, StringComparer.OrdinalIgnoreCase);
         if (Llm.DiagnosticSwitches.Fp8BlockScaled == false)
         {
             features.Add(DeviceFeatures.BlockScaledFp8);

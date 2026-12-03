@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Sharplight.Import.HuggingFace;
 using Sharplight.Models;
 using Sharplight.Tensors;
+using Sharplight.Import.PyTorch;
 
 namespace Sharplight.Import.VoxCpm;
 
@@ -20,8 +21,17 @@ namespace Sharplight.Import.VoxCpm;
 /// (<c>VoxCpm2Adapter</c>).</para>
 /// <para>Register with <c>services.AddVoxCpmImporter()</c> so that the <see cref="ModelLoader"/> opens VoxCPM2 checkpoints, or call <see cref="Open"/>.</para>
 /// </remarks>
-public sealed class VoxCpmImporter : IModelImporter
+internal sealed class VoxCpmImporter : IModelImporter
 {
+    private readonly TorchCheckpointOptions? _torch;
+
+    /// <summary>Creates the importer.</summary>
+    /// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
+    public VoxCpmImporter(TorchCheckpointOptions? torch = null)
+    {
+        _torch = torch;
+    }
+
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "voxcpm2";
 
@@ -61,13 +71,10 @@ public sealed class VoxCpmImporter : IModelImporter
         }
     }
 
-    /// <inheritdoc/>
-    ModelSource IModelImporter.Open(string path) => Open(path);
-
     /// <summary>Opens a VoxCPM2 checkpoint directory.</summary>
     /// <param name="path">The directory.</param>
     /// <exception cref="InvalidDataException">The directory is not a VoxCPM2 checkpoint, or a tensor is missing.</exception>
-    public static ModelSource Open(string path)
+    public ModelSource Open(string path)
     {
         var owned = new List<IDisposable>();
         try
@@ -82,7 +89,7 @@ public sealed class VoxCpmImporter : IModelImporter
             var model = SafetensorsFile.Open(Path.Combine(path, "model.safetensors"));
             owned.Add(model);
             string vaeSafetensors = Path.Combine(path, "audiovae.safetensors");
-            var vae = File.Exists(vaeSafetensors) ? SafetensorsFile.Open(vaeSafetensors) : SafetensorsFile.OpenTorch(Path.Combine(path, "audiovae.pth"));
+            var vae = File.Exists(vaeSafetensors) ? SafetensorsFile.Open(vaeSafetensors) : SafetensorsFile.OpenTorch(Path.Combine(path, "audiovae.pth"), _torch);
             owned.Add(vae);
 
             var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);

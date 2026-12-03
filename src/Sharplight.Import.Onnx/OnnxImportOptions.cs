@@ -11,30 +11,30 @@ public sealed class OnnxImportOptions
     /// Use a negative value for the (symbolic) batch axis. Needed when the model has dynamic spatial dimensions. A 0 is a zero extent: the
     /// input is then an empty tensor known at import time (an empty KV cache, an empty set), which is not a graph input of the result.
     /// </summary>
-    public Dictionary<string, long[]> InputShapes { get; set; } = new(StringComparer.Ordinal);
+    public IDictionary<string, long[]> InputShapes { get; set; } = new Dictionary<string, long[]>(StringComparer.Ordinal);
 
     /// <summary>
     /// Graph inputs pinned to compile-time constants (flat values, shape from <see cref="InputShapes"/> or the declared dims), e.g.
     /// <c>["sr"] = [16000]</c> or an <c>orig_im_size</c> that determines output shapes. They are not runtime inputs of the compiled graph.
     /// </summary>
-    public Dictionary<string, double[]> ConstantInputs { get; set; } = new(StringComparer.Ordinal);
+    public IDictionary<string, double[]> ConstantInputs { get; set; } = new Dictionary<string, double[]>(StringComparer.Ordinal);
 
     /// <summary>
     /// Number of elements of sequence-typed graph inputs. Every element becomes a graph input of its own named
     /// <see cref="OnnxGraphAdapter.SequenceElementName"/>, whose shape <see cref="InputShapes"/> gives under that name (and which
     /// <see cref="ConstantInputs"/> can pin).
     /// </summary>
-    public Dictionary<string, int> SequenceInputLengths { get; set; } = new(StringComparer.Ordinal);
+    public IDictionary<string, int> SequenceInputLengths { get; set; } = new Dictionary<string, int>(StringComparer.Ordinal);
 
     /// <summary>Optional-typed graph inputs that are empty; every other optional input holds a value (a tensor or a sequence).</summary>
-    public HashSet<string> AbsentInputs { get; set; } = new(StringComparer.Ordinal);
+    public ISet<string> AbsentInputs { get; set; } = new HashSet<string>(StringComparer.Ordinal);
 
     /// <summary>
     /// Declared upper bounds of the values of integer graph inputs (all values in <c>[0, bound]</c>), e.g. <c>["text_lengths"] = 512</c>.
     /// They let a <c>Range</c> whose limit is computed from such an input get a bounded dynamic length; a value outside the
     /// declared range at run time yields a truncated result.
     /// </summary>
-    public Dictionary<string, long> InputValueBounds { get; set; } = new(StringComparer.Ordinal);
+    public IDictionary<string, long> InputValueBounds { get; set; } = new Dictionary<string, long>(StringComparer.Ordinal);
 
     /// <summary>Makes the outermost dimension of every input symbolic ("N") even if it is fixed in the file.</summary>
     public bool ForceSymbolicBatch { get; set; }
@@ -91,7 +91,7 @@ public sealed class OnnxImportOptions
     /// height and width are declared in the model (value_info or graph output shape) gets that size without an entry here. Without either,
     /// the output's shape is data dependent (see <see cref="MaxImagePixels"/>).
     /// </summary>
-    public Dictionary<string, long[]> ImageSizes { get; set; } = new(StringComparer.Ordinal);
+    public IDictionary<string, long[]> ImageSizes { get; set; } = new Dictionary<string, long[]>(StringComparer.Ordinal);
 
     /// <summary>
     /// Upper bound on the pixels (height · width) of an image decoded at run time by an <c>ImageDecoder</c> of unknown size (not in
@@ -100,4 +100,7 @@ public sealed class OnnxImportOptions
     /// binary elementwise ops with a scalar or per-channel (1-D) constant accept it.
     /// </summary>
     public long MaxImagePixels { get; set; } = 4_194_304;
+
+    /// <summary>The <see cref="InputShapes"/> entry of <paramref name="name"/>, or <see langword="null"/>.</summary>
+    internal long[]? InputShape(string name) => InputShapes.TryGetValue(name, out var shape) ? shape : null;
 }

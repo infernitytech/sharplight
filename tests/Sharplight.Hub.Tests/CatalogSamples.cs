@@ -1,4 +1,5 @@
 using Sharplight.Hub.Catalog;
+using Sharplight.Models;
 
 namespace Sharplight.Hub.Tests;
 
@@ -23,7 +24,7 @@ internal static class CatalogSamples
     {
         Id = id,
         Label = "Q8_0 GGUF",
-        Format = CatalogFormats.Gguf,
+        Format = ModelFormats.Gguf,
         Repository = "owner/Model-GGUF",
         Revision = revision,
         Primary = "Model-Q8_0.gguf",

@@ -113,7 +113,7 @@ internal static class MochiFolder
 
             return new ModelSource
             {
-                Format = "diffusers",
+                Format = ModelFormats.Diffusers,
                 Architecture = Architecture,
                 Metadata = metadata,
                 Weights = weights.Weights,

@@ -69,7 +69,6 @@ internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
             Devices = [.. placement.Devices],
             Fallback = placement.Fallback,
             Experts = settings.Experts.Clone(),
-            DisabledFeatures = new HashSet<string>(settings.DisabledFeatures, StringComparer.Ordinal),
             MatrixPrecision = settings.MatrixPrecision,
             Adapter = { PackageGraphs = settings.PackageGraphs },
             ContextLength = settings.ContextLength,
@@ -78,6 +77,7 @@ internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
             KvCacheType = settings.KvCacheType is { } type ? DataType.Get(type) : null,
             Auxiliary = auxiliary,
         };
+        load.DisabledFeatures.UnionWith(settings.DisabledFeatures);
         context.Options.ConfigureLoad?.Invoke(settings, load);
         load.Log ??= HostedLoadWarnings.For(context);
         return load;

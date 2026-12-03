@@ -1,5 +1,3 @@
-using Sharplight.Import.PyTorch;
-
 namespace Sharplight.Import.HuggingFace;
 
 /// <summary>
@@ -13,13 +11,7 @@ public sealed class HuggingFaceImportOptions
     /// <c>mtp.layer_count</c>. Disable to get exactly the trunk, e.g. to mirror a GGUF converted without MTP.
     /// Default: true.
     /// </summary>
-    public bool IncludeMtp { get; set; } = true;
-
-    /// <summary>
-    /// How <c>pytorch_model*.bin</c> shards are unpickled (allowed module prefixes, size limits). When the importer
-    /// comes from the container, this is the <see cref="TorchCheckpointOptions"/> configured with <c>services.AddPyTorchImporter(options => ...)</c>.
-    /// </summary>
-    public TorchCheckpointOptions PyTorch { get; set; } = new();
+    public bool IncludeMultiTokenPredictionLayers { get; set; } = true;
 
     /// <summary>The default options (shared; never modified).</summary>
     internal static HuggingFaceImportOptions Default { get; } = new();

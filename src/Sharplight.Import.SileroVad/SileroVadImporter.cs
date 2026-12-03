@@ -8,7 +8,7 @@ namespace Sharplight.Import.SileroVad;
 /// learned STFT basis, four convolution blocks, one LSTM cell and the decoder convolution) onto the canonical <see cref="ModelSource"/> of architecture <c>silero_vad</c>.
 /// </summary>
 /// <remarks>Register with <c>services.AddSileroVadImporter()</c> so that the <see cref="ModelLoader"/> opens Silero VAD files, or call <see cref="Open"/>.</remarks>
-public sealed class SileroVadImporter : IModelImporter
+internal sealed class SileroVadImporter : IModelImporter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "silero_vad";
@@ -59,13 +59,10 @@ public sealed class SileroVadImporter : IModelImporter
         }
     }
 
-    /// <inheritdoc/>
-    ModelSource IModelImporter.Open(string path) => Open(path);
-
     /// <summary>Opens a Silero VAD ONNX file.</summary>
     /// <param name="path">The file.</param>
     /// <exception cref="InvalidDataException">The file is not a Silero VAD export.</exception>
-    public static ModelSource Open(string path)
+    public ModelSource Open(string path)
     {
         var onnx = OnnxImporter.Open(path);
         try

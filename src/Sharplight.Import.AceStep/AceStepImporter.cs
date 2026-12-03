@@ -20,15 +20,24 @@ namespace Sharplight.Import.AceStep;
 /// the base and SFT variants need classifier-free guidance.</para>
 /// <para>Register with <c>services.AddAceStepImporter()</c> so that the <see cref="ModelLoader"/> opens the folders, or call <see cref="Open"/>.</para>
 /// </remarks>
-public sealed class AceStepImporter : IModelImporter
+internal sealed class AceStepImporter : IModelImporter
 {
+    private readonly TorchCheckpointOptions? _torch;
+
+    /// <summary>Creates the importer.</summary>
+    /// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
+    public AceStepImporter(TorchCheckpointOptions? torch = null)
+    {
+        _torch = torch;
+    }
+
     /// <summary>The canonical architecture id.</summary>
-    public const string Architecture = "acestep";
+    public const string Architecture = "ace-step";
 
     private const string VaeFile = "diffusion_pytorch_model.safetensors";
 
     /// <inheritdoc/>
-    public string Format => "acestep";
+    public string Format => "ace-step";
 
     /// <inheritdoc/>
     public int Priority => 100;
@@ -37,14 +46,11 @@ public sealed class AceStepImporter : IModelImporter
     public bool CanOpen(string path) => Directory.Exists(path) && FindTransformer(path) is not null && Directory.Exists(Path.Combine(path, "vae"))
         && FindTextEncoder(path) is not null;
 
-    /// <inheritdoc/>
-    ModelSource IModelImporter.Open(string path) => Open(path);
-
     /// <summary>Opens an ACE-Step 1.5 checkpoint folder.</summary>
     /// <param name="path">The folder with the diffusion transformer, <c>vae</c> and text encoder subfolders.</param>
     /// <exception cref="InvalidDataException">The folder is not an ACE-Step checkpoint.</exception>
     /// <exception cref="NotSupportedException">The transformer is not the distilled variant.</exception>
-    public static ModelSource Open(string path)
+    public ModelSource Open(string path)
     {
         string transformer = FindTransformer(path) ?? throw new InvalidDataException($"'{path}' has no ACE-Step diffusion transformer folder.");
         string textDir = FindTextEncoder(path) ?? throw new InvalidDataException($"'{path}' has no Qwen3 text encoder folder.");
@@ -79,13 +85,13 @@ public sealed class AceStepImporter : IModelImporter
             HfTokenizerTranslator.AddTo(metadata, textDir, textConfig);
 
             var attachments = new Dictionary<string, IWeightSource>(StringComparer.Ordinal);
-            int silenceFrames = AddSilence(Path.Combine(transformer, "silence_latent.pt"), attachments);
+            int silenceFrames = AddSilence(Path.Combine(transformer, "silence_latent.pt"), attachments, _torch);
             AddHyperParameters(config, textConfig, vaeConfig, silenceFrames, metadata);
             metadata[CanonicalKeys.Architecture] = Architecture;
             metadata[CanonicalKeys.Name] = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar)) + "/" + Path.GetFileName(transformer);
             return new ModelSource
             {
-                Format = "acestep",
+                Format = "ace-step",
                 Architecture = Architecture,
                 Metadata = metadata,
                 Weights = weights,
@@ -161,9 +167,11 @@ public sealed class AceStepImporter : IModelImporter
     }
 
     // silence_latent.pt is a bare tensor [1, 64, frames] stored as [frames, 64]: the attachment is that storage order (frame-major f32).
-    private static int AddSilence(string file, Dictionary<string, IWeightSource> attachments)
+    private static int AddSilence(string file, Dictionary<string, IWeightSource> attachments, TorchCheckpointOptions? torch)
     {
-        using var checkpoint = TorchCheckpointFile.Open(file, new TorchCheckpointOptions { AllowPermuted = true });
+        var options = TorchCheckpointOptions.CopyOf(torch);
+        options.AllowPermuted = true;
+        using var checkpoint = TorchCheckpointFile.Open(file, options);
         var entry = checkpoint.Tensors.Values.Single();
         if (entry.DType != TorchDType.Float32 || entry.Shape.Length != 3 || entry.Shape[0] != 1)
         {

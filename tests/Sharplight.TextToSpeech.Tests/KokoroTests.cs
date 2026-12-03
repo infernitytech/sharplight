@@ -19,7 +19,7 @@ public class KokoroTests
     {
         TtsModels.Require(Path.Combine(TtsModels.Kokoro, "config.json"), Path.Combine(TtsModels.Kokoro, "kokoro-v1_0.pth"));
         Assert.True(new KokoroImporter().CanOpen(TtsModels.Kokoro));
-        var source = KokoroImporter.Open(TtsModels.Kokoro);
+        var source = new KokoroImporter().Open(TtsModels.Kokoro);
         try
         {
             Verify(source);

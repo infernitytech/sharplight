@@ -25,7 +25,7 @@ public sealed partial class UltralyticsImporter : IModelImporter
     private const long MaxFileLength = 1L << 30;
 
     /// <inheritdoc/>
-    public string Format => "ultralytics-onnx";
+    public string Format => "ultralytics";
 
     /// <inheritdoc/>
     /// <remarks>Ranks above the generic ONNX importer, which also opens the file.</remarks>
@@ -57,13 +57,10 @@ public sealed partial class UltralyticsImporter : IModelImporter
         }
     }
 
-    /// <inheritdoc/>
-    ModelSource IModelImporter.Open(string path) => Open(path);
-
     /// <summary>Opens an Ultralytics ONNX export.</summary>
     /// <param name="path">The file.</param>
     /// <exception cref="InvalidDataException">The file is not an Ultralytics export.</exception>
-    public static ModelSource Open(string path)
+    public ModelSource Open(string path)
     {
         var onnx = OnnxImporter.Open(path);
         try
@@ -90,7 +87,7 @@ public sealed partial class UltralyticsImporter : IModelImporter
 
             return new ModelSource
             {
-                Format = "ultralytics-onnx",
+                Format = "ultralytics",
                 Architecture = Architecture,
                 Metadata = metadata,
                 Weights = onnx.Weights,

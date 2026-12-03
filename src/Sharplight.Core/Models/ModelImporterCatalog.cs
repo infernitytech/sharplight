@@ -38,6 +38,43 @@ public sealed class ModelImporterCatalog
         return importer is not null;
     }
 
+    /// <summary>
+    /// Inspects a model before opening it (<see cref="IModelImporter.Inspect"/>): a path goes to the importer that opens it (<see cref="TryFind"/>), an
+    /// architecture name to the importer of its <see cref="ModelInspectionSource.Format"/>, and files read before a download (or a path no importer
+    /// opens yet, e.g. a checkpoint folder whose weights are still downloading) to the importers in <see cref="TryFind"/> order until one recognizes them.
+    /// </summary>
+    /// <param name="source">What to inspect.</param>
+    /// <returns>The inspection, or <see langword="null"/> when no registered importer recognizes the source.</returns>
+    public ModelInspection? Inspect(ModelInspectionSource source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (source.Path is { } path && TryFind(path, out var opener))
+        {
+            return opener.Inspect(source);
+        }
+
+        var candidates = _importers.OrderByDescending(i => i.Priority).ThenBy(i => i.Format, StringComparer.Ordinal);
+        if (source.Format is { } format)
+        {
+            return candidates.FirstOrDefault(i => string.Equals(i.Format, ModelFormats.Normalize(format), StringComparison.OrdinalIgnoreCase))?.Inspect(source);
+        }
+
+        foreach (var importer in candidates)
+        {
+            if (importer.Inspect(source) is { } inspection)
+            {
+                return inspection;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Inspects the model file or folder at <paramref name="path"/> (<see cref="Inspect(ModelInspectionSource)"/>).</summary>
+    /// <param name="path">File or directory.</param>
+    /// <returns>The inspection, or <see langword="null"/> when no registered importer recognizes the path.</returns>
+    public ModelInspection? Inspect(string path) => Inspect(ModelInspectionSource.FromPath(path));
+
     /// <summary>Opens a model file or directory with the matching importer.</summary>
     /// <param name="path">File or directory to open.</param>
     /// <returns>The canonical source; the caller owns its resources (<see cref="ModelSource.OwnedResources"/>).</returns>
