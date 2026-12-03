@@ -61,7 +61,7 @@ internal static class PackageStructureReader
         }
 
         var attachments = sections.Where(s => s.Kind == PackageSectionKind.Attachment)
-            .Select(s => new PackageAttachmentInfo(s.Name, s.Offset, s.Length)).ToList();
+            .Select(s => new PackageAttachmentInfo(s.Name, s.Length) { Offset = s.Offset }).ToList();
 
         var artifactSets = new List<ArtifactSetInfo>();
         var unreadableSets = new List<UnreadableArtifactSetInfo>();

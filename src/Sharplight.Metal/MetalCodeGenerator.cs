@@ -95,9 +95,9 @@ internal sealed class MetalCodeGenerator
             MatMulInputStatistics = (device as MetalDevice)?.Options.MatMulInputStatistics,
         });
         kernels = [.. program.Launches.Concat(program.ResetLaunches).SelectMany(l => l.Variants).Select(v => v.Kernel).DistinctBy(k => k.CacheKey)];
-        if (DiagnosticSwitches.LoadTiming)
+        if (DiagnosticSwitches.TimingLog(options) is { } timingLog)
         {
-            Console.Error.WriteLine($"[load] lower segment {segment.Index}: {stopwatch.ElapsedMilliseconds} ms ({program.Launches.Count} launches, {program.Buffers.Count} buffers)");
+            timingLog($"[load] lower segment {segment.Index}: {stopwatch.ElapsedMilliseconds} ms ({program.Launches.Count} launches, {program.Buffers.Count} buffers)");
         }
 
         return program;

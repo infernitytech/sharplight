@@ -54,6 +54,9 @@ internal sealed class ChatModelInstance : LoadedModel, IChatModel
     /// <inheritdoc/>
     public override Runtime.ModelLoadStatistics? LoadStatistics => _model?.LoadStatistics;
 
+    /// <summary>The model's own voice the instance owns (<see cref="ModelServiceOptions.SpeechOutput"/>), or null.</summary>
+    internal IDisposable? Speech { get; init; }
+
     /// <summary>Disposes the engine (and with it the decoder) and the model when this instance owns them; only the first call does.</summary>
     public override void Dispose()
     {
@@ -62,6 +65,7 @@ internal sealed class ChatModelInstance : LoadedModel, IChatModel
             return;
         }
 
+        Speech?.Dispose();
         Engine.Dispose();   // stops the scheduler thread and disposes the decoder (device memory) and the image / audio prompts
         _model?.Dispose();
     }

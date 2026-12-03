@@ -3,10 +3,7 @@ namespace Sharplight.Studio.ViewModels.Inspector;
 /// <summary>Columns the weight list sorts by.</summary>
 internal enum WeightColumn
 {
-    /// <summary>File order (offset); the default.</summary>
-    Offset,
-
-    /// <summary>Name.</summary>
+    /// <summary>Name (the order of the weight index); the default.</summary>
     Name,
 
     /// <summary>Stored type.</summary>

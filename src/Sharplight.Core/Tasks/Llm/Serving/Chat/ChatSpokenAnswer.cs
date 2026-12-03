@@ -1,0 +1,153 @@
+using System.Runtime.CompilerServices;
+using System.Threading.Channels;
+using Sharplight.Audio;
+
+namespace Sharplight.Llm.Serving.Chat;
+
+/// <summary>
+/// One answer spoken in the chat model's own voice (<see cref="IChatSpeechOutput.BeginAnswerAsync"/>, #1058). Set it as <see cref="ChatRequest.Speech"/>: the
+/// prompt then asks for a spoken answer (MiniCPM-o's TTS template) and the engine keeps the answer tokens' hidden states; when the text is complete the model speaks
+/// it and <see cref="ReadAudioAsync"/> yields the audio in chunks as they are decoded. A failed or cancelled generation ends the audio without any.
+/// </summary>
+public sealed class ChatSpokenAnswer : IHiddenStateSink, IDisposable
+{
+    private readonly Func<int[], float[], CancellationToken, IAsyncEnumerable<AudioBuffer>> _speak;
+    private readonly Channel<AudioBuffer> _audio = Channel.CreateUnbounded<AudioBuffer>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+    private readonly CancellationTokenSource _stop = new();
+    private int[] _tokens = new int[64];
+    private float[] _hidden = [];
+    private int _width;
+    private int _count;
+    private int _completed;
+
+    /// <summary>Creates an answer.</summary>
+    /// <param name="voice">The voice it is spoken with.</param>
+    /// <param name="sampleRate">The audio's sample rate.</param>
+    /// <param name="templateContext">Chat-template variables of a prompt for a spoken answer (MiniCPM-o: <c>use_tts_template</c>).</param>
+    /// <param name="stopTokens">Tokens that end a spoken answer (MiniCPM-o: <c>&lt;|tts_eos|&gt;</c>), where the vocabulary has them.</param>
+    /// <param name="speak">Speaks the answer: its fed tokens and their hidden states [tokens, width] → audio chunks.</param>
+    internal ChatSpokenAnswer(string voice, int sampleRate, IReadOnlyDictionary<string, object?> templateContext, IReadOnlyList<string> stopTokens,
+        Func<int[], float[], CancellationToken, IAsyncEnumerable<AudioBuffer>> speak)
+    {
+        Voice = voice;
+        SampleRate = sampleRate;
+        TemplateContext = templateContext;
+        StopTokens = stopTokens;
+        _speak = speak;
+    }
+
+    /// <summary>The voice the answer is spoken with.</summary>
+    public string Voice { get; }
+
+    /// <summary>The sample rate of the audio.</summary>
+    public int SampleRate { get; }
+
+    /// <summary>Chat-template variables of the prompt.</summary>
+    internal IReadOnlyDictionary<string, object?> TemplateContext { get; }
+
+    /// <summary>Tokens that end the answer.</summary>
+    internal IReadOnlyList<string> StopTokens { get; }
+
+    /// <summary>The answer's generated tokens whose hidden states arrived so far (the text the model speaks).</summary>
+    internal ReadOnlySpan<int> Tokens => _tokens.AsSpan(0, _count);
+
+    /// <summary>
+    /// The spoken answer, mono, in chunks as the model decodes them; ends after the answer, or without audio when the generation failed or was cancelled.
+    /// Read it once.
+    /// </summary>
+    /// <param name="cancellationToken">Stops reading (and speaking).</param>
+    public async IAsyncEnumerable<AudioBuffer> ReadAudioAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        using var stop = cancellationToken.Register(() => _stop.Cancel());
+        await foreach (var chunk in _audio.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+        {
+            yield return chunk;
+        }
+    }
+
+    /// <summary>Stops speaking.</summary>
+    public void Dispose()
+    {
+        Interlocked.Exchange(ref _completed, 1);
+        _stop.Cancel();
+        _audio.Writer.TryComplete();
+    }
+
+    void IHiddenStateSink.Rows(int position, ReadOnlySpan<int> tokens, ReadOnlySpan<float> hidden)
+    {
+        if (tokens.Length == 0 || Volatile.Read(ref _completed) != 0)
+        {
+            return;
+        }
+
+        if (_width == 0)
+        {
+            _width = hidden.Length / tokens.Length;
+        }
+
+        int end = position + tokens.Length;
+        if (end > _tokens.Length)
+        {
+            Array.Resize(ref _tokens, Math.Max(end, 2 * _tokens.Length));
+        }
+
+        if ((long)end * _width > _hidden.Length)
+        {
+            Array.Resize(ref _hidden, (int)Math.Max((long)end * _width, 2L * _hidden.Length));
+        }
+
+        tokens.CopyTo(_tokens.AsSpan(position));
+        hidden[..(tokens.Length * _width)].CopyTo(_hidden.AsSpan(position * _width));
+        if (position > _count)
+        {
+            // A gap (never expected: rows come in order) would speak zeros; keep the contiguous prefix only.
+            return;
+        }
+
+        _count = Math.Max(_count, end);
+    }
+
+    void IHiddenStateSink.Complete(FinishReason reason, int fed, Exception? failure)
+    {
+        if (Interlocked.Exchange(ref _completed, 1) != 0)
+        {
+            return;
+        }
+
+        int count = Math.Clamp(fed, 0, _count);
+        if (reason is not (FinishReason.Stop or FinishReason.Length) || count == 0)
+        {
+            _audio.Writer.TryComplete(reason == FinishReason.Error ? failure : null);
+            return;
+        }
+
+        _count = count;
+        var tokens = _tokens[..count];
+        var hidden = _hidden[..(count * _width)];
+        _ = Task.Run(() => SpeakAsync(tokens, hidden), CancellationToken.None);
+    }
+
+    private async Task SpeakAsync(int[] tokens, float[] hidden)
+    {
+        try
+        {
+            await foreach (var chunk in _speak(tokens, hidden, _stop.Token).WithCancellation(_stop.Token).ConfigureAwait(false))
+            {
+                if (chunk.Samples.Length > 0)
+                {
+                    _audio.Writer.TryWrite(chunk);
+                }
+            }
+
+            _audio.Writer.TryComplete();
+        }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested)
+        {
+            _audio.Writer.TryComplete();
+        }
+        catch (Exception e)
+        {
+            _audio.Writer.TryComplete(e);
+        }
+    }
+}

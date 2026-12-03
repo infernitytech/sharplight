@@ -2,7 +2,6 @@ using System.Diagnostics;
 using Sharplight.Cpu;
 using Sharplight.Graph;
 using Sharplight.Import.Onnx;
-using Sharplight.Models;
 using Sharplight.Runtime;
 
 namespace Sharplight.AndroidSample;
@@ -28,8 +27,7 @@ internal sealed class DigitClassifier : IDisposable
     public DigitClassifier(CpuProvider cpu, DeviceInfo info, string path)
     {
         var watch = Stopwatch.StartNew();
-        graph = new ArchitectureCatalog([new OnnxGraphAdapter()])
-            .Build(new ModelSourceSet { Primary = OnnxImporter.Open(path, new OnnxImportOptions()) })
+        graph = OnnxGraphAdapter.Build(OnnxImporter.Open(path, new OnnxImportOptions()))
             .Graph(OnnxGraphAdapter.MainGraph);
         device = cpu.OpenDevice(info);
         compiled = CompiledModel.Compile(graph, new PlacementOptions

@@ -203,7 +203,7 @@ public static class SharplightServerExtensions
                     return;
                 }
 
-                await HttpJson.WriteAsync(http, anthropic ? AnthropicApi.ModelObject(info) : OpenAiApi.ModelObject(info));
+                await HttpJson.WriteAsync(http, anthropic ? AnthropicApi.ModelObject(info) : OpenAiApi.ModelObject(info, ctx.Host));
             });
         }
     }

@@ -16,3 +16,5 @@ The Sharplight C API package (`sharplight-c-<version>-<rid>` archives and the `S
     Sharplight repository; the NDK's libc++, Apache-2.0 with LLVM Exceptions, linked statically). Like the desktop
     `libslang-compiler` it contains SPIRV-Headers (https://github.com/KhronosGroup/SPIRV-Headers, MIT-style Khronos license), miniz
     (MIT), lz4 (BSD-2-Clause), fast_float (MIT / Apache-2.0) and cmark-gfm (BSD-2-Clause). No `slang-glslang`, as on the desktop.
+    The same file ships opt-in (#1114) as the release assets `sharplight-c-<version>-linux-bionic-<arch>-slang.tar.gz` and the NuGet
+    package `Sharplight.Native.KernelCompiler.Android`; the default Android packages stay the library alone.

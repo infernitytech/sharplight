@@ -462,10 +462,10 @@ the engine gains a kind, its card opens a page of its own, built from the shared
     dataflow drawing that pans, zooms and finds nodes, colored by op category; selecting a node shows its attributes, its inputs
     (type, shape, producer or weight), its outputs and its consumers. The **IR** view is the `--dump-graph` text with search,
     go-to-producer and consumers. The **nodes** view is a filterable table (`op:` filters by op). All three share the selection.
-  - *Weights*: name, type, shape, bits per element, size and offset, sortable and filterable, with totals per type.
+  - *Weights*: name, type, shape, bits per element and size, sortable and filterable, with totals per type.
   - *Artifacts*: the precompilation stages per provider (portable code per device profile, device code per device and driver),
     and every precompiled set with what it was built for (code target, features, limits, device name and identity, driver, kernel
-    ABI), its entries (key, content hash, size, offset) and where it sits in the file. *Check on this machine* (#686) opens each
+    ABI), its entries (key, content hash, size) and where its section sits in the file. *Check on this machine* (#686) opens each
     device of this machine that keeps precompiled code (the GPU providers) for a moment and compares the stored sets with it
     (`ArtifactCompatibility.Check`, nothing compiled): per device how many sets it uses and whether a load would compile kernels or
     device code (each target's outlook in the row's tooltip), per set *Used by …*, *Stale on …* (a warning badge; the selected set
@@ -476,7 +476,9 @@ the engine gains a kind, its card opens a page of its own, built from the shared
     and checks it once more. Precompile again to replace what was pruned.
   - *Metadata*: the definition's properties and metadata, filterable, with the full value of the selected entry.
   - *Sections*: the whole file in offset order (header, every section, the section table and unused gaps). Sections of a kind
-    this version does not know are listed raw with their size and offset; the other sections still open.
+    this version does not know are listed raw with their size and offset; the other sections still open. Studio reads the header and
+    section table itself (`Services/Inspection/PackageLayout.cs`, format in docs/model-format.md); the engine's `PackageInfo` has no
+    file offsets (#1131).
 
   Lists and the graph drawing are virtualized, so a graph with 100,000 nodes stays responsive.
 
@@ -698,6 +700,11 @@ What the page offers follows what the chosen model's client says it can do (`Spe
   script in one request with `SpeechSynthesisOptions.SpeakerVoices` (one `SpeechVoice` per speaker); CSM has no script input, so the page speaks the turns one after the other
   (the speaker's built-in voice, a 0.3 s pause between turns). The single *Voice* choice is hidden for these models.
 - *Diffusion steps* and *Guidance* appear for models with a diffusion head (VibeVoice; defaults 10 and 1.3) and go to `DiffusionSteps` and `GuidanceScale`.
+- *Kyutai TTS* (#1069) shows *Guidance* without diffusion steps (default 2, 1 turns it off). A model distilled for a few guidance values limits the slider to
+  them (`ISpeechSynthesizer.GuidanceScales`; tts-1.6b-en_fr: 1 to 4 in steps of 0.5); tts-0.75b-en-public's real guidance takes any value (1 to 5 in steps of 0.1).
+  tts-0.75b-en-public has no built-in voices: its voice is the *Reference recording* (a WAV file, or *Record a reference*; it continues up to 20 s of it) or a
+  saved voice made from it (*Save voice from the reference*). The saved voices listed are those of the cloner the model offers (`GetService(typeof(IVoiceCloner))`),
+  so tts-1.6b-en_fr, whose voice encoder is not released, lists none and speaks with its built-in voices.
 - *OmniVoice* shows a *Language* picker with its 600+ languages (`ISpeechSynthesizer.SupportedLanguages`) and a *Voice design* box (for example
   "female, young adult, british accent", sent as `Instructions`; a reference recording or a saved voice replaces it). Its licence notice is
   shown above the page (see *Licence notices*).

@@ -76,4 +76,27 @@ public class BoundaryCodecTests
 
     [Fact]
     public void RefusesAnUnknownPrecisionName() => Assert.Throws<ArgumentException>(() => RemoteSegmentOptions.ParseBoundaryPrecision("f8"));
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(" ")]
+    [InlineData("f8")]
+    public void AnUnsetOrUnknownOverrideNamesNoPrecision(string? name) => Assert.Null(RemoteSegmentOptions.TryParseBoundaryPrecision(name));
+
+    [Theory]
+    [InlineData(" bf16 ", BoundaryPrecision.BFloat16)]
+    [InlineData("half", BoundaryPrecision.Float16)]
+    [InlineData("float32", BoundaryPrecision.Float32)]
+    public void OverrideNamesParseAsPrecisionNames(string name, BoundaryPrecision expected)
+        => Assert.Equal(expected, RemoteSegmentOptions.TryParseBoundaryPrecision(name));
+
+    [Fact]
+    public void OptionDefaultsIgnoreTheEnvironment()
+    {
+        // #1118: the toggles are process overrides resolved by the provider / worker, never the options' initializers.
+        var remote = new RemoteSegmentOptions();
+        Assert.True(remote.PeerForwarding);
+        Assert.Equal(BoundaryPrecision.Float32, remote.BoundaryPrecision);
+        Assert.True(new Worker.SegmentWorkerOptions().ConcurrentSegments);
+    }
 }

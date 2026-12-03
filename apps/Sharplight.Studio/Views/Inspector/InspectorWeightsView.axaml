@@ -12,25 +12,23 @@
     <Border Grid.Row="1" Classes="table">
       <DockPanel>
         <Border DockPanel.Dock="Top" Classes="table-header">
-          <Grid ColumnDefinitions="*,90,170,64,90,130">
+          <Grid ColumnDefinitions="*,90,170,64,90">
             <Button Classes="sort" Content="{Binding NameHeader}" Command="{Binding SortByCommand}" CommandParameter="Name" />
             <Button Grid.Column="1" Classes="sort" Content="{Binding TypeHeader}" Command="{Binding SortByCommand}" CommandParameter="Type" />
             <Button Grid.Column="2" Classes="sort" Content="{Binding ShapeHeader}" Command="{Binding SortByCommand}" CommandParameter="Shape" />
             <Button Grid.Column="3" Classes="sort" Content="{Binding BitsHeader}" Command="{Binding SortByCommand}" CommandParameter="Bits" ToolTip.Tip="Stored bits per element" />
             <Button Grid.Column="4" Classes="sort" Content="{Binding SizeHeader}" Command="{Binding SortByCommand}" CommandParameter="Size" />
-            <Button Grid.Column="5" Classes="sort" Content="{Binding OffsetHeader}" Command="{Binding SortByCommand}" CommandParameter="Offset" />
           </Grid>
         </Border>
         <ListBox Classes="table" ItemsSource="{Binding Weights}" SelectedItem="{Binding SelectedWeight}">
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="ivm:WeightRow">
-              <Grid ColumnDefinitions="*,90,170,64,90,130">
+              <Grid ColumnDefinitions="*,90,170,64,90">
                 <TextBlock Classes="cell mono" Text="{Binding Name}" ToolTip.Tip="{Binding Name}" />
                 <TextBlock Grid.Column="1" Classes="cell mono" Text="{Binding Type}" Foreground="{DynamicResource AccentBrush}" />
                 <TextBlock Grid.Column="2" Classes="cell mono" Text="{Binding Shape}" />
                 <TextBlock Grid.Column="3" Classes="cell mono caption" Text="{Binding Bits}" />
                 <TextBlock Grid.Column="4" Classes="cell" Text="{Binding Size}" />
-                <TextBlock Grid.Column="5" Classes="cell mono caption" Text="{Binding OffsetText}" />
               </Grid>
             </DataTemplate>
           </ListBox.ItemTemplate>
@@ -69,7 +67,7 @@
           <StackPanel Spacing="6" DataContext="{Binding SelectedWeight}" x:DataType="ivm:WeightRow">
             <TextBlock Classes="section" Text="SELECTED WEIGHT" />
             <SelectableTextBlock Classes="mono" Text="{Binding Name}" TextWrapping="Wrap" />
-            <Grid ColumnDefinitions="110,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" Margin="0,4,0,0">
+            <Grid ColumnDefinitions="110,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" Margin="0,4,0,0">
               <TextBlock Classes="caption" Text="Stored type" />
               <SelectableTextBlock Grid.Column="1" Classes="mono" Text="{Binding Type}" />
               <TextBlock Grid.Row="1" Classes="caption" Text="Shape" />
@@ -80,8 +78,6 @@
               <SelectableTextBlock Grid.Row="3" Grid.Column="1" Text="{Binding Bits}" />
               <TextBlock Grid.Row="4" Classes="caption" Text="Size" />
               <SelectableTextBlock Grid.Row="4" Grid.Column="1" Text="{Binding Bytes, StringFormat='{}{0:N0} B'}" />
-              <TextBlock Grid.Row="5" Classes="caption" Text="Offset" />
-              <SelectableTextBlock Grid.Row="5" Grid.Column="1" Classes="mono" Text="{Binding OffsetText}" />
             </Grid>
           </StackPanel>
         </Border>

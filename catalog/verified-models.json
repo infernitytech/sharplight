@@ -15885,7 +15885,7 @@
         "date": "2026-11-26",
         "tests": []
       },
-      "notes": "Voice cloning: the voice of a reference recording (SpeechSynthesisOptions.ReferenceAudio), with its transcript (ReferenceText) as an in-context prompt, or the speaker embedding alone without one; a voice can be saved (IVoiceCloner, VoiceLibrary). No built-in speakers; 10 languages. Apache-2.0.",
+      "notes": "Voice cloning: the voice of a reference recording (\u0060SpeechVoice.FromRecording\u0060), with its transcript (the recording\u0027s text) as an in-context prompt, or the speaker embedding alone without one; a voice can be saved (IVoiceCloner, VoiceLibrary). No built-in speakers; 10 languages. Apache-2.0.",
       "doc": [
         {
           "section": "3",
@@ -16007,7 +16007,7 @@
         "date": "2026-11-26",
         "tests": []
       },
-      "notes": "Voice cloning: the voice of a reference recording (SpeechSynthesisOptions.ReferenceAudio), with its transcript (ReferenceText) as an in-context prompt, or the speaker embedding alone without one; a voice can be saved (IVoiceCloner, VoiceLibrary). No built-in speakers; 10 languages. Apache-2.0.",
+      "notes": "Voice cloning: the voice of a reference recording (\u0060SpeechVoice.FromRecording\u0060), with its transcript (the recording\u0027s text) as an in-context prompt, or the speaker embedding alone without one; a voice can be saved (IVoiceCloner, VoiceLibrary). No built-in speakers; 10 languages. Apache-2.0.",
       "doc": [
         {
           "section": "3",
@@ -16244,7 +16244,7 @@
         "date": "2026-11-19",
         "tests": []
       },
-      "notes": "Apache-2.0 weights and code; the DAC codec (descript/dac_44khz, MIT) is installed with it. English dialogue: write [S1] and [S2] for the speakers, non-verbal sounds in parentheses ((laughs), (coughs), (sighs)...); a voice is an audio prompt with its transcript (SpeechSynthesisOptions.ReferenceAudio and ReferenceText, or a saved voice from IVoiceCloner) and the text starts with its [S1]/[S2] tags. A request holds at most 1024 text bytes and about 35 s of audio.",
+      "notes": "Apache-2.0 weights and code; the DAC codec (descript/dac_44khz, MIT) is installed with it. English dialogue: write [S1] and [S2] for the speakers, non-verbal sounds in parentheses ((laughs), (coughs), (sighs)...); a voice is an audio prompt with its transcript (\u0060SpeechVoice.FromRecording(audio, text)\u0060, or a saved voice from IVoiceCloner) and the text starts with its [S1]/[S2] tags. A request holds at most 1024 text bytes and about 35 s of audio.",
       "doc": [
         {
           "section": "3",
@@ -16349,7 +16349,7 @@
           "VoxCpm2TinyModelTests"
         ]
       },
-      "notes": "Apache-2.0 (commercial use allowed). 30 languages, 48 kHz output. Voice design: SpeechSynthesisOptions.Instructions (Studio\u0027s Voice design box, the instructions field of /v1/audio/speech) is the voice description the model reads in parentheses before the text; voice cloning from a 16 kHz-resampled reference recording (ReferenceAudio or a saved voice from IVoiceCloner), with its transcript (ReferenceText) also as a continuation prompt (the package\u0027s \u0022ultimate cloning\u0022); streaming in 320 ms buffers.",
+      "notes": "Apache-2.0 (commercial use allowed). 30 languages, 48 kHz output. Voice design: SpeechSynthesisOptions.Instructions (Studio\u0027s Voice design box, the instructions field of /v1/audio/speech) is the voice description the model reads in parentheses before the text; voice cloning from a 16 kHz-resampled reference recording (\u0060SpeechVoice.FromRecording\u0060 or a saved voice from IVoiceCloner), with its transcript also as a continuation prompt (the package\u0027s \u0022ultimate cloning\u0022); streaming in 320 ms buffers.",
       "doc": [
         {
           "section": "3",
@@ -16597,6 +16597,84 @@
           "cells": {
             "repositories": "kyutai/pocket-tts-without-voice-cloning",
             "formats": "safetensors folder, \u0060.slm\u0060"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kyutai-tts-0.75b-en-public",
+      "name": "Kyutai TTS 0.75B (English, public)",
+      "kind": "speech-synthesis",
+      "family": "Kyutai TTS",
+      "architecture": "moshi",
+      "level": "verified",
+      "license": "cc-by-4.0",
+      "gated": false,
+      "publisher": {
+        "name": "Kyutai",
+        "countryOfOrigin": "FR",
+        "url": "https://kyutai.org"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 2639041012,
+          "companions": [],
+          "repository": "kyutai/tts-0.75b-en-public",
+          "revision": "816a8498066d454249a08d10ed614bda5276be0e",
+          "include": [
+            "config.json",
+            "dsm_tts_d6ef30c7@1000.safetensors",
+            "tokenizer-e351c8d8-checkpoint125.safetensors",
+            "tokenizer_spm_8k_en_fr_audio.model"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1549,
+              "gitOid": "4c22d6682d77215de37139c3efbf934bdbcad061"
+            },
+            {
+              "path": "dsm_tts_d6ef30c7@1000.safetensors",
+              "size": 1560040168,
+              "sha256": "ee4342f0fd9bd244a1d540993beadaf02dcb8116b376fa91b28f4b2568f3f571"
+            },
+            {
+              "path": "tokenizer-e351c8d8-checkpoint125.safetensors",
+              "size": 384644900,
+              "sha256": "09b782f0629851a271227fb9d36db65c041790365f11bbe5d3d59369cf863f50"
+            },
+            {
+              "path": "tokenizer_spm_8k_en_fr_audio.model",
+              "size": 120378,
+              "sha256": "cd87dd5d17169151782ac700280ec057e5d658a9afbe238a048ea5ff318cce69"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "moshi package 0.2.13 (CPU, f32, seed 0, cfg 2)",
+        "summary": "with whisper.cpp\u0027s jfk.wav as the audio-prefix voice, teacher forced over 206 steps: prefix codes 0 of 2176 differ; the input tokens of both CFG branches, depformer inputs, frames, end step and transcript identical; text logits relative RMS 7.8e-5 (conditioned) / 3.1e-5 (null branch), temporal output 2.9e-4 / 1.7e-4, guided depformer logits 2.3e-4; Mimi decode of the frames vs the package\u0027s streamed audio 2.2e-2 (windowed decoder with 128 frames of context); tiny random model in the release\u0027s layout within 1.1e-3, its Mimi decode 2.3e-6; voice by path = by recording, saved voice = recording, .slm round trip identical",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "No built-in voices: the voice is an audio prefix, a recording (SpeechSynthesisOptions.ReferenceAudio, a WAV path in Voice) Mimi-encoded as the start of the audio stream that the model continues (at most 20 s), or a saved voice (IVoiceCloner, VoiceLibrary); without one the model speaks in a voice of its own. Real classifier-free guidance (GuidanceScale, default 2, 1 = off). English only. The distilled kyutai/tts-1.6b-en_fr (voice embeddings, English and French) is not yet verified.",
+      "doc": [
+        {
+          "section": "3",
+          "cells": {
+            "repositories": "kyutai/tts-0.75b-en-public",
+            "formats": "safetensors folder (moshi package layout), \u0060.slm\u0060"
           }
         }
       ]
@@ -16991,7 +17069,7 @@
         "date": "2026-11-16",
         "tests": []
       },
-      "notes": "built-in voice \u0060default\u0060, or the voice of a recording (\u0060SpeechSynthesisOptions.ReferenceAudio\u0060; voice encoder within 1.2e-6, S3 prompt and flow tokens identical, CAM\u002B\u002B x-vector within 8e-6 vs the package); streams in chunks of speech tokens cross-faded while T3 generates; a voice can be saved (\u0060IVoiceCloner\u0060, \u0060VoiceLibrary\u0060); numbers, dates and currency spelled; multilingual and Turbo variants not run",
+      "notes": "built-in voice \u0060default\u0060, or the voice of a recording (\u0060SpeechVoice.FromRecording\u0060; voice encoder within 1.2e-6, S3 prompt and flow tokens identical, CAM\u002B\u002B x-vector within 8e-6 vs the package); streams in chunks of speech tokens cross-faded while T3 generates; a voice can be saved (\u0060IVoiceCloner\u0060, \u0060VoiceLibrary\u0060); numbers, dates and currency spelled; multilingual and Turbo variants not run",
       "doc": [
         {
           "section": "3",
@@ -17088,7 +17166,7 @@
         "date": "2026-11-16",
         "tests": []
       },
-      "notes": "speaks with the voice of a reference recording (\u0060SpeechSynthesisOptions.ReferenceAudio\u0060 and \u0060ReferenceText\u0060); no Chinese pinyin conversion, no automatic transcription of the reference",
+      "notes": "speaks with the voice of a reference recording (\u0060SpeechVoice.FromRecording(audio, text)\u0060); no Chinese pinyin conversion, no automatic transcription of the reference",
       "licenseNotice": "CC BY-NC 4.0: the F5-TTS weights are for non-commercial use only.",
       "doc": [
         {
@@ -17192,7 +17270,7 @@
         "date": "2026-11-16",
         "tests": []
       },
-      "notes": "the 58 built-in speakers or the voice of a recording (\u0060SpeechSynthesisOptions.ReferenceAudio\u0060; style latents within 3.7e-6, speaker embedding within 2.8e-6 vs coqui-tts); streams within a sentence (first audio after 12 codes); a voice can be saved (\u0060IVoiceCloner\u0060, \u0060VoiceLibrary\u0060); English text cleaning, plus numbers, dates and currency spelled for the request\u0027s language (EN, DE, FR, ES, IT, PT, ZH, JA)",
+      "notes": "the 58 built-in speakers or the voice of a recording (\u0060SpeechVoice.FromRecording\u0060; style latents within 3.7e-6, speaker embedding within 2.8e-6 vs coqui-tts); streams within a sentence (first audio after 12 codes); a voice can be saved (\u0060IVoiceCloner\u0060, \u0060VoiceLibrary\u0060); English text cleaning, plus numbers, dates and currency spelled for the request\u0027s language (EN, DE, FR, ES, IT, PT, ZH, JA)",
       "licenseNotice": "Coqui Public Model License (CPML): non-commercial use only. Coqui has shut down, so there is no commercial licence to buy. Read the licence before you use the model.",
       "doc": [
         {
@@ -17334,7 +17412,7 @@
           "CosyVoiceTests"
         ]
       },
-      "notes": "the voice of a recording (\u0060SpeechSynthesisOptions.ReferenceAudio\u0060, with \u0060ReferenceText\u0060 for zero-shot, \u0060Instructions\u0060 for instruct); no built-in voices in the release; streams chunks of about a second while the language model generates (chunk-causal flow, as \u0060stream=True\u0060 of the reference); a voice can be saved (\u0060IVoiceCloner\u0060, \u0060VoiceLibrary\u0060); numbers, dates and currency are spelled for the request\u0027s language (EN, DE, FR, ES, IT, PT, ZH, JA)",
+      "notes": "the voice of a recording (\u0060SpeechVoice.FromRecording\u0060, with the recording\u0027s text for zero-shot, \u0060Instructions\u0060 for instruct); no built-in voices in the release; streams chunks of about a second while the language model generates (chunk-causal flow, as \u0060stream=True\u0060 of the reference); a voice can be saved (\u0060IVoiceCloner\u0060, \u0060VoiceLibrary\u0060); numbers, dates and currency are spelled for the request\u0027s language (EN, DE, FR, ES, IT, PT, ZH, JA)",
       "doc": [
         {
           "section": "3",
@@ -36023,9 +36101,9 @@
         {
           "section": "1.3",
           "cells": {
-            "repositories": "zai-org/GLM-OCR",
-            "formats": "safetensors",
-            "verification": "greedy text and the formula and table tasks identical to transformers (CPU, Vulkan, .slm), ITextRecognizer",
+            "repositories": "zai-org/GLM-OCR; ggml-org/GLM-OCR-GGUF",
+            "formats": "safetensors, GGUF",
+            "verification": "greedy text and the formula and table tasks identical to transformers (CPU, Vulkan, .slm), ITextRecognizer; the Q8_0 GGUF pair gives the same greedy text (CPU, #969)",
             "notes": "OCR prompts \u0022Text Recognition:\u0022, \u0022Formula Recognition:\u0022, \u0022Table Recognition:\u0022; no multi-token prediction"
           }
         }
@@ -37697,7 +37775,7 @@
         "date": "2026-11-18",
         "tests": []
       },
-      "notes": "LICENSE TERMS, read before use: the weights are CC-BY-NC (non-commercial use only, a constraint of the training data); the bundled audio tokenizer (audio_tokenizer/) is under the Boson Higgs Audio 2 Community License (based on the Meta Llama 3 license: attribution required, and a request for an expanded license from Boson AI above 100,000 annual active users; its text is installed with the model); the code is Apache-2.0. Speaks in 600\u002B languages with the voice of a recording and its transcript (\u0060SpeechSynthesisOptions.ReferenceAudio\u0060, \u0060ReferenceText\u0060), a designed voice (\u0060SpeechSynthesisOptions.Instructions\u0060: gender, age, pitch, whisper, accent or Chinese dialect) or one the model chooses; no built-in speakers; no automatic transcription of the reference; a voice can be saved (\u0060IVoiceCloner\u0060, \u0060VoiceLibrary\u0060).",
+      "notes": "LICENSE TERMS, read before use: the weights are CC-BY-NC (non-commercial use only, a constraint of the training data); the bundled audio tokenizer (audio_tokenizer/) is under the Boson Higgs Audio 2 Community License (based on the Meta Llama 3 license: attribution required, and a request for an expanded license from Boson AI above 100,000 annual active users; its text is installed with the model); the code is Apache-2.0. Speaks in 600\u002B languages with the voice of a recording and its transcript (\u0060SpeechVoice.FromRecording(audio, text)\u0060), a designed voice (\u0060SpeechSynthesisOptions.Instructions\u0060: gender, age, pitch, whisper, accent or Chinese dialect) or one the model chooses; no built-in speakers; no automatic transcription of the reference; a voice can be saved (\u0060IVoiceCloner\u0060, \u0060VoiceLibrary\u0060).",
       "licenseNotice": "The OmniVoice weights are CC-BY-NC (non-commercial use only, a constraint of its training data). The bundled audio tokenizer is under the Boson Higgs Audio 2 Community License (attribution; ask Boson AI for a licence above 100,000 annual active users). The code is Apache-2.0.",
       "doc": [
         {
@@ -38638,7 +38716,7 @@
         "date": "2026-11-19",
         "tests": []
       },
-      "notes": "Text to 44.1 kHz stereo music up to 120 s, \u0060IAudioGenerator\u0060: prompt, negative prompt, duration, steps (default 50), guidance (default 7, adaptive projected guidance), seed. The latent length follows the duration (plus 6 s of headroom); the SAME decoder adds its own small random dither unless \u0060DecoderNoise\u0060 is 0. Not covered: inpainting and audio-to-audio (the SAME encoder is not imported), LoRA (svd_bases.pt is not installed).",
+      "notes": "Text to 44.1 kHz stereo music up to 120 s, \u0060IAudioGenerator\u0060: prompt, negative prompt, duration, steps (default 50), guidance (default 7, adaptive projected guidance), seed. The latent length follows the duration (plus 6 s of headroom); the SAME decoder adds its own small random dither (the parity tests decode without it). Not covered: inpainting and audio-to-audio (the SAME encoder is not imported), LoRA (svd_bases.pt is not installed).",
       "licenseNotice": "Stability AI Community License: free for research, non-commercial and commercial use while your annual revenue is below 1 million US dollars (commercial users register with Stability AI); above that you need an enterprise licence. Sharing the model or its outputs in a product requires the \u0022Powered by Stability AI\u0022 attribution. The bundled T5Gemma text encoder is subject to the Gemma Terms of Use.",
       "doc": [
         {
@@ -38773,7 +38851,7 @@
         "date": "2026-11-19",
         "tests": []
       },
-      "notes": "Text to 44.1 kHz stereo sound effects up to 120 s, \u0060IAudioGenerator\u0060: prompt, negative prompt, duration, steps (default 50), guidance (default 7, adaptive projected guidance), seed. The latent length follows the duration (plus 6 s of headroom); the SAME decoder adds its own small random dither unless \u0060DecoderNoise\u0060 is 0. Not covered: inpainting and audio-to-audio (the SAME encoder is not imported), LoRA (svd_bases.pt is not installed).",
+      "notes": "Text to 44.1 kHz stereo sound effects up to 120 s, \u0060IAudioGenerator\u0060: prompt, negative prompt, duration, steps (default 50), guidance (default 7, adaptive projected guidance), seed. The latent length follows the duration (plus 6 s of headroom); the SAME decoder adds its own small random dither (the parity tests decode without it). Not covered: inpainting and audio-to-audio (the SAME encoder is not imported), LoRA (svd_bases.pt is not installed).",
       "licenseNotice": "Stability AI Community License: free for research, non-commercial and commercial use while your annual revenue is below 1 million US dollars (commercial users register with Stability AI); above that you need an enterprise licence. Sharing the model or its outputs in a product requires the \u0022Powered by Stability AI\u0022 attribution. The bundled T5Gemma text encoder is subject to the Gemma Terms of Use.",
       "doc": [
         {
@@ -38908,7 +38986,7 @@
         "date": "2026-11-19",
         "tests": []
       },
-      "notes": "Text to 44.1 kHz stereo music and sound effects up to 380 s, \u0060IAudioGenerator\u0060: prompt, negative prompt, duration, steps (default 50), guidance (default 7, adaptive projected guidance), seed. About 11 GB of device memory in f32 (the checkpoint is f32). The latent length follows the duration (plus 6 s of headroom); the SAME-L decoder adds its own small random dither unless \u0060DecoderNoise\u0060 is 0. Not covered: inpainting and audio-to-audio (the SAME encoder is not imported), LoRA (svd_bases.pt is not installed).",
+      "notes": "Text to 44.1 kHz stereo music and sound effects up to 380 s, \u0060IAudioGenerator\u0060: prompt, negative prompt, duration, steps (default 50), guidance (default 7, adaptive projected guidance), seed. About 11 GB of device memory in f32 (the checkpoint is f32). The latent length follows the duration (plus 6 s of headroom); the SAME-L decoder adds its own small random dither (the parity tests decode without it). Not covered: inpainting and audio-to-audio (the SAME encoder is not imported), LoRA (svd_bases.pt is not installed).",
       "licenseNotice": "Stability AI Community License: free for research, non-commercial and commercial use while your annual revenue is below 1 million US dollars (commercial users register with Stability AI); above that you need an enterprise licence. Sharing the model or its outputs in a product requires the \u0022Powered by Stability AI\u0022 attribution. The bundled T5Gemma text encoder is subject to the Gemma Terms of Use.",
       "doc": [
         {

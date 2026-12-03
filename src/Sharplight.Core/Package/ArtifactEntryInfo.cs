@@ -6,5 +6,5 @@ namespace Sharplight.Package;
 public sealed record ArtifactEntryInfo(string Key, long Size)
 {
     /// <summary>Absolute file offset of the entry bytes.</summary>
-    public long Offset { get; init; }
+    internal long Offset { get; init; }
 }

@@ -35,4 +35,9 @@ public sealed record ChatRequest : GenerationRequestBase
     /// <see cref="Reasoning"/>, which overrides it.
     /// </summary>
     public IReadOnlyDictionary<string, object?>? TemplateContext { get; init; }
+    /// <summary>
+    /// Speak the answer in the model's own voice (#1058): an answer from the service's <see cref="ModelServiceOptions.SpeechOutput"/>
+    /// (<see cref="IChatSpeechOutput.BeginAnswerAsync"/>), whose <see cref="ChatSpokenAnswer.ReadAudioAsync"/> yields the audio. Needs <see cref="N"/> = 1.
+    /// </summary>
+    public ChatSpokenAnswer? Speech { get; init; }
 }

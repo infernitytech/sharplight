@@ -37,20 +37,28 @@ internal static class DiagnosticSwitches
     /// <c>SHARPLIGHT_CUDA_PDL_SHARED_FLOOR=bytes</c>: the shared memory per multiprocessor a dependent may always need, whatever the previous
     /// kernel's share (see CudaSegment's dependent rule), or null for the default (twice the driver's reservation per block).
     /// </summary>
-    public static long? DependentSharedFloor { get; } = Read("SHARPLIGHT_CUDA_PDL_SHARED_FLOOR") is { } f ? long.Parse(f, System.Globalization.CultureInfo.InvariantCulture) : null;
+    public static long? DependentSharedFloor { get; } = ReadLong("SHARPLIGHT_CUDA_PDL_SHARED_FLOOR");
 
-    public static long? MaxSharedMemory { get; } = Read("SHARPLIGHT_CUDA_MAX_SHARED") is { } v ? long.Parse(v, System.Globalization.CultureInfo.InvariantCulture) : null;
+    public static long? MaxSharedMemory { get; } = ReadLong("SHARPLIGHT_CUDA_MAX_SHARED");
 
     /// <summary><c>SHARPLIGHT_CUDA_CONCURRENT</c> (default on).</summary>
-    public static bool ConcurrentLaunches { get; } = Read("SHARPLIGHT_CUDA_CONCURRENT") != "0";
+    public static bool ConcurrentLaunches { get; } = ReadBool("SHARPLIGHT_CUDA_CONCURRENT") is not false;
 
     /// <summary><c>SHARPLIGHT_CUDA_GRAPH_EDGES</c> (default on): captured graphs order launches by their conflicts, not by barrier batches.</summary>
-    public static bool GraphEdges { get; } = Read("SHARPLIGHT_CUDA_GRAPH_EDGES") != "0";
+    public static bool GraphEdges { get; } = ReadBool("SHARPLIGHT_CUDA_GRAPH_EDGES") is not false;
 
     /// <summary><c>SHARPLIGHT_CUDA_SYNC=1</c>.</summary>
     public static bool SyncEachLaunch { get; } = IsSet("SHARPLIGHT_CUDA_SYNC");
 
     public static bool LoadTiming { get; } = FeatureToggles.ReadBool("SHARPLIGHT_LOAD_TIMING") == true;
+
+    /// <summary>
+    /// Where a compilation's [load] / [stream] lines go (#1105): the load's <see cref="CompileOptions.TimingLog"/> when it asks for them
+    /// (<see cref="Sharplight.Tasks.TaskLoadOptions.LoadTiming"/>), otherwise standard error with <c>SHARPLIGHT_LOAD_TIMING</c>, otherwise null.
+    /// </summary>
+    internal static Action<string>? TimingLog(CompileOptions? options) => options?.TimingLog ?? (LoadTiming ? StandardError : null);
+
+    private static readonly Action<string> StandardError = line => Console.Error.WriteLine(line);
 
     /// <summary>
     /// <c>SHARPLIGHT_CUDA_NVRTC_SASS</c>: which kernels NVRTC also compiles to machine code (see NvrtcTranslator.CompilesSass): unset, the
@@ -60,6 +68,8 @@ internal static class DiagnosticSwitches
     public static string? NvrtcSass { get; } = Read("SHARPLIGHT_CUDA_NVRTC_SASS");
 
     private static string? Read(string name) => FeatureToggles.Read(name) is { Length: > 0 } value ? value : null;
+    private static bool? ReadBool(string name) => FeatureToggles.ReadBool(name);
+    private static long? ReadLong(string name) => FeatureToggles.ReadLong(name);
 
-    private static bool IsSet(string name) => Read(name) == "1";
+    private static bool IsSet(string name) => ReadBool(name) is true;
 }

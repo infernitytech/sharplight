@@ -27006,8 +27006,20 @@ on = the default choice, from 1024 rows as on CUDA):
 | 4096 | 34.25 → 32.27 | -5.8 % | 36.8 → 35.0 |
 | 8192 | 72.93 → 68.77 | -5.7 % | 77.1 → 72.7 |
 
-The two extra launches and barriers per layer eat the gain of short runs, so on Vulkan the form starts at 2048 rows (`SsdSegmentMinRows`). CUDA keeps
-1024: §224 measured kernel minima there, not unprofiled passes, at that length on the RTX 4090 (follow-up #563). tiny T = 8192 is unchanged (307.8-308.1 ms; 32 × 4 in two forced: 308.6).
+The two extra launches and barriers per layer eat the gain of short runs, so on Vulkan the form starts at 2048 rows (`SsdSegmentMinRows`).
+
+**Unprofiled on CUDA** (#563, 2026-12-03; RTX 4090, driver 610.57; `bench/results/s563/`: `plain.sh` with `--provider cuda` and
+`SHARPLIGHT_BENCH_PREFILL_REPEATS=100`, `prefill-gpu-ms.patch` taking the GPU time from every profiled segment, CudaSegment included; three rounds in
+rotated order, `plain.txt`). §224 had set CUDA's minimum to 1024 rows from kernel minima only:
+
+| T | GPU ms off → on (median, three rounds) | | wall ms off → on |
+|---|---|---|---|
+| 1024 | 8.657 → 8.878 | +2.6 % | 9.1 → 9.0 |
+| 1536 | 12.817 → 12.825 | ±0 % | 13.2 → 13.1 |
+| 2048 | 16.384 → 16.020 | -2.2 % | 16.9 → 16.8 |
+
+The spread between rounds is below 0.05 ms in every arm (wall times are host noise at this length). As on Vulkan the form loses at 1024 rows and ties at 1536, so
+CUDA now starts it at 2048 rows too (a forced `SHARPLIGHT_SSD_SEGMENTS=n` still applies from 1024). tiny T = 8192 is unchanged (307.8-308.1 ms; 32 × 4 in two forced: 308.6).
 Four segments of 32 × 4 are 0.6-2.3 % faster than the chosen 2 × 32 × 8 (350m, forced, one round: 17.77 / 31.76 / 68.35 ms at T = 2048 / 4096 / 8192).
 The model rates the two equal (0.525), so no constant was fitted to one GPU and one model.
 

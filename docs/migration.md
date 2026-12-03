@@ -32,6 +32,8 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
 
 ### Changed behavior and defaults
 
+- **Image API request size** (#1151): `ImageApiOptions.MaxRequestBodyBytes` defaults to 32 MB (was 1 MB), since `/v1/images/generations` and
+  the new `/v1/images/edits` take input images (image, mask, reference and control images); `MaxInputPixels` (4096 × 4096) bounds each image.
 - **Version 1 kernel sets are no longer read** (#1094): the KSET sections of version 1 packages held only recompilable kernels. They are now
   skipped like an unknown section kind (inspection lists them as kind `4`), never used by loads, and dropped from the section table by
   the next rewrite (appending artifact sets, stripping, compacting). Weights, graphs and metadata of version 1 packages stay readable;
@@ -108,6 +110,13 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
   `new PlacementOptions { ... }.SegmentReserveBytes` null whatever `SHARPLIGHT_MATRIX_PRECISION` / `SHARPLIGHT_SEGMENT_RESERVE_MIB` say;
   `CompiledModel.Compile` applies those toggles (and `SHARPLIGHT_SPLIT_EXPERTS`) over the options instead, so loads behave as before.
   Code that compiles segments on a device directly no longer picks the toggles up.
+- **Distributed options read no environment in their initializers either** (#1118): `new RemoteSegmentOptions().PeerForwarding` is `true`
+  and `.BoundaryPrecision` `Float32`, `new SegmentWorkerOptions().ConcurrentSegments` `true`, whatever `SHARPLIGHT_REMOTE_FORWARDING` /
+  `SHARPLIGHT_REMOTE_BOUNDARY` / `SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS` say. The remote provider applies the first two over its options when it
+  forwards and compiles segments, the segment worker the third when it is created, so deployments behave as before. The toggles now override in
+  both directions (`SHARPLIGHT_REMOTE_FORWARDING=1` turns forwarding on over `PeerForwarding = false`), parse on / off as every other toggle
+  (`1` / `true` / `on` / `yes`, `0` / `false` / `off` / `no`), and an unknown `SHARPLIGHT_REMOTE_BOUNDARY` value is ignored instead of
+  failing the options' construction.
 - **The load's cancellation token is the model's lifetime token** (#1081): with `TaskLoadOptions.CancellationToken` gone, the token passed
   to `TaskModel.Load` / `LlmModel.Load` also cancels every later compilation of the model (`TaskModel.CancellationToken`), as the options'
   token did. Pass a token you cancel only to abandon the model.
@@ -735,7 +744,10 @@ cancellation, `ModelPackage.Inspect`, version 1 kernel sets retired)
 | `CodeSetSummary` (also the type of `DevicePrecompileResult.Portable` / `DeviceCode` and its constructor) | `ArtifactSetSummary` | source / binary |
 | `ModelPackage.AddArtifacts`, `Strip`, `RemoveArtifactSets`, `Compact` | `packages.AddArtifacts`, `Strip`, `RemoveArtifactSets`, `Compact` (each with `progress` and a `CancellationToken`) | source / binary |
 | `ModelPackage.Save(path, definition, artifacts, Action<string>? log)` | `Save(path, definition, artifacts, IProgress<PackageProgress>? progress, CancellationToken)` | source / binary |
-| `ModelPackageReader.Open(path)`, `ModelPackageReader.SectionKinds` | `ModelPackage.Inspect(path)`, `ModelPackage.SectionKinds` | source / binary |
+| `ModelPackageReader.Open(path)`, `ModelPackageReader.SectionKinds` | `ModelPackage.Inspect(path)`; the section kinds are internal (see the next row) | source / binary |
+| `PackageInfo.Sections` (`PackageSectionInfo`), `PackageInfo.HeaderLength`, `SectionTableOffset`, `SectionTableLength`, `ModelPackage.SectionKinds` | internal (#1131): `PackageInfo` describes the model, not the file layout. Read the header and section table yourself (format in docs/model-format.md "Container"); attachments are in `PackageInfo.Attachments`, artifact sets in `ArtifactSets`, by id | source / binary |
+| `ArtifactSetInfo.Offset` / `Length`, `ArtifactEntryInfo.Offset`, `UnreadableArtifactSetInfo.Offset` / `Length` | internal (#1131); the set's size: `TotalBytes` (entry bytes), its section extent from the section table (the ARTS entry named by `Id`) | source / binary |
+| `PackageAttachmentInfo(Name, Offset, Length)`, `PackageWeightInfo(Name, Type, Shape, Offset, ByteSize)` | `PackageAttachmentInfo(Name, Length)`, `PackageWeightInfo(Name, Type, Shape, ByteSize)`: the file offsets are internal (#1131) | source / binary |
 | `ConversionOptions.Log`, `PackageOptimizeOptions.Log`, `PackageQuantizeOptions.Log`, `PrecompileOptions.Log`, `PrecompileOptions.Progress` | the operation's `IProgress<PackageProgress>`; precompilation reports `PrecompileProgress` (now a `PackageProgress`, with the kernel counts in `Kernels`) and plain messages | source / binary |
 | `ConversionOptions.KvCacheType` (`DataType`, default f16) | `DataType?` on the new base `PackageBuildOptions` (null = f16, or the package source's own); `ConversionOptions : PackageBuildOptions : PackageWriteOptions` (`KeepArtifacts`); `PackageOptimizeOptions` and `PackageQuantizeOptions` derive from `PackageWriteOptions` | source / binary |
 | `CompilationCache` | `ArtifactSet` (`ModelPackage.ReadArtifactSets`, `CompilationArtifacts.Recorded` / `Export`, `CodeSet.ToArtifactSet()` return it); `ICompilationCache` / `FileCompilationCache` keep their names (the driver-level key/value cache) | source / binary |

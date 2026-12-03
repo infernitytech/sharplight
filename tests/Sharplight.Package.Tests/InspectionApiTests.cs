@@ -4,9 +4,30 @@ using Xunit;
 
 namespace Sharplight.Package.Tests;
 
-/// <summary>The parts of the inspection API that viewers use to show the whole file: layout, dataflow edges and entry offsets.</summary>
+/// <summary>
+/// The inspection API: dataflow edges for viewers, and the internal layout facts (header, section table, entry offsets) that stay out of
+/// the public <see cref="PackageInfo"/> (#1131; Studio and <c>sharplight-convert info</c> read the section table themselves).
+/// </summary>
 public class InspectionApiTests
 {
+    [Fact]
+    public void PublicInspectionTypesDescribeTheModelNotTheFileLayout()
+    {
+        Type[] types = [typeof(PackageInfo), typeof(ArtifactSetInfo), typeof(ArtifactEntryInfo), typeof(UnreadableArtifactSetInfo),
+            typeof(PackageAttachmentInfo), typeof(PackageWeightInfo)];
+        string[] layout = ["Offset", "Length", "HeaderLength", "SectionTableOffset", "SectionTableLength", "Sections"];
+        foreach (var type in types)
+        {
+            var exposed = type.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance).Select(p => p.Name).Intersect(layout);
+            Assert.True(!exposed.Any() || type == typeof(PackageAttachmentInfo), $"{type.Name} exposes {string.Join(", ", exposed)}");
+        }
+
+        // An attachment's Length is its size (the bytes components read), not a section extent.
+        Assert.Equal(["Length"], typeof(PackageAttachmentInfo).GetProperties().Select(p => p.Name).Intersect(layout));
+        Assert.False(typeof(PackageSectionInfo).IsPublic);
+        Assert.Null(typeof(ModelPackage).GetProperty(nameof(ModelPackage.SectionKinds)));
+    }
+
     [Fact]
     public void SectionKindsListEveryKindOfTheFormat()
     {

@@ -97,7 +97,7 @@ public class TinyQwenVlVideoTests
         int height = v.GetProperty("height").GetInt32();
         double fps = v.GetProperty("fps").GetDouble();
 
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [Env.Cpu()], ContextLength = 1024 }));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [Env.Cpu()], ContextLength = 1024 }, TestContext.Current.CancellationToken));
         using var images = new ImagePrompts(model.CreateVisionEncoder(), model.Tokenizer, ownsEncoder: true);
         var p = images.Encoder.Parameters;
         Assert.True(p.TakesVideo);
