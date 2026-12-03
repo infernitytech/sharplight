@@ -119,6 +119,117 @@ public sealed class ChatAudioOutputTests
         Assert.Equal("audio.model", error.GetProperty("error").GetProperty("param").GetString());
     }
 
+    [Fact]
+    public async Task The_request_contexts_speech_model_overrides_the_server_default()
+    {
+        // #1060: a host with endpoints of their own (the enterprise server) sets the default per request, over the server-wide option.
+        using var first = new FakeSpeechSynthesizer();
+        using var second = new FakeSpeechSynthesizer();
+        await using var h = await ApiHost.Create(o => o.ChatSpeechModel = "voice-a", services: s => s
+            .AddSharplightSpeechSynthesizer(first, "voice-a")
+            .AddSharplightSpeechSynthesizer(second, "voice-b"),
+            endpoint: o => o.Resolver = new ScopeResolver(new SharplightRequestContext { ChatSpeechModel = "voice-b" }));
+        h.Decoder.Script("Hi.");
+        var (status, _) = await h.PostJson("/v1/chat/completions", Request(""","modalities":["text","audio"]"""));
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Null(first.LastText);
+        Assert.Equal("Hi.", second.LastText);
+
+        // The request's own audio.model still wins.
+        h.Decoder.Script("Hi.");
+        (status, _) = await h.PostJson("/v1/chat/completions", Request(""","modalities":["text","audio"],"audio":{"model":"voice-a"}"""));
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("Hi.", first.LastText);
+    }
+
+    [Fact]
+    public async Task An_endpoint_with_audio_off_refuses_audio_output()
+    {
+        using var synthesizer = new FakeSpeechSynthesizer();
+        await using var h = await ApiHost.Create(services: s => s.AddSharplightSpeechSynthesizer(synthesizer), endpoint: o => o.Audio = false);
+        h.Decoder.Script("Hi.");
+        var (status, error) = await h.PostJson("/v1/chat/completions", Request(""","modalities":["text","audio"]"""));
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Equal("modalities", error.GetProperty("error").GetProperty("param").GetString());
+        Assert.Contains("turned off on this endpoint", error.GetProperty("error").GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Null(synthesizer.LastText);
+
+        // Text answers are unaffected.
+        h.Decoder.Script("Hi.");
+        (status, _) = await h.PostJson("/v1/chat/completions", Request(""","modalities":["text"]"""));
+        Assert.Equal(HttpStatusCode.OK, status);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_spoken_seconds_are_reported_as_output_audio(bool stream)
+    {
+        // Billed like /v1/audio/speech (#1038, #1060): the fake speaks 100 samples at 8 kHz per word, 3 words = 37.5 ms, next to the answer's tokens.
+        using var synthesizer = new FakeSpeechSynthesizer();
+        var usage = new RecordingUsageObserver();
+        await using var h = await ApiHost.Create(services: s => s.AddSharplightSpeechSynthesizer(synthesizer), endpoint: o => o.UsageObserver = usage);
+        h.Decoder.Script("One two three.");
+        string request = Request(stream ? ""","stream":true,"modalities":["text","audio"]""" : ""","modalities":["text","audio"]""");
+        if (stream)
+        {
+            Assert.Equal("[DONE]", (await h.PostSse("/v1/chat/completions", request))[^1].Data);
+        }
+        else
+        {
+            Assert.Equal(HttpStatusCode.OK, (await h.PostJson("/v1/chat/completions", request)).Status);
+        }
+
+        for (int i = 0; i < 500 && usage.Usages.Count == 0; i++)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
+        var reported = Assert.Single(usage.Usages);
+        Assert.Equal((SharplightApiNames.OpenAiChatCompletions, 0.0, 0.0375, 200), (reported.Api, reported.InputAudioSeconds, Math.Round(reported.OutputAudioSeconds, 4), reported.StatusCode));
+        Assert.True(reported.OutputTokens > 0);
+    }
+
+    [Fact]
+    public async Task A_host_served_synthesizer_leaves_the_request_admitted_and_metered_for_its_chat_model()
+    {
+        // With ServeHostModels and per-request aliases (the enterprise server, #1060) the synthesizer is a host task model: leasing it must not run admission a
+        // second time (one request, one rate-limit hit and concurrency slot) nor make the speech model the request's model (usage row, response name).
+        using var synthesizer = new FakeSpeechSynthesizer();
+        var usage = new RecordingUsageObserver();
+        var admission = new ScopeAdmission("nobody");
+        await using var h = await ApiHost.Create(o => o.ServeHostModels = true, endpoint: o =>
+        {
+            o.UsageObserver = usage;
+            o.Admission = admission;
+            o.Resolver = new ScopeResolver(new SharplightRequestContext
+            {
+                Models = new Dictionary<string, string> { ["chat"] = "fake-model", ["voice"] = "tts" },
+                ChatSpeechModel = "voice",
+            });
+        });
+        h.App.Services.GetRequiredService<SharplightServerContext>().Host.Register(new Llm.Serving.Hosting.ModelRegistration
+        {
+            Name = "tts",
+            Loader = new FakeTaskLoader(Llm.Serving.Hosting.HostedModelKind.TaskModel, () => new FakeTaskLoaded(synthesizer)),
+        });
+        h.Decoder.Script("One two three.");
+        var (status, body) = await h.PostJson("/v1/chat/completions", """{"model":"chat","messages":[{"role":"user","content":"hi"}],"modalities":["text","audio"]}""");
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("chat", body.GetProperty("model").GetString());
+        Assert.Equal("One two three.", synthesizer.LastText);
+        Assert.Equal(1, admission.Admitted);
+
+        for (int i = 0; i < 500 && usage.Usages.Count == 0; i++)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
+        var reported = Assert.Single(usage.Usages);
+        Assert.Equal(("chat", 0.0375), (reported.Model, Math.Round(reported.OutputAudioSeconds, 4)));
+        Assert.Equal(0, admission.Held);
+    }
+
     [Theory]
     [InlineData(""","modalities":["text","audio"]""", "audio.model")]   // no synthesizer at all
     [InlineData(""","modalities":["video"]""", "modalities")]
