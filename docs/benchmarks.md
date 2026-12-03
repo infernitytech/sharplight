@@ -37970,3 +37970,82 @@ and `narrow_state_register_split` stay Blackwell-only (not measured here). Hoppe
 | `RowInvarianceTests` (each f32 / plain-compared case also against the feature disabled), `DualGemm*`, `PlainMatvecRows*` | 447 / 0 failed, 0 skipped |
 | `SharedInput*` with `SHARPLIGHT_MULTI_MATVEC_MAX_ROWS=8` | 63 / 0 failed |
 | Families `VerificationRowInvarianceTests`, `SHARPLIGHT_TEST_LARGE=1` | 25 / 0 failed, 6 skipped (Qwen3.8-27B Q8_0 / FP8 not on fedora-ws) |
+
+
+## 378. #1292 benchmark matrix, Metal run (#1294): Gemma 4 E4B-it at 4-bit / 8-bit / NVFP4, Sharplight Metal vs llama.cpp Metal vs vllm-metal, 512-32K tokens — decode at llama.cpp parity on Q4_K_M / Q8_0 (1.00-1.07x), prefill at 0.48-0.62x on every GGUF (llama.cpp's M6 tensor API), NVFP4 decode 0.73-0.79x (Apple M6, Metal) (2026-12-03)
+
+Mac mini (Apple M6, 12 GPU cores, 16 GB, macOS 27.2). Harness `bench/s1292/` (README.md), protocol §364 / #1251: ppN = prefill of N
+random tokens from an empty cache at 2,048 rows per pass, tgN = 64 decode steps at depth N, all layers on the GPU, flash attention,
+f16 KV for GGUFs, one sequence. Engines: Sharplight main `26244d75d` + bench scripts (Release CLI; the first line of each result file has the commit), llama.cpp b12774 Metal (`1715275`, tensor API
+on, its default), vLLM 0.34.0 with vllm-metal 0.34.0 on MLX 0.32.4 (Python 3.12 venv; runs the MLX files through
+`bench/s1251_vllm.py --engine vllm-metal`, no kwarg changes needed). Results: `bench/results/s1292/Mac-mini/` (status.tsv,
+checkpoints.tsv, wired-guard.log), artifact `reports/s1292-matrix-Mac-mini`.
+
+```bash
+bench/s1292/wired-guard.sh &      # WIRED_LIMIT_MB=13000
+MODELS=e4b LLAMA_DIR=~/src/llama.cpp-b12774/build/bin VLLM_METAL_VENV=~/.venvs/vllm-metal DELETE_AFTER=1 bench/s1292/run.sh metal
+VLLM_GPU_UTIL=0.95 MODELS=e4b ROWS=mlx-nvfp4 ... bench/s1292/run.sh metal; CTXS_e4b="512 4096 16384" VLLM_GPU_UTIL=0.95 ROWS=mlx-8bit ...
+python3 bench/s1292/table.py bench/results/s1292/Mac-mini
+```
+
+Values in tok/s (ppN = prefill of N tokens, tgN = decode at depth N); (x.xx×) = Sharplight / the reference on the same checkpoint and backend (llama.cpp for GGUFs, vLLM for safetensors, vllm-metal's MLX file of the same bits on Metal).
+
+#### Gemma 4 E4B-it: 4-bit
+
+| backend | engine | checkpoint | pp 512 | pp 4K | pp 16K | pp 32K | tg 512 | tg 4K | tg 16K | tg 32K | note |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| Metal | Sharplight | q4_k_m | 1,240 ± 0 (0.55×) | 1,130 ± 2 (0.59×) | 944 ± 5 (0.56×) | 824 ± 1 (0.62×) | 42.0 ± 0.1 (1.00×) | 40.5 ± 0.1 (1.01×) | 36.4 ± 0.0 (1.01×) | 31.4 ± 0.5 (1.00×) |  |
+| Metal | Sharplight | w4a16 | 1,414 ± 2 | 1,233 ± 3 | 1,029 ± 8 | 882 ± 1 | 35.0 ± 0.2 | 34.2 ± 0.1 | 31.4 ± 0.0 | 28.3 ± 0.0 |  |
+| Metal | llama.cpp | q4_k_m | 2,261 ± 3 | 1,928 ± 23 | 1,683 ± 5 | 1,330 ± 3 | 42.0 ± 0.0 | 40.3 ± 0.1 | 36.1 ± 0.0 | 31.5 ± 0.0 |  |
+| Metal | vLLM | mlx-4bit | 2,465 | 2,705 | 2,081 | 1,610 | 28.3 | 27.0 | 21.6 | 16.1 |  |
+
+Checkpoints: `q4_k_m`: unsloth/gemma-4-E4B-it-GGUF / gemma-4-E4B-it-Q4_K_M.gguf; `w4a16`: google/gemma-4-E4B-it-qat-w4a16-ct; `mlx-4bit`: lmstudio-community/gemma-4-E4B-it-MLX-4bit
+
+#### Gemma 4 E4B-it: 8-bit (Q8_0 / FP8)
+
+| backend | engine | checkpoint | pp 512 | pp 4K | pp 16K | pp 32K | tg 512 | tg 4K | tg 16K | tg 32K | note |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| Metal | Sharplight | q8_0 | 1,362 ± 3 (0.60×) | 1,186 ± 3 (0.58×) | 975 ± 19 (0.54×) | 849 ± 1 (0.60×) | 27.0 ± 0.0 (1.02×) | 26.3 ± 0.0 (1.03×) | 24.6 ± 0.1 (1.03×) | 22.7 ± 0.0 (1.07×) |  |
+| Metal | Sharplight | fp8 | 1,377 ± 1 | 1,193 ± 4 |  |  | 25.0 ± 0.1 | 24.8 ± 0.0 |  |  | partial (2/4): 16K: killed by wired-guard.sh at 13.1 GB wired (11.2 GB of weights); 32K: Unhandled exception: System.InsufficientMemoryException: Model does not fit: needs 10.99 GiB, group 'layers.40' (0.09 GiB) has no room and no fallback device is configured. |
+| Metal | llama.cpp | q8_0 | 2,264 ± 7 | 2,030 ± 25 | 1,807 ± 14 | 1,422 ± 17 | 26.4 ± 0.0 | 25.7 ± 0.1 | 23.8 ± 0.0 | 21.3 ± 0.0 |  |
+| Metal | vLLM | mlx-8bit | 2,498 | 2,672 | 2,079 |  | 25.0 | 23.8 | 19.5 |  | partial (3/4): 32K: the KV cache does not fit (1.76 GiB needed, 1.63 / 1.54 GiB available at gpu_memory_utilization 0.90 / 0.95; vllm-metal_e4b-mlx-8bit_32768-nofit.log) |
+
+Checkpoints: `q8_0`: unsloth/gemma-4-E4B-it-GGUF / gemma-4-E4B-it-Q8_0.gguf; `fp8`: axteam/gemma-4-E4B-it-FP8-dynamic; `mlx-8bit`: lmstudio-community/gemma-4-E4B-it-MLX-8bit
+
+#### Gemma 4 E4B-it: NVFP4
+
+| backend | engine | checkpoint | pp 512 | pp 4K | pp 16K | pp 32K | tg 512 | tg 4K | tg 16K | tg 32K | note |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| Metal | Sharplight | nvfp4 | 1,228 ± 1 | 1,106 ± 1 | 930 ± 6 | 814 ± 1 | 26.0 ± 0.0 | 25.6 ± 0.0 | 24.4 ± 0.0 | 23.1 |  |
+| Metal | Sharplight | nvfp4-gguf | 1,149 ± 0 (0.48×) | 1,062 ± 0 (0.53×) | 909 ± 9 (0.50×) | 794 ± 0 (0.55×) | 32.3 ± 0.0 (0.73×) | 31.5 ± 0.0 (0.75×) | 28.9 ± 0.0 (0.77×) | 25.9 ± 0.0 (0.79×) |  |
+| Metal | llama.cpp | nvfp4-gguf | 2,391 ± 6 | 2,022 ± 17 | 1,812 ± 5 | 1,457 ± 10 | 44.1 ± 0.0 | 42.1 ± 0.4 | 37.7 ± 0.0 | 32.7 ± 0.0 |  |
+| Metal | vLLM | mlx-nvfp4 | 2,697 | 2,917 | 2,235 | 1,691 | 42.2 | 39.5 | 27.9 | 20.1 |  |
+
+Checkpoints: `nvfp4`: unsloth/gemma-4-E4B-it-NVFP4; `nvfp4-gguf`: FreedomAISVR/Gemma-4-E4B-it-NVFP4-GGUF / gemma-4-E4B-it-NVFP4.gguf; `mlx-nvfp4`: mlx-community/gemma-4-e4b-it-nvfp4
+
+### 378.1 Findings
+
+- **Decode**: Sharplight equals llama.cpp on the same Q4_K_M (1.00-1.01x) and is ahead on Q8_0 (1.02-1.07x) at every depth, and
+  ahead of vllm-metal's 4-bit / 8-bit MLX files at every depth (vllm-metal's decode falls to 16-20 tok/s at 32K). On NVFP4
+  vllm-metal decodes faster up to 4K (42.2 vs 32.3 tok/s at 512) and slower from 16K.
+- **Prefill is the gap**: 0.55-0.62x (Q4_K_M), 0.54-0.60x (Q8_0), 0.48-0.55x (NVFP4 GGUF) of llama.cpp, GPU-bound (profile: 1,757 ms
+  GPU for a 2,048-token pass; per-layer ffn_out [10240→2560] Q4_K 9.6 ms, Q6_K 10.6 ms). llama.cpp b12774 runs its prompt GEMMs on
+  the M5/M6 tensor API (§297: ~2.5x its simdgroup path), vllm-metal / MLX likewise (2.5-2.9K tok/s). **#1310**.
+- **NVFP4 decode** 0.73-0.79x of llama.cpp on the same GGUF: the fused gate/up NVFP4 matvec takes 327 µs per layer against Q4_K's
+  221-227 µs at the same 4.5 bits per weight (matvec_sk ≈ 90 vs 133 GB/s). **#1311**. The NVFP4 safetensors (compressed-tensors)
+  loads and runs (26 tok/s, no Metal reference engine reads it).
+- **Safetensors on Metal**: W4A16 (Google's QAT compressed-tensors), FP8-dynamic and NVFP4 all load on Sharplight Metal. No
+  same-file reference exists on this host (vllm-metal reads MLX only), so they have no ratio. FP8-dynamic uploads 11.2 GB of weights
+  (the file is 12 GB); 16K was stopped by the wired guard at 13.1 GB wired and 32K is refused ("does not fit") — 16 GB limit, not a
+  Sharplight bug.
+- **vllm-metal at 32K**: the 8-bit MLX file's 32K KV cache does not fit (1.76 GiB needed, 1.63 / 1.54 GiB left at
+  `gpu_memory_utilization` 0.90 / 0.95); NVFP4 fits at 0.95 (run so), 4-bit at the default 0.90.
+
+### 378.2 The 16 GB Mac mini and Q8_0 (#1307)
+
+Six attempts of #1294 ended in kernel watchdog panics (memoryPages.wired ≈ 977k x 16 KiB = 15.9 GB) while Sharplight loaded
+gemma-4-E4B-it-Q8_0.gguf: the Metal prefault mlocks the mapped file's parts, also those whose weights are uploaded (repacked Q8_0),
+so the file is wired on top of its uploaded copy (#1307). `run.sh` now exports `SHARPLIGHT_MTL_PREFAULT_LOCK=0` and
+`SHARPLIGHT_MTL_NO_COPY=0` on Metal (the line first ran before its `has()` helper was defined, so the sixth attempt still had the
+lock on); Q8_0 then peaks at 10.0 GB wired at 512 tokens and 10.6 GB at 32K. Neither switch changes the kernels that run.
+`bench/s1292/wired-guard.sh` SIGKILLs the engines above a wired limit (it fired once, on FP8 at 16K).
