@@ -42,6 +42,7 @@ internal static class AudioApi
         /// Maps <c>/v1/audio/transcriptions</c> (<c>POST</c> a file, or a WebSocket for live transcription) and <c>/v1/audio/translations</c> (when a recognizer is
         /// registered or the server serves the host's models) and
         /// <c>/v1/audio/speech</c> (when a synthesizer is registered or the server serves the host's models, <see cref="SharplightServerOptions.ServeHostModels"/>) and
+        /// <c>/v1/audio/voices</c> (saved voices, <see cref="VoiceApi"/>; when the host's models are served) and
         /// <c>/v1/audio/conversation</c> (<c>POST</c> a recording, or a WebSocket for a live conversation; when a speech-to-speech model is registered or the host's
         /// models are served; see <see cref="AudioConversationApi"/>, the WebSocket needs <c>app.UseWebSockets()</c>, which <c>UseSharplightServer</c> adds).
         /// </summary>
@@ -64,6 +65,13 @@ internal static class AudioApi
             if (host || registered?.Synthesizers.Count > 0)
             {
                 routes.MapPost("/v1/audio/speech", http => HandleSpeech(http));
+            }
+
+            if (host)
+            {
+                routes.MapPost("/v1/audio/voices", VoiceApi.HandleCreateAsync);
+                routes.MapGet("/v1/audio/voices", VoiceApi.HandleListAsync);
+                routes.MapDelete("/v1/audio/voices/{name}", VoiceApi.HandleDeleteAsync);
             }
 
             if (host || registered?.Conversations.Count > 0)
@@ -266,7 +274,7 @@ internal static class AudioApi
         var (synthesizer, lease) = await AcquireSynthesizerAsync(http, models, body.Str("model"));
         using (lease)
         {
-            var options = new SpeechSynthesisOptions { Voice = body.Str("voice"), Speed = body.Float("speed") ?? 1f, Instructions = body.Str("instructions") is { Length: > 0 } instructions ? instructions : null };
+            var options = new SpeechSynthesisOptions { Voice = VoiceApi.Resolve(http, synthesizer, body.Str("voice")), Speed = body.Float("speed") ?? 1f, Instructions = body.Str("instructions") is { Length: > 0 } instructions ? instructions : null };
             var usage = SharplightRequestFeature.Of(http);
             if (format == "pcm")
             {
@@ -294,17 +302,18 @@ internal static class AudioApi
     /// <summary>
     /// The synthesizer named <paramref name="requested"/>: a registered one, else the host's task model of that name (leased; dispose the lease after the response),
     /// else the default registered synthesizer when <paramref name="requested"/> is null or only one is registered. Shared by <c>/v1/audio/speech</c> and the spoken
-    /// answers of <c>/v1/chat/completions</c> (<see cref="ChatAudioOutput"/>).
+    /// answers of <c>/v1/chat/completions</c> (<see cref="ChatAudioOutput"/>, which passes <c>admit</c> false: the request was admitted and is metered for its chat model).
     /// </summary>
     /// <exception cref="ApiException">404 when no such synthesizer exists.</exception>
-    internal static async Task<(ISpeechSynthesizer Synthesizer, IDisposable? Lease)> AcquireSynthesizerAsync(HttpContext http, AudioApiOptions models, string? requested, string? parameter = "model")
+    internal static async Task<(ISpeechSynthesizer Synthesizer, IDisposable? Lease)> AcquireSynthesizerAsync(HttpContext http, AudioApiOptions models, string? requested, string? parameter = "model",
+        bool admit = true)
     {
         if (requested is not null && models.Synthesizers.TryGetValue(requested, out var registered))
         {
             return (registered, null);
         }
 
-        if (await HostTaskModels.TryAcquireAsync<ISpeechSynthesizer>(http, requested, "speech synthesis") is { } hosted)
+        if (await HostTaskModels.TryAcquireAsync<ISpeechSynthesizer>(http, requested, "speech synthesis", admit) is { } hosted)
         {
             return hosted;
         }

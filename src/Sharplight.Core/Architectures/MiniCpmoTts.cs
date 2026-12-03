@@ -130,7 +130,7 @@ internal sealed class MiniCpmoTts : ITaskClient
         return rows;
     }
 
-    /// <summary>The speech tokens of a spoken text (up to and excluding the end token): <see cref="Condition"/>, then <see cref="SpeechTokens(float[], SamplingOptions?, int?, CancellationToken, Action{float[]}?, IReadOnlyList{int}?)"/>.</summary>
+    /// <summary>The speech tokens of a spoken text (up to and excluding the end token): <see cref="Condition"/>, then <see cref="SpeechTokens(float[], SamplingOptions?, int?, CancellationToken, Action{float[]}?, IReadOnlyList{int}?, Action{int}?)"/>.</summary>
     /// <param name="textTokens">The spoken text's LLM tokens.</param>
     /// <param name="hidden">The LLM's final hidden states at those tokens' positions.</param>
     /// <param name="sampling">The sampling settings (default <see cref="DefaultSampling"/>; a temperature of zero is greedy).</param>
@@ -152,8 +152,12 @@ internal sealed class MiniCpmoTts : ITaskClient
     /// <param name="cancellationToken">Stops generation between tokens.</param>
     /// <param name="observe">Receives each step's logits (before any processing), or <see langword="null"/>.</param>
     /// <param name="forced">Feeds these tokens instead of the chosen ones (teacher forcing; generation ends after them), or <see langword="null"/>.</param>
+    /// <param name="produced">
+    /// Receives the returned tokens as they are generated, for streaming (each one a step late: the last step's token is only certain once the next step is known),
+    /// or <see langword="null"/>.
+    /// </param>
     public int[] SpeechTokens(float[] condition, SamplingOptions? sampling = null, int? maxTokens = null, CancellationToken cancellationToken = default,
-        Action<float[]>? observe = null, IReadOnlyList<int>? forced = null)
+        Action<float[]>? observe = null, IReadOnlyList<int>? forced = null, Action<int>? produced = null)
     {
         ArgumentNullException.ThrowIfNull(condition);
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -178,6 +182,7 @@ internal sealed class MiniCpmoTts : ITaskClient
                 cancellationToken.ThrowIfCancellationRequested();
                 if (forced is not null && step >= forced.Count)
                 {
+                    EmitLast(tokens, produced);
                     break;
                 }
 
@@ -190,10 +195,16 @@ internal sealed class MiniCpmoTts : ITaskClient
 
                 if (token == EndToken)
                 {
+                    EmitLast(tokens, produced);
                     return [.. tokens];
                 }
 
                 tokens.Add(token);
+                if (tokens.Count >= 2)
+                {
+                    produced?.Invoke(tokens[^2]);
+                }
+
                 if (step + 1 < steps)
                 {
                     logits = Process(session, tables.CodeEmbedding(token).ToArray(), 1);
@@ -203,6 +214,10 @@ internal sealed class MiniCpmoTts : ITaskClient
             if (forced is null && tokens.Count == steps && tokens.Count > 0)
             {
                 tokens.RemoveAt(tokens.Count - 1);   // generate returns new_tokens[:, 0:t] when it runs out of steps
+            }
+            else if (forced is null || tokens.Count < forced.Count)
+            {
+                EmitLast(tokens, produced);
             }
 
             return [.. tokens];
@@ -248,6 +263,14 @@ internal sealed class MiniCpmoTts : ITaskClient
 
             _disposed = true;
             _session?.Dispose();
+        }
+    }
+
+    private static void EmitLast(List<int> tokens, Action<int>? produced)
+    {
+        if (tokens.Count > 0)
+        {
+            produced?.Invoke(tokens[^1]);
         }
     }
 

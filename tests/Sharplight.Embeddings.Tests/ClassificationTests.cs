@@ -224,7 +224,7 @@ public class ClassificationTests
         var classifier = provider.GetRequiredService<ITextClassifier>();
         Assert.Equal(["entailment", "neutral", "contradiction"], classifier.Labels);
         var tasks = provider.GetRequiredService<TaskClientProvider>();
-        using var bert = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Env.Hf("tiny-random-bert-ner"), Devices = [Env.Device("cpu")] });
+        using var bert = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Env.Hf("tiny-random-bert-ner"), Devices = [Env.Device("cpu")] }, TestContext.Current.CancellationToken);
         Assert.True(tasks.CanCreate<ITokenClassifier>(bert));
         Assert.False(tasks.CanCreate<ITextClassifier>(bert));
     }

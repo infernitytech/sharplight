@@ -46,7 +46,7 @@ public sealed class ChunkedKernelCodeTests
                     : ["delta_chunk_qk", "delta_chunk_prep", "delta_chunk_state"];
                 foreach (string entry in entries)
                 {
-                    var kernel = compiler.CompileLibrary("chunked.slang", entry, target, macros);
+                    var kernel = compiler.CompileLibrary("chunked.slang", entry, target, macros, null, TestContext.Current.CancellationToken);
                     Assert.True(kernel.Code.Length > 0, $"{name} {entry} {target}");
                 }
             }

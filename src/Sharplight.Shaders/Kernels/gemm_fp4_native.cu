@@ -27,7 +27,7 @@
 // F4_PERSIST: gridDim.x persistent blocks (a 1-D grid of at most the tile count) walk the tiles blockIdx.x, + gridDim.x, ... as one
 // pipeline over all their K steps, so a tile's first stages load under the previous tile's last products and store.
 //
-// F4_TMA (implies F4_PERSIST; prompt tiles, DeviceFeatures.TensorCopies, benchmarks.md sections 338 and 343): one thread of an extra
+// F4_TMA (implies F4_PERSIST; prompt tiles, DeviceFeatures.TensorCopies, benchmarks.md sections 338 and 348): one thread of an extra
 // copy warp fills the stages by tensor copies (cp.async.bulk.tensor) instead of cp.async copies of every thread, and a stage holds 128
 // values of K, so four fit (21 KB at 128 x 128): per stage one box of the tile's activation codes (64-byte rows, 64-byte swizzle: the
 // ldmatrix reads XOR a 16-byte chunk's index with bits 1-2 of its row), one bulk copy of the tile's part of the step's scale block, and
@@ -43,15 +43,17 @@
 //
 // F4_MOE: the expert-grouped form of a MatMulId with NVFP4 expert stacks [E, N, K] (EXPERT_BYTES per expert): each block computes one
 // routing tile of moe_route (moe.slang; S slots, MAXTILES) against F4_BN weight rows of the tile's expert, reading the FP4 rows of its
-// items' tokens (X_TOKEN: row item / S) or of the items themselves, and stores y[item, n].
+// items' tokens (X_TOKEN: row item / S) or of the items themselves, and stores y[item, n]; with NM_EPI1(m, e, n, t, s) (the single-product
+// epilogue of gemm_moe_native.cu over the tables NM_EPI_FIELDS after y: expert bias rows, router weights per token t and slot s) it
+// stores that instead of the product (not with DUAL).
 //
 // MULTI (2 or 3): the q / k / v group sharing x as one launch over the concatenated rows of its matrices (N all rows, MULTI_O1 /
 // MULTI_O2 the members' first rows, multiples of F4_BN), each block's weight tile in one member, stored to that member's output.
 //
 // Specialization macros: K, N, Y_STRIDE, F4_BM, F4_BN, F4_WM, F4_WN, F4_STAGES, F4_GS, DUAL, F4N_EPI2 (DUAL), F4_MINB, F4_MOE (with
-// EXPERT_BYTES, S, MAXTILES, X_TOKEN), MULTI, MULTI_O1, MULTI_O2, F4_PERSIST, F4_TMA. Grid: x = token tiles, y = weight tiles; F4_MOE:
-// x = weight tiles, y = routing tiles (blocks past the tile count return); F4_PERSIST: x = blocks (at most the tiles); F4_TMA: (F4_WM
-// x F4_WN + 1) warps.
+// EXPERT_BYTES, S, MAXTILES, X_TOKEN, NM_EPI1, NM_EPI_FIELDS), MULTI, MULTI_O1, MULTI_O2, F4_PERSIST, F4_TMA. Grid: x = token tiles,
+// y = weight tiles; F4_MOE: x = weight tiles, y = routing tiles (blocks past the tile count return); F4_PERSIST: x = blocks (at most the
+// tiles); F4_TMA: (F4_WM x F4_WN + 1) warps.
 #define SL_FAMILY_ARCH 1
 #define SL_NVRTC_SASS 1
 
@@ -93,6 +95,9 @@ typedef unsigned long long f4n_u64;
 #endif
 #if MULTI && (DUAL || F4_MOE)
 #error "gemm_fp4_native: MULTI with DUAL or F4_MOE"
+#endif
+#if defined(NM_EPI1) && (DUAL || !F4_MOE)
+#error "gemm_fp4_native: NM_EPI1 needs F4_MOE without DUAL"
 #endif
 #if F4_PERSIST && F4_MOE
 #error "gemm_fp4_native: F4_PERSIST with F4_MOE"
@@ -158,6 +163,9 @@ struct F4nParams
     const f4n_u32* route;
 #endif
     float* y;
+#if F4_MOE && defined(NM_EPI_FIELDS)
+    NM_EPI_FIELDS
+#endif
 #if MULTI
     const f4n_u8* w_1;
 #if MULTI > 2
@@ -707,7 +715,7 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
             {
                 // The warp holds its last fragments of the stage. Its reads (generic proxy) are ordered before the copy thread's next
                 // tensor copies into the stage (async proxy) by a proxy fence: without it, deeper rings (three or four stages) read
-                // stale steps now and then (benchmarks.md section 343).
+                // stale steps now and then (benchmarks.md section 348).
                 __syncwarp();
                 if (lane == 0)
                 {
@@ -778,6 +786,16 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
                     f4n_u32 n = ct.n0 + wn * F4_TN + j * 8 + c4 * 2;
                     float v0 = acc[i][j][h * 2] * (gx * ws[j][0]), v1 = acc[i][j][h * 2 + 1] * (gx * ws[j][1]);
 #endif
+#ifdef NM_EPI1
+                    if (n + 1 < ct.nb)
+                    {
+                        *(float2*)(yr + n) = make_float2(NM_EPI1(v0, expert, n, t / S, t % S), NM_EPI1(v1, expert, n + 1, t / S, t % S));
+                    }
+                    else if (n < ct.nb)
+                    {
+                        yr[n] = NM_EPI1(v0, expert, n, t / S, t % S);
+                    }
+#else
                     if (n + 1 < ct.nb)
                     {
                         *(float2*)(yr + n) = make_float2(v0, v1);
@@ -786,6 +804,7 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
                     {
                         yr[n] = v0;
                     }
+#endif
                 }
             }
         }

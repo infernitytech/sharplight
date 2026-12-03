@@ -41,7 +41,7 @@ public class Inkling2VisionTests
         {
             ModelPath = gguf,
             Devices = [slot!], ContextLength = 1024, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        }));
+        }, cancellationToken: TestContext.Current.CancellationToken));
         Assert.True(model.Definition.Graphs.ContainsKey(WellKnown.DecodeMultimodalGraph));
         using var vision = model.CreateVisionEncoder();
         var pre = vision.Preprocess(PngCodec.Read(png));
@@ -75,7 +75,7 @@ public class Inkling2VisionTests
         {
             ModelPath = gguf,
             Devices = [slot!], ContextLength = 1024, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        }));
+        }, cancellationToken: TestContext.Current.CancellationToken));
         using var vision = model.CreateVisionEncoder();
         var image = PngCodec.Read(png);
         var prompt = new ChatTemplate(model.ChatTemplate!, "", "").Render(

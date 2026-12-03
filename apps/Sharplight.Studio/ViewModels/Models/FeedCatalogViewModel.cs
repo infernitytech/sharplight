@@ -368,7 +368,7 @@ internal sealed partial class FeedCatalogViewModel : ObservableObject
         foreach (var package in _all)
         {
             int context = Math.Max(256, Math.Min(settings.ContextLength, package.MaxContext ?? int.MaxValue));
-            if (package.FootprintFor(context, settings.KvCacheType) is not { } footprint || memory.Count == 0)
+            if (package.FootprintFor(context, settings.ConcreteKvCacheType()) is not { } footprint || memory.Count == 0)
             {
                 package.ClearFit();
                 continue;

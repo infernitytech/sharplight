@@ -38,7 +38,7 @@ public class WeightLayoutTests
         var weights = new Dictionary<string, WeightInfo> { ["w"] = Fp8("w", 256, 128), ["v"] = Fp8("v", 256, 0) };
         var def = new ModelDefinition { Architecture = "test_arch", Name = "fp8", Weights = weights, Graphs = new Dictionary<string, ComputeGraph>() };
         var p = tmp.File("fp8.slm");
-        ModelPackage.Save(p, def, []);
+        ModelPackage.Save(p, def, [], cancellationToken: TestContext.Current.CancellationToken);
         using var f = new PackageFile(p);
         Assert.Equal(128, f.Weights["w"].ScaleRowBlock);
         Assert.Equal(0, f.Weights["v"].ScaleRowBlock);

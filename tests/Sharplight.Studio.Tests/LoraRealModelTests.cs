@@ -66,7 +66,7 @@ public sealed class LoraRealModelTests
 
         byte[] adapted = await GenerateAsync(page);
         Assert.NotEqual(ImageCodec.Decode(plain).Rgb, ImageCodec.Decode(adapted).Rgb);
-        var stored = new ImageGalleryStore(services.Pages.GenerationsDirectory("images")).Load();
+        var stored = new ImageGalleryStore(services.Pages.GenerationsDirectory("images")).Load(TestContext.Current.CancellationToken);
         Assert.Equal(["peft"], stored.First().Loras.Select(item => item.Name));
         Assert.Empty(stored.Last().Loras);
         await runtime.UnloadAsync("tiny-sd");

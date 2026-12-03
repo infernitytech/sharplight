@@ -169,7 +169,7 @@ public sealed class AqlmCodebookTests(ITestOutputHelper output)
         var slot = new DeviceSlot { Device = provider.OpenDevice(device) };
         try
         {
-            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [slot], ContextLength = 512, MaxBatchTokens = 64 }));
+            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [slot], ContextLength = 512, MaxBatchTokens = 64 }, cancellationToken: TestContext.Current.CancellationToken));
             var graph = model.Definition.Graph(WellKnown.DecodeGraph);
             var weights = graph.Weights.Select(v => v.Weight!).Distinct().ToList();
             int codebookProducts = graph.Nodes.Count(n => n.Op.Name == "CodebookMatMul");

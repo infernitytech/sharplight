@@ -1306,7 +1306,11 @@ fills them. Checked by `Qwen25OmniAudioChatTests.Chat_with_video_matches_transfo
 a 4-s clip alone, with a 5-s track, and 5 frames at 0.5 fps with a 7-s track (split slices): prompt ids, positions and `NextPosition` identical, video
 rows 9e-7 and audio rows 2e-7 relative RMS, greedy ids identical (log-probabilities 4e-5). The resize is the shared image resize (float), which differs
 from the video processor's fixed-point uint8 torchvision resize by ≤ 2 levels in ~1 % of the bytes on 3.5x upscaled frames; the test checks that
-separately and runs the rest on the processor's resized frames. Not done: decoding video files and sampling frames in the front ends (#1067),
+separately and runs the rest on the processor's resized frames. Video files (#1067): `ChatVideoDecoder` (hosting's `ModelServiceOptions.VideoDecoder`,
+HTTP `video_url` data URLs, CLI `--video` / `/video`, Studio attachments) decodes them with the bundled FFmpeg and samples as qwen-omni-utils 0.0.x
+(`ChatVideoSampling`: `smart_nframes` with 2 fps, 4 … 768 frames, `linspace` indices, `fetch_video`'s `smart_resize` with the 128,000-token pixel
+budget, torchvision's antialiased bicubic; checked against qwen-omni-utils by `ChatVideoDecoderTests`), the track as mono (`use_audio_in_video: false`
+/ `VideoData.UseAudio` drops it); `Qwen25OmniVideoFileTests` runs a clip with sound end to end on the tiny model. Not done:
 the talker / conversation (#1028, #1029; token2wav: section 45.2), GPU runs.
 Qwen2-VL / Qwen2.5-VL video (#1068): the importers set the same keys for `qwen2_vl` / `qwen2_5_vl` checkpoints (`QwenVisionHfMapping`) and the
 `qwen2vl_merger` / `qwen2.5vl_merger` mmprojs (`ClipGgufMapping`): `video.token` `<|video_pad|>` (the release template writes
@@ -2584,10 +2588,25 @@ References: artifact `refs/minicpmo45-token2wav-voice-ref-issue-994.tar.gz` (`to
 The tests also need openbmb/MiniCPM-o-4_5's `assets/token2wav/` as `~/models/gguf/MiniCPM-o-4_5/token2wav/`. `SHARPLIGHT_MINICPMO_T2W_VOICE_REF`
 points them elsewhere.
 
+Saved voices (#1163): token2wav voices go through the voice-profile mechanism of the other cloning models. `MiniCpmoToken2Wav` is an `IVoiceCloner`
+(family `minicpmo-token2wav`, only when `SupportsCloning`): `CreateVoiceAsync` runs the prompt pass and returns the voice as a `VoiceProfile` whose
+tensors are `prompt_cache.gguf`'s, by name and layout (`spk_cb` [192], `conformer_cnn_cache` [6, 512], `conformer_att_cache` [10, 8, 2P, 128] with the
+token-rate layers doubled, `estimator_cnn_cache` [2, steps · 16, 2, 1024], `estimator_att_cache` [2, steps · 16 · 8, 2P, 128]; `ProfileOf(name)` exports
+any voice, a built-in one byte-identical to the GGUF). `VoiceLibrary.Save` stores it (about 33 MB per second of prompt), `AddVoice(library, name)` brings it
+back without the prompt pass: the small parts are read once, the estimator cache per flow evaluation from the library's `tensors.bin`
+(`FileRangeWeightSource`, as the built-in voice streams its attachment). `AddVoice(profile)` uses a profile in memory, `RemoveVoice` drops one. A voice
+made for another number of flow steps does not fit and is refused. The chat speech output (`MiniCpmoChatSpeech`, `IChatSpeechOutput.CreateVoiceAsync` /
+`VoiceArchitecture`) saves its voices to `ChatModelOptions.VoiceLibrary` and speaks with the library's voices by name; HTTP: `/v1/audio/voices`
+(docs/api-overview.md "Saved voices over HTTP"). A GGUF voice file (`voices/{name}/*` picked up by the importer) and `.slm` voice attachments were
+left out: the profile carries the same tensors under the same names.
+
+Checked by `MiniCpmoToken2WavSavedVoiceTests` (TextToSpeech.Tests, CPU, GGUF set only): the built-in voice's profile equals `prompt_cache.gguf`, and the
+built-in voice and a voice from a 30-token prompt decode bit-identically after a round trip through the library (streamed) and through a profile in
+memory; the chat speech output lists, speaks with and forgets a saved voice.
+
 Not done yet (follow-ups):
-- saving a voice taken from a recording (`.slm` / a prompt-cache file) and the hosting / Studio surface for it;
-- GPU runs;
-- the chat speech-output API.
+- Studio's surface for token2wav voices;
+- GPU runs.
 
 ### 12.6 MiniCPM-o 4.5 TTS: LLM hidden states → S3 tokens (2026-12-03, #992)
 
@@ -2699,8 +2718,8 @@ adapter, the model knowledge lives in the importers, and only the feature extrac
 | GigaAM-v4 (RNN-T main revision, CTC `ctc` branch; e2e head) | Hugging Face `gigaam` (ai-sage's remote-code layout, read without the code); `.slm` | **supported** (CPU, Vulkan, CUDA) | GigaAM's remote code in float32 (torchaudio log-mel features, encoder output, token-exact greedy RNN-T / CTC ids and text) | hf/GigaAM-v4, hf/GigaAM-v4-ctc |
 | GigaAM-Multilingual-v2 (21 languages, language-conditioned; e2e head) | Hugging Face `gigaam`; `.slm` | **supported** (CPU, Vulkan, CUDA; section 40.1) | GigaAM's remote code in float32 with the request's language (encoder output, token-exact greedy RNN-T ids and text) | hf/GigaAM-Multilingual-v2, audio/librivox-rotkaeppchen-de.wav |
 | GigaAM-v3 (`e2e_rnnt` = main, `e2e_ctc`, `rnnt`, `ctc` branches) | Hugging Face `gigaam` (`pytorch_model.bin`, read without the code); `.slm` | **supported** (CPU, Vulkan, CUDA) | GigaAM's remote code in float32 (log-mel features, encoder output, token-exact greedy RNN-T / CTC ids and text; section 41) | hf/GigaAM-v3-{e2e-rnnt,e2e-ctc,rnnt,ctc} |
-| Canary (canary-1b-v2) | Hugging Face `canary` (transformers format); `.slm` | **supported** (CPU and Vulkan; transcription and translation prompts, no timestamps) | transformers (encoder output, token-exact greedy ids of an English transcription with punctuation) | hf/canary-1b-v2 |
-| Canary as GGUF (canary-1b-v2, canary-1b-flash, canary-180m-flash: the `canary2` prompt format; canary-1b: the older `canary` format) | transcribe.cpp GGUF (`general.architecture = canary`, `stt.canary.*` keys, `enc.*` / `dec.*` tensors: the handy-computer/canary-*-gguf repositories, F16, Q8_0, ...) | **supported** (CPU and Metal; #943, #975) | canary-1b-v2 F16: encoder output within 2.5e-3 (CPU) / 5.5e-3 (Metal) relative of transformers, greedy ids identical to transformers on jfk and LibriSpeech on both; Q8_0, canary-1b-flash Q8_0, canary-180m-flash Q8_0 (encoder projection) and canary-1b Q8_0: text equal to transcribe.cpp's CPU run on both clips up to one near-tie word in 50 (canary-180m-flash LibriSpeech on the CPU: "an" for "and"; canary-1b-flash on Metal: "up guards" for "Up Guards"); canary-1b identical on CPU and Metal | speech-gguf/canary-1b-v2-{F16,Q8_0}.gguf, speech-gguf/canary-{1b,180m}-flash-Q8_0.gguf, speech-gguf/canary-1b-Q8_0.gguf |
+| Canary (canary-1b-v2) | Hugging Face `canary` (transformers format); `.slm` | **supported** (CPU and Vulkan; transcription and translation prompts, no timestamps) | transformers (encoder output); NeMo `transcribe()` of the `.nemo` (prompt, token-exact greedy ids of an English transcription with punctuation, #1100) | hf/canary-1b-v2 |
+| Canary as GGUF (canary-1b-v2, canary-1b-flash, canary-180m-flash: the `canary2` prompt format; canary-1b: the older `canary` format) | transcribe.cpp GGUF (`general.architecture = canary`, `stt.canary.*` keys, `enc.*` / `dec.*` tensors: the handy-computer/canary-*-gguf repositories, F16, Q8_0, ...) | **supported** (CPU and Metal; #943, #975) | canary-1b-v2 F16: encoder output within 2.5e-3 (CPU) / 5.5e-3 (Metal) relative of transformers, greedy ids identical to transformers on jfk and LibriSpeech on both (NeMo's since #1100, CPU); Q8_0, canary-1b-flash Q8_0, canary-180m-flash Q8_0 (encoder projection) and canary-1b Q8_0: text equal to transcribe.cpp's CPU run on both clips up to one near-tie word in 50 (canary-180m-flash LibriSpeech on the CPU: "an" for "and"; canary-1b-flash on Metal: "up guards" for "Up Guards"); canary-1b identical on CPU and Metal | speech-gguf/canary-1b-v2-{F16,Q8_0}.gguf, speech-gguf/canary-{1b,180m}-flash-Q8_0.gguf, speech-gguf/canary-1b-Q8_0.gguf |
 | Cohere Transcribe (cohere-transcribe-03-2026, 14 languages) | Hugging Face `cohere_asr` (the Hub layout with NeMo tensor names and transformers' own `save_pretrained` layout); `.slm` | **supported** (CPU, Vulkan, CUDA; transcription with punctuation, recordings over 35 s split on the waveform, no timestamps; section 13.5) | transformers' native `cohere_asr` (features, projected encoder output, token-exact greedy ids on 7 recordings in 5 languages incl. chunked 45-60 s recordings) | hf/cohere-transcribe-03-2026, hf/tiny-random-cohere-asr |
 | Qwen3-ASR (1.7B), Voxtral Mini 3B: audio language models | Hugging Face (`qwen3_asr` original and `-hf` layouts, `voxtral` with `tekken.json`); transcribe.cpp `qwen3_asr` GGUF | **supported** (CPU and Vulkan), section 13.2 | transformers (token-exact greedy ids) | hf/Qwen3-ASR-1.7B[-hf], speech-gguf/Qwen3-ASR-1.7B-F16.gguf, hf/Voxtral-Mini-3B-2507 |
 | Nemotron 3.5 ASR streaming 0.6B (`nemotron3_5_asr`) | Hugging Face (transformers format); `.slm` | **supported** (CPU and Vulkan; offline, default lookahead of 3 rows, 128 language prompts); round 5, section 13.3 | transformers (log-mel, encoder output, token-exact greedy RNN-T ids) | hf/nemotron-3.5-asr-streaming-0.6b |
@@ -2770,8 +2789,8 @@ Round 2 (2026-11-16): the other speech families on the same engine and task clie
   times of its first and last kept token; `TimestampGranularity.Word` gives word times from the token rows (80 ms per encoder row).
 - **Canary** (`CanaryHfMapping` → `encoder_decoder` with `encoder.type` "conformer"): the Parakeet encoder in front of the pre-norm
   transformer decoder (NeMo's fixed sinusoidal positions as the position table, an embedding LayerNorm), prompted with the checkpoint's
-  template (`speech.prompt_template_ids`: start of context, start of transcript, emotion, source and target language, punctuation, no ITN,
-  no timestamps, no diarization); `Translate` sets the target language to English; requests without a language use English
+  template (`speech.prompt_template_ids`: the piece `▁`, start of context, start of transcript, emotion, source and target language,
+  punctuation, no ITN, no timestamps, no diarization: NeMo's `canary2` prompt, #1100); `Translate` sets the target language to English; requests without a language use English
   (`speech.default_language`, Canary has no language detection).
 - **Canary as GGUF** (#943, `CanaryGgufMapping`): transcribe.cpp's `canary` files map to the same canonical model as the Hugging Face
   checkpoint (the FastConformer encoder and front end through `ParakeetGgufMapping`'s shared helpers, `dec.layer.N.*` → the decoder
@@ -2779,8 +2798,8 @@ Round 2 (2026-11-16): the other speech families on the same engine and task clie
   or the aggregate tokenizer's `lang_codes`, each with `stt.canary.special.lang.<code>_id`) and stop token come from `stt.canary.special.*`
   (canary-1b's older `canary` format, #975: start of transcript, source language, task, target language, punctuation — the task slot is
   `-3` in `speech.prompt_template_ids`, the translate token when translating, else the transcribe token);
-  the template is the transformers one (transcribe.cpp prepends a `▁` for single-vocabulary files, as NeMo's prompt formatter renders the
-  empty decoder context). The decoder position table is the file's own `dec.embed.pos_enc`, NeMo's `FixedPositionalEncoding` buffer with sin
+  for single-SentencePiece files (`stt.canary.tokenizer.single_sp`: canary-1b-v2) the `canary2` template starts with the piece `▁`, as
+  in NeMo and transcribe.cpp; aggregate-tokenizer files (canary-1b-flash, canary-180m-flash) start with the start of context (#1100). The decoder position table is the file's own `dec.embed.pos_enc`, NeMo's `FixedPositionalEncoding` buffer with sin
   and cos interleaved; transformers' Canary computes [sin | cos] concatenated (same frequencies), and the Hugging Face import follows it. Both
   are right for their weights (#974): transformers' conversion stores the decoder with its hidden channels permuted to [even | odd] (the
   checkpoint's channel j is NeMo's 2j, C/2 + j is NeMo's 2j + 1; on nvidia/canary-1b-v2 the token embedding and every norm equal NeMo's
@@ -2788,8 +2807,16 @@ Round 2 (2026-11-16): the other speech families on the same engine and task clie
   CPU, greedy) on its encoder output: transformers' decoder with its own table gives NeMo's log-probabilities within 5e-5 (single positions
   up to 0.24 on the German and 0.75 on the 70 s clip, every argmax equal, greedy ids identical) on jfk, LibriSpeech, German, Russian, en→de translation and a 70 s English
   clip with 201 output tokens, while the interleaved table in the checkpoint's order misses them by up to 85 and changes the greedy ids
-  after 2-39 tokens (`CanaryPositionTableTests` pins the layout). transformers' prompt lacks the "▁" that NeMo's prompt formatter puts first
-  (#1100).
+  after 2-39 tokens (`CanaryPositionTableTests` pins the layout).
+- **Canary prompt** (#1100): NeMo's `canary2` formatter tokenizes the prompt string `<|startofcontext|><|startoftranscript|>...` with the
+  model's SentencePiece, whose dummy prefix makes the piece `▁` (16053 in canary-1b-v2) the first decoder input; transformers'
+  `CanaryProcessor.apply_transcription_request` leaves it out (and `generate` puts `decoder_start_token_id` 7 first unless the prompt
+  starts with it). Both imports put `▁` first, so the decoder sees NeMo's prompt. Without it, near-tie words change (NeMo's decoder on its own
+  encoder states: LibriSpeech "Adam paintings" instead of NeMo's "atom paintings", the first word of a 70 s clip, the phrasing of an en→de
+  translation; jfk, German and Russian clips identical). NeMo's aggregate `CanaryTokenizer` (canary-1b-flash, canary-180m-flash) has no
+  such prefix: canary-180m-flash's prompt is `[7, 4, 16, 62, 62, 5, 9, 11, 13]`, starting with the start of context. The fixture (`make_canary_fixtures.py`) takes the prompt
+  and greedy ids from NeMo 3.0 `transcribe()` and the encoder output from transformers; transformers `generate` with NeMo's prompt gives
+  the same ids.
 - Recordings longer than a window (30 s): the frame recognizers (Parakeet, GigaAM, Nemotron ASR, wav2vec2 CTC) cut at quiet points (#941,
   `FrameWindowing`): each cut lies at the quietest 0.1 s of the 4 s before the window end less 3 s; a window encodes 3 s past its cut (so
   no sentence end is forced at its edge and a word across the cut stays whole) and the next window starts at the cut, in the pause.
@@ -2825,7 +2852,7 @@ utterance 1272-128104-0004, each one window):
 |---|---|
 | greedy ids vs transformers `generate`: moonshine-tiny, moonshine-base | identical, CPU and Vulkan, both clips |
 | greedy ids vs transformers: parakeet-ctc-0.6b (CTC), parakeet-tdt-0.6b-v3 (TDT) | identical, CPU and Vulkan, both clips |
-| greedy ids vs transformers: canary-1b-v2 (English transcription with punctuation) | identical, CPU and Vulkan, both clips |
+| greedy ids vs NeMo `transcribe()` (since #1100; transformers before): canary-1b-v2 (English transcription with punctuation) | identical, CPU (Vulkan: transformers' ids before #1100), both clips |
 | NeMo log-mel features vs transformers' `ParakeetFeatureExtractor` | max abs error 6e-5 (values up to 3.4) |
 | encoder output, Moonshine | ≤ 3.3e-5 relative (CPU: f32 sums of the 127-tap waveform convolution in another order), Vulkan ≤ 1e-5 |
 | encoder output, Parakeet and Canary (24 / 32 conformer blocks) | ≤ 2.5e-5 relative, CPU and Vulkan |
@@ -2954,7 +2981,7 @@ LibriSpeech 1272-128104-0004, and FLEURS test clips in German, Spanish and Japan
 | handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf | GGUF | rejected with a reason: layer-norm convolution module, causal convolutions, chunked-limited attention (cache-aware streaming FastConformer); the Hugging Face checkpoint is supported since round 5 (section 13.3), the GGUF mapping is not written |
 | Qwen/Qwen3-ASR-1.7B (+ transcribe.cpp GGUF) | HF, GGUF | **supported since 2026-11-16** (section 13.2): greedy ids identical to transformers |
 | mistralai/Voxtral-Mini-4B-Realtime-2602 | HF | **supported since round 5** (section 13.3); the offline mistralai/Voxtral-Mini-3B-2507 since 2026-11-16 (section 13.2) |
-| handy-computer/canary-1b-v2-gguf, canary-1b-flash-gguf, canary-180m-flash-gguf, canary-1b-gguf | transcribe.cpp GGUF | **supported since #943** (canary-1b: #975): canary-1b-v2 F16 greedy ids identical to transformers (`CanaryGgufParityTests`, CPU and Metal), Q8_0 files' text equal to transcribe.cpp (up to one near-tie word in 50) |
+| handy-computer/canary-1b-v2-gguf, canary-1b-flash-gguf, canary-180m-flash-gguf, canary-1b-gguf | transcribe.cpp GGUF | **supported since #943** (canary-1b: #975): canary-1b-v2 F16 greedy ids identical to NeMo (`CanaryGgufParityTests`, #1100; CPU and Metal against transformers before), Q8_0 files' text equal to transcribe.cpp (up to one near-tie word in 50) |
 | handy-computer/cohere-transcribe-03-2026-gguf | GGUF | unsupported: the GGUF mapping of `cohere_asr` is not written (the Hugging Face checkpoint is supported since 2026-11-19, section 13.5) |
 | Systran/faster-whisper-* | CTranslate2 | unsupported format (no importer) |
 | Xenova/whisper-* | ONNX | graphs run through the ONNX runner (section 9), no speech-recognition task on ONNX graphs |
@@ -6709,6 +6736,17 @@ layout, so the mapping takes it too, untested here) as downloaded: `config.json`
 
   One compiled reconstruction (a single timing per process): kitchen4 307-315 ms on Vulkan (6 runs), 319-330 ms on CUDA (3 runs); fern3 334 ms on
   Vulkan (1 run), 6.3 s on the CPU (Ryzen 9 9950X, 1 run).
+- **Vulkan on an RTX 4090** (#543; Ada, driver 610.57.04, default settings, tolerances unchanged): `VggtTests` pass (4 of 4, also from an `.slm` and from
+  the PNGs; 6 Vulkan and 3 CUDA runs, errors identical from run to run). Vulkan then (CUDA on the same card):
+
+  | Case | Pose encoding | Depth | Depth confidence | World points | Point confidence |
+  |---|---|---|---|---|---|
+  | kitchen2 (2 x 518x350) | 7.75e-7 (7.15e-7) | 1.98e-6 (2.03e-6) | 6.36e-6 (6.85e-6) | 6.89e-6 (7.67e-6) | 5.06e-6 (4.95e-6) |
+  | kitchen4 (4 x 518x350) | 1.37e-6 (1.40e-6) | 2.28e-6 (2.30e-6) | 7.51e-6 (7.82e-6) | 1.37e-5 (1.33e-5) | 5.44e-6 (5.11e-6) |
+  | fern3 (3 x 518x518) | 8.34e-7 (8.34e-7) | 1.69e-6 (1.56e-6) | 6.88e-6 (6.58e-6) | 3.47e-6 (3.25e-6) | 4.50e-6 (4.29e-6) |
+
+  One compiled kitchen4 reconstruction: 391-500 ms on Vulkan (6 runs), 449-615 ms on CUDA (3 runs), measured while the host ran other agents' jobs
+  (load average ~40 on 32 threads), so the spread is mostly noise and the lower ends are the better estimate.
 - **References**: `tools/vggt-reference.py SRC MODEL_DIR OUT_DIR MODE IMAGE...` (a checkout of github.com/facebookresearch/vggt on `sys.path`; torch,
   torchvision, Pillow, safetensors; 68a2a82ba96a runs it in `~/venvs/triposr` with the checkout in `~/src/vggt`) writes the preprocessed views, patch
   tokens, pose encodings, cameras, depth / point maps and confidences. `Sharplight.Vision.Tests` `VggtTests` reads `~/models/3d/VGGT-1B/sharplight-reference/`
@@ -6734,7 +6772,7 @@ layout, so the mapping takes it too, untested here) as downloaded: `config.json`
   compiled, kitchen2 from the PNGs with 60 tracks takes 480 ms on CUDA (each new view / query count compiles `track_update` again).
   References: `tools/vggt-reference.py … MODE --queries "x,y x,y …" IMAGE...` (`kitchen2-track`, `fern3-track`, `kitchen4-track`; artifact
   `models/vggt-track-reference-issue-448.tar.gz`, into `~/models/3d/VGGT-1B`).
-- **Open**: bundle adjustment / COLMAP export, the catalog entry (#230), Vulkan on an RTX 4090, tracking on Vulkan and in Studio's 3D page.
+- **Open**: bundle adjustment / COLMAP export, the catalog entry (#230), tracking on Vulkan and in Studio's 3D page.
 
 ## 43. 3D: Hunyuan3D 2.0 / 2mini / 2mv / 2.1 shape generation (2026-11-30, issues #228, #457)
 
@@ -7183,6 +7221,7 @@ remember further back than any window: 0.14 relative RMS with 32 frames, 2.2e-2 
 
 Artifacts `models/tiny-moshi-tts-guidance-issue-1042.tar.gz` (into `~/models/s2s`; add the Mimi file as its description says) and `refs/moshi-tts-075b-ref-issue-1042.tar.gz`
 (the real model's references; the release's own files go beside them in `~/models/s2s/tts-0.75b-en-public`, `~/models/audio/jfk.wav` is whisper.cpp's sample).
+Catalog entry `kyutai-tts-0.75b-en-public` (pinned release files) and Studio's Speak page (guidance, recorded / saved voices): #1069.
 
 ### 45.4 Qwen2.5-Omni talker (2026-12-03, issue #1028)
 

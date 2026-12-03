@@ -78,7 +78,7 @@ public class HubSweepFamilyServingTests
             ModelPath = path,
             Devices = [new DeviceSlot { Device = device }], ContextLength = 128, MaxBatchTokens = 16,
             KvCacheType = f32Kv ? Sharplight.Tensors.DataType.F32 : null,
-        }));
+        }, cancellationToken: TestContext.Current.CancellationToken));
         var rng = new Random(3);
         int[][] prompts = [.. new[] { 5, 13, 22, 37 }.Select(n => Enumerable.Range(0, n).Select(_ => rng.Next(10, 1000)).ToArray())];
         var ct = TestContext.Current.CancellationToken;

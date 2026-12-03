@@ -1,0 +1,11 @@
+toggle: SHARPLIGHT_NATIVE_KQ_SPLIT=1
+device: vulkan:0 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24564 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 151936, device sampling: True, KV paged 4096 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 100 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 9 | 17.1 | 546 / 401 | 8.54 / 8.64, 8.46; mean 8.66 ± 0.08 |
+| 16 | 13.7 | 546 / 401 | 9.02 / 9.16, 8.94; mean 9.19 ± 0.22 |
+| 32 | 15.2 | 546 / 401 | 11.80 / 12.18, 11.74; mean 12.15 ± 0.21 |
+| 48 | 19.1 | 546 / 401 | 16.07 / 16.44, 15.98; mean 16.46 ± 0.23 |
+| 64 | 23.7 | 546 / 401 | 20.41 / 20.87, 20.27; mean 21.21 ± 1.35 |

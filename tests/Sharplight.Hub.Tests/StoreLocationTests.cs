@@ -127,19 +127,19 @@ public sealed class StoreLocationTests : IDisposable
         Add(source, "owner/b", "");
         Directory.CreateDirectory(source.GetModelDirectory("owner/partial", "Q4_0"));   // an interrupted pull: no manifest
 
-        Assert.Equal(2, ModelStoreTransfer.Transfer(source, destination, move: false));
+        Assert.Equal(2, ModelStoreTransfer.Transfer(source, destination, move: false, cancellationToken: TestContext.Current.CancellationToken));
         Assert.Equal(["owner/a:Q8_0", "owner/b"], destination.List().Select(model => model.Name));
         Assert.Equal(2, source.List().Count);
         Assert.Equal("weights", File.ReadAllText(Path.Combine(destination.GetModelDirectory("owner/a", "Q8_0"), ModelStore.PackageFileName)));
 
         var logger = new ListLogger();
-        Assert.Equal(0, ModelStoreTransfer.Transfer(source, destination, move: true, logger));
+        Assert.Equal(0, ModelStoreTransfer.Transfer(source, destination, move: true, logger, cancellationToken: TestContext.Current.CancellationToken));
         Assert.Equal(2, logger.Lines.Count);
         Assert.All(logger.Lines, line => Assert.Contains("skipped", line, StringComparison.Ordinal));
         Assert.All(logger.Levels, level => Assert.Equal(Microsoft.Extensions.Logging.LogLevel.Information, level));
 
         var moved = new ModelStore(_directory.Combine("moved"));
-        Assert.Equal(2, ModelStoreTransfer.Transfer(source, moved, move: true));
+        Assert.Equal(2, ModelStoreTransfer.Transfer(source, moved, move: true, cancellationToken: TestContext.Current.CancellationToken));
         Assert.Empty(source.List());
         Assert.False(Directory.Exists(Path.Combine(source.Root, "owner", "a")));   // emptied parents are pruned
         Assert.Equal(2, moved.List().Count);

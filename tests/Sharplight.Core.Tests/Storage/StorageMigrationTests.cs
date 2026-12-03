@@ -20,7 +20,7 @@ public sealed class StorageMigrationTests : IDisposable
         Seed(system);
         var portable = StorageLayout.Create(StorageMode.Portable, null, _test.Environment);
 
-        var result = await new StorageMigration(system, portable, Enum.GetValues<StorageCategory>()).RunAsync(StorageTransferKind.Copy);
+        var result = await new StorageMigration(system, portable, Enum.GetValues<StorageCategory>()).RunAsync(StorageTransferKind.Copy, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(5, result.FilesCopied);
         AssertSeeded(portable);
@@ -37,7 +37,7 @@ public sealed class StorageMigrationTests : IDisposable
         Seed(system);
         var custom = StorageLayout.Create(StorageMode.Custom, _test.Combine("custom"), _test.Environment);
 
-        await new StorageMigration(system, custom, Enum.GetValues<StorageCategory>()).RunAsync(StorageTransferKind.Move);
+        await new StorageMigration(system, custom, Enum.GetValues<StorageCategory>()).RunAsync(StorageTransferKind.Move, cancellationToken: TestContext.Current.CancellationToken);
 
         AssertSeeded(custom);
         Assert.True(File.Exists(Path.Combine(system.ConfigDirectory, "studio", "settings.json")));   // still open by the running app
@@ -62,7 +62,7 @@ public sealed class StorageMigrationTests : IDisposable
         var history = Path.Combine(system.DataDirectory, "studio", "pages", "history.json");
         Write(history, "[]");
         var custom = StorageLayout.Create(StorageMode.Custom, _test.Combine("custom"), _test.Environment);
-        await new StorageMigration(system, custom, [StorageCategory.Data]).RunAsync(StorageTransferKind.Move);
+        await new StorageMigration(system, custom, [StorageCategory.Data]).RunAsync(StorageTransferKind.Move, cancellationToken: TestContext.Current.CancellationToken);
 
         var database = Path.Combine(system.DataDirectory, "studio", "studio.db");
         File.AppendAllText(database, "written after the copy");
@@ -81,7 +81,7 @@ public sealed class StorageMigrationTests : IDisposable
         var portable = StorageLayout.Create(StorageMode.Portable, null, _test.Environment);
         var categories = Enum.GetValues<StorageCategory>().Where(category => category != StorageCategory.Models);
 
-        await new StorageMigration(system, portable, categories).RunAsync(StorageTransferKind.Move);
+        await new StorageMigration(system, portable, categories).RunAsync(StorageTransferKind.Move, cancellationToken: TestContext.Current.CancellationToken);
         StorageMigration.CompletePending(_test.Resolve());
 
         Assert.False(Directory.Exists(portable.ModelsDirectory));
@@ -96,7 +96,7 @@ public sealed class StorageMigrationTests : IDisposable
         Seed(system);
         var custom = StorageLayout.Create(StorageMode.Custom, _test.Combine("custom"), _test.Environment);
 
-        var result = await new StorageMigration(system, custom, Enum.GetValues<StorageCategory>()).RunAsync(StorageTransferKind.StartFresh);
+        var result = await new StorageMigration(system, custom, Enum.GetValues<StorageCategory>()).RunAsync(StorageTransferKind.StartFresh, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(0, result.FilesCopied);
         Assert.False(Directory.Exists(custom.Root));
@@ -126,7 +126,7 @@ public sealed class StorageMigrationTests : IDisposable
         Assert.Equal(0, StorageMigration.CompletePending(_test.Resolve()));
         AssertSeeded(system);
 
-        var result = await migration.RunAsync(StorageTransferKind.Copy);
+        var result = await migration.RunAsync(StorageTransferKind.Copy, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(5, result.FilesCopied);
         AssertSeeded(portable);
     }
@@ -137,7 +137,7 @@ public sealed class StorageMigrationTests : IDisposable
         var system = _test.Resolve();
         Seed(system);
         var custom = StorageLayout.Create(StorageMode.Custom, _test.Combine("custom"), _test.Environment);
-        await new StorageMigration(system, custom, [StorageCategory.Config, StorageCategory.Data]).RunAsync(StorageTransferKind.Move);
+        await new StorageMigration(system, custom, [StorageCategory.Config, StorageCategory.Data]).RunAsync(StorageTransferKind.Move, cancellationToken: TestContext.Current.CancellationToken);
 
         // Simulate a crash between the journal and the commit: the journal says "not committed".
         var journal = Path.Combine(custom.ConfigDirectory, StorageMigration.JournalFileName);
@@ -154,7 +154,7 @@ public sealed class StorageMigrationTests : IDisposable
         var system = _test.Resolve();
         Seed(system);
         var custom = StorageLayout.Create(StorageMode.Custom, _test.Combine("custom"), _test.Environment);
-        await new StorageMigration(system, custom, [StorageCategory.Data]).RunAsync(StorageTransferKind.Move);
+        await new StorageMigration(system, custom, [StorageCategory.Data]).RunAsync(StorageTransferKind.Move, cancellationToken: TestContext.Current.CancellationToken);
         StorageSelection.Apply(system, StorageMode.System, null);   // the user went back before restarting
 
         Assert.Equal(0, StorageMigration.CompletePending(_test.Resolve()));
@@ -167,10 +167,10 @@ public sealed class StorageMigrationTests : IDisposable
         var system = _test.Resolve();
         Seed(system);
         var custom = StorageLayout.Create(StorageMode.Custom, _test.Combine("custom"), _test.Environment);
-        await new StorageMigration(system, custom, [StorageCategory.Data]).RunAsync(StorageTransferKind.Move);
+        await new StorageMigration(system, custom, [StorageCategory.Data]).RunAsync(StorageTransferKind.Move, cancellationToken: TestContext.Current.CancellationToken);
         StorageSelection.Apply(system, StorageMode.System, null);   // given up before the restart; the system folders stay in use
 
-        await new StorageMigration(_test.Resolve(), custom, [StorageCategory.Data]).RunAsync(StorageTransferKind.StartFresh);
+        await new StorageMigration(_test.Resolve(), custom, [StorageCategory.Data]).RunAsync(StorageTransferKind.StartFresh, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(0, StorageMigration.CompletePending(_test.Resolve()));
         AssertSeeded(system);
@@ -200,7 +200,7 @@ public sealed class StorageMigrationTests : IDisposable
         Seed(system);
         var custom = StorageLayout.Create(StorageMode.Custom, _test.Combine("custom"), _test.Environment);
 
-        var result = await new StorageMigration(system, custom, Enum.GetValues<StorageCategory>()).RunAsync(StorageTransferKind.Copy);
+        var result = await new StorageMigration(system, custom, Enum.GetValues<StorageCategory>()).RunAsync(StorageTransferKind.Copy, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(5, result.FilesCopied);
         AssertSeeded(custom);

@@ -102,18 +102,27 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// Rows of a run from which the chunked Wkv7 form serves it by default. Unprofiled prefill of rwkv7-g1h 1.5b / 7.2b: RTX 4090, Vulkan
     /// -4 / -2 % at 64 rows, ties at 128, gains from 256 on (benchmarks §207.1); RTX PRO 6000 Blackwell, CUDA -3.1 / -3.6 % at 64,
-    /// +6.0 / +0.2 % at 128 (§207.2); kernel times alone put the crossover higher. <c>SHARPLIGHT_WKV_CHUNK=1</c> takes it from
+    /// +6.0 / +0.2 % at 128 (§207.2); kernel times alone put the crossover higher. CUDA before compute capability 9.0 (no
+    /// <see cref="DeviceFeatures.TensorCopies"/>) takes <see cref="WkvChunkPreHopperMinRows"/>. <c>SHARPLIGHT_WKV_CHUNK=1</c> takes it from
     /// <see cref="DiagnosticSwitches.DeltaChunkMinRows"/> rows on.
     /// </summary>
     private const int WkvChunkDefaultMinRows = 128;
 
+    /// <summary>
+    /// <see cref="WkvChunkDefaultMinRows"/> of CUDA devices without <see cref="DeviceFeatures.TensorCopies"/> (Ada, Ampere). RTX 4090, CUDA,
+    /// unprofiled prefill of rwkv7-g1h 1.5b / 7.2b, median of 9 rounds: -1.2 / -3.2 % at 128 rows (7.2b loses in 8 of 9 rounds),
+    /// +0.7 / +1.1 % at 160, +2.9 / +1.7 % at 192 (benchmarks §207.3).
+    /// </summary>
+    private const int WkvChunkPreHopperMinRows = 160;
+
     /// <summary>Rows of a run from which the chunked Wkv7 form serves it.</summary>
-    private static int WkvChunkMinRows
+    private int WkvChunkMinRows
     {
         get
         {
             int min = Math.Max(1, DiagnosticSwitches.DeltaChunkMinRows);
-            return DiagnosticSwitches.WkvChunkForced ? min : Math.Max(min, WkvChunkDefaultMinRows);
+            int defaultMin = _opt.Target == ShaderTarget.Ptx && !_opt.Has(DeviceFeatures.TensorCopies) ? WkvChunkPreHopperMinRows : WkvChunkDefaultMinRows;
+            return DiagnosticSwitches.WkvChunkForced ? min : Math.Max(min, defaultMin);
         }
     }
 

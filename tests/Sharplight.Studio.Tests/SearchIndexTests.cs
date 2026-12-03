@@ -40,7 +40,7 @@ public sealed class SearchIndexTests : IDisposable
     public async Task TheIndex_RoundTripsThroughItsFile_WithHalfPrecisionVectors()
     {
         Corpus();
-        var update = await RunAsync(null);
+        var update = await RunAsync(null, cancellation: TestContext.Current.CancellationToken);
         string file = SearchIndexStore.PathFor(_dir.File("pages/search"), Folder);
         SearchIndexStore.Save(file, update.Index);
         Assert.False(File.Exists(file + ".tmp"));
@@ -73,7 +73,7 @@ public sealed class SearchIndexTests : IDisposable
         File.WriteAllBytes(file, [1, 2, 3, 4, 5, 6, 7, 8]);
         Assert.Null(SearchIndexStore.Load(file));
         Corpus();
-        SearchIndexStore.Save(file, (await RunAsync(null)).Index);
+        SearchIndexStore.Save(file, (await RunAsync(null, cancellation: TestContext.Current.CancellationToken)).Index);
         byte[] bytes = File.ReadAllBytes(file);
         File.WriteAllBytes(file, bytes[..(bytes.Length / 2)]);
         Assert.Null(SearchIndexStore.Load(file));
@@ -83,13 +83,13 @@ public sealed class SearchIndexTests : IDisposable
     public async Task AnUpdate_EmbedsOnlyChangedAndAddedFiles_AndDropsRemovedOnes()
     {
         Corpus();
-        var first = await RunAsync(null);
+        var first = await RunAsync(null, cancellation: TestContext.Current.CancellationToken);
         Assert.Equal((3, 0, 0, 0), (first.Added, first.Changed, first.Removed, first.Unchanged));
         int embedded = _embedder.Texts.Count;
         Assert.Equal(first.Index.Chunks.Count, embedded);
 
         // Nothing changed: nothing is read or embedded.
-        var same = await RunAsync(first.Index);
+        var same = await RunAsync(first.Index, cancellation: TestContext.Current.CancellationToken);
         Assert.Equal((0, 0, 0, 3), (same.Added, same.Changed, same.Removed, same.Unchanged));
         Assert.Equal(embedded, _embedder.Texts.Count);
 
@@ -99,7 +99,7 @@ public sealed class SearchIndexTests : IDisposable
         Write("d.txt", "The dog chased the cat.");
         Write("a.md", File.ReadAllText(Path.Combine(Folder, "a.md")), minute: 9);
         _embedder.Texts.Clear();
-        var update = await RunAsync(same.Index);
+        var update = await RunAsync(same.Index, cancellation: TestContext.Current.CancellationToken);
         Assert.Equal((1, 1, 1, 1), (update.Added, update.Changed, update.Removed, update.Unchanged));
         Assert.Equal(["The harbour was quiet.", "The dog chased the cat."], _embedder.Texts.Order().Reverse());
         Assert.Equal(["a.md", "b.txt", "d.txt"], update.Index.Files.Select(file => file.Path));
@@ -113,10 +113,10 @@ public sealed class SearchIndexTests : IDisposable
     public async Task AnotherModelOrPassageSetting_IndexesEverythingAgain()
     {
         Corpus();
-        var first = await RunAsync(null, "m");
+        var first = await RunAsync(null, "m", cancellation: TestContext.Current.CancellationToken);
         _embedder.Texts.Clear();
-        Assert.Equal(3, (await RunAsync(first.Index, "other")).Added);
-        Assert.Equal(3, (await RunAsync(first.Index, "m", chunk: 500)).Added);
+        Assert.Equal(3, (await RunAsync(first.Index, "other", cancellation: TestContext.Current.CancellationToken)).Added);
+        Assert.Equal(3, (await RunAsync(first.Index, "m", chunk: 500, cancellation: TestContext.Current.CancellationToken)).Added);
         Assert.Equal(first.Index.Chunks.Count * 2, _embedder.Texts.Count);
     }
 
@@ -141,7 +141,7 @@ public sealed class SearchIndexTests : IDisposable
         Assert.Equal(2, _embedder.Texts.Count);
 
         _embedder.Texts.Clear();
-        var resumed = await RunAsync(saved);
+        var resumed = await RunAsync(saved, cancellation: TestContext.Current.CancellationToken);
         Assert.Equal((3, 0, 0, 2), (resumed.Added, resumed.Changed, resumed.Removed, resumed.Unchanged));
         Assert.Equal(3, _embedder.Texts.Count);
         Assert.Equal(5, resumed.Index.FileCount);
@@ -153,16 +153,16 @@ public sealed class SearchIndexTests : IDisposable
         Write("small.txt", "fine");
         Write("huge.txt", new string('x', 3000));
         var parser = new StructuredDocumentParser(new DocumentLimits { MaxTextBytes = 1000 });
-        var first = await RunAsync(null, parser: parser);
+        var first = await RunAsync(null, parser: parser, cancellation: TestContext.Current.CancellationToken);
         Assert.Equal(1, first.Failed);
         Assert.Equal(1, first.Index.FileCount);   // only the readable one counts
         Assert.Contains("Larger than", first.Index.Files.Single(file => file.Path == "huge.txt").Error, StringComparison.Ordinal);
 
-        var again = await RunAsync(first.Index, parser: parser);
+        var again = await RunAsync(first.Index, parser: parser, cancellation: TestContext.Current.CancellationToken);
         Assert.Equal((0, 0, 2), (again.Added, again.Failed, again.Unchanged));
 
         Write("huge.txt", "now small", minute: 3);
-        var fixedUp = await RunAsync(again.Index, parser: parser);
+        var fixedUp = await RunAsync(again.Index, parser: parser, cancellation: TestContext.Current.CancellationToken);
         Assert.Equal(0, fixedUp.Failed);
         Assert.Equal(2, fixedUp.Index.FileCount);
     }
@@ -173,7 +173,7 @@ public sealed class SearchIndexTests : IDisposable
         Write("a.txt", "kept");
         Write(".git/config.txt", "hidden");
         Write("node_modules/pkg/readme.txt", "dependency");
-        var update = await RunAsync(null);
+        var update = await RunAsync(null, cancellation: TestContext.Current.CancellationToken);
         Assert.Equal(["a.txt"], update.Index.Files.Select(file => file.Path));
     }
 
@@ -187,7 +187,7 @@ public sealed class SearchIndexTests : IDisposable
         DocumentFixtures.Xlsx(Path.Combine(Folder, "x.xlsx"), ("Data", [["ship", "#4"]]));
         Write("h.html", "<h1>Title</h1><p>web ship</p>");
         Write("code.cs", "class A\n{\n}\n\n\nclass Ship\n{\n}\n");
-        var update = await RunAsync(null, chunk: 200);
+        var update = await RunAsync(null, chunk: 200, cancellation: TestContext.Current.CancellationToken);
         Assert.Equal(7, update.Index.FileCount);
         var pdf = update.Index.Chunks.Where(chunk => chunk.File.EndsWith(".pdf", StringComparison.Ordinal)).ToList();
         Assert.Equal([1, 2], pdf.Select(chunk => chunk.Page));

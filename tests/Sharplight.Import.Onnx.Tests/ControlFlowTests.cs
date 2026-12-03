@@ -125,7 +125,7 @@ public class ControlFlowTests
         try
         {
             var path = Path.Combine(directory.FullName, "control-flow" + ModelPackage.Extension);
-            ModelPackage.Save(path, definition, []);
+            ModelPackage.Save(path, definition, [], cancellationToken: TestContext.Current.CancellationToken);
             var loaded = new ModelPackageImporter().Open(path).Definition!;
             using var resources = new CompositeDisposable(loaded.OwnedResources);
             var graph = loaded.Graph(OnnxGraphAdapter.MainGraph);

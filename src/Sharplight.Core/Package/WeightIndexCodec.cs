@@ -62,7 +62,7 @@ internal static class WeightIndexCodec
                 throw new InvalidDataException($"Weight {name}: {length} bytes do not match {type}{shape}.");
             }
 
-            weights.Add(new PackageWeightInfo(name, type, shape, offset, length));
+            weights.Add(new PackageWeightInfo(name, type, shape, length) { Offset = offset });
         }
         return weights;
     }

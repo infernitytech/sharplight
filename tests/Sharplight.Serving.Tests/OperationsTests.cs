@@ -19,7 +19,7 @@ public class OperationsTests
         Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
         Assert.Equal("ready", JsonDocument.Parse(await ready.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).RootElement.GetProperty("status").GetString());
 
-        await h.Engine.DrainAsync(TimeSpan.FromSeconds(5));
+        await h.Engine.DrainAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         using var draining = await h.Client.GetAsync("/health/ready", TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, draining.StatusCode);
         using var stillLive = await h.Client.GetAsync("/health/live", TestContext.Current.CancellationToken);

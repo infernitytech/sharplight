@@ -48,10 +48,16 @@ public sealed class PackagingTests
             info.ArgumentList.Add(argument);
         }
 
+        // A child msbuild must not attach to an MSBuild node or server left by another build on the machine (another slot, an earlier
+        // run): such a node made -getProperty exit non-zero without any output (#1174).
+        info.Environment["MSBUILDDISABLENODEREUSE"] = "1";
+        info.Environment["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"] = "1";
         using var process = Process.Start(info)!;
-        string output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
+        // Both pipes are drained at once, so a child filling stderr cannot block on it while stdout is read.
+        var error = process.StandardError.ReadToEndAsync();
+        string output = process.StandardOutput.ReadToEnd();
         process.WaitForExit();
-        return (process.ExitCode, output);
+        return (process.ExitCode, output + error.GetAwaiter().GetResult());
     }
 
     private static string[] CudaFiles(string rid) => rid switch
@@ -102,8 +108,8 @@ public sealed class PackagingTests
         string dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
         foreach (string rid in s_cudaRids.Concat(s_noCudaRids))
         {
-            var (exit, output) = Run(dotnet, "msbuild", project, "-getProperty:StudioCuda", $"-p:RuntimeIdentifier={rid}", "-nologo");
-            Assert.True(exit == 0, output);
+            var (exit, output) = Run(dotnet, "msbuild", project, "-getProperty:StudioCuda", $"-p:RuntimeIdentifier={rid}", "-nologo", "-nodeReuse:false");
+            Assert.True(exit == 0, $"dotnet msbuild -getProperty:StudioCuda for {rid} exited with {exit}: {(output.Length == 0 ? "(no output)" : output)}");
             Assert.Equal(s_cudaRids.Contains(rid) ? "true" : "false", output.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)[0]);
         }
     }

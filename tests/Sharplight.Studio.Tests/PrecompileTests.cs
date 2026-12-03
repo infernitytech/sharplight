@@ -184,7 +184,7 @@ public sealed class PrecompileTests
             [ArtifactDescriptorKeys.DeviceName] = "GPU A",
             [ArtifactDescriptorKeys.Driver] = "1f",
         }, "vulkan/pipeline_binary/a");
-        TestHost.Packages.AddArtifacts(path, [binary, code]);
+        TestHost.Packages.AddArtifacts(path, [binary, code], cancellationToken: TestContext.Current.CancellationToken);
 
         var artifacts = new ArtifactsViewModel(ModelPackage.Inspect(path).ArtifactSets);
         // Sorted by provider (the test package's own sets come first), then portable before device code.

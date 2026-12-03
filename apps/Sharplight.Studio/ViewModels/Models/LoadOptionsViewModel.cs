@@ -108,7 +108,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
         int trained = entry.Entry.TrainedContextLength ?? int.MaxValue;
         ContextLength = Math.Min(defaults.ContextLength, trained);
         BatchTokens = defaults.BatchTokens;
-        KvCache = KvCacheChoice.All.FirstOrDefault(choice => choice.Value == defaults.KvCacheType) ?? KvCacheChoice.All[0];
+        KvCache = KvCacheChoice.For(defaults.KvCacheType);
         Slots = defaults.Slots;
         CpuOffload = defaults.CpuOffload;
         ExpertsOnDisk = defaults.ExpertsOnDisk;
@@ -688,7 +688,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
 
         SelectedDevice = Devices.FirstOrDefault(device => device.Id == settings.DeviceId) ?? SelectedDevice;
         ContextLength = settings.ContextLength;
-        KvCache = KvCacheChoice.All.FirstOrDefault(choice => choice.Value == settings.KvCacheType) ?? KvCache;
+        KvCache = KvCacheChoice.For(settings.KvCacheType);
         Slots = settings.Slots;
         CpuOffload = settings.CpuOffload && CanOffload;
         ExpertsOnDisk = settings.ExpertsOnDisk && CpuOffload;

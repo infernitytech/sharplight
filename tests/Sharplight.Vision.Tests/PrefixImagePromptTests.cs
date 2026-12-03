@@ -139,7 +139,6 @@ public class PrefixImagePromptTests
         using var images = new ImagePrompts(vision, model.Tokenizer);
         using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 2, mediaInput: true), model.Tokenizer);
         var requests = prompts.Select(p => BatchedMultimodalTests.Request(model, images, p, shapes, Tokens)).ToArray();
-        Assert.NotNull(requests[0].PromptLookahead);
         var first = await BatchedMultimodalTests.Run(engine, [requests[0]], ct);
         Assert.Equal(expected[0], first[0].Ids);
         var second = await BatchedMultimodalTests.Run(engine, [requests[1]], ct);

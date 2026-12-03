@@ -44,7 +44,7 @@ public class TinyTokenizerTests
         int[] ids = t.Encode("hello");
         Assert.Equal(t.BosId, ids[0]);
         Assert.Equal(t.EosId, ids[^1]);
-        Assert.Equal(1, t.Encode("hello", addSpecial: false).Length);
+        Assert.Single(t.Encode("hello", addSpecial: false));
         Assert.Equal([t.EosId!.Value], t.EndOfGenerationIds);
         Assert.True(t.IsEndOfGeneration(t.EosId.Value));
     }

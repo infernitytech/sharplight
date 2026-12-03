@@ -166,7 +166,7 @@ internal sealed partial class GraphLowerer
     /// and 128-row token tiles over 128 weight rows. RTX PRO 4500, [4096 → 12288] NVFP4_GS after an L2 flush: 16 rows 43 µs (733 GB/s),
     /// 64 rows 49 µs, 256 rows 100 µs, 2,048 rows 497 µs (415 TFLOPS). The prompt tiles run with tensor copies where the device has them
     /// (<paramref name="tma"/>, <see cref="NativeFp4TensorCopies"/>): four stages of 128 values of K, 128-row token tiles from 193 rows
-    /// (RTX PRO 6000 Max-Q, dual [4096 → 12288] x 2: 256 rows 88 → 76 µs, 2,048 rows 563 → 545 µs; benchmarks.md section 343).
+    /// (RTX PRO 6000 Max-Q, dual [4096 → 12288] x 2: 256 rows 88 → 76 µs, 2,048 rows 563 → 545 µs; benchmarks.md section 348).
     /// </summary>
     private static (int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) NativeFp4Tile(long rows, bool dual, bool tma = false) => rows switch
     {
@@ -294,16 +294,20 @@ internal sealed partial class GraphLowerer
         => UseNativeFp4Gemm(node, type, n, k, xStride, n) && DiagnosticSwitches.NativeFp4Moe;
 
     /// <summary>The routing tile heights of the grouped FP4 GEMM.</summary>
-    private static readonly int[] NativeFp4MoeTiles = [16, 32, 64];
+    private static readonly int[] NativeFp4MoeTiles = [16, 32, 128];
 
     /// <summary>
     /// Routing tile rows of the grouped FP4 GEMM for <paramref name="items"/> routed items over <paramref name="experts"/> experts: 16-row
-    /// tiles while experts see a few items on average (batched decode: each tile streams its expert's weights once), 32 and 64 above.
+    /// tiles while experts see a few items on average (batched decode: each tile streams its expert's weights once), 32 below 32 items per
+    /// expert, 128 (the dense prompt GEMM's tile, <see cref="NativeFp4Tile"/>) from there. Step GPU ms of Qwen3-30B-A3B-NVFP4 on the RTX PRO
+    /// 6000 (docs/benchmarks.md section 346) by tile 16 / 32 / 64 / 128: 64 decode rows (4 items per expert) 10.95 / 11.61 / 14.91 / 12.14;
+    /// 256-row prompt (16) 14.59 / 14.14 / - / 16.32; 384 (24) 19.23 / 17.84 / - / 19.13; 512 (32) - / 20.66 / 22.57 / 20.23; 1,024 (64)
+    /// - / 35.56 / 35.55 / 28.09; 2,048 (128) - / 66.49 / 61.74 / 44.23. The 64-row tile never wins.
     /// </summary>
     private static int NativeFp4MoeTileRows(long items, long experts)
     {
         long perExpert = items / Math.Max(1, experts);
-        return perExpert <= 12 ? 16 : perExpert <= 48 ? 32 : 64;
+        return perExpert <= 12 ? 16 : perExpert < 32 ? 32 : 128;
     }
 
     /// <summary>
@@ -313,11 +317,13 @@ internal sealed partial class GraphLowerer
     /// </summary>
     /// <remarks>
     /// With <paramref name="dual"/> (the second expert stack of a gate / up pair and the CUDA form of the group, <see cref="DualEpilogueCudaSource"/>)
-    /// one launch multiplies both stacks and stores the group into <paramref name="y"/>.
+    /// one launch multiplies both stacks and stores the group into <paramref name="y"/>. With <paramref name="single"/> (the tables after y and
+    /// the CUDA form of a single-product epilogue, <c>NM_EPI1</c>: expert bias rows, router weights) the launch stores the epilogue of the
+    /// product into <paramref name="y"/>.
     /// </remarks>
     private void EmitNativeFp4Moe(string label, Node[] nodes, Node node, TensorRef x, long xStride, long rowsPerLead, bool perSlot, TensorRef w, TensorRef ids, TensorRef y,
         long maxTiles, long matvecMaxItems, Func<Bindings, long> items, Func<Bindings, int> tile, Func<Bindings, uint> tiles, TensorRef scratch, KernelArg scratchArg,
-        (TensorRef W2, string Epilogue)? dual = null)
+        (TensorRef W2, string Epilogue)? dual = null, (TensorRef[] Tables, string Epilogue)? single = null)
     {
         long n = w.Shape[1];
         long k = w.Shape[2];
@@ -333,16 +339,17 @@ internal sealed partial class GraphLowerer
             var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("F4_BM", shape.Bm), ("F4_BN", shape.Bn), ("F4_WM", shape.Wm), ("F4_WN", shape.Wn),
                 ("F4_STAGES", shape.Stages), ("F4_MINB", shape.MinBlocks), ("F4_GS", w.Type == DataType.NVFP4_GS ? 1 : 0), ("DUAL", isDual ? 1 : 0), ("F4_MOE", 1),
                 ("EXPERT_BYTES", w.Type.ByteSize(k) * n + "ull"), ("S", slots), ("MAXTILES", maxTiles), ("X_TOKEN", perSlot ? 0 : 1));
-            var kernel = _compiler.CompileCuda("gemm_fp4_native.cu", dual?.Epilogue.Replace("F8N_EPI2", "F4N_EPI2", StringComparison.Ordinal) ?? "", "gemm_fp4_native",
+            var kernel = _compiler.CompileCuda("gemm_fp4_native.cu", dual?.Epilogue.Replace("F8N_EPI2", "F4N_EPI2", StringComparison.Ordinal) ?? single?.Epilogue ?? "", "gemm_fp4_native",
                 shape.Wm * shape.Wn * 32, NativeFp4Shared(shape, false), _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
             int columns = isDual ? shape.Bn / 2 : shape.Bn;
             variants.Add(new KernelVariant(b => items(b) > matvecMaxItems && tile(b) == bm, kernel, b => new Grid(Grid.Div(n, columns), tiles(b))));
         }
 
+        TensorRef[] tables = single?.Tables ?? [];
         KernelArg[] args = dual is { } d
             ? [Pointer(quantized), Pointer(w), Pointer(d.W2), scratchArg, Pointer(y), TokenArg(ids)]
-            : [Pointer(quantized), Pointer(w), scratchArg, Pointer(y), TokenArg(ids)];
-        TensorRef[] reads = dual is { } r ? [quantized, w, r.W2, scratch] : [quantized, w, scratch];
+            : [Pointer(quantized), Pointer(w), scratchArg, Pointer(y), .. tables.Select(Pointer), TokenArg(ids)];
+        TensorRef[] reads = dual is { } r ? [quantized, w, r.W2, scratch] : [quantized, w, scratch, .. tables];
         Emit($"{label} fp4", nodes, [.. variants], args, reads, [y]);
     }
 }

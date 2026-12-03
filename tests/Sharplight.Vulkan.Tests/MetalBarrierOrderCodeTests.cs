@@ -20,7 +20,7 @@ public sealed class MetalBarrierOrderCodeTests
         {
             ["C"] = "8", ["S"] = "27648", ["G"] = "4", ["EPS"] = "1e-06", ["HAS_SCALE"] = "1", ["HAS_BIAS"] = "1", ["CHUNK"] = "4096",
         };
-        var kernel = new SlangCompiler().CompileLibrary("rows_split.slang", "groupnorm_stats", ShaderTarget.Metal, macros);
+        var kernel = new SlangCompiler().CompileLibrary("rows_split.slang", "groupnorm_stats", ShaderTarget.Metal, macros, null, TestContext.Current.CancellationToken);
         string source = Encoding.UTF8.GetString(kernel.Code);
         var function = Regex.Match(source, @"float wg_sum\w*\([^)]*\)\s*\{(?<body>.*?)\n\}", RegexOptions.Singleline);
         Assert.True(function.Success, "no wg_sum function in the Metal code");

@@ -25,7 +25,7 @@ public sealed class ChunkedWkv7KernelCodeTests
             {
                 foreach (string entry in new[] { "wkv7_chunk_prep", "wkv7_chunk_scan", "wkv7_chunk_out" })
                 {
-                    var kernel = compiler.CompileLibrary("wkv7_chunked.slang", entry, target, macros);
+                    var kernel = compiler.CompileLibrary("wkv7_chunked.slang", entry, target, macros, null, TestContext.Current.CancellationToken);
                     Assert.True(kernel.Code.Length > 0, $"{entry} {target} multi={multi} snapshot={snapshot} state={stateFormat} bv={bv}");
                 }
             }
@@ -43,7 +43,7 @@ public sealed class ChunkedWkv7KernelCodeTests
                 ("SEQ_MAX_ROWS", "63"), .. rollbackMacros]);
             foreach (var target in Targets)
             {
-                var kernel = compiler.CompileLibrary("wkv.slang", "wkv7", target, macros);
+                var kernel = compiler.CompileLibrary("wkv.slang", "wkv7", target, macros, null, TestContext.Current.CancellationToken);
                 Assert.True(kernel.Code.Length > 0, $"wkv7 {target} rollback={rollback}");
             }
         }

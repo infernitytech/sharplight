@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Sharplight.Models;
+using Sharplight.Speech;
 using Sharplight.Tasks;
 
 namespace Sharplight.Architectures;
@@ -11,6 +12,20 @@ namespace Sharplight.Architectures;
 /// </summary>
 internal sealed class MiniCpmoToken2WavVoice
 {
+    /// <summary>
+    /// The voice-profile tensors of a token2wav voice (<see cref="ToProfileTensors"/>), named and laid out as in openbmb's <c>prompt_cache.gguf</c>, and the
+    /// voice part each one is (<see cref="MiniCpmoToken2WavAdapter.SpeakerPart"/>, ...).
+    /// </summary>
+    public static readonly IReadOnlyList<(string Tensor, string Part)> ProfileTensors =
+    [
+        ("spk_cb", MiniCpmoToken2WavAdapter.SpeakerPart),
+        ("conformer_cnn_cache", MiniCpmoToken2WavAdapter.ConformerConvPart),
+        ("conformer_att_cache", MiniCpmoToken2WavAdapter.ConformerKvPart),
+        ("estimator_cnn_cache", MiniCpmoToken2WavAdapter.EstimatorConvPart),
+        ("estimator_att_cache", MiniCpmoToken2WavAdapter.EstimatorKvPart),
+    ];
+
+    private const int SpeakerWidth = 192;
     private const int HeadWidth = MiniCpmoToken2WavGraphs.Heads * 2 * MiniCpmoToken2WavGraphs.HeadDim;
     private readonly IWeightSource? _estimatorKv;
     private readonly float[][]? _blockKv;
@@ -19,7 +34,7 @@ internal sealed class MiniCpmoToken2WavVoice
     private readonly int _blocks;
     private readonly int _steps;
 
-    /// <summary>Reads a voice's parts.</summary>
+    /// <summary>Reads a model's built-in voice from its attachments.</summary>
     /// <param name="model">The token2wav model.</param>
     /// <param name="prefix">The voice's attachment prefix (<c>voices/{name}/</c>).</param>
     /// <param name="layers">Conformer layers at the token rate.</param>
@@ -27,13 +42,29 @@ internal sealed class MiniCpmoToken2WavVoice
     /// <param name="blocks">Estimator blocks.</param>
     /// <param name="steps">Euler steps.</param>
     public MiniCpmoToken2WavVoice(TaskModel model, string prefix, int layers, int upLayers, int blocks, int steps)
+        : this(AttachmentsOf(model, prefix), prefix, layers, upLayers, blocks, steps)
+    {
+    }
+
+    /// <summary>
+    /// Reads a voice's parts in <c>prompt_cache.gguf</c>'s layout (<see cref="ProfileTensors"/>): the small parts once, the estimator's keys and values per
+    /// evaluation from <paramref name="part"/>'s source (a mapped attachment or a file range: never held in memory as a whole).
+    /// </summary>
+    /// <param name="part">The source of a voice part (<see cref="MiniCpmoToken2WavAdapter.SpeakerPart"/>, ...).</param>
+    /// <param name="label">Names the voice in errors.</param>
+    /// <param name="layers">Conformer layers at the token rate.</param>
+    /// <param name="upLayers">Conformer layers at the frame rate.</param>
+    /// <param name="blocks">Estimator blocks.</param>
+    /// <param name="steps">Euler steps.</param>
+    /// <exception cref="InvalidDataException">The parts do not fit the model.</exception>
+    public MiniCpmoToken2WavVoice(Func<string, IWeightSource> part, string label, int layers, int upLayers, int blocks, int steps)
     {
         const int heads = MiniCpmoToken2WavGraphs.Heads;
         const int width = 2 * MiniCpmoToken2WavGraphs.HeadDim;
         _blocks = blocks;
         _steps = steps;
-        var component = model.Description.Component(MiniCpmoToken2WavAdapter.VocoderRole);
-        IWeightSource Source(string part) => model.Definition.Attachments[component.Attachments[prefix + part]];
+        ArgumentNullException.ThrowIfNull(part);
+        IWeightSource Source(string name) => part(name);
         Speaker = Floats(Source(MiniCpmoToken2WavAdapter.SpeakerPart));
         var conformerConv = Floats(Source(MiniCpmoToken2WavAdapter.ConformerConvPart));
         LookaheadCache = conformerConv[..(2 * MiniCpmoToken2WavGraphs.Hidden)];
@@ -62,9 +93,10 @@ internal sealed class MiniCpmoToken2WavVoice
         _estimatorKv = Source(MiniCpmoToken2WavAdapter.EstimatorKvPart);
         PromptFrames = (int)(_estimatorKv.ByteLength / sizeof(float) / (2L * steps * blocks * heads * width));
         if (PromptFrames != 2 * PromptTokens || _estimatorConv.Length != 2 * steps * blocks * 2 * 2 * MiniCpmoToken2WavGraphs.Hidden
-            || conformerConv.Length != 6 * MiniCpmoToken2WavGraphs.Hidden)
+            || conformerConv.Length != 6 * MiniCpmoToken2WavGraphs.Hidden || Speaker.Length != SpeakerWidth
+            || kv.Length != (layers + upLayers) * heads * doubled * width || doubled % 2 != 0)
         {
-            throw new InvalidDataException($"The token2wav voice '{prefix}' does not fit the model: {PromptTokens} prompt tokens, {PromptFrames} cached frames for {steps} steps of {blocks} blocks.");
+            throw new InvalidDataException($"The token2wav voice '{label}' does not fit the model: {PromptTokens} prompt tokens, {PromptFrames} cached frames for {steps} steps of {blocks} blocks.");
         }
     }
 
@@ -144,6 +176,85 @@ internal sealed class MiniCpmoToken2WavVoice
         }
 
         return (kv, _estimatorConv.AsSpan((int)(index * convLength), convLength).ToArray());
+    }
+
+    /// <summary>
+    /// The voice as voice-profile tensors in <c>prompt_cache.gguf</c>'s layout (<see cref="ProfileTensors"/>; outermost dimension first): <c>spk_cb</c> [192],
+    /// <c>conformer_cnn_cache</c> [6, 512], <c>conformer_att_cache</c> [layers, 8, 2P, 128] (the token-rate layers hold their P rows twice),
+    /// <c>estimator_cnn_cache</c> [2, steps · blocks, 2, 1024] and <c>estimator_att_cache</c> [2, steps · blocks · 8, 2P, 128] (cond, then uncond).
+    /// </summary>
+    public Dictionary<string, VoiceTensor> ToProfileTensors()
+    {
+        const int heads = MiniCpmoToken2WavGraphs.Heads;
+        const int width = 2 * MiniCpmoToken2WavGraphs.HeadDim;
+        int frames = PromptFrames;
+        int layers = _layerCaches.Length;
+        var conformerKv = new float[(long)layers * heads * frames * width];
+        for (int l = 0; l < layers; l++)
+        {
+            var cache = _layerCaches[l];
+            int rows = cache.Length / (heads * width);
+            for (int h = 0; h < heads; h++)
+            {
+                for (int r = 0; r < frames; r++)
+                {
+                    cache.AsSpan((((r % rows) * heads) + h) * width, width).CopyTo(conformerKv.AsSpan((((((l * heads) + h) * frames) + r) * width)));
+                }
+            }
+        }
+
+        int evaluations = 2 * _steps * _blocks;
+        long blockLength = (long)frames * HeadWidth;
+        var estimatorKv = new byte[checked(evaluations * blockLength * sizeof(float))];
+        var target = MemoryMarshal.Cast<byte, float>(estimatorKv.AsSpan());
+        for (int index = 0; index < evaluations; index++)
+        {
+            var stored = target.Slice((int)(index * blockLength), (int)blockLength);
+            if (_blockKv is null)
+            {
+                _estimatorKv!.Read(index * blockLength * sizeof(float), MemoryMarshal.AsBytes(stored));
+                continue;
+            }
+
+            var kv = _blockKv[index];
+            for (int h = 0; h < heads; h++)
+            {
+                for (int r = 0; r < frames; r++)
+                {
+                    kv.AsSpan(((r * heads) + h) * width, width).CopyTo(stored.Slice(((h * frames) + r) * width, width));
+                }
+            }
+        }
+
+        return new Dictionary<string, VoiceTensor>(StringComparer.Ordinal)
+        {
+            ["spk_cb"] = VoiceTensor.From(Speaker),
+            ["conformer_cnn_cache"] = VoiceTensor.From([.. LookaheadCache, .. UpsampleCache], [6, MiniCpmoToken2WavGraphs.Hidden]),
+            ["conformer_att_cache"] = VoiceTensor.From(conformerKv, [layers, heads, frames, width]),
+            ["estimator_cnn_cache"] = VoiceTensor.From(_estimatorConv, [2, _steps * _blocks, 2, 2 * MiniCpmoToken2WavGraphs.Hidden]),
+            ["estimator_att_cache"] = new VoiceTensor(VoiceTensor.Float32, [2, _steps * _blocks * heads, frames, width], estimatorKv),
+        };
+    }
+
+    /// <summary>The voice part sources of voice-profile tensors in <c>prompt_cache.gguf</c>'s layout (<see cref="ProfileTensors"/>; not copied).</summary>
+    /// <param name="tensors">The tensors by name.</param>
+    /// <param name="label">Names the voice in errors.</param>
+    /// <exception cref="InvalidDataException">A tensor is missing.</exception>
+    public static Func<string, IWeightSource> PartsOf(IReadOnlyDictionary<string, IWeightSource> tensors, string label)
+    {
+        var parts = new Dictionary<string, IWeightSource>(StringComparer.Ordinal);
+        foreach (var (tensor, part) in ProfileTensors)
+        {
+            parts[part] = tensors.TryGetValue(tensor, out var source) ? source : throw new InvalidDataException($"The token2wav voice '{label}' has no '{tensor}' data.");
+        }
+
+        return part => parts[part];
+    }
+
+    private static Func<string, IWeightSource> AttachmentsOf(TaskModel model, string prefix)
+    {
+        var component = model.Description.Component(MiniCpmoToken2WavAdapter.VocoderRole);
+        return part => model.Definition.Attachments[component.Attachments[prefix + part]];
     }
 
     private static float[] Floats(IWeightSource source)

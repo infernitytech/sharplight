@@ -11,7 +11,6 @@ using Sharplight.Runtime;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Threading;
 using Sharplight.Tasks;
-using Sharplight.Tensors;
 using Sharplight.Vision;
 
 namespace Sharplight.Studio.Services.Runtime;
@@ -248,6 +247,12 @@ internal sealed class EngineModelRuntime : IModelRuntime
     /// <inheritdoc/>
     public Task<ModelWeightFormats> DescribeWeightFormatsAsync(ModelLoadRequest request, CancellationToken cancellationToken)
         => Task.Run(() => _estimator.WeightFormats(request, cancellationToken), cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<string> ResolveKvCacheTypeAsync(ModelLoadRequest request, CancellationToken cancellationToken)
+        => request.Settings.IsAutoKvCache
+            ? Task.Run(() => _estimator.KvCacheType(request, cancellationToken), cancellationToken)
+            : Task.FromResult(request.Settings.ConcreteKvCacheType());
 
     /// <inheritdoc/>
     public Task<IReadOnlyList<DeviceMemory>> GetDeviceMemoryAsync(IReadOnlyList<string> disabledFeatures, CancellationToken cancellationToken)
@@ -523,7 +528,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
             Adapter = { PackageGraphs = settings.PackageGraphs },
             ContextLength = settings.ContextLength,
             MaxBatchTokens = settings.BatchTokens,
-            KvCacheType = DataType.Get(settings.KvCacheType),
+            KvCacheType = settings.EngineKvCacheType,
             DisabledFeatures = CompileDisabledFeatures(disabled, settings),
             Auxiliary = ChatAuxiliary(request),
             Log = LoadLog(model.OnLoadMessage),
@@ -542,11 +547,22 @@ internal sealed class EngineModelRuntime : IModelRuntime
             },
             NgramDraftTokens = settings.NgramDraftTokens,
             MtpDraftTokens = settings.MtpDraftTokens,
-            Service = new ModelServiceOptions { DefaultMaxTokens = 0, ImageDecoder = ChatRequestMapper.DecodeImage },
+            Service = new ModelServiceOptions { DefaultMaxTokens = 0, ImageDecoder = ChatRequestMapper.DecodeImage, VideoDecoder = VideoDecoderFor(_engine.Services) },
             // A chat audio tower (the request's audio auxiliary, or the one the importer finds beside the GGUF) is loaded for audio parts.
             AudioInput = true,
         };
         return new LlmChatModelLoader(_engine.Loader, id, request.Path, load, chat);
+    }
+
+    /// <summary>Samples chat video parts (2 frames per second, with the audio track) through the container's video decoder; null without one.</summary>
+    internal static Func<VideoData, Sharplight.Video.VideoClip>? VideoDecoderFor(IServiceProvider services)
+    {
+        if (services.GetService(typeof(Sharplight.Video.VideoDecoderCatalog)) is Sharplight.Video.VideoDecoderCatalog catalog && catalog.TryFind(out var decoder))
+        {
+            return new ChatVideoDecoder(decoder, storage: services.GetService(typeof(Sharplight.Storage.StorageLayout)) as Sharplight.Storage.StorageLayout).Decode;
+        }
+
+        return null;
     }
 
     /// <summary>

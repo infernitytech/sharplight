@@ -28,4 +28,21 @@
     <ProjectReference Include="../../../src/Sharplight.Import.Gguf/Sharplight.Import.Gguf.csproj" />
     <ProjectReference Include="../../../src/Sharplight.Import.Onnx/Sharplight.Import.Onnx.csproj" />
   </ItemGroup>
+  <!--
+    The Vulkan variant (#1114): -p:SharplightSampleVulkan=true adds Sharplight.Vulkan (so Sharplight.Shaders and SlangShaderSharp, whose
+    glibc libslang-*.so Sharplight.Shaders' buildTransitive targets drop for android-* RIDs) and the self-test line
+    "selftest kernel-compiler ..." (KernelCompilerReport). -p:SharplightKernelCompilerVersion=<version> adds the opt-in package
+    Sharplight.Native.KernelCompiler.Android (Slang built for Android) of that version, e.g. from a local folder given as
+    -p:RestoreAdditionalProjectSources=<folder with the .nupkg>. .github/workflows/android.yml builds this variant, checks the APK's
+    libslang-compiler.so files and runs its self-test on the emulator.
+  -->
+  <PropertyGroup Condition="'$(SharplightSampleVulkan)' == 'true'">
+    <DefineConstants>$(DefineConstants);SHARPLIGHT_SAMPLE_VULKAN</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(SharplightSampleVulkan)' == 'true'">
+    <ProjectReference Include="../../../src/Sharplight.Vulkan/Sharplight.Vulkan.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(SharplightSampleVulkan)' == 'true' And '$(SharplightKernelCompilerVersion)' != ''">
+    <PackageReference Include="Sharplight.Native.KernelCompiler.Android" VersionOverride="$(SharplightKernelCompilerVersion)" />
+  </ItemGroup>
 </Project>

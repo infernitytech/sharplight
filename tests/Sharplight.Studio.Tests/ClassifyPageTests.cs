@@ -63,7 +63,7 @@ public sealed class ClassifyPageTests
         Assert.Equal(ClassifyMode.Token, page.Mode);
         Assert.True(page.Panel.Parameters.Single(parameter => parameter.Key == "aggregation").IsVisibleNow);
         Assert.False(page.Panel.Parameters.Single(parameter => parameter.Key == "topk").IsVisibleNow);
-        Assert.Equal(text.Kind, ModelKinds.TextClassification);
+        Assert.Equal(ModelKinds.TextClassification, text.Kind);
     }
 
     [Fact]
@@ -232,6 +232,46 @@ public sealed class ClassifyPageTests
         Assert.Equal("Ada Lovelace moved to Paris in 1835.", page.InputText);
         Assert.Equal("person, city, date", page.EntityTypes);
         Assert.Equal(3, page.Entities.Count);
+    }
+
+    [Fact]
+    public async Task EntityExtraction_ShowsTheBiEncoderHint_OnlyForAModelThatPrecomputesEntityTypes()
+    {
+        using var services = new TestServices();
+        var cross = new FakeModel("gliner-cross") { Kind = ModelKinds.EntityExtraction };
+        cross.Clients[typeof(IEntityExtractor)] = new FakeEntityExtractor();
+        var bi = new FakeModel("gliner-bi") { Kind = ModelKinds.EntityExtraction, State = ResidentState.Sleeping };
+        bi.Clients[typeof(IEntityExtractor)] = new FakeEntityExtractor { PrecomputesEntityTypes = true };
+        services.Runtime.Add(cross);
+        services.Runtime.Add(bi);
+        var page = new ClassifyPageViewModel(services.Services, new FakeNavigator());
+        await page.ActivateAsync();
+        page.SelectModel(cross);
+        await page.EntityTypesProbe.WaitAsync(TestContext.Current.CancellationToken);
+        Assert.False(page.ShowBiEncoderHint);
+
+        // A sleeping model is not loaded just to show the hint; its first run tells.
+        page.SelectModel(bi);
+        await page.EntityTypesProbe.WaitAsync(TestContext.Current.CancellationToken);
+        Assert.False(page.ShowBiEncoderHint);
+        page.InputText = "Ada Lovelace moved to Paris.";
+        await RunAsync(page);
+        Assert.True(page.ShowBiEncoderHint);
+        Assert.Contains("encoded once", page.BiEncoderHintText, StringComparison.Ordinal);
+
+        page.SelectModel(cross);
+        Assert.False(page.ShowBiEncoderHint);
+        page.SelectModel(bi);
+        Assert.True(page.ShowBiEncoderHint);
+
+        // A loaded bi-encoder shows it as soon as it is chosen.
+        var loaded = new FakeModel("gliner-bi-loaded") { Kind = ModelKinds.EntityExtraction };
+        loaded.Clients[typeof(IEntityExtractor)] = new FakeEntityExtractor { PrecomputesEntityTypes = true };
+        services.Runtime.Add(loaded);
+        page.Picker.Refresh();
+        page.SelectModel(loaded);
+        await page.EntityTypesProbe.WaitAsync(TestContext.Current.CancellationToken);
+        Assert.True(page.ShowBiEncoderHint);
     }
 
     [Fact]

@@ -87,7 +87,7 @@ public sealed class LoraTests
         page.Panel.Parameters.OfType<TextParameterViewModel>().Single(parameter => parameter.Key == "seed").Value = "3";
         page.RunCommand.Execute(null);
         await page.Queue.Items.Single().Completion.WaitAsync(TestContext.Current.CancellationToken);
-        var stored = new ImageGalleryStore(services.Services.Pages.GenerationsDirectory("images")).Load().Single();
+        var stored = new ImageGalleryStore(services.Services.Pages.GenerationsDirectory("images")).Load(TestContext.Current.CancellationToken).Single();
         Assert.Equal([new GalleryLora { Name = "style", Scale = 0.8f, Path = style }], stored.Loras);
 
         // Changing a strength makes the model reload with the new role.

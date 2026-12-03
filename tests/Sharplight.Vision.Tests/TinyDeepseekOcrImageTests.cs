@@ -68,7 +68,7 @@ public class TinyDeepseekOcrImageTests
         int rows = r.GetProperty("rows").GetInt32();
         var expected = r.GetProperty("embeddings").EnumerateArray().Select(e => e.GetSingle()).ToArray();
 
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [slot!], ContextLength = 2048, Auxiliary = gguf ? new Dictionary<string, string> { [AuxiliaryRoles.Mmproj] = mmproj } : new Dictionary<string, string>() }));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [slot!], ContextLength = 2048, Auxiliary = gguf ? new Dictionary<string, string> { [AuxiliaryRoles.Mmproj] = mmproj } : new Dictionary<string, string>() }, cancellationToken: TestContext.Current.CancellationToken));
         using var vision = model.CreateVisionEncoder();
         var tiles = new List<float[]>();
         if (columns * rows > 1)
@@ -164,7 +164,7 @@ public class TinyDeepseekOcrImageTests
             }
         }
 
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [Env.Cpu()], ContextLength = 64 }));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [Env.Cpu()], ContextLength = 64 }, cancellationToken: TestContext.Current.CancellationToken));
         var p = VisionParameters.Of(model.Definition)!;
         var image = new VisionPreprocessor(p).Process(new RgbImage(width, height, rgb));
         bool tiled = columns * rows > 1;
@@ -221,7 +221,7 @@ public class TinyDeepseekOcrImageTests
             }
         }
 
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [slot!], ContextLength = 2048 }));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [slot!], ContextLength = 2048 }, cancellationToken: TestContext.Current.CancellationToken));
         using var vision = model.CreateVisionEncoder();
         using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
         var ids = new Generator(session, model.Tokenizer, vision)
@@ -252,7 +252,7 @@ public class TinyDeepseekOcrImageTests
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj), "tiny DeepSeek-OCR GGUF or mmproj not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = gguf, Devices = [slot!], ContextLength = 512, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj } }));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = gguf, Devices = [slot!], ContextLength = 512, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj } }, cancellationToken: TestContext.Current.CancellationToken));
         using var vision = model.CreateVisionEncoder();
         const int size = 1024;
         var view = new float[3 * size * size];

@@ -40,7 +40,7 @@ public sealed class AudioApiTests : IAsyncLifetime
     {
         var response = await Post("/v1/audio/transcriptions", ("model", "whisper-1"), ("language", "de"));
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         Assert.Equal("Hello world.", body.RootElement.GetProperty("text").GetString());
         Assert.Equal("de", _recognizer.LastOptions!.Language);
         Assert.False(_recognizer.LastOptions.Translate);
@@ -52,7 +52,7 @@ public sealed class AudioApiTests : IAsyncLifetime
     {
         var response = await Post("/v1/audio/translations", ("model", "any-name"), ("response_format", "verbose_json"));
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         Assert.Equal("translate", body.RootElement.GetProperty("task").GetString());
         Assert.Equal(1.0, body.RootElement.GetProperty("duration").GetDouble(), 3);
         var segments = body.RootElement.GetProperty("segments");
@@ -67,7 +67,7 @@ public sealed class AudioApiTests : IAsyncLifetime
     public async Task WordGranularityAndTemperature_MapToTheOptions()
     {
         var response = await Post("/v1/audio/transcriptions", ("response_format", "verbose_json"), ("timestamp_granularities[]", "word"));
-        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         Assert.Equal(TimestampGranularity.Word, _recognizer.LastOptions!.Timestamps);
         Assert.Same(TemperatureFallbackOptions.Whisper, _recognizer.LastOptions.TemperatureFallback);
         var words = body.RootElement.GetProperty("words");
@@ -84,11 +84,11 @@ public sealed class AudioApiTests : IAsyncLifetime
     [Fact]
     public async Task Subtitles_AreSrtAndVtt()
     {
-        string srt = await (await Post("/v1/audio/transcriptions", ("response_format", "srt"))).Content.ReadAsStringAsync();
+        string srt = await (await Post("/v1/audio/transcriptions", ("response_format", "srt"))).Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         Assert.StartsWith("1\n00:00:00,000 --> 00:00:00,500\nHello\n\n2\n", srt, StringComparison.Ordinal);
-        string vtt = await (await Post("/v1/audio/transcriptions", ("response_format", "vtt"))).Content.ReadAsStringAsync();
+        string vtt = await (await Post("/v1/audio/transcriptions", ("response_format", "vtt"))).Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         Assert.StartsWith("WEBVTT\n\n00:00:00.000 --> 00:00:00.500\nHello\n", vtt, StringComparison.Ordinal);
-        string text = await (await Post("/v1/audio/transcriptions", ("response_format", "text"))).Content.ReadAsStringAsync();
+        string text = await (await Post("/v1/audio/transcriptions", ("response_format", "text"))).Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         Assert.Equal("Hello world.\n", text);
     }
 
@@ -96,7 +96,7 @@ public sealed class AudioApiTests : IAsyncLifetime
     public async Task MissingFileOrBadFormat_IsBadRequest()
     {
         using var empty = new MultipartFormDataContent { { new StringContent("whisper-1"), "model" } };
-        var missing = await _client.PostAsync("/v1/audio/transcriptions", empty);
+        var missing = await _client.PostAsync("/v1/audio/transcriptions", empty, TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
         var badFormat = await Post("/v1/audio/transcriptions", ("response_format", "mp3"));
         Assert.Equal(HttpStatusCode.BadRequest, badFormat.StatusCode);
@@ -108,7 +108,7 @@ public sealed class AudioApiTests : IAsyncLifetime
         var response = await Post("/v1/audio/transcriptions", ("model", "whisper-1"), ("stream", "true"), ("timestamp_granularities[]", "word"));
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("text/event-stream", response.Content.Headers.ContentType!.MediaType);
-        string body = await response.Content.ReadAsStringAsync();
+        string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         var events = body.Split("\n\n", StringSplitOptions.RemoveEmptyEntries)
             .Select(e => JsonDocument.Parse(Assert.Single(e.Split('\n'), l => l.StartsWith("data: ", StringComparison.Ordinal))["data: ".Length..]).RootElement)
             .ToList();

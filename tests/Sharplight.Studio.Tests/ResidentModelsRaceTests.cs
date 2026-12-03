@@ -22,13 +22,13 @@ public sealed class ResidentModelsRaceTests
         };
         services.Runtime.Add(new FakeModel("b"));
 
-        var first = Task.Run(resident.Refresh);
-        inside.Wait(TimeSpan.FromSeconds(5));
+        var first = Task.Run(resident.Refresh, TestContext.Current.CancellationToken);
+        inside.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         var other = Task.Run(() =>
         {
             second.Set();
             resident.Refresh();
-        });
+        }, TestContext.Current.CancellationToken);
 
         await Task.WhenAll(first, other);
 
@@ -80,7 +80,7 @@ public sealed class ResidentModelsRaceTests
                     services.Runtime.UnloadAsync($"m{(i - 1) % 5}-{i - 1}").Wait();
                 }
             }
-        });
+        }, TestContext.Current.CancellationToken);
 
         await mutator;
         await stop.CancelAsync();

@@ -37,7 +37,7 @@ public class StepShapeBucketTests
         string path = Path.Combine(Models, name);
         Assert.SkipUnless(File.Exists(path), $"{path} not present");
         using var device = OpenDevice(gpu);
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 256 }));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 256 }, cancellationToken: TestContext.Current.CancellationToken));
         using var padded = (MultiSequenceDecoder)model.CreateBatchDecoder(slots: 4);
         using var exact = (MultiSequenceDecoder)model.CreateBatchDecoder(slots: 4);
         Assert.True(padded.KvBlockSize > 0, "the decoder is not paged by default");
@@ -118,7 +118,7 @@ public class StepShapeBucketTests
         Assert.SkipUnless(File.Exists(path), $"{path} not present");
         const int Slots = 128, Decoding = 40, Prompts = 8;
         using var device = OpenDevice(gpu);
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 256 }));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 256 }, cancellationToken: TestContext.Current.CancellationToken));
         using var padded = (MultiSequenceDecoder)model.CreateBatchDecoder(slots: Slots);
         using var exact = (MultiSequenceDecoder)model.CreateBatchDecoder(slots: Slots);
         using var single = model.CreateBatchDecoder(slots: 2);

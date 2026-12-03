@@ -28,7 +28,7 @@ public partial class SpeculativeDecodingTests
         try
         {
             Split(ModelPath, trunk, sidecar, name => !name.StartsWith("mtp.", StringComparison.Ordinal));
-            var error = Assert.Throws<NotSupportedException>(() => new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = sidecar, Devices = [] })));
+            var error = Assert.Throws<NotSupportedException>(() => new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = sidecar, Devices = [] }, cancellationToken: TestContext.Current.CancellationToken)));
             Assert.Contains($"'{AuxiliaryRoles.Draft}' auxiliary source", error.Message, StringComparison.Ordinal);
 
             var whole = await DraftProposals(ModelPath, vulkan, new Dictionary<string, string>());

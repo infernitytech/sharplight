@@ -26,7 +26,7 @@ public class SessionFootprintTests
         Assert.SkipUnless(File.Exists(path), $"{path} not present");
         using var device = WindowKvParityTests.OpenDevice(gpu: false);
         using var model = new LlmModel(TaskModel.Load(TestHost.Loader,
-            new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = Context, MaxBatchTokens = Batch }));
+            new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = Context, MaxBatchTokens = Batch }, cancellationToken: TestContext.Current.CancellationToken));
         var decode = model.Definition.Graph(WellKnown.DecodeGraph);
         long vocab = model.Tokenizer.VocabSize;
 

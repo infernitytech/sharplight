@@ -43,4 +43,10 @@ internal enum ModelCapabilities
     /// speech-synthesis model.
     /// </summary>
     SpeechOutput = 256,
+
+    /// <summary>
+    /// Takes video: the engine can decode video files for the model (<see cref="Sharplight.Llm.Serving.Chat.ModelService.SupportsVideo"/>, a video-capable vision
+    /// model such as Qwen's and a video decoder, the bundled FFmpeg), so video files can be attached to chat messages.
+    /// </summary>
+    VideoInput = 512,
 }

@@ -87,7 +87,7 @@ public class KimiVisionTests
         {
             ModelPath = gguf,
             Devices = [slot!], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        }));
+        }, cancellationToken: TestContext.Current.CancellationToken));
         // The GPU's reduced-precision accumulation over the 27 layers.
         CheckPng(model, Path.Combine(dir, $"moon-{size}.png"), reference, gpu ? 5e-3 : 1e-4, "transformers", gpu);
     }
@@ -112,7 +112,7 @@ public class KimiVisionTests
         {
             ModelPath = gguf,
             Devices = [slot!], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        }));
+        }, cancellationToken: TestContext.Current.CancellationToken));
         using var vision = model.CreateVisionEncoder();
         var prompt = new ChatTemplate(model.ChatTemplate!, "", "").Render(
             [new ChatMessage("user", Parts: [ChatContentPart.Image(), ChatContentPart.FromText("Describe this image.")])],
@@ -162,7 +162,7 @@ public class KimiVisionTests
         {
             ModelPath = stub,
             Devices = [slot!], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        }));
+        }, cancellationToken: TestContext.Current.CancellationToken));
         // 1.4-1.9e-5 relative rms on the CPU and on llvmpipe; the NVIDIA GPUs' reduced-precision accumulation over the 27 layers is looser.
         CheckPng(model, png, reference, gpu ? 5e-3 : 1e-4, k31 ? "torch" : "transformers", gpu);
         // libmtmd's own error: its CPU GELU is an f16 table lookup (GGML_GELU_FP16) and its f16 weights multiply f16-rounded activations. It is

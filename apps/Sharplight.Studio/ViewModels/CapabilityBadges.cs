@@ -20,8 +20,11 @@ internal sealed record CapabilityBadges(ModelCapabilities Capabilities)
     /// <summary>Audio badge: the model listens to recordings (a chat audio tower).</summary>
     public bool Audio => Capabilities.HasFlag(ModelCapabilities.AudioInput);
 
+    /// <summary>Video badge: the model takes video files (the engine samples them into frames).</summary>
+    public bool Video => Capabilities.HasFlag(ModelCapabilities.VideoInput);
+
     /// <summary>"Text only" badge: a chat model without a vision or audio tower the engine runs.</summary>
-    public bool TextOnly => Capabilities.HasFlag(ModelCapabilities.Chat) && !Vision && !Audio;
+    public bool TextOnly => Capabilities.HasFlag(ModelCapabilities.Chat) && !Vision && !Audio && !Video;
 
     /// <summary>Nothing is known (e.g. a GGUF file before it was loaded or converted).</summary>
     public bool Unknown => Capabilities == ModelCapabilities.None;
