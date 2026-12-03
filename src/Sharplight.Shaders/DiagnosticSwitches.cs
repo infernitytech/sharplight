@@ -1329,6 +1329,13 @@ internal static class DiagnosticSwitches
     public static bool MultiMatvec { get; } = Read("SHARPLIGHT_MULTI_MATVEC") != "0";
 
     /// <summary>
+    /// False (<c>SHARPLIGHT_INTDOT_MULTI_MATVEC=0</c>) keeps the members of a q / k / v group on their own int-dot matvec launches
+    /// (mmvq.slang <c>mmvq</c>) instead of one multi-output int-dot matvec (<c>mmvq_multi</c>, #470) for decode steps of one row and the
+    /// row-invariant buckets of <c>SHARPLIGHT_MULTI_MATVEC_MAX_ROWS</c>; <c>SHARPLIGHT_MULTI_MATVEC=0</c> turns it off too.
+    /// </summary>
+    public static bool IntDotMultiMatvec { get; } = Read("SHARPLIGHT_INTDOT_MULTI_MATVEC") != "0";
+
+    /// <summary>
     /// <c>SHARPLIGHT_MULTI_MATVEC_MAX_ROWS=n</c>: the largest row-invariant bucket (rows of x) the multi-output split-K matvec serves
     /// (1: single rows only), or null for the default (GraphLowerer.MultiMatvecMaxRows).
     /// </summary>
