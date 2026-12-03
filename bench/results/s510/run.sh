@@ -1,7 +1,7 @@
 #!/bin/bash
 # benchmarks §283 (#510): BatchBench greedy steps and SpecBench k = 0/1/3 on Vulkan, SHARPLIGHT_MV_XSUM=0 (old) against the default (new), one build,
 # order swapped per round. From the repository root after building bench/BatchBench and bench/SpecBench; SHARPLIGHT_VK_DEVICES pins the GPU.
-# Since #794 BatchBench's multi-sequence steps take the plain kernels unless SHARPLIGHT_ROW_INVARIANT_STEPS=0 is set: use bench/results/s616/run.sh (#616, §355).
+# Since #794 BatchBench's multi-sequence steps take the plain kernels unless SHARPLIGHT_ROW_INVARIANT_STEPS=0 is set: use bench/results/s616/run.sh (#616, §377).
 # usage: ROUNDS=4 run.sh <out dir> "<label>:<model>:<extra args>" ...   ("8b"-labels run BatchBench only)
 BB=bench/BatchBench/bin/Release/net11.0/BatchBench; SB=bench/SpecBench/bin/Release/net11.0/SpecBench
 OUT=$1; shift

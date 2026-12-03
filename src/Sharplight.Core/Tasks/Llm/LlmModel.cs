@@ -826,6 +826,8 @@ public sealed class LlmModel : IDisposable
     /// reads nearly every expert. Fixed by the first compilation of the model, so every session and decoder agrees. A prefix language model
     /// (<see cref="VisionParameters.PrefixImageAttention"/>, PaliGemma) gets at least <see cref="PrefixPassRows"/>, also over a smaller
     /// <see cref="TaskLoadOptions.MaxBatchTokens"/>: its image + prompt prefix is one bidirectional block, whose rows must be in one pass.
+    /// The automatic choice stays at or below the devices' <see cref="DeviceInfo.PreferredPrefillRows"/> (the smallest reported): rows that fit
+    /// but prefill no faster per token only hold memory (#1262).
     /// </summary>
     /// <remarks>
     /// Larger chunks fill the GPU better at prefill: one 2048-row pass instead of four 512-row passes takes 30-40 % less time on
@@ -872,6 +874,16 @@ public sealed class LlmModel : IDisposable
             return floor;
         }
 
+        // "It fits" is no reason to hold the memory (#1262): a device whose larger prompt passes stop paying (Metal on unified memory, where
+        // the activations share RAM with the system) reports the rows where its per-token prefill peaks, and the automatic choice stays there.
+        int preferred = devices.Select(slot => slot.Device.Info.PreferredPrefillRows).Where(p => p > 0).DefaultIfEmpty(0).Min();
+        string preference = "";
+        if (preferred > 0 && rows > preferred)
+        {
+            rows = Math.Max(floor, preferred);
+            preference = $", device preference {preferred}";
+        }
+
         // The activation arena is one buffer: on devices with a small largest buffer (phones, SHARPLIGHT_LIMIT_MAX_ALLOCATION; #766) it
         // bounds the rows per pass as well (the arena alone: the logits, the granule and the resident share are other allocations; #1153).
         long largest = devices.Min(slot => slot.Device.LargestWeightBuffer);
@@ -882,8 +894,8 @@ public sealed class LlmModel : IDisposable
         }
 
         _options.Log?.Invoke(largest == long.MaxValue
-            ? $"Rows per forward pass: {rows} (automatic, {capacity / 1048576} MiB available)."
-            : $"Rows per forward pass: {rows} (automatic, {capacity / 1048576} MiB available, largest buffer {largest / 1048576.0:0.##} MiB).");
+            ? $"Rows per forward pass: {rows} (automatic, {capacity / 1048576} MiB available{preference})."
+            : $"Rows per forward pass: {rows} (automatic, {capacity / 1048576} MiB available, largest buffer {largest / 1048576.0:0.##} MiB{preference}).");
         return rows;
     }
 

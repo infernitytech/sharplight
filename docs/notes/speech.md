@@ -52,7 +52,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   openai's own `transcribe` (other decoding rules, zero-padded log-mel).
 
 - Frame recognizers on recordings over 30 s (#941, model-support section 13 "Recordings longer than a window"): `FrameWindowing` (quiet cuts,
-  3 s context after each cut, next window starts at the cut, per-window features), words merged by start time in `FrameSpeechRecognizer.KeepWords`.
+  3 s context after each cut, next window starts at the cut, per-window features), words merged by `FrameWordMerge` (#1257: words up to 1 s past the cut from the earlier window, threshold + alignment by text and time,
+  words the next window skips at its start borrowed from the earlier one). `SweptCutKeepsEveryWordOnce` (cut forced into speech) shows
+  losses parakeet-ctc-0.6b never has: test merge changes on parakeet-tdt-0.6b-v3 (fedora-ws: `~/models/hf/parakeet-tdt-0.6b-v3`).
   Measure changes with `FrameWindowingTests.LongRecordingWer` (`SHARPLIGHT_LONG_SPEECH` = joined LibriSpeech chapters from
   `tests/Sharplight.Speech.Tests/tools/make_long_librispeech.py`; `_OUT` dumps the transcripts, `_FILES=n` takes the first n). parakeet-tdt-0.6b-v3
   skips whole sentences of windows that start mid-speech (transformers too): check a suspicious window against transformers' `ParakeetForTDT`
@@ -101,7 +103,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `AudioFeatureExtractors.Create` callers stay on the host. Whole-recording steps (Whisper clamp, per-channel norm) run on the host in
   `LogMelSpectrogram.Finish`; keep host and graph forms in step when adding log-mel options. Tests: `GraphLogMelSpectrogramTests` (no assets).
   Its power spectrum is one dense Mul of the [re, im] pairs into a mel MatMul over a column-doubled filter bank (#884, benchmarks §301.2).
-  The GPU `Dft` is a double-f32 mixed-radix FFT (`GraphLowerer.Fft.cs`, #1022, §301.5) for lengths ≤ 1024 with prime factors 2 / 3 / 5 / 7:
+  The GPU `Dft` is a double-f32 mixed-radix FFT (`GraphLowerer.Fft.cs`, #1022, §301.5) for lengths with prime factors 2 / 3 / 5 / 7 whose row
+  (16 B per term) fits the device's workgroup memory, at most 3072 (`FftMaxLength`, #1172: 2048 on Metal / llvmpipe's 32 KiB, 3072 on NVIDIA's 48 KiB):
   keep the hi + lo values (a plain-f32 FFT is less accurate than the compensated direct sum: Whisper 128 mels at 2.68e-5 of its 2.76e-5 bound),
   the f64-rounded twiddle table (no device sin / cos), `precise` TwoSums and the TwoProduct on `fma`. `SHARPLIGHT_DFT_DIRECT=1` forces the direct form.
   Other lengths take the direct f32 sum (`GraphLowerer.Signal.cs`): keep its quadrant-reduced twiddle and Kahan sums, Metal misses Whisper's bound without either (#818, §301.3),
@@ -140,6 +143,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `PYTHONPATH=gguf-py`) with `llamacpp-ref/` (`llama-tts --temp 0 -ctk f32 -ctv f32 -fa off`; an f16 KV cache alone moves temperature-0 audio by 0.5 relative RMS, so
   compare frame counts, first frames and loudness, not whole waveforms); artifact `models/pocket-tts-gguf-issue-737.tar.gz` (into `~/models/tts`). Speech gen projectors share `clip` with vision mmprojs: `ClipGgufMapping.ForLayout` routes them,
   `GgufImporter.FindCompanions` finds them beside the text GGUF (`s_genProjectors`; of several pairs in one folder, the projector name sharing the longest prefix).
+  Voice cloning (#739, `PocketTtsCloningTests`): the gated `kyutai/pocket-tts` is not readable with our token; the human-approved stand-in is the CC-BY-4.0 re-upload
+  `3podi/pocket-tts-complete` (`tts_b6369a24_complete.safetensors` = b6369a24 with the encoder, f16; package config `english_2026-01`) as
+  `~/models/tts/pocket-tts-cloning/languages/english_2026-01/model.safetensors` + the public root `tokenizer.json` (Mac mini; artifact `models/pocket-tts-cloning-issue-739.tar.gz`,
+  with the reference case `pocket-tts-ref/clone`). The public release zeroes only the SEANet encoder and encoder transformer (speaker projection and downsampling are real), so the
+  importer tests the encoder bytes. Reference: `make_pocket_tts_reference.py out text voice.wav seed "" <config.yaml> 10` with a copy of `english_2026-01.yaml` whose
+  `weights_path` is a local file without `mimi.quantizer.input_proj.weight` (the package loads strictly). Free running with a cloned voice drifts from the reference after ~20
+  frames (f32 rounding amplifies ~10x per 2-3 frames; teacher forced it agrees to 1e-6), so compare early frames and the frame count.
+  `PocketTtsImporter.FormatName` is the kebab-case format id (`pocket-tts`, #1089); the architecture and metadata prefix stay `pockettts` (#739 fixed an import that used the format id).
 
 - Qwen3-TTS GGUF pair (#821, `Qwen3TtsGgufTests`, docs/model-support.md 12): `~/models/tts/qwen3-tts-gguf` (0.6B CustomVoice + Base, b12774 `convert_hf_to_gguf.py
   --outtype f32 [--mmproj]`; the CustomVoice mmproj needs `tools/qwen3-tts-gguf/convert_qwen3tts_mmproj.py`, llama.cpp's converter expects a speaker encoder) with

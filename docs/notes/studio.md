@@ -12,3 +12,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `~/.config/opencode/opencode.json` key by key (Codex with `wire_api = "responses"`, served by `/v1/responses`, #1007) and resets them from `coding-tools.json` (at exit / next start). Tests must build `CodingToolsService`
   on a temporary home (`TestServices.CodingTools` does); never `ForCurrentUser` in a test. Its model dropdown (#1066) lists `ILoadedModel`s with `ModelCapabilities.Tools` and
   `ContextLength >= CodingTool.MinimumContextLength` (32,768); tests add such models with `CodingToolsTests.CodingModel`.
+
+- Third-party credits (#1243, `Models/ThirdPartyCredits.cs`, *Settings > Data and about*): a new NuGet package Studio ships (directly or through an engine
+  project) needs an entry with its package id, or `StudioCreditsTests.EveryPackageStudioShips_IsCredited` fails; native libraries (third_party/, FFmpeg,
+  Slang, NVIDIA redistributables) are listed by hand, keep them in step with the THIRD-PARTY-NOTICES.md files.

@@ -957,9 +957,10 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   in the artifact store), `SHARPLIGHT_MTL_SLANG_KEEP_LOCALS=0` (#827: Slang may then fold groupshared loads past barriers).
 - **Decode matvec layout per GPU family** (#1051, benchmarks §332, `MetalMatvecTuning`): single decode rows run the split-K `matvec_sk`;
   Apple10 (M5 / M6) takes Q4_0 half-block steps and 8 SIMD-groups per row from K = 2048 (Gemma 4 12B QAT 18.8 → 19.5 tok/s on the M6),
-  Apple7-9 the layout of before until measured. Switches for measuring other layouts without a rebuild: `SHARPLIGHT_MTL_MV_NR=q4_0|all`
-  (llama.cpp's mul_mv layout, `matvec_nr`; `_NR_R0` / `_NR_SG` its rows per SIMD-group / SIMD-groups; breaks bit-equality of speculative
-  verification with plain decoding), `SHARPLIGHT_MTL_MV_SK_SG=1|2|4|8`, `SHARPLIGHT_MTL_MV_Q4_HALF=1|0`, `SHARPLIGHT_MTL_MV_MACROS=NAME=v,...`,
+  Apple7 (M1) runs llama.cpp's mul_mv layout (`matvec_nr`, 4 rows per SIMD-group, 2 SIMD-groups) for every format (#1104, benchmarks
+  §332.1: Gemma 4 12B QAT on an M1 Pro 12.9 → 19.1 tok/s, 0.63x → 0.93x of llama.cpp), single rows and speculative verification rows alike;
+  Apple8-9 the layout of before until measured. Switches for measuring other layouts without a rebuild: `SHARPLIGHT_MTL_MV_NR=q4_0|all|0`
+  (`matvec_nr` for those formats, 0: none; `_NR_R0` / `_NR_SG` its rows per SIMD-group / SIMD-groups), `SHARPLIGHT_MTL_MV_SK_SG=1|2|4|8`, `SHARPLIGHT_MTL_MV_Q4_HALF=1|0`, `SHARPLIGHT_MTL_MV_MACROS=NAME=v,...`,
   `SHARPLIGHT_MTL_MV_FAMILY=n` (another family's defaults); `bench/results/s332/matvec-ab.sh` runs them interleaved.
 - **Asynchronous submission (#624; the default since #683, `SHARPLIGHT_MTL_ASYNC=0` turns it off).** On the Mac mini (M6) both modes
   decode at the same speed in warm, interleaved runs (Llama-3.1-8B Q4_K_M 28.2-28.5 vs 27.4-28.6 tok/s, Gemma 4 12B and Qwen3-0.6B within
@@ -1227,7 +1228,9 @@ two-stage contract ([model-format.md](model-format.md#two-stage-precompilation))
   where one is installed and skips with "No metallibs: ..." elsewhere.
 - **Where metallibs come from.** Only Apple's offline compiler (`xcrun metal` + `metallib`) writes AIR. It comes with Xcode, or
   with `xcodebuild -downloadComponent MetalToolchain` (Xcode 26 ships the toolchain separately), and is not installed on
-  end users' Macs. Metal itself cannot serialize an executable library (only `MTLDynamicLibrary`, which cannot hold kernels), so a
+  end users' Macs. `MetalToolchain` finds it with `xcrun -sdk macosx -f`; when `xcode-select` points at the Command Line
+  Tools (no Metal compiler) and `DEVELOPER_DIR` is unset, it retries with `DEVELOPER_DIR` set to an installed Xcode's developer directory
+  (`/Applications/Xcode.app`, `Xcode-beta.app`, then Spotlight's `com.apple.dt.Xcode` bundles) for its own child processes (#1235). Metal itself cannot serialize an executable library (only `MTLDynamicLibrary`, which cannot hold kernels), so a
   load without the toolchain cannot produce metallibs. So: precompile on a development Mac (`sharplight-convert precompile
   model.slm --all-devices` or `--profile`) and ship the `.slm`. `MetalToolchain` compiles with `-fno-fast-math` (as the loads do;
   `SHARPLIGHT_MTL_FAST_MATH=1` skips metallibs) and `-mmacosx-version-min=13.0`, so the AIR loads on every macOS the provider
@@ -1461,7 +1464,18 @@ large reads; each file was evicted from the page cache with `msync(MS_INVALIDATE
     shard: 269 pieces of 807 KiB), and a copy is compressed the same way. On fedora-blackwell's btrfs (zstd) none of 165 model files of
     ≥ 1 GB was reported (77 measured, 88 mostly compressed), 0-4 ms each; a file written in 64 KiB blocks interleaved with another file
     (each block synced) counts 256 pieces, as `filefrag` does.
-- Not done yet: the prefault runs after lowering and the kernel loads (0.7 s for Gemma) instead of beside them.
+- **Early start (#936, docs/benchmarks.md section 355).** The prefault starts when the placement is known (`CompiledModel` compile start,
+  `MetalDevice.StartMappedWeightPrefetch`), beside graph lowering and kernel loads: one background `MappedFileEarlyPrefault` per mapping
+  that holds weights of the Metal segments, with the same read + touch per piece on the thread pool (at most 4 pieces at a time, so the
+  load threads stay free for lowering). It `mlock`s every Metal weight of the mapping as it reads it, since the wrapped runs are only known
+  after lowering; the first `TryWrapMapping` of the mapping waits for it, takes its locks over (the segment unlocks them after committing its
+  residency set, as before) and runs the prefault once more, which only touches the cached pieces (15-50 ms) and reads any that were evicted.
+  It is skipped (log line `[load] early prefault skipped`) when the mappings' pages not in memory plus a reserve (1/8 of memory, at most
+  4 GiB) do not fit the host's free memory; the wrap then reads and locks as before. Cancellation and disposal of the compilation stop it
+  and release its locks. `SHARPLIGHT_MTL_PREFAULT_EARLY=0` turns it off; the wrap's timing line ends with `early prefault N ms (...),
+  started N ms before the wrap, waited N ms`. Cold files with cached kernels: Llama-3.1-8B `.slm` CLI `-p hi -n 1` 2.28-2.38 → 2.13-2.23 s,
+  Gemma 4 12B 3.22-4.21 → 2.97-3.57 s. Only lowering (0.2-0.3 s) runs before the first wrap, so the gain is about that much. With cold
+  kernels the load time stays the same (2.8-2.9 s): the kernel compiles take longer than the prefault either way.
 - **CPU provider (#937).** `MappedWeightWarmup` (from the start of the compilation, on background threads) does the same on macOS: each
   8 MiB piece of the CPU segments' mapped weights is read through its file (`IWeightSource.TryGetFileRange`; ranges that continue each
   other are joined) and then touched, cached pieces only touched, four threads. The shared steps are `Runtime/MappedFileReads.cs` in

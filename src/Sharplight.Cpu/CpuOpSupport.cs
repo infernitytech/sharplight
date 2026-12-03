@@ -86,6 +86,7 @@ internal static partial class CpuOpSupport
             "Conv1d" or "ConvTranspose1d" or "Interpolate1d" => AllF32(node),
             "Lstm" => node.Inputs.Length > 2 && node.Inputs[2].Type != DataType.I32 ? OpSupport.No("Lstm spans must be i32") : AllF32(node, 2),
             "SequenceConv2d" => AllF32(node),
+            "NeighborhoodAttention2D" => AllF32(node),
             "RelativeAttention" => node.Inputs.Length > 5 && node.Inputs[5].Type != DataType.I32 ? OpSupport.No("RelativeAttention: the spans must be i32") : AllF32(node, node.Inputs.Length > 5 ? 5 : null),
             "Random" => OpSupport.Yes,
             "TreeEnsemble" or "OneVsOne" => AllF32(node),

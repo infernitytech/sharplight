@@ -138,7 +138,8 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// True when the integer-dot matvec (<c>mmvq.slang</c>, <see cref="DeviceFeatures.IntDot"/>) handles weights of
-    /// <paramref name="type"/> with reduction length <paramref name="k"/>: q8-quantized activations, int8 dot products.
+    /// <paramref name="type"/> with reduction length <paramref name="k"/>: q8-quantized activations, int8 dot products. IQ4_XS (#1277)
+    /// runs by 32-value sub-blocks like IQ4_NL, in whole 256-value super-blocks.
     /// </summary>
     /// <remarks>
     /// The matvec reads the quantized activation rows (k + k / 4 bytes) with 16-byte loads; where the target needs aligned vector loads
@@ -147,7 +148,7 @@ internal sealed partial class GraphLowerer
     private bool UseIntDotMatvec(Node n, DataType type, long k)
         => QuantizedActivationsAllowed(n) && _opt.Has(DeviceFeatures.IntDot) && _opt.Has(DeviceFeatures.SubgroupOps)
            && (!_opt.AlignedVectorAccess || k % 64 == 0)
-           && (k % 256 == 0 && (type == ShaderTypes.Q8_0R || type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K)
+           && (k % 256 == 0 && (type == ShaderTypes.Q8_0R || type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K || type == DataType.IQ4_XS)
                || k % 32 == 0 && DiagnosticSwitches.IntDotBlockFormats && s_intDotBlockFormats.Contains(type));
 
     /// <summary>
@@ -186,7 +187,7 @@ internal sealed partial class GraphLowerer
     private static readonly HashSet<DataType> s_intDotBlockFormats =
     [
         DataType.Q8_0, DataType.Q4_0, DataType.Q5_0, DataType.IQ4_NL, DataType.MXFP4, ShaderTypes.MXFP4R,
-        DataType.Q4Z_G32, DataType.Q4Z_G128, DataType.Q8Z_G32, DataType.Q8Z_G128, DataType.NVFP4, DataType.NVFP4_GS,
+        DataType.Q4Z_G32, DataType.Q4Z_G128, DataType.Q8Z_G32, DataType.Q8Z_G128, DataType.NVFP4, DataType.NVFP4_GS, ShaderTypes.NVFP4P, ShaderTypes.NVFP4P_GS,
     ];
 
     /// <summary>

@@ -154,7 +154,8 @@ namespace Sharplight.Shaders;
 /// <c>chunked.slang</c>). <c>SHARPLIGHT_DELTA_CHUNK_MIN=n</c>: rows of a sequence from which the chunked form serves it (default
 /// 64). <c>SHARPLIGHT_DELTA_CHUNK_BV=16|32|64</c>: state columns per workgroup of its sequential pass,
 /// <c>SHARPLIGHT_DELTA_CHUNK_THREADS=128|256</c> its threads per workgroup.
-/// <c>SHARPLIGHT_DELTA_CHUNK_PARTS=1|2</c>: force one f16 product (reduced precision) or the two-part f16 split (near f32).</item>
+/// <c>SHARPLIGHT_DELTA_CHUNK_PARTS=1|2</c>: force one f16 product or the two-part f16 split (near f32); by default one part at reduced
+/// precision and where the rule's values come from a projection on non-f32 weights unless the precision is full (#1228).</item>
 /// <item><c>SHARPLIGHT_DELTA_CHUNK_KV_SHARED=0</c>: LinearAttention with grouped query heads on the chunked kernels computes the k planes,
 /// the decay sums and the solve per query head (as before #277) instead of once per key/value head.</item>
 /// <item><c>SHARPLIGHT_WKV_CHUNK=0</c>: run the RWKV-7 recurrence token by token for every batch (no chunked f32 form,
@@ -471,8 +472,8 @@ internal static class DiagnosticSwitches
     public static string? NativeMmq { get; } = Read("SHARPLIGHT_NATIVE_MMQ");
 
     /// <summary>
-    /// <c>SHARPLIGHT_NATIVE_MMQ_FORMATS=q4_k,q5_k,q6_k,q8_0</c>: the weight formats the hand-written int8 MMA GEMM serves, or null
-    /// (the default: all four where it is preferred — <c>DeviceFeatures.NativeGemmInt8Preferred</c> or <c>SHARPLIGHT_NATIVE_MMQ=1</c> — else all but Q6_K).
+    /// <c>SHARPLIGHT_NATIVE_MMQ_FORMATS=q4_k,q5_k,q6_k,q8_0,iq4_nl,iq4_xs</c>: the weight formats the hand-written int8 MMA GEMM serves, or null
+    /// (the default: all six where it is preferred — <c>DeviceFeatures.NativeGemmInt8Preferred</c> or <c>SHARPLIGHT_NATIVE_MMQ=1</c> — else all but Q6_K).
     /// </summary>
     public static IReadOnlySet<string>? NativeMmqFormats { get; } = Read("SHARPLIGHT_NATIVE_MMQ_FORMATS") is { } v
         ? v.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(f => f.ToLowerInvariant()).ToHashSet()
@@ -849,7 +850,7 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// Rows up to which plain Metal steps run the f32 split-K single-row kernel with more columns (<c>SHARPLIGHT_METAL_MATVEC_ROWS=n</c>, every
-    /// format; 0: none; #904), or null for the default (GraphLowerer.MetalPlainMatvecRows: Q4_0 up to 4).
+    /// format; 0: none; #904), or null for the default (GraphLowerer.MetalPlainMatvecRows: Q4_0 up to 3, #949).
     /// </summary>
     public static long? MetalPlainMatvecRows { get; } = ReadLong("SHARPLIGHT_METAL_MATVEC_ROWS");
 
@@ -1201,10 +1202,40 @@ internal static class DiagnosticSwitches
     public static bool ConvQkPlanes { get; } = IsNotZero("SHARPLIGHT_CONV_QK_PLANES");
 
     /// <summary>
+    /// Whether, under <c>MatrixPrecision.Reduced</c>, the causal conv1d feeding a gated delta rule's v stores those channels as bf16 at
+    /// prefill sizes, and every delta rule kernel loads them so (#1248: halves the conv's v stores and the rule's v loads).
+    /// <c>SHARPLIGHT_CONV_V_BF16=0</c> keeps them f32.
+    /// </summary>
+    public static bool ConvValueBf16 { get; } = IsNotZero("SHARPLIGHT_CONV_V_BF16");
+
+    /// <summary>
     /// Whether a row norm writes the E4M3 rows of fp8 GEMMs that read several of its rows as one row of theirs through a reshape (#1117:
     /// the per-head gated RmsNorm of a gated DeltaNet layer before its output projection; <c>SHARPLIGHT_NORM_GROUPED_COPY=0</c> disables).
     /// </summary>
     public static bool NormGroupedCopy { get; } = IsNotZero("SHARPLIGHT_NORM_GROUPED_COPY");
+
+    /// <summary>
+    /// Whether a gated delta rule whose output only a fused row norm reads, and whose norm output the fp8 GEMMs read as E4M3 rows, stores its
+    /// output as bf16 at prefill sizes (#1229: the gated DeltaNet layer's gated output norm; the norm then loads 2 bytes per value instead of 4).
+    /// <c>SHARPLIGHT_DELTA_OUT_BF16=0</c> keeps the f32 output.
+    /// </summary>
+    public static bool DeltaOutputBf16 { get; } = IsNotZero("SHARPLIGHT_DELTA_OUT_BF16");
+
+    /// <summary>
+    /// Whether a weight matmul whose output only the elementwise group of a fused row norm reads (through a reshape), and whose group output
+    /// the fp8 GEMMs read as E4M3 rows, stores its output as bf16 at prefill sizes (#1247: the gated DeltaNet layer's z gate, read by the
+    /// gated output norm's Silu / Sigmoid; on the CUDA FP8 GEMM of Ada, gemm_fp8_native.cu <c>Y16_MIN</c>). <c>SHARPLIGHT_GEMM_OUT_BF16=0</c>
+    /// keeps the f32 output.
+    /// </summary>
+    public static bool GemmOutputBf16 { get; } = IsNotZero("SHARPLIGHT_GEMM_OUT_BF16");
+
+    /// <summary>
+    /// Whether, under <c>MatrixPrecision.Reduced</c>, a weight matmul whose output only a causal conv1d reads (as its input x) stores that
+    /// output as bf16 at prefill sizes, and every conv kernel loads it so (#1305: the gated DeltaNet layer's q / k / v in-projection; on the
+    /// CUDA FP8 GEMM of Ada, gemm_fp8_native.cu <c>Y16_MIN</c>; the conv reads 2 bytes per input instead of 4). Needs
+    /// <see cref="GemmOutputBf16"/> too. <c>SHARPLIGHT_CONV_IN_BF16=0</c> keeps the f32 input.
+    /// </summary>
+    public static bool ConvInputBf16 { get; } = IsNotZero("SHARPLIGHT_CONV_IN_BF16");
 
     /// <summary>
     /// Whether a row norm read by fp8 GEMMs and f16 tensor-core GEMMs at once writes the E4M3 rows of the former and the f16 copy of the
@@ -1462,6 +1493,12 @@ internal static class DiagnosticSwitches
     public static long? NativeF16DecodeMinRows { get; } = ReadLong("SHARPLIGHT_NATIVE_F16_DECODE_MIN_ROWS");
 
     /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_F16_NARROW=0|1</c>: prompt batches of narrow f16 products (at most 128 outputs) that gemm_cm2 would split over K
+    /// never (0) or always (1) run on the narrow tiles of the hand-written f16 GEMM's decode form, or null for the estimate per batch (#1283).
+    /// </summary>
+    public static bool? NativeF16Narrow { get; } = ReadBool("SHARPLIGHT_NATIVE_F16_NARROW");
+
+    /// <summary>
     /// <c>SHARPLIGHT_NATIVE_KQ_MIN_ROWS=n</c>: fewest rows the hand-written K-quant decode GEMM serves, or null for the default (the first batch past
     /// the matvec: 9, and on CUDA C++ 5 where the int-dot matvec stops at 4 rows, #599). Above 5 it keeps the skinny GEMM at 5-8 rows.
     /// </summary>
@@ -1532,10 +1569,24 @@ internal static class DiagnosticSwitches
     public static bool NativeFp4Tma { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_TMA");
 
     /// <summary>
+    /// <c>SHARPLIGHT_FP4_PLANAR=0</c> keeps NVFP4 / NVFP4_GS matrices in their stored blocks where the FP4 GEMM serves them (default: the
+    /// planar 128-row groups of <c>WeightRepack.Nvfp4Planar</c>, #1188: K-contiguous codes and a scale plane, read like the FP4 activation
+    /// rows; the same results bit for bit; expert stacks with N % 128 == 0 per expert since #1267).
+    /// </summary>
+    public static bool Fp4Planar { get; } = IsNotZero("SHARPLIGHT_FP4_PLANAR");
+
+    /// <summary>
     /// <c>SHARPLIGHT_NORM_FP4_COPY=0</c>: row norms whose every reader is the FP4 GEMM keep writing f32 rows that <c>quantize_fp4</c> converts,
     /// instead of writing the FP4 activation rows themselves at prefill sizes (#1126).
     /// </summary>
     public static bool NormFp4Copy { get; } = IsNotZero("SHARPLIGHT_NORM_FP4_COPY");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NORM_FP4_WIDE_MIN_ROWS=n</c>: the 1024-thread "wide" row norms of decode batches (up to the SM count) write the FP4
+    /// GEMM's activation rows from n rows on (at least the norm copies' prefill steps), coding each 16-value group on four threads (#1209);
+    /// unset: only above the SM count, smaller steps keep the f32 rows and <c>quantize_fp4</c> (#1126; no measurable gain on the RTX PRO 6000).
+    /// </summary>
+    public static long? NormFp4WideMinRows { get; } = ReadLong("SHARPLIGHT_NORM_FP4_WIDE_MIN_ROWS");
 
     /// <summary>
     /// <c>SHARPLIGHT_FP4_QSTORE_MIN_ROWS=n</c>: the dual gate / up FP4 GEMM stores its readers' FP4 activation rows (<c>F4_QOUT</c> of
@@ -1545,6 +1596,27 @@ internal static class DiagnosticSwitches
 
     /// <summary><c>SHARPLIGHT_NATIVE_FP4_MOE=0</c>: keep NVFP4 expert products off the grouped FP4 GEMM (the dense ones keep it).</summary>
     public static bool NativeFp4Moe { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_MOE");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_MOE_TMA=n</c>: the grouped FP4 GEMM's (<c>F4_MOE</c> of gemm_fp4_native.cu) routing tiles of up to n rows run with
+    /// a copy warp, tensor copies of the expert weights and persistent blocks where the device has <c>tensor_copies</c>, the larger ones on
+    /// per-thread asynchronous copies with a block per (routing tile, weight tile); 0 keeps every tile on the latter (the same results bit for
+    /// bit; null for the default, 32; #1160).
+    /// </summary>
+    public static int? NativeFp4MoeTma { get; } = ReadInt("SHARPLIGHT_NATIVE_FP4_MOE_TMA");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_MOE_TILE=16|32|128</c>: the grouped FP4 GEMM's routing tile rows at every batch instead of the rule by items per
+    /// expert (a measurement override; #1160).
+    /// </summary>
+    public static int? NativeFp4MoeTile { get; } = ReadInt("SHARPLIGHT_NATIVE_FP4_MOE_TILE");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_MOE_QSTORE=n</c>: the grouped dual gate / up FP4 GEMM stores the down projection's FP4 rows (<c>F4_QOUT</c>) from n
+    /// items per expert on its 128-row routing tiles with tensor copies (<c>SHARPLIGHT_NATIVE_FP4_MOE_TMA=128</c>; 0 or null: never, the
+    /// default, as it measured slower; #1160).
+    /// </summary>
+    public static int? NativeFp4MoeStorePerExpert { get; } = ReadInt("SHARPLIGHT_NATIVE_FP4_MOE_QSTORE");
 
     /// <summary><c>SHARPLIGHT_NATIVE_FP4_MIN_ROWS=n</c>: activation rows from which the FP4 GEMM serves NVFP4 matmuls, or null for the default.</summary>
     public static long? NativeFp4MinRows { get; } = ReadLong("SHARPLIGHT_NATIVE_FP4_MIN_ROWS");

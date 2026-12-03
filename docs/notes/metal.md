@@ -54,9 +54,18 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   the hazard tracker needs them, but `--profile` times each launch alone. Merging independent launches (q / k / v into one `matvec_mma`)
   looked 8-15 % shorter in the profile and changed the steps by 0 ± 1 %, because the separate launches already overlapped. Decide on rotated wall-time A/Bs.
 
+- Timing on the shared Mac mini (#949, benchmarks §357): other slots' CPU test suites (10+ cores) share the unified memory with the GPU. At a load
+  average of ~20, two A/B arms that compiled to the same kernel differed by 10 % in GPU step minima. Use `bench/results/s949/ab.sh` (N rotated arms,
+  `QUIET_LOAD=n` waits for a 1-minute load average below n before each run, `BB=<dll>` runs one arm on another BatchBench build, e.g. main's) and
+  `summary.py`. `matvec_mma`'s per-block form per format and row range: `SHARPLIGHT_MV_MACROS=MM_BLK_ONE=n,MM_BLK_TWO=n` (bits 1 Q4_0, 2 Q8_0,
+  4 Q4_K, 8 Q6_K; matmul.slang `MM_BLK`).
+
 - Largest buffer (#758 / #766, docs/macos.md "Weight splitting under a largest buffer"): weights, the activation arena and Metal's wrapped mapped-file
   runs are each one buffer of at most `IComputeDevice.LargestWeightBuffer`; weights split at placement, automatic rows per pass shrink to fit the arena
   (below the 512-row floor pass `--batch`), `MappedWeightRuns.Plan` caps runs. Emulate a phone with `SHARPLIGHT_LIMIT_MAX_ALLOCATION`.
+- Automatic rows per pass (#1262, docs/benchmarks.md §365): Metal on unified memory reports `DeviceInfo.PreferredPrefillRows` 512
+  (`MetalDeviceProperties.UnifiedMemoryPrefillRows`); from 3B up, 2048-row passes prefill 5-18 % slower per token on the M6 and hold
+  0.2-0.65 GB more. Re-measure with `sharplight <gguf> --bench 2048 --batch 512|1024|2048` before changing it.
 
 - macOS native heap (#809, docs/c-api.md "Native heap (macOS, #809)"): macOS 27's xzone malloc ignores `malloc_zone_pressure_relief` (`NativeHeap.Trim`
   is a no-op there) and keeps freed memory in the footprint until system pressure; only `MallocSpaceEfficient=1` in the process environment at start
@@ -70,11 +79,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   (`GraphLowerer.Frag8Flash`, 8x8 simdgroup matrices within 32 KiB, head sizes up to 512); `fa` needs 48 KiB from head size 256. MSL constructs
   Slang's `CoopMat` lacks (element access) go through `__intrinsic_asm` helpers in a `__target_switch { case metal: }`; `thread_elements()`
   returns vec<T, 64> storage on current compilers (reinterpret its first two entries). On M5/M6 llama.cpp uses Metal 4 tensor ops: compare
-  the simdgroup path with `GGML_METAL_TENSOR_DISABLE=1`. The Mac mini has llama.cpp b12774 in `~/src/llama.cpp-b12774/build/bin` and a
-  `slangc` in `~/src/slang/bin` (`-target metal -entry fm -stage compute`); there is no offline `xcrun metal`, compile MSL at run time.
+  the simdgroup path with `GGML_METAL_TENSOR_DISABLE=1`. The Mac mini has llama.cpp b12774 in `~/src/llama.cpp-b12774/build/bin` (`llama-perplexity` too since #1279;
+  cmake is `/opt/homebrew/bin/cmake`, not on agents' PATH) and a `slangc` in `~/src/slang/bin` (`-target metal -entry fm -stage compute`); there is no offline `xcrun metal`, compile MSL at run time.
   Greedy parity there (#676): build `llamacpp_greedy.c` against that build (`-Wl,-rpath,<build/bin>`) and use `LLAMA_GREEDY_NGL=99` for Metal; the
   CLI apphost (`samples/Sharplight.Cli/bin/Release/net11.0/sharplight`) needs `DOTNET_ROOT="$HOME/Library/Application Support/dotnetup/dotnet"`.
   Gemma 4 12B QAT q4_0 is in `~/models/gguf/gemma-4-12b-it-qat-q4_0/`, and the run scripts and traces are in `~/scratch/i676`. Metal and llama.cpp Metal are 0.003 RMS apart there.
+  16 GB memory (#1279, benchmarks §364.7): Metal's working set is 12,713 MB, so a dense 27B fits only at ≤ 3 bits (UD-IQ3_XXS, 10.9 GB, up to 16K
+  context at 512 rows per pass); llama.cpp OOMs there from 4K at `-ub 2048`.
   Metal 4 tensor ops (#717, docs/macos.md "Metal 4 tensor operations"): `DeviceFeatures.MatrixTensorOps` (GPU family ≥ 10 + Metal 4 + a probe
   compile, `MetalTensorOps`); `gemm_sg` `GEMM_TM` multiplies on `matmul2d` through a `__requirePrelude` helper, accumulators carried in a thread
   array between K steps (as fast as a held cooperative tensor). Sources naming MetalPerformancePrimitives compile at language 4.0. Pass
@@ -99,6 +110,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   16-key halves was slower; a whole SIMD-group per score row made 32-key tiles slow (`FMT_LPR` is at most 16); 32-key tiles at head size 512
   stay 2x slower (open). The scratch offsets (`AttentionPlan.Frag8QueryOffset` / `Frag8KvOffset`) sit behind the split partials, which stay
   live across the `fm` launch of a mixed step. `bench/results/s910/attn.sh` measures a pass (attention, conversion share, pp2048).
+  Lookahead attention (#1258): `LowerAttention` lowers the passes without image rows with `plan.With(lookahead: null, ...)`, because
+  `Frag8Flash` rules out any plan carrying a lookahead outside `EmitLookaheadAttention`. With a projector loaded, serving runs every text
+  prompt on the multimodal graph, so a plan that keeps the lookahead silently costs text prefill (Gemma 4 12B: 1/3).
+  `MetalCodeTests.LookaheadAttentionKeepsThePlainFlashKernelsForTextPasses` guards it. Reproduce with `BatchBench --mmproj <f> --media --mixed 0+1422 --profile 0`.
   `gemm_sg`'s simdgroup form (#788, benchmarks §310; what M1-M4 run, `SHARPLIGHT_GEMM_TM=0` on the M6): 128 x 32 tiles (64 x 64 where they pad
   fewer rows, `SmallMatrixTileFor`), contiguous 8x8 staging, double-buffered; tile / layout / buffering only reorder work, never sums, so outputs
   stay bit-identical across them. Kernel experiments: `SHARPLIGHT_GEMM_SG_MACROS` (e.g. `SG_TBM=64,SG_TBN=128,SG_LAYOUT=0,SG_DB=0` = the old form) and
@@ -129,7 +144,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `newLibraryWithSource` (`MetalDevice.LibrariesFromMetallibs`). The archive is keyed on `MTLDevice.architecture` (GPU name before macOS 14) and
   OS version + build (`DeviceInfo.Driver`). `SHARPLIGHT_MTL_METALLIB=0` off. Look metallibs up with `MetalLibraries.Find` (a `found ? stored : null` gives an empty
   `ReadOnlyMemory`, not null, #669). The Mac mini has Xcode with the Metal toolchain component, but `xcode-select` points at the Command Line Tools, so
-  `xcrun -f metal` fails there: run with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` to use it (metallib loads are still unmeasured).
+  plain `xcrun -f metal` fails there; `MetalToolchain` then retries with an installed Xcode's `DEVELOPER_DIR` for its child processes (#1235), so no
+  export is needed (metallib loads are still unmeasured).
   Language versions per kernel: `MetalToolchain.CompilerArguments` (macOS 13 / Metal 3.0 by default; 3.2 / macOS 15 for #934's coherent accesses,
   4.0 / macOS 26 for tensor operations; #1233). Parallel device stage and
   cold-load timings are in docs/macos.md "Measured on the Mac mini (#669)".
@@ -151,6 +167,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   The prefault `mlock`s the runs Metal wraps until the segment has committed the residency set, then unlocks (#1052, docs/macos.md
   "Residency after the prefault"): under memory pressure the pages it read were evicted again, and `requestResidency` (which wires them)
   faulted them back in at ~1 GB/s (1.2-3.9 s for 7 GB). `SHARPLIGHT_MTL_PREFAULT_LOCK=0` off; `SHARPLIGHT_LOAD_TIMING` prints `[load] residency set: ...`.
+  The prefault starts at compile start (#936, `IMappedWeightPrefetch` → `MappedFileEarlyPrefault`, beside lowering), locking all Metal weights
+  of the mapping; the first wrap waits for it and takes its locks over. Keep it off the load threads (`LoadThreads.Scheduler` is what lowering
+  and kernel loads run on). `SHARPLIGHT_MTL_PREFAULT_EARLY=0` off. Measure with cold files, interleaved (`bench/results/s355/ab.sh`).
   Loads warn about such files (#938, `ModelFileFragmentation`: background extent count, log line prefix `ModelFileFragmentation.WarningPrefix`,
   which hosting / Studio route to their loggers as warnings; P/Invokes of variadic C functions on Apple arm64 must put the variadic arguments on the stack).
   Metal wraps only the runs of weights its kernels read in place (#940, `MappedWeightRuns`, docs/macos.md "Weights held once"): a wrapped
@@ -160,7 +179,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   Studio (#946) badges such library models and offers *Defragment (copy)* (`IModelMaintenance.DefragmentAsync`): never `File.Copy` for it, .NET clones on APFS
   and the clone keeps every extent; tests fake the measurement through `IFragmentationProbe`.
 - Single decode rows on Metal follow the GPU family (#1051, benchmarks §332): `MetalMatvecTuning` (Sharplight.Metal) → `LoweringOptions.Matvec` (`MatvecTuning`,
-  internal); Apple10 = Q4_0 half-block steps + `matvec_sk` 8 SIMD-groups from K = 2048, Apple7-9 the old layout until M1 numbers arrive (#1104).
+  internal); Apple10 = Q4_0 half-block steps + `matvec_sk` 8 SIMD-groups from K = 2048, Apple7 = `matvec_nr` (llama.cpp's mul_mv layout)
+  for every format (#1104, §332.1, measured on a customer's M1 Pro), Apple8-9 the old layout until measured.
   Every split-K matvec of a compile must take the same step macros (`AddMatvecTuningMacros`: single rows, buckets, multi, fused bias) or
-  row invariance breaks. `SHARPLIGHT_MTL_MV_*` switches (docs/macos.md), `matvec_nr` = llama.cpp's mul_mv layout (plain compiles only).
+  row invariance breaks. Where `matvec_nr` serves a format (`RowsPerSubgroupBucket`), it serves the single rows and the row-invariant buckets
+  (`MV_COLS` 2-8) both, and those rows leave `matvec_sk_multi` and the fused-bias `matvec_sk`; its sums are explicit fmas (no compiler
+  contraction), so a bucket row equals the single row. Check with `SHARPLIGHT_MTL_MV_FAMILY=7` on Vulkan.Tests RowInvarianceTests /
+  PlainMatvecRowsTests / MatMulTests / DualGemmTests (`SHARPLIGHT_TEST_PROVIDER=metal`). `SHARPLIGHT_MTL_MV_*` switches: docs/macos.md.
   Profile on the shared Mac mini by per-kernel sums (`SHARPLIGHT_MTL_PROFILE=1`), best of rounds: other agents' builds inflate whole runs 1.5-3x.

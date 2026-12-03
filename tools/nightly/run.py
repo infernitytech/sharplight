@@ -15,7 +15,7 @@ a night instead:
      on stdin); without it an agent session files them from new-failures.json (docs/nightly-tests.md).
 
 usage: python3 tools/nightly/run.py --class cpu|cuda|vulkan|metal [--workdir DIR] [--ref origin/main] [--suites A,B]
-                                     [--no-bisect] [--max-probes N] [--suite-timeout MIN] [--upload] [--dry-run]
+                                     [--no-bisect] [--max-probes N] [--suite-timeout MIN] [--upload] [--state-store] [--dry-run]
 
 Classes (what CI already covers is noted: ci.yml runs every CPU suite on a hosted ubuntu runner without model assets, and the CUDA
 code generation; macos.yml runs the Metal unit tests and the MoltenVK suites on hosted M1 runners weekly and on Metal / MoltenVK / Cpu
@@ -26,8 +26,8 @@ pushes):
           mixed model suites.
   vulkan  the same on Vulkan (NVIDIA / RADV).
   metal   macOS: Sharplight.Metal.Tests, the kernel suite and the mixed suites on Metal (MoltenVK stays with macos.yml).
-GPU classes take the GPU in CUDA_VISIBLE_DEVICES / SHARPLIGHT_TEST_DEVICE: run them where no agent session holds that GPU (a board
-issue with "requires gpu" gets one exclusively).
+GPU classes run in a daily board issue per class (Q58, #1111; tools/nightly/board-issues.json): its session holds the GPU exclusively,
+runs this script with --upload --state-store and files new-failures.json with create_issue (each draft carries its fields).
 """
 
 import argparse
@@ -52,6 +52,8 @@ MIXED_GPU_SUITES = [
     "Sharplight.Import.HuggingFace.Tests", "Sharplight.Import.Onnx.Tests", "Sharplight.Serving.Tests", "Sharplight.Speech.Tests",
     "Sharplight.TextToSpeech.Tests", "Sharplight.TimeSeries.Tests", "Sharplight.Vision.Tests",
 ]
+# create_issue fields of a filed draft per class: the GPU classes' issues go to a machine of the same kind (docs/nightly-tests.md).
+CLASS_REQUIRES = {"cpu": [], "cuda": ["gpu", "cuda"], "vulkan": ["gpu", "nvidia"], "metal": ["gpu", "macos"]}
 CPU_ONLY_ENV = {"VK_DRIVER_FILES": "/nonexistent.json", "CUDA_VISIBLE_DEVICES": ""}
 BIG_SUITES = {"Sharplight.Families.Tests", "Sharplight.Vision.Tests", "Sharplight.Speech.Tests", "Sharplight.ImageGeneration.Tests"}
 
@@ -73,6 +75,73 @@ def class_plan(name, root):
     if name == "metal":
         return ["Sharplight.Metal.Tests", "Sharplight.Vulkan.Tests"] + MIXED_GPU_SUITES, {"SHARPLIGHT_TEST_PROVIDER": "metal"}
     raise SystemExit(f"unknown class {name}")
+
+
+def vulkan_pinning(env):
+    """(SHARPLIGHT_VK_DEVICES value or None, note) for a GPU class: Vulkan ignores CUDA_VISIBLE_DEVICES, and the tests' default device
+    is the first discrete GPU (tests/Shared/TestGpu.cs), so a session handed GPU 1 of two would run on GPU 0 (#1288). Maps every
+    visible CUDA GPU to its Vulkan enumeration index by UUID (nvidia-smi index/uuid, vulkaninfo --summary deviceUUID)."""
+    if os.environ.get("SHARPLIGHT_VK_DEVICES"):
+        return None, f"Vulkan devices: SHARPLIGHT_VK_DEVICES={os.environ['SHARPLIGHT_VK_DEVICES']} (set by the caller)"
+    visible = os.environ.get("CUDA_VISIBLE_DEVICES")
+    if visible is None:
+        return None, "Vulkan devices: not pinned (CUDA_VISIBLE_DEVICES unset: the tests take the first discrete GPU)"
+    wanted = [v.strip() for v in visible.split(",") if v.strip()]
+    if not wanted:
+        return None, "Vulkan devices: not pinned (CUDA_VISIBLE_DEVICES is empty: no GPU assigned)"
+    try:
+        smi = subprocess.run(["nvidia-smi", "--query-gpu=index,uuid", "--format=csv,noheader"], capture_output=True, text=True,
+                             check=True, timeout=60).stdout
+        summary = subprocess.run(["vulkaninfo", "--summary"], capture_output=True, text=True, timeout=120,
+                                 env={k: v for k, v in {**os.environ, **env}.items() if k != "SHARPLIGHT_VK_DEVICES"}).stdout
+    except (OSError, subprocess.SubprocessError) as error:
+        return None, f"WARNING: Vulkan devices NOT pinned, CUDA_VISIBLE_DEVICES={visible} could not be mapped ({error}); set SHARPLIGHT_VK_DEVICES"
+    cuda = {}  # nvidia-smi index and UUID (both forms CUDA_VISIBLE_DEVICES accepts) -> lower-case UUID without the GPU- prefix
+    for line in smi.splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) == 2:
+            uuid = parts[1].lower().removeprefix("gpu-")
+            cuda[parts[0]] = uuid
+            cuda[parts[1].lower()] = uuid
+    vulkan = {}  # deviceUUID -> Vulkan enumeration index (vulkaninfo's GPU<n> is the loader's order, as in VulkanProvider)
+    blocks = re.split(r"^GPU(\d+):", summary, flags=re.MULTILINE)
+    for index, block in zip(blocks[1::2], blocks[2::2]):
+        found = re.search(r"deviceUUID\s*=\s*([0-9a-fA-F-]+)", block)
+        if found:
+            vulkan[found.group(1).lower()] = int(index)
+    indices, pairs = [], []
+    for entry in wanted:
+        key = entry.lower()
+        # A UUID may be abbreviated (CUDA accepts any unique prefix such as GPU-97e4b63b).
+        uuid = cuda.get(key) or next((u for k, u in cuda.items() if k.startswith("gpu-") and key.startswith("gpu-") and k.startswith(key)), None)
+        index = vulkan.get(uuid) if uuid else None
+        if index is None:
+            return None, (f"WARNING: Vulkan devices NOT pinned, CUDA GPU {entry} has no Vulkan device with its UUID "
+                          f"(nvidia-smi: {smi.strip()!r}); set SHARPLIGHT_VK_DEVICES")
+        indices.append(index)
+        pairs.append(f"CUDA {entry} -> Vulkan {index} ({uuid})")
+    value = ",".join(str(i) for i in indices)
+    return value, f"Vulkan devices: SHARPLIGHT_VK_DEVICES={value} from CUDA_VISIBLE_DEVICES={visible}: " + "; ".join(pairs)
+
+
+def tmpfs_warning(path):
+    """A warning when path lies on a tmpfs (fedora-ws's /tmp is small: the worktree, the builds and the test scratch won't fit)."""
+    if not Path("/proc/mounts").exists():
+        return None
+    resolved = Path(path).resolve()
+    best, fstype = "", ""
+    for line in Path("/proc/mounts").read_text().splitlines():
+        fields = line.split()
+        if len(fields) < 3:
+            continue
+        mount = fields[1].replace("\\040", " ")
+        if (resolved == Path(mount) or Path(mount) in resolved.parents) and len(mount) > len(best):
+            best, fstype = mount, fields[2]
+    if fstype != "tmpfs":
+        return None
+    free = shutil.disk_usage(best).free / 2 ** 30
+    return (f"WARNING: the work folder {resolved} is on a tmpfs ({best}, {free:.0f} GiB free); the worktree, the builds and the test "
+            f"scratch may not fit. Set SHARPLIGHT_SCRATCH to a disk-backed folder (or pass --workdir).")
 
 
 def sh(command, cwd, env=None, log=None, timeout=None):
@@ -208,6 +277,9 @@ def main():
     parser.add_argument("--max-probes", type=int, default=8)
     parser.add_argument("--suite-timeout", type=float, default=90, help="minutes per suite")
     parser.add_argument("--upload", action="store_true", help="upload the run folder to the artifact store (mgent artifact put)")
+    parser.add_argument("--state-store", action="store_true",
+                        help="keep state.json in the artifact store as nightly/state/<class>-<host>.json (board-issue sessions, "
+                             "whose work folder may not survive until the next night)")
     parser.add_argument("--dry-run", action="store_true", help="print the plan and exit")
     options = parser.parse_args()
 
@@ -217,6 +289,18 @@ def main():
     suites, env = class_plan(options.machine_class, REPO)
     if options.suites:
         suites = options.suites.split(",")
+    notes = []
+    if options.machine_class in ("cuda", "vulkan"):
+        # The cuda class runs Vulkan rows too (the mixed suites' Vulkan cases, Vulkan.Tests' cross-provider checks).
+        devices, note = vulkan_pinning(env)
+        if devices:
+            env["SHARPLIGHT_VK_DEVICES"] = devices
+        notes.append(note)
+    warning = tmpfs_warning(next(p for p in [work, *work.parents] if p.exists()))
+    if warning:
+        notes.append(warning)
+    for note in notes:
+        print(note, file=sys.stderr if note.startswith("WARNING") else sys.stdout, flush=True)
     if options.dry_run:
         print(f"class {options.machine_class}: {len(suites)} suites, env {env}\n  " + "\n  ".join(suites))
         return 0
@@ -227,7 +311,16 @@ def main():
     run_dir = work / "runs" / f"{stamp}-{head[:9]}"
     run_dir.mkdir(parents=True, exist_ok=True)
     log = run_dir / "run.log"
+    with open(log, "a") as out:
+        out.write("".join(note + "\n" for note in notes))
     state_file = work / "state.json"
+    host = platform.node().split(".")[0]
+    state_artifact = f"nightly/state/{options.machine_class}-{host}.json"
+    if options.state_store and shutil.which("mgent"):
+        # The store's copy wins: the last run on this host may have used another work folder. None yet = a first run (baseline).
+        fetched = work / "state.fetched.json"
+        if subprocess.run(["mgent", "artifact", "get", state_artifact, str(fetched)], capture_output=True).returncode == 0:
+            fetched.replace(state_file)
     state = json.loads(state_file.read_text()) if state_file.exists() else {"tests": {}, "suites": {}}
 
     checkout(worktree, head)
@@ -270,7 +363,8 @@ def main():
             else f"between {good[:9]} and {head[:9]} (not bisected)"
         short = test.rsplit(".", 2)[-2:]
         title = f"Nightly {options.machine_class}: {'.'.join(short)} fails on main" + (f" since #{issue}" if issue else f" since {bad[:9]} (merged {len(issues)} issues)" if bad and issues else "")
-        reproduce = " ".join(f"{k}={shlex.quote(v)}" for k, v in env.items()) + \
+        # SHARPLIGHT_VK_DEVICES is this session's GPU: another machine (or session) picks its own.
+        reproduce = " ".join(f"{k}={shlex.quote(v)}" for k, v in env.items() if k != "SHARPLIGHT_VK_DEVICES") + \
             f" dotnet run --project tests/{suite} -c Release --no-build -- -method \"{test}\""
         body = "\n".join([
             f"The nightly `{options.machine_class}` run ({platform.node()}, main {head[:9]}) has a new failure in `{suite}`:",
@@ -279,7 +373,8 @@ def main():
             "", f"Reproduce: `{reproduce}`", "",
             "Filed by tools/nightly/run.py (#1064). Fix the test or the code; if the first bad merge is wrong (flaky test), say so here.",
         ])
-        drafts.append({"test": test, "suite": suite, "title": title, "body": body, "first_bad": bad, "issues": issues})
+        drafts.append({"test": test, "suite": suite, "title": title, "body": body, "first_bad": bad, "issues": issues,
+                       "priority": "high", "labels": ["nightly"], "requires": CLASS_REQUIRES[options.machine_class]})
 
     # Update the state: a suite that ran records the commit; each of its tests records its status.
     ran = {suite for suite, result in suite_results.items() if result.get("failed") is not None}
@@ -291,9 +386,12 @@ def main():
         if entry["status"] == "fail" and test not in current and entry.get("suite") in ran:
             known[test] = {"status": "pass", "suite": entry["suite"], "fixed_at": head}
     state_file.write_text(json.dumps(state, indent=1))
+    if options.state_store and shutil.which("mgent"):
+        subprocess.run(["mgent", "artifact", "put", str(state_file), state_artifact,
+                        "-m", f"nightly {options.machine_class} state on {host}, main {head[:9]}"])
 
     lines = [f"# Nightly {options.machine_class} run on {platform.node()}, main {head[:9]} ({stamp})", "",
-             "| suite | tests | failed | minutes | |", "|---|---|---|---|---|"]
+             *notes, *([""] if notes else []), "| suite | tests | failed | minutes | |", "|---|---|---|---|---|"]
     for suite, result in suite_results.items():
         lines.append(f"| {suite} | {result.get('total', '')} | {result.get('failed', '')} | "
                      f"{result.get('seconds', 0) / 60:.1f} | {result.get('status', '') or ('exit ' + str(result.get('exit')))} |")
@@ -307,6 +405,7 @@ def main():
     (run_dir / "report.md").write_text("\n".join(lines) + "\n")
     (run_dir / "new-failures.json").write_text(json.dumps(drafts, indent=1))
     print("\n".join(lines))
+    print(f"\nrun folder: {run_dir}\ndrafts: {run_dir / 'new-failures.json'} ({len(drafts)})")
 
     hook = os.environ.get("SHARPLIGHT_NIGHTLY_FILE_ISSUE")
     if hook:

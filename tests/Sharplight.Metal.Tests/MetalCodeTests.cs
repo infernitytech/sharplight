@@ -40,6 +40,31 @@ public sealed class MetalCodeTests
         Assert.Equal(256u, source.Threads);
     }
 
+    /// <summary>The IQ4_NL / IQ4_XS int-dot matvec and split-K matvec with the codebook looked up by selects (#1277) compile to MSL.</summary>
+    [Theory]
+    [InlineData("mmvq.slang", "mmvq", 23)]
+    [InlineData("mmvq.slang", "mmvq", 20)]
+    [InlineData("matmul.slang", "matvec_sk", 23)]
+    public void Iq4KernelsCompileToMsl(string file, string entry, int format)
+    {
+        var macros = new Dictionary<string, string>
+        {
+            ["WFMT"] = format.ToString(System.Globalization.CultureInfo.InvariantCulture), ["K"] = "1024", ["N"] = "256", ["Y_STRIDE"] = "256",
+            ["ROW_BYTES"] = (format == 23 ? 1024 / 256 * 136 : 1024 / 32 * 18) + "ull", ["X_STRIDE"] = "1024", ["SG"] = "32",
+        };
+        if (entry == "mmvq")
+        {
+            foreach (var (name, value) in new[] { ("MQ_COLS", "2"), ("MQ_ROWS", "1"), ("MQ_SG", "2"), ("MQ_LPR", "32"), ("DUAL", "0"), ("KERNEL_MMVQ", "1") })
+            {
+                macros[name] = value;
+            }
+        }
+
+        var source = MetalKernelSource.Parse(new SlangCompiler().CompileLibrary(file, entry, ShaderTarget.Metal, macros, null, TestContext.Current.CancellationToken));
+
+        Assert.Contains("[[kernel]]", source.Source);
+    }
+
     [Fact]
     public void LibraryKernelCompilesToMslWithItsThreadgroupSize()
     {
@@ -103,8 +128,46 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>
+    /// The offline toolchain is found where an installed Xcode has the Metal compiler even when <c>xcode-select</c> points at the Command
+    /// Line Tools (#1235): Find retries <c>xcrun</c> with <c>DEVELOPER_DIR</c> set to the Xcode's developer directory, and the compiles
+    /// use the same environment.
+    /// </summary>
+    [Fact]
+    public void ToolchainFallsBackToAnInstalledXcode()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
+        Assert.SkipUnless(DiagnosticSwitches.Metallibs, "SHARPLIGHT_MTL_METALLIB=0.");
+        Assert.SkipWhen(!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DEVELOPER_DIR")), "DEVELOPER_DIR is set; the fallback only runs without it.");
+        string? xcode = MetalToolchain.XcodeDeveloperDirectories().FirstOrDefault(HasMetal);
+        Assert.SkipWhen(xcode is null && MetalToolchain.Default is null, "No installed Xcode has the Metal toolchain.");
+
+        var toolchain = MetalToolchain.Default;
+        Assert.True(toolchain is not null, MetalToolchain.MissingReason);
+        Assert.Equal("", MetalToolchain.MissingReason);
+        var library = toolchain.Compile("kernel void k(device float* a [[buffer(0)]]) { a[0] = 1.0f; }", out string? error, TestContext.Current.CancellationToken);
+        Assert.True(library is { Length: > 0 }, error);
+    }
+
+    private static bool HasMetal(string developerDirectory)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo("xcrun", ["-sdk", "macosx", "-f", "metal"])
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        start.Environment["DEVELOPER_DIR"] = developerDirectory;
+        using var process = System.Diagnostics.Process.Start(start)!;
+        process.StandardOutput.ReadToEnd();
+        process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        return process.ExitCode == 0;
+    }
+
+    /// <summary>
     /// The workgroup FFT of Dft (#1022) compiles to MSL: Whisper's 400-point one-sided spectrum (radices 4, 4, 5, 5), an 840-point complex
-    /// transform (4, 2, 3, 5, 7) and a vocoder's 1024-point inverse with real output, with the row in threadgroup memory and the double-f32
+    /// transform (4, 2, 3, 5, 7) and vocoders' 1024- and 2048-point inverses with real output (2048 fills the 32 KiB of threadgroup memory,
+    /// #1172), with the row in threadgroup memory and the double-f32
     /// products on fma.
     /// </summary>
     [Fact]
@@ -115,7 +178,7 @@ public sealed class MetalCodeTests
 
         var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal))
             .Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).Where(source => source.Contains("fma(", StringComparison.Ordinal)).ToList();
-        Assert.Equal(3, sources.Count);
+        Assert.Equal(4, sources.Count);
         Assert.All(sources, source => Assert.Contains("threadgroup", source));
     }
 
@@ -129,17 +192,55 @@ public sealed class MetalCodeTests
         });
     }
 
-    /// <summary>Dfts the workgroup FFT takes: a one-sided 400-point spectrum, an 840-point complex transform, a 1024-point inverse with real output.</summary>
+    /// <summary>Dfts the workgroup FFT takes: a one-sided 400-point spectrum, an 840-point complex transform, 1024- and 2048-point inverses with real output.</summary>
     private static ComputeGraph BuildDfts()
     {
         var tg = new TG("dft-fft");
         var frames = tg.InF("frames", TG.T, 400, 1);
         var complex = tg.InF("complex", TG.T, 840, 2);
         var spectrum = tg.InF("spectrum", TG.T, 513, 2);
+        var wide = tg.InF("wide", TG.T, 1025, 2);
         tg.B.Output("bins", tg.B.Emit1("Dft", [frames], Attributes.From(("length", 400L), ("out_bins", 201L))));
         tg.B.Output("transform", tg.B.Emit1("Dft", [complex], Attributes.From(("length", 840L), ("out_bins", 840L))));
         tg.B.Output("signal", tg.B.Emit1("Dft", [spectrum], Attributes.From(("length", 1024L), ("out_bins", 1024L), ("inverse", true), ("real_output", true))));
+        tg.B.Output("wide_signal", tg.B.Emit1("Dft", [wide], Attributes.From(("length", 2048L), ("out_bins", 2048L), ("inverse", true), ("real_output", true))));
         return tg.B.Build();
+    }
+
+    /// <summary>
+    /// NeighborhoodAttention2D (#1280) compiles to MSL on the compile-only device: one kernel per (grid, kernel, dilation, head size), the window table a
+    /// buffer, nothing gathered (DiNAT's 11 x 11 window with dilation 1 and 3 on a 40 x 40 grid, heads of 32).
+    /// </summary>
+    [Fact]
+    public async Task ProfileDeviceCompilesNeighborhoodAttention()
+    {
+        var provider = new MetalProvider();
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(true), NeighborhoodWorkload), TestContext.Current.CancellationToken);
+
+        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal))
+            .Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).ToList();
+        Assert.Equal(2, sources.Count(source => source.Contains("exp(", StringComparison.Ordinal) && source.Contains("1600U", StringComparison.Ordinal)));
+    }
+
+    private static void NeighborhoodWorkload(IComputeDevice device, CompilationArtifacts artifacts, CancellationToken cancellationToken)
+    {
+        var tg = new TG("natten");
+        var q = tg.InF("q", 1600, 64);
+        var k = tg.InF("k", 1600, 64);
+        var v = tg.InF("v", 1600, 64);
+        var rpb = tg.InF("rpb", 2, 21, 21);
+        foreach (long dilation in new long[] { 1, 3 })
+        {
+            tg.B.Output($"y{dilation}", tg.B.Emit1("NeighborhoodAttention2D", [q, k, v, rpb], Attributes.From(("height", 40L), ("width", 40L), ("kernel", 11L),
+                ("dilation", dilation), ("heads", 2L))));
+        }
+
+        using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = device }],
+            Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256, CacheFor = artifacts.For },
+            DeviceReserveBytes = 0,
+        });
     }
 
     private static (int A, int B) StagingSizes(string source)
@@ -417,7 +518,8 @@ public sealed class MetalCodeTests
             });
         }), TestContext.Current.CancellationToken);
 
-        var sources = portable.Entries.Values.Select(code => System.Text.Encoding.UTF8.GetString(code.Span)).ToList();
+        // MSL only: where the Metal toolchain is installed the set also holds each kernel's metallib, whose symbol table names fm_kv16 (#1254).
+        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).ToList();
         var flash = sources.Where(source => source.Contains("thread_elements", StringComparison.Ordinal)).ToList();
         var tensor = sources.Where(source => source.Contains("sl_fmt_pv(", StringComparison.Ordinal)).ToList();
         Assert.Equal(simdgroupMatrix && !tensorOps, flash.Count > 0);
@@ -442,6 +544,61 @@ public sealed class MetalCodeTests
         Assert.All(direct, source => Assert.Equal(headSize > 256, Calls(source, "sl_fmt_qk_dd")));
         Assert.All(staged, source => Assert.Equal(headSize <= 256, Calls(source, "sl_fmt_qk")));
         Assert.All(staged, source => Assert.Equal(headSize > 256, Calls(source, "sl_fmt_qk_devh")));
+    }
+
+    /// <summary>
+    /// Cached attention with a lookahead input (#1258, the multimodal decode graph of Gemma 3 / 4, which a loaded projector serves every request
+    /// with): passes without rows that look ahead (text prompts) take the same kernels as the attention without the input, <c>fm</c> included.
+    /// Before, the plain passes kept the lookahead in their plan, which ruled out <c>fm</c>: every text prompt ran the per-(head, query) kernel
+    /// in the sliding-window layers (Gemma 4 12B on the M6: 3.0 → 5.2 s per 1,422-row prompt step).
+    /// </summary>
+    [Theory]
+    [InlineData(256, "q8_0", false)]
+    [InlineData(256, "f16", true)]
+    [InlineData(512, "q8_0", true)]
+    public async Task LookaheadAttentionKeepsThePlainFlashKernelsForTextPasses(int headSize, string cacheType, bool tensorOps)
+    {
+        var plain = await FlashSources(lookahead: false);
+        var look = await FlashSources(lookahead: true);
+        Assert.NotEmpty(plain);
+        Assert.Subset(look, plain);
+
+        async Task<HashSet<string>> FlashSources(bool lookahead)
+        {
+            var provider = new MetalProvider();
+            var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix: true, tensorOps), (device, artifacts, _) =>
+            {
+                var tg = new TG("metal-lookahead-attention");
+                var q = tg.InF("q", TG.T, 8, headSize);
+                var k = tg.InF("k", TG.T, 4, headSize);
+                var v = tg.InF("v", TG.T, 4, headSize);
+                var kc = tg.State("kc", DataType.Get(cacheType), StateKind.KeyCache, Dim.Sym("ctx"), 4, headSize);
+                var vc = tg.State("vc", DataType.Get(cacheType), StateKind.ValueCache, Dim.Sym("ctx"), 4, headSize);
+                tg.B.CacheWrite(kc, k);
+                tg.B.CacheWrite(vc, v);
+                tg.B.RuntimeScalar("n_past");
+                var attrs = new List<(string, object)> { ("scale", 1f / MathF.Sqrt(headSize)), ("offset", "n_past"), ("window", 1024) };
+                Value[] inputs = [q, kc, vc];
+                if (lookahead)
+                {
+                    attrs.Add(("lookahead", true));
+                    inputs = [q, kc, vc, tg.B.Input("look", InputRole.AttentionLookahead, DataType.I32, new Shape(Dim.Sym(WellKnown.LookaheadSymbol)))];
+                }
+
+                tg.B.Output("o", tg.B.Emit1("CachedAttention", inputs, Attributes.From([.. attrs])));
+                using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+                {
+                    Devices = [new DeviceSlot { Device = device }],
+                    Compile = new CompileOptions { MaxTokens = 512, ContextLength = 4096, CacheFor = artifacts.For },
+                    DeviceReserveBytes = 0,
+                });
+            }), TestContext.Current.CancellationToken);
+
+            return portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal))
+                .Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span))
+                .Where(source => source.Contains("thread_elements", StringComparison.Ordinal) || source.Contains("sl_fmt_pv(", StringComparison.Ordinal))
+                .ToHashSet(StringComparer.Ordinal);
+        }
     }
 
     /// <summary>
@@ -568,8 +725,8 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>
-    /// Plain Metal steps of 3-4 rows of Q4_0 weights run the f32 split-K single-row kernel with 4 columns (#904, the row-invariant buckets'
-    /// kernel; <c>GraphLowerer.MetalPlainMatvecRows</c>) ahead of the few-row MMA kernel: one more <c>matvec_sk</c> source than the K-quants,
+    /// Plain Metal steps of 3 rows of Q4_0 weights run the f32 split-K single-row kernel with 4 columns (#904, the row-invariant buckets'
+    /// kernel; <c>GraphLowerer.MetalPlainMatvecRows</c>; 4 rows take the few-row MMA kernel since #949) ahead of the few-row MMA kernel: one more <c>matvec_sk</c> source than the K-quants,
     /// which keep 3-8 rows on the MMA kernel, and none for 2 columns (2-row steps stay on the int-dot matvec).
     /// </summary>
     [Theory]
@@ -597,15 +754,24 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>
-    /// The single-row matvec layout is chosen per Apple GPU family (#1051, <see cref="MetalMatvecTuning"/>): family 10 (M5 / M6, measured on
-    /// the M6) takes Q4_0 half-block steps and 8 SIMD-groups per row from K = 2048, families 7-9 keep the layout of before until measured,
-    /// so the known profiles' <c>matvec_sk</c> kernels of a Q4_0 [3840 → 2048] matmul differ between apple10 and the others only.
+    /// The single-row matvec layout is chosen per Apple GPU family (#1051, #1104, <see cref="MetalMatvecTuning"/>): family 10 (M5 / M6, measured
+    /// on the M6) takes Q4_0 half-block steps and 8 SIMD-groups per row from K = 2048, family 7 (M1, measured on an M1 Pro) llama.cpp's
+    /// rows-per-SIMD-group <c>matvec_nr</c> for every format, families 8-9 keep the layout of before until measured. So the known profiles'
+    /// single-row matvec kernels of a Q4_0 [3840 → 2048] matmul differ between apple7, apple9 and apple10, and only apple7 compiles
+    /// <c>matvec_nr</c>, in plain and row-invariant compiles alike.
     /// </summary>
     [Fact]
     public async Task SingleRowMatvecLayoutFollowsTheGpuFamily()
     {
-        Assert.Equal(MatvecTuning.Default, MetalMatvecTuning.FamilyDefault(7));
+        Assert.Equal(MatvecTuning.Default, MetalMatvecTuning.FamilyDefault(8));
         Assert.Equal(MatvecTuning.Default, MetalMatvecTuning.FamilyDefault(9));
+        var m1 = MetalMatvecTuning.FamilyDefault(7);
+        Assert.True(m1.RowsPerSubgroupFor(DataType.Q4_0));
+        Assert.True(m1.RowsPerSubgroupFor(DataType.Q6_K));
+        Assert.Equal(4, m1.RowsPerSubgroup);
+        Assert.Equal(2, m1.RowsPerSubgroupSubgroups);
+        Assert.False(m1.Q4HalfSteps);
+        Assert.Null(m1.SplitKSubgroups);
         var m6 = MetalMatvecTuning.FamilyDefault(10);
         Assert.True(m6.Q4HalfSteps);
         Assert.Equal(8, m6.SplitKSubgroups);
@@ -613,7 +779,7 @@ public sealed class MetalCodeTests
         Assert.Empty(m6.RowsPerSubgroupFormats);
 
         var provider = new MetalProvider();
-        async Task<string> SingleRowKernel(string family)
+        async Task<string> SingleRowKernel(string family, int rowInvariantRows = 0)
         {
             var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(provider.CreateKnownProfile(family), (device, artifacts, _) =>
             {
@@ -623,20 +789,27 @@ public sealed class MetalCodeTests
                 using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
                 {
                     Devices = [new DeviceSlot { Device = device }],
-                    Compile = new CompileOptions { MaxTokens = 1, ContextLength = 16, CacheFor = artifacts.For },
+                    Compile = new CompileOptions { MaxTokens = Math.Max(1, rowInvariantRows), ContextLength = 16, CacheFor = artifacts.For, RowInvariantRows = rowInvariantRows },
                     DeviceReserveBytes = 0,
                 });
             }), TestContext.Current.CancellationToken);
             var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal))
                 .Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span))
-                .Where(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmatvec_sk\(")).Order(StringComparer.Ordinal).ToList();
+                .Where(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmatvec_(sk|nr)\(")).Order(StringComparer.Ordinal).ToList();
             Assert.NotEmpty(sources);
             return string.Join("\n----\n", sources);
         }
 
+        static bool RowsPerSimdgroup(string sources) => System.Text.RegularExpressions.Regex.IsMatch(sources, @"\bmatvec_nr\(");
         string apple7 = await SingleRowKernel("apple7");
-        Assert.Equal(apple7, await SingleRowKernel("apple9"));
-        Assert.NotEqual(apple7, await SingleRowKernel("apple10"));
+        string apple9 = await SingleRowKernel("apple9");
+        string apple10 = await SingleRowKernel("apple10");
+        Assert.True(RowsPerSimdgroup(apple7));
+        Assert.False(RowsPerSimdgroup(apple9));
+        Assert.False(RowsPerSimdgroup(apple10));
+        Assert.NotEqual(apple9, apple10);
+        Assert.True(RowsPerSimdgroup(await SingleRowKernel("apple7", rowInvariantRows: 4)));
+        Assert.False(RowsPerSimdgroup(await SingleRowKernel("apple9", rowInvariantRows: 4)));
     }
 
     /// <summary>
@@ -1213,8 +1386,12 @@ public sealed class MetalCodeTests
     public void QueryMemoryTakesTheSmallerOfTheWorkingSetLeftAndTheHostsFreeMemory()
     {
         const long WorkingSet = 12L << 30;
-        Assert.Equal(new DeviceMemoryInfo(WorkingSet, WorkingSet, 2L << 30, 0, true), MetalProvider.Memory(WorkingSet, 2L << 30, 20L << 30));
+        Assert.Equal(new DeviceMemoryInfo(WorkingSet, WorkingSet, 2L << 30, 0, true) { StableAvailable = 10L << 30 }, MetalProvider.Memory(WorkingSet, 2L << 30, 20L << 30));
         Assert.Equal((5L << 30), MetalProvider.Memory(WorkingSet, 2L << 30, 5L << 30).Available);
+        // The stable figure leaves the host's free pages out (#1263): what a load may place, whatever the moment's free memory.
+        Assert.Equal(10L << 30, MetalProvider.Memory(WorkingSet, 2L << 30, 5L << 30).StableAvailable);
+        Assert.Equal(10L << 30, MetalProvider.Memory(WorkingSet, 2L << 30, 5L << 30).PlanningAvailable);
+        Assert.Equal(0, MetalProvider.Memory(WorkingSet, 13L << 30, 5L << 30).StableAvailable);
         Assert.Equal(0, MetalProvider.Memory(WorkingSet, 13L << 30, 5L << 30).Available);
         Assert.Equal(WorkingSet, MetalProvider.Memory(WorkingSet, 0, 64L << 30).Capacity);
     }
@@ -1225,12 +1402,14 @@ public sealed class MetalCodeTests
         const long WorkingSet = 12L << 30;
         // The host has more free memory than the budget leaves: the budget bounds it.
         var roomy = MetalDevice.Memory(WorkingSet, WorkingSet, 1L << 30, 2L << 30, 20L << 30);
-        Assert.Equal(new DeviceMemoryInfo(WorkingSet, WorkingSet, 2L << 30, 1L << 30, true), roomy);
+        Assert.Equal(new DeviceMemoryInfo(WorkingSet, WorkingSet, 2L << 30, 1L << 30, true) { StableAvailable = 10L << 30 }, roomy);
         // Other processes hold most of the RAM: available = the host's free memory, budget = what we hold plus it.
         var busy = MetalDevice.Memory(WorkingSet, WorkingSet, 1L << 30, 2L << 30, 5L << 30);
         Assert.Equal(5L << 30, busy.Available);
         Assert.Equal(7L << 30, busy.Budget);
-        Assert.Equal(6L << 30, busy.Capacity);
+        // The stable budget is the working set less our usage; the capacity counts it, not the host's free pages (#1263).
+        Assert.Equal(10L << 30, busy.StableAvailable);
+        Assert.Equal(11L << 30, busy.Capacity);
         Assert.True(busy.IsExact);
         // A configured budget (--gpu-mem) below both stays the bound; over-allocation gives 0, never a negative figure.
         Assert.Equal(1L << 30, MetalDevice.Memory(WorkingSet, 3L << 30, 0, 2L << 30, 5L << 30).Available);

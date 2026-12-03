@@ -116,7 +116,7 @@ public sealed class MistralLarge4ImportTests
 
         // The text model's weights are the GGUF's, the tower's (vision.*) the mmproj's.
         string mmprojPath = Path.Combine(Path.GetDirectoryName(gguf)!, "mmproj-" + Path.GetFileName(gguf));
-        Assert.True(File.Exists(mmprojPath), $"{mmprojPath} not present (tools/mk_tiny_mistral_large4_hf.py)");
+        Assert.SkipUnless(File.Exists(mmprojPath), $"{mmprojPath} not present (tools/mk_tiny_mistral_large4_hf.py)");
         var mmproj = GgufImporter.Open(mmprojPath);
         using var _mm = new Owned(mmproj);
         Assert.Equal(gg.Weights.Keys.Concat(mmproj.Weights.Keys).Order(), hf.Weights.Keys.Order());

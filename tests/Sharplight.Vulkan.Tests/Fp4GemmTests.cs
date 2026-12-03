@@ -1,3 +1,4 @@
+using Sharplight.Runtime;
 using Sharplight.Tensors;
 
 namespace Sharplight.Vulkan.Tests;
@@ -38,9 +39,50 @@ public sealed class Fp4GemmTests
             what: $"T={t}");
     }
 
-    /// <summary>The gate / up pair with SiLU · mul in the FP4 GEMM's dual store, on exactly representable activations.</summary>
+    public static IEnumerable<object[]> PlanarCases()
+    {
+        foreach (var fmt in new[] { "nvfp4", "nvfp4_gs" })
+        {
+            foreach (var t in new[] { 1, 3, 8, 9, 16, 17, 33, 64, 65, 200, 300 })
+            {
+                yield return [fmt, t];
+            }
+        }
+    }
+
+    /// <summary>
+    /// <see cref="ExactActivations"/> with a row count divisible by 128: on CUDA with <c>block_scaled_fp4</c> the weights are stored in the
+    /// planar 128-row groups (<c>WeightRepack.Nvfp4Planar</c>, #1188), read by the integer-dot matvec (up to 8 rows), every tile of the FP4
+    /// GEMM (<c>F4_WP</c>) and, gate / up, its dual store. Up to 8 rows the matvec quantizes the activations to 8 bits per 32 values, which
+    /// these activations do not survive exactly: up to about 4 % of an output's RMS (the same results as on the stored blocks), so there the
+    /// bound adds 8 % of the RMS; a wrong layout or scale is off by the order of the outputs.
+    /// </summary>
     [Theory]
+    [MemberData(nameof(PlanarCases))]
+    public void PlanarWeights(string fmt, int t)
+    {
+        const int K = 1280;
+        const int N = 384;
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, K);
+        var type = DataType.Get(fmt);
+        tg.B.Output("y", tg.B.MatMul(x, tg.RandW("w", type, 1f, N, K)));
+        var gate = tg.B.MatMul(x, tg.RandW("wg", type, 0.2f, 256, K));
+        var up = tg.B.MatMul(x, tg.RandW("wu", type, 0.2f, 256, K));
+        tg.B.Output("z", tg.B.Mul(tg.B.Silu(gate), up));
+        Diff.Check("Fp4Gemm.planar." + fmt, tg.B.Build(), new Step(t, 0, (x, ExactFp4(t, K, 19))), atol: Atol(fmt) * 6, rtol: Rtol(fmt), maxTokens: 300,
+            what: $"T={t}", rmsTol: t <= 8 ? 8e-2 : OtherPathsRmsTol());
+    }
+
+    /// <summary>
+    /// The gate / up pair with SiLU · mul in the FP4 GEMM's dual store, on exactly representable activations. T = 9 and 12: the
+    /// 16-row decode tile with rows past T, which the CUDA FP4 GEMM does not copy (#1176). T = 24 and 40: the 32-row token tiles of
+    /// 17-64 rows (#1237), one with rows past T, two with the second one partly past T.
+    /// </summary>
+    [Theory]
+    [InlineData("nvfp4_gs", 9)]
     [InlineData("nvfp4", 12)]
+    [InlineData("nvfp4", 24)]
     [InlineData("nvfp4_gs", 40)]
     [InlineData("nvfp4_gs", 130)]
     [InlineData("nvfp4", 260)]
@@ -115,8 +157,10 @@ public sealed class Fp4GemmTests
                 break;
         }
 
+        // The dual form multiplies the products: off the FP4 GEMM, the gate's f16 rounding (up to 0.11 at outputs of 40) times up's values
+        // (up to ~150) — 5.4 at an output of 100 on the RTX 4090 (#1230), so there the bound scales with the output's size.
         Diff.Check($"Fp4Gemm.persistent.{form}.{fmt}", tg.B.Build(), new Step(T, 0, (x, ExactFp4(T, K, 17))), atol: Atol(fmt) * scale, rtol: Rtol(fmt),
-            maxTokens: T, what: $"{form}, T={T}");
+            maxTokens: T, what: $"{form}, T={T}", rmsTol: form == "dual" ? OtherPathsRmsTol() : 0);
     }
 
     /// <summary>
@@ -155,7 +199,9 @@ public sealed class Fp4GemmTests
     /// The residual add and RmsNorm in front of a q / k / v group and a gate / up pair whose every reader is the FP4 GEMM: on CUDA with
     /// <c>block_scaled_fp4</c> the norm writes the FP4 activation rows itself from 17 rows (#1126; below, <c>quantize_fp4</c> fills the same
     /// rows) and skips its f32 rows. Exact activations stay exact under a norm (FP4 coding is invariant to a row's scale), so every output
-    /// matches the oracle to f32 rounding; a wrong code, scale or row layout is of order 1.
+    /// matches the oracle to f32 rounding; a wrong code, scale or row layout is of order 1. The other paths (no <c>block_scaled_fp4</c>:
+    /// Ada, Vulkan, Metal) multiply f16 activations, and the normed rows (divided by their RMS) are not f16 values: their rounding puts the
+    /// outputs up to about 1 % of their RMS from the oracle (#1230), so there the bound is <see cref="OtherPathsRmsTol"/> of each output's RMS.
     /// </summary>
     [Theory]
     [InlineData("nvfp4", 12)]
@@ -177,7 +223,33 @@ public sealed class Fp4GemmTests
         var up = tg.B.MatMul(h2, tg.RandW("wu", type, 0.2f, 256, K));
         tg.B.Output("y", tg.B.Mul(tg.B.Silu(gate), up));
         Diff.Check("Fp4Gemm.norm." + fmt, tg.B.Build(), new Step(t, 0, (x, ExactFp4(t, K, 19))), atol: Atol(fmt) * 6, rtol: Rtol(fmt), maxTokens: 300,
-            what: $"T={t}");
+            what: $"T={t}", rmsTol: OtherPathsRmsTol());
+    }
+
+    /// <summary>
+    /// <see cref="NormWrittenActivations"/> with rows of 4096 values at decode batches (up to the SM count), which the CUDA provider normalizes
+    /// in 1024-thread "wide" workgroups. By default those steps keep <c>quantize_fp4</c> (#1126); with <c>SHARPLIGHT_NORM_FP4_WIDE_MIN_ROWS=17</c>
+    /// set for the test process the wide norms write the FP4 rows themselves, four threads per 16-value group (<c>fp4_quad</c>, #1209), and this
+    /// checks their codes, scales and row layout the same way.
+    /// </summary>
+    [Theory]
+    [InlineData("nvfp4", 24)]
+    [InlineData("nvfp4_gs", 64)]
+    public void NormWrittenWideRows(string fmt, int t)
+    {
+        const int K = 4096;
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, K);
+        var type = DataType.Get(fmt);
+        var h = tg.B.RmsNorm(tg.B.Add(x, x), null, 1e-6f);
+        tg.B.Output("q", tg.B.MatMul(h, tg.RandW("wq", type, 1f, 256, K)));
+        tg.B.Output("k", tg.B.MatMul(h, tg.RandW("wk", type, 1f, 128, K)));
+        var h2 = tg.B.RmsNorm(tg.B.Add(h, h), null, 1e-6f);
+        var gate = tg.B.MatMul(h2, tg.RandW("wg", type, 0.2f, 256, K));
+        var up = tg.B.MatMul(h2, tg.RandW("wu", type, 0.2f, 256, K));
+        tg.B.Output("y", tg.B.Mul(tg.B.Silu(gate), up));
+        Diff.Check("Fp4Gemm.normwide." + fmt, tg.B.Build(), new Step(t, 0, (x, ExactFp4(t, K, 29))), atol: Atol(fmt) * 6, rtol: Rtol(fmt), maxTokens: 128,
+            what: $"T={t}", rmsTol: OtherPathsRmsTol());
     }
 
     /// <summary>
@@ -237,15 +309,44 @@ public sealed class Fp4GemmTests
     private static double Rtol(string fmt) => fmt == "nvfp4_gs" ? 1e-2 : 4e-3;
 
     /// <summary>
+    /// The extra bound (fraction of each output's RMS, <c>Diff.Check</c>'s
+    /// <c>rmsTol</c>) of checks whose f16 rounding off the FP4 GEMM is not covered by <see cref="Atol"/>: 0 where the device has
+    /// <c>block_scaled_fp4</c> (the FP4 GEMM codes the exact activations exactly), else 3 % — the RTX 4090 (CUDA and Vulkan) reaches
+    /// 1.1 % (q / k / v of normed rows: 0.07 at RMS 61; their SiLU · mul products: 23 at RMS 2,666; the NVFP4_GS dual store: 10.7 at RMS 991,
+    /// #1230), while a wrong code, scale or row layout is of the order of the RMS.
+    /// </summary>
+    private static double OtherPathsRmsTol()
+    {
+        Gpu.Require();
+        return Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.BlockScaledFp4) ? 0 : 3e-2;
+    }
+
+    /// <summary>
     /// A routed expert MLP of NVFP4 expert stacks (gate / up with SiLU · mul, then down per slot, summed over the slots) at batched decode
     /// and prompt sizes: on CUDA with <c>block_scaled_fp4</c> the grouped FP4 GEMM (the gate / up pair as one dual launch), whose FP4
     /// activations put the result about 10 % (relative L2) from the oracle; a wrong routing tile, expert offset or epilogue is of order 1.
+    /// 300 tokens put 75 items on each expert: the 128-row routing tiles' rows past 64 (which #1107's grouped GEMM never stored, #1160).
+    /// Every stack has N % 128 == 0, so there the stacks are repacked per expert into the planar 128-row groups (#1267): the per-item
+    /// integer-dot matvec (12 tokens), the grouped FP4 GEMM's tensor-copy tiles (16 / 32 rows) and its 128-row cp.async tiles read them
+    /// from each expert's base.
     /// </summary>
     [Theory]
     [InlineData("nvfp4_gs", 12)]
     [InlineData("nvfp4_gs", 70)]
     [InlineData("nvfp4", 200)]
+    [InlineData("nvfp4_gs", 300)]
     public void RoutedExperts(string fmt, int t) => RoutedExpertMlp(fmt, t, weighted: false);
+
+    /// <summary>
+    /// <see cref="RoutedExperts"/> with gate / up stacks of N = 192 rows per expert, which stay in the stored blocks (the planar layout
+    /// needs N % 128 == 0): the grouped FP4 GEMM's block-reading form, with a weight tile past the expert's last row. The down projection
+    /// (K = 192) runs on the decoding kernels.
+    /// </summary>
+    [Theory]
+    [InlineData("nvfp4_gs", 12)]
+    [InlineData("nvfp4", 70)]
+    [InlineData("nvfp4_gs", 300)]
+    public void RoutedExpertsBlocks(string fmt, int t) => RoutedExpertMlp(fmt, t, weighted: false, n: 192);
 
     /// <summary>
     /// <see cref="RoutedExperts"/> with router weights per (token, slot) multiplying the down product before the slot sum (the MoE block of
@@ -258,11 +359,58 @@ public sealed class Fp4GemmTests
     [InlineData("nvfp4", 200)]
     public void WeightedRoutedExperts(string fmt, int t) => RoutedExpertMlp(fmt, t, weighted: true);
 
-    private static void RoutedExpertMlp(string fmt, int t, bool weighted)
+    private static void RoutedExpertMlp(string fmt, int t, bool weighted, int n = 256)
     {
         Gpu.Require();
+        var (graph, x, ids, routeWeights) = RoutedExpertGraph(fmt, weighted, n);
+        var steps = new[] { RoutedExpertStep(t, x, ids, routeWeights) };
+        var gpu = Diff.RunVulkan(graph, steps, maxTokens: Math.Max(256, t))[0];
+        var cpu = Diff.RunCpu(graph, steps, maxTokens: Math.Max(256, t))[0];
+        double relative = RelativeL2(gpu, cpu, cpu.Length);
+        Assert.True(relative < 0.2, $"{fmt}, T={t}: {relative:E2} (relative L2) away from the oracle");
+    }
+
+    /// <summary>
+    /// <see cref="WeightedRoutedExperts"/> at 160 items per expert, where on CUDA with <c>block_scaled_fp4</c> the grouped dual gate / up FP4
+    /// GEMM (128-row routing tiles) stores the down projection's FP4 rows itself, one per item (<c>F4_QOUT</c> with
+    /// <c>F4_MOE</c>, then <c>fp4_rescale</c>; #1160), instead of f32 rows that <c>quantize_fp4</c> converts, as it does for the same tokens in a
+    /// step of 10 items per expert. On those tokens the stored codes must be about as close to the oracle as quantize_fp4's; a wrong code,
+    /// scale or item row is of order 1. The store is off by default (it measured slower) and needs the routing tiles'
+    /// tensor-copy form, so the test runs with <c>SHARPLIGHT_NATIVE_FP4_MOE_QSTORE=128</c> (or any value up to 160) and
+    /// <c>SHARPLIGHT_NATIVE_FP4_MOE_TMA=128</c> only.
+    /// </summary>
+    [Theory]
+    [InlineData("nvfp4")]
+    [InlineData("nvfp4_gs")]
+    public void RoutedExpertsStoreFp4Rows(string fmt)
+    {
+        Gpu.Require();
+        Assert.SkipUnless(Sharplight.Shaders.DiagnosticSwitches.NativeFp4MoeStorePerExpert is > 0 and <= 160 && Sharplight.Shaders.DiagnosticSwitches.NativeFp4MoeTma >= 128,
+            "the FP4 row store is off (SHARPLIGHT_NATIVE_FP4_MOE_QSTORE, SHARPLIGHT_NATIVE_FP4_MOE_TMA)");
         const int K = 512;
-        const int N = 256;
+        const int Small = 40;
+        const int T = 640;
+        var (graph, x, ids, routeWeights) = RoutedExpertGraph(fmt, weighted: true);
+        var big = RoutedExpertStep(T, x, ids, routeWeights);
+        var small = RoutedExpertStep(Small, x, ids, routeWeights);
+        Step[] steps = [small, big];
+        var gpu = Diff.RunVulkan(graph, steps, maxTokens: T);
+        var cpu = Diff.RunCpu(graph, steps, maxTokens: T);
+        double separate = RelativeL2(gpu[0], cpu[0], Small * K);
+        double storedSameRows = RelativeL2(gpu[1], cpu[0], Small * K);
+        double stored = RelativeL2(gpu[1], cpu[1], T * K);
+        Assert.True(stored < 0.2, $"{fmt}, T={T}: {stored:E2} (relative L2) away from the oracle");
+        Assert.True(storedSameRows < separate * 1.1 + 1e-3, $"{fmt}: stored rows {storedSameRows:E2} vs quantize_fp4 {separate:E2} from the oracle");
+    }
+
+    /// <summary>
+    /// The routed expert MLP of <see cref="RoutedExperts"/>: K = 512, N = <paramref name="n"/> (256), 8 experts, 2 slots, with router weights
+    /// multiplying the down product when <paramref name="weighted"/>.
+    /// </summary>
+    private static (Sharplight.Graph.ComputeGraph Graph, Sharplight.Graph.Value X, Sharplight.Graph.Value Ids, Sharplight.Graph.Value? RouteWeights) RoutedExpertGraph(string fmt, bool weighted, int n = 256)
+    {
+        const int K = 512;
+        int N = n;
         const int Experts = 8;
         const int Slots = 2;
         var tg = new TG();
@@ -280,7 +428,18 @@ public sealed class Fp4GemmTests
         }
 
         tg.B.Output("y", tg.B.Reshape(tg.B.Emit1("ReduceSum", [tg.B.Permute(down, 0, 2, 1)]), 0, K));
-        var graph = tg.B.Build();
+        return (tg.B.Build(), x, ids, routeWeights);
+    }
+
+    /// <summary>
+    /// A step of <paramref name="t"/> tokens of <see cref="RoutedExpertGraph"/>: token r routes to experts r % 8 and a second one, its inputs
+    /// depend on r only (so a shorter step holds the first tokens of a longer one).
+    /// </summary>
+    private static Step RoutedExpertStep(int t, Sharplight.Graph.Value x, Sharplight.Graph.Value ids, Sharplight.Graph.Value? routeWeights)
+    {
+        const int K = 512;
+        const int Experts = 8;
+        const int Slots = 2;
         var routes = new int[t * Slots];
         for (int r = 0; r < t; r++)
         {
@@ -288,20 +447,22 @@ public sealed class Fp4GemmTests
             routes[r * Slots + 1] = (r * 3 + 1) % Experts == r % Experts ? (r + 1) % Experts : (r * 3 + 1) % Experts;
         }
 
-        Step[] steps = routeWeights is null
-            ? [new Step(t, 0, (x, Rnd.F((long)t * K, 5)), (ids, routes))]
-            : [new Step(t, 0, (x, Rnd.F((long)t * K, 5)), (ids, routes), (routeWeights, Rnd.F((long)t * Slots, 6).Select(v => 0.25f + Math.Abs(v)).ToArray()))];
-        var gpu = Diff.RunVulkan(graph, steps, maxTokens: 256)[0];
-        var cpu = Diff.RunCpu(graph, steps, maxTokens: 256)[0];
+        var data = Rnd.F(Math.Max(t, 200L) * K, 5)[..(t * K)];
+        return routeWeights is null
+            ? new Step(t, 0, (x, data), (ids, routes))
+            : new Step(t, 0, (x, data), (ids, routes), (routeWeights, Rnd.F(Math.Max(t, 200L) * Slots, 6)[..(t * Slots)].Select(v => 0.25f + Math.Abs(v)).ToArray()));
+    }
+
+    private static double RelativeL2(float[] a, float[] b, int count)
+    {
         double error = 0, norm = 0;
-        for (int i = 0; i < cpu.Length; i++)
+        for (int i = 0; i < count; i++)
         {
-            error += (gpu[i] - (double)cpu[i]) * (gpu[i] - cpu[i]);
-            norm += (double)cpu[i] * cpu[i];
+            error += (a[i] - (double)b[i]) * (a[i] - b[i]);
+            norm += (double)b[i] * b[i];
         }
 
-        double relative = Math.Sqrt(error / norm);
-        Assert.True(relative < 0.2, $"{fmt}, T={t}: {relative:E2} (relative L2) away from the oracle");
+        return Math.Sqrt(error / norm);
     }
 
     /// <summary>

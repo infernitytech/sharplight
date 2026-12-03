@@ -10,8 +10,178 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
-Vulkan split-K matvecs on NVIDIA Ada (#616, benchmarks §355): `subgroup_sum_tree` (the transposed subgroup sums of §283) now also on
+Vulkan split-K matvecs on NVIDIA Ada (#616, benchmarks §377): `subgroup_sum_tree` (the transposed subgroup sums of §283) now also on
   AD10x GPUs (RTX 40 series, PCI ids 2680-28FF): logits byte-identical, row-invariant 2-4-row (verification) steps 3-13 % faster on the RTX 4090.
+
+MoE experts on disk, decode tier on CUDA (#1099, benchmarks §376): between prompt passes the streamed expert bank, idle during decode,
+  keeps the experts decode selects most (each at its own place in its layer's bank), and decode passes of the disk layers compute those
+  on the GPU in place while the CPU computes the rest; the next decode pass after a prompt refills it. Qwen3.6-35B-A3B UD-Q4_K_M at
+  `--gpu-mem 6` on an RTX 4090: 12.0 → 12.6 tok/s at a 0.6G cache, 3.72 → 4.11 on a 1.5 GB/s drive, 17.9 → 18.4 at 4G. Decoded text can
+  differ from the CPU-only run at near-ties. `SHARPLIGHT_SPARSE_EXPERT_ROWS=0` turns it off (with every decode split).
+
+CUDA NVFP4 expert stacks in the planar layout (#1267, benchmarks §375): MoE expert weights [E, N, K] with N % 128 == 0 are repacked per
+  expert into #1188's planar 128-row groups where the FP4 GEMM serves them; the grouped FP4 GEMM, the expert matvecs and the decoding MoE
+  kernels read them. RTX 5090, Qwen3-30B-A3B-NVFP4: 64-row decode step 9.86 → 9.40 ms, 2,048-row prompt step 35.2 → 33.4 ms, the same
+  results. `SHARPLIGHT_FP4_PLANAR=0` keeps the stored blocks.
+
+CUDA IQ4_XS / IQ4_NL prompt GEMMs (#1291, benchmarks §373): from 65 rows on Ada (Blackwell: as Q4_K) they run the hand-written
+  int8 MMA GEMM (`gemm_mmq_native.cu`) with its dual gate / up and q / k / v forms instead of the generic `mmq.slang` GEMM. RTX 4090:
+  IQ4_XS [5120→17408] at 512 rows 637 → 458 µs (Q4_K 436), gate / up with SiLU 1,418 → 815 µs; unsloth Qwen3.8-27B-UD-Q4_K_M prefill
+  2,974 → 3,442 tok/s at 512 tokens, 3,291 → 3,846 at 4,096. `SHARPLIGHT_NATIVE_MMQ_FORMATS` without iq4_nl / iq4_xs restores the old path.
+
+Metal decode on M1 (Apple7) GPUs (#1104, benchmarks §332.1): single decode rows of every weight format run llama.cpp's mul_mv layout
+  (`matvec_nr`, 4 rows per SIMD-group) by default. A customer's M1 Pro decodes Gemma 4 12B QAT q4_0 at 19.05 instead of 12.88 tok/s
+  (depth 512, KV f16; llama.cpp b12774 20.5), +42-48 % at depth 512 / 2048 with KV f16 and q8_0. Speculative verification rows take the
+  same kernel (its new multi-row form), so they still reproduce plain decoding bit for bit. M2-M4 are unchanged (not measured);
+  `SHARPLIGHT_MTL_MV_NR=0` restores the previous layout on an M1.
+
+Narrow f16 products at prompt sizes on CUDA (#1283, benchmarks §371): products of at most 128 outputs (the merged β / α of gated DeltaNet
+  layers, routers) run their prompt batches on the hand-written f16 GEMM's 64 x 32 decode tiles with no K split, where estimated faster than the
+  split-K GEMM and its reduction. RTX 4090 at 2,048 rows: [5120 → 96] 34.1 → 27.6 µs, [1024 → 32] 15.1 → 7.2 µs; Qwen3.5-0.8B 2,048-row step
+  19.79 → 19.70 ms GPU. `SHARPLIGHT_NATIVE_F16_NARROW=0` turns it off.
+
+Gated DeltaNet conv input at prefill sizes under `MatrixPrecision.Reduced` (#1305, benchmarks §374): on CUDA FP8 (Ada) the in-projection
+  GEMM read only by the causal conv stores its output as bf16 from 65-row steps on, and every conv kernel (walk, token-parallel, state) loads
+  it so. RTX 4090 at 2,048 rows: 27B-shaped `conv1d_tokens` 119.8 → 74.6 µs, in-projection 834 → 817 µs; Qwen3.5-0.8B-FP8 step 13.55 →
+  13.30 ms GPU. Blackwell's tensor-copy / multi-output in-projection keeps f32 (#1300). `SHARPLIGHT_CONV_IN_BF16=0` turns it off.
+
+Gated DeltaNet v at prefill sizes under `MatrixPrecision.Reduced` (#1248, benchmarks §372): the causal conv stores the delta rule's v as bf16
+  from 17-row steps on and every delta rule kernel loads it so; the chunked rule also takes one f16 part under every Reduced activation
+  precision. Qwen3.8-27B layer at 2,048 rows on the RTX 5090: `conv1d_tokens` 90 → 76 µs, state pass 96 → 93 µs. `SHARPLIGHT_CONV_V_BF16=0` turns it off.
+
+Gated DeltaNet z gate at prefill sizes (#1247, benchmarks §370): on CUDA FP8 (Ada) the in-projection's z GEMM stores z as bf16 from 65-row
+  steps on where only the gated output norm's group reads it and the norm writes an fp8 output projection's E4M3 rows. Qwen3.5-0.8B-FP8: gated
+  norm 26 → 17.4 µs, 2,048-row step 13.89 → 13.50 ms GPU (RTX 4090). `SHARPLIGHT_GEMM_OUT_BF16=0` turns it off.
+
+Gated DeltaNet layers at prefill sizes (#1229, benchmarks §367): where only the gated output norm reads the delta rule's output and the norm writes an
+  fp8 output projection's E4M3 rows, the rule stores that output as bf16 from 17-row steps on. At Qwen3.8-27B's shape the norm takes 142 → 104 µs per
+  2,048-row step. `SHARPLIGHT_DELTA_OUT_BF16=0` turns it off.
+
+CUDA NVFP4 fused quantization, round 2 (#1209, docs/benchmarks.md section 366): the dual gate / up FP4 GEMM's FP4 store epilogue
+  runs in phases over all of a lane's rows and picks the scale candidate with two quad shuffles instead of four, with per-lane 2-byte code
+  stores and hardware E2M1 decoding: 591-597 → 570-575 µs per layer at 2,048 rows (Qwen3-8B-FP4, RTX PRO 6000; the f32 store ~560),
+  2,048-row prompt step −0.2 to −0.8 ms. The 1024-thread decode norms can code their FP4 rows on all threads (four per group), opt-in with
+  `SHARPLIGHT_NORM_FP4_WIDE_MIN_ROWS` (no measurable decode gain on the RTX PRO 6000, so the default stays as in #1126).
+
+Automatic rows per pass by measured benefit (#1262, docs/benchmarks.md section 365): devices report the rows where prompt passes stop
+  paying (`DeviceInfo.PreferredPrefillRows`), and the automatic choice (`MaxBatchTokens` 0) stays at or below it instead of taking the
+  largest that fits. Metal on unified memory reports 512: from 3B up, 2048-row passes prefill 5-18 % slower per token on the M6. Gemma 4 12B
+  QAT q4_0 served with ctx 8192, 2 slots and q8_0 KV went back from 2048 to 512 rows, −650 MB footprint, with 2,000-token prompts 9 % faster.
+  CUDA, Vulkan and phones (Adreno: still 2048) are unchanged. Set `MaxBatchTokens` / `--batch` to choose the rows yourself.
+
+Text prompts with a projector loaded (#1258): a loaded mmproj no longer slows text-only prefill on Metal. The multimodal decode graph (which
+  serving compiles whenever a projector is loaded) gives Gemma 3 / 4's attention a lookahead input for image rows; its passes without image
+  rows kept that input in their kernel plan, which ruled out Metal's `fm` flash kernel, so every text prompt ran the per-(head, query) kernel
+  in the sliding-window layers. They now take the kernels of the text graph. Gemma 4 12B QAT q4_0 on the M6, 1,422-row prompt step:
+  5.2 → 2.9 s with the mmproj (2.8 s without); serving, ~1,430-token prompts: 296 → ~420 tok/s (~440 without); decode unchanged.
+
+DiNAT / NAT neighborhood attention as one op (#1280, docs/benchmarks.md section 363): the new `NeighborhoodAttention2D` op (CPU, and one
+  generated kernel for Metal, Vulkan and CUDA, stored in `.slm` like every op) reads each query's kernel² window straight from k and v. DiNAT
+  no longer gathers 121 keys and values per query in 128 MiB chunks: OneFormer DiNAT-L's semantic graph went from 6,673 to 1,923 nodes, and
+  6.4 → 3.2 s per run on the CPU (Apple M6), with the same outputs.
+
+FP4 decode GEMM, 17-64 rows (#1237, docs/benchmarks.md section 369): the dense CUDA FP4 GEMM's decode tiles choose their stage count
+  (2-4) and blocks per SM from the device's SMs and shared memory so the grid runs in the fewest waves, and the single / q / k / v forms
+  take narrower tiles up to 32 rows. Qwen3-8B-FP4 on the RTX 5090: isolated gate / up 39.9-44.4 → 37.0-38.8 µs per layer, o / down / q-k-v
+  −1 to −13 %, decode step −2 to −3 % at 24 / 32 / 64 rows, 32 / 64-stream serving +1.5 / +1.9 %.
+
+IQ4_XS / IQ4_NL GGUF weights on the GPU (#1277, docs/benchmarks.md section 368): the IQ4 codebook is no longer looked up through a local
+  array (CUDA byte permutes, selects on Vulkan / Metal), and IQ4_XS decode products run on the integer-dot matvec. unsloth's
+  Qwen3.8-27B-UD-Q4_K_M on the RTX 4090 (CUDA): decode 3.2 → 53.4 tok/s, prefill +13 % at 512 tokens. IQ4_NL decode matvecs ~15x faster,
+  IQ4 prompt GEMMs 26-29 % faster; on Vulkan the same model decodes at 49.7 instead of 24.2 tok/s.
+
+CUDA NVFP4 weights in a planar layout (#1188, docs/benchmarks.md section 361): on Blackwell (`block_scaled_fp4`), dense NVFP4 / NVFP4_GS
+  matrices are repacked at upload into 128-row groups of K-contiguous codes and a scale plane, the layout of the FP4 activations. Weight
+  tiles of the FP4 GEMM cost 72 instead of 96 bytes per row per 128 values and take `ldmatrix`; the decode matvec reads aligned codes. Same
+  memory, bit-identical results. Qwen3-8B-FP4 on the RTX PRO 6000: 2,048-row prompt step 53.2 → 50.3 ms, prefill +4-6 %, decode (1 / 16 /
+  64 rows) −5 / −6 / −6 % per step. `SHARPLIGHT_FP4_PLANAR=0` keeps the stored blocks.
+
+CUDA gated delta rule state pass per device (#1155, benchmarks §358): the row form (`delta_chunk_rows.cu`) sums its two-part cross products
+  in f16 only on GPUs with the new device feature `half_rate_f32_accumulation` (GeForce cards); professional / data-center GPUs sum them in f32,
+  faster there and more precise (RTX PRO 6000: 246 → 231 µs per Qwen3.8-27B layer at 8 x 256 rows, 413 → 350 at 1 x 2048). Eight warps per
+  block once four-warp blocks need a second wave (16 value heads, 8 x 256: 106 → 74 µs).
+
+Long recordings with frame recognizers (#1257): no word is lost or doubled at a window cut any more. A window keeps the words up to 1 s
+  past its cut (`FrameWindowing.OverlapSeconds`), the windows' word sequences are aligned by text and time at the threshold, and words the
+  next window skips at its start come from the earlier one (a German "damit" on the cut was lost on Parakeet).
+
+Prefix cache on models with recurrent state (#1266, docs/kv-cache.md 2.6): a long prompt also asks for *branch* snapshots at 1/2, 3/4
+  and 7/8 of the way to its prompt end, so the first later prompt that parts from it inside (the same system prompt without an appended
+  schema hint) restores the state before that point instead of recomputing the whole prompt. They come on top of the shared-prefix /
+  prompt-end snapshot a chunk takes (an in-step one plus one at the cut chunk's end), only where the cost model says the extra pass pays
+  (weighted by how often branch snapshots were restored), and are speculative: they never push out a wanted snapshot.
+
+Prefix cache on sliding-window models (#1259): a prompt that branches inside an earlier prompt (the same request without a schema hint,
+  an edited message) attaches the shared part after a reply longer than the window, instead of recomputing the whole prompt. The window
+  blocks of every block boundary of a prompt now stay cached below its prompt end and shared prefix (and above the reply's), and the windows
+  earlier requests kept firmly rank below those of the prompts admitted later, so a request's own branch points outlast older conversations'
+  prompt ends in a one-slot pool (Gemma 4 12B on Metal: 0 cached tokens after a 269-token reply).
+
+Pocket TTS per-variant settings (#1246): the importers take the settings of the package's variant configs (pocket-tts 4.0.1) by the full folder / GGUF variant
+  name, falling back to the language: english_2026-01 pads inputs under 5 words with 8 spaces (`pockettts.text.pad_short`), the 18m / 7m / 2m English models
+  (and their REFL versions) end speech at threshold -1 instead of -4 and also replace en / em dashes by commas.
+
+Fit plans on unified memory (#1263): `FitPlanner` counts the GPU's stable budget (Metal: the working set less this process's use,
+  `DeviceMemoryInfo.StableAvailable` → `DeviceMemory.StableFreeBytes` / `PlanningFreeBytes`) instead of the host's free pages of the moment,
+  so a model that fits the working set no longer flips between `Fits`, `NeedsOffload` and `DoesNotFit` (16 GB Macs). Needing reclaimed
+  memory is a warning, `FitReport.IsTight` / `DeviceFit.IsTight` (Studio: "(tight)"). `DeviceMemoryInfo.Capacity` counts the stable figure too.
+
+Daily nuget.org alphas are event-driven (#1261, docs/releasing.md "Prerelease feed"): the first green CI push run of `main` once nuget.org
+  has no alpha from the last 20 h publishes `0.6.0-alpha.<height>` next to its GitHub Packages build, instead of the 03:17 UTC schedule,
+  which GitHub starts many hours late or not at all on this repository (it stays as a fallback). A recheck right before the push keeps
+  it at about one alpha a day; *Run workflow* → *publish-nuget-org* still publishes at once.
+
+`Sharplight.Native`'s daily nuget.org alpha is event-driven too (#1265, docs/releasing.md "Prerelease feed"): the first green `c-api.yml`
+  push run of `main` once nuget.org has no `Sharplight.Native` alpha from the last 20 h repacks its archives as `0.6.0-alpha.<height>` and
+  publishes them (with the same recheck), instead of the 03:47 UTC schedule, which never fired (it stays as a fallback).
+
+Pocket TTS voice cloning (#739, docs/model-support.md 12.4): checkpoints with the Mimi encoder (the gated `kyutai/pocket-tts`, its CC-BY-4.0
+  re-uploads) import it with `speaker_proj_weight`, and the synthesizer is an `IVoiceCloner` (`get_state_for_audio_prompt`: 24 kHz, `end_on_pause`, the encoder up to the
+  continuous latent, `MimiGraph.BuildLatentEncoder`, and the speaker projection); saved voices hold the projected frames, `SpeechVoice.FromRecording` clones per request.
+  Also fixes the safetensors import of Pocket TTS, which since #1089 named the architecture `pocket-tts` (the format id) and found no adapter.
+
+Metal few-row matmuls, per-block form round 2 (#949, docs/benchmarks.md section 357): `matvec_mma` builds half A fragments from the raw quants
+  now also in its one-tile form (3-8 rows) for Q4_0 and Q4_K. Q4_K folds its 6-bit sub-block scales into the fragments, so one tile covers a
+  sub-block pair. Q4_0's 4-row steps run this kernel instead of the single-row bucket, which keeps 3 rows. Q8_0 weights that are not repacked
+  take the two-tile form (9-16 rows). Per step on an M6: Gemma 4 12B QAT 4 / 8 rows −10 % / −2 %, Llama-3.1-8B Q4_K_M 3-4 rows −3 %,
+  Qwen3-0.6B Q4_K_M 3-8 rows −2.5 %. Per-format A/B: `SHARPLIGHT_MV_MACROS=MM_BLK_ONE=n,MM_BLK_TWO=n`.
+
+Studio credits third-party software (#1243): *Settings > Data and about* lists the libraries Studio ships or is built on (use,
+  license, website) and links the repository's notices; the About dialog has a *Credits* button.
+
+Chunked gated delta rule in one f16 part for bf16 / FP8 / quantized checkpoints (#1228, docs/benchmarks.md section 356): the rule takes one f16
+  product per step (two at `MatrixPrecision.Full` and for f32 checkpoints) when its values come from a projection on non-f32 weights. Its
+  state pass and prep take half the time (Qwen3.5-0.8B 2,048-row prompt step 22.25 → 19.80 ms GPU on an RTX 4090), at no measurable
+  quality cost (wikitext-2 PPL over 8,192-token contexts within the noise of a different prompt step size). `SHARPLIGHT_DELTA_CHUNK_PARTS=2`
+  restores the two-part split.
+
+GPU `Dft` FFT above 1024 points (#1172): the workgroup FFT takes every 2 / 3 / 5 / 7-smooth length whose row fits the device's
+  workgroup memory (up to 2048 on Metal and llvmpipe, 3072 on NVIDIA) instead of stopping at 1024, so WavTokenizer's 1280-point iSTFT,
+  2048-point vocoders and 1500-point ONNX DFTs leave the direct O(L²) kernel.
+
+`GET /v1/models` lists `"input_modalities": ["text", "image"]` for a loaded decision model whose span scorer takes images (#1250; Clef with its
+  vision tower, `ISpanScorer.SupportsImages`); other decision models stay `["text"]`.
+
+Images in typed decisions for Clef (#1204): `POST /v1/systemone` takes `"images"` / `"files"` (up to 8 data URLs, llama.cpp's shape) for Clef
+  loaded with its vision tower (Clef-Flash's HF checkpoint, or a GGUF with its mmproj), instead of answering 501; `DecisionRequest.Images`,
+  `ISpanScorer.SupportsImages` / `ScoreWithImagesAsync`, `PromptSegmentRole.Media`. The Qwen3.5 adapter builds a `score_spans_multimodal` graph
+  for decision models with a tower (the scorer then runs it for text prompts too). Decision 2.0, audio and video stay 501.
+
+Metal cold loads start the prefault at compile start (#936, docs/benchmarks.md section 355): the read + touch of the mapped model file runs
+  beside graph lowering and kernel loads instead of after them, and locks the weights as it reads them; the first wrap waits for it. Cold
+  `.slm` loads with cached kernels on an M6: Llama-3.1-8B −0.15 to −0.25 s, Gemma 4 12B −0.1 to −0.6 s. `SHARPLIGHT_MTL_PREFAULT_EARLY=0` off.
+
+`VoiceLibrary.Empty` (#1236): a library without a folder that lists no voice and refuses saves; requests with saved voices off (#1225) give a chat
+  model's own voice this one instead of a never-created folder under the temp directory.
+
+FP4 decode GEMM, 9-16 rows (#1176, docs/benchmarks.md section 360): the dense dual gate / up FP4 GEMM takes 32-row weight tiles of two
+  warps up to 16 rows, the FP4 GEMM no longer copies activation rows past T (an L2 hot spot), and its one-tile form drops the persistent
+  scaffolding. Qwen3-8B-NVFP4 on the RTX PRO 6000: gate / up 51.0 → 44.8 µs per layer at 16 rows, decode step 5.52 → 5.28 ms (16 rows) and
+  5.50 → 5.10 ms (12 rows), 16-stream serving +5 %; the 2,048-row prompt step is unchanged.
+
+Metal offline toolchain behind the Command Line Tools (#1235): when `xcode-select` points at the Command Line Tools and `DEVELOPER_DIR`
+is unset, `MetalToolchain` retries `xcrun` with an installed Xcode's developer directory (child processes only), so portable stages get
+metallibs on Macs with Xcode.app without `sudo xcode-select -s` or a `DEVELOPER_DIR` export.
 
 Metallibs for MSL 3.2 kernels (#1233): the offline Metal compiler builds kernels with `coherent(device)` accesses or device-scope fences (#934's
   fused decode combine) at `-std=metal3.2 -mmacosx-version-min=15.0`; at the macOS 13 target they were rejected and only loaded from MSL.
@@ -35,6 +205,13 @@ Added tokens' `single_word` and GGUF strip attributes (#1226): the Hugging Face 
   derives `tokenizer.lstrip_token_ids` / `rstrip_token_ids` with llama.cpp's name rules (`<mask>` lstrip for jina-v2-de/es/code, mmbert,
   nomic-bert-moe and jina-bert-v3, `[MASK]` lstrip for modern-bert, rstrip special tokens for Phi-3). GGUF models imported before keep the old behaviour.
 
+Grouped NVFP4 MoE GEMM fixes and tensor copies on CUDA (#1160, docs/benchmarks.md section 359): the 128-row routing tiles (from 32 items
+  per expert, e.g. Qwen3-30B-A3B prompts from 512 tokens per step) computed only their first 64 rows since #1107, so experts with more than 64
+  items in a step gave wrong outputs (Qwen3-30B-A3B-NVFP4 wikitext-2 PPL 26,438 → 9.35 at 2,048-row steps). Fixed; the 128-row tile now runs
+  1,024- / 2,048-row prompt steps 12 / 19 % faster than the 32-row one. The 16- / 32-row tiles run persistent blocks with a copy warp (tensor
+  copies of the expert weights, gathered activation rows): decode −1.7 / −2.3 % at 16 / 64 rows, 256-row prompt step 12.08 → 10.94 ms on an
+  RTX 5090. `fp4_rescale` runs a warp per row (19 → 7 µs per layer at 16k rows). The gate / up storing the down projection's FP4 rows
+  (`SHARPLIGHT_NATIVE_FP4_MOE_QSTORE`) measured slower and is off.
 Fused FP4 activation quantization on CUDA (#1126, docs/benchmarks.md section 352): the add + RmsNorm in front of NVFP4 q / k / v and gate / up
   writes the FP4 GEMM's activation rows itself, and the dual gate / up FP4 GEMM stores the down projection's FP4 rows (a 6 µs `fp4_rescale` sets
   the row scales), so three of the four `quantize_fp4` launches per layer go. Qwen3-8B-FP4 on an RTX 5090: 2,048-row prompt step GPU time

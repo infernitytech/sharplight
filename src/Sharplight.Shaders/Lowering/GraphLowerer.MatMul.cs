@@ -50,7 +50,7 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// Split-K matvecs sum all of a thread's accumulators in one transposed xor butterfly (<c>MV_XSUM</c>): CUDA C++ (bit-identical to a
     /// WaveActiveSum per value, #77) and SPIR-V where the driver's own subgroup sum is known to be the same tree
-    /// (<see cref="DeviceFeatures.SubgroupSumTree"/>, #510 / #616, benchmarks §283 / §355).
+    /// (<see cref="DeviceFeatures.SubgroupSumTree"/>, #510 / #616, benchmarks §283 / §377).
     /// </summary>
     private bool TransposedMatvecSums => _opt.Target switch
     {
@@ -129,13 +129,14 @@ internal sealed partial class GraphLowerer
                 : new KernelVariant(when, lib("matvec", macros), b => new Grid(Grid.Div(N, 4)));
         }
 
-        List<KernelVariant> variants = [UseRowsPerSubgroupMatvec(type, K) ? RowsPerSubgroupMatvec(lib, m, N, rows) : SingleRowKernel(b => rows(b) == 1, 1)];
+        List<KernelVariant> variants = [RowsPerSubgroupBucket(type, K, 1) ? RowsPerSubgroupMatvec(lib, m, N, b => rows(b) == 1, 1) : SingleRowKernel(b => rows(b) == 1, 1)];
         for (long columns = 2; columns <= MatvecMaxRows; columns *= 2)
         {
-            if (MatvecBucket(columns, type, K, dual))
+            if (MatvecBucketRows(columns, type, K, dual) is var upTo && upTo > 0)
             {
-                long bucket = columns;
-                variants.Add(SingleRowKernel(b => rows(b) <= bucket, bucket));
+                variants.Add(RowsPerSubgroupBucket(type, K, columns)
+                    ? RowsPerSubgroupMatvec(lib, m, N, b => rows(b) <= upTo, columns)
+                    : SingleRowKernel(b => rows(b) <= upTo, columns));
             }
         }
 
@@ -164,7 +165,7 @@ internal sealed partial class GraphLowerer
     /// Fewest rows of x that <c>matvec_mma</c> serves (<c>SHARPLIGHT_MV_MMA_MIN_ROWS</c>): 3, but 4 for Q4_0, whose f32 matvec is still 2 %
     /// faster at 3 rows (Gemma 4 12B QAT step 59.8 against 60.9 ms on the M6; Q4_K: 42.5 against 40.3 ms). Two rows stay on the integer-dot matvec
     /// (Llama-3.1-8B Q4_K_M: 35.9 ms there, 39.7 ms here; Qwen3-0.6B would gain 4.70 → 4.42 ms).
-    /// Q4_0's 3-4 rows take the single-row layout's 4-column bucket ahead of this kernel since #904 (<see cref="MetalPlainMatvecRows"/>).
+    /// Q4_0's 3 rows take the single-row layout's 4-column bucket ahead of this kernel (#904, #949; <see cref="MetalPlainMatvecRows"/>).
     /// </summary>
     private static long FewRowMmaMinRows(DataType type) => DiagnosticSwitches.FewRowMmaMinRows ?? (type == DataType.Q4_0 ? 4 : 3);
 
@@ -249,25 +250,42 @@ internal sealed partial class GraphLowerer
         => _opt.Matvec.SplitKSubgroups is { } sg && k >= _opt.Matvec.SplitKSubgroupsMinK ? sg : n <= 2048 || k >= 12288 ? 8 : 4;
 
     /// <summary>
-    /// True when single rows of a plain (not row-invariant) compile with [.., <paramref name="k"/>] weights of <paramref name="type"/> run
-    /// the rows-per-subgroup matvec <c>matvec_nr</c> (#1051, llama.cpp's mul_mv layout: <see cref="MatvecTuning.RowsPerSubgroupFormats"/>)
-    /// instead of the split-K <c>matvec_sk</c>. It sums in another order, so row-invariant compiles keep <c>matvec_sk</c>.
+    /// True when single rows of [.., <paramref name="k"/>] weights of <paramref name="type"/> run the rows-per-subgroup matvec <c>matvec_nr</c>
+    /// (#1051, llama.cpp's mul_mv layout: <see cref="MatvecTuning.RowsPerSubgroupFormats"/>; Apple7's default, #1104) instead of the split-K
+    /// <c>matvec_sk</c>. It sums in another order, so the row-invariant buckets of such a matmul take it too (<see cref="RowsPerSubgroupBucket"/>),
+    /// and its single rows leave the multi-output and fused-bias launches (both <c>matvec_sk</c>).
     /// </summary>
-    private bool UseRowsPerSubgroupMatvec(DataType type, long k) => InvariantRows == 0 && k % 32 == 0 && _opt.Matvec.RowsPerSubgroupFor(type);
+    private bool UseRowsPerSubgroupMatvec(DataType type, long k) => k % 32 == 0 && _opt.Matvec.RowsPerSubgroupFor(type);
 
-    /// <summary>The <c>matvec_nr</c> variant for single rows (<see cref="UseRowsPerSubgroupMatvec"/>).</summary>
+    /// <summary>
+    /// True when the matvec bucket for up to <paramref name="columns"/> rows of [.., <paramref name="k"/>] weights of <paramref name="type"/> runs
+    /// <c>matvec_nr</c>: single rows where <see cref="UseRowsPerSubgroupMatvec"/> holds, and the row-invariant buckets with them (#1104), so a
+    /// verification row sums exactly as the single row. Plain buckets (<see cref="PlainMatvecRows"/>, <see cref="MetalPlainMatvecRows"/>) keep
+    /// <c>matvec_sk</c>.
+    /// </summary>
+    private bool RowsPerSubgroupBucket(DataType type, long k, long columns)
+        => (columns == 1 || InvariantBucket(columns)) && UseRowsPerSubgroupMatvec(type, k);
+
+    /// <summary>
+    /// The <c>matvec_nr</c> variant for <paramref name="columns"/> rows of x (<see cref="RowsPerSubgroupBucket"/>), serving the rows
+    /// <paramref name="when"/> selects.
+    /// </summary>
     private KernelVariant RowsPerSubgroupMatvec(Func<string, Dictionary<string, string>, CompiledKernel> lib, Dictionary<string, string> m, long n,
-        Func<Bindings, long> rows)
+        Func<Bindings, bool> when, long columns)
     {
         int r0 = Math.Clamp(_opt.Matvec.RowsPerSubgroup, 1, 16);
         int sg = Math.Clamp(_opt.Matvec.RowsPerSubgroupSubgroups, 1, 32);
         var macros = new Dictionary<string, string>(m)
         {
-            ["MV_COLS"] = "1", ["MV_NR_R0"] = r0.ToString(CultureInfo.InvariantCulture), ["MV_NR_SG"] = sg.ToString(CultureInfo.InvariantCulture),
+            ["MV_COLS"] = columns.ToString(CultureInfo.InvariantCulture), ["MV_NR_R0"] = r0.ToString(CultureInfo.InvariantCulture),
+            ["MV_NR_SG"] = sg.ToString(CultureInfo.InvariantCulture),
         };
+
+        // The kernel writes its sums as explicit fma chains whatever MV_FMA_CHAIN says; drop it so plain and row-invariant compiles share one kernel.
+        macros.Remove("MV_FMA_CHAIN");
         AddMatvecTuningMacros(macros);
         long perGroup = (long)r0 * sg;
-        return new KernelVariant(b => rows(b) == 1, lib("matvec_nr", macros), b => new Grid(Grid.Div(n, perGroup)));
+        return new KernelVariant(when, lib("matvec_nr", macros), b => new Grid(Grid.Div(n, perGroup)));
     }
 
     /// <summary>
@@ -508,7 +526,9 @@ internal sealed partial class GraphLowerer
         long N = w.Shape[0];
         long K = w.Shape[1];
         var outer = _launchCondition;
-        bool singleRowMatvec = K % 8 == 0 && K >= 1024 && (!UseIntDotMatvec(matmul, w.Type, K) || IntDotMinRows(w.Type) > 1);
+        // Single rows on matvec_nr (#1104) take the matmul's own launch and the Add, as its row-invariant buckets do.
+        bool singleRowMatvec = K % 8 == 0 && K >= 1024 && (!UseIntDotMatvec(matmul, w.Type, K) || IntDotMinRows(w.Type) > 1)
+                               && !UseRowsPerSubgroupMatvec(w.Type, K);
         if (singleRowMatvec)
         {
             var x = PrepareMatMulInput(Ref(matmul.Inputs[0]), "matmul", out long xStride, out long rowsPerLead);
@@ -1603,7 +1623,8 @@ internal sealed partial class GraphLowerer
             }
         }
 
-        // Decode batches of f16 projections on the hand-written f16 GEMM's decode form: one launch for the split GEMM and its reduction.
+        // Decode batches of f16 projections on the hand-written f16 GEMM's decode form, and prompt batches of narrow ones on its narrow
+        // form (#1283): one launch for the split GEMM and its reduction.
         var notMultiAlone = notMulti;
         var decode = EmitNativeF16DecodeGemm(p, activations, epilogue, b => notMultiAlone(b) && p.RowCount(b) > MatvecMaxRows && p.Split(b) > 1);
         // K-quant projections likewise on the hand-written K-quant decode GEMM.
@@ -1674,34 +1695,50 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// The decode form of the hand-written f16 GEMM for the batches of <see cref="NativeF16DecodeMinRows"/> to 64 rows that
-    /// <paramref name="serves"/> (the split-K batches its multi-output group leaves to it), when the matmul reads the f16 copy of x
-    /// with f16 weights (<see cref="UseNativeF16Decode"/>) into dense rows and its epilogue is none or a lone bias row, which the store adds (and undoes
-    /// a row-ranged copy's row scales). Returns the batches it serves, or null.
+    /// <paramref name="serves"/> (the split-K batches its multi-output group leaves to it), and its narrow form for the larger batches of
+    /// narrow products it is estimated faster for (<see cref="UseNativeF16Narrow"/>, <see cref="NativeF16NarrowFaster"/>; #1283), when the
+    /// matmul reads the f16 copy of x with f16 weights (<see cref="UseNativeF16Decode"/>) into dense rows and its epilogue is none or a lone
+    /// bias row, which the store adds (and undoes a row-ranged copy's row scales). Returns the batches it serves, or null.
     /// </summary>
     private Func<Bindings, bool>? EmitNativeF16DecodeGemm(MatMulPlan p, TensorRef activations, MatMulEpilogueCode? epilogue, Func<Bindings, bool> serves)
     {
         var bias = EpilogueBias(epilogue);
-        if (!MultiGemmCandidate(p) || p.RowsPerLead != 1 || p.WeightParts is not null || (epilogue is not null && bias is null)
-            || !UseNativeF16Decode(p.W.Type, p.N, p.K, p.Macros))
+        if (!MultiGemmCandidate(p) || p.RowsPerLead != 1 || p.WeightParts is not null || (epilogue is not null && bias is null))
         {
             return null;
         }
 
+        bool decodeForm = UseNativeF16Decode(p.W.Type, p.N, p.K, p.Macros);
+        bool narrowForm = UseNativeF16Narrow(p.W.Type, p.N, p.K, p.Macros);
         var y = epilogue?.Output ?? p.Y;
-        if (!DenseRowsOf(y, p.N))
+        if ((!decodeForm && !narrowForm) || !DenseRowsOf(y, p.N))
         {
             return null;
         }
 
-        Func<Bindings, bool> decode = b => serves(b) && p.RowCount(b) >= NativeF16DecodeMinRows && p.RowCount(b) <= NativeF16DecodeTileRows;
+        Func<Bindings, bool> decode = b => decodeForm && serves(b) && p.RowCount(b) >= NativeF16DecodeMinRows && p.RowCount(b) <= NativeF16DecodeTileRows;
+        Func<Bindings, bool> narrow = b => narrowForm && serves(b) && NativeF16NarrowFaster(p.RowCount(b), p.N, p.K, Gemm2TileRowsFor(p, p.RowCount(b)),
+            Gemm2Columns(Gemm2TileRowsFor(p, p.RowCount(b))));
         long? rangeScales = _rangeScales.TryGetValue(activations, out long xrs) ? xrs : null;
+        var variants = new List<KernelVariant>();
+        if (decodeForm)
+        {
+            variants.Add(NativeF16DecodeVariant(p.N, p.K, decode, p.RowCount, bias is not null, rangeScales));
+        }
+
+        if (narrowForm)
+        {
+            variants.Add(NativeF16DecodeVariant(p.N, p.K, narrow, p.RowCount, bias is not null, rangeScales, columns: NativeF16NarrowColumns));
+        }
+
         KernelArg[] biasArgs = bias is null ? [] : [Pointer(bias)];
         TensorRef[] biasReads = bias is null ? [] : [bias];
-        Emit($"{MatMulLabel(p)} native decode{epilogue?.Label}", [p.Node, .. epilogue?.Group ?? []],
-            [NativeF16DecodeVariant(p.N, p.K, decode, p.RowCount, bias is not null, rangeScales)],
+        string form = decodeForm && narrowForm ? "decode/narrow" : decodeForm ? "decode" : "narrow";
+        Emit($"{MatMulLabel(p)} native {form}{epilogue?.Label}", [p.Node, .. epilogue?.Group ?? []],
+            [.. variants],
             [Pointer(activations), Pointer(p.W), Pointer(y), .. biasArgs, TokenArg(p.X, p.RowsPerLead)],
             [activations, p.W, .. biasReads], [y]);
-        return decode;
+        return b => decode(b) || narrow(b);
     }
 
     /// <summary>

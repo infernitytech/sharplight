@@ -250,6 +250,9 @@ internal sealed unsafe partial class CpuCompiledSegment
             case "RelativeAttention":
                 LowerRelativeAttention(n);
                 return;
+            case "NeighborhoodAttention2D":
+                LowerNeighborhoodAttention(n);
+                return;
             case "Random":
                 LowerRandom(n);
                 return;

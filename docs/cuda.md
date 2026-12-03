@@ -80,7 +80,8 @@ graph segment ──GraphLowerer──▶ KernelProgram (launches, buffers, args
   `matrix_mma_layout`, the `bf16` type, `native_gemm_f16` and `native_gemm_kquant`; from 8.9 (Ada, Hopper, Blackwell) `matrix_fp8`, `fp8` and
   `native_gemm_fp8` ([kernels written in CUDA C++](#kernels-written-in-cuda-c)); on 8.9 (Ada) `native_gemm_int8` and `native_gemm_int8_preferred` (the int8 MMA prompt
   GEMM for every format it takes, and the int-dot matvec for K-quant steps of 5-8 rows), on 12.x `native_gemm_int8` alone (the int8 MMA prompt GEMM for Q4_K / Q5_K from 256 rows and large Q8_0
-  products from 128; [benchmarks.md §155](benchmarks.md)); from 9.0 `tensor_copies`; on 12.x with a CUDA 12.9
+  products from 128; [benchmarks.md §155](benchmarks.md)); `half_rate_f32_accumulation` on GeForce cards from 8.0 (by the model name; f32-accumulating
+  MMAs at half rate); from 9.0 `tensor_copies`; on 12.x with a CUDA 12.9
   driver or later `block_scaled_fp8` (the block-scaled E4M3 MMA, used only in the opt-in block-scaled FP8 mode), `block_scaled_fp4` (the
   block-scaled E2M1 MMA: the FP4 GEMM of NVFP4 weights) and `register_reallocation`
   (`setmaxnreg`: the FP8 GEMM's copy warpgroup); `library_gemm` when cuBLASLt is installed
@@ -325,6 +326,11 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
   tensor copies (`F4_TMA`, [benchmarks.md §338](benchmarks.md)): bit-identical, 2,048-row prompt steps -12 % on the RTX 5090
   (`SHARPLIGHT_NATIVE_FP4_TMA=0` keeps the per-thread copies). The gate / up pair runs one dual launch with the group in its store; `F4_MOE` is the expert-grouped form over
   `moe_route` tiles (16 / 32 / 64 rows) for NVFP4 expert stacks, whose gate / up products run as two launches and the group.
+  Dense NVFP4 / NVFP4_GS matrices that only matmuls read (rows a multiple of 128, K of 256) are repacked at upload into planar 128-row groups,
+  the FP4 activation layout (`WeightRepack.Nvfp4Planar`, #1188, [benchmarks.md §361](benchmarks.md)): K-contiguous codes, a 1 KB block of the
+  rows' scales per 128 values, the rows' g. The FP4 GEMM then copies and reads weight tiles like activation tiles (`F4_WP`: `ldmatrix` B
+  fragments, 72 instead of 96 bytes per row per 128 values), the integer-dot matvec reads aligned 16-byte codes; same byte size, bit-identical
+  results, Qwen3-8B-FP4 prefill +4-6 %, decode +4-6 %. `SHARPLIGHT_FP4_PLANAR=0` keeps the stored blocks; expert stacks keep them always.
   `quantize_fp4` is a file of its own so that it gets the dependency wait at its entry (a source that issues
   `griddepcontrol.wait` itself gets none). `SHARPLIGHT_NATIVE_FP4=0` (or disabling `block_scaled_fp4`) keeps NVFP4 matmuls on the
   integer-dot matvec, the skinny GEMM and the GEMMs on dequantized weights; `SHARPLIGHT_NATIVE_FP4_MOE=0` only the expert products.

@@ -11,17 +11,14 @@ namespace Sharplight.Architectures;
 /// separated by 3 x 3 stride-2 convolution downsamplers with a norm.
 /// </summary>
 /// <remarks>
-/// The attention gathers every query's kernel² keys and values (<see cref="NeighborhoodWindows"/>), in chunks of queries that keep the gathered rows below
-/// <see cref="ChunkBytes"/>, and runs them as batched matrix products of one query row each.
+/// The attention is one <c>NeighborhoodAttention2D</c> op per block (#1280), which reads every query's kernel² keys and values straight from k and v
+/// (<see cref="NeighborhoodWindows"/>) instead of gathering them.
 /// Weights under the prefix: <c>patch_embed.{0,1}.{weight,bias}</c>, <c>patch_norm</c>, per block <c>layers.{s}.blocks.{j}.{norm1, attn.q, attn.k, attn.v,
 /// attn.rpb, attn.o, norm2, mlp.up, mlp.down}</c>, per downsampler <c>layers.{s}.down.{conv.weight, norm}</c> and, for <see cref="FeatureMaps"/>, the output
 /// norms <c>norms.{s}</c>.
 /// </remarks>
 internal sealed class DinatBackbone(GraphBuilder b, ConstantCache constants, string prefix, int embed, int[] depths, int[] heads, int kernel, int[][] dilations, float eps)
 {
-    /// <summary>The size above which a layer's gathered keys (or values) are split into several chunks of queries.</summary>
-    public const long ChunkBytes = 128L << 20;
-
     /// <summary>The four stage outputs [1, C·2^s, H/(4·2^s), W/(4·2^s)] of <c>DinatBackbone</c>, each normalized by <c>norms.{s}</c> (H and W multiples of 32).</summary>
     public Value[] FeatureMaps(Value pixels)
     {
@@ -94,38 +91,14 @@ internal sealed class DinatBackbone(GraphBuilder b, ConstantCache constants, str
         return b.Add(x, m);
     }
 
-    // Neighborhood attention of the rows h [H·W, C] (the grid the windows are taken on) before the output projection.
+    // Neighborhood attention of the rows h [H·W, C] (the grid the windows are taken on) before the output projection: one fused op (#1280).
     private Value Attention(Value h, string p, int c, int headCount, int height, int width, int dilation)
     {
-        int d = c / headCount;
-        int kk = kernel * kernel;
-        int side = (2 * kernel) - 1;
-        int n = height * width;
         var q = b.Linear(h, p + "q.weight", p + "q.bias");
         var k = b.Linear(h, p + "k.weight", p + "k.bias");
         var v = b.Linear(h, p + "v.weight", p + "v.bias");
-
-        // The bias table as rows [(2k - 1)², heads], so a gather of table entries yields every head's bias at once.
-        var table = b.Contiguous(b.Permute(b.Reshape(b.Weight(p + "rpb"), headCount, (long)side * side), 1, 0));
-        int chunk = (int)Math.Clamp(ChunkBytes / ((long)kk * c * sizeof(float)), 1, n);
-        var parts = new List<Value>();
-        for (int first = 0; first < n; first += chunk)
-        {
-            int count = Math.Min(chunk, n - first);
-            string tag = $"{height}_{width}_{kernel}_{dilation}_{first}_{count}";
-            int start = first;
-            var keys = constants.I32($"dinat_keys_{tag}", () => NeighborhoodWindows.Keys(height, width, kernel, dilation, start, count));
-            var biases = constants.I32($"dinat_bias_{tag}", () => NeighborhoodWindows.Biases(height, width, kernel, dilation, start, count));
-            Value Window(Value rows) => b.Reshape(b.Permute(b.Reshape(b.Gather(rows, keys), count, kk, headCount, d), 0, 2, 1, 3), (long)count * headCount, kk, d);
-            var qc = b.Reshape(count == n ? q : b.Slice(q, 0, first, count), (long)count * headCount, 1, d);
-            var scores = b.Emit1("BatchMatMul", [qc, Window(k)], Attributes.From(("trans_b", true), ("alpha", 1f / MathF.Sqrt(d))));
-            var bias = b.Permute(b.Reshape(b.Gather(table, biases), count, kk, headCount), 0, 2, 1);
-            scores = b.Add(b.Reshape(scores, count, headCount, kk), bias);
-            var probs = b.Emit1("Softmax", [b.Reshape(scores, (long)count * headCount, 1, kk)]);
-            parts.Add(b.Reshape(b.Emit1("BatchMatMul", [probs, Window(v)]), count, c));
-        }
-
-        return parts.Count == 1 ? parts[0] : b.Concat(0, [.. parts]);
+        return b.Emit1("NeighborhoodAttention2D", [q, k, v, b.Weight(p + "rpb")], Attributes.From(("height", (long)height), ("width", (long)width),
+            ("kernel", (long)kernel), ("dilation", (long)dilation), ("heads", (long)headCount), ("scale", 1f / MathF.Sqrt(c / headCount))));
     }
 
     // The source row of every position of the height_p × width_p grid (height · width: the zero row).

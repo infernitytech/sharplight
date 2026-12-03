@@ -23,3 +23,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `LLAMA_CUDA_BUILD=cuda12`; the CUDA 13.4 build needs a newer driver); Gemma 4 31B Q4_K_M is in `~/models/gguf/gemma-4-31B/`. ONNX GPU baselines (#70): `~/venvs/ort` has onnxruntime-gpu 1.32 + TensorRT 10.16 (`tensorrt-cu13-libs<11`); `source bench/onnx/env.sh` with `TRT_LIB=~/venvs/ort/lib/python3.12/site-packages/tensorrt_libs` for `ort-trt` (`bench/results/s213/trt.sh`). For the #24 sweep an upstream llama.cpp HEAD CUDA build was made with `cmake -B build -DGGML_CUDA=ON
   -DCMAKE_CUDA_ARCHITECTURES=120 -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc` (`tools/parity/llama_reference.py` takes a
   `LLAMA_ROOT` folder holding `runtime.llama-<commit>-cuda13` → `build/bin`).
+
+- 9031898e6dc8 (RTX 5090 container, #1251): `dotnet` is `~/.dotnet/dotnet` (prepend it to PATH, set `DOTNET_ROOT`). NVIDIA Vulkan does not
+  initialize (the loader finds `libGLX_nvidia.so.0` but gets no `vkCreateInstance`), so Vulkan work goes to fedora-blackwell / fedora-ws.
+  `LLAMA_ROOT=~/.local/share/llama.cpp` holds the b12948 `runtime.llama-b12948-cuda12` (release build plus its cudart; the CUDA 13.5 build
+  needs a newer driver than 595) and `-vulkan` builds. Qwen3.8-27B GGUFs (lmstudio Q4_K_M / Q8_0, unsloth UD-Q4_K_M) are in `~/models/gguf/Qwen3.8-27B/`,
+  `unsloth/Qwen3.8-27B-NVFP4` in `~/models/hfsnap/`, Qwen3.5-0.8B (bf16) and its block-128 FP8 copy `Qwen3.5-0.8B-FP8` in `~/models/hf/` (#1248), wikitext-2 in `~/data/wikitext2_test.txt`. Context-matrix harness: `bench/s1251_matrix.sh`
+  (docs/benchmarks.md section 364).

@@ -40,10 +40,11 @@ internal sealed class FitBadgeViewModel
     /// <summary>The engine sized the model from its fetched GGUF header (the footprint a downloaded file gets), not from the download size.</summary>
     public bool FromHeader { get; }
 
-    /// <summary>Short verdict: <c>Fits</c>, <c>Fits on 2 GPUs</c>, <c>CPU offload ~40 %</c>, <c>Too large</c>.</summary>
+    /// <summary>Short verdict: <c>Fits</c>, <c>Fits (tight)</c>, <c>Fits on 2 GPUs</c>, <c>CPU offload ~40 %</c>, <c>Too large</c>.</summary>
     public string Text => Report.Verdict switch
     {
         FitVerdict.Fits when IsSplit => $"Fits on {Report.Devices.Count} GPUs",
+        FitVerdict.Fits when Report.IsTight => "Fits (tight)",
         FitVerdict.Fits => "Fits",
         FitVerdict.FitsAfterUnloading => "Fits after unloading",
         FitVerdict.NeedsOffload when Report.ExpertsFromDisk => "From disk (slow)",
