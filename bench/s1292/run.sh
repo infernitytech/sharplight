@@ -61,7 +61,7 @@ first_error() {
     sharplight-*) f=$(ls -t "$OUT_DIR/${eng}_${name}"_*.err 2> /dev/null | head -1) ;;
     *) f=$OUT_DIR/${eng}_$name.log ;;
   esac
-  [ -n "$f" ] && [ -f "$f" ] && grep -E -i -m1 'error|exception|not supported|unsupported|out of memory|does not fit|no room|failed' "$f" \
+  [ -n "$f" ] && [ -f "$f" ] && grep -v -E 'WARNING|Traceback' "$f" | grep -E -i -m1 'error|exception|not supported|unsupported|out of memory|does not fit|no room|failed' \
     | cut -c1-200 | tr '\t' ' '
 }
 
@@ -91,7 +91,12 @@ grep -v '^#' "$HERE/models.tsv" | while IFS=$'\t' read -r model family row forma
   [ ${#plan[@]} -gt 0 ] || continue
   dest=$MODELS_DIR/${repo#*/}
   for eng in "${plan[@]}"; do
-    [ -z "$ENGINES" ] || has "$ENGINES" "$eng" || { record "$STATUS" "$name" "$eng" skipped 0 "not in ENGINES"; continue; }
+    # an engine left out of ENGINES keeps the status of an earlier run (#1293); "skipped" only when it has none
+    if [ -n "$ENGINES" ] && ! has "$ENGINES" "$eng"; then
+      awk -F'\t' -v n="$name" -v e="$eng" '$1 == n && $2 == e { f = 1 } END { exit !f }' "$STATUS" ||
+        record "$STATUS" "$name" "$eng" skipped 0 "not in ENGINES"
+      continue
+    fi
     if [ "${DRY_RUN:-0}" = 1 ]; then echo "plan: $eng $name ($repo ${file/#-/}) CTXS=\"$ctxs\""; continue; fi
     mp=$(python3 -I "$HERE/fetch.py" "$repo" "$file" "$dest" < /dev/null) || {
       record "$STATUS" "$name" "$eng" fail 0 "download of $repo failed"; continue; }

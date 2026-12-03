@@ -68,8 +68,23 @@ case $ENG in
   vllm)
     OUT=$OUT_DIR/vllm_$NAME.json
     LOG=${OUT%.json}.log; conditions > "$LOG"
-    # FlashInfer (vLLM's default attention / FP4 kernels) JIT-builds with the venv's ninja and nvcc: put both on PATH.
-    PATH="${VLLM_VENV:?set VLLM_VENV}/bin:${CUDA_HOME:-/usr/local/cuda}/bin:$PATH" VLLM_USE_FLASHINFER_SAMPLER=0 "$VLLM_VENV/bin/python" -I "$HERE/s1251_vllm.py" "$MP" "$NAME" \
+    # FlashInfer (vLLM's default attention / FP4 kernels) JIT-builds with the venv's ninja and nvcc: put both on PATH. Without a
+    # system toolkit in /usr/local/cuda (fedora-blackwell), CUDA_HOME falls back to the venv's nvidia/cu13 wheel (nvcc 13.5), else
+    # vLLM fails at startup on the NVFP4 checkpoints with "Could not find nvcc" (#1293).
+    # That wheel's nvcc (13.5) is newer than its runtime headers (13.0), and it has no libcudart.so link: FlashInfer's JIT then needs
+    # CCCL's toolkit check off, a -L folder with that link, and few parallel jobs (cicc runs out of memory at the default).
+    if [ -z "${CUDA_HOME:-}" ] && [ ! -x /usr/local/cuda/bin/nvcc ]; then
+      for d in "${VLLM_VENV:?set VLLM_VENV}"/lib/python3*/site-packages/nvidia/cu1[0-9]; do
+        if [ -x "$d/bin/nvcc" ]; then
+          export CUDA_HOME=$d
+          LINKS=${SHARPLIGHT_SCRATCH:-/tmp/sharplight}/s1251-cudart; mkdir -p "$LINKS"
+          ln -sf "$(ls "$d"/lib/libcudart.so.* | head -1)" "$LINKS/libcudart.so"
+          export FLASHINFER_EXTRA_CUDAFLAGS=${FLASHINFER_EXTRA_CUDAFLAGS:--DCCCL_DISABLE_CTK_COMPATIBILITY_CHECK}
+          export FLASHINFER_EXTRA_LDFLAGS=${FLASHINFER_EXTRA_LDFLAGS:--L$LINKS} MAX_JOBS=${MAX_JOBS:-4}
+        fi
+      done
+    fi
+    PATH="${VLLM_VENV:?set VLLM_VENV}/bin:${CUDA_HOME:-/usr/local/cuda}/bin:$PATH" CUDA_HOME=${CUDA_HOME:-/usr/local/cuda} VLLM_USE_FLASHINFER_SAMPLER=0 "$VLLM_VENV/bin/python" -I "$HERE/s1251_vllm.py" "$MP" "$NAME" \
       --ctxs "$(echo $CTXS | tr ' ' ,)" --reps "$REPS" --batch "$BATCH" --gpu-util "${VLLM_GPU_UTIL:-0.9}" --out "$OUT" ${EXTRA[@]+"${EXTRA[@]}"} \
       >> "$LOG" 2>&1 ;;
   vllm-metal)
