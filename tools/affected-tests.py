@@ -65,8 +65,8 @@ SUITE_MINUTES = {
     "Sharplight.TextToSpeech.Tests": 0.1,
     "Sharplight.TimeSeries.Tests": 1.3,
     "Sharplight.Video.Tests": 0.1,
-    "Sharplight.Vision.Tests": 25,
-    "Sharplight.Vulkan.Tests": 25,  # estimate on an RTX 4090 (serial collection)
+    "Sharplight.Vision.Tests": 25,  # 24.9 measured
+    "Sharplight.Vulkan.Tests": 25,  # estimate on an RTX 4090 (serial collection); CPU-only (code tests, the rest skips) 7.4
 }
 GPU_FACTOR = 2
 DEFAULT_SUITE_MINUTES = 3
