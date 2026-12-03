@@ -7019,9 +7019,12 @@ tokenizer.json, tokenizer_config.json and the companion folder; no Hugging Face 
   `EncoderAdapter`, as for DeBERTa models). Bi-encoders do not use `<<ENT>>` / `<<SEP>>`, and these tokenizer.json files do not have them.
   Tokens: gliner tokenizes the words as pre-split words (`is_split_into_words`). The v2.0 tokenizers (Ettin's) have a ByteLevel pre-tokenizer with
   `add_prefix_space` true, so every word gets a leading space (`ĠCristiano`), while modern-gliner-bi-*-v1.0's ModernBERT tokenizer has it
-  false (`Cristiano`). Sharplight's byte-level BPE does not apply `add_prefix_space`, so the importer records it as `gliner.word_prefix_space`
-  (`CanonicalKeys.GlinerWordPrefixSpace`) and `EntityExtractorClient` encodes " " + word. Plain text encoding with such a tokenizer
-  (e.g. Ettin embedding models) is #1212.
+  false (`Cristiano`). The importer records it as `gliner.word_prefix_space` (`CanonicalKeys.GlinerWordPrefixSpace`) and
+  `EntityExtractorClient` encodes " " + word. Since #1212 the byte-level BPE applies the flag itself
+  (`tokenizer.byte_level_prefix_space`: a space before the text and every piece between added tokens that does not start with one, as
+  tokenizers' ByteLevel does), so plain text encoding with these tokenizers matches transformers too; a named tokenizer class
+  (RobertaTokenizer, GPT2Tokenizer, ...) takes the flag from tokenizer_config.json instead, as transformers 5 does.
+  (jhu-clsp/ettin-encoder-32m's own tokenizer.json has the flag false; its mean-pooled embeddings are a `ReferenceTests` case.)
   Batching (`Batched_texts_give_the_entities_of_one_by_one`) and the `.slm` round trip are checked with gliner-bi-edge-v2.0.
 - Not supported: gliner-bi-llama-v1.0 (Sheared-LLaMA encoder).
 - Catalog (#1018, #1167): gliner-bi-small / -base / -large-v1.0, gliner-biomed-bi-base-v1.0, gretel-gliner-bi-base-v1.0, gliner-bi-edge /
