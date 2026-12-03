@@ -44,13 +44,13 @@ public sealed class ModelPickerRaceTests
         };
         services.Runtime.Add(new FakeModel("b"));
 
-        var first = Task.Run(picker.Refresh);
-        inside.Wait(TimeSpan.FromSeconds(5));
+        var first = Task.Run(picker.Refresh, TestContext.Current.CancellationToken);
+        inside.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         var other = Task.Run(() =>
         {
             second.Set();
             picker.Refresh();
-        });
+        }, TestContext.Current.CancellationToken);
 
         await Task.WhenAll(first, other);
 

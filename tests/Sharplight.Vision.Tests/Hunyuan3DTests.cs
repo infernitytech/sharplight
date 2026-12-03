@@ -80,7 +80,7 @@ public class Hunyuan3DTests
                 ModelPath = Path.Combine(Root, name),
                 Devices = [slot],
                 DisabledFeatures = exact ? new HashSet<string>(s_halfMatrices, StringComparer.Ordinal) : [],
-            });
+            }, TestContext.Current.CancellationToken);
             Assert.Equal("3d-generation", model.Description.Kind);
             using var generator = new TaskClientProvider([.. Env.TaskFactories()]).Create<IMeshGenerator>(model);
             var client = Assert.IsType<ShapeDiffusionMeshGeneratorClient>(generator);
@@ -95,7 +95,7 @@ public class Hunyuan3DTests
 
             // One network evaluation, before the steps and the guidance amplify differences.
             var expectedVelocity = Env.ReadFloats(Path.Combine(directory, "velocity.f32"));
-            var velocity = client.Velocity(context, noise, 0f, reference.GetProperty("guidance_embed").GetBoolean() ? guidance : 1f);
+            var velocity = client.Velocity(context, noise, 0f, reference.GetProperty("guidance_embed").GetBoolean() ? guidance : 1f, TestContext.Current.CancellationToken);
             var (_, _, velocityRms) = Env.Compare(velocity, expectedVelocity);
             Log($"{name} {backend}: velocity rel rms {velocityRms:g4}");
             Assert.True(velocityRms < (exact ? 1e-4 : 1e-3), $"{backend}: velocity rel rms {velocityRms}");
@@ -113,7 +113,7 @@ public class Hunyuan3DTests
                 }
 
                 Array.Copy(trajectory, step * noise.Length, stepInputs, 0, noise.Length);
-                var guided = client.Velocity(context, stepInputs, sigmas[step], guidance);
+                var guided = client.Velocity(context, stepInputs, sigmas[step], guidance, TestContext.Current.CancellationToken);
                 double error = 0;
                 double scale = 0;
                 for (int i = 0; i < noise.Length; i++)
@@ -130,7 +130,7 @@ public class Hunyuan3DTests
             Assert.True(worst < (exact ? 1e-3 : 6e-2), $"{backend}: guided step rel rms {worst}");
 
             var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-            var latents = client.Denoise(context, noise, steps, guidance);
+            var latents = client.Denoise(context, noise, steps, guidance, cancellationToken: TestContext.Current.CancellationToken);
             var (_, _, latentRms) = Env.Compare(latents, expectedLatents);
             Log($"{name} {backend}: latents after {steps} steps rel rms {latentRms:g4} (reference under 1e-5 noise: {reference.GetProperty("perturbed_drift").GetDouble():g4}; "
                 + $"{stopwatch.ElapsedMilliseconds} ms)");
@@ -139,7 +139,7 @@ public class Hunyuan3DTests
             Assert.True(latentRms < (exact ? Math.Max(0.1, 2 * drift) : Math.Max(0.4, 3 * drift)), $"{backend}: latents rel rms {latentRms}");
 
             // The field on the reference's own latents, so the decoder is checked by itself.
-            var field = client.Field(expectedLatents, 64, dense: true);
+            var field = client.Field(expectedLatents, 64, dense: true, cancellationToken: TestContext.Current.CancellationToken);
             var (fieldMax, _, fieldRms) = Env.Compare(field, expectedField);
             int disagree = 0;
             int inside = 0;
@@ -155,7 +155,7 @@ public class Hunyuan3DTests
 
             // The mesh of the reference's latents, coarse to fine, is the authors' dense one.
             float cell = 2.02f / resolution;
-            var decoded = client.Extract(expectedLatents, resolution, dense: false);
+            var decoded = client.Extract(expectedLatents, resolution, dense: false, cancellationToken: TestContext.Current.CancellationToken);
             Log($"{name} {backend}: mesh of the reference's latents {decoded.VertexCount} / {decoded.TriangleCount} (reference {expectedMesh.VertexCount} / "
                 + $"{expectedMesh.TriangleCount}), chamfer {MeshMetrics.Chamfer(decoded, expectedMesh):g4}");
             Assert.InRange((double)decoded.VertexCount / expectedMesh.VertexCount, 0.995, 1.005);
@@ -163,7 +163,7 @@ public class Hunyuan3DTests
 
             // End to end from the same noise, and dense as a check of the refinement.
             stopwatch.Restart();
-            var mesh = client.Extract(latents, resolution, dense: false);
+            var mesh = client.Extract(latents, resolution, dense: false, cancellationToken: TestContext.Current.CancellationToken);
             long refined = stopwatch.ElapsedMilliseconds;
             double chamfer = MeshMetrics.Chamfer(mesh, expectedMesh);
             double volume = MeshMetrics.SignedVolume(mesh);
@@ -177,7 +177,7 @@ public class Hunyuan3DTests
             if (backend == "gpu")
             {
                 stopwatch.Restart();
-                var dense = client.Extract(latents, resolution, dense: true);
+                var dense = client.Extract(latents, resolution, dense: true, cancellationToken: TestContext.Current.CancellationToken);
                 Log($"{name} {backend}: dense grid {dense.VertexCount} / {dense.TriangleCount}, {stopwatch.ElapsedMilliseconds} ms");
                 Assert.InRange((double)mesh.VertexCount / dense.VertexCount, 0.999, 1.001);
                 Assert.True(MeshMetrics.Chamfer(mesh, dense) < 1e-4);
@@ -270,9 +270,9 @@ public class Hunyuan3DTests
         try
         {
             string package = Path.Combine(temp, "hunyuan3d.slm");
-            TestHost.Packages.Convert(Path.Combine(Root, Mini), package);
+            TestHost.Packages.Convert(Path.Combine(Root, Mini), package, cancellationToken: TestContext.Current.CancellationToken);
             var slot = Env.Vulkan() ?? Env.Cpu();
-            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = package, Devices = [slot] });
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = package, Devices = [slot] }, TestContext.Current.CancellationToken);
             using var generator = new TaskClientProvider([.. Env.TaskFactories()]).Create<IMeshGenerator>(model);
             var request = MeshGenerationRequest.FromImage(image, alpha);
             var options = new MeshGenerationOptions { Resolution = 64, Diffusion = new MeshDiffusionOptions { Steps = 8, Seed = 7 } };
@@ -325,15 +325,15 @@ public class Hunyuan3DTests
         try
         {
             string package = Path.Combine(temp, "hunyuan3d-mv.slm");
-            TestHost.Packages.Convert(Path.Combine(Root, Name), package);
+            TestHost.Packages.Convert(Path.Combine(Root, Name), package, cancellationToken: TestContext.Current.CancellationToken);
             Mesh3D expected;
-            using (var folder = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Path.Combine(Root, Name), Devices = [slot] }))
+            using (var folder = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Path.Combine(Root, Name), Devices = [slot] }, TestContext.Current.CancellationToken))
             using (var generator = new TaskClientProvider([.. Env.TaskFactories()]).Create<IMeshGenerator>(folder))
             {
                 expected = (await generator.GenerateAsync(request, options, null, token)).Mesh;
             }
 
-            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = package, Devices = [slot] });
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = package, Devices = [slot] }, TestContext.Current.CancellationToken);
             using var packaged = new TaskClientProvider([.. Env.TaskFactories()]).Create<IMeshGenerator>(model);
             Assert.Equal(4, packaged.Capabilities.MaxImages);
             var mesh = (await packaged.GenerateAsync(request, options, null, token)).Mesh;

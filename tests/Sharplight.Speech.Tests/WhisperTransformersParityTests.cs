@@ -76,7 +76,7 @@ public sealed class WhisperTransformersParityTests
         using var fixture = SpeechEnvironment.Fixture($"jfk.{name}.json");
         var audio = WavFile.Read(SpeechEnvironment.Jfk).ConvertTo(16000, 1);
         var features = AudioFeatureExtractors.Create(model).Extract(audio.Samples.Span);
-        using var encoder = model.CompileComponent(ModelComponentRoles.Encoder);
+        using var encoder = model.CompileComponent(ModelComponentRoles.Encoder, cancellationToken: TestContext.Current.CancellationToken);
         var input = encoder.Graph.Input(InputRole.AudioFeatures);
         var window = new float[input.Shape.Elements()];
         features.CopyWindow(0, (int)input.Shape[1].Fixed, window);
@@ -104,7 +104,7 @@ public sealed class WhisperTransformersParityTests
         string? language = name.EndsWith(".en", StringComparison.Ordinal) ? null : "en";
         foreach (var (key, timestamps) in new[] { ("plain", TimestampGranularity.None), ("timestamps", TimestampGranularity.Segment) })
         {
-            var result = await recognizer!.TranscribeAsync(audio, new SpeechRecognitionOptions { Language = language, Timestamps = timestamps });
+            var result = await recognizer!.TranscribeAsync(audio, new SpeechRecognitionOptions { Language = language, Timestamps = timestamps }, TestContext.Current.CancellationToken);
             var expected = fixture.RootElement.GetProperty(key);
             Assert.Equal(Generated(expected, model), result.Segments.SelectMany(s => s.Tokens).ToArray());
             Assert.Equal(expected.GetProperty("text").GetString()!.Trim(), result.Text);
@@ -128,7 +128,7 @@ public sealed class WhisperTransformersParityTests
         foreach (var (key, timestamps) in new[] { ("beam_plain", TimestampGranularity.None), ("beam_timestamps", TimestampGranularity.Segment) })
         {
             var options = new SpeechRecognitionOptions { Language = language, Timestamps = timestamps, BeamSize = 5 };
-            var result = await recognizer.TranscribeAsync(audio, options);
+            var result = await recognizer.TranscribeAsync(audio, options, TestContext.Current.CancellationToken);
             var expected = fixture.RootElement.GetProperty(key);
             Assert.Equal(Generated(expected, model), result.Segments.SelectMany(s => s.Tokens).ToArray());
         }
@@ -144,7 +144,7 @@ public sealed class WhisperTransformersParityTests
         using var model = Load("distil-small.en", "cpu");
         Assert.True(model.Description.TryGetComponent(ModelComponentRoles.Decoder, out var decoder) && decoder.Graphs.Contains(WellKnown.AlignGraph));
         using var recognizer = (ISpeechRecognizer)new EncoderDecoderSpeechRecognizerFactory().Create(model);
-        var result = await recognizer.TranscribeAsync(WavFile.Read(SpeechEnvironment.Jfk), new SpeechRecognitionOptions { Timestamps = TimestampGranularity.Word });
+        var result = await recognizer.TranscribeAsync(WavFile.Read(SpeechEnvironment.Jfk), new SpeechRecognitionOptions { Timestamps = TimestampGranularity.Word }, TestContext.Current.CancellationToken);
         var words = result.Segments.SelectMany(s => s.Words).ToArray();
         Assert.NotEmpty(words);
         Assert.Contains(words, w => w.Text.Contains("country", StringComparison.OrdinalIgnoreCase));
@@ -160,7 +160,7 @@ public sealed class WhisperTransformersParityTests
         using var model = Load(name, device);
         using var recognizer = (ISpeechRecognizer)new EncoderDecoderSpeechRecognizerFactory().Create(model);
         using var fixture = SpeechEnvironment.Fixture($"jfk.{name}.json");
-        var result = await recognizer.TranscribeAsync(WavFile.Read(SpeechEnvironment.Jfk), new SpeechRecognitionOptions { Timestamps = TimestampGranularity.None });
+        var result = await recognizer.TranscribeAsync(WavFile.Read(SpeechEnvironment.Jfk), new SpeechRecognitionOptions { Timestamps = TimestampGranularity.None }, TestContext.Current.CancellationToken);
         Assert.Equal("en", result.Language);
         Assert.Equal(Generated(fixture.RootElement.GetProperty("detected"), model), result.Segments.SelectMany(s => s.Tokens).ToArray());
     }

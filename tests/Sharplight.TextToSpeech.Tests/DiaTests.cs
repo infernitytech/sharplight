@@ -178,7 +178,7 @@ public class DiaTests
         using var model = TtsModels.Load(TtsModels.Open(false), TtsModels.Dia);
         using var synthesizer = (DiaSynthesizer)TtsModels.Synthesizer(model);
         var recording = new AudioBuffer(Floats("b", "prompt_audio.bin"), 44100);
-        var codes = synthesizer.EncodePrompt(recording);
+        var codes = synthesizer.EncodePrompt(recording, TestContext.Current.CancellationToken);
         var expected = Rows(Ints("b", "prompt_codes.bin"));
         Assert.Equal(expected.Count, codes.Count);
         int different = Enumerable.Range(0, codes.Count).Sum(f => codes[f].Zip(expected[f]).Count(p => p.First != p.Second));
@@ -199,7 +199,7 @@ public class DiaTests
         var info = Info(kind);
         var frames = DiaDelay.Revert(sequence, [0, 8, 9, 10, 11, 12, 13, 14, 15], info.GetProperty("start").GetInt32(), info.GetProperty("end").GetInt32());
         Assert.Equal(Rows(Ints(kind, "codes.bin")), frames);
-        var audio = synthesizer.Decode(frames);
+        var audio = synthesizer.Decode(frames, TestContext.Current.CancellationToken);
         var reference = Floats(kind, "audio.bin");
         Assert.Equal(reference.Length, audio.Samples.Length);
         double error = RelativeRms(audio.Samples.Span, reference);
@@ -257,7 +257,7 @@ public class DiaTests
         string path = Path.Combine(folder, $"dia-{Guid.NewGuid():N}.slm");
         try
         {
-            TtsModels.Services.GetRequiredService<PackageTools>().Convert(TtsModels.Dia, path);
+            TtsModels.Services.GetRequiredService<PackageTools>().Convert(TtsModels.Dia, path, cancellationToken: TestContext.Current.CancellationToken);
             Assert.Equal(ModelKinds.SpeechSynthesis, ModelPackage.Inspect(path).Definition.Description.Kind);
             using var original = TtsModels.Load(TtsModels.Open(false), TtsModels.Dia);
             using var packaged = TtsModels.Load(TtsModels.Open(false), path);
@@ -268,7 +268,7 @@ public class DiaTests
             var actual = b.Generate("[S1] Hello.", settings, null, null, null, CancellationToken.None, 40);
             Assert.Equal(expected.Rows, actual.Rows);
             var frames = DiaDelay.Revert(expected.Rows, [0, 8, 9, 10, 11, 12, 13, 14, 15], expected.Start, expected.End);
-            Assert.Equal(a.Decode(frames).Samples.ToArray(), b.Decode(frames).Samples.ToArray());
+            Assert.Equal(a.Decode(frames, TestContext.Current.CancellationToken).Samples.ToArray(), b.Decode(frames, TestContext.Current.CancellationToken).Samples.ToArray());
         }
         finally
         {

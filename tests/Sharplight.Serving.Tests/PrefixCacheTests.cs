@@ -31,9 +31,9 @@ public sealed class PrefixCacheTests
         var d = new FakeBatchDecoder(1, kvBlockSize: 4, kvBlocks: 64);
         d.Script("0123");
         using var e = new InferenceEngine(d, new FakeTokenizer());
-        await e.Submit(Req(System + "A")).CompleteAsync();
-        var other = await e.Submit(Req(new string('x', 40))).CompleteAsync();
-        var again = await e.Submit(Req(System + "B")).CompleteAsync();
+        await e.Submit(Req(System + "A"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var other = await e.Submit(Req(new string('x', 40)), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var again = await e.Submit(Req(System + "B"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(0, other.Usage.CachedTokens);
         Assert.Equal(64, again.Usage.CachedTokens);
         Assert.Equal("0123", again.Text);
@@ -53,9 +53,9 @@ public sealed class PrefixCacheTests
         var d = new FakeBatchDecoder(1, kvBlockSize: 4, kvBlocks: 64);
         d.Script("0123");
         using var e = new InferenceEngine(d, new FakeTokenizer());
-        await e.Submit(Req(System + "A", p1, s1)).CompleteAsync();
-        var other = await e.Submit(Req(System + "B", p2, s2)).CompleteAsync();
-        var same = await e.Submit(Req(System + "C", p1, s1)).CompleteAsync();
+        await e.Submit(Req(System + "A", p1, s1), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var other = await e.Submit(Req(System + "B", p2, s2), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var same = await e.Submit(Req(System + "C", p1, s1), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(0, other.Usage.CachedTokens);
         Assert.True(same.Usage.CachedTokens >= 64);
     }
@@ -80,9 +80,9 @@ public sealed class PrefixCacheTests
         using var e = new InferenceEngine(d, new FakeTokenizer());
         // The same placeholder tokens at positions 32..47 stand for two different images.
         GenerationRequest WithImage(UInt128 image) => Req(System + "A") with { PromptContent = [new PromptContentKey(32, 16, image)] };
-        await e.Submit(WithImage(1)).CompleteAsync();
-        var other = await e.Submit(WithImage(2)).CompleteAsync();
-        var same = await e.Submit(WithImage(1)).CompleteAsync();
+        await e.Submit(WithImage(1), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var other = await e.Submit(WithImage(2), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var same = await e.Submit(WithImage(1), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(32, other.Usage.CachedTokens);   // the blocks before the image
         Assert.True(same.Usage.CachedTokens >= 64);
     }
@@ -93,11 +93,11 @@ public sealed class PrefixCacheTests
         var d = new FakeBatchDecoder(2, kvBlockSize: 4, kvBlocks: 64);
         d.Script("0123");
         using var e = new InferenceEngine(d, new FakeTokenizer());
-        await e.Submit(Req(System + "A")).CompleteAsync();
-        var bypass = await e.Submit(Req(System + "A") with { BypassPrefixCache = true }).CompleteAsync();
+        await e.Submit(Req(System + "A"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var bypass = await e.Submit(Req(System + "A") with { BypassPrefixCache = true }, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(0, bypass.Usage.CachedTokens);
         Assert.Equal("0123", bypass.Text);
-        var after = await e.Submit(Req(System + "B")).CompleteAsync();
+        var after = await e.Submit(Req(System + "B"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.True(after.Usage.CachedTokens >= 64);
     }
 
@@ -138,7 +138,7 @@ public sealed class PrefixCacheTests
         e.ResumeAdmission();
         while (d.Steps.Count == 0)
         {
-            await Task.Delay(1);
+            await Task.Delay(1, TestContext.Current.CancellationToken);
         }
 
         e.PauseAdmission();
@@ -200,11 +200,11 @@ public sealed class PrefixCacheTests
         d.Script("0123");
         using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { StepCost = CostlyRows() });
         string prompt = new('p', 80);
-        var leader = e.Submit(Req(prompt));
-        var follower = e.Submit(Req(prompt));
-        await Task.Delay(20);
+        var leader = e.Submit(Req(prompt), TestContext.Current.CancellationToken);
+        var follower = e.Submit(Req(prompt), TestContext.Current.CancellationToken);
+        await Task.Delay(20, TestContext.Current.CancellationToken);
         leader.Cancel();
-        var r = await follower.CompleteAsync();
+        var r = await follower.CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal("0123", r.Text);
     }
 
@@ -216,9 +216,9 @@ public sealed class PrefixCacheTests
         var d = new FakeBatchDecoder(2, kvBlockSize: 4, kvBlocks: 9);
         d.Script("0123456789abcdefghij");
         using var e = new InferenceEngine(d, new FakeTokenizer());
-        var a = e.Submit(Req("pa", max: 20));
-        var b = e.Submit(Req("pb", max: 20));
-        var rs = await Task.WhenAll(a.CompleteAsync(), b.CompleteAsync());
+        var a = e.Submit(Req("pa", max: 20), TestContext.Current.CancellationToken);
+        var b = e.Submit(Req("pb", max: 20), TestContext.Current.CancellationToken);
+        var rs = await Task.WhenAll(a.CompleteAsync(cancellationToken: TestContext.Current.CancellationToken), b.CompleteAsync(cancellationToken: TestContext.Current.CancellationToken));
         Assert.All(rs, r => Assert.Equal("0123456789abcdefghij", r.Text));
         var m = e.GetMetrics();
         Assert.True(m.Preemptions >= 1);
@@ -255,9 +255,9 @@ public sealed class PrefixCacheTests
         var d = new FakeBatchDecoder(1, canTruncate: false, kvBlockSize: 4, kvBlocks: 128, stateSnapshots: 4);
         d.Script("0123");
         using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { StepCost = CostlyRows() });
-        var first = await e.Submit(Req(System + "first prompt")).CompleteAsync();
-        var second = await e.Submit(Req(System + "second one")).CompleteAsync();
-        var third = await e.Submit(Req(System + "third")).CompleteAsync();
+        var first = await e.Submit(Req(System + "first prompt"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var second = await e.Submit(Req(System + "second one"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var third = await e.Submit(Req(System + "third"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal("0123", third.Text);
         Assert.Equal(0, first.Usage.CachedTokens);
         Assert.Equal(64, third.Usage.CachedTokens);
@@ -274,9 +274,9 @@ public sealed class PrefixCacheTests
         d.Script("0123");
         using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { StepCost = CostlyRows() });
         string turn1 = new('u', 47);
-        var r1 = await e.Submit(Req(turn1)).CompleteAsync();
-        await e.Submit(Req(new string('z', 30))).CompleteAsync();
-        var r2 = await e.Submit(Req(turn1 + "\u0001" + r1.Text + "next question")).CompleteAsync();
+        var r1 = await e.Submit(Req(turn1), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        await e.Submit(Req(new string('z', 30)), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var r2 = await e.Submit(Req(turn1 + "\u0001" + r1.Text + "next question"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal("0123", r2.Text);
         Assert.True(r2.Usage.CachedTokens >= 40, $"cached {r2.Usage.CachedTokens}");   // the snapshot one block before turn one's end
     }
@@ -290,8 +290,8 @@ public sealed class PrefixCacheTests
         d.Script("0123");
         using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { StepCost = CheapRows() });
         string turn1 = new('u', 47);
-        await e.Submit(Req(turn1)).CompleteAsync();
-        await e.Submit(Req(new string('u', 20) + "other")).CompleteAsync();
+        await e.Submit(Req(turn1), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        await e.Submit(Req(new string('u', 20) + "other"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         var promptChunks = d.Steps.Count(s => s.Any(x => x.Rows > 1));
         Assert.Equal(2, promptChunks);
         Assert.Equal(0, e.GetMetrics().StateSnapshots);
@@ -306,8 +306,8 @@ public sealed class PrefixCacheTests
         d.Script("0123");
         using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { PrefillChunk = 16, StepCost = CostlyRows() });
         string shared = new('s', 22);
-        await e.Submit(Req(shared + new string('a', 40))).CompleteAsync();
-        var second = await e.Submit(Req(shared + new string('b', 40))).CompleteAsync();
+        await e.Submit(Req(shared + new string('a', 40)), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var second = await e.Submit(Req(shared + new string('b', 40)), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal("0123", second.Text);
         Assert.Equal(16, second.Usage.CachedTokens);
     }
@@ -321,11 +321,11 @@ public sealed class PrefixCacheTests
         d.Script("0123");
         using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { StepCost = CheapRows() });
         string turn1 = new('u', 47);
-        var r1 = await e.Submit(Req(turn1)).CompleteAsync();
+        var r1 = await e.Submit(Req(turn1), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(1, d.Steps.Count(s => s.Any(x => x.Rows > 1)));
         Assert.Equal(1, d.InsideSnapshotsKept);
-        await e.Submit(Req(new string('z', 30))).CompleteAsync();
-        var r2 = await e.Submit(Req(turn1 + "\u0001" + r1.Text + "next question")).CompleteAsync();
+        await e.Submit(Req(new string('z', 30)), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var r2 = await e.Submit(Req(turn1 + "\u0001" + r1.Text + "next question"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal("0123", r2.Text);
         Assert.True(r2.Usage.CachedTokens >= 40, $"cached {r2.Usage.CachedTokens}");
         Assert.Equal(3, d.Steps.Count(s => s.Any(x => x.Rows > 1)));
@@ -337,9 +337,9 @@ public sealed class PrefixCacheTests
         var d = new FakeBatchDecoder(1, canTruncate: false, kvBlockSize: 4, kvBlocks: 128);
         d.Script("0123");
         using var e = new InferenceEngine(d, new FakeTokenizer());
-        await e.Submit(Req(System + "A")).CompleteAsync();
-        await e.Submit(Req(System + "B")).CompleteAsync();
-        var r = await e.Submit(Req(System + "C")).CompleteAsync();
+        await e.Submit(Req(System + "A"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        await e.Submit(Req(System + "B"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var r = await e.Submit(Req(System + "C"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(0, r.Usage.CachedTokens);
         Assert.Equal(0, d.SnapshotRestores);
     }

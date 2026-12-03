@@ -43,16 +43,16 @@ public class ClapFusionTests
         using var model = AudioModels.Load(AudioModels.Open(gpu), AudioModels.Model(Fused));
         using var embedder = AudioModels.Client<IAudioEmbedder>(model);
         var input = new AudioBuffer(AudioModels.Floats("clap_fused_in.f32"), 48000);
-        var audio = (await embedder.EmbedAudioAsync(input, new AudioEmbeddingOptions { LongAudio = LongAudioMode.Fusion })).Embedding;
+        var audio = (await embedder.EmbedAudioAsync(input, new AudioEmbeddingOptions { LongAudio = LongAudioMode.Fusion }, TestContext.Current.CancellationToken)).Embedding;
         double error = AudioModels.RelativeRms(audio.Span, AudioModels.Floats("clap_fused_audio_embed.f32"));
         ParityReport.Write($"clap-htsat-fused {AudioModels.Provider(gpu)}: fused 29.4 s audio embedding relative RMS {error:E2}");
         Assert.True(error < 2e-3, $"fused audio embedding relative RMS {error}");
 
-        var result = await embedder.ClassifyZeroShotAsync(input, s_labels, new AudioClassificationOptions { LongAudio = LongAudioMode.Fusion });
+        var result = await embedder.ClassifyZeroShotAsync(input, s_labels, new AudioClassificationOptions { LongAudio = LongAudioMode.Fusion }, TestContext.Current.CancellationToken);
         CheckLogits(result, AudioModels.Floats("clap_fused_logits.f32"), $"clap-htsat-fused {AudioModels.Provider(gpu)} (29.4 s)");
 
         // The first clip alone (four equal views) is another embedding.
-        var first = (await embedder.EmbedAudioAsync(input, new AudioEmbeddingOptions())).Embedding;
+        var first = (await embedder.EmbedAudioAsync(input, new AudioEmbeddingOptions(), TestContext.Current.CancellationToken)).Embedding;
         Assert.True(AudioModels.RelativeRms(first.Span, audio.Span) > 1e-2);
     }
 
@@ -66,12 +66,12 @@ public class ClapFusionTests
         using var model = AudioModels.Load(AudioModels.Open(gpu), AudioModels.Model(Fused));
         using var embedder = AudioModels.Client<IAudioEmbedder>(model);
         var input = new AudioBuffer(AudioModels.Floats("clap_in.f32"), 48000);
-        var audio = (await embedder.EmbedAudioAsync(input, new AudioEmbeddingOptions { LongAudio = LongAudioMode.Fusion })).Embedding;
+        var audio = (await embedder.EmbedAudioAsync(input, new AudioEmbeddingOptions { LongAudio = LongAudioMode.Fusion }, TestContext.Current.CancellationToken)).Embedding;
         double error = AudioModels.RelativeRms(audio.Span, AudioModels.Floats("clap_fused_short_audio_embed.f32"));
         ParityReport.Write($"clap-htsat-fused {AudioModels.Provider(gpu)}: 10 s audio embedding relative RMS {error:E2}");
         Assert.True(error < 2e-3, $"10 s audio embedding relative RMS {error}");
         await CheckText(embedder, "clap_fused_text_embed.f32", $"clap-htsat-fused {AudioModels.Provider(gpu)}");
-        var result = await embedder.ClassifyZeroShotAsync(input, s_labels);
+        var result = await embedder.ClassifyZeroShotAsync(input, s_labels, cancellationToken: TestContext.Current.CancellationToken);
         CheckLogits(result, AudioModels.Floats("clap_fused_short_logits.f32"), $"clap-htsat-fused {AudioModels.Provider(gpu)} (10 s)");
     }
 
@@ -85,12 +85,12 @@ public class ClapFusionTests
         using var model = AudioModels.Load(AudioModels.Open(gpu), AudioModels.Model(name));
         using var embedder = AudioModels.Client<IAudioEmbedder>(model);
         var input = new AudioBuffer(AudioModels.Floats("clap_in.f32"), 48000);
-        var audio = (await embedder.EmbedAudioAsync(input, new AudioEmbeddingOptions())).Embedding;
+        var audio = (await embedder.EmbedAudioAsync(input, new AudioEmbeddingOptions(), TestContext.Current.CancellationToken)).Embedding;
         double error = AudioModels.RelativeRms(audio.Span, AudioModels.Floats(name + "_audio_embed.f32"));
         ParityReport.Write($"{name} {AudioModels.Provider(gpu)}: audio embedding relative RMS {error:E2}");
         Assert.True(error < 2e-3, $"audio embedding relative RMS {error}");
         await CheckText(embedder, name + "_text_embed.f32", $"{name} {AudioModels.Provider(gpu)}");
-        var result = await embedder.ClassifyZeroShotAsync(input, s_labels);
+        var result = await embedder.ClassifyZeroShotAsync(input, s_labels, cancellationToken: TestContext.Current.CancellationToken);
         CheckLogits(result, AudioModels.Floats(name + "_logits.f32"), $"{name} {AudioModels.Provider(gpu)}");
     }
 

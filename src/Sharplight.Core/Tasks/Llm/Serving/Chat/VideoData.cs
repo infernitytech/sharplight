@@ -13,6 +13,13 @@ public sealed record VideoData(ReadOnlyMemory<byte> Bytes, string? MediaType)
     /// <summary>Decoded frames (sampled for the model, with their rate and optional audio track); they win over <see cref="Bytes"/>.</summary>
     public VideoClip? Frames { get; init; }
 
+    /// <summary>
+    /// Whether the model hears the video's audio track (Qwen's <c>use_audio_in_video</c>; default true): models that take audio in video
+    /// (<see cref="ModelService.SupportsAudioInVideo"/>) interleave it with the frames, others never use it. False drops the track (a file decoder
+    /// does not decode it).
+    /// </summary>
+    public bool UseAudio { get; init; } = true;
+
     /// <summary>A video given as decoded frames.</summary>
     /// <param name="frames">The frames, their rate and optional audio track.</param>
     public static VideoData FromFrames(VideoClip frames)

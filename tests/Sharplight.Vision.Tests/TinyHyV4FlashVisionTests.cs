@@ -77,7 +77,7 @@ public class TinyHyV4FlashVisionTests
                 ModelPath = gguf,
                 Devices = [slot!], ContextLength = 256, MaxBatchTokens = maxBatchTokens, Auxiliary = { [AuxiliaryRoles.Mmproj] = Mmproj },
                 KvCacheType = Sharplight.Tensors.DataType.F32,
-            }));
+            }, cancellationToken: TestContext.Current.CancellationToken));
             using var vision = model.CreateVisionEncoder();
             int[] expected = s_window8Ids[image];
             using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
@@ -159,7 +159,7 @@ public class TinyHyV4FlashVisionTests
                 load.Auxiliary[AuxiliaryRoles.Mmproj] = Mmproj;
             }
 
-            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, load));
+            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, load, cancellationToken: TestContext.Current.CancellationToken));
             using var vision = model.CreateVisionEncoder();
             int[] expected = s_sparseIds[image];
             using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);

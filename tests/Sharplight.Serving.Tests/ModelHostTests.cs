@@ -37,7 +37,7 @@ public class ModelHostTests
         }
 
         Assert.Equal(0, host.Get("a")!.ActiveLeases);
-        using (await host.AcquireAsync("a"))
+        using (await host.AcquireAsync("a", cancellationToken: TestContext.Current.CancellationToken))
         {
         }
 
@@ -53,7 +53,7 @@ public class ModelHostTests
         using var host = Host();
         host.Register(Reg("a", a, eager: true));
         host.Register(Reg("b", b));
-        await host.LoadStartupModelsAsync();
+        await host.LoadStartupModelsAsync(TestContext.Current.CancellationToken);
         Assert.Equal(ModelState.Loaded, host.Get("a")!.State);
         Assert.Equal(ModelState.Unloaded, host.Get("b")!.State);
     }
@@ -64,11 +64,11 @@ public class ModelHostTests
         var pool = new FakePool("gpu", 10 * GiB);
         using var host = Host();
         host.Register(Reg("emb", new FakeLoader(pool, GiB) { Kind = HostedModelKind.Embedding }));
-        await Assert.ThrowsAsync<ModelNotFoundException>(() => host.AcquireAsync("nope"));
-        await Assert.ThrowsAsync<ModelKindMismatchException>(() => host.AcquireAsync("emb", HostedModelKind.Chat));
+        await Assert.ThrowsAsync<ModelNotFoundException>(() => host.AcquireAsync("nope", cancellationToken: TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<ModelKindMismatchException>(() => host.AcquireAsync("emb", HostedModelKind.Chat, TestContext.Current.CancellationToken));
         Assert.Equal("emb", host.DefaultName(HostedModelKind.Embedding));
         Assert.Null(host.DefaultName(HostedModelKind.Chat));
-        using var lease = await host.AcquireAsync("emb", HostedModelKind.Embedding);   // non-chat kinds register and load the same way
+        using var lease = await host.AcquireAsync("emb", HostedModelKind.Embedding, TestContext.Current.CancellationToken);   // non-chat kinds register and load the same way
         Assert.Equal(HostedModelKind.Embedding, lease.Model.Kind);
     }
 
@@ -79,7 +79,7 @@ public class ModelHostTests
         var big = new FakeLoader(pool, 9 * GiB);
         using var host = Host(reserve: 2 * GiB);   // 10 - 2 reserve = 8 usable < 9
         host.Register(Reg("big", big));
-        var ex = await Assert.ThrowsAsync<ModelDoesNotFitException>(() => host.AcquireAsync("big"));
+        var ex = await Assert.ThrowsAsync<ModelDoesNotFitException>(() => host.AcquireAsync("big", cancellationToken: TestContext.Current.CancellationToken));
         Assert.Equal("insufficient_memory", ex.Code);
         Assert.Contains("9216 MiB", ex.Message);
         Assert.Contains("8192 MiB", ex.Message);
@@ -97,9 +97,9 @@ public class ModelHostTests
         var pool = new FakePool("gpu", 10 * GiB) { External = 7 * GiB };   // another application holds 7 GiB
         using var host = Host(reserve: 0);
         host.Register(Reg("m", new FakeLoader(pool, 4 * GiB)));
-        await Assert.ThrowsAsync<ModelDoesNotFitException>(() => host.AcquireAsync("m"));
+        await Assert.ThrowsAsync<ModelDoesNotFitException>(() => host.AcquireAsync("m", cancellationToken: TestContext.Current.CancellationToken));
         pool.External = 2 * GiB;   // it frees memory; the retry succeeds
-        using var lease = await host.AcquireAsync("m");
+        using var lease = await host.AcquireAsync("m", cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(ModelState.Loaded, host.Get("m")!.State);
     }
 
@@ -110,7 +110,7 @@ public class ModelHostTests
         var l = new FakeLoader(pool, 6 * GiB, offload: true);
         using var host = Host(reserve: 0);
         host.Register(Reg("m", l));
-        using var lease = await host.AcquireAsync("m");
+        using var lease = await host.AcquireAsync("m", cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(2 * GiB, l.LastLimit);          // got only what is free
         Assert.Equal(2 * GiB, lease.Model.ResidentBytes);
     }
@@ -122,7 +122,7 @@ public class ModelHostTests
         var l = new FakeLoader(pool, 8 * GiB) { ShrinkableTo = 4 * GiB };
         using var host = Host(reserve: 0);
         host.Register(Reg("m", l));
-        using var lease = await host.AcquireAsync("m");
+        using var lease = await host.AcquireAsync("m", cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(5 * GiB, l.LastLimit);          // loaded into what is free, no offload needed
         Assert.Equal(5 * GiB, lease.Model.ResidentBytes);
     }
@@ -133,7 +133,7 @@ public class ModelHostTests
         var pool = new FakePool("gpu", 10 * GiB) { External = 7 * GiB };
         using var host = Host(reserve: 0);
         host.Register(Reg("m", new FakeLoader(pool, 8 * GiB) { ShrinkableTo = 4 * GiB }));
-        await Assert.ThrowsAsync<ModelDoesNotFitException>(() => host.AcquireAsync("m"));
+        await Assert.ThrowsAsync<ModelDoesNotFitException>(() => host.AcquireAsync("m", cancellationToken: TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -148,22 +148,22 @@ public class ModelHostTests
             host.Register(Reg(n, l));
         }
 
-        (await host.AcquireAsync("a")).Dispose();
+        (await host.AcquireAsync("a", cancellationToken: TestContext.Current.CancellationToken)).Dispose();
         t.Advance(TimeSpan.FromSeconds(1));
-        (await host.AcquireAsync("b")).Dispose();
+        (await host.AcquireAsync("b", cancellationToken: TestContext.Current.CancellationToken)).Dispose();
         t.Advance(TimeSpan.FromSeconds(1));
-        (await host.AcquireAsync("a")).Dispose();   // a is now more recent than b
+        (await host.AcquireAsync("a", cancellationToken: TestContext.Current.CancellationToken)).Dispose();   // a is now more recent than b
         t.Advance(TimeSpan.FromSeconds(1));
         Assert.Equal(8 * GiB, pool.Ours);
 
-        (await host.AcquireAsync("c")).Dispose();   // needs 4 GiB, 2 free -> evicts b (LRU)
+        (await host.AcquireAsync("c", cancellationToken: TestContext.Current.CancellationToken)).Dispose();   // needs 4 GiB, 2 free -> evicts b (LRU)
         Assert.Equal(ModelState.Unloaded, host.Get("b")!.State);
         Assert.Equal(ModelState.Loaded, host.Get("a")!.State);
         Assert.Equal(ModelState.Loaded, host.Get("c")!.State);
         Assert.True(ls["b"].Instances[0].Disposed);
         Assert.Equal(8 * GiB, pool.Ours);
 
-        (await host.AcquireAsync("b")).Dispose();   // comes back on demand, evicting the now-LRU a
+        (await host.AcquireAsync("b", cancellationToken: TestContext.Current.CancellationToken)).Dispose();   // comes back on demand, evicting the now-LRU a
         Assert.Equal(2, ls["b"].Loads);
         Assert.Equal(ModelState.Unloaded, host.Get("a")!.State);
     }
@@ -176,14 +176,14 @@ public class ModelHostTests
         host.Register(Reg("a", new FakeLoader(pool, 4 * GiB)));
         host.Register(Reg("b", new FakeLoader(pool, 4 * GiB), pinned: true));
         host.Register(Reg("c", new FakeLoader(pool, 4 * GiB)));
-        var la = await host.AcquireAsync("a");       // in use
-        (await host.AcquireAsync("b")).Dispose();    // pinned
-        var ex = await Assert.ThrowsAsync<ModelDoesNotFitException>(() => host.AcquireAsync("c"));
+        var la = await host.AcquireAsync("a", cancellationToken: TestContext.Current.CancellationToken);       // in use
+        (await host.AcquireAsync("b", cancellationToken: TestContext.Current.CancellationToken)).Dispose();    // pinned
+        var ex = await Assert.ThrowsAsync<ModelDoesNotFitException>(() => host.AcquireAsync("c", cancellationToken: TestContext.Current.CancellationToken));
         Assert.Contains("a 4096 MiB [in use]", ex.Message);
         Assert.Equal(ModelState.Loaded, host.Get("a")!.State);
         Assert.Equal(ModelState.Loaded, host.Get("b")!.State);
         la.Dispose();
-        (await host.AcquireAsync("c")).Dispose();    // a is idle now and gets evicted
+        (await host.AcquireAsync("c", cancellationToken: TestContext.Current.CancellationToken)).Dispose();    // a is idle now and gets evicted
         Assert.Equal(ModelState.Unloaded, host.Get("a")!.State);
         Assert.Equal(ModelState.Loaded, host.Get("b")!.State);
     }
@@ -201,15 +201,15 @@ public class ModelHostTests
 
         foreach (var n in new[] { "a", "b", "c" })
         {
-            (await host.AcquireAsync(n)).Dispose();
+            (await host.AcquireAsync(n, cancellationToken: TestContext.Current.CancellationToken)).Dispose();
             t.Advance(TimeSpan.FromSeconds(1));
         }
         Assert.Equal(ModelState.Unloaded, host.Get("a")!.State);
         Assert.Equal(2, host.List().Count(m => m.State == ModelState.Loaded));
 
-        using var l1 = await host.AcquireAsync("b");
-        using var l2 = await host.AcquireAsync("c");
-        var ex = await Assert.ThrowsAsync<ModelBusyException>(() => host.AcquireAsync("a"));
+        using var l1 = await host.AcquireAsync("b", cancellationToken: TestContext.Current.CancellationToken);
+        using var l2 = await host.AcquireAsync("c", cancellationToken: TestContext.Current.CancellationToken);
+        var ex = await Assert.ThrowsAsync<ModelBusyException>(() => host.AcquireAsync("a", cancellationToken: TestContext.Current.CancellationToken));
         Assert.Equal("model_busy", ex.Code);
     }
 
@@ -223,10 +223,10 @@ public class ModelHostTests
         host.Register(Reg("b", new FakeLoader(pool, GiB)));
         host.Register(Reg("keep", new FakeLoader(pool, GiB), pinned: true));
         host.Register(Reg("short", new FakeLoader(pool, GiB), idle: TimeSpan.FromSeconds(10)));
-        var busy = await host.AcquireAsync("b");
+        var busy = await host.AcquireAsync("b", cancellationToken: TestContext.Current.CancellationToken);
         foreach (var n in new[] { "a", "keep", "short" })
         {
-            (await host.AcquireAsync(n)).Dispose();
+            (await host.AcquireAsync(n, cancellationToken: TestContext.Current.CancellationToken)).Dispose();
         }
 
         t.Advance(TimeSpan.FromSeconds(30));
@@ -250,28 +250,28 @@ public class ModelHostTests
         var l = new FakeLoader(pool, 3 * GiB);
         using var host = Host();
         host.Register(Reg("a", l));
-        var lease = await host.AcquireAsync("a");
+        var lease = await host.AcquireAsync("a", cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(3 * GiB, pool.Ours);
 
-        var ex = await Assert.ThrowsAsync<ModelBusyException>(() => host.UnloadAsync("a", TimeSpan.FromMilliseconds(50)));
+        var ex = await Assert.ThrowsAsync<ModelBusyException>(() => host.UnloadAsync("a", TimeSpan.FromMilliseconds(50), cancellationToken: TestContext.Current.CancellationToken));
         Assert.Contains("1 request", ex.Message);
         Assert.Equal(ModelState.Loaded, host.Get("a")!.State);   // stays loaded and usable
-        using (await host.AcquireAsync("a"))
+        using (await host.AcquireAsync("a", cancellationToken: TestContext.Current.CancellationToken))
         {
         }
 
-        var unload = host.UnloadAsync("a", TimeSpan.FromSeconds(5));
-        await Task.Delay(30);
+        var unload = host.UnloadAsync("a", TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
+        await Task.Delay(30, TestContext.Current.CancellationToken);
         Assert.False(unload.IsCompleted);
         lease.Dispose();                                          // the last request ends -> the unload completes
         Assert.True(await unload);
         Assert.Equal(0, pool.Ours);
         Assert.Equal(ModelState.Unloaded, host.Get("a")!.State);
-        Assert.False(await host.UnloadAsync("a"));
+        Assert.False(await host.UnloadAsync("a", cancellationToken: TestContext.Current.CancellationToken));
 
-        var again = await host.AcquireAsync("a");                 // loads again on demand
+        var again = await host.AcquireAsync("a", cancellationToken: TestContext.Current.CancellationToken);                 // loads again on demand
         Assert.Equal(2, l.Loads);
-        Assert.True(await host.UnloadAsync("a", TimeSpan.FromMilliseconds(20), force: true));
+        Assert.True(await host.UnloadAsync("a", TimeSpan.FromMilliseconds(20), force: true, cancellationToken: TestContext.Current.CancellationToken));
         Assert.Equal(0, pool.Ours);
         again.Dispose();
     }
@@ -290,18 +290,19 @@ public class ModelHostTests
         var l = new FakeLoader(pool, 2 * GiB);
         var host = Host(time: new ManualTime());
         host.Register(Reg("a", l, idle: idleSweep ? TimeSpan.Zero : null));
-        (await host.AcquireAsync("a")).Dispose();
+        (await host.AcquireAsync("a", cancellationToken: TestContext.Current.CancellationToken)).Dispose();
         var model = l.Instances[0];
         using var release = new ManualResetEventSlim();
         model.DisposeGate = release;
-        var unload = idleSweep ? Task.Run(() => host.SweepIdle() == 1) : host.UnloadAsync("a");
-        Assert.True(model.DisposeStarted.Wait(TimeSpan.FromSeconds(10)));
+        var unload = idleSweep ? Task.Run(() => host.SweepIdle() == 1) : host.UnloadAsync("a", cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(model.DisposeStarted.Wait(TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken));
 
-        var dispose = Task.Run(host.Dispose);
-        Assert.False(dispose.Wait(TimeSpan.FromMilliseconds(300)), "The host returned while the model was still freeing its memory.");
+        var dispose = Task.Run(host.Dispose, TestContext.Current.CancellationToken);
+        await Task.WhenAny(dispose, Task.Delay(TimeSpan.FromMilliseconds(300), TestContext.Current.CancellationToken));
+        Assert.False(dispose.IsCompleted, "The host returned while the model was still freeing its memory.");
         release.Set();
-        Assert.True(await unload.WaitAsync(TimeSpan.FromSeconds(10)));
-        await dispose.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(await unload.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+        await dispose.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         Assert.Equal(1, model.DisposeCalls);
         Assert.Equal(0, pool.Ours);
         Assert.Equal(ModelState.Unloaded, host.Get("a")!.State);
@@ -315,13 +316,13 @@ public class ModelHostTests
         var l = new FakeLoader(pool, 2 * GiB);
         var host = Host();
         host.Register(Reg("a", l));
-        var lease = await host.AcquireAsync("a");
-        var unload = host.UnloadAsync("a", TimeSpan.FromSeconds(10));
-        await Task.Delay(30);
+        var lease = await host.AcquireAsync("a", cancellationToken: TestContext.Current.CancellationToken);
+        var unload = host.UnloadAsync("a", TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken);
+        await Task.Delay(30, TestContext.Current.CancellationToken);
         Assert.False(unload.IsCompleted);
         host.Dispose();
         lease.Dispose();
-        Assert.False(await unload.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.False(await unload.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
         Assert.Equal(1, l.Instances[0].DisposeCalls);
         Assert.Equal(0, pool.Ours);
     }
@@ -333,11 +334,11 @@ public class ModelHostTests
         var l = new FakeLoader(pool, GiB) { MakeDecoder = () => throw new InvalidOperationException("boom") };
         using var host = Host();
         host.Register(Reg("a", l));
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => host.AcquireAsync("a"));
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => host.AcquireAsync("a", cancellationToken: TestContext.Current.CancellationToken));
         Assert.Equal("boom", ex.Message);
         Assert.Equal(ModelState.Failed, host.Get("a")!.State);
         l.MakeDecoder = null;
-        using var lease = await host.AcquireAsync("a");
+        using var lease = await host.AcquireAsync("a", cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(ModelState.Loaded, host.Get("a")!.State);
     }
 
@@ -593,8 +594,8 @@ public class ModelHostTests
         var host = Host();
         host.Register(Reg("a", new FakeLoader(pool, GiB)));
         host.Register(Reg("b", new FakeLoader(pool, GiB)));
-        (await host.AcquireAsync("a")).Dispose();
-        (await host.AcquireAsync("b")).Dispose();
+        (await host.AcquireAsync("a", cancellationToken: TestContext.Current.CancellationToken)).Dispose();
+        (await host.AcquireAsync("b", cancellationToken: TestContext.Current.CancellationToken)).Dispose();
         Assert.Equal(2 * GiB, pool.Ours);
         host.Dispose();
         Assert.Equal(0, pool.Ours);
@@ -647,11 +648,11 @@ public class ModelHostTests
         await host.LoadAsync("a", TestContext.Current.CancellationToken);
         Assert.Equal(2 * GiB, pool.Ours);
 
-        Assert.True(await host.UnregisterAsync("a"));
+        Assert.True(await host.UnregisterAsync("a", cancellationToken: TestContext.Current.CancellationToken));
         Assert.False(host.Contains("a"));
         Assert.Equal(0, pool.Ours);
         Assert.Empty(host.List());
-        Assert.False(await host.UnregisterAsync("a"));
+        Assert.False(await host.UnregisterAsync("a", cancellationToken: TestContext.Current.CancellationToken));
         host.Register(Reg("a", loader));   // the name is free again
     }
 

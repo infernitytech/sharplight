@@ -75,7 +75,7 @@ public sealed class PhoneAllocationLimitTests
                     MaxBatchTokens = batchTokens,
                     DeviceReserveBytes = 0,
                     Log = log.Add,
-                }));
+                }, cancellationToken: TestContext.Current.CancellationToken));
                 foreach (int slots in new[] { 1, 4, 8 })
                 {
                     foreach (bool paged in new[] { true, false })

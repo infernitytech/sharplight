@@ -21,7 +21,7 @@ public class EngineFeatureTests
         var d = new FakeBatchDecoder(1);
         d.Script("abc");
         using var e = Engine(d);
-        var r = await e.Submit(Req("x", max: 6) with { StopAtEog = false, SkipSpecialTokens = false }).CompleteAsync(TestContext.Current.CancellationToken);
+        var r = await e.Submit(Req("x", max: 6) with { StopAtEog = false, SkipSpecialTokens = false }, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(FinishReason.Length, r.Finish);
         Assert.Equal(6, r.Usage.CompletionTokens);
         Assert.StartsWith("abc</s>", r.Text);
@@ -33,7 +33,7 @@ public class EngineFeatureTests
         var d = new FakeBatchDecoder(1);
         d.Script("ab");
         using var e = Engine(d);
-        var r = await e.Submit(Req("x") with { MinTokens = 4 }).CompleteAsync(TestContext.Current.CancellationToken);
+        var r = await e.Submit(Req("x") with { MinTokens = 4 }, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(FinishReason.Stop, r.Finish);
         Assert.Equal(4, r.Usage.CompletionTokens);
         Assert.StartsWith("ab", r.Text);
@@ -45,7 +45,7 @@ public class EngineFeatureTests
         var d = new FakeBatchDecoder(1);
         d.Script("abcdef");
         using var e = Engine(d);
-        var r = await e.Submit(Req("x") with { MinTokens = 3, StopTokenIds = ['b'] }).CompleteAsync(TestContext.Current.CancellationToken);
+        var r = await e.Submit(Req("x") with { MinTokens = 3, StopTokenIds = ['b'] }, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.DoesNotContain('b', r.Text);
         Assert.True(r.Usage.CompletionTokens >= 3);
     }
@@ -85,10 +85,10 @@ public class EngineFeatureTests
         d.Script("0123456789");
         using var e = Engine(d);
         var ct = TestContext.Current.CancellationToken;
-        var first = e.Submit(Req("a") with { Tenant = "x" });
+        var first = e.Submit(Req("a") with { Tenant = "x" }, TestContext.Current.CancellationToken);
         await T.WaitUntil(() => d.Steps.Count > 0);
-        var low = e.Submit(Req("b") with { Tenant = "fresh" });
-        var high = e.Submit(Req("c") with { Tenant = "x", Priority = 5 });
+        var low = e.Submit(Req("b") with { Tenant = "fresh" }, TestContext.Current.CancellationToken);
+        var high = e.Submit(Req("c") with { Tenant = "x", Priority = 5 }, TestContext.Current.CancellationToken);
         var highDone = high.CompleteAsync(ct);
         var lowDone = low.CompleteAsync(ct);
         await first.CompleteAsync(ct);
@@ -107,14 +107,14 @@ public class EngineFeatureTests
         string expected;
         using (var e = Engine(plain))
         {
-            expected = (await e.Submit(Req("abcd")).CompleteAsync(ct)).Text;
+            expected = (await e.Submit(Req("abcd"), TestContext.Current.CancellationToken).CompleteAsync(ct)).Text;
         }
 
         var d = new FakeBatchDecoder(2, maxLogitsRows: 10);
         d.Script(Reply);
         using var spec = Engine(d, new EngineOptions { Speculator = new NgramSpeculator(maxDraftTokens: 4, minNgram: 2) });
         Assert.True(spec.Speculates);
-        var r = await spec.Submit(Req("abcd")).CompleteAsync(ct);
+        var r = await spec.Submit(Req("abcd"), TestContext.Current.CancellationToken).CompleteAsync(ct);
         Assert.Equal(expected, r.Text);
         Assert.Equal(Reply, r.Text);
         var m = spec.GetMetrics();
@@ -133,7 +133,7 @@ public class EngineFeatureTests
         var d = new FakeBatchDecoder(1, maxLogitsRows: 6);
         d.Script(Reply);
         using var e = Engine(d, new EngineOptions { Speculator = new NgramSpeculator(maxDraftTokens: 3, minNgram: 2) });
-        var r = await e.Submit(Req("xyz xyz xyz")).CompleteAsync(TestContext.Current.CancellationToken);
+        var r = await e.Submit(Req("xyz xyz xyz"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(Reply, r.Text);
         Assert.NotEmpty(d.Truncations);
         // The decoder context is exactly prompt + reply (the end-of-generation token is never fed).
@@ -155,10 +155,10 @@ public class EngineFeatureTests
         d.Script("abab.abab.abab.abab.");
         using var e = Engine(d, new EngineOptions { Speculator = new NgramSpeculator(maxDraftTokens: 5, minNgram: 1) });
         var ct = TestContext.Current.CancellationToken;
-        var limited = await e.Submit(Req("abab") with { MaxTokens = 7 }).CompleteAsync(ct);
+        var limited = await e.Submit(Req("abab") with { MaxTokens = 7 }, TestContext.Current.CancellationToken).CompleteAsync(ct);
         Assert.Equal("abab.ab", limited.Text);
         Assert.Equal(7, limited.Usage.CompletionTokens);
-        var stopped = await e.Submit(Req("abab") with { StopStrings = ["b.a"] }).CompleteAsync(ct);
+        var stopped = await e.Submit(Req("abab") with { StopStrings = ["b.a"] }, TestContext.Current.CancellationToken).CompleteAsync(ct);
         Assert.Equal("aba", stopped.Text);
         Assert.Equal("b.a", stopped.StopSequence);
     }
@@ -169,7 +169,7 @@ public class EngineFeatureTests
         var d = new FakeBatchDecoder(1);
         d.Script("a1b2c3");
         using var e = Engine(d);
-        var r = await e.Submit(Req("x") with { Constraint = new DigitsConstraint(3) }).CompleteAsync(TestContext.Current.CancellationToken);
+        var r = await e.Submit(Req("x") with { Constraint = new DigitsConstraint(3) }, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(3, r.Text.Length);
         Assert.All(r.Text, c => Assert.True(char.IsAsciiDigit(c)));
         Assert.Equal(FinishReason.Stop, r.Finish);
@@ -181,7 +181,7 @@ public class EngineFeatureTests
         var d = new FakeBatchDecoder(2, contextLength: 128);
         d.Script("hello");
         using var e = Engine(d);
-        await e.Submit(Req("hi")).CompleteAsync(TestContext.Current.CancellationToken);
+        await e.Submit(Req("hi"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         var m = e.GetMetrics();
         Assert.Equal(256, m.KvCapacityTokens);
         Assert.True(m.KvTokens > 0);

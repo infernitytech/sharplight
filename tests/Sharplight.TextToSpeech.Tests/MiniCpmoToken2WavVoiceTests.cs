@@ -191,9 +191,9 @@ public class MiniCpmoToken2WavVoiceTests
         RequireAll();
         using var model = TtsModels.Load(TtsModels.Open(false), Model);
         using var codec = Codec(model);
-        Assert.Throws<ArgumentException>(() => codec.CreateVoice(MiniCpmoToken2Wav.DefaultVoice, [1, 2, 3], new float[192], new float[6 * 80]));
-        Assert.Throws<ArgumentException>(() => codec.CreateVoice("short", [1], new float[192], new float[2 * 80]));
-        Assert.Throws<ArgumentException>(() => codec.CreateVoice("mismatch", [1, 2, 3], new float[192], new float[5 * 80]));
+        Assert.Throws<ArgumentException>(() => codec.CreateVoice(MiniCpmoToken2Wav.DefaultVoice, [1, 2, 3], new float[192], new float[6 * 80], cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Throws<ArgumentException>(() => codec.CreateVoice("short", [1], new float[192], new float[2 * 80], cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Throws<ArgumentException>(() => codec.CreateVoice("mismatch", [1, 2, 3], new float[192], new float[5 * 80], cancellationToken: TestContext.Current.CancellationToken));
     }
 
     private static string Provider(bool gpu) => gpu ? "gpu" : "cpu";

@@ -37,7 +37,7 @@ public class OrpheusTests
             codes.AddRange([layers[0][f], layers[1][2 * f], layers[2][4 * f], layers[2][(4 * f) + 1], layers[1][(2 * f) + 1], layers[2][(4 * f) + 2], layers[2][(4 * f) + 3]]);
         }
 
-        var audio = synthesizer.Decode(codes);
+        var audio = synthesizer.Decode(codes, TestContext.Current.CancellationToken);
         var reference = Floats(TtsModels.SnacReference, "audio");
         Assert.Equal(reference.Length, audio.Samples.Length);
         double error = 0;

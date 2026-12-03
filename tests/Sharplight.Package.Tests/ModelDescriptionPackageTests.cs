@@ -30,7 +30,7 @@ public class ModelDescriptionPackageTests
         using var tmp = new TempDir();
         var definition = SpeechDefinition();
         var path = tmp.File("speech.slm");
-        ModelPackage.Save(path, definition, []);
+        ModelPackage.Save(path, definition, [], cancellationToken: TestContext.Current.CancellationToken);
 
         using (var file = new PackageFile(path))
         {
@@ -64,7 +64,7 @@ public class ModelDescriptionPackageTests
     {
         using var tmp = new TempDir();
         var path = tmp.File("llm.slm");
-        ModelPackage.Save(path, PackageTests.SmallDefinition(), []);
+        ModelPackage.Save(path, PackageTests.SmallDefinition(), [], cancellationToken: TestContext.Current.CancellationToken);
 
         var info = ModelPackage.Inspect(path);
         Assert.Equal(["DEFN", "WIDX", "WDAT"], info.Sections.Select(s => s.Kind));
@@ -96,12 +96,12 @@ public class ModelDescriptionPackageTests
     {
         using var tmp = new TempDir();
         var path = tmp.File("speech.slm");
-        ModelPackage.Save(path, SpeechDefinition(), []);
+        ModelPackage.Save(path, SpeechDefinition(), [], cancellationToken: TestContext.Current.CancellationToken);
         var set = new ArtifactSet(FakeArtifactDevice.Code());
         set.Put("kernel/x", new byte[100]);
-        TestHost.Packages.AddArtifacts(path, [set]);
-        TestHost.Packages.AddArtifacts(path, [set]);
-        Assert.True(TestHost.Packages.Compact(path) > 0);
+        TestHost.Packages.AddArtifacts(path, [set], cancellationToken: TestContext.Current.CancellationToken);
+        TestHost.Packages.AddArtifacts(path, [set], cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(TestHost.Packages.Compact(path, cancellationToken: TestContext.Current.CancellationToken) > 0);
 
         using var file = new PackageFile(path);
         Assert.Equal(ModelKinds.SpeechRecognition, file.Definition.Description!.Kind);
@@ -122,7 +122,7 @@ public class ModelDescriptionPackageTests
             Attachments = new Dictionary<string, IWeightSource>(),
             Description = definition.Description,
         };
-        var error = Assert.Throws<InvalidDataException>(() => ModelPackage.Save(tmp.File("broken.slm"), broken, []));
+        var error = Assert.Throws<InvalidDataException>(() => ModelPackage.Save(tmp.File("broken.slm"), broken, [], cancellationToken: TestContext.Current.CancellationToken));
         Assert.Contains("attachment", error.Message);
         Assert.False(File.Exists(tmp.File("broken.slm")));
     }
@@ -132,7 +132,7 @@ public class ModelDescriptionPackageTests
     {
         using var tmp = new TempDir();
         var path = tmp.File("speech.slm");
-        ModelPackage.Save(path, SpeechDefinition(), []);
+        ModelPackage.Save(path, SpeechDefinition(), [], cancellationToken: TestContext.Current.CancellationToken);
 
         EncoderOnlyRecognizer? created = null;
         var services = new ServiceCollection()
@@ -166,7 +166,7 @@ public class ModelDescriptionPackageTests
     {
         using var tmp = new TempDir();
         var path = tmp.File("speech.slm");
-        ModelPackage.Save(path, SpeechDefinition(), []);
+        ModelPackage.Save(path, SpeechDefinition(), [], cancellationToken: TestContext.Current.CancellationToken);
         var provider = new FakeCodeProvider(s_cpu.Value, ["1"]);
         var result = await TestHost.Packages.PrecompileAsync(path, [PrecompileTarget.AllDevices(provider)], new PrecompileOptions
         {

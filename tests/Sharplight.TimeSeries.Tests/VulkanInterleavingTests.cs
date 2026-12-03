@@ -18,8 +18,8 @@ public class VulkanInterleavingTests
     {
         TimeSeriesModels.Require(TimeSeriesModels.Model(name));
         using var model = TimeSeriesModels.Load(TimeSeriesModels.Open(gpu), TimeSeriesModels.Model(name));
-        using var encoder = model.CompileComponent(ModelComponentRoles.Encoder);
-        using var decoder = model.CompileComponent(ModelComponentRoles.Decoder);
+        using var encoder = model.CompileComponent(ModelComponentRoles.Encoder, cancellationToken: TestContext.Current.CancellationToken);
+        using var decoder = model.CompileComponent(ModelComponentRoles.Decoder, cancellationToken: TestContext.Current.CancellationToken);
         const int rows = 64;
         var before = Encode(encoder, rows);
         decoder.SetInput<int>(decoder.Graph.Input(InputRole.TokenIds), [0]);

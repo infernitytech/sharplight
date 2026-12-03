@@ -13,7 +13,7 @@ namespace Sharplight.Cuda.Tests;
 /// reset does not clear it), so a reopen fails with the loss too, and the models of the lost device fail with the loss and dispose without
 /// crashing.
 /// </summary>
-public sealed unsafe class CudaDeviceLossGpuTests
+public sealed class CudaDeviceLossGpuTests
 {
     private const int K = 256;
     private const int N = 512;
@@ -44,7 +44,7 @@ public sealed unsafe class CudaDeviceLossGpuTests
     private static DeviceOptions Options() => new() { UseCompilationCache = false };
 
     /// <summary>Launches <see cref="PoisonPtx"/> on the device's upload stream and waits for it.</summary>
-    internal static void Poison(CudaDevice device)
+    internal static unsafe void Poison(CudaDevice device)
     {
         device.Enter();
         nint module;
@@ -124,7 +124,7 @@ public sealed unsafe class CudaDeviceLossGpuTests
     /// process, so it must not share one with the other tests.
     /// </summary>
     [Fact]
-    public void StickyError_InAChildProcess()
+    public async Task StickyError_InAChildProcess()
     {
         Assert.SkipUnless(Gpu() is not null, "No CUDA device.");
         string assembly = typeof(CudaDeviceLossGpuTests).Assembly.Location;
@@ -148,7 +148,7 @@ public sealed unsafe class CudaDeviceLossGpuTests
             child.Kill(entireProcessTree: true);
         }
 
-        string log = output.Result + error.Result;
+        string log = await output + await error;
         Assert.True(exited, "The device-loss process hung:\n" + log);
         Assert.True(child.ExitCode == 0 && log.Contains("Total: 1, Errors: 0, Failed: 0, Skipped: 0"), log);
     }

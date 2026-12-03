@@ -63,7 +63,7 @@ public sealed class ClassifyPageTests
         Assert.Equal(ClassifyMode.Token, page.Mode);
         Assert.True(page.Panel.Parameters.Single(parameter => parameter.Key == "aggregation").IsVisibleNow);
         Assert.False(page.Panel.Parameters.Single(parameter => parameter.Key == "topk").IsVisibleNow);
-        Assert.Equal(text.Kind, ModelKinds.TextClassification);
+        Assert.Equal(ModelKinds.TextClassification, text.Kind);
     }
 
     [Fact]

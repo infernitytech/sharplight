@@ -181,7 +181,7 @@ public sealed class Fp8GemmTests
 
     /// <summary><see cref="ShortTilesBelowMaxTokens"/> with the opt-in 64-row tiles (read once per process, so in a child run).</summary>
     [Fact]
-    public void ShortTilesBelowMaxTokensOptIn()
+    public async Task ShortTilesBelowMaxTokensOptIn()
     {
         Gpu.Require();
         string method = $"{typeof(Fp8GemmTests).FullName}.{nameof(ShortTilesBelowMaxTokens)}";
@@ -197,9 +197,9 @@ public sealed class Fp8GemmTests
         info.Environment["SHARPLIGHT_FP8_SHORT_TILES"] = "1";
         using var process = Process.Start(info) ?? throw new InvalidOperationException("child test run did not start");
         var stderr = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        string output = process.StandardOutput.ReadToEnd();
-        process.WaitForExit();
-        Assert.True(process.ExitCode == 0, $"child run failed ({process.ExitCode}):\n{output}\n{stderr.Result}");
+        string output = await process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+        Assert.True(process.ExitCode == 0, $"child run failed ({process.ExitCode}):\n{output}\n{await stderr}");
         Assert.Contains("Total: 4,", output);
         Assert.Contains("Failed: 0,", output);
     }

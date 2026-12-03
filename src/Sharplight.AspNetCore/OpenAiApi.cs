@@ -148,6 +148,46 @@ internal static class OpenAiApi
         return new ImageData(null, null, url);
     }
 
+    /// <summary>
+    /// A <c>video_url</c> part as vLLM takes it (<c>{"url": "data:video/mp4;base64,..."}</c> or the URL as a string): the file inline as a base64
+    /// data URL; remote URLs are not fetched.
+    /// </summary>
+    internal static VideoData ParseVideoUrl(JsonElement? part, int message)
+    {
+        string? url = part is { ValueKind: JsonValueKind.String } s ? s.GetString() : part?.Str("url");
+        if (url is not { Length: > 0 })
+        {
+            throw ApiException.BadRequest("video_url.url is required.", $"messages[{message}].content");
+        }
+
+        int comma = url.IndexOf(',');
+        if (!url.StartsWith("data:", StringComparison.OrdinalIgnoreCase) || comma < 0)
+        {
+            throw ApiException.BadRequest("video_url.url must be a base64 data URL (data:video/mp4;base64,...); video URLs are not fetched.",
+                $"messages[{message}].content");
+        }
+
+        string type = url[5..comma].Split(';')[0];
+        return new VideoData(Base64Payload.Decode(url[(comma + 1)..]), type.Length > 0 ? type : null);
+    }
+
+    /// <summary>
+    /// Qwen's <c>use_audio_in_video</c> (top level, or in vLLM's <c>mm_processor_kwargs</c>): false keeps the audio tracks of the request's videos
+    /// out of the prompt (<see cref="VideoData.UseAudio"/>); absent or true lets models that take audio in video hear them.
+    /// </summary>
+    internal static List<ChatTurn> ApplyAudioInVideo(JsonElement b, List<ChatTurn> messages)
+    {
+        bool? use = b.Bool("use_audio_in_video") ?? b.Obj("mm_processor_kwargs")?.Bool("use_audio_in_video");
+        if (use != false)
+        {
+            return messages;
+        }
+
+        return [.. messages.Select(m => m.Parts is { } parts && parts.Any(p => p.Video is not null)
+            ? m with { Parts = [.. parts.Select(p => p.Video is { } v ? p with { Video = v with { UseAudio = false } } : p)] }
+            : m)];
+    }
+
     /// <summary>An OpenAI <c>input_audio</c> part: <c>{"data": base64, "format": "wav" | "mp3" | ...}</c>.</summary>
     internal static AudioData ParseInputAudio(JsonElement? part, int message)
     {
@@ -197,6 +237,9 @@ internal static class OpenAiApi
                             break;
                         case "input_audio":
                             parts.Add(ChatPart.FromAudio(ParseInputAudio(p.Get("input_audio"), i)));
+                            break;
+                        case "video_url":
+                            parts.Add(ChatPart.FromVideo(ParseVideoUrl(p.Get("video_url"), i)));
                             break;
                         case var t:
                             throw ApiException.BadRequest($"Unsupported content part type '{t}'.", $"messages[{i}].content");
@@ -330,7 +373,7 @@ internal static class OpenAiApi
         int top = b.Int("top_logprobs") ?? 0;
         return new ChatRequest
         {
-            Messages = SharplightServerContext.WithSystemPrompt(http, msgs), Tools = tools, ToolChoice = toolChoice,
+            Messages = SharplightServerContext.WithSystemPrompt(http, ApplyAudioInVideo(b, msgs)), Tools = tools, ToolChoice = toolChoice,
             Sampling = ParseSampling(b, ctx.DefaultSampling(http)),
             MaxTokens = SharplightServerContext.MaxTokens(http, b.Int("max_completion_tokens") ?? b.Int("max_tokens"), 0),
             StopAtEog = !(b.Bool("ignore_eos") ?? false), SkipSpecialTokens = b.Bool("skip_special_tokens") ?? true, MinTokens = ParseMinTokens(b),
@@ -400,6 +443,11 @@ internal static class OpenAiApi
         bool stream = b.Bool("stream") ?? false;
         bool includeUsage = b.Obj("stream_options")?.Bool("include_usage") ?? false;
         var audio = ChatAudioOutput.Parse(b, stream, req.N);
+        if (audio is not null)
+        {
+            ChatAudioOutput.CheckAllowed(http);
+        }
+
         using var lease = await ctx.AcquireAsync(http, b.Str("model"));   // held until the response is complete
         using var speaker = audio is null ? null : await ChatAudioOutput.AcquireAsync(http, ctx, audio);
         var run = SharplightServerContext.ChatOf(lease).Submit(req, http.RequestAborted);

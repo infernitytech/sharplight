@@ -89,8 +89,8 @@ public class PackageQuantizerTests
         using var tmp = new TempDir();
         var p = tmp.File("tiny.slm");
         var q4 = tmp.File("tiny-q4.slm");
-        ModelPackage.Save(p, Definition(), []);
-        TestHost.Packages.Quantize(p, q4, Options(DataType.Q4_0));
+        ModelPackage.Save(p, Definition(), [], cancellationToken: TestContext.Current.CancellationToken);
+        TestHost.Packages.Quantize(p, q4, Options(DataType.Q4_0), cancellationToken: TestContext.Current.CancellationToken);
 
         using var file = new PackageFile(q4);
         var plan = PackageQuantizer.Plan(file.Definition, Options(DataType.Q8_0)).ToDictionary(d => d.Name);
@@ -115,9 +115,9 @@ public class PackageQuantizerTests
         var set = new ArtifactSet(FakeArtifactDevice.Code());
         set.Put("kernel/1", new byte[] { 1, 2, 3 });
         var original = Definition();
-        ModelPackage.Save(p, original, [set]);
+        ModelPackage.Save(p, original, [set], cancellationToken: TestContext.Current.CancellationToken);
 
-        var result = TestHost.Packages.Quantize(p, dst, Options(type));
+        var result = TestHost.Packages.Quantize(p, dst, Options(type), cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(dst, result.PackagePath);
         Assert.Equal(0, result.ArtifactSets);
@@ -167,14 +167,14 @@ public class PackageQuantizerTests
     {
         using var tmp = new TempDir();
         var p = tmp.File("tiny.slm");
-        ModelPackage.Save(p, Definition(), []);
+        ModelPackage.Save(p, Definition(), [], cancellationToken: TestContext.Current.CancellationToken);
         long before = new FileInfo(p).Length;
 
-        var dry = TestHost.Packages.Quantize(p, null, new PackageQuantizeOptions { Type = DataType.Q8_0, Requantizer = CpuWeightRequantizer.Instance, DryRun = true });
+        var dry = TestHost.Packages.Quantize(p, null, new PackageQuantizeOptions { Type = DataType.Q8_0, Requantizer = CpuWeightRequantizer.Instance, DryRun = true }, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(before, new FileInfo(p).Length);
         Assert.Equal(4, dry.Converted.Count());
 
-        var result = TestHost.Packages.Quantize(p, null, Options(DataType.Q8_0));
+        var result = TestHost.Packages.Quantize(p, null, Options(DataType.Q8_0), cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(p, result.PackagePath);
         Assert.False(File.Exists(p + ".quantized"));
         using var file = new PackageFile(p);
@@ -187,8 +187,8 @@ public class PackageQuantizerTests
     {
         using var tmp = new TempDir();
         var p = tmp.File("tiny.slm");
-        ModelPackage.Save(p, Definition(), []);
-        Assert.Throws<NotSupportedException>(() => TestHost.Packages.Quantize(p, null, Options(DataType.TQ1_0)));
+        ModelPackage.Save(p, Definition(), [], cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Throws<NotSupportedException>(() => TestHost.Packages.Quantize(p, null, Options(DataType.TQ1_0), cancellationToken: TestContext.Current.CancellationToken));
     }
 
     private static float[] Run(ComputeGraph g)

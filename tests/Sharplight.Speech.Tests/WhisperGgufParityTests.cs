@@ -81,7 +81,7 @@ public sealed class WhisperGgufParityTests
         using var recognizer = (ISpeechRecognizer)new EncoderDecoderSpeechRecognizerFactory().Create(model);
         using var fixture = SpeechEnvironment.Fixture("jfk.whisper.cpp.json");
         var reference = fixture.RootElement.GetProperty("ggml-tiny");
-        var result = await recognizer.TranscribeAsync(WavFile.Read(SpeechEnvironment.Jfk), new SpeechRecognitionOptions { Language = "en" });
+        var result = await recognizer.TranscribeAsync(WavFile.Read(SpeechEnvironment.Jfk), new SpeechRecognitionOptions { Language = "en" }, TestContext.Current.CancellationToken);
         var expected = reference.GetProperty("segments").EnumerateArray()
             .Select(s => (s.GetProperty("from").GetInt32(), s.GetProperty("to").GetInt32(), s.GetProperty("text").GetString()!.Trim())).ToArray();
         if (name.Contains("-Q", StringComparison.Ordinal))
@@ -107,8 +107,7 @@ public sealed class WhisperGgufParityTests
     {
         using var model = Load(Gguf(file), "vulkan");
         using var recognizer = (ISpeechRecognizer)new EncoderDecoderSpeechRecognizerFactory().Create(model);
-        var result = await recognizer.TranscribeAsync(WavFile.Read(SpeechEnvironment.Jfk),
-            new SpeechRecognitionOptions { Language = "en", Timestamps = TimestampGranularity.None });
+        var result = await recognizer.TranscribeAsync(WavFile.Read(SpeechEnvironment.Jfk), new SpeechRecognitionOptions { Language = "en", Timestamps = TimestampGranularity.None }, TestContext.Current.CancellationToken);
         Assert.Equal(Words(LargeV3Turbo), Words(result.Text));
     }
 

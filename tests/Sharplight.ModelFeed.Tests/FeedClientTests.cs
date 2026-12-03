@@ -151,8 +151,7 @@ public sealed class FeedClientTests
     {
         using var feed = new TestFeed();
         await feed.PublishAsync(await feed.StageAsync("alpha.q8", "1.0.0"), await feed.StageAsync("alpha.q8", "1.1.0", seed: 4));
-        await feed.Publisher.SetStateAsync(feed.Folder, "alpha.q8", "1.1.0",
-            state => state with { Yanked = new PackageYank { Date = feed.Time.Now, Reason = "bad output", Severity = YankSeverities.Quality } }, feed.FeedKey);
+        await feed.Publisher.SetStateAsync(feed.Folder, "alpha.q8", "1.1.0", state => state with { Yanked = new PackageYank { Date = feed.Time.Now, Reason = "bad output", Severity = YankSeverities.Quality } }, feed.FeedKey, cancellationToken: TestContext.Current.CancellationToken);
         var client = feed.Client();
         var snapshot = await client.GetSnapshotAsync(TestContext.Current.CancellationToken);
         Assert.Equal("1.0.0", snapshot.Find("alpha.q8")!.LatestVersion);

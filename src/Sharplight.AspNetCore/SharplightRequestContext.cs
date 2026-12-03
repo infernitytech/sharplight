@@ -49,6 +49,13 @@ public sealed record SharplightRequestContext
     /// </summary>
     public IReadOnlyDictionary<string, SharplightRequestDefaults>? ModelDefaults { get; init; }
 
+    /// <summary>
+    /// The speech synthesis model (a name of <see cref="Models"/> when that is set) that speaks chat answers requested with <c>"modalities": ["text", "audio"]</c>
+    /// when the request names none in <c>audio.model</c> (#1060): a per-request <see cref="SharplightServerOptions.ChatSpeechModel"/>, which it overrides. Null = the
+    /// server's option.
+    /// </summary>
+    public string? ChatSpeechModel { get; init; }
+
     /// <summary>Names of the tools a request may declare; null = any, empty = none. Other tools are refused with 400.</summary>
     public IReadOnlySet<string>? AllowedTools { get; init; }
 

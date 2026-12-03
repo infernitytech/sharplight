@@ -21,14 +21,14 @@ public class SileroVadTests
         using var detector = AudioModels.Client<IVoiceActivityDetector>(model);
         var audio = WavFile.Read(wav);
 
-        var probabilities = await detector.GetProbabilitiesAsync(audio);
+        var probabilities = await detector.GetProbabilitiesAsync(audio, TestContext.Current.CancellationToken);
         var expected = AudioModels.Floats($"silero_probs_{clip}.f32");
         Assert.Equal(expected.Length, probabilities.Length);
         float worst = probabilities.ToArray().Zip(expected, (a, b) => MathF.Abs(a - b)).Max();
         ParityReport.Write($"silero {AudioModels.Provider(gpu)} {clip}: largest probability difference {worst:E2}");
         Assert.True(worst < 1e-3f, $"largest probability difference {worst}");
 
-        var segments = await detector.DetectAsync(audio);
+        var segments = await detector.DetectAsync(audio, cancellationToken: TestContext.Current.CancellationToken);
         var reference = JsonSerializer.Deserialize<List<Dictionary<string, long>>>(File.ReadAllText(AudioModels.Reference($"silero_segments_{clip}.json")))!;
         Assert.Equal(reference.Select(r => (r["start"], r["end"])), segments.Select(s => (s.StartSample, s.EndSample)));
     }

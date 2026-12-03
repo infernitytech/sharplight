@@ -34,7 +34,7 @@ public class Raon1EffortTests
     {
         var reference = Reference();
         using var device = OpenDevice(vulkan);
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Model, Devices = [new DeviceSlot { Device = device }], ContextLength = 128, MaxBatchTokens = 16 }));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Model, Devices = [new DeviceSlot { Device = device }], ContextLength = 128, MaxBatchTokens = 16 }, cancellationToken: TestContext.Current.CancellationToken));
         Assert.NotNull(model.ReasoningEfforts);
         Assert.Equal("high", model.ReasoningEfforts.Default);
         foreach (string effort in Efforts)
@@ -66,7 +66,7 @@ public class Raon1EffortTests
     {
         var reference = Reference();
         using var device = OpenDevice(vulkan: false);
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Model, Devices = [new DeviceSlot { Device = device }], ContextLength = 128, MaxBatchTokens = 16 }));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Model, Devices = [new DeviceSlot { Device = device }], ContextLength = 128, MaxBatchTokens = 16 }, cancellationToken: TestContext.Current.CancellationToken));
         using var session = model.CreateSession();
         var generator = new Generator(session, model.Tokenizer);
         foreach (string effort in new[] { "low", "default", "none" })
@@ -90,13 +90,13 @@ public class Raon1EffortTests
         try
         {
             options.ModelPath = Model;
-            using (var source = new LlmModel(TaskModel.Load(TestHost.Loader, options)))
+            using (var source = new LlmModel(TaskModel.Load(TestHost.Loader, options, cancellationToken: TestContext.Current.CancellationToken)))
             {
-                Package.ModelPackage.Save(path, source.Definition, []);
+                Package.ModelPackage.Save(path, source.Definition, [], cancellationToken: TestContext.Current.CancellationToken);
             }
 
             options.ModelPath = path;
-            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, options));
+            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, options, cancellationToken: TestContext.Current.CancellationToken));
             Assert.Equal(["none", "low", "medium", "high", "xhigh", "max"], model.ReasoningEfforts!.Names);
             Assert.Equal("high", model.ReasoningEfforts.Default);
             var ct = TestContext.Current.CancellationToken;
@@ -115,9 +115,9 @@ public class Raon1EffortTests
     {
         Assert.SkipUnless(Directory.Exists(Model), $"{Model} not present");
         using var device = OpenDevice(vulkan: false);
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Model, Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 16 }));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Model, Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 16 }, cancellationToken: TestContext.Current.CancellationToken));
         using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 1), model.Tokenizer, new EngineOptions());
-        var e = Assert.Throws<EngineException>(() => engine.Submit(new GenerationRequest { PromptTokens = new int[] { 682, 9920 }, ReasoningEffort = "minimal" }));
+        var e = Assert.Throws<EngineException>(() => engine.Submit(new GenerationRequest { PromptTokens = new int[] { 682, 9920 }, ReasoningEffort = "minimal" }, TestContext.Current.CancellationToken));
         Assert.Equal("invalid_request", e.Code);
         Assert.Contains("xhigh", e.Message, StringComparison.Ordinal);
     }

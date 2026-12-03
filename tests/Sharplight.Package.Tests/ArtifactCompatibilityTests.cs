@@ -107,7 +107,7 @@ public class ArtifactCompatibilityTests
             Set(FakeArtifactDevice.Binary(driver: "2"), FakeArtifactDevice.BinaryKey),
             Set(FakeArtifactDevice.Binary(driver: "1", device: "uuid-other"), FakeArtifactDevice.BinaryKey),
             Set(FakeArtifactDevice.Code(provider: "cuda")),
-        ]);
+        ], cancellationToken: TestContext.Current.CancellationToken);
 
         using var device = new FakeArtifactDevice(driver: "2");
         var report = ModelPackage.CheckArtifacts(p, device, includeStore: false);
@@ -119,7 +119,7 @@ public class ArtifactCompatibilityTests
         using var older = new FakeArtifactDevice(driver: "1");
         Assert.Empty(ArtifactCompatibility.StaleModelSets([report, ModelPackage.CheckArtifacts(p, older, includeStore: false)]));
 
-        Assert.Equal(1, TestHost.Packages.RemoveArtifactSets(p, (id, _) => stale.Contains(id)));
+        Assert.Equal(1, TestHost.Packages.RemoveArtifactSets(p, (id, _) => stale.Contains(id), cancellationToken: TestContext.Current.CancellationToken));
         var after = ModelPackage.CheckArtifacts(p, device, includeStore: false);
         Assert.Equal(4, after.Sets.Count);
         Assert.DoesNotContain(after.Sets, s => s.Status == ArtifactSetStatus.Stale);
