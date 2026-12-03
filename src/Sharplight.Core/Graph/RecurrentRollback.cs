@@ -25,7 +25,7 @@ namespace Sharplight.Graph;
 /// defined by each provider (replay must reproduce the op's arithmetic bit for bit, so a provider may record what its kernel
 /// actually reads); <see cref="RecordWidth"/> only fixes its size.
 /// </summary>
-public static class RecurrentRollback
+internal static class RecurrentRollback
 {
     /// <summary>Attribute holding K, the most rows of one tentative run (and of one replay).</summary>
     public const string RowsAttribute = "rollback_rows";

@@ -8,7 +8,7 @@ namespace Sharplight.Shaders.Lowering;
 /// Lowerings for detection ops: NonMaxSuppression, RoiAlign and max-pooling argmax indices (kernels in detection.slang), and NonZero
 /// (nonzero.slang), whose data-dependent counts NonMaxSuppression usually consumes.
 /// </summary>
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     private static string[] DetectionOpNames => ["NonMaxSuppression", "RoiAlign", "PoolArgMax", "NonZero"];
     private static readonly HashSet<string> s_detectionOps = [.. DetectionOpNames];

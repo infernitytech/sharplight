@@ -14,7 +14,7 @@ namespace Sharplight.Vulkan;
 /// decode). Per-step values (n_past) live in a small host-visible runtime buffer, so the decode
 /// command buffer is recorded once and re-submitted for every token.
 /// </summary>
-public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegment, IDeviceForwardingSegment
+internal sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegment, IDeviceForwardingSegment, IProfiledSegment
 {
     private readonly VulkanDevice _dev;
     private readonly KernelProgram _program;
@@ -170,6 +170,9 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
 
     /// <summary>Accumulated GPU time per launch kind (key: "&lt;op&gt; [shape] &lt;entry&gt; T=&lt;tokens&gt;").</summary>
     public Dictionary<string, (double Ms, int Count, double MinMs)> ProfileData { get; } = [];
+
+    /// <inheritdoc />
+    IReadOnlyDictionary<string, (double Ms, int Count, double MinMs)> IProfiledSegment.ProfileData => ProfileData;
     /// <summary>Clears <see cref="ProfileData"/>.</summary>
     public void ResetProfile() => ProfileData.Clear();
 
@@ -1835,7 +1838,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
     }
 
     /// <summary>Launch order with the barriers <see cref="Execute(RunParameters)"/> places (for diagnostics).</summary>
-    public List<(string Name, bool BarrierBefore)> Schedule(long tokens = 1)
+    public IReadOnlyList<(string Name, bool BarrierBefore)> Schedule(long tokens = 1)
     {
         var bindings = new Bindings(_program.Symbols.ToDictionary(s => s, _ => tokens));
         return [.. HazardTracker.Order(_program.Launches, bindings, DiagnosticSwitches.ReorderLaunches).Select(o => (o.Launch.Name, o.BarrierBefore))];

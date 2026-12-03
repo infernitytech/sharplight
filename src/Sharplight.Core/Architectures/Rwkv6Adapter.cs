@@ -24,7 +24,7 @@ namespace Sharplight.Architectures;
 /// <c>key.weight</c> / <c>value.weight</c> with [Hkv·N, C] rows (each key/value head serves H / Hkv consecutive heads), and <c>mlp.{gate,up,down}.weight</c> instead of the channel-mix.
 /// Per-layer states: the last time-mix input and, with the channel-mix, its last input (token shift) and the [H, N, N] wkv state.
 /// </remarks>
-public sealed class Rwkv6Adapter : IModelAdapter
+internal sealed class Rwkv6Adapter : IModelAdapter
 {
     private const float GroupNormEps = 64e-5f;
     private static readonly string[] s_mixes = ["w", "k", "v", "r", "g"];

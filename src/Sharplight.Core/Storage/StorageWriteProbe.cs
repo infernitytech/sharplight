@@ -1,7 +1,7 @@
 namespace Sharplight.Storage;
 
 /// <summary>Checks that a directory can hold files before a <see cref="StorageLayout"/> uses it.</summary>
-public static class StorageWriteProbe
+internal static class StorageWriteProbe
 {
     /// <summary>True when <paramref name="directory"/> can be created and a file can be written into it. Creates the directory.</summary>
     /// <param name="directory">The directory.</param>

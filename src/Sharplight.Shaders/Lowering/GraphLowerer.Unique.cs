@@ -4,7 +4,7 @@ using Sharplight.Tensors;
 namespace Sharplight.Shaders.Lowering;
 
 // Unique over the flattened input or the outermost slices, with its data-dependent number of values.
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// Unique (see <c>StandardOps.Unique</c>) in two launches with one thread per input element. The first marks the elements whose

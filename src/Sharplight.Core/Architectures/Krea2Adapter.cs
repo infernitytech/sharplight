@@ -21,7 +21,7 @@ namespace Sharplight.Architectures;
 /// <c>krea2.classifier_free_guidance</c>. Transformer-only files get the text encoder and the VAE as auxiliary sources
 /// (<see cref="Krea2CompanionAdapter"/>).
 /// </remarks>
-public sealed class Krea2Adapter : IModelAdapter
+internal sealed class Krea2Adapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "krea2";

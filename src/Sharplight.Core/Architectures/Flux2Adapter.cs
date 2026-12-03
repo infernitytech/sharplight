@@ -22,7 +22,7 @@ namespace Sharplight.Architectures;
 /// <c>flux2.classifier_free_guidance</c>. Transformer-only files get the text encoder and the VAE as auxiliary sources
 /// (<see cref="Flux2CompanionAdapter"/>).
 /// </remarks>
-public sealed class Flux2Adapter : IModelAdapter
+internal sealed class Flux2Adapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "flux2";

@@ -2,7 +2,7 @@ using Sharplight.Graph;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// Rollback form of a recurrent op (<see cref="RecurrentRollback"/>): the commits table and record state the kernel binds

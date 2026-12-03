@@ -5,7 +5,7 @@ namespace Sharplight.Graph.Optimization;
 /// state effects and data-dependent symbols, computing bit-identical values on the reference (CPU) backend.
 /// </summary>
 /// <remarks>Implementations must be stateless or thread-safe: one pass instance may run on several graphs concurrently.</remarks>
-public interface IGraphPass
+internal interface IGraphPass
 {
     /// <summary>Short, stable name used in statistics and logs (for example <c>dead-nodes</c>).</summary>
     public string Name { get; }

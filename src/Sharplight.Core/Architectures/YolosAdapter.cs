@@ -19,7 +19,7 @@ namespace Sharplight.Architectures;
 /// <c>position_embedding.weight</c> [1 + grid² + T, d] (already at the input's grid), optional <c>mid_position_embedding.weight</c> [layers - 1, 1 + grid² + T, d], the layers of
 /// <see cref="TowerBlocks.Layers"/> (<c>layers.{i}.</c>), <c>output_norm</c>, <c>class_head.{0,1,2}</c> and <c>box_head.{0,1,2}</c>.
 /// </remarks>
-public sealed class YolosAdapter : IModelAdapter
+internal sealed class YolosAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "yolos";

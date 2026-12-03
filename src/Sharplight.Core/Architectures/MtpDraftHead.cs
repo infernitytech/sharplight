@@ -24,7 +24,7 @@ namespace Sharplight.Architectures;
 /// feed these heads the normed states).
 /// </para>
 /// </remarks>
-public static class MtpDraftHead
+internal static class MtpDraftHead
 {
     private const string FirstModule = "mtp.layers.0.";
     private static readonly string[] s_moduleWeights = ["fc.weight", "embedding_norm.weight", "hidden_norm.weight", "output_norm.weight"];

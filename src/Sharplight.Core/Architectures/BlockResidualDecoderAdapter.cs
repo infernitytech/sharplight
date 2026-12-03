@@ -43,7 +43,7 @@ namespace Sharplight.Architectures;
 /// <c>attention_residuals.{block_size,normalized_values,score_scale}</c>, <c>loop.*</c>, <c>logits.*</c>, <c>mlp.*</c>, <c>moe.*</c> and the
 /// attention keys of <see cref="GatedSinkAttention"/>.
 /// </remarks>
-public sealed class BlockResidualDecoderAdapter : IModelAdapter
+internal sealed class BlockResidualDecoderAdapter : IModelAdapter
 {
     /// <inheritdoc/>
     public string Name => "Block-residual decoder (attention residuals, gated sink attention, looped core)";

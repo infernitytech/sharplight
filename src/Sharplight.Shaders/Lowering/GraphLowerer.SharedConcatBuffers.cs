@@ -2,7 +2,7 @@ using Sharplight.Graph;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// Concatenation outputs that reuse an earlier concatenation's buffer (<see cref="PlanSharedConcatBuffers"/>) → (that concatenation's

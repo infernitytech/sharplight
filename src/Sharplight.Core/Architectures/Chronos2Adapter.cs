@@ -20,7 +20,7 @@ namespace Sharplight.Architectures;
 /// <c>layers.{i}.{time,group}_attention.{q,k,v,o}.weight</c>, <c>layers.{i}.mlp_norm.weight</c>, <c>layers.{i}.mlp.{up,down}.weight</c>, and
 /// <c>output_norm.weight</c>.
 /// </remarks>
-public sealed class Chronos2Adapter : IModelAdapter
+internal sealed class Chronos2Adapter : IModelAdapter
 {
     /// <inheritdoc/>
     public string Name => "Chronos-2 forecaster";

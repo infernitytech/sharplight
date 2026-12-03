@@ -8,7 +8,7 @@ namespace Sharplight.Shaders.Lowering;
 
 /// <summary>Lowerings for general-network ops: Conv, Pool, Reduce, BatchMatMul, Pad, Resize and row ops
 /// (Softmax, LayerNorm, ReduceSum/Max, ArgMax).</summary>
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     // A property (not a field) so it can be used from field initializers in other parts regardless of static init order.
     private static string[] SpatialOpNames => ["Conv", "Pool", "Reduce", "BatchMatMul", "Pad", "Resize", "Softmax", "LayerNorm", "ReduceSum", "ReduceMax", "ArgMax"];

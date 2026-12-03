@@ -3,7 +3,7 @@ using Sharplight.Runtime;
 namespace Sharplight.Shaders.Lowering;
 
 /// <summary>Which of the shared buffers of a streamed-weight memory each weight of a streamed compilation takes.</summary>
-public static class StreamedWeightRanks
+internal static class StreamedWeightRanks
 {
     /// <summary>
     /// The weight buffers of <paramref name="program"/> with their rank by size (largest first) and the bytes the shared buffer of that rank

@@ -22,7 +22,7 @@ namespace Sharplight.Architectures;
 /// <c>mask_head.scale.{s}.{k}</c>, <c>mask_head.out</c>, <c>mask_lateral</c>, <c>mask_out.base</c>, <c>mask_out.proj</c> (convolutions with folded norms, the last with
 /// a plain bias); <c>decoder_norm</c>, <c>mask_query.{0,1,2}</c>, <c>decoder.order_head.{i}</c>, <c>decoder.global_pointer</c>.
 /// </remarks>
-public sealed class PpDocLayoutAdapter : IModelAdapter
+internal sealed class PpDocLayoutAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "pp_doclayout_v3";

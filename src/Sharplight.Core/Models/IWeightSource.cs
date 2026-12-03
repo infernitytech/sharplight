@@ -54,7 +54,7 @@ public interface IWeightSource
     /// <param name="offset">Offset of the first stored byte in the file.</param>
     /// <param name="encoding">Decodes the stored blocks to the weight's data type.</param>
     /// <returns><see langword="true"/> when the data is such a range.</returns>
-    public bool TryGetEncodedFileRange(out string path, out long offset, out IStoredBlockEncoding? encoding)
+    internal bool TryGetEncodedFileRange(out string path, out long offset, out IStoredBlockEncoding? encoding)
     {
         path = "";
         offset = 0;
