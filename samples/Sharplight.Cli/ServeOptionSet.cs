@@ -104,6 +104,13 @@ internal sealed class ServeOptionSet
         Description = "Compute every prompt in full instead of reusing the cached KV of earlier prompts with the same prefix.",
     };
     private readonly Option<int?> _minStepTokens = OptionFactory.OptionalInteger("--min-step-tokens", "Smallest token budget of a step while few sequences run (default 768: a wave of prompts is prefilled in smaller steps and streams sooner; 0: every step uses the whole budget).", minimum: 0, helpName: "tokens");
+    private readonly Option<double?> _maxItl = new("--max-itl-ms")
+    {
+        Description = "Latency-bounded steps (default off): while some sequence decodes, a step carries no more rows than the engine's measured step "
+            + "prices fit into this many milliseconds, so arriving prompts stall the running streams less (lower ITL p99) and wait longer for "
+            + "their first token. For chat streaming; set it above the decode-only step time of the expected load.",
+        HelpName = "ms",
+    };
     private readonly Option<string?> _kvAdmission = new("--kv-admission")
     {
         Description = "When the paged KV cache runs short: queue (default: a request waits until its prompt and some room to grow fit) or "
@@ -200,6 +207,7 @@ internal sealed class ServeOptionSet
         command.Options.Add(_prefillChunk);
         command.Options.Add(_stepTokens);
         command.Options.Add(_minStepTokens);
+        command.Options.Add(_maxItl);
         command.Options.Add(_kvAdmission);
         command.Options.Add(_kvTokens);
         command.Options.Add(_allowCacheSalt);
@@ -264,6 +272,7 @@ internal sealed class ServeOptionSet
             parseResult.GetValue(_prefillChunk),
             parseResult.GetValue(_stepTokens),
             parseResult.GetValue(_minStepTokens),
+            parseResult.GetValue(_maxItl),
             ParseKvAdmission(parseResult.GetValue(_kvAdmission)),
             parseResult.GetValue(_kvTokens),
             parseResult.GetValue(_draftTokens),

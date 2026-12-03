@@ -85,6 +85,17 @@ public sealed class EngineOptions
     /// </summary>
     internal bool PricedStepShapes { get; set; } = true;
     /// <summary>
+    /// Latency-bounded steps (null, the default: off): while some sequence decodes, a step carries no more rows than the step prices
+    /// measured on this engine predict to run within this time, so prompts that arrive while others stream are prefilled in steps that
+    /// keep the streams' inter-token latency near the target instead of riding one long step (benchmarks.md §349). Bounds the budget
+    /// that the other step settings give (<see cref="BatchTokensPerSequence"/>, <see cref="StepFloor"/>, <see cref="MaxBatchTokens"/>);
+    /// a step always carries its decode rows and a few prompt rows, so set it above the decode-only step time of the expected load.
+    /// Steps of an idle engine's prompt wave (no sequence decodes) are not bounded, and neither are the first steps before prices exist.
+    /// The price is the time to first token of prompts that arrive while others decode: chat streaming trades it for a bounded ITL tail,
+    /// batch throughput keeps it off.
+    /// </summary>
+    public TimeSpan? MaxInterTokenLatency { get; set; }
+    /// <summary>
     /// Paged KV cache: what happens when the pool runs short of blocks. <see cref="KvAdmissionPolicy.Queue"/> (default) admits a request only
     /// with room for its prompt and some growth, so new requests wait while the pool is full; <see cref="KvAdmissionPolicy.Preempt"/> admits on
     /// the prompt alone and preempts the newest running sequences (recomputing them later) when the running ones need blocks. The
