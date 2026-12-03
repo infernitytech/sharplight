@@ -108,6 +108,43 @@ internal sealed class FootprintEstimator(ModelLoader loader) : IDisposable
         }
     }
 
+    /// <summary>
+    /// The KV cache type a load of <paramref name="request"/> builds: the explicit type of its settings, or for Auto the type of the model's
+    /// KV cache states (the checkpoint's declared FP8 cache, #1023, else the engine's default); <see cref="LoadSettings.DefaultKvCacheType"/>
+    /// for models without KV caches.
+    /// </summary>
+    /// <param name="request">Model and settings.</param>
+    /// <param name="cancellationToken">Cancels reading the model.</param>
+    public string KvCacheType(ModelLoadRequest request, CancellationToken cancellationToken)
+    {
+        if (!request.Settings.IsAutoKvCache)
+        {
+            return request.Settings.ConcreteKvCacheType();
+        }
+
+        lock (_lock)
+        {
+            return BuiltKvCacheType(Get(request, cancellationToken).Definition) ?? LoadSettings.DefaultKvCacheType;
+        }
+    }
+
+    /// <summary>The element type of most KV cache states of <paramref name="definition"/>'s decode graph, or null when it has none.</summary>
+    /// <param name="definition">A language model's definition.</param>
+    internal static string? BuiltKvCacheType(ModelDefinition definition)
+    {
+        if (!definition.Graphs.TryGetValue(WellKnown.DecodeGraph, out var graph))
+        {
+            return null;
+        }
+
+        // KV caches have a symbolic leading (sequence) dimension, the engine's multi-sequence rule; recurrent states are static.
+        return graph.States.Select(value => value.State!).Where(state => state.Shape.Rank > 0 && state.Shape[0].IsSymbolic)
+            .GroupBy(state => state.Type.Name, StringComparer.Ordinal)
+            .OrderByDescending(group => group.Count())
+            .Select(group => group.Key)
+            .FirstOrDefault();
+    }
+
     /// <summary>The weight formats of the model that load options depend on: block-scaled FP8 and NVFP4 matrices.</summary>
     /// <param name="request">Model and settings.</param>
     /// <param name="cancellationToken">Cancels reading the model.</param>
@@ -177,7 +214,7 @@ internal sealed class FootprintEstimator(ModelLoader loader) : IDisposable
         Devices = [],
         ContextLength = Math.Max(256, settings.ContextLength),
         MaxBatchTokens = Math.Max(16, settings.BatchTokens),
-        KvCacheType = DataType.Get(settings.KvCacheType),
+        KvCacheType = settings.EngineKvCacheType,
         MatrixPrecision = settings.MatrixPrecision,
         Adapter = { PackageGraphs = settings.PackageGraphs },
     };

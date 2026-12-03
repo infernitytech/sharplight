@@ -86,6 +86,15 @@ internal interface IModelRuntime : IDisposable
     /// <param name="cancellationToken">Cancels reading the model.</param>
     public Task<ModelWeightFormats> DescribeWeightFormatsAsync(ModelLoadRequest request, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The KV cache type loading <paramref name="request"/> builds, read from its definition without loading it: the settings' explicit type,
+    /// or for <see cref="LoadSettings.AutoKvCacheType"/> the model's own (<c>f8e4m3_b32</c> for a checkpoint that declares an FP8 KV cache, else
+    /// <c>f16</c>). Fit estimates and suggestions size Auto loads with it.
+    /// </summary>
+    /// <param name="request">The model and settings.</param>
+    /// <param name="cancellationToken">Cancels reading the model.</param>
+    public Task<string> ResolveKvCacheTypeAsync(ModelLoadRequest request, CancellationToken cancellationToken);
+
     /// <summary>Free and total memory of every physical device (GPUs first, then the CPU's system memory), opening devices as needed.</summary>
     /// <param name="disabledFeatures">Device features not to use, for devices opened by this call.</param>
     /// <param name="cancellationToken">Cancels the query.</param>
