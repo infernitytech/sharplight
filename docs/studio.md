@@ -97,9 +97,14 @@ is chosen when it loads).
 - **Read aloud.** With a text-to-speech model resident, every answer has a speaker button, and *Read answers aloud* reads each
   answer by itself while it is generated: the streamed text is cut into sentences (`SpeakableSentences`, never inside a code block) and
   each one is synthesized and queued to one playback as soon as it is complete, so speech starts after the first sentence (a failed
-  answer stops it). A chat model that speaks in its own voice (`ModelCapabilities.SpeechOutput`: it serves `ISpeechSynthesizer`, MiniCPM-o
-  with its TTS companions, #1058) reads its answers itself, even without a text-to-speech model; the chosen model reads when that voice is
-  not available. Markdown is not spoken (code blocks, link addresses, table and list markup are dropped). The audio is
+  answer stops it). A chat model that speaks in its own voice (`ModelCapabilities.SpeechOutput`: its `ModelService.Options.SpeechOutput`,
+  MiniCPM-o with the `tts/` and `token2wav-gguf/` companions beside its GGUF, #1058) speaks its answers itself, even without a text-to-speech
+  model (*Read answers aloud* is then enabled too). Such a voice speaks only the answer it generates, from the answer's hidden states and with its
+  own spoken prompt, so it can't read finished text sentence by sentence. Read-aloud therefore sends a `ChatVoice` with the chat request
+  (`ChatInput.Voice` → `ChatRequest.Speech`, #1180) and plays the model's audio, which arrives after the text. The voice holds the model's
+  lease until the audio has played or was stopped. The model's default voice is used (the voice picker belongs to the text-to-speech model).
+  When the model declines (no companions, or its speech models fail to start), the chosen text-to-speech model reads the sentences. The speaker
+  button on an older answer always uses the text-to-speech model. Markdown is not spoken (code blocks, link addresses, table and list markup are dropped). The audio is
   played while it is generated (the streaming synthesis call, so the first words start before the whole answer is synthesized);
   clicking the button again, or turning the setting off, stops it. A new answer replaces one still being read. When the model
   offers voices (Kokoro voices, the Qwen3-TTS speakers), the *Voice* choice below the model picker selects one (remembered in the
@@ -462,10 +467,10 @@ the engine gains a kind, its card opens a page of its own, built from the shared
     dataflow drawing that pans, zooms and finds nodes, colored by op category; selecting a node shows its attributes, its inputs
     (type, shape, producer or weight), its outputs and its consumers. The **IR** view is the `--dump-graph` text with search,
     go-to-producer and consumers. The **nodes** view is a filterable table (`op:` filters by op). All three share the selection.
-  - *Weights*: name, type, shape, bits per element, size and offset, sortable and filterable, with totals per type.
+  - *Weights*: name, type, shape, bits per element and size, sortable and filterable, with totals per type.
   - *Artifacts*: the precompilation stages per provider (portable code per device profile, device code per device and driver),
     and every precompiled set with what it was built for (code target, features, limits, device name and identity, driver, kernel
-    ABI), its entries (key, content hash, size, offset) and where it sits in the file. *Check on this machine* (#686) opens each
+    ABI), its entries (key, content hash, size) and where its section sits in the file. *Check on this machine* (#686) opens each
     device of this machine that keeps precompiled code (the GPU providers) for a moment and compares the stored sets with it
     (`ArtifactCompatibility.Check`, nothing compiled): per device how many sets it uses and whether a load would compile kernels or
     device code (each target's outlook in the row's tooltip), per set *Used by …*, *Stale on …* (a warning badge; the selected set
@@ -476,7 +481,9 @@ the engine gains a kind, its card opens a page of its own, built from the shared
     and checks it once more. Precompile again to replace what was pruned.
   - *Metadata*: the definition's properties and metadata, filterable, with the full value of the selected entry.
   - *Sections*: the whole file in offset order (header, every section, the section table and unused gaps). Sections of a kind
-    this version does not know are listed raw with their size and offset; the other sections still open.
+    this version does not know are listed raw with their size and offset; the other sections still open. Studio reads the header and
+    section table itself (`Services/Inspection/PackageLayout.cs`, format in docs/model-format.md); the engine's `PackageInfo` has no
+    file offsets (#1131).
 
   Lists and the graph drawing are virtualized, so a graph with 100,000 nodes stays responsive.
 
@@ -929,7 +936,9 @@ text, confidence, character range) and an *Aggregation* choice (None, Simple, Fi
 recognizes a `gliner_config.json` folder or a package with the `extract_entities` graph; the verified catalog has gliner small / medium / large / multi v2.1)
 shows an *Entity types* box (any words, comma or line separated; "person, organization, location, date" at first) and the *Threshold*, *Nested entities*
 and *Several types per span* parameters, and highlights the entities like token classification (a nested entity inside another one is listed, not
-highlighted). Results are kept in the run history (with the entity types), copy to the clipboard and export as JSON.
+highlighted). A GLiNER bi-encoder (`IEntityExtractor.PrecomputesEntityTypes`, #1169) gets the hint "Bi-encoder: the entity types are encoded
+once ..." under the input: its client keeps the types' embeddings, so further runs with the same types only read the text. The page learns it from a
+lease of the loaded model (a sleeping model is not loaded for it; its first run tells). Results are kept in the run history (with the entity types), copy to the clipboard and export as JSON.
 
 **Time series** (forecasting, `time-series`, `ITimeSeriesForecaster`; Chronos, Chronos-Bolt, TimesFM and Moirai). The input is a CSV, TSV or semicolon-separated file (choose, or drop it on the page). Its numeric
 columns are the series (empty or non-numeric cells are missing values); a leading column of dates is the time axis. *Column* picks the series to forecast (the first numeric column

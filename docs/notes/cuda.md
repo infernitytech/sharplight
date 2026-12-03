@@ -23,7 +23,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   fitted on 82 SMs only, 188 SMs: #903); there it moves narrow long-K products from 64-row tiles to 128-row stream-K tiles (`bench/results/s898/fp8model.py <sms>`).
 - CUDA FP4 prompt GEMM (`gemm_fp4_native.cu`, #1106, benchmarks §338): above 64 rows `F4_TMA` (persistent blocks, one copy warp, full / empty
   mbarriers per stage, `SHARPLIGHT_NATIVE_FP4_TMA=0` for `cp.async`), bit-identical. Tensor maps take an optional sixth field `0` for unswizzled
-  boxes (`CudaTensorMapSpec.Swizzled`). Copy rules measured on the RTX 5090 (`bench/results/s1106/micro/`): TMA box rows of 16 / 32 / 80 bytes copy at
+  boxes, `64` for the 64-byte swizzle (`CudaTensorMapSpec.Swizzle`). #1125 (§348): four stages of 128 values of K over the planar FP4 activation
+  layout (groups of 128 rows: K-contiguous codes, a 1 KB scale block per 128 values, row scales; `quantize_fp4.cu` writes it, every FP4 form reads
+  it) and 96-byte weight boxes over the unchanged blocks (112-byte rows copy at 5.5 TB/s: partial sectors). **Any tensor-copy ring of three or more
+  stages needs `fence.proxy.async.shared::cta` before the consumers' empty-barrier arrive** (without it stale K steps were read now and then;
+  check a pipeline change with repeated runs at 4,096 rows, `bench/results/s1125/harness`). The RTX PRO 6000 Max-Q hits its 300 W cap in these
+  GEMMs (SM clock 2.2 → 1.33 GHz): compare kernels there by cold "best" and sustained both, and prefer the 5090 for issue-rate questions. Copy rules measured on the RTX 5090 (`bench/results/s1106/micro/`): TMA box rows of 16 / 32 / 80 bytes copy at
   1.8 / 3.7 / 4.2 TB/s against 7.3 for 64-, 128- or 160-byte rows on 32-byte boundaries (keep boxes record-wide, never a separate 16-byte
   scale box); `cp.async` of one 16-byte half of each 32-byte sector moves 1.9 TB/s of useful bytes against 7.0 for whole sectors. Without
   performance counters (none on the agent machines), split a kernel's time with ablations: loads only (no MMA), MMA only (stale stages, no
@@ -125,7 +130,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
 
 - CUDA K-quant decode at 5-8 rows runs the skinny GEMM (`gemm_sk`), not the int-dot matvec (`IntDotMaxRows` 4 via
   `KQuantSkinnyFromFiveRows`, #209, benchmarks §148; `SHARPLIGHT_CUDA_KQ_SKINNY=0|1` forces; since #217 the matvec ties it there on Blackwell, §218.3),
-  except on Ada (`native_gemm_int8_preferred`), where the matvec keeps all 8 rows (GPU time -23 to -29 % on 27-31B, #446, §218.4). Since #599 (§276)
+  except on Ada (`native_gemm_int8_preferred`), where the matvec beats the skinny GEMM (GPU time -23 to -29 % on 27-31B, #446, §218.4) and so keeps all 8 rows
+  unless `gemm_kq_native` takes 5-8 (#601, §276.2: it beats the matvec by 5-15 %). Since #599 (§276)
   `gemm_kq_native` takes those 5-8 rows from the skinny GEMM (`NativeKQuantSkinnyRange`: single matmuls as their own launch, gate / up as the dual
   form from 5 to 64 rows; q / k / v stay separate launches below 9 rows); `SHARPLIGHT_NATIVE_KQ_MIN_ROWS=9` restores the skinny GEMM; also the winner on 188 SMs (#600, §276.1: no SM-count gate). Vulkan keeps the matvec to 8
   rows: tight per-output test bounds there need `Rnd.ExactInt8` activations (random ones: an RMS bound; #620, §276). Its dual gate / up form takes the K split of one member's own launch (not of

@@ -91,8 +91,15 @@ After every API request (also failed ones) each observer gets a `SharplightUsage
 context, input / cached input / output tokens (streaming and non-streaming; embeddings and rerank count their input tokens), the input / output
 audio seconds of speech requests (`InputAudioSeconds` / `OutputAudioSeconds`, #1038: the uploaded recording of transcriptions, translations and a posted
 conversation, the speech of `/v1/audio/speech` and of spoken chat answers, the reply of a conversation; a live transcription or conversation WebSocket counts
-the client's audio and the model's reply and reports them when the socket ends; speech requests report no tokens), whether it streamed, the HTTP status
+the client's audio and the model's reply and reports them when the socket ends; speech requests report no tokens), the part of that audio a live session
+already reported to an audio quota while it ran (`MeteredAudioSeconds`, see below), whether it streamed, the HTTP status
 (an accepted WebSocket reports 200, not the HTTP/1.1 upgrade's 101), the duration and the time to the first streamed token.
+
+**Audio quotas of live sessions (#1177).** A live transcription or conversation WebSocket only reports its usage when it ends, so an
+`IRequestAdmission` that enforces an audio quota attaches an `ILiveAudioBudget` to the request (`http.SetSharplightAudioBudget(budget)`).
+The session then calls `budget.TryConsume(audio)` with its input plus output audio every `AudioApiOptions.LiveAudioReportInterval`
+(default 1 s); when it returns `false` the session sends an `error` event (`rate_limit_error`, code `quota_exceeded`) and closes with 1008.
+`SharplightUsage.MeteredAudioSeconds` is what was reported this way, so an observer that adds audio to the same quota adds only the rest.
 
 The same data feeds `System.Diagnostics.Metrics` instruments on the meter `Sharplight.AspNetCore` (collect them with OpenTelemetry's
 `AddMeter("Sharplight.AspNetCore")` or `dotnet-counters`):

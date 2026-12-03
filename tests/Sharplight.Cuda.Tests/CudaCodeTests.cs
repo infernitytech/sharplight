@@ -54,19 +54,20 @@ public sealed class CudaCodeTests
         Assert.Equal([4096UL, 540672UL], maps[1].Strides);
         Assert.Equal([128U, 64U, 1U], maps[1].Box);
         Assert.Throws<FormatException>(() => CudaTensorMapSpec.ParseList("0 2 4096 4224 128,128"));
-        Assert.True(maps[0].Swizzled);
+        Assert.Equal(128, maps[0].Swizzle);
     }
 
-    /// <summary>An optional sixth field picks unswizzled boxes (0) or the default 128-byte swizzle (128); anything else is malformed.</summary>
+    /// <summary>An optional sixth field picks unswizzled boxes (0), the 64-byte swizzle (64) or the default 128-byte one (128); anything else is malformed.</summary>
     [Fact]
     public void TensorMapHeaderParsesSwizzle()
     {
-        var maps = CudaTensorMapSpec.ParseList("0 2 5152,2048 5152 160,128 0;1 2 2304,4096 2304 160,128 128");
+        var maps = CudaTensorMapSpec.ParseList("0 2 5152,2048 5152 160,128 0;1 2 2304,4096 2304 160,128 128;2 3 2048,128,17 2048,295424 64,128,1 64");
 
-        Assert.False(maps[0].Swizzled);
+        Assert.Equal(0, maps[0].Swizzle);
         Assert.Equal([160U, 128U], maps[0].Box);
-        Assert.True(maps[1].Swizzled);
-        Assert.Throws<FormatException>(() => CudaTensorMapSpec.ParseList("0 2 5152,2048 5152 160,128 64"));
+        Assert.Equal(128, maps[1].Swizzle);
+        Assert.Equal(64, maps[2].Swizzle);
+        Assert.Throws<FormatException>(() => CudaTensorMapSpec.ParseList("0 2 5152,2048 5152 160,128 32"));
     }
 
     [Fact]

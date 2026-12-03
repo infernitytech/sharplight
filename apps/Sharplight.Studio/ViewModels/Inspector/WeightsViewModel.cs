@@ -15,7 +15,7 @@ internal sealed partial class WeightsViewModel : ObservableObject
     /// <param name="dataBytes">Length of the weight data section.</param>
     public WeightsViewModel(IReadOnlyList<PackageWeightInfo> weights, long dataBytes)
     {
-        _all = [.. weights.Select(WeightRow.From).OrderBy(w => w.Offset)];
+        _all = [.. weights.Select(WeightRow.From).OrderBy(w => w.Name, StringComparer.Ordinal)];
         long total = _all.Sum(w => w.Bytes);
         double denominator = Math.Max(1, total);
         TypeTotals = [.. _all.GroupBy(w => w.Type)
@@ -51,7 +51,7 @@ internal sealed partial class WeightsViewModel : ObservableObject
 
     /// <summary>The sort column.</summary>
     [ObservableProperty]
-    public partial WeightColumn SortColumn { get; private set; } = WeightColumn.Offset;
+    public partial WeightColumn SortColumn { get; private set; } = WeightColumn.Name;
 
     /// <summary>Largest (or last) first.</summary>
     [ObservableProperty]
@@ -72,9 +72,6 @@ internal sealed partial class WeightsViewModel : ObservableObject
     /// <summary>Header of the size column.</summary>
     public string SizeHeader => Header(WeightColumn.Size, "Size");
 
-    /// <summary>Header of the offset column.</summary>
-    public string OffsetHeader => Header(WeightColumn.Offset, "Offset");
-
     /// <summary>Sorts by a column; sorting by the same column again reverses the order.</summary>
     [RelayCommand]
     public void SortBy(string column)
@@ -92,7 +89,6 @@ internal sealed partial class WeightsViewModel : ObservableObject
         OnPropertyChanged(nameof(ShapeHeader));
         OnPropertyChanged(nameof(BitsHeader));
         OnPropertyChanged(nameof(SizeHeader));
-        OnPropertyChanged(nameof(OffsetHeader));
     }
 
     partial void OnFilterChanged(string? value) => Refresh();
@@ -102,12 +98,11 @@ internal sealed partial class WeightsViewModel : ObservableObject
         var shown = TextFilter.Apply(_all, Filter);
         IEnumerable<WeightRow> ordered = SortColumn switch
         {
-            WeightColumn.Name => shown.OrderBy(w => w.Name, StringComparer.Ordinal),
-            WeightColumn.Type => shown.OrderBy(w => w.Type, StringComparer.Ordinal).ThenBy(w => w.Offset),
-            WeightColumn.Shape => shown.OrderBy(w => w.Elements).ThenBy(w => w.Offset),
-            WeightColumn.Bits => shown.OrderBy(w => w.BitsPerElement).ThenBy(w => w.Offset),
-            WeightColumn.Size => shown.OrderBy(w => w.Bytes).ThenBy(w => w.Offset),
-            _ => shown.OrderBy(w => w.Offset),
+            WeightColumn.Type => shown.OrderBy(w => w.Type, StringComparer.Ordinal).ThenBy(w => w.Name, StringComparer.Ordinal),
+            WeightColumn.Shape => shown.OrderBy(w => w.Elements).ThenBy(w => w.Name, StringComparer.Ordinal),
+            WeightColumn.Bits => shown.OrderBy(w => w.BitsPerElement).ThenBy(w => w.Name, StringComparer.Ordinal),
+            WeightColumn.Size => shown.OrderBy(w => w.Bytes).ThenBy(w => w.Name, StringComparer.Ordinal),
+            _ => shown.OrderBy(w => w.Name, StringComparer.Ordinal),
         };
         if (SortDescending)
         {

@@ -35,6 +35,12 @@ public interface ISpanScorer : ITaskClient
     public int MaxOptions { get; }
 
     /// <summary>
+    /// The prompt format of the model's typed decisions (<see cref="SpanScorerDecisions.DecideAsync"/>), from its span head type; <see langword="null"/>
+    /// when the head type has no known format.
+    /// </summary>
+    public DecisionPromptFormat? DecisionFormat { get; }
+
+    /// <summary>
     /// Scores the options of a prompt in one forward pass. The segments are tokenized one by one (BOS first when the tokenizer adds one) and
     /// the question and option segments become spans; an option belongs to the last question before it, or to the first question after it
     /// when it comes before any question (a prompt that lists the options before the question, such as Decision 2.0's).

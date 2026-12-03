@@ -422,6 +422,8 @@ the draft-head-else-n-gram fallback). `Sampler` stays public (`Sharplight.Import
   static classes, `ModelPackage.Strip` / `Compact` static; long synchronous operations without `CancellationToken`, reporting through
   `Action<string> Log`; `PackagePrecompiler.PrecompileAsync` has four overloads; results `*Result` vs `PackagePrecompileReport`.
 - `ModelPackageReader.Open` only inspects (`PackageInfo` with raw layout offsets) → `PackageInspector` / `ModelPackage.Inspect`.
+  Done: `ModelPackage.Inspect` (#1094); the raw layout (section table, header, section / weight / attachment / entry offsets,
+  `ModelPackage.SectionKinds`) is internal, Studio and `sharplight-convert info` read the section table themselves (#1131).
 - Version 1 kernel sets (KSET): `ArtifactDescriptorKeys.LegacyKernelSetKind`, `ArtifactSetInfo.IsLegacy`, `ArtifactTiers.Mixed`,
   `PackageSectionKind.KernelSet`, `IComputeDevice.CompilationTarget` exist only to read old recompilable kernels → skip KSET sections
   as unknown, drop on rewrite (weights, graphs and metadata of old packages stay readable; model-format.md's promise is updated).

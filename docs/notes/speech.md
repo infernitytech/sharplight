@@ -82,6 +82,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   (`audio.model` → `SharplightRequestContext.ChatSpeechModel` (per request, #1060) → `ChatSpeechModel` → default; `SharplightEndpointOptions.Audio` off → 400; lookup shared with `/v1/audio/speech` via `AudioApi.AcquireSynthesizerAsync`); streamed, `InterleaveAsync` merges
   chat events and per-sentence PCM chunks (`SpeakableSentences`, Core) and holds the finish event until the speech is done. Tests: Serving.Tests
   `ChatAudioOutputTests` (`FakeSpeechSynthesizer`, `ApiHost.Create(services:)`), Core.Tests `SpeakableSentencesTests`. MiniCPM-o 4.5's own voice (#1058): `MiniCpmoChatSpeech` (an `IChatSpeechOutput`, created by `LlmChatModelLoader` from `ModelImporterCatalog.FindPairedModels`, and loaded lazily) gets the answer tokens' final hidden states through the engine's per-request `IHiddenStateSink` (`GenerationRequest.HiddenStates`). The sink receives rows before the step's results are processed, so the last fed row arrives before the finish, and `Complete` says how many generated tokens were fed: all of them after a stop token, all but the last after a length or stop-string end. `ChatSpokenAnswer` then runs `MiniCpmoTts.SpeechTokens(..., produced:)` into `MiniCpmoToken2Wav.DecodeStreamingAsync`. Tests: Serving.Tests `ChatOwnVoiceTests` (`FakeChatSpeechOutput`, `FakeBatchDecoder.HiddenSize`), Import.Gguf.Tests `GgufPairedModelsTests`, and with the real model TextToSpeech.Tests `MiniCpmoTtsTests.Chat_answer_is_spoken_in_the_models_own_voice` (CPU, about 12 s on fedora-ws, whose `~/models/gguf/MiniCPM-o-4_5/` now also holds the Q4_K_M text GGUF and `tts/`). Open points: TTS starts only after the whole text (no text-chunked streaming), one answer at a time, and the companions are not in the footprint.
+  Saved token2wav voices (#1163): `MiniCpmoToken2Wav` is an `IVoiceCloner`; its profiles hold the whole prompt cache in `prompt_cache.gguf`'s names / layout
+  (~350 MB for a 10-s prompt), so load them with `AddVoice(VoiceLibrary, name)` (streams the estimator cache from `tensors.bin`), not `VoiceLibrary.Load`.
+  `MiniCpmoChatSpeech` takes the library (`ChatModelOptions.VoiceLibrary`, hosting sets `StorageLayout`'s) and lists only built-in + library voices then.
+  HTTP: `VoiceApi` (`/v1/audio/voices`), `VoiceApi.Resolve` turns a saved name into `SpeechVoice.FromProfile` for cloning synthesizers. Tests:
+  Serving.Tests `VoiceApiTests` (`FakeVoiceCloningSynthesizer`), TextToSpeech.Tests `MiniCpmoToken2WavSavedVoiceTests`.
   MiniCPM-o 2.6 speaks differently (#995, model-support section 12.7): `MiniCpmoChatTts` (ChatTTS decoder + DVAE + Vocos, folder from
   `tests/Sharplight.TextToSpeech.Tests/tools/fetch_minicpmo26_tts.py`) takes the LLM's hidden state at `<|spk|>` as its one speaker row; chat wiring is #1162.
   Its streaming text mask (text revealed ten tokens per 50 audio steps) is a `CachedAttention` key `selection` input fed by the host, a pattern for other
@@ -118,7 +123,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   and `~/models/audio/librispeech-1272-128104-0004.wav` (from hf-internal-testing/librispeech_asr_dummy); `transcribe-cli --backend cpu -l en` gives the reference
   text. NeMo's decoder position table (the GGUF's) interleaves sin / cos, transformers' concatenates them: both right, transformers' conversion permutes
   the decoder's hidden channels to [even | odd] (#974). Never mix the two layouts. NeMo reference: venv `~/venvs/nemo` on fedora-ws (nemo_toolkit 3.0, torch CPU),
-  `~/models/nemo/canary-1b-v2.nemo`; call `model.eval()` again after `transcribe()`, which leaves the modules in training mode (dropout).
+  `~/models/nemo/canary-1b-v2.nemo` (also on 9031898e6dc8, with `~/models/hf/canary-1b-v2`); call `model.eval()` again after `transcribe()`, which leaves
+  the modules in training mode (dropout), and set `OMP_NUM_THREADS` on a loaded machine (unset: 11 min per clip at load 50). NeMo calls the decoder embedding's
+  `forward()` directly, so capture its input by replacing `forward`, not with a module hook. The prompt starts with `▁` for single-SentencePiece
+  vocabularies only (#1100); `canary-1b-v2.json` holds NeMo's prompt and ids (`make_canary_fixtures.py`, NeMo + transformers in one venv).
 
 - Pocket TTS (#16, docs/model-support.md 12.4): `kyutai/pocket-tts-without-voice-cloning` (public; the gated `kyutai/pocket-tts` 403s for our token) in
   `~/models/tts/pocket-tts` on 68a2a82ba96a, references `tools/make_pocket_tts_reference.py` (TextToSpeech.Tests; venv `~/venvs/pockettts`: pocket-tts 4.0.1 + torch CPU,

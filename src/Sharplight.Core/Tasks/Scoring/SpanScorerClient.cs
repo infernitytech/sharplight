@@ -37,9 +37,12 @@ internal sealed class SpanScorerClient : ISpanScorer
         _tokenizer = model.CreateTokenizer();
         _runner = SpanScoringRunner.Compile(def, model.Options, DefaultMaxQuestions, DefaultMaxOptions, model.Artifacts.For, model.CancellationToken);
         Metadata = new TaskClientMetadata(ModelKinds.SpanScoring, def.Name, def.Architecture);
+        DecisionFormat = DecisionPrompts.ForSpanHead(def.Properties.TryGetValue(WellKnown.SpanHeadType, out var head) ? head as string : null);
     }
 
     public TaskClientMetadata Metadata { get; }
+
+    public DecisionPromptFormat? DecisionFormat { get; }
 
     public int MaxPromptTokens => _runner.MaxTokens;
 

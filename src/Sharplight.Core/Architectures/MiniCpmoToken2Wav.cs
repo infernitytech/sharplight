@@ -3,6 +3,7 @@ using Sharplight.Audio;
 using Sharplight.Graph;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Speech;
 using Sharplight.Tasks;
 
 namespace Sharplight.Architectures;
@@ -22,10 +23,13 @@ namespace Sharplight.Architectures;
 /// takes a voice from a recording (<see cref="MiniCpmoToken2WavCloning"/>) and <see cref="EncodeAsync"/> gives a recording's speech tokens; the GGUF set
 /// alone holds neither. One chunk runs at a time; streams are independent.
 /// </summary>
-internal sealed class MiniCpmoToken2Wav : IAudioCodec
+internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner
 {
     /// <summary>The name of the built-in voice.</summary>
     public const string DefaultVoice = "default";
+
+    /// <summary>The <see cref="VoiceProfile.Architecture"/> of token2wav voices (<see cref="ProfileOf"/>).</summary>
+    public const string VoiceFamily = "minicpmo-token2wav";
 
     /// <summary>The fresh tokens of a streamed chunk (MiniCPM-o's <c>CHUNK_SIZE</c>, one second); the next chunk's first tokens follow as its pre-lookahead.</summary>
     public const int ChunkTokens = 25;
@@ -117,6 +121,9 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec
         }
     }
 
+    /// <summary>The model's built-in voices (<c>voices/{name}/*</c> attachments; <see cref="DefaultVoice"/> is openbmb's).</summary>
+    public IReadOnlyList<string> BuiltInVoices => _builtInVoices;
+
     /// <summary>Whether the model can take voices from recordings and encode audio (imported with <c>speech_tokenizer_v2_25hz.onnx</c> and <c>campplus.onnx</c>).</summary>
     public bool SupportsCloning { get; }
 
@@ -132,6 +139,9 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec
     /// <summary>The samples HiFT holds back from a chunk and cross-fades into the next one (3840).</summary>
     private int OverlapSamples => VocoderOverlapFrames * _samplesPerFrame;
 
+    /// <inheritdoc/>
+    public string VoiceArchitecture => VoiceFamily;
+
     /// <summary>Whether <paramref name="model"/> is a token2wav model.</summary>
     /// <param name="model">A loaded model.</param>
     public static bool Handles(TaskModel model) => model.Definition.Architecture == MiniCpmoToken2WavAdapter.Architecture;
@@ -140,7 +150,12 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec
     public object? GetService(Type serviceType, object? serviceKey = null)
     {
         ArgumentNullException.ThrowIfNull(serviceType);
-        return serviceKey is not null ? null : serviceType.IsInstanceOfType(this) ? this : serviceType.IsInstanceOfType(_model) ? _model : null;
+        if (serviceKey is not null || (serviceType == typeof(IVoiceCloner) && !SupportsCloning))
+        {
+            return null;
+        }
+
+        return serviceType.IsInstanceOfType(this) ? this : serviceType.IsInstanceOfType(_model) ? _model : null;
     }
 
     /// <inheritdoc/>
@@ -205,6 +220,118 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec
         }
 
         return (mu, promptMel);
+    }
+
+    /// <summary>
+    /// Takes a voice from a recording (<see cref="CreateVoice(string, AudioBuffer, CancellationToken)"/>), adds it to <see cref="Voices"/> and returns it as a
+    /// voice profile (<see cref="ProfileOf"/>: the whole prompt cache, about 33 MB per second of recording) that <see cref="VoiceLibrary.Save"/> stores and
+    /// <see cref="AddVoice(VoiceLibrary, string)"/> or <see cref="AddVoice(VoiceProfile)"/> brings back without the prompt pass.
+    /// </summary>
+    /// <param name="name">The voice's name (not a built-in voice's).</param>
+    /// <param name="recording">The recording: the speaker alone, at most <see cref="MiniCpmoToken2WavAdapter.MaxPromptSeconds"/> s, any rate.</param>
+    /// <param name="referenceText">Not used (token2wav takes no transcript); kept on the profile.</param>
+    /// <param name="cancellationToken">Stops between stages and the flow's steps.</param>
+    /// <exception cref="NotSupportedException">The model was imported without the S3 tokenizer and CAM++ (<see cref="SupportsCloning"/>).</exception>
+    public Task<VoiceProfile> CreateVoiceAsync(string name, AudioBuffer recording, string? referenceText = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(recording);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        _ = Cloning();
+        return BackgroundCompute.RunAsync(_gate, () =>
+        {
+            CreateVoice(name, recording, cancellationToken);
+            var profile = ProfileOf(name, referenceText);
+
+            // The voice now reads the profile's bytes instead of its own arrays, so the cache is held once.
+            AddVoice(profile);
+            return profile;
+        }, cancellationToken);
+    }
+
+    /// <summary>
+    /// A voice of <see cref="Voices"/> (a built-in one too) as a voice profile of family <see cref="VoiceFamily"/>: the prompt cache in
+    /// <c>prompt_cache.gguf</c>'s tensor names and layout (<see cref="MiniCpmoToken2WavVoice.ToProfileTensors"/>).
+    /// </summary>
+    /// <param name="name">The voice.</param>
+    /// <param name="referenceText">Kept on the profile, or <see langword="null"/>.</param>
+    public VoiceProfile ProfileOf(string name, string? referenceText = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return new VoiceProfile
+        {
+            Name = name,
+            Architecture = VoiceFamily,
+            ReferenceText = referenceText,
+            SampleRate = SampleRate,
+            Tensors = LoadVoice(name).ToProfileTensors(),
+        };
+    }
+
+    /// <summary>Adds a voice profile (<see cref="ProfileOf"/>) to <see cref="Voices"/> under its name, replacing a voice of that name taken from a recording; its bytes are read, not copied.</summary>
+    /// <param name="profile">The voice.</param>
+    /// <exception cref="ArgumentException">The profile is of another family or names a built-in voice.</exception>
+    /// <exception cref="InvalidDataException">The profile's caches do not fit the model (another number of flow steps, ...).</exception>
+    public void AddVoice(VoiceProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        profile.RequireArchitecture(VoiceFamily);
+        var sources = profile.Tensors.ToDictionary(p => p.Key, p => (IWeightSource)new MemoryWeightSource(
+            System.Runtime.InteropServices.MemoryMarshal.TryGetArray(p.Value.Data, out var segment) && segment.Offset == 0 && segment.Count == segment.Array!.Length
+                ? segment.Array : p.Value.Data.ToArray()), StringComparer.Ordinal);
+        Register(profile.Name, sources);
+    }
+
+    /// <summary>
+    /// Adds a saved voice (<see cref="VoiceLibrary.Save"/> of a <see cref="ProfileOf"/> profile) to <see cref="Voices"/> without reading it whole: the small parts are
+    /// read now, the estimator's keys and values (most of it) per flow evaluation from the library's file, as the built-in voices stream theirs.
+    /// </summary>
+    /// <param name="library">The library.</param>
+    /// <param name="name">The saved voice.</param>
+    /// <exception cref="FileNotFoundException">The library has no such voice.</exception>
+    /// <exception cref="ArgumentException">The voice is of another family or names a built-in voice.</exception>
+    /// <exception cref="InvalidDataException">The voice's caches do not fit the model.</exception>
+    public void AddVoice(VoiceLibrary library, string name)
+    {
+        ArgumentNullException.ThrowIfNull(library);
+        var (saved, architecture, _, tensors) = library.Open(name);
+        if (!string.Equals(architecture, VoiceFamily, StringComparison.Ordinal))
+        {
+            throw new ArgumentException($"The voice '{saved}' was made for {architecture} models, not {VoiceFamily}.", nameof(name));
+        }
+
+        Register(saved, tensors);
+    }
+
+    /// <summary>Removes a voice taken from a recording or added from a profile; built-in voices stay.</summary>
+    /// <param name="name">The voice.</param>
+    /// <returns>Whether a voice was removed.</returns>
+    public bool RemoveVoice(string name)
+    {
+        if (_builtInVoices.Contains(name, StringComparer.Ordinal))
+        {
+            return false;
+        }
+
+        lock (_voices)
+        {
+            return _voices.Remove(name);
+        }
+    }
+
+    private void Register(string name, IReadOnlyDictionary<string, IWeightSource> tensors)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        if (_builtInVoices.Contains(name, StringComparer.Ordinal))
+        {
+            throw new ArgumentException($"'{name}' is a built-in token2wav voice.", nameof(name));
+        }
+
+        var voice = new MiniCpmoToken2WavVoice(MiniCpmoToken2WavVoice.PartsOf(tensors, name), name, _layers, _upLayers, _blocks, _steps);
+        lock (_voices)
+        {
+            _voices[name] = voice;
+        }
     }
 
     /// <summary>
