@@ -314,7 +314,7 @@ internal sealed class ModelHostManager : IModelHostManager, IDisposable
             return memory.First(entry => entry.Id == named.Id);
         }
 
-        return AutoPlacement.Choose(memory.Where(entry => entry.IsGpu), Rank, entry => (entry.FreeBytes, entry.UsableBytes), bytes, _options.ReserveBytes,
+        return AutoPlacement.Choose(memory.Where(entry => entry.IsGpu), Rank, entry => (entry.PlanningFreeBytes, entry.UsableBytes), bytes, _options.ReserveBytes,
                 offload && Devices.Cpu is not null)
             ?? (Devices.Cpu is { } cpu ? memory.FirstOrDefault(entry => entry.Id == cpu.Id) : null)
             ?? memory.FirstOrDefault(entry => !entry.IsGpu);
@@ -419,7 +419,10 @@ internal sealed class ModelHostManager : IModelHostManager, IDisposable
                 // unified memory (Metal) leaves the host's free pages out, as the installed figure did before the device was opened (#801).
                 var info = opened.GetMemoryInfo();
                 long capacity = Math.Min(info.Total > 0 ? info.Total : long.MaxValue, info.UsedByUs + Math.Max(info.Available, opened.AvailableMemory));
-                memory.Add(new DeviceMemory(device.Id, device.Name, device.IsGpu, info.Total, info.Available, info.IsExact, capacity));
+                memory.Add(new DeviceMemory(device.Id, device.Name, device.IsGpu, info.Total, info.Available, info.IsExact, capacity)
+                {
+                    StableFreeBytes = info.StableAvailable,
+                });
                 continue;
             }
 
@@ -428,7 +431,10 @@ internal sealed class ModelHostManager : IModelHostManager, IDisposable
             if (QueryMemory(device) is { } live)
             {
                 long total = live.Total > 0 ? live.Total : device.TotalBytes;
-                memory.Add(new DeviceMemory(device.Id, device.Name, device.IsGpu, total, Math.Min(total, live.Available), live.IsExact));
+                memory.Add(new DeviceMemory(device.Id, device.Name, device.IsGpu, total, Math.Min(total, live.Available), live.IsExact)
+                {
+                    StableFreeBytes = live.StableAvailable,
+                });
                 continue;
             }
 
@@ -437,7 +443,7 @@ internal sealed class ModelHostManager : IModelHostManager, IDisposable
 
         foreach (var (domain, info) in Host.MemoryPools().Where(pool => memory.All(entry => entry.Id != pool.Domain.Id)))
         {
-            memory.Add(new DeviceMemory(domain.Id, domain.Name, true, info.Total, info.Available, info.IsExact));
+            memory.Add(new DeviceMemory(domain.Id, domain.Name, true, info.Total, info.Available, info.IsExact) { StableFreeBytes = info.StableAvailable });
         }
 
         return memory;
