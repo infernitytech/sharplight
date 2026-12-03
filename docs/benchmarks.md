@@ -38707,3 +38707,33 @@ M=~/models/gguf/Qwen3.8-27B/Qwen3.8-27B-UD-IQ3_XXS.gguf
 SHARPLIGHT_BENCH_PREFILL_REPEATS=1 sharplight $M --provider metal --bench 16384 --ctx 16512 --batch 512    # and --batch 2048
 dotnet bench/PplBench/bin/Release/net11.0/PplBench.dll $M --provider metal --text docs/notes/metal.md --seq 2048 --chunk 2048 --tokens 4096
 ```
+
+## 389. Qwen3-30B-A3B-NVFP4 PPL at 2,048-row steps 9.3491 → 9.4182 (#1308, after §359 / §375): the router on #1283's narrow f16 form — a rounding-level change, not a precision loss; at 8,192 tokens this model's PPL moves ±0.4 % with router logits scaled by 1 ± 1e-6, at 32,768 tokens the two router kernels agree to 0.03 % (RTX 5090, CUDA) (2026-12-03)
+
+**Question.** Since §375 the wikitext-2 PPL of Qwen3-30B-A3B-NVFP4 at 2,048-row prompt steps (8,192 tokens, `--seq 2048`) was 9.4182 instead
+of §359's 9.3491, while 512- and 64-row steps kept 9.3491. Bug or intended trade?
+
+**Bisect** (`PplBench --chunk 2048`, 88a807a2 good .. 734ad7495 bad): first bad commit 5a0bc7d74, #1283 (§371). Its narrow form of the
+hand-written f16 GEMM (64 x 32 tiles, no K split) takes the MoE router ([2048 → 128], f16 weights) at 2,048-row steps, where gemm_cm2's
+split-K + reduction ran before; at 512 rows the estimate keeps split-K, so those steps are unchanged. `SHARPLIGHT_NATIVE_F16_NARROW=0` gives
+9.3491 back, `=1` at 512-row steps gives 9.4182; `SHARPLIGHT_NATIVE_FP4_MOE_TILE=32` changes nothing (not the 128-row FP4 MoE tile).
+
+**Not a bug.** Both forms sum the same f16 products in f32 (only the order differs); `CudaCodeTests.NativeF16NarrowGemmMatchesTheCpu`
+passes on the RTX 5090 too (3/3, within 1e-4 of the generated GEMM's outputs). The model's output reacts strongly to any rounding-level change
+of the router (NVFP4 activations are quantized to 4-bit codes on CUDA, so a tiny change flips codes and spreads through 48 layers): the
+first token's logits (no context) already differ by KL 6.2e-3 between the two router kernels. Calibration with the router logits scaled
+in the narrow form's store (a temporary edit, not committed):
+
+| router logits | mean NLL | PPL (8,192 tokens) |
+| --- | --- | --- |
+| split-K (`NARROW=0`) | 2.23528 | 9.3491 |
+| narrow (default) | 2.24265 | 9.4182 |
+| narrow x 1.0000003 | 2.24328 | 9.4242 |
+| narrow x 1.000001 | 2.24024 | 9.3956 |
+| narrow x 0.999999 | 2.23700 | 9.3652 |
+
+At 32,768 tokens (16 sequences): split-K 8.4482, narrow 8.4507 (+0.03 %). Against the CPU (PPL 9.2215 at 8,192 tokens; logits of 2 x 512
+tokens): KL 0.0382 / top-1 89.75 % for split-K, KL 0.0393 / top-1 91.70 % for narrow — neither is closer. #1283 stays as it is.
+
+**For PPL checks of NVFP4 MoE models:** at 8,192 tokens a change of ±0.5 % is within the noise of any change to a router sum; use 32K
+tokens (or the logits KL against a reference) before chasing such a shift. Script and log: `bench/results/s1308/`.
