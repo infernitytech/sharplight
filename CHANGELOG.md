@@ -10,6 +10,12 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+MoE experts on disk, decode tier on CUDA (#1099, benchmarks §375): between prompt passes the streamed expert bank, idle during decode,
+  keeps the experts decode selects most (each at its own place in its layer's bank), and decode passes of the disk layers compute those
+  on the GPU in place while the CPU computes the rest; the next decode pass after a prompt refills it. Qwen3.6-35B-A3B UD-Q4_K_M at
+  `--gpu-mem 6` on an RTX 4090: 12.0 → 12.6 tok/s at a 0.6G cache, 3.72 → 4.11 on a 1.5 GB/s drive, 17.9 → 18.4 at 4G. Decoded text can
+  differ from the CPU-only run at near-ties. `SHARPLIGHT_SPARSE_EXPERT_ROWS=0` turns it off (with every decode split).
+
 CUDA IQ4_XS / IQ4_NL prompt GEMMs (#1291, benchmarks §373): from 65 rows on Ada (Blackwell: as Q4_K) they run the hand-written
   int8 MMA GEMM (`gemm_mmq_native.cu`) with its dual gate / up and q / k / v forms instead of the generic `mmq.slang` GEMM. RTX 4090:
   IQ4_XS [5120→17408] at 512 rows 637 → 458 µs (Q4_K 436), gate / up with SiLU 1,418 → 815 µs; unsloth Qwen3.8-27B-UD-Q4_K_M prefill

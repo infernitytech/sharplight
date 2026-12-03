@@ -6,7 +6,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
 - MoE experts on disk (`ExpertStore`, `--experts-on-disk`): the slot cache evicts by frequency (#5, benchmarks §138;
   `SHARPLIGHT_EXPERT_CACHE_POLICY=slru` (`Experts.CachePolicy = ExpertCachePolicy.SegmentedLru`) for round 6's policy). Tune policies offline: `SHARPLIGHT_EXPERT_TRACE=<file>` records each pass's
   experts, `bench/expert_cache_sim.py <file>` replays it (LRU / SLRU / frequency / Belady). Layers with experts
-  on disk decode on the CPU alone (the GPU split for them lost on every host and was removed, #473); the split of resident experts picks its
+  on disk decode on the CPU, except the experts the decode tier keeps on the GPU (below, #1099; the GPU split that copied selected experts in lost on every host and was removed, #473); the split of resident experts picks its
   share by measured time, so those runs are not reproducible text-wise (§151.4).
   Next-layer prediction (#181, §145): `ExpertPrediction` rewrites the graph after placement (re-plans) when ≥ 2 expert groups are on disk:
   the next layer's router chain (norm → top-k) copied onto this layer's MoE-norm input, ending in an `ExpertPrefetch` node; the planner
@@ -63,6 +63,15 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   Spare VRAM tier (#474, §331): after #471 the planner fills the GPU with whole expert layers, so with experts on disk the VRAM idle in decode is the
   streamed bank (one per device, 0.49 GB for Qwen3.6-35B-A3B): replay -22 % reads at a 0.8 GiB host cache, -5 % at 4.2 GiB; building it means GPU
   compute for the bank's experts (split decode, #473) — #1099. GPUDirect Storage needs a host with nvidia-fs (none yet, #1101); DeepSeek-V3.1 waits for a download OK (#1102).
+  Decode tier (#1099, §375; CUDA, `IDiskExpertBankSegment`): between prompt passes the streamed bank keeps the experts decode selects most
+  (`DeviceExpertTier`): every (layer, expert) at its own place in its layer's banks, greedily by count as long as its bytes overlap no expert
+  taken before, so no id remapping and no new compilation (UD quants with different expert sizes per layer just overlap differently).
+  `CompiledModel.RunTier` splits a decode pass (≤ `SparseExpertRows` rows) of a disk layer: the held experts on its streamed compilation with
+  `WeightsResident` (no copies), the rest on the CPU (ids -1, slot weights 0), outputs added. Counts: decode passes 1 each, a prompt pass of R rows
+  32 / R per id (so the first decode pass after a prompt fills from the prompt's routing); every 32 decode passes the choice is redone (held
+  experts weigh 2x, counts halve), copying only newcomers. Any `Stream` into the memory (a prompt pass) empties the tier; the next decode pass
+  refills it (~0.1-0.4 s for ~250 experts of Qwen3.6-35B-A3B). Predictions skip experts a device holds (`DiskExpertTensor.OnDevice`). Off:
+  `SHARPLIGHT_SPARSE_EXPERT_ROWS=0` (turns every decode split off). Not on Vulkan yet (#1309). Decode text differs from the CPU-only run only at near-ties.
 
 - Mapped weights (#472, §266; Linux, `MappedMemory` = madvise): `TableReadAhead` queues the rows gathered from a mapped table ≥ 64 MiB
   (a fault reads around itself: 25 GB for 2.5 MB of n-gram rows on btrfs; `SHARPLIGHT_TABLE_READ_AHEAD=0`), `MappedWeightWarmup` reads the CPU segments'

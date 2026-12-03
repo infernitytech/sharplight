@@ -34663,7 +34663,7 @@ Measured runs on the loaded host (one each, 1705-token prompt, 64 tokens):
 - At a sub-GiB cache (host memory scarce) it could cut a fifth of the reads, but the experts in the bank would have to be **computed on the
   GPU** for the selected experts it holds, with the CPU computing the rest: the split decode that lost 5-12 % on every host (§230.2) and was
   removed in #473, now without the host→device copies. Whether that wins at small caches, and how to refill the bank after the prompt
-  passes that overwrite it (serving interleaves them), is #1099 (backlog).
+  passes that overwrite it (serving interleaves them), is #1099 (backlog; done in §375).
 
 ### 331.3 Not possible here
 
@@ -37794,4 +37794,70 @@ SHARPLIGHT_MATRIX_PRECISION=reduced dotnet bench/BatchBench/bin/Release/net11.0/
   --slots 64 --ctx 512 --batch 2048 --mixed 0+256x8 --profile 0 --toggle SHARPLIGHT_CONV_IN_BF16=0|1
 SHARPLIGHT_MATRIX_PRECISION=reduced dotnet bench/PplBench/bin/Release/net11.0/PplBench.dll <model> --provider cuda --text ~/data/wikitext2_test.txt \
   --seq 2048 --chunk 2048 --tokens 65536 --dump <out.f16> --toggle SHARPLIGHT_CONV_IN_BF16=0|1
+```
+
+## 375. MoE experts on disk, round 19: the idle streamed bank as a decode tier (#1099, follow-up of §331) — the experts decode selects most stay in the bank between prompt passes and decode computes them there, the rest on the CPU; Qwen3.6-35B-A3B decode 12.0 → 12.6 tok/s at a 0.6G cache, 3.72 → 4.11 tok/s on a 1.5 GB/s drive, 17.9 → 18.4 tok/s at 4G (RTX 4090, Ryzen 9 7950X, CUDA) (2026-12-03)
+
+Issue #1099. Host: fedora-ws (RTX 4090 24 GB, 16 cores, 62 GB, NVMe, io_uring), load average 2-4 (quieter than §331). Model and
+placement as in §230 / §331: Qwen3.6-35B-A3B UD-Q4_K_M, `--provider cuda --cpu-offload --gpu-mem 6 --ctx 4096 --experts-on-disk`, the
+1705-token prompt of §144 with `--chat`, 128 generated tokens. Scripts and raw results: [`bench/results/s1099`](../bench/results/s1099)
+(`tier.sh`, `results.txt`, `results_4G.txt`, the greedy traces, `position_replay.py`).
+
+### 375.1 Design
+
+§331 found that the only VRAM a disk placement leaves idle during decode is the streamed bank (one layer's experts, 0.49 GB, 256 slots) that
+the 37 disk layers' prompt passes share. `Runtime/Experts/DeviceExpertTier` uses it between prompt passes:
+
+- **Placement without remapping.** Every (layer, expert) stays at its own place in its layer's banks, where the layer's streamed compilation
+  reads it. The tier takes them greedily by decode count, as long as an expert's bytes overlap none taken before (by address on the device,
+  so layers with different expert sizes, the UD quants' Q4_K / Q5_K / Q6_K downs, just overlap differently). No sparse compilation, no id
+  rewriting. The constraint costs a fifth of the coverage: on §331's trace one bank covers 22.2 % of the decode expert accesses this way
+  against 27.7 % with any expert in any slot (oracle counts; `position_replay.py`).
+- **Split decode in place.** `CompiledModel.RunTier`: a decode pass (≤ `SHARPLIGHT_SPARSE_EXPERT_ROWS` rows, default 4) of a disk layer
+  whose selected experts include held ones runs those on the layer's streamed compilation with `WeightsResident` (nothing copied) and the rest
+  on the CPU (ids -1, slot weights 0), at the same time; the outputs, sums over the slots, are added. This is #473's split without the
+  host→device copies that made it lose 5-12 % (§230.2). The CPU's share never reads the held experts, and next-layer predictions skip them
+  (`DiskExpertTensor.OnDevice`).
+- **Counts and refresh.** Decode passes count 1 per selected expert; a prompt pass of R rows counts 32 / R, so the first decode pass after a
+  prompt fills the tier from the prompt's routing (without it the tier stayed empty for the first 32 tokens: +7.5 % instead of +10.5 % on
+  the slow drive; on the real drive both were within run-to-run noise, +5-6 %). Every 32 decode passes the choice is redone from the counts (halved each time,
+  held experts weighted 2x so the choice does not churn), copying only newcomers. A prompt pass overwrites the bank and empties the tier; the
+  next decode pass refills it: 255 experts in 0.36 s on the 1.5 GB/s drive (the first fill reads), later refreshes 43-84 experts in 30-60 ms.
+- Off: `SHARPLIGHT_SPARSE_EXPERT_ROWS=0` (every decode split off; no new switch). CUDA only (`IDiskExpertBankSegment` on `CudaSegment`);
+  Vulkan is #1309.
+
+### 375.2 Results
+
+Two rounds each, `results.txt`; "bound" is §331.2's estimate measured: the host cache grown by the bank (0.6G → 1.06G asked, 0.8 → 1.3 GiB
+made) without the tier.
+
+| drive | cache | tier off | tier | bound (+0.46 GiB host cache) | read (off / tier / bound) |
+|---|---|---:|---:|---:|---:|
+| NVMe (6.5 GB/s) | 0.6G | 11.93 / 12.05 tok/s | **12.40 / 12.76 (+5 %)** | 12.82 / 12.75 (+7 %) | 71.8 / 67.2 / 59.9 GB |
+| 1.5 GB/s (`SHARPLIGHT_EXPERT_READ_LIMIT_MBPS`) | 0.6G | 3.72 / 3.72 | **4.11 / 4.11 (+10.5 %)** | 4.65 / 4.65 (+25 %) | 70.4 / 65.8 / 59.9 GB |
+| NVMe | 4G | 17.83 / 17.93 | **18.44 / 18.40 (+3 %)** | — | 36.4 / 36.5 GB |
+
+- The tier wins everywhere measured, most where reads bound decode, as §331 predicted. It saves less than the equally large host cache
+  would (4.6 against 10.5 GB of reads): it holds a fifth fewer useful experts (the position constraint), is static between refreshes, and its
+  experts stay duplicated in the host cache until they age out. On the fast drive it gets closer to the bound than the reads suggest, since
+  the GPU also takes the held experts' compute off the CPU.
+- At 4G it still gains 3 %: the reads hardly change, the CPU computes fewer experts.
+
+### 375.3 Outputs
+
+- Prompt logits (`--logits`, 2048-row pass) with experts on disk are bit-identical to resident experts at `--batch 2048`: the tier does not
+  touch prompt passes.
+- Greedy decode (`--trace`) with and without the tier: the first 67 of 128 tokens are identical; at step 67 the top two tokens are a near-tie
+  (gap 0.024 with the tier, 0.0135 without) and swap. The GPU's expert products round differently from the CPU's, as with the split of
+  resident experts (§151.4).
+- `tests/Sharplight.Cuda.Tests/DiskExpertDecodeTierTests`: decode passes of 1-3 rows after a prompt pass, and again after a second prompt pass
+  emptied the tier, match resident experts within 1e-4 relative, with the tier used in every round. `DeviceExpertTierTests` (Core) cover
+  the choice (overlaps, hysteresis, refresh period, invalidation, unusable memories) and the predictions skipping held experts.
+
+### 375.4 Reproduce
+
+```bash
+bench/results/s1099/tier.sh ~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf bench/results/s144/prompt.txt
+CACHES=4G LIMITS=0 bench/results/s1099/tier.sh ~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf bench/results/s144/prompt.txt
+zcat bench/results/s331/trace_4G.txt.gz > t.txt && python3 bench/results/s1099/position_replay.py t.txt
 ```

@@ -1,0 +1,3 @@
+accesses 2368 decode 2331 prefill 37
+oracle(decode counts) unconstrained 27.7% per position 22.2%
+first 16 decode tokens unconstrained 16.7% per position 14.2%
