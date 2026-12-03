@@ -40,7 +40,10 @@ public sealed class MetalCodeTests
         Assert.Equal(256u, source.Threads);
     }
 
-    /// <summary>The IQ4_NL / IQ4_XS int-dot matvec and split-K matvec with the codebook looked up by selects (#1277) compile to MSL.</summary>
+    /// <summary>
+    /// The IQ4_NL / IQ4_XS int-dot matvec and split-K matvec compile to MSL (#1277), with Metal's codebook lookup (#1299): one local-array
+    /// entry per call (<c>iq4_code</c>, <c>iq4_value</c>), not the packed words picked by selects, which made both kernels compute-bound on the M6.
+    /// </summary>
     [Theory]
     [InlineData("mmvq.slang", "mmvq", 23)]
     [InlineData("mmvq.slang", "mmvq", 20)]
@@ -63,6 +66,9 @@ public sealed class MetalCodeTests
         var source = MetalKernelSource.Parse(new SlangCompiler().CompileLibrary(file, entry, ShaderTarget.Metal, macros, null, TestContext.Current.CancellationToken));
 
         Assert.Contains("[[kernel]]", source.Source);
+        Assert.Contains(entry == "mmvq" ? "iq4_code" : "iq4_value", source.Source);
+        Assert.DoesNotContain("3215890561", source.Source);
+        Assert.DoesNotContain("bfad9881", source.Source, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
