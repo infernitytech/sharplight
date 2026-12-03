@@ -150,7 +150,7 @@ internal sealed class EncoderAdapter : IModelAdapter
         };
         if (hasClassifier || hasTokenClassifier)
         {
-            props[WellKnown.ClassifierLabels] = hasClassifier ? labels : (int)src.Weight("token_classifier.weight")!.Shape[0].Fixed;
+            props[WellKnown.ClassifierLabelCount] = hasClassifier ? labels : (int)src.Weight("token_classifier.weight")!.Shape[0].Fixed;
         }
 
         return new ModelDefinition

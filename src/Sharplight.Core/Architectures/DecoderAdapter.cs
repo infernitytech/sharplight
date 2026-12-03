@@ -422,7 +422,7 @@ internal sealed class DecoderAdapter : IModelAdapter
             [WellKnown.EmbeddingPooling] = graphBuilder.Pooling,
             [WellKnown.EmbeddingNormalize] = graphBuilder.Normalize,
             [WellKnown.CausalAttention] = hp.Causal,
-            [WellKnown.ClassifierLabels] = hp.Causal ? hp.Vocab
+            [WellKnown.ClassifierLabelCount] = hp.Causal ? hp.Vocab
                 : SequenceClassifierHead.IsPresent(src) ? SequenceClassifierHead.LabelCount(src)
                 : TokenClassifierHead.IsPresent(src) ? TokenClassifierHead.LabelCount(src) : hp.Vocab,
         };
