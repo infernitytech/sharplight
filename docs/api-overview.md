@@ -636,6 +636,8 @@ await foreach (var update in generator.GenerateStreamingAsync(request, options))
   `extra_conditioning_channels` 1; #842) takes `ImageGenerationRequest.Image` + `Mask` (white = regenerate) instead of a control image: the run
   starts from noise and the ControlNet sees the masked image and the mask (diffusers' `StableDiffusion3ControlNetInpaintingPipeline`); a control
   image with it is refused (one condition repeating the request's `Image` sets its scale and step range), and it runs alone (no multi-ControlNet).
+  `ImageGenerationCapabilities.SupportsInpaintingControl` (#986) tells a front end that the loaded ControlNet is one, so it offers image + mask
+  for it instead of a control image (Studio's Image page does, with the control scale and step range sent as that one condition).
   Both add-ons are stored in a `.slm` like the model's own components.
 
 ```csharp

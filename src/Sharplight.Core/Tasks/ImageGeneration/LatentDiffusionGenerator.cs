@@ -217,6 +217,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         SupportsControl = _controlNet,
         ControlNets = _controlNet ? Math.Max(1, _controlNets) : 0,
         ControlModes = _controlModes,
+        SupportsInpaintingControl = _controlNet && InpaintingControlNet,
     };
 
     /// <inheritdoc/>

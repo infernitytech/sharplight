@@ -33,8 +33,9 @@ internal sealed partial class ImageInputViewModel : ObservableObject
     /// <summary>The block's title.</summary>
     public string Title { get; }
 
-    /// <summary>What to do, shown while there is no image.</summary>
-    public string Hint { get; }
+    /// <summary>What to do, shown while there is no image (the image page changes the mask's for an inpainting ControlNet).</summary>
+    [ObservableProperty]
+    public partial string Hint { get; set; }
 
     /// <summary>The image, or null.</summary>
     public ImageInput? Image { get; private set; }
