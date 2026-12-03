@@ -114,8 +114,9 @@ row set, the group's own launch, a materialized repeat).
   on the context, and the f16 feature changes neither. The states fail only at 128K × 8 slots, when all caches together are 112 / 144 GiB:
   a cache above the limit holds 1 GiB alone, so the whole KV cache is at least 2 · layers GiB, far beyond a phone's memory, and the memory
   budget refuses such a load first. States are therefore not split. The arena exceeds the limit only at an explicit 8192 rows per pass;
-  the automatic choice stays at 512 rows on phones because the footprint estimate counts 1.5-2.3 GiB of activations at 512 rows where the
-  lowered arena is 52-77 MiB (#1153); an explicit value above the limit should fail clearly (#1154). The 1 MiB limit of the tests fails on activations already.
+  the automatic choice is 2048 rows (the automatic maximum) on phones: the rows-per-pass check compares the arena estimate
+  (`PlacementPlanner.EstimateArena`, 1.1-1.25x the lowered arena here) with the limit. Before #1153 it compared the whole activation
+  bound (four largest outputs, with every row's logits) and stayed at the 512 floor. An explicit value above the limit should fail clearly (#1154). The 1 MiB limit of the tests fails on activations already.
 - Metal reports `maxBufferLength` (or `DeviceMemoryLimits.MaxAllocation` / `SHARPLIGHT_LIMIT_MAX_ALLOCATION`) as
   `LargestWeightBuffer` (#758), so the same splits run on iOS-class devices; Metal profiles captured from a device use its
   `max_buffer_bytes`, known-family profiles have no limit.
