@@ -74,6 +74,10 @@ Latency-bounded serving steps (#1024, docs/hosting.md "Streaming latency or thro
   (hosting `maxInterTokenLatency`, `serve --max-itl-ms`, off by default) caps a step's rows while some sequence decodes, so the steps
   prompts ride stay within the target on the engine's measured step prices (Poisson arrivals at 16 / 64 streams: ITL p99 0.43-0.79x of vLLM's).
 
+Serving default wave policy re-measured (#1138, benchmarks.md §348): unchanged. §347's 6 % throughput gap of the defaults at 16 closed-loop
+  streams (Qwen3-8B-FP8) was host load; the defaults are level with every step setting in tokens per second and keep the lowest TTFT, and
+  no setting improves the closed-loop ITL p99 without giving TTFT up.
+
 Span scoring over HTTP (#1115, docs/api-overview.md section 5): `POST /v1/score/spans` serves decision models (`ISpanScorer`: Clef, vLLM
   Decision 2.0) registered with `services.AddSharplightSpanScorer(scorer, name)` or hosted as `span-scoring` task models; a prompt is a list of
   `text` / `question` / `option` segments, the answer one score and probability per option and the best option per question

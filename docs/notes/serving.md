@@ -49,6 +49,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   step; judge scheduling changes on both the closed loop and Poisson arrivals (`RATES`), `bench/results/s347/sweep.sh` + `pareto.py`.
   `EngineOptions.MaxInterTokenLatency` (`InferenceEngine.LatencyBound`) caps steps on `_cost` / `_tiles` predictions; it must stay off by
   default (closed-loop throughput at 64 streams -11 to -20 %).
+  Default wave policy (#1138, §348): kept; the closed-loop p99 of `base` counts prompt-bearing gaps per stream (6-8 per 128 tokens), the whole-wave
+  settings trade it for TTFT. Serving A/Bs need the host-load gate on (`MAX_LOAD` <= ~8 on fedora-blackwell): §347's 6 % `base` gap was host load.
 
 - Batch decoders fit themselves to the device (#210, benchmarks §154, docs/kv-cache.md "Defaults and sizing"): without a fallback,
   `CreateBatchDecoder` shrinks a default-sized paged pool, then halves its rows per step below `LlmModel.BatchTokens` (≥ 128) until

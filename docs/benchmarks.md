@@ -35636,8 +35636,8 @@ one hold.
 - **`wave8k` (`--min-step-tokens 0 --batch 8192`, vLLM's step budget) reaches vLLM's p99 at both** — 0.33-1.03x — at 0.78-1.04x of vLLM's
   TTFT p50 and level throughput (Qwen 0.93 / 0.99x, Llama 1.04 / 0.95x of vLLM's tok/s). `wave4k` does not (64 streams: four steps per wave,
   p99 160-265 ms). This is the vLLM point of the trade, reachable with existing settings.
-- `base` at 16 streams on Qwen3-8B-FP8 is 6 % below every other setting in tok/s (1,540 against 1,601-1,642; both base passes): the small
-  steps of its first-wave spreading cost throughput there (§234.2's 0.95x at 16 streams).
+- `base` at 16 streams on Qwen3-8B-FP8 is 6 % below every other setting in tok/s (1,540 against 1,601-1,642; both base passes). §348
+  (#1138): this does not reproduce with the host-load gate on, at this commit or later; both `base` passes ran at host load 13-33.
 - `--max-itl-ms` (347.4) bounds the tail at every point (16.8-20.7 ms at 20 ms) but costs throughput in the closed loop at 64 streams
   (-11 % Qwen, -20 % Llama at 20 ms; a 20 ms target leaves Llama's 15 ms decode step 5 ms of prompt rows), so it is not the closed-loop answer.
 
@@ -35682,4 +35682,105 @@ V=(vllm base "wave8k=--min-step-tokens 0 --batch 8192" itl20 itl30 "step512=--st
 PER_OVERRIDE=8 MODELS=qwen3-8b-fp8 RATES="16:10 64:26" bench/results/s347/sweep.sh c "${V[@]}"
 PER_OVERRIDE=8 MODELS=llama-3.1-8b-bf16 RATES="16:7 64:17" bench/results/s347/sweep.sh c "${V[@]}"
 python3 bench/results/s347/pareto.py bench/results/s347/a bench/results/s347/b; python3 bench/results/s347/pareto.py bench/results/s347/c
+```
+
+## 348. The serving default at 16 closed-loop streams (#1138, follow-up of §347): §347's 6 % throughput gap of `base` on Qwen3-8B-FP8 does not reproduce (1,923 against 1,861-1,925 tok/s; at §347's commit 1,658 against 1,663 for `--min-step-tokens 0`) — it was host load. What remains is the TTFT / closed-loop ITL p99 trade, and no setting wins both, so the default stays (Qwen3-8B-FP8, Llama-3.1-8B bf16, RTX PRO 6000) (2026-12-03)
+
+Issue #1138 (from §347.2). RTX PRO 6000 Blackwell Max-Q, CUDA provider at `main` `96aaf13a` plus #1024 (branch commit `ae58874a`), vLLM 0.33.0
+(`max_num_batched_tokens` 8192). One hold, every run through `bench/s234_gate.sh serve` with the host-load gate on (`MAX_LOAD=8`): other
+processes' SM use 0.0-1.9 % on every kept run (one Poisson run repeated at 9.1 %), host load average at the run starts <= 8. `s16_serve.sh`
+as in §234 / §347 (~250-token prompts, 128 output tokens, 3 rounds, medians). Raw output, the driver and the tables:
+[`bench/results/s348/`](../bench/results/s348) (`sweep.sh`, `pareto.py` — §347's with the ITL maximum — `pareto_closed.md`, `pareto_poisson.md`).
+Settings as in §347: `base` (defaults: `MinBatchTokens` 768 with `StepFloor` waves, 48 rows per slot, priced small chunks), `minstep0`
+(`--min-step-tokens 0`), `floorfull` (`--toggle SHARPLIGHT_STEP_FLOOR_WAVES=full`), `rows16` / `rows96` (`--toggle SHARPLIGHT_STEP_ROWS_PER_SEQUENCE=…`),
+`wave8k` (`--min-step-tokens 0 --batch 8192`).
+
+### 348.1 Where the steps go (scheduler trace, Qwen3-8B-FP8, 16 streams, 2 rounds)
+
+`SHARPLIGHT_SCHED_TRACE=1` runs (ungated, same build), steps of the 16-stream rounds:
+
+| setting | steps | prompt-bearing steps | small-chunk choices | prompt step: median rows / ms | time in prompt steps | decode rows / s |
+|---|---:|---:|---:|---:|---:|---:|
+| base | 1,043 | 63 (6.0 %) | 4 | 638 / 27.9 | 1,661 of 8,499 ms | 1,910 |
+| rows16 | 1,056 | 144 (13.6 %) | 0 | 247 / 15.5 | 2,262 of 8,661 ms | 1,871 |
+| minstep0 | 1,034 | 24 (2.3 %) | 0 | 1,759 / 71.1 | 1,422 of 8,519 ms | 1,907 |
+
+- `base` spreads the first wave over 768-row steps (~33 ms); its streams then start, and finish, at different times, and every later prompt
+  rides 250-770-row steps (15-34 ms) of the others. A stream sees 6-8 prompt-bearing gaps in its 128 tokens (> 1 %), so its ITL p99 is the
+  length of such a step (~33 ms). `minstep0` prefills a wave in one or two 2,048-row steps (~75 ms) mostly before the cohort decodes; a
+  decoding stream sees about one per 128 tokens (< 1 %), so its p99 is decode noise (9 ms) and the stall moves to the maximum (81 against 37 ms).
+- The larger steps prefill a little cheaper per row (0.036 against 0.043 ms per prompt row), but `base`'s prompt steps also carry decode rows,
+  so decode rows per second come out level (1,910 against 1,907). The priced small chunks (§290) almost never choose the small size on this
+  build (4 of 63 prompt steps; `rows16` forces it and is the slowest setting). At §347's commit they did (ITL p95 15.6 ms in `base`, as `rows16`).
+
+### 348.2 Closed loop (pass a; ms; ratio to vLLM in brackets)
+
+| model, streams | setting | tok/s | TTFT p50 | ITL p95 | ITL p99 | ITL max |
+|---|---|---:|---:|---:|---:|---:|
+| Qwen3-8B-FP8, 16 | vLLM | 1744 | 169 | 13.0 | 16.9 | 129 |
+| | **base** | **1923** | **63 (0.37x)** | 7.9 | 33.4 (1.98x) | 37 |
+| | minstep0 | 1925 | 99 (0.59x) | 7.7 | 9.0 (0.53x) | 81 |
+| | floorfull | 1924 | 120 (0.71x) | 7.5 | 8.9 (0.52x) | 84 |
+| | rows16 / rows96 | 1861 / 1913 | 49 / 108 | 15.9 / 7.8 | 16.8 / 28.0 | 20 / 65 |
+| | wave8k | 1906 | 164 (0.97x) | 7.7 | 8.6 (0.51x) | 149 |
+| Qwen3-8B-FP8, 64 | vLLM | 4171 | 430 | 11.6 | 27.8 | 318 |
+| | **base** | **4235** | 167 (0.39x) | 13.6 | 83.1 (2.99x) | 86 |
+| | minstep0 / floorfull / rows96 | 4179-4185 | 169 | 14.5-23.8 | 84.0-84.4 | 86-88 |
+| | wave8k | 4144 | 352 (0.82x) | 11.8 | 13.6 (0.49x) | 325 |
+| Llama-3.1-8B bf16, 16 | vLLM | 1168 | 183 | 12.5 | 13.2 | 153 |
+| | **base** | **1201** | **66 (0.36x)** | 21.8 | 22.8 (1.72x) | 29 |
+| | minstep0 | 1197 | 154 (0.85x) | 12.1 | 12.8 (0.97x) | 128 |
+| | floorfull | 1198 | 196 (1.07x) | 12.2 | 14.2 (1.08x) | 131 |
+| | wave8k | 1191 | 264 (1.45x) | 12.0 | 12.5 (0.95x) | 242 |
+| Llama-3.1-8B bf16, 64 | vLLM | 2846 | 683 | 19.9 | 34.0 | 522 |
+| | **base** | **2795** | 270 (0.40x) | 62.0 | 133.0 (3.91x) | 137 |
+| | minstep0 / floorfull | 2790-2792 | 270 | 18.5-18.8 | 133.4-133.7 | 136-137 |
+| | rows16 | 2790 | 146 (0.21x) | 69.6 | 71.6 (2.10x) | 74 |
+| | wave8k | 2735 | 574 (0.84x) | 16.5 | 18.0 (0.53x) | 541 |
+
+- **Throughput: `base` is level with or ahead of every setting at all four points** (Qwen 16 streams 1,923 against 1,906-1,925 for the
+  whole-step settings; only `rows16` is clearly slower, -3 %). §347's 1,540 against 1,601-1,642 does not reproduce, on this build nor on
+  §347's own commit (`0de48f8e`, ungated but quiet host, 3 rounds each: `base` 1,649-1,667, `minstep0` 1,656-1,671, `rows16` 1,621-1,638 tok/s). Both of
+  §347's `base` passes on that model ran at host load 13-33 (its gate was off), the most likely cause: the scheduler thread shares the CPU.
+  Between the builds Qwen's 16-stream throughput rose 16 % on a quiet host (1,660 → 1,925; #1109's 16-row FP8 GEMMs); Llama's is unchanged.
+- **TTFT against the closed-loop p99 is the whole trade, and no setting wins both.** `minstep0` at 16 streams gets p99 0.53-0.97x of vLLM's
+  but TTFT p50 1.6-2.3x of `base`'s (99 / 154 against 63 / 66 ms), and at 64 streams it equals `base` on both (a 16,000-row wave is eight
+  2,048-row steps either way). Only `wave8k` brings the 64-stream p99 down, at 2.1x `base`'s TTFT. `base` is the lowest-TTFT point at
+  equal throughput everywhere except `rows16` (lower TTFT, -3 % tok/s on Qwen, higher p99 at 16 / lower at 64).
+- The closed-loop p99 counts how many prompt-bearing gaps a stream sees, not how long the longest is: the whole-wave settings move the
+  stall into the maximum (Qwen 16 streams: 81-149 ms against `base`'s 37 ms).
+
+### 348.3 Poisson arrivals (pass c; `RATES` Qwen 16:10 / 64:26, Llama 16:7 / 64:17 requests per second, 8 requests per stream)
+
+| model, streams | vLLM: TTFT p50 / ITL p99 | base | minstep0 | floorfull | wave8k |
+|---|---|---|---|---|---|
+| Qwen3-8B-FP8, 16 | 37 / 21.1 | 25 / 19.6 | 26 / 19.8 | 25 / 19.8 | 26 / 20.0 |
+| Qwen3-8B-FP8, 64 | 60 / 36.5 | 37 / 34.5 | 37 / 37.2 | 37 / 32.2 | 37 / 39.2 |
+| Llama-3.1-8B bf16, 16 | 55 / 29.9 | 47 / 24.0 | 47 / 24.0 | 47 / 24.9 | 47 / 23.9 |
+| Llama-3.1-8B bf16, 64 | 74 / 65.9 | 52 / 46.3 | 51 / 53.6 | 51 / 46.9 | 51 / 46.7 |
+
+TTFT p50 / ITL p99 in ms; throughput is the arrival rate for every setting (within 0.6 %). Full table in `pareto_poisson.md`.
+
+- Without waves the settings hardly differ: `base` is ahead of vLLM on every point (TTFT p50 0.61-0.87x, ITL p99 0.70-0.95x, as §347.3);
+  `minstep0` (no adaptive budget, so up to 2,048-row steps while others decode) is the worst Sharplight setting at 64 streams (p99 +8 % Qwen,
+  +16 % Llama against `base`).
+
+### 348.4 Decision
+
+The default stays (`MinBatchTokens` 768, `StepFloor` waves, priced chunks). The issue's condition for a change — recover throughput and the
+closed-loop p99 while keeping the TTFT and the open-loop results — is met by no setting: there is no throughput to recover any more, the
+closed-loop p99 at 16 streams is bought only with TTFT (`minstep0`, `floorfull`, `wave8k`), and `minstep0` loses open-loop p99 at 64
+streams. Services whose clients send synchronized waves keep the documented settings (docs/hosting.md "Streaming latency or throughput":
+`--min-step-tokens 0 --batch 8192`; at <= 16 streams `--min-step-tokens 0` alone). For later serving measurements: keep the host-load gate on
+(`MAX_LOAD`); a busy host moved §347's `base` by 6 %.
+
+### 348.5 Reproduce
+
+```bash
+MAX_LOAD=8 bench/results/s348/sweep.sh a        # vllm base minstep0 floorfull rows16 rows96 wave8k, both models, closed loop
+V=(vllm base minstep0 floorfull wave8k)
+PER_OVERRIDE=8 MODELS=qwen3-8b-fp8 RATES="16:10 64:26" MAX_LOAD=8 bench/results/s348/sweep.sh c "${V[@]}"
+PER_OVERRIDE=8 MODELS=llama-3.1-8b-bf16 RATES="16:7 64:17" MAX_LOAD=8 bench/results/s348/sweep.sh c "${V[@]}"
+python3 bench/results/s348/pareto.py bench/results/s348/a; python3 bench/results/s348/pareto.py bench/results/s348/c
+# step counts: SHARPLIGHT_SCHED_TRACE=1 on the server (stderr), ROUNDS=2 CONCS=16 bench/s16_serve.sh sharplight ... [setting]
 ```
