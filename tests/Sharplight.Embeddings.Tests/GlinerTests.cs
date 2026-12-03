@@ -15,7 +15,9 @@ namespace Sharplight.Embeddings.Tests;
 /// compare the start / end / inside logits of every word and type instead of span logits.
 /// Bi-encoders (issue #832): tiny-random-gliner-bi (its label tokenizer in <c>labels_tokenizer</c>) and
 /// knowledgator/gliner-bi-small-v1.0 (label encoder sentence-transformers/all-MiniLM-L6-v2 in the sibling folder <c>all-MiniLM-L6-v2</c>), with
-/// the label encoder's tokens and the type embeddings checked too.
+/// the label encoder's tokens and the type embeddings checked too; issue #1018: knowledgator/gliner-bi-base-v1.0 and
+/// gretelai/gretel-gliner-bi-base-v1.0, Ihor/gliner-biomed-bi-base-v1.0 (BAAI/bge-small-en-v1.5 in <c>bge-small-en-v1.5</c>) and
+/// knowledgator/gliner-bi-large-v1.0 (BAAI/bge-base-en-v1.5 in <c>bge-base-en-v1.5</c>), each with its own tokenizer.json.
 /// </summary>
 public class GlinerTests
 {
@@ -31,12 +33,20 @@ public class GlinerTests
         { "gliner-multitask-large-v0.5", "cpu" }, { "gliner-multitask-large-v0.5", "vulkan" },
         { "tiny-random-gliner-bi", "cpu" }, { "tiny-random-gliner-bi", "vulkan" }, { "tiny-random-gliner-bi.slm", "cpu" },
         { "gliner-bi-small-v1.0", "cpu" }, { "gliner-bi-small-v1.0", "vulkan" },
+        { "gliner-bi-base-v1.0", "cpu" }, { "gliner-bi-base-v1.0", "vulkan" },
+        { "gliner-bi-large-v1.0", "cpu" }, { "gliner-bi-large-v1.0", "vulkan" },
+        { "gliner-biomed-bi-base-v1.0", "cpu" }, { "gliner-biomed-bi-base-v1.0", "vulkan" },
+        { "gretel-gliner-bi-base-v1.0", "cpu" }, { "gretel-gliner-bi-base-v1.0", "vulkan" },
     };
 
     public static TheoryData<string, string> BiEncoders => new()
     {
         { "tiny-random-gliner-bi", "cpu" }, { "tiny-random-gliner-bi", "vulkan" }, { "tiny-random-gliner-bi.slm", "cpu" },
         { "gliner-bi-small-v1.0", "cpu" }, { "gliner-bi-small-v1.0", "vulkan" },
+        { "gliner-bi-base-v1.0", "cpu" }, { "gliner-bi-base-v1.0", "vulkan" },
+        { "gliner-bi-large-v1.0", "cpu" }, { "gliner-bi-large-v1.0", "vulkan" },
+        { "gliner-biomed-bi-base-v1.0", "cpu" }, { "gliner-biomed-bi-base-v1.0", "vulkan" },
+        { "gretel-gliner-bi-base-v1.0", "cpu" }, { "gretel-gliner-bi-base-v1.0", "vulkan" },
     };
 
     private static readonly Dictionary<(string, string), (TaskModel Model, IEntityExtractor Client)> s_loaded = [];

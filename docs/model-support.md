@@ -6792,7 +6792,7 @@ models: the sigmoid of the recorded span logit) now applies to span models too; 
 ### 44.1 Bi-encoders (2026-12-02, issue #832)
 
 GLiNER bi-encoders (`labels_encoder` in gliner_config.json, a BERT-family label encoder; e.g. knowledgator/gliner-bi-small-v1.0 with
-sentence-transformers/all-MiniLM-L6-v2; gliner's `BiEncoderSpanModel`; only gliner-bi-small-v1.0 is verified) read the text alone,
+sentence-transformers/all-MiniLM-L6-v2; gliner's `BiEncoderSpanModel`; the verified releases are in the table below) read the text alone,
 `[CLS] word1 … [SEP]`, and every entity type through the separate label encoder: `[CLS] type [SEP]` with its own tokenizer, the mean of its rows,
 the label projection to the head width when the widths differ, then the prompt MLP. A type's representation does not depend on the text or the
 other types, so it can be computed once.
@@ -6821,6 +6821,27 @@ same entities as names, and a type's embedding is the same whatever it is packed
 |---|---|---|---|---|---|
 | tiny random (DeBERTa 32 → projection 24, random BERT label encoder 16 → 24; also as `.slm`) | 2.7e-6 | 4.4e-7 | 3.7e-6 | 5.6e-3 / 6.0e-4 | 5.6e-3 / 6.0e-4 |
 | knowledgator/gliner-bi-small-v1.0 (deberta-v3-small + all-MiniLM-L6-v2) | 2.4e-6 | 1.8e-7 | 8.8e-7 | 1.1e-3 / 8.2e-5 | 6.2e-4 / 5.9e-5 |
+| knowledgator/gliner-bi-base-v1.0 (deberta-v3-base + BAAI/bge-small-en-v1.5; #1018) | 1.8e-6 | 1.8e-7 | 1.4e-6 | | |
+| knowledgator/gliner-bi-large-v1.0 (deberta-v3-large + BAAI/bge-base-en-v1.5; #1018) | 1.7e-6 | 7.8e-7 | 2.3e-6 | | |
+| Ihor/gliner-biomed-bi-base-v1.0 (biomedical fine-tune, deberta-v3-base + bge-small-en-v1.5; #1018) | 1.3e-6 | 2.4e-7 | 1.9e-6 | | |
+| gretelai/gretel-gliner-bi-base-v1.0 (PII / PHI fine-tune, deberta-v3-base + bge-small-en-v1.5; #1018) | 4.9e-6 | 3.7e-7 | 4.7e-6 | | |
+
+Releases (#1018; `labels_encoder` and `span_mode` of each gliner_config.json, Hub listing of 2026-12-03). gliner 0.2.30 on transformers 5.22.2;
+CPU and Vulkan on llvmpipe (every logits, type embedding and entity check passes; the RTX columns are #1168); models in `~/models/hf/gliner`
+with the label encoder folders `bge-small-en-v1.5` / `bge-base-en-v1.5` (config.json, tokenizer.json, tokenizer_config.json, vocab.txt) beside
+them. The five verified bi-encoders also pass with nothing but the catalog's files (the variant's gliner_config.json, pytorch_model.bin,
+tokenizer.json, tokenizer_config.json and the companion folder; no Hugging Face cache).
+
+- Same architecture, not run: the other sizes of the fine-tunes (Ihor/gliner-biomed-bi-small / -large-v1.0, gretelai/gretel-gliner-bi-small /
+  -large-v1.0: deberta-v3-small / -large with all-MiniLM-L6-v2 / bge-base-en-v1.5). All are span (`markerV0`) models with a BERT label encoder.
+- Not supported (text encoder not DeBERTa): knowledgator/gliner-bi-{edge,small,base,large}-v2.0 (Ettin, i.e. ModernBERT, encoders
+  jhu-clsp/ettin-encoder-32m to -400m, with all-MiniLM-L6-v2 / -L12-v2, bge-small / bge-base), modern-gliner-bi-base / -large-v1.0
+  (answerdotai/ModernBERT-base / -large with bge-small / bge-base) and gliner-bi-llama-v1.0 (Sheared-LLaMA encoder). Their label encoders are
+  BERT models, so the ModernBERT ones only need a ModernBERT text encoder in `GlinerImporter` (#1167).
+- Catalog (#1018): gliner-bi-small / -base / -large-v1.0, gliner-biomed-bi-base-v1.0 and gretel-gliner-bi-base-v1.0 are verified entries. The
+  releases ship the text tokenizer (tokenizer.json) and the label encoder's weights and config, but not its tokenizer, so each entry installs
+  the label encoder's config.json, tokenizer.json, tokenizer_config.json and vocab.txt as a companion folder beside the model folder, named like
+  the `labels_encoder` repository (`besideVariantFolder`: `all-MiniLM-L6-v2`, `bge-small-en-v1.5`, `bge-base-en-v1.5`).
 
 ## 45. Speech to speech: Moshi (2026-12-02, issue #21)
 
