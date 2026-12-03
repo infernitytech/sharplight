@@ -1,5 +1,7 @@
 using Sharplight.Llm.Serving;
+using System.Text.Json.Serialization;
 using Sharplight.Runtime;
+using Sharplight.Runtime.Experts;
 
 namespace Sharplight.Studio.Models;
 
@@ -48,7 +50,25 @@ internal sealed record LoadSettings
     /// </summary>
     public int ExpertPredictionLayers { get; init; } = 1;
 
-    /// <summary>Precision of the products of f32-weight matmuls, convolutions and attention (<c>TaskLoadOptions.MatrixPrecision</c>).</summary>
+    /// <summary>With <see cref="ExpertsOnDisk"/>: how experts are read from disk (<c>ExpertOptions.Reader</c>); <c>Auto</c> picks io_uring on Linux, threads elsewhere.</summary>
+    public ExpertReaderKind ExpertReader { get; init; }
+
+    /// <summary>With <see cref="ExpertsOnDisk"/>: which experts the cache keeps (<c>ExpertOptions.CachePolicy</c>).</summary>
+    public ExpertCachePolicy ExpertCachePolicy { get; init; }
+
+    /// <summary>With <see cref="ExpertsOnDisk"/>: GiB of host memory kept free beside the expert cache, or null for the engine's default (4 GiB).</summary>
+    public double? ExpertHostReserveGiB { get; init; }
+
+    /// <summary>
+    /// Place the routed experts of the first layers on the CPU, apart from their layers, when the model does not fit (default); off moves
+    /// whole layers (<c>ExpertOptions.SplitFromLayers</c>).
+    /// </summary>
+    public bool SplitExperts { get; init; } = true;
+
+    /// <summary>
+    /// Precision of the products of f32-weight matmuls, convolutions and attention (<c>TaskLoadOptions.MatrixPrecision</c>);
+    /// <see cref="Sharplight.Runtime.MatrixPrecision.Reduced"/> also trades precision for speed in other kernels (f16 products where Strict keeps near-f32 accuracy).
+    /// </summary>
     public MatrixPrecision MatrixPrecision { get; init; }
 
     /// <summary>What loading an <c>.slm</c> package does with its stored graphs (<c>AdapterOptions.PackageGraphs</c>); other files ignore it.</summary>
@@ -60,8 +80,12 @@ internal sealed record LoadSettings
     /// <summary>Draft length of multi-token-prediction speculation with the model's own draft head; 0 disables it (ignored without a head).</summary>
     public int MtpDraftTokens { get; init; }
 
-    /// <summary>Opt-in: let kernels trade precision for speed (f16 products where the default keeps near-f32 accuracy).</summary>
-    public bool AllowReducedPrecision { get; init; }
+    /// <summary>
+    /// The settings file's former reduced-precision switch (<c>AllowReducedPrecision</c>), read only so <see cref="Migrated"/> can turn it into
+    /// <see cref="MatrixPrecision"/> <c>Reduced</c>; never written.
+    /// </summary>
+    [JsonPropertyName("AllowReducedPrecision")]
+    public bool? LegacyAllowReducedPrecision { get; init; }
 
     /// <summary>
     /// Block-scaled FP8 (default on): on GPUs whose tensor cores apply a power-of-two scale per 32 values, block-scaled E4M3 weights are
@@ -85,4 +109,19 @@ internal sealed record LoadSettings
 
     /// <summary>What happens to new requests when the KV cache is full, or null for the engine's default, queueing (several slots only).</summary>
     public KvAdmissionPolicy? KvAdmission { get; init; }
+
+    /// <summary>These settings with the former reduced-precision switch of an older settings file mapped to <see cref="MatrixPrecision"/> <c>Reduced</c>.</summary>
+    public LoadSettings Migrated()
+    {
+        if (LegacyAllowReducedPrecision is null)
+        {
+            return this;
+        }
+
+        return this with
+        {
+            MatrixPrecision = LegacyAllowReducedPrecision == true && MatrixPrecision == MatrixPrecision.Strict ? MatrixPrecision.Reduced : MatrixPrecision,
+            LegacyAllowReducedPrecision = null,
+        };
+    }
 }
