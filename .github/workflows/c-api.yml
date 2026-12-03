@@ -22,6 +22,11 @@ name: C API
 #   nuget                                  the NuGet package Sharplight.Native (runtimes/<rid>/native) from the seven packages
 #   publish (release/* pushes)             the archives as assets of the GitHub release v<version>, the NuGet package to nuget.org
 #   prerelease (main pushes)               the NuGet package to the GitHub Packages feed of the owner (docs/releasing.md)
+#   nightly-pack, nightly-publish          daily (03:47 UTC) and manually with nuget-org-prerelease (#1074): no build. Sharplight.Native of the
+#     (schedule; dispatch with             newest green c-api.yml push run of main, repacked from that run's c-api-<rid> archives as
+#      nuget-org-prerelease)               0.X.0-alpha.<height> (tools/prerelease-target.sh, as prerelease.yml's managed packages) and pushed to
+#                                          nuget.org (environment nuget); skipped when that version is there already. `dry-run` packs it as an
+#                                          artifact and publishes nothing; `publish` works from main only
 #
 # The build steps report themselves as `aot-step <rid> <step>` annotations (tools/aot-check/ci-step.sh), readable without a token:
 # bench/arm64/read_ci_results.py --workflow c-api.yml --aot.
@@ -32,13 +37,22 @@ on:
     paths-ignore: ['docs/**', 'bench/**', '**.md']
   pull_request:
     paths-ignore: ['docs/**', 'bench/**', '**.md']
+  schedule:
+    - cron: '47 3 * * *' # daily, 03:47 UTC (half an hour after prerelease.yml's managed packages)
   workflow_dispatch:
+    inputs:
+      nuget-org-prerelease:
+        description: 'off = build everything (as a push); dry-run / publish = no build, repack the newest green main run''s Sharplight.Native as 0.X.0-alpha.<height> (publish: to nuget.org, main only)'
+        type: choice
+        options: ['off', dry-run, publish]
+        default: 'off'
 
 permissions:
   contents: read
 
+# The nightly nuget.org path has a group of its own, so it never replaces a pending main push run (one pending run per group).
 concurrency:
-  group: c-api-${{ github.ref }}
+  group: c-api-${{ github.ref }}${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.nuget-org-prerelease != 'off')) && '-nuget-org' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -54,6 +68,7 @@ env:
 jobs:
   build:
     name: build (${{ matrix.rid }})
+    if: ${{ !(github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.nuget-org-prerelease != 'off')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -248,7 +263,7 @@ jobs:
     name: floor (${{ matrix.image }})
     needs: build
     # Only the linux-x64 package is needed: run when another runtime failed too (download-artifact fails without c-api-linux-x64).
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.build.result != 'skipped' }}
     strategy:
       fail-fast: false
       matrix:
@@ -295,6 +310,7 @@ jobs:
   # The Android packages (#799): android.yml's build and container jobs, called from here so that only packages that passed its checks ship
   # (the sample app and the emulator run in android.yml's own runs). Its build job uploads c-api-linux-bionic-arm64 / -x64.
   android:
+    if: ${{ !(github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.nuget-org-prerelease != 'off')) }}
     uses: ./.github/workflows/android.yml
     with:
       packages-only: true
@@ -317,40 +333,9 @@ jobs:
           merge-multiple: true
           path: dist
 
+      # The package's native files as an annotation (the log needs a token, #754); fails when a runtime or import library is missing.
       - name: Pack Sharplight.Native
-        run: |
-          mkdir -p "$RUNNER_TEMP/packages"
-          for archive in dist/*.tar.gz dist/*.zip; do
-            case "$archive" in
-              *-symbols.*) ;;
-              *.tar.gz) tar -xzf "$archive" -C "$RUNNER_TEMP/packages" ;;
-              *.zip) unzip -q "$archive" -d "$RUNNER_TEMP/packages" ;;
-            esac
-          done
-          ls "$RUNNER_TEMP/packages"
-          dotnet pack packaging/c-api/Sharplight.Native.Package.csproj -c Release -p:CApiPackages="$RUNNER_TEMP/packages" -o nupkg
-          # The package's native files as an annotation (the log needs a token, #754); fails when a runtime or import library is missing.
-          tools/aot-check/ci-step.sh "nuget" bash -c '
-            set -e
-            pkg=$(ls nupkg/*.nupkg | grep -v "\.symbols\." | head -1)
-            echo "package: $(basename "$pkg") ($(du -h "$pkg" | cut -f1))"
-            files=$(unzip -Z1 "$pkg")
-            missing=0
-            for rid in linux-x64 linux-arm64 osx-arm64 win-x64 win-arm64 linux-bionic-arm64 linux-bionic-x64; do
-              grep -q "^runtimes/$rid/native/." <<< "$files" || { echo "package: missing runtimes/$rid/native"; missing=1; }
-            done
-            # Android: the library alone. NuGet takes the nearest RID folder whole (android-arm64 -> linux-bionic-arm64 -> linux-arm64),
-            # so a glibc Slang here would end up in Android apps.
-            for rid in linux-bionic-arm64 linux-bionic-x64; do
-              extra=$(grep "^runtimes/$rid/native/." <<< "$files" | grep -vx "runtimes/$rid/native/libSharplight.Native.so" || true)
-              [[ -z "$extra" ]] || { echo "package: runtimes/$rid/native holds more than libSharplight.Native.so: $(echo $extra)"; missing=1; }
-            done
-            for rid in win-x64 win-arm64; do
-              grep -qx "build/native/lib/$rid/Sharplight.Native.lib" <<< "$files" || { echo "package: missing build/native/lib/$rid/Sharplight.Native.lib"; missing=1; }
-            done
-            grep -qx "build/native/include/sharplight.h" <<< "$files" || { echo "package: missing build/native/include/sharplight.h"; missing=1; }
-            grep -E "^(runtimes|build/native)/.*[^/]$" <<< "$files" | sed "s/^/package:   /"
-            exit $missing'
+        run: tools/aot-check/ci-step.sh "nuget" packaging/c-api/pack-nuget.sh dist nupkg
 
       - uses: actions/upload-artifact@v4
         with:
@@ -432,3 +417,139 @@ jobs:
           --source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json"
           --skip-duplicate
           --no-symbols
+
+  # Daily nuget.org prerelease of Sharplight.Native (#1074, docs/releasing.md "Prerelease feed"), the C API's counterpart of
+  # prerelease.yml: nothing is built. The newest green push run of main of this workflow built, tested and packaged the seven runtimes;
+  # its c-api-<rid> archives are repacked with nuget.org's clean version 0.X.0-alpha.<height> (nbgv's 0.X.<height>-alpha.g<commit>
+  # of c-api-nuget would sort above the release branch's 0.X.N). The height is that run's commit's, so it may lag prerelease.yml's
+  # (whose CI runs also follow documentation-only commits).
+  nightly-pack:
+    if: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.nuget-org-prerelease != 'off')) && !github.event.repository.fork }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read # find the c-api.yml run and download its archives
+    outputs:
+      feed: ${{ steps.target.outputs.feed }}
+      version: ${{ steps.target.outputs.version }}
+      skip: ${{ steps.target.outputs.skip }}
+    steps:
+      - name: C API run
+        id: run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          read -r id sha url < <(gh run list -R "$GITHUB_REPOSITORY" --workflow c-api.yml --branch main --event push --status success \
+            --limit 1 --json databaseId,headSha,url --jq '.[0] | "\(.databaseId) \(.headSha) \(.url)"')
+          if [ -z "$id" ] || [ "$id" = null ]; then echo "::error::no green c-api.yml push run of main found"; exit 1; fi
+          echo "c-api.yml run $id ($url), commit $sha"
+          { echo "id=$id"; echo "sha=$sha"; echo "url=$url"; } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.run.outputs.sha }}
+          fetch-depth: 0 # Nerdbank.GitVersioning needs the history to compute the version height
+
+      - name: Version
+        id: nbgv
+        uses: dotnet/nbgv@v0.4
+        with:
+          setAllVars: true
+
+      # Feed and version as for prerelease.yml (schedule → nuget.org; dispatch: publish → nuget.org from main only, dry-run → none), and
+      # whether Sharplight.Native has that version on nuget.org already.
+      - name: Target
+        id: target
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          PUBLISH_NUGET_ORG: ${{ inputs.nuget-org-prerelease == 'publish' }}
+          MAJOR_MINOR: ${{ steps.nbgv.outputs.MajorMinorVersion }}
+          HEIGHT: ${{ steps.nbgv.outputs.VersionHeight }}
+          PRERELEASE: ${{ steps.nbgv.outputs.PrereleaseVersion }}
+          NBGV_VERSION: ${{ steps.nbgv.outputs.NuGetPackageVersion }}
+          NUGET_INDEX: https://api.nuget.org/v3-flatcontainer/sharplight.native/index.json
+        run: bash tools/prerelease-target.sh
+
+      - uses: actions/setup-dotnet@v4
+        if: steps.target.outputs.skip != 'true'
+        with:
+          dotnet-version: '11.0.x'
+
+      # The seven c-api-<rid> archives (c-api-nuget comes along and is ignored by pack-nuget.sh).
+      - uses: actions/download-artifact@v4
+        if: steps.target.outputs.skip != 'true'
+        with:
+          pattern: c-api-*
+          merge-multiple: true
+          path: dist
+          run-id: ${{ steps.run.outputs.id }}
+          github-token: ${{ github.token }}
+
+      - name: Pack Sharplight.Native
+        if: steps.target.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.target.outputs.version }}
+        run: tools/aot-check/ci-step.sh "nuget nightly" packaging/c-api/pack-nuget.sh dist nupkg "$VERSION"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.target.outputs.skip != 'true'
+        with:
+          name: c-api-nuget-${{ steps.target.outputs.version }}
+          path: nupkg/*.nupkg
+          if-no-files-found: error
+
+      - name: Summary
+        env:
+          FEED: ${{ steps.target.outputs.feed }}
+          VERSION: ${{ steps.target.outputs.version }}
+          SKIP: ${{ steps.target.outputs.skip }}
+          SHA: ${{ steps.run.outputs.sha }}
+          URL: ${{ steps.run.outputs.url }}
+        run: |
+          case "$FEED/$SKIP" in
+            nuget.org/true) line="Sharplight.Native $VERSION is on nuget.org already; nothing to publish" ;;
+            nuget.org/*) line="Packed Sharplight.Native $VERSION for nuget.org (job nightly-publish pushes it)" ;;
+            *) line="Dry run: packed Sharplight.Native $VERSION (artifact c-api-nuget-$VERSION), published nothing" ;;
+          esac
+          echo "$line (commit $SHA, c-api.yml run $URL)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  nightly-publish:
+    needs: nightly-pack
+    if: needs.nightly-pack.outputs.feed == 'nuget.org' && needs.nightly-pack.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    environment: nuget
+    permissions:
+      id-token: write # nuget.org trusted publishing (OIDC); the policy of this workflow file (c-api.yml, environment nuget)
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: c-api-nuget-${{ needs.nightly-pack.outputs.version }}
+          path: nupkg
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: nuget.org login (trusted publishing)
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ vars.NUGET_USER }}
+
+      # As in prerelease.yml: nuget.org rejects packages above 250 MB. Sharplight.Native is the only package here, so a too large one
+      # fails the job instead of publishing nothing with a warning.
+      - name: Push Sharplight.Native
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+          VERSION: ${{ needs.nightly-pack.outputs.version }}
+        run: |
+          limit=$((250 * 1024 * 1024))
+          for package in nupkg/*.nupkg; do
+            if [ "$(stat -c %s "$package")" -gt "$limit" ]; then
+              echo "::error::$(basename "$package") exceeds nuget.org's 250 MB limit ($(du -h "$package" | cut -f1)); not pushed"
+              exit 1
+            fi
+            dotnet nuget push "$package" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+          done
+          echo "Published Sharplight.Native $VERSION to nuget.org" >> "$GITHUB_STEP_SUMMARY"
