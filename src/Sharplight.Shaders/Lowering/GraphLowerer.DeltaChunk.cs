@@ -1,3 +1,4 @@
+using System.Globalization;
 using Sharplight.Graph;
 using Sharplight.Runtime;
 using Sharplight.Tensors;
@@ -325,7 +326,73 @@ internal sealed partial class GraphLowerer
             return;
         }
 
+        // CUDA gated delta rule: the row form of the state pass (delta_chunk_rows.cu) for the batches DeltaChunkRowsWarps gives it.
+        if (ssd is null && valueHeads == 0 && prepGroup == 1 && _compiler.CompilesCuda(_opt.Target) && !macros.ContainsKey("NO_DELTA")
+            && (dk == 64 || dk == 128) && DeltaChunkRowsSharedBytes(dk, plan.Parts) <= _opt.MaxSharedMemory)
+        {
+            int Warps(Bindings b) => DeltaChunkRowsWarps(plan.Parts, hv * Runs(b), dv);
+            var rowVariants = new List<KernelVariant>();
+            foreach (int warps in DeltaChunkRowsWarpOptions(plan.Parts, dv))
+            {
+                var rowMacros = new Dictionary<string, string>(macros, StringComparer.Ordinal) { ["DCR_WARPS"] = warps.ToString(CultureInfo.InvariantCulture) };
+                var kernel = _compiler.CompileCuda("delta_chunk_rows.cu", "", "delta_chunk_rows", warps * 32, (int)DeltaChunkRowsSharedBytes(dk, plan.Parts),
+                    _opt.Target, rowMacros, _opt.Cache, null, _opt.Compile.CancellationToken);
+                int w = warps;
+                rowVariants.Add(new KernelVariant(b => when(b) && Warps(b) == w, kernel, b => new Grid((uint)hv, (uint)(dv / (16 * w)), Runs(b))));
+            }
+
+            if (rowVariants.Count > 0)
+            {
+                stateVariants = [.. rowVariants, .. stateVariants.Select(x => x with { When = b => x.When(b) && Warps(b) == 0 })];
+            }
+        }
+
         Emit($"delta_chunk {name}", nodes, [.. stateVariants], args, [qkPlanes, tpPlanes, cumDecay, v, st, .. ssdD, .. runTable], [o, st]);
+    }
+
+    /// <summary>
+    /// Dynamic shared memory of <c>delta_chunk_rows.cu</c>: the K and Q planes (64 x <paramref name="dk"/> halves), the Tb and P planes
+    /// (64 x 64) per part and G.
+    /// </summary>
+    private static long DeltaChunkRowsSharedBytes(long dk, int parts) => parts * 2L * DeltaChunkRows * dk * 2 + parts * 2L * DeltaChunkRows * DeltaChunkRows * 2 + DeltaChunkRows * 4;
+
+    /// <summary>
+    /// Warps per block of the row form of the CUDA state pass (<c>delta_chunk_rows.cu</c>, #1116) for <paramref name="headRuns"/> (value heads
+    /// x runs) of <paramref name="dv"/> value rows, or 0 for <c>delta_chunk_state</c>. A block of w warps holds 16 w state rows of one head-run
+    /// and stages the chunk's operands once for them; its 96 KB (two parts) or 48 KB (one part) of shared memory leave one or two blocks per
+    /// multiprocessor. Two parts: eight warps once those blocks fill the compute units, four while four-warp blocks fill half of them,
+    /// else the column blocks of <c>delta_chunk_state</c>, whose finer grid wins there; one part: four warps (two blocks per unit) under the
+    /// same rule. RTX 4090 (128 units), Qwen3.8-27B shapes (48 value heads, 128 / 128), state pass µs, delta_chunk_state → rows:
+    /// two parts 8 x 256 419 → 269 (8 warps; 311 with 4), 4 x 512 429 → 296 (302), 1 x 2048 517 → 356 (4 warps; 487 with 8);
+    /// one part 225 → 161, 217 → 159, 245 → 195 (4 warps). 16 value heads: two parts 8 x 256 146 → 93, 4 x 512 149 → 112 (4 warps),
+    /// 1 x 2048 225 (rows: 340); one part 68 → 39, 65 → 56, 1 x 2048 110 (rows: 184). Benchmarks §340.
+    /// </summary>
+    private int DeltaChunkRowsWarps(int parts, long headRuns, long dv)
+    {
+        if (DiagnosticSwitches.DeltaChunkRows is int forced)
+        {
+            return forced is 2 or 4 or 8 && dv % (16 * forced) == 0 ? forced : 0;
+        }
+
+        long units = _opt.ComputeUnits > 0 ? _opt.ComputeUnits : 128;
+        long Blocks(int warps) => dv % (16 * warps) == 0 ? headRuns * (dv / (16 * warps)) : 0;
+        if (parts == 2 && Blocks(8) >= units)
+        {
+            return 8;
+        }
+
+        return Blocks(4) * 2 >= units ? 4 : 0;
+    }
+
+    /// <summary>The warp counts <see cref="DeltaChunkRowsWarps"/> can choose for <paramref name="parts"/> and <paramref name="dv"/> (the kernels to compile).</summary>
+    private static int[] DeltaChunkRowsWarpOptions(int parts, long dv)
+    {
+        if (DiagnosticSwitches.DeltaChunkRows is int forced)
+        {
+            return forced is 2 or 4 or 8 && dv % (16 * forced) == 0 ? [forced] : [];
+        }
+
+        return [.. (parts == 2 ? new[] { 8, 4 } : [4]).Where(w => dv % (16 * w) == 0)];
     }
 
     /// <summary>

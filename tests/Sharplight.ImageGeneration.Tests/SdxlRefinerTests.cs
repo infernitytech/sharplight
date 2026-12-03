@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Sharplight.Models;
 using Sharplight.Imaging;
+using Sharplight.Vision;
 
 namespace Sharplight.ImageGeneration.Tests;
 
@@ -124,7 +125,7 @@ public sealed class SdxlRefinerTests
         // 20 Euler steps cut at 0.8: 16 on the base, 4 on the refiner, plus the final update.
         Assert.Equal(index.GetProperty("steps").GetInt32(), total);
         Assert.Equal(total + 1, updates);
-        var expected = PlanarImage.FromPlanar(Tensor("image"), size, size, 0f, 1f);
+        var expected = RgbImage.FromPlanar(Tensor("image"), size, size, 0f, 1f);
         string output = Environment.GetEnvironmentVariable("SHARPLIGHT_SD_TEST_OUTPUT") ?? "";
         if (output.Length > 0)
         {

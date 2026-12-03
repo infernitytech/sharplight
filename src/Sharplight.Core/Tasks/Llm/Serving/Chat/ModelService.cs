@@ -315,7 +315,7 @@ public sealed class ModelService
 
     /// <summary>The pixels of an image part.</summary>
     /// <exception cref="EngineException">The part has no inline image, or it cannot be decoded (code <c>invalid_request</c>).</exception>
-    private Vision.ImageInput DecodeImage(ImageData? image)
+    private Vision.RgbImage DecodeImage(ImageData? image)
     {
         if (image?.Bytes is not { Length: > 0 })
         {

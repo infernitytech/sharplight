@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using Sharplight.Architectures;
-using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
@@ -50,7 +49,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     private readonly bool _classifierFree;
     private readonly int _sizeConditions;
     private bool _releaseTextEncoders;
-    private (string Prompt, string? Negative, int Rows, IReadOnlyList<ImageInput>? Images, PromptConditioning Conditioning)? _lastConditioning;
+    private (string Prompt, string? Negative, int Rows, IReadOnlyList<RgbImage>? Images, PromptConditioning Conditioning)? _lastConditioning;
     private readonly int _patchSize;
     private readonly int _latentChannels;
     private readonly int _downscale;
@@ -298,7 +297,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         var references = run.References == 0 ? null : await Task.Run(() => EncodeReferences(request.ReferenceImages!, run, cancellationToken), cancellationToken).ConfigureAwait(false);
         // FLUX ControlNets (except XLabs') take the control images' latents (diffusers encodes them once per call), UNet ControlNets their pixels.
         var control = run.Controls.Count == 0 ? null : await Task.Run(() => ControlInputs(run, cancellationToken), cancellationToken).ConfigureAwait(false);
-        var images = new List<ImageInput>(run.Count);
+        var images = new List<RgbImage>(run.Count);
         var timesteps = CreateSampler(run).Timesteps;
         int evaluations = timesteps.Count;
         int start = !startsFromImage ? 0 : CreateSampler(run).StartIndex(run.Steps, strength);
@@ -384,7 +383,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             }
 
             int before = image * perImage + evaluations - start;
-            ImageInput? refined = null;
+            RgbImage? refined = null;
             await foreach (var update in refiner.RefineAsync(request, refinerOptions! with { Seed = seed }, latents, cutoff, before, total, cancellationToken)
                 .ConfigureAwait(false))
             {
@@ -535,7 +534,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             throw new ArgumentException("Inpainting needs ImageGenerationRequest.Image as well as the mask.", nameof(request));
         }
 
-        ImageInput? controlMask = null;
+        RgbImage? controlMask = null;
         if (InpaintingControlNet && request.Mask is not null)
         {
             // An inpainting ControlNet takes the request's image and mask as its condition; one condition on that same image sets its scale and
@@ -732,7 +731,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     /// The language model's view of the reference images (Qwen-Image-Edit): each image resized to <see cref="_conditionPixels"/> pixels (its
     /// aspect ratio kept, sides multiples of 32), preprocessed and run through the vision tower.
     /// </summary>
-    private ImagePrompt EncodePictures(IReadOnlyList<ImageInput> images, CancellationToken cancellationToken)
+    private ImagePrompt EncodePictures(IReadOnlyList<RgbImage> images, CancellationToken cancellationToken)
     {
         var encoder = VisionEncoder.FromCompiled(_model.Definition, Compiled(ModelComponentRoles.TextEncoder, WellKnown.VisionEncodeGraph, null, cancellationToken),
             _contextLength - _promptSkip, new Qwen35Multimodal());
@@ -742,8 +741,8 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         {
             var (width, height) = FitArea(_conditionPixels, image.Width, image.Height);
             var planes = new float[3 * image.Width * image.Height];
-            PlanarImage.ToPlanar(image, planes, 0f, 1f);
-            var condition = PlanarImage.FromPlanar(PlanarResize.Resize(planes, 3, image.Height, image.Width, height, width, lanczos: true), width, height, 0f, 1f);
+            image.ToPlanar(planes, 0f, 1f);
+            var condition = RgbImage.FromPlanar(PlanarResize.Resize(planes, 3, image.Height, image.Width, height, width, lanczos: true), width, height, 0f, 1f);
             var pre = encoder.Preprocess(condition);
             preprocessed.Add(pre);
             embeddings.Add(encoder.Encode(pre));
@@ -1241,7 +1240,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         result.CopyTo(output);
     }
 
-    private ImageInput Decode(DiffusionRun run, float[] latents, bool tiny = false, CancellationToken cancellationToken = default)
+    private RgbImage Decode(DiffusionRun run, float[] latents, bool tiny = false, CancellationToken cancellationToken = default)
     {
         bool useTiny = (tiny || run.TinyAutoencoder) && _tinyDecoder;
         var decoder = useTiny
@@ -1253,14 +1252,14 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         decoder.Run(parameters);
         var pixels = new float[3 * run.Width * run.Height];
         decoder.GetOutput<float>(DiffusionGraphs.Image, pixels);
-        return PlanarImage.FromPlanar(pixels, run.Width, run.Height, 0f, 1f);
+        return RgbImage.FromPlanar(pixels, run.Width, run.Height, 0f, 1f);
     }
 
     /// <summary>The control image as the ControlNet takes it: resized to the output size (Lanczos, as diffusers' image processor), [3, H, W] in [0, 1].</summary>
-    private static float[] ControlPixels(ImageInput image, DiffusionRun run)
+    private static float[] ControlPixels(RgbImage image, DiffusionRun run)
     {
         var planes = new float[3 * image.Width * image.Height];
-        PlanarImage.ToPlanar(image, planes, 0f, 1f);
+        image.ToPlanar(planes, 0f, 1f);
         return image.Width == run.Width && image.Height == run.Height
             ? planes
             : PlanarResize.Resize(planes, 3, image.Height, image.Width, run.Height, run.Width, lanczos: true);
@@ -1271,7 +1270,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     /// under the mask black, its model latents ((mean − shift) · scale), then the mask at latent resolution (nearest) inverted: 1 = keep. The
     /// mask is binarized at 0.5 after a Lanczos resize of its luma (PIL's "L"), as diffusers' mask processor does.
     /// </summary>
-    private float[] InpaintControlLatents(ImageInput image, ImageInput mask, DiffusionRun run, CancellationToken cancellationToken)
+    private float[] InpaintControlLatents(RgbImage image, RgbImage mask, DiffusionRun run, CancellationToken cancellationToken)
     {
         var pixels = ControlPixels(image, run);
         var maskPixels = ControlPixels(mask, run);
@@ -1330,10 +1329,10 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     /// The model latents of the input image (resized to the output size): the VAE encoder's scaled mean; with <paramref name="tiny"/> the
     /// tiny autoencoder's when the run asks for it.
     /// </summary>
-    private float[] EncodeImage(ImageInput image, DiffusionRun run, bool lanczos = false, bool tiny = true, CancellationToken cancellationToken = default)
+    private float[] EncodeImage(RgbImage image, DiffusionRun run, bool lanczos = false, bool tiny = true, CancellationToken cancellationToken = default)
     {
         var planes = new float[3 * image.Width * image.Height];
-        PlanarImage.ToPlanar(image, planes, 0f, 1f);
+        image.ToPlanar(planes, 0f, 1f);
         var resized = PlanarResize.Resize(planes, 3, image.Height, image.Width, run.Height, run.Width, lanczos);
         var encoder = tiny && run.TinyAutoencoder && _tinyEncoder
             ? Compiled(DiffusionGraphs.TinyVaeRole, DiffusionGraphs.TinyVaeEncode, run.Dimensions, cancellationToken)
@@ -1366,13 +1365,13 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         }
 
         var planes = new float[3 * image.Width * image.Height];
-        PlanarImage.ToPlanar(image, planes, 0f, 1f);
+        image.ToPlanar(planes, 0f, 1f);
         var resized = PlanarResize.Resize(planes, 3, image.Height, image.Width, run.Height, run.Width);
         if (request.Mask is { } pixelMask)
         {
             // diffusers: masked_image = image * (mask < 0.5) in [-1, 1], that is mid grey inside the mask.
             var maskPlanes = new float[3 * pixelMask.Width * pixelMask.Height];
-            PlanarImage.ToPlanar(pixelMask, maskPlanes, 0f, 1f);
+            pixelMask.ToPlanar(maskPlanes, 0f, 1f);
             var maskResized = PlanarResize.Resize(maskPlanes, 3, pixelMask.Height, pixelMask.Width, run.Height, run.Width);
             int pixels = run.Width * run.Height;
             for (int i = 0; i < pixels; i++)
@@ -1409,7 +1408,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     }
 
     /// <summary>The model latents of the reference images (each resized to the output size) for an editing denoiser, [R, C, h, w].</summary>
-    private float[] EncodeReferences(IReadOnlyList<ImageInput> images, DiffusionRun run, CancellationToken cancellationToken)
+    private float[] EncodeReferences(IReadOnlyList<RgbImage> images, DiffusionRun run, CancellationToken cancellationToken)
     {
         var latents = new float[run.LatentSize * images.Count];
         for (int i = 0; i < images.Count; i++)
@@ -1422,10 +1421,10 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     }
 
     /// <summary>The mask at latent resolution (nearest sampling, 1 = regenerate).</summary>
-    private static float[] LatentMask(ImageInput mask, DiffusionRun run)
+    private static float[] LatentMask(RgbImage mask, DiffusionRun run)
     {
         var planes = new float[3 * mask.Width * mask.Height];
-        PlanarImage.ToPlanar(mask, planes, 0f, 1f);
+        mask.ToPlanar(planes, 0f, 1f);
         var resized = PlanarResize.Resize(planes, 3, mask.Height, mask.Width, run.Height, run.Width);
         int pixels = run.Width * run.Height;
         var latentMask = new float[run.LatentWidth * run.LatentHeight];
@@ -1471,7 +1470,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             : LatentNoise.Draw(seed, 0, run.LatentSize);
 
     /// <summary>A preview of the current estimate: decoded by the tiny autoencoder when the model has one, else the latent colours.</summary>
-    private ImageInput Preview(float[] latents, DiffusionRun run, CancellationToken cancellationToken)
+    private RgbImage Preview(float[] latents, DiffusionRun run, CancellationToken cancellationToken)
         => _tinyDecoder ? Decode(run, latents, tiny: true, cancellationToken) : LatentPreview.Render(latents, run.LatentChannels, run.LatentHeight, run.LatentWidth, _rgbFactors);
 
     private CompiledModel Compiled(string role, string graph, IReadOnlyDictionary<string, long>? dimensions, CancellationToken cancellationToken)

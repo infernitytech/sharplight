@@ -388,7 +388,7 @@ Breaks are allowed until 1.0, so do them once with `SHARPLIGHT_ABI_VERSION` 2 in
 ### 13. `ImageInput` → `RgbImage` (#1092, high, mechanical)
 
 `ImageInput` is also the type of results (`IImageUpscaler`, `ImageGenerationResult.Images`, `VideoClip.Frames`, `VideoFrame.ToImage()`).
-Renamed in one mechanical change after areas 5-7 land (to avoid conflicts); `PlanarImage`'s converters become `RgbImage.FromPlanar` /
+Done in #1092 (migration.md "`ImageInput` → `RgbImage`"): one mechanical rename; `PlanarImage`'s converters became `RgbImage.FromPlanar` /
 `ToPlanar`. ~190 files.
 
 ### 14. Serving engine surface (#1093, medium)

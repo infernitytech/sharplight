@@ -74,7 +74,7 @@ internal sealed class PaddleOcrRecognizerClient : ITextRecognizer
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public Task<TextRecognitionResult> RecognizeAsync(ImageInput image, TextRecognitionOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<TextRecognitionResult> RecognizeAsync(RgbImage image, TextRecognitionOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         image.Validate();
@@ -113,7 +113,7 @@ internal sealed class PaddleOcrRecognizerClient : ITextRecognizer
         }
     }
 
-    private TextRecognitionResult Recognize(ImageInput image, CancellationToken cancellationToken)
+    private TextRecognitionResult Recognize(RgbImage image, CancellationToken cancellationToken)
     {
         if (_detectorProcessor is null)
         {
@@ -127,10 +127,10 @@ internal sealed class PaddleOcrRecognizerClient : ITextRecognizer
         {
             cancellationToken.ThrowIfCancellationRequested();
             var (rgb, width, height) = TextDetectionPostProcessing.Crop(image, quad);
-            var line = new ImageInput(width, height, rgb);
+            var line = new RgbImage(width, height, rgb);
             if (_orientationProcessor is not null && IsUpsideDown(line, cancellationToken))
             {
-                line = new ImageInput(width, height, Turn(rgb));
+                line = new RgbImage(width, height, Turn(rgb));
             }
 
             var (text, score) = ReadLine(line, cancellationToken);
@@ -171,7 +171,7 @@ internal sealed class PaddleOcrRecognizerClient : ITextRecognizer
         return (Math.Max((int)Math.Round(w / 32.0, MidpointRounding.ToEven) * 32, 32), Math.Max((int)Math.Round(h / 32.0, MidpointRounding.ToEven) * 32, 32));
     }
 
-    private List<TextDetectionPostProcessing.TextQuad> Detect(ImageInput image, CancellationToken cancellationToken)
+    private List<TextDetectionPostProcessing.TextQuad> Detect(RgbImage image, CancellationToken cancellationToken)
     {
         var (width, height) = DetectorSize(image.Width, image.Height, _limitSide, _limitType, _maxSide);
         var processed = new ImageProcessor(_detectorProcessor! with { ResizeMode = ImageResizeMode.Exact, Width = width, Height = height }).Process(image);
@@ -202,7 +202,7 @@ internal sealed class PaddleOcrRecognizerClient : ITextRecognizer
     internal static int GraphWidth(int width, int minWidth, int maxWidth)
         => width <= minWidth ? minWidth : Math.Min(maxWidth, (width + WidthStep - 1) / WidthStep * WidthStep);
 
-    private (string Text, float Score) ReadLine(ImageInput line, CancellationToken cancellationToken)
+    private (string Text, float Score) ReadLine(RgbImage line, CancellationToken cancellationToken)
     {
         int width = TargetWidth(line.Width, line.Height, _height, _minWidth, _maxWidth);
         int graphWidth = Math.Max(width, GraphWidth(width, _minWidth, _maxWidth));
@@ -289,7 +289,7 @@ internal sealed class PaddleOcrRecognizerClient : ITextRecognizer
     }
 
     /// <summary>Whether the orientation classifier's most likely class for a line is the second (180 degrees).</summary>
-    private bool IsUpsideDown(ImageInput line, CancellationToken cancellationToken)
+    private bool IsUpsideDown(RgbImage line, CancellationToken cancellationToken)
     {
         _orientation ??= _model.CompileComponent(PpOcrAdapter.OrientationRole, PpOcrAdapter.OrientGraph, null, null, cancellationToken);
         _orientation.SetInput<float>(Pixels(_orientation), new ImageProcessor(_orientationProcessor!).Process(line).Planes.Span);

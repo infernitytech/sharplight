@@ -91,7 +91,7 @@ public sealed class RealSeedVrInstallTests
                 pixels[i] = (byte)(i * 7 % 251);
             }
 
-            var result = await lease.Client.EnhanceAsync(VideoEnhancementRequest.FromImage(new ImageInput(64, 48, pixels)),
+            var result = await lease.Client.EnhanceAsync(VideoEnhancementRequest.FromImage(new RgbImage(64, 48, pixels)),
                 new VideoEnhancementOptions { Width = 128, Height = 96, Seed = 42 }, TestContext.Current.CancellationToken);
 
             var frame = Assert.Single(result.Video.Frames);

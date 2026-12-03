@@ -82,7 +82,7 @@ internal sealed class DenseDetectorClient : IObjectDetector
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public Task<ObjectDetectionResult> DetectAsync(ImageInput image, ObjectDetectionOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<ObjectDetectionResult> DetectAsync(RgbImage image, ObjectDetectionOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         cancellationToken.ThrowIfCancellationRequested();
@@ -118,7 +118,7 @@ internal sealed class DenseDetectorClient : IObjectDetector
         _gate.Dispose();
     }
 
-    private ObjectDetectionResult DecodeChannelsFirst(float[] raw, float[]? protos, ProcessedImage processed, ImageInput image, ObjectDetectionOptions options)
+    private ObjectDetectionResult DecodeChannelsFirst(float[] raw, float[]? protos, ProcessedImage processed, RgbImage image, ObjectDetectionOptions options)
     {
         int classes = _channels - 4 - _masks;
         var boxes = new List<BoundingBox>();
@@ -178,7 +178,7 @@ internal sealed class DenseDetectorClient : IObjectDetector
         return new ObjectDetectionResult(objects);
     }
 
-    private ObjectDetectionResult DecodeEndToEnd(float[] raw, ProcessedImage processed, ImageInput image, ObjectDetectionOptions options)
+    private ObjectDetectionResult DecodeEndToEnd(float[] raw, ProcessedImage processed, RgbImage image, ObjectDetectionOptions options)
     {
         var objects = new List<DetectedObject>();
         for (int q = 0; q < _cells; q++)
@@ -200,7 +200,7 @@ internal sealed class DenseDetectorClient : IObjectDetector
         return new ObjectDetectionResult(objects);
     }
 
-    private DetectedObject Make(int index, float score, BoundingBox inputBox, ProcessedImage processed, ImageInput image, SegmentMask? mask)
+    private DetectedObject Make(int index, float score, BoundingBox inputBox, ProcessedImage processed, RgbImage image, SegmentMask? mask)
     {
         // Model input coordinates to source pixels: undo the crop / padding offset, then the scale.
         var box = new BoundingBox((inputBox.X1 + processed.OffsetX) / processed.ScaleX, (inputBox.Y1 + processed.OffsetY) / processed.ScaleY,
@@ -209,7 +209,7 @@ internal sealed class DenseDetectorClient : IObjectDetector
     }
 
     /// <summary>The mask of one detection: the coefficients over the prototypes, sampled bilinearly (as the logit map upsampled to the input) at every source pixel, cut at the box.</summary>
-    private SegmentMask BuildMask(float[] coefficients, float[] protos, BoundingBox inputBox, ProcessedImage processed, ImageInput image, float score)
+    private SegmentMask BuildMask(float[] coefficients, float[] protos, BoundingBox inputBox, ProcessedImage processed, RgbImage image, float score)
     {
         int plane = _protoHeight * _protoWidth;
         var logits = new float[plane];

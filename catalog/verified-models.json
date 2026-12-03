@@ -25953,6 +25953,103 @@
       ]
     },
     {
+      "id": "oneformer-dinat-large-ade",
+      "name": "OneFormer DiNAT-L ADE20K",
+      "kind": "image-segmentation-semantic",
+      "family": "OneFormer",
+      "architecture": "oneformer",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "SHI Labs (OneFormer)",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/SHI-Labs/OneFormer"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1429831910,
+          "companions": [],
+          "repository": "shi-labs/oneformer_ade20k_dinat_large",
+          "revision": "453055091607f8582e2e961ea1106e3bd87efd7d",
+          "include": [
+            "config.json",
+            "preprocessor_config.json",
+            "pytorch_model.bin",
+            "vocab.json",
+            "merges.txt",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 84661,
+              "gitOid": "fd0c206ba63cd0b324f849abd64b17869cbd1a73"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 8709,
+              "gitOid": "a3963e0b8f08a5ee62f5e50ea9e9856a9a5ec7ab"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 893198893,
+              "sha256": "45f461cea356d4ddcace9d275eac5c28bee345724f15804a78cd0eef5c988831"
+            },
+            {
+              "path": "vocab.json",
+              "size": 1059962,
+              "gitOid": "469be27c5c010538f845f518c4f5e8574c78f7c8"
+            },
+            {
+              "path": "merges.txt",
+              "size": 524619,
+              "gitOid": "76e821f1b6f0a9709293c3b6b51ed90980b3166b"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 809,
+              "gitOid": "ce1e025ad1f5b9c5310975df6e4560bda2b9e7ad"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 472,
+              "gitOid": "2c2130b544c0c5a72d5d00da071ba130a9800fb2"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "semantic scores 1.4e-6 relative, label map and panoptic segment maps 100 % equal, instances identical on a 640 px image (transformers 4.46 \u002B NATTEN 0.17)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-03",
+        "tests": []
+      },
+      "notes": "DiNAT-L backbone (dilated neighborhood attention, kernel 11, dilations up to 20); fixed 640 px square input (the processor\u0027s shortest edge); the task token needs the repository\u0027s \u0060vocab.json\u0060 \u002B \u0060merges.txt\u0060; semantic, instance and panoptic outputs (\u0060IUniversalSegmenter\u0060); \u0060pytorch_model.bin\u0060 only (the \u0060.pth\u0060 of the original release is not read)",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "model": "OneFormer DiNAT-L ADE20K",
+            "repositories": "shi-labs/oneformer_ade20k_dinat_large",
+            "task": "image-segmentation-semantic"
+          }
+        }
+      ]
+    },
+    {
       "id": "trocr-base-handwritten",
       "name": "TrOCR base handwritten",
       "kind": "ocr",
@@ -30769,6 +30866,70 @@
         "tests": []
       },
       "notes": "HF convnext format",
+      "doc": []
+    },
+    {
+      "id": "dinat-mini-in1k-224",
+      "name": "DiNAT Mini 224 (ImageNet-1k)",
+      "kind": "image-classification",
+      "family": "DiNAT",
+      "architecture": "dinat",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "SHI Labs (NATTEN)",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/SHI-Labs/Neighborhood-Attention-Transformer"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 494705330,
+          "companions": [],
+          "repository": "shi-labs/dinat-mini-in1k-224",
+          "revision": "3f3b40b077e01ab6b02780f081cc878d17ab483b",
+          "include": [
+            "config.json",
+            "pytorch_model.bin",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 70024,
+              "gitOid": "b0e237dedae5d4d6b14f54978a2090827b8a243c"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 80045345,
+              "sha256": "f2cb106bc508332230cc83a5854950de87ad82c5c583dccec33ee09048a6c4e6"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 239,
+              "gitOid": "294caa65af3759d572bd1c691c840a81b74c18ba"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "logits \u003C 2e-3 vs transformers 4.46 \u002B NATTEN 0.17, same top-1",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-03",
+        "tests": []
+      },
+      "notes": "dilated neighborhood attention as gathers of each query\u0027s kernel\u00B2 keys (Core DinatBackbone); fixed 224 px input",
       "doc": []
     },
     {
@@ -36284,12 +36445,16 @@
       ],
       "verification": {
         "reference": "transformers",
-        "summary": "page OCR on a synthetic page: same lines and texts as transformers\u0027 detector \u002B model-card crop \u002B recognizer pipeline; detector probability map within 2e-4, recognizer CTC ids equal and probabilities within 5e-5 (CPU)",
+        "summary": "page OCR on a synthetic page: same lines and texts as transformers\u0027 detector \u002B model-card crop \u002B recognizer pipeline; detector probability map within 2e-4, recognizer CTC ids equal and probabilities within 5e-5 (CPU, CUDA and Vulkan on an RTX 4090)",
         "providers": [
-          "CPU"
+          "CPU",
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-02",
-        "tests": []
+        "date": "2026-12-03",
+        "tests": [
+          "PaddleOcrTests"
+        ]
       },
       "notes": "page OCR: DB text detection (boxes per line, reading order) and the SVTR / CTC recognizer (18383 characters: Chinese, English, Japanese, digits, symbols) through ITextRecognizer (TextRecognitionResult.Regions with boxes and confidence); the recognizer alone reads one text line; lines the PP-LCNet text-line orientation companion scores as upside down are turned before they are read (PaddleOCR\u0027s use_textline_orientation)",
       "doc": [
@@ -36359,12 +36524,16 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "CTC ids equal and probabilities within 5e-5 of transformers on 320 and 640 px lines (CPU)",
+        "summary": "CTC ids equal and probabilities within 5e-5 of transformers on 320 and 640 px lines (CPU, CUDA and Vulkan on an RTX 4090)",
         "providers": [
-          "CPU"
+          "CPU",
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-02",
-        "tests": []
+        "date": "2026-12-03",
+        "tests": [
+          "PaddleOcrTests"
+        ]
       },
       "notes": "text-line recognizer (HGNetV2 \u002B SVTR, CTC); reads one line per image; also the recognizer of a page OCR pair when given as \u0060text-recognizer\u0060 auxiliary beside PP-OCRv5_mobile_det or PP-OCRv5_server_det",
       "doc": [

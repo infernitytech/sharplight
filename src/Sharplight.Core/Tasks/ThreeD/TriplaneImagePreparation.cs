@@ -22,7 +22,7 @@ internal static class TriplaneImagePreparation
     /// <param name="removeBackground">Whether to replace the background; when false the image is returned as it is and <paramref name="alpha"/> is ignored.</param>
     /// <param name="ratio">The foreground's share of the prepared image's side.</param>
     /// <returns>The prepared image (the input itself when nothing is removed or no foreground is found).</returns>
-    public static ImageInput Prepare(ImageInput image, byte[]? alpha, bool removeBackground, float ratio)
+    public static RgbImage Prepare(RgbImage image, byte[]? alpha, bool removeBackground, float ratio)
     {
         if (!removeBackground)
         {
@@ -49,7 +49,7 @@ internal static class TriplaneImagePreparation
     /// border has no common colour (more than half of it far from the median) or nothing is left.
     /// </summary>
     /// <param name="image">The image.</param>
-    public static bool[]? ForegroundMask(ImageInput image)
+    public static bool[]? ForegroundMask(RgbImage image)
     {
         int w = image.Width;
         int h = image.Height;
@@ -150,7 +150,7 @@ internal static class TriplaneImagePreparation
     /// <param name="image">The image.</param>
     /// <param name="foreground">The foreground mask.</param>
     /// <param name="ratio">The foreground ratio.</param>
-    public static ImageInput Frame(ImageInput image, bool[] foreground, float ratio)
+    public static RgbImage Frame(RgbImage image, bool[] foreground, float ratio)
     {
         var alpha = new byte[foreground.Length];
         for (int p = 0; p < alpha.Length; p++)
@@ -169,7 +169,7 @@ internal static class TriplaneImagePreparation
     /// <param name="image">The image.</param>
     /// <param name="alpha">The alpha matte, one byte per pixel; at least one is nonzero.</param>
     /// <param name="ratio">The foreground ratio.</param>
-    public static ImageInput Frame(ImageInput image, byte[] alpha, float ratio)
+    public static RgbImage Frame(RgbImage image, byte[] alpha, float ratio)
     {
         int w = image.Width;
         int x1 = int.MaxValue;
@@ -220,7 +220,7 @@ internal static class TriplaneImagePreparation
             }
         }
 
-        return new ImageInput(side, side, output);
+        return new RgbImage(side, side, output);
     }
 
     // run.py: image / 255 in float32, rgb * a + (1 - a) * 0.5, then (image * 255).astype(uint8).
@@ -238,7 +238,7 @@ internal static class TriplaneImagePreparation
     /// <param name="image">The image.</param>
     /// <param name="size">The network's input side.</param>
     /// <param name="patch">The patch side.</param>
-    public static float[] Patches(ImageInput image, int size, int patch)
+    public static float[] Patches(RgbImage image, int size, int patch)
     {
         var planes = new float[3][];
         var rgb = image.Rgb.Span;

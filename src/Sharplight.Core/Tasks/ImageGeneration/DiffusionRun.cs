@@ -73,7 +73,7 @@ internal sealed record DiffusionRun
     /// The request's mask when an inpainting ControlNet takes the request's image and mask (SD3 <c>extra_conditioning_channels</c>): the run
     /// starts from noise, and the ControlNet's input is the masked image's latents plus the inverted mask. <see langword="null"/> otherwise.
     /// </summary>
-    public Sharplight.Vision.ImageInput? ControlMask { get; init; }
+    public Sharplight.Vision.RgbImage? ControlMask { get; init; }
 
     /// <summary>Denoiser rows per evaluation: 1 unguided, 2 with classifier-free guidance, 3 with image guidance as well.</summary>
     public int Rows => !Guided ? 1 : ImageGuidance > 0 ? 3 : 2;

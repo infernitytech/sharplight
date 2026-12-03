@@ -42,7 +42,7 @@ public sealed class RecognitionTasksTests
     {
         using var recognizer = new EngineChatTextRecognizer(null!, RecognitionTasks.Read(s_glmOcr), new TaskClientMetadata(ModelKinds.TextGeneration, "glm-ocr", "glm4v"));
         Assert.Equal(["text", "formula", "table"], recognizer.Modes);
-        var image = new ImageInput(4, 2, new byte[4 * 2 * 3]);
+        var image = new RgbImage(4, 2, new byte[4 * 2 * 3]);
 
         var request = recognizer.ToChatRequest(image, new TextRecognitionOptions { MaxTokens = 700 });
         var turn = Assert.Single(request.Messages);

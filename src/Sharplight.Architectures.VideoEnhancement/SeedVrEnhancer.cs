@@ -145,7 +145,7 @@ internal sealed class SeedVrEnhancer : IVideoEnhancer
                 restored[b] = Restore(plan, b, conditions[b], b == 0 ? options.InitialNoise : default, cancellationToken);
             }
 
-            var all = new List<ImageInput>(request.Frames.Count);
+            var all = new List<RgbImage>(request.Frames.Count);
             for (int b = 0; b < batches; b++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -223,7 +223,7 @@ internal sealed class SeedVrEnhancer : IVideoEnhancer
     }
 
     /// <summary>Decodes one batch, corrects its colours against the resized input and crops it to the requested frames and size.</summary>
-    private List<ImageInput> Decode(EnhancementPlan plan, EnhancementBatch batch, float[] latent, float[] reference, CancellationToken cancellationToken)
+    private List<RgbImage> Decode(EnhancementPlan plan, EnhancementBatch batch, float[] latent, float[] reference, CancellationToken cancellationToken)
     {
         var dimensions = Dimensions(plan, batch);
         var decoded = new float[reference.Length];

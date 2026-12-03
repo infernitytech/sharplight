@@ -47,7 +47,7 @@ public class VisualRetrievalTests
         { ColQwen3VlEmbedding, "hf", "cpu" }, { ColQwen3VlEmbedding, "hf", "vulkan" }, { ColQwen3VlEmbedding, "hf", "vulkan-f32" }, { ColQwen3VlEmbedding, "slm", "vulkan" },
     };
 
-    private static ImageInput Page(int index)
+    private static RgbImage Page(int index)
     {
         string path = Path.Combine(AppContext.BaseDirectory, "Fixtures", $"visual-page-{index}.png");
         return PngCodec.Read(path);

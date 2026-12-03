@@ -19,7 +19,7 @@ internal sealed partial class VideoPlayerViewModel : ObservableObject
     private const double FallbackFramesPerSecond = 16;
 
     private readonly IAudioPlayer? _audioPlayer;
-    private IReadOnlyList<ImageInput> _frames = [];
+    private IReadOnlyList<RgbImage> _frames = [];
     private AudioBuffer? _audio;
     private DispatcherTimer? _timer;
     private readonly Stopwatch _clock = new();
@@ -32,7 +32,7 @@ internal sealed partial class VideoPlayerViewModel : ObservableObject
     public VideoPlayerViewModel(IAudioPlayer? audioPlayer = null) => _audioPlayer = audioPlayer;
 
     /// <summary>The frames shown, in order.</summary>
-    public IReadOnlyList<ImageInput> Frames => _frames;
+    public IReadOnlyList<RgbImage> Frames => _frames;
 
     /// <summary>Frames per second of the playback.</summary>
     [ObservableProperty]
@@ -59,7 +59,7 @@ internal sealed partial class VideoPlayerViewModel : ObservableObject
     public partial bool IsPlaying { get; private set; }
 
     /// <summary>The frame at <see cref="Position"/>, or null without frames.</summary>
-    public ImageInput? CurrentFrame
+    public RgbImage? CurrentFrame
     {
         get
         {
@@ -104,7 +104,7 @@ internal sealed partial class VideoPlayerViewModel : ObservableObject
     /// <param name="frames">The frames of a finished video.</param>
     /// <param name="framesPerSecond">Its frame rate.</param>
     /// <param name="audio">The sound track, or null.</param>
-    public void Load(IReadOnlyList<ImageInput> frames, double framesPerSecond, AudioBuffer? audio = null)
+    public void Load(IReadOnlyList<RgbImage> frames, double framesPerSecond, AudioBuffer? audio = null)
     {
         Pause();
         _audio = audio;
@@ -116,7 +116,7 @@ internal sealed partial class VideoPlayerViewModel : ObservableObject
 
     /// <summary>Shows the last of <paramref name="frames"/> (a preview, or the newest decoded frames) and keeps them as the frames to scrub.</summary>
     /// <param name="frames">The frames so far.</param>
-    public void Follow(IReadOnlyList<ImageInput> frames)
+    public void Follow(IReadOnlyList<RgbImage> frames)
     {
         Pause();
         _audio = null;
@@ -130,7 +130,7 @@ internal sealed partial class VideoPlayerViewModel : ObservableObject
     /// <summary>Replaces the frames with <paramref name="frames"/> (the same clip, grown) without pausing, and moves to <paramref name="position"/> (clamped).</summary>
     /// <param name="frames">The frames so far.</param>
     /// <param name="position">The frame to show.</param>
-    public void Extend(IReadOnlyList<ImageInput> frames, double position)
+    public void Extend(IReadOnlyList<RgbImage> frames, double position)
     {
         _audio = null;
         _frames = frames;

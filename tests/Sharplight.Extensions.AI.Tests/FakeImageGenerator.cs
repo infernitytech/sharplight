@@ -30,7 +30,7 @@ internal sealed class FakeImageGenerator : IImageGenerator
         int height = options?.Height ?? 8;
         long seed = options?.Seed ?? 1;
         var images = Enumerable.Range(0, options?.Count ?? 1)
-            .Select(i => new ImageInput(width, height, Enumerable.Repeat((byte)(seed + i), width * height * 3).ToArray()))
+            .Select(i => new RgbImage(width, height, Enumerable.Repeat((byte)(seed + i), width * height * 3).ToArray()))
             .ToList();
         return Task.FromResult(new ImageGenerationResult(images, seed));
     }

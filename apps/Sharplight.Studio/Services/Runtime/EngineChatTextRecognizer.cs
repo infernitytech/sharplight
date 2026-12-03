@@ -46,7 +46,7 @@ internal sealed class EngineChatTextRecognizer : ITextRecognizer
         => serviceKey is null && serviceType.IsInstanceOfType(_service) ? _service : null;
 
     /// <summary>The chat request for one image: the image and the task's prompt in the user turn, greedy, at most <see cref="TextRecognitionOptions.MaxTokens"/>.</summary>
-    internal ChatRequest ToChatRequest(ImageInput image, TextRecognitionOptions options)
+    internal ChatRequest ToChatRequest(RgbImage image, TextRecognitionOptions options)
     {
         string task = options.Mode ?? _tasks[0].Key;
         var prompt = _tasks.FirstOrDefault(entry => entry.Key == task);
@@ -67,7 +67,7 @@ internal sealed class EngineChatTextRecognizer : ITextRecognizer
     }
 
     /// <inheritdoc/>
-    public async Task<TextRecognitionResult> RecognizeAsync(ImageInput image, TextRecognitionOptions? options = null, CancellationToken cancellationToken = default)
+    public async Task<TextRecognitionResult> RecognizeAsync(RgbImage image, TextRecognitionOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         var request = ToChatRequest(image, options ?? new TextRecognitionOptions());

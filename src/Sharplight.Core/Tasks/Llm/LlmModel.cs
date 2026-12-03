@@ -1202,7 +1202,7 @@ public sealed class LlmModel : IDisposable
     public bool SupportsImages => Definition.Graphs.ContainsKey(WellKnown.VisionEncodeGraph);
 
     /// <summary>
-    /// Compiles the vision encoder onto the configured devices. The returned encoder turns <see cref="ImageInput"/>s into
+    /// Compiles the vision encoder onto the configured devices. The returned encoder turns <see cref="RgbImage"/>s into
     /// embeddings; pass it to a <see cref="Generator"/> (with a session created on <see cref="WellKnown.DecodeMultimodalGraph"/>).
     /// </summary>
     public VisionEncoder CreateVisionEncoder()

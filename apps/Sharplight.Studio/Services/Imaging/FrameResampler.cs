@@ -14,7 +14,7 @@ internal static class FrameResampler
     /// <param name="source">The frame.</param>
     /// <param name="width">Target width in pixels (positive).</param>
     /// <param name="height">Target height in pixels (positive).</param>
-    public static ImageInput Resize(ImageInput source, int width, int height)
+    public static RgbImage Resize(RgbImage source, int width, int height)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
@@ -78,7 +78,7 @@ internal static class FrameResampler
                 output[targetRow + i] = (byte)Math.Clamp(sum[i] + 0.5f, 0, 255);
             }
         });
-        return new ImageInput(width, height, output);
+        return new RgbImage(width, height, output);
     }
 
     /// <summary>The normalized triangle-filter taps of each output position along one axis.</summary>

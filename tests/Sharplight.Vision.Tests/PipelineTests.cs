@@ -10,7 +10,7 @@ namespace Sharplight.Vision.Tests;
 /// <summary>Hermetic tests on a tiny randomly initialised Qwen3.5 + vision tower (no model files).</summary>
 public class PipelineTests
 {
-    private static ImageInput Image(int w, int h, int seed = 5)
+    private static RgbImage Image(int w, int h, int seed = 5)
     {
         var rgb = new byte[w * h * 3];
         var rng = new Random(seed);
@@ -25,10 +25,10 @@ public class PipelineTests
             }
         }
 
-        return new ImageInput(w, h, rgb);
+        return new RgbImage(w, h, rgb);
     }
 
-    private static float[] Encode(ModelDefinition def, DeviceSlot slot, ImageInput image)
+    private static float[] Encode(ModelDefinition def, DeviceSlot slot, RgbImage image)
     {
         using var enc = VisionEncoder.Create(def, [slot], limits: new ImageTokenLimits(null, 64));
         return enc.Encode(image);

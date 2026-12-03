@@ -43,7 +43,7 @@ internal sealed class LateInteractionSearchEncoder(IMultiVectorEmbedder embedder
     public bool EncodesImages => embedder is IVisualDocumentEmbedder;
 
     /// <inheritdoc/>
-    public async Task<SearchVector> EncodeImageAsync(ImageInput image, CancellationToken cancellationToken)
+    public async Task<SearchVector> EncodeImageAsync(RgbImage image, CancellationToken cancellationToken)
     {
         if (embedder is not IVisualDocumentEmbedder visual)
         {

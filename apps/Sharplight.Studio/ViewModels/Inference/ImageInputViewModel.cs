@@ -38,7 +38,7 @@ internal sealed partial class ImageInputViewModel : ObservableObject
     public partial string Hint { get; set; }
 
     /// <summary>The image, or null.</summary>
-    public ImageInput? Image { get; private set; }
+    public RgbImage? Image { get; private set; }
 
     /// <summary>
     /// The transparency of the file the image came from (<c>Width · Height</c> bytes, 255 opaque): set when the file has an alpha channel (RGBA PNG,
@@ -103,7 +103,7 @@ internal sealed partial class ImageInputViewModel : ObservableObject
     /// <param name="path">The file it came from, or a name to show.</param>
     /// <param name="alpha">The image's transparency (<c>Width · Height</c> bytes), or null.</param>
     /// <exception cref="ArgumentException"><paramref name="alpha"/> has the wrong size.</exception>
-    public void Set(ImageInput image, string path, byte[]? alpha = null)
+    public void Set(RgbImage image, string path, byte[]? alpha = null)
     {
         ArgumentNullException.ThrowIfNull(image);
         if (alpha is not null && alpha.Length != image.Width * image.Height)

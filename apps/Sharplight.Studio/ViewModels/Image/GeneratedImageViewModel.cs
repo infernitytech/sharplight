@@ -9,7 +9,7 @@ internal sealed class GeneratedImageViewModel
     /// <param name="png">The PNG file's bytes, metadata included.</param>
     /// <param name="image">The decoded pixels.</param>
     /// <param name="seed">The seed of this image's noise.</param>
-    public GeneratedImageViewModel(int number, byte[] png, ImageInput image, long seed)
+    public GeneratedImageViewModel(int number, byte[] png, RgbImage image, long seed)
     {
         Number = number;
         Png = png;
@@ -24,7 +24,7 @@ internal sealed class GeneratedImageViewModel
     public byte[] Png { get; }
 
     /// <summary>The decoded pixels.</summary>
-    public ImageInput Image { get; }
+    public RgbImage Image { get; }
 
     /// <summary>The seed of this image's noise.</summary>
     public long Seed { get; }
