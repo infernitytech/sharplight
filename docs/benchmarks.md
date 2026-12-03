@@ -38707,3 +38707,68 @@ M=~/models/gguf/Qwen3.8-27B/Qwen3.8-27B-UD-IQ3_XXS.gguf
 SHARPLIGHT_BENCH_PREFILL_REPEATS=1 sharplight $M --provider metal --bench 16384 --ctx 16512 --batch 512    # and --batch 2048
 dotnet bench/PplBench/bin/Release/net11.0/PplBench.dll $M --provider metal --text docs/notes/metal.md --seq 2048 --chunk 2048 --tokens 4096
 ```
+
+## 389. IQ4 codebook on Metal (#1299, check of #1277 / §365-§368): one local-array lookup per call — Qwen3.8-27B UD-IQ3_XXS decode back from 90.8-93.9 to 83.0-85.7 GPU ms per step (10.3-10.6 → 11.4-11.6 tok/s, as before #1277), and IQ4_XS stays on the int-dot matvec at 2 rows (Apple M6, Metal) (2026-12-03)
+
+#1277 changed the IQ4 codebook decode in `common.slang` for every target (`iq4_pair` / `iq4_bytes`: an 8-byte load, the codebook packed
+into four words, two selects per code) and put IQ4_XS on the int-dot matvec (`mmvq`). On Metal, single rows of every format stay on the
+f32 matvec (`IntDotMinRows`, #816), so plain decode never takes `mmvq`; only 2-row steps (two streams) do (`MetalIntDotMaxRows`). The
+regression §387 saw came from the shared decoder of the f32 values (`load8_iq4_xs` → `iq4_values8`), not from `mmvq`.
+
+**Bisect.** Mac mini M6 16 GB, `unsloth/Qwen3.8-27B-GGUF` `Qwen3.8-27B-UD-IQ3_XXS.gguf` (45 IQ4_XS matrices, 22 of them FFN; the
+rest IQ3_XXS / IQ3_S / IQ2_*), `--bench 512 --ctx 640 --batch 512`, three decode runs, two interleaved rounds per build:
+
+| build | GPU ms / step (best) | decode tok/s (mean of 3) | prefill pp512 tok/s |
+|---|---:|---:|---:|
+| #1277's parent d1b851e28 | 81.9 / 83.3 | 12.05 / 11.62 | 235 / 217 |
+| #1277's merge d81631847 | 90.4 / 89.7 | 10.67 / 10.87 | 214 / 215 |
+
+A second interleaved run, with other agents' builds on the machine (load 3-10):
+
+| build | GPU ms / step (best) | decode tok/s (mean of 3) | prefill pp512 tok/s |
+|---|---:|---:|---:|
+| #1277's parent d1b851e28 | 84.4 / 83.9 | 11.28 / 11.47 | 226 / 216 |
+| main 40bbea8e9 | 93.9 / 90.8 | 10.33 / 10.63 | 268 / 272 |
+| main + this change | **85.7 / 83.0** | **11.35 / 11.57** | 271 / 275 |
+
+**Per kernel** (`SHARPLIGHT_MTL_PROFILE=1`, 64 decode steps, min per launch; fused IQ4_XS gate/up [5120→17408]x2 `matvec_sk`, 6 per step):
+
+| decoder of the f32 values (`load8_iq4_xs`) | µs | decode GPU sum (64 steps) |
+|---|---:|---:|
+| before #1277: byte loads, `iq4_value()` (local array, one lookup per call) | 658 | 5,273 ms |
+| #1277: one 8-byte load, `iq4_pair` (both nibbles of every byte through the selects, half of them unused) | 1,188 | 5,773 ms |
+| 8-byte load, only the used nibbles through the selects (kept for SPIR-V) | 789 | 5,473 ms |
+| 8-byte load, the local array indexed 8 times in one function | 1,157 | 5,762 ms |
+| byte loads, the local array indexed 8 times in one function | 1,195 | 5,937 ms |
+| byte loads, `iq4_value()` per value (Metal now, `iq4_values8_bytes`) | **643** | **5,334 ms** |
+| 8-byte load, `iq4_bytes` → `iq4_code()` per value | 711 | — |
+
+So on Apple's compiler a local array is fast only when each function indexes it once. Indexed several times in one function, it
+is as slow as the selects, probably because the array then stays in thread memory. Prompt passes read the same decoder: #1277 took
+the T=64 split-K `ffn_out` [17408→5120] from 1,056 to 1,282 µs. At 512 rows the change is small (pp512 271 / 275 against 268 / 272 tok/s).
+
+**Two rows on `mmvq`** (`BatchBench --slots 2 --sizes 2 --profile 2`, IQ4_XS kernels, min µs). With #1277's codes, `mmvq` beat the
+f32 matvec on the single products but lost on the fused gate/up, about 14.3 against 13.4 ms of IQ4_XS work per step. With
+`iq4_bytes` → `iq4_code()` on Metal, `mmvq` wins everywhere, so IQ4_XS keeps the int-dot matvec at 2 rows on Metal:
+
+| kernel | f32 `matvec_sk` | `mmvq`, #1277's selects | `mmvq`, `iq4_code()` |
+|---|---:|---:|---:|
+| fused gate/up [5120→17408]x2 (x6) | 712 | 998 | **705** |
+| `ffn_out` [17408→5120] (x8) | 491 | 432 | **372** |
+| `attn_out` / `linear_attn_out` [6144→5120] (x19) | 174-179 | 166-167 | **146-153** |
+| [5120→17408] (x2) | 483 | 437-444 | 464-469 |
+| sum per step | ~13.4 ms | ~14.3 ms | **~11.8 ms** |
+
+Whole 2-row steps with every format's int-dot matvec on or off (`SHARPLIGHT_MMVQ_METAL_MAX_ROWS=2` / `1`, before the `iq4_code()`
+change): 114.4 / 116.5 against 115.2 / 122.1 ms. CUDA keeps its byte permutes; SPIR-V keeps the selects, now only on the nibbles used
+(not measured on Vulkan here). Tests on the M6 (`SHARPLIGHT_TEST_PROVIDER=metal`): Iq4QuantTests, MatMulTests (iq4_xs / iq4_nl,
+FewRows*), RowInvarianceTests, MoeTests.IntDotExactActivations, FusionTests.IntDotMatvecEpilogue, MetalCodeTests.
+
+Commands (worktrees of d1b851e28 / d81631847 / main next to this branch):
+```
+M=~/models/gguf/Qwen3.8-27B/Qwen3.8-27B-UD-IQ3_XXS.gguf
+SHARPLIGHT_BENCH_DECODE_RUNS=3 sharplight $M --provider metal --bench 512 --ctx 640 --batch 512          # per build, interleaved
+SHARPLIGHT_MTL_PROFILE=1 SHARPLIGHT_BENCH_DECODE_RUNS=1 sharplight $M --provider metal --bench 64 --ctx 192 --batch 512
+BatchBench $M --provider metal --slots 2 --ctx 512 --depth 256 --sizes 2 --reps 10 --modes logits --profile 2 --profile-top 400 \
+  [--toggle SHARPLIGHT_MMVQ_METAL_MAX_ROWS=1]
+```
