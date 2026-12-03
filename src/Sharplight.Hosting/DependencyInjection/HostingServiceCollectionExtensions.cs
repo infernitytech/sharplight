@@ -39,7 +39,7 @@ public static class HostingServiceCollectionExtensions
             }
 
             services.TryAddSingleton<DeviceInventory>();
-            services.AddRemoteSegments();
+            services.AddSharplightRemoteSegments();
             services.TryAddSingleton<IModelPlacementPolicy, DefaultModelPlacementPolicy>();
             services.TryAddSingleton<ModelHostManager>();
             services.TryAddSingleton<IModelHostManager>(provider => provider.GetRequiredService<ModelHostManager>());

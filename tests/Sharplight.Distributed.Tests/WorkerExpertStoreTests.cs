@@ -1,3 +1,4 @@
+using Sharplight.Distributed.Transport;
 using Sharplight.Distributed.Worker;
 using Sharplight.Graph;
 using Sharplight.Models;
@@ -69,7 +70,7 @@ public class WorkerExpertStoreTests
     {
         var options = new SegmentWorkerOptions
         {
-            Listen = "127.0.0.1:0",
+            Listen = new SegmentEndpoint("127.0.0.1", 0),
             Name = "test-worker",
             Devices = [new DeviceSlot { Device = TestModels.Cpu() }],
             Fallback = new DeviceSlot { Device = TestModels.Cpu() },

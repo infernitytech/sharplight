@@ -225,7 +225,7 @@ public class TinyDeepseekOcrImageTests
         using var vision = model.CreateVisionEncoder();
         using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
         var ids = new Generator(session, model.Tokenizer, vision)
-            .Generate(r.GetProperty("prompt").GetString()!, [new ImageInput(width, height, rgb)], new TextGenerationOptions { MaxNewTokens = expected.Length, Sampling = SamplingOptions.Greedy })
+            .Generate(r.GetProperty("prompt").GetString()!, [new ImageInput(width, height, rgb)], new TextGenerationOptions { MaxTokens = expected.Length, Sampling = SamplingOptions.Greedy })
             .Select(t => t.Id).ToArray();
         Assert.Equal(r.GetProperty("prompt_ids").GetArrayLength(), session.Position - ids.Length + 1);
         Assert.Equal(expected, ids);

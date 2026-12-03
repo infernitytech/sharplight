@@ -93,7 +93,7 @@ public sealed class Generator(InferenceSession session, ITokenizer tokenizer, Vi
         int generated = 0;
         try
         {
-            for (int i = 0; i < options.MaxNewTokens; i++)
+            for (int i = 0; i < options.MaxTokens; i++)
             {
                 sampler.Accept(id);
                 generated++;
@@ -110,7 +110,7 @@ public sealed class Generator(InferenceSession session, ITokenizer tokenizer, Vi
                     break;
                 }
 
-                if (i + 1 < options.MaxNewTokens)
+                if (i + 1 < options.MaxTokens)
                 {
                     int[] next = [id];
                     id = NextToken(sampler, i + 1, () => session.Process(next), row => session.ProcessSampled(next, row).Token);

@@ -163,18 +163,18 @@ public class InklingFamilyServingTests
         Assert.Equal(single.Length, batched.Length);
         for (int t = 0; t < single.Length; t++)
         {
-            if (single[t].TokenId == batched[t].TokenId)
+            if (single[t].Id == batched[t].Id)
             {
                 continue;
             }
 
             var top = single[t].TopAlternatives;
             float margin = top.Count > 1 ? top[0].Logprob - top[1].Logprob : float.PositiveInfinity;
-            bool runnerUp = top.Count > 1 && top[1].TokenId == batched[t].TokenId;
+            bool runnerUp = top.Count > 1 && top[1].Id == batched[t].Id;
             Assert.True(runnerUp && margin < NearTie,
-                $"{what}, step {t}: batched {batched[t].TokenId} vs single {single[t].TokenId} (single run's runner-up "
-                + $"{(top.Count > 1 ? top[1].TokenId : -1)}, margin {margin:G3}); single [{string.Join(", ", single.Select(l => l.TokenId))}], "
-                + $"batched [{string.Join(", ", batched.Select(l => l.TokenId))}]");
+                $"{what}, step {t}: batched {batched[t].Id} vs single {single[t].Id} (single run's runner-up "
+                + $"{(top.Count > 1 ? top[1].Id : -1)}, margin {margin:G3}); single [{string.Join(", ", single.Select(l => l.Id))}], "
+                + $"batched [{string.Join(", ", batched.Select(l => l.Id))}]");
             TestContext.Current.SendDiagnosticMessage($"{what}: parted at step {t}, a near tie of the single run (margin {margin:G3})");
             return;
         }
@@ -185,12 +185,12 @@ public class InklingFamilyServingTests
         using var engine = new InferenceEngine(decoder, model.Tokenizer, new EngineOptions());
         var handles = prompts.Select(p => engine.Submit(new GenerationRequest
         {
-            PromptTokens = p, MaxTokens = 24, StopAtEog = false, Logprobs = true, TopLogprobs = 2, Sampling = SamplingParams.GreedyDefault,
+            PromptTokens = p, MaxTokens = 24, StopAtEog = false, Logprobs = true, TopLogprobs = 2, Sampling = SamplingOptions.Greedy,
         }, ct)).ToList();
         var results = await Task.WhenAll(handles.Select(h => h.CompleteAsync(ct)));
         foreach (var r in results)
         {
-            Assert.Null(r.Error);
+            Assert.Null(r.Failure);
         }
 
         return [.. results.Select(r => r.Logprobs.ToArray())];

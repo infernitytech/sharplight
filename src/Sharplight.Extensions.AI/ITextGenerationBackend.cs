@@ -4,13 +4,13 @@ namespace Sharplight.Extensions.AI;
 
 /// <summary>
 /// What <see cref="SharplightChatClient"/> needs from an inference engine: the model's chat template and a way to stream
-/// text for a rendered prompt. <see cref="SessionGenerationBackend"/> runs one generation at a time on an
-/// <see cref="InferenceSession"/>; a continuous-batching serving engine can implement this interface to let many
+/// text for a rendered prompt. The backend of <see cref="SharplightChatClient(LlmModel, SharplightChatClientOptions?, bool)"/> runs one generation
+/// at a time on an <see cref="InferenceSession"/>; a continuous-batching serving engine can implement this interface to let many
 /// concurrent chat calls share the model (implementations must be safe for concurrent callers).
 /// </summary>
 public interface ITextGenerationBackend : IDisposable
 {
-    /// <summary>Model name reported in responses (unless <see cref="SharplightChatClientOptions.ModelName"/> overrides it).</summary>
+    /// <summary>Model name reported in responses (unless <see cref="SharplightChatClientOptions.ModelId"/> overrides it).</summary>
     public string ModelName { get; }
     /// <summary>The Jinja chat template (the <c>tokenizer.chat_template</c> metadata), or null if the model has none.</summary>
     public string? ChatTemplate { get; }
@@ -30,5 +30,5 @@ public interface ITextGenerationBackend : IDisposable
     /// </summary>
     /// <exception cref="NotSupportedException">The request carries images but <see cref="SupportsImages"/> is false.</exception>
     /// <exception cref="InvalidOperationException">The prompt does not fit the context window.</exception>
-    public IAsyncEnumerable<string> GenerateAsync(TextGenerationRequest request, TextGenerationResult result, CancellationToken cancellationToken = default);
+    public IAsyncEnumerable<string> GenerateAsync(TextGenerationBackendRequest request, TextGenerationBackendResult result, CancellationToken cancellationToken = default);
 }

@@ -14,9 +14,9 @@ namespace Sharplight.AspNetCore;
 
 /// <summary>
 /// Retrieval endpoints: OpenAI-compatible <c>POST /v1/embeddings</c> and Cohere / Jina-compatible <c>POST /v1/rerank</c> (also
-/// <c>/v2/rerank</c>, <c>/rerank</c>). Models are registered with <c>services.AddSharplightEmbeddings(...)</c> /
-/// <c>services.AddSharplightReranker(...)</c>; <c>MapSharplightServer</c> maps these endpoints when any is registered, or call
-/// <see cref="MapSharplightRetrieval"/> directly (e.g. for a host that serves only embeddings).
+/// <c>/v2/rerank</c>, <c>/rerank</c>). Models are registered with <c>services.AddSharplightTextEmbedder(...)</c> /
+/// <c>services.AddSharplightTextReranker(...)</c>; <c>MapSharplightServer</c> maps these endpoints (<see cref="SharplightEndpointOptions.Retrieval"/>) when any is registered or
+/// the host's models are served.
 /// <para><c>/v1/embeddings</c> also serves sparse (SPLADE, <see cref="ISparseEmbedder"/>) models, whose embeddings are
 /// <c>{"indices": [...], "values": [...]}</c> objects (Qdrant's sparse vector shape; <c>encoding_format</c> <c>"sparse"</c>), and multi-vector
 /// (ColBERT, <see cref="IMultiVectorEmbedder"/>) models, whose embeddings are arrays of per-token vectors (<c>input_type</c> <c>query</c> /
@@ -28,24 +28,24 @@ namespace Sharplight.AspNetCore;
 /// EncoderLoadDefaults.Apply(load);   // then override what differs
 /// using var model = TaskModel.Load(loader, load);
 /// using var embedder = provider.Create&lt;ITextEmbedder&gt;(model);   // the TaskClientProvider
-/// builder.Services.AddSharplightEmbeddings(embedder, name: "bge-small");
+/// builder.Services.AddSharplightTextEmbedder(embedder, name: "bge-small");
 /// var app = builder.Build();
 /// app.UseSharplightServer();
-/// app.MapSharplightRetrieval();   // POST /v1/embeddings with {"model": "bge-small", "input": ["text"]}
+/// app.MapSharplightServer();   // POST /v1/embeddings with {"model": "bge-small", "input": ["text"]}
 /// </code>
 /// </example>
-public static class RetrievalApi
+internal static class RetrievalApi
 {
     extension(IEndpointRouteBuilder routes)
     {
         /// <summary>
         /// Maps <c>/v1/embeddings</c> and the rerank routes when embedding / rerank models are registered, either directly
-        /// (<c>AddSharplightEmbeddings</c>, <c>AddSharplightReranker</c>) or as models of kind <c>Embedding</c> / <c>Reranker</c> of the server's
+        /// (<c>AddSharplightTextEmbedder</c>, <c>AddSharplightTextReranker</c>) or as models of kind <c>Embedding</c> / <c>Reranker</c> of the server's
         /// <see cref="Llm.Serving.Hosting.ModelHost"/> (e.g. through Sharplight.Hosting); nothing when there are none.
         /// </summary>
-        public IEndpointRouteBuilder MapSharplightRetrieval()
+        internal IEndpointRouteBuilder MapSharplightRetrieval()
         {
-            var models = routes.ServiceProvider.GetService<RetrievalModels>() ?? new RetrievalModels();
+            var models = routes.ServiceProvider.GetService<RetrievalApiOptions>() ?? new RetrievalApiOptions();
             var context = routes.ServiceProvider.GetService<SharplightServerContext>();
             var host = context?.Host;
             bool dynamic = context?.Options.ServeHostModels ?? false;
@@ -159,7 +159,7 @@ public static class RetrievalApi
 
     // ---- /v1/embeddings -----------------------------------------------------------------------------------------------
 
-    private static async Task Embeddings(HttpContext http, RetrievalModels models, bool multiVectorRoute)
+    private static async Task Embeddings(HttpContext http, RetrievalApiOptions models, bool multiVectorRoute)
     {
         using var doc = await HttpJson.ReadBodyAsync(http, models.MaxRequestBodyBytes);
         var b = doc.RootElement;
@@ -207,7 +207,7 @@ public static class RetrievalApi
         await HttpJson.WriteAsync(http, response);
     }
 
-    private static async Task<JsonObject> DenseEmbeddings(HttpContext http, JsonElement b, ITextEmbedder model, RetrievalModels models)
+    private static async Task<JsonObject> DenseEmbeddings(HttpContext http, JsonElement b, ITextEmbedder model, RetrievalApiOptions models)
     {
         string format = b.Str("encoding_format") ?? "float";
         if (format is not ("float" or "base64"))
@@ -240,7 +240,7 @@ public static class RetrievalApi
     /// <c>max_entries</c> keeps only the largest weights, <c>return_tokens</c> adds each index's vocabulary text as <c>tokens</c>, <c>input_type</c>
     /// <c>query</c> encodes queries (<see cref="SparseEmbeddingOptions.InputType"/>: query prompts, inference-free query weights).
     /// </summary>
-    private static async Task<JsonObject> SparseEmbeddings(HttpContext http, JsonElement b, ISparseEmbedder model, RetrievalModels models)
+    private static async Task<JsonObject> SparseEmbeddings(HttpContext http, JsonElement b, ISparseEmbedder model, RetrievalApiOptions models)
     {
         string format = b.Str("encoding_format") ?? "sparse";
         if (format != "sparse")
@@ -309,7 +309,7 @@ public static class RetrievalApi
     /// to the model's lengths unless <c>truncate</c> is false. Visual document models (ColPali, <see cref="IVisualDocumentEmbedder"/>) also take
     /// page images as <c>{"image": "data URL or base64"}</c> items. On <c>/v1/multi-vector</c> (Jina) the field is <c>embeddings</c>.
     /// </summary>
-    private static async Task<JsonObject> MultiVectorEmbeddings(HttpContext http, JsonElement b, IMultiVectorEmbedder model, RetrievalModels models, bool jina)
+    private static async Task<JsonObject> MultiVectorEmbeddings(HttpContext http, JsonElement b, IMultiVectorEmbedder model, RetrievalApiOptions models, bool jina)
     {
         string format = b.Str("encoding_format") ?? b.Str("embedding_type") ?? "float";
         if (format is not ("float" or "base64"))
@@ -494,7 +494,7 @@ public static class RetrievalApi
 
     // ---- /v1/rerank ---------------------------------------------------------------------------------------------------
 
-    private static async Task Rerank(HttpContext http, RetrievalModels models)
+    private static async Task Rerank(HttpContext http, RetrievalApiOptions models)
     {
         using var doc = await HttpJson.ReadBodyAsync(http, models.MaxRequestBodyBytes);
         var b = doc.RootElement;

@@ -21,7 +21,7 @@ public sealed class ChatRun
     /// <summary>Number of choices (the request's <c>N</c>).</summary>
     public int ChoiceCount => _handles.Count;
 
-    /// <summary>Cancels all choices; their streams end with <see cref="ChatFinishReason.Cancelled"/>.</summary>
+    /// <summary>Cancels all choices; their streams end with <see cref="FinishReason.Cancelled"/>.</summary>
     public void Cancel()
     {
         foreach (var h in _handles)
@@ -73,7 +73,7 @@ public sealed class ChatRun
             {
                 if (parser is null)
                 {
-                    yield return new ChatEvent(index, Content: c.Text);
+                    yield return new ChatEvent(index, Text: c.Text);
                 }
                 else
                 {
@@ -100,13 +100,10 @@ public sealed class ChatRun
 
                 var reason = f switch
                 {
-                    FinishReason.Stop => parser?.ToolCallCount > 0 ? ChatFinishReason.ToolCalls : ChatFinishReason.Stop,
-                    FinishReason.Length => ChatFinishReason.Length,
-                    FinishReason.Cancelled => ChatFinishReason.Cancelled,
-                    FinishReason.Timeout => ChatFinishReason.Timeout,
-                    _ => ChatFinishReason.Error,
+                    FinishReason.Stop when parser?.ToolCallCount > 0 => FinishReason.ToolCalls,
+                    _ => f,
                 };
-                yield return new ChatEvent(index, Finish: reason, Usage: c.Usage, StopSequence: c.StopSequence, Error: c.Error, Timings: c.Timings) { Failure = c.Failure };
+                yield return new ChatEvent(index, Finish: reason, Usage: c.Usage, StopSequence: c.StopSequence, Failure: c.Failure, Timings: c.Timings);
             }
         }
     }
@@ -117,7 +114,7 @@ public sealed class ChatRun
         {
             yield return p.Kind switch
             {
-                ChatOutputPieceKind.Content => new ChatEvent(index, Content: p.Text),
+                ChatOutputPieceKind.Content => new ChatEvent(index, Text: p.Text),
                 ChatOutputPieceKind.Reasoning => new ChatEvent(index, Reasoning: p.Text),
                 _ => new ChatEvent(index, ToolCall: p.Call),
             };
@@ -136,9 +133,9 @@ public sealed class ChatRun
         await foreach (var e in ReadAllAsync(cancellationToken).ConfigureAwait(false))
         {
             int i = e.Index;
-            if (e.Content is not null)
+            if (e.Text is not null)
             {
-                content[i].Append(e.Content);
+                content[i].Append(e.Text);
             }
 
             if (e.Reasoning is not null)
@@ -160,8 +157,8 @@ public sealed class ChatRun
             {
                 choices[i] = new ChatChoice
                 {
-                    Index = i, Content = content[i].ToString(), Reasoning = reasoning[i].Length > 0 ? reasoning[i].ToString() : null,
-                    ToolCalls = calls[i], Finish = f, StopSequence = e.StopSequence, Error = e.Error, Failure = e.Failure, Logprobs = lps[i], Usage = e.Usage ?? default,
+                    Index = i, Text = content[i].ToString(), Reasoning = reasoning[i].Length > 0 ? reasoning[i].ToString() : null,
+                    ToolCalls = calls[i], Finish = f, StopSequence = e.StopSequence, Failure = e.Failure, Logprobs = lps[i], Usage = e.Usage ?? default,
                     Timings = e.Timings,
                 };
             }

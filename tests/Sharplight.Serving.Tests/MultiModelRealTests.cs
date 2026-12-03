@@ -260,11 +260,11 @@ public class MultiModelRealTests
             {
                 using var lease = await host.AcquireAsync(model);
                 var svc = ((IChatModel)lease.Model).Service;
-                var r = await svc.StartChat(new ChatRequest
+                var r = await svc.Submit(new ChatRequest
                 {
-                    Messages = [new ChatTurn("user", q)], Sampling = SamplingParams.GreedyDefault, MaxTokens = 40, EnableThinking = false,
+                    Messages = [new ChatTurn("user", q)], Sampling = SamplingOptions.Greedy, MaxTokens = 40, Reasoning = ChatReasoning.Off,
                 }).CompleteAsync();
-                return r.Choices[0].Content;
+                return r.Choices[0].Text;
             }
 
             var soloQ = await Ask("qwen", "Name a color.");
@@ -345,10 +345,10 @@ public class MultiModelRealTests
         host.Register(new ModelRegistration { Name = "qwen", Loader = new LlmChatModelLoader(TestHost.Loader, "qwen", PathA, opts, new ChatModelOptions { Slots = 2 }) });
         using var lease = await host.AcquireAsync("qwen");
         var svc = ((IChatModel)lease.Model).Service;
-        var r = await svc.StartChat(new ChatRequest { Messages = [new ChatTurn("user", "Name a color.")], Sampling = SamplingParams.GreedyDefault, MaxTokens = 20, EnableThinking = false }).CompleteAsync();
-        Assert.NotEmpty(r.Choices[0].Content);
+        var r = await svc.Submit(new ChatRequest { Messages = [new ChatTurn("user", "Name a color.")], Sampling = SamplingOptions.Greedy, MaxTokens = 20, Reasoning = ChatReasoning.Off }).CompleteAsync();
+        Assert.NotEmpty(r.Choices[0].Text);
         long onGpu = device.GetMemoryInfo().UsedByUs;
-        Console.Error.WriteLine($"[offload] on GPU {onGpu / MiB} MiB of a 900 MiB budget (resident reported {lease.Model.ResidentBytes / MiB} MiB); reply: {r.Choices[0].Content}");
+        Console.Error.WriteLine($"[offload] on GPU {onGpu / MiB} MiB of a 900 MiB budget (resident reported {lease.Model.ResidentBytes / MiB} MiB); reply: {r.Choices[0].Text}");
         Assert.InRange(onGpu, 1, 900 * MiB);   // part of the model is on the GPU (within the budget), the rest on the CPU
     }
 }

@@ -76,6 +76,7 @@ internal sealed class XttsSynthesizer : ISpeechSynthesizer, IVoiceCloner
             TopK = text.ConfigValue("topK", 50),
             TopP = text.ConfigValue("topP", 0.85f),
             RepetitionPenalty = text.ConfigValue("repetitionPenalty", 5f),
+            RepetitionWindow = 64,
         };
         _upsample = text.ConfigValue("codeStride", 1024) / (double)text.ConfigValue("outputHop", 256);
         SampleRate = model.Description.ConfigValue("sampleRate", 24000);

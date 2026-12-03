@@ -5,7 +5,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Sharplight.AspNetCore;
 using Sharplight.Hosting;
-using Sharplight.Llm.Serving;
+using Sharplight.Llm;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Samples;
 
@@ -51,8 +51,6 @@ internal static class HttpServer
         });
         builder.Services.AddSharplightServer(options =>
         {
-            options.OpenAi = settings.Api is ApiSurface.OpenAi or ApiSurface.Both;
-            options.Anthropic = settings.Api is ApiSurface.Anthropic or ApiSurface.Both;
             foreach (var key in settings.ApiKeys)
             {
                 options.ApiKeys.Add(key);
@@ -63,7 +61,7 @@ internal static class HttpServer
                 options.CorsOrigins.Add(origin);
             }
 
-            options.DefaultSampling = new SamplingParams { Temperature = settings.DefaultTemperature };
+            options.DefaultSampling = new SamplingOptions { Temperature = settings.DefaultTemperature };
             options.AllowClientCacheSalt = settings.AllowClientCacheSalt;
 
             // A single chat model answers to any name (clients often send arbitrary ones); with several, an unknown name is a 404.
@@ -74,7 +72,11 @@ internal static class HttpServer
 
         await using var app = builder.Build();
         app.UseSharplightServer();
-        app.MapSharplightServer();
+        app.MapSharplightServer(endpoint =>
+        {
+            endpoint.OpenAi = settings.Api is ApiSurface.OpenAi or ApiSurface.Both;
+            endpoint.Anthropic = settings.Api is ApiSurface.Anthropic or ApiSurface.Both;
+        });
         try
         {
             await app.StartAsync(cancellationToken);

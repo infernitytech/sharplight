@@ -56,7 +56,7 @@ public class MiniCpmoAudioChatTests
         var request = new ChatRequest
         {
             Messages = [new ChatTurn("user", Parts: [ChatPart.FromText(reference.GetProperty("question").GetString()!), ChatPart.FromAudio(new AudioData(wav, "wav"))])],
-            Sampling = SamplingParams.GreedyDefault, MaxTokens = maxNew, EnableThinking = false,
+            Sampling = SamplingOptions.Greedy, MaxTokens = maxNew, Reasoning = ChatReasoning.Off,
         };
 
         var prompt = service.BuildPrompt(request);
@@ -65,8 +65,8 @@ public class MiniCpmoAudioChatTests
         Assert.Equal(reference.GetProperty("audio_rows").GetInt32(), expanded.PromptMedia.Sum(m => m.Content.Rows));
         Assert.Equal(expectedIds.Length, service.CountTokens(request));
 
-        var result = await service.StartChat(request, ct).CompleteAsync(ct);
-        string answer = result.Choices[0].Content ?? "";
+        var result = await service.Submit(request, ct).CompleteAsync(ct);
+        string answer = result.Choices[0].Text ?? "";
         Console.Error.WriteLine($"MiniCPM-o 4.5 {Path.GetFileName(gguf)} {name}: {answer}");
         Console.Error.WriteLine($"  reference: {expectedAnswer}");
         // With f32 activations on the CPU the answers are equal (checked for both cases). The default 8-bit activations flip a punctuation near tie

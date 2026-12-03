@@ -9,6 +9,83 @@
     <IsBaselineSuppression>true</IsBaselineSuppression>
   </Suppression>
   <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Distributed.Transport.Frame</Target>
+    <Left>lib/net11.0/Sharplight.Distributed.dll</Left>
+    <Right>lib/net11.0/Sharplight.Distributed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Distributed.Transport.FrameKind</Target>
+    <Left>lib/net11.0/Sharplight.Distributed.dll</Left>
+    <Right>lib/net11.0/Sharplight.Distributed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Distributed.Transport.ISegmentConnection</Target>
+    <Left>lib/net11.0/Sharplight.Distributed.dll</Left>
+    <Right>lib/net11.0/Sharplight.Distributed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Distributed.Transport.ISegmentListener</Target>
+    <Left>lib/net11.0/Sharplight.Distributed.dll</Left>
+    <Right>lib/net11.0/Sharplight.Distributed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Microsoft.Extensions.DependencyInjection.DistributedServiceCollectionExtensions.&lt;G&gt;$7B30185E57B8298C6754F16C0BCF4773.AddRemoteSegments(System.Action{Sharplight.Distributed.RemoteSegmentOptions})</Target>
+    <Left>lib/net11.0/Sharplight.Distributed.dll</Left>
+    <Right>lib/net11.0/Sharplight.Distributed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Microsoft.Extensions.DependencyInjection.DistributedServiceCollectionExtensions.AddRemoteSegments(Microsoft.Extensions.DependencyInjection.IServiceCollection,System.Action{Sharplight.Distributed.RemoteSegmentOptions})</Target>
+    <Left>lib/net11.0/Sharplight.Distributed.dll</Left>
+    <Right>lib/net11.0/Sharplight.Distributed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Distributed.Transport.ISegmentTransport.ConnectAsync(Sharplight.Distributed.Transport.SegmentEndpoint,System.Threading.CancellationToken)</Target>
+    <Left>lib/net11.0/Sharplight.Distributed.dll</Left>
+    <Right>lib/net11.0/Sharplight.Distributed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Distributed.Transport.ISegmentTransport.Listen(Sharplight.Distributed.Transport.SegmentEndpoint)</Target>
+    <Left>lib/net11.0/Sharplight.Distributed.dll</Left>
+    <Right>lib/net11.0/Sharplight.Distributed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Distributed.Transport.TcpSegmentTransport.ConnectAsync(Sharplight.Distributed.Transport.SegmentEndpoint,System.Threading.CancellationToken)</Target>
+    <Left>lib/net11.0/Sharplight.Distributed.dll</Left>
+    <Right>lib/net11.0/Sharplight.Distributed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Distributed.Transport.TcpSegmentTransport.Listen(Sharplight.Distributed.Transport.SegmentEndpoint)</Target>
+    <Left>lib/net11.0/Sharplight.Distributed.dll</Left>
+    <Right>lib/net11.0/Sharplight.Distributed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Distributed.Worker.SegmentWorkerOptions.get_Advertise</Target>
+    <Left>lib/net11.0/Sharplight.Distributed.dll</Left>
+    <Right>lib/net11.0/Sharplight.Distributed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Distributed.Worker.SegmentWorkerOptions.get_ExpertCacheBytes</Target>
     <Left>lib/net11.0/Sharplight.Distributed.dll</Left>
@@ -18,6 +95,13 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Distributed.Worker.SegmentWorkerOptions.get_ExpertsOnDisk</Target>
+    <Left>lib/net11.0/Sharplight.Distributed.dll</Left>
+    <Right>lib/net11.0/Sharplight.Distributed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Distributed.Worker.SegmentWorkerOptions.get_Listen</Target>
     <Left>lib/net11.0/Sharplight.Distributed.dll</Left>
     <Right>lib/net11.0/Sharplight.Distributed.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>

@@ -1,7 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Embeddings;
 using Sharplight.Hosting.Loaders;
-using Sharplight.Llm.Serving;
+using Sharplight.Llm;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
 
@@ -42,8 +42,8 @@ public sealed class RealModelHostingTests
         using (var lease = await manager.Host.AcquireAsync("chat", ModelKind.Chat, TestContext.Current.CancellationToken))
         {
             var service = lease.As<LoadedModel>() is IChatModel chat ? chat.Service : throw new InvalidOperationException();
-            var request = new CompletionRequest { Prompt = "The capital of France is", MaxTokens = 4, Sampling = new SamplingParams { Temperature = 0 } };
-            var result = await service.StartCompletion(request, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+            var request = new CompletionRequest { Prompt = "The capital of France is", MaxTokens = 4, Sampling = new SamplingOptions { Temperature = 0 } };
+            var result = await service.Submit(request, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
             Assert.True(result.Usage.CompletionTokens > 0);
         }
 

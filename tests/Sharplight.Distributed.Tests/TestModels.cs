@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Cpu;
+using Sharplight.Distributed.Transport;
 using Sharplight.Distributed.Worker;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
@@ -45,7 +46,7 @@ internal static class TestModels
     {
         var options = new SegmentWorkerOptions
         {
-            Listen = "127.0.0.1:0",
+            Listen = new SegmentEndpoint("127.0.0.1", 0),
             Name = "test-worker",
             Devices = [new DeviceSlot { Device = Cpu(), MemoryLimit = MemoryLimit }],
             DeviceReserveBytes = 0,

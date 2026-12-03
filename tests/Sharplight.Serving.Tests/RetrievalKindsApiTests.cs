@@ -38,8 +38,8 @@ public sealed class RetrievalKindsApiTests : IAsyncLifetime
         b.WebHost.UseTestServer();
         b.Logging.ClearProviders();
         b.Services.AddSharplightServer(_host, options => options.ServeHostModels = true);
-        b.Services.AddSharplightEmbeddings(_dense).AddSharplightSparseEmbeddings(_sparse).AddSharplightMultiVectorEmbeddings(_colbert)
-            .AddSharplightMultiVectorEmbeddings(_colpali).AddSharplightReranker(_colbert, "colbert-rerank");
+        b.Services.AddSharplightTextEmbedder(_dense).AddSharplightSparseEmbedder(_sparse).AddSharplightMultiVectorEmbedder(_colbert)
+            .AddSharplightMultiVectorEmbedder(_colpali).AddSharplightTextReranker(_colbert, "colbert-rerank");
         _app = b.Build();
         _app.UseSharplightServer();
         _app.MapSharplightServer();
@@ -243,7 +243,7 @@ public sealed class RetrievalKindsApiTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.BadRequest, s);
         Assert.Equal("input_type", body.GetProperty("error").GetProperty("param").GetString());
 
-        var models = _app.Services.GetRequiredService<RetrievalModels>();
+        var models = _app.Services.GetRequiredService<RetrievalApiOptions>();
         models.MaxImagePixels = 8;
         models.MaxImageInputs = 4;
 

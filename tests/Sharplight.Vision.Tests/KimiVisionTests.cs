@@ -120,7 +120,7 @@ public class KimiVisionTests
         Assert.Contains("<|media_start|>image<|media_content|><|media_pad|><|media_end|>Describe this image.", prompt);
         using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
         string text = string.Concat(new Generator(session, model.Tokenizer, vision)
-            .Generate(prompt, [PngCodec.Read(png)], new TextGenerationOptions { MaxNewTokens = 48, Sampling = SamplingOptions.Greedy }).Select(t => t.Text));
+            .Generate(prompt, [PngCodec.Read(png)], new TextGenerationOptions { MaxTokens = 48, Sampling = SamplingOptions.Greedy }).Select(t => t.Text));
         Console.Error.WriteLine(text);
         Assert.Contains("MEN WALK ON MOON", text);
     }

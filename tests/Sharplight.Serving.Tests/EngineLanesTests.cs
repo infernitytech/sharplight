@@ -1,3 +1,4 @@
+using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Speculative;
 
@@ -11,7 +12,7 @@ public sealed class EngineLanesTests
 {
     private static GenerationRequest Req(string prompt, int maxTokens = 100) => new()
     {
-        PromptTokens = T.Prompt(prompt), MaxTokens = maxTokens, Sampling = SamplingParams.GreedyDefault,
+        PromptTokens = T.Prompt(prompt), MaxTokens = maxTokens, Sampling = SamplingOptions.Greedy,
     };
 
     [Fact]

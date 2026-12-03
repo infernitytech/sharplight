@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
@@ -42,7 +43,7 @@ internal static class OpenAiApi
 
     // ---- request parsing --------------------------------------------------------------------------------------------
 
-    internal static SamplingParams ParseSampling(JsonElement b, SamplingParams d) => d with
+    internal static SamplingOptions ParseSampling(JsonElement b, SamplingOptions d) => d with
     {
         Temperature = b.Float("temperature") ?? d.Temperature,
         TopP = b.Float("top_p") ?? d.TopP,
@@ -293,18 +294,17 @@ internal static class OpenAiApi
 
         var tools = b.Arr("tools").Select(ParseTool).ToList();
         SharplightServerContext.CheckTools(http, tools.Select(tool => tool.Name));
-        var mode = ToolChoiceMode.Auto;
-        string? fname = null;
+        var toolChoice = ToolChoice.Auto;
         if (b.Get("tool_choice") is { } tc)
         {
             if (tc.ValueKind == JsonValueKind.String)
             {
-                mode = tc.GetString() switch { "none" => ToolChoiceMode.None, "required" => ToolChoiceMode.Required, "auto" => ToolChoiceMode.Auto, var s => throw ApiException.BadRequest($"Invalid tool_choice '{s}'.", "tool_choice") };
+                toolChoice = tc.GetString() switch { "none" => ToolChoice.None, "required" => ToolChoice.Required, "auto" => ToolChoice.Auto, var s => throw ApiException.BadRequest($"Invalid tool_choice '{s}'.", "tool_choice") };
             }
             else
             {
-                mode = ToolChoiceMode.Function;
-                fname = tc.Obj("function")?.Str("name") ?? tc.Str("name");
+                string name = tc.Obj("function")?.Str("name") ?? tc.Str("name") ?? throw ApiException.BadRequest("tool_choice.function.name is required.", "tool_choice");
+                toolChoice = ToolChoice.Function(name);
             }
         }
         Dictionary<string, object?>? kwargs = null;
@@ -316,23 +316,28 @@ internal static class OpenAiApi
                 kwargs[kp.Name] = JsonClr.Convert(kp.Value);
             }
         }
-        bool? thinking = kwargs is not null && kwargs.TryGetValue("enable_thinking", out var et) && et is bool eb ? eb : null;
-        if (b.Str("reasoning_effort") == "none")
+        // reasoning_effort and chat_template_kwargs.enable_thinking are one option on the request (ChatRequest.Reasoning, #1082);
+        // an explicit effort wins.
+        bool? thinking = kwargs is not null && kwargs.Remove("enable_thinking", out var et) && et is bool eb ? eb : null;
+        var reasoning = (b.Str("reasoning_effort"), thinking) switch
         {
-            thinking = false;
-        }
+            ({ Length: > 0 } effort, _) => ChatReasoning.WithEffort(effort),
+            (_, false) => ChatReasoning.Off,
+            (_, true) => ChatReasoning.On,
+            _ => null,
+        };
 
         int top = b.Int("top_logprobs") ?? 0;
         return new ChatRequest
         {
-            Messages = SharplightServerContext.WithSystemPrompt(http, msgs), Tools = tools, ToolChoice = mode, ToolChoiceFunction = fname,
+            Messages = SharplightServerContext.WithSystemPrompt(http, msgs), Tools = tools, ToolChoice = toolChoice,
             Sampling = ParseSampling(b, ctx.DefaultSampling(http)),
             MaxTokens = SharplightServerContext.MaxTokens(http, b.Int("max_completion_tokens") ?? b.Int("max_tokens"), 0),
-            IgnoreEos = b.Bool("ignore_eos") ?? false, SkipSpecialTokens = b.Bool("skip_special_tokens") ?? true, MinTokens = ParseMinTokens(b),
+            StopAtEog = !(b.Bool("ignore_eos") ?? false), SkipSpecialTokens = b.Bool("skip_special_tokens") ?? true, MinTokens = ParseMinTokens(b),
             StopStrings = ParseStop(b), N = ParseN(b, ctx.Options),
             Priority = b.Int("priority") ?? 0, Timeout = ctx.RequestTimeout(http),
-            EnableThinking = thinking, ReasoningEffort = b.Str("reasoning_effort"), ResponseFormat = ParseOutputFormat(b),
-            ResponseFormatHint = ctx.ResponseFormatHint(http, b.Bool("response_format_hint")), Tenant = SharplightServerContext.TenantOf(http, b.Str("user")),
+            Reasoning = reasoning, ResponseFormat = ParseOutputFormat(b)?.WithPromptHint(ctx.ResponseFormatHint(http, b.Bool("response_format_hint"))),
+            Tenant = SharplightServerContext.TenantOf(http, b.Str("user")),
             CachePartition = SharplightServerContext.CachePartition(http), CacheSalt = ctx.CacheSalt(http, b.Str("cache_salt")),
             Logprobs = b.Bool("logprobs") ?? false, TopLogprobs = Math.Clamp(top, 0, 20),
             TemplateContext = kwargs,
@@ -343,9 +348,9 @@ internal static class OpenAiApi
 
     private const string CancelledMessage = "The request was cancelled because the server is shutting down.";
 
-    private static string FinishName(ChatFinishReason r) => r switch
+    private static string FinishName(FinishReason r) => r switch
     {
-        ChatFinishReason.Length => "length", ChatFinishReason.ToolCalls => "tool_calls", ChatFinishReason.Stop => "stop",
+        FinishReason.Length => "length", FinishReason.ToolCalls => "tool_calls", FinishReason.Stop => "stop",
         _ => throw new InvalidOperationException($"A generation that ended with {r} is an error, not an answer."),
     };
 
@@ -376,8 +381,8 @@ internal static class OpenAiApi
         {
             arr.Add((JsonNode)new JsonObject
             {
-                ["token"] = lp.Token, ["logprob"] = lp.Logprob, ["bytes"] = Bytes(lp.Token),
-                ["top_logprobs"] = new JsonArray(lp.TopAlternatives.Select(a => (JsonNode)new JsonObject { ["token"] = a.Token, ["logprob"] = a.Logprob, ["bytes"] = Bytes(a.Token) }).ToArray()),
+                ["token"] = lp.Text, ["logprob"] = lp.Logprob, ["bytes"] = Bytes(lp.Text),
+                ["top_logprobs"] = new JsonArray(lp.TopAlternatives.Select(a => (JsonNode)new JsonObject { ["token"] = a.Text, ["logprob"] = a.Logprob, ["bytes"] = Bytes(a.Text) }).ToArray()),
             });
         }
 
@@ -397,7 +402,7 @@ internal static class OpenAiApi
         var audio = ChatAudioOutput.Parse(b, stream, req.N);
         using var lease = await ctx.AcquireAsync(http, b.Str("model"));   // held until the response is complete
         using var speaker = audio is null ? null : await ChatAudioOutput.AcquireAsync(http, ctx, audio);
-        var run = SharplightServerContext.ChatOf(lease).StartChat(req, http.RequestAborted);
+        var run = SharplightServerContext.ChatOf(lease).Submit(req, http.RequestAborted);
         string id = "chatcmpl-" + Guid.NewGuid().ToString("N")[..24];
         long created = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
@@ -433,8 +438,8 @@ internal static class OpenAiApi
         var result = new JsonArray();
         foreach (var c in choices)
         {
-            var message = new JsonObject { ["role"] = "assistant", ["content"] = c.Content.Length == 0 && c.ToolCalls.Count > 0 ? null : c.Content };
-            if (speaker is not null && await ChatAudioOutput.SpeakAsync(speaker, c.Content, cancellationToken) is { } spoken)
+            var message = new JsonObject { ["role"] = "assistant", ["content"] = c.Text.Length == 0 && c.ToolCalls.Count > 0 ? null : c.Text };
+            if (speaker is not null && await ChatAudioOutput.SpeakAsync(speaker, c.Text, cancellationToken) is { } spoken)
             {
                 // As OpenAI answers audio requests: the text is the audio's transcript, content stays null.
                 message["content"] = null;
@@ -491,14 +496,14 @@ internal static class OpenAiApi
             }
 
             var e = (ChatEvent)item;
-            if (e.Content is not null && audioId is not null)
+            if (e.Text is not null && audioId is not null)
             {
                 // Audio requests carry the text as the audio's transcript (OpenAI's stream shape).
-                chunks.Delta(e.Index, null, null, new JsonObject { ["audio"] = new JsonObject { ["id"] = audioId, ["transcript"] = e.Content } });
+                chunks.Delta(e.Index, null, null, new JsonObject { ["audio"] = new JsonObject { ["id"] = audioId, ["transcript"] = e.Text } });
             }
-            else if (e.Content is not null)
+            else if (e.Text is not null)
             {
-                chunks.Delta(e.Index, "content", e.Content);
+                chunks.Delta(e.Index, "content", e.Text);
             }
             else if (e.Reasoning is not null)
             {
@@ -516,9 +521,9 @@ internal static class OpenAiApi
             }
             else if (e.Finish is { } f)
             {
-                if (f is ChatFinishReason.Error or ChatFinishReason.Timeout or ChatFinishReason.Cancelled)
+                if (f is FinishReason.Error or FinishReason.Timeout or FinishReason.Cancelled)
                 {
-                    WriteStreamFailure(sse, f, e.Error);
+                    WriteStreamFailure(sse, f, e.Failure?.Message);
                     return false;
                 }
 
@@ -551,36 +556,36 @@ internal static class OpenAiApi
     }
 
     /// <summary>Ends a stream with an error event (a stream already started cannot change its HTTP status).</summary>
-    private static void WriteStreamFailure(SseWriter sse, ChatFinishReason reason, string? message)
+    private static void WriteStreamFailure(SseWriter sse, FinishReason reason, string? message)
     {
-        sse.Data(ApiErrors.Body(false, reason == ChatFinishReason.Timeout ? "timeout" : "server_error",
-            message ?? (reason == ChatFinishReason.Cancelled ? CancelledMessage : "generation failed")));
+        sse.Data(ApiErrors.Body(false, reason == FinishReason.Timeout ? "timeout" : "server_error",
+            message ?? (reason == FinishReason.Cancelled ? CancelledMessage : "generation failed")));
     }
 
     private static (int Status, string Type, string Message, string? Code, int? RetryAfter)? FailureOf(IReadOnlyList<ChatChoice> choices)
     {
         foreach (var c in choices)
         {
-            if (c.Finish == ChatFinishReason.Timeout)
+            if (c.Finish == FinishReason.Timeout)
             {
-                return (504, "timeout", c.Error ?? "The request timed out.", null, null);
+                return (504, "timeout", c.Failure?.Message ?? "The request timed out.", null, null);
             }
 
-            if (c.Finish == ChatFinishReason.Error && c.Failure is DeviceLostException)
+            if (c.Finish == FinishReason.Error && c.Failure is DeviceLostException)
             {
                 // The model is reloaded on a reopened device by the next request: worth a retry, unlike a failed generation. Same code and
                 // Retry-After as a loss raised before the generation (ApiErrors.WriteAsync(DeviceLostException), #756).
-                return (503, "server_error", c.Error ?? "The model's device was lost.", "device_lost", 2);
+                return (503, "server_error", c.Failure?.Message ?? "The model's device was lost.", "device_lost", 2);
             }
 
-            if (c.Finish == ChatFinishReason.Error)
+            if (c.Finish == FinishReason.Error)
             {
-                return (500, "server_error", c.Error ?? "Generation failed.", null, null);
+                return (500, "server_error", c.Failure?.Message ?? "Generation failed.", null, null);
             }
 
-            if (c.Finish == ChatFinishReason.Cancelled)
+            if (c.Finish == FinishReason.Cancelled)
             {
-                return (503, "server_error", c.Error ?? CancelledMessage, null, null);
+                return (503, "server_error", c.Failure?.Message ?? CancelledMessage, null, null);
             }
         }
         return null;
@@ -597,14 +602,14 @@ internal static class OpenAiApi
         int off = 0;
         foreach (var t in lps)
         {
-            tokens.Add((JsonNode)t.Token);
+            tokens.Add((JsonNode)t.Text);
             lp.Add((JsonNode)t.Logprob);
             offs.Add((JsonNode)off);
-            off += t.Token.Length;
+            off += t.Text.Length;
             var d = new JsonObject();
             foreach (var a in t.TopAlternatives)
             {
-                d[a.Token] = a.Logprob;
+                d[a.Text] = a.Logprob;
             }
 
             top.Add((JsonNode)d);
@@ -651,7 +656,7 @@ internal static class OpenAiApi
         {
             Prompt = prompt, PromptTokens = tokens, Sampling = ParseSampling(b, ctx.DefaultSampling(http)),
             MaxTokens = SharplightServerContext.MaxTokens(http, b.Int("max_tokens"), 16), StopStrings = ParseStop(b), N = ParseN(b, ctx.Options),
-            IgnoreEos = b.Bool("ignore_eos") ?? false, SkipSpecialTokens = b.Bool("skip_special_tokens") ?? true, MinTokens = ParseMinTokens(b),
+            StopAtEog = !(b.Bool("ignore_eos") ?? false), SkipSpecialTokens = b.Bool("skip_special_tokens") ?? true, MinTokens = ParseMinTokens(b),
             Priority = b.Int("priority") ?? 0, Timeout = ctx.RequestTimeout(http),
             Logprobs = lpCount is > 0, TopLogprobs = Math.Clamp(lpCount ?? 0, 0, 20), ResponseFormat = ParseOutputFormat(b),
             Tenant = SharplightServerContext.TenantOf(http, b.Str("user")), CachePartition = SharplightServerContext.CachePartition(http),
@@ -661,7 +666,7 @@ internal static class OpenAiApi
         bool echo = (b.Bool("echo") ?? false) && prompt is not null;
         bool includeUsage = b.Obj("stream_options")?.Bool("include_usage") ?? false;
         using var lease = await ctx.AcquireAsync(http, b.Str("model"));
-        var run = SharplightServerContext.ChatOf(lease).StartCompletion(req, http.RequestAborted);
+        var run = SharplightServerContext.ChatOf(lease).Submit(req, http.RequestAborted);
         string id = "cmpl-" + Guid.NewGuid().ToString("N")[..24];
         long created = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         string model = SharplightServerContext.ResponseName(http, lease);
@@ -677,7 +682,7 @@ internal static class OpenAiApi
             }
             var choices = new JsonArray(res.Choices.Select(c => (JsonNode)new JsonObject
             {
-                ["text"] = (echo ? prompt : "") + c.Content, ["index"] = c.Index,
+                ["text"] = (echo ? prompt : "") + c.Text, ["index"] = c.Index,
                 ["logprobs"] = req.Logprobs ? TextLogprobs(c.Logprobs) : null, ["finish_reason"] = FinishName(c.Finish),
             }).ToArray());
             await HttpJson.WriteAsync(http, new JsonObject
@@ -708,9 +713,9 @@ internal static class OpenAiApi
         bool any = false;
         bool complete = await SsePump.PumpAsync(run.ReadAllAsync(http.RequestAborted), sse, e =>
         {
-            if (e.Content is not null)
+            if (e.Text is not null)
             {
-                chunks.Text(e.Index, e.Content);
+                chunks.Text(e.Index, e.Text);
             }
             else if (e.Logprobs is not null && req.Logprobs)
             {
@@ -718,9 +723,9 @@ internal static class OpenAiApi
             }
             else if (e.Finish is { } f)
             {
-                if (f is ChatFinishReason.Error or ChatFinishReason.Timeout or ChatFinishReason.Cancelled)
+                if (f is FinishReason.Error or FinishReason.Timeout or FinishReason.Cancelled)
                 {
-                    WriteStreamFailure(sse, f, e.Error);
+                    WriteStreamFailure(sse, f, e.Failure?.Message);
                     return false;
                 }
 

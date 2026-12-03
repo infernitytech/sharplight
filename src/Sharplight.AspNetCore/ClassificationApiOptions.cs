@@ -3,22 +3,23 @@ using Sharplight.Classification;
 namespace Sharplight.AspNetCore;
 
 /// <summary>
-/// The text classifiers a host serves on <c>/v1/classify</c>, <c>/v1/classify/zero-shot</c>, <c>/v1/classify/tokens</c> and <c>/v1/classify/entities</c>, by the name clients pass
+/// Default models and limits of the classification endpoints: the text classifiers a host serves on <c>/v1/classify</c>, <c>/v1/classify/zero-shot</c>, <c>/v1/classify/tokens</c> and <c>/v1/classify/entities</c>, by the name clients pass
 /// as <c>model</c>, and the request limits.
+/// The models are registered with <c>AddSharplightTextClassifier</c> and its siblings; their <c>configure</c> callbacks and an instance registered in the container set the limits and defaults.
 /// </summary>
-public sealed class ClassificationModels
+public sealed class ClassificationApiOptions
 {
     /// <summary>Sequence classifiers by name, served on <c>/v1/classify</c>.</summary>
-    public Dictionary<string, ITextClassifier> TextClassifiers { get; } = new(StringComparer.Ordinal);
+    internal Dictionary<string, ITextClassifier> TextClassifiers { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Zero-shot (NLI) classifiers by name, served on <c>/v1/classify/zero-shot</c>.</summary>
-    public Dictionary<string, IZeroShotTextClassifier> ZeroShotClassifiers { get; } = new(StringComparer.Ordinal);
+    internal Dictionary<string, IZeroShotTextClassifier> ZeroShotClassifiers { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Token classifiers (named entity recognition and the like) by name, served on <c>/v1/classify/tokens</c>.</summary>
-    public Dictionary<string, ITokenClassifier> TokenClassifiers { get; } = new(StringComparer.Ordinal);
+    internal Dictionary<string, ITokenClassifier> TokenClassifiers { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Zero-shot entity extractors (GLiNER) by name, served on <c>/v1/classify/entities</c>.</summary>
-    public Dictionary<string, IEntityExtractor> EntityExtractors { get; } = new(StringComparer.Ordinal);
+    internal Dictionary<string, IEntityExtractor> EntityExtractors { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Sequence classifier used when a request names none or an unknown one while only one is registered (default: the first registered).</summary>
     public string? DefaultTextClassifier { get; set; }

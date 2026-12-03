@@ -2,17 +2,19 @@ using Sharplight.Embeddings;
 
 namespace Sharplight.AspNetCore;
 
-/// <summary>The embedding and reranking models a host serves, by the name clients pass as <c>model</c>.</summary>
-public sealed class RetrievalModels
+/// <summary>Default models and limits of the embedding and rerank endpoints (the models a host serves, by the name clients pass as <c>model</c>).
+/// The models are registered with <c>AddSharplightTextEmbedder</c> and its siblings and <c>AddSharplightTextReranker</c>; their <c>configure</c> callbacks and an instance registered in the container set the limits and defaults.
+/// </summary>
+public sealed class RetrievalApiOptions
 {
     /// <summary>Embedding models by name.</summary>
-    public Dictionary<string, ITextEmbedder> Embedders { get; } = new(StringComparer.Ordinal);
+    internal Dictionary<string, ITextEmbedder> Embedders { get; } = new(StringComparer.Ordinal);
     /// <summary>Sparse (SPLADE) embedding models by name, served on <c>/v1/embeddings</c> with <c>{indices, values}</c> embeddings.</summary>
-    public Dictionary<string, ISparseEmbedder> SparseEmbedders { get; } = new(StringComparer.Ordinal);
+    internal Dictionary<string, ISparseEmbedder> SparseEmbedders { get; } = new(StringComparer.Ordinal);
     /// <summary>Multi-vector (ColBERT) embedding models by name, served on <c>/v1/embeddings</c> and <c>/v1/multi-vector</c> with one vector per token (visual models also take page images).</summary>
-    public Dictionary<string, IMultiVectorEmbedder> MultiVectorEmbedders { get; } = new(StringComparer.Ordinal);
+    internal Dictionary<string, IMultiVectorEmbedder> MultiVectorEmbedders { get; } = new(StringComparer.Ordinal);
     /// <summary>Reranking models by name.</summary>
-    public Dictionary<string, ITextReranker> Rerankers { get; } = new(StringComparer.Ordinal);
+    internal Dictionary<string, ITextReranker> Rerankers { get; } = new(StringComparer.Ordinal);
     /// <summary>Embedder (dense, sparse or multi-vector) used when a request names none (default: the first registered).</summary>
     public string? DefaultEmbedder { get; set; }
     /// <summary>Reranker used when a request names none (default: the first registered).</summary>

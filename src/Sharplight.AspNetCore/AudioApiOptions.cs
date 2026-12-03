@@ -2,23 +2,25 @@ using Sharplight.Speech;
 
 namespace Sharplight.AspNetCore;
 
-/// <summary>The speech models a host serves on the audio endpoints, by the name clients pass as <c>model</c>.</summary>
-public sealed class AudioModels
+/// <summary>Default models and limits of the audio endpoints (the speech models a host serves, by the name clients pass as <c>model</c>).
+/// The models are registered with <c>AddSharplightSpeechRecognizer</c>, <c>AddSharplightSpeechSynthesizer</c> and <c>AddSharplightSpeechConversation</c>; their <c>configure</c> callbacks and an instance registered in the container set the limits and defaults.
+/// </summary>
+public sealed class AudioApiOptions
 {
     /// <summary>Speech recognizers by name.</summary>
-    public Dictionary<string, ISpeechRecognizer> Recognizers { get; } = new(StringComparer.Ordinal);
+    internal Dictionary<string, ISpeechRecognizer> Recognizers { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Recognizer used when a request names none or an unknown one while only one is registered (default: the first registered).</summary>
     public string? DefaultRecognizer { get; set; }
 
     /// <summary>Speech synthesizers by name (<c>/v1/audio/speech</c>).</summary>
-    public Dictionary<string, ISpeechSynthesizer> Synthesizers { get; } = new(StringComparer.Ordinal);
+    internal Dictionary<string, ISpeechSynthesizer> Synthesizers { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Synthesizer used when a request names none or an unknown one while only one is registered (default: the first registered).</summary>
     public string? DefaultSynthesizer { get; set; }
 
     /// <summary>Spoken-conversation models by name (<c>/v1/audio/conversation</c>).</summary>
-    public Dictionary<string, ISpeechConversation> Conversations { get; } = new(StringComparer.Ordinal);
+    internal Dictionary<string, ISpeechConversation> Conversations { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Conversation model used when a request names none or an unknown one while only one is registered (default: the first registered).</summary>
     public string? DefaultConversation { get; set; }

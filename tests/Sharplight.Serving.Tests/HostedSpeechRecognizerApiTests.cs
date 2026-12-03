@@ -37,7 +37,7 @@ public sealed class HostedSpeechRecognizerApiTests : IAsyncLifetime
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
         builder.Services.AddSharplightServer(_host, o => o.ServeHostModels = true);
-        builder.Services.AddSingleton(new AudioModels { LiveTranscriptionQueueTimeout = TimeSpan.Zero });
+        builder.Services.AddSingleton(new AudioApiOptions { LiveTranscriptionQueueTimeout = TimeSpan.Zero });
         _app = builder.Build();
         _app.UseSharplightServer();
         _app.MapSharplightServer();

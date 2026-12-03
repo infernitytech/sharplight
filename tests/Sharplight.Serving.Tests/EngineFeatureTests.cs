@@ -1,3 +1,4 @@
+using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Speculative;
 using Sharplight.Llm.Structured;
@@ -11,7 +12,7 @@ public class EngineFeatureTests
 
     private static GenerationRequest Req(string prompt, int max = 100) => new()
     {
-        PromptTokens = T.Prompt(prompt), MaxTokens = max, Sampling = SamplingParams.GreedyDefault,
+        PromptTokens = T.Prompt(prompt), MaxTokens = max, Sampling = SamplingOptions.Greedy,
     };
 
     [Fact]
@@ -20,7 +21,7 @@ public class EngineFeatureTests
         var d = new FakeBatchDecoder(1);
         d.Script("abc");
         using var e = Engine(d);
-        var r = await e.Submit(Req("x", max: 6) with { StopAtEog = false }).CompleteAsync(TestContext.Current.CancellationToken);
+        var r = await e.Submit(Req("x", max: 6) with { StopAtEog = false, SkipSpecialTokens = false }).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(FinishReason.Length, r.Finish);
         Assert.Equal(6, r.Usage.CompletionTokens);
         Assert.StartsWith("abc</s>", r.Text);
@@ -120,7 +121,7 @@ public class EngineFeatureTests
         Assert.True(m.AcceptedDraftTokens > 10, $"accepted {m.AcceptedDraftTokens} of {m.DraftTokens}");
         Assert.True(d.Steps.Count < plain.Steps.Count / 2, $"{d.Steps.Count} steps vs {plain.Steps.Count}");
         Assert.Contains(d.LogitsRowsPerStep, rows => rows.Any(n => n > 1));
-        var timings = (await spec.GenerateAsync(Req("abcd"), ct).LastAsync(ct)).Timings!.Value;
+        var timings = (await spec.GenerateStreamingAsync(Req("abcd"), ct).LastAsync(ct)).Timings!.Value;
         Assert.True(timings.AcceptedDraftTokens > 10 && timings.AcceptedDraftTokens <= timings.DraftTokens, $"{timings}");
     }
 
