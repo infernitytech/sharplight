@@ -320,7 +320,7 @@ internal sealed class FakeBatchDecoder : IBatchDecoder, ISimulatedStepTime
                 continue;
             }
 
-            int row = _kv!.ReserveSnapshot();
+            int row = _kv!.ReserveSnapshot(input.SpeculativeSnapshot);
             if (row < 0)
             {
                 continue;

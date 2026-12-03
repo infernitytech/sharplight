@@ -134,6 +134,46 @@ public class PrefixCacheParityTests
         Assert.True(cached.GetMetrics().ForkedSequences - forks >= 1, "no sample forked the first one's context");
     }
 
+    /// <summary>Tiny models with recurrent state for <see cref="FirstPromptBranchingInsideAnEarlierOne_RestoresABranchSnapshot"/> (CPU).</summary>
+    public static TheoryData<string> RecurrentCases() => new()
+    {
+        "gguf/tiny-random-qwen3.8-flash-next-nomtp-f32.gguf",   // gated delta net + gated attention
+        "gguf/tiny-random-lfm3-f32.gguf",                       // short convolutions + attention
+    };
+
+    /// <summary>
+    /// #1266: prompt A (192 tokens) leaves branch snapshots inside its prompt (1/2 and 3/4 of the way to its prompt end), so prompt B,
+    /// the first to part from A inside it (at 136 tokens), restores the state at a block boundary before that point instead of
+    /// recomputing all of it, and decodes exactly as without the cache.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(RecurrentCases))]
+    public async Task FirstPromptBranchingInsideAnEarlierOne_RestoresABranchSnapshot(string name)
+    {
+        string path = Path.Combine(Models, name);
+        Assert.SkipUnless(Directory.Exists(path) || File.Exists(path), $"{path} not present");
+        using var device = OpenDevice(gpu: false);
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 512 }, TestContext.Current.CancellationToken));
+        var rng = new Random(7);
+        int vocab = Math.Min(1000, model.Tokenizer.VocabSize);
+        int[] a = [.. Enumerable.Range(0, 192).Select(_ => rng.Next(10, vocab))];
+        int[] b = [.. a.Take(136), .. Enumerable.Range(0, 20).Select(_ => rng.Next(10, vocab))];
+        var ct = TestContext.Current.CancellationToken;
+
+        Generated expected;
+        using (var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 2), model.Tokenizer, new EngineOptions { PrefixCache = false }))
+        {
+            expected = await Generate(engine, b, ct);
+        }
+
+        using var cached = new InferenceEngine(model.CreateBatchDecoder(slots: 2), model.Tokenizer, new EngineOptions { StepCost = new StepCostModel(fixedMs: 1, perRowMs: 1, copyMs: 0, frozen: true) });
+        var first = await Generate(cached, a, ct);
+        Assert.Equal(0, first.Cached);
+        var branched = await Generate(cached, b, ct);
+        AssertSameGreedy(expected, branched, 0);
+        Assert.True(branched.Cached is >= 80 and <= 136, $"cached {branched.Cached}");
+    }
+
     /// <summary>Waits until <paramref name="count"/> requests wait in the engine's queue (at most 10 s).</summary>
     private static async Task<bool> WaitForQueue(InferenceEngine engine, int count, CancellationToken ct)
     {

@@ -14,6 +14,12 @@ Long recordings with frame recognizers (#1257): no word is lost or doubled at a 
   past its cut (`FrameWindowing.OverlapSeconds`), the windows' word sequences are aligned by text and time at the threshold, and words the
   next window skips at its start come from the earlier one (a German "damit" on the cut was lost on Parakeet).
 
+Prefix cache on models with recurrent state (#1266, docs/kv-cache.md 2.6): a long prompt also asks for *branch* snapshots at 1/2, 3/4
+  and 7/8 of the way to its prompt end, so the first later prompt that parts from it inside (the same system prompt without an appended
+  schema hint) restores the state before that point instead of recomputing the whole prompt. They come on top of the shared-prefix /
+  prompt-end snapshot a chunk takes (an in-step one plus one at the cut chunk's end), only where the cost model says the extra pass pays
+  (weighted by how often branch snapshots were restored), and are speculative: they never push out a wanted snapshot.
+
 Prefix cache on sliding-window models (#1259): a prompt that branches inside an earlier prompt (the same request without a schema hint,
   an edited message) attaches the shared part after a reply longer than the window, instead of recomputing the whole prompt. The window
   blocks of every block boundary of a prompt now stay cached below its prompt end and shared prefix (and above the reply's), and the windows

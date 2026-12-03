@@ -26,6 +26,7 @@ internal sealed class KvBlockCache
     private readonly long[] _snapTick;
     private readonly bool[] _snapSpeculative;
     private readonly bool[] _snapReserved;   // rows a step stores a state into before it is published (ReserveSnapshot)
+    private readonly bool[] _snapReservedSpeculative;   // whether the reserved row's snapshot is speculative
     private readonly Dictionary<UInt128, int> _snapByKey = [];
     private readonly KvWindowBlocks? _window;
     private long _tick;
@@ -66,6 +67,7 @@ internal sealed class KvBlockCache
         _snapTick = new long[SnapshotCapacity];
         _snapSpeculative = new bool[SnapshotCapacity];
         _snapReserved = new bool[SnapshotCapacity];
+        _snapReservedSpeculative = new bool[SnapshotCapacity];
         TableDirty = true;
     }
 
@@ -501,27 +503,30 @@ internal sealed class KvBlockCache
 
     /// <summary>
     /// Reserves a snapshot row for a state a step stores before its block is published (in-step snapshots,
-    /// <see cref="Graph.RecurrentSnapshots"/>): the row is taken as by <see cref="SaveSnapshot"/> (a wanted snapshot) and held until
-    /// <see cref="CommitSnapshot"/> or <see cref="ReleaseSnapshot"/>. Returns the state row (<see cref="SlotCount"/> and up), or -1.
+    /// <see cref="Graph.RecurrentSnapshots"/>): the row is taken as by <see cref="SaveSnapshot"/> (a wanted snapshot, or a
+    /// <paramref name="speculative"/> one) and held until <see cref="CommitSnapshot"/> or <see cref="ReleaseSnapshot"/>. Returns the state
+    /// row (<see cref="SlotCount"/> and up), or -1.
     /// </summary>
-    public int ReserveSnapshot()
+    public int ReserveSnapshot(bool speculative = false)
     {
-        int row = SnapshotCapacity == 0 ? -1 : TakeRow(speculative: false);
+        int row = SnapshotCapacity == 0 ? -1 : TakeRow(speculative);
         if (row < 0)
         {
             return -1;
         }
 
         _snapReserved[row] = true;
+        _snapReservedSpeculative[row] = speculative;
         return SlotCount + row;
     }
 
     /// <summary>
     /// Keeps the state a step stored into the reserved <paramref name="stateRow"/> as the snapshot of the published block
     /// <paramref name="hash"/>; when that block is not cached (any more) or already has a snapshot, the row is released instead (the
-    /// existing snapshot is refreshed). Returns whether a snapshot for <paramref name="hash"/> exists afterwards.
+    /// existing snapshot is refreshed). The snapshot is speculative when it was reserved as one.
+    /// Returns whether a snapshot for <paramref name="hash"/> exists afterwards.
     /// </summary>
-    public bool CommitSnapshot(int stateRow, UInt128 hash, bool speculative = false)
+    public bool CommitSnapshot(int stateRow, UInt128 hash)
     {
         int row = stateRow - SlotCount;
         if ((uint)row >= (uint)SnapshotCapacity || !_snapReserved[row])
@@ -530,6 +535,7 @@ internal sealed class KvBlockCache
         }
 
         _snapReserved[row] = false;
+        bool speculative = _snapReservedSpeculative[row];
         if (_snapByKey.TryGetValue(hash, out int existing))
         {
             _snapTick[existing] = ++_tick;
