@@ -1552,9 +1552,18 @@ Over HTTP (Sharplight.AspNetCore `DecisionApi`) the same request is llama.cpp's 
 "choice", "probabilities", "confidence"} | {"type", "score", "legend", "probabilities", "confidence"} | {"type", "noul"}}, "usage": {"input_tokens",
 "output_tokens": 0}}`, answers in request order. Errors: 400 for an invalid request (llama.cpp's rules, `param` `state`, `questions` or
 `questions.<id>`; Decision 2.0 also wants text / object / array payloads), 501 for a model that is not a decision model (no known prompt format,
-or a host model of another kind) and for `files` / `images` (no media yet). Served for the same models as `/v1/score/spans`;
+or a host model of another kind), for images to a model that takes none and for `audio` / `videos`. Images (#1204) come as llama.cpp takes them:
+`"images"` (alias `"files"`) is an array of data URLs, at most 8 in all (`DecisionPrompts.MaxImages`; 400 for more, for an entry that is not a
+data URL or an image that does not decode, `SpanScoringApiOptions.MaxImagePixels` bounds the decoded size). Only Clef loaded with its vision
+tower takes them (`ISpanScorer.SupportsImages`: Clef-Flash's HF checkpoint keeps `model.visual.*`, a GGUF needs its mmproj as the `mmproj`
+auxiliary file); in C# they are `DecisionRequest.Images` (`RgbImage`s). The Clef prompt puts one `<|vision_start|><|image_pad|><|vision_end|>`
+per image and a newline after `STATE:\n` (a `PromptSegmentRole.Media` segment, encode_record's `_encode_media`); `ISpanScorer.ScoreWithImagesAsync`
+expands each placeholder into the image's rows (M-RoPE positions of the model's image layout) and scores on the model's
+`score_spans_multimodal` graph; image rows count as input tokens. Decision 2.0 takes no images (501). Served for the same models as `/v1/score/spans`;
 `SharplightEndpointOptions.Decisions` switches the route. `GET /v1/models` marks the host's decision models (task kind `span-scoring`, or loaded
-with an `ISpanScorer`) as llama.cpp does: `"architecture": {"input_modalities": ["text"], "output_modalities": ["decisions"]}`.
+with an `ISpanScorer`) as llama.cpp does: `"architecture": {"input_modalities": ["text"], "output_modalities": ["decisions"]}`; a loaded one
+whose scorer takes images (`ISpanScorer.SupportsImages`, Clef with its tower, #1250) lists `"input_modalities": ["text", "image"]` (a model not
+loaded yet is listed as text: whether it has a tower is known only once loaded).
 
 ## 6. Microsoft.Extensions.AI
 

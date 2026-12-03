@@ -24,6 +24,8 @@ namespace Sharplight.Metal;
 /// <item><c>SHARPLIGHT_MTL_PREFAULT_LOCK=0</c> (#1052): do not <c>mlock</c> the wrapped parts of a mapped model file during the prefault
 /// until the residency set has wired them (with it off, pages the prefault read can be evicted again before the wiring, which then
 /// faults them in slowly when the file does not fit the free memory).</item>
+/// <item><c>SHARPLIGHT_MTL_PREFAULT_EARLY=0</c> (#936): do not start the prefault of the mapped model files when the placement is known
+/// (<see cref="MappedFileEarlyPrefault"/>, beside graph lowering and kernel loads); the first wrap of each mapping then reads it.</item>
 /// <item><c>SHARPLIGHT_MTL_RESIDENCY_SET=0</c>: make each segment's buffers resident with <c>useResources</c> per command encoder
 /// instead of the device's <c>MTLResidencySet</c> (macOS 15+, see <see cref="MetalResidencySet"/>).</item>
 /// <item><c>SHARPLIGHT_MTL_METALLIB=0</c> (#648): neither build metallibs in the portable stage (with the Metal toolchain of Xcode) nor
@@ -47,6 +49,8 @@ internal static class DiagnosticSwitches
     public static bool PrefaultRead { get; } = ReadBool("SHARPLIGHT_MTL_PREFAULT_READ") is not false;
 
     public static bool ResidencySet { get; } = ReadBool("SHARPLIGHT_MTL_RESIDENCY_SET") is not false;
+
+    public static bool PrefaultEarly { get; } = ReadBool("SHARPLIGHT_MTL_PREFAULT_EARLY") is not false;
 
     public static bool PrefaultLock { get; } = ReadBool("SHARPLIGHT_MTL_PREFAULT_LOCK") is not false;
 

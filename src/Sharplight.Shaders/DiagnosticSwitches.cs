@@ -154,7 +154,8 @@ namespace Sharplight.Shaders;
 /// <c>chunked.slang</c>). <c>SHARPLIGHT_DELTA_CHUNK_MIN=n</c>: rows of a sequence from which the chunked form serves it (default
 /// 64). <c>SHARPLIGHT_DELTA_CHUNK_BV=16|32|64</c>: state columns per workgroup of its sequential pass,
 /// <c>SHARPLIGHT_DELTA_CHUNK_THREADS=128|256</c> its threads per workgroup.
-/// <c>SHARPLIGHT_DELTA_CHUNK_PARTS=1|2</c>: force one f16 product (reduced precision) or the two-part f16 split (near f32).</item>
+/// <c>SHARPLIGHT_DELTA_CHUNK_PARTS=1|2</c>: force one f16 product or the two-part f16 split (near f32); by default one part at reduced
+/// precision and where the rule's values come from a projection on non-f32 weights unless the precision is full (#1228).</item>
 /// <item><c>SHARPLIGHT_DELTA_CHUNK_KV_SHARED=0</c>: LinearAttention with grouped query heads on the chunked kernels computes the k planes,
 /// the decay sums and the solve per query head (as before #277) instead of once per key/value head.</item>
 /// <item><c>SHARPLIGHT_WKV_CHUNK=0</c>: run the RWKV-7 recurrence token by token for every batch (no chunked f32 form,
@@ -849,7 +850,7 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// Rows up to which plain Metal steps run the f32 split-K single-row kernel with more columns (<c>SHARPLIGHT_METAL_MATVEC_ROWS=n</c>, every
-    /// format; 0: none; #904), or null for the default (GraphLowerer.MetalPlainMatvecRows: Q4_0 up to 4).
+    /// format; 0: none; #904), or null for the default (GraphLowerer.MetalPlainMatvecRows: Q4_0 up to 3, #949).
     /// </summary>
     public static long? MetalPlainMatvecRows { get; } = ReadLong("SHARPLIGHT_METAL_MATVEC_ROWS");
 
@@ -1545,6 +1546,27 @@ internal static class DiagnosticSwitches
 
     /// <summary><c>SHARPLIGHT_NATIVE_FP4_MOE=0</c>: keep NVFP4 expert products off the grouped FP4 GEMM (the dense ones keep it).</summary>
     public static bool NativeFp4Moe { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_MOE");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_MOE_TMA=n</c>: the grouped FP4 GEMM's (<c>F4_MOE</c> of gemm_fp4_native.cu) routing tiles of up to n rows run with
+    /// a copy warp, tensor copies of the expert weights and persistent blocks where the device has <c>tensor_copies</c>, the larger ones on
+    /// per-thread asynchronous copies with a block per (routing tile, weight tile); 0 keeps every tile on the latter (the same results bit for
+    /// bit; null for the default, 32; #1160).
+    /// </summary>
+    public static int? NativeFp4MoeTma { get; } = ReadInt("SHARPLIGHT_NATIVE_FP4_MOE_TMA");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_MOE_TILE=16|32|128</c>: the grouped FP4 GEMM's routing tile rows at every batch instead of the rule by items per
+    /// expert (a measurement override; #1160).
+    /// </summary>
+    public static int? NativeFp4MoeTile { get; } = ReadInt("SHARPLIGHT_NATIVE_FP4_MOE_TILE");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_MOE_QSTORE=n</c>: the grouped dual gate / up FP4 GEMM stores the down projection's FP4 rows (<c>F4_QOUT</c>) from n
+    /// items per expert on its 128-row routing tiles with tensor copies (<c>SHARPLIGHT_NATIVE_FP4_MOE_TMA=128</c>; 0 or null: never, the
+    /// default, as it measured slower; #1160).
+    /// </summary>
+    public static int? NativeFp4MoeStorePerExpert { get; } = ReadInt("SHARPLIGHT_NATIVE_FP4_MOE_QSTORE");
 
     /// <summary><c>SHARPLIGHT_NATIVE_FP4_MIN_ROWS=n</c>: activation rows from which the FP4 GEMM serves NVFP4 matmuls, or null for the default.</summary>
     public static long? NativeFp4MinRows { get; } = ReadLong("SHARPLIGHT_NATIVE_FP4_MIN_ROWS");

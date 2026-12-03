@@ -14,6 +14,8 @@ public enum MatrixPrecision
     /// <summary>
     /// The default: products as accurate as f32 arithmetic. On devices with f16 matrix units the inputs are split into two
     /// f16 parts and each product is formed from three tensor-core products (see <see cref="CompileOptions.SplitHalfMatMul"/>).
+    /// The chunked gated delta rule of hybrid models whose projections have bf16 / f16 / FP8 / quantized weights takes one f16 product per
+    /// step: those weights already round what its inputs carry (docs/benchmarks.md section 356).
     /// </summary>
     Strict,
 
@@ -30,7 +32,8 @@ public enum MatrixPrecision
     /// Opt-in: <see cref="Strict"/>, and weight matmuls and expert products on f16 / bf16 weights keep f32-accurate activations too
     /// (the other settings read them rounded to f16). On devices with f16 matrix units only the activations are split into two f16
     /// parts, since the weight is exact in f16, and each product is formed from two tensor-core products; products that form does not
-    /// serve (small grids, expert products, other devices) run the f32 kernels. Quantized weights keep their kernels. See
+    /// serve (small grids, expert products, other devices) run the f32 kernels. Quantized weights keep their kernels. The chunked gated
+    /// delta rule keeps the two-part f16 split for every checkpoint. See
     /// docs/benchmarks.md section 208 for the accuracy and the prefill cost.
     /// </summary>
     Full,

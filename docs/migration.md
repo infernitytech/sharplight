@@ -32,6 +32,14 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
 
 ### Changed behavior and defaults
 
+- **Fit plans on unified memory** (#1263): `FitPlanner` / `DeviceFit.AvailableBytes` count `DeviceMemory.PlanningFreeBytes`, which on Metal is
+  the GPU's working set less this process's use (`DeviceMemoryInfo.StableAvailable`, reported by `MetalProvider.QueryMemory` and
+  `MetalDevice.GetMemoryInfo`) rather than the host's free pages of the moment; `FitMemoryMode.Available` and `DeviceMemoryInfo.Capacity`
+  count it too. Fitting the budget but not the memory free right now is `FitReport.IsTight`, not `NeedsOffload` / `DoesNotFit`. Other
+  providers report no stable figure and are unchanged.
+- **Chunked gated delta rule precision** (#1228): hybrid models (Qwen3.5 / 3.6 / 3.8, Qwen3-Next, ...) on bf16, f16, FP8 or quantized weights
+  run the chunked delta rule with one f16 product per step instead of the two-part split, also at the default `MatrixPrecision.Strict`
+  (perplexity unchanged within noise, docs/benchmarks.md section 356). `MatrixPrecision.Full` or `SHARPLIGHT_DELTA_CHUNK_PARTS=2` keeps two parts.
 - **Image API request size** (#1151): `ImageApiOptions.MaxRequestBodyBytes` defaults to 32 MB (was 1 MB), since `/v1/images/generations` and
   the new `/v1/images/edits` take input images (image, mask, reference and control images); `MaxInputPixels` (4096 × 4096) bounds each image.
 - **Version 1 kernel sets are no longer read** (#1094): the KSET sections of version 1 packages held only recompilable kernels. They are now

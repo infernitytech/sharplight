@@ -3,7 +3,7 @@ using Sharplight.Audio;
 using Sharplight.Models;
 using Sharplight.Package;
 using Sharplight.Runtime;
-using Sharplight.Vulkan;
+using Sharplight.Tests;
 using Xunit;
 
 namespace Sharplight.Speech.Tests;
@@ -118,23 +118,25 @@ public sealed class SpeechPackageTests : IDisposable
         Assert.Equal(expected.Segments.Select(s => s.Start), actual.Segments.Select(s => s.Start));
     }
 
-    /// <summary>Precompiling a speech package for the Vulkan device stores the kernels of both components; a load then compiles nothing new.</summary>
+    /// <summary>Precompiling a speech package for the GPU under test (Vulkan, or the provider SHARPLIGHT_TEST_PROVIDER names) stores the kernels of both components; a load then compiles nothing new.</summary>
     [Fact]
     public async Task PrecompiledPackageLoadsWithStoredKernels()
     {
         string source = SpeechEnvironment.WhisperCpp("ggml-tiny.en");
         if (!SpeechEnvironment.Available(source, "vulkan"))
         {
-            Assert.Skip("ggml-tiny.en, jfk.wav or a Vulkan device is missing.");
+            Assert.Skip("ggml-tiny.en, jfk.wav or the GPU is missing.");
         }
 
         string package = Path.Combine(_directory, "tiny.en.slm");
         TestHost.Packages.Convert(source, package, cancellationToken: TestContext.Current.CancellationToken);
         var logs = new List<string>();
-        var vulkan = new VulkanProvider();
-        var devices = vulkan.GetDevices();
-        var device = devices.FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu) ?? devices[0];
-        await TestHost.Packages.PrecompileAsync(package, [PrecompileTarget.Device(vulkan, device)], new PrecompileOptions(), new MessageLog(logs),
+        // The provider under test (SHARPLIGHT_TEST_PROVIDER), not a plain VulkanProvider: on macOS Vulkan needs MoltenVK, which this project
+        // does not bundle, and the load below runs on the GPU under test anyway.
+        var gpu = SpeechEnvironment.Device("vulkan")!;
+        var provider = TestGpu.CreateProvider();
+        var device = provider.GetDevices().First(d => d.Index == gpu.Info.Index);
+        await TestHost.Packages.PrecompileAsync(package, [PrecompileTarget.Device(provider, device)], new PrecompileOptions(), new MessageLog(logs),
             TestContext.Current.CancellationToken);
         Assert.Contains(logs, l => l.Contains("Component 'encoder'", StringComparison.Ordinal));
         Assert.Contains(logs, l => l.Contains("Component 'decoder'", StringComparison.Ordinal));

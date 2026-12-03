@@ -20,12 +20,29 @@ public sealed record DeviceMemory(string Id, string Name, bool IsGpu, long Total
     public FitMemoryMode Mode { get; init; }
 
     /// <summary>
+    /// What this app may still place on the device within the device's stable budget, when the provider reports one
+    /// (<see cref="Sharplight.Runtime.DeviceMemoryInfo.StableAvailable"/>: on unified memory the GPU's working set less this app's use);
+    /// null otherwise. Unlike <see cref="FreeBytes"/>, which on unified memory counts only the free, inactive and purgeable pages of the
+    /// moment, it does not move with other applications and the file cache (#1263).
+    /// </summary>
+    public long? StableFreeBytes { get; init; }
+
+    /// <summary>
+    /// The free memory a load decision counts: <see cref="StableFreeBytes"/> when known and larger, else <see cref="FreeBytes"/> (within
+    /// <see cref="TotalBytes"/> when that is known). A model that fits this figure but not <see cref="FreeBytes"/> is
+    /// <see cref="DeviceFit.IsTight"/>: the operating system has to reclaim memory for it.
+    /// </summary>
+    public long PlanningFreeBytes => StableFreeBytes is { } stable && stable > FreeBytes
+        ? (TotalBytes > 0 ? Math.Max(FreeBytes, Math.Min(stable, TotalBytes)) : stable)
+        : FreeBytes;
+
+    /// <summary>
     /// What a model can use on this device. <see cref="FitMemoryMode.Installed"/>: once the app's own models are unloaded,
-    /// <see cref="CapacityBytes"/> when known, else <see cref="TotalBytes"/>. <see cref="FitMemoryMode.Available"/>: <see cref="FreeBytes"/>,
-    /// the memory that is free now. "Fits this machine" decisions use it.
+    /// <see cref="CapacityBytes"/> when known, else <see cref="TotalBytes"/>. <see cref="FitMemoryMode.Available"/>: <see cref="PlanningFreeBytes"/>,
+    /// the memory that is free now (on unified memory within the stable budget, #1263). "Fits this machine" decisions use it.
     /// </summary>
     public long UsableBytes => Mode == FitMemoryMode.Available
-        ? (TotalBytes > 0 ? Math.Min(FreeBytes, TotalBytes) : FreeBytes)
+        ? (TotalBytes > 0 ? Math.Min(PlanningFreeBytes, TotalBytes) : PlanningFreeBytes)
         : CapacityBytes > 0 ? Math.Min(CapacityBytes, TotalBytes) : TotalBytes;
 
     /// <summary>

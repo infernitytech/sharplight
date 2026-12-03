@@ -30,9 +30,11 @@ public sealed class DecisionApiTests : IAsyncLifetime
     private const string State = "\"Customer message: I was charged twice.\"";
 
     private readonly FakeSpanScorer _clef = new(DecisionPromptFormat.Clef, maxTokens: 100_000, maxQuestions: 64, maxOptions: 512);
+    private readonly FakeSpanScorer _clefVision = new(DecisionPromptFormat.Clef, maxTokens: 100_000, maxQuestions: 64, maxOptions: 512, images: true);
     private readonly FakeSpanScorer _decision2 = new(DecisionPromptFormat.VllmDecision2, maxTokens: 100_000, maxQuestions: 64, maxOptions: 512);
     private readonly FakeSpanScorer _plain = new();
     private readonly FakeSpanScorer _hostScorer = new(DecisionPromptFormat.Clef, maxTokens: 100_000, maxQuestions: 64, maxOptions: 512);
+    private readonly FakeSpanScorer _hostVisionScorer = new(DecisionPromptFormat.Clef, maxTokens: 100_000, maxQuestions: 64, maxOptions: 512, images: true);
     private ModelHost _host = null!;
     private WebApplication _app = null!;
     private HttpClient _client = null!;
@@ -45,6 +47,7 @@ public sealed class DecisionApiTests : IAsyncLifetime
         builder.Logging.ClearProviders();
         builder.Services.AddSharplightServer(_host, options => options.ServeHostModels = true);
         builder.Services.AddSharplightSpanScorer(_clef, "clef");
+        builder.Services.AddSharplightSpanScorer(_clefVision, "clef-vision");
         builder.Services.AddSharplightSpanScorer(_decision2, "decision2");
         builder.Services.AddSharplightSpanScorer(_plain, "plain");
         _app = builder.Build();
@@ -53,6 +56,7 @@ public sealed class DecisionApiTests : IAsyncLifetime
         await _app.StartAsync();
         _client = _app.GetTestClient();
         _host.Register(new ModelRegistration { Name = "host-decision", Loader = new FakeTaskLoader(HostedModelKind.TaskModel, () => new FakeTaskLoaded(_hostScorer)) });
+        _host.Register(new ModelRegistration { Name = "host-decision-vision", Loader = new FakeTaskLoader(HostedModelKind.TaskModel, () => new FakeTaskLoaded(_hostVisionScorer)) });
         _host.Register(new ModelRegistration { Name = "host-sentiment", Loader = new FakeTaskLoader(HostedModelKind.TaskModel, () => new FakeTaskLoaded(new FakeTextClassifier())) });
     }
 
@@ -191,12 +195,76 @@ public sealed class DecisionApiTests : IAsyncLifetime
         Assert.Contains("not a decision model", body.GetProperty("error").GetProperty("message").GetString());
     }
 
+    // 1×1 and 2×1 PNGs (decoded by the engine's own PNG codec without an image decoder).
+    private static readonly string Png1 = "data:image/png;base64," + Convert.ToBase64String(Sharplight.Imaging.PngCodec.Encode(new Sharplight.Vision.RgbImage(1, 1, new byte[] { 10, 20, 30 })));
+    private static readonly string Png2 = "data:image/png;base64," + Convert.ToBase64String(Sharplight.Imaging.PngCodec.Encode(new Sharplight.Vision.RgbImage(2, 1, new byte[] { 1, 2, 3, 4, 5, 6 })));
+
     [Fact]
-    public async Task MediaIsNotImplemented()
+    public async Task ClefWithItsVisionTowerReadsImagesBeforeTheState()
     {
-        var (status, body) = await Post($$"""{"model":"clef","state":{{State}},"images":["data:image/png;base64,AA=="],"questions":{{Questions}}}""");
+        var (status, body) = await Post($$"""{"model":"clef-vision","state":{{State}},"files":["{{Png1}}"],"images":["{{Png2}}"],"questions":{{Questions}}}""");
+        Assert.Equal(HttpStatusCode.OK, status);
+        AssertAnswers(body.GetProperty("answers"), ["billing", "shipping", "technical"]);
+        var images = Assert.Single(_clefVision.Images);
+        Assert.Equal([(1, 1), (2, 1)], images.Select(i => (i.Width, i.Height)));
+        Assert.Equal(new byte[] { 10, 20, 30 }, images[0].Rgb.ToArray());
+        var segments = Assert.Single(_clefVision.Calls).Segments;
+        Assert.EndsWith("STATE:\n", segments[0].Text, StringComparison.Ordinal);
+        Assert.Equal(new PromptSegment(DecisionPrompts.ClefImageMarker + DecisionPrompts.ClefImageMarker + "\n", PromptSegmentRole.Media), segments[1]);
+        Assert.Equal("Customer message: I was charged twice.", segments[2].Text);
+    }
+
+    [Theory]
+    [InlineData("clef")]          // no vision tower
+    [InlineData("decision2")]     // Decision 2.0 takes no images
+    public async Task ImagesToModelsWithoutImageInputAreNotImplemented(string model)
+    {
+        var (status, body) = await Post($$"""{"model":"{{model}}","state":{{State}},"images":["{{Png1}}"],"questions":{{Questions}}}""");
         Assert.Equal(HttpStatusCode.NotImplemented, status);
+        Assert.Equal("images[0]", Param(body));
+        Assert.Equal("media_not_supported", body.GetProperty("error").GetProperty("code").GetString());
+    }
+
+    [Theory]
+    [InlineData("""{"videos":["data:video/mp4;base64,AA=="]}""", "videos")]
+    [InlineData("""{"audio":["data:audio/wav;base64,AA=="]}""", "audio")]
+    [InlineData("""{"files":["data:audio/wav;base64,AA=="]}""", "files[0]")]
+    public async Task AudioAndVideoAreNotImplemented(string media, string param)
+    {
+        string json = $$"""{"model":"clef-vision","state":{{State}},"questions":{{Questions}},""" + media[1..];
+        var (status, body) = await Post(json);
+        Assert.Equal(HttpStatusCode.NotImplemented, status);
+        Assert.Equal(param, Param(body));
+    }
+
+    [Theory]
+    [InlineData("\"images\":\"data:image/png;base64,AA==\"", "images")]
+    [InlineData("\"images\":[\"https://example.com/a.png\"]", "images[0]")]
+    [InlineData("\"files\":[42]", "files[0]")]
+    [InlineData("\"images\":[\"data:image/png;base64,AAAA\"]", "images[0]")]   // not an image
+    public async Task InvalidImagesAreBadRequests(string media, string param)
+    {
+        var (status, body) = await Post($$"""{"model":"clef-vision","state":{{State}},{{media}},"questions":{{Questions}}}""");
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Equal(param, Param(body));
+    }
+
+    [Fact]
+    public async Task AtMostEightImages()
+    {
+        string urls = string.Join(",", Enumerable.Repeat($"\"{Png1}\"", 5));
+        var (status, body) = await Post($$"""{"model":"clef-vision","state":{{State}},"files":[{{urls}}],"images":[{{urls}}],"questions":{{Questions}}}""");
+        Assert.Equal(HttpStatusCode.BadRequest, status);
         Assert.Equal("images", Param(body));
+        Assert.Contains("maximum is 8", body.GetProperty("error").GetProperty("message").GetString());
+        Assert.Empty(_clefVision.Calls);
+    }
+
+    [Fact]
+    public async Task EmptyMediaArraysAreText()
+    {
+        var (status, _) = await Post($$"""{"model":"clef","state":{{State}},"images":[],"files":null,"videos":[],"questions":{{Questions}}}""");
+        Assert.Equal(HttpStatusCode.OK, status);
     }
 
     [Fact]
@@ -204,16 +272,29 @@ public sealed class DecisionApiTests : IAsyncLifetime
     {
         var (status, _) = await Post($$"""{"model":"host-decision","state":{{State}},"questions":{{Questions}}}""");
         Assert.Equal(HttpStatusCode.OK, status);
+        (status, _) = await Post($$"""{"model":"host-decision-vision","state":{{State}},"images":["{{Png1}}"],"questions":{{Questions}}}""");
+        Assert.Equal(HttpStatusCode.OK, status);
         using var response = await _client.GetAsync("/v1/models", TestContext.Current.CancellationToken);
         using var list = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         var models = list.RootElement.GetProperty("data").EnumerateArray().ToDictionary(m => m.GetProperty("id").GetString()!);
-        Assert.Equal(["decisions"], models["host-decision"].GetProperty("architecture").GetProperty("output_modalities").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(["decisions"], Modalities(models["host-decision"], "output_modalities"));
+        Assert.Equal(["text"], Modalities(models["host-decision"], "input_modalities"));
+        Assert.Equal(["decisions"], Modalities(models["host-decision-vision"], "output_modalities"));
+        Assert.Equal(["text", "image"], Modalities(models["host-decision-vision"], "input_modalities"));
         Assert.False(models["host-sentiment"].TryGetProperty("architecture", out _));
 
         using var single = await _client.GetAsync("/v1/models/host-decision", TestContext.Current.CancellationToken);
         using var one = JsonDocument.Parse(await single.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
-        Assert.Equal("decisions", one.RootElement.GetProperty("architecture").GetProperty("output_modalities")[0].GetString());
+        Assert.Equal(["decisions"], Modalities(one.RootElement, "output_modalities"));
+        Assert.Equal(["text"], Modalities(one.RootElement, "input_modalities"));
+
+        using var singleVision = await _client.GetAsync("/v1/models/host-decision-vision", TestContext.Current.CancellationToken);
+        using var oneVision = JsonDocument.Parse(await singleVision.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(["text", "image"], Modalities(oneVision.RootElement, "input_modalities"));
     }
+
+    private static string?[] Modalities(JsonElement model, string name)
+        => [.. model.GetProperty("architecture").GetProperty(name).EnumerateArray().Select(e => e.GetString())];
 
     [Fact]
     public void UsageIsNamedSystemOne()

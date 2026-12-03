@@ -141,7 +141,8 @@ public sealed class MetalCodeTests
 
     /// <summary>
     /// The workgroup FFT of Dft (#1022) compiles to MSL: Whisper's 400-point one-sided spectrum (radices 4, 4, 5, 5), an 840-point complex
-    /// transform (4, 2, 3, 5, 7) and a vocoder's 1024-point inverse with real output, with the row in threadgroup memory and the double-f32
+    /// transform (4, 2, 3, 5, 7) and vocoders' 1024- and 2048-point inverses with real output (2048 fills the 32 KiB of threadgroup memory,
+    /// #1172), with the row in threadgroup memory and the double-f32
     /// products on fma.
     /// </summary>
     [Fact]
@@ -152,7 +153,7 @@ public sealed class MetalCodeTests
 
         var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal))
             .Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).Where(source => source.Contains("fma(", StringComparison.Ordinal)).ToList();
-        Assert.Equal(3, sources.Count);
+        Assert.Equal(4, sources.Count);
         Assert.All(sources, source => Assert.Contains("threadgroup", source));
     }
 
@@ -166,16 +167,18 @@ public sealed class MetalCodeTests
         });
     }
 
-    /// <summary>Dfts the workgroup FFT takes: a one-sided 400-point spectrum, an 840-point complex transform, a 1024-point inverse with real output.</summary>
+    /// <summary>Dfts the workgroup FFT takes: a one-sided 400-point spectrum, an 840-point complex transform, 1024- and 2048-point inverses with real output.</summary>
     private static ComputeGraph BuildDfts()
     {
         var tg = new TG("dft-fft");
         var frames = tg.InF("frames", TG.T, 400, 1);
         var complex = tg.InF("complex", TG.T, 840, 2);
         var spectrum = tg.InF("spectrum", TG.T, 513, 2);
+        var wide = tg.InF("wide", TG.T, 1025, 2);
         tg.B.Output("bins", tg.B.Emit1("Dft", [frames], Attributes.From(("length", 400L), ("out_bins", 201L))));
         tg.B.Output("transform", tg.B.Emit1("Dft", [complex], Attributes.From(("length", 840L), ("out_bins", 840L))));
         tg.B.Output("signal", tg.B.Emit1("Dft", [spectrum], Attributes.From(("length", 1024L), ("out_bins", 1024L), ("inverse", true), ("real_output", true))));
+        tg.B.Output("wide_signal", tg.B.Emit1("Dft", [wide], Attributes.From(("length", 2048L), ("out_bins", 2048L), ("inverse", true), ("real_output", true))));
         return tg.B.Build();
     }
 
@@ -454,7 +457,8 @@ public sealed class MetalCodeTests
             });
         }), TestContext.Current.CancellationToken);
 
-        var sources = portable.Entries.Values.Select(code => System.Text.Encoding.UTF8.GetString(code.Span)).ToList();
+        // MSL only: where the Metal toolchain is installed the set also holds each kernel's metallib, whose symbol table names fm_kv16 (#1254).
+        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).ToList();
         var flash = sources.Where(source => source.Contains("thread_elements", StringComparison.Ordinal)).ToList();
         var tensor = sources.Where(source => source.Contains("sl_fmt_pv(", StringComparison.Ordinal)).ToList();
         Assert.Equal(simdgroupMatrix && !tensorOps, flash.Count > 0);
@@ -605,8 +609,8 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>
-    /// Plain Metal steps of 3-4 rows of Q4_0 weights run the f32 split-K single-row kernel with 4 columns (#904, the row-invariant buckets'
-    /// kernel; <c>GraphLowerer.MetalPlainMatvecRows</c>) ahead of the few-row MMA kernel: one more <c>matvec_sk</c> source than the K-quants,
+    /// Plain Metal steps of 3 rows of Q4_0 weights run the f32 split-K single-row kernel with 4 columns (#904, the row-invariant buckets'
+    /// kernel; <c>GraphLowerer.MetalPlainMatvecRows</c>; 4 rows take the few-row MMA kernel since #949) ahead of the few-row MMA kernel: one more <c>matvec_sk</c> source than the K-quants,
     /// which keep 3-8 rows on the MMA kernel, and none for 2 columns (2-row steps stay on the int-dot matvec).
     /// </summary>
     [Theory]
@@ -1250,8 +1254,12 @@ public sealed class MetalCodeTests
     public void QueryMemoryTakesTheSmallerOfTheWorkingSetLeftAndTheHostsFreeMemory()
     {
         const long WorkingSet = 12L << 30;
-        Assert.Equal(new DeviceMemoryInfo(WorkingSet, WorkingSet, 2L << 30, 0, true), MetalProvider.Memory(WorkingSet, 2L << 30, 20L << 30));
+        Assert.Equal(new DeviceMemoryInfo(WorkingSet, WorkingSet, 2L << 30, 0, true) { StableAvailable = 10L << 30 }, MetalProvider.Memory(WorkingSet, 2L << 30, 20L << 30));
         Assert.Equal((5L << 30), MetalProvider.Memory(WorkingSet, 2L << 30, 5L << 30).Available);
+        // The stable figure leaves the host's free pages out (#1263): what a load may place, whatever the moment's free memory.
+        Assert.Equal(10L << 30, MetalProvider.Memory(WorkingSet, 2L << 30, 5L << 30).StableAvailable);
+        Assert.Equal(10L << 30, MetalProvider.Memory(WorkingSet, 2L << 30, 5L << 30).PlanningAvailable);
+        Assert.Equal(0, MetalProvider.Memory(WorkingSet, 13L << 30, 5L << 30).StableAvailable);
         Assert.Equal(0, MetalProvider.Memory(WorkingSet, 13L << 30, 5L << 30).Available);
         Assert.Equal(WorkingSet, MetalProvider.Memory(WorkingSet, 0, 64L << 30).Capacity);
     }
@@ -1262,12 +1270,14 @@ public sealed class MetalCodeTests
         const long WorkingSet = 12L << 30;
         // The host has more free memory than the budget leaves: the budget bounds it.
         var roomy = MetalDevice.Memory(WorkingSet, WorkingSet, 1L << 30, 2L << 30, 20L << 30);
-        Assert.Equal(new DeviceMemoryInfo(WorkingSet, WorkingSet, 2L << 30, 1L << 30, true), roomy);
+        Assert.Equal(new DeviceMemoryInfo(WorkingSet, WorkingSet, 2L << 30, 1L << 30, true) { StableAvailable = 10L << 30 }, roomy);
         // Other processes hold most of the RAM: available = the host's free memory, budget = what we hold plus it.
         var busy = MetalDevice.Memory(WorkingSet, WorkingSet, 1L << 30, 2L << 30, 5L << 30);
         Assert.Equal(5L << 30, busy.Available);
         Assert.Equal(7L << 30, busy.Budget);
-        Assert.Equal(6L << 30, busy.Capacity);
+        // The stable budget is the working set less our usage; the capacity counts it, not the host's free pages (#1263).
+        Assert.Equal(10L << 30, busy.StableAvailable);
+        Assert.Equal(11L << 30, busy.Capacity);
         Assert.True(busy.IsExact);
         // A configured budget (--gpu-mem) below both stays the bound; over-allocation gives 0, never a negative figure.
         Assert.Equal(1L << 30, MetalDevice.Memory(WorkingSet, 3L << 30, 0, 2L << 30, 5L << 30).Available);

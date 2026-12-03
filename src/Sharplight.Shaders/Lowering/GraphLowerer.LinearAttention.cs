@@ -49,7 +49,7 @@ internal sealed partial class GraphLowerer
         long group = qHeads / kvHeads;
         bool perDimDecay = decayWidth == kvHeads * dk;
         if ((beta is null || betaWidth == 1 || betaWidth == kvHeads) && (decay is null || decayWidth == kvHeads) && qHeads % kvHeads == 0
-            && tokens >= Math.Max(1, DiagnosticSwitches.DeltaChunkMinRows) && ChunkedDeltaPlan(dk, dv) is { } plan)
+            && tokens >= Math.Max(1, DiagnosticSwitches.DeltaChunkMinRows) && ChunkedDeltaPlan(dk, dv, values: n.Inputs[2]) is { } plan)
         {
             EmitChunkedLinearAttention(n, plan, ins, state is not null, decay is not null, beta is not null, betaWidth, y, stateOut);
             return;

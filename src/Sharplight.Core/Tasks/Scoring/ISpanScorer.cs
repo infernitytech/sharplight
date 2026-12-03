@@ -1,4 +1,5 @@
 using Sharplight.Tasks;
+using Sharplight.Vision;
 
 namespace Sharplight.Scoring;
 
@@ -60,4 +61,27 @@ public interface ISpanScorer : ITaskClient
     /// <see cref="MaxQuestions"/> or <see cref="MaxOptions"/>.
     /// </exception>
     public Task<SpanScoringResult> ScoreAsync(IReadOnlyList<PromptSegment> segments, SpanScoringOptions? options = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Whether <see cref="ScoreWithImagesAsync"/> takes images: the model has a vision tower and a span scoring graph with image rows
+    /// (<see cref="Models.WellKnown.ScoreSpansMultimodalGraph"/>, Clef-Flash with its tower). False for scorers that do not implement it.
+    /// </summary>
+    public bool SupportsImages => false;
+
+    /// <summary>
+    /// <see cref="ScoreAsync"/> of a prompt with images: every image placeholder of the model (Qwen3.5: <c>&lt;|image_pad|&gt;</c>, written by a
+    /// <see cref="PromptSegmentRole.Media"/> segment) takes the next image, which the model's vision encoder turns into rows of the prompt (the
+    /// question and option spans stay on their text). Without images it is <see cref="ScoreAsync"/>.
+    /// </summary>
+    /// <param name="segments">The prompt, segment by segment.</param>
+    /// <param name="images">The images, in placeholder order.</param>
+    /// <param name="options">Tokenization options, or <see langword="null"/> for the defaults.</param>
+    /// <param name="cancellationToken">Cancels the request before it runs.</param>
+    /// <returns>One score per option, in option order; <see cref="SpanScoringResult.TokenCount"/> counts the image rows too.</returns>
+    /// <exception cref="ArgumentException">As for <see cref="ScoreAsync"/>, or the placeholders and images differ in number.</exception>
+    /// <exception cref="NotSupportedException">Images were given and the scorer takes none (<see cref="SupportsImages"/>).</exception>
+    public Task<SpanScoringResult> ScoreWithImagesAsync(IReadOnlyList<PromptSegment> segments, IReadOnlyList<RgbImage> images, SpanScoringOptions? options = null,
+        CancellationToken cancellationToken = default)
+        => images is not { Count: > 0 } ? ScoreAsync(segments, options, cancellationToken)
+            : throw new NotSupportedException($"Model '{Metadata.ModelName}' takes no images (no vision tower, or no span scoring graph with image rows).");
 }

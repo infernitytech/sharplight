@@ -38,6 +38,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   21 s per compile (now ~1.5 s with runtime outer loops); time `CompileLibrary(...).Code` with `SHARPLIGHT_COMPILATION_CACHE=off`.
   It serves runs from 128 rows (`SHARPLIGHT_WKV_CHUNK=1`: from 64; Vulkan #421, §207.1, CUDA #482, §207.2). Per-launch profiler sums can mispredict such A/Bs
   (7.2b: +37 % kernel time, 1.3 % less prefill time): decide with unprofiled runs in rotated order.
+  Operand parts (#1228, benchmarks §356, `GraphLowerer.DeltaChunkParts`): one f16 product where the rule's values come from a `MatMul` /
+  `MatMulId` on non-f32 weights (walked up the first inputs: views, the conv1d) unless the precision is `Full`, and at `Reduced`; two parts
+  (about 22 bits) for f32 weights, graph inputs (the kernel tests) and the SSD form. Real checkpoints therefore run one part; the strict
+  CPU-oracle tests keep two because their q / k / v are graph inputs.
   FLA's split form of the chunked delta rule (stored per-chunk states, chunk-parallel outputs) was measured slower than the
   fused sequential pass on both providers (#115, benchmarks §134; patch in `bench/results/s134/`) — don't redo it without a new idea.
   ONNX `LinearAttention` takes the chunked kernels for every rule (`NO_DELTA` for linear / gated) and grouped query heads (`KV_REP`: one virtual
@@ -52,7 +56,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   solves side by side, Tb written from the solve's registers; `DeltaChunkPrepHeads`, `SHARPLIGHT_DELTA_CHUNK_PREP_HEADS=1` off).
   CUDA's state pass of the gated delta rule runs in the row form where the batch has enough head-runs (`delta_chunk_rows.cu`, #1116,
   benchmarks §340; `DeltaChunkRowsWarps`): 16 state rows per warp in registers as the MMA A operand, K / Q / Tb / P staged once per block of
-  4 or 8 warps, the next chunk's V prefetched into L2, the two-part cross products summed per 16 x 16 block in f16 (`DCR_COR16`).
+  4 or 8 warps, the next chunk's V prefetched into L2, the two-part cross products summed per 16 x 16 block in f16 (`DCR_COR16`) on devices with `half_rate_f32_accumulation` (GeForce),
+  in f32 elsewhere (faster on the RTX PRO 6000, #1155 §358).
   `SHARPLIGHT_DELTA_CHUNK_ROWS=0` keeps `delta_chunk_state`, `=2|4|8` forces the row form. Changes to the chunk algebra or the plane layout of
   `chunked.slang` (qk_off / tp_off, the lo scale, the lower-triangular Tb / P) must be mirrored there; its tests are the 64-value-head cases
   of `ChunkedDeltaRuleTests` (fewer heads stay on `delta_chunk_state` by default). Keep its fragment addresses at a lane base plus a

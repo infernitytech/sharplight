@@ -28,7 +28,7 @@ public sealed class FrameWindowingTests
     public void ShortRecordingIsOneWindow()
     {
         var windows = FrameWindowing.Default.Plan(new float[16000 * 20], 16000, 160, 2000, 3000);
-        Assert.Equal([new FrameWindow(0, 2000, int.MaxValue)], windows);
+        Assert.Equal([new FrameWindow(0, 2000, int.MaxValue, int.MaxValue)], windows);
     }
 
     /// <summary>The cuts of a long recording lie in its pauses; a window runs the context past its cut, the next starts at it.</summary>
@@ -63,6 +63,7 @@ public sealed class FrameWindowingTests
             Assert.InRange(windows[i].Frames, 1, max);
             Assert.True(windows[i].Cut + 300 <= windows[i].Start + windows[i].Frames, "a window encodes the context past its cut");
             Assert.Equal(windows[i].Cut, windows[i + 1].Start);
+            Assert.Equal(windows[i].Cut + 100, windows[i].Keep);
         }
 
         int second = windows[1].Cut;
@@ -74,7 +75,111 @@ public sealed class FrameWindowingTests
     public void HardCutsAreBackToBack()
     {
         var windows = s_hardCuts.Plan(new float[16000 * 70], 16000, 160, 7000, 3000);
-        Assert.Equal([new FrameWindow(0, 3000, 3000), new FrameWindow(3000, 3000, 6000), new FrameWindow(6000, 1000, int.MaxValue)], windows);
+        Assert.Equal([new FrameWindow(0, 3000, 3000, 3000), new FrameWindow(3000, 3000, 6000, 6000), new FrameWindow(6000, 1000, int.MaxValue, int.MaxValue)], windows);
+    }
+
+    /// <summary>
+    /// The word merge of two windows (#1257) on synthetic word estimates: the first window hears every word that ends before its end, the
+    /// second misses the words in its first 0.3 s (or hears only a fragment of the word on its start, or skips its first 0.3-2 s altogether, as
+    /// parakeet-tdt-0.6b-v3 does in a window that starts in speech), and each window's estimate of a word's start and end is off by up to a row.
+    /// Across a sweep of keep boundaries through the speech and of estimate errors, every word is kept exactly once.
+    /// </summary>
+    [Fact]
+    public void WordMergeKeepsEveryWordOnce()
+    {
+        const int row = 8;
+        var random = new Random(1257);
+        for (int trial = 0; trial < 2000; trial++)
+        {
+            // Words of 20-60 frames with gaps of 0-20 frames from frame 2000 on; the second window starts at its cut 2700.
+            var truth = new List<(long Start, long End, string Key)>();
+            long at = 2000;
+            while (at < 3600)
+            {
+                long length = random.Next(20, 61);
+                truth.Add((at, at + length, $"w{truth.Count}"));
+                at += length + random.Next(0, 21);
+            }
+
+            const int cut = 2700;
+            int keep = cut + random.Next(60, 160);
+            bool fragment = random.Next(2) == 0;
+            int deaf = random.Next(3) == 0 ? random.Next(30, 200) : 30;
+            var first = Estimates(truth.Where(w => w.End < 2980), random, row);
+            var second = Estimates(truth.Where(w => w.Start >= cut + deaf), random, row);
+            if (fragment && truth.FirstOrDefault(w => w.Start < cut && w.End > cut) is { Key: not null } across)
+            {
+                second.Insert(0, new FrameWord(0, 1, cut + random.Next(0, row), across.End, across.Key[..1] + "x"));
+            }
+
+            var merge = new FrameWordMerge(25, row);
+            var (a, aCount, none) = merge.Keep(first, keep, 3000);
+            var (b, bCount, borrowed) = merge.Keep(second, int.MaxValue, 6000);
+            Assert.Empty(none);
+            string[] merged = [.. first.Skip(a).Take(aCount).Select(w => w.Key), .. borrowed.Select(w => w.Key), .. second.Skip(b).Take(bCount).Select(w => w.Key)];
+            string[] expected = [.. truth.Select(w => w.Key)];
+            Assert.True(expected.SequenceEqual(merged), $"trial {trial}, keep {keep}: expected {string.Join(" ", expected)}, merged {string.Join(" ", merged)}");
+        }
+    }
+
+    // A window's words: start and end each off by up to a row, in order of start.
+    private static List<FrameWord> Estimates(IEnumerable<(long Start, long End, string Key)> words, Random random, int row)
+        => [.. words.Select((w, i) => new FrameWord(i, 1, Math.Max(0, w.Start + random.Next(-row, row + 1)), w.End + random.Next(-row, row + 1), w.Key))
+            .OrderBy(w => w.Start)];
+
+    /// <summary>
+    /// A cut swept through speech (#1257: "damit" on the cut was lost): a LibriSpeech utterance after 0-0.6 s of silence (steps of 0.04 s, half a decoder row), then JFK, cut at the
+    /// latest point (no quiet-point search), so the cut falls on every stretch of a word in turn. Against the clips' own transcripts joined (the first
+    /// with its silence), the windows lose and double no word at the cut (word count within one of the clips', no word twice in a row, at most four
+    /// word errors), on CPU.
+    /// </summary>
+    [Theory]
+    [InlineData("parakeet-tdt-0.6b-v3")]
+    [InlineData("parakeet-ctc-0.6b")]
+    public async Task SweptCutKeepsEveryWordOnce(string name)
+    {
+        string path = SpeechEnvironment.HuggingFace(name);
+        if (!SpeechEnvironment.Available(path, "cpu") || !File.Exists(SpeechEnvironment.Jfk) || !File.Exists(SpeechEnvironment.Audio(SpeechEnvironment.LibriSpeechName)))
+        {
+            Assert.Skip($"{path} or the recordings are missing.");
+        }
+
+        await using var provider = Services(path, "cpu");
+        var recognizer = provider.GetRequiredService<ISpeechRecognizer>();
+        var frame = Assert.IsType<FrameSpeechRecognizer>(recognizer.GetService(typeof(FrameSpeechRecognizer)));
+        var ct = TestContext.Current.CancellationToken;
+        var a = WavFile.Read(SpeechEnvironment.Audio(SpeechEnvironment.LibriSpeechName)).ConvertTo(16000, 1).Samples.ToArray();
+        var b = WavFile.Read(SpeechEnvironment.Jfk).ConvertTo(16000, 1).Samples.ToArray();
+        string textB = await TextAsync(recognizer, b, ct);
+        var output = TestContext.Current.TestOutputHelper;
+        frame.Windowing = new FrameWindowing { SearchSeconds = 0 };
+        try
+        {
+            var failures = new List<string>();
+            for (int step = 0; step <= 15; step++)
+            {
+                // The silence changes a spelling or two in the first clip, so it is recognized with its silence (one window, 30 s at most).
+                float[] shifted = [.. new float[step * 640], .. a];
+                string[] expected = Words(string.Join(" ", await TextAsync(recognizer, shifted, ct), textB));
+                float[] joined = [.. shifted, .. b];
+                var result = await recognizer.TranscribeAsync(new AudioBuffer(joined, 16000, 1), new SpeechRecognitionOptions { Timestamps = TimestampGranularity.Word }, ct);
+                string[] words = Words(result.Text);
+                int errors = Errors(expected, words);
+                var cut = result.Segments.Count > 1 ? result.Segments[1].Words.FirstOrDefault() : null;
+                output?.WriteLine($"offset {step * 0.04:F2} s: {result.Segments.Count} segments, {words.Length} words of {expected.Length}, {errors} errors; "
+                    + $"segment 1 ends {string.Join("", result.Segments[0].Words.TakeLast(3).Select(w => $"{w.Text}@{w.Start.TotalSeconds:F2}"))}, segment 2 starts {cut?.Text}@{cut?.Start.TotalSeconds:F2}");
+                if (result.Segments.Count != 2 || Math.Abs(words.Length - expected.Length) > 1 || Doubled(words) > Doubled(expected) || errors > 4)
+                {
+                    failures.Add($"offset {step * 0.04:F2} s: expected {string.Join(" ", expected)}\n  windows {result.Text}");
+                }
+            }
+
+            Assert.True(failures.Count == 0, string.Join("\n", failures));
+        }
+        finally
+        {
+            frame.Windowing = FrameWindowing.Default;
+        }
     }
 
     /// <summary>The frame recognizers, devices and the two clips each joins (English models: JFK and LibriSpeech, GigaAM: its Russian example; wav2vec2 reads the waveform itself, one frame per sample).</summary>
@@ -210,7 +315,8 @@ public sealed class FrameWindowingTests
             ("quiet cut", new FrameWindowing { ContextSeconds = 0 }),
             ("context 1 s", new FrameWindowing { ContextSeconds = 1 }),
             ("context 2 s", new FrameWindowing { ContextSeconds = 2 }),
-            ("default (context 3 s, search 4 s)", FrameWindowing.Default),
+            ("default (context 3 s, search 4 s, overlap 1 s)", FrameWindowing.Default),
+            ("default, no overlap", new FrameWindowing { OverlapSeconds = 0 }),
             ("context 3 s, no search", new FrameWindowing { SearchSeconds = 0 }),
             ("context and lead 2 s", new FrameWindowing { ContextSeconds = 2, LeadSeconds = 2 }),
         };
@@ -235,7 +341,7 @@ public sealed class FrameWindowingTests
                 seconds += watch.Elapsed.TotalSeconds;
                 if (dump is not null)
                 {
-                    File.WriteAllLines(Path.Combine(dump, $"{name}.{Path.GetFileNameWithoutExtension(file)}.{label.Split(' ')[0]}{windowing.ContextSeconds}-{windowing.LeadSeconds}-{windowing.SearchSeconds}.txt"),
+                    File.WriteAllLines(Path.Combine(dump, $"{name}.{Path.GetFileNameWithoutExtension(file)}.{label.Split(' ')[0]}{windowing.ContextSeconds}-{windowing.LeadSeconds}-{windowing.SearchSeconds}-{windowing.OverlapSeconds}.txt"),
                         result.Segments.Select(s => $"{s.Start.TotalSeconds:F2}-{s.End.TotalSeconds:F2} {s.Text}"));
                 }
 

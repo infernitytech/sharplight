@@ -561,6 +561,8 @@ public sealed class CompiledModel : IDisposable
         var segmentIo = plan.Slots.Select((s, i) => SegmentIoPlan.CopiesOn(s.Device) > 0 ? SegmentIoPlan.Create(graph, plan, i, placement.Compile) : null).ToArray();
         bool twinsCompiled = false;
         var warmup = MappedWeightWarmup.Start(graph, plan, placement.Compile);
+        // Devices that prefault the mappings they wrap (Metal) start now, beside lowering and kernel loads (#936).
+        var prefetches = StartPrefetches(plan, placement.Compile);
         try
         {
             for (int i = 0; i < order.Indices.Count; i++)
@@ -593,6 +595,7 @@ public sealed class CompiledModel : IDisposable
             }
 
             warmup?.Dispose();
+            StopPrefetches(prefetches);
             foreach (var c in compiled.Concat(streamed).Concat(sparse))
             {
                 c?.Dispose();
@@ -608,6 +611,8 @@ public sealed class CompiledModel : IDisposable
             throw;
         }
 
+        // Every segment is compiled: the mappings the devices wrapped were awaited there, the rest are not needed any longer.
+        StopPrefetches(prefetches);
         if (placement.Compile.EffectiveTimingLog is { } timingLog)
         {
             foreach (var slot in plan.Slots.Where(s => s.Device.Info.Kind != DeviceKind.Cpu).Distinct())
@@ -631,6 +636,49 @@ public sealed class CompiledModel : IDisposable
             _warmup = warmup,
             StateScope = scope,
         };
+    }
+
+    /// <summary>
+    /// Starts the background prefaults of the devices that bring in the mapped weights they wrap (<see cref="IMappedWeightPrefetch"/>), each with
+    /// the weights of its segments (the routed experts left on disk excluded).
+    /// </summary>
+    private static List<IDisposable> StartPrefetches(PlacementPlan plan, CompileOptions options)
+    {
+        var started = new List<IDisposable>();
+        foreach (var group in plan.Segments.GroupBy(s => plan.Slots[s.DeviceSlot].Device))
+        {
+            if (group.Key is not IMappedWeightPrefetch prefetch)
+            {
+                continue;
+            }
+
+            var weights = new HashSet<Models.WeightInfo>();
+            foreach (var v in group.SelectMany(s => s.Nodes).SelectMany(n => n.Inputs))
+            {
+                if (v.Weight is { } w && options.DiskExperts?.Find(w) is null)
+                {
+                    weights.Add(w);
+                }
+            }
+
+            if (weights.Count > 0 && prefetch.StartMappedWeightPrefetch(weights, options) is { } handle)
+            {
+                started.Add(handle);
+            }
+        }
+
+        return started;
+    }
+
+    /// <summary>Stops the prefaults of <see cref="StartPrefetches"/> and waits for their reads in flight.</summary>
+    private static void StopPrefetches(List<IDisposable> prefetches)
+    {
+        foreach (var p in prefetches)
+        {
+            p.Dispose();
+        }
+
+        prefetches.Clear();
     }
 
     /// <summary>The smallest <see cref="IComputeDevice.LargestWeightBuffer"/> of the placement's devices (the fallback included).</summary>

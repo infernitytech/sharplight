@@ -65,9 +65,9 @@ public sealed class DeviceExtendedOpsTests
         => new TestModel().Opset(11).Input("x", "N", 7).Output("u", "U").Output("i", "U").Output("inv", "M").Output("c", "U")
             .Node("Unique", ["x"], ["u", "i", "inv", "c"], TestModel.Attr("sorted", sorted));
 
-    /// <summary>A real DFT of 1500 points (too long for the importer's dense basis), onesided.</summary>
-    private static TestModel LongDft()
-        => new TestModel().Opset(20).Input("x", "N", 1500, 1).Output("y", "N", 751, 2).InitI64("len", [], 1500).InitI64("axis", [], 1)
+    /// <summary>A real DFT of <paramref name="length"/> points (too long for the importer's dense basis), onesided.</summary>
+    private static TestModel LongDft(int length)
+        => new TestModel().Opset(20).Input("x", "N", length, 1).Output("y", "N", (length / 2) + 1, 2).InitI64("len", [], length).InitI64("axis", [], 1)
             .Node("DFT", ["x", "len", "axis"], ["y"], TestModel.Attr("onesided", 1));
 
     /// <summary>
@@ -147,12 +147,20 @@ public sealed class DeviceExtendedOpsTests
         Compare(Unique(sorted), [x], 0);
     }
 
-    [Fact]
-    public void LongRealDft_MatchesCpu() => Compare(LongDft(), [Rnd(Batch * 1500, 1)], 2e-4);
+    /// <summary>
+    /// Real DFTs longer than 1024 points: 1500 = 4·3·5³ runs the workgroup FFT where its 24 KiB row fits the workgroup memory (#1172),
+    /// 1210 = 2·5·11² (a prime factor above 7) the direct transform on every device.
+    /// </summary>
+    [Theory]
+    [InlineData(1500)]
+    [InlineData(1210)]
+    public void LongRealDft_MatchesCpu(int length) => Compare(LongDft(length), [Rnd(Batch * length, 1)], 2e-4);
 
     /// <summary>
     /// The workgroup FFT (#1022) on every radix (840 = 4·2·3·5·7, 960 = 4³·3·5, 1024 = 4⁵), forward and inverse, complex input zero-padded
-    /// to the length, a one-sided forward spectrum and the real output of an inverse one-sided transform (the vocoders' iSTFT).
+    /// to the length, a one-sided forward spectrum and the real output of an inverse one-sided transform (the vocoders' iSTFT). Rows above
+    /// 1024 terms where the device's workgroup memory holds them (#1172; 32 KiB on llvmpipe and Metal, 48 KiB on NVIDIA): WavTokenizer's
+    /// 1280-point iSTFT (4⁴·5) and 2048 = 4⁵·2 forward and inverse.
     /// </summary>
     [Theory]
     [InlineData(840, 840, 2, false, false)]
@@ -160,6 +168,9 @@ public sealed class DeviceExtendedOpsTests
     [InlineData(960, 600, 2, false, false)]
     [InlineData(1024, 1024, 1, false, true)]
     [InlineData(1024, 513, 2, true, true)]
+    [InlineData(1280, 641, 2, true, true)]
+    [InlineData(2048, 2048, 2, false, false)]
+    [InlineData(2048, 1025, 2, true, true)]
     public void FftDft_MatchesCpu(int length, int inLength, int components, bool inverse, bool oneSided)
         => Compare(FftDft(length, inLength, components, inverse, oneSided), [Rnd(Batch * inLength * components, 1)], 1e-5);
 

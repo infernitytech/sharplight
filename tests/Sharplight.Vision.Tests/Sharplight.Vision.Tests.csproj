@@ -16,6 +16,7 @@
     <ProjectReference Include="../../src/Sharplight.Vulkan/Sharplight.Vulkan.csproj" />
     <ProjectReference Include="../../src/Sharplight.Cuda/Sharplight.Cuda.csproj" />
     <Compile Include="../Shared/MemSource.cs" Link="Shared/MemSource.cs" />
+    <Compile Include="../Shared/ModelFiles.cs" Link="Shared/ModelFiles.cs" />
     <Compile Include="../Shared/TestGpu.cs" Link="Shared/TestGpu.cs" />
     <ProjectReference Include="../../src/Sharplight.Import.HuggingFace/Sharplight.Import.HuggingFace.csproj" />
     <ProjectReference Include="../../src/Sharplight.Import.Gguf/Sharplight.Import.Gguf.csproj" />
