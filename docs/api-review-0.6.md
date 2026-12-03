@@ -330,7 +330,7 @@ Studio's Hub probes use it too; Studio asks the catalog of `AddSharplightImporte
 packages' build records with old ids are read through `ModelFormats.Normalize`. `OnnxOpsetScanner` stays public as the reduced surface for
 probing an ONNX file by ranges (it seeks over the graph, which a prefix cannot do). `OnnxGraphAdapter` keeps its static `Build`; `OnnxOutputLayout`
 stays public (documented for dynamic shapes). IVT: bench/ModelSweep and samples/Sharplight.GgufDump (`sharplight-ggufdump`) reach the GGUF readers.
-Open: the Diffusers importer's pickle path still uses default `TorchCheckpointOptions` (#1122).
+The Diffusers importer reads its pickles with the container's `TorchCheckpointOptions` too (#1122).
 
 ### 11. C API (#1090, medium; ABI 2)
 

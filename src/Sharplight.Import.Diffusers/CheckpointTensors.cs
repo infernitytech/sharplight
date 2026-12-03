@@ -1,5 +1,6 @@
 using Sharplight.Import.Gguf;
 using Sharplight.Import.HuggingFace;
+using Sharplight.Import.PyTorch;
 using Sharplight.Models;
 
 namespace Sharplight.Import.Diffusers;
@@ -8,10 +9,14 @@ namespace Sharplight.Import.Diffusers;
 /// The tensors of one or more checkpoint files under their stored names (safetensors, GGUF or PyTorch), as lazy weight views over the
 /// memory-mapped files. The files stay open until <see cref="Resources"/> are disposed (by the model source that takes them over).
 /// </summary>
-internal sealed class CheckpointTensors
+/// <param name="torch">The configured pickle limits for PyTorch files, or <see langword="null"/> for the defaults.</param>
+internal sealed class CheckpointTensors(TorchCheckpointOptions? torch)
 {
     private readonly Dictionary<string, WeightInfo> _tensors = new(StringComparer.Ordinal);
     private readonly List<IDisposable> _resources = [];
+
+    /// <summary>The configured pickle limits the files are read with (<see langword="null"/>: the defaults).</summary>
+    public TorchCheckpointOptions? Torch => torch;
 
     /// <summary>Tensors by stored name.</summary>
     public IReadOnlyDictionary<string, WeightInfo> Tensors => _tensors;
@@ -50,7 +55,7 @@ internal sealed class CheckpointTensors
 
         if (TorchCheckpoints.HasExtension(path))
         {
-            var checkpoint = TorchCheckpoints.Open(path);
+            var checkpoint = TorchCheckpoints.Open(path, torch);
             _resources.Add(checkpoint);
             foreach (var (name, entry) in checkpoint.Tensors)
             {

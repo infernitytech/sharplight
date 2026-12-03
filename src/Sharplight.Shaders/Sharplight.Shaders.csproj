@@ -21,5 +21,7 @@
     <EmbeddedResource Include="Kernels/**/*.slang" LogicalName="Sharplight.Kernels.%(RecursiveDir)%(Filename)%(Extension)" />
     <!-- Kernels written in CUDA C++ for the CUDA provider (SlangCompiler.CompileCuda). -->
     <EmbeddedResource Include="Kernels/**/*.cu" LogicalName="Sharplight.Kernels.%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- Leaves Slang's slang-glslang out of applications (#1112); project references get it from Directory.Build.targets. -->
+    <None Include="buildTransitive/Sharplight.Shaders.targets" Pack="true" PackagePath="buildTransitive/" />
   </ItemGroup>
 </Project>

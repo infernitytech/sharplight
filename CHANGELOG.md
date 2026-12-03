@@ -15,6 +15,11 @@ Core internals sweep (#1096, migration.md "Core internals sweep"): about 200 eng
   provider-neutral `IProfiledSegment`. CUDA execution failures surface as `DeviceExecutionException`. `WellKnown.ClassifierLabels` is now
   `ClassifierLabelCount`.
 
+Slang's `slang-glslang` (#1112, docs/notes/gpu-common.md "SPIR-V optimization"): no longer shipped (C API packages, CLI, Studio, and
+  applications through the `Sharplight.Shaders` package; −6-10 MB per runtime). SPIR-V is compiled at optimization level 0 on every OS; before,
+  Windows alone ran spirv-opt (Slang loads the library unversioned there and as `libslang-glslang-<version>` elsewhere), so its Vulkan kernels
+  differed from Linux's and macOS's.
+
 Hosting API 0.6 (#1087, docs/hosting.md, migration.md "Hosting"): `ModelHostingOptions` is `SharplightHostingOptions` (`ReserveBytes`,
   `BudgetBytes`, `RestartExitDelay`), a model and the defaults share one tuning shape (`HostedModelTuning`: every key per model and as a default),
   spans are `TimeSpan`s (JSON seconds or `"10m"`) and the expert cache a size (`experts.cache`, `"24G"`), `lazy` is the only startup switch,
