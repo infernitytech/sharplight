@@ -67,5 +67,29 @@ public sealed class OwnVoiceRealModelTests
         Assert.Equal(1, model.ActiveRequests);   // the voice holds the lease until it is disposed
         voice.Dispose();
         Assert.Equal(0, model.ActiveRequests);
+
+        // #1205: the voices to pick from (token2wav's built-in ones), and a voice the model does not have (deleted from the library) falls back to the default.
+        var own = await model.GetOwnVoicesAsync(ct);
+        Assert.Equal("default", own.DefaultVoice);
+        Assert.Contains("default", own.Voices);
+        Assert.Equal("minicpmo-token2wav", own.Architecture);
+        using var missing = new ChatVoice("no-such-voice");
+        input = input with { Voice = missing };
+        await foreach (var update in model.StreamChatAsync(input, ct))
+        {
+            error ??= update.Error;
+        }
+
+        Assert.Null(error);
+        var fallback = await missing.Audio.WaitAsync(ct);
+        Assert.NotNull(fallback);
+        Assert.Null(missing.Failure);
+        long fallbackSamples = 0;
+        await foreach (var chunk in fallback.WithCancellation(ct))
+        {
+            fallbackSamples += chunk.FrameCount;
+        }
+
+        Assert.True(fallbackSamples > 0);
     }
 }

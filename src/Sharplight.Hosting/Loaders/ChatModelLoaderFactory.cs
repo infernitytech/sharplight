@@ -27,7 +27,8 @@ internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
         var settings = context.Settings;
         var loader = context.Services.GetRequiredService<ModelLoader>();
         var auxiliary = settings.Projector is { } projector ? settings.Auxiliary.Values.Append(projector) : settings.Auxiliary.Values;
-        return new PlacedModelLoader(HostedModelKind.Chat, context, () => FileFootprint.Estimate(settings.Path, auxiliary),
+        return new PlacedModelLoader(HostedModelKind.Chat, context,
+            () => FileFootprint.Estimate(settings.Path, auxiliary) + LlmChatModelLoader.EstimateOwnVoiceFootprint(loader, settings.Path, new ChatModelOptions { OwnVoice = settings.OwnVoice }).Total,
             placement => new LlmChatModelLoader(loader, settings.Name, settings.Path, CreateLoadOptions(context, placement), CreateChatOptions(context)));
     }
 
@@ -39,7 +40,11 @@ internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
         var loader = context.Services.GetRequiredService<ModelLoader>();
         // Sizing needs only the start of the files: the header of a partial download is enough.
         using var model = new LlmModel(TaskModel.Load(loader, context.Sources ?? loader.OpenHeader(context.Settings.Path, load.Auxiliary), load, cancellationToken));
-        return LlmChatModelLoader.EstimateFootprint(model, CreateChatOptions(context), load.ContextLength);
+        var chat = CreateChatOptions(context);
+        var footprint = LlmChatModelLoader.EstimateFootprint(model, chat, load.ContextLength);
+        // The model's own voice (#1187): its speech models' memory is admitted with the model.
+        var voice = LlmChatModelLoader.EstimateOwnVoiceFootprint(loader, context.Settings.Path, chat);
+        return new ModelFootprint(footprint.WeightBytes + voice.WeightBytes, footprint.StateBytes + voice.StateBytes, footprint.ActivationBytes + voice.ActivationBytes);
     }
 
     /// <inheritdoc/>
@@ -104,6 +109,7 @@ internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
                 PrefixCache = settings.PrefixCache,
                 MaxBatchTokens = settings.StepTokens ?? 0,
                 MinBatchTokens = settings.MinStepTokens ?? new EngineOptions().MinBatchTokens,
+                MaxInterTokenLatency = settings.MaxInterTokenLatency,
                 KvAdmission = settings.KvAdmission ?? new EngineOptions().KvAdmission,
                 SpeculationMaxBatch = settings.SpeculationMaxBatch,
                 RequestFinished = LogFailures(context),
@@ -111,6 +117,7 @@ internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
             NgramDraftTokens = settings.NgramDraftTokens,
             MtpDraftTokens = settings.MtpDraftTokens,
             DraftMinConfidence = settings.DraftMinConfidence,
+            OwnVoice = settings.OwnVoice,
             Service = new ModelServiceOptions
             {
                 ChatTemplate = settings.ChatTemplate is { } path ? ReadTemplate(path) : null, ImageDecoder = ImageDecoder(context),

@@ -1256,7 +1256,7 @@ README's ASR question): prompt ids equal on an 11-s clip (138 ids) and a 40-s tw
 code, greedy answers equal with f32 CPU activations; with the default 8-bit activations the 40-s answer flips one comma near tie and keeps the words.
 `chat(do_sample=False)` is 3-beam search with repetition penalty 1.2 (`prepare_generation_config`): compare with `num_beams=1, repetition_penalty=1.0`.
 References: artifact `refs/minicpmo45-audio-chat-issue-777.tar.gz` (into `~/models/gguf/MiniCPM-o-4_5/`; the GGUFs come from the Hub).
-Front ends (#846): CLI `--audio FILE` (repeatable; one-shot through a one-slot engine + `ModelService`, `AudioChat`) and `--audio-tower FILE`, `run --audio` /
+Front ends (#846): CLI `--audio FILE` (repeatable; one-shot through a one-slot engine + `ModelService`, `MediaChat`) and `--audio-tower FILE`, `run --audio` /
 `/audio FILE`, `serve --audio-tower` / per-model key `audio=`; Studio audio attachments (docs/studio.md); `ServingChatClient` maps `audio/*` `DataContent`; the
 server's tools bridge maps `input_audio` parts; Hub pulls of a GGUF repo fetch `audio/*.gguf` and convert with it as the `audio` auxiliary.
 
@@ -1277,7 +1277,7 @@ explicit `PromptLookahead` (0 for audio rows, each earlier image's span as the i
 (`tests/Sharplight.Vision.Tests/tools/gemma4ua_reference.py`) and 1.34e-3 from libmtmd (its bf16 projection; the numpy port is 1.34e-3 from it too,
 `mtmd_image_embeddings.c` takes audio files now), and "Transcribe this audio." through `ModelService` gives libmtmd's 95 prompt rows and its greedy answer
 (`mtmd_greedy.c`, llama.cpp b12774 CPU; smallest margin 0.63). Assets: `audio-reference/` in the model folder, artifact
-`refs/gemma4ua-audio-reference-issue-882.tar.gz`. GPU rows not run yet.
+`refs/gemma4ua-audio-reference-issue-882.tar.gz`. GPU rows (#922, Metal on the Mac mini's M6, `SHARPLIGHT_TEST_PROVIDER=metal`): the 75 rows are 1.67e-4 relative rms from the numpy port (max |diff| 3.7e-3) and 1.36e-3 from libmtmd (its bf16 floor), so the GPU bounds are 1e-3 / 3e-3 (were 5e-3 / 6e-3, guessed from the vision rows; the margin covers f16 activations on Vulkan / CUDA: one weightless norm and one projection), and the chat-service case, now a CPU / GPU theory, gives libmtmd's greedy answer on the GPU too. Vulkan / CUDA rows are left to the nightly runs. Regression of the `AudioPrompts` refactor on MiniCPM-o 4.5 (#922, Mac mini): `MiniCpmoAudioTowerTests` passes and `MiniCpmoAudioChatTests` passes unchanged on openbmb's Q8_0 text GGUF (prompt ids exact, both greedy answers equal to the remote code's). With the Q4_K_M text GGUF the prompt ids are still exact, but the answers drift ("country." in the 11-s clip, "Atom" for "Adam" in the 40-s one), so the answer checks hold only for Q8_0.
 
 **Qwen2.5-Omni thinker (#869, 2026-12-02).** The HF release folders (`Qwen/Qwen2.5-Omni-3B`, `-7B`; `model_type` `qwen2_5_omni`, class
 `Qwen2_5OmniModel`) import through `Qwen25OmniHfMapping` as a `decoder` chat model that takes audio and images: the thinker only (`thinker.*`);
@@ -2599,6 +2599,9 @@ made for another number of flow steps does not fit and is refused. The chat spee
 `VoiceArchitecture`) saves its voices to `ChatModelOptions.VoiceLibrary` and speaks with the library's voices by name; HTTP: `/v1/audio/voices`
 (docs/api-overview.md "Saved voices over HTTP"). A GGUF voice file (`voices/{name}/*` picked up by the importer) and `.slm` voice attachments were
 left out: the profile carries the same tensors under the same names.
+The public face of the codec's voices is `IVoicedAudioCodec` (`GetService`; #1205): `DefaultVoice`, `Voices`, `BuiltInVoices`, `VoiceArchitecture`,
+`DecodeAsync(codes, voice)` (`IAudioCodec.DecodeAsync` decodes in the default voice), `AddVoice(library, name)` and `RemoveVoice`. Studio's Audio page and
+chat use it and `IChatSpeechOutput` to create, list, pick and delete these voices (docs/studio.md).
 
 Checked by `MiniCpmoToken2WavSavedVoiceTests` (TextToSpeech.Tests, CPU, GGUF set only): the built-in voice's profile equals `prompt_cache.gguf`, and the
 built-in voice and a voice from a 30-token prompt decode bit-identically after a round trip through the library (streamed) and through a profile in
@@ -2650,8 +2653,27 @@ tokens give 87 sampled tokens (seed 992), and token2wav decodes them after the s
 References: artifact `refs/minicpmo45-tts-ref-issue-992.tar.gz` (`tts-ref/`; extract it into `~/models/gguf/MiniCPM-o-4_5/`). The GGUFs come from the Hub.
 `SHARPLIGHT_MINICPMO_TTS` / `_TTS_REF` / `_LLM` point the tests elsewhere. The remote code runs in `~/venvs/minicpmv` (torch 2.6, transformers 4.51, + gguf).
 
-Not done yet: the chat speech output with MiniCPM-o's own voice (LLM → TTS → token2wav while the answer is generated), streaming generation
-(`streaming_generate`'s chunked text windows), GPU runs of the token parity.
+Chat speech output in the model's own voice: #1058. Streaming mode (#1158): `MiniCpmoTts.StreamSpeechTokens` follows `TTSStreamingGenerator.generate_with_buffer`
+with the release's `attention_type: full_attention`, as `streaming_generate` feeds it:
+- The text comes in chunks of 10 tokens (`generate_chunk_size`). Each chunk's condition rows are its tokens' rows, then the text end row (on the last chunk
+  only), then the audio start row. They continue the same KV after the previous chunk's speech tokens.
+- Each chunk generates until its own end token, at most 500 tokens. The end token is not fed.
+- There is no minimum length. The repetition window and the warpers look at the turn's tokens across chunks, and the turn's first token is drawn from the plain softmax.
+- The config's `streaming_text_chunk_min/max` (3/7) belong to `_generate_mel_spec`, not to this path.
+
+Parity (`Streaming_tokens_match_the_reference`, CPU; reference from `make_minicpmo_tts_reference.py --streaming 10 --max-tokens 120`, artifact
+`refs/minicpmo45-tts-stream-ref-issue-1158.tar.gz` → `tts-stream-ref/`):
+- Input: a 25-token sentence in chunks of 10 / 10 / 5, which give 63 / 105 / 84 speech tokens.
+- Greedy tokens equal 252 of 252; teacher-forced choices 255 of 255.
+- Each chunk's first logits are within 2.4e-4 relative RMS.
+
+Time to first audio (`Chat_answer_is_spoken_in_the_models_own_voice`, Mac mini M6 CPU, shared with other jobs; a 23-token answer after a warm-up answer):
+- Streaming: 5.9-6.0 s, with the text done after 2.5-3.0 s.
+- After the whole text: 6.1 s, with the text done after 1.8 s.
+- On the CPU, TTS plus token2wav's first chunk (25 tokens) costs about 3.5-4 s in both modes. That dominates for short answers; the saving grows with the
+  answer's length (every text token after the first chunk). Running the TTS on the CPU at the same time as the LLM slows the text.
+
+Not done yet: GPU runs of the token parity and the time-to-first-audio measurement on a GPU.
 
 ### 12.7 MiniCPM-o 2.6 TTS: ChatTTS decoder + Vocos (2026-12-03, #995)
 
@@ -3120,7 +3142,10 @@ transformers >= 5.4); the Hub repository also ships remote code, which is not ne
   `encoder.projection.{weight,bias}` applied at the end of the encode graph (`EncoderDecoderAdapter`); no new ops.
 - **Prompt**: the processor's template as `speech.prompt_template_ids`: "▁" (the decoder start token), `<|startofcontext|>`,
   `<|startoftranscript|>`, `<|emo:undefined|>`, source and target language, `<|pnc|>`, `<|noitn|>`, `<|notimestamp|>`, `<|nodiarize|>`. Requests
-  without a language are English. Punctuation is always on (`<|nopnc|>` is not exposed: `SpeechRecognitionOptions` has no switch for it).
+  without a language are English. Every reference starts with "▁" (13764), as NeMo's canary2 formatter does for Canary (#1100; checked in #1199):
+  the Hub's remote code tokenizes the prompt string with `split_special_tokens` so SentencePiece's dummy prefix puts `▁` first (`[13764, 7, 4,
+  16, 62, 62, 5, 9, 11, 13]` for English) and `generate` starts from that first id, transformers' native processor lists `▁` explicitly, and
+  `generation_config.json`'s `decoder_start_token_id` is 13764; the repository has no `.nemo`. Punctuation is always on (`<|nopnc|>` is not exposed: `SpeechRecognitionOptions` has no switch for it).
 - **Long recordings** (new, generic: `SpeechKeys.ChunkSeconds`, `ChunkSearchSeconds`, `ChunkEnergyWindow`, `UnspacedLanguages`, implemented by
   `WaveformChunking` in `EncoderDecoderSpeechRecognizer`): as transformers' feature extractor does, a recording longer than 35 s is cut on the
   waveform, each cut at the start of the quietest 0.1 s (lowest RMS) in the last 5 s before the limit, and every chunk gets its own features

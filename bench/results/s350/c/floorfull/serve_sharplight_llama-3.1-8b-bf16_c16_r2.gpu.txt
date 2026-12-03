@@ -1,0 +1,1 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 85 %, 26274 MiB, 298.50 W, 1905 MHz, 13365 MHz, 82, P1
