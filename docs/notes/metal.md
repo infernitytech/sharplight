@@ -91,6 +91,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   array between K steps (as fast as a held cooperative tensor). Sources naming MetalPerformancePrimitives compile at language 4.0. Pass
   groupshared arrays to such helpers as parameters (`&(*($0))[0]`), never by name. `SHARPLIGHT_GEMM_TM=0` / `SHARPLIGHT_MTL_TENSOR_OPS=0|1`.
   The M6 reports `MTLGPUFamilyApple11`.
+  `gemm_sg` form 2 (#1310, benchmarks §381, default; `SHARPLIGHT_GEMM_TM_FORM=1` = the 64 x 128 form): 128 tokens x 64 rows on 4
+  SIMD-groups, only W staged (dequantized f16), `matmul2d` reads x from device memory (the f16 copy, as llama.cpp's tensor kernel); K steps of
+  64 where K allows (`SG_TM2_K`); tiles in groups of 8 token tiles (`SG_TM2_G`; column-fastest order re-reads x: ffn_down 10.1 → 8.5 ms).
+  Slang cannot build an `__intrinsic_asm` string from adjacent literals: one full-string macro per (BN, K, SIMD-groups) case. The dual form
+  (`EmitDualSmallMatrixGemm`, `SHARPLIGHT_GEMM_SG_DUAL=0`) runs a gate / up pair as 128 x 32 tiles of each matrix with the epilogue and the
+  f16 copy for the down projection in its store; 64 rows of each spill (2-3x slower) and 128 x 32 tiles on 8 SIMD-groups gave NaN.
+  Norm-written f16 copies (`NormCopyDevice`) also cover `TensorOpsGemm` devices (Metal has no `MatrixF16`). A gemm_sg kernel that fails to
+  compile falls back to a SIMT form that gave NaN outputs during #1310's development (not investigated).
   `moe_gemm_cm` on tensor operations (#855, `MOE_TM`, benchmarks §337): 32-item tiles on 4 SIMD-groups, 64-item tiles on 8 (the routing's
   usual tile choice). The simdgroup form (#892, benchmarks §339) stages contiguous 8x8 fragments (`MOE_LAYOUT 2`) and runs 32 x 128 or, from
   160 items per expert, 64 x 64 tiles on 4 SIMD-groups (16 accumulators each; `CoopMoeLayout`, `SmallFragmentMoeTile`). The store scatters the destination cooperative tensor by element coordinates

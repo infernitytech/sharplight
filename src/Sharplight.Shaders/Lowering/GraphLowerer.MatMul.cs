@@ -505,8 +505,12 @@ internal sealed partial class GraphLowerer
         var dualGemm2 = dualFp8 ? null : EmitDualGemm2($"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]", [a, bNode, .. group],
             a.Inputs[0], x, xStride, rowsPerLead, weightA, weightB, y, N, K, DualEpilogueSource(a, bNode, group, output, "matmul.slang"), output,
             library ? LibraryGemmMinRows : long.MaxValue);
+        // Metal tensor operations (M5 / M6): the pair on the dual gemm_sg, the group in its store.
+        var dualSmall = dualFp8 || dualGemm2 is not null ? null : EmitDualSmallMatrixGemm($"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]",
+            [a, bNode, .. group], a.Inputs[0], x, xStride, rowsPerLead, weightA, weightB, y, N, K, DualEpilogueSource(a, bNode, group, output, "matmul.slang"),
+            output, fusedBelow);
         _launchCondition = b => (outer?.Invoke(b) ?? true) && rows(b) > fusedBelow && !(dualFp8 && dualFp8Serves(rows(b))) && !nativeDual(rows(b))
-                                && !(dualGemm2?.Invoke(rows(b)) ?? false) && !(kquantDual?.Invoke(rows(b)) ?? false)
+                                && !(dualGemm2?.Invoke(rows(b)) ?? false) && !(dualSmall?.Invoke(rows(b)) ?? false) && !(kquantDual?.Invoke(rows(b)) ?? false)
                                 && !(mmqDual?.Invoke(rows(b)) ?? false) && !fp4Dual(rows(b));
         LowerMatMul(a);
         LowerMatMul(bNode);

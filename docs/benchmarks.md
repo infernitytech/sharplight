@@ -38230,3 +38230,67 @@ needs `aligned_skinny_loads`, Blackwell only (so Blackwell's default is unchange
 Tests (Vulkan, RTX 4090, feature on): `RowInvarianceTests` (plain-compared cases also byte-compared to a compile without each of `subgroup_sum_tree`,
 `aligned_vector_loads`, `aligned_skinny_loads` the device has) and `AlignedLoadKernelCodeTests` 427 / 0 failed; Families `VerificationRowInvarianceTests`
 with `SHARPLIGHT_TEST_LARGE=1` 25 / 0 failed, 6 skipped (Qwen3.8-27B Q8_0 / FP8 not on fedora-ws).
+
+## 381. Metal prompt GEMMs on tensor operations, form 2 (#1310, follow-up of §378): 128-token x 64-row tiles reading x from device memory, grouped tile order, the dual gate / up launch and norm-written f16 copies — Gemma 4 E4B prefill 1.31-1.37x (Q4_K_M 1,240 → 1,703 tok/s at 512, 824 → 1,009 at 32K), now 0.72-0.82x of llama.cpp (Apple M6, Metal) (2026-12-03)
+
+§378 measured E4B prefill at 0.48-0.62x of llama.cpp b12774 on the M6. llama.cpp's tensor-API path is what makes the difference
+(`GGML_METAL_TENSOR_DISABLE=1`: Q4_K_M pp2048 1,947 → 862 tok/s), and Sharplight's `gemm_sg` tensor form (#717, `GEMM_TM 1`) ran
+E4B's prompt GEMMs at 10-12 TFLOPS. The 2,048-row pass spent 1,357 of its 1,772 GPU ms in GEMMs (gate / up 8.7 ms each, ffn_down
+Q4_K 9.6 / Q6_K 10.8 ms) plus 87 ms in f16 conversions of their activations.
+
+### 381.1 What changed
+
+- **`GEMM_TM 2`** (`matmul.slang`, now the default; `SHARPLIGHT_GEMM_TM_FORM=1` keeps the old form): 128 tokens x 64 weight rows on 4
+  SIMD-groups. Only the dequantized W tile is staged; `matmul2d` reads x (the f16 copy) straight from device memory, as llama.cpp's
+  `kernel_mul_mm_tensor` does. 64-value K steps where K allows (128 bytes of x per row and step). E4B gate / up 8.7 → 6.3 ms.
+- **Tile order**: groups of 8 token tiles, the column tiles of a group in turn, its token tiles fastest within. ffn_down
+  [10240→2560] at 2,048 rows 10.1 → 8.5 ms in the GEMM bench: with column-fastest order the 40 column tiles of a token tile re-read its
+  2.6 MB of x from memory (shown by pointing every tile at the same x rows: 7.8 ms). Groups of 4, 6, 12, 16 were slower.
+- **Norm-written f16 copies on Metal**: `AddHalfCopyOutputs` / `PrefillCopyCode` needed `MatrixF16`, which Metal lacks, so gate and up
+  (and q / k / v) each converted the norm's f32 rows in a launch of their own. Devices with `TensorOpsGemm` now take the norm-written
+  copy: −49 ms per 2,048-row pass.
+- **Dual `gemm_sg`** (`EmitDualSmallMatrixGemm`, `SHARPLIGHT_GEMM_SG_DUAL=0` disables it): the gate / up pair in one launch, 128 tokens
+  x 32 rows of each matrix (2 x 32 accumulators per thread; 64 rows of each spilled: 19.9 ms on 4 SIMD-groups, 14.1 on 8), the group
+  (GeluTanh · up) in its store, plus the f16 copy ffn_down reads (row-ranged copies: flags and `f16_range_fixup` as in gemm_cm2's
+  `DUAL_Y16_RANGE`; a row-ranged x has its row scales undone before the epilogue). 13.0 ms against 2 x 6.3 + 0.9 (elementwise) + 0.9
+  (conversion). Outputs bit-identical to the separate launches (`DualSmallMatrixGemmTests`, Vulkan `DualGemmTests` on Metal).
+
+### 381.2 Results
+
+`bench/results/s1310/ctx.sh` (the §364 / §378 protocol: ppN from an empty cache at 2,048 rows per pass, `--ctx N+128`), Apple M6
+16 GB, tok/s. Before = §378 (main 74b53630); llama.cpp b12774 Metal = §378's numbers.
+
+| file | Sharplight before pp512 / 4K / 16K / 32K | after | llama.cpp | after / llama.cpp |
+|---|---|---|---|---|
+| unsloth gemma-4-E4B-it Q4_K_M | 1,240 / 1,130 / 944 / 824 | 1,703 / 1,580 / 1,208 / 1,009 | 2,261 / 1,928 / 1,683 / 1,330 | 0.75 / 0.82 / 0.72 / 0.76 |
+| unsloth gemma-4-E4B-it Q8_0 | 1,362 / 1,186 / 975 / 849 | 1,745 / 1,583 / 1,272 / 1,027 | 2,264 / 2,030 / 1,807 / 1,422 | 0.77 / 0.78 / 0.70 / 0.72 |
+
+Decode is unchanged (Q4_K_M 42.0 / 40.6 / 36.4 / 32.0 tok/s at the four depths, Q8_0 27.2 / 26.5 / 24.8 / 22.9). The NVFP4 GGUF
+was not re-run (its weights take the same `gemm_sg` path).
+
+GPU time of the 2,048-row Q4_K_M pass by kind (`bench/results/s1310/profile.sh`, ms; profiled launches run one per command buffer):
+
+| kind | before | after |
+|---|---|---|
+| gate / up [2560→10240] | 727.7 (84 GEMMs) | 536.6 (42 dual launches, epilogue and f16 copy included) |
+| GeluTanh · up | 77.0 | 1.3 (the per-layer-embedding gates only) |
+| ffn_down [10240→2560] Q4_K + Q6_K | 202.5 + 226.3 | 159.4 + 144.6 |
+| q, attn_out, k / v, global-layer projections | 175.1 | 145.8 |
+| f16 conversions of activations | ~87 | 8.4 (attn_out's x) |
+| attention | 74.6 | 75.4 |
+| per-layer-embedding projections (f32 weights, SIMT GEMM) | 77.2 | 77.2 |
+| norms | 70.3 | 67.2 |
+| total | 1,772 | 1,247 |
+
+Correctness (`logits.sh` / `cmp.py`, last-token logits of a 1,700-word prompt in one pass): against the simdgroup-matrix GEMM
+(`SHARPLIGHT_GEMM_TM=0`) RMS difference 0.0056 of 12.06 (Q4_K_M) and 0.0065 of 10.77 (Q8_0), the same top 5; the CPU provider is
+0.18 away from both.
+
+### 381.3 What is left (follow-ups)
+
+- llama.cpp's per-op times in `test-backend-ops perf` (patched with these shapes) are *slower* than ours (Q4_K gate 8.1 ms, ffn_down
+  16.3 ms at 2,048 rows), yet its whole pass takes 1,052 ms against our 1,253: the gap is outside the big GEMMs or llama.cpp's GEMMs run
+  faster in its graph. At 16K / 32K attention dominates (8 passes of growing context): our ratio drops to 0.70-0.76x.
+- The per-layer-embedding projections (f32 weights) take 77 ms on the f32 SIMT GEMM under strict precision; llama.cpp rounds them to
+  f16. A split-f16 tensor-operation form would keep them f32-accurate.
+- pp512 (one 512-row pass, 4 token tiles) is at 0.75-0.77x.
