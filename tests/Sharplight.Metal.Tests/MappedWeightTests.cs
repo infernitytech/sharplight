@@ -132,6 +132,7 @@ public sealed unsafe class MappedWeightTests
         long dense1Offset = (quantOffset + quant.Length + 31) / 32 * 32;
         long tailOffset = dense1Offset + dense1.Length;
         long fileBytes = tailOffset + tail.Length;
+        var timingLog = new System.Collections.Concurrent.ConcurrentQueue<string>();
         string path = Path.Combine(Path.GetTempPath(), $"sharplight-mapped-weights-{Environment.ProcessId}-{Guid.NewGuid():N}.bin");
         try
         {
@@ -154,7 +155,20 @@ public sealed unsafe class MappedWeightTests
                 mapping += view.PointerOffset;
                 using var device = metal.OpenDevice(metal.GetDevices()[0]);
                 IWeightSource Mapped(long offset, long bytes) => new MappedSource(mapping, fileBytes, offset, bytes);
+                timingLog.Clear();
                 var mapped = Run(device, Mapped, out long wrapped);
+                // The prefault locks the Q8_0 matrix's file pages too (it is a weight of the mapping); they are unlocked before the residency
+                // set with its repacked copy is committed, so they are not wired twice (#1307).
+                long page0 = Environment.SystemPageSize;
+                if (((MetalDevice)device).Residency is not null && Sharplight.Metal.DiagnosticSwitches.PrefaultLock
+                    && Sharplight.Metal.DiagnosticSwitches.PrefaultEarly && !timingLog.Any(l => l.Contains("early prefault skipped")))
+                {
+                    var unlocked = timingLog.Select(l => System.Text.RegularExpressions.Regex.Match(l, @"unlocked ([0-9.]+) MB of copied weights' sources"))
+                        .Where(m => m.Success).Select(m => double.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)).ToList();
+                    Assert.Single(unlocked);
+                    Assert.InRange(unlocked[0], (quant.Length - (2 * page0)) / 1e6 - 0.1, fileBytes / 1e6);
+                }
+
                 var copied = Run(device, (offset, bytes) => new MemSource(new ReadOnlySpan<byte>(mapping + offset, (int)bytes).ToArray(), zeroCopy: false), out long none);
 
                 // The f32 weights are wrapped (dense0, and dense1 with tail after it: a run each, page-rounded), the Q8_0 matrix between
@@ -187,10 +201,10 @@ public sealed unsafe class MappedWeightTests
             File.Delete(path);
         }
 
-        static CompiledModel Compile(IComputeDevice device, ComputeGraph graph) => CompiledModel.Compile(graph, new PlacementOptions
+        CompiledModel Compile(IComputeDevice device, ComputeGraph graph) => CompiledModel.Compile(graph, new PlacementOptions
         {
             Devices = [new DeviceSlot { Device = device }],
-            Compile = new CompileOptions { MaxTokens = 8, ContextLength = 64 },
+            Compile = new CompileOptions { MaxTokens = 8, ContextLength = 64, TimingLog = timingLog.Enqueue },
             DeviceReserveBytes = 0,
         });
 

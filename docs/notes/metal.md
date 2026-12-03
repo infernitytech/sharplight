@@ -168,7 +168,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   "Residency after the prefault"): under memory pressure the pages it read were evicted again, and `requestResidency` (which wires them)
   faulted them back in at ~1 GB/s (1.2-3.9 s for 7 GB). `SHARPLIGHT_MTL_PREFAULT_LOCK=0` off; `SHARPLIGHT_LOAD_TIMING` prints `[load] residency set: ...`.
   The prefault starts at compile start (#936, `IMappedWeightPrefetch` → `MappedFileEarlyPrefault`, beside lowering), locking all Metal weights
-  of the mapping; the first wrap waits for it and takes its locks over. Keep it off the load threads (`LoadThreads.Scheduler` is what lowering
+  of the mapping; the first wrap waits for it and takes its locks over. Before committing its residency set the segment unlocks the sources of
+  every weight it copies (#1307, `MetalSegment.ReleaseCopiedSourceLocks`): held through the commit, a repacked Q8_0 model was locked and
+  resident at once (Gemma 4 E4B Q8_0: 8.2 + 8.7 GB wired) and the 16 GB Mac mini hung in a kernel watchdog panic. Keep it off the load threads (`LoadThreads.Scheduler` is what lowering
   and kernel loads run on). `SHARPLIGHT_MTL_PREFAULT_EARLY=0` off. Measure with cold files, interleaved (`bench/results/s355/ab.sh`).
   Loads warn about such files (#938, `ModelFileFragmentation`: background extent count, log line prefix `ModelFileFragmentation.WarningPrefix`,
   which hosting / Studio route to their loggers as warnings; P/Invokes of variadic C functions on Apple arm64 must put the variadic arguments on the stack).

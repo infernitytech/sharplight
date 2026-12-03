@@ -1549,6 +1549,19 @@ another process:
 - After the same pauses, pipelines from the binary archive took 4-6.7 s summed over the load threads instead of 0.14-0.17 s. That
   ran beside the prefault and the residency and did not lengthen the build here.
 
+- **Copied weights are not locked through the commit (#1307).** The early prefault (#936) locks every weight of the mapping, since which
+  ones Metal wraps is only known after lowering; the segment now unlocks the sources of the weights it copies (repacked Q8_0, ...) before it
+  commits the residency set that wires their copies. Before, a Q8_0 model was wired twice during the commit: Gemma 4 E4B Q8_0 (8.19 GB)
+  locked 8.12 GB and committed 8.31 GB, which hung the 16 GB Mac mini (kernel watchdog, 15.9 GB wired). Peak wired delta of
+  `sharplight --bench 512` (`vm_stat`, Mac mini M6):
+
+  | Model (file) | Before | `SHARPLIGHT_MTL_PREFAULT_LOCK=0` | After |
+  |---|---|---|---|
+  | Qwen3-0.6B Q8_0 (0.64 GB) | +1.42 GB | +0.74 GB | +0.73 GB (0.63 GB unlocked) |
+  | Gemma 4 E4B Q8_0 (8.19 GB) | panic | +8.44 GB | +7.94 GB (7.84 GB unlocked; pp512 1365 tok/s, tg 27.1 tok/s) |
+
+  `SHARPLIGHT_LOAD_TIMING=1` prints `[load] segment N: unlocked X MB of copied weights' sources before the residency commit`.
+
 ### Weights held once (#940)
 
 Report (M1 Pro, NativeAOT, the transcribe.cpp GGUFs): wired memory after loading Parakeet Ultra +1.64 GB (transcribe.cpp +0.92 GB) and

@@ -165,6 +165,62 @@ public sealed unsafe partial class MappedFilePrefaultTests
     }
 
     [Fact]
+    public void SourcesOfCopiedWeightsAreUnlockedAndWrappedRangesStayLocked()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "MS_INVALIDATE refuses locked pages as on macOS.");
+        using var file = new TempFile((20L << 20) + 12345);
+        using var map = MemoryMappedFile.CreateFromFile(file.Path, FileMode.Open, null, 0, MemoryMappedFileAccess.Read);
+        using var view = map.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
+        byte* data = null;
+        view.SafeMemoryMappedViewHandle.AcquirePointer(ref data);
+        try
+        {
+            long length = file.Bytes.Length;
+            long page = Environment.SystemPageSize;
+            Assert.Equal(0, MSync((nint)data, (nuint)length, Invalidate));
+            // As the early prefault (#1307): a wrapped weight, a copied (repacked) one right after it (sharing a page) and a copied one
+            // that crosses the 8 MiB piece boundary, all in one lock range.
+            nint wrapped = (nint)data + (1 << 20);
+            long wrappedBytes = (2L << 20) + 100;
+            nint copied = wrapped + (nint)wrappedBytes;
+            long copiedBytes = 3L << 20;
+            nint crossing = copied + (nint)copiedBytes + (128 << 10);
+            long crossingBytes = 4L << 20;
+            var ranges = MappedFileEarlyPrefault.LockRanges([(wrapped, wrappedBytes), (copied, copiedBytes), (crossing, crossingBytes)]);
+            Assert.Single(ranges);
+            var early = new MappedFileEarlyPrefault((nint)data, length, file.Path, 0, ranges, TestContext.Current.CancellationToken);
+            Assert.Contains("file reads", early.Wait().Description);
+
+            long unlocked = early.UnlockInside([(copied, copiedBytes), (crossing, crossingBytes)]);
+            var locked = new List<(nint Start, long Bytes)>();
+            Assert.True(early.TakeLocks(locked));
+            long locked0 = locked.Sum(r => r.Bytes);
+            // Whole pages of the copied weights go; the page the first one shares with the wrapped weight stays.
+            static long InnerPages(nint start, long bytes, long page) =>
+                ((start + (nint)bytes) & ~(nint)(page - 1)) - ((start + (nint)(page - 1)) & ~(nint)(page - 1));
+            long copiedPages = InnerPages(copied, copiedBytes, page) + InnerPages(crossing, crossingBytes, page);
+            Assert.Equal(copiedPages, unlocked);
+            Assert.All(locked, r => Assert.Equal(0, r.Start % page));
+            Assert.Equal(0, MSync((nint)data, (nuint)length, Invalidate));
+            Assert.True(AllCached(wrapped, wrappedBytes, page));
+            Assert.False(AllCached((crossing + (nint)(page - 1)) & ~(nint)(page - 1), crossingBytes - 2 * page, page));
+
+            // The same on a list the wrap holds: nothing more to unlock there, and a range nobody locked changes nothing.
+            Assert.Equal(0, MappedFilePrefault.UnlockInside(locked, [(crossing, crossingBytes), ((nint)data + (16 << 20), 1L << 20)], page));
+            Assert.Equal(locked0, locked.Sum(r => r.Bytes));
+            Assert.Equal(page, MappedFilePrefault.UnlockInside(locked, [(wrapped, page)], page));
+            MappedFilePrefault.Unlock(locked);
+            early.Stop();
+            Assert.Equal(0, MSync((nint)data, (nuint)length, Invalidate));
+            Assert.False(AllCached(wrapped + (nint)page, wrappedBytes - page, page));
+        }
+        finally
+        {
+            view.SafeMemoryMappedViewHandle.ReleasePointer();
+        }
+    }
+
+    [Fact]
     public void WithoutAFileThePagesAreOnlyTouched()
     {
         using var file = new TempFile((9L << 20) + 7);
