@@ -129,7 +129,20 @@ public sealed class Fp4GemmTests
     [InlineData("nvfp4_gs", 12)]
     [InlineData("nvfp4_gs", 70)]
     [InlineData("nvfp4", 200)]
-    public void RoutedExperts(string fmt, int t)
+    public void RoutedExperts(string fmt, int t) => RoutedExpertMlp(fmt, t, weighted: false);
+
+    /// <summary>
+    /// <see cref="RoutedExperts"/> with router weights per (token, slot) multiplying the down product before the slot sum (the MoE block of
+    /// Qwen3 and most routed models): on CUDA with <c>block_scaled_fp4</c> the down projection runs on the grouped FP4 GEMM with the
+    /// weights in its store (<c>NM_EPI1</c>), not on gemm_cm2.
+    /// </summary>
+    [Theory]
+    [InlineData("nvfp4_gs", 12)]
+    [InlineData("nvfp4_gs", 70)]
+    [InlineData("nvfp4", 200)]
+    public void WeightedRoutedExperts(string fmt, int t) => RoutedExpertMlp(fmt, t, weighted: true);
+
+    private static void RoutedExpertMlp(string fmt, int t, bool weighted)
     {
         Gpu.Require();
         const int K = 512;
@@ -144,6 +157,12 @@ public sealed class Fp4GemmTests
         var up = tg.B.Emit1("MatMulId", [x, tg.RandW("wu", type, 0.2f, Experts, N, K), ids]);
         var h = tg.B.Mul(tg.B.Silu(gate), up);
         var down = tg.B.Emit1("MatMulId", [h, tg.RandW("wd", type, 0.2f, Experts, K, N), ids]);
+        var routeWeights = weighted ? tg.InF("rw", TG.T, Slots, 1) : null;
+        if (routeWeights is not null)
+        {
+            down = tg.B.Mul(down, routeWeights);
+        }
+
         tg.B.Output("y", tg.B.Reshape(tg.B.Emit1("ReduceSum", [tg.B.Permute(down, 0, 2, 1)]), 0, K));
         var graph = tg.B.Build();
         var routes = new int[t * Slots];
@@ -153,7 +172,9 @@ public sealed class Fp4GemmTests
             routes[r * Slots + 1] = (r * 3 + 1) % Experts == r % Experts ? (r + 1) % Experts : (r * 3 + 1) % Experts;
         }
 
-        Step[] steps = [new Step(t, 0, (x, Rnd.F((long)t * K, 5)), (ids, routes))];
+        Step[] steps = routeWeights is null
+            ? [new Step(t, 0, (x, Rnd.F((long)t * K, 5)), (ids, routes))]
+            : [new Step(t, 0, (x, Rnd.F((long)t * K, 5)), (ids, routes), (routeWeights, Rnd.F((long)t * Slots, 6).Select(v => 0.25f + Math.Abs(v)).ToArray()))];
         var gpu = Diff.RunVulkan(graph, steps, maxTokens: 256)[0];
         var cpu = Diff.RunCpu(graph, steps, maxTokens: 256)[0];
         double error = 0, norm = 0;

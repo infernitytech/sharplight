@@ -714,7 +714,10 @@ public sealed partial class GraphLowerer
         // NVFP4 experts on the block-scaled FP4 MMA (CUDA 12.x): every batch above the matvec range on the grouped FP4 GEMM.
         // A dual pair takes it with the group in its store when the group reads no per-expert tables (its CUDA form as for dense pairs).
         var fp4Dual = dual is { Tables.Length: 0, Halves: false, Cuda: not null, Y.IsDense: true } dd4 && dd4.W2.Type == w.Type ? dd4 : default;
-        bool fp4Moe = (dual is null || fp4Dual.Cuda is not null) && single is null && !skipGrouped && y.IsDense && UseNativeFp4Moe(n, w.Type, N, K, xs);
+        // A single product with an epilogue (expert bias rows, router weights: the down projection) stores it on the FP4 GEMM when it has a
+        // CUDA form (NM_EPI1) and a dense output, else stores the product and leaves the group to its own launches.
+        var fp4Single = single is { Cuda: not null, Y.IsDense: true } ss4 ? ss4 : default;
+        bool fp4Moe = (dual is null || fp4Dual.Cuda is not null) && !skipGrouped && y.IsDense && UseNativeFp4Moe(n, w.Type, N, K, xs);
         int[] routeTiles = skinnyMoe ? [.. new[] { MoeSkinnyTile, wideTile }.Where(t => t > 0), .. coopTiles] : coopTiles;
         routeTiles = fp4Moe ? [.. routeTiles, .. NativeFp4MoeTiles] : routeTiles;
         routeTiles = [.. routeTiles.Distinct()];
@@ -747,6 +750,13 @@ public sealed partial class GraphLowerer
 
         if (fp4Moe)
         {
+            if (fp4Single.Cuda is not null)
+            {
+                EmitNativeFp4Moe(label + " +epilogue", fp4Single.Nodes, n, x, xs, rowsPerLead, perSlot, w, ids, fp4Single.Y, maxTiles, mv, items, tile, tiles,
+                    scratch, scratchArg, single: (fp4Single.Tables, fp4Single.Cuda));
+                return b => items(b) > mv;
+            }
+
             EmitNativeFp4Moe(label, fp4Dual.Nodes ?? [n], n, x, xs, rowsPerLead, perSlot, w, ids, fp4Dual.Cuda is null ? y : fp4Dual.Y, maxTiles, mv, items, tile,
                 tiles, scratch, scratchArg, fp4Dual.Cuda is null ? null : (fp4Dual.W2, fp4Dual.Cuda));
             return fp4Dual.Cuda is null ? null : b => items(b) > mv;
