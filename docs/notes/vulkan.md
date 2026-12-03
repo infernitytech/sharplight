@@ -63,8 +63,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   overlap, real ones do, so A/B with `--bench`, not `SHARPLIGHT_VK_PROFILE`. A MoE block's slot sum is folded into the residual Add + RmsNorm
   that reads it (`FindSlotSumReaders`, both providers, bit-identical, `SHARPLIGHT_NO_SLOT_SUM_FOLD=1` off). MXFP4 on `gemm_nv2` is 2x slower.
 
-- Vulkan `fe` at head size 512 (Gemma 4's global layers; FE_REG + FE_DS = 2): q8_0 caches run it too (rows converted to the f16 tile,
-  `SHARPLIGHT_ATTN_FE_Q8=0` for the old `fa` / per-(head, query) kernels; #198, benchmarks §146). Every 512-wide form sits at 255 registers
+- Vulkan `fe` at head size 512 (Gemma 4's global layers; FE_REG + FE_DS = 2): q8_0 and f8e4m3_b32 caches run it too (rows converted to the f16 tile,
+  `SHARPLIGHT_ATTN_FE_Q8=0` for the old `fa` / per-(head, query) kernels; #198, benchmarks §146; f8e4m3_b32 since #1325 — before, FP8 caches at
+  512 fell to the per-(head, query) kernel and Gemma 4 E4B prefill collapsed with context). `QuantizedKvFlashPrefillTests` pins the choice. Every 512-wide form sits at 255 registers
   on NVIDIA Vulkan (192 for the query fragments and output accumulators), so changes that add live state or branch around the
   coopmat accumulators spill: 32-key tiles (`SHARPLIGHT_ATTN_FE_WIDE_KEYS=32`, K / V sharing one 48 KiB buffer) were ~5 % slower, a
   skipped rescale 1.4-5.6x slower. Cooperative-matrix-2 attention (`fc2`, `SHARPLIGHT_ATTN_CM2=1`, #208, benchmarks §149) works (paged

@@ -903,8 +903,8 @@ internal static class DiagnosticSwitches
     public static int AttentionSplitHeadKeys { get; } = ReadInt("SHARPLIGHT_ATTN_FE_WIDE_KEYS") ?? 16;
 
     /// <summary>
-    /// <c>SHARPLIGHT_ATTN_FE_Q8=0</c>: prompt rows over q8_0 caches keep <c>fa</c> up to head size 256 and the per-(head, query) kernel above it
-    /// instead of the register-softmax <c>fe</c> (q8_0 rows converted to the f16 tile, d · q rounded once).
+    /// <c>SHARPLIGHT_ATTN_FE_Q8=0</c>: prompt rows over q8_0 and f8e4m3_b32 caches keep <c>fa</c> up to head size 256 and the per-(head, query)
+    /// kernel above it instead of the register-softmax <c>fe</c> (rows converted to the f16 tile, d · q rounded once; f8e4m3_b32 since #1325).
     /// </summary>
     public static bool AttentionFeQ8 { get; } = IsNotZero("SHARPLIGHT_ATTN_FE_Q8");
 
