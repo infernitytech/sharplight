@@ -146,7 +146,7 @@ public sealed class Fp8GemmTests
         {
             Devices = [new DeviceSlot { Device = Gpu.Device! }],
             Compile = new CompileOptions { MaxTokens = wholeRows },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
         var input = Rnd.F((long)wholeRows * k, 21);
         int[] Run(int t)
@@ -244,7 +244,7 @@ public sealed class Fp8GemmTests
             {
                 Devices = [new DeviceSlot { Device = Gpu.Device! }],
                 Compile = new CompileOptions { MaxTokens = t },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
             m.SetInput(x, MemoryMarshal.AsBytes(Rnd.F((long)t * K, 9).AsSpan()));
             var p = new RunParameters();

@@ -141,7 +141,7 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer
             foreach (string chunk in Text.Split(normalized, _maxChunkTokens))
             {
                 var latents = new List<float[]>();
-                foreach (var latent in GenerateLatents(chunk, options?.Voice, noise, cancellationToken))
+                foreach (var latent in GenerateLatents(chunk, options?.Voice?.Name, noise, cancellationToken))
                 {
                     latents.Add(latent);
                 }
@@ -151,7 +151,7 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer
 
             return new AudioBuffer(samples.ToArray(), SampleRate);
         }, cancellationToken).ConfigureAwait(false);
-        return new SpeechSynthesisResult(audio, options?.Voice ?? DefaultVoice);
+        return new SpeechSynthesisResult(audio, options?.Voice?.Name ?? DefaultVoice);
     }
 
     /// <inheritdoc/>
@@ -177,7 +177,7 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer
             {
                 var latents = new List<float[]>();
                 int decoded = 0;
-                using var generation = GenerateLatents(chunk, options?.Voice, noise, cancellationToken).GetEnumerator();
+                using var generation = GenerateLatents(chunk, options?.Voice?.Name, noise, cancellationToken).GetEnumerator();
                 while (await Task.Run(generation.MoveNext, cancellationToken).ConfigureAwait(false))
                 {
                     latents.Add(generation.Current);

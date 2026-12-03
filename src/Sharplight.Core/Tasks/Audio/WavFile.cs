@@ -7,7 +7,7 @@ namespace Sharplight.Audio;
 /// Reads and writes RIFF WAVE files: integer PCM (8, 16, 24, 32 bit) and IEEE float (32, 64 bit), plain or
 /// <c>WAVE_FORMAT_EXTENSIBLE</c>, any channel count. Other encodings (A-law, ADPCM, compressed containers) are the host's job.
 /// </summary>
-public static class WavFile
+internal static class WavFile
 {
     private const ushort FormatPcm = 1;
     private const ushort FormatFloat = 3;
@@ -92,11 +92,16 @@ public static class WavFile
         }
     }
 
+    /// <summary>Whether <paramref name="format"/> is one of the WAV formats <see cref="Write(Stream, AudioBuffer, AudioEncodingFormat)"/> writes.</summary>
+    /// <param name="format">The format.</param>
+    public static bool Supports(AudioEncodingFormat format)
+        => format is AudioEncodingFormat.WavPcm16 or AudioEncodingFormat.WavPcm24 or AudioEncodingFormat.WavPcm32 or AudioEncodingFormat.WavFloat32;
+
     /// <summary>Writes a WAVE file.</summary>
     /// <param name="path">The file (created or overwritten).</param>
     /// <param name="audio">The audio.</param>
     /// <param name="format">The sample encoding; integer formats clip samples to [-1, 1].</param>
-    public static void Write(string path, AudioBuffer audio, WavSampleFormat format = WavSampleFormat.Pcm16)
+    public static void Write(string path, AudioBuffer audio, AudioEncodingFormat format = AudioEncodingFormat.WavPcm16)
     {
         using var stream = File.Create(path);
         Write(stream, audio, format);
@@ -106,12 +111,17 @@ public static class WavFile
     /// <param name="stream">The stream; not disposed.</param>
     /// <param name="audio">The audio.</param>
     /// <param name="format">The sample encoding; integer formats clip samples to [-1, 1].</param>
-    public static void Write(Stream stream, AudioBuffer audio, WavSampleFormat format = WavSampleFormat.Pcm16)
+    public static void Write(Stream stream, AudioBuffer audio, AudioEncodingFormat format = AudioEncodingFormat.WavPcm16)
     {
+        if (!Supports(format))
+        {
+            throw new NotSupportedException($"{format} is not a WAV format.");
+        }
+
         int bytesPerSample = format switch
         {
-            WavSampleFormat.Pcm16 => 2,
-            WavSampleFormat.Pcm24 => 3,
+            AudioEncodingFormat.WavPcm16 => 2,
+            AudioEncodingFormat.WavPcm24 => 3,
             _ => 4,
         };
         int blockAlign = bytesPerSample * audio.Channels;
@@ -122,7 +132,7 @@ public static class WavFile
         writer.Write("WAVE"u8);
         writer.Write("fmt "u8);
         writer.Write(16);
-        writer.Write(format == WavSampleFormat.Float32 ? FormatFloat : FormatPcm);
+        writer.Write(format == AudioEncodingFormat.WavFloat32 ? FormatFloat : FormatPcm);
         writer.Write((ushort)audio.Channels);
         writer.Write(audio.SampleRate);
         writer.Write(audio.SampleRate * blockAlign);
@@ -168,20 +178,20 @@ public static class WavFile
         return samples;
     }
 
-    private static void Encode(ReadOnlySpan<float> samples, WavSampleFormat format, Span<byte> data)
+    private static void Encode(ReadOnlySpan<float> samples, AudioEncodingFormat format, Span<byte> data)
     {
         for (int i = 0; i < samples.Length; i++)
         {
             float clipped = Math.Clamp(samples[i], -1f, 1f);
             switch (format)
             {
-                case WavSampleFormat.Pcm16:
+                case AudioEncodingFormat.WavPcm16:
                     BinaryPrimitives.WriteInt16LittleEndian(data[(i * 2)..], (short)Quantize(clipped, 32768.0));
                     break;
-                case WavSampleFormat.Pcm24:
+                case AudioEncodingFormat.WavPcm24:
                     WritePcm24(data[(i * 3)..], (int)Quantize(clipped, 8388608.0));
                     break;
-                case WavSampleFormat.Pcm32:
+                case AudioEncodingFormat.WavPcm32:
                     BinaryPrimitives.WriteInt32LittleEndian(data[(i * 4)..], (int)Quantize(clipped, 2147483648.0));
                     break;
                 default:

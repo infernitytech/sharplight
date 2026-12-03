@@ -2,10 +2,10 @@ using System.Collections.ObjectModel;
 using System.Reflection;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Sharplight.Audio;
 using Sharplight.Hub;
 using Sharplight.Runtime;
 using Sharplight.Studio.Models;
-using Sharplight.Audio;
 using Sharplight.Studio.Services;
 using Sharplight.Studio.Services.Audio;
 using Sharplight.Studio.ViewModels.Models;
@@ -88,6 +88,9 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
 
     /// <summary>KV cache choices.</summary>
     public IReadOnlyList<KvCacheChoice> KvCacheChoices => KvCacheChoice.All;
+
+    /// <summary>The matrix precision choices.</summary>
+    public IReadOnlyList<MatrixPrecisionChoice> MatrixPrecisionChoices => MatrixPrecisionChoice.All;
 
     /// <summary>Device features with their switches.</summary>
     public ObservableCollection<FeatureToggleViewModel> Features { get; } = [];
@@ -241,9 +244,9 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
     [ObservableProperty]
     public partial bool LoadOnDemand { get; set; }
 
-    /// <summary>Default for the reduced-precision opt-in.</summary>
+    /// <summary>Default precision of the products of f32-weight matmuls; Reduced is the opt-in to faster, lower-precision math.</summary>
     [ObservableProperty]
-    public partial bool AllowReducedPrecision { get; set; }
+    public partial MatrixPrecisionChoice MatrixPrecision { get; set; }
 
     /// <summary>Compile kernels after a download.</summary>
     [ObservableProperty]
@@ -366,7 +369,7 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
 
     partial void OnNgramDraftTokensChanged(double value) => Save();
 
-    partial void OnAllowReducedPrecisionChanged(bool value) => Save();
+    partial void OnMatrixPrecisionChanged(MatrixPrecisionChoice value) => Save();
 
     partial void OnMtpDraftTokensChanged(double value) => Save();
 
@@ -523,7 +526,7 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
         KvCache = KvCacheChoice.All.FirstOrDefault(choice => choice.Value == load.KvCacheType) ?? KvCacheChoice.All[0];
         CpuOffload = load.CpuOffload;
         NgramDraftTokens = load.NgramDraftTokens;
-        AllowReducedPrecision = load.AllowReducedPrecision;
+        MatrixPrecision = MatrixPrecisionChoice.All.FirstOrDefault(choice => choice.Value == load.MatrixPrecision) ?? MatrixPrecisionChoice.All[0];
         MtpDraftTokens = load.MtpDraftTokens;
         var residency = settings.Residency;
         ReserveMiB = residency.ReserveMiB;
@@ -652,7 +655,7 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
                 KvCacheType = KvCache.Value,
                 CpuOffload = CpuOffload,
                 NgramDraftTokens = Math.Max(0, (int)NgramDraftTokens),
-                AllowReducedPrecision = AllowReducedPrecision,
+                MatrixPrecision = MatrixPrecision.Value,
                 MtpDraftTokens = Math.Max(0, (int)MtpDraftTokens),
             },
             Residency = current.Residency with

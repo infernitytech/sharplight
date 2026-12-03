@@ -1,0 +1,28 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97285 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 151936, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 10 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 0+256x8: 89.9 ms; recorded True replayed False record 3.9 submit 0.0 wait 80.2 gpu 84.4
+[run 2] 0+256x8: 83.7 ms; recorded False replayed True record 0.0 submit 1.4 wait 82.0 gpu 82.2
+[run 3] 0+256x8: 85.4 ms; recorded False replayed True record 0.0 submit 0.0 wait 85.0 gpu 85.0
+[run 4] 0+256x8: 85.2 ms; recorded False replayed True record 0.0 submit 0.1 wait 84.8 gpu 84.8
+| 0 | 2048 (8) | 89.9 | 366 / 0 | 85.32 / 86.05, 85.12; mean 86.00 ± 0.42 |  |
+--- profile mixed 0+256x8 (greedy)
+GPU time 758.47 ms
+   368.699 ms  48.6%    360x  min    942.1 us  matmul2 [4096→12288]x2 f8e4m3_b128g fused[Silu,Mul] fp8 e4m3 out gemm_fp8_tma T=2048,U=8,R=8|2,3
+   163.034 ms  21.5%    360x  min    410.0 us  matmul [12288→4096] f8e4m3_b128g fp8 gemm_fp8_tma T=2048,U=8,R=8|2,3
+    88.234 ms  11.6%    360x  min    209.3 us  matmul [4096→4096+1024+1024] f8e4m3_b128g fp8 native stream-k gemm_fp8_tma T=2048,U=8,R=8|2,3
+    57.038 ms   7.5%    360x  min    132.9 us  matmul [4096→4096] f8e4m3_b128g fp8 gemm_fp8_tma T=2048,U=8,R=8|2,3
+    30.249 ms   4.0%    720x  min     32.8 us  fused[Add]+RmsNorm main T=2048,U=8,R=8|2,3
+    20.004 ms   2.6%    360x  min     40.6 us  attention attn_prefill_native T=2048,U=8,R=8|2,3
+    14.948 ms   2.0%    360x  min     33.3 us  rope+qkv+cache_write rope_qkv T=2048,U=8,R=8|2,3
+     8.509 ms   1.1%     10x  min    835.0 us  matmul [4096→151936] f16 skinny gemm_sk T=2048,U=8,R=8|2,3
+     6.338 ms   0.8%    360x  min     12.4 us  matmul [4096→4096] f8e4m3_b128g x→fp8 quantize_fp8 T=2048,U=8,R=8|2,3
+     0.678 ms   0.1%     20x  min      4.0 us  gather gather T=2048,U=8,R=8|2,3
+     0.388 ms   0.1%     10x  min     33.2 us  sample sample T=2048,U=8,R=8|2,3
+     0.278 ms   0.0%     10x  min     23.6 us  RmsNorm main T=2048,U=8,R=8|2,3
+     0.074 ms   0.0%     10x  min      5.9 us  matmul [4096→151936] f16 x→ranged f16 to_f16_ranged T=2048,U=8,R=8|2,3
+

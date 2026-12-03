@@ -18,7 +18,7 @@ public sealed class VaeActivationPrecisionTests
     {
         var slot = Env.Vulkan();
         return slot is null || !Directory.Exists(path) ? null
-            : TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [slot], AllowReducedPrecision = true });
+            : TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [slot], MatrixPrecision = MatrixPrecision.Reduced });
     }
 
     private static ActivationPrecision Calibrate(TaskModel model)

@@ -27,6 +27,11 @@
     <InternalsVisibleTo Include="Sharplight.Speech.Tests" />
     <InternalsVisibleTo Include="BatchBench" />
     <InternalsVisibleTo Include="Sharplight.Distributed" />
+    <!-- The built-in WAV codec (WavFile, WavAudioFile*): the native encoder, the HTTP endpoints without a registered IAudioFile* and the MEAI clients fall back to it. -->
+    <InternalsVisibleTo Include="Sharplight.Audio" />
+    <InternalsVisibleTo Include="Sharplight.AspNetCore" />
+    <InternalsVisibleTo Include="Sharplight.Extensions.AI" />
+    <InternalsVisibleTo Include="Sharplight.Audio.Tests" />
     <InternalsVisibleTo Include="Sharplight.Architectures.VideoEnhancement" />
     <InternalsVisibleTo Include="Sharplight.Distributed.Tests" />
   </ItemGroup>

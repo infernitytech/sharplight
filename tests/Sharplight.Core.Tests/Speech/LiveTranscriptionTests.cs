@@ -235,7 +235,7 @@ public sealed class LiveTranscriptionTests
 
         public object? GetService(Type serviceType, object? serviceKey = null) => null;
 
-        public async Task<Transcription> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
+        public async Task<SpeechRecognitionResult> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
         {
             await Task.Yield();
             if (audio.Duration > LongestPass)
@@ -267,7 +267,7 @@ public sealed class LiveTranscriptionTests
 
             Flush();
             _passes++;
-            return new Transcription(string.Concat(segments.Select(s => s.Text)), "en", segments, audio.Duration);
+            return new SpeechRecognitionResult(string.Concat(segments.Select(s => s.Text)), "en", segments, audio.Duration);
 
             void Flush()
             {

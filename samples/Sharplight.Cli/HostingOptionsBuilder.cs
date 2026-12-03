@@ -112,14 +112,11 @@ internal static class HostingOptionsBuilder
         defaults.NgramDraftTokens = Pick(fromFile, settings.NgramDraftTokens, 0, defaults.NgramDraftTokens);
         defaults.MtpDraftTokens = Pick(fromFile, settings.MtpDraftTokens, 0, defaults.MtpDraftTokens);
         defaults.SpeculationMaxBatch = Pick(fromFile, settings.SpeculationMaxBatch, ServeOptionSet.DefaultSpeculationMaxBatch, defaults.SpeculationMaxBatch);
-        defaults.KvCacheType = Pick(fromFile, runtime.KvCacheType.Name, RuntimeOptionSet.DefaultKvCacheType, defaults.KvCacheType ?? RuntimeOptionSet.DefaultKvCacheType);
+        defaults.KvCacheType = runtime.KvCacheType?.Name ?? defaults.KvCacheType;
         defaults.CpuOffload |= runtime.CpuOffload;
-        defaults.ExpertsOnDisk |= runtime.ExpertsOnDisk;
-        defaults.ReducedPrecision |= runtime.ReducedPrecision;
         defaults.MatrixPrecision = runtime.MatrixPrecision ?? defaults.MatrixPrecision;
         defaults.PackageGraphs = runtime.PackageGraphs ?? defaults.PackageGraphs;
-        defaults.ExpertReadDepth = runtime.ExpertReadDepth ?? defaults.ExpertReadDepth;
-        defaults.ExpertPredictionLayers = runtime.ExpertPredictionLayers ?? defaults.ExpertPredictionLayers;
+        ApplyExperts(defaults.Experts, runtime);
         defaults.StepTokens = settings.StepTokens ?? defaults.StepTokens;
         defaults.MinStepTokens = settings.MinStepTokens ?? defaults.MinStepTokens;
         defaults.StepFloor = settings.StepFloor ?? defaults.StepFloor;
@@ -131,6 +128,27 @@ internal static class HostingOptionsBuilder
         defaults.MicroBatches = settings.MicroBatches ?? defaults.MicroBatches;
         defaults.Projector = settings.MmprojPath ?? defaults.Projector;
         defaults.ChatTemplate = settings.ChatTemplatePath ?? defaults.ChatTemplate;
+    }
+
+    /// <summary>Sets what the command line chose about experts on <paramref name="experts"/>; what it left open keeps the value already there (a hosting file's).</summary>
+    public static void ApplyExperts(HostedExpertOptions experts, RuntimeSettings runtime)
+    {
+        if (runtime.ExpertsOnDisk)
+        {
+            experts.OnDisk = true;
+        }
+
+        experts.CacheGiB = runtime.ExpertCacheBytes is { } cache ? cache / (double)(1L << 30) : experts.CacheGiB;
+        experts.HostReserveGiB = runtime.ExpertHostReserveBytes is { } reserve ? reserve / (double)(1L << 30) : experts.HostReserveGiB;
+        experts.ReadDepth = runtime.ExpertReadDepth ?? experts.ReadDepth;
+        experts.PredictionLayers = runtime.ExpertPredictionLayers ?? experts.PredictionLayers;
+        experts.Reader = runtime.ExpertReader ?? experts.Reader;
+        experts.CachePolicy = runtime.ExpertCachePolicy ?? experts.CachePolicy;
+        experts.SplitFromLayers = runtime.SplitExperts ?? experts.SplitFromLayers;
+        if (!runtime.ExpertPrefillOnDevices)
+        {
+            experts.PrefillOnDevices = false;
+        }
     }
 
     /// <summary>The command-line value, unless a file is read and the value is the command line's own default.</summary>

@@ -9,7 +9,7 @@ public static class AudioServiceCollectionExtensions
     extension(IServiceCollection services)
     {
         /// <summary>
-        /// Adds the WAV-only <see cref="IAudioDecoder"/> and <see cref="IAudioEncoder"/> unless an implementation is already registered
+        /// Adds the WAV-only <see cref="IAudioFileDecoder"/> and <see cref="IAudioFileEncoder"/> unless an implementation is already registered
         /// (for example by <c>services.AddSharplightAudio()</c>, which replaces them with native codecs). Idempotent;
         /// <c>AddSharplightTasks()</c> calls it.
         /// </summary>
@@ -17,8 +17,8 @@ public static class AudioServiceCollectionExtensions
         public IServiceCollection AddWavAudioCodecs()
         {
             ArgumentNullException.ThrowIfNull(services);
-            services.TryAddSingleton<IAudioDecoder, WavAudioDecoder>();
-            services.TryAddSingleton<IAudioEncoder, WavAudioEncoder>();
+            services.TryAddSingleton<IAudioFileDecoder, WavAudioFileDecoder>();
+            services.TryAddSingleton<IAudioFileEncoder, WavAudioFileEncoder>();
             return services;
         }
     }

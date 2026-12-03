@@ -6,7 +6,7 @@ namespace Sharplight.Embeddings;
 /// <summary>
 /// The load settings of the packed-sequence encoder kinds (text embedding, reranking, multi-vector and sparse embedding, text, zero-shot and
 /// token classification, entity extraction, span scoring): batches of up to <see cref="MaxBatchTokens"/> tokens, which also bounds the
-/// longest input, and F32 matrices stored as F16 on GPUs (<see cref="TaskLoadOptions.HalfPrecisionMatrices"/> = null). Applied by the
+/// longest input, and F32 matrices stored as F16 on GPUs (<see cref="TaskLoadOptions.WeightStorage"/> = <see cref="WeightStorage.HalfOnGpu"/>). Applied by the
 /// task-client registrations and <see cref="TaskLoadOptions.ForKind"/> (the hosting loader, Studio), and by package precompilation.
 /// </summary>
 internal static class EncoderLoadDefaults
@@ -26,7 +26,7 @@ internal static class EncoderLoadDefaults
     {
         ArgumentNullException.ThrowIfNull(options);
         options.MaxBatchTokens = MaxBatchTokens;
-        options.HalfPrecisionMatrices = null;
+        options.WeightStorage = WeightStorage.HalfOnGpu;
     }
 
     /// <summary>The longest input of a packed-sequence model: the model's limit (or <paramref name="requested"/> when positive), at most <paramref name="maxBatchTokens"/>.</summary>

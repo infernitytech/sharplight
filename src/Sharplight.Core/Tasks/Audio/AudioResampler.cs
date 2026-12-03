@@ -5,7 +5,7 @@ namespace Sharplight.Audio;
 /// downsampling, the kernel is widened so that it low-passes at the target Nyquist frequency, which keeps aliasing out of speech
 /// front-ends (e.g. 44.1 / 48 kHz recordings into a 16 kHz recognizer).
 /// </summary>
-public static class AudioResampler
+internal static class AudioResampler
 {
     private const int ZeroCrossings = 16;
 

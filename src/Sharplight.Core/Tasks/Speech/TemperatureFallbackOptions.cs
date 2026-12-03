@@ -22,6 +22,6 @@ public sealed record TemperatureFallbackOptions
     /// <summary>Samples per retry; the one with the highest mean token log probability is kept (the reference's <c>best_of</c>).</summary>
     public int Candidates { get; init; } = 5;
 
-    /// <summary>The defaults of the original Whisper (temperatures 0.2 to 1.0, compression ratio 2.4, log probability -1, best of 5).</summary>
-    public static TemperatureFallbackOptions Default { get; } = new();
+    /// <summary>The settings of the original Whisper and whisper.cpp, which are also the defaults of a new instance (temperatures 0.2 to 1.0, compression ratio 2.4, log probability -1, best of 5).</summary>
+    public static TemperatureFallbackOptions Whisper { get; } = new();
 }

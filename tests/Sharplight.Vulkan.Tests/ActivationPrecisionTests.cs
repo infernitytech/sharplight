@@ -39,8 +39,8 @@ public sealed class ActivationPrecisionTests
         => CompiledModel.Compile(graph, new PlacementOptions
         {
             Devices = [new DeviceSlot { Device = device }],
-            Compile = new CompileOptions { MaxTokens = 1, AllowReducedPrecision = reduced, ActivationPrecision = precision },
-            ReservePerDevice = 0,
+            Compile = new CompileOptions { MaxTokens = 1, MatrixPrecision = reduced ? MatrixPrecision.Reduced : MatrixPrecision.Strict, ActivationPrecision = precision },
+            DeviceReserveBytes = 0,
         });
 
     private static float[] Run(IComputeDevice device, ComputeGraph graph, Value x, float[] input, bool reduced, ActivationPrecision precision)

@@ -18,7 +18,7 @@ public interface ISpeechRecognizer : ITaskClient
     /// <param name="audio">The audio, any rate and channel count.</param>
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Stops recognition between decoding steps.</param>
-    public Task<Transcription> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default);
+    public Task<SpeechRecognitionResult> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default);
 
     /// <summary>Recognizes a recording, yielding segments as soon as they are final (long recordings are processed window by window).</summary>
     /// <param name="audio">The audio, any rate and channel count.</param>

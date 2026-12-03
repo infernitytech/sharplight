@@ -36,7 +36,7 @@ internal static class TestHost
 
         if (strictProducts)
         {
-            options.HalfPrecisionMatrices = false;
+            options.WeightStorage = WeightStorage.Stored;
             options.DisabledFeatures.Add(DeviceFeatures.MatrixF16);
             options.DisabledFeatures.Add(DeviceFeatures.MatrixF16Small);
         }

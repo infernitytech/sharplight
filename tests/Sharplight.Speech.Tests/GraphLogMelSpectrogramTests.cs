@@ -4,6 +4,7 @@ using Sharplight.Audio;
 using Sharplight.Graph;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Xunit;
 
 namespace Sharplight.Speech.Tests;
@@ -63,6 +64,33 @@ public sealed class GraphLogMelSpectrogramTests
             TestContext.Current.TestOutputHelper?.WriteLine($"{frontEnd} {device} {seconds} s ({expected.Frames} frames): max abs error {error:G3} (max abs {scale:G3}, bound {bound:G3})");
             Assert.True(error < bound, $"{frontEnd} {device} {seconds} s: max abs error {error:G3} (bound {bound:G3})");
         }
+    }
+
+    /// <summary>
+    /// The default <see cref="AudioFeatureExtraction.Auto"/> takes the graph when the first device is a CUDA GPU and the host otherwise (#817).
+    /// </summary>
+    [Theory]
+    [InlineData("cpu")]
+    [InlineData("vulkan")]
+    public void AutoTakesTheGraphOnCuda(string device)
+    {
+        var target = SpeechEnvironment.Device(device);
+        if (target is null)
+        {
+            Assert.Skip($"The {device} device is missing.");
+        }
+
+        if (FeatureToggles.Read("SHARPLIGHT_AUDIO_FEATURES") is not null)
+        {
+            Assert.Skip("SHARPLIGHT_AUDIO_FEATURES overrides the default.");
+        }
+
+        var options = new TaskLoadOptions { Devices = [new DeviceSlot { Device = target }] };
+        Assert.Equal(AudioFeatureExtraction.Auto, options.AudioFeatureExtraction);
+        var expected = target.Info.Provider == "cuda" ? AudioFeatureExtraction.Graph : AudioFeatureExtraction.Host;
+        Assert.Equal(expected, options.EffectiveAudioFeatureExtraction());
+        options.AudioFeatureExtraction = AudioFeatureExtraction.Host;
+        Assert.Equal(AudioFeatureExtraction.Host, options.EffectiveAudioFeatureExtraction());
     }
 
     /// <summary>

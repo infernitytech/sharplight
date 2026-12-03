@@ -73,7 +73,7 @@ public sealed class RecurrentConcatSliceTests
         {
             Devices = [new DeviceSlot { Device = gpu }],
             Compile = new CompileOptions { SymbolBounds = new Dictionary<string, long> { [OnnxGraphAdapter.BatchSymbol] = 1 } },
-            ReservePerDevice = 128L << 20,
+            DeviceReserveBytes = 128L << 20,
         });
         Assert.Single(compiled.Segments);
         switch (compiled.Segments[0])

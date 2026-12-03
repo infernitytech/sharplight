@@ -52,21 +52,17 @@ public sealed class TaskModelLoaderFactory : IHostedModelLoaderFactory
             options.ModelPath = settings.Path;
             options.Devices = [.. placement.Devices];
             options.Fallback = placement.Fallback;
-            options.ExpertsOnDisk = settings.ExpertsOnDisk;
-            options.ExpertCacheBytes = settings.ExpertCacheBytes;
-            options.ExpertReadDepth = settings.ExpertReadDepth;
-            options.ExpertPredictionLayers = settings.ExpertPredictionLayers;
+            options.Experts = settings.Experts.Clone();
+            options.DisabledFeatures = new HashSet<string>(settings.DisabledFeatures, StringComparer.Ordinal);
             options.MatrixPrecision = settings.MatrixPrecision;
             options.Adapter.PackageGraphs = settings.PackageGraphs;
             options.ContextLength = settings.ContextLength;
+            options.Auxiliary = new Dictionary<string, string>(settings.Auxiliary, StringComparer.Ordinal);
             if (settings.BatchTokens > 0)
             {
                 options.MaxBatchTokens = settings.BatchTokens;
             }
 
-            options.AllowReducedPrecision = settings.ReducedPrecision;
-            options.BlockScaledFp8 = settings.BlockScaledFp8;
-            options.Auxiliary = new Dictionary<string, string>(settings.Auxiliary, StringComparer.Ordinal);
             context.Options.ConfigureLoad?.Invoke(settings, options);
             options.Log ??= HostedLoadWarnings.For(context);
             IReadOnlyList<IMemoryDomain> pools = [.. placement.Devices.Select(slot => new ComputeDeviceMemoryDomain(slot.Device))];

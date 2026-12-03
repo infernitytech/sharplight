@@ -147,10 +147,10 @@ internal sealed class AudioCodecClient : IAudioCodec
     {
         if (Channels == 1 || audio.Channels == Channels)
         {
-            return (Channels == 1 ? audio.ToModelInput(SampleRate) : audio.Resample(SampleRate)).Samples.AsArray();
+            return (Channels == 1 ? audio.ConvertTo(SampleRate, 1) : audio.Resample(SampleRate)).Samples.AsArray();
         }
 
-        var mono = audio.ToModelInput(SampleRate).Samples.Span;
+        var mono = audio.ConvertTo(SampleRate, 1).Samples.Span;
         var result = new float[mono.Length * Channels];
         for (int i = 0; i < mono.Length; i++)
         {

@@ -40,7 +40,7 @@ public sealed class NemotronAsrLiveTests
         Skip(path, clip, device);
         using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }] });
         Assert.True(ConformerStreamEncoder.Supports(model));
-        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(16000).Samples.ToArray();
+        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ConvertTo(16000, 1).Samples.ToArray();
         var features = AudioFeatureExtractors.Create(model).Extract(samples);
         int frames = Math.Min(features.Frames, samples.Length / 160);
         using var offline = new SpeechEncoder(model, WellKnown.EncoderOutput);
@@ -95,7 +95,7 @@ public sealed class NemotronAsrLiveTests
         await using var provider = services.BuildServiceProvider();
         var recognizer = provider.GetRequiredService<ISpeechRecognizer>();
         Assert.True(recognizer.GetService(typeof(FrameSpeechRecognizer)) is FrameSpeechRecognizer { StreamsNatively: true });
-        var audio = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(16000);
+        var audio = WavFile.Read(SpeechEnvironment.Audio(clip)).ConvertTo(16000, 1);
         var samples = audio.Samples.ToArray();
         var whole = await recognizer.TranscribeAsync(audio, new SpeechRecognitionOptions { Timestamps = TimestampGranularity.Word }, TestContext.Current.CancellationToken);
         var options = new SpeechRecognitionOptions { Live = new LiveTranscriptionOptions { UpdateInterval = TimeSpan.FromMilliseconds(320) } };

@@ -118,9 +118,42 @@ public sealed class ArchitectureCatalog
             return GraphOptimizer.PrepareForLoad(stored, options.OptimizeGraphs, log);
         }
 
-        var definition = BuildRecorded(sources, options);
+        var definition = BuildRecorded(sources, WithCheckpointKvCache(sources.Primary, options, log));
         cancellationToken.ThrowIfCancellationRequested();
         return GraphOptimizer.PrepareForLoad(definition, options.OptimizeGraphs, log);
+    }
+
+    /// <summary>
+    /// The options with the KV cache type the checkpoint declares (<see cref="CanonicalKeys.KvCacheQuantization"/>: <c>fp8</c> → <c>f8e4m3_b32</c>,
+    /// as vLLM follows such a checkpoint with its FP8 cache, #1023) when the load did not ask for one (<see cref="AdapterOptions.RequireKvCacheType"/>
+    /// unset); otherwise <paramref name="options"/> unchanged. A declared quantization Sharplight has no cache for is logged and left at the default.
+    /// </summary>
+    internal static AdapterOptions WithCheckpointKvCache(ModelSource source, AdapterOptions options, Action<string>? log)
+    {
+        if (source.Metadata.TryGetValue(CanonicalKeys.KvCacheQuantization, out var value) is false || value is not string declared)
+        {
+            return options;
+        }
+
+        if (options.RequireKvCacheType)
+        {
+            if (!(declared == "fp8" && options.KvCacheType == DataType.F8E4M3_B32))
+            {
+                log?.Invoke($"KV cache: {options.KvCacheType} as requested (the checkpoint declares a {declared} KV cache).");
+            }
+
+            return options;
+        }
+
+        if (declared != "fp8")
+        {
+            log?.Invoke($"KV cache: {options.KvCacheType} (the checkpoint declares a {declared} KV cache, which Sharplight has no form of).");
+            return options;
+        }
+
+        log?.Invoke($"KV cache: {DataType.F8E4M3_B32} (the checkpoint declares an FP8 KV cache; its static k / v scales are not used, the cache scales "
+            + "every 32 values). Set the KV cache type (e.g. --kv-type f16) to override.");
+        return options.ForLoad(DataType.F8E4M3_B32, requireKvCacheType: false, options.ContextLength, options.RecurrentStateType);
     }
 
     /// <summary>

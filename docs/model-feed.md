@@ -237,7 +237,7 @@ fetch):
   - `expertWeights` / `expertBytesPerToken` (mixture-of-experts models only, optional): the bytes of `weights` that are routed
     experts (banks of which a token selects a few; shared experts and dense layers are not counted), and the bytes of the experts one
     token selects over all layers. A host that is too small for `weights` can still run the model with the experts left on disk
-    (`TaskLoadOptions.ExpertsOnDisk`) when `weights - expertWeights` plus the context fits; a decode step then reads up to
+    (`TaskLoadOptions.Experts.OnDisk`) when `weights - expertWeights` plus the context fits; a decode step then reads up to
     `expertBytesPerToken` from disk (`ExpertStore.EstimateDecode` turns it into an expected speed). Absent: the share is unknown.
   - `perSlotContext` / `perSlotContextMax`: the exact state of a single-sequence session at the default context (4096 tokens, or the
     model's maximum when smaller) and at the model's maximum context.

@@ -1,0 +1,17 @@
+23:58:32 serve q8nvfp4_slf16_c sharplight q8nvfp4 try 1
+rc=0
+foreign mean max secs: 0.0 0 52
+ALLDONE
+00:00:07 serve q8nvfp4_slf8_c sharplight q8nvfp4 try 1
+rc=0
+foreign mean max secs: 0.0 0 50
+ALLDONE
+00:01:41 serve qwen3-8b-fp8_slf16_c sharplight qwen3-8b-fp8 try 1
+rc=0
+foreign mean max secs: 0.0 0 66
+ALLDONE
+00:03:33 serve qwen3-8b-fp8_slf8_c sharplight qwen3-8b-fp8 try 1
+rc=0
+foreign mean max secs: 0.0 0 66
+ALLDONE
+SERVEDONE

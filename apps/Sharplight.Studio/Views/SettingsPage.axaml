@@ -454,15 +454,17 @@
               <TextBlock Classes="caption" TextWrapping="Wrap" Text="Switch a feature off if a model misbehaves: a slower path that works everywhere is used instead. Applies to models loaded afterwards." />
               <Border Classes="panel" Padding="14,12">
                 <DockPanel>
-                  <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding AllowReducedPrecision}" OnContent="On" OffContent="Off" VerticalAlignment="Center" />
+                  <ComboBox x:Name="DefaultMatrixPrecisionPicker" DockPanel.Dock="Right" ItemsSource="{Binding MatrixPrecisionChoices}" SelectedItem="{Binding MatrixPrecision}"
+                            MinWidth="180" VerticalAlignment="Center">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate x:DataType="mvm:MatrixPrecisionChoice">
+                        <TextBlock Text="{Binding Name}" ToolTip.Tip="{Binding Description}" />
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
                   <StackPanel Spacing="3">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                      <TextBlock Text="Reduced precision" FontWeight="SemiBold" />
-                      <Border Classes="badge accent">
-                        <TextBlock Text="Opt-in" />
-                      </Border>
-                    </StackPanel>
-                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="Off by default. Uses faster, lower-precision math in some models. Answers may differ slightly." />
+                    <TextBlock Text="Precision" FontWeight="SemiBold" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="Strict by default. Reduced (opt-in) uses faster, lower-precision math in some models; answers may differ slightly. Fast and Full are for image, audio and checking models." />
                   </StackPanel>
                 </DockPanel>
               </Border>

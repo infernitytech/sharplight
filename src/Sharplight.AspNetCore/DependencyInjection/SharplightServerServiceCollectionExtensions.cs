@@ -355,6 +355,8 @@ public static class SharplightServerServiceCollectionExtensions
                 options.Configure(configure);
             }
 
+            // The WAV IAudioFileDecoder / IAudioFileEncoder of the audio endpoints (uploads, spoken answers), unless services.AddSharplightAudio() registered the native ones.
+            services.AddWavAudioCodecs();
             // Idempotent: the first call's model (or host) is served; later calls only add their configure.
             services.TryAddSingleton(provider => create(provider, provider.GetRequiredService<IOptions<SharplightServerOptions>>().Value));
             services.TryAddSingleton(provider => new SharplightServerMetrics(provider.GetService<IMeterFactory>()));

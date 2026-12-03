@@ -24,7 +24,4 @@ public sealed record LiveTranscriptionOptions
 
     /// <summary>Whether to yield <see cref="SpeechRecognitionUpdateKind.Partial"/> updates (on by default); off, only confirmed text is yielded.</summary>
     public bool PartialResults { get; init; } = true;
-
-    /// <summary>The defaults.</summary>
-    public static LiveTranscriptionOptions Default { get; } = new();
 }

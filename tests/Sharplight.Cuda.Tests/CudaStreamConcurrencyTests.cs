@@ -109,6 +109,6 @@ public sealed class CudaStreamConcurrencyTests
     {
         Devices = [new DeviceSlot { Device = device }],
         Compile = new CompileOptions { MaxTokens = maxTokens, ContextLength = maxTokens },
-        ReservePerDevice = 0,
+        DeviceReserveBytes = 0,
     });
 }

@@ -1,6 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
-using Sharplight.Audio;
 using Sharplight.Architectures;
+using Sharplight.Audio;
 using Sharplight.Models;
 using Sharplight.Package;
 using Sharplight.Runtime;
@@ -49,7 +49,7 @@ public sealed class GigaAmV3ParityTests
         using var model = Load(name, clip, "cpu");
         using var fixture = SpeechEnvironment.Fixture(name + ".json");
         var expected = fixture.RootElement.GetProperty(clip).GetProperty("features");
-        float[] samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(16000).Samples.ToArray();
+        float[] samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ConvertTo(16000, 1).Samples.ToArray();
         var features = AudioFeatureExtractors.Create(model).Extract(samples);
         Assert.Equal(expected.GetProperty("rows").GetInt32(), features.Frames);
         double error = SpeechEnvironment.MaxError(TimeMajor(features, features.Frames), expected, out double scale);
@@ -93,7 +93,7 @@ public sealed class GigaAmV3ParityTests
         using var model = Load(name, clip, device, disabledFeatures);
         using var fixture = SpeechEnvironment.Fixture(name + ".json");
         var expected = fixture.RootElement.GetProperty(clip).GetProperty("encoder");
-        float[] samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(16000).Samples.ToArray();
+        float[] samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ConvertTo(16000, 1).Samples.ToArray();
         var features = AudioFeatureExtractors.Create(model).Extract(samples);
         int frames = features.Frames;
         int rows = expected.GetProperty("rows").GetInt32();
@@ -173,7 +173,7 @@ public sealed class GigaAmV3ParityTests
             });
             await using var provider = services.BuildServiceProvider();
             var result = await provider.GetRequiredService<ISpeechRecognizer>().TranscribeAsync(
-                WavFile.Read(SpeechEnvironment.Audio(RussianName)), SpeechRecognitionOptions.Default, TestContext.Current.CancellationToken);
+                WavFile.Read(SpeechEnvironment.Audio(RussianName)), new SpeechRecognitionOptions(), TestContext.Current.CancellationToken);
             Assert.Equal(expected.GetProperty("ids").EnumerateArray().Select(e => e.GetInt32()).ToArray(), result.Segments.SelectMany(s => s.Tokens).ToArray());
             Assert.Equal(expected.GetProperty("text").GetString()!.Trim(), result.Text);
         }

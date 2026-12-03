@@ -26,7 +26,7 @@ public class StreamingSynthesisTests
         using var loaded = TtsModels.Load(TtsModels.Open(gpu), model);
         using var synthesizer = new XttsSynthesizer(loaded);
         var recording = WavFile.Read(Recording);
-        var options = new SpeechSynthesisOptions { ReferenceAudio = recording, Sampling = new SamplingOptions { Seed = 7 } };
+        var options = new SpeechSynthesisOptions { Voice = SpeechVoice.FromRecording(recording), Sampling = new SamplingOptions { Seed = 7 } };
         await synthesizer.SynthesizeAsync("Warm up.", options, TestContext.Current.CancellationToken);
 
         var (chunks, first, total) = await Collect(synthesizer.SynthesizeStreamingAsync(Text, options, TestContext.Current.CancellationToken));
@@ -49,7 +49,7 @@ public class StreamingSynthesisTests
         TtsModels.Require(Path.Combine(model, "ve.safetensors"), Recording);
         using var loaded = TtsModels.Load(TtsModels.Open(gpu), model);
         using var synthesizer = new ChatterboxSynthesizer(loaded);
-        var options = new SpeechSynthesisOptions { ReferenceAudio = WavFile.Read(Recording), Sampling = new SamplingOptions { Seed = 7, Temperature = 0.8f, MinP = 0.05f, TopP = 1f, RepetitionPenalty = 1.2f } };
+        var options = new SpeechSynthesisOptions { Voice = SpeechVoice.FromRecording(WavFile.Read(Recording)), Sampling = new SamplingOptions { Seed = 7, Temperature = 0.8f, MinP = 0.05f, TopP = 1f, RepetitionPenalty = 1.2f } };
         await synthesizer.SynthesizeAsync("Warm up.", options, TestContext.Current.CancellationToken);
         var (chunks, first, total) = await Collect(synthesizer.SynthesizeStreamingAsync(Text, options, TestContext.Current.CancellationToken));
         double seconds = chunks.Sum(c => c.Length) / (double)synthesizer.SampleRate;

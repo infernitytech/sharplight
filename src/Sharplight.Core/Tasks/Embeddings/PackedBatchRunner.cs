@@ -50,7 +50,7 @@ internal sealed class PackedBatchRunner : IDisposable
                 ContextLength = 1,
                 SymbolBounds = new Dictionary<string, long> { [WellKnown.SequenceSymbol] = maxBatchSequences },
                 DisabledFeatures = disabledFeatures ?? new HashSet<string>(),
-                MatrixPrecision = matrixPrecision ?? CompileOptions.MatrixPrecisionFromEnvironment(),
+                MatrixPrecision = matrixPrecision ?? MatrixPrecision.Strict,
                 CacheFor = cacheFor,
                 CancellationToken = cancellationToken,
             },

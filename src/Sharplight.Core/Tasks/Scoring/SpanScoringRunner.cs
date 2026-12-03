@@ -52,6 +52,9 @@ internal sealed class SpanScoringRunner : IDisposable
         {
             Devices = [.. o.Devices],
             Fallback = o.Fallback,
+            DeviceReserveBytes = o.DeviceReserveBytes ?? (1L << 30),
+            SegmentReserveBytes = o.PlacementSegmentReserveBytes(),
+            SplitExperts = o.PlacementSplitExperts(),
             Compile = new CompileOptions
             {
                 MaxTokens = o.MaxBatchTokens,
@@ -64,6 +67,8 @@ internal sealed class SpanScoringRunner : IDisposable
                 MatrixPrecision = o.CompileMatrixPrecision(),
                 SegmentTiming = o.SegmentTiming,
                 CacheFor = cacheFor,
+                TimingLog = o.CompileTimingLog(),
+                WeightWarmup = o.EffectiveWeightWarmup(),
                 CancellationToken = cancellationToken,
             },
         });

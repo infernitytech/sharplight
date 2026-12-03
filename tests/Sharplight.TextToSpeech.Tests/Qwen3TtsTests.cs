@@ -78,7 +78,7 @@ public class Qwen3TtsTests
         string text = info.GetProperty("text").GetString()!;
         var options = new SpeechSynthesisOptions
         {
-            Voice = info.GetProperty("speaker").GetString(), Language = info.GetProperty("language").GetString(), NormalizeText = false,
+            Voice = info.GetProperty("speaker").GetString(), Language = info.GetProperty("language").GetString(), TextNormalizer = Sharplight.Speech.Normalization.TextNormalizers.None,
             Sampling = new SamplingOptions { Temperature = 0f, RepetitionPenalty = 1.05f, RepetitionWindow = 8192 },
         };
         var frames = ReferenceFrames();

@@ -406,7 +406,7 @@ public sealed class AudioModelsPageTests
         });
         await page.RefreshSavedVoicesAsync(null);
         string reference = Path.Combine(services.Directory, "bob.wav");
-        WavFile.Write(reference, client.Tone(1));
+        TestWav.Write(reference, client.Tone(1));
         page.InputText = "Speaker 1: Hello there.\nSpeaker 2: Hi!";
         var first = page.Speakers[0];
         Assert.Contains(first.Choices, choice => choice.Value == "saved:Anna");
@@ -424,8 +424,8 @@ public sealed class AudioModelsPageTests
         Assert.Equal("Speaker 1: Hello there.\nSpeaker 2: Hi!", text);
         Assert.Equal(20, options!.DiffusionSteps);
         Assert.Equal(2f, options.GuidanceScale);
-        Assert.Equal("Anna", options.SpeakerVoices!["1"].Name);
-        Assert.Equal("speaker-2", options.SpeakerVoices["2"].Name);
+        Assert.Equal("Anna", options.SpeakerVoices!["1"].Profile!.Name);
+        Assert.Equal("speaker-2", options.SpeakerVoices["2"].Profile!.Name);
         Assert.Equal("some words", Assert.Single(client.Cloned).ReferenceText);
     }
 
@@ -529,7 +529,7 @@ public sealed class AudioModelsPageTests
     public async Task Speak_OmniVoice_OffersTheLanguagesAndAVoiceDesignBox()
     {
         using var services = new TestServices();
-        var client = new FakeSynthesizer("omnivoice") { LanguageNames = ["abkhazian", "english", "german"] };
+        var client = new FakeSynthesizer("omnivoice") { SupportedLanguages = ["abkhazian", "english", "german"] };
         Synthesizer(services, "omnivoice", client);
         var page = new SpeakPageViewModel(services.Services, new FakeNavigator());
         await page.ActivateAsync();
@@ -612,7 +612,7 @@ public sealed class AudioModelsPageTests
         var page = new TranscribePageViewModel(services.Services, new FakeNavigator());
         await page.ActivateAsync();
         string wav = services.Directory + "/talk.wav";
-        WavFile.Write(wav, new AudioBuffer(new float[16000 * 8], 16000));
+        TestWav.Write(wav, new AudioBuffer(new float[16000 * 8], 16000));
         await page.SetAudioAsync(wav);
         page.RunCommand.Execute(null);
         await page.Queue.Items.Single().Completion.WaitAsync(TestContext.Current.CancellationToken);
@@ -651,7 +651,7 @@ public sealed class AudioModelsPageTests
         var page = new TranscribePageViewModel(services.Services, new FakeNavigator());
         await page.ActivateAsync();
         string wav = services.Directory + "/a.wav";
-        WavFile.Write(wav, new AudioBuffer(new float[16000 * 7], 16000));
+        TestWav.Write(wav, new AudioBuffer(new float[16000 * 7], 16000));
         await page.SetAudioAsync(wav);
         page.RunCommand.Execute(null);
         await page.Queue.Items.Single().Completion.WaitAsync(TestContext.Current.CancellationToken);
@@ -690,7 +690,7 @@ public sealed class AudioModelsPageTests
         var page = new AudioPageViewModel(services.Services, new FakeNavigator());
         await page.ActivateAsync();
         string wav = services.Directory + "/long.wav";
-        WavFile.Write(wav, new AudioBuffer(new float[48000 * 25], 48000));
+        TestWav.Write(wav, new AudioBuffer(new float[48000 * 25], 48000));
         await page.SetAudioAsync(wav);
         return (page, client);
     }
@@ -777,7 +777,7 @@ public sealed class AudioModelsPageTests
     public async Task Speak_ShowsTheLicenceNoticeOfAModelInstalledFromTheCatalog()
     {
         using var services = new TestServices();
-        var client = new FakeSynthesizer("omnivoice") { LanguageNames = ["english"] };
+        var client = new FakeSynthesizer("omnivoice") { SupportedLanguages = ["english"] };
         var model = Synthesizer(services, "omnivoice", client);
         services.Library.Entries.Add(new LibraryEntry
         {

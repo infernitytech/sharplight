@@ -270,7 +270,7 @@ public sealed class TwoStagePrecompilationTests
     {
         Devices = [new DeviceSlot { Device = device }],
         Compile = new CompileOptions { MaxTokens = 16, ContextLength = 64, CacheFor = artifacts.For },
-        ReservePerDevice = 0,
+        DeviceReserveBytes = 0,
     });
 
     private static MemoryStore Store(params CodeSet[] sets) => new([.. sets.Select(set => set.ToArtifactSet())]);

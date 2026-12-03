@@ -1,0 +1,6 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 96 %, 30138 MiB, 300.36 W, 2077 MHz, 13365 MHz, 84, P1
+2968, other, 129 MiB
+4759, other
+83007, other, 13500 MiB
+105988, other
+3486193, Sharplight.

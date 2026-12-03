@@ -35,7 +35,7 @@ public sealed class SampleTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = MaxRows, ContextLength = 16, SymbolBounds = new Dictionary<string, long> { ["R"] = MaxRows } },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
         }
 

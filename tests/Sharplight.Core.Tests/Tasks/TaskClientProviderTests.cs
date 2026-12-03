@@ -130,8 +130,8 @@ public class TaskClientProviderTests
 
         public object? GetService(Type serviceType, object? serviceKey = null) => serviceType.IsInstanceOfType(model) ? model : null;
 
-        public Task<Transcription> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
-            => Task.FromResult(new Transcription("", null, [], audio.Duration));
+        public Task<SpeechRecognitionResult> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
+            => Task.FromResult(new SpeechRecognitionResult("", null, [], audio.Duration));
 
         public async IAsyncEnumerable<TranscriptionSegment> TranscribeStreamingAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null,
             [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)

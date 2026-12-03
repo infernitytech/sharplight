@@ -60,12 +60,12 @@ public class RetrievalMathTests
         {
             var options = TaskLoadOptions.ForKind(kind);
             Assert.Equal(EncoderLoadDefaults.MaxBatchTokens, options.MaxBatchTokens);
-            Assert.Null(options.HalfPrecisionMatrices);
+            Assert.Equal(WeightStorage.HalfOnGpu, options.WeightStorage);
         }
 
         var plain = TaskLoadOptions.ForKind(ModelKinds.ImageGeneration);
         Assert.Equal(new TaskLoadOptions().MaxBatchTokens, plain.MaxBatchTokens);
-        Assert.Equal(new TaskLoadOptions().HalfPrecisionMatrices, plain.HalfPrecisionMatrices);
+        Assert.Equal(new TaskLoadOptions().WeightStorage, plain.WeightStorage);
         Assert.Equal(new TaskLoadOptions().MaxBatchTokens, TaskLoadOptions.ForKind(null).MaxBatchTokens);
     }
 

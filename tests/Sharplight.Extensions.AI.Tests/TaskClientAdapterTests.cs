@@ -134,7 +134,7 @@ public class TaskClientAdapterTests
     private static MemoryStream Wave(AudioBuffer audio)
     {
         var stream = new MemoryStream();
-        WavFile.Write(stream, audio, WavSampleFormat.Float32);
+        WavFile.Write(stream, audio, AudioEncodingFormat.WavFloat32);
         stream.Position = 0;
         return stream;
     }
