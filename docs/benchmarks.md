@@ -34288,7 +34288,7 @@ p50 0.59-0.92x), and the new `--max-itl-ms 20` brings the p99 to 0.43-0.79x of v
   for the MoE expert GEMMs with tiles of a few items over 128 experts.
 * **The ITL tail is a scheduling trade, not a kernel gap**: prompts ride decode steps (one prompt-bearing step per arriving request) where
   vLLM forms prompt waves (§100.1, §114.7). That buys a third of vLLM's TTFT and costs the p99. A server product needs the other point of
-  the trade to be reachable and documented (§339: it is; docs/hosting.md "Streaming latency or throughput" names the settings).
+  the trade to be reachable and documented (§340: it is; docs/hosting.md "Streaming latency or throughput" names the settings).
 * **Coverage**: every comparison since round 8 ran on Blackwell (sm_120). Ada (sm_89, the GeForce cards Studio users have) runs other
   code paths (no tensor copies, no block-scaled MMA) and was never compared with vLLM. Not compared at all: bf16 / FP8 MoE beyond gpt-oss
   (Qwen3-30B-A3B), Gemma-class models. The FP8 KV cache in serving (§109.4 left it pending) was measured in §334: checkpoints that
