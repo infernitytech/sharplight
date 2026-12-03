@@ -14,7 +14,7 @@ What exists, and what has been checked where:
 | big.LITTLE | `CpuTopology.PerformanceCpus`: the allowed CPUs with ≥ 0.5 of the fastest one's `cpu_capacity` (≥ 0.75 of its `cpuinfo_max_freq` where the kernel has no capacities). On Arm64 the default thread count is their number (`CpuParallel.DefaultThreads`), the pin order puts them first, and the CPU device reports `performance_cores`. Unit-tested on recorded sysfs values, not measured on a phone. |
 | Vulkan loader | `VulkanLibrary.Resolve` loads `libvulkan.so` on Android (`VulkanProviderOptions.LibraryPath`, else `SHARPLIGHT_VULKAN_LIBRARY` or the C API's `sharplight_engine_options.vulkan_library`, overrides). |
 | Vulkan mobile profiles | `vulkan:android-adreno` / `-adreno-wave128` / `-mali` / `-xclipse` / `-powervr` (#710, see "Vulkan mobile profiles" below): compile-only, checked without a phone. |
-| Build | C API as a NativeAOT `linux-bionic-arm64` / `linux-bionic-x64` library, packaged and checked in CI (`.github/workflows/android.yml`, #708, "Build" below): CPU smoke test and LLM / ONNX outputs equal to the desktop's, in Android's user space on arm64 and x64 and on an x86_64 emulator. .NET for Android apps reference the `net11.0` packages as they are. No Vulkan kernel compiler on the device: precompiled packages only (#798, "Vulkan kernels on the device" below). |
+| Build | C API as a NativeAOT `linux-bionic-arm64` / `linux-bionic-x64` library, packaged and checked in CI (`.github/workflows/android.yml`, #708, "Build" below): CPU smoke test and LLM / ONNX outputs equal to the desktop's, in Android's user space on arm64 and x64 and on an x86_64 emulator. .NET for Android apps reference the `net11.0` packages as they are. No Vulkan kernel compiler on the device by default: precompiled packages only (#798, "Vulkan kernels on the device" below); opt-in: Slang built for Android (`Sharplight.Native.KernelCompiler.Android`, #849 / #1114). |
 | Sample app | `samples/android/Sharplight.AndroidSample` (#709, "Sample app" below): mnist-12 (ONNX) on a drawn digit and SmolLM2-135M-Instruct chat on the CPU provider, with the CPU device's capabilities and tok/s. Built in CI as a universal APK; the self-test passes on the x86_64 emulator (#807: `v128`, 11.2 tok/s); not yet run on a phone. |
 | NPU | Not started. |
 
@@ -276,7 +276,8 @@ command line breaks the build (the global property reaches the libraries); chang
 --ez selftest true`), the app draws a fixed 7, asks "What is the capital of France?" and logs `selftest device ...`, `selftest onnx digit=...`,
 `selftest llm tokens=... tok_s=... text=...` and `selftest done` (or `selftest failed: ...`) under the logcat tag `SharplightSample`.
 `tools/android-check/sample-app.sh APK OUT_DIR` installs the APK, pushes the models (`SAMPLE_ONNX`, `SAMPLE_LLM`), runs the self-test and
-requires the digit 7 and "Paris" in the reply. android.yml's `sample` job builds the APK (artifact `android-sample-apk`), the emulator job
+requires the digit 7 and "Paris" in the reply. The first line, `selftest kernel-compiler ...`, says whether the APK's Slang loads (the Vulkan
+variant only, #1114, "Shipping the Android Slang" below; `SAMPLE_EXPECT_KERNEL_COMPILER=1` requires it). android.yml's `sample` job builds the APK (artifact `android-sample-apk`), the emulator job
 runs the script before the C API checks. The same classes on the desktop (Ryzen 9 9950X, avx512vnni): the 7 at p = 1.000 in 38 ms,
 "The capital of France is Paris." (7 tokens, 174 ms to the first). The local emulator segfaults on fedora-blackwell's kernel, so the
 device numbers so far are the CI emulator's; phones are #711.
@@ -299,7 +300,8 @@ downloaded nothing. These are emulated x86_64 cores at the `v128` tier, not a ph
 The Vulkan provider compiles its kernels at run time with Slang (`libslang-compiler`). Slang ships no Android (bionic) build, so with the
 default packages **the Vulkan provider on a phone runs precompiled kernels only** (#798): a phone gains nothing from compiling what a desktop
 can compile for its GPU class ahead of time (#710 profiles), and the compiler is large. An app that wants GGUF / ONNX on the phone's GPU
-without a precompile step adds the Android build of Slang (#849, below); `KernelCompiler` then finds it next to the Sharplight libraries
+without a precompile step adds the Android build of Slang (#849, below; opt-in package `Sharplight.Native.KernelCompiler.Android` or the
+`-slang` release archives, #1114); `KernelCompiler` then finds it next to the Sharplight libraries
 with no code change.
 
 ### Slang built for Android (#849)
@@ -342,14 +344,49 @@ information under `symbols/`, Slang's license and `BUILD-INFO.txt`. ~8 min on 48
   qemu-user-static package, extracted with `dpkg-deb -x`). The images' layers come straight from Docker Hub's registry API.
   Sharplight's managed post-passes (`SpirvHalfConversions` without `fp16`) run after Slang on every platform alike: 4 of 12 sampled dumps
   differ from Slang's raw output only by them (Float16 capability dropped, GLSL.std.450 packs).
-- **Packages: opt-in.** `SLANG_BIONIC_DIR=<build-slang.sh out> packaging/c-api/package.sh linux-bionic-* ...` adds `lib/libslang-compiler.so`
-  to the Android package and checks it like the library: ELF machine, `NEEDED`, no glibc versions. A glibc Slang passed in that way fails.
-  Without it the package stays the library alone. The default release packages and the `Sharplight.Native` NuGet package do not include
-  it yet; CI and publishing are #1114. In an app, put `libslang-compiler.so` next to `libSharplight.Native.so` (`jniLibs/<abi>/`).
-  A .NET for Android app that references Sharplight.Vulkan gets SlangShaderSharp's glibc `linux-arm64` libraries through the RID graph
-  (`android-arm64` → `linux-bionic-arm64` → `linux-arm64`); they cannot load on Android. Replacing them in an APK is part of #1114.
+- **Packages: opt-in** (Q62 on #849: the default Android packages stay library-only, so apps do not grow by 26-30 MB per ABI). Shipped
+  since #1114, see "Shipping the Android Slang" below. `SLANG_BIONIC_DIR=<build-slang.sh out> packaging/c-api/package.sh linux-bionic-* ...`
+  still adds `lib/libslang-compiler.so` to a C API package and checks it like the library: ELF machine, `NEEDED`, no glibc versions (a
+  glibc Slang passed in that way fails). Without it the package stays the library alone.
 - Not yet run on a phone (#711): compile time on a phone's cores and real drivers' acceptance of the kernels are open. Under qemu one
   compile, including the global session (core module), takes ~8 s of emulated time.
+
+### Shipping the Android Slang (#1114)
+
+**CI.** `.github/workflows/android.yml`'s `slang` job runs `build-slang.sh` with NDK r28 (the runner image's r28 when it has one, else
+the script's r28c download) and caches the output with `actions/cache`, keyed by Slang version, NDK revision and the script's hash
+(uncached 30-60 min on the 4-core runner; afterwards seconds). It builds `slang-smoke` for both ABIs, packs the release archives and
+uploads them as artifact `c-api-linux-bionic-slang` (c-api.yml calls android.yml, so its `nuget` / `publish` / nightly jobs see them like
+the `c-api-<rid>` archives). The `container` jobs (arm64 on ubuntu-24.04-arm, x64 on ubuntu-24.04: Android's user space through
+termux-docker, no qemu) then dump the kernels of `AndroidProfileTests.KernelsLowerWithinTheClassLimits` (~2,200 SPIR-V kernels, compile-only
+profile devices, no GPU) and run `slang-compare.sh` on 120 of them (`SLANG_COMPARE_SAMPLE`, one container per kernel, ~2 s each): the
+runner's SlangShaderSharp library and the Android build must give the same bytes (annotation `android-check slang <rid>`). Locally (x64,
+podman): 20 of 2,227 dumps identical in 37 s.
+
+**Release assets** (release branches, with the other C API archives): `sharplight-c-<version>-linux-bionic-arm64-slang.tar.gz` and
+`-x64-slang.tar.gz` (`packaging/c-api/package-slang-android.sh`): `lib/libslang-compiler.so`, `BUILD-INFO.txt` (Slang tag and commit, NDK,
+API level), `README.md`, `licenses/` (Apache-2.0 WITH LLVM-exception, Slang's own `LICENSE-slang.txt`), `THIRD-PARTY-NOTICES.md`. Unpack
+`lib/` next to `libSharplight.Native.so` (`jniLibs/<abi>/`).
+
+**NuGet package `Sharplight.Native.KernelCompiler.Android`** (same feeds and versions as `Sharplight.Native`; packed by
+`packaging/c-api/pack-nuget.sh` from those archives, which checks that `runtimes/` holds exactly
+`runtimes/linux-bionic-arm64/native/libslang-compiler.so` and `runtimes/linux-bionic-x64/native/libslang-compiler.so`). NuGet unions native
+assets across packages, so for a `Sharplight.Native` consumer the file lands next to `libSharplight.Native.so`; `Sharplight.Native` itself
+stays the library alone in its bionic folders (the c-api.yml check). License expression `Apache-2.0 WITH LLVM-exception` (the files are
+Slang's).
+
+**.NET for Android apps** (managed route: Sharplight.Vulkan → Sharplight.Shaders → SlangShaderSharp). NuGet's RID graph takes
+`android-arm64` → `linux-bionic-arm64` → `linux-arm64`, and SlangShaderSharp has no bionic folder, so before #1114 an APK got its glibc
+`libslang-compiler.so` (~30 MB per ABI) that bionic's linker cannot load. `Sharplight.Shaders`' buildTransitive targets
+(`SharplightDropGlibcSlangOnAndroid`, after `ResolvePackageAssets`) drop every SlangShaderSharp native asset when `RuntimeIdentifier` starts
+with `android`; `-p:SharplightKeepGlibcSlangOnAndroid=true` keeps them. With `Sharplight.Native.KernelCompiler.Android` referenced, its bionic
+`libslang-compiler.so` is the APK's only Slang file and `KernelCompiler` loads it (the APK's native library folder is on the app's search
+path). The sample app's Vulkan variant checks both (`-p:SharplightSampleVulkan=true`, optionally
+`-p:SharplightKernelCompilerVersion=<version> -p:RestoreAdditionalProjectSources=<folder with the .nupkg>`): android.yml's `sample-vulkan`
+job packs the package from the `slang` job's archives, publishes the variant and checks the APK with `tools/android-check/apk-slang.sh`
+(exactly `lib/<abi>/libslang-compiler.so` per ABI, bionic ELF, no glibc symbol versions); the emulator job runs that APK's self-test with
+`SAMPLE_EXPECT_KERNEL_COMPILER=1`: the `selftest kernel-compiler` line must report `slang=loaded` (x86_64 bionic Slang) and the Vulkan
+provider must not report the compiler missing.
 
 What happens without the compiler (`KernelCompiler` in Sharplight.Shaders: probed once by the same resolution as the compiler's own imports,
 the C API's "next to this library" included):

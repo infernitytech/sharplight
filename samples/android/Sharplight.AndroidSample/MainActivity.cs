@@ -190,6 +190,7 @@ public sealed class MainActivity : Activity
         {
             Log.Info(LogTag, string.Create(CultureInfo.InvariantCulture,
                 $"selftest device isa={DeviceReport.Get(device, "isa")} performance_cores={DeviceReport.Get(device, "performance_cores")} threads={DeviceReport.Get(device, "threads")} android={OperatingSystem.IsAndroid()}"));
+            Log.Info(LogTag, "selftest kernel-compiler " + KernelCompilerReport.Describe());
             pad.DrawSample();
             var (digit, probability, time) = await ClassifyAsync();
             Log.Info(LogTag, string.Create(CultureInfo.InvariantCulture, $"selftest onnx digit={digit} p={probability:F4} ms={time.TotalMilliseconds:F1}"));

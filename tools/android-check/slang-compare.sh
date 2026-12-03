@@ -8,8 +8,10 @@
 # for arm64 on an x86-64 host, or nothing for an x86_64 program linked with --dynamic-linker=<termux rootfs>/system/bin/linker64 (and
 # LD_LIBRARY_PATH=<rootfs>/system/lib64, e.g. `env LD_LIBRARY_PATH=...` as RUNNER). Only SPIR-V dumps count (the .spv next to the
 # .slang); the include files come from src/Sharplight.Shaders/Kernels.
+# SLANG_COMPARE_SAMPLE=N compares N dumps spread evenly over the sorted list instead of all (CI: one bionic run per kernel in a container,
+# .github/workflows/android.yml).
 set -euo pipefail
-[[ $# -ge 5 ]] || { sed -n '2,12p' "$0" >&2; exit 2; }
+[[ $# -ge 5 ]] || { sed -n '2,14p' "$0" >&2; exit 2; }
 dump="$1" host_smoke="$2" host_lib="$3" bionic_smoke="$4" bionic_lib="$5"
 shift 5
 kernels="$(cd "$(dirname "$0")/../../src/Sharplight.Shaders/Kernels" && pwd)"
@@ -48,8 +50,18 @@ compare() {
 }
 
 runner=("$@")
+sources=()
 for source in "$dump"/*.slang; do
-    [[ -f "${source%.slang}.spv" ]] || continue
+    if [[ -f "${source%.slang}.spv" ]]; then sources+=("$source"); fi
+done
+sample=${SLANG_COMPARE_SAMPLE:-0}
+if (( sample > 0 && ${#sources[@]} > sample )); then
+    picked=()
+    for ((i = 0; i < sample; i++)); do picked+=("${sources[i * ${#sources[@]} / sample]}"); done
+    echo "slang-compare: $sample of ${#sources[@]} SPIR-V dumps"
+    sources=("${picked[@]}")
+fi
+for source in "${sources[@]}"; do
     status=0
     compare "$source" || status=$?
     case $status in

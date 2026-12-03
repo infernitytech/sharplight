@@ -12,4 +12,19 @@
       <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)" Condition="'%(Filename)' == 'libslang-glslang' Or '%(Filename)' == 'slang-glslang'" />
     </ItemGroup>
   </Target>
+  <!--
+    .NET for Android apps (#1114): NuGet's RID graph takes android-<arch> to linux-bionic-<arch> and then to linux-<arch>, so SlangShaderSharp
+    (whose runtimes/ has no bionic folder) hands an android-* build its glibc libslang-*.so (~40 MB per ABI). Bionic's linker cannot load
+    them; in an APK they are dead weight. They are dropped for android-* RIDs, so the probe reports the kernel compiler unavailable
+    (precompiled kernels only, docs/android.md "Vulkan kernels on the device"). The opt-in package Sharplight.Native.KernelCompiler.Android
+    brings Slang built for Android (runtimes/linux-bionic-<arch>/native/libslang-compiler.so), which is the only libslang-compiler.so left.
+    SharplightKeepGlibcSlangOnAndroid=true keeps them (nothing on Android can use them; for comparisons only).
+  -->
+  <Target Name="SharplightDropGlibcSlangOnAndroid" AfterTargets="ResolvePackageAssets"
+          Condition="$([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('android')) And '$(SharplightKeepGlibcSlangOnAndroid)' != 'true'">
+    <ItemGroup>
+      <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="'%(RuntimeTargetsCopyLocalItems.NuGetPackageId)' == 'SlangShaderSharp'" />
+      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)" Condition="'%(NativeCopyLocalItems.NuGetPackageId)' == 'SlangShaderSharp'" />
+    </ItemGroup>
+  </Target>
 </Project>
