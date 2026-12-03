@@ -12,8 +12,8 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 
 Slang for Android, opt-in (#1114, docs/android.md "Shipping the Android Slang"): CI builds Slang for bionic (android.yml `slang` job, cached)
   and checks its SPIR-V against the desktop's in Android's user space; it ships as release assets `sharplight-c-<version>-linux-bionic-<arch>-slang.tar.gz`
-  and the NuGet package `Sharplight.Native.KernelCompiler.Android`, so the Vulkan provider can compile kernels on the device. .NET for Android
-  builds (`android-*` RIDs) no longer copy SlangShaderSharp's glibc `libslang-*.so` into the APK (~30 MB per ABI that could not load).
+  and the NuGet package `Sharplight.Native.KernelCompiler.Android`, so the Vulkan provider can compile kernels on the device. Sharplight.Shaders
+  drops SlangShaderSharp's glibc `libslang-*.so` from `android-*` builds (the .NET 11 Android SDK already keeps them out of the APK).
 
 Feature toggles parse alike everywhere (#1121, #1091 follow-up): the remaining on / off switches accept `1|true|on|yes` / `0|false|off|no`
   (`FeatureToggles.ReadBool`, each switch keeps its default), and numeric switches (e.g. `SHARPLIGHT_COMPILE_IDLE_MS`, `SHARPLIGHT_MMVQ_*_MAX_ROWS`,

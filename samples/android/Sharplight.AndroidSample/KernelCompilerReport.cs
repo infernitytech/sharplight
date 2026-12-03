@@ -1,5 +1,7 @@
+#if SHARPLIGHT_SAMPLE_VULKAN
 using System.Runtime.InteropServices;
 
+#endif
 namespace Sharplight.AndroidSample;
 
 /// <summary>

@@ -39,7 +39,7 @@ for rid in "${rids[@]}"; do
         echo "package-slang: $rid/libslang-compiler.so needs libraries Android does not have: $(echo $bad)" >&2
         exit 1
     fi
-    if "$readelf" --dyn-syms -V "$lib" | grep -q 'GLIBC_'; then
+    if "$readelf" --dyn-syms -V "$lib" | grep -c GLIBC_ > /dev/null; then
         echo "package-slang: $rid/libslang-compiler.so references glibc symbol versions (a desktop build?)" >&2
         exit 1
     fi

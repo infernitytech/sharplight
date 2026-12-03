@@ -376,12 +376,14 @@ stays the library alone in its bionic folders (the c-api.yml check). License exp
 Slang's).
 
 **.NET for Android apps** (managed route: Sharplight.Vulkan → Sharplight.Shaders → SlangShaderSharp). NuGet's RID graph takes
-`android-arm64` → `linux-bionic-arm64` → `linux-arm64`, and SlangShaderSharp has no bionic folder, so before #1114 an APK got its glibc
-`libslang-compiler.so` (~30 MB per ABI) that bionic's linker cannot load. `Sharplight.Shaders`' buildTransitive targets
-(`SharplightDropGlibcSlangOnAndroid`, after `ResolvePackageAssets`) drop every SlangShaderSharp native asset when `RuntimeIdentifier` starts
-with `android`; `-p:SharplightKeepGlibcSlangOnAndroid=true` keeps them. With `Sharplight.Native.KernelCompiler.Android` referenced, its bionic
-`libslang-compiler.so` is the APK's only Slang file and `KernelCompiler` loads it (the APK's native library folder is on the app's search
-path). The sample app's Vulkan variant checks both (`-p:SharplightSampleVulkan=true`, optionally
+`android-arm64` → `linux-bionic-arm64` → `linux-arm64`, and SlangShaderSharp has no bionic folder, so the restore hands an `android-*` build
+its glibc `libslang-*.so` (~30 MB per ABI) that bionic's linker cannot load. The .NET 11 Android SDK (workload 37.2) already leaves native
+files from non-Android `runtimes/` folders out of the APK (`_ResolvedNativeLibraries` in `Microsoft.Android.Sdk.AssemblyResolution.targets`);
+checked on fedora-ws: the sample's Vulkan variant without the opt-in package is 33.5 MB with no `libslang*`, also with the target below
+turned off. `Sharplight.Shaders`' buildTransitive targets (`SharplightDropGlibcSlangOnAndroid`, after `ResolvePackageAssets`) drop every
+SlangShaderSharp native asset when `RuntimeIdentifier` starts with `android` anyway, so neither the copy-local / publish items nor conflict
+resolution see them whatever the workload does; `-p:SharplightKeepGlibcSlangOnAndroid=true` keeps them. With `Sharplight.Native.KernelCompiler.Android` referenced, its bionic
+`libslang-compiler.so` is the APK's only Slang file (60 MB APK: 26.5 + 29.9 MB uncompressed for the two ABIs) and `KernelCompiler` loads it. The sample app's Vulkan variant checks both (`-p:SharplightSampleVulkan=true`, optionally
 `-p:SharplightKernelCompilerVersion=<version> -p:RestoreAdditionalProjectSources=<folder with the .nupkg>`): android.yml's `sample-vulkan`
 job packs the package from the `slang` job's archives, publishes the variant and checks the APK with `tools/android-check/apk-slang.sh`
 (exactly `lib/<abi>/libslang-compiler.so` per ABI, bionic ELF, no glibc symbol versions); the emulator job runs that APK's self-test with

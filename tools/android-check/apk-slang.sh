@@ -34,7 +34,7 @@ for abi in $abis; do
         for n in $needed; do
             [[ "$n" =~ ^lib(c|m|dl|log)\.so$ ]] || { echo "apk-slang: lib/$abi/libslang-compiler.so needs $n (a glibc build?)" >&2; status=1; }
         done
-        if "$readelf" --dyn-syms -V "$lib" | grep -q 'GLIBC_'; then
+        if "$readelf" --dyn-syms -V "$lib" | grep -c GLIBC_ > /dev/null; then
             echo "apk-slang: lib/$abi/libslang-compiler.so references glibc symbol versions (SlangShaderSharp's linux build)" >&2
             status=1
         fi

@@ -14,11 +14,13 @@
   </Target>
   <!--
     .NET for Android apps (#1114): NuGet's RID graph takes android-<arch> to linux-bionic-<arch> and then to linux-<arch>, so SlangShaderSharp
-    (whose runtimes/ has no bionic folder) hands an android-* build its glibc libslang-*.so (~40 MB per ABI). Bionic's linker cannot load
-    them; in an APK they are dead weight. They are dropped for android-* RIDs, so the probe reports the kernel compiler unavailable
-    (precompiled kernels only, docs/android.md "Vulkan kernels on the device"). The opt-in package Sharplight.Native.KernelCompiler.Android
-    brings Slang built for Android (runtimes/linux-bionic-<arch>/native/libslang-compiler.so), which is the only libslang-compiler.so left.
-    SharplightKeepGlibcSlangOnAndroid=true keeps them (nothing on Android can use them; for comparisons only).
+    (whose runtimes/ has no bionic folder) hands an android-* build its glibc libslang-*.so, which bionic's linker cannot load. The .NET 11
+    Android SDK (37.2) already leaves native files from non-Android runtimes/ folders out of the APK (_ResolvedNativeLibraries in
+    Microsoft.Android.Sdk.AssemblyResolution.targets; earlier workloads packaged them, ~30 MB per ABI). This target drops them right after
+    ResolvePackageAssets, so neither the inner builds' copy-local / publish items nor conflict resolution see them, whatever the workload
+    does. The opt-in package Sharplight.Native.KernelCompiler.Android brings Slang built for Android
+    (runtimes/linux-bionic-<arch>/native/libslang-compiler.so), then the only libslang-compiler.so. SharplightKeepGlibcSlangOnAndroid=true
+    keeps them (for comparisons only).
   -->
   <Target Name="SharplightDropGlibcSlangOnAndroid" AfterTargets="ResolvePackageAssets"
           Condition="$([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('android')) And '$(SharplightKeepGlibcSlangOnAndroid)' != 'true'">
