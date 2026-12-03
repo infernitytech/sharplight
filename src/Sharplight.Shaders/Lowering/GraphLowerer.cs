@@ -156,7 +156,15 @@ internal sealed partial class GraphLowerer
     // ---- main --------------------------------------------------------------------------------
     private KernelProgram Run()
     {
-        var units = Schedule(FormUnits());
+        var formed = FormUnits();
+        var units = Schedule(formed);
+        if (!ReferenceEquals(units, formed) && PrefersGraphOrder(formed, units))
+        {
+            // Sorting by level would hold far more activations at once (#1273): keep graph order, with the levels Schedule set.
+            units = formed;
+            _graphOrder = true;
+        }
+
         PlanChannelsLastConcats(units);
         PlanConvConcatInputs(units);
         PlanScaledConvInputs(units);
@@ -165,7 +173,7 @@ internal sealed partial class GraphLowerer
         if (_permutedSliceInputs.Count > 0)
         {
             // Concatenations with permuted inputs computed in place copy only their other inputs: schedule them by those (#437).
-            units = Schedule(units, _permutedSliceInputs);
+            units = Schedule(units, _permutedSliceInputs, byLevel: !_graphOrder);
         }
 
         ComputeLiveness(units);
