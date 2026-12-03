@@ -10,6 +10,11 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+OpenAI Responses API (#1007, docs/api-overview.md "OpenAI Responses API"): `POST /v1/responses` over the chat engine, non-streaming and
+  streaming (`response.*` events), `input` as text or items (messages, reasoning, `function_call`, `function_call_output`), function tools,
+  `text.format`, `reasoning.effort`; stateless (`previous_response_id` refused). Studio's *Coding tools* now configures Codex CLI with
+  `wire_api = "responses"`, and the Server page lists the endpoint.
+
 macOS: Sharplight Studio and the CLI's `serve`, `run` and `segment-worker` start with `MallocSpaceEfficient=1` (#902, docs/macos.md "Freed
   memory and MallocSpaceEfficient"): `LSEnvironment` in the app bundle, otherwise the process relaunches itself with the variable. Memory freed
   by Metal kernel compilation goes back to macOS: a served model that compiled its kernels sits 400-500 MiB lower, loaded and unloaded.
