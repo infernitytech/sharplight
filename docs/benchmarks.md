@@ -37180,6 +37180,9 @@ decode steps, `--batch 2048`. The baseline is main's CLI at N = 512, 1 run. llam
 | 32,768 | | 2,909 | | 47.8 | 20.6 |
 | llama.cpp b11177, 512 | 2,971 ± 304 | | 49.1 | | |
 
+Vulkan, same script (`sharplight-vulkan`, `SHARPLIGHT_VK_DEVICES=0`, N = 512, 1 run per arm): prefill 2,194 → 2,379 tok/s, decode
+24.2 → 49.7 tok/s (GPU 39.1 → 18.7 ms per step).
+
 18.3 ms per step for 16.6 GB of weights is about 90 % of the 4090's memory bandwidth. A greedy chat answer is coherent. The RTX 5090 row of
 §364 (4.5 tok/s against llama.cpp b12948's 82.7) still has to be measured again on that card. Its profile had the same IQ4_XS `matvec_sk` launches.
 
