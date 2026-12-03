@@ -10,15 +10,11 @@ namespace Sharplight.Studio.ViewModels.Inspector;
 /// <param name="Type">Stored element type (quantization format).</param>
 /// <param name="Shape">Shape.</param>
 /// <param name="Elements">Number of elements.</param>
-/// <param name="Offset">Absolute file offset of the bytes.</param>
 /// <param name="Bytes">Stored size.</param>
-internal sealed record WeightRow(string Name, string Type, string Shape, long Elements, long Offset, long Bytes) : IFilterableRow
+internal sealed record WeightRow(string Name, string Type, string Shape, long Elements, long Bytes) : IFilterableRow
 {
     /// <summary>The size for display.</summary>
     public string Size => ByteFormat.Format(Bytes);
-
-    /// <summary>The offset for display.</summary>
-    public string OffsetText => ByteFormat.Number(Offset);
 
     /// <summary>Stored bits per element, e.g. <c>4.50</c>.</summary>
     public double BitsPerElement => Elements > 0 ? 8.0 * Bytes / Elements : 0;
@@ -28,7 +24,7 @@ internal sealed record WeightRow(string Name, string Type, string Shape, long El
 
     /// <summary>The row of an index entry.</summary>
     public static WeightRow From(PackageWeightInfo weight) =>
-        new(weight.Name, weight.Type.Name, weight.Shape.ToString(), weight.Shape.IsStatic ? weight.Shape.Elements() : 0, weight.Offset, weight.ByteSize);
+        new(weight.Name, weight.Type.Name, weight.Shape.ToString(), weight.Shape.IsStatic ? weight.Shape.Elements() : 0, weight.ByteSize);
 
     /// <inheritdoc/>
     public bool Matches(string[] terms) => TextFilter.Matches(terms, Name, Type, Shape);
