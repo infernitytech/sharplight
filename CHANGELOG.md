@@ -10,6 +10,11 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+MiniCPM-o 4.5 speaks its own answers (#1058, docs/api-overview.md "Spoken chat answers"): with `tts/*.gguf` and `token2wav-gguf/` beside the text
+  GGUF, `/v1/chat/completions` with `modalities: ["text", "audio"]` and no `audio.model` speaks in the model's own voice, from the answer tokens' hidden
+  states (TTS → S3 tokens → streamed token2wav chunks). New API: `IChatSpeechOutput`, `ChatSpokenAnswer`, `ChatRequest.Speech`,
+  `ModelServiceOptions.SpeechOutput`, `IModelImporter.FindPairedModels`, `AuxiliaryRoles.SpeechGenerator` / `SpeechDecoder`.
+
 Qwen2.5-Omni talker (#1028, docs/model-support.md section 45.4): a release folder's `talker.*` opens from the path `<folder>/talker`
   (`Qwen25OmniTalkerImporter`, format `qwen25-omni-talker`) as `qwen25_omni_talker`; `Qwen25OmniTalker` turns the thinker's hidden states and input
   embeddings into the codec codes token2wav (#870) decodes (teacher-forced and greedy codes equal to transformers). `TorchCheckpointFile` also returns

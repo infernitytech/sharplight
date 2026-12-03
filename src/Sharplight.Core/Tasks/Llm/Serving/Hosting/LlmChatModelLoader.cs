@@ -38,7 +38,7 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
             var devs = load.Devices;
             double sum = devs.Sum(d => d.Weight ?? 1);
             var reqs = devs.Select(d => new MemoryRequirement(new DeviceMemoryDomain(d.Device), (long)(fp.Total * ((d.Weight ?? 1) / sum)))).ToList();
-            return new Prepared(this, model, fp, headBytes, visionBytes, media, reqs, lanes);
+            return new Prepared(this, model, fp, headBytes, visionBytes, media, reqs, lanes, cancellationToken);
         }
         catch
         {
@@ -88,7 +88,7 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
     }
 
     private sealed class Prepared(LlmChatModelLoader owner, LlmModel model, ModelFootprint fp, long headBytes, long visionBytes, bool media,
-        IReadOnlyList<MemoryRequirement> reqs, int lanes) : IPreparedModel
+        IReadOnlyList<MemoryRequirement> reqs, int lanes, CancellationToken lifetime) : IPreparedModel
     {
         private bool _consumed;
         public IReadOnlyList<MemoryRequirement> Requirements => reqs;
@@ -168,11 +168,13 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
             {
                 var serviceOptions = owner._chat.Service.Copy();
                 serviceOptions.ModelName = owner.ModelName;
+                var speech = serviceOptions.SpeechOutput is null ? owner.CreateSpeechOutput(lifetime) : null;
+                serviceOptions.SpeechOutput ??= speech;
                 var service = new ModelService(engine, serviceOptions);
                 _consumed = true;   // the instance owns the model now
                 long head = speculator?.DeviceMemoryBytes ?? 0;
                 return new ChatModelInstance(model, engine, service,
-                    decoders.Sum(d => d.DeviceMemoryBytes) + head + (engine.Images?.DeviceMemoryBytes ?? 0) + (engine.Audio?.DeviceMemoryBytes ?? 0));
+                    decoders.Sum(d => d.DeviceMemoryBytes) + head + (engine.Images?.DeviceMemoryBytes ?? 0) + (engine.Audio?.DeviceMemoryBytes ?? 0)) { Speech = speech };
             }
             catch
             {
@@ -228,6 +230,41 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
             }
         }
     }
+
+    /// <summary>
+    /// The model's own voice when its speech models lie beside it (<see cref="ModelImporterCatalog.FindPairedModels"/>: MiniCPM-o 4.5's TTS GGUF and token2wav set,
+    /// #1058), or null. They load on the first spoken answer, on the chat model's first device, and are not part of its footprint.
+    /// </summary>
+    private Architectures.MiniCpmoChatSpeech? CreateSpeechOutput(CancellationToken lifetime)
+    {
+        var paired = loader.Importers.FindPairedModels(path);
+        if (!paired.TryGetValue(Vision.AuxiliaryRoles.SpeechGenerator, out var generator) || !paired.TryGetValue(Vision.AuxiliaryRoles.SpeechDecoder, out var decoder))
+        {
+            return null;
+        }
+
+        load.Log?.Invoke($"Speech output: {generator} and {decoder} (loaded on the first spoken answer).");
+        return new Architectures.MiniCpmoChatSpeech(token =>
+        {
+            var tts = Tasks.TaskModel.Load(loader, generator, PairedLoadOptions(), token);
+            try
+            {
+                return (tts, Tasks.TaskModel.Load(loader, decoder, PairedLoadOptions(), token));
+            }
+            catch
+            {
+                tts.Dispose();
+                throw;
+            }
+        }, lifetime);
+    }
+
+    private Tasks.TaskLoadOptions PairedLoadOptions() => new()
+    {
+        Devices = load.Devices.Count > 0 ? [load.Devices[0]] : [],
+        Artifacts = load.Artifacts,
+        Log = load.Log,
+    };
 
     private DeviceSlot? Fallback => load.Fallback;
     private LlmLoadOptions Load => load;
