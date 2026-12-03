@@ -128,6 +128,27 @@ script and files the drafts with `create_issue`.
   sm_89-only failure such as #1230 must not flip between "new" and "fixed" as the issue moves between machines). A host's first run is
   its baseline: its failures go into the report and are not filed. A host that last ran several nights ago bisects over all the
   merges since then.
+- **fedora-ws, `cuda`, RTX 4090 (24 GB, sm_89)**, first run (the baseline, #1239): main 695f0c10e on 2026-12-03, 224 min wall
+  clock (222 min of it in the suites, the build of the 13 test projects about 2), from an agent session holding GPU 1 (`CUDA_VISIBLE_DEVICES=1`,
+  `SHARPLIGHT_VK_DEVICES=1`, `SHARPLIGHT_SCRATCH` on disk, `--workdir ~/scratch/nightly/cuda`). Baseline: `nightly/state/cuda-fedora-ws.json`,
+  run folder `nightly/cuda-2026-12-03.tar.gz`.
+
+  | suite | min | suite | min | suite | min |
+  |---|---|---|---|---|---|
+  | Families | 50.6 | Speech | 16.4 | Onnx import | 7.1 |
+  | Vulkan (provider cuda) | 44.2 | Embeddings | 9.0 | TimeSeries | 4.8 |
+  | ImageGeneration | 43.9 | Cuda | 8.8 | TextToSpeech | 3.8 |
+  | Vision | 29.6 | Serving | 3.0 | HuggingFace import, AudioModels | ≤ 0.8 each |
+
+  - 10,227 cases, 33 failed (16 tests in report.md, which counts a theory once): 30 of them are one cause, #1289 (GPU memory
+    accumulates over a suite: late in Embeddings, Speech and Vision every GPU case fails with "Model does not fit ... no room" or a
+    cuMemAlloc OOM with the test process holding 23.2 of 24 GB; each passes on its own). Plus #1290 (AQLM codebook product not row
+    invariant on CUDA at T=2) and #1190 (Vulkan.Tests `FewRowSiblingProjections(q8_0)`, already open; the suite runs its provider-neutral
+    cases on CUDA).
+  - Notable skips: most model cases whose assets aren't in `~/models` (#1130): AudioModels 140 of 145, TextToSpeech 327 of 359,
+    ImageGeneration 605 of 766 (tiny LoRA / FLUX / SD references), Import.HuggingFace 281. Cuda.Tests: 12 sm_89 skips (no hand-written
+    FP8 / FP4 GEMM with tensor copies below sm_90 / sm_120) and 3 for cuBLASLt not installed (`Sharplight.Cuda.Blas`). Vulkan.Tests: 97
+    benchmarks (`SHARPLIGHT_BENCH`), 62 Vulkan-internal cases (provider is cuda). Families: 19 large models (`SHARPLIGHT_TEST_LARGE`).
 - The `cpu` class stays on fedora-ws's systemd timer: it needs no GPU. Its drafts still wait for an agent to file them, because
   `SHARPLIGHT_NIGHTLY_FILE_ISSUE` is unset. Folding it into the daily issues (requires empty) is possible if that turns out simpler.
 
