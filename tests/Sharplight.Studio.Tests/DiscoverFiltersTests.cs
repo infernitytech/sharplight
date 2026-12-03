@@ -12,8 +12,21 @@ public sealed class DiscoverFiltersTests
 {
     private static HubModelSummary Model(string id, string? pipeline = "text-generation", long? parameters = null, bool gated = false, string? license = null,
         ModelFormat[]? formats = null, string[]? variants = null, string? method = null, string? library = null)
-        => new(id, 1000, 10, gated, library, pipeline, parameters, formats ?? [ModelFormat.Gguf], variants ?? ["Q4_K_M"], GgufArchitecture: "qwen3",
-            QuantizationMethod: method, License: license);
+        => new HubModelSummary
+        {
+            Id = id,
+            Downloads = 1000,
+            Likes = 10,
+            Gated = gated,
+            Library = library,
+            Pipeline = pipeline,
+            Parameters = parameters,
+            Formats = formats ?? [ModelFormat.Gguf],
+            Variants = variants ?? ["Q4_K_M"],
+            GgufArchitecture = "qwen3",
+            QuantizationMethod = method,
+            License = license,
+        };
 
     private static HubSearchViewModel CreateSearch(TestServices services)
         => new(services.Services, new DownloadsViewModel(services.Services), () => new HashSet<string>());
@@ -232,7 +245,7 @@ public sealed class DiscoverFiltersTests
         using var services = new TestServices();
         services.Hub.Results.AddRange(
         [
-            new HubModelSummary("black-forest-labs/FLUX.1-schnell", 5000, 900, false, "diffusers", "robotics", null, [ModelFormat.Diffusers], []),
+            new HubModelSummary { Id = "black-forest-labs/FLUX.1-schnell", Downloads = 5000, Likes = 900, Library = "diffusers", Pipeline = "robotics", Formats = [ModelFormat.Diffusers] },
             Model("a/qwen-chat"),
         ]);
         var search = CreateSearch(services);
@@ -257,9 +270,9 @@ public sealed class DiscoverFiltersTests
     public async Task DiffusersRepository_IsShownAsOneModelWithItsComponents_AndCannotBeDownloaded()
     {
         using var services = new TestServices();
-        var summary = new HubModelSummary("o/tiny-sd", 10, 1, false, "diffusers", "robotics", null, [ModelFormat.Diffusers], []);
+        var summary = new HubModelSummary { Id = "o/tiny-sd", Downloads = 10, Likes = 1, Library = "diffusers", Pipeline = "robotics", Formats = [ModelFormat.Diffusers] };
         services.Hub.Results.Add(summary);
-        services.Hub.Details = repository => new RepositoryDetails(new HubRepository(repository, "main", "abc", false, [], null), null, [], ModelFormat.Diffusers,
+        services.Hub.Details = repository => new RepositoryDetails(new HubRepository { Id = repository, Revision = "main", Commit = "abc", Files = [] }, null, [], ModelFormat.Diffusers,
             [new HubComponent("unet", 3_400_000_000, 1), new HubComponent("text_encoder", 490_000_000, 1), new HubComponent("vae", 330_000_000, 1)]);
         var search = CreateSearch(services);
         search.Filters.SelectedTask = search.Filters.Tasks.Single(option => option.Value == ModelTask.Robotics);
@@ -281,10 +294,10 @@ public sealed class DiscoverFiltersTests
     public async Task SupportedDiffusersRepository_ShowsItsPartsAndVariants_AndCanBeDownloaded()
     {
         using var services = new TestServices();
-        var summary = new HubModelSummary("o/tiny-sd", 10, 1, false, "diffusers", "text-to-image", null, [ModelFormat.Diffusers], []);
+        var summary = new HubModelSummary { Id = "o/tiny-sd", Downloads = 10, Likes = 1, Library = "diffusers", Pipeline = "text-to-image", Formats = [ModelFormat.Diffusers] };
         services.Hub.Results.Add(summary);
         var components = new[] { new HubComponent("unet", 3_400_000_000, 1), new HubComponent("vae", 330_000_000, 1) };
-        services.Hub.Details = repository => new RepositoryDetails(new HubRepository(repository, "main", "abc", false, [], null), ModelFormat.Diffusers,
+        services.Hub.Details = repository => new RepositoryDetails(new HubRepository { Id = repository, Revision = "main", Commit = "abc", Files = [] }, ModelFormat.Diffusers,
             [new VariantInfo("fp16", 2_000_000_000, 12, false, true), new VariantInfo("full", 4_000_000_000, 12, false, false)], ModelFormat.Diffusers, components);
         var search = CreateSearch(services);
         search.Filters.SelectedTask = search.Filters.Tasks.Single(option => option.Value == ModelTask.ImageGeneration);
@@ -305,9 +318,9 @@ public sealed class DiscoverFiltersTests
     public async Task UnsupportedDiffusersPipeline_ShowsTheImportersReason_AndCannotBeDownloaded()
     {
         using var services = new TestServices();
-        var summary = new HubModelSummary("o/sd3", 10, 1, false, "diffusers", "text-to-image", null, [ModelFormat.Diffusers], []);
+        var summary = new HubModelSummary { Id = "o/sd3", Downloads = 10, Likes = 1, Library = "diffusers", Pipeline = "text-to-image", Formats = [ModelFormat.Diffusers] };
         services.Hub.Results.Add(summary);
-        services.Hub.Details = repository => new RepositoryDetails(new HubRepository(repository, "main", "abc", false, [], null), null, [], ModelFormat.Diffusers,
+        services.Hub.Details = repository => new RepositoryDetails(new HubRepository { Id = repository, Revision = "main", Commit = "abc", Files = [] }, null, [], ModelFormat.Diffusers,
             [new HubComponent("transformer", 4_000_000_000, 1)], "Not supported yet: Stable Diffusion 3.");
         var search = CreateSearch(services);
         search.Filters.SelectedTask = search.Filters.Tasks.Single(option => option.Value == ModelTask.ImageGeneration);
@@ -344,7 +357,7 @@ public sealed class DiscoverFiltersTests
     [Fact]
     public void KindVerdict_NamesTheKind_AndLeavesLanguageModelsToTheArchitectureCheck()
     {
-        var image = CompatibilityChecker.FromSummary(new HubModelSummary("a/sd", 1, 1, false, "diffusers", "robotics", null, [ModelFormat.Diffusers], []));
+        var image = CompatibilityChecker.FromSummary(new HubModelSummary { Id = "a/sd", Downloads = 1, Likes = 1, Library = "diffusers", Pipeline = "robotics", Formats = [ModelFormat.Diffusers] });
         Assert.Equal(CompatibilityState.UnsupportedKind, image.State);
         Assert.Equal("Not yet supported: Robotics", image.Text);
         Assert.True(image.IsUnsupported);

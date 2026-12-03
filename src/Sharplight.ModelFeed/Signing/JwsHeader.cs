@@ -1,7 +1,7 @@
 namespace Sharplight.ModelFeed.Signing;
 
 /// <summary>Protected header of a detached JWS signature.</summary>
-public sealed record JwsHeader
+internal sealed record JwsHeader
 {
     /// <summary>Algorithm (<c>ES384</c>).</summary>
     public required string Alg { get; init; }

@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Sharplight.ModelFeed.Client;
 
 namespace Sharplight.ModelFeed.Publishing;
@@ -12,10 +13,10 @@ public static class FeedMirror
     /// <param name="client">The source feed (verified with its trust).</param>
     /// <param name="folder">Target folder.</param>
     /// <param name="filter">Selects package ids to include package files for (all when <see langword="null"/>); listings stay complete so signatures stay valid.</param>
-    /// <param name="log">Receives progress lines, or <see langword="null"/>.</param>
+    /// <param name="logger">Receives one line per package file copied, or <see langword="null"/>.</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>The number of package files copied.</returns>
-    public static async Task<int> CopyAsync(FeedClient client, string folder, Func<string, bool>? filter = null, Action<string>? log = null, CancellationToken cancellationToken = default)
+    public static async Task<int> CopyAsync(FeedClient client, string folder, Func<string, bool>? filter = null, ILogger? logger = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(client);
         ArgumentException.ThrowIfNullOrWhiteSpace(folder);
@@ -48,7 +49,7 @@ public static class FeedMirror
                 {
                     var file = manifest.Manifest.PrimaryFile!;
                     var target = Path.Combine(folder, FeedLayout.VersionFile(summary.Id, entry.Version, file.Name));
-                    log?.Invoke($"{summary.Id} {entry.Version}: {file.Size} bytes");
+                    logger?.LogInformation("Mirroring {Package} {Version}: {Bytes} bytes", summary.Id, entry.Version, file.Size);
                     await downloader.DownloadAsync(manifest.Manifest, [transport], target, null, cancellationToken).ConfigureAwait(false);
                     copied++;
                 }

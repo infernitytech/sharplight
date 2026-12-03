@@ -37,7 +37,7 @@ public sealed class CatalogInstallTests : IDisposable
         var entry = await EntryAsync();
         var plan = CatalogInstallPlan.For(entry, entry.Variants[0]);
 
-        var result = await CreatePuller().InstallAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
+        var result = await CreatePuller().PullAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
 
         var manifest = result.Manifest;
         Assert.Equal("model/q8-0-gguf", manifest.Catalog);
@@ -61,10 +61,10 @@ public sealed class CatalogInstallTests : IDisposable
         var entry = await EntryAsync();
         var plan = CatalogInstallPlan.For(entry, entry.Variants[0]);
         var puller = CreatePuller();
-        await puller.InstallAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
+        await puller.PullAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
         _hub.Requests.Clear();
 
-        var again = await puller.InstallAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
+        var again = await puller.PullAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(again.UpToDate);
         Assert.Empty(_hub.Requests);
@@ -78,7 +78,7 @@ public sealed class CatalogInstallTests : IDisposable
         var variant = entry.Variants[0] with { Files = [entry.Variants[0].Files[0] with { Sha256 = CatalogSamples.Sha }] };
         entry = entry with { Variants = [variant] };
 
-        await Assert.ThrowsAsync<HubException>(() => CreatePuller().InstallAsync(CatalogInstallPlan.For(entry, variant), cancellationToken: TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<HubException>(() => CreatePuller().PullAsync(CatalogInstallPlan.For(entry, variant), cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.Empty(_store.List());
         Assert.Empty(_conversions);
@@ -89,7 +89,7 @@ public sealed class CatalogInstallTests : IDisposable
     {
         var entry = await EntryAsync() with { Gated = true };
 
-        var error = await Assert.ThrowsAsync<HubException>(() => CreatePuller().InstallAsync(CatalogInstallPlan.For(entry, entry.Variants[0]), cancellationToken: TestContext.Current.CancellationToken));
+        var error = await Assert.ThrowsAsync<HubException>(() => CreatePuller().PullAsync(CatalogInstallPlan.For(entry, entry.Variants[0]), cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.Contains("Accept its terms", error.Message, StringComparison.Ordinal);
     }
@@ -100,7 +100,7 @@ public sealed class CatalogInstallTests : IDisposable
         var entry = await EntryAsync();
         entry = entry with { Companions = [entry.Companions[0] with { Role = "text-encoder", AdditionalRoles = ["vae"] }] };
 
-        var result = await CreatePuller().InstallAsync(CatalogInstallPlan.For(entry, entry.Variants[0]), cancellationToken: TestContext.Current.CancellationToken);
+        var result = await CreatePuller().PullAsync(CatalogInstallPlan.For(entry, entry.Variants[0]), cancellationToken: TestContext.Current.CancellationToken);
 
         var (_, auxiliary) = Assert.Single(_conversions);
         Assert.Equal(["text-encoder", "vae"], auxiliary.Select(pair => pair.Key));
@@ -149,7 +149,7 @@ public sealed class CatalogInstallTests : IDisposable
             },
         };
 
-        var result = await puller.InstallAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
+        var result = await puller.PullAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(ModelFormat.PyTorch, result.Manifest.Format);
         Assert.Empty(roles!);
@@ -198,7 +198,7 @@ public sealed class CatalogInstallTests : IDisposable
             },
         };
 
-        var result = await puller.InstallAsync(CatalogInstallPlan.For(entry, entry.Variants[0]), cancellationToken: TestContext.Current.CancellationToken);
+        var result = await puller.PullAsync(CatalogInstallPlan.For(entry, entry.Variants[0]), cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Empty(roles!);
         Assert.Equal("gliner_small-v2.1", Path.GetFileName(primary));

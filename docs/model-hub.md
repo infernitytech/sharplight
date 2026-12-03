@@ -14,6 +14,12 @@ safetensors/ONNX files of a checkpoint) and hands the downloaded files to `Model
 formats and architectures registered with the host's container (`services.AddSharplight()`, or `services.AddGgufImporter()`,
 `.AddHuggingFaceImporter()`, `.AddOnnxImporter()` and `.AddSharplightArchitectures()`); `ModelPuller` takes the `ModelConverter` service.
 
+In a container, `services.AddSharplightHub(options => ...)` registers `HubClientOptions` (`HF_TOKEN` / `HF_ENDPOINT`, then your changes),
+`HubClient`, `FileDownloader` (on one `HttpClient` that the container owns), `ModelStore` (resolved like the tools do; register your
+own `ModelStore` first to choose the directory) and `ModelPuller`. Progress and stage messages of a pull go to
+`PullOptions.Logger` (`Microsoft.Extensions.Logging.ILogger`, `Information` level); `FileDownloader.DownloadAsync` and
+`ModelStoreTransfer.Transfer` take an `ILogger` too. `ModelPuller.PullAsync` pulls a `ModelReference` or installs a `CatalogInstallPlan`.
+
 The command-line side is shared too: `samples/Sharplight.Samples.Hub` holds the `pull`, `search`, `list`, `show`, `rm` and `store`
 commands, the `--models-dir` and pull options, the console progress display and `ModelResolver`, which turns a model
 argument (a file, a stored name or a Hugging Face name, pulled when missing) into a package path. `HubCommands.AddTo` adds
@@ -111,9 +117,9 @@ sharplight store migrate [--copy]   # move the models of the previous store into
 sharplight storage use portable     # move everything (settings, models, caches) to another location, see storage.md
 ```
 
-Earlier versions stored models in a `data` folder next to the executable, or in the per-user folder, which is now the system
-store. The store in effect may have no models while another candidate has some. Candidates are the system store, the portable
-store of the package, and `data` or `models` next to the package. If nothing chose the store explicitly, the tools then print a
+The store in effect may have no models while another candidate has some. Candidates are the system store and the portable
+store of the package (`data/models` next to it). Models in the `data` or `models` folders that earlier versions kept next to
+the executable are no longer looked for; move them into the store by hand. If nothing chose the store explicitly, the tools then print a
 one-line hint, and Studio offers once to keep using that store or to move or copy the models (`ModelStore.FindPreviousStore`,
 `ModelStoreTransfer`). Everything that writes models follows the store root: pulls write their partial downloads
 (`source/*.partial`), the pending package and the manifest inside the model's directory; Studio converts local models into

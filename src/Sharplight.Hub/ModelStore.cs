@@ -24,8 +24,7 @@ public sealed partial class ModelStore
     internal const string PendingPackageFileName = "model.slm.pending";
     internal const string LockFileName = ".pull.lock";
     internal const string CommitFileName = ".commit";
-    private const string LegacyDirectoryName = "models";
-    private const string LegacyApplicationDirectoryName = "data";
+    private const string PortableModelsDirectoryName = "models";
     private const string DefaultTagDirectory = "default";
     private const string TemporarySuffix = ".tmp";
     private const char TagSeparator = ':';
@@ -57,9 +56,8 @@ public sealed partial class ModelStore
     public static string SystemRoot => StorageLayout.Create(StorageMode.System, null, StorageEnvironment.Process).ModelsDirectory;
 
     /// <summary>
-    /// A store that still holds models while the store in effect (<paramref name="resolution"/>) has none: the system store, the
-    /// portable store of this package, or where earlier versions kept them (the <c>data</c> or <c>models</c> folder next to the
-    /// package). Used to offer moving them over.
+    /// A store that still holds models while the store in effect (<paramref name="resolution"/>) has none: the system store or the
+    /// portable store of this package. Used to offer moving them over.
     /// </summary>
     /// <param name="resolution">The store in effect.</param>
     /// <param name="layout">The storage layout in effect.</param>
@@ -75,9 +73,7 @@ public sealed partial class ModelStore
     internal static IReadOnlyList<string> PreviousStoreCandidates(StorageLayout layout, string systemRoot) =>
     [
         systemRoot,
-        Path.Combine(layout.PortableRoot, LegacyDirectoryName),
-        Path.Combine(layout.PackageDirectory, LegacyApplicationDirectoryName),
-        Path.Combine(layout.PackageDirectory, LegacyDirectoryName),
+        Path.Combine(layout.PortableRoot, PortableModelsDirectoryName),
     ];
 
     internal static ModelStoreResolution Resolve(string? commandLine, string? fromEnvironment, ModelStoreSettings? settings, StorageLayout layout,
@@ -222,7 +218,7 @@ public sealed partial class ModelStore
             var manifest = JsonSerializer.Deserialize(File.ReadAllText(path), StoreJsonContext.Default.ModelManifest);
             if (manifest is not null)
             {
-                manifest.Directory = directory;
+                manifest.AssignDirectory(directory);
             }
 
             return manifest;

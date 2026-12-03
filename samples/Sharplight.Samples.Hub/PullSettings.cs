@@ -19,7 +19,7 @@ public sealed record PullSettings(bool AllowPull, string Revision, bool KeepSour
             KeepSource = KeepSource,
             Force = Force,
             Precompile = Precompile(printer.Log),
-            Log = printer.Log,
+            Logger = new LineLogger(printer.Log),
             Progress = printer,
         };
     }

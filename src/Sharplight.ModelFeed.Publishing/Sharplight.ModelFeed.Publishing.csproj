@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Model feed publishing for Sharplight: signing keys, the feed publisher (publish, promote, yank, reindex), mirroring a feed into a folder, verifying a whole feed and hashing package files. For feed operators and tools; applications that read feeds need only Sharplight.ModelFeed.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Sharplight.ModelFeed/Sharplight.ModelFeed.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Sharplight.ModelFeed.Tests" />
+  </ItemGroup>
+</Project>

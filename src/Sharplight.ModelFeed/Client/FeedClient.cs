@@ -44,13 +44,13 @@ public sealed class FeedClient
     }
 
     /// <summary>The feed's transport.</summary>
-    public IFeedTransport Transport => _transport;
+    internal IFeedTransport Transport => _transport;
 
     /// <summary>The channel read, or <see langword="null"/>.</summary>
     public string? Channel => _options.Channel;
 
     /// <summary>The key under which the accepted sequence is remembered: the location, plus <c>#channel</c> for a channel.</summary>
-    public string StateKey => _options.Channel is null ? _transport.Location : $"{_transport.Location}#{_options.Channel}";
+    internal string StateKey => _options.Channel is null ? _transport.Location : $"{_transport.Location}#{_options.Channel}";
 
     /// <summary>Reads and verifies the index and every catalog page, and records the accepted sequence.</summary>
     /// <param name="cancellationToken">Cancellation.</param>

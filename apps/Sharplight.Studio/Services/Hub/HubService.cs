@@ -237,7 +237,7 @@ internal sealed class HubService : IHubService, IDisposable
         {
             KeepSource = settings.KeepSourceFiles,
             Precompile = settings.PrecompileAfterDownload ? CreatePrecompileTarget(tracker) : null,
-            Log = tracker.Log,
+            Logger = new PullLogger(tracker),
             Progress = tracker,
         };
         return (puller, tracker, options);
@@ -248,7 +248,7 @@ internal sealed class HubService : IHubService, IDisposable
     {
         var (puller, tracker, options) = CreatePuller(progress);
         tracker.Report(PullPhase.Resolving, $"Installing {plan.Entry.Name} ({plan.Variant.Label})");
-        var result = await puller.InstallAsync(plan, options, cancellationToken).ConfigureAwait(false);
+        var result = await puller.PullAsync(plan, options, cancellationToken).ConfigureAwait(false);
         tracker.Report(PullPhase.Completed, result.UpToDate ? $"{plan.Entry.Name} is installed" : $"Stored {result.Manifest.ShortName}");
         return result.Manifest;
     }

@@ -6,6 +6,9 @@
     <ProjectReference Include="../Sharplight.Core/Sharplight.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="Sharplight.Hub.Tests" />
   </ItemGroup>
 </Project>

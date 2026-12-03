@@ -125,6 +125,9 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
   `ChatOptions.AdditionalProperties["enable_thinking"]`: thinking comes from `ChatOptions.Reasoning` (effort `None` = off, any other = on)
   or `SharplightChatClientOptions.DefaultReasoning`, and stays off without either. On a Gemma 4 chat template the built-in tool-call parsing
   uses only the Gemma 4 parser (before, the JSON and XML parsers were also tried on Gemma 4 blocks).
+- **Model store** (#1095): the store no longer looks for the models that earlier versions kept in the `data` or `models` folder next to the
+  executable (`ModelStore.FindPreviousStore`, the `store migrate` default and Studio's one-time offer now find the system store and the
+  portable store only). Point `store migrate --from <dir>` at such a folder, or move the models by hand.
 
 ### C API (ABI 2)
 
@@ -430,6 +433,22 @@ format-id vocabulary, pickle limits from the container)
 | `OnnxGraphAdapter.Build(ModelSourceSet, AdapterOptions)` (instance) | the static `OnnxGraphAdapter.Build(source, optimizeGraphs)`; the adapter's `IModelAdapter.Build` is an explicit implementation used by `AddOnnxImporter()` | source / binary |
 | `OnnxImportOptions.InputShapes` / `ConstantInputs` / `SequenceInputLengths` / `InputValueBounds` / `ImageSizes` (`Dictionary<…>`), `AbsentInputs` (`HashSet<string>`) | `IDictionary<…>` / `ISet<string>` | source / binary |
 | `OnnxOutputLayout(int, int[] Permutation)` | `OnnxOutputLayout(int, IReadOnlyList<int> Permutation)` | source / binary |
+
+**Sharplight.Hub** (#1095)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `FileDownloader.DownloadAsync(request, progress, Action<string>? log, cancellationToken)` | `DownloadAsync(request, progress, ILogger? logger, cancellationToken)` (`Microsoft.Extensions.Logging`; retry notices are warnings) | source / binary |
+| `PullOptions.Log` (`Action<string>?`) | `PullOptions.Logger` (`ILogger?`; stage messages at `Information`, precompile problems at `Warning`) | source / binary |
+| `ModelStoreTransfer.Transfer(source, destination, move, Action<string>? log, cancellationToken)` | `Transfer(source, destination, move, ILogger? logger, cancellationToken)` | source / binary |
+| `ModelPuller.InstallAsync(CatalogInstallPlan, PullOptions?, CancellationToken)` | `ModelPuller.PullAsync(CatalogInstallPlan, PullOptions?, CancellationToken)` (an overload of `PullAsync(ModelReference, ...)`) | source / binary |
+| `ModelManifest.Directory { get; set; }` | `{ get; init; }` (the store sets it when it reads a manifest) | source / binary |
+| `new HubModelSummary(id, downloads, likes, gated, library, pipeline, parameters, formats, variants, ...)` (positional record) | init properties: `new HubModelSummary { Id = ..., Downloads = ..., ... }` (`Id` is `required`; the rest default to 0, `false`, `null`, empty); the constructor and `Deconstruct` are gone | source / binary |
+| `new HubRepository(id, revision, commit, gated, files, architecture, license, baseModel)` (positional record) | init properties: `new HubRepository { Id = ..., Revision = ..., Commit = ..., Files = ... }` (`Id`, `Revision`, `Commit`, `Files` are `required`); the constructor and `Deconstruct` are gone | source / binary |
+| `CatalogQualityTiers` | internal (the tiers are the feed's `Sharplight.ModelFeed.PackageQualityTiers`) | source / binary |
+| `CatalogDocSection`, `CatalogDocRow`, `CatalogDocColumn` | internal types of the catalog tool (`tools/catalog`): the documentation tables are tooling | source / binary |
+| `VerifiedCatalog.DocSections` (`IReadOnlyList<CatalogDocSection>`), `CatalogEntry.Doc` (`IReadOnlyList<CatalogDocRow>`) | `JsonArray?`: kept as written in the file and ignored by the library; only the catalog tool reads them | source / binary |
+| (new) | `services.AddSharplightHub(Action<HubClientOptions>? configure = null)` (`HubServiceCollectionExtensions`): registers `HubClientOptions`, `HubClient`, `FileDownloader`, `ModelStore` and `ModelPuller` on one container-owned `HttpClient` | new |
 
 ## 0.4 → 0.5
 

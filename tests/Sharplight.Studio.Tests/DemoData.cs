@@ -36,14 +36,53 @@ internal static class DemoData
     /// <summary>Search results with a supported GGUF, a GGUF of an architecture without a mapping, and a checkpoint with an unsupported quantization method.</summary>
     public static IReadOnlyList<HubModelSummary> CompatibilityResults { get; } =
     [
-        new HubModelSummary("Qwen/Qwen3-4B-GGUF", 268_000, 640, false, "gguf", "text-generation", 4_020_000_000, [ModelFormat.Gguf], ["Q4_K_M", "Q6_K", "Q8_0"],
-            GgufArchitecture: "qwen3"),
-        new HubModelSummary("example-lab/Toy-Unmapped-1B-GGUF", 41_000, 210, false, "gguf", "text-generation", 1_100_000_000, [ModelFormat.Gguf], ["Q4_K_M", "Q6_K", "Q8_0"],
-            GgufArchitecture: "toy_unmapped"),
-        new HubModelSummary("someone/Toy-Model-Exllama", 96_000, 120, false, "transformers", "text-generation", 7_610_000_000, [ModelFormat.Safetensors], [],
-            ModelType: "qwen2", QuantizationMethod: "exllama"),
-        new HubModelSummary("Qwen/Qwen3-4B", 1_120_000, 450, false, "transformers", "text-generation", 4_020_000_000, [ModelFormat.Safetensors], [],
-            ModelType: "qwen3"),
+        new HubModelSummary
+        {
+            Id = "Qwen/Qwen3-4B-GGUF",
+            Downloads = 268_000,
+            Likes = 640,
+            Library = "gguf",
+            Pipeline = "text-generation",
+            Parameters = 4_020_000_000,
+            Formats = [ModelFormat.Gguf],
+            Variants = ["Q4_K_M", "Q6_K", "Q8_0"],
+            GgufArchitecture = "qwen3",
+        },
+        new HubModelSummary
+        {
+            Id = "example-lab/Toy-Unmapped-1B-GGUF",
+            Downloads = 41_000,
+            Likes = 210,
+            Library = "gguf",
+            Pipeline = "text-generation",
+            Parameters = 1_100_000_000,
+            Formats = [ModelFormat.Gguf],
+            Variants = ["Q4_K_M", "Q6_K", "Q8_0"],
+            GgufArchitecture = "toy_unmapped",
+        },
+        new HubModelSummary
+        {
+            Id = "someone/Toy-Model-Exllama",
+            Downloads = 96_000,
+            Likes = 120,
+            Library = "transformers",
+            Pipeline = "text-generation",
+            Parameters = 7_610_000_000,
+            Formats = [ModelFormat.Safetensors],
+            ModelType = "qwen2",
+            QuantizationMethod = "exllama",
+        },
+        new HubModelSummary
+        {
+            Id = "Qwen/Qwen3-4B",
+            Downloads = 1_120_000,
+            Likes = 450,
+            Library = "transformers",
+            Pipeline = "text-generation",
+            Parameters = 4_020_000_000,
+            Formats = [ModelFormat.Safetensors],
+            ModelType = "qwen3",
+        },
     ];
 
     /// <summary>Highlighted models for Discover before anything is searched.</summary>
@@ -51,26 +90,93 @@ internal static class DemoData
     [
         new HighlightSection(HighlightKind.Trending,
         [
-            new HubModelSummary("Qwen/Qwen3-8B-GGUF", 612_000, 1_240, false, "gguf", "text-generation", 8_190_000_000, [ModelFormat.Gguf], ["Q4_K_M", "Q5_K_M", "Q8_0"],
-                GgufArchitecture: "qwen3"),
-            new HubModelSummary("example-lab/Phi-4-mini-instruct", 1_480_000, 2_310, false, "transformers", "text-generation", 3_840_000_000, [ModelFormat.Safetensors], [],
-                ModelType: "phi3"),
-            new HubModelSummary("example-lab/Llama-3.2-3B-Instruct-GGUF", 287_000, 530, false, "gguf", "text-generation", 3_210_000_000, [ModelFormat.Gguf],
-                ["Q4_K_M", "Q6_K", "Q8_0"], GgufArchitecture: "llama"),
+            new HubModelSummary
+            {
+                Id = "Qwen/Qwen3-8B-GGUF",
+                Downloads = 612_000,
+                Likes = 1_240,
+                Library = "gguf",
+                Pipeline = "text-generation",
+                Parameters = 8_190_000_000,
+                Formats = [ModelFormat.Gguf],
+                Variants = ["Q4_K_M", "Q5_K_M", "Q8_0"],
+                GgufArchitecture = "qwen3",
+            },
+            new HubModelSummary
+            {
+                Id = "example-lab/Phi-4-mini-instruct",
+                Downloads = 1_480_000,
+                Likes = 2_310,
+                Library = "transformers",
+                Pipeline = "text-generation",
+                Parameters = 3_840_000_000,
+                Formats = [ModelFormat.Safetensors],
+                ModelType = "phi3",
+            },
+            new HubModelSummary
+            {
+                Id = "example-lab/Llama-3.2-3B-Instruct-GGUF",
+                Downloads = 287_000,
+                Likes = 530,
+                Library = "gguf",
+                Pipeline = "text-generation",
+                Parameters = 3_210_000_000,
+                Formats = [ModelFormat.Gguf],
+                Variants = ["Q4_K_M", "Q6_K", "Q8_0"],
+                GgufArchitecture = "llama",
+            },
         ]),
         new HighlightSection(HighlightKind.New,
         [
-            new HubModelSummary("Qwen/Qwen3-4B-Instruct-2507", 342_000, 610, false, "transformers", "text-generation", 4_020_000_000, [ModelFormat.Safetensors], [],
-                ModelType: "qwen3"),
-            new HubModelSummary("example-lab/SmolLM3-3B-GGUF", 58_000, 190, false, "gguf", "text-generation", 3_080_000_000, [ModelFormat.Gguf], ["Q4_K_M", "Q8_0"],
-                GgufArchitecture: "smollm3"),
+            new HubModelSummary
+            {
+                Id = "Qwen/Qwen3-4B-Instruct-2507",
+                Downloads = 342_000,
+                Likes = 610,
+                Library = "transformers",
+                Pipeline = "text-generation",
+                Parameters = 4_020_000_000,
+                Formats = [ModelFormat.Safetensors],
+                ModelType = "qwen3",
+            },
+            new HubModelSummary
+            {
+                Id = "example-lab/SmolLM3-3B-GGUF",
+                Downloads = 58_000,
+                Likes = 190,
+                Library = "gguf",
+                Pipeline = "text-generation",
+                Parameters = 3_080_000_000,
+                Formats = [ModelFormat.Gguf],
+                Variants = ["Q4_K_M", "Q8_0"],
+                GgufArchitecture = "smollm3",
+            },
         ]),
         new HighlightSection(HighlightKind.Popular,
         [
-            new HubModelSummary("Qwen/Qwen2.5-0.5B-Instruct", 4_900_000, 420, false, "transformers", "text-generation", 494_000_000, [ModelFormat.Safetensors], [],
-                ModelType: "qwen2"),
-            new HubModelSummary("example-lab/Mistral-7B-Instruct-v0.3-GGUF", 1_020_000, 880, false, "gguf", "text-generation", 7_250_000_000, [ModelFormat.Gguf],
-                ["Q4_K_M", "Q5_K_M", "Q8_0"], GgufArchitecture: "llama"),
+            new HubModelSummary
+            {
+                Id = "Qwen/Qwen2.5-0.5B-Instruct",
+                Downloads = 4_900_000,
+                Likes = 420,
+                Library = "transformers",
+                Pipeline = "text-generation",
+                Parameters = 494_000_000,
+                Formats = [ModelFormat.Safetensors],
+                ModelType = "qwen2",
+            },
+            new HubModelSummary
+            {
+                Id = "example-lab/Mistral-7B-Instruct-v0.3-GGUF",
+                Downloads = 1_020_000,
+                Likes = 880,
+                Library = "gguf",
+                Pipeline = "text-generation",
+                Parameters = 7_250_000_000,
+                Formats = [ModelFormat.Gguf],
+                Variants = ["Q4_K_M", "Q5_K_M", "Q8_0"],
+                GgufArchitecture = "llama",
+            },
         ]),
     ];
 
@@ -189,10 +295,10 @@ internal static class DemoData
 
         services.Hub.Results.AddRange(
         [
-            new HubModelSummary("Qwen/Qwen3-8B-GGUF", 412_000, 1820, false, "gguf", "text-generation", 8_190_000_000, [ModelFormat.Gguf], ["Q4_K_M", "Q5_K_M", "Q8_0"], GgufArchitecture: "qwen3"),
-            new HubModelSummary("unsloth/gemma-3-12b-it-GGUF", 238_000, 960, false, "gguf", "image-text-to-text", 11_800_000_000, [ModelFormat.Gguf], ["Q4_K_M", "Q6_K", "mmproj-F16"], GgufArchitecture: "gemma3"),
-            new HubModelSummary("meta-llama/Llama-3.2-3B-Instruct", 1_920_000, 2100, true, "transformers", "text-generation", 3_210_000_000, [ModelFormat.Safetensors], [], ModelType: "llama"),
-            new HubModelSummary("onnx-community/Qwen3-0.6B-ONNX", 18_400, 75, false, "transformers.js", "text-generation", 600_000_000, [ModelFormat.Onnx], ["model_q4f16", "model_fp16"]),
+            new HubModelSummary { Id = "Qwen/Qwen3-8B-GGUF", Downloads = 412_000, Likes = 1820, Library = "gguf", Pipeline = "text-generation", Parameters = 8_190_000_000, Formats = [ModelFormat.Gguf], Variants = ["Q4_K_M", "Q5_K_M", "Q8_0"], GgufArchitecture = "qwen3" },
+            new HubModelSummary { Id = "unsloth/gemma-3-12b-it-GGUF", Downloads = 238_000, Likes = 960, Library = "gguf", Pipeline = "image-text-to-text", Parameters = 11_800_000_000, Formats = [ModelFormat.Gguf], Variants = ["Q4_K_M", "Q6_K", "mmproj-F16"], GgufArchitecture = "gemma3" },
+            new HubModelSummary { Id = "meta-llama/Llama-3.2-3B-Instruct", Downloads = 1_920_000, Likes = 2100, Gated = true, Library = "transformers", Pipeline = "text-generation", Parameters = 3_210_000_000, Formats = [ModelFormat.Safetensors], ModelType = "llama" },
+            new HubModelSummary { Id = "onnx-community/Qwen3-0.6B-ONNX", Downloads = 18_400, Likes = 75, Library = "transformers.js", Pipeline = "text-generation", Parameters = 600_000_000, Formats = [ModelFormat.Onnx], Variants = ["model_q4f16", "model_fp16"] },
         ]);
 
         services.Hub.Highlights.AddRange(Highlights);

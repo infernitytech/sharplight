@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+
 namespace Sharplight.Hub;
 
 /// <summary>
@@ -11,10 +13,10 @@ public static class ModelStoreTransfer
     /// <param name="source">The store that has the models.</param>
     /// <param name="destination">The store to move or copy them to.</param>
     /// <param name="move">Move (rename on the same volume, else copy and delete) instead of copying.</param>
-    /// <param name="log">Receives one line per model, or <see langword="null"/>.</param>
+    /// <param name="logger">Receives one message per model (<c>Information</c>), or <see langword="null"/>.</param>
     /// <param name="cancellationToken">Stops between files; a model copied halfway has no manifest in the destination.</param>
     /// <returns>The number of models transferred.</returns>
-    public static int Transfer(ModelStore source, ModelStore destination, bool move, Action<string>? log = null, CancellationToken cancellationToken = default)
+    public static int Transfer(ModelStore source, ModelStore destination, bool move, ILogger? logger = null, CancellationToken cancellationToken = default)
     {
         int count = 0;
         foreach (var manifest in source.List())
@@ -23,7 +25,7 @@ public static class ModelStoreTransfer
             var target = Path.Combine(destination.Root, Path.GetRelativePath(source.Root, manifest.Directory));
             if (File.Exists(Path.Combine(target, ModelStore.ManifestFileName)))
             {
-                log?.Invoke($"{manifest.Name}: already in {destination.Root}, skipped");
+                logger?.LogInformation("{Name}: already in {Destination}, skipped", manifest.Name, destination.Root);
                 continue;
             }
 
@@ -40,7 +42,7 @@ public static class ModelStoreTransfer
                 }
             }
 
-            log?.Invoke($"{manifest.Name}: {(move ? "moved" : "copied")}");
+            logger?.LogInformation("{Name}: {Action}", manifest.Name, move ? "moved" : "copied");
             count++;
         }
 

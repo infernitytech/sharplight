@@ -189,7 +189,7 @@ public sealed class CompatibilityTests
     public void Summary_FromTheSearchResult()
     {
         HubModelSummary Summary(IReadOnlyList<ModelFormat> formats, string? arch = null, string? type = null, string? method = null, bool projectors = false) =>
-            new("o/m", 1, 1, false, null, null, null, formats, [], arch, type, method, projectors);
+            new HubModelSummary { Id = "o/m", Downloads = 1, Likes = 1, Formats = formats, GgufArchitecture = arch, ModelType = type, QuantizationMethod = method, HasProjectorOnly = projectors };
 
         Assert.Equal("Unsupported architecture toy_unmapped", CompatibilityChecker.FromSummary(Summary([ModelFormat.Gguf], arch: UnmappedArchitecture)).Text);
         var qwen = CompatibilityChecker.FromSummary(Summary([ModelFormat.Gguf], arch: "qwen3"));
@@ -240,10 +240,10 @@ public sealed class CompatibilityTests
         using var services = new TestServices();
         services.Hub.Results.AddRange(
         [
-            new HubModelSummary("someone/Toy-Unmapped-GGUF", 900, 1, false, "gguf", "text-generation", null, [ModelFormat.Gguf], ["Q4_K_M"], GgufArchitecture: UnmappedArchitecture),
-            new HubModelSummary("Qwen/Qwen3-8B-GGUF", 500, 1, false, "gguf", "text-generation", null, [ModelFormat.Gguf], ["Q4_K_M", "Q5_K_M", "Q8_0"], GgufArchitecture: "qwen3"),
-            new HubModelSummary("someone/Toy-Model-Exllama", 400, 1, false, "transformers", "text-generation", null, [ModelFormat.Safetensors], [], ModelType: "qwen2", QuantizationMethod: "exllama"),
-            new HubModelSummary("Qwen/Qwen3-8B", 300, 1, false, "transformers", "text-generation", null, [ModelFormat.Safetensors], [], ModelType: "qwen3"),
+            new HubModelSummary { Id = "someone/Toy-Unmapped-GGUF", Downloads = 900, Likes = 1, Library = "gguf", Pipeline = "text-generation", Formats = [ModelFormat.Gguf], Variants = ["Q4_K_M"], GgufArchitecture = UnmappedArchitecture },
+            new HubModelSummary { Id = "Qwen/Qwen3-8B-GGUF", Downloads = 500, Likes = 1, Library = "gguf", Pipeline = "text-generation", Formats = [ModelFormat.Gguf], Variants = ["Q4_K_M", "Q5_K_M", "Q8_0"], GgufArchitecture = "qwen3" },
+            new HubModelSummary { Id = "someone/Toy-Model-Exllama", Downloads = 400, Likes = 1, Library = "transformers", Pipeline = "text-generation", Formats = [ModelFormat.Safetensors], ModelType = "qwen2", QuantizationMethod = "exllama" },
+            new HubModelSummary { Id = "Qwen/Qwen3-8B", Downloads = 300, Likes = 1, Library = "transformers", Pipeline = "text-generation", Formats = [ModelFormat.Safetensors], ModelType = "qwen3" },
         ]);
         services.Hub.Compatibility = (repository, tag) => tag == "Q8_0"
             ? new ModelCompatibility(CompatibilityState.UnsupportedWeightFormat, "Q8_K", "1 tensor is stored as Q8_K, which has no compute kernels, so loading fails.")

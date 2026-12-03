@@ -9,7 +9,7 @@ namespace Sharplight.FeedTool;
 
 /// <summary>
 /// Builds one feed package from a verified-catalog variant: downloads exactly the pinned files (checksums verified), converts them
-/// with companions merged into one <c>.slm</c> as <see cref="ModelPuller.InstallAsync"/> does, opens the result, hashes and chunks
+/// with companions merged into one <c>.slm</c> as <see cref="ModelPuller"/> does, opens the result, hashes and chunks
 /// it, chooses the version and writes a staging folder with the package file and <c>manifest.json</c> (signed when published).
 /// Unless the store is kept, the converted file is moved (not copied) into the staging folder and the model's store folder is removed,
 /// so a build needs disk for the sources plus one package, and nothing of an entry stays behind for the next one.
@@ -36,7 +36,7 @@ internal sealed class PackageBuilder(string storeRoot, Action<string> log, bool 
             using var http = HubClientOptions.CreateHttpClient();
             var options = HubClientOptions.FromEnvironment();
             var puller = new ModelPuller(new HubClient(http, options), new FileDownloader(http, options), new ModelStore(storeRoot), services.GetRequiredService<ModelConverter>());
-            var result = await puller.InstallAsync(plan, new PullOptions { Log = log }, cancellationToken).ConfigureAwait(false);
+            var result = await puller.PullAsync(plan, new PullOptions { Logger = new LineLogger(log) }, cancellationToken).ConfigureAwait(false);
             packagePath = result.Manifest.PackagePath;
             storeDirectory = result.Manifest.Directory;
 
@@ -92,7 +92,7 @@ internal sealed class PackageBuilder(string storeRoot, Action<string> log, bool 
             // Same package file, new manifest: the file is stored once, the feed copies it under the new version.
             log($"{id}: the package file is unchanged but the manifest metadata differs; publishing {version} (manifest only) that reuses the file of {earlier.Version}.");
             var reuse = new PayloadReuse { Version = earlier.Version, File = earlier.PrimaryFile!.Name };
-            await File.WriteAllBytesAsync(Path.Combine(folder, FeedLayout.PayloadReuseFileName), FeedJson.Write(reuse, FeedJsonContext.Default.PayloadReuse), cancellationToken).ConfigureAwait(false);
+            await File.WriteAllBytesAsync(Path.Combine(folder, FeedLayout.PayloadReuseFileName), FeedJson.Write(reuse), cancellationToken).ConfigureAwait(false);
         }
         else if (move)
         {
@@ -103,7 +103,7 @@ internal sealed class PackageBuilder(string storeRoot, Action<string> log, bool 
             File.Copy(packagePath, Path.Combine(folder, fileName), overwrite: true);
         }
 
-        await File.WriteAllBytesAsync(Path.Combine(folder, FeedLayout.ManifestFileName), FeedJson.Write(manifest, FeedJsonContext.Default.PackageManifest), cancellationToken).ConfigureAwait(false);
+        await File.WriteAllBytesAsync(Path.Combine(folder, FeedLayout.ManifestFileName), FeedJson.Write(manifest), cancellationToken).ConfigureAwait(false);
         log($"{id} {version}: {described.Size} bytes, sha256 {described.Sha256[..16]}…, staged in {folder}");
         return folder;
     }

@@ -69,11 +69,11 @@ public sealed class KindScreenshotTests
             services.Hub.Results.Clear();
             services.Hub.Results.AddRange(
             [
-                new HubModelSummary("example-lab/Tiny-Diffusion-XL", 640_000, 3_900, false, "diffusers", "image-to-3d", null, [ModelFormat.Diffusers], [], License: "apache-2.0"),
-                new HubModelSummary("example-lab/Pixel-Upscaler", 88_000, 410, false, "diffusers", "image-to-image", null, [ModelFormat.Diffusers], [], License: "mit"),
-                new HubModelSummary("example-lab/Mini-Flow", 12_000, 120, true, "diffusers", "text-to-image", null, [ModelFormat.Diffusers], [], License: "other"),
+                new HubModelSummary { Id = "example-lab/Tiny-Diffusion-XL", Downloads = 640_000, Likes = 3_900, Library = "diffusers", Pipeline = "image-to-3d", Formats = [ModelFormat.Diffusers], License = "apache-2.0" },
+                new HubModelSummary { Id = "example-lab/Pixel-Upscaler", Downloads = 88_000, Likes = 410, Library = "diffusers", Pipeline = "image-to-image", Formats = [ModelFormat.Diffusers], License = "mit" },
+                new HubModelSummary { Id = "example-lab/Mini-Flow", Downloads = 12_000, Likes = 120, Gated = true, Library = "diffusers", Pipeline = "text-to-image", Formats = [ModelFormat.Diffusers], License = "other" },
             ]);
-            services.Hub.Details = repository => new RepositoryDetails(new HubRepository(repository, "main", "abc", false, [], null), ModelFormat.Diffusers,
+            services.Hub.Details = repository => new RepositoryDetails(new HubRepository { Id = repository, Revision = "main", Commit = "abc", Files = [] }, ModelFormat.Diffusers,
                 [new Studio.Services.Hub.VariantInfo("fp16", 3_470_000_000, 14, false, true), new Studio.Services.Hub.VariantInfo("full", 6_940_000_000, 14, false, false)], ModelFormat.Diffusers,
                 [new HubComponent("unet", 5_140_000_000, 1), new HubComponent("text_encoder_2", 1_390_000_000, 1), new HubComponent("text_encoder", 246_000_000, 1),
                     new HubComponent("vae", 167_000_000, 1)]);
@@ -121,14 +121,24 @@ public sealed class KindScreenshotTests
         [
             new HighlightSection(HighlightKind.Trending,
             [
-                new HubModelSummary("ggerganov/whisper.cpp", 480_000, 1_400, false, null, "automatic-speech-recognition", null, [ModelFormat.WhisperCpp], [], License: "mit"),
-                new HubModelSummary("openai/whisper-large-v3-turbo", 3_200_000, 2_600, false, "transformers", "automatic-speech-recognition", 809_000_000, [ModelFormat.Safetensors], [],
-                    ModelType: "whisper", License: "mit"),
+                new HubModelSummary { Id = "ggerganov/whisper.cpp", Downloads = 480_000, Likes = 1_400, Pipeline = "automatic-speech-recognition", Formats = [ModelFormat.WhisperCpp], License = "mit" },
+                new HubModelSummary
+                {
+                    Id = "openai/whisper-large-v3-turbo",
+                    Downloads = 3_200_000,
+                    Likes = 2_600,
+                    Library = "transformers",
+                    Pipeline = "automatic-speech-recognition",
+                    Parameters = 809_000_000,
+                    Formats = [ModelFormat.Safetensors],
+                    ModelType = "whisper",
+                    License = "mit",
+                },
             ]),
             new HighlightSection(HighlightKind.New, []),
             new HighlightSection(HighlightKind.Popular,
             [
-                new HubModelSummary("nvidia/parakeet-tdt-0.6b-v3", 1_900_000, 900, false, "nemo", "automatic-speech-recognition", 600_000_000, [], [], License: "cc-by-4.0"),
+                new HubModelSummary { Id = "nvidia/parakeet-tdt-0.6b-v3", Downloads = 1_900_000, Likes = 900, Library = "nemo", Pipeline = "automatic-speech-recognition", Parameters = 600_000_000, License = "cc-by-4.0" },
             ]),
         ];
     }

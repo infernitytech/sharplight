@@ -1,10 +1,10 @@
-namespace Sharplight.Hub.Catalog;
+namespace Sharplight.CatalogTool;
 
 /// <summary>
 /// A row of a generated table of docs/compatible-models.md. Cells not given are filled from the entry (see
 /// <see cref="CatalogDocColumn.Key"/>); one entry may have rows in several sections.
 /// </summary>
-public sealed record CatalogDocRow
+internal sealed record CatalogDocRow
 {
     /// <summary>The <see cref="CatalogDocSection.Id"/> of the table.</summary>
     public required string Section { get; init; }

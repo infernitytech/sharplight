@@ -25,8 +25,8 @@ public sealed class RealCatalogInstallTests
         var options = HubClientOptions.FromEnvironment();
         var puller = new ModelPuller(new HubClient(http, options), new FileDownloader(http, options), new ModelStore(directory.Path), TestHost.Converter);
 
-        var result = await puller.InstallAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
-        var again = await puller.InstallAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
+        var result = await puller.PullAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
+        var again = await puller.PullAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal("whisper-tiny/q5-1-whispercpp", result.Manifest.Catalog);
         Assert.Equal(plan.Variant.Revision, result.Manifest.Commit);
@@ -60,7 +60,7 @@ public sealed class RealCatalogInstallTests
         var options = HubClientOptions.FromEnvironment();
         var puller = new ModelPuller(new HubClient(http, options), new FileDownloader(http, options), new ModelStore(directory.Path), TestHost.Converter);
 
-        var result = await puller.InstallAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
+        var result = await puller.PullAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(plan.Variant.Revision, result.Manifest.Commit);
         var definition = ModelPackageReader.Open(result.Manifest.PackagePath).Definition;
@@ -86,7 +86,7 @@ public sealed class RealCatalogInstallTests
         var options = HubClientOptions.FromEnvironment();
         var puller = new ModelPuller(new HubClient(http, options), new FileDownloader(http, options), new ModelStore(directory.Path), TestHost.Converter);
 
-        var result = await puller.InstallAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
+        var result = await puller.PullAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(plan.Variant.Revision, result.Manifest.Commit);
         Assert.Contains(result.Manifest.SourceFiles, file => file.Path == "deberta-v3-small/spm.model");

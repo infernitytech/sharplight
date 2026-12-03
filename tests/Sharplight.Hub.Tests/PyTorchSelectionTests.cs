@@ -21,7 +21,7 @@ public sealed class PyTorchSelectionTests
     ];
 
     private static HubRepository Repo(params (string Path, long Size)[] files)
-        => new("o/r", "main", Commit, false, [.. files.Select(file => new HubFile(file.Path, file.Size, null, null))]);
+        => new HubRepository { Id = "o/r", Revision = "main", Commit = Commit, Files = [.. files.Select(file => new HubFile(file.Path, file.Size, null, null))] };
 
     private static List<string> Paths(ModelSelection selection) => [.. selection.Files.Select(file => file.Path)];
 
