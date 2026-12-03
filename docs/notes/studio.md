@@ -10,4 +10,5 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
 
 - Studio *Settings > Coding tools* (#1003, `Services/CodingTools`, docs/studio.md): edits the real `~/.claude/settings.json`, `~/.codex/config.toml`,
   `~/.config/opencode/opencode.json` key by key and resets them from `coding-tools.json` (at exit / next start). Tests must build `CodingToolsService`
-  on a temporary home (`TestServices.CodingTools` does); never `ForCurrentUser` in a test.
+  on a temporary home (`TestServices.CodingTools` does); never `ForCurrentUser` in a test. Its model dropdown (#1066) lists `ILoadedModel`s with `ModelCapabilities.Tools` and
+  `ContextLength >= CodingTool.MinimumContextLength` (32,768); tests add such models with `CodingToolsTests.CodingModel`.

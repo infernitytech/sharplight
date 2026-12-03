@@ -218,7 +218,7 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
     {
         if (!_compiled.TryGetValue(patchSize, out var compiled))
         {
-            compiled = _model.CompileComponent(ModelComponentRoles.Encoder, TimeSeriesGraphs.MaskedEncoderGraph(patchSize), null, cancellationToken);
+            compiled = _model.CompileComponent(ModelComponentRoles.Encoder, TimeSeriesGraphs.MaskedEncoderGraph(patchSize), null, cancellationToken: cancellationToken);
             _compiled[patchSize] = compiled;
         }
 

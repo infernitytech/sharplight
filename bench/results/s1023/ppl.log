@@ -1,0 +1,9 @@
+qwen3-8b-fp8 f16 c1024 rc=0 PPL 8.7358
+qwen3-8b-fp8 f8e4m3_b32 c1024 rc=0 PPL 8.7533
+qwen3-8b-fp8 q8_0 c1024 rc=0 PPL 8.7216
+qwen3-8b-fp8 f16 c8 rc=0 PPL 10.0187
+qwen3-8b-fp8 f8e4m3_b32 c8 rc=0 PPL 10.0142
+q8nvfp4 f16 c1024 rc=0 PPL 9.0315
+q8nvfp4 f8e4m3_b32 c1024 rc=0 PPL 9.0712
+q8nvfp4 f16 c8 rc=0 PPL 10.1564
+q8nvfp4 f8e4m3_b32 c8 rc=0 PPL 10.1729

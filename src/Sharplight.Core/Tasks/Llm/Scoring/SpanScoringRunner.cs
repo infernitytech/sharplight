@@ -44,30 +44,36 @@ internal sealed class SpanScoringRunner : IDisposable
     }
 
     /// <summary>Compiles the span scoring graph of <paramref name="def"/>.</summary>
-    public static SpanScoringRunner Compile(ModelDefinition def, SpanScorerLoadOptions o, Func<IComputeDevice, ICompilationCache?> cacheFor)
+    public static SpanScoringRunner Compile(ModelDefinition def, Tasks.TaskLoadOptions o, int maxQuestions, int maxOptions,
+        Func<IComputeDevice, ICompilationCache?> cacheFor, CancellationToken cancellationToken)
     {
         var sw = Stopwatch.StartNew();
         var compiled = CompiledModel.Compile(def.Graph(WellKnown.ScoreSpansGraph), new PlacementOptions
         {
             Devices = [.. o.Devices],
             Fallback = o.Fallback,
+            DeviceReserveBytes = o.DeviceReserveBytes ?? (1L << 30),
+            SegmentReserveBytes = o.PlacementSegmentReserveBytes(),
+            SplitExperts = o.PlacementSplitExperts(),
             Compile = new CompileOptions
             {
                 MaxTokens = o.MaxBatchTokens,
                 ContextLength = def.Graph(WellKnown.ScoreSpansGraph).States.Any() ? o.MaxBatchTokens : 1,
                 SymbolBounds = new Dictionary<string, long>
                 {
-                    [WellKnown.SequenceSymbol] = 1, [WellKnown.QuestionSymbol] = o.MaxQuestions, [WellKnown.OptionSymbol] = o.MaxOptions,
+                    [WellKnown.SequenceSymbol] = 1, [WellKnown.QuestionSymbol] = maxQuestions, [WellKnown.OptionSymbol] = maxOptions,
                 },
                 DisabledFeatures = o.CompileDisabledFeatures(),
                 MatrixPrecision = o.CompileMatrixPrecision(),
                 SegmentTiming = o.SegmentTiming,
                 CacheFor = cacheFor,
-                CancellationToken = o.CancellationToken,
+                TimingLog = o.CompileTimingLog(),
+                WeightWarmup = o.EffectiveWeightWarmup(),
+                CancellationToken = cancellationToken,
             },
         });
-        o.Log?.Invoke($"Compiled '{WellKnown.ScoreSpansGraph}' for {o.MaxBatchTokens} tokens, {o.MaxQuestions} questions, {o.MaxOptions} options in {sw.ElapsedMilliseconds} ms\n{compiled.Plan.Describe()}");
-        return new SpanScoringRunner(compiled, o.MaxBatchTokens, o.MaxQuestions, o.MaxOptions);
+        o.Log?.Invoke($"Compiled '{WellKnown.ScoreSpansGraph}' for {o.MaxBatchTokens} tokens, {maxQuestions} questions, {maxOptions} options in {sw.ElapsedMilliseconds} ms\n{compiled.Plan.Describe()}");
+        return new SpanScoringRunner(compiled, o.MaxBatchTokens, maxQuestions, maxOptions);
     }
 
     /// <summary>The score of every option of <paramref name="prompt"/> (validated by the caller).</summary>

@@ -17,20 +17,20 @@ namespace Sharplight.Hosting.Loaders;
 /// <param name="devices">The devices of the options, as memory pools of the host.</param>
 /// <param name="services">The services that provide the <see cref="ModelLoader"/> and the <see cref="TaskClientProvider"/>.</param>
 /// <param name="cancellation">Cancelled to abandon a load (with the token of <see cref="Prepare"/> and of <see cref="IPreparedModel.Load(long?, CancellationToken)"/>);
-/// it cancels compilations of the loaded model only while the load runs: set <see cref="TaskLoadOptions.CancellationToken"/> to abandon the model's later
-/// compilations too.</param>
+/// it cancels compilations of the loaded model only while the load runs (the linked token is released afterwards); the host abandons a loaded model by
+/// unloading it.</param>
 /// <param name="hostedKind">The host kind, or null for <see cref="TaskKindClients.HostedKind"/> of <paramref name="taskKind"/> (a ColBERT model hosted
-/// as a <see cref="ModelKind.Reranker"/> has task kind <see cref="ModelKinds.MultiVectorEmbedding"/>).</param>
+/// as a <see cref="HostedModelKind.Reranker"/> has task kind <see cref="ModelKinds.MultiVectorEmbedding"/>).</param>
 /// <param name="detectEmbedding">With task kind <see cref="ModelKinds.TextEmbedding"/>: create the client of the kind the loaded model is
 /// (<see cref="TaskKindClients.DetectEmbeddingTask"/>: multi-vector, sparse or dense).</param>
 /// <param name="clients">The clients to create over the loaded model (they share its weights; each runs one request at a time): more than one for the
 /// concurrent conversations of a speech-to-speech model or the live transcriptions of a speech recognizer (<see cref="TaskKindClients.ClientCount(string, HostedModelSettings)"/>;
 /// the footprint counts activations and state once per client).</param>
 public sealed class TaskModelLoader(string? taskKind, TaskLoadOptions options, IReadOnlyList<IMemoryDomain> devices, IServiceProvider services,
-    CancellationToken cancellation = default, ModelKind? hostedKind = null, bool detectEmbedding = false, int clients = 1) : IHostedModelLoader
+    CancellationToken cancellation = default, HostedModelKind? hostedKind = null, bool detectEmbedding = false, int clients = 1) : IHostedModelLoader
 {
     /// <inheritdoc/>
-    public ModelKind Kind => hostedKind ?? (taskKind is null ? ModelKind.Task : TaskKindClients.HostedKind(taskKind));
+    public HostedModelKind Kind => hostedKind ?? (taskKind is null ? HostedModelKind.TaskModel : TaskKindClients.HostedKind(taskKind));
 
     /// <inheritdoc/>
     public IPreparedModel Prepare(CancellationToken cancellationToken = default)
@@ -43,7 +43,7 @@ public sealed class TaskModelLoader(string? taskKind, TaskLoadOptions options, I
     private TaskModelInstance Load(long bytes, CancellationToken prepare, CancellationToken load)
     {
         // The three tokens cancel the read and the compilations of the clients created here; the source is released once loaded, so later
-        // compilations of the model observe only TaskLoadOptions.CancellationToken.
+        // compilations of the model are not tied to them (the model's lifetime token is never cancelled afterwards; unloading disposes it).
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, prepare, load);
         var model = TaskModel.Load(services.GetRequiredService<ModelLoader>(), options, linked.Token);
         var created = new List<ITaskClient>();

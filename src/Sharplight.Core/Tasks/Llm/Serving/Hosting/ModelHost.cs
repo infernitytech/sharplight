@@ -1,4 +1,5 @@
 using System.Text;
+using Sharplight.Llm.Serving.Chat;
 using Sharplight.Runtime;
 
 namespace Sharplight.Llm.Serving.Hosting;
@@ -21,7 +22,7 @@ namespace Sharplight.Llm.Serving.Hosting;
 ///     Loader = new LlmChatModelLoader(loader, "qwen3-4b", "qwen3-4b-q4_k_m.gguf", loadOptions, new ChatModelOptions { Slots = 4 }),
 /// });
 /// using var lease = await host.AcquireAsync("qwen3-4b");   // loads on first use
-/// var chat = lease.As&lt;ChatModelInstance&gt;().Service;
+/// var chat = lease.As&lt;IChatModel&gt;().Service;
 /// </code>
 /// </example>
 public sealed class ModelHost : IDisposable
@@ -47,7 +48,7 @@ public sealed class ModelHost : IDisposable
         /// instance, so a cancel that saw <see cref="ModelState.Loading"/> never lands on a loaded model's token (it discards the instance instead).
         /// </summary>
         public bool LoadCancelRequested;
-        /// <summary>Callers of <see cref="M:Sharplight.Llm.Serving.Hosting.ModelHost.AcquireAsync(System.String,System.Nullable{Sharplight.Llm.Serving.Hosting.ModelKind},System.Threading.CancellationToken)"/> waiting for the load in progress (a <see cref="LoadAsync"/> caller cancels the load when it
+        /// <summary>Callers of <see cref="M:Sharplight.Llm.Serving.Hosting.ModelHost.AcquireAsync(System.String,System.Nullable{Sharplight.Llm.Serving.Hosting.HostedModelKind},System.Threading.CancellationToken)"/> waiting for the load in progress (a <see cref="LoadAsync"/> caller cancels the load when it
         /// gives up as the last one).</summary>
         public int LoadWaiters;
         public string? Error;
@@ -100,24 +101,12 @@ public sealed class ModelHost : IDisposable
     public ModelHostOptions Options => _opt;
 
     /// <summary>
-    /// The first device loss after which the driver refuses the device for the rest of the process
-    /// (<see cref="DeviceLostException.RequiresRestart"/>, #744), or null. Once set it stays set: the models of that device fail every request
-    /// until the process is restarted, so health checks report it (a supervisor or orchestrator should restart the process). Set by a load
-    /// or a device loss failing with such an exception, or by the owner of the devices (<see cref="ReportRestartRequired"/>).
+    /// The device losses after which the driver refuses the device for the rest of the process (<see cref="DeviceLostException.RequiresRestart"/>,
+    /// #744), one per device in the order they were reported; empty while none happened. Once a loss is listed it stays: the models of that
+    /// device fail every request until the process is restarted, so health checks report it (a supervisor or orchestrator should restart the
+    /// process). Added by a load or a device loss failing with such an exception, or by the owner of the devices (<see cref="ReportRestartRequired"/>).
     /// </summary>
-    public DeviceLostException? RestartRequired
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _restartRequired.Count > 0 ? _restartRequired[0] : null;
-            }
-        }
-    }
-
-    /// <summary>Every device loss that needs a process restart (<see cref="RestartRequired"/>), one per device, in the order they were reported.</summary>
-    public IReadOnlyList<DeviceLostException> RestartRequiredLosses
+    public IReadOnlyList<DeviceLostException> RestartRequired
     {
         get
         {
@@ -207,7 +196,7 @@ public sealed class ModelHost : IDisposable
 
     // ---- registry ---------------------------------------------------------------------------------------------------
 
-    /// <summary>Registers a model; it is loaded on first use (or at startup, see <see cref="ModelRegistration.LoadAtStartup"/>).</summary>
+    /// <summary>Registers a model; it is loaded on first use (or at startup unless it is <see cref="ModelRegistration.Lazy"/>).</summary>
     /// <exception cref="ArgumentException">The registration has no name.</exception>
     /// <exception cref="InvalidOperationException">The name is already registered.</exception>
     public void Register(ModelRegistration registration)
@@ -234,8 +223,12 @@ public sealed class ModelHost : IDisposable
     }
 
     /// <summary>Registers a model that is already loaded (pinned: kept loaded and never evicted; <paramref name="instance"/> is disposed with the host).</summary>
+    /// <param name="name">The name clients request.</param>
+    /// <param name="instance">The loaded model.</param>
+    /// <param name="description">Free text shown in listings, or null.</param>
     public void Adopt(string name, LoadedModel instance, string? description = null)
     {
+        ArgumentNullException.ThrowIfNull(instance);
         Register(new ModelRegistration { Name = name, Loader = new AdoptedLoader(instance.Kind), Pinned = true, Description = description });
         lock (_gate)
         {
@@ -247,14 +240,27 @@ public sealed class ModelHost : IDisposable
     }
 
     /// <summary>
+    /// Registers a chat service built elsewhere as a loaded, pinned chat model (<see cref="IChatModel"/>); the caller keeps ownership of its
+    /// engine and model, so the host never disposes them.
+    /// </summary>
+    /// <param name="name">The name clients request.</param>
+    /// <param name="service">The chat service.</param>
+    /// <param name="description">Free text shown in listings, or null.</param>
+    public void Adopt(string name, ModelService service, string? description = null)
+    {
+        ArgumentNullException.ThrowIfNull(service);
+        Adopt(name, ChatModelInstance.Wrap(service), description);
+    }
+
+    /// <summary>
     /// Whether the host can load the model again: not an adopted one, whose owner replaces it. Such a model stays registered after its device
     /// was lost, so that requests keep failing with the loss (<see cref="LoadedModel.DeviceLost"/>) instead of a failed reload.
     /// </summary>
     private static bool Reloadable(Entry e) => e.Reg.Loader is not AdoptedLoader;
 
-    private sealed class AdoptedLoader(ModelKind kind) : IHostedModelLoader
+    private sealed class AdoptedLoader(HostedModelKind kind) : IHostedModelLoader
     {
-        public ModelKind Kind => kind;
+        public HostedModelKind Kind => kind;
         public IPreparedModel Prepare(CancellationToken cancellationToken) => throw new InvalidOperationException("An adopted model cannot be reloaded after it was unloaded.");
     }
 
@@ -268,7 +274,7 @@ public sealed class ModelHost : IDisposable
     }
 
     /// <summary>Name of the first registered model of <paramref name="kind"/> (used when a request names no model).</summary>
-    public string? DefaultName(ModelKind kind = ModelKind.Chat)
+    public string? DefaultName(HostedModelKind kind = HostedModelKind.Chat)
     {
         lock (_gate)
         {
@@ -303,7 +309,7 @@ public sealed class ModelHost : IDisposable
         }
     }
 
-    private ModelInfo Snapshot(Entry e) => new(e.Reg.Name, e.Reg.Kind, e.State, e.Reg.Pinned, e.Reg.LoadAtStartup,
+    private ModelInfo Snapshot(Entry e) => new(e.Reg.Name, e.Reg.Kind, e.State, e.Reg.Pinned, e.Reg.Lazy,
         (e.Instance ?? e.Disposing)?.ResidentBytes is > 0 and var r ? r : 0, e.Estimated, e.Leases, e.LoadedAt, e.LastUsed, e.Error, e.Reg.Description,
         [.. e.Requirements.Select(q => q.Domain.Id).Distinct(StringComparer.Ordinal)]);
 
@@ -345,17 +351,17 @@ public sealed class ModelHost : IDisposable
     /// Returns a lease on the model, loading it first when needed (waiting for a load already in progress). Throws
     /// <see cref="ModelNotFoundException"/> for an unknown name and <see cref="ModelDoesNotFitException"/> when it cannot be made to fit.
     /// </summary>
-    public Task<ModelLease> AcquireAsync(string name, ModelKind? kind = null, CancellationToken cancellationToken = default)
+    public Task<ModelLease> AcquireAsync(string name, HostedModelKind? kind = null, CancellationToken cancellationToken = default)
         => AcquireAsync(name, kind, cancelLoadWhenLast: false, cancellationToken);
 
-    /// <summary>Returns a lease like <see cref="AcquireAsync(string, ModelKind?, CancellationToken)"/>.</summary>
+    /// <summary>Returns a lease like <see cref="AcquireAsync(string, HostedModelKind?, CancellationToken)"/>.</summary>
     /// <param name="name">The registered name.</param>
     /// <param name="kind">The expected kind, or <see langword="null"/>.</param>
     /// <param name="cancelLoadWhenLast">When <paramref name="cancellationToken"/> ends the wait for a load in progress and no other caller waits for
     /// it any more, cancel that load too (<see cref="LoadAsync"/>); requests only stop waiting, so a client that gives up does not throw away a load
     /// the next request would need again.</param>
     /// <param name="cancellationToken">Ends the wait.</param>
-    private async Task<ModelLease> AcquireAsync(string name, ModelKind? kind, bool cancelLoadWhenLast, CancellationToken cancellationToken)
+    private async Task<ModelLease> AcquireAsync(string name, HostedModelKind? kind, bool cancelLoadWhenLast, CancellationToken cancellationToken)
     {
         Entry e;
         lock (_gate)
@@ -606,7 +612,7 @@ public sealed class ModelHost : IDisposable
     /// <summary>Loads a model now (no-op when loaded).</summary>
     /// <remarks>
     /// <paramref name="cancellationToken"/> ends the wait; when no other caller (a request, another <see cref="LoadAsync"/>) waits for the load in
-    /// progress any more, it also cancels that load like <see cref="CancelLoad"/>. A request's own token (<see cref="AcquireAsync(string, ModelKind?, CancellationToken)"/>)
+    /// progress any more, it also cancels that load like <see cref="CancelLoad"/>. A request's own token (<see cref="AcquireAsync(string, HostedModelKind?, CancellationToken)"/>)
     /// only ends its wait.
     /// </remarks>
     public async Task LoadAsync(string name, CancellationToken cancellationToken = default)
@@ -614,13 +620,13 @@ public sealed class ModelHost : IDisposable
         using var lease = await AcquireAsync(name, null, cancelLoadWhenLast: true, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Loads every model registered with <see cref="ModelRegistration.LoadAtStartup"/>, one after another; throws on the first that cannot load.</summary>
+    /// <summary>Loads every model registered without <see cref="ModelRegistration.Lazy"/>, one after another; throws on the first that cannot load.</summary>
     public async Task LoadStartupModelsAsync(CancellationToken cancellationToken = default)
     {
         string[] names;
         lock (_gate)
         {
-            names = [.. _order.Where(n => _entries[n].Reg.LoadAtStartup)];
+            names = [.. _order.Where(n => !_entries[n].Reg.Lazy)];
         }
 
         foreach (var n in names)
@@ -1042,9 +1048,9 @@ public sealed class ModelHost : IDisposable
 
     /// <summary>
     /// Unloads every model that has been idle longer than its timeout, and every model whose device was lost (<see cref="LoadedModel.DeviceLost"/>).
-    /// Called by the host's timer; public so it can be driven explicitly.
+    /// Called by the host's timer (and by tests).
     /// </summary>
-    public int SweepIdle()
+    internal int SweepIdle()
     {
         var now = _opt.Time.GetUtcNow();
         List<(Entry Entry, LoadedModel? Instance)> victims = [];
@@ -1090,8 +1096,8 @@ public sealed class ModelHost : IDisposable
 
     // ---- reporting / lifetime -----------------------------------------------------------------------------------------
 
-    /// <summary>One-paragraph description of the models and memory pools (for logs and admin output).</summary>
-    public string Describe()
+    /// <summary>One-paragraph description of the models and memory pools (for logs).</summary>
+    internal string Describe()
     {
         var sb = new StringBuilder();
         foreach (var m in List())
@@ -1110,8 +1116,8 @@ public sealed class ModelHost : IDisposable
     /// <summary>Drains every loaded model (waiting up to <paramref name="timeout"/> for running requests), so a host can stop gracefully.</summary>
     /// <param name="timeout">How long to wait for running requests.</param>
     /// <param name="cancellationToken">Stops waiting.</param>
-    /// <returns>A task that completes when every model drained.</returns>
-    public async Task DrainAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
+    /// <returns>True when every model's running work finished in time (<see cref="LoadedModel.DrainAsync"/>).</returns>
+    public async Task<bool> DrainAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
     {
         List<LoadedModel> all;
         lock (_gate)
@@ -1119,7 +1125,8 @@ public sealed class ModelHost : IDisposable
             all = [.. _entries.Values.Where(x => x.Instance is not null).Select(x => x.Instance!)];
         }
 
-        await Task.WhenAll(all.Select(m => m.DrainAsync(timeout, cancellationToken))).ConfigureAwait(false);
+        var drained = await Task.WhenAll(all.Select(m => m.DrainAsync(timeout, cancellationToken))).ConfigureAwait(false);
+        return drained.All(done => done);
     }
 
     /// <summary>

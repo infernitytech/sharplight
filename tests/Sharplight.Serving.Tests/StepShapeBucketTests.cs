@@ -3,6 +3,7 @@ using Sharplight.Cuda;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Serving.Tests;
@@ -36,7 +37,7 @@ public class StepShapeBucketTests
         string path = Path.Combine(Models, name);
         Assert.SkipUnless(File.Exists(path), $"{path} not present");
         using var device = OpenDevice(gpu);
-        using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 256 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 256 }));
         using var padded = (MultiSequenceDecoder)model.CreateBatchDecoder(slots: 4);
         using var exact = (MultiSequenceDecoder)model.CreateBatchDecoder(slots: 4);
         Assert.True(padded.KvBlockSize > 0, "the decoder is not paged by default");
@@ -100,6 +101,74 @@ public class StepShapeBucketTests
         // The prompt-bearing steps run in buckets: 0 to 3 padded, 6 (64 rows) by its runs and logits rows only; decode-only steps never.
         Assert.Equal(4, paddedSteps);
         Assert.Equal(5, bucketedSteps);
+    }
+
+    /// <summary>
+    /// A padded step of a decoder with many slots (#1057): its runs table is filled with empty runs up to the slot count, so it has more
+    /// runs than rows. The mixed attention form (decode rows next to prompt chunks) skipped its flash half there, assuming that no run
+    /// can then be long, and the prompt runs got no attention output: garbage from the first token when many short prompts arrived at
+    /// once (128 slots). The padded step's logits must match the exact step's and those of one pass per sequence.
+    /// </summary>
+    [Theory]
+    [InlineData("gguf/tiny-random-qwen1-f32.gguf", false)]
+    [InlineData("gguf/Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf", true)]
+    public void PaddedSteps_OfManySlots_MatchExactSteps(string name, bool gpu)
+    {
+        string path = Path.Combine(Models, name);
+        Assert.SkipUnless(File.Exists(path), $"{path} not present");
+        const int Slots = 128, Decoding = 40, Prompts = 8;
+        using var device = OpenDevice(gpu);
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 256 }));
+        using var padded = (MultiSequenceDecoder)model.CreateBatchDecoder(slots: Slots);
+        using var exact = (MultiSequenceDecoder)model.CreateBatchDecoder(slots: Slots);
+        using var single = model.CreateBatchDecoder(slots: 2);
+        padded.PadsStepShapes = true;
+        var rng = new Random(1057);
+        int vocab = Math.Min(1000, model.Tokenizer.VocabSize);
+        int[] Tokens(int n) => [.. Enumerable.Range(0, n).Select(_ => rng.Next(10, vocab))];
+        int[][] decoding = [.. Enumerable.Range(0, Decoding).Select(_ => Tokens(3))];
+        int[][] prompts = [.. Enumerable.Range(0, Prompts).Select(i => Tokens(5 + i))];
+        // 40 short prompts in one pass (120 rows, padded to 128), then one token of each next to 8 prompts of 5-12 rows: 108 rows padded
+        // to 128 (decode rows next to prompt chunks: the mixed attention form) in 128 runs, so rows - runs + 1 is 1.
+        SequenceInput[] first = [.. decoding.Select((p, i) => new SequenceInput(i, p))];
+        SequenceInput[] second = [.. decoding.Select((p, i) => new SequenceInput(i, p[..1])), .. prompts.Select((p, i) => new SequenceInput(Decoding + i, p))];
+        foreach (var step in new[] { first, second })
+        {
+            var expected = exact.Step(step).Select(m => m.ToArray()).ToArray();
+            var actual = padded.Step(step).Select(m => m.ToArray()).ToArray();
+            Assert.True(padded.LastStepBucketed);
+            for (int u = 0; u < step.Length; u++)
+            {
+                double relative = Relative(actual[u], expected[u]);
+                Assert.True(relative <= (gpu ? 5e-2 : 1e-4), $"input {u} of {step.Length}: logits {relative:E2} (relative L2) away from the exact step");
+            }
+
+            if (step == second)
+            {
+                // The prompts' logits against one pass per sequence.
+                for (int i = 0; i < Prompts; i++)
+                {
+                    single.Reset(0);
+                    float[] alone = single.Step([new SequenceInput(0, prompts[i])])[0].ToArray();
+                    double relative = Relative(actual[Decoding + i], alone);
+                    Assert.True(relative <= (gpu ? 5e-2 : 1e-4), $"prompt {i}: logits {relative:E2} (relative L2) away from a pass of its own");
+                }
+            }
+        }
+    }
+
+    private static double Relative(float[] actual, float[] expected)
+    {
+        Assert.Equal(expected.Length, actual.Length);
+        double error = 0, norm = 0;
+        for (int i = 0; i < expected.Length; i++)
+        {
+            double e = actual[i] - expected[i];
+            error += e * e;
+            norm += (double)expected[i] * expected[i];
+        }
+
+        return Math.Sqrt(error / Math.Max(norm, 1e-30));
     }
 
     private static IComputeDevice OpenDevice(bool gpu)

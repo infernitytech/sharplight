@@ -2,7 +2,6 @@ using System.Runtime.CompilerServices;
 using Microsoft.Extensions.AI;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving.Chat;
-using Sharplight.Models;
 using Sharplight.Templating;
 using ChatFinishReason = Microsoft.Extensions.AI.ChatFinishReason;
 using ChatMessage = Microsoft.Extensions.AI.ChatMessage;
@@ -17,14 +16,15 @@ namespace Sharplight.Extensions.AI;
 /// <see cref="ServingChatClient"/> over a <see cref="Sharplight.Llm.Serving.Chat.ModelService"/> with audio input.
 /// <para>
 /// Thread safety: instances may be shared; whether calls run concurrently is up to the <see cref="ITextGenerationBackend"/>
-/// (the default <see cref="SessionGenerationBackend"/> serializes them). Dispose the client to release the model when it owns it.
+/// (the backend of the <see cref="SharplightChatClient(LlmModel, SharplightChatClientOptions?, bool)"/> constructor serializes them). Dispose the
+/// client to release the model when it owns it.
 /// </para>
 /// </summary>
 /// <example>
 /// <code>
 /// using var services = SharplightDefaults.CreateServiceProvider();
-/// using var client = SharplightChatClient.Load(services.GetRequiredService&lt;ModelLoader&gt;(), "qwen3-4b-q4_k_m.gguf",
-///     new LlmLoadOptions { Devices = [device] });
+/// var model = TaskModel.Load(services.GetRequiredService&lt;ModelLoader&gt;(), new LlmLoadOptions { ModelPath = "qwen3-4b-q4_k_m.gguf", Devices = [device] });
+/// using var client = new SharplightChatClient(new LlmModel(model), ownsModel: true);
 /// var response = await client.GetResponseAsync("Why is the sky blue?");
 /// Console.WriteLine(response.Text);
 /// </code>
@@ -33,39 +33,40 @@ public sealed class SharplightChatClient : IChatClient
 {
     private readonly ITextGenerationBackend _backend;
     private readonly SharplightChatClientOptions _options;
-    private readonly bool _ownsBackend;
+    private readonly bool _ownsModel;
     private readonly ChatClientMetadata _metadata;
     private ChatTemplate? _template;
 
     /// <summary>Creates a client over an arbitrary backend (for example a shared continuous-batching engine).</summary>
     /// <param name="backend">Supplies the chat template and the text stream.</param>
     /// <param name="options">Client configuration; defaults when null.</param>
-    /// <param name="ownsBackend">Dispose <paramref name="backend"/> together with the client.</param>
-    public SharplightChatClient(ITextGenerationBackend backend, SharplightChatClientOptions? options = null, bool ownsBackend = false)
+    /// <param name="ownsModel">Dispose the model (backend) together with the client.</param>
+    public SharplightChatClient(ITextGenerationBackend backend, SharplightChatClientOptions? options = null, bool ownsModel = false)
     {
+        ArgumentNullException.ThrowIfNull(backend);
         _backend = backend;
         _options = options ?? new();
-        _ownsBackend = ownsBackend;
-        _metadata = new ChatClientMetadata("sharplight", null, _options.ModelName ?? backend.ModelName);
+        _ownsModel = ownsModel;
+        _metadata = new ChatClientMetadata(TaskClientMetadataNames.Provider, null, _options.ModelId ?? backend.ModelName);
     }
 
     /// <summary>
-    /// Wraps a loaded model (one generation at a time): a <see cref="SessionGenerationBackend"/>, or a <see cref="DiffusionGenerationBackend"/>
-    /// for a masked-diffusion model. The model is not disposed with the client unless <paramref name="ownsModel"/>.
+    /// Wraps a loaded model, one generation at a time on an <see cref="InferenceSession"/> (a masked-diffusion model, <see cref="LlmModel.IsDiffusion"/>,
+    /// denoises each reply with a <see cref="TextDiffusionGenerator"/>).
     /// </summary>
+    /// <param name="model">The model.</param>
+    /// <param name="options">Client configuration; defaults when null.</param>
+    /// <param name="ownsModel">Dispose the model (backend) together with the client.</param>
     public SharplightChatClient(LlmModel model, SharplightChatClientOptions? options = null, bool ownsModel = false)
-        : this(model.IsDiffusion ? new DiffusionGenerationBackend(model, ownsModel) : new SessionGenerationBackend(model, ownsModel), options, ownsBackend: true)
+        : this(CreateBackend(model, ownsModel), options, ownsModel: true)
     {
     }
 
-    /// <summary>Loads a model and returns a client owning it.</summary>
-    /// <param name="loader">The model loader (from the service container: <c>services.AddSharplight()</c>).</param>
-    /// <param name="path">Model file or directory.</param>
-    /// <param name="load">Devices and compile settings.</param>
-    /// <param name="options">Client configuration; defaults when null.</param>
-    /// <returns>The client; disposing it disposes the model.</returns>
-    public static SharplightChatClient Load(ModelLoader loader, string path, LlmLoadOptions load, SharplightChatClientOptions? options = null)
-        => new(LlmModel.Load(loader, path, load), options, ownsModel: true);
+    private static ITextGenerationBackend CreateBackend(LlmModel model, bool ownsModel)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        return model.IsDiffusion ? new DiffusionGenerationBackend(model, ownsModel) : new SessionGenerationBackend(model, ownsModel);
+    }
 
     /// <summary>The backend that runs the generations.</summary>
     public ITextGenerationBackend Backend => _backend;
@@ -108,8 +109,8 @@ public sealed class SharplightChatClient : IChatClient
             ModelId = model,
         };
 
-        var result = new TextGenerationResult();
-        var genRequest = new TextGenerationRequest { Prompt = req.Prompt, Images = req.Images, Options = req.Options };
+        var result = new TextGenerationBackendResult();
+        var genRequest = new TextGenerationBackendRequest { Prompt = req.Prompt, Images = req.Images, Options = req.Options };
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         await foreach (var piece in _backend.GenerateAsync(genRequest, result, cts.Token).ConfigureAwait(false))
         {
@@ -163,19 +164,20 @@ public sealed class SharplightChatClient : IChatClient
     }
 
     /// <summary>
-    /// The configured markers and parsers; with a Gemma 4 template (<see cref="ToolCallFormats.ForTemplate"/>) and the default (Hermes) markers,
-    /// Gemma 4's markers and <see cref="Gemma4ToolCallParser"/> ahead of the configured parsers (#733).
+    /// The configured parsers (<see cref="SharplightChatClientOptions.ToolCallParsers"/>), or the built-in choice: <see cref="Gemma4ToolCallParser"/>
+    /// for a Gemma 4 template (<see cref="ToolCallFormats.ForTemplate"/>, #733), otherwise the Hermes / Qwen JSON and XML parsers.
     /// </summary>
     private ToolCallParserFormat CreateToolCallFormat(ToolSchemas tools)
     {
-        if (_options.ToolCallStart == SharplightChatClientOptions.DefaultToolCallStart && _options.ToolCallEnd == SharplightChatClientOptions.DefaultToolCallEnd
-            && ToolCallFormats.ForTemplate(_backend.ChatTemplate) is [var only] && only == ToolCallFormats.Gemma4)
+        if (_options.ToolCallParsers is { Count: > 0 } parsers)
         {
-            return new ToolCallParserFormat(Gemma4ToolCallParser.StartMarker, Gemma4ToolCallParser.EndMarker,
-                [new Gemma4ToolCallParser(), .. _options.ToolCallParsers], tools);
+            return new ToolCallParserFormat(parsers, tools);
         }
 
-        return new ToolCallParserFormat(_options.ToolCallStart, _options.ToolCallEnd, _options.ToolCallParsers, tools);
+        IToolCallParser[] builtIn = ToolCallFormats.ForTemplate(_backend.ChatTemplate) is [var only] && only == ToolCallFormats.Gemma4
+            ? [new Gemma4ToolCallParser()]
+            : [new JsonToolCallParser(), new XmlToolCallParser()];
+        return new ToolCallParserFormat(builtIn, tools);
     }
 
     private ChatTemplate CreateTemplate()
@@ -211,10 +213,10 @@ public sealed class SharplightChatClient : IChatClient
         return null;
     }
 
-    /// <summary>Disposes the backend when the client owns it.</summary>
+    /// <summary>Disposes the backend (and with it the model) when the client owns it.</summary>
     public void Dispose()
     {
-        if (_ownsBackend)
+        if (_ownsModel)
         {
             _backend.Dispose();
         }

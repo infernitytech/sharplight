@@ -1,6 +1,7 @@
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Families.Tests;
@@ -84,7 +85,7 @@ public class Fp8CheckpointTests(ITestOutputHelper output)
         var slot = new DeviceSlot { Device = provider.OpenDevice(device) };
         try
         {
-            using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions { Devices = [slot], ContextLength = 512, MaxBatchTokens = 128 });
+            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [slot], ContextLength = 512, MaxBatchTokens = 128 }));
             using var session = model.CreateSession(WellKnown.DecodeGraph);
             var ids = model.Tokenizer.Encode(Text, addSpecial: true, parseSpecial: false);
             var result = new List<(int, double, float[])>();

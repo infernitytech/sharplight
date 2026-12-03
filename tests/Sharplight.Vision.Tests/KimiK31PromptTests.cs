@@ -3,6 +3,7 @@ using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Models;
+using Sharplight.Tasks;
 
 namespace Sharplight.Vision.Tests;
 
@@ -41,10 +42,11 @@ public class KimiK31PromptTests
         string mmproj = Path.Combine(Models, "gguf/mmproj-tiny-random-kimi-k31-vl-f32.gguf");
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(Path.Combine(Images, "kimi-300x200.png")),
             "tiny Kimi GGUF, K3.1 mmproj or test images not available");
-        return LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+        return new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = gguf,
             Devices = [Env.Cpu()], ContextLength = 256, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        });
+        }));
     }
 
     private static ImageInput Png(string size) => PngCodec.Read(Path.Combine(Images, $"kimi-{size}.png"));
@@ -87,7 +89,7 @@ public class KimiK31PromptTests
         var chat = new ChatRequest
         {
             Messages = [new ChatTurn("user", Parts: [new ChatPart("text", "Look:"), new ChatPart("image", Image: new ImageData(png, "image/png", null)), new ChatPart("text", "What is it?")])],
-            Sampling = SamplingParams.GreedyDefault, MaxTokens = 4,
+            Sampling = SamplingOptions.Greedy, MaxTokens = 4,
         };
         var prompt = service.BuildPrompt(chat);
         Assert.Equal("Look:<|media_pad|>What is it?", prompt.Text);
@@ -125,7 +127,7 @@ public class KimiK31PromptTests
         using var vision = model.CreateVisionEncoder();
         using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
         var ids = new Generator(session, model.Tokenizer, vision)
-            .Generate("Look:<|kimi_image_placeholder|>What is it?", [Png(size)], new TextGenerationOptions { MaxNewTokens = expected.Length, Sampling = SamplingOptions.Greedy })
+            .Generate("Look:<|kimi_image_placeholder|>What is it?", [Png(size)], new TextGenerationOptions { MaxTokens = expected.Length, Sampling = SamplingOptions.Greedy })
             .Select(t => t.Id).ToArray();
         Assert.Equal(expected, ids);
     }

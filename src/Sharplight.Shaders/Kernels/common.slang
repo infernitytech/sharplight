@@ -979,7 +979,11 @@ uint16_t split_h1(float a, out uint16_t lo)
 // written by the producing GEMM's store (gemm_cm2 / splitk_reduce with Y_SPLIT) or split_blocks and read by gemm_cm2 with
 // X_BLOCKS. Per row of K values (K % 32 == 0): K hi halves, K lo halves, then K / 32 f32 inverse block scales (1 / split_scale of
 // the block's largest magnitude), padded to 16 bytes.
-#define SPLIT_BLOCK_ROW_BYTES(k) (4 * uint64_t(k) + ((uint64_t(k) / 8 + 15) / 16) * 16)
+// Block-scaled rows (#835, fast matrix precision, SPLIT_PARTS 1): the same without the lo halves (K hi halves, then the K / 32
+// inverse block scales), written with Y_SPLIT_PARTS 1 / split_blocks with SPLIT_PARTS 1 and read by the single-product GEMM.
+#define SPLIT_BLOCK_SCALE_BYTES(k) (((uint64_t(k) / 8 + 15) / 16) * 16)
+#define SPLIT_BLOCK_ROW_BYTES(k) (4 * uint64_t(k) + SPLIT_BLOCK_SCALE_BYTES(k))
+#define SCALED_BLOCK_ROW_BYTES(k) (2 * uint64_t(k) + SPLIT_BLOCK_SCALE_BYTES(k))
 
 // 8 values times s as packed hi parts (returned) and lo parts.
 uint4 split8_scaled(float v[8], float s, out uint4 lo)

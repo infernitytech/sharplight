@@ -3,6 +3,7 @@ using Sharplight.Cpu;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Families.Tests;
@@ -33,7 +34,7 @@ public class Raon1EffortTests
     {
         var reference = Reference();
         using var device = OpenDevice(vulkan);
-        using var model = LlmModel.Load(TestHost.Loader, Model, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 128, MaxBatchTokens = 16 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Model, Devices = [new DeviceSlot { Device = device }], ContextLength = 128, MaxBatchTokens = 16 }));
         Assert.NotNull(model.ReasoningEfforts);
         Assert.Equal("high", model.ReasoningEfforts.Default);
         foreach (string effort in Efforts)
@@ -65,13 +66,13 @@ public class Raon1EffortTests
     {
         var reference = Reference();
         using var device = OpenDevice(vulkan: false);
-        using var model = LlmModel.Load(TestHost.Loader, Model, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 128, MaxBatchTokens = 16 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Model, Devices = [new DeviceSlot { Device = device }], ContextLength = 128, MaxBatchTokens = 16 }));
         using var session = model.CreateSession();
         var generator = new Generator(session, model.Tokenizer);
         foreach (string effort in new[] { "low", "default", "none" })
         {
             session.Reset();
-            var options = new TextGenerationOptions { MaxNewTokens = 24, StopAtEog = false, Sampling = SamplingOptions.Greedy, ReasoningEffort = Effort(effort) };
+            var options = new TextGenerationOptions { MaxTokens = 24, StopAtEog = false, Sampling = SamplingOptions.Greedy, ReasoningEffort = Effort(effort) };
             int[] ids = [.. generator.Generate(reference.PromptIds, options).Where(t => t.Id >= 0).Select(t => t.Id)];
             AssertMatchesReference(effort, reference.Efforts[effort], ids);
         }
@@ -88,12 +89,14 @@ public class Raon1EffortTests
         string path = Path.Combine(Path.GetTempPath(), $"raon1-steer-{Guid.NewGuid():N}.slm");
         try
         {
-            using (var source = LlmModel.Load(TestHost.Loader, Model, options))
+            options.ModelPath = Model;
+            using (var source = new LlmModel(TaskModel.Load(TestHost.Loader, options)))
             {
                 Package.ModelPackage.Save(path, source.Definition, []);
             }
 
-            using var model = LlmModel.Load(TestHost.Loader, path, options);
+            options.ModelPath = path;
+            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, options));
             Assert.Equal(["none", "low", "medium", "high", "xhigh", "max"], model.ReasoningEfforts!.Names);
             Assert.Equal("high", model.ReasoningEfforts.Default);
             var ct = TestContext.Current.CancellationToken;
@@ -112,7 +115,7 @@ public class Raon1EffortTests
     {
         Assert.SkipUnless(Directory.Exists(Model), $"{Model} not present");
         using var device = OpenDevice(vulkan: false);
-        using var model = LlmModel.Load(TestHost.Loader, Model, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 16 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Model, Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 16 }));
         using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 1), model.Tokenizer, new EngineOptions());
         var e = Assert.Throws<EngineException>(() => engine.Submit(new GenerationRequest { PromptTokens = new int[] { 682, 9920 }, ReasoningEffort = "minimal" }));
         Assert.Equal("invalid_request", e.Code);
@@ -151,15 +154,15 @@ public class Raon1EffortTests
     {
         var handles = efforts.Select(effort => engine.Submit(new GenerationRequest
         {
-            PromptTokens = prompt, MaxTokens = 24, StopAtEog = false, Logprobs = true, Sampling = SamplingParams.GreedyDefault, ReasoningEffort = Effort(effort),
+            PromptTokens = prompt, MaxTokens = 24, StopAtEog = false, Logprobs = true, Sampling = SamplingOptions.Greedy, ReasoningEffort = Effort(effort),
         }, ct)).ToList();
         var results = await Task.WhenAll(handles.Select(h => h.CompleteAsync(ct)));
         foreach (var r in results)
         {
-            Assert.Null(r.Error);
+            Assert.Null(r.Failure);
         }
 
-        return [.. results.Select(r => r.Logprobs.Select(l => l.TokenId).ToArray())];
+        return [.. results.Select(r => r.Logprobs.Select(l => l.Id).ToArray())];
     }
 
     private sealed record EffortReference(int[] Ids, float[] Margins, float Alpha);

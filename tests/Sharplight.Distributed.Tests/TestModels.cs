@@ -1,10 +1,12 @@
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Cpu;
+using Sharplight.Distributed.Transport;
 using Sharplight.Distributed.Worker;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 
 namespace Sharplight.Distributed.Tests;
 
@@ -44,13 +46,13 @@ internal static class TestModels
     {
         var options = new SegmentWorkerOptions
         {
-            Listen = "127.0.0.1:0",
+            Listen = new SegmentEndpoint("127.0.0.1", 0),
             Name = "test-worker",
             Devices = [new DeviceSlot { Device = Cpu(), MemoryLimit = MemoryLimit }],
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         };
         configure?.Invoke(options);
-        var worker = new SegmentWorker(definition ?? Loader.Build(model), options);
+        var worker = new SegmentWorker(definition ?? Loader.Build(Loader.Open(model)), options);
         worker.Start();
         return worker;
     }
@@ -66,13 +68,14 @@ internal static class TestModels
 
     /// <summary>Loads a model over the given device slots (equal layer shares).</summary>
     public static LlmModel Load(string path, IEnumerable<IComputeDevice> devices, int context = 256)
-        => LlmModel.Load(Loader, path, new LlmLoadOptions
+        => new LlmModel(TaskModel.Load(Loader, new LlmLoadOptions
         {
+            ModelPath = path,
             Devices = [.. devices.Select(d => new DeviceSlot { Device = d, Weight = 1, MemoryLimit = MemoryLimit })],
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
             ContextLength = context,
             MaxBatchTokens = 32,
-        });
+        }));
 
     /// <summary>Greedy tokens of one sequence through a batch decoder, and the logits of each step.</summary>
     public static (int[] Tokens, float[][] Logits) Greedy(IBatchDecoder decoder, LlmModel model, string prompt, int count, int slot = 0)

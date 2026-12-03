@@ -20,6 +20,7 @@ using Sharplight.Llm.Serving;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Cuda;
+using Sharplight.Tasks;
 
 args = BenchToggles.Take(args);
 var argv = args.ToList();
@@ -44,12 +45,13 @@ string? providerName = Opt("--provider");
 var provider = services.GetRequiredService<ExecutionProviderCatalog>().Discover()
     .First(x => x.Availability.IsAvailable && (providerName is null ? x.Provider.Name != "cpu" : x.Provider.Name == providerName)).Provider;
 using var device = provider.OpenDevice(BenchDevices.Select(provider), new DeviceOptions());
-using var model = LlmModel.Load(loader, argv[0], new LlmLoadOptions
+using var model = new LlmModel(TaskModel.Load(loader, new LlmLoadOptions
 {
+    ModelPath = argv[0],
     Devices = [new DeviceSlot { Device = device }], ContextLength = seq, MaxBatchTokens = chunk,
     KvCacheType = Opt("--kv-type") is { } kvType ? Sharplight.Tensors.DataType.Get(kvType) : null,
     ExactSingleRowActivations = Opt("--exact-q8") is { } exact ? exact == "1" : null,
-});
+}));
 // Two slots: a single slot gets the session decoder, which returns the last row's logits only.
 using var dec = model.CreateBatchDecoder(2, seq, maxLogitsRows: chunk, kvCacheTokens: 0);
 int vocab = dec.VocabSize;

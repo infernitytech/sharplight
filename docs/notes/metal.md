@@ -105,12 +105,18 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   target), one small archive per compiled segment (`metal/segment/<hash of its kernel keys>`, `StoredSegmentPipelines`) plus per-kernel
   `metal/pipeline/<key>` entries (prepare), written in the background (`PipelineArchiveRecorder`, `ArchiveSaveSchedule` with #552's pacing;
   last save at device disposal). Never go back to one archive shared by all models: Metal's open / extend cost grows with all an archive
-  holds (169 MiB: 5-34 s per open, GBs of RSS, ~2 GB of `com.apple.gpuarchiver` work files leaked per merge, a full disk; docs/macos.md). `SHARPLIGHT_MTL_ARCHIVE_STORE=0` off. On the Mac mini (#680) every pipeline of a new re-signed host
+  holds (169 MiB: 5-34 s per open, GBs of RSS, ~2 GB of `com.apple.gpuarchiver` work files leaked per merge, a full disk; docs/macos.md). `SHARPLIGHT_MTL_ARCHIVE_STORE=0` off. Metal never deletes the
+  `gpuarchiver-*` work folder it creates for each archive pipelines are added to (#1072): `MetalBinaryArchive` watches the folder in all its adds and its serialization
+  (`ArchiveWorkDirectoryTracker`) and deletes it at disposal only if it was serialized and exactly one new entry appeared (the folder is shared
+  with other processes, whose live archives need theirs), so create every written archive through `MetalBinaryArchive` and dispose it. On the Mac mini (#680) every pipeline of a new re-signed host
   build came from it; `SHARPLIGHT_LOAD_TIMING` also prints `segment built in` / `stored archive opened in` (docs/macos.md).
   Cold loads (#932, docs/macos.md "Cold loads of large packages"): before wrapping a mapped model file, `MappedFilePrefault` reads each 8 MiB
   piece with `pread` (≤ 4 in flight), then touches it (disk speed, 3.3 GB/s; touching alone faults at 1-1.5 GB/s); `SHARPLIGHT_MTL_PREFAULT_READ=0` off.
   Evict a file from the page cache without sudo with `msync(MS_INVALIDATE)` on a mapping of it. Files written while a disk was nearly full can
   be 8 KiB-extent fragmented and read at 0.8 GB/s whatever the reader (`F_LOG2PHYS_EXT`); a plain copy fixes them.
+  The prefault `mlock`s the runs Metal wraps until the segment has committed the residency set, then unlocks (#1052, docs/macos.md
+  "Residency after the prefault"): under memory pressure the pages it read were evicted again, and `requestResidency` (which wires them)
+  faulted them back in at ~1 GB/s (1.2-3.9 s for 7 GB). `SHARPLIGHT_MTL_PREFAULT_LOCK=0` off; `SHARPLIGHT_LOAD_TIMING` prints `[load] residency set: ...`.
   Loads warn about such files (#938, `ModelFileFragmentation`: background extent count, log line prefix `ModelFileFragmentation.WarningPrefix`,
   which hosting / Studio route to their loggers as warnings; P/Invokes of variadic C functions on Apple arm64 must put the variadic arguments on the stack).
   Metal wraps only the runs of weights its kernels read in place (#940, `MappedWeightRuns`, docs/macos.md "Weights held once"): a wrapped
@@ -119,3 +125,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `GetMemoryInfo().Usage` (`currentAllocatedSize`), not `phys_footprint`, which leaves out wired file pages.
   Studio (#946) badges such library models and offers *Defragment (copy)* (`IModelMaintenance.DefragmentAsync`): never `File.Copy` for it, .NET clones on APFS
   and the clone keeps every extent; tests fake the measurement through `IFragmentationProbe`.
+- Single decode rows on Metal follow the GPU family (#1051, benchmarks §332): `MetalMatvecTuning` (Sharplight.Metal) → `LoweringOptions.Matvec` (`MatvecTuning`,
+  internal); Apple10 = Q4_0 half-block steps + `matvec_sk` 8 SIMD-groups from K = 2048, Apple7-9 the old layout until M1 numbers arrive (#1104).
+  Every split-K matvec of a compile must take the same step macros (`AddMatvecTuningMacros`: single rows, buckets, multi, fused bias) or
+  row invariance breaks. `SHARPLIGHT_MTL_MV_*` switches (docs/macos.md), `matvec_nr` = llama.cpp's mul_mv layout (plain compiles only).
+  Profile on the shared Mac mini by per-kernel sums (`SHARPLIGHT_MTL_PROFILE=1`), best of rounds: other agents' builds inflate whole runs 1.5-3x.

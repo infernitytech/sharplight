@@ -6,17 +6,17 @@ namespace Sharplight.Extensions.AI;
 
 /// <summary>
 /// <see cref="ITextGenerationBackend"/> over a masked-diffusion <see cref="LlmModel"/> (<see cref="LlmModel.IsDiffusion"/>: Dream, LLaDA): each
-/// request denoises a span of <see cref="TextGenerationOptions.MaxNewTokens"/> tokens (capped to the context) with a <see cref="DiffusionGenerator"/>
-/// on the schedule of <see cref="TextGenerationOptions.Diffusion"/>, and the text is streamed as one piece once the span is complete (the tokens
+/// request denoises a span of <see cref="TextGenerationOptions.MaxTokens"/> tokens (capped to the context) with a <see cref="TextDiffusionGenerator"/>
+/// on the schedule of <see cref="TextGenerationOptions.TextDiffusion"/>, and the text is streamed as one piece once the span is complete (the tokens
 /// are not final before the last step). Generations are serialized; the denoising graph is compiled on the first request.
 /// <see cref="SharplightChatClient"/> picks this backend for diffusion models.
 /// </summary>
-public sealed class DiffusionGenerationBackend : ITextGenerationBackend
+internal sealed class DiffusionGenerationBackend : ITextGenerationBackend
 {
     private readonly LlmModel _model;
     private readonly bool _ownsModel;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private DiffusionGenerator? _generator;
+    private TextDiffusionGenerator? _generator;
     private ChatSpecialTokens? _specialTokens;
     private int _disposed;
 
@@ -50,7 +50,7 @@ public sealed class DiffusionGenerationBackend : ITextGenerationBackend
     public int ContextLength { get; private set; }
 
     /// <inheritdoc/>
-    public async IAsyncEnumerable<string> GenerateAsync(TextGenerationRequest request, TextGenerationResult result,
+    public async IAsyncEnumerable<string> GenerateAsync(TextGenerationBackendRequest request, TextGenerationBackendResult result,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
@@ -77,9 +77,9 @@ public sealed class DiffusionGenerationBackend : ITextGenerationBackend
         }
     }
 
-    private string Run(TextGenerationRequest request, TextGenerationResult result, CancellationToken ct)
+    private string Run(TextGenerationBackendRequest request, TextGenerationBackendResult result, CancellationToken ct)
     {
-        var generator = _generator ??= _model.CreateDiffusionGenerator();
+        var generator = _generator ??= _model.CreateTextDiffusionGenerator();
         ContextLength = generator.ContextLength;
         var tokenizer = _model.Tokenizer;
         // The chat template emits BOS itself, so no special tokens are added here.
@@ -89,9 +89,9 @@ public sealed class DiffusionGenerationBackend : ITextGenerationBackend
             throw new InvalidOperationException($"The prompt ({prompt.Length} tokens) does not fit the context ({generator.ContextLength}).");
         }
 
-        var options = (_specialTokens ??= new ChatSpecialTokens(tokenizer, _model.ChatTemplate)).Apply(request.Options) with { MaxNewTokens = Math.Min(request.Options.MaxNewTokens, generator.ContextLength - prompt.Length) };
+        var options = (_specialTokens ??= new ChatSpecialTokens(tokenizer, _model.ChatTemplate)).Apply(request.Options) with { MaxTokens = Math.Min(request.Options.MaxTokens, generator.ContextLength - prompt.Length) };
         var ids = generator.Generate(prompt, options, _ => ct.ThrowIfCancellationRequested());
-        bool cut = ids.Length < options.MaxNewTokens;
+        bool cut = ids.Length < options.MaxTokens;
         result.PromptTokens = prompt.Length;
         // A span cut at an end-of-generation token counts that token, as the autoregressive backend does.
         result.GeneratedTokens = ids.Length + (cut ? 1 : 0);

@@ -3,6 +3,7 @@ using Sharplight.Cpu;
 using Sharplight.Cuda;
 using Sharplight.Llm;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Serving.Tests;
@@ -33,13 +34,14 @@ public class LoadProgressRealTests
     private static void LoadAndCheck(IComputeDevice device, bool expectUpload)
     {
         var log = new ProgressLog();
-        using var model = LlmModel.Load(TestHost.Loader, ModelPath, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = ModelPath,
             Devices = [new DeviceSlot { Device = device }],
             ContextLength = 256,
             MaxBatchTokens = 32,
             Progress = log,
-        });
+        }));
         Assert.Equal([LoadStage.Reading, LoadStage.Building], log.Stages);
         using var session = model.CreateSession();
 
@@ -88,11 +90,11 @@ public class LoadProgressRealTests
         using var device = OpenCpu();
         using var cts = new CancellationTokenSource();
         cts.Cancel();
-        Assert.ThrowsAny<OperationCanceledException>(() => LlmModel.Load(TestHost.Loader, ModelPath, new LlmLoadOptions
+        Assert.ThrowsAny<OperationCanceledException>(() => new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = ModelPath,
             Devices = [new DeviceSlot { Device = device }],
-            CancellationToken = cts.Token,
-        }));
+        }, cts.Token)));
     }
 
     /// <summary>
@@ -117,14 +119,14 @@ public class LoadProgressRealTests
         var error = Assert.ThrowsAny<OperationCanceledException>(() =>
         {
             // The model compiles its graphs with the first session; both observe the load's token.
-            using var model = LlmModel.Load(TestHost.Loader, ModelPath, new LlmLoadOptions
+            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
             {
+                ModelPath = ModelPath,
                 Devices = [new DeviceSlot { Device = device }],
                 ContextLength = 256,
                 MaxBatchTokens = 32,
                 Progress = progress,
-                CancellationToken = cts.Token,
-            });
+            }, cts.Token));
             using var session = model.CreateSession();
         });
         Assert.NotNull(progress.CanceledAt);

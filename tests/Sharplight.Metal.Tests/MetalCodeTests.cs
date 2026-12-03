@@ -2,6 +2,7 @@ using Sharplight.Graph;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Shaders;
+using Sharplight.Shaders.Lowering;
 using Sharplight.Tensors;
 using Sharplight.Vulkan.Tests;
 
@@ -152,7 +153,7 @@ public sealed class MetalCodeTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256, CacheFor = artifacts.For, MatrixPrecision = precision },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
         }), TestContext.Current.CancellationToken);
 
@@ -191,7 +192,7 @@ public sealed class MetalCodeTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = 512, ContextLength = 512, CacheFor = artifacts.For, MatrixPrecision = precision },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
         }), TestContext.Current.CancellationToken);
 
@@ -307,7 +308,7 @@ public sealed class MetalCodeTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = 512, ContextLength = 4096, CacheFor = artifacts.For },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
         }), TestContext.Current.CancellationToken);
 
@@ -360,7 +361,7 @@ public sealed class MetalCodeTests
                     {
                         MaxTokens = 8, ContextLength = 16, CacheFor = artifacts.For, RowInvariantRows = rows, ExactSingleRowActivations = exactSingleRows,
                     },
-                    ReservePerDevice = 0,
+                    DeviceReserveBytes = 0,
                 });
             }), TestContext.Current.CancellationToken);
 
@@ -399,7 +400,7 @@ public sealed class MetalCodeTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = 8, ContextLength = 16, CacheFor = artifacts.For },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
         }), TestContext.Current.CancellationToken);
 
@@ -436,7 +437,7 @@ public sealed class MetalCodeTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = maxTokens, ContextLength = 32, CacheFor = artifacts.For },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
         }), TestContext.Current.CancellationToken);
 
@@ -464,13 +465,56 @@ public sealed class MetalCodeTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = 8, ContextLength = 16, CacheFor = artifacts.For },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
         }), TestContext.Current.CancellationToken);
 
         var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).ToList();
         Assert.Equal(splitKKernels, sources.Count(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmatvec_sk\(")));
         Assert.Equal(1, sources.Count(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmatvec_mma\(")));
+    }
+
+    /// <summary>
+    /// The single-row matvec layout is chosen per Apple GPU family (#1051, <see cref="MetalMatvecTuning"/>): family 10 (M5 / M6, measured on
+    /// the M6) takes Q4_0 half-block steps and 8 SIMD-groups per row from K = 2048, families 7-9 keep the layout of before until measured,
+    /// so the known profiles' <c>matvec_sk</c> kernels of a Q4_0 [3840 → 2048] matmul differ between apple10 and the others only.
+    /// </summary>
+    [Fact]
+    public async Task SingleRowMatvecLayoutFollowsTheGpuFamily()
+    {
+        Assert.Equal(MatvecTuning.Default, MetalMatvecTuning.FamilyDefault(7));
+        Assert.Equal(MatvecTuning.Default, MetalMatvecTuning.FamilyDefault(9));
+        var m6 = MetalMatvecTuning.FamilyDefault(10);
+        Assert.True(m6.Q4HalfSteps);
+        Assert.Equal(8, m6.SplitKSubgroups);
+        Assert.Equal(2048, m6.SplitKSubgroupsMinK);
+        Assert.Empty(m6.RowsPerSubgroupFormats);
+
+        var provider = new MetalProvider();
+        async Task<string> SingleRowKernel(string family)
+        {
+            var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(provider.CreateKnownProfile(family), (device, artifacts, _) =>
+            {
+                var tg = new TG();
+                var x = tg.InF("x", TG.T, 3840);
+                tg.B.Output("y", tg.B.MatMul(x, tg.RandW("w", DataType.Q4_0, 0.1f, 2048, 3840)));
+                using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+                {
+                    Devices = [new DeviceSlot { Device = device }],
+                    Compile = new CompileOptions { MaxTokens = 1, ContextLength = 16, CacheFor = artifacts.For },
+                    DeviceReserveBytes = 0,
+                });
+            }), TestContext.Current.CancellationToken);
+            var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal))
+                .Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span))
+                .Where(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmatvec_sk\(")).Order(StringComparer.Ordinal).ToList();
+            Assert.NotEmpty(sources);
+            return string.Join("\n----\n", sources);
+        }
+
+        string apple7 = await SingleRowKernel("apple7");
+        Assert.Equal(apple7, await SingleRowKernel("apple9"));
+        Assert.NotEqual(apple7, await SingleRowKernel("apple10"));
     }
 
     /// <summary>
@@ -496,7 +540,7 @@ public sealed class MetalCodeTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = 4, ContextLength = 16, CacheFor = artifacts.For },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
         }), TestContext.Current.CancellationToken);
 
@@ -541,7 +585,7 @@ public sealed class MetalCodeTests
                 {
                     Devices = [new DeviceSlot { Device = device }],
                     Compile = new CompileOptions { MaxTokens = 640, ContextLength = 1024, CacheFor = artifacts.For },
-                    ReservePerDevice = 0,
+                    DeviceReserveBytes = 0,
                 });
             }
         }), TestContext.Current.CancellationToken);
@@ -774,6 +818,52 @@ public sealed class MetalCodeTests
     }
 
     [Fact]
+    public async Task WrittenArchivesDeleteTheirMetalWorkDirectories()
+    {
+        // #1072: every archive a pipeline is added to makes Metal create a gpuarchiver-* directory it never deletes (the test hosts of a
+        // few agents left ~2600 in 2 h). The archives the store recorder and the device stage write find and delete theirs.
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
+        var provider = new MetalProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No usable Metal device.");
+        Assert.SkipUnless(DiagnosticSwitches.StoreArchive, "The archive store is off (SHARPLIGHT_MTL_ARCHIVE_STORE=0).");
+        string? folder = GpuArchiverWorkDirectories.Folder;
+        Assert.NotNull(folder);
+        var info = provider.GetDevices()[0];
+        string directory = Path.Combine(Path.GetTempPath(), $"sharplight-archive-{Guid.NewGuid():N}");
+        try
+        {
+            MetalDevice device;
+            using (device = (MetalDevice)provider.OpenDevice(info, new DeviceOptions { KernelCacheDirectory = directory }))
+            {
+                Workload(device, new CompilationArtifacts(), TestContext.Current.CancellationToken);
+                var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(device.CreateProfile(), Workload), TestContext.Current.CancellationToken);
+                await provider.CompileDeviceSpecificAsync(device, portable, TestContext.Current.CancellationToken);
+            }
+
+            // The store recorder's entries (one archive each) and the device stage's archive.
+            int archives = device.PipelinesStored + 1;
+
+            var log = device.ArchiveWorkDirectories;
+            TestContext.Current.SendDiagnosticMessage(
+                $"{archives} archives written, {log.Deleted.Count} work directories deleted, {log.Unattributed} not attributed, {log.Undeleted} not deleted ({folder})");
+            Assert.Equal(0, log.Undeleted);
+            // Another process creating one in the same moment leaves an archive's directory unattributed (rare); most are found.
+            Assert.Equal(archives, log.Deleted.Count + log.Unattributed);
+            Assert.True(log.Deleted.Count > 0, "no work directory was found");
+            foreach (string deleted in log.Deleted)
+            {
+                Assert.Equal(folder, Path.GetDirectoryName(deleted));
+                Assert.StartsWith("gpuarchiver-", Path.GetFileName(deleted), StringComparison.Ordinal);
+                Assert.False(Directory.Exists(deleted), deleted);
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void ADamagedStoredArchiveIsRejectedAndReplaced()
     {
         Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
@@ -892,7 +982,7 @@ public sealed class MetalCodeTests
         {
             Devices = [new DeviceSlot { Device = device }],
             Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256 },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
         const int Rows = 4;
         var input = new float[Rows * 256];
@@ -1000,7 +1090,7 @@ public sealed class MetalCodeTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256, CacheFor = artifacts is null ? null : artifacts.For },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
             const int Rows = 16;
             var input = new float[Rows * 256];
@@ -1055,7 +1145,7 @@ public sealed class MetalCodeTests
                 {
                     Devices = [new DeviceSlot { Device = device }],
                     Compile = new CompileOptions { MaxTokens = 128, ContextLength = 256 },
-                    ReservePerDevice = 0,
+                    DeviceReserveBytes = 0,
                 });
                 foreach (var input in graph.Inputs)
                 {
@@ -1109,8 +1199,8 @@ public sealed class MetalCodeTests
             using var model = CompiledModel.Compile(graph, new PlacementOptions
             {
                 Devices = [new DeviceSlot { Device = device }],
-                Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256, CacheFor = artifacts.For, AllowReducedPrecision = reduced },
-                ReservePerDevice = 0,
+                Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256, CacheFor = artifacts.For, MatrixPrecision = reduced ? MatrixPrecision.Reduced : MatrixPrecision.Strict },
+                DeviceReserveBytes = 0,
             });
         }
     }

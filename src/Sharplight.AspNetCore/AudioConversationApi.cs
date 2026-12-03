@@ -17,7 +17,7 @@ namespace Sharplight.AspNetCore;
 /// <list type="bullet">
 /// <item><c>POST</c> (multipart form: <c>file</c> = WAV, <c>model</c>, <c>response_format</c> <c>json</c> (default: text, words, base64 WAV) or <c>wav</c>, and the
 /// conversation settings below): the whole recording in, the model's reply out (<see cref="ISpeechConversation.RespondAsync"/>).</item>
-/// <item><c>GET</c> with a WebSocket upgrade (settings as query parameters): a live conversation (<see cref="ISpeechConversation.ConverseAsync"/>). The client sends
+/// <item><c>GET</c> with a WebSocket upgrade (settings as query parameters): a live conversation (<see cref="ISpeechConversation.RespondStreamingAsync"/>). The client sends
 /// PCM as binary messages or <c>input_audio_buffer.append</c> events and ends its input with <c>input_audio_buffer.end</c>; the server sends
 /// <c>session.created</c>, <c>response.audio.delta</c> (base64 PCM, or binary messages with <c>binary_audio=true</c>), <c>response.audio_transcript.delta</c>,
 /// <c>response.done</c> and <c>error</c> events, shaped after OpenAI's Realtime API.</item>
@@ -25,7 +25,7 @@ namespace Sharplight.AspNetCore;
 /// Settings: <c>listen_after</c> (seconds of silence the model listens to after the input, default 5), <c>seed</c>, <c>temperature</c> / <c>top_k</c> (the audio
 /// codes; 0 = greedy), <c>text_temperature</c> / <c>text_top_k</c>, and for the WebSocket <c>input_audio_format</c> / <c>output_audio_format</c> (<c>pcm16</c>
 /// default, <c>float32</c>; little-endian mono), <c>input_sample_rate</c> (default the model's, other rates are resampled) and <c>chunk_frames</c>. A client runs one
-/// conversation at a time; requests wait for a free one up to <see cref="AudioModels.ConversationQueueTimeout"/>, then get 429 <c>model_busy</c>.
+/// conversation at a time; requests wait for a free one up to <see cref="AudioApiOptions.ConversationQueueTimeout"/>, then get 429 <c>model_busy</c>.
 /// </summary>
 internal static class AudioConversationApi
 {
@@ -52,7 +52,7 @@ internal static class AudioConversationApi
     {
         try
         {
-            await ConverseAsync(http);
+            await RespondStreamingAsync(http);
         }
         catch (ApiException ex) when (!http.Response.HasStarted)
         {
@@ -66,7 +66,7 @@ internal static class AudioConversationApi
 
     private static async Task RespondAsync(HttpContext http)
     {
-        var models = http.RequestServices.GetService<AudioModels>() ?? new AudioModels();
+        var models = http.RequestServices.GetService<AudioApiOptions>() ?? new AudioApiOptions();
         if (http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
         {
             limit.MaxRequestBodySize = models.MaxRequestBodyBytes;
@@ -91,8 +91,7 @@ internal static class AudioConversationApi
         {
             var buffer = new MemoryStream();
             await stream.CopyToAsync(buffer, http.RequestAborted);
-            buffer.Position = 0;
-            audio = WavFile.Read(buffer);
+            audio = ServerAudioFiles.Decode(http, buffer);
         }
 
         var (slot, lease) = await AcquireAsync(http, models, form["model"].FirstOrDefault());
@@ -103,13 +102,12 @@ internal static class AudioConversationApi
             result = await slot.Client.RespondAsync(audio, options, http.RequestAborted);
         }
 
-        using var wav = new MemoryStream();
-        WavFile.Write(wav, result.Audio);
+        byte[] wav = ServerAudioFiles.Wav(http, result.Audio);
         if (format == "wav")
         {
             http.Response.ContentType = "audio/wav";
             http.Response.ContentLength = wav.Length;
-            await http.Response.Body.WriteAsync(wav.ToArray(), http.RequestAborted);
+            await http.Response.Body.WriteAsync(wav, http.RequestAborted);
             return;
         }
 
@@ -125,11 +123,11 @@ internal static class AudioConversationApi
             ["words"] = words,
             ["duration"] = result.Audio.Duration.TotalSeconds,
             ["sample_rate"] = result.Audio.SampleRate,
-            ["audio"] = Convert.ToBase64String(wav.GetBuffer(), 0, (int)wav.Length),
+            ["audio"] = Convert.ToBase64String(wav),
         });
     }
 
-    private static async Task ConverseAsync(HttpContext http)
+    private static async Task RespondStreamingAsync(HttpContext http)
     {
         if (!http.WebSockets.IsWebSocketRequest)
         {
@@ -137,7 +135,7 @@ internal static class AudioConversationApi
                 + "POST a WAV file for a whole recording.");
         }
 
-        var models = http.RequestServices.GetService<AudioModels>() ?? new AudioModels();
+        var models = http.RequestServices.GetService<AudioApiOptions>() ?? new AudioApiOptions();
         var query = http.Request.Query;
         string? Get(string name) => query.TryGetValue(name, out var value) ? value.FirstOrDefault() : null;
         var options = Options(Get, streaming: true);
@@ -175,7 +173,7 @@ internal static class AudioConversationApi
         }
     }
 
-    private static async Task<(ClientSlots<ISpeechConversation>.Slot Slot, IDisposable? Lease)> AcquireAsync(HttpContext http, AudioModels models, string? requested)
+    private static async Task<(ClientSlots<ISpeechConversation>.Slot Slot, IDisposable? Lease)> AcquireAsync(HttpContext http, AudioApiOptions models, string? requested)
     {
         IReadOnlyList<ISpeechConversation> clients;
         IDisposable? lease = null;
@@ -310,7 +308,7 @@ internal static class AudioConversationApi
         return bytes;
     }
 
-    /// <summary>One live conversation over a WebSocket: the client's audio into <see cref="ISpeechConversation.ConverseAsync"/>, the model's audio and words back as events.</summary>
+    /// <summary>One live conversation over a WebSocket: the client's audio into <see cref="ISpeechConversation.RespondStreamingAsync"/>, the model's audio and words back as events.</summary>
     private sealed class LiveConversation(WebSocket socket, ISpeechConversation client, SpeechConversationOptions options, PcmFormat inputFormat, PcmFormat outputFormat,
         int inputRate, bool binaryAudio, TimeSpan? maxDuration, CancellationToken aborted)
         : RealtimeAudioSession(socket, inputFormat, inputRate, maxDuration, aborted)
@@ -319,7 +317,7 @@ internal static class AudioConversationApi
         {
             var text = new StringBuilder();
             var end = TimeSpan.Zero;
-            await foreach (var update in client.ConverseAsync(Input.ReadAllAsync(cancellationToken), options, cancellationToken))
+            await foreach (var update in client.RespondStreamingAsync(Input.ReadAllAsync(cancellationToken), options, cancellationToken))
             {
                 var audio = Encode(update.Audio.ToMono().Samples.Span, outputFormat);
                 if (binaryAudio)

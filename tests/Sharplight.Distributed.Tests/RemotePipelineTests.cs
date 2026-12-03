@@ -164,7 +164,7 @@ public class RemotePipelineTests
     public void SessionGeneratesTheSameText()
     {
         string path = TestModels.Require(TestModels.SmolLm);
-        var options = new TextGenerationOptions { MaxNewTokens = 10, Sampling = SamplingOptions.Greedy };
+        var options = new TextGenerationOptions { MaxTokens = 10, Sampling = SamplingOptions.Greedy };
         string expected;
         using (var cpu = TestModels.Cpu())
         using (var single = TestModels.Load(path, [cpu]))
@@ -260,7 +260,7 @@ public class RemotePipelineTests
     public void WorkerWithChangedWeightsIsRefused()
     {
         string path = TestModels.Require(TestModels.SmolLm);
-        var definition = TestModels.Loader.Build(path);
+        var definition = TestModels.Loader.Build(TestModels.Loader.Open(path));
         // The same model with one stored weight of the last layer altered (a different revision or a damaged copy). Weights the importer
         // derives (permuted q/k projections) are checked by metadata only unless WeightVerification.Full.
         var victim = definition.Weights["layers.29.mlp.down.weight"];
@@ -314,11 +314,11 @@ public class RemotePipelineTests
         try
         {
             Assert.InRange(remote[0].GetMemoryInfo().Available, 2.5 * (1L << 30), 3L << 30);
-            var graph = TestModels.Loader.Build(path).Graph(WellKnown.DecodeGraph);
+            var graph = TestModels.Loader.Build(TestModels.Loader.Open(path)).Graph(WellKnown.DecodeGraph);
             var plan = PlacementPlanner.Plan(graph, new PlacementOptions
             {
                 Devices = [.. remote.Select(d => new DeviceSlot { Device = d })],
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
                 Compile = new CompileOptions { MaxTokens = 32, ContextLength = 256 },
             });
             double ratio = (double)plan.BytesPerSlot[0] / plan.BytesPerSlot[1];

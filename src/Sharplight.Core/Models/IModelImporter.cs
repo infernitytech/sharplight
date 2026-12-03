@@ -39,7 +39,7 @@ public interface IModelImporter
 
     /// <summary>
     /// The companion files the model at <paramref name="path"/> needs and this importer finds next to it, by auxiliary role (e.g. the
-    /// text encoders and the VAE of a transformer-only diffusion checkpoint). <see cref="M:Sharplight.Models.ModelImporterCatalog.OpenSet(System.String,System.Collections.Generic.IEnumerable{System.Collections.Generic.KeyValuePair{System.String,System.String}})"/> opens them for
+    /// text encoders and the VAE of a transformer-only diffusion checkpoint). <see cref="ModelLoader.Open"/> opens them for
     /// the roles the caller does not give; empty by default.
     /// </summary>
     /// <param name="path">The primary model file or directory.</param>

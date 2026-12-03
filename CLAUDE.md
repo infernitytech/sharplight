@@ -22,16 +22,25 @@ Branches: `main` is the unstable integration branch (`0.X-alpha`; its pushes pub
 prerelease NuGet feed (GitHub Packages; daily `0.X.0-alpha.<height>` on nuget.org, #1061), the verified catalog and the model feed); `release/vX.Y` carries each stable line. The old
 `develop` branch was merged into `main` and retired (#47) — never target it.
 
-## Test policy
+## Test policy (#1064)
 
-<!-- Owned by #1064 (test policy, tools/affected-tests.py): its section replaces this interim text. -->
-- Worker: build only the projects you touched and their test projects, not the whole `Sharplight.slnx`. Run the tests of the
-  changed code and your new tests (filter by class / method). Run a whole suite only when you changed a shared layer (Core IR /
-  lowering, the shader compiler, the runtime). Run GPU suites only when you changed GPU code, and only for that provider.
-- Reviewer: read the diff and the worker's verification; run only the new / changed tests and the build. Don't re-run full suites
-  the worker reported green on the same commit unless the evidence is missing or looks wrong.
-- No follow-up issues that only re-run existing tests on another GPU; nightly full runs cover that.
-- Docs-only changes need no test runs.
+Machine time and GPU slots belong to new work, not to repeated runs. Complete suites run once a night per machine class
+(docs/nightly-tests.md), so a single issue runs only what its change can break.
+
+- **Start with `python3 tools/affected-tests.py`.** It reads the diff against origin/main (working tree included) and prints the build
+  of the affected test projects (never `Sharplight.slnx`, unless a `Directory.*` file changed), the suites with `-class` / `-method`
+  filters, the checks and a time estimate; `--run` runs them. Add the tests you wrote. Docs / CHANGELOG / comment-only changes need no tests.
+- **Worker:** build the affected projects; run the affected tests and the new ones. A whole suite only when a shared layer changed
+  (Core IR `Graph/`, `Runtime/`, `Tensors/`, the shader compiler and lowering in `Sharplight.Shaders`): then Core.Tests + Cpu.Tests whole
+  and the GPU smoke filter, never every provider suite. GPU suites only when GPU code changed, and only on that provider
+  (`SHARPLIGHT_TEST_PROVIDER`). In `complete_work`, list the commands you ran, the commit and the counts (passed / failed / skipped).
+- **Reviewer:** read the diff and the worker's verification. Build, and run only the new or changed tests
+  (`tools/affected-tests.py --head origin/issue-<n>` lists them). Run more only when the evidence is missing, doesn't match the
+  diff or looks wrong. Never repeat a full suite the worker reported green on the same commit.
+- **No follow-up issue just to re-run existing tests on another GPU or machine:** the nightly runs do that. File a hardware issue
+  only for work the nightly can't do: a new reference, a benchmark, or a model the nightly machine doesn't have.
+- Skipped tests are no evidence: a GPU case without a GPU, or a model case without its assets, skips. Say so instead of
+  reporting it green.
 
 ## Build and test
 
@@ -40,7 +49,8 @@ prerelease NuGet feed (GitHub Packages; daily `0.X.0-alpha.<height>` on nuget.or
   `eval "$(~/.dotnetup/dotnetup env script --shell bash --dotnet --dotnetup)"` (or prepend
   `~/.local/share/dotnetup/dotnet` to PATH and set `DOTNET_ROOT` to it) before building. The eval itself exits
   nonzero (a harmless trailing `hash -d`), so don't chain it with `&&`.
-- Build: `dotnet build Sharplight.slnx -c Release`. Keep builds niced on shared machines (`nice -n 10`).
+- Build: the affected projects (`tools/affected-tests.py`, see "Test policy"); the whole solution is `dotnet build Sharplight.slnx -c Release`.
+  Keep builds niced on shared machines (`nice -n 10`).
   The solution builds without compiler warnings (#852, #919): Directory.Build.props makes those kinds errors (ambiguous / unresolved crefs:
   write the overload's signature or the `M:` form; nullable CS860x: `!` where non-null is known). xUnit analyzer warnings remain (#1031).
   The bench tools (`bench/BatchBench`, `bench/SpecBench`, ...) are not in the solution: build them on their own
@@ -87,16 +97,18 @@ prerelease NuGet feed (GitHub Packages; daily `0.X.0-alpha.<height>` on nuget.or
 - Fixes are generic: no model-name special cases where a structural rule works, and no new module dependencies (a new package
   reference or project reference across layers) without a reason in the issue.
 - Feature toggles (#491): read every `SHARPLIGHT_*` switch through `FeatureToggles.Read(name)` (`Sharplight.Runtime`), never
-  `Environment.GetEnvironmentVariable` — that makes it settable from `DeviceOptions` / `TaskLoadOptions` / `ModelHostingOptions.FeatureToggles`
+  `Environment.GetEnvironmentVariable` — that makes it settable from `DeviceOptions` / `SharplightHostingOptions.FeatureToggles` / `FeatureToggles.Set`
   (CI: `tools/check-feature-toggles.py`; its allow-list is for paths, credentials and endpoints only). Document a new switch on its project's
   `DiagnosticSwitches`. A choice callers should make per model (not an A/B or diagnostic knob) belongs on the options object as a typed
-  property, with the toggle at most as a measurement override. Promoted so far (#493, list in docs/api-overview.md "Feature toggles"):
-  `DeviceOptions.Threads`, `TaskLoadOptions.MatrixPrecision` / `ExpertReadDepth` / `ExpertPredictionLayers` / `ReservePerSegment` /
-  `SegmentTiming` (resolved by `CompileMatrixPrecision()` / `PlacementReservePerSegment()`; `ExpertStore.ReadDepth` / `PredictionLayers`,
-  `ExpertPrediction.LayersFor(store)`). A new `CompileOptions` property must also be copied where `MultiSequenceDecoder.Create` rebuilds
+  property, with the toggle at most as a measurement override. Promoted so far (#493, #1081, list in docs/api-overview.md "Feature toggles"):
+  `DeviceOptions.Threads`, `TaskLoadOptions.MatrixPrecision` / `Experts.*` / `SegmentReserveBytes` / `SegmentTiming` / `LoadTiming` /
+  `WeightWarmup` / `FragmentationCheck`. Overrides of typed options are read only in `Runtime/ProcessOverrides.cs` (never in an option's
+  initializer); a load resolves them in `TaskLoadOptions` (`CompileMatrixPrecision()`, `PlacementSegmentReserveBytes()`, `CompileTimingLog()`,
+  ...) and `CompiledModel.Compile` applies them once more (`PlacementOptions.WithProcessOverrides()`). On / off toggles parse with
+  `FeatureToggles.ReadBool`. Per-model options carry no toggles and no `CancellationToken` (the load's token is the model's lifetime token). A new `CompileOptions` property must also be copied where `MultiSequenceDecoder.Create` rebuilds
   the options and, if remote segments need it, in `CompileOptionsCodec`.
-  Exposed where loads are configured (#497): hosting JSON `matrixPrecision` / `expertReadDepth` / `expertPredictionLayers` (defaults and
-  per model) and host `cpuThreads`, CLI `--matrix-precision` / `--expert-read-depth` / `--expert-predict` / `--threads` / `--segment-timing`
+  Exposed where loads are configured (#497): hosting JSON `matrixPrecision` / `experts: { readDepth, predictionLayers, reader, ... }`
+  (defaults and per model, `HostedExpertOptions`) and host `cpuThreads`, CLI `--matrix-precision` / `--expert-read-depth` / `--expert-predict` / `--threads` / `--segment-timing`
   (`RuntimeOptionSet`), Studio's load panel and *Settings > Engine > CPU threads*; a new typed load option belongs in all three.
   `AdapterOptions.PackageGraphs` too (#688): hosting `packageGraphs`, CLI `--package-graphs` / serve key `package-graphs`, Studio
   *Package graphs* (`.slm` only).
@@ -108,13 +120,15 @@ prerelease NuGet feed (GitHub Packages; daily `0.X.0-alpha.<height>` on nuget.or
   engine as NuGet packages and can build against this checkout with `-p:SharplightSource=local`. Keep engine API
   changes and their server callers in the same issue.
 - Control tokens in generated text (#677, docs/api-overview.md "Control tokens in the text"): serving and the MEAI chat clients hide them
-  (`SkipSpecialTokens`, default true) except those the chat template writes, the parser's markers and stop-string tokens (`SpecialTokenSets`,
+  (`SkipSpecialTokens`, default true on every generation type since #1082) except those the chat template writes, the parser's markers and stop-string tokens (`SpecialTokenSets`,
   `ModelService.ChatProtocolTokens`). A new output marker the parser must see has to be in the template or in `ModelService.ProtocolTokens`.
 - Public API breaks (#658, docs/releasing.md "API compatibility"): `dotnet pack` compares every package with the last nuget.org version
   (`api/ApiCompat.props`) and fails on an unlisted break, including renamed parameters and added parameters with defaults (binary
   breaks). For an intended break run `tools/api-compat/suppress.sh` (rewrites `api/suppressions/*.xml`) and add old → new to the newest
-  section of docs/migration.md (`tools/api-compat/check.py` must pass); changed defaults / behavior go there by hand. Prefer a new overload
-  or a default interface member over a break.
+  section of docs/migration.md (`tools/api-compat/check.py` must pass); changed defaults / behavior go there by hand.
+  Until 1.0, prefer the right API over compatibility (#1062, docs/releasing.md "Breaking changes until 1.0"): remove legacy overloads,
+  compatibility shims, `[Obsolete]` forwarders, duplicate entry points and old option / JSON names instead of keeping them, but never
+  silently (suppression + migration.md entry). Open API work for 0.6: docs/api-review-0.6.md.
 - Failures of a generation must surface as errors (#660): providers throw `DeviceExecutionException` / `DeviceLostException` for failed work, samplers throw
   `InvalidLogitsException` for rows without a finite value (device sampling returns token -1), `InferenceEngine.FailAll` drops idle contexts and published
   KV blocks. Inject them in tests with `FakeBatchDecoder.Fault` / `Corrupt` / `ResetFault` (`FailedGenerationTests`).
@@ -135,6 +149,7 @@ Details: docs/notes/machines.md. GPU sessions get their GPU(s) assigned; Vulkan 
 - Mac mini (Apple M6, `requires: macos, gpu`): Metal work and macOS CI notes in docs/notes/metal.md.
   Its 228 GB disk is shared by all slots: delete your own scratch / temp / model copies before finishing, check `df -h` before big downloads;
   `tools/infra/disk-guard.sh` cleans up every 20 min (models in `~/models`, keep list, details: docs/notes/metal.md "Mac mini disk", #1048).
+  Metal's `com.apple.gpuarchiver` work folders: each written binary archive leaves one, which `MetalBinaryArchive` deletes at disposal when it is certainly its own (serialized, exactly one new entry seen; #1072).
 
 ## Area notes (docs/notes/)
 
@@ -143,7 +158,7 @@ Read the note of every area your change touches before you start:
 | Note | Area |
 | --- | --- |
 | [machines.md](docs/notes/machines.md) | per-machine toolchains, `$LLAMA_ROOT`, provisioned model sets |
-| [testing.md](docs/notes/testing.md) | tiny test-model artifacts, popularity sweeps, GPU device selection in tests, Vulkan.Tests memory |
+| [testing.md](docs/notes/testing.md) | tiny test-model artifacts, popularity sweeps, GPU device selection in tests, Vulkan.Tests memory; affected-tests rules and nightly runs: [docs/nightly-tests.md](docs/nightly-tests.md) |
 | [studio.md](docs/notes/studio.md) | Studio app and its headless UI tests, Settings > Coding tools |
 | [llm-families.md](docs/notes/llm-families.md) | LLM architecture bring-up, llama.cpp references, importers, vision towers (mmproj) |
 | [speech.md](docs/notes/speech.md) | speech recognition, live transcription, TTS, speech-to-speech, audio models |

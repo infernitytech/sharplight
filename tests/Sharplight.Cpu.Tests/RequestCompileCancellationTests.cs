@@ -6,7 +6,7 @@ using Sharplight.Tasks;
 namespace Sharplight.Cpu.Tests;
 
 /// <summary>
-/// A request's token cancels its client's lazy compile (#647): <see cref="TaskModel.CompileComponent(string, string?, IReadOnlyDictionary{string, long}?, CancellationToken)"/>
+/// A request's token cancels its client's lazy compile (#647): <see cref="TaskModel.CompileComponent"/>
 /// is cancelled by the request or the model, and the compiled graph is not tied to the request afterwards.
 /// </summary>
 public class RequestCompileCancellationTests
@@ -42,12 +42,27 @@ public class RequestCompileCancellationTests
         var options = new TaskLoadOptions
         {
             Devices = [new DeviceSlot { Device = device }],
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
             MaxBatchTokens = 4,
             ContextLength = 4,
-            CancellationToken = modelToken,
+            ModelPath = "test.model",
+            FragmentationCheck = false,
         };
-        return new TaskModel(definition, source, options, new ArchitectureCatalog([]));
+        var loader = new ModelLoader(new ModelImporterCatalog([new FixedImporter(source)]), new ArchitectureCatalog([]));
+        return TaskModel.Load(loader, options, modelToken);
+    }
+
+    /// <summary>Opens every path as the one prebuilt <see cref="ModelSource"/>.</summary>
+    private sealed class FixedImporter(ModelSource source) : IModelImporter
+    {
+        /// <inheritdoc/>
+        public string Format => "test";
+
+        /// <inheritdoc/>
+        public bool CanOpen(string path) => true;
+
+        /// <inheritdoc/>
+        public ModelSource Open(string path) => source;
     }
 
     [Fact]
@@ -57,10 +72,10 @@ public class RequestCompileCancellationTests
         using var model = Model(device);
         using var request = new CancellationTokenSource();
         request.Cancel();
-        Assert.ThrowsAny<OperationCanceledException>(() => model.CompileComponent("model", null, null, request.Token));
+        Assert.ThrowsAny<OperationCanceledException>(() => model.CompileComponent("model", null, null, cancellationToken: request.Token));
         Assert.False(model.CancellationToken.IsCancellationRequested);
 
-        using var compiled = model.CompileComponent("model", null, null, CancellationToken.None);
+        using var compiled = model.CompileComponent("model", null, null, cancellationToken: CancellationToken.None);
         Assert.NotNull(compiled);
     }
 
@@ -70,12 +85,12 @@ public class RequestCompileCancellationTests
         using var request = new CancellationTokenSource();
         var device = new TokenRecordingDevice(Kit.Device) { BeforeCompile = request.Cancel };
         using var model = Model(device);
-        Assert.ThrowsAny<OperationCanceledException>(() => model.CompileComponent("model", null, null, request.Token));
+        Assert.ThrowsAny<OperationCanceledException>(() => model.CompileComponent("model", null, null, cancellationToken: request.Token));
         Assert.False(model.CancellationToken.IsCancellationRequested);
 
         device.BeforeCompile = null;
         using var next = new CancellationTokenSource();
-        using var compiled = model.CompileComponent("model", null, null, next.Token);
+        using var compiled = model.CompileComponent("model", null, null, cancellationToken: next.Token);
         Assert.NotNull(compiled);
     }
 
@@ -100,12 +115,21 @@ public class RequestCompileCancellationTests
     }
 
     [Fact]
+    public void Compile_OfAnAbandonedModel_ThrowsOperationCanceled()
+    {
+        using var abandon = new CancellationTokenSource();
+        using var model = Model(new TokenRecordingDevice(Kit.Device), abandon.Token);
+        abandon.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(() => model.CompileComponent("model"));
+    }
+
+    [Fact]
     public void WithoutARequestToken_TheCompileUsesTheModelToken()
     {
         using var abandon = new CancellationTokenSource();
         var device = new TokenRecordingDevice(Kit.Device);
         using var model = Model(device, abandon.Token);
-        using var compiled = model.CompileComponent("model", null, null, CancellationToken.None);
+        using var compiled = model.CompileComponent("model", null, null, cancellationToken: CancellationToken.None);
         Assert.Equal(model.CancellationToken, Assert.Single(device.Tokens));
     }
 

@@ -5,6 +5,7 @@ using Sharplight.Cpu;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Families.Tests;
@@ -66,10 +67,11 @@ public class QuantizedCheckpointTests(ITestOutputHelper output)
         {
             // The CPU run keeps f32 activations (no 8-bit integer-dot matvec), so it shows the weight decode alone.
             var disabled = vulkan ? new HashSet<string>() : new HashSet<string> { DeviceFeatures.IntDot };
-            using var model = LlmModel.Load(TestHost.Loader, directory, new LlmLoadOptions
+            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
             {
+                ModelPath = directory,
                 Devices = [slot], ContextLength = 256, MaxBatchTokens = 64, DisabledFeatures = disabled,
-            });
+            }));
             using var session = model.CreateSession(WellKnown.DecodeGraph);
             var chunks = new List<(int End, float[] Logits)>();
             if (positions == 1)

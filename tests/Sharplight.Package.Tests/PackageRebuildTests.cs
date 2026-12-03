@@ -3,6 +3,7 @@ using Sharplight.Graph;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Tensors;
 using Sharplight.Vision;
 using Xunit;
@@ -351,10 +352,11 @@ public class PackageRebuildTests
 
     private static LlmModel Load(string path, LlmLoadOptions options)
     {
+        options.ModelPath = path;
         options.Devices = [new DeviceSlot { Device = s_cpu.Value }];
         options.ContextLength = 64;
         options.MaxBatchTokens = 16;
-        return LlmModel.Load(TestHost.Loader, path, options);
+        return new LlmModel(TaskModel.Load(TestHost.Loader, options));
     }
 
     private static float[] Logits(string path, LlmLoadOptions options)

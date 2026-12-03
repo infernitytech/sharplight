@@ -19,18 +19,18 @@ namespace Sharplight.AspNetCore;
 /// documents it), <c>timestamp_granularities[]</c> (<c>word</c>: <c>verbose_json</c> lists <c>words</c> with their times) and <c>stream</c> (<c>true</c>: server-sent
 /// <c>transcript.text.delta</c> events per segment as the recognizer finishes it, then <c>transcript.text.done</c>, as OpenAI streams them)). <c>GET
 /// /v1/audio/transcriptions</c> with a WebSocket upgrade is live transcription (<see cref="LiveTranscriptionApi"/>). Recognizers are registered with <c>services.AddSharplightSpeechRecognizer(...)</c>;
-/// <c>MapSharplightServer</c> maps the endpoints when any is registered, or call <see cref="MapSharplightAudio"/>. Requests to one recognizer run
+/// <c>MapSharplightServer</c> maps the endpoints (<see cref="SharplightEndpointOptions.Audio"/>) when any is registered or the host's models are served. Requests to one recognizer run
 /// one at a time (recognizers are not thread-safe; the recognizer queues them).
 /// </summary>
 /// <example>
 /// <code>
 /// builder.Services.AddSharplight().AddSpeechRecognizer(o => { o.ModelPath = "whisper-small.slm"; o.Devices = [slot]; });
-/// builder.Services.AddSharplightSpeechRecognizer("whisper-1");   // serves the container's ISpeechRecognizer
+/// builder.Services.AddSharplightServer().AddSharplightSpeechRecognizer(name: "whisper-1");   // serves the container's ISpeechRecognizer
 /// var app = builder.Build();
-/// app.MapSharplightAudio();   // curl -F file=@talk.wav -F model=whisper-1 http://host/v1/audio/transcriptions
+/// app.MapSharplightServer();   // curl -F file=@talk.wav -F model=whisper-1 http://host/v1/audio/transcriptions
 /// </code>
 /// </example>
-public static class AudioApi
+internal static class AudioApi
 {
     // A WebSocket opens with GET over HTTP/1.1 and with an extended CONNECT over HTTP/2 (RFC 8441; browsers use it when the server offers it, as Kestrel does over TLS).
     // Routing matches the request's method as sent, so an endpoint mapped with GET only answers HTTP/2 WebSockets with 405.
@@ -45,7 +45,7 @@ public static class AudioApi
         /// <c>/v1/audio/conversation</c> (<c>POST</c> a recording, or a WebSocket for a live conversation; when a speech-to-speech model is registered or the host's
         /// models are served; see <see cref="AudioConversationApi"/>, the WebSocket needs <c>app.UseWebSockets()</c>, which <c>UseSharplightServer</c> adds).
         /// </summary>
-        public IEndpointRouteBuilder MapSharplightAudio()
+        internal IEndpointRouteBuilder MapSharplightAudio()
         {
             bool host = HostTaskModels.Enabled(routes.ServiceProvider);
             var registered = routes.ServiceProvider.GetService<AudioModelRegistrations>();
@@ -94,7 +94,7 @@ public static class AudioApi
 
     private static async Task Recognize(HttpContext http, bool translate)
     {
-        var models = http.RequestServices.GetService<AudioModels>() ?? new AudioModels();
+        var models = http.RequestServices.GetService<AudioApiOptions>() ?? new AudioApiOptions();
         if (http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
         {
             limit.MaxRequestBodySize = models.MaxRequestBodyBytes;
@@ -120,8 +120,7 @@ public static class AudioApi
         {
             var buffer = new MemoryStream();
             await upload.CopyToAsync(buffer, http.RequestAborted);
-            buffer.Position = 0;
-            audio = WavFile.Read(buffer);
+            audio = ServerAudioFiles.Decode(http, buffer);
         }
 
         bool stream = form["stream"].FirstOrDefault() is { Length: > 0 } streamText
@@ -140,7 +139,7 @@ public static class AudioApi
             Prompt = NullIfEmpty(form["prompt"].FirstOrDefault()),
             Sampling = temperature > 0 ? new Llm.SamplingOptions { Temperature = temperature, TopK = 0, TopP = 1 } : Llm.SamplingOptions.Greedy,
             // As OpenAI documents it: at temperature 0 the temperature rises automatically for windows whose text fails the log-probability checks.
-            TemperatureFallback = temperature > 0 ? null : TemperatureFallbackOptions.Default,
+            TemperatureFallback = temperature > 0 ? null : TemperatureFallbackOptions.Whisper,
             Timestamps = words ? TimestampGranularity.Word : TimestampGranularity.Segment,
         };
         if (stream)
@@ -210,7 +209,7 @@ public static class AudioApi
         }
     }
 
-    private static async Task<Leased<ISpeechRecognizer>> Pick(HttpContext http, AudioModels models, string? requested)
+    private static async Task<Leased<ISpeechRecognizer>> Pick(HttpContext http, AudioApiOptions models, string? requested)
     {
         if (requested is not null && models.Recognizers.TryGetValue(requested, out var recognizer))
         {
@@ -252,7 +251,7 @@ public static class AudioApi
 
     private static async Task Speak(HttpContext http)
     {
-        var models = http.RequestServices.GetService<AudioModels>() ?? new AudioModels();
+        var models = http.RequestServices.GetService<AudioApiOptions>() ?? new AudioApiOptions();
         using var document = await HttpJson.ReadBodyAsync(http, 1024 * 1024);
         var body = document.RootElement;
         string input = body.Str("input") is { Length: > 0 } text ? text : throw ApiException.BadRequest("'input' is required.", "input");
@@ -280,11 +279,10 @@ public static class AudioApi
             }
 
             var result = await synthesizer.SynthesizeAsync(input, options, http.RequestAborted);
-            using var wav = new MemoryStream();
-            WavFile.Write(wav, result.Audio);
+            byte[] wav = ServerAudioFiles.Wav(http, result.Audio);
             http.Response.ContentType = "audio/wav";
             http.Response.ContentLength = wav.Length;
-            await http.Response.Body.WriteAsync(wav.ToArray(), http.RequestAborted);
+            await http.Response.Body.WriteAsync(wav, http.RequestAborted);
         }
     }
 
@@ -294,7 +292,7 @@ public static class AudioApi
     /// answers of <c>/v1/chat/completions</c> (<see cref="ChatAudioOutput"/>).
     /// </summary>
     /// <exception cref="ApiException">404 when no such synthesizer exists.</exception>
-    internal static async Task<(ISpeechSynthesizer Synthesizer, IDisposable? Lease)> AcquireSynthesizerAsync(HttpContext http, AudioModels models, string? requested, string? parameter = "model")
+    internal static async Task<(ISpeechSynthesizer Synthesizer, IDisposable? Lease)> AcquireSynthesizerAsync(HttpContext http, AudioApiOptions models, string? requested, string? parameter = "model")
     {
         if (requested is not null && models.Synthesizers.TryGetValue(requested, out var registered))
         {
@@ -331,7 +329,7 @@ public static class AudioApi
         }
     }
 
-    private static async Task Write(HttpContext http, Transcription result, string format, bool translate)
+    private static async Task Write(HttpContext http, SpeechRecognitionResult result, string format, bool translate)
     {
         switch (format)
         {
@@ -367,12 +365,8 @@ public static class AudioApi
                 writer.WriteNumber("start", segment.Start.TotalSeconds);
                 writer.WriteNumber("end", segment.End.TotalSeconds);
                 writer.WriteString("text", segment.Text);
+                // OpenAI's verbose_json lists the segment's token ids; the engine does not expose model token ids in its results, so the array stays empty.
                 writer.WriteStartArray("tokens");
-                foreach (int token in segment.Tokens)
-                {
-                    writer.WriteNumberValue(token);
-                }
-
                 writer.WriteEndArray();
                 if (segment.AverageLogProbability is double logProbability)
                 {
@@ -408,7 +402,7 @@ public static class AudioApi
         await writer.FlushAsync(http.RequestAborted);
     }
 
-    private static string Subtitles(Transcription result, bool vtt)
+    private static string Subtitles(SpeechRecognitionResult result, bool vtt)
     {
         var text = new StringBuilder(vtt ? "WEBVTT\n\n" : "");
         for (int i = 0; i < result.Segments.Count; i++)

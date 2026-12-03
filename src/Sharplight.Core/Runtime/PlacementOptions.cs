@@ -8,27 +8,23 @@ public sealed record PlacementOptions
     /// <summary>Fallback device for unsupported ops and layers that do not fit (CPU offload). Optional.</summary>
     public DeviceSlot? Fallback { get; init; }
     /// <summary>Bytes reserved on every device for activations, scratch and driver overhead.</summary>
-    public long ReservePerDevice { get; init; } = 1L << 30;
+    public long DeviceReserveBytes { get; init; } = 1L << 30;
     /// <summary>
     /// Bytes reserved on a device for every extra device segment that moving groups to the <see cref="Fallback"/> creates (routed experts with
     /// <see cref="SplitExperts"/>, their streamed or sparse compilations, whole layers): a compiled segment's streams, launch recordings and
     /// graphs, and library workspace (its input and output buffers are counted apart). Null (the default): the largest
-    /// <see cref="IComputeDevice.SegmentOverheadBytes"/> of the devices, or <see cref="DefaultReservePerSegment"/> when none estimates it.
-    /// The default is <see cref="ReservePerSegmentOverride"/> (<c>SHARPLIGHT_SEGMENT_RESERVE_MIB</c>); loads take
-    /// <see cref="Tasks.TaskLoadOptions.ReservePerSegment"/>, which the toggle overrides.
+    /// <see cref="IComputeDevice.SegmentOverheadBytes"/> of the devices, or <see cref="DefaultSegmentReserveBytes"/> when none estimates it.
+    /// Loads take <see cref="Tasks.TaskLoadOptions.SegmentReserveBytes"/>; <see cref="CompiledModel.Compile"/> applies the feature toggle
+    /// <c>SHARPLIGHT_SEGMENT_RESERVE_MIB</c> (MiB) over it.
     /// </summary>
-    public long? ReservePerSegment { get; init; } = ReservePerSegmentOverride();
+    public long? SegmentReserveBytes { get; init; }
 
-    /// <summary>The reserve per device segment forced for the process (feature toggle <c>SHARPLIGHT_SEGMENT_RESERVE_MIB</c>, in MiB), or null.</summary>
-    public static long? ReservePerSegmentOverride()
-        => long.TryParse(FeatureToggles.Read("SHARPLIGHT_SEGMENT_RESERVE_MIB"), out long mib) && mib >= 0 ? mib << 20 : null;
+    /// <summary>The reserve per device segment when <see cref="SegmentReserveBytes"/> is not set and no device estimates its overhead: 8 MiB.</summary>
+    public const long DefaultSegmentReserveBytes = 8L << 20;
 
-    /// <summary>The reserve per device segment when <see cref="ReservePerSegment"/> is not set and no device estimates its overhead: 8 MiB.</summary>
-    public const long DefaultReservePerSegment = 8L << 20;
-
-    /// <summary>The bytes kept free per extra device segment: <see cref="ReservePerSegment"/>, or the devices' estimate.</summary>
-    internal long SegmentReserve => ReservePerSegment
-        ?? (Devices.Select(d => d.Device.SegmentOverheadBytes).DefaultIfEmpty(0).Max() is > 0 and var estimate ? estimate : DefaultReservePerSegment);
+    /// <summary>The bytes kept free per extra device segment: <see cref="SegmentReserveBytes"/>, or the devices' estimate.</summary>
+    internal long SegmentReserve => SegmentReserveBytes
+        ?? (Devices.Select(d => d.Device.SegmentOverheadBytes).DefaultIfEmpty(0).Max() is > 0 and var estimate ? estimate : DefaultSegmentReserveBytes);
     /// <summary>Bounds and feature switches used to compile every segment.</summary>
     public required CompileOptions Compile { get; init; }
     /// <summary>
@@ -40,8 +36,9 @@ public sealed record PlacementOptions
     /// <summary>
     /// With a <see cref="Fallback"/> device, whether the routed experts of mixture-of-experts layers are placed apart from the rest of their
     /// layer: when the model does not fit, the routed experts of the first layers go to the fallback (as llama.cpp's <c>--n-cpu-moe</c>), and
-    /// attention, shared experts, dense layers and the output head stay on the devices. Default true; <c>SHARPLIGHT_SPLIT_EXPERTS=0</c> also
-    /// turns it off (whole layers go to the fallback).
+    /// attention, shared experts, dense layers and the output head stay on the devices. Default true (whole layers go to the fallback when
+    /// false). Loads take <see cref="Tasks.ExpertOptions.SplitFromLayers"/>; <see cref="CompiledModel.Compile"/> applies the feature toggle
+    /// <c>SHARPLIGHT_SPLIT_EXPERTS=0|1</c> over it.
     /// </summary>
     public bool SplitExperts { get; init; } = true;
     /// <summary>
@@ -60,6 +57,28 @@ public sealed record PlacementOptions
     /// <summary>A copy with the compile options <paramref name="compile"/> and every other setting kept.</summary>
     internal PlacementOptions WithCompile(CompileOptions compile) => this with { Compile = compile };
 
-    /// <summary>A copy that reserves <paramref name="reservePerDevice"/> bytes on every device, every other setting kept.</summary>
-    internal PlacementOptions WithReserve(long reservePerDevice) => this with { ReservePerDevice = reservePerDevice };
+    /// <summary>A copy that reserves <paramref name="deviceReserveBytes"/> bytes on every device, every other setting kept.</summary>
+    internal PlacementOptions WithReserve(long deviceReserveBytes) => this with { DeviceReserveBytes = deviceReserveBytes };
+
+    /// <summary>
+    /// These options with the process-wide overrides applied (<see cref="ProcessOverrides"/>: matrix precision, reserve per segment, split
+    /// experts), or these options when no override is set.
+    /// </summary>
+    internal PlacementOptions WithProcessOverrides()
+    {
+        var precision = ProcessOverrides.MatrixPrecision;
+        var segmentReserve = ProcessOverrides.SegmentReserveBytes;
+        var splitExperts = ProcessOverrides.SplitExperts;
+        if (precision is null && segmentReserve is null && splitExperts is null)
+        {
+            return this;
+        }
+
+        return this with
+        {
+            Compile = precision is { } p && p != Compile.MatrixPrecision ? Compile with { MatrixPrecision = p } : Compile,
+            SegmentReserveBytes = segmentReserve ?? SegmentReserveBytes,
+            SplitExperts = splitExperts ?? SplitExperts,
+        };
+    }
 }

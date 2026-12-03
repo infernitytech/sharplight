@@ -28,7 +28,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   producer kernel of such inputs takes the `YS` macros (conv_epilogue.slang / conv_ys.slang); `SHARPLIGHT_CONV_CL_SHARED=0` /
   `SHARPLIGHT_CONV_CL_SCALED_SHARED=0` stage per conv for A/B.
 
-- 16-bit recurrent states (`AdapterOptions.RecurrentStateType`, `--reduced-precision` → bf16): `GatedDeltaRule`, `SelectiveScan` and
+- 16-bit recurrent states (`AdapterOptions.RecurrentStateType`, `MatrixPrecision.Reduced` (`--matrix-precision reduced`) → bf16): `GatedDeltaRule`, `SelectiveScan` and
   `Wkv6/7` keep f32 math and round the state after every token (`state16.slang` on the GPU, `RecurrentState16` on the CPU; the
   chunked delta rule and the chunked Mamba-2 SSD scan after every 64-row chunk, #11 / #114, the chunked Wkv7 after every 32-row chunk, #161). Keep that rule in new recurrence kernels: it makes outputs independent of how
   rows are batched, which speculative verification and prefix-cache snapshots rely on.
@@ -79,9 +79,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   (`GraphLowerer.SplitCopies.cs`, rows.slang `LN_SPLIT` 1 = also f32, 2 = split only once `ReadersUseCopy` holds; `SHARPLIGHT_NORM_SPLIT_COPY=0`
   off). `SplitReaderCode` mirrors `PlanMatMul`'s split-GEMM conditions: keep them in step when that plan changes. Rows of up to 512 values
   split by `split_rows_narrow` (`SHARPLIGHT_SPLIT_ROWS_NARROW=0` off). Split values must stay bit-identical to `split_rows` of the f32 rows.
-  Split-f16 GEMMs feeding another split-f16 GEMM (GELU MLPs, #429, benchmarks §303; CUDA C++, strict only) write block-split rows (one scale per
+  Split-f16 GEMMs feeding another split-f16 GEMM (GELU MLPs, #429, benchmarks §303; CUDA C++) write block-split rows (one scale per
   32 values, `ActivationCode.SplitF16Blocks`) from their store / split-K reduction (`Y_SPLIT`, straight from the mma accumulator registers), read with
   `X_BLOCKS` (per-step scales, staged with the x tile); other row counts run `split_blocks`. `SHARPLIGHT_GEMM_SPLIT_COPY=0` off.
+  Fast precision (#835, §330) does the same with block-scaled hi parts (`ActivationCode.ScaledF16Blocks`, `Y_SPLIT_PARTS 1`; the reader sums
+  each 32-value block from zero and multiplies it by the block scales, `XB_ACC_ADD`); `SHARPLIGHT_GEMM_SCALED_COPY=0` off for fast only.
 
 - GPU concatenation slices (#424, benchmarks §226): 2-D conv outputs may be batch-strided slices of a channel concatenation, so every
   conv store kernel adds `n * Y_GAP` (conv_epilogue.slang) to its y index while residual / split-K workspace indices stay dense; a new

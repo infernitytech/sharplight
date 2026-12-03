@@ -29,6 +29,18 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
 - Against vLLM (#1020, benchmarks §329 = current gap table and open follow-ups): vLLM 0.33 is in `~/.venvs/vllm` on fedora-blackwell only.
   `bench/s234_gate.sh gap|serve <out>` runs `s42_gap.sh` / `s16_serve.sh` for both engines gated on foreign SM use of the measured GPU
   (`MODELS` = table names or `name=checkpoint-dir` pairs, `VLLM_ARGS` / `VLLM_SERVE_ARGS` / `SL_SERVE_ARGS`, `CONCS`, `PMON_GPU`); compare within one gated hold, never across days.
+  #1021 (§333 = the re-measured points, follow-ups #1106-#1110): the NVFP4 checkpoints are in `~/models/hfsnap/{Qwen3-8B-FP4,Qwen3-8B-NVFP4,Qwen3-30B-A3B-NVFP4}`;
+  vLLM runs them with `--linear-backend cutlass --moe-backend cutlass` (FlashInfer's FP4 JIT fails), the ModelOpt one also with `JIT_MODELS=<name>` (its FP8-KV
+  attention is JIT-compiled). fedora-blackwell is a desktop shared with other agents: ~27 GB of the GPU is taken (vLLM `--gpu-memory-utilization 0.6`), its
+  load average sits at 9-14 (`MAX_LOAD=16`), and an agent's leftover `llama-server` makes `s16_serve.sh` refuse to start (rc=2; the queue moves on).
+  Per-kernel profiles of both engines: `bench/results/s1021/profile.sh` (vLLM without FlashInfer's sampler, like `s16_serve.sh`); `bench/s1021_summarize.py`
+  pools the serving rounds of several passes. Replace non-engine process names in `*.pmon.txt` / `*.gpu.txt` before committing (the desktop's apps show up).
+  9031898e6dc8 (RTX 5090, #1023) has vLLM 0.34 in `~/.venvs/vllm` (FlashInfer kernels from `vllm download-kernels`: no nvcc / ninja there), .NET 11 in
+  `~/.dotnet` (`PATH` + `DOTNET_ROOT`), Qwen3-8B-FP8 / nvidia/Qwen3-8B-FP4 in `~/models/hfsnap`, wikitext-2 in `~/data/wikitext2_test.txt`; its host load
+  average is ~30 from other containers, so run the gate with `MAX_LOAD=200`. `sharplight serve` needs `--max-queue` above the stream count beyond 64.
+- KV cache type from the checkpoint (#1023, docs/kv-cache.md 2.4): `general.kv_cache_quantization` (`fp8` from ModelOpt `kv_cache_quant_algo` /
+  compressed-tensors `kv_cache_scheme`) makes `ArchitectureCatalog.WithCheckpointKvCache` build `f8e4m3_b32` caches when the load sets no type
+  (`AdapterOptions.RequireKvCacheType` false). Front ends must pass null, not "f16", for "the model's default" (CLI `--kv-type` has no default value now).
 
 - Batch decoders fit themselves to the device (#210, benchmarks §154, docs/kv-cache.md "Defaults and sizing"): without a fallback,
   `CreateBatchDecoder` shrinks a default-sized paged pool, then halves its rows per step below `LlmModel.BatchTokens` (≥ 128) until
@@ -52,7 +64,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   Check with a thread-pool probe in the hosting process (docs/api-overview.md "Threading contract").
 
 - Cancellation (#638, docs/api-overview.md "Threading contract"): a model's lifetime token (`TaskModel.CancellationToken`, `LlmModel`'s
-  `_cancellation`: `TaskLoadOptions.CancellationToken` linked with the token given to `Load`) goes into every `CompileOptions` the model builds;
+  `_cancellation`: the token given to `Load`) goes into every `CompileOptions` the model builds;
   a new compile path of a loaded model must pass it too (`PlacementFor`, `VisionEncoder.Create`, `PackedBatchRunner.Compile`). `ModelHost` keeps one
   `CancellationTokenSource` per load (`CancelLoad`, unload while loading, dispose); a cancelled load ends `Unloaded` with `ModelLoadCanceledException`.
   Kernel compiles take the load's token too (#682: `SlangCompiler.Compile` / `CompileLibrary` / `CompileCuda` overloads with a token, the lowering
@@ -71,6 +83,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   and, with `EngineOptions.PricedStepShapes`, where `StepShapePrice` (row price fitted over the rows a step ran, pad rows included, against the
   reported recording time) says the pad rows cost less; nothing pads until both are measured. Step profiles have a `pad_rows` column and the price after each step
   (`shape_row_ms`, `shape_record_ms`, #671). CUDA serving A/B in benchmarks.md §289 (`bench/results/s289/ab.sh`, `rounds.py`).
+  A bucketed step fills its runs table with empty runs up to the slot count, so it can have more runs than rows: lowering rules that assume every
+  run has rows (the mixed attention step's flash-half skip, `SkipWithoutLongRuns`) must apply only where the step binds `WellKnown.EmptyRunsStepSymbol`
+  to 0 (#1057: with 128 slots, mixed steps of ≤ 142 rows lost their prompt runs' attention: garbage first tokens under bursts of short prompts;
+  `StepShapeBucketTests.PaddedSteps_OfManySlots_MatchExactSteps`). Per-step symbols that no tensor has go into the program's symbols via `GraphLowerer._stepSymbols`.
   The priced chunk rule (`TileStepCost`, #674, §290) prices steps without their recording where shapes repeat
   (`MultiSequenceDecoder.BucketsStepShapes`), counts pad rows as prompt rows, caps host stalls at 1.25x a tile count's price, measures the
   small chunks on their own tile count (a few probe steps) before refusing them and has hysteresis; judge it per round with

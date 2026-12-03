@@ -523,6 +523,7 @@ internal sealed class TokenForecasterClient : ITimeSeriesForecaster
             _run.Symbols[WellKnown.EncoderSymbol] = encoderRows;
             _run.Symbols[OutputRowsSymbol] = count;
             _run.Symbols[WellKnown.RunSymbol] = count;
+            _run.Symbols[WellKnown.EmptyRunsStepSymbol] = 0;
             _run.Scalars[WellKnown.PastScalar] = position;
             _run.Scalars[WellKnown.SourcePastScalar] = 0;
             _decoder.Run(_run);

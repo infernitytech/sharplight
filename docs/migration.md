@@ -2,7 +2,9 @@
 
 Sharplight is on 0.x: a minor version (0.6, 0.7, ...) may break the API. Every break is listed here, per version, as old → new,
 with the packages that were renamed or removed and the defaults and behavior that changed. Patch versions (0.6.1, 0.6.2, ...) of a
-release branch never break the API.
+release branch never break the API. Until 1.0 the API is being made final (#1062, [releasing.md](releasing.md#breaking-changes-until-10)):
+legacy overloads, compatibility shims and old option names are removed rather than kept, so a minor version can break more than
+usual, but every break is listed here. After 1.0 there are no breaks outside major versions.
 
 The lists come from an API diff of the packages (ApiCompat, see [How this list is kept](#how-this-list-is-kept)), not from memory:
 
@@ -44,6 +46,107 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
   `Sharplight.ImageCodecs` only through `Sharplight.Cpu` references the package itself; a graph with `ImageDecode` run without the ONNX
   importer (hand-built, or saved and reloaded in a process that never imported ONNX) calls `OnnxImageDecoding.Register()` or sets
   `ImageDecodeKernel.Decoder` first, else the CPU provider rejects the op.
+- **Speech log-mel features on the GPU under CUDA** (#817): `TaskLoadOptions.AudioFeatureExtraction` has a new default,
+  `AudioFeatureExtraction.Auto`: speech recognizers whose first device is a CUDA GPU compute their log-mel features as a graph on it
+  (`GraphLogMelSpectrogram`, same parity bounds as the host extractor, 1.3-9x faster; benchmarks §301.4); other devices keep the host
+  extractor. Set `AudioFeatureExtraction.Host` (or `SHARPLIGHT_AUDIO_FEATURES=host`) for the old behavior.
+
+- **Hosting JSON and configuration keys** (#1087, docs/hosting.md): keys that moved or changed their unit, and the file route. Unknown keys
+  are now errors (`FormatException` naming the key) in the JSON form and in configuration, so a removed key no longer passes silently.
+  - `lazy` (top level) → `defaults.lazy`; `idleTimeoutSeconds` (top level and per model) → `idleTimeout` in `defaults` / per model
+    (a number is still seconds; also `"90s"`, `"10m"`, `"1h"`, `"00:10:00"`; 0 or unset = never — a model's `idleTimeoutSeconds: 0` used to
+    fall back to the host's timeout, `idleTimeout: 0` now means never);
+  - `loadStartupModels` is gone: the models that are not lazy load at startup (`"defaults": { "lazy": true }` for none);
+  - `restartExitDelaySeconds` → `restartExitDelay` (seconds or a span);
+  - `expertCacheGiB` (GiB) → `experts.cache` (bytes or `"24G"`, as every other size; #1081 moved the expert keys into `experts`), now also in
+    `defaults`; `experts.hostReserve` likewise takes bytes or `"4G"`;
+  - every tuning key is now valid per model and in `defaults` (before, `maxQueue`, `prefillChunk`, `prefixCache`, `kvStateSnapshots`,
+    `kvWindowSlots`, the step keys, `kvAdmission`, `stepShapeBuckets` and speculation were defaults only; `pinned`,
+    the expert cache and `idleTimeout` per model only);
+  - the defaults' `slots` now also apply to speech-to-speech and speech-recognition models (their concurrent conversations / live
+    transcriptions; before they ignored it and took 1 unless the model set `slots`). Set `slots` on such a model to keep 1;
+  - `kind` reads and writes `chat`, `embedding`, `reranker`, `task` (unchanged on input); `HostStatus` JSON writes `task` instead of `Task`
+    for task models;
+  - `services.AddSharplightHosting(IConfiguration)` reads these keys with their JSON meaning; a server that bound its section with the
+    configuration binder (`section.Bind(options)`, property names such as `Reserve` / `IdleTimeoutSeconds`) uses the JSON keys now
+    (`reserve` / `budget` stay; sizes may be `"2G"`).
+- **`ModelRegistration.Lazy` replaces `LoadAtStartup`** (#1087): a registration without `Lazy` is now loaded by
+  `ModelHost.LoadStartupModelsAsync` (before, a registration without `LoadAtStartup = true` was lazy). Hosts that call
+  `LoadStartupModelsAsync` set `Lazy = true` on the registrations that load on demand.
+
+- **Load options read no environment in their initializers** (#1081): `new CompileOptions().MatrixPrecision` is `Strict` and
+  `new PlacementOptions { ... }.SegmentReserveBytes` null whatever `SHARPLIGHT_MATRIX_PRECISION` / `SHARPLIGHT_SEGMENT_RESERVE_MIB` say;
+  `CompiledModel.Compile` applies those toggles (and `SHARPLIGHT_SPLIT_EXPERTS`) over the options instead, so loads behave as before.
+  Code that compiles segments on a device directly no longer picks the toggles up.
+- **The load's cancellation token is the model's lifetime token** (#1081): with `TaskLoadOptions.CancellationToken` gone, the token passed
+  to `TaskModel.Load` / `LlmModel.Load` also cancels every later compilation of the model (`TaskModel.CancellationToken`), as the options'
+  token did. Pass a token you cancel only to abandon the model.
+- **Reduced precision gives recurrent states bf16 on task models too** (#1081): `MatrixPrecision.Reduced` (the old
+  `AllowReducedPrecision = true`) defaults `RecurrentStateType` to bf16 for every load, not only `LlmLoadOptions`; set
+  `RecurrentStateType = DataType.F32` for the old behaviour of task models.
+- **Toggles parse one way** (#1081): `SHARPLIGHT_LOAD_TIMING`, `SHARPLIGHT_WEIGHT_WARMUP`, `SHARPLIGHT_FRAGMENTATION_CHECK`,
+  `SHARPLIGHT_SPLIT_EXPERTS` and `SHARPLIGHT_NO_GRAPH_OPT` accept `1` / `true` / `on` / `yes` and `0` / `false` / `off` / `no`
+  (`FeatureToggles.ReadBool`); before, the providers took only `1` for load timing and some switches ignored `on` / `off`. Load timing
+  lines of a load with a `Log` go to that log instead of standard error (the providers' own lines stay on standard error).
+- **Segment protocol 5** (#1081): coordinators and segment workers must both run 0.6 (reduced precision travels as `MatrixPrecision`).
+
+
+- **Sampling defaults** (#1082): `SamplingOptions` (now the only sampling type) defaults to the model's distribution: temperature 1, no
+  top-k (0), top-p 1, repetition window 256, as `SamplingParams` did. The old `Sharplight.Llm.SamplingOptions` defaulted to temperature 0.7,
+  top-k 40, top-p 0.95 and a window of 64, so `TextGenerationOptions` / `Generator` runs and speech models given a `SamplingOptions` with
+  some values set sample differently; set those values explicitly for the old behavior. `Sampler` (the single-sequence path) now also
+  applies `PresencePenalty`, `FrequencyPenalty` and `LogitBias`.
+- **`SkipSpecialTokens` is true on every generation type** (#1082): `TextGenerationOptions` and `GenerationRequest` hide control tokens from
+  the generated text by default, as `ChatRequest` and `CompletionRequest` (and vLLM's `skip_special_tokens`) already did; token ids and
+  logprobs still report them. Set it to false to see the raw output.
+- **Chat reasoning** (#1082): `ChatReasoning.WithEffort(...)` (OpenAI `reasoning_effort` other than `none`) also passes `enable_thinking = true`
+  to the chat template; before, an effort alone left the template's default. `ChatRequest.Reasoning` wins over an `enable_thinking` in
+  `TemplateContext` (before, the context won); the HTTP `chat_template_kwargs.enable_thinking` is mapped to `Reasoning`, and a
+  `reasoning_effort` in the same request wins over it (`"medium"` with `enable_thinking: false` now thinks at medium).
+- **Failures carry an exception** (#1082): every `FinishReason.Error` (and a running request's timeout) has `Failure` set, an
+  `EngineException` (or `TimeoutException`) when the engine had only a message.
+
+- **HTTP server, MEAI clients** (#1088): `AddSharplightImageGenerator(generator)`, `AddSharplightTimeSeriesForecaster(forecaster)` and
+  `AddSharplightSpeechRecognizer(recognizer)` without a name serve the client under its model name (`Metadata.ModelName`) instead of
+  `default`; the container's client (`null`) is still served as `default`. `SharplightChatClient` ignores
+  `ChatOptions.AdditionalProperties["enable_thinking"]`: thinking comes from `ChatOptions.Reasoning` (effort `None` = off, any other = on)
+  or `SharplightChatClientOptions.DefaultReasoning`, and stays off without either. On a Gemma 4 chat template the built-in tool-call parsing
+  uses only the Gemma 4 parser (before, the JSON and XML parsers were also tried on Gemma 4 blocks).
+
+### C API (ABI 2)
+
+The C API (`sharplight.h`, `Sharplight.Native`, docs/c-api.md) is not covered by ApiCompat, so its changes are listed here by hand
+(#1090). `SHARPLIGHT_ABI_VERSION` / `sharplight_abi_version()` is now 2: a host built with the 0.5 header gets
+`SHARPLIGHT_ERROR_ABI_MISMATCH` from `sharplight_engine_create` and must be rebuilt with the new header. Struct fields moved, so code
+that initializes structs positionally (without the `*_INIT` macros) or keeps its own bindings (Rust, C#, Python) must follow the new
+order; the `*_INIT` macros and designated initializers need only the renames below.
+
+| Old (ABI 1) | New (ABI 2) | Note |
+|---|---|---|
+| `sharplight_engine_devices` | `sharplight_engine_get_devices` | queries returning a result are `<object>_get_<what>` |
+| `sharplight_engine_restart_required` | `sharplight_engine_get_restart_required` | |
+| `sharplight_engine_prepare` | `sharplight_engine_precompile` | the .NET name (`IModelHostManager.PrecompileAsync`) |
+| `sharplight_prepare_options`, `SHARPLIGHT_PREPARE_OPTIONS_INIT` | `sharplight_precompile_options`, `SHARPLIGHT_PRECOMPILE_OPTIONS_INIT` | |
+| `sharplight_prepare_result` | `sharplight_precompile_result` | same fields |
+| `SHARPLIGHT_PREPARE_INTO_PACKAGE` | `SHARPLIGHT_PRECOMPILE_INTO_PACKAGE` | same value (1) |
+| `sharplight_transcription_live_start` / `_push` / `_finish` | `sharplight_live_transcription_start` / `_push` / `_finish` | named after the type `sharplight_live_transcription` |
+| `SHARPLIGHT_LIVE_TRANSLATE` (2) | `SHARPLIGHT_TRANSCRIBE_TRANSLATE` (1) | one translate flag for whole-recording and live transcriptions |
+| `SHARPLIGHT_LIVE_NO_PARTIALS` = 1 | `SHARPLIGHT_LIVE_NO_PARTIALS` = 2 | value changed (1 is the translate flag) |
+| `SHARPLIGHT_LOG_DEFAULT` (0) | `SHARPLIGHT_LOG_INFO` (3) | removed; `log_level` 0 is now `INVALID_ARGUMENT`, `SHARPLIGHT_ENGINE_OPTIONS_INIT` sets `SHARPLIGHT_LOG_INFO` |
+| `sharplight_model_options.cpu_offload` (`int32_t`, 1 = on) | `sharplight_model_options.flags` with `SHARPLIGHT_MODEL_CPU_OFFLOAD` | |
+| `sharplight_model_options` order: `context_length` second, `task` last (after `reserved`) | `struct_size, flags, path, task, device, kv_type, projector, kv_tokens, context_length, slots, batch_tokens, reserved` | `task` next to `path` |
+| `sharplight_chat_request`: `reserved` between `timeout_ms` and `seed` | `..., json_schema, seed, cancellation, on_text, user_data, max_tokens, temperature, top_p, top_k, min_p, repetition_penalty, timeout_ms, reserved` | reserved space last |
+| `sharplight_live_transcription_options`: `reserved` before `cancellation` | `..., prompt, cancellation, on_update, user_data, update_interval_ms, max_pending_audio_ms, agreement_passes, reserved` | |
+| `sharplight_load_options.reserved` | `sharplight_load_options.flags` | no flags yet: 0 |
+| `sharplight_chat_result`: token counts before the timings | `..., finish_reason, queue_ms, prefill_ms, decode_ms, total_ms, text, reasoning, prompt_tokens, cached_tokens, generated_tokens, reserved` | result struct: read fields by name |
+| `sharplight_fit.loads_as_configured` third | `loads_as_configured, reserved` last | |
+| `sharplight_model_info.active_requests` before `path` | `active_requests, reserved` last | |
+| `sharplight_restart_required`: `device_count, reserved` before `device_id` | `restart_required, device_id, reason, device_count, reserved` | |
+| `SHARPLIGHT_VULKAN_LIBRARY`, `SHARPLIGHT_VK_DEVICES`, `SHARPLIGHT_LIMIT_DEVICE_MEMORY`, `SHARPLIGHT_LIMIT_MAX_ALLOCATION`, other `SHARPLIGHT_*` switches (environment only) | also `sharplight_engine_options.vulkan_library`, `vulkan_devices` / `vulkan_device_count`, `device_memory_limit`, `max_allocation`, `feature_toggles` / `feature_toggle_count` | new fields before `log_level`; process-wide (docs/c-api.md "Process-wide settings"). `SHARPLIGHT_MALLOC_TRIM_THRESHOLD` stays an environment variable |
+| header and docs: `"cuda:0"`, "CUDA sticky errors" | removed | the C API registers Metal, Vulkan and CPU only |
+
+Unchanged on purpose: `sharplight_model_unload(model, drain_ms, error)` keeps its plain parameter (an unload has no progress and no
+cancellation; docs/c-api.md "State, unload, idle"), and `sharplight_model_warm_up` keeps the name of .NET's `ModelService.WarmUpAsync`.
 
 ### API (old → new)
 
@@ -69,9 +172,224 @@ constructors and object initializers compile unchanged; read through `.Span`, co
 |---|---|---|
 | `ImagePrompts.WithImages(GenerationRequest, IReadOnlyList<ImageInput>)` | `WithImages(GenerationRequest, IReadOnlyList<ImageInput>, IReadOnlyList<VideoInput>? videos = null, IReadOnlyList<int>? videoAudioRows = null)` (calls with two arguments compile unchanged) | binary |
 
+**Load options** (#1081, area 2 of the 0.6 API review: one precision knob, one home per setting, typed options for load-time toggles)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `TaskLoadOptions.AllowReducedPrecision = true` | `MatrixPrecision = MatrixPrecision.Reduced` (new enum value; `CompileOptions.AllowReducedPrecision` is internal and derived from it) | source / binary |
+| `CompileOptions.AllowReducedPrecision` (init) | `CompileOptions.MatrixPrecision = MatrixPrecision.Reduced` | source / binary |
+| `TaskLoadOptions.BlockScaledFp8 = false` | `DisabledFeatures.Add(DeviceFeatures.BlockScaledFp8)` (the mode stays on by default where supported) | source / binary |
+| `TaskLoadOptions.HalfPrecisionMatrices` (`bool?`: false / true / null) | `WeightStorage` (`WeightStorage.Stored` / `Half` / `HalfOnGpu`) | source / binary |
+| `LlmLoadOptions.KvCacheType`, `LlmLoadOptions.RecurrentStateType` | `TaskLoadOptions.KvCacheType` / `RecurrentStateType` (the base class: every model kind; `new LlmLoadOptions { KvCacheType = … }` compiles unchanged) | binary |
+| `TaskLoadOptions.Adapter.ContextLength` / `.KvCacheType` / `.RecurrentStateType` set on load options | `TaskLoadOptions.ContextLength` / `KvCacheType` / `RecurrentStateType`; a load throws `ArgumentException` when `Adapter` sets them. `AdapterOptions.KvCacheType`, `ContextLength`, `RecurrentStateType`, `RequireKvCacheType` are init-only (for `ModelLoader.Build` callers) | source / binary |
+| `AdapterOptions.With(DataType, int)`, `AdapterOptions.With(DataType, int, DataType)` | an object initializer, or `WithContext(int)` | source / binary |
+| `TaskLoadOptions.CancellationToken` | the `cancellationToken` parameter of the load (also the model's lifetime token, `TaskModel.CancellationToken`) | source / binary |
+| `TaskLoadOptions.FeatureToggles` | process-wide `FeatureToggles.Set(name, value)` or `ModelHostingOptions.FeatureToggles` (per-model toggles could not differ between models anyway) | source / binary |
+| `TaskLoadOptions.ExpertsOnDisk`, `ExpertCacheBytes`, `ExpertPrefillOnDevices`, `ExpertReadDepth`, `ExpertPredictionLayers` | `TaskLoadOptions.Experts` (`ExpertOptions`): `.OnDisk`, `.CacheBytes`, `.PrefillOnDevices`, `.ReadDepth`, `.PredictionLayers`; new `.HostReserveBytes`, `.Reader` (`ExpertReaderKind`), `.CachePolicy` (`ExpertCachePolicy`, now public), `.SplitFromLayers` (was only `PlacementOptions.SplitExperts`) | source / binary |
+| `SegmentWorkerOptions.ExpertsOnDisk`, `ExpertCacheBytes`, `ExpertReadDepth`, `ExpertPredictionLayers`, `ExpertPrefillOnDevices` | `SegmentWorkerOptions.Experts` (`ExpertOptions`) | source / binary |
+| `TaskLoadOptions.ReservePerDevice`, `ReservePerSegment`; `PlacementOptions.ReservePerDevice`, `ReservePerSegment`, `DefaultReservePerSegment`; `SegmentWorkerOptions.ReservePerDevice` | `DeviceReserveBytes`, `SegmentReserveBytes`, `DefaultSegmentReserveBytes` (sizes in bytes end in `Bytes`) | source / binary |
+| — (toggles only) | `TaskLoadOptions.LoadTiming` (`SHARPLIGHT_LOAD_TIMING`, lines to `Log`), `WeightWarmup` (`SHARPLIGHT_WEIGHT_WARMUP`), `FragmentationCheck` (`SHARPLIGHT_FRAGMENTATION_CHECK`); `CompileOptions.TimingLog`, `CompileOptions.WeightWarmup`; `FeatureToggles.ReadBool` | new |
+| `ExpertReaders.CreateDefault(Action<string>?, int?)` | `CreateDefault(Action<string>?, int?, ExpertReaderKind?)` (calls compile unchanged) | binary |
+| `GraphOptimizer.DisabledByEnvironment` | internal; set `AdapterOptions.OptimizeGraphs = false` (`SHARPLIGHT_NO_GRAPH_OPT` stays the process override) | source / binary |
+| Hosting: `HostedModelOptions.ExpertsOnDisk`, `ExpertCacheGiB`, `ExpertReadDepth`, `ExpertPredictionLayers` (JSON `expertsOnDisk`, `expertCacheGiB`, `expertReadDepth`, `expertPredictionLayers`) | `HostedModelOptions.Experts` (`HostedExpertOptions`; JSON `"experts": { "onDisk", "cache", "readDepth", "predictionLayers", "hostReserve", "reader", "cachePolicy", "splitFromLayers", "prefillOnDevices" }`) | source / binary / JSON |
+| Hosting: `HostedModelDefaults.ExpertsOnDisk`, `ExpertReadDepth`, `ExpertPredictionLayers` | `SharplightHostingOptions.Defaults.Experts` (`HostedModelTuning.Experts`; same JSON shape under `defaults`) | source / binary / JSON |
+| Hosting: `HostedModelDefaults.ReducedPrecision` (JSON `reducedPrecision`) | `Defaults.MatrixPrecision = MatrixPrecision.Reduced` (JSON `"matrixPrecision": "reduced"`) | source / binary / JSON |
+| Hosting: `HostedModelOptions.BlockScaledFp8`, `HostedModelDefaults.BlockScaledFp8` (JSON `blockScaledFp8`) | `HostedModelOptions.DisabledFeatures` (JSON `"disabledFeatures": ["block_scaled_fp8"]`) per model, `SharplightHostingOptions.DisabledFeatures` for all | source / binary / JSON |
+| Hosting: `HostedModelSettings.ExpertsOnDisk`, `ExpertCacheBytes`, `ExpertReadDepth`, `ExpertPredictionLayers`, `ReducedPrecision`, `BlockScaledFp8` | `HostedModelSettings.Experts` (`ExpertOptions`), `MatrixPrecision`, `DisabledFeatures` | source / binary |
+
+CLI and Studio (#1081): `sharplight --reduced-precision` → `--matrix-precision reduced` (the `serve --model` key `precision=` accepts
+`reduced`); new `--expert-reader auto|io_uring|threads`, `--expert-cache-policy frequency|slru`, `--expert-host-reserve <GiB>`,
+`--split-experts on|off`, `--load-timing`, `--weight-warmup on|off`, `--fragmentation-check on|off`. Studio's *Reduced precision*
+switch became the *Reduced* matrix precision (old settings files are migrated).
+
+Collections on options (#1081): options classes that bind from configuration expose settable `IList<T>` / `ISet<T>` / `IDictionary<K, V>`
+(`TaskLoadOptions.Devices`, `DisabledFeatures`, `Auxiliary`); immutable records (`CompileOptions`, `PlacementOptions`) expose
+`IReadOnly*`. `AdapterOptions.Dimensions` stays `IReadOnlyDictionary` because loads replace it as a whole (`WithDimensions`).
+
+**Legacy and implementation details removed** (#1062, the 0.6 API review — docs/api-review-0.6.md)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `VideoGenerationDefaults` 13-parameter constructor (the 0.3 shape) and its 13-value `Deconstruct` | object initializer on the init properties | source / binary |
+| `SharedWeightLease<T>.WaitFilled()` | `WaitFilled(CancellationToken)` (the token is optional) | binary |
+| `ModelStore.ResolveRoot(string?)` / `ModelStore.Resolve(string? commandLine)` | `ModelStore.Resolve(commandLine, settings, layout)` (returns a `ModelStoreResolution`; `.Root` is the folder) | source / binary |
+| `CompileOptions.MatrixPrecisionFromEnvironment()`, `CompileOptions.MatrixPrecisionOverride()`, `PlacementOptions.ReservePerSegmentOverride()` | internal; `CompiledModel.Compile` applies `SHARPLIGHT_MATRIX_PRECISION` / `SHARPLIGHT_SEGMENT_RESERVE_MIB` (#1081) | source / binary |
+| `TaskClientFactory<TClient>` | internal; register task clients with the `Add…` extensions | source / binary |
+| `DiffusionBatchDecoder`, `EngineMetrics`, `InferenceEngine.Metrics` | internal; use `InferenceEngine.GetMetrics()` (`EngineMetricsSnapshot`) | source / binary |
+| `LlmModel.MinDecoderStepRows`, `AutomaticMaxBatchTokens`, `AutomaticMinBatchTokens`, `DefaultKvCacheTokens`, `DefaultStateSnapshots`, `EstimateAudioFootprint`, `EstimateVisionFootprint`, `RecurrentStateBytesPerSlot` | internal sizing details; set `EngineOptions` / `ChatModelOptions` explicitly | source / binary |
+| `TimeSeriesGraphs`, `AudioCodecGraphs`, `MusicGenerationGraphs`, `SeparationGraphs`, `VoiceActivityGraphs`, `AudioGenerationGraphs`, `ReconstructionGraphs`, `TriplaneGraphs` | internal graph builders; use the task clients | source / binary |
+| `NormalDistribution` | internal | source / binary |
+| `FeedDigest`, `FeedClient.VerifyManifest` | internal; `FeedClient` verifies manifests itself | source / binary |
+| `UltralyticsAdapter` | internal; `AddUltralyticsImporter()` registers it | source / binary |
+
+**Sharplight.Core: one model type, one load path** (#1080, docs/api-review-0.6.md area 1). `TaskModel` is the only loaded-model type;
+`LlmModel` and `SpanScorer` are views constructed from it. The model path is `TaskLoadOptions.ModelPath` (no separate path parameter).
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `LlmModel.Load(loader, path, options, token)` | `new LlmModel(TaskModel.Load(loader, options, token))` with `options.ModelPath = path` (the view disposes the model; `new LlmModel(model, leaveOpen: true)` leaves it to the caller) | source / binary |
+| `LlmModel.Load(loader, options, token)` | `new LlmModel(TaskModel.Load(loader, options, token))` | source / binary |
+| `LlmModel.Load(loader, ModelSourceSet sources, options, token)` | `new LlmModel(TaskModel.Load(loader, sources, options, token))` | source / binary |
+| `LlmModel.LoadHeader(loader, path, options, token)` | `new LlmModel(TaskModel.Load(loader, loader.OpenHeader(path, options.Auxiliary), options, token))` | source / binary |
+| `LlmModel.FromTaskModel(model)` | `new LlmModel(model, leaveOpen: true)` (the view shares `TaskModel.Artifacts` now, also when the options set none) | source / binary |
+| — | `LlmModel.Model`, `SpanScorer.Model`: the `TaskModel` behind the view | addition |
+| `LlmModel.ExportCompilation(tiers)`, `TaskModel.ExportCompilation(tiers)`, `SpanScorer.ExportCompilation(tiers)` | `model.Artifacts.Export(tiers)` (`TaskModel.Artifacts`; `LlmModel.Artifacts` is the same object) | source / binary |
+| `SpanScorer.Load(loader, path, SpanScorerLoadOptions)` | `new SpanScorer(TaskModel.Load(loader, options))` with `options.ModelPath = path` | source / binary |
+| `TaskModel.Compile(graph, bounds, maxTokens, contextLength)` and the overload with a `CancellationToken` | one method: `Compile(graph, symbolBounds = null, maxTokens = null, contextLength = null, cancellationToken = default)` | binary; source where the token was passed positionally after fewer arguments |
+| `TaskModel.CompileComponent` (4 overloads) | one method: `CompileComponent(role, graph = null, symbolBounds = null, dimensions = null, cancellationToken = default)`; pass a token by name (`cancellationToken: token`) when `dimensions` is not given | binary; source for `CompileComponent(role, graph, bounds, token)` |
+| `ModelLoader.Build(path, auxiliary, options)` | `loader.Build(loader.Open(path, auxiliary), options)` | source / binary |
+| `ModelLoader.Build(sources, options, log)` | unchanged; now also releases the sources when the build fails | behavior |
+| `ModelImporterCatalog.Open` / `OpenSet` / `OpenHeader` / `OpenHeaderSet` | internal; `ModelLoader.Open(path, auxiliary)` / `OpenHeader(path, auxiliary)` (`.Primary` for the one source) | source / binary |
+| `ArchitectureCatalog.Build` / `Rebuild` | internal; `ModelLoader.Build(sources, options, log)` (a hand-made loader: `new ModelLoader(new ModelImporterCatalog([]), new ArchitectureCatalog([adapter]))`); `PackageRebuilder` rebuilds packages | source / binary |
+| `TaskModel.Load` with empty `TaskLoadOptions.Devices` threw `ArgumentException` | loads (for inspection and sizing, as `LlmModel.Load` did); compiling throws `InvalidOperationException`. Task clients registered with `services.Add…(o => …)` still refuse a load without devices | behavior |
+| `Sharplight.Extensions.AI`: `SharplightChatClient.Load(loader, path, load, options)` | `new SharplightChatClient(new LlmModel(TaskModel.Load(loader, load)), options, ownsModel: true)` with `load.ModelPath = path` | source / binary |
+
+**Registration** (#1083, `Microsoft.Extensions.DependencyInjection`; the 0.6 API review area 4: one name per aggregate, one overload per adder)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `SharplightServiceCollectionExtensions.AddSharplightModelFormats()` (importers, the built-in architectures and the video-enhancement architectures) | `AddSharplightImporters()` (importers only) + `AddSharplightArchitectures()` + `AddVideoEnhancementArchitectures()`; `AddSharplight()` calls all three | source / binary |
+| `SharplightServiceCollectionExtensions.AddSharplight()` | `AddSharplight(Action<SharplightOptions>? configure = null)`: `SharplightOptions` turns `Metal`, `Vulkan`, `Audio`, `Video`, `VideoEnhancement` off (calls without arguments compile unchanged). CUDA stays the `Sharplight.Cuda` package's `AddCudaProvider()` | binary |
+| `ArchitectureServiceCollectionExtensions.AddBuiltinArchitectures()` | `AddSharplightArchitectures()` | source / binary |
+| `AudioServiceCollectionExtensions.AddWavAudio()` | `AddWavAudioCodecs()`; `AddSharplightTasks()` now calls it | source / binary |
+| `VideoServiceCollectionExtensions.AddVideoEncoders()` (it also registered the `VideoDecoderCatalog`) | `AddVideoCodecCatalogs()`; `AddSharplightTasks()` calls it | source / binary |
+| `ModelServiceCollectionExtensions.AddModelLoader()` | internal: every importer / architecture registration and `AddSharplightTasks()` add the `ModelLoader` (and the `ModelConverter`) | source / binary |
+| `PackageServiceCollectionExtensions.AddPackageImporter()` registering the `ModelConverter` | the `ModelConverter` comes with the loader of any registration; `AddPackageImporter()` adds only the `.slm` importer | behavior |
+| `TaskServiceCollectionExtensions`: the `Add{Client}(Action<TaskLoadOptions, IServiceProvider>, object?)` overloads (`AddTextGenerator`, `AddSpeechRecognizer`, `AddSpeechSynthesizer`, `AddImageClassifier`, `AddImageEmbedder`, `AddObjectDetector`, `AddSemanticSegmenter`, `AddDepthEstimator`, `AddImageSegmenter`, `AddTextRecognizer`, `AddImageUpscaler`, `AddImageGenerator`, `AddVideoGenerator`, `AddVideoEnhancer`, `AddAudioCodec`, `AddVoiceActivityDetector`, `AddAudioEmbedder`, `AddAudioSeparator`, `AddTimeSeriesForecaster`, `AddMeshGenerator`, `AddAudioGenerator`, `AddMusicGenerator`, `AddTextEmbedder`, `AddTextReranker`, `AddMultiVectorEmbedder`, `AddSparseEmbedder`, `AddTextClassifier`, `AddZeroShotTextClassifier`, `AddTokenClassifier`, `AddEntityExtractor`) and `AddTaskClient<TClient>(Action<TaskLoadOptions, IServiceProvider>, object?)` | `Add{Client}(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)`; settings that need services: `services.AddOptions<TaskLoadOptions>(TaskLoadOptions.NameFor<TClient>(serviceKey)).Configure<TDep>((o, dep) => ...)` | source / binary |
+| `TaskServiceCollectionExtensions.Add{Client}(Action<TaskLoadOptions> configure, object?)` | `configure` is optional (`= null`) | binary |
+| `TaskServiceCollectionExtensions.AddTaskClientFactory<TClient>(string kind, Func<TaskModel, TClient>, Func<TaskModel, bool>?)` | `AddTaskClientDelegate<TClient>(kind, create, canCreate)` (`AddTaskClientFactory<TFactory>()` stays the factory-type registration) | source / binary |
+| `SharplightAIServiceCollectionExtensions.AddSharplightChatClient(Action<LlmLoadOptions, IServiceProvider>, …)`, `AddSharplightEmbeddingGenerator(Action<TaskLoadOptions, IServiceProvider>, …)` | the `Action<LlmLoadOptions>` / `Action<TaskLoadOptions>` overloads (now optional) plus the options builder: `services.AddOptions<LlmLoadOptions>(TaskLoadOptions.NameFor<IChatClient>(serviceKey))` | source / binary |
+| the chat client's options name `"IChatClient"` / `"IChatClient:{key}"` | `TaskLoadOptions.NameFor<IChatClient>(key)` (`"Microsoft.Extensions.AI.IChatClient"`, `":{key}"` appended), the same scheme as the task clients | behavior |
+
+New: `TaskLoadOptions.NameFor<TClient>(serviceKey)`, `AddModelAdapter<T>(Func<IServiceProvider, T>)` and
+`AddCompositeModelAdapter<T>(Func<IServiceProvider, T>)` (the factory form importers and providers already had). Without an importer
+for a file of a well-known format (`.slm`, GGUF, ONNX, safetensors / Hugging Face folders, diffusers folders, whisper.cpp, `.pth`), the
+"No registered importer can open" error now names the missing registration (`services.AddPackageImporter()`, ..., #1054); without any
+architecture adapters the error names `services.AddSharplightArchitectures()`.
+
+**Hosting** (#1087, `Sharplight.Hosting` and Core `Sharplight.Llm.Serving.Hosting`; docs/api-review-0.6.md area 8, docs/hosting.md)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `ModelHostingOptions` | `SharplightHostingOptions` (matches `AddSharplightHosting` / `SharplightServerOptions`) | source / binary |
+| `ModelHostingOptions.Reserve` / `Budget` | `SharplightHostingOptions.ReserveBytes` / `BudgetBytes` (JSON `reserve` / `budget` unchanged) | source / binary |
+| `ModelHostingOptions.IdleTimeoutSeconds` (`double?`), `HostedModelOptions.IdleTimeoutSeconds` | `Defaults.IdleTimeout` / `HostedModelOptions.IdleTimeout` (`TimeSpan?`; zero = never) | source / binary |
+| `ModelHostingOptions.RestartExitDelaySeconds` (`double`) | `SharplightHostingOptions.RestartExitDelay` (`TimeSpan`) | source / binary |
+| `ModelHostingOptions.Lazy`, `ModelHostingOptions.LoadStartupModels` | `Defaults.Lazy` (and per model `Lazy`); the hosted service loads the models that are not lazy | source / binary |
+| `HostedModelDefaults` (`SharplightHostingOptions.Defaults`) | `HostedModelTuning`: one shape of nullable tuning keys, the base of `HostedModelOptions`; unset keys take the built-in defaults in `HostedModelSettings.Resolve` (e.g. `Defaults.Slots` is `null` until set) | source / binary |
+| `HostedModelOptions.ExpertCacheGiB` (`double?`) | `HostedExpertOptions.CacheBytes` (`long?`, JSON `experts.cache`; also `HostReserveBytes`, JSON `experts.hostReserve`) | source / binary |
+| `HostedModelOptions` tuning properties | inherited from `HostedModelTuning` (same names; the defaults-only ones are new on a model, the model-only ones new on the defaults) | binary |
+| `HostedModelSettings.Resolve(model, defaults, lazyByDefault)` | `Resolve(model, defaults = null)` (the lazy default is `defaults.Lazy`) | source / binary |
+| `HostedModelSettings.ConversationSlots` | `HostedModelSettings.Slots` (speech-to-speech conversations and live transcriptions; default 1 for task models, 4 for chat models) | source / binary |
+| `ModelHostingJson.CopyTo(source, target)` | internal (it missed `FitMemory`, so `"fitMemory"` of a file was ignored); bind configuration with `AddSharplightHosting(IConfiguration)` | source / binary |
+| `AddSharplightHosting(string configurationFile, configure)` (read the file at registration) | `AddSharplightHosting(IConfiguration configuration, configure)`: `builder.Configuration.GetSection("hosting")` or `new ConfigurationBuilder().AddJsonFile("hosting.json").Build()`; read when the options are built. `ModelHostingJson.Load` stays for tools | source / binary |
+| `ModelKind` (`Chat`, `Embedding`, `Reranker`, `Task`) | `HostedModelKind` (`Chat`, `Embedding`, `Reranker`, `TaskModel`; JSON still `task`) — not `Sharplight.Models.ModelKinds` | source / binary |
+| `ModelHostManager` (public, also resolvable from the container) | internal; use `IModelHostManager` | source / binary |
+| `IModelHostManager.RemoveAsync(name, …)` | `UnregisterAsync(name, …)` (as `ModelHost.UnregisterAsync`) | source / binary |
+| `IModelHostManager.PlanFit(footprint, device, cpuOffload, expertsOnDisk, memoryMode)` | `PlanFit(footprint, FitPlacement? placement = null)` (`new FitPlacement { Device = "auto", CpuOffload = true, MemoryMode = FitMemoryMode.Available }`) | source / binary |
+| `Sharplight.Hosting.Fit.FitSettings` | `FitConfiguration` (a configuration the fit planner tries; not `HostedModelSettings`) | source / binary |
+| `PlacedModelLoader`, `ChatModelLoaderFactory`, `TaskModelLoaderFactory` | internal (`AddSharplightHosting()` registers the factories; `TaskModelLoader`, `TaskKindClients` and `ComputeDeviceMemoryDomain` stay public) | source / binary |
+| `IPreparedModel.Load(long?)` + `Load(long?, CancellationToken)` (default method) | one method `Load(long? primaryLimit, CancellationToken cancellationToken = default)`; implementers keep only the token overload | source / binary |
+| `ModelHost.RestartRequired` (`DeviceLostException?`, the first) + `RestartRequiredLosses` | `ModelHost.RestartRequired` (`IReadOnlyList<DeviceLostException>`, empty while none: `RestartRequired.Count > 0`, `RestartRequired is [var first, ..]`) | source / binary |
+| `ModelHost.DrainAsync(timeout, token)`: `Task` | `Task<bool>` (true when every model drained in time), as `LoadedModel.DrainAsync` / `InferenceEngine.DrainAsync` | binary |
+| `ModelHost.SweepIdle()`, `ModelHost.Describe()` | internal (the idle timer runs the sweep; list models with `ModelHost.List()`) | source / binary |
+| `ModelRegistration.LoadAtStartup` | `ModelRegistration.Lazy` (opposite polarity, as the hosting option; see "Changed behavior") | source / binary |
+| `ModelInfo.LoadAtStartup` | `ModelInfo.Lazy` (admin JSON `load_at_startup` unchanged) | source / binary |
+| `ChatModelInstance` (public) and `ChatModelInstance.Wrap(service, residentBytes)` | internal; a chat lease is `lease.As<IChatModel>()` (`IChatModel.Model` is new: the `LlmModel`, or null), an adopted service `ModelHost.Adopt(name, service)` | source / binary |
+| `ModelLease.As<T>() where T : LoadedModel` | `where T : class`, so interfaces work: `lease.As<IChatModel>()`, `lease.As<ITaskClientModel>()` | binary |
+| members that took `ModelKind` or `ModelHostingOptions`: `ModelHost.DefaultName(kind)`, `ModelKindMismatchException(name, expected, actual)`, `HostedModelLoadContext(settings, options, placement, services)` (and its `Deconstruct`), `TaskClientInstance(clients, residentBytes, kind, ownsClients)`, `TaskModelInstance(model, clients, residentBytes, kind)`, `TaskKindClients.HostedKind(kind)`, `DefaultModelPlacementPolicy(devices, options, remoteDevices)`, `ModelHostingJson.Parse` / `Load` / `Serialize` | the same with `HostedModelKind` / `SharplightHostingOptions` | source / binary |
+| `ChatModelOptions.AutomaticMicroBatches`, `ConcurrentStages`, `AutomaticLaneSlots` | internal (the rule of `MicroBatches = 0`) | source / binary |
+| `LlmLoadOptions.Sequences` | `LlmLoadOptions.Slots` (as `ChatModelOptions.Slots` and the hosting `slots`) | source / binary |
+
+Left for after 0.6: the positional `Fit` records (`MachineProfile`, `FitConfiguration`, `FitDevice`, `FitChange`, ...) keep their positional shape.
+
+**Speech and audio task clients** (#1084, area 5 of the 0.6 API review)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `SpeechSynthesisOptions.Voice` (`string`), `ReferenceAudio` + `ReferenceText`, `VoiceProfile` | one `Voice` of type `SpeechVoice`: `SpeechVoice.Named(name)` (a string converts, so `Voice = "af_heart"` compiles unchanged), `SpeechVoice.FromRecording(audio, text)`, `SpeechVoice.FromProfile(profile)` (a `VoiceProfile` converts); read `Voice.Name` / `Recording` / `RecordingText` / `Profile` | source / binary |
+| `SpeechSynthesisOptions.SpeakerVoices`: `IReadOnlyDictionary<string, VoiceProfile>` | `IReadOnlyDictionary<string, SpeechVoice>` (a speaker can also get a recording or a named voice; the first speaker falls back to `Voice`) | source / binary |
+| `SpeechSynthesisOptions.NormalizeText` (`bool`) + `TextNormalizer` | `TextNormalizer` only: `null` = the model's default, `TextNormalizers.None` = as written (was `NormalizeText = false`), `TextNormalizers.Default` = the built-in normalizer on every model | source / binary |
+| `TextNormalizers.Detect` | internal (a script-based language guess; set `SpeechSynthesisOptions.Language` instead) | source / binary |
+| `ISpeechLanguageList` (`LanguageNames`, through `GetService`) | `ISpeechSynthesizer.SupportedLanguages` (empty for models without a language list) | source / binary |
+| `SpeechRecognitionOptions.UseVoiceActivityDetection`, `VoiceActivityDetector`, `VoiceActivityDetectorKey` | `SpeechRecognitionOptions.VoiceActivity` (`VoiceActivityDetectionOptions?`): non-null turns pre-segmentation on; the detector is the container's `IVoiceActivityDetector`, or attach one with `recognizer.WithVoiceActivityDetector(detector)` (also for a keyed detector) | source / binary |
+| `Transcription` | `SpeechRecognitionResult` (same members); `ISpeechRecognizer.TranscribeAsync` returns it | source / binary |
+| `TranscriptionSegment.Tokens` | internal (model token ids; `/v1/audio/transcriptions` `verbose_json` now writes an empty `tokens` array) | source / binary |
+| `ISpeechConversation.ConverseAsync` | `RespondStreamingAsync` | source / binary |
+| `IVoiceActivityDetector.ComputeProbabilitiesAsync` | `GetProbabilitiesAsync` | source / binary |
+| `IAudioDecoder` / `IAudioEncoder` | `IAudioFileDecoder` / `IAudioFileEncoder` (same members), resolved from the container: `services.AddWavAudioCodecs()` (WAV) or `services.AddSharplightAudio()` (FLAC, MP3, Ogg); `AddSharplightServer` registers the WAV ones | source / binary |
+| `WavFile`, `WavAudioDecoder`, `WavAudioEncoder`, `NativeAudioDecoder`, `NativeAudioEncoder` | internal; use `IAudioFileDecoder.Decode(path)` / `IAudioFileEncoder.Save(audio, path)` from the container | source / binary |
+| `WavSampleFormat` (`Pcm16`, `Pcm24`, `Pcm32`, `Float32`) | `AudioEncodingFormat` (`WavPcm16`, `WavPcm24`, new `WavPcm32`, `WavFloat32`; `OggOpus`); `WavFloat32` and `OggOpus` have new numeric values | source / binary |
+| `AudioEncodeOptions.BitrateBitsPerSecond` (`int`, 0 = default) | `BitrateKilobitsPerSecond` (`int?`, `null` = default), as `VideoEncodeOptions` | source / binary |
+| `AudioBuffer.ToModelInput(rate)` | `AudioBuffer.ConvertTo(rate, 1)` (mono conversion now averages before resampling, as `ToModelInput` did) | source / binary |
+| `AudioResampler` | internal; `AudioBuffer.Resample(rate)` | source / binary |
+| `SpeechRecognitionOptions.Default`, `SpeechSynthesisOptions.Default`, `SpeechConversationOptions.Default`, `LiveTranscriptionOptions.Default`, `AudioGenerationOptions.Default`, `MusicGenerationOptions.Default` | `new()` | source / binary |
+| `TemperatureFallbackOptions.Default` | `TemperatureFallbackOptions.Whisper` (the original Whisper's settings; equal to `new()`) | source / binary |
+| `IAudioGenerator.GenerateLatentsAsync`, `IMusicGenerator.GenerateCodesAsync`, `AudioLatents`, `AudioGenerationOptions.InitialNoise` / `StepNoise` / `DecoderNoise` | internal parity-test hooks; use `GenerateAsync` / `GenerateStreamingAsync` with `Seed` | source / binary |
+| `AudioLabelScore`, `Sharplight.Vision.ImageLabelScore` | `Sharplight.Tasks.LabelScore` (same members); `AudioClassification` / `ImageClassification` (constructor, `Predictions`, `Top`) carry it | source / binary |
+
+`SpeakableText` and `SpeakableSentences` stay public: every application that speaks an LLM's answer needs them (the ASP.NET Core package does).
+
+**Text generation requests and results** (#1082, area 3 of docs/api-review-0.6.md: one sampling type, one name per knob, one finish enum)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `Sharplight.Llm.Serving.SamplingParams` | `Sharplight.Llm.SamplingOptions` (one record for every generation path, with `PresencePenalty`, `FrequencyPenalty`, `LogitBias`; `using Sharplight.Llm;`); also the type of `SharplightServerOptions.DefaultSampling`, `ServingChatClientOptions.DefaultSampling` and `SharplightRequestDefaults.Sampling` | source / binary |
+| `SamplingParams.GreedyDefault`, `SamplingParams.Greedy = true` | `SamplingOptions.Greedy` (or `Temperature = 0`); read `IsGreedy` | source / binary |
+| `TextGenerationOptions.MaxNewTokens` | `TextGenerationOptions.MaxTokens` | source / binary |
+| `TextGenerationOptions.Diffusion`, `GenerationRequest.Diffusion`, `ChatRequest.Diffusion`, `CompletionRequest.Diffusion` | `TextDiffusion` (on `GenerationRequestBase` for the requests) | source / binary |
+| `DiffusionGenerator`, `DiffusionOptions`, `DiffusionUnmasking`, `LlmModel.CreateDiffusionGenerator()` | `TextDiffusionGenerator`, `TextDiffusionOptions`, `TextDiffusionUnmasking`, `LlmModel.CreateTextDiffusionGenerator()` | source / binary |
+| `ChatRequest.IgnoreEos`, `CompletionRequest.IgnoreEos` | `StopAtEog` (inverted: `IgnoreEos = true` → `StopAtEog = false`) | source / binary |
+| `GenerationRequest`, `ChatRequest`, `CompletionRequest` members `Sampling`, `StopStrings`, `StopTokenIds`, `StopAtEog`, `MinTokens`, `SkipSpecialTokens`, `Priority`, `Tenant`, `CachePartition`, `CacheSalt`, `Timeout`, `QueueTimeout`, `Logprobs`, `TopLogprobs` | inherited from the new `GenerationRequestBase` (object initializers compile unchanged; `ChatRequest` / `CompletionRequest` gained `QueueTimeout`); `ChatRequest` and `CompletionRequest` are now records (value equality, `with`) | binary |
+| `ChatRequest.ToolChoice` (`ToolChoiceMode`) + `ChatRequest.ToolChoiceFunction` | `ChatRequest.ToolChoice` (`ToolChoice.Auto` / `None` / `Required` / `Function("name")`; `ToolChoice.Mode` is the `ToolChoiceMode`) | source / binary |
+| `ChatRequest.EnableThinking`, `ChatRequest.ReasoningEffort` (and `enable_thinking` in `TemplateContext`) | `ChatRequest.Reasoning` (`ChatReasoning.On` / `Off` / `WithEffort("high")`; it overrides `enable_thinking` in the template context) | source / binary |
+| `ChatRequest.JsonMode` | `ResponseFormat = OutputFormat.JsonObject` | source / binary |
+| `ChatRequest.ResponseFormatHint` | `ResponseFormat = format.WithPromptHint(false)` (`OutputFormat.AddsPromptHint`; null = `ModelServiceOptions.ResponseFormatHint`) | source / binary |
+| `Sharplight.Llm.Serving.Chat.ChatFinishReason` (`ChatEvent.Finish`, `ChatChoice.Finish`) | `Sharplight.Llm.Serving.FinishReason` (gained `ToolCalls`) | source / binary |
+| `GenerationChunk.Error`, `GenerationResult.Error`, `ChatEvent.Error`, `ChatChoice.Error` (string) | `Failure` (the exception; `Failure?.Message` is the old text; a positional parameter of `GenerationChunk` / `ChatEvent` now) | source / binary |
+| `ChatEvent.Content`, `ChatChoice.Content` | `Text` (as on `GenerationChunk` / `GenerationResult`) | source / binary |
+| `TokenLogprob.TokenId`, `TokenLogprob.Token`, `TokenAlternative.TokenId`, `TokenAlternative.Token` | `Id`, `Text` (as on `GeneratedToken`) | source / binary |
+| `InferenceEngine.GenerateAsync(GenerationRequest, …)` (streams) | `InferenceEngine.GenerateStreamingAsync` | source / binary |
+| `ModelService.StartChat(ChatRequest, …)`, `ModelService.StartCompletion(CompletionRequest, …)` | `ModelService.Submit(ChatRequest, …)` / `Submit(CompletionRequest, …)` (the verb of `InferenceEngine.Submit`) | source / binary |
+
 Since 0.5 (not in a published version before): `TimeSeriesColumn.Values` (`ReadOnlyMemory<float>`), `SparseVector.Indices` / `Values`
 (`ReadOnlyMemory<int>` / `ReadOnlyMemory<float>`; the constructor still takes arrays), `EncodedMedia.Embeddings` (`ReadOnlyMemory<float>`)
 and `Sharplight.ImageCodecs.DecodedImage.Pixels` (`ReadOnlyMemory<byte>`) changed the same way.
+
+**HTTP server, Microsoft.Extensions.AI, Distributed** (#1088, area 9 of docs/api-review-0.6.md: one way to serve a model, registrations
+named after the client, one chat-client options shape)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `AddSharplightServer(ModelService model, configure)` | `var host = new ModelHost(); host.Adopt(service.ModelName, ChatModelInstance.Wrap(service)); services.AddSharplightServer(host, o => o.UnknownModelFallsBackToDefault = true)` | source / binary |
+| `SharplightServerOptions.OpenAi`, `Anthropic`, `Admin`, `Metrics` | `SharplightEndpointOptions.OpenAi`, `Anthropic`, `Admin`, `Metrics` (`app.MapSharplightServer(o => ...)`; every switch is a plain `bool`, on by default) | source / binary |
+| `SharplightEndpointOptions.OpenAi` / `Anthropic` (`bool?`, null = the server options), `Audio` / `Images` (`bool?`, null = `Media`) | `bool`, default true | source / binary |
+| `SharplightEndpointOptions.Media` | `Audio` and `Images` (set both) | source / binary |
+| `SharplightEndpointOptions.Operations` mapping `/metrics` too | `Operations` maps `/health*`, `Metrics` maps `/metrics` | behavior |
+| `AddSharplightEmbeddings`, `AddSharplightSparseEmbeddings`, `AddSharplightMultiVectorEmbeddings`, `AddSharplightReranker`, `AddSharplightImageGeneration` | `AddSharplightTextEmbedder`, `AddSharplightSparseEmbedder`, `AddSharplightMultiVectorEmbedder`, `AddSharplightTextReranker`, `AddSharplightImageGenerator` (named after the client interface, like the other per-kind registrations) | source / binary |
+| `AddSharplightSpeechRecognizer(string name, object? serviceKey, configure)` | `AddSharplightSpeechRecognizer(recognizer: null, name, configure)` serves the container's unkeyed `ISpeechRecognizer`; a keyed one: resolve it and pass the instance | source / binary |
+| `AddSharplightSpeechRecognizer(ISpeechRecognizer, ...)` | `AddSharplightSpeechRecognizer(ISpeechRecognizer? recognizer = null, ...)` | binary |
+| `AddSharplightImageGeneration(..., string name = "default", ...)`, `AddSharplightTimeSeriesForecaster(..., string name = "default", ...)` | `string? name = null` (see "Changed behavior") | binary |
+| `AudioModels`, `ImageModels`, `RetrievalModels`, `ClassificationModels`, `TimeSeriesModels` | `AudioApiOptions`, `ImageApiOptions`, `RetrievalApiOptions`, `ClassificationApiOptions`, `TimeSeriesApiOptions` (same limits and defaults) | source / binary |
+| their registries `AudioModels.Recognizers` / `Synthesizers` / `Conversations`, `ImageModels.Generators`, `RetrievalModels.Embedders` / `SparseEmbedders` / `MultiVectorEmbedders` / `Rerankers`, `ClassificationModels.TextClassifiers` / `ZeroShotClassifiers` / `TokenClassifiers` / `EntityExtractors`, `TimeSeriesModels.Forecasters` | internal: register models with the `AddSharplight{Client}` methods, or serve the host's (`SharplightServerOptions.ServeHostModels`) | source / binary |
+| `AudioApi.MapSharplightAudio()`, `ImageApi.MapSharplightImages()`, `RetrievalApi.MapSharplightRetrieval()`, `ClassificationApi.MapSharplightClassification()`, `TimeSeriesApi.MapSharplightTimeSeries()` (and the classes) | internal: `MapSharplightServer(o => ...)` with the endpoint switches | source / binary |
+| `StaticApiKeyValidator`, `DefaultModelEndpointResolver` | internal (the defaults when no `IApiKeyValidator` / `IModelEndpointResolver` is set) | source / binary |
+| `ISharplightUsageObserver` | `IUsageObserver` (as `IApiKeyValidator`, `IRequestAdmission`, `IModelEndpointResolver`); also the type of `SharplightEndpointOptions.UsageObserver` | source / binary |
+| `ServingChatClientOptions` (`sealed record`, `init`) | `sealed class` with settable properties (`ModelId`, `Tenant`, `CachePartition`, `CacheSalt`, `Priority`, `DefaultSampling`, `DefaultSystemPrompt`, `ResponseFormatHint`, `Timeout`: `init` → `set`; no `with`, no value equality) | source / binary |
+| `ServingChatClientOptions.DefaultMaxTokens` | `DefaultMaxOutputTokens` | source / binary |
+| `SharplightChatClientOptions.ModelName`, `Sampling` | `ModelId`, `DefaultSampling` (the names of `ServingChatClientOptions`) | source / binary |
+| `SharplightChatClientOptions.EnableThinking` (and per call `ChatOptions.AdditionalProperties["enable_thinking"]`) | `DefaultReasoning` (`ChatReasoning.On` / `Off` / `WithEffort(...)`; per call `ChatOptions.Reasoning`); also new on `ServingChatClientOptions` | source / binary |
+| `SharplightChatClientOptions.ResponseFormatHint` (`bool`, default true) | `bool?`, null = true | source / binary |
+| `SharplightChatClientOptions.ToolCallStart`, `ToolCallEnd` | `IToolCallParser.StartMarker`, `EndMarker` (new interface members) | source / binary |
+| `SharplightChatClientOptions.ToolCallParsers` (default `[JsonToolCallParser, XmlToolCallParser]`) | `IList<IToolCallParser>?`, null = the built-in parsers chosen by chat template | source / binary |
+| `JsonToolCallParser`, `XmlToolCallParser`, `Gemma4ToolCallParser` | internal (the built-in choice; implement `IToolCallParser` for other formats) | source / binary |
+| `new SharplightChatClient(backend, options, ownsBackend: true)` | `new SharplightChatClient(backend, options, ownsModel: true)` | named arguments |
+| `Sharplight.Extensions.AI.TextGenerationRequest`, `Sharplight.Extensions.AI.TextGenerationResult` | `TextGenerationBackendRequest`, `TextGenerationBackendResult` (no longer collide with `Sharplight.Llm.TextGenerationResult`) | source / binary |
+| `SessionGenerationBackend`, `DiffusionGenerationBackend` | internal: `new SharplightChatClient(llmModel, options, ownsModel)` picks one; implement `ITextGenerationBackend` for another engine | source / binary |
+| `DistributedServiceCollectionExtensions.AddRemoteSegments` | `AddSharplightRemoteSegments` | source / binary |
+| `SegmentWorkerOptions.Listen` (`string`), `Advertise` (`string?`) | `SegmentEndpoint` / `SegmentEndpoint?` (`SegmentEndpoint.Parse("host:port")`; default `0.0.0.0:7070`) | source / binary |
+| `RemoteSegmentOptions.ParseBoundaryPrecision` | internal (set `BoundaryPrecision`, or `SHARPLIGHT_REMOTE_BOUNDARY`) | source / binary |
+| `Frame`, `FrameKind`, `ISegmentConnection`, `ISegmentListener`, `ISegmentTransport.ConnectAsync` / `Listen`, `TcpSegmentTransport.ConnectAsync` / `Listen`, `RdmaSegmentTransport.ConnectAsync` / `Listen` | internal: the segment protocol is the package's own; choose a transport with `TcpSegmentTransport` / `RdmaSegmentTransport` (`ISegmentTransport` is implemented only by them) | source / binary |
 
 ## 0.4 → 0.5
 

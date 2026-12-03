@@ -5,7 +5,7 @@ namespace Sharplight.ThreeD;
 /// feature planes, a density graph that evaluates the NeRF decoder on a whole marching-cubes grid, and a point graph that evaluates it on given triplane
 /// features (vertex colours). The model kind is <see cref="Models.ModelKinds.ThreeDGeneration"/>.
 /// </summary>
-public static class TriplaneGraphs
+internal static class TriplaneGraphs
 {
     /// <summary>The image graph: input <see cref="PatchesInput"/>, output <see cref="TriplanesOutput"/>.</summary>
     public const string Triplane = "triplane";

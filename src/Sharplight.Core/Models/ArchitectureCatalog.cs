@@ -7,7 +7,7 @@ namespace Sharplight.Models;
 
 /// <summary>
 /// The model architectures a host supports: the <see cref="IModelAdapter"/>, <see cref="IMultimodalArchitecture"/> and
-/// <see cref="AuxiliaryArchitecture"/> services registered with the container (<c>services.AddBuiltinArchitectures()</c>, or
+/// <see cref="AuxiliaryArchitecture"/> services registered with the container (<c>services.AddSharplightArchitectures()</c>, or
 /// <c>services.AddModelAdapter&lt;T&gt;()</c> and friends). Registered as a singleton by every architecture registration; thread-safe.
 /// </summary>
 public sealed class ArchitectureCatalog
@@ -99,14 +99,9 @@ public sealed class ArchitectureCatalog
     /// No adapter handles the architecture, auxiliary sources were given with an already built definition, or a package must be rebuilt (an
     /// explicitly requested KV cache type, <see cref="Models.PackageGraphs.Rebuild"/>) and cannot be.
     /// </exception>
-    public ModelDefinition Build(ModelSourceSet sources, AdapterOptions? options = null, Action<string>? log = null)
-        => Build(sources, options, log, CancellationToken.None);
-
-    /// <summary>
-    /// <see cref="Build(ModelSourceSet, AdapterOptions?, Action{string}?)"/> that checks <paramref name="cancellationToken"/> between the
-    /// adapter's build and the graph optimization (a load's slow stages: building can transform weights, optimizing rewrites every graph).
-    /// </summary>
-    internal ModelDefinition Build(ModelSourceSet sources, AdapterOptions? options, Action<string>? log, CancellationToken cancellationToken)
+    /// <param name="cancellationToken">Checked between the adapter's build and the graph optimization (a load's slow stages: building can
+    /// transform weights, optimizing rewrites every graph).</param>
+    internal ModelDefinition Build(ModelSourceSet sources, AdapterOptions? options = null, Action<string>? log = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(sources);
         options ??= new AdapterOptions();
@@ -123,9 +118,42 @@ public sealed class ArchitectureCatalog
             return GraphOptimizer.PrepareForLoad(stored, options.OptimizeGraphs, log);
         }
 
-        var definition = BuildRecorded(sources, options);
+        var definition = BuildRecorded(sources, WithCheckpointKvCache(sources.Primary, options, log));
         cancellationToken.ThrowIfCancellationRequested();
         return GraphOptimizer.PrepareForLoad(definition, options.OptimizeGraphs, log);
+    }
+
+    /// <summary>
+    /// The options with the KV cache type the checkpoint declares (<see cref="CanonicalKeys.KvCacheQuantization"/>: <c>fp8</c> → <c>f8e4m3_b32</c>,
+    /// as vLLM follows such a checkpoint with its FP8 cache, #1023) when the load did not ask for one (<see cref="AdapterOptions.RequireKvCacheType"/>
+    /// unset); otherwise <paramref name="options"/> unchanged. A declared quantization Sharplight has no cache for is logged and left at the default.
+    /// </summary>
+    internal static AdapterOptions WithCheckpointKvCache(ModelSource source, AdapterOptions options, Action<string>? log)
+    {
+        if (source.Metadata.TryGetValue(CanonicalKeys.KvCacheQuantization, out var value) is false || value is not string declared)
+        {
+            return options;
+        }
+
+        if (options.RequireKvCacheType)
+        {
+            if (!(declared == "fp8" && options.KvCacheType == DataType.F8E4M3_B32))
+            {
+                log?.Invoke($"KV cache: {options.KvCacheType} as requested (the checkpoint declares a {declared} KV cache).");
+            }
+
+            return options;
+        }
+
+        if (declared != "fp8")
+        {
+            log?.Invoke($"KV cache: {options.KvCacheType} (the checkpoint declares a {declared} KV cache, which Sharplight has no form of).");
+            return options;
+        }
+
+        log?.Invoke($"KV cache: {DataType.F8E4M3_B32} (the checkpoint declares an FP8 KV cache; its static k / v scales are not used, the cache scales "
+            + "every 32 values). Set the KV cache type (e.g. --kv-type f16) to override.");
+        return options.ForLoad(DataType.F8E4M3_B32, requireKvCacheType: false, options.ContextLength, options.RecurrentStateType);
     }
 
     /// <summary>
@@ -142,7 +170,7 @@ public sealed class ArchitectureCatalog
     /// The definition cannot be rebuilt: it was built from format-specific data packages do not store (an ONNX graph), no adapter builds
     /// its architecture, the adapter needs a source weight the package does not keep, or the rebuild lacks graphs the stored definition has.
     /// </exception>
-    public ModelDefinition Rebuild(ModelDefinition stored, AdapterOptions? options = null)
+    internal ModelDefinition Rebuild(ModelDefinition stored, AdapterOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(stored);
         options ??= new AdapterOptions();
@@ -341,7 +369,7 @@ public sealed class ArchitectureCatalog
         if (_adapters.Length == 0)
         {
             return new NotSupportedException($"No adapter for architecture '{source.Architecture}': no architecture adapters are registered. Register them "
-                + "with services.AddSharplight() (Sharplight) or services.AddBuiltinArchitectures() (Sharplight.Architectures).");
+                + "with services.AddSharplight() (Sharplight) or services.AddSharplightArchitectures() (Sharplight.Core).");
         }
 
         return new NotSupportedException($"No adapter for architecture '{source.Architecture}'. Registered: {string.Join(", ", _byArchitecture.Keys)}");

@@ -69,7 +69,7 @@ public sealed class AudioApiTests : IAsyncLifetime
         var response = await Post("/v1/audio/transcriptions", ("response_format", "verbose_json"), ("timestamp_granularities[]", "word"));
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         Assert.Equal(TimestampGranularity.Word, _recognizer.LastOptions!.Timestamps);
-        Assert.Same(TemperatureFallbackOptions.Default, _recognizer.LastOptions.TemperatureFallback);
+        Assert.Same(TemperatureFallbackOptions.Whisper, _recognizer.LastOptions.TemperatureFallback);
         var words = body.RootElement.GetProperty("words");
         Assert.Equal(1, words.GetArrayLength());
         Assert.Equal("Hello", words[0].GetProperty("word").GetString());

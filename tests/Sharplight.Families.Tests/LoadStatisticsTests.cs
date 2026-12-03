@@ -1,6 +1,7 @@
 using Sharplight.Cuda;
 using Sharplight.Llm;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Families.Tests;
@@ -53,7 +54,7 @@ public class LoadStatisticsTests
     private static ModelLoadStatistics Load(IExecutionProvider provider, DeviceInfo info, string store, out ArtifactCompatibilityReport report)
     {
         using var device = provider.OpenDevice(info, new DeviceOptions { KernelCacheDirectory = store });
-        using var model = LlmModel.Load(TestHost.Loader, s_model, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 64 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = s_model, Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 64 }));
         using (var session = model.CreateSession())
         {
             session.Process([1, 2, 3]);

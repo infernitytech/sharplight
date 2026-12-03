@@ -4,6 +4,7 @@ using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Package;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Tensors;
 using Sharplight.Templating;
 
@@ -23,7 +24,7 @@ public class EndToEndTests
         var prompt = template.Render([new ChatMessage("user", Parts: [ChatContentPart.Image(), ChatContentPart.FromText(Question)])], addGenerationPrompt: true,
             new Dictionary<string, object?> { ["enable_thinking"] = false });
         var sb = new StringBuilder();
-        foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxNewTokens = maxTokens, Sampling = SamplingOptions.Greedy }))
+        foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxTokens = maxTokens, Sampling = SamplingOptions.Greedy }))
         {
             sb.Append(t.Text);
         }
@@ -40,9 +41,9 @@ public class EndToEndTests
         Assert.Contains("square", text, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static LlmLoadOptions Options(DeviceSlot slot, params KeyValuePair<string, string>[] aux) => new()
+    private static LlmLoadOptions Options(string path, DeviceSlot slot, params KeyValuePair<string, string>[] aux) => new()
     {
-        Devices = [slot], ContextLength = 1024, MaxBatchTokens = 256, Auxiliary = aux.ToDictionary(), ImageTokens = new ImageTokenLimits(null, 256),
+        ModelPath = path, Devices = [slot], ContextLength = 1024, MaxBatchTokens = 256, Auxiliary = aux.ToDictionary(), ImageTokens = new ImageTokenLimits(null, 256),
     };
 
     [Fact]
@@ -50,7 +51,7 @@ public class EndToEndTests
     {
         Assert.SkipUnless(Directory.Exists(Env.Hf08), "Qwen3.5-0.8B (HF) not available");
         string text;
-        using (var model = LlmModel.Load(TestHost.Loader, Env.Hf08, Options(Env.Cpu())))
+        using (var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(Env.Hf08, Env.Cpu()))))
         {
             text = Describe(model, Env.Shapes());
             AssertShapes(text);
@@ -58,7 +59,7 @@ public class EndToEndTests
             try
             {
                 ModelPackage.Save(tmp, model.Definition, []);
-                using var loaded = LlmModel.Load(TestHost.Loader, tmp, Options(Env.Cpu()));
+                using var loaded = new LlmModel(TaskModel.Load(TestHost.Loader, Options(tmp, Env.Cpu())));
                 Assert.True(loaded.SupportsImages);
                 Assert.Equal(text, Describe(loaded, Env.Shapes()));   // identical weights, graphs and preprocessing: identical greedy text
             }
@@ -73,7 +74,7 @@ public class EndToEndTests
     public void Gguf_0_8b_with_mmproj_on_cpu_describes_the_image()
     {
         Assert.SkipUnless(File.Exists(Env.Gguf08) && File.Exists(Env.Mmproj08), "Qwen3.5-0.8B GGUF or its converted mmproj (.work/mmproj-0.8B-f32.gguf) not available");
-        using var model = LlmModel.Load(TestHost.Loader, Env.Gguf08, Options(Env.Cpu(), KeyValuePair.Create(AuxiliaryRoles.Mmproj, Env.Mmproj08)));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(Env.Gguf08, Env.Cpu(), KeyValuePair.Create(AuxiliaryRoles.Mmproj, Env.Mmproj08))));
         Assert.True(model.SupportsImages);
         AssertShapes(Describe(model, Env.Shapes()));
     }
@@ -87,7 +88,7 @@ public class EndToEndTests
         Assert.SkipUnless(File.Exists(Env.GgufVl2b) && File.Exists(Env.MmprojVl2b), "Qwen3-VL-2B GGUF or mmproj not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        using var model = LlmModel.Load(TestHost.Loader, Env.GgufVl2b, Options(slot!, KeyValuePair.Create(AuxiliaryRoles.Mmproj, Env.MmprojVl2b)));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(Env.GgufVl2b, slot!, KeyValuePair.Create(AuxiliaryRoles.Mmproj, Env.MmprojVl2b))));
         Assert.True(model.SupportsImages);
         AssertShapes(Describe(model, Env.Shapes()));
     }
@@ -111,7 +112,7 @@ public class EndToEndTests
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj), $"{which} GGUF or mmproj not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        using var model = LlmModel.Load(TestHost.Loader, gguf, Options(slot!, KeyValuePair.Create(AuxiliaryRoles.Mmproj, mmproj)));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(gguf, slot!, KeyValuePair.Create(AuxiliaryRoles.Mmproj, mmproj))));
         Assert.True(model.SupportsImages);
         var text = Describe(model, Env.Shapes());
         Console.Error.WriteLine("  -> " + text.ReplaceLineEndings(" "));
@@ -172,7 +173,7 @@ public class EndToEndTests
     {
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        using var model = LlmModel.Load(TestHost.Loader, dir, Options(slot!));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(dir, slot!)));
         using var vision = model.CreateVisionEncoder();
         Assert.Equal(embeddingSize, vision.EmbeddingSize);
         using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
@@ -213,7 +214,7 @@ public class EndToEndTests
     public void Gguf_without_mmproj_has_no_images()
     {
         Assert.SkipUnless(File.Exists(Env.Gguf08), "Qwen3.5-0.8B GGUF not available");
-        using var model = LlmModel.Load(TestHost.Loader, Env.Gguf08, Options(Env.Cpu()));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(Env.Gguf08, Env.Cpu())));
         Assert.False(model.SupportsImages);
         Assert.Throws<NotSupportedException>(() => model.CreateVisionEncoder());
     }
@@ -224,7 +225,7 @@ public class EndToEndTests
         Assert.SkipUnless(Directory.Exists(Env.Hf08), "Qwen3.5-0.8B (HF) not available");
         var slot = Env.Vulkan();
         Assert.SkipUnless(slot is not null, "no Vulkan device");
-        using var model = LlmModel.Load(TestHost.Loader, Env.Hf08, Options(slot!));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(Env.Hf08, slot!)));
         AssertShapes(Describe(model, Env.Shapes()));
     }
 
@@ -236,7 +237,7 @@ public class EndToEndTests
         Assert.SkipUnless(File.Exists(Env.Gguf27) && File.Exists(Env.Mmproj27), "Qwen3.8-27B GGUF or mmproj not available");
         var slot = Env.Vulkan();
         Assert.SkipUnless(slot is not null, "no Vulkan device");
-        using var model = LlmModel.Load(TestHost.Loader, Env.Gguf27, Options(slot!, KeyValuePair.Create(AuxiliaryRoles.Mmproj, Env.Mmproj27)));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(Env.Gguf27, slot!, KeyValuePair.Create(AuxiliaryRoles.Mmproj, Env.Mmproj27))));
         AssertShapes(Describe(model, Env.Shapes()));
     }
 
@@ -245,12 +246,12 @@ public class EndToEndTests
     public void Text_only_prompts_work_on_the_multimodal_session()
     {
         Assert.SkipUnless(Directory.Exists(Env.Hf08), "Qwen3.5-0.8B (HF) not available");
-        using var model = LlmModel.Load(TestHost.Loader, Env.Hf08, Options(Env.Cpu()));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(Env.Hf08, Env.Cpu())));
         string Run(string graph)
         {
             using var session = model.CreateSession(graph);
             var sb = new StringBuilder();
-            foreach (var t in new Generator(session, model.Tokenizer).Generate("The capital of France is", new TextGenerationOptions { MaxNewTokens = 8, Sampling = SamplingOptions.Greedy }))
+            foreach (var t in new Generator(session, model.Tokenizer).Generate("The capital of France is", new TextGenerationOptions { MaxTokens = 8, Sampling = SamplingOptions.Greedy }))
             {
                 sb.Append(t.Text);
             }

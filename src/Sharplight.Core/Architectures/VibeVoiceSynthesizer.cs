@@ -69,7 +69,7 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
     public VibeVoiceSynthesizer(TaskModel model)
     {
         _model = model;
-        _llm = LlmModel.FromTaskModel(model);
+        _llm = new LlmModel(model, leaveOpen: true);
         var text = model.Description.Component(VibeVoiceAdapter.TextModelRole);
         _audioBos = text.ConfigValue("audioBos", 151652);
         _audioEos = text.ConfigValue("audioEos", 151653);
@@ -141,7 +141,7 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
 
             return new AudioBuffer(samples.ToArray(), SampleRate);
         }, cancellationToken).ConfigureAwait(false);
-        return new SpeechSynthesisResult(audio, options?.Voice ?? "");
+        return new SpeechSynthesisResult(audio, options?.Voice?.Name ?? "");
     }
 
     /// <inheritdoc/>
@@ -293,8 +293,8 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
         var negative = _negative ??= CreateSession();
         positive.Reset();
         negative.Reset();
-        _decoder ??= new TokenizerStream(_model.CompileComponent(VibeVoiceAdapter.AcousticDecoderRole, VibeVoiceAdapter.AcousticDecodeGraph, null, cancellationToken), VibeVoiceAdapter.AcousticPrefix);
-        _semantic ??= new TokenizerStream(_model.CompileComponent(VibeVoiceAdapter.SemanticEncoderRole, VibeVoiceAdapter.SemanticEncodeGraph, null, cancellationToken), VibeVoiceAdapter.SemanticPrefix);
+        _decoder ??= new TokenizerStream(_model.CompileComponent(VibeVoiceAdapter.AcousticDecoderRole, VibeVoiceAdapter.AcousticDecodeGraph, null, cancellationToken: cancellationToken), VibeVoiceAdapter.AcousticPrefix);
+        _semantic ??= new TokenizerStream(_model.CompileComponent(VibeVoiceAdapter.SemanticEncoderRole, VibeVoiceAdapter.SemanticEncodeGraph, null, cancellationToken: cancellationToken), VibeVoiceAdapter.SemanticPrefix);
         _decoder.Caches.Reset();
         _semantic.Caches.Reset();
 
@@ -383,10 +383,10 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
     public float[] EncodeVoice(AudioBuffer recording, VibeVoiceNoise noise, CancellationToken cancellationToken, bool sample = true)
     {
         var tables = _tables.Value;
-        var samples = VibeVoiceLoudness.Normalize(recording.ToModelInput(SampleRate).Samples.ToArray(), _normalizeDbfs);
+        var samples = VibeVoiceLoudness.Normalize(recording.ConvertTo(SampleRate, 1).Samples.ToArray(), _normalizeDbfs);
         int frames = (samples.Length + _hop - 1) / _hop;
         int block = VibeVoiceAdapter.EncodeFrames;
-        var encoder = _encoder ??= new TokenizerStream(_model.CompileComponent(VibeVoiceAdapter.AcousticEncoderRole, VibeVoiceAdapter.AcousticEncodeGraph, null, cancellationToken), VibeVoiceAdapter.AcousticPrefix);
+        var encoder = _encoder ??= new TokenizerStream(_model.CompileComponent(VibeVoiceAdapter.AcousticEncoderRole, VibeVoiceAdapter.AcousticEncodeGraph, null, cancellationToken: cancellationToken), VibeVoiceAdapter.AcousticPrefix);
         encoder.Caches.Reset();
         var latents = new float[frames * _latent];
         for (int first = 0; first < frames; first += block)
@@ -424,7 +424,7 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
         ArgumentNullException.ThrowIfNull(audio);
         int frames = audio.Length / _hop;
         int block = VibeVoiceAdapter.EncodeFrames;
-        var encoder = _encoder ??= new TokenizerStream(_model.CompileComponent(VibeVoiceAdapter.AcousticEncoderRole, VibeVoiceAdapter.AcousticEncodeGraph, null, cancellationToken), VibeVoiceAdapter.AcousticPrefix);
+        var encoder = _encoder ??= new TokenizerStream(_model.CompileComponent(VibeVoiceAdapter.AcousticEncoderRole, VibeVoiceAdapter.AcousticEncodeGraph, null, cancellationToken: cancellationToken), VibeVoiceAdapter.AcousticPrefix);
         encoder.Caches.Reset();
         var acoustic = new float[frames * _latent];
         for (int first = 0; first < frames; first += block)
@@ -434,7 +434,7 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
             encoder.Run("audio", input, "latents", block * _latent).AsSpan(0, Math.Min(block, frames - first) * _latent).CopyTo(acoustic.AsSpan(first * _latent));
         }
 
-        _semantic ??= new TokenizerStream(_model.CompileComponent(VibeVoiceAdapter.SemanticEncoderRole, VibeVoiceAdapter.SemanticEncodeGraph, null, cancellationToken), VibeVoiceAdapter.SemanticPrefix);
+        _semantic ??= new TokenizerStream(_model.CompileComponent(VibeVoiceAdapter.SemanticEncoderRole, VibeVoiceAdapter.SemanticEncodeGraph, null, cancellationToken: cancellationToken), VibeVoiceAdapter.SemanticPrefix);
         _semantic.Caches.Reset();
         var semantic = new float[frames * _semanticLatent];
         for (int f = 0; f < frames; f++)
@@ -453,7 +453,7 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
     {
         ArgumentNullException.ThrowIfNull(latents);
         var tables = _tables.Value;
-        _decoder ??= new TokenizerStream(_model.CompileComponent(VibeVoiceAdapter.AcousticDecoderRole, VibeVoiceAdapter.AcousticDecodeGraph, null, cancellationToken), VibeVoiceAdapter.AcousticPrefix);
+        _decoder ??= new TokenizerStream(_model.CompileComponent(VibeVoiceAdapter.AcousticDecoderRole, VibeVoiceAdapter.AcousticDecodeGraph, null, cancellationToken: cancellationToken), VibeVoiceAdapter.AcousticPrefix);
         _decoder.Caches.Reset();
         int frames = latents.Length / _latent;
         var audio = new float[frames * _hop];
@@ -480,7 +480,7 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
     public float[] Diffuse(VibeVoiceDpmSolver solver, float[] condition, float[] unconditional, int steps, float guidance, float[] initial,
         CancellationToken cancellationToken = default)
     {
-        var head = _diffusion ??= _model.CompileComponent(VibeVoiceAdapter.DiffusionRole, VibeVoiceDiffusionGraph.Graph, null, cancellationToken);
+        var head = _diffusion ??= _model.CompileComponent(VibeVoiceAdapter.DiffusionRole, VibeVoiceDiffusionGraph.Graph, null, cancellationToken: cancellationToken);
         var graph = head.Graph;
         Value Input(string name) => graph.Inputs.First(i => i.Input!.Name == name);
         var rows = new float[2 * _hidden];
@@ -533,7 +533,7 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
     // Language model rows for generated frames: acoustic connector of the latent plus semantic connector of its semantic feature.
     private float[] Connect(float[] latent, float[] semantic, CancellationToken cancellationToken)
     {
-        var connector = _speechConnector ??= _model.CompileComponent(VibeVoiceAdapter.ConnectorRole, VibeVoiceAdapter.SpeechConnectorGraph, null, cancellationToken);
+        var connector = _speechConnector ??= _model.CompileComponent(VibeVoiceAdapter.ConnectorRole, VibeVoiceAdapter.SpeechConnectorGraph, null, cancellationToken: cancellationToken);
         var graph = connector.Graph;
         connector.SetInput<float>(graph.Inputs.First(i => i.Input!.Name == "acoustic"), latent);
         connector.SetInput<float>(graph.Inputs.First(i => i.Input!.Name == "semantic"), semantic);
@@ -548,7 +548,7 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
     // Language model rows of a voice prompt: the acoustic connector of each scaled latent.
     private float[] ConnectVoice(float[] latents, CancellationToken cancellationToken)
     {
-        var connector = _voiceConnector ??= _model.CompileComponent(VibeVoiceAdapter.ConnectorRole, VibeVoiceAdapter.VoiceConnectorGraph, null, cancellationToken);
+        var connector = _voiceConnector ??= _model.CompileComponent(VibeVoiceAdapter.ConnectorRole, VibeVoiceAdapter.VoiceConnectorGraph, null, cancellationToken: cancellationToken);
         int frames = latents.Length / _latent;
         var rows = new float[frames * _hidden];
         for (int first = 0; first < frames; first += VibeVoiceAdapter.MaxVoiceFrames)
@@ -585,8 +585,8 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
         var speakers = turns.Select(t => t.Speaker).Distinct(StringComparer.Ordinal).ToList();
         for (int i = 0; i < speakers.Count; i++)
         {
-            var profile = options?.SpeakerVoices is { } map && map.TryGetValue(speakers[i], out var chosen) ? chosen : i == 0 ? options?.VoiceProfile : null;
-            if (profile is not null)
+            var voice = options?.SpeakerVoices is { } map && map.TryGetValue(speakers[i], out var chosen) ? chosen : i == 0 ? options?.Voice : null;
+            if (voice?.Profile is { } profile)
             {
                 if (profile.Architecture != VibeVoiceAdapter.Family)
                 {
@@ -595,7 +595,7 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
 
                 voices.Add((speakers[i], profile.Tensors[VoiceKey].ToFloats()));
             }
-            else if (i == 0 && options?.ReferenceAudio is { } recording)
+            else if (voice?.Recording is { } recording)
             {
                 voices.Add((speakers[i], EncodeVoice(recording, noise, cancellationToken)));
             }

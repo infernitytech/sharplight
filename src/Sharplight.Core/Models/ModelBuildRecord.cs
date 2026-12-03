@@ -5,7 +5,7 @@ namespace Sharplight.Models;
 
 /// <summary>
 /// What a definition was built from and with: the sources (canonical metadata and the names of their weights in the definition), the
-/// adapter options that shape graphs and states, and the engine that built it. <see cref="M:Sharplight.Models.ArchitectureCatalog.Build(Sharplight.Models.ModelSourceSet,Sharplight.Models.AdapterOptions,System.Action{System.String})"/> records it on
+/// adapter options that shape graphs and states, and the engine that built it. <see cref="ModelLoader.Build"/> records it on
 /// every definition an adapter builds; packages store it (BILD section), so a newer engine can rebuild a package's graphs from its
 /// stored weights and metadata (<see cref="PackageGraphs"/>), e.g. with another KV cache type or with graph corrections made since.
 /// Immutable.

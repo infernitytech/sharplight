@@ -124,7 +124,7 @@ public sealed class WhisperWordTimestampTests
         var passing = await recognizer.TranscribeAsync(audio, new SpeechRecognitionOptions
         {
             Language = language,
-            TemperatureFallback = TemperatureFallbackOptions.Default,
+            TemperatureFallback = TemperatureFallbackOptions.Whisper,
         }, TestContext.Current.CancellationToken);
         Assert.Equal(plain.Segments.SelectMany(s => s.Tokens), passing.Segments.SelectMany(s => s.Tokens));
 
@@ -183,11 +183,11 @@ public sealed class WhisperWordTimestampTests
     {
         if (name.Contains('+', StringComparison.Ordinal))
         {
-            var parts = name.Split('+').Select(Clip).Select(a => a.ToModelInput(16000).Samples.ToArray()).ToArray();
+            var parts = name.Split('+').Select(Clip).Select(a => a.ConvertTo(16000, 1).Samples.ToArray()).ToArray();
             return new AudioBuffer(parts.SelectMany(p => p).ToArray(), 16000);
         }
 
-        return WavFile.Read(name == "jfk" ? SpeechEnvironment.Jfk : SpeechEnvironment.Audio("librispeech-1272-128104-0004")).ToModelInput(16000);
+        return WavFile.Read(name == "jfk" ? SpeechEnvironment.Jfk : SpeechEnvironment.Audio("librispeech-1272-128104-0004")).ConvertTo(16000, 1);
     }
 
     private static TaskModel Load(string name, string device)

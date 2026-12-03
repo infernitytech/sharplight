@@ -2,6 +2,7 @@ using System.Text;
 using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Models;
+using Sharplight.Tasks;
 using Sharplight.Templating;
 
 namespace Sharplight.Vision.Tests;
@@ -43,10 +44,11 @@ public class MiniCpmVVisionTests
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj), $"MiniCPM-V {version} F16 GGUF or {mmprojFile} not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        return LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+        return new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = gguf,
             Devices = [slot!], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        });
+        }));
     }
 
     /// <summary>
@@ -127,7 +129,7 @@ public class MiniCpmVVisionTests
         string? copy = fourX ? FourXCopy(dir) : null;
         try
         {
-            using var model = LlmModel.Load(TestHost.Loader, copy ?? dir, new LlmLoadOptions { Devices = [slot!], ContextLength = 2048 });
+            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = copy ?? dir, Devices = [slot!], ContextLength = 2048 }));
             CheckAgainstReference(model, png, refPath, $"MiniCPM-V {variant} safetensors {size}", gpu, GpuBound(size, fourX), GpuTie(version, size, fourX));
         }
         finally
@@ -322,6 +324,6 @@ public class MiniCpmVVisionTests
             }
         }
 
-        static TextGenerationOptions Greedy(int count) => new() { MaxNewTokens = count, Sampling = SamplingOptions.Greedy };
+        static TextGenerationOptions Greedy(int count) => new() { MaxTokens = count, Sampling = SamplingOptions.Greedy };
     }
 }

@@ -110,7 +110,7 @@ internal sealed class XttsVoiceCloning : IDisposable
     /// <param name="cancellationToken">Cancels the lazy compilation of the style encoder on the first call.</param>
     public float[] StyleLatents(float[] mel, int frames, CancellationToken cancellationToken = default)
     {
-        var style = _style ??= _model.CompileComponent(XttsAdapter.StyleEncoderRole, null, null, cancellationToken);
+        var style = _style ??= _model.CompileComponent(XttsAdapter.StyleEncoderRole, null, null, cancellationToken: cancellationToken);
         style.SetInput<float>(Input(style, XttsConditioningGraph.MelInput), mel);
         var run = new RunParameters();
         run.Symbols[WellKnown.TokenSymbol] = frames;
@@ -136,7 +136,7 @@ internal sealed class XttsVoiceCloning : IDisposable
     /// <param name="cancellationToken">Cancels the lazy compilation of the speaker encoder on the first call.</param>
     public float[] SpeakerEmbedding(float[] mel, int frames, CancellationToken cancellationToken = default)
     {
-        var speaker = _speaker ??= _model.CompileComponent(XttsAdapter.SpeakerEncoderRole, null, null, cancellationToken);
+        var speaker = _speaker ??= _model.CompileComponent(XttsAdapter.SpeakerEncoderRole, null, null, cancellationToken: cancellationToken);
         speaker.SetInput<float>(Input(speaker, XttsSpeakerEncoderGraph.MelInput), mel);
         var run = new RunParameters();
         run.Symbols[WellKnown.TokenSymbol] = frames;

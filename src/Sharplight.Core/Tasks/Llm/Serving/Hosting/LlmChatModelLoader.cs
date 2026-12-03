@@ -14,7 +14,7 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
 {
     private readonly ChatModelOptions _chat = chat ?? new();
     /// <inheritdoc/>
-    public ModelKind Kind => ModelKind.Chat;
+    public HostedModelKind Kind => HostedModelKind.Chat;
     /// <summary>The model file or directory.</summary>
     public string Path => path;
 
@@ -22,7 +22,7 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
     public IPreparedModel Prepare(CancellationToken cancellationToken = default)
     {
         // The token stays with the model: it also cancels the compilations and uploads of the prepared model's Load.
-        var model = LlmModel.Load(loader, path, load, cancellationToken);
+        var model = new LlmModel(Tasks.TaskModel.Load(loader, path, load, cancellationToken));
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -64,7 +64,7 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
     /// The footprint a load of <paramref name="model"/> with <paramref name="chat"/> is admitted by, before micro-batch lanes multiply its
     /// activations (one lane unless a pipeline spans several devices).
     /// </summary>
-    /// <param name="model">The model (<see cref="LlmModel.LoadHeader"/> is enough).</param>
+    /// <param name="model">The model (a header-only load, <see cref="ModelLoader.OpenHeader"/>, is enough).</param>
     /// <param name="chat">Slots, cache, speculation and image settings.</param>
     /// <param name="contextLength">Context per sequence.</param>
     public static ModelFootprint EstimateFootprint(LlmModel model, ChatModelOptions chat, int contextLength)
@@ -178,8 +178,6 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
         }
         public ModelFootprint Footprint => fp;
 
-        public LoadedModel Load(long? primaryLimit) => Load(primaryLimit, CancellationToken.None);
-
         /// <summary>Builds the parts of <see cref="Load(long?, CancellationToken)"/> without an engine and releases them.</summary>
         public void Compile(CancellationToken cancellationToken)
         {
@@ -211,7 +209,7 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
             }
         }
 
-        public LoadedModel Load(long? primaryLimit, CancellationToken cancellationToken)
+        public LoadedModel Load(long? primaryLimit, CancellationToken cancellationToken = default)
         {
             var (speculator, options, decoders) = CreateDecoders(primaryLimit, cancellationToken);
             ImagePrompts? images = null;

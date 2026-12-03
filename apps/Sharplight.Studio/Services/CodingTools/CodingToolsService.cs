@@ -44,7 +44,7 @@ internal sealed class CodingToolsService : ICodingToolsService
     {
         var path = tool.ConfigPath(_home, _variable);
         var installed = Directory.Exists(Path.GetDirectoryName(path)) || _onPath(tool.Command);
-        return new CodingToolInfo(tool.Id, tool.Title, path, installed, tool.UsesAnthropicApi);
+        return new CodingToolInfo(tool.Id, tool.Title, path, installed, tool.UsesAnthropicApi, tool.MinimumContextLength);
     }).ToList();
 
     /// <inheritdoc/>

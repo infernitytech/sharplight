@@ -62,14 +62,14 @@ internal sealed class ModelCompilation(string packagePath, ModelDefinition defin
         IList<DeviceSlot> devices = [new DeviceSlot { Device = device }];
         if (definition.Graphs.ContainsKey(WellKnown.DecodeGraph))
         {
-            using var model = LlmModel.Load(s_packageLoader, packagePath, new LlmLoadOptions
+            using var model = new LlmModel(TaskModel.Load(s_packageLoader, packagePath, new LlmLoadOptions
             {
                 Devices = devices,
                 ContextLength = options.ContextLength,
                 MaxBatchTokens = options.BatchTokens,
                 Log = options.Log,
                 Artifacts = artifacts,
-            });
+            }));
             foreach (var graph in new[] { WellKnown.DecodeGraph, WellKnown.DecodeMultimodalGraph }.Where(definition.Graphs.ContainsKey))
             {
                 using var session = model.CreateSession(graph);

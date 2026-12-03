@@ -2,7 +2,7 @@ using Sharplight.Storage;
 
 namespace Sharplight.Hub;
 
-/// <summary>The model store directory in effect and why (see <see cref="ModelStore.Resolve(string?)"/>).</summary>
+/// <summary>The model store directory in effect and why (see <see cref="ModelStore.Resolve(string?, ModelStoreSettings?, StorageLayout)"/>).</summary>
 /// <param name="Root">The store directory.</param>
 /// <param name="Source">What decided it.</param>
 /// <param name="Location">The kind of location: <see cref="ModelStoreLocation.Custom"/> for the command line and the environment.</param>

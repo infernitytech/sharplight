@@ -20,6 +20,7 @@ using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Speculative;
 using Sharplight.Runtime;
 using Sharplight.Samples;
+using Sharplight.Tasks;
 
 const string Text = "Write a detailed essay about the history of the printing press and its influence on science, religion and politics in Europe. "
     + "Explain the technical inventions involved, name the most important people and give concrete examples of books that changed the world.\n\n";
@@ -58,15 +59,16 @@ if (draftFile is not null)
     auxiliary[Sharplight.Vision.AuxiliaryRoles.Draft] = draftFile;
 }
 
-using var model = LlmModel.Load(loader, argv[0], new LlmLoadOptions
+using var model = new LlmModel(TaskModel.Load(loader, new LlmLoadOptions
 {
+    ModelPath = argv[0],
     Devices = [.. devices.Select(d => new DeviceSlot { Device = d })],
     Fallback = cpuDevice is null ? null : new DeviceSlot { Device = cpuDevice },
     ContextLength = ctx,
     MaxBatchTokens = 512,
     Auxiliary = auxiliary,
     ExactSingleRowActivations = Opt("--exact-q8") is { } eq ? eq == "1" : null,
-});
+}));
 var textIds = model.Tokenizer.Encode(Text, addSpecial: false);
 var rng = new Random(1);
 int[] Prompt(int n, bool text)
@@ -91,13 +93,13 @@ foreach (int k in drafts)
     {
         var request = new GenerationRequest
         {
-            PromptTokens = Prompt(n, text), MaxTokens = newTokens, MinTokens = newTokens, StopAtEog = false, Sampling = SamplingParams.GreedyDefault,
+            PromptTokens = Prompt(n, text), MaxTokens = newTokens, MinTokens = newTokens, StopAtEog = false, Sampling = SamplingOptions.Greedy,
         };
         var sw = Stopwatch.StartNew();
         var r = engine.Submit(request).CompleteAsync().GetAwaiter().GetResult();
-        if (r.Error is not null || r.Usage.CompletionTokens != newTokens)
+        if (r.Failure is not null || r.Usage.CompletionTokens != newTokens)
         {
-            throw new InvalidOperationException($"generation failed: {r.Error} ({r.Usage.CompletionTokens} tokens)");
+            throw new InvalidOperationException($"generation failed: {r.Failure?.Message} ({r.Usage.CompletionTokens} tokens)");
         }
 
         return sw.Elapsed.TotalSeconds;
@@ -132,7 +134,7 @@ foreach (int k in drafts)
     if (Opt("--dump") is { } dumpDir)
     {
         Directory.CreateDirectory(dumpDir);
-        var request = new GenerationRequest { PromptTokens = textIds, MaxTokens = 200, MinTokens = 200, StopAtEog = false, Sampling = SamplingParams.GreedyDefault };
+        var request = new GenerationRequest { PromptTokens = textIds, MaxTokens = 200, MinTokens = 200, StopAtEog = false, Sampling = SamplingOptions.Greedy };
         var result = engine.Submit(request).CompleteAsync().GetAwaiter().GetResult();
         File.WriteAllText(Path.Combine(dumpDir, $"k{k}.txt"), result.Text);
     }

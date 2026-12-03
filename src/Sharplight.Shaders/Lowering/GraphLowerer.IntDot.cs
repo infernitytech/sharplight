@@ -363,7 +363,7 @@ public sealed partial class GraphLowerer
             return fp8Copy.Copy;
         }
 
-        if (code is ActivationCode.SplitF16 or ActivationCode.ScaledF16 or ActivationCode.SplitF16Blocks && shareable && NormSplitCopy(root, x, xStride, k, code) is { } splitCopy)
+        if (code is ActivationCode.SplitF16 or ActivationCode.ScaledF16 or ActivationCode.SplitF16Blocks or ActivationCode.ScaledF16Blocks && shareable && NormSplitCopy(root, x, xStride, k, code) is { } splitCopy)
         {
             // The LayerNorm writes the split rows for some steps only; the others split into the same rows.
             if (_quantizedActivations.TryAdd(cacheKey, splitCopy.Copy))
@@ -375,7 +375,7 @@ public sealed partial class GraphLowerer
         }
 
         long rowsMax = x.Shape[0] * rowsPerLead;
-        long[] shape = [rowsMax, code switch { ActivationCode.Fp8 => k + k / 32, ActivationCode.Fp4 => Fp4ActivationRowBytes(k), ActivationCode.F16 => 2 * k, ActivationCode.SplitF16 => 4 * k + 16, ActivationCode.ScaledF16 => 2 * k + 16, ActivationCode.SplitF16Blocks => SplitRowBytes(code, k), _ => k + k / 4 }];
+        long[] shape = [rowsMax, code switch { ActivationCode.Fp8 => k + k / 32, ActivationCode.Fp4 => Fp4ActivationRowBytes(k), ActivationCode.F16 => 2 * k, ActivationCode.SplitF16 => 4 * k + 16, ActivationCode.ScaledF16 => 2 * k + 16, ActivationCode.SplitF16Blocks or ActivationCode.ScaledF16Blocks => SplitRowBytes(code, k), _ => k + k / 4 }];
         if (code == ActivationCode.Fp8)
         {
             // With the hand-written FP8 GEMM, room for the dense copy of the scales after the rows.
@@ -438,18 +438,19 @@ public sealed partial class GraphLowerer
             ActivationCode.F16 => Lib("data.slang", "to_f16", Macros(("K", k), ("X_STRIDE", xStride))),
             ActivationCode.SplitF16 or ActivationCode.ScaledF16 => SplitRowsKernel(code, k, xStride),
             ActivationCode.SplitF16Blocks => Lib("data.slang", "split_blocks", Macros(("K", k), ("X_STRIDE", xStride))),
+            ActivationCode.ScaledF16Blocks => Lib("data.slang", "split_blocks", Macros(("K", k), ("X_STRIDE", xStride), ("SPLIT_PARTS", 1))),
             _ => Lib("mmvq.slang", "quantize_q8_1", AlignIntDotLoads(Macros(("K", k), ("X_STRIDE", xStride), ("KERNEL_QUANTIZE_Q8_1", 1)))),
         };
         long valuesPerThread = code == ActivationCode.F16 ? 8 : 4;
         int splitLanes = code is ActivationCode.SplitF16 or ActivationCode.ScaledF16 ? SplitRowsLanes(k) : 0;
-        Func<Bindings, Grid> grid = code == ActivationCode.SplitF16Blocks
+        Func<Bindings, Grid> grid = code is ActivationCode.SplitF16Blocks or ActivationCode.ScaledF16Blocks
             ? b => new Grid(Grid.Div(rows(b) * (k / 8), 256))
             : splitLanes > 0
             ? b => new Grid(Grid.Div(rows(b), 256 / splitLanes))
             : code is ActivationCode.SplitF16 or ActivationCode.ScaledF16 or ActivationCode.Fp4 || ranged
             ? b => new Grid((uint)rows(b))
             : b => new Grid(Grid.Div(rows(b) * (k / valuesPerThread), 256));
-        string what = code switch { ActivationCode.Fp8 => "fp8", ActivationCode.Fp4 => "fp4", ActivationCode.F16 => ranged ? "ranged f16" : "f16", ActivationCode.SplitF16 => "split f16", ActivationCode.ScaledF16 => "scaled f16", ActivationCode.SplitF16Blocks => "block-split f16", _ => "q8" };
+        string what = code switch { ActivationCode.Fp8 => "fp8", ActivationCode.Fp4 => "fp4", ActivationCode.F16 => ranged ? "ranged f16" : "f16", ActivationCode.SplitF16 => "split f16", ActivationCode.ScaledF16 => "scaled f16", ActivationCode.SplitF16Blocks => "block-split f16", ActivationCode.ScaledF16Blocks => "block-scaled f16", _ => "q8" };
         Emit($"{label} x→{what}", nodes,
             [new KernelVariant(b => rows(b) >= minRows && rows(b) <= maxRows && !(written?.Invoke(rows(b)) ?? false), kernel, grid)],
             [Pointer(x), Pointer(quantized), TokenArg(x, rowsPerLead)],

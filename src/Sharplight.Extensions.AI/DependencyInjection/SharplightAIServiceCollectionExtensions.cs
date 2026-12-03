@@ -17,11 +17,13 @@ public static class SharplightAIServiceCollectionExtensions
     {
         /// <summary>
         /// Registers a singleton <see cref="IChatClient"/> over one model, configured like the task clients: the model is loaded on first
-        /// use through the container's <see cref="ModelLoader"/> with the <see cref="LlmLoadOptions"/> named after
-        /// <paramref name="serviceKey"/> (configured by <paramref name="configure"/> and any other options configuration, e.g. bound from
-        /// <c>IConfiguration</c>), and the container disposes it. Returns the <see cref="ChatClientBuilder"/> so middleware can be added.
+        /// use through the container's <see cref="ModelLoader"/> with the <see cref="LlmLoadOptions"/> named
+        /// <c>TaskLoadOptions.NameFor&lt;IChatClient&gt;(serviceKey)</c> (configured by <paramref name="configure"/> and any other options
+        /// configuration, e.g. <c>services.AddOptions&lt;LlmLoadOptions&gt;(name).Configure&lt;TDep&gt;(...)</c> for settings that need other
+        /// services, or bound from <c>IConfiguration</c>), and the container disposes it. Returns the <see cref="ChatClientBuilder"/> so
+        /// middleware can be added.
         /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings.</param>
+        /// <param name="configure">Configures the model path, devices and compile settings, or <see langword="null"/> when they are configured elsewhere.</param>
         /// <param name="client">Configures the <see cref="SharplightChatClientOptions"/>, or <see langword="null"/> for the defaults.</param>
         /// <param name="serviceKey">The service key of the client, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The chat client builder.</returns>
@@ -33,30 +35,18 @@ public static class SharplightAIServiceCollectionExtensions
         /// var chat = services.BuildServiceProvider().GetRequiredService&lt;IChatClient&gt;();
         /// </code>
         /// </example>
-        public ChatClientBuilder AddSharplightChatClient(Action<LlmLoadOptions> configure, Action<SharplightChatClientOptions>? client = null,
-            object? serviceKey = null)
-        {
-            ArgumentNullException.ThrowIfNull(configure);
-            return services.AddSharplightChatClient((options, _) => configure(options), client, serviceKey);
-        }
-
-        /// <summary>
-        /// Registers a singleton <see cref="IChatClient"/> over one model (see
-        /// <c>AddSharplightChatClient(configure, client, serviceKey)</c>), configured with
-        /// access to the container, e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="client">Configures the <see cref="SharplightChatClientOptions"/>, or <see langword="null"/> for the defaults.</param>
-        /// <param name="serviceKey">The service key of the client, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The chat client builder.</returns>
-        public ChatClientBuilder AddSharplightChatClient(Action<LlmLoadOptions, IServiceProvider> configure, Action<SharplightChatClientOptions>? client = null,
+        public ChatClientBuilder AddSharplightChatClient(Action<LlmLoadOptions>? configure = null, Action<SharplightChatClientOptions>? client = null,
             object? serviceKey = null)
         {
             ArgumentNullException.ThrowIfNull(services);
-            ArgumentNullException.ThrowIfNull(configure);
-            string name = OptionsName(typeof(IChatClient), serviceKey);
-            services.AddModelLoader();
-            services.AddOptions<LlmLoadOptions>(name).Configure<IServiceProvider>(configure);
+            string name = TaskLoadOptions.NameFor<IChatClient>(serviceKey);
+            services.AddSharplightTasks();
+            var load = services.AddOptions<LlmLoadOptions>(name);
+            if (configure is not null)
+            {
+                load.Configure(configure);
+            }
+
             var clientOptions = services.AddOptions<SharplightChatClientOptions>(name);
             if (client is not null)
             {
@@ -67,7 +57,8 @@ public static class SharplightAIServiceCollectionExtensions
             {
                 var load = provider.GetRequiredService<IOptionsMonitor<LlmLoadOptions>>().Get(name);
                 var options = provider.GetRequiredService<IOptionsMonitor<SharplightChatClientOptions>>().Get(name);
-                return SharplightChatClient.Load(provider.GetRequiredService<ModelLoader>(), RequirePath(load.ModelPath), load, options);
+                RequirePath(load.ModelPath);
+                return new SharplightChatClient(new LlmModel(TaskModel.Load(provider.GetRequiredService<ModelLoader>(), load)), options, ownsModel: true);
             }
 
             return serviceKey is null ? services.AddChatClient(Create) : services.AddKeyedChatClient(serviceKey, Create);
@@ -94,27 +85,13 @@ public static class SharplightAIServiceCollectionExtensions
         /// the container) and the generator wraps it; with <paramref name="serviceKey"/>, both are keyed services of that key. Returns the
         /// builder for middleware (e.g. <c>.UseDistributedCache()</c>).
         /// </summary>
-        /// <param name="configure">Configures the model path, devices and batch settings.</param>
+        /// <param name="configure">Configures the model path, devices and batch settings, or <see langword="null"/> when they are configured elsewhere.</param>
         /// <param name="serviceKey">The service key of the embedder and the generator, or <see langword="null"/>.</param>
         /// <returns>The embedding generator builder.</returns>
-        public EmbeddingGeneratorBuilder<string, Embedding<float>> AddSharplightEmbeddingGenerator(Action<TaskLoadOptions> configure, object? serviceKey = null)
-        {
-            ArgumentNullException.ThrowIfNull(configure);
-            return services.AddSharplightEmbeddingGenerator((options, _) => configure(options), serviceKey);
-        }
-
-        /// <summary>
-        /// Registers a singleton embedding generator over one model (see
-        /// <c>AddSharplightEmbeddingGenerator(configure, serviceKey)</c>), configured with access to the container.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and batch settings from the container's services.</param>
-        /// <param name="serviceKey">The service key of the embedder and the generator, or <see langword="null"/>.</param>
-        /// <returns>The embedding generator builder.</returns>
-        public EmbeddingGeneratorBuilder<string, Embedding<float>> AddSharplightEmbeddingGenerator(Action<TaskLoadOptions, IServiceProvider> configure,
+        public EmbeddingGeneratorBuilder<string, Embedding<float>> AddSharplightEmbeddingGenerator(Action<TaskLoadOptions>? configure = null,
             object? serviceKey = null)
         {
             ArgumentNullException.ThrowIfNull(services);
-            ArgumentNullException.ThrowIfNull(configure);
             services.AddTextEmbedder(configure, serviceKey);
             return serviceKey is null
                 ? services.AddEmbeddingGenerator(provider => new SharplightEmbeddingGenerator(provider.GetRequiredService<ITextEmbedder>()))
@@ -172,7 +149,6 @@ public static class SharplightAIServiceCollectionExtensions
         }
     }
 
-    private static string OptionsName(Type client, object? serviceKey) => serviceKey is null ? client.Name : $"{client.Name}:{serviceKey}";
 
     private static string RequirePath(string? path)
         => string.IsNullOrEmpty(path) ? throw new InvalidOperationException("The load options have no ModelPath: set it in the configure callback.") : path;

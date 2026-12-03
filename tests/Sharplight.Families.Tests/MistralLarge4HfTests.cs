@@ -3,6 +3,7 @@ using Sharplight.Cpu;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 
 namespace Sharplight.Families.Tests;
 
@@ -27,7 +28,7 @@ public class MistralLarge4HfTests
         Assert.SkipUnless(File.Exists(Path.Combine(dir, "config.json")) && File.Exists(referencePath), $"{dir} not present (tools/mk_tiny_mistral_large4_hf.py)");
         var provider = new CpuProvider();
         using var device = provider.OpenDevice(provider.GetDevices()[0]);
-        using var model = LlmModel.Load(TestHost.Loader, dir, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 32 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 32 }));
 
         using var json = JsonDocument.Parse(File.ReadAllText(referencePath));
         int[] prompt = [.. json.RootElement.GetProperty("prompt").EnumerateArray().Select(e => e.GetInt32())];

@@ -54,7 +54,7 @@ public sealed class SpeechConversationRealTests
         using var client = app.GetTestClient();
 
         // 2 s of jfk.wav at 24 kHz, as 16-bit WAV; the WebSockets get the same samples as float32 (so both paths see identical input).
-        var clip = WavFile.Read(jfk).ToModelInput(24000);
+        var clip = WavFile.Read(jfk).ConvertTo(24000, 1);
         var wav = new MemoryStream();
         WavFile.Write(wav, new AudioBuffer(clip.Samples[..48000], 24000));
         var input = WavFile.Read(new MemoryStream(wav.ToArray())).Samples.ToArray();

@@ -3,9 +3,9 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Cpu;
 using Sharplight.Import.Onnx;
+using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
-using Sharplight.Llm;
 
 // The CPU check of the Android build (#708, docs/android.md "Build"): one NativeAOT executable that runs the same way on a desktop and
 // on an Android device (adb shell), so the two outputs can be compared (compare.py).
@@ -68,10 +68,10 @@ if (llm is not null)
 {
     var services = new ServiceCollection()
         .AddCpuProvider()
-        .AddBuiltinArchitectures()
+        .AddSharplightArchitectures()
         .AddGgufImporter()
         .AddSharplightTasks()
-        .AddTextGenerator((o, sp) =>
+        .AddTextGenerator(o =>
         {
             o.ModelPath = llm;
             o.Devices = [new DeviceSlot { Device = cpu.OpenDevice(info) }];
@@ -81,7 +81,7 @@ if (llm is not null)
     var started = DateTime.UtcNow;
     var result = await generator.GenerateAsync(Prompt, new TextGenerationOptions
     {
-        MaxNewTokens = NewTokens,
+        MaxTokens = NewTokens,
         Sampling = SamplingOptions.Greedy,
         StopAtEog = false,
     });
@@ -105,7 +105,7 @@ if (llm is not null)
 json.WriteStartArray("onnx");
 foreach (string path in onnx)
 {
-    var graph = new ArchitectureCatalog([new OnnxGraphAdapter()])
+    var graph = new ModelLoader(new ModelImporterCatalog([]), new ArchitectureCatalog([new OnnxGraphAdapter()]))
         .Build(new ModelSourceSet { Primary = OnnxImporter.Open(path, new OnnxImportOptions()) })
         .Graph(OnnxGraphAdapter.MainGraph);
     using var device = cpu.OpenDevice(info);

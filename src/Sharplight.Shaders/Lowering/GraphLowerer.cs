@@ -493,10 +493,19 @@ public sealed partial class GraphLowerer
         }
     }
 
-    /// <summary>Symbolic dimensions (other than the context length, expressions of it, and the counts the segment computes itself) the segment's tensors depend on.</summary>
+    /// <summary>
+    /// Symbolic dimensions (other than the context length, expressions of it, and the counts the segment computes itself) the segment's
+    /// tensors depend on, and the per-step symbols that no tensor has but launches read (<see cref="_stepSymbols"/>).
+    /// </summary>
     private List<string> CollectSymbols()
         => [.. _seg.Nodes.SelectMany(n => n.Outputs.Concat(n.Inputs)).Select(v => v.Shape.Symbol).OfType<string>()
-            .Where(s => !OnlyContext(s) && !_producedSymbols.ContainsKey(s)).Distinct()];
+            .Where(s => !OnlyContext(s) && !_producedSymbols.ContainsKey(s)).Concat(_stepSymbols).Distinct()];
+
+    /// <summary>
+    /// Per-step symbols that are no tensor dimension but choose launches or grids (<see cref="WellKnown.EmptyRunsStepSymbol"/>): they key a
+    /// segment's recorded steps like the dimensions do.
+    /// </summary>
+    private readonly HashSet<string> _stepSymbols = new(StringComparer.Ordinal);
 
     /// <summary>Whether <paramref name="symbol"/> is the context length or an expression of it alone (fixed when the segment is compiled).</summary>
     private static bool OnlyContext(string symbol)

@@ -45,6 +45,8 @@ public sealed record LoweringOptions
     /// element alignment. Kernels whose row strides would misalign their vector accesses are then not chosen for such shapes.
     /// </summary>
     public bool AlignedVectorAccess { get; init; }
+    /// <summary>The device's choices of the single-row matvecs (#1051; Metal: per GPU family, <c>MetalMatvecTuning</c>).</summary>
+    internal MatvecTuning Matvec { get; init; } = MatvecTuning.Default;
     /// <summary>Model-level compile options (symbol bounds, context length, precision policy).</summary>
     public required CompileOptions Compile { get; init; }
 

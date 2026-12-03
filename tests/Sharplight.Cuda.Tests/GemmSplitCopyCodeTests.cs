@@ -9,14 +9,16 @@ namespace Sharplight.Cuda.Tests;
 /// Block-split activation rows (#429, <c>SHARPLIGHT_GEMM_SPLIT_COPY</c>): lowered for CUDA through NVRTC without a device (which also
 /// compiles every kernel to PTX), a GELU-fused split-f16 GEMM and its split-K reduction write the next split-f16 GEMM's x as block-split
 /// rows, and that GEMM reads them instead of a split pass (whose block form, <c>split_blocks</c>, only covers other row counts). SPIR-V
-/// keeps the row-split pass.
+/// keeps the row-split pass. Under fast matrix precision the rows are block-scaled hi parts (#835).
 /// </summary>
 public sealed class GemmSplitCopyCodeTests
 {
     [Theory]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    public void GeluGemmWritesBlockSplitRows(bool cuda, bool expected)
+    [InlineData(true, false, true)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, true)]
+    [InlineData(false, true, false)]
+    public void GeluGemmWritesBlockSplitRows(bool cuda, bool fast, bool expected)
     {
         Assert.SkipWhen(cuda && NvrtcTranslator.NvrtcVersion is null, "NVRTC is not installed (Sharplight.Cuda.Runtime).");
         var tg = new TG();
@@ -32,12 +34,14 @@ public sealed class GemmSplitCopyCodeTests
             Features = new HashSet<string> { DeviceFeatures.MatrixF16, DeviceFeatures.Float16, DeviceFeatures.SubgroupOps },
             MaxSharedMemory = 49152,
             ComputeUnits = 82,
-            Compile = new CompileOptions { MaxTokens = 1576 },
+            Compile = new CompileOptions { MaxTokens = 1576, MatrixPrecision = fast ? MatrixPrecision.Fast : MatrixPrecision.Strict },
         });
 
         string launches = string.Join("; ", program.Launches.Select(l => l.Name));
         Assert.True(launches.Contains("→block-split", StringComparison.Ordinal) == expected, launches);
-        Assert.True(launches.Contains("[3072→768] f32 x→split f16", StringComparison.Ordinal) == !expected, launches);
-        Assert.True(launches.Contains("[3072→768] f32 x→block-split f16", StringComparison.Ordinal) == expected, launches);
+        // Fast matrix precision (#835): block-scaled rows (hi parts only) instead of the scaled split pass.
+        string rows = fast ? "scaled f16" : "split f16", blocks = fast ? "block-scaled f16" : "block-split f16";
+        Assert.True(launches.Contains($"[3072→768] f32 x→{rows}", StringComparison.Ordinal) == !expected, launches);
+        Assert.True(launches.Contains($"[3072→768] f32 x→{blocks}", StringComparison.Ordinal) == expected, launches);
     }
 }

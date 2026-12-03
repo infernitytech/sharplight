@@ -2,6 +2,7 @@ using Sharplight.Cuda;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Families.Tests;
@@ -145,11 +146,12 @@ public class IntDotAccuracyTests(ITestOutputHelper output)
         var slot = new DeviceSlot { Device = provider.OpenDevice(device) };
         try
         {
-            using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions
+            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
             {
+                ModelPath = path,
                 Devices = [slot], ContextLength = 512, MaxBatchTokens = 512,
                 DisabledFeatures = disableIntDot ? new HashSet<string> { DeviceFeatures.IntDot } : new HashSet<string>(),
-            });
+            }));
             using var session = model.CreateSession(WellKnown.DecodeGraph);
             var ids = model.Tokenizer.Encode(Text, addSpecial: true, parseSpecial: false);
             var logits = new List<float[]>();

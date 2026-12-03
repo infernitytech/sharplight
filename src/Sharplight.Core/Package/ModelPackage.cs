@@ -48,7 +48,7 @@ public static class ModelPackage
     /// <summary>
     /// Writes a built model (<paramref name="definition"/>: all graphs, states, properties, tokenizer metadata and
     /// every weight the graphs use) and the precompiled artifact sets <paramref name="artifacts"/> (e.g. from
-    /// <c>LlmModel.ExportCompilation()</c>) to a new package file. Works for any source format (GGUF, Hugging Face,
+    /// <c>TaskModel.Artifacts.Export()</c>) to a new package file. Works for any source format (GGUF, Hugging Face,
     /// ONNX, ...): loading a package needs neither the original importer nor an architecture adapter.
     /// </summary>
     /// <param name="path">Destination file; written through a temporary file, so an existing file is replaced atomically.</param>

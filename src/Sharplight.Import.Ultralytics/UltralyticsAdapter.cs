@@ -12,7 +12,7 @@ namespace Sharplight.Import.Ultralytics;
 /// Builds the object detection model of an Ultralytics export: the ONNX graph as the <see cref="WellKnown.DetectGraph"/> of a vision encoder component, the letterbox preprocessing
 /// (longest side scaled into the input size, gray 114 padding, 0..1 range) and the head layout the dense detector client decodes (see <c>denseHead</c> in the component configuration).
 /// </summary>
-public sealed class UltralyticsAdapter : IModelAdapter
+internal sealed class UltralyticsAdapter : IModelAdapter
 {
     /// <inheritdoc/>
     public string Name => "Ultralytics YOLO";

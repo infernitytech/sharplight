@@ -2,6 +2,7 @@ using System.Text;
 using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Models;
+using Sharplight.Tasks;
 using Sharplight.Templating;
 
 namespace Sharplight.Vision.Tests;
@@ -30,10 +31,11 @@ public class MinistralVisionTests
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(png), "Ministral-3-3B-Instruct-2512 GGUF, mmproj or moon-644x476.png not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = gguf,
             Devices = [slot!], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        });
+        }));
         using var vision = model.CreateVisionEncoder();
         var image = PngCodec.Read(png);
         var pre = vision.Preprocess(image);
@@ -45,7 +47,7 @@ public class MinistralVisionTests
         var prompt = new ChatTemplate(model.ChatTemplate!, "", "").Render(
             [new ChatMessage("user", Parts: [ChatContentPart.Image(), ChatContentPart.FromText("Describe this image.")])], addGenerationPrompt: true);
         var sb = new StringBuilder();
-        foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxNewTokens = 64, Sampling = SamplingOptions.Greedy }))
+        foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxTokens = 64, Sampling = SamplingOptions.Greedy }))
         {
             sb.Append(t.Text);
         }

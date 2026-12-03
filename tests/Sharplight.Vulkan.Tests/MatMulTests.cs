@@ -215,7 +215,7 @@ public sealed class MatMulTests
         {
             Devices = [new DeviceSlot { Device = Gpu.Device! }],
             Compile = new CompileOptions { MaxTokens = wholeRows },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
         var input = Rnd.F((long)wholeRows * k, 21);
         int[] Run(int t)

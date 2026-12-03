@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.DependencyInjection;
+using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
@@ -62,7 +63,7 @@ public sealed class CudaDeviceLossHostingTests
         services.AddCudaProvider();
         services.AddSharplightHosting(options =>
         {
-            options.Reserve = 0;
+            options.ReserveBytes = 0;
             options.Defaults.Device = "cuda:0";
             options.Defaults.ContextLength = 512;
             options.Defaults.BatchTokens = 64;
@@ -72,13 +73,13 @@ public sealed class CudaDeviceLossHostingTests
         await using var provider = services.BuildServiceProvider();
         var manager = provider.GetRequiredService<IModelHostManager>();
         await manager.Host.LoadStartupModelsAsync(token);
-        var request = new CompletionRequest { Prompt = "The capital of France is", MaxTokens = 4, Sampling = new SamplingParams { Temperature = 0 } };
+        var request = new CompletionRequest { Prompt = "The capital of France is", MaxTokens = 4, Sampling = new SamplingOptions { Temperature = 0 } };
 
         IComputeDevice device;
-        using (var lease = await manager.Host.AcquireAsync("chat", ModelKind.Chat, token))
+        using (var lease = await manager.Host.AcquireAsync("chat", HostedModelKind.Chat, token))
         {
             var service = ((IChatModel)lease.As<LoadedModel>()).Service;
-            Assert.True((await service.StartCompletion(request, token).CompleteAsync(token)).Usage.CompletionTokens > 0);
+            Assert.True((await service.Submit(request, token).CompleteAsync(token)).Usage.CompletionTokens > 0);
             device = Assert.Single(manager.Devices.OpenedDevices);
             Assert.Equal("cuda", device.Info.Provider);
 
@@ -87,10 +88,10 @@ public sealed class CudaDeviceLossHostingTests
 
             // The request after it fails with the loss (HTTP 503 device_lost), not with a plain CUDA error.
             // The engine ends the generation with the error and the loss as its failure (GenerationChunk.Failure).
-            var failed = Assert.Single((await service.StartCompletion(request, token).CompleteAsync(token)).Choices);
-            Assert.Equal(ChatFinishReason.Error, failed.Finish);
+            var failed = Assert.Single((await service.Submit(request, token).CompleteAsync(token)).Choices);
+            Assert.Equal(FinishReason.Error, failed.Finish);
             var lost = DeviceLostException.Find(failed.Failure);
-            Assert.True(lost is not null, $"the request failed with {failed.Failure?.GetType().Name}: {failed.Error}");
+            Assert.True(lost is not null, $"the request failed with {failed.Failure?.GetType().Name}: {failed.Failure?.Message}");
             Assert.True(((LoadedModel)lease.As<LoadedModel>()).DeviceLost is not null);
             Assert.Same(device, lost.ComputeDevice);
         }
@@ -98,19 +99,19 @@ public sealed class CudaDeviceLossHostingTests
         // The next request unloads the model, retires the device and reloads: the driver refuses the GPU for the process, so the load fails
         // with the loss (503 again, at once) and says to restart.
         var started = Stopwatch.StartNew();
-        var reload = await Record.ExceptionAsync(() => manager.Host.AcquireAsync("chat", ModelKind.Chat, token));
+        var reload = await Record.ExceptionAsync(() => manager.Host.AcquireAsync("chat", HostedModelKind.Chat, token));
         var refused = DeviceLostException.Find(reload);
         Assert.True(refused is not null, $"the reload failed with {reload?.GetType().Name}: {reload?.Message}");
         Assert.Contains("restart the process", refused.Message);
         Assert.True(refused.RequiresRestart);
-        Assert.Same(DeviceLostException.Find(manager.Host.RestartRequired), manager.Host.RestartRequired);
-        Assert.NotNull(manager.Host.RestartRequired);
+        var restart = Assert.Single(manager.Host.RestartRequired);
+        Assert.Same(DeviceLostException.Find(restart), restart);
         Assert.Null(manager.Devices.FindOpened(manager.Devices.Devices.First(d => d.Id == "cuda:0")));
         Assert.True(started.Elapsed < TimeSpan.FromSeconds(30), $"the failed reload took {started.Elapsed}");
 
         // The cascade settles: every later request fails the same way, quickly, without loading anything.
         started.Restart();
-        var again = await Record.ExceptionAsync(() => manager.Host.AcquireAsync("chat", ModelKind.Chat, token));
+        var again = await Record.ExceptionAsync(() => manager.Host.AcquireAsync("chat", HostedModelKind.Chat, token));
         Assert.NotNull(DeviceLostException.Find(again));
         Assert.True(started.Elapsed < TimeSpan.FromSeconds(30), $"the second failed reload took {started.Elapsed}");
         var hostStatus = manager.GetStatus();

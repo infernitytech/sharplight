@@ -5,6 +5,7 @@ using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Families.Tests;
@@ -31,7 +32,7 @@ public class Gemma3nPerLayerVocabTests
         var devices = provider.GetDevices();
         Assert.SkipUnless(devices.Count > 0, $"no {providerName} device");
         using var device = provider.OpenDevice(devices.FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu) ?? devices[0]);
-        using var model = LlmModel.Load(TestHost.Loader, s_path, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 32 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = s_path, Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 32 }));
 
         using var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(s_path, "reference.json")));
         int[] prompt = [.. json.RootElement.GetProperty("prompt_ids").EnumerateArray().Select(e => e.GetInt32())];

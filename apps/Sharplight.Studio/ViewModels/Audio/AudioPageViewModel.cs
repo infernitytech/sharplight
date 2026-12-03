@@ -536,9 +536,8 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
                     music = await GenerateAsync(lease.Client.GenerateStreamingAsync(request, settings.MusicOptions, context.CancellationToken), context).ConfigureAwait(false);
                 }
 
-                using var stored = new MemoryStream();
-                WavFile.Write(stored, music);
-                files = new Dictionary<string, byte[]> { [MusicName] = stored.ToArray() };
+                byte[] stored = Services.Encoder.Encode(music);
+                files = new Dictionary<string, byte[]> { [MusicName] = stored };
                 musicFile = MusicName;
                 metadata["length"] = $"{music.Duration.TotalSeconds:0.0} s at {music.SampleRate / 1000.0:0.#} kHz";
             }
@@ -563,10 +562,9 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
                 stems = [];
                 foreach (var stem in separated)
                 {
-                    using var stored = new MemoryStream();
-                    WavFile.Write(stored, stem.Audio);
+                    byte[] stored = Services.Encoder.Encode(stem.Audio);
                     string file = $"stem-{stem.Name}.wav";
-                    files[file] = stored.ToArray();
+                    files[file] = stored;
                     stems.Add((stem.Name, file));
                 }
 
@@ -579,10 +577,9 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
                 var codes = await lease.Client.EncodeAsync(audio!, settings.Codec, context.CancellationToken).ConfigureAwait(false);
                 context.Report(null, "Decoding");
                 var decoded = await lease.Client.DecodeAsync(codes, context.CancellationToken).ConfigureAwait(false);
-                using var stored = new MemoryStream();
-                WavFile.Write(stored, decoded);
-                files = new Dictionary<string, byte[]> { [AudioName] = stored.ToArray() };
-                var input = audio!.ToModelInput(lease.Client.SampleRate).Samples.Span;
+                byte[] stored = Services.Encoder.Encode(decoded);
+                files = new Dictionary<string, byte[]> { [AudioName] = stored };
+                var input = audio!.ConvertTo(lease.Client.SampleRate, 1).Samples.Span;
                 var output = decoded.ToMono().Samples.Span;
                 double error2 = 0;
                 double energy = 0;

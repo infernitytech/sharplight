@@ -5,6 +5,7 @@ using System.Threading.Channels;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Audio;
+using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Speech;
 
@@ -78,7 +79,7 @@ internal static class ChatAudioOutput
     /// <exception cref="ApiException">No synthesizer is named or registered (400), or the named one does not exist (404).</exception>
     public static async Task<Speaker> AcquireAsync(HttpContext http, SharplightServerContext ctx, Request request)
     {
-        var models = http.RequestServices.GetService<AudioModels>() ?? new AudioModels();
+        var models = http.RequestServices.GetService<AudioApiOptions>() ?? new AudioApiOptions();
         string? name = request.Model ?? ctx.Options.ChatSpeechModel;
         if (name is null && models.Synthesizers.Count == 0)
         {
@@ -86,7 +87,7 @@ internal static class ChatAudioOutput
         }
 
         var (synthesizer, lease) = await AudioApi.AcquireSynthesizerAsync(http, models, name, "audio.model");
-        return new Speaker(synthesizer, lease, new SpeechSynthesisOptions { Voice = request.Voice }, request.Format);
+        return new Speaker(synthesizer, lease, new SpeechSynthesisOptions { Voice = request.Voice }, request.Format, ServerAudioFiles.Encoder(http));
     }
 
     /// <summary>Speaks a complete answer: the <c>message.audio</c> object, or <see langword="null"/> when the answer has nothing to speak (tool calls only).</summary>
@@ -103,9 +104,7 @@ internal static class ChatAudioOutput
         string data;
         if (speaker.Format == "wav")
         {
-            using var wav = new MemoryStream();
-            WavFile.Write(wav, mono);
-            data = Convert.ToBase64String(wav.GetBuffer(), 0, (int)wav.Length);
+            data = Convert.ToBase64String(speaker.Encoder.Encode(mono));
         }
         else
         {
@@ -140,7 +139,7 @@ internal static class ChatAudioOutput
             {
                 await foreach (var e in events.WithCancellation(stop.Token))
                 {
-                    if (e.Content is { } content)
+                    if (e.Text is { } content)
                     {
                         foreach (var sentence in splitter.Append(content))
                         {
@@ -150,7 +149,7 @@ internal static class ChatAudioOutput
 
                     if (e.Finish is { } finish)
                     {
-                        if (finish is ChatFinishReason.Error or ChatFinishReason.Timeout or ChatFinishReason.Cancelled)
+                        if (finish is FinishReason.Error or FinishReason.Timeout or FinishReason.Cancelled)
                         {
                             await stop.CancelAsync();
                         }
@@ -223,7 +222,7 @@ internal static class ChatAudioOutput
     public sealed record Request(string? Model, string? Voice, string Format);
 
     /// <summary>A leased synthesizer with the request's settings.</summary>
-    public sealed record Speaker(ISpeechSynthesizer Synthesizer, IDisposable? Lease, SpeechSynthesisOptions Options, string Format) : IDisposable
+    public sealed record Speaker(ISpeechSynthesizer Synthesizer, IDisposable? Lease, SpeechSynthesisOptions Options, string Format, IAudioFileEncoder Encoder) : IDisposable
     {
         public void Dispose() => Lease?.Dispose();
     }

@@ -689,7 +689,7 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
                 "word" => TimestampGranularity.Word,
                 _ => TimestampGranularity.Segment,
             },
-            TemperatureFallback = panel.GetBool("fallback") ? TemperatureFallbackOptions.Default : null,
+            TemperatureFallback = panel.GetBool("fallback") ? TemperatureFallbackOptions.Whisper : null,
             BeamSize = panel.GetInt("beam"),
             ConditionOnPreviousText = panel.GetBool("condition"),
             Prompt = panel.GetText("prompt") is { Length: > 0 } prompt ? prompt : null,

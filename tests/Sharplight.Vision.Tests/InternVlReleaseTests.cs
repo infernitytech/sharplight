@@ -2,6 +2,7 @@ using System.Text;
 using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Models;
+using Sharplight.Tasks;
 using Sharplight.Templating;
 
 namespace Sharplight.Vision.Tests;
@@ -99,10 +100,11 @@ public class InternVlReleaseTests
         string mmproj = Path.Combine(Root, r.Dir, r.Mmproj);
         string png = Path.Combine(Root, $"moon-{size}.png");
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(png), $"{release} GGUF, mmproj or moon-{size}.png not available");
-        using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = gguf,
             Devices = [Env.Cpu()], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        });
+        }));
         using var vision = model.CreateVisionEncoder();
         var image = PngCodec.Read(png);
         var pre = vision.Preprocess(image);
@@ -123,7 +125,7 @@ public class InternVlReleaseTests
         }
 
         var sb = new StringBuilder();
-        foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxNewTokens = maxNewTokens, Sampling = SamplingOptions.Greedy }))
+        foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxTokens = maxNewTokens, Sampling = SamplingOptions.Greedy }))
         {
             sb.Append(t.Text);
         }
@@ -156,10 +158,11 @@ public class InternVlReleaseTests
         string png = Path.Combine(Root, $"moon-{size}.png");
         string refPath = Path.Combine(Root, r.Dir, $"reference-moon-{size}.json");
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(png) && File.Exists(refPath), $"{release} GGUF, mmproj, moon-{size}.png or its reference not available");
-        using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = gguf,
             Devices = [Env.Cpu()], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        });
+        }));
         using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(refPath));
         var root = doc.RootElement;
         using var vision = model.CreateVisionEncoder();

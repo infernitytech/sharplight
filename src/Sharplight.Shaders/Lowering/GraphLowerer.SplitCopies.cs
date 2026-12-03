@@ -78,6 +78,7 @@ public sealed partial class GraphLowerer
     {
         ActivationCode.ScaledF16 => 2 * k + 16,
         ActivationCode.SplitF16Blocks => 4 * k + (k / 8 + 15) / 16 * 16,
+        ActivationCode.ScaledF16Blocks => 2 * k + (k / 8 + 15) / 16 * 16,
         _ => 4 * k + 16,
     };
 
@@ -102,10 +103,11 @@ public sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// Block-split rows (<see cref="ActivationCode.SplitF16Blocks"/>, #429) of <paramref name="value"/>, the dense f32 output
+    /// Block-split rows (<see cref="ActivationCode.SplitF16Blocks"/>, #429; under fast matrix precision the block-scaled hi parts,
+    /// <see cref="ActivationCode.ScaledF16Blocks"/>, #835) of <paramref name="value"/>, the dense f32 output
     /// <paramref name="y"/> of split-f16 matmul <paramref name="p"/> (after its fused epilogue, if any), for its gemm_cm2 store or split-K
     /// reduction to write (<c>Y_SPLIT</c>) at every step its GEMM runs (more than <see cref="MatvecMaxRows"/> rows), when a split-f16 GEMM
-    /// on f32 weights reads the value as x under strict precision (<see cref="SplitReaderCode"/>). Such a reader then takes x with
+    /// on f32 weights reads the value as x (<see cref="SplitReaderCode"/>). Such a reader then takes x with
     /// per-block scales (<c>X_BLOCKS</c>) instead of a <c>split_rows</c> pass over the f32 rows: no workgroup of the producing GEMM sees
     /// a whole row, but each subgroup sees whole 32-column blocks. CUDA C++ only (the reader scales accumulator rows by the mma layout).
     /// Null when not planned. <c>SplitOnly</c> becomes true once every reader is known to take the rows (<see cref="ReadersUseCopy"/>):
@@ -113,7 +115,8 @@ public sealed partial class GraphLowerer
     /// </summary>
     private BlockSplitStore? ProducerBlockSplitCopy(MatMulPlan p, Value value, TensorRef y)
     {
-        if (!DiagnosticSwitches.GemmSplitCopy || !_compiler.CompilesCuda(_opt.Target) || FastMatrixProducts || p.WeightScales is null || _launchCondition is not null
+        if (!DiagnosticSwitches.GemmSplitCopy || !_compiler.CompilesCuda(_opt.Target) || p.WeightScales is null || _launchCondition is not null
+            || (FastMatrixProducts && !DiagnosticSwitches.GemmScaledCopy)
             || value.Type != DataType.F32 || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena || y.Shape.Length == 0 || y.Shape[^1] != p.N
             || p.N % 32 != 0 || RootOf(value) != value || _splitCopies.ContainsKey(value) || _opt.SubgroupSize != 32
             || p.Macros.GetValueOrDefault("Y_STRIDE") != p.N.ToString(System.Globalization.CultureInfo.InvariantCulture)
@@ -124,34 +127,53 @@ public sealed partial class GraphLowerer
 
         long rows = y.Shape.Aggregate(1L, (a, d) => a * d) / p.N;
         long rowsBound = y.Symbol is null ? rows : _opt.Compile.Bound(y.Symbol) * (rows / y.Shape[0]);
-        if (SplitReaderCode(value, p.N, rowsBound) != ActivationCode.SplitF16)
+        // The readers' form follows the precision: one for every split-f16 GEMM of the segment.
+        bool fast = p.Macros.ContainsKey("SPLIT_PARTS");
+        if (SplitReaderCode(value, p.N, rowsBound) != (fast ? ActivationCode.ScaledF16 : ActivationCode.SplitF16))
         {
             return null;
         }
 
-        var copy = AddSplitCopy(value, y, ActivationCode.SplitF16Blocks, rows => rows > MatvecMaxRows);
+        var code = BlockCodeOf(fast);
+        var copy = AddSplitCopy(value, y, code, rows => rows > MatvecMaxRows);
         bool splitOnly = false;
         _deferredCopyChecks.Add(() => splitOnly = ReadersUseCopy(value, MatvecMaxRows + 1));
-        return new BlockSplitStore(copy, () => splitOnly);
+        return new BlockSplitStore(copy, code, () => splitOnly);
     }
 
-    /// <summary>The block-split rows a split-f16 GEMM's store writes (<see cref="ProducerBlockSplitCopy"/>).</summary>
-    private sealed record BlockSplitStore(TensorRef Copy, Func<bool> SplitOnly)
+    /// <summary>The per-block form of split activations: block-scaled hi parts for the single-product GEMM (<paramref name="fast"/>), else block-split.</summary>
+    private static ActivationCode BlockCodeOf(bool fast) => fast ? ActivationCode.ScaledF16Blocks : ActivationCode.SplitF16Blocks;
+
+    /// <summary>The block-split (or block-scaled, <paramref name="Code"/>) rows a split-f16 GEMM's store writes (<see cref="ProducerBlockSplitCopy"/>).</summary>
+    private sealed record BlockSplitStore(TensorRef Copy, ActivationCode Code, Func<bool> SplitOnly)
     {
-        /// <summary>Macros <paramref name="m"/> with <c>Y_SPLIT</c> <paramref name="mode"/> (1: also the f32 rows, 2: block-split rows only).</summary>
-        public static Dictionary<string, string> With(Dictionary<string, string> m, int mode)
-            => new(m) { ["Y_SPLIT"] = mode.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+        /// <summary>
+        /// Macros <paramref name="m"/> with <c>Y_SPLIT</c> <paramref name="mode"/> (1: also the f32 rows, 2: block-split rows only) and, for
+        /// block-scaled rows, <c>Y_SPLIT_PARTS</c> 1.
+        /// </summary>
+        public Dictionary<string, string> With(Dictionary<string, string> m, int mode)
+        {
+            var result = new Dictionary<string, string>(m) { ["Y_SPLIT"] = mode.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+            if (Code == ActivationCode.ScaledF16Blocks)
+            {
+                result["Y_SPLIT_PARTS"] = "1";
+            }
+
+            return result;
+        }
     }
 
     /// <summary>
     /// True when split-f16 matmul <paramref name="p"/> reads x as the block-split rows its producer writes (<see cref="ProducerBlockSplitCopy"/>):
-    /// the GEMM then takes <c>X_BLOCKS</c> and <see cref="QuantizedActivations"/> the form <see cref="ActivationCode.SplitF16Blocks"/>.
+    /// the GEMM then takes <c>X_BLOCKS</c> and <see cref="QuantizedActivations"/> the form <see cref="ActivationCode.SplitF16Blocks"/>
+    /// (single product, <c>SPLIT_PARTS</c> 1: <see cref="ActivationCode.ScaledF16Blocks"/>).
     /// </summary>
     private bool ReadsBlockSplit(MatMulPlan p)
     {
         var root = RootOf(p.Node.Inputs[0]);
-        return p.WeightScales is not null && !p.Macros.ContainsKey("SPLIT_PARTS") && _splitCopies.TryGetValue(root, out var copy)
-               && copy.Code == ActivationCode.SplitF16Blocks && NormSplitCopy(root, p.X, p.XStride, p.K, ActivationCode.SplitF16Blocks) is not null;
+        var code = BlockCodeOf(p.Macros.ContainsKey("SPLIT_PARTS"));
+        return p.WeightScales is not null && !p.Macros.ContainsKey("GEMM_FRAG8") && _splitCopies.TryGetValue(root, out var copy)
+               && copy.Code == code && NormSplitCopy(root, p.X, p.XStride, p.K, code) is not null;
     }
 
     /// <summary>

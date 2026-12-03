@@ -7,7 +7,7 @@ namespace Sharplight.Extensions.AI;
 
 /// <summary>
 /// <see cref="ISpeechToTextClient"/> over a Sharplight <see cref="ISpeechRecognizer"/>. The audio stream is a WAVE file (PCM or float,
-/// any rate and channel count; <see cref="WavFile"/>). <see cref="SpeechToTextOptions.SpeechLanguage"/> sets the spoken language; a
+/// any rate and channel count). <see cref="SpeechToTextOptions.SpeechLanguage"/> sets the spoken language; a
 /// <see cref="SpeechToTextOptions.TextLanguage"/> of <c>en</c> for non-English speech asks for translation. Each recognized segment
 /// is one streaming update (<see cref="SpeechToTextResponseUpdateKind.TextUpdated"/>) with its start and end time.
 /// </summary>
@@ -99,7 +99,7 @@ public sealed class SharplightSpeechToTextClient : ISpeechToTextClient
     {
         if (options is null)
         {
-            return SpeechRecognitionOptions.Default;
+            return new SpeechRecognitionOptions();
         }
 
         bool translate = options.TextLanguage == English && options.SpeechLanguage is not null && options.SpeechLanguage != English;

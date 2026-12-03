@@ -1,6 +1,7 @@
 using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Models;
+using Sharplight.Tasks;
 using Sharplight.Templating;
 
 namespace Sharplight.Vision.Tests;
@@ -82,10 +83,11 @@ public class KimiVisionTests
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(reference), "Kimi-VL-A3B-Thinking-2506 GGUF, mmproj or reference not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = gguf,
             Devices = [slot!], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        });
+        }));
         // The GPU's reduced-precision accumulation over the 27 layers.
         CheckPng(model, Path.Combine(dir, $"moon-{size}.png"), reference, gpu ? 5e-3 : 1e-4, "transformers", gpu);
     }
@@ -106,10 +108,11 @@ public class KimiVisionTests
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(png), "Kimi-VL-A3B-Thinking-2506 GGUF, mmproj or test image not available");
         var slot = Env.Vulkan();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = gguf,
             Devices = [slot!], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        });
+        }));
         using var vision = model.CreateVisionEncoder();
         var prompt = new ChatTemplate(model.ChatTemplate!, "", "").Render(
             [new ChatMessage("user", Parts: [ChatContentPart.Image(), ChatContentPart.FromText("Describe this image.")])],
@@ -117,7 +120,7 @@ public class KimiVisionTests
         Assert.Contains("<|media_start|>image<|media_content|><|media_pad|><|media_end|>Describe this image.", prompt);
         using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
         string text = string.Concat(new Generator(session, model.Tokenizer, vision)
-            .Generate(prompt, [PngCodec.Read(png)], new TextGenerationOptions { MaxNewTokens = 48, Sampling = SamplingOptions.Greedy }).Select(t => t.Text));
+            .Generate(prompt, [PngCodec.Read(png)], new TextGenerationOptions { MaxTokens = 48, Sampling = SamplingOptions.Greedy }).Select(t => t.Text));
         Console.Error.WriteLine(text);
         Assert.Contains("MEN WALK ON MOON", text);
     }
@@ -155,10 +158,11 @@ public class KimiVisionTests
             $"{name} mmproj, the stub text GGUF or the references not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        using var model = LlmModel.Load(TestHost.Loader, stub, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = stub,
             Devices = [slot!], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        });
+        }));
         // 1.4-1.9e-5 relative rms on the CPU and on llvmpipe; the NVIDIA GPUs' reduced-precision accumulation over the 27 layers is looser.
         CheckPng(model, png, reference, gpu ? 5e-3 : 1e-4, k31 ? "torch" : "transformers", gpu);
         // libmtmd's own error: its CPU GELU is an f16 table lookup (GGML_GELU_FP16) and its f16 weights multiply f16-rounded activations. It is
@@ -174,11 +178,12 @@ public class KimiVisionTests
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(reference), "tiny Kimi GGUF, mmproj or reference not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        return LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+        return new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = gguf,
             Devices = [slot!], ContextLength = 256, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
             ImageTokens = maxTokens > 0 ? new ImageTokenLimits(null, maxTokens) : null,
-        });
+        }));
     }
 
     /// <summary>
@@ -191,10 +196,11 @@ public class KimiVisionTests
         Assert.SkipUnless(File.Exists(Path.Combine(dir, "model.safetensors")) && File.Exists(reference), $"{name} or its reference not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        return LlmModel.Load(TestHost.Loader, dir, new LlmLoadOptions
+        return new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = dir,
             Devices = [slot!], ContextLength = 256, ImageTokens = maxTokens > 0 ? new ImageTokenLimits(null, maxTokens) : null,
-        });
+        }));
     }
 
     private static void Check(LlmModel model, string size, string reference, double bound, string name, bool gpu)

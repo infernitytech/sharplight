@@ -1,0 +1,74 @@
+using Sharplight.Tensors;
+
+namespace Sharplight.Shaders.Lowering;
+
+/// <summary>
+/// Per-device choices of the single-row matvecs (decode steps of one row; #1051), set by a backend from what it measured on the device's
+/// GPU family (Metal: <c>MetalMatvecTuning</c>). <see cref="Default"/> is the layout every target had before.
+/// </summary>
+internal sealed record MatvecTuning
+{
+    /// <summary>The split-K <c>matvec_sk</c> with its default subgroups, 8-weight steps.</summary>
+    public static MatvecTuning Default { get; } = new();
+
+    /// <summary>
+    /// Weight formats (<see cref="DataType"/> names, case-insensitive, or <c>all</c>) whose single rows of plain (not row-invariant) compiles
+    /// run the rows-per-subgroup matvec <c>matvec_nr</c> (llama.cpp's mul_mv layout) instead of <c>matvec_sk</c>; empty for none.
+    /// </summary>
+    public IReadOnlySet<string> RowsPerSubgroupFormats { get; init; } = new HashSet<string>();
+
+    /// <summary>Output rows per subgroup of <c>matvec_nr</c> (<c>MV_NR_R0</c>; llama.cpp's Q4_0: 4).</summary>
+    public int RowsPerSubgroup { get; init; } = 4;
+
+    /// <summary>Subgroups per workgroup of <c>matvec_nr</c> (<c>MV_NR_SG</c>; llama.cpp's Q4_0: 2).</summary>
+    public int RowsPerSubgroupSubgroups { get; init; } = 2;
+
+    /// <summary>
+    /// Subgroups per output row of <c>matvec_sk</c> and of each <c>matvec_sk_multi</c> member (<c>MV_SK_SG</c>, 1, 2, 4 or 8), or null for
+    /// the default rule (8 up to 2048 rows or from K = 12288, else 4).
+    /// </summary>
+    public int? SplitKSubgroups { get; init; }
+
+    /// <summary>Fewest weight columns (K) that <see cref="SplitKSubgroups"/> applies to; narrower matrices keep the default rule.</summary>
+    public long SplitKSubgroupsMinK { get; init; }
+
+    /// <summary>
+    /// Q4_0 split-K steps of half a block (<c>MV_Q4_HALF</c>: one 8-byte code load and one scale load per 16 weights; CUDA C++ always has them),
+    /// in every split-K matvec of the compile, so single rows and row-invariant buckets keep one step.
+    /// </summary>
+    public bool Q4HalfSteps { get; init; }
+
+    /// <summary>Further macros of the single-row matvecs (kernel experiments).</summary>
+    public IReadOnlyDictionary<string, string> ExtraMacros { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>True when <paramref name="type"/> is one of <see cref="RowsPerSubgroupFormats"/>.</summary>
+    public bool RowsPerSubgroupFor(DataType type)
+        => RowsPerSubgroupFormats.Any(f => f.Equals("all", StringComparison.OrdinalIgnoreCase) || f.Equals(type.ToString(), StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>A short description of the non-default choices (load logs, benchmark notes), or "default".</summary>
+    public string Describe()
+    {
+        var parts = new List<string>();
+        if (RowsPerSubgroupFormats.Count > 0)
+        {
+            parts.Add($"matvec_nr {string.Join("/", RowsPerSubgroupFormats.Order(StringComparer.Ordinal))} r0={RowsPerSubgroup} sg={RowsPerSubgroupSubgroups}");
+        }
+
+        if (SplitKSubgroups is { } sg)
+        {
+            parts.Add($"matvec_sk sg={sg}{(SplitKSubgroupsMinK > 0 ? $" from K={SplitKSubgroupsMinK}" : "")}");
+        }
+
+        if (Q4HalfSteps)
+        {
+            parts.Add("q4_0 half-block steps");
+        }
+
+        if (ExtraMacros.Count > 0)
+        {
+            parts.Add("macros " + string.Join(",", ExtraMacros.Select(kv => $"{kv.Key}={kv.Value}")));
+        }
+
+        return parts.Count == 0 ? "default" : string.Join(", ", parts);
+    }
+}

@@ -205,6 +205,11 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
 
             using var modelOpt = ModelOptQuantization(dir);
             System.Text.Json.JsonElement? modelOptQuantization = modelOpt is not null && modelOpt.RootElement.TryGetProperty("quantization", out var q) ? q : null;
+            if (HfKvCacheScheme.Declared(config, modelOpt?.RootElement) is { } kvCacheQuantization)
+            {
+                md[CanonicalKeys.KvCacheQuantization] = kvCacheQuantization;
+            }
+
             var weights = mapping.MapWeights(config, HfQuantizedWeights.Resolve(config, checkpoint.Tensors, modelOptQuantization), options);
             if (decision != null)
             {

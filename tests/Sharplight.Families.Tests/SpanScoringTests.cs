@@ -2,6 +2,7 @@ using System.Text.Json;
 using Sharplight.Cpu;
 using Sharplight.Llm.Scoring;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Families.Tests;
@@ -44,7 +45,7 @@ public class SpanScoringTests
         string refPath = Path.Combine(Models, reference, "reference_scores.json");
         Assert.SkipUnless((Directory.Exists(path) || File.Exists(path)) && File.Exists(refPath), $"{path} or {refPath} not present");
         using var device = OpenDevice(vulkan);
-        using var scorer = SpanScorer.Load(TestHost.Loader, path, new SpanScorerLoadOptions { Devices = [new DeviceSlot { Device = device }], MaxBatchTokens = 512 });
+        using var scorer = new SpanScorer(TaskModel.Load(TestHost.Loader, new SpanScorerLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], MaxBatchTokens = 512 }));
         using var json = JsonDocument.Parse(File.ReadAllText(refPath));
         foreach (var p in json.RootElement.GetProperty("prompts").EnumerateArray())
         {

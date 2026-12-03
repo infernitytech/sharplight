@@ -2,6 +2,7 @@ using Sharplight.Cpu;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 
 namespace Sharplight.Families.Tests;
 
@@ -23,7 +24,7 @@ public class EncoderDecoderServingTests
         Assert.SkipUnless(Directory.Exists(path), $"{path} not present");
         var cpu = new CpuProvider();
         using var device = cpu.OpenDevice(cpu.GetDevices()[0]);
-        using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 8 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 8 }));
         Assert.True(model.IsEncoderDecoder);
         var decoder = model.CreateBatchDecoder(slots: 4);
         Assert.IsType<SessionBatchDecoder>(decoder);
@@ -37,11 +38,11 @@ public class EncoderDecoderServingTests
         {
             var handle = engine.Submit(new GenerationRequest
             {
-                PromptTokens = prompt, MaxTokens = Expected.Length, StopAtEog = false, Logprobs = true, Sampling = new SamplingParams { Temperature = 0 },
+                PromptTokens = prompt, MaxTokens = Expected.Length, StopAtEog = false, Logprobs = true, Sampling = new SamplingOptions { Temperature = 0 },
             }, ct);
             var result = await handle.CompleteAsync(ct);
-            Assert.Null(result.Error);
-            Assert.Equal(Expected, result.Logprobs.Select(l => l.TokenId).ToArray());
+            Assert.Null(result.Failure);
+            Assert.Equal(Expected, result.Logprobs.Select(l => l.Id).ToArray());
         }
     }
 }

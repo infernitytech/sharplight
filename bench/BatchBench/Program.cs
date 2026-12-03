@@ -43,6 +43,7 @@ using Sharplight.Llm.Serving;
 using Sharplight.Package;
 using Sharplight.Runtime;
 using Sharplight.Cuda;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 args = BenchToggles.Take(args);
@@ -66,12 +67,13 @@ var provider = services.GetRequiredService<ExecutionProviderCatalog>().Discover(
 using var device = provider.OpenDevice(BenchDevices.Select(provider), new DeviceOptions());
 // --kv-type f16|q8_0|...: element type of the KV caches (default: the model's).
 Sharplight.Tensors.DataType? kvType = Opt("--kv-type") is { } kt ? Sharplight.Tensors.DataType.Get(kt) : null;
-using var model = LlmModel.Load(loader, argv[0], new LlmLoadOptions
+using var model = new LlmModel(TaskModel.Load(loader, new LlmLoadOptions
 {
+    ModelPath = argv[0],
     Devices = [new DeviceSlot { Device = device }], ContextLength = ctx, MaxBatchTokens = int.Parse(Opt("--batch", "512")!), KvCacheType = kvType,
     Log = argv.Contains("--log") ? m => Console.Error.WriteLine(m) : null,
     ExactSingleRowActivations = Opt("--exact-q8") is { } eq ? eq == "1" : null,
-});
+}));
 // --kv-tokens N: paged pool size (0: the contiguous per-slot cache; default: the paged default of slots x ctx).
 long? kvTokens = Opt("--kv-tokens") is { } kv ? long.Parse(kv) : null;
 // --slots 1 compiles the multi-sequence decoder for one slot (CreateBatchDecoder alone makes a session of it), so one-sequence runs measure
@@ -414,7 +416,7 @@ async Task RunEngine(int chats)
     async Task<GenerationResult> Run(int[] prompt) => await engine.Submit(new GenerationRequest
     {
         PromptTokens = prompt, MaxTokens = gen, StopAtEog = false, Logprobs = true,
-        Sampling = topP is { } p ? new SamplingParams { Temperature = 0.8f, TopP = p, Seed = 1000 + Array.IndexOf(prompts, prompt) } : SamplingParams.GreedyDefault,
+        Sampling = topP is { } p ? new SamplingOptions { Temperature = 0.8f, TopP = p, Seed = 1000 + Array.IndexOf(prompts, prompt) } : SamplingOptions.Greedy,
     }, ct).CompleteAsync(ct);
     var sw = Stopwatch.StartNew();
     GenerationResult[] results;
@@ -433,10 +435,10 @@ async Task RunEngine(int chats)
 
     double seconds = sw.Elapsed.TotalSeconds;
     var m = engine.GetMetrics();
-    int errors = results.Count(r => r.Error is not null);
-    foreach (var r in results.Where(r => r.Error is not null))
+    int errors = results.Count(r => r.Failure is not null);
+    foreach (var r in results.Where(r => r.Failure is not null))
     {
-        Console.WriteLine($"error: {r.Error}");
+        Console.WriteLine($"error: {r.Failure?.Message}");
     }
 
     long completion = results.Sum(r => (long)r.Logprobs.Count);
@@ -445,6 +447,6 @@ async Task RunEngine(int chats)
         + $"{errors} errors, preemptions {m.Preemptions}, steps {m.Steps}, cached prompt tokens {m.CachedPromptTokens}");
     if (Opt("--engine-out") is { } outPath)
     {
-        File.WriteAllLines(outPath, results.Select(r => string.Join(' ', r.Logprobs.Select(l => l.TokenId))));
+        File.WriteAllLines(outPath, results.Select(r => string.Join(' ', r.Logprobs.Select(l => l.Id))));
     }
 }

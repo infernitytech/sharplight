@@ -44,7 +44,7 @@ public sealed class DualGemmTests
             {
                 Devices = [new DeviceSlot { Device = Gpu.Device! }],
                 Compile = new CompileOptions { MaxTokens = t },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
             m.SetInput(x, MemoryMarshal.AsBytes(Rnd.F((long)t * K, 9).AsSpan()));
             var p = new RunParameters();
@@ -94,7 +94,7 @@ public sealed class DualGemmTests
             {
                 Devices = [new DeviceSlot { Device = Gpu.Device! }],
                 Compile = new CompileOptions { MaxTokens = t },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
             m.SetInput(x, MemoryMarshal.AsBytes(Rnd.F((long)t * k, 9).AsSpan()));
             var p = new RunParameters();
@@ -155,7 +155,7 @@ public sealed class DualGemmTests
             {
                 Devices = [new DeviceSlot { Device = Gpu.Device! }],
                 Compile = new CompileOptions { MaxTokens = steps.Max() },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
             var results = new List<float[]>();
             for (int s = 0; s < steps.Length; s++)

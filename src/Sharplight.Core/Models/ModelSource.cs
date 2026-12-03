@@ -37,7 +37,7 @@ public sealed class ModelSource
     public string? Path { get; init; }
     /// <summary>
     /// An already built definition (Sharplight IR), for formats that store one (saved model packages). Adapters are
-    /// then not involved: <see cref="M:Sharplight.Models.ArchitectureCatalog.Build(Sharplight.Models.ModelSourceSet,Sharplight.Models.AdapterOptions,System.Action{System.String})"/> returns it as is.
+    /// then not involved: <see cref="ModelLoader.Build"/> returns it as is.
     /// </summary>
     public ModelDefinition? Definition { get; init; }
     /// <summary>Precompiled artifact sets stored with the model (code and binaries for any providers), or <see langword="null"/>.</summary>

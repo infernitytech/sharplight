@@ -222,7 +222,7 @@ public sealed class FeedClient
     /// <param name="entry">The version's entry from the package index.</param>
     /// <returns>The verified manifest.</returns>
     /// <exception cref="FeedVerificationException">The manifest does not match the entry or the signature.</exception>
-    public static VerifiedManifest VerifyManifest(FeedSnapshot snapshot, byte[] manifest, byte[]? signature, FeedPackageVersion entry)
+    internal static VerifiedManifest VerifyManifest(FeedSnapshot snapshot, byte[] manifest, byte[]? signature, FeedPackageVersion entry)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(manifest);

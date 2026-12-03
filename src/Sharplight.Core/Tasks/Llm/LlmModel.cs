@@ -5,32 +5,32 @@ using Sharplight.Llm.Embeddings;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
-using Sharplight.Tensors;
 using Sharplight.Tokenizers;
 using Sharplight.Vision;
 
 namespace Sharplight.Llm;
 
 /// <summary>
-/// High-level entry point: a loaded decoder-style language model (weights, tokenizer and chat template). Loading reads the
-/// model file and builds its compute graphs; nothing is compiled or uploaded to a device until a session, batch decoder or
-/// vision encoder is created from it. From a model you create
+/// The text-generation view of a loaded model (<see cref="TaskModel"/>): a decoder-style language model with its tokenizer and chat
+/// template. Load the model with <see cref="TaskModel.Load(ModelLoader, TaskLoadOptions, CancellationToken)"/> (with
+/// <see cref="LlmLoadOptions"/> for the KV cache, sequence and sampling settings) and construct the view from it; nothing is compiled or
+/// uploaded to a device until a session, batch decoder or vision encoder is created from it. From a model you create
 /// <list type="bullet">
 /// <item><description>an <see cref="InferenceSession"/> plus a <see cref="Generator"/> for simple single-sequence generation,</description></item>
 /// <item><description>a batch decoder (<see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>) for the continuous-batching <see cref="Serving.InferenceEngine"/>,</description></item>
 /// <item><description>a <see cref="VisionEncoder"/> (<see cref="CreateVisionEncoder"/>) for image prompts.</description></item>
 /// </list>
-/// The model owns the weight memory: dispose it after everything created from it has been disposed. Creating sessions and
-/// decoders is thread-safe; the created objects are not.
+/// The <see cref="TaskModel"/> owns the weight memory; the view disposes it too unless it was created with <c>leaveOpen: true</c>. Dispose
+/// it after everything created from it has been disposed. Creating sessions and decoders is thread-safe; the created objects are not.
 /// </summary>
 /// <example>
 /// <code>
 /// using var services = SharplightDefaults.CreateServiceProvider();   // Sharplight: formats, architectures, providers, task layer
 /// var loader = services.GetRequiredService&lt;ModelLoader&gt;();
-/// using var model = LlmModel.Load(loader, "qwen3-4b-q4_k_m.gguf", new LlmLoadOptions { Devices = [new DeviceSlot { Device = gpu }] });
+/// using var model = new LlmModel(TaskModel.Load(loader, new LlmLoadOptions { ModelPath = "qwen3-4b-q4_k_m.gguf", Devices = [new DeviceSlot { Device = gpu }] }));
 /// using var session = model.CreateSession();
 /// var generator = new Generator(session, model.Tokenizer);
-/// var options = new TextGenerationOptions { MaxNewTokens = 128, Sampling = SamplingOptions.Greedy };
+/// var options = new TextGenerationOptions { MaxTokens = 128, Sampling = SamplingOptions.Greedy };
 /// foreach (var token in generator.Generate("The capital of France is", options))
 /// {
 ///     Console.Write(token.Text);
@@ -70,85 +70,103 @@ public sealed class LlmModel : IDisposable
     public ModelDescription Description => ModelDescription.Resolve(Definition);
 
     /// <summary>
-    /// The routed experts left on disk (<see cref="TaskLoadOptions.ExpertsOnDisk"/>), shared by every session and decoder of the model, or null
+    /// The routed experts left on disk (<see cref="TaskLoadOptions.Experts"/>), shared by every session and decoder of the model, or null
     /// when the option is off. <see cref="Runtime.Experts.ExpertStore.Statistics"/> has the cache's hit rate and the bytes read.
     /// </summary>
     public Runtime.Experts.ExpertStore? DiskExperts => _diskExperts.Value;
 
     private readonly Lazy<Runtime.Experts.ExpertStore?> _diskExperts;
-    private readonly bool _ownsDiskExperts;
     private readonly SharedWeights _sharedWeights;
     private readonly LlmLoadOptions _options;
     private readonly CompilationArtifacts _artifacts;
-    private readonly bool _ownsDefinition;
+    private readonly bool _leaveOpen;
     private readonly LinkedCancellation _cancellation;
     private readonly LoadStatisticsRecorder _statistics;
 
     /// <summary>
     /// How the model was loaded and compiled so far: time per load stage, and per device the kernels compiled or taken from caches, the
     /// pipelines created or taken from stored device code and the stored device code rejected. Every later compilation of the model
-    /// (sessions, batch decoders, encoders) adds to it; a view of a <see cref="TaskModel"/> shares the task model's statistics.
+    /// (sessions, batch decoders, encoders) adds to it; it is the <see cref="TaskModel.LoadStatistics"/> of <see cref="Model"/>.
     /// </summary>
     public ModelLoadStatistics LoadStatistics => _statistics.Snapshot(_artifacts);
 
-    private LlmModel(ModelDefinition def, ModelSource source, ITokenizer tok, LlmLoadOptions options, bool ownsDefinition, SharedWeights? sharedWeights,
-        ArchitectureCatalog architectures, LinkedCancellation cancellation, TaskModel? taskModel = null, LoadStatisticsRecorder? statistics = null)
-    {
-        _cancellation = cancellation;
-        _statistics = taskModel?.Statistics ?? statistics ?? new LoadStatisticsRecorder(options.Progress);
-        _ownsDiskExperts = taskModel is null;
-        _diskExperts = taskModel is null
-            ? new Lazy<Runtime.Experts.ExpertStore?>(() => Runtime.Experts.ExpertStore.ForLoad(options))
-            : new Lazy<Runtime.Experts.ExpertStore?>(() => taskModel.DiskExperts);
-        Definition = def;
-        ReasoningEfforts = ReasoningEffortSteering.Read(def);
-        Architectures = architectures;
-        Source = source;
-        Tokenizer = tok;
-        _options = options;
-        _ownsDefinition = ownsDefinition;
-        _sharedWeights = sharedWeights ?? new SharedWeights();
-        _artifacts = options.Artifacts ?? new CompilationArtifacts(source.CompilationCaches);
-        ChatTemplate = def.SourceMetadata.TryGetValue(CanonicalKeys.ChatTemplate, out var t) ? t as string : null;
-    }
-
     /// <summary>
-    /// The text-generation view of a model loaded by the task layer: shares the task model's definition, weight buffers and artifact
-    /// routing and does not own them (disposing it releases nothing; the <see cref="TaskModel"/> does).
+    /// Creates the text-generation view of a loaded model: shares its definition, weight buffers, experts on disk, statistics and artifact
+    /// routing (<see cref="TaskModel.Artifacts"/>). Its sessions and decoders compile with the model's <see cref="LlmLoadOptions"/>, or
+    /// with LLM defaults taken from its <see cref="TaskLoadOptions"/> when it was loaded with those.
     /// </summary>
-    /// <param name="model">A loaded model whose decoder graph is the text model (a text-generation model, or the language model of a speech synthesizer).</param>
-    public static LlmModel FromTaskModel(TaskModel model)
+    /// <param name="model">A loaded model whose decoder graph is the text model (a text-generation model, or the language model of a
+    /// speech synthesizer).</param>
+    /// <param name="leaveOpen"><see langword="false"/> (the default): disposing the view disposes <paramref name="model"/>.
+    /// <see langword="true"/>: the caller keeps owning it.</param>
+    /// <example>
+    /// <code>
+    /// using var model = new LlmModel(TaskModel.Load(loader, new LlmLoadOptions { ModelPath = path, Devices = [slot] }));
+    /// </code>
+    /// </example>
+    public LlmModel(TaskModel model, bool leaveOpen = false)
     {
+        ArgumentNullException.ThrowIfNull(model);
         var load = model.Options;
         var options = load as LlmLoadOptions ?? new LlmLoadOptions
         {
+            ModelPath = load.ModelPath,
             Devices = [.. load.Devices],
             Fallback = load.Fallback,
-            ReservePerDevice = load.ReservePerDevice,
+            DeviceReserveBytes = load.DeviceReserveBytes,
             ContextLength = load.ContextLength > 0 ? load.ContextLength : Math.Min(8192, model.Definition.Property(WellKnown.ContextLength, 8192)),
             MaxBatchTokens = load.MaxBatchTokens,
             Adapter = load.Adapter,
             DisabledFeatures = new HashSet<string>(load.DisabledFeatures, StringComparer.Ordinal),
-            BlockScaledFp8 = load.BlockScaledFp8,
-            AllowReducedPrecision = load.AllowReducedPrecision,
             MatrixPrecision = load.MatrixPrecision,
+            KvCacheType = load.KvCacheType,
+            RecurrentStateType = load.RecurrentStateType,
+            WeightStorage = load.WeightStorage,
+            LoadTiming = load.LoadTiming,
+            WeightWarmup = load.WeightWarmup,
+            FragmentationCheck = load.FragmentationCheck,
             SegmentTiming = load.SegmentTiming,
-            ReservePerSegment = load.ReservePerSegment,
+            SegmentReserveBytes = load.SegmentReserveBytes,
             ExactSingleRowActivations = load.ExactSingleRowActivations,
             Log = load.Log,
             Progress = load.Progress,
             Artifacts = model.Artifacts,
-            ExpertsOnDisk = load.ExpertsOnDisk,
-            ExpertCacheBytes = load.ExpertCacheBytes,
-            ExpertPrefillOnDevices = load.ExpertPrefillOnDevices,
-            ExpertReadDepth = load.ExpertReadDepth,
-            ExpertPredictionLayers = load.ExpertPredictionLayers,
+            Experts = load.Experts,
         };
-        var tokenizer = model.CreateTokenizer();
+        Model = model;
+        _leaveOpen = leaveOpen;
         // The task model's token already holds its options' token: the view's compilations are cancelled with the task model's.
-        return new LlmModel(model.Definition, model.Source, tokenizer, options, ownsDefinition: false, model.SharedWeights, model.Architectures,
-            LinkedCancellation.Of(model.CancellationToken, CancellationToken.None), model);
+        _cancellation = LinkedCancellation.Of(model.CancellationToken, CancellationToken.None);
+        _statistics = model.Statistics;
+        _diskExperts = new Lazy<Runtime.Experts.ExpertStore?>(() => model.DiskExperts);
+        _sharedWeights = model.SharedWeights;
+        _artifacts = model.Artifacts;
+        _options = options;
+        Definition = model.Definition;
+        Source = model.Source;
+        Architectures = model.Architectures;
+        try
+        {
+            Tokenizer = model.CreateTokenizer();
+            ReasoningEfforts = ReasoningEffortSteering.Read(Definition);
+        }
+        catch
+        {
+            // The view owns the model unless told otherwise: a view that cannot be created releases it.
+            _cancellation.Dispose();
+            if (!leaveOpen)
+            {
+                model.Dispose();
+            }
+
+            throw;
+        }
+
+        ChatTemplate = Definition.SourceMetadata.TryGetValue(CanonicalKeys.ChatTemplate, out var t) ? t as string : null;
     }
+
+    /// <summary>The loaded model this is the text-generation view of (owner of the weights and compilation artifacts).</summary>
+    public TaskModel Model { get; }
 
     /// <summary>
     /// Creates the model's text-generation client (<see cref="ITextGenerator"/>): a session on <paramref name="graph"/> plus the
@@ -156,128 +174,6 @@ public sealed class LlmModel : IDisposable
     /// </summary>
     /// <param name="graph">The decoder graph (<see cref="WellKnown.DecodeGraph"/> by default).</param>
     public ITextGenerator CreateTextGenerator(string graph = WellKnown.DecodeGraph) => new TextGenerator(this, graph, ownsModel: false);
-
-    /// <summary>
-    /// Loads <see cref="TaskLoadOptions.ModelPath"/> through the loader's importers and architectures (see
-    /// <see cref="Load(ModelLoader, string, LlmLoadOptions, CancellationToken)"/>).
-    /// </summary>
-    /// <param name="loader">The model loader (from the service container: <c>services.AddSharplight()</c>).</param>
-    /// <param name="options">Model path, devices and compile settings; also kept for later session / decoder creation.</param>
-    /// <param name="cancellationToken">Abandons the model, like <see cref="TaskLoadOptions.CancellationToken"/>: cancels the load and every
-    /// later compilation of the model (sessions, batch decoders, encoders).</param>
-    /// <returns>The loaded model; the caller disposes it.</returns>
-    /// <exception cref="ArgumentException">No model path is configured.</exception>
-    /// <exception cref="NotSupportedException">No registered importer or architecture adapter handles the model.</exception>
-    /// <exception cref="OperationCanceledException">The load was cancelled; what it opened is released.</exception>
-    public static LlmModel Load(ModelLoader loader, LlmLoadOptions options, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(options);
-        if (string.IsNullOrEmpty(options.ModelPath))
-        {
-            throw new ArgumentException("LlmLoadOptions.ModelPath is not set.", nameof(options));
-        }
-
-        return Load(loader, options.ModelPath, options, cancellationToken);
-    }
-
-    /// <summary>
-    /// Loads a model through the loader's importers and architectures (the host registers the formats and architectures it supports:
-    /// <c>services.AddSharplight()</c> of the Sharplight package, or e.g. <c>services.AddGgufImporter().AddBuiltinArchitectures()</c>).
-    /// </summary>
-    /// <param name="loader">The model loader (from the service container).</param>
-    /// <param name="path">Model file (GGUF, ...) or directory (Hugging Face layout), as understood by the registered importers.</param>
-    /// <param name="options">Devices and compile settings; also kept for later session / decoder creation.</param>
-    /// <returns>The loaded model; the caller disposes it. Nothing is compiled yet, so <see cref="TaskLoadOptions.Devices"/> may still be empty
-    /// for a model that is only inspected.</returns>
-    /// <param name="cancellationToken">Abandons the model, like <see cref="TaskLoadOptions.CancellationToken"/>: cancels the load and every
-    /// later compilation of the model (sessions, batch decoders, encoders, draft heads).</param>
-    /// <exception cref="NotSupportedException">No registered importer or architecture adapter handles the model.</exception>
-    /// <exception cref="OperationCanceledException">The load was cancelled; what it opened is released.</exception>
-    public static LlmModel Load(ModelLoader loader, string path, LlmLoadOptions options, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(loader);
-        ArgumentException.ThrowIfNullOrEmpty(path);
-        ArgumentNullException.ThrowIfNull(options);
-        return Load(loader, options, (adapter, progress, token) => loader.Load(path, options.Auxiliary, adapter, progress, options.Log, token), cancellationToken);
-    }
-
-    /// <summary>
-    /// Builds the model from opened sources: those of <see cref="ModelLoader.Open"/>, or the start of a file that an importer opened from memory
-    /// (the first bytes of a download), which can be sized but not run.
-    /// </summary>
-    /// <param name="loader">The model loader (from the service container).</param>
-    /// <param name="sources">The sources; the model owns their resources (also when building it fails).</param>
-    /// <param name="options">Devices and compile settings; also kept for later session / decoder creation.</param>
-    /// <param name="cancellationToken">Cancels reading the model.</param>
-    /// <returns>The loaded model; the caller disposes it.</returns>
-    /// <exception cref="NotSupportedException">No registered architecture adapter handles the model.</exception>
-    public static LlmModel Load(ModelLoader loader, ModelSourceSet sources, LlmLoadOptions options, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(loader);
-        ArgumentNullException.ThrowIfNull(sources);
-        ArgumentNullException.ThrowIfNull(options);
-        return Load(loader, options, (adapter, progress, token) => loader.Load(sources, adapter, progress, options.Log, token), cancellationToken);
-    }
-
-    /// <summary>
-    /// Loads a model of which only the start of the file(s) may be there (a partial download),
-    /// to size it, as far as its importer supports that (<see cref="IModelImporter.OpenHeader"/>): <see cref="M:Sharplight.Llm.LlmModel.EstimateFootprint(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Boolean,System.Nullable{System.Int32},System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> gives what it gives for the complete file. Reading weights that are not there fails, so a
-    /// session or decoder can be created only when the files are complete.
-    /// </summary>
-    /// <param name="loader">The model loader (from the service container).</param>
-    /// <param name="path">Model file or directory, possibly incomplete; <see cref="TaskLoadOptions.Auxiliary"/> files may be too.</param>
-    /// <param name="options">Devices (may be empty) and compile settings.</param>
-    /// <param name="cancellationToken">Cancels reading the model.</param>
-    /// <returns>The model; the caller disposes it.</returns>
-    /// <exception cref="NotSupportedException">No registered importer or architecture adapter handles the model.</exception>
-    /// <exception cref="InvalidDataException">The file ends before the part that describes the model.</exception>
-    public static LlmModel LoadHeader(ModelLoader loader, string path, LlmLoadOptions options, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(loader);
-        ArgumentException.ThrowIfNullOrEmpty(path);
-        ArgumentNullException.ThrowIfNull(options);
-        return Load(loader, options,
-            (adapter, progress, token) => loader.Load(loader.OpenHeader(path, options.Auxiliary), adapter, progress, options.Log, token), cancellationToken);
-    }
-
-    private static LlmModel Load(ModelLoader loader, LlmLoadOptions options,
-        Func<AdapterOptions, IProgress<LoadProgress>?, CancellationToken, (ModelDefinition Definition, ModelSource Source)> load, CancellationToken cancellationToken)
-    {
-        FeatureToggles.Apply(options.FeatureToggles);
-        var sw = Stopwatch.StartNew();
-        var cancellation = LinkedCancellation.Of(options.CancellationToken, cancellationToken);
-        var statistics = new LoadStatisticsRecorder(options.Progress);
-        var adapter = options.Adapter.With(options.KvCacheType ?? options.Adapter.KvCacheType,
-            options.Adapter.ContextLength > 0 ? options.Adapter.ContextLength : options.ContextLength, RecurrentStateType(options));
-        adapter.RequireKvCacheType |= options.KvCacheType is not null;
-        ModelDefinition def;
-        ModelSource source;
-        try
-        {
-            (def, source) = load(adapter, statistics, cancellation.Token);
-        }
-        catch
-        {
-            cancellation.Dispose();
-            throw;
-        }
-
-        var kvStates = def.States.Where(st => st.Kind is StateKind.KeyCache or StateKind.ValueCache).ToList();
-        int kept = kvStates.Count(st => st.Type != adapter.KvCacheType);
-        if (kept > 0 && adapter.KvCacheType.BlockSize > 1)
-        {
-            options.Log?.Invoke($"KV cache: {kept} of {kvStates.Count} caches stay f16 (rows are not whole {adapter.KvCacheType} blocks).");
-        }
-
-        var tok = TokenizerFactory.Create(TokenizerData.FromMetadata(def.SourceMetadata));
-        options.Log?.Invoke($"Loaded {def.Name} ({def.Architecture}): {def.Weights.Count} tensors, {def.WeightBytes / 1e9:F2} GB, vocab {tok.VocabSize} [{sw.ElapsedMilliseconds} ms]");
-        return new LlmModel(def, source, tok, options, ownsDefinition: true, sharedWeights: null, loader.Architectures, cancellation, statistics: statistics);
-    }
-
-    /// <summary>The recurrent state type of <see cref="LlmLoadOptions.RecurrentStateType"/>, after the diagnostic override.</summary>
-    private static DataType RecurrentStateType(LlmLoadOptions options)
-        => DiagnosticSwitches.RecurrentState ?? options.RecurrentStateType
-           ?? (options.AllowReducedPrecision ? DataType.BF16 : options.Adapter.RecurrentStateType);
 
     /// <summary>
     /// Compiles the decoder onto the configured devices and returns a fresh single-sequence session. The session owns device
@@ -383,7 +279,7 @@ public sealed class LlmModel : IDisposable
 
     /// <summary>
     /// True for masked-diffusion language models (Dream, LLaDA; the model has a <see cref="WellKnown.DenoiseGraph"/>): they generate with a
-    /// <see cref="DiffusionGenerator"/> (<see cref="CreateDiffusionGenerator"/>) instead of a token-by-token session.
+    /// <see cref="TextDiffusionGenerator"/> (<see cref="CreateTextDiffusionGenerator"/>) instead of a token-by-token session.
     /// </summary>
     public bool IsDiffusion => Definition.Graphs.ContainsKey(WellKnown.DenoiseGraph);
 
@@ -392,14 +288,14 @@ public sealed class LlmModel : IDisposable
     /// (prompt plus generated span).
     /// </summary>
     /// <exception cref="InvalidOperationException">The model is not a diffusion model or its vocabulary has no mask token.</exception>
-    public DiffusionGenerator CreateDiffusionGenerator()
+    public TextDiffusionGenerator CreateTextDiffusionGenerator()
     {
         int maskToken = DiffusionMaskToken();
         int context = DiffusionContext(null);
         var runner = PackedBatchRunner.Compile(Definition, WellKnown.DenoiseGraph, WellKnown.LogitsOutput, [.. _options.Devices], _options.Fallback, context, 1,
             _options.CompileDisabledFeatures(), CacheFor, _options.Log, _options.CompileMatrixPrecision(), _cancellation.Token);
         ReportReady(WellKnown.DenoiseGraph);
-        return new DiffusionGenerator(runner, Tokenizer, maskToken, Definition.Property(WellKnown.DiffusionShiftLogits, false));
+        return new TextDiffusionGenerator(runner, Tokenizer, maskToken, Definition.Property(WellKnown.DiffusionShiftLogits, false));
     }
 
     /// <summary>
@@ -461,12 +357,12 @@ public sealed class LlmModel : IDisposable
     /// Paged KV cache: one pool of this many tokens (in blocks of <see cref="Serving.MultiSequenceDecoder.DefaultKvBlockSize"/>)
     /// shared by all slots, each slot growing up to <paramref name="contextLength"/> as its sequence needs, so many short
     /// sequences fit in the memory of a few long ones, with prefix caching by block content. Null: the default,
-    /// <see cref="DefaultKvCacheTokens"/> (paged with every slot's full context where the devices run the paged kernels). 0: every
+    /// <c>DefaultKvCacheTokens</c> (paged with every slot's full context where the devices run the paged kernels). 0: every
     /// slot owns <paramref name="contextLength"/> cache rows (contiguous cache, prefix reuse only within a slot).
     /// </param>
     /// <param name="stateSnapshots">
     /// Paged cache of a model with recurrent state (gated delta nets, Mamba, RWKV, conv): snapshots of that state kept for prefix
-    /// caching, each the size of one slot's recurrent state (null: <see cref="DefaultStateSnapshots"/>; 0: no prefix caching for such models).
+    /// caching, each the size of one slot's recurrent state (null: <c>DefaultStateSnapshots</c>; 0: no prefix caching for such models).
     /// </param>
     /// <param name="draftTokens">
     /// Speculative decoding: the most draft tokens per sequence and step the decoder must verify and roll back (0: none). Models
@@ -570,13 +466,13 @@ public sealed class LlmModel : IDisposable
     }
 
     /// <summary>Fewest rows per step <see cref="FitDecoder"/> lowers a batch decoder to.</summary>
-    public const int MinDecoderStepRows = 128;
+    internal const int MinDecoderStepRows = 128;
 
     /// <summary>
     /// Rows per step and paged cache rows of a multi-sequence decoder (<see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>): <see cref="BatchTokens"/> and
     /// <paramref name="paged"/>, or, when the decoder would not fit the devices with them and there is no fallback device to place layers on,
     /// a default-sized pool (<paramref name="shrinkPool"/>) shrunk to what fits (at least one full context and a block per slot, as the hosting
-    /// loader shrinks it), and where even that does not fit, the largest halving of the rows (at least <see cref="MinDecoderStepRows"/>, the slots'
+    /// loader shrinks it), and where even that does not fit, the largest halving of the rows (at least <c>MinDecoderStepRows</c>, the slots'
     /// decode rows and <see cref="PrefixPassRows"/>) that does. The rows of a step size the window-sized KV pool (it holds a step's new rows
     /// next to every slot's window: 2048 rows of Gemma 4 31B's window layers are 1.5 GiB) and the activations, so a long context or many slots
     /// load with shorter prompt passes instead of being refused (#210). Fits means weights, state and the rows-dependent part of the
@@ -593,7 +489,7 @@ public sealed class LlmModel : IDisposable
             return (rows, paged);
         }
 
-        long reserve = _options.ReservePerDevice ?? (memoryLimit is null ? DefaultReserve : 0);
+        long reserve = _options.DeviceReserveBytes ?? (memoryLimit is null ? DefaultReserve : 0);
         long capacity = devices.Sum(slot => Math.Max(0, (slot.MemoryLimit ?? slot.Device.AvailableMemory) - reserve));
         long Need(int r, long pool) => DecoderNeed(graph, slots, ctx, rowBound, r, pool, stateSnapshots, draftTokens, windowSlots);
         long need = Need(rows, paged);
@@ -656,7 +552,7 @@ public sealed class LlmModel : IDisposable
     /// </summary>
     /// <param name="slots">Sequences decoded together.</param>
     /// <param name="contextLength">Context per sequence (default <see cref="TaskLoadOptions.ContextLength"/>).</param>
-    public long DefaultKvCacheTokens(int slots, int? contextLength = null)
+    internal long DefaultKvCacheTokens(int slots, int? contextLength = null)
     {
         if (slots <= 1 || IsPagedKvDisabled)
         {
@@ -668,12 +564,12 @@ public sealed class LlmModel : IDisposable
 
     /// <summary>
     /// Recurrent-state snapshots a paged decoder keeps for prefix caching by default (each costs one slot's recurrent state,
-    /// <see cref="RecurrentStateBytesPerSlot"/>): as many as fit in half the KV pool's memory or 512 MiB, whichever is more,
+    /// <c>RecurrentStateBytesPerSlot</c>): as many as fit in half the KV pool's memory or 512 MiB, whichever is more,
     /// at least 2 and at most two per slot (a shared prefix and a conversation's last prompt per sequence); 0 for attention-only models.
     /// </summary>
     /// <param name="slots">Sequences decoded together.</param>
     /// <param name="kvCacheTokens">Tokens of the paged KV cache.</param>
-    public int DefaultStateSnapshots(int slots, long kvCacheTokens)
+    internal int DefaultStateSnapshots(int slots, long kvCacheTokens)
     {
         long state = RecurrentStateBytesPerSlot;
         if (state <= 0)
@@ -686,7 +582,7 @@ public sealed class LlmModel : IDisposable
     }
 
     /// <summary>Bytes of recurrent state (everything but KV caches) one sequence of the decode graph holds; 0 for attention-only models.</summary>
-    public long RecurrentStateBytesPerSlot => Definition.Graph(WellKnown.DecodeGraph).States.Select(v => v.State!)
+    internal long RecurrentStateBytesPerSlot => Definition.Graph(WellKnown.DecodeGraph).States.Select(v => v.State!)
         .Where(s => !Graph.MultiSequence.IsKvState(s) && s.Shape.IsStatic).Sum(s => s.Type.ByteSize(s.Shape.Elements()));
 
     /// <summary>
@@ -778,7 +674,7 @@ public sealed class LlmModel : IDisposable
     /// <param name="slots">Slots of the target decoder.</param>
     /// <param name="draftTokens">Drafts proposed per sequence and step (1 to 4 are typical).</param>
     /// <param name="contextLength">Context per sequence (default <see cref="TaskLoadOptions.ContextLength"/>).</param>
-    /// <param name="kvCacheTokens">The target decoder's paged KV cache size (null: <see cref="DefaultKvCacheTokens"/>; 0: contiguous).</param>
+    /// <param name="kvCacheTokens">The target decoder's paged KV cache size (null: <c>DefaultKvCacheTokens</c>; 0: contiguous).</param>
     /// <param name="mediaInput">
     /// The target decoder takes media rows (<see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> with media input): the head is compiled from
     /// <see cref="WellKnown.DraftMultimodalGraph"/> where the model has it, so rows before an image or audio row see that row's embedding.
@@ -862,7 +758,7 @@ public sealed class LlmModel : IDisposable
     }
 
     /// <summary>
-    /// Device memory a placement keeps free when <see cref="TaskLoadOptions.ReservePerDevice"/> is not set: 1 GiB, or 512 MiB with a fallback
+    /// Device memory a placement keeps free when <see cref="TaskLoadOptions.DeviceReserveBytes"/> is not set: 1 GiB, or 512 MiB with a fallback
     /// device (CPU offload), where every 640 MiB is another layer of routed experts on the GPU and a compilation that runs out of memory is
     /// placed again with the shortfall kept free (<see cref="CompiledModel.Compile"/>). Measured on Qwen3.5-122B-A10B (CUDA, 512 rows per
     /// pass): the activation arena, library workspaces and driver allocations the plan does not count leave ~60-570 MiB of the reserve unused
@@ -871,25 +767,25 @@ public sealed class LlmModel : IDisposable
     private long DefaultReserve => DiagnosticSwitches.DeviceReserve ?? (_options.Fallback is null ? 1L << 30 : 512L << 20);
 
     /// <summary>Largest rows per forward pass chosen automatically (<see cref="TaskLoadOptions.MaxBatchTokens"/> 0).</summary>
-    public const int AutomaticMaxBatchTokens = 2048;
+    internal const int AutomaticMaxBatchTokens = 2048;
 
     /// <summary>
     /// Smallest rows per forward pass chosen automatically, and the choice on CPU-only placements (512, the fixed default before
     /// the automatic choice).
     /// </summary>
-    public const int AutomaticMinBatchTokens = 512;
+    internal const int AutomaticMinBatchTokens = 512;
 
     private int? _batchTokens;
 
     /// <summary>
     /// Rows per forward pass of this model's sessions and batch decoders (prompts are prefilled in chunks of this many tokens):
     /// <see cref="TaskLoadOptions.MaxBatchTokens"/>, or when that is 0 (the default of <see cref="LlmLoadOptions"/>) the largest of
-    /// <see cref="AutomaticMaxBatchTokens"/>, 1024 and <see cref="AutomaticMinBatchTokens"/> (at most the context length times
-    /// <see cref="LlmLoadOptions.Sequences"/>) whose
+    /// <c>AutomaticMaxBatchTokens</c>, 1024 and <c>AutomaticMinBatchTokens</c> (at most the context length times
+    /// <see cref="LlmLoadOptions.Slots"/>) whose
     /// estimated footprint (<see cref="PlacementPlanner.Estimate"/>: weights, one sequence's state, activations) fits the devices'
     /// available memory and whose activations fit the devices' largest buffer (<see cref="IComputeDevice.LargestWeightBuffer"/>: the activation
     /// arena is one buffer). With routed experts that may stay on disk (<see cref="DiskExperts"/>) on a placement that offloads anyway (CPU only,
-    /// or the footprint at the smallest choice exceeds the devices), the largest (<see cref="AutomaticMaxBatchTokens"/>): every prompt pass
+    /// or the footprint at the smallest choice exceeds the devices), the largest (<c>AutomaticMaxBatchTokens</c>): every prompt pass
     /// reads nearly every expert. Fixed by the first compilation of the model, so every session and decoder agrees. A prefix language model
     /// (<see cref="VisionParameters.PrefixImageAttention"/>, PaliGemma) gets at least <see cref="PrefixPassRows"/>, also over a smaller
     /// <see cref="TaskLoadOptions.MaxBatchTokens"/>: its image + prompt prefix is one bidirectional block, whose rows must be in one pass.
@@ -918,9 +814,9 @@ public sealed class LlmModel : IDisposable
         var devices = _options.Devices.Where(slot => slot.Device.Info.Kind != DeviceKind.Cpu).ToList();
         int context = _options.ContextLength > 0 ? _options.ContextLength : AutomaticMaxBatchTokens;
         // Rows of one step may come from every sequence decoded together (serving slots), each up to its context.
-        long stepRows = (long)context * Math.Max(1, _options.Sequences);
+        long stepRows = (long)context * Math.Max(1, _options.Slots);
         int rows = (int)Math.Max(floor, Math.Min(AutomaticMaxBatchTokens, stepRows));
-        long reserve = _options.ReservePerDevice ?? DefaultReserve;
+        long reserve = _options.DeviceReserveBytes ?? DefaultReserve;
         long capacity = devices.Sum(slot => Math.Max(0, (slot.MemoryLimit ?? slot.Device.AvailableMemory) - reserve));
         if (DiskExperts is not null && Definition.Graphs.TryGetValue(WellKnown.DecodeGraph, out var decode)
             && decode.Nodes.Any(PlacementPlanner.IsRoutedExpertProduct)
@@ -1008,8 +904,9 @@ public sealed class LlmModel : IDisposable
     {
         Devices = DevicesWithLimit(memoryLimit),
         Fallback = _options.Fallback,
-        ReservePerDevice = _options.ReservePerDevice ?? (memoryLimit is null ? DefaultReserve : 0),
-        ReservePerSegment = _options.PlacementReservePerSegment(),
+        DeviceReserveBytes = _options.DeviceReserveBytes ?? (memoryLimit is null ? DefaultReserve : 0),
+        SegmentReserveBytes = _options.PlacementSegmentReserveBytes(),
+        SplitExperts = _options.PlacementSplitExperts(),
         Compile = new CompileOptions
         {
             MaxTokens = maxTokens ?? BatchTokens,
@@ -1018,9 +915,10 @@ public sealed class LlmModel : IDisposable
                 ? new Dictionary<string, long> { ["R"] = rowBound, [WellKnown.EncoderSymbol] = MaxSourceTokens(contextLength), [WellKnown.RunSymbol] = runBound }
                 : new Dictionary<string, long> { ["R"] = rowBound, [WellKnown.EncoderSymbol] = MaxSourceTokens(contextLength) },
             DisabledFeatures = _options.CompileDisabledFeatures(),
-            AllowReducedPrecision = _options.AllowReducedPrecision,
             MatrixPrecision = _options.CompileMatrixPrecision(),
             SegmentTiming = _options.SegmentTiming,
+            TimingLog = _options.CompileTimingLog(),
+            WeightWarmup = _options.EffectiveWeightWarmup(),
             ExactSingleRowActivations = _options.ExactSingleRowActivations,
             CacheFor = CacheFor,
             Progress = _statistics,
@@ -1070,7 +968,7 @@ public sealed class LlmModel : IDisposable
     /// <param name="maxLogitsRows">Logits rows per step (default <paramref name="slots"/> · (<paramref name="draftTokens"/> + 1)).</param>
     /// <param name="mediaInput">
     /// Served with image input (<see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>'s <c>mediaInput</c>): the multimodal decode graph's activations plus the vision
-    /// encoder (<see cref="EstimateVisionFootprint"/>).
+    /// encoder (<c>EstimateVisionFootprint</c>).
     /// </param>
     /// <param name="windowSlots">Slots the window-sized caches' pool is sized for (see <see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>; null: all).</param>
     public ModelFootprint EstimateFootprint(int slots = 1, int? contextLength = null, long? kvCacheTokens = null, int draftTokens = 0, bool draftHead = false,
@@ -1219,7 +1117,7 @@ public sealed class LlmModel : IDisposable
     /// Device memory of the vision encoder (<see cref="CreateVisionEncoder"/>) for images of up to the load option's image tokens: its weights and
     /// activations; zero when the model has no vision tower.
     /// </summary>
-    public ModelFootprint EstimateVisionFootprint()
+    internal ModelFootprint EstimateVisionFootprint()
     {
         if (!SupportsImages || VisionParameters.Of(Definition) is not { } p)
         {
@@ -1279,7 +1177,7 @@ public sealed class LlmModel : IDisposable
         && Definition.Graphs.ContainsKey(WellKnown.DecodeMultimodalGraph);
 
     /// <summary>Device memory of the audio tower (<see cref="CreateAudioPrompts"/>): its weights and activations; zero when the model takes no audio.</summary>
-    public ModelFootprint EstimateAudioFootprint()
+    internal ModelFootprint EstimateAudioFootprint()
     {
         if (!SupportsAudio || AudioTowerParameters.From(DefinitionSource()) is not { } p)
         {
@@ -1355,37 +1253,21 @@ public sealed class LlmModel : IDisposable
     private ICompilationCache? CacheFor(IComputeDevice device) => _artifacts.For(device);
 
     /// <summary>
-    /// The portable code of every graph compiled so far (call after <see cref="CreateSession(string, long?)"/>): the code tier of each device's profile
-    /// (<see cref="ArtifactTiers.Code"/>, e.g. SPIR-V). Store it with the model source (e.g. Sharplight.Package's <c>ModelPackage.Save</c> or
-    /// <c>ModelPackage.AddArtifacts</c>) so later loads skip kernel generation; add device code with
-    /// <see cref="CompilationArtifacts.CompileDeviceCodeAsync"/> of <see cref="Artifacts"/>.
-    /// </summary>
-    /// <param name="tiers">Only sets of these tiers (<see cref="ArtifactTiers"/>), or <see langword="null"/> for all.</param>
-    public IReadOnlyList<CompilationCache> ExportCompilation(IReadOnlySet<string>? tiers = null) => _artifacts.Export(tiers);
-
-    /// <summary>
-    /// The compilation artifacts of the model: seeded from the sets stored with it, recording everything its graphs compile (see
-    /// <see cref="ExportCompilation"/>).
+    /// The compilation artifacts of the model (<see cref="TaskModel.Artifacts"/> of <see cref="Model"/>): seeded from the sets stored with
+    /// it, recording everything its graphs compile; <see cref="CompilationArtifacts.Export"/> gives them, e.g. to store with the model.
     /// </summary>
     public CompilationArtifacts Artifacts => _artifacts;
 
-    /// <summary>Releases the weight memory (mapped files, host buffers). Sessions and decoders created from the model must be disposed first.</summary>
+    /// <summary>
+    /// Releases the view and, unless it was created with <c>leaveOpen: true</c>, the <see cref="Model"/> with its weight memory (mapped
+    /// files, host buffers). Sessions and decoders created from the model must be disposed first.
+    /// </summary>
     public void Dispose()
     {
         _cancellation.Dispose();
-        if (_ownsDiskExperts && _diskExperts.IsValueCreated)
+        if (!_leaveOpen)
         {
-            _diskExperts.Value?.Dispose();
-        }
-
-        if (!_ownsDefinition)
-        {
-            return;
-        }
-
-        foreach (var r in Definition.OwnedResources)
-        {
-            r.Dispose();
+            Model.Dispose();
         }
     }
 }

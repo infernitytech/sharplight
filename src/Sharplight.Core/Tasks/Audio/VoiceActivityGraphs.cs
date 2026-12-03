@@ -4,7 +4,7 @@ namespace Sharplight.Audio;
 /// The graph contract of the <see cref="Models.ModelKinds.VoiceActivity"/> kind: a component with the role <see cref="Models.ModelComponentRoles.Encoder"/> and the stateful
 /// graph <see cref="StepGraph"/>, run once per frame: the frame's samples (with the model's context before them) in, the speech probability out, and the recurrent state in and out.
 /// </summary>
-public static class VoiceActivityGraphs
+internal static class VoiceActivityGraphs
 {
     /// <summary>The per-frame graph.</summary>
     public const string StepGraph = "vad_step";

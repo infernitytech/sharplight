@@ -3,6 +3,7 @@ using System.Text.Json;
 using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Models;
+using Sharplight.Tasks;
 using Sharplight.Templating;
 
 namespace Sharplight.Vision.Tests;
@@ -50,7 +51,7 @@ public class Lfm3VlCheckpointTests
             [new ChatMessage("user", Parts: [ChatContentPart.Image(), ChatContentPart.FromText("Describe this image.")])], addGenerationPrompt: true);
         var ids = new List<int>();
         var sb = new StringBuilder();
-        foreach (var t in gen.Generate(prompt, [PngCodec.Read(ImagePath)], new TextGenerationOptions { MaxNewTokens = 64, Sampling = SamplingOptions.Greedy }))
+        foreach (var t in gen.Generate(prompt, [PngCodec.Read(ImagePath)], new TextGenerationOptions { MaxTokens = 64, Sampling = SamplingOptions.Greedy }))
         {
             ids.Add(t.Id);
             sb.Append(t.Text);
@@ -67,6 +68,6 @@ public class Lfm3VlCheckpointTests
             "LFM3-VL-2B safetensors, reference_moon.json or moon-640x480.png not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        return LlmModel.Load(TestHost.Loader, Dir, new LlmLoadOptions { Devices = [slot!], ContextLength = 2048 });
+        return new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Dir, Devices = [slot!], ContextLength = 2048 }));
     }
 }

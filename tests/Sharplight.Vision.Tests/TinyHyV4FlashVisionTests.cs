@@ -4,6 +4,7 @@ using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 
 namespace Sharplight.Vision.Tests;
 
@@ -71,15 +72,16 @@ public class TinyHyV4FlashVisionTests
         try
         {
             File.WriteAllBytes(gguf, WithSlidingWindow(File.ReadAllBytes(Gguf), 64, 8));
-            using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
             {
+                ModelPath = gguf,
                 Devices = [slot!], ContextLength = 256, MaxBatchTokens = maxBatchTokens, Auxiliary = { [AuxiliaryRoles.Mmproj] = Mmproj },
                 KvCacheType = Sharplight.Tensors.DataType.F32,
-            });
+            }));
             using var vision = model.CreateVisionEncoder();
             int[] expected = s_window8Ids[image];
             using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
-            var options = new TextGenerationOptions { MaxNewTokens = expected.Length, Sampling = SamplingOptions.Greedy, StopAtEog = false };
+            var options = new TextGenerationOptions { MaxTokens = expected.Length, Sampling = SamplingOptions.Greedy, StopAtEog = false };
             var ids = new Generator(session, model.Tokenizer, vision).Generate(Prompt, [PngCodec.Read(png)], options).Select(t => t.Id).ToArray();
             Console.Error.WriteLine($"hy_v4_flash window 8 {image} ({(gpu ? "GPU" : "CPU")}, {maxBatchTokens} rows per pass) greedy: {string.Join(' ', ids)}");
             Assert.Equal(expected, ids);
@@ -151,17 +153,17 @@ public class TinyHyV4FlashVisionTests
                 File.WriteAllBytes(source, WithU32(bytes, "hy_v4_flash.attention.sliding_window", 64, 256));
             }
 
-            var load = new LlmLoadOptions { Devices = [slot!], ContextLength = 256, MaxBatchTokens = maxBatchTokens, KvCacheType = Sharplight.Tensors.DataType.F32 };
+            var load = new LlmLoadOptions { ModelPath = source, Devices = [slot!], ContextLength = 256, MaxBatchTokens = maxBatchTokens, KvCacheType = Sharplight.Tensors.DataType.F32 };
             if (!huggingFace)
             {
                 load.Auxiliary[AuxiliaryRoles.Mmproj] = Mmproj;
             }
 
-            using var model = LlmModel.Load(TestHost.Loader, source, load);
+            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, load));
             using var vision = model.CreateVisionEncoder();
             int[] expected = s_sparseIds[image];
             using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
-            var options = new TextGenerationOptions { MaxNewTokens = expected.Length, Sampling = SamplingOptions.Greedy, StopAtEog = false };
+            var options = new TextGenerationOptions { MaxTokens = expected.Length, Sampling = SamplingOptions.Greedy, StopAtEog = false };
             var ids = new Generator(session, model.Tokenizer, vision).Generate(Prompt + SparseSuffix, [PngCodec.Read(png)], options).Select(t => t.Id).ToArray();
             Console.Error.WriteLine($"hy_v4_flash sparse {image} ({(huggingFace ? "HF" : "GGUF")}, {(gpu ? "GPU" : "CPU")}, {maxBatchTokens} rows per pass) greedy: {string.Join(' ', ids)}");
             Assert.Equal(expected, ids);
@@ -269,7 +271,7 @@ public class TinyHyV4FlashVisionTests
 
         using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
         var ids = new Generator(session, model.Tokenizer, vision)
-            .Generate(Prompt, [input], new TextGenerationOptions { MaxNewTokens = 16, Sampling = SamplingOptions.Greedy, StopAtEog = false })
+            .Generate(Prompt, [input], new TextGenerationOptions { MaxTokens = 16, Sampling = SamplingOptions.Greedy, StopAtEog = false })
             .Select(t => t.Id).ToArray();
         Console.Error.WriteLine($"hy_v4_flash {image} ({(huggingFace ? "HF" : "GGUF")}, {(gpu ? "GPU" : "CPU")}) greedy: {string.Join(' ', ids)}");
         Assert.Equal(s_ids[image], ids);
@@ -277,13 +279,13 @@ public class TinyHyV4FlashVisionTests
 
     private static LlmModel Load(DeviceSlot slot, bool huggingFace)
     {
-        var options = new LlmLoadOptions { Devices = [slot], ContextLength = 256, KvCacheType = Sharplight.Tensors.DataType.F32 };
+        var options = new LlmLoadOptions { ModelPath = huggingFace ? Dir : Gguf, Devices = [slot], ContextLength = 256, KvCacheType = Sharplight.Tensors.DataType.F32 };
         if (!huggingFace)
         {
             options.Auxiliary[AuxiliaryRoles.Mmproj] = Mmproj;
         }
 
-        return LlmModel.Load(TestHost.Loader, huggingFace ? Dir : Gguf, options);
+        return new LlmModel(TaskModel.Load(TestHost.Loader, options));
     }
 
     // int32 rows, int32 width, rows × width float32 (mtmd_image_embeddings.c).

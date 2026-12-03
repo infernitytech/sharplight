@@ -36,7 +36,7 @@ namespace Sharplight.TimeSeries;
 /// </list>
 /// The configuration keys sit on the encoder component (the decoder component for patch-decoder and quantile-decoder models).
 /// </summary>
-public static class TimeSeriesGraphs
+internal static class TimeSeriesGraphs
 {
     /// <summary>The patch-quantile graph: <see cref="PatchesInput"/> and <see cref="MaskInput"/> in, <see cref="QuantilesOutput"/> out.</summary>
     public const string ForecastGraph = "forecast";

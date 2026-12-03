@@ -375,7 +375,8 @@ public sealed class CompiledModel : IDisposable
     /// <exception cref="NotSupportedException">A node is supported neither by its device nor by the fallback device.</exception>
     public static CompiledModel Compile(ComputeGraph graph, PlacementOptions placement)
     {
-        placement = WithDynamicBounds(graph, placement);
+        ArgumentNullException.ThrowIfNull(placement);
+        placement = WithDynamicBounds(graph, placement.WithProcessOverrides());
         for (int attempt = 0; ; attempt++)
         {
             var shortfall = new StrongBox<MemoryLack>();
@@ -392,10 +393,10 @@ public sealed class CompiledModel : IDisposable
                 // a re-plan that keeps only the lack free can place the same groups again (#585: 744 MiB of headroom, 105 MiB more
                 // reserve per retry, three identical failures).
                 var lack = shortfall.Value;
-                long reserve = placement.ReservePerDevice + lack.Headroom + (lack.Shortfall > 0 ? lack.Shortfall + RetryMargin : Math.Max(MinRetryReserve, e.RequestedBytes));
-                if (FeatureToggles.Read("SHARPLIGHT_LOAD_TIMING") is "1" or "true")
+                long reserve = placement.DeviceReserveBytes + lack.Headroom + (lack.Shortfall > 0 ? lack.Shortfall + RetryMargin : Math.Max(MinRetryReserve, e.RequestedBytes));
+                if (placement.Compile.EffectiveTimingLog is { } timingLog)
                 {
-                    Console.Error.WriteLine($"[load] {e.Device}: out of memory for {e.What} ({e.RequestedBytes >> 20} MiB; the rest lacked {lack.Shortfall >> 20} MiB, "
+                    timingLog($"[load] {e.Device}: out of memory for {e.What} ({e.RequestedBytes >> 20} MiB; the rest lacked {lack.Shortfall >> 20} MiB, "
                         + $"the plan left {lack.Headroom >> 20} MiB); placing '{graph.Name}' again with {reserve >> 20} MiB reserved");
                 }
 
@@ -605,21 +606,21 @@ public sealed class CompiledModel : IDisposable
             throw;
         }
 
-        if (FeatureToggles.Read("SHARPLIGHT_LOAD_TIMING") is "1" or "true")
+        if (placement.Compile.EffectiveTimingLog is { } timingLog)
         {
             foreach (var slot in plan.Slots.Where(s => s.Device.Info.Kind != DeviceKind.Cpu).Distinct())
             {
                 var memory = slot.Device.GetMemoryInfo();
-                Console.Error.WriteLine($"[load] {slot.Device.Info.Name} after compiling '{graph.Name}': {memory.Available >> 20} MiB available, "
+                timingLog($"[load] {slot.Device.Info.Name} after compiling '{graph.Name}': {memory.Available >> 20} MiB available, "
                     + $"{memory.UsedByUs >> 20} MiB held, {plan.Segments.Count(s => plan.Slots[s.DeviceSlot] == slot)} segments, {streamed.Count(s => s is not null)} streamed, "
                     + $"{sparse.Count(s => s is not null)} sparse, "
-                    + $"{placement.ReservePerDevice >> 20} MiB reserved, {(segmentIo[plan.Slots.ToList().IndexOf(slot)]?.Bytes ?? 0) >> 20} MiB shared by values that cross segments");
+                    + $"{placement.DeviceReserveBytes >> 20} MiB reserved, {(segmentIo[plan.Slots.ToList().IndexOf(slot)]?.Bytes ?? 0) >> 20} MiB shared by values that cross segments");
             }
 
             if (placement.Fallback is { } fallback)
             {
                 int fallbackSlot = plan.Slots.Count - 1;
-                Console.Error.WriteLine($"[load] groups on {fallback.Device.Info.Name}: " + string.Join(", ", plan.GroupDevice.Where(kv => kv.Value == fallbackSlot).Select(kv => kv.Key)));
+                timingLog($"[load] groups on {fallback.Device.Info.Name}: " + string.Join(", ", plan.GroupDevice.Where(kv => kv.Value == fallbackSlot).Select(kv => kv.Key)));
             }
         }
 
@@ -697,9 +698,9 @@ public sealed class CompiledModel : IDisposable
             }
             catch (Exception e) when (e is DeviceOutOfMemoryException or InsufficientMemoryException or NotSupportedException)
             {
-                if (FeatureToggles.Read("SHARPLIGHT_LOAD_TIMING") is "1" or "true")
+                if (segmentOptions.EffectiveTimingLog is { } timingLog)
                 {
-                    Console.Error.WriteLine($"[load] segment {index} has no sparse expert version on {plan.Slots[slot].Device.Info.Name}: {e.Message}");
+                    timingLog($"[load] segment {index} has no sparse expert version on {plan.Slots[slot].Device.Info.Name}: {e.Message}");
                 }
             }
         }
@@ -973,9 +974,9 @@ public sealed class CompiledModel : IDisposable
             }
             catch (Exception e) when (e is DeviceOutOfMemoryException && !throwOnOom || e is InsufficientMemoryException or NotSupportedException)
             {
-                if (FeatureToggles.Read("SHARPLIGHT_LOAD_TIMING") is "1" or "true")
+                if (segmentOptions.EffectiveTimingLog is { } timingLog)
                 {
-                    Console.Error.WriteLine($"[load] segment {index} is not streamed to {plan.Slots[slot].Device.Info.Name}: {e.Message}");
+                    timingLog($"[load] segment {index} is not streamed to {plan.Slots[slot].Device.Info.Name}: {e.Message}");
                 }
             }
         }

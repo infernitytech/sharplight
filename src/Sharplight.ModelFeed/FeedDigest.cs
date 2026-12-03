@@ -3,7 +3,7 @@ using System.Security.Cryptography;
 namespace Sharplight.ModelFeed;
 
 /// <summary>Digests of feed documents: <c>sha256:&lt;lower-case hex&gt;</c> over the exact bytes.</summary>
-public static class FeedDigest
+internal static class FeedDigest
 {
     private const string Prefix = "sha256:";
 

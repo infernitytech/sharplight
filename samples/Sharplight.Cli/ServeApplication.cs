@@ -16,7 +16,7 @@ internal static class ServeApplication
     }
 
     /// <summary>Replaces stored and Hub model names by package paths, pulling models that are not stored yet.</summary>
-    private static async Task ResolveModelsAsync(SampleRuntime runtime, ModelHostingOptions options, ServeSettings settings, CancellationToken cancellationToken)
+    private static async Task ResolveModelsAsync(SampleRuntime runtime, SharplightHostingOptions options, ServeSettings settings, CancellationToken cancellationToken)
     {
         if (options.Models.All(model => ModelResolver.IsLocalPath(model.Path)))
         {

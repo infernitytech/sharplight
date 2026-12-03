@@ -120,7 +120,7 @@ internal sealed class DiaSynthesizer : ISpeechSynthesizer, IVoiceCloner
             var result = Run(full, Settings(options), prompt, null, null, null, cancellationToken);
             return Decode(DiaDelay.Revert(result.Rows, _delays, result.Start, result.End), cancellationToken);
         }, cancellationToken).ConfigureAwait(false);
-        return new SpeechSynthesisResult(audio, options?.Voice ?? "");
+        return new SpeechSynthesisResult(audio, options?.Voice?.Name ?? "");
     }
 
     /// <inheritdoc/>
@@ -231,7 +231,7 @@ internal sealed class DiaSynthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <param name="cancellationToken">Stops before the encoder runs.</param>
     internal List<int[]> EncodePrompt(AudioBuffer recording, CancellationToken cancellationToken = default)
     {
-        var mono = recording.ToModelInput(SampleRate).Samples;
+        var mono = recording.ConvertTo(SampleRate, 1).Samples;
         int frames = (mono.Length + _frameSamples - 1) / _frameSamples;
         if (frames < 1)
         {
@@ -246,7 +246,7 @@ internal sealed class DiaSynthesizer : ISpeechSynthesizer, IVoiceCloner
         cancellationToken.ThrowIfCancellationRequested();
         var audio = new float[frames * _frameSamples];
         mono.Span.CopyTo(audio);
-        var encoder = _encoder ??= _model.CompileComponent(DiaGraphs.CodecEncoderRole, AudioCodecGraphs.EncodeGraph, null, cancellationToken);
+        var encoder = _encoder ??= _model.CompileComponent(DiaGraphs.CodecEncoderRole, AudioCodecGraphs.EncodeGraph, null, cancellationToken: cancellationToken);
         encoder.SetInput<float>(encoder.Graph.Inputs.First(v => v.Input!.Name == AudioCodecGraphs.AudioInput), audio);
         var parameters = new RunParameters();
         parameters.Symbols[WellKnown.TokenSymbol] = audio.Length;
@@ -292,7 +292,7 @@ internal sealed class DiaSynthesizer : ISpeechSynthesizer, IVoiceCloner
     // The audio prompt's frames and the text to speak (the voice's transcript in front).
     private (List<int[]>? Prompt, string Text) Prepare(string text, SpeechSynthesisOptions? options, CancellationToken cancellationToken)
     {
-        var profile = options?.VoiceProfile;
+        var profile = options?.Voice?.Profile;
         if (profile is not null)
         {
             profile.RequireArchitecture(VoiceArchitecture);
@@ -301,9 +301,9 @@ internal sealed class DiaSynthesizer : ISpeechSynthesizer, IVoiceCloner
             return (frames, Join(profile.ReferenceText ?? "", text));
         }
 
-        if (options?.ReferenceAudio is { } audio)
+        if (options?.Voice?.Recording is { } audio)
         {
-            string transcript = options.ReferenceText ?? throw new ArgumentException("Dia needs the transcript of the reference recording (SpeechSynthesisOptions.ReferenceText).", nameof(options));
+            string transcript = options.Voice?.RecordingText ?? throw new ArgumentException("Dia needs the transcript of the reference recording (the text of SpeechVoice.FromRecording).", nameof(options));
             return (EncodePrompt(audio, cancellationToken), Join(DiaText.EnsureSpeaker(transcript), text));
         }
 
@@ -433,7 +433,7 @@ internal sealed class DiaSynthesizer : ISpeechSynthesizer, IVoiceCloner
     // The conditioning rows of a text: the encoder over its tokens.
     private float[] Encode(int[] tokens, CancellationToken cancellationToken)
     {
-        var text = _text ??= _model.CompileComponent(DiaGraphs.TextRole, DiaGraphs.TextGraph, null, cancellationToken);
+        var text = _text ??= _model.CompileComponent(DiaGraphs.TextRole, DiaGraphs.TextGraph, null, cancellationToken: cancellationToken);
         text.SetInput<int>(text.Graph.Inputs.First(v => v.Input!.Name == DiaGraphs.TokensInput), tokens);
         text.SetInput<int>(text.Graph.Inputs.First(v => v.Input!.Name == DiaGraphs.PositionsInput), Enumerable.Range(0, tokens.Length).ToArray());
         var parameters = new RunParameters();
@@ -458,7 +458,7 @@ internal sealed class DiaSynthesizer : ISpeechSynthesizer, IVoiceCloner
             return new AudioBuffer(ReadOnlyMemory<float>.Empty, SampleRate);
         }
 
-        var codec = _decoder ??= _model.CompileComponent(DiaGraphs.CodecDecoderRole, AudioCodecGraphs.DecodeGraph, null, cancellationToken);
+        var codec = _decoder ??= _model.CompileComponent(DiaGraphs.CodecDecoderRole, AudioCodecGraphs.DecodeGraph, null, cancellationToken: cancellationToken);
         var mask = new float[_channels];
         mask.AsSpan().Fill(1f);
         codec.SetInput<float>(codec.Graph.Inputs.First(v => v.Input!.Name == AudioCodecGraphs.MaskInput), mask);

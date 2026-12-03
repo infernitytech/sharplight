@@ -36,7 +36,7 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
 
     /// <summary>Creates the recognizer; nothing is compiled until the first request.</summary>
     /// <param name="model">A speech-recognition model with encoder, decoder, tokenizer and feature-extractor components.</param>
-    /// <param name="services">The container a voice activity detector is resolved from for <see cref="SpeechRecognitionOptions.UseVoiceActivityDetection"/>, or <see langword="null"/>.</param>
+    /// <param name="services">The container a voice activity detector is resolved from for <see cref="SpeechRecognitionOptions.VoiceActivity"/>, or <see langword="null"/>.</param>
     public FrameSpeechRecognizer(TaskModel model, IServiceProvider? services = null)
     {
         _model = model;
@@ -69,7 +69,7 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
     }
 
     /// <inheritdoc/>
-    public async Task<Transcription> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
+    public async Task<SpeechRecognitionResult> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(audio);
         var segments = new List<TranscriptionSegment>();
@@ -79,7 +79,7 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
         }
 
         string text = string.Join(" ", segments.Select(s => s.Text.Trim()).Where(t => t.Length > 0));
-        return new Transcription(text, options?.Language, segments, audio.Duration);
+        return new SpeechRecognitionResult(text, options?.Language, segments, audio.Duration);
     }
 
     /// <inheritdoc/>
@@ -88,8 +88,8 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
     {
         ArgumentNullException.ThrowIfNull(audio);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        options ??= SpeechRecognitionOptions.Default;
-        if (options.UseVoiceActivityDetection)
+        options ??= new SpeechRecognitionOptions();
+        if (options.VoiceActivity is not null)
         {
             await foreach (var segment in VoiceActivityPresegmentation.TranscribeAsync(this, _services, audio, options, cancellationToken).ConfigureAwait(false))
             {
@@ -116,7 +116,7 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
                 throw new InvalidDataException($"The encoder takes {encoder.Channels} feature channels, the feature extractor makes {_features.Channels}.");
             }
 
-            var samples = audio.ToModelInput(SampleRate).Samples;
+            var samples = audio.ConvertTo(SampleRate, 1).Samples;
             int hop = _features.HopLength;
             var state = new WindowState();
             if (samples.Length / hop <= encoder.MaxFrames)

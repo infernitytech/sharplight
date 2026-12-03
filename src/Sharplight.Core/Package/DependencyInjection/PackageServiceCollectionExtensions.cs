@@ -1,4 +1,3 @@
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Sharplight.Package;
 
 namespace Microsoft.Extensions.DependencyInjection;
@@ -10,14 +9,10 @@ public static class PackageServiceCollectionExtensions
     {
         /// <summary>
         /// Adds the <c>.slm</c> package importer (<see cref="ModelPackageImporter"/>), so the model loader opens saved packages (their
-        /// prebuilt definitions need no architecture adapter), and the <see cref="ModelConverter"/>. Idempotent.
+        /// prebuilt definitions need no architecture adapter). Writing packages needs no registration of its own: the
+        /// <see cref="ModelConverter"/> comes with the model loader that every importer and architecture registration adds. Idempotent.
         /// </summary>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddPackageImporter()
-        {
-            services.AddModelImporter<ModelPackageImporter>();
-            services.TryAddSingleton<ModelConverter>();
-            return services;
-        }
+        public IServiceCollection AddPackageImporter() => services.AddModelImporter<ModelPackageImporter>();
     }
 }

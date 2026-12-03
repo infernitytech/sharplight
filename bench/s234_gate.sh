@@ -7,7 +7,8 @@
 #        models, #1020), ENGINES, ROUNDS (3), CONCS ("16 64"), OUT_ROOT, MODEL_DIR, VLLM_VENV, LIMIT (6),
 #        MAX_LOAD (4), PMON_GPU (nvidia-smi index / UUID of the measured GPU; default the first of CUDA_VISIBLE_DEVICES),
 #        VLLM_ARGS (gap: vllm_single.py arguments), VLLM_SERVE_ARGS / SL_SERVE_ARGS (serve: extra server arguments, e.g. "--kv-cache-dtype fp8"),
-#        JIT_CUDA (toolkit with nvcc for FlashInfer, vLLM's attention for gpt-oss-20b)
+#        JIT_CUDA (toolkit with nvcc for FlashInfer, vLLM's attention for gpt-oss-20b), JIT_MODELS (more model names whose vLLM runs
+#        get it, e.g. a ModelOpt checkpoint with an FP8 KV cache, whose FlashInfer attention is JIT-compiled too; #1021)
 cd "$(dirname "$0")/.."
 export CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0} SHARPLIGHT_VK_DEVICES=${SHARPLIGHT_VK_DEVICES:-0} VLLM_VENV=${VLLM_VENV:-$HOME/.venvs/vllm} VLLM_USE_DEEP_GEMM=0 VLLM_USE_FLASHINFER_SAMPLER=0 QUIET_GPU=0
 # The gate and the monitors watch only the measured GPU (multi-GPU hosts: other agents' jobs on the other card are not foreign load).
@@ -31,7 +32,7 @@ run1() { # dir
   fi; }
 for N in $MODELS; do for E in ${ENGINES:-sharplight vllm}; do
   # FlashInfer's attention (gpt-oss, sliding windows) is JIT-compiled and needs nvcc.
-  if [ "$E$N" = vllmgpt-oss-20b ]; then export CUDA_HOME=${JIT_CUDA:-$HOME/.local/cuda-13.2} NVCC_CCBIN=/usr/bin/g++-15 CXX=/usr/bin/g++-15 CC=/usr/bin/gcc-15; else unset CUDA_HOME NVCC_CCBIN CXX CC; fi
+  if [ $E = vllm ] && [[ " gpt-oss-20b $JIT_MODELS " == *" $N "* ]]; then export CUDA_HOME=${JIT_CUDA:-$HOME/.local/cuda-13.2} NVCC_CCBIN=/usr/bin/g++-15 CXX=/usr/bin/g++-15 CC=/usr/bin/gcc-15; else unset CUDA_HOME NVCC_CCBIN CXX CC; fi
   for TRY in 1 2 3 4; do
     D=$O/.try/${KIND}_${E}_$N; rm -rf $D; mkdir -p $D; T=$D/mon_${KIND}_${E}_$N
     quiet $T.before.txt; echo "$(date +%T) $KIND $2 $E $N try $TRY"

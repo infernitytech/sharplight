@@ -3,6 +3,7 @@ using Sharplight.Cuda;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Tensors;
 using Sharplight.Vulkan;
 
@@ -78,11 +79,12 @@ public class StepStateSnapshotTests
         string path = Path.Combine(Home, "models", relativePath);
         Assert.SkipUnless(File.Exists(path) || Directory.Exists(path), $"{path} not present");
         using var device = OpenDevice(gpu);
-        using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = path,
             Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 256, DeviceSampling = false,
             DisabledFeatures = new HashSet<string> { DeviceFeatures.IntDot }, RecurrentStateType = stateType,
-        });
+        }));
         using var decoder = model.CreateBatchDecoder(3, stateSnapshots: 2);
         using var reference = model.CreateBatchDecoder(2, stateSnapshots: 0);
         Assert.True(decoder.SnapshotsInsideSteps, $"{relativePath} ({ops}): no in-step snapshots");

@@ -3,7 +3,7 @@ namespace Sharplight.Runtime;
 /// <summary>
 /// A compiled segment's hold on a shared weight buffer (<see cref="SharedWeights.Acquire{T}"/>). The first holder of a buffer
 /// allocated it and fills it (<see cref="MustFill"/>), then calls <see cref="Filled"/>; later holders call
-/// <see cref="WaitFilled()"/> before their first use. Disposing the last lease of a buffer frees it.
+/// <see cref="WaitFilled"/> before their first use. Disposing the last lease of a buffer frees it.
 /// </summary>
 /// <typeparam name="T">The provider's buffer handle.</typeparam>
 public sealed class SharedWeightLease<T> : IDisposable where T : class
@@ -36,10 +36,6 @@ public sealed class SharedWeightLease<T> : IDisposable where T : class
 
         _entry.MarkFilled(failed: false);
     }
-
-    /// <summary>Blocks until the buffer's data is in place (immediately for the filling holder once it called <see cref="Filled"/>).</summary>
-    /// <exception cref="InvalidOperationException">The filling holder failed before the data was in place.</exception>
-    public void WaitFilled() => WaitFilled(CancellationToken.None);
 
     /// <summary>Blocks until the buffer's data is in place, or until <paramref name="cancellationToken"/> is cancelled.</summary>
     /// <param name="cancellationToken">Stops waiting (the waiting compilation is being cancelled).</param>

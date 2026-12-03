@@ -12,13 +12,13 @@ public sealed class ChatModelOptions
     /// <summary>
     /// Paged KV cache shared by the slots, in tokens. With paging, admission is bounded by free cache blocks rather than slots, so
     /// <see cref="Slots"/> can exceed what fixed per-slot contexts would fit, and prompts share cached blocks by content (prefix
-    /// caching). Null (the default): paged with every slot's full context (<see cref="LlmModel.DefaultKvCacheTokens"/>) where the
+    /// caching). Null (the default): paged with every slot's full context (<c>DefaultKvCacheTokens</c>) where the
     /// devices run the paged kernels, shrunk to fit when the model host has to load the model into less memory than it needs;
     /// 0: the contiguous per-slot cache.
     /// </summary>
     public long? KvCacheTokens { get; set; }
     /// <summary>
-    /// Recurrent-state snapshots of a paged cache for prefix caching of models with recurrent state (null: <see cref="LlmModel.DefaultStateSnapshots"/>,
+    /// Recurrent-state snapshots of a paged cache for prefix caching of models with recurrent state (null: <c>DefaultStateSnapshots</c>,
     /// 0: none). Each costs one slot's recurrent state.
     /// </summary>
     public int? KvStateSnapshots { get; set; }
@@ -43,14 +43,14 @@ public sealed class ChatModelOptions
     /// Decode micro-batches: scheduler lanes of the model's engine, each with its own decoder over <c>Slots / MicroBatches</c> slots (and its
     /// share of the paged KV cache), stepping as soon as its previous step returned (<see cref="InferenceEngine(IReadOnlyList{IBatchDecoder}, Sharplight.Tokenizers.ITokenizer, EngineOptions?)"/>).
     /// Over a pipeline of stages (remote segment workers, docs/multinode.md) the lanes' steps overlap on the stages; in one process on one
-    /// device they only cost the other lanes' activation memory. 0 (default): automatic, <see cref="AutomaticMicroBatches"/> over the
-    /// placement's pipeline stages (<see cref="ConcurrentStages"/>: remote segment workers or several local GPUs), else one lane. Ignored
+    /// device they only cost the other lanes' activation memory. 0 (default): automatic, one lane per pipeline stage of the placement (remote
+    /// segment workers or several local GPUs) while every lane keeps at least 16 slots, else one lane. Ignored
     /// (one lane) for speculative decoding.
     /// </summary>
     public int MicroBatches { get; set; }
 
     /// <summary>Slots each lane of the automatic micro-batch rule keeps at least (benchmarks §274.1).</summary>
-    public const int AutomaticLaneSlots = 16;
+    internal const int AutomaticLaneSlots = 16;
 
     /// <summary>
     /// The automatic decode micro-batches (<see cref="MicroBatches"/> = 0): one lane per pipeline stage while every lane keeps at least
@@ -60,7 +60,7 @@ public sealed class ChatModelOptions
     /// </summary>
     /// <param name="slots">Slots of the model's engine.</param>
     /// <param name="stages">Pipeline stages that run concurrently (1 in one process).</param>
-    public static int AutomaticMicroBatches(int slots, int stages) => Math.Max(1, Math.Min(stages, slots / AutomaticLaneSlots));
+    internal static int AutomaticMicroBatches(int slots, int stages) => Math.Max(1, Math.Min(stages, slots / AutomaticLaneSlots));
 
     /// <summary>
     /// Pipeline stages of a placement whose steps overlap, for <see cref="AutomaticMicroBatches"/>: every device when one of them is a
@@ -70,7 +70,7 @@ public sealed class ChatModelOptions
     /// one stage.
     /// </summary>
     /// <param name="devices">The placement's devices in pipeline order.</param>
-    public static int ConcurrentStages(IReadOnlyList<DeviceInfo> devices)
+    internal static int ConcurrentStages(IReadOnlyList<DeviceInfo> devices)
     {
         if (devices.Count > 1 && devices.Any(d => d.Provider == RemoteProviderName))
         {

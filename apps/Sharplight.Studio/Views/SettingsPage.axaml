@@ -454,15 +454,17 @@
               <TextBlock Classes="caption" TextWrapping="Wrap" Text="Switch a feature off if a model misbehaves: a slower path that works everywhere is used instead. Applies to models loaded afterwards." />
               <Border Classes="panel" Padding="14,12">
                 <DockPanel>
-                  <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding AllowReducedPrecision}" OnContent="On" OffContent="Off" VerticalAlignment="Center" />
+                  <ComboBox x:Name="DefaultMatrixPrecisionPicker" DockPanel.Dock="Right" ItemsSource="{Binding MatrixPrecisionChoices}" SelectedItem="{Binding MatrixPrecision}"
+                            MinWidth="180" VerticalAlignment="Center">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate x:DataType="mvm:MatrixPrecisionChoice">
+                        <TextBlock Text="{Binding Name}" ToolTip.Tip="{Binding Description}" />
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
                   <StackPanel Spacing="3">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                      <TextBlock Text="Reduced precision" FontWeight="SemiBold" />
-                      <Border Classes="badge accent">
-                        <TextBlock Text="Opt-in" />
-                      </Border>
-                    </StackPanel>
-                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="Off by default. Uses faster, lower-precision math in some models. Answers may differ slightly." />
+                    <TextBlock Text="Precision" FontWeight="SemiBold" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="Strict by default. Reduced (opt-in) uses faster, lower-precision math in some models; answers may differ slightly. Fast and Full are for image, audio and checking models." />
                   </StackPanel>
                 </DockPanel>
               </Border>
@@ -534,11 +536,20 @@
                          Text="Let command-line coding agents such as Claude Code, Codex CLI and OpenCode use a model running in Studio. Studio changes their settings files to point at its server; resetting puts their own values back." />
               <Grid ColumnDefinitions="200,*">
                 <TextBlock Classes="label" Text="Model" VerticalAlignment="Center" />
-                <AutoCompleteBox x:Name="CodingToolsModel" Grid.Column="1" ItemsSource="{Binding Models}" Text="{Binding Model}"
-                                 FilterMode="Contains" MinimumPrefixLength="0" PlaceholderText="Model id (load a model on the Models page)" />
+                <ComboBox x:Name="CodingToolsModel" Grid.Column="1" ItemsSource="{Binding Models}" SelectedItem="{Binding SelectedModel}"
+                          MinWidth="320" HorizontalAlignment="Left" PlaceholderText="Load a model on the Models page">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="setvm:CodingModelChoice">
+                      <TextBlock Text="{Binding Label}" />
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
               </Grid>
               <TextBlock Classes="caption" TextWrapping="Wrap"
-                         Text="Coding agents send long prompts with many tools (Claude Code about 20,000 tokens): load the model with a context of at least 32,768 tokens, and prefer a model trained for tool calls." />
+                         Text="Coding agents send long prompts with many tools (Claude Code about 20,000 tokens): only loaded models that support tool calls and have a context of at least 32,768 tokens are offered." />
+              <Border Classes="hint" IsVisible="{Binding ModelsText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <TextBlock x:Name="CodingToolsModelsText" Text="{Binding ModelsText}" TextWrapping="Wrap" />
+              </Border>
               <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding ServerText}" />
               <ItemsControl ItemsSource="{Binding Tools}">
                 <ItemsControl.ItemsPanel>

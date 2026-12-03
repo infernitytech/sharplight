@@ -4,6 +4,7 @@ using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 
 namespace Sharplight.Serving.Tests;
 
@@ -30,7 +31,7 @@ public class MultiModelRealTests
         return pool;
     }
 
-    private static LlmLoadOptions Options(IComputeDevice device) => new() { Devices = [new DeviceSlot { Device = device }], ContextLength = 1024, MaxBatchTokens = 128 };
+    private static LlmLoadOptions Options(string path, IComputeDevice device) => new() { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 1024, MaxBatchTokens = 128 };
 
     /// <summary>Greedy generation straight on a decoder: prefill the prompt, then <paramref name="n"/> argmax tokens.</summary>
     private static int[] Greedy(IBatchDecoder dec, LlmModel model, string prompt, int n, int slot = 0)
@@ -83,7 +84,7 @@ public class MultiModelRealTests
         var path = Path.Combine(Home, "models/gguf", rel);
         Assert.SkipUnless(File.Exists(path), "model not found");
         using var pool = Setup(out var device)!;
-        using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = ctx, MaxBatchTokens = batch });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = ctx, MaxBatchTokens = batch }));
         var fp = model.EstimateFootprint(slots, ctx);
         using var dec = model.CreateBatchDecoder(slots, ctx);
         var mi = device.GetMemoryInfo();
@@ -105,7 +106,7 @@ public class MultiModelRealTests
         // ---- each model alone ----
         int[] soloA, soloB;
         long estA, estB, actA, actB;
-        using (var ma = LlmModel.Load(TestHost.Loader, PathA, Options(device)))
+        using (var ma = new LlmModel(TaskModel.Load(TestHost.Loader, Options(PathA, device))))
         {
             estA = ma.EstimateFootprint(2, 1024).Total;
             using var da = ma.CreateBatchDecoder(2, 1024);
@@ -116,7 +117,7 @@ public class MultiModelRealTests
         }
         var afterA = device.GetMemoryInfo();
         Assert.Equal(0, afterA.UsedByUs);   // everything went back to the device
-        using (var mb = LlmModel.Load(TestHost.Loader, PathB, Options(device)))
+        using (var mb = new LlmModel(TaskModel.Load(TestHost.Loader, Options(PathB, device))))
         {
             estB = mb.EstimateFootprint(2, 1024).Total;
             using var db = mb.CreateBatchDecoder(2, 1024);
@@ -128,8 +129,8 @@ public class MultiModelRealTests
         Assert.NotEqual(soloA, soloB);
 
         // ---- both on the same device, generating at the same time ----
-        using var modelA = LlmModel.Load(TestHost.Loader, PathA, Options(device));
-        using var modelB = LlmModel.Load(TestHost.Loader, PathB, Options(device));
+        using var modelA = new LlmModel(TaskModel.Load(TestHost.Loader, Options(PathA, device)));
+        using var modelB = new LlmModel(TaskModel.Load(TestHost.Loader, Options(PathB, device)));
         using var decA = modelA.CreateBatchDecoder(2, 1024);
         using var decB = modelB.CreateBatchDecoder(2, 1024);
         var both = device.GetMemoryInfo();
@@ -194,8 +195,8 @@ public class MultiModelRealTests
         const int N = 64;
         const string PromptA = "The capital of France is";
         const string PromptB = "Once upon a time, in a small village";
-        using var ma = LlmModel.Load(TestHost.Loader, PathA, Options(device));
-        using var mb = LlmModel.Load(TestHost.Loader, PathB, Options(device));
+        using var ma = new LlmModel(TaskModel.Load(TestHost.Loader, Options(PathA, device)));
+        using var mb = new LlmModel(TaskModel.Load(TestHost.Loader, Options(PathB, device)));
         var decs = new List<(IBatchDecoder Dec, LlmModel Model, string Prompt)>();
         try
         {
@@ -251,19 +252,19 @@ public class MultiModelRealTests
         var baseline = device.GetMemoryInfo();
         var chat = new ChatModelOptions { Slots = 2, Service = new ModelServiceOptions { DefaultMaxTokens = 40 } };
         var host = new ModelHost(new ModelHostOptions { ReserveBytes = 1L << 30, Log = Console.Error.WriteLine });
-        host.Register(new ModelRegistration { Name = "qwen", Loader = new LlmChatModelLoader(TestHost.Loader, "qwen", PathA, Options(device), chat) });
-        host.Register(new ModelRegistration { Name = "smol", Loader = new LlmChatModelLoader(TestHost.Loader, "smol", PathB, Options(device), chat) });
+        host.Register(new ModelRegistration { Name = "qwen", Loader = new LlmChatModelLoader(TestHost.Loader, "qwen", PathA, Options(PathA, device), chat) });
+        host.Register(new ModelRegistration { Name = "smol", Loader = new LlmChatModelLoader(TestHost.Loader, "smol", PathB, Options(PathB, device), chat) });
         try
         {
             async Task<string> Ask(string model, string q)
             {
                 using var lease = await host.AcquireAsync(model);
                 var svc = ((IChatModel)lease.Model).Service;
-                var r = await svc.StartChat(new ChatRequest
+                var r = await svc.Submit(new ChatRequest
                 {
-                    Messages = [new ChatTurn("user", q)], Sampling = SamplingParams.GreedyDefault, MaxTokens = 40, EnableThinking = false,
+                    Messages = [new ChatTurn("user", q)], Sampling = SamplingOptions.Greedy, MaxTokens = 40, Reasoning = ChatReasoning.Off,
                 }).CompleteAsync();
-                return r.Choices[0].Content;
+                return r.Choices[0].Text;
             }
 
             var soloQ = await Ask("qwen", "Name a color.");
@@ -303,8 +304,8 @@ public class MultiModelRealTests
             // LRU eviction with a model cap of one: asking for the other model replaces the first.
             host.Dispose();
             host = new ModelHost(new ModelHostOptions { ReserveBytes = 1L << 30, MaxLoadedModels = 1, Log = Console.Error.WriteLine });
-            host.Register(new ModelRegistration { Name = "qwen", Loader = new LlmChatModelLoader(TestHost.Loader, "qwen", PathA, Options(device), chat) });
-            host.Register(new ModelRegistration { Name = "smol", Loader = new LlmChatModelLoader(TestHost.Loader, "smol", PathB, Options(device), chat) });
+            host.Register(new ModelRegistration { Name = "qwen", Loader = new LlmChatModelLoader(TestHost.Loader, "qwen", PathA, Options(PathA, device), chat) });
+            host.Register(new ModelRegistration { Name = "smol", Loader = new LlmChatModelLoader(TestHost.Loader, "smol", PathB, Options(PathB, device), chat) });
             Assert.Equal(soloQ, await Ask("qwen", "Name a color."));
             Assert.Equal(soloS, await Ask("smol", "Name an animal."));
             Assert.Equal(ModelState.Unloaded, host.Get("qwen")!.State);
@@ -325,7 +326,7 @@ public class MultiModelRealTests
         // The device is opened with a 300 MiB budget (the same mechanism as --vram-budget): the ~1.1 GiB model cannot fit.
         using var pool = Setup(out var device, new DeviceOptions { MemoryBudget = 300 * MiB })!;
         using var host = new ModelHost(new ModelHostOptions { ReserveBytes = 0 });
-        host.Register(new ModelRegistration { Name = "qwen", Loader = new LlmChatModelLoader(TestHost.Loader, "qwen", PathA, Options(device), new ChatModelOptions { Slots = 2 }) });
+        host.Register(new ModelRegistration { Name = "qwen", Loader = new LlmChatModelLoader(TestHost.Loader, "qwen", PathA, Options(PathA, device), new ChatModelOptions { Slots = 2 }) });
         var ex = await Assert.ThrowsAsync<ModelDoesNotFitException>(() => host.AcquireAsync("qwen"));
         Console.Error.WriteLine("[refusal] " + ex.Message);
         Assert.Contains("300 MiB", ex.Message);
@@ -344,10 +345,10 @@ public class MultiModelRealTests
         host.Register(new ModelRegistration { Name = "qwen", Loader = new LlmChatModelLoader(TestHost.Loader, "qwen", PathA, opts, new ChatModelOptions { Slots = 2 }) });
         using var lease = await host.AcquireAsync("qwen");
         var svc = ((IChatModel)lease.Model).Service;
-        var r = await svc.StartChat(new ChatRequest { Messages = [new ChatTurn("user", "Name a color.")], Sampling = SamplingParams.GreedyDefault, MaxTokens = 20, EnableThinking = false }).CompleteAsync();
-        Assert.NotEmpty(r.Choices[0].Content);
+        var r = await svc.Submit(new ChatRequest { Messages = [new ChatTurn("user", "Name a color.")], Sampling = SamplingOptions.Greedy, MaxTokens = 20, Reasoning = ChatReasoning.Off }).CompleteAsync();
+        Assert.NotEmpty(r.Choices[0].Text);
         long onGpu = device.GetMemoryInfo().UsedByUs;
-        Console.Error.WriteLine($"[offload] on GPU {onGpu / MiB} MiB of a 900 MiB budget (resident reported {lease.Model.ResidentBytes / MiB} MiB); reply: {r.Choices[0].Content}");
+        Console.Error.WriteLine($"[offload] on GPU {onGpu / MiB} MiB of a 900 MiB budget (resident reported {lease.Model.ResidentBytes / MiB} MiB); reply: {r.Choices[0].Text}");
         Assert.InRange(onGpu, 1, 900 * MiB);   // part of the model is on the GPU (within the budget), the rest on the CPU
     }
 }

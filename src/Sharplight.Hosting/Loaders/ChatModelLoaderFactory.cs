@@ -7,16 +7,17 @@ using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Llm.Serving.Speculative;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Tensors;
 using Sharplight.Vision;
 
 namespace Sharplight.Hosting.Loaders;
 
-/// <summary>Loads <see cref="ModelKind.Chat"/> models with <see cref="LlmChatModelLoader"/> (one engine and scheduler per model).</summary>
-public sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
+/// <summary>Loads <see cref="HostedModelKind.Chat"/> models with <see cref="LlmChatModelLoader"/> (one engine and scheduler per model).</summary>
+internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
 {
     /// <inheritdoc/>
-    public bool CanLoad(HostedModelSettings model) => model.Kind == ModelKind.Chat;
+    public bool CanLoad(HostedModelSettings model) => model.Kind == HostedModelKind.Chat;
 
     /// <inheritdoc/>
     public IHostedModelLoader CreateLoader(HostedModelLoadContext context)
@@ -25,7 +26,7 @@ public sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
         var settings = context.Settings;
         var loader = context.Services.GetRequiredService<ModelLoader>();
         var auxiliary = settings.Projector is { } projector ? settings.Auxiliary.Values.Append(projector) : settings.Auxiliary.Values;
-        return new PlacedModelLoader(ModelKind.Chat, context, () => FileFootprint.Estimate(settings.Path, auxiliary),
+        return new PlacedModelLoader(HostedModelKind.Chat, context, () => FileFootprint.Estimate(settings.Path, auxiliary),
             placement => new LlmChatModelLoader(loader, settings.Name, settings.Path, CreateLoadOptions(context, placement), CreateChatOptions(context)));
     }
 
@@ -35,9 +36,8 @@ public sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
         ArgumentNullException.ThrowIfNull(context);
         var load = CreateLoadOptions(context, new DevicePlacement([], null));
         var loader = context.Services.GetRequiredService<ModelLoader>();
-        using var model = context.Sources is { } sources
-            ? LlmModel.Load(loader, sources, load, cancellationToken)
-            : LlmModel.LoadHeader(loader, context.Settings.Path, load, cancellationToken);
+        // Sizing needs only the start of the files: the header of a partial download is enough.
+        using var model = new LlmModel(TaskModel.Load(loader, context.Sources ?? loader.OpenHeader(context.Settings.Path, load.Auxiliary), load, cancellationToken));
         return LlmChatModelLoader.EstimateFootprint(model, CreateChatOptions(context), load.ContextLength);
     }
 
@@ -66,20 +66,17 @@ public sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
 
         var load = new LlmLoadOptions
         {
+            ModelPath = settings.Path,
             Devices = [.. placement.Devices],
             Fallback = placement.Fallback,
-            ExpertsOnDisk = settings.ExpertsOnDisk,
-            ExpertCacheBytes = settings.ExpertCacheBytes,
-            ExpertReadDepth = settings.ExpertReadDepth,
-            ExpertPredictionLayers = settings.ExpertPredictionLayers,
+            Experts = settings.Experts.Clone(),
+            DisabledFeatures = new HashSet<string>(settings.DisabledFeatures, StringComparer.Ordinal),
             MatrixPrecision = settings.MatrixPrecision,
             Adapter = { PackageGraphs = settings.PackageGraphs },
             ContextLength = settings.ContextLength,
             MaxBatchTokens = settings.BatchTokens,
-            Sequences = Math.Max(1, settings.Slots),
+            Slots = Math.Max(1, settings.Slots),
             KvCacheType = settings.KvCacheType is { } type ? DataType.Get(type) : null,
-            AllowReducedPrecision = settings.ReducedPrecision,
-            BlockScaledFp8 = settings.BlockScaledFp8,
             Auxiliary = auxiliary,
         };
         context.Options.ConfigureLoad?.Invoke(settings, load);

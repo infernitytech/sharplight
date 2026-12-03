@@ -4,7 +4,7 @@ namespace Sharplight.Models;
 /// The standard normal distribution's CDF and quantile, for importers and graph builders that turn a target fraction into a cutoff in standard
 /// deviations (Gemma 3n's activation sparsity) or back.
 /// </summary>
-public static class NormalDistribution
+internal static class NormalDistribution
 {
     // Acklam's rational approximation of the quantile (relative error below 1.2e-9).
     private static readonly double[] s_a = [-3.969683028665376e+01, 2.209460984245205e+02, -2.759285104469687e+02, 1.383577518672690e+02, -3.066479806614716e+01, 2.506628277459239e+00];

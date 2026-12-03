@@ -32,6 +32,14 @@ internal enum ActivationCode
     SplitF16Blocks,
 
     /// <summary>
+    /// <see cref="ScaledF16"/> with one power-of-two scale per 32-value block (fast matrix precision, #835): per row K f16 hi parts, then
+    /// K / 32 f32 inverse block scales padded to 16 bytes (<c>SCALED_BLOCK_ROW_BYTES</c> in common.slang). Written by the producing
+    /// single-product GEMM's store (<c>Y_SPLIT</c> with <c>Y_SPLIT_PARTS</c> 1) or <c>split_blocks</c> with <c>SPLIT_PARTS</c> 1, read by
+    /// gemm_cm2 with <c>SPLIT_PARTS</c> 1 and <c>X_BLOCKS</c>.
+    /// </summary>
+    ScaledF16Blocks,
+
+    /// <summary>
     /// Per row, for each 256 values of K a 160-byte record of 128 E2M1 code bytes, 16 E4M3 scales (one per 16 values) and 16 bytes of
     /// padding, then 32 bytes with the row's f32 global scale (<c>quantize_fp4</c> in gemm_fp4_native.cu, the FP4 GEMM).
     /// </summary>

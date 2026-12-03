@@ -71,22 +71,16 @@ public sealed class AudioBuffer
     }
 
     /// <summary>
-    /// This audio at another sample rate (band-limited, see <see cref="AudioResampler"/>), or this buffer when the rate already matches.
+    /// This audio at another sample rate (band-limited windowed-sinc interpolation: Blackman window, 16 zero crossings per side, low-passed at the target Nyquist frequency when downsampling), or this buffer when the rate already matches.
     /// </summary>
     /// <param name="sampleRate">The target rate in frames per second.</param>
     public AudioBuffer Resample(int sampleRate)
         => sampleRate == SampleRate ? this : new AudioBuffer(AudioResampler.Resample(Samples.Span, Channels, SampleRate, sampleRate), sampleRate, Channels);
 
     /// <summary>
-    /// The mono signal at <paramref name="sampleRate"/> that speech and audio models consume (e.g. 16 kHz for Whisper): channels are
-    /// averaged, then the signal is resampled.
-    /// </summary>
-    /// <param name="sampleRate">The model's input rate.</param>
-    public AudioBuffer ToModelInput(int sampleRate) => ToMono().Resample(sampleRate);
-
-    /// <summary>
-    /// This audio with another sample rate and channel count: resampled, then channels are duplicated (mono to more), averaged
-    /// (more to mono) or truncated/repeated as needed. Returns this buffer when both already match.
+    /// This audio with another sample rate and channel count: channels are duplicated (mono to more), averaged (more to mono) or
+    /// truncated/repeated as needed, and the signal is resampled. Returns this buffer when both already match. <c>ConvertTo(rate, 1)</c> is the
+    /// mono signal speech and audio models consume (e.g. 16 kHz for Whisper): averaged first, then resampled once.
     /// </summary>
     /// <param name="sampleRate">Target frames per second.</param>
     /// <param name="channels">Target channels per frame.</param>
@@ -97,6 +91,11 @@ public sealed class AudioBuffer
             throw new ArgumentOutOfRangeException(nameof(channels));
         }
 
+        if (channels == 1)
+        {
+            return ToMono().Resample(sampleRate);
+        }
+
         AudioBuffer resampled = Resample(sampleRate);
         if (channels == resampled.Channels)
         {
@@ -105,7 +104,7 @@ public sealed class AudioBuffer
 
         int frames = resampled.FrameCount;
         var mixed = new float[frames * channels];
-        AudioBuffer source = channels == 1 ? resampled.ToMono() : resampled;
+        AudioBuffer source = resampled;
         ReadOnlySpan<float> sourceSamples = source.Samples.Span;
         for (int frame = 0; frame < frames; frame++)
         {

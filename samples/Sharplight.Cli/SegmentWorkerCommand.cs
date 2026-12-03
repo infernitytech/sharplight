@@ -22,17 +22,19 @@ internal sealed class SegmentWorkerCommand(StoreOptionSet store, SampleRuntime s
     private readonly RuntimeOptionSet _runtime = new();
     private readonly PullOptionSet _pull = new(explicitPull: false);
 
-    private readonly Option<string> _listen = new("--listen")
+    private readonly Option<SegmentEndpoint> _listen = new("--listen")
     {
         HelpName = "host:port",
         Description = "Address to listen on (0.0.0.0:7070 for every interface; port 0 picks a free one).",
-        DefaultValueFactory = _ => "0.0.0.0:7070",
+        DefaultValueFactory = _ => new SegmentEndpoint("0.0.0.0", 7070),
+        CustomParser = result => ParseEndpoint(result)!,
     };
 
-    private readonly Option<string?> _advertise = new("--advertise")
+    private readonly Option<SegmentEndpoint?> _advertise = new("--advertise")
     {
         HelpName = "host:port",
         Description = "Address the neighbouring workers use to reach this one, when it differs from the address the coordinator connects to.",
+        CustomParser = ParseEndpoint,
     };
 
     private readonly Option<string?> _transport = new("--transport")
@@ -77,7 +79,7 @@ internal sealed class SegmentWorkerCommand(StoreOptionSet store, SampleRuntime s
         var fallback = runtime.CpuOffload ? OpenCpu(runtime.Threads) : null;
         try
         {
-            var model = sampleRuntime.Loader.Build(path);
+            var model = sampleRuntime.Loader.Build(sampleRuntime.Loader.Open(path));
             using var worker = new SegmentWorker(model, new SegmentWorkerOptions
             {
                 Listen = parseResult.GetValue(_listen)!,
@@ -85,11 +87,7 @@ internal sealed class SegmentWorkerCommand(StoreOptionSet store, SampleRuntime s
                 Transport = parseResult.GetValue(_transport) is { } transport ? SegmentTransports.Create(transport) : null,
                 Devices = [.. devices],
                 Fallback = fallback,
-                ExpertsOnDisk = runtime.ExpertsOnDisk,
-                ExpertCacheBytes = runtime.ExpertCacheBytes,
-                ExpertReadDepth = runtime.ExpertReadDepth,
-                ExpertPredictionLayers = runtime.ExpertPredictionLayers ?? 1,
-                ExpertPrefillOnDevices = runtime.ExpertPrefillOnDevices,
+                Experts = CliModelLoader.Experts(runtime),
                 Log = line => Console.Error.WriteLine($"[{DateTime.Now:HH:mm:ss}] {line}"),
             });
             worker.Start();
@@ -131,6 +129,22 @@ internal sealed class SegmentWorkerCommand(StoreOptionSet store, SampleRuntime s
             Device = provider.OpenDevice(device, options),
             MemoryLimit = memory,
         })];
+    }
+
+    private static SegmentEndpoint? ParseEndpoint(System.CommandLine.Parsing.ArgumentResult result)
+    {
+        if (result.Tokens.Count == 0)
+        {
+            return null;
+        }
+
+        if (SegmentEndpoint.TryParse(result.Tokens[0].Value, out var endpoint))
+        {
+            return endpoint;
+        }
+
+        result.AddError($"'{result.Tokens[0].Value}' is not an endpoint (host:port or [ipv6]:port).");
+        return null;
     }
 
     private static DeviceSlot OpenCpu(int? threads)

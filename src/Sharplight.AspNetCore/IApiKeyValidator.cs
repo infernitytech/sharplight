@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Http;
 namespace Sharplight.AspNetCore;
 
 /// <summary>
-/// Authenticates the API requests of the Sharplight endpoints. The default (<see cref="StaticApiKeyValidator"/>) checks
+/// Authenticates the API requests of the Sharplight endpoints. The default checks
 /// <see cref="SharplightServerOptions.ApiKeys"/>; register another implementation (or set one per route group with
 /// <see cref="SharplightEndpointOptions.KeyValidator"/>) to check keys against a store. Hosts that authenticate with ASP.NET Core
 /// themselves can read <c>HttpContext.User</c> here.

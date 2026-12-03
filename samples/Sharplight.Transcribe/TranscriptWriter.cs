@@ -4,14 +4,14 @@ using Sharplight.Speech;
 
 namespace Sharplight.Transcribe;
 
-/// <summary>Writes a <see cref="Transcription"/> in one of the <see cref="TranscriptFormat"/>s.</summary>
+/// <summary>Writes a <see cref="SpeechRecognitionResult"/> in one of the <see cref="TranscriptFormat"/>s.</summary>
 public static class TranscriptWriter
 {
     /// <summary>Writes <paramref name="transcription"/> to <paramref name="output"/>.</summary>
     /// <param name="transcription">The result.</param>
     /// <param name="format">The format.</param>
     /// <param name="output">The destination.</param>
-    public static async Task WriteAsync(Transcription transcription, TranscriptFormat format, TextWriter output)
+    public static async Task WriteAsync(SpeechRecognitionResult transcription, TranscriptFormat format, TextWriter output)
     {
         switch (format)
         {
@@ -47,7 +47,7 @@ public static class TranscriptWriter
     private static string Clock(TimeSpan time, char fractionSeparator)
         => string.Create(CultureInfo.InvariantCulture, $"{(int)time.TotalHours:00}:{time.Minutes:00}:{time.Seconds:00}{fractionSeparator}{time.Milliseconds:000}");
 
-    private static string Json(Transcription transcription)
+    private static string Json(SpeechRecognitionResult transcription)
     {
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true }))

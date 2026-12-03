@@ -373,7 +373,7 @@ internal sealed class MultiViewReconstructionClient : ISceneReconstructor
         }
 
         var compiled = key == (_builtViews, _builtHeight, _builtWidth, false)
-            ? _model.CompileComponent(ModelComponentRoles.VisionEncoder, ReconstructionGraphs.Reconstruct, null, cancellationToken)
+            ? _model.CompileComponent(ModelComponentRoles.VisionEncoder, ReconstructionGraphs.Reconstruct, null, cancellationToken: cancellationToken)
             : _model.CompileComponent(ModelComponentRoles.VisionEncoder, ReconstructionGraphs.Reconstruct, symbolBounds: null, dimensions, cancellationToken);
         _compiled = (key, compiled);
         return compiled;

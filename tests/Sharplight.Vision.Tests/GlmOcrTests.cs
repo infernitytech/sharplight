@@ -113,7 +113,7 @@ public class GlmOcrTests
 
     private static void Check(string path, DeviceSlot slot, bool gpu, bool package, string expected, ImageInput image)
     {
-        using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions { Devices = [slot], ContextLength = 1024 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [slot], ContextLength = 1024 }));
         using var vision = model.CreateVisionEncoder();
         using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
         var gen = new Generator(session, model.Tokenizer, vision);
@@ -122,7 +122,7 @@ public class GlmOcrTests
             new Dictionary<string, object?>());
         var sb = new StringBuilder();
         var ids = new List<int>();
-        foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxNewTokens = 64, Sampling = SamplingOptions.Greedy }))
+        foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxTokens = 64, Sampling = SamplingOptions.Greedy }))
         {
             sb.Append(t.Text);
             ids.Add(t.Id);

@@ -11,11 +11,9 @@ internal sealed class ObservedPreparedModel(IPreparedModel inner, Action<LoadedM
     /// <inheritdoc/>
     public bool CanOffload => inner.CanOffload;
 
-    /// <inheritdoc/>
-    public LoadedModel Load(long? primaryLimit) => Load(primaryLimit, CancellationToken.None);
 
     /// <inheritdoc/>
-    public LoadedModel Load(long? primaryLimit, CancellationToken cancellationToken)
+    public LoadedModel Load(long? primaryLimit, CancellationToken cancellationToken = default)
     {
         var model = inner.Load(primaryLimit, cancellationToken);
         loaded(model);

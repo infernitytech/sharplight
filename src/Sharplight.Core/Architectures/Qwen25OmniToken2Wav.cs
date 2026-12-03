@@ -208,7 +208,7 @@ internal sealed class Qwen25OmniToken2Wav : IAudioCodec
             throw new ArgumentException($"A reference mel of {frames} frames is outside 1 … {Qwen25OmniToken2WavAdapter.MaxReferenceFrames}.", nameof(mel));
         }
 
-        var encoder = _speaker ??= _model.CompileComponent(Qwen25OmniToken2WavAdapter.SpeakerRole, EcapaTdnnGraph.GraphName, null, cancellationToken);
+        var encoder = _speaker ??= _model.CompileComponent(Qwen25OmniToken2WavAdapter.SpeakerRole, EcapaTdnnGraph.GraphName, null, cancellationToken: cancellationToken);
         encoder.SetInput<float>(Input(encoder, EcapaTdnnGraph.FeaturesInput), mel);
         var run = new RunParameters();
         run.Symbols[WellKnown.TokenSymbol] = frames;
@@ -232,7 +232,7 @@ internal sealed class Qwen25OmniToken2Wav : IAudioCodec
             throw new ArgumentException($"The sample has {x.Length} values, {frames * _melBins} are needed for {codes.Length} codes.", nameof(x));
         }
 
-        var dit = _dit ??= _model.CompileComponent(Qwen25OmniToken2WavAdapter.FlowRole, Qwen25OmniToken2WavGraphs.DitGraph, null, cancellationToken);
+        var dit = _dit ??= _model.CompileComponent(Qwen25OmniToken2WavAdapter.FlowRole, Qwen25OmniToken2WavGraphs.DitGraph, null, cancellationToken: cancellationToken);
         int rows = 2 * frames;
         var sample = new float[rows * _melBins];
         x.CopyTo(sample, 0);
@@ -426,7 +426,7 @@ internal sealed class Qwen25OmniToken2Wav : IAudioCodec
 
     private float[] VocodeWindow(float[] mel, int frames, CancellationToken cancellationToken)
     {
-        var vocoder = _vocoder ??= _model.CompileComponent(Qwen25OmniToken2WavAdapter.VocoderRole, Qwen25OmniToken2WavGraphs.VocoderGraph, null, cancellationToken);
+        var vocoder = _vocoder ??= _model.CompileComponent(Qwen25OmniToken2WavAdapter.VocoderRole, Qwen25OmniToken2WavGraphs.VocoderGraph, null, cancellationToken: cancellationToken);
         var edges = new int[2 * _rates.Length];
         long length = frames;
         for (int s = 0; s < _rates.Length; s++)

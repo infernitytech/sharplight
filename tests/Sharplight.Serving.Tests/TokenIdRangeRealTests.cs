@@ -1,6 +1,7 @@
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 
 namespace Sharplight.Serving.Tests;
 
@@ -32,7 +33,7 @@ public class TokenIdRangeRealTests
     }
 
     private static LlmModel Load(IComputeDevice device)
-        => LlmModel.Load(TestHost.Loader, ModelPath, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 32 });
+        => new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = ModelPath, Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 32 }));
 
     [Theory]
     [MemberData(nameof(Providers))]
@@ -88,9 +89,9 @@ public class TokenIdRangeRealTests
         using var engine = new InferenceEngine(decoder, model.Tokenizer);
         var ex = Assert.Throws<EngineException>(() => engine.Submit(new GenerationRequest { PromptTokens = (int[])[.. s_prompt, vocabulary], MaxTokens = 2 }));
         Assert.Equal("invalid_request", ex.Code);
-        var ok = await engine.Submit(new GenerationRequest { PromptTokens = s_prompt, MaxTokens = 2, Sampling = SamplingParams.GreedyDefault })
+        var ok = await engine.Submit(new GenerationRequest { PromptTokens = s_prompt, MaxTokens = 2, Sampling = SamplingOptions.Greedy })
             .CompleteAsync(TestContext.Current.CancellationToken);
-        Assert.Null(ok.Error);
+        Assert.Null(ok.Failure);
         Assert.Equal(FinishReason.Length, ok.Finish);
     }
 }

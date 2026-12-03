@@ -8,6 +8,7 @@ using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Speculative;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vision;
 using Sharplight.Vulkan;
 
@@ -38,7 +39,7 @@ public partial class SpeculativeDecodingTests
     [InlineData(true, "mtp", true)]
     [InlineData(true, "ngram", true)]
     public async Task GreedyOutput_Matches_NonSpeculativeDecoding(bool vulkan, string speculator, bool deviceSampling)
-        => await Matches_NonSpeculativeDecoding(ModelPath, vulkan, speculator, deviceSampling, SamplingParams.GreedyDefault);
+        => await Matches_NonSpeculativeDecoding(ModelPath, vulkan, speculator, deviceSampling, SamplingOptions.Greedy);
 
     /// <summary>
     /// NextN heads (DeepSeek-V3 on the latent decoder, GLM-4.5 / GLM-4 MoE on the generic decoder, imported from the checkpoint's trailing MTP
@@ -53,7 +54,7 @@ public partial class SpeculativeDecodingTests
     [InlineData("tiny-random-qwen3-next-moe", false)]
     [InlineData("tiny-random-qwen3-next-moe", true)]
     public async Task NextnHead_GreedyOutput_Matches_NonSpeculativeDecoding(string model, bool vulkan)
-        => await Matches_NonSpeculativeDecoding(Path.Combine(Path.GetDirectoryName(ModelPath)!, model), vulkan, "mtp", vulkan, SamplingParams.GreedyDefault,
+        => await Matches_NonSpeculativeDecoding(Path.Combine(Path.GetDirectoryName(ModelPath)!, model), vulkan, "mtp", vulkan, SamplingOptions.Greedy,
             m => Assert.Equal(1, m.Definition.Properties[WellKnown.DraftLayers]));
 
     /// <summary>
@@ -64,7 +65,7 @@ public partial class SpeculativeDecodingTests
     [InlineData("mtp")]
     [InlineData("ngram")]
     public async Task SeededSampling_OnDevice_Matches_NonSpeculativeDecoding(string speculator)
-        => await Matches_NonSpeculativeDecoding(ModelPath, true, speculator, true, new SamplingParams { Temperature = 0.5f, TopK = 4, Seed = 5 });
+        => await Matches_NonSpeculativeDecoding(ModelPath, true, speculator, true, new SamplingOptions { Temperature = 0.5f, TopK = 4, Seed = 5 });
 
     /// <summary>
     /// An EAGLE-3 drafter (a separate checkpoint, loaded as the <see cref="AuxiliaryRoles.Draft"/> source of a tiny Llama target; its own
@@ -80,7 +81,7 @@ public partial class SpeculativeDecodingTests
     {
         var (target, drafter) = Eagle3Paths(gguf);
         Assert.SkipUnless(Path.Exists(drafter), $"{drafter} not present");
-        await Matches_NonSpeculativeDecoding(target, vulkan, "mtp", vulkan, SamplingParams.GreedyDefault,
+        await Matches_NonSpeculativeDecoding(target, vulkan, "mtp", vulkan, SamplingOptions.Greedy,
             m => Assert.Equal(Eagle3DraftHead.TapsOutput, m.Definition.Properties[WellKnown.DraftHiddenSource]), new Dictionary<string, string> { [AuxiliaryRoles.Draft] = drafter });
     }
 
@@ -105,14 +106,15 @@ public partial class SpeculativeDecodingTests
             Pending: e.GetProperty("pending").GetInt32(),
             Drafts: e.GetProperty("drafts").EnumerateArray().Select(t => t.GetInt32()).ToArray())).ToList();
         using var device = OpenDevice(vulkan);
-        using var model = LlmModel.Load(TestHost.Loader, target, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = target,
             Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 64, DeviceSampling = vulkan,
             Auxiliary = { [AuxiliaryRoles.Draft] = drafter },
-        });
+        }));
         var decoder = model.CreateBatchDecoder(Slots, maxLogitsRows: Slots * (Drafts + 1), draftTokens: Drafts);
         var recorder = new RecordingSpeculator(model.CreateMtpSpeculator(Slots, Drafts));
-        var outputs = await Generate(model, decoder, recorder, [.. cases.Select(c => c.Prompt)], SamplingParams.GreedyDefault, TestContext.Current.CancellationToken);
+        var outputs = await Generate(model, decoder, recorder, [.. cases.Select(c => c.Prompt)], SamplingOptions.Greedy, TestContext.Current.CancellationToken);
         for (int i = 0; i < cases.Count; i++)
         {
             var (prompt, pending, drafts) = cases[i];
@@ -131,18 +133,19 @@ public partial class SpeculativeDecodingTests
             : (Path.Combine(models, "hf", "tiny-random-llama-eagle3-target"), Path.Combine(models, "hf", "tiny-random-eagle3"));
     }
 
-    private static async Task Matches_NonSpeculativeDecoding(string modelPath, bool vulkan, string speculator, bool deviceSampling, SamplingParams sampling,
+    private static async Task Matches_NonSpeculativeDecoding(string modelPath, bool vulkan, string speculator, bool deviceSampling, SamplingOptions sampling,
         Action<LlmModel>? check = null, IReadOnlyDictionary<string, string>? auxiliary = null, bool cpuFallback = false, int slots = Slots)
     {
         Assert.SkipUnless(Path.Exists(modelPath), $"{modelPath} not present");
         using var device = OpenDevice(vulkan);
         using var fallback = cpuFallback && vulkan ? OpenDevice(false) : null;
-        using var model = LlmModel.Load(TestHost.Loader, modelPath, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = modelPath,
             Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 64, DeviceSampling = deviceSampling,
             Auxiliary = new Dictionary<string, string>(auxiliary ?? new Dictionary<string, string>()),
             Fallback = fallback is null ? null : new DeviceSlot { Device = fallback },
-        });
+        }));
         Assert.True(model.HasDraftHead);
         check?.Invoke(model);
         var rng = new Random(11);
@@ -158,7 +161,7 @@ public partial class SpeculativeDecodingTests
         var plain = slots > 1 ? model.CreateBatchDecoder(slots) : model.CreateBatchDecoder(slots, null, null, null, null, 0, null, false, singleSlotSession: false);
         // On a GPU greedy runs also report each step's runner-up: verification passes of several rows round differently from single rows, so a
         // near tie of a random model may flip there (#879). CPU runs stay exact.
-        bool tolerateTies = vulkan && (sampling.Greedy || sampling.Temperature == 0f);
+        bool tolerateTies = vulkan && (sampling.IsGreedy);
         var (expected, _, alternatives) = await GenerateWithMetrics(model, plain, null, prompts, sampling, ct, topLogprobs: tolerateTies ? 2 : 0);
         var decoder = model.CreateBatchDecoder(slots, maxLogitsRows: slots * (Drafts + 1), draftTokens: Drafts);
         ISpeculator spec = speculator == "mtp" ? model.CreateMtpSpeculator(slots, Drafts) : new NgramSpeculator(Drafts, minNgram: 1);
@@ -167,7 +170,7 @@ public partial class SpeculativeDecodingTests
         {
             int diverged = Enumerable.Range(0, Math.Min(expected[i].Length, actual[i].Length)).FirstOrDefault(k => expected[i][k] != actual[i][k], -1);
             if (tolerateTies && diverged >= 0 && alternatives[i][diverged] is [var top, var second] && top.Logprob - second.Logprob < GpuNearTie
-                && actual[i][diverged] == second.TokenId)
+                && actual[i][diverged] == second.Id)
             {
                 // A near tie the speculative run resolved the other way: equal up to it, the rest continues another text.
                 TestContext.Current.SendDiagnosticMessage($"sequence {i}: near tie at step {diverged} ({top.Logprob - second.Logprob:G3}), compared up to it");
@@ -194,10 +197,11 @@ public partial class SpeculativeDecodingTests
         Assert.SkipUnless(Directory.Exists(ModelPath), $"{ModelPath} not present");
         using var device = OpenDevice(vulkan: true);
         Assert.True(device.SharesWeights);
-        using var model = LlmModel.Load(TestHost.Loader, ModelPath, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = ModelPath,
             Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 64, DeviceSampling = false,
-        });
+        }));
         static HashSet<IWeightSource> Sources(ComputeGraph g)
             => g.Nodes.SelectMany(n => n.Inputs).Where(v => v.Weight is not null).Select(v => v.Weight!.Source).ToHashSet<IWeightSource>(ReferenceEqualityComparer.Instance);
         var decodeSources = Sources(model.Definition.Graph(WellKnown.DecodeGraph));
@@ -226,7 +230,7 @@ public partial class SpeculativeDecodingTests
     {
         Assert.SkipUnless(Directory.Exists(ModelPath), $"{ModelPath} not present");
         using var device = OpenDevice(vulkan: false);
-        using var model = LlmModel.Load(TestHost.Loader, ModelPath, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 64 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = ModelPath, Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 64 }));
         var plain = model.EstimateFootprint(Slots, 512, maxLogitsRows: Slots * (Drafts + 1));
         var spec = model.EstimateFootprint(Slots, 512, draftTokens: Drafts);
         var withHead = model.EstimateFootprint(Slots, 512, draftTokens: Drafts, draftHead: true);
@@ -246,12 +250,12 @@ public partial class SpeculativeDecodingTests
         Assert.True(withHead.StateBytes > spec.StateBytes, "the head's KV cache is counted");
     }
 
-    private static async Task<int[][]> Generate(LlmModel model, IBatchDecoder decoder, ISpeculator? spec, int[][] prompts, SamplingParams sampling, CancellationToken ct)
+    private static async Task<int[][]> Generate(LlmModel model, IBatchDecoder decoder, ISpeculator? spec, int[][] prompts, SamplingOptions sampling, CancellationToken ct)
         => (await GenerateWithMetrics(model, decoder, spec, prompts, sampling, ct)).Tokens;
 
     /// <summary>Generates 40 tokens per prompt; with <paramref name="topLogprobs"/> also each step's top alternatives (best first).</summary>
     private static async Task<(int[][] Tokens, EngineMetricsSnapshot Metrics, TokenAlternative[][][] Alternatives)> GenerateWithMetrics(LlmModel model, IBatchDecoder decoder,
-        ISpeculator? spec, int[][] prompts, SamplingParams sampling, CancellationToken ct, int topLogprobs = 0)
+        ISpeculator? spec, int[][] prompts, SamplingOptions sampling, CancellationToken ct, int topLogprobs = 0)
     {
         using var engine = new InferenceEngine(decoder, model.Tokenizer, new EngineOptions { Speculator = spec });
         Assert.Equal(spec is not null, engine.Speculates);
@@ -262,10 +266,10 @@ public partial class SpeculativeDecodingTests
         var results = await Task.WhenAll(handles.Select(h => h.CompleteAsync(ct)));
         foreach (var r in results)
         {
-            Assert.Null(r.Error);
+            Assert.Null(r.Failure);
         }
 
-        return ([.. results.Select(r => r.Logprobs.Select(l => l.TokenId).ToArray())], engine.GetMetrics(),
+        return ([.. results.Select(r => r.Logprobs.Select(l => l.Id).ToArray())], engine.GetMetrics(),
             [.. results.Select(r => r.Logprobs.Select(l => l.TopAlternatives.OrderByDescending(a => a.Logprob).ToArray()).ToArray())]);
     }
 

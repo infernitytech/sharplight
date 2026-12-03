@@ -12,7 +12,8 @@ public sealed class Bindings(IReadOnlyDictionary<string, long> symbols)
 
     /// <summary>
     /// The bound value of <paramref name="symbol"/>; an expression (<c>12*N</c>) is evaluated from the bindings of its symbols. An unbound
-    /// <see cref="Models.WellKnown.RowInvariantStepSymbol"/> is 1 (the row-invariant form, as before #794).
+    /// <see cref="Models.WellKnown.RowInvariantStepSymbol"/> is 1 (the row-invariant form, as before #794), an unbound
+    /// <see cref="Models.WellKnown.EmptyRunsStepSymbol"/> 1 (the runs table may hold empty runs).
     /// </summary>
     /// <exception cref="KeyNotFoundException">The symbol is not bound.</exception>
     public long this[string symbol]
@@ -25,7 +26,7 @@ public sealed class Bindings(IReadOnlyDictionary<string, long> symbols)
             }
 
             long v = SymbolicExpression.TryEvaluate(symbol, symbols, out var value) ? value
-                : symbol == Models.WellKnown.RowInvariantStepSymbol ? 1
+                : symbol is Models.WellKnown.RowInvariantStepSymbol or Models.WellKnown.EmptyRunsStepSymbol ? 1
                 : throw new KeyNotFoundException($"Symbol '{symbol}' not bound.");
             _evaluated[symbol] = v;
             return v;

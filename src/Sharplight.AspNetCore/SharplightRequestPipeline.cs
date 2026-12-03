@@ -15,8 +15,8 @@ internal sealed class SharplightRequestPipeline(IServiceProvider services, Sharp
 {
     private readonly SharplightServerOptions? _server = services.GetService<SharplightServerContext>()?.Options;
     private readonly SharplightServerMetrics? _metrics = services.GetService<SharplightServerMetrics>();
-    private readonly IReadOnlyList<ISharplightUsageObserver> _observers =
-        [.. services.GetServices<ISharplightUsageObserver>(), .. endpoint.UsageObserver is { } observer ? new[] { observer } : []];
+    private readonly IReadOnlyList<IUsageObserver> _observers =
+        [.. services.GetServices<IUsageObserver>(), .. endpoint.UsageObserver is { } observer ? new[] { observer } : []];
 
     private IApiKeyValidator Validator => endpoint.KeyValidator ?? services.GetService<IApiKeyValidator>() ?? new StaticApiKeyValidator(_server?.ApiKeys ?? []);
 

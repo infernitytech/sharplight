@@ -2,6 +2,7 @@ using System.Text.Json;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Models;
+using Sharplight.Tasks;
 
 namespace Sharplight.Vision.Tests;
 
@@ -34,10 +35,11 @@ public class BidirectionalImageRowsTests
         Assert.SkipUnless(File.Exists(refPath) && File.Exists(gguf) && File.Exists(mmproj), $"{name}: reference_image.json, GGUF or mmproj not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = gguf,
             Devices = [slot!], ContextLength = 256, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj }, ImageTokens = new ImageTokenLimits(null, 128),
-        });
+        }));
         Assert.Equal(attention, VisionParameters.Of(model.Definition)!.ImageAttention);
 
         using var doc = JsonDocument.Parse(File.ReadAllBytes(refPath));

@@ -4,6 +4,7 @@ using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Metal;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Families.Tests;
@@ -122,23 +123,23 @@ public class WindowKvParityTests
 
     private static LlmModel Load(string path, IComputeDevice device, bool window)
     {
-        var options = new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 16 };
+        var options = new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 16 };
         if (!window)
         {
             options.DisabledFeatures.Add(DeviceFeatures.WindowKv);
         }
 
-        return LlmModel.Load(TestHost.Loader, path, options);
+        return new LlmModel(TaskModel.Load(TestHost.Loader, options));
     }
 
     private static async Task<(int[] Tokens, int Cached)> Generate(InferenceEngine engine, int[] prompt, CancellationToken ct)
     {
         var r = await engine.Submit(new GenerationRequest
         {
-            PromptTokens = prompt, MaxTokens = 40, StopAtEog = false, Logprobs = true, Sampling = SamplingParams.GreedyDefault,
+            PromptTokens = prompt, MaxTokens = 40, StopAtEog = false, Logprobs = true, Sampling = SamplingOptions.Greedy,
         }, ct).CompleteAsync(ct);
-        Assert.Null(r.Error);
-        return ([.. r.Logprobs.Select(l => l.TokenId)], r.Usage.CachedTokens);
+        Assert.Null(r.Failure);
+        return ([.. r.Logprobs.Select(l => l.Id)], r.Usage.CachedTokens);
     }
 
     /// <summary>

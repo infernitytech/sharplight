@@ -35,7 +35,7 @@ internal sealed class OuteTtsSynthesizer : ISpeechSynthesizer
     public OuteTtsSynthesizer(TaskModel model)
     {
         _model = model;
-        _llm = LlmModel.FromTaskModel(model);
+        _llm = new LlmModel(model, leaveOpen: true);
         var codec = model.Description.Component(OuteTtsAdapter.CodecRole);
         SampleRate = codec.ConfigValue("sampleRate", 24000);
         _nFft = codec.ConfigValue("nFft", 1280);
@@ -82,7 +82,7 @@ internal sealed class OuteTtsSynthesizer : ISpeechSynthesizer
     {
         var codes = await GenerateCodesAsync(options.NormalizedText(text, byDefault: false), options, cancellationToken).ConfigureAwait(false);
         var audio = await BackgroundCompute.RunAsync(_gate, () => Decode(codes, cancellationToken), cancellationToken).ConfigureAwait(false);
-        return new SpeechSynthesisResult(audio, options?.Voice);
+        return new SpeechSynthesisResult(audio, options?.Voice?.Name);
     }
 
     /// <inheritdoc/>
@@ -178,14 +178,15 @@ internal sealed class OuteTtsSynthesizer : ISpeechSynthesizer
             yield break;
         }
 
-        string prompt = OuteTtsPrompt.Build(words, options?.Voice is { } voice ? LoadVoice(voice) : null);
-        var sampling = options.SamplingOr(new SamplingOptions { Temperature = 0.4f, TopK = 40, TopP = 0.9f, RepetitionPenalty = 1.1f });
+        string prompt = OuteTtsPrompt.Build(words, options?.Voice?.Name is { } voice ? LoadVoice(voice) : null);
+        var sampling = options.SamplingOr(new SamplingOptions { Temperature = 0.4f, TopK = 40, TopP = 0.9f, RepetitionPenalty = 1.1f, RepetitionWindow = 64 });
         _session ??= await Task.Run(() => _llm.CreateSession(), cancellationToken).ConfigureAwait(false);
         _session.Reset();
         var generator = new Generator(_session, _llm.Tokenizer);
         int promptTokens = _llm.Tokenizer.Encode(prompt, addSpecial: true, parseSpecial: true).Length;
         int budget = Math.Max(1, Math.Min(_session.ContextLength - promptTokens, OuteTtsAdapter.MaxCodecFrames + (words.Count * 8)));
-        var generation = new TextGenerationOptions { MaxNewTokens = budget, Sampling = sampling, StopAtEog = true };
+        // The audio codes (<|123|>) and their markers are control tokens; the parser reads their text.
+        var generation = new TextGenerationOptions { MaxTokens = budget, Sampling = sampling, StopAtEog = true, SkipSpecialTokens = false };
         using var tokens = generator.Generate(prompt, generation).GetEnumerator();
         var word = new List<int>();
         while (await Task.Run(tokens.MoveNext, cancellationToken).ConfigureAwait(false))

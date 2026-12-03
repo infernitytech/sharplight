@@ -289,6 +289,6 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   (`~/venvs/diffusers`; `make-tiny` writes `tiny-random-qwen2_5-omni-speech`), artifacts `models/tiny-random-qwen2_5-omni-speech-issue-870.tar.gz` / `refs/qwen25-omni-3b-token2wav-refs-issue-870.tar.gz`.
   openbmb's remote code pieces run without loading the model (`tests/Sharplight.Families.Tests/tools/minicpmo_audio_remote_check.py` execs the classes).
 
-- Sizing from a file's start (#641): `GgufImporter.OpenHeader` (truncated file or bytes) / `LlmModel.LoadHeader` / `IModelHostManager.PlanFit(HostedModelOptions)`
+- Sizing from a file's start (#641): `GgufImporter.OpenHeader` (truncated file or bytes) / `ModelLoader.OpenHeader` + `TaskModel.Load(loader, sources, options)` / `IModelHostManager.PlanFit(HostedModelOptions)`
   build the graphs without tensor data; a GGUF mapping or adapter that reads tensor data while importing / building (not lazily) breaks it
   (`GgufHeaderOnlyDataException`). The footprint must equal the complete file's (`HeaderPlanFitTests`).

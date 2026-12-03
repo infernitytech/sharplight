@@ -270,8 +270,8 @@ internal sealed class PatchQuantileForecasterClient : ITimeSeriesForecaster
     {
         _compiled = _batched
             ? _model.CompileComponent(ModelComponentRoles.Encoder, TimeSeriesGraphs.ForecastGraph,
-                new Dictionary<string, long> { [TimeSeriesGraphs.SeriesSymbol] = series }, cancellationToken)
-            : _model.CompileComponent(ModelComponentRoles.Encoder, TimeSeriesGraphs.ForecastGraph, null, cancellationToken);
+                new Dictionary<string, long> { [TimeSeriesGraphs.SeriesSymbol] = series }, cancellationToken: cancellationToken)
+            : _model.CompileComponent(ModelComponentRoles.Encoder, TimeSeriesGraphs.ForecastGraph, null, cancellationToken: cancellationToken);
         _patchesInput = _compiled.Graph.Inputs.First(v => v.Input!.Name == TimeSeriesGraphs.PatchesInput);
         _maskInput = _compiled.Graph.Inputs.First(v => v.Input!.Name == TimeSeriesGraphs.MaskInput);
         _seriesBound = series;

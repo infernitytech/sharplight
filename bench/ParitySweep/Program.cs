@@ -14,6 +14,7 @@ using Sharplight.Cuda;
 using Sharplight.Llm;
 using Sharplight.Runtime;
 using Sharplight.Samples;
+using Sharplight.Tasks;
 using Sharplight.Templating;
 
 args = BenchToggles.Take(args);
@@ -96,13 +97,14 @@ if (convert is not null)
     sw.Restart();
 }
 
-using var model = LlmModel.Load(runtime.Loader, modelPath, new LlmLoadOptions
+using var model = new LlmModel(TaskModel.Load(runtime.Loader, new LlmLoadOptions
 {
+    ModelPath = modelPath,
     Auxiliary = draft is null ? new Dictionary<string, string>(StringComparer.Ordinal) : new Dictionary<string, string>(StringComparer.Ordinal) { [Sharplight.Vision.AuxiliaryRoles.Draft] = draft },
     Devices = slots,
     Fallback = fallback,
     ContextLength = 2048,
-});
+}));
 result["load_ms"] = sw.ElapsedMilliseconds;
 var tok = model.Tokenizer;
 
@@ -179,7 +181,7 @@ if (!noGen)
     var greedy = new JsonArray();
     using var session = model.CreateSession();
     var generator = new Generator(session, tok, null);
-    var options = new TextGenerationOptions { MaxNewTokens = gen, Sampling = SamplingOptions.Greedy, StopAtEog = false };
+    var options = new TextGenerationOptions { MaxTokens = gen, Sampling = SamplingOptions.Greedy, StopAtEog = false };
     var prompts = new List<(string Name, int[] Ids)>();
     foreach (var node in spec["prompts"]?.AsArray() ?? [])
     {
@@ -233,7 +235,7 @@ if (!noGen)
                     PromptTokens = ids,
                     MaxTokens = gen,
                     StopAtEog = false,
-                    Sampling = Sharplight.Llm.Serving.SamplingParams.GreedyDefault,
+                    Sampling = Sharplight.Llm.SamplingOptions.Greedy,
                 };
                 var text = new System.Text.StringBuilder();
                 foreach (var chunk in engine.Submit(request).ReadAllAsync().ToBlockingEnumerable())

@@ -16,14 +16,14 @@ public sealed record CompileOptions
     public IReadOnlySet<string> DisabledFeatures { get; init; } = new HashSet<string>();
 
     /// <summary>
-    /// Allow kernels to compute f32-weight ops at reduced precision (e.g. f16 tensor-core matmuls with
-    /// f32 accumulation). Ops on f16/bf16/quantized weights may always use such paths, since their
-    /// error is below the weights' own precision (f16 / bf16 weights: unless <see cref="MatrixPrecision"/> is <see cref="Runtime.MatrixPrecision.Full"/>).
+    /// Whether kernels may compute f32-weight ops at reduced precision (<see cref="MatrixPrecision"/> is <see cref="Runtime.MatrixPrecision.Reduced"/>):
+    /// e.g. f16 tensor-core matmuls with f32 accumulation. Ops on f16/bf16/quantized weights may always use such paths, since their error is
+    /// below the weights' own precision (f16 / bf16 weights: unless <see cref="MatrixPrecision"/> is <see cref="Runtime.MatrixPrecision.Full"/>).
     /// </summary>
-    public bool AllowReducedPrecision { get; init; }
+    internal bool AllowReducedPrecision => MatrixPrecision == MatrixPrecision.Reduced;
 
     /// <summary>
-    /// The format of the activations entering the products of the kernels that <see cref="AllowReducedPrecision"/> lets compute in 16
+    /// The format of the activations entering the products of the kernels that <see cref="Runtime.MatrixPrecision.Reduced"/> lets compute in 16
     /// bits (default: <see cref="ActivationPrecision.Half"/>). <see cref="ActivationPrecision.BFloat16"/> is for graphs whose activations
     /// exceed f16's range (measured with <see cref="ActivationRangeProbe"/>). Without reduced precision it has no effect.
     /// </summary>
@@ -34,39 +34,39 @@ public sealed record CompileOptions
     /// activations and of the weights is scaled by a power of two, each value becomes an f16 hi part plus an f16 lo part, and
     /// each product is hi·hi + hi·lo + lo·hi, summed in f32. The scaling keeps both parts in f16's normal range, so the pair
     /// holds 22-23 significant bits of every value, and the error against an f64 reference is at or below that of the f32
-    /// SIMT GEMM. Set to false to keep f32 matmuls on the SIMT GEMM. Ignored where <see cref="AllowReducedPrecision"/>
-    /// already permits plain f16 products, and on devices without f16 matrix products (<see cref="DeviceFeatures.MatrixF16"/>).
+    /// SIMT GEMM. Set to false to keep f32 matmuls on the SIMT GEMM. A kernel choice inside <see cref="Runtime.MatrixPrecision.Strict"/> (and
+    /// <see cref="Runtime.MatrixPrecision.Full"/>): ignored at <see cref="Runtime.MatrixPrecision.Fast"/> and <see cref="Runtime.MatrixPrecision.Reduced"/>,
+    /// which use one f16 product, and on devices without f16 matrix products (<see cref="DeviceFeatures.MatrixF16"/>). Not a load option.
     /// </summary>
     public bool SplitHalfMatMul { get; init; } = true;
 
     /// <summary>
-    /// Precision of the products in f32-weight matmuls, convolutions and attention (default: <see cref="MatrixPrecision.Strict"/>,
-    /// or the value of the environment variable <c>SHARPLIGHT_MATRIX_PRECISION</c> = <c>strict</c> | <c>fast</c> | <c>full</c>, see
-    /// <see cref="MatrixPrecisionFromEnvironment"/>). <see cref="MatrixPrecision.Fast"/> is an opt-in that trades accuracy for
-    /// speed like TF32; <see cref="MatrixPrecision.Full"/> keeps f32-accurate activations for f16 / bf16 weights too.
-    /// <see cref="AllowReducedPrecision"/>, where set, takes precedence for the kernels it covers.
+    /// Precision of the products in f32-weight matmuls, convolutions and attention (default: <see cref="MatrixPrecision.Strict"/>).
+    /// <see cref="MatrixPrecision.Fast"/> is an opt-in that trades accuracy for speed like TF32, <see cref="MatrixPrecision.Reduced"/> one that
+    /// trades more (plain f16 products); <see cref="MatrixPrecision.Full"/> keeps f32-accurate activations for f16 / bf16 weights too.
+    /// <see cref="CompiledModel.Compile"/> applies the feature toggle <c>SHARPLIGHT_MATRIX_PRECISION</c> = <c>strict</c> | <c>fast</c> |
+    /// <c>full</c> | <c>reduced</c> over it (a process-wide override for measurements).
     /// </summary>
-    public MatrixPrecision MatrixPrecision { get; init; } = MatrixPrecisionFromEnvironment();
+    public MatrixPrecision MatrixPrecision { get; init; }
 
     /// <summary>
-    /// The matrix precision selected by the feature toggle <c>SHARPLIGHT_MATRIX_PRECISION</c> (<c>fast</c>, <c>full</c> or
-    /// <c>strict</c>, case-insensitive); <see cref="MatrixPrecision.Strict"/> when it is unset or holds another value.
+    /// Receives the compilation's timing and memory lines (placement retries, device memory after compiling, weight warm-up), or null (default)
+    /// for none unless the feature toggle <c>SHARPLIGHT_LOAD_TIMING=1</c> sends them to standard error. Loads set it from
+    /// <see cref="Tasks.TaskLoadOptions.LoadTiming"/>.
     /// </summary>
-    public static MatrixPrecision MatrixPrecisionFromEnvironment() => MatrixPrecisionOverride() ?? MatrixPrecision.Strict;
+    public Action<string>? TimingLog { get; init; }
 
     /// <summary>
-    /// The matrix precision forced for the process by the feature toggle <c>SHARPLIGHT_MATRIX_PRECISION</c> (<c>fast</c>, <c>full</c> or
-    /// <c>strict</c>, case-insensitive), or null when it is unset or holds another value. Loads (<see cref="Tasks.TaskLoadOptions.MatrixPrecision"/>)
-    /// take it as a measurement override of their setting.
+    /// Whether memory-mapped weights are read ahead of their upload on background threads, where the host has the memory (default true; the
+    /// feature toggle <c>SHARPLIGHT_WEIGHT_WARMUP=0|1</c> overrides it). Loads set it from <see cref="Tasks.TaskLoadOptions.WeightWarmup"/>.
     /// </summary>
-    public static MatrixPrecision? MatrixPrecisionOverride()
-        => FeatureToggles.Read("SHARPLIGHT_MATRIX_PRECISION")?.ToLowerInvariant() switch
-        {
-            "fast" => MatrixPrecision.Fast,
-            "full" => MatrixPrecision.Full,
-            "strict" => MatrixPrecision.Strict,
-            _ => null,
-        };
+    public bool WeightWarmup { get; init; } = true;
+
+    /// <summary>Where the compilation writes its timing lines: <see cref="TimingLog"/>, or standard error when <c>SHARPLIGHT_LOAD_TIMING</c> is on.</summary>
+    internal Action<string>? EffectiveTimingLog => TimingLog ?? (ProcessOverrides.LoadTiming == true ? Console.Error.WriteLine : null);
+
+    /// <summary>Whether the compilation warms up mapped weights: <see cref="WeightWarmup"/> unless <c>SHARPLIGHT_WEIGHT_WARMUP</c> overrides it.</summary>
+    internal bool EffectiveWeightWarmup => ProcessOverrides.WeightWarmup ?? WeightWarmup;
 
     /// <summary>
     /// Whether the compiled model times every segment's runs (host time per run; device, submit and wait times where the provider reports them)
@@ -96,7 +96,8 @@ public sealed record CompileOptions
     /// faster for single rows there. On Metal the choice covers the K-quant and block formats too (#816): their single rows on the int-dot
     /// matvec would keep row-invariant verification rows on it, which Apple's compiler makes 10-30x slower from 4 columns (Llama-3.1-8B
     /// Q4_K_M, 8 verification rows: 278 ms against 79 ms on the f32 matvec), while the f32 matvec costs single rows 1.5-2.4 %.
-    /// The 8-bit activations move logits by about 0.1-0.2, so the two forms give different greedy output.
+    /// The 8-bit activations move logits by about 0.1-0.2, so the two forms give different greedy output. Independent of
+    /// <see cref="MatrixPrecision"/>, which decides f32-weight and weight-only-format products.
     /// </summary>
     public bool? ExactSingleRowActivations { get; init; }
 
@@ -198,13 +199,14 @@ public sealed record CompileOptions
         _ when SymbolBounds.TryGetValue(symbol, out var v) => v,
         Models.WellKnown.LookaheadSymbol => MaxTokens,
         Models.WellKnown.RowInvariantStepSymbol => 1,
+        Models.WellKnown.EmptyRunsStepSymbol => 1,
         _ when !Tensors.SymbolicExpression.IsSymbolName(symbol) => Tensors.SymbolicExpression.Parse(symbol).UpperBound(Bound),
         _ => throw new InvalidOperationException($"No bound for symbol '{symbol}'."),
     };
 
     /// <summary>Whether <see cref="Bound"/> knows a bound for the symbol or for every symbol of the expression.</summary>
     public bool HasBound(string symbol) => symbol is Models.WellKnown.TokenSymbol or Models.WellKnown.ContextSymbol or Models.WellKnown.LookaheadSymbol
-                                                 or Models.WellKnown.RowInvariantStepSymbol || SymbolBounds.ContainsKey(symbol)
+                                                 or Models.WellKnown.RowInvariantStepSymbol or Models.WellKnown.EmptyRunsStepSymbol || SymbolBounds.ContainsKey(symbol)
         || (!Tensors.SymbolicExpression.IsSymbolName(symbol) && Tensors.SymbolicExpression.Parse(symbol).Atoms().All(HasBound));
 
     /// <summary>A copy with additional symbol bounds (existing bounds of the same symbols are replaced).</summary>

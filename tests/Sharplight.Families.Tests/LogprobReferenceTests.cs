@@ -3,6 +3,7 @@ using Sharplight.Cuda;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Families.Tests;
@@ -25,8 +26,9 @@ public class LogprobReferenceTests
     /// <param name="Expected">Reference log-probabilities of next-token candidates.</param>
     /// <param name="Tolerance">Largest allowed difference.</param>
     /// <param name="CudaDisabled">Device features turned off on CUDA (paths that quantize activations, which the reference does not).</param>
+    /// <param name="CpuDisabled">Device features turned off on the CPU (its 8-bit activations, <see cref="Int8Activations"/>).</param>
     public sealed record Case(string Name, string Path, string Prompt, (int Id, double LogProb)[] Expected, double Tolerance = DefaultTolerance,
-        string[]? CudaDisabled = null);
+        string[]? CudaDisabled = null, string[]? CpuDisabled = null);
 
     // The Super-VL release declares W8A8 FP8 (static per-tensor input scales) for its Mamba, attention and LM-head projections, so CUDA's FP8
     // GEMMs quantize their activations to E4M3 as the format allows. This 8-layer cut is that sensitive to FP8 activation rounding (likely a near
@@ -40,6 +42,12 @@ public class LogprobReferenceTests
     // Inkling-2-Mini's parameter groups declare NVFP4 activations for its NVFP4 experts and MXFP8 ones for its MXFP8 experts; transformers'
     // reference dequantizes the weights only, so its case compares the products without FP4 or FP8 activations.
     private static readonly string[] Fp4AndFp8Activations = [DeviceFeatures.BlockScaledFp4, .. Fp8Activations];
+
+    // The CPU's integer dot products quantize activations to 8 bits per block (DeviceFeatures.IntDot, on every tier with packed int8 dots).
+    // The Inkling-2-Small GGUF cut is that sensitive to this rounding that each tier lands somewhere else, 0.09-0.22 off on token 220 /
+    // 149878 (#1079: avxvnni 0.09, avx512vnni 0.15, avx512 0.17, avx2 0.22 on main 769c66f; 0.08 and 0.21 at #85) and moving whenever the
+    // int-dot kernels' summation changes, while f32 activations are within 0.002 on every tier. Its case compares the products without them.
+    private static readonly string[] Int8Activations = [DeviceFeatures.IntDot];
 
     private static readonly (int Id, double LogProb)[] Inkling2Small =
         [(152717, -0.938), (220, -1.854), (149876, -2.778), (149935, -3.622), (149878, -3.622)];
@@ -136,11 +144,12 @@ public class LogprobReferenceTests
         // --select-layers 0-5,42-47 --experts 16, revision 42593c6). Reference: transformers 5.24.1 in float32 on exactly the file's weights
         // (tools/inkling2-gguf-to-hf.py writes them dequantized as a checkpoint). The file's quantization moves the top log-probabilities
         // 0.2 off the safetensors case; llama.cpp HEAD a07831a (on a copy with its key names, tools/inkling2-gguf-rekey.py; CPU, f32 KV cache)
-        // gives (152717, -1.064), (220, -1.970): its 8-bit activations move token 220 another 0.3.
+        // gives (152717, -1.064), (220, -1.970): its 8-bit activations move token 220 another 0.3. Ours: within 0.003 on Vulkan, 0.015 on CUDA
+        // (without its native FP4 / FP8 paths) and 0.002 on the CPU without its 8-bit activations (Int8Activations).
         new("inkling-2-small Q8_0 GGUF 12 layers 16 experts 'The capital of France is Paris. The capital of Germany is'",
             "gguf/Inkling-2-Small-GGUF/Inkling-2-Small-Q8_0-L12-E16.gguf", "The capital of France is Paris. The capital of Germany is",
-            [(152717, -1.124), (220, -1.645), (149876, -2.698), (149935, -3.569), (149878, -3.573)], Tolerance: 0.1,
-            CudaDisabled: Fp4AndFp8Activations),
+            [(152717, -1.124), (220, -1.645), (149876, -2.698), (149935, -3.569), (149878, -3.573)], Tolerance: 0.03,
+            CudaDisabled: Fp4AndFp8Activations, CpuDisabled: Int8Activations),
     ];
 
     public static IEnumerable<TheoryDataRow<string>> CaseNames() => Cases.Select(c => new TheoryDataRow<string>(c.Name));
@@ -169,21 +178,34 @@ public class LogprobReferenceTests
         var slot = new DeviceSlot { Device = provider.OpenDevice(info) };
         // The test owns the device (models do not): disposed after the model, so no device outlives the test.
         using var device = slot.Device;
-        using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = path,
             Devices = [slot], ContextLength = 256, MaxBatchTokens = 64,
-            DisabledFeatures = kind == Device.Cuda && c.CudaDisabled is { } disabled ? new HashSet<string>(disabled) : new HashSet<string>(),
-        });
+            DisabledFeatures = new HashSet<string>((kind switch
+            {
+                Device.Cuda => c.CudaDisabled,
+                Device.Cpu => c.CpuDisabled,
+                _ => null,
+            }) ?? []),
+        }));
         using var session = model.CreateSession(WellKnown.DecodeGraph);
         var logits = session.Process(model.Tokenizer.Encode(c.Prompt, addSpecial: true, parseSpecial: false));
         double max = logits.Max();
         double logSum = Math.Log(logits.Sum(l => Math.Exp(l - max)));
+        // Every token is printed and checked before the assertion, so a failure reports all of them, not only the first one off.
+        var off = new List<string>();
         foreach (var (id, expected) in c.Expected)
         {
             double actual = logits[id] - max - logSum;
-            TestContext.Current.TestOutputHelper?.WriteLine($"{c.Name}: token {id} log-probability {actual:F3}, reference {expected:F3}");
-            Assert.True(Math.Abs(actual - expected) < c.Tolerance, $"{c.Name}: token {id} log-probability {actual:F3}, reference {expected:F3}");
+            string line = $"token {id} log-probability {actual:F3}, reference {expected:F3}";
+            TestContext.Current.TestOutputHelper?.WriteLine($"{c.Name}: {line}");
+            if (!(Math.Abs(actual - expected) < c.Tolerance))
+            {
+                off.Add(line);
+            }
         }
+        Assert.True(off.Count == 0, $"{c.Name} (tolerance {c.Tolerance}): {string.Join("; ", off)}");
     }
 
     [Theory, MemberData(nameof(CaseNames))]

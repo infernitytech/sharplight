@@ -7,7 +7,7 @@ namespace Sharplight.Package;
 
 /// <summary>
 /// Rebuilds the graphs of an existing package with this engine's architecture adapters from the package's stored weights and canonical
-/// metadata (<see cref="ArchitectureCatalog.Rebuild"/>), and writes the result, in place or as a new package: graph corrections of a newer
+/// metadata (the registered architecture adapters), and writes the result, in place or as a new package: graph corrections of a newer
 /// Sharplight reach a package without its original source file, and the KV cache type or context length can be changed. Weights and
 /// attachments are carried over unchanged; precompiled artifact sets are kept unless <see cref="PackageRebuildOptions.KeepArtifacts"/> is off.
 /// </summary>
@@ -23,7 +23,7 @@ public static class PackageRebuilder
     /// <param name="options">Options, or <see langword="null"/> for the defaults.</param>
     /// <exception cref="FileNotFoundException">The package does not exist.</exception>
     /// <exception cref="InvalidDataException">The file is not a supported package.</exception>
-    /// <exception cref="NotSupportedException">The package cannot be rebuilt (see <see cref="ArchitectureCatalog.Rebuild"/>).</exception>
+    /// <exception cref="NotSupportedException">The package cannot be rebuilt (built from format-specific data packages do not store, such as an ONNX graph, or no adapter builds its architecture).</exception>
     public static PackageRebuildResult Rebuild(ModelLoader loader, string path, string? destinationPath = null, PackageRebuildOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(loader);

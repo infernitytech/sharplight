@@ -1,6 +1,7 @@
 using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Models;
+using Sharplight.Tasks;
 using Sharplight.Templating;
 
 namespace Sharplight.Vision.Tests;
@@ -96,7 +97,7 @@ public class Gemma4UnifiedVisionTests
 
         // Free-running greedy through the Generator.
         var gen = new Generator(session, model.Tokenizer, vision);
-        var ids = gen.Generate(prompt, [image], new TextGenerationOptions { MaxNewTokens = 48, Sampling = SamplingOptions.Greedy }).Select(t => t.Id).ToArray();
+        var ids = gen.Generate(prompt, [image], new TextGenerationOptions { MaxTokens = 48, Sampling = SamplingOptions.Greedy }).Select(t => t.Id).ToArray();
         string text = model.Tokenizer.Decode(ids);
         // The CPU tier decides the near ties (#897): name it, since SHARPLIGHT_CPU_ISA may cap it below the host's.
         string tier = device.Capabilities.TryGetValue("isa", out var isa) ? $", isa {isa}" : "";
@@ -171,9 +172,10 @@ public class Gemma4UnifiedVisionTests
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
         device = slot!.Device.Info;
-        return LlmModel.Load(TestHost.Loader, Gguf, new LlmLoadOptions
+        return new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = Gguf,
             Devices = [slot!], ContextLength = 1024, Auxiliary = { [AuxiliaryRoles.Mmproj] = Mmproj },
-        });
+        }));
     }
 }

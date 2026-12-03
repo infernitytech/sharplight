@@ -125,7 +125,7 @@ internal sealed class ChatterboxVoiceCloning : IDisposable
             windows++;
         }
 
-        var encoder = _voiceEncoder ??= _model.CompileComponent(ChatterboxAdapter.VoiceEncoderRole, null, null, cancellationToken);
+        var encoder = _voiceEncoder ??= _model.CompileComponent(ChatterboxAdapter.VoiceEncoderRole, null, null, cancellationToken: cancellationToken);
         var input = new float[_partialFrames * bins];
         var embeddings = new List<float[]>(windows);
         var output = new float[(int)encoder.Graph.Outputs[ChatterboxVoiceEncoderGraph.EmbeddingOutput].Shape[-1].Fixed];

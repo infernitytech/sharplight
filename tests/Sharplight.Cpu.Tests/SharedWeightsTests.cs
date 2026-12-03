@@ -59,7 +59,7 @@ public class SharedWeightsTests
         var filler = shared.Acquire(device, key, 16, () => new Handle(), _ => { });
         var waiter = shared.Acquire(device, key, 16, () => new Handle(), _ => { });
         filler.Dispose();
-        Assert.Throws<InvalidOperationException>(waiter.WaitFilled);
+        Assert.Throws<InvalidOperationException>(() => waiter.WaitFilled());
         using var fresh = shared.Acquire(device, key, 16, () => new Handle(), _ => { });
         Assert.True(fresh.MustFill);
         waiter.Dispose();
@@ -79,7 +79,7 @@ public class SharedWeightsTests
         using var cts = new CancellationTokenSource();
         cts.Cancel();
         Assert.Throws<OperationCanceledException>(() => waiter.WaitFilled(cts.Token));
-        var blocked = Task.Run(() => Assert.Throws<InvalidOperationException>(waiter.WaitFilled), TestContext.Current.CancellationToken);
+        var blocked = Task.Run(() => Assert.Throws<InvalidOperationException>(() => waiter.WaitFilled()), TestContext.Current.CancellationToken);
         filler.Dispose();   // a cancelled upload: the segment is disposed without Filled()
         Assert.True(blocked.Wait(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken), "the waiter hangs");
     }
@@ -98,7 +98,7 @@ public class SharedWeightsTests
         {
             Devices = [new DeviceSlot { Device = Kit.Device }],
             Compile = new CompileOptions { MaxTokens = 4, ContextLength = 4, SharedWeights = shared },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
 
         Assert.True(Kit.Device.SharesWeights);

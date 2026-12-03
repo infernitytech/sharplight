@@ -39,6 +39,10 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
     private readonly Dictionary<BufferDecl, SharedWeightLease<MetalBuffer>> _leases = [];
     /// <summary>The run of the mapped file each weight used in place belongs to (<see cref="MappedWeightRuns.Plan"/>); the others are copied.</summary>
     private Dictionary<BufferDecl, (nint Start, long Bytes)> _wrapRuns = [];
+    /// <summary>The distinct runs of <see cref="_wrapRuns"/> per mapping (sorted by start), which the mapping's prefault keeps locked (#1052).</summary>
+    private Dictionary<nint, List<(nint Start, long Bytes)>>? _wrapRunsByMapping;
+    /// <summary>The ranges the prefault locked during this segment's allocation, unlocked once the residency set is committed.</summary>
+    private readonly List<(nint Start, long Bytes)> _prefaultLocks = [];
     /// <summary>State buffers another segment of the same graph allocated (and frees).</summary>
     private readonly HashSet<BufferDecl> _borrowedStates = [];
     /// <summary>Inputs copied from an earlier segment's output buffer instead of from <see cref="SetInput"/> (<see cref="TryForwardFrom"/>).</summary>
@@ -121,6 +125,13 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
 
             DeviceMemoryBytes = bytes;
             _resources = [.. _alloc.Values.Select(a => a.Handle).Distinct()];
+            if (_prefaultLocks.Count > 0)
+            {
+                // The wrapped ranges are wired once the set is resident; the prefault's locks only kept them in memory until then (#1052).
+                dev.Residency?.CommitPending();
+                MappedFilePrefault.Unlock(_prefaultLocks);
+            }
+
             var uploadTimer = Stopwatch.StartNew();
             if (_streamedWeights.Count == 0)
             {
@@ -142,6 +153,7 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
         }
         catch
         {
+            MappedFilePrefault.Unlock(_prefaultLocks);
             Dispose();
             throw;
         }
@@ -447,13 +459,42 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
                 mappingFileOffset = fileOffset - (place.Pointer - place.MappingBase);
             }
 
-            if (_dev.TryWrapMapping(place.Pointer, b.Bytes, place.MappingBase, place.MappingLength, run.Start, run.Bytes, path, mappingFileOffset) is { } wrapped)
+            _wrapRunsByMapping ??= WrapRunsByMapping();
+            if (_dev.TryWrapMapping(place.Pointer, b.Bytes, place.MappingBase, place.MappingLength, run.Start, run.Bytes, path, mappingFileOffset,
+                _wrapRunsByMapping.GetValueOrDefault(place.MappingBase), _prefaultLocks) is { } wrapped)
             {
                 return wrapped;
             }
         }
 
         return _dev.Allocate(b.Bytes, $"weight buffer {b.Name}");
+    }
+
+    /// <summary>The distinct runs of <see cref="_wrapRuns"/> grouped by the mapping they are in, each list sorted by start.</summary>
+    private Dictionary<nint, List<(nint Start, long Bytes)>> WrapRunsByMapping()
+    {
+        var byMapping = new Dictionary<nint, List<(nint Start, long Bytes)>>();
+        foreach (var (buffer, run) in _wrapRuns)
+        {
+            if (MappedWeightRuns.InPlace(buffer) is { } place)
+            {
+                if (!byMapping.TryGetValue(place.MappingBase, out var runs))
+                {
+                    byMapping[place.MappingBase] = runs = [];
+                }
+
+                runs.Add(run);
+            }
+        }
+
+        foreach (var runs in byMapping.Values)
+        {
+            var distinct = runs.Distinct().OrderBy(r => r.Start).ToList();
+            runs.Clear();
+            runs.AddRange(distinct);
+        }
+
+        return byMapping;
     }
 
     /// <summary>Device layout of a weight buffer in <see cref="WeightBufferKey"/>: empty for the bytes as stored, else the repack.</summary>

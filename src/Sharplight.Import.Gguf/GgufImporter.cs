@@ -201,7 +201,7 @@ public sealed class GgufImporter : IModelImporter
     public static ModelSource Open(string path) => Import(path, GgufModelFiles.Open(path));
 
     /// <summary>
-    /// Opens a GGUF model of which only the start may be on disk (a partial download), to size it (<c>LlmModel.LoadHeader</c>): the metadata and
+    /// Opens a GGUF model of which only the start may be on disk (a partial download), to size it (<c>ModelLoader.OpenHeader</c>): the metadata and
     /// tensor table of every shard must be there, weights whose data is missing have names, types and shapes and fail when read. A complete file opens as with
     /// <see cref="Open"/>.
     /// </summary>

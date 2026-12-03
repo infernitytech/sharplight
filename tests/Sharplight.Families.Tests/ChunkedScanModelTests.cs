@@ -2,6 +2,7 @@ using Sharplight.Cuda;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Families.Tests;
@@ -40,11 +41,12 @@ public class ChunkedScanModelTests(ITestOutputHelper output)
         Assert.SkipUnless(File.Exists(path) || Directory.Exists(path), $"{path} not present");
         Assert.SkipWhen(large && Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_LARGE") is null, "large model: set SHARPLIGHT_TEST_LARGE=1 to run it");
         using var device = OpenDevice();
-        using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = path,
             Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 256, DeviceSampling = false,
             DisabledFeatures = new HashSet<string> { DeviceFeatures.IntDot },
-        });
+        }));
         using var decoder = model.CreateBatchDecoder(2);
         using var reference = model.CreateBatchDecoder(1);
 

@@ -420,7 +420,7 @@ public sealed class FeedToolTests
     {
         string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models", "gguf", "tiny-random-gemma4-vl-f32.gguf");
         Assert.SkipUnless(File.Exists(path), $"{path} not present");
-        using var model = Sharplight.Llm.LlmModel.Load(TestHost.Loader, path, new Sharplight.Llm.LlmLoadOptions { Devices = [], ContextLength = 1024 });
+        using var model = new Sharplight.Llm.LlmModel(Sharplight.Tasks.TaskModel.Load(TestHost.Loader, new Sharplight.Llm.LlmLoadOptions { ModelPath = path, Devices = [], ContextLength = 1024 }));
         var decode = model.Definition.Graph(WellKnown.DecodeGraph);
         // A context long enough for the rings of 512-row passes (at the model's own 1,024 positions a ring would hold more than half of it).
         const int Context = 8192;

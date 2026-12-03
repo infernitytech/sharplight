@@ -125,6 +125,14 @@ public static class WellKnown
     public const string RowInvariantStepSymbol = "row_invariant";
 
     /// <summary>
+    /// Symbol of whether a multi-sequence step's runs table may hold empty runs (runs of 0 rows, #1057): 1 for a step padded to a shape
+    /// bucket (<see cref="Sharplight.Llm.Serving.EngineOptions.StepShapeBuckets"/>: the run table filled up to the slot count), 0 for a step whose
+    /// every run has rows, so that the longest run has at most rows - runs + 1 rows. Kernel choices that rely on that bound (the mixed
+    /// attention step skipping its flash half when no run can be long) apply only at 0. Unbound, it counts as 1 (bound 1).
+    /// </summary>
+    public const string EmptyRunsStepSymbol = "empty_runs";
+
+    /// <summary>
     /// Packed-sequence graph that turns a batch of sequences into one vector each (embedding models): inputs token ids [T],
     /// positions [T, 1] (each sequence starting at 0), optional token types [T], <see cref="InputRole.RowSpans"/> and
     /// <see cref="InputRole.SequenceSpans"/> [B, 2]; output <see cref="EmbeddingsOutput"/> [B, H] (pooled as the model's

@@ -56,7 +56,7 @@ internal sealed partial class CausalAudioSpeechRecognizer
     {
         ArgumentNullException.ThrowIfNull(audio);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        options ??= SpeechRecognitionOptions.Default;
+        options ??= new SpeechRecognitionOptions();
         if (options.Translate)
         {
             throw new NotSupportedException("This model transcribes only; it does not translate.");
@@ -73,7 +73,7 @@ internal sealed partial class CausalAudioSpeechRecognizer
     private async IAsyncEnumerable<SpeechRecognitionUpdate> LiveCoreAsync(IAsyncEnumerable<AudioBuffer> audio, SpeechRecognitionOptions options,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var settings = options.Live ?? LiveTranscriptionOptions.Default;
+        var settings = options.Live ?? new LiveTranscriptionOptions();
         int step = _framesPerToken * _features.HopLength;
         long chunk = Math.Max(1, (int)Math.Round(settings.UpdateInterval.TotalSeconds * SampleRate / step)) * (long)step;
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -117,13 +117,13 @@ internal sealed partial class CausalAudioSpeechRecognizer
         _session ??= _llm.CreateSession(WellKnown.DecodeMultimodalGraph);
         int rows = StreamRowsPerPass;
         _stem ??= _model.CompileComponent(ModelComponentRoles.Encoder, CausalAudioTowerGraph.StemGraph,
-            new Dictionary<string, long>(StringComparer.Ordinal) { [WellKnown.AudioFrameSymbol] = (2 * rows) + StemContextFrames }, cancellationToken);
+            new Dictionary<string, long>(StringComparer.Ordinal) { [WellKnown.AudioFrameSymbol] = (2 * rows) + StemContextFrames }, cancellationToken: cancellationToken);
         _stream ??= _model.CompileComponent(ModelComponentRoles.Encoder, CausalAudioTowerGraph.StreamGraph,
             new Dictionary<string, long>(StringComparer.Ordinal)
             {
                 [WellKnown.AudioFrameSymbol] = rows,
                 [WellKnown.EncoderSymbol] = rows / Downsample,
-            }, cancellationToken);
+            }, cancellationToken: cancellationToken);
     }
 
     private int Downsample => _model.Description.Component(ModelComponentRoles.Encoder).ConfigValue("downsample", 4);
@@ -335,7 +335,7 @@ internal sealed partial class CausalAudioSpeechRecognizer
         {
             _owner = owner;
             _options = options;
-            _partials = (options.Live ?? LiveTranscriptionOptions.Default).PartialResults;
+            _partials = (options.Live ?? new LiveTranscriptionOptions()).PartialResults;
             _step = owner._framesPerToken * owner._features.HopLength;
             int padding = (owner._leftPad + owner._rightPad) * _step;
             int window = (owner._maxFrames * owner._features.HopLength) - padding;

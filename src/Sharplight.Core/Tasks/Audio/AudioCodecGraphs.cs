@@ -5,7 +5,7 @@ namespace Sharplight.Audio;
 /// <see cref="EncodeGraph"/> and a decoder component (<see cref="Models.ModelComponentRoles.Decoder"/>) with <see cref="DecodeGraph"/>, both over the row symbol
 /// <c>T</c> (samples for the encoder, frames for the decoder). Which codec produced the graphs is irrelevant to the client.
 /// </summary>
-public static class AudioCodecGraphs
+internal static class AudioCodecGraphs
 {
     /// <summary>Encoder graph: input <see cref="AudioInput"/> f32 <c>[T, channels]</c> (time-major samples, a multiple of the samples per frame), outputs <see cref="CodesName"/><c>(q)</c> i32 <c>[T / samples per frame]</c> per codebook.</summary>
     public const string EncodeGraph = "audio_encode";

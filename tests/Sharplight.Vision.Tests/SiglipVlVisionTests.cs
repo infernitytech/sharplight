@@ -3,6 +3,7 @@ using System.Text.Json;
 using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Models;
+using Sharplight.Tasks;
 using Sharplight.Templating;
 
 namespace Sharplight.Vision.Tests;
@@ -85,10 +86,11 @@ public class SiglipVlVisionTests
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(png), $"{Path.GetFileName(gguf)}, its mmproj or {Path.GetFileName(png)} not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no GPU device");
-        using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = gguf,
             Devices = [slot!], ContextLength = 4096, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        });
+        }));
         using var vision = model.CreateVisionEncoder();
         var image = PngCodec.Read(png);
         imageTokens = vision.Preprocess(image).TokenCount;
@@ -99,7 +101,7 @@ public class SiglipVlVisionTests
         var prompt = new ChatTemplate(model.ChatTemplate!, "", "").Render(
             [new ChatMessage("user", vision.Parameters.ImageToken + "Describe this image.")], addGenerationPrompt: true);
         var sb = new StringBuilder();
-        foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxNewTokens = maxNewTokens, Sampling = SamplingOptions.Greedy }))
+        foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxTokens = maxNewTokens, Sampling = SamplingOptions.Greedy }))
         {
             sb.Append(t.Text);
         }

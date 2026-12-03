@@ -1,6 +1,7 @@
 using Sharplight.Cpu;
 using Sharplight.Llm;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Extensions.AI.Tests;
@@ -31,8 +32,8 @@ public sealed class QwenFixture : IDisposable
             var cpu = new CpuProvider();
             _slot = new DeviceSlot { Device = cpu.OpenDevice(cpu.GetDevices()[0]) };
         }
-        Client = SharplightChatClient.Load(TestHost.Loader, Path, new LlmLoadOptions { Devices = [_slot], ContextLength = 1024, MaxBatchTokens = 256 },
-            new SharplightChatClientOptions { Sampling = SamplingOptionsGreedy });
+        var model = TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Path, Devices = [_slot], ContextLength = 1024, MaxBatchTokens = 256 });
+        Client = new SharplightChatClient(new LlmModel(model), new SharplightChatClientOptions { DefaultSampling = SamplingOptionsGreedy }, ownsModel: true);
     }
 
     private static SamplingOptions SamplingOptionsGreedy => SamplingOptions.Greedy;

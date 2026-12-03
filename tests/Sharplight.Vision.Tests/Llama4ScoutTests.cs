@@ -3,6 +3,7 @@ using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Templating;
 
 namespace Sharplight.Vision.Tests;
@@ -31,10 +32,11 @@ public class Llama4ScoutTests
         return new DeviceSlot { Device = cpu.Device, MemoryLimit = cpu.Device.Info.TotalMemory };
     }
 
-    private static LlmModel Load(string gguf, bool mapped) => LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+    private static LlmModel Load(string gguf, bool mapped) => new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
     {
+        ModelPath = gguf,
         Devices = [mapped ? MappedSlot() : Env.Cpu()], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = Mmproj },
-    });
+    }));
 
     // The template writes bos_token itself (the GGUF does not add BOS), so it gets the tokenizer's BOS string as in serving; the image token goes
     // right before the text, where Llama4Processor's template puts the image part.
@@ -68,7 +70,7 @@ public class Llama4ScoutTests
         using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
         var gen = new Generator(session, model.Tokenizer, vision);
         var sb = new StringBuilder();
-        foreach (var t in gen.Generate(ImagePrompt(model, vision, "Describe this image."), [image], new TextGenerationOptions { MaxNewTokens = 64, Sampling = SamplingOptions.Greedy }))
+        foreach (var t in gen.Generate(ImagePrompt(model, vision, "Describe this image."), [image], new TextGenerationOptions { MaxTokens = 64, Sampling = SamplingOptions.Greedy }))
         {
             sb.Append(t.Text);
         }
@@ -146,11 +148,11 @@ public class Llama4ScoutTests
     public void Scout_answers_a_text_prompt_like_llama_cpp()
     {
         Assert.SkipUnless(File.Exists(Gguf), "Llama 4 Scout Q4_K_M not available");
-        using var model = LlmModel.Load(TestHost.Loader, Gguf, new LlmLoadOptions { Devices = [MappedSlot()], ContextLength = 2048 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Gguf, Devices = [MappedSlot()], ContextLength = 2048 }));
         string prompt = Render(model, "Explain in two sentences why the sky is blue.");
         using var session = model.CreateSession(WellKnown.DecodeGraph);
         var gen = new Generator(session, model.Tokenizer);
-        var toks = gen.Generate(prompt, new TextGenerationOptions { MaxNewTokens = TextIds.Length, Sampling = SamplingOptions.Greedy }).ToList();
+        var toks = gen.Generate(prompt, new TextGenerationOptions { MaxTokens = TextIds.Length, Sampling = SamplingOptions.Greedy }).ToList();
         Console.Error.WriteLine($"Llama 4 Scout text: {string.Concat(toks.Select(t => t.Text)).ReplaceLineEndings(" ")}");
         Assert.Equal(TextIds, toks.Where(t => t.Id >= 0).Select(t => t.Id).ToArray());
     }

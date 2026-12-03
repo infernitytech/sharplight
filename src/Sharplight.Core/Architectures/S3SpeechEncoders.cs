@@ -69,7 +69,7 @@ internal sealed class S3SpeechEncoders : IDisposable
     /// <param name="cancellationToken">Cancels the lazy compilation of the speech tokenizer on the first call.</param>
     public int[] SpeechTokens(float[] mel, int frames, CancellationToken cancellationToken = default)
     {
-        var tokenizer = _tokenizer ??= _model.CompileComponent(SpeechTokenizerRole, null, null, cancellationToken);
+        var tokenizer = _tokenizer ??= _model.CompileComponent(SpeechTokenizerRole, null, null, cancellationToken: cancellationToken);
         int tokens = (((frames - 1) / 2) / 2) + 1;
         tokenizer.SetInput<float>(Input(tokenizer, S3TokenizerGraph.FeaturesInput), mel);
         var positions = new int[tokens];
@@ -118,7 +118,7 @@ internal sealed class S3SpeechEncoders : IDisposable
     /// <param name="cancellationToken">Cancels the lazy compilation of the speaker encoder on the first call.</param>
     public float[] XVector(float[] fbank, int frames, CancellationToken cancellationToken = default)
     {
-        var encoder = _speakerEncoder ??= _model.CompileComponent(SpeakerEncoderRole, null, null, cancellationToken);
+        var encoder = _speakerEncoder ??= _model.CompileComponent(SpeakerEncoderRole, null, null, cancellationToken: cancellationToken);
         int strided = ((frames - 1) / 2) + 1;
         int segments = (strided + CamPlusGraph.SegmentLength - 1) / CamPlusGraph.SegmentLength;
         var spans = new int[segments * 2];

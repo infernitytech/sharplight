@@ -4,6 +4,7 @@ using Sharplight.Imaging;
 using Sharplight.Import.Gguf;
 using Sharplight.Llm;
 using Sharplight.Models;
+using Sharplight.Tasks;
 using Sharplight.Templating;
 using Sharplight.Tests;
 
@@ -164,10 +165,11 @@ public class MiniCpmVResamplerTests
         string png = Path.Combine(Root, $"moon-{size}.png");
         string? expected = size == "448x448" ? r.Single : r.Sliced;
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(png), $"MiniCPM-V {release} GGUF, mmproj or moon-{size}.png not available");
-        using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = gguf,
             Devices = [Env.Cpu()], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        });
+        }));
         DescribeTestImage(model, release, size, expected);
     }
 
@@ -196,7 +198,7 @@ public class MiniCpmVResamplerTests
         var greedy = root.GetProperty("greedy").EnumerateArray().Select(e => e.GetInt32()).ToArray();
         var margins = root.GetProperty("greedy_margins").EnumerateArray().Select(e => e.GetSingle()).ToArray();
 
-        using var model = LlmModel.Load(TestHost.Loader, dir, new LlmLoadOptions { Devices = [Env.Cpu()], ContextLength = 2048 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [Env.Cpu()], ContextLength = 2048 }));
         using var vision = model.CreateVisionEncoder();
         var pre = vision.Preprocess(PngCodec.Read(png));
         // The BOS string as the serving path passes it: MiniCPM-Llama3-V 2.5's template writes bos_token itself.
@@ -276,7 +278,7 @@ public class MiniCpmVResamplerTests
         }
 
         var sb = new StringBuilder();
-        foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxNewTokens = maxNewTokens, Sampling = SamplingOptions.Greedy }))
+        foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxTokens = maxNewTokens, Sampling = SamplingOptions.Greedy }))
         {
             sb.Append(t.Text);
         }

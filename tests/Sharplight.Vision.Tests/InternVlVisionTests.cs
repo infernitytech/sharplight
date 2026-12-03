@@ -4,6 +4,7 @@ using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Models;
+using Sharplight.Tasks;
 using Sharplight.Templating;
 
 namespace Sharplight.Vision.Tests;
@@ -43,10 +44,11 @@ public class InternVlVisionTests
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(png) && File.Exists(refPath), $"InternVL3-1B-Instruct f16 GGUF, mmproj, moon-{size}.png or its reference not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = gguf,
             Devices = [slot!], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        });
+        }));
         CheckAgainstReference(model, png, refPath, $"InternVL3 1B f16 {size}", gpu);
     }
 
@@ -68,7 +70,7 @@ public class InternVlVisionTests
         Assert.SkipUnless(File.Exists(Path.Combine(dir, "model.safetensors")) && File.Exists(png) && File.Exists(refPath), $"InternVL3-1B-hf, moon-{size}.png or its reference not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        using var model = LlmModel.Load(TestHost.Loader, dir, new LlmLoadOptions { Devices = [slot!], ContextLength = 2048 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [slot!], ContextLength = 2048 }));
         CheckAgainstReference(model, png, refPath, $"InternVL3 1B hf {size}", gpu);
     }
 
@@ -130,10 +132,11 @@ public class InternVlVisionTests
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(png), $"InternVL3-1B-Instruct GGUF, mmproj or {file} not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = gguf,
             Devices = [slot!], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        });
+        }));
         using var vision = model.CreateVisionEncoder();
         var image = PngCodec.Read(png);
         var pre = vision.Preprocess(image);
@@ -148,7 +151,7 @@ public class InternVlVisionTests
         var prompt = new ChatTemplate(model.ChatTemplate!, "", "").Render(
             [new ChatMessage("user", vision.Parameters.ImageToken + "Describe this image.")], addGenerationPrompt: true);
         var sb = new StringBuilder();
-        foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxNewTokens = 64, Sampling = SamplingOptions.Greedy }))
+        foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxTokens = 64, Sampling = SamplingOptions.Greedy }))
         {
             sb.Append(t.Text);
         }
@@ -169,10 +172,11 @@ public class InternVlVisionTests
         string mmproj = Path.Combine(Dir, "mmproj-InternVL3-1B-Instruct-f16.gguf");
         string png = Path.Combine(Dir, "moon-448x448.png");
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(png), "InternVL3-1B-Instruct GGUF, mmproj or moon-448x448.png not available");
-        using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = gguf,
             Devices = [Env.Cpu()], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        });
+        }));
         Assert.False(new ChatTemplate(model.ChatTemplate!, "", "").TakesImageParts);
         using var vision = model.CreateVisionEncoder();
         using var images = new ImagePrompts(vision, model.Tokenizer);
@@ -181,9 +185,9 @@ public class InternVlVisionTests
         var request = new ChatRequest
         {
             Messages = [new ChatTurn("user", Parts: [new ChatPart("image", Image: new ImageData(File.ReadAllBytes(png), "image/png", null)), new ChatPart("text", "Describe this image.")])],
-            Sampling = SamplingParams.GreedyDefault, MaxTokens = 64,
+            Sampling = SamplingOptions.Greedy, MaxTokens = 64,
         };
-        var result = await service.StartChat(request, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(Single, result.Choices[0].Content);
+        var result = await service.Submit(request, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(Single, result.Choices[0].Text);
     }
 }

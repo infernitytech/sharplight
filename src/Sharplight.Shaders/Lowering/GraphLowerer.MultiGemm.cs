@@ -156,6 +156,13 @@ public sealed partial class GraphLowerer
                 continue;
             }
 
+            // Single rows on the rows-per-subgroup matvec (#1051) stay in the members' own launches.
+            if (columns == 1 && UseRowsPerSubgroupMatvec(first.Weight.Type, k))
+            {
+                previous = columns;
+                continue;
+            }
+
             // Biased members' single rows run the fused-bias launch (EmitBiasMultiMatvec); their matmul launch never sees one row.
             if (columns > 1 || group.BiasMatvecServes is null)
             {
@@ -293,6 +300,7 @@ public sealed partial class GraphLowerer
         }
 
         AddTransposedSums(macros);
+        AddMatvecTuningMacros(macros);
 
         macros["MVM_PART"] = Math.Max(16, 8 * maxRows * columns).ToString(CultureInfo.InvariantCulture);
         Func<Bindings, bool> serves = b => parts.All(pt => (pt.Condition?.Invoke(b) ?? true) && pt.RowCount(b) is var r && r > previous && r <= columns);

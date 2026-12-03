@@ -3,7 +3,7 @@ using Sharplight.Llm.Serving.Chat;
 namespace Sharplight.Llm.Serving.Hosting;
 
 /// <summary>A loaded chat model: weights on the devices, a batch decoder, its own scheduler thread (<see cref="Engine"/>) and chat layer.</summary>
-public sealed class ChatModelInstance : LoadedModel, IChatModel
+internal sealed class ChatModelInstance : LoadedModel, IChatModel
 {
     private readonly LlmModel? _model;
     private readonly bool _ownsEngine;
@@ -29,10 +29,10 @@ public sealed class ChatModelInstance : LoadedModel, IChatModel
     }
 
     /// <summary>Wraps a service built elsewhere (the caller keeps ownership of its engine and model).</summary>
-    public static ChatModelInstance Wrap(ModelService service, long residentBytes = 0) => new(null, service.Engine, service, residentBytes, ownsEngine: false);
+    internal static ChatModelInstance Wrap(ModelService service) => new(null, service.Engine, service, 0, ownsEngine: false);
 
     /// <inheritdoc/>
-    public override ModelKind Kind => ModelKind.Chat;
+    public override HostedModelKind Kind => HostedModelKind.Chat;
     /// <inheritdoc/>
     public override long ResidentBytes => _resident;
     /// <inheritdoc/>
@@ -47,7 +47,7 @@ public sealed class ChatModelInstance : LoadedModel, IChatModel
 
     /// <inheritdoc/>
     public override Task<bool> DrainAsync(TimeSpan timeout, CancellationToken cancellationToken = default) => Engine.DrainAsync(timeout, cancellationToken);
-    /// <summary>The loaded model, or null for an instance created with <see cref="Wrap"/>.</summary>
+    /// <inheritdoc/>
     public LlmModel? Model => _model;
 
     /// <inheritdoc/>

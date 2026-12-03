@@ -40,9 +40,9 @@ coordinators weight their split by it), and the runtime options of the other com
 `--cpu-offload`, `--experts-on-disk`, `--expert-cache`, `--expert-read-depth`, `--expert-predict`, `--expert-prefill`, `--disable-features`).
 
 Routed experts on disk are a worker-side setting: each worker places the segments it receives itself (`CompiledModel.Compile`), so its
-own options decide whether experts stay on disk, the cache size, the reads in flight (`SegmentWorkerOptions.ExpertReadDepth`,
-`--expert-read-depth`), the next-layer prediction (`ExpertPredictionLayers`, `--expert-predict`; #499) and whether a CUDA GPU streaming
-from the cache runs the prefill passes of the disk layers (`ExpertPrefillOnDevices`, `--expert-prefill gpu|cpu`, default gpu; #501). The prediction rewrites the
+own options decide whether experts stay on disk, the cache size, the reads in flight (`SegmentWorkerOptions.Experts.ReadDepth`,
+`--expert-read-depth`), the next-layer prediction (`Experts.PredictionLayers`, `--expert-predict`; #499) and whether a CUDA GPU streaming
+from the cache runs the prefill passes of the disk layers (`Experts.PrefillOnDevices`, `--expert-prefill gpu|cpu`, default gpu; #501). The prediction rewrites the
 graph after placement, so on a worker it runs within each segment it compiles, between that segment's disk layers: the first disk layer of a
 segment is not predicted (its predecessor runs on another stage), and a segment with a single disk layer predicts nothing. The
 coordinator's own load options only apply to the layers it runs itself.
@@ -146,8 +146,8 @@ and detokenization, and the embedding lookup of the next step runs on the first 
 
 ### Transport
 
-`ISegmentTransport` (connect, listen) and `ISegmentConnection` (send and receive frames) are the extension points;
-`TcpSegmentTransport` is the implementation for Ethernet:
+`ISegmentTransport` is implemented only by the package's transports (`TcpSegmentTransport` for Ethernet, `RdmaSegmentTransport`); the frame
+level (`Frame`, `FrameKind`, `ISegmentConnection`, `ISegmentListener`) is internal to the package and not an extension point. TCP:
 
 - Frames: a 12-byte header (payload length, kind, request id, little-endian) and the payload. Request ids pair replies with requests, so
   several requests are in flight on one connection. A frame longer than `MaxFrameBytes` (1 GiB) or with an unknown kind breaks the stream.
@@ -186,7 +186,7 @@ The protocol: `Hello`/`HelloAck` (magic, version, role, the worker's devices, me
 
 ### Feature toggles
 
-The feature toggles a coordinator set from code (`FeatureToggles.Configured`: `DeviceOptions` / `TaskLoadOptions` / `ModelHostingOptions.FeatureToggles`,
+The feature toggles a coordinator set from code (`FeatureToggles.Configured`: `DeviceOptions` / `TaskLoadOptions` / `SharplightHostingOptions.FeatureToggles`,
 `--toggle`; not its environment variables) go to every worker when `RemoteProvider.OpenDevice` opens it, and again before a support question or
 compilation when more were set since, so the stages of one model run with the same switches. Toggles that describe one machine stay local: files
 and folders, devices and transports, CPU threads and instruction set, memory limits, `SHARPLIGHT_REMOTE_*` / `_WORKER_*` (`FeatureTogglesCodec`; workers ignore
@@ -218,21 +218,22 @@ Measured on loopback (§88): a killed worker fails the coordinator's next step i
 // Coordinator: the workers as devices after the local GPU.
 using var remote = new RemoteProvider(new RemoteSegmentOptions { Workers = ["10.0.0.2:7070", "10.0.0.3:7070"] });
 var workers = remote.OpenAll();                                         // RemoteComputeDevice per worker, in pipeline order
-using var model = LlmModel.Load(loader, "qwen3-8b-q4_k_m.gguf", new LlmLoadOptions
+using var model = new LlmModel(TaskModel.Load(loader, new LlmLoadOptions
 {
+    ModelPath = "qwen3-8b-q4_k_m.gguf",
     Devices = [new DeviceSlot { Device = gpu }, .. workers.Select(w => new DeviceSlot { Device = w })],
-});
+}));
 // ... sessions, batch decoders and engines as with local devices; workers[i].Statistics has round trips, worker times, bytes.
 
 // Worker: serve a model's layers on local devices.
-var definition = services.GetRequiredService<ModelLoader>().Build("qwen3-8b-q4_k_m.gguf");
+var loader = services.GetRequiredService<ModelLoader>();
+var definition = loader.Build(loader.Open("qwen3-8b-q4_k_m.gguf"));
 using var worker = new SegmentWorker(definition, new SegmentWorkerOptions
 {
-    Listen = "0.0.0.0:7070",
+    Listen = new SegmentEndpoint("0.0.0.0", 7070),   // default; SegmentEndpoint.Parse("host:port") reads text
     Devices = [new DeviceSlot { Device = gpu }],
     Fallback = new DeviceSlot { Device = cpu },         // optional CPU offload
-    ExpertsOnDisk = true,                               // optional, with a CPU fallback
-    ExpertReadDepth = null, ExpertPredictionLayers = 1, // optional: reads in flight, layers predicted ahead
+    Experts = { OnDisk = true, ReadDepth = null, PredictionLayers = 1 }, // optional, with a CPU fallback: reads in flight, layers predicted ahead
 });
 worker.Start();
 await worker.Completion;
@@ -243,14 +244,14 @@ await worker.Completion;
 | `RemoteSegmentOptions` | workers (`host:port`, pipeline order), transport, heartbeat interval and timeout, execute and compile timeouts, weight verification, peer forwarding |
 | `RemoteProvider` | the provider: `GetDevices()` connects and describes every worker, `OpenDevice`, `OpenAll()` |
 | `RemoteComputeDevice` | one worker as a device: `Endpoint`, `Worker` (`SegmentWorkerInfo`: devices, memory, model, version), `Fault`, `Statistics`, `ResetStatistics()` |
-| `RemoteDevicePool` | opens each worker once for every load that names it, reconnects after a failure (`services.AddRemoteSegments()`; hosting uses it) |
+| `RemoteDevicePool` | opens each worker once for every load that names it, reconnects after a failure (`services.AddSharplightRemoteSegments()`; hosting uses it) |
 | `SegmentWorker`, `SegmentWorkerOptions` | the worker: listen and advertised address, devices, fallback, experts on disk (cache, read depth, prediction layers), transport, heartbeat timeout, log |
-| `ISegmentTransport`, `ISegmentConnection`, `ISegmentListener`, `TcpSegmentTransport`, `TcpSegmentTransportOptions`, `RdmaSegmentTransport`, `RdmaSegmentTransportOptions`, `SegmentTransports`, `SegmentEndpoint`, `Frame`, `FrameKind` | the transport and its TLS hooks |
+| `ISegmentTransport`, `TcpSegmentTransport`, `TcpSegmentTransportOptions`, `RdmaSegmentTransport`, `RdmaSegmentTransportOptions`, `SegmentTransports`, `SegmentEndpoint` | the transport and its TLS hooks |
 | `SegmentWorkerException` | a worker failed, closed, went silent or timed out (`Worker`, `WorkerAlive`) |
 | `RemoteSegmentStatistics` | executions, round-trip, worker and wait times, bytes; `OverheadMsPerExecution` |
 
 Hosting: `HostedModelOptions.Workers` (JSON `"workers": ["10.0.0.2:7070", ...]`) appends the workers to the model's devices in pipeline
-order, each weighted by its free memory beyond the reserve; `AddSharplightHosting()` registers `AddRemoteSegments()`, whose options
+order, each weighted by its free memory beyond the reserve; `AddSharplightHosting()` registers `AddSharplightRemoteSegments()`, whose options
 (`services.Configure<RemoteSegmentOptions>(...)`) carry the transport and its certificates. Automatic device selection never picks a remote
 worker: the remote provider is not in the execution provider catalog.
 

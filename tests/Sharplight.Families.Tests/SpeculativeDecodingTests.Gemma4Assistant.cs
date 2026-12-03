@@ -1,9 +1,9 @@
 using System.Text.Json;
 using Sharplight.Architectures;
 using Sharplight.Llm;
-using Sharplight.Llm.Serving;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vision;
 
 namespace Sharplight.Families.Tests;
@@ -25,7 +25,7 @@ public partial class SpeculativeDecodingTests
     {
         var (target, assistant) = Gemma4AssistantPaths(gguf);
         Assert.SkipUnless(Path.Exists(assistant), $"{assistant} not present");
-        await Matches_NonSpeculativeDecoding(target, vulkan, "mtp", vulkan, SamplingParams.GreedyDefault, m =>
+        await Matches_NonSpeculativeDecoding(target, vulkan, "mtp", vulkan, SamplingOptions.Greedy, m =>
         {
             Assert.Equal(SharedKvDraftHead.FeaturesOutput, m.Definition.Properties[WellKnown.DraftHiddenSource]);
             Assert.Equal(true, m.Definition.Properties[WellKnown.DraftAnchored]);
@@ -54,14 +54,15 @@ public partial class SpeculativeDecodingTests
             Pending: e.GetProperty("pending").GetInt32(),
             Drafts: e.GetProperty(gguf ? "drafts_full_head" : "drafts").EnumerateArray().Select(t => t.GetInt32()).ToArray())).ToList();
         using var device = OpenDevice(vulkan);
-        using var model = LlmModel.Load(TestHost.Loader, target, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = target,
             Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 64, DeviceSampling = vulkan,
             Auxiliary = { [AuxiliaryRoles.Draft] = assistant },
-        });
+        }));
         var decoder = model.CreateBatchDecoder(Slots, maxLogitsRows: Slots * (Drafts + 1), draftTokens: Drafts);
         var recorder = new RecordingSpeculator(model.CreateMtpSpeculator(Slots, Drafts));
-        var outputs = await Generate(model, decoder, recorder, [.. cases.Select(c => c.Prompt)], SamplingParams.GreedyDefault, TestContext.Current.CancellationToken);
+        var outputs = await Generate(model, decoder, recorder, [.. cases.Select(c => c.Prompt)], SamplingOptions.Greedy, TestContext.Current.CancellationToken);
         for (int i = 0; i < cases.Count; i++)
         {
             var (prompt, pending, drafts) = cases[i];

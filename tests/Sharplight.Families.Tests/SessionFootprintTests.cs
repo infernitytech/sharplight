@@ -1,6 +1,7 @@
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 
 namespace Sharplight.Families.Tests;
 
@@ -24,8 +25,8 @@ public class SessionFootprintTests
         string path = Path.Combine(Models, "gguf/tiny-random-gemma4-vl-f32.gguf");
         Assert.SkipUnless(File.Exists(path), $"{path} not present");
         using var device = WindowKvParityTests.OpenDevice(gpu: false);
-        using var model = LlmModel.Load(TestHost.Loader, path,
-            new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = Context, MaxBatchTokens = Batch });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader,
+            new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = Context, MaxBatchTokens = Batch }));
         var decode = model.Definition.Graph(WellKnown.DecodeGraph);
         long vocab = model.Tokenizer.VocabSize;
 

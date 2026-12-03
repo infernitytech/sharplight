@@ -2,6 +2,7 @@ using System.Text.Json;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Models;
+using Sharplight.Tasks;
 using Sharplight.Templating;
 
 namespace Sharplight.Vision.Tests;
@@ -27,10 +28,11 @@ public class PrefixImagePromptTests
         Assert.SkipUnless(File.Exists(Path.Combine(dir, "reference_image.json")), $"{name} or its reference_image.json not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        return LlmModel.Load(TestHost.Loader, dir, new LlmLoadOptions
+        return new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = dir,
             Devices = [slot!], ContextLength = context, MaxBatchTokens = maxBatchTokens, ImageTokens = new ImageTokenLimits(null, 128),
-        });
+        }));
     }
 
     private static int? Single(LlmModel model, string text)

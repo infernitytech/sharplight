@@ -16,7 +16,7 @@ namespace Sharplight.OnnxRun;
 /// </summary>
 internal sealed class OnnxRunner
 {
-    private const long ReservePerDeviceBytes = 256L << 20;
+    private const long DeviceReserveBytesBytes = 256L << 20;
 
     private readonly OnnxRunSettings _settings;
     private readonly TextWriter _output;
@@ -63,8 +63,9 @@ internal sealed class OnnxRunner
         }
 
         var source = Open(options);
-        // No container needed for one format: an architecture catalog with the ONNX graph adapter builds the graph (a package's prebuilt one is used as is).
-        var definition = new ArchitectureCatalog([new OnnxGraphAdapter()]).Build(new ModelSourceSet { Primary = source });
+        // No container needed for one format: a loader whose architectures are the ONNX graph adapter builds the graph (a package's prebuilt one is used as is).
+        var loader = new ModelLoader(new ModelImporterCatalog([]), new ArchitectureCatalog([new OnnxGraphAdapter()]));
+        var definition = loader.Build(new ModelSourceSet { Primary = source });
         var graph = definition.Graph(OnnxGraphAdapter.MainGraph);
         _output.WriteLine(
             $"imported {Path.GetFileName(_settings.ModelPath)} in {stopwatch.ElapsedMilliseconds} ms: {graph.Nodes.Count} nodes, {definition.Weights.Count} weights, "
@@ -120,7 +121,7 @@ internal sealed class OnnxRunner
         {
             Devices = [new DeviceSlot { Device = device }],
             Compile = compileOptions,
-            ReservePerDevice = ReservePerDeviceBytes,
+            DeviceReserveBytes = DeviceReserveBytesBytes,
         });
         _output.WriteLine($"compiled in {stopwatch.ElapsedMilliseconds} ms ({compiled.Plan.Segments.Count} segment(s))");
         foreach (var set in (_artifacts?.Recorded ?? []).Where(s => s.Entries.Count > 0))

@@ -1,6 +1,7 @@
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 
 namespace Sharplight.Serving.Tests;
 
@@ -72,7 +73,7 @@ public class HardwareLimitsRealTests
         var options = new DeviceOptions();
         Apply(limit, options.MemoryLimits);
         using var device = provider.OpenDevice(TestHost.DefaultDevice(provider)!, options);
-        using var model = LlmModel.Load(TestHost.Loader, ModelPath, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 32 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = ModelPath, Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 32 }));
         using var decoder = model.CreateBatchDecoder(1, 256);
         return Greedy(decoder, model);
     }
@@ -136,8 +137,8 @@ public class HardwareLimitsRealTests
             Assert.Equal(48L << 20, device.GetMemoryInfo().Total);
             var error = Assert.ThrowsAny<Exception>(() =>
             {
-                using var model = LlmModel.Load(TestHost.Loader, ModelPath,
-                    new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 32 });
+                using var model = new LlmModel(TaskModel.Load(TestHost.Loader,
+                    new LlmLoadOptions { ModelPath = ModelPath, Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 32 }));
                 using var decoder = model.CreateBatchDecoder(1, 256);
             });
             Assert.True(error is OutOfMemoryException or InsufficientMemoryException, $"unexpected {error.GetType().Name}: {error.Message}");
@@ -156,12 +157,13 @@ public class HardwareLimitsRealTests
         using var device = provider.OpenDevice(TestHost.DefaultDevice(provider)!, options);
         var cpuProvider = TestHost.Providers.Discover().First(x => x.Provider.Name == "cpu").Provider;
         using var cpu = cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]);
-        using var model = LlmModel.Load(TestHost.Loader, ModelPath, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = ModelPath,
             Devices = [new DeviceSlot { Device = device }, new DeviceSlot { Device = cpu }],
             ContextLength = 256,
             MaxBatchTokens = 32,
-        });
+        }));
         using var decoder = model.CreateBatchDecoder(1, 256);
         Assert.True(device.GetMemoryInfo().UsedByUs <= 96L << 20);
         return Greedy(decoder, model);

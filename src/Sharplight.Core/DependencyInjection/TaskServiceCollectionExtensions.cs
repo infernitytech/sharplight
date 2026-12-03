@@ -32,14 +32,21 @@ public static class TaskServiceCollectionExtensions
         /// Adds the <see cref="TaskClientProvider"/>, the <see cref="ModelLoader"/> and the built-in factories: text generation (decoder LLMs
         /// and masked-diffusion LMs), speech recognition with prompted encoder-decoder models (Whisper family, Moonshine, Canary) and frame-aligned decoders (CTC and transducers: Parakeet), and image classification and
         /// embedding with image encoders, object detection, depth estimation and latent-diffusion image generation (models following
-        /// <see cref="DiffusionGraphs"/>). Idempotent. <c>services.AddSharplight()</c> of the Sharplight package calls it.
+        /// <see cref="DiffusionGraphs"/>), plus the codecs the task clients read and write media with: the WAV audio codecs
+        /// (<c>AddWavAudioCodecs()</c>; the Sharplight.Audio package replaces them) and the video codec catalogs
+        /// (<c>AddVideoCodecCatalogs()</c>). Models still need their formats and architectures: <c>services.AddSharplightImporters()</c> (or
+        /// the per-format <c>services.AddGgufImporter()</c>, ...) and <c>services.AddSharplightArchitectures()</c>; loading a model whose
+        /// importer or architecture is missing fails with an error that names the registration. Idempotent. <c>services.AddSharplight()</c>
+        /// of the Sharplight package calls it.
         /// </summary>
+        /// <returns>The service collection.</returns>
         public IServiceCollection AddSharplightTasks()
         {
             ArgumentNullException.ThrowIfNull(services);
             services.AddOptions();
             services.AddModelLoader();
-            services.AddVideoEncoders();
+            services.AddVideoCodecCatalogs();
+            services.AddWavAudioCodecs();
             services.TryAddSingleton<TaskClientProvider>();
             services.TryAddEnumerable(ServiceDescriptor.Singleton<ITaskClientFactory, TextGeneratorFactory>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<ITaskClientFactory, LatentDiffusionGeneratorFactory>());
@@ -122,6 +129,7 @@ public static class TaskServiceCollectionExtensions
 
         /// <summary>Adds a task client factory (an implementation of a task kind, e.g. a Whisper-family speech recognizer).</summary>
         /// <param name="factory">The factory.</param>
+        /// <returns>The service collection.</returns>
         public IServiceCollection AddTaskClientFactory(ITaskClientFactory factory)
         {
             ArgumentNullException.ThrowIfNull(services);
@@ -141,284 +149,125 @@ public static class TaskServiceCollectionExtensions
             return services;
         }
 
-        /// <summary>Adds a task client factory made of delegates (<see cref="TaskClientFactory{TClient}"/>).</summary>
+        /// <summary>
+        /// Adds a task client factory made of delegates: <paramref name="create"/> makes a <typeparamref name="TClient"/> for models of
+        /// <paramref name="kind"/>, so an implementation can be registered without a factory class.
+        /// </summary>
         /// <typeparam name="TClient">The client interface produced.</typeparam>
         /// <param name="kind">The model kind served (<see cref="ModelKinds"/>; open-ended).</param>
         /// <param name="create">Creates a client for a model of that kind.</param>
         /// <param name="canCreate">Decides whether a model of that kind is served (e.g. by architecture), or <see langword="null"/> for all.</param>
-        public IServiceCollection AddTaskClientFactory<TClient>(string kind, Func<TaskModel, TClient> create, Func<TaskModel, bool>? canCreate = null)
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddTaskClientDelegate<TClient>(string kind, Func<TaskModel, TClient> create, Func<TaskModel, bool>? canCreate = null)
             where TClient : class, ITaskClient
             => services.AddTaskClientFactory(new TaskClientFactory<TClient>(kind, create, canCreate));
 
         /// <summary>
         /// Adds a <typeparamref name="TClient"/> singleton for one model: on first resolution the model is loaded with the
-        /// <see cref="TaskLoadOptions"/> named after <paramref name="serviceKey"/> (configured by <paramref name="configure"/> and any other
-        /// options configuration), and the client is created by the <see cref="TaskClientProvider"/>. With a <paramref name="serviceKey"/>
-        /// the client is a keyed service, so several models of one kind can be registered.
+        /// <see cref="TaskLoadOptions"/> named <see cref="TaskLoadOptions.NameFor{TClient}(object?)"/> (configured by
+        /// <paramref name="configure"/> and any other options configuration), and the client is created by the
+        /// <see cref="TaskClientProvider"/>. With a <paramref name="serviceKey"/> the client is a keyed service, so several models of one
+        /// kind can be registered. Options that need other services go through the options builder,
+        /// <c>services.AddOptions&lt;TaskLoadOptions&gt;(TaskLoadOptions.NameFor&lt;TClient&gt;(serviceKey)).Configure&lt;ExecutionProviderCatalog&gt;((o, providers) =&gt; ...)</c>,
+        /// and configuration binds with <c>.BindConfiguration(...)</c> on the same builder.
         /// </summary>
         /// <typeparam name="TClient">The client interface (<see cref="ITextGenerator"/>, <see cref="ISpeechRecognizer"/>, ...).</typeparam>
-        /// <param name="configure">Configures the model path, devices and compile settings.</param>
+        /// <param name="configure">Configures the model path, devices and compile settings, or <see langword="null"/> when the options are configured elsewhere.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddTaskClient<TClient>(Action<TaskLoadOptions> configure, object? serviceKey = null)
+        public IServiceCollection AddTaskClient<TClient>(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
             where TClient : class, ITaskClient
-        {
-            ArgumentNullException.ThrowIfNull(configure);
-            return services.AddTaskClient<TClient>((options, _) => configure(options), serviceKey);
-        }
-
-        /// <summary>
-        /// Adds a <typeparamref name="TClient"/> singleton for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>),
-        /// configured with access to the container, e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <typeparam name="TClient">The client interface (<see cref="ITextGenerator"/>, <see cref="ISpeechRecognizer"/>, ...).</typeparam>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddTaskClient<TClient>(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
-            where TClient : class, ITaskClient
-        {
-            ArgumentNullException.ThrowIfNull(services);
-            ArgumentNullException.ThrowIfNull(configure);
-            services.AddSharplightTasks();
-            var modelKey = new TaskModelKey(typeof(TClient), serviceKey);
-            services.AddOptions<TaskLoadOptions>(modelKey.OptionsName).Configure<IServiceProvider>(configure);
-            services.AddKeyedSingleton(modelKey, static (provider, key) =>
-            {
-                var options = provider.GetRequiredService<IOptionsMonitor<TaskLoadOptions>>().Get(((TaskModelKey)key!).OptionsName);
-                return TaskModel.Load(provider.GetRequiredService<ModelLoader>(), options);
-            });
-            if (serviceKey is null)
-            {
-                services.AddSingleton(provider => CreateClient<TClient>(provider, modelKey));
-            }
-            else
-            {
-                services.AddKeyedSingleton(serviceKey, (provider, _) => CreateClient<TClient>(provider, modelKey));
-            }
-
-            return services;
-        }
+            => AddTaskClientCore<TClient>(services, null, configure, serviceKey);
 
         /// <summary>Adds an <see cref="ITextGenerator"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddTextGenerator(Action<TaskLoadOptions> configure, object? serviceKey = null)
-            => services.AddTaskClient<ITextGenerator>(configure, serviceKey);
-
-        /// <summary>
-        /// Adds an <see cref="ITextGenerator"/> for one model, configured with access to the container (see
-        /// <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddTextGenerator(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        public IServiceCollection AddTextGenerator(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
             => services.AddTaskClient<ITextGenerator>(configure, serviceKey);
 
         /// <summary>Adds an <see cref="ISpeechRecognizer"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddSpeechRecognizer(Action<TaskLoadOptions> configure, object? serviceKey = null)
-            => services.AddTaskClient<ISpeechRecognizer>(configure, serviceKey);
-
-        /// <summary>
-        /// Adds an <see cref="ISpeechRecognizer"/> for one model, configured with access to the container (see
-        /// <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddSpeechRecognizer(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        public IServiceCollection AddSpeechRecognizer(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
             => services.AddTaskClient<ISpeechRecognizer>(configure, serviceKey);
 
         /// <summary>Adds an <see cref="ISpeechSynthesizer"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddSpeechSynthesizer(Action<TaskLoadOptions> configure, object? serviceKey = null)
-            => services.AddTaskClient<ISpeechSynthesizer>(configure, serviceKey);
-
-        /// <summary>
-        /// Adds an <see cref="ISpeechSynthesizer"/> for one model, configured with access to the container (see
-        /// <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddSpeechSynthesizer(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        public IServiceCollection AddSpeechSynthesizer(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
             => services.AddTaskClient<ISpeechSynthesizer>(configure, serviceKey);
 
         /// <summary>Adds an <see cref="IImageClassifier"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddImageClassifier(Action<TaskLoadOptions> configure, object? serviceKey = null)
-            => services.AddTaskClient<IImageClassifier>(configure, serviceKey);
-
-        /// <summary>
-        /// Adds an <see cref="IImageClassifier"/> for one model, configured with access to the container (see
-        /// <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddImageClassifier(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        public IServiceCollection AddImageClassifier(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
             => services.AddTaskClient<IImageClassifier>(configure, serviceKey);
 
         /// <summary>Adds an <see cref="IImageEmbedder"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddImageEmbedder(Action<TaskLoadOptions> configure, object? serviceKey = null)
-            => services.AddTaskClient<IImageEmbedder>(configure, serviceKey);
-
-        /// <summary>
-        /// Adds an <see cref="IImageEmbedder"/> for one model, configured with access to the container (see
-        /// <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddImageEmbedder(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        public IServiceCollection AddImageEmbedder(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
             => services.AddTaskClient<IImageEmbedder>(configure, serviceKey);
 
         /// <summary>Adds an <see cref="IObjectDetector"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddObjectDetector(Action<TaskLoadOptions> configure, object? serviceKey = null)
-            => services.AddTaskClient<IObjectDetector>(configure, serviceKey);
-
-        /// <summary>
-        /// Adds an <see cref="IObjectDetector"/> for one model, configured with access to the container (see
-        /// <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddObjectDetector(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        public IServiceCollection AddObjectDetector(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
             => services.AddTaskClient<IObjectDetector>(configure, serviceKey);
 
         /// <summary>Adds an <see cref="ISemanticSegmenter"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddSemanticSegmenter(Action<TaskLoadOptions> configure, object? serviceKey = null)
-            => services.AddTaskClient<ISemanticSegmenter>(configure, serviceKey);
-
-        /// <summary>
-        /// Adds an <see cref="ISemanticSegmenter"/> for one model, configured with access to the container (see
-        /// <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddSemanticSegmenter(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        public IServiceCollection AddSemanticSegmenter(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
             => services.AddTaskClient<ISemanticSegmenter>(configure, serviceKey);
 
         /// <summary>Adds an <see cref="IDepthEstimator"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddDepthEstimator(Action<TaskLoadOptions> configure, object? serviceKey = null)
-            => services.AddTaskClient<IDepthEstimator>(configure, serviceKey);
-
-        /// <summary>
-        /// Adds an <see cref="IDepthEstimator"/> for one model, configured with access to the container (see
-        /// <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddDepthEstimator(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        public IServiceCollection AddDepthEstimator(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
             => services.AddTaskClient<IDepthEstimator>(configure, serviceKey);
 
         /// <summary>Adds an <see cref="IImageSegmenter"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddImageSegmenter(Action<TaskLoadOptions> configure, object? serviceKey = null)
-            => services.AddTaskClient<IImageSegmenter>(configure, serviceKey);
-
-        /// <summary>
-        /// Adds an <see cref="IImageSegmenter"/> for one model, configured with access to the container (see
-        /// <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddImageSegmenter(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        public IServiceCollection AddImageSegmenter(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
             => services.AddTaskClient<IImageSegmenter>(configure, serviceKey);
 
         /// <summary>Adds an <see cref="ITextRecognizer"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddTextRecognizer(Action<TaskLoadOptions> configure, object? serviceKey = null)
-            => services.AddTaskClient<ITextRecognizer>(configure, serviceKey);
-
-        /// <summary>
-        /// Adds an <see cref="ITextRecognizer"/> for one model, configured with access to the container (see
-        /// <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddTextRecognizer(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        public IServiceCollection AddTextRecognizer(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
             => services.AddTaskClient<ITextRecognizer>(configure, serviceKey);
 
         /// <summary>Adds an <see cref="IImageUpscaler"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddImageUpscaler(Action<TaskLoadOptions> configure, object? serviceKey = null)
-            => services.AddTaskClient<IImageUpscaler>(configure, serviceKey);
-
-        /// <summary>
-        /// Adds an <see cref="IImageUpscaler"/> for one model, configured with access to the container (see
-        /// <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddImageUpscaler(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        public IServiceCollection AddImageUpscaler(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
             => services.AddTaskClient<IImageUpscaler>(configure, serviceKey);
 
         /// <summary>Adds an <see cref="IImageGenerator"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddImageGenerator(Action<TaskLoadOptions> configure, object? serviceKey = null)
-            => services.AddTaskClient<IImageGenerator>(configure, serviceKey);
-
-        /// <summary>
-        /// Adds an <see cref="IImageGenerator"/> for one model, configured with access to the container (see
-        /// <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddImageGenerator(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        public IServiceCollection AddImageGenerator(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
             => services.AddTaskClient<IImageGenerator>(configure, serviceKey);
 
         /// <summary>Adds an <see cref="IVideoGenerator"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model to load.</param>
         /// <param name="serviceKey">Registers the client as a keyed service under this key, or <see langword="null"/> for the default service.</param>
         /// <returns>The same service collection.</returns>
-        public IServiceCollection AddVideoGenerator(Action<TaskLoadOptions> configure, object? serviceKey = null)
-            => services.AddTaskClient<IVideoGenerator>(configure, serviceKey);
-
-        /// <summary>
-        /// Adds an <see cref="IVideoGenerator"/> for one model, configured with access to the container (see
-        /// <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).
-        /// </summary>
-        /// <param name="configure">Configures the model to load.</param>
-        /// <param name="serviceKey">Registers the client as a keyed service under this key, or <see langword="null"/> for the default service.</param>
-        /// <returns>The same service collection.</returns>
-        public IServiceCollection AddVideoGenerator(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        public IServiceCollection AddVideoGenerator(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
             => services.AddTaskClient<IVideoGenerator>(configure, serviceKey);
 
         /// <summary>
@@ -428,153 +277,63 @@ public static class TaskServiceCollectionExtensions
         /// <param name="configure">Configures the model to load.</param>
         /// <param name="serviceKey">Registers the client as a keyed service under this key, or <see langword="null"/> for the default service.</param>
         /// <returns>The same service collection.</returns>
-        public IServiceCollection AddVideoEnhancer(Action<TaskLoadOptions> configure, object? serviceKey = null)
-            => services.AddTaskClient<IVideoEnhancer>(configure, serviceKey);
-
-        /// <summary>
-        /// Adds an <see cref="IVideoEnhancer"/> for one model, configured with access to the container (see
-        /// <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).
-        /// </summary>
-        /// <param name="configure">Configures the model to load.</param>
-        /// <param name="serviceKey">Registers the client as a keyed service under this key, or <see langword="null"/> for the default service.</param>
-        /// <returns>The same service collection.</returns>
-        public IServiceCollection AddVideoEnhancer(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        public IServiceCollection AddVideoEnhancer(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
             => services.AddTaskClient<IVideoEnhancer>(configure, serviceKey);
 
         /// <summary>Adds an <see cref="IAudioCodec"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddAudioCodec(Action<TaskLoadOptions> configure, object? serviceKey = null)
-            => services.AddTaskClient<IAudioCodec>(configure, serviceKey);
-
-        /// <summary>
-        /// Adds an <see cref="IAudioCodec"/> for one model, configured with access to the container (see
-        /// <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddAudioCodec(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        public IServiceCollection AddAudioCodec(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
             => services.AddTaskClient<IAudioCodec>(configure, serviceKey);
 
         /// <summary>Adds an <see cref="IVoiceActivityDetector"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddVoiceActivityDetector(Action<TaskLoadOptions> configure, object? serviceKey = null)
-            => services.AddTaskClient<IVoiceActivityDetector>(configure, serviceKey);
-
-        /// <summary>
-        /// Adds an <see cref="IVoiceActivityDetector"/> for one model, configured with access to the container (see
-        /// <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddVoiceActivityDetector(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        public IServiceCollection AddVoiceActivityDetector(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
             => services.AddTaskClient<IVoiceActivityDetector>(configure, serviceKey);
 
         /// <summary>Adds an <see cref="IAudioEmbedder"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddAudioEmbedder(Action<TaskLoadOptions> configure, object? serviceKey = null)
-            => services.AddTaskClient<IAudioEmbedder>(configure, serviceKey);
-
-        /// <summary>
-        /// Adds an <see cref="IAudioEmbedder"/> for one model, configured with access to the container (see
-        /// <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddAudioEmbedder(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        public IServiceCollection AddAudioEmbedder(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
             => services.AddTaskClient<IAudioEmbedder>(configure, serviceKey);
 
         /// <summary>Adds an <see cref="IAudioSeparator"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddAudioSeparator(Action<TaskLoadOptions> configure, object? serviceKey = null)
-            => services.AddTaskClient<IAudioSeparator>(configure, serviceKey);
-
-        /// <summary>
-        /// Adds an <see cref="IAudioSeparator"/> for one model, configured with access to the container (see
-        /// <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddAudioSeparator(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        public IServiceCollection AddAudioSeparator(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
             => services.AddTaskClient<IAudioSeparator>(configure, serviceKey);
 
         /// <summary>Adds an <see cref="ITimeSeriesForecaster"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddTimeSeriesForecaster(Action<TaskLoadOptions> configure, object? serviceKey = null)
-            => services.AddTaskClient<ITimeSeriesForecaster>(configure, serviceKey);
-
-        /// <summary>
-        /// Adds an <see cref="ITimeSeriesForecaster"/> for one model, configured with access to the container (see
-        /// <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddTimeSeriesForecaster(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        public IServiceCollection AddTimeSeriesForecaster(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
             => services.AddTaskClient<ITimeSeriesForecaster>(configure, serviceKey);
 
         /// <summary>Adds an <see cref="IMeshGenerator"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddMeshGenerator(Action<TaskLoadOptions> configure, object? serviceKey = null)
-            => services.AddTaskClient<IMeshGenerator>(configure, serviceKey);
-
-        /// <summary>
-        /// Adds an <see cref="IMeshGenerator"/> for one model, configured with access to the container (see
-        /// <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddMeshGenerator(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        public IServiceCollection AddMeshGenerator(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
             => services.AddTaskClient<IMeshGenerator>(configure, serviceKey);
 
         /// <summary>Adds an <see cref="IAudioGenerator"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddAudioGenerator(Action<TaskLoadOptions> configure, object? serviceKey = null)
-            => services.AddTaskClient<IAudioGenerator>(configure, serviceKey);
-
-        /// <summary>
-        /// Adds an <see cref="IAudioGenerator"/> for one model, configured with access to the container (see
-        /// <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddAudioGenerator(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        public IServiceCollection AddAudioGenerator(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
             => services.AddTaskClient<IAudioGenerator>(configure, serviceKey);
 
         /// <summary>Adds an <see cref="IMusicGenerator"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddMusicGenerator(Action<TaskLoadOptions> configure, object? serviceKey = null)
-            => services.AddTaskClient<IMusicGenerator>(configure, serviceKey);
-
-        /// <summary>
-        /// Adds an <see cref="IMusicGenerator"/> for one model, configured with access to the container (see
-        /// <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddMusicGenerator(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        public IServiceCollection AddMusicGenerator(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
             => services.AddTaskClient<IMusicGenerator>(configure, serviceKey);
 
         /// <summary>
@@ -585,28 +344,8 @@ public static class TaskServiceCollectionExtensions
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddTextEmbedder(Action<TaskLoadOptions> configure, object? serviceKey = null)
-        {
-            ArgumentNullException.ThrowIfNull(configure);
-            return services.AddTextEmbedder((options, _) => configure(options), serviceKey);
-        }
-
-        /// <summary>
-        /// Adds an <see cref="ITextEmbedder"/> for one model, configured with access to the container (see
-        /// <c>AddTextEmbedder(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddTextEmbedder(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
-        {
-            ArgumentNullException.ThrowIfNull(configure);
-            return services.AddTaskClient<ITextEmbedder>((options, provider) =>
-            {
-                TextEmbeddingLoadDefaults.Apply(options);
-                configure(options, provider);
-            }, serviceKey);
-        }
+        public IServiceCollection AddTextEmbedder(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
+        => AddTaskClientCore<ITextEmbedder>(services, TextEmbeddingLoadDefaults.Apply, configure, serviceKey);
 
         /// <summary>
         /// Adds an <see cref="ITextReranker"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>). The options
@@ -615,28 +354,8 @@ public static class TaskServiceCollectionExtensions
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddTextReranker(Action<TaskLoadOptions> configure, object? serviceKey = null)
-        {
-            ArgumentNullException.ThrowIfNull(configure);
-            return services.AddTextReranker((options, _) => configure(options), serviceKey);
-        }
-
-        /// <summary>
-        /// Adds an <see cref="ITextReranker"/> for one model, configured with access to the container (see
-        /// <c>AddTextReranker(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddTextReranker(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
-        {
-            ArgumentNullException.ThrowIfNull(configure);
-            return services.AddTaskClient<ITextReranker>((options, provider) =>
-            {
-                TextEmbeddingLoadDefaults.Apply(options);
-                configure(options, provider);
-            }, serviceKey);
-        }
+        public IServiceCollection AddTextReranker(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
+        => AddTaskClientCore<ITextReranker>(services, TextEmbeddingLoadDefaults.Apply, configure, serviceKey);
 
         /// <summary>
         /// Adds an <see cref="IMultiVectorEmbedder"/> (late-interaction (ColBERT)) for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>). The options
@@ -645,28 +364,8 @@ public static class TaskServiceCollectionExtensions
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddMultiVectorEmbedder(Action<TaskLoadOptions> configure, object? serviceKey = null)
-        {
-            ArgumentNullException.ThrowIfNull(configure);
-            return services.AddMultiVectorEmbedder((options, _) => configure(options), serviceKey);
-        }
-
-        /// <summary>
-        /// Adds an <see cref="IMultiVectorEmbedder"/> (late-interaction (ColBERT)) for one model, configured with access to the container (see
-        /// <c>AddMultiVectorEmbedder(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddMultiVectorEmbedder(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
-        {
-            ArgumentNullException.ThrowIfNull(configure);
-            return services.AddTaskClient<IMultiVectorEmbedder>((options, provider) =>
-            {
-                TextEmbeddingLoadDefaults.Apply(options);
-                configure(options, provider);
-            }, serviceKey);
-        }
+        public IServiceCollection AddMultiVectorEmbedder(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
+        => AddTaskClientCore<IMultiVectorEmbedder>(services, TextEmbeddingLoadDefaults.Apply, configure, serviceKey);
 
         /// <summary>
         /// Adds an <see cref="ISparseEmbedder"/> (sparse (SPLADE)) for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>). The options
@@ -675,28 +374,8 @@ public static class TaskServiceCollectionExtensions
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddSparseEmbedder(Action<TaskLoadOptions> configure, object? serviceKey = null)
-        {
-            ArgumentNullException.ThrowIfNull(configure);
-            return services.AddSparseEmbedder((options, _) => configure(options), serviceKey);
-        }
-
-        /// <summary>
-        /// Adds an <see cref="ISparseEmbedder"/> (sparse (SPLADE)) for one model, configured with access to the container (see
-        /// <c>AddSparseEmbedder(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddSparseEmbedder(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
-        {
-            ArgumentNullException.ThrowIfNull(configure);
-            return services.AddTaskClient<ISparseEmbedder>((options, provider) =>
-            {
-                TextEmbeddingLoadDefaults.Apply(options);
-                configure(options, provider);
-            }, serviceKey);
-        }
+        public IServiceCollection AddSparseEmbedder(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
+        => AddTaskClientCore<ISparseEmbedder>(services, TextEmbeddingLoadDefaults.Apply, configure, serviceKey);
 
         /// <summary>
         /// Adds an <see cref="ITextClassifier"/> (sequence classification) for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>). The options
@@ -705,28 +384,8 @@ public static class TaskServiceCollectionExtensions
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddTextClassifier(Action<TaskLoadOptions> configure, object? serviceKey = null)
-        {
-            ArgumentNullException.ThrowIfNull(configure);
-            return services.AddTextClassifier((options, _) => configure(options), serviceKey);
-        }
-
-        /// <summary>
-        /// Adds an <see cref="ITextClassifier"/> (sequence classification) for one model, configured with access to the container (see
-        /// <c>AddTextClassifier(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddTextClassifier(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
-        {
-            ArgumentNullException.ThrowIfNull(configure);
-            return services.AddTaskClient<ITextClassifier>((options, provider) =>
-            {
-                TextEmbeddingLoadDefaults.Apply(options);
-                configure(options, provider);
-            }, serviceKey);
-        }
+        public IServiceCollection AddTextClassifier(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
+        => AddTaskClientCore<ITextClassifier>(services, TextEmbeddingLoadDefaults.Apply, configure, serviceKey);
 
         /// <summary>
         /// Adds an <see cref="IZeroShotTextClassifier"/> (zero-shot classification through NLI) for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>). The options
@@ -735,28 +394,8 @@ public static class TaskServiceCollectionExtensions
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddZeroShotTextClassifier(Action<TaskLoadOptions> configure, object? serviceKey = null)
-        {
-            ArgumentNullException.ThrowIfNull(configure);
-            return services.AddZeroShotTextClassifier((options, _) => configure(options), serviceKey);
-        }
-
-        /// <summary>
-        /// Adds an <see cref="IZeroShotTextClassifier"/> (zero-shot classification through NLI) for one model, configured with access to the container (see
-        /// <c>AddZeroShotTextClassifier(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddZeroShotTextClassifier(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
-        {
-            ArgumentNullException.ThrowIfNull(configure);
-            return services.AddTaskClient<IZeroShotTextClassifier>((options, provider) =>
-            {
-                TextEmbeddingLoadDefaults.Apply(options);
-                configure(options, provider);
-            }, serviceKey);
-        }
+        public IServiceCollection AddZeroShotTextClassifier(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
+        => AddTaskClientCore<IZeroShotTextClassifier>(services, TextEmbeddingLoadDefaults.Apply, configure, serviceKey);
 
         /// <summary>
         /// Adds an <see cref="ITokenClassifier"/> (token classification, NER) for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>). The options
@@ -765,28 +404,8 @@ public static class TaskServiceCollectionExtensions
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddTokenClassifier(Action<TaskLoadOptions> configure, object? serviceKey = null)
-        {
-            ArgumentNullException.ThrowIfNull(configure);
-            return services.AddTokenClassifier((options, _) => configure(options), serviceKey);
-        }
-
-        /// <summary>
-        /// Adds an <see cref="ITokenClassifier"/> (token classification, NER) for one model, configured with access to the container (see
-        /// <c>AddTokenClassifier(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddTokenClassifier(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
-        {
-            ArgumentNullException.ThrowIfNull(configure);
-            return services.AddTaskClient<ITokenClassifier>((options, provider) =>
-            {
-                TextEmbeddingLoadDefaults.Apply(options);
-                configure(options, provider);
-            }, serviceKey);
-        }
+        public IServiceCollection AddTokenClassifier(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
+        => AddTaskClientCore<ITokenClassifier>(services, TextEmbeddingLoadDefaults.Apply, configure, serviceKey);
 
         /// <summary>
         /// Adds an <see cref="IEntityExtractor"/> (zero-shot entity extraction, GLiNER) for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).
@@ -795,28 +414,50 @@ public static class TaskServiceCollectionExtensions
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddEntityExtractor(Action<TaskLoadOptions> configure, object? serviceKey = null)
+        public IServiceCollection AddEntityExtractor(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
+        => AddTaskClientCore<IEntityExtractor>(services, TextEmbeddingLoadDefaults.Apply, configure, serviceKey);
+    }
+
+    private static IServiceCollection AddTaskClientCore<TClient>(IServiceCollection services, Action<TaskLoadOptions>? defaults,
+        Action<TaskLoadOptions>? configure, object? serviceKey)
+        where TClient : class, ITaskClient
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.AddSharplightTasks();
+        var modelKey = new TaskModelKey(typeof(TClient), serviceKey);
+        var options = services.AddOptions<TaskLoadOptions>(modelKey.OptionsName);
+        if (defaults is not null)
         {
-            ArgumentNullException.ThrowIfNull(configure);
-            return services.AddEntityExtractor((options, _) => configure(options), serviceKey);
+            options.Configure(defaults);
         }
 
-        /// <summary>
-        /// Adds an <see cref="IEntityExtractor"/> (zero-shot entity extraction, GLiNER) for one model, configured with access to the container (see
-        /// <c>AddEntityExtractor(configure, serviceKey)</c>).
-        /// </summary>
-        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
-        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
-        /// <returns>The service collection.</returns>
-        public IServiceCollection AddEntityExtractor(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        if (configure is not null)
         {
-            ArgumentNullException.ThrowIfNull(configure);
-            return services.AddTaskClient<IEntityExtractor>((options, provider) =>
-            {
-                TextEmbeddingLoadDefaults.Apply(options);
-                configure(options, provider);
-            }, serviceKey);
+            options.Configure(configure);
         }
+
+        services.AddKeyedSingleton(modelKey, static (provider, key) =>
+        {
+            var options = provider.GetRequiredService<IOptionsMonitor<TaskLoadOptions>>().Get(((TaskModelKey)key!).OptionsName);
+            if (options.Devices.Count == 0)
+            {
+                // A client runs its model: refuse the load up front (a model that is only inspected is loaded with TaskModel.Load).
+                throw new ArgumentException("TaskLoadOptions.Devices is empty: give at least one device in the registration's configure callback "
+                    + $"or its options (services.AddOptions<TaskLoadOptions>(\"{((TaskModelKey)key!).OptionsName}\")).", nameof(options));
+            }
+
+            return TaskModel.Load(provider.GetRequiredService<ModelLoader>(), options);
+        });
+        if (serviceKey is null)
+        {
+            services.AddSingleton(provider => CreateClient<TClient>(provider, modelKey));
+        }
+        else
+        {
+            services.AddKeyedSingleton(serviceKey, (provider, _) => CreateClient<TClient>(provider, modelKey));
+        }
+
+        return services;
     }
 
     private static TClient CreateClient<TClient>(IServiceProvider provider, TaskModelKey modelKey)

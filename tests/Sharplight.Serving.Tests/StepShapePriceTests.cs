@@ -3,6 +3,7 @@ using Sharplight.Cuda;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Serving.Tests;
@@ -83,7 +84,7 @@ public class StepShapePriceTests
         string path = Path.Combine(Models, "gguf/Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf");
         Assert.SkipUnless(File.Exists(path), $"{path} not present");
         using var device = OpenDevice(gpu);
-        using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 256 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 256 }));
         var decoder = (MultiSequenceDecoder)model.CreateBatchDecoder(slots: 2);
         Assert.Equal(gpu, decoder.RecordsStepShapes);
         using var engine = new InferenceEngine(decoder, model.Tokenizer, new EngineOptions { PricedStepShapes = priced });
@@ -91,14 +92,14 @@ public class StepShapePriceTests
         int[] prompt = [.. Enumerable.Range(0, 150).Select(_ => rng.Next(100, 5000))];
         var ct = TestContext.Current.CancellationToken;
         // Warm-up: the prompt and enough decode steps for the step prices.
-        await engine.Submit(new GenerationRequest { PromptTokens = prompt, MaxTokens = 32, Sampling = SamplingParams.GreedyDefault }).CompleteAsync(ct);
+        await engine.Submit(new GenerationRequest { PromptTokens = prompt, MaxTokens = 32, Sampling = SamplingOptions.Greedy }).CompleteAsync(ct);
         var lines = new List<string>();
         long padded = 0;
         foreach (int extra in new[] { 4, 9, 30 })
         {
             long before = decoder.PadRowsRun;
             int[] longer = [.. prompt, .. Enumerable.Range(0, extra).Select(_ => rng.Next(100, 5000))];
-            var r = await engine.Submit(new GenerationRequest { PromptTokens = longer, MaxTokens = 2, Sampling = SamplingParams.GreedyDefault }).CompleteAsync(ct);
+            var r = await engine.Submit(new GenerationRequest { PromptTokens = longer, MaxTokens = 2, Sampling = SamplingOptions.Greedy }).CompleteAsync(ct);
             long pad = decoder.PadRowsRun - before;
             padded += pad;
             lines.Add($"+{extra} tokens ({r.Usage.CachedTokens} cached): {pad} pad rows");

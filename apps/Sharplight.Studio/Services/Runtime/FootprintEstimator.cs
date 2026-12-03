@@ -4,6 +4,7 @@ using Sharplight.Models;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Runtime;
 using Sharplight.Studio.Models;
+using Sharplight.Tasks;
 using Sharplight.Tensors;
 
 namespace Sharplight.Studio.Services.Runtime;
@@ -51,7 +52,7 @@ internal sealed class FootprintEstimator(ModelLoader loader) : IDisposable
         {
             cancellationToken.ThrowIfCancellationRequested();
             var source = GgufImporter.OpenHeader(header);
-            using var model = LlmModel.Load(loader, new ModelSourceSet { Primary = source }, Options(settings, cancellationToken), cancellationToken);
+            using var model = new LlmModel(TaskModel.Load(loader, new ModelSourceSet { Primary = source }, Options(settings), cancellationToken));
             return Footprint(model, settings);
         }
     }
@@ -139,7 +140,7 @@ internal sealed class FootprintEstimator(ModelLoader loader) : IDisposable
     private LlmModel Get(ModelLoadRequest request, CancellationToken cancellationToken)
     {
         var settings = request.Settings;
-        var key = string.Join('\n', request.Path, settings.KvCacheType, settings.AllowReducedPrecision, settings.BatchTokens, settings.PackageGraphs);
+        var key = string.Join('\n', request.Path, settings.KvCacheType, settings.MatrixPrecision, settings.BatchTokens, settings.PackageGraphs);
         int index = _models.FindIndex(entry => entry.Key == key);
         if (index >= 0)
         {
@@ -149,7 +150,9 @@ internal sealed class FootprintEstimator(ModelLoader loader) : IDisposable
             return hit.Model;
         }
 
-        var model = LlmModel.Load(loader, request.Path, Options(settings, cancellationToken));
+        var options = Options(settings);
+        options.ModelPath = request.Path;
+        var model = new LlmModel(TaskModel.Load(loader, options, cancellationToken));
         _models.Insert(0, (key, model));
         while (_models.Count > CachedModels)
         {
@@ -169,14 +172,13 @@ internal sealed class FootprintEstimator(ModelLoader loader) : IDisposable
     }
 
     /// <summary>Options that read a model without a device, with the settings that change its graph.</summary>
-    private static LlmLoadOptions Options(LoadSettings settings, CancellationToken cancellationToken) => new()
+    private static LlmLoadOptions Options(LoadSettings settings) => new()
     {
         Devices = [],
         ContextLength = Math.Max(256, settings.ContextLength),
         MaxBatchTokens = Math.Max(16, settings.BatchTokens),
         KvCacheType = DataType.Get(settings.KvCacheType),
-        AllowReducedPrecision = settings.AllowReducedPrecision,
+        MatrixPrecision = settings.MatrixPrecision,
         Adapter = { PackageGraphs = settings.PackageGraphs },
-        CancellationToken = cancellationToken,
     };
 }

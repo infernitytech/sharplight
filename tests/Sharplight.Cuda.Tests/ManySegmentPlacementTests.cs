@@ -61,7 +61,7 @@ public sealed unsafe class ManySegmentPlacementTests
     /// steps (the second run of a shape captures its graph) and prompt passes, and returns the device segments and the device memory the run
     /// holds beyond what the GPU held before (every process: the test holds the GPU alone).
     /// </summary>
-    private static (int DeviceSegments, long Held, long Buffers) Run(long limit, long? reservePerSegment)
+    private static (int DeviceSegments, long Held, long Buffers) Run(long limit, long? segmentReserveBytes)
     {
         var provider = new CudaProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
@@ -77,8 +77,8 @@ public sealed unsafe class ManySegmentPlacementTests
             Devices = [new DeviceSlot { Device = device }],
             Fallback = new DeviceSlot { Device = cpu },
             Compile = new CompileOptions { MaxTokens = 16, ContextLength = 16 },
-            ReservePerDevice = 16L << 20,
-            ReservePerSegment = reservePerSegment,
+            DeviceReserveBytes = 16L << 20,
+            SegmentReserveBytes = segmentReserveBytes,
             StreamExpertsMinRows = 0,
         });
         foreach (int rows in new[] { 1, 1, 1, 1, 8, 8, 8, 1, 1 })
@@ -98,13 +98,13 @@ public sealed unsafe class ManySegmentPlacementTests
 
     /// <summary>
     /// With the device's own estimate of a segment's overhead (<see cref="IComputeDevice.SegmentOverheadBytes"/>, the default of
-    /// <see cref="PlacementOptions.ReservePerSegment"/>) the experts go to the CPU, the layers stay on the GPU, and the run stays within the limit.
+    /// <see cref="PlacementOptions.SegmentReserveBytes"/>) the experts go to the CPU, the layers stay on the GPU, and the run stays within the limit.
     /// </summary>
     [Fact]
     public void ManySegmentsStayWithinTheDeviceLimit()
     {
         const long limit = 512L << 20;
-        var (segments, held, buffers) = Run(limit, reservePerSegment: null);
+        var (segments, held, buffers) = Run(limit, segmentReserveBytes: null);
         Assert.True(segments >= 40, $"{segments} device segments");
         Assert.True(held <= limit, $"{segments} device segments hold {held >> 20} MiB after the steps, beyond the {limit >> 20} MiB limit ({buffers >> 20} MiB counted)");
     }
@@ -118,7 +118,7 @@ public sealed unsafe class ManySegmentPlacementTests
     public void SegmentsThatDoNotFitTheirGraphsRunWithout()
     {
         const long limit = 160L << 20;
-        var (segments, held, buffers) = Run(limit, reservePerSegment: 0);
+        var (segments, held, buffers) = Run(limit, segmentReserveBytes: 0);
         Assert.True(held <= limit, $"{segments} device segments hold {held >> 20} MiB after the steps, beyond the {limit >> 20} MiB limit ({buffers >> 20} MiB counted)");
     }
 }

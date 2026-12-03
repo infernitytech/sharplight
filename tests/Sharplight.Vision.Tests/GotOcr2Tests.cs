@@ -75,7 +75,7 @@ public class GotOcr2Tests
         int first = expected.IndexOf(ImagePad);
         Assert.Equal(256, expected.Count(i => i == ImagePad));
         expected.RemoveRange(first + 1, 255);
-        using var model = LlmModel.Load(TestHost.Loader, Dir, new LlmLoadOptions { Devices = [Env.Cpu()], ContextLength = 1024 }, TestContext.Current.CancellationToken);
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Dir, Devices = [Env.Cpu()], ContextLength = 1024 }, TestContext.Current.CancellationToken));
         var template = new ChatTemplate(model.ChatTemplate!, "", "");
         string prompt = template.Render([new ChatMessage("user", Parts: [ChatContentPart.Image(), ChatContentPart.FromText(" OCR: ")])], addGenerationPrompt: true,
             new Dictionary<string, object?>());
@@ -91,7 +91,7 @@ public class GotOcr2Tests
         var reference = Reference();
         var slot = Slot(gpu);
         var expected = Env.ReadFloats(Path.Combine(Dir, "sharplight-image-features.f32"));
-        using var model = LlmModel.Load(TestHost.Loader, Dir, new LlmLoadOptions { Devices = [slot], ContextLength = 1024 }, TestContext.Current.CancellationToken);
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Dir, Devices = [slot], ContextLength = 1024 }, TestContext.Current.CancellationToken));
         using var vision = model.CreateVisionEncoder();
         var image = PngCodec.Read(Path.Combine(Dir, "sharplight-sample.png"));
         var pre = vision.Preprocess(image);
@@ -132,7 +132,7 @@ public class GotOcr2Tests
                 TestHost.Converter.Convert(Dir, path);
             }
 
-            using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions { Devices = [slot], ContextLength = 1024 }, TestContext.Current.CancellationToken);
+            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [slot], ContextLength = 1024 }, TestContext.Current.CancellationToken));
             using var vision = model.CreateVisionEncoder();
             using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
             var gen = new Generator(session, model.Tokenizer, vision);
@@ -141,7 +141,7 @@ public class GotOcr2Tests
                 new Dictionary<string, object?>());
             var sb = new StringBuilder();
             var ids = new List<int>();
-            foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxNewTokens = 160, Sampling = SamplingOptions.Greedy }))
+            foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxTokens = 160, Sampling = SamplingOptions.Greedy }))
             {
                 sb.Append(t.Text);
                 ids.Add(t.Id);

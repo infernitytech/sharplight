@@ -1,23 +1,19 @@
-using Sharplight.Llm.Serving;
+using Sharplight.Llm;
 
 namespace Sharplight.AspNetCore;
 
 /// <summary>
-/// Settings of the HTTP server (see <see cref="SharplightServerExtensions"/>): which APIs are exposed, authentication, CORS,
-/// request limits and default sampling. Configure through the callback of <c>AddSharplight</c>.
+/// Settings of the HTTP server shared by every <c>MapSharplightServer</c> mapping (see <see cref="SharplightServerExtensions"/>): authentication, CORS,
+/// request limits, default sampling and which host models are served. Which APIs a mapping exposes is set per mapping on <see cref="SharplightEndpointOptions"/>. Configure through the callback of <c>AddSharplightServer</c>.
 /// </summary>
 public sealed class SharplightServerOptions
 {
-    /// <summary>Expose the OpenAI-compatible API (<c>/v1/chat/completions</c>, <c>/v1/completions</c>, <c>/v1/models</c>).</summary>
-    public bool OpenAi { get; set; } = true;
     /// <summary>
     /// Accept the request field <c>cache_salt</c> (vLLM's prefix-cache salt) from clients; it narrows prefix-cache sharing within the
     /// request's scope (<see cref="SharplightRequestContext.CacheSalt"/>, <see cref="SharplightRequestContext.Scope"/>) and can never
     /// widen it. Off by default: a request carrying it is refused with 400, and the cache key is what the host sets.
     /// </summary>
     public bool AllowClientCacheSalt { get; set; }
-    /// <summary>Expose the Anthropic-compatible API (<c>/v1/messages</c>, <c>/v1/messages/count_tokens</c>).</summary>
-    public bool Anthropic { get; set; } = true;
     /// <summary>Accepted API keys (<c>Authorization: Bearer</c> or <c>x-api-key</c>). Empty = no authentication.</summary>
     public IList<string> ApiKeys { get; set; } = [];
     /// <summary>Allowed CORS origins ("*" for any). Empty = CORS headers are not sent.</summary>
@@ -29,7 +25,7 @@ public sealed class SharplightServerOptions
     /// <summary>Total time budget per request (queue + generation); null = none.</summary>
     public TimeSpan? RequestTimeout { get; set; }
     /// <summary>Applied when a request leaves a sampling parameter out.</summary>
-    public SamplingParams DefaultSampling { get; set; } = new();
+    public SamplingOptions DefaultSampling { get; set; } = new();
     /// <summary>
     /// Default of the requests' <c>response_format_hint</c>: false leaves the JSON instruction of <c>response_format</c> /
     /// <c>output_format</c> out of the system prompt (the grammar still enforces the format); null = each model's
@@ -38,15 +34,11 @@ public sealed class SharplightServerOptions
     public bool? ResponseFormatHint { get; set; }
     /// <summary>How long shutdown waits for running requests to finish.</summary>
     public TimeSpan DrainTimeout { get; set; } = TimeSpan.FromSeconds(30);
-    /// <summary>Serve <c>/metrics</c> (Prometheus text format).</summary>
-    public bool Metrics { get; set; } = true;
     /// <summary>
     /// A request whose <c>model</c> names no registered model is answered by the default (first) chat model instead of a 404.
     /// On for a single-model server, where clients commonly send arbitrary names; off by default with several models.
     /// </summary>
     public bool UnknownModelFallsBackToDefault { get; set; }
-    /// <summary>Serve the admin endpoints (<c>GET /admin/models</c>, <c>POST /admin/models/{name}/load|unload</c>). They need an API key when keys are configured, else a loopback caller.</summary>
-    public bool Admin { get; set; } = true;
     /// <summary>
     /// Which models of the host the endpoints expose (null = all): models it rejects are not listed and are answered like unknown
     /// names, so one <c>ModelHost</c> can be shared with other code (e.g. a desktop app's chat) while only some models are served.

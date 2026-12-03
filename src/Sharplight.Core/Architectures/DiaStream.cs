@@ -31,7 +31,7 @@ internal sealed class DiaStream : IDisposable
     /// <param name="cancellationToken">Cancels the compilation of the decoder step graph.</param>
     public DiaStream(TaskModel model, int channels, int vocabulary, int width, CancellationToken cancellationToken = default)
     {
-        _decoder = model.CompileComponent(DiaGraphs.DecoderRole, DiaGraphs.StepGraph, null, cancellationToken);
+        _decoder = model.CompileComponent(DiaGraphs.DecoderRole, DiaGraphs.StepGraph, null, cancellationToken: cancellationToken);
         _channels = channels;
         _vocabulary = vocabulary;
         _width = width;

@@ -8,7 +8,7 @@ namespace Sharplight.Runtime.Experts;
 /// read, 32 reads in flight and all 8 ranks give 2.9 → 5.3 tok/s; where the reads are bandwidth-bound every extra byte costs time).
 /// </summary>
 /// <remarks>
-/// <c>SHARPLIGHT_EXPERT_READ_AUTO=0</c> turns it off; a depth asked for (<see cref="Tasks.TaskLoadOptions.ExpertReadDepth"/>, or
+/// <c>SHARPLIGHT_EXPERT_READ_AUTO=0</c> turns it off; a depth asked for (<see cref="Tasks.ExpertOptions.ReadDepth"/>, or
 /// <c>SHARPLIGHT_EXPERT_READ_DEPTH</c>) keeps the depth, an explicit
 /// <c>SHARPLIGHT_EXPERT_PREDICT_RANKS</c> / <c>SHARPLIGHT_EXPERT_PREDICT_MASS</c> the ranks. Only a store that owns its reader tunes it.
 /// </remarks>

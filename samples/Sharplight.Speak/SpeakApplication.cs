@@ -5,6 +5,7 @@ using Sharplight.Llm;
 using Sharplight.Runtime;
 using Sharplight.Samples;
 using Sharplight.Speech;
+using Sharplight.Tasks;
 using Sharplight.Vision;
 
 namespace Sharplight.Speak;
@@ -15,28 +16,32 @@ internal static class SpeakApplication
     public static async Task<int> RunAsync(SpeakSettings settings, CancellationToken cancellationToken)
     {
         var progress = new ConsoleLoadProgress();
-        using var runtime = new SampleRuntime(services => services.AddSpeechSynthesizer((options, container) =>
+        using var runtime = new SampleRuntime(services =>
         {
-            var provider = SampleRuntime.SelectProvider(container.GetRequiredService<ExecutionProviderCatalog>(), settings.UseCpu);
-            var device = provider.OpenDevice(SampleRuntime.GetDevice(provider, settings.DeviceIndex));
-            options.ModelPath = settings.ModelPath;
-            options.Devices = [new DeviceSlot { Device = device }];
-            if (settings.VocoderPath is { } vocoder)
+            // The load options open a device of the container's providers, so they are configured through the options builder.
+            services.AddSpeechSynthesizer();
+            services.AddOptions<TaskLoadOptions>(TaskLoadOptions.NameFor<ISpeechSynthesizer>()).Configure<ExecutionProviderCatalog>((options, providers) =>
             {
-                options.Auxiliary[AuxiliaryRoles.Vocoder] = vocoder;
-            }
+                var provider = SampleRuntime.SelectProvider(providers, settings.UseCpu);
+                var device = provider.OpenDevice(SampleRuntime.GetDevice(provider, settings.DeviceIndex));
+                options.ModelPath = settings.ModelPath;
+                options.Devices = [new DeviceSlot { Device = device }];
+                if (settings.VocoderPath is { } vocoder)
+                {
+                    options.Auxiliary[AuxiliaryRoles.Vocoder] = vocoder;
+                }
 
-            if (settings.ProjectorPath is { } projector)
-            {
-                options.Auxiliary[AuxiliaryRoles.Mmproj] = projector;
-            }
+                if (settings.ProjectorPath is { } projector)
+                {
+                    options.Auxiliary[AuxiliaryRoles.Mmproj] = projector;
+                }
 
-            options.Log = progress.Log;
-            options.Progress = progress;
-            // Ctrl+C cancels a cold load (and the model's later compilations) instead of waiting for it.
-            options.CancellationToken = cancellationToken;
-        }));
+                options.Log = progress.Log;
+                options.Progress = progress;
+            });
+        });
         var container = runtime.Services;
+        var audioFiles = container.GetRequiredService<IAudioFileDecoder>();
 
         var stopwatch = Stopwatch.StartNew();
         var synthesizer = container.GetRequiredService<ISpeechSynthesizer>();
@@ -44,11 +49,9 @@ internal static class SpeakApplication
 
         var options = new SpeechSynthesisOptions
         {
-            Voice = settings.Voice,
+            Voice = settings.ReferencePath is { } reference ? SpeechVoice.FromRecording(audioFiles.Decode(reference), settings.ReferenceText) : settings.Voice,
             Language = settings.Language,
             Speed = settings.Speed,
-            ReferenceAudio = settings.ReferencePath is { } reference ? WavFile.Read(reference) : null,
-            ReferenceText = settings.ReferenceText,
             Instructions = settings.Instructions,
             // Without --greedy only the seed is set: each model then samples with its own settings.
             Sampling = settings.Greedy
@@ -76,7 +79,7 @@ internal static class SpeakApplication
         }
 
         double seconds = stopwatch.Elapsed.TotalSeconds;
-        WavFile.Write(settings.OutputPath, audio);
+        container.GetRequiredService<IAudioFileEncoder>().Save(audio, settings.OutputPath);
         Console.WriteLine($"Wrote {settings.OutputPath}: {audio.Duration.TotalSeconds:F2} s of audio in {seconds:F2} s (real-time factor {seconds / Math.Max(1e-9, audio.Duration.TotalSeconds):F2}).");
         return ExitCodes.Success;
     }

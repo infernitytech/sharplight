@@ -31,7 +31,7 @@ internal static class MoshiStreams
     /// <returns>Per frame, the codes of the first <paramref name="codebooks"/> codebooks.</returns>
     public static int[][] Encode(TaskModel model, ref CompiledModel? encoder, float[] samples, int context, int count, int codebooks, CancellationToken cancellationToken)
     {
-        encoder ??= model.CompileComponent(MoshiAdapter.CodecEncoderRole, AudioCodecGraphs.EncodeGraph, null, cancellationToken);
+        encoder ??= model.CompileComponent(MoshiAdapter.CodecEncoderRole, AudioCodecGraphs.EncodeGraph, null, cancellationToken: cancellationToken);
         var component = model.Description.Component(MoshiAdapter.CodecEncoderRole);
         int frameSamples = component.ConfigValue(AudioCodecGraphs.SamplesPerFrameKey, 1920);
         int rowSamples = component.ConfigValue(AudioCodecGraphs.PositionsDenominatorKey, 960);

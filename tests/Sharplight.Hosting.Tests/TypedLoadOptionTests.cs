@@ -6,45 +6,45 @@ using Sharplight.Samples;
 namespace Sharplight.Hosting.Tests;
 
 /// <summary>
-/// The typed load options of #493 where loads are configured (#497): hosting JSON (<see cref="HostedModelDefaults"/>, <see cref="HostedModelOptions"/>,
-/// <see cref="ModelHostingOptions.CpuThreads"/>) and the command-line tools (<see cref="RuntimeOptionSet"/>).
+/// The typed load options of #493 where loads are configured (#497): hosting JSON (<see cref="HostedModelTuning"/>, <see cref="HostedModelOptions"/>,
+/// <see cref="SharplightHostingOptions.CpuThreads"/>) and the command-line tools (<see cref="RuntimeOptionSet"/>).
 /// </summary>
 public sealed class TypedLoadOptionTests
 {
     [Fact]
     public void HostingJson_ReadsMergesAndWritesTheTypedOptions()
     {
-        var plain = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelDefaults(), false);
+        var plain = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelTuning());
         Assert.Equal(MatrixPrecision.Strict, plain.MatrixPrecision);
-        Assert.Null(plain.ExpertReadDepth);
-        Assert.Equal(1, plain.ExpertPredictionLayers);
+        Assert.Null(plain.Experts.ReadDepth);
+        Assert.Equal(1, plain.Experts.PredictionLayers);
 
         var options = ModelHostingJson.Parse("""
             {
               "cpuThreads": 12,
-              "defaults": { "matrixPrecision": "fast", "expertReadDepth": 48, "expertPredictionLayers": 2 },
+              "defaults": { "matrixPrecision": "fast", "experts": { "readDepth": 48, "predictionLayers": 2 } },
               "models": [
                 { "name": "a", "path": "/a.slm" },
-                { "name": "b", "path": "/b.slm", "matrixPrecision": "Full", "expertReadDepth": 4, "expertPredictionLayers": 0 },
+                { "name": "b", "path": "/b.slm", "matrixPrecision": "Full", "experts": { "readDepth": 4, "predictionLayers": 0 } },
               ],
             }
             """);
         Assert.Equal(12, options.CpuThreads);
-        var a = HostedModelSettings.Resolve(options.Models[0], options.Defaults, false);
-        var b = HostedModelSettings.Resolve(options.Models[1], options.Defaults, false);
-        Assert.Equal((MatrixPrecision.Fast, 48, 2), (a.MatrixPrecision, a.ExpertReadDepth, a.ExpertPredictionLayers));
-        Assert.Equal((MatrixPrecision.Full, 4, 0), (b.MatrixPrecision, b.ExpertReadDepth, b.ExpertPredictionLayers));
+        var a = HostedModelSettings.Resolve(options.Models[0], options.Defaults);
+        var b = HostedModelSettings.Resolve(options.Models[1], options.Defaults);
+        Assert.Equal((MatrixPrecision.Fast, 48, 2), (a.MatrixPrecision, a.Experts.ReadDepth, a.Experts.PredictionLayers));
+        Assert.Equal((MatrixPrecision.Full, 4, 0), (b.MatrixPrecision, b.Experts.ReadDepth, b.Experts.PredictionLayers));
 
         var again = ModelHostingJson.Parse(ModelHostingJson.Serialize(options));
         Assert.Equal(12, again.CpuThreads);
         Assert.Equal(MatrixPrecision.Fast, again.Defaults.MatrixPrecision);
-        Assert.Equal(48, again.Defaults.ExpertReadDepth);
-        Assert.Equal(2, again.Defaults.ExpertPredictionLayers);
+        Assert.Equal(48, again.Defaults.Experts!.ReadDepth);
+        Assert.Equal(2, again.Defaults.Experts!.PredictionLayers);
         Assert.Equal(MatrixPrecision.Full, again.Models[1].MatrixPrecision);
         Assert.Null(again.Models[0].MatrixPrecision);
-        Assert.Null(again.Models[0].ExpertPredictionLayers);
+        Assert.Null(again.Models[0].Experts?.PredictionLayers);
 
-        var target = new ModelHostingOptions();
+        var target = new SharplightHostingOptions();
         ModelHostingJson.CopyTo(options, target);
         Assert.Equal(12, target.CpuThreads);
     }
@@ -52,7 +52,7 @@ public sealed class TypedLoadOptionTests
     [Fact]
     public void HostingJson_ReadsMergesAndWritesPackageGraphs()
     {
-        Assert.Equal(PackageGraphs.Auto, HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelDefaults(), false).PackageGraphs);
+        Assert.Equal(PackageGraphs.Auto, HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelTuning()).PackageGraphs);
 
         var options = ModelHostingJson.Parse("""
             {
@@ -63,8 +63,8 @@ public sealed class TypedLoadOptionTests
               ],
             }
             """);
-        Assert.Equal(PackageGraphs.Stored, HostedModelSettings.Resolve(options.Models[0], options.Defaults, false).PackageGraphs);
-        Assert.Equal(PackageGraphs.Rebuild, HostedModelSettings.Resolve(options.Models[1], options.Defaults, false).PackageGraphs);
+        Assert.Equal(PackageGraphs.Stored, HostedModelSettings.Resolve(options.Models[0], options.Defaults).PackageGraphs);
+        Assert.Equal(PackageGraphs.Rebuild, HostedModelSettings.Resolve(options.Models[1], options.Defaults).PackageGraphs);
 
         var again = ModelHostingJson.Parse(ModelHostingJson.Serialize(options));
         Assert.Equal(PackageGraphs.Stored, again.Defaults.PackageGraphs);
@@ -75,13 +75,13 @@ public sealed class TypedLoadOptionTests
     }
 
     [Theory]
-    [InlineData("expertReadDepth", 0)]
-    [InlineData("expertPredictionLayers", 3)]
-    [InlineData("expertPredictionLayers", -1)]
+    [InlineData("readDepth", 0)]
+    [InlineData("predictionLayers", 3)]
+    [InlineData("predictionLayers", -1)]
     public void HostingJson_RejectsOutOfRangeExpertSettings(string key, int value)
     {
-        var options = ModelHostingJson.Parse($$"""{ "models": [ { "name": "a", "path": "/a.slm", "{{key}}": {{value}} } ] }""");
-        Assert.Throws<ArgumentException>(() => HostedModelSettings.Resolve(options.Models[0], options.Defaults, false));
+        var options = ModelHostingJson.Parse($$"""{ "models": [ { "name": "a", "path": "/a.slm", "experts": { "{{key}}": {{value}} } } ] }""");
+        Assert.Throws<ArgumentException>(() => HostedModelSettings.Resolve(options.Models[0], options.Defaults));
     }
 
     [Fact]

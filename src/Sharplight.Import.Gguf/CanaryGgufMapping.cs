@@ -10,8 +10,8 @@ namespace Sharplight.Import.Gguf;
 /// decoder tensors; the repositories <c>handy-computer/canary-*-gguf</c>) → canonical <c>encoder_decoder</c>, the model a Hugging Face
 /// Canary checkpoint imports to (<c>CanaryHfMapping</c>: same weight names, keys and prompt). The encoder and front end map as for the
 /// <c>parakeet</c> files (<see cref="ParakeetGgufMapping"/>); the decoder's stored sinusoidal table (<c>dec.embed.pos_enc</c>, NeMo's
-/// buffer: sin and cos interleaved, scaled by 1 / √hidden, as transcribe.cpp uses it; transformers concatenates [sin | cos] instead) is the
-/// learned-position table. Files whose encoder is narrower than the decoder (canary-180m-flash,
+/// buffer: sin and cos interleaved, scaled by 1 / √hidden, as transcribe.cpp uses it) is the learned-position table. transformers' [sin | cos]
+/// table is the same one in its checkpoint's channel order: its conversion permutes the decoder's hidden channels to [even | odd] (#974). Files whose encoder is narrower than the decoder (canary-180m-flash,
 /// <c>enc.proj</c>) get the encoder projection. The prompt is NeMo's <c>canary2</c> template (start of context, start of transcript, emotion,
 /// source and target language, punctuation, no inverse text normalization, no timestamps, no diarization); the older <c>canary</c> format
 /// (canary-1b) is not supported.

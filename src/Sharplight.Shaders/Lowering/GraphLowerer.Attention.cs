@@ -1675,11 +1675,24 @@ public sealed partial class GraphLowerer
     /// longest run has at most rows - runs + 1): decode-only steps beyond the decode kernel's rows, and speculative verification rows. The
     /// variant still claims the launch (the later variants would run the whole step), but its blocks would only look for a run and exit:
     /// RTX PRO 4500, Qwen3-8B-FP8, 128 decode rows: 40 µs per layer, 6 % of the step (benchmarks.md §105).
+    /// The bound needs every run to have rows: steps padded to a shape bucket fill the runs table up to the slot count with empty runs
+    /// (<see cref="WellKnown.EmptyRunsStepSymbol"/> 1), where it fails. A mixed step of 64 or 128 rows at 128 slots then skipped the
+    /// flash half while its prompt runs were long, and their rows got no attention output (#1057: garbage from the first token when
+    /// many short prompts arrive at once), so the skip applies only to steps binding that symbol to 0.
     /// </summary>
-    private static KernelVariant SkipWithoutLongRuns(KernelVariant flash, TensorRef q, TensorRef runs)
-        => DiagnosticSwitches.AttentionMixedSkip
-            ? flash with { Grid = b => Rows(b, q) - Rows(b, runs) + 1 < MixedFlashMinRunRows ? new Grid(0, 0, 0) : flash.Grid(b) }
-            : flash;
+    private KernelVariant SkipWithoutLongRuns(KernelVariant flash, TensorRef q, TensorRef runs)
+    {
+        if (!DiagnosticSwitches.AttentionMixedSkip)
+        {
+            return flash;
+        }
+
+        _stepSymbols.Add(WellKnown.EmptyRunsStepSymbol);
+        return flash with
+        {
+            Grid = b => b[WellKnown.EmptyRunsStepSymbol] == 0 && Rows(b, q) - Rows(b, runs) + 1 < MixedFlashMinRunRows ? new Grid(0, 0, 0) : flash.Grid(b),
+        };
+    }
 
     /// <summary>Merges the partials of the rows that split-K decoding ran in more than one key range.</summary>
     private void EmitDecodeCombine(AttentionPlan plan, TensorRef part, DecodeAttentionPlan decode)

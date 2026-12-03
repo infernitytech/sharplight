@@ -173,26 +173,29 @@ public class GlinerTests
                 if (device != "cpu" && !actual.SequenceEqual(wanted))
                 {
                     // On a GPU a span whose score sits at the threshold may flip, and so may the type of a span whose types score alike (the tiny
-                    // token model's types differ by ~1e-4); everything else must agree.
+                    // random models' types differ by ~1e-4 to 1e-3); everything else must agree.
                     var nearThreshold = expected.Where(e => Math.Abs(e.GetProperty("score").GetSingle() - options.Threshold) < 0.01f).Count();
-                    Assert.True(nearThreshold > 0 || (tokenLevel && TypeTiesOnly(c, text, labels, expected, result.Entities)), Describe(actual) + " vs " + Describe(wanted));
+                    Assert.True(nearThreshold > 0 || TypeTiesOnly(c, text, labels, expected, result.Entities, tokenLevel), Describe(actual) + " vs " + Describe(wanted));
                     continue;
                 }
 
                 Assert.True(actual.SequenceEqual(wanted), Describe(actual) + " vs " + Describe(wanted));
                 for (int i = 0; i < expected.Count; i++)
                 {
-                    Assert.Equal(expected[i].GetProperty("score").GetSingle(), result.Entities[i].Score, device == "cpu" ? 1e-4f : 5e-3f);
+                    // GPUs: f16 GEMM inputs put the logits of a 12-layer mDeBERTa-v3-base 2-3e-3 (relative to the largest) off, ~2e-2 absolute,
+                    // which is ~5e-3 in a score near 0.5 (gliner_multi-v2.1 on CUDA: 0.5440 vs 0.5494).
+                    Assert.Equal(expected[i].GetProperty("score").GetSingle(), result.Entities[i].Score, device == "cpu" ? 1e-4f : 1e-2f);
                 }
             }
         }
     }
 
     /// <summary>
-    /// Whether <paramref name="actual"/> has the reference's spans and differs only in types whose reference span scores (token-level references:
-    /// the minimum of the start, end and inside probabilities from the recorded [words, types, 3] logits) lie within 5e-3 of each other.
+    /// Whether <paramref name="actual"/> has the reference's spans and differs only in types whose reference span scores lie within 5e-3 of each
+    /// other (token-level references: the minimum of the start, end and inside probabilities from the recorded [words, types, 3] logits; span
+    /// references: the sigmoid of the recorded [start word, width - 1, type] logit).
     /// </summary>
-    private static bool TypeTiesOnly(JsonElement c, string text, List<string> labels, List<JsonElement> expected, IReadOnlyList<ExtractedEntity> actual)
+    private static bool TypeTiesOnly(JsonElement c, string text, List<string> labels, List<JsonElement> expected, IReadOnlyList<ExtractedEntity> actual, bool tokenLevel)
     {
         if (!c.TryGetProperty("logits", out var logits) || actual.Count != expected.Count)
         {
@@ -212,6 +215,11 @@ public class GlinerTests
             if (first < 0 || last < first)
             {
                 return float.NaN;
+            }
+
+            if (!tokenLevel)
+            {
+                return last - first < logits[first].GetArrayLength() ? Sigmoid(logits[first][last - first][type].GetSingle()) : float.NaN;
             }
 
             float L(int w, int kind) => Sigmoid(logits[w][type][kind].GetSingle());

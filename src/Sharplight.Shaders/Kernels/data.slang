@@ -408,6 +408,15 @@ void split_rows_narrow(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
 // Rows of f32 (row stride X_STRIDE elements) -> block-split rows (common.slang, SPLIT_BLOCK_ROW_BYTES; #429), for the steps whose
 // rows no producing GEMM wrote in that form. One thread per 8 values, the 4 threads of a 32-value block in consecutive lanes
 // (K % 32 == 0). Values and rounding equal the producers' (split_h1 per value, split_scale of the block's largest magnitude).
+// SPLIT_PARTS 1 (fast matrix precision, #835): the block-scaled rows (hi halves only, SCALED_BLOCK_ROW_BYTES).
+#ifndef SPLIT_PARTS
+#define SPLIT_PARTS 3
+#endif
+#if SPLIT_PARTS == 1
+#define SPLIT_BLOCK_HALVES 1
+#else
+#define SPLIT_BLOCK_HALVES 2
+#endif
 struct SplitBlocksParams
 {
     float* x;
@@ -438,10 +447,12 @@ void split_blocks(uint3 dtid : SV_DispatchThreadID, uniform SplitBlocksParams p)
     float s = split_scale(m);
     uint4 lo;
     uint4 hi = split8_scaled(v, s, lo);
-    uint64_t yr = uint64_t(p.y) + row * SPLIT_BLOCK_ROW_BYTES(K);
+    uint64_t yr = uint64_t(p.y) + row * (2 * SPLIT_BLOCK_HALVES * uint64_t(K) + SPLIT_BLOCK_SCALE_BYTES(K));
     *(uint4*)(yr + c * 2) = hi;
+#if SPLIT_BLOCK_HALVES == 2
     *(uint4*)(yr + (uint64_t(K) + c) * 2) = lo;
-    if (c % 32 == 0) *(float*)(yr + 4 * uint64_t(K) + (c / 32) * 4) = 1.0 / s;
+#endif
+    if (c % 32 == 0) *(float*)(yr + 2 * SPLIT_BLOCK_HALVES * uint64_t(K) + (c / 32) * 4) = 1.0 / s;
 }
 #endif
 

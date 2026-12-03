@@ -177,8 +177,10 @@ internal sealed partial class CanaryHfMapping : IHfArchitectureMapping
     private static int Int(JsonElement element, string key, int fallback)
         => element.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetInt32() : fallback;
 
-    // NeMo's FixedPositionalEncoding: [sin | cos] of the position over geometric timescales up to 10000^((C − 2) / C), divided by √C.
-    private static float[] PositionTable(int length, int channels)
+    // NeMo's FixedPositionalEncoding in the Hugging Face checkpoint's channel order: [sin | cos] of the position over geometric timescales up
+    // to 10000^((C − 2) / C), divided by √C. NeMo's buffer interleaves sin and cos, but transformers' conversion stores every decoder weight
+    // with the hidden channels permuted to [even | odd] (its channel j is NeMo's 2j, C/2 + j is NeMo's 2j + 1), so this is the same table (#974).
+    internal static float[] PositionTable(int length, int channels)
     {
         int half = channels / 2;
         double increment = Math.Log(Math.Pow(10000, (channels - 2.0) / channels)) / (half - 1);

@@ -1,6 +1,7 @@
 using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Models;
+using Sharplight.Tasks;
 using Sharplight.Templating;
 
 namespace Sharplight.Vision.Tests;
@@ -36,10 +37,11 @@ public class Inkling2VisionTests
             "Inkling-2-Small cut GGUF, mmproj, test image or references not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = gguf,
             Devices = [slot!], ContextLength = 1024, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        });
+        }));
         Assert.True(model.Definition.Graphs.ContainsKey(WellKnown.DecodeMultimodalGraph));
         using var vision = model.CreateVisionEncoder();
         var pre = vision.Preprocess(PngCodec.Read(png));
@@ -69,10 +71,11 @@ public class Inkling2VisionTests
         string png = Path.Combine(Dir, "moon-630x470.png");
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(png), "Inkling-2-Small cut GGUF, mmproj or test image not available");
         var slot = Env.Vulkan() ?? Env.Cpu();
-        using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = gguf,
             Devices = [slot!], ContextLength = 1024, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        });
+        }));
         using var vision = model.CreateVisionEncoder();
         var image = PngCodec.Read(png);
         var prompt = new ChatTemplate(model.ChatTemplate!, "", "").Render(
@@ -89,7 +92,7 @@ public class Inkling2VisionTests
 
         using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
         var generated = new Generator(session, model.Tokenizer, vision)
-            .Generate(prompt, [image], new TextGenerationOptions { MaxNewTokens = 4, Sampling = SamplingOptions.Greedy }).ToList();
+            .Generate(prompt, [image], new TextGenerationOptions { MaxTokens = 4, Sampling = SamplingOptions.Greedy }).ToList();
         Assert.Equal(4, generated.Count);
     }
 

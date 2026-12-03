@@ -9,6 +9,7 @@ using Sharplight.Models;
 using Sharplight.Llm.Serving;
 using Sharplight.Runtime;
 using Sharplight.Samples;
+using Sharplight.Tasks;
 
 args = BenchToggles.Take(args);
 bool plain = args.Length > 4 && args[4] == "plain";
@@ -17,10 +18,11 @@ int[] depths = [.. args[3].Split(',').Select(int.Parse)];
 using var runtime = new SampleRuntime(services => services.AddCudaProvider());
 if (!runtime.Providers.TryFind(args[1], out var provider)) throw new Exception("no provider");
 var device = provider.OpenDevice(BenchDevices.SelectMany(provider, 1).First(), new DeviceOptions());
-using var model = LlmModel.Load(runtime.Loader, args[0], new LlmLoadOptions
+using var model = new LlmModel(TaskModel.Load(runtime.Loader, new LlmLoadOptions
 {
+    ModelPath = args[0],
     Devices = [new DeviceSlot { Device = device }], ContextLength = plain ? depths.Max() + 2048 : 5200, MaxBatchTokens = 512, DeviceSampling = false,
-});
+}));
 var rng = new Random(3);
 if (plain)
 {

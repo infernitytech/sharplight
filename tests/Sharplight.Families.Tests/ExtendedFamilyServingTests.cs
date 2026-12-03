@@ -2,6 +2,7 @@ using Sharplight.Cpu;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Families.Tests;
@@ -92,11 +93,12 @@ public class ExtendedFamilyServingTests
         string path = Path.Combine(Models, name);
         Assert.SkipUnless(Directory.Exists(path) || File.Exists(path), $"{path} not present");
         using var device = OpenDevice(vulkan);
-        using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = path,
             Devices = [new DeviceSlot { Device = device }], ContextLength = 128, MaxBatchTokens = 16,
             DisabledFeatures = vulkan && s_f32Gemms.Contains(name) ? new HashSet<string> { DeviceFeatures.MatrixF16, DeviceFeatures.MatrixF16Small } : new HashSet<string>(),
-        });
+        }));
         var rng = new Random(3);
         int[][] prompts = [.. new[] { 5, 13, 22, 37 }.Select(n => Enumerable.Range(0, n).Select(_ => rng.Next(10, 1000)).ToArray())];
         var ct = TestContext.Current.CancellationToken;
@@ -119,15 +121,15 @@ public class ExtendedFamilyServingTests
         using var engine = new InferenceEngine(decoder, model.Tokenizer, new EngineOptions());
         var handles = prompts.Select(p => engine.Submit(new GenerationRequest
         {
-            PromptTokens = p, MaxTokens = 24, StopAtEog = false, Logprobs = true, Sampling = SamplingParams.GreedyDefault,
+            PromptTokens = p, MaxTokens = 24, StopAtEog = false, Logprobs = true, Sampling = SamplingOptions.Greedy,
         }, ct)).ToList();
         var results = await Task.WhenAll(handles.Select(h => h.CompleteAsync(ct)));
         foreach (var r in results)
         {
-            Assert.Null(r.Error);
+            Assert.Null(r.Failure);
         }
 
-        return [.. results.Select(r => r.Logprobs.Select(l => l.TokenId).ToArray())];
+        return [.. results.Select(r => r.Logprobs.Select(l => l.Id).ToArray())];
     }
 
     private static IComputeDevice OpenDevice(bool vulkan)

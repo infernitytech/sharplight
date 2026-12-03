@@ -18,7 +18,7 @@ namespace Sharplight.Audio;
 /// <see cref="PositionsInput"/> i32 <c>[T / patch, 1]</c> to <see cref="VelocityOutput"/> f32 <c>[T, C]</c> (T a multiple of the patch size). <see cref="DecodeGraph"/>:
 /// <see cref="LatentInput"/> f32 <c>[T, C]</c> to <see cref="AudioOutput"/> f32 <c>[T · samples per frame, channels]</c>.
 /// </remarks>
-public static class AudioGenerationGraphs
+internal static class AudioGenerationGraphs
 {
     /// <summary>The caption encoder graph.</summary>
     public const string TextGraph = "text_encode";

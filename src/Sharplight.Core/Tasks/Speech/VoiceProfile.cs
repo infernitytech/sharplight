@@ -3,7 +3,7 @@ namespace Sharplight.Speech;
 /// <summary>
 /// A reusable voice of a voice-cloning speech model: the conditioning the model derived from a recording (speaker embeddings, prompt tokens, prompt
 /// mel, ...), so later requests skip the recording's encoders and the recording itself. Created by <see cref="IVoiceCloner"/>, used through
-/// <see cref="SpeechSynthesisOptions.VoiceProfile"/> with a model of the same <see cref="Architecture"/>, stored by <see cref="VoiceLibrary"/>.
+/// <see cref="SpeechVoice.FromProfile"/> with a model of the same <see cref="Architecture"/>, stored by <see cref="VoiceLibrary"/>.
 /// </summary>
 public sealed class VoiceProfile
 {

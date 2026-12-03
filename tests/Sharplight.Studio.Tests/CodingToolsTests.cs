@@ -236,13 +236,18 @@ public sealed class CodingToolsTests : IDisposable
     public void ClientBaseUrl_ReachesTheListenAddress(string host, string expected)
         => Assert.Equal(expected, CodingToolEndpoint.ClientBaseUrl(new ServerSettings { Host = host, Port = 8080 }));
 
+    /// <summary>A loaded model the coding tools can use: tool calls and a 32K context.</summary>
+    private static FakeModel CodingModel(string id, int context = CodingTool.DefaultMinimumContextLength)
+        => new(id, ModelCapabilities.Chat | ModelCapabilities.Tools) { Settings = new LoadSettings { ContextLength = context } };
+
     [Fact]
     public async Task Page_ConnectStartsTheServer_AndResetAllPutsTheSettingsBack()
     {
         using var services = new TestServices();
-        services.Runtime.Add(new FakeModel("qwen3-8b"));
+        services.Runtime.Add(CodingModel("qwen3-8b"));
         var page = new SettingsPageViewModel(services.Services).CodingTools;
         Assert.Equal("qwen3-8b", page.Model);
+        Assert.Equal("qwen3-8b", page.SelectedModel?.Id);
         Assert.Equal(["claude-code", "codex", "opencode"], page.Tools.Select(tool => tool.Id));
         var claude = page.Tools[0];
 
@@ -270,11 +275,62 @@ public sealed class CodingToolsTests : IDisposable
         await page.Tools[1].ConnectCommand.ExecuteAsync(null);
         Assert.Contains("model", page.Message, StringComparison.Ordinal);
 
-        page.Model = "qwen3-8b";
+        services.Runtime.Add(CodingModel("qwen3-8b"));
+        Assert.Equal("qwen3-8b", page.Model);
         await page.Tools[1].ConnectCommand.ExecuteAsync(null);
         Assert.Contains("OpenAI API", page.Message, StringComparison.Ordinal);
         Assert.False(page.Tools[1].IsConnected);
         Assert.False(services.Server.IsRunning);
         Assert.Equal("qwen3-8b", services.Settings.Current.CodingTools.Model);
+    }
+
+    [Fact]
+    public void Page_OffersOnlyResidentModelsWithToolCallsAndEnoughContext()
+    {
+        using var services = new TestServices();
+        services.Runtime.Add(new FakeModel("no-tools", ModelCapabilities.Chat) { Settings = new LoadSettings { ContextLength = 65536 } });
+        services.Runtime.Add(CodingModel("short", 8192));
+        services.Runtime.Add(new FakeModel("embedder", ModelCapabilities.Embedding) { Kind = ModelKindCatalog.Embeddings });
+        services.Runtime.Add(new FakeModel("broken", ModelCapabilities.Chat | ModelCapabilities.Tools)
+        {
+            Settings = new LoadSettings { ContextLength = 65536 },
+            State = ResidentState.Failed,
+        });
+        var page = new SettingsPageViewModel(services.Services).CodingTools;
+
+        Assert.Empty(page.Models);
+        Assert.Equal("", page.Model);
+        Assert.Contains("No loaded model fits", page.ModelsText, StringComparison.Ordinal);
+        Assert.Contains("no-tools (its chat template has no tool calls)", page.ModelsText, StringComparison.Ordinal);
+        Assert.Contains("short (context 8", page.ModelsText, StringComparison.Ordinal);
+        Assert.DoesNotContain("embedder", page.ModelsText, StringComparison.Ordinal);
+        Assert.DoesNotContain("broken", page.ModelsText, StringComparison.Ordinal);
+
+        services.Runtime.Add(CodingModel("qwen3-8b", 40960));
+        services.Runtime.Add(CodingModel("qwen3-30b"));
+
+        Assert.Equal(["qwen3-8b", "qwen3-30b"], page.Models.Select(model => model.Id));
+        Assert.Equal("qwen3-8b", page.SelectedModel?.Id);
+        Assert.Contains("40", page.SelectedModel!.Label, StringComparison.Ordinal);
+        page.SelectedModel = page.Models[1];
+        Assert.Equal("qwen3-30b", services.Settings.Current.CodingTools.Model);
+    }
+
+    [Fact]
+    public async Task Page_KeepsASavedModelThatIsNotResident_ButDoesNotConnectIt()
+    {
+        using var services = new TestServices(new AppSettings { CodingTools = new CodingToolsSettings { Model = "gone" } });
+        services.Runtime.Add(CodingModel("qwen3-8b"));
+        var page = new SettingsPageViewModel(services.Services).CodingTools;
+
+        Assert.Equal("gone", page.Model);
+        Assert.Null(page.SelectedModel);
+        Assert.Contains("gone is not loaded", page.ModelsText, StringComparison.Ordinal);
+
+        await page.Tools[0].ConnectCommand.ExecuteAsync(null);
+
+        Assert.False(page.Tools[0].IsConnected);
+        Assert.Contains("Choose the model", page.Message, StringComparison.Ordinal);
+        Assert.Equal("gone", services.Settings.Current.CodingTools.Model);
     }
 }

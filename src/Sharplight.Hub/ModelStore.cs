@@ -41,28 +41,6 @@ public sealed partial class ModelStore
     public string Root { get; }
 
     /// <summary>
-    /// The store directory to use (see <see cref="Resolve(string?)"/>): <paramref name="explicitRoot"/> when given, else
-    /// <c>SHARPLIGHT_MODELS</c>, else the shared settings file, else the models folder of the storage layout.
-    /// </summary>
-    /// <param name="explicitRoot">A directory given on the command line, or <see langword="null"/>.</param>
-    public static string ResolveRoot(string? explicitRoot)
-    {
-        return Resolve(explicitRoot).Root;
-    }
-
-    /// <summary>
-    /// Resolves the store of a command-line tool with this process's storage layout (<see cref="StorageLayout.Resolve"/>): see
-    /// <see cref="Resolve(string?, ModelStoreSettings?, StorageLayout)"/>, with the shared settings file of the layout
-    /// (<see cref="ModelStoreSettings.FileFor"/>).
-    /// </summary>
-    /// <param name="commandLine">A directory given on the command line, or <see langword="null"/>.</param>
-    public static ModelStoreResolution Resolve(string? commandLine)
-    {
-        var layout = StorageLayout.Resolve(StorageEnvironment.Process);
-        return Resolve(commandLine, ModelStoreSettings.Load(ModelStoreSettings.FileFor(layout)), layout);
-    }
-
-    /// <summary>
     /// Resolves the store: <paramref name="commandLine"/> (<c>--models-dir</c>) when given, else <c>SHARPLIGHT_MODELS</c>, else
     /// <paramref name="settings"/>, else the models folder of <paramref name="layout"/> (<see cref="StorageLayout.ModelsDirectory"/>).
     /// </summary>

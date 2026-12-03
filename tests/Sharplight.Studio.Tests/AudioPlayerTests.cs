@@ -153,7 +153,7 @@ public sealed class AudioPlayerTests
     {
         using var services = new TestServices();
         string path = Path.Combine(services.Directory, "clip.wav");
-        WavFile.Write(path, Ramp(32000));
+        TestWav.Write(path, Ramp(32000));
         using var player = new AudioPlayerViewModel(services.Services);
         Assert.False(player.TogglePlayCommand.CanExecute(null));
 
@@ -238,7 +238,7 @@ public sealed class AudioPlayerTests
         using var services = new TestServices();
         services.Audio.IsAvailable = false;
         string path = Path.Combine(services.Directory, "clip.wav");
-        WavFile.Write(path, Ramp(1600));
+        TestWav.Write(path, Ramp(1600));
         using var player = new AudioPlayerViewModel(services.Services);
         Assert.True(await player.LoadAsync(path));
 

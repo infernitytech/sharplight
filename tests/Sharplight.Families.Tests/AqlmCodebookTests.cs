@@ -6,6 +6,7 @@ using Sharplight.Import.HuggingFace;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Tensors;
 using Sharplight.Vulkan;
 
@@ -168,7 +169,7 @@ public sealed class AqlmCodebookTests(ITestOutputHelper output)
         var slot = new DeviceSlot { Device = provider.OpenDevice(device) };
         try
         {
-            using var model = LlmModel.Load(TestHost.Loader, dir, new LlmLoadOptions { Devices = [slot], ContextLength = 512, MaxBatchTokens = 64 });
+            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [slot], ContextLength = 512, MaxBatchTokens = 64 }));
             var graph = model.Definition.Graph(WellKnown.DecodeGraph);
             var weights = graph.Weights.Select(v => v.Weight!).Distinct().ToList();
             int codebookProducts = graph.Nodes.Count(n => n.Op.Name == "CodebookMatMul");
@@ -288,7 +289,7 @@ public sealed class AqlmCodebookTests(ITestOutputHelper output)
                 ContextLength = 260,
                 DisabledFeatures = exactDense ? new HashSet<string> { DeviceFeatures.IntDot } : new HashSet<string>(),
             },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
         model.SetInput(graph.Inputs.Single(v => v.Name == "x"), values.AsSpan());
         var parameters = new RunParameters();

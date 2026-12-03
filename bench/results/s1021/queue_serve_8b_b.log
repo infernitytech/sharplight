@@ -1,0 +1,19 @@
+23:43:20 serve serve_8b_b vllm qwen3-8b-fp8 try 1
+rc=0
+foreign mean max secs: 2.2 15 41
+23:44:57 serve serve_8b_b sharplight qwen3-8b-fp8 try 1
+rc=0
+foreign mean max secs: 0.7 14 43
+23:46:27 serve serve_8b_b vllm llama-3.1-8b-bf16 try 1
+rc=0
+foreign mean max secs: 2.4 32 62
+23:48:49 serve serve_8b_b sharplight llama-3.1-8b-bf16 try 1
+rc=0
+foreign mean max secs: 4.3 48 63
+23:55:01 serve serve_8b_b vllm gpt-oss-20b try 1
+rc=0
+foreign mean max secs: 2.1 19 32
+23:56:42 serve serve_8b_b sharplight gpt-oss-20b try 1
+rc=0
+foreign mean max secs: 2.4 19 33
+ALLDONE

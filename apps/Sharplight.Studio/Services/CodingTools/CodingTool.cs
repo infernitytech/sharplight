@@ -18,6 +18,15 @@ internal abstract class CodingTool
     /// <summary>The tool talks the Anthropic Messages API (else the OpenAI chat completions API).</summary>
     public abstract bool UsesAnthropicApi { get; }
 
+    /// <summary>
+    /// The context (tokens per sequence) a model needs to serve the tool: its system prompt and tool definitions alone take many thousand
+    /// tokens (Claude Code about 20,000), so <i>Settings &gt; Coding tools</i> offers only models loaded with at least this much.
+    /// </summary>
+    public virtual int MinimumContextLength => DefaultMinimumContextLength;
+
+    /// <summary>The <see cref="MinimumContextLength"/> of the tools Studio knows (32,768 tokens).</summary>
+    public const int DefaultMinimumContextLength = 32768;
+
     /// <summary>The settings file the connection edits.</summary>
     /// <param name="home">The user's home folder.</param>
     /// <param name="variable">Reads an environment variable.</param>

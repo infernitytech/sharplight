@@ -3,6 +3,7 @@ using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Runtime;
 using Sharplight.Samples;
+using Sharplight.Tasks;
 
 namespace Sharplight.Convert;
 
@@ -43,13 +44,13 @@ internal static class ImportanceCalibration
         }
 
         using var device = new DeviceOpener(runtime.Providers).Open(deviceSpec, options);
-        using var model = LlmModel.Load(runtime.Loader, package, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(runtime.Loader, new LlmLoadOptions
         {
+            ModelPath = package,
             Devices = [new DeviceSlot { Device = device }],
             ContextLength = chunk,
             MaxBatchTokens = chunk,
-            CancellationToken = cancellationToken,
-        });
+        }, cancellationToken));
         var tokenizer = model.Tokenizer;
         var tokens = tokenizer.Encode(File.ReadAllText(textFile), addSpecial: true, parseSpecial: false);
         int available = tokens.Length / chunk;

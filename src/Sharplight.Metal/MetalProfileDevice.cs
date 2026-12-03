@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Diagnostics;
 using Sharplight.Graph;
 using Sharplight.Runtime;
@@ -40,7 +41,9 @@ internal sealed class MetalProfileDevice : IComputeDevice
         EnabledFeatures = DeviceFeatures.Effective(Info.Features, options.DisabledFeatures);
         _code = new MetalCodeGenerator(profile.MaxSharedMemory, EnabledFeatures,
             options.ResolveSubmissionBudgetMs(profile.SubmissionBudgetMs),
-            options.ResolveConcurrentWorkgroups(profile.ConcurrentWorkgroups), 0, options.Storage);
+            options.ResolveConcurrentWorkgroups(profile.ConcurrentWorkgroups), 0,
+            profile.Properties.TryGetValue("apple_family", out var family) && int.TryParse(family, NumberStyles.None, CultureInfo.InvariantCulture, out int generation) ? generation : 0,
+            options.Storage);
         ArtifactStore = ArtifactStore.For(options);
         ArtifactTargets = [_code.CreateCodeTarget(Info.Provider)];
     }

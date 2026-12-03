@@ -150,7 +150,7 @@ internal sealed class SpeechEncoderDecoder : IDisposable
             throw new ArgumentException($"Alignment takes 1 to {ContextLength} tokens, got {tokens.Length}.", nameof(tokens));
         }
 
-        var aligner = _aligner ??= _model.CompileComponent(ModelComponentRoles.Decoder, WellKnown.AlignGraph, null, cancellationToken);
+        var aligner = _aligner ??= _model.CompileComponent(ModelComponentRoles.Decoder, WellKnown.AlignGraph, null, cancellationToken: cancellationToken);
         var graph = aligner.Graph;
         aligner.SetInput(graph.Input(InputRole.TokenIds), tokens);
         if (graph.TryInput(InputRole.Positions) is { } positions)

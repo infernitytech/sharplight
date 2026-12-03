@@ -1,4 +1,4 @@
-using Sharplight.Llm.Serving;
+using Sharplight.Llm;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
 
@@ -9,7 +9,7 @@ public class ModelHostTests
     private const long GiB = 1L << 30;
 
     private static ModelRegistration Reg(string name, FakeLoader l, bool eager = false, bool pinned = false, TimeSpan? idle = null)
-        => new() { Name = name, Loader = l, LoadAtStartup = eager, Pinned = pinned, IdleTimeout = idle };
+        => new() { Name = name, Loader = l, Lazy = !eager, Pinned = pinned, IdleTimeout = idle };
 
     private static ModelHost Host(long reserve = 0, int max = 0, TimeProvider? time = null, TimeSpan? idle = null)
         => new(new ModelHostOptions { ReserveBytes = reserve, MaxLoadedModels = max, Time = time ?? TimeProvider.System, IdleTimeout = idle, IdleCheckInterval = TimeSpan.FromHours(1) });
@@ -63,13 +63,13 @@ public class ModelHostTests
     {
         var pool = new FakePool("gpu", 10 * GiB);
         using var host = Host();
-        host.Register(Reg("emb", new FakeLoader(pool, GiB) { Kind = ModelKind.Embedding }));
+        host.Register(Reg("emb", new FakeLoader(pool, GiB) { Kind = HostedModelKind.Embedding }));
         await Assert.ThrowsAsync<ModelNotFoundException>(() => host.AcquireAsync("nope"));
-        await Assert.ThrowsAsync<ModelKindMismatchException>(() => host.AcquireAsync("emb", ModelKind.Chat));
-        Assert.Equal("emb", host.DefaultName(ModelKind.Embedding));
-        Assert.Null(host.DefaultName(ModelKind.Chat));
-        using var lease = await host.AcquireAsync("emb", ModelKind.Embedding);   // non-chat kinds register and load the same way
-        Assert.Equal(ModelKind.Embedding, lease.Model.Kind);
+        await Assert.ThrowsAsync<ModelKindMismatchException>(() => host.AcquireAsync("emb", HostedModelKind.Chat));
+        Assert.Equal("emb", host.DefaultName(HostedModelKind.Embedding));
+        Assert.Null(host.DefaultName(HostedModelKind.Chat));
+        using var lease = await host.AcquireAsync("emb", HostedModelKind.Embedding);   // non-chat kinds register and load the same way
+        Assert.Equal(HostedModelKind.Embedding, lease.Model.Kind);
     }
 
     [Fact]
@@ -564,8 +564,8 @@ public class ModelHostTests
         {
             using var lease = await host.AcquireAsync(model);
             var svc = ((FakeLoaded)lease.Model).Service;
-            var res = await svc.StartChat(new ChatRequest { Messages = [new ChatTurn("user", "hi")], Sampling = SamplingParams.GreedyDefault, MaxTokens = 60 }).CompleteAsync();
-            return res.Choices[0].Content;
+            var res = await svc.Submit(new ChatRequest { Messages = [new ChatTurn("user", "hi")], Sampling = SamplingOptions.Greedy, MaxTokens = 60 }).CompleteAsync();
+            return res.Choices[0].Text;
         }
         await Ask("a"); await Ask("b");   // load both (and warm up)
 

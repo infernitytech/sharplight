@@ -36,7 +36,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   unchanged run time. To measure cold kernel loads, set `CUDA_CACHE_DISABLE=1` (the driver's JIT cache otherwise hides the PTX JIT) and an
   empty `SHARPLIGHT_COMPILATION_CACHE` dir; the CLI runs on Vulkan unless given `--provider cuda`, and Vulkan ignores `CUDA_VISIBLE_DEVICES`.
 
-- Package rebuilds (#654, docs/model-format.md "Rebuilding packages" and "Compatibility promise"): `ArchitectureCatalog.Build` records a
+- Package rebuilds (#654, docs/model-format.md "Rebuilding packages" and "Compatibility promise"): `ModelLoader.Build` (internally `ArchitectureCatalog.Build`) records a
   `ModelBuildRecord` on every adapter-built definition (sources' metadata, weight names by `WeightInfo` identity, adapter options, builder
   revision; BILD section), and rebuilds a package from its stored weights per `AdapterOptions.PackageGraphs` (`Auto`: on an explicit non-f16
   KV cache type, a context across `graph.context_threshold`, or an older builder revision; `sharplight-convert rebuild`). Raise

@@ -296,7 +296,7 @@ public class MoshiTests
         var audio = new List<float>();
         var text = new List<string>();
         long samplesSoFar = 0;
-        await foreach (var update in client.ConverseAsync(Microphone(), options, TestContext.Current.CancellationToken))
+        await foreach (var update in client.RespondStreamingAsync(Microphone(), options, TestContext.Current.CancellationToken))
         {
             Assert.Equal(TimeSpan.FromTicks(samplesSoFar * TimeSpan.TicksPerSecond / 24000), update.Time);
             audio.AddRange(update.Audio.Samples.Span);

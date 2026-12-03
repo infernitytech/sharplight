@@ -171,7 +171,7 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec
         }
 
         var v = LoadVoice(voice);
-        var encoder = _encoder ??= _model.CompileComponent(MiniCpmoToken2WavAdapter.EncoderRole, null, null, cancellationToken);
+        var encoder = _encoder ??= _model.CompileComponent(MiniCpmoToken2WavAdapter.EncoderRole, null, null, cancellationToken: cancellationToken);
         int prompt = v.PromptTokens;
         encoder.SetInput<int>(Input(encoder, MiniCpmoToken2WavGraphs.TokensInput), tokens);
         encoder.SetInput<int>(Input(encoder, MiniCpmoToken2WavGraphs.DistancesInput), Distances(prompt, tokens.Length));
@@ -211,7 +211,7 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec
         var v = LoadVoice(voice);
         ArgumentOutOfRangeException.ThrowIfNegative(step);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(step, _steps);
-        var estimator = _estimator ??= _model.CompileComponent(MiniCpmoToken2WavAdapter.EstimatorRole, null, null, cancellationToken);
+        var estimator = _estimator ??= _model.CompileComponent(MiniCpmoToken2WavAdapter.EstimatorRole, null, null, cancellationToken: cancellationToken);
         int frames = x.Length / MiniCpmoToken2WavGraphs.MelBins;
         estimator.SetInput<float>(Input(estimator, MiniCpmoToken2WavGraphs.SampleInput), x);
         estimator.SetInput<float>(Input(estimator, MiniCpmoToken2WavGraphs.MeanInput), mu);
@@ -283,7 +283,7 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec
     /// <param name="cancellationToken">Cancels the lazy compilation of the F0 graph on the first call.</param>
     public float[] F0(float[] mel, CancellationToken cancellationToken = default)
     {
-        var f0Graph = _f0 ??= _model.CompileComponent(MiniCpmoToken2WavAdapter.VocoderRole, MiniCpmoToken2WavAdapter.F0Graph, null, cancellationToken);
+        var f0Graph = _f0 ??= _model.CompileComponent(MiniCpmoToken2WavAdapter.VocoderRole, MiniCpmoToken2WavAdapter.F0Graph, null, cancellationToken: cancellationToken);
         int frames = mel.Length / MiniCpmoToken2WavGraphs.MelBins;
         f0Graph.SetInput<float>(Input(f0Graph, ChatterboxVocoderGraph.MelInput), mel);
         var run = new RunParameters();
@@ -303,7 +303,7 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec
         int frames = mel.Length / MiniCpmoToken2WavGraphs.MelBins;
         int samples = frames * _samplesPerFrame;
         var f0 = F0(mel, cancellationToken);
-        var vocoder = _vocoder ??= _model.CompileComponent(MiniCpmoToken2WavAdapter.VocoderRole, MiniCpmoToken2WavAdapter.VocoderGraph, null, cancellationToken);
+        var vocoder = _vocoder ??= _model.CompileComponent(MiniCpmoToken2WavAdapter.VocoderRole, MiniCpmoToken2WavAdapter.VocoderGraph, null, cancellationToken: cancellationToken);
         noise ??= (NoiseSource ?? ((n, s) => SpeechNoise.Gaussian(n, s)))(samples * _harmonics, 1);
         vocoder.SetInput<float>(Input(vocoder, ChatterboxVocoderGraph.MelInput), mel);
         vocoder.SetInput<float>(Input(vocoder, ChatterboxVocoderGraph.SinesInput), Sines(f0, _samplesPerFrame, _harmonics, SampleRate));

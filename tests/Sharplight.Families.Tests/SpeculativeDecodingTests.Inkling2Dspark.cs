@@ -1,9 +1,9 @@
 using System.Runtime.InteropServices;
 using Sharplight.Architectures;
 using Sharplight.Llm;
-using Sharplight.Llm.Serving;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Tensors;
 using Sharplight.Vision;
 
@@ -103,18 +103,19 @@ public partial class SpeculativeDecodingTests
         Dictionary<string, List<(int[] Context, int[] Drafts)>> proposals = [];
         foreach (var form in new[] { "gguf", "mtp", "bundled" })
         {
-            using var model = LlmModel.Load(TestHost.Loader, Inkling2DsparkTarget, new LlmLoadOptions
+            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
             {
+                ModelPath = Inkling2DsparkTarget,
                 Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 64, DeviceSampling = vulkan,
                 Auxiliary = { [AuxiliaryRoles.Draft] = Inkling2DsparkDrafter(form) },
-            });
+            }));
             Assert.True(model.HasDraftHead);
             Assert.Equal(DflashDraftHead.TapsOutput, model.Definition.Properties[WellKnown.DraftHiddenSource]);
             Assert.Equal(4, model.Definition.Property<int>(WellKnown.DraftBlockSize));
-            expected ??= await Generate(model, model.CreateBatchDecoder(Slots), null, prompts, SamplingParams.GreedyDefault, ct);
+            expected ??= await Generate(model, model.CreateBatchDecoder(Slots), null, prompts, SamplingOptions.Greedy, ct);
             var decoder = model.CreateBatchDecoder(Slots, maxLogitsRows: Slots * (Drafts + 1), draftTokens: Drafts);
             var recorder = new RecordingSpeculator(model.CreateMtpSpeculator(Slots, Drafts));
-            var (actual, metrics, _) = await GenerateWithMetrics(model, decoder, recorder, prompts, SamplingParams.GreedyDefault, ct);
+            var (actual, metrics, _) = await GenerateWithMetrics(model, decoder, recorder, prompts, SamplingOptions.Greedy, ct);
             Assert.Equal(expected, actual);
             Assert.True(metrics.DraftTokens > 0, "no drafts were verified");
             TestContext.Current.SendDiagnosticMessage($"{form}: {metrics.AcceptedDraftTokens} of {metrics.DraftTokens} drafts accepted, {recorder.Proposals.Count} proposals");

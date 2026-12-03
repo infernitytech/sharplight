@@ -141,7 +141,7 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer
             foreach (string chunk in Text.Split(normalized, _maxChunkTokens))
             {
                 var latents = new List<float[]>();
-                foreach (var latent in GenerateLatents(chunk, options?.Voice, noise, cancellationToken))
+                foreach (var latent in GenerateLatents(chunk, options?.Voice?.Name, noise, cancellationToken))
                 {
                     latents.Add(latent);
                 }
@@ -151,7 +151,7 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer
 
             return new AudioBuffer(samples.ToArray(), SampleRate);
         }, cancellationToken).ConfigureAwait(false);
-        return new SpeechSynthesisResult(audio, options?.Voice ?? DefaultVoice);
+        return new SpeechSynthesisResult(audio, options?.Voice?.Name ?? DefaultVoice);
     }
 
     /// <inheritdoc/>
@@ -177,7 +177,7 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer
             {
                 var latents = new List<float[]>();
                 int decoded = 0;
-                using var generation = GenerateLatents(chunk, options?.Voice, noise, cancellationToken).GetEnumerator();
+                using var generation = GenerateLatents(chunk, options?.Voice?.Name, noise, cancellationToken).GetEnumerator();
                 while (await Task.Run(generation.MoveNext, cancellationToken).ConfigureAwait(false))
                 {
                     latents.Add(generation.Current);
@@ -233,7 +233,7 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer
             }
         }
 
-        var step = _step ??= _model.CompileComponent(PocketTtsAdapter.TextModelRole, PocketTtsGraph.StepGraph, null, cancellationToken);
+        var step = _step ??= _model.CompileComponent(PocketTtsAdapter.TextModelRole, PocketTtsGraph.StepGraph, null, cancellationToken: cancellationToken);
         step.ResetState();
         var rows = new float[ids.Length * _hidden];
         for (int i = 0; i < ids.Length; i++)
@@ -344,7 +344,7 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer
         }
 
         var tables = _tables.Value;
-        _codec ??= _model.CompileComponent(PocketTtsAdapter.CodecRole, AudioCodecGraphs.DecodeGraph, null, cancellationToken);
+        _codec ??= _model.CompileComponent(PocketTtsAdapter.CodecRole, AudioCodecGraphs.DecodeGraph, null, cancellationToken: cancellationToken);
         var input = new float[count * _latent];
         for (int f = 0; f < count; f++)
         {
@@ -442,7 +442,7 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer
     // Lagrangian self-distillation: x ← x + v(c, s, t, x) / n for s = i / n, t = (i + 1) / n, starting from the noise.
     private float[] Flow(Tables tables, float[] hidden, float[] noise, CancellationToken cancellationToken)
     {
-        var flow = _flow ??= _model.CompileComponent(PocketTtsAdapter.FlowRole, PocketTtsGraph.FlowGraph, null, cancellationToken);
+        var flow = _flow ??= _model.CompileComponent(PocketTtsAdapter.FlowRole, PocketTtsGraph.FlowGraph, null, cancellationToken: cancellationToken);
         var x = (float[])noise.Clone();
         flow.SetInput<float>(Input(flow, PocketTtsGraph.ConditionInput), hidden);
         var velocity = new float[_latent];

@@ -7,6 +7,7 @@ using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight;
+using Sharplight.Tasks;
 
 // #654: load (definition + first session compile) of a package with stored vs rebuilt graphs on CUDA.
 var services = SharplightDefaults.CreateServiceProvider();
@@ -17,9 +18,9 @@ foreach (string mode in args[1..])
 {
     var log = new List<string>();
     var sw = Stopwatch.StartNew();
-    var options = new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 4096, Log = log.Add };
+    var options = new LlmLoadOptions { ModelPath = args[0], Devices = [new DeviceSlot { Device = device }], ContextLength = 4096, Log = log.Add };
     options.Adapter.PackageGraphs = mode == "rebuild" ? PackageGraphs.Rebuild : PackageGraphs.Stored;
-    using var model = LlmModel.Load(loader, args[0], options);
+    using var model = new LlmModel(TaskModel.Load(loader, options));
     double load = sw.Elapsed.TotalMilliseconds;
     using (var session = model.CreateSession())
     {

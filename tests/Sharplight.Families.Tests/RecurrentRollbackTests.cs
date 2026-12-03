@@ -3,6 +3,7 @@ using Sharplight.Cuda;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Tensors;
 using Sharplight.Vulkan;
 
@@ -81,11 +82,12 @@ public class RecurrentRollbackTests
         // (tiny-random-arwkv7 on the CPU: up to 2.2e-3 of the logit scale).
         float tolerance = recurrentStateType is null ? 2e-3f : 5e-3f;
         using var device = OpenDevice(vulkan);
-        using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = path,
             Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 64, DeviceSampling = false,
             DisabledFeatures = new HashSet<string> { DeviceFeatures.IntDot }, RecurrentStateType = recurrentStateType,
-        });
+        }));
         using var speculative = model.CreateBatchDecoder(2, maxLogitsRows: 2 * (DraftTokens + 1), draftTokens: DraftTokens);
         using var reference = model.CreateBatchDecoder(2, maxLogitsRows: 2);
         Assert.False(speculative.CanTruncate, $"{relativePath} should have recurrent state ({ops})");

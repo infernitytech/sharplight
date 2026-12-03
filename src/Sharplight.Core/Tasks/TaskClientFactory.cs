@@ -2,7 +2,7 @@ namespace Sharplight.Tasks;
 
 /// <summary>An <see cref="ITaskClientFactory"/> made of delegates, for registering an implementation without a factory class.</summary>
 /// <typeparam name="TClient">The client interface produced.</typeparam>
-public sealed class TaskClientFactory<TClient> : ITaskClientFactory
+internal sealed class TaskClientFactory<TClient> : ITaskClientFactory
     where TClient : class, ITaskClient
 {
     private readonly Func<TaskModel, TClient> _create;

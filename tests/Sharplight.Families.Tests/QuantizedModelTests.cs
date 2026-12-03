@@ -3,6 +3,7 @@ using Sharplight.Cpu;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Families.Tests;
@@ -63,7 +64,7 @@ public class QuantizedModelTests
             slot = new DeviceSlot { Device = provider.OpenDevice(provider.GetDevices()[0]) };
         }
 
-        using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions { Devices = [slot], ContextLength = 256, MaxBatchTokens = 256 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [slot], ContextLength = 256, MaxBatchTokens = 256 }));
         try
         {
             using var session = model.CreateSession(WellKnown.DecodeGraph);

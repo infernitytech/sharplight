@@ -25,7 +25,7 @@ public sealed class EncoderOnlyRecognizer(TaskModel model) : ISpeechRecognizer
 
     public object? GetService(Type serviceType, object? serviceKey = null) => serviceType.IsInstanceOfType(model) ? model : null;
 
-    public Task<Transcription> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<SpeechRecognitionResult> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
     {
         using var encoder = model.CompileComponent("encoder");
         var run = new RunParameters();
@@ -37,7 +37,7 @@ public sealed class EncoderOnlyRecognizer(TaskModel model) : ISpeechRecognizer
         string vocab = Encoding.UTF8.GetString(model.ReadAttachment("tokenizer", "vocab"));
         string text = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{vocab}:{hidden.Sum():F3}");
         var segment = new TranscriptionSegment { Start = TimeSpan.Zero, End = audio.Duration, Text = text };
-        return Task.FromResult(new Transcription(text, null, [segment], audio.Duration));
+        return Task.FromResult(new SpeechRecognitionResult(text, null, [segment], audio.Duration));
     }
 
     public async IAsyncEnumerable<TranscriptionSegment> TranscribeStreamingAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null,

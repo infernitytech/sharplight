@@ -7,15 +7,15 @@ namespace Sharplight.Native;
 internal unsafe struct NativeModelOptions
 {
     public uint StructSize;
-    public int ContextLength;
+    public uint Flags;
     public byte* Path;
+    public byte* Task;
     public byte* Device;
     public byte* KvType;
     public byte* Projector;
     public long KvTokens;
+    public int ContextLength;
     public int Slots;
     public int BatchTokens;
-    public int CpuOffload;
     public uint Reserved;
-    public byte* Task;
 }

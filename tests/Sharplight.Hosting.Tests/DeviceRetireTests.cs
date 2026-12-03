@@ -36,7 +36,7 @@ public sealed class DeviceRetireTests
     public void TheInventory_RetiresTheDeviceOfALoss()
     {
         var provider = new ListedProvider("vulkan", [s_gpu], info => new FakeMemoryDevice(info, default));
-        using var inventory = new DeviceInventory(new ExecutionProviderCatalog([provider]), Options.Create(new ModelHostingOptions()));
+        using var inventory = new DeviceInventory(new ExecutionProviderCatalog([provider]), Options.Create(new SharplightHostingOptions()));
         var device = inventory.Open(inventory.Devices[0]);
         var lost = new DeviceLostException(device, "The driver reported VK_ERROR_DEVICE_LOST.");
         Assert.Same(device, lost.ComputeDevice);

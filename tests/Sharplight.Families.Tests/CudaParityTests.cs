@@ -2,6 +2,7 @@ using Sharplight.Cuda;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Families.Tests;
@@ -98,16 +99,17 @@ public class CudaParityTests
         using var device = provider.OpenDevice(info);
         // The integer-dot matvec quantizes activations; it is off so that the comparison checks the provider, not that approximation.
         // kernel_binaries and memory_budget do not change the kernels and stay as they are.
-        using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = path,
             Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 256,
             DisabledFeatures = disabled,
-        });
+        }));
         int[] tokens;
         using (var session = model.CreateSession(WellKnown.DecodeGraph))
         {
             var generator = new Generator(session, model.Tokenizer);
-            tokens = [.. generator.Generate(Prompt, new TextGenerationOptions { MaxNewTokens = Tokens, Sampling = SamplingOptions.Greedy }).Where(t => t.Id >= 0).Select(t => t.Id)];
+            tokens = [.. generator.Generate(Prompt, new TextGenerationOptions { MaxTokens = Tokens, Sampling = SamplingOptions.Greedy }).Where(t => t.Id >= 0).Select(t => t.Id)];
         }
 
         using var teacherForced = model.CreateSession(WellKnown.DecodeGraph);

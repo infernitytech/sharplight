@@ -3,6 +3,7 @@ using Sharplight.Cuda;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Families.Tests;
@@ -76,7 +77,7 @@ public class PrefixCacheParityTests
         string path = Path.Combine(Models, name);
         Assert.SkipUnless(Directory.Exists(path) || File.Exists(path), $"{path} not present");
         using var device = OpenDevice(gpu);
-        using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = maxBatch });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = maxBatch }));
         var rng = new Random(5);
         int vocab = Math.Min(1000, model.Tokenizer.VocabSize);
         int[] prefix = [.. Enumerable.Range(0, 40).Select(_ => rng.Next(10, vocab))];
@@ -158,7 +159,7 @@ public class PrefixCacheParityTests
 
             var alt = expected.Alternatives[i];
             double margin = alt.Count > 1 ? alt[0].Logprob - alt[1].Logprob : double.PositiveInfinity;
-            bool tie = nearTie > 0 && margin < nearTie && alt.Count > 1 && alt[1].TokenId == actual.Tokens[i];
+            bool tie = nearTie > 0 && margin < nearTie && alt.Count > 1 && alt[1].Id == actual.Tokens[i];
             Assert.True(tie, $"token {i}: {actual.Tokens[i]} instead of {expected.Tokens[i]} (reference margin {margin:F4}, near-tie bound {nearTie}); "
                 + $"expected [{string.Join(", ", expected.Tokens)}], actual [{string.Join(", ", actual.Tokens)}]");
             return;
@@ -169,10 +170,10 @@ public class PrefixCacheParityTests
     {
         var r = await engine.Submit(new GenerationRequest
         {
-            PromptTokens = prompt, MaxTokens = 16, StopAtEog = false, Logprobs = true, TopLogprobs = 2, Sampling = SamplingParams.GreedyDefault,
+            PromptTokens = prompt, MaxTokens = 16, StopAtEog = false, Logprobs = true, TopLogprobs = 2, Sampling = SamplingOptions.Greedy,
         }, ct).CompleteAsync(ct);
-        Assert.Null(r.Error);
-        return new Generated([.. r.Logprobs.Select(l => l.TokenId)], [.. r.Logprobs.Select(l => l.TopAlternatives)], r.Usage.CachedTokens);
+        Assert.Null(r.Failure);
+        return new Generated([.. r.Logprobs.Select(l => l.Id)], [.. r.Logprobs.Select(l => l.TopAlternatives)], r.Usage.CachedTokens);
     }
 
     private static IComputeDevice OpenDevice(bool gpu)

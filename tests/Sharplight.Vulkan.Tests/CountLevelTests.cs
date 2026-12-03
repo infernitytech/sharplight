@@ -71,7 +71,7 @@ public sealed class CountLevelTests
         {
             Devices = [new DeviceSlot { Device = Gpu.Device! }],
             Compile = new CompileOptions { MaxTokens = 64 },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
             GroupDataDependentCounts = group,
         });
         return model.Plan.Segments.Count;
