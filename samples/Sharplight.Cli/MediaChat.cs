@@ -11,11 +11,11 @@ using Sharplight.Video;
 namespace Sharplight.Cli;
 
 /// <summary>
-/// One-shot chat with recordings (<c>--audio</c>) or videos (<c>--video</c>): audio and video input exist only on the serving path, so the prompt,
-/// the images, the videos and the recordings go as one user message through a one-slot <see cref="InferenceEngine"/> and a <see cref="ModelService"/> (chat template, audio placeholder
-/// rows, reasoning parsing), as in <c>/v1/chat/completions</c> with <c>input_audio</c> parts.
+/// One-shot chat with images (<c>--image</c>), recordings (<c>--audio</c>) or videos (<c>--video</c>): the prompt, the images, the videos and the
+/// recordings go as one user message through a one-slot <see cref="InferenceEngine"/> and a <see cref="ModelService"/> (chat template, image /
+/// audio placeholder rows, reasoning parsing), as in <c>/v1/chat/completions</c> with <c>image_url</c> / <c>input_audio</c> parts.
 /// </summary>
-internal static class AudioChat
+internal static class MediaChat
 {
     private const int SamplingSeed = 42;
 
@@ -61,7 +61,7 @@ internal static class AudioChat
         return new ChatTurn("user", Parts: parts);
     }
 
-    /// <exception cref="SampleException">The model takes no audio (or video) input, or generation failed.</exception>
+    /// <exception cref="SampleException">The model takes no image, audio or video input, or generation failed.</exception>
     public static void Run(LoadedModel loaded, GenerationSettings settings, IReadOnlyList<string> imagePaths,
         IReadOnlyList<AudioBuffer> recordings, IReadOnlyList<VideoClip> videos, TextWriter output, TextWriter log, CancellationToken cancellationToken)
     {
@@ -81,12 +81,13 @@ internal static class AudioChat
             throw new SampleException("The model has no vision tower; --image needs --mmproj for GGUF models.");
         }
 
-        // One slot with the audio tower, and the vision encoder only when the turn has images or video; the engine carries the chat template.
+        // One slot with the vision encoder only when the turn has images or video and the audio tower only when it has recordings; the engine
+        // carries the chat template.
         using var engine = model.CreateEngine(new ChatModelOptions
         {
             Slots = 1,
             RgbImage = imagePaths.Count > 0 || videos.Count > 0,
-            AudioInput = true,
+            AudioInput = recordings.Count > 0,
         });
         var service = new ModelService(engine);
         if (!service.HasChatTemplate)
@@ -139,9 +140,10 @@ internal static class AudioChat
         {
             double decodeSeconds = (total - prefill).TotalSeconds;
             log.WriteLine(
-                $"prompt: {counts.PromptTokens} tok in {prefill.TotalMilliseconds:F0} ms (recordings encoded and prefilled)"
+                $"prompt: {counts.PromptTokens} tok in {prefill.TotalMilliseconds:F0} ms (media encoded and prefilled)"
                 + $" | generated: {counts.CompletionTokens} tok, {Math.Max(0, counts.CompletionTokens - 1) / Math.Max(1e-9, decodeSeconds):F2} tok/s"
-                + $" | recordings: {recordings.Count} ({recordings.Sum(r => r.Duration.TotalSeconds):F1} s)"
+                + (imagePaths.Count > 0 ? $" | images: {imagePaths.Count}" : "")
+                + (recordings.Count > 0 ? $" | recordings: {recordings.Count} ({recordings.Sum(r => r.Duration.TotalSeconds):F1} s)" : "")
                 + (videos.Count > 0 ? $" | videos: {string.Join("; ", videos.Select(VideoFiles.Describe))}" : ""));
         }
     }

@@ -1,11 +1,13 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using Sharplight.Llm;
+using Sharplight.Runtime;
 using Sharplight.Samples;
 using Sharplight.Tokenizers;
 using Sharplight.Vision;
 
-namespace Sharplight.Cli;
+namespace Sharplight.Cli.Diagnostics;
 
 /// <summary>
 /// Greedy decoding one token at a time straight through the session, for comparisons with llama.cpp
@@ -16,35 +18,46 @@ namespace Sharplight.Cli;
 /// </summary>
 internal static class GreedyTracer
 {
-    public static void Run(LoadedModel loaded, GenerationSettings settings, IReadOnlyList<RgbImage> images, string outputPath, TextWriter output, TextWriter log, CancellationToken cancellationToken)
+    /// <summary>Compiles a single-sequence session of <paramref name="graph"/>, decodes greedily on it and writes the trace to <paramref name="outputPath"/>.</summary>
+    /// <param name="model">The loaded model.</param>
+    /// <param name="graph">The decode graph (<see cref="Models.WellKnown.DecodeMultimodalGraph"/> for a trace with images).</param>
+    /// <param name="settings">Prompt and length.</param>
+    /// <param name="images">Images of the prompt (none: a text prompt).</param>
+    /// <param name="devices">The devices the model runs on, written to the trace with their CPU kernel tier.</param>
+    /// <param name="outputPath">The JSON trace.</param>
+    /// <param name="output">Receives the generated text.</param>
+    /// <param name="log">Receives the timing line.</param>
+    /// <param name="cancellationToken">Stops between steps.</param>
+    public static void Run(LlmModel model, string graph, GreedyTraceSettings settings, IReadOnlyList<RgbImage> images, IReadOnlyList<DeviceInfo> devices,
+        string outputPath, TextWriter output, TextWriter log, CancellationToken cancellationToken)
     {
-        var tokenizer = loaded.Model.Tokenizer;
-        using var vision = images.Count > 0 ? loaded.Model.CreateVisionEncoder() : null;
-        string text = vision is not null ? TextGenerator.RenderImageChat(loaded, settings, images.Count, vision.ImageToken)
-            : settings.UseChatTemplate ? TextGenerator.RenderChat(loaded, settings.Prompt) : settings.Prompt;
+        var tokenizer = model.Tokenizer;
+        using var vision = images.Count > 0 ? model.CreateVisionEncoder() : null;
+        string text = settings.RenderPrompt(vision?.ImageToken);
+        using var session = model.CreateSession(graph);
         int[] prompt;
         Func<float[]> prefillPrompt;
         if (vision is null)
         {
-            prompt = tokenizer.Encode(text, addSpecial: !settings.UseChatTemplate, parseSpecial: true);
-            prefillPrompt = () => loaded.Session.Process(prompt);
+            prompt = tokenizer.Encode(text, addSpecial: settings.AddSpecialTokens, parseSpecial: true);
+            prefillPrompt = () => session.Process(prompt);
         }
         else
         {
             var tokens = tokenizer.Encode(vision.Parameters.WithImageTokens(text), addSpecial: true, parseSpecial: true);
             var preprocessed = images.Select(vision.Preprocess).ToList();
             var embeddings = preprocessed.Select(vision.Encode).ToList();
-            var context = new MultimodalContext(loaded.Model.Definition,
+            var context = new MultimodalContext(model.Definition,
                 t => tokenizer.Encode(t, addSpecial: false, parseSpecial: true) is [var id] ? id : null);
             var architecture = vision.Multimodal ?? throw new SampleException("The model has no multimodal prompt assembly.");
             var assembled = architecture.Assemble(context, tokens, preprocessed, 0);
             prompt = assembled.Tokens;
-            prefillPrompt = () => loaded.Session.Process(assembled, embeddings);
+            prefillPrompt = () => session.Process(assembled, embeddings);
         }
 
-        if (loaded.Session.ReasoningEfforts is { } efforts)
+        if (session.ReasoningEfforts is { } efforts)
         {
-            loaded.Session.SteeringScale = efforts.TryGetScale(settings.ReasoningEffort, out float scale) ? scale
+            session.SteeringScale = efforts.TryGetScale(settings.ReasoningEffort, out float scale) ? scale
                 : throw new SampleException($"Unknown reasoning effort '{settings.ReasoningEffort}'; the model knows {string.Join(", ", efforts.Names)}.");
         }
 
@@ -101,7 +114,7 @@ internal static class GreedyTracer
 
             if (step + 1 < settings.MaxNewTokens)
             {
-                logits = loaded.Session.Process([best]);
+                logits = session.Process([best]);
             }
         }
 
@@ -110,12 +123,11 @@ internal static class GreedyTracer
         var total = sw.Elapsed;
         log.WriteLine($"prompt: {prompt.Length} tok in {prefill.TotalMilliseconds:F0} ms | generated: {ids.Count} tok, "
             + $"{Math.Max(0, ids.Count - 1) / Math.Max(1e-9, (total - prefill).TotalSeconds):F2} tok/s");
-        var devices = loaded.Fallback is { } fallback ? [.. loaded.Devices, fallback] : loaded.Devices;
-        WriteTrace(outputPath, prompt, ids, margin, gaps, text, devices.Select(slot => slot.Device.Info).ToList());
+        WriteTrace(outputPath, prompt, ids, margin, gaps, text, devices);
     }
 
     private static void WriteTrace(string path, int[] prompt, List<int> ids, float margin, List<(int Token, float Gap)> gaps, string text,
-        IReadOnlyList<Runtime.DeviceInfo> devices)
+        IReadOnlyList<DeviceInfo> devices)
     {
         using var stream = File.Create(path);
         using var json = new Utf8JsonWriter(stream);
