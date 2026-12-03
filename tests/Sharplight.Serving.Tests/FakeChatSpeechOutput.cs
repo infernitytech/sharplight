@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Sharplight.Audio;
 using Sharplight.Llm.Serving.Chat;
+using Sharplight.Speech;
 
 namespace Sharplight.Serving.Tests;
 
@@ -8,10 +9,18 @@ namespace Sharplight.Serving.Tests;
 /// A chat model's own voice for tests (#1058): speaks each answer token as one 10-sample chunk at 16 kHz (value = token / 256) and records the tokens and hidden
 /// states it got. Its template context sets <c>use_tts_template</c>. With <see cref="StreamingChunk"/> it speaks while the text is generated (#1158): it reads
 /// the answer's final rows in chunks of that many tokens and records each chunk in <see cref="Chunks"/> (the whole answer still goes to <see cref="Spoken"/>).
+/// It takes voices from recordings (#1222) as voices of <see cref="Family"/>: saved in the caller's library, else kept in memory; an answer in a saved voice
+/// records the library it came from in <see cref="Answers"/>.
 /// </summary>
 internal sealed class FakeChatSpeechOutput : IChatSpeechOutput
 {
     public const int Rate = 16000;
+
+    /// <summary>The architecture of the voices it takes.</summary>
+    public const string Family = "fake-chat-voice";
+
+    private static readonly string[] s_builtIn = ["default", "warm"];
+    private readonly List<string> _taken = [];
 
     public string DefaultVoice => "default";
 
@@ -23,14 +32,71 @@ internal sealed class FakeChatSpeechOutput : IChatSpeechOutput
     /// <summary>The chunks the streaming mode read: tokens and whether the chunk was the last.</summary>
     public List<(int[] Tokens, bool Last)> Chunks { get; } = [];
 
-    public ValueTask<IReadOnlyList<string>> GetVoicesAsync(CancellationToken cancellationToken = default) => new(["default", "warm"]);
+    /// <summary>Every answer begun: its voice and the root of the library its saved voice came from (null for a built-in or in-memory voice).</summary>
+    public List<(string Voice, string? Library)> Answers { get; } = [];
 
-    public ValueTask<ChatSpokenAnswer> BeginAnswerAsync(string? voice = null, CancellationToken cancellationToken = default)
+    public string? VoiceArchitecture => Family;
+
+    public ValueTask<IReadOnlyList<string>> GetVoicesAsync(VoiceLibrary? library = null, CancellationToken cancellationToken = default)
+    {
+        lock (_taken)
+        {
+            return new([.. s_builtIn, .. library?.List(Family) ?? [.. _taken]]);
+        }
+    }
+
+    public Task<VoiceProfile> CreateVoiceAsync(string name, AudioBuffer recording, VoiceLibrary? library = null, CancellationToken cancellationToken = default)
+    {
+        if (s_builtIn.Contains(name))
+        {
+            throw new ArgumentException($"'{name}' is a built-in voice.", nameof(name));
+        }
+
+        var profile = new VoiceProfile
+        {
+            Name = name,
+            Architecture = Family,
+            SampleRate = recording.SampleRate,
+            Tensors = new Dictionary<string, VoiceTensor> { ["mean"] = VoiceTensor.From(new float[] { recording.Samples.Length }) },
+        };
+        if (library is not null)
+        {
+            library.Save(profile);
+        }
+        else
+        {
+            lock (_taken)
+            {
+                _taken.Add(name);
+            }
+        }
+
+        return Task.FromResult(profile);
+    }
+
+    public ValueTask<ChatSpokenAnswer> BeginAnswerAsync(string? voice = null, VoiceLibrary? library = null, CancellationToken cancellationToken = default)
     {
         voice ??= DefaultVoice;
-        if (voice is not ("default" or "warm"))
+        string? source = null;
+        if (!s_builtIn.Contains(voice))
         {
-            throw new ArgumentException($"The model has no voice '{voice}'.", nameof(voice));
+            bool known;
+            lock (_taken)
+            {
+                known = library is null ? _taken.Contains(voice) : library.ArchitectureOf(voice) == Family;
+            }
+
+            if (!known)
+            {
+                throw new ArgumentException($"The model has no voice '{voice}'.", nameof(voice));
+            }
+
+            source = library?.Root;
+        }
+
+        lock (Answers)
+        {
+            Answers.Add((voice, source));
         }
 
         var context = new Dictionary<string, object?> { ["use_tts_template"] = true };

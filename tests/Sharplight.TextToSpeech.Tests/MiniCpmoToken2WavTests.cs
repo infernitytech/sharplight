@@ -200,7 +200,7 @@ public class MiniCpmoToken2WavTests
         Assert.True(worstAudio < 2e-2, $"worst chunk audio relative RMS error {worstAudio:E2}");
     }
 
-    /// <summary>Streaming through <see cref="MiniCpmoToken2Wav.DecodeStreamingAsync"/>: one second per chunk, 160 ms of lead-in, intelligible.</summary>
+    /// <summary>Streaming through <see cref="MiniCpmoToken2Wav.DecodeStreamingAsync(IAsyncEnumerable{int}, string, CancellationToken)"/>: one second per chunk, 160 ms of lead-in, intelligible.</summary>
     [Fact]
     public async Task Streams_speech_tokens_end_to_end()
     {
