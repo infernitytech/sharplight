@@ -86,7 +86,11 @@ internal sealed unsafe class FfmpegVideoReader : IDisposable
             ffmpeg.avcodec_flush_buffers(_decoder);
         }
 
-        var sequencer = new FrameSequencer(options.FramesPerSecond, start, options.MaxFrames ?? int.MaxValue, emit);
+        int[]? picks = Picks(options);
+        int limit = Math.Min(options.MaxFrames ?? int.MaxValue, picks?.Length ?? int.MaxValue);
+        var sequencer = new FrameSequencer(options.FramesPerSecond, start, limit, emit);
+        int source = 0;
+        int nextPick = 0;
         double lastTime = start;
         bool draining = false;
         while (!sequencer.IsFull)
@@ -143,7 +147,25 @@ internal sealed unsafe class FfmpegVideoReader : IDisposable
                 else if (!beforeStart)
                 {
                     lastTime = time;
-                    sequencer.Add(Convert(_frame, options), time);
+                    if (picks is null)
+                    {
+                        sequencer.Add(Convert(_frame, options), time);
+                    }
+                    else
+                    {
+                        if (nextPick < picks.Length && picks[nextPick] == source)
+                        {
+                            VideoFrame picked = Convert(_frame, options);
+                            while (nextPick < picks.Length && picks[nextPick] == source)
+                            {
+                                sequencer.Add(picked, time);
+                                nextPick++;
+                            }
+                        }
+
+                        source++;
+                        ended = nextPick == picks.Length;
+                    }
                 }
 
                 ffmpeg.av_frame_unref(_frame);
@@ -161,6 +183,29 @@ internal sealed unsafe class FfmpegVideoReader : IDisposable
 
         double lastFrameEnd = lastTime + (sourceRate > 0 ? 1 / sourceRate : 0);
         sequencer.Finish(Math.Min(end, lastFrameEnd));
+    }
+
+    /// <summary>The sorted frame indices of <see cref="VideoDecodeOptions.FrameIndices"/>, or <see langword="null"/> for every frame.</summary>
+    private static int[]? Picks(VideoDecodeOptions options)
+    {
+        if (options.FrameIndices is not { } indices)
+        {
+            return null;
+        }
+
+        if (options.FramesPerSecond is not null)
+        {
+            throw new ArgumentException("FrameIndices and FramesPerSecond cannot be combined.", nameof(options));
+        }
+
+        int[] sorted = [.. indices];
+        if (sorted.Any(i => i < 0))
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "Frame indices must not be negative.");
+        }
+
+        Array.Sort(sorted);
+        return sorted;
     }
 
     /// <summary>Decodes the first audio stream to interleaved float samples.</summary>
@@ -308,9 +353,9 @@ internal sealed unsafe class FfmpegVideoReader : IDisposable
         byte[] data = rgb ? new byte[width * height * 3] : new byte[width * height + 2 * chromaWidth * chromaHeight];
         fixed (byte* pixels = data)
         {
-            byte*[] planes = rgb ? [pixels] : [pixels, pixels + width * height, pixels + width * height + chromaWidth * chromaHeight];
-            int[] strides = rgb ? [width * 3] : [width, chromaWidth, chromaWidth];
-            ffmpeg.sws_scale(_scale, frame->data, frame->linesize, 0, frame->height, planes, strides);
+            byte*[] planes = rgb ? FfmpegPlanes.Packed(pixels) : [pixels, pixels + width * height, pixels + width * height + chromaWidth * chromaHeight, null];
+            int[] strides = rgb ? FfmpegPlanes.Packed(width * 3) : [width, chromaWidth, chromaWidth, 0];
+            FfmpegError.Check(FfmpegPlanes.Scale(_scale, FfmpegPlanes.Data(frame), FfmpegPlanes.Strides(frame), 0, frame->height, planes, strides), "convert the frame");
         }
 
         return new VideoFrame

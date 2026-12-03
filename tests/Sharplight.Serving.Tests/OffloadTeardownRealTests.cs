@@ -83,20 +83,20 @@ public sealed class OffloadTeardownRealTests
             switch (teardown)
             {
                 case Teardown.UnloadThenDispose:
-                    Assert.True(await host.UnloadAsync(Name));
+                    Assert.True(await host.UnloadAsync(Name, cancellationToken: TestContext.Current.CancellationToken));
                     host.Dispose();
                     break;
                 case Teardown.DisposeDuringUnload:
-                    var unload = host.UnloadAsync(Name);
+                    var unload = host.UnloadAsync(Name, cancellationToken: TestContext.Current.CancellationToken);
                     host.Dispose();
-                    await unload.WaitAsync(TimeSpan.FromMinutes(1));
+                    await unload.WaitAsync(TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken);
                     break;
                 case Teardown.DisposeDuringDecode:
                     var running = GenerateAsync(host, 200);
                     await WaitForDecodeAsync(host);
                     host.Dispose();
                     // The request is cut off: it ends early (cancelled) or fails, but it ends.
-                    await Task.WhenAny(running).WaitAsync(TimeSpan.FromMinutes(1));
+                    await Task.WhenAny(running).WaitAsync(TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken);
                     break;
             }
 

@@ -82,8 +82,8 @@ public sealed class LicenseAcceptanceTests
         using var services = new TestServices();
         var gate = services.Licenses;
 
-        Assert.True(await gate.RequestAsync(null));
-        var first = gate.RequestAsync(Terms());
+        Assert.True(await gate.RequestAsync(null, TestContext.Current.CancellationToken));
+        var first = gate.RequestAsync(Terms(), TestContext.Current.CancellationToken);
         Assert.False(first.IsCompleted);
         Assert.Equal("omni", gate.Pending!.Key);
         gate.Accept();
@@ -92,11 +92,11 @@ public sealed class LicenseAcceptanceTests
         Assert.Null(gate.Pending);
         var saved = Assert.Single(services.Settings.Current.AcceptedLicenses);
         Assert.Equal(("omni", "other", "v1"), (saved.Key, saved.License, saved.TermsVersion));
-        Assert.True((await gate.RequestAsync(Terms())));
+        Assert.True((await gate.RequestAsync(Terms(), TestContext.Current.CancellationToken)));
         Assert.True(gate.HasAccepted("omni"));
 
         // Changed terms are asked again.
-        var again = gate.RequestAsync(Terms(version: "v2"));
+        var again = gate.RequestAsync(Terms(version: "v2"), TestContext.Current.CancellationToken);
         Assert.False(again.IsCompleted);
         gate.Decline();
         Assert.False(await again);
@@ -109,8 +109,8 @@ public sealed class LicenseAcceptanceTests
         using var services = new TestServices();
         var gate = services.Licenses;
         using var cancel = new CancellationTokenSource();
-        var a1 = gate.RequestAsync(Terms());
-        var a2 = gate.RequestAsync(Terms());
+        var a1 = gate.RequestAsync(Terms(), TestContext.Current.CancellationToken);
+        var a2 = gate.RequestAsync(Terms(), TestContext.Current.CancellationToken);
         var b = gate.RequestAsync(Terms("other-model"), cancel.Token);
 
         gate.Accept();

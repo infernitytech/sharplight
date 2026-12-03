@@ -77,13 +77,13 @@ public sealed class FailedGenerationTests
                 var d = Decoder();
                 d.Corrupt = BadFrom(from, value);
                 using var e = new InferenceEngine(d, new FakeTokenizer());
-                var r = await e.Submit(Req("x", Sampling(sampling), json)).CompleteAsync(TestContext.Current.CancellationToken);
+                var r = await e.Submit(Req("x", Sampling(sampling), json), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
                 Assert.Equal(FinishReason.Error, r.Finish);
                 Assert.Equal(from, r.Usage.CompletionTokens);
                 Assert.Contains("logits", r.Failure?.Message);
 
                 d.Corrupt = null;
-                var next = await e.Submit(Req("x", json: json)).CompleteAsync(TestContext.Current.CancellationToken);
+                var next = await e.Submit(Req("x", json: json), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
                 Assert.Equal((FinishReason.Stop, """{"city":"Rome"}"""), (next.Finish, next.Text));
             }
         }
@@ -97,7 +97,7 @@ public sealed class FailedGenerationTests
         var d = new FakeDeviceSamplingDecoder(Decoder());
         d.Inner.Corrupt = BadFrom(from, float.NaN);
         using var e = new InferenceEngine(d, new FakeTokenizer());
-        var r = await e.Submit(Req("x")).CompleteAsync(TestContext.Current.CancellationToken);
+        var r = await e.Submit(Req("x"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.NotEmpty(d.SampledRows);
         Assert.Equal(FinishReason.Error, r.Finish);
         Assert.Equal(from, r.Usage.CompletionTokens);
@@ -139,13 +139,13 @@ public sealed class FailedGenerationTests
             }
         };
         using var e = new InferenceEngine(d, new FakeTokenizer());
-        var bad = await e.Submit(Req(System + "A")).CompleteAsync(TestContext.Current.CancellationToken);
+        var bad = await e.Submit(Req(System + "A"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(FinishReason.Error, bad.Finish);
         poisoned = false;
-        var good = await e.Submit(Req(System + "B")).CompleteAsync(TestContext.Current.CancellationToken);
+        var good = await e.Submit(Req(System + "B"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(0, good.Usage.CachedTokens);
         Assert.Equal(FinishReason.Stop, good.Finish);
-        Assert.Equal(64, (await e.Submit(Req(System + "C")).CompleteAsync(TestContext.Current.CancellationToken)).Usage.CachedTokens);
+        Assert.Equal(64, (await e.Submit(Req(System + "C"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken)).Usage.CachedTokens);
     }
 
     [Theory]
@@ -164,13 +164,13 @@ public sealed class FailedGenerationTests
             }
         };
         using var e = new InferenceEngine(d, new FakeTokenizer());
-        Assert.Equal(FinishReason.Stop, (await e.Submit(Req(System + "A")).CompleteAsync(TestContext.Current.CancellationToken)).Finish);
+        Assert.Equal(FinishReason.Stop, (await e.Submit(Req(System + "A"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken)).Finish);
         fail = true;
-        var failed = await e.Submit(Req(new string('x', 70))).CompleteAsync(TestContext.Current.CancellationToken);
+        var failed = await e.Submit(Req(new string('x', 70)), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(FinishReason.Error, failed.Finish);
         Assert.Contains("command buffer failed", failed.Failure?.Message);
         fail = false;
-        var after = await e.Submit(Req(System + "B")).CompleteAsync(TestContext.Current.CancellationToken);
+        var after = await e.Submit(Req(System + "B"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal((FinishReason.Stop, 0), (after.Finish, after.Usage.CachedTokens));
     }
 
@@ -179,17 +179,17 @@ public sealed class FailedGenerationTests
     {
         var d = Decoder();
         using var e = new InferenceEngine(d, new FakeTokenizer());
-        Assert.Equal(FinishReason.Stop, (await e.Submit(Req("first")).CompleteAsync(TestContext.Current.CancellationToken)).Finish);
+        Assert.Equal(FinishReason.Stop, (await e.Submit(Req("first"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken)).Finish);
 
         // The device fails while the second request takes the slot of the first.
         d.ResetFault = _ => throw new DeviceExecutionException("fake", "reset failed");
-        var r = await e.Submit(Req("other")).CompleteAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
+        var r = await e.Submit(Req("other"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
         Assert.Equal(FinishReason.Error, r.Finish);
         Assert.Contains("reset failed", r.Failure?.Message);
         d.ResetFault = null;
-        var next = await e.Submit(Req("third")).CompleteAsync(TestContext.Current.CancellationToken);
+        var next = await e.Submit(Req("third"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal((FinishReason.Stop, """{"city":"Rome"}"""), (next.Finish, next.Text));
-        Assert.True(await e.DrainAsync(TimeSpan.FromSeconds(10)));
+        Assert.True(await e.DrainAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
     }
 
     [Fact]

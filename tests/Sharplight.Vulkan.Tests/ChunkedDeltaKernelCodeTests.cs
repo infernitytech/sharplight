@@ -24,7 +24,7 @@ public sealed class ChunkedDeltaKernelCodeTests
                     {
                         foreach (string entry in new[] { "delta_chunk_qk", "delta_chunk_prep", "delta_chunk_state" })
                         {
-                            var kernel = compiler.CompileLibrary("chunked.slang", entry, target, macros);
+                            var kernel = compiler.CompileLibrary("chunked.slang", entry, target, macros, null, TestContext.Current.CancellationToken);
                             Assert.True(kernel.Code.Length > 0, $"shared {shared} no_delta {noDelta} parts {parts} {entry} {target}");
                         }
                     }

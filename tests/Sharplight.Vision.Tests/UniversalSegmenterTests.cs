@@ -80,7 +80,7 @@ public class UniversalSegmenterTests
 
         foreach (var (backend, slot) in backends)
         {
-            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(name), Devices = [slot] });
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(name), Devices = [slot] }, TestContext.Current.CancellationToken);
             var provider = new TaskClientProvider([.. Env.TaskFactories()]);
             using var segmenter = provider.Create<IUniversalSegmenter>(model);
             CheckQueries(model, image, reference, backend);
@@ -156,7 +156,7 @@ public class UniversalSegmenterTests
         {
             Directory.CreateDirectory(dir);
             path = Path.Combine(dir, "model.slm");
-            TestHost.Packages.Convert(Model(name), path);
+            TestHost.Packages.Convert(Model(name), path, cancellationToken: TestContext.Current.CancellationToken);
         }
 
         try

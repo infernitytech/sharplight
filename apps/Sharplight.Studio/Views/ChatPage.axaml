@@ -142,6 +142,12 @@
               <TextBlock Text="The selected model cannot listen to recordings (it has no audio tower the engine runs). Pick a model with the Audio badge or remove the recording." TextWrapping="Wrap" />
             </StackPanel>
           </Border>
+          <Border Classes="warn" IsVisible="{Binding VideoNotSupported}">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Path Classes="icon" Stroke="{DynamicResource WarningBrush}" Data="{StaticResource IconWarning}" />
+              <TextBlock Text="The selected model cannot take video (it has no video-capable vision tower or decoder the engine runs). Pick a model with the Video badge or remove the video." TextWrapping="Wrap" />
+            </StackPanel>
+          </Border>
           <TextBlock Classes="caption" Text="{Binding Notice}" IsVisible="{Binding HasNotice}" TextWrapping="Wrap" />
           <Border x:Name="Composer" Classes="composer" DragDrop.AllowDrop="True">
             <StackPanel Spacing="6">
@@ -160,10 +166,12 @@
                         </Border>
                         <Path Classes="icon accent large" Data="{StaticResource IconDocument}" IsVisible="{Binding IsDocument}" Margin="4,0" />
                         <Path Classes="icon accent large" Data="{StaticResource IconWave}" IsVisible="{Binding IsAudio}" Margin="4,0" />
+                        <Path Classes="icon accent large" Data="{StaticResource IconVideo}" IsVisible="{Binding IsVideo}" Margin="4,0" />
                         <StackPanel VerticalAlignment="Center">
                           <TextBlock Text="{Binding Name}" FontSize="12.5" MaxWidth="180" TextTrimming="CharacterEllipsis" />
                           <TextBlock Classes="caption" Text="{Binding EstimatedTokens, StringFormat='~{0} tokens'}" IsVisible="{Binding IsDocument}" />
                           <TextBlock Classes="caption" Text="{Binding Detail}" IsVisible="{Binding IsAudio}" />
+                          <TextBlock Classes="caption" Text="{Binding Detail}" IsVisible="{Binding IsVideo}" />
                         </StackPanel>
                         <Button Classes="ghost icon" Padding="3" ToolTip.Tip="Remove"
                                 Command="{Binding $parent[ItemsControl].((chat:ConversationViewModel)DataContext).RemoveAttachmentCommand}" CommandParameter="{Binding}">
@@ -275,6 +283,13 @@
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                   <Path Classes="icon accent" Data="{StaticResource IconDocument}" />
                                   <TextBlock Text="{Binding Name}" FontSize="12.5" />
+                                </StackPanel>
+                              </Border>
+                              <Border Classes="inset" Padding="10,6" IsVisible="{Binding IsVideo}">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                  <Path Classes="icon accent" Data="{StaticResource IconVideo}" />
+                                  <TextBlock Text="{Binding Name}" FontSize="12.5" />
+                                  <TextBlock Classes="caption" Text="{Binding Detail}" VerticalAlignment="Center" />
                                 </StackPanel>
                               </Border>
                               <Border Classes="inset" Padding="10,6" IsVisible="{Binding IsAudio}">

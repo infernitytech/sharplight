@@ -1,0 +1,24 @@
+diff --git a/samples/Sharplight.Cli/BenchmarkRunner.cs b/samples/Sharplight.Cli/BenchmarkRunner.cs
+index 5e56a80ef..80bb1cc4c 100644
+--- a/samples/Sharplight.Cli/BenchmarkRunner.cs
++++ b/samples/Sharplight.Cli/BenchmarkRunner.cs
+@@ -126,6 +126,8 @@ internal sealed class BenchmarkRunner
+         return stopwatch.Elapsed.TotalSeconds;
+     }
+ 
++    private readonly List<double> _g = [];
++
+     private void WarmUp()
+     {
+         _session.Process(_promptTokens);
+@@ -171,7 +173,10 @@ internal sealed class BenchmarkRunner
+             cancellationToken.ThrowIfCancellationRequested();
+             _session.Reset();
+             seconds.Add(TimeSeconds(() => _session.Process(_promptTokens)));
++            _g.Add(ProfiledSegments.Sum(x => x.LastGpuMs));
+         }
++        _g.Sort();
++        _log.WriteLine($"prefill GPU ms: best {_g[0]:F3} q25 {_g[_g.Count / 4]:F3} median {Median(_g):F3}");
+ 
+         seconds.Sort();
+         return seconds;

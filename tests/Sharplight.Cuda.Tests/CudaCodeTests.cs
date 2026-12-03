@@ -20,7 +20,7 @@ public sealed class CudaCodeTests
     public void LibraryKernelCompilesToCudaWithItsBlockSize()
     {
         var compiler = new SlangCompiler();
-        var kernel = compiler.CompileLibrary("norm.slang", "main", ShaderTarget.CudaSource, NormMacros());
+        var kernel = compiler.CompileLibrary("norm.slang", "main", ShaderTarget.CudaSource, NormMacros(), null, TestContext.Current.CancellationToken);
 
         string source = Encoding.UTF8.GetString(kernel.Code);
 
@@ -74,7 +74,7 @@ public sealed class CudaCodeTests
     {
         RequireNvrtc();
         var compiler = new SlangCompiler(new NvrtcTranslator(75));
-        var kernel = compiler.CompileLibrary("norm.slang", "main", ShaderTarget.Ptx, NormMacros());
+        var kernel = compiler.CompileLibrary("norm.slang", "main", ShaderTarget.Ptx, NormMacros(), null, TestContext.Current.CancellationToken);
 
         var ptx = CudaPtx.Parse(kernel.Code, "norm");
 

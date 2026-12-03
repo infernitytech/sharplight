@@ -39,7 +39,7 @@ public sealed class WindowKvPrecompileTests : IDisposable
         string source = Path.Combine(Models, name);
         Assert.SkipUnless(File.Exists(source), $"{source} not present (artifacts models/tiny-siglip-vl-assets-issue-98, models/tiny-gemma4-vl-assets-issue-104).");
         string package = Path.Combine(_directory, Path.GetFileNameWithoutExtension(name) + ".slm");
-        TestHost.Packages.Convert(source, package);
+        TestHost.Packages.Convert(source, package, cancellationToken: TestContext.Current.CancellationToken);
 
         var ct = TestContext.Current.CancellationToken;
         using var cuda = new CudaProvider();
@@ -85,7 +85,7 @@ public sealed class WindowKvPrecompileTests : IDisposable
             Devices = [new DeviceSlot { Device = opened }],
             ContextLength = PrecompileOptions.DefaultContextLength,
             MaxBatchTokens = BatchTokens,
-        }));
+        }, cancellationToken: TestContext.Current.CancellationToken));
         using var session = model.CreateSession();
         Assert.Equal(0, SlangCompiler.Statistics.Compiled - before);
         Assert.NotNull(session.Compiled.Graph.TryInput(InputRole.KvWindowBlockTable));

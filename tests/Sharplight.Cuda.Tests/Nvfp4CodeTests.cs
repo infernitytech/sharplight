@@ -11,7 +11,7 @@ public sealed class Nvfp4CodeTests
         Assert.SkipWhen(NvrtcTranslator.NvrtcVersion is null, "NVRTC is not installed (Sharplight.Cuda.Runtime).");
         var compiler = new SlangCompiler(new NvrtcTranslator(75));
 
-        var kernel = compiler.CompileLibrary("nvfp4.slang", "main", ShaderTarget.Ptx, new Dictionary<string, string> { ["SG"] = "32" });
+        var kernel = compiler.CompileLibrary("nvfp4.slang", "main", ShaderTarget.Ptx, new Dictionary<string, string> { ["SG"] = "32" }, null, TestContext.Current.CancellationToken);
 
         Assert.NotEmpty(kernel.Code);
     }

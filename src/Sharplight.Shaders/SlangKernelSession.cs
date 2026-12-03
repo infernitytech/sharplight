@@ -277,9 +277,11 @@ internal sealed unsafe class SlangKernelSession : IDisposable
     {
         public CompilerOptionValueKind Kind;
         public int IntValue0;
+#pragma warning disable CS0649 // part of the native layout; no option set here uses the second value pair
         public int IntValue1;
         public byte* StringValue0;
         public byte* StringValue1;
+#pragma warning restore CS0649
     }
 
     /// <summary>slang::TargetDesc.</summary>

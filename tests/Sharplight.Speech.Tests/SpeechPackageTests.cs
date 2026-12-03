@@ -33,7 +33,7 @@ public sealed class SpeechPackageTests : IDisposable
         }
 
         string package = Path.Combine(_directory, name + ".slm");
-        TestHost.Packages.Convert(source, package);
+        TestHost.Packages.Convert(source, package, cancellationToken: TestContext.Current.CancellationToken);
 
         var info = ModelPackage.Inspect(package);
         Assert.True(info.Definition.HasDescription);
@@ -75,7 +75,7 @@ public sealed class SpeechPackageTests : IDisposable
         }
 
         string package = Path.Combine(_directory, name + ".slm");
-        TestHost.Packages.Convert(source, package);
+        TestHost.Packages.Convert(source, package, cancellationToken: TestContext.Current.CancellationToken);
         var description = ModelPackage.Inspect(package).Definition.Description;
         Assert.Equal(ModelKinds.SpeechRecognition, description.Kind);
         Assert.Contains(description.Components, c => c.Role == ModelComponentRoles.FeatureExtractor);
@@ -103,7 +103,7 @@ public sealed class SpeechPackageTests : IDisposable
         }
 
         string package = Path.Combine(_directory, "cohere-transcribe.slm");
-        TestHost.Packages.Convert(source, package);
+        TestHost.Packages.Convert(source, package, cancellationToken: TestContext.Current.CancellationToken);
         var definition = ModelPackage.Inspect(package).Definition;
         Assert.Equal(ModelKinds.SpeechRecognition, definition.Description.Kind);
         Assert.True(definition.Metadata.ContainsKey(SpeechKeys.ChunkSeconds));
@@ -129,7 +129,7 @@ public sealed class SpeechPackageTests : IDisposable
         }
 
         string package = Path.Combine(_directory, "tiny.en.slm");
-        TestHost.Packages.Convert(source, package);
+        TestHost.Packages.Convert(source, package, cancellationToken: TestContext.Current.CancellationToken);
         var logs = new List<string>();
         var vulkan = new VulkanProvider();
         var devices = vulkan.GetDevices();

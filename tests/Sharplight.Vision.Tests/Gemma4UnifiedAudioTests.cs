@@ -138,7 +138,7 @@ public class Gemma4UnifiedAudioTests
         var result = await service.Submit(request, ct).CompleteAsync(ct);
         string answer = result.Choices[0].Text ?? "";
         Console.Error.WriteLine($"Gemma 4 12B QAT audio chat: {answer}");
-        Assert.Equal(model.Tokenizer.Decode(ExpectedIds[..^1]), ExpectedAnswer);
+        Assert.Equal(ExpectedAnswer, model.Tokenizer.Decode(ExpectedIds[..^1]));
         Assert.Equal(ExpectedAnswer, answer);
     }
 }

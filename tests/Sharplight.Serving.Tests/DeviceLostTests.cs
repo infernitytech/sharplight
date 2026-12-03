@@ -44,8 +44,8 @@ public sealed class DeviceLostTests
             }
         };
         using var e = new InferenceEngine(d, new FakeTokenizer());
-        var running = e.Submit(Req("first", 100000));
-        var waiting = e.Submit(Req("second"));
+        var running = e.Submit(Req("first", 100000), TestContext.Current.CancellationToken);
+        var waiting = e.Submit(Req("second"), TestContext.Current.CancellationToken);
         Assert.True(await T.WaitUntil(() => e.GetMetrics().ActiveSequences == 1));
         Assert.Null(e.DeviceLost);
         Volatile.Write(ref lose, true);
@@ -59,7 +59,7 @@ public sealed class DeviceLostTests
         }
 
         Assert.NotNull(e.DeviceLost);
-        var rejected = Assert.Throws<DeviceLostException>(() => e.Submit(Req("third")));
+        var rejected = Assert.Throws<DeviceLostException>(() => e.Submit(Req("third"), TestContext.Current.CancellationToken));
         Assert.Same(e.DeviceLost, rejected.InnerException);
     }
 
@@ -77,11 +77,11 @@ public sealed class DeviceLostTests
             }
         };
         using var e = new InferenceEngine(d, new FakeTokenizer());
-        var failed = await e.Submit(Req("x")).CompleteAsync(TestContext.Current.CancellationToken);
+        var failed = await e.Submit(Req("x"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.IsType<DeviceExecutionException>(failed.Failure);
         Assert.Null(e.DeviceLost);
         fail = false;
-        Assert.Equal(FinishReason.Stop, (await e.Submit(Req("x")).CompleteAsync(TestContext.Current.CancellationToken)).Finish);
+        Assert.Equal(FinishReason.Stop, (await e.Submit(Req("x"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken)).Finish);
     }
 
     [Fact]
@@ -98,7 +98,7 @@ public sealed class DeviceLostTests
         {
             first = (FakeLoaded)lease.Model;
             first.Decoder.Fault = LoseAfter(0);
-            var r = await first.Engine.Submit(Req("x")).CompleteAsync(TestContext.Current.CancellationToken);
+            var r = await first.Engine.Submit(Req("x"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
             Assert.IsType<DeviceLostException>(r.Failure);
             Assert.NotNull(first.DeviceLost);
         }
@@ -109,7 +109,7 @@ public sealed class DeviceLostTests
             Assert.NotSame(first, second);
             Assert.True(first.Disposed);
             Assert.Equal(2, loader.Loads);
-            var r = await second.Engine.Submit(Req("x")).CompleteAsync(TestContext.Current.CancellationToken);
+            var r = await second.Engine.Submit(Req("x"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
             Assert.Equal((FinishReason.Stop, "ok"), (r.Finish, r.Text));
         }
 
@@ -131,7 +131,7 @@ public sealed class DeviceLostTests
         {
             var model = (FakeLoaded)lease.Model;
             model.Decoder.Fault = LoseAfter(0);
-            await model.Engine.Submit(Req("x")).CompleteAsync(TestContext.Current.CancellationToken);
+            await model.Engine.Submit(Req("x"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         }
 
         Assert.Equal(1, host.SweepIdle());

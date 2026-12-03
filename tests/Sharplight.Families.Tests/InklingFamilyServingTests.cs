@@ -64,7 +64,7 @@ public class InklingFamilyServingTests
         foreach (string path in new[] { hf, gguf })
         {
             using var device = OpenDevice(vulkan: false);
-            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 64 }));
+            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 64 }, cancellationToken: TestContext.Current.CancellationToken));
             Assert.Equal(1024, model.Tokenizer.VocabSize);
         }
     }
@@ -92,7 +92,7 @@ public class InklingFamilyServingTests
         for (int i = 0; i < paths.Length; i++)
         {
             using var device = OpenDevice(vulkan: false);
-            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = paths[i], Devices = [new DeviceSlot { Device = device }], ContextLength = 64 }));
+            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = paths[i], Devices = [new DeviceSlot { Device = device }], ContextLength = 64 }, cancellationToken: TestContext.Current.CancellationToken));
             Assert.Equal(vocabularies[i], model.Tokenizer.VocabSize);
         }
     }
@@ -108,7 +108,7 @@ public class InklingFamilyServingTests
         string package = Path.Combine(folder, $"inkling2-{Guid.NewGuid():N}.slm");
         try
         {
-            TestHost.Packages.Convert(hf, package);
+            TestHost.Packages.Convert(hf, package, cancellationToken: TestContext.Current.CancellationToken);
             int[] prompt = [.. Enumerable.Range(0, 40).Select(i => 10 + (i * 37 % 900))];
             float[] Logits(string path)
             {
@@ -133,7 +133,7 @@ public class InklingFamilyServingTests
         string path = Path.Combine(Models, name);
         Assert.SkipUnless(Directory.Exists(path) || File.Exists(path), $"{path} not present");
         using var device = OpenDevice(vulkan);
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 128, MaxBatchTokens = 16 }));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 128, MaxBatchTokens = 16 }, cancellationToken: TestContext.Current.CancellationToken));
         var rng = new Random(3);
         int[][] prompts = [.. new[] { 5, 13, 22, 37 }.Select(n => Enumerable.Range(0, n).Select(_ => rng.Next(10, 1000)).ToArray())];
         var ct = TestContext.Current.CancellationToken;

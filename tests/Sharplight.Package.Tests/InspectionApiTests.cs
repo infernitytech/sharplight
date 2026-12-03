@@ -21,7 +21,7 @@ public class InspectionApiTests
         var code = new ArtifactSet(FakeArtifactDevice.Code());
         code.Put("kernel/1", new byte[] { 1, 2, 3 });
         code.Put("kernel/2", new byte[40]);
-        ModelPackage.Save(p, PackageTests.SmallDefinition(), [code]);
+        ModelPackage.Save(p, PackageTests.SmallDefinition(), [code], cancellationToken: TestContext.Current.CancellationToken);
         var info = ModelPackage.Inspect(p);
 
         Assert.Equal(64, info.HeaderLength);
@@ -43,7 +43,7 @@ public class InspectionApiTests
     {
         using var tmp = new TempDir();
         var p = tmp.File("a.slm");
-        ModelPackage.Save(p, PackageTests.SmallDefinition(), []);
+        ModelPackage.Save(p, PackageTests.SmallDefinition(), [], cancellationToken: TestContext.Current.CancellationToken);
         var graph = ModelPackage.Inspect(p).Definition.Graphs.Single();
         var ids = graph.Nodes.Select(n => n.Id).ToHashSet();
         foreach (var node in graph.Nodes)

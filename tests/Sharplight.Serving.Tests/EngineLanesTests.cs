@@ -53,8 +53,8 @@ public sealed class EngineLanesTests
 
         using var e = new InferenceEngine(decoders, new FakeTokenizer());
         string system = new('s', 80);
-        await e.Submit(Req(system + " first question")).CompleteAsync();
-        var second = await e.Submit(Req(system + " second question")).CompleteAsync();
+        await e.Submit(Req(system + " first question"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var second = await e.Submit(Req(system + " second question"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         // The second prompt shares its first 64 tokens with the first, so it ran on the same lane and found its prefix cached.
         Assert.True(second.Usage.CachedTokens >= 64, $"cached {second.Usage.CachedTokens}");
         Assert.Single(decoders, d => d.Steps.Count > 0);
@@ -108,10 +108,10 @@ public sealed class EngineLanesTests
 
         var e = new InferenceEngine(decoders, new FakeTokenizer());
         var handles = Enumerable.Range(0, 4).Select(i => e.Submit(Req($"request {i}"))).ToArray();
-        Assert.True(await e.DrainAsync(TimeSpan.FromSeconds(10)));
+        Assert.True(await e.DrainAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
         Assert.True(e.IsDraining);
         Assert.All(await Task.WhenAll(handles.Select(h => h.CompleteAsync())), r => Assert.Equal(FinishReason.Stop, r.Finish));
-        Assert.Throws<EngineStoppedException>(() => e.Submit(Req("late")));
+        Assert.Throws<EngineStoppedException>(() => e.Submit(Req("late"), TestContext.Current.CancellationToken));
         e.Dispose();
         Assert.All(decoders, d => Assert.True(d.Disposed));
     }

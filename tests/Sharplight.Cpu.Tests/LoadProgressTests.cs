@@ -28,7 +28,7 @@ public class LoadProgressTests
     public void CpuCompileReportsPlacingThenCompilingUpToTotal()
     {
         var log = new ProgressLog();
-        using var m = Compile(SmallGraph(), log);
+        using var m = Compile(SmallGraph(), log, TestContext.Current.CancellationToken);
 
         Assert.Equal([LoadStage.Placing, LoadStage.Compiling], log.Stages);
         Assert.True(log.Last(LoadStage.Placing).IsComplete);

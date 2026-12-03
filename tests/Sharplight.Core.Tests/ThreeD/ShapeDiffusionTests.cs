@@ -45,10 +45,10 @@ public class ShapeDiffusionTests
             }
         }
 
-        var dense = ShapeVolume.Sample(resolution, 1.01f, 4096, Query, dense: true);
+        var dense = ShapeVolume.Sample(resolution, 1.01f, 4096, Query, dense: true, cancellationToken: TestContext.Current.CancellationToken);
         int all = evaluated;
         evaluated = 0;
-        var refined = ShapeVolume.Sample(resolution, 1.01f, 4096, Query);
+        var refined = ShapeVolume.Sample(resolution, 1.01f, 4096, Query, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal((long)(resolution + 1) * (resolution + 1) * (resolution + 1), all);
         if (ShapeVolume.Levels(resolution).Count > 1)
         {

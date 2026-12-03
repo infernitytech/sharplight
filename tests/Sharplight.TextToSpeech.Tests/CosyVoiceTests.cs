@@ -39,10 +39,10 @@ public class CosyVoiceTests
         using var encoders = new S3SpeechEncoders(model);
         var info = Info();
         string device = gpu ? "vulkan" : "cpu";
-        var tokens = encoders.SpeechTokens(Floats("tok_mel.f32"), info.GetProperty("tok_frames").GetInt32());
+        var tokens = encoders.SpeechTokens(Floats("tok_mel.f32"), info.GetProperty("tok_frames").GetInt32(), TestContext.Current.CancellationToken);
         var reference = Ints("tokens.i32");
         int agree = tokens.Zip(reference).Count(p => p.First == p.Second);
-        double xvectorError = RelativeError(Floats("xvector.f32"), encoders.XVector(Floats("fbank.f32"), info.GetProperty("fbank_frames").GetInt32()));
+        double xvectorError = RelativeError(Floats("xvector.f32"), encoders.XVector(Floats("fbank.f32"), info.GetProperty("fbank_frames").GetInt32(), cancellationToken: TestContext.Current.CancellationToken));
         var mel = encoders.PromptMel(Floats("ref24.f32"), out int frames);
         var referenceMel = Floats("prompt_feat.f32");
         double melError = RelativeError(referenceMel, mel[..referenceMel.Length]);
@@ -110,7 +110,7 @@ public class CosyVoiceTests
         using var synthesizer = new CosyVoiceSynthesizer(model);
         var tokens = Ints("tokens.i32");
         var voice = new CosyVoiceVoice(tokens, Floats("prompt_feat.f32"), Floats("xvector.f32"));
-        var mel = synthesizer.Mel(Ints("speech.i32"), voice, Floats("flow_noise.f32"));
+        var mel = synthesizer.Mel(Ints("speech.i32"), voice, Floats("flow_noise.f32"), TestContext.Current.CancellationToken);
         double error = RelativeError(Floats("flow_mel.f32"), mel);
         ParityReport.Write($"CosyVoice 3 flow {(gpu ? "vulkan" : "cpu")}: mel of {Ints("speech.i32").Length} tokens after {tokens.Length} prompt tokens, "
             + $"relative RMS {error:E2}");
@@ -127,8 +127,8 @@ public class CosyVoiceTests
         using var synthesizer = new CosyVoiceSynthesizer(model);
         // The reference predicts F0 in float64: the source phase accumulates F0 · 2π · 480 per frame, so a float32 F0's rounding (1e-6) moves the
         // harmonics' phase audibly little but by up to a radian. The generator is compared on the reference's F0, the chain on its own.
-        var (samples, f0) = synthesizer.Vocode(Floats("flow_mel.f32"), Floats("hift_noise.f32"));
-        var (fed, _) = synthesizer.Vocode(Floats("flow_mel.f32"), Floats("hift_noise.f32"), Floats("hift_f0.f32"));
+        var (samples, f0) = synthesizer.Vocode(Floats("flow_mel.f32"), Floats("hift_noise.f32"), cancellationToken: TestContext.Current.CancellationToken);
+        var (fed, _) = synthesizer.Vocode(Floats("flow_mel.f32"), Floats("hift_noise.f32"), Floats("hift_f0.f32"), TestContext.Current.CancellationToken);
         double f0Error = RelativeError(Floats("hift_f0.f32"), f0);
         double error = RelativeError(Floats("wav.f32"), samples);
         double fedError = RelativeError(Floats("wav.f32"), fed);
@@ -203,7 +203,7 @@ public class CosyVoiceTests
         var sampling = new SamplingOptions { Seed = 7, Temperature = 1f, TopK = 25, TopP = 0.8f };
         var promptText = synthesizer.TextTokens(CosyVoiceSynthesizer.SystemPrompt + CosyVoiceSynthesizer.EndOfPrompt + options.Voice!.RecordingText);
         var speech = synthesizer.SpeechTokens(synthesizer.TextTokens(Text), promptText, voice.SpeechTokens, sampling, TestContext.Current.CancellationToken);
-        var expected = synthesizer.Vocode(synthesizer.MelChunked(speech, voice, finalize: true)).Samples;
+        var expected = synthesizer.Vocode(synthesizer.MelChunked(speech, voice, finalize: true, cancellationToken: TestContext.Current.CancellationToken), cancellationToken: TestContext.Current.CancellationToken).Samples;
 
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         var chunks = new List<float[]>();

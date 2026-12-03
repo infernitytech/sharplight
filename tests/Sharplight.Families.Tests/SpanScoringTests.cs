@@ -50,7 +50,7 @@ public class SpanScoringTests
         options.ModelPath = path;
         options.Devices = [new DeviceSlot { Device = device }];
         options.MaxBatchTokens = 512;
-        using var loaded = TaskModel.Load(TestHost.Loader, options);
+        using var loaded = TaskModel.Load(TestHost.Loader, options, TestContext.Current.CancellationToken);
         // The registered factory serves decision models (they import as language models).
         using var scorer = TestHost.Services.GetRequiredService<TaskClientProvider>().Create<ISpanScorer>(loaded);
         Assert.Equal(Sharplight.Models.ModelKinds.SpanScoring, scorer.Metadata.Kind);

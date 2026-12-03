@@ -24,7 +24,7 @@ public class EncoderDecoderServingTests
         Assert.SkipUnless(Directory.Exists(path), $"{path} not present");
         var cpu = new CpuProvider();
         using var device = cpu.OpenDevice(cpu.GetDevices()[0]);
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 8 }));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 8 }, cancellationToken: TestContext.Current.CancellationToken));
         Assert.True(model.IsEncoderDecoder);
         var decoder = model.CreateBatchDecoder(slots: 4);
         Assert.IsType<SessionBatchDecoder>(decoder);

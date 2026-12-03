@@ -46,7 +46,7 @@ public class DemucsTests
             interleaved[(2 * i) + 1] = planar[length + i];
         }
 
-        var stems = await separator.SeparateAsync(new AudioBuffer(interleaved, 44100, 2));
+        var stems = await separator.SeparateAsync(new AudioBuffer(interleaved, 44100, 2), cancellationToken: TestContext.Current.CancellationToken);
         var expected = AudioModels.Floats("demucs_out.f32");
         Assert.Equal(4, stems.Count);
         for (int s = 0; s < 4; s++)

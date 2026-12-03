@@ -17,9 +17,9 @@ public sealed class CachePartitionTests
         var d = new FakeBatchDecoder(2);
         d.Script("r");
         using var e = new InferenceEngine(d, new FakeTokenizer());
-        await e.Submit(Req("the same long prompt", "scope-a")).CompleteAsync();
-        var other = await e.Submit(Req("the same long prompt", "scope-b")).CompleteAsync();
-        var same = await e.Submit(Req("the same long prompt", "scope-a")).CompleteAsync();
+        await e.Submit(Req("the same long prompt", "scope-a"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var other = await e.Submit(Req("the same long prompt", "scope-b"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var same = await e.Submit(Req("the same long prompt", "scope-a"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(0, other.Usage.CachedTokens);
         Assert.True(same.Usage.CachedTokens > 0);
     }
@@ -31,8 +31,8 @@ public sealed class CachePartitionTests
         d.Script("r");
         using var e = new InferenceEngine(d, new FakeTokenizer());
         var p = T.Prompt("same prompt");
-        await e.Submit(new GenerationRequest { PromptTokens = p }).CompleteAsync();
-        var r = await e.Submit(new GenerationRequest { PromptTokens = p }).CompleteAsync();
+        await e.Submit(new GenerationRequest { PromptTokens = p }, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var r = await e.Submit(new GenerationRequest { PromptTokens = p }, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(p.Length - 1, r.Usage.CachedTokens);
     }
 
@@ -43,14 +43,14 @@ public sealed class CachePartitionTests
         d.Script("0123456789");
         using var e = new InferenceEngine(d, new FakeTokenizer());
         string system = new('s', 37);
-        var first = e.Submit(Req(system + "A", "scope-a"));
+        var first = e.Submit(Req(system + "A", "scope-a"), TestContext.Current.CancellationToken);
         Assert.True(await T.WaitUntil(() => d.Steps.Count >= 2));
-        var second = e.Submit(Req(system + "B", "scope-b"));
-        var rs = await Task.WhenAll(first.CompleteAsync(), second.CompleteAsync());
+        var second = e.Submit(Req(system + "B", "scope-b"), TestContext.Current.CancellationToken);
+        var rs = await Task.WhenAll(first.CompleteAsync(cancellationToken: TestContext.Current.CancellationToken), second.CompleteAsync(cancellationToken: TestContext.Current.CancellationToken));
         Assert.Equal(0, rs[1].Usage.CachedTokens);
         Assert.Equal(0, e.GetMetrics().SharedPrefixTokens);
 
-        var third = await e.Submit(Req(system + "C", "scope-a")).CompleteAsync();
+        var third = await e.Submit(Req(system + "C", "scope-a"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.True(third.Usage.CachedTokens >= 36);
     }
 }
