@@ -1177,7 +1177,7 @@ void delta_chunk_state(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
         for (uint e = tid; e < nv * BV; e += NTC)
         {
             uint t = e / BV, j = e % BV;
-            p.o[(uint64_t(row0 + t) * HV + h) * DV + j0 + j] = SCALE * exp(fG[gb + t]) * fX[(CH + t) * XS + j] + fX[t * XS + j];
+            out_store(p.o, p.T, (uint64_t(row0 + t) * HV + h) * DV + j0 + j, SCALE * exp(fG[gb + t]) * fX[(CH + t) * XS + j] + fX[t * XS + j]);
         }
 #endif
 #if !REG_SPLIT

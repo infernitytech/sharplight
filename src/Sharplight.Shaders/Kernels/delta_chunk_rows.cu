@@ -42,6 +42,14 @@
 #ifndef GROUPED_HEADS
 #define GROUPED_HEADS 0
 #endif
+// O16_MIN (#1229): from steps of O16_MIN rows, o is stored as bf16 in the first half of its bytes (state16.slang out_store); O16_ALL:
+// at every step (the lowering launches this variant only from O16_MIN rows on, so the kernel has no f32 store path).
+#ifndef O16_MIN
+#define O16_MIN 0
+#endif
+#ifndef O16_ALL
+#define O16_ALL 0
+#endif
 #ifndef CHUNK_MIN
 #define CHUNK_MIN 0
 #endif
@@ -571,16 +579,43 @@ extern "C" __global__ void __launch_bounds__(DCR_THREADS, 1) delta_chunk_rows(Dc
                 dcr_afrag(U[2 * kb], U[2 * kb + 1], ah[kb], al[kb]);
             }
             dcr_tri_product(ah, al, sa, DCR_OFF_P, O);
+#if O16_MIN
+            if (O16_ALL || p.T >= O16_MIN)
+            {
+                // bf16 (#1229): lanes g and g ^ 1 swap one value each, so that each lane stores two adjacent columns as one word (an even
+                // lane columns g, g + 1; an odd lane g + 7, g + 8) and each store writes 32 contiguous bytes per row.
+                const bool odd = (g & 1) != 0;
 #pragma unroll
-            for (int n8 = 0; n8 < 8; n8++)
+                for (int n8 = 0; n8 < 8; n8++)
+                {
+#pragma unroll
+                    for (int eb = 0; eb < 2; eb++)
+                    {
+                        float a = O[n8][eb], b = O[n8][eb + 2];
+                        float other = __shfl_xor_sync(0xffffffffu, odd ? a : b, 4);
+                        float lo = odd ? other : a, hi = odd ? b : other;
+                        dcr_u32 t = n8 * 8 + 2 * c + eb, j = jw + (g & ~1u) + (odd ? 8 : 0);
+                        if (t < nv)
+                        {
+                            *(dcr_u32*)((unsigned short*)p.o + ((dcr_u64)(row0 + t) * HV + h) * DV + j) = (dcr_u32)dcr_f2bf(lo) | ((dcr_u32)dcr_f2bf(hi) << 16);
+                        }
+                    }
+                }
+            }
+            else
+#endif
             {
 #pragma unroll
-                for (int e = 0; e < 4; e++)
+                for (int n8 = 0; n8 < 8; n8++)
                 {
-                    dcr_u32 t = n8 * 8 + 2 * c + (e & 1), j = jw + g + 8 * (e >> 1);
-                    if (t < nv)
+#pragma unroll
+                    for (int e = 0; e < 4; e++)
                     {
-                        p.o[((dcr_u64)(row0 + t) * HV + h) * DV + j] = O[n8][e];
+                        dcr_u32 t = n8 * 8 + 2 * c + (e & 1), j = jw + g + 8 * (e >> 1);
+                        if (t < nv)
+                        {
+                            p.o[((dcr_u64)(row0 + t) * HV + h) * DV + j] = O[n8][e];
+                        }
                     }
                 }
             }

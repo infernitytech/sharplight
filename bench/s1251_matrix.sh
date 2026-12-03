@@ -3,7 +3,8 @@
 # context sizes, Sharplight against llama.cpp (same GGUF) and vLLM (same safetensors checkpoint), under one fixed protocol.
 #
 # usage: s1251_matrix.sh <engine> <name> <model> [extra engine args...]
-#   engine: sharplight-cuda | sharplight-vulkan | sharplight-metal | llama-cuda | llama-vulkan | llama-metal | vllm
+#   engine: sharplight-cuda | sharplight-vulkan | sharplight-metal | llama-cuda | llama-vulkan | llama-metal | vllm | vllm-metal
+#           (vllm = vLLM on CUDA; vllm-metal = the vllm-metal plugin (MLX) on Apple Silicon, venv VLLM_METAL_VENV, #1292)
 #   name:   result label, e.g. 27b-q4km, 35b-a3b-q4km, 27b-nvfp4
 #
 # Protocol (the same for every engine; change it only through the variables below, and for all engines at once):
@@ -18,11 +19,13 @@
 # env: CTXS ("512 4096 16384 32768"), REPS (3), BATCH (2048), OUT_DIR (bench/results/s1251/<host>),
 #      SHARPLIGHT_CLI (default: this checkout's Release build), LLAMA_DIR (folder with runtime.llama-<LLAMA_BUILD>-<backend>/),
 #      LLAMA_BUILD (b12948), LLAMA_CUDA (cuda12: the folder suffix of the CUDA build), VLLM_VENV (virtualenv with vLLM),
-#      VLLM_GPU_UTIL (0.9).
+#      VLLM_GPU_UTIL (0.9), VLLM_METAL_VENV (virtualenv with vllm-metal).
 # Summary table: python3 bench/s1251_summarize.py <OUT_DIR>
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ENG=$1; NAME=$2; MP=$3; shift 3; EXTRA=("$@")
+# macOS bash 3.2 treats "${EXTRA[@]}" of an empty array as unbound under set -u, hence ${EXTRA[@]+"${EXTRA[@]}"} (#1292).
+X="${EXTRA[*]:-}"
 HOST=$(hostname -s 2>/dev/null || hostname)
 OUT_DIR=${OUT_DIR:-$HERE/results/s1251/$HOST}; mkdir -p "$OUT_DIR"
 CTXS=${CTXS:-512 4096 16384 32768}; REPS=${REPS:-3}; BATCH=${BATCH:-2048}
@@ -38,11 +41,15 @@ case $ENG in
   sharplight-*)
     P=${ENG#sharplight-}
     CLI=${SHARPLIGHT_CLI:-$HERE/../samples/Sharplight.Cli/bin/Release/net11.0/sharplight}
+    # The apphost finds a dotnetup SDK (Mac mini: ~/Library/Application Support/dotnetup) only through DOTNET_ROOT.
+    if [ -z "${DOTNET_ROOT:-}" ] && command -v dotnet > /dev/null 2>&1; then
+      DOTNET_ROOT=$(dirname "$(readlink -f "$(command -v dotnet)" 2>/dev/null || command -v dotnet)"); export DOTNET_ROOT
+    fi
     OUT=$OUT_DIR/sharplight-${P}_$NAME.txt; : > "$OUT"
-    echo "# $(git -C "$HERE" rev-parse --short HEAD 2>/dev/null) $CLI --provider $P --batch $BATCH ${EXTRA[*]}" >> "$OUT"
+    echo "# $(git -C "$HERE" rev-parse --short HEAD 2>/dev/null) $CLI --provider $P --batch $BATCH ${X}" >> "$OUT"
     for N in $CTXS; do
       conditions | sed "s/^/[N=$N] # /" >> "$OUT"
-      SHARPLIGHT_BENCH_DECODE_RUNS=$REPS "$CLI" "$MP" --provider "$P" --bench "$N" --ctx $((N + 128)) --batch "$BATCH" "${EXTRA[@]}" \
+      SHARPLIGHT_BENCH_DECODE_RUNS=$REPS "$CLI" "$MP" --provider "$P" --bench "$N" --ctx $((N + 128)) --batch "$BATCH" ${EXTRA[@]+"${EXTRA[@]}"} \
         2> "$OUT_DIR/sharplight-${P}_${NAME}_$N.err" | grep -E '^prefill' | sed "s/^/[N=$N] /" >> "$OUT"
     done ;;
   llama-*)
@@ -55,15 +62,22 @@ case $ENG in
     LB=(env LD_LIBRARY_PATH="$L" DYLD_LIBRARY_PATH="$L" "$L/llama-bench" -m "$MP" -ngl 99 -fa 1 -b "$BATCH" -ub "$BATCH" -r "$REPS" -o jsonl)
     for N in $CTXS; do
       conditions | sed "s/^/[N=$N] # /" >> "$LOG"
-      "${LB[@]}" -p "$N" -n 0 "${EXTRA[@]}" >> "$OUT" 2>> "$LOG"
-      "${LB[@]}" -p 0 -n 64 -d "$N" "${EXTRA[@]}" >> "$OUT" 2>> "$LOG"
+      "${LB[@]}" -p "$N" -n 0 ${EXTRA[@]+"${EXTRA[@]}"} >> "$OUT" 2>> "$LOG"
+      "${LB[@]}" -p 0 -n 64 -d "$N" ${EXTRA[@]+"${EXTRA[@]}"} >> "$OUT" 2>> "$LOG"
     done ;;
   vllm)
     OUT=$OUT_DIR/vllm_$NAME.json
     LOG=${OUT%.json}.log; conditions > "$LOG"
     # FlashInfer (vLLM's default attention / FP4 kernels) JIT-builds with the venv's ninja and nvcc: put both on PATH.
     PATH="${VLLM_VENV:?set VLLM_VENV}/bin:${CUDA_HOME:-/usr/local/cuda}/bin:$PATH" VLLM_USE_FLASHINFER_SAMPLER=0 "$VLLM_VENV/bin/python" -I "$HERE/s1251_vllm.py" "$MP" "$NAME" \
-      --ctxs "$(echo $CTXS | tr ' ' ,)" --reps "$REPS" --batch "$BATCH" --gpu-util "${VLLM_GPU_UTIL:-0.9}" --out "$OUT" "${EXTRA[@]}" \
+      --ctxs "$(echo $CTXS | tr ' ' ,)" --reps "$REPS" --batch "$BATCH" --gpu-util "${VLLM_GPU_UTIL:-0.9}" --out "$OUT" ${EXTRA[@]+"${EXTRA[@]}"} \
+      >> "$LOG" 2>&1 ;;
+  vllm-metal)
+    # vllm-metal (vLLM's Apple Silicon plugin on MLX) keeps vLLM's LLM API, so the same driver measures it (#1292).
+    OUT=$OUT_DIR/vllm-metal_$NAME.json
+    LOG=${OUT%.json}.log; conditions > "$LOG"
+    "${VLLM_METAL_VENV:?set VLLM_METAL_VENV}/bin/python" -I "$HERE/s1251_vllm.py" "$MP" "$NAME" --engine vllm-metal \
+      --ctxs "$(echo $CTXS | tr ' ' ,)" --reps "$REPS" --batch "$BATCH" --gpu-util "${VLLM_GPU_UTIL:-0.9}" --out "$OUT" ${EXTRA[@]+"${EXTRA[@]}"} \
       >> "$LOG" 2>&1 ;;
   *) echo "unknown engine $ENG"; exit 1 ;;
 esac

@@ -79,11 +79,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   (`GraphLowerer.Frag8Flash`, 8x8 simdgroup matrices within 32 KiB, head sizes up to 512); `fa` needs 48 KiB from head size 256. MSL constructs
   Slang's `CoopMat` lacks (element access) go through `__intrinsic_asm` helpers in a `__target_switch { case metal: }`; `thread_elements()`
   returns vec<T, 64> storage on current compilers (reinterpret its first two entries). On M5/M6 llama.cpp uses Metal 4 tensor ops: compare
-  the simdgroup path with `GGML_METAL_TENSOR_DISABLE=1`. The Mac mini has llama.cpp b12774 in `~/src/llama.cpp-b12774/build/bin` and a
-  `slangc` in `~/src/slang/bin` (`-target metal -entry fm -stage compute`); there is no offline `xcrun metal`, compile MSL at run time.
+  the simdgroup path with `GGML_METAL_TENSOR_DISABLE=1`. The Mac mini has llama.cpp b12774 in `~/src/llama.cpp-b12774/build/bin` (`llama-perplexity` too since #1279;
+  cmake is `/opt/homebrew/bin/cmake`, not on agents' PATH) and a `slangc` in `~/src/slang/bin` (`-target metal -entry fm -stage compute`); there is no offline `xcrun metal`, compile MSL at run time.
   Greedy parity there (#676): build `llamacpp_greedy.c` against that build (`-Wl,-rpath,<build/bin>`) and use `LLAMA_GREEDY_NGL=99` for Metal; the
   CLI apphost (`samples/Sharplight.Cli/bin/Release/net11.0/sharplight`) needs `DOTNET_ROOT="$HOME/Library/Application Support/dotnetup/dotnet"`.
   Gemma 4 12B QAT q4_0 is in `~/models/gguf/gemma-4-12b-it-qat-q4_0/`, and the run scripts and traces are in `~/scratch/i676`. Metal and llama.cpp Metal are 0.003 RMS apart there.
+  16 GB memory (#1279, benchmarks §364.7): Metal's working set is 12,713 MB, so a dense 27B fits only at ≤ 3 bits (UD-IQ3_XXS, 10.9 GB, up to 16K
+  context at 512 rows per pass); llama.cpp OOMs there from 4K at `-ub 2048`.
   Metal 4 tensor ops (#717, docs/macos.md "Metal 4 tensor operations"): `DeviceFeatures.MatrixTensorOps` (GPU family ≥ 10 + Metal 4 + a probe
   compile, `MetalTensorOps`); `gemm_sg` `GEMM_TM` multiplies on `matmul2d` through a `__requirePrelude` helper, accumulators carried in a thread
   array between K steps (as fast as a held cooperative tensor). Sources naming MetalPerformancePrimitives compile at language 4.0. Pass

@@ -67,7 +67,10 @@
 // FP4 row per item, the down projection's x, #1160):
 // instead of f32 rows, y receives the FP4 activation rows of the products' readers (the layout of x, with N values per row) and ys the
 // groups' scales (f32, N / 16 per row): since the row's maximum spans tiles, each group is coded against its own exact scale, amax / 6
-// or amax / 4 (of the two the one with the smaller squared error, as quantize_fp4.cu chooses). fp4_rescale (fp4_rescale.cu) then sets
+// or amax / 4 (of the two the one with the smaller squared error, as quantize_fp4.cu chooses; the quad sums the difference of both
+// candidates' errors in units of their scales, and the epilogue runs in phases over all the lane's rows so their shuffles and conversions
+// overlap: 591-597 → 570-575 µs per dual [4096 → 12288] x 2 at 2,048 rows, the plain f32 store ~560; #1209, benchmarks.md section 366).
+// fp4_rescale (fp4_rescale.cu) then sets
 // the row's global scale gx = max scale / 448 (quantize_fp4's amax(row) / 2688) and rounds each scale / gx to E4M3: the row's largest
 // group keeps its exact scale 448, as with quantize_fp4; the others' scales are off by the E4M3 rounding (at most 1/16) against the
 // scale their codes were chosen for (quantize_fp4 codes against the rounded scale). Power-of-two global scales with codes against the
@@ -312,11 +315,13 @@ static __device__ __forceinline__ f4n_u32 f4n_e2m1x2(float lo, float hi)
     return r;
 }
 
-// The value of the E2M1 code in the low nibble of c.
-static __device__ __forceinline__ float f4n_e2m1_value(f4n_u32 c)
+// The values of the two E2M1 codes of byte c (low nibble first; cvt.rn.f16x2.e2m1x2: exact in f16).
+static __device__ __forceinline__ float2 f4n_e2m1x2_value(f4n_u32 c)
 {
-    float m = (float)((0xC8643210u >> ((c & 7u) * 4)) & 15u) * 0.5f;
-    return (c & 8u) ? -m : m;
+    float lo, hi;
+    asm("{\n.reg .b8 t;\n.reg .b32 h;\n.reg .b16 l, u;\ncvt.u8.u32 t, %2;\ncvt.rn.f16x2.e2m1x2 h, t;\nmov.b32 {l, u}, h;\n"
+        "cvt.f32.f16 %0, l;\ncvt.f32.f16 %1, u;\n}" : "=f"(lo), "=f"(hi) : "r"(c));
+    return make_float2(lo, hi);
 }
 #endif
 
@@ -1073,6 +1078,82 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
             ws[j][1] = f4n_wscale(w, min(n + 1, ct.nb - 1));
         }
 
+#if F4_QOUT
+        // The warp's 16 outputs of a row are one scale group: this lane holds values 2 c4, 2 c4 + 1 (a0, a1) and 2 c4 + 8, 2 c4 + 9 (b0, b1)
+        // of each of its F4_FM x 2 rows, i.e. the group's code bytes 2 c4 and 2 c4 + 1. The group's lanes (one quad) agree on the scale.
+        // In phases over all the lane's rows (the products, the quads' maxima, the codes and both candidates' errors, the quads' choices,
+        // the stores), so the shuffles and conversions of different rows overlap instead of running one row after the other (#1209).
+        // Rows past T take part in the shuffles but store nothing.
+        constexpr int F4_QR = F4_FM * 2;
+        float qa0[F4_QR], qa1[F4_QR], qb0[F4_QR], qb1[F4_QR], qm[F4_QR];
+#pragma unroll
+        for (int q = 0; q < F4_QR; q++)
+        {
+            const int i = q / 2, h = q % 2;
+            const float gx = f4n_xscale(p.x, xrow(ct, wm * F4_TM + i * 16 + g + h * 8));
+            qa0[q] = F4N_EPI2(acc[i][0][h * 2] * (gx * ws[0][0]), acc[i][1][h * 2] * (gx * ws[1][0]));
+            qa1[q] = F4N_EPI2(acc[i][0][h * 2 + 1] * (gx * ws[0][1]), acc[i][1][h * 2 + 1] * (gx * ws[1][1]));
+            qb0[q] = F4N_EPI2(acc[i][2][h * 2] * (gx * ws[2][0]), acc[i][3][h * 2] * (gx * ws[3][0]));
+            qb1[q] = F4N_EPI2(acc[i][2][h * 2 + 1] * (gx * ws[2][1]), acc[i][3][h * 2 + 1] * (gx * ws[3][1]));
+            qm[q] = fmaxf(fmaxf(fabsf(qa0[q]), fabsf(qa1[q])), fmaxf(fabsf(qb0[q]), fabsf(qb1[q])));
+        }
+#pragma unroll
+        for (int o = 1; o <= 2; o <<= 1)
+        {
+#pragma unroll
+            for (int q = 0; q < F4_QR; q++)
+            {
+                qm[q] = fmaxf(qm[q], __shfl_xor_sync(0xFFFFFFFFu, qm[q], o));
+            }
+        }
+        // Both candidates in one pass: the values in units of each scale (amax / 6, amax / 4), their codes and squared errors in those
+        // units (s6, s4). The group's error at amax / 6 is s6 amax^2 / 36, at amax / 4 s4 amax^2 / 16, so amax / 4 has the smaller one
+        // when 9 s4 < 4 s6: the quad sums 4 s6 - 9 s4 (two shuffles instead of two per candidate) and takes amax / 4 when it is positive
+        // (ties keep amax / 6, as quantize_fp4.cu). Each lane stores its own two code bytes (no gathers: the quad's four 2-byte stores
+        // fill the group's 8 bytes).
+        f4n_u32 qc6[F4_QR], qc4[F4_QR];
+        float qd[F4_QR];
+#pragma unroll
+        for (int q = 0; q < F4_QR; q++)
+        {
+            const float ra = qm[q] > 0.0f ? 1.0f / qm[q] : 0.0f;
+            const float i6 = ra * 6.0f, i4 = ra * 4.0f;
+            const float a0 = qa0[q], a1 = qa1[q], b0 = qb0[q], b1 = qb1[q];
+            const f4n_u32 p0 = f4n_e2m1x2(a0 * i6, b0 * i6), p1 = f4n_e2m1x2(a1 * i6, b1 * i6);
+            const f4n_u32 q0 = f4n_e2m1x2(a0 * i4, b0 * i4), q1 = f4n_e2m1x2(a1 * i4, b1 * i4);
+            const float2 v0 = f4n_e2m1x2_value(p0), v1 = f4n_e2m1x2_value(p1), u0 = f4n_e2m1x2_value(q0), u1 = f4n_e2m1x2_value(q1);
+            const float d0 = fmaf(a0, i6, -v0.x), d1 = fmaf(b0, i6, -v0.y), d2 = fmaf(a1, i6, -v1.x), d3 = fmaf(b1, i6, -v1.y);
+            const float e0 = fmaf(a0, i4, -u0.x), e1 = fmaf(b0, i4, -u0.y), e2 = fmaf(a1, i4, -u1.x), e3 = fmaf(b1, i4, -u1.y);
+            qd[q] = 4.0f * (d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3) - 9.0f * (e0 * e0 + e1 * e1 + e2 * e2 + e3 * e3);
+            qc6[q] = p0 | (p1 << 8);
+            qc4[q] = q0 | (q1 << 8);
+        }
+#pragma unroll
+        for (int o = 1; o <= 2; o <<= 1)
+        {
+#pragma unroll
+            for (int q = 0; q < F4_QR; q++)
+            {
+                qd[q] += __shfl_xor_sync(0xFFFFFFFFu, qd[q], o);
+            }
+        }
+        const f4n_u32 group = (ct.n0 + wn * 16) / 16;
+#pragma unroll
+        for (int q = 0; q < F4_QR; q++)
+        {
+            const f4n_u32 t = yrow(ct, wm * F4_TM + (q / 2) * 16 + g + (q % 2) * 8);
+            if (t != ~0u)
+            {
+                const bool four = qd[q] > 0.0f;
+                f4n_u8* qr = (f4n_u8*)ct.yb + (f4n_u64)(t / F4_XG) * F4_QGB + (f4n_u64)(t % F4_XG) * (N / 2);
+                *(f4n_u16*)(qr + group * 8 + c4 * 2) = (f4n_u16)(four ? qc4[q] : qc6[q]);
+                if (c4 == 0)
+                {
+                    p.ys[(f4n_u64)t * (N / 16) + group] = qm[q] * (four ? 0.25f : (1.0f / 6.0f));
+                }
+            }
+        }
+#else
 #pragma unroll
         for (int i = 0; i < F4_FM; i++)
         {
@@ -1081,58 +1162,12 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
             {
                 f4n_u32 r = wm * F4_TM + i * 16 + g + h * 8;
                 f4n_u32 t = yrow(ct, r);
-#if !F4_QOUT
                 if (t == ~0u)
                 {
                     continue;
                 }
-#endif
 
                 const float gx = f4n_xscale(p.x, xrow(ct, r));
-#if F4_QOUT
-                // The warp's 16 outputs of row r are one scale group: this lane holds values 2 c4, 2 c4 + 1 (a0, a1) and 2 c4 + 8, 2 c4 + 9
-                // (b0, b1), i.e. code bytes 2 c4 and 2 c4 + 1. The group's lanes (one quad) agree on the scale; rows past T store nothing
-                // (but take part in the shuffles).
-                float a0 = F4N_EPI2(acc[i][0][h * 2] * (gx * ws[0][0]), acc[i][1][h * 2] * (gx * ws[1][0]));
-                float a1 = F4N_EPI2(acc[i][0][h * 2 + 1] * (gx * ws[0][1]), acc[i][1][h * 2 + 1] * (gx * ws[1][1]));
-                float b0 = F4N_EPI2(acc[i][2][h * 2] * (gx * ws[2][0]), acc[i][3][h * 2] * (gx * ws[3][0]));
-                float b1 = F4N_EPI2(acc[i][2][h * 2 + 1] * (gx * ws[2][1]), acc[i][3][h * 2 + 1] * (gx * ws[3][1]));
-                float amax = fmaxf(fmaxf(fabsf(a0), fabsf(a1)), fmaxf(fabsf(b0), fabsf(b1)));
-                amax = fmaxf(amax, __shfl_xor_sync(0xFFFFFFFFu, amax, 1));
-                amax = fmaxf(amax, __shfl_xor_sync(0xFFFFFFFFu, amax, 2));
-                f4n_u32 bytes = 0;
-                float stored = 0.0f;
-                float best = 3.4e38f;
-#pragma unroll
-                for (int c = 0; c < 2; c++)
-                {
-                    float scale = amax * (c == 0 ? (1.0f / 6.0f) : 0.25f);
-                    float inv = scale > 0.0f ? 1.0f / scale : 0.0f;
-                    f4n_u32 q0 = f4n_e2m1x2(a0 * inv, b0 * inv), q1 = f4n_e2m1x2(a1 * inv, b1 * inv);
-                    float d0 = a0 - f4n_e2m1_value(q0) * scale, d1 = b0 - f4n_e2m1_value(q0 >> 4) * scale;
-                    float d2 = a1 - f4n_e2m1_value(q1) * scale, d3 = b1 - f4n_e2m1_value(q1 >> 4) * scale;
-                    float err = d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3;
-                    err += __shfl_xor_sync(0xFFFFFFFFu, err, 1);
-                    err += __shfl_xor_sync(0xFFFFFFFFu, err, 2);
-                    if (err < best)
-                    {
-                        best = err;
-                        bytes = q0 | (q1 << 8);
-                        stored = scale;
-                    }
-                }
-                // The quad's code bytes 0-7 into lane 0 of the quad.
-                bytes |= __shfl_down_sync(0xFFFFFFFFu, bytes, 1) << 16;
-                f4n_u32 upper = __shfl_down_sync(0xFFFFFFFFu, bytes, 2);
-                if (t != ~0u && c4 == 0)
-                {
-                    const f4n_u32 group = (ct.n0 + wn * 16) / 16;
-                    f4n_u8* qr = (f4n_u8*)ct.yb + (f4n_u64)(t / F4_XG) * F4_QGB + (f4n_u64)(t % F4_XG) * (N / 2);
-                    *(uint2*)(qr + group * 8) = make_uint2(bytes, upper);
-                    p.ys[(f4n_u64)t * (N / 16) + group] = stored;
-                }
-                continue;
-#endif
                 float* yr = ct.yb + (f4n_u64)t * ct.ys;
 #if DUAL
 #pragma unroll
@@ -1170,6 +1205,7 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
                 }
             }
         }
+#endif
     };
 
 #if F4_PERSIST
