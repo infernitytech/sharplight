@@ -16582,10 +16582,11 @@
       "companions": [],
       "verification": {
         "reference": "pocket-tts 4.0.1 (CPU, f32)",
-        "summary": "chunks and token ids identical; with the reference\u0027s noise, teacher forced over 73 / 95 \u002B 124 frames (voices alba and marius): hidden state relative RMS 2.7e-6 (CPU) / 3.2e-4 (CUDA), latents 5.7e-6 / 3.8e-4, end-of-speech logit within 2.2e-5 / 9.4e-4; free running ends on the reference\u0027s frame with latents within 4.7e-5 (CPU) / 3.5e-3 (CUDA); Mimi decode of the reference latents 6.1e-6 / 5.7e-6; .slm round trip identical",
+        "summary": "chunks and token ids identical; with the reference\u0027s noise, teacher forced over 73 / 95 \u002B 124 frames (voices alba and marius): hidden state relative RMS 2.7e-6 (CPU) / 3.2e-4 (CUDA), latents 5.7e-6 / 3.8e-4, end-of-speech logit within 2.2e-5 / 9.4e-4; free running ends on the reference\u0027s frame with latents within 4.7e-5 (CPU) / 3.5e-3 (CUDA); Mimi decode of the reference latents 6.1e-6 / 5.7e-6; .slm round trip identical. Vulkan (RTX 4090, #738): hidden state 5.1e-4, latents 4.3e-4, end-of-speech logit within 1.8e-3, free running ends on the reference\u0027s frame with latents within 1.7e-3, Mimi decode 9.8e-6",
         "providers": [
           "CPU",
-          "CUDA"
+          "CUDA",
+          "Vulkan"
         ],
         "date": "2026-12-02",
         "tests": []
@@ -23372,12 +23373,13 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "depth map 4.0e-4 (CPU = CUDA)",
+        "summary": "depth map 4.0e-4 (CPU = CUDA), 3.8e-4 (Vulkan)",
         "providers": [
           "CPU",
-          "CUDA"
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-02",
+        "date": "2026-12-03",
         "tests": []
       },
       "notes": "fixed 384 px canvas; relative inverse depth",
@@ -25846,12 +25848,13 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "semantic scores 7.1e-6 (CPU) / 7.2e-7 (CUDA), label map 100 % identical on a 384 px image; also from an .slm",
+        "summary": "semantic scores 7.1e-6 (CPU) / 7.2e-7 (CUDA) / 2.4e-6 (Vulkan), label map 100 % identical on a 384 px image; also from an .slm",
         "providers": [
           "CPU",
-          "CUDA"
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-02",
+        "date": "2026-12-03",
         "tests": []
       },
       "notes": "fixed 384 px square input; semantic output of the universal model; \u0060pytorch_model.bin\u0060 only",
@@ -25921,12 +25924,13 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "semantic scores 2.3e-5 (CPU) / 2.0e-6 (CUDA), label map 100 % identical on a 384 px image",
+        "summary": "semantic scores 2.3e-5 (CPU) / 2.0e-6 (CUDA) / 4.6e-6 (Vulkan), label map 100 % identical on a 384 px image",
         "providers": [
           "CPU",
-          "CUDA"
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-02",
+        "date": "2026-12-03",
         "tests": []
       },
       "notes": "fixed 384 px square input; semantic output of the universal model",

@@ -1,0 +1,210 @@
+  tiles 768, resident 6 x 188, grid 768
+  check T=16: max err 0.0781 of max 2.2e+05
+T= 16 K= 4096 N=12288 dual=1 RF=2 KS=2 RT=1 D=1 grid=768: min 75.3 us mean 78.0 us, 1379 GB/s (min); back to back 72.9 us, 1423 GB/s
+  tiles 768, resident 3 x 188, grid 768
+  check T=16: max err 0.0938 of max 2.2e+05
+T= 16 K= 4096 N=12288 dual=1 RF=2 KS=4 RT=1 D=1 grid=768: min 71.2 us mean 72.7 us, 1459 GB/s (min); back to back 69.7 us, 1490 GB/s
+  tiles 768, resident 1 x 188, grid 768
+  check T=16: max err 0.0938 of max 2.2e+05
+T= 16 K= 4096 N=12288 dual=1 RF=2 KS=8 RT=1 D=1 grid=768: min 75.3 us mean 76.7 us, 1379 GB/s (min); back to back 72.7 us, 1428 GB/s
+  tiles 768, resident 1 x 188, grid 768
+  check T=16: max err 0.0703 of max 2.2e+05
+T= 16 K= 4096 N=12288 dual=1 RF=2 KS=16 RT=1 D=1 grid=768: min 71.7 us mean 74.5 us, 1448 GB/s (min); back to back 69.7 us, 1490 GB/s
+  tiles 384, resident 4 x 188, grid 384
+  check T=16: max err 0.0781 of max 2.2e+05
+T= 16 K= 4096 N=12288 dual=1 RF=4 KS=2 RT=1 D=1 grid=384: min 73.7 us mean 76.0 us, 1408 GB/s (min); back to back 71.9 us, 1444 GB/s
+  tiles 384, resident 2 x 188, grid 384
+  check T=16: max err 0.0938 of max 2.2e+05
+T= 16 K= 4096 N=12288 dual=1 RF=4 KS=4 RT=1 D=1 grid=384: min 75.4 us mean 75.9 us, 1378 GB/s (min); back to back 73.0 us, 1422 GB/s
+  tiles 384, resident 1 x 188, grid 384
+  check T=16: max err 0.0938 of max 2.2e+05
+T= 16 K= 4096 N=12288 dual=1 RF=4 KS=8 RT=1 D=1 grid=384: min 73.3 us mean 74.0 us, 1416 GB/s (min); back to back 69.9 us, 1486 GB/s
+<repo>/bench/s84_fp8dec/../../src/Sharplight.Shaders/Kernels/gemm_fp8_decode.cu(181): warning #177-D: variable "wb" was declared but never referenced
+      const f8d_u8* wb = p.w;
+                    ^
+
+Remark: The warnings can be suppressed with "-diag-suppress <warning-number>"
+
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0xf000 bytes, 0xc000 max)
+  tiles 1088, resident 6 x 188, grid 1088
+  check T=16: max err 0.125 of max 3.18e+05
+T= 16 K= 5120 N=17408 dual=1 RF=2 KS=2 RT=1 D=1 grid=1088: min 138.7 us mean 142.6 us, 1325 GB/s (min); back to back 139.4 us, 1319 GB/s
+  tiles 1088, resident 3 x 188, grid 1088
+  check T=16: max err 0.125 of max 3.18e+05
+T= 16 K= 5120 N=17408 dual=1 RF=2 KS=4 RT=1 D=1 grid=1088: min 140.9 us mean 143.4 us, 1305 GB/s (min); back to back 139.5 us, 1318 GB/s
+  tiles 1088, resident 1 x 188, grid 1088
+  check T=16: max err 0.109 of max 3.18e+05
+T= 16 K= 5120 N=17408 dual=1 RF=2 KS=8 RT=1 D=1 grid=1088: min 120.2 us mean 123.0 us, 1529 GB/s (min); back to back 119.3 us, 1540 GB/s
+  tiles 1088, resident 1 x 188, grid 1088
+  check T=16: max err 1.48e+05 of max 3.18e+05
+T= 16 K= 5120 N=17408 dual=1 RF=2 KS=16 RT=1 D=1 grid=1088: min 102.0 us mean 103.5 us, 1803 GB/s (min); back to back 99.9 us, 1839 GB/s
+  tiles 544, resident 4 x 188, grid 544
+  check T=16: max err 0.125 of max 3.18e+05
+T= 16 K= 5120 N=17408 dual=1 RF=4 KS=2 RT=1 D=1 grid=544: min 120.4 us mean 123.3 us, 1527 GB/s (min); back to back 119.1 us, 1543 GB/s
+  tiles 544, resident 2 x 188, grid 544
+  check T=16: max err 0.125 of max 3.18e+05
+T= 16 K= 5120 N=17408 dual=1 RF=4 KS=4 RT=1 D=1 grid=544: min 122.9 us mean 126.4 us, 1496 GB/s (min); back to back 123.2 us, 1492 GB/s
+  tiles 544, resident 1 x 188, grid 544
+  check T=16: max err 0.109 of max 3.18e+05
+T= 16 K= 5120 N=17408 dual=1 RF=4 KS=8 RT=1 D=1 grid=544: min 118.8 us mean 121.8 us, 1548 GB/s (min); back to back 118.3 us, 1554 GB/s
+<repo>/bench/s84_fp8dec/../../src/Sharplight.Shaders/Kernels/gemm_fp8_decode.cu(181): warning #177-D: variable "wb" was declared but never referenced
+      const f8d_u8* wb = p.w;
+                    ^
+
+Remark: The warnings can be suppressed with "-diag-suppress <warning-number>"
+
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0xf000 bytes, 0xc000 max)
+  tiles 128, resident 6 x 188, grid 128
+  check T=16: max err 0.000488 of max 1.6e+03
+T= 16 K=12288 N= 4096 dual=0 RF=2 KS=2 RT=1 D=1 grid=128: min 65.5 us mean 68.5 us, 792 GB/s (min); back to back 65.1 us, 798 GB/s
+  tiles 128, resident 3 x 188, grid 128
+  check T=16: max err 0.00061 of max 1.6e+03
+T= 16 K=12288 N= 4096 dual=0 RF=2 KS=4 RT=1 D=1 grid=128: min 46.7 us mean 47.8 us, 1112 GB/s (min); back to back 44.3 us, 1172 GB/s
+  tiles 128, resident 1 x 188, grid 128
+  check T=16: max err 0.00061 of max 1.6e+03
+T= 16 K=12288 N= 4096 dual=0 RF=2 KS=8 RT=1 D=1 grid=128: min 36.9 us mean 39.4 us, 1408 GB/s (min); back to back 35.9 us, 1446 GB/s
+  tiles 128, resident 1 x 188, grid 128
+  check T=16: max err 0.00061 of max 1.6e+03
+T= 16 K=12288 N= 4096 dual=0 RF=2 KS=16 RT=1 D=1 grid=128: min 38.5 us mean 39.7 us, 1349 GB/s (min); back to back 36.5 us, 1420 GB/s
+  tiles 64, resident 4 x 188, grid 64
+  check T=16: max err 0.000488 of max 1.6e+03
+T= 16 K=12288 N= 4096 dual=0 RF=4 KS=2 RT=1 D=1 grid=64: min 51.2 us mean 52.6 us, 1014 GB/s (min); back to back 49.5 us, 1049 GB/s
+  tiles 64, resident 2 x 188, grid 64
+  check T=16: max err 0.00061 of max 1.6e+03
+T= 16 K=12288 N= 4096 dual=0 RF=4 KS=4 RT=1 D=1 grid=64: min 40.5 us mean 42.1 us, 1280 GB/s (min); back to back 37.7 us, 1375 GB/s
+  tiles 64, resident 1 x 188, grid 64
+  check T=16: max err 0.00061 of max 1.6e+03
+T= 16 K=12288 N= 4096 dual=0 RF=4 KS=8 RT=1 D=1 grid=64: min 36.4 us mean 38.1 us, 1425 GB/s (min); back to back 35.6 us, 1458 GB/s
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0xf000 bytes, 0xc000 max)
+  tiles 160, resident 6 x 188, grid 160
+  check T=16: max err 0.000854 of max 1.72e+03
+T= 16 K=17408 N= 5120 dual=0 RF=2 KS=2 RT=1 D=1 grid=160: min 91.7 us mean 94.7 us, 1002 GB/s (min); back to back 89.6 us, 1026 GB/s
+  tiles 160, resident 3 x 188, grid 160
+  check T=16: max err 0.000793 of max 1.72e+03
+T= 16 K=17408 N= 5120 dual=0 RF=2 KS=4 RT=1 D=1 grid=160: min 75.8 us mean 78.9 us, 1213 GB/s (min); back to back 74.2 us, 1238 GB/s
+  tiles 160, resident 1 x 188, grid 160
+  check T=16: max err 0.000854 of max 1.72e+03
+T= 16 K=17408 N= 5120 dual=0 RF=2 KS=8 RT=1 D=1 grid=160: min 65.1 us mean 68.1 us, 1411 GB/s (min); back to back 63.2 us, 1453 GB/s
+  tiles 160, resident 1 x 188, grid 160
+  check T=16: max err 466 of max 1.72e+03
+T= 16 K=17408 N= 5120 dual=0 RF=2 KS=16 RT=1 D=1 grid=160: min 69.2 us mean 71.5 us, 1329 GB/s (min); back to back 68.1 us, 1350 GB/s
+  tiles 80, resident 4 x 188, grid 80
+  check T=16: max err 0.000854 of max 1.72e+03
+T= 16 K=17408 N= 5120 dual=0 RF=4 KS=2 RT=1 D=1 grid=80: min 79.5 us mean 80.8 us, 1157 GB/s (min); back to back 75.9 us, 1211 GB/s
+  tiles 80, resident 2 x 188, grid 80
+  check T=16: max err 0.000793 of max 1.72e+03
+T= 16 K=17408 N= 5120 dual=0 RF=4 KS=4 RT=1 D=1 grid=80: min 63.5 us mean 66.5 us, 1448 GB/s (min); back to back 62.7 us, 1466 GB/s
+  tiles 80, resident 1 x 188, grid 80
+  check T=16: max err 0.000854 of max 1.72e+03
+T= 16 K=17408 N= 5120 dual=0 RF=4 KS=8 RT=1 D=1 grid=80: min 61.0 us mean 64.0 us, 1506 GB/s (min); back to back 60.4 us, 1521 GB/s
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0xf000 bytes, 0xc000 max)
+  tiles 128, resident 4 x 188, grid 128
+  check T=16: max err 0.000305 of max 820
+T= 16 K= 4096 N= 4096 dual=0 RF=2 KS=2 RT=1 D=1 grid=128: min 15.9 us mean 18.2 us, 1086 GB/s (min); back to back 13.9 us, 1247 GB/s
+  tiles 128, resident 2 x 188, grid 128
+  check T=16: max err 0.000305 of max 820
+T= 16 K= 4096 N= 4096 dual=0 RF=2 KS=4 RT=1 D=1 grid=128: min 14.3 us mean 16.2 us, 1207 GB/s (min); back to back 12.9 us, 1340 GB/s
+  tiles 128, resident 1 x 188, grid 128
+  check T=16: max err 0.000305 of max 820
+T= 16 K= 4096 N= 4096 dual=0 RF=2 KS=8 RT=1 D=1 grid=128: min 15.9 us mean 17.8 us, 1086 GB/s (min); back to back 14.1 us, 1228 GB/s
+  tiles 128, resident 1 x 188, grid 128
+  check T=16: max err 0.000305 of max 820
+T= 16 K= 4096 N= 4096 dual=0 RF=2 KS=16 RT=1 D=1 grid=128: min 15.9 us mean 16.6 us, 1086 GB/s (min); back to back 12.9 us, 1337 GB/s
+  tiles 64, resident 4 x 188, grid 64
+  check T=16: max err 0.000305 of max 820
+T= 16 K= 4096 N= 4096 dual=0 RF=4 KS=2 RT=1 D=1 grid=64: min 20.0 us mean 21.3 us, 864 GB/s (min); back to back 17.7 us, 977 GB/s
+  tiles 64, resident 2 x 188, grid 64
+  check T=16: max err 0.000305 of max 820
+T= 16 K= 4096 N= 4096 dual=0 RF=4 KS=4 RT=1 D=1 grid=64: min 15.6 us mean 16.4 us, 1110 GB/s (min); back to back 13.6 us, 1275 GB/s
+  tiles 64, resident 1 x 188, grid 64
+  check T=16: max err 0.000305 of max 820
+T= 16 K= 4096 N= 4096 dual=0 RF=4 KS=8 RT=1 D=1 grid=64: min 15.9 us mean 16.5 us, 1088 GB/s (min); back to back 13.4 us, 1292 GB/s
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0xf000 bytes, 0xc000 max)
+  tiles 160, resident 6 x 188, grid 160
+  check T=16: max err 0.000305 of max 1.05e+03
+T= 16 K= 6144 N= 5120 dual=0 RF=2 KS=2 RT=1 D=1 grid=160: min 34.4 us mean 35.4 us, 944 GB/s (min); back to back 31.5 us, 1029 GB/s
+  tiles 160, resident 3 x 188, grid 160
+  check T=16: max err 0.000305 of max 1.05e+03
+T= 16 K= 6144 N= 5120 dual=0 RF=2 KS=4 RT=1 D=1 grid=160: min 28.1 us mean 29.5 us, 1155 GB/s (min); back to back 26.3 us, 1233 GB/s
+  tiles 160, resident 1 x 188, grid 160
+  check T=16: max err 0.000305 of max 1.05e+03
+T= 16 K= 6144 N= 5120 dual=0 RF=2 KS=8 RT=1 D=1 grid=160: min 24.1 us mean 24.9 us, 1345 GB/s (min); back to back 23.0 us, 1413 GB/s
+  tiles 160, resident 1 x 188, grid 160
+  check T=16: max err 0.000305 of max 1.05e+03
+T= 16 K= 6144 N= 5120 dual=0 RF=2 KS=16 RT=1 D=1 grid=160: min 28.1 us mean 29.0 us, 1156 GB/s (min); back to back 26.5 us, 1224 GB/s
+  tiles 80, resident 4 x 188, grid 80
+  check T=16: max err 0.000305 of max 1.05e+03
+T= 16 K= 6144 N= 5120 dual=0 RF=4 KS=2 RT=1 D=1 grid=80: min 28.7 us mean 31.4 us, 1131 GB/s (min); back to back 27.4 us, 1182 GB/s
+  tiles 80, resident 2 x 188, grid 80
+  check T=16: max err 0.000305 of max 1.05e+03
+T= 16 K= 6144 N= 5120 dual=0 RF=4 KS=4 RT=1 D=1 grid=80: min 24.5 us mean 26.4 us, 1322 GB/s (min); back to back 23.3 us, 1391 GB/s
+  tiles 80, resident 1 x 188, grid 80
+  check T=16: max err 0.000305 of max 1.05e+03
+T= 16 K= 6144 N= 5120 dual=0 RF=4 KS=8 RT=1 D=1 grid=80: min 23.9 us mean 25.5 us, 1355 GB/s (min); back to back 22.7 us, 1427 GB/s
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0xf000 bytes, 0xc000 max)
+  tiles 192, resident 4 x 188, grid 192
+  check T=16: max err 0.000305 of max 938
+T= 16 K= 4096 N= 6144 dual=0 RF=2 KS=2 RT=1 D=1 grid=192: min 24.1 us mean 25.3 us, 1076 GB/s (min); back to back 20.9 us, 1241 GB/s
+  tiles 192, resident 2 x 188, grid 192
+  check T=16: max err 0.000305 of max 938
+T= 16 K= 4096 N= 6144 dual=0 RF=2 KS=4 RT=1 D=1 grid=192: min 20.0 us mean 21.9 us, 1296 GB/s (min); back to back 18.3 us, 1417 GB/s
+  tiles 192, resident 1 x 188, grid 192
+  check T=16: max err 0.000305 of max 938
+T= 16 K= 4096 N= 6144 dual=0 RF=2 KS=8 RT=1 D=1 grid=192: min 24.2 us mean 26.3 us, 1074 GB/s (min); back to back 22.8 us, 1136 GB/s
+  tiles 192, resident 1 x 188, grid 192
+  check T=16: max err 0.000305 of max 938
+T= 16 K= 4096 N= 6144 dual=0 RF=2 KS=16 RT=1 D=1 grid=192: min 23.8 us mean 24.9 us, 1092 GB/s (min); back to back 22.4 us, 1158 GB/s
+  tiles 96, resident 4 x 188, grid 96
+  check T=16: max err 0.000305 of max 938
+T= 16 K= 4096 N= 6144 dual=0 RF=4 KS=2 RT=1 D=1 grid=96: min 21.5 us mean 23.4 us, 1209 GB/s (min); back to back 19.8 us, 1313 GB/s
+  tiles 96, resident 2 x 188, grid 96
+  check T=16: max err 0.000305 of max 938
+T= 16 K= 4096 N= 6144 dual=0 RF=4 KS=4 RT=1 D=1 grid=96: min 20.4 us mean 22.1 us, 1269 GB/s (min); back to back 18.6 us, 1394 GB/s
+  tiles 96, resident 1 x 188, grid 96
+  check T=16: max err 0.000305 of max 938
+T= 16 K= 4096 N= 6144 dual=0 RF=4 KS=8 RT=1 D=1 grid=96: min 20.0 us mean 21.0 us, 1296 GB/s (min); back to back 18.5 us, 1401 GB/s
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0xf000 bytes, 0xc000 max)
+  tiles 512, resident 6 x 188, grid 512
+  check T=16: max err 0.000305 of max 1.13e+03
+T= 16 K= 5120 N=16384 dual=0 RF=2 KS=2 RT=1 D=1 grid=512: min 67.2 us mean 70.2 us, 1288 GB/s (min); back to back 65.6 us, 1318 GB/s
+  tiles 512, resident 3 x 188, grid 512
+  check T=16: max err 0.000305 of max 1.13e+03
+T= 16 K= 5120 N=16384 dual=0 RF=2 KS=4 RT=1 D=1 grid=512: min 65.1 us mean 66.3 us, 1328 GB/s (min); back to back 62.8 us, 1378 GB/s
+  tiles 512, resident 1 x 188, grid 512
+  check T=16: max err 0.000305 of max 1.13e+03
+T= 16 K= 5120 N=16384 dual=0 RF=2 KS=8 RT=1 D=1 grid=512: min 58.8 us mean 60.0 us, 1472 GB/s (min); back to back 56.8 us, 1522 GB/s
+  tiles 512, resident 1 x 188, grid 512
+  check T=16: max err 603 of max 1.13e+03
+T= 16 K= 5120 N=16384 dual=0 RF=2 KS=16 RT=1 D=1 grid=512: min 50.8 us mean 51.4 us, 1705 GB/s (min); back to back 48.5 us, 1783 GB/s
+  tiles 256, resident 4 x 188, grid 256
+  check T=16: max err 0.000305 of max 1.13e+03
+T= 16 K= 5120 N=16384 dual=0 RF=4 KS=2 RT=1 D=1 grid=256: min 58.9 us mean 61.3 us, 1468 GB/s (min); back to back 57.2 us, 1512 GB/s
+  tiles 256, resident 2 x 188, grid 256
+  check T=16: max err 0.000305 of max 1.13e+03
+T= 16 K= 5120 N=16384 dual=0 RF=4 KS=4 RT=1 D=1 grid=256: min 57.3 us mean 60.0 us, 1509 GB/s (min); back to back 56.4 us, 1534 GB/s
+  tiles 256, resident 1 x 188, grid 256
+  check T=16: max err 0.000305 of max 1.13e+03
+T= 16 K= 5120 N=16384 dual=0 RF=4 KS=8 RT=1 D=1 grid=256: min 57.3 us mean 60.1 us, 1509 GB/s (min); back to back 56.7 us, 1526 GB/s
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0xf000 bytes, 0xc000 max)
+  tiles 448, resident 6 x 188, grid 448
+  check T=16: max err 0.000305 of max 1.13e+03
+T= 16 K= 5120 N=14336 dual=0 RF=2 KS=2 RT=1 D=1 grid=448: min 55.3 us mean 57.8 us, 1370 GB/s (min); back to back 53.7 us, 1410 GB/s
+  tiles 448, resident 3 x 188, grid 448
+  check T=16: max err 0.000305 of max 1.13e+03
+T= 16 K= 5120 N=14336 dual=0 RF=2 KS=4 RT=1 D=1 grid=448: min 59.4 us mean 60.1 us, 1275 GB/s (min); back to back 56.5 us, 1339 GB/s
+  tiles 448, resident 1 x 188, grid 448
+  check T=16: max err 0.000305 of max 1.13e+03
+T= 16 K= 5120 N=14336 dual=0 RF=2 KS=8 RT=1 D=1 grid=448: min 52.8 us mean 54.5 us, 1434 GB/s (min); back to back 51.0 us, 1485 GB/s
+  tiles 448, resident 1 x 188, grid 448
+  check T=16: max err 603 of max 1.13e+03
+T= 16 K= 5120 N=14336 dual=0 RF=2 KS=16 RT=1 D=1 grid=448: min 44.6 us mean 45.6 us, 1698 GB/s (min); back to back 43.0 us, 1761 GB/s
+  tiles 224, resident 4 x 188, grid 224
+  check T=16: max err 0.000305 of max 1.13e+03
+T= 16 K= 5120 N=14336 dual=0 RF=4 KS=2 RT=1 D=1 grid=224: min 53.2 us mean 55.2 us, 1422 GB/s (min); back to back 52.0 us, 1455 GB/s
+  tiles 224, resident 2 x 188, grid 224
+  check T=16: max err 0.000305 of max 1.13e+03
+T= 16 K= 5120 N=14336 dual=0 RF=4 KS=4 RT=1 D=1 grid=224: min 52.8 us mean 55.3 us, 1434 GB/s (min); back to back 51.2 us, 1477 GB/s
+  tiles 224, resident 1 x 188, grid 224
+  check T=16: max err 0.000305 of max 1.13e+03
+T= 16 K= 5120 N=14336 dual=0 RF=4 KS=8 RT=1 D=1 grid=224: min 53.2 us mean 55.7 us, 1422 GB/s (min); back to back 51.8 us, 1462 GB/s
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0xf000 bytes, 0xc000 max)

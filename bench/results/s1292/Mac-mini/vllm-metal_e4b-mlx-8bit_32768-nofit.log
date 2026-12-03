@@ -92,9 +92,9 @@ Traceback (most recent call last):
     raise ValueError(
 ValueError: To serve at least one request with the model's max seq len (32896), (1.76 GiB KV cache is needed, which is larger than the available KV cache memory (1.54 GiB). Based on the available memory, the estimated maximum model length is 28736. Try increasing `gpu_memory_utilization` when initializing the engine (this flag also controls CPU memory reservation on the CPU backend, despite its name). Decreasing `max_model_len` also reduces what is needed. See https://docs.vllm.ai/en/latest/configuration/conserving_memory/ for more details.
 Traceback (most recent call last):
-  File "~/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/s1251_vllm.py", line 76, in <module>
+  File "<repo>/bench/s1251_vllm.py", line 76, in <module>
     main()
-  File "~/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/s1251_vllm.py", line 44, in main
+  File "<repo>/bench/s1251_vllm.py", line 44, in main
     llm = LLM(a.model, tokenizer=a.tokenizer, gpu_memory_utilization=a.gpu_util, max_model_len=max(ctxs) + 128,
           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   File "~/.venvs/vllm-metal/lib/python3.12/site-packages/vllm/entrypoints/llm.py", line 352, in __init__

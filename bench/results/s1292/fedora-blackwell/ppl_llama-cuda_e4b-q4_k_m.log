@@ -1,0 +1,14 @@
+0.00.567.559 W load: control-looking token:    212 '</s>' was not control-type; this is probably a bug in the model. its type will be overridden
+0.00.567.581 W load: control-looking token:     50 '<|tool_response>' was not control-type; this is probably a bug in the model. its type will be overridden
+0.00.567.587 W load: control-looking token:      1 '<eos>' was not control-type; this is probably a bug in the model. its type will be overridden
+0.00.569.376 W load: '</s>' is a normal token here, removing it from EOG list
+0.01.016.877 I cmn          init: llama threadpool init, n_threads = 16
+0.01.081.563 I 
+0.01.081.659 I system_info: n_threads = 16 (n_threads_batch = 16) / 32 | CUDA : ARCHS = 500,610,700,750,800,860,890,900,1200 | USE_GRAPHS = 1 | FA_QUANTS = q4_0-q4_0,q8_0-q8_0,f16-f16,bf16-bf16,f8_e4m3-f8_e4m3 | NATIVE_FP8 = 1 | BLACKWELL_NATIVE_FP4 = 1 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | AVX512 = 1 | AVX512_VBMI = 1 | AVX512_VNNI = 1 | AVX512_BF16 = 1 | LLAMAFILE = 1 | OPENMP = 1 | REPACK = 1 | 
+0.01.081.677 I perplexity: tokenizing the input ..
+0.01.474.966 I perplexity: tokenization took 393.281 ms
+0.01.475.039 I perplexity: calculating perplexity over 4 chunks, n_ctx=2048, batch_size=2048, n_seq=1
+0.01.952.292 I perplexity: 0.48 seconds per pass - ETA 0.02 minutes
+[1]40.2645,[2]67.8161,[3]73.7878,[4]72.2421,
+0.02.663.431 I Final estimate: PPL = 72.2421 +/- 5.41264
+
