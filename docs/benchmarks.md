@@ -35090,3 +35090,89 @@ planes): step GPU min / median 23.70 / 23.84 → 22.52 / 22.64 ms (−5.0 %), `c
 **Tests.** `ConvQkPlanesTests` (single / multi-sequence against the CPU, grouped heads, DK 32-128, batches of both forms; lowering: no
 `delta_chunk_qk` launch at chunked sizes), `GroupedNormCopyTests` and the existing `ChunkedDeltaRuleTests` / `RecurrentFormInvarianceTests`
 (CUDA and Vulkan).
+
+## 342. FP8 decode GEMMs at 9-16 rows (#1109, follow-up of §333): the dual gate / up pair and the q / k / v group on the register-streaming `gemm_fp8_decode.cu`, K split over up to 8 warps with four weight fragments per warp — Qwen3-8B-FP8 GEMMs 157 → 136 µs per layer at 16 rows (~1.42 TB/s), decode step 7.17 → 6.42 ms, 16-stream serving 1.04 → 1.13-1.16x of vLLM 0.33 (RTX 5090, CUDA) (2026-12-03)
+
+RTX 5090 (32 GB, 170 SMs; machine 9031898e6dc8), CUDA provider, vLLM 0.33 from `~/.venvs/vllm`. Raw output in
+[`bench/results/s1109/`](../bench/results/s1109). §333 measured the gap on the RTX PRO 6000; the 27B does not fit this card, so the
+Qwen3.8-27B-FP8 numbers below are its shapes in isolation (#1179 re-measures both models on the RTX PRO 6000).
+
+**Why the dual and q / k / v products ran `gemm_fp8_native`.** §84 kept the dual gate / up pair off `gemm_fp8_decode.cu` (slower on the
+RTX PRO 4500's 82 SMs: one row fragment of each matrix per warp), and the q / k / v multi-output group had no form of it at all, so
+both took `gemm_fp8_native.cu`'s 32-row token tiles at 9-32 rows. Its split rule also aimed at ~512 warps in all, three per SM on a
+170-188 SM Blackwell, too few weight loads in flight.
+
+**What changed.**
+1. `Fp8DecodeConfig`: K split over the most warps of a row tile up to 8 (the largest divisor of the K blocks; was the fewest reaching
+   512 warps) and four 16-row weight fragments per warp (64 rows; dual: 32 outputs of both matrices) while the launch keeps 512 warps,
+   else two.
+2. The dual gate / up pair takes `gemm_fp8_decode.cu` at 9-16 rows by default.
+3. A `MULTI` form of `gemm_fp8_decode.cu` (as `gemm_fp8_native.cu`'s: rows [0, O1) of w into y, ... each warp's rows in one member's
+   matrix, member boundaries multiples of 128), used by the q / k / v group's decode launch at 9-16 rows.
+4. `SHARPLIGHT_FP8_DECODE_MAX_ROWS=32` runs the kernel on four token fragments up to 32 rows (not the default, below);
+   `SHARPLIGHT_FP8_DECODE_KERNEL=0` keeps `gemm_fp8_native.cu`. The harness (`bench/s84_fp8dec`) also times back to back over weight
+   copies of at least 1 GB with a grid of all tiles (`-DUNCAPPED`), as a model's layers see the kernel; single flushed launches sit on
+   the ~2 µs event resolution.
+
+**Kernel configurations** (harness, 16 rows, µs back to back; read ceiling of this card 1.60 TB/s for 100 MB, `bw.cu`):
+
+| shape (K → N) | before (split to ~512 warps, 2 fragments) | RF 2, KS 8 | **RF 4, KS 8 (new)** | best seen |
+|---|---:|---:|---:|---:|
+| gate / up 4096 → 2 x 12288 | 70.2 (KS 1, RT 4) | 66.3-66.7 | **65.7-65.9** | 64.3 (KS 16) |
+| gate / up 5120 → 2 x 17408 | 130.8 (KS 1, RT 4) | 113.9-114.0 | **112.9-113.4** | 112.9 |
+| down 12288 → 4096 | 40.8 (KS 4) | 33.8-33.9 | **34.2-34.3** | 33.8 |
+| down 17408 → 5120 | 68.0 (KS 4) | 59.7-59.8 | **58.0-58.1** | 58.0 |
+| o 4096 → 4096 | 12.3 (KS 4) | 13.1 | **12.8-12.9** | 12.3 |
+| o 6144 → 5120 | 24.6 (KS 4) | 21.9 | **22.0** | 21.9 |
+| q / k / v 4096 → 6144 | 17.6 (KS 4) | 20.5-20.6 | **17.7-17.8** | 17.6 |
+| q / k / v 5120 → 16384 | 63.5 (KS 1) | 57.6 | **53.9** | 53.9 |
+
+The gate / up pair of Qwen3-8B now runs at 1.59 TB/s back to back and the 27B's at 1.62 (scales included), at the read ceiling.
+
+**Per layer in the model** (Qwen3-8B-FP8, `BatchBench --slots 64 --ctx 512 --depth 256 --sizes 16 --text --profile 16`, launch minima, µs):
+
+| launch | main | **this issue** |
+|---|---:|---:|
+| `matmul2 [4096→12288]x2 fused[Silu,Mul]` | 82.4 (`gemm_fp8_native`) | **66.8** (`gemm_fp8_decode`) |
+| `matmul [12288→4096]` | 35.7 | 35.2 |
+| `matmul multi [4096→4096+1024+1024]` | 25.1 (`gemm_fp8_native`) | **19.3** (`gemm_fp8_decode`) |
+| `matmul [4096→4096]` | 14.0 | 14.2 |
+| **sum (193 MB of weights)** | 157.2 (1.23 TB/s) | **135.5 (1.42 TB/s)** |
+
+**Decode steps** (the same BatchBench without profiling, wall ms min / GPU ms min, two alternated runs each):
+
+| rows | main | **this issue** | dual pair on four token fragments at 17-32 rows |
+|---:|---:|---:|---:|
+| 9 | 7.85-7.87 / 7.81-7.82 | **6.20-6.22 / 6.15** | |
+| 12 | 7.39-7.40 / 7.34-7.35 | **6.29-6.31 / 6.24-6.25** | |
+| 16 | 7.17 / 7.09 | **6.42 / 6.34** | |
+| 24 | 7.42-7.43 / 7.36 | 7.43-7.44 / 7.37 | 7.53-7.66 / 7.47-7.60 |
+| 32 | 7.89 / 7.83-7.84 | 7.89-7.90 / 7.84 | 7.75-7.79 / 7.71-7.73 |
+| 48 | 8.87-8.88 / 8.80-8.81 | 8.86-8.89 / 8.82 | |
+
+Main was slower at 9 rows than at 24: below 17 rows its dual pair ran 32-row token tiles that pad 9 rows to 32 while the single
+matmuls ran the decode kernel; now every 9-16-row product streams. Four token fragments do not pay at 17-32 rows: the kernel's time
+hardly depends on the rows while the 32-row tiles' grows with them (gate / up per launch in BenchTests.MatMulPrefill at 32 rows
+79 → 71 µs, but the single and q / k / v products of K 4096-6144 slower, e.g. [4096 → 4096] 13 → 18 µs; four weight fragments with four
+token fragments overflow the split's 48 KB of shared memory, and a split of 4 is slower: [12288 → 4096] 55.8 against 35.1 µs).
+
+**Serving** (`MAX_LOAD=64 ROUNDS=2 CONCS=16 MODELS=qwen3-8b-fp8 bench/s234_gate.sh serve`, 16 closed-loop streams of ~250-token prompts and
+128 output tokens; tok/s, TTFT p50, ITL mean / p50 / p99 in ms per round; foreign SM use 0 % in every run):
+
+| engine | tok/s | TTFT p50 | ITL mean | ITL p50 | ITL p99 |
+|---|---:|---:|---:|---:|---:|
+| main 0f2dce5e1 | 1931 / 1945 | 46 / 44 | 7.81 / 7.74 | 7.26 / 7.27 | 22.2 / 21.3 |
+| **this issue** | **2097 / 2156** | 55 / 53 | 7.08 / 6.96 | **6.53 / 6.52** | 22.2 / 20.2 |
+| vLLM 0.33 | 1863 / 1859 | 129 / 130 | 7.57 / 7.60 | 7.27 / 7.28 | 14.1 / 13.9 |
+
+16-stream serving 1.04 → 1.13-1.16x of vLLM on this card (§333 on the RTX PRO 6000: 0.92x). The first run of the branch compiled the
+52 new kernel variants during the measurement (865 / 957 tok/s, `branch_cold/`) and is discarded. The ITL p99 (prompt steps between
+decode steps) is #1024's subject.
+
+**Correctness and tests.** The 9-16-row products of the dual pair and of q / k / v groups now sum their K blocks in the decode kernel's
+order (8 K ranges added in ascending order) instead of the 32-row tiles'; the single matmuls change their K split (4 → 8 ranges) and
+fragment count. Text check of the serving runs clean (9 / 16 identical to single requests, main 6 / 16, no garbage).
+`Fp8GemmTests` (CUDA, 64 cases with the new ones): `DecodeRowsGroupedWeights` N = 4096 (four weight fragments) and K = 1536 (split 6),
+`DualDecodeRowsGroupedWeights` N = 2048 (four fragments of the dual form) at 13-32 rows, `SharedActivationsDecodeRows` (q / k / v
+2048-4096 / 1024 / 512 at 9-24 rows: the `MULTI` form with two and four fragments, 24 rows on the native tiles), all against the CPU;
+the same with `SHARPLIGHT_FP8_DECODE_MAX_ROWS=32` (four token fragments).
