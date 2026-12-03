@@ -37,7 +37,7 @@ public class SharedWeightsTests
         Assert.True(shared.IsResident(tg.Weights["w"]));
 
         first.Filled();
-        second.WaitFilled();
+        second.WaitFilled(TestContext.Current.CancellationToken);
         var buffer = first.Buffer;
         first.Dispose();
         Assert.False(buffer.Freed);
@@ -59,7 +59,7 @@ public class SharedWeightsTests
         var filler = shared.Acquire(device, key, 16, () => new Handle(), _ => { });
         var waiter = shared.Acquire(device, key, 16, () => new Handle(), _ => { });
         filler.Dispose();
-        Assert.Throws<InvalidOperationException>(() => waiter.WaitFilled());
+        Assert.Throws<InvalidOperationException>(() => waiter.WaitFilled(TestContext.Current.CancellationToken));
         using var fresh = shared.Acquire(device, key, 16, () => new Handle(), _ => { });
         Assert.True(fresh.MustFill);
         waiter.Dispose();
@@ -67,7 +67,7 @@ public class SharedWeightsTests
 
     /// <summary>A waiting compilation that is cancelled stops waiting; the filler's later cancellation (dispose unfilled) fails the rest.</summary>
     [Fact]
-    public void WaitFilled_Cancels_And_CancelledFiller_FailsWaiters()
+    public async Task WaitFilled_Cancels_And_CancelledFiller_FailsWaiters()
     {
         var shared = new SharedWeights();
         var tg = new TestGraph();
@@ -79,9 +79,9 @@ public class SharedWeightsTests
         using var cts = new CancellationTokenSource();
         cts.Cancel();
         Assert.Throws<OperationCanceledException>(() => waiter.WaitFilled(cts.Token));
-        var blocked = Task.Run(() => Assert.Throws<InvalidOperationException>(() => waiter.WaitFilled()), TestContext.Current.CancellationToken);
+        var blocked = Task.Run(() => Assert.Throws<InvalidOperationException>(() => waiter.WaitFilled(TestContext.Current.CancellationToken)), TestContext.Current.CancellationToken);
         filler.Dispose();   // a cancelled upload: the segment is disposed without Filled()
-        Assert.True(blocked.Wait(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken), "the waiter hangs");
+        await blocked.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken); // a TimeoutException: the waiter hangs
     }
 
     [Fact]

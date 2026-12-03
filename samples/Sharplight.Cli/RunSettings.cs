@@ -13,6 +13,7 @@ namespace Sharplight.Cli;
 /// <param name="Prompt">Answer this one prompt and exit instead of chatting, or null.</param>
 /// <param name="Think">Let reasoning models think before answering (templates that support switching it).</param>
 /// <param name="AudioPaths">Recordings (WAV) attached to the first message (models with chat audio input, MiniCPM-o).</param>
+/// <param name="VideoPaths">Video files attached to the first message (models with video input, Qwen2.5-Omni / Qwen2.5-VL).</param>
 /// <param name="AudioTowerPath">Chat audio tower file (the <c>audio</c> auxiliary source), or null for the one found beside the model.</param>
 internal sealed record RunSettings(
     string Model,
@@ -24,4 +25,5 @@ internal sealed record RunSettings(
     string? Prompt,
     bool Think,
     IReadOnlyList<string> AudioPaths,
+    IReadOnlyList<string> VideoPaths,
     string? AudioTowerPath);

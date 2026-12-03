@@ -84,7 +84,7 @@ public class MultiModelRealTests
         var path = Path.Combine(Home, "models/gguf", rel);
         Assert.SkipUnless(File.Exists(path), "model not found");
         using var pool = Setup(out var device)!;
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = ctx, MaxBatchTokens = batch }));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = ctx, MaxBatchTokens = batch }, cancellationToken: TestContext.Current.CancellationToken));
         var fp = model.EstimateFootprint(slots, ctx);
         using var dec = model.CreateBatchDecoder(slots, ctx);
         var mi = device.GetMemoryInfo();
@@ -106,7 +106,7 @@ public class MultiModelRealTests
         // ---- each model alone ----
         int[] soloA, soloB;
         long estA, estB, actA, actB;
-        using (var ma = new LlmModel(TaskModel.Load(TestHost.Loader, Options(PathA, device))))
+        using (var ma = new LlmModel(TaskModel.Load(TestHost.Loader, Options(PathA, device), cancellationToken: TestContext.Current.CancellationToken)))
         {
             estA = ma.EstimateFootprint(2, 1024).Total;
             using var da = ma.CreateBatchDecoder(2, 1024);
@@ -117,7 +117,7 @@ public class MultiModelRealTests
         }
         var afterA = device.GetMemoryInfo();
         Assert.Equal(0, afterA.UsedByUs);   // everything went back to the device
-        using (var mb = new LlmModel(TaskModel.Load(TestHost.Loader, Options(PathB, device))))
+        using (var mb = new LlmModel(TaskModel.Load(TestHost.Loader, Options(PathB, device), cancellationToken: TestContext.Current.CancellationToken)))
         {
             estB = mb.EstimateFootprint(2, 1024).Total;
             using var db = mb.CreateBatchDecoder(2, 1024);
@@ -129,8 +129,8 @@ public class MultiModelRealTests
         Assert.NotEqual(soloA, soloB);
 
         // ---- both on the same device, generating at the same time ----
-        using var modelA = new LlmModel(TaskModel.Load(TestHost.Loader, Options(PathA, device)));
-        using var modelB = new LlmModel(TaskModel.Load(TestHost.Loader, Options(PathB, device)));
+        using var modelA = new LlmModel(TaskModel.Load(TestHost.Loader, Options(PathA, device), cancellationToken: TestContext.Current.CancellationToken));
+        using var modelB = new LlmModel(TaskModel.Load(TestHost.Loader, Options(PathB, device), cancellationToken: TestContext.Current.CancellationToken));
         using var decA = modelA.CreateBatchDecoder(2, 1024);
         using var decB = modelB.CreateBatchDecoder(2, 1024);
         var both = device.GetMemoryInfo();
@@ -195,8 +195,8 @@ public class MultiModelRealTests
         const int N = 64;
         const string PromptA = "The capital of France is";
         const string PromptB = "Once upon a time, in a small village";
-        using var ma = new LlmModel(TaskModel.Load(TestHost.Loader, Options(PathA, device)));
-        using var mb = new LlmModel(TaskModel.Load(TestHost.Loader, Options(PathB, device)));
+        using var ma = new LlmModel(TaskModel.Load(TestHost.Loader, Options(PathA, device), cancellationToken: TestContext.Current.CancellationToken));
+        using var mb = new LlmModel(TaskModel.Load(TestHost.Loader, Options(PathB, device), cancellationToken: TestContext.Current.CancellationToken));
         var decs = new List<(IBatchDecoder Dec, LlmModel Model, string Prompt)>();
         try
         {
@@ -268,7 +268,7 @@ public class MultiModelRealTests
             }
 
             var soloQ = await Ask("qwen", "Name a color.");
-            await host.UnloadAsync("qwen");
+            await host.UnloadAsync("qwen", cancellationToken: TestContext.Current.CancellationToken);
             Assert.Equal(0, device.GetMemoryInfo().UsedByUs);
             var soloS = await Ask("smol", "Name an animal.");
             Assert.Equal(ModelState.Loaded, host.Get("smol")!.State);
@@ -292,8 +292,8 @@ public class MultiModelRealTests
 
             // Memory comes back and the estimate was in the right range (an over-estimate is fine, an under-estimate is not).
             long used = device.GetMemoryInfo().UsedByUs;
-            Assert.True(await host.UnloadAsync("qwen"));
-            Assert.True(await host.UnloadAsync("smol"));
+            Assert.True(await host.UnloadAsync("qwen", cancellationToken: TestContext.Current.CancellationToken));
+            Assert.True(await host.UnloadAsync("smol", cancellationToken: TestContext.Current.CancellationToken));
             Assert.Equal(0, device.GetMemoryInfo().UsedByUs);
             Assert.True(used > 0);
             foreach (var i in infos)
@@ -327,7 +327,7 @@ public class MultiModelRealTests
         using var pool = Setup(out var device, new DeviceOptions { MemoryBudget = 300 * MiB })!;
         using var host = new ModelHost(new ModelHostOptions { ReserveBytes = 0 });
         host.Register(new ModelRegistration { Name = "qwen", Loader = new LlmChatModelLoader(TestHost.Loader, "qwen", PathA, Options(PathA, device), new ChatModelOptions { Slots = 2 }) });
-        var ex = await Assert.ThrowsAsync<ModelDoesNotFitException>(() => host.AcquireAsync("qwen"));
+        var ex = await Assert.ThrowsAsync<ModelDoesNotFitException>(() => host.AcquireAsync("qwen", cancellationToken: TestContext.Current.CancellationToken));
         Console.Error.WriteLine("[refusal] " + ex.Message);
         Assert.Contains("300 MiB", ex.Message);
         Assert.Equal(0, device.GetMemoryInfo().UsedByUs);
@@ -343,9 +343,9 @@ public class MultiModelRealTests
         var opts = new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], Fallback = new DeviceSlot { Device = cpu }, ContextLength = 1024, MaxBatchTokens = 128, Log = Console.Error.WriteLine };
         using var host = new ModelHost(new ModelHostOptions { ReserveBytes = 0, Log = Console.Error.WriteLine });
         host.Register(new ModelRegistration { Name = "qwen", Loader = new LlmChatModelLoader(TestHost.Loader, "qwen", PathA, opts, new ChatModelOptions { Slots = 2 }) });
-        using var lease = await host.AcquireAsync("qwen");
+        using var lease = await host.AcquireAsync("qwen", cancellationToken: TestContext.Current.CancellationToken);
         var svc = ((IChatModel)lease.Model).Service;
-        var r = await svc.Submit(new ChatRequest { Messages = [new ChatTurn("user", "Name a color.")], Sampling = SamplingOptions.Greedy, MaxTokens = 20, Reasoning = ChatReasoning.Off }).CompleteAsync();
+        var r = await svc.Submit(new ChatRequest { Messages = [new ChatTurn("user", "Name a color.")], Sampling = SamplingOptions.Greedy, MaxTokens = 20, Reasoning = ChatReasoning.Off }, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.NotEmpty(r.Choices[0].Text);
         long onGpu = device.GetMemoryInfo().UsedByUs;
         Console.Error.WriteLine($"[offload] on GPU {onGpu / MiB} MiB of a 900 MiB budget (resident reported {lease.Model.ResidentBytes / MiB} MiB); reply: {r.Choices[0].Text}");

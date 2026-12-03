@@ -33,7 +33,7 @@ public class OuteTtsTests
         using var model = TtsModels.LoadOuteTts(TtsModels.Open(gpu));
         using var synthesizer = (OuteTtsSynthesizer)TtsModels.Synthesizer(model);
         var options = new SpeechSynthesisOptions { Sampling = SamplingOptions.Greedy };
-        var codes = await synthesizer.GenerateCodesAsync(Text, options);
+        var codes = await synthesizer.GenerateCodesAsync(Text, options, TestContext.Current.CancellationToken);
         // llama.cpp's first 8 codes (the chain then passes a near-tie, see the teacher-forced test).
         Assert.Equal(ReferenceCodes()[..8], codes[..8]);
         Assert.InRange(codes.Length, 120, 400);
@@ -47,7 +47,7 @@ public class OuteTtsTests
         TtsModels.Require(TtsModels.OuteTts, TtsModels.WavTokenizer);
         using var model = TtsModels.LoadOuteTts(TtsModels.Open(gpu));
         using var synthesizer = (OuteTtsSynthesizer)TtsModels.Synthesizer(model);
-        var audio = synthesizer.Decode(ReferenceCodes());
+        var audio = synthesizer.Decode(ReferenceCodes(), TestContext.Current.CancellationToken);
         var reference = ReferenceWaveform();
         Assert.Equal(reference.Length, audio.Samples.Length);
         double error = 0;

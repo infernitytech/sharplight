@@ -107,7 +107,7 @@ public class XttsTests
         RequireAll();
         using var model = TtsModels.Load(TtsModels.Open(gpu), Model);
         using var synthesizer = (XttsSynthesizer)TtsModels.Synthesizer(model);
-        var samples = synthesizer.Decode(Floats("latents"), synthesizer.LoadVoice(Info().GetProperty("speaker").GetString()!));
+        var samples = synthesizer.Decode(Floats("latents"), synthesizer.LoadVoice(Info().GetProperty("speaker").GetString()!), TestContext.Current.CancellationToken);
         var reference = Floats("audio");
         Assert.Equal(reference.Length, samples.Length);
         double error = RelativeError(reference, samples);

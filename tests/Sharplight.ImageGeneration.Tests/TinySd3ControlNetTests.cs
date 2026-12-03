@@ -200,7 +200,7 @@ public sealed class TinySd3ControlNetTests
         string path = Path.Combine(folder, $"tiny-sd35-multi-controlnet-{Guid.NewGuid():N}.slm");
         try
         {
-            TestHost.Packages.Convert(Sd35, path, auxiliary: new Dictionary<string, string> { [AuxiliaryRoles.ControlNet] = Large, [AuxiliaryRoles.ControlNet + ":2"] = Large2 });
+            TestHost.Packages.Convert(Sd35, path, auxiliary: new Dictionary<string, string> { [AuxiliaryRoles.ControlNet] = Large, [AuxiliaryRoles.ControlNet + ":2"] = Large2 }, cancellationToken: TestContext.Current.CancellationToken);
             using var model = Env.Load(path, slot);
             Assert.Equal(2, model.Description.Component(DiffusionGraphs.ControlNetRole).ConfigValue(DiffusionGraphs.ControlNetsConfigKey, 0));
             var controls = new[] { new ControlCondition(Control(Multi)) { Scale = 0.7f }, new ControlCondition(Control(Multi, "control2")) { Scale = 0.5f } };

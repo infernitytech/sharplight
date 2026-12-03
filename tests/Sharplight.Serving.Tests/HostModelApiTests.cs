@@ -212,7 +212,7 @@ public sealed class HostModelApiTests : IAsyncLifetime
         Add("sd", HostedModelKind.TaskModel, () => new FakeTaskLoaded(_generator));
         using var first = await Json("/v1/images/generations", """{"model":"sd","prompt":"x"}""");
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
-        await _host.UnregisterAsync("sd", TimeSpan.FromSeconds(1), force: true);
+        await _host.UnregisterAsync("sd", TimeSpan.FromSeconds(1), force: true, cancellationToken: TestContext.Current.CancellationToken);
         using var gone = await Json("/v1/images/generations", """{"model":"sd","prompt":"x"}""");
         Assert.Equal(HttpStatusCode.NotFound, gone.StatusCode);
     }

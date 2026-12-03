@@ -86,7 +86,7 @@ public class MiniCpmoTtsTests
         var condition = tts.Condition(Ints("text_tokens"), Floats("hidden"));
         double conditionError = RelativeError(Floats("condition"), condition);
         float[]? first = null;
-        tts.SpeechTokens(condition, new SamplingOptions { Temperature = 0f }, maxTokens: 2, observe: l => first ??= l);
+        tts.SpeechTokens(condition, new SamplingOptions { Temperature = 0f }, maxTokens: 2, cancellationToken: TestContext.Current.CancellationToken, observe: l => first ??= l);
         double logitsError = RelativeError(Floats("logits0"), first!);
         ParityReport.Write($"MiniCPM-o TTS {(gpu ? "gpu" : "cpu")}: condition relative RMS error {conditionError:E2}, first logits {logitsError:E2}");
         Assert.True(conditionError < 1e-5, $"condition relative RMS error {conditionError:E2}");
@@ -104,7 +104,7 @@ public class MiniCpmoTtsTests
         var greedy = new SamplingOptions { Temperature = 0f, RepetitionPenalty = tts.DefaultSampling.RepetitionPenalty, RepetitionWindow = tts.DefaultSampling.RepetitionWindow };
         int maxTokens = reference.Length + 1;
         var condition = tts.Condition(Ints("text_tokens"), Floats("hidden"));
-        var tokens = tts.SpeechTokens(condition, greedy, maxTokens);
+        var tokens = tts.SpeechTokens(condition, greedy, maxTokens, TestContext.Current.CancellationToken);
         int same = 0;
         while (same < Math.Min(tokens.Length, reference.Length) && tokens[same] == reference[same])
         {
@@ -113,7 +113,7 @@ public class MiniCpmoTtsTests
 
         // Teacher forcing: the engine's choice at every step of the reference's sequence (penalty over the reference's previous tokens).
         var steps = new List<float[]>();
-        tts.SpeechTokens(condition, greedy, maxTokens, observe: steps.Add, forced: reference);
+        tts.SpeechTokens(condition, greedy, maxTokens, TestContext.Current.CancellationToken, observe: steps.Add, forced: reference);
         int agree = 0;
         double widestMargin = 0;
         for (int i = 0; i < reference.Length; i++)

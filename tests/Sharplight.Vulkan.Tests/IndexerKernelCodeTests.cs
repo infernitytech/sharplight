@@ -41,7 +41,7 @@ public sealed class IndexerKernelCodeTests
             {
                 foreach (string entry in new[] { "index_scores", "index_select" })
                 {
-                    var kernel = compiler.CompileLibrary("indexer.slang", entry, target, macros);
+                    var kernel = compiler.CompileLibrary("indexer.slang", entry, target, macros, null, TestContext.Current.CancellationToken);
                     Assert.True(kernel.Code.Length > 0, $"{name} {entry} {target}");
                 }
             }

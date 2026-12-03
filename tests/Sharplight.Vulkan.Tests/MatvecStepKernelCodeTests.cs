@@ -29,7 +29,7 @@ public sealed class MatvecStepKernelCodeTests
                     m["MV_COLS"] = $"{cols}";
                     m["MV_SK_ROWS"] = $"{rows}";
                     m["MV_FMA_CHAIN"] = rows > 1 ? "1" : "0";
-                    Assert.True(compiler.CompileLibrary("matmul.slang", "matvec_sk", target, m).Code.Length > 0, $"matvec_sk {format} {cols} {rows} {target}");
+                    Assert.True(compiler.CompileLibrary("matmul.slang", "matvec_sk", target, m, null, TestContext.Current.CancellationToken).Code.Length > 0, $"matvec_sk {format} {cols} {rows} {target}");
                 }
 
                 // One row, one row with the members' bias rows (MULTI_BIAS, #60) and a row-invariant bucket of 4 columns (#156).
@@ -55,7 +55,7 @@ public sealed class MatvecStepKernelCodeTests
                         multi[$"MVM_YS{i}"] = "3072";
                     }
 
-                    Assert.True(compiler.CompileLibrary("matmul.slang", "matvec_sk_multi", target, multi).Code.Length > 0,
+                    Assert.True(compiler.CompileLibrary("matmul.slang", "matvec_sk_multi", target, multi, null, TestContext.Current.CancellationToken).Code.Length > 0,
                         $"matvec_sk_multi {format} {cols} columns{(bias ? " +bias" : "")} {target}");
                 }
             }

@@ -94,7 +94,7 @@ public class VerificationRowInvarianceTests(ITestOutputHelper output)
         {
             ModelPath = path,
             Devices = [new DeviceSlot { Device = device }], ContextLength = promptLength + 64, MaxBatchTokens = 512, DeviceSampling = false,
-        }));
+        }, cancellationToken: TestContext.Current.CancellationToken));
         var rng = new Random(3);
         int[] tokens = [.. Enumerable.Range(0, promptLength + Warm + Steps * (drafts + 1)).Select(_ => rng.Next(100, 20000))];
 

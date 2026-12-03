@@ -23,7 +23,7 @@ public class EngineTests
         var d = new FakeBatchDecoder(1);
         d.Script("hello");
         using var e = Engine(d);
-        var r = await e.Submit(Req("hi")).CompleteAsync();
+        var r = await e.Submit(Req("hi"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal("hello", r.Text);
         Assert.Equal(FinishReason.Stop, r.Finish);
         Assert.Equal(new GenerationUsage(3, 5, 0), r.Usage);
@@ -35,7 +35,7 @@ public class EngineTests
         var d = new FakeBatchDecoder(1);
         d.Script("abcdefghij");
         using var e = Engine(d);
-        var r = await e.Submit(Req("x", max: 4)).CompleteAsync();
+        var r = await e.Submit(Req("x", max: 4), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal("abcd", r.Text);
         Assert.Equal(FinishReason.Length, r.Finish);
         Assert.Equal(4, r.Usage.CompletionTokens);
@@ -73,10 +73,10 @@ public class EngineTests
         var d = new FakeBatchDecoder(2, maxBatchTokens: 64) { StepDelay = TimeSpan.FromMilliseconds(3) };
         d.Script("x", loop: true);
         using var e = Engine(d, new EngineOptions { PrefillChunk = 16 });
-        var longRun = e.Submit(Req("a", max: 400));
+        var longRun = e.Submit(Req("a", max: 400), TestContext.Current.CancellationToken);
         await T.WaitUntil(() => d.Steps.Count > 3);
-        var big = e.Submit(Req(new string('z', 100), max: 3));
-        await big.CompleteAsync();
+        var big = e.Submit(Req(new string('z', 100), max: 3), TestContext.Current.CancellationToken);
+        await big.CompleteAsync(TestContext.Current.CancellationToken);
         longRun.Cancel();
         // Every step that processed a prompt chunk of slot 1 also decoded slot 0, and chunks respect the limit.
         var prefillSteps = d.Steps.Where(s => s.Any(x => x.Slot == 1 && x.Rows > 1)).ToList();
@@ -99,7 +99,7 @@ public class EngineTests
 
         // A lone prompt may take a whole step of the full budget.
         int loneLength = T.Prompt(new string('a', 300)).Length;
-        await e.Submit(Req(new string('a', 300), max: 2)).CompleteAsync();
+        await e.Submit(Req(new string('a', 300), max: 2), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Contains(d.Steps, s => s.Sum(x => x.Rows) == loneLength);
 
         // Four prompts at a light load: a step holds the oldest prompt's rest plus a row per sequence at most, never all prompts.
@@ -155,7 +155,7 @@ public class EngineTests
         using var e = Engine(d, new EngineOptions { MinBatchTokens = 200, BatchTokensPerSequence = 10, BatchTokensGranule = 1, StepFloor = policy });
         using var cts = new CancellationTokenSource();
         var running = e.Submit(Req("a", max: 100000), cts.Token);
-        await using (var chunks = running.ReadAllAsync().GetAsyncEnumerator())
+        await using (var chunks = running.ReadAllAsync(TestContext.Current.CancellationToken).GetAsyncEnumerator(TestContext.Current.CancellationToken))
         {
             Assert.True(await chunks.MoveNextAsync());
             int length = T.Prompt(new string('b', 100)).Length;
@@ -206,7 +206,7 @@ public class EngineTests
         int[] sizes = [40, 70, 100, 50, 80, 110, 45, 75, 105, 55, 85, 115, 42, 72, 102, 52];
         for (int i = 0; i < sizes.Length; i++)
         {
-            await e.Submit(Req(new string((char)('c' + i), sizes[i]), max: 2)).CompleteAsync();
+            await e.Submit(Req(new string((char)('c' + i), sizes[i]), max: 2), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         }
 
         // One decode row and a prompt of 66 rows: 67 rows, 3 past the second tile.
@@ -217,7 +217,7 @@ public class EngineTests
         }
 
         int start = d.Steps.Count;
-        var r = await e.Submit(Req(prompt, max: 2)).CompleteAsync();
+        var r = await e.Submit(Req(prompt, max: 2), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal("aa", r.Text);
         var all = d.Steps.ToList().Select(s => s.Sum(x => x.Rows)).ToList();
         var rows = all.Skip(start).ToList();
@@ -263,7 +263,7 @@ public class EngineTests
             e.ResumeAdmission();
             foreach (var h in group)
             {
-                await h.CompleteAsync();
+                await h.CompleteAsync(TestContext.Current.CancellationToken);
             }
         }
 
@@ -271,7 +271,7 @@ public class EngineTests
         int[] sizes = [100, 110, 115, 105];
         for (int i = 0; i < sizes.Length; i++)
         {
-            await e.Submit(Req(new string((char)('m' + i), sizes[i]), max: 2)).CompleteAsync();
+            await e.Submit(Req(new string((char)('m' + i), sizes[i]), max: 2), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         }
 
         // Four prompts of ~60 rows at once: at 8 sequences the large budget is 384 rows (all four in one step), the small one 128.
@@ -282,7 +282,7 @@ public class EngineTests
         e.ResumeAdmission();
         foreach (var h in wave)
         {
-            Assert.Equal("aa", (await h.CompleteAsync()).Text);
+            Assert.Equal("aa", (await h.CompleteAsync(TestContext.Current.CancellationToken)).Text);
         }
 
         var rows = d.Steps.ToList().Skip(start).Select(s => s.Sum(x => x.Rows)).ToList();
@@ -307,7 +307,7 @@ public class EngineTests
         using var cts = new CancellationTokenSource();
         var h = e.Submit(Req("x", max: 100000), cts.Token);
         var chunks = new List<GenerationChunk>();
-        await foreach (var c in h.ReadAllAsync())
+        await foreach (var c in h.ReadAllAsync(TestContext.Current.CancellationToken))
         {
             chunks.Add(c);
             if (chunks.Count == 3)
@@ -316,7 +316,7 @@ public class EngineTests
             }
         }
         Assert.Equal(FinishReason.Cancelled, chunks[^1].Finish);
-        var r2 = await e.Submit(Req("y", max: 2)).CompleteAsync();
+        var r2 = await e.Submit(Req("y", max: 2), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal("aa", r2.Text);
         Assert.Equal(0, e.GetMetrics().ActiveSequences);
     }
@@ -327,17 +327,17 @@ public class EngineTests
         var d = new FakeBatchDecoder(1) { StepDelay = TimeSpan.FromMilliseconds(2) };
         d.Script("a", loop: true);
         using var e = Engine(d);
-        var first = e.Submit(Req("first", max: 100000));
+        var first = e.Submit(Req("first", max: 100000), TestContext.Current.CancellationToken);
         await T.WaitUntil(() => e.GetMetrics().ActiveSequences == 1);
         using var cts = new CancellationTokenSource();
         var queued = e.Submit(Req("queued-prompt"), cts.Token);
         Assert.Equal(1, e.GetMetrics().QueueDepth);
         cts.Cancel();
-        var r = await queued.CompleteAsync();
+        var r = await queued.CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(FinishReason.Cancelled, r.Finish);
         Assert.Equal(0, e.GetMetrics().QueueDepth);
         first.Cancel();
-        await first.CompleteAsync();
+        await first.CompleteAsync(TestContext.Current.CancellationToken);
         Assert.DoesNotContain(d.Steps, s => s.Any(x => x.Rows == T.Prompt("queued-prompt").Length));
     }
 
@@ -347,7 +347,7 @@ public class EngineTests
         var d = new FakeBatchDecoder(1) { StepDelay = TimeSpan.FromMilliseconds(5) };
         d.Script("a", loop: true);
         using var e = Engine(d);
-        var r = await e.Submit(Req("x", max: 100000, timeout: TimeSpan.FromMilliseconds(80))).CompleteAsync();
+        var r = await e.Submit(Req("x", max: 100000, timeout: TimeSpan.FromMilliseconds(80)), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(FinishReason.Timeout, r.Finish);
         Assert.True(r.Usage.CompletionTokens > 0);
     }
@@ -358,10 +358,10 @@ public class EngineTests
         var d = new FakeBatchDecoder(1) { StepDelay = TimeSpan.FromMilliseconds(5) };
         d.Script("a", loop: true);
         using var e = Engine(d);
-        var first = e.Submit(Req("first", max: 100000));
+        var first = e.Submit(Req("first", max: 100000), TestContext.Current.CancellationToken);
         await T.WaitUntil(() => e.GetMetrics().ActiveSequences == 1);
-        var waiting = e.Submit(new GenerationRequest { PromptTokens = T.Prompt("w"), QueueTimeout = TimeSpan.FromMilliseconds(50) });
-        var r = await waiting.CompleteAsync();
+        var waiting = e.Submit(new GenerationRequest { PromptTokens = T.Prompt("w"), QueueTimeout = TimeSpan.FromMilliseconds(50) }, TestContext.Current.CancellationToken);
+        var r = await waiting.CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(FinishReason.Timeout, r.Finish);
         Assert.Equal(0, r.Usage.CompletionTokens);
         first.Cancel();
@@ -373,14 +373,14 @@ public class EngineTests
         var d = new FakeBatchDecoder(1, contextLength: 64) { StepDelay = TimeSpan.FromMilliseconds(5) };
         d.Script("a", loop: true);
         using var e = Engine(d, new EngineOptions { MaxQueue = 1 });
-        var running = e.Submit(Req("1", max: 50));
+        var running = e.Submit(Req("1", max: 50), TestContext.Current.CancellationToken);
         await T.WaitUntil(() => e.GetMetrics().ActiveSequences == 1);
-        var queued = e.Submit(Req("2", max: 1));
-        Assert.Throws<QueueFullException>(() => e.Submit(Req("3")));
-        Assert.Throws<PromptTooLongException>(() => e.Submit(new GenerationRequest { PromptTokens = new int[64] }));
+        var queued = e.Submit(Req("2", max: 1), TestContext.Current.CancellationToken);
+        Assert.Throws<QueueFullException>(() => e.Submit(Req("3"), TestContext.Current.CancellationToken));
+        Assert.Throws<PromptTooLongException>(() => e.Submit(new GenerationRequest { PromptTokens = new int[64] }, TestContext.Current.CancellationToken));
         Assert.Equal(2, e.GetMetrics().RequestsRejected);
         running.Cancel();
-        await queued.CompleteAsync();
+        await queued.CompleteAsync(TestContext.Current.CancellationToken);
     }
 
     [Fact]
@@ -389,7 +389,7 @@ public class EngineTests
         var d = new FakeBatchDecoder(1, contextLength: 20);
         d.Script("a", loop: true);
         using var e = Engine(d);
-        var r = await e.Submit(Req("0123456789", max: 1000)).CompleteAsync();   // prompt 11 tokens -> at most 9 generated
+        var r = await e.Submit(Req("0123456789", max: 1000), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);   // prompt 11 tokens -> at most 9 generated
         Assert.Equal(FinishReason.Length, r.Finish);
         Assert.Equal(9, r.Usage.CompletionTokens);
     }
@@ -400,13 +400,13 @@ public class EngineTests
         var d = new FakeBatchDecoder(1) { StepDelay = TimeSpan.FromMilliseconds(2) };
         d.Script("ab");
         using var e = Engine(d);
-        var blocker = e.Submit(Req("blocker", max: 3));
+        var blocker = e.Submit(Req("blocker", max: 3), TestContext.Current.CancellationToken);
         await T.WaitUntil(() => e.GetMetrics().ActiveSequences == 1);
         var order = new List<string>();
-        var low = e.Submit(Req("low", priority: 0));
-        var high = e.Submit(Req("high", priority: 5));
-        var tl = low.CompleteAsync().ContinueWith(_ => Record(order, "low"));
-        var th = high.CompleteAsync().ContinueWith(_ => Record(order, "high"));
+        var low = e.Submit(Req("low", priority: 0), TestContext.Current.CancellationToken);
+        var high = e.Submit(Req("high", priority: 5), TestContext.Current.CancellationToken);
+        var tl = low.CompleteAsync(TestContext.Current.CancellationToken).ContinueWith(_ => Record(order, "low"), TestContext.Current.CancellationToken);
+        var th = high.CompleteAsync(TestContext.Current.CancellationToken).ContinueWith(_ => Record(order, "high"), TestContext.Current.CancellationToken);
         await Task.WhenAll(tl, th);
         Assert.Equal(["high", "low"], order);
     }
@@ -417,7 +417,7 @@ public class EngineTests
         var d = new FakeBatchDecoder(1) { StepDelay = TimeSpan.FromMilliseconds(2) };
         d.Script("ab");
         using var e = Engine(d);
-        var blocker = e.Submit(Req("blocker", max: 3));
+        var blocker = e.Submit(Req("blocker", max: 3), TestContext.Current.CancellationToken);
         await T.WaitUntil(() => e.GetMetrics().ActiveSequences == 1);
         // The order the prompts are prefilled in (one slot: one after another), told apart by their lengths; completion callbacks
         // could run in any order.
@@ -438,7 +438,7 @@ public class EngineTests
         var d = new FakeBatchDecoder(1);
         d.Script("hello STOP world");
         using var e = Engine(d);
-        var r = await e.Submit(Req("x", stops: ["STOP"])).CompleteAsync();
+        var r = await e.Submit(Req("x", stops: ["STOP"]), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal("hello ", r.Text);
         Assert.Equal(FinishReason.Stop, r.Finish);
         Assert.Equal("STOP", r.StopSequence);
@@ -451,7 +451,7 @@ public class EngineTests
         d.Script("ab STO cd");
         using var e = Engine(d);
         var chunks = new List<string>();
-        await foreach (var c in e.Submit(Req("x", stops: ["STOP"])).ReadAllAsync())
+        await foreach (var c in e.Submit(Req("x", stops: ["STOP"]), TestContext.Current.CancellationToken).ReadAllAsync(TestContext.Current.CancellationToken))
         {
             if (c.Text.Length > 0)
             {
@@ -475,7 +475,7 @@ public class EngineTests
         var d = new FakeBatchDecoder(1);
         d.Script("done ST");
         using var e = Engine(d);
-        var r = await e.Submit(Req("x", stops: ["STOP"])).CompleteAsync();
+        var r = await e.Submit(Req("x", stops: ["STOP"]), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal("done ST", r.Text);
         Assert.Null(r.StopSequence);
     }
@@ -486,7 +486,7 @@ public class EngineTests
         var d = new FakeBatchDecoder(1);
         d.Script("abc!def");
         using var e = Engine(d);
-        var r = await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("x"), StopTokenIds = [(int)'!'], Sampling = SamplingOptions.Greedy }).CompleteAsync();
+        var r = await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("x"), StopTokenIds = [(int)'!'], Sampling = SamplingOptions.Greedy }, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal("abc", r.Text);
         Assert.Equal(3, r.Usage.CompletionTokens);
     }
@@ -499,7 +499,7 @@ public class EngineTests
         d.Script(s);
         using var e = Engine(d);
         var chunks = new List<string>();
-        await foreach (var c in e.Submit(Req("x")).ReadAllAsync())
+        await foreach (var c in e.Submit(Req("x"), TestContext.Current.CancellationToken).ReadAllAsync(TestContext.Current.CancellationToken))
         {
             chunks.Add(c.Text);
         }
@@ -515,7 +515,7 @@ public class EngineTests
         var d = new FakeBatchDecoder(1);
         d.Script("ab");
         using var e = Engine(d);
-        var r = await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("x"), Logprobs = true, TopLogprobs = 2, Sampling = SamplingOptions.Greedy }).CompleteAsync();
+        var r = await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("x"), Logprobs = true, TopLogprobs = 2, Sampling = SamplingOptions.Greedy }, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(2, r.Logprobs.Count);
         Assert.Equal((int)'a', r.Logprobs[0].Id);
         Assert.True(r.Logprobs[0].Logprob is < 0 and > -0.01f);
@@ -531,8 +531,8 @@ public class EngineTests
         var d = new FakeBatchDecoder(2);
         d.Script("r");
         using var e = Engine(d);
-        await e.Submit(Req("hello world abc")).CompleteAsync();
-        var r = await e.Submit(Req("hello world xyz")).CompleteAsync();
+        await e.Submit(Req("hello world abc"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var r = await e.Submit(Req("hello world xyz"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(12, r.Usage.CachedTokens);   // "hello world "
         Assert.Contains(d.Truncations, t => t.Length == 12);
         var m = e.GetMetrics();
@@ -550,8 +550,8 @@ public class EngineTests
         d.Script("r");
         using var e = Engine(d);
         var p = T.Prompt("same prompt");
-        await e.Submit(new GenerationRequest { PromptTokens = p }).CompleteAsync();
-        var r = await e.Submit(new GenerationRequest { PromptTokens = p }).CompleteAsync();
+        await e.Submit(new GenerationRequest { PromptTokens = p }, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var r = await e.Submit(new GenerationRequest { PromptTokens = p }, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(p.Length - 1, r.Usage.CachedTokens);
         Assert.Equal("r", r.Text);
     }
@@ -563,16 +563,16 @@ public class EngineTests
         d.Script("xyz");
         using var e = Engine(d);
         var p1 = T.Prompt("turn one");
-        var r1 = await e.Submit(new GenerationRequest { PromptTokens = p1 }).CompleteAsync();
+        var r1 = await e.Submit(new GenerationRequest { PromptTokens = p1 }, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         // The slot now holds prompt + the 3 generated tokens that were fed back (the final end token is never fed).
         int ctxLen = p1.Length + 3;
         Assert.Equal(ctxLen, d.Length(0));
         int[] p2 = [.. p1, .. "xyz"u8.ToArray().Select(b => (int)b), .. T.Prompt(" and more")];
-        var r2 = await e.Submit(new GenerationRequest { PromptTokens = p2 }).CompleteAsync();
+        var r2 = await e.Submit(new GenerationRequest { PromptTokens = p2 }, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(ctxLen, r2.Usage.CachedTokens);
         Assert.Empty(d.Resets);
         // A prompt that merely shares a prefix cannot be reused: the slot is reset.
-        var r3 = await e.Submit(Req("turn two")).CompleteAsync();
+        var r3 = await e.Submit(Req("turn two"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(0, r3.Usage.CachedTokens);
         Assert.Contains(0, d.Resets);
     }
@@ -583,8 +583,8 @@ public class EngineTests
         var d = new FakeBatchDecoder(1);
         d.Script("r");
         using var e = Engine(d, new EngineOptions { PrefixCache = false });
-        await e.Submit(Req("hello world abc")).CompleteAsync();
-        var r = await e.Submit(Req("hello world xyz")).CompleteAsync();
+        await e.Submit(Req("hello world abc"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var r = await e.Submit(Req("hello world xyz"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(0, r.Usage.CachedTokens);
     }
 
@@ -594,13 +594,13 @@ public class EngineTests
         var d = new FakeBatchDecoder(2);
         d.Script("r");
         using var e = Engine(d);
-        await e.Submit(Req("AAAA first")).CompleteAsync();     // -> slot 0
-        await e.Submit(Req("BBBB second")).CompleteAsync();    // -> slot 1 (empty slots are used first)
-        var again = await e.Submit(Req("AAAA first more")).CompleteAsync();   // must pick slot 0 over the older-or-equal slot 1
+        await e.Submit(Req("AAAA first"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);     // -> slot 0
+        await e.Submit(Req("BBBB second"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);    // -> slot 1 (empty slots are used first)
+        var again = await e.Submit(Req("AAAA first more"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);   // must pick slot 0 over the older-or-equal slot 1
         Assert.True(again.Usage.CachedTokens >= 10);
         // Now slot 0 was used most recently; a third unrelated prompt evicts slot 1 (the LRU one).
         d.Resets.Clear();
-        await e.Submit(Req("CCCC third")).CompleteAsync();
+        await e.Submit(Req("CCCC third"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal([1], d.Resets);
     }
 
@@ -612,11 +612,11 @@ public class EngineTests
         var d = new FakeBatchDecoder(1) { FailAfterSteps = 2 };
         d.Script("abcdef");
         using var e = Engine(d);
-        var r = await e.Submit(Req("x")).CompleteAsync();
+        var r = await e.Submit(Req("x"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(FinishReason.Error, r.Finish);
         Assert.Contains("injected", r.Failure?.Message);
         d.FailAfterSteps = -1;
-        var r2 = await e.Submit(Req("y")).CompleteAsync();
+        var r2 = await e.Submit(Req("y"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal("abcdef", r2.Text);
     }
 
@@ -626,11 +626,11 @@ public class EngineTests
         var d = new FakeBatchDecoder(1) { StepDelay = TimeSpan.FromMilliseconds(3) };
         d.Script("0123456789");
         using var e = Engine(d);
-        var h = e.Submit(Req("x"));
-        var drain = e.DrainAsync(TimeSpan.FromSeconds(10));
-        Assert.Throws<EngineStoppedException>(() => e.Submit(Req("late")));
+        var h = e.Submit(Req("x"), TestContext.Current.CancellationToken);
+        var drain = e.DrainAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        Assert.Throws<EngineStoppedException>(() => e.Submit(Req("late"), TestContext.Current.CancellationToken));
         Assert.True(await drain);
-        Assert.Equal("0123456789", (await h.CompleteAsync()).Text);
+        Assert.Equal("0123456789", (await h.CompleteAsync(TestContext.Current.CancellationToken)).Text);
         Assert.True(e.IsDraining);
     }
 
@@ -640,9 +640,9 @@ public class EngineTests
         var d = new FakeBatchDecoder(1) { StepDelay = TimeSpan.FromMilliseconds(3) };
         d.Script("a", loop: true);
         using var e = Engine(d);
-        var h = e.Submit(Req("x", max: 100000));
-        Assert.False(await e.DrainAsync(TimeSpan.FromMilliseconds(100)));
-        Assert.Equal(FinishReason.Cancelled, (await h.CompleteAsync()).Finish);
+        var h = e.Submit(Req("x", max: 100000), TestContext.Current.CancellationToken);
+        Assert.False(await e.DrainAsync(TimeSpan.FromMilliseconds(100), TestContext.Current.CancellationToken));
+        Assert.Equal(FinishReason.Cancelled, (await h.CompleteAsync(TestContext.Current.CancellationToken)).Finish);
     }
 
     [Fact]
@@ -651,11 +651,11 @@ public class EngineTests
         var d = new FakeBatchDecoder(1) { StepDelay = TimeSpan.FromMilliseconds(3) };
         d.Script("a", loop: true);
         var e = Engine(d);
-        var run = e.Submit(Req("x", max: 100000));
-        var queued = e.Submit(Req("y"));
+        var run = e.Submit(Req("x", max: 100000), TestContext.Current.CancellationToken);
+        var queued = e.Submit(Req("y"), TestContext.Current.CancellationToken);
         e.Dispose();
-        Assert.Equal(FinishReason.Cancelled, (await run.CompleteAsync()).Finish);
-        Assert.Equal(FinishReason.Cancelled, (await queued.CompleteAsync()).Finish);
+        Assert.Equal(FinishReason.Cancelled, (await run.CompleteAsync(TestContext.Current.CancellationToken)).Finish);
+        Assert.Equal(FinishReason.Cancelled, (await queued.CompleteAsync(TestContext.Current.CancellationToken)).Finish);
     }
 
     /// <summary>
@@ -669,7 +669,7 @@ public class EngineTests
         d.Script("a", loop: true);
         var e = Engine(d);
         using var constraint = new BlockingConstraint();
-        var run = e.Submit(Req("x", max: 100000) with { Constraint = constraint });
+        var run = e.Submit(Req("x", max: 100000) with { Constraint = constraint }, TestContext.Current.CancellationToken);
         Assert.True(constraint.Entered.Wait(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
         var dispose = Task.Run(e.Dispose, TestContext.Current.CancellationToken);
         while (!e.IsDraining)
@@ -690,7 +690,7 @@ public class EngineTests
         var d = new FakeBatchDecoder(2) { StepDelay = TimeSpan.FromMilliseconds(1) };
         d.Script("hello");
         using var e = Engine(d);
-        await Task.WhenAll(e.Submit(Req("a")).CompleteAsync(), e.Submit(Req("b")).CompleteAsync());
+        await Task.WhenAll(e.Submit(Req("a"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken), e.Submit(Req("b"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken));
         var m = e.GetMetrics();
         Assert.Equal(2, m.RequestsSubmitted);
         Assert.Equal(10, m.CompletionTokens);
@@ -699,7 +699,7 @@ public class EngineTests
         Assert.True(m.Steps > 0 && m.StepRows.Count == m.Steps);
         Assert.Equal(2, m.SlotCount);
         Assert.Equal(0, m.ActiveSequences);
-        Assert.Equal(m.PromptTokens, 2 * 2);
+        Assert.Equal(2 * 2, m.PromptTokens);
     }
 
     [Fact]
@@ -733,7 +733,7 @@ public class EngineTests
         d.Script("a", loop: true);
         using var e = Engine(d);
         int n = 0;
-        await foreach (var c in e.GenerateStreamingAsync(Req("x", max: 100000)))
+        await foreach (var c in e.GenerateStreamingAsync(Req("x", max: 100000), TestContext.Current.CancellationToken))
         {
             if (++n == 3)
             {

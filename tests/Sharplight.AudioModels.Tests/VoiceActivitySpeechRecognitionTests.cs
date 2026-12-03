@@ -21,8 +21,8 @@ public class VoiceActivitySpeechRecognitionTests
         using var recognizer = AudioModels.Services.GetRequiredService<TaskClientProvider>().Create<ISpeechRecognizer>(asrModel);
         var audio = WavFile.Read(wav);
 
-        var plain = await recognizer.TranscribeAsync(audio);
-        var segmented = await recognizer.WithVoiceActivityDetector(detector).TranscribeAsync(audio, new SpeechRecognitionOptions { VoiceActivity = new() });
+        var plain = await recognizer.TranscribeAsync(audio, cancellationToken: TestContext.Current.CancellationToken);
+        var segmented = await recognizer.WithVoiceActivityDetector(detector).TranscribeAsync(audio, new SpeechRecognitionOptions { VoiceActivity = new() }, TestContext.Current.CancellationToken);
 
         Assert.NotEmpty(segmented.Segments);
         Assert.True(segmented.Segments[^1].End <= audio.Duration + TimeSpan.FromSeconds(1));
@@ -31,7 +31,7 @@ public class VoiceActivitySpeechRecognitionTests
         var reference = words(plain.Text);
         double shared = words(segmented.Text).Count(reference.Contains) / (double)reference.Count;
         Assert.True(shared > 0.8, $"The pre-segmented transcript shares {shared:P0} of the plain transcript's words.");
-        await Assert.ThrowsAsync<InvalidOperationException>(() => recognizer.TranscribeAsync(audio, new SpeechRecognitionOptions { VoiceActivity = new() }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => recognizer.TranscribeAsync(audio, new SpeechRecognitionOptions { VoiceActivity = new() }, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -59,11 +59,11 @@ public class VoiceActivitySpeechRecognitionTests
             })
             .BuildServiceProvider();
         var recognizer = keyed.GetRequiredService<ISpeechRecognizer>();
-        await Assert.ThrowsAsync<InvalidOperationException>(() => recognizer.TranscribeAsync(audio, new SpeechRecognitionOptions { VoiceActivity = new() }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => recognizer.TranscribeAsync(audio, new SpeechRecognitionOptions { VoiceActivity = new() }, TestContext.Current.CancellationToken));
         var withKeyed = recognizer.WithVoiceActivityDetector(keyed.GetRequiredKeyedService<IVoiceActivityDetector>("vad"));
-        var segmented = await withKeyed.TranscribeAsync(audio, new SpeechRecognitionOptions { VoiceActivity = new() });
+        var segmented = await withKeyed.TranscribeAsync(audio, new SpeechRecognitionOptions { VoiceActivity = new() }, TestContext.Current.CancellationToken);
         Assert.NotEmpty(segmented.Segments);
-        Assert.Equal((await recognizer.TranscribeAsync(audio)).Text, (await withKeyed.TranscribeAsync(audio)).Text);
+        Assert.Equal((await recognizer.TranscribeAsync(audio, cancellationToken: TestContext.Current.CancellationToken)).Text, (await withKeyed.TranscribeAsync(audio, cancellationToken: TestContext.Current.CancellationToken)).Text);
         await keyed.DisposeAsync();
 
         var unkeyed = new ServiceCollection()
@@ -79,7 +79,7 @@ public class VoiceActivitySpeechRecognitionTests
                 options.Devices = [cpu];
             })
             .BuildServiceProvider();
-        var again = await unkeyed.GetRequiredService<ISpeechRecognizer>().TranscribeAsync(audio, new SpeechRecognitionOptions { VoiceActivity = new() });
+        var again = await unkeyed.GetRequiredService<ISpeechRecognizer>().TranscribeAsync(audio, new SpeechRecognitionOptions { VoiceActivity = new() }, TestContext.Current.CancellationToken);
         Assert.Equal(segmented.Text, again.Text);
         await unkeyed.DisposeAsync();
     }

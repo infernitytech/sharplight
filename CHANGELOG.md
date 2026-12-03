@@ -20,6 +20,15 @@ MiniCPM-o 4.5 speaks its own answers (#1058, docs/api-overview.md "Spoken chat a
   states (TTS → S3 tokens → streamed token2wav chunks). New API: `IChatSpeechOutput`, `ChatSpokenAnswer`, `ChatRequest.Speech`,
   `ModelServiceOptions.SpeechOutput`, `IModelImporter.FindPairedModels`, `AuxiliaryRoles.SpeechGenerator` / `SpeechDecoder`.
 
+Sharplight.Native alphas on nuget.org (#1074, docs/releasing.md "Prerelease feed"): the C API package gets the managed packages' daily
+  `0.6.0-alpha.<height>` (c-api.yml's schedule repacks the newest green `main` run's seven runtime archives; no build).
+
+Video files in chat (#1067, docs/api-overview.md "Serve over HTTP"): `ChatVideoDecoder` turns video files into model input with the bundled
+  FFmpeg, sampled as qwen-omni-utils does (`ChatVideoSampling`: 2 frames per second, multiples of 2, Qwen's resize) plus the audio track; hosting
+  sets it as `ModelServiceOptions.VideoDecoder`. `/v1/chat/completions` takes `video_url` parts (base64 data URLs) and `use_audio_in_video`
+  (`VideoData.UseAudio`), the CLI `--video FILE` (also `run --video`, `/video FILE`), Studio video attachments for models with
+  `ModelCapabilities.VideoInput`. `VideoDecodeOptions.FrameIndices` decodes chosen frames only.
+
 Studio KV cache Auto (#1056, docs/studio.md): the load panel and *Settings* offer *Auto (model's default)*, the new default; it loads with no
   KV cache type, so checkpoints that declare an FP8 KV cache (ModelOpt `kv_cache_quant_algo: FP8`, compressed-tensors 8-bit float) get
   `f8e4m3_b32` as with `serve` and the CLI (#1023). Saved explicit choices stay. Estimates size Auto with the type the model gets, and a loaded

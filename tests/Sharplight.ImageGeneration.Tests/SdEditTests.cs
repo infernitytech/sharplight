@@ -172,7 +172,7 @@ public sealed class SdEditTests
         string path = Path.Combine(folder, $"{kind}-{Guid.NewGuid():N}.slm");
         try
         {
-            TestHost.Packages.Convert(Model(kind), path);
+            TestHost.Packages.Convert(Model(kind), path, cancellationToken: TestContext.Current.CancellationToken);
             var request = new ImageGenerationRequest
             {
                 Prompt = "make it a painting",

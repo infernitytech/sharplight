@@ -63,7 +63,7 @@ public sealed class ActivationEstimateTests
                         ContextLength = Context,
                         MaxBatchTokens = rows,
                         DeviceReserveBytes = 0,
-                    }));
+                    }, cancellationToken: TestContext.Current.CancellationToken));
                     using var decoder = model.CreateBatchDecoder(1, Context, null, null, null, 0, null, false, singleSlotSession: false);
                     var compiled = Assert.IsType<MultiSequenceDecoder>(decoder).Compiled;
                     long arena = compiled.Segments.OfType<CompileOnlySegment>().SelectMany(s => s.Buffers).Where(b => b.Kind == BufferKind.Activations).Max(b => b.Bytes);

@@ -13,7 +13,7 @@ public class EmbeddingGeneratorTests
     {
         var fake = new FakeTextEmbedder();
         using var gen = new SharplightEmbeddingGenerator(fake);
-        var r = await gen.GenerateAsync(["ab", "abcd"], new EmbeddingGenerationOptions { Dimensions = 2, AdditionalProperties = new() { ["input_type"] = "query" } });
+        var r = await gen.GenerateAsync(["ab", "abcd"], new EmbeddingGenerationOptions { Dimensions = 2, AdditionalProperties = new() { ["input_type"] = "query" } }, TestContext.Current.CancellationToken);
         Assert.Equal(2, r.Count);
         Assert.Equal([2f, 1f], r[0].Vector.ToArray());
         Assert.Equal(4f, r[1].Vector.Span[0]);
@@ -23,7 +23,7 @@ public class EmbeddingGeneratorTests
         Assert.Equal(EmbeddingInputType.Query, fake.Last.InputType);
         Assert.Null(fake.Last.Prompt);
 
-        await gen.GenerateAsync(["x"], new EmbeddingGenerationOptions { AdditionalProperties = new() { ["input_type"] = "document" } });
+        await gen.GenerateAsync(["x"], new EmbeddingGenerationOptions { AdditionalProperties = new() { ["input_type"] = "document" } }, TestContext.Current.CancellationToken);
         Assert.Equal(EmbeddingInputType.Document, fake.Last!.InputType);
         Assert.Null(fake.Last.Prompt);
         var md = gen.GetService<EmbeddingGeneratorMetadata>()!;
@@ -41,7 +41,7 @@ public class EmbeddingGeneratorTests
         services.AddSharplightEmbeddingGenerator(fake);
         await using var sp = services.BuildServiceProvider();
         var gen = sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>();
-        var v = await gen.GenerateVectorAsync("hello");
+        var v = await gen.GenerateVectorAsync("hello", cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(5f, v.Span[0]);
     }
 
@@ -59,7 +59,7 @@ public class EmbeddingGeneratorTests
         });
         await using var sp = services.BuildServiceProvider();
         var gen = sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>();
-        var r = await gen.GenerateAsync(["The cat sits on the mat.", "A cat is sitting on a mat.", "Stock markets fell sharply today."]);
+        var r = await gen.GenerateAsync(["The cat sits on the mat.", "A cat is sitting on a mat.", "Stock markets fell sharply today."], cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(384, r[0].Vector.Length);
         float Dot(int a, int b)
         {

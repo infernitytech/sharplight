@@ -95,7 +95,7 @@ public partial class SpeculativeDecodingTests
             ModelPath = target,
             Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 64, DeviceSampling = vulkan,
             Auxiliary = { [AuxiliaryRoles.Draft] = drafter },
-        }));
+        }, cancellationToken: TestContext.Current.CancellationToken));
         var cases = reference.RootElement.EnumerateArray().Select(e =>
         {
             var engine = e.GetProperty("engine");
@@ -197,7 +197,7 @@ public partial class SpeculativeDecodingTests
             ModelPath = target,
             Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 64, DeviceSampling = vulkan,
             Auxiliary = { [AuxiliaryRoles.Draft] = drafter },
-        }));
+        }, cancellationToken: TestContext.Current.CancellationToken));
         Assert.Equal(contextPass, model.Definition.Graphs.ContainsKey(WellKnown.DraftContextGraph));
         if (!contextPass)
         {
@@ -259,7 +259,7 @@ public partial class SpeculativeDecodingTests
             ModelPath = target,
             Devices = [new DeviceSlot { Device = device }], ContextLength = 1024, MaxBatchTokens = 128, DeviceSampling = true,
             Auxiliary = { [AuxiliaryRoles.Draft] = drafter },
-        }));
+        }, cancellationToken: TestContext.Current.CancellationToken));
         const string Text = "Write a Python function that returns the n-th Fibonacci number iteratively, with a docstring and type hints.\n\n```python\n";
         int[] prompt = [.. model.Tokenizer.Encode(Text, addSpecial: true, parseSpecial: false)];
         var ct = TestContext.Current.CancellationToken;

@@ -58,7 +58,7 @@ public class KokoroTests
         string phonemes = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(TtsModels.KokoroReference, "kokoro.json"))).RootElement.GetProperty("phonemes").GetString()!;
         var noise = Floats("noise");
         synthesizer.NoiseSource = _ => noise;
-        var run = synthesizer.Run(phonemes, "af_heart");
+        var run = synthesizer.Run(phonemes, "af_heart", cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(Ints("ids"), run.Ids);
         Assert.Equal(Ints("pred_dur"), run.Durations);

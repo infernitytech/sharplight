@@ -147,7 +147,7 @@ public class DebertaTests
         options.MaxBatchTokens = batch * length;
         options.Adapter.EmbeddingPooling = "none";
         options.Adapter.EmbeddingNormalize = false;
-        using var m = TaskModel.Load(TestHost.Loader, options);
+        using var m = TaskModel.Load(TestHost.Loader, options, TestContext.Current.CancellationToken);
         using var runner = TextEmbedderClient.Compile(m, WellKnown.EmbedGraph, WellKnown.EmbeddingsOutput);
         var sequences = Enumerable.Range(0, batch)
             .Select(s => new PackedSequence([.. Enumerable.Range(0, length).Select(i => 1000 + (i * 7 + s * 13) % 30000)])).ToArray();

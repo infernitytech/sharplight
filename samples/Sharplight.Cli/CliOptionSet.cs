@@ -73,6 +73,15 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
         DefaultValueFactory = _ => [],
     };
 
+    private readonly Option<string[]> _video = new("--video")
+    {
+        HelpName = "file",
+        Description = "Video file (MP4, WebM, ...) to put in the user message before the prompt; repeatable. For models with video input (Qwen2.5-Omni, "
+            + "which also hears the audio track, Qwen2.5-VL); frames are sampled at 2 per second; runs through the serving engine with the chat template.",
+        AllowMultipleArgumentsPerToken = false,
+        DefaultValueFactory = _ => [],
+    };
+
     private readonly Option<string?> _audioTower = new("--audio-tower")
     {
         HelpName = "file",
@@ -175,6 +184,7 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
         command.Options.Add(_draft);
         command.Options.Add(_images);
         command.Options.Add(_audio);
+        command.Options.Add(_video);
         command.Options.Add(_audioTower);
         command.Options.Add(_imageMinTokens);
         command.Options.Add(_imageMaxTokens);
@@ -217,7 +227,12 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
             result.AddError("--audio cannot be combined with --bench, --logits or --trace.");
         }
 
-        if (HasAny(result, _bench, _logits, _trace, _save, _mmproj, _draft, _images, _audio, _audioTower) && result.GetValue(_model) is null)
+        if ((result.GetValue(_video) ?? []).Length > 0 && HasAny(result, _bench, _logits, _trace))
+        {
+            result.AddError("--video cannot be combined with --bench, --logits or --trace.");
+        }
+
+        if (HasAny(result, _bench, _logits, _trace, _save, _mmproj, _draft, _images, _audio, _video, _audioTower) && result.GetValue(_model) is null)
         {
             result.AddError("A model is required for this command.");
         }
@@ -258,6 +273,7 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
             parseResult.GetValue(_images) ?? [],
             imageTokens,
             parseResult.GetValue(_audio) ?? [],
+            parseResult.GetValue(_video) ?? [],
             parseResult.GetValue(_audioTower),
             parseResult.GetValue(_save),
             parseResult.GetValue(_bench),

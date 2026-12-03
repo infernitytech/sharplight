@@ -22,7 +22,7 @@ public class TokenIdRangeTests
     {
         var d = new FakeBatchDecoder(1) { EmbeddingRows = 200 };
         using var e = new InferenceEngine(d, new FakeTokenizer());
-        var ex = Assert.Throws<EngineException>(() => e.Submit(Req([104, id, 105])));
+        var ex = Assert.Throws<EngineException>(() => e.Submit(Req([104, id, 105]), TestContext.Current.CancellationToken));
         Assert.Equal("invalid_request", ex.Code);
         Assert.Contains(id.ToString(), ex.Message);
         Assert.Contains("200", ex.Message);
@@ -34,7 +34,7 @@ public class TokenIdRangeTests
     {
         var d = new FakeBatchDecoder(1) { EmbeddingRows = 200 };
         using var e = new InferenceEngine(d, new FakeTokenizer());
-        var r = await e.Submit(Req([104, 199])).CompleteAsync(TestContext.Current.CancellationToken);
+        var r = await e.Submit(Req([104, 199]), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Null(r.Failure);
         Assert.Equal(199, d.Context(0)[1]);
     }

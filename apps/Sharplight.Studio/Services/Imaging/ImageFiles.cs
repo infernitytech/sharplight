@@ -91,7 +91,7 @@ internal static class ImageFiles
             using var input = new MemoryStream(bytes);
             using var bitmap = new Bitmap(input);
             using var output = new MemoryStream();
-            bitmap.Save(output);
+            bitmap.Save(output, PngBitmapEncoderOptions.Default);
             return ImageCodec.Decode(output.ToArray(), out alpha);
         }
         catch (Exception)

@@ -14,7 +14,7 @@ public class IrListingTests
         using var tmp = new TempDir();
         var p = tmp.File("small.slm");
         var def = PackageTests.SmallDefinition();
-        ModelPackage.Save(p, def, []);
+        ModelPackage.Save(p, def, [], cancellationToken: TestContext.Current.CancellationToken);
         var graph = ModelPackage.Inspect(p).Definition.Graphs.Single();
 
         var dump = def.Graph("decode").Dump().Split('\n', StringSplitOptions.RemoveEmptyEntries);

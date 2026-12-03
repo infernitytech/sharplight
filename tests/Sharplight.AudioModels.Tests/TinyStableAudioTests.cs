@@ -49,13 +49,13 @@ public class TinyStableAudioTests
 
         var request = Request(kind);
         var options = Options(kind, 32 * 8);
-        var latents = await generator.GenerateLatentsAsync(request, options);
+        var latents = await generator.GenerateLatentsAsync(request, options, TestContext.Current.CancellationToken);
         var expectedLatents = Floats($"{kind}_latent.f32");
         double latentError = AudioModels.RelativeRms(latents.Values.Span, expectedLatents);
         ParityReport.Write($"tiny-stable-audio {kind} gpu={gpu} latent relative RMS {latentError:E2}");
         Assert.True(latentError < (gpu ? 1e-3 : 1e-4), $"latent relative RMS {latentError}");
 
-        var audio = (await generator.GenerateAsync(request, options)).Audio;
+        var audio = (await generator.GenerateAsync(request, options, TestContext.Current.CancellationToken)).Audio;
         var expected = Floats($"{kind}_wav.f32");
         Assert.Equal(expected.Length, audio.Samples.Length);
         double audioError = AudioModels.RelativeRms(audio.Samples.Span, expected);

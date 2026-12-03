@@ -5,12 +5,13 @@ using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Samples;
+using Sharplight.Video;
 
 namespace Sharplight.Cli;
 
 /// <summary>
-/// One-shot chat with recordings (<c>--audio</c>): audio input exists only on the serving path, so the prompt, the images and the recordings
-/// go as one user message through a one-slot <see cref="InferenceEngine"/> and a <see cref="ModelService"/> (chat template, audio placeholder
+/// One-shot chat with recordings (<c>--audio</c>) or videos (<c>--video</c>): audio and video input exist only on the serving path, so the prompt,
+/// the images, the videos and the recordings go as one user message through a one-slot <see cref="InferenceEngine"/> and a <see cref="ModelService"/> (chat template, audio placeholder
 /// rows, reasoning parsing), as in <c>/v1/chat/completions</c> with <c>input_audio</c> parts.
 /// </summary>
 internal static class AudioChat
@@ -45,22 +46,31 @@ internal static class AudioChat
         return recordings;
     }
 
-    /// <summary>The user message: images first, then the prompt text, then the recordings (MiniCPM-o's order: question, then audio).</summary>
-    internal static ChatTurn UserTurn(string prompt, IEnumerable<string> imagePaths, IEnumerable<AudioBuffer> recordings)
+    /// <summary>
+    /// The user message: images and videos first (Qwen's order: media, then the question), then the prompt text, then the recordings (MiniCPM-o's
+    /// order: question, then audio).
+    /// </summary>
+    internal static ChatTurn UserTurn(string prompt, IEnumerable<string> imagePaths, IEnumerable<AudioBuffer> recordings, IEnumerable<VideoClip>? videos = null)
     {
         var parts = imagePaths.Select(path => ChatPart.FromImage(new ImageData(File.ReadAllBytes(path), null, null)))
+            .Concat((videos ?? []).Select(video => ChatPart.FromVideo(VideoData.FromFrames(video))))
             .Append(ChatPart.FromText(prompt))
             .Concat(recordings.Select(recording => ChatPart.FromAudio(AudioData.FromSamples(recording))))
             .ToList();
         return new ChatTurn("user", Parts: parts);
     }
 
-    /// <exception cref="SampleException">The model takes no audio input, or generation failed.</exception>
+    /// <exception cref="SampleException">The model takes no audio (or video) input, or generation failed.</exception>
     public static void Run(LoadedModel loaded, GenerationSettings settings, int contextLength, IReadOnlyList<string> imagePaths,
-        IReadOnlyList<AudioBuffer> recordings, TextWriter output, TextWriter log, CancellationToken cancellationToken)
+        IReadOnlyList<AudioBuffer> recordings, IReadOnlyList<VideoClip> videos, TextWriter output, TextWriter log, CancellationToken cancellationToken)
     {
         var model = loaded.Model;
-        if (!model.SupportsAudio)
+        if (videos.Count > 0 && !model.SupportsImages)
+        {
+            throw new SampleException("The model takes no video input.");
+        }
+
+        if (recordings.Count > 0 && !model.SupportsAudio)
         {
             throw new SampleException("The model takes no audio input (for MiniCPM-o GGUFs put the audio GGUF in audio/ beside the text GGUF or pass --audio-tower).");
         }
@@ -70,8 +80,8 @@ internal static class AudioChat
             throw new SampleException("The model has no vision tower; --image needs --mmproj for GGUF models.");
         }
 
-        using var audio = model.CreateAudioPrompts();
-        using var images = imagePaths.Count > 0 ? new ImagePrompts(model.CreateVisionEncoder(), model.Tokenizer, ownsEncoder: true) : null;
+        using var audio = model.SupportsAudio ? model.CreateAudioPrompts() : null;
+        using var images = imagePaths.Count > 0 || videos.Count > 0 ? new ImagePrompts(model.CreateVisionEncoder(), model.Tokenizer, ownsEncoder: true) : null;
         using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 1, contextLength: contextLength, mediaInput: true), model.Tokenizer);
         var service = new ModelService(engine, model.ChatTemplate, new ModelServiceOptions(), images, audio);
         if (!service.HasChatTemplate)
@@ -79,10 +89,15 @@ internal static class AudioChat
             throw new SampleException("The model has no chat template.");
         }
 
+        if (videos.Count > 0 && !service.SupportsVideo)
+        {
+            throw new SampleException("The model takes no video input.");
+        }
+
         float temperature = settings.Temperature;
         var request = new ChatRequest
         {
-            Messages = [UserTurn(settings.Prompt, imagePaths, recordings)],
+            Messages = [UserTurn(settings.Prompt, imagePaths, recordings, videos)],
             MaxTokens = settings.MaxNewTokens,
             Sampling = temperature <= 0 ? SamplingOptions.Greedy : new SamplingOptions { Temperature = temperature, Seed = SamplingSeed },
             Reasoning = !settings.EnableThinking ? ChatReasoning.Off : settings.ReasoningEffort is { } effort ? ChatReasoning.WithEffort(effort) : ChatReasoning.On,
@@ -121,7 +136,8 @@ internal static class AudioChat
             log.WriteLine(
                 $"prompt: {counts.PromptTokens} tok in {prefill.TotalMilliseconds:F0} ms (recordings encoded and prefilled)"
                 + $" | generated: {counts.CompletionTokens} tok, {Math.Max(0, counts.CompletionTokens - 1) / Math.Max(1e-9, decodeSeconds):F2} tok/s"
-                + $" | recordings: {recordings.Count} ({recordings.Sum(r => r.Duration.TotalSeconds):F1} s)");
+                + $" | recordings: {recordings.Count} ({recordings.Sum(r => r.Duration.TotalSeconds):F1} s)"
+                + (videos.Count > 0 ? $" | videos: {string.Join("; ", videos.Select(VideoFiles.Describe))}" : ""));
         }
     }
 }

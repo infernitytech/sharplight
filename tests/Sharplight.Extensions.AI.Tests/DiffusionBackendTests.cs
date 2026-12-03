@@ -20,7 +20,7 @@ public class DiffusionBackendTests
         Assert.SkipUnless(File.Exists(Path), $"model not found: {Path}");
         var cpu = new CpuProvider();
         using var device = cpu.OpenDevice(cpu.GetDevices()[0]);
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Path, Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 64 }));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Path, Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 64 }, cancellationToken: TestContext.Current.CancellationToken));
         var options = new TextGenerationOptions { MaxTokens = 16, StopAtEog = false, TextDiffusion = new TextDiffusionOptions { Steps = 8 } };
         const string prompt = "The quick brown fox";
 

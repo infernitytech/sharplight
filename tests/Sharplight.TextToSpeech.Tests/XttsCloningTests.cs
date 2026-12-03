@@ -53,7 +53,7 @@ public class XttsCloningTests
                 }
             }
 
-            worst = Math.Max(worst, RelativeError(styles.AsSpan(c * perChunk, perChunk).ToArray(), cloning.StyleLatents(mel, frames[c])));
+            worst = Math.Max(worst, RelativeError(styles.AsSpan(c * perChunk, perChunk).ToArray(), cloning.StyleLatents(mel, frames[c], cancellationToken: TestContext.Current.CancellationToken)));
         }
 
         var spec = Floats("speaker_spec.f32");
@@ -67,7 +67,7 @@ public class XttsCloningTests
             }
         }
 
-        double speakerError = RelativeError(Floats("speaker.f32"), cloning.SpeakerEmbedding(logMel, specFrames));
+        double speakerError = RelativeError(Floats("speaker.f32"), cloning.SpeakerEmbedding(logMel, specFrames, cancellationToken: TestContext.Current.CancellationToken));
         ParityReport.Write($"XTTS cloning {device}: style latents worst chunk {worst:E2} over {frames.Length} chunks, speaker embedding {speakerError:E2}");
         Assert.True(worst < 1e-4, $"style latents relative RMS error {worst:E2}");
         Assert.True(speakerError < 1e-4, $"speaker embedding relative RMS error {speakerError:E2}");
@@ -79,8 +79,8 @@ public class XttsCloningTests
         RequireAll();
         using var model = TtsModels.Load(TtsModels.Open(gpu: false), Model);
         using var cloning = new XttsVoiceCloning(model);
-        double latentError = RelativeError(Floats("latents.f32"), cloning.Latents(Floats("audio22.f32")));
-        double speakerError = RelativeError(Floats("speaker.f32"), cloning.SpeakerEmbedding(Floats("audio16.f32")));
+        double latentError = RelativeError(Floats("latents.f32"), cloning.Latents(Floats("audio22.f32"), cancellationToken: TestContext.Current.CancellationToken));
+        double speakerError = RelativeError(Floats("speaker.f32"), cloning.SpeakerEmbedding(Floats("audio16.f32"), cancellationToken: TestContext.Current.CancellationToken));
         ParityReport.Write($"XTTS cloning front ends: conditioning latents {latentError:E2}, speaker embedding {speakerError:E2}");
         Assert.True(latentError < 1e-3, $"conditioning latents relative RMS error {latentError:E2}");
         Assert.True(speakerError < 1e-3, $"speaker embedding relative RMS error {speakerError:E2}");

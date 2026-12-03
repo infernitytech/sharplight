@@ -40,7 +40,7 @@ public class ArtifactSetTests
         var p = tmp.File("a.slm");
         var code = Set(FakeArtifactDevice.Code(), ("kernel/1", new byte[] { 1, 2, 3 }));
         var binary = Set(FakeArtifactDevice.Binary(), (FakeArtifactDevice.BinaryKey, new byte[100]));
-        ModelPackage.Save(p, PackageTests.SmallDefinition(), [code, binary, new ArtifactSet(FakeArtifactDevice.Code("other"))]);
+        ModelPackage.Save(p, PackageTests.SmallDefinition(), [code, binary, new ArtifactSet(FakeArtifactDevice.Code("other"))], cancellationToken: TestContext.Current.CancellationToken);
 
         using (var f = new PackageFile(p))
         {
@@ -54,7 +54,7 @@ public class ArtifactSetTests
             // Append while the file is open: the open mapping keeps serving its data.
             var code2 = Set(FakeArtifactDevice.Code(), ("kernel/1", new byte[] { 9 }));
             var other = Set(FakeArtifactDevice.Code("spirv_1_5"), ("kernel/7", new byte[] { 7, 7 }));
-            var ids = TestHost.Packages.AddArtifacts(p, [code2, other]);
+            var ids = TestHost.Packages.AddArtifacts(p, [code2, other], cancellationToken: TestContext.Current.CancellationToken);
             Assert.Equal([ArtifactDescriptor.Id(code2.Descriptor), ArtifactDescriptor.Id(other.Descriptor)], ids);
             Assert.Equal(new byte[] { 1, 2, 3 }, Get(storedCode.Entries, "kernel/1"));
         }
@@ -149,10 +149,10 @@ public class ArtifactSetTests
         var code = Set(FakeArtifactDevice.Code(subgroup: 64), ("kernel/a", new byte[] { 1 }));
         var binary = Set(FakeArtifactDevice.Binary(), (FakeArtifactDevice.BinaryKey, new byte[] { 2 }));
         var otherDriver = Set(FakeArtifactDevice.Binary(driver: "2"), ("fake/other", new byte[] { 3 }));
-        ModelPackage.Save(p, PackageTests.SmallDefinition(), [code, binary, otherDriver]);
+        ModelPackage.Save(p, PackageTests.SmallDefinition(), [code, binary, otherDriver], cancellationToken: TestContext.Current.CancellationToken);
         if (strippedTier is not null)
         {
-            Assert.Equal(strippedTier == ArtifactTiers.Binary ? 2 : 1, TestHost.Packages.Strip(p, "fake", strippedTier));
+            Assert.Equal(strippedTier == ArtifactTiers.Binary ? 2 : 1, TestHost.Packages.Strip(p, "fake", strippedTier, cancellationToken: TestContext.Current.CancellationToken));
         }
 
         var source = new ModelPackageImporter().Open(p);
@@ -182,15 +182,15 @@ public class ArtifactSetTests
             Set(FakeArtifactDevice.Code(), ("kernel/1", bulk)),
             Set(FakeArtifactDevice.Binary(), (FakeArtifactDevice.BinaryKey, bulk)),
             Set(FakeArtifactDevice.Code(provider: "cuda"), ("kernel/c", new byte[] { 5 })),
-        ]);
+        ], cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(0, ModelPackage.Inspect(p).ReclaimableBytes);
-        TestHost.Packages.AddArtifacts(p, [Set(FakeArtifactDevice.Code(), ("kernel/1", new byte[] { 1 }))]);
-        Assert.Equal(1, TestHost.Packages.Strip(p, "fake", ArtifactTiers.Binary));
-        Assert.Equal(0, TestHost.Packages.Strip(p, "nobody"));
+        TestHost.Packages.AddArtifacts(p, [Set(FakeArtifactDevice.Code(), ("kernel/1", new byte[] { 1 }))], cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(1, TestHost.Packages.Strip(p, "fake", ArtifactTiers.Binary, cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Equal(0, TestHost.Packages.Strip(p, "nobody", cancellationToken: TestContext.Current.CancellationToken));
 
         var before = ModelPackage.Inspect(p);
         Assert.True(before.ReclaimableBytes > 2 * bulk.Length, $"{before.ReclaimableBytes} reclaimable");
-        long saved = TestHost.Packages.Compact(p);
+        long saved = TestHost.Packages.Compact(p, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(before.ReclaimableBytes, saved);
         Assert.Equal(before.FileSize - saved, new FileInfo(p).Length);
 
@@ -210,7 +210,7 @@ public class ArtifactSetTests
             Dispose(source);
         }
 
-        Assert.Equal(2, TestHost.Packages.Strip(p));
+        Assert.Equal(2, TestHost.Packages.Strip(p, cancellationToken: TestContext.Current.CancellationToken));
         Assert.Empty(ModelPackage.Inspect(p).ArtifactSets);
     }
 
@@ -224,7 +224,7 @@ public class ArtifactSetTests
         using var tmp = new TempDir();
         var p = tmp.File("v1.slm");
         var device = new FakeArtifactDevice();
-        ModelPackage.Save(p, PackageTests.SmallDefinition(), []);
+        ModelPackage.Save(p, PackageTests.SmallDefinition(), [], cancellationToken: TestContext.Current.CancellationToken);
         AppendVersion1KernelSet(p, "fake|Fake GPU|1|", ("kernel/k", new byte[] { 4, 5 }), (FakeArtifactDevice.BinaryKey, new byte[] { 6 }));
         AppendVersion1KernelSet(p, "fake|Other GPU|1|", ("kernel/z", new byte[] { 9 }));
 
@@ -245,7 +245,7 @@ public class ArtifactSetTests
             Assert.False(cache.TryGet("kernel/k", out _));
 
             // Appending converts the file to the current version while it is open and drops the KSET sections from the table.
-            TestHost.Packages.AddArtifacts(p, [Set(FakeArtifactDevice.Code(), ("kernel/new", new byte[] { 1 }))]);
+            TestHost.Packages.AddArtifacts(p, [Set(FakeArtifactDevice.Code(), ("kernel/new", new byte[] { 1 }))], cancellationToken: TestContext.Current.CancellationToken);
         }
         finally
         {
@@ -264,12 +264,12 @@ public class ArtifactSetTests
     {
         using var tmp = new TempDir();
         var p = tmp.File("v1.slm");
-        ModelPackage.Save(p, PackageTests.SmallDefinition(), []);
+        ModelPackage.Save(p, PackageTests.SmallDefinition(), [], cancellationToken: TestContext.Current.CancellationToken);
         long modelOnly = new FileInfo(p).Length;
         AppendVersion1KernelSet(p, "fake|Fake GPU|1|", ("kernel/k", new byte[4096]));
         var before = ModelPackage.Inspect(p);
 
-        Assert.True(TestHost.Packages.Compact(p) > 4096);
+        Assert.True(TestHost.Packages.Compact(p, cancellationToken: TestContext.Current.CancellationToken) > 4096);
 
         var after = ModelPackage.Inspect(p);
         Assert.Equal(["DEFN", "WIDX", "WDAT"], after.Sections.Select(s => s.Kind));
@@ -283,7 +283,7 @@ public class ArtifactSetTests
     {
         using var tmp = new TempDir();
         var p = tmp.File("i.slm");
-        ModelPackage.Save(p, PackageTests.SmallDefinition(), [Set(FakeArtifactDevice.Code(), ("kernel/b", new byte[10]), ("kernel/a", new byte[3]))]);
+        ModelPackage.Save(p, PackageTests.SmallDefinition(), [Set(FakeArtifactDevice.Code(), ("kernel/b", new byte[10]), ("kernel/a", new byte[3]))], cancellationToken: TestContext.Current.CancellationToken);
 
         var info = ModelPackage.Inspect(p);
         Assert.Equal(p, info.Path);
