@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# #1328: Gemma 4 E4B Q4_K_M prompt / mixed steps with and without its projector, SHARPLIGHT_PRUNE_ROWS=0 vs default (§388).
+# #1328: Gemma 4 E4B Q4_K_M prompt / mixed steps with and without its projector, SHARPLIGHT_PRUNE_ROWS=0 vs default (§391).
 # Usage: run.sh <model.gguf> <mmproj.gguf (E4B: the output of mmproj_vision_only.py)> <out dir> [providers (default "cuda vulkan")] [rounds (default 2)]
 # Each round runs every (provider, config, toggle) once, configs and toggles rotated, so slow drift averages out.
 set -euo pipefail

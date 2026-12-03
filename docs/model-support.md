@@ -4954,8 +4954,9 @@ were deleted afterwards except the diffusers references and the tiny pipelines.
 
 Video restoration and super-resolution models are of kind `video-enhancement` (see [api-overview.md](api-overview.md) "Video enhancement"):
 the frames of a clip or one image in, restored and enlarged frames out. Core only gained the model-agnostic task types (`IVideoEnhancer`,
-request, options, result, updates, defaults) and one generic op (`After`, a control dependency, below). SeedVR2 lives outside Core: the importer `Sharplight.Import.SeedVr`
-and the architecture package `Sharplight.Architectures.VideoEnhancement` (adapter, graph builders, pipeline and its task client factory).
+request, options, result, updates, defaults) and one generic op (`After`, a control dependency, below). The SeedVR2 importer is `Sharplight.Import.SeedVr`; the
+architecture (adapter, graph builders, pipeline and its task client factory) was the package `Sharplight.Architectures.VideoEnhancement`
+and lives in Core's `Sharplight.Architectures` since #1338.
 
 | family | formats | status | verified |
 |---|---|---|---|

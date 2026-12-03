@@ -30,6 +30,9 @@ internal sealed class FakeRuntime : IModelRuntime
 
     public IReadOnlyList<PhysicalGpu> Gpus => GpuSource?.Invoke() ?? [];
 
+    /// <summary>The GPU's own reserve estimate in <see cref="GetDeviceUsage"/> (<see cref="DeviceUsage.PlacementReserveBytes"/>), 0 = none.</summary>
+    public long GpuPlacementReserveBytes { get; set; }
+
     /// <summary>The footprint estimates return (unless <see cref="Estimator"/> is set).</summary>
     public ModelFootprint Footprint { get; set; } = new(4L << 30, 1L << 30, 512L << 20);
 
@@ -95,7 +98,7 @@ internal sealed class FakeRuntime : IModelRuntime
     }
 
     public IReadOnlyList<DeviceUsage> GetDeviceUsage() =>
-        [new DeviceUsage(Gpu.Id, Gpu.Name, LoadedModels.Sum(model => model.ResidentBytes), Gpu.TotalMemory, true)];
+        [new DeviceUsage(Gpu.Id, Gpu.Name, LoadedModels.Sum(model => model.ResidentBytes), Gpu.TotalMemory, true, GpuPlacementReserveBytes)];
 
     public Task<ModelFootprint> EstimateFootprintAsync(ModelLoadRequest request, CancellationToken cancellationToken)
     {

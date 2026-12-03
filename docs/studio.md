@@ -572,7 +572,7 @@ compilation-cache options), *Engine* (load defaults, residency, device features)
   [model-format.md](model-format.md#the-per-user-artifact-store).
 - Load defaults.
 - Residency:
-  - memory kept free per device;
+  - memory kept free per device (*Automatic*, the default: each device's own reserve, 512 MiB on unified-memory Macs, else 1 GiB; #1334);
   - maximum resident models;
   - idle unload time;
   - pinning of manual loads;
