@@ -38667,3 +38667,43 @@ Before merging #1317 (every row through the KV-shared layers): f8e4m3_b32 32K 92
 512 select `fe`; failed before the change with `main` / `fa`), `StatefulTests` 101/101 (new `CachedAttentionLongPrefill` f8e4m3_b32 512),
 `PagedAttentionTests` 31/32 (new `PagedSingleRunPrompts` f8e4m3_b32 256 + window 40 and 512; the failure is
 `ManySequencesLongContextsDecode(f8e4m3_b32)`, #1287, the same index and values as before the change).
+
+## 388. Gemma 4 row pruning in the multimodal graph (#1328, measures #1326, follow-up of §385): with its projector loaded, E4B's prompt steps take the same 1.5-1.7x as text-only — `decode_multimodal` now prunes the KV-shared layers like `decode`; Q4_K_M pp2048 20,281 → 33,145 tok/s on CUDA, 14,212 → 23,616 on Vulkan (RTX 4090) (2026-12-03)
+
+§385 pruned Gemma 4's KV-shared layers (E4B: the last 18 of 42 read layers 22 / 23's KV caches) in the token decode graph only. Serving
+compiles every prompt on the multimodal graph (`decode_multimodal`) once a projector is loaded (#1258), so E4B served with its mmproj kept
+the unpruned prefill. #1326 prunes that graph too (the pruned layers read `InputRole.PrunedAttentionLookahead` for the image lookahead).
+
+**Setup.** unsloth/gemma-4-E4B-it-GGUF `gemma-4-E4B-it-Q4_K_M.gguf`, main at 04ac255e (#1326 merged), RTX 4090 (driver 610.57.04), CUDA and
+Vulkan. `bench/results/s1328/run.sh`: `BatchBench --slots 17 --ctx 4096 --batch 2560 --depth 256 --reps 20 --modes greedy --mixed
+0+512,0+2048,8+512,16+2048` (D decode rows at depth 256 + one fresh P-row prompt chunk with its logits row), three configurations — *text*
+(no projector), *mmproj* (`--mmproj`, token graph), *media* (`--mmproj --media`: the multimodal graph, as serving runs it) — each with
+`--toggle SHARPLIGHT_PRUNE_ROWS=0` and the default, two rounds in rotated order; mean of the per-run median wall ms (`summarize.py`,
+raw output in `raw/`; the two rounds agree within 0.9 ms).
+
+**The mmproj file does not load as published** (#1335): unsloth's E4B `mmproj-F16.gguf` has the gemma4a audio conformer (`a.*`, not
+supported), per-linear clamp scalars in the vision tower (`*.input_min/max`, `*.output_min/max`, unmapped) and no `v.std_bias` /
+`v.std_scale`. `bench/results/s1328/mmproj_vision_only.py` writes a copy without the audio half and the clamps and with identity
+standardization; its 16-block vision tower and projection have E4B's shapes, so the load, the graph and the text steps are the ones of the
+real file — only image embeddings through it would be wrong (none are encoded here).
+
+### 388.1 Prompt and mixed steps, tok/s (step rows / median wall ms)
+
+| provider | step (decode + prompt rows) | text: unpruned → pruned | mmproj (token graph) | media (multimodal graph) |
+|---|---|---|---|---|
+| CUDA | 0 + 512 | 17,184 → 26,176 (1.52x) | 17,184 → 26,176 (1.52x) | 16,862 → 25,384 (1.51x) |
+| CUDA | 0 + 2048 | 20,619 → 34,290 (1.66x) | 20,629 → 34,316 (1.66x) | 20,281 → 33,145 (1.63x) |
+| CUDA | 8 + 512 | 15,703 → 23,831 (1.52x) | 15,712 → 23,831 (1.52x) | 15,405 → 23,168 (1.50x) |
+| CUDA | 16 + 2048 | 20,016 → 32,728 (1.64x) | 19,982 → 32,674 (1.64x) | 19,676 → 31,598 (1.61x) |
+| Vulkan | 0 + 512 | 10,244 → 16,527 (1.61x) | 10,233 → 16,521 (1.61x) | 10,136 → 16,223 (1.60x) |
+| Vulkan | 0 + 2048 | 14,395 → 24,113 (1.68x) | 14,375 → 24,096 (1.68x) | 14,212 → 23,616 (1.66x) |
+| Vulkan | 8 + 512 | 8,896 → 14,130 (1.59x) | 8,893 → 14,136 (1.59x) | 8,820 → 13,932 (1.58x) |
+| Vulkan | 16 + 2048 | 13,077 → 21,628 (1.65x) | 13,074 → 21,622 (1.65x) | 12,925 → 21,206 (1.64x) |
+
+- The multimodal graph now gets the gain: 1.50-1.66x, the same as the token graph (1.52-1.68x) and as §385's 1.6-1.7x on Metal. Before
+  #1326 a served E4B with its mmproj ran the *media* unpruned column (the toggle builds both graphs unpruned).
+- Loading the projector alone changes nothing (*mmproj* = *text* within 0.2 %).
+- *media* stays 2-3.5 % behind *text*, pruned or not, and the gap grows with the rows (CUDA pruned +0.6 ms at 512 rows, +2.1 ms at 2,048).
+  It is not GPU time: the fastest step GPU time is the same (CUDA 0+2048 pruned 58.96 vs 58.92 ms, Vulkan 83.98 vs 83.57 ms). Every
+  step of the multimodal graph uploads the embedding-row input (`MultiSequenceDecoder.UploadEmbeddings`: rows × 2,560 f32, 21 MB of zeros
+  at 2,048 rows) even when no row is media — follow-up #1336.
