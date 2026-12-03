@@ -36275,7 +36275,7 @@ z gate 50.3 MB, 12.6 MB of E4M3) in 146 µs: 0.78 TB/s on a ~1 TB/s card, and th
 and its conv ~101 MB (f32 in-projection rows 50 MB, f32 v 16.8 MB, two-part q / k planes 33.5 MB), both at or above DRAM speed because of
 L2. So on Ada the layout helps only where the planes sit in L2 (the 512-row case). On the RTX PRO 6000 the old norm ran at ~0.95 TB/s
 of ~1.6 TB/s, which looks latency-bound: half the values in flight per thread and two barriers per row. The subgroup layout should help
-there. #1219 measured it there (§362): 129 → 55 µs per layer at 2,048 rows.
+there. #1219 measured it there (§363): 129 → 55 µs per layer at 2,048 rows.
 
 **The remaining gap is f32 bytes.** On the 27B, the norm and the conv move about 280 MB per layer. vLLM's bf16 planes (the GEMM writes the
 gate and the conv input in bf16; one-part q / k) halve that. #1229 covers it:
@@ -36891,7 +36891,34 @@ bench/BatchBench/bin/Release/net11.0/BatchBench $M --provider cuda --slots 64 --
 # isolated (replace <tree> in harness/wrap_*.cu first; nvcc of CUDA 12.8+, PATH=~/.local/cuda-13.2/bin:$PATH on fedora-blackwell)
 cd bench/results/s1188/harness && NVFLAGS="-ccbin g++-15" ./sweep.sh && NOCHECK=1 NVFLAGS="-ccbin g++-15" ./perf.sh
 
-## 362. #1214 and #1215 on Qwen3.8-27B-FP8 (#1219, follow-up of §351 / §353 / §358): the merged β / α product and the norm-written activation copies take 192 launches and 2.8 ms of kernel time out of the 2,048-row prompt step (~2.1 ms unprofiled), the subgroup-row gated norm 129 → 55 µs per layer (~2.8 ms unprofiled); step 287 → ~271 ms GPU since §351, prefill 1.08 / 1.02 / 0.97x of vLLM 0.33 at 512 / 2,048 / 8,192 tokens, serving 0.99 / 0.96x at 16 / 64 streams (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
+## 362. GPU activation arena with many independent branches (#1273): reshape copies released with their input, graph order when level order would hold far more — OneFormer DiNAT-L at 640 px 57,186 MiB → 560 MiB on Metal, fits the M6's 9,093 MiB largest buffer (Apple M6, Metal) (2026-12-03)
+
+The first Metal nightly (#1241) failed `UniversalSegmenterTests.OneFormerMatchesTransformers(oneformer-ade20k-dinat-large)`: segment 0 asked for a 57,186 MiB arena.
+DiNAT's neighborhood attention (`DinatBackbone`) gathers every query's 11 x 11 keys and values in chunks of queries that fit 128 MiB
+(stage 0: 160 x 160 queries x 121 keys x 192 channels = 2.4 GB per projection, ~20 chunks of 8,664 queries), and the lowering made two
+mistakes with it (instrumented `ActivationAllocator`, per high-water GiB the live set):
+
+- The reshape of the permuted window ([count, 121, heads, 32] → [count·heads, 121, 32]) is not a view, so `LowerReshape` copies it; the
+  copy was allocated as the output's own block and never freed ("only costs arena space"). All 41 layers' copies stayed: 56,731 MiB even
+  in graph order (`SHARPLIGHT_NO_SCHEDULE=1`). The copy is now scratch of its input's root (`RootScratch`) and released with it.
+- `Schedule` sorts units by dependency level, so every chunk's gathers (they all depend only on the k / v projections) ran at one level
+  before any chunk's products: 18,222 MiB with the copies fixed. `PrefersGraphOrder` estimates both orders' activation peaks and keeps
+  graph order when level order's is > 2x and > 256 MiB more (estimate: 455 MiB graph vs 9,527 MiB level).
+
+| OneFormer DiNAT-L segment 0 (640 px, Metal) | arena |
+| --- | ---: |
+| main (level order, copies kept) | 57,186 MiB (fails: largest buffer 9,093 MiB) |
+| graph order, copies kept | 56,731 MiB |
+| level order, copies released | 18,222 MiB |
+| graph order, copies released (this change) | 560 MiB |
+
+Over the whole Vision suite on Metal (226 lowered segments) three other segments switch to graph order (estimated level / graph peaks
+532 / 90, 596 / 196, 881 / 284 MiB; arenas 99, 209, 303 MiB); every other estimate is within 1.44x except one at 2.10x below the slack (86 / 40 MiB).
+CUDA and Vulkan use the same lowering, so they asked for the same arena (the 32 GB RTX 5090 could not have run the case either); the CPU
+provider plans its own arena and passed. Vision.Tests on Metal: 839 / 0 failed / 486 skipped (models not on the Mac mini), the DiNAT case
+passes in ~75 s for the three OneFormer cases.
+
+## 363. #1214 and #1215 on Qwen3.8-27B-FP8 (#1219, follow-up of §351 / §353 / §358): the merged β / α product and the norm-written activation copies take 192 launches and 2.8 ms of kernel time out of the 2,048-row prompt step (~2.1 ms unprofiled), the subgroup-row gated norm 129 → 55 µs per layer (~2.8 ms unprofiled); step 287 → ~271 ms GPU since §351, prefill 1.08 / 1.02 / 0.97x of vLLM 0.33 at 512 / 2,048 / 8,192 tokens, serving 0.99 / 0.96x at 16 / 64 streams (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
 
 #1214 (§353's RTX 4090 runs, Qwen3.5-0.8B) merged the β / α products of each gated DeltaNet layer into one product (`NarrowProductMerging`,
 `SHARPLIGHT_MERGE_NARROW_PRODUCTS=0` off). It also made the GDN pre-norm write both the E4M3 rows of the in-projection and the f16 copy for β / α
@@ -36900,7 +36927,7 @@ one-workgroup-per-row layout). Both were measured only on the 0.8B. This is the 
 one-part delta rule and #1155's state pass), Release BatchBench and CLI. Raw data: [`bench/results/s1219/`](../bench/results/s1219) (`prof/`,
 `gap_27b/`, `serve_27b/`).
 
-### 362.1 Per-kernel, 2,048-row prompt step (8 x 256)
+### 363.1 Per-kernel, 2,048-row prompt step (8 x 256)
 
 `bench/results/s1219/prof.sh`: BatchBench `--mixed 0+256x8 --profile 0` as `s1021/profile.sh` (ONLY=sl), with the default, both #1214 switches off
 (`--toggle MERGE_NARROW_PRODUCTS=0 --toggle NORM_MIXED_COPIES=0`) and the old norm layout (`--toggle NORM_SUBGROUP_ROWS=0`). Six rounds: four in
@@ -36952,7 +36979,7 @@ applies at decode sizes.
 Since §351 (287.0 ms) the step lost ~16 ms. Most of it is #1228's one-part delta rule (`delta_chunk_rows` + `_prep` 18.3 → 9.4 ms, §356 / §358).
 #1214 and #1215 account for ~5 ms.
 
-### 362.2 Prefill and serving against vLLM (`bench/s234_gate.sh`, one gated round, foreign SM ≤ 1.5 % mean)
+### 363.2 Prefill and serving against vLLM (`bench/s234_gate.sh`, one gated round, foreign SM ≤ 1.5 % mean)
 
 Same commands as §351 / §358, vLLM 0.33.0 `--gpu-util 0.6`:
 
@@ -36972,7 +36999,7 @@ by ~2x at 16 streams in all three rounds. That cannot come from the prompt-step 
 gained #1266 (branch snapshots of recurrent state at 1/2, 3/4 and 7/8 of long prompts, which can cut prompt chunks) since §358. That regression is #1284.
 Text check ok on both engines.
 
-### 362.3 Reproduce
+### 363.3 Reproduce
 
 ```bash
 dotnet build bench/BatchBench -c Release && dotnet build samples/Sharplight.Cli -c Release
