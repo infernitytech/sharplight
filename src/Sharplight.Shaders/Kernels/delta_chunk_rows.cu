@@ -40,6 +40,10 @@
 #ifndef GROUPED_HEADS
 #define GROUPED_HEADS 0
 #endif
+// O16_MIN (#1229): from steps of O16_MIN rows, o is stored as bf16 in the first half of its bytes (state16.slang out_store).
+#ifndef O16_MIN
+#define O16_MIN 0
+#endif
 #ifndef CHUNK_MIN
 #define CHUNK_MIN 0
 #endif
@@ -578,7 +582,16 @@ extern "C" __global__ void __launch_bounds__(DCR_THREADS, 1) delta_chunk_rows(Dc
                     dcr_u32 t = n8 * 8 + 2 * c + (e & 1), j = jw + g + 8 * (e >> 1);
                     if (t < nv)
                     {
-                        p.o[((dcr_u64)(row0 + t) * HV + h) * DV + j] = O[n8][e];
+#if O16_MIN
+                        if (p.T >= O16_MIN)
+                        {
+                            ((unsigned short*)p.o)[((dcr_u64)(row0 + t) * HV + h) * DV + j] = dcr_f2bf(O[n8][e]);
+                        }
+                        else
+#endif
+                        {
+                            p.o[((dcr_u64)(row0 + t) * HV + h) * DV + j] = O[n8][e];
+                        }
                     }
                 }
             }

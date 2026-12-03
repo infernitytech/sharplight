@@ -180,6 +180,8 @@ internal sealed partial class GraphLowerer
             check();
         }
 
+        CheckBf16Planes();
+
         _arena.Bytes = Math.Max(256, _alloc.HighWater);
         var resetLaunches = BuildResetLaunches();
         return new KernelProgram

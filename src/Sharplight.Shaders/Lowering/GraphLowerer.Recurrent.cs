@@ -203,6 +203,14 @@ internal sealed partial class GraphLowerer
             ("NORM_K", normK is not null), ("EPS_K", normK?.Attributes.Get<float>("eps") ?? 0f),
             ("GROUPED_HEADS", groupedHeads), ("MULTI_SEQ", runs is not null), ("CHANNEL_DECAY", channelDecay), ("ADDITIVE", additive),
             ("G_TS", gRank == 1 ? 0 : HV), ("B_TS", betaRank == 1 ? 0 : HV), ("STATE_FMT", RecurrentStateFormat(st.Type)), .. snapshot]);
+        // Output as bf16 at prefill sizes where only the E4M3-writing gated norm reads it (#1229): every form (chunked, token by token,
+        // rollback) stores it so, so that the forms keep rounding at the same point.
+        long o16Min = DeltaOutputBf16MinRows(n, o);
+        if (o16Min > 0)
+        {
+            common["O16_MIN"] = o16Min.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
         // The conv producing q and k may have written the chunked form's q / k planes (#1117).
         var qkWritten = ConvWroteQkPlanes(n, q, k, chunked is not null && records is null);
         if (chunked is { } plan && records is null)

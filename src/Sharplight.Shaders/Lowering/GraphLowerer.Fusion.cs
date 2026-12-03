@@ -90,6 +90,7 @@ internal sealed partial class GraphLowerer
         }
 
         FindMultiGemmGroups(units);
+        IndexNormHeadUnits(units);
         return units;
     }
 
