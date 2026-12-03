@@ -1465,9 +1465,10 @@ internal sealed partial class GraphLowerer
     /// Whether split-K decoding of <paramref name="plan"/> with <paramref name="headsPerGroup"/> query heads per workgroup merges its partials
     /// itself (<see cref="FusedDecodeCombineMaxWidth"/>): not where the hand-written CUDA decode kernel serves the rows, which is faster than
     /// <c>decode</c> with the fused combine at every row count (#679, benchmarks.md §294; <c>SHARPLIGHT_ATTN_DECODE_FUSED_NATIVE=1</c> keeps the fused combine).
+    /// Without cross-workgroup fences, Metal's coherent device memory serves the hand-off (<see cref="DeviceFeatures.CoherentDeviceMemory"/>, #934).
     /// </summary>
     private bool FusedDecodeCombine(AttentionPlan plan, long headsPerGroup)
-        => DiagnosticSwitches.AttentionDecodeFusedCombine && _opt.CrossWorkgroupFences
+        => DiagnosticSwitches.AttentionDecodeFusedCombine && (_opt.CrossWorkgroupFences || (_opt.Target == ShaderTarget.Metal && _opt.Has(DeviceFeatures.CoherentDeviceMemory)))
            && headsPerGroup * plan.DV <= (DiagnosticSwitches.AttentionDecodeFusedWidth ?? FusedDecodeCombineMaxWidth)
            && (DiagnosticSwitches.AttentionDecodeFusedOverNative || !(NativeDecodeForm(plan) && headsPerGroup <= 8));
 

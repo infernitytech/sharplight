@@ -209,7 +209,7 @@ internal sealed partial class GraphLowerer
     /// (RTX PRO 6000 Max-Q, dual [4096 → 12288] x 2: 256 rows 88 → 76 µs, 2,048 rows 563 → 545 µs; benchmarks.md section 348).
     /// The dense dual form up to 16 rows takes 32-row weight tiles of two warps (16 outputs per block, three blocks per SM): RTX PRO 6000
     /// Max-Q, dual [4096 → 12288] x 2 at 16 rows 48.1 → 42.2 µs (the 64-row tiles of four warps run two blocks per SM since #1106's
-    /// 144-byte activation rows and lost 2 µs against one per SM; benchmarks.md section 354). The expert-grouped form
+    /// 144-byte activation rows and lost 2 µs against one per SM; benchmarks.md section 355). The expert-grouped form
     /// (<paramref name="moe"/>) keeps the 64-row tiles.
     /// </summary>
     private static (int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) NativeFp4Tile(long rows, bool dual, bool tma = false, bool moe = false) => rows switch

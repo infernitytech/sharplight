@@ -4427,10 +4427,13 @@ void decode(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
     // (device-scope release) before counting its arrival; the last one acquires them and resets the counter for the next launch.
     if (!direct)
     {
-        DeviceMemoryBarrier();
+        XWG_FENCE();
         GroupMemoryBarrierWithGroupSync();
         if (tid == 0)
         {
+#if SL_METAL_COHERENT
+            XWG_FENCE();   // the counting thread's own release: Metal's fences order its accesses, the barrier only the threadgroup's
+#endif
             uint arrived;
             InterlockedAdd(p.arrivals[t * DEC_GROUPS + gid.x], 1u, arrived);
             dLast = arrived + 1 == ns ? 1u : 0u;
@@ -4438,7 +4441,7 @@ void decode(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
         GroupMemoryBarrierWithGroupSync();
         if (dLast != 0)
         {
-            DeviceMemoryBarrier();
+            XWG_FENCE();
             for (uint g = 0; g < HPW; g++)
             {
                 decode_combine_row(p.part, p.o, p.sinks, h0 + g, t, ns, p.T, tid);

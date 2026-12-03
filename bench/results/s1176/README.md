@@ -1,4 +1,4 @@
-# #1176: FP4 decode GEMM tiles (docs/benchmarks.md section 354)
+# #1176: FP4 decode GEMM tiles (docs/benchmarks.md section 355)
 
 RTX PRO 6000 Blackwell Max-Q (fedora-blackwell), 2026-12-03. `main` = fa70a01ed, `branch` = issue-1176.
 

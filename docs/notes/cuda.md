@@ -40,7 +40,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   each group is coded against its exact scale and the rescale sets gx = max scale / 448: keep the row maximum exact — power-of-two row scales
   with codes against the rounded scales cost 0.6 % PPL. **The CUDA provider loads a `.cu` source's first `.entry` only** (`CudaPtx.Parse`):
   one `extern "C"` kernel per file, or `CompileCuda(..., entryPoint)` silently runs the first one.
-- FP4 decode GEMM tiles (#1176, benchmarks §354): the 9-64-row tiles are bound by **blocks per SM** more than by instructions: #1106's 144-byte
+- FP4 decode GEMM tiles (#1176, benchmarks §355): the 9-64-row tiles are bound by **blocks per SM** more than by instructions: #1106's 144-byte
   activation rows let the dual 16-row tile (64 weight rows, 4 stages, 50,176 B) fit two blocks per SM (sm_120: 100 KB per SM, 1 KB reserved
   per block), which cost 2 µs per [4096 → 12288] x 2 layer, while compiling out the persistent scaffolding (1,496 → 872 SASS instructions)
   gained nothing. Sweep tile shapes (`NativeFp4Tile`) in isolation before touching kernel code; stage counts are erratic (3 stages
