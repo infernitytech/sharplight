@@ -5266,7 +5266,7 @@ NoPE MLA and Raon_mHC carry over; new on the canonical `latent_decoder`:
 - The MTP block as the draft head (`MtpDraftHead.Build`): `eh_proj([enorm(e_{i+1}); hnorm(h_i)])` copied to fresh streams, one hyper-connected
   MLA layer without a per-layer input, the stream mean, `shared_head.norm` and the tied head; chained drafts read the head's normed output.
   Draft heads were off for hyper-connected latent decoders; chart-mixed (Raon_mHC) ones now get one. HF: `mtp/model.safetensors` is read as an
-  extra shard when `mtp/mtp_config.json` is present (`HuggingFaceImportOptions.IncludeMtp`).
+  extra shard when `mtp/mtp_config.json` is present (`HuggingFaceImportOptions.IncludeMultiTokenPredictionLayers`).
 - The fork's folded GGUF layout (`LatentDecoderGgufMapping.Raon1Nano`): `attn_qkv` = q | k | v | output-gate rows (`linear_attention.qkvg.weight`),
   one q | k | v `ssm_conv1d`, `ssm_f_a` = [f_a | b | b + rda] rows (`linear_attention.decay_beta_write.weight`: the write logits are absolute),
   exp(A_log) folded into `ssm_f_b` / `ssm_dt` (so `linear_attention.a` = −1 is synthesized), `ffn_up` = gate | up rows (`mlp.gate_up.weight`),

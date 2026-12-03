@@ -22,7 +22,15 @@ public sealed partial class TripoSrImporter : IModelImporter
     private const int DefaultImageSize = 512;
     private const int DinoHeadDim = 64;
 
-    private static readonly TorchCheckpointOptions s_options = new() { StateDictKey = null };
+    private readonly TorchCheckpointOptions _options;
+
+    /// <summary>Creates the importer.</summary>
+    /// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
+    public TripoSrImporter(TorchCheckpointOptions? torch = null)
+    {
+        _options = TorchCheckpointOptions.CopyOf(torch);
+        _options.StateDictKey = null;
+    }
 
     /// <inheritdoc/>
     public string Format => FormatName;
@@ -41,7 +49,7 @@ public sealed partial class TripoSrImporter : IModelImporter
 
         try
         {
-            using var file = TorchCheckpointFile.Open(path, s_options);
+            using var file = TorchCheckpointFile.Open(path, _options);
             return file.Tensors.ContainsKey("tokenizer.embeddings") && file.Tensors.ContainsKey("image_tokenizer.model.embeddings.cls_token")
                 && file.Tensors.ContainsKey("post_processor.upsample.weight");
         }
@@ -62,7 +70,7 @@ public sealed partial class TripoSrImporter : IModelImporter
     {
         string checkpoint = CheckpointOf(path);
         var config = ReadConfig(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(checkpoint))!, ConfigName));
-        var file = TorchCheckpointFile.Open(checkpoint, s_options);
+        var file = TorchCheckpointFile.Open(checkpoint, _options);
         try
         {
             var raw = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);

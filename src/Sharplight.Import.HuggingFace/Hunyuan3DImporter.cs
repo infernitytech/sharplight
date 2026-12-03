@@ -31,7 +31,15 @@ public sealed partial class Hunyuan3DImporter : IModelImporter
     private const string DualStreamDenoiser = "dual_stream";
     private const string PlainDenoiser = "plain";
 
-    private static readonly TorchCheckpointOptions s_torchOptions = new() { StateDictKey = null };
+    private readonly TorchCheckpointOptions _torch;
+
+    /// <summary>Creates the importer.</summary>
+    /// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
+    public Hunyuan3DImporter(TorchCheckpointOptions? torch = null)
+    {
+        _torch = TorchCheckpointOptions.CopyOf(torch);
+        _torch.StateDictKey = null;
+    }
 
     /// <inheritdoc/>
     public string Format => FormatName;
@@ -56,7 +64,7 @@ public sealed partial class Hunyuan3DImporter : IModelImporter
             throw new NotSupportedException($"{Path.GetFileName(folder)}: the image encoder '{type}' is not supported (DINOv2 single- and multi-view encoders are).");
         }
 
-        var file = checkpoint.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase) ? SafetensorsFile.Open(checkpoint) : SafetensorsFile.OpenTorch(checkpoint, s_torchOptions);
+        var file = checkpoint.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase) ? SafetensorsFile.Open(checkpoint) : SafetensorsFile.OpenTorch(checkpoint, _torch);
         try
         {
             var (weights, metadata) = Map(file.Tensors, config);

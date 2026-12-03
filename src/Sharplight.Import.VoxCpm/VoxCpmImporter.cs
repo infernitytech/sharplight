@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Sharplight.Import.HuggingFace;
 using Sharplight.Models;
 using Sharplight.Tensors;
+using Sharplight.Import.PyTorch;
 
 namespace Sharplight.Import.VoxCpm;
 
@@ -22,6 +23,15 @@ namespace Sharplight.Import.VoxCpm;
 /// </remarks>
 internal sealed class VoxCpmImporter : IModelImporter
 {
+    private readonly TorchCheckpointOptions? _torch;
+
+    /// <summary>Creates the importer.</summary>
+    /// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
+    public VoxCpmImporter(TorchCheckpointOptions? torch = null)
+    {
+        _torch = torch;
+    }
+
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "voxcpm2";
 
@@ -79,7 +89,7 @@ internal sealed class VoxCpmImporter : IModelImporter
             var model = SafetensorsFile.Open(Path.Combine(path, "model.safetensors"));
             owned.Add(model);
             string vaeSafetensors = Path.Combine(path, "audiovae.safetensors");
-            var vae = File.Exists(vaeSafetensors) ? SafetensorsFile.Open(vaeSafetensors) : SafetensorsFile.OpenTorch(Path.Combine(path, "audiovae.pth"));
+            var vae = File.Exists(vaeSafetensors) ? SafetensorsFile.Open(vaeSafetensors) : SafetensorsFile.OpenTorch(Path.Combine(path, "audiovae.pth"), _torch);
             owned.Add(vae);
 
             var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);

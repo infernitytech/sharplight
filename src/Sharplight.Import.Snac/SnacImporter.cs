@@ -14,6 +14,15 @@ namespace Sharplight.Import.Snac;
 /// <remarks>Register with <c>services.AddSnacImporter()</c> so that the <see cref="ModelLoader"/> opens SNAC checkpoints, or call <see cref="Open"/>.</remarks>
 internal sealed class SnacImporter : IModelImporter
 {
+    private readonly TorchCheckpointOptions? _torch;
+
+    /// <summary>Creates the importer.</summary>
+    /// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
+    public SnacImporter(TorchCheckpointOptions? torch = null)
+    {
+        _torch = torch;
+    }
+
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "snac";
 
@@ -54,7 +63,7 @@ internal sealed class SnacImporter : IModelImporter
     {
         using var document = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(path, "config.json")));
         var config = document.RootElement.Clone();
-        var file = TorchCheckpointFile.Open(Path.Combine(path, "pytorch_model.bin"));
+        var file = TorchCheckpointFile.Open(Path.Combine(path, "pytorch_model.bin"), _torch);
         try
         {
             string a = Architecture + ".";

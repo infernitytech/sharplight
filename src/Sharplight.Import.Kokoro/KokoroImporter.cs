@@ -15,6 +15,15 @@ namespace Sharplight.Import.Kokoro;
 /// <remarks>Register with <c>services.AddKokoroImporter()</c> so that the <see cref="ModelLoader"/> opens Kokoro checkpoints, or call <see cref="Open"/>.</remarks>
 public sealed class KokoroImporter : IModelImporter
 {
+    private readonly TorchCheckpointOptions? _torch;
+
+    /// <summary>Creates the importer.</summary>
+    /// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
+    public KokoroImporter(TorchCheckpointOptions? torch = null)
+    {
+        _torch = torch;
+    }
+
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "kokoro";
 
@@ -54,13 +63,13 @@ public sealed class KokoroImporter : IModelImporter
         var owned = new List<IDisposable>();
         try
         {
-            var file = TorchCheckpointFile.Open(checkpoint);
+            var file = TorchCheckpointFile.Open(checkpoint, _torch);
             owned.Add(file);
             var attachments = new Dictionary<string, IWeightSource>(StringComparer.Ordinal)
             {
                 [VocabularyAttachment] = new MemoryWeightSource(Encoding.UTF8.GetBytes(config.VocabularyJson)),
             };
-            AddVoices(Path.Combine(directory, "voices"), attachments, owned);
+            AddVoices(Path.Combine(directory, "voices"), attachments, owned, _torch);
             AddLexicons(Path.Combine(directory, "lexicon"), attachments);
             var metadata = HyperParameters(config);
             metadata[CanonicalKeys.Architecture] = Architecture;
@@ -98,7 +107,7 @@ public sealed class KokoroImporter : IModelImporter
         return files.Count == 0 ? null : files[^1];
     }
 
-    private static void AddVoices(string directory, Dictionary<string, IWeightSource> attachments, List<IDisposable> owned)
+    private static void AddVoices(string directory, Dictionary<string, IWeightSource> attachments, List<IDisposable> owned, TorchCheckpointOptions? torch)
     {
         if (!Directory.Exists(directory))
         {
@@ -107,7 +116,7 @@ public sealed class KokoroImporter : IModelImporter
 
         foreach (string voice in Directory.EnumerateFiles(directory, "*.pt").Order(StringComparer.Ordinal))
         {
-            var file = TorchCheckpointFile.Open(voice);
+            var file = TorchCheckpointFile.Open(voice, torch);
             owned.Add(file);
             var tensor = file.Tensors.Values.Single();
             if (tensor.DType != TorchDType.Float32 || tensor.Shape.Length != 3 || tensor.Shape[1] != 1 || tensor.Shape[2] != 256)

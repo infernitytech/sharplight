@@ -6,6 +6,7 @@ using Sharplight.Audio;
 using Sharplight.Import.HuggingFace;
 using Sharplight.Import.Onnx;
 using Sharplight.Models;
+using Sharplight.Import.PyTorch;
 
 namespace Sharplight.Import.CosyVoice;
 
@@ -26,6 +27,15 @@ namespace Sharplight.Import.CosyVoice;
 /// </remarks>
 internal sealed partial class CosyVoiceImporter : IModelImporter
 {
+    private readonly TorchCheckpointOptions? _torch;
+
+    /// <summary>Creates the importer.</summary>
+    /// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
+    public CosyVoiceImporter(TorchCheckpointOptions? torch = null)
+    {
+        _torch = torch;
+    }
+
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "cosyvoice3";
 
@@ -55,14 +65,14 @@ internal sealed partial class CosyVoiceImporter : IModelImporter
             var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
             var metadata = new Dictionary<string, object>(StringComparer.Ordinal);
             string tokenizerDir = Path.Combine(path, TokenizerFolder);
-            var llm = SafetensorsFile.OpenTorch(Path.Combine(path, "llm.pt"), new Sharplight.Import.PyTorch.TorchCheckpointOptions());
+            var llm = SafetensorsFile.OpenTorch(Path.Combine(path, "llm.pt"), _torch);
             owned.Add(llm);
             int speechRows = MapLanguageModel(llm, tokenizerDir, weights, metadata);
 
-            var flow = SafetensorsFile.OpenTorch(Path.Combine(path, "flow.pt"), new Sharplight.Import.PyTorch.TorchCheckpointOptions());
+            var flow = SafetensorsFile.OpenTorch(Path.Combine(path, "flow.pt"), _torch);
             owned.Add(flow);
             MapFolded(flow, "flow.", weights);
-            var hift = SafetensorsFile.OpenTorch(Path.Combine(path, "hift.pt"), new Sharplight.Import.PyTorch.TorchCheckpointOptions());
+            var hift = SafetensorsFile.OpenTorch(Path.Combine(path, "hift.pt"), _torch);
             owned.Add(hift);
             MapFolded(hift, "hift.", weights);
 

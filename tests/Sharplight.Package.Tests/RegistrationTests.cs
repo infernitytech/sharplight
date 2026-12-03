@@ -101,7 +101,7 @@ public class RegistrationTests
     [InlineData("model.slm", "services.AddPackageImporter()")]
     [InlineData("model.onnx", "services.AddOnnxImporter()")]
     [InlineData("model.safetensors", "services.AddHuggingFaceImporter()")]
-    [InlineData("upscaler.pth", "services.AddPyTorchImporter()")]
+    [InlineData("upscaler.pth", "services.AddSuperResolutionImporter()")]
     public void MissingImporter_IsNamed(string name, string registration)
     {
         using var dir = new TempDir();

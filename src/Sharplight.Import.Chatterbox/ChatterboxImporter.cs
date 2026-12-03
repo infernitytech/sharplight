@@ -24,6 +24,15 @@ namespace Sharplight.Import.Chatterbox;
 /// </remarks>
 internal sealed class ChatterboxImporter : IModelImporter
 {
+    private readonly TorchCheckpointOptions? _torch;
+
+    /// <summary>Creates the importer.</summary>
+    /// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
+    public ChatterboxImporter(TorchCheckpointOptions? torch = null)
+    {
+        _torch = torch;
+    }
+
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "chatterbox";
 
@@ -92,7 +101,9 @@ internal sealed class ChatterboxImporter : IModelImporter
             string conds = Path.Combine(path, "conds.pt");
             if (File.Exists(conds))
             {
-                using var voice = TorchCheckpointFile.Open(conds, new TorchCheckpointOptions { AllowPermuted = true });
+                var voiceOptions = TorchCheckpointOptions.CopyOf(_torch);
+                voiceOptions.AllowPermuted = true;
+                using var voice = TorchCheckpointFile.Open(conds, voiceOptions);
                 AddVoice(voice, attachments);
             }
 
