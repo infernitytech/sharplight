@@ -117,6 +117,7 @@ internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
                 VideoDecoder = VideoDecoder(context),
                 ResponseFormatHint = settings.ResponseFormatHint ?? true,
             },
+            VoiceLibrary = context.Services.GetService<StorageLayout>() is { } storage ? new Speech.VoiceLibrary(storage) : null,
         };
         context.Options.ConfigureChat?.Invoke(settings, chat);
         return chat;
