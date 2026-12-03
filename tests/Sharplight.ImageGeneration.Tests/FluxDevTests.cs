@@ -86,7 +86,7 @@ public sealed class FluxDevTests
         };
         var result = await generator.GenerateAsync(new ImageGenerationRequest { Prompt = index.GetProperty("prompt").GetString()! }, options,
             TestContext.Current.CancellationToken);
-        var expected = PlanarImage.FromPlanar(Same($"image_{size}"), size, size, 0f, 1f);
+        var expected = RgbImage.FromPlanar(Same($"image_{size}"), size, size, 0f, 1f);
         string output = Environment.GetEnvironmentVariable("SHARPLIGHT_SD_TEST_OUTPUT") ?? "";
         if (output.Length > 0)
         {

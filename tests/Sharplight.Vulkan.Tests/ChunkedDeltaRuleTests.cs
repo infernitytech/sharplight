@@ -33,6 +33,11 @@ public sealed class ChunkedDeltaRuleTests
     [InlineData(1, 3, 128, 128, true, true, 0.5f, "bf16")]
     [InlineData(2, 6, 128, 128, true, false, 0.01f, "bf16")]
     [InlineData(2, 4, 64, 32, false, false, 0.05f, "f16")]
+    // 64 value heads: CUDA's state pass takes the row form (delta_chunk_rows.cu, #1116; four warps per block on 128-188 SMs).
+    [InlineData(16, 64, 128, 128, true, false, 0.05f)]
+    [InlineData(16, 64, 128, 128, true, true, 0.05f)]
+    [InlineData(16, 64, 128, 128, true, false, 0.05f, "bf16")]
+    [InlineData(32, 64, 64, 128, false, false, 0.05f)]
     public void ChunkedMatchesCpu(int hk, int hv, int dk, int dv, bool normInGraph, bool reduced, float decay, string stateType = "f32")
     {
         Gpu.Require();
@@ -49,6 +54,9 @@ public sealed class ChunkedDeltaRuleTests
     [InlineData(1, 3, 128, 128, true)]
     [InlineData(1, 3, 128, 128, false, "bf16")]
     [InlineData(2, 4, 64, 64, false, "f16")]
+    // Row form of CUDA's state pass (#1116): eight warps per block for the steps with two or three runs, four for one.
+    [InlineData(16, 64, 128, 128, false)]
+    [InlineData(16, 64, 128, 128, false, "f16")]
     public void ChunkedMultiSequenceMatchesCpu(int hk, int hv, int dk, int dv, bool reduced, string stateType = "f32")
     {
         Gpu.Require();
@@ -112,16 +120,20 @@ public sealed class ChunkedDeltaRuleTests
     /// <summary>
     /// Prefill passes cut at chunk ends (multiples of 64 rows) give exactly the outputs of one pass: the chunked form rounds a 16-bit
     /// state after every chunk, so a pass that ends there stores the state the longer pass continues from (an f32 state is exact
-    /// anyway). The same holds for a state kept at a chunk end and restored (prefix caching).
+    /// anyway). The same holds for a state kept at a chunk end and restored (prefix caching). <paramref name="hv"/> 64 value heads (16 key
+    /// heads) run CUDA's row form of the state pass (#1116).
     /// </summary>
     [Theory]
     [InlineData("f32")]
     [InlineData("bf16")]
     [InlineData("f16")]
-    public void PassesCutAtChunkEndsMatchOnePass(string stateType)
+    [InlineData("f32", 64)]
+    [InlineData("bf16", 64)]
+    public void PassesCutAtChunkEndsMatchOnePass(string stateType, int hv = 3)
     {
         Gpu.Require();
-        const int Hk = 1, Hv = 3, Dk = 128, Dv = 128, Rows = 256;
+        const int Dk = 128, Dv = 128, Rows = 256;
+        int Hk = hv == 3 ? 1 : 16, Hv = hv;
         var (tg, inputs) = Build(Hk, Hv, Dk, Dv, normInGraph: true, DataType.Get(stateType));
         var g = tg.B.Build();
         var all = Inputs(inputs, Rows, Hk, Hv, Dk, Dv, normInGraph: true, decay: 0.1f, seed: 7);

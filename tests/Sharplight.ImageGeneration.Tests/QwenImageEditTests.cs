@@ -69,7 +69,7 @@ public sealed class QwenImageEditTests
             GuidanceScale = index.GetProperty("guidance").GetSingle(),
             InitialNoise = Env.ReadFloats(Path.Combine(Reference, "noise.f32")),
         }, TestContext.Current.CancellationToken);
-        var expected = PlanarImage.FromPlanar(Env.ReadFloats(Path.Combine(Reference, $"image_{count}.f32")), width, height, 0f, 1f);
+        var expected = RgbImage.FromPlanar(Env.ReadFloats(Path.Combine(Reference, $"image_{count}.f32")), width, height, 0f, 1f);
         string output = Environment.GetEnvironmentVariable("SHARPLIGHT_SD_TEST_OUTPUT") ?? "";
         if (output.Length > 0)
         {

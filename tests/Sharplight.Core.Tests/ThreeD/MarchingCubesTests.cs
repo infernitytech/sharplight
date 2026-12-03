@@ -111,7 +111,7 @@ public sealed class MarchingCubesTests
             }
         }
 
-        var image = new ImageInput(W, H, rgb);
+        var image = new RgbImage(W, H, rgb);
         var mask = TriplaneImagePreparation.ForegroundMask(image)!;
         Assert.Equal(60, mask.Count(m => m));
         var framed = TriplaneImagePreparation.Prepare(image, null, removeBackground: true, ratio: 0.5f);
@@ -157,7 +157,7 @@ public sealed class MarchingCubesTests
         alpha[(1 * W) + 2] = 1;
         alpha[(1 * W) + 3] = 254;
         alpha[(2 * W) + 4] = 255;   // widens the box: rows 1..2, columns 1..4 → numpy's crop keeps 1 row, 3 columns
-        var image = new ImageInput(W, H, rgb);
+        var image = new RgbImage(W, H, rgb);
         Assert.Null(TriplaneImagePreparation.ForegroundMask(image));
         Assert.Same(image, TriplaneImagePreparation.Prepare(image, null, removeBackground: true, ratio: 1f));
         Assert.Same(image, TriplaneImagePreparation.Prepare(image, alpha, removeBackground: false, ratio: 1f));

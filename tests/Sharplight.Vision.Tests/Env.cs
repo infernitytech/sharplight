@@ -24,7 +24,7 @@ internal static class Env
 
     public static string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures", name);
 
-    public static ImageInput Shapes() => new(320, 320, File.ReadAllBytes(Fixture("shapes_320x320.rgb")));
+    public static RgbImage Shapes() => new(320, 320, File.ReadAllBytes(Fixture("shapes_320x320.rgb")));
 
     public static float[] ReadFloats(string path)
     {

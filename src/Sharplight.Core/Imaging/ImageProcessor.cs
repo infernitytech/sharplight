@@ -27,7 +27,7 @@ public sealed class ImageProcessor(ImageProcessorConfig config)
     /// <summary>Resizes, crops and normalizes an image.</summary>
     /// <param name="image">The image.</param>
     /// <exception cref="ArgumentException">The image is invalid.</exception>
-    public ProcessedImage Process(ImageInput image)
+    public ProcessedImage Process(RgbImage image)
     {
         ArgumentNullException.ThrowIfNull(image);
         image.Validate();
@@ -97,7 +97,7 @@ public sealed class ImageProcessor(ImageProcessorConfig config)
         }
     }
 
-    private byte[] Resize(ImageInput image, int dw, int dh)
+    private byte[] Resize(RgbImage image, int dw, int dh)
     {
         if (Config.Filter != ImageResampleFilter.Nearest)
         {

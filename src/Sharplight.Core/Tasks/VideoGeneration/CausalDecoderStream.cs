@@ -1,4 +1,3 @@
-using Sharplight.Imaging;
 using Sharplight.Runtime;
 using Sharplight.Vision;
 
@@ -77,14 +76,14 @@ internal sealed class CausalDecoderStream
     /// <param name="latentFrame">The latent frame [C, 1, h, w] in model space.</param>
     /// <param name="width">Frame width.</param>
     /// <param name="height">Frame height.</param>
-    public List<ImageInput> DecodeImages(CompiledModel decoder, float[] latentFrame, int width, int height)
+    public List<RgbImage> DecodeImages(CompiledModel decoder, float[] latentFrame, int width, int height)
     {
         var (pixels, count) = Decode(decoder, latentFrame);
         int frameValues = 3 * width * height;
-        var frames = new List<ImageInput>(count);
+        var frames = new List<RgbImage>(count);
         for (int f = 0; f < count; f++)
         {
-            frames.Add(PlanarImage.FromPlanar(pixels.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f));
+            frames.Add(RgbImage.FromPlanar(pixels.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f));
         }
 
         return frames;

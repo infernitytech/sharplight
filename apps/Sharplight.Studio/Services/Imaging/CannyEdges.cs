@@ -25,7 +25,7 @@ internal static class CannyEdges
     /// <param name="low">Gradient magnitude (|gx| + |gy| on 0-255 luma) above which a pixel joins an edge that is connected to a strong one.</param>
     /// <param name="high">Gradient magnitude above which a pixel starts an edge.</param>
     /// <returns>An RGB image of the same size: 255 on edges, 0 elsewhere.</returns>
-    public static ImageInput Detect(ImageInput image, int low = DefaultLow, int high = DefaultHigh)
+    public static RgbImage Detect(RgbImage image, int low = DefaultLow, int high = DefaultHigh)
     {
         ArgumentNullException.ThrowIfNull(image);
         if (low > high)
@@ -154,7 +154,7 @@ internal static class CannyEdges
             }
         }
 
-        return new ImageInput(width, height, output);
+        return new RgbImage(width, height, output);
     }
 
     /// <summary>The magnitude at (x, y), 0 outside the image (as OpenCV's zero-padded magnitude buffer).</summary>

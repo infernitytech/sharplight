@@ -39,6 +39,18 @@ internal static class ChatterboxVocoderGraph
     /// </summary>
     public const string SinesInput = "sines";
 
+    /// <summary>
+    /// The merged source of an earlier call over the first samples [samples, 1], zero elsewhere (graph built with <c>sourceCache</c>): streaming vocoders
+    /// vocode a few cached mel frames again in front of each chunk and keep the source those samples had (CosyVoice's <c>cache_source</c>).
+    /// </summary>
+    public const string SourceCacheInput = "source_cache";
+
+    /// <summary>0 over the samples <see cref="SourceCacheInput"/> replaces, 1 elsewhere [samples, 1] (graph built with <c>sourceCache</c>).</summary>
+    public const string SourceKeepInput = "source_keep";
+
+    /// <summary>The merged source [samples, 1] (graph built with <c>sourceCache</c>), the next chunk's <see cref="SourceCacheInput"/>.</summary>
+    public const string SourceOutput = "source";
+
     /// <summary>The F0 graph's name (<see cref="BuildF0"/>).</summary>
     public const string F0GraphName = "hift_f0";
 
@@ -66,8 +78,9 @@ internal static class ChatterboxVocoderGraph
     /// 24 kHz SineGen2 sums the phase at the frame rate and interpolates it linearly between frames.
     /// </param>
     /// <param name="graphName">The graph's name.</param>
+    /// <param name="sourceCache">Take the source of the first samples from <see cref="SourceCacheInput"/> and output the source (<see cref="SourceOutput"/>).</param>
     public static ComputeGraph Build(Func<string, WeightInfo?> weights, long[] rates, long[] kernels, int nFft, int hop, int harmonics, string prefix = DefaultPrefix,
-        bool hostSines = false, string graphName = GraphName)
+        bool hostSines = false, string graphName = GraphName, bool sourceCache = false)
     {
         string P = prefix;
         var b = new GraphBuilder(graphName, weights);
@@ -81,6 +94,13 @@ internal static class ChatterboxVocoderGraph
         var f0 = F0(b, mel, P);
         b.Output(F0Output, f0);
         var source = Source(b, f0, phase, noise, up, harmonics, P, hostSines);
+        if (sourceCache)
+        {
+            var cached = b.Input(SourceCacheInput, InputRole.Other, DataType.F32, new Shape(frames * up, 1));
+            var keep = b.Input(SourceKeepInput, InputRole.Other, DataType.F32, new Shape(frames * up, 1));
+            source = b.Add(b.Mul(source, keep), cached);
+            b.Output(SourceOutput, source);
+        }
 
         int bins = (nFft / 2) + 1;
         var basis = b.Constant("hift.stft_basis", DataType.F32, new Shape(2 * bins, 1, nFft), KokoroBlocks.Bytes(StftBasis(nFft)));

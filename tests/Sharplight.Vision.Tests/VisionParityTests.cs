@@ -60,7 +60,7 @@ public class VisionParityTests(ITestOutputHelper output)
             }
         }
 
-        var image = new ImageInput(w, h, rgb);
+        var image = new RgbImage(w, h, rgb);
         float[] cpu, vk;
         using (var m = LoadHf(Env.Cpu()))
         {

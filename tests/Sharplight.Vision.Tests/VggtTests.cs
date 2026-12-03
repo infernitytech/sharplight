@@ -128,7 +128,7 @@ public class VggtTests
         }
     }
 
-    private static MeshGenerationRequest RequestOf(IEnumerable<ImageInput> photos) => new() { Views = [.. photos.Select(p => new MeshGenerationView(p))] };
+    private static MeshGenerationRequest RequestOf(IEnumerable<RgbImage> photos) => new() { Views = [.. photos.Select(p => new MeshGenerationView(p))] };
 
     private static void Check(string backend, Case c, SceneReconstructionResult result)
     {

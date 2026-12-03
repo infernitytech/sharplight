@@ -88,7 +88,7 @@ internal static class TextDetectionPostProcessing
     /// <param name="image">Source image.</param>
     /// <param name="quad">Quad whose corners are truncated to integers first.</param>
     /// <returns>Interleaved RGB bytes with the crop's width and height.</returns>
-    public static (byte[] Rgb, int Width, int Height) Crop(ImageInput image, TextQuad quad)
+    public static (byte[] Rgb, int Width, int Height) Crop(RgbImage image, TextQuad quad)
     {
         image.Validate();
         var truncated = new QuadPoint[quad.Corners.Length];
@@ -613,7 +613,7 @@ internal static class TextDetectionPostProcessing
     }
 
     /// <summary>cv2.getPerspectiveTransform + warpPerspective(INTER_CUBIC, BORDER_REPLICATE) of the quad onto a width x height rectangle.</summary>
-    private static byte[] Warp(ImageInput image, QuadPoint[] box, int width, int height)
+    private static byte[] Warp(RgbImage image, QuadPoint[] box, int width, int height)
     {
         double[] dstX = [0, width, width, 0];
         double[] dstY = [0, 0, height, height];

@@ -8,13 +8,14 @@ using Sharplight.Tokenizers;
 namespace Sharplight.Import.HuggingFace;
 
 /// <summary>
-/// Hugging Face OneFormer (<c>oneformer</c>: OneFormerForUniversalSegmentation on a Swin backbone, e.g. <c>shi-labs/oneformer_ade20k_swin_tiny</c>, #970) →
+/// Hugging Face OneFormer (<c>oneformer</c>: OneFormerForUniversalSegmentation on a Swin backbone, e.g. <c>shi-labs/oneformer_ade20k_swin_tiny</c>, #970, or on
+/// DiNAT, <c>shi-labs/oneformer_{ade20k,coco,cityscapes}_dinat_large</c>, #971) →
 /// canonical <c>oneformer</c> (documented on <c>Mask2FormerAdapter</c>, which builds both). The Swin backbone and the pixel decoder have Mask2Former's layout
 /// and names (<see cref="Mask2FormerHfMapping"/>); the transformer module adds the task MLP and the query transformer. The task token's input is the CLIP token
 /// ids of "the task is {semantic|instance|panoptic}" (the processor's <c>task_inputs</c>: padded to <c>task_seq_len</c> with 0); they are computed here with the
 /// checkpoint's CLIP tokenizer (<c>vocab.json</c> + <c>merges.txt</c>) and stored as <c>oneformer.task.inputs.*</c>. The text mapper (training only, absent
 /// from the released checkpoints) and the loss weights are not read. The processor's shortest-edge resize (512 px for ADE20K) becomes a fixed square of that
-/// side, since the graph has a fixed input size. Not supported: DiNAT and other backbones (#971), Swin absolute position embeddings, pre-norm layers,
+/// side, since the graph has a fixed input size. Not supported: other backbones, Swin absolute position embeddings, pre-norm layers,
 /// input projections in the transformer module.
 /// </summary>
 internal sealed partial class OneFormerHfMapping : IHfArchitectureMapping
@@ -32,10 +33,18 @@ internal sealed partial class OneFormerHfMapping : IHfArchitectureMapping
     public IEnumerable<string> Validate(HfConfig c)
     {
         if (c.Get("backbone_config") is not { ValueKind: JsonValueKind.Object } backbone
-            || !backbone.TryGetProperty("model_type", out var type) || type.GetString() != "swin")
+            || !backbone.TryGetProperty("model_type", out var type) || type.GetString() is not ("swin" or "dinat"))
         {
-            yield return "oneformer: only Swin backbones are supported (DiNAT: #971).";
+            yield return "oneformer: only Swin and DiNAT backbones are supported.";
             yield break;
+        }
+
+        if (type.GetString() == "dinat")
+        {
+            foreach (string problem in Mask2FormerHfMapping.ValidateDinat(backbone, "oneformer"))
+            {
+                yield return problem;
+            }
         }
 
         if (backbone.TryGetProperty("use_absolute_embeddings", out var absolute) && absolute.ValueKind == JsonValueKind.True)
@@ -91,13 +100,21 @@ internal sealed partial class OneFormerHfMapping : IHfArchitectureMapping
             [a + "query_count"] = c.GetInt("num_queries") ?? 150,
             [a + "query.layer_count"] = c.GetInt("query_dec_layers") ?? 2,
             [a + "task_norm"] = c.GetBool("use_task_norm") ?? true,
-            [a + "backbone.embed_dim"] = backbone.GetProperty("embed_dim").GetInt32(),
-            [a + "backbone.depths"] = List(backbone, "depths"),
-            [a + "backbone.head_counts"] = List(backbone, "num_heads"),
-            [a + "backbone.window"] = backbone.GetProperty("window_size").GetInt32(),
-            [a + "backbone.norm_eps"] = backbone.TryGetProperty("layer_norm_eps", out var eps) ? eps.GetSingle() : 1e-5f,
             [CanonicalKeys.ImageProcessor] = processor.ToJson().ToJsonString(),
         };
+        if (Mask2FormerHfMapping.IsDinat(c))
+        {
+            md[a + "backbone.type"] = "dinat";
+            DinatHfMapping.BackboneHyperParameters(backbone, a + "backbone.", "norm_eps", md);
+        }
+        else
+        {
+            md[a + "backbone.embed_dim"] = backbone.GetProperty("embed_dim").GetInt32();
+            md[a + "backbone.depths"] = List(backbone, "depths");
+            md[a + "backbone.head_counts"] = List(backbone, "num_heads");
+            md[a + "backbone.window"] = backbone.GetProperty("window_size").GetInt32();
+            md[a + "backbone.norm_eps"] = backbone.TryGetProperty("layer_norm_eps", out var eps) ? eps.GetSingle() : 1e-5f;
+        }
 
         var tokenizer = ClipTokenizer(c.Directory);
         int length = c.GetInt("task_seq_len") ?? 77;
@@ -155,6 +172,7 @@ internal sealed partial class OneFormerHfMapping : IHfArchitectureMapping
         const string Swin = "model.pixel_level_module.encoder.";
         const string Pixel = "model.pixel_level_module.decoder.";
         var collector = new HfWeightCollector();
+        bool dinat = Mask2FormerHfMapping.IsDinat(c);
         foreach (var (rawName, tensor) in tensors)
         {
             if (rawName.EndsWith(".relative_position_index", StringComparison.Ordinal) || rawName.StartsWith("criterion.", StringComparison.Ordinal)
@@ -182,7 +200,7 @@ internal sealed partial class OneFormerHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            string? canonical = rawName.StartsWith(Swin, StringComparison.Ordinal) ? Mask2FormerHfMapping.SwinName(rawName[Swin.Length..])
+            string? canonical = rawName.StartsWith(Swin, StringComparison.Ordinal) ? Mask2FormerHfMapping.BackboneName(rawName[Swin.Length..], dinat)
                 : rawName.StartsWith(Pixel, StringComparison.Ordinal) ? Mask2FormerHfMapping.PixelName(rawName[Pixel.Length..])
                 : Rename(rawName);
             if (canonical is null)

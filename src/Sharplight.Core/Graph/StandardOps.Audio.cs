@@ -80,15 +80,22 @@ public static partial class StandardOps
     /// The recurrence of one LSTM direction over a time-major signal (PyTorch gate order input, forget, cell, output; zero initial state):
     /// <c>gates</c> f32 <c>[T, 4H]</c> holds the input projection <c>x·W_ihᵀ + b</c> (computed with a MatMul), <c>w_hh</c> <c>[4H, H]</c> the recurrent
     /// weights. Output: the hidden states <c>[T, H]</c>. Attribute <c>reverse</c> (default false) runs from the last position to the first (the
-    /// output stays in time order); a bidirectional layer is two ops and a concatenation.
+    /// output stays in time order); a bidirectional layer is two ops and a concatenation. The optional third input <c>spans</c> i32 <c>[S, 2]</c>
+    /// (first row and row count of each sequence) runs one independent recurrence per sequence of a packed signal (zero state at each start,
+    /// <c>reverse</c> from each sequence's last row); output rows outside every span are unspecified.
     /// </summary>
-    public static readonly OpSchema Lstm = new("Lstm", OpCategory.Composite, 2, 2, (i, a) =>
+    public static readonly OpSchema Lstm = new("Lstm", OpCategory.Composite, 2, 3, (i, a) =>
     {
         var g = i[0].Shape;
         var w = i[1].Shape;
         if (g.Rank != 2 || w.Rank != 2 || g[1].Fixed != w[0].Fixed || w[0].Fixed != 4 * w[1].Fixed)
         {
             throw new ArgumentException($"Lstm expects gates [T, 4H] and w_hh [4H, H], got gates{g} w_hh{w}.");
+        }
+
+        if (i.Count > 2 && (i[2].Type != DataType.I32 || i[2].Shape.Rank != 2 || i[2].Shape[1].IsSymbolic || i[2].Shape[1].Fixed != 2))
+        {
+            throw new ArgumentException($"Lstm spans must be i32 [S, 2], got {i[2].Type}{i[2].Shape}.");
         }
 
         return [new(DataType.F32, new Shape(g[0], w[1]))];

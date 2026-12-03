@@ -16,7 +16,7 @@ internal static class PromptBuilder
     public static PreparedRequest Prepare(ChatTemplate template, IEnumerable<AIChatMessage> messages, ChatOptions? options,
         SharplightChatClientOptions clientOptions, bool supportsImages, ReasoningMarkers reasoning)
     {
-        var images = new List<ImageInput>();
+        var images = new List<RgbImage>();
         var msgs = MapMessages(messages, options, clientOptions, supportsImages, images);
 
         IReadOnlyList<ToolDefinition>? tools = null;
@@ -97,7 +97,7 @@ internal static class PromptBuilder
     }
 
     public static List<TChatMessage> MapMessages(IEnumerable<AIChatMessage> messages, ChatOptions? options,
-        SharplightChatClientOptions clientOptions, bool supportsImages, List<ImageInput> images)
+        SharplightChatClientOptions clientOptions, bool supportsImages, List<RgbImage> images)
     {
         var result = new List<TChatMessage>();
         string? system = options?.Instructions;

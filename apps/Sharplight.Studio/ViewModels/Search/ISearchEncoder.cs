@@ -24,7 +24,7 @@ internal interface ISearchEncoder
     /// <param name="cancellationToken">Cancels the request.</param>
     /// <exception cref="InvalidDataException">The model cannot take this image (its size or proportions).</exception>
     /// <exception cref="NotSupportedException">The model takes no images (<see cref="EncodesImages"/>).</exception>
-    public Task<SearchVector> EncodeImageAsync(ImageInput image, CancellationToken cancellationToken) => throw new NotSupportedException("The model takes no images.");
+    public Task<SearchVector> EncodeImageAsync(RgbImage image, CancellationToken cancellationToken) => throw new NotSupportedException("The model takes no images.");
 
     /// <summary>Encodes a question.</summary>
     /// <param name="query">The question.</param>

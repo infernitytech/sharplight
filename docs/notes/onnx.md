@@ -43,7 +43,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   I/O `name.keys` / `name.values`, ZipMap's sequence of maps `[C]` keys + `[N, C]` values). `tools/gen-onnx-ml-tests.py` writes the map
   cases (MapProto / SequenceProto data). ImageDecoder folds constant bytes and decodes runtime bytes in the IR `ImageDecode` op (CPU only,
   #237; fixed `[H, W, C]` with `OnnxImportOptions.ImageSizes` / a declared shape, else flattened `[H·W, C]` + `OnnxOutputLayout.OuterSymbols`).
-  Codecs live in `Sharplight.ImageCodecs` (on top of Core since #1085: public `ImageCodec.Decode` / `Read` return an `ImageInput`; the op uses the internal
+  Codecs live in `Sharplight.ImageCodecs` (on top of Core since #1085: public `ImageCodec.Decode` / `Read` return an `RgbImage`; the op uses the internal
   `DecodeSamples` with its gray / BGR layouts): own JPEG, JPEG 2000, WebP, Netpbm and TIFF decoders
   bit-exact with Pillow (libjpeg-turbo / OpenJPEG / libwebp), which the node tests compare exactly — StbImageSharp's JPEG is ±2 off, so keep
   it for PNG / BMP / GIF only. `Sharplight.ImageCodecs.Tests` compares fixtures with Pillow decodes (`tools/gen-jpeg2000-tests.py`,

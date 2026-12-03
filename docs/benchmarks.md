@@ -34966,7 +34966,133 @@ default, three rounds; llama.cpp b12774 `GGML_METAL_TENSOR_DISABLE=1 llama-bench
 - **What is left at 512 rows** (0.83x): the expert GEMMs are 144 of 352 ms (profiled). Gate and up still run as two grouped GEMMs plus
   `fused[Silu,Mul]`, and the routing weight runs as its own `fused[Mul]` (§337).
 
-## 340. MallocSpaceEfficient for Sharplight's own processes (#902, follow-up of #809): a served model that compiled its Metal kernels sits 400-500 MiB lower, loaded (Qwen3-0.6B Q8_0 2243-2353 → 1815-1818 MiB) and unloaded (614-725 → 182-186 MiB); load, prefill and decode times unchanged, Studio's UI suite 3.5-7.7 % slower (Apple M6, Metal) (2026-12-03)
+## 340. Chunked gated delta rule state pass in registers (#1116, follow-up of §336): `delta_chunk_rows.cu` holds 16 state rows per warp as the MMA A operand and stages K / Q / Tb / P once per block — state pass 392 → 266 µs per Qwen3.8-27B layer at 8 x 256 rows (two-part, -32 %), 476 → 358 µs at 1 x 2048, 214 → 162 µs one-part (RTX 4090, CUDA) (2026-12-03)
+
+§336 left the state pass at ~3/4 of the chunked rule's time and found its column-block plans at their best. This round replaces it on CUDA
+by the design #1116 proposed, FlashInfer's shape: the rows of the state are independent recurrences, so a warp keeps 16 value rows with
+all 128 key columns in its f32 accumulators for the whole run, and every product takes S, R^T or U^T straight from the accumulators as
+the A operand of `mma.m16n8k16` (S K^T, S Q^T, R^T Tb^T, U^T P^T, U'^T K). A block of 4 or 8 warps covers 64 or 128 value rows of
+one (head, run) and stages the chunk's K, Q, Tb and P planes once into shared memory (cp.async, XOR-swizzled rows, 96 KB at two parts),
+so the four column-block workgroups that each re-read them (~830 MB of L2 reads per layer, §336) are gone. CUDA C++
+(`delta_chunk_rows.cu`), selected per batch by `DeltaChunkRowsWarps`; `SHARPLIGHT_DELTA_CHUNK_ROWS=0` keeps `delta_chunk_state`,
+`=2|4|8` forces the warps. Snapshots, 16-bit states and grouped heads are served; SSD, LinearAttention (NO_DELTA / KV_REP) and head
+sizes other than 64 / 128 stay on `delta_chunk_state`.
+
+**State pass, µs** (`BenchTests.ChunkedDeltaRuleMultiSequence`, per-launch minimum of 20 profiled runs, 2,048 rows, 128 / 128). The
+first two columns come from one run each, back to back on the same build (the default, and `SHARPLIGHT_DELTA_CHUNK_ROWS=0`). The forced
+4 / 8-warp columns are from the sweep that set the rule (an earlier run; its `delta_chunk_state` times were 419 / 429 / 517 and 225 / 217 /
+245 µs at 48 heads, so clocks differed by a few percent):
+
+| heads (key / value) | batch | parts | delta_chunk_state | default | chosen | rows, 8 warps (sweep) | rows, 4 warps (sweep) |
+|---|---|---|---:|---:|---|---:|---:|
+| 16 / 48 | 8 x 256 | 2 | 392 | **266** | 8 warps | 269 | 311 |
+| 16 / 48 | 4 x 512 | 2 | 397 | **294** | 8 warps | 296 | 302 |
+| 16 / 48 | 1 x 2048 | 2 | 476 | **358** | 4 warps | 487 | 356 |
+| 16 / 48 | 8 x 256 | 1 | 214 | **162** | 4 warps | 166 | 161 |
+| 16 / 48 | 4 x 512 | 1 | 212 | **155** | 4 warps | 164 | 159 |
+| 16 / 48 | 1 x 2048 | 1 | 228 | **194** | 4 warps | 281 | 195 |
+| 4 / 16 | 8 x 256 | 2 | 136 | **101** | 8 warps | 93 | 116 |
+| 4 / 16 | 4 x 512 | 2 | 132 | **112** | 4 warps | 134 | 112 |
+| 4 / 16 | 1 x 2048 | 2 | 203 | 202 | state | 479 | 340 |
+| 4 / 16 | 8 x 256 | 1 | 72 | **46** | 4 warps | 52 | 39 |
+| 4 / 16 | 4 x 512 | 1 | 70 | **54** | 4 warps | 78 | 56 |
+| 4 / 16 | 1 x 2048 | 1 | 155 | 156 | state | 279 | 184 |
+
+(The 16-head sweep ran with 5 key heads, the final runs with 4; only `delta_chunk_prep` / `_qk` depend on that.)
+
+The rule (`DeltaChunkRowsWarps`): one 96 KB block fits a multiprocessor at two parts, two 48 KB blocks at one part. Two parts take 8 warps
+once those blocks fill the compute units, else 4 while 4-warp blocks fill at least half of them; one part takes 4 warps under the same
+rule; below that the column blocks of `delta_chunk_state` win (16 value heads x 1 run: 32 blocks of 4 warps for 128 units). A 27B prompt
+step of 8 x 256 rows saves about 48 x 130 µs ≈ 6 ms of state pass (19.8 ms on the RTX PRO 6000 in §333; not re-measured against vLLM here,
+#1155 does that on fedora-blackwell; #1156 is the next kernel round).
+
+**The steps that mattered** (two parts, 8 x 256, 8 warps):
+
+| step | µs |
+|---|---:|
+| first working kernel (staging once per chunk, V loaded per warp) | 421 |
+| cross products of each 16 x 16 block through a short-lived accumulator pair (S X^T kept two 32-register arrays live) | 392 |
+| next chunk's V rows prefetched into L2 at the chunk start (`prefetch.global.L2`; without the V loads at all: 311) | 349 |
+| 12 ldmatrix base registers per lane (k block mod 4) instead of ~50 per-fragment XOR addresses: spills 1 KB → 100 B per thread | 343 |
+| cross products summed in f16 (`DCR_COR16`, below) | 269 |
+
+Not kept: staging the next chunk's Q and Tb behind a second barrier after S Q^T, so that their copies overlap the last products (349 →
+363 µs: the barrier costs more than the overlap gains); loading V after S K^T instead of before (no change).
+
+**Precision.** The two-part form stays (hi*hi + (hi*lo + lo*hi) / 2048, ~22 mantissa bits), with one change: the cross products of each
+16 x 16 block (32 terms, ~2^-11 of the result) are summed with f16-accumulating MMAs, which the GeForce GPUs run at twice the rate of the
+f32-accumulating ones, and added to the f32 accumulators right away; the register operands enter them scaled by 1/16 (exact in f16) for
+16x headroom below 65504. CPU-oracle relative RMS of the strict `ChunkedDeltaRuleTests` cases at 128 / 128: `delta_chunk_state` 1.76e-6 /
+0.99e-6 / 5.4e-7, rows with f32 cross sums 1.76e-6 / 1.01e-6, with f16 cross sums 2.65e-6 / 1.03e-6 / 6.1e-7 (one part: 5.1e-4).
+`SHARPLIGHT_DELTA_CHUNK_MACROS=DCR_COR16=0` sums them in f32 (338 µs at 8 x 256). On GPUs whose f32-accumulating MMAs run at full rate
+the f16 sums gain nothing and cost nothing.
+
+**Where the rest goes** (two parts, 8 x 256): the MMAs alone need ~212 µs at the 4090's f32-accumulating rate (~141 µs with the f16 cross
+sums); V and O (50 MB each per layer) move through device memory once. Without restaging and without V the kernel takes 273 µs (before
+`DCR_COR16`), so the remaining gap is mostly the per-chunk serialization of a warp's five dependent products and the one block per SM that
+96 KB of staging leaves.
+
+Reproduce (any CUDA GPU):
+
+```bash
+dotnet build tests/Sharplight.Vulkan.Tests -c Release
+SHARPLIGHT_BENCH=1 SHARPLIGHT_TEST_PROVIDER=cuda dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll \
+  -method "*BenchTests.ChunkedDeltaRuleMultiSequence"            # SHARPLIGHT_DELTA_CHUNK_ROWS=0: delta_chunk_state; =4 / =8 forced
+```
+
+## 341. Hybrid gated DeltaNet layer launches (#1117, follow-up of §333 / §336): the conv writes the chunked rule's q / k planes (`delta_chunk_qk` gone), per-head gated norms write the fp8 output projection's E4M3 rows, short row norms on 64-thread workgroups — Qwen3.5-0.8B 2,048-row prompt step 24.16 → 23.02 ms (RTX 4090, CUDA) (2026-12-03)
+
+§333 put the hybrid layer's norm / conv / gate launches of Qwen3.8-27B-FP8 at 20.5 ms per 2,048-row prompt step against vLLM's ~9 ms,
+plus `delta_chunk_qk` at 1.3 ms. The 27B does not fit the RTX 4090, so this round measures the same layer on Qwen3.5-0.8B (bf16, 18 gated
+DeltaNet + 6 attention layers, 16 key / 16 value heads of 128) and leaves the 27B / vLLM re-measurement to #1146 (fedora-blackwell).
+
+**Where the time goes, and why.** Per 2,048-row step, all of these launches already run at memory bandwidth on f32 activations:
+* `fused[Add]+RmsNorm` (residual add + pre-norm, 2 per layer): reads the f32 residual and the sublayer's f32 output, writes the f32
+  residual and the GEMMs' copy. That is ~3.25 f32 planes per launch (27B: ~136 MB, ~66 µs on the RTX PRO 6000), against vLLM's bf16 residual
+  stream at about half. It is not a missing fusion. #1149 covers folding the add into the producing GEMM's store.
+* `RmsNorm+fused[Silu,Mul]` (the gated output norm): already one launch, but over 128-value rows on 256-thread workgroups (half the threads
+  idle). It wrote f32 rows that the output projection then converted again (`x→ranged f16` here; `x→fp8` `quantize_fp8` on the FP8 27B).
+  Its readers take [T, heads · 128] through a reshape, so the norm-written copies never matched them.
+* `conv1d_tokens` + `delta_chunk_qk`: the conv wrote f32 q / k / v, then `delta_chunk_qk` read q / k again in f32 and wrote the
+  normalized f16 planes (two parts for f32 activations).
+* The gates (`batch[fused[Sigmoid] fused[Add,Softplus,Mul]]`, 3 µs) are already one batched launch. The attention layers' output gate
+  `fused[Sigmoid,Mul]` (20 µs) is #1148.
+
+**Changes** (structural rules, no model names):
+1. `PlanConvQkPlanes`: a `GatedDeltaRule` whose q and k are slices / reshapes of one `CausalConv1d` output (before the absorbed L2 norms
+   and head repeats) has its token-parallel conv write the chunked form's q / k planes (`QK_PLANES` in recurrent.slang: DK-wide
+   workgroups, one head each, the L2 norm reduced over the workgroup, the planes' 64 zero rows past the batch). `delta_chunk_qk` runs only
+   for steps the conv did not cover. Where only the rule reads q / k, the conv leaves out their f32 rows for runs of at least the chunked
+   form's minimum (`QK_F32_ROWS`; the token-by-token kernel still gets them for shorter runs). `delta_chunk_qk` now sums squares in the
+   conv's order, so the planes are bit-identical whichever kernel writes them, and the rollback compiles (which keep `delta_chunk_qk`) stay
+   bit-identical with the plain ones. `SHARPLIGHT_CONV_QK_PLANES=0` turns it off.
+2. Grouped norm copies: a row norm whose fp8-GEMM readers take `group` of its rows as one row through a reshape writes their E4M3 rows
+   (norm row r = part r % group of reader row r / group; codes, scales and the dense scale copy placed as `quantize_fp8` places them) and
+   skips its f32 rows from the prefill copy rows on. `GroupedNormCopyTests` checks it bit for bit against the separate quantization.
+   `SHARPLIGHT_NORM_GROUPED_COPY=0` turns it off. f16 / bf16 weights need a row-ranged copy, because the gated product is unbounded (#1147).
+3. `RowNormThreadsFor`: prefill row norms halve their 256 threads, down to 64, while each thread keeps two values (128-value rows: 64).
+
+**Kernel times** (`BatchBench ~/models/hf/Qwen3.5-0.8B --provider cuda --slots 64 --ctx 512 --batch 2048 --mixed 0+256x8 --profile 0`,
+per-launch minimum of 10 profiled steps; before = the same build with `SHARPLIGHT_CONV_QK_PLANES=0 SHARPLIGHT_NORM_THREADS=256`, two runs each):
+
+| launch (per GDN layer) | before µs | after µs |
+|---|---:|---:|
+| `conv1d_tokens` | 84.9 | 95.2-96.3 |
+| `delta_chunk_qk` | 59.4 | — |
+| `RmsNorm+fused[Silu,Mul]` (128 → 256 / 64 threads) | 50.0-50.1 | 34.8-35.8 |
+| `fused[Add]+RmsNorm` (unchanged) | 15.4 | 14.3-15.4 |
+| **step GPU min / median, ms** | 24.16-24.17 / 24.38-24.59 | 23.02-23.09 / 23.17-23.40 |
+
+Per layer that is about −64 µs (−4.6 % of the step). Re-measured after merging #1116 (its `delta_chunk_rows` state pass reads the same
+planes): step GPU min / median 23.70 / 23.84 → 22.52 / 22.64 ms (−5.0 %), `conv1d_tokens` 84.9 → 96.9, `delta_chunk_qk` 59.6 → —, gated norm 50.0 → 33.8 µs. On the 27B (48 GDN layers, 3x the value width) the same changes should remove `delta_chunk_qk`
+(1.3 ms), the out projection's `quantize_fp8` and the gated norm's f32 stores (each about a third of the norm's 6.1 ms). #1146 measures it.
+
+**Tests.** `ConvQkPlanesTests` (single / multi-sequence against the CPU, grouped heads, DK 32-128, batches of both forms; lowering: no
+`delta_chunk_qk` launch at chunked sizes), `GroupedNormCopyTests` and the existing `ChunkedDeltaRuleTests` / `RecurrentFormInvarianceTests`
+(CUDA and Vulkan).
+
+
+## 342. MallocSpaceEfficient for Sharplight's own processes (#902, follow-up of #809): a served model that compiled its Metal kernels sits 400-500 MiB lower, loaded (Qwen3-0.6B Q8_0 2243-2353 → 1815-1818 MiB) and unloaded (614-725 → 182-186 MiB); load, prefill and decode times unchanged, Studio's UI suite 3.5-7.7 % slower (Apple M6, Metal) (2026-12-03)
 
 Mac mini (Apple M6, 16 GB, macOS 27.2), main 64717a98c. `phys_footprint` (`proc_pid_rusage(..., RUSAGE_INFO_V2)`) of
 `sharplight serve <gguf> --provider metal --slots 2 --lazy --idle-timeout 10`, measured from outside. Sequence: one chat request (16 tokens,

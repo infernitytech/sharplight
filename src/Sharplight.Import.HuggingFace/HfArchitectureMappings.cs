@@ -63,6 +63,7 @@ internal static class HfArchitectureMappings
         Register(table, new TimmResNetHfMapping());
         Register(table, new ResNetHfMapping());
         Register(table, new ConvNextHfMapping());
+        Register(table, new DinatHfMapping());
         Register(table, new MbConvHfMapping());
         Register(table, new DetrHfMapping());
         Register(table, new RtDetrHfMapping());

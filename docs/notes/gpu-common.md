@@ -49,8 +49,21 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   word + `movmatrix`; #164, §204; faster for every form and plan on Blackwell too, §240). Keep such choices compile-time: a run-time alignment branch per fragment made the kernel slower. Time it
   with `BenchTests.ChunkedDeltaRule` (both providers).
   The gated delta rule's prep runs `PREP_HPW` value heads of one key head per workgroup (#1108, benchmarks §336: K Kᵀ / Q Kᵀ once, the
-  solves side by side, Tb written from the solve's registers; `DeltaChunkPrepHeads`, `SHARPLIGHT_DELTA_CHUNK_PREP_HEADS=1` off). The
-  state pass is ~3/4 of the rule's time and its column-block plans are at their best already: the next step is a new design (#1116).
+  solves side by side, Tb written from the solve's registers; `DeltaChunkPrepHeads`, `SHARPLIGHT_DELTA_CHUNK_PREP_HEADS=1` off).
+  CUDA's state pass of the gated delta rule runs in the row form where the batch has enough head-runs (`delta_chunk_rows.cu`, #1116,
+  benchmarks §340; `DeltaChunkRowsWarps`): 16 state rows per warp in registers as the MMA A operand, K / Q / Tb / P staged once per block of
+  4 or 8 warps, the next chunk's V prefetched into L2, the two-part cross products summed per 16 x 16 block in f16 (`DCR_COR16`).
+  `SHARPLIGHT_DELTA_CHUNK_ROWS=0` keeps `delta_chunk_state`, `=2|4|8` forces the row form. Changes to the chunk algebra or the plane layout of
+  `chunked.slang` (qk_off / tp_off, the lo scale, the lower-triangular Tb / P) must be mirrored there; its tests are the 64-value-head cases
+  of `ChunkedDeltaRuleTests` (fewer heads stay on `delta_chunk_state` by default). Keep its fragment addresses at a lane base plus a
+  compile-time offset (`DcrAddr`): per-fragment XOR-swizzled addresses stayed live and made it spill. Check registers / spills with
+  `nvcc -arch=sm_89 -cubin -Xptxas -v` on the file with the lowering's macros prepended.
+  A gated DeltaNet's token-parallel conv writes the rule's q / k planes itself (#1117, benchmarks §341; `PlanConvQkPlanes` finds a
+  `GatedDeltaRule` whose q / k are slices / reshapes of a `CausalConv1d` output, `QK_PLANES` in recurrent.slang: DK-wide workgroups, one head
+  each, L2 norm and plane split as `delta_chunk_qk`), and leaves out the f32 q / k rows of runs the chunked form serves when nothing else
+  reads them (`QK_F32_ROWS`); `delta_chunk_qk` then runs only where the conv did not (rollback compiles, `SHARPLIGHT_CONV_QK_PLANES=0`).
+  Both sum a head's squares per 32-value slice over the subgroup, then the slices in order: keep the two kernels' orders equal, the
+  recurrent forms must stay bit-identical (`RecurrentFormInvarianceTests`).
   `delta_chunk_state` skips the Tb / P tiles above the diagonal, so prep kernels must keep both lower triangular in 16-row tiles; the SSD
   prep shares C Bᵀ across `SSD_HPW` heads (per-batch variants; at least 3/5 of the compute units in workgroups, #556 §308). State plan (#422, §229): 16 columns
   × 8 subgroups while heads × blocks × runs ≤ `ComputeUnits`, else 32 × 8 (`DeltaChunkFitColumns`, per-batch variants); beyond that 32 × 4, and on
@@ -71,7 +84,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   Metal (and MoltenVK) have no `matrix_f16` (only `matrix_f16_8x8`), so `ChunkedDeltaPlan` is null there and every SSD run, ChunkedSsdTests'
   included, takes the token-by-token `ssm_scan`. That kernel applies the decay as `fma(S, ssm_expm1(dt' A), S)` (#783): with small dt' the decay is
   within ~1e-5 of 1, where the Apple GPUs' `exp` is off by a consistent ulp, which the state summed to 24x the CPU's float64 distance. Check scan
-  precision against float64 (`ChunkedSsdTests.SequentialScanMatchesFloat64Reference`), not against the oracle alone.
+  precision against float64 (`ChunkedSsdTests.SequentialScanMatchesFloat64Reference`, `SegmentedScanMatchesFloat64Reference`), not against the
+  oracle alone. The CPU oracle (`SelectiveScanOp`) uses the same expm1 form (#1157): its libm-free Cephes exp (#1019) is about an ulp off near 1
+  too and put the oracle 5x further from float64 than the CUDA segmented pass. Few-row matmul oracles likewise: the CPU's f32 GEMM (from 8 rows)
+  is ~10x further from a float64 product than the CUDA int-dot matvec, so bound few-row comparisons by the outputs' RMS, not by atol alone.
 
 - Split-K variants (#479): a loop that probes row counts for (tile height, split) pairs must visit every tile count of every height, or a row
   count below the compiled maximum has a reduction but no partial GEMM and sums stale scratch. The splits depend on the compute units, so

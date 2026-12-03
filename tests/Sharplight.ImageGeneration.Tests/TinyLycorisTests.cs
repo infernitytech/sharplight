@@ -1,6 +1,5 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using Sharplight.Imaging;
 using Sharplight.Vision;
 
 namespace Sharplight.ImageGeneration.Tests;
@@ -85,8 +84,8 @@ public sealed class TinyLycorisTests
             GuidanceScale = index.GetProperty("guidance").GetSingle(),
             InitialNoise = Tensor("noise"),
         }, TestContext.Current.CancellationToken);
-        var expected = PlanarImage.FromPlanar(Tensor("image_" + variant.Split('-')[0]), size, size, 0f, 1f);
-        var unadapted = PlanarImage.FromPlanar(Tensor("image_base"), size, size, 0f, 1f);
+        var expected = RgbImage.FromPlanar(Tensor("image_" + variant.Split('-')[0]), size, size, 0f, 1f);
+        var unadapted = RgbImage.FromPlanar(Tensor("image_base"), size, size, 0f, 1f);
         double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
         double fromBase = Env.Psnr(result.Images[0].Rgb.AsArray(), unadapted.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"{variant} on {device}: {psnr:F1} dB from PEFT's merge, {fromBase:F1} dB from the image without it");

@@ -1138,6 +1138,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static int DeltaChunkPrepHeads { get; } = int.Parse(Read("SHARPLIGHT_DELTA_CHUNK_PREP_HEADS") ?? "0", CultureInfo.InvariantCulture);
 
+    /// <summary>
+    /// The CUDA row form of the chunked gated delta rule's state pass (<c>delta_chunk_rows.cu</c>, #1116; <c>SHARPLIGHT_DELTA_CHUNK_ROWS</c>):
+    /// unset = chosen by the lowering, 0 = off (<c>delta_chunk_state</c> only), 2 / 4 / 8 = always, with that many warps per block.
+    /// </summary>
+    public static int? DeltaChunkRows { get; } = FeatureToggles.ReadInt("SHARPLIGHT_DELTA_CHUNK_ROWS");
+
     /// <summary>Threads per workgroup (128 or 256) of the sequential pass of the chunked delta rule (0 = by column block).</summary>
     public static int DeltaChunkThreads { get; } = int.Parse(Read("SHARPLIGHT_DELTA_CHUNK_THREADS") ?? "0", CultureInfo.CurrentCulture);
 
@@ -1167,6 +1173,18 @@ internal static class DiagnosticSwitches
 
     /// <summary>Whether prefill batches run the causal conv1d token-parallel (<c>SHARPLIGHT_CONV1D_PARALLEL=0</c> disables).</summary>
     public static bool Conv1dParallel { get; } = IsNotZero("SHARPLIGHT_CONV1D_PARALLEL");
+
+    /// <summary>
+    /// Whether the token-parallel conv1d feeding a chunked gated delta rule writes that rule's L2-normalized q / k operand planes
+    /// itself, instead of <c>delta_chunk_qk</c> re-reading its f32 output (#1117; <c>SHARPLIGHT_CONV_QK_PLANES=0</c> disables).
+    /// </summary>
+    public static bool ConvQkPlanes { get; } = IsNotZero("SHARPLIGHT_CONV_QK_PLANES");
+
+    /// <summary>
+    /// Whether a row norm writes the E4M3 rows of fp8 GEMMs that read several of its rows as one row of theirs through a reshape (#1117:
+    /// the per-head gated RmsNorm of a gated DeltaNet layer before its output projection; <c>SHARPLIGHT_NORM_GROUPED_COPY=0</c> disables).
+    /// </summary>
+    public static bool NormGroupedCopy { get; } = IsNotZero("SHARPLIGHT_NORM_GROUPED_COPY");
 
     /// <summary>
     /// Fewest output rows from which a dense Conv1d runs as an im2col copy and the GEMMs (#939; <c>SHARPLIGHT_CONV1D_GEMM_MIN_ROWS</c>,

@@ -169,7 +169,7 @@ public sealed class RetrievalKindsApiTests : IAsyncLifetime
 
     /// <summary>A PNG (base64) whose pixels are (<paramref name="red"/>, 7, 0).</summary>
     private static string Png(int width, int height, byte red)
-        => Convert.ToBase64String(PngCodec.Encode(new ImageInput(width, height, Enumerable.Repeat<byte[]>([red, 7, 0], width * height).SelectMany(pixel => pixel).ToArray())));
+        => Convert.ToBase64String(PngCodec.Encode(new RgbImage(width, height, Enumerable.Repeat<byte[]>([red, 7, 0], width * height).SelectMany(pixel => pixel).ToArray())));
 
     [Theory]
     [InlineData("/v1/embeddings", "fake-colpali", "embedding")]

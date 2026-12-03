@@ -873,9 +873,10 @@ public sealed class LlmModel : IDisposable
         }
 
         // The activation arena is one buffer: on devices with a small largest buffer (phones, SHARPLIGHT_LIMIT_MAX_ALLOCATION; #766) it
-        // bounds the rows per pass as well.
+        // bounds the rows per pass as well (the arena alone: the logits, the granule and the resident share are other allocations; #1153).
         long largest = devices.Min(slot => slot.Device.LargestWeightBuffer);
-        while (rows > floor && SessionFootprint(rows, context) is var footprint && (footprint.Total > capacity || footprint.ActivationBytes > largest))
+        while (rows > floor && (SessionFootprint(rows, context).Total > capacity
+                                || (largest != long.MaxValue && PlacementPlanner.EstimateArena(Definition.Graph(WellKnown.DecodeGraph), SessionCompileOptions(rows, context)) > largest)))
         {
             rows = Math.Max(floor, rows / 2);
         }
@@ -908,18 +909,28 @@ public sealed class LlmModel : IDisposable
         }
     }
 
-    /// <summary>Estimated footprint of a single-sequence session compiled for <paramref name="rows"/> rows per pass.</summary>
+    /// <summary>
+    /// Estimated footprint of a single-sequence session compiled for <paramref name="rows"/> rows per pass, with the logits rows of the
+    /// configured slots' decode steps (<see cref="SessionCompileOptions"/>).
+    /// </summary>
     private ModelFootprint SessionFootprint(int rows, int contextLength)
     {
         var graph = Definition.Graph(WellKnown.DecodeGraph);
         var layout = SessionLayout(graph, contextLength, rows);
-        return PlacementPlanner.Estimate(graph, new CompileOptions
-        {
-            MaxTokens = rows,
-            ContextLength = contextLength,
-            SymbolBounds = new Dictionary<string, long> { ["R"] = rows },
-        }, 1, layout?.CacheRows ?? 0, layout?.WindowRows ?? 0);
+        return PlacementPlanner.Estimate(graph, SessionCompileOptions(rows, contextLength), 1, layout?.CacheRows ?? 0, layout?.WindowRows ?? 0);
     }
+
+    /// <summary>
+    /// Compile options of <see cref="SessionFootprint(int, int)"/>: passes of <paramref name="rows"/> rows that read the logits of one row per slot,
+    /// as sessions (R = 1) and batch decoders (R = slots, more only when speculating) bind them. Logits for every row of a pass (R = rows) counted
+    /// 2 GiB of f32 logits for Gemma 3's 262K vocabulary at 2048 rows that no decoder allocates (#1153).
+    /// </summary>
+    private CompileOptions SessionCompileOptions(int rows, int contextLength) => new()
+    {
+        MaxTokens = rows,
+        ContextLength = contextLength,
+        SymbolBounds = new Dictionary<string, long> { ["R"] = Math.Clamp(_options.Slots, 1, rows) },
+    };
 
     /// <summary>
     /// Whether decoders get a device sampling head: enabled by the options and the environment, and the logits are computed on an
@@ -1123,7 +1134,7 @@ public sealed class LlmModel : IDisposable
     /// <summary>
     /// The footprint of a session compiled as <see cref="CreateSession(SessionKvLayout?, string, long?, int?, bool)"/> compiles it: passes of up to
     /// <paramref name="batchTokens"/> rows, one logits row (InferenceSession binds R = 1; at a batch's rows the logits of a 262K vocabulary
-    /// alone are 512 MiB, four times that in the activation bound), the encoder rows of an encoder-decoder model up to a context, and the
+    /// alone are 512 MiB), the encoder rows of an encoder-decoder model up to a context, and the
     /// one-slot paged caches of <paramref name="layout"/> when it is set.
     /// </summary>
     private static ModelFootprint SessionFootprint(ComputeGraph graph, int contextLength, int batchTokens, SessionKvLayout? layout)
@@ -1191,7 +1202,7 @@ public sealed class LlmModel : IDisposable
     public bool SupportsImages => Definition.Graphs.ContainsKey(WellKnown.VisionEncodeGraph);
 
     /// <summary>
-    /// Compiles the vision encoder onto the configured devices. The returned encoder turns <see cref="ImageInput"/>s into
+    /// Compiles the vision encoder onto the configured devices. The returned encoder turns <see cref="RgbImage"/>s into
     /// embeddings; pass it to a <see cref="Generator"/> (with a session created on <see cref="WellKnown.DecodeMultimodalGraph"/>).
     /// </summary>
     public VisionEncoder CreateVisionEncoder()

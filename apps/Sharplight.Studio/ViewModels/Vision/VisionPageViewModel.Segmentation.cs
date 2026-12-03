@@ -10,7 +10,7 @@ internal sealed partial class VisionPageViewModel
     private readonly List<SegmentationPoint> _points = [];
     private BoundingBox? _box;
     private SegmentationImage? _segmentImage;
-    private ImageInput? _segmentSource;
+    private RgbImage? _segmentSource;
     private string _segmentModel = "";
 
     /// <summary>The prompt's points, in pixels of the image.</summary>
@@ -88,7 +88,7 @@ internal sealed partial class VisionPageViewModel
     }
 
     /// <summary>The prompt of a run: the points and box the user placed, or one point in the middle of the image.</summary>
-    private SegmentationPrompt BuildPrompt(ImageInput image)
+    private SegmentationPrompt BuildPrompt(RgbImage image)
     {
         if (_points.Count == 0 && _box is null)
         {
@@ -119,7 +119,7 @@ internal sealed partial class VisionPageViewModel
     }
 
     /// <summary>Encodes the image (once per image and model) and segments the prompt.</summary>
-    private async Task<ImageSegmentationResult> SegmentAsync(IPromptableSegmenter segmenter, string modelId, ImageInput image, SegmentationPrompt prompt, ImageSegmentationOptions options,
+    private async Task<ImageSegmentationResult> SegmentAsync(IPromptableSegmenter segmenter, string modelId, RgbImage image, SegmentationPrompt prompt, ImageSegmentationOptions options,
         RunContext context, CancellationToken token)
     {
         bool cached = _segmentImage is not null && ReferenceEquals(_segmentSource, image) && _segmentModel == modelId;

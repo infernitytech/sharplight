@@ -77,7 +77,7 @@ public class TaskClientAdapterTests
     {
         var generator = new FakeImageGenerator();
         using var adapter = new SharplightImageGenerator(generator);
-        var original = new ImageInput(2, 2, Enumerable.Range(0, 12).Select(i => (byte)(i * 20)).ToArray());
+        var original = new RgbImage(2, 2, Enumerable.Range(0, 12).Select(i => (byte)(i * 20)).ToArray());
         var request = new MeaiImageGenerationRequest("a red fox", [new DataContent(PngCodec.Encode(original), "image/png")]);
         var options = new MeaiImageGenerationOptions
         {

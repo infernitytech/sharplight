@@ -758,7 +758,7 @@ the same way.
 macOS's allocator keeps the memory a process freed in its footprint until the system runs short of memory, and only the environment at
 process start changes that ([c-api.md](c-api.md), "Native heap (macOS, #809)"). A model load that compiles Metal kernels frees 400-500 MiB
 of Slang and compiler memory, so without it the footprint stays that much higher while the model is loaded and after it is unloaded.
-Sharplight's own long-lived processes therefore start with `MallocSpaceEfficient=1` (#902, benchmarks §340):
+Sharplight's own long-lived processes therefore start with `MallocSpaceEfficient=1` (#902, benchmarks §342):
 
 - **Sharplight Studio.app**: `LSEnvironment` in `Info.plist` sets it when LaunchServices starts the app (Finder, Dock, `open`); `build-app.sh`
   takes it from packaging/macos/Info.plist, and `pack-studio.sh` copies it from there into the Info.plist `vpk bundle` writes. Run directly
