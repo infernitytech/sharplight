@@ -7,7 +7,7 @@ namespace Sharplight.Native;
 internal static unsafe class NativeTranscriptionWriter
 {
     /// <summary>The result of <paramref name="transcription"/>; <paramref name="wait"/> is the time spent waiting for the model, <paramref name="total"/> the call's.</summary>
-    public static NativeTranscriptionResult* Write(Transcription transcription, TimeSpan wait, TimeSpan total)
+    public static NativeTranscriptionResult* Write(SpeechRecognitionResult transcription, TimeSpan wait, TimeSpan total)
     {
         var segments = transcription.Segments;
         int size = sizeof(NativeTranscriptionResult) + segments.Count * sizeof(NativeTranscriptionSegment)

@@ -92,17 +92,22 @@ public sealed class ModelLoader
     /// <param name="log">Log receiver, or <see langword="null"/>.</param>
     /// <param name="cancellationToken">Cancels between the stages.</param>
     /// <param name="transformSources">Rewrites the opened sources before the build (e.g. a lazy weight conversion), or <see langword="null"/>.</param>
+    /// <param name="fragmentationCheck">Whether the files are checked for fragmentation in the background (<see cref="Tasks.TaskLoadOptions.FragmentationCheck"/>).</param>
     /// <returns>The built definition and the primary source it was built from.</returns>
     internal (ModelDefinition Definition, ModelSource Source) Load(string path, IEnumerable<KeyValuePair<string, string>> auxiliary,
         AdapterOptions adapter, IProgress<LoadProgress>? progress, Action<string>? log, CancellationToken cancellationToken,
-        Func<ModelSourceSet, ModelSourceSet>? transformSources = null)
+        Func<ModelSourceSet, ModelSourceSet>? transformSources = null, bool fragmentationCheck = true)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         cancellationToken.ThrowIfCancellationRequested();
         var reading = new LoadProgressCounter(progress, LoadStage.Reading, 1, path);
         var sources = Open(path, auxiliary);
         reading.Complete();
-        ModelFileFragmentation.StartCheck(path, auxiliary, log);
+        if (fragmentationCheck)
+        {
+            ModelFileFragmentation.StartCheck(path, auxiliary, log);
+        }
+
         return Load(sources, adapter, progress, log, cancellationToken, transformSources);
     }
 

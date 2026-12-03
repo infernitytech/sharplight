@@ -2,7 +2,7 @@ namespace Sharplight.Audio.Tests;
 
 public sealed class DecoderTests
 {
-    private readonly NativeAudioDecoder _decoder = new();
+    private readonly NativeAudioFileDecoder _decoder = new();
 
     public static TheoryData<string, string, int, double> Fixtures => new()
     {

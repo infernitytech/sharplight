@@ -31,7 +31,7 @@ public class MatMulInputStatisticsTests
         {
             Devices = [new DeviceSlot { Device = device }],
             Compile = new CompileOptions { MaxTokens = 64, ContextLength = 64 },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
 
         var expected = new Dictionary<string, (float[] Sq, float[] Sum, long[] Counts)>

@@ -71,7 +71,7 @@ public class VoiceProfileTests
         const string ReferenceText = "A man said to the universe, sir I exist.";
         var sampling = new SamplingOptions { Seed = 7 };
         const string Text = "The weather today is sunny.";
-        var viaRecording = new SpeechSynthesisOptions { ReferenceAudio = recording, ReferenceText = ReferenceText, Sampling = sampling };
+        var viaRecording = new SpeechSynthesisOptions { Voice = SpeechVoice.FromRecording(recording, ReferenceText), Sampling = sampling };
 
         var voice = await cloner.CreateVoiceAsync("test", recording, ReferenceText, TestContext.Current.CancellationToken);
         string folder = Path.Combine(Path.GetTempPath(), "sl-voices-" + Guid.NewGuid().ToString("N"));
@@ -82,7 +82,7 @@ public class VoiceProfileTests
             var reloaded = library.Load("test");
             Assert.Equal(cloner.VoiceArchitecture, reloaded.Architecture);
             var expected = (await synthesizer.SynthesizeAsync(Text, viaRecording, TestContext.Current.CancellationToken)).Audio.Samples.ToArray();
-            var actual = (await synthesizer.SynthesizeAsync(Text, new SpeechSynthesisOptions { VoiceProfile = reloaded, Sampling = sampling }, TestContext.Current.CancellationToken))
+            var actual = (await synthesizer.SynthesizeAsync(Text, new SpeechSynthesisOptions { Voice = reloaded, Sampling = sampling }, TestContext.Current.CancellationToken))
                 .Audio.Samples.ToArray();
             double bytes = reloaded.Tensors.Sum(t => (double)t.Value.Data.Length);
             ParityReport.Write($"Saved voice {model} {(gpu ? "vulkan" : "cpu")}: {bytes / 1024:F0} KiB of conditioning, {expected.Length} samples via the recording and {actual.Length} via the saved voice, "
@@ -91,7 +91,7 @@ public class VoiceProfileTests
             Assert.True(expected.AsSpan().SequenceEqual(actual), "the saved voice's audio differs from the recording's");
                         Assert.Throws<ArgumentException>(() => synthesizer.SynthesizeAsync(Text, new SpeechSynthesisOptions
             {
-                VoiceProfile = new VoiceProfile { Name = "other", Architecture = "nothing", Tensors = voice.Tensors },
+                Voice = new VoiceProfile { Name = "other", Architecture = "nothing", Tensors = voice.Tensors },
             }).GetAwaiter().GetResult());
         }
         finally

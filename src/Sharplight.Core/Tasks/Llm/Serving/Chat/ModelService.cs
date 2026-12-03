@@ -232,7 +232,7 @@ public sealed class ModelService
             }
         }
 
-        var track = SupportsAudioInVideo && frames.Audio is { FrameCount: > 0 } audio ? audio.ToModelInput(_audio!.SampleRate) : null;
+        var track = SupportsAudioInVideo && frames.Audio is { FrameCount: > 0 } audio ? audio.ConvertTo(_audio!.SampleRate, 1) : null;
         return ReferenceEquals(track, frames.Audio) ? frames : new Vision.VideoInput(frames.Frames, frames.FramesPerSecond) { Audio = track };
     }
 

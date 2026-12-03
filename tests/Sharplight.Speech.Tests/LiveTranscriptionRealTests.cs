@@ -35,7 +35,7 @@ public sealed class LiveTranscriptionRealTests
         using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device("cpu")! }] },
             TestContext.Current.CancellationToken);
         using var recognizer = (ISpeechRecognizer)new EncoderDecoderSpeechRecognizerFactory().Create(model);
-        var clip = WavFile.Read(SpeechEnvironment.Jfk).ToModelInput(recognizer.SampleRate).Samples.ToArray();
+        var clip = WavFile.Read(SpeechEnvironment.Jfk).ConvertTo(recognizer.SampleRate, 1).Samples.ToArray();
         var whole = await recognizer.TranscribeAsync(new AudioBuffer(clip, recognizer.SampleRate), cancellationToken: TestContext.Current.CancellationToken);
         var samples = new List<float>();
         for (int c = 0; c < copies; c++)

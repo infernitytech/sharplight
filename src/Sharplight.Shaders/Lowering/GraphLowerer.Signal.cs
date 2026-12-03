@@ -49,7 +49,7 @@ public sealed partial class GraphLowerer
         string body = $$"""
               uint row = idx / {{outBins}}u, k = idx % {{outBins}}u;
               uint xb = row * {{inLength * inComponents}}u;
-              float sr = 0.0, si = 0.0, cr = 0.0, ci = 0.0;
+              precise float sr = 0.0, si = 0.0, cr = 0.0, ci = 0.0;
               for (uint m = 0u; m < {{length}}u; m++) {
             {{term}}
                 // Twiddle e^(±2πi·r/L) from the quadrant q = round(4r / L) and φ = π·(4r − qL) / (2L), |φ| ≤ π/4: the integer part is exact
@@ -57,15 +57,20 @@ public sealed partial class GraphLowerer
                 uint r4 = ((k * m) % {{length}}u) * 4u;
                 uint q = (r4 + {{length / 2}}u) / {{length}}u;
                 float phi = float(int(r4) - int(q * {{length}}u)) * {{F((float)(Math.PI / (2.0 * length)))}};
-                float cp = cos(phi), sp = sin(phi);
+                // sin / cos of |φ| ≤ π/4 as Taylor polynomials (truncation < 2e-9, ~1 ulp in f32): the backends' builtins are not precise
+                // everywhere (#817: NVIDIA's Vulkan driver maps them to the hardware approximation, Whisper's 3 s log-mel missed its bound).
+                float p2 = phi * phi;
+                float sp = phi * (1.0 + p2 * (-1.6666667e-1 + p2 * (8.3333333e-3 + p2 * (-1.9841270e-4 + p2 * 2.7557319e-6))));
+                float cp = 1.0 + p2 * (-0.5 + p2 * (4.1666668e-2 + p2 * (-1.3888889e-3 + p2 * (2.4801587e-5 + p2 * -2.7557319e-7))));
                 float c = cp, s = sp;
                 if ((q & 3u) == 1u) { c = -sp; s = cp; }
                 else if ((q & 3u) == 2u) { c = -cp; s = -sp; }
                 else if ((q & 3u) == 3u) { c = sp; s = -cp; }
                 {{(inverse ? "" : "s = -s;")}}
-                // Compensated (Kahan) sums: quiet bins are a small remainder of large cancelling terms.
-                float tr = re * c - im * s - cr, ti = re * s + im * c - ci;
-                float nr = sr + tr, ni = si + ti;
+                // Compensated (Kahan) sums: quiet bins are a small remainder of large cancelling terms. `precise`: a reassociating
+                // compiler folds (nr − sr) − tr to 0 (#817: NVIDIA's Vulkan driver did, Whisper's 47 s log-mel missed its bound).
+                precise float tr = re * c - im * s - cr, ti = re * s + im * c - ci;
+                precise float nr = sr + tr, ni = si + ti;
                 cr = (nr - sr) - tr; ci = (ni - si) - ti;
                 sr = nr; si = ni;
               }

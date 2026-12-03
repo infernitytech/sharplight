@@ -76,8 +76,8 @@ public sealed class DiskExpertRelayoutTests
         Devices = [new DeviceSlot { Device = gpu, MemoryLimit = denseBytes + (8L << 20) + LayerExperts }],
         Fallback = new DeviceSlot { Device = cpu },
         Compile = new CompileOptions { MaxTokens = 64, ContextLength = 64, DiskExperts = store },
-        ReservePerDevice = 0,
-        ReservePerSegment = 0,
+        DeviceReserveBytes = 0,
+        SegmentReserveBytes = 0,
         StreamExpertsMinRows = MinRows,
     };
 

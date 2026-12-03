@@ -17,5 +17,7 @@ internal sealed record MatrixPrecisionChoice(MatrixPrecision Value, string Name,
             "One f16 tensor-core product per multiply-add (TF32-class accuracy, about 1e-4 to 1e-3 relative): faster image, audio and ONNX models on GPUs."),
         new(MatrixPrecision.Full, "Full",
             "Strict, and products on f16 / bf16 weights keep f32-accurate activations too: slower, for checking a model against a float32 reference."),
+        new(MatrixPrecision.Reduced, "Reduced (opt-in)",
+            "Faster kernels at f16 precision where Strict keeps near-f32 accuracy (e.g. delta-rule products and state of Qwen3.5-style models). Answers may differ slightly."),
     ];
 }

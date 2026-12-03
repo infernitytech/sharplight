@@ -35,7 +35,7 @@ public sealed class ChatAudioTests
         }
 
         using var stream = new MemoryStream();
-        WavFile.Write(stream, new AudioBuffer(samples, 16000));
+        TestWav.Write(stream, new AudioBuffer(samples, 16000));
         return stream.ToArray();
     }
 

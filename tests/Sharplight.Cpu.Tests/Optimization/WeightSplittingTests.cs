@@ -175,7 +175,7 @@ public class WeightSplittingTests
         {
             Devices = [new DeviceSlot { Device = device }],
             Compile = new CompileOptions { MaxTokens = 8, ContextLength = 8, DisabledFeatures = new HashSet<string> { DeviceFeatures.IntDot } },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         };
 
         Assert.Equal(limit, CompiledModel.LargestWeightBuffer(placement));
@@ -346,8 +346,8 @@ public class WeightSplittingTests
             Devices = [new DeviceSlot { Device = device, MemoryLimit = dense + 12 * 1024 }],
             Fallback = new DeviceSlot { Device = fallback },
             Compile = new CompileOptions { MaxTokens = 4, ContextLength = 4, DisabledFeatures = new HashSet<string> { DeviceFeatures.IntDot } },
-            ReservePerDevice = 0,
-            ReservePerSegment = 0,
+            DeviceReserveBytes = 0,
+            SegmentReserveBytes = 0,
             SplitExperts = true,
         };
 

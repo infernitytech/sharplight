@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Sharplight.Audio;
 using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
@@ -27,7 +26,7 @@ public sealed class StudioEndToEndRealTests
         "space.txt|The Voyager probes left the solar system. Jupiter is the largest planet and has a great red spot, a storm larger than Earth.",
     ];
 
-    private static float[] Jfk() => WavFile.Read(RealStudioSession.Require("audio/jfk.wav")).Samples.ToArray();
+    private static float[] Jfk() => TestWav.Read(RealStudioSession.Require("audio/jfk.wav")).Samples.ToArray();
 
     private static async Task WaitFor(Func<bool> condition, int seconds = 120)
     {
@@ -249,7 +248,7 @@ public sealed class StudioEndToEndRealTests
 
         using var speech = await http.PostAsJsonAsync("/v1/audio/speech", new { model = "kokoro", input = "Hello world. This is Sharplight speaking.", voice = "af_heart" }, ct);
         Assert.True(speech.IsSuccessStatusCode, await speech.Content.ReadAsStringAsync(ct));
-        var spoken = WavFile.Read(new MemoryStream(await speech.Content.ReadAsByteArrayAsync(ct)));
+        var spoken = TestWav.Read(new MemoryStream(await speech.Content.ReadAsByteArrayAsync(ct)));
         Assert.True(spoken.Duration.TotalSeconds > 1.5, $"{spoken.Duration.TotalSeconds:0.0} s");
         Assert.True(IsAudible(spoken.Samples.ToArray()));
 

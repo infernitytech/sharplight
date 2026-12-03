@@ -148,7 +148,7 @@ public sealed class AndroidProfileDeviceTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = x.Length, ContextLength = x.Length },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
             var p = new RunParameters();
             p.Symbols["T"] = x.Length;

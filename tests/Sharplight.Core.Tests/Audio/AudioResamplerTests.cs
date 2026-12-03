@@ -71,7 +71,7 @@ public class AudioResamplerTests
         Assert.All(mono.Samples.ToArray(), s => Assert.Equal(0.3f, s, 5));
         Assert.Same(mono, mono.ToMono());
         Assert.Same(mono, mono.Resample(8000));
-        var input = stereo.ToModelInput(16000);
+        var input = stereo.ConvertTo(16000, 1);
         Assert.Equal((1, 16000, 8), (input.Channels, input.SampleRate, input.FrameCount));
         Assert.Equal(TimeSpan.FromMilliseconds(0.5), input.Duration);
     }

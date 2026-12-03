@@ -16,7 +16,7 @@ namespace Sharplight.OnnxRun;
 /// </summary>
 internal sealed class OnnxRunner
 {
-    private const long ReservePerDeviceBytes = 256L << 20;
+    private const long DeviceReserveBytesBytes = 256L << 20;
 
     private readonly OnnxRunSettings _settings;
     private readonly TextWriter _output;
@@ -121,7 +121,7 @@ internal sealed class OnnxRunner
         {
             Devices = [new DeviceSlot { Device = device }],
             Compile = compileOptions,
-            ReservePerDevice = ReservePerDeviceBytes,
+            DeviceReserveBytes = DeviceReserveBytesBytes,
         });
         _output.WriteLine($"compiled in {stopwatch.ElapsedMilliseconds} ms ({compiled.Plan.Segments.Count} segment(s))");
         foreach (var set in (_artifacts?.Recorded ?? []).Where(s => s.Entries.Count > 0))

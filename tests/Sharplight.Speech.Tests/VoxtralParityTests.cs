@@ -57,7 +57,7 @@ public sealed class VoxtralParityTests
         using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }] });
         using var fixture = SpeechEnvironment.Fixture(Fixture);
         var expected = fixture.RootElement.GetProperty(clip);
-        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(16000).Samples.ToArray();
+        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ConvertTo(16000, 1).Samples.ToArray();
         var features = AudioFeatureExtractors.Create(model).Extract(samples);
         using var recognizer = new AudioLanguageSpeechRecognizer(model);
         var embeddings = recognizer.Encode(features, 0, Math.Min(features.Frames, 3000));

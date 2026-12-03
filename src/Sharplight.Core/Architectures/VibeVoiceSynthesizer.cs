@@ -141,7 +141,7 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
 
             return new AudioBuffer(samples.ToArray(), SampleRate);
         }, cancellationToken).ConfigureAwait(false);
-        return new SpeechSynthesisResult(audio, options?.Voice ?? "");
+        return new SpeechSynthesisResult(audio, options?.Voice?.Name ?? "");
     }
 
     /// <inheritdoc/>
@@ -383,7 +383,7 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
     public float[] EncodeVoice(AudioBuffer recording, VibeVoiceNoise noise, CancellationToken cancellationToken, bool sample = true)
     {
         var tables = _tables.Value;
-        var samples = VibeVoiceLoudness.Normalize(recording.ToModelInput(SampleRate).Samples.ToArray(), _normalizeDbfs);
+        var samples = VibeVoiceLoudness.Normalize(recording.ConvertTo(SampleRate, 1).Samples.ToArray(), _normalizeDbfs);
         int frames = (samples.Length + _hop - 1) / _hop;
         int block = VibeVoiceAdapter.EncodeFrames;
         var encoder = _encoder ??= new TokenizerStream(_model.CompileComponent(VibeVoiceAdapter.AcousticEncoderRole, VibeVoiceAdapter.AcousticEncodeGraph, null, cancellationToken: cancellationToken), VibeVoiceAdapter.AcousticPrefix);
@@ -585,8 +585,8 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
         var speakers = turns.Select(t => t.Speaker).Distinct(StringComparer.Ordinal).ToList();
         for (int i = 0; i < speakers.Count; i++)
         {
-            var profile = options?.SpeakerVoices is { } map && map.TryGetValue(speakers[i], out var chosen) ? chosen : i == 0 ? options?.VoiceProfile : null;
-            if (profile is not null)
+            var voice = options?.SpeakerVoices is { } map && map.TryGetValue(speakers[i], out var chosen) ? chosen : i == 0 ? options?.Voice : null;
+            if (voice?.Profile is { } profile)
             {
                 if (profile.Architecture != VibeVoiceAdapter.Family)
                 {
@@ -595,7 +595,7 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
 
                 voices.Add((speakers[i], profile.Tensors[VoiceKey].ToFloats()));
             }
-            else if (i == 0 && options?.ReferenceAudio is { } recording)
+            else if (voice?.Recording is { } recording)
             {
                 voices.Add((speakers[i], EncodeVoice(recording, noise, cancellationToken)));
             }

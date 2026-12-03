@@ -86,7 +86,7 @@ internal static class ChatAudioOutput
         }
 
         var (synthesizer, lease) = await AudioApi.AcquireSynthesizerAsync(http, models, name, "audio.model");
-        return new Speaker(synthesizer, lease, new SpeechSynthesisOptions { Voice = request.Voice }, request.Format);
+        return new Speaker(synthesizer, lease, new SpeechSynthesisOptions { Voice = request.Voice }, request.Format, ServerAudioFiles.Encoder(http));
     }
 
     /// <summary>Speaks a complete answer: the <c>message.audio</c> object, or <see langword="null"/> when the answer has nothing to speak (tool calls only).</summary>
@@ -103,9 +103,7 @@ internal static class ChatAudioOutput
         string data;
         if (speaker.Format == "wav")
         {
-            using var wav = new MemoryStream();
-            WavFile.Write(wav, mono);
-            data = Convert.ToBase64String(wav.GetBuffer(), 0, (int)wav.Length);
+            data = Convert.ToBase64String(speaker.Encoder.Encode(mono));
         }
         else
         {
@@ -223,7 +221,7 @@ internal static class ChatAudioOutput
     public sealed record Request(string? Model, string? Voice, string Format);
 
     /// <summary>A leased synthesizer with the request's settings.</summary>
-    public sealed record Speaker(ISpeechSynthesizer Synthesizer, IDisposable? Lease, SpeechSynthesisOptions Options, string Format) : IDisposable
+    public sealed record Speaker(ISpeechSynthesizer Synthesizer, IDisposable? Lease, SpeechSynthesisOptions Options, string Format, IAudioFileEncoder Encoder) : IDisposable
     {
         public void Dispose() => Lease?.Dispose();
     }

@@ -182,7 +182,7 @@ public sealed class AndroidProfileTests
     {
         Devices = [new DeviceSlot { Device = device }],
         Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256, CacheFor = artifacts.For },
-        ReservePerDevice = 0,
+        DeviceReserveBytes = 0,
     });
 
     /// <summary>A decoder layer with every weight in <paramref name="type"/>: embedding, norms, rotary q / k, cached attention, SwiGLU, head.</summary>

@@ -1,0 +1,11 @@
+# See sharplight-nightly@.service. Starts at 02:00 local time (a missed run starts after the next boot).
+[Unit]
+Description=Sharplight nightly %i test run
+
+[Timer]
+OnCalendar=*-*-* 02:00:00
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

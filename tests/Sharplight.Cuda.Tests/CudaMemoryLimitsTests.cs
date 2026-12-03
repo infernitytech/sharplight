@@ -38,7 +38,7 @@ public sealed class CudaMemoryLimitsTests
         {
             Devices = [new DeviceSlot { Device = device }],
             Compile = new CompileOptions { MaxTokens = Rows, ContextLength = Rows },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
         var input = Rnd.F(Rows * K, 5, 1f);
         model.SetInput(x, MemoryMarshal.AsBytes(input.AsSpan()));

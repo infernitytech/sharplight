@@ -1,15 +1,17 @@
 using System.CommandLine;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Runtime.Experts;
 using Sharplight.Tensors;
 
 namespace Sharplight.Samples;
 
 /// <summary>
 /// The device and sizing options shared by the LLM samples: <c>--cpu</c>, <c>--device</c>, <c>--ctx</c>, <c>--batch</c>,
-/// <c>--kv-type</c>, <c>--disable-features</c>, <c>--cpu-offload</c>, <c>--experts-on-disk</c>, <c>--expert-cache</c>, <c>--reduced-precision</c>,
+/// <c>--kv-type</c>, <c>--disable-features</c>, <c>--cpu-offload</c>, <c>--experts-on-disk</c>, <c>--expert-cache</c>,
 /// <c>--fp8-block-scaled</c>, <c>--provider</c>, <c>--threads</c>, <c>--matrix-precision</c>, <c>--package-graphs</c>, <c>--expert-read-depth</c>, <c>--expert-predict</c>,
-/// <c>--segment-timing</c>, <c>--toggle</c>.
+/// <c>--expert-reader</c>, <c>--expert-cache-policy</c>, <c>--expert-host-reserve</c>, <c>--split-experts</c>, <c>--load-timing</c>, <c>--weight-warmup</c>,
+/// <c>--fragmentation-check</c>, <c>--segment-timing</c>, <c>--toggle</c>.
 /// </summary>
 public sealed class RuntimeOptionSet
 {
@@ -19,7 +21,10 @@ public sealed class RuntimeOptionSet
     /// <summary>Forward-pass batch size used when <c>--batch</c> is not given: 0, chosen from the model and the free device memory.</summary>
     public const int DefaultBatchTokens = 0;
 
-    /// <summary>KV cache element type used when <c>--kv-type</c> is not given.</summary>
+    /// <summary>
+    /// KV cache element type of models that declare none when <c>--kv-type</c> is not given (f16); without the option the engine follows the
+    /// model: a checkpoint that declares an FP8 KV cache gets <c>f8e4m3_b32</c>, a package keeps the type it was built with.
+    /// </summary>
     public const string DefaultKvCacheType = "f16";
 
     /// <summary><c>--cpu</c>.</summary>
@@ -71,13 +76,6 @@ public sealed class RuntimeOptionSet
     /// <summary><c>--expert-prefill</c>.</summary>
     public Option<string> ExpertPrefill { get; } = CreateExpertPrefill();
 
-    /// <summary><c>--reduced-precision</c>.</summary>
-    public Option<bool> ReducedPrecision { get; } = new("--reduced-precision")
-    {
-        Description = "Opt-in: faster kernels at reduced (f16) precision where the default keeps near-f32 accuracy "
-            + "(e.g. one f16 product in the chunked delta rule of Qwen3.5-style models, and their delta-rule state in bf16).",
-    };
-
     /// <summary><c>--exact-q8</c>.</summary>
     public Option<bool?> ExactQ8 { get; } = new("--exact-q8")
     {
@@ -106,6 +104,40 @@ public sealed class RuntimeOptionSet
     /// <summary><c>--expert-predict</c>.</summary>
     public Option<int?> ExpertPredict { get; } = CreateExpertPredict();
 
+    /// <summary><c>--expert-reader</c>.</summary>
+    public Option<string> ExpertReader { get; } = CreateChoice("--expert-reader", "auto|io_uring|threads",
+        "With --experts-on-disk: how experts are read from the model file: auto (default; io_uring on Linux, threads elsewhere), "
+        + "io_uring or threads. The SHARPLIGHT_EXPERT_READER toggle overrides it.", "auto", "io_uring", "threads");
+
+    /// <summary><c>--expert-cache-policy</c>.</summary>
+    public Option<string> ExpertCachePolicy { get; } = CreateChoice("--expert-cache-policy", "frequency|slru",
+        "With --experts-on-disk: which experts the cache keeps: frequency (default; the most often routed ones) or slru (segmented LRU; follows "
+        + "a changing topic faster). The SHARPLIGHT_EXPERT_CACHE_POLICY toggle overrides it.", "frequency", "slru");
+
+    /// <summary><c>--expert-host-reserve</c>.</summary>
+    public Option<double?> ExpertHostReserve { get; } = CreateHostReserve();
+
+    /// <summary><c>--split-experts</c>.</summary>
+    public Option<string> SplitExperts { get; } = CreateChoice("--split-experts", "on|off",
+        "When the model does not fit, the routed experts of the first layers go to the CPU and attention stays on the devices (on, default) or whole "
+        + "layers move (off). The SHARPLIGHT_SPLIT_EXPERTS toggle overrides it.", "on", "off");
+
+    /// <summary><c>--load-timing</c>.</summary>
+    public Option<bool> LoadTiming { get; } = new("--load-timing")
+    {
+        Description = "Write the load's timing and memory lines (placement retries, device memory after each compilation, weight warm-up and upload times) to the log. The SHARPLIGHT_LOAD_TIMING toggle overrides it.",
+    };
+
+    /// <summary><c>--weight-warmup</c>.</summary>
+    public Option<string> WeightWarmup { get; } = CreateChoice("--weight-warmup", "on|off",
+        "Read the memory-mapped weights a compilation will upload ahead of the upload, on background threads (on, default; loads from a cold page cache "
+        + "or a network volume go up to a few times faster) or not (off). The SHARPLIGHT_WEIGHT_WARMUP toggle overrides it.", "on", "off");
+
+    /// <summary><c>--fragmentation-check</c>.</summary>
+    public Option<string> FragmentationCheck { get; } = CreateChoice("--fragmentation-check", "on|off",
+        "Check the model files for fragmentation on a background thread and warn about files that lie in many small pieces and so load slowly "
+        + "(on, default) or skip the check (off). The SHARPLIGHT_FRAGMENTATION_CHECK toggle overrides it.", "on", "off");
+
     /// <summary><c>--segment-timing</c>.</summary>
     public Option<bool> SegmentTiming { get; } = new("--segment-timing")
     {
@@ -129,7 +161,6 @@ public sealed class RuntimeOptionSet
         command.Options.Add(ExpertsOnDisk);
         command.Options.Add(ExpertCache);
         command.Options.Add(ExpertPrefill);
-        command.Options.Add(ReducedPrecision);
         command.Options.Add(ExactQ8);
         command.Options.Add(BlockScaledFp8);
         command.Options.Add(Threads);
@@ -137,6 +168,13 @@ public sealed class RuntimeOptionSet
         command.Options.Add(PackageGraphs);
         command.Options.Add(ExpertReadDepth);
         command.Options.Add(ExpertPredict);
+        command.Options.Add(ExpertReader);
+        command.Options.Add(ExpertCachePolicy);
+        command.Options.Add(ExpertHostReserve);
+        command.Options.Add(SplitExperts);
+        command.Options.Add(LoadTiming);
+        command.Options.Add(WeightWarmup);
+        command.Options.Add(FragmentationCheck);
         command.Options.Add(SegmentTiming);
         command.Options.Add(Toggles);
     }
@@ -177,10 +215,9 @@ public sealed class RuntimeOptionSet
             parseResult.GetValue(Device),
             parseResult.GetValue(Context),
             parseResult.GetValue(Batch),
-            DataType.Get(parseResult.GetValue(KvType)!),
+            parseResult.GetValue(KvType) is { } kvType ? DataType.Get(kvType) : null,
             DisabledFeatures(parseResult),
             parseResult.GetValue(CpuOffload),
-            parseResult.GetValue(ReducedPrecision),
             parseResult.GetValue(Provider),
             parseResult.GetValue(ExpertsOnDisk),
             parseResult.GetValue(ExpertCache),
@@ -192,7 +229,19 @@ public sealed class RuntimeOptionSet
             parseResult.GetValue(ExpertReadDepth),
             parseResult.GetValue(ExpertPredict),
             parseResult.GetValue(SegmentTiming),
-            parseResult.GetValue(PackageGraphs) is { } graphs ? Enum.Parse<PackageGraphs>(graphs, ignoreCase: true) : null);
+            parseResult.GetValue(PackageGraphs) is { } graphs ? Enum.Parse<PackageGraphs>(graphs, ignoreCase: true) : null,
+            parseResult.GetValue(ExpertReader) switch { "io_uring" => ExpertReaderKind.IoUring, "threads" => ExpertReaderKind.Threads, "auto" => ExpertReaderKind.Auto, _ => null },
+            parseResult.GetValue(ExpertCachePolicy) switch { "frequency" => Runtime.Experts.ExpertCachePolicy.Frequency, "slru" => Runtime.Experts.ExpertCachePolicy.SegmentedLru, _ => null },
+            parseResult.GetValue(ExpertHostReserve) is { } reserve ? (long)(reserve * (1L << 30)) : null,
+            OnOff(parseResult.GetValue(SplitExperts)),
+            parseResult.GetValue(LoadTiming),
+            OnOff(parseResult.GetValue(WeightWarmup)),
+            OnOff(parseResult.GetValue(FragmentationCheck)));
+    }
+
+    private static bool? OnOff(string? value)
+    {
+        return value is null ? null : value == "on";
     }
 
     private IReadOnlyList<string> DisabledFeatures(ParseResult parseResult)
@@ -234,11 +283,37 @@ public sealed class RuntimeOptionSet
         var option = new Option<string>("--matrix-precision")
         {
             Description = "Precision of the products of f32-weight matmuls, convolutions and attention: strict (default, as accurate as f32), fast "
-                + "(opt-in, TF32-class accuracy for speed on f16 matrix units) or full (f32-accurate activations for f16 / bf16 weights too). "
-                + "The SHARPLIGHT_MATRIX_PRECISION toggle overrides it.",
-            HelpName = "strict|fast|full",
+                + "(opt-in, TF32-class accuracy for speed on f16 matrix units), full (f32-accurate activations for f16 / bf16 weights too) or "
+                + "reduced (opt-in: faster kernels at f16 precision where strict keeps near-f32 accuracy, e.g. one f16 product in the chunked delta rule of "
+                + "Qwen3.5-style models and their delta-rule state in bf16). The SHARPLIGHT_MATRIX_PRECISION toggle overrides it.",
+            HelpName = "strict|fast|full|reduced",
         };
-        option.AcceptOnlyFromAmong("strict", "fast", "full");
+        option.AcceptOnlyFromAmong("strict", "fast", "full", "reduced");
+        return option;
+    }
+
+    private static Option<string> CreateChoice(string name, string helpName, string description, params string[] values)
+    {
+        var option = new Option<string>(name) { Description = description, HelpName = helpName };
+        option.AcceptOnlyFromAmong(values);
+        return option;
+    }
+
+    private static Option<double?> CreateHostReserve()
+    {
+        var option = new Option<double?>("--expert-host-reserve")
+        {
+            Description = "With --experts-on-disk: host memory in GiB kept free from the expert cache for the system and other programs (default 4). "
+                + "The SHARPLIGHT_EXPERT_HOST_RESERVE_MIB toggle overrides it.",
+            HelpName = "GiB",
+        };
+        option.Validators.Add(result =>
+        {
+            if (result.GetValueOrDefault<double?>() is < 0)
+            {
+                result.AddError("--expert-host-reserve must not be negative.");
+            }
+        });
         return option;
     }
 
@@ -306,8 +381,8 @@ public sealed class RuntimeOptionSet
         var option = new Option<string>("--kv-type")
         {
             Description = "KV cache element type: f16, f32, q8_0 (half the memory of f16), f8e4m3_b32 (FP8 E4M3 with a scale per 32 values, "
-                + "0.56x of f16) or q4_0 (a quarter, less accurate). Caches whose rows are not whole 32-value blocks stay f16.",
-            DefaultValueFactory = _ => DefaultKvCacheType,
+                + "0.56x of f16) or q4_0 (a quarter, less accurate). Caches whose rows are not whole 32-value blocks stay f16. Default: the model's "
+                + "(f16; f8e4m3_b32 for checkpoints that declare an FP8 KV cache; a package's own).",
             HelpName = "type",
         };
         option.AcceptOnlyFromAmong("f16", "f32", "q8_0", "q4_0", "f8e4m3_b32");

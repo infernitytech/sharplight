@@ -288,8 +288,13 @@ internal sealed partial class ConversationViewModel : ObservableObject
         double seconds;
         try
         {
-            using var stream = new MemoryStream(data, writable: false);
-            seconds = Sharplight.Audio.WavFile.Read(stream).Duration.TotalSeconds;
+            // The chat engine reads WAV attachments only, so other formats the decoder knows (MP3, FLAC, Ogg) are refused here too.
+            if (data.Length < 12 || !data.AsSpan(0, 4).SequenceEqual("RIFF"u8) || !data.AsSpan(8, 4).SequenceEqual("WAVE"u8))
+            {
+                throw new InvalidDataException("not a RIFF WAVE file");
+            }
+
+            seconds = _services.Decoder.Decode(data).Duration.TotalSeconds;
         }
         catch (Exception error) when (error is InvalidDataException or EndOfStreamException or NotSupportedException or ArgumentException or DivideByZeroException)
         {

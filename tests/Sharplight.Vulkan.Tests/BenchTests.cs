@@ -30,7 +30,7 @@ public sealed class BenchTests
     {
         Devices = [new DeviceSlot { Device = Gpu.Device! }],
         Compile = new CompileOptions { MaxTokens = maxTokens },
-        ReservePerDevice = 0,
+        DeviceReserveBytes = 0,
     });
 
     /// <summary>Runs the model repeatedly with profiling on; returns average GPU ms per execution and the report.</summary>
@@ -312,7 +312,7 @@ public sealed class BenchTests
         {
             Devices = [new DeviceSlot { Device = Gpu.Device! }],
             Compile = new CompileOptions { MaxTokens = maxRows, ContextLength = maxRows },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
         Feed(m, q, (long)maxRows * hq * d);
         Feed(m, k, (long)maxRows * hkv * d);
@@ -398,7 +398,7 @@ public sealed class BenchTests
         {
             Devices = [new DeviceSlot { Device = Gpu.Device! }],
             Compile = new CompileOptions { MaxTokens = 512, ContextLength = ctx },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
         Feed(m, q, 512L * heads * D);
         Feed(m, k, 512L * D);
@@ -460,7 +460,7 @@ public sealed class BenchTests
                 MaxTokens = rows,
                 DisabledFeatures = new HashSet<string> { DeviceFeatures.MatrixF16, DeviceFeatures.MatrixWorkgroup },
             },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
         Feed(m, q, (long)rows * heads * d);
         Feed(m, k, (long)rows * heads * d);
@@ -537,7 +537,7 @@ public sealed class BenchTests
             {
                 Devices = [new DeviceSlot { Device = Gpu.Device! }],
                 Compile = new CompileOptions { MaxTokens = 1, MatrixPrecision = precision, SplitHalfMatMul = split },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
             Feed(m, a, (long)k * rows);
             Feed(m, b, (long)k * columns);
@@ -728,8 +728,8 @@ public sealed class BenchTests
         using var m = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
         {
             Devices = [new DeviceSlot { Device = Gpu.Device! }],
-            Compile = new CompileOptions { MaxTokens = maxRows, AllowReducedPrecision = reduced },
-            ReservePerDevice = 0,
+            Compile = new CompileOptions { MaxTokens = maxRows, MatrixPrecision = reduced ? MatrixPrecision.Reduced : MatrixPrecision.Strict },
+            DeviceReserveBytes = 0,
         });
         Feed(m, q, (long)maxRows * hk * dk);
         Feed(m, k, (long)maxRows * hk * dk);

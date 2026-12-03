@@ -48,7 +48,7 @@ public sealed class PlacementTableTests
             Devices = [new DeviceSlot { Device = device, MemoryLimit = 4096 }],   // the three 256-byte layers, not the 32 KiB table
             Fallback = new DeviceSlot { Device = fallback },
             Compile = compile,
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         };
 
         var plan = PlacementPlanner.Plan(graph, options);

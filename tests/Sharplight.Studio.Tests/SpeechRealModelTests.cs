@@ -1,4 +1,3 @@
-using Sharplight.Audio;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Library;
@@ -120,7 +119,7 @@ public sealed class SpeechRealModelTests
 
         Assert.True(item.Status == RunStatus.Completed, item.StatusText);
         var output = Assert.Single(page.Gallery.Items);
-        var audio = WavFile.Read(output.Files[0].Path);
+        var audio = TestWav.Read(output.Files[0].Path);
         Assert.True(audio.Duration.TotalSeconds > 0.5);
         Assert.Contains(audio.Samples.ToArray(), sample => MathF.Abs(sample) > 0.01f);
         await runtime.UnloadAsync("outetts");
@@ -151,7 +150,7 @@ public sealed class SpeechRealModelTests
 
         Assert.True(item.Status == RunStatus.Completed, item.StatusText);
         var output = Assert.Single(page.Gallery.Items);
-        var audio = WavFile.Read(output.Files[0].Path);
+        var audio = TestWav.Read(output.Files[0].Path);
         Assert.True(audio.Duration.TotalSeconds > 2, $"{audio.Duration.TotalSeconds:0.0} s of audio");
         Assert.Contains(audio.Samples.ToArray(), sample => MathF.Abs(sample) > 0.05f);
         await runtime.UnloadAsync("kokoro");
@@ -182,7 +181,7 @@ public sealed class SpeechRealModelTests
 
         Assert.True(item.Status == RunStatus.Completed, item.StatusText);
         var output = Assert.Single(page.Gallery.Items);
-        var audio = WavFile.Read(output.Files[0].Path);
+        var audio = TestWav.Read(output.Files[0].Path);
         Assert.Equal(24000, audio.SampleRate);
         Assert.True(audio.Duration.TotalSeconds > 1.5, $"{audio.Duration.TotalSeconds:0.0} s of audio");
         Assert.Contains(audio.Samples.ToArray(), sample => MathF.Abs(sample) > 0.05f);

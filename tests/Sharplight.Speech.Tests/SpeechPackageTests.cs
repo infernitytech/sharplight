@@ -81,8 +81,8 @@ public sealed class SpeechPackageTests : IDisposable
         Assert.Contains(description.Components, c => c.Role == ModelComponentRoles.FeatureExtractor);
 
         var audio = WavFile.Read(SpeechEnvironment.Jfk);
-        var expected = await Transcribe(source, device, audio, SpeechRecognitionOptions.Default);
-        var actual = await Transcribe(package, device, audio, SpeechRecognitionOptions.Default);
+        var expected = await Transcribe(source, device, audio, new SpeechRecognitionOptions());
+        var actual = await Transcribe(package, device, audio, new SpeechRecognitionOptions());
         Assert.Contains("ask not what your country can do for you", actual.Text, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(expected.Text, actual.Text);
         Assert.Equal(expected.Segments.SelectMany(s => s.Tokens), actual.Segments.SelectMany(s => s.Tokens));
@@ -140,7 +140,7 @@ public sealed class SpeechPackageTests : IDisposable
         Assert.Contains(logs, l => l.Contains("Component 'decoder'", StringComparison.Ordinal));
         Assert.NotEmpty(ModelPackageReader.Open(package).ArtifactSets);
 
-        var result = await Transcribe(package, "vulkan", WavFile.Read(SpeechEnvironment.Jfk), SpeechRecognitionOptions.Default);
+        var result = await Transcribe(package, "vulkan", WavFile.Read(SpeechEnvironment.Jfk), new SpeechRecognitionOptions());
         Assert.Contains("ask not what your country can do for you", result.Text, StringComparison.Ordinal);
     }
 
@@ -154,7 +154,7 @@ public sealed class SpeechPackageTests : IDisposable
     }
 
     /// <summary>Transcribes through the service container, as an application does.</summary>
-    private static async Task<Transcription> Transcribe(string path, string device, AudioBuffer audio, SpeechRecognitionOptions options)
+    private static async Task<SpeechRecognitionResult> Transcribe(string path, string device, AudioBuffer audio, SpeechRecognitionOptions options)
     {
         var services = new ServiceCollection().AddSharplight()
             .AddSpeechRecognizer(o =>

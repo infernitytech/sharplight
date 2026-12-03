@@ -25,7 +25,7 @@ internal sealed class FakeSpeechSynthesizer : ISpeechSynthesizer
         LastText = text;
         LastOptions = options;
         int words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
-        return Task.FromResult(new SpeechSynthesisResult(new AudioBuffer(Enumerable.Repeat(0.5f, 100 * words).ToArray(), SampleRate), options?.Voice));
+        return Task.FromResult(new SpeechSynthesisResult(new AudioBuffer(Enumerable.Repeat(0.5f, 100 * words).ToArray(), SampleRate), options?.Voice?.ToString()));
     }
 
     public async IAsyncEnumerable<AudioBuffer> SynthesizeStreamingAsync(string text, SpeechSynthesisOptions? options = null,

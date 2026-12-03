@@ -41,9 +41,9 @@ internal sealed class FakeSpeechConversation(string name = "fake-s2s") : ISpeech
             await Task.Delay(UpdateDelay, cancellationToken);
         }
 
-        var samples = input.ToModelInput(SampleRate).Samples.ToArray();
+        var samples = input.ConvertTo(SampleRate, 1).Samples.ToArray();
         ReceivedSamples = samples.Length;
-        int listen = (int)((options ?? SpeechConversationOptions.Default).ListenAfter.TotalSeconds * SampleRate);
+        int listen = (int)((options ?? new SpeechConversationOptions()).ListenAfter.TotalSeconds * SampleRate);
         var audio = new float[samples.Length + listen];
         for (int i = 0; i < samples.Length; i++)
         {
@@ -54,19 +54,19 @@ internal sealed class FakeSpeechConversation(string name = "fake-s2s") : ISpeech
         return new SpeechConversationResult(new AudioBuffer(audio, SampleRate), "Hi there", words);
     }
 
-    public async IAsyncEnumerable<SpeechConversationUpdate> ConverseAsync(IAsyncEnumerable<AudioBuffer> input, SpeechConversationOptions? options = null,
+    public async IAsyncEnumerable<SpeechConversationUpdate> RespondStreamingAsync(IAsyncEnumerable<AudioBuffer> input, SpeechConversationOptions? options = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         LastOptions = options;
         Started.TrySetResult();
-        int chunk = (options ?? SpeechConversationOptions.Default).ChunkFrames * FrameSamples;
+        int chunk = (options ?? new SpeechConversationOptions()).ChunkFrames * FrameSamples;
         var pending = new List<float>();
         int sent = 0;
         int updates = 0;
         int received = 0;
         await foreach (var buffer in input.WithCancellation(cancellationToken))
         {
-            var samples = buffer.ToModelInput(SampleRate).Samples.ToArray();
+            var samples = buffer.ConvertTo(SampleRate, 1).Samples.ToArray();
             received += samples.Length;
             ReceivedSamples = received;
             pending.AddRange(samples.Select(s => s / 2));
@@ -87,7 +87,7 @@ internal sealed class FakeSpeechConversation(string name = "fake-s2s") : ISpeech
             }
         }
 
-        int listen = (int)((options ?? SpeechConversationOptions.Default).ListenAfter.TotalSeconds * SampleRate);
+        int listen = (int)((options ?? new SpeechConversationOptions()).ListenAfter.TotalSeconds * SampleRate);
         pending.AddRange(new float[listen]);
         while (pending.Count > 0)
         {

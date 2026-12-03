@@ -26,9 +26,9 @@ public static class TranscribeApplication
             throw new SampleException($"Audio file '{settings.AudioPath}' not found.", ExitCodes.InvalidInput);
         }
 
-        var audio = WavFile.Read(settings.AudioPath);
         // The CUDA provider is registered after Vulkan, as in the CLI: Vulkan stays the default GPU provider, CUDA runs with --provider cuda.
         using var runtime = new SampleRuntime(services => services.AddCudaProvider());
+        var audio = runtime.Services.GetRequiredService<IAudioFileDecoder>().Decode(settings.AudioPath);
         var provider = settings.UseCpu || settings.ProviderName is null
             ? runtime.SelectProvider(settings.UseCpu)
             : runtime.Providers.TryFind(settings.ProviderName, out var named)
@@ -44,7 +44,7 @@ public static class TranscribeApplication
         }, cancellationToken);
         using var recognizer = runtime.Services.GetRequiredService<TaskClientProvider>().Create<ISpeechRecognizer>(model);
 
-        Transcription transcription = null!;
+        SpeechRecognitionResult transcription = null!;
         for (int run = 0; run < settings.Repeat; run++)
         {
             var stopwatch = Stopwatch.StartNew();

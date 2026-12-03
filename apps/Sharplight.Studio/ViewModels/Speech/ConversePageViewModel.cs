@@ -23,7 +23,7 @@ namespace Sharplight.Studio.ViewModels.Speech;
 
 /// <summary>
 /// The Converse page (kind <c>speech-to-speech</c>): a spoken conversation with the chosen model's <see cref="ISpeechConversation"/> (Moshi). <b>Live</b> streams the
-/// microphone into <see cref="ISpeechConversation.ConverseAsync"/> and plays the model's audio as it arrives, with its text as a running transcript; <i>Stop talking</i>
+/// microphone into <see cref="ISpeechConversation.RespondStreamingAsync"/> and plays the model's audio as it arrives, with its text as a running transcript; <i>Stop talking</i>
 /// ends the input and the model listens to <see cref="SpeechConversationOptions.ListenAfter"/> of silence for its reply. <b>Recording</b> sends a chosen or recorded clip
 /// to <see cref="ISpeechConversation.RespondAsync"/>. The page tells when the device cannot keep up with real time (the updates arrive later than the audio they hold).
 /// </summary>
@@ -417,7 +417,7 @@ internal sealed partial class ConversePageViewModel : InferencePageViewModel
             context.Report(null, "Listening");
             try
             {
-                await foreach (var update in client.ConverseAsync(Tee(stream.Buffers, heard, rate => heardRate = rate, context.CancellationToken), options, context.CancellationToken).ConfigureAwait(false))
+                await foreach (var update in client.RespondStreamingAsync(Tee(stream.Buffers, heard, rate => heardRate = rate, context.CancellationToken), options, context.CancellationToken).ConfigureAwait(false))
                 {
                     var arrival = watch.Elapsed;
                     var audioEnd = update.Time + update.Audio.Duration;
@@ -426,7 +426,7 @@ internal sealed partial class ConversePageViewModel : InferencePageViewModel
                         firstReply = arrival;
                     }
 
-                    reply.AddRange(update.Audio.ToModelInput(sampleRate).Samples.Span);
+                    reply.AddRange(update.Audio.ConvertTo(sampleRate, 1).Samples.Span);
                     words.AddRange(update.Words);
                     playback.Writer.TryWrite(update.Audio);
                     bool late = IsBehind(arrival, audioEnd, chunk, out var lag);
@@ -617,12 +617,7 @@ internal sealed partial class ConversePageViewModel : InferencePageViewModel
 
     private static string Summary(IReadOnlyDictionary<string, string> metadata) => string.Join(" · ", metadata.Where(pair => pair.Key != "mode").Select(pair => $"{pair.Key}: {pair.Value}"));
 
-    private static byte[] Wav(AudioBuffer audio)
-    {
-        using var stored = new MemoryStream();
-        WavFile.Write(stored, audio);
-        return stored.ToArray();
-    }
+    private byte[] Wav(AudioBuffer audio) => Services.Encoder.Encode(audio);
 
     /// <summary>The model's text as one string (the pieces carry their own spaces).</summary>
     private static string Text(IReadOnlyList<SpeechConversationText> words) => string.Concat(words.Select(word => word.Text)).Trim();

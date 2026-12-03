@@ -104,7 +104,7 @@ public class XttsCloningTests
         var builtIn = await synthesizer.SynthesizeAsync(Text, new Sharplight.Speech.SpeechSynthesisOptions { Voice = "Claribel Dervla", Sampling = sampling },
             TestContext.Current.CancellationToken);
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-        var cloned = await synthesizer.SynthesizeAsync(Text, new Sharplight.Speech.SpeechSynthesisOptions { ReferenceAudio = recording, Sampling = sampling },
+        var cloned = await synthesizer.SynthesizeAsync(Text, new Sharplight.Speech.SpeechSynthesisOptions { Voice = Sharplight.Speech.SpeechVoice.FromRecording(recording), Sampling = sampling },
             TestContext.Current.CancellationToken);
         double elapsed = stopwatch.Elapsed.TotalSeconds;
         double seconds = cloned.Audio.Samples.Length / (double)cloned.Audio.SampleRate;

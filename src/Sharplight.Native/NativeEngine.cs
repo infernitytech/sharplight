@@ -73,7 +73,7 @@ internal sealed class NativeEngine : IDisposable
         var services = new ServiceCollection();
         services.AddSharplightStorage(StorageLayout.Create(StorageMode.Custom, storageRoot, StorageEnvironment.Process));
         services.AddSingleton<ILoggerFactory>(new CallbackLoggerFactory(log));
-        services.AddBuiltinArchitectures().AddGgufImporter().AddPackageImporter().AddSharplightTasks().AddSharplightHosting(options =>
+        services.AddSharplightArchitectures().AddGgufImporter().AddPackageImporter().AddSharplightTasks().AddSharplightHosting(options =>
         {
             // A worker process shares the machine: plan with the memory that is free, not the installed memory.
             options.FitMemory = FitMemoryMode.Available;
@@ -416,7 +416,7 @@ internal sealed class NativeEngine : IDisposable
     /// run one after the other (a recognizer runs one request at a time); while a live transcription runs on the model, it is an error.
     /// </summary>
     /// <returns>The transcription and the time spent waiting for the model.</returns>
-    public (Transcription Transcription, TimeSpan Wait) Transcribe(NativeModel model, AudioBuffer audio, SpeechRecognitionOptions options, CancellationToken cancellationToken)
+    public (SpeechRecognitionResult Result, TimeSpan Wait) Transcribe(NativeModel model, AudioBuffer audio, SpeechRecognitionOptions options, CancellationToken cancellationToken)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token);
         var token = linked.Token;

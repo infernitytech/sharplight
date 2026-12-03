@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
-using Sharplight.Audio;
 using Sharplight.Hub;
 using Sharplight.ModelFeed.Index;
 using Sharplight.ModelFeed.Resolution;
@@ -83,7 +82,7 @@ public sealed class SmokeRunnerTests
     [Fact]
     public void Wav_IsAMono16kHzPcmFileOfOneAndAHalfSeconds()
     {
-        var audio = new WavAudioDecoder().Decode(SmokeAudio.CreateWav());
+        var audio = TestAudioFiles.WavDecoder.Decode(SmokeAudio.CreateWav());
 
         Assert.Equal(16000, audio.SampleRate);
         Assert.Equal(1, audio.Channels);
@@ -94,7 +93,7 @@ public sealed class SmokeRunnerTests
     private static SmokeRunner Runner(TempDir dir, SmokeFeed feed, FakeRuntime runtime, FakeRecognizer vad)
     {
         runtime.Customize = created => created.Clients[typeof(ISpeechRecognizer)] = vad;
-        return new SmokeRunner(feed, runtime, new WavAudioDecoder(), dir.File("work"), NullLogger.Instance);
+        return new SmokeRunner(feed, runtime, TestAudioFiles.WavDecoder, dir.File("work"), NullLogger.Instance);
     }
 
     private sealed class SmokeFeed(string store) : IFeedService

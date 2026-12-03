@@ -11,7 +11,7 @@ namespace Sharplight.Architectures;
 
 /// <summary>
 /// The <see cref="ISpeechSynthesizer"/> of F5-TTS (<see cref="F5Adapter"/>), following the reference's <c>infer_process</c>: the reference recording
-/// (<see cref="SpeechSynthesisOptions.ReferenceAudio"/>, RMS raised to 0.1 when quieter, 24 kHz) becomes the log-mel condition; the reference text plus
+/// (<see cref="SpeechVoice.FromRecording"/>, RMS raised to 0.1 when quieter, 24 kHz) becomes the log-mel condition; the reference text plus
 /// the text, one character per frame and filler after, is the text condition; the duration is the reference's frames plus the text's share of them
 /// (by UTF-8 bytes, divided by the speed); 32 Euler steps over sway-sampled times integrate the guided field
 /// <c>pred + 2 · (pred − pred without reference and text)</c> from Gaussian noise; the frames after the reference go through Vocos. One request runs at a time.
@@ -94,7 +94,7 @@ internal sealed class F5Synthesizer : ISpeechSynthesizer, IVoiceCloner
     {
         ArgumentNullException.ThrowIfNull(text);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var audio = await BackgroundCompute.RunAsync(_gate, () => Synthesize(text, options ?? SpeechSynthesisOptions.Default, cancellationToken), cancellationToken)
+        var audio = await BackgroundCompute.RunAsync(_gate, () => Synthesize(text, options ?? new SpeechSynthesisOptions(), cancellationToken), cancellationToken)
             .ConfigureAwait(false);
         return new SpeechSynthesisResult(audio, null);
     }
@@ -128,7 +128,7 @@ internal sealed class F5Synthesizer : ISpeechSynthesizer, IVoiceCloner
             Architecture = VoiceArchitecture,
             ReferenceText = referenceText,
             SampleRate = SampleRate,
-            Tensors = new Dictionary<string, VoiceTensor> { ["reference_audio"] = VoiceTensor.From(recording.ToModelInput(SampleRate).Samples.ToArray()) },
+            Tensors = new Dictionary<string, VoiceTensor> { ["reference_audio"] = VoiceTensor.From(recording.ConvertTo(SampleRate, 1).Samples.ToArray()) },
         });
     }
 
@@ -137,22 +137,20 @@ internal sealed class F5Synthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <param name="options">The request with the reference recording and its text.</param>
     public (int[] Text, float[] Cond, int Duration, int ReferenceFrames, float Rms) Prepare(string text, SpeechSynthesisOptions options)
     {
-        if (options.VoiceProfile is { } profile)
+        if (options.Voice?.Profile is { } profile)
         {
             profile.RequireArchitecture(VoiceArchitecture);
             options = options with
             {
-                ReferenceAudio = new AudioBuffer(profile.Tensor("reference_audio").ToFloats(), SampleRate),
-                ReferenceText = options.ReferenceText ?? profile.ReferenceText,
-                VoiceProfile = null,
+                Voice = SpeechVoice.FromRecording(new AudioBuffer(profile.Tensor("reference_audio").ToFloats(), SampleRate), profile.ReferenceText),
             };
         }
 
-        var reference = options.ReferenceAudio ?? throw new NotSupportedException(
-            "F5-TTS speaks with the voice of a reference recording: set SpeechSynthesisOptions.ReferenceAudio and ReferenceText.");
-        string referenceText = options.ReferenceText ?? throw new NotSupportedException("F5-TTS needs the words of the reference recording (SpeechSynthesisOptions.ReferenceText).");
+        var reference = options.Voice?.Recording ?? throw new NotSupportedException(
+            "F5-TTS speaks with the voice of a reference recording: set SpeechSynthesisOptions.Voice = SpeechVoice.FromRecording(recording, text).");
+        string referenceText = options.Voice?.RecordingText ?? throw new NotSupportedException("F5-TTS needs the words of the reference recording (the text of SpeechVoice.FromRecording).");
         text = options.NormalizedText(text);
-        var samples = reference.ToModelInput(SampleRate).Samples.ToArray();
+        var samples = reference.ConvertTo(SampleRate, 1).Samples.ToArray();
         double energy = 0;
         foreach (float s in samples)
         {

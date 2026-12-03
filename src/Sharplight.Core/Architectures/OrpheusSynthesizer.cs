@@ -105,7 +105,7 @@ internal sealed class OrpheusSynthesizer : ISpeechSynthesizer
     {
         var codes = await GenerateCodesAsync(options.NormalizedText(text), options, cancellationToken).ConfigureAwait(false);
         var audio = await BackgroundCompute.RunAsync(_gate, () => Decode(codes, cancellationToken), cancellationToken).ConfigureAwait(false);
-        return new SpeechSynthesisResult(audio, options?.Voice);
+        return new SpeechSynthesisResult(audio, options?.Voice?.Name);
     }
 
     /// <inheritdoc/>
@@ -249,7 +249,7 @@ internal sealed class OrpheusSynthesizer : ISpeechSynthesizer
     private async IAsyncEnumerable<int> GenerateCodeStreamAsync(string text, SpeechSynthesisOptions? options, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var prompt = PromptFor(text, options?.Voice);
+        var prompt = PromptFor(text, options?.Voice?.Name);
         var sampling = options.SamplingOr(new SamplingOptions { Temperature = 0.6f, TopK = 0, TopP = 0.8f, RepetitionPenalty = 1.3f, RepetitionWindow = 4096 });
         _session ??= await Task.Run(() => _llm.CreateSession(), cancellationToken).ConfigureAwait(false);
         _session.Reset();

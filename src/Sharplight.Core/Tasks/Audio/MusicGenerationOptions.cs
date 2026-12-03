@@ -23,7 +23,4 @@ public sealed record MusicGenerationOptions
     /// reproduce the runs of earlier releases.
     /// </summary>
     public long? Seed { get; init; }
-
-    /// <summary>The defaults.</summary>
-    public static MusicGenerationOptions Default { get; } = new();
 }

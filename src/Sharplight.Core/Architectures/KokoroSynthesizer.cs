@@ -91,7 +91,7 @@ internal sealed class KokoroSynthesizer : ISpeechSynthesizer
             parts.AddRange(buffer.Samples.Span);
         }
 
-        return new SpeechSynthesisResult(new AudioBuffer(parts.ToArray(), SampleRate), options?.Voice);
+        return new SpeechSynthesisResult(new AudioBuffer(parts.ToArray(), SampleRate), options?.Voice?.Name);
     }
 
     /// <inheritdoc/>
@@ -122,11 +122,11 @@ internal sealed class KokoroSynthesizer : ISpeechSynthesizer
     {
         ArgumentNullException.ThrowIfNull(text);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        options ??= SpeechSynthesisOptions.Default;
+        options ??= new SpeechSynthesisOptions();
         foreach (string phonemes in PhonemizerFor(options).Chunks(text, options.Language, _context - 2))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            yield return await Task.Run(() => SynthesizePhonemes(phonemes, options.Voice, options.Speed, options.Sampling.Seed is { } seed ? Tasks.Seeds.ToInt32(seed) : 0, cancellationToken), cancellationToken).ConfigureAwait(false);
+            yield return await Task.Run(() => SynthesizePhonemes(phonemes, options.Voice?.Name, options.Speed, options.Sampling.Seed is { } seed ? Tasks.Seeds.ToInt32(seed) : 0, cancellationToken), cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -249,7 +249,7 @@ internal sealed class KokoroSynthesizer : ISpeechSynthesizer
     private KokoroPhonemizer PhonemizerFor(SpeechSynthesisOptions options)
     {
         string language = options.Language?.ToLowerInvariant() ?? string.Empty;
-        string voice = options.Voice ?? (Voices.Count > 0 ? Voices[0] : string.Empty);
+        string voice = options.Voice?.Name ?? (Voices.Count > 0 ? Voices[0] : string.Empty);
         string variant = language is "b" or "en-gb" || (language.Length == 0 && voice.StartsWith('b')) ? "gb" : "us";
         if (_phonemizers.TryGetValue(variant, out var cached))
         {

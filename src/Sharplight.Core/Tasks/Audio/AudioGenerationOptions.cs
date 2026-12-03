@@ -26,27 +26,24 @@ public sealed record AudioGenerationOptions
     /// <see cref="IAudioGenerator.LatentChannels"/> channels), for reproducing another implementation's run; replaces <see cref="Seed"/>. Empty (the default) draws it from the
     /// seed.
     /// </summary>
-    public ReadOnlyMemory<float> InitialNoise { get; init; }
+    internal ReadOnlyMemory<float> InitialNoise { get; init; }
 
     /// <summary>
     /// The noise of the stochastic sampler's steps, one array of <c>frames · channels</c> values (frame-major, as <see cref="InitialNoise"/>) per step, for reproducing
     /// another implementation's run of a model with a stochastic sampler (Stable Audio's DPM-Solver++ SDE); <see langword="null"/> draws it from the seed. Models with
     /// a deterministic sampler ignore it.
     /// </summary>
-    public IReadOnlyList<ReadOnlyMemory<float>>? StepNoise { get; init; }
+    internal IReadOnlyList<ReadOnlyMemory<float>>? StepNoise { get; init; }
 
     /// <summary>
     /// Scales the random noise that some autoencoders add while they decode (Stable Audio 3's SAME decoder dithers its latents and the tokens it generates), or
     /// <see langword="null"/> for the model's own amount; 0 decodes deterministically. Drawn from <see cref="Seed"/>. Other models ignore it.
     /// </summary>
-    public float? DecoderNoise { get; init; }
+    internal float? DecoderNoise { get; init; }
 
     /// <summary>
     /// The shift of the timestep schedule (larger values spend more steps at high noise), or <see langword="null"/> for the model's default; for models with
     /// <see cref="AudioGenerationDefaults.SupportsShift"/>, others ignore it.
     /// </summary>
     public float? Shift { get; init; }
-
-    /// <summary>The defaults.</summary>
-    public static AudioGenerationOptions Default { get; } = new();
 }

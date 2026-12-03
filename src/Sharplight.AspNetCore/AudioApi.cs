@@ -120,8 +120,7 @@ public static class AudioApi
         {
             var buffer = new MemoryStream();
             await upload.CopyToAsync(buffer, http.RequestAborted);
-            buffer.Position = 0;
-            audio = WavFile.Read(buffer);
+            audio = ServerAudioFiles.Decode(http, buffer);
         }
 
         bool stream = form["stream"].FirstOrDefault() is { Length: > 0 } streamText
@@ -140,7 +139,7 @@ public static class AudioApi
             Prompt = NullIfEmpty(form["prompt"].FirstOrDefault()),
             Sampling = temperature > 0 ? new Llm.SamplingOptions { Temperature = temperature, TopK = 0, TopP = 1 } : Llm.SamplingOptions.Greedy,
             // As OpenAI documents it: at temperature 0 the temperature rises automatically for windows whose text fails the log-probability checks.
-            TemperatureFallback = temperature > 0 ? null : TemperatureFallbackOptions.Default,
+            TemperatureFallback = temperature > 0 ? null : TemperatureFallbackOptions.Whisper,
             Timestamps = words ? TimestampGranularity.Word : TimestampGranularity.Segment,
         };
         if (stream)
@@ -280,11 +279,10 @@ public static class AudioApi
             }
 
             var result = await synthesizer.SynthesizeAsync(input, options, http.RequestAborted);
-            using var wav = new MemoryStream();
-            WavFile.Write(wav, result.Audio);
+            byte[] wav = ServerAudioFiles.Wav(http, result.Audio);
             http.Response.ContentType = "audio/wav";
             http.Response.ContentLength = wav.Length;
-            await http.Response.Body.WriteAsync(wav.ToArray(), http.RequestAborted);
+            await http.Response.Body.WriteAsync(wav, http.RequestAborted);
         }
     }
 
@@ -331,7 +329,7 @@ public static class AudioApi
         }
     }
 
-    private static async Task Write(HttpContext http, Transcription result, string format, bool translate)
+    private static async Task Write(HttpContext http, SpeechRecognitionResult result, string format, bool translate)
     {
         switch (format)
         {
@@ -367,12 +365,8 @@ public static class AudioApi
                 writer.WriteNumber("start", segment.Start.TotalSeconds);
                 writer.WriteNumber("end", segment.End.TotalSeconds);
                 writer.WriteString("text", segment.Text);
+                // OpenAI's verbose_json lists the segment's token ids; the engine does not expose model token ids in its results, so the array stays empty.
                 writer.WriteStartArray("tokens");
-                foreach (int token in segment.Tokens)
-                {
-                    writer.WriteNumberValue(token);
-                }
-
                 writer.WriteEndArray();
                 if (segment.AverageLogProbability is double logProbability)
                 {
@@ -408,7 +402,7 @@ public static class AudioApi
         await writer.FlushAsync(http.RequestAborted);
     }
 
-    private static string Subtitles(Transcription result, bool vtt)
+    private static string Subtitles(SpeechRecognitionResult result, bool vtt)
     {
         var text = new StringBuilder(vtt ? "WEBVTT\n\n" : "");
         for (int i = 0; i < result.Segments.Count; i++)

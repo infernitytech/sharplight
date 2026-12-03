@@ -20,7 +20,12 @@ public sealed class SampleRuntime : IDisposable
     /// <param name="configure">Adds further services, or <see langword="null"/>.</param>
     public SampleRuntime(Action<IServiceCollection>? configure = null)
     {
-        _services = SharplightDefaults.CreateServiceProvider(configure);
+        _services = SharplightDefaults.CreateServiceProvider(services =>
+        {
+            // The built-in WAV IAudioFileDecoder / IAudioFileEncoder the speech samples read and write their files with.
+            services.AddWavAudioCodecs();
+            configure?.Invoke(services);
+        });
     }
 
     /// <summary>The container.</summary>

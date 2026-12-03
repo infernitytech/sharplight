@@ -23,9 +23,10 @@ public sealed record TranscriptionSegment
 
     /// <summary>
     /// The decoded token ids of the segment as the model produced them (text tokens, and for models with timestamp tokens the segment's
-    /// opening and closing timestamps); empty when the model does not decode tokens.
+    /// opening and closing timestamps); empty when the model does not decode tokens. Internal: recognizers use it to condition later windows and to
+    /// align words, parity tests to compare with reference implementations.
     /// </summary>
-    public IReadOnlyList<int> Tokens { get; init; } = [];
+    internal IReadOnlyList<int> Tokens { get; init; } = [];
 
     /// <summary>Mean log probability of the segment's tokens, or <see langword="null"/> when not available.</summary>
     public double? AverageLogProbability { get; init; }

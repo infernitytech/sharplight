@@ -80,6 +80,18 @@ public static class FeatureToggles
         return value;
     }
 
+    /// <summary>
+    /// The value of an on / off toggle (as <see cref="Read"/>): true for <c>1</c>, <c>true</c>, <c>on</c> or <c>yes</c>, false for <c>0</c>,
+    /// <c>false</c>, <c>off</c> or <c>no</c> (case-insensitive, surrounding blanks ignored), null when the toggle is unset or holds another value.
+    /// </summary>
+    /// <param name="name">The toggle name, with or without the prefix.</param>
+    public static bool? ReadBool(string name) => Read(name)?.Trim().ToLowerInvariant() switch
+    {
+        "1" or "true" or "on" or "yes" => true,
+        "0" or "false" or "off" or "no" => false,
+        _ => null,
+    };
+
     /// <summary>The value a toggle currently has (as <see cref="Read"/>), without recording it as read.</summary>
     /// <param name="name">The toggle name, with or without the prefix.</param>
     public static string? Peek(string name) => Effective(Normalize(name));

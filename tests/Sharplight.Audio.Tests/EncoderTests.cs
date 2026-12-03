@@ -2,8 +2,8 @@ namespace Sharplight.Audio.Tests;
 
 public sealed class EncoderTests
 {
-    private readonly NativeAudioEncoder _encoder = new();
-    private readonly NativeAudioDecoder _decoder = new();
+    private readonly NativeAudioFileEncoder _encoder = new();
+    private readonly NativeAudioFileDecoder _decoder = new();
 
     [Fact]
     public void Float32WavRoundTripIsExact()
@@ -32,18 +32,19 @@ public sealed class EncoderTests
     }
 
     [Theory]
-    [InlineData(AudioEncodingFormat.WavPcm16, WavSampleFormat.Pcm16)]
-    [InlineData(AudioEncodingFormat.WavPcm24, WavSampleFormat.Pcm24)]
-    [InlineData(AudioEncodingFormat.WavFloat32, WavSampleFormat.Float32)]
-    public void NativeWavIsByteIdenticalToTheManagedWriter(AudioEncodingFormat native, WavSampleFormat managedFormat)
+    [InlineData(AudioEncodingFormat.WavPcm16)]
+    [InlineData(AudioEncodingFormat.WavPcm24)]
+    [InlineData(AudioEncodingFormat.WavPcm32)]
+    [InlineData(AudioEncodingFormat.WavFloat32)]
+    public void NativeWavIsByteIdenticalToTheManagedWriter(AudioEncodingFormat format)
     {
         Assert.SkipUnless(Native.NativeAudioLibrary.IsAvailable, "native library not built");
         float[] tone = TestSignals.Tone(16000, 2, 3000);
         float[] edges = [1f, -1f, 1.5f, -1.5f, 0.99999f, -0.99999f, 0.5f / 32768f, 1.5f / 32768f, 2.5f / 32768f, -0.5f / 32768f, -1.5f / 32768f, 0f];
         var audio = new AudioBuffer(tone.Concat(edges).ToArray(), 16000, 2);
         using var managed = new MemoryStream();
-        WavFile.Write(managed, audio, managedFormat);
-        byte[] actual = _encoder.Encode(audio, new AudioEncodeOptions { Format = native });
+        WavFile.Write(managed, audio, format);
+        byte[] actual = _encoder.Encode(audio, new AudioEncodeOptions { Format = format });
         Assert.Equal(managed.ToArray(), actual);
     }
 
@@ -56,7 +57,7 @@ public sealed class EncoderTests
     {
         Assert.SkipUnless(Native.NativeAudioLibrary.IsAvailable, "native library not built");
         var audio = new AudioBuffer(TestSignals.Tone(rate, channels, rate), rate, channels);
-        byte[] bytes = _encoder.Encode(audio, new AudioEncodeOptions { Format = AudioEncodingFormat.OggOpus, BitrateBitsPerSecond = 96000 });
+        byte[] bytes = _encoder.Encode(audio, new AudioEncodeOptions { Format = AudioEncodingFormat.OggOpus, BitrateKilobitsPerSecond = 96 });
         Assert.True(bytes.Length is > 1000 and < 60000);
         Assert.Equal("OggS", System.Text.Encoding.ASCII.GetString(bytes, 0, 4));
 

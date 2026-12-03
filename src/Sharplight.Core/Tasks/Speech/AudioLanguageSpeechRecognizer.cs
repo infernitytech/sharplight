@@ -93,7 +93,7 @@ internal sealed class AudioLanguageSpeechRecognizer : ISpeechRecognizer
     }
 
     /// <inheritdoc/>
-    public async Task<Transcription> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
+    public async Task<SpeechRecognitionResult> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(audio);
         var segments = new List<TranscriptionSegment>();
@@ -104,7 +104,7 @@ internal sealed class AudioLanguageSpeechRecognizer : ISpeechRecognizer
 
         string text = string.Join(" ", segments.Select(s => s.Text.Trim()).Where(t => t.Length > 0));
         string? language = options?.Language ?? segments.Select(s => s.Language).FirstOrDefault(l => l is not null);
-        return new Transcription(text, language, segments, audio.Duration);
+        return new SpeechRecognitionResult(text, language, segments, audio.Duration);
     }
 
     /// <inheritdoc/>
@@ -113,13 +113,13 @@ internal sealed class AudioLanguageSpeechRecognizer : ISpeechRecognizer
     {
         ArgumentNullException.ThrowIfNull(audio);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        options ??= SpeechRecognitionOptions.Default;
+        options ??= new SpeechRecognitionOptions();
         if (options.Translate)
         {
             throw new NotSupportedException("This model transcribes only; it does not translate.");
         }
 
-        if (options.UseVoiceActivityDetection)
+        if (options.VoiceActivity is not null)
         {
             await foreach (var segment in VoiceActivityPresegmentation.TranscribeAsync(this, _services, audio, options, cancellationToken).ConfigureAwait(false))
             {
@@ -134,7 +134,7 @@ internal sealed class AudioLanguageSpeechRecognizer : ISpeechRecognizer
         {
             _encoder ??= await Task.Run(() => _model.CompileComponent(ModelComponentRoles.Encoder, null, null, cancellationToken: cancellationToken), cancellationToken).ConfigureAwait(false);
             _session ??= await Task.Run(() => _llm.CreateSession(WellKnown.DecodeMultimodalGraph), cancellationToken).ConfigureAwait(false);
-            var samples = audio.ToModelInput(SampleRate).Samples;
+            var samples = audio.ConvertTo(SampleRate, 1).Samples;
             var features = await Task.Run(() => _features.Extract(samples.Span), cancellationToken).ConfigureAwait(false);
             int content = Math.Max((samples.Length + _features.HopLength - 1) / _features.HopLength, Math.Max(_minFrames, 1));
             for (int seek = 0; seek < content; seek += _maxFrames)

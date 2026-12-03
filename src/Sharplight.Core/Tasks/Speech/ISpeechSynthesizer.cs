@@ -16,6 +16,12 @@ public interface ISpeechSynthesizer : ITaskClient
     /// <summary>The voices the model offers (names for <see cref="SpeechSynthesisOptions.Voice"/>); empty for single-voice models.</summary>
     public IReadOnlyList<string> Voices { get; }
 
+    /// <summary>
+    /// The language names a request accepts as <see cref="SpeechSynthesisOptions.Language"/> (lower case, alphabetical) for models that speak a long list of
+    /// languages and take the language by name (OmniVoice: more than 600, Qwen3-TTS), so that a UI can offer the list; empty for the others.
+    /// </summary>
+    public IReadOnlyList<string> SupportedLanguages => [];
+
     /// <summary>Synthesizes the whole utterance.</summary>
     /// <param name="text">The text to speak.</param>
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>

@@ -34,7 +34,7 @@ public sealed class WeightSplittingTests
     {
         Devices = [new DeviceSlot { Device = device }],
         Compile = new CompileOptions { MaxTokens = 16, ContextLength = 16 },
-        ReservePerDevice = 0,
+        DeviceReserveBytes = 0,
     });
 
     private static byte[] Run(ComputeGraph graph, IComputeDevice device, Value input, byte[] data, int rows, out CompiledModel model)

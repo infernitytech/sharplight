@@ -55,7 +55,7 @@ internal static class OnnxExec
                 SymbolBounds = new Dictionary<string, long> { [OnnxGraphAdapter.BatchSymbol] = batch },
                 CacheFor = artifacts is null ? null : artifacts.For,
             },
-            ReservePerDevice = 128L << 20,
+            DeviceReserveBytes = 128L << 20,
         });
         double compileMs = sw.Elapsed.TotalMilliseconds;
         var run = new RunParameters();

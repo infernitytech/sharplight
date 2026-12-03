@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
-using Sharplight.Audio;
 using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.Studio.ViewModels.Audio;
@@ -187,8 +186,8 @@ public sealed partial class StudioVisionAudioRealTests
 
         Assert.True(errors[1] < errors[0], $"2 codebooks {errors[0]} dB, 8 codebooks {errors[1]} dB");
         var output = page.Gallery.Items[0];
-        var rebuilt = WavFile.Read(output.Files.Single(file => file.Name == "reconstruction.wav").Path);
-        double seconds = WavFile.Read(jfk).Duration.TotalSeconds;
+        var rebuilt = TestWav.Read(output.Files.Single(file => file.Name == "reconstruction.wav").Path);
+        double seconds = TestWav.Read(jfk).Duration.TotalSeconds;
         Assert.Equal(seconds, rebuilt.Duration.TotalSeconds, 0.5);
         Assert.True(RealStudioSession.IsAudible(rebuilt.Samples.ToArray()));
         Assert.True(page.HasReconstruction);
@@ -211,7 +210,7 @@ public sealed partial class StudioVisionAudioRealTests
         await RealStudioSession.FinishAsync(page);
         await RealStudioSession.WaitFor(() => page.Segments.Count > 0);
 
-        double seconds = WavFile.Read(jfk).Duration.TotalSeconds;
+        double seconds = TestWav.Read(jfk).Duration.TotalSeconds;
         Assert.InRange(page.Segments.Count, 1, 6);
         double speech = page.Segments.Sum(segment => (segment.End - segment.Start).TotalSeconds);
         Assert.InRange(speech, seconds * 0.4, seconds);
@@ -234,7 +233,7 @@ public sealed partial class StudioVisionAudioRealTests
         page.Panel.Apply(new Dictionary<string, string> { ["duration"] = "2", ["seed"] = "3" });
         page.RunCommand.Execute(null);
         await RealStudioSession.FinishAsync(page, 10);
-        var clip = WavFile.Read(page.Gallery.Items[0].Files.Single(file => file.Name == "music.wav").Path);
+        var clip = TestWav.Read(page.Gallery.Items[0].Files.Single(file => file.Name == "music.wav").Path);
         Assert.InRange(clip.Duration.TotalSeconds, 1.5, 3);
         Assert.True(RealStudioSession.IsAudible(clip.Samples.ToArray()));
     }
