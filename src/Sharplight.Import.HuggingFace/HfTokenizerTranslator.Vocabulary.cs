@@ -38,7 +38,9 @@ internal static partial class HfTokenizerTranslator
             }
         }
 
-        int vocabSize = Math.Max(config.GetInt("vocab_size") ?? pieces.Count, pieces.Count);
+        // Added tokens past the vocabulary extend it, as the tokenizers library encodes them (ChatTTS' [Stts] / [spk_emb] ... after its 21128 WordPiece entries, #995).
+        int addedEnd = addedTokens.Select(a => a.GetProperty("id").GetInt32() + 1).DefaultIfEmpty(0).Max();
+        int vocabSize = Math.Max(Math.Max(config.GetInt("vocab_size") ?? pieces.Count, pieces.Count), addedEnd);
         var tokens = new string[vocabSize];
         var types = new int[vocabSize];
         var scores = new float[vocabSize];
@@ -61,11 +63,6 @@ internal static partial class HfTokenizerTranslator
         foreach (var added in addedTokens)
         {
             int id = added.GetProperty("id").GetInt32();
-            if (id >= vocabSize)
-            {
-                continue;
-            }
-
             tokens[id] = added.GetProperty("content").GetString()!;
             types[id] = added.IsTrue("special") ? TypeControl : TypeUserDefined;
         }

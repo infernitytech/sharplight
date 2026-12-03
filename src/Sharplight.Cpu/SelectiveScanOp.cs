@@ -262,12 +262,12 @@ internal sealed unsafe class SelectiveScanOp : CpuOp
     private void StepRow(float* S, float dtRaw, float* B, float* C, float* x, float* y, int h, int p0, int p1, float bias, float A, float D)
     {
         float dt = MathF.Max(Softplus(dtRaw + bias), _dtMin);
-        float decay = _aPerState ? 0f : VectorExp.Exp(dt * A);
+        float decayM1 = _aPerState ? 0f : Expm1(dt * A);   // exp(dt A) - 1
         for (int p = p0; p < p1; p++)
         {
             float xp = x[p];
             float* row = S + (long)p * _n;
-            float dot = _aPerState ? DecayUpdateDotPerState(row, B, C, (float*)_a.P + (long)h * _n, dt, dt * xp, _n) : DecayUpdateDot(row, B, C, decay, dt * xp, _n);
+            float dot = _aPerState ? DecayUpdateDotPerState(row, B, C, (float*)_a.P + (long)h * _n, dt, dt * xp, _n) : DecayUpdateDot(row, B, C, decayM1, dt * xp, _n);
             if (y != null)
             {
                 y[p] = dot + D * xp;
@@ -280,6 +280,24 @@ internal sealed unsafe class SelectiveScanOp : CpuOp
         }
     }
 
+    /// <summary>
+    /// exp(x) - 1 for the decay exp(dt A) = 1 + Expm1(dt A), applied as row + row·Expm1(dt A) (#1157, as the GPU's <c>ssm_expm1</c>, #783). The
+    /// decay of small dt lies within ~1e-5 of 1, where one ulp of exp(x) is ~1e-3 of the decay's distance from 1; the Cephes exp
+    /// (<see cref="VectorExp.Exp(float)"/>, #1019) is off there by about an ulp, which a state that hardly decays sums over thousands of rows
+    /// (granite-4.0-h-like dt: outputs 5x further from a float64 scan than the GPU's). Below |x| = 0.5 a Taylor series (relative error
+    /// &lt; 1e-8, no libm), above it the plain form.
+    /// </summary>
+    private static float Expm1(float x)
+    {
+        if (MathF.Abs(x) >= 0.5f)
+        {
+            return VectorExp.Exp(x) - 1f;
+        }
+
+        return x * (1f + x * (1f / 2f + x * (1f / 6f + x * (1f / 24f + x * (1f / 120f + x * (1f / 720f
+            + x * (1f / 5040f + x * (1f / 40320f + x * (1f / 362880f)))))))));
+    }
+
     /// <summary>row[i] = row[i]·exp(dt·a[i]) + b[i]·coef (a decay per state element, Mamba-1); returns dot(row, c).</summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static float DecayUpdateDotPerState(float* row, float* b, float* c, float* a, float dt, float coef, long n)
@@ -287,7 +305,7 @@ internal sealed unsafe class SelectiveScanOp : CpuOp
         float sum = 0;
         for (long i = 0; i < n; i++)
         {
-            float r = row[i] * VectorExp.Exp(dt * a[i]) + b[i] * coef;
+            float r = MathF.FusedMultiplyAdd(b[i], coef, MathF.FusedMultiplyAdd(row[i], Expm1(dt * a[i]), row[i]));
             row[i] = r;
             sum += r * c[i];
         }
@@ -295,20 +313,21 @@ internal sealed unsafe class SelectiveScanOp : CpuOp
         return sum;
     }
 
-    /// <summary>row = row*decay + b*coef; returns dot(row, c).</summary>
+    /// <summary>row = row + row*decayM1 + b*coef (decayM1 = exp(dt A) - 1, <see cref="Expm1"/>); returns dot(row, c).</summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static float DecayUpdateDot(float* row, float* b, float* c, float decay, float coef, long n)
+    private static float DecayUpdateDot(float* row, float* b, float* c, float decayM1, float coef, long n)
     {
         long i = 0;
         float sum = 0;
         if (CpuIsa.Use512)
         {
-            var dv = Vector512.Create(decay);
+            var dv = Vector512.Create(decayM1);
             var cv = Vector512.Create(coef);
             var acc = Vector512<float>.Zero;
             for (; i + 16 <= n; i += 16)
             {
-                var r = Vector512.FusedMultiplyAdd(Vector512.Load(b + i), cv, Vector512.Load(row + i) * dv);
+                var s = Vector512.Load(row + i);
+                var r = Vector512.FusedMultiplyAdd(Vector512.Load(b + i), cv, Vector512.FusedMultiplyAdd(s, dv, s));
                 r.Store(row + i);
                 acc = Vector512.FusedMultiplyAdd(r, Vector512.Load(c + i), acc);
             }
@@ -316,12 +335,13 @@ internal sealed unsafe class SelectiveScanOp : CpuOp
         }
         else if (CpuIsa.Use256)
         {
-            var dv = Vector256.Create(decay);
+            var dv = Vector256.Create(decayM1);
             var cv = Vector256.Create(coef);
             var acc = Vector256<float>.Zero;
             for (; i + 8 <= n; i += 8)
             {
-                var r = Vector256.FusedMultiplyAdd(Vector256.Load(b + i), cv, Vector256.Load(row + i) * dv);
+                var s = Vector256.Load(row + i);
+                var r = Vector256.FusedMultiplyAdd(Vector256.Load(b + i), cv, Vector256.FusedMultiplyAdd(s, dv, s));
                 r.Store(row + i);
                 acc = Vector256.FusedMultiplyAdd(r, Vector256.Load(c + i), acc);
             }
@@ -329,7 +349,7 @@ internal sealed unsafe class SelectiveScanOp : CpuOp
         }
         for (; i < n; i++)
         {
-            float r = row[i] * decay + b[i] * coef;
+            float r = MathF.FusedMultiplyAdd(b[i], coef, MathF.FusedMultiplyAdd(row[i], decayM1, row[i]));
             row[i] = r;
             sum += r * c[i];
         }

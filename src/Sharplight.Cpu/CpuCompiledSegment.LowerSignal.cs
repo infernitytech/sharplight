@@ -75,8 +75,9 @@ internal sealed unsafe partial class CpuCompiledSegment
     {
         var gates = Dense(RefF32(n.Inputs[0]));
         var w = Dense(RefF32(n.Inputs[1]));
+        var spans = n.Inputs.Length > 2 ? Dense(Ref(n.Inputs[2])) : null;
         var y = NewDense(n.Output);
-        AddStep(new LstmOp(gates, w, y, n.Attributes.Get("reverse", false)), gates, y, w);
+        AddStep(new LstmOp(gates, w, y, n.Attributes.Get("reverse", false), spans), Touched(gates, y, w, spans));
         _refs[n.Output] = y;
     }
 }

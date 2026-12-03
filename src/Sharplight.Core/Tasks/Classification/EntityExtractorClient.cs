@@ -11,8 +11,9 @@ namespace Sharplight.Classification;
 
 /// <summary>
 /// The built-in <see cref="IEntityExtractor"/> for GLiNER span models: builds GLiNER's prompt (<c>[CLS] &lt;&lt;ENT&gt;&gt; type1 … &lt;&lt;SEP&gt;&gt;
-/// word1 … [SEP]</c>, every type and word tokenized on its own), runs the <see cref="WellKnown.ExtractEntitiesGraph"/> once per word window with
-/// the rows of the words' first tokens, of the types and every candidate span, and decodes the sigmoid scores greedily (<c>gliner</c>'s
+/// word1 … [SEP]</c>, every type and word tokenized on its own), runs the <see cref="WellKnown.ExtractEntitiesGraph"/> over the word windows of
+/// all texts (several windows per pass, each a packed sequence) with the rows of the words' first tokens, of the types and every candidate span,
+/// and decodes the sigmoid scores greedily (<c>gliner</c>'s
 /// <c>SpanDecoder</c> with <c>greedy_search</c>). Token-level models (span mode "token_level") score every word as start / end / inside of each
 /// type instead, and spans are assembled on the host (<c>TokenDecoder</c>, <see cref="DecodeTokens"/>).
 /// <para>Bi-encoders (<see cref="WellKnown.EncodeEntityTypesGraph"/>): the sequence is <c>[CLS] word1 … [SEP]</c>; the types go through the label
@@ -26,7 +27,7 @@ internal sealed class EntityExtractorClient : IEntityExtractor
     private readonly EncoderInputLayout _layout;
     private readonly CompiledModel _compiled;
     private readonly Value _tokens, _positions, _rowSpans, _seqSpans, _wordRows, _typeRows;
-    private readonly Value? _types, _spans;
+    private readonly Value? _types, _spans, _wordSpans, _groupSequences, _groupWords;
     private readonly bool _bi;
     private readonly int _typeWidth, _labelContext;
     private readonly ITokenizer? _labelTokenizer;
@@ -43,7 +44,12 @@ internal sealed class EntityExtractorClient : IEntityExtractor
 
     /// <summary>Most label encoder tokens per run (the label graph's row bound).</summary>
     private const int LabelTokensPerRun = 2048;
-    private readonly int _axes, _embeddingRows, _entityToken, _separatorToken, _typeCapacity;
+    private readonly int _axes, _embeddingRows, _entityToken, _separatorToken, _typeCapacity, _maxTokens, _maxGroups;
+
+    /// <summary>Most word windows (sequences) per pass of the extraction graph.</summary>
+    internal const int MaxSequencesPerPass = 64;
+
+    private const int GroupRows = WellKnown.EntityGroupRows;
     private readonly bool _embedEntityToken;
     private readonly RunParameters _run = new();
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -77,17 +83,18 @@ internal sealed class EntityExtractorClient : IEntityExtractor
         MaxWords = Math.Max(1, Math.Min(maxWords, MaxSequenceLength - 4));
         // Token-level spans are bounded by the window only (TokenDecoder has no width limit).
         MaxEntityWords = TokenLevel ? MaxWords : Int(md, CanonicalKeys.GlinerMaxWidth);
+        // Several windows per pass (#1015): the head's rows stay bounded by one full window (its spans, or its words for token-level
+        // models), in groups of GroupRows; a pass packs windows up to that, the batch tokens and MaxSequencesPerPass.
+        _maxGroups = (int)(((TokenLevel ? MaxWords : (long)MaxWords * MaxEntityWords) + GroupRows - 1) / GroupRows);
+        _maxTokens = Math.Max(MaxSequenceLength, model.Options.MaxBatchTokens);
         var symbols = new Dictionary<string, long>
         {
-            [WellKnown.SequenceSymbol] = 1,
-            [WellKnown.EntityWordSymbol] = MaxWords,
+            [WellKnown.SequenceSymbol] = MaxSequencesPerPass,
+            [WellKnown.EntityWordSymbol] = (long)_maxGroups * GroupRows,
+            [WellKnown.EntityGroupSymbol] = _maxGroups,
         };
-        if (!TokenLevel)
-        {
-            symbols[WellKnown.EntitySpanSymbol] = (long)MaxWords * MaxEntityWords;
-        }
 
-        _compiled = model.Compile(def.Graph(WellKnown.ExtractEntitiesGraph), symbols, MaxSequenceLength, contextLength: 1);
+        _compiled = model.Compile(def.Graph(WellKnown.ExtractEntitiesGraph), symbols, _maxTokens, contextLength: 1);
         var g = _compiled.Graph;
         _tokens = g.Input(InputRole.TokenIds);
         _positions = g.Input(InputRole.Positions);
@@ -98,8 +105,11 @@ internal sealed class EntityExtractorClient : IEntityExtractor
         _bi = def.Graphs.ContainsKey(WellKnown.EncodeEntityTypesGraph);
         _typeRows = Named(g, _bi ? WellKnown.EntityTypeEmbeddingsInput : WellKnown.EntityTypeRowsInput);
         _spans = TokenLevel ? null : Named(g, WellKnown.EntitySpansInput);
+        _groupWords = TokenLevel ? Named(g, WellKnown.EntityGroupWordsInput) : null;
+        _groupSequences = _bi ? null : Named(g, WellKnown.EntityGroupSequencesInput);
+        _wordSpans = g.Inputs.FirstOrDefault(v => v.Name == WellKnown.EntityWordSpansInput);
         _axes = (int)_positions.Shape[-1].Fixed;
-        _typeCapacity = (int)_typeRows.Shape[0].Fixed;
+        _typeCapacity = Architectures.GlinerSpanHead.TypeCapacity;
         _embeddingRows = TokenEmbeddingRows.Of(g);
         if (_bi)
         {
@@ -190,7 +200,7 @@ internal sealed class EntityExtractorClient : IEntityExtractor
         return BackgroundCompute.RunAsync<IReadOnlyList<EntityExtractionResult>>(_gate, () =>
         {
             var types = _bi ? embeddings ?? TypeEmbeddings(names) : null;
-            return [.. texts.Select(t => Extract(t, names, prompt, types, options))];
+            return Extract(texts, names, prompt, types, options);
         }, cancellationToken);
     }
 
@@ -243,18 +253,76 @@ internal sealed class EntityExtractorClient : IEntityExtractor
         return ([.. tokens], rows);
     }
 
-    private EntityExtractionResult Extract(string text, IReadOnlyList<string> entityTypes, (int[] Tokens, int[] TypeRows) prompt, float[]? types,
-        EntityExtractionOptions options)
+    /// <summary>One word window of a text read as one sequence of a pass.</summary>
+    /// <param name="Text">Index of the text.</param>
+    /// <param name="FirstWord">The window's first word in the text.</param>
+    /// <param name="Words">Words of the window.</param>
+    /// <param name="Sequence">The sequence's tokens and token types.</param>
+    /// <param name="WordRows">The row of each word's first token in the sequence.</param>
+    private sealed record Window(int Text, int FirstWord, int Words, PackedSequence Sequence, int[] WordRows)
     {
-        var words = SplitWords(text);
-        var wordTokens = words.Select(w => _tokenizer.Encode(text.Substring(w.Start, w.End - w.Start), addSpecial: false, parseSpecial: false)).ToList();
-        var entities = new List<TextEntity>();
-        int tokenCount = 0;
+        /// <summary>Head rows of the window: its candidate spans, or its words for token-level models.</summary>
+        public int Rows { get; init; }
+
+        /// <summary>Span (or word) groups of the window.</summary>
+        public int Groups => (Rows + GroupRows - 1) / GroupRows;
+    }
+
+    // Every text is cut into word windows; the windows of all texts are packed into passes, decoded and mapped back to their texts.
+    private List<EntityExtractionResult> Extract(IReadOnlyList<string> texts, IReadOnlyList<string> entityTypes, (int[] Tokens, int[] TypeRows) prompt,
+        float[]? types, EntityExtractionOptions options)
+    {
+        var words = new List<(int Start, int End)>[texts.Count];
+        var windows = new List<Window>();
+        var tokenCounts = new int[texts.Count];
+        for (int t = 0; t < texts.Count; t++)
+        {
+            words[t] = SplitWords(texts[t]);
+            foreach (var window in Windows(t, texts[t], words[t], prompt))
+            {
+                tokenCounts[t] += window.Sequence.Tokens.Length;
+                if (window.Words > 0)
+                {
+                    windows.Add(window);
+                }
+            }
+        }
+
+        var entities = new List<TextEntity>[texts.Count];
+        for (int t = 0; t < texts.Count; t++)
+        {
+            entities[t] = [];
+        }
+
+        foreach (var (window, scored) in RunPasses(windows, prompt, types))
+        {
+            for (int i = 0; i < scored.Length; i++)
+            {
+                scored[i] = 1f / (1f + MathF.Exp(-scored[i]));
+            }
+
+            var decoded = TokenLevel ? DecodeTokens(scored, window.Words, entityTypes.Count, options) : Decode(scored, window.Words, entityTypes.Count, options);
+            string text = texts[window.Text];
+            foreach (var span in decoded)
+            {
+                int start = words[window.Text][window.FirstWord + span.Start].Start;
+                int end = words[window.Text][window.FirstWord + span.End].End;
+                entities[window.Text].Add(new TextEntity(entityTypes[span.Type], span.Score, text[start..end], start, end));
+            }
+        }
+
+        return [.. entities.Select((e, t) => new EntityExtractionResult(e, tokenCounts[t]))];
+    }
+
+    // The word windows of one text: from the first word on, the longest run of words that fits the word and token limits (at least one word;
+    // a text without words gives one empty window).
+    private IEnumerable<Window> Windows(int text, string value, List<(int Start, int End)> words, (int[] Tokens, int[] TypeRows) prompt)
+    {
+        var wordTokens = words.Select(w => _tokenizer.Encode(value.Substring(w.Start, w.End - w.Start), addSpecial: false, parseSpecial: false)).ToList();
+        int room = MaxSequenceLength - _layout.SingleSpecials - prompt.Tokens.Length;
         int first = 0;
         do
         {
-            // The longest window of words from `first` that fits the word and token limits (at least one word).
-            int room = MaxSequenceLength - _layout.SingleSpecials - prompt.Tokens.Length;
             int last = first;
             int used = 0;
             while (last < words.Count && last - first < MaxWords && (last == first || used + wordTokens[last].Length <= room))
@@ -270,26 +338,44 @@ internal sealed class EntityExtractorClient : IEntityExtractor
                 window[0] = window[0][..room];
             }
 
-            var scored = Run(prompt, types, window, out var sequence, out _);
-            tokenCount += sequence.Length;
-            for (int i = 0; i < scored.Length; i++)
-            {
-                scored[i] = 1f / (1f + MathF.Exp(-scored[i]));
-            }
-
-            var decoded = TokenLevel ? DecodeTokens(scored, last - first, entityTypes.Count, options) : Decode(scored, last - first, entityTypes.Count, options);
-            foreach (var span in decoded)
-            {
-                int start = words[first + span.Start].Start;
-                int end = words[first + span.End].End;
-                entities.Add(new TextEntity(entityTypes[span.Type], span.Score, text[start..end], start, end));
-            }
-
+            yield return MakeWindow(text, first, prompt, window);
             first = last;
         }
         while (first < words.Count);
+    }
 
-        return new EntityExtractionResult(entities, tokenCount);
+    private Window MakeWindow(int text, int firstWord, (int[] Tokens, int[] TypeRows) prompt, List<int[]> words)
+    {
+        var body = new List<int>(prompt.Tokens);
+        var wordRows = new int[words.Count];
+        for (int w = 0; w < words.Count; w++)
+        {
+            // A word without tokens (nothing left after normalization) reads the next row, where GLiNER reads a zero vector.
+            wordRows[w] = 1 + body.Count;
+            body.AddRange(words[w]);
+        }
+
+        var sequence = _layout.Single(body.ToArray());
+        int n = sequence.Tokens.Length;
+        for (int w = 0; w < words.Count; w++)
+        {
+            wordRows[w] = Math.Min(wordRows[w], n - 1);
+        }
+
+        int rows = TokenLevel ? words.Count : SpanCount(words.Count, MaxEntityWords);
+        return new Window(text, firstWord, words.Count, sequence, wordRows) { Rows = rows };
+    }
+
+    // Candidate spans of a window of `words` words with widths below `maxWidth`.
+    private static int SpanCount(int words, int maxWidth)
+    {
+        int count = 0;
+        for (int s = 0; s < words; s++)
+        {
+            count += Math.Min(maxWidth, words - s);
+        }
+
+        return count;
     }
 
     /// <summary>
@@ -307,8 +393,9 @@ internal sealed class EntityExtractorClient : IEntityExtractor
             throw new ArgumentException("The text does not fit one window.", nameof(text));
         }
 
-        var logits = Run(prompt, types, words, out var tokens, out var wordRows);
-        return (tokens, wordRows, logits);
+        var window = MakeWindow(0, 0, prompt, words);
+        var logits = window.Words == 0 ? [] : RunPasses([window], prompt, types).Single().Logits;
+        return (window.Sequence.Tokens, window.WordRows, logits);
     }
 
     /// <summary>The label encoder's tokens of an entity type (<c>[CLS] type [SEP]</c>, truncated to its context) of a bi-encoder.</summary>
@@ -419,64 +506,133 @@ internal sealed class EntityExtractorClient : IEntityExtractor
     }
 
     /// <summary>
-    /// Runs one window: the logit of every candidate span (in start, width order) for every type; token-level models: the start, end and inside
-    /// logits of every word and type ([words, types, 3]).
+    /// Runs <paramref name="windows"/> in as few passes as fit: per window the logit of every candidate span (in start, width order) for every
+    /// type; token-level models: the start, end and inside logits of every word and type ([words, types, 3]).
     /// </summary>
-    private float[] Run((int[] Tokens, int[] TypeRows) prompt, float[]? typeEmbeddings, List<int[]> words, out int[] tokens, out int[] rowsOfWords)
+    private IEnumerable<(Window Window, float[] Logits)> RunPasses(List<Window> windows, (int[] Tokens, int[] TypeRows) prompt, float[]? typeEmbeddings)
     {
-        var body = new List<int>(prompt.Tokens);
-        var wordRows = new int[Math.Max(1, words.Count)];
-        for (int w = 0; w < words.Count; w++)
+        for (int first = 0; first < windows.Count;)
         {
-            // A word without tokens (nothing left after normalization) reads the next row, where GLiNER reads a zero vector.
-            wordRows[w] = 1 + body.Count;
-            body.AddRange(words[w]);
-        }
-
-        var sequence = _layout.Single(body.ToArray());
-        int n = sequence.Tokens.Length;
-        tokens = sequence.Tokens;
-        for (int w = 0; w < words.Count; w++)
-        {
-            wordRows[w] = Math.Min(wordRows[w], n - 1);
-        }
-
-        rowsOfWords = wordRows[..words.Count];
-        if (words.Count == 0)
-        {
-            return [];
-        }
-
-        TokenEmbeddingRows.Check(sequence.Tokens, _embeddingRows, "texts");
-        var spans = new List<int>();
-        int k = TokenLevel ? 0 : MaxEntityWords;
-        for (int s = 0; s < words.Count; s++)
-        {
-            for (int width = 0; width < k && s + width < words.Count; width++)
+            int last = first;
+            int tokens = 0;
+            int groups = 0;
+            while (last < windows.Count && last - first < MaxSequencesPerPass && (last == first
+                || (tokens + windows[last].Sequence.Tokens.Length <= _maxTokens && groups + windows[last].Groups <= _maxGroups)))
             {
-                spans.Add(s);
-                spans.Add(s + width);
+                tokens += windows[last].Sequence.Tokens.Length;
+                groups += windows[last].Groups;
+                last++;
             }
-        }
 
+            var pass = windows.GetRange(first, last - first);
+            var logits = Run(pass, prompt, typeEmbeddings, tokens, groups);
+            for (int i = 0; i < pass.Count; i++)
+            {
+                yield return (pass[i], logits[i]);
+            }
+
+            first = last;
+        }
+    }
+
+    // One pass over the packed windows (tokens and groups: their totals): the logits of each window.
+    private float[][] Run(List<Window> pass, (int[] Tokens, int[] TypeRows) prompt, float[]? typeEmbeddings, int n, int groups)
+    {
+        var tokens = new int[n];
+        var tokenTypes = _types is null ? null : new int[n];
         var positions = new int[n * _axes];
         var rows = new int[n * 2];
-        for (int t = 0; t < n; t++)
+        var seqSpans = new int[pass.Count * 2];
+        var wordRows = new int[pass.Sum(w => w.Words)];
+        var wordSpans = new int[pass.Count * 2];
+        var typeRows = new int[pass.Count * _typeCapacity];
+        var groupSequences = new int[groups];
+        var groupRows = new int[groups * GroupRows * (TokenLevel ? 1 : 2)];
+        int row = 0, word = 0, group = 0;
+        for (int s = 0; s < pass.Count; s++)
         {
-            positions.AsSpan(t * _axes, Math.Min(_axes, 3)).Fill(t);
-            rows[t * 2 + 1] = n;
+            var window = pass[s];
+            var sequence = window.Sequence;
+            int length = sequence.Tokens.Length;
+            TokenEmbeddingRows.Check(sequence.Tokens, _embeddingRows, "texts");
+            sequence.Tokens.CopyTo(tokens, row);
+            if (tokenTypes is not null)
+            {
+                sequence.TokenTypes?.CopyTo(tokenTypes, row);
+            }
+
+            for (int t = 0; t < length; t++)
+            {
+                positions.AsSpan((row + t) * _axes, Math.Min(_axes, 3)).Fill(t);
+                rows[(row + t) * 2] = row;
+                rows[(row + t) * 2 + 1] = length;
+            }
+
+            seqSpans[s * 2] = row;
+            seqSpans[s * 2 + 1] = length;
+            wordSpans[s * 2] = word;
+            wordSpans[s * 2 + 1] = window.Words;
+            for (int w = 0; w < window.Words; w++)
+            {
+                wordRows[word + w] = row + window.WordRows[w];
+            }
+
+            // Unused type entries read the sequence's first row (their columns are ignored).
+            typeRows.AsSpan(s * _typeCapacity, _typeCapacity).Fill(row);
+            for (int t = 0; t < prompt.TypeRows.Length && !_bi; t++)
+            {
+                typeRows[s * _typeCapacity + t] = row + prompt.TypeRows[t] + 1;
+            }
+
+            // The window's head rows (spans, or words) in groups of GroupRows; unused rows of its last group repeat its first.
+            int r = group * GroupRows;
+            if (TokenLevel)
+            {
+                for (int i = 0; i < window.Groups * GroupRows; i++)
+                {
+                    groupRows[r + i] = word + (i < window.Words ? i : 0);
+                }
+            }
+            else
+            {
+                int i = 0;
+                for (int st = 0; st < window.Words; st++)
+                {
+                    for (int width = 0; width < MaxEntityWords && st + width < window.Words; width++, i++)
+                    {
+                        groupRows[(r + i) * 2] = word + st;
+                        groupRows[(r + i) * 2 + 1] = word + st + width;
+                    }
+                }
+
+                for (; i < window.Groups * GroupRows; i++)
+                {
+                    groupRows[(r + i) * 2] = word;
+                    groupRows[(r + i) * 2 + 1] = word;
+                }
+            }
+
+            groupSequences.AsSpan(group, window.Groups).Fill(s);
+            row += length;
+            word += window.Words;
+            group += window.Groups;
         }
 
-        _compiled.SetInput<int>(_tokens, sequence.Tokens);
+        _compiled.SetInput<int>(_tokens, tokens);
         _compiled.SetInput<int>(_positions, positions);
         if (_types is not null)
         {
-            _compiled.SetInput<int>(_types, sequence.TokenTypes ?? new int[n]);
+            _compiled.SetInput<int>(_types, tokenTypes!);
         }
 
         _compiled.SetInput<int>(_rowSpans, rows);
-        _compiled.SetInput<int>(_seqSpans, [0, n]);
+        _compiled.SetInput<int>(_seqSpans, seqSpans);
         _compiled.SetInput<int>(_wordRows, wordRows);
+        if (_wordSpans is not null)
+        {
+            _compiled.SetInput<int>(_wordSpans, wordSpans);
+        }
+
         if (typeEmbeddings is not null)
         {
             var embeddings = new float[_typeCapacity * _typeWidth];
@@ -485,38 +641,41 @@ internal sealed class EntityExtractorClient : IEntityExtractor
         }
         else
         {
-            var typeRows = new int[_typeCapacity];
-            for (int t = 0; t < prompt.TypeRows.Length; t++)
-            {
-                typeRows[t] = prompt.TypeRows[t] + 1;
-            }
-
             _compiled.SetInput<int>(_typeRows, typeRows);
         }
 
-        int count = TokenLevel ? words.Count : spans.Count / 2;
-        int types = prompt.TypeRows.Length;
-        _run.Symbols[WellKnown.TokenSymbol] = n;
-        _run.Symbols[WellKnown.SequenceSymbol] = 1;
-        _run.Symbols[WellKnown.EntityWordSymbol] = words.Count;
-        if (_spans is not null)
+        if (_groupSequences is not null)
         {
-            _compiled.SetInput<int>(_spans, spans.ToArray());
-            _run.Symbols[WellKnown.EntitySpanSymbol] = count;
+            _compiled.SetInput<int>(_groupSequences, groupSequences);
         }
 
+        _compiled.SetInput<int>(TokenLevel ? _groupWords! : _spans!, groupRows);
+        _run.Symbols[WellKnown.TokenSymbol] = n;
+        _run.Symbols[WellKnown.SequenceSymbol] = pass.Count;
+        _run.Symbols[WellKnown.EntityWordSymbol] = word;
+        _run.Symbols[WellKnown.EntityGroupSymbol] = groups;
         _compiled.Run(_run);
         // Rows of [capacity] span logits or of [capacity, 3] word logits; the request's types come first.
         int per = TokenLevel ? 3 : 1;
-        var padded = new float[count * _typeCapacity * per];
+        int types = prompt.TypeRows.Length;
+        var padded = new float[groups * GroupRows * _typeCapacity * per];
         _compiled.GetOutput<float>(WellKnown.LogitsOutput, padded);
-        var logits = new float[count * types * per];
-        for (int i = 0; i < count; i++)
+        var result = new float[pass.Count][];
+        group = 0;
+        for (int s = 0; s < pass.Count; s++)
         {
-            padded.AsSpan(i * _typeCapacity * per, types * per).CopyTo(logits.AsSpan(i * types * per, types * per));
+            var window = pass[s];
+            var logits = new float[window.Rows * types * per];
+            for (int i = 0; i < window.Rows; i++)
+            {
+                padded.AsSpan((group * GroupRows + i) * _typeCapacity * per, types * per).CopyTo(logits.AsSpan(i * types * per, types * per));
+            }
+
+            result[s] = logits;
+            group += window.Groups;
         }
 
-        return logits;
+        return result;
     }
 
     /// <summary>A decoded span: first and last word, type, score.</summary>

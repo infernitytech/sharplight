@@ -58,8 +58,11 @@ public class UniversalSegmenterTests
     [Theory]
     [InlineData("mask2former-swin-tiny-coco-instance")]
     [InlineData("mask2former-swin-tiny-coco-panoptic")]
+    [InlineData("mask2former-swin-large-coco-instance")]
+    [InlineData("mask2former-swin-large-coco-panoptic")]
     [InlineData("tiny-mask2former-resnet-bottleneck")]
     [InlineData("tiny-mask2former-resnet-basic")]
+    [InlineData("tiny-mask2former-dinat")]
     public async Task Mask2FormerInstancesAndPanopticMatchTransformers(string name)
     {
         if (!Available(name))
@@ -132,13 +135,14 @@ public class UniversalSegmenterTests
     }
 
     /// <summary>
-    /// OneFormer (#970) against transformers on a 512 px image (the processor's size): the task token ids computed at import, the semantic scores at the mask
+    /// OneFormer (#970; on DiNAT-L #971, 640 px, reference from transformers 4.46 + NATTEN 0.17) against transformers on an image at the processor's size (512 px): the task token ids computed at import, the semantic scores at the mask
     /// resolution and the label map, the per-query outputs with the instance and panoptic task tokens, and OneFormer's instance (non-overlapping segments)
     /// and panoptic post-processing, from the folder and from an .slm. <c>tools/vision-reference.py</c> writes the reference next to the checkpoint.
     /// </summary>
     [Theory]
     [InlineData("oneformer-ade20k-swin-tiny", false)]
     [InlineData("oneformer-ade20k-swin-tiny", true)]
+    [InlineData("oneformer-ade20k-dinat-large", false)]
     public async Task OneFormerMatchesTransformers(string name, bool package)
     {
         if (!Available(name))
