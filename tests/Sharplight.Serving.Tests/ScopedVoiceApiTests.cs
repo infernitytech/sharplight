@@ -62,6 +62,20 @@ public sealed class ScopedVoiceApiTests : IAsyncLifetime
             o.KeyValidator = new ScopeKeyValidator("scope-2", "key-2");
             o.Resolver = new ScopeResolver(new SharplightRequestContext { Models = models, VoiceLibrary = new VoiceLibrary(Tenant2) { MaxBytes = 1 } });
         });
+        _app.MapGroup("/shared").MapSharplightServer(o =>
+        {
+            o.Operations = false;
+            o.Admin = false;
+            o.KeyValidator = new ScopeKeyValidator("scope-3", "key-3");
+            o.Resolver = new ScopeResolver(new SharplightRequestContext { Models = models });
+        });
+        _app.MapGroup("/off").MapSharplightServer(o =>
+        {
+            o.Operations = false;
+            o.Admin = false;
+            o.KeyValidator = new ScopeKeyValidator("scope-4", "key-4");
+            o.Resolver = new ScopeResolver(new SharplightRequestContext { Models = models, SavedVoicesDisabled = true });
+        });
         await _app.StartAsync();
         _client = _app.GetTestClient();
     }
@@ -138,6 +152,48 @@ public sealed class ScopedVoiceApiTests : IAsyncLifetime
         var creations = _usage.Usages.Where(usage => usage.Api == SharplightApiNames.AudioVoices && usage.Route.EndsWith("/v1/audio/voices", StringComparison.Ordinal)).ToList();
         Assert.Contains(creations, usage => usage is { StatusCode: 200, Scope: "scope-1", InputAudioSeconds: 1 });
         Assert.Contains(_usage.Usages, usage => usage is { Api: SharplightApiNames.AudioVoices, StatusCode: 404, Scope: "scope-2" });
+    }
+
+    [Fact]
+    public async Task RequestsWithSavedVoicesOffResolveNoVoiceOfTheApplicationLibrary()
+    {
+        // A voice in the application's library (the StorageLayout voices folder of a host that shares its storage root with Studio or the CLI, #1225).
+        new VoiceLibrary(Shared).Save(await _cloner.CreateVoiceAsync("anna", new AudioBuffer(new float[8000], 8000), cancellationToken: Ct));
+        StringContent Speech() => new("""{"model":"cloning","input":"hi","voice":"anna"}""", Encoding.UTF8, "application/json");
+
+        // Without a request library the application's library is used.
+        using (var spoken = await SendAsync(HttpMethod.Post, "/shared/v1/audio/speech", "key-3", Speech()))
+        {
+            Assert.Equal(HttpStatusCode.OK, spoken.StatusCode);
+            Assert.Equal("anna", _cloner.LastVoice?.Profile?.Name);
+        }
+
+        Assert.Equal(["anna"], await ListAsync("shared", "key-3"));
+
+        // With saved voices off the name stays a plain name and the routes are 404, although the application has a library.
+        using (var spoken = await SendAsync(HttpMethod.Post, "/off/v1/audio/speech", "key-4", Speech()))
+        {
+            Assert.Equal(HttpStatusCode.OK, spoken.StatusCode);
+            Assert.NotNull(_cloner.LastVoice);
+            Assert.Null(_cloner.LastVoice.Profile);
+        }
+
+        using (var listed = await SendAsync(HttpMethod.Get, "/off/v1/audio/voices", "key-4"))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, listed.StatusCode);
+        }
+
+        using (var deleted = await SendAsync(HttpMethod.Delete, "/off/v1/audio/voices/anna", "key-4"))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, deleted.StatusCode);
+        }
+
+        using (var created = await CreateAsync("off", "key-4", "bert"))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, created.StatusCode);
+        }
+
+        Assert.Equal(["anna"], new VoiceLibrary(Shared).List());
     }
 
     [Fact]

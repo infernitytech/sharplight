@@ -75,6 +75,14 @@ public sealed record SharplightRequestContext
     /// </summary>
     public Speech.VoiceLibrary? VoiceLibrary { get; init; }
 
+    /// <summary>
+    /// No saved voices for this request (#1225): <c>/v1/audio/voices</c> answers 404 and <c>/v1/audio/speech</c> and chat completions' <c>audio.voice</c> resolve
+    /// no saved names, also not from the application's library (a registered <see cref="Speech.VoiceLibrary"/> service, <see cref="Storage.StorageLayout"/>'s
+    /// <c>voices</c> folder), which <see cref="VoiceLibrary"/> = null falls back to. Takes precedence over <see cref="VoiceLibrary"/>. Not covered: a chat model's own
+    /// voice (MiniCPM-o 4.5) speaks the voices of its model library (<c>ChatModelOptions.VoiceLibrary</c>, #1222).
+    /// </summary>
+    public bool SavedVoicesDisabled { get; init; }
+
     /// <summary>Names of the tools a request may declare; null = any, empty = none. Other tools are refused with 400.</summary>
     public IReadOnlySet<string>? AllowedTools { get; init; }
 
