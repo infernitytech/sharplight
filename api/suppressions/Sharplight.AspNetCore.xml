@@ -10,6 +10,20 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Microsoft.Extensions.DependencyInjection.SharplightServerServiceCollectionExtensions.&lt;G&gt;$7B30185E57B8298C6754F16C0BCF4773.AddSharplightEmbeddings(Sharplight.Llm.Embeddings.ITextEmbedder,System.String,System.Action{Sharplight.AspNetCore.RetrievalModels})</Target>
+    <Left>lib/net11.0/Sharplight.AspNetCore.dll</Left>
+    <Right>lib/net11.0/Sharplight.AspNetCore.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Microsoft.Extensions.DependencyInjection.SharplightServerServiceCollectionExtensions.&lt;G&gt;$7B30185E57B8298C6754F16C0BCF4773.AddSharplightReranker(Sharplight.Llm.Embeddings.ITextReranker,System.String,System.Action{Sharplight.AspNetCore.RetrievalModels})</Target>
+    <Left>lib/net11.0/Sharplight.AspNetCore.dll</Left>
+    <Right>lib/net11.0/Sharplight.AspNetCore.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Microsoft.Extensions.DependencyInjection.SharplightServerServiceCollectionExtensions.&lt;G&gt;$7B30185E57B8298C6754F16C0BCF4773.AddSharplightSpeechRecognizer(Sharplight.Speech.ISpeechRecognizer,System.String)</Target>
     <Left>lib/net11.0/Sharplight.AspNetCore.dll</Left>
     <Right>lib/net11.0/Sharplight.AspNetCore.dll</Right>
@@ -25,6 +39,20 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Microsoft.Extensions.DependencyInjection.SharplightServerServiceCollectionExtensions.&lt;G&gt;$7B30185E57B8298C6754F16C0BCF4773.AddSharplightSpeechSynthesizer(Sharplight.Speech.ISpeechSynthesizer,System.String)</Target>
+    <Left>lib/net11.0/Sharplight.AspNetCore.dll</Left>
+    <Right>lib/net11.0/Sharplight.AspNetCore.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Microsoft.Extensions.DependencyInjection.SharplightServerServiceCollectionExtensions.AddSharplightEmbeddings(Microsoft.Extensions.DependencyInjection.IServiceCollection,Sharplight.Llm.Embeddings.ITextEmbedder,System.String,System.Action{Sharplight.AspNetCore.RetrievalModels})</Target>
+    <Left>lib/net11.0/Sharplight.AspNetCore.dll</Left>
+    <Right>lib/net11.0/Sharplight.AspNetCore.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Microsoft.Extensions.DependencyInjection.SharplightServerServiceCollectionExtensions.AddSharplightReranker(Microsoft.Extensions.DependencyInjection.IServiceCollection,Sharplight.Llm.Embeddings.ITextReranker,System.String,System.Action{Sharplight.AspNetCore.RetrievalModels})</Target>
     <Left>lib/net11.0/Sharplight.AspNetCore.dll</Left>
     <Right>lib/net11.0/Sharplight.AspNetCore.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -53,6 +81,20 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.AspNetCore.ImageApi.AddSharplightImageGenerator(Microsoft.Extensions.DependencyInjection.IServiceCollection,Sharplight.ImageGeneration.IImageGenerator,System.String,System.Action{Sharplight.AspNetCore.ImageModels})</Target>
+    <Left>lib/net11.0/Sharplight.AspNetCore.dll</Left>
+    <Right>lib/net11.0/Sharplight.AspNetCore.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.AspNetCore.RetrievalModels.get_Embedders</Target>
+    <Left>lib/net11.0/Sharplight.AspNetCore.dll</Left>
+    <Right>lib/net11.0/Sharplight.AspNetCore.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.AspNetCore.RetrievalModels.get_Rerankers</Target>
     <Left>lib/net11.0/Sharplight.AspNetCore.dll</Left>
     <Right>lib/net11.0/Sharplight.AspNetCore.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>

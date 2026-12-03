@@ -219,7 +219,10 @@ leave `Sharplight.Llm`: `Sharplight.Llm.Embeddings` → `Sharplight.Embeddings` 
 embedding), `Sharplight.Llm.Classification` → `Sharplight.Classification`, `Sharplight.Llm.Scoring` → `Sharplight.Scoring` (type names
 unchanged unless listed). Results are `{Kind}Result`; a result's item list is named after its items (`Embeddings`, `Predictions`,
 `Entities`, `Scores`); a result for one input has `TokenCount`, a batch result `TokenCounts` (per input) and `TotalTokens`. Queries vs
-documents is one option on every embedder: `InputType` (`EmbeddingInputType.Query` / `Document`).
+documents is one option on every embedder: `InputType` (`EmbeddingInputType.Query` / `Document`). Signatures that take the moved types
+change with them (source compatible with the new `using`, binary breaks): `PromptSegment`, `PromptSegmentRole` (now `Sharplight.Scoring`),
+AspNetCore's `AddSharplightEmbeddings(ITextEmbedder, ...)`, `AddSharplightReranker(ITextReranker, ...)`, `RetrievalModels.Embedders` /
+`Rerankers`, the classification registrations and `ClassificationModels`, and Extensions.AI's `SharplightEmbeddingGenerator(ITextEmbedder, ...)`.
 
 | Old (0.5) | New (0.6) | Kind |
 |---|---|---|

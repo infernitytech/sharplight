@@ -10,6 +10,13 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Microsoft.Extensions.DependencyInjection.SharplightAIServiceCollectionExtensions.&lt;G&gt;$7B30185E57B8298C6754F16C0BCF4773.AddSharplightEmbeddingGenerator(Sharplight.Llm.Embeddings.ITextEmbedder)</Target>
+    <Left>lib/net11.0/Sharplight.Extensions.AI.dll</Left>
+    <Right>lib/net11.0/Sharplight.Extensions.AI.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Microsoft.Extensions.DependencyInjection.SharplightAIServiceCollectionExtensions.&lt;G&gt;$7B30185E57B8298C6754F16C0BCF4773.AddSharplightEmbeddingGenerator(System.Action{Sharplight.Tasks.TaskLoadOptions,System.IServiceProvider},System.Object)</Target>
     <Left>lib/net11.0/Sharplight.Extensions.AI.dll</Left>
     <Right>lib/net11.0/Sharplight.Extensions.AI.dll</Right>
@@ -24,6 +31,13 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Microsoft.Extensions.DependencyInjection.SharplightAIServiceCollectionExtensions.AddSharplightEmbeddingGenerator(Microsoft.Extensions.DependencyInjection.IServiceCollection,Sharplight.Llm.Embeddings.ITextEmbedder)</Target>
+    <Left>lib/net11.0/Sharplight.Extensions.AI.dll</Left>
+    <Right>lib/net11.0/Sharplight.Extensions.AI.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Microsoft.Extensions.DependencyInjection.SharplightAIServiceCollectionExtensions.AddSharplightEmbeddingGenerator(Microsoft.Extensions.DependencyInjection.IServiceCollection,System.Action{Sharplight.Tasks.TaskLoadOptions,System.IServiceProvider},System.Object)</Target>
     <Left>lib/net11.0/Sharplight.Extensions.AI.dll</Left>
     <Right>lib/net11.0/Sharplight.Extensions.AI.dll</Right>
@@ -32,6 +46,20 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Extensions.AI.SharplightChatClient.Load(Sharplight.Models.ModelLoader,System.String,Sharplight.Llm.LlmLoadOptions,Sharplight.Extensions.AI.SharplightChatClientOptions)</Target>
+    <Left>lib/net11.0/Sharplight.Extensions.AI.dll</Left>
+    <Right>lib/net11.0/Sharplight.Extensions.AI.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Extensions.AI.SharplightEmbeddingGenerator.#ctor(Sharplight.Llm.Embeddings.ITextEmbedder,System.Boolean,System.String)</Target>
+    <Left>lib/net11.0/Sharplight.Extensions.AI.dll</Left>
+    <Right>lib/net11.0/Sharplight.Extensions.AI.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Extensions.AI.SharplightEmbeddingGenerator.get_Model</Target>
     <Left>lib/net11.0/Sharplight.Extensions.AI.dll</Left>
     <Right>lib/net11.0/Sharplight.Extensions.AI.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
