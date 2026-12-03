@@ -10,6 +10,10 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+MiniCPM-o 4.5 TTS token generator (#992, docs/model-support.md section 12.6): openbmb's `tts/MiniCPM-o-4_5-tts-F16.gguf` imports as
+  `minicpmo_tts`; `MiniCpmoTts` turns the LLM's tokens and final hidden states into S3 speech tokens for MiniCPM-o's token2wav (greedy tokens equal
+  to openbmb's remote code). Not yet wired into chat speech output.
+
 Span scoring over HTTP (#1115, docs/api-overview.md section 5): `POST /v1/score/spans` serves decision models (`ISpanScorer`: Clef, vLLM
   Decision 2.0) registered with `services.AddSharplightSpanScorer(scorer, name)` or hosted as `span-scoring` task models; a prompt is a list of
   `text` / `question` / `option` segments, the answer one score and probability per option and the best option per question
