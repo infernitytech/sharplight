@@ -272,7 +272,7 @@ public class Hunyuan3DTests
         try
         {
             string package = Path.Combine(temp, "hunyuan3d.slm");
-            TestHost.Converter.Convert(Path.Combine(Root, Mini), package);
+            TestHost.Packages.Convert(Path.Combine(Root, Mini), package);
             var slot = Env.Vulkan() ?? Env.Cpu();
             using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = package, Devices = [slot] });
             using var generator = new TaskClientProvider([.. Env.TaskFactories()]).Create<IMeshGenerator>(model);
@@ -335,7 +335,7 @@ public class Hunyuan3DTests
         try
         {
             string package = Path.Combine(temp, "hunyuan3d-mv.slm");
-            TestHost.Converter.Convert(Path.Combine(Root, Name), package);
+            TestHost.Packages.Convert(Path.Combine(Root, Name), package);
             Mesh3D expected;
             using (var folder = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Path.Combine(Root, Name), Devices = [slot] }))
             using (var generator = new TaskClientProvider([.. Env.TaskFactories()]).Create<IMeshGenerator>(folder))

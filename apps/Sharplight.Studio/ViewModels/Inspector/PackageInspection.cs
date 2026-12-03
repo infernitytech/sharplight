@@ -71,7 +71,7 @@ internal sealed partial class PackageInspection : ObservableObject
     /// <exception cref="IOException">The file cannot be read.</exception>
     public static PackageInspection Read(string path, ModelManifest? manifest)
     {
-        var info = ModelPackageReader.Open(path);
+        var info = ModelPackage.Inspect(path);
         DefinitionInfo? definition = null;
         string? error = null;
         try

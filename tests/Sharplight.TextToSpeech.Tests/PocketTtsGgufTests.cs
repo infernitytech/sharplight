@@ -274,7 +274,7 @@ public class PocketTtsGgufTests
         string path = Path.Combine(folder, $"pockettts-gguf-{Guid.NewGuid():N}.slm");
         try
         {
-            TtsModels.Services.GetRequiredService<ModelConverter>().Convert(Text, path, null, [new(AuxiliaryRoles.Mmproj, Projector)]);
+            TtsModels.Services.GetRequiredService<PackageTools>().Convert(Text, path, null, [new(AuxiliaryRoles.Mmproj, Projector)]);
             using var original = LoadGguf(false);
             using var packaged = TtsModels.Load(TtsModels.Open(false), path);
             using var a = (PocketTtsSynthesizer)TtsModels.Synthesizer(original);

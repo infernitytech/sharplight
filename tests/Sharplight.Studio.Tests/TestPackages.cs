@@ -59,10 +59,10 @@ internal static class TestPackages
             },
         };
 
-        var code = new CompilationCache(Descriptor(ArtifactTiers.Code, "spirv", (ArtifactDescriptorKeys.Target, "spirv_1_6"), (ArtifactDescriptorKeys.Subgroup, "32")));
+        var code = new ArtifactSet(Descriptor(ArtifactTiers.Code, "spirv", (ArtifactDescriptorKeys.Target, "spirv_1_6"), (ArtifactDescriptorKeys.Subgroup, "32")));
         code.Put(CodeKernelKey, new byte[64]);
         code.Put("kernel/ffeeddccbbaa99887766554433221100", new byte[32]);
-        var binary = new CompilationCache(Descriptor(ArtifactTiers.Binary, "pipeline-cache", (ArtifactDescriptorKeys.Vendor, "1234")));
+        var binary = new ArtifactSet(Descriptor(ArtifactTiers.Binary, "pipeline-cache", (ArtifactDescriptorKeys.Vendor, "1234")));
         binary.Put("test/pipeline_cache", new byte[100]);
         ModelPackage.Save(path, definition, [code, binary]);
     }

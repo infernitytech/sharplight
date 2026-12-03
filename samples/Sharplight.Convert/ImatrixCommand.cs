@@ -65,7 +65,7 @@ internal sealed class ImatrixCommand(SampleRuntime runtime)
         var (statistics, chunks) = ImportanceCalibration.Collect(runtime, path, text, chunk, parseResult.GetValue(_chunks),
             parseResult.GetValue(_processOutput), parseResult.GetValue(_threads), CalibrationOptions.DeviceOf(parseResult, _device), output, cancellationToken);
         string target = parseResult.GetValue(_output)!;
-        var info = ModelPackageReader.Open(path);
+        var info = ModelPackage.Inspect(path);
         int written = ImportanceMatrixFile.Save(target, statistics.Entries.Values, [Path.GetFileName(text)], chunks, chunk, PackageArgument.SourceArchitecture(info),
             PackageArgument.SourceFusedTensors(info));
         output.WriteLine($"Saved {target}: {written} entries over {chunks} chunk(s).");

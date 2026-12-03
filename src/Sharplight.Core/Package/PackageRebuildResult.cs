@@ -2,7 +2,7 @@ using Sharplight.Models;
 
 namespace Sharplight.Package;
 
-/// <summary>The result of <see cref="PackageRebuilder.Rebuild"/>.</summary>
+/// <summary>The result of <see cref="PackageTools.Rebuild"/>.</summary>
 /// <param name="PackagePath">The package that was written.</param>
 /// <param name="Graphs">The number of rebuilt graphs.</param>
 /// <param name="PreviousRecord">The build record the package had, or <see langword="null"/> (written before Sharplight stored one).</param>

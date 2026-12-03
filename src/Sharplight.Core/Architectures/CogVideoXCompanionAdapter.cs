@@ -81,7 +81,7 @@ public sealed class CogVideoXCompanionAdapter : ICompositeModelAdapter
             OwnedResources = resources,
             Path = primary.Path,
             FormatData = primary.FormatData,
-            CompilationCaches = primary.CompilationCaches,
+            Artifacts = primary.Artifacts,
         };
         return new CogVideoXAdapter().Build(new ModelSourceSet { Primary = merged }, options);
     }

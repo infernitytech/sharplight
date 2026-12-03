@@ -211,8 +211,8 @@ public class PocketTtsTests
         string path = Path.Combine(folder, $"pockettts-{Guid.NewGuid():N}.slm");
         try
         {
-            TtsModels.Services.GetRequiredService<ModelConverter>().Convert(TtsModels.PocketTts, path);
-            Assert.Equal(ModelKinds.SpeechSynthesis, ModelPackageReader.Open(path).Definition.Description.Kind);
+            TtsModels.Services.GetRequiredService<PackageTools>().Convert(TtsModels.PocketTts, path);
+            Assert.Equal(ModelKinds.SpeechSynthesis, ModelPackage.Inspect(path).Definition.Description.Kind);
             using var original = TtsModels.Load(TtsModels.Open(false), TtsModels.PocketTts);
             using var packaged = TtsModels.Load(TtsModels.Open(false), path);
             using var a = (PocketTtsSynthesizer)TtsModels.Synthesizer(original);

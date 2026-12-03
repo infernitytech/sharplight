@@ -36,12 +36,12 @@ internal sealed class FakePrecompiler : IPrecompileService
 
     public TaskCompletionSource? Gate { get; set; }
 
-    public Func<string, IProgress<PrecompileProgress>, CancellationToken, Task<PackagePrecompileReport>>? Run { get; set; }
+    public Func<string, IProgress<PrecompileProgress>, CancellationToken, Task<PackagePrecompileResult>>? Run { get; set; }
 
     /// <summary>Replaces the whole behavior with the targets at hand (e.g. the real <c>PrecompileService</c>); checked before <see cref="Run"/>.</summary>
-    public Func<string, PrecompileTargets, IProgress<PrecompileProgress>, CancellationToken, Task<PackagePrecompileReport>>? RunTargets { get; set; }
+    public Func<string, PrecompileTargets, IProgress<PrecompileProgress>, CancellationToken, Task<PackagePrecompileResult>>? RunTargets { get; set; }
 
-    public PackagePrecompileReport Report { get; set; } = new("", [], [], [], [], 0, 0, TimeSpan.Zero);
+    public PackagePrecompileResult Report { get; set; } = new("", [], [], [], [], 0, 0, TimeSpan.Zero);
 
     public bool IsBusy(string path)
     {
@@ -51,7 +51,7 @@ internal sealed class FakePrecompiler : IPrecompileService
         }
     }
 
-    public Task<PackagePrecompileReport> PrecompileAsync(string path, IProgress<PrecompileProgress> progress, CancellationToken cancellationToken)
+    public Task<PackagePrecompileResult> PrecompileAsync(string path, IProgress<PrecompileProgress> progress, CancellationToken cancellationToken)
         => PrecompileAsync(path, PrecompileTargets.ThisMachine, progress, cancellationToken);
 
     public IReadOnlyList<KnownDevice> KnownDevices() => Known;
@@ -72,10 +72,10 @@ internal sealed class FakePrecompiler : IPrecompileService
     public Task<ArtifactPruneResult> PruneArtifactSetsAsync(string path, IReadOnlySet<string> setIds, bool compact, CancellationToken cancellationToken)
     {
         Prunes.Add((path, setIds, compact));
-        return Task.FromResult(PrecompileService.Prune(path, setIds, compact, cancellationToken));
+        return Task.FromResult(PrecompileService.Prune(TestHost.Packages, path, setIds, compact, cancellationToken));
     }
 
-    public async Task<PackagePrecompileReport> PrecompileAsync(string path, PrecompileTargets targets, IProgress<PrecompileProgress> progress,
+    public async Task<PackagePrecompileResult> PrecompileAsync(string path, PrecompileTargets targets, IProgress<PrecompileProgress> progress,
         CancellationToken cancellationToken)
     {
         Calls.Add(path);

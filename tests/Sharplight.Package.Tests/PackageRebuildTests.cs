@@ -29,11 +29,11 @@ public class PackageRebuildTests
         Assert.SkipUnless(File.Exists(TinyQwen3), $"{TinyQwen3} not present");
         using var tmp = new TempDir();
         string package = tmp.File("qwen3.slm");
-        TestHost.Converter.Convert(TinyQwen3, package, new ConversionOptions { KvCacheType = DataType.Q8_0, ContextLength = 256 });
+        TestHost.Packages.Convert(TinyQwen3, package, new ConversionOptions { KvCacheType = DataType.Q8_0, ContextLength = 256 });
 
-        var record = ModelPackageReader.Open(package).Definition.BuildRecord;
+        var record = ModelPackage.Inspect(package).Definition.BuildRecord;
         Assert.NotNull(record);
-        Assert.Contains("BILD", ModelPackageReader.Open(package).Sections.Select(s => s.Kind));
+        Assert.Contains("BILD", ModelPackage.Inspect(package).Sections.Select(s => s.Kind));
         Assert.True(record.IsRebuildable);
         Assert.Equal(ModelBuildRecord.CurrentBuilderRevision, record.BuilderRevision);
         Assert.Equal(ModelBuildRecord.CurrentEngineVersion, record.EngineVersion);
@@ -54,7 +54,7 @@ public class PackageRebuildTests
         Assert.SkipUnless(File.Exists(TinyQwen3), $"{TinyQwen3} not present");
         using var tmp = new TempDir();
         string package = tmp.File("qwen3.slm");
-        TestHost.Converter.Convert(TinyQwen3, package);
+        TestHost.Packages.Convert(TinyQwen3, package);
 
         var fromSource = TestHost.Loader.Build(TestHost.Loader.Open(TinyQwen3));
         var rebuilt = TestHost.Loader.Build(TestHost.Loader.Open(package), new AdapterOptions { PackageGraphs = PackageGraphs.Rebuild });
@@ -86,7 +86,7 @@ public class PackageRebuildTests
         Assert.SkipUnless(File.Exists(TinyQwen3), $"{TinyQwen3} not present");
         using var tmp = new TempDir();
         string package = tmp.File("qwen3.slm");
-        TestHost.Converter.Convert(TinyQwen3, package);
+        TestHost.Packages.Convert(TinyQwen3, package);
         var log = new List<string>();
 
         using (var model = Load(package, new LlmLoadOptions { KvCacheType = DataType.F32, Log = log.Add }))
@@ -106,7 +106,7 @@ public class PackageRebuildTests
 
         // f16 (every front end's default) keeps a package's smaller caches under Auto, and is honoured under Rebuild.
         string f32Package = tmp.File("qwen3-f32.slm");
-        TestHost.Converter.Convert(TinyQwen3, f32Package, new ConversionOptions { KvCacheType = DataType.F32 });
+        TestHost.Packages.Convert(TinyQwen3, f32Package, new ConversionOptions { KvCacheType = DataType.F32 });
         log.Clear();
         using (var model = Load(f32Package, new LlmLoadOptions { KvCacheType = DataType.F16, Log = log.Add }))
         {
@@ -141,11 +141,11 @@ public class PackageRebuildTests
         using var tmp = new TempDir();
         string package = tmp.File("qwen3.slm");
         string rebuilt = tmp.File("qwen3-q8.slm");
-        TestHost.Converter.Convert(TinyQwen3, package);
-        var result = PackageRebuilder.Rebuild(TestHost.Loader, package, rebuilt, new PackageRebuildOptions { KvCacheType = DataType.F32 });
+        TestHost.Packages.Convert(TinyQwen3, package);
+        var result = TestHost.Packages.Rebuild(package, rebuilt, new PackageBuildOptions { KvCacheType = DataType.F32 });
 
         Assert.Equal(rebuilt, result.PackagePath);
-        var definition = ModelPackageReader.Open(rebuilt).Definition;
+        var definition = ModelPackage.Inspect(rebuilt).Definition;
         Assert.All(definition.States.Where(s => s.Kind is StateKind.KeyCache or StateKind.ValueCache), s => Assert.Equal(DataType.F32, s.Type));
         Assert.Equal(DataType.F32, definition.BuildRecord!.KvCacheType);
         Assert.Equal(Logits(TinyQwen3, new LlmLoadOptions { KvCacheType = DataType.F32 }), Logits(rebuilt, new LlmLoadOptions()));
@@ -158,9 +158,9 @@ public class PackageRebuildTests
         Assert.SkipUnless(File.Exists(TinyGemma3Vl) && File.Exists(TinyGemma3Mmproj), "tiny Gemma 3 VL GGUFs not present");
         using var tmp = new TempDir();
         string package = tmp.File("gemma3-vl.slm");
-        TestHost.Converter.Convert(TinyGemma3Vl, package, auxiliary: [new(AuxiliaryRoles.Mmproj, TinyGemma3Mmproj)]);
+        TestHost.Packages.Convert(TinyGemma3Vl, package, auxiliary: [new(AuxiliaryRoles.Mmproj, TinyGemma3Mmproj)]);
 
-        var record = ModelPackageReader.Open(package).Definition.BuildRecord!;
+        var record = ModelPackage.Inspect(package).Definition.BuildRecord!;
         Assert.Equal(["", AuxiliaryRoles.Mmproj], record.Sources.Select(s => s.Role));
         Assert.NotNull(record.Sources[1].Metadata);
 
@@ -192,7 +192,7 @@ public class PackageRebuildTests
         string vision = tmp.File("gemma3-vl-legacy.slm");
         SaveWithoutRecord(TestHost.Loader.Open(TinyQwen3), plain);
         SaveWithoutRecord(TestHost.Loader.Open(TinyGemma3Vl, [new(AuxiliaryRoles.Mmproj, TinyGemma3Mmproj)]), vision);
-        Assert.Null(ModelPackageReader.Open(plain).Definition.BuildRecord);
+        Assert.Null(ModelPackage.Inspect(plain).Definition.BuildRecord);
 
         Assert.Equal(Logits(TinyQwen3, new LlmLoadOptions { KvCacheType = DataType.F32 }), Logits(plain, new LlmLoadOptions { KvCacheType = DataType.F32 }));
 
@@ -260,9 +260,9 @@ public class PackageRebuildTests
         Assert.SkipUnless(File.Exists(onnx), $"{onnx} not present");
         using var tmp = new TempDir();
         string package = tmp.File("mobilenetv2.slm");
-        TestHost.Converter.Convert(onnx, package);
+        TestHost.Packages.Convert(onnx, package);
 
-        var record = ModelPackageReader.Open(package).Definition.BuildRecord;
+        var record = ModelPackage.Inspect(package).Definition.BuildRecord;
         Assert.NotNull(record);
         Assert.False(record.IsRebuildable);
         Assert.Contains("onnx", record.NotRebuildableReason, StringComparison.OrdinalIgnoreCase);

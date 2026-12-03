@@ -192,8 +192,8 @@ public class Qwen25OmniToken2WavTests
         string path = Path.Combine(folder, $"qwen25-omni-t2w-{Guid.NewGuid():N}.slm");
         try
         {
-            TtsModels.Services.GetRequiredService<ModelConverter>().Convert(Speakers("tiny"), path);
-            Assert.Equal(ModelKinds.AudioCodec, ModelPackageReader.Open(path).Definition.Description.Kind);
+            TtsModels.Services.GetRequiredService<PackageTools>().Convert(Speakers("tiny"), path);
+            Assert.Equal(ModelKinds.AudioCodec, ModelPackage.Inspect(path).Definition.Description.Kind);
             var codes = Ints("tiny", "codes.i32");
             var noise = Floats("tiny", "noise.f32");
             using var original = TtsModels.Load(TtsModels.Open(false), Speakers("tiny"));

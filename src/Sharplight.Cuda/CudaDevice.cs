@@ -699,7 +699,7 @@ internal sealed unsafe class CudaDevice : IComputeDevice
     /// The device stage of <see cref="CudaProvider.StoreDeviceCodeAsync"/>: one cubin per kernel in the artifact store, where loads of
     /// models without stored cubins look for them; cubins there or in <paramref name="stored"/> already are kept.
     /// </summary>
-    internal DeviceCodeStorage StoreDeviceCode(PortableCodeSet portable, ICompilationCacheStore? stored, IProgress<LoadProgress>? progress, CancellationToken cancellationToken)
+    internal DeviceCodeStorage StoreDeviceCode(PortableCodeSet portable, IArtifactSetStore? stored, IProgress<LoadProgress>? progress, CancellationToken cancellationToken)
     {
         var kernels = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal) && !LibraryKernel.TryParse(e.Value.Span, out _, out _)).ToList();
         if (kernels.Count == 0 || StoredCubins is not { } cubins)
@@ -708,7 +708,7 @@ internal sealed unsafe class CudaDevice : IComputeDevice
         }
 
         var target = ArtifactTargets.Single(t => t.Kind == CubinKind);
-        var model = stored is null ? [] : CompilationArtifacts.Matching(stored, this, target);
+        var model = stored is null ? [] : CompilationArtifacts.Matching(stored, target);
         var counter = new LoadProgressCounter(progress, LoadStage.DeviceCompiling, kernels.Count, Info.Name);
         Enter();
         int reused = 0;

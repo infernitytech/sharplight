@@ -205,7 +205,7 @@ public sealed class TinyFluxControlNetKindsTests
         string path = Path.Combine(folder, $"tiny-flux-multi-controlnet-{Guid.NewGuid():N}.slm");
         try
         {
-            TestHost.Converter.Convert(Dev, path, auxiliary: new Dictionary<string, string> { [AuxiliaryRoles.ControlNet] = Plain, [AuxiliaryRoles.ControlNet + ":2"] = Union });
+            TestHost.Packages.Convert(Dev, path, auxiliary: new Dictionary<string, string> { [AuxiliaryRoles.ControlNet] = Plain, [AuxiliaryRoles.ControlNet + ":2"] = Union });
             using var model = Env.Load(path, slot);
             var component = model.Description.Component(DiffusionGraphs.ControlNetRole);
             Assert.Equal(2, component.ConfigValue(DiffusionGraphs.ControlNetsConfigKey, 0));
