@@ -1,0 +1,5 @@
+# 4G cache, real drive (tier on = default; off = SHARPLIGHT_SPARSE_EXPERT_ROWS=0 in tier.sh; this run used an equivalent dev switch)
+lim=0 cache=4G tier=on r=1: generated: 128 tok, 18.44 tok/s | tier fills 4 | hit rate 58.1%, read 36.47 GB, waited 3.66 s
+lim=0 cache=4G tier=off r=1: generated: 128 tok, 17.83 tok/s | tier fills 0 | hit rate 61.5%, read 36.39 GB, waited 3.62 s
+lim=0 cache=4G tier=on r=2: generated: 128 tok, 18.40 tok/s | tier fills 4 | hit rate 58.1%, read 36.47 GB, waited 3.68 s
+lim=0 cache=4G tier=off r=2: generated: 128 tok, 17.93 tok/s | tier fills 0 | hit rate 61.5%, read 36.39 GB, waited 3.60 s

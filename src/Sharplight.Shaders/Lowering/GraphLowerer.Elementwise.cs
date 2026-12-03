@@ -133,7 +133,8 @@ internal sealed partial class GraphLowerer
             EmitRowNormKernel($"{prefix}fused[{label}]+{normTail.Op.Name}", [.. normHead is null ? [] : new[] { normHead }, .. group, normTail], shape,
                 shapeValue.Symbol, inputs, preStmts: statements, normExpr: names[normTail.Inputs[0]], pass1Outputs: outs, postStmts: [],
                 pass2Outputs: [(Produce(normTail.Output), "nrm")], weight, normTail.Op.Name == "RmsNorm" ? 0 : 1, normTail.Attributes.Get<float>("eps"), [normTail.Output],
-                head, slotSum is null ? null : ([.. statements.Select(s => s == plainStatement ? slotSumStatement! : s)], slotSum.Serves));
+                head, slotSum is null ? null : ([.. statements.Select(s => s == plainStatement ? slotSumStatement! : s)], slotSum.Serves),
+                Bf16NormInputs(inputIndex, inputs, shape));
             return;
         }
 
@@ -142,7 +143,8 @@ internal sealed partial class GraphLowerer
             TensorRef? weight = normHead.Inputs.Length > 1 ? Ref(normHead.Inputs[1]) : null;
             EmitRowNormKernel($"{normHead.Op.Name}+fused[{label}]", [normHead, .. group], shape, shapeValue.Symbol,
                 inputs, preStmts: [], normExpr: headInput!, pass1Outputs: [], postStmts: statements,
-                pass2Outputs: outs, weight, normHead.Op.Name == "RmsNorm" ? 0 : 1, normHead.Attributes.Get<float>("eps"), [.. outputs]);
+                pass2Outputs: outs, weight, normHead.Op.Name == "RmsNorm" ? 0 : 1, normHead.Attributes.Get<float>("eps"), [.. outputs],
+                bf16Inputs: Bf16NormInputs(inputIndex, inputs, shape));
             return;
         }
 
@@ -216,7 +218,7 @@ internal sealed partial class GraphLowerer
     private void EmitRowNormKernel(string name, IEnumerable<Node> nodes, long[] shape, string? symbol, List<TensorRef> inputs,
         List<string> preStmts, string normExpr, List<(TensorRef Ref, string Expr)> pass1Outputs, List<string> postStmts,
         List<(TensorRef Ref, string Expr)> pass2Outputs, TensorRef? w, int mode, float eps, IReadOnlyList<Value>? pass2Values = null, RowNormHead? head = null,
-        (List<string> PreStatements, Func<Bindings, bool> Serves)? alternative = null)
+        (List<string> PreStatements, Func<Bindings, bool> Serves)? alternative = null, IReadOnlyDictionary<int, long>? bf16Inputs = null)
     {
         pass2Outputs = [.. pass2Outputs];
         int valueOutputs = pass2Outputs.Count;
@@ -231,9 +233,13 @@ internal sealed partial class GraphLowerer
         // The wide workgroups take rows of 4096 values and more, the subgroup rows rows of up to 256: never both.
         int wideThreads = RowNormWideThreads(rowLength);
         long wideMaxRows = Math.Max(_opt.ComputeUnits, 1);
-        // The FP4 rows only above the wide workgroups' steps (decode batches): a 1024-thread workgroup per row codes its row's groups on a
-        // quarter of its threads, slower than the separate quantize_fp4 launches (RTX 5090, Qwen3-8B-FP4 at 64 rows: 3.3 → 6.9 µs per norm).
-        long fp4MinRows = wideThreads > 0 ? Math.Max(prefillRows, wideMaxRows + 1) : prefillRows;
+        // The FP4 rows only above the wide workgroups' steps (decode batches) by default. #1126: a 1024-thread workgroup per row coded its
+        // row's groups on a quarter of its threads (RTX 5090, Qwen3-8B-FP4 at 64 rows: norm 3.3 → 6.9 µs). #1209 codes them on all threads,
+        // four per group (Fp4QuadCoding): the norm's fastest launches stay at 3.6-3.8 µs, but the decode steps gain nothing measurable
+        // over the two quantize_fp4 launches they save (RTX PRO 6000, 16-128 rows within ±1 %; benchmarks.md section 366), so it stays
+        // opt-in (SHARPLIGHT_NORM_FP4_WIDE_MIN_ROWS).
+        long fp4MinRows = wideThreads > 0 ? Math.Max(prefillRows, DiagnosticSwitches.NormFp4WideMinRows ?? wideMaxRows + 1) : prefillRows;
+        bool fp4WideCoding = wideThreads > 0 && fp4MinRows <= wideMaxRows;
         int? fp4Output = fp8Output is null ? AddFp4CopyOutput(pass2Values, pass2Outputs, valueOutputs, prefill, fp4MinRows) : null;
         var q8Output = fp8Output is null && fp4Output is null ? AddQ8CopyOutput(pass2Values, pass2Outputs, valueOutputs) : null;
         int subgroupRows = RowNormSubgroupRows(rowLength, fp8Output is not null, q8Output is not null || fp4Output is not null);
@@ -253,7 +259,9 @@ internal sealed partial class GraphLowerer
             Fp8Output = fp8Output is { } index ? (index, prefillRows * fp8Group, fp8Group) : null,
             Fp8DenseScaleCapacity = fp8Output is { } dense ? DenseScaleCapacityOf(pass2Outputs[dense].Ref) : 0,
             Q8Output = q8Output,
+            Bf16Inputs = bf16Inputs ?? new Dictionary<int, long>(),
             Fp4Output = fp4Output is { } fp4Index ? (fp4Index, fp4MinRows) : null,
+            Fp4QuadCoding = fp4WideCoding && threads == wideThreads,
             HasWeight = w is not null,
             Mode = mode,
             Epsilon = eps,

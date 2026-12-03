@@ -51,6 +51,51 @@ struct ConvParams
 #endif
 };
 
+// V16_MIN (#1248, MatrixPrecision.Reduced): from steps of V16_MIN rows (p.T, every run) on, the output channels [V_C0, V_C1) (a delta
+// rule's v, read by nothing else) are stored as bf16 (round to nearest even) in the first half of each row's v bytes: channel c of row t at
+// 16-bit word 2 t C + V_C0 + c of y, i.e. word 2 t VS0 + (c - V_C0) from v's first element (state16.slang v_load). The other channels
+// and smaller steps keep f32. Every conv kernel (the walk, conv1d_tokens) stores through conv_store, so the forms round at one point.
+// V16_ALL: at every step (a conv1d_tokens variant the lowering launches only from V16_MIN rows on).
+#ifndef V16_MIN
+#define V16_MIN 0
+#endif
+#ifndef V16_ALL
+#define V16_ALL 0
+#endif
+// X16_MIN (#1305, MatrixPrecision.Reduced): from steps of X16_MIN rows (p.T, every run) on, x is bf16 (written so by the in-projection
+// GEMM, gemm_fp8_native.cu Y16_MIN): element (t, c) is the 16-bit word t C + c of x's bytes (XS == C). Every conv kernel (the walk with
+// its records, conv1d_tokens, conv1d_state) loads through x_load, so the forms see the same values. X16_ALL: at every step (a
+// conv1d_tokens variant the lowering launches only from X16_MIN rows on).
+#ifndef X16_MIN
+#define X16_MIN 0
+#endif
+#ifndef X16_ALL
+#define X16_ALL 0
+#endif
+#if X16_MIN && XS != C
+#error "recurrent.slang: X16_MIN needs a dense x (XS == C)"
+#endif
+float x_load(ConvParams p, uint t, uint c)
+{
+#if X16_MIN
+    if (X16_ALL || p.T >= X16_MIN) return bf2f(((uint16_t*)p.x)[uint64_t(t) * C + c]);
+#endif
+    return p.x[uint64_t(t) * XS + c];
+}
+
+void conv_store(ConvParams p, uint t, uint c, float s)
+{
+#if V16_MIN
+    if ((V16_ALL || p.T >= V16_MIN) && c >= V_C0 && c < V_C1)
+    {
+        uint b = asuint(s);
+        ((uint16_t*)p.y)[2 * uint64_t(t) * C + V_C0 + c] = (b & 0x7FFFFFFFu) > 0x7F800000u ? uint16_t((b >> 16) | 0x40u) : uint16_t((b + 0x7FFFu + ((b >> 16) & 1u)) >> 16);
+        return;
+    }
+#endif
+    p.y[uint64_t(t) * C + c] = s;
+}
+
 [shader("compute")]
 [numthreads(128, 1, 1)]
 void conv1d(uint3 dtid : SV_DispatchThreadID, uniform ConvParams p)
@@ -105,7 +150,7 @@ void conv1d(uint3 dtid : SV_DispatchThreadID, uniform ConvParams p)
 
     for (uint t = tBeg; t < tEnd; t++)
     {
-        win[KS - 1] = p.x[uint64_t(t) * XS + c];
+        win[KS - 1] = x_load(p, t, c);
 #if ROLLBACK
         if (tentative) recOut[uint64_t(t - tBeg) * RW] = win[KS - 1];
 #endif
@@ -117,7 +162,7 @@ void conv1d(uint3 dtid : SV_DispatchThreadID, uniform ConvParams p)
 #if ACT_SILU
         s = s / (1.0 + exp(-s));
 #endif
-        p.y[uint64_t(t) * C + c] = s;
+        conv_store(p, t, c, s);
         [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = win[j + 1];
 #if SNAPSHOT
         if (snapK > 0 && t + 1 == tBeg + uint(snapK))
@@ -144,7 +189,7 @@ void conv1d(uint3 dtid : SV_DispatchThreadID, uniform ConvParams p)
 // Input of channel c at run-local index i (negative: from the carried state, zero for a fresh sequence).
 float conv_in(ConvParams p, float* state, uint tBeg, bool fresh, int i, uint c)
 {
-    if (i >= 0) return p.x[uint64_t(tBeg + uint(i)) * XS + c];
+    if (i >= 0) return x_load(p, tBeg + uint(i), c);
     return fresh ? 0.0 : state[uint64_t(KS - 1 + i) * C + c];
 }
 
@@ -212,7 +257,7 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
         // between the stores would wait for them, one memory round trip per row. A run starting inside the block refills its window
         // from the state only (its earlier rows are the previous run's).
         float xv[TOK];
-        [ForceUnroll] for (uint i = 0; i < TOK; i++) xv[i] = r0 + i < p.T ? p.x[uint64_t(r0 + i) * XS + c] : 0.0;
+        [ForceUnroll] for (uint i = 0; i < TOK; i++) xv[i] = r0 + i < p.T ? x_load(p, r0 + i, c) : 0.0;
         [ForceUnroll]
         for (uint i = 0; i < TOK; i++)
         {
@@ -247,7 +292,7 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
 #if QK_PLANES && QK_F32_ROWS > 0
             if (which != 0 && run.z >= QK_F32_ROWS) continue;
 #endif
-            p.y[uint64_t(t) * C + c] = s;
+            conv_store(p, t, c, s);
         }
     }
 #else
@@ -272,7 +317,7 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
 #endif
         // The block's rows of x before the first store (as in the multi-sequence form).
         float xv[TOK];
-        [ForceUnroll] for (uint i = 0; i < TOK; i++) xv[i] = i0 + i < n ? p.x[uint64_t(tBeg + i0 + i) * XS + c] : 0.0;
+        [ForceUnroll] for (uint i = 0; i < TOK; i++) xv[i] = i0 + i < n ? x_load(p, tBeg + i0 + i, c) : 0.0;
         [ForceUnroll]
         for (uint i = 0; i < TOK; i++)
         {
@@ -288,7 +333,7 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
             s = s / (1.0 + exp(-s));
 #endif
             sv[i] = s;
-            if (keepF32) p.y[uint64_t(t) * C + c] = s;
+            if (keepF32) conv_store(p, t, c, s);
             [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = win[j + 1];
         }
     }
@@ -547,7 +592,7 @@ void delta_rule(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform D
 #if ROLLBACK
             if (r < replay) { sv[i] = recIn[uint64_t(r) * RW + DK + gid.y * DVB + c]; continue; }
 #endif
-            sv[i] = p.v[(tBeg + r - replay) * uint64_t(VS0) + uint64_t(h) * VS1 + gid.y * DVB + c];
+            sv[i] = v_load(p.v, p.T, uint64_t(tBeg + r - replay), uint64_t(h) * VS1 + gid.y * DVB + c);
 #if ROLLBACK
             if (tentative) recOut[uint64_t(r - replay) * RW + DK + gid.y * DVB + c] = sv[i];
 #endif
@@ -671,7 +716,7 @@ void delta_rule(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform D
 #if STATE_FMT
             [ForceUnroll] for (int e = 0; e < EPL; e++) M[e] = state_round(M[e]);
 #endif
-            if (part == 0 && r0 + tt >= replay) p.o[(uint64_t(tBeg + r0 + tt - replay) * HV + h) * DV + j] = od * SCALE;
+            if (part == 0 && r0 + tt >= replay) out_store(p.o, p.T, (uint64_t(tBeg + r0 + tt - replay) * HV + h) * DV + j, od * SCALE);
 #if SNAPSHOT
             if (r0 + tt + 1 == snapEnd)
             {

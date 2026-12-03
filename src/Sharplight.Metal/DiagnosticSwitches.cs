@@ -34,7 +34,7 @@ namespace Sharplight.Metal;
 /// write the pipelines a load compiled into it (models without a package then rely on macOS's own Metal cache).</item>
 /// <item><c>SHARPLIGHT_MTL_DUMP_SOURCE=dir</c>: writes the MSL of every kernel a pipeline is created for into <c>dir</c>.</item>
 /// <item>Single-row matvecs (decode, #1051; defaults per GPU family in <see cref="MetalMatvecTuning"/>): <c>SHARPLIGHT_MTL_MV_NR=q4_0[,q6_k,..]|all|0</c>
-/// (rows-per-SIMD-group <c>matvec_nr</c>, llama.cpp's mul_mv layout), <c>SHARPLIGHT_MTL_MV_NR_R0=n</c> / <c>_NR_SG=n</c> (its rows per SIMD-group /
+/// (rows-per-SIMD-group <c>matvec_nr</c>, llama.cpp's mul_mv layout; Apple7's default is <c>all</c>, <c>0</c> turns it off), <c>SHARPLIGHT_MTL_MV_NR_R0=n</c> / <c>_NR_SG=n</c> (its rows per SIMD-group /
 /// SIMD-groups per threadgroup), <c>SHARPLIGHT_MTL_MV_SK_SG=1|2|4|8</c> (SIMD-groups per row of the split-K <c>matvec_sk</c>, 0: the shape rule),
 /// <c>SHARPLIGHT_MTL_MV_Q4_HALF=1|0</c> (Q4_0 half-block steps), <c>SHARPLIGHT_MTL_MV_MACROS=NAME=v,...</c>, <c>SHARPLIGHT_MTL_MV_FAMILY=n</c>
 /// (the defaults of Apple GPU family n instead of the device's). Any of them set prints the resulting choice once per process.</item>

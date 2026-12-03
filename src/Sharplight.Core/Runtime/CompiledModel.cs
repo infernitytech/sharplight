@@ -65,7 +65,12 @@ public sealed class CompiledModel : IDisposable
 
     /// <summary>Per segment: whether it has a streamed compilation whose expert banks are on disk (never kept resident for decode).</summary>
     private readonly bool[] _diskStreamed;
-    /// <summary>Per segment with a sparse compilation: the expert ids input of its expert products.</summary>
+    /// <summary>
+    /// The streamed-weight memory of the layers with experts on disk as a decode tier (<see cref="Experts.DeviceExpertTier"/>), or null: decode
+    /// passes of those layers compute the experts it holds with their streamed compilations (<see cref="RunTier"/>).
+    /// </summary>
+    private readonly Experts.DeviceExpertTier? _tier;
+    /// <summary>Per segment with a sparse compilation or decode-tier layer: the expert ids input of its expert products.</summary>
     private readonly Value?[] _sparseIds;
     /// <summary>
     /// Per segment with a sparse compilation whose slots without an expert still produce values (it gathers per-expert table rows by the ids,
@@ -80,7 +85,8 @@ public sealed class CompiledModel : IDisposable
     /// <summary>
     /// Rows per pass up to which the routed experts of a CPU layer run split between the CPU and the GPU (<c>SHARPLIGHT_SPARSE_EXPERT_ROWS</c>,
     /// default 4; 0 turns the split off): the GPU copies the few experts its share of the slots selects (a decode step of Qwen3.5-122B: 8 of
-    /// 256, 21 MB) while the CPU computes the others.
+    /// 256, 21 MB) while the CPU computes the others. Also the rows up to which decode passes of layers with experts on disk take the experts
+    /// the decode tier holds (<see cref="RunTier"/>); 0 turns that off too.
     /// </summary>
     internal static int SparseExpertRows { get; } = FeatureToggles.ReadInt("SHARPLIGHT_SPARSE_EXPERT_ROWS") is { } rows && rows >= 0 ? rows : 4;
 
@@ -135,6 +141,12 @@ public sealed class CompiledModel : IDisposable
     /// </summary>
     public int SparseSegmentCount => _sparse.Count(s => s is not null);
 
+    /// <summary>Experts the decode tier (<see cref="Experts.DeviceExpertTier"/>) holds now, of all layers with experts on disk.</summary>
+    internal int DecodeTierExperts => _tier?.HeldCount ?? 0;
+
+    /// <summary>Decode passes of layers with experts on disk that computed part of their experts from the decode tier (<see cref="RunTier"/>).</summary>
+    internal long DecodeTierPasses { get; private set; }
+
     private CompiledModel(ComputeGraph graph, PlacementPlan plan, CompileOptions options, ICompiledSegment[] segments, ICompiledSegment?[] streamed, int streamMinRows, int streamBuffers,
         int[] streamBufferOf, ICompiledSegment?[] sparse)
     {
@@ -165,6 +177,7 @@ public sealed class CompiledModel : IDisposable
         _residentIn = new int[streamBuffers];
         _residentIn.AsSpan().Fill(-1);
         _diskStreamed = [.. Enumerable.Range(0, segments.Length).Select(i => streamed[i] is not null && HasDiskExperts(segments[i].Segment, options))];
+        _tier = CreateTier(segments, streamed, streamBufferOf, options);
         if (streamMinRows > 0)
         {
             // The last streamed segment of each memory: its weights stay there between streaming passes. Not one with experts on disk: it
@@ -224,11 +237,70 @@ public sealed class CompiledModel : IDisposable
         return (only, rows);
     }
 
+    /// <summary>
+    /// The decode tier (<see cref="Experts.DeviceExpertTier"/>) over the layers whose experts are on disk and whose streamed compilations hold
+    /// nothing but those banks, when decode passes split (<see cref="SparseExpertRows"/>) and the layers' outputs are sums over the slots;
+    /// else null. Sets those layers' <see cref="_sparseIds"/> and <see cref="_slotWeights"/>.
+    /// </summary>
+    private Experts.DeviceExpertTier? CreateTier(ICompiledSegment[] segments, ICompiledSegment?[] streamed, int[] streamBufferOf, CompileOptions options)
+    {
+        if (SparseExpertRows <= 0 || options.DiskExperts is not { } store)
+        {
+            return null;
+        }
+
+        var layers = new Experts.DeviceTierLayer?[segments.Length];
+        bool any = false;
+        for (int i = 0; i < segments.Length; i++)
+        {
+            var segment = segments[i].Segment;
+            if (!_diskStreamed[i] || streamed[i] is not Experts.IDiskExpertBankSegment { DiskBankRanges.Count: > 0, DiskBankExperts: > 0 } banks
+                || SparseExpertIds(segment) is not { } ids || !SumsOverSlots(segment) || SlotWeights(segment, ids) is not { Qualifies: true } weights)
+            {
+                continue;
+            }
+
+            var tensors = segment.Nodes.Where(n => n.Op.Name == "MatMulId" && n.Inputs[1].Weight is not null)
+                .Select(n => store.Find(n.Inputs[1].Weight!)).OfType<Experts.DiskExpertTensor>().Distinct().ToArray();
+            _sparseIds[i] = ids;
+            _slotWeights[i] = weights.Weights;
+            layers[i] = new Experts.DeviceTierLayer(banks.DiskBankRanges, banks.DiskBankExperts, banks.Segment.DeviceSlot, streamBufferOf[i], tensors,
+                experts => banks.FillDiskExperts(experts));
+            any = true;
+        }
+
+        return any ? new Experts.DeviceExpertTier(layers) : null;
+    }
+
+    /// <summary>
+    /// Before a decode pass of <paramref name="rows"/> rows: refreshes the decode tier's experts (<see cref="Experts.DeviceExpertTier.Refresh"/>)
+    /// in the streamed-weight memories no layer keeps its weights resident in.
+    /// </summary>
+    private void RefreshTier(long rows)
+    {
+        if (_tier is null || rows > SparseExpertRows || rows <= 0)
+        {
+            return;
+        }
+
+        long started = Stopwatch.GetTimestamp();
+        int copied = _tier.Refresh(buffer => _residentIn[buffer] < 0);
+        if (copied > 0 && Options.EffectiveTimingLog is { } timingLog)
+        {
+            timingLog($"[tier] {copied} experts copied in {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1} ms; {_tier.HeldCount} held for decode");
+        }
+    }
+
     /// <summary>Starts the copy of streamed segment <paramref name="i"/>'s weights into its memory, unless the memory still holds them.</summary>
     private void Stream(int i, IStreamedSegment segment)
     {
         int buffer = _streamBufferOf[i];
         segment.WeightsResident = _residentIn[buffer] == i;
+        if (!segment.WeightsResident)
+        {
+            _tier?.Invalidate(buffer);
+        }
+
         segment.BeginStreaming();
         // A segment with experts on disk copies only for the pass (see the constructor): its memory counts as free after it.
         _residentIn[buffer] = _diskStreamed[i] ? -1 : i;
@@ -264,6 +336,7 @@ public sealed class CompiledModel : IDisposable
         }
 
         segment.WeightsResident = false;
+        _tier?.Invalidate(buffer);
         segment.BeginStreaming(expertIds);
         _residentIn[buffer] = -1;
     }
@@ -377,6 +450,9 @@ public sealed class CompiledModel : IDisposable
     {
         ArgumentNullException.ThrowIfNull(placement);
         placement = WithDynamicBounds(graph, placement.WithProcessOverrides());
+        // AQLM products on the dense fallback where the codebook kernels are slow (integrated GPUs) and it fits (#630); decided once per
+        // load, not per memory retry.
+        graph = Sharplight.Graph.Optimization.CodebookDensification.Apply(graph, placement);
         for (int attempt = 0; ; attempt++)
         {
             var shortfall = new StrongBox<MemoryLack>();
@@ -721,7 +797,8 @@ public sealed class CompiledModel : IDisposable
             var segment = plan.Segments[index];
             if (HasDiskExperts(segment, segmentOptions))
             {
-                // Experts on disk: decode runs them on the CPU (a split with the GPU measured slower on every host, docs/benchmarks.md section 230).
+                // Experts on disk: no copies of selected experts (a split with the GPU copying them measured slower on every host, docs/benchmarks.md
+                // section 230); decode computes the experts the streamed bank keeps in place instead (the decode tier, RunTier, section 376).
                 continue;
             }
 
@@ -852,26 +929,11 @@ public sealed class CompiledModel : IDisposable
             return false;
         }
 
-        var cpu = _segments[i];
         int k = (int)idsValue.Shape[1].Fixed;
         long rows = idsValue.Shape.Resolve(parameters.Symbols)[0];
         if (rows > SparseExpertRows || rows <= 0)
         {
             return false;
-        }
-
-        int bytes = (int)ByteCount(idsValue, parameters);
-        long outBytes = cpu.Segment.Outputs.Where(o => IsConsumedAfter(i, o)).Select(o => ByteCount(o, parameters)).DefaultIfEmpty(0).Max();
-        var weightsValue = _slotWeights[i];
-        byte[]? hostWeights = null;
-        if (weightsValue is not null && (!_hostValues.TryGetValue(weightsValue, out hostWeights) || ByteCount(weightsValue, parameters) != bytes))
-        {
-            return false;
-        }
-
-        if (!_splitBuffers.TryGetValue(i, out var buffers) || buffers.GpuIds.Length < bytes || buffers.Out.Length < outBytes)
-        {
-            _splitBuffers[i] = buffers = new SplitBuffers(bytes, outBytes);
         }
 
         long passStart = Stopwatch.GetTimestamp();
@@ -881,38 +943,156 @@ public sealed class CompiledModel : IDisposable
         }
 
         int kg = Math.Clamp(DiagnosticSparseGpuSlots ?? balance.Current, 0, k);
-        var all = MemoryMarshal.Cast<byte, int>(hostIds.AsSpan(0, bytes));
-        var gpuIds = MemoryMarshal.Cast<byte, int>(buffers.GpuIds.AsSpan(0, bytes));
-        var cpuIds = MemoryMarshal.Cast<byte, int>(buffers.CpuIds.AsSpan(0, bytes));
-        for (int j = 0; j < all.Length; j++)
+        if (!PrepareSplit(i, idsValue, parameters, out var buffers, out int bytes))
         {
-            bool onGpu = j % k < kg;
-            gpuIds[j] = onGpu ? all[j] : -1;
-            cpuIds[j] = onGpu ? -1 : all[j];
+            return false;
         }
 
-        if (hostWeights is not null)
+        var onGpu = buffers.OnGpu.AsSpan(0, bytes / sizeof(int));
+        for (int j = 0; j < onGpu.Length; j++)
         {
-            var weights = MemoryMarshal.Cast<byte, float>(hostWeights.AsSpan(0, bytes));
-            var gpuWeights = MemoryMarshal.Cast<byte, float>(buffers.GpuWeights.AsSpan(0, bytes));
-            var cpuWeights = MemoryMarshal.Cast<byte, float>(buffers.CpuWeights.AsSpan(0, bytes));
-            for (int j = 0; j < weights.Length; j++)
+            onGpu[j] = j % k < kg;
+        }
+
+        RunShares(i, kg > 0 ? gpu : null, idsValue, hostIds, buffers, bytes, parameters, passStart);
+        balance.Record(kg, Stopwatch.GetElapsedTime(passStart).TotalMilliseconds);
+        return true;
+    }
+
+    /// <summary>
+    /// Runs a decode pass of segment <paramref name="i"/>, whose experts are on disk, split between the CPU and its streamed compilation when
+    /// the device's streamed-weight memory holds some of the experts the pass selects (<see cref="_tier"/>): the streamed compilation
+    /// computes those in place (nothing is copied), the CPU the others; the outputs, sums over the slots, are added.
+    /// </summary>
+    /// <returns>False, running nothing, when the tier holds none of the pass's experts or the pass does not qualify.</returns>
+    private bool RunTier(int i, RunParameters parameters)
+    {
+        if (_tier is null || !_tier.Covers(i) || _sparseIds[i] is not { } idsValue || _streamed[i] is not IStreamedSegment gpu
+            || !_hostValues.TryGetValue(idsValue, out var hostIds))
+        {
+            return false;
+        }
+
+        long rows = idsValue.Shape.Resolve(parameters.Symbols)[0];
+        if (rows > SparseExpertRows || rows <= 0)
+        {
+            return false;
+        }
+
+        long passStart = Stopwatch.GetTimestamp();
+        int bytes = (int)ByteCount(idsValue, parameters);
+        var ids = MemoryMarshal.Cast<byte, int>(hostIds.AsSpan(0, bytes));
+        _tier.Record(i, ids);
+        var held = _tier.Held(i);
+        bool any = false;
+        foreach (int id in ids)
+        {
+            any |= (uint)id < (uint)held.Length && held[id];
+        }
+
+        if (!any || !PrepareSplit(i, idsValue, parameters, out var buffers, out bytes))
+        {
+            return false;
+        }
+
+        var onGpu = buffers.OnGpu.AsSpan(0, ids.Length);
+        for (int j = 0; j < ids.Length; j++)
+        {
+            onGpu[j] = (uint)ids[j] < (uint)held.Length && held[ids[j]];
+        }
+
+        // The memory holds the tier's experts of this layer at their places: the pass copies nothing.
+        gpu.WeightsResident = true;
+        RunShares(i, gpu, idsValue, hostIds, buffers, bytes, parameters, passStart);
+        DecodeTierPasses++;
+        return true;
+    }
+
+    /// <summary>
+    /// Counts the experts a pass of segment <paramref name="i"/> too large for the decode tier selects (<see cref="Experts.DeviceExpertTier.Record"/>,
+    /// weighted down by its rows): the routing of the prompt chooses the tier's first experts.
+    /// </summary>
+    private void RecordPromptExperts(int i, RunParameters parameters)
+    {
+        if (_tier is null || !_tier.Covers(i) || _sparseIds[i] is not { } idsValue || !_hostValues.TryGetValue(idsValue, out var hostIds))
+        {
+            return;
+        }
+
+        long rows = idsValue.Shape.Resolve(parameters.Symbols)[0];
+        if (rows > SparseExpertRows)
+        {
+            _tier.Record(i, MemoryMarshal.Cast<byte, int>(hostIds.AsSpan(0, (int)ByteCount(idsValue, parameters))),
+                Experts.DeviceExpertTier.RefreshPasses / (double)rows);
+        }
+    }
+
+    /// <summary>
+    /// The reused buffers of a split pass of segment <paramref name="i"/> and the bytes of its ids; false when its slot weights are not on
+    /// the host or not one per slot.
+    /// </summary>
+    private bool PrepareSplit(int i, Value idsValue, RunParameters parameters, out SplitBuffers buffers, out int bytes)
+    {
+        bytes = (int)ByteCount(idsValue, parameters);
+        long outBytes = _segments[i].Segment.Outputs.Where(o => IsConsumedAfter(i, o)).Select(o => ByteCount(o, parameters)).DefaultIfEmpty(0).Max();
+        if (_slotWeights[i] is { } weightsValue && (!_hostValues.TryGetValue(weightsValue, out _) || ByteCount(weightsValue, parameters) != bytes))
+        {
+            buffers = null!;
+            return false;
+        }
+
+        if (!_splitBuffers.TryGetValue(i, out buffers!) || buffers.GpuIds.Length < bytes || buffers.Out.Length < outBytes)
+        {
+            _splitBuffers[i] = buffers = new SplitBuffers(bytes, outBytes);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Runs the two shares of a split pass of segment <paramref name="i"/>: the slots <see cref="SplitBuffers.OnGpu"/> marks on
+    /// <paramref name="gpu"/> (null: the CPU alone, with the inputs as they are), the others on the CPU (ids of -1 select no expert, slot
+    /// weights of 0 drop a slot), both at the same time; the CPU's outputs, sums over the slots, get the GPU's added.
+    /// </summary>
+    private void RunShares(int i, ICompiledSegment? gpu, Value idsValue, byte[] hostIds, SplitBuffers buffers, int bytes, RunParameters parameters, long passStart)
+    {
+        var cpu = _segments[i];
+        var weightsValue = _slotWeights[i];
+        var onGpu = buffers.OnGpu.AsSpan(0, bytes / sizeof(int));
+        int gpuSlots = 0;
+        if (gpu is not null)
+        {
+            var all = MemoryMarshal.Cast<byte, int>(hostIds.AsSpan(0, bytes));
+            var gpuIds = MemoryMarshal.Cast<byte, int>(buffers.GpuIds.AsSpan(0, bytes));
+            var cpuIds = MemoryMarshal.Cast<byte, int>(buffers.CpuIds.AsSpan(0, bytes));
+            for (int j = 0; j < all.Length; j++)
             {
-                bool onGpu = j % k < kg;
-                gpuWeights[j] = onGpu ? weights[j] : 0f;
-                cpuWeights[j] = onGpu ? 0f : weights[j];
+                gpuIds[j] = onGpu[j] ? all[j] : -1;
+                cpuIds[j] = onGpu[j] ? -1 : all[j];
+                gpuSlots += onGpu[j] ? 1 : 0;
+            }
+
+            if (weightsValue is not null)
+            {
+                var weights = MemoryMarshal.Cast<byte, float>(_hostValues[weightsValue].AsSpan(0, bytes));
+                var gpuWeights = MemoryMarshal.Cast<byte, float>(buffers.GpuWeights.AsSpan(0, bytes));
+                var cpuWeights = MemoryMarshal.Cast<byte, float>(buffers.CpuWeights.AsSpan(0, bytes));
+                for (int j = 0; j < weights.Length; j++)
+                {
+                    gpuWeights[j] = onGpu[j] ? weights[j] : 0f;
+                    cpuWeights[j] = onGpu[j] ? 0f : weights[j];
+                }
             }
         }
 
         foreach (var v in cpu.Segment.Inputs)
         {
-            // With no GPU slots the pass runs on the CPU alone (the inputs as they are).
-            if (v == idsValue && kg > 0)
+            if (v == idsValue && gpu is not null)
             {
                 gpu.SetInput(v, buffers.GpuIds.AsSpan(0, bytes));
                 cpu.SetInput(v, buffers.CpuIds.AsSpan(0, bytes));
             }
-            else if (v == weightsValue && kg > 0)
+            else if (v == weightsValue && gpu is not null)
             {
                 gpu.SetInput(v, buffers.GpuWeights.AsSpan(0, bytes));
                 cpu.SetInput(v, buffers.CpuWeights.AsSpan(0, bytes));
@@ -920,20 +1100,12 @@ public sealed class CompiledModel : IDisposable
             else if ((v.Kind == ValueKind.Intermediate || v == idsValue || v == weightsValue) && _hostValues.TryGetValue(v, out var input))
             {
                 var data = input.AsSpan(0, (int)ByteCount(v, parameters));
-                if (kg > 0)
-                {
-                    gpu.SetInput(v, data);
-                }
-
+                gpu?.SetInput(v, data);
                 cpu.SetInput(v, data);
             }
         }
 
-        if (kg > 0)
-        {
-            gpu.Execute(parameters);
-        }
-
+        gpu?.Execute(parameters);
         long cpuStart = Stopwatch.GetTimestamp();
         double beforeMs = Stopwatch.GetElapsedTime(passStart, cpuStart).TotalMilliseconds;
         cpu.Execute(parameters);
@@ -953,7 +1125,7 @@ public sealed class CompiledModel : IDisposable
             }
 
             cpu.GetOutput(o, sum.AsSpan(0, n));
-            if (kg == 0)
+            if (gpu is null)
             {
                 continue;
             }
@@ -972,11 +1144,8 @@ public sealed class CompiledModel : IDisposable
         if (_splitTimes is not null)
         {
             ref var split = ref _splitTimes[i];
-            split = (split.GpuSlots + kg, split.CpuMs + cpuMs, split.WaitMs + waitMs, split.BeforeMs + beforeMs, split.Runs + 1);
+            split = (split.GpuSlots + gpuSlots, split.CpuMs + cpuMs, split.WaitMs + waitMs, split.BeforeMs + beforeMs, split.Runs + 1);
         }
-
-        balance.Record(kg, Stopwatch.GetElapsedTime(passStart).TotalMilliseconds);
-        return true;
     }
 
     /// <summary>
@@ -1215,6 +1384,11 @@ public sealed class CompiledModel : IDisposable
             _selectingNow[i] = SelectsExperts(i, parameters);
         }
 
+        if (_tier is not null && _sparseIds.FirstOrDefault(v => v is not null) is { } tierIds)
+        {
+            RefreshTier(tierIds.Shape.Resolve(parameters.Symbols)[0]);
+        }
+
         // Decode passes skip the next-layer predictions while the expert cache holds what they select (results do not depend on them).
         bool skipPredictions = _predictionRows is { } predictionRows && Options.DiskExperts is { } store
             && !store.PredictsPass(predictionRows.Shape.Resolve(parameters.Symbols)[0]);
@@ -1227,7 +1401,7 @@ public sealed class CompiledModel : IDisposable
             }
 
             long started = _segmentTimes is null ? 0 : Stopwatch.GetTimestamp();
-            if (RunSplit(i, parameters))
+            if (RunSplit(i, parameters) || RunTier(i, parameters))
             {
                 if (_segmentTimes is not null)
                 {
@@ -1239,6 +1413,7 @@ public sealed class CompiledModel : IDisposable
             }
 
             var seg = Runner(i, parameters);
+            RecordPromptExperts(i, parameters);
             if (seg is IStreamedSegment streamed && seg == _streamed[i])
             {
                 Stream(i, streamed, parameters);

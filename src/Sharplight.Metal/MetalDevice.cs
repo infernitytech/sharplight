@@ -218,7 +218,8 @@ internal sealed unsafe class MetalDevice : IComputeDevice, IMappedWeightPrefetch
     /// <summary>
     /// The figures of <see cref="GetMemoryInfo"/>: available = min(<paramref name="budget"/> − <paramref name="usage"/>, <paramref name="hostAvailable"/>),
     /// the budget set so that Budget − Usage gives it (as the CUDA device does with the driver's free memory). Exact when the host's figure is
-    /// known; without it (null) the budget stays as configured and the figures are an estimate.
+    /// known; without it (null) the budget stays as configured and the figures are an estimate. With the host figure,
+    /// <see cref="DeviceMemoryInfo.StableAvailable"/> is the budget less the usage (what <see cref="AvailableMemory"/> admits; #1263).
     /// </summary>
     /// <param name="total">The working set (capped by the device memory limit).</param>
     /// <param name="budget">The configured budget (<see cref="DeviceOptions.MemoryBudget"/>, else the capped working set).</param>
@@ -233,7 +234,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice, IMappedWeightPrefetch
         }
 
         long available = Math.Max(0, Math.Min(budget - usage, host));
-        return new DeviceMemoryInfo(total, usage + available, usage, ours, true);
+        return new DeviceMemoryInfo(total, usage + available, usage, ours, true) { StableAvailable = Math.Max(0, budget - usage) };
     }
 
     public OpSupport Supports(Node node) => GraphLowerer.Supports(node);
@@ -1110,6 +1111,29 @@ internal sealed unsafe class MetalDevice : IComputeDevice, IMappedWeightPrefetch
         }
 
         return started.Count == 0 ? null : new EarlyPrefaults(this, started);
+    }
+
+    /// <summary>
+    /// Unlocks the pages of <paramref name="ranges"/> (the mapped sources of weights a segment copies) that the early prefaults of their
+    /// mappings still hold (#1307); waits for those prefaults' reads first, so that they lock nothing there afterwards. Returns the bytes
+    /// unlocked.
+    /// </summary>
+    /// <param name="ranges">The sources' first bytes and sizes, by mapping.</param>
+    internal long UnlockEarlyPrefaults(IReadOnlyDictionary<nint, List<(nint Start, long Bytes)>> ranges)
+    {
+        var prefaults = new List<(MappedFileEarlyPrefault Prefault, List<(nint Start, long Bytes)> Ranges)>();
+        lock (_mappings)
+        {
+            foreach (var (mappingBase, mappingRanges) in ranges)
+            {
+                if (_earlyPrefaults.TryGetValue(mappingBase, out var prefault))
+                {
+                    prefaults.Add((prefault, mappingRanges));
+                }
+            }
+        }
+
+        return prefaults.Sum(p => p.Prefault.UnlockInside(p.Ranges));
     }
 
     /// <summary>Stops <paramref name="prefaults"/> and forgets those no wrap awaited.</summary>

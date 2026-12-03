@@ -11,8 +11,12 @@ namespace Sharplight.Studio.Models;
 /// <param name="Variant">The provider's title (<c>Vulkan</c>, <c>CUDA</c>) when the GPU is listed by more than one provider, else null.</param>
 /// <param name="IsUnified">The GPU shares system memory (integrated or software GPUs): its memory and the system memory are one pool.</param>
 /// <param name="SplitIds">The ids of the GPUs the split choice (<see cref="AllGpusId"/>) puts layers on, in pipeline order; null for every other device.</param>
+/// <param name="PlacementReserveBytes">
+/// The memory the provider estimates it should keep free on the device (<see cref="Sharplight.Runtime.DeviceInfo.PlacementReserveBytes"/>, 512 MiB on
+/// unified-memory Metal), 0 when it reports none (<see cref="ResidencySettings.ReserveFor"/>).
+/// </param>
 internal sealed record ComputeDeviceOption(string Id, string Name, string Provider, bool IsGpu, long TotalMemory, IReadOnlyList<string> Features,
-    string? GpuKey = null, string? Variant = null, bool IsUnified = false, IReadOnlyList<string>? SplitIds = null)
+    string? GpuKey = null, string? Variant = null, bool IsUnified = false, IReadOnlyList<string>? SplitIds = null, long PlacementReserveBytes = 0)
 {
     /// <summary>The id of the choice that splits a model's layers over every GPU.</summary>
     public const string AllGpusId = "gpu:all";

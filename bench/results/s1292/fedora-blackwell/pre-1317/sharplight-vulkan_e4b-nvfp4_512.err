@@ -1,0 +1,10 @@
+KV cache: f8e4m3_b32 (the checkpoint declares an FP8 KV cache; its static k / v scales are not used, the cache scales every 32 values). Set the KV cache type (e.g. --kv-type f16) to override.
+Graph optimization (sharplight-ir/1): decode 1325 -> 1325 nodes, decode_embeddings 1319 -> 1319 nodes, embed 1274 -> 1274 nodes, classify 1277 -> 1277 nodes [32 ms]
+Loaded gemma-4-E4B-it-NVFP4 (decoder, text-generation, components decoder): 666 tensors, 7.44 GB [592 ms]
+Compiling 346 / 346, 287 cached (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Uploading weights 7.44 / 7.44 GB (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Compiled 'decode' in 11775 ms
+slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 44 groups, 6.95 GiB weights+state
+1 segment(s): [0@0: 1326 nodes]
+Ready (decode)
+segment 0: 685 dispatches, 607 barriers per step

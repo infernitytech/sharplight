@@ -165,6 +165,9 @@ uint16_t f2h(float f) { return uint16_t(f32tof16(f)); }
 #define FMT_MXFP4 39
 #define FMT_MXFP4R 139
 #define FMT_NVFP4 40
+// NVFP4 / NVFP4_GS rows in planar groups of 128 rows (WeightRepack.Nvfp4Planar / Nvfp4GsPlanar, nvfp4p_* below).
+#define FMT_NVFP4P 140
+#define FMT_NVFP4P_GS 141
 // FP8 formats decoded in quant_fp8.slang.
 #define FMT_F8E4M3 50
 #define FMT_F8E5M2 51
@@ -402,11 +405,117 @@ void load8_q5(uint8_t* base, uint64_t rowBytes, uint row, uint g, bool withMin, 
     }
 }
 
-// IQ4_NL / IQ4_XS: the nibble indexes the fixed codebook kvalues = {-127,-104,-83,-65,-49,-35,-22,-10,1,13,25,38,53,69,89,113}.
+// IQ4_NL / IQ4_XS: the nibble indexes the fixed codebook kvalues = {-127,-104,-83,-65,-49,-35,-22,-10,1,13,25,38,53,69,89,113},
+// here as int8 bytes packed four per word. Never index a local array or a vector by the nibble: CUDA puts such an array in local
+// memory and rebuilds it per lookup, and the drivers' dynamic vector extracts were not much better (#1277: the IQ4_XS split-K matvec of
+// [5120 -> 17408] took 2.6 ms on CUDA and 0.87 ms on Vulkan, the IQ4_NL int-dot matvec 295 / 174 us, against Q4_0's 19 / 35 us).
+// Metal is the exception for the f32 values (iq4_values8_bytes, #1299): Apple's compiler serves the local array well.
+#define IQ4_KV0 0xBFAD9881u
+#define IQ4_KV1 0xF6EADDCFu
+#define IQ4_KV2 0x26190D01u
+#define IQ4_KV3 0x71594535u
+
+#if SL_TARGET_CUDA
+// __byte_perm (PRMT): byte n of the result is byte s<4n+2:4n> of the 8-byte value b:a.
+uint sl_byte_perm(uint a, uint b, uint s)
+{
+    __target_switch { case cuda: __intrinsic_asm "__byte_perm($0, $1, $2)"; }
+}
+#endif
+
+#if SL_TARGET_METAL
+// Metal: one codebook entry from a local array, one lookup per call (#1299: Apple's compiler serves such an array well, while an
+// array indexed several times in one function or the two selects below make the matvecs compute-bound).
+int iq4_code(uint nib)
+{
+    const int kv[16] = { -127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113 };
+    return kv[nib];
+}
+#endif
+
+// Four nibbles (the low 4 bits of each byte of u) through the codebook, as four int8 bytes: two selects pick the entry's word, a shift
+// its byte (Metal: iq4_code).
+uint iq4_bytes(uint u)
+{
+    uint r = 0;
+    [ForceUnroll]
+    for (uint i = 0; i < 4; i++)
+    {
+        uint n = (u >> (8 * i)) & 0xF;
+#if SL_TARGET_METAL
+        r |= (uint(iq4_code(n)) & 0xFF) << (8 * i);
+#else
+        uint w = (n & 8) != 0 ? ((n & 4) != 0 ? IQ4_KV3 : IQ4_KV2) : ((n & 4) != 0 ? IQ4_KV1 : IQ4_KV0);
+        r |= ((w >> (8 * (n & 3))) & 0xFF) << (8 * i);
+#endif
+    }
+    return r;
+}
+
+// The codebook bytes of the eight nibbles of q: x those of the low nibbles of its four bytes, y those of the high nibbles. On CUDA seven
+// byte permutes (llama.cpp's get_int_from_table_16): entries 0..7 and 8..15 by the nibble's low 3 bits, then the half by its bit 3.
+uint2 iq4_pair(uint q)
+{
+#if SL_TARGET_CUDA
+    uint sel = 0x32103210u | ((q & 0x88888888u) >> 1);
+    uint t0 = sl_byte_perm(sl_byte_perm(IQ4_KV0, IQ4_KV1, q), sl_byte_perm(IQ4_KV2, IQ4_KV3, q), sel);
+    uint t1 = sl_byte_perm(sl_byte_perm(IQ4_KV0, IQ4_KV1, q >> 16), sl_byte_perm(IQ4_KV2, IQ4_KV3, q >> 16), sel >> 16);
+    return uint2(sl_byte_perm(t0, t1, 0x6420u), sl_byte_perm(t0, t1, 0x7531u));
+#else
+    return uint2(iq4_bytes(q & 0x0F0F0F0Fu), iq4_bytes((q >> 4) & 0x0F0F0F0Fu));
+#endif
+}
+
+// The 32 codes of 16 code bytes through the IQ4 codebook (common.slang): lo the low nibbles'
+// (values 0..15 of an IQ4 block), hi the high ones (16..31).
+void iq4_codes(uint4 qs, out uint4 lo, out uint4 hi)
+{
+    uint2 a = iq4_pair(qs.x);
+    uint2 b = iq4_pair(qs.y);
+    uint2 c = iq4_pair(qs.z);
+    uint2 d = iq4_pair(qs.w);
+    lo = uint4(a.x, b.x, c.x, d.x);
+    hi = uint4(a.y, b.y, c.y, d.y);
+}
+
+#if SL_TARGET_METAL
+// Metal: eight IQ4 values from the 8 code bytes at p, read one byte at a time, each nibble (shift 0 or 4) through iq4_value, whose
+// local array is indexed once per call. Apple's compiler makes the f32 matvecs compute-bound with the packed form below (#1299,
+// benchmarks section 390, M6: IQ4_XS [5120 -> 17408]x2 fused gate/up 1188 us with iq4_pair, 789 us with only the used nibbles through
+// the selects, 1157-1195 us with one array indexed eight times in one function, 711 us with iq4_code after an 8-byte load; 643 us here).
 float iq4_value(uint nib)
 {
     const int kv[16] = { -127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113 };
     return float(kv[nib]);
+}
+
+void iq4_values8_bytes(uint8_t* p, uint shift, float d, out float v[8])
+{
+    [ForceUnroll]
+    for (int i = 0; i < 8; i++)
+        v[i] = d * iq4_value((uint(p[i]) >> shift) & 0xF);
+}
+#endif
+
+// Eight IQ4 values: the low (shift 0) or high (shift 4) nibbles of the 8 code bytes q, scaled by d. Outside CUDA only the nibbles
+// used go through the codebook (half the selects of iq4_pair).
+void iq4_values8(uint2 q, uint shift, float d, out float v[8])
+{
+#if SL_TARGET_CUDA
+    uint2 a = iq4_pair(q.x);
+    uint2 b = iq4_pair(q.y);
+    uint lo = shift == 0 ? a.x : a.y;
+    uint hi = shift == 0 ? b.x : b.y;
+#else
+    uint lo = iq4_bytes((q.x >> shift) & 0x0F0F0F0Fu);
+    uint hi = iq4_bytes((q.y >> shift) & 0x0F0F0F0Fu);
+#endif
+    [ForceUnroll]
+    for (int i = 0; i < 4; i++)
+    {
+        v[i] = d * float(int(lo << (24 - 8 * i)) >> 24);
+        v[i + 4] = d * float(int(hi << (24 - 8 * i)) >> 24);
+    }
 }
 
 // IQ4_NL: block of 32 = { f16 d; u8 qs[16] } (18 bytes); value j<16: lo nibble of qs[j]; j>=16: hi nibble of qs[j-16].
@@ -415,28 +524,32 @@ void load8_iq4_nl(uint8_t* base, uint64_t rowBytes, uint row, uint g, out float 
     uint8_t* blk = base + rowBytes * row + uint64_t(g >> 2) * 18;
     float d = h2f(*(uint16_t*)blk);
     uint sub = g & 3;
-    uint off = (sub & 1) * 8;
-    uint shift = (sub >> 1) * 4;
-    [ForceUnroll]
-    for (int i = 0; i < 8; i++)
-        v[i] = d * iq4_value((uint(blk[2 + off + i]) >> shift) & 0xF);
+#if SL_TARGET_METAL
+    iq4_values8_bytes(blk + 2 + (sub & 1) * 8, (sub >> 1) * 4, d, v);
+#else
+    // Blocks are 2-byte aligned.
+    uint16_t* q = (uint16_t*)(blk + 2 + (sub & 1) * 8);
+    iq4_values8(uint2(uint(q[0]) | (uint(q[1]) << 16), uint(q[2]) | (uint(q[3]) << 16)), (sub >> 1) * 4, d, v);
+#endif
 }
 
 // IQ4_XS: 256 values = { f16 d; u16 scales_h; u8 scales_l[4]; u8 qs[128] } (136 bytes); eight 32-value sub-blocks like IQ4_NL with a 6-bit scale (ls - 32).
 void load8_iq4_xs(uint8_t* base, uint64_t rowBytes, uint row, uint g, out float v[8])
 {
     uint8_t* blk = base + rowBytes * row + uint64_t(g >> 5) * 136;
-    float d = h2f(*(uint16_t*)blk);
-    uint sh = uint(blk[2]) | (uint(blk[3]) << 8);
+    uint head = *(uint*)blk;
+    float d = f16tof32(head & 0xFFFF);
+    uint sh = head >> 16;
     uint ib = (g & 31) >> 2;        // 32-value sub-block
     uint sub = g & 3;
     uint ls = ((uint(blk[4 + (ib >> 1)]) >> (4 * (ib & 1))) & 0xF) | (((sh >> (2 * ib)) & 3) << 4);
     float dl = d * float(int(ls) - 32);
-    uint off = (sub & 1) * 8;
-    uint shift = (sub >> 1) * 4;
-    [ForceUnroll]
-    for (int i = 0; i < 8; i++)
-        v[i] = dl * iq4_value((uint(blk[8 + 16 * ib + off + i]) >> shift) & 0xF);
+#if SL_TARGET_METAL
+    iq4_values8_bytes(blk + (8 + 16 * ib + (sub & 1) * 8), (sub >> 1) * 4, dl, v);
+#else
+    // 136-byte blocks are 8-byte aligned.
+    iq4_values8(*(uint2*)(blk + (8 + 16 * ib + (sub & 1) * 8)), (sub >> 1) * 4, dl, v);
+#endif
 }
 
 // Q1_0: 128 values = { f16 d; u8 bits[16] } (18 bytes); bit j (LSB first) set = +d, clear = -d.
@@ -565,6 +678,42 @@ uint64_t mxfp4r_codes(uint8_t* table, uint64_t rowBytes, uint row)
 uint mxfp4r_scale(uint8_t* table, uint64_t rowBytes, uint row, uint block)
 {
     return uint(*(uint8_t*)(uint64_t(table) + uint64_t(row >> 4) * 16 * rowBytes + 256 * (rowBytes / 17) + uint64_t(block) * 16 + (row & 15)));
+}
+
+// NVFP4P / NVFP4P_GS (WeightRepack.Nvfp4Planar / Nvfp4GsPlanar): rows in groups of 128, each group (128 rowBytes; rowBytes = 36 or 40
+// bytes per 64 values as in NVFP4 / NVFP4_GS) [128 rows x K/2 code bytes][K/128 blocks of 1 KB: the 128 rows' 8 UE4M3 scales]
+// [NVFP4P_GS: 128 rows' f32 second-level scales][unused], the layout of the FP4 activation rows (quantize_fp4.cu). Each 16-value
+// sub-block's 8 code bytes hold value i in the low nibble of byte i and i + 8 in the high one. `table` is the start of the matrix.
+#if WFMT == FMT_NVFP4P_GS
+#define NVFP4P_BLOCK 40
+#else
+#define NVFP4P_BLOCK 36
+#endif
+uint64_t nvfp4p_group(uint8_t* table, uint64_t rowBytes, uint row)
+{
+    return uint64_t(table) + uint64_t(row >> 7) * 128 * rowBytes;
+}
+
+// The row's code bytes (16-byte aligned).
+uint64_t nvfp4p_codes(uint8_t* table, uint64_t rowBytes, uint row)
+{
+    return nvfp4p_group(table, rowBytes, row) + uint64_t(row & 127) * (rowBytes / NVFP4P_BLOCK * 32);
+}
+
+// The address of the scale of 16-value sub-block j of the row.
+uint64_t nvfp4p_scale_at(uint8_t* table, uint64_t rowBytes, uint row, uint j)
+{
+    return nvfp4p_group(table, rowBytes, row) + 128 * (rowBytes / NVFP4P_BLOCK * 32) + uint64_t(j >> 3) * 1024 + (row & 127) * 8 + (j & 7);
+}
+
+// The row's second-level scale (1 for NVFP4P).
+float nvfp4p_g(uint8_t* table, uint64_t rowBytes, uint row)
+{
+#if WFMT == FMT_NVFP4P_GS
+    return asfloat(*(uint*)(nvfp4p_group(table, rowBytes, row) + 128 * (rowBytes / NVFP4P_BLOCK * 36) + (row & 127) * 4));
+#else
+    return 1.0;
+#endif
 }
 
 // Accesses to data one workgroup of a launch writes and another one of the same launch reads (fused reductions: decode, gemm_kq, splitk).
@@ -910,6 +1059,14 @@ void load8(uint8_t* table, uint64_t rowBytes, uint tableRow, uint g, out float v
     [ForceUnroll]
     for (int i = 0; i < 8; i++)
         v[i] = fp4_value(((i < 4 ? q.x : q.y) >> (8 * (i & 3))) & 0xF) * d;
+#elif WFMT == FMT_NVFP4P || WFMT == FMT_NVFP4P_GS
+    // Group g: the low (g even) or high nibbles of sub-block g / 2's 8 code bytes.
+    uint2 q = *(uint2*)(nvfp4p_codes(table, rowBytes, tableRow) + uint64_t(g >> 1) * 8);
+    uint shift = (g & 1) * 4;
+    float d = ue4m3_half(uint(*(uint8_t*)nvfp4p_scale_at(table, rowBytes, tableRow, g >> 1))) * nvfp4p_g(table, rowBytes, tableRow);
+    [ForceUnroll]
+    for (int i = 0; i < 8; i++)
+        v[i] = fp4_value(((i < 4 ? q.x : q.y) >> (8 * (i & 3) + shift)) & 0xF) * d;
 #elif WFMT == FMT_NVFP4
     load8_nvfp4(base, rowBytes, row, g, v);
 #elif WFMT == FMT_NVFP4_GS

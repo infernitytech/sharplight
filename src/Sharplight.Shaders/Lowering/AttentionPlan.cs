@@ -104,4 +104,18 @@ internal sealed class AttentionPlan
     /// 0 = its general rule (<c>GraphLowerer.FlashWhen</c>).
     /// </summary>
     public long FlashRows { get; set; }
+
+    /// <summary>
+    /// A copy of this plan with <paramref name="lookahead"/> and <paramref name="macros"/> in place of its own (the per-launch scratch offsets
+    /// and <see cref="FlashRows"/> start over).
+    /// </summary>
+    /// <param name="lookahead">The lookahead input of the copy, or null for a plan whose passes have no rows that look ahead.</param>
+    /// <param name="macros">The copy's kernel macros.</param>
+    public AttentionPlan With(TensorRef? lookahead, Dictionary<string, string> macros) => new()
+    {
+        Node = Node, Full = Full, Q = Q, K = K, V = V, Output = Output, Sinks = Sinks, Seq = Seq, Runs = Runs, Pages = Pages,
+        RelativeBias = RelativeBias, PositionBias = PositionBias, Disentangled = Disentangled, DisentangledIndex = DisentangledIndex,
+        Selection = Selection, Compressed = Compressed, Lookahead = lookahead, Spans = Spans, Mask = Mask, SequenceRows = SequenceRows,
+        Cross = Cross, HQ = HQ, HKV = HKV, D = D, DV = DV, Macros = macros,
+    };
 }

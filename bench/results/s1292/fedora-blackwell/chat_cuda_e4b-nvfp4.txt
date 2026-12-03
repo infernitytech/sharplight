@@ -1,0 +1,7 @@
+--- rendered prompt ---
+<bos><|turn>user
+Explain in two sentences why the sky is blue.<turn|>
+<|turn>model
+
+-----------------------
+The sky appears blue because of a phenomenon called Rayleigh scattering, where the Earth's atmosphere scatters shorter-wavelength blue light from the sun more effectively than longer-wavelength colors. This scattered blue light reaches our eyes from all directions, making

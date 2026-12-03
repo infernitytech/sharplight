@@ -46,6 +46,94 @@ internal static unsafe partial class MappedFilePrefault
     }
 
     /// <summary>
+    /// Unlocks the whole pages of <paramref name="locked"/> that lie inside <paramref name="ranges"/> and keeps the rest in the list (#1307):
+    /// the sources of weights that are copied (repacked, uploaded) must not stay locked while their copies are made resident, which wired
+    /// them twice (a 8.2 GB Q8_0 GGUF wired ~17 GB and hung the 16 GB Mac mini). Pages a range shares with a neighbour stay locked.
+    /// Returns the bytes unlocked.
+    /// </summary>
+    /// <param name="locked">The locked page-aligned ranges (<see cref="Run"/>'s list); updated in place.</param>
+    /// <param name="ranges">The ranges to unlock (any order, need not be page-aligned).</param>
+    /// <param name="page">The page size.</param>
+    public static long UnlockInside(List<(nint Start, long Bytes)> locked, IEnumerable<(nint Start, long Bytes)> ranges, long page)
+    {
+        // The ranges' whole pages, sorted and merged.
+        var holes = new List<(nint Start, nint End)>();
+        foreach (var (start, bytes) in ranges.OrderBy(r => r.Start))
+        {
+            nint from = (start + (nint)(page - 1)) & ~(nint)(page - 1);
+            nint to = (start + (nint)bytes) & ~(nint)(page - 1);
+            if (to <= from)
+            {
+                continue;
+            }
+
+            if (holes.Count > 0 && from <= holes[^1].End)
+            {
+                holes[^1] = (holes[^1].Start, Math.Max(holes[^1].End, to));
+            }
+            else
+            {
+                holes.Add((from, to));
+            }
+        }
+
+        long unlocked = 0;
+        lock (locked)
+        {
+            if (holes.Count == 0 || locked.Count == 0)
+            {
+                return 0;
+            }
+
+            var kept = new List<(nint Start, long Bytes)>(locked.Count);
+            foreach (var (start, bytes) in locked)
+            {
+                nint at = start;
+                nint end = start + (nint)bytes;
+                // First hole that ends after the range's start.
+                int lo = 0;
+                int hi = holes.Count;
+                while (lo < hi)
+                {
+                    int mid = (lo + hi) / 2;
+                    if (holes[mid].End <= at)
+                    {
+                        lo = mid + 1;
+                    }
+                    else
+                    {
+                        hi = mid;
+                    }
+                }
+
+                for (int h = lo; h < holes.Count && holes[h].Start < end; h++)
+                {
+                    nint from = Math.Max(holes[h].Start, at);
+                    nint to = Math.Min(holes[h].End, end);
+                    if (from > at)
+                    {
+                        kept.Add((at, from - at));
+                    }
+
+                    _ = MUnlock(from, (nuint)(to - from));
+                    unlocked += to - from;
+                    at = to;
+                }
+
+                if (at < end)
+                {
+                    kept.Add((at, end - at));
+                }
+            }
+
+            locked.Clear();
+            locked.AddRange(kept);
+        }
+
+        return unlocked;
+    }
+
+    /// <summary>
     /// Faults [<paramref name="data"/>, + <paramref name="length"/>) in. With <paramref name="path"/> the range is
     /// [<paramref name="fileOffset"/>, + <paramref name="length"/>) of that file and is read through the file first; without it, or when the
     /// file cannot be opened, the pages are only touched.

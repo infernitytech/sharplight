@@ -16590,7 +16590,7 @@
         "date": "2026-12-02",
         "tests": []
       },
-      "notes": "The 27 predefined voices of the English folder (key-value caches); no voice cloning (the gated kyutai/pocket-tts has the Mimi encoder). Other languages\u0027 folders import too (not verified).",
+      "notes": "The 27 predefined voices of the English folder (key-value caches); no voice cloning in this release (zeroed Mimi encoder). Checkpoints with the encoder (the gated kyutai/pocket-tts, its CC-BY-4.0 re-uploads) clone voices from recordings (IVoiceCloner, #739; verified with b6369a24: voice frames 3.4e-6, teacher forced with the cloned voice 2.4e-6, model-support.md 12.4). Other languages\u0027 folders import too (not verified).",
       "doc": [
         {
           "section": "3",
@@ -23372,12 +23372,13 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "depth map 4.0e-4 (CPU = CUDA)",
+        "summary": "depth map 4.0e-4 (CPU = CUDA), 3.8e-4 (Vulkan)",
         "providers": [
           "CPU",
-          "CUDA"
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-02",
+        "date": "2026-12-03",
         "tests": []
       },
       "notes": "fixed 384 px canvas; relative inverse depth",
@@ -25846,12 +25847,13 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "semantic scores 7.1e-6 (CPU) / 7.2e-7 (CUDA), label map 100 % identical on a 384 px image; also from an .slm",
+        "summary": "semantic scores 7.1e-6 (CPU) / 7.2e-7 (CUDA) / 2.4e-6 (Vulkan), label map 100 % identical on a 384 px image; also from an .slm",
         "providers": [
           "CPU",
-          "CUDA"
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-02",
+        "date": "2026-12-03",
         "tests": []
       },
       "notes": "fixed 384 px square input; semantic output of the universal model; \u0060pytorch_model.bin\u0060 only",
@@ -25921,12 +25923,13 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "semantic scores 2.3e-5 (CPU) / 2.0e-6 (CUDA), label map 100 % identical on a 384 px image",
+        "summary": "semantic scores 2.3e-5 (CPU) / 2.0e-6 (CUDA) / 4.6e-6 (Vulkan), label map 100 % identical on a 384 px image",
         "providers": [
           "CPU",
-          "CUDA"
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-02",
+        "date": "2026-12-03",
         "tests": []
       },
       "notes": "fixed 384 px square input; semantic output of the universal model",

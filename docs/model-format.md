@@ -267,8 +267,12 @@ every match key are equal. Vulkan: the code tier matches on `target` only (entri
 compiler version, source, entry point, target and macros, so a set for a broader or narrower profile is still safe to consult:
 a hit is always correct, a miss compiles); the `pipeline-binary` set matches on `vendor`, `device` (model), `binary_key` (the
 driver's global pipeline binary key) and `abi`, the `pipeline-cache` set on `vendor`, `device` and `cache` (pipelineCacheUUID), so
-one set serves every card of that model on that driver build. Matching is not trust: each kernel binary entry carries SHA-256
-checksums and the pipeline key it was captured under, which the device compares with the key of its own create info before the
+one set serves every card of that model on that driver build. A `pipeline-binary` set holds per kernel `vulkan/pipeline_binary/<kernel
+hash>` (`PipelineBinaryCodec` format 2: the pipeline key, then per driver binary its key, size and SHA-256) and the binaries' data
+once per set, content-addressed as `vulkan/pipeline_binary/data/<sha-256>` (a driver may return the same binary for every pipeline:
+NVIDIA's 2 MiB dictionary, #1324; format 1 entries with inline data are no longer read). NVIDIA's proprietary driver stores a
+`pipeline-cache` set instead (its binaries only load where the capturing process's shader disk cache is, docs/load-times.md).
+Matching is not trust: each kernel binary entry carries SHA-256 checksums and the pipeline key it was captured under, which the device compares with the key of its own create info before the
 driver sees the bytes; a pipeline cache blob's header must name the device and driver build. Anything that does not fit is ignored
 (`VulkanDevice.RejectedDeviceCode`) and the kernel is compiled from the portable code. Unknown providers, tiers and kinds are
 skipped. The CPU device declares no targets and gets no cache.

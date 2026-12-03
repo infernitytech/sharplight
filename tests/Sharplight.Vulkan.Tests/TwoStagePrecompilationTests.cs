@@ -47,10 +47,16 @@ public sealed class TwoStagePrecompilationTests
         Assert.Equal(ArtifactTiers.Binary, ArtifactDescriptor.Get(deviceCode.Descriptor, ArtifactDescriptorKeys.Tier));
         Assert.Equal(info.Name, deviceCode.Device);
         var vulkan = (VulkanDevice)device;
-        Assert.SkipUnless(vulkan.ArtifactTargets.Any(t => t.Kind == VulkanDevice.PipelineBinaryKind), "The driver has no VK_KHR_pipeline_binary.");
+        Assert.SkipUnless(vulkan.ArtifactTargets.Any(t => t.Kind == VulkanDevice.PipelineBinaryKind), "No kernel binaries on this device: the driver lacks VK_KHR_pipeline_binary, or a driver workaround turns them off (NVIDIA, #1324; SHARPLIGHT_VK_WORKAROUNDS=0 runs them).");
         Assert.Equal(VulkanDevice.PipelineBinaryKind, deviceCode.Kind);
-        Assert.Equal(portable.Entries.Count, deviceCode.Entries.Count);
         Assert.All(deviceCode.Entries.Keys, key => Assert.StartsWith(VulkanDevice.PipelineBinaryPrefix, key));
+        var kernelEntries = deviceCode.Entries.Where(e => !IsData(e.Key)).ToList();
+        var dataEntries = deviceCode.Entries.Where(e => IsData(e.Key)).ToDictionary(e => e.Key, e => e.Value);
+        Assert.Equal(portable.Entries.Count, kernelEntries.Count);
+        // Binary data is stored once, under its SHA-256, however many kernels share it (#1324: NVIDIA adds a 2 MiB binary to every pipeline).
+        Assert.All(dataEntries, e => Assert.Equal(PipelineBinaryCodec.DataKey(System.Security.Cryptography.SHA256.HashData(e.Value.Span)), e.Key));
+        var referenced = kernelEntries.SelectMany(e => PipelineBinaryCodec.DataKeys(e.Value.Span)!).ToList();
+        Assert.Equal(dataEntries.Keys.Order(), referenced.Distinct().Order());
 
         var expected = Run(provider.OpenDevice(info), new CompilationArtifacts(), out _);
         var actual = Run(provider.OpenDevice(info), new CompilationArtifacts(Store(portable, deviceCode)), out var loaded);
@@ -68,7 +74,7 @@ public sealed class TwoStagePrecompilationTests
         DeviceCodeSet deviceCode;
         using (var device = provider.OpenDevice(info))
         {
-            Assert.SkipUnless(device.ArtifactTargets.Any(t => t.Kind == VulkanDevice.PipelineBinaryKind), "The driver has no VK_KHR_pipeline_binary.");
+            Assert.SkipUnless(device.ArtifactTargets.Any(t => t.Kind == VulkanDevice.PipelineBinaryKind), "No kernel binaries on this device: the driver lacks VK_KHR_pipeline_binary, or a driver workaround turns them off (NVIDIA, #1324; SHARPLIGHT_VK_WORKAROUNDS=0 runs them).");
             deviceCode = await provider.CompileDeviceSpecificAsync(device, portable, TestContext.Current.CancellationToken);
         }
 
@@ -88,14 +94,28 @@ public sealed class TwoStagePrecompilationTests
         // Intact binaries captured under another pipeline key (another create info) are refused before the driver sees them.
         var foreign = WithEntries(deviceCode, data =>
         {
-            Assert.True(PipelineBinaryCodec.TryDecode(data.Span, out var entry));
+            if (PipelineBinaryCodec.DataKeys(data.Span) is null)
+            {
+                return data.ToArray();
+            }
+
+            Assert.True(PipelineBinaryCodec.TryDecode(data.Span, key => deviceCode.Entries[key], out var entry));
             var key = entry!.PipelineKey.ToArray();
             key[0] ^= 0xFF;
-            return PipelineBinaryCodec.Encode(entry with { PipelineKey = key });
+            return PipelineBinaryCodec.Encode(entry with { PipelineKey = key }).Entry;
         });
         Assert.Equal(expected, Run(provider.OpenDevice(info), new CompilationArtifacts(Store(portable, foreign)), out var afterForeign));
         Assert.Equal(0, afterForeign.PipelinesFromBinaries);
         Assert.Equal(portable.Entries.Count, afterForeign.RejectedDeviceCode);
+
+        // A kernel entry whose binary data is missing from the set is not used.
+        var dataKey = deviceCode.Entries.Keys.First(IsData);
+        var incomplete = new DeviceCodeSet(deviceCode.Provider, deviceCode.Device, deviceCode.Descriptor,
+            deviceCode.Entries.Where(e => e.Key != dataKey).ToDictionary(e => e.Key, e => e.Value));
+        int referencing = deviceCode.Entries.Count(e => PipelineBinaryCodec.DataKeys(e.Value.Span)?.Contains(dataKey) == true);
+        Assert.Equal(expected, Run(provider.OpenDevice(info), new CompilationArtifacts(Store(portable, incomplete)), out var afterIncomplete));
+        Assert.Equal(portable.Entries.Count - referencing, afterIncomplete.PipelinesFromBinaries);
+        Assert.Equal(referencing, afterIncomplete.RejectedDeviceCode);
 
         // A set for another driver build (binary key) does not match the device at all.
         var descriptor = new Dictionary<string, string>(deviceCode.Descriptor) { [ArtifactDescriptorKeys.BinaryKey] = "00" };
@@ -274,6 +294,8 @@ public sealed class TwoStagePrecompilationTests
     });
 
     private static MemoryStore Store(params CodeSet[] sets) => new([.. sets.Select(set => set.ToArtifactSet())]);
+
+    private static bool IsData(string key) => key.StartsWith(PipelineBinaryCodec.DataPrefix, StringComparison.Ordinal);
 
     private static DeviceCodeSet WithEntries(DeviceCodeSet set, Func<ReadOnlyMemory<byte>, byte[]> change)
         => new(set.Provider, set.Device, set.Descriptor, set.Entries.ToDictionary(e => e.Key, e => (ReadOnlyMemory<byte>)change(e.Value)));

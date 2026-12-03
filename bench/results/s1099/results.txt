@@ -1,0 +1,14 @@
+tier_0_0.6G_1: generated: 128 tok, 12.40 tok/s | tier fills 4 | hit rate 24.0%, read 67.16 GB, waited 6.81 s
+off_0_0.6G_1: generated: 128 tok, 11.93 tok/s | tier fills 0 | hit rate 25.1%, read 71.76 GB, waited 6.88 s
+bound_0_1.06G_1: generated: 128 tok, 12.82 tok/s | tier fills 0 | hit rate 36.4%, read 59.88 GB, waited 6.70 s
+tier_0_0.6G_2: generated: 128 tok, 12.76 tok/s | tier fills 4 | hit rate 24.0%, read 67.16 GB, waited 6.59 s
+off_0_0.6G_2: generated: 128 tok, 12.05 tok/s | tier fills 0 | hit rate 25.1%, read 71.76 GB, waited 6.87 s
+bound_0_1.06G_2: generated: 128 tok, 12.75 tok/s | tier fills 0 | hit rate 36.4%, read 59.88 GB, waited 6.79 s
+tier_1500_0.6G_1: generated: 128 tok, 4.11 tok/s | tier fills 4 | hit rate 24.0%, read 65.84 GB, waited 39.52 s
+off_1500_0.6G_1: generated: 128 tok, 3.72 tok/s | tier fills 0 | hit rate 25.2%, read 70.39 GB, waited 42.50 s
+bound_1500_1.06G_1: generated: 128 tok, 4.65 tok/s | tier fills 0 | hit rate 36.4%, read 59.88 GB, waited 35.10 s
+tier_1500_0.6G_2: generated: 128 tok, 4.11 tok/s | tier fills 4 | hit rate 24.0%, read 65.84 GB, waited 39.61 s
+off_1500_0.6G_2: generated: 128 tok, 3.72 tok/s | tier fills 0 | hit rate 25.2%, read 70.39 GB, waited 42.47 s
+bound_1500_1.06G_2: generated: 128 tok, 4.65 tok/s | tier fills 0 | hit rate 36.4%, read 59.88 GB, waited 35.17 s
+greedy: 67 of 128 tokens identical; step 67: top-2 gap 0.024 (tier) / 0.0135 (off)
+prompt logits: identical to resident experts

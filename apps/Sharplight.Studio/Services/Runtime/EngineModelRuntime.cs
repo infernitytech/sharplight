@@ -80,7 +80,8 @@ internal sealed class EngineModelRuntime : IModelRuntime
         var settings = residency();
         Host = new ModelHost(new ModelHostOptions
         {
-            ReserveBytes = Math.Max(0, settings.ReserveMiB) * (1L << 20),
+            // Null keeps each device's own reserve (its PlacementReserveBytes, else 1 GiB), as the memory snapshot does (#1334).
+            ReserveBytes = settings.ReserveBytes,
             MaxLoadedModels = Math.Max(0, settings.MaxLoadedModels),
             IdleCheckInterval = TimeSpan.FromSeconds(15),
             Resolve = Resolve,
@@ -210,7 +211,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
             var info = device.GetMemoryInfo();
             var id = $"{device.Info.Provider}:{device.Info.Index}";
             long used = info.IsExact ? info.Usage : info.UsedByUs;
-            usage.Add(new DeviceUsage(id, device.Info.Name, used, info.Total > 0 ? info.Total : device.Info.TotalMemory, info.IsExact));
+            usage.Add(new DeviceUsage(id, device.Info.Name, used, info.Total > 0 ? info.Total : device.Info.TotalMemory, info.IsExact, device.Info.PlacementReserveBytes));
         }
 
         return usage;
@@ -261,6 +262,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
         return Task.Run<IReadOnlyList<DeviceMemory>>(() =>
         {
             var memory = new List<DeviceMemory>();
+            var residency = _residency();
             var inUse = _selector.Gpus.Select(gpu => gpu.Effective.Id).ToHashSet(StringComparer.Ordinal);
             foreach (var option in _physical.Where(option => !option.IsGpu || option.GpuKey is null || inUse.Contains(option.Id)))
             {
@@ -279,13 +281,22 @@ internal sealed class EngineModelRuntime : IModelRuntime
                 var info = device.GetMemoryInfo();
                 long total = info.Total > 0 ? info.Total : option.TotalMemory;
                 long capacity = Math.Min(total, info.Capacity);
-                memory.Add(new DeviceMemory(option.Id, option.Name, option.IsGpu, total, Math.Min(total, info.Available), info.IsExact, capacity));
+                long reserve = residency.ReserveFor(device.Info.PlacementReserveBytes);
+                memory.Add(new DeviceMemory(option.Id, option.Name, option.IsGpu, total, Math.Min(total, info.Available), info.IsExact, capacity)
+                {
+                    StableFreeBytes = info.StableAvailable,
+                    ReserveBytes = reserve,
+                });
                 if (option.GpuKey is not null)
                 {
                     // The same GPU through another provider shares its memory: no second context is opened just to ask.
                     foreach (var sibling in _physical.Where(other => other.GpuKey == option.GpuKey && other.Id != option.Id))
                     {
-                        memory.Add(new DeviceMemory(sibling.Id, sibling.Name, true, total, Math.Min(total, info.Available), info.IsExact, capacity));
+                        memory.Add(new DeviceMemory(sibling.Id, sibling.Name, true, total, Math.Min(total, info.Available), info.IsExact, capacity)
+                        {
+                            StableFreeBytes = info.StableAvailable,
+                            ReserveBytes = residency.ReserveFor(sibling.PlacementReserveBytes),
+                        });
                     }
                 }
             }
@@ -627,11 +638,11 @@ internal sealed class EngineModelRuntime : IModelRuntime
     /// </summary>
     private List<DeviceSlot> SplitSlots(IReadOnlySet<string> disabled)
     {
-        long reserve = Math.Max(0, _residency().ReserveMiB) * (1L << 20);
+        var residency = _residency();
         return [.. SplittableGpus().Select(option =>
         {
             var device = Open(option, disabled);
-            return new DeviceSlot { Device = device, Weight = FitPlanner.SplitWeight(device.GetMemoryInfo().Available, reserve) };
+            return new DeviceSlot { Device = device, Weight = FitPlanner.SplitWeight(device.GetMemoryInfo().Available, residency.ReserveFor(device.Info.PlacementReserveBytes)) };
         })];
     }
 

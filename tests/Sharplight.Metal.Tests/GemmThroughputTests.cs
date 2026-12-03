@@ -24,6 +24,13 @@ public sealed class GemmThroughputTests(ITestOutputHelper output)
         { "q4_k", 14336, 4096, 160 },
         { "q4_k", 4096, 4096, 200 },
         { "q4_k", 14336, 4096, 2048 },
+        { "q4_k", 10240, 2560, 2048 },  // Gemma 4 E4B gate / up (#1310)
+        { "q4_k", 2560, 10240, 2048 },  // E4B ffn_down
+        { "q6_k", 2560, 10240, 2048 },
+        { "q8_0", 10240, 2560, 2048 },
+        { "q4_k", 2048, 2560, 2048 },   // E4B q
+        { "q4_k", 2560, 2048, 2048 },   // E4B attn_out (#1317)
+        { "f16", 10240, 2560, 2048 },   // E4B gate / up shape without dequantization (#1317)
     };
 
     [Theory(Explicit = true)]
@@ -82,5 +89,14 @@ public sealed class GemmThroughputTests(ITestOutputHelper output)
         }
 
         output.WriteLine($"{format} [{k}->{n}] T={rows}: best {best:F2} ms ({flops / best / 1e9:F2} TFLOPS), mean {total / runs:F2} ms, checksum {checksum:G9}");
+
+        // With SHARPLIGHT_MTL_PROFILE=1 every launch runs alone: its fastest GPU time, without the output copy of the wall-clock number (#1317).
+        foreach (var segment in model.Segments.OfType<IProfiledSegment>())
+        {
+            foreach (var (name, v) in segment.ProfileData.OrderByDescending(kv => kv.Value.Ms))
+            {
+                output.WriteLine($"  gpu min {v.MinMs:F3} ms ({flops / v.MinMs / 1e9:F2} TFLOPS if the GEMM) {name}");
+            }
+        }
     }
 }

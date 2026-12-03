@@ -258,12 +258,15 @@ public sealed class GraphBuilder
     /// Matrix product of <paramref name="x"/> [..., K] with a weight laid out [N, K], giving [..., N]. A weight with an
     /// <see cref="WeightInfo.InputOrder"/> multiplies <paramref name="x"/> gathered along its last axis in that order (one gather per
     /// input and order, shared by the products that use both). A weight with a <see cref="WeightInfo.Codebook"/> (and no input order)
-    /// gives a <see cref="StandardOps.CodebookMatMul"/> on its codebook tensors instead.
+    /// gives a <see cref="StandardOps.CodebookMatMul"/> on its codebook tensors instead; the load turns it back into a <c>MatMul</c> on the
+    /// weight where the placement calls for the dense form (<see cref="Optimization.CodebookDensification"/>).
     /// </summary>
     public Value MatMul(Value x, Value w, string? name = null)
     {
-        if (w.Weight is { Codebook: { } codebook, InputOrder: null })
+        if (w.Weight is { Codebook: { } codebook, InputOrder: null } dense)
         {
+            // The load may still pick the dense weight per placement (integrated GPUs, #630).
+            Optimization.CodebookDensification.Remember(codebook.Codes, dense);
             return Emit1("CodebookMatMul", [x, WeightValue(codebook.Codes), WeightValue(codebook.Codebooks), WeightValue(codebook.Scales)], null, name);
         }
 

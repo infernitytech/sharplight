@@ -22,12 +22,11 @@ public sealed class DefaultModelPlacementPolicy(DeviceInventory devices, IOption
     public DevicePlacement Place(HostedModelSettings model, long estimatedBytes)
     {
         ArgumentNullException.ThrowIfNull(model);
-        long reserve = options.Value.ReserveBytes;
         var chosen = devices.Resolve(model.Device).Select(device => device ?? devices.ChooseAuto(estimatedBytes, model.CpuOffload && devices.Cpu is not null)).Distinct().ToList();
         var opened = chosen.Select(devices.Open).Concat(model.Workers.Select(w => remoteDevices.Open(SegmentEndpoint.Parse(w)))).ToList();
         IReadOnlyList<DeviceSlot> slots = opened.Count == 1
             ? [new DeviceSlot { Device = opened[0] }]
-            : [.. opened.Select(device => new DeviceSlot { Device = device, Weight = FitPlanner.SplitWeight(device.AvailableMemory, reserve) })];
+            : [.. opened.Select(device => new DeviceSlot { Device = device, Weight = FitPlanner.SplitWeight(device.AvailableMemory, options.Value.ReserveFor(device.Info)) })];
         bool offload = model.CpuOffload && chosen[0].IsGpu && devices.Cpu is not null;
         var fallback = offload ? new DeviceSlot { Device = devices.Open(devices.Cpu!) } : null;
         return new DevicePlacement(slots, fallback);

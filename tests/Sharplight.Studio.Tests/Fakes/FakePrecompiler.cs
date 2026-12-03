@@ -66,7 +66,11 @@ internal sealed class FakePrecompiler : IPrecompileService
     /// <summary>The set ids and compact flag of every prune, in call order.</summary>
     public List<(string Path, IReadOnlySet<string> SetIds, bool Compact)> Prunes { get; } = [];
 
-    public Task<PackageArtifactCheck> CheckArtifactsAsync(string path, CancellationToken cancellationToken) => Task.FromResult(ArtifactCheck(path));
+    /// <summary>Replaces <see cref="ArtifactCheck"/> with an asynchronous check (e.g. the real <c>PrecompileService</c>'s) when set.</summary>
+    public Func<string, CancellationToken, Task<PackageArtifactCheck>>? RunCheck { get; set; }
+
+    public Task<PackageArtifactCheck> CheckArtifactsAsync(string path, CancellationToken cancellationToken)
+        => RunCheck is not null ? RunCheck(path, cancellationToken) : Task.FromResult(ArtifactCheck(path));
 
     /// <summary>Records the call and prunes the real file (<see cref="PrecompileService.Prune"/>).</summary>
     public Task<ArtifactPruneResult> PruneArtifactSetsAsync(string path, IReadOnlySet<string> setIds, bool compact, CancellationToken cancellationToken)

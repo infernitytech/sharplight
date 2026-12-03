@@ -62,6 +62,11 @@ page in the order of the navigation, Cmd+1 to Cmd+9) and *Help* (documentation, 
 Windows and Linux draw no native menu: the same pages and the Settings page are reached through the navigation as before, and the
 About dialog through the same command.
 
+*Settings > Data and about* credits the third-party software Studio ships or is built on (#1243): a *Third-party software* card with
+each component's use, license and website, and a link to the repository's notices (versions, license texts, the FFmpeg source offer);
+the About dialog's *Credits* button opens it. The list is `Models/ThirdPartyCredits.cs`; `StudioCreditsTests` fails when a NuGet
+package in `sharplight-studio.deps.json` is not credited there, so a new package reference needs an entry.
+
 ## Pages
 
 **Chat.** Conversations are stored, one per entry in the list. Answers stream as Markdown (code blocks have a copy button, tables,
@@ -567,7 +572,7 @@ compilation-cache options), *Engine* (load defaults, residency, device features)
   [model-format.md](model-format.md#the-per-user-artifact-store).
 - Load defaults.
 - Residency:
-  - memory kept free per device;
+  - memory kept free per device (*Automatic*, the default: each device's own reserve, 512 MiB on unified-memory Macs, else 1 GiB; #1334);
   - maximum resident models;
   - idle unload time;
   - pinning of manual loads;

@@ -12,11 +12,21 @@ public readonly record struct DeviceMemoryInfo(long Total, long Budget, long Usa
     /// <summary>Bytes this process can still allocate.</summary>
     public long Available => Math.Max(0, Budget - Usage);
     /// <summary>
+    /// Bytes this process may still place on the device within its stable budget, when the provider reports one that differs from
+    /// <see cref="Available"/>; null otherwise. On unified memory (Metal) <see cref="Available"/> is also bounded by the host's free,
+    /// inactive and purgeable pages, which come and go with other applications and the file cache, while the operating system reclaims
+    /// file-backed and inactive memory for a load that stays within the GPU's working set (<c>recommendedMaxWorkingSetSize</c>): this
+    /// figure is that working set less what this process holds, the one placement admits a load against (#1263).
+    /// </summary>
+    public long? StableAvailable { get; init; }
+    /// <summary>What a load may place on the device: <see cref="StableAvailable"/> when reported (never below <see cref="Available"/>), else <see cref="Available"/>.</summary>
+    public long PlanningAvailable => StableAvailable is { } stable ? Math.Max(stable, Available) : Available;
+    /// <summary>
     /// Bytes this process could hold on the device now: what Sharplight holds plus what it can still allocate (other processes' use
     /// and configured caps taken off). The figure for "does this model fit", unlike <see cref="Total"/>, which counts memory other
-    /// applications occupy.
+    /// applications occupy. Counts <see cref="PlanningAvailable"/>, so on unified memory it does not move with the host's free pages.
     /// </summary>
-    public long Capacity => Math.Min(Total > 0 ? Total : long.MaxValue, UsedByUs + Available);
+    public long Capacity => Math.Min(Total > 0 ? Total : long.MaxValue, UsedByUs + PlanningAvailable);
     /// <inheritdoc/>
     public override string ToString() => $"total {Total / 1048576} MiB, budget {Budget / 1048576} MiB, used {Usage / 1048576} MiB (ours {UsedByUs / 1048576} MiB), available {Available / 1048576} MiB{(IsExact ? "" : " (estimate)")}";
 }

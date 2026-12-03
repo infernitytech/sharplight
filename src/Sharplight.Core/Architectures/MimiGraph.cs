@@ -19,37 +19,16 @@ internal static class MimiGraph
     /// <summary>The latent input of <see cref="BuildLatentDecoder"/>.</summary>
     public const string LatentInput = "latent";
 
+    /// <summary>The latent output of <see cref="BuildLatentEncoder"/>.</summary>
+    public const string LatentOutput = "latent";
+
     /// <summary>Builds the encoder graph: <c>audio</c> [T, 1] to the per-codebook codes.</summary>
     /// <param name="p">The hyper-parameters.</param>
     /// <param name="weights">Finds a weight by name.</param>
     public static ComputeGraph BuildEncoder(MimiParameters p, Func<string, WeightInfo?> weights)
     {
         var b = new GraphBuilder(AudioCodecGraphs.EncodeGraph, weights);
-        var x = b.Input(AudioCodecGraphs.AudioInput, InputRole.Media, DataType.F32, new Shape(Dim.Sym(WellKnown.TokenSymbol), 1));
-        int layer = 0;
-        x = Conv(b, x, $"encoder.layers.{layer++}", p.KernelSize);
-        for (int i = p.Ratios.Length - 1; i >= 0; i--)
-        {
-            for (int j = 0; j < p.ResidualLayers; j++)
-            {
-                x = Residual(b, p, x, $"encoder.layers.{layer++}", (long)Math.Pow(p.DilationGrowth, j));
-            }
-
-            long ratio = p.Ratios[i];
-            x = Conv(b, b.Unary("Elu", x), $"encoder.layers.{layer + 1}", (int)(2 * ratio), stride: ratio);
-            layer += 2;
-        }
-
-        x = Conv(b, b.Unary("Elu", x), $"encoder.layers.{layer + 1}", p.LastKernelSize);
-        var positions = b.Input(PositionsInput, InputRole.Positions, DataType.I32, new Shape(x.Shape[0], 1));
-        var spans = b.Input(SpansInput, InputRole.RowSpans, DataType.I32, new Shape(x.Shape[0], 2));
-        x = Transformer(b, p, x, "encoder_transformer", positions, spans);
-
-        // The downsampling convolution pads on the left by replicating the first frame.
-        long total = (2 * p.LatentStride) - p.LatentStride;
-        var first = b.Slice(x, 0, 0, 1);
-        var padded = b.Concat(0, Enumerable.Repeat(first, (int)total).Append(x).ToArray());
-        var latent = b.Emit1("Conv1d", [padded, b.Weight("downsample.weight")], Attributes.From(("stride", p.LatentStride)));
+        var latent = EncodeLatent(b, p);
 
         // Split quantizer: both stages see the same latent; their codes are the semantic codebooks followed by the acoustic ones.
         int semantic = p.SemanticCodebooks;
@@ -81,6 +60,53 @@ internal static class MimiGraph
         }
 
         return b.Build();
+    }
+
+    /// <summary>
+    /// Builds an encoder graph up to the continuous latent (Pocket TTS' Mimi, whose quantizer is only an output projection): <c>audio</c> [T, 1] (a whole number of frames) through
+    /// the SEANet encoder, the encoder transformer and the downsampling convolution to <see cref="LatentOutput"/> [T / samples per frame, latent width], optionally followed by a
+    /// projection <paramref name="projection"/> [width, latent width] (bias-free, <c>F.linear</c>).
+    /// </summary>
+    /// <param name="p">The hyper-parameters.</param>
+    /// <param name="weights">Finds a weight by name (the codec's names; <paramref name="projection"/> as given).</param>
+    /// <param name="projection">The name of a weight that projects each latent frame, or <see langword="null"/>.</param>
+    public static ComputeGraph BuildLatentEncoder(MimiParameters p, Func<string, WeightInfo?> weights, string? projection = null)
+    {
+        var b = new GraphBuilder(AudioCodecGraphs.EncodeGraph, weights);
+        var latent = EncodeLatent(b, p);
+        b.Output(LatentOutput, projection is null ? latent : b.MatMul(latent, b.Weight(projection)));
+        return b.Build();
+    }
+
+    // The encoder from the audio input to the latent at the frame rate (width = the downsampling convolution's outputs): SEANet encoder, encoder transformer, replicate-padded
+    // strided convolution.
+    private static Value EncodeLatent(GraphBuilder b, MimiParameters p)
+    {
+        var x = b.Input(AudioCodecGraphs.AudioInput, InputRole.Media, DataType.F32, new Shape(Dim.Sym(WellKnown.TokenSymbol), 1));
+        int layer = 0;
+        x = Conv(b, x, $"encoder.layers.{layer++}", p.KernelSize);
+        for (int i = p.Ratios.Length - 1; i >= 0; i--)
+        {
+            for (int j = 0; j < p.ResidualLayers; j++)
+            {
+                x = Residual(b, p, x, $"encoder.layers.{layer++}", (long)Math.Pow(p.DilationGrowth, j));
+            }
+
+            long ratio = p.Ratios[i];
+            x = Conv(b, b.Unary("Elu", x), $"encoder.layers.{layer + 1}", (int)(2 * ratio), stride: ratio);
+            layer += 2;
+        }
+
+        x = Conv(b, b.Unary("Elu", x), $"encoder.layers.{layer + 1}", p.LastKernelSize);
+        var positions = b.Input(PositionsInput, InputRole.Positions, DataType.I32, new Shape(x.Shape[0], 1));
+        var spans = b.Input(SpansInput, InputRole.RowSpans, DataType.I32, new Shape(x.Shape[0], 2));
+        x = Transformer(b, p, x, "encoder_transformer", positions, spans);
+
+        // The downsampling convolution pads on the left by replicating the first frame.
+        long total = (2 * p.LatentStride) - p.LatentStride;
+        var first = b.Slice(x, 0, 0, 1);
+        var padded = b.Concat(0, Enumerable.Repeat(first, (int)total).Append(x).ToArray());
+        return b.Emit1("Conv1d", [padded, b.Weight("downsample.weight")], Attributes.From(("stride", p.LatentStride)));
     }
 
     /// <summary>Builds the decoder graph: the codes of the codebooks (each masked in or out) to <c>audio</c> [T · samples per frame, 1].</summary>

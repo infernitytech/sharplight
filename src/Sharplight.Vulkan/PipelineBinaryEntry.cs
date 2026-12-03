@@ -7,4 +7,4 @@ namespace Sharplight.Vulkan;
 /// <param name="PipelineKey">vkGetPipelineKeyKHR of the create info the binaries were captured with; a load uses them only when its
 /// own create info has the same key.</param>
 /// <param name="Binaries">The binaries: key and data.</param>
-internal sealed record PipelineBinaryEntry(byte[] PipelineKey, IReadOnlyList<(byte[] Key, byte[] Data)> Binaries);
+internal sealed record PipelineBinaryEntry(byte[] PipelineKey, IReadOnlyList<(byte[] Key, ReadOnlyMemory<byte> Data)> Binaries);

@@ -22,9 +22,13 @@ internal sealed partial class GraphLowerer
                                        && (_opt.Has(DeviceFeatures.NativeGemmInt8) || (DiagnosticSwitches.NativeMmq == "1" && _opt.Has(DeviceFeatures.NativeGemmKQuant)))
                                        && 2 * NativeMmqStageBytes(128) <= _opt.MaxSharedMemory;
 
-    /// <summary>The <c>MQN_FMT</c> id of a weight format of <c>gemm_mmq_native.cu</c>, or 0 when it does not take it.</summary>
+    /// <summary>
+    /// The <c>MQN_FMT</c> id of a weight format of <c>gemm_mmq_native.cu</c>, or 0 when it does not take it. IQ4_NL / IQ4_XS (#1291) take
+    /// their <c>common.slang</c> ids (20, 23) and the staged form, the codebook applied once per weight value as the tile is staged.
+    /// </summary>
     private static int NativeMmqFormat(DataType type)
-        => type == DataType.Q4_K ? 4 : type == DataType.Q5_K ? 5 : type == DataType.Q6_K ? 6 : type == ShaderTypes.Q8_0R ? 8 : 0;
+        => type == DataType.Q4_K ? 4 : type == DataType.Q5_K ? 5 : type == DataType.Q6_K ? 6 : type == ShaderTypes.Q8_0R ? 8
+           : type == DataType.IQ4_NL ? 20 : type == DataType.IQ4_XS ? 23 : 0;
 
     /// <summary>
     /// True when prompt batches of [<paramref name="k"/>] weights of <paramref name="type"/> run on the hand-written int8 MMA GEMM: one of
@@ -46,7 +50,13 @@ internal sealed partial class GraphLowerer
             return false;
         }
 
-        return DiagnosticSwitches.NativeMmqFormats is not { } only || only.Contains(format == 8 ? "q8_0" : $"q{format}_k");
+        return DiagnosticSwitches.NativeMmqFormats is not { } only || only.Contains(format switch
+        {
+            8 => "q8_0",
+            20 => "iq4_nl",
+            23 => "iq4_xs",
+            _ => $"q{format}_k",
+        });
     }
 
     /// <summary>

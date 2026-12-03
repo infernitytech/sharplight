@@ -1,0 +1,15 @@
+toggle: SHARPLIGHT_ALIGNED_LOADS=MQ
+device: vulkan:0 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24564 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 151936, device sampling: True, KV paged 4096 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 40 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 16.5 | 474 / 401 | 9.67 / 9.72, 9.58; mean 9.74 ± 0.06 |
+| 2 | 13.3 | 546 / 401 | 9.70 / 9.75, 9.61; mean 9.79 ± 0.08 |
+| 3 | 12.2 | 546 / 401 | 10.14 / 10.17, 10.08; mean 10.20 ± 0.09 |
+| 4 | 12.4 | 546 / 401 | 10.17 / 10.20, 10.12; mean 10.22 ± 0.07 |
+| 5 | 13.0 | 546 / 401 | 10.17 / 10.19, 10.11; mean 10.21 ± 0.06 |
+| 8 | 12.3 | 546 / 401 | 10.45 / 10.47, 10.39; mean 10.50 ± 0.07 |
+| 16 | 14.1 | 618 / 437 | 11.22 / 11.27, 11.16; mean 11.26 ± 0.03 |
+| 32 | 23.8 | 871 / 582 | 19.76 / 19.87, 19.67; mean 19.87 ± 0.09 |
+| 64 | 22.6 | 942 / 725 | 18.20 / 18.42, 18.10; mean 18.43 ± 0.15 |

@@ -44,7 +44,7 @@ public sealed class RuntimeOptionSet
     public Option<int> Context { get; } = OptionFactory.Integer("--ctx", "Context length in tokens (per sequence).", DefaultContextLength, helpName: "tokens");
 
     /// <summary><c>--batch</c>.</summary>
-    public Option<int> Batch { get; } = OptionFactory.Integer("--batch", "Maximum rows (prompt tokens) per forward pass (0: up to 2048, chosen from the model's footprint and the free device memory).", DefaultBatchTokens, minimum: 0, helpName: "rows");
+    public Option<int> Batch { get; } = OptionFactory.Integer("--batch", "Maximum rows (prompt tokens) per forward pass (0: up to 2048, or the device's preferred rows such as 512 on Apple GPUs, chosen from the model's footprint and the free device memory).", DefaultBatchTokens, minimum: 0, helpName: "rows");
 
     /// <summary><c>--kv-type</c>.</summary>
     public Option<string> KvType { get; } = CreateKvType();
@@ -144,7 +144,7 @@ public sealed class RuntimeOptionSet
     /// <summary><c>--segment-timing</c>.</summary>
     public Option<bool> SegmentTiming { get; } = new("--segment-timing")
     {
-        Description = "Time every segment's runs of the compiled graphs (--bench prints them per step). The SHARPLIGHT_SEGMENT_TIMING toggle overrides it.",
+        Description = "Time every segment's runs of the compiled graphs (--bench prints them per prompt pass and per decode step). The SHARPLIGHT_SEGMENT_TIMING toggle overrides it.",
     };
 
     /// <summary><c>--toggle</c>.</summary>

@@ -795,13 +795,19 @@ public sealed class LlmModel : IDisposable
     }
 
     /// <summary>
-    /// Device memory a placement keeps free when <see cref="TaskLoadOptions.DeviceReserveBytes"/> is not set: 1 GiB, or 512 MiB with a fallback
+    /// Device memory a placement keeps free when <see cref="TaskLoadOptions.DeviceReserveBytes"/> is not set: the devices' own estimate
+    /// (<see cref="PlacementOptions.DefaultReserveFor"/>: 512 MiB on Metal with unified memory, else 1 GiB), at most 512 MiB with a fallback
     /// device (CPU offload), where every 640 MiB is another layer of routed experts on the GPU and a compilation that runs out of memory is
     /// placed again with the shortfall kept free (<see cref="CompiledModel.Compile"/>). Measured on Qwen3.5-122B-A10B (CUDA, 512 rows per
     /// pass): the activation arena, library workspaces and driver allocations the plan does not count leave ~60-570 MiB of the reserve unused
-    /// (benchmarks.md §62).
+    /// (benchmarks.md §62); on the Mac mini M6 (Qwen3.8-27B UD-IQ3_XXS, 16K context) Metal holds 202 MiB beyond the plan at 512 rows per pass
+    /// (#1297).
     /// </summary>
-    private long DefaultReserve => DiagnosticSwitches.DeviceReserve ?? (_options.Fallback is null ? 1L << 30 : 512L << 20);
+    private long DefaultReserve => DiagnosticSwitches.DeviceReserve
+        ?? Math.Min(PlacementOptions.DefaultReserveFor(_options.Devices), _options.Fallback is null ? long.MaxValue : FallbackReserve);
+
+    /// <summary>The largest default reserve with a fallback device: 512 MiB (see <see cref="DefaultReserve"/>).</summary>
+    private const long FallbackReserve = 512L << 20;
 
     /// <summary>Largest rows per forward pass chosen automatically (<see cref="TaskLoadOptions.MaxBatchTokens"/> 0).</summary>
     internal const int AutomaticMaxBatchTokens = 2048;
@@ -826,6 +832,8 @@ public sealed class LlmModel : IDisposable
     /// reads nearly every expert. Fixed by the first compilation of the model, so every session and decoder agrees. A prefix language model
     /// (<see cref="VisionParameters.PrefixImageAttention"/>, PaliGemma) gets at least <see cref="PrefixPassRows"/>, also over a smaller
     /// <see cref="TaskLoadOptions.MaxBatchTokens"/>: its image + prompt prefix is one bidirectional block, whose rows must be in one pass.
+    /// The automatic choice stays at or below the devices' <see cref="DeviceInfo.PreferredPrefillRows"/> (the smallest reported): rows that fit
+    /// but prefill no faster per token only hold memory (#1262).
     /// </summary>
     /// <remarks>
     /// Larger chunks fill the GPU better at prefill: one 2048-row pass instead of four 512-row passes takes 30-40 % less time on
@@ -872,6 +880,16 @@ public sealed class LlmModel : IDisposable
             return floor;
         }
 
+        // "It fits" is no reason to hold the memory (#1262): a device whose larger prompt passes stop paying (Metal on unified memory, where
+        // the activations share RAM with the system) reports the rows where its per-token prefill peaks, and the automatic choice stays there.
+        int preferred = devices.Select(slot => slot.Device.Info.PreferredPrefillRows).Where(p => p > 0).DefaultIfEmpty(0).Min();
+        string preference = "";
+        if (preferred > 0 && rows > preferred)
+        {
+            rows = Math.Max(floor, preferred);
+            preference = $", device preference {preferred}";
+        }
+
         // The activation arena is one buffer: on devices with a small largest buffer (phones, SHARPLIGHT_LIMIT_MAX_ALLOCATION; #766) it
         // bounds the rows per pass as well (the arena alone: the logits, the granule and the resident share are other allocations; #1153).
         long largest = devices.Min(slot => slot.Device.LargestWeightBuffer);
@@ -882,8 +900,8 @@ public sealed class LlmModel : IDisposable
         }
 
         _options.Log?.Invoke(largest == long.MaxValue
-            ? $"Rows per forward pass: {rows} (automatic, {capacity / 1048576} MiB available)."
-            : $"Rows per forward pass: {rows} (automatic, {capacity / 1048576} MiB available, largest buffer {largest / 1048576.0:0.##} MiB).");
+            ? $"Rows per forward pass: {rows} (automatic, {capacity / 1048576} MiB available{preference})."
+            : $"Rows per forward pass: {rows} (automatic, {capacity / 1048576} MiB available, largest buffer {largest / 1048576.0:0.##} MiB{preference}).");
         return rows;
     }
 

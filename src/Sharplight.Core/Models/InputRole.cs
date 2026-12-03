@@ -113,4 +113,32 @@ public enum InputRole
     /// so sequences with different efforts share a step.
     /// </summary>
     SteeringScale,
+    /// <summary>
+    /// Graphs that compute only some rows in their last layers (<see cref="WellKnown.PrunedSymbol"/>, #1317: layers that write no state, such as
+    /// Gemma 4's KV-shared layers, only matter for the rows whose outputs are read): the rows of the pass those layers compute, i32
+    /// [<see cref="WellKnown.PrunedSymbol"/>], ascending. They must hold every output row (<see cref="OutputRows"/>, which then index the pruned
+    /// rows), and for each run the rows from its first computed row to its end (a suffix), so the cached attention of the pruned layers keeps
+    /// consecutive positions (<see cref="WellKnown.PrunedPastScalar"/>, <see cref="PrunedSequenceRuns"/>). All rows (P = T) compute the whole pass,
+    /// as runtimes do when they read the <c>hidden</c> output of every row.
+    /// </summary>
+    PrunedRows,
+    /// <summary>The positions [P, A] i32 of the <see cref="PrunedRows"/> (the rows of <see cref="Positions"/> they select).</summary>
+    PrunedPositions,
+    /// <summary>
+    /// Multi-sequence graphs with <see cref="PrunedRows"/>: the <see cref="SequenceRows"/> table [P, 4] of the pruned rows (slot, position,
+    /// row count of the row's pruned run, run index).
+    /// </summary>
+    PrunedSequenceRows,
+    /// <summary>
+    /// Multi-sequence graphs with <see cref="PrunedRows"/>: the <see cref="SequenceRuns"/> table [U, 4] of the pruned runs (slot, first pruned
+    /// row, pruned row count, position of that row), one per run of the pass (a run without pruned rows has 0 rows).
+    /// </summary>
+    PrunedSequenceRuns,
+    /// <summary>
+    /// Graphs with <see cref="PrunedRows"/> and <see cref="AttentionLookahead"/> (#1326, the multimodal graph of Gemma 4): the lookahead entries
+    /// of the <see cref="PrunedRows"/>, i32 [<see cref="WellKnown.PrunedLookaheadSymbol"/>], read by the cached attention of the pruned layers.
+    /// One entry per pruned row (the <see cref="AttentionLookahead"/> entries they select; each run's pruned rows are its suffix, so they reach
+    /// pruned rows only) when some pruned row looks ahead, else a single ignored entry.
+    /// </summary>
+    PrunedAttentionLookahead,
 }

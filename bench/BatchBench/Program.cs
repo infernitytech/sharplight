@@ -30,6 +30,8 @@
 // --feedback: random-token prompts, but the chosen tokens fed back as with --text (the workload of bench/s54_vllm_decode_profile.py).
 // --hold-ms N (with --mixed): after timing an entry, keep running its step for N ms and print "[stamp] <entry> <unix ms start> <end>
 // steps <n> gpu_ms <mean>" on stderr, a sustained window that a power / clock sampler (bench/s73_clock_sampler.py) can be matched to.
+// --mmproj <file> loads a GGUF vision / audio projector with the model; --media compiles the decoder on the multimodal decode graph, as the
+// serving engine does whenever a projector is loaded (#1258: text-only steps must time as without it).
 // --provider vulkan|cuda picks the GPU provider (default: the first available one, Vulkan); profiles of CUDA steps need
 // SHARPLIGHT_CUDA_PROFILE-style per-launch timing, which --profile switches on per segment like on Vulkan.
 using System.Diagnostics;
@@ -61,9 +63,10 @@ int ctx = int.Parse(Opt("--ctx", "512")!);
 int depth = int.Parse(Opt("--depth", "256")!);
 int reps = int.Parse(Opt("--reps", "30")!);
 var sizes = Opt("--sizes", "1,2,4,8,16,32,64")!.Split(',').Select(int.Parse).Where(s => s <= slots).ToArray();
+// --provider: the device to run (default: the first available accelerator; "cpu" only when named, #1320).
 string? providerName = Opt("--provider");
 var provider = services.GetRequiredService<ExecutionProviderCatalog>().Discover()
-    .First(x => x.Availability.IsAvailable && x.Provider.Name != "cpu" && (providerName is null || x.Provider.Name == providerName)).Provider;
+    .First(x => x.Availability.IsAvailable && (providerName is null ? x.Provider.Name != "cpu" : x.Provider.Name == providerName)).Provider;
 using var device = provider.OpenDevice(BenchDevices.Select(provider), new DeviceOptions());
 // --kv-type f16|q8_0|...: element type of the KV caches (default: the model's).
 Sharplight.Tensors.DataType? kvType = Opt("--kv-type") is { } kt ? Sharplight.Tensors.DataType.Get(kt) : null;
@@ -73,6 +76,7 @@ using var model = new LlmModel(TaskModel.Load(loader, new LlmLoadOptions
     Devices = [new DeviceSlot { Device = device }], ContextLength = ctx, MaxBatchTokens = int.Parse(Opt("--batch", "512")!), KvCacheType = kvType,
     Log = argv.Contains("--log") ? m => Console.Error.WriteLine(m) : null,
     ExactSingleRowActivations = Opt("--exact-q8") is { } eq ? eq == "1" : null,
+    Auxiliary = Opt("--mmproj") is { } mp ? new Dictionary<string, string> { [Sharplight.Vision.AuxiliaryRoles.Mmproj] = mp } : new Dictionary<string, string>(),
 }));
 // --kv-tokens N: paged pool size (0: the contiguous per-slot cache; default: the paged default of slots x ctx).
 long? kvTokens = Opt("--kv-tokens") is { } kv ? long.Parse(kv) : null;
@@ -90,7 +94,7 @@ if (argv.Contains("--log"))
 }
 
 string? engineChats = Opt("--engine");
-var dec = (MultiSequenceDecoder)model.CreateBatchDecoder(slots, ctx, null, null, kvTokens, 0, null, false, singleSlotSession: false, windowSlots);
+var dec = (MultiSequenceDecoder)model.CreateBatchDecoder(slots, ctx, null, null, kvTokens, 0, null, argv.Contains("--media"), singleSlotSession: false, windowSlots);
 // In --engine mode the engine owns (and disposes) the decoder.
 using var decoderOwner = engineChats is null ? dec : null;
 var sampler = (IDeviceSamplingDecoder)dec;

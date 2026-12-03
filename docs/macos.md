@@ -957,9 +957,10 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   in the artifact store), `SHARPLIGHT_MTL_SLANG_KEEP_LOCALS=0` (#827: Slang may then fold groupshared loads past barriers).
 - **Decode matvec layout per GPU family** (#1051, benchmarks §332, `MetalMatvecTuning`): single decode rows run the split-K `matvec_sk`;
   Apple10 (M5 / M6) takes Q4_0 half-block steps and 8 SIMD-groups per row from K = 2048 (Gemma 4 12B QAT 18.8 → 19.5 tok/s on the M6),
-  Apple7-9 the layout of before until measured. Switches for measuring other layouts without a rebuild: `SHARPLIGHT_MTL_MV_NR=q4_0|all`
-  (llama.cpp's mul_mv layout, `matvec_nr`; `_NR_R0` / `_NR_SG` its rows per SIMD-group / SIMD-groups; breaks bit-equality of speculative
-  verification with plain decoding), `SHARPLIGHT_MTL_MV_SK_SG=1|2|4|8`, `SHARPLIGHT_MTL_MV_Q4_HALF=1|0`, `SHARPLIGHT_MTL_MV_MACROS=NAME=v,...`,
+  Apple7 (M1) runs llama.cpp's mul_mv layout (`matvec_nr`, 4 rows per SIMD-group, 2 SIMD-groups) for every format (#1104, benchmarks
+  §332.1: Gemma 4 12B QAT on an M1 Pro 12.9 → 19.1 tok/s, 0.63x → 0.93x of llama.cpp), single rows and speculative verification rows alike;
+  Apple8-9 the layout of before until measured. Switches for measuring other layouts without a rebuild: `SHARPLIGHT_MTL_MV_NR=q4_0|all|0`
+  (`matvec_nr` for those formats, 0: none; `_NR_R0` / `_NR_SG` its rows per SIMD-group / SIMD-groups), `SHARPLIGHT_MTL_MV_SK_SG=1|2|4|8`, `SHARPLIGHT_MTL_MV_Q4_HALF=1|0`, `SHARPLIGHT_MTL_MV_MACROS=NAME=v,...`,
   `SHARPLIGHT_MTL_MV_FAMILY=n` (another family's defaults); `bench/results/s332/matvec-ab.sh` runs them interleaved.
 - **Asynchronous submission (#624; the default since #683, `SHARPLIGHT_MTL_ASYNC=0` turns it off).** On the Mac mini (M6) both modes
   decode at the same speed in warm, interleaved runs (Llama-3.1-8B Q4_K_M 28.2-28.5 vs 27.4-28.6 tok/s, Gemma 4 12B and Qwen3-0.6B within
@@ -1547,6 +1548,19 @@ another process:
   `0.00 GB locked` means the pages had to be read again.
 - After the same pauses, pipelines from the binary archive took 4-6.7 s summed over the load threads instead of 0.14-0.17 s. That
   ran beside the prefault and the residency and did not lengthen the build here.
+
+- **Copied weights are not locked through the commit (#1307).** The early prefault (#936) locks every weight of the mapping, since which
+  ones Metal wraps is only known after lowering; the segment now unlocks the sources of the weights it copies (repacked Q8_0, ...) before it
+  commits the residency set that wires their copies. Before, a Q8_0 model was wired twice during the commit: Gemma 4 E4B Q8_0 (8.19 GB)
+  locked 8.12 GB and committed 8.31 GB, which hung the 16 GB Mac mini (kernel watchdog, 15.9 GB wired). Peak wired delta of
+  `sharplight --bench 512` (`vm_stat`, Mac mini M6):
+
+  | Model (file) | Before | `SHARPLIGHT_MTL_PREFAULT_LOCK=0` | After |
+  |---|---|---|---|
+  | Qwen3-0.6B Q8_0 (0.64 GB) | +1.42 GB | +0.74 GB | +0.73 GB (0.63 GB unlocked) |
+  | Gemma 4 E4B Q8_0 (8.19 GB) | panic | +8.44 GB | +7.94 GB (7.84 GB unlocked; pp512 1365 tok/s, tg 27.1 tok/s) |
+
+  `SHARPLIGHT_LOAD_TIMING=1` prints `[load] segment N: unlocked X MB of copied weights' sources before the residency commit`.
 
 ### Weights held once (#940)
 

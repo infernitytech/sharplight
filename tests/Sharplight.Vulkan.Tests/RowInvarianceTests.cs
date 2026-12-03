@@ -122,6 +122,7 @@ public sealed class RowInvarianceTests
     [InlineData("q4_k")]
     [InlineData("iq1_s")]
     [InlineData("iq4_nl")]
+    [InlineData("iq4_xs")]
     public void ExpertMatMul(string fmt)
     {
         const int K = 512;
@@ -140,7 +141,7 @@ public sealed class RowInvarianceTests
     {
         foreach (var fmt in new[]
                  {
-                     "q4_k", "q5_k", "q6_k", "q4_0", "q5_0", "iq4_nl", "mxfp4", "q8_0", "nvfp4", "q4z_g32", "q4z_g128", "q8z_g32", "q8z_g128",
+                     "q4_k", "q5_k", "q6_k", "q4_0", "q5_0", "iq4_nl", "iq4_xs", "mxfp4", "q8_0", "nvfp4", "q4z_g32", "q4z_g128", "q8z_g32", "q8z_g128",
                  })
         {
             foreach (var (k, n) in new[] { (256, 64), (2048, 48), (2048, 256), (1024, 1536), (4096, 4096), (5120, 1024), (3072, 8192), (12288, 512) })
@@ -238,7 +239,7 @@ public sealed class RowInvarianceTests
         var single = outputs[..rows];
         // The transposed subgroup sums of the split-K matvecs equal the driver's own sums (#510), and the integer-dot matvec's aligned loads
         // change no value (#517).
-        foreach (string feature in new[] { Runtime.DeviceFeatures.SubgroupSumTree, Runtime.DeviceFeatures.AlignedVectorLoads })
+        foreach (string feature in new[] { Runtime.DeviceFeatures.SubgroupSumTree, Runtime.DeviceFeatures.AlignedVectorLoads, Runtime.DeviceFeatures.AlignedSkinnyLoads })
         {
             if (!againstPlain || !Gpu.Device!.Info.Features.Contains(feature))
             {

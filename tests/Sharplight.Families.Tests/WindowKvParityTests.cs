@@ -121,6 +121,45 @@ public class WindowKvParityTests
         }
     }
 
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public async Task OneSlot_BranchInsideThePromptAfterALongReply_AttachesTheSharedPrefix(string name, bool gpu)
+    {
+        // #1259 (Gemma 4 12B, one slot): after another conversation and a request whose reply went far past the window, a request that
+        // branches inside that request's prompt (the same system part without a schema hint) attaches the shared part and decodes the
+        // tokens of a cold run.
+        string path = Path.Combine(Models, name);
+        Assert.SkipUnless(Directory.Exists(path) || File.Exists(path), $"{path} not present");
+        var ct = TestContext.Current.CancellationToken;
+        var rng = new Random(13);
+        int[] Draw(int vocab, int n) => [.. Enumerable.Range(0, n).Select(_ => rng.Next(10, vocab))];
+        int[] other, a, b, expected;
+        int shared;
+        using (var device = OpenDevice(gpu))
+        using (var full = Load(path, device, window: false))
+        {
+            int vocab = Math.Min(1000, full.Tokenizer.VocabSize);
+            int[] system = Draw(vocab, 48), hint = Draw(vocab, 32), user = Draw(vocab, 16);
+            shared = system.Length;
+            other = Draw(vocab, 40);
+            a = [.. system, .. hint, .. user];
+            b = [.. system, .. user];
+            using var engine = new InferenceEngine(full.CreateBatchDecoder(slots: 2), full.Tokenizer, new EngineOptions { PrefixCache = false });
+            expected = (await Generate(engine, b, ct)).Tokens;
+        }
+
+        using var device2 = OpenDevice(gpu);
+        using var model = Load(path, device2, window: true);
+        var one = (MultiSequenceDecoder)model.CreateBatchDecoder(1, null, null, null, null, 0, null, false, singleSlotSession: false);
+        Assert.Equal(8, one.KvWindow);
+        using var engine2 = new InferenceEngine(one, model.Tokenizer);
+        await Generate(engine2, other, ct);
+        await Generate(engine2, a, ct, maxTokens: 80);
+        var (tokens, cached) = await Generate(engine2, b, ct);
+        Assert.Equal(expected, tokens);
+        Assert.True(cached >= shared - one.KvBlockSize, $"cached {cached} of the {shared} shared tokens");
+    }
+
     private static LlmModel Load(string path, IComputeDevice device, bool window)
     {
         var options = new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 16 };
@@ -132,11 +171,11 @@ public class WindowKvParityTests
         return new LlmModel(TaskModel.Load(TestHost.Loader, options));
     }
 
-    private static async Task<(int[] Tokens, int Cached)> Generate(InferenceEngine engine, int[] prompt, CancellationToken ct)
+    private static async Task<(int[] Tokens, int Cached)> Generate(InferenceEngine engine, int[] prompt, CancellationToken ct, int maxTokens = 40)
     {
         var r = await engine.Submit(new GenerationRequest
         {
-            PromptTokens = prompt, MaxTokens = 40, StopAtEog = false, Logprobs = true, Sampling = SamplingOptions.Greedy,
+            PromptTokens = prompt, MaxTokens = maxTokens, StopAtEog = false, Logprobs = true, Sampling = SamplingOptions.Greedy,
         }, ct).CompleteAsync(ct);
         Assert.Null(r.Failure);
         return ([.. r.Logprobs.Select(l => l.Id)], r.Usage.CachedTokens);

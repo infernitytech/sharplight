@@ -124,6 +124,18 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   prints every step's gap. Small f32 matmuls (MoE routers) switch from the SIMT GEMM to split-f16 by the rows per pass, so `--batch` /
   `MaxBatchTokens` can move a near tie.
 
+- Row pruning in layers that write no state (#1317, benchmarks §385): the token decode graph of a model whose last layers all read earlier
+  layers' KV caches (Gemma 4 / 3n `kv_source_layers`) gathers `InputRole.PrunedRows` before the first such layer (`DecoderGraphBuilder.PruneLayer`;
+  symbol `P`, offset `pruned_past`, pruned rows / runs tables after `MultiSequence.Transform`), and its output rows index the pruned rows. Every
+  runtime that runs such a graph must fill them (`PrunedRowInputs`: each run's suffix from its first output row; all rows when it reads every
+  row's hidden states). The multimodal graph prunes too (#1326): the pruned layers gather the DeepStack blocks and the media weight-set mask,
+  and their cached attention reads `InputRole.PrunedAttentionLookahead` (symbol `PA`: the pruned rows' lookahead entries, or one ignored
+  entry so text passes keep the plain kernels; `PrunedRowInputs.Set(..., lookahead)`); not with `lookahead_block` (PaliGemma 2, whose rows need
+  earlier rows' entries). Not with taps, KV exports, a draft head or value embeddings. Pruned layers' non-output rows only show in captured
+  hidden states, so parity tests of their per-row inputs compare those (`PrunedRowsTests` image cases).
+  `SHARPLIGHT_PRUNE_ROWS=0` builds unpruned graphs (peeked at each build: `PrunedRowsTests` loads an unpruned reference next to the pruned model).
+  Compare a model's per-op time with llama.cpp's own graph through `bench/results/s1317/llama-metal-profile-ops.patch` (Metal), not through
+  `test-backend-ops perf`: llama.cpp's graphs can skip work (E4B runs 24 of 42 layers over prompt rows).
 - `IModelImporter.Format` must be unique: `ModelImporterCatalog` keeps only the last importer per format name (#851: a second "gguf" importer
   dropped `GgufImporter` from every host). Importers sharing a container claim files through `Priority` + `CanOpen`, under a name of their own.
 - Importer conventions after #1089: format ids are kebab-case (`ModelFormats` in Core for the containers; a family importer names its own, e.g.
@@ -145,6 +157,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   prefill kernel with the per-row key limit where the plain pass would run flash, else the per-(head, query) kernel; #106, `LookaheadAttentionTests`);
   every caller of a graph with that input must bind `A`. `bidirectional_sliding` (Gemma 4 12B / 26B-A4B / 31B, set per file by the gemma4v
   mapping from the projection width; #104) gives the lookahead to the sliding-window layers only, the full layers stay causal.
+  Gemma 4 E2B / E4B mmproj (#1335): clippable linears (`<linear>.{input,output}_{min,max}` one-element weights next to `<linear>.weight`,
+  any stem the mapping knows) are clamped by `VisionTowerGraph.Linear` for every tower linear; a vision mmproj's audio half other than
+  `gemma4ua` is dropped by `ClipGgufMapping.IgnoresTensor` (gemma4a conformer: #1337). Real-file test `Gemma4E4bVisionTests` (files and
+  libmtmd reference in `~/models/gguf/gemma-4-E4B-it`, artifact `references/gemma-4-E4B-it-moon-issue-1335.tar.gz`).
   `gemma4uv` (#867, Google's QAT GGUF mmproj) has no blocks: `PatchScale` 3 (48-pixel patches), `vision.patch_input_norm` on the raw patch rows;
   reference `tests/Sharplight.Vision.Tests/tools/gemma4uv_reference.py`, real-file test `Gemma4UnifiedVisionTests` (files in `~/models/gguf/gemma-4-12b-it-qat-q4_0` on 68a2a82ba96a, fedora-blackwell and the Mac mini; Metal: #881).
   Its audio half `gemma4ua` (#882) is chat audio input from the same mmproj (no encoder: 640-sample frames, RMS norm, projection; tower `waveform-frames`):

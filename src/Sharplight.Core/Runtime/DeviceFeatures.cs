@@ -65,19 +65,31 @@ public static class DeviceFeatures
     /// <summary>
     /// The driver's f32 subgroup sum over a full 32-lane subgroup is known to be the pairwise butterfly over lane offsets 1, 2, 4, 8, 16, and
     /// its compiler's contraction of the split-K matvecs' product sums is known, so kernels may replace such sums with explicit
-    /// shuffles without changing a bit (measured: NVIDIA Blackwell on Vulkan).
+    /// shuffles without changing a bit (measured: NVIDIA Ada and Blackwell on Vulkan).
     /// </summary>
     public const string SubgroupSumTree = "subgroup_sum_tree";
     /// <summary>
     /// The driver's compiler splits 16-byte vector loads that declare only their element's alignment, and kernels that declare the 16 bytes
-    /// are measured to gain (NVIDIA Blackwell on Vulkan, #517); which kernels do is up to the lowering.
+    /// are measured to gain (NVIDIA Ada and Blackwell on Vulkan, #517 / #626); which kernels do is up to the lowering.
     /// </summary>
     public const string AlignedVectorLoads = "aligned_vector_loads";
+    /// <summary>
+    /// With <see cref="AlignedVectorLoads"/>: the E4M3 skinny GEMM declares the 16 bytes too, measured to gain on NVIDIA Blackwell on Vulkan
+    /// (#517, benchmarks §287) and to lose 0.4-1.8 % on the RTX 4090 (#626, benchmarks §380).
+    /// </summary>
+    public const string AlignedSkinnyLoads = "aligned_skinny_loads";
     /// <summary>
     /// The chunked scan's state pass splits its accumulators in registers (<c>REG_SPLIT</c>) on 16-column plans too, not only from 32 columns:
     /// measured faster there (NVIDIA Blackwell on Vulkan, #556, benchmarks §308: state pass -4 ... -15 %; slower on the RTX 4090, §229).
     /// </summary>
     public const string NarrowStateRegisterSplit = "narrow_state_register_split";
+    /// <summary>
+    /// f16 / bf16 tensor-core products with f32 accumulation run at half the rate of the f16-accumulating ones (NVIDIA GeForce cards;
+    /// professional and data-center GPUs run both at full rate). Kernels may then sum small correction terms in f16: the CUDA row form of
+    /// the chunked delta rule's state pass sums its cross products in f16 only here (<c>DCR_COR16</c>; RTX 4090 two parts 338 → 269 µs,
+    /// while on the RTX PRO 6000 the f32 sums are 6-16 % faster, benchmarks §358).
+    /// </summary>
+    public const string HalfRateF32Accumulation = "half_rate_f32_accumulation";
     /// <summary>
     /// Workgroups of one dispatch can hand data to each other through coherent device-memory accesses and device-scope fences of the
     /// target language where the backend otherwise has no cross-workgroup fences (Metal: MSL 3.2's <c>coherent(device)</c> and
@@ -251,7 +263,7 @@ public static class DeviceFeatures
     public const string WindowKv = "window_kv";
 
     /// <summary>Every feature name defined here.</summary>
-    public static IReadOnlyList<string> All { get; } = [MemoryBudget, HostMemoryImport, KernelBinaries, ChannelsLast, PagedKv, WindowKv, MatrixF16, MatrixF16Small, MatrixTensorOps, MatrixBF16, MatrixInt8, MatrixFp8, MatrixWorkgroup, MatrixMmaLayout, Float16, BFloat16, Float8, IntDot, SubgroupOps, SubgroupSumTree, AlignedVectorLoads, SubgroupSizeControl, LibraryGemm, NativeGemmFp8, NativeGemmF16, NativeGemmMoe, NativeGemmKQuant, NativeGemmInt8, NativeGemmInt8Preferred, NativeAttention, TensorCopies, BlockScaledFp8, BlockScaledFp4, RegisterReallocation, LaunchGraphs, DependentLaunches];
+    public static IReadOnlyList<string> All { get; } = [MemoryBudget, HostMemoryImport, KernelBinaries, ChannelsLast, PagedKv, WindowKv, MatrixF16, MatrixF16Small, MatrixTensorOps, MatrixBF16, MatrixInt8, MatrixFp8, MatrixWorkgroup, MatrixMmaLayout, Float16, BFloat16, Float8, IntDot, SubgroupOps, SubgroupSumTree, AlignedVectorLoads, AlignedSkinnyLoads, SubgroupSizeControl, LibraryGemm, NativeGemmFp8, NativeGemmF16, NativeGemmMoe, NativeGemmKQuant, NativeGemmInt8, NativeGemmInt8Preferred, NativeAttention, TensorCopies, BlockScaledFp8, BlockScaledFp4, RegisterReallocation, LaunchGraphs, DependentLaunches];
 
     /// <summary>
     /// Features disabled process-wide through the environment variable <c>SHARPLIGHT_DISABLE_FEATURES</c>

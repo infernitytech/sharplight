@@ -41,6 +41,11 @@ internal sealed unsafe class PhysicalDeviceInfo
     public bool PipelineBinaries { get; }
     /// <summary>The driver prefers its internal cache over application-managed pipeline binaries (pipelineBinaryPrefersInternalCache).</summary>
     public bool PrefersInternalPipelineCache { get; }
+    /// <summary>
+    /// The driver's internal pipeline cache can be turned off at device creation (pipelineBinaryInternalCacheControl), which the device
+    /// does while its own device code persists the pipelines (#1324).
+    /// </summary>
+    public bool PipelineBinaryInternalCacheControl { get; }
     public uint SubgroupSize { get; }
     public uint MinSubgroupSize { get; }
     public uint MaxSubgroupSize { get; }
@@ -360,12 +365,22 @@ internal sealed unsafe class PhysicalDeviceInfo
             feats.Add(DeviceFeatures.MatrixMmaLayout);
         }
 
-        // Blackwell (GB20x, PCI ids from 2B80 on): checked bit for bit there only (#510, benchmarks §283). Vulkan does not report the architecture.
-        if (VendorId == 0x10DE && DeviceId is >= 0x2B80 and <= 0x2FFF && SubgroupSize == 32)
+        // Vulkan does not report the architecture, so NVIDIA families go by PCI id: Ada (AD10x, 2680-28FF) and Blackwell (GB20x, from 2B80 on).
+        bool ada = VendorId == 0x10DE && DeviceId is >= 0x2680 and <= 0x28FF && SubgroupSize == 32;
+        bool blackwell = VendorId == 0x10DE && DeviceId is >= 0x2B80 and <= 0x2FFF && SubgroupSize == 32;
+
+        // The transposed subgroup sums: checked bit for bit and timed on Blackwell (#510, benchmarks §283) and Ada (#616, benchmarks §377).
+        if (ada || blackwell)
         {
             feats.Add(DeviceFeatures.SubgroupSumTree);
-            // Measured there only too (#517, benchmarks §287).
+            // 16-byte-aligned matvec loads: Blackwell (#517, benchmarks §287) and Ada (#626, benchmarks §380).
             feats.Add(DeviceFeatures.AlignedVectorLoads);
+        }
+
+        if (blackwell)
+        {
+            // The FP8 skinny GEMM's aligned loads gain on Blackwell only (§287; 0.4-1.8 % slower on Ada, §380).
+            feats.Add(DeviceFeatures.AlignedSkinnyLoads);
             // And the register split of 16-column chunked scan state plans (#556, benchmarks §308).
             feats.Add(DeviceFeatures.NarrowStateRegisterSplit);
         }
@@ -410,7 +425,7 @@ internal sealed unsafe class PhysicalDeviceInfo
         DeviceLocalBytes = local;
         DeviceLocalHeap = heap;
         MemoryBudgetExt = Extensions.Contains("VK_EXT_memory_budget");
-        (PipelineBinaries, PrefersInternalPipelineCache) = DetectPipelineBinaries(api, pd);
+        (PipelineBinaries, PrefersInternalPipelineCache, PipelineBinaryInternalCacheControl) = DetectPipelineBinaries(api, pd);
         var driver = new VkPhysicalDeviceDriverProperties();
         var driverProperties = new VkPhysicalDeviceProperties2 { pNext = &driver };
         api.vkGetPhysicalDeviceProperties2(pd, &driverProperties);
@@ -425,13 +440,16 @@ internal sealed unsafe class PhysicalDeviceInfo
         }
     }
 
-    /// <summary>Whether VK_KHR_pipeline_binary is usable (extension, maintenance5 and the pipelineBinaries feature) and whether the driver prefers its internal cache.</summary>
-    private (bool Supported, bool PrefersInternalCache) DetectPipelineBinaries(VkInstanceApi api, VkPhysicalDevice pd)
+    /// <summary>
+    /// Whether VK_KHR_pipeline_binary is usable (extension, maintenance5 and the pipelineBinaries feature), whether the driver prefers its
+    /// internal cache and whether that cache can be turned off.
+    /// </summary>
+    private (bool Supported, bool PrefersInternalCache, bool InternalCacheControl) DetectPipelineBinaries(VkInstanceApi api, VkPhysicalDevice pd)
     {
         bool maintenance5 = ApiVersion >= VkVersion.Version_1_4 || Extensions.Contains("VK_KHR_maintenance5");
         if (!Extensions.Contains("VK_KHR_pipeline_binary") || !maintenance5)
         {
-            return (false, false);
+            return (false, false, false);
         }
 
         var binaryFeatures = new VkPhysicalDevicePipelineBinaryFeaturesKHR();
@@ -441,7 +459,8 @@ internal sealed unsafe class PhysicalDeviceInfo
         var binaryProperties = new VkPhysicalDevicePipelineBinaryPropertiesKHR();
         var properties = new VkPhysicalDeviceProperties2 { pNext = &binaryProperties };
         api.vkGetPhysicalDeviceProperties2(pd, &properties);
-        return (binaryFeatures.pipelineBinaries && maintenance5Features.maintenance5, binaryProperties.pipelineBinaryPrefersInternalCache);
+        return (binaryFeatures.pipelineBinaries && maintenance5Features.maintenance5, binaryProperties.pipelineBinaryPrefersInternalCache,
+            binaryProperties.pipelineBinaryInternalCacheControl);
     }
 
     /// <summary>
