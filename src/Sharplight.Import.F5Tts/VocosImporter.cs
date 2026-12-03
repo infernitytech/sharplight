@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using Sharplight.Import.HuggingFace;
 using Sharplight.Models;
+using Sharplight.Import.PyTorch;
 
 namespace Sharplight.Import.F5Tts;
 
@@ -12,6 +13,15 @@ namespace Sharplight.Import.F5Tts;
 /// </summary>
 public sealed partial class VocosImporter : IModelImporter
 {
+    private readonly TorchCheckpointOptions? _torch;
+
+    /// <summary>Creates the importer.</summary>
+    /// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
+    public VocosImporter(TorchCheckpointOptions? torch = null)
+    {
+        _torch = torch;
+    }
+
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "vocos";
 
@@ -27,14 +37,15 @@ public sealed partial class VocosImporter : IModelImporter
            && File.ReadAllText(Path.Combine(path, "config.yaml")).Contains("VocosBackbone", StringComparison.Ordinal);
 
     /// <inheritdoc/>
-    ModelSource IModelImporter.Open(string path) => Open(path);
+    ModelSource IModelImporter.Open(string path) => Open(path, _torch);
 
     /// <summary>Opens a Vocos folder.</summary>
     /// <param name="path">The folder.</param>
-    public static ModelSource Open(string path)
+    /// <param name="torch">The configured pickle limits, or <see langword="null"/> for the defaults.</param>
+    public static ModelSource Open(string path, TorchCheckpointOptions? torch = null)
     {
         string config = File.ReadAllText(Path.Combine(path, "config.yaml"));
-        var file = SafetensorsFile.OpenTorch(Path.Combine(path, "pytorch_model.bin"));
+        var file = SafetensorsFile.OpenTorch(Path.Combine(path, "pytorch_model.bin"), torch);
         var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
         foreach (var (name, tensor) in file.Tensors)
         {

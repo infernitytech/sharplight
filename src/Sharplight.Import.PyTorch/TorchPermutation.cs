@@ -1,7 +1,7 @@
 namespace Sharplight.Import.PyTorch;
 
 /// <summary>Reorders tensors saved as a permuted view (<see cref="TorchTensorEntry.Permutation"/>) into their row-major logical order.</summary>
-public static class TorchPermutation
+internal static class TorchPermutation
 {
     /// <summary>
     /// The elements of a tensor in storage order (shape <paramref name="storageShape"/>) as the row-major logical tensor whose axis <c>i</c> is storage

@@ -7,7 +7,7 @@ namespace Sharplight.Import.PyTorch;
 /// the pickle, with a restricted unpickler that never executes code (see <see cref="UnsafePickleException"/>); tensor bytes stay in the
 /// map and are addressed by <see cref="TorchTensorEntry.FileOffset"/>. Disposing unmaps the file.
 /// </summary>
-public sealed unsafe class TorchCheckpointFile : IDisposable
+internal sealed unsafe class TorchCheckpointFile : IDisposable
 {
     private MemoryMappedFile? _mmf;
     private MemoryMappedViewAccessor? _view;
@@ -48,7 +48,7 @@ public sealed unsafe class TorchCheckpointFile : IDisposable
     public IReadOnlyDictionary<string, TorchTensorEntry> Tensors { get; } = new Dictionary<string, TorchTensorEntry>();
 
     /// <summary>The start of the file mapping; throws <see cref="ObjectDisposedException"/> after disposal.</summary>
-    public byte* BasePointer
+    internal byte* BasePointer
     {
         get
         {
@@ -59,11 +59,11 @@ public sealed unsafe class TorchCheckpointFile : IDisposable
 
     /// <summary>Maps <paramref name="path"/> and indexes its tensors.</summary>
     /// <param name="path">The checkpoint file.</param>
-    /// <param name="options">Reader options; null for <see cref="TorchCheckpointOptions.Default"/>.</param>
+    /// <param name="options">Reader options; null for a fresh <see cref="TorchCheckpointOptions"/> with the defaults.</param>
     /// <exception cref="UnsafePickleException">The pickle uses an opcode or global outside the tensor state-dict subset.</exception>
     /// <exception cref="InvalidDataException">The file is malformed.</exception>
     /// <exception cref="NotSupportedException">The file has a non-contiguous tensor, is big-endian, or uses an unsupported legacy layout.</exception>
-    public static TorchCheckpointFile Open(string path, TorchCheckpointOptions? options = null) => new(path, options ?? TorchCheckpointOptions.Default);
+    public static TorchCheckpointFile Open(string path, TorchCheckpointOptions? options = null) => new(path, options ?? new TorchCheckpointOptions());
 
     /// <summary>Unmaps the file. Safe to call more than once.</summary>
     public void Dispose()

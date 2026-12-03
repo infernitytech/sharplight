@@ -6,6 +6,7 @@ using Sharplight.Audio;
 using Sharplight.Import.HuggingFace;
 using Sharplight.Import.Onnx;
 using Sharplight.Models;
+using Sharplight.Import.PyTorch;
 
 namespace Sharplight.Import.CosyVoice;
 
@@ -26,6 +27,15 @@ namespace Sharplight.Import.CosyVoice;
 /// </remarks>
 public sealed partial class CosyVoiceImporter : IModelImporter
 {
+    private readonly TorchCheckpointOptions? _torch;
+
+    /// <summary>Creates the importer.</summary>
+    /// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
+    public CosyVoiceImporter(TorchCheckpointOptions? torch = null)
+    {
+        _torch = torch;
+    }
+
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "cosyvoice3";
 
@@ -45,12 +55,13 @@ public sealed partial class CosyVoiceImporter : IModelImporter
            && File.Exists(Path.Combine(path, "flow.pt")) && File.Exists(Path.Combine(path, "hift.pt")) && Directory.Exists(Path.Combine(path, TokenizerFolder));
 
     /// <inheritdoc/>
-    ModelSource IModelImporter.Open(string path) => Open(path);
+    ModelSource IModelImporter.Open(string path) => Open(path, _torch);
 
     /// <summary>Opens a Fun-CosyVoice3 release folder.</summary>
     /// <param name="path">The folder.</param>
     /// <exception cref="InvalidDataException">The folder is not a CosyVoice 3 release.</exception>
-    public static ModelSource Open(string path)
+    /// <param name="torch">The configured pickle limits, or <see langword="null"/> for the defaults.</param>
+    public static ModelSource Open(string path, TorchCheckpointOptions? torch = null)
     {
         var owned = new List<IDisposable>();
         try
@@ -58,14 +69,14 @@ public sealed partial class CosyVoiceImporter : IModelImporter
             var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
             var metadata = new Dictionary<string, object>(StringComparer.Ordinal);
             string tokenizerDir = Path.Combine(path, TokenizerFolder);
-            var llm = SafetensorsFile.OpenTorch(Path.Combine(path, "llm.pt"), new Sharplight.Import.PyTorch.TorchCheckpointOptions());
+            var llm = SafetensorsFile.OpenTorch(Path.Combine(path, "llm.pt"), torch);
             owned.Add(llm);
             int speechRows = MapLanguageModel(llm, tokenizerDir, weights, metadata);
 
-            var flow = SafetensorsFile.OpenTorch(Path.Combine(path, "flow.pt"), new Sharplight.Import.PyTorch.TorchCheckpointOptions());
+            var flow = SafetensorsFile.OpenTorch(Path.Combine(path, "flow.pt"), torch);
             owned.Add(flow);
             MapFolded(flow, "flow.", weights);
-            var hift = SafetensorsFile.OpenTorch(Path.Combine(path, "hift.pt"), new Sharplight.Import.PyTorch.TorchCheckpointOptions());
+            var hift = SafetensorsFile.OpenTorch(Path.Combine(path, "hift.pt"), torch);
             owned.Add(hift);
             MapFolded(hift, "hift.", weights);
 

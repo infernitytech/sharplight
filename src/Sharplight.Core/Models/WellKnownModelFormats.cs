@@ -20,7 +20,7 @@ internal static class WellKnownModelFormats
     private static readonly Entry HuggingFace = new("a Hugging Face checkpoint", ["hf"], "services.AddHuggingFaceImporter()");
     private static readonly Entry Diffusers = new("a diffusers pipeline folder", ["diffusers"], "services.AddDiffusersImporter()");
     private static readonly Entry WhisperCpp = new("a whisper.cpp model", ["whisper.cpp"], "services.AddWhisperCppImporter()");
-    private static readonly Entry PyTorch = new("a PyTorch checkpoint", ["esrgan", "triposr"], "services.AddPyTorchImporter()");
+    private static readonly Entry PyTorch = new("a PyTorch checkpoint", ["esrgan", "triposr"], "services.AddSuperResolutionImporter() or services.AddTripoSrImporter()");
 
     /// <summary>Recognises <paramref name="path"/>, or returns <see langword="null"/>.</summary>
     /// <param name="path">A file or directory.</param>

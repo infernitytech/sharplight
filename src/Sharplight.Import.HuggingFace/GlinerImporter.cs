@@ -1,3 +1,4 @@
+using Sharplight.Import.PyTorch;
 using System.Text.Json;
 using Sharplight.Models;
 
@@ -31,8 +32,9 @@ namespace Sharplight.Import.HuggingFace;
 /// <para>The weights are one file of the folder (<see cref="CheckpointFile"/>): <c>model.safetensors</c>, else <c>pytorch_model.bin</c>, else a
 /// precision variant <c>model.&lt;dtype&gt;.safetensors</c>; Hub snapshots of knowledgator's models hold several of them, each the whole model.</para>
 /// </remarks>
-/// <param name="options">Import options (PyTorch unpickler settings), or <see langword="null"/> for the defaults.</param>
-public sealed class GlinerImporter(HuggingFaceImportOptions? options = null) : IModelImporter
+/// <param name="options">Import options, or <see langword="null"/> for the defaults.</param>
+/// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
+public sealed class GlinerImporter(HuggingFaceImportOptions? options = null, TorchCheckpointOptions? torch = null) : IModelImporter
 {
     /// <summary>The format id.</summary>
     public const string FormatName = "gliner";
@@ -51,14 +53,15 @@ public sealed class GlinerImporter(HuggingFaceImportOptions? options = null) : I
     public bool CanOpen(string path) => Folder(path) is not null;
 
     /// <inheritdoc/>
-    public ModelSource Open(string path) => Open(path, options);
+    public ModelSource Open(string path) => Open(path, options, torch);
 
     /// <summary>Opens a GLiNER model folder (or its weights file).</summary>
     /// <param name="path">The folder holding <c>gliner_config.json</c>, or a weights file inside it.</param>
     /// <param name="options">Import options, or <see langword="null"/> for the defaults.</param>
+    /// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
     /// <returns>The canonical source; it owns the memory-mapped weights.</returns>
     /// <exception cref="NotSupportedException">The model's span mode, backbone or options are not supported, or its backbone (config or tokenizer) is not found.</exception>
-    public static ModelSource Open(string path, HuggingFaceImportOptions? options)
+    public static ModelSource Open(string path, HuggingFaceImportOptions? options, TorchCheckpointOptions? torch = null)
     {
         options ??= HuggingFaceImportOptions.Default;
         string dir = Folder(path) ?? throw new NotSupportedException($"'{path}' is not a GLiNER model ({ConfigName} with model.safetensors, pytorch_model.bin or model.<dtype>.safetensors).");
@@ -90,7 +93,7 @@ public sealed class GlinerImporter(HuggingFaceImportOptions? options = null) : I
 
         string? labelsEncoder = Text(g, "labels_encoder");
         using var labelsConfig = labelsEncoder is null ? null : LabelsConfig(g, dir, name, labelsEncoder);
-        var checkpoint = SafetensorsCheckpoint.OpenFiles(dir, [CheckpointFile(dir)!], options.PyTorch);
+        var checkpoint = SafetensorsCheckpoint.OpenFiles(dir, [CheckpointFile(dir)!], torch);
         try
         {
             var md = new Dictionary<string, object>(StringComparer.Ordinal)

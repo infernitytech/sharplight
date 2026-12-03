@@ -13,10 +13,18 @@ namespace Sharplight.Import.SeedVr;
 /// </summary>
 public sealed class SeedVrImporter : IModelImporter
 {
+    private readonly TorchCheckpointOptions? _torch;
+
+    /// <summary>Creates the importer.</summary>
+    /// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
+    public SeedVrImporter(TorchCheckpointOptions? torch = null)
+    {
+        _torch = torch;
+    }
+
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "seedvr";
 
-    private static readonly TorchCheckpointOptions s_torchOptions = new() { StateDictKey = null };
 
     /// <inheritdoc/>
     public string Format => "seedvr";
@@ -28,12 +36,13 @@ public sealed class SeedVrImporter : IModelImporter
     public bool CanOpen(string path) => SeedVrFiles.TryLocate(path) is not null;
 
     /// <inheritdoc/>
-    ModelSource IModelImporter.Open(string path) => Open(path);
+    ModelSource IModelImporter.Open(string path) => Open(path, _torch);
 
     /// <summary>Opens a SeedVR2 model folder or DiT file.</summary>
     /// <param name="path">The folder, or the DiT file with the VAE and the text embeddings beside it.</param>
     /// <exception cref="InvalidDataException">The files are missing or are not SeedVR2 checkpoints.</exception>
-    public static ModelSource Open(string path)
+    /// <param name="torch">The configured pickle limits, or <see langword="null"/> for the defaults.</param>
+    public static ModelSource Open(string path, TorchCheckpointOptions? torch = null)
     {
         var files = SeedVrFiles.TryLocate(path) ?? throw new InvalidDataException(
             $"'{path}' is not a SeedVR2 model: expected a seedvr2_*.pth / .safetensors DiT, an ema_vae*.pth / .safetensors VAE and pos_emb.pt in one folder.");
@@ -41,12 +50,12 @@ public sealed class SeedVrImporter : IModelImporter
         try
         {
             var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
-            SeedVrWeights.MapTransformer(OpenFile(files.Transformer, owned).Tensors, weights);
-            SeedVrWeights.MapVae(OpenFile(files.Vae, owned).Tensors, weights);
-            SeedVrWeights.MapEmbedding(OpenFile(files.PositiveEmbedding, owned).Tensors, SeedVrWeights.PositiveEmbedding, weights);
+            SeedVrWeights.MapTransformer(OpenFile(torch, files.Transformer, owned).Tensors, weights);
+            SeedVrWeights.MapVae(OpenFile(torch, files.Vae, owned).Tensors, weights);
+            SeedVrWeights.MapEmbedding(OpenFile(torch, files.PositiveEmbedding, owned).Tensors, SeedVrWeights.PositiveEmbedding, weights);
             if (files.NegativeEmbedding is not null)
             {
-                SeedVrWeights.MapEmbedding(OpenFile(files.NegativeEmbedding, owned).Tensors, SeedVrWeights.NegativeEmbedding, weights);
+                SeedVrWeights.MapEmbedding(OpenFile(torch, files.NegativeEmbedding, owned).Tensors, SeedVrWeights.NegativeEmbedding, weights);
             }
 
             var metadata = new Dictionary<string, object>(StringComparer.Ordinal)
@@ -76,9 +85,11 @@ public sealed class SeedVrImporter : IModelImporter
         }
     }
 
-    private static SafetensorsFile OpenFile(string path, List<IDisposable> owned)
+    private static SafetensorsFile OpenFile(TorchCheckpointOptions? torch, string path, List<IDisposable> owned)
     {
-        var file = SeedVrFiles.IsSafetensors(path) ? SafetensorsFile.Open(path) : SafetensorsFile.OpenTorch(path, s_torchOptions);
+        var noStateDict = TorchCheckpointOptions.CopyOf(torch);
+        noStateDict.StateDictKey = null;
+        var file = SeedVrFiles.IsSafetensors(path) ? SafetensorsFile.Open(path) : SafetensorsFile.OpenTorch(path, noStateDict);
         owned.Add(file);
         return file;
     }

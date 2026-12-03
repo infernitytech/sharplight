@@ -14,7 +14,7 @@ namespace Sharplight.Import.HuggingFace;
 /// itself opens as the thinker chat model (<see cref="Qwen25OmniHfMapping"/>), so this importer takes the folder's <c>spk_dict.pt</c> as its path.
 /// </summary>
 /// <remarks>Registered by <c>services.AddHuggingFaceImporter()</c>.</remarks>
-public sealed class Qwen25OmniToken2WavImporter(HuggingFaceImportOptions? options = null) : IModelImporter
+public sealed class Qwen25OmniToken2WavImporter(HuggingFaceImportOptions? options = null, TorchCheckpointOptions? torch = null) : IModelImporter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "qwen25_omni_token2wav";
@@ -38,13 +38,14 @@ public sealed class Qwen25OmniToken2WavImporter(HuggingFaceImportOptions? option
     public bool CanOpen(string path) => Folder(path) is not null;
 
     /// <inheritdoc/>
-    public ModelSource Open(string path) => Open(path, options);
+    public ModelSource Open(string path) => Open(path, options, torch);
 
     /// <summary>Opens the token2wav model of a release folder.</summary>
     /// <param name="path">The folder's <c>spk_dict.pt</c>.</param>
     /// <param name="options">Import options, or <see langword="null"/> for the defaults.</param>
+    /// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
     /// <exception cref="NotSupportedException">The path is not the <c>spk_dict.pt</c> of a Qwen2.5-Omni folder with token2wav weights.</exception>
-    public static ModelSource Open(string path, HuggingFaceImportOptions? options)
+    public static ModelSource Open(string path, HuggingFaceImportOptions? options, TorchCheckpointOptions? torch = null)
     {
         options ??= HuggingFaceImportOptions.Default;
         string dir = Folder(path) ?? throw new NotSupportedException($"'{path}' is not the {SpeakersFile} of a Qwen2.5-Omni folder (config.json model_type qwen2_5_omni).");
@@ -54,7 +55,7 @@ public sealed class Qwen25OmniToken2WavImporter(HuggingFaceImportOptions? option
             : throw new NotSupportedException($"{dir}: config.json has no token2wav_config.");
         var dit = t2w.TryGetProperty("dit_config", out var d) ? d : default;
         var big = t2w.TryGetProperty("bigvgan_config", out var g) ? g : default;
-        var checkpoint = SafetensorsCheckpoint.Open(dir, options.PyTorch);
+        var checkpoint = SafetensorsCheckpoint.Open(dir, torch);
         try
         {
             var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
@@ -123,7 +124,7 @@ public sealed class Qwen25OmniToken2WavImporter(HuggingFaceImportOptions? option
                 [a + "flow.sway"] = -1.0,
             };
 
-            var attachments = ReadSpeakers(Path.Combine(dir, SpeakersFile), Int(dit, "mel_dim", 80));
+            var attachments = ReadSpeakers(Path.Combine(dir, SpeakersFile), Int(dit, "mel_dim", 80), torch);
             return new ModelSource
             {
                 Format = FormatName,
@@ -143,9 +144,11 @@ public sealed class Qwen25OmniToken2WavImporter(HuggingFaceImportOptions? option
     }
 
     // spk_dict.pt: {name: {"bos_token": int, "cond": f32 [1, enc_emb_dim], "ref_mel": f32 [1, frames, mel]}} → voices/{name}/{condition,reference_mel}.f32.
-    private static Dictionary<string, IWeightSource> ReadSpeakers(string path, int melBins)
+    private static Dictionary<string, IWeightSource> ReadSpeakers(string path, int melBins, TorchCheckpointOptions? torch)
     {
-        using var file = TorchCheckpointFile.Open(path, new TorchCheckpointOptions { AllowPermuted = true });
+        var options = TorchCheckpointOptions.CopyOf(torch);
+        options.AllowPermuted = true;
+        using var file = TorchCheckpointFile.Open(path, options);
         var attachments = new Dictionary<string, IWeightSource>(StringComparer.Ordinal);
         foreach (var (name, entry) in file.Tensors)
         {

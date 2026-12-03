@@ -53,7 +53,9 @@ public class GgufFusedTensorTests
 
         foreach (var known in new[] { weights, [] })
         {
-            var back = ImportanceMatrixFile.ToCanonical(values, known, arch, null, out var unmapped);
+            var backMapping = ImportanceMatrixFile.ToCanonical(values, known, arch, null);
+            var back = backMapping.Canonical;
+            var unmapped = backMapping.Unmapped;
             Assert.Empty(unmapped);
             Assert.Equal(weights.Order(StringComparer.Ordinal), back.Keys.Order(StringComparer.Ordinal));
             Assert.All(back.Values, v => Assert.Equal([2f, 4f], v));
@@ -95,7 +97,9 @@ public class GgufFusedTensorTests
             ["blk.2.ssm_ba.weight"] = [4f],
         };
         string[] weights = ["layers.0.linear_attention.qkv.weight", "layers.0.linear_attention.z.weight", "layers.1.mlp.up.weight"];
-        var mapped = ImportanceMatrixFile.ToCanonical(values, weights, "qwen35", null, out var unmapped);
+        var mappedMapping = ImportanceMatrixFile.ToCanonical(values, weights, "qwen35", null);
+        var mapped = mappedMapping.Canonical;
+        var unmapped = mappedMapping.Unmapped;
         Assert.Equal([1f], mapped["layers.0.linear_attention.qkv.weight"]);
         Assert.Equal([2f], mapped["layers.0.linear_attention.z.weight"]);
         Assert.Equal([3f], mapped["layers.1.mlp.up.weight"]);   // the package has no gate: nothing is made up

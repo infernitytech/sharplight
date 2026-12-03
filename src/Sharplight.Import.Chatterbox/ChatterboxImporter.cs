@@ -24,6 +24,15 @@ namespace Sharplight.Import.Chatterbox;
 /// </remarks>
 public sealed class ChatterboxImporter : IModelImporter
 {
+    private readonly TorchCheckpointOptions? _torch;
+
+    /// <summary>Creates the importer.</summary>
+    /// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
+    public ChatterboxImporter(TorchCheckpointOptions? torch = null)
+    {
+        _torch = torch;
+    }
+
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "chatterbox";
 
@@ -55,12 +64,13 @@ public sealed class ChatterboxImporter : IModelImporter
            && File.Exists(Path.Combine(path, "tokenizer.json"));
 
     /// <inheritdoc/>
-    ModelSource IModelImporter.Open(string path) => Open(path);
+    ModelSource IModelImporter.Open(string path) => Open(path, _torch);
 
     /// <summary>Opens a Chatterbox checkpoint directory.</summary>
     /// <param name="path">The directory.</param>
     /// <exception cref="InvalidDataException">The directory is not a Chatterbox checkpoint.</exception>
-    public static ModelSource Open(string path)
+    /// <param name="torch">The configured pickle limits, or <see langword="null"/> for the defaults.</param>
+    public static ModelSource Open(string path, TorchCheckpointOptions? torch = null)
     {
         var owned = new List<IDisposable>();
         try
@@ -95,7 +105,9 @@ public sealed class ChatterboxImporter : IModelImporter
             string conds = Path.Combine(path, "conds.pt");
             if (File.Exists(conds))
             {
-                using var voice = TorchCheckpointFile.Open(conds, new TorchCheckpointOptions { AllowPermuted = true });
+                var voiceOptions = TorchCheckpointOptions.CopyOf(torch);
+                voiceOptions.AllowPermuted = true;
+                using var voice = TorchCheckpointFile.Open(conds, voiceOptions);
                 AddVoice(voice, attachments);
             }
 
