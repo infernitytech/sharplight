@@ -129,7 +129,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `newLibraryWithSource` (`MetalDevice.LibrariesFromMetallibs`). The archive is keyed on `MTLDevice.architecture` (GPU name before macOS 14) and
   OS version + build (`DeviceInfo.Driver`). `SHARPLIGHT_MTL_METALLIB=0` off. Look metallibs up with `MetalLibraries.Find` (a `found ? stored : null` gives an empty
   `ReadOnlyMemory`, not null, #669). The Mac mini has Xcode with the Metal toolchain component, but `xcode-select` points at the Command Line Tools, so
-  `xcrun -f metal` fails there: run with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` to use it (metallib loads are still unmeasured).
+  plain `xcrun -f metal` fails there; `MetalToolchain` then retries with an installed Xcode's `DEVELOPER_DIR` for its child processes (#1235), so no
+  export is needed (metallib loads are still unmeasured).
   Language versions per kernel: `MetalToolchain.CompilerArguments` (macOS 13 / Metal 3.0 by default; 3.2 / macOS 15 for #934's coherent accesses,
   4.0 / macOS 26 for tensor operations; #1233). Parallel device stage and
   cold-load timings are in docs/macos.md "Measured on the Mac mini (#669)".

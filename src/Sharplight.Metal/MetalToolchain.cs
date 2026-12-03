@@ -3,7 +3,9 @@ using System.Diagnostics;
 namespace Sharplight.Metal;
 
 /// <summary>
-/// Apple's offline Metal compiler (<c>metal</c> and <c>metallib</c>, found through <c>xcrun -sdk macosx -f</c>), which turns a kernel's MSL into
+/// Apple's offline Metal compiler (<c>metal</c> and <c>metallib</c>, found through <c>xcrun -sdk macosx -f</c>; when <c>xcode-select</c> points at
+/// the Command Line Tools and <c>DEVELOPER_DIR</c> is unset, retried with <c>DEVELOPER_DIR</c> set to an installed Xcode's developer directory
+/// for the child processes only), which turns a kernel's MSL into
 /// a metallib (AIR) at precompilation time. Only Xcode (or its separately downloaded Metal toolchain) installs it: end users' Macs
 /// usually lack it, so it is used by the portable stage (<see cref="MetalProvider.CompilePortableAsync"/>) on the machine that
 /// precompiles a package, never while a model loads. Thread-safe; each compile runs two processes in a temporary directory.
@@ -23,11 +25,13 @@ internal sealed class MetalToolchain
 
     private readonly string _metal;
     private readonly string _metallib;
+    private readonly string? _developerDirectory;
 
-    private MetalToolchain(string metal, string metallib)
+    private MetalToolchain(string metal, string metallib, string? developerDirectory)
     {
         _metal = metal;
         _metallib = metallib;
+        _developerDirectory = developerDirectory;
     }
 
     /// <summary>The toolchain of this machine, or null (not macOS, no Xcode / Metal toolchain, or <c>SHARPLIGHT_MTL_METALLIB=0</c>).</summary>
@@ -46,6 +50,12 @@ internal sealed class MetalToolchain
     /// <summary>The <c>metal</c> compiler's path (reports).</summary>
     public string Compiler => _metal;
 
+    /// <summary>
+    /// The Xcode developer directory the tools were found with (<c>DEVELOPER_DIR</c> of the child processes), or null when plain
+    /// <c>xcrun</c> found them (selected developer directory or the caller's own <c>DEVELOPER_DIR</c>).
+    /// </summary>
+    public string? DeveloperDirectory => _developerDirectory;
+
     private static MetalToolchain? Find()
     {
         if (!DiagnosticSwitches.Metallibs)
@@ -60,23 +70,83 @@ internal sealed class MetalToolchain
             return null;
         }
 
-        string? metal = Locate("metal", out string? error);
-        string? metallib = metal is null ? null : Locate("metallib", out error);
-        if (metal is null || metallib is null)
+        if (Locate(null, out string? metal, out string? metallib, out string? error))
         {
-            s_missingReason = $"no Metal toolchain (xcrun: {error}); install Xcode or run 'xcodebuild -downloadComponent MetalToolchain'";
-            return null;
+            return new MetalToolchain(metal, metallib, null);
         }
 
-        return new MetalToolchain(metal, metallib);
+        // xcode-select often points at the Command Line Tools, which have no Metal compiler, while an installed Xcode has it
+        // (its MetalToolchain component): retry with DEVELOPER_DIR set for xcrun and the compiles only, unless the caller chose one.
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DEVELOPER_DIR")))
+        {
+            foreach (string developer in XcodeDeveloperDirectories())
+            {
+                if (Locate(developer, out metal, out metallib, out _))
+                {
+                    return new MetalToolchain(metal, metallib, developer);
+                }
+            }
+        }
+
+        s_missingReason = $"no Metal toolchain (xcrun: {error}; no installed Xcode.app has one either); install Xcode or run "
+            + "'xcodebuild -downloadComponent MetalToolchain', or select an Xcode with 'sudo xcode-select -s /Applications/Xcode.app' / DEVELOPER_DIR";
+        return null;
     }
 
-    private static string? Locate(string tool, out string? error)
+    private static bool Locate(
+        string? developerDirectory,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? metal,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? metallib,
+        out string? error)
     {
-        var (exit, output, errors) = Run("xcrun", ["-sdk", "macosx", "-f", tool], null, CancellationToken.None);
+        metallib = null;
+        metal = Locate("metal", developerDirectory, out error);
+        if (metal is not null)
+        {
+            metallib = Locate("metallib", developerDirectory, out error);
+        }
+
+        return metal is not null && metallib is not null;
+    }
+
+    private static string? Locate(string tool, string? developerDirectory, out string? error)
+    {
+        var (exit, output, errors) = Run("xcrun", ["-sdk", "macosx", "-f", tool], null, developerDirectory, CancellationToken.None);
         string path = output.Trim();
         error = exit == 0 ? null : (errors.Trim().Length > 0 ? errors.Trim() : $"exit code {exit}");
         return exit == 0 && File.Exists(path) ? path : null;
+    }
+
+    /// <summary>
+    /// Developer directories of installed Xcodes (<c>Xcode.app/Contents/Developer</c>): the usual <c>/Applications</c> names first, then
+    /// what Spotlight knows by bundle identifier (<c>mdfind kMDItemCFBundleIdentifier=com.apple.dt.Xcode</c>), each once.
+    /// </summary>
+    internal static IEnumerable<string> XcodeDeveloperDirectories()
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string application in new[] { "/Applications/Xcode.app", "/Applications/Xcode-beta.app" })
+        {
+            string developer = Path.Combine(application, "Contents", "Developer");
+            if (Directory.Exists(developer) && seen.Add(developer))
+            {
+                yield return developer;
+            }
+        }
+
+        var (exit, output, _) = Run("mdfind", ["kMDItemCFBundleIdentifier=com.apple.dt.Xcode"], null, null, CancellationToken.None);
+        if (exit != 0)
+        {
+            yield break;
+        }
+
+        foreach (string application in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            string developer = Path.Combine(application, "Contents", "Developer");
+            if (Directory.Exists(developer) && seen.Add(developer))
+            {
+                yield return developer;
+            }
+        }
     }
 
     /// <summary>
@@ -93,10 +163,10 @@ internal sealed class MetalToolchain
             string air = Path.Combine(directory, "kernel.air");
             string library = Path.Combine(directory, "kernel.metallib");
             File.WriteAllText(metal, source);
-            var (exit, _, errors) = Run(_metal, [.. CompilerArguments(source), "-o", air, metal], directory, cancellationToken);
+            var (exit, _, errors) = Run(_metal, [.. CompilerArguments(source), "-o", air, metal], directory, _developerDirectory, cancellationToken);
             if (exit == 0)
             {
-                (exit, _, errors) = Run(_metallib, ["-o", library, air], directory, cancellationToken);
+                (exit, _, errors) = Run(_metallib, ["-o", library, air], directory, _developerDirectory, cancellationToken);
             }
 
             error = exit == 0 ? null : FirstLines(errors, exit);
@@ -141,7 +211,7 @@ internal sealed class MetalToolchain
         return lines.Count == 0 ? $"exit code {exit}" : string.Join(" | ", lines);
     }
 
-    private static (int Exit, string Output, string Errors) Run(string file, IReadOnlyList<string> arguments, string? directory, CancellationToken cancellationToken)
+    private static (int Exit, string Output, string Errors) Run(string file, IReadOnlyList<string> arguments, string? directory, string? developerDirectory, CancellationToken cancellationToken)
     {
         var start = new ProcessStartInfo(file)
         {
@@ -153,6 +223,11 @@ internal sealed class MetalToolchain
         if (directory is not null)
         {
             start.WorkingDirectory = directory;
+        }
+
+        if (developerDirectory is not null)
+        {
+            start.Environment["DEVELOPER_DIR"] = developerDirectory;
         }
 
         foreach (string argument in arguments)
