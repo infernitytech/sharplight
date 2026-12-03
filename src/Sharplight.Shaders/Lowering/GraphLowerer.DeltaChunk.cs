@@ -70,11 +70,11 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// The chunked (WY-form, tensor-core) gated delta rule for long runs, or null when the device or the head sizes do not
     /// allow it. Needs f16 cooperative matrices on 32-wide subgroups, head sizes that are multiples of 16 and the tiles in
-    /// shared memory. Precision: f32 activations get the two-part f16 split (about 22 mantissa bits) unless reduced
-    /// precision is allowed, which takes one f16 product per step. <paramref name="ssd"/>: the plan of the Mamba-2 SSD form, which on
-    /// CUDA takes whole 64-column heads per workgroup where they fit.
+    /// shared memory. Precision: <see cref="DeltaChunkParts"/>. <paramref name="ssd"/>: the plan of the Mamba-2 SSD form, which on
+    /// CUDA takes whole 64-column heads per workgroup where they fit. <paramref name="values"/>: the rule's value input, which decides
+    /// the parts by the projection producing it (null: the SSD form, by the precision only).
     /// </summary>
-    private DeltaChunkPlan? ChunkedDeltaPlan(long dk, long dv, bool ssd = false)
+    private DeltaChunkPlan? ChunkedDeltaPlan(long dk, long dv, bool ssd = false, Value? values = null)
     {
         if (!DiagnosticSwitches.DeltaChunked || !_opt.Has(DeviceFeatures.MatrixF16) || !_opt.Has(DeviceFeatures.Float16)
             || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize != 32 || dk % 16 != 0 || dv % 16 != 0 || dk > 256)
@@ -82,7 +82,7 @@ internal sealed partial class GraphLowerer
             return null;
         }
 
-        int parts = DiagnosticSwitches.DeltaChunkParts is 1 or 2 ? DiagnosticSwitches.DeltaChunkParts : HalfActivations ? 1 : 2;
+        int parts = DeltaChunkParts(values);
         // The base plan; launches whose workgroups fit the compute units take DeltaChunkFitColumns. SSD on CUDA: 64 columns with eight
         // subgroups below DeltaChunkLongRows rows (the SSD pass has no step 4; benchmarks §136 / §205), 32 x 4 from there. The delta
         // rule keeps 32 columns on CUDA too: with #164's word loads 32 x 4 beats 64 x 8 there (Qwen3.6-35B-A3B, T = 2048: 428 vs
@@ -107,6 +107,49 @@ internal sealed partial class GraphLowerer
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Operand parts of the chunked delta rule: one f16 product per step (11 significant bits of q / k / v and the state's chunk
+    /// operands, the state itself stays f32) or the two-part f16 split (hi·hi + (hi·lo + lo·hi), about 22 bits). One part at reduced
+    /// precision, and for rules whose values come from a projection on non-f32 weights (bf16, f16, FP8, quantized; the
+    /// <see cref="DeltaRuleFromRoundedWeights"/> rule) unless the precision is <see cref="MatrixPrecision.Full"/>; two parts otherwise
+    /// (f32 checkpoints, the SSD form). The weights' rounding already bounds what those values carry, and the one-part form costs nothing
+    /// measurable there: wikitext-2 perplexity over 8,192-token contexts Qwen3.5-0.8B bf16 15.9500 → 15.9497, KL to the two-part
+    /// logits 5.3e-6, the same as changing the prompt step size from 2,048 to 512 rows (4.8e-6), and it does not grow over the
+    /// context; while the rule takes half the time (Qwen3.8-27B-FP8 18.3 → 9.3 ms per 2,048-row step; docs/benchmarks.md §356).
+    /// <c>SHARPLIGHT_DELTA_CHUNK_PARTS=1|2</c> overrides it.
+    /// </summary>
+    private int DeltaChunkParts(Value? values)
+    {
+        if (DiagnosticSwitches.DeltaChunkParts is 1 or 2)
+        {
+            return DiagnosticSwitches.DeltaChunkParts;
+        }
+
+        return HalfActivations || (values is not null && _opt.Compile.MatrixPrecision != MatrixPrecision.Full && DeltaRuleFromRoundedWeights(values)) ? 1 : 2;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="values"/> (a delta rule's value input) comes from a weight product on non-f32 weights: the first
+    /// <c>MatMul</c> / <c>MatMulId</c> up the chain of first inputs (views, the causal conv1d, activations) has a 16-bit, 8-bit or
+    /// quantized weight. False when no such product is within reach (graph inputs, f32 weights).
+    /// </summary>
+    internal static bool DeltaRuleFromRoundedWeights(Value values)
+    {
+        var v = values;
+        for (int depth = 0; depth < 16 && v.Producer is { } p && p.Inputs.Length > 0; depth++)
+        {
+            if (p.Op.Name is "MatMul" or "MatMulId")
+            {
+                var w = p.Inputs[1];
+                return w.Kind is ValueKind.Weight or ValueKind.Constant && w.Type != DataType.F32;
+            }
+
+            v = p.Inputs[0];
+        }
+
+        return false;
     }
 
     /// <summary>

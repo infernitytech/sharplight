@@ -57,9 +57,15 @@ internal static unsafe partial class MappedFilePrefault
     /// <param name="page">The page size.</param>
     /// <param name="lockRanges">Ranges inside the mapping to keep locked in memory (sorted by start), or null.</param>
     /// <param name="locked">Receives the page-aligned ranges that were locked; the caller passes it to <see cref="Unlock"/>.</param>
+    /// <param name="cancellationToken">Stops the run between pieces (the early prefault, <see cref="MappedFileEarlyPrefault"/>).</param>
+    /// <param name="parallel">
+    /// Where the pieces run: null for every load thread (<see cref="LoadThreads.Options"/>); the early prefault passes the thread pool with
+    /// <see cref="MappedFileReads.Readers"/> pieces at a time, so it leaves the load threads to lowering and kernel loads (#936).
+    /// </param>
     /// <returns>True when pieces of the range were read through the file (false: only touched, also when all of it was cached).</returns>
     public static bool Run(byte* data, long length, string? path, long fileOffset, long page,
-        IReadOnlyList<(nint Start, long Bytes)>? lockRanges = null, List<(nint Start, long Bytes)>? locked = null)
+        IReadOnlyList<(nint Start, long Bytes)>? lockRanges = null, List<(nint Start, long Bytes)>? locked = null,
+        CancellationToken cancellationToken = default, ParallelOptions? parallel = null)
     {
         int locking = lockRanges is { Count: > 0 } && locked is not null && DiagnosticSwitches.PrefaultLock ? 1 : 0;
         var file = DiagnosticSwitches.PrefaultRead && fileOffset >= 0 ? MappedFileReads.TryOpen(path) : null;
@@ -69,8 +75,14 @@ internal static unsafe partial class MappedFilePrefault
             const long PieceBytes = MappedFileReads.PieceBytes;
             long pieces = (length + PieceBytes - 1) / PieceBytes;
             int read = 0;
-            Parallel.For(0L, pieces, LoadThreads.Options, () => (nint)0, (piece, _, scratch) =>
+            Parallel.For(0L, pieces, parallel ?? LoadThreads.Options, () => (nint)0, (piece, state, scratch) =>
             {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    state.Stop();
+                    return scratch;
+                }
+
                 long start = piece * PieceBytes;
                 long bytes = Math.Min(PieceBytes, length - start);
                 if (file is not null && !MappedFileReads.IsCached(data + start, bytes, page))

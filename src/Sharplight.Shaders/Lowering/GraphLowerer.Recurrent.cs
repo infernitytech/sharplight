@@ -189,7 +189,7 @@ internal sealed partial class GraphLowerer
         bool plainGates = !channelDecay && !additive && gRank == 2 && betaRank == 2;
         // Rollback form: the token-by-token kernel runs first and replays every run's committed rows (and serves the short runs,
         // recording tentative ones); runs long enough for the chunked form, and longer than any tentative run, then take it.
-        var chunked = plainGates ? ChunkedDeltaPlan(DK, DV) : null;
+        var chunked = plainGates ? ChunkedDeltaPlan(DK, DV, values: n.Inputs[2]) : null;
         int chunkMin = Math.Max(1, DiagnosticSwitches.DeltaChunkMinRows);
         if (records is not null)
         {
