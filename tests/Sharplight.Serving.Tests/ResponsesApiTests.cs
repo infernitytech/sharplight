@@ -85,6 +85,23 @@ public class ResponsesApiTests
     }
 
     [Fact]
+    public async Task CallOnlyAssistantTurn_HasEmptyContent_ForTemplatesThatSearchIt()
+    {
+        // Qwen3's template tests `'</think>' in message.content` on assistant turns; a null content fails rendering.
+        const string template = "{% for m in messages %}<|im_start|>{{ m.role }}\n{% if m.role == 'assistant' and '</think>' in m.content %}T{% endif %}" +
+            "{% if m.content %}{{ m.content }}{% endif %}<|im_end|>\n{% endfor %}{% if add_generation_prompt %}<|im_start|>assistant\n\u0001{% endif %}";
+        await using var h = await ApiHost.Create(template: template);
+        h.Decoder.Script("Done.");
+        var (st, b) = await h.PostJson("/v1/responses", """
+            {"model":"m","input":[{"role":"user","content":"go"},
+              {"type":"function_call","call_id":"call_1","name":"f","arguments":"{}"},
+              {"type":"function_call_output","call_id":"call_1","output":"ok"}]}
+            """);
+        Assert.Equal(HttpStatusCode.OK, st);
+        Assert.Equal("Done.", b.GetProperty("output")[0].GetProperty("content")[0].GetProperty("text").GetString());
+    }
+
+    [Fact]
     public async Task FunctionCall_Response()
     {
         await using var h = await ApiHost.Create();

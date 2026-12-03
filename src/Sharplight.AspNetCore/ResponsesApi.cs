@@ -154,7 +154,8 @@ internal static class ResponsesApi
         {
             if (text.Count > 0 || reasoning.Length > 0 || calls.Count > 0)
             {
-                turns.Add(new ChatTurn("assistant", text.Count > 0 ? string.Join("\n", text) : null, null, reasoning.Length > 0 ? reasoning.ToString() : null, calls.Count > 0 ? [.. calls] : null));
+                // Content is "" rather than null for a turn of only calls: templates such as Qwen3's test `'</think>' in message.content`.
+                turns.Add(new ChatTurn("assistant", string.Join("\n", text), null, reasoning.Length > 0 ? reasoning.ToString() : null, calls.Count > 0 ? [.. calls] : null));
             }
 
             text.Clear();
