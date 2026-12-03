@@ -5,7 +5,7 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>Threads per block of <c>gemm_kq_native.cu</c> (2 x 4 warps).</summary>
     private const int NativeKQuantThreads = 256;

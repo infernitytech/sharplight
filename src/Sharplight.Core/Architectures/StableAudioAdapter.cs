@@ -19,7 +19,7 @@ namespace Sharplight.Architectures;
 /// <c>layers.{i}.{attention_norm, attention.{q,k,v,o}, cross_attention_norm, cross_attention.{q,k,v,o}, mlp_norm, mlp.up, mlp.down}</c>, the up projection's value half
 /// before its gate half) and <c>vae.decoder.*</c> (see <see cref="OobleckDecoderGraph"/>).
 /// </remarks>
-public sealed class StableAudioAdapter : IModelAdapter
+internal sealed class StableAudioAdapter : IModelAdapter
 {
     /// <summary>The attachment that carries the tokenizer's JSON.</summary>
     public const string TokenizerAttachment = "tokenizer/json";

@@ -6,7 +6,7 @@ namespace Sharplight.Shaders.Lowering;
 
 // Typed elementwise code: i32 values (exact integer arithmetic, bitwise ops, Cast to i32, Reinterpret) and Narrow. Generated kernels keep
 // f32 locals for f32 graphs; i32 tensors are read into int locals, and a node computes in int when all of its operands are int.
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     // A property (not a field) because s_elementwise in another part of this class reads it during static initialization.
     private static string[] NumericElementwiseNames => ["Narrow", "Reinterpret", "BitNot", .. StandardOps.BitwiseBinaryNames];

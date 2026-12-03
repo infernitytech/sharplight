@@ -65,6 +65,7 @@ internal static class CliModelLoader
             LoadTiming = runtime.LoadTiming,
             WeightWarmup = runtime.WeightWarmup ?? true,
             FragmentationCheck = runtime.FragmentationCheck ?? true,
+            AudioFeatureExtraction = runtime.AudioFeatureExtraction ?? Tasks.AudioFeatureExtraction.Auto,
         };
 
         var model = new LlmModel(TaskModel.Load(sampleRuntime.Loader, loadOptions, cancellationToken));

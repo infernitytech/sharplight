@@ -5,7 +5,7 @@ using Sharplight.Tensors;
 namespace Sharplight.Shaders.Lowering;
 
 // Additive codebook (AQLM) products (#186): codebook.slang decodes the weights from the codes as it multiplies.
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>Most activation rows per <c>codebook_matmul</c> workgroup column (<see cref="CodebookTile"/>).</summary>
     private const int CodebookTileRows = 8;

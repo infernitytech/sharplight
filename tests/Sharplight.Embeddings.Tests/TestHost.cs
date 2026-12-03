@@ -1,5 +1,4 @@
 using Microsoft.Extensions.DependencyInjection;
-using Sharplight.Llm.Embeddings;
 using Sharplight.Models;
 using Sharplight.Package;
 using Sharplight.Runtime;
@@ -29,7 +28,7 @@ internal static class TestHost
         where TClient : class, ITaskClient
     {
         var options = new TaskLoadOptions { ModelPath = path, Devices = [device] };
-        TextEmbeddingLoadDefaults.Apply(options);
+        EncoderLoadDefaults.Apply(options);
         if (maxBatchTokens > 0)
         {
             options.MaxBatchTokens = maxBatchTokens;

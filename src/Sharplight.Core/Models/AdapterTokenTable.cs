@@ -9,7 +9,7 @@ namespace Sharplight.Models;
 /// <c>adapters.count</c> hyper-parameter; the projections carry their adapter pairs as <c>{projection}.lora_a</c> [S, R, K] and
 /// <c>{projection}.lora_b</c> [S, N, R] with the all-zero slot 0 first.
 /// </summary>
-public static class AdapterTokenTable
+internal static class AdapterTokenTable
 {
     /// <summary>Columns per token: the three values, then zero padding (rows of 8 values gather as vectors).</summary>
     public const int Width = 8;

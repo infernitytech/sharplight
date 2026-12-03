@@ -2,50 +2,183 @@
 <!-- https://learn.microsoft.com/dotnet/fundamentals/package-validation/diagnostic-ids -->
 <Suppressions xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
   <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Shaders.Lowering.GraphLowerer.get_MmqFormats</Target>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Shaders.CompiledKernel</Target>
     <Left>lib/net11.0/Sharplight.Shaders.dll</Left>
     <Right>lib/net11.0/Sharplight.Shaders.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
   </Suppression>
   <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Shaders.Lowering.GraphLowerer.get_MmqLargeOnlyFormats</Target>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Shaders.CompileStatistics</Target>
     <Left>lib/net11.0/Sharplight.Shaders.dll</Left>
     <Right>lib/net11.0/Sharplight.Shaders.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
   </Suppression>
   <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Shaders.Lowering.GraphLowerer.get_PreferWorkgroupMatrixGemm</Target>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Shaders.KernelCompilationException</Target>
     <Left>lib/net11.0/Sharplight.Shaders.dll</Left>
     <Right>lib/net11.0/Sharplight.Shaders.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
   </Suppression>
   <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Shaders.Lowering.GraphLowerer.set_MmqFormats(System.Collections.Generic.IReadOnlySet{Sharplight.Tensors.DataType})</Target>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Shaders.KernelTranslator</Target>
     <Left>lib/net11.0/Sharplight.Shaders.dll</Left>
     <Right>lib/net11.0/Sharplight.Shaders.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
   </Suppression>
   <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Shaders.Lowering.GraphLowerer.set_MmqLargeOnlyFormats(System.Collections.Generic.IReadOnlySet{Sharplight.Tensors.DataType})</Target>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Shaders.LibraryKernel</Target>
     <Left>lib/net11.0/Sharplight.Shaders.dll</Left>
     <Right>lib/net11.0/Sharplight.Shaders.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
   </Suppression>
   <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Shaders.Lowering.GraphLowerer.set_PreferWorkgroupMatrixGemm(System.Boolean)</Target>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Shaders.Lowering.Bindings</Target>
     <Left>lib/net11.0/Sharplight.Shaders.dll</Left>
     <Right>lib/net11.0/Sharplight.Shaders.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
   </Suppression>
   <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Shaders.SlangCompiler.#ctor(Sharplight.Shaders.KernelTranslator)</Target>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Shaders.Lowering.BufferDecl</Target>
+    <Left>lib/net11.0/Sharplight.Shaders.dll</Left>
+    <Right>lib/net11.0/Sharplight.Shaders.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Shaders.Lowering.BufferKind</Target>
+    <Left>lib/net11.0/Sharplight.Shaders.dll</Left>
+    <Right>lib/net11.0/Sharplight.Shaders.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Shaders.Lowering.BufferRange</Target>
+    <Left>lib/net11.0/Sharplight.Shaders.dll</Left>
+    <Right>lib/net11.0/Sharplight.Shaders.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Shaders.Lowering.FloatArg</Target>
+    <Left>lib/net11.0/Sharplight.Shaders.dll</Left>
+    <Right>lib/net11.0/Sharplight.Shaders.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Shaders.Lowering.GraphLowerer</Target>
+    <Left>lib/net11.0/Sharplight.Shaders.dll</Left>
+    <Right>lib/net11.0/Sharplight.Shaders.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Shaders.Lowering.Grid</Target>
+    <Left>lib/net11.0/Sharplight.Shaders.dll</Left>
+    <Right>lib/net11.0/Sharplight.Shaders.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Shaders.Lowering.KernelArg</Target>
+    <Left>lib/net11.0/Sharplight.Shaders.dll</Left>
+    <Right>lib/net11.0/Sharplight.Shaders.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Shaders.Lowering.KernelLaunch</Target>
+    <Left>lib/net11.0/Sharplight.Shaders.dll</Left>
+    <Right>lib/net11.0/Sharplight.Shaders.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Shaders.Lowering.KernelProgram</Target>
+    <Left>lib/net11.0/Sharplight.Shaders.dll</Left>
+    <Right>lib/net11.0/Sharplight.Shaders.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Shaders.Lowering.KernelVariant</Target>
+    <Left>lib/net11.0/Sharplight.Shaders.dll</Left>
+    <Right>lib/net11.0/Sharplight.Shaders.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Shaders.Lowering.LoweringOptions</Target>
+    <Left>lib/net11.0/Sharplight.Shaders.dll</Left>
+    <Right>lib/net11.0/Sharplight.Shaders.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Shaders.Lowering.PointerArg</Target>
+    <Left>lib/net11.0/Sharplight.Shaders.dll</Left>
+    <Right>lib/net11.0/Sharplight.Shaders.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Shaders.Lowering.ShaderTypes</Target>
+    <Left>lib/net11.0/Sharplight.Shaders.dll</Left>
+    <Right>lib/net11.0/Sharplight.Shaders.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Shaders.Lowering.SymbolArg</Target>
+    <Left>lib/net11.0/Sharplight.Shaders.dll</Left>
+    <Right>lib/net11.0/Sharplight.Shaders.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Shaders.Lowering.TensorRef</Target>
+    <Left>lib/net11.0/Sharplight.Shaders.dll</Left>
+    <Right>lib/net11.0/Sharplight.Shaders.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Shaders.Lowering.UIntArg</Target>
+    <Left>lib/net11.0/Sharplight.Shaders.dll</Left>
+    <Right>lib/net11.0/Sharplight.Shaders.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Shaders.Lowering.WeightRepack</Target>
+    <Left>lib/net11.0/Sharplight.Shaders.dll</Left>
+    <Right>lib/net11.0/Sharplight.Shaders.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Shaders.Lowering.WeightRepacker</Target>
+    <Left>lib/net11.0/Sharplight.Shaders.dll</Left>
+    <Right>lib/net11.0/Sharplight.Shaders.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Shaders.ShaderTarget</Target>
+    <Left>lib/net11.0/Sharplight.Shaders.dll</Left>
+    <Right>lib/net11.0/Sharplight.Shaders.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Shaders.SlangCompiler</Target>
     <Left>lib/net11.0/Sharplight.Shaders.dll</Left>
     <Right>lib/net11.0/Sharplight.Shaders.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>

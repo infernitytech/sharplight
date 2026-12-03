@@ -8,7 +8,7 @@ namespace Sharplight.Architectures;
 /// the text encoder (role <see cref="AuxiliaryRoles.TextEncoder"/>, a <c>decoder</c> language model such as Qwen3-4B as a GGUF or a
 /// Hugging Face folder, kept whole under <c>text_encoder.</c>) and the VAE (role <see cref="AuxiliaryRoles.Vae"/>, FLUX's).
 /// </summary>
-public sealed class ZImageCompanionAdapter : DiffusionCompanionAdapter
+internal sealed class ZImageCompanionAdapter : DiffusionCompanionAdapter
 {
     private static readonly Dictionary<string, CompanionSlot> s_slots = new(StringComparer.Ordinal)
     {

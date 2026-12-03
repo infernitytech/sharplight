@@ -11,7 +11,7 @@ namespace Sharplight.Shaders;
 /// at load. A library GEMM's launch has the arguments <c>x</c> (dense activation rows of K values of the type <c>a</c>), <c>w</c>
 /// (N rows of K weights of that type), <c>y</c> (dense f32 rows of N values) and the row count.
 /// </summary>
-public static class LibraryKernel
+internal static class LibraryKernel
 {
     /// <summary>Start of a library kernel's code.</summary>
     public const string Header = "// sharplight-library: ";

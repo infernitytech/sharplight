@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
-using Sharplight.Llm.Classification;
+using Sharplight.Classification;
 using Sharplight.Tasks;
 
 namespace Sharplight.AspNetCore;
@@ -198,7 +198,7 @@ internal static class ClassificationApi
         return labels;
     }
 
-    private static async Task WriteLabels(HttpContext http, string model, IReadOnlyList<TextClassification> results)
+    private static async Task WriteLabels(HttpContext http, string model, IReadOnlyList<TextClassificationResult> results)
     {
         long tokens = results.Sum(result => (long)result.TokenCount);
         SharplightRequestFeature.Of(http)?.AddInput(tokens);
@@ -298,7 +298,7 @@ internal static class ClassificationApi
             throw ApiException.BadRequest($"'labels' has {labels.Count} items; the model takes at most {leased.Client.MaxEntityTypes}.", "labels");
         }
 
-        IReadOnlyList<EntityExtraction> results;
+        IReadOnlyList<EntityExtractionResult> results;
         try
         {
             results = await leased.Client.ExtractAsync(texts, labels, options, http.RequestAborted);

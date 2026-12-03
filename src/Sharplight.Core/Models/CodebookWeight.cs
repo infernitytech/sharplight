@@ -9,7 +9,7 @@ namespace Sharplight.Models;
 /// the op's kernel fall back to the product on another device). <see cref="ToDense"/> makes the dense weight that decodes these tensors
 /// on demand; packages store only the codebook form of such a weight.
 /// </summary>
-public sealed class CodebookWeight
+internal sealed class CodebookWeight
 {
     /// <summary>Codes [N / OG, K / IG, C]: i16, u8, i8 or i32 indices, used modulo the codebook size.</summary>
     public required WeightInfo Codes { get; init; }

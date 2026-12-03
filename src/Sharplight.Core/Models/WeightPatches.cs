@@ -7,7 +7,7 @@ namespace Sharplight.Models;
 /// Merges the weight-patch auxiliary sources (<see cref="IWeightPatch"/>, roles starting with <see cref="AuxiliaryRoles.Lora"/>) into the
 /// primary before an adapter builds it, so every adapter sees patched weights.
 /// </summary>
-public static class WeightPatches
+internal static class WeightPatches
 {
     /// <summary>The strength of a patch role: the number after <c>@</c> (<c>lora@0.8</c>), else 1.</summary>
     /// <param name="role">The auxiliary role.</param>

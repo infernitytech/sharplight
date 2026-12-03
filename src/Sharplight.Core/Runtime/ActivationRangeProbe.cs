@@ -12,7 +12,7 @@ namespace Sharplight.Runtime;
 /// input: the activation magnitudes of a checkpoint that overflows f16 come mostly from its weights, and
 /// <see cref="ActivationRange.HalfSafeLimit"/> leaves the margin for larger inputs and sizes. A non-finite value counts as an overflow.
 /// </summary>
-public static class ActivationRangeProbe
+internal static class ActivationRangeProbe
 {
     /// <summary>The prefix of the outputs <see cref="Instrument"/> adds (followed by an index).</summary>
     public const string OutputPrefix = "activation_range.";

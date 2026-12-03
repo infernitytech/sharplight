@@ -22,7 +22,7 @@ namespace Sharplight.Architectures;
 /// <c>memory_tokens</c>, <c>layers.{i}.{modulation, attention_norm, attention.{qkv, q_norm, k_norm, o}, cross_attention_norm, cross_attention.{q, kv, q_norm, k_norm, o},
 /// local_embedding.{linear_1, linear_2}, mlp_norm, mlp.up, mlp.down}</c>) and <c>vae.*</c> (<see cref="SameDecoderGraph"/>).
 /// </remarks>
-public sealed class StableAudio3Adapter : IModelAdapter
+internal sealed class StableAudio3Adapter : IModelAdapter
 {
     /// <summary>The attachment that carries the tokenizer's JSON.</summary>
     public const string TokenizerAttachment = "tokenizer/json";

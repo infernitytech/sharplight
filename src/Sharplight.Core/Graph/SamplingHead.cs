@@ -20,7 +20,7 @@ namespace Sharplight.Graph;
 /// <item>Draw from the kept tokens proportionally to p_i (Gumbel-max with noise derived from seed, counter and token id).</item>
 /// </list>
 /// </remarks>
-public static class SamplingHead
+internal static class SamplingHead
 {
     /// <summary>Name of the i32 [R, <see cref="SamplingRow.Width"/>] parameters input (role <see cref="InputRole.SamplingParameters"/>).</summary>
     public const string ParametersInput = "sampling_params";

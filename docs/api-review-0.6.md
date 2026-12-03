@@ -233,6 +233,16 @@ from DI (`AddWavAudioCodecs`, `AddSharplightAudio`); `SpeakableText` / `Speakabl
 
 ### 7. Task clients: embeddings, reranking, classification, scoring (#1086, medium-high)
 
+Done in #1086 (old → new in migration.md "Embeddings, reranking, classification, span scoring"). Decisions: namespaces
+`Sharplight.Embeddings` (embedding and reranking kinds), `Sharplight.Classification`, `Sharplight.Scoring`; item lists named after their items
+(`Embeddings`, `Predictions`, `Entities`, `Scores`), `TokenCount` on a per-input result and `TokenCounts` + `TotalTokens` on a batch result
+(classifiers keep returning one result per text); `TextEntity` replaces both entity records; named prompts only (`Prompt`), literal text goes
+in the input; query vs document is `EmbeddingInputType? InputType` on all three embedder options; the embedders expose `Tokenizer`;
+`SparseVector` copies spans; `ISpanScorer` is a task client (kind `span-scoring`, `AddSpanScorer`, hosted as a `TaskModel` model; no HTTP route
+yet), its graph bounds (64 questions, 512 options) are fixed instead of `SpanScorerLoadOptions`; the tokenized prompt types are internal and
+`SpanQuestionKind` is `QuestionKind`; the encoder load defaults come from `TaskLoadOptions.ForKind(kind)`, which the registrations, the
+hosting loader and Studio use.
+
 - Namespaces: `Sharplight.Llm.Embeddings` / `.Classification` / `.Scoring` hold task kinds that are not text generation → their own
   namespaces next to the other kinds.
 - Results: `TextEmbeddingResult`, `TextRerankingResult`, ... vs `TextClassification`, `TokenClassification`, `EntityExtraction` (rule 3);
@@ -458,6 +468,21 @@ Mechanical `internal` (with `InternalsVisibleTo` where needed), ~1,500 public me
   delegates, `StorageSelection`, `StoragePointer`, `StorageWriteProbe`), `ExpertReadTuning`, `ActivationRangeProbe`.
 - `CanonicalKeys.ClassifierLabels` (`"classifier.labels"`) vs `WellKnown.ClassifierLabels` (`"classifier_labels"`): two different keys
   with the same member name.
+
+Done in #1096 (migration.md "Core internals sweep"). Decisions: the architecture types are internal and `AddBuiltinArchitectures` stays
+the entry point; no architecture-id constants type was needed (the importers outside Core's IVT use their own literals and name the
+adapters only in doc comments). `GraphOptimizer` keeps `Default`, `Id`, `Optimize`, `IsOptimized` and `PrepareForLoad`. `ChatTemplate` has one
+public constructor `(source, bosToken, eosToken)`. Profiling goes through `IProfiledSegment` (Core, `Sharplight.Runtime`: `Profile`,
+`LastGpuMs`, `ProfileData`, `ResetProfile`, `ProfileReport`, `Stats`, `Schedule`), so the three provider segments are internal; CUDA
+segment failures reach callers as `DeviceExecutionException` with the internal `CudaException` inside. `StorageEnvironment.GetVariable` /
+`CanWrite` keep public getters (Studio reads them) with internal `init`. `CompileOptions.SharedWeights` / `SegmentIo`,
+`LlmModel.SharedWeights`, `TaskModel.SharedWeights`, `IWeightSource.TryGetEncodedFileRange` and `WeightInfo.Codebook` became internal with the
+types they expose. `WellKnown.ClassifierLabels` → `ClassifierLabelCount` (the key string is unchanged). Studio parses LoRA roles itself
+(`LoraRoles`) instead of `WeightPatches`. IVT added: Core → Import.PyTorch, the speech importers Chatterbox / CosyVoice / F5Tts / Xtts (mel
+filter banks), ConvBench / VideoEnhancementBench and the test suites that needed it; Shaders → Native, `sharplight-convert`, Cuda.Tests,
+Families.Tests (Metal already had Core's IVT). Left public on purpose: `StoredArtifactSet`, `DeviceCodeStorage` and `OfflineCodeSets` appear
+in `IArtifactSetStore` / `IExecutionProvider.StoreDeviceCodeAsync` / `IOfflineDeviceCodeCompiler`, which Hosting's `ModelPrecompilation` calls
+(#1094 kept them public).
 
 ## Environment variables
 

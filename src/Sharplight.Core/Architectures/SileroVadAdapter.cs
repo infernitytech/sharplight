@@ -14,7 +14,7 @@ namespace Sharplight.Architectures;
 /// at the end of a frame), <c>strides</c> (long[] of the encoder convolutions). Weights: <c>stft.basis</c> [2·bins, 1, n_fft], <c>encoder.{i}.weight</c> and <c>.bias</c>,
 /// <c>rnn.{weight_ih,weight_hh,bias_ih,bias_hh}</c>, <c>head.weight</c> and <c>head.bias</c>.
 /// </remarks>
-public sealed class SileroVadAdapter : IModelAdapter
+internal sealed class SileroVadAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "silero_vad";

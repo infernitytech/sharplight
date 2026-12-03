@@ -1,4 +1,4 @@
-using Sharplight.Llm.Classification;
+using Sharplight.Classification;
 
 namespace Sharplight.Studio.ViewModels.Classify;
 

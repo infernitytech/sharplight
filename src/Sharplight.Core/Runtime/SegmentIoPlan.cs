@@ -9,7 +9,7 @@ namespace Sharplight.Runtime;
 /// of the device needs one buffer rather than an output and an input buffer. Graph inputs, which the host sets once for all segments, and
 /// graph outputs, which it reads after the run, keep buffers of their own.
 /// </summary>
-public sealed class SegmentIoPlan
+internal sealed class SegmentIoPlan
 {
     private readonly Dictionary<(int Segment, Value Value), (long Offset, long Bytes)> _ranges = [];
     private readonly HashSet<(int Segment, Value Value)> _hostInputs = [];

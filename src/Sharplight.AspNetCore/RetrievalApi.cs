@@ -5,8 +5,8 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Sharplight.Embeddings;
 using Sharplight.Hosting.Loaders;
-using Sharplight.Llm.Embeddings;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Tasks;
 
@@ -24,8 +24,9 @@ namespace Sharplight.AspNetCore;
 /// </summary>
 /// <example>
 /// <code>
-/// var load = new TaskLoadOptions { ModelPath = "bge-small-en-v1.5.slm", Devices = [slot] };
-/// TextEmbeddingLoadDefaults.Apply(load);   // then override what differs
+/// var load = TaskLoadOptions.ForKind(ModelKinds.TextEmbedding);   // the encoder defaults; then set what differs
+/// load.ModelPath = "bge-small-en-v1.5.slm";
+/// load.Devices = [slot];
 /// using var model = TaskModel.Load(loader, load);
 /// using var embedder = provider.Create&lt;ITextEmbedder&gt;(model);   // the TaskClientProvider
 /// builder.Services.AddSharplightTextEmbedder(embedder, name: "bge-small");
@@ -223,22 +224,22 @@ internal static class RetrievalApi
             throw ApiException.BadRequest($"'dimensions' must be between 1 and {model.Dimensions}.", "dimensions");
         }
 
-        string? prompt = ResolvePrompt(b, model);
-        var options = new TextEmbeddingOptions { Prompt = prompt, Dimensions = dims, Truncate = b.Bool("truncate") ?? models.TruncateByDefault };
+        var (inputType, prompt) = ResolvePrompt(b, model);
+        var options = new TextEmbeddingOptions { InputType = inputType, Prompt = prompt, Dimensions = dims, Truncate = b.Bool("truncate") ?? models.TruncateByDefault };
 
         var (texts, tokens) = ParseInput(b, models.MaxInputs);
         var result = texts is not null
             ? await model.EmbedAsync(texts, options, http.RequestAborted)
             : await model.EmbedTokensAsync(tokens!, options, http.RequestAborted);
         SharplightRequestFeature.Of(http)?.AddInput(result.TotalTokens);
-        return List(EmbeddingData(result.Vectors, format == "base64"), result.TotalTokens);
+        return List(EmbeddingData(result.Embeddings, format == "base64"), result.TotalTokens);
     }
 
     /// <summary>
     /// A sparse (SPLADE) model's embeddings: <c>{"indices": [...], "values": [...]}</c> per input (vocabulary ids ascending), the shape of
     /// Qdrant's sparse vectors (Milvus takes it as <c>dict(zip(indices, values))</c>, Vespa as the cells of a mapped tensor). Extensions:
     /// <c>max_entries</c> keeps only the largest weights, <c>return_tokens</c> adds each index's vocabulary text as <c>tokens</c>, <c>input_type</c>
-    /// <c>query</c> encodes queries (<see cref="SparseEmbeddingOptions.Query"/>: query prompts, inference-free query weights).
+    /// <c>query</c> encodes queries (<see cref="SparseEmbeddingOptions.InputType"/>: query prompts, inference-free query weights).
     /// </summary>
     private static async Task<JsonObject> SparseEmbeddings(HttpContext http, JsonElement b, ISparseEmbedder model, RetrievalApiOptions models)
     {
@@ -261,13 +262,13 @@ internal static class RetrievalApi
 
         bool returnTokens = b.Bool("return_tokens") ?? false;
         var texts = TextInputs(b, models.MaxInputs);
-        var options = new SparseEmbeddingOptions { Truncate = b.Bool("truncate") ?? models.TruncateByDefault, MaxEntries = maxEntries, Query = IsQueryInput(b) };
+        var options = new SparseEmbeddingOptions { Truncate = b.Bool("truncate") ?? models.TruncateByDefault, MaxEntries = maxEntries, InputType = InputType(b) };
         var result = await model.EmbedAsync(texts, options, http.RequestAborted);
         SharplightRequestFeature.Of(http)?.AddInput(result.TotalTokens);
         var data = new JsonArray();
-        for (int i = 0; i < result.Vectors.Count; i++)
+        for (int i = 0; i < result.Embeddings.Count; i++)
         {
-            var vector = result.Vectors[i];
+            var vector = result.Embeddings[i];
             var embedding = new JsonObject
             {
                 ["indices"] = new JsonArray([.. vector.Indices.ToArray().Select(x => (JsonNode)JsonValue.Create(x))]),
@@ -276,7 +277,7 @@ internal static class RetrievalApi
             var item = new JsonObject { ["object"] = "embedding", ["index"] = i, ["embedding"] = embedding };
             if (returnTokens)
             {
-                item["tokens"] = new JsonArray([.. vector.Indices.ToArray().Select(x => (JsonNode?)JsonValue.Create(model.TokenText(x)))]);
+                item["tokens"] = new JsonArray([.. vector.Indices.ToArray().Select(x => (JsonNode?)JsonValue.Create(model.Tokenizer.TokenString(x)))]);
             }
 
             data.Add((JsonNode)item);
@@ -285,12 +286,21 @@ internal static class RetrievalApi
         return List(data, result.TotalTokens);
     }
 
-    /// <summary>Whether <c>input_type</c> asks for queries (<c>query</c>, <c>search_query</c>, <c>retrieval.query</c>); documents otherwise.</summary>
-    private static bool IsQueryInput(JsonElement b) => b.Str("input_type") switch
+    /// <summary>
+    /// What <c>input_type</c> asks for: queries (<c>query</c>, <c>search_query</c>, <c>retrieval.query</c>) or documents (<c>document</c>,
+    /// <c>passage</c>, <c>search_document</c>, <c>retrieval.passage</c>); null when it is left out.
+    /// </summary>
+    private static EmbeddingInputType? InputType(JsonElement b) => ParseInputType(b.Str("input_type")) is var (known, type) && known
+        ? type
+        : throw ApiException.BadRequest($"'input_type' must be \"query\" or \"document\" (got \"{b.Str("input_type")}\").", "input_type");
+
+    /// <summary>Whether <paramref name="value"/> is a known <c>input_type</c> (or absent), and the input type it names.</summary>
+    private static (bool Known, EmbeddingInputType? Type) ParseInputType(string? value) => value switch
     {
-        null or "document" or "passage" or "search_document" or "retrieval.passage" => false,
-        "query" or "search_query" or "retrieval.query" => true,
-        var other => throw ApiException.BadRequest($"'input_type' must be \"query\" or \"document\" (got \"{other}\").", "input_type"),
+        null => (true, null),
+        "document" or "passage" or "search_document" or "retrieval.passage" => (true, EmbeddingInputType.Document),
+        "query" or "search_query" or "retrieval.query" => (true, EmbeddingInputType.Query),
+        _ => (false, null),
     };
 
     /// <summary>
@@ -313,10 +323,10 @@ internal static class RetrievalApi
             throw ApiException.BadRequest($"'dimensions' must be {model.Dimensions} (the model's token vector length) when given.", "dimensions");
         }
 
-        bool query = IsQueryInput(b);
-        var inputs = MultiVectorInputs.Parse(b, model, models, query);
-        var options = new MultiVectorEmbeddingOptions { Truncate = b.Bool("truncate") ?? true };
-        var result = await inputs.EmbedAsync(model, models, options, query, http.RequestAborted);
+        var inputType = InputType(b);
+        var inputs = MultiVectorInputs.Parse(b, model, models, inputType == EmbeddingInputType.Query);
+        var options = new MultiVectorEmbeddingOptions { InputType = inputType, Truncate = b.Bool("truncate") ?? true };
+        var result = await inputs.EmbedAsync(model, models, options, http.RequestAborted);
         SharplightRequestFeature.Of(http)?.AddInput(result.TotalTokens);
         var data = new JsonArray();
         for (int i = 0; i < result.Embeddings.Count; i++)
@@ -353,26 +363,23 @@ internal static class RetrievalApi
     }
 
     /// <summary>
-    /// The model prompt to prepend: <c>prompt_name</c> when given, else the prompt named like <c>input_type</c> (Cohere / Jina /
-    /// Voyage style) when the model has one, else none (embed as is).
+    /// The prompt of a dense embedding request: <c>prompt_name</c> names one of the model's prompts; else <c>input_type</c> (Cohere / Jina /
+    /// Voyage style) selects the model's query or document prompt (<see cref="TextEmbeddingOptions.InputType"/>), or names another prompt of
+    /// the model (e.g. <c>classification</c>); an <c>input_type</c> the model has no prompt for embeds the input as is.
     /// </summary>
-    private static string? ResolvePrompt(JsonElement body, ITextEmbedder model)
+    private static (EmbeddingInputType? InputType, string? Prompt) ResolvePrompt(JsonElement body, ITextEmbedder model)
     {
         string? prompt = body.Str("prompt_name");
         if (prompt is not null)
         {
             return model.Prompts.ContainsKey(prompt)
-                ? prompt
+                ? (null, prompt)
                 : throw ApiException.BadRequest($"The model has no prompt named '{prompt}' (available: {string.Join(", ", model.Prompts.Keys)}).", "prompt_name");
         }
 
-        if (body.Str("input_type") is not { } inputType)
-        {
-            return null;
-        }
-
-        string name = inputType.Replace("search_", "").Replace("retrieval.", "").Replace("passage", "document");
-        return model.Prompts.ContainsKey(name) ? name : null;
+        string? inputType = body.Str("input_type");
+        var (known, type) = ParseInputType(inputType);
+        return known ? (type, null) : (null, model.Prompts.ContainsKey(inputType!) ? inputType : null);
     }
 
     private static JsonArray EmbeddingData(IReadOnlyList<ReadOnlyMemory<float>> vectors, bool base64)

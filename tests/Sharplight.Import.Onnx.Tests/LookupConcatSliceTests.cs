@@ -1,7 +1,5 @@
-using Sharplight.Cuda;
 using Sharplight.Graph;
 using Sharplight.Runtime;
-using Sharplight.Vulkan;
 using Xunit;
 
 namespace Sharplight.Import.Onnx.Tests;
@@ -79,14 +77,9 @@ public sealed class LookupConcatSliceTests
             DeviceReserveBytes = 128L << 20,
         });
         Assert.Single(compiled.Segments);
-        switch (compiled.Segments[0])
+        if (compiled.Segments[0] is IProfiledSegment profiled)
         {
-            case VulkanSegment vulkan:
-                vulkan.Profile = true;
-                break;
-            case CudaSegment cuda:
-                cuda.Profile = true;
-                break;
+            profiled.Profile = true;
         }
 
         int[] sizes = [N * 64, N * 16, N * 18, Features * N, 2 * N, 2 * N];
@@ -118,12 +111,7 @@ public sealed class LookupConcatSliceTests
             }
         }
 
-        IReadOnlyDictionary<string, (double Ms, int Count, double MinMs)>? profile = compiled.Segments[0] switch
-        {
-            VulkanSegment vulkan => vulkan.ProfileData,
-            CudaSegment cuda => cuda.ProfileData,
-            _ => null,
-        };
+        IReadOnlyDictionary<string, (double Ms, int Count, double MinMs)>? profile = (compiled.Segments[0] as IProfiledSegment)?.ProfileData;
         if (profile is not null)
         {
             int launches = profile.Where(p => p.Key.Contains("concat", StringComparison.Ordinal)).Sum(p => p.Value.Count);

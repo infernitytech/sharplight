@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using Sharplight.Architectures;
+using Sharplight.Embeddings;
 using Sharplight.Graph;
-using Sharplight.Llm.Embeddings;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
@@ -52,7 +52,7 @@ public sealed class LlmModel : IDisposable
     /// support it (<see cref="IComputeDevice.SharesWeights"/>) each tensor is uploaded once per device, so e.g. the MTP head reuses
     /// the decoder's embedding and LM head.
     /// </summary>
-    public SharedWeights SharedWeights => _sharedWeights;
+    internal SharedWeights SharedWeights => _sharedWeights;
 
     /// <summary>
     /// The reasoning efforts the model steers its layers by (Raon-1's steering vectors; <see cref="TextGenerationOptions.ReasoningEffort"/>,

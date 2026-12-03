@@ -6,7 +6,7 @@ namespace Sharplight.Shaders;
 /// <see cref="SourceTarget"/> with Slang and stores the translated code under a cache key that includes <see cref="Id"/>.
 /// </summary>
 /// <remarks>Implementations must be thread-safe: kernels are translated on the Slang worker threads in parallel.</remarks>
-public abstract class KernelTranslator
+internal abstract class KernelTranslator
 {
     /// <summary>The target the translator produces (requests for it are translated).</summary>
     public abstract ShaderTarget Target { get; }

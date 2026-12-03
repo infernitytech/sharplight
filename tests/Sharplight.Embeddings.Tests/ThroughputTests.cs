@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using Sharplight.Llm.Embeddings;
 using Sharplight.Tasks;
 
 namespace Sharplight.Embeddings.Tests;

@@ -90,6 +90,29 @@ public static class OptionFactory
         return [.. values.SelectMany(value => value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))];
     }
 
+    /// <summary>
+    /// <c>--audio-features auto|host|graph</c>: where speech recognizers with a log-mel front end compute their features
+    /// (<c>TaskLoadOptions.AudioFeatureExtraction</c>); read it with <see cref="ParseAudioFeatures"/>.
+    /// </summary>
+    public static Option<string> AudioFeatures()
+    {
+        var option = new Option<string>("--audio-features")
+        {
+            Description = "Where speech recognizers with a log-mel front end (Whisper, Parakeet, GigaAM, ...) compute their features: auto (default; "
+                + "as a graph on the model's GPU when it is a CUDA device, otherwise on the host), host (on the CPU in double precision) or graph "
+                + "(on the model's devices). Other models ignore it. The SHARPLIGHT_AUDIO_FEATURES toggle overrides it.",
+            HelpName = "auto|host|graph",
+        };
+        option.AcceptOnlyFromAmong("auto", "host", "graph");
+        return option;
+    }
+
+    /// <summary>The value of an <see cref="AudioFeatures"/> option, or null when it was not given.</summary>
+    public static Tasks.AudioFeatureExtraction? ParseAudioFeatures(string? value)
+    {
+        return value is null ? null : Enum.Parse<Tasks.AudioFeatureExtraction>(value, ignoreCase: true);
+    }
+
     private static float ParseSingle(ArgumentResult result, string name, float minimum)
     {
         var text = result.Tokens.Single().Value;

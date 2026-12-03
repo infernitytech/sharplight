@@ -9,7 +9,7 @@ namespace Sharplight.Shaders;
 /// the same resolution as the compiler's imports (the assembly's import resolver, e.g. the C API's "next to this library", then the
 /// system's search). <c>NativeLibrary.TryLoad(name, assembly, ...)</c> would not: it skips <c>SetDllImportResolver</c> callbacks (#874).
 /// </summary>
-public static partial class KernelCompiler
+internal static partial class KernelCompiler
 {
     /// <summary>The name the compiler's imports load (<c>LibraryImport("slang-compiler")</c>).</summary>
     internal const string LibraryName = "slang-compiler";

@@ -112,7 +112,7 @@ GGUF files and 72 Hugging Face checkpoints, 1080 and 49 of which import after br
 | Encoder | `t5encoder`, `bert`, `nomic-bert`, `nomic-bert-moe`, `modern-bert`, `neo-bert`, `jina-bert-v2`, `jina-bert-v3`, `eurobert` |
 | Multimodal | `clip`, `hunyuan_vl`, `cogvlm` |
 | Speculative drafters | `eagle3`, `gemma4-assistant`, `dflash` (plain DFlash and DFlash2; loaded as the `draft` auxiliary source of their target; MTP / NextN heads of the target itself also draft) |
-| Decision models | `clef`, `vllm-decision2` (option scores of question spans through `SpanScorer`) |
+| Decision models | `clef`, `vllm-decision2` (option scores of question spans through the `ISpanScorer` task client) |
 | Fork architectures | `inkling` (text decoder; unsloth's llama.cpp fork) |
 
 Weight types (CPU and Vulkan): F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K–Q6_K, IQ1_S/M, IQ2_XXS/XS/S, IQ3_XXS/S,

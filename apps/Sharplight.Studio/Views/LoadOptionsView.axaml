@@ -293,6 +293,19 @@
             <TextBlock Classes="caption" TextWrapping="Wrap"
                        Text="Advanced: Automatic rebuilds only when needed. Rebuild applies graph fixes of this Sharplight to an older package; it takes longer to load." />
           </StackPanel>
+          <StackPanel Spacing="2" IsVisible="{Binding IsSpeechRecognizer}">
+            <TextBlock Classes="label" Text="Audio features" Margin="0,6,0,0" />
+            <ComboBox x:Name="AudioFeaturesPicker" ItemsSource="{Binding AudioFeaturesChoices}" SelectedItem="{Binding AudioFeatures}" HorizontalAlignment="Stretch"
+                      ToolTip.Tip="Where the recognizer computes the log-mel spectrogram of the audio: on the CPU or on the model's device">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="mvm:AudioFeaturesChoice">
+                  <TextBlock Text="{Binding Name}" ToolTip.Tip="{Binding Description}" />
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+            <TextBlock Classes="caption" TextWrapping="Wrap"
+                       Text="Advanced: Automatic uses the GPU on CUDA devices and the CPU elsewhere; transcripts stay within the same accuracy either way." />
+          </StackPanel>
         </StackPanel>
       </StackPanel>
     </ScrollViewer>
