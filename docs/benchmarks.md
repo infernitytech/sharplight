@@ -37086,7 +37086,59 @@ This was measured before the decision to drop the MoE, kept here because it cost
   within 0.1 %.
 * Against vLLM on the same NVFP4 checkpoint, Sharplight is at parity to slightly ahead (1.01-1.06x from 4K up).
 * The one large gap is IQ4_XS (unsloth UD quants): decode 0.05x, long prefill 0.86x. That is #1277.
-* Still open: Vulkan and FP8 vs vLLM on the RTX PRO 6000 (#1278), Metal on the Mac mini (#1279).
+* Still open: Vulkan and FP8 vs vLLM on the RTX PRO 6000 (#1278). Metal on the 16 GB Mac mini is §364.7 (#1279).
+
+### 364.7 Metal on the Mac mini (Apple M6, 16 GB): only a 3-bit 27B fits (#1279)
+
+**8-bit doesn't fit a 16 GB Mac, and neither does any 4-bit file.** Metal's working set on this machine is 12,713 MB
+(`recommendedMaxWorkingSetSize`; Sharplight sees 12,124 MiB available). Q8_0 is 29.0 GB, Q4_K_M 16.8 GB, and unsloth's smallest
+4-bit file (Q4_0) 16.1 GB: all larger than the machine's 16 GB of RAM. The closest that fits is `unsloth/Qwen3.8-27B-GGUF`
+`Qwen3.8-27B-UD-IQ3_XXS.gguf` (10.9 GB, 3.06 bpw: IQ3_XXS / IQ3_S with IQ2_XXS / IQ2_S / IQ4_XS / Q3_K / Q4_K mixed in). Treat it as
+the 16 GB stand-in, not a 4-bit number. A 27B at 4 or 8 bits needs a 32 GB+ Mac, which this fleet doesn't have.
+
+**Setup.** Mac mini M6 (16 GB), Sharplight main 9f2e130af plus this branch's script fix (`dotnet build samples/Sharplight.Cli -c Release`),
+llama.cpp b12774 Metal (`~/src/llama.cpp-b12774/build/bin`). Same protocol as above. N = 512, 4,096, 16,384; 32K doesn't fit. Load
+average 0.5-2 during the runs. `s1251_matrix.sh` failed on macOS bash 3.2 without extra engine args (empty array under `set -u`); fixed.
+
+**Quality gate** (wikitext-2 `wiki.test.raw`, 4 x 2,048 tokens, second half scored): Sharplight **6.5614** (`PplBench --score-from 1024
+--chunk 256`: on this machine the decoder caps a logits-for-every-row step at 256 rows, #1297), llama.cpp **6.5589 ± 0.246**
+(`llama-perplexity -c 2048 -b 2048 -ub 2048 --chunks 4`). They match.
+
+**At the protocol's 2,048 rows per pass**, neither engine gets far. llama.cpp fails from 4K on with `kIOGPUCommandBufferCallbackErrorOutOfMemory`;
+Sharplight runs 4K and refuses 16K at placement ("needs 11.00 GiB").
+
+| test | sharplight-metal | llama-metal | metal SL / llama |
+|---|---:|---:|---:|
+| pp512 | 234 ± 0 | 235 ± 1 | **0.99x** |
+| pp4096 | 195 ± 1 | OOM | |
+| tg512 | 12.0 ± 0.1 | 11.8 ± 0.0 | **1.02x** |
+| tg4096 | 11.4 ± 0.0 | OOM | |
+
+**At 512 rows per pass** (`BATCH=512`, both engines; Metal's automatic choice anyway, §365, and llama.cpp's default `-ub`). The 16K
+Sharplight cells need `SHARPLIGHT_DEVICE_RESERVE_MIB=512`: with the default 1 GiB reserve the 11.00 GiB of weights and state don't
+fit the 12,124 MiB, though llama.cpp runs the point (#1297).
+
+| test | sharplight-metal | llama-metal | metal SL / llama |
+|---|---:|---:|---:|
+| pp512 | 234 ± 0 | 239 ± 0 | **0.98x** |
+| pp4096 | 214 ± 2 | 231 ± 1 | **0.92x** |
+| pp16384 | 206 ± 1 (reserve 512 MiB) | 213 ± 0 | **0.97x** |
+| tg512 | 12.1 ± 0.0 | 11.9 ± 0.0 | **1.01x** |
+| tg4096 | 11.6 ± 0.0 | 11.4 ± 0.1 | **1.02x** |
+| tg16384 | 10.9 ± 0.0 (reserve 512 MiB) | 10.3 ± 0.0 | **1.06x** |
+
+* **IQ kernels are fine on Metal** (unlike CUDA's IQ4_XS, #1277). `SHARPLIGHT_MTL_PROFILE=1` decode, dual gate/up `[5120→17408]x2` per call:
+  IQ4_XS 657 µs (144 GB/s), IQ3_S 562 µs, IQ3_XXS 499 µs (137 GB/s), the Q4_K logits matvec 142 GB/s. A decode step reads 10 GiB in
+  82 ms, so decode is at the bandwidth limit and 1.01-1.06x llama.cpp. IQ2_S / IQ2_XXS reach only 112 / 95 GB/s, a few ms per step here (#1298).
+* **Prefill**: the GPU is at llama.cpp's speed (pp4096 profile: 17.83 s of GPU time = 230 tok/s), but the 4K prompt takes 19.1 s:
+  ~150 ms per 512-row pass goes outside the GPU, hence 0.92x (#1296). At one pass (pp512) the engines are at parity.
+* Raw data: [`bench/results/s1251/Mac-mini/`](../bench/results/s1251/Mac-mini) (`*-b512-reserve512*` is the 16K run with the smaller reserve).
+  Commands:
+```
+bench/s1251_matrix.sh sharplight-metal 27b-ud-iq3xxs Qwen3.8-27B-UD-IQ3_XXS.gguf        # CTXS="512 4096 16384", BATCH 2048 / 512
+LLAMA_DIR=~/src/llama.cpp-b12774/build/bin bench/s1251_matrix.sh llama-metal 27b-ud-iq3xxs Qwen3.8-27B-UD-IQ3_XXS.gguf
+SHARPLIGHT_DEVICE_RESERVE_MIB=512 BATCH=512 CTXS=16384 bench/s1251_matrix.sh sharplight-metal 27b-ud-iq3xxs-b512-reserve512 <gguf>
+```
 
 ## 365. Rows per pass on Metal by measured benefit (#1262, follow-up of #1153): the automatic choice stays at 512 rows on unified memory — Gemma 4 12B QAT Q4_0 server (ctx 8192, 2 slots, q8_0 KV) footprint 1,753-1,760 → 1,109-1,112 MB, resident 8,068 → 7,424 MiB; 2,000-token prompt 3.93 → 3.59 s (Apple M6, Metal) (2026-12-03)
 

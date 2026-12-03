@@ -39,10 +39,10 @@ case $ENG in
     P=${ENG#sharplight-}
     CLI=${SHARPLIGHT_CLI:-$HERE/../samples/Sharplight.Cli/bin/Release/net11.0/sharplight}
     OUT=$OUT_DIR/sharplight-${P}_$NAME.txt; : > "$OUT"
-    echo "# $(git -C "$HERE" rev-parse --short HEAD 2>/dev/null) $CLI --provider $P --batch $BATCH ${EXTRA[*]}" >> "$OUT"
+    echo "# $(git -C "$HERE" rev-parse --short HEAD 2>/dev/null) $CLI --provider $P --batch $BATCH ${EXTRA[*]+"${EXTRA[*]}"}" >> "$OUT"
     for N in $CTXS; do
       conditions | sed "s/^/[N=$N] # /" >> "$OUT"
-      SHARPLIGHT_BENCH_DECODE_RUNS=$REPS "$CLI" "$MP" --provider "$P" --bench "$N" --ctx $((N + 128)) --batch "$BATCH" "${EXTRA[@]}" \
+      SHARPLIGHT_BENCH_DECODE_RUNS=$REPS "$CLI" "$MP" --provider "$P" --bench "$N" --ctx $((N + 128)) --batch "$BATCH" ${EXTRA[@]+"${EXTRA[@]}"} \
         2> "$OUT_DIR/sharplight-${P}_${NAME}_$N.err" | grep -E '^prefill' | sed "s/^/[N=$N] /" >> "$OUT"
     done ;;
   llama-*)
@@ -55,15 +55,15 @@ case $ENG in
     LB=(env LD_LIBRARY_PATH="$L" DYLD_LIBRARY_PATH="$L" "$L/llama-bench" -m "$MP" -ngl 99 -fa 1 -b "$BATCH" -ub "$BATCH" -r "$REPS" -o jsonl)
     for N in $CTXS; do
       conditions | sed "s/^/[N=$N] # /" >> "$LOG"
-      "${LB[@]}" -p "$N" -n 0 "${EXTRA[@]}" >> "$OUT" 2>> "$LOG"
-      "${LB[@]}" -p 0 -n 64 -d "$N" "${EXTRA[@]}" >> "$OUT" 2>> "$LOG"
+      "${LB[@]}" -p "$N" -n 0 ${EXTRA[@]+"${EXTRA[@]}"} >> "$OUT" 2>> "$LOG"
+      "${LB[@]}" -p 0 -n 64 -d "$N" ${EXTRA[@]+"${EXTRA[@]}"} >> "$OUT" 2>> "$LOG"
     done ;;
   vllm)
     OUT=$OUT_DIR/vllm_$NAME.json
     LOG=${OUT%.json}.log; conditions > "$LOG"
     # FlashInfer (vLLM's default attention / FP4 kernels) JIT-builds with the venv's ninja and nvcc: put both on PATH.
     PATH="${VLLM_VENV:?set VLLM_VENV}/bin:${CUDA_HOME:-/usr/local/cuda}/bin:$PATH" VLLM_USE_FLASHINFER_SAMPLER=0 "$VLLM_VENV/bin/python" -I "$HERE/s1251_vllm.py" "$MP" "$NAME" \
-      --ctxs "$(echo $CTXS | tr ' ' ,)" --reps "$REPS" --batch "$BATCH" --gpu-util "${VLLM_GPU_UTIL:-0.9}" --out "$OUT" "${EXTRA[@]}" \
+      --ctxs "$(echo $CTXS | tr ' ' ,)" --reps "$REPS" --batch "$BATCH" --gpu-util "${VLLM_GPU_UTIL:-0.9}" --out "$OUT" ${EXTRA[@]+"${EXTRA[@]}"} \
       >> "$LOG" 2>&1 ;;
   *) echo "unknown engine $ENG"; exit 1 ;;
 esac
