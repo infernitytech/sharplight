@@ -33,33 +33,19 @@ public class RetrievalReferenceTests
         { "linkup-sparseup-embed-v2", "hf", "cpu" }, { "linkup-sparseup-embed-v2", "hf", "vulkan" }, { "linkup-sparseup-embed-v2", "slm", "cpu" },
     };
 
-    /// <summary>The loaded clients (once per model, format and device).</summary>
-    private static readonly Dictionary<(string, string), object> s_clients = [];
-
     private static T Load<T>(string model, string format, string device)
         where T : class, Tasks.ITaskClient
     {
-        lock (s_clients)
+        string? package = format == "slm" ? Path.Combine(Path.GetTempPath(), $"sharplight-retrieval-{model}.slm") : null;
+        return LoadedModels.Get($"retrieval/{model}/{format}/{typeof(T).Name}", Env.Device(device), () =>
         {
-            if (!s_clients.TryGetValue((model + "/" + format, device), out var h))
+            if (package is not null && !File.Exists(package))
             {
-                string path = Env.Hf(model);
-                if (format == "slm")
-                {
-                    string package = Path.Combine(Path.GetTempPath(), $"sharplight-retrieval-{model}.slm");
-                    if (!File.Exists(package))
-                    {
-                        TestHost.Packages.Convert(path, package);
-                    }
-
-                    path = package;
-                }
-
-                s_clients[(model + "/" + format, device)] = h = TestHost.Load<T>(path, Env.Device(device), maxBatchTokens: 2048).Client;
+                TestHost.Packages.Convert(Env.Hf(model), package);
             }
 
-            return (T)h;
-        }
+            return TestHost.Load<T>(package ?? Env.Hf(model), Env.Device(device), maxBatchTokens: 2048);
+        }, package).Client;
     }
 
     [Theory, MemberData(nameof(LateInteraction))]

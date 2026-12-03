@@ -25,3 +25,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
 - Sharplight.Vulkan.Tests in one process grows past 45-77 GB (#202, #430; `-maxThreads 4` hit a 45 GB cap, `-maxThreads 2` was at 65 GB after 10
   minutes): run it in batches of classes (`-list classes`, then `-class A -class B ...`; ten batches stay under 45 GB), each under a cap that
   protects the other agents: `systemd-run --user --scope -p MemoryMax=45G -p MemorySwapMax=0 dotnet <suite>.dll ...`.
+
+## Models shared across test cases (#1285)
+
+Test classes that reuse a loaded model across theory rows must not keep it in an unbounded static dictionary: a suite that runs
+every model on a GPU then holds all of them (device buffers plus host copies) until it runs out of VRAM or is OOM-killed
+(Embeddings.Tests under Vulkan: 49 GB RSS). `tests/Sharplight.Embeddings.Tests/LoadedModels.cs` is the pattern: an LRU of
+2 models per device that disposes the evicted client and model and deletes the `.slm` package it converted. It relies on the
+suite running one test at a time (CollectionPerAssembly). `tools/xunit-run.py` reports the RSS of the whole process tree
+(the test host under `dotnet run` / a scope), not the wrapper's.
