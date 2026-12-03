@@ -2,6 +2,7 @@
 
 Usage:
     python -I make_minicpmo_tts_reference.py <remote code folder> <weights> <out> [--text TEXT] [--max-tokens N] [--seed S]
+    python -I make_minicpmo_tts_reference.py <remote code folder> <weights> <out> --streaming 10 [--text TEXT] [--max-tokens N] [--seed S]
 
 <remote code folder> holds openbmb/MiniCPM-o-4_5's modeling_minicpmo.py, configuration_minicpmo.py, utils.py, modeling_navit_siglip.py, processing_minicpmo.py,
 tokenization_minicpmo_fast.py, config.json and tokenizer.json; it is imported as a package (the files import each other relatively). Run the remote code
@@ -20,6 +21,14 @@ choice after the repetition penalty. Writes, little-endian:
 - logits0.bin (f32 [6562]): the first step's logits (before any processing);
 - speech_tokens.bin (i32 [N]): the generated S3 tokens (without the end token, as generate returns them);
 - tts.json (counts and settings).
+
+With --streaming N (#1158) the text instead goes through utils.TTSStreamingGenerator.generate_with_buffer in chunks of N tokens, as
+MiniCPMO.streaming_generate feeds it (generate_chunk_size 10; the last chunk with text_finished=True, so it ends in text_eos), with the release's
+gen_logits processors / warpers and the same argmax draw; --max-tokens is each chunk's max_new_token. Writes text_tokens.bin, hidden.bin and
+- stream_chunks.bin (i32 [C, 2]): per text chunk its token count and the number of speech tokens generated for it;
+- stream_logits.bin (f32 [C, 6562]): each chunk's first step's logits (after its condition rows, before any processing);
+- stream_tokens.bin (i32 [N]): all generated S3 tokens in order (without the end tokens);
+- stream.json (counts and settings).
 """
 import argparse
 import json
@@ -105,6 +114,7 @@ def main():
     parser.add_argument("--text", default="Hello! This is MiniCPM-o speaking with its own voice.")
     parser.add_argument("--max-tokens", type=int, default=150)
     parser.add_argument("--seed", type=int, default=992)
+    parser.add_argument("--streaming", type=int, default=0)
     args = parser.parse_args()
     torch.manual_seed(0)
     torch.set_grad_enabled(False)
@@ -131,6 +141,10 @@ def main():
     text_tokens = tokenizer.encode(args.text, add_special_tokens=False).ids
     rng = np.random.default_rng(args.seed)
     hidden = (rng.standard_normal((len(text_tokens), config.llm_dim)) * 2.0).astype(np.float32)
+
+    if args.streaming > 0:
+        streaming(args, modeling, utils, tts, config, text_tokens, hidden)
+        return
 
     # MiniCPMO._generate_speech_non_streaming, condition_type hidden_text_merge.
     llm_embeds = tts.emb_text(torch.tensor(text_tokens, dtype=torch.long))
@@ -185,6 +199,75 @@ def main():
         json.dump(info, f, indent=1)
     print(json.dumps(info))
     print("tokens:", speech)
+
+
+def streaming(args, modeling, utils, tts, config, text_tokens, hidden):
+    params = utils.TTSSamplingParams()
+    warpers, processors = modeling.gen_logits(
+        num_code=config.num_audio_tokens, repetition_penalty=params.repetition_penalty, top_p=params.top_p, top_k=params.top_k
+    )
+    generator = utils.TTSStreamingGenerator(
+        model=tts,
+        temperature=params.temperature,
+        eos_token=torch.tensor([config.num_audio_tokens - 1], dtype=torch.long),
+        chunk_size=25,
+        logits_processors=processors,
+        logits_warpers=warpers,
+    )
+    steps = []
+    head = tts.head_code[0]
+    original = head.forward
+    head.forward = lambda x: steps.append(original(x)[0, -1].clone()) or steps[-1].view(1, 1, -1)
+    multinomial = torch.multinomial
+    torch.multinomial = lambda scores, num_samples=1, **_: scores.argmax(dim=-1, keepdim=True)
+    chunks, firsts, tokens = [], [], []
+    try:
+        n = args.streaming
+        for begin in range(0, max(len(text_tokens), 1), n):
+            ids = text_tokens[begin : begin + n]
+            last = begin + n >= len(text_tokens)
+            llm_embeds = tts.emb_text(torch.tensor(ids, dtype=torch.long))
+            hidden_embeds = tts.projector_semantic(torch.from_numpy(hidden[begin : begin + n]))
+            if config.normalize_projected_hidden:
+                hidden_embeds = torch.nn.functional.normalize(hidden_embeds, p=2, dim=-1)
+            condition = (llm_embeds + hidden_embeds).unsqueeze(0)
+            before = len(steps)
+            produced = len(generator.all_generated_tokens)
+            for batch, _ in generator.generate_with_buffer(condition=condition, text_finished=last, max_new_token=args.max_tokens):
+                pass
+            firsts.append(steps[before].numpy())
+            chunks.append([len(ids), len(generator.all_generated_tokens) - produced])
+    finally:
+        torch.multinomial = multinomial
+        head.forward = original
+    tokens = [int(t.reshape(-1)[0]) for t in generator.all_generated_tokens]
+
+    os.makedirs(args.out, exist_ok=True)
+
+    def save(name, array, dtype):
+        np.ascontiguousarray(array, dtype=dtype).tofile(os.path.join(args.out, name + ".bin"))
+
+    save("text_tokens", text_tokens, np.int32)
+    save("hidden", hidden, np.float32)
+    save("stream_chunks", chunks, np.int32)
+    save("stream_logits", np.stack(firsts), np.float32)
+    save("stream_tokens", tokens, np.int32)
+    info = {
+        "text": args.text,
+        "weights": os.path.basename(args.weights),
+        "text_tokens": len(text_tokens),
+        "text_chunk": args.streaming,
+        "chunks": chunks,
+        "speech_tokens": len(tokens),
+        "chunk_max_tokens": args.max_tokens,
+        "seed": args.seed,
+        "attention_type": config.attention_type,
+        "sampling": {k: getattr(params, k) for k in ("temperature", "top_p", "top_k", "repetition_penalty", "win_size")},
+    }
+    with open(os.path.join(args.out, "stream.json"), "w") as f:
+        json.dump(info, f, indent=1)
+    print(json.dumps(info))
+    print("tokens:", tokens)
 
 
 if __name__ == "__main__":
