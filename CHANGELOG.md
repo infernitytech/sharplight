@@ -10,6 +10,11 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Fit plans on unified memory (#1263): `FitPlanner` counts the GPU's stable budget (Metal: the working set less this process's use,
+  `DeviceMemoryInfo.StableAvailable` → `DeviceMemory.StableFreeBytes` / `PlanningFreeBytes`) instead of the host's free pages of the moment,
+  so a model that fits the working set no longer flips between `Fits`, `NeedsOffload` and `DoesNotFit` (16 GB Macs). Needing reclaimed
+  memory is a warning, `FitReport.IsTight` / `DeviceFit.IsTight` (Studio: "(tight)"). `DeviceMemoryInfo.Capacity` counts the stable figure too.
+
 Daily nuget.org alphas are event-driven (#1261, docs/releasing.md "Prerelease feed"): the first green CI push run of `main` once nuget.org
   has no alpha from the last 20 h publishes `0.6.0-alpha.<height>` next to its GitHub Packages build, instead of the 03:17 UTC schedule,
   which GitHub starts many hours late or not at all on this repository (it stays as a fallback). A recheck right before the push keeps

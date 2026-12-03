@@ -35,6 +35,12 @@ public sealed record FitReport
     /// </summary>
     public bool ExpertsFromDisk { get; init; }
 
+    /// <summary>
+    /// A device part fits only within the stable budget, not the memory free at the moment (<see cref="DeviceFit.IsTight"/>): the model
+    /// loads, but the operating system has to reclaim memory, and other applications may page. Shown as a warning beside the verdict.
+    /// </summary>
+    public bool IsTight => Devices.Any(fit => fit.IsTight);
+
     /// <summary>It fits on the device without offloading, possibly after the runtime unloads idle models by itself.</summary>
     public bool FitsOnDevice => Verdict == FitVerdict.Fits || (Verdict == FitVerdict.FitsAfterUnloading && UnloadIsAutomatic);
 
