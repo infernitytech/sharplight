@@ -32560,6 +32560,44 @@ CUDA get the same kernel (their rows: #817).
 - For Whisper on Metal (#939) the front end is negligible: 16-22 ms (host 20-25 ms) per 30 s window against the 7.9 s of the model.
 - Host stays the default on Metal.
 
+### 301.4 CUDA and Vulkan (RTX 4090): parity after `precise` Kahan sums and polynomial twiddles; the graph becomes the default on CUDA (#817) (2026-12-03)
+
+fedora-ws, one RTX 4090 (`SHARPLIGHT_TEST_PROVIDER=cuda`, or Vulkan with `SHARPLIGHT_VK_DEVICES=1`: the "vulkan" rows are the provider under
+test), main `2765ea00` + #817. CUDA passed with the #818 kernel as it was; Vulkan did not:
+
+| `GraphMatchesHost`, max abs error to the host | CUDA | Vulkan #818 kernel | Vulkan + polynomial sin / cos | Vulkan + `precise` only | Vulkan #817 (both) | Bound |
+|---|---|---|---|---|---|---|
+| Whisper 80 mels, 3 s / 47 s | 5.0e-6 / 1.6e-5 | **3.13e-5** / 1.3e-5 | 1.06e-5 / **5.67e-5** | **3.19e-5** / – | 4.7e-6 / 1.97e-5 | 2.66e-5 |
+| Whisper 128 mels, 3 s / 47 s | 1.4e-5 / 1.6e-5 | **3.14e-5** / 1.5e-5 | 1.46e-5 / **5.67e-5** | **3.2e-5** / – | 1.0e-5 / 2.22e-5 | 2.76e-5 |
+| NeMo, 3 s / 47 s | 9.1e-6 / 1.8e-5 | 2.4e-5 / 4.3e-5 | 1.6e-5 / 4.5e-5 | 1.6e-5 / 3.0e-5 | 8.9e-6 / 1.7e-5 | 1e-3 |
+| GigaAM, 3 s / 47 s | 6.6e-5 / 2.8e-4 | 2.7e-4 / 5.1e-4 | 4.1e-4 / 6.0e-4 | 3.1e-4 / 6.3e-4 | 6.9e-5 / 2.5e-4 | 5e-3 |
+
+(CUDA is the #817 kernel; it was 4.1e-6 / 1.3e-5, 9.5e-6 / 1.5e-5, 6.6e-6 / 1.8e-5 and 1.0e-4 / 1.3e-4 before; "–": the theory stops at the
+first failing recording.) Two causes on NVIDIA's Vulkan driver, each enough to miss Whisper's bound: its `sin` / `cos` are the hardware
+approximation (CUDA's `sinf` / `cosf` are precise), and it reassociates the Kahan step (nr − sr) − tr to 0. `GraphLowerer.Signal.cs` now
+evaluates sin / cos of the reduced angle (|φ| ≤ π/4) as Taylor polynomials (truncation < 2e-9) and declares the compensated sums `precise`
+(as the Neumaier cumsum does). Real checkpoints (`GraphFeatures…`, jfk.wav unless named; CUDA / Vulkan): whisper-tiny and whisper-small
+1.85e-6 / 2.1e-6 (bound 2e-5 relative), parakeet-ctc-0.6b 5.1e-5 / 5.0e-5 (1e-3), GigaAM-v4 3.4e-3 / 3.4e-3 and on gigaam-example-ru
+1.4e-4 / 1.4e-4 (5e-3; the CPU graph has 3.7e-3 / 1.2e-4, so the jfk number is the host extractor's distance to the reference).
+parakeet-tdt-0.6b-v3 is not on fedora-ws (skipped). `DeviceExtendedOpsTests.LongRealDft_MatchesCpu` passes on both providers.
+
+`FeatureTime`, GPU rows, five rounds per provider (best of 5 per round; the machine was loaded by other agents' jobs, load average 43-77 on 32
+threads, so host times vary 1.5-2x; CPU rows of these runs are not comparable to §301-301.2 and are left out):
+
+| Front end | Recording | Host ms | CUDA graph ms | CUDA speed-up per round | Vulkan graph ms | Vulkan speed-up per round |
+|---|---|---|---|---|---|---|
+| Whisper | 30 s | 24-56 | 10.5-33.2 | 1.34 / 4.88 / 2.18 / 2.16 / 2.21 | 17.0-23.8 | 1.40 / 1.54 / 1.56 / 1.04 / 3.18 |
+| Whisper | 10 min | 240-548 | 99.9-308.7 | 1.78 / 2.12 / 1.94 / 2.13 / 3.83 | 201.7-348.2 | 0.70 / 1.10 / 0.97 / 1.90 / 1.70 |
+| NeMo | 30 s | 22-56 | 6.2-12.4 | 8.97 / 2.21 / 2.29 / 2.00 / 4.91 | 13.8-22.5 | 1.61 / 2.47 / 1.32 / 1.74 / 1.75 |
+| NeMo | 10 min | 288-562 | 154.1-233.7 | 3.58 / 2.64 / 2.20 / 1.60 / 2.59 | 256.7-477.8 | 0.96 / 1.46 / 1.12 / 1.52 / 1.35 |
+
+- CUDA's graph wins every row of every round (1.3-9.0x) within the host's parity bounds, so `TaskLoadOptions.AudioFeatureExtraction` gets the
+  default `Auto`: the graph when the model's first device is a CUDA GPU, the host otherwise (`Host` / `SHARPLIGHT_AUDIO_FEATURES=host` keep the
+  old behavior). The Whisper / Parakeet / GigaAM recognizer parity classes pass on CUDA with it (144 tests, 24 skipped for missing checkpoints).
+- Vulkan stays on the host: 10 min Whisper loses in 2 of 5 rounds and NeMo 10 min in 1; Metal stays too (§301.3).
+- The GPU graph is still the direct O(L²) `Dft` (2048 × 201 × 400 terms per Whisper pass); an FFT form would widen the margin, mostly on
+  Vulkan / Metal.
+
 ## 302. Metal K-quant decode steps of 3-8 rows (#800): the int-dot matvec stops at 2 rows (Q8_0: 4), the f32 matvec takes 3-8 — Llama-3.1-8B Q4_K_M 3 / 4 / 5 / 8 rows 432 / 438 / 1060 / 1038 → 42.5 / 48.0 / 54.6 / 77.3 ms, 8 concurrent chats 7.3 → 59.4 completion tok/s (llama.cpp server 113-118) (Apple M6, Metal) (2026-12-02)
 
 Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet. Sharplight main `f9296083` + #800.

@@ -46,6 +46,10 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
   `Sharplight.ImageCodecs` only through `Sharplight.Cpu` references the package itself; a graph with `ImageDecode` run without the ONNX
   importer (hand-built, or saved and reloaded in a process that never imported ONNX) calls `OnnxImageDecoding.Register()` or sets
   `ImageDecodeKernel.Decoder` first, else the CPU provider rejects the op.
+- **Speech log-mel features on the GPU under CUDA** (#817): `TaskLoadOptions.AudioFeatureExtraction` has a new default,
+  `AudioFeatureExtraction.Auto`: speech recognizers whose first device is a CUDA GPU compute their log-mel features as a graph on it
+  (`GraphLogMelSpectrogram`, same parity bounds as the host extractor, 1.3-9x faster; benchmarks §301.4); other devices keep the host
+  extractor. Set `AudioFeatureExtraction.Host` (or `SHARPLIGHT_AUDIO_FEATURES=host`) for the old behavior.
 
 ### API (old → new)
 
