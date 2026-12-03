@@ -50,7 +50,7 @@ internal static class CliApplication
         }
         else if (recordings.Count > 0 || videos.Count > 0)
         {
-            AudioChat.Run(loaded, settings.Generation, settings.Runtime.ContextLength, settings.ImagePaths, recordings, videos, Console.Out, Console.Error,
+            AudioChat.Run(loaded, settings.Generation, settings.ImagePaths, recordings, videos, Console.Out, Console.Error,
                 cancellationToken);
         }
         else

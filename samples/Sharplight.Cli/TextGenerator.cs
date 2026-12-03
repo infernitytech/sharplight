@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
-using Sharplight.Llm.Serving.Speculative;
+using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Samples;
 using Sharplight.Templating;
 using Sharplight.Vision;
@@ -70,9 +70,15 @@ internal sealed class TextGenerator
             prompt = model.Tokenizer.Encode(_settings.Prompt);
         }
 
-        var decoder = model.CreateBatchDecoder(1, maxLogitsRows: drafts + 1, draftTokens: drafts);
-        ISpeculator speculator = mtp ? model.CreateMtpSpeculator(1, drafts) : new NgramSpeculator(drafts);
-        using var engine = new InferenceEngine(decoder, model.Tokenizer, new EngineOptions { Speculator = speculator });
+        // One text-only slot (no vision / audio tower loaded) speculating with the model's draft head or n-gram drafts.
+        using var engine = model.CreateEngine(new ChatModelOptions
+        {
+            Slots = 1,
+            MtpDraftTokens = mtp ? drafts : 0,
+            NgramDraftTokens = mtp ? 0 : drafts,
+            RgbImage = false,
+            AudioInput = false,
+        });
         if (!engine.Speculates)
         {
             log.WriteLine("speculative decoding is not available for this model; decoding without it");

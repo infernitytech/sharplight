@@ -4,6 +4,7 @@ using Sharplight.Audio;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
+using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Samples;
 using Sharplight.Video;
 
@@ -61,7 +62,7 @@ internal static class AudioChat
     }
 
     /// <exception cref="SampleException">The model takes no audio (or video) input, or generation failed.</exception>
-    public static void Run(LoadedModel loaded, GenerationSettings settings, int contextLength, IReadOnlyList<string> imagePaths,
+    public static void Run(LoadedModel loaded, GenerationSettings settings, IReadOnlyList<string> imagePaths,
         IReadOnlyList<AudioBuffer> recordings, IReadOnlyList<VideoClip> videos, TextWriter output, TextWriter log, CancellationToken cancellationToken)
     {
         var model = loaded.Model;
@@ -80,10 +81,14 @@ internal static class AudioChat
             throw new SampleException("The model has no vision tower; --image needs --mmproj for GGUF models.");
         }
 
-        using var audio = model.SupportsAudio ? model.CreateAudioPrompts() : null;
-        using var images = imagePaths.Count > 0 || videos.Count > 0 ? new ImagePrompts(model.CreateVisionEncoder(), model.Tokenizer, ownsEncoder: true) : null;
-        using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 1, contextLength: contextLength, mediaInput: true), model.Tokenizer);
-        var service = new ModelService(engine, model.ChatTemplate, new ModelServiceOptions(), images, audio);
+        // One slot with the audio tower, and the vision encoder only when the turn has images or video; the engine carries the chat template.
+        using var engine = model.CreateEngine(new ChatModelOptions
+        {
+            Slots = 1,
+            RgbImage = imagePaths.Count > 0 || videos.Count > 0,
+            AudioInput = true,
+        });
+        var service = new ModelService(engine);
         if (!service.HasChatTemplate)
         {
             throw new SampleException("The model has no chat template.");
