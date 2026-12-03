@@ -39701,3 +39701,54 @@ The issue's ratios against vLLM were measured on the RTX PRO 6000; at these spee
 of the logits 99.4 %, mean KL 4.2e-4: 8-bit activations); E4B W4A16 102.03 → 102.34 (+0.3 %).
 
 All runs on the RTX 5090 (32 GB) at b91517da plus the change; "before" = the same build with `SHARPLIGHT_NATIVE_MMQ_FORMATS=q4_k,q5_k,q6_k,q8_0,iq4_nl,iq4_xs`.
+
+## 400. Lossless block-scaled FP8 for per-channel checkpoints (#1339, #1329 finding): rows with one scale keep their E4M3 codes, the GEMM epilogue applies the scale's mantissa — Qwen3.8-27B-NVFP4 wikitext-2 PPL +0.82 ± 0.16 % → −0.10 ± 0.14 % against the f32-scale path (6.3432 → 6.2849, f32 path 6.2916), pp4096 unchanged (12,570 → 12,522 tok/s; f32 path 10,805), Qwen3-8B-FP8 (128 x 128 blocks) bit-identical (RTX 5090, CUDA) (2026-12-03)
+
+#1329 (§392, fedora-blackwell) found the block-scaled FP8 GEMM (`gemm_fp8_tma.cu` with `F8N_BLOCK_SCALED`, on by default on 12.x) worth
+~2.3 % prefill on unsloth/Qwen3.8-27B-NVFP4 but +0.47 % PPL against vLLM, about 0.31 % of it from `WeightRepack.Fp8B128GroupedUe8m0`:
+each 128-value block was requantized to 2^ceil(log2(amax / 448)), and with a per-channel scale s (`weight_scale` [N, 1]) the factor
+s / 2^e is not a power of two, so every E4M3 code was rounded a second time.
+
+**Change.** At load, `Fp8PowerOfTwoScales.Requantize` keeps a row whose blocks all have the same positive normal f32 scale (structural:
+per-channel and per-tensor checkpoints; `KeepsRow`) with its codes and exact s. The block-scaled MMA already took only the scale's
+exponent field as its UE8M0 value, i.e. 2^floor(log2(s)); the kernel now multiplies each output column by the rest, s with a zero
+exponent (the mantissa, in [1, 2), read from the row's K-block-0 scale), once all K blocks are summed (`f8n_residuals`: before the dual
+form's SiLU · mul and QOUT's E4M3 maxima, in the multi-output members, after the stream-K fix-up, before the bf16 stores). Requantized
+rows (128 x 128 block checkpoints, rows with differing block scales) have power-of-two scales, whose factor is exactly 1. Every other
+reader of the layout (`gemm_fp8_native.cu`, the decode / skinny GEMMs, `gemm_fp8.slang`) multiplies by the f32 scales and so now sees s
+itself. No new switch: `SHARPLIGHT_FP8_BLOCK_SCALED=0` still selects the f32-scale path.
+
+**Quality** (PplBench, all 145 wikitext-2 windows of 2,048 tokens, `--score-from 1024`, `bench/s1329/ppl.sh` with
+`PPL_ARGS="--tokens 1000000"`, compared window by window with `bench/s1329/paired.py` against the f32-scale run). The text file on this
+machine tokenizes to 297,053 tokens instead of the 297,193 of §392's logs, so the windows are not those of §392 / vLLM; the baselines
+were re-run here on the same text:
+
+| run | PPL | ΔNLL vs f32 scales (± se) |
+|---|---:|---:|
+| `SHARPLIGHT_FP8_BLOCK_SCALED=0` (f32 scales) | 6.2916 | — |
+| block-scaled, main a25399164 (requantized weights) | 6.3432 | +0.00818 ± 0.00161 (x1.0082) |
+| block-scaled, #1339 | 6.2849 | −0.00105 ± 0.00137 (x0.9989) |
+
+**Speed** (`sharplight --bench 4096 --ctx 4224 --batch 2048`, prefill tok/s, mean ± sd of 5 runs, two processes each): main 12,576 ± 191 /
+12,564 ± 139, #1339 12,550 ± 162 / 12,494 ± 211 (the epilogue's 8 L2 loads per thread and tile are noise); `SHARPLIGHT_FP8_BLOCK_SCALED=0`
+10,802 ± 193 / 10,807 ± 143 (the block-scaled MMA is worth 16 % on the RTX 5090, 2.3 % on the power-capped RTX PRO 6000). Decode unchanged
+(72 tok/s).
+
+**128 x 128 block checkpoint.** Qwen/Qwen3-8B-FP8 (`weight_block_size` [128, 128]), PplBench `--tokens 100000`: PPL 8.3829 and argmax
+hash 4d22c4c9ad2c3a73 before and after, logs byte-identical. Qwen3.8-27B-FP8 (block 128 too) is not on this machine; its rows take the
+same requantization path.
+
+**Tests.** `Fp8BlockScaledTests.RowsWithOneScaleKeepTheirCodes` (host rule) and `PerChannelWeightsMatchTheCheckpoint` (single, dual,
+q / k / v multi-output and an MLP through the dual form's E4M3 store, 300 and 2,048 rows, weights with per-channel rows and every third
+row with differing block scales, against the CPU on the checkpoint's own values; each form fails with the epilogue factor removed).
+
+### 400.1 Reproduce
+
+```bash
+dotnet build bench/PplBench -c Release && dotnet build samples/Sharplight.Cli -c Release
+M=~/models/hfsnap/Qwen3.8-27B-NVFP4
+for v in new "bs0 SHARPLIGHT_FP8_BLOCK_SCALED=0"; do set -- $v
+  MODEL=$M TEXT=~/data/wikitext2_test.txt PPL_ARGS="--tokens 1000000" LOG=full_$1.log bench/s1329/ppl.sh "$@"; done
+python3 bench/s1329/paired.py full_bs0.log full_new.log      # raw logs: bench/results/s1339/9031898e6dc8/
+SHARPLIGHT_BENCH_DECODE_RUNS=1 samples/Sharplight.Cli/bin/Release/net11.0/sharplight $M --provider cuda --bench 4096 --ctx 4224 --batch 2048
+```
