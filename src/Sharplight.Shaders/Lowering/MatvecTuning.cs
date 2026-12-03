@@ -38,6 +38,12 @@ internal sealed record MatvecTuning
     /// </summary>
     public bool Q4HalfSteps { get; init; }
 
+    /// <summary>
+    /// NVFP4 split-K steps of one 16-value sub-block (<c>MV_FP4_SUB</c>, #1311: one scale decode and one 8-byte code load per 16 weights, the
+    /// codes decoded through half bits; NVFP4, NVFP4_GS and their planar forms), in every split-K matvec of the compile like <see cref="Q4HalfSteps"/>.
+    /// </summary>
+    public bool Fp4SubBlockSteps { get; init; }
+
     /// <summary>Further macros of the single-row matvecs (kernel experiments).</summary>
     public IReadOnlyDictionary<string, string> ExtraMacros { get; init; } = new Dictionary<string, string>();
 
@@ -62,6 +68,11 @@ internal sealed record MatvecTuning
         if (Q4HalfSteps)
         {
             parts.Add("q4_0 half-block steps");
+        }
+
+        if (Fp4SubBlockSteps)
+        {
+            parts.Add("nvfp4 sub-block steps");
         }
 
         if (ExtraMacros.Count > 0)

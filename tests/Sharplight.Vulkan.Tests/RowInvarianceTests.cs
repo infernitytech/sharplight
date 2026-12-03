@@ -22,7 +22,7 @@ public sealed class RowInvarianceTests
 {
     public static IEnumerable<object[]> Cases()
     {
-        foreach (var fmt in new[] { "f32", "f16", "bf16", "q8_0", "q4_k", "q5_k", "q6_k", "f8e4m3_b128", "iq1_s", "iq2_xxs", "iq3_xxs", "iq4_nl", "iq4_xs", "q4_0", "q5_0", "mxfp4" })
+        foreach (var fmt in new[] { "f32", "f16", "bf16", "q8_0", "q4_k", "q5_k", "q6_k", "f8e4m3_b128", "iq1_s", "iq2_xxs", "iq3_xxs", "iq4_nl", "iq4_xs", "q4_0", "q5_0", "mxfp4", "nvfp4", "nvfp4_gs" })
         {
             foreach (var (k, n) in new[] { (1024, 4096), (512, 1024), (2048, 48), (5120, 1101), (16, 64), (64, 4), (128, 256), (256, 64), (768, 128) })
             {
@@ -59,7 +59,7 @@ public sealed class RowInvarianceTests
     /// <summary>Shapes for <see cref="SharedInputMatMul"/>: K and the widths of two or three projections of one x.</summary>
     public static IEnumerable<object[]> SharedInputCases()
     {
-        foreach (var fmt in new[] { "f32", "f16", "bf16", "q4_0", "q4_k", "q8_0", "f8e4m3_b128" })
+        foreach (var fmt in new[] { "f32", "f16", "bf16", "q4_0", "q4_k", "q8_0", "f8e4m3_b128", "nvfp4", "nvfp4_gs" })
         {
             foreach (var (k, widths) in new[] { (5120, "4096,1024,1024"), (2048, "2048,1101"), (1024, "1024,512,256"), (5120, "10240,6144") })
             {

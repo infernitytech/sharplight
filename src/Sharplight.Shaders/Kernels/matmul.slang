@@ -812,16 +812,65 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
 #define MV_Q4_HALF 0
 #endif
 #endif
-#if defined(WFMT) && WFMT == FMT_Q4_0 && MV_Q4_HALF
+// NVFP4 (MV_FP4_SUB; MatvecTuning.Fp4SubBlockSteps, Metal Apple10, #1311): a step is one whole 16-value sub-block, the low nibbles of its
+// 8 code bytes (two aligned 32-bit loads) group 0 and the high ones group 1, so one scale decode and one code load serve 16 weights where
+// the 8-weight groups loaded the same bytes and scale twice (byte by byte). The codes decode through half bits (mv_fp4_word); every weight
+// equals load8's.
+#if defined(WFMT) && (WFMT == FMT_NVFP4 || WFMT == FMT_NVFP4_GS || WFMT == FMT_NVFP4P || WFMT == FMT_NVFP4P_GS) && defined(MV_FP4_SUB) && MV_FP4_SUB
+#define MV_FP4_STEPS 1
+#else
+#define MV_FP4_STEPS 0
+#endif
+#if defined(WFMT) && WFMT == FMT_Q4_0 && MV_Q4_HALF || MV_FP4_STEPS
 #define MV_STEP_GROUPS 2
 #else
 #define MV_STEP_GROUPS 1
 #endif
 
+#if MV_FP4_STEPS
+// The 8 E2M1 codes of word c (code bytes j..j + 3 of a sub-block, j = at): low nibbles -> lo[at..at + 3], high nibbles -> hi[at..at + 3],
+// each times ds = 2^15 * the halved sub-block scale (ue4m3_half). A code's 3 magnitude bits at half bits 9..11 and its sign at bit 15
+// make the half E2M1 value * 2^-14 = fp4_value(code) * 2^-15 (subnormals included); the bytes 0 / 2 and 1 / 3 of c are each one half2
+// without moving bytes. That half is exact in f32, so the product with ds is load8's fp4_value(code) * d (one rounding).
+void mv_fp4_word(uint c, float ds, inout float lo[8], inout float hi[8], int at)
+{
+    float2 le = float2(bit_cast<half2>(((c & 0x00070007u) << 9) | ((c & 0x00080008u) << 12)));
+    float2 lb = float2(bit_cast<half2>(((c & 0x07000700u) << 1) | ((c & 0x08000800u) << 4)));
+    float2 he = float2(bit_cast<half2>(((c & 0x00700070u) << 5) | ((c & 0x00800080u) << 8)));
+    float2 hb = float2(bit_cast<half2>(((c & 0x70007000u) >> 3) | (c & 0x80008000u)));
+    lo[at] = le.x * ds;
+    lo[at + 1] = lb.x * ds;
+    lo[at + 2] = le.y * ds;
+    lo[at + 3] = lb.y * ds;
+    hi[at] = he.x * ds;
+    hi[at + 1] = hb.x * ds;
+    hi[at + 2] = he.y * ds;
+    hi[at + 3] = hb.y * ds;
+}
+#endif
+
 // The weights of step u of a row: groups [MV_STEP_GROUPS][8].
 void load_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[MV_STEP_GROUPS][8])
 {
-#if MV_STEP_GROUPS == 2
+#if MV_FP4_STEPS
+    // Sub-block u: its scale (times the global scale of the _GS formats) and its 8 code bytes (4-byte aligned in every layout).
+#if WFMT == FMT_NVFP4
+    uint8_t* blk = base + rowBytes * row + uint64_t(u >> 2) * 36;
+    float d = ue4m3_half(uint(blk[u & 3]));
+    uint* cw = (uint*)(blk + 4 + 8 * (u & 3));
+#elif WFMT == FMT_NVFP4_GS
+    uint8_t* blk = base + rowBytes * row + uint64_t(u >> 2) * 40;
+    float d = ue4m3_half(uint(blk[4 + (u & 3)])) * asfloat(*(uint*)blk);
+    uint* cw = (uint*)(blk + 8 + 8 * (u & 3));
+#else
+    float d = ue4m3_half(uint(*(uint8_t*)nvfp4p_scale_at(base, rowBytes, row, u))) * nvfp4p_g(base, rowBytes, row);
+    uint* cw = (uint*)(nvfp4p_codes(base, rowBytes, row) + uint64_t(u) * 8);
+#endif
+    uint c0 = cw[0], c1 = cw[1];
+    float ds = d * 32768.0;   // ue4m3_half pairs with the doubled codes (fp4_value): 2 * 2^14
+    mv_fp4_word(c0, ds, w[0], w[1], 0);
+    mv_fp4_word(c1, ds, w[0], w[1], 4);
+#elif MV_STEP_GROUPS == 2
     uint8_t* blk = base + rowBytes * row + uint64_t(u >> 1) * 18;
     float d = h2f(*(uint16_t*)blk);
     uint16_t* q = (uint16_t*)(blk + 2 + (u & 1) * 8);
@@ -843,7 +892,9 @@ void load_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[M
 // Index (in values) of group i of step u along K.
 uint step_x(uint u, int i)
 {
-#if MV_STEP_GROUPS == 2
+#if MV_FP4_STEPS
+    return u * 16 + uint(i) * 8;
+#elif MV_STEP_GROUPS == 2
     return (u >> 1) * 32 + (u & 1) * 8 + uint(i) * 16;
 #else
     return u * 8;
