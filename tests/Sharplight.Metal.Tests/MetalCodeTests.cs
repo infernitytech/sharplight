@@ -805,6 +805,45 @@ public sealed class MetalCodeTests
         Assert.True(library is { Length: > 0 }, error);
     }
 
+    /// <summary>
+    /// On a profile with coherent device memory (macOS 15+, #934) the batched decode attention merges its key ranges in the kernel
+    /// (<c>DEC_FUSED_COMBINE</c>); where the Metal toolchain is installed, that kernel gets a metallib like every other (#1233).
+    /// </summary>
+    [Fact]
+    public async Task FusedDecodeCombineGetsAMetallib()
+    {
+        var profile = Profile(true, coherentDeviceMemory: true);
+
+        var portable = await new MetalProvider().CompilePortableAsync(new PortableCompilationRequest(profile, CachedAttentionWorkload), TestContext.Current.CancellationToken);
+
+        var coherent = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)
+            && MetalToolchain.UsesCoherentDevice(System.Text.Encoding.UTF8.GetString(e.Value.Span))).Select(e => e.Key).ToList();
+        Assert.NotEmpty(coherent);
+        Assert.SkipWhen(MetalToolchain.Default is null, $"No Metal toolchain: {MetalToolchain.MissingReason}");
+        Assert.All(coherent, key => Assert.True(portable.Entries.ContainsKey(MetalLibraries.KeyPrefix + key[SlangCompiler.KernelKeyPrefix.Length..]), key));
+    }
+
+    // Batched decode over a KV cache with Qwen3-0.6B's attention shape (16 query heads on 8 KV heads of 128), the split-K decode kernel's case.
+    private static void CachedAttentionWorkload(IComputeDevice device, CompilationArtifacts artifacts, CancellationToken cancellationToken)
+    {
+        const int D = 128, Hq = 16, Hkv = 8;
+        var tg = new TG("metal-cached-attention");
+        var qi = tg.InF("q", TG.T, Hq, D);
+        var ki = tg.InF("k", TG.T, Hkv, D);
+        var vi = tg.InF("v", TG.T, Hkv, D);
+        var kc = tg.State("kc", DataType.F16, StateKind.KeyCache, Dim.Sym("ctx"), Hkv, D);
+        var vc = tg.State("vc", DataType.F16, StateKind.ValueCache, Dim.Sym("ctx"), Hkv, D);
+        tg.B.CacheWrite(kc, ki);
+        tg.B.CacheWrite(vc, vi);
+        tg.B.Output("o", tg.B.CachedAttention(qi, kc, vc, 1f / MathF.Sqrt(D)));
+        using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = device }],
+            Compile = new CompileOptions { MaxTokens = 16, ContextLength = 4096, CacheFor = artifacts.For },
+            DeviceReserveBytes = 0,
+        });
+    }
+
     // The accesses common.slang's xwg_load_metal / xwg_store_metal / xwg_fence_metal emit (#934).
     private const string CoherentKernel = """
         #include <metal_stdlib>
@@ -1384,7 +1423,7 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>The profile of an Apple GPU as the provider reports it.</summary>
-    private static DeviceProfile Profile(bool simdgroupMatrix, bool tensorOps = false) => new()
+    private static DeviceProfile Profile(bool simdgroupMatrix, bool tensorOps = false, bool coherentDeviceMemory = false) => new()
     {
         Provider = "metal",
         Name = "Apple GPU (profile)",
@@ -1394,7 +1433,8 @@ public sealed class MetalCodeTests
         SubgroupSize = 32,
         MaxSharedMemory = 32768,
         Features = simdgroupMatrix
-            ? [DeviceFeatures.Float16, DeviceFeatures.SubgroupOps, DeviceFeatures.MatrixF16Small, DeviceFeatures.IntDot, .. tensorOps ? new[] { DeviceFeatures.MatrixTensorOps } : []]
+            ? [DeviceFeatures.Float16, DeviceFeatures.SubgroupOps, DeviceFeatures.MatrixF16Small, DeviceFeatures.IntDot, .. tensorOps ? new[] { DeviceFeatures.MatrixTensorOps } : [],
+                .. coherentDeviceMemory ? new[] { DeviceFeatures.CoherentDeviceMemory } : []]
             : [DeviceFeatures.Float16, DeviceFeatures.SubgroupOps],
         ConcurrentWorkgroups = 64,
     };
