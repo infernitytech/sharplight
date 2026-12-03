@@ -37745,8 +37745,58 @@ Same `BenchTests.MatMulPrefill` runs on the RTX 5090 (CUDA), µs, previous path 
 | 512 | 427 → 324 | 410 → 286 | 174 → 162 | 443 → 377 | 420 → 328 | 305 |
 | 2048 | 1,276 → 1,076 | 1,424 → 1,166 | 497 → 428 | 1,358 → 1,246 | 1,495 → 1,289 | 988 |
 
+## 374. bf16 conv input from the gated DeltaNet in-projection under `MatrixPrecision.Reduced` (#1305, follow-up of §370 / §372): the CUDA FP8 GEMM stores `in_proj_qkv`'s output as bf16 at prefill sizes where only the causal conv reads it, and every conv kernel loads it so — 27B-shaped `conv1d_tokens` at 2,048 rows 119.8 → 74.5-74.8 µs, in-projection [5120→10240] 834 → 817 µs; Qwen3.5-0.8B-FP8 2,048-row step 13.54-13.55 → 13.29-13.30 ms GPU, PPL −0.03 % (RTX 4090, CUDA) (2026-12-03)
 
-## 374. NVFP4 expert stacks in the planar 128-row groups (#1267, follow-up of §361): the grouped FP4 GEMM (`F4_MOE` + `F4_WP`), `moe_mmvq` and the decoding MoE kernels read each expert's planar matrix — Qwen3-30B-A3B-NVFP4 64-row decode step 9.86-9.88 → 9.40-9.43 ms, 2,048-row prompt step 35.21-35.28 → 33.42-33.56 ms, the same PPL to every digit (RTX 5090, CUDA) (2026-12-03)
+§372 halved the conv's v output; its input, the q / k / v in-projection (10,240 channels at 27B, 83.9 MB f32 per layer at 2,048 rows), stayed f32.
+
+**Change.** Only under Reduced (x feeds the conv state and the recurrent state). `GemmOutputBf16MinRows` (§370) gets a second reader branch
+(`ConvInputReader`): a weight matmul whose only reader is a `CausalConv1d` reading it as x, the value itself, plans a bf16 plane from the rows
+its GEMM stores bf16 on (Ada's single-matrix gemm_fp8_native.cu tiles, 65 rows; same dense word layout as the z gate, element (t, c) = 16-bit
+word t C + c). `LowerConv` adds `X16_MIN` and marks the plane read (`ConvInputBf16`, which throws when the conv would read another view);
+recurrent.slang loads x only through `x_load`: the walk (also the rollback records it copies), `conv1d_tokens` and `conv1d_state` / `conv_in`,
+in every form. `conv1d_tokens` has a variant per interval of the V16 / X16 thresholds (`ConvTokenForms`, `X16_ALL`), as §372, so no runtime
+branch. Blackwell's in-projection is the merged [qkv | z] tall multi-output `gemm_fp8_tma` launch, which stores no bf16 yet: the plan is not
+made there (#1300 now covers both members). `SHARPLIGHT_CONV_IN_BF16=0` turns it off.
+
+**27B-shaped kernels** (BenchTests `ConvIntoDeltaRule(projected: true)`: fp8 in-projection [5120 → 10240] in front of the 10,240-channel conv
+and the 16 / 48-head rule, Reduced, single sequence; per-launch minima over 20 runs, three alternated runs off / on, all within 0.5 µs):
+
+| T | `conv1d_tokens` off / on (µs) | in-projection off / on (µs) | `delta_chunk_rows` off / on (µs) |
+|---:|---:|---:|---:|
+| 512 | 19.3-19.5 / 18.4 | 235.3-235.5 / 225.3-226.2 | 61.4 / 60.4 |
+| 2,048 | 119.8 / 74.5-74.8 | 834.2-834.6 / 817.2-818.0 | 221.2-222.5 / 222.2-223.0 |
+
+The f32 input costs the conv more here than in the unprojected case (142 µs at 2,048 rows with x a graph input).
+
+**Qwen3.5-0.8B-FP8** (bf16 checkpoint through bench/results/s103/scripts/to_fp8.py with `in_proj_qkv`, `in_proj_z`, `out_proj` added; Reduced,
+2,048-row step = 8 prompts of 256, BatchBench, three alternated runs off / on): step GPU min 13.54-13.55 / 13.29-13.30 ms, qkv GEMM
+`[1024→6144]` 113.7 / 106.3-106.5 µs, `conv1d_tokens` 59.4 / 52.2 µs.
+
+**Quality** (PplBench, wikitext-2, 32 × 2,048 tokens in 2,048-row steps; KL over the first sequence's logits):
+
+| | PPL | KL to bf16 | top-1 to bf16 |
+|---|---:|---:|---:|
+| Qwen3.5-0.8B bf16 | 17.8659 | — | — |
+| FP8 copy, Reduced, f32 conv input | 17.9255 | 1.248e-2 | 92.68 % |
+| FP8 copy, Reduced, bf16 conv input | 17.9206 | 1.296e-2 | 93.22 % |
+
+The two Reduced runs differ by KL 9.6e-3: rounding noise as in §370 / §372.
+
+**Tests** (RTX 4090, CUDA): `ConvInputBf16Tests` (new: single sequences against the CPU at 2 / 4 heads, with and without a second projection of
+the same activations; multi-sequence steps; child runs with the switch on and off: steps before the first 65-row one bit-identical, that one
+changed), `RecurrentFormInvarianceTests.ConvIntoGatedDeltaRuleReduced(projected: true)` (new: single, multi-sequence and rollback forms
+bit-identical with the bf16 conv input). Qwen3.8-27B itself does not fit the RTX 4090 in FP8, and its NVFP4 form runs the Blackwell path.
+
+```bash
+SHARPLIGHT_TEST_PROVIDER=cuda SHARPLIGHT_BENCH=1 SHARPLIGHT_CONV_IN_BF16=0|1 dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll \
+  -method Sharplight.Vulkan.Tests.BenchTests.ConvIntoDeltaRule
+SHARPLIGHT_MATRIX_PRECISION=reduced dotnet bench/BatchBench/bin/Release/net11.0/BatchBench.dll <Qwen3.5-0.8B-FP8> --provider cuda \
+  --slots 64 --ctx 512 --batch 2048 --mixed 0+256x8 --profile 0 --toggle SHARPLIGHT_CONV_IN_BF16=0|1
+SHARPLIGHT_MATRIX_PRECISION=reduced dotnet bench/PplBench/bin/Release/net11.0/PplBench.dll <model> --provider cuda --text ~/data/wikitext2_test.txt \
+  --seq 2048 --chunk 2048 --tokens 65536 --dump <out.f16> --toggle SHARPLIGHT_CONV_IN_BF16=0|1
+```
+
+## 375. NVFP4 expert stacks in the planar 128-row groups (#1267, follow-up of §361): the grouped FP4 GEMM (`F4_MOE` + `F4_WP`), `moe_mmvq` and the decoding MoE kernels read each expert's planar matrix — Qwen3-30B-A3B-NVFP4 64-row decode step 9.86-9.88 → 9.40-9.43 ms, 2,048-row prompt step 35.21-35.28 → 33.42-33.56 ms, the same PPL to every digit (RTX 5090, CUDA) (2026-12-03)
 
 Issue #1267. 9031898e6dc8, RTX 5090 (driver 595.112.07), branch issue-1267 (based on main 734ad7495). The baseline arm is the same build
 with `SHARPLIGHT_FP4_PLANAR=0` (the stored blocks, as on main for expert stacks).
