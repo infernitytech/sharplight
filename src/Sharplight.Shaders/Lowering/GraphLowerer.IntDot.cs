@@ -398,6 +398,12 @@ internal sealed partial class GraphLowerer
             shape[0] = Fp8ActivationRows(rowsMax, shape[1]);
         }
 
+        if (code == ActivationCode.Fp4)
+        {
+            // FP4 rows come in groups of 128 (codes, scale plane, row scales).
+            shape[0] = Fp4ActivationRows(rowsMax);
+        }
+
         if (code == ActivationCode.F16 && DiagnosticSwitches.F16RangeGuard)
         {
             // A row-ranged copy (x is no norm output, so its rows may exceed f16's range): the scale words follow the rows.

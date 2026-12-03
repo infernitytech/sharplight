@@ -35566,3 +35566,82 @@ VLLM_ARGS="--gpu-util 0.6 --linear-backend cutlass --moe-backend cutlass" MODELS
 python3 bench/s1021_summarize.py bench/results/s1107/serve_nvfp4
 ONLY=sl bench/results/s1021/profile.sh q30nvfp4 $M/Qwen3-30B-A3B-NVFP4          # ROWS=16 for the 16-row decode step
 bench/results/s1107/sweep/mixed.sh <tag> 2048 0+256x8                             # prompt steps; decode.sh <tag> <rows> for decode steps
+
+## 347. FP4 prompt GEMM, round 2 (#1125, follow-up of §338): four stages of 128 values of K over a planar FP4 activation layout — isolated GEMMs -3 to -5 %, 2,048-row Qwen3-8B-FP4 prompt step 56.7 → 55.2 ms GPU, prefill 0.76 → 0.79x of vLLM 0.33 CUTLASS at 2,048 tokens; a missing async-proxy fence made deeper rings read stale stages (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
+
+Issue #1125. RTX PRO 6000 Blackwell Max-Q (188 SMs, **300 W cap**), CUDA 13.2, vLLM 0.33 in `~/.venvs/vllm` (`--linear-backend cutlass`), one GPU reserved
+for this session. Raw data: [`bench/results/s1125/`](../bench/results/s1125) (`harness/`, `micro/`, `gap/`, `prof/`). Checkpoint `nvidia/Qwen3-8B-FP4`
+(ModelOpt NVFP4_GS). §338 measured the RTX 5090 (575 W); this GPU hits its power cap in these GEMMs (SM clock 2.2 → 1.33 GHz within a second of
+back-to-back launches, `nvidia-smi` reason 0x4), so its "sustained" numbers measure energy per GEMM as much as issue rate. A 5090 re-measure is #1189.
+
+### 347.1 What changed
+
+* **FP4 activation layout** (`quantize_fp4.cu`, `ActivationCode.Fp4`): groups of 128 rows, each holding its rows' K / 2 code bytes, a scale plane
+  (per 128 values of K a 1 KB block of the 128 rows' 8 E4M3 scales) and the rows' f32 global scales — K-contiguous codes and a compact scale layout
+  like CUTLASS's, instead of 160-byte records per 256 values (16 bytes of padding each) and a 32-byte row tail. 9K/16 + 4 instead of 10K/16 + 32
+  bytes per row; buffers hold whole groups. Every FP4 GEMM form reads it (decode tiles and the grouped MoE form copy two 8-byte scale pieces per
+  256-value step with `cp.async.ca`).
+* **`F4_TMA` stages of 128 values**: per stage a 64-byte-wide box of the tile's activation codes (3-D tensor map over the groups, 64-byte swizzle,
+  `ldmatrix` XORs the 16-byte chunk with bits 1-2 of the row), one bulk copy (`cp.async.bulk`) of the tile's 1 KB scale block, and 96-byte weight boxes
+  from the 32-byte boundary at or before each row's 72 (NVFP4) or 80 (NVFP4_GS) bytes of the step — the existing blocks, no repack. 21 KB per
+  stage at 128 x 128, so four stages fit (two of 40 KB before). TMA row rates here (`micro/tmabw.cu`, 4 stages x 128 rows): 64 / 96 / 128 / 160 bytes
+  6.8-7.0 TB/s, 112 bytes 5.5 (a partial sector per row).
+* **Tiles**: with tensor copies 64 x 128 x 4 stages up to 192 rows, 128 x 128 x 4 above (was 64 x 128 x 3 up to 256 rows, 128 x 128 x 2 above);
+  the `cp.async` tiles are unchanged. Tensor maps take a 64-byte swizzle (`CudaTensorMapSpec.Swizzle`: sixth field `0`, `64` or `128`).
+* **Proxy fence before a stage's release.** With three or four stages the tensor-copy GEMM read a stale K step now and then (1-8 of 8 runs at
+  4,096 rows, relative error 1e-3-2e-2 on whole tiles; §338's kernel with three 30 KB stages at 128 x 64 too, 1 of 8). Releasing after the stage's
+  MMAs, all 32 lanes arriving, or `shared::cluster` copies did not help. The waits and parities were right: a `fence.proxy.async.shared::cta` before
+  the empty-barrier arrive (one lane, after `__syncwarp`) fixed it (0 of 52 runs), as did a copy thread that waited for each stage to land before the next (it
+  serializes the copies). PTX orders generic-proxy accesses before later async-proxy writes to the same shared memory only with that fence; the
+  two-stage ring rarely had two copies in flight to expose it. The fence costs nothing measurable.
+
+### 347.2 Results
+
+Isolated, 2,048 rows, µs (`harness/run.sh`; "best" = min of 5 after an L2 flush, "sustained" = mean of 400 back-to-back launches, power-capped):
+
+| shape | #1106 F4_TMA sustained / best | #1125 F4_TMA sustained / best | vLLM CUTLASS sustained / best | #1125 / CUTLASS (sustained) |
+|---|---:|---:|---:|---:|
+| gate / up dual [4096 → 12288] x 2 + SiLU·mul | 563 / 502 | 548 / 475 | 409 / 381 | 1.34 |
+| down [12288 → 4096] | 235 / 229 | 224 / 211 | 212 / 220 | 1.06 |
+| q / k / v [4096 → 6144] | 138 / 135 | 133 / 127 | 114 / 119 | 1.17 |
+| o [4096 → 4096] | 87 / 84 | 84 / 78 | 76 / 80 | 1.10 |
+
+Smaller batches, dual [4096 → 12288] x 2, sustained µs: 256 rows 88 → 76 (now a 128-row tile), 512 rows 140 → 136, 1,024 rows 265 → 253; the decode tiles read
+the smaller layout faster: 16 rows 23.6 → 19.4, 64 rows 40.7 → 37.6, 256 rows (`cp.async`) 106.5 → 105.5. 96 / 128 / 192 rows (64 x 128 tile): 49-72 µs either way.
+
+2,048-row prompt step (BatchBench `--mixed 0+256x8 --profile 0`, `prof/`): 56.7 → 55.2 ms GPU. FP4 GEMMs per step 41.0 → 39.1 ms (gate / up 21.4 → 20.0,
+down 10.1 → 9.9, q / k / v 6.1 → 5.9, o 3.4 → 3.3); the quantization of the 12,288-wide rows 50.9 → 54.9 µs (min; its byte-wise scale-plane stores).
+
+Prefill and decode (`bench/s42_gap.sh`, tok/s, median of 5; `gap/`, `gap/main/`):
+
+| | pp512 | pp2048 | pp8192 | tg (depth 512 / 8,192) |
+|---|---:|---:|---:|---:|
+| Sharplight main | 31,508 | 32,689 | 24,342 | 215 / 195 |
+| Sharplight #1125 | 32,434 | 34,039 | 25,132 | 217 / 196 |
+| vLLM 0.33 CUTLASS | 30,448 | 42,976 | 33,670 | 128 / 124 |
+| ratio #1125 / vLLM (main / vLLM) | 1.07 (1.03) | **0.79** (0.76) | **0.75** (0.72) | 1.70 / 1.58 |
+
+Correctness: `Fp4GemmTests` on CUDA, 33 cases with tensor copies and 33 with `SHARPLIGHT_NATIVE_FP4_TMA=0` (the `cp.async` form on the new layout),
+all equal to the CPU oracle; the harness at 300 / 1,000 / 2,048 / 2,100 / 4,096 rows exact to f32 rounding in the single, dual and NVFP4 forms.
+
+### 347.3 Where the rest goes
+
+Ablations of the dual shape (sustained µs): compute only (fragment loads + MMAs, stale stages) 438, copies + fragment loads only (no MMA) 492, both
+544; CUTLASS's whole kernel 409. So even perfect overlap would leave us slower than CUTLASS here. Tried and not kept: 256 x 128 tiles (3 stages fit,
+but 128 accumulators per thread spill: 1022 µs), 64 x 64 warp tiles (605), 32 x 64 (554), and B loads split across half-warps so the 96-byte rows'
+2-way bank conflicts go away (no change). What still differs from CUTLASS: our weight steps cost 96 bytes per row per 128 values against its 72
+(K-contiguous codes plus a separate scale layout), and our B fragments take three 32-bit shared loads each where it uses `ldmatrix`, because the
+40-byte NVFP4_GS blocks put the codes 8 bytes off a 16-byte boundary. Both need the weights repacked at load (#1188).
+
+### 347.4 Reproduce
+
+```bash
+export CUDA_VISIBLE_DEVICES=0 M=~/models/hfsnap/Qwen3-8B-FP4
+SL_ARGS="--provider cuda" bench/s42_gap.sh bench/results/s1125/gap q8nvfp4 sharplight $M
+CUDA_HOME=~/.local/cuda-13.2 PATH=~/.local/cuda-13.2/bin:$PATH NVCC_PREPEND_FLAGS="-ccbin g++-15" VLLM_VENV=~/.venvs/vllm VLLM_USE_DEEP_GEMM=0 \
+  VLLM_USE_FLASHINFER_SAMPLER=0 VLLM_ARGS="--gpu-util 0.6 --linear-backend cutlass --moe-backend cutlass" bench/s42_gap.sh bench/results/s1125/gap q8nvfp4 vllm $M
+bench/BatchBench/bin/Release/net11.0/BatchBench $M --provider cuda --slots 64 --ctx 512 --batch 2048 --modes greedy --reps 10 --text \
+  --mixed 0+256x8 --profile 0 --profile-top 20
+NVFLAGS="-ccbin g++-15" bench/results/s1125/harness/run.sh   # after replacing <tree>; vLLM: $VLLM_VENV/bin/python -I bench/results/s1106/micro/vllm_fp4.py 2048
+```
+(vLLM's FlashInfer attention JIT-compiles on fedora-blackwell: it needs `CUDA_HOME` and an nvcc that accepts the host compiler, hence `-ccbin g++-15`.)
