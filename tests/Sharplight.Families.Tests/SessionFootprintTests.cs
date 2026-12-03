@@ -37,15 +37,15 @@ public class SessionFootprintTests
         var plain = LlmModel.EstimateSessionFootprint(decode, Context, Batch, windowKv: false);
         Assert.True(estimate.StateBytes < plain.StateBytes, $"window rings {estimate.StateBytes} against full caches {plain.StateBytes}");
 
-        // One logits row: the bound at a batch's rows has four times the batch's f32 logits on top.
+        // One logits row: the bound at a batch's rows has the other rows' f32 logits on top (their output buffer; #1153).
         var batchRows = PlacementPlanner.Estimate(decode, new CompileOptions
         {
             MaxTokens = Batch,
             ContextLength = Context,
             SymbolBounds = new Dictionary<string, long> { ["R"] = Batch },
         });
-        long logits = Batch * vocab * sizeof(float);
-        Assert.True(estimate.ActivationBytes <= batchRows.ActivationBytes - (3 * logits),
+        long logits = (Batch - 1) * vocab * sizeof(float);
+        Assert.True(estimate.ActivationBytes <= batchRows.ActivationBytes - logits,
             $"activations {estimate.ActivationBytes} against {batchRows.ActivationBytes} at {Batch} logits rows");
 
         using var session = model.CreateSession();

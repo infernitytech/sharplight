@@ -179,6 +179,7 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_CONV_NO_MATRIX=1</c>: run convolutions on the SIMT conv_gemm instead of the cooperative-matrix conv_cm.</item>
 /// <item><c>SHARPLIGHT_MTL_SLANG_KEEP_LOCALS=0</c>: compile Metal kernels without Slang's standard debug information, which lets Slang fold
 /// groupshared loads past barriers (#827, <see cref="MetalKeepsLocals"/>).</item>
+/// <item><c>SHARPLIGHT_DFT_DIRECT=1</c>: lower every <c>Dft</c> to the direct O(L²) kernel instead of the mixed-radix FFT (#1022).</item>
 /// </list>
 /// </summary>
 internal static class DiagnosticSwitches
@@ -390,6 +391,9 @@ internal static class DiagnosticSwitches
 
     /// <summary>Disables reading row gathers (e.g. selected experts' biases) in place inside their fused consumer group.</summary>
     public static bool NoGatherFold { get; } = IsSet("SHARPLIGHT_NO_GATHER_FOLD");
+
+    /// <summary>Lowers every Dft to the direct O(L²) sum instead of the workgroup FFT (#1022).</summary>
+    public static bool DirectDft { get; } = IsSet("SHARPLIGHT_DFT_DIRECT");
 
     /// <summary>Disables level scheduling of units.</summary>
     public static bool NoSchedule { get; } = IsSet("SHARPLIGHT_NO_SCHEDULE");

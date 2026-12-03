@@ -403,4 +403,25 @@ public class OpenAiApiTests
         using var r2 = await a.PostAsync("/v1/chat/completions", Hi + "}");
         Assert.Equal(HttpStatusCode.NotFound, r2.StatusCode);
     }
+
+    /// <summary>ApiHost's template plus Qwen3's <c>'&lt;/think&gt;' in message.content</c> test on assistant turns, which fails on a None content.</summary>
+    internal const string ThinkSearchTemplate =
+        "{% for m in messages %}<|im_start|>{{ m.role }}\n{% if m.role == 'assistant' and '</think>' in m.content %}THINK{% endif %}{{ m.content }}" +
+        "{% if m.tool_calls %}{% for c in m.tool_calls %}[call {{ c.function.name }}]{% endfor %}{% endif %}<|im_end|>\n{% endfor %}" +
+        "{% if add_generation_prompt %}<|im_start|>assistant\n\u0001{% endif %}";
+
+    [Theory]
+    [InlineData("\"content\":null,")]
+    [InlineData("")]
+    public async Task ChatCompletion_CallOnlyAssistantTurn_RendersWithEmptyContent(string content)
+    {
+        await using var h = await ApiHost.Create(template: ThinkSearchTemplate);
+        h.Decoder.Script("ok");
+        var (st, b) = await h.PostJson("/v1/chat/completions", "{\"model\":\"m\",\"max_tokens\":5,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}," +
+            "{\"role\":\"assistant\"," + content + "\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"f\",\"arguments\":\"{}\"}}]}," +
+            "{\"role\":\"tool\",\"tool_call_id\":\"call_1\",\"content\":\"done\"}]}");
+        Assert.True(st == HttpStatusCode.OK, b.ToString());
+        var ctx = System.Text.Encoding.UTF8.GetString([.. h.Decoder.Context(0).Concat(h.Decoder.Context(1)).Where(t => t < 128).Select(t => (byte)t)]);
+        Assert.Contains("<|im_start|>assistant\n[call f]<|im_end|>\n<|im_start|>tool\ndone<|im_end|>", ctx);
+    }
 }

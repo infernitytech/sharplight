@@ -70,6 +70,19 @@ public sealed class DeviceExtendedOpsTests
         => new TestModel().Opset(20).Input("x", "N", 1500, 1).Output("y", "N", 751, 2).InitI64("len", [], 1500).InitI64("axis", [], 1)
             .Node("DFT", ["x", "len", "axis"], ["y"], TestModel.Attr("onesided", 1));
 
+    /// <summary>
+    /// A DFT of <paramref name="length"/> points over <paramref name="inLength"/> input terms (zero-padded when shorter) with
+    /// <paramref name="components"/> input components, too long for the importer's dense basis: the device's workgroup FFT (#1022).
+    /// </summary>
+    private static TestModel FftDft(int length, int inLength, int components, bool inverse, bool oneSided)
+    {
+        int outBins = inverse && oneSided ? length : oneSided ? (length / 2) + 1 : length;
+        int outComponents = inverse && oneSided ? 1 : 2;
+        return new TestModel().Opset(20).Input("x", "N", inLength, components).Output("y", "N", outBins, outComponents)
+            .InitI64("len", [], length).InitI64("axis", [], 1)
+            .Node("DFT", ["x", "len", "axis"], ["y"], TestModel.Attr("onesided", oneSided ? 1 : 0), TestModel.Attr("inverse", inverse ? 1 : 0));
+    }
+
     [Fact]
     public void GatedDeltaRuleWithGroupedHeads_MatchesCpu()
     {
@@ -136,6 +149,19 @@ public sealed class DeviceExtendedOpsTests
 
     [Fact]
     public void LongRealDft_MatchesCpu() => Compare(LongDft(), [Rnd(Batch * 1500, 1)], 2e-4);
+
+    /// <summary>
+    /// The workgroup FFT (#1022) on every radix (840 = 4·2·3·5·7, 960 = 4³·3·5, 1024 = 4⁵), forward and inverse, complex input zero-padded
+    /// to the length, a one-sided forward spectrum and the real output of an inverse one-sided transform (the vocoders' iSTFT).
+    /// </summary>
+    [Theory]
+    [InlineData(840, 840, 2, false, false)]
+    [InlineData(840, 840, 2, true, false)]
+    [InlineData(960, 600, 2, false, false)]
+    [InlineData(1024, 1024, 1, false, true)]
+    [InlineData(1024, 513, 2, true, true)]
+    public void FftDft_MatchesCpu(int length, int inLength, int components, bool inverse, bool oneSided)
+        => Compare(FftDft(length, inLength, components, inverse, oneSided), [Rnd(Batch * inLength * components, 1)], 1e-5);
 
     private static void Compare(TestModel model, List<float[]> inputs, double tolerance)
     {
