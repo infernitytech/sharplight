@@ -31003,7 +31003,8 @@ Gemma 4 31B Q4_K_M (round 1 all forms, round 2 the first two; `bench/results/s59
   exactly the matvec agrees with the CPU to 1.3e-7 - 6.5e-7 relative RMS (the f16 GEMMs: 2.5e-4 - 3.6e-4), so all of its error on random ones (0.29-0.50 % per
   product, 0.54-0.59 % per gated pair, the same on both providers; 0.03-0.05 % on the f16 GEMMs) is the rounding of the activations. The
   tests now use such exact activations at these rows under the unchanged bounds, and bound the relative RMS error of random ones.
-- Not measured here: the RTX PRO 6000 (188 SMs, §276.1) and Ada, where the matvec keeps 5-8 rows (#446) and nothing changes (#601).
+- Not measured here: the RTX PRO 6000 (188 SMs, §276.1) and Ada, where the matvec kept 5-8 rows (#446); since #601 (§276.2) it gives them to
+  gemm_kq_native there too.
 
 ### 276.1 The RTX PRO 6000 (188 SMs): gemm_kq_native keeps 5-8 rows, no SM-count gate (#600)
 
@@ -31039,6 +31040,43 @@ absolute ms:
   one multi-output launch (`[4096→4096+1024+1024]` 18.2 µs, `[4096→4096+1024]` 13.9 µs): GPU time per step 6.93 ms at 8 rows against 6.33 ms at
   9 (profiled launches do not overlap; the wall-time gap is 0.2 ms). Most likely the k / v grids (16 tiles of 64 weight rows) leave the 188 SMs idle, not the 16-row
   token tile. Follow-up: the multi-output q / k / v form at 5-8 rows (#917).
+
+### 276.2 Ada (RTX 4090): gemm_kq_native beats the int-dot matvec at 5-8 rows too, so Ada's matvec stops at 4 rows where it applies (#601)
+
+On Ada (`native_gemm_int8_preferred`) the int-dot matvec kept K-quant decode rows 5-8 (#446, §218.4: it beats the skinny GEMM there by
+2-29 %), so `NativeKQuantSkinnyRange` was empty and #599 changed nothing. fedora-ws, one RTX 4090 (24 GB, 128 SMs, 450 W, driver
+610.57.04; the other 4090 ran other agents' jobs), main at 6f0fa378, `bench/results/s601/rows.sh <model> <out> 3 [sizes] [extra]` (after
+`s599/rows.sh`: `PipelineBench --slots 16 --groups 1`, median ms per step of 50, the arms interleaved per round), ranges of the three
+rounds' medians (`bench/results/s601/table.py <out>`). Arms: the matvec at 5-8 (the default before this change), `SHARPLIGHT_CUDA_KQ_SKINNY=1`
+(the matvec stops at 4, `gemm_kq_native` takes 5-8 since #599) and, for reference, the skinny GEMM (`KQ_SKINNY=1` plus
+`SHARPLIGHT_NATIVE_KQ_MIN_ROWS=9`).
+
+Qwen3-8B Q4_K_M (`bench/results/s601/q8b-q4km.txt`):
+
+| rows | 4 | 5 | 6 | 7 | 8 | 9 |
+|---|---:|---:|---:|---:|---:|---:|
+| int-dot matvec at 5-8 (before) | 6.42-6.47 | 7.90-7.94 | 8.10-8.13 | 8.30-8.34 | 8.48-8.53 | 7.03-7.04 |
+| gemm_kq_native at 5-8 (`KQ_SKINNY=1`, new default) | 6.44-6.46 | **6.99-7.15** | **7.02-7.23** | **7.09-7.29** | **7.16-7.36** | 7.06-7.14 |
+| skinny GEMM (`KQ_SKINNY=1 NATIVE_KQ_MIN_ROWS=9`) | 6.43-6.65 | 8.94-9.21 | 9.01-9.20 | 9.12-9.25 | 9.23-9.43 | 7.03-7.18 |
+
+Gemma 4 31B Q4_K_M (`--ctx 512` to fit 24 GB with 16 slots; `bench/results/s601/gemma31b-q4km.txt`):
+
+| rows | 4 | 5 | 6 | 7 | 8 | 9 |
+|---|---:|---:|---:|---:|---:|---:|
+| int-dot matvec at 5-8 (before) | 23.52-23.84 | 27.75-28.00 | 28.72-28.92 | 29.66-29.87 | 30.53-30.72 | 27.88-28.18 |
+| gemm_kq_native at 5-8 (new default) | 23.51-23.62 | **26.45-26.72** | **26.61-26.88** | **27.10-27.37** | **27.52-27.78** | 27.78-28.05 |
+| skinny GEMM | 23.43-23.84 | 37.98-38.22 | 38.40-38.75 | 39.08-39.24 | 39.55-40.11 | 27.77-28.05 |
+
+- The hand-written GEMM wins at every row count of 5-8 on both models: Qwen3-8B -11 / -12 / -14 / -15 % at 5 / 6 / 7 / 8 rows against the
+  matvec (8 rows 8.51 → 7.26 ms), Gemma 4 31B -5 / -7 / -8 / -10 % (8 rows 30.6 → 27.7 ms). 5-8-row steps now cost what a 9-row step costs
+  (8B) or less (31B: 1-5 % below 9 rows) instead of 12-21 % more; rows 4 and 9 are unchanged (same kernels).
+- So `KQuantSkinnyFromFiveRows` no longer excludes Ada: there the matvec stops at 4 rows wherever `NativeKQuantSkinnyRange` gives 5-8 rows to
+  `gemm_kq_native` (`NativeKQuantTakesFiveRows`), and keeps 8 rows where it does not (shapes it cannot take, `SHARPLIGHT_NATIVE_KQ_MIN_ROWS` above
+  5), since the skinny GEMM still loses to the matvec on Ada (the third arm, as in §218.4). 4 rows stay on the matvec (6.44 ms on the 8B
+  against 7.07 ms for the native GEMM's 5-row step). Row-invariant rows stay on the matvec as before.
+- After the change the default reproduces the `KQ_SKINNY=1` arm (`q8b-q4km-after.txt`, Qwen3-8B 5 / 8 rows 7.03 / 7.16 ms; `KQ_SKINNY=0` 8.04 / 8.52).
+  `SHARPLIGHT_CUDA_KQ_SKINNY=0` still forces the matvec to 8 rows.
+TESTS_PLACEHOLDER
 
 ## 277. MTP verification on the 27B with the transposed matvec sums (#508): k = 3 +6.9 % (FP8 86.9 → 92.9 tok/s) and +6.6 % (Q8_0 f32 93.1 → 99.3), k = 1 +3 %, k = 0 +1.3 to +1.7 %, outputs identical; the 27B FP8's 4-row step is still 11 % behind the skinny GEMM, unlike §238's 8B (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-01)
 

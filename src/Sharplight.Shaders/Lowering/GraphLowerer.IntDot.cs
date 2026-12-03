@@ -18,7 +18,7 @@ internal sealed partial class GraphLowerer
     /// at 2-4 rows it loses 3-12 %, on the RTX 4090 CUDA 0.7-1.1 % at 3-4 rows; benchmarks sections 129, 129.7). That changes the rounding of batched 5-8-row steps (serving), not
     /// that of speculative verification rows: those keep the single-row arithmetic (<see cref="InvariantRows"/>), so greedy MTP
     /// output still equals plain decoding; where single rows take this matvec (<see cref="IntDotMinRows"/>), the row-invariant rows
-    /// above 4 stay on it too (#440). K-quants on CUDA C++ compiles (not Ada) likewise keep 1-4 rows (and the row-invariant ones) where the
+    /// above 4 stay on it too (#440). K-quants on CUDA C++ compiles (on Ada only where the hand-written K-quant GEMM takes 5-8 rows) likewise keep 1-4 rows (and the row-invariant ones) where the
     /// skinny GEMM takes 5-8 rows (<see cref="KQuantSkinnyFromFiveRows"/>). Metal compiles cap it by format (<see cref="MetalIntDotMaxRows"/>).
     /// </summary>
     private long IntDotMaxRows(DataType type, long k, long n)
@@ -84,18 +84,29 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// True when the int-dot matvec of K-quant weights (Q4_K / Q5_K / Q6_K) of depth <paramref name="k"/> and <paramref name="n"/> outputs
-    /// stops at <see cref="CudaKQuantIntDotMaxRows"/> rows and leaves 5-8 rows to the skinny GEMM (<c>gemm_sk</c> on the shared f16 copy of x):
-    /// CUDA C++ (NVRTC) compiles except on Ada, when the skinny GEMM serves 8 rows at this width (<see cref="SkinnyRowsFor"/>: from 1024
-    /// outputs). On Blackwell the two tie since the matvec takes <c>__dp4a</c> (#217, benchmarks §218.3). On Ada
-    /// (<see cref="DeviceFeatures.NativeGemmInt8Preferred"/>: f16 tensor-core products with f32 accumulation at half rate) the matvec wins
-    /// decode steps of 5-8 rows by 2-29 % (RTX 4090 at 8 rows: Gemma 4 31B Q4_K_M 41.6 → 32.7 ms, §218.4). Vulkan keeps the matvec up to
-    /// 8 rows: its SPIR-V compile is faster there (Gemma at 8 rows 34 ms on the RTX 4090). Row-invariant (verification) rows above 4 stay on the matvec's single-row layout.
+    /// stops at <see cref="CudaKQuantIntDotMaxRows"/> rows and leaves 5-8 rows to the skinny GEMM's range (<c>gemm_sk</c> on the shared f16
+    /// copy of x, or in its place the hand-written K-quant GEMM, <see cref="NativeKQuantSkinnyRange"/>, #599): CUDA C++ (NVRTC) compiles
+    /// when the skinny GEMM serves 8 rows at this width (<see cref="SkinnyRowsFor"/>: from 1024 outputs). On Blackwell the matvec and the skinny
+    /// GEMM tie since the matvec takes <c>__dp4a</c> (#217, benchmarks §218.3). On Ada (<see cref="DeviceFeatures.NativeGemmInt8Preferred"/>:
+    /// f16 tensor-core products with f32 accumulation at half rate) the matvec beats the skinny GEMM at 5-8 rows by 2-29 % (RTX 4090 at 8 rows:
+    /// Gemma 4 31B Q4_K_M 41.6 → 32.7 ms, §218.4), but loses to the hand-written K-quant GEMM (Qwen3-8B Q4_K_M at 8 rows 8.5 → 7.2 ms, #601,
+    /// §276.2), so there the matvec stops at 4 rows only where that GEMM takes 5-8 rows (<see cref="NativeKQuantTakesFiveRows"/>).
+    /// Vulkan keeps the matvec up to 8 rows: its SPIR-V compile is faster there (Gemma at 8 rows 34 ms on the RTX 4090). Row-invariant
+    /// (verification) rows above 4 stay on the matvec's single-row layout.
     /// </summary>
     private bool KQuantSkinnyFromFiveRows(DataType type, long k, long n)
         => (type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K) && _compiler.CompilesCuda(_opt.Target)
-           && (DiagnosticSwitches.CudaKQuantSkinny ?? !_opt.Has(DeviceFeatures.NativeGemmInt8Preferred))
+           && (DiagnosticSwitches.CudaKQuantSkinny ?? (!_opt.Has(DeviceFeatures.NativeGemmInt8Preferred) || NativeKQuantTakesFiveRows(type, k, n)))
            && DiagnosticSwitches.SkinnyGemm && CoopUsable(type, k)
            && (DiagnosticSwitches.SkinnyGemmMaxRows ?? SkinnyRowsFor(n, type)) >= MatvecMaxRows;
+
+    /// <summary>
+    /// True when the hand-written K-quant GEMM takes the skinny GEMM's rows above the int-dot matvec's <see cref="CudaKQuantIntDotMaxRows"/>
+    /// (and the row-invariant rows) for [<paramref name="n"/>, <paramref name="k"/>] weights of <paramref name="type"/>
+    /// (<see cref="NativeKQuantSkinnyRange"/>; not with <c>SHARPLIGHT_NATIVE_KQ_MIN_ROWS</c> above 5).
+    /// </summary>
+    private bool NativeKQuantTakesFiveRows(DataType type, long k, long n)
+        => NativeKQuantSkinnyRange(type, n, k, Math.Max(CudaKQuantIntDotMaxRows, InvariantRows) + 1) is not null;
 
     /// <summary>
     /// First row count the skinny GEMM serves for a matmul whose small batches take the int-dot matvec: right above the int-dot
