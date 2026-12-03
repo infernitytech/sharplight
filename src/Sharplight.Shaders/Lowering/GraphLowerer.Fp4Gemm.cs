@@ -258,7 +258,8 @@ internal sealed partial class GraphLowerer
     /// The dense dual form up to 16 rows takes 32-row weight tiles of two warps (16 outputs per block, three blocks per SM): RTX PRO 6000
     /// Max-Q, dual [4096 → 12288] x 2 at 16 rows 48.1 → 42.2 µs (the 64-row tiles of four warps run two blocks per SM since #1106's
     /// 144-byte activation rows and lost 2 µs against one per SM; benchmarks.md section 360). The expert-grouped form
-    /// (<paramref name="moe"/>) keeps the 64-row tiles.
+    /// (<paramref name="moe"/>) keeps the 64-row tiles. The dense forms' 17-64 row tiles without tensor copies come from
+    /// <see cref="NativeFp4DecodeTile"/> (stages by the grid's waves on the device); the entries here serve the grouped form.
     /// </summary>
     private static (int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) NativeFp4Tile(long rows, bool dual, bool tma = false, bool moe = false) => rows switch
     {
@@ -298,7 +299,9 @@ internal sealed partial class GraphLowerer
             }
 
             bool tma = NativeFp4TensorCopies(low);
-            var tile = NativeFp4Tile(low, dual, tma);
+            var tile = !tma && low > 16 && low <= 64
+                ? NativeFp4DecodeTile(Math.Min(high, maxRows), n, dual, IsPlanarFp4(type))
+                : NativeFp4Tile(low, dual, tma);
             int outputs = dual ? tile.Bn / 2 : tile.Bn;
             var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", yStride), ("F4_BM", tile.Bm), ("F4_BN", tile.Bn), ("F4_WM", tile.Wm), ("F4_WN", tile.Wn),
                 ("F4_STAGES", tile.Stages), ("F4_MINB", tile.MinBlocks), ("F4_GS", HasFp4RowScale(type) ? 1 : 0), ("DUAL", dual ? 1 : 0),
@@ -328,6 +331,51 @@ internal sealed partial class GraphLowerer
 
         return [.. variants];
     }
+
+    /// <summary>
+    /// The <c>cp.async</c> tile of the dense FP4 GEMM for decode batches of 17 to 64 rows (#1237, benchmarks.md section 369), up to
+    /// <paramref name="rows"/> rows over <paramref name="n"/> weight rows (the dual form: of each matrix): 32 token rows over 64 weight rows of
+    /// 2 x 4 warps (the dual form's gate / up pairs, and the single and q / k / v forms from 33 rows), 16 token rows over 32 weight rows of
+    /// four warps (the single forms up to 32 rows). These kernels are bound by bytes in flight, and the grid's waves decide the stage count:
+    /// a tile runs best with the deepest ring (at most four stages) that still lets the fewest waves of blocks cover the grid, given the
+    /// SMs (<see cref="LoweringOptions.ComputeUnits"/>; unknown: 170) and how many blocks of that ring fit on one (shared memory, threads,
+    /// 80 registers per thread). One more stage that costs a block per SM and adds a wave loses more than the deeper ring gains: RTX 5090,
+    /// isolated, NVFP4_GS: dual [4096 → 12288] x 2 (384 blocks up to 32 rows) 2 stages, three blocks per SM, 37.0 µs; 3 stages (two per SM,
+    /// two waves) 37.7-38.6, 4 stages (one per SM) 40.0-41.2. q / k / v [4096 → 6144] from 33 rows (192 blocks of 32 x 64): 4 stages one
+    /// per SM 14.7-15.2 µs, 3 stages 11.2-11.5. The tile then also gets the blocks per SM as its minimum (<c>F4_MINB</c>).
+    /// </summary>
+    private (int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) NativeFp4DecodeTile(long rows, long n, bool dual, bool planar)
+    {
+        (int bm, int bn, int wm, int wn) = dual || rows > 32 ? (32, 64, 2, 4) : (16, 32, 1, 4);
+        long blocks = (long)Grid.Div(rows, bm) * Grid.Div(n, dual ? bn / 2 : bn);
+        long sms = _opt.ComputeUnits > 0 ? _opt.ComputeUnits : 170;
+        int threads = wm * wn * 32;
+        // Shared memory per SM: the per-block limit plus the 1 KB NVIDIA reserves per block (sm_89 / sm_120: 99 + 1 of 100 KB).
+        long perSm = _opt.MaxSharedMemory + NativeFp4ReservedShared;
+        int best = 0;
+        long bestWaves = long.MaxValue;
+        int bestBlocks = 1;
+        for (int stages = 2; stages <= 4; stages++)
+        {
+            int shared = NativeFp4Shared((bm, bn, wm, wn, stages, 1), false, planar);
+            if (shared > _opt.MaxSharedMemory)
+            {
+                break;
+            }
+
+            long perSmBlocks = Math.Min(perSm / (shared + NativeFp4ReservedShared), Math.Min(1536 / threads, 65536 / (threads * 80)));
+            long waves = Grid.Div(blocks, Math.Max(1L, sms * perSmBlocks));
+            if (waves <= bestWaves)
+            {
+                (best, bestWaves, bestBlocks) = (stages, waves, (int)Math.Max(1L, perSmBlocks));
+            }
+        }
+
+        return best == 0 ? NativeFp4Tile(rows, dual) : (bm, bn, wm, wn, best, bestBlocks);
+    }
+
+    /// <summary>Shared memory NVIDIA GPUs reserve per resident block (1 KB from sm_80).</summary>
+    private const int NativeFp4ReservedShared = 1024;
 
     /// <summary>
     /// True when the FP4 GEMM's tiles for batches from <paramref name="rows"/> rows run with tensor copies and persistent blocks

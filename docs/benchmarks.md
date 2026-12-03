@@ -37403,3 +37403,74 @@ Tests:
 * `FusionTests.IntDotMatvecEpilogue` (iq4_xs).
 * `Iq4CodebookCodeTests` (CUDA source uses `__byte_perm`).
 * `MetalCodeTests.Iq4KernelsCompileToMsl`.
+
+## 369. FP4 decode GEMM at 17-64 rows (#1237, follow-up of §360): the erratic stage counts are grid waves — stages picked from the SM count and shared memory per SM, narrower single-form tiles; isolated Qwen3-8B NVFP4_GS GEMMs −3 to −13 %, decode step −2 to −3 % at 24 / 32 / 64 rows, 32 / 64-stream serving +1.5 / +1.9 % (RTX 5090, CUDA) (2026-12-03)
+
+Issue #1237. RTX 5090 (170 SMs, 96 MB L2, 575 W), CUDA 13.2, one GPU reserved for this session. Checkpoint `nvidia/Qwen3-8B-FP4` (ModelOpt
+NVFP4_GS, stored planar since #1188 / §361). Raw data and scripts: [`bench/results/s1237/`](../bench/results/s1237).
+
+**Harness.** `bench/results/s1176/harness` extended (`bench/results/s1237/harness`): planar weights (`F4_WP`, what the engine runs now), the
+q / k / v multi-output form (`MULTI`), and a weight ring of at least 384 MB, since 8 copies of the 9.4 MB o projection fit in the 5090's L2.
+The `cp.async` tiles at 17-64 rows (BM 16 / 32 / 64, BN 32 / 64 / 128, 2-8 warps, 2-6 stages, blocks per SM 1-4 and the shared-memory fit)
+were all built and timed: dual gate / up [4096 → 12288] x 2 at 17 / 24 / 32 / 40 / 48 / 64 rows (1,035 points), o [4096 → 4096], down
+[12288 → 4096] and q / k / v [4096 → 4096 + 1024 + 1024] at 24 / 32 / 40 / 64 rows (2,298 points).
+
+**What decides the stage count.** These kernels stream weights and are bound by bytes in flight per SM: more stages help until a stage
+costs a resident block per SM *and* that adds a wave of blocks. The dual form's 384 blocks (32 token rows x 32 outputs, 12,288 outputs) at
+2 stages (27.6 KB, three blocks per SM, 510 slots) run in one wave; at 3 stages (two per SM, 340 slots) in two; at 4 (one per SM) in three:
+
+| dual [4096 → 12288] x 2, µs | T = 17 | 24 | 32 | 40 | 48 | 64 |
+|---|---|---|---|---|---|---|
+| main (32, 64, 1, 4, 4, 2) / (64, 64, 2, 4, 4, 1) | 39.9 | 40.0 | 41.2 | 43.4 | 43.9 | 44.4 |
+| (32, 64, 1, 4, 2, 3) (#1237's PRO 6000 pick) | 37.3 | 37.3 | 37.7 | 39.3 | 39.4 | 39.9 |
+| (32, 64, 2, 4, 3, 2) | | | | 40.9 | | 41.9 |
+| **(32, 64, 2, 4, 2, 3)** | **37.0** | **37.0** | **37.1** | **38.6** | **38.6** | **38.8** |
+
+(tile = token rows, weight rows, warps along tokens, warps along weight rows, stages, blocks per SM.) The same holds for the single forms, where
+deeper rings win while the grid fits: q / k / v at 40 rows on (32, 64, 2, 4) has 192 blocks, at 4 stages one per SM, two waves on 170 SMs:
+14.7 µs, at 3 stages 11.2 µs; o (128 blocks) keeps 4 stages: 8.2 µs. #1176's PRO 6000 numbers (§360: 3 stages slower than 2 or 4) follow
+the same rule (188 SMs: 2 stages 564 slots ≥ 384, 3 stages 376 < 384).
+
+| single forms, µs (main → #1237) | T = 24 | 32 | 40 | 64 |
+|---|---|---|---|---|
+| o [4096 → 4096] | 8.37 → 7.79 | 8.54 → 7.91 | 9.17 → 8.23 | 9.44 → 8.25 |
+| down [12288 → 4096] | 21.16 → 20.31 | 21.41 → 20.38 | 22.18 → 20.94 | 22.74 → 21.12 |
+| q / k / v [4096 → 6144] | 11.07 → 10.61 | 11.28 → 11.05 | 11.49 → 11.21 | 11.61 → 11.51 |
+
+Best single tiles per shape were within 1-3 % of these (down prefers 6 stages: 19.9 / 20.6 µs; o at 40 rows a 32 x 32 tile: 8.05 µs).
+
+**Change.** `GraphLowerer.NativeFp4DecodeTile` serves the dense `cp.async` tiles of 17-64 rows (the grouped MoE form keeps `NativeFp4Tile`):
+the dual form takes (32, 64, 2, 4), the single and q / k / v forms (16, 32, 1, 4) up to 32 rows and (32, 64, 2, 4) above, and the stages
+(2-4) are the deepest ring with the fewest waves, from the band's largest grid, the SMs (`LoweringOptions.ComputeUnits`, 170 when unknown)
+and how many blocks fit per SM (shared memory per SM = the per-block limit + 1 KB, 1,536 threads, 80 registers per thread); `F4_MINB` is that
+block count. On the 5090 (and by the same arithmetic the PRO 6000): dual 2 stages / 3 blocks; o, down, q / k / v up to 32 rows 4 stages / 3
+blocks; above 32 rows o and down 4 stages / 1 block, q / k / v 3 stages / 2 blocks. 80 registers, no spills.
+
+BatchBench, Qwen3-8B-FP4, `--slots 64 --ctx 512 --depth 300 --reps 40`, builds alternated (main 9d2e68b3b; `bench/results/s1237/batchbench`):
+
+| rows | step wall ms min / median, main | #1237 | gate / up per layer in the profile, mean / min µs, main → #1237 |
+|---|---|---|---|
+| 24 | 4.95-4.97 / 4.99-5.00 | **4.87 / 4.89-4.90** | 42.5-43.3 / 40.4-40.6 → 40.6-40.7 / 38.4 |
+| 32 | 5.29-5.30 / 5.36-5.37 | **5.15-5.17 / 5.24** | 42.6 / 40.3-40.4 → 41.2-41.4 / 38.3-39.0 |
+| 64 | 6.01-6.03 / 6.12-6.16 | **5.84-5.88 / 5.95-5.98** | 45.3-46.5 / 43.5-44.6 → 41.9 / 38.5 (one noisy profile run: 45.5 / 42.6) |
+
+Serving, `bench/s16_serve.sh` through `bench/results/s1159/ab2.sh`, 32 and 64 streams, two rounds per pass, two passes per build,
+alternated (`bench/results/s1237/serve_8b`):
+
+| | main | #1237 |
+|---|---|---|
+| 32 streams, tok/s | 4573, 4801, 4536, 4800 | **4698, 4879, 4564, 4844** (+1.5 % mean) |
+| 32 streams, ITL p50 ms | 5.33-5.39 | **5.20-5.29** |
+| 64 streams, tok/s | 6989, 7257, 7044, 7216 | **7161, 7406, 7188, 7283** (+1.9 % mean) |
+| 64 streams, ITL p50 ms | 7.64-7.95 | 7.59-8.17 |
+
+**Tests** (CUDA, RTX 5090): `Fp4GemmTests` 70 / 72 (2 skips: the MoE FP4 row store is off by default), with the new `DualGateUp(nvfp4, 24)`;
+`MatMulTests` 332 / 359 (27 skips, no failures).
+
+**Left.** The RTX PRO 6000 end-to-end re-measure (#1302); the 9-16-row tiles (§360) keep their fixed stages (not re-swept here).
+
+```bash
+cd bench/results/s1237/harness && cp ../../../../src/Sharplight.Shaders/Kernels/gemm_fp4_native.cu k.cu && python3 grid.py k.cu gateup.csv gateup
+bench/results/s1237/batchbench/run.sh <main checkout> <branch checkout> ~/models/hfsnap/Qwen3-8B-FP4 2
+bash bench/results/s1159/ab2.sh <tag> samples/Sharplight.Cli/bin/Release/net11.0/sharplight ~/models/hfsnap/Qwen3-8B-FP4 "32 64"
+```
