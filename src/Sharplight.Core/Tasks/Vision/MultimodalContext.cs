@@ -8,7 +8,7 @@ namespace Sharplight.Vision;
 /// </summary>
 /// <param name="Model">The built model definition (properties, vision parameters).</param>
 /// <param name="LookupToken">Finds a special token id by its text; returns <see langword="null"/> when the tokenizer has none.</param>
-public sealed record MultimodalContext(ModelDefinition Model, Func<string, int?> LookupToken)
+internal sealed record MultimodalContext(ModelDefinition Model, Func<string, int?> LookupToken)
 {
     /// <summary>The id of a special token, or an error naming what the model lacks.</summary>
     /// <param name="text">The token text.</param>

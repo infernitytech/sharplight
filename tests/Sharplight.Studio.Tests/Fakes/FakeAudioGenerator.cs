@@ -18,7 +18,14 @@ internal sealed class FakeAudioGenerator : IAudioGenerator
 
     public TimeSpan MaxDuration { get; set; } = TimeSpan.FromSeconds(60);
 
-    public AudioGenerationDefaults Defaults => new(DefaultSteps, DefaultGuidanceScale, SupportsLyrics, SupportsNegativePrompt, SupportsShift);
+    public AudioGenerationDefaults Defaults => new(DefaultSteps, DefaultGuidanceScale);
+
+    public AudioGenerationCapabilities Capabilities => new()
+    {
+        SupportsLyrics = SupportsLyrics,
+        SupportsNegativePrompt = SupportsNegativePrompt,
+        SupportsShift = SupportsShift,
+    };
 
     public int DefaultSteps { get; set; } = 8;
 

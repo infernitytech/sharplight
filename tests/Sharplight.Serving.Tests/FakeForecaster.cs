@@ -13,33 +13,31 @@ internal sealed class FakeForecaster : ITimeSeriesForecaster
 
     public int ContextLength => 512;
 
-    public int PredictionLength => 4;
+    public int DefaultHorizon => 4;
 
     public IReadOnlyList<float> QuantileLevels { get; } = [0.1f, 0.5f, 0.9f];
 
-    public bool SupportsCovariates => true;
+    /// <summary>Whether requests are recorded as joint requests (true) or as batches of independent series.</summary>
+    public bool SupportsCovariates { get; init; }
 
     public List<(float[][] Histories, TimeSeriesForecastOptions? Options)> Batches { get; } = [];
 
     public List<TimeSeriesForecastRequest> JointRequests { get; } = [];
 
-    public Task<TimeSeriesForecast> ForecastAsync(ReadOnlyMemory<float> history, TimeSeriesForecastOptions? options = null,
-        CancellationToken cancellationToken = default)
-        => Task.FromResult(Forecast(history.Span, options));
-
-    public Task<IReadOnlyList<TimeSeriesForecast>> ForecastBatchAsync(IReadOnlyList<ReadOnlyMemory<float>> histories, TimeSeriesForecastOptions? options = null,
+    public Task<TimeSeriesForecastResult> ForecastAsync(TimeSeriesForecastRequest request, TimeSeriesForecastOptions? options = null,
         CancellationToken cancellationToken = default)
     {
-        TimeSeriesHistoryCheck(histories);
-        Batches.Add(([.. histories.Select(h => h.ToArray())], options));
-        return Task.FromResult<IReadOnlyList<TimeSeriesForecast>>([.. histories.Select(h => Forecast(h.Span, options))]);
-    }
+        if (SupportsCovariates)
+        {
+            JointRequests.Add(request);
+        }
+        else
+        {
+            TimeSeriesHistoryCheck(request.Targets);
+            Batches.Add(([.. request.Targets.Select(h => h.ToArray())], options));
+        }
 
-    public Task<TimeSeriesMultivariateForecast> ForecastAsync(TimeSeriesForecastRequest request, TimeSeriesForecastOptions? options = null,
-        CancellationToken cancellationToken = default)
-    {
-        JointRequests.Add(request);
-        return Task.FromResult(new TimeSeriesMultivariateForecast([.. request.Targets.Select(t => Forecast(t.Span, options))]));
+        return Task.FromResult(new TimeSeriesForecastResult([.. request.Targets.Select(t => Forecast(t.Span, options))]));
     }
 
     public object? GetService(Type serviceType, object? serviceKey = null) => null;
@@ -76,7 +74,7 @@ internal sealed class FakeForecaster : ITimeSeriesForecaster
             }
         }
 
-        int horizon = options?.Horizon ?? PredictionLength;
+        int horizon = options?.Horizon ?? DefaultHorizon;
         var levels = options?.QuantileLevels ?? QuantileLevels;
         var quantiles = levels.Select(level => Enumerable.Repeat(last + level, horizon).ToArray()).ToArray();
         return new TimeSeriesForecast(levels, quantiles, Enumerable.Repeat(last, horizon).ToArray());

@@ -4,8 +4,8 @@ namespace Sharplight.Audio;
 /// <param name="Step">Units completed: denoising steps of a diffusion model, generated code frames of an autoregressive one.</param>
 /// <param name="TotalSteps">Units of the request.</param>
 /// <param name="Result">The finished audio on the last update; <see langword="null"/> before.</param>
-/// <param name="Audio">
-/// Audio decoded while the request is still running (an autoregressive model's next piece, decoded in windows with some context on both sides, so the
-/// concatenated pieces differ slightly from <see cref="Result"/> at the window borders); otherwise <see langword="null"/>.
+/// <param name="Preview">
+/// Audio decoded while the request is still running, otherwise <see langword="null"/>: an autoregressive model's next piece (decoded in windows with
+/// some context on both sides, so the concatenated pieces differ slightly from <see cref="Result"/> at the window borders).
 /// </param>
-public sealed record AudioGenerationUpdate(int Step, int TotalSteps, AudioGenerationResult? Result = null, AudioBuffer? Audio = null);
+public sealed record AudioGenerationUpdate(int Step, int TotalSteps, AudioGenerationResult? Result = null, AudioBuffer? Preview = null);

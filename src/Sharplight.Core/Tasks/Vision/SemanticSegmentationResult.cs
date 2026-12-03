@@ -5,7 +5,7 @@ namespace Sharplight.Vision;
 /// <param name="Height">Height of the label map in pixels.</param>
 /// <param name="Labels">The class index of every pixel, <c>Width · Height</c> entries.</param>
 /// <param name="ClassNames">The class names by index (may be empty).</param>
-public sealed record SemanticSegmentation(int Width, int Height, ReadOnlyMemory<int> Labels, IReadOnlyList<string> ClassNames)
+public sealed record SemanticSegmentationResult(int Width, int Height, ReadOnlyMemory<int> Labels, IReadOnlyList<string> ClassNames)
 {
     /// <summary>The class scores at the model's output resolution, class-major (<c>ClassCount · LogitsHeight · LogitsWidth</c>), when requested; otherwise empty.</summary>
     public ReadOnlyMemory<float> Logits { get; init; }

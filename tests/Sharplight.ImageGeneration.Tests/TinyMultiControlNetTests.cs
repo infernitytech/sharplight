@@ -79,7 +79,7 @@ public sealed class TinyMultiControlNetTests
     private static async Task<double> Check(TaskModel model, JsonElement index, string run, string label)
     {
         using var generator = Env.Clients.Create<IImageGenerator>(model);
-        Assert.True(generator.Defaults.ControlNet);
+        Assert.True(generator.Capabilities.SupportsControl);
         int width = index.GetProperty("width").GetInt32();
         int height = index.GetProperty("height").GetInt32();
         var result = await generator.GenerateAsync(new ImageGenerationRequest
@@ -91,7 +91,7 @@ public sealed class TinyMultiControlNetTests
         {
             Steps = index.GetProperty("steps").GetInt32(),
             GuidanceScale = index.GetProperty("guidance").GetSingle(),
-            Scheduler = Samplers.Euler,
+            Sampler = Samplers.Euler,
             InitialNoise = Tensor("noise"),
         }, TestContext.Current.CancellationToken);
         Assert.Equal(width, result.Images[0].Width);

@@ -726,7 +726,7 @@ such as `[verse]` and `[chorus]`; empty is an instrumental) next to the prompt, 
 *Seed*, *Steps* and *Shift* (0 uses the model's own values: 8 steps for turbo), and *Lyrics language*. *Guidance* is shown only for models that are not
 distilled (an id with `turbo` hides it), and the token-sampling controls (*Greedy*, *Temperature*, *Top-k*) belong to MusicGen only and are hidden. The
 lyrics are kept in the run's history. MusicGen melody models (an id with `melody`, #862) show the audio input in the music mode too: a chosen file is the
-reference melody the music follows (`MusicGenerationRequest.Melody`, when the generator's `AcceptsMelody`); without one they generate from the prompt alone. In the tagging mode (`audio-embedding`, CLAP) *Long audio* sets what happens to a recording longer than
+reference melody the music follows (`MusicGenerationRequest.Melody`, when the generator's `Capabilities.SupportsMelody`); without one they generate from the prompt alone. In the tagging mode (`audio-embedding`, CLAP) *Long audio* sets what happens to a recording longer than
 the model's 10-s clip (`AudioClassificationOptions.LongAudio`): *First clip*, *Average clips* (every clip tagged, embeddings averaged) or *Fusion* (the
 whole recording in one pass through the feature fusion of models such as laion/clap-htsat-fused; others take the first clip). Once the model is
 resident the default follows it: *Fusion* when its encoder takes several mel views (component config `views` > 1), else *First clip*; a choice the
@@ -784,9 +784,9 @@ runnable on their own, like LoRAs): diffusers `ControlNetModel` / `FluxControlNe
 (`control_*.pth`). The load panel of an image model has a *ControlNet* picker under its LoRAs (the library's ControlNets, a file or a
 folder); the choice is loaded as the `controlnet` auxiliary source (`ControlNetRoles`). On the Image page the *ControlNet* expander
 shows the model's ControlNet and lets you choose another one or none; *Apply* reloads the model with it (together with edited LoRAs:
-`ApplyAddOnsCommand`). When the loaded model has one (`ImageGenerationDefaults.ControlNet`), a *Control image* input appears below the
-prompt, and with an image chosen the parameter panel shows *Control scale* (`ControlScale`, 1 = as trained), *Control start* and
-*Control end* (`ControlStart` / `ControlEnd`, fractions of the steps; start must come before end). Without a control image the
+`ApplyAddOnsCommand`). When the loaded model has one (`ImageGenerationCapabilities.SupportsControl`), a *Control image* input appears below the
+prompt, and with an image chosen the parameter panel shows *Control scale* (`ControlCondition.Scale`, 1 = as trained), *Control start* and
+*Control end* (`ControlCondition.Start` / `End`, fractions of the steps; start must come before end). Without a control image the
 ControlNet is not run. *Canny edges* replaces the control image with its edge map (`CannyEdges`: OpenCV's `cv2.Canny(rgb, 100, 200)`
 as the Canny ControlNets' annotator calls it, bit for bit; `tests/Sharplight.Studio.Tests/Fixtures/make_canny_reference.py`), so a photo
 can steer a Canny ControlNet without an external tool. The result summary and the run record name the ControlNet, its scale and range.
@@ -929,11 +929,11 @@ number of rows unless set, a longer horizon pads the future with unknown values 
 (`stabilityai/TripoSR`: add the downloaded folder, or its `model.ckpt`, to the library; the library recognizes it by its checkpoint, it has no
 `config.json`) and VGGT (`facebook/VGGT-1B`: the downloaded folder with `config.json` and `model.safetensors`) and Hunyuan3D 2.0 / 2mini / 2mv / 2.1
 (`tencent/Hunyuan3D-2`, `-2mini`, `-2mv`, `-2.1`: add a downloaded `hunyuan3d-dit-*` folder with its `config.yaml` and checkpoint; uncoloured meshes; its license does not
-cover the EU, the UK and South Korea, so it is not in the catalog); TRELLIS is planned. The page runs any model whose task client is an `IMeshGenerator`. The input is an image (choose, or drop it on the page), and for models that take one (`MeshGeneratorCapabilities.AcceptsPrompt`)
+cover the EU, the UK and South Korea, so it is not in the catalog); TRELLIS is planned. The page runs any model whose task client is an `IMeshGenerator`. The input is an image (choose, or drop it on the page), and for models that take one (`MeshGenerationCapabilities.AcceptsPrompt`)
 a prompt; a text-only model hides the image. The options are *Detail* (the marching-cubes grid: 128, 256, 384 or 512 cells per side), *Remove background* (see below),
-*Object size* (the share of the image the object fills after cropping) and, for models that denoise (`Denoises`: Hunyuan3D, TRELLIS), *Steps*, *Guidance*
-and *Seed*; presets *Draft*, *Default* and *Fine*. *Steps*, *Guidance* and *Detail* default to the model's own (`MeshGeneratorCapabilities.DefaultSteps` /
-`DefaultGuidanceScale` / `DefaultResolution`, e.g. 5 steps for a distilled turbo model; else 30, 5 and 256), a grid that is not one of the four is offered as
+*Object size* (the share of the image the object fills after cropping) and, for models that denoise (`SupportsDenoising`: Hunyuan3D, TRELLIS), *Steps*, *Guidance*
+and *Seed*; presets *Draft*, *Default* and *Fine*. *Steps*, *Guidance* and *Detail* default to the model's own (`MeshGenerationDefaults.Steps` /
+`GuidanceScale` / `Resolution`, e.g. 5 steps for a distilled turbo model; else 30, 5 and 256), a grid that is not one of the four is offered as
 *Model (n)*, and the presets sit around them (half / 5/3 of the steps, the next coarser / finer grid). A value the user changed stays when another model is
 probed; values still at the old default follow (#458). The result is shown in an orbit viewer (`Controls/MeshViewer`, drawn by the software rasterizer
 `MeshRasterizer`: depth buffer, smooth two-sided shading of the vertex colours, points as small squares, so it needs no GPU and renders the same in the
@@ -943,7 +943,7 @@ vertex colours. *Export GLB*, *Export OBJ* and *Export PLY* write the object (`S
 thumbnail), `mesh.glb` and `mesh.ply`; the history restores the object from `mesh.ply` with the parameters.
 *Remove background* cuts the object out before the model sees it. When a matting model is loaded (BiRefNet or RMBG-2.0, kind `image-segmentation-semantic`),
 the page shows *Remove the background with* and a picker of the resident segmentation models: the chosen one runs on the image first and its matte goes to the
-3D model as the object's alpha (`MeshGenerationRequest.ForegroundAlpha`), which works for photos. The run then also keeps the cut-out as `cutout.png` (RGBA) and
+3D model as the object's alpha (`MeshGenerationView.ForegroundAlpha`), which works for photos. The run then also keeps the cut-out as `cutout.png` (RGBA) and
 records the background model in its metadata. Without a matting model, with the box unticked, or when the chosen model gives no matte (SegFormer returns labels
 only; the page says so) or fails, the 3D model removes the background itself, which only handles a plain background around the object.
 An input file that is already cut out — an RGBA PNG or a WebP with alpha whose transparency is not all-opaque (the input block then says *with
@@ -951,15 +951,15 @@ transparency*) — is its own matte, as in TripoSR's `run.py`, which skips rembg
 3D model as `ForegroundAlpha` and no background model runs (the picker hides; the file's alpha wins over a resident matting model because the
 user cut the object out on purpose). The run keeps `cutout.png` and records `background: file alpha`. With *Remove background* off the alpha is
 dropped, as `run.py --no-remove-bg` converts to RGB. Turn *Remove background* off for an image that is already cut out on gray.
-Multi-view reconstruction models (VGGT; `MeshGeneratorCapabilities.MaxImages` > 1, the model line says *1 to 32 views to point cloud*) take further views
+Multi-view reconstruction models (VGGT; `MeshGenerationCapabilities.MaxImages` > 1, the model line says *1 to 32 views to point cloud*) take further views
 of the same scene: under the image, *Add views…* picks several files at once (each further view is an input block of its own: drop a file on it, choose
 another, or *Remove* it to drop it from the list), *Remove views* clears them, and the line beside them counts the views against the model's limit (the
 hint under *Generate* says when there are too many). The first image is the first view and sets the world frame. For these models the mesh settings
 (*Detail*, *Remove background*, *Object size*) and the background model hide; instead *Drop least confident* (the share of the least confident pixels left
 out of the point cloud, default 50 %), *Points from* (*Depth + cameras*, VGGT's more accurate branch, or the *Point map*) and *Fit views* (*Crop* to the
-model's width, or *Pad* to a square with white) apply. The run sends `MeshGenerationRequest.Images`, records `views` and every file name as its input,
+model's width, or *Pad* to a square with white) apply. The run sends `MeshGenerationRequest.Views`, records `views` and every file name as its input,
 and shows and keeps the coloured point cloud like a mesh (`mesh.ply` / `mesh.glb`).
-Point tracks (#810): models with a tracking head (VGGT, `MeshGeneratorCapabilities.MaxTrackQueries` > 0; VGGT-1B tracks up to 4096 points, packages
+Point tracks (#810): models with a tracking head (VGGT, `MeshGenerationCapabilities.MaxTrackQueries` > 0; VGGT-1B tracks up to 4096 points, packages
 imported before #448 have no `track_head.*` weights and say 0) show *Track points* under the views: the first view at a larger size, where a click adds a
 point to follow and a right-click (or Ctrl+click) removes the nearest one; *Place grid* replaces them by an even 3 × 3 to 16 × 16 grid, *Clear points*
 removes them, and a new first image drops them. With points and at least one further view, *Generate* runs `ISceneReconstructor.ReconstructAsync`
@@ -971,8 +971,8 @@ the visible and unsure points per view. The viewer marks the points in the scene
 kept in the history, a restored run shows the point cloud alone.
 Multi-view shape models (Hunyuan3D-2mv, #457; the model line says *1 to 4 views of an object to mesh*) take the same *Add views…* blocks, but as the object's
 other sides: the main image is the front and the further views are labelled *Left*, *Back*, *Right* in that order (the object turned a quarter further each
-time; the request's `MeshGenerationRequest.Sides`). They keep the mesh and diffusion settings; with *Remove background* on, each view file's own transparency
-is its cut-out (`ForegroundAlphas`), else the generator's heuristic applies (the background model is for single-image runs).
+time; the request's `MeshGenerationView.Side`). They keep the mesh and diffusion settings; with *Remove background* on, each view file's own transparency
+is its cut-out (`MeshGenerationView.ForegroundAlpha`), else the generator's heuristic applies (the background model is for single-image runs).
 
 ![3D](images/studio/studio-3d.png)
 

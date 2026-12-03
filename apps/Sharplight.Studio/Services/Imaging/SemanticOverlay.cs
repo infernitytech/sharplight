@@ -33,7 +33,7 @@ internal static class SemanticOverlay
     /// <summary>The image with every class in its color, as PNG; a matte model's result is the image cut out (transparent background) instead.</summary>
     /// <param name="image">The image the segmentation was computed for.</param>
     /// <param name="result">The segmentation, at the size of the image.</param>
-    public static byte[] Render(ImageInput image, SemanticSegmentation result)
+    public static byte[] Render(ImageInput image, SemanticSegmentationResult result)
     {
         ArgumentNullException.ThrowIfNull(image);
         ArgumentNullException.ThrowIfNull(result);
@@ -76,7 +76,7 @@ internal static class SemanticOverlay
     /// <summary>The image with every panoptic segment in its own color (<see cref="ColorOf"/> of the segment id) and dark lines where segments meet, as PNG.</summary>
     /// <param name="image">The image the segmentation was computed for.</param>
     /// <param name="result">The segmentation, at the size of the image.</param>
-    public static byte[] RenderSegments(ImageInput image, PanopticSegmentation result)
+    public static byte[] RenderSegments(ImageInput image, PanopticSegmentationResult result)
     {
         ArgumentNullException.ThrowIfNull(image);
         ArgumentNullException.ThrowIfNull(result);

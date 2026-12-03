@@ -40,7 +40,7 @@ namespace Sharplight.Vision;
 /// positions; tiles are stitched into one grid first (a row of the grid runs through all tiles of a tile row). Tiles come first, then the global
 /// view, then <c>vision.view_separator.weight</c> [1, out].</para>
 /// </remarks>
-public sealed record SamParameters
+internal sealed record SamParameters
 {
     /// <summary>Name of the graph that encodes one local tile (<see cref="TileSize"/>); the global view uses <c>vision_encode</c>.</summary>
     public const string TileGraph = "vision_encode_tile";

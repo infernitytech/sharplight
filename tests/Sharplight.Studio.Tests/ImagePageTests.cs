@@ -1,3 +1,4 @@
+using Sharplight.ImageCodecs;
 using Sharplight.ImageGeneration;
 using Sharplight.Imaging;
 using Sharplight.Models;
@@ -80,7 +81,7 @@ public sealed class ImagePageTests
         Assert.Equal(5f, options.GuidanceScale);
         Assert.Equal(7, options.Seed);
         Assert.Equal(2, options.Count);
-        Assert.Equal(Samplers.Euler, options.Scheduler);
+        Assert.Equal(Samplers.Euler, options.Sampler);
         Assert.Equal((128, 128), (options.Width, options.Height));
         Assert.True(options.PreviewInterval > 0);
         Assert.NotEmpty(previews);
@@ -96,7 +97,7 @@ public sealed class ImagePageTests
         Assert.Equal("blurry", text["Negative prompt"]);
         Assert.Equal("7", text["Seed"]);
         Assert.Contains("Steps: 6, Sampler: euler, CFG scale: 5.0, Seed: 7, Size: 128x128, Model: sd-tiny", text["parameters"], StringComparison.Ordinal);
-        Assert.Equal(128, PngCodec.Decode(page.SelectedImage.Png).Width);
+        Assert.Equal(128, ImageCodec.Decode(page.SelectedImage.Png).Width);
 
         var output = Assert.Single(page.Gallery.Items);
         Assert.Equal(["image-1.png", "image-2.png", "parameters.json"], output.Files.Select(file => file.Name));
@@ -160,7 +161,7 @@ public sealed class ImagePageTests
         await page.Queue.Items.Single().Completion.WaitAsync(TestContext.Current.CancellationToken);
         var (first, _) = client.Requests[0];
         Assert.Equal(48, first.Image!.Width);
-        Assert.Equal(0.4f, first.Strength, 3);
+        Assert.Equal(0.4f, first.Strength!.Value, 3);
         Assert.Null(first.Mask);
         Assert.Contains("mode: image to image", page.Gallery.Items[0].Facts);
 
@@ -211,7 +212,7 @@ public sealed class ImagePageTests
         Assert.Equal(["Fast", "Quality"], page.Panel.Presets.Select(preset => preset.Name));
         page.Panel.SelectedPreset = page.Panel.Presets.Single(preset => preset.Name == "Quality");
         Assert.Equal(35, page.Panel.Options.Steps);
-        Assert.Equal(Samplers.DpmPlusPlus2MKarras, page.Panel.Options.Scheduler);
+        Assert.Equal(Samplers.DpmPlusPlus2MKarras, page.Panel.Options.Sampler);
         page.Panel.SelectedPreset = page.Panel.Presets.Single(preset => preset.Name == "Fast");
         Assert.Equal(12, page.Panel.Options.Steps);
 
@@ -255,6 +256,6 @@ public sealed class ImagePageTests
         await page.SaveImageCommand.ExecuteAsync(null);
         var written = await File.ReadAllBytesAsync(target, TestContext.Current.CancellationToken);
         Assert.Equal("a lighthouse", PngMetadata.Read(written)["Prompt"]);
-        Assert.Equal(64, PngCodec.Decode(written).Width);
+        Assert.Equal(64, ImageCodec.Decode(written).Width);
     }
 }

@@ -189,7 +189,7 @@ namespace Sharplight.Vision;
 /// <see cref="OutputSymbol"/> R = views · Q).
 /// Inputs are produced by <see cref="VisionPreprocessor"/>.</para>
 /// </remarks>
-public sealed record VisionParameters
+internal sealed record VisionParameters
 {
     internal const string PropertyPrefix = "vision.";
     /// <summary>Name of the patches input of the vision-encode graph, f32 [N, <see cref="PatchDim"/>].</summary>
