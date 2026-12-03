@@ -19,6 +19,16 @@
     <InternalsVisibleTo Include="Sharplight.Import.Gguf" />
     <InternalsVisibleTo Include="Sharplight.Import.HuggingFace" />
     <InternalsVisibleTo Include="Sharplight.Import.HuggingFace.Tests" />
+    <InternalsVisibleTo Include="Sharplight.Import.Gguf.Tests" />
+    <!-- PositionGridResampling (TripoSR position embeddings). -->
+    <InternalsVisibleTo Include="Sharplight.Import.PyTorch" />
+    <!-- The mel filter banks (HtkMelFilterBank, SlaneyMelFilterBank) of the speech importers. -->
+    <InternalsVisibleTo Include="Sharplight.Import.Chatterbox" />
+    <InternalsVisibleTo Include="Sharplight.Import.CosyVoice" />
+    <InternalsVisibleTo Include="Sharplight.Import.F5Tts" />
+    <InternalsVisibleTo Include="Sharplight.Import.Xtts" />
+    <InternalsVisibleTo Include="Sharplight.Cuda.Tests" />
+    <InternalsVisibleTo Include="Sharplight.Hub.Tests" />
     <InternalsVisibleTo Include="Sharplight.Serving.Tests" />
     <InternalsVisibleTo Include="Sharplight.Package.Tests" />
     <InternalsVisibleTo Include="Sharplight.Embeddings.Tests" />
@@ -31,6 +41,9 @@
     <InternalsVisibleTo Include="Sharplight.TextToSpeech.Tests" />
     <InternalsVisibleTo Include="Sharplight.Speech.Tests" />
     <InternalsVisibleTo Include="BatchBench" />
+    <!-- DiffusionGraphs / VideoDiffusionGraphs (graph builders the kernel benches compile directly). -->
+    <InternalsVisibleTo Include="ConvBench" />
+    <InternalsVisibleTo Include="VideoEnhancementBench" />
     <InternalsVisibleTo Include="Sharplight.Distributed" />
     <!-- The built-in WAV codec (WavFile, WavAudioFile*): the native encoder, the HTTP endpoints without a registered IAudioFile* and the MEAI clients fall back to it. -->
     <InternalsVisibleTo Include="Sharplight.Audio" />

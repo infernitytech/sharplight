@@ -37,7 +37,7 @@ namespace Sharplight.ImageGeneration;
 /// Spatial sizes are fixed per graph; a model built for its native size is rebuilt for others with the <see cref="Height"/> and
 /// <see cref="Width"/> dimensions (<c>TaskModel.DefinitionFor</c>).
 /// </remarks>
-public static class DiffusionGraphs
+internal static class DiffusionGraphs
 {
     /// <summary>The text encoder graph.</summary>
     public const string TextEncode = "text_encode";

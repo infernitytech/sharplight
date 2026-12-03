@@ -36,7 +36,7 @@ namespace Sharplight.VideoGeneration;
 /// Sizes are fixed per graph; a model is rebuilt for other sizes with the <see cref="Frames"/> (latent frames), <see cref="Height"/> and
 /// <see cref="Width"/> (pixels) dimensions (<c>TaskModel.DefinitionFor</c>).
 /// </remarks>
-public static class VideoDiffusionGraphs
+internal static class VideoDiffusionGraphs
 {
     /// <summary>The text encoder graph.</summary>
     public const string TextEncode = "text_encode";
