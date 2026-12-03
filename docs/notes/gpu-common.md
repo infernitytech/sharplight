@@ -86,9 +86,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   batches / runs, rollback), or the forms stop rounding at one point; `CheckBf16Planes` throws when a planned plane got no bf16 reader.
   `SHARPLIGHT_DELTA_OUT_BF16=0` off; `DeltaOutputBf16Tests`, `RecurrentFormInvarianceTests.GatedDeltaRuleIntoFp8GatedNorm`.
   The z gate (#1247, benchmarks §370): a weight matmul whose only reader is a reshape read only inside such a norm group (`GemmOutputBf16MinRows`;
-  `Bf16NormInputs` matches views of a plane by root, same bytes, dense) stores bf16 where its GEMM can: so far only the single-matrix
-  tiles of gemm_fp8_native.cu (`Y16_MIN` / `Y16_ALL`, CUDA FP8 without tensor copies = Ada), from 65 rows (above its decode form);
-  store 8-byte words of 4 columns per lane (quad shuffles), a 4-byte store per lane made the GEMM slower. Kernels that store
+  `Bf16NormInputs` matches views of a plane by root, same bytes, dense) stores bf16 where its GEMM can: the CUDA FP8 GEMMs from 65 rows
+  (above their decode form) — gemm_fp8_native.cu's single-matrix tiles (`Y16_MIN` / `Y16_ALL`) and, on tensor copies (Blackwell, #1300,
+  benchmarks §385), gemm_fp8_tma.cu's 128-row tiles, stream-K (one store path: the fix-up falls through to the tile epilogue) and the tall
+  multi-output form with one threshold per member (`Y16_MIN`, `Y16_MIN_1`, `Y16_MIN_2`; 0 never, 1 every step; `MultiGemmTallPart.Y16Min`,
+  `TmaY16Min`), so in the merged [qkv | z] launch z stores bf16 and, under Reduced with a conv reader, qkv too. Both kernels
+  store 8-byte words of 4 columns per lane (quad shuffles, in every lane before the per-row test), a 4-byte store per lane made the GEMM slower. Kernels that store
   bf16 go into `_bf16StoreKernels`; `GuardBf16Writers` (in `Emit`) makes every other launch of the matmul writing the plane throw if it
   would run from the plane's rows on — so a new writer path (TMA tiles, stream-K, multi-output forms, split-K, f16 native) must either
   store bf16 and register its kernel, or the plan must not be made for it. `SHARPLIGHT_GEMM_OUT_BF16=0` off; `GemmOutputBf16Tests`.
@@ -103,12 +106,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `RecurrentFormInvarianceTests.ConvIntoGatedDeltaRuleReduced`.
   The conv input (#1305; `MatrixPrecision.Reduced` only): a weight matmul whose only reader is a `CausalConv1d` reading it as x (the
   value itself, no view; `ConvInputReader`, a branch of `GemmOutputBf16MinRows`) stores bf16 where its GEMM can (same writer rules as
-  the z gate: Ada's single-matrix gemm_fp8_native.cu tiles, from 65 rows), dense word layout as the z gate (element (t, c) = word
+  the z gate: the CUDA FP8 GEMMs from 65 rows), dense word layout as the z gate (element (t, c) = word
   t C + c). Every conv kernel loads x through `x_load` in recurrent.slang (`X16_MIN`; walk with its rollback records, `conv1d_tokens`,
   `conv1d_state` / `conv_in`); `ConvTokenForms` makes one `conv1d_tokens` variant per interval of the V16 / X16 thresholds (`*_ALL`).
   `ConvInputBf16` throws when the conv reads another view than the GEMM wrote (e.g. a `DenseTemp`). `SHARPLIGHT_CONV_IN_BF16=0` off;
   `ConvInputBf16Tests`, `RecurrentFormInvarianceTests.ConvIntoGatedDeltaRuleReduced(projected: true)`, benchmarks §374. Blackwell's in-projection is the
-  merged [qkv | z] multi-output `gemm_fp8_tma` launch, which has no bf16 store yet, so there the plan is not made.
+  merged [qkv | z] multi-output `gemm_fp8_tma` launch, whose per-member thresholds store each planned member as bf16 (#1300).
   Narrow sibling products (#1214): `NarrowProductMerging` (Core, run by `CompiledModel.CompilePlaced` before weight splitting) joins
   `MatMul`s of one x over F32 / F16 / BF16 weights of one K, each under 128 rows (a GDN layer's β / α), into one product over the
   concatenated rows plus a `Slice` per member (merged weights cached per source tuple, so prompt / decode compilations share one buffer;

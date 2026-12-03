@@ -1244,7 +1244,8 @@ internal static class DiagnosticSwitches
     /// <summary>
     /// Whether a weight matmul whose output only the elementwise group of a fused row norm reads (through a reshape), and whose group output
     /// the fp8 GEMMs read as E4M3 rows, stores its output as bf16 at prefill sizes (#1247: the gated DeltaNet layer's z gate, read by the
-    /// gated output norm's Silu / Sigmoid; on the CUDA FP8 GEMM of Ada, gemm_fp8_native.cu <c>Y16_MIN</c>). <c>SHARPLIGHT_GEMM_OUT_BF16=0</c>
+    /// gated output norm's Silu / Sigmoid; on the CUDA FP8 GEMMs: gemm_fp8_native.cu and, on tensor copies (#1300), gemm_fp8_tma.cu's tiles,
+    /// stream-K and multi-output forms, <c>Y16_MIN</c>). <c>SHARPLIGHT_GEMM_OUT_BF16=0</c>
     /// keeps the f32 output.
     /// </summary>
     public static bool GemmOutputBf16 { get; } = IsNotZero("SHARPLIGHT_GEMM_OUT_BF16");
@@ -1252,7 +1253,7 @@ internal static class DiagnosticSwitches
     /// <summary>
     /// Whether, under <c>MatrixPrecision.Reduced</c>, a weight matmul whose output only a causal conv1d reads (as its input x) stores that
     /// output as bf16 at prefill sizes, and every conv kernel loads it so (#1305: the gated DeltaNet layer's q / k / v in-projection; on the
-    /// CUDA FP8 GEMM of Ada, gemm_fp8_native.cu <c>Y16_MIN</c>; the conv reads 2 bytes per input instead of 4). Needs
+    /// CUDA FP8 GEMMs as <see cref="GemmOutputBf16"/>, <c>Y16_MIN</c>; the conv reads 2 bytes per input instead of 4). Needs
     /// <see cref="GemmOutputBf16"/> too. <c>SHARPLIGHT_CONV_IN_BF16=0</c> keeps the f32 input.
     /// </summary>
     public static bool ConvInputBf16 { get; } = IsNotZero("SHARPLIGHT_CONV_IN_BF16");
