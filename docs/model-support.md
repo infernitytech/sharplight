@@ -3120,7 +3120,10 @@ transformers >= 5.4); the Hub repository also ships remote code, which is not ne
   `encoder.projection.{weight,bias}` applied at the end of the encode graph (`EncoderDecoderAdapter`); no new ops.
 - **Prompt**: the processor's template as `speech.prompt_template_ids`: "▁" (the decoder start token), `<|startofcontext|>`,
   `<|startoftranscript|>`, `<|emo:undefined|>`, source and target language, `<|pnc|>`, `<|noitn|>`, `<|notimestamp|>`, `<|nodiarize|>`. Requests
-  without a language are English. Punctuation is always on (`<|nopnc|>` is not exposed: `SpeechRecognitionOptions` has no switch for it).
+  without a language are English. Every reference starts with "▁" (13764), as NeMo's canary2 formatter does for Canary (#1100; checked in #1199):
+  the Hub's remote code tokenizes the prompt string with `split_special_tokens` so SentencePiece's dummy prefix puts `▁` first (`[13764, 7, 4,
+  16, 62, 62, 5, 9, 11, 13]` for English) and `generate` starts from that first id, transformers' native processor lists `▁` explicitly, and
+  `generation_config.json`'s `decoder_start_token_id` is 13764; the repository has no `.nemo`. Punctuation is always on (`<|nopnc|>` is not exposed: `SpeechRecognitionOptions` has no switch for it).
 - **Long recordings** (new, generic: `SpeechKeys.ChunkSeconds`, `ChunkSearchSeconds`, `ChunkEnergyWindow`, `UnspacedLanguages`, implemented by
   `WaveformChunking` in `EncoderDecoderSpeechRecognizer`): as transformers' feature extractor does, a recording longer than 35 s is cut on the
   waveform, each cut at the start of the quietest 0.1 s (lowest RMS) in the last 5 s before the limit, and every chunk gets its own features

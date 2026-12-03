@@ -16668,7 +16668,7 @@
         "date": "2026-12-02",
         "tests": []
       },
-      "notes": "No built-in voices: the voice is an audio prefix, a recording (SpeechSynthesisOptions.ReferenceAudio, a WAV path in Voice) Mimi-encoded as the start of the audio stream that the model continues (at most 20 s), or a saved voice (IVoiceCloner, VoiceLibrary); without one the model speaks in a voice of its own. Real classifier-free guidance (GuidanceScale, default 2, 1 = off). English only. The distilled kyutai/tts-1.6b-en_fr (voice embeddings, English and French) is not yet verified.",
+      "notes": "No built-in voices: the voice is an audio prefix, a recording (\u0060SpeechVoice.FromRecording\u0060; its transcript is not used) Mimi-encoded as the start of the audio stream that the model continues (at most 20 s), or a saved voice (IVoiceCloner, VoiceLibrary); without one the model speaks in a voice of its own. Real classifier-free guidance (GuidanceScale, default 2, 1 = off). English only. The distilled kyutai/tts-1.6b-en_fr (voice embeddings, English and French) is not yet verified.",
       "doc": [
         {
           "section": "3",

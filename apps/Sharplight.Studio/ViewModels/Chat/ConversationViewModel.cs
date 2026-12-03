@@ -661,6 +661,12 @@ internal sealed partial class ConversationViewModel : ObservableObject
         var shown = new UpdateThrottle(() => _services.Dispatcher.Post(() => buffer.ApplyTo(view)));
         // Read aloud: the answer is spoken sentence by sentence while it is still generated (#1059).
         var spoken = Media is { ReadAloud: true } media ? media.BeginSpeaking(model, ShowNotice) : null;
+        if (spoken?.OwnVoice is { } voice)
+        {
+            // The chat model speaks the answer itself (MiniCPM-o, #1180): its voice rides on the request.
+            input = input with { Voice = voice };
+        }
+
         try
         {
             // The stream is read on a worker (a model may do its first work, such as building the prompt or compiling a vision tower, in
