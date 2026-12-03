@@ -1,0 +1,48 @@
+--- a/ggml/src/ggml-metal/ggml-metal-context.m
++++ b/ggml/src/ggml-metal/ggml-metal-context.m
+@@ -566,6 +566,45 @@
+         // with one command buffer thread (the default), encode the graph in chunks and commit each chunk as soon as it
+         // is encoded, so the GPU runs a chunk while the next one is encoded. the path below lets the GPU wait while the
+         // last 90% of the nodes are encoded. the abort callback and the capture keep the path below
++        // i1317 profiling: every fusable group in its own command buffer, timed
++        if (getenv("GGML_METAL_PROFILE_OPS") && !use_capture) {
++            if (ctx->cmd_buf_last) { [ctx->cmd_buf_last waitUntilCompleted]; }
++            double tot = 0;
++            for (int i0 = 0; i0 < gf->n_nodes; ) {
++                int i1 = MIN(i0 + ggml_metal_fusion_max(gf, i0), gf->n_nodes);
++                id<MTLCommandBuffer> cmd_buf = [queue commandBuffer];
++                ggml_metal_op_t ctx_op = ggml_metal_op_init(ctx->dev, cmd_buf, gf, ctx->finfo, i0, i1, false, false, 0);
++                int nf = 1;
++                for (int idx = 0; idx < ggml_metal_op_n_nodes(ctx_op); ++idx) {
++                    const int res = ggml_metal_op_encode(ctx_op, idx);
++                    if (res == 0) { break; }
++                    if (idx == 0) { nf = res; }
++                    idx += res - 1;
++                }
++                ggml_metal_op_free(ctx_op);
++                [cmd_buf commit];
++                [cmd_buf waitUntilCompleted];
++                double ms = ([cmd_buf GPUEndTime] - [cmd_buf GPUStartTime]) * 1e3;
++                tot += ms;
++                const struct ggml_tensor * t = gf->nodes[i0];
++                const struct ggml_tensor * a = t->src[0];
++                const struct ggml_tensor * b = t->src[1];
++                char ops[256] = {0};
++                for (int j = i0; j < i1; ++j) {
++                    if (ggml_op_is_empty(gf->nodes[j]->op)) { continue; }
++                    strncat(ops, ggml_op_desc(gf->nodes[j]), sizeof(ops) - strlen(ops) - 2);
++                    strncat(ops, "+", sizeof(ops) - strlen(ops) - 1);
++                }
++                fprintf(stderr, "PROF %9.4f ms nf=%d ops=%s name=%s a=%s[%lld,%lld,%lld,%lld] b=%s[%lld,%lld,%lld,%lld]\n", ms, nf, ops, t->name,
++                        a ? ggml_type_name(a->type) : "-", a ? (long long)a->ne[0] : 0LL, a ? (long long)a->ne[1] : 0LL, a ? (long long)a->ne[2] : 0LL, a ? (long long)a->ne[3] : 0LL,
++                        b ? ggml_type_name(b->type) : "-", b ? (long long)b->ne[0] : 0LL, b ? (long long)b->ne[1] : 0LL, b ? (long long)b->ne[2] : 0LL, b ? (long long)b->ne[3] : 0LL);
++                i0 = i1;
++            }
++            fprintf(stderr, "PROFTOTAL %.2f ms nodes=%d\n", tot, gf->n_nodes);
++            ctx->cmd_buf_last = nil;
++            return GGML_STATUS_SUCCESS;
++        }
++
+         if (n_cb == 1 && ctx->abort_callback == NULL && !use_capture) {
+             const int n_nodes_chunk = 256;
+ 

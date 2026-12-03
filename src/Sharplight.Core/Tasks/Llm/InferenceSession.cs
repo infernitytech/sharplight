@@ -22,6 +22,8 @@ internal sealed class InferenceSession : IDisposable
     private readonly Value _tokens;
     private readonly Value? _positions;
     private readonly Value? _outputRows;
+    private readonly PrunedRowInputs? _prunedRows;    // a graph that computes only the output rows in its last layers (#1317)
+    private readonly int[] _outRow = new int[1], _prunedRun = new int[4];
     private readonly Value? _embeddings;
     private readonly Value? _embeddingMask;
     private readonly Value? _mediaWeightMask;   // layers with a media weight set (visual experts): which rows use it
@@ -170,6 +172,7 @@ internal sealed class InferenceSession : IDisposable
         _tokens = _graph.Input(InputRole.TokenIds);
         _positions = _graph.TryInput(InputRole.Positions);
         _outputRows = _graph.TryInput(InputRole.OutputRows);
+        _prunedRows = PrunedRowInputs.For(_graph);
         _embeddings = _graph.TryInput(InputRole.Embeddings);
         _embeddingMask = _graph.TryInput(InputRole.EmbeddingMask);
         _mediaWeightMask = _graph.TryInput(InputRole.MediaWeightMask);
@@ -432,7 +435,18 @@ internal sealed class InferenceSession : IDisposable
 
         if (_outputRows is not null)
         {
-            _compiled.SetInput<int>(_outputRows, [T - 1]);
+            _outRow[0] = T - 1;
+            if (_prunedRows is not null)
+            {
+                // The pruned layers compute the last row only, or every row when the hidden states are read.
+                _prunedRun[0] = 0;
+                _prunedRun[1] = 0;
+                _prunedRun[2] = T;
+                _prunedRun[3] = Position;
+                _prunedRows.Set(_compiled, _run, _prunedRun, 1, _outRow, _positions is null ? [] : _posBuf.AsSpan(0, T * _posAxes), CaptureHidden);
+            }
+
+            _compiled.SetInput<int>(_outputRows, _outRow);
         }
 
         bool sample = wantLogits && _sampleRow is not null;

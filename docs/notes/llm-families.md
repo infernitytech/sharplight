@@ -124,6 +124,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   prints every step's gap. Small f32 matmuls (MoE routers) switch from the SIMT GEMM to split-f16 by the rows per pass, so `--batch` /
   `MaxBatchTokens` can move a near tie.
 
+- Row pruning in layers that write no state (#1317, benchmarks §385): the token decode graph of a model whose last layers all read earlier
+  layers' KV caches (Gemma 4 / 3n `kv_source_layers`) gathers `InputRole.PrunedRows` before the first such layer (`DecoderGraphBuilder.PruneLayer`;
+  symbol `P`, offset `pruned_past`, pruned rows / runs tables after `MultiSequence.Transform`), and its output rows index the pruned rows. Every
+  runtime that runs such a graph must fill them (`PrunedRowInputs`: each run's suffix from its first output row; all rows when it reads every
+  row's hidden states). Not in the multimodal graph, nor with taps, KV exports, a draft head, value embeddings or token weight sets.
+  `SHARPLIGHT_PRUNE_ROWS=0` builds unpruned graphs (peeked at each build: `PrunedRowsTests` loads an unpruned reference next to the pruned model).
+  Compare a model's per-op time with llama.cpp's own graph through `bench/results/s1317/llama-metal-profile-ops.patch` (Metal), not through
+  `test-backend-ops perf`: llama.cpp's graphs can skip work (E4B runs 24 of 42 layers over prompt rows).
 - `IModelImporter.Format` must be unique: `ModelImporterCatalog` keeps only the last importer per format name (#851: a second "gguf" importer
   dropped `GgufImporter` from every host). Importers sharing a container claim files through `Priority` + `CanOpen`, under a name of their own.
 - Importer conventions after #1089: format ids are kebab-case (`ModelFormats` in Core for the containers; a family importer names its own, e.g.
