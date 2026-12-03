@@ -133,7 +133,8 @@ public sealed class CudaCodeTests
     }
 
     /// <summary>
-    /// The workgroup FFT of Dft (#1022) compiles to PTX through NVRTC: one kernel per transform (Whisper's 400-point spectrum, an 840-point complex transform, a 1024-point inverse with real output), with
+    /// The workgroup FFT of Dft (#1022) compiles to PTX through NVRTC: one kernel per transform (Whisper's 400-point spectrum, an 840-point complex transform, 1024- and 2048-point inverses with real output,
+    /// a 3072-point complex transform that fills the 48 KiB of static shared memory, #1172), with
     /// the double-f32 products on fused multiply-adds (<c>fma.rn.f32</c>: a TwoProduct with a separately rounded product would lose its error term).
     /// </summary>
     [Fact]
@@ -144,7 +145,7 @@ public sealed class CudaCodeTests
         var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(89), DftWorkload), TestContext.Current.CancellationToken);
 
         var fft = portable.Entries.Values.Select(code => Encoding.UTF8.GetString(code.Span)).Where(ptx => ptx.Contains(".shared", StringComparison.Ordinal)).ToList();
-        Assert.Equal(3, fft.Count);
+        Assert.Equal(5, fft.Count);
         Assert.All(fft, ptx => Assert.Contains("fma.rn.f32", ptx));
     }
 
@@ -154,9 +155,13 @@ public sealed class CudaCodeTests
         var frames = tg.InF("frames", TG.T, 400, 1);
         var complex = tg.InF("complex", TG.T, 840, 2);
         var spectrum = tg.InF("spectrum", TG.T, 513, 2);
+        var wide = tg.InF("wide", TG.T, 1025, 2);
+        var widest = tg.InF("widest", TG.T, 3072, 2);
         tg.B.Output("bins", tg.B.Emit1("Dft", [frames], Attributes.From(("length", 400L), ("out_bins", 201L))));
         tg.B.Output("transform", tg.B.Emit1("Dft", [complex], Attributes.From(("length", 840L), ("out_bins", 840L))));
         tg.B.Output("signal", tg.B.Emit1("Dft", [spectrum], Attributes.From(("length", 1024L), ("out_bins", 1024L), ("inverse", true), ("real_output", true))));
+        tg.B.Output("wide_signal", tg.B.Emit1("Dft", [wide], Attributes.From(("length", 2048L), ("out_bins", 2048L), ("inverse", true), ("real_output", true))));
+        tg.B.Output("widest_transform", tg.B.Emit1("Dft", [widest], Attributes.From(("length", 3072L), ("out_bins", 3072L))));
         using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
         {
             Devices = [new DeviceSlot { Device = device }],

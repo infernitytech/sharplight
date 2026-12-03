@@ -15,6 +15,20 @@ Pocket TTS voice cloning (#739, docs/model-support.md 12.4): checkpoints with th
   continuous latent, `MimiGraph.BuildLatentEncoder`, and the speaker projection); saved voices hold the projected frames, `SpeechVoice.FromRecording` clones per request.
   Also fixes the safetensors import of Pocket TTS, which since #1089 named the architecture `pocket-tts` (the format id) and found no adapter.
 
+Chunked gated delta rule in one f16 part for bf16 / FP8 / quantized checkpoints (#1228, docs/benchmarks.md section 356): the rule takes one f16
+  product per step (two at `MatrixPrecision.Full` and for f32 checkpoints) when its values come from a projection on non-f32 weights. Its
+  state pass and prep take half the time (Qwen3.5-0.8B 2,048-row prompt step 22.25 → 19.80 ms GPU on an RTX 4090), at no measurable
+  quality cost (wikitext-2 PPL over 8,192-token contexts within the noise of a different prompt step size). `SHARPLIGHT_DELTA_CHUNK_PARTS=2`
+  restores the two-part split.
+
+GPU `Dft` FFT above 1024 points (#1172): the workgroup FFT takes every 2 / 3 / 5 / 7-smooth length whose row fits the device's
+  workgroup memory (up to 2048 on Metal and llvmpipe, 3072 on NVIDIA) instead of stopping at 1024, so WavTokenizer's 1280-point iSTFT,
+  2048-point vocoders and 1500-point ONNX DFTs leave the direct O(L²) kernel.
+
+Metal cold loads start the prefault at compile start (#936, docs/benchmarks.md section 355): the read + touch of the mapped model file runs
+  beside graph lowering and kernel loads instead of after them, and locks the weights as it reads them; the first wrap waits for it. Cold
+  `.slm` loads with cached kernels on an M6: Llama-3.1-8B −0.15 to −0.25 s, Gemma 4 12B −0.1 to −0.6 s. `SHARPLIGHT_MTL_PREFAULT_EARLY=0` off.
+
 `VoiceLibrary.Empty` (#1236): a library without a folder that lists no voice and refuses saves; requests with saved voices off (#1225) give a chat
   model's own voice this one instead of a never-created folder under the temp directory.
 

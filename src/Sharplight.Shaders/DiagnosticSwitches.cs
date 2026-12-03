@@ -154,7 +154,8 @@ namespace Sharplight.Shaders;
 /// <c>chunked.slang</c>). <c>SHARPLIGHT_DELTA_CHUNK_MIN=n</c>: rows of a sequence from which the chunked form serves it (default
 /// 64). <c>SHARPLIGHT_DELTA_CHUNK_BV=16|32|64</c>: state columns per workgroup of its sequential pass,
 /// <c>SHARPLIGHT_DELTA_CHUNK_THREADS=128|256</c> its threads per workgroup.
-/// <c>SHARPLIGHT_DELTA_CHUNK_PARTS=1|2</c>: force one f16 product (reduced precision) or the two-part f16 split (near f32).</item>
+/// <c>SHARPLIGHT_DELTA_CHUNK_PARTS=1|2</c>: force one f16 product or the two-part f16 split (near f32); by default one part at reduced
+/// precision and where the rule's values come from a projection on non-f32 weights unless the precision is full (#1228).</item>
 /// <item><c>SHARPLIGHT_DELTA_CHUNK_KV_SHARED=0</c>: LinearAttention with grouped query heads on the chunked kernels computes the k planes,
 /// the decay sums and the solve per query head (as before #277) instead of once per key/value head.</item>
 /// <item><c>SHARPLIGHT_WKV_CHUNK=0</c>: run the RWKV-7 recurrence token by token for every batch (no chunked f32 form,
