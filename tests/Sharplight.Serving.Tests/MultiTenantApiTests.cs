@@ -46,7 +46,7 @@ public sealed class MultiTenantApiTests : IAsyncLifetime
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
         builder.Services.AddSharplightServer(_host, o => o.ApiKeys.Add("root-key"));
-        builder.Services.AddSingleton<ISharplightUsageObserver>(_usage);
+        builder.Services.AddSingleton<IUsageObserver>(_usage);
         _app = builder.Build();
         _app.UseSharplightServer();
         _app.MapSharplightServer();

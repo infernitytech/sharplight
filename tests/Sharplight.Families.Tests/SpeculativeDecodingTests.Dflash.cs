@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Sharplight.Architectures;
 using Sharplight.Llm;
-using Sharplight.Llm.Serving;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
@@ -42,7 +41,7 @@ public partial class SpeculativeDecodingTests
     {
         var (target, drafter, _) = DflashPaths(drafterFile);
         Assert.SkipUnless(DrafterPresent(drafter), $"{drafter} not present");
-        await Matches_NonSpeculativeDecoding(target, vulkan, "mtp", vulkan, SamplingParams.GreedyDefault, m =>
+        await Matches_NonSpeculativeDecoding(target, vulkan, "mtp", vulkan, SamplingOptions.Greedy, m =>
         {
             Assert.Equal(DflashDraftHead.TapsOutput, m.Definition.Properties[WellKnown.DraftHiddenSource]);
             Assert.Equal(8, m.Definition.Property<int>(WellKnown.DraftBlockSize));
@@ -120,7 +119,7 @@ public partial class SpeculativeDecodingTests
         }
 
         var recorder = new RecordingSpeculator(speculator);
-        var outputs = await Generate(model, decoder, recorder, [.. cases.Select(c => c.Prompt)], SamplingParams.GreedyDefault, TestContext.Current.CancellationToken);
+        var outputs = await Generate(model, decoder, recorder, [.. cases.Select(c => c.Prompt)], SamplingOptions.Greedy, TestContext.Current.CancellationToken);
         int compared = 0;
         foreach (var c in cases)
         {
@@ -219,7 +218,7 @@ public partial class SpeculativeDecodingTests
             Assert.True(speculator.UsesContextPass);
             speculator.UsesContextPass = usesContextPass;
             var recorder = new RecordingSpeculator(speculator);
-            var outputs = await Generate(model, decoder, recorder, prompts, SamplingParams.GreedyDefault, ct);
+            var outputs = await Generate(model, decoder, recorder, prompts, SamplingOptions.Greedy, ct);
             return (outputs, recorder.Proposals);
         }
 
@@ -264,9 +263,9 @@ public partial class SpeculativeDecodingTests
         const string Text = "Write a Python function that returns the n-th Fibonacci number iteratively, with a docstring and type hints.\n\n```python\n";
         int[] prompt = [.. model.Tokenizer.Encode(Text, addSpecial: true, parseSpecial: false)];
         var ct = TestContext.Current.CancellationToken;
-        var expected = await Generate(model, model.CreateBatchDecoder(1), null, [prompt], SamplingParams.GreedyDefault, ct);
+        var expected = await Generate(model, model.CreateBatchDecoder(1), null, [prompt], SamplingOptions.Greedy, ct);
         var decoder = model.CreateBatchDecoder(1, maxLogitsRows: drafts + 1, draftTokens: drafts);
-        var (actual, metrics, _) = await GenerateWithMetrics(model, decoder, model.CreateMtpSpeculator(1, drafts), [prompt], SamplingParams.GreedyDefault, ct);
+        var (actual, metrics, _) = await GenerateWithMetrics(model, decoder, model.CreateMtpSpeculator(1, drafts), [prompt], SamplingOptions.Greedy, ct);
         TestContext.Current.SendDiagnosticMessage(
             $"dflash: {metrics.AcceptedDraftTokens} of {metrics.DraftTokens} drafts accepted ({metrics.DraftAcceptanceRate:P1}); prompt {string.Join(',', prompt)}; output {string.Join(',', actual[0])}");
         Assert.Equal(expected[0], actual[0]);

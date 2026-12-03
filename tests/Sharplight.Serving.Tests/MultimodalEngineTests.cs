@@ -1,3 +1,4 @@
+using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 
 namespace Sharplight.Serving.Tests;
@@ -67,7 +68,7 @@ public sealed class MultimodalEngineTests
 
         return new GenerationRequest
         {
-            PromptTokens = tokens.ToArray(), MaxTokens = max, Sampling = SamplingParams.GreedyDefault, CachePartition = partition,
+            PromptTokens = tokens.ToArray(), MaxTokens = max, Sampling = SamplingOptions.Greedy, CachePartition = partition,
             PromptMedia = [new PromptMedia(start, new FakeContent(encoder, value, rows))],
             PromptPositions = positions,
             NextPosition = p,
@@ -89,7 +90,7 @@ public sealed class MultimodalEngineTests
         using var e = new InferenceEngine(d, new FakeTokenizer());
         var request = Image(encoder, "look: ", 100, 20, "what?");
         var result = await e.Submit(request).CompleteAsync();
-        Assert.Null(result.Error);
+        Assert.Null(result.Failure);
         Assert.Equal("0123", result.Text);
         var media = request.PromptMedia[0];
         int n = request.PromptTokens.Length;
@@ -119,7 +120,7 @@ public sealed class MultimodalEngineTests
             e.Submit(Image(encoder, "aaaa ", 7, 8, "x")).CompleteAsync(),
             e.Submit(Image(encoder, "bbbb ", 7, 8, "y")).CompleteAsync(),
             e.Submit(Image(encoder, "cccc ", 9, 8, "z")).CompleteAsync());
-        Assert.All(together, r => Assert.Null(r.Error));
+        Assert.All(together, r => Assert.Null(r.Failure));
         // Each distinct content is encoded exactly once. Whether both land in one encoder call depends on whether the engine loop
         // admitted the first prompt before the others were submitted, so the number of calls is not asserted.
         Assert.Equal(2, encoder.Calls.Sum());
@@ -128,7 +129,7 @@ public sealed class MultimodalEngineTests
         long hitsBefore = e.GetMetrics().MediaCacheHits;
         Assert.InRange(hitsBefore, 0, 1);
         var later = await e.Submit(Image(encoder, "dddd ", 7, 8, "w")).CompleteAsync();
-        Assert.Null(later.Error);
+        Assert.Null(later.Failure);
         Assert.Equal(2, encoder.Calls.Sum());
         var m = e.GetMetrics();
         Assert.Equal(2, m.MediaEncoded);
@@ -167,7 +168,7 @@ public sealed class MultimodalEngineTests
         var first = Image(encoder, "one ", 100, 16, "a", max: 40);
         var second = Image(encoder, "two ", 200, 16, "b", max: 40);
         var results = await Task.WhenAll(e.Submit(first).CompleteAsync(), e.Submit(second).CompleteAsync());
-        Assert.All(results, r => Assert.Null(r.Error));
+        Assert.All(results, r => Assert.Null(r.Failure));
         Assert.True(e.GetMetrics().Preemptions > 0);
         // Every fed image row carries its own embedding, also when it was fed again, at its place and with the prompt's position.
         foreach (var (_, position, rope, embedding) in d.Rows.Where(r => !float.IsNaN(r.Embedding)))
@@ -203,8 +204,8 @@ public sealed class MultimodalEngineTests
         using var e = new InferenceEngine(Decoder(), new FakeTokenizer());
         var failed = await e.Submit(Image(encoder, "x ", 1, 8, "y")).CompleteAsync();
         Assert.Equal(FinishReason.Error, failed.Finish);
-        Assert.Contains("broken encoder", failed.Error);
-        var text = await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("plain"), MaxTokens = 4, Sampling = SamplingParams.GreedyDefault }).CompleteAsync();
+        Assert.Contains("broken encoder", failed.Failure?.Message);
+        var text = await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("plain"), MaxTokens = 4, Sampling = SamplingOptions.Greedy }).CompleteAsync();
         Assert.Equal("0123", text.Text);
     }
 }

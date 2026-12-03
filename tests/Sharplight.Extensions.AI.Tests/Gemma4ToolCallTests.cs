@@ -32,7 +32,7 @@ public class Gemma4ToolCallTests
         ChatOptions? options, SharplightChatClientOptions? clientOptions, params string[] pieces)
     {
         var backend = new FakeBackend(pieces) { TemplateSource = Gemma4Template };
-        using var client = new SharplightChatClient(backend, clientOptions, ownsBackend: true);
+        using var client = new SharplightChatClient(backend, clientOptions, ownsModel: true);
         var all = new List<AIContent>();
         ChatFinishReason? finish = null;
         await foreach (var update in client.GetStreamingResponseAsync(messages, options, TestContext.Current.CancellationToken))
@@ -104,10 +104,11 @@ public class Gemma4ToolCallTests
     }
 
     [Fact]
-    public async Task CustomMarkersAreKept()
+    public async Task CustomParserMarkersAreUsed()
     {
-        // Markers set by the caller win over template detection: Gemma 4 calls then stay text, the caller's own format is parsed.
-        var options = new SharplightChatClientOptions { ToolCallStart = "<call>", ToolCallEnd = "</call>" };
+        // Parsers set by the caller win over template detection: the first parser's markers delimit the blocks, so Gemma 4 calls stay
+        // text (the Gemma 4 parser further down the list has other markers and is not used) and the caller's own format is parsed.
+        var options = new SharplightChatClientOptions { ToolCallParsers = [new CallTagParser(), new Gemma4ToolCallParser()] };
         string gemma = $"<|tool_call>call:get_weather{{city:{Q}Rome{Q}}}<tool_call|>";
         var (all, _, _) = await RunAsync([new ChatMessage(ChatRole.User, "q")], new ChatOptions { Tools = [Weather] }, options,
             gemma, "<call>{\"name\":\"get_weather\",\"arguments\":{\"city\":\"Oslo\"}}</call>");

@@ -22,7 +22,7 @@ public class EngineMicroBatchTests
         {
             PromptTokens = model.Tokenizer.Encode(p, addSpecial: true, parseSpecial: false),
             MaxTokens = 12,
-            Sampling = SamplingParams.GreedyDefault,
+            Sampling = SamplingOptions.Greedy,
         })).ToArray();
         var results = await Task.WhenAll(handles.Select(h => h.CompleteAsync()));
         return [.. results.Select(r => r.Text)];

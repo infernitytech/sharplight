@@ -54,7 +54,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   (`ModelPrecompilation`: portable stage on a profile device, device stage via `IExecutionProvider.StoreDeviceCodeAsync`, then
   `TrimCompilers`); `DeviceUse` closes the devices (`DeviceInventory.CloseDevices`) when no model is loaded. Callbacks run inside
   `NativeCallbacks.Enter/Exit`. Chat requests (#664): `NativeEngine.OnChat` leases a loaded model (no lazy load) and runs
-  `ModelService.StartChat` / `WarmUpAsync` (prefix-only prefill, Core) on the calling thread (`NativeChat`; text callbacks come there).
+  `ModelService.Submit` / `WarmUpAsync` (prefix-only prefill, Core) on the calling thread (`NativeChat`; text callbacks come there).
   `SHARPLIGHT_SMOKE_MODEL=<gguf> [SHARPLIGHT_SMOKE_DEVICES="cpu vulkan"] tools/c-api-check/run.sh` also loads a model (`RID=osx-arm64|win-x64`
   on those OSes, `C_API_LIB=<package>/lib` tests a package instead of publishing; `SHARPLIGHT_SMOKE_CONTEXT` / `_KV_TOKENS` / `_NO_PREPARE=1`
   for a customer's options and a cold load, #684; publish once and pass `C_API_LIB` + `C_API_INCLUDE=<lib>/include` to rerun). Distribution (#665, c-api.md "Distribution"): `c-api.yml`

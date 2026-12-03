@@ -50,7 +50,7 @@ public sealed class RecognitionTasksTests
         Assert.Equal(2, turn.Parts!.Count);
         Assert.NotNull(turn.Parts[0].Image);
         Assert.Equal("Text Recognition:", turn.Parts[1].Text);
-        Assert.True(request.Sampling.Greedy);
+        Assert.True(request.Sampling.IsGreedy);
         Assert.Equal(700, request.MaxTokens);
 
         Assert.Equal("Table Recognition:", recognizer.ToChatRequest(image, new TextRecognitionOptions { Task = "table" }).Messages[0].Parts![1].Text);

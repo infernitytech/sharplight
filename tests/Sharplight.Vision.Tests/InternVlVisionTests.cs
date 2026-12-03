@@ -151,7 +151,7 @@ public class InternVlVisionTests
         var prompt = new ChatTemplate(model.ChatTemplate!, "", "").Render(
             [new ChatMessage("user", vision.Parameters.ImageToken + "Describe this image.")], addGenerationPrompt: true);
         var sb = new StringBuilder();
-        foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxNewTokens = 64, Sampling = SamplingOptions.Greedy }))
+        foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxTokens = 64, Sampling = SamplingOptions.Greedy }))
         {
             sb.Append(t.Text);
         }
@@ -185,9 +185,9 @@ public class InternVlVisionTests
         var request = new ChatRequest
         {
             Messages = [new ChatTurn("user", Parts: [new ChatPart("image", Image: new ImageData(File.ReadAllBytes(png), "image/png", null)), new ChatPart("text", "Describe this image.")])],
-            Sampling = SamplingParams.GreedyDefault, MaxTokens = 64,
+            Sampling = SamplingOptions.Greedy, MaxTokens = 64,
         };
-        var result = await service.StartChat(request, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(Single, result.Choices[0].Content);
+        var result = await service.Submit(request, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(Single, result.Choices[0].Text);
     }
 }

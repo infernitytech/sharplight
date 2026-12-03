@@ -1,7 +1,7 @@
 namespace Sharplight.Distributed.Transport;
 
 /// <summary>The message a frame carries (the segment protocol; see docs/multinode.md).</summary>
-public enum FrameKind : byte
+internal enum FrameKind : byte
 {
     /// <summary>First frame of a connection: protocol version and role.</summary>
     Hello = 1,

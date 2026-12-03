@@ -4,7 +4,7 @@ namespace Sharplight.AspNetCore;
 
 /// <summary>
 /// The audio-model registrations of <c>services.AddSharplightSpeechRecognizer(...)</c>: recognizers given directly and recognizers resolved from the container on first use; resolved
-/// into the singleton <see cref="AudioModels"/> on the first request.
+/// into the singleton <see cref="AudioApiOptions"/> on the first request.
 /// </summary>
 internal sealed class AudioModelRegistrations
 {
@@ -30,11 +30,11 @@ internal sealed class AudioModelRegistrations
     public string? DefaultRecognizer { get; set; }
 
     /// <summary>The <c>configure</c> callbacks of the registrations, applied in order after the models are resolved.</summary>
-    public List<Action<AudioModels>> Configurations { get; } = [];
+    public List<Action<AudioApiOptions>> Configurations { get; } = [];
 
     /// <summary>Adds <paramref name="configure"/> to <see cref="Configurations"/> unless it is <see langword="null"/>.</summary>
     /// <param name="configure">The callback, or <see langword="null"/>.</param>
-    public void Configure(Action<AudioModels>? configure)
+    public void Configure(Action<AudioApiOptions>? configure)
     {
         if (configure is not null)
         {
@@ -44,9 +44,9 @@ internal sealed class AudioModelRegistrations
 
     /// <summary>Resolves every registration.</summary>
     /// <param name="provider">The container.</param>
-    public AudioModels Resolve(IServiceProvider provider)
+    public AudioApiOptions Resolve(IServiceProvider provider)
     {
-        var models = new AudioModels { DefaultRecognizer = DefaultRecognizer, DefaultSynthesizer = DefaultSynthesizer, DefaultConversation = DefaultConversation };
+        var models = new AudioApiOptions { DefaultRecognizer = DefaultRecognizer, DefaultSynthesizer = DefaultSynthesizer, DefaultConversation = DefaultConversation };
         foreach (var (name, conversation) in Conversations)
         {
             models.Conversations[name] = conversation;

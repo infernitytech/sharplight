@@ -30,7 +30,7 @@ namespace Sharplight.Llm;
 /// using var model = new LlmModel(TaskModel.Load(loader, new LlmLoadOptions { ModelPath = "qwen3-4b-q4_k_m.gguf", Devices = [new DeviceSlot { Device = gpu }] }));
 /// using var session = model.CreateSession();
 /// var generator = new Generator(session, model.Tokenizer);
-/// var options = new TextGenerationOptions { MaxNewTokens = 128, Sampling = SamplingOptions.Greedy };
+/// var options = new TextGenerationOptions { MaxTokens = 128, Sampling = SamplingOptions.Greedy };
 /// foreach (var token in generator.Generate("The capital of France is", options))
 /// {
 ///     Console.Write(token.Text);
@@ -279,7 +279,7 @@ public sealed class LlmModel : IDisposable
 
     /// <summary>
     /// True for masked-diffusion language models (Dream, LLaDA; the model has a <see cref="WellKnown.DenoiseGraph"/>): they generate with a
-    /// <see cref="DiffusionGenerator"/> (<see cref="CreateDiffusionGenerator"/>) instead of a token-by-token session.
+    /// <see cref="TextDiffusionGenerator"/> (<see cref="CreateTextDiffusionGenerator"/>) instead of a token-by-token session.
     /// </summary>
     public bool IsDiffusion => Definition.Graphs.ContainsKey(WellKnown.DenoiseGraph);
 
@@ -288,14 +288,14 @@ public sealed class LlmModel : IDisposable
     /// (prompt plus generated span).
     /// </summary>
     /// <exception cref="InvalidOperationException">The model is not a diffusion model or its vocabulary has no mask token.</exception>
-    public DiffusionGenerator CreateDiffusionGenerator()
+    public TextDiffusionGenerator CreateTextDiffusionGenerator()
     {
         int maskToken = DiffusionMaskToken();
         int context = DiffusionContext(null);
         var runner = PackedBatchRunner.Compile(Definition, WellKnown.DenoiseGraph, WellKnown.LogitsOutput, [.. _options.Devices], _options.Fallback, context, 1,
             _options.CompileDisabledFeatures(), CacheFor, _options.Log, _options.CompileMatrixPrecision(), _cancellation.Token);
         ReportReady(WellKnown.DenoiseGraph);
-        return new DiffusionGenerator(runner, Tokenizer, maskToken, Definition.Property(WellKnown.DiffusionShiftLogits, false));
+        return new TextDiffusionGenerator(runner, Tokenizer, maskToken, Definition.Property(WellKnown.DiffusionShiftLogits, false));
     }
 
     /// <summary>

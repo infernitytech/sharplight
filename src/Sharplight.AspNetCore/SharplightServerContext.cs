@@ -1,5 +1,5 @@
 using Microsoft.AspNetCore.Http;
-using Sharplight.Llm.Serving;
+using Sharplight.Llm;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
 
@@ -118,13 +118,13 @@ internal sealed class SharplightServerContext
     public static string ResponseName(HttpContext http, ModelLease lease) => SharplightRequestFeature.Of(http)?.Model ?? lease.Name;
 
     /// <summary>Sampling defaults of the request.</summary>
-    public SamplingParams DefaultSampling(HttpContext http) => Defaults(http)?.Sampling ?? Options.DefaultSampling;
+    public SamplingOptions DefaultSampling(HttpContext http) => Defaults(http)?.Sampling ?? Options.DefaultSampling;
 
     /// <summary>The request's time budget.</summary>
     public TimeSpan? RequestTimeout(HttpContext http) => Defaults(http)?.RequestTimeout ?? Options.RequestTimeout;
 
     /// <summary>
-    /// Whether a JSON response format appends its instruction to the system prompt (<see cref="ChatRequest.ResponseFormatHint"/>): the
+    /// Whether a JSON response format appends its instruction to the system prompt (<see cref="Llm.Structured.OutputFormat.AddsPromptHint"/>): the
     /// request's <c>response_format_hint</c>, else the request context's default, else <see cref="SharplightServerOptions.ResponseFormatHint"/>;
     /// null leaves it to the model's <see cref="ModelServiceOptions.ResponseFormatHint"/>.
     /// </summary>

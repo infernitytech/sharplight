@@ -138,12 +138,12 @@ default's, an unset default the built-in value; `HostedModelSettings.Resolve` me
 `slots` of a `task` model with `task` `speech-to-speech` (Moshi; #876) is its number of concurrent conversations: the model's `slots`, else the defaults' `slots`,
 else 1: the loader creates that many `ISpeechConversation` clients over the one loaded model (shared weights; each holds its own temporal-transformer
 state and codec graphs, so memory grows per slot). `/v1/audio/conversation` takes a free client per request and refuses
-with 429 `model_busy` when none frees up within `AudioModels.ConversationQueueTimeout` (default 30 s).
+with 429 `model_busy` when none frees up within `AudioApiOptions.ConversationQueueTimeout` (default 30 s).
 
 `slots` of a `task` model with `task` `speech-recognition` (#979) is likewise its number of concurrent live transcriptions (the model's `slots`, else
 the defaults', else 1): that many `ISpeechRecognizer` clients over the one loaded model. They share the weights; each compiles its own graphs on its first
 request (encoder, decoder with its KV caches, feature front end) and holds its own decoding state. The `/v1/audio/transcriptions` WebSocket takes a free
-client per connection (429 `model_busy` after `AudioModels.LiveTranscriptionQueueTimeout`); uploads take no client of their own but run on the least busy
+client per connection (429 `model_busy` after `AudioApiOptions.LiveTranscriptionQueueTimeout`); uploads take no client of their own but run on the least busy
 one (no live transcription and the fewest uploads in flight; sequential uploads stay on the first client, so idle slots compile nothing). For both
 kinds the file-size estimate of the footprint (weights plus a quarter for activations and state plus 256 MiB) counts the activation part once per slot.
 

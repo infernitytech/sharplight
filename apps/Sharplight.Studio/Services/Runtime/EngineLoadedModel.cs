@@ -355,10 +355,10 @@ internal sealed class EngineLoadedModel : IEngineModel
     {
         var request = ChatRequestMapper.ToChatRequest(input, _reasoningTemplate);
         // Building the prompt (template, tokenization, grammar, image decoding and preprocessing) can take a while: not on the caller's thread.
-        var run = await Task.Run(() => instance.Service.StartChat(request, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var run = await Task.Run(() => instance.Service.Submit(request, cancellationToken), cancellationToken).ConfigureAwait(false);
         await foreach (var chatEvent in run.ReadAllAsync(CancellationToken.None).ConfigureAwait(false))
         {
-            if (chatEvent.Content is { Length: > 0 } content)
+            if (chatEvent.Text is { Length: > 0 } content)
             {
                 yield return ChatStreamUpdate.Content(content);
             }
@@ -373,7 +373,7 @@ internal sealed class EngineLoadedModel : IEngineModel
             else if (chatEvent.Finish is { } finish)
             {
                 var stats = ChatRequestMapper.ToStats(chatEvent.Usage ?? default, chatEvent.Timings, finish);
-                yield return ChatStreamUpdate.Finished(stats, chatEvent.Error);
+                yield return ChatStreamUpdate.Finished(stats, chatEvent.Failure?.Message);
             }
         }
     }

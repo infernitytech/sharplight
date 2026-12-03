@@ -121,7 +121,7 @@ public class BatchedMultimodalTests
     {
         using var session = model.CreateSession(image is null ? WellKnown.DecodeGraph : WellKnown.DecodeMultimodalGraph);
         var generator = new Generator(session, model.Tokenizer, vision);
-        var options = new TextGenerationOptions { MaxNewTokens = count, Sampling = SamplingOptions.Greedy, StopAtEog = stopAtEog };
+        var options = new TextGenerationOptions { MaxTokens = count, Sampling = SamplingOptions.Greedy, StopAtEog = stopAtEog };
         var tokens = image is null ? generator.Generate(prompt, options) : generator.Generate(prompt, [image], options);
         return [.. tokens.Where(t => t.Id >= 0).Select(t => t.Id)];
     }
@@ -131,7 +131,7 @@ public class BatchedMultimodalTests
         var request = new GenerationRequest
         {
             PromptTokens = model.Tokenizer.Encode(prompt, addSpecial: true, parseSpecial: true),
-            MaxTokens = count, StopAtEog = stopAtEog, Logprobs = true, Sampling = SamplingParams.GreedyDefault,
+            MaxTokens = count, StopAtEog = stopAtEog, Logprobs = true, Sampling = SamplingOptions.Greedy,
         };
         return image is null ? request : images.WithImages(request, [image]);
     }
@@ -142,10 +142,10 @@ public class BatchedMultimodalTests
         var results = await Task.WhenAll(handles.Select(h => h.CompleteAsync(ct)));
         foreach (var r in results)
         {
-            Assert.Null(r.Error);
+            Assert.Null(r.Failure);
         }
 
-        return [.. results.Select(r => (r.Logprobs.Select(l => l.TokenId).ToArray(), r.Usage))];
+        return [.. results.Select(r => (r.Logprobs.Select(l => l.Id).ToArray(), r.Usage))];
     }
 
     [Theory]
@@ -298,8 +298,8 @@ public class BatchedMultimodalTests
         GenerationTimings timings = default;
         await foreach (var chunk in engine.Submit(request, ct).ReadAllAsync(ct))
         {
-            Assert.Null(chunk.Error);
-            ids.AddRange(chunk.Logprobs?.Select(l => l.TokenId) ?? []);
+            Assert.Null(chunk.Failure);
+            ids.AddRange(chunk.Logprobs?.Select(l => l.Id) ?? []);
             if (chunk.Timings is { } t)
             {
                 timings = t;

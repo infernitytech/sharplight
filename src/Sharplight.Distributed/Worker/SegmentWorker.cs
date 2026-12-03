@@ -19,7 +19,7 @@ namespace Sharplight.Distributed.Worker;
 /// <example>
 /// <code>
 /// var model = services.GetRequiredService&lt;ModelLoader&gt;().Build("qwen3-8b-q4_k_m.gguf");
-/// using var worker = new SegmentWorker(model, new SegmentWorkerOptions { Listen = "0.0.0.0:7070", Devices = [new DeviceSlot { Device = gpu }] });
+/// using var worker = new SegmentWorker(model, new SegmentWorkerOptions { Listen = new SegmentEndpoint("0.0.0.0", 7070), Devices = [new DeviceSlot { Device = gpu }] });
 /// worker.Start();
 /// await worker.Completion;
 /// </code>
@@ -90,7 +90,6 @@ public sealed class SegmentWorker : IDisposable
     internal Runtime.Experts.ExpertStore? DiskExperts { get; }
 
     /// <summary>Starts listening and accepting connections.</summary>
-    /// <exception cref="FormatException"><see cref="SegmentWorkerOptions.Listen"/> is not <c>host:port</c>.</exception>
     /// <exception cref="InvalidOperationException">The worker was started already.</exception>
     public void Start()
     {
@@ -100,7 +99,7 @@ public sealed class SegmentWorker : IDisposable
             throw new InvalidOperationException("The segment worker is started already.");
         }
 
-        _listener = _transport.Listen(SegmentEndpoint.Parse(_options.Listen));
+        _listener = _transport.Listen(_options.Listen);
         Log($"segment worker {_options.Name} listening on {_listener.LocalEndpoint} ({_transport.Name}), model {_model.Name} ({_model.Architecture}), "
             + string.Join(", ", Describe().Select(d => $"{d.Name}{(d.IsFallback ? " (fallback)" : "")} {d.AvailableMemory >> 20} MiB free")));
         _ = AcceptLoop(_listener);
@@ -111,7 +110,7 @@ public sealed class SegmentWorker : IDisposable
     {
         Name = _options.Name,
         InstanceId = InstanceId,
-        AdvertisedEndpoint = _options.Advertise is { } advertise ? SegmentEndpoint.Parse(advertise) : null,
+        AdvertisedEndpoint = _options.Advertise,
         ModelName = _model.Name,
         Architecture = _model.Architecture,
         Devices = Describe(),

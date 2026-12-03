@@ -7,10 +7,10 @@ these seams; without them everything behaves as before.
 | Seam | Interface / type | Default |
 |---|---|---|
 | Mapping into route groups | `routes.MapSharplightServer(o => ...)` on any `IEndpointRouteBuilder` (e.g. `app.MapGroup("/e/{endpoint}")`) | the root, once |
-| Authentication | `IApiKeyValidator` → `ApiKeyValidationResult(IsValid, Principal, Scope)` | `StaticApiKeyValidator` over `SharplightServerOptions.ApiKeys` (empty = anonymous) |
-| Per-request resolution | `IModelEndpointResolver` → `SharplightRequestContext` | `DefaultModelEndpointResolver`: every served model, global defaults, any tools, the key's scope |
+| Authentication | `IApiKeyValidator` → `ApiKeyValidationResult(IsValid, Principal, Scope)` | a constant-time check of `SharplightServerOptions.ApiKeys` (empty = anonymous) |
+| Per-request resolution | `IModelEndpointResolver` → `SharplightRequestContext` | every served model, global defaults, any tools, the key's scope |
 | Quotas, rate limits, concurrency | `IRequestAdmission.AdmitAsync(context, model, http)`; throw `ApiException.TooManyRequests(...)` to refuse, return a handle to hold a slot | none |
-| Usage | `ISharplightUsageObserver.OnRequestCompleted(SharplightUsage)` | none |
+| Usage | `IUsageObserver.OnRequestCompleted(SharplightUsage)` | none |
 | Metrics | `SharplightServerMetrics`, meter `Sharplight.AspNetCore` | always registered |
 | Prefix-cache isolation | `SharplightRequestContext.Scope` → `GenerationRequest.CachePartition` | one partition |
 
@@ -40,7 +40,7 @@ Handlers and middleware read it with `HttpContext.GetSharplightRequestContext()`
 builder.Services.AddSharplight();
 builder.Services.AddSharplightHosting("hosting.json");
 builder.Services.AddSharplightServer(o => o.Admin = false);
-builder.Services.AddSingleton<ISharplightUsageObserver, UsageWriter>();     // e.g. writes usage records
+builder.Services.AddSingleton<IUsageObserver, UsageWriter>();     // e.g. writes usage records
 
 var app = builder.Build();
 app.UseSharplightServer();                                                  // CORS and error mapping for the other routes
@@ -49,11 +49,15 @@ app.MapSharplightServer(o =>                                                // h
     o.OpenAi = false;
     o.Anthropic = false;
     o.Retrieval = false;
-    o.Media = false;
+    o.Audio = false;
+    o.Images = false;
+    o.TimeSeries = false;
+    o.Classification = false;
 });
 app.MapGroup("/e/{endpoint}").MapSharplightServer(o =>
 {
     o.Operations = false;
+    o.Metrics = false;
     o.Admin = false;
     o.KeyValidator = new EndpointKeyValidator(keyStore);                    // ApiKeyValidationResult(true, userId, scope: spaceId)
     o.Resolver = new EndpointResolver(endpointStore);                       // models, aliases, defaults, tools of the endpoint
@@ -61,8 +65,9 @@ app.MapGroup("/e/{endpoint}").MapSharplightServer(o =>
 });
 ```
 
-`Media` switches the audio and image endpoints together; `Audio` and `Images` (null = `Media`) decide each on its own, e.g. `o.Media = false;
-o.Audio = true;` serves the host's speech models but no image generation on a route group.
+Every switch of `SharplightEndpointOptions` is a plain flag, on by default (`SharplightServerOptions` has none): `OpenAi`, `Anthropic`,
+`Retrieval`, `Audio`, `Images`, `TimeSeries`, `Classification`, `Operations` (`/health*`), `Metrics` (`/metrics`) and `Admin`, e.g.
+`o.Images = false;` serves the host's speech models but no image generation on a route group.
 
 A resolver for such an endpoint might read the route value and return:
 
@@ -72,7 +77,7 @@ return new SharplightRequestContext
     Scope = authentication.Scope,
     Principal = authentication.Principal,
     Models = new Dictionary<string, string> { ["chat"] = "qwen3-4b", ["embed"] = "bge-small" },
-    Defaults = new SharplightRequestDefaults { Sampling = new SamplingParams { Temperature = 0.3f }, MaxTokensLimit = 4096 },
+    Defaults = new SharplightRequestDefaults { Sampling = new SamplingOptions { Temperature = 0.3f }, MaxTokensLimit = 4096 },
     AllowedTools = new HashSet<string> { "search" },
     Properties = new Dictionary<string, object?> { ["endpoint"] = endpointId },
 };

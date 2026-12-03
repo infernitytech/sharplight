@@ -20,15 +20,10 @@ internal static class AdminApi
 {
     extension(IEndpointRouteBuilder routes)
     {
-        /// <summary>Maps the <c>/admin/models</c> endpoints (nothing when <see cref="SharplightServerOptions.Admin"/> is off).</summary>
-    public IEndpointRouteBuilder MapAdmin()
+        /// <summary>Maps the <c>/admin/models</c> endpoints (<see cref="SharplightEndpointOptions.Admin"/>).</summary>
+        public IEndpointRouteBuilder MapAdmin()
         {
             var ctx = routes.ServiceProvider.GetRequiredService<SharplightServerContext>();
-            if (!ctx.Options.Admin)
-            {
-                return routes;
-            }
-
             var host = ctx.Host;
 
             routes.MapGet("/admin/models", async http =>

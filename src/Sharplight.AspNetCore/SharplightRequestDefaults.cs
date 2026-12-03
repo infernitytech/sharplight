@@ -1,4 +1,4 @@
-using Sharplight.Llm.Serving;
+using Sharplight.Llm;
 
 namespace Sharplight.AspNetCore;
 
@@ -9,7 +9,7 @@ namespace Sharplight.AspNetCore;
 public sealed record SharplightRequestDefaults
 {
     /// <summary>Sampling parameters a request leaves out.</summary>
-    public SamplingParams? Sampling { get; init; }
+    public SamplingOptions? Sampling { get; init; }
 
     /// <summary>Generated tokens when the request names no limit.</summary>
     public int? MaxTokens { get; init; }
