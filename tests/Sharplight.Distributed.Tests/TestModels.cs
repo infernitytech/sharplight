@@ -48,7 +48,7 @@ internal static class TestModels
             Listen = "127.0.0.1:0",
             Name = "test-worker",
             Devices = [new DeviceSlot { Device = Cpu(), MemoryLimit = MemoryLimit }],
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         };
         configure?.Invoke(options);
         var worker = new SegmentWorker(definition ?? Loader.Build(Loader.Open(model)), options);
@@ -71,7 +71,7 @@ internal static class TestModels
         {
             ModelPath = path,
             Devices = [.. devices.Select(d => new DeviceSlot { Device = d, Weight = 1, MemoryLimit = MemoryLimit })],
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
             ContextLength = context,
             MaxBatchTokens = 32,
         }));

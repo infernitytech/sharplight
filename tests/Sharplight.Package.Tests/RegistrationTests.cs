@@ -54,7 +54,7 @@ public class RegistrationTests
         Assert.DoesNotContain(services, d => d.ImplementationType == typeof(SeedVrAdapter));
         using var provider = services.BuildServiceProvider();
         Assert.Equal(["cpu"], provider.GetServices<IExecutionProvider>().Select(p => p.Name));
-        Assert.IsType<WavAudioDecoder>(provider.GetRequiredService<IAudioDecoder>());
+        Assert.Equal("WavAudioFileDecoder", provider.GetRequiredService<IAudioFileDecoder>().GetType().Name);
         Assert.NotNull(provider.GetRequiredService<ModelLoader>());
     }
 

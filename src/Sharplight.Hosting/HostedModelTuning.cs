@@ -63,36 +63,16 @@ public class HostedModelTuning
     public bool? CpuOffload { get; set; }
 
     /// <summary>
-    /// Opt-in, with <see cref="CpuOffload"/>: routed experts that fit neither the GPU nor host memory stay on disk and are read on demand (MoE models
-    /// larger than RAM + VRAM, decode at the disk's speed; see <see cref="Tasks.TaskLoadOptions.ExpertsOnDisk"/>).
+    /// Routed-expert settings (split from their layers; opt-in with <see cref="CpuOffload"/> left on disk and read on demand, cache size, reader,
+    /// ...; see <see cref="Tasks.ExpertOptions"/>). A model's members override the defaults' member by member. JSON:
+    /// <c>"experts": { "onDisk": true, "cache": "24G", "readDepth": 32 }</c>.
     /// </summary>
-    public bool? ExpertsOnDisk { get; set; }
-
-    /// <summary>
-    /// With <see cref="ExpertsOnDisk"/>: bytes of host memory for the cache of experts read from disk (JSON: a number of bytes or <c>"4G"</c>);
-    /// unset = sized from the free host memory.
-    /// </summary>
-    [JsonPropertyName("expertCache")]
-    [JsonConverter(typeof(NullableMemorySizeJsonConverter))]
-    public long? ExpertCacheBytes { get; set; }
-
-    /// <summary>
-    /// With <see cref="ExpertsOnDisk"/>: reads of experts in flight at most (at least 1), unset for the reader's own depth, which the expert store
-    /// widens on high-latency storage (<see cref="Tasks.TaskLoadOptions.ExpertReadDepth"/>; <c>SHARPLIGHT_EXPERT_READ_DEPTH</c> overrides it).
-    /// </summary>
-    public int? ExpertReadDepth { get; set; }
-
-    /// <summary>
-    /// With <see cref="ExpertsOnDisk"/>: routed layers ahead whose experts are predicted and read ahead: 0 none, 1 (built-in default) the next layer,
-    /// 2 also the one after it, for slow drives (<see cref="Tasks.TaskLoadOptions.ExpertPredictionLayers"/>; the toggles <c>SHARPLIGHT_EXPERT_PREDICT</c> /
-    /// <c>_AHEAD</c> override it).
-    /// </summary>
-    public int? ExpertPredictionLayers { get; set; }
+    public HostedExpertOptions? Experts { get; set; }
 
     /// <summary>
     /// Precision of the products of f32-weight matmuls, convolutions and attention: <c>strict</c> (built-in default, as accurate as f32), <c>fast</c>
-    /// (TF32-class, opt-in) or <c>full</c> (f32-accurate activations for f16 / bf16 weights too); see <see cref="Tasks.TaskLoadOptions.MatrixPrecision"/>.
-    /// The toggle <c>SHARPLIGHT_MATRIX_PRECISION</c> overrides it.
+    /// (TF32-class, opt-in), <c>reduced</c> (plain f16 products, opt-in) or <c>full</c> (f32-accurate activations for f16 / bf16 weights too); see
+    /// <see cref="Tasks.TaskLoadOptions.MatrixPrecision"/>. The toggle <c>SHARPLIGHT_MATRIX_PRECISION</c> overrides it.
     /// </summary>
     public Runtime.MatrixPrecision? MatrixPrecision { get; set; }
 
@@ -102,15 +82,6 @@ public class HostedModelTuning
     /// fails when the package cannot be); see <see cref="Models.AdapterOptions.PackageGraphs"/>. Other model files ignore it.
     /// </summary>
     public Models.PackageGraphs? PackageGraphs { get; set; }
-
-    /// <summary>Allow faster kernels with reduced (f16) precision where the default keeps near-f32 accuracy (built-in default off).</summary>
-    public bool? ReducedPrecision { get; set; }
-
-    /// <summary>
-    /// The block-scaled FP8 mode for models with block-scaled E4M3 weights on devices that have it (built-in default on; see
-    /// <see cref="Tasks.TaskLoadOptions.BlockScaledFp8"/>); false keeps the checkpoints' f32 scales.
-    /// </summary>
-    public bool? BlockScaledFp8 { get; set; }
 
     /// <summary>
     /// Unload the model after it served nothing for this long (it reloads on demand); zero = never, as is unset (the built-in default). JSON: a number

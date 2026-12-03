@@ -45,7 +45,7 @@ public sealed class SubmissionBudgetTests
         {
             Devices = [new DeviceSlot { Device = d }],
             Compile = new CompileOptions { MaxTokens = 32, ContextLength = 128, SymbolBounds = new Dictionary<string, long> { ["R"] = 32 } },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
         using var vk = Compile(dev);
         using var cpu = Compile(Gpu.Cpu);

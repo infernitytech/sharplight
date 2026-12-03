@@ -94,7 +94,7 @@ public class EmbeddingFamilyTests
         using var device = slot.Device;
         using var taskModel = TaskModel.Load(TestHost.Loader, new TaskLoadOptions
         {
-            ModelPath = path, Devices = [slot], MaxBatchTokens = 256, HalfPrecisionMatrices = null,
+            ModelPath = path, Devices = [slot], MaxBatchTokens = 256, WeightStorage = WeightStorage.HalfOnGpu,
             Adapter = new AdapterOptions { EmbeddingPooling = pooling, EmbeddingNormalize = false },
         }, TestContext.Current.CancellationToken);
         using var embedder = TestHost.Services.GetRequiredService<TaskClientProvider>().Create<ITextEmbedder>(taskModel);

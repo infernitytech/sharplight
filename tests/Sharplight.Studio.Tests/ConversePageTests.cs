@@ -96,10 +96,10 @@ public sealed class ConversePageTests
 
         var output = Assert.Single(page.Gallery.Items);
         Assert.Equal([ConversePageViewModel.ReplyName, ConversePageViewModel.TranscriptName, ConversePageViewModel.InputName], output.Files.Select(file => file.Name));
-        var reply = WavFile.Read(output.Files[0].Path);
+        var reply = TestWav.Read(output.Files[0].Path);
         Assert.Equal(24000, reply.SampleRate);
         Assert.Equal(36000, reply.Samples.Length);
-        Assert.Equal(24000, WavFile.Read(output.Files[2].Path).Samples.Length);
+        Assert.Equal(24000, TestWav.Read(output.Files[2].Path).Samples.Length);
         string lines = await File.ReadAllTextAsync(output.Files[1].Path, TestContext.Current.CancellationToken);
         Assert.Equal("00:00.0\tHi\n00:00.1\tthere\n", lines);
         Assert.Equal("Live conversation", Assert.Single(page.History.Items).Title);
@@ -108,7 +108,7 @@ public sealed class ConversePageTests
         string target = services.Directory + "/reply.wav";
         services.Platform.SaveTo = target;
         await page.SaveCommand.ExecuteAsync(null);
-        Assert.Equal(36000, WavFile.Read(target).Samples.Length);
+        Assert.Equal(36000, TestWav.Read(target).Samples.Length);
         await page.CopyCommand.ExecuteAsync(null);
         Assert.Equal("Hi there", services.Platform.Copied.Single());
     }
@@ -162,7 +162,7 @@ public sealed class ConversePageTests
         Assert.Contains("Choose or record a clip", page.RunHint, StringComparison.Ordinal);
 
         string path = services.Directory + "/hello.wav";
-        WavFile.Write(path, new AudioBuffer(new float[32000], 16000));
+        TestWav.Write(path, new AudioBuffer(new float[32000], 16000));
         Assert.True(await page.SetAudioAsync(path));
         Assert.True(page.IsRecordingMode);
         Assert.Contains("2.0 s", page.AudioSummary, StringComparison.Ordinal);

@@ -49,8 +49,6 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
                 BatchTokens = runtime.BatchTokens,
                 KvCacheType = runtime.KvCacheType?.Name,
                 CpuOffload = runtime.CpuOffload,
-                ExpertsOnDisk = runtime.ExpertsOnDisk,
-                ExpertCacheBytes = runtime.ExpertCacheBytes,
                 // A multi-sequence decoder can roll its context back to the part the next turn's prompt shares (the template rewrites
                 // the end of earlier answers, e.g. drops their reasoning), which the single-slot decoder cannot; a paged pool of one
                 // context keeps the memory at one slot's.
@@ -59,11 +57,9 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
                 Lazy = true,
                 Auxiliary = settings.AudioTowerPath is { } tower ? new Dictionary<string, string> { [Vision.AuxiliaryRoles.Audio] = tower } : null,
             });
-            options.Defaults.ReducedPrecision = runtime.ReducedPrecision;
             options.Defaults.MatrixPrecision = runtime.MatrixPrecision ?? options.Defaults.MatrixPrecision;
             options.Defaults.PackageGraphs = runtime.PackageGraphs ?? options.Defaults.PackageGraphs;
-            options.Defaults.ExpertReadDepth = runtime.ExpertReadDepth;
-            options.Defaults.ExpertPredictionLayers = runtime.ExpertPredictionLayers ?? options.Defaults.ExpertPredictionLayers;
+            HostingOptionsBuilder.ApplyExperts(options.Defaults.Experts ??= new(), runtime);
             options.CpuThreads = runtime.Threads;
             options.ConfigureLoad = (_, load) =>
             {

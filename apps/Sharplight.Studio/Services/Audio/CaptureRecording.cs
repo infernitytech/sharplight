@@ -8,14 +8,14 @@ internal sealed class CaptureRecording : IRecording
     private static readonly TimeSpan s_pollInterval = TimeSpan.FromMilliseconds(20);
 
     private readonly IAudioInput _input;
-    private readonly IAudioEncoder _encoder;
+    private readonly IAudioFileEncoder _encoder;
     private readonly string _path;
     private readonly List<float> _samples = [];
     private readonly CancellationTokenSource _stop = new();
     private readonly Task _loop;
     private int _finished;
 
-    public CaptureRecording(IAudioInput input, IAudioEncoder encoder, string path)
+    public CaptureRecording(IAudioInput input, IAudioFileEncoder encoder, string path)
     {
         _input = input;
         _encoder = encoder;

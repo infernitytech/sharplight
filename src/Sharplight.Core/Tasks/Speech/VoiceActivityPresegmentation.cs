@@ -5,7 +5,7 @@ using Sharplight.Audio;
 namespace Sharplight.Speech;
 
 /// <summary>
-/// Pre-segmentation of long recordings by a voice activity detector (<see cref="SpeechRecognitionOptions.UseVoiceActivityDetection"/>): the speech segments are grouped into
+/// Pre-segmentation of long recordings by a voice activity detector (<see cref="SpeechRecognitionOptions.VoiceActivity"/>): the speech segments are grouped into
 /// windows of at most <see cref="MaxWindow"/>, each window is transcribed on its own, and the segment and word times are moved back to the recording's timeline.
 /// </summary>
 internal static class VoiceActivityPresegmentation
@@ -14,20 +14,32 @@ internal static class VoiceActivityPresegmentation
     public static readonly TimeSpan MaxWindow = TimeSpan.FromSeconds(30);
 
     /// <summary>Transcribes the speech of <paramref name="audio"/> window by window with <paramref name="recognizer"/>.</summary>
-    /// <param name="recognizer">The recognizer; called with the detection option off for each window.</param>
-    /// <param name="services">The container a detector is resolved from when the options carry none, or <see langword="null"/>.</param>
+    /// <param name="recognizer">The recognizer; called without <see cref="SpeechRecognitionOptions.VoiceActivity"/> for each window.</param>
+    /// <param name="services">The container the detector is resolved from, or <see langword="null"/>.</param>
     /// <param name="audio">The recording.</param>
-    /// <param name="options">The request, with <see cref="SpeechRecognitionOptions.UseVoiceActivityDetection"/> on.</param>
+    /// <param name="options">The request, with <see cref="SpeechRecognitionOptions.VoiceActivity"/> set.</param>
     /// <param name="cancellationToken">Stops between windows and inside them.</param>
-    /// <exception cref="InvalidOperationException">No detector is set.</exception>
-    public static async IAsyncEnumerable<TranscriptionSegment> TranscribeAsync(ISpeechRecognizer recognizer, IServiceProvider? services, AudioBuffer audio, SpeechRecognitionOptions options,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
+    /// <exception cref="InvalidOperationException">The container has no detector.</exception>
+    public static IAsyncEnumerable<TranscriptionSegment> TranscribeAsync(ISpeechRecognizer recognizer, IServiceProvider? services, AudioBuffer audio, SpeechRecognitionOptions options,
+        CancellationToken cancellationToken)
     {
-        var detector = options.VoiceActivityDetector ?? Resolve(services, options.VoiceActivityDetectorKey)
-            ?? throw new InvalidOperationException("SpeechRecognitionOptions.UseVoiceActivityDetection needs a voice activity detector: set SpeechRecognitionOptions.VoiceActivityDetector, "
-                + "or register one with services.AddTaskClient<IVoiceActivityDetector>(...) (keyed by SpeechRecognitionOptions.VoiceActivityDetectorKey, or unkeyed).");
+        var detector = services?.GetService<IVoiceActivityDetector>()
+            ?? throw new InvalidOperationException("SpeechRecognitionOptions.VoiceActivity needs a voice activity detector: register one with "
+                + "services.AddTaskClient<IVoiceActivityDetector>(...), or attach one with recognizer.WithVoiceActivityDetector(detector).");
+        return TranscribeAsync(recognizer, detector, audio, options, cancellationToken);
+    }
+
+    /// <summary>Transcribes the speech of <paramref name="audio"/> window by window with <paramref name="recognizer"/>.</summary>
+    /// <param name="recognizer">The recognizer; called without <see cref="SpeechRecognitionOptions.VoiceActivity"/> for each window.</param>
+    /// <param name="detector">The detector that finds the speech.</param>
+    /// <param name="audio">The recording.</param>
+    /// <param name="options">The request, with <see cref="SpeechRecognitionOptions.VoiceActivity"/> set.</param>
+    /// <param name="cancellationToken">Stops between windows and inside them.</param>
+    public static async IAsyncEnumerable<TranscriptionSegment> TranscribeAsync(ISpeechRecognizer recognizer, IVoiceActivityDetector detector, AudioBuffer audio,
+        SpeechRecognitionOptions options, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
         var speech = await detector.DetectAsync(audio, options.VoiceActivity, cancellationToken).ConfigureAwait(false);
-        var inner = options with { UseVoiceActivityDetection = false, VoiceActivityDetector = null, VoiceActivityDetectorKey = null };
+        var inner = options with { VoiceActivity = null };
         foreach (var (start, end) in Windows(speech, audio.SampleRate))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -42,18 +54,6 @@ internal static class VoiceActivityPresegmentation
                 };
             }
         }
-    }
-
-    private static IVoiceActivityDetector? Resolve(IServiceProvider? services, object? key)
-    {
-        if (services is null)
-        {
-            return null;
-        }
-
-        return key is null
-            ? services.GetService<IVoiceActivityDetector>()
-            : services.GetKeyedService<IVoiceActivityDetector>(key);
     }
 
     /// <summary>Groups consecutive speech segments into windows of at most <see cref="MaxWindow"/> (a single longer segment is a window of its own).</summary>

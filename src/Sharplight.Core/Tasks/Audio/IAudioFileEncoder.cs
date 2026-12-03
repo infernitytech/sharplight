@@ -1,7 +1,11 @@
 namespace Sharplight.Audio;
 
-/// <summary>Encodes <see cref="AudioBuffer"/>s to audio files.</summary>
-public interface IAudioEncoder
+/// <summary>
+/// Encodes <see cref="AudioBuffer"/>s to audio files. Resolve it from the container: <c>services.AddWavAudioCodecs()</c> registers the built-in WAV-only
+/// encoder, <c>services.AddSharplightAudio()</c> (package <c>Sharplight.Audio</c>) one that also writes Ogg Opus. Not to be confused with neural
+/// audio codecs (<see cref="IAudioCodec"/>).
+/// </summary>
+public interface IAudioFileEncoder
 {
     /// <summary>Whether <paramref name="format"/> can be written by this encoder.</summary>
     /// <param name="format">The format to test.</param>

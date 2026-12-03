@@ -74,7 +74,7 @@ public sealed class ServerEndpointTests : IAsyncLifetime
         AddAll();
 
         var wav = new MemoryStream();
-        WavFile.Write(wav, new AudioBuffer(new float[16000], 16000));
+        TestWav.Write(wav, new AudioBuffer(new float[16000], 16000));
         using var form = new MultipartFormDataContent { { new ByteArrayContent(wav.ToArray()), "file", "talk.wav" }, { new StringContent("whisper"), "model" } };
         using var transcription = await _client.PostAsync(_url + "/v1/audio/transcriptions", form, TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.OK, transcription.StatusCode);
@@ -83,7 +83,7 @@ public sealed class ServerEndpointTests : IAsyncLifetime
 
         using var speech = await PostJson("/v1/audio/speech", """{"model":"tts","input":"hello brave new world"}""");
         Assert.Equal(HttpStatusCode.OK, speech.StatusCode);
-        var spoken = WavFile.Read(new MemoryStream(await speech.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken)));
+        var spoken = TestWav.Read(new MemoryStream(await speech.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken)));
         Assert.Equal(24000, spoken.SampleRate);
         Assert.Equal("hello brave new world", _synthesizer.Requests.Single().Text);
 

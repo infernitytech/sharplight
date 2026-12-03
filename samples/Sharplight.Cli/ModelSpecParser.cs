@@ -80,10 +80,10 @@ internal static class ModelSpecParser
                     model.PackageGraphs = Enum.Parse<Models.PackageGraphs>(value, ignoreCase: true);
                     break;
                 case "expert-read-depth":
-                    model.ExpertReadDepth = int.Parse(value, CultureInfo.InvariantCulture);
+                    (model.Experts ??= new()).ReadDepth = int.Parse(value, CultureInfo.InvariantCulture);
                     break;
                 case "expert-predict":
-                    model.ExpertPredictionLayers = int.Parse(value, CultureInfo.InvariantCulture);
+                    (model.Experts ??= new()).PredictionLayers = int.Parse(value, CultureInfo.InvariantCulture);
                     break;
                 case "idle":
                     model.IdleTimeout = TimeSpan.FromSeconds(double.Parse(value, CultureInfo.InvariantCulture));

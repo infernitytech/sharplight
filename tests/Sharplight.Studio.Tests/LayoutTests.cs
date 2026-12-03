@@ -130,7 +130,7 @@ public sealed class LayoutTests
         services.Runtime.Add(whisper);
         services.Runtime.Add(tts);
         string wav = services.Directory + "/jfk.wav";
-        WavFile.Write(wav, new AudioBuffer(Enumerable.Range(0, 16000 * 11).Select(i => 0.2f * MathF.Sin(2 * MathF.PI * 220 * i / 16000)).ToArray(), 16000));
+        TestWav.Write(wav, new AudioBuffer(Enumerable.Range(0, 16000 * 11).Select(i => 0.2f * MathF.Sin(2 * MathF.PI * 220 * i / 16000)).ToArray(), 16000));
         new ThemeService(Application.Current!).Apply(AppTheme.Light, "Violet");
         var viewModel = new MainWindowViewModel(services.Services);
         var window = new MainWindow { DataContext = viewModel, Width = 1440, Height = 900 };

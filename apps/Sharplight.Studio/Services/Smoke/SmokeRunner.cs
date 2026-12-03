@@ -21,7 +21,7 @@ internal sealed class SmokeRunner
 
     private readonly IFeedService _feed;
     private readonly IModelRuntime _runtime;
-    private readonly IAudioDecoder _decoder;
+    private readonly IAudioFileDecoder _decoder;
     private readonly string _workDirectory;
     private readonly ILogger _logger;
     private readonly string _provider;
@@ -39,7 +39,7 @@ internal sealed class SmokeRunner
     /// <param name="logger">Receives a line per step.</param>
     /// <param name="provider">The execution provider the package is loaded on: <c>cpu</c> (the default), or a GPU provider such as <c>cuda</c> or <c>vulkan</c>
     /// (the run fails when the machine has no device of it).</param>
-    public SmokeRunner(IFeedService feed, IModelRuntime runtime, IAudioDecoder decoder, string workDirectory, ILogger logger, string provider = "cpu")
+    public SmokeRunner(IFeedService feed, IModelRuntime runtime, IAudioFileDecoder decoder, string workDirectory, ILogger logger, string provider = "cpu")
     {
         _provider = provider.Trim().ToLowerInvariant();
         _feed = feed;

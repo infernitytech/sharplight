@@ -65,7 +65,7 @@ public sealed record HostedModelStatus
     /// <summary>Why its last load failed.</summary>
     public string? Error { get; init; }
 
-    /// <summary>Whether routed experts of the loaded model are read from disk (<see cref="HostedModelTuning.ExpertsOnDisk"/>, and they did not fit memory).</summary>
+    /// <summary>Whether routed experts of the loaded model are read from disk (<see cref="HostedExpertOptions.OnDisk"/>, and they did not fit memory).</summary>
     public bool ExpertsFromDisk { get; init; }
 
     /// <summary>Bytes of the routed experts left on disk, 0 when none.</summary>

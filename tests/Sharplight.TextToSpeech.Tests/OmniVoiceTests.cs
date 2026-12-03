@@ -197,7 +197,7 @@ public class OmniVoiceTests
         var greedy = new Sharplight.Llm.SamplingOptions { Temperature = 0f };
         var options = new SpeechSynthesisOptions
         {
-            Language = "English", ReferenceAudio = WavFile.Read(jfk), ReferenceText = Info("clone").GetProperty("ref_text").GetString(), Sampling = greedy,
+            Language = "English", Voice = SpeechVoice.FromRecording(WavFile.Read(jfk), Info("clone").GetProperty("ref_text").GetString()), Sampling = greedy,
         };
         await synthesizer.SynthesizeAsync("Hi.", options, TestContext.Current.CancellationToken);   // compiles the graphs
         var watch = System.Diagnostics.Stopwatch.StartNew();
@@ -227,8 +227,8 @@ public class OmniVoiceTests
         var greedy = new Sharplight.Llm.SamplingOptions { Temperature = 0f };
         var profile = await cloner.CreateVoiceAsync("jfk", recording, transcript, TestContext.Current.CancellationToken);
         Assert.Equal("omnivoice", profile.Architecture);
-        var fromProfile = await synthesizer.SynthesizeAsync("Hello there.", new SpeechSynthesisOptions { Language = "en", VoiceProfile = profile, Sampling = greedy }, TestContext.Current.CancellationToken);
-        var fromRecording = await synthesizer.SynthesizeAsync("Hello there.", new SpeechSynthesisOptions { Language = "en", ReferenceAudio = recording, ReferenceText = transcript, Sampling = greedy }, TestContext.Current.CancellationToken);
+        var fromProfile = await synthesizer.SynthesizeAsync("Hello there.", new SpeechSynthesisOptions { Language = "en", Voice = profile, Sampling = greedy }, TestContext.Current.CancellationToken);
+        var fromRecording = await synthesizer.SynthesizeAsync("Hello there.", new SpeechSynthesisOptions { Language = "en", Voice = SpeechVoice.FromRecording(recording, transcript), Sampling = greedy }, TestContext.Current.CancellationToken);
         Assert.Equal(fromRecording.Audio.Samples.ToArray(), fromProfile.Audio.Samples.ToArray());
     }
 

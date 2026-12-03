@@ -33,22 +33,28 @@ internal sealed unsafe class MappedWeightWarmup : IDisposable
     private readonly Thread[] _threads;
     private readonly long _startTicks = System.Diagnostics.Stopwatch.GetTimestamp();
     private readonly long _bytes;
-    private readonly bool _timing = FeatureToggles.Read("SHARPLIGHT_LOAD_TIMING") is "1" or "on" or "true";
+    private readonly Action<string>? _timingLog;
     private int _read;
     private int _next;
     private int _done;
     private volatile bool _stop;
 
     /// <summary>Starts reading <paramref name="ranges"/>, the first of them first, with madvise (Linux) or file reads where a file is given (elsewhere).</summary>
-    internal MappedWeightWarmup(IEnumerable<WarmupRange> ranges)
-        : this(ranges, readFiles: !MappedMemory.IsSupported)
+    /// <param name="ranges">The ranges.</param>
+    /// <param name="timingLog">Receives the warm-up's timing line, or null (<see cref="CompileOptions.EffectiveTimingLog"/>).</param>
+    internal MappedWeightWarmup(IEnumerable<WarmupRange> ranges, Action<string>? timingLog = null)
+        : this(ranges, readFiles: !MappedMemory.IsSupported, timingLog)
     {
     }
 
     /// <summary>Starts reading <paramref name="ranges"/>; <paramref name="readFiles"/> picks file reads + touches over madvise (tests).</summary>
-    internal MappedWeightWarmup(IEnumerable<WarmupRange> ranges, bool readFiles)
+    /// <param name="ranges">The ranges.</param>
+    /// <param name="readFiles">Whether to read files instead of madvise.</param>
+    /// <param name="timingLog">Receives the warm-up's timing line, or null.</param>
+    internal MappedWeightWarmup(IEnumerable<WarmupRange> ranges, bool readFiles, Action<string>? timingLog = null)
     {
         _readFiles = readFiles;
+        _timingLog = timingLog;
         var files = new List<SafeFileHandle?>();
         var fileIndex = new Dictionary<string, int>(StringComparer.Ordinal);
         var pieces = new List<(nint, long, int, long)>();
@@ -89,7 +95,7 @@ internal sealed unsafe class MappedWeightWarmup : IDisposable
     /// <param name="options">The compile options (weights on disk or already held elsewhere are left out).</param>
     public static MappedWeightWarmup? Start(ComputeGraph graph, PlacementPlan plan, CompileOptions options)
     {
-        if (!(MappedMemory.IsSupported || OperatingSystem.IsMacOS()) || FeatureToggles.Read("SHARPLIGHT_WEIGHT_WARMUP") is "0" or "off" or "false")
+        if (!(MappedMemory.IsSupported || OperatingSystem.IsMacOS()) || !options.EffectiveWeightWarmup)
         {
             return null;
         }
@@ -101,30 +107,30 @@ internal sealed unsafe class MappedWeightWarmup : IDisposable
             return null;
         }
 
-        bool timing = FeatureToggles.Read("SHARPLIGHT_LOAD_TIMING") is "1" or "on" or "true";
+        var timingLog = options.EffectiveTimingLog;
         long reserve = ReserveBytes(total, OperatingSystem.IsMacOS());
         if (!OperatingSystem.IsMacOS())
         {
             if (bytes + copied + reserve > available)
             {
-                if (timing)
+                if (timingLog is not null)
                 {
-                    Console.Error.WriteLine($"[load] weight warm-up skipped: {bytes >> 20} MB mapped + {copied >> 20} MB copies + {reserve >> 20} MB reserve > {available >> 20} MB available");
+                    timingLog($"[load] weight warm-up skipped: {bytes >> 20} MB mapped + {copied >> 20} MB copies + {reserve >> 20} MB reserve > {available >> 20} MB available");
                 }
 
                 return null;
             }
 
-            return new MappedWeightWarmup(ranges);
+            return new MappedWeightWarmup(ranges, timingLog);
         }
 
         // macOS (#945): pages already in memory need none, and a prefix in graph order that fits is read even when the rest does not.
         long page = Environment.SystemPageSize;
         var fit = Fit(ranges, available - copied - reserve, r => r.Bytes - MappedFileReads.ResidentBytes((byte*)r.Start, r.Bytes, page), out long needed);
         long fitBytes = fit.Sum(r => r.Bytes);
-        if (timing && fitBytes < bytes)
+        if (timingLog is not null && fitBytes < bytes)
         {
-            Console.Error.WriteLine($"[load] weight warm-up {(fitBytes < MinBytes ? "skipped" : $"cut to the first {fitBytes >> 20} MB")}: {bytes >> 20} MB mapped ({needed >> 20} MB not in memory) + {copied >> 20} MB copies + {reserve >> 20} MB reserve > {available >> 20} MB available");
+            timingLog($"[load] weight warm-up {(fitBytes < MinBytes ? "skipped" : $"cut to the first {fitBytes >> 20} MB")}: {bytes >> 20} MB mapped ({needed >> 20} MB not in memory) + {copied >> 20} MB copies + {reserve >> 20} MB reserve > {available >> 20} MB available");
         }
 
         if (fitBytes < MinBytes)
@@ -132,7 +138,7 @@ internal sealed unsafe class MappedWeightWarmup : IDisposable
             return null;
         }
 
-        return new MappedWeightWarmup(fit);
+        return new MappedWeightWarmup(fit, timingLog);
     }
 
     /// <summary>
@@ -315,11 +321,11 @@ internal sealed unsafe class MappedWeightWarmup : IDisposable
                     MappedFileReads.Touch((byte*)start, bytes, page);
                 }
 
-                if (Interlocked.Increment(ref _done) == _pieces.Length && _timing)
+                if (Interlocked.Increment(ref _done) == _pieces.Length && _timingLog is { } timingLog)
                 {
                     double ms = System.Diagnostics.Stopwatch.GetElapsedTime(_startTicks).TotalMilliseconds;
                     string how = !_readFiles ? "madvise" : _read != 0 ? "file reads" : "page touches";
-                    Console.Error.WriteLine($"[load] weight warm-up: {_bytes >> 20} MB in {ms:F0} ms ({how}, {_bytes / 1e3 / Math.Max(ms, 1):F0} MB/s), {_threads.Length} threads");
+                    timingLog($"[load] weight warm-up: {_bytes >> 20} MB in {ms:F0} ms ({how}, {_bytes / 1e3 / Math.Max(ms, 1):F0} MB/s), {_threads.Length} threads");
                 }
             }
         }

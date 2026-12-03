@@ -39,7 +39,7 @@ public sealed class TaskModel : IDisposable
     private bool _disposed;
 
     internal TaskModel(ModelDefinition definition, ModelSource source, TaskLoadOptions options, ArchitectureCatalog architectures)
-        : this(definition, source, options, architectures, LinkedCancellation.Of(options.CancellationToken, CancellationToken.None), new LoadStatisticsRecorder(options.Progress))
+        : this(definition, source, options, architectures, LinkedCancellation.Of(CancellationToken.None, CancellationToken.None), new LoadStatisticsRecorder(options.Progress))
     {
     }
 
@@ -70,8 +70,8 @@ public sealed class TaskModel : IDisposable
     public ArchitectureCatalog Architectures { get; }
 
     /// <summary>
-    /// Cancels the model's compilations (<see cref="Compile"/>, <see cref="CompileComponent"/>): <see cref="TaskLoadOptions.CancellationToken"/>
-    /// together with the token given to <see cref="Load(ModelLoader, TaskLoadOptions, CancellationToken)"/>. Task clients that do long
+    /// Cancels the model's compilations (<see cref="Compile"/>, <see cref="CompileComponent"/>): the model's lifetime token,
+    /// the token given to <see cref="Load(ModelLoader, TaskLoadOptions, CancellationToken)"/>. Task clients that do long
     /// work of their own outside compilation may observe it too.
     /// </summary>
     public CancellationToken CancellationToken => _cancellation.Token;
@@ -99,7 +99,7 @@ public sealed class TaskModel : IDisposable
     public SharedWeights SharedWeights { get; } = new();
 
     /// <summary>
-    /// The routed experts left on disk (<see cref="TaskLoadOptions.ExpertsOnDisk"/>), shared by all graphs compiled from this model, or null when
+    /// The routed experts left on disk (<see cref="TaskLoadOptions.Experts"/>), shared by all graphs compiled from this model, or null when
     /// the option is off. <see cref="Runtime.Experts.ExpertStore.Statistics"/> has the cache's hit rate and the bytes read.
     /// </summary>
     public Runtime.Experts.ExpertStore? DiskExperts => _diskExperts.Value;
@@ -114,7 +114,7 @@ public sealed class TaskModel : IDisposable
     /// <param name="loader">The model loader (from the service container: <c>services.AddSharplight()</c>).</param>
     /// <param name="options">Model path, devices and compile settings; kept for every later compilation. <see cref="TaskLoadOptions.Devices"/>
     /// may be empty for a model that is only inspected or sized (compiling it then fails).</param>
-    /// <param name="cancellationToken">Abandons the model, like <see cref="TaskLoadOptions.CancellationToken"/>: cancels loading between stages
+    /// <param name="cancellationToken">Abandons the model (its lifetime token): cancels loading between stages
     /// and every later compilation of the model (<see cref="CancellationToken"/>), which then throws <see cref="OperationCanceledException"/>.</param>
     /// <returns>The loaded model; the caller disposes it after every client created from it.</returns>
     /// <exception cref="OperationCanceledException">The load was cancelled; what it opened is released.</exception>
@@ -141,7 +141,8 @@ public sealed class TaskModel : IDisposable
         ArgumentNullException.ThrowIfNull(loader);
         ArgumentException.ThrowIfNullOrEmpty(path);
         ArgumentNullException.ThrowIfNull(options);
-        return Load(loader, options, (adapter, statistics, token, transform) => loader.Load(path, options.Auxiliary, adapter, statistics, options.Log, token, transform),
+        return Load(loader, options, (adapter, statistics, token, transform) => loader.Load(path, options.Auxiliary, adapter, statistics, options.Log, token, transform,
+            options.EffectiveFragmentationCheck()),
             cancellationToken);
     }
 
@@ -171,17 +172,16 @@ public sealed class TaskModel : IDisposable
         Func<AdapterOptions, LoadStatisticsRecorder, CancellationToken, Func<ModelSourceSet, ModelSourceSet>?, (ModelDefinition Definition, ModelSource Source)> load,
         CancellationToken cancellationToken)
     {
-        FeatureToggles.Apply(options.FeatureToggles);
         var stopwatch = Stopwatch.StartNew();
         var adapter = options.LoadAdapter();
-        var cancellation = LinkedCancellation.Of(options.CancellationToken, cancellationToken);
+        var cancellation = LinkedCancellation.Of(cancellationToken, CancellationToken.None);
         var statistics = new LoadStatisticsRecorder(options.Progress);
         ModelDefinition definition;
         ModelSource source;
         try
         {
             (definition, source) = load(adapter, statistics, cancellation.Token,
-                HalfPrecisionMatrices.Enabled(options.HalfPrecisionMatrices, options.Devices) ? HalfPrecisionMatrices.Transform : null);
+                HalfPrecisionMatrices.Enabled(options.WeightStorage, options.Devices) ? HalfPrecisionMatrices.Transform : null);
         }
         catch
         {
@@ -329,7 +329,7 @@ public sealed class TaskModel : IDisposable
     /// decided once per graph name: <see cref="ActivationPrecision.BFloat16"/> when the graph's activations exceed f16's safe range
     /// (<see cref="ActivationRange.FitsHalf"/>), measured by one run of the graph instrumented with <see cref="ActivationRangeProbe"/>,
     /// otherwise <see cref="ActivationPrecision.Half"/>. Nothing is measured, and the result is <see cref="ActivationPrecision.Half"/>,
-    /// when <see cref="TaskLoadOptions.AllowReducedPrecision"/> is off or no configured device multiplies f16 matrices (the CPU). The
+    /// when <see cref="TaskLoadOptions.MatrixPrecision"/> is not <see cref="MatrixPrecision.Reduced"/> or no configured device multiplies f16 matrices (the CPU). The
     /// measured range is recorded in the model's compilation artifacts (<see cref="Artifacts"/>, stored with a package by
     /// <see cref="CompilationArtifacts.Export"/> of <see cref="Artifacts"/>) and read from there by later loads. Thread-safe; concurrent callers for one graph share one
     /// measurement.
@@ -347,7 +347,7 @@ public sealed class TaskModel : IDisposable
         ArgumentNullException.ThrowIfNull(graph);
         ArgumentNullException.ThrowIfNull(prepare);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (!Options.AllowReducedPrecision || !Options.Devices.Any(slot => HasHalfMatrices(slot.Device)))
+        if (!Options.ReducedPrecision || !Options.Devices.Any(slot => HasHalfMatrices(slot.Device)))
         {
             return ActivationPrecision.Half;
         }
@@ -423,7 +423,7 @@ public sealed class TaskModel : IDisposable
 
         long? maxTokens = bounds.Remove(WellKnown.TokenSymbol, out long rows) ? rows : null;
         long? contextLength = bounds.Remove(WellKnown.ContextSymbol, out long context) ? context : null;
-        return CompileOnDevices(graph, bounds, maxTokens, contextLength, allowReducedPrecision ?? Options.AllowReducedPrecision, cancellationToken);
+        return CompileOnDevices(graph, bounds, maxTokens, contextLength, allowReducedPrecision ?? Options.ReducedPrecision, cancellationToken);
     }
 
     /// <summary>
@@ -482,7 +482,7 @@ public sealed class TaskModel : IDisposable
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return WithRequestToken(cancellationToken, token => CompileOnDevices(graph, symbolBounds, maxTokens, contextLength, Options.AllowReducedPrecision, token));
+        return WithRequestToken(cancellationToken, token => CompileOnDevices(graph, symbolBounds, maxTokens, contextLength, Options.ReducedPrecision, token));
     }
 
     private CompiledModel CompileOnDevices(ComputeGraph graph, IReadOnlyDictionary<string, long>? symbolBounds, long? maxTokens, long? contextLength,
@@ -497,21 +497,30 @@ public sealed class TaskModel : IDisposable
         }
 
         var stopwatch = Stopwatch.StartNew();
+        // allowReducedPrecision false (a calibration run measures exact activations): reduced precision compiles strictly.
+        var precision = Options.CompileMatrixPrecision();
+        if (!allowReducedPrecision && precision == MatrixPrecision.Reduced)
+        {
+            precision = MatrixPrecision.Strict;
+        }
+
         var placement = new PlacementOptions
         {
             Devices = [.. Options.Devices],
             Fallback = Options.Fallback,
-            ReservePerDevice = Options.ReservePerDevice ?? DefaultReserve,
-            ReservePerSegment = Options.PlacementReservePerSegment(),
+            DeviceReserveBytes = Options.DeviceReserveBytes ?? DefaultReserve,
+            SegmentReserveBytes = Options.PlacementSegmentReserveBytes(),
+            SplitExperts = Options.PlacementSplitExperts(),
             Compile = new CompileOptions
             {
                 MaxTokens = maxTokens ?? Options.MaxBatchTokens,
                 ContextLength = contextLength ?? Options.ContextLength,
                 SymbolBounds = symbolBounds ?? new Dictionary<string, long>(),
                 DisabledFeatures = Options.CompileDisabledFeatures(),
-                AllowReducedPrecision = allowReducedPrecision,
-                MatrixPrecision = Options.CompileMatrixPrecision(),
+                MatrixPrecision = precision,
                 SegmentTiming = Options.SegmentTiming,
+                TimingLog = Options.CompileTimingLog(),
+                WeightWarmup = Options.EffectiveWeightWarmup(),
                 ExactSingleRowActivations = Options.ExactSingleRowActivations,
                 ActivationPrecision = ActivationPrecisionOf(graph.Name),
                 CacheFor = Artifacts.For,

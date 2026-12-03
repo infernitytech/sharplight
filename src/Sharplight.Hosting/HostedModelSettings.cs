@@ -64,8 +64,11 @@ public sealed record HostedModelSettings
     /// <summary>Layers that do not fit on the GPU run on the CPU.</summary>
     public bool CpuOffload { get; init; }
 
-    /// <summary>With <see cref="CpuOffload"/>: routed experts that do not fit host memory stay on disk.</summary>
-    public bool ExpertsOnDisk { get; init; }
+    /// <summary>The routed-expert settings (<see cref="Tasks.ExpertOptions.OnDisk"/> applies with <see cref="CpuOffload"/>).</summary>
+    public Tasks.ExpertOptions Experts { get; init; } = new();
+
+    /// <summary>Device features this model's compilations must not use (<see cref="HostedModelOptions.DisabledFeatures"/>).</summary>
+    public IReadOnlyList<string> DisabledFeatures { get; init; } = [];
 
     /// <summary>Segment workers (<c>host:port</c>) that run the later pipeline stages on other machines; empty for none.</summary>
     public IReadOnlyList<string> Workers { get; init; } = [];
@@ -73,26 +76,11 @@ public sealed record HostedModelSettings
     /// <summary>Decode micro-batches (scheduler lanes) of a chat model; 1 for one, 0 automatic (<see cref="Llm.Serving.Hosting.ChatModelOptions.MicroBatches"/>).</summary>
     public int MicroBatches { get; init; }
 
-    /// <summary>With <see cref="ExpertsOnDisk"/>: bytes of the expert cache, or null to size it from the free host memory.</summary>
-    public long? ExpertCacheBytes { get; init; }
-
-    /// <summary>With <see cref="ExpertsOnDisk"/>: reads of experts in flight at most, or null for the reader's own depth.</summary>
-    public int? ExpertReadDepth { get; init; }
-
-    /// <summary>With <see cref="ExpertsOnDisk"/>: routed layers ahead whose experts are predicted and read ahead (0, 1 or 2).</summary>
-    public int ExpertPredictionLayers { get; init; } = 1;
-
     /// <summary>Precision of the products of f32-weight matmuls, convolutions and attention.</summary>
     public Runtime.MatrixPrecision MatrixPrecision { get; init; }
 
     /// <summary>What loading an <c>.slm</c> package does with its stored graphs (<see cref="Models.AdapterOptions.PackageGraphs"/>).</summary>
     public Models.PackageGraphs PackageGraphs { get; init; }
-
-    /// <summary>Reduced-precision kernels allowed.</summary>
-    public bool ReducedPrecision { get; init; }
-
-    /// <summary>The block-scaled FP8 mode where it applies (<see cref="Tasks.TaskLoadOptions.BlockScaledFp8"/>).</summary>
-    public bool BlockScaledFp8 { get; init; } = true;
 
     /// <summary>Unload after it served nothing for this long, or null for never.</summary>
     public TimeSpan? IdleTimeout { get; init; }
@@ -159,21 +147,9 @@ public sealed record HostedModelSettings
             throw new ArgumentException($"Every hosted model needs a name and a path (got name '{model.Name}', path '{model.Path}').", nameof(model));
         }
 
-        var readDepth = model.ExpertReadDepth ?? defaults.ExpertReadDepth;
-        if (readDepth is < 1)
-        {
-            throw new ArgumentException($"Model '{model.Name}': expertReadDepth must be at least 1.", nameof(model));
-        }
-
-        var predictionLayers = model.ExpertPredictionLayers ?? defaults.ExpertPredictionLayers ?? 1;
-        if (predictionLayers is < 0 or > 2)
-        {
-            throw new ArgumentException($"Model '{model.Name}': expertPredictionLayers must be 0, 1 or 2.", nameof(model));
-        }
-
+        var experts = HostedExpertOptions.Resolve(model.Experts, defaults.Experts, model.Name);
         string? device = string.IsNullOrWhiteSpace(model.Device) ? defaults.Device : model.Device;
         var idle = model.IdleTimeout ?? defaults.IdleTimeout;
-        var expertCache = model.ExpertCacheBytes ?? defaults.ExpertCacheBytes;
         return new HostedModelSettings
         {
             Name = model.Name,
@@ -193,16 +169,12 @@ public sealed record HostedModelSettings
             Lazy = model.Lazy ?? defaults.Lazy ?? false,
             Pinned = model.Pinned ?? defaults.Pinned ?? false,
             CpuOffload = model.CpuOffload ?? defaults.CpuOffload ?? false,
-            ExpertsOnDisk = model.ExpertsOnDisk ?? defaults.ExpertsOnDisk ?? false,
+            Experts = experts,
+            DisabledFeatures = model.DisabledFeatures is { } disabled ? [.. disabled] : [],
             Workers = model.Workers is { } workers ? [.. workers.Where(w => !string.IsNullOrWhiteSpace(w))] : [],
             MicroBatches = Math.Max(0, model.MicroBatches ?? defaults.MicroBatches ?? 0),
-            ExpertCacheBytes = expertCache is > 0 ? expertCache : null,
-            ExpertReadDepth = readDepth,
-            ExpertPredictionLayers = predictionLayers,
             MatrixPrecision = model.MatrixPrecision ?? defaults.MatrixPrecision ?? Runtime.MatrixPrecision.Strict,
             PackageGraphs = model.PackageGraphs ?? defaults.PackageGraphs ?? Models.PackageGraphs.Auto,
-            ReducedPrecision = model.ReducedPrecision ?? defaults.ReducedPrecision ?? false,
-            BlockScaledFp8 = model.BlockScaledFp8 ?? defaults.BlockScaledFp8 ?? true,
             IdleTimeout = idle > TimeSpan.Zero ? idle : null,
             MaxQueue = model.MaxQueue ?? defaults.MaxQueue ?? 64,
             PrefillChunk = model.PrefillChunk ?? defaults.PrefillChunk ?? 0,

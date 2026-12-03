@@ -50,7 +50,7 @@ internal static class DiagnosticSwitches
     /// <summary><c>SHARPLIGHT_CUDA_SYNC=1</c>.</summary>
     public static bool SyncEachLaunch { get; } = IsSet("SHARPLIGHT_CUDA_SYNC");
 
-    public static bool LoadTiming { get; } = IsSet("SHARPLIGHT_LOAD_TIMING");
+    public static bool LoadTiming { get; } = FeatureToggles.ReadBool("SHARPLIGHT_LOAD_TIMING") == true;
 
     /// <summary>
     /// <c>SHARPLIGHT_CUDA_NVRTC_SASS</c>: which kernels NVRTC also compiles to machine code (see NvrtcTranslator.CompilesSass): unset, the

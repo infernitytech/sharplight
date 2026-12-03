@@ -38,11 +38,10 @@ internal static class SpeakApplication
 
                 options.Log = progress.Log;
                 options.Progress = progress;
-                // Ctrl+C cancels a cold load (and the model's later compilations) instead of waiting for it.
-                options.CancellationToken = cancellationToken;
             });
         });
         var container = runtime.Services;
+        var audioFiles = container.GetRequiredService<IAudioFileDecoder>();
 
         var stopwatch = Stopwatch.StartNew();
         var synthesizer = container.GetRequiredService<ISpeechSynthesizer>();
@@ -50,11 +49,9 @@ internal static class SpeakApplication
 
         var options = new SpeechSynthesisOptions
         {
-            Voice = settings.Voice,
+            Voice = settings.ReferencePath is { } reference ? SpeechVoice.FromRecording(audioFiles.Decode(reference), settings.ReferenceText) : settings.Voice,
             Language = settings.Language,
             Speed = settings.Speed,
-            ReferenceAudio = settings.ReferencePath is { } reference ? WavFile.Read(reference) : null,
-            ReferenceText = settings.ReferenceText,
             Instructions = settings.Instructions,
             // Without --greedy only the seed is set: each model then samples with its own settings.
             Sampling = settings.Greedy
@@ -82,7 +79,7 @@ internal static class SpeakApplication
         }
 
         double seconds = stopwatch.Elapsed.TotalSeconds;
-        WavFile.Write(settings.OutputPath, audio);
+        container.GetRequiredService<IAudioFileEncoder>().Save(audio, settings.OutputPath);
         Console.WriteLine($"Wrote {settings.OutputPath}: {audio.Duration.TotalSeconds:F2} s of audio in {seconds:F2} s (real-time factor {seconds / Math.Max(1e-9, audio.Duration.TotalSeconds):F2}).");
         return ExitCodes.Success;
     }

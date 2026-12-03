@@ -289,7 +289,7 @@ public sealed class AqlmCodebookTests(ITestOutputHelper output)
                 ContextLength = 260,
                 DisabledFeatures = exactDense ? new HashSet<string> { DeviceFeatures.IntDot } : new HashSet<string>(),
             },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
         model.SetInput(graph.Inputs.Single(v => v.Name == "x"), values.AsSpan());
         var parameters = new RunParameters();

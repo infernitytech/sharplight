@@ -115,7 +115,7 @@ internal sealed class MoshiConversation : ISpeechConversation
         ObjectDisposedException.ThrowIf(_disposed, this);
         return BackgroundCompute.RunAsync(_gate, () =>
         {
-            var samples = input.ToModelInput(SampleRate).Samples.ToArray();
+            var samples = input.ConvertTo(SampleRate, 1).Samples.ToArray();
             int frames = ((samples.Length + FrameSamples - 1) / FrameSamples) + ListenFrames(options);
             Array.Resize(ref samples, frames * FrameSamples);
             var conversation = Start(options);
@@ -140,7 +140,7 @@ internal sealed class MoshiConversation : ISpeechConversation
     }
 
     /// <inheritdoc/>
-    public IAsyncEnumerable<SpeechConversationUpdate> ConverseAsync(IAsyncEnumerable<AudioBuffer> input, SpeechConversationOptions? options = null,
+    public IAsyncEnumerable<SpeechConversationUpdate> RespondStreamingAsync(IAsyncEnumerable<AudioBuffer> input, SpeechConversationOptions? options = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(input);
@@ -154,13 +154,13 @@ internal sealed class MoshiConversation : ISpeechConversation
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            int chunk = Math.Max(1, options?.ChunkFrames ?? SpeechConversationOptions.Default.ChunkFrames);
+            int chunk = Math.Max(1, options?.ChunkFrames ?? new SpeechConversationOptions().ChunkFrames);
             var conversation = Start(options);
             var samples = new List<float>();
             int stepped = 0;
             await foreach (var buffer in input.WithCancellation(cancellationToken).ConfigureAwait(false))
             {
-                samples.AddRange(buffer.ToModelInput(SampleRate).Samples.Span);
+                samples.AddRange(buffer.ConvertTo(SampleRate, 1).Samples.Span);
                 while (samples.Count / FrameSamples - stepped >= chunk)
                 {
                     int count = samples.Count / FrameSamples - stepped;
@@ -222,7 +222,7 @@ internal sealed class MoshiConversation : ISpeechConversation
     private TimeSpan FrameTime(int frame) => TimeSpan.FromTicks((long)frame * FrameSamples * TimeSpan.TicksPerSecond / SampleRate);
 
     private int ListenFrames(SpeechConversationOptions? options)
-        => (int)Math.Ceiling(Math.Max(0, (options ?? SpeechConversationOptions.Default).ListenAfter.TotalSeconds) * SampleRate / FrameSamples);
+        => (int)Math.Ceiling(Math.Max(0, (options ?? new SpeechConversationOptions()).ListenAfter.TotalSeconds) * SampleRate / FrameSamples);
 
     /// <summary>Starts a conversation: a fresh temporal transformer state and the request's samplers.</summary>
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>

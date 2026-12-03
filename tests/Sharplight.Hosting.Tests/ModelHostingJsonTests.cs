@@ -104,31 +104,29 @@ public sealed class ModelHostingJsonTests
     public void NumericsAndStepFloorSettingsRoundTrip()
     {
         var defaults = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelTuning());
-        Assert.True(defaults.BlockScaledFp8);
+        Assert.Empty(defaults.DisabledFeatures);
         Assert.Null(defaults.StepFloor);
 
         var options = ModelHostingJson.Parse("""
             {
-              "defaults": { "blockScaledFp8": false, "stepFloor": "always" },
+              "defaults": { "stepFloor": "always" },
               "models": [
                 { "name": "a", "path": "/a.slm" },
-                { "name": "b", "path": "/b.slm", "blockScaledFp8": true },
+                { "name": "b", "path": "/b.slm", "disabledFeatures": ["block_scaled_fp8"] },
               ],
             }
             """);
-        Assert.False(options.Defaults.BlockScaledFp8);
         Assert.Equal(StepFloorPolicy.Always, options.Defaults.StepFloor);
         var a = HostedModelSettings.Resolve(options.Models[0], options.Defaults);
         var b = HostedModelSettings.Resolve(options.Models[1], options.Defaults);
-        Assert.False(a.BlockScaledFp8);
-        Assert.True(b.BlockScaledFp8);
+        Assert.Empty(a.DisabledFeatures);
+        Assert.Equal([Sharplight.Runtime.DeviceFeatures.BlockScaledFp8], b.DisabledFeatures);
         Assert.Equal(StepFloorPolicy.Always, a.StepFloor);
 
         var again = ModelHostingJson.Parse(ModelHostingJson.Serialize(options));
-        Assert.False(again.Defaults.BlockScaledFp8);
         Assert.Equal(StepFloorPolicy.Always, again.Defaults.StepFloor);
-        Assert.True(again.Models[1].BlockScaledFp8);
-        Assert.Null(again.Models[0].BlockScaledFp8);
+        Assert.Equal([Sharplight.Runtime.DeviceFeatures.BlockScaledFp8], again.Models[1].DisabledFeatures);
+        Assert.Null(again.Models[0].DisabledFeatures);
         Assert.Equal(StepFloorPolicy.Full, ModelHostingJson.Parse("""{ "defaults": { "stepFloor": "Full" } }""").Defaults.StepFloor);
     }
 

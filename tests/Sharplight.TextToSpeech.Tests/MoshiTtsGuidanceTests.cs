@@ -248,19 +248,19 @@ public class MoshiTtsGuidanceTests
                 byPath = await synthesizer.SynthesizeAsync(text, seeded with { Voice = file }, ct);
                 var byName = await synthesizer.SynthesizeAsync(text, seeded with { Voice = meta.GetProperty("voice_name").GetString() }, ct);
                 Assert.Equal(byName.Audio.Samples.ToArray(), byPath.Audio.Samples.ToArray());
-                await Assert.ThrowsAsync<NotSupportedException>(() => synthesizer.SynthesizeAsync(text, seeded with { ReferenceAudio = byName.Audio }, ct));
+                await Assert.ThrowsAsync<NotSupportedException>(() => synthesizer.SynthesizeAsync(text, seeded with { Voice = SpeechVoice.FromRecording(byName.Audio) }, ct));
             }
             else
             {
                 string wav = Path.Combine(model, "voice.wav");
                 TtsModels.Require(wav);
                 byPath = await synthesizer.SynthesizeAsync(text, seeded with { Voice = wav }, ct);
-                var byRecording = await synthesizer.SynthesizeAsync(text, seeded with { ReferenceAudio = WavFile.Read(wav) }, ct);
+                var byRecording = await synthesizer.SynthesizeAsync(text, seeded with { Voice = SpeechVoice.FromRecording(WavFile.Read(wav)) }, ct);
                 Assert.Equal(byRecording.Audio.Samples.ToArray(), byPath.Audio.Samples.ToArray());
                 var cloner = (IVoiceCloner)synthesizer.GetService(typeof(IVoiceCloner))!;
                 var profile = await cloner.CreateVoiceAsync("tiny", WavFile.Read(wav), cancellationToken: ct);
                 Assert.Equal([meta.GetProperty("prefix_frames").GetInt32(), meta.GetProperty("dep_q").GetInt32()], profile.Tensor("codes").Shape);
-                var bySaved = await synthesizer.SynthesizeAsync(text, seeded with { VoiceProfile = profile }, ct);
+                var bySaved = await synthesizer.SynthesizeAsync(text, seeded with { Voice = profile }, ct);
                 Assert.Equal(byRecording.Audio.Samples.ToArray(), bySaved.Audio.Samples.ToArray());
                 var unprompted = await synthesizer.SynthesizeAsync(text, seeded, ct);
                 Assert.True(unprompted.Audio.Samples.Length > 0);

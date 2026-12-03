@@ -36,9 +36,6 @@ internal sealed class FakeAudioGenerator : IAudioGenerator
     /// <summary>The options of the requests received.</summary>
     public List<AudioGenerationOptions?> Options { get; } = [];
 
-    public Task<AudioLatents> GenerateLatentsAsync(AudioGenerationRequest request, AudioGenerationOptions? options = null, CancellationToken cancellationToken = default)
-        => throw new NotSupportedException();
-
     public Task<AudioGenerationResult> GenerateAsync(AudioGenerationRequest request, AudioGenerationOptions? options = null, CancellationToken cancellationToken = default)
         => Task.FromResult(Generate(request, options));
 

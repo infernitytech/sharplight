@@ -66,7 +66,7 @@ public sealed class CanaryGgufParityTests
         using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }] });
         using var fixture = SpeechEnvironment.Fixture(Fixture);
         var expected = fixture.RootElement.GetProperty(clip).GetProperty("encoder");
-        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(16000).Samples.ToArray();
+        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ConvertTo(16000, 1).Samples.ToArray();
         var features = AudioFeatureExtractors.Create(model).Extract(samples);
         using var encoder = new SpeechEncoder(model, WellKnown.EncoderOutput);
         var window = new float[features.Channels * features.Frames];
@@ -161,7 +161,7 @@ public sealed class CanaryGgufParityTests
         }
     }
 
-    private static async Task<Transcription> Transcribe(string path, string clip, string device)
+    private static async Task<SpeechRecognitionResult> Transcribe(string path, string clip, string device)
     {
         var services = new ServiceCollection().AddSharplight()
             .AddSpeechRecognizer(o =>

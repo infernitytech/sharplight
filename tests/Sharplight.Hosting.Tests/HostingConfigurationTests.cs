@@ -44,7 +44,7 @@ public sealed class HostingConfigurationTests
               "restartExitDelay": "500ms",
               "featureToggles": { "NO_DUAL": "1" },
               "disabledFeatures": [ "paged_kv" ],
-              "defaults": { "device": "0", "contextLength": 8192, "idleTimeout": "10m", "lazy": true, "expertCache": "4G", "maxQueue": 8 },
+              "defaults": { "device": "0", "contextLength": 8192, "idleTimeout": "10m", "lazy": true, "experts": { "cache": "4G" }, "maxQueue": 8 },
               "models": [
                 { "name": "qwen", "path": "/models/qwen.slm", "pinned": true, "lazy": false, "prefixCache": false },
                 { "name": "whisper", "path": "/models/whisper.slm", "kind": "task", "task": "speech-recognition", "slots": 2,
@@ -61,7 +61,7 @@ public sealed class HostingConfigurationTests
         Assert.Equal(["paged_kv"], options.DisabledFeatures);
         Assert.Equal("0", options.Defaults.Device);
         Assert.Equal(TimeSpan.FromMinutes(10), options.Defaults.IdleTimeout);
-        Assert.Equal(4 * GiB, options.Defaults.ExpertCacheBytes);
+        Assert.Equal(4 * GiB, options.Defaults.Experts?.CacheBytes);
         Assert.Equal(["qwen", "whisper"], options.Models.Select(model => model.Name));
         Assert.Equal(HostedModelKind.TaskModel, options.Models[1].Kind);
         Assert.Equal("/v.slm", options.Models[1].Auxiliary!["vocoder"]);
@@ -73,7 +73,7 @@ public sealed class HostingConfigurationTests
         Assert.False(qwen.PrefixCache);
         Assert.Equal(8, qwen.MaxQueue);
         Assert.Equal(TimeSpan.FromMinutes(10), qwen.IdleTimeout);
-        Assert.Equal(4 * GiB, qwen.ExpertCacheBytes);
+        Assert.Equal(4 * GiB, qwen.Experts.CacheBytes);
         var whisper = HostedModelSettings.Resolve(options.Models[1], options.Defaults);
         Assert.True(whisper.Lazy);
         Assert.Equal(2, whisper.Slots);
@@ -112,6 +112,7 @@ public sealed class HostingConfigurationTests
     [InlineData("""{ "idleTimeoutSeconds": 60 }""")]
     [InlineData("""{ "restartExitDelaySeconds": 1 }""")]
     [InlineData("""{ "models": [ { "name": "m", "path": "/m", "expertCacheGiB": 4 } ] }""")]
+    [InlineData("""{ "defaults": { "experts": { "cacheGiB": 4 } } }""")]
     [InlineData("""{ "defaults": { "contextLenght": 4096 } }""")]
     public void RemovedOrMisspelledKeysAreErrors(string json)
     {
@@ -155,15 +156,15 @@ public sealed class HostingConfigurationTests
     {
         var options = new SharplightHostingOptions { RestartExitDelay = TimeSpan.FromSeconds(2) };
         options.Defaults.IdleTimeout = TimeSpan.FromMinutes(5);
-        options.Defaults.ExpertCacheBytes = 4 * GiB;
+        options.Defaults.Experts = new HostedExpertOptions { CacheBytes = 4 * GiB };
         var json = ModelHostingJson.Serialize(options);
         Assert.Contains("\"idleTimeout\": 300", json, StringComparison.Ordinal);
-        Assert.Contains("\"expertCache\": 4294967296", json, StringComparison.Ordinal);
+        Assert.Contains("\"cache\": 4294967296", json, StringComparison.Ordinal);
         Assert.Contains("\"reserve\": 1073741824", json, StringComparison.Ordinal);
         var again = ModelHostingJson.Parse(json);
         Assert.Equal(TimeSpan.FromSeconds(2), again.RestartExitDelay);
         Assert.Equal(TimeSpan.FromMinutes(5), again.Defaults.IdleTimeout);
-        Assert.Equal(4 * GiB, again.Defaults.ExpertCacheBytes);
+        Assert.Equal(4 * GiB, again.Defaults.Experts?.CacheBytes);
     }
 
     [Fact]
@@ -174,9 +175,9 @@ public sealed class HostingConfigurationTests
         var defaults = new HostedModelTuning
         {
             Device = "cpu", ContextLength = 1024, BatchTokens = 64, Slots = 3, MicroBatches = 2, KvCacheTokens = 4096, KvCacheType = "q8_0",
-            Projector = "/p", ChatTemplate = "/t", ResponseFormatHint = false, Lazy = true, Pinned = true, CpuOffload = true, ExpertsOnDisk = true,
-            ExpertCacheBytes = GiB, ExpertReadDepth = 4, ExpertPredictionLayers = 2, MatrixPrecision = MatrixPrecision.Fast,
-            PackageGraphs = PackageGraphs.Stored, ReducedPrecision = true, BlockScaledFp8 = false, IdleTimeout = TimeSpan.FromMinutes(1), MaxQueue = 5,
+            Projector = "/p", ChatTemplate = "/t", ResponseFormatHint = false, Lazy = true, Pinned = true, CpuOffload = true,
+            Experts = new HostedExpertOptions { OnDisk = true, CacheBytes = GiB, ReadDepth = 4, PredictionLayers = 2 }, MatrixPrecision = MatrixPrecision.Fast,
+            PackageGraphs = PackageGraphs.Stored, IdleTimeout = TimeSpan.FromMinutes(1), MaxQueue = 5,
             PrefillChunk = 128, PrefixCache = false, KvStateSnapshots = 2, KvWindowSlots = 1, StepTokens = 256, MinStepTokens = 32,
             StepFloor = Llm.Serving.StepFloorPolicy.Full, StepRowsPerSequence = 8, KvAdmission = Llm.Serving.KvAdmissionPolicy.Preempt,
             StepShapeBuckets = false, NgramDraftTokens = 3, MtpDraftTokens = 2, DraftMinConfidence = 0.5f, SpeculationMaxBatch = 4,
@@ -194,7 +195,10 @@ public sealed class HostingConfigurationTests
         }
 
         var fromModel = HostedModelSettings.Resolve(model);
-        foreach (var property in typeof(HostedModelTuning).GetProperties())
+        // Experts merge member by member (HostedExpertOptions.Resolve) into the engine's ExpertOptions.
+        Assert.All(new[] { fromDefaults.Experts, fromModel.Experts }, experts =>
+            Assert.Equal((true, GiB, 4, 2), (experts.OnDisk, experts.CacheBytes, experts.ReadDepth, experts.PredictionLayers)));
+        foreach (var property in typeof(HostedModelTuning).GetProperties().Where(p => p.Name != nameof(HostedModelTuning.Experts)))
         {
             var resolved = typeof(HostedModelSettings).GetProperty(property.Name)
                 ?? throw new InvalidOperationException($"HostedModelSettings has no {property.Name}");

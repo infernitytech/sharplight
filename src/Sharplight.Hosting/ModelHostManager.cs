@@ -277,7 +277,7 @@ internal sealed class ModelHostManager : IModelHostManager, IDisposable
     }
 
     private static FitPlacement Placement(HostedModelSettings settings)
-        => new() { Device = settings.Device, CpuOffload = settings.CpuOffload, ExpertsOnDisk = settings.ExpertsOnDisk };
+        => new() { Device = settings.Device, CpuOffload = settings.CpuOffload, ExpertsOnDisk = settings.Experts.OnDisk };
 
     /// <inheritdoc/>
     public Task<ModelPrecompileResult> PrecompileAsync(HostedModelOptions model, ModelPrecompileOptions? options = null, CancellationToken cancellationToken = default)

@@ -41,7 +41,7 @@ public sealed class ChatMediaTests
     }
 
     private static void RecordsAWav(TestServices services)
-        => services.Audio.OnRecorded = path => WavFile.Write(path, new AudioBuffer(new float[16000], 16000));
+        => services.Audio.OnRecorded = path => TestWav.Write(path, new AudioBuffer(new float[16000], 16000));
 
     [Fact]
     public async Task Dictation_RecordsTheMicrophone_AndPutsTheTranscriptIntoThePrompt()

@@ -42,12 +42,12 @@ public sealed class ConversePageRealTests
         Assert.Equal(RunStatus.Completed, item.Status);
 
         var output = Assert.Single(page.Gallery.Items);
-        var reply = WavFile.Read(output.Files.Single(file => file.Name == ConversePageViewModel.ReplyName).Path);
+        var reply = TestWav.Read(output.Files.Single(file => file.Name == ConversePageViewModel.ReplyName).Path);
         Assert.Equal(24000, reply.SampleRate);
         // 13 frames of the user plus 1 s (12.5, so 13 frames) of listening; a stream ends up to one frame before the whole-clip reply (MoshiTests: the last delayed frame).
         Assert.InRange(reply.Samples.Length, 25 * FrameSamples, 26 * FrameSamples);
         Assert.Equal(0, reply.Samples.Length % FrameSamples);
-        Assert.Equal(24000, WavFile.Read(output.Files.Single(file => file.Name == ConversePageViewModel.InputName).Path).Samples.Length);
+        Assert.Equal(24000, TestWav.Read(output.Files.Single(file => file.Name == ConversePageViewModel.InputName).Path).Samples.Length);
         Assert.True(page.HasResult);
         // The model's audio went to the speaker as it was produced.
         Assert.Equal(reply.Samples.Length, session.Audio.Played.Count);
@@ -69,14 +69,14 @@ public sealed class ConversePageRealTests
         var ct = TestContext.Current.CancellationToken;
         await session.LoadAsync("tiny-moshi", path, ModelKinds.SpeechToSpeech, ct);
         string clip = Path.Combine(session.Directory, "clip.wav");
-        WavFile.Write(clip, new AudioBuffer(Tone(16000, 1.0), 16000));
+        TestWav.Write(clip, new AudioBuffer(Tone(16000, 1.0), 16000));
 
         var page = new ConversePageViewModel(session.Services, new Fakes.FakeNavigator());
         await page.ActivateAsync();
         Assert.True(await page.SetAudioAsync(clip));
         page.Panel.Apply(new Dictionary<string, string> { ["listen"] = "1", ["seed"] = "11" });
         float[] First()
-            => WavFile.Read(page.Gallery.Items[0].Files.Single(file => file.Name == ConversePageViewModel.ReplyName).Path).Samples.ToArray();
+            => TestWav.Read(page.Gallery.Items[0].Files.Single(file => file.Name == ConversePageViewModel.ReplyName).Path).Samples.ToArray();
 
         page.RunCommand.Execute(null);
         Assert.Equal(RunStatus.Completed, (await RealStudioSession.FinishAsync(page)).Status);

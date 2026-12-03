@@ -468,7 +468,7 @@ internal static unsafe class Exports
             throw NativeApiException.InvalidArgument($"options.agreement_passes {read.AgreementPasses} is not between 0 (the default) and 10.");
         }
 
-        var defaults = Speech.LiveTranscriptionOptions.Default;
+        var defaults = new Speech.LiveTranscriptionOptions();
         var language = Utf8.Read(read.Language, "options.language");
         var prompt = Utf8.Read(read.Prompt, "options.prompt");
         return new Speech.SpeechRecognitionOptions

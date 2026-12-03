@@ -33,6 +33,12 @@ public sealed class HostedModelOptions : HostedModelTuning
     public Dictionary<string, string>? Auxiliary { get; set; }
 
     /// <summary>
+    /// Device features (<see cref="Runtime.DeviceFeatures"/>) this model's compilations must not use, on top of
+    /// <see cref="SharplightHostingOptions.DisabledFeatures"/>, e.g. <c>block_scaled_fp8</c> to keep a checkpoint's f32 FP8 scales.
+    /// </summary>
+    public List<string>? DisabledFeatures { get; set; }
+
+    /// <summary>
     /// Segment workers on other machines (<c>host:port</c>, in pipeline order) that run the later layers of a model too large for this one
     /// (multi-node pipeline parallel, docs/multinode.md): the model is split over <see cref="HostedModelTuning.Device"/> and the workers by free
     /// memory. Every worker serves its own copy of the same model. Null or empty: the model runs on this machine only.

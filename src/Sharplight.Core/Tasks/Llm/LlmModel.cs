@@ -70,7 +70,7 @@ public sealed class LlmModel : IDisposable
     public ModelDescription Description => ModelDescription.Resolve(Definition);
 
     /// <summary>
-    /// The routed experts left on disk (<see cref="TaskLoadOptions.ExpertsOnDisk"/>), shared by every session and decoder of the model, or null
+    /// The routed experts left on disk (<see cref="TaskLoadOptions.Experts"/>), shared by every session and decoder of the model, or null
     /// when the option is off. <see cref="Runtime.Experts.ExpertStore.Statistics"/> has the cache's hit rate and the bytes read.
     /// </summary>
     public Runtime.Experts.ExpertStore? DiskExperts => _diskExperts.Value;
@@ -113,25 +113,25 @@ public sealed class LlmModel : IDisposable
             ModelPath = load.ModelPath,
             Devices = [.. load.Devices],
             Fallback = load.Fallback,
-            ReservePerDevice = load.ReservePerDevice,
+            DeviceReserveBytes = load.DeviceReserveBytes,
             ContextLength = load.ContextLength > 0 ? load.ContextLength : Math.Min(8192, model.Definition.Property(WellKnown.ContextLength, 8192)),
             MaxBatchTokens = load.MaxBatchTokens,
             Adapter = load.Adapter,
             DisabledFeatures = new HashSet<string>(load.DisabledFeatures, StringComparer.Ordinal),
-            BlockScaledFp8 = load.BlockScaledFp8,
-            AllowReducedPrecision = load.AllowReducedPrecision,
             MatrixPrecision = load.MatrixPrecision,
+            KvCacheType = load.KvCacheType,
+            RecurrentStateType = load.RecurrentStateType,
+            WeightStorage = load.WeightStorage,
+            LoadTiming = load.LoadTiming,
+            WeightWarmup = load.WeightWarmup,
+            FragmentationCheck = load.FragmentationCheck,
             SegmentTiming = load.SegmentTiming,
-            ReservePerSegment = load.ReservePerSegment,
+            SegmentReserveBytes = load.SegmentReserveBytes,
             ExactSingleRowActivations = load.ExactSingleRowActivations,
             Log = load.Log,
             Progress = load.Progress,
             Artifacts = model.Artifacts,
-            ExpertsOnDisk = load.ExpertsOnDisk,
-            ExpertCacheBytes = load.ExpertCacheBytes,
-            ExpertPrefillOnDevices = load.ExpertPrefillOnDevices,
-            ExpertReadDepth = load.ExpertReadDepth,
-            ExpertPredictionLayers = load.ExpertPredictionLayers,
+            Experts = load.Experts,
         };
         Model = model;
         _leaveOpen = leaveOpen;
@@ -489,7 +489,7 @@ public sealed class LlmModel : IDisposable
             return (rows, paged);
         }
 
-        long reserve = _options.ReservePerDevice ?? (memoryLimit is null ? DefaultReserve : 0);
+        long reserve = _options.DeviceReserveBytes ?? (memoryLimit is null ? DefaultReserve : 0);
         long capacity = devices.Sum(slot => Math.Max(0, (slot.MemoryLimit ?? slot.Device.AvailableMemory) - reserve));
         long Need(int r, long pool) => DecoderNeed(graph, slots, ctx, rowBound, r, pool, stateSnapshots, draftTokens, windowSlots);
         long need = Need(rows, paged);
@@ -758,7 +758,7 @@ public sealed class LlmModel : IDisposable
     }
 
     /// <summary>
-    /// Device memory a placement keeps free when <see cref="TaskLoadOptions.ReservePerDevice"/> is not set: 1 GiB, or 512 MiB with a fallback
+    /// Device memory a placement keeps free when <see cref="TaskLoadOptions.DeviceReserveBytes"/> is not set: 1 GiB, or 512 MiB with a fallback
     /// device (CPU offload), where every 640 MiB is another layer of routed experts on the GPU and a compilation that runs out of memory is
     /// placed again with the shortfall kept free (<see cref="CompiledModel.Compile"/>). Measured on Qwen3.5-122B-A10B (CUDA, 512 rows per
     /// pass): the activation arena, library workspaces and driver allocations the plan does not count leave ~60-570 MiB of the reserve unused
@@ -816,7 +816,7 @@ public sealed class LlmModel : IDisposable
         // Rows of one step may come from every sequence decoded together (serving slots), each up to its context.
         long stepRows = (long)context * Math.Max(1, _options.Slots);
         int rows = (int)Math.Max(floor, Math.Min(AutomaticMaxBatchTokens, stepRows));
-        long reserve = _options.ReservePerDevice ?? DefaultReserve;
+        long reserve = _options.DeviceReserveBytes ?? DefaultReserve;
         long capacity = devices.Sum(slot => Math.Max(0, (slot.MemoryLimit ?? slot.Device.AvailableMemory) - reserve));
         if (DiskExperts is not null && Definition.Graphs.TryGetValue(WellKnown.DecodeGraph, out var decode)
             && decode.Nodes.Any(PlacementPlanner.IsRoutedExpertProduct)
@@ -904,8 +904,9 @@ public sealed class LlmModel : IDisposable
     {
         Devices = DevicesWithLimit(memoryLimit),
         Fallback = _options.Fallback,
-        ReservePerDevice = _options.ReservePerDevice ?? (memoryLimit is null ? DefaultReserve : 0),
-        ReservePerSegment = _options.PlacementReservePerSegment(),
+        DeviceReserveBytes = _options.DeviceReserveBytes ?? (memoryLimit is null ? DefaultReserve : 0),
+        SegmentReserveBytes = _options.PlacementSegmentReserveBytes(),
+        SplitExperts = _options.PlacementSplitExperts(),
         Compile = new CompileOptions
         {
             MaxTokens = maxTokens ?? BatchTokens,
@@ -914,9 +915,10 @@ public sealed class LlmModel : IDisposable
                 ? new Dictionary<string, long> { ["R"] = rowBound, [WellKnown.EncoderSymbol] = MaxSourceTokens(contextLength), [WellKnown.RunSymbol] = runBound }
                 : new Dictionary<string, long> { ["R"] = rowBound, [WellKnown.EncoderSymbol] = MaxSourceTokens(contextLength) },
             DisabledFeatures = _options.CompileDisabledFeatures(),
-            AllowReducedPrecision = _options.AllowReducedPrecision,
             MatrixPrecision = _options.CompileMatrixPrecision(),
             SegmentTiming = _options.SegmentTiming,
+            TimingLog = _options.CompileTimingLog(),
+            WeightWarmup = _options.EffectiveWeightWarmup(),
             ExactSingleRowActivations = _options.ExactSingleRowActivations,
             CacheFor = CacheFor,
             Progress = _statistics,

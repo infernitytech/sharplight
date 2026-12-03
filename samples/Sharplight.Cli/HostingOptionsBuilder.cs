@@ -112,14 +112,11 @@ internal static class HostingOptionsBuilder
         defaults.SpeculationMaxBatch = Pick(fromFile, settings.SpeculationMaxBatch, ServeOptionSet.DefaultSpeculationMaxBatch, defaults.SpeculationMaxBatch);
         defaults.KvCacheType = runtime.KvCacheType?.Name ?? defaults.KvCacheType;
         defaults.CpuOffload = On(runtime.CpuOffload, defaults.CpuOffload);
-        defaults.ExpertsOnDisk = On(runtime.ExpertsOnDisk, defaults.ExpertsOnDisk);
-        defaults.ReducedPrecision = On(runtime.ReducedPrecision, defaults.ReducedPrecision);
         defaults.Lazy = On(settings.Lazy, defaults.Lazy);
         defaults.IdleTimeout = settings.IdleTimeoutSeconds is { } idle ? TimeSpan.FromSeconds(idle) : defaults.IdleTimeout;
         defaults.MatrixPrecision = runtime.MatrixPrecision ?? defaults.MatrixPrecision;
         defaults.PackageGraphs = runtime.PackageGraphs ?? defaults.PackageGraphs;
-        defaults.ExpertReadDepth = runtime.ExpertReadDepth ?? defaults.ExpertReadDepth;
-        defaults.ExpertPredictionLayers = runtime.ExpertPredictionLayers ?? defaults.ExpertPredictionLayers;
+        ApplyExperts(defaults.Experts ??= new(), runtime);
         defaults.StepTokens = settings.StepTokens ?? defaults.StepTokens;
         defaults.MinStepTokens = settings.MinStepTokens ?? defaults.MinStepTokens;
         defaults.StepFloor = settings.StepFloor ?? defaults.StepFloor;
@@ -131,6 +128,27 @@ internal static class HostingOptionsBuilder
         defaults.MicroBatches = settings.MicroBatches ?? defaults.MicroBatches;
         defaults.Projector = settings.MmprojPath ?? defaults.Projector;
         defaults.ChatTemplate = settings.ChatTemplatePath ?? defaults.ChatTemplate;
+    }
+
+    /// <summary>Sets what the command line chose about experts on <paramref name="experts"/>; what it left open keeps the value already there (a hosting file's).</summary>
+    public static void ApplyExperts(HostedExpertOptions experts, RuntimeSettings runtime)
+    {
+        if (runtime.ExpertsOnDisk)
+        {
+            experts.OnDisk = true;
+        }
+
+        experts.CacheBytes = runtime.ExpertCacheBytes ?? experts.CacheBytes;
+        experts.HostReserveBytes = runtime.ExpertHostReserveBytes ?? experts.HostReserveBytes;
+        experts.ReadDepth = runtime.ExpertReadDepth ?? experts.ReadDepth;
+        experts.PredictionLayers = runtime.ExpertPredictionLayers ?? experts.PredictionLayers;
+        experts.Reader = runtime.ExpertReader ?? experts.Reader;
+        experts.CachePolicy = runtime.ExpertCachePolicy ?? experts.CachePolicy;
+        experts.SplitFromLayers = runtime.SplitExperts ?? experts.SplitFromLayers;
+        if (!runtime.ExpertPrefillOnDevices)
+        {
+            experts.PrefillOnDevices = false;
+        }
     }
 
     /// <summary>The command-line value, unless a file is read and the value is the command line's own default.</summary>

@@ -25,36 +25,14 @@ public sealed class SegmentWorkerOptions
     public DeviceSlot? Fallback { get; set; }
 
     /// <summary>Bytes kept free on every device for activations and other applications (null: the placement default, 1 GiB).</summary>
-    public long? ReservePerDevice { get; set; }
+    public long? DeviceReserveBytes { get; set; }
 
     /// <summary>
-    /// With a CPU <see cref="Fallback"/>: leave the routed experts that do not fit in memory on disk and read the ones each pass selects into
-    /// a cache (docs/hardware.md "Routed experts on disk").
+    /// How the worker places and reads the routed experts of the segments it compiles (<see cref="Tasks.ExpertOptions"/>, as on a load): split
+    /// from their layers when they do not fit, and with <see cref="Tasks.ExpertOptions.OnDisk"/> and a CPU <see cref="Fallback"/> left on disk and
+    /// read into a cache (docs/hardware.md "Routed experts on disk"). The worker places its segments itself, so the prediction runs on the worker.
     /// </summary>
-    public bool ExpertsOnDisk { get; set; }
-
-    /// <summary>The expert cache size in bytes with <see cref="ExpertsOnDisk"/> (null: what host memory allows).</summary>
-    public long? ExpertCacheBytes { get; set; }
-
-    /// <summary>
-    /// The expert reads in flight with <see cref="ExpertsOnDisk"/> (<see cref="Tasks.TaskLoadOptions.ExpertReadDepth"/>), at least 1; null
-    /// (default) lets the store's probe pick it for the drive.
-    /// </summary>
-    public int? ExpertReadDepth { get; set; }
-
-    /// <summary>
-    /// How many routed layers ahead the worker's segments predict and read the experts on disk with <see cref="ExpertsOnDisk"/>
-    /// (<see cref="Tasks.TaskLoadOptions.ExpertPredictionLayers"/>): 0 none, 1 (default) the next layer, 2 also the layer after it. The
-    /// worker places its segments itself, so the prediction runs on the worker, between the disk layers of each segment it compiles.
-    /// </summary>
-    public int ExpertPredictionLayers { get; set; } = 1;
-
-    /// <summary>
-    /// With <see cref="ExpertsOnDisk"/>: whether a GPU of this worker that streams from the expert cache (CUDA) runs the large passes (prefill)
-    /// of the layers whose experts are on disk (<see cref="Tasks.TaskLoadOptions.ExpertPrefillOnDevices"/>, CLI <c>--expert-prefill</c>).
-    /// Default true; false keeps those passes on the worker's CPU.
-    /// </summary>
-    public bool ExpertPrefillOnDevices { get; set; } = true;
+    public Tasks.ExpertOptions Experts { get; set; } = new();
 
     /// <summary>
     /// How the worker accepts connections and reaches its neighbours. Default: the transport <c>SHARPLIGHT_SEGMENT_TRANSPORT</c> names

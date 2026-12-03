@@ -43,8 +43,7 @@ public class F5TtsTests
 
     private static SpeechSynthesisOptions Request() => new()
     {
-        ReferenceAudio = WavFile.Read(Jfk),
-        ReferenceText = Info().GetProperty("reference_text").GetString(),
+        Voice = SpeechVoice.FromRecording(WavFile.Read(Jfk), Info().GetProperty("reference_text").GetString()),
     };
 
     [Theory]
@@ -72,7 +71,7 @@ public class F5TtsTests
         TtsModels.Require(Path.Combine(Reference, "reference24.wav"), Path.Combine(Reference, "cond24.bin"));
         using var model = Load(gpu);
         using var synthesizer = (F5Synthesizer)TtsModels.Synthesizer(model);
-        var request = Request() with { ReferenceAudio = WavFile.Read(Path.Combine(Reference, "reference24.wav")) };
+        var request = Request() with { Voice = SpeechVoice.FromRecording(WavFile.Read(Path.Combine(Reference, "reference24.wav")), Request().Voice!.RecordingText) };
         var (_, cond, _, _, _) = synthesizer.Prepare(Info().GetProperty("text").GetString()!, request);
         var reference = Floats("cond24");
         Assert.Equal(reference.Length, cond.Length);

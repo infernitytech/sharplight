@@ -374,7 +374,7 @@ public sealed unsafe class ExpertStoreTests
         Assert.Equal(disk, store.IsActive);
         if (disk)
         {
-            Assert.Equal(cache ?? host - other - ExpertStore.HostReserve, store.CacheBytes);
+            Assert.Equal(cache ?? host - other - store.HostReserveBytes, store.CacheBytes);
         }
     }
 

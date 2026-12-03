@@ -1,5 +1,6 @@
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Sharplight.Runtime;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Runtime;
 
@@ -143,7 +144,7 @@ internal sealed partial class LoadedModelViewModel : ObservableObject
             parts.Add("CPU offload");
         }
 
-        if (settings.AllowReducedPrecision)
+        if (settings.MatrixPrecision == MatrixPrecision.Reduced)
         {
             parts.Add("reduced precision");
         }

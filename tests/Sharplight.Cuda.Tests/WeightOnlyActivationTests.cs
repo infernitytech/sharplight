@@ -46,8 +46,8 @@ public sealed class WeightOnlyActivationTests
             using var model = CompiledModel.Compile(graph, new PlacementOptions
             {
                 Devices = [new DeviceSlot { Device = device }],
-                Compile = new CompileOptions { MaxTokens = 256, ContextLength = 256, CacheFor = artifacts.For, AllowReducedPrecision = reducedPrecision },
-                ReservePerDevice = 0,
+                Compile = new CompileOptions { MaxTokens = 256, ContextLength = 256, CacheFor = artifacts.For, MatrixPrecision = reducedPrecision ? MatrixPrecision.Reduced : MatrixPrecision.Strict },
+                DeviceReserveBytes = 0,
             });
         }) { DeviceOptions = new DeviceOptions { UseCompilationCache = false } }, TestContext.Current.CancellationToken);
 

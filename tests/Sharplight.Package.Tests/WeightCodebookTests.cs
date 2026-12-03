@@ -300,7 +300,7 @@ public class WeightCodebookTests(ITestOutputHelper output)
         {
             Devices = [new DeviceSlot { Device = device }],
             Compile = new CompileOptions { MaxTokens = 4, ContextLength = 4 },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
         var input = graph.Inputs.Single();
         var random = new Random(521);
