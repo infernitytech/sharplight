@@ -96,7 +96,7 @@ public sealed class TaskModel : IDisposable
     public CompilationArtifacts Artifacts { get; }
 
     /// <summary>Weight buffers shared by all graphs compiled from this model, so components that share weights upload them once per device.</summary>
-    public SharedWeights SharedWeights { get; } = new();
+    internal SharedWeights SharedWeights { get; } = new();
 
     /// <summary>
     /// The routed experts left on disk (<see cref="TaskLoadOptions.Experts"/>), shared by all graphs compiled from this model, or null when

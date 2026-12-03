@@ -7,7 +7,7 @@ namespace Sharplight.Runtime.Experts;
 /// </summary>
 /// <param name="MaxRanks">Ranks of a row read at most, or 0 or less for the default, 5/8 of k.</param>
 /// <param name="Mass">Share of the row's score (0..1) the admitted ranks cover, or 0 for a fixed count.</param>
-public readonly record struct ExpertAdmission(int MaxRanks, float Mass)
+internal readonly record struct ExpertAdmission(int MaxRanks, float Mass)
 {
     /// <summary>Every rank.</summary>
     public static ExpertAdmission All { get; } = new(int.MaxValue, 0);
