@@ -63,7 +63,7 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
   `RecurrentStateType = DataType.F32` for the old behaviour of task models.
 - **Toggles parse one way** (#1081): `SHARPLIGHT_LOAD_TIMING`, `SHARPLIGHT_WEIGHT_WARMUP`, `SHARPLIGHT_FRAGMENTATION_CHECK`,
   `SHARPLIGHT_SPLIT_EXPERTS` and `SHARPLIGHT_NO_GRAPH_OPT` accept `1` / `true` / `on` / `yes` and `0` / `false` / `off` / `no`
-  (`FeatureToggles.ReadBool`); before, the providers took only `1` for load timing and some switches ignored `on` / `off`. Load timing
+  (one internal parser); before, the providers took only `1` for load timing and some switches ignored `on` / `off`. Load timing
   lines of a load with a `Log` go to that log instead of standard error (the providers' own lines stay on standard error).
 - **Segment protocol 5** (#1081): coordinators and segment workers must both run 0.6 (reduced precision travels as `MatrixPrecision`).
 
@@ -296,6 +296,37 @@ named after the client, one chat-client options shape)
 | `SegmentWorkerOptions.Listen` (`string`), `Advertise` (`string?`) | `SegmentEndpoint` / `SegmentEndpoint?` (`SegmentEndpoint.Parse("host:port")`; default `0.0.0.0:7070`) | source / binary |
 | `RemoteSegmentOptions.ParseBoundaryPrecision` | internal (set `BoundaryPrecision`, or `SHARPLIGHT_REMOTE_BOUNDARY`) | source / binary |
 | `Frame`, `FrameKind`, `ISegmentConnection`, `ISegmentListener`, `ISegmentTransport.ConnectAsync` / `Listen`, `TcpSegmentTransport.ConnectAsync` / `Listen`, `RdmaSegmentTransport.ConnectAsync` / `Listen` | internal: the segment protocol is the package's own; choose a transport with `TcpSegmentTransport` / `RdmaSegmentTransport` (`ISegmentTransport` is implemented only by them) | source / binary |
+
+
+**Device and provider options, native library locations, toggle API** (#1091)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `DeviceOptions.Settings` (string dictionary: `threads`, `subgroup_size`, `max_shared_memory`, `submission_budget_ms`, `concurrent_workgroups`) | typed properties: `Threads`, `SubgroupSize`, `MaxSharedMemoryBytes`, `SubmissionBudget` (`TimeSpan?`), `ConcurrentWorkgroups` | source / binary |
+| `DeviceOptions.FeatureToggles` | removed: set toggles process-wide with `FeatureToggles.Set` / `Apply` or `ModelHostingOptions.FeatureToggles` before devices open | source / binary |
+| `DeviceOptions.ResolveSubmissionBudgetMs`, `ResolveConcurrentWorkgroups` | internal (providers resolve them; set `SubmissionBudget` / `ConcurrentWorkgroups`) | source / binary |
+| `DeviceOptions.DisabledFeatures`, `KnownDeviceOptions.DisabledFeatures` (`ISet<string>`, get-only) | `{ get; set; }` (one rule: settable options classes `ISet<string> { get; set; }`, records `IReadOnlySet<string> { get; init; }`) | none (setter added) |
+| `TaskLoadOptions.DisabledFeatures` (ordinal comparer) | case-insensitive like every other feature set | behavior |
+| `PrecompileOptions.DisabledFeatures`: `IReadOnlyCollection<string>` | `IReadOnlySet<string>` (`new HashSet<string>(list, StringComparer.OrdinalIgnoreCase)`) | source / binary |
+| `DeviceFeatures.DisabledByEnvironment` | internal; `DeviceFeatures.Effective(set)` applies `SHARPLIGHT_DISABLE_FEATURES` | source / binary |
+| `FeatureToggles.Read`, `ReadBool`, `Peek`, `Normalize`, `Prefix` | internal (engine code reads toggles; `ParseAssignment(name + "=").Key` gives the canonical name) | source / binary |
+| `FileCompilationCache.EnvironmentVariable`, `FileCompilationCache.ResolveDirectory` | internal: place the kernel store with `StorageLayout` + `DeviceOptions.UseCompilationCache` (or `KernelCacheDirectory`); `SHARPLIGHT_COMPILATION_CACHE` stays the documented process override (now read as a feature toggle) | source / binary |
+| `new CpuProvider()` and `new CpuProvider(CpuProviderOptions)` | one `CpuProvider(CpuProviderOptions? options = null)` | binary |
+| `CpuProvider.SupportsWeightType(type)` (static) | capability query `IExecutionProvider.SupportsWeightType(type)` (default true; the CPU provider answers from its kernels): `((IExecutionProvider)new CpuProvider()).SupportsWeightType(type)` | source / binary |
+| `MetalProvider.CompletePortableCodeAsync`, `CudaProvider.CompileWithDeviceCodeAsync` / `CanCompileDeviceCodeFor` (public on the class) | through `IExecutionProvider` / `IOfflineDeviceCodeCompiler` only | source / binary |
+| `VulkanProvider.ProviderName` (internal) | public const, as on the other providers | none |
+| `MetalProviderOptions.UnifiedMemoryOnly` (default true) | `IncludeDiscrete` (default false; the inverse) | source / binary |
+| — | `VulkanProviderOptions.IncludeIntegrated` (default true), `VisibleDevices` (`SHARPLIGHT_VK_DEVICES` is the fallback) | new |
+| `VulkanProviderOptions.EnableValidation` default read from `SHARPLIGHT_VK_VALIDATION` | default false; the variable is applied by the provider as a process override | behavior |
+| `SHARPLIGHT_VULKAN_LIBRARY` | `VulkanProviderOptions.LibraryPath` (variable = fallback) | new option |
+| `SHARPLIGHT_CUDA_RUNTIME_DIR`, `SHARPLIGHT_CUDA_BLAS_DIR` | `CudaProviderOptions.RuntimeDirectory`, `BlasDirectory` (variables = fallback) | new option |
+| `SHARPLIGHT_FFMPEG_DIR` | `SharplightVideoOptions.FfmpegDirectory` (variable = fallback); `new FfmpegVideoDecoder()` → `FfmpegVideoDecoder(IOptions<SharplightVideoOptions>? options = null)` | new option; binary for the constructor |
+| `SHARPLIGHT_AUDIO_LIBRARY` | `NativeAudioDeviceOptions.LibraryPath` (variable = fallback) | new option |
+
+The native loaders are process-wide and load once: a library option takes effect when its provider / codec is created before the
+first load; a different value afterwards throws `InvalidOperationException`. Toggles parse alike (#1091): `SHARPLIGHT_FP8_BLOCK_SCALED`
+takes `on` / `off` (an empty value is unset everywhere), `SHARPLIGHT_SSD_SEGMENTS=off` turns the segments off instead of failing,
+`SHARPLIGHT_COMPILE_THREADS` and `SHARPLIGHT_EXPERT_PREDICT_RANKS` / `_MASS` ignore malformed values.
 
 ## 0.4 → 0.5
 

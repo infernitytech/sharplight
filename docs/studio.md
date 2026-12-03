@@ -331,7 +331,7 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   - GGUF: `general.architecture` against the registered mappings (`GgufSupport`). Partial support is what a mapping declares (none
     does at the moment). When the recommended quantization is opened, or another one is selected, its whole tensor table is read too (of every shard of a split GGUF): a prefix of up to
     64 MiB per file, fetched in steps. Every ggml type id must be known and have CPU kernels
-    (`CpuProvider.SupportsWeightType`). Every provider falls back to the CPU, so a type without CPU kernels, such as `Q8_K`,
+    (the CPU provider's `IExecutionProvider.SupportsWeightType`). Every provider falls back to the CPU, so a type without CPU kernels, such as `Q8_K`,
     cannot load. The header then goes through the importer's own mapping steps (`GgufSupport.Validate`): the mapping's feature and
     hyper-parameter checks (`IGgufArchitectureMapping.Validate`, which the importer runs too) and the canonical name of every tensor.
     A tensor the mapping does not know gives *Unsupported variant of &lt;architecture&gt;*. When part of a tensor table lies beyond

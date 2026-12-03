@@ -12,7 +12,7 @@ What exists, and what has been checked where:
 | CPU kernels | NEON / `sdot` paths exist for every hot kernel (macOS track #31, #64, #241, #293, #302, #328, ...); checked on Apple M1 / M6 and Neoverse N2 (`linux-arm64` CI), not on a phone core (Cortex-A7xx / X, A5xx). |
 | Kernel files | `CpuTopology` (affinity list, caches, capacities), `CpuAffinity` (`SHARPLIGHT_CPU_PIN`), `MappedMemory` (`madvise`) take Android like Linux (`CpuTopology.HasLinuxKernel`: `OperatingSystem.IsLinux()` is false on Android). |
 | big.LITTLE | `CpuTopology.PerformanceCpus`: the allowed CPUs with ≥ 0.5 of the fastest one's `cpu_capacity` (≥ 0.75 of its `cpuinfo_max_freq` where the kernel has no capacities). On Arm64 the default thread count is their number (`CpuParallel.DefaultThreads`), the pin order puts them first, and the CPU device reports `performance_cores`. Unit-tested on recorded sysfs values, not measured on a phone. |
-| Vulkan loader | `VulkanLibrary.Resolve` loads `libvulkan.so` on Android (`SHARPLIGHT_VULKAN_LIBRARY` overrides). |
+| Vulkan loader | `VulkanLibrary.Resolve` loads `libvulkan.so` on Android (`VulkanProviderOptions.LibraryPath`, else `SHARPLIGHT_VULKAN_LIBRARY`, overrides). |
 | Vulkan mobile profiles | `vulkan:android-adreno` / `-adreno-wave128` / `-mali` / `-xclipse` / `-powervr` (#710, see "Vulkan mobile profiles" below): compile-only, checked without a phone. |
 | Build | C API as a NativeAOT `linux-bionic-arm64` / `linux-bionic-x64` library, packaged and checked in CI (`.github/workflows/android.yml`, #708, "Build" below): CPU smoke test and LLM / ONNX outputs equal to the desktop's, in Android's user space on arm64 and x64 and on an x86_64 emulator. .NET for Android apps reference the `net11.0` packages as they are. No Vulkan kernel compiler on the device: precompiled packages only (#798, "Vulkan kernels on the device" below). |
 | Sample app | `samples/android/Sharplight.AndroidSample` (#709, "Sample app" below): mnist-12 (ONNX) on a drawn digit and SmolLM2-135M-Instruct chat on the CPU provider, with the CPU device's capabilities and tok/s. Built in CI as a universal APK; the self-test passes on the x86_64 emulator (#807: `v128`, 11.2 tok/s); not yet run on a phone. |
@@ -390,11 +390,11 @@ are compiled (`GraphLowerer.SimtTileHeights`).
 
 `AndroidProfileDeviceTests` (#748) runs the same graphs on a live Mesa driver with mobile limits and compares them with the CPU provider:
 the llvmpipe (lavapipe) and RADV devices, opened with every matrix feature, `fp16`, `bf16`, `fp8` and `int_dot` disabled and
-`concurrent_workgroups` 64; the decoder layers run a 64-row prompt and a 1-row decode step. Two diagnostic device settings
-(`DeviceOptions.Settings`, Vulkan only) mirror other classes on desktop drivers:
-- `subgroup_size=n` pins the kernels and pipelines to another size of the driver's range (`VK_EXT_subgroup_size_control`); a size outside
+`ConcurrentWorkgroups` 64; the decoder layers run a 64-row prompt and a 1-row decode step. Two diagnostic device options
+(`DeviceOptions`, Vulkan only) mirror other classes on desktop drivers:
+- `SubgroupSize = n` pins the kernels and pipelines to another size of the driver's range (`VK_EXT_subgroup_size_control`); a size outside
   it, or a device without subgroup size control, fails the open;
-- `max_shared_memory=bytes` caps the shared memory the lowering may use (16384: the PowerVR class).
+- `MaxSharedMemoryBytes = bytes` caps the shared memory the lowering may use (16384: the PowerVR class).
 
 Run on fedora-blackwell (Mesa 26, Ryzen 9950X iGPU): subgroups 8 (llvmpipe, 256 bits), 32 and 64 (RADV), each also with 16 KiB of shared
 memory. Every weight format and the vision graph agree with the CPU (largest relative RMS 2.3e-4, Q6_K on RADV; the others ≤ 7e-6).

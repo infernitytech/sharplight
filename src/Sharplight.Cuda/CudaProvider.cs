@@ -12,8 +12,7 @@ namespace Sharplight.Cuda;
 /// without NVRTC at all. Without the driver, or without a GPU of compute capability 7.5 or later, it reports itself unavailable.
 /// </summary>
 /// <remarks>The GPU list is process-wide (the driver is initialized once); provider objects are cheap and stateless.</remarks>
-/// <param name="options">Provider options, or <see langword="null"/> for the defaults.</param>
-public sealed class CudaProvider(CudaProviderOptions? options = null) : IExecutionProvider, IKnownDeviceCatalog, IOfflineDeviceCodeCompiler
+public sealed class CudaProvider : IExecutionProvider, IKnownDeviceCatalog, IOfflineDeviceCodeCompiler
 {
     /// <summary>
     /// Driver assumed for a known GPU without <see cref="KnownDeviceOptions.Driver"/>: CUDA 13.0 (R580), the oldest that runs the PTX
@@ -27,11 +26,22 @@ public sealed class CudaProvider(CudaProviderOptions? options = null) : IExecuti
         string.Create(CultureInfo.InvariantCulture, $"compute capability {g.ComputeCapability / 10}.{g.ComputeCapability % 10}, {g.Multiprocessors} SMs, {g.MemoryGiB} GiB"),
         g.ComputeCapability >= 80 ? [DeviceFeatures.LibraryGemm] : []))];
 
-    /// <summary>The provider name (<see cref="IExecutionProvider.Name"/>).</summary>
+    /// <summary>The provider name used in <see cref="DeviceInfo.Provider"/> and for <see cref="ExecutionProviderCatalog.TryFind"/>.</summary>
     public const string ProviderName = "cuda";
 
     private static readonly Lazy<(IReadOnlyList<CudaDeviceProperties> Devices, string? Error)> s_devices = new(Enumerate);
-    private readonly bool _includeIntegrated = (options ?? new CudaProviderOptions()).IncludeIntegrated;
+    private readonly bool _includeIntegrated;
+
+    /// <summary>A provider with <paramref name="options"/>.</summary>
+    /// <param name="options">Provider options, or <see langword="null"/> for the defaults.</param>
+    /// <exception cref="InvalidOperationException"><see cref="CudaProviderOptions.RuntimeDirectory"/> or
+    /// <see cref="CudaProviderOptions.BlasDirectory"/> differs from the one this process already loaded its libraries with.</exception>
+    public CudaProvider(CudaProviderOptions? options = null)
+    {
+        options ??= new CudaProviderOptions();
+        CudaLibraries.Configure(options.RuntimeDirectory, options.BlasDirectory);
+        _includeIntegrated = options.IncludeIntegrated;
+    }
 
     /// <inheritdoc />
     public string Name => ProviderName;
@@ -125,7 +135,6 @@ public sealed class CudaProvider(CudaProviderOptions? options = null) : IExecuti
     /// <exception cref="ArgumentException"><paramref name="device"/> was listed by another provider.</exception>
     public IComputeDevice OpenDevice(DeviceInfo device, DeviceOptions? options = null)
     {
-        FeatureToggles.Apply(options?.FeatureToggles);
         ArgumentNullException.ThrowIfNull(device);
         if (device.Provider != Name)
         {
@@ -176,7 +185,9 @@ public sealed class CudaProvider(CudaProviderOptions? options = null) : IExecuti
 
     /// <inheritdoc />
     /// <remarks>Every profile the provider generates PTX for, unless <see cref="DeviceFeatures.KernelBinaries"/> is disabled in the environment.</remarks>
-    public bool CanCompileDeviceCodeFor(DeviceProfile profile)
+    bool IOfflineDeviceCodeCompiler.CanCompileDeviceCodeFor(DeviceProfile profile) => CanCompileDeviceCodeFor(profile);
+
+    private bool CanCompileDeviceCodeFor(DeviceProfile profile)
         => CanCompileFor(profile) && !DeviceFeatures.DisabledByEnvironment.Contains(DeviceFeatures.KernelBinaries);
 
     /// <inheritdoc />
@@ -187,7 +198,7 @@ public sealed class CudaProvider(CudaProviderOptions? options = null) : IExecuti
     /// no GPU or driver. PTX stored with the model is reused only where its cubin is stored too. The device code is empty when
     /// <see cref="DeviceFeatures.KernelBinaries"/> is disabled in the request's device options.
     /// </remarks>
-    public Task<OfflineCodeSets> CompileWithDeviceCodeAsync(PortableCompilationRequest request, CancellationToken cancellationToken = default)
+    Task<OfflineCodeSets> IOfflineDeviceCodeCompiler.CompileWithDeviceCodeAsync(PortableCompilationRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (request.Target is not { } profile)

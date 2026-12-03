@@ -14,23 +14,17 @@ public sealed class CpuProvider : IExecutionProvider
 
     private readonly int? _threads;
 
-    /// <summary>A provider with the default <see cref="CpuProviderOptions"/>.</summary>
-    public CpuProvider()
-    {
-    }
-
     /// <summary>A provider with <paramref name="options"/>.</summary>
-    /// <param name="options">The provider settings.</param>
+    /// <param name="options">Provider options, or <see langword="null"/> for the defaults.</param>
     /// <exception cref="ArgumentOutOfRangeException"><see cref="CpuProviderOptions.Threads"/> is not positive.</exception>
-    public CpuProvider(CpuProviderOptions options)
+    public CpuProvider(CpuProviderOptions? options = null)
     {
-        ArgumentNullException.ThrowIfNull(options);
-        if (options.Threads is { } threads)
+        if (options?.Threads is { } threads)
         {
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(threads, nameof(options));
         }
 
-        _threads = options.Threads;
+        _threads = options?.Threads;
     }
 
     /// <inheritdoc />
@@ -65,13 +59,12 @@ public sealed class CpuProvider : IExecutionProvider
 
     /// <inheritdoc />
     /// <remarks>
-    /// <see cref="DeviceOptions.Settings"/> key <c>threads</c> sets the degree of parallelism used by all CPU kernels.
-    /// The value is process-wide, not per device. <see cref="DeviceOptions.MemoryBudget"/> caps the reported available memory.
+    /// <see cref="DeviceOptions.Threads"/>, else <see cref="CpuProviderOptions.Threads"/>, sets the degree of parallelism used by all CPU
+    /// kernels. The value is process-wide, not per device. <see cref="DeviceOptions.MemoryBudget"/> caps the reported available memory.
     /// </remarks>
     /// <exception cref="ArgumentException"><paramref name="device"/> was not produced by this provider.</exception>
     public IComputeDevice OpenDevice(DeviceInfo device, DeviceOptions? options = null)
     {
-        FeatureToggles.Apply(options?.FeatureToggles);
         if (device.Provider != Name)
         {
             throw new ArgumentException($"Device {device} does not belong to the cpu provider.");
@@ -115,14 +108,14 @@ public sealed class CpuProvider : IExecutionProvider
     {
     }
 
-    /// <summary>
-    /// The CPU provider has kernels for weights of this element type (float, the supported ggml block quantizations, FP8). Every graph op that
-    /// a GPU provider lacks falls back to the CPU, so a weight type without CPU kernels cannot be loaded at all (e.g. <c>q8_k</c>, which
-    /// ggml uses for activations only). Integer weights are index tables (e.g. DeepSeek-V4's hash routing table), read by gather and compare
-    /// ops, which every integer type has.
-    /// </summary>
-    /// <param name="type">The stored element type of a weight.</param>
-    public static bool SupportsWeightType(DataType type)
+    /// <inheritdoc />
+    /// <remarks>
+    /// The CPU has kernels for weights of float types, the supported ggml block quantizations and FP8. Every graph op that a GPU provider lacks
+    /// falls back to the CPU, so a weight type without CPU kernels cannot be loaded at all (e.g. <c>q8_k</c>, which ggml uses for activations
+    /// only). Integer weights are index tables (e.g. DeepSeek-V4's hash routing table), read by gather and compare ops, which every integer
+    /// type has.
+    /// </remarks>
+    bool IExecutionProvider.SupportsWeightType(DataType type)
     {
         ArgumentNullException.ThrowIfNull(type);
         return Quant.FormatOf(type) is not null || type.Kind is DataTypeKind.Int or DataTypeKind.Bool;

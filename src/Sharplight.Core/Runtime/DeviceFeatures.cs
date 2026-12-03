@@ -250,7 +250,7 @@ public static class DeviceFeatures
     /// Features disabled process-wide through the environment variable <c>SHARPLIGHT_DISABLE_FEATURES</c>
     /// (comma-separated names, or "all"), applied on top of the per-device/per-compile options.
     /// </summary>
-    public static IReadOnlySet<string> DisabledByEnvironment { get; } = ParseEnv();
+    internal static IReadOnlySet<string> DisabledByEnvironment { get; } = ParseEnv();
 
     /// <summary>Effective feature set: detected minus every disable list.</summary>
     public static IReadOnlySet<string> Effective(IReadOnlySet<string> detected, params IEnumerable<string>?[] disabled)

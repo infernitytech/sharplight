@@ -19,6 +19,9 @@ namespace Sharplight.Studio.Services.Compatibility;
 /// </summary>
 internal static class CompatibilityChecker
 {
+    /// <summary>The CPU provider's weight-type capability (<see cref="Sharplight.Runtime.IExecutionProvider.SupportsWeightType"/>): the fallback of every provider.</summary>
+    internal static readonly Sharplight.Runtime.IExecutionProvider CpuKernels = new CpuProvider();
+
     /// <summary>Tensor types named in a reason before the rest are summarized.</summary>
     private const int ListedTypes = 6;
 
@@ -263,7 +266,7 @@ internal static class CompatibilityChecker
                 return ($"ggml type id {id}", tensors);
             }
 
-            if (!CpuProvider.SupportsWeightType(type))
+            if (!CpuKernels.SupportsWeightType(type))
             {
                 return (TypeName(type), tensors);
             }

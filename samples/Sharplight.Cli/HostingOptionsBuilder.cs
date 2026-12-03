@@ -39,7 +39,7 @@ internal static class HostingOptionsBuilder
         foreach (var (name, value) in settings.Runtime.FeatureToggles ?? new Dictionary<string, string>())
         {
             // The file may spell the same toggle without its prefix.
-            foreach (var other in options.FeatureToggles.Keys.Where(key => FeatureToggles.Normalize(key) == name).ToList())
+            foreach (var other in options.FeatureToggles.Keys.Where(key => FeatureToggles.IsValidName(key) && FeatureToggles.ParseAssignment(key + "=").Key == name).ToList())
             {
                 options.FeatureToggles.Remove(other);
             }

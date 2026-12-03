@@ -5,9 +5,10 @@ namespace Sharplight.Runtime;
 /// <summary>
 /// The process-wide feature toggles: the diagnostic, tuning and A/B switches of the engine (kernel choices, fusions, scheduler
 /// policies, CPU paths, ...). Every switch has a name such as <c>SHARPLIGHT_NO_DUAL</c>; the engine reads them only through
-/// <see cref="Read"/>. A value set from code (<see cref="Set"/> / <see cref="Apply"/>, or the <c>FeatureToggles</c> dictionaries of
-/// <see cref="DeviceOptions"/>, <c>TaskLoadOptions</c> and <c>ModelHostingOptions</c>, applied when a device opens or a model loads)
-/// takes precedence over the environment variable of the same name, which stays the fallback for command-line experiments.
+/// internal readers (<c>Read</c>, <c>ReadBool</c>, <c>ReadInt</c>: one syntax for on / off and numbers everywhere). A value set from code
+/// (<see cref="Set"/> / <see cref="Apply"/>, or <c>ModelHostingOptions.FeatureToggles</c>, applied before the host's devices open) takes
+/// precedence over the environment variable of the same name, which stays the fallback for command-line experiments. Toggles are not
+/// part of the API promise: a choice an application makes per deployment or model is a typed option (provider, device or load options).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -20,7 +21,7 @@ namespace Sharplight.Runtime;
 /// instead of being silently ignored; setting the value already in effect is always allowed, so several loads may carry the same toggles.
 /// </para>
 /// <para>
-/// New switches must be read through <see cref="Read"/>, never with <see cref="Environment.GetEnvironmentVariable(string)"/>
+/// New switches must be read through the internal readers, never with <see cref="Environment.GetEnvironmentVariable(string)"/>
 /// (<c>tools/check-feature-toggles.py</c> enforces it); a switch that callers are meant to choose per model belongs on an options object
 /// as a typed property, with the toggle at most as an override for measurements.
 /// </para>
@@ -28,7 +29,7 @@ namespace Sharplight.Runtime;
 public static class FeatureToggles
 {
     /// <summary>The prefix of every toggle name (and of its environment variable).</summary>
-    public const string Prefix = "SHARPLIGHT_";
+    internal const string Prefix = "SHARPLIGHT_";
 
     private static readonly Lock s_lock = new();
     private static readonly ConcurrentDictionary<string, string> s_overrides = new(StringComparer.Ordinal);
@@ -36,7 +37,7 @@ public static class FeatureToggles
 
     /// <summary>The canonical name of a toggle: upper case, with the <c>SHARPLIGHT_</c> prefix.</summary>
     /// <param name="name">A toggle name, with or without the prefix.</param>
-    public static string Normalize(string name)
+    internal static string Normalize(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         string upper = name.Trim().ToUpperInvariant();
@@ -72,7 +73,7 @@ public static class FeatureToggles
     /// is recorded as read, so a later <see cref="Set"/> to another value fails.
     /// </summary>
     /// <param name="name">The toggle name, with or without the prefix.</param>
-    public static string? Read(string name)
+    internal static string? Read(string name)
     {
         string key = Normalize(name);
         string? value = Effective(key);
@@ -82,10 +83,33 @@ public static class FeatureToggles
 
     /// <summary>
     /// The value of an on / off toggle (as <see cref="Read"/>): true for <c>1</c>, <c>true</c>, <c>on</c> or <c>yes</c>, false for <c>0</c>,
-    /// <c>false</c>, <c>off</c> or <c>no</c> (case-insensitive, surrounding blanks ignored), null when the toggle is unset or holds another value.
+    /// <c>false</c>, <c>off</c> or <c>no</c> (case-insensitive, surrounding blanks ignored), null when the toggle is unset, empty or holds
+    /// another value. Every on / off switch of the engine parses with it, so the same spellings mean the same everywhere.
     /// </summary>
     /// <param name="name">The toggle name, with or without the prefix.</param>
-    public static bool? ReadBool(string name) => Read(name)?.Trim().ToLowerInvariant() switch
+    internal static bool? ReadBool(string name) => ParseBool(Read(name));
+
+    /// <summary>
+    /// The value of an integer toggle (as <see cref="Read"/>, invariant culture, surrounding blanks ignored), or null when the toggle is
+    /// unset, empty or not an integer. A malformed value is ignored like an unset one instead of failing the first read.
+    /// </summary>
+    /// <param name="name">The toggle name, with or without the prefix.</param>
+    internal static int? ReadInt(string name)
+        => int.TryParse(Read(name)?.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int value)
+            ? value : null;
+
+    /// <summary>
+    /// The value of a floating-point toggle (as <see cref="Read"/>, invariant culture, surrounding blanks ignored), or null when the toggle is
+    /// unset, empty or not a finite number.
+    /// </summary>
+    /// <param name="name">The toggle name, with or without the prefix.</param>
+    internal static double? ReadDouble(string name)
+        => double.TryParse(Read(name)?.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double value)
+            && double.IsFinite(value) ? value : null;
+
+    /// <summary>The on / off syntax of <see cref="ReadBool"/> applied to <paramref name="value"/>.</summary>
+    /// <param name="value">A toggle value, or null.</param>
+    internal static bool? ParseBool(string? value) => value?.Trim().ToLowerInvariant() switch
     {
         "1" or "true" or "on" or "yes" => true,
         "0" or "false" or "off" or "no" => false,
@@ -94,7 +118,7 @@ public static class FeatureToggles
 
     /// <summary>The value a toggle currently has (as <see cref="Read"/>), without recording it as read.</summary>
     /// <param name="name">The toggle name, with or without the prefix.</param>
-    public static string? Peek(string name) => Effective(Normalize(name));
+    internal static string? Peek(string name) => Effective(Normalize(name));
 
     /// <summary>
     /// Sets a toggle for the process; it takes precedence over the environment variable. A null value removes the setting (the
