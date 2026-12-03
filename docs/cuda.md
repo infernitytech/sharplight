@@ -345,7 +345,7 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
   memory in a fixed order; four weight fragments per warp while the launch keeps 512 warps. Blocks walk their tiles, and the first K
   block's weights are loaded before `griddepcontrol.wait`. #1109 (RTX 5090, Qwen3-8B-FP8 at 16 rows, per layer): gate / up 82.4 → 66.8 µs
   (was on `gemm_fp8_native.cu`), q / k / v 25.1 → 19.3, GEMMs 157 → 136 µs (~1.42 TB/s against a 1.6 TB/s read ceiling), 16-sequence step
-  7.17 → 6.42 ms ([benchmarks.md §342](benchmarks.md); §84 for the first form). `SHARPLIGHT_FP8_DECODE_KERNEL=0` keeps
+  7.17 → 6.42 ms ([benchmarks.md §343](benchmarks.md); §84 for the first form). `SHARPLIGHT_FP8_DECODE_KERNEL=0` keeps
   `gemm_fp8_native.cu`; `SHARPLIGHT_FP8_DECODE_MAX_ROWS=32` extends it to 17-32 rows (four token fragments; slower at 24 rows, not the default).
 
 - **`gemm_mmq_native.cu`** (`native_gemm_int8`, set on compute capability 8.9, where GeForce cards run f16 MMAs with f32 accumulation

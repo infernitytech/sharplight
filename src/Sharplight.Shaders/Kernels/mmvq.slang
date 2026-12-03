@@ -659,7 +659,7 @@ float row_group_sum(float v, uint lane)
 #endif
 }
 
-#ifdef KERNEL_MMVQ
+#if defined(KERNEL_MMVQ) && !defined(MQ_MULTI)
 struct Params
 {
 #if HAS_GRID
@@ -791,6 +791,79 @@ void mmvq(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
         s = epi2(s, WaveActiveSum(acc2[i]));
 #endif
         if (lane == 0 && c < p.T && row0 + r < N) p.y[uint64_t(c) * Y_STRIDE + row0 + r] = MM_STORE(s, c, row0 + r);
+    }
+#endif
+}
+#endif
+
+#if defined(KERNEL_MMVQ) && defined(MQ_MULTI)
+// Multi-output form (MQ_MULTI 2 or 3, MQ_ROWS 1, MQ_LPR == SG; MQ_COLS 1, or 2 in the row-invariant bucket): the q / k / v projections of a
+// decode step that share x, one launch instead of one per matrix (#470: k and v alone are a few hundred short workgroups each).
+// Workgroups [0, MQM_WG1) compute rows of p.w into p.y, [MQM_WG1, MQM_WG2) rows of p.w1 into p.y1 and (MQ_MULTI 3) [MQM_WG2, ...)
+// rows of p.w2 into p.y2. Each member keeps the K split of its own mmvq launch (MQM_SG<i> subgroups per row, MQ_SG = the most of
+// them), so a workgroup runs MQ_SG / MQM_SG<i> row teams that each compute one row exactly as a workgroup of that launch does
+// (mmvq_multi_member.slang). MQM_N<i>: the members' rows, MQM_YS<i>: their output row strides.
+struct Params
+{
+#if HAS_GRID
+    uint* grid;
+#endif
+    uint8_t* xq;
+    uint8_t* w;
+    uint8_t* w1;
+#if MQ_MULTI > 2
+    uint8_t* w2;
+#endif
+    float* y;
+    float* y1;
+#if MQ_MULTI > 2
+    float* y2;
+#endif
+    uint T;
+};
+
+[shader("compute")]
+[numthreads(MQ_THREADS, 1, 1)]
+void mmvq_multi(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
+{
+    GRID_BIND(p);
+    uint tid = ltid.x;
+    uint lane = tid % SG;
+    uint sg = tid / SG;
+    if (gid.x < MQM_WG1)
+    {
+#define MQM_SGN MQM_SG0
+#define MQM_NM MQM_N0
+#define MQM_YS MQM_YS0
+#define MQM_W p.w
+#define MQM_Y p.y
+#define MQM_WGI gid.x
+#include "mmvq_multi_member.slang"
+    }
+#if MQ_MULTI > 2
+    else if (gid.x < MQM_WG2)
+#else
+    else
+#endif
+    {
+#define MQM_SGN MQM_SG1
+#define MQM_NM MQM_N1
+#define MQM_YS MQM_YS1
+#define MQM_W p.w1
+#define MQM_Y p.y1
+#define MQM_WGI (gid.x - MQM_WG1)
+#include "mmvq_multi_member.slang"
+    }
+#if MQ_MULTI > 2
+    else
+    {
+#define MQM_SGN MQM_SG2
+#define MQM_NM MQM_N2
+#define MQM_YS MQM_YS2
+#define MQM_W p.w2
+#define MQM_Y p.y2
+#define MQM_WGI (gid.x - MQM_WG2)
+#include "mmvq_multi_member.slang"
     }
 #endif
 }

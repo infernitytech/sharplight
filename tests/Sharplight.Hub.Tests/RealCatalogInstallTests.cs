@@ -93,4 +93,31 @@ public sealed class RealCatalogInstallTests
         var definition = ModelPackage.Inspect(result.Manifest.PackagePath).Definition;
         Assert.Contains(definition.Graphs, graph => graph.Name == Sharplight.Models.WellKnown.ExtractEntitiesGraph);
     }
+
+    /// <summary>
+    /// GLiNER bi small (#1018; about 700 MB): the release has its own tokenizer.json and the label encoder's weights, but not the label encoder's
+    /// tokenizer, so its entry installs sentence-transformers/all-MiniLM-L6-v2's config and tokenizer beside the model folder, named like that
+    /// repository (where the importer looks for the <c>labels_encoder</c>); the package has both entity extraction graphs.
+    /// </summary>
+    [Fact]
+    public async Task InstallsGlinerBiEncoderWithItsLabelTokenizerBesideIt()
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable(EnableVariable) == "1", $"set {EnableVariable}=1 to run network tests");
+        var root = CatalogPaths.FindRepositoryRoot(AppContext.BaseDirectory);
+        var catalog = VerifiedCatalogSerializer.Parse(File.ReadAllText(Path.Combine(root, CatalogPaths.Catalog)));
+        var entry = catalog.Find("gliner-bi-small-v1.0")!;
+        var plan = CatalogInstallPlan.For(entry, entry.Variants.Single(variant => variant.Recommended));
+        using var directory = new TempDirectory();
+        using var http = HubClientOptions.CreateHttpClient();
+        var options = HubClientOptions.FromEnvironment();
+        var puller = new ModelPuller(new HubClient(http, options), new FileDownloader(http, options), new ModelStore(directory.Path), TestHost.Packages);
+
+        var result = await puller.PullAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(plan.Variant.Revision, result.Manifest.Commit);
+        Assert.Contains(result.Manifest.SourceFiles, file => file.Path == "all-MiniLM-L6-v2/tokenizer.json");
+        var definition = ModelPackage.Inspect(result.Manifest.PackagePath).Definition;
+        Assert.Contains(definition.Graphs, graph => graph.Name == Sharplight.Models.WellKnown.ExtractEntitiesGraph);
+        Assert.Contains(definition.Graphs, graph => graph.Name == Sharplight.Models.WellKnown.EncodeEntityTypesGraph);
+    }
 }

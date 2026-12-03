@@ -17,6 +17,7 @@ public sealed class AudioConversationApiTests : IAsyncLifetime
     private readonly FakeSpeechConversation _registered = new("moshi");
     private readonly FakeSpeechConversation _slotA = new("hosted");
     private readonly FakeSpeechConversation _slotB = new("hosted");
+    private readonly RecordingUsageObserver _usage = new();
     private WebApplication _app = null!;
     private WebApplication _hostApp = null!;
     private ModelHost _host = null!;
@@ -48,6 +49,7 @@ public sealed class AudioConversationApiTests : IAsyncLifetime
         hostBuilder.Logging.ClearProviders();
         hostBuilder.Services.AddSharplightServer(_host, o => o.ServeHostModels = true);
         hostBuilder.Services.AddSingleton(new AudioApiOptions { ConversationQueueTimeout = TimeSpan.Zero });
+        hostBuilder.Services.AddSingleton<IUsageObserver>(_usage);
         _hostApp = hostBuilder.Build();
         _hostApp.UseSharplightServer();
         _hostApp.MapSharplightServer();
@@ -275,5 +277,49 @@ public sealed class AudioConversationApiTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
         using var unknown = await PostAsync(client, ("model", "nope"));
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+    }
+
+    [Fact]
+    public async Task Usage_CountsTheInputAndOutputAudioSeconds_TheWebSocketAtItsEndWithStatus200()
+    {
+        var server = _hostApp.GetTestServer();
+        using (var client = server.CreateClient())
+        {
+            // 1 s of input (12,000 samples at 12 kHz), a reply of 1 s + 0.5 s of listening.
+            using var posted = await PostAsync(client, ("model", "s2s"), ("listen_after", "0.5"));
+            Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
+        }
+
+        var post = await UsageOfAsync(usage => usage.Api == SharplightApiNames.AudioConversation && !usage.Streaming);
+        Assert.Equal((1.0, 1.5, 200, 0L, 0L), (Math.Round(post.InputAudioSeconds, 3), Math.Round(post.OutputAudioSeconds, 3), post.StatusCode, post.InputTokens, post.OutputTokens));
+
+        // Two frames (0.16 s at 24 kHz) in, two frames of reply plus two of listening (0.32 s) out, reported when the socket ends; the upgrade's 101 reports 200.
+        using (var socket = await ConversationSocket.ConnectAsync(server, "?model=s2s&chunk_frames=1&listen_after=0.16"))
+        {
+            await socket.ReceiveUntilAsync("session.created");
+            await socket.SendBinaryAsync(ConversationSocket.Pcm16(new float[3840]));
+            await socket.SendEventAsync("""{"type":"input_audio_buffer.end"}""");
+            await socket.DrainAsync();
+        }
+
+        var live = await UsageOfAsync(usage => usage.Api == SharplightApiNames.AudioConversation && usage.Streaming);
+        Assert.Equal((0.16, 0.32, 200), (Math.Round(live.InputAudioSeconds, 3), Math.Round(live.OutputAudioSeconds, 3), live.StatusCode));
+        Assert.Equal("s2s", live.Model);
+    }
+
+    // The pipeline reports after the handler returned, which can be after the client saw the response or the close.
+    private async Task<SharplightUsage> UsageOfAsync(Func<SharplightUsage, bool> match)
+    {
+        for (int i = 0; i < 500; i++)
+        {
+            if (_usage.Usages.Where(match).ToList() is [var usage])
+            {
+                return usage;
+            }
+
+            await Task.Delay(10, Ct);
+        }
+
+        return Assert.Single(_usage.Usages, usage => match(usage));
     }
 }

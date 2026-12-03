@@ -71,6 +71,18 @@ internal sealed class MultiGemmGroup
     /// </summary>
     public Func<Bindings, bool>? BiasMatvecServes { get; set; }
 
+    /// <summary>The members' single-row int-dot matvec launches (mmvq), captured while they are lowered (#470).</summary>
+    public Dictionary<Node, IntDotMultiPart> IntDotParts { get; } = [];
+
+    /// <summary>False once a member's int-dot matvec launch turned out not to fit the multi-output int-dot matvec.</summary>
+    public bool IntDotUsable { get; set; } = true;
+
+    /// <summary>
+    /// The bindings the multi-output int-dot matvec (<c>mmvq_multi</c>) serves (null until it is emitted, or when it is not); the
+    /// members' int-dot launches skip them.
+    /// </summary>
+    public Func<Bindings, bool>? IntDotServes { get; set; }
+
     /// <summary>The members' launches on the hand-written int8 MMA GEMM (<c>gemm_mmq_native.cu</c>), captured while they are lowered.</summary>
     public Dictionary<Node, MultiGemmTallPart> MmqParts { get; } = [];
 

@@ -87,7 +87,10 @@ internal static class ChatAudioOutput
         }
 
         var (synthesizer, lease) = await AudioApi.AcquireSynthesizerAsync(http, models, name, "audio.model");
-        return new Speaker(synthesizer, lease, new SpeechSynthesisOptions { Voice = request.Voice }, request.Format, ServerAudioFiles.Encoder(http));
+        return new Speaker(synthesizer, lease, new SpeechSynthesisOptions { Voice = request.Voice }, request.Format, ServerAudioFiles.Encoder(http))
+        {
+            Usage = SharplightRequestFeature.Of(http),
+        };
     }
 
     /// <summary>Speaks a complete answer: the <c>message.audio</c> object, or <see langword="null"/> when the answer has nothing to speak (tool calls only).</summary>
@@ -101,6 +104,7 @@ internal static class ChatAudioOutput
 
         var result = await speaker.Synthesizer.SynthesizeAsync(text, speaker.Options, cancellationToken);
         var mono = result.Audio.ToMono();
+        speaker.Usage?.AddOutputAudio(mono.Duration);
         string data;
         if (speaker.Format == "wav")
         {
@@ -203,7 +207,9 @@ internal static class ChatAudioOutput
             {
                 if (chunk.Samples.Length > 0)
                 {
-                    output.TryWrite(new AudioChunk(chunk.ToMono()));
+                    var mono = chunk.ToMono();
+                    speaker.Usage?.AddOutputAudio(mono.Duration);
+                    output.TryWrite(new AudioChunk(mono));
                 }
             }
         }
@@ -224,6 +230,9 @@ internal static class ChatAudioOutput
     /// <summary>A leased synthesizer with the request's settings.</summary>
     public sealed record Speaker(ISpeechSynthesizer Synthesizer, IDisposable? Lease, SpeechSynthesisOptions Options, string Format, IAudioFileEncoder Encoder) : IDisposable
     {
+        /// <summary>The request's usage, which counts the spoken seconds as output audio, or <see langword="null"/> outside the server pipeline.</summary>
+        internal SharplightRequestFeature? Usage { get; init; }
+
         public void Dispose() => Lease?.Dispose();
     }
 

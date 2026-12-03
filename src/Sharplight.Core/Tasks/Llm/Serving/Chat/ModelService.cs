@@ -322,6 +322,13 @@ public sealed class ModelService
             throw new EngineException("Image parts must carry the image inline (base64 data); image URLs are not fetched.", "invalid_request");
         }
 
+        if (Options.ImageDecoder is null && !Imaging.PngCodec.IsPng(image.Bytes.Span))
+        {
+            throw new EngineException(
+                $"The image ({image.MediaType ?? "unknown type"}) can't be decoded: without an image decoder only PNG images are read. "
+                + Runtime.ImageDecoderExtensions.MissingDecoderMessage, "invalid_request");
+        }
+
         try
         {
             return Options.ImageDecoder is { } decode ? decode(image) : Imaging.PngCodec.Decode(image.Bytes.Span);

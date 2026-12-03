@@ -10,6 +10,8 @@ internal sealed class SharplightRequestFeature(SharplightRequestContext context,
     private readonly long _started = Stopwatch.GetTimestamp();
     private readonly List<IAsyncDisposable> _handles = [];
     private long _firstToken;
+    private long _inputAudioTicks;
+    private long _outputAudioTicks;
 
     public SharplightRequestContext Context { get; } = context;
     public SharplightEndpointOptions Endpoint { get; } = endpoint;
@@ -25,6 +27,12 @@ internal sealed class SharplightRequestFeature(SharplightRequestContext context,
     public long CachedInputTokens { get; private set; }
     public long OutputTokens { get; private set; }
     public bool Streaming { get; private set; }
+
+    /// <summary>Audio the request brought in so far (speech requests).</summary>
+    public TimeSpan InputAudio => TimeSpan.FromTicks(Interlocked.Read(ref _inputAudioTicks));
+
+    /// <summary>Audio the request generated so far (speech requests).</summary>
+    public TimeSpan OutputAudio => TimeSpan.FromTicks(Interlocked.Read(ref _outputAudioTicks));
 
     public TimeSpan Elapsed => Stopwatch.GetElapsedTime(_started);
 
@@ -42,6 +50,24 @@ internal sealed class SharplightRequestFeature(SharplightRequestContext context,
 
     /// <summary>Adds input tokens of a non-generative request (embedding, rerank).</summary>
     public void AddInput(long tokens) => InputTokens += tokens;
+
+    /// <summary>Adds audio the request brought in (thread safe: a WebSocket's receive loop adds while its model sends).</summary>
+    public void AddInputAudio(TimeSpan duration)
+    {
+        if (duration > TimeSpan.Zero)
+        {
+            Interlocked.Add(ref _inputAudioTicks, duration.Ticks);
+        }
+    }
+
+    /// <summary>Adds audio the request generated (thread safe).</summary>
+    public void AddOutputAudio(TimeSpan duration)
+    {
+        if (duration > TimeSpan.Zero)
+        {
+            Interlocked.Add(ref _outputAudioTicks, duration.Ticks);
+        }
+    }
 
     /// <summary>Records the first streamed token (idempotent).</summary>
     public void MarkFirstToken()

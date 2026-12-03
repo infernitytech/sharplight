@@ -4,29 +4,57 @@ using Sharplight.Runtime;
 
 namespace Sharplight.Cpu;
 
-/// <summary>The recurrence of one LSTM direction over a dense f32 time-major signal (see <c>StandardOps.Lstm</c>); sequential over time.</summary>
+/// <summary>
+/// The recurrence of one LSTM direction over a dense f32 time-major signal (see <c>StandardOps.Lstm</c>); sequential over time. With spans
+/// (i32 [S, 2], first row and row count) every sequence runs its own recurrence, the sequences in parallel.
+/// </summary>
 internal sealed unsafe class LstmOp : CpuOp
 {
     private readonly TRef _gates;
     private readonly TRef _w;
     private readonly TRef _y;
+    private readonly TRef? _spans;
     private readonly bool _reverse;
+    private readonly Action<int> _body;
+    private long _steps;
 
     /// <summary>Creates the op.</summary>
-    public LstmOp(TRef gates, TRef w, TRef y, bool reverse)
+    public LstmOp(TRef gates, TRef w, TRef y, bool reverse, TRef? spans = null)
     {
         _gates = gates;
         _w = w;
         _y = y;
         _reverse = reverse;
+        _spans = spans;
+        _body = Span;
     }
 
     public override string Name => "Lstm";
 
-    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public override void Run(RunParameters p)
     {
-        long steps = _gates.Dim(0, p);
+        _steps = _gates.Dim(0, p);
+        if (_spans is null)
+        {
+            Recur(0, _steps);
+            return;
+        }
+
+        CpuParallel.For((int)_spans.Dim(0, p), _body);
+    }
+
+    private void Span(int s)
+    {
+        int* spans = (int*)_spans!.P;
+        long first = Math.Clamp(spans[s * 2], 0, _steps);
+        long count = Math.Clamp(spans[(s * 2) + 1], 0, _steps - first);
+        Recur(first, count);
+    }
+
+    // The recurrence over rows [first, first + steps) from a zero state.
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void Recur(long first, long steps)
+    {
         int h = (int)_w.Dims[1];
         float* gates = (float*)_gates.P;
         float* w = (float*)_w.P;
@@ -36,7 +64,7 @@ internal sealed unsafe class LstmOp : CpuOp
         var z = new float[4 * h];
         for (long s = 0; s < steps; s++)
         {
-            long t = _reverse ? steps - 1 - s : s;
+            long t = first + (_reverse ? steps - 1 - s : s);
             float* g = gates + (t * 4 * h);
             for (int r = 0; r < 4 * h; r++)
             {

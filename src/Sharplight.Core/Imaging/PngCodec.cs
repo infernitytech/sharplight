@@ -117,6 +117,9 @@ public static class PngCodec
     /// <exception cref="InvalidDataException">The data is not a PNG this decoder supports, or it is damaged (bad CRC, truncated).</exception>
     internal static RgbImage Decode(ReadOnlySpan<byte> png) => Decode(png, out _);
 
+    /// <summary>Whether <paramref name="data"/> starts with the PNG signature.</summary>
+    internal static bool IsPng(ReadOnlySpan<byte> data) => data.StartsWith(Signature);
+
     /// <summary>Decodes PNG bytes and returns the file's transparency as a separate plane.</summary>
     /// <param name="png">The file contents.</param>
     /// <param name="alpha">

@@ -419,7 +419,9 @@ in-process call releases the memory. The process environment does, and libmalloc
 `MallocSpaceEfficient=1` (or `MallocLargeCache=0`: 48 / 64 MiB instead of 25 / 40 MiB) freed memory goes back to macOS right away. The library
 cannot set this for its host. Start the worker process with it (`env MallocSpaceEfficient=1 ./host`, `environment` of a launchd job,
 `ProcessStartInfo.Environment`, or `LSEnvironment` in an app bundle's Info.plist). The engine logs which policy is in effect at debug level
-("native heap: ..."). The rest of the "unloaded" footprint right after an unload is GPU memory that Metal frees within a few seconds
+("native heap: ..."). Sharplight's own processes do this themselves (#902): Studio.app through `LSEnvironment`, and Studio as well as the CLI's
+`serve`, `run` and `segment-worker` by relaunching themselves with the variable when neither malloc variable is set (docs/macos.md, "Freed
+memory and MallocSpaceEfficient"). The rest of the "unloaded" footprint right after an unload is GPU memory that Metal frees within a few seconds
 (the IOAccelerator regions and the graphics ledger: 205-460 MiB at the unload, 4 MiB five seconds later; `currentAllocatedSize` is
 already 4 MiB at device close).
 
