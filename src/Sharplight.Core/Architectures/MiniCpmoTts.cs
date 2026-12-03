@@ -12,8 +12,8 @@ namespace Sharplight.Architectures;
 /// MiniCPM-o 4.5's speech token generator (<see cref="MiniCpmoTtsAdapter"/>), following <c>MiniCPMO._generate_speech_non_streaming</c> and
 /// <c>MiniCPMTTS.generate</c>: the condition rows of the spoken text's LLM tokens and the LLM's final hidden states at their positions (<see cref="Condition"/>),
 /// then S3 tokens one by one until the end token (<see cref="SpeechTokens(ReadOnlySpan{int}, ReadOnlySpan{float}, SamplingOptions?, int?, CancellationToken, Action{float[]}?, IReadOnlyList{int}?)"/>,
-/// sampled by <see cref="MiniCpmoTtsSampler"/>). Token2wav (<see cref="MiniCpmoToken2Wav"/>) turns <see cref="WithSilence"/> of the tokens into audio. One
-/// request runs at a time.
+/// sampled by <see cref="MiniCpmoTtsSampler"/>). Token2wav (<see cref="MiniCpmoToken2Wav"/>) turns <see cref="WithSilence"/> of the tokens into audio. The
+/// streaming mode (<see cref="StreamSpeechTokens"/>, #1158) takes the text in chunks while the language model still generates it. One request runs at a time.
 /// </summary>
 internal sealed class MiniCpmoTts : ITaskClient
 {
@@ -28,6 +28,12 @@ internal sealed class MiniCpmoTts : ITaskClient
     private readonly Lazy<Tables> _tables;
     private readonly Lock _gate = new();
     private InferenceSession? _session;
+
+    /// <summary>The text tokens per chunk of the streaming mode (<c>MiniCPMO.streaming_generate</c>'s <c>generate_chunk_size</c>).</summary>
+    public const int StreamingTextChunk = 10;
+
+    /// <summary>The most speech tokens one text chunk generates in the streaming mode (<c>TTSStreamingGenerator.generate_with_buffer</c>'s <c>max_new_token</c>).</summary>
+    public const int StreamingChunkMaxTokens = 500;
     private bool _disposed;
 
     /// <summary>Creates the generator; nothing is compiled until the first request.</summary>
@@ -90,11 +96,13 @@ internal sealed class MiniCpmoTts : ITaskClient
 
     /// <summary>
     /// The condition rows [T + 2, <see cref="Width"/>]: for each spoken token its text-embedding row plus the L2-normalized projection of the LLM's hidden state
-    /// at its position (linear, ReLU, linear), then the text end row and the audio start row.
+    /// at its position (linear, ReLU, linear), then the text end row and the audio start row. A text chunk of the streaming mode that does not end the text has
+    /// no text end row [T + 1, <see cref="Width"/>] (<c>TTSStreamingGenerator.generate_with_buffer</c>).
     /// </summary>
     /// <param name="textTokens">The spoken text's LLM tokens (T).</param>
     /// <param name="hidden">The LLM's final hidden states at those tokens' positions [T, <see cref="LlmHiddenSize"/>] (after the final norm).</param>
-    public float[] Condition(ReadOnlySpan<int> textTokens, ReadOnlySpan<float> hidden)
+    /// <param name="textEnd">Whether the rows end the text (the text end row).</param>
+    public float[] Condition(ReadOnlySpan<int> textTokens, ReadOnlySpan<float> hidden, bool textEnd = true)
     {
         if (hidden.Length != textTokens.Length * LlmHiddenSize)
         {
@@ -103,7 +111,8 @@ internal sealed class MiniCpmoTts : ITaskClient
 
         var tables = _tables.Value;
         int t = textTokens.Length;
-        var rows = new float[(t + 2) * Width];
+        int end = textEnd ? 1 : 0;
+        var rows = new float[(t + end + 1) * Width];
         for (int i = 0; i < t; i++)
         {
             var row = rows.AsSpan(i * Width, Width);
@@ -125,8 +134,12 @@ internal sealed class MiniCpmoTts : ITaskClient
             }
         }
 
-        tables.TextEmbedding(_textEos, rows.AsSpan(t * Width, Width));
-        tables.TextEmbedding(_audioBos, rows.AsSpan((t + 1) * Width, Width));
+        if (textEnd)
+        {
+            tables.TextEmbedding(_textEos, rows.AsSpan(t * Width, Width));
+        }
+
+        tables.TextEmbedding(_audioBos, rows.AsSpan((t + end) * Width, Width));
         return rows;
     }
 
@@ -224,6 +237,90 @@ internal sealed class MiniCpmoTts : ITaskClient
         }
     }
 
+    /// <summary>
+    /// The speech tokens of a text that arrives in chunks (MiniCPM-o's streaming mode, <c>TTSStreamingGenerator.generate_with_buffer</c> with the release's
+    /// <c>full_attention</c>, #1158): each chunk's condition rows (<see cref="Condition"/>: the text end row on the last
+    /// chunk, the audio start row on every one) continue the same context after the previous chunk's speech tokens, then tokens are generated until the end token
+    /// (which is not fed: the next chunk follows the last speech token) or <paramref name="chunkMaxTokens"/>. No minimum length; the repetition penalty and the
+    /// warpers look at the turn's tokens across chunks, and the turn's first token is drawn from the plain softmax, as the reference does. <paramref name="chunks"/>
+    /// may block until the language model produced the next chunk; generation ends after the last chunk, when the chunks end, or when the context is full.
+    /// </summary>
+    /// <param name="chunks">The text chunks: the LLM tokens, their hidden states [T, <see cref="LlmHiddenSize"/>] and whether the chunk is the text's last.</param>
+    /// <param name="sampling">The sampling settings (default <see cref="DefaultSampling"/>; a temperature of zero is greedy).</param>
+    /// <param name="chunkMaxTokens">The most tokens per chunk (default <see cref="StreamingChunkMaxTokens"/>).</param>
+    /// <param name="cancellationToken">Stops generation between tokens.</param>
+    /// <param name="observe">Receives each step's logits (before any processing), or <see langword="null"/>.</param>
+    /// <param name="forced">Per chunk, feeds these tokens instead of the chosen ones and then ends the chunk (teacher forcing), or <see langword="null"/>.</param>
+    /// <param name="produced">Receives each token as it is generated (each one is final at once), or <see langword="null"/>.</param>
+    public int[] StreamSpeechTokens(IEnumerable<(int[] Tokens, float[] Hidden, bool Last)> chunks, SamplingOptions? sampling = null, int? chunkMaxTokens = null,
+        CancellationToken cancellationToken = default, Action<float[]>? observe = null, IReadOnlyList<IReadOnlyList<int>>? forced = null, Action<int>? produced = null)
+    {
+        ArgumentNullException.ThrowIfNull(chunks);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        sampling ??= DefaultSampling;
+        int maxPerChunk = chunkMaxTokens ?? StreamingChunkMaxTokens;
+        lock (_gate)
+        {
+            var tables = _tables.Value;
+            var session = _session ??= _llm.CreateSession(WellKnown.DecodeMultimodalGraph);
+            session.Reset();
+            var sampler = new MiniCpmoTtsSampler(sampling, EndToken + 1);
+            var tokens = new List<int>();
+            int position = 0;   // the reference's text_start_pos
+            int index = 0;
+            foreach (var (text, hidden, last) in chunks)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var condition = Condition(text, hidden, textEnd: last);
+                int rows = condition.Length / Width;
+                if (session.Position + rows > session.ContextLength)
+                {
+                    break;
+                }
+
+                var logits = Process(session, condition, rows, position);
+                var chunkForced = forced is not null && index < forced.Count ? forced[index] : null;
+                int generated = 0;
+                for (int t = 0; t < maxPerChunk; t++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (t > 0)
+                    {
+                        if (session.Position >= session.ContextLength)
+                        {
+                            break;
+                        }
+
+                        logits = Process(session, tables.CodeEmbedding(tokens[^1]).ToArray(), 1, position + rows + t - 1);
+                    }
+
+                    observe?.Invoke((float[])logits.Clone());
+                    int token = forced is not null
+                        ? (chunkForced is not null && t < chunkForced.Count ? chunkForced[t] : EndToken)
+                        : sampler.Next(logits, tokens, EndToken, maskEnd: false);
+                    if (token == EndToken)
+                    {
+                        break;
+                    }
+
+                    tokens.Add(token);
+                    generated++;
+                    produced?.Invoke(token);
+                }
+
+                // As the reference counts it: a chunk that ran out of steps leaves its last token unfed, and the positions skip it.
+                position += rows + generated;
+                index++;
+                if (last)
+                {
+                    break;
+                }
+            }
+
+            return [.. tokens];
+        }
+    }
+
     /// <summary>A turn's tokens as token2wav takes them: <see cref="SilenceTokens"/> silence tokens (0.04 s each) before the generated ones.</summary>
     /// <param name="tokens">The generated speech tokens.</param>
     public int[] WithSilence(IReadOnlyList<int> tokens)
@@ -274,16 +371,18 @@ internal sealed class MiniCpmoTts : ITaskClient
         }
     }
 
-    private static float[] Process(InferenceSession session, float[] rows, int count)
+    private static float[] Process(InferenceSession session, float[] rows, int count) => Process(session, rows, count, session.RopePosition);
+
+    private static float[] Process(InferenceSession session, float[] rows, int count, int start)
     {
         var prompt = new MultimodalPrompt
         {
             Tokens = new int[count],
             ImageIndex = new int[count],
             ImageRow = [.. Enumerable.Range(0, count)],
-            Positions = [.. Enumerable.Range(session.RopePosition, count)],
+            Positions = [.. Enumerable.Range(start, count)],
             PositionAxes = 1,
-            NextPosition = session.RopePosition + count,
+            NextPosition = start + count,
         };
         return session.Process(prompt, [rows]);
     }

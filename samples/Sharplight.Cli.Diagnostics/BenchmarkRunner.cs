@@ -1,11 +1,12 @@
 using System.Diagnostics;
 using Sharplight.Cuda;
 using Sharplight.Llm;
+using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Runtime.Experts;
 using Sharplight.Vulkan;
 
-namespace Sharplight.Cli;
+namespace Sharplight.Cli.Diagnostics;
 
 /// <summary>
 /// Measures warm prefill and decode speed. Timings are taken after a warm-up that records the command buffers; best and
@@ -37,7 +38,7 @@ internal sealed class BenchmarkRunner
     private readonly int[] _promptTokens;
     private readonly ExpertStore? _diskExperts;
 
-    public BenchmarkRunner(InferenceSession session, int promptTokenCount, TextWriter log, ExpertStore? diskExperts = null)
+    private BenchmarkRunner(InferenceSession session, int promptTokenCount, TextWriter log, ExpertStore? diskExperts)
     {
         _session = session;
         _log = log;
@@ -70,8 +71,19 @@ internal sealed class BenchmarkRunner
 
     private string ProviderOf(IProfiledSegment segment) => _session.Compiled.Plan.Slots[segment.Segment.DeviceSlot].Device.Info.Provider;
 
-    /// <summary>Runs the benchmark and returns the one-line summary.</summary>
-    public string Run(CancellationToken cancellationToken)
+    /// <summary>Compiles a single-sequence session of <paramref name="graph"/>, runs the benchmark on it and returns the one-line summary.</summary>
+    /// <param name="model">The loaded model; its experts on disk (if any) report their statistics per phase.</param>
+    /// <param name="graph">The decode graph to compile (<see cref="WellKnown.DecodeGraph"/> or <see cref="WellKnown.DecodeMultimodalGraph"/>).</param>
+    /// <param name="promptTokenCount">Synthetic prompt length.</param>
+    /// <param name="log">Receives the segment statistics and profiles.</param>
+    /// <param name="cancellationToken">Stops between steps.</param>
+    public static string Run(LlmModel model, string graph, int promptTokenCount, TextWriter log, CancellationToken cancellationToken)
+    {
+        using var session = model.CreateSession(graph);
+        return new BenchmarkRunner(session, promptTokenCount, log, model.DiskExperts).Run(cancellationToken);
+    }
+
+    private string Run(CancellationToken cancellationToken)
     {
         WarmUp();
         PrintSegmentStatistics();
