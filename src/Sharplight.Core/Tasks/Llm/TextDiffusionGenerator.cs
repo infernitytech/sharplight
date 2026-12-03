@@ -1,4 +1,4 @@
-using Sharplight.Llm.Embeddings;
+using Sharplight.Embeddings;
 using Sharplight.Tokenizers;
 
 namespace Sharplight.Llm;

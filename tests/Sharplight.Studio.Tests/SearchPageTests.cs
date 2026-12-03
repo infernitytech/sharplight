@@ -1,3 +1,4 @@
+using Sharplight.Embeddings;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Runtime;
 using Sharplight.Studio.Tests.Fakes;
@@ -55,7 +56,7 @@ public sealed class SearchPageTests
         Assert.Equal(3, page.Results.Count);
         Assert.Equal(Path.Combine("sub", "sea.txt"), page.Results[0].FileName);
         Assert.True(page.Results[0].Hit.Score > page.Results[1].Hit.Score);
-        Assert.Equal("query", embedder.Calls.Last()!.Prompt);
+        Assert.Equal(EmbeddingInputType.Query, embedder.Calls.Last()!.InputType);
         Assert.Equal(0.949, page.Results[0].Hit.Score, 3);
 
         var search = page.History.Items[0];

@@ -1,4 +1,4 @@
-using Sharplight.Llm.Classification;
+using Sharplight.Classification;
 using Sharplight.Tasks;
 
 namespace Sharplight.Studio.Tests.Fakes;
@@ -25,26 +25,26 @@ internal sealed class FakeEntityExtractor : IEntityExtractor
     /// <summary>The options of the last request.</summary>
     public EntityExtractionOptions? Options { get; private set; }
 
-    public Task<IReadOnlyList<EntityExtraction>> ExtractAsync(IReadOnlyList<string> texts, IReadOnlyList<string> entityTypes,
+    public Task<IReadOnlyList<EntityExtractionResult>> ExtractAsync(IReadOnlyList<string> texts, IReadOnlyList<string> entityTypes,
         EntityExtractionOptions? options = null, CancellationToken cancellationToken = default)
     {
         EntityTypes = entityTypes;
         Options = options;
         string Type(int i) => entityTypes[Math.Min(i, entityTypes.Count - 1)];
-        IReadOnlyList<EntityExtraction> results =
+        IReadOnlyList<EntityExtractionResult> results =
         [
-            .. texts.Select(text => new EntityExtraction(
+            .. texts.Select(text => new EntityExtractionResult(
                 [.. Find(text, "Ada Lovelace", Type(0)), .. Find(text, "Paris", Type(1)), .. (entityTypes.Count > 2 ? Find(text, "1835", Type(2)) : [])], 11)),
         ];
         return Task.FromResult(results);
     }
 
-    private static IEnumerable<ExtractedEntity> Find(string text, string words, string label)
+    private static IEnumerable<TextEntity> Find(string text, string words, string label)
     {
         int start = text.IndexOf(words, StringComparison.Ordinal);
         if (start >= 0)
         {
-            yield return new ExtractedEntity(label, 0.9f, words, start, start + words.Length);
+            yield return new TextEntity(label, 0.9f, words, start, start + words.Length);
         }
     }
 

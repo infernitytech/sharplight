@@ -62,16 +62,17 @@ using (var lease = await host.AcquireAsync("bge", HostedModelKind.Embedding, can
 ```
 
 Embedding and reranking models load through the task loader like every other task model (`TaskModelLoaderFactory`, as kinds
-`text-embedding` and `text-reranking` with `TextEmbeddingLoadDefaults`). An `embedding` model without a `task` gets the client of what it
+`text-embedding` and `text-reranking` with the encoder defaults of `TaskLoadOptions.ForKind`). An `embedding` model without a `task` gets the client of what it
 is (`TaskKindClients.DetectEmbeddingTask`: ColBERT → `IMultiVectorEmbedder`, SPLADE → `ISparseEmbedder`, else `ITextEmbedder`); `task`
 can name it (`text-embedding`, `multi-vector-embedding`, `sparse-embedding`). A `reranker` takes cross-encoders and ColBERT models
 (MaxSim; `task` `text-reranking` or `multi-vector-embedding`). `task` models of the two new kinds are hosted as `Embedding` too. To serve
 one ColBERT file both as embedder and reranker, register it twice (an `embedding` and a `reranker` entry). A lease on any of them is an `ITaskClientModel`
 (`FindClient<ITextReranker>()`, `FindClient<ISpeechRecognizer>()` and the like). `TaskClientInstance` registers clients an application
 created itself. `task` models of kind `text-classification`, `zero-shot-classification` and `token-classification` (`ITextClassifier`,
-`IZeroShotTextClassifier`, `ITokenClassifier`) stay `TaskModel` models and load with the same `TextEmbeddingLoadDefaults`; the server serves them on
+`IZeroShotTextClassifier`, `ITokenClassifier`) stay `TaskModel` models and load with the same encoder defaults; the server serves them on
 `/v1/classify`, `/v1/classify/zero-shot` and `/v1/classify/tokens` (a model hosts one kind: register an NLI checkpoint twice to use it for
-both `text-classification` and `zero-shot-classification`); `entity-extraction` (GLiNER, `IEntityExtractor`) likewise on `/v1/classify/entities`.
+both `text-classification` and `zero-shot-classification`); `entity-extraction` (GLiNER, `IEntityExtractor`) likewise on `/v1/classify/entities`. Decision models (`span-scoring`, `ISpanScorer`: Clef, vLLM Decision 2.0) are `TaskModel` models with the
+same defaults too; a `task` model without a `task` whose graphs show a span scoring head is detected as one (no HTTP route yet).
 A `task` model without a `task` gets the kind its graphs prove (`TaskKindClients.DetectTaskKind`, #833): `entity-extraction` for a model with
 the `extract_entities` graph, `token-classification` for one with `classify_tokens`, with the encoder defaults; any other model fails its load
 and has to name its kind (text and zero-shot classifiers share the `classify` graph with rerankers and language models).

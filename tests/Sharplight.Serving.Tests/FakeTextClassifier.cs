@@ -1,4 +1,4 @@
-using Sharplight.Llm.Classification;
+using Sharplight.Classification;
 using Sharplight.Models;
 using Sharplight.Tasks;
 
@@ -20,7 +20,7 @@ internal sealed class FakeTextClassifier : ITextClassifier
 
     public List<IReadOnlyList<string>> Pairs { get; } = [];
 
-    public Task<IReadOnlyList<TextClassification>> ClassifyAsync(IReadOnlyList<string> texts, TextClassificationOptions? options = null,
+    public Task<IReadOnlyList<TextClassificationResult>> ClassifyAsync(IReadOnlyList<string> texts, TextClassificationOptions? options = null,
         CancellationToken cancellationToken = default)
     {
         options ??= new TextClassificationOptions();
@@ -28,7 +28,7 @@ internal sealed class FakeTextClassifier : ITextClassifier
         return Run(texts, options);
     }
 
-    public Task<IReadOnlyList<TextClassification>> ClassifyPairsAsync(IReadOnlyList<string> texts, IReadOnlyList<string> pairs,
+    public Task<IReadOnlyList<TextClassificationResult>> ClassifyPairsAsync(IReadOnlyList<string> texts, IReadOnlyList<string> pairs,
         TextClassificationOptions? options = null, CancellationToken cancellationToken = default)
     {
         options ??= new TextClassificationOptions();
@@ -43,14 +43,14 @@ internal sealed class FakeTextClassifier : ITextClassifier
     {
     }
 
-    private static Task<IReadOnlyList<TextClassification>> Run(IReadOnlyList<string> texts, TextClassificationOptions options)
+    private static Task<IReadOnlyList<TextClassificationResult>> Run(IReadOnlyList<string> texts, TextClassificationOptions options)
     {
-        var results = new List<TextClassification>();
+        var results = new List<TextClassificationResult>();
         foreach (var text in texts)
         {
             if (text.Length > 16 && !options.Truncate)
             {
-                return Task.FromException<IReadOnlyList<TextClassification>>(new ArgumentException($"Input has {text.Length} tokens; the model accepts at most 16."));
+                return Task.FromException<IReadOnlyList<TextClassificationResult>>(new ArgumentException($"Input has {text.Length} tokens; the model accepts at most 16."));
             }
 
             float[] logits = [0, text.Count(c => c == '!')];
@@ -61,10 +61,10 @@ internal sealed class FakeTextClassifier : ITextClassifier
                 _ => Softmax(logits),
             };
             var predictions = new[] { "NEGATIVE", "POSITIVE" }.Select((label, i) => new TextLabelScore(i, label, scores[i], logits[i])).OrderByDescending(p => p.Score).ToList();
-            results.Add(new TextClassification(options.TopK > 0 ? predictions.Take(options.TopK).ToList() : predictions, Math.Min(text.Length, 16)));
+            results.Add(new TextClassificationResult(options.TopK > 0 ? predictions.Take(options.TopK).ToList() : predictions, Math.Min(text.Length, 16)));
         }
 
-        return Task.FromResult<IReadOnlyList<TextClassification>>(results);
+        return Task.FromResult<IReadOnlyList<TextClassificationResult>>(results);
     }
 
     private static float[] Softmax(float[] logits)

@@ -1,11 +1,12 @@
-using Microsoft.Extensions.DependencyInjection;
 using System.Net;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Sharplight.AspNetCore;
+using Sharplight.Embeddings;
 
 namespace Sharplight.Serving.Tests;
 
@@ -85,7 +86,7 @@ public sealed class RetrievalApiTests : IAsyncLifetime
 
         (s, body) = await Post("/v1/embeddings", """{"input":"hello"}""");
         Assert.Equal(HttpStatusCode.OK, s);
-        var expected = (await _embedder.EmbedAsync(["hello"], cancellationToken: TestContext.Current.CancellationToken)).Vectors[0];
+        var expected = (await _embedder.EmbedAsync(["hello"], cancellationToken: TestContext.Current.CancellationToken)).Embeddings[0];
         Assert.Equal(expected.ToArray(), body.GetProperty("data")[0].GetProperty("embedding").EnumerateArray().Select(e => e.GetSingle()));
     }
 
@@ -97,7 +98,7 @@ public sealed class RetrievalApiTests : IAsyncLifetime
         var bytes = Convert.FromBase64String(body.GetProperty("data")[0].GetProperty("embedding").GetString()!);
         var floats = new float[bytes.Length / 4];
         Buffer.BlockCopy(bytes, 0, floats, 0, bytes.Length);
-        Assert.Equal((await _embedder.EmbedAsync(["hello"], cancellationToken: TestContext.Current.CancellationToken)).Vectors[0], floats);
+        Assert.Equal((await _embedder.EmbedAsync(["hello"], cancellationToken: TestContext.Current.CancellationToken)).Embeddings[0], floats);
     }
 
     [Fact]
@@ -115,10 +116,12 @@ public sealed class RetrievalApiTests : IAsyncLifetime
 
         (s, _) = await Post("/v1/embeddings", """{"input":"x","input_type":"search_query"}""");
         Assert.Equal(HttpStatusCode.OK, s);
-        Assert.Equal("query", _embedder.Calls[^1].Prompt);
+        Assert.Equal(EmbeddingInputType.Query, _embedder.Calls[^1].InputType);
+        Assert.Null(_embedder.Calls[^1].Prompt);
         (s, _) = await Post("/v1/embeddings", """{"input":"x","input_type":"document"}""");
         Assert.Equal(HttpStatusCode.OK, s);
-        Assert.Null(_embedder.Calls[^1].Prompt);   // the model has no "document" prompt: embedded as is
+        Assert.Equal(EmbeddingInputType.Document, _embedder.Calls[^1].InputType);   // the model has no "document" prompt: embedded as is
+        Assert.Null(_embedder.Calls[^1].Prompt);
     }
 
     [Theory]

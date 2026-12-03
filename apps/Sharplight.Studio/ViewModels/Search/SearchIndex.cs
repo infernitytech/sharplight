@@ -1,5 +1,5 @@
 using System.Buffers;
-using Sharplight.Llm.Embeddings;
+using Sharplight.Embeddings;
 using Sharplight.Studio.Services.Search;
 
 namespace Sharplight.Studio.ViewModels.Search;
