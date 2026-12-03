@@ -199,8 +199,10 @@ internal static class ChatAudioOutput
         var output = Channel.CreateUnbounded<object>(new UnboundedChannelOptions { SingleReader = true });
         var sentences = Channel.CreateUnbounded<string>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        // Set once every text event before the finish is in the output: the own voice's chunks follow the transcript.
+        var textWritten = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var speech = speaker.Answer is { } own
-            ? Task.Run(() => ForwardAsync(own, speaker, output.Writer, stop.Token), CancellationToken.None)
+            ? Task.Run(() => ForwardAsync(own, speaker, textWritten.Task, output.Writer, stop.Token), CancellationToken.None)
             : Task.Run(() => SpeakSentencesAsync(sentences.Reader, output.Writer, speaker, stop.Token), CancellationToken.None);
         var producer = Task.Run(async () =>
         {
@@ -231,6 +233,7 @@ internal static class ChatAudioOutput
                             }
 
                             sentences.Writer.TryComplete();
+                            textWritten.TrySetResult();
                             await speech;
                         }
                     }
@@ -248,6 +251,7 @@ internal static class ChatAudioOutput
             finally
             {
                 sentences.Writer.TryComplete();
+                textWritten.TrySetResult();
             }
         }, CancellationToken.None);
 
@@ -265,9 +269,10 @@ internal static class ChatAudioOutput
         }
     }
 
-    /// <summary>The model's own voice: its chunks as they are decoded (after the text is complete).</summary>
-    private static async Task ForwardAsync(ChatSpokenAnswer answer, Speaker speaker, ChannelWriter<object> output, CancellationToken cancellationToken)
+    /// <summary>The model's own voice: its chunks as they are decoded, once the producer has written every text event before the finish.</summary>
+    private static async Task ForwardAsync(ChatSpokenAnswer answer, Speaker speaker, Task textWritten, ChannelWriter<object> output, CancellationToken cancellationToken)
     {
+        await textWritten.WaitAsync(cancellationToken);
         await foreach (var chunk in answer.ReadAudioAsync(cancellationToken))
         {
             var mono = chunk.ToMono();
