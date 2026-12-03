@@ -18,9 +18,25 @@
         meta.json           sizes, speaker, time points, filter taps
 Only the token2wav.* tensors are loaded (no thinker or talker), so the 3B / 7B references need ~2 GB.
 
+  make_qwen25_omni_token2wav_reference.py talker <model dir> <out dir> <case> --question Q [--wav W] [--speaker NAME] [--new N] [--codes N] [--repetition-penalty P] [--bf16]
+      The talker (#1028): Qwen2_5OmniForConditionalGeneration.generate with the release's speech system prompt on one user turn (the question, then the
+      16 kHz recording when given): the thinker greedy (N new tokens at most), then the talker greedy (talker_do_sample=False, repetition penalty P
+      (default 1.0; without a penalty the 3B's greedy codes fall into loops of one code and never end, so its references use generate's 1.05),
+      suppress_tokens [codec_bos], eos codec_pad / codec_end, N codes at most). Its inputs are captured where generate hands them to talker.generate,
+      so they are transformers' own. transformers 5.x drops the talker's all-ones attention mask inside generate, which skips get_rope_index and
+      the codec_pad / codec_bos additions; the forward gets the mask back (the behavior of transformers 4.57 and Qwen's release). Writes <out>/<case>.json (question, thinker prompt ids and generated ids, answer, speaker and its text bos,
+      the talker's input_text_ids, M-RoPE positions [3, P + 2] from talker.get_rope_index and rope delta, codes up to and excluding the first eos,
+      per step the top-5 codes / logits and the top-2 margin) and
+        <case>.prompt.f32   the talker's prompt rows before the codec_pad / codec_bos additions [P + 2, embedding_size]
+                            (thinker hidden state after the final norm + thinker input embedding, audio / image rows zeroed; text bos; first reply row)
+        <case>.reply.f32    the decode steps' reply rows [R, embedding_size] (reply rows 1.., text eos embedding, text pad embedding: the last one repeats)
+      token2wav is not run. --bf16 keeps the thinker's language model and the talker in bf16 and computes in float32 (weights upcast per call), as
+      tests/Sharplight.Families.Tests/tools/qwen25_omni_reference.py does: the 3B needs ~10 GB.
+
 Tested with transformers 5.25 + torch 2.15 CPU (Mac mini: ~/venvs/diffusers).
 """
 import argparse
+import functools
 import json
 import os
 import shutil
@@ -161,6 +177,152 @@ def reference(args):
     print(json.dumps({k: v for k, v in meta.items() if k not in ("times", "kaiser12")}))
 
 
+SYSTEM_PROMPT = ("You are Qwen, a virtual human developed by the Qwen Team, Alibaba Group, capable of perceiving auditory and visual inputs, "
+                 "as well as generating text and speech.")
+
+
+def upcast_per_call(module):
+    """Leaf modules with bf16 parameters compute in float32: parameters upcast before the call, back to bf16 after (exact round trip)."""
+    def pre(m, args):
+        for p in m.parameters(recurse=False):
+            p.data = p.data.float()
+
+    def post(m, args, output):
+        for p in m.parameters(recurse=False):
+            p.data = p.data.to(torch.bfloat16)
+        return output.float() if isinstance(output, torch.Tensor) and output.is_floating_point() else output
+    for m in module.modules():
+        if any(True for _ in m.parameters(recurse=False)):
+            m.register_forward_pre_hook(pre)
+            m.register_forward_hook(post)
+
+
+def read_wav(path):
+    import wave
+    with wave.open(path, "rb") as w:
+        if w.getsampwidth() != 2 or w.getframerate() != 16000:
+            raise SystemExit("give a 16 kHz 16-bit PCM WAV")
+        data = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype(np.float32) / 32768.0
+        channels = w.getnchannels()
+    return data.reshape(-1, channels).mean(axis=1).astype(np.float32)
+
+
+class NoToken2Wav(torch.nn.Module):
+    """Stands in for token2wav: generate's float() check passes and the codes are not vocoded."""
+    def __init__(self):
+        super().__init__()
+        self.unused = torch.nn.Parameter(torch.zeros(1))
+        self.dtype = torch.float32
+
+    def forward(self, codes, **kwargs):
+        return torch.zeros(1)
+
+
+def talker_reference(args):
+    from transformers import Qwen2_5OmniProcessor
+    from transformers.models.qwen2_5_omni.modeling_qwen2_5_omni import Qwen2_5OmniForConditionalGeneration
+    torch.set_num_threads(int(os.environ.get("REF_THREADS", "8")))
+    processor = Qwen2_5OmniProcessor.from_pretrained(args.model)
+    content = [{"type": "text", "text": args.question}]
+    wav = None
+    if args.wav:
+        wav = read_wav(args.wav)
+        content.append({"type": "audio", "audio": args.wav})
+    conversation = [{"role": "system", "content": [{"type": "text", "text": SYSTEM_PROMPT}]}, {"role": "user", "content": content}]
+    text = processor.apply_chat_template(conversation, add_generation_prompt=True, tokenize=False)
+    inputs = processor(text=[text], audio=[wav] if wav is not None else None, return_tensors="pt", padding=True)
+    dtype = torch.bfloat16 if args.bf16 else torch.float32
+    model = Qwen2_5OmniForConditionalGeneration.from_pretrained(args.model, dtype=dtype, enable_audio_output=True).eval()
+    model.thinker.model.visual = None
+    model.token2wav = NoToken2Wav()
+    if args.bf16:
+        model.thinker.model.audio_tower.float()
+        upcast_per_call(model.thinker.model.language_model)
+        upcast_per_call(model.thinker.lm_head)
+        upcast_per_call(model.thinker.model.embed_tokens if hasattr(model.thinker.model, "embed_tokens") else model.thinker.get_input_embeddings())
+        upcast_per_call(model.talker)
+    talker = model.talker
+    captured = {}
+    original = talker.generate
+
+    def capture(**kw):
+        captured["inputs_embeds"] = kw["inputs_embeds"].detach().float().clone()
+        captured["thinker_reply_part"] = kw["thinker_reply_part"].detach().float().clone()
+        captured["input_text_ids"] = kw["input_text_ids"].clone()
+        captured["input_ids"] = kw["input_ids"].clone()
+        positions, deltas = talker.get_rope_index(kw["input_text_ids"], kw.get("image_grid_thw"), kw.get("video_grid_thw"), kw.get("attention_mask"),
+                                                  kw.get("use_audio_in_video", False), kw.get("audio_feature_lengths"), kw.get("video_second_per_grid"))
+        captured["positions"] = positions[:, 0, :].clone()
+        captured["rope_delta"] = int(deltas.reshape(-1)[0])
+        result = original(**kw, return_dict_in_generate=True, output_logits=True)
+        captured["result"] = result
+        return result.sequences
+
+    talker.generate = capture
+
+    # transformers 5.x generate drops an all-ones attention mask (generation/utils.py "We can drop the mask altogether"), and the talker's forward then
+    # skips get_rope_index and the codec_pad / codec_bos additions (sequential positions, no codec markers). transformers 4.57 (and Qwen's release code)
+    # always passes the mask, so give the forward the all-ones mask back.
+    forward = talker.forward
+
+    @functools.wraps(forward)
+    def with_mask(*a, **kw):
+        if kw.get("attention_mask") is None:
+            cache = kw.get("cache", kw.get("past_key_values"))
+            seen = cache.get_seq_length() if cache is not None else 0
+            rows = kw["inputs_embeds"].shape[1] if kw.get("inputs_embeds") is not None else kw["input_ids"].shape[1]
+            kw["attention_mask"] = torch.ones((1, seen + rows), dtype=torch.long)
+        return forward(*a, **kw)
+
+    talker.forward = with_mask
+    with torch.no_grad():
+        sequences, _ = model.generate(**inputs, speaker=args.speaker, thinker_max_new_tokens=args.new, thinker_do_sample=False,
+                                      talker_do_sample=False, talker_repetition_penalty=args.repetition_penalty, talker_max_new_tokens=args.codes)
+    ids = inputs["input_ids"][0].tolist()
+    generated = sequences[0, len(ids):].tolist()
+    result = captured["result"]
+    prompt_codes = captured["input_ids"].shape[1]
+    all_codes = result.sequences[0, prompt_codes:].tolist()
+    eos = {talker.codec_pad_token, talker.codec_eos_token}
+    length = next((i for i, c in enumerate(all_codes) if c in eos), len(all_codes))
+    steps = []
+    for logits in result.logits:
+        row = logits[0].float()
+        top = torch.topk(row, 5)
+        steps.append({"ids": top.indices.tolist(), "logits": top.values.tolist(), "margin": float(top.values[0] - top.values[1])})
+    os.makedirs(args.out, exist_ok=True)
+    captured["inputs_embeds"][0].numpy().astype(np.float32).tofile(os.path.join(args.out, args.case + ".prompt.f32"))
+    captured["thinker_reply_part"][0].numpy().astype(np.float32).tofile(os.path.join(args.out, args.case + ".reply.f32"))
+    speaker = model.speaker_map[args.speaker]
+    meta = {
+        "question": args.question,
+        "wav": os.path.basename(args.wav) if args.wav else None,
+        "speaker": args.speaker,
+        "text_bos": int(speaker["bos_token"]),
+        "prompt_text": text,
+        "prompt_ids": ids,
+        "generated_ids": generated,
+        "answer": processor.tokenizer.decode(generated, skip_special_tokens=True),
+        "input_text_ids": captured["input_text_ids"][0].tolist(),
+        "positions": captured["positions"].tolist(),
+        "rope_delta": captured["rope_delta"],
+        "prompt_rows": int(captured["inputs_embeds"].shape[1]),
+        "reply_rows": int(captured["thinker_reply_part"].shape[1]),
+        "embedding_size": int(captured["inputs_embeds"].shape[2]),
+        "codes": all_codes[:length],
+        "generated_codes": all_codes,
+        "steps": steps,
+        "repetition_penalty": args.repetition_penalty,
+        "bf16_weights": bool(args.bf16),
+        "transformers": __import__("transformers").__version__,
+        "torch": torch.__version__,
+    }
+    json.dump(meta, open(os.path.join(args.out, args.case + ".json"), "w"), indent=1)
+    print(meta["answer"])
+    print("prompt rows", meta["prompt_rows"], "reply rows", meta["reply_rows"], "codes", length, "of", len(all_codes),
+          "min margin", min(s["margin"] for s in steps) if steps else None)
+
+
 def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -174,9 +336,22 @@ def main():
     r.add_argument("--seed", type=int, default=870)
     r.add_argument("--speaker", default="Chelsie")
     r.add_argument("--steps", type=int, default=10)
+    k = sub.add_parser("talker")
+    k.add_argument("model")
+    k.add_argument("out")
+    k.add_argument("case")
+    k.add_argument("--question", required=True)
+    k.add_argument("--wav")
+    k.add_argument("--speaker", default="Chelsie")
+    k.add_argument("--new", type=int, default=32)
+    k.add_argument("--codes", type=int, default=4096)
+    k.add_argument("--repetition-penalty", type=float, default=1.0)
+    k.add_argument("--bf16", action="store_true")
     args = p.parse_args()
     if args.cmd == "make-tiny":
         make_tiny(args.source, args.out)
+    elif args.cmd == "talker":
+        talker_reference(args)
     else:
         reference(args)
 

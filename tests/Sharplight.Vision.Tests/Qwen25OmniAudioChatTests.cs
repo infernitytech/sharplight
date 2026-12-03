@@ -141,7 +141,15 @@ public class Qwen25OmniAudioChatTests
     }
 
     /// <summary>Greedy ids with each step's top-5 log-probabilities against the reference (a different id only at a reference near tie, then the comparison stops).</summary>
-    private static async Task CheckGreedyAsync(InferenceEngine engine, LlmModel model, GenerationRequest request, JsonElement reference, bool real, CancellationToken ct)
+    /// <param name="engine">Runs the request.</param>
+    /// <param name="model">Decodes the ids for the log.</param>
+    /// <param name="request">The prompt with its media.</param>
+    /// <param name="reference">The reference JSON (generated_ids, steps, answer).</param>
+    /// <param name="real">A released checkpoint (wider near-tie and log-probability bounds) rather than a tiny one.</param>
+    /// <param name="ct">Cancels the generation.</param>
+    /// <param name="logprobTolerance">The top-5 log-probability bound; null: 0.05 for real checkpoints, 2e-3 for tiny ones.</param>
+    internal static async Task CheckGreedyAsync(InferenceEngine engine, LlmModel model, GenerationRequest request, JsonElement reference, bool real, CancellationToken ct,
+        double? logprobTolerance = null)
     {
         int[] Ints(JsonElement e) => [.. e.EnumerateArray().Select(x => x.GetInt32())];
         var generated = Ints(reference.GetProperty("generated_ids"));
@@ -179,7 +187,7 @@ public class Qwen25OmniAudioChatTests
         }
 
         Console.Error.WriteLine($"  top-5 log-probabilities: max |d| {worstLogprob:G3}");
-        Assert.True(worstLogprob < (real ? 0.05 : 2e-3), $"top-5 log-probabilities differ by up to {worstLogprob}");
+        Assert.True(worstLogprob < (logprobTolerance ?? (real ? 0.05 : 2e-3)), $"top-5 log-probabilities differ by up to {worstLogprob}");
     }
 
     /// <summary>
@@ -307,7 +315,7 @@ public class Qwen25OmniAudioChatTests
     }
 
     /// <summary>The frames of a raw uint8 RGB file (frame after frame).</summary>
-    private static List<RgbImage> Frames(string path, int count, int width, int height)
+    internal static List<RgbImage> Frames(string path, int count, int width, int height)
     {
         var rgb = File.ReadAllBytes(path);
         int frameBytes = width * height * 3;
@@ -316,7 +324,7 @@ public class Qwen25OmniAudioChatTests
     }
 
     /// <summary>Relative RMS of <paramref name="ours"/> against the row-major f32 file <paramref name="path"/>.</summary>
-    private static double RelativeRms(float[] ours, string path)
+    internal static double RelativeRms(float[] ours, string path)
     {
         var raw = File.ReadAllBytes(path);
         Assert.Equal(ours.Length * sizeof(float), raw.Length);

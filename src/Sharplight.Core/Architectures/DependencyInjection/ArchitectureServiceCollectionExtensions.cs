@@ -118,6 +118,8 @@ public static class ArchitectureServiceCollectionExtensions
                 .AddTaskClientFactory<MiniCpmoChatTtsFactory>()
                 .AddModelAdapter<Qwen25OmniToken2WavAdapter>()
                 .AddTaskClientFactory<Qwen25OmniToken2WavFactory>()
+                .AddModelAdapter<Qwen25OmniTalkerAdapter>()
+                .AddTaskClientFactory<Qwen25OmniTalkerFactory>()
                 .AddAuxiliaryArchitecture(SnacParameters.Architecture, AuxiliaryRoles.Vocoder)
                 .AddModelAdapter<LatentDiffusionAdapter>()
                 .AddModelAdapter<FluxAdapter>()

@@ -17,11 +17,17 @@ internal static class TorchCheckpointReader
     /// <exception cref="UnsafePickleException">The pickle uses a disallowed opcode or global.</exception>
     /// <exception cref="InvalidDataException">The file is malformed.</exception>
     /// <exception cref="NotSupportedException">A tensor is non-contiguous or the byte order is big-endian.</exception>
-    public static Dictionary<string, TorchTensorEntry> Read(FileView file, TorchCheckpointOptions options)
+    public static Dictionary<string, TorchTensorEntry> Read(FileView file, TorchCheckpointOptions options) => Read(file, options, null);
+
+    /// <summary>Indexes the tensors of <paramref name="file"/> and collects the integers of its (nested) dictionaries by dotted key into <paramref name="integers"/>.</summary>
+    /// <exception cref="UnsafePickleException">The pickle uses a disallowed opcode or global.</exception>
+    /// <exception cref="InvalidDataException">The file is malformed.</exception>
+    /// <exception cref="NotSupportedException">A tensor is non-contiguous or the byte order is big-endian.</exception>
+    public static Dictionary<string, TorchTensorEntry> Read(FileView file, TorchCheckpointOptions options, Dictionary<string, long>? integers)
     {
         try
         {
-            return ReadChecked(file, options);
+            return ReadChecked(file, options, integers);
         }
         catch (OverflowException ex)
         {
@@ -29,22 +35,22 @@ internal static class TorchCheckpointReader
         }
     }
 
-    private static Dictionary<string, TorchTensorEntry> ReadChecked(FileView file, TorchCheckpointOptions options)
+    private static Dictionary<string, TorchTensorEntry> ReadChecked(FileView file, TorchCheckpointOptions options, Dictionary<string, long>? integers)
     {
         if (ZipDirectory.LooksLikeZip(file))
         {
-            return ReadZip(file, options);
+            return ReadZip(file, options, integers);
         }
 
         if (file.Length > 2 && file.Slice(0, 2) is [0x80, <= 5])
         {
-            return ReadLegacy(file, options);
+            return ReadLegacy(file, options, integers);
         }
 
         throw new InvalidDataException("Not a PyTorch checkpoint: neither a zip archive nor a pickle stream.");
     }
 
-    private static Dictionary<string, TorchTensorEntry> ReadZip(FileView file, TorchCheckpointOptions options)
+    private static Dictionary<string, TorchTensorEntry> ReadZip(FileView file, TorchCheckpointOptions options, Dictionary<string, long>? integers)
     {
         var zip = ZipDirectory.Read(file);
         var pickleEntries = zip.Entries.Values.Where(e => e.Name == "data.pkl" || e.Name.EndsWith("/data.pkl", StringComparison.Ordinal)).ToList();
@@ -68,7 +74,7 @@ internal static class TorchCheckpointReader
 
         byte[] pickle = file.Slice(pickleEntry.DataOffset, checked((int)pickleEntry.Size)).ToArray();
         object? root = new RestrictedUnpickler(pickle, 0, options).Load();
-        return Resolve(root, options, storage =>
+        return Resolve(root, options, integers, storage =>
         {
             if (!zip.Entries.TryGetValue($"{prefix}data/{storage.Key}", out var entry))
             {
@@ -79,7 +85,7 @@ internal static class TorchCheckpointReader
         });
     }
 
-    private static Dictionary<string, TorchTensorEntry> ReadLegacy(FileView file, TorchCheckpointOptions options)
+    private static Dictionary<string, TorchTensorEntry> ReadLegacy(FileView file, TorchCheckpointOptions options, Dictionary<string, long>? integers)
     {
         // The legacy stream: magic number, protocol version, system info, the object, the list of storage keys, then each storage
         // as an int64 element count followed by its raw elements. Only the five pickles count against MaxPickleBytes: they are read
@@ -91,7 +97,7 @@ internal static class TorchCheckpointReader
             byte[] head = file.Slice(0, window).ToArray();
             if (TryReadLegacyPickles(head, options, out var pickles))
             {
-                return ReadLegacyStorages(file, options, pickles.Root, pickles.Keys, pickles.End);
+                return ReadLegacyStorages(file, options, pickles.Root, pickles.Keys, pickles.End, integers);
             }
 
             if (window < limit)
@@ -149,7 +155,8 @@ internal static class TorchCheckpointReader
         return true;
     }
 
-    private static Dictionary<string, TorchTensorEntry> ReadLegacyStorages(FileView file, TorchCheckpointOptions options, object? root, List<object?> keyList, long position)
+    private static Dictionary<string, TorchTensorEntry> ReadLegacyStorages(FileView file, TorchCheckpointOptions options, object? root, List<object?> keyList, long position,
+        Dictionary<string, long>? integers)
     {
         var dtypes = new Dictionary<string, TorchDType>(StringComparer.Ordinal);
         CollectStorages(root, dtypes, 0);
@@ -173,7 +180,7 @@ internal static class TorchCheckpointReader
             cursor += 8 + bytes;
         }
 
-        return Resolve(root, options, storage => blobs.TryGetValue(storage.Key, out var blob)
+        return Resolve(root, options, integers, storage => blobs.TryGetValue(storage.Key, out var blob)
             ? blob
             : throw new InvalidDataException($"Storage '{storage.Key}' is missing from the file."));
     }
@@ -200,7 +207,8 @@ internal static class TorchCheckpointReader
         }
     }
 
-    private static Dictionary<string, TorchTensorEntry> Resolve(object? root, TorchCheckpointOptions options, Func<PickleStorageRef, (long Offset, long Bytes)> locate)
+    private static Dictionary<string, TorchTensorEntry> Resolve(object? root, TorchCheckpointOptions options, Dictionary<string, long>? integers,
+        Func<PickleStorageRef, (long Offset, long Bytes)> locate)
     {
         if (root is PickleTensorRef single)
         {
@@ -219,11 +227,12 @@ internal static class TorchCheckpointReader
         }
 
         var tensors = new Dictionary<string, TorchTensorEntry>(StringComparer.Ordinal);
-        Flatten(dict, string.Empty, 0, tensors, locate, options.AllowPermuted);
+        Flatten(dict, string.Empty, 0, tensors, integers, locate, options.AllowPermuted);
         return tensors;
     }
 
-    private static void Flatten(PickleDict dict, string prefix, int depth, Dictionary<string, TorchTensorEntry> tensors, Func<PickleStorageRef, (long Offset, long Bytes)> locate,
+    private static void Flatten(PickleDict dict, string prefix, int depth, Dictionary<string, TorchTensorEntry> tensors, Dictionary<string, long>? integers,
+        Func<PickleStorageRef, (long Offset, long Bytes)> locate,
         bool allowPermuted)
     {
         if (depth > MaxDepth)
@@ -249,7 +258,10 @@ internal static class TorchCheckpointReader
 
                     break;
                 case PickleDict nested:
-                    Flatten(nested, full, depth + 1, tensors, locate, allowPermuted);
+                    Flatten(nested, full, depth + 1, tensors, integers, locate, allowPermuted);
+                    break;
+                case long number when integers is not null:
+                    integers[full] = number;
                     break;
             }
         }
