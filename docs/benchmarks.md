@@ -37167,7 +37167,7 @@ This was measured before the decision to drop the MoE, kept here because it cost
   within 0.1 %.
 * Against vLLM on the same NVFP4 checkpoint, Sharplight is at parity to slightly ahead (1.01-1.06x from 4K up).
 * The one large gap is IQ4_XS (unsloth UD quants): decode 0.05x, long prefill 0.86x. That is #1277.
-* Still open: Vulkan and FP8 vs vLLM on the RTX PRO 6000 (#1278). Metal on the 16 GB Mac mini is §364.7 (#1279).
+* Vulkan and FP8 vs vLLM on the RTX PRO 6000 are §364.8 (#1278). Metal on the 16 GB Mac mini is §364.7 (#1279).
 
 ### 364.7 Metal on the Mac mini (Apple M6, 16 GB): only a 3-bit 27B fits (#1279)
 
@@ -37220,6 +37220,112 @@ fit the 12,124 MiB, though llama.cpp runs the point (#1297).
 bench/s1251_matrix.sh sharplight-metal 27b-ud-iq3xxs Qwen3.8-27B-UD-IQ3_XXS.gguf        # CTXS="512 4096 16384", BATCH 2048 / 512
 LLAMA_DIR=~/src/llama.cpp-b12774/build/bin bench/s1251_matrix.sh llama-metal 27b-ud-iq3xxs Qwen3.8-27B-UD-IQ3_XXS.gguf
 SHARPLIGHT_DEVICE_RESERVE_MIB=512 BATCH=512 CTXS=16384 bench/s1251_matrix.sh sharplight-metal 27b-ud-iq3xxs-b512-reserve512 <gguf>
+```
+
+### 364.8 RTX PRO 6000: Vulkan, CUDA and vLLM on the official FP8 checkpoint (#1278)
+
+The parts that need the 96 GB RTX PRO 6000 Blackwell Max-Q (fedora-blackwell): Vulkan, and vLLM on `Qwen/Qwen3.8-27B-FP8` (31 GB),
+plus this machine's own CUDA table. **These are #1293's measurements (§387), not a second run.** #1293 ran the #1292 matrix on the same
+machine with `bench/s1251_matrix.sh` and the same protocol (CTXS / BATCH / REPS unchanged), using the same llama.cpp build (b12948
+`ubuntu-cuda-12.8-x64` / `ubuntu-vulkan-x64` release builds). Its Qwen3.8-27B raw files are copied under the s1251 names
+(`qwen27b-q4_k_m` → `27b-q4km`, `q8_0` → `27b-q8`, `qwen27b-fp8` → `27b-fp8`, …), so `s1251_summarize.py` lines them up with §364.
+
+**Setup.** RTX PRO 6000 Blackwell Max-Q (96 GB, sm_120, 300 W limit, driver 610.57.04), a shared desktop: load average 1.3-7.0,
+logged before each point. Sharplight main 26244d75d (Release CLI). vLLM 0.33.0 with nvcc on PATH for FlashInfer's JIT. vLLM's FP8 log shows
+its default picks, FLASH_ATTN (chosen from FLASH_ATTN / FLASHINFER / TRITON_ATTN / FLEX_ATTENTION) and the FlashInfer GDN prefill kernel,
+not a TRITON_ATTN fallback. The desktop GPU slowed parts of #1293's first pass by up to 20 %, so every engine ran twice, and per engine and
+checkpoint the pass with the higher geometric mean counts (same rule for all engines; `bench/results/s1292/fedora-blackwell/passes.tsv`).
+Sharplight Vulkan runs on `vulkan:0` = the PRO 6000.
+
+**Quality gate** (`PplBench --score-from 1024 --bos auto` vs `llama-perplexity -c 2048 -b 2048 -ub 2048 --chunks 4`, wikitext-2;
+Qwen adds no BOS, so `--bos auto` changes nothing here):
+
+| file | Sharplight CUDA | llama.cpp CUDA | Sharplight Vulkan | llama.cpp Vulkan |
+|---|---:|---:|---:|---:|
+| Q4_K_M | 6.2750 | 6.2775 ± 0.232 | 6.2779 | 6.2808 ± 0.233 |
+| Q8_0 | 6.2281 | 6.2190 ± 0.230 | 6.2260 | 6.2342 ± 0.231 |
+| FP8 (vLLM not scored) | 6.2708 | | 6.2827 | |
+| NVFP4 (vLLM not scored) | 6.5153 | | 6.3952 | |
+
+The GGUF scores match llama.cpp within 0.15 %. The absolute values differ from the RTX 5090 numbers above (6.3133 / 6.1799) because
+the input text differs: the first window already scores differently (Sharplight Q4_K_M sequence 0: 5.30 there, 5.17 here), and llama.cpp
+moves the same way (6.3089 → 6.2775). So #1293 read a different `wiki.test.raw` copy; it is not a model change. The NVFP4 CUDA score is 1.9 % above Vulkan's and
+1.3 % above §364's 6.4316. That is #1329 (bf16 delta-rule output, #1229), so the NVFP4 CUDA speed row is tentative until it is fixed.
+
+**Q4_K_M** (`lmstudio-community/Qwen3.8-27B-GGUF`):
+
+| test | sharplight-cuda | llama-cuda | sharplight-vulkan | llama-vulkan | cuda SL / llama | vulkan SL / llama |
+|---|---:|---:|---:|---:|---:|---:|
+| test | sharplight-cuda | llama-cuda | sharplight-vulkan | llama-vulkan | cuda SL / llama | vulkan SL / llama |
+| pp512 | 3861 ± 27 | 3168 ± 21 | 2965 ± 23 | 2777 ± 21 | **1.22x** | **1.07x** |
+| pp4096 | 3988 ± 13 | 3319 ± 4 | 3166 ± 6 | 3080 ± 2 | **1.20x** | **1.03x** |
+| pp16384 | 3726 ± 27 | 3139 ± 7 | 2918 ± 11 | 2917 ± 13 | **1.19x** | **1.00x** |
+| pp32768 | 3474 ± 9 | 2894 ± 10 | 2652 ± 2 | 2689 ± 5 | **1.20x** | **0.99x** |
+| tg512 | 78.6 ± 0.1 | 69.0 ± 0.2 | 75.3 ± 0.1 | 65.8 ± 0.3 | **1.14x** | **1.14x** |
+| tg4096 | 76.3 ± 0.1 | 68.6 ± 0.1 | 74.3 ± 0.1 | 65.2 ± 0.1 | **1.11x** | **1.14x** |
+| tg16384 | 72.5 ± 0.0 | 66.2 ± 0.1 | 70.5 ± 0.1 | 62.4 ± 0.3 | **1.10x** | **1.13x** |
+| tg32768 | 68.9 ± 0.1 | 63.1 ± 0.2 | 67.5 ± 0.1 | 59.5 ± 0.3 | **1.09x** | **1.13x** |
+
+**Q8_0:**
+
+| test | sharplight-cuda | llama-cuda | sharplight-vulkan | llama-vulkan | cuda SL / llama | vulkan SL / llama |
+|---|---:|---:|---:|---:|---:|---:|
+| test | sharplight-cuda | llama-cuda | sharplight-vulkan | llama-vulkan | cuda SL / llama | vulkan SL / llama |
+| pp512 | 4084 ± 36 | 3404 ± 28 | 2981 ± 30 | 2747 ± 22 | **1.20x** | **1.09x** |
+| pp4096 | 4203 ± 13 | 3579 ± 3 | 3171 ± 6 | 3052 ± 7 | **1.17x** | **1.04x** |
+| pp16384 | 3914 ± 29 | 3370 ± 14 | 2896 ± 15 | 2873 ± 16 | **1.16x** | **1.01x** |
+| pp32768 | 3591 ± 8 | 3077 ± 5 | 2653 ± 7 | 2654 ± 5 | **1.17x** | **1.00x** |
+| tg512 | 51.5 ± 0.0 | 49.0 ± 0.0 | 51.2 ± 0.0 | 45.6 ± 0.2 | **1.05x** | **1.12x** |
+| tg4096 | 50.5 ± 0.1 | 48.7 ± 0.0 | 50.5 ± 0.1 | 45.2 ± 0.1 | **1.04x** | **1.12x** |
+| tg16384 | 48.8 ± 0.1 | 47.2 ± 0.1 | 48.7 ± 0.0 | 43.7 ± 0.1 | **1.03x** | **1.11x** |
+| tg32768 | 47.1 ± 0.1 | 45.7 ± 0.1 | 47.2 ± 0.0 | 42.4 ± 0.1 | **1.03x** | **1.11x** |
+
+**8-bit against vLLM: `Qwen/Qwen3.8-27B-FP8`** (official, FP8 block weights, no FP8 KV declared: Sharplight keeps its 16-bit KV default, vLLM `auto` = the bf16 model dtype):
+
+| test | sharplight-cuda | vllm | sharplight-vulkan | cuda SL / vllm |
+|---|---:|---:|---:|---:|
+| test | sharplight-cuda | vllm | sharplight-vulkan | cuda SL / vllm |
+| pp512 | 6802 ± 303 | 6287 | 4252 ± 200 | **1.08x** |
+| pp4096 | 7168 ± 22 | 7009 | 4482 ± 16 | **1.02x** |
+| pp16384 | 6524 ± 52 | 6323 | 3977 ± 30 | **1.03x** |
+| pp32768 | 5775 ± 59 | 5589 | 3499 ± 20 | **1.03x** |
+| tg512 | 47.6 ± 0.0 | 48.1 | 48.5 ± 0.0 | **0.99x** |
+| tg4096 | 47.2 ± 0.1 | 47.5 | 48.0 ± 0.1 | **0.99x** |
+| tg16384 | 46.0 ± 0.1 | 45.3 | 46.4 ± 0.0 | **1.01x** |
+| tg32768 | 44.5 ± 0.1 | 45.2 | 44.9 ± 0.0 | **0.98x** |
+
+**4-bit against vLLM: `unsloth/Qwen3.8-27B-NVFP4`** (as in §364.3, FP8 KV cache in both):
+
+| test | sharplight-cuda | vllm | sharplight-vulkan | cuda SL / vllm |
+|---|---:|---:|---:|---:|
+| test | sharplight-cuda | vllm | sharplight-vulkan | cuda SL / vllm |
+| pp512 | 9017 ± 551 | 8980 | 3434 ± 72 | **1.00x** |
+| pp4096 | 9288 ± 26 | 10094 | 3556 ± 13 | **0.92x** |
+| pp16384 | 8066 ± 66 | 8661 | 2916 ± 24 | **0.93x** |
+| pp32768 | 6772 ± 66 | 7147 | 2379 ± 6 | **0.95x** |
+| tg512 | 62.9 ± 0.0 | 62.7 | 60.0 ± 0.1 | **1.00x** |
+| tg4096 | 62.4 ± 0.0 | 62.4 | 58.9 ± 0.1 | **1.00x** |
+| tg16384 | 60.4 ± 0.1 | 60.3 | 56.3 ± 0.0 | **1.00x** |
+| tg32768 | 58.2 ± 0.2 | 60.5 | 54.6 ± 0.0 | **0.96x** |
+
+`27b-w4a16` (cyankiwi AWQ-INT4 against vLLM's Marlin, 0.80-0.86x prefill, #1330) and `27b-nvfp4-gguf` (against llama.cpp) are #1292 rows
+beyond #1278's plan. Their tables are in §387, and `s1251_summarize.py` prints them from the same folder.
+
+* **Vulkan vs llama.cpp Vulkan**: decode leads 1.11-1.14x at every depth (Q4_K_M and Q8_0). Prefill leads 1.07-1.09x at 512, but the
+  lead shrinks with context, to parity at 16K and 0.99x / 1.00x at 32K. The GEMMs are the same per pass at every depth, so this points
+  at long-context prompt attention on Vulkan: #1332.
+* **CUDA vs llama.cpp CUDA** on this GPU: prefill 1.16-1.22x, decode 1.03-1.14x in every cell, as on the RTX 5090.
+* **FP8 vs vLLM**: parity. Prefill 1.02-1.08x, decode 0.98-1.01x. Sharplight Vulkan on the same FP8 checkpoint decodes faster than both
+  (48.5 tok/s at 512) and prefills at 0.61-0.63x of CUDA.
+* **NVFP4 vs vLLM**: unlike the RTX 5090 (1.04-1.06x), Sharplight trails vLLM here: prefill 0.92-0.95x from 4K up, decode 0.96x at 32K.
+  Both are open in #1329, together with the PPL difference above.
+* Raw data: [`bench/results/s1251/fedora-blackwell/`](../bench/results/s1251/fedora-blackwell) (identical files with #1292 names and the
+  E4B rows: `bench/results/s1292/fedora-blackwell/`). The commands were `bench/s1292/run.sh cuda vulkan` (#1293), which calls the following per row:
+```
+SHARPLIGHT_VK_DEVICES=<PRO 6000> bench/s1251_matrix.sh sharplight-vulkan 27b-q4km Qwen3.8-27B-Q4_K_M.gguf
+LLAMA_DIR=<dir> LLAMA_BUILD=b12948 bench/s1251_matrix.sh llama-vulkan 27b-q4km Qwen3.8-27B-Q4_K_M.gguf   # and llama-cuda, sharplight-cuda
+VLLM_VENV=~/.venvs/vllm bench/s1251_matrix.sh vllm 27b-fp8 <Qwen3.8-27B-FP8 dir>
+bench/s1251_matrix.sh sharplight-cuda 27b-fp8 <Qwen3.8-27B-FP8 dir>
 ```
 
 ## 365. Rows per pass on Metal by measured benefit (#1262, follow-up of #1153): the automatic choice stays at 512 rows on unified memory — Gemma 4 12B QAT Q4_0 server (ctx 8192, 2 slots, q8_0 KV) footprint 1,753-1,760 → 1,109-1,112 MB, resident 8,068 → 7,424 MiB; 2,000-token prompt 3.93 → 3.59 s (Apple M6, Metal) (2026-12-03)
