@@ -255,7 +255,9 @@ internal sealed partial class DecoderGraphBuilder
     /// </summary>
     private Value CachedAttention(GraphBuilder b, Value q, string p, int il, int cacheSlot, Value? selection)
     {
-        var attrs = new List<(string, object)> { ("scale", _hp.AttnScaleOf(il)), ("offset", WellKnown.PastScalar) };
+        // Layers after the prune point see only the pruned rows, which start at their own offset (#1317).
+        string offset = _pruned ? WellKnown.PrunedPastScalar : WellKnown.PastScalar;
+        var attrs = new List<(string, object)> { ("scale", _hp.AttnScaleOf(il)), ("offset", offset) };
         if (_hp.Windowed(il))
         {
             attrs.Add(("window", _hp.Window));
@@ -276,7 +278,7 @@ internal sealed partial class DecoderGraphBuilder
             attrs.Add(("alibi_slopes", slopes));
         }
 
-        b.RuntimeScalar(WellKnown.PastScalar);
+        b.RuntimeScalar(offset);
         Value[] attnIn = b.TryWeight(p + "attention.sinks") is { } sinks
             ? [q, b.State(_kCache[cacheSlot]!), b.State(_vCache[cacheSlot]!), sinks]
             : [q, b.State(_kCache[cacheSlot]!), b.State(_vCache[cacheSlot]!)];

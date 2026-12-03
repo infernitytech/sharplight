@@ -12,7 +12,8 @@ namespace Sharplight.Vulkan.Tests;
 /// writing the E4M3 rows of an fp8 output projection (#1247): from the rows where the hand-written FP8 GEMM's tiles serve (65, above its
 /// decode form), the GEMM stores z as bf16 and the norm's Silu loads it so (<c>SHARPLIGHT_GEMM_OUT_BF16</c>). Checked against the CPU (single
 /// sequence on both sides of the threshold, with and without a second matmul of the same activations forming a multi-output group;
-/// multi-sequence steps) and in child runs with the switch on and off: steps of up to 64 rows stay bit-identical, larger ones change.
+/// multi-sequence steps; a K for which Blackwell's tensor-copy tiles run stream-K, #1300) and in child runs with the switch on and off: steps of
+/// up to 64 rows stay bit-identical, larger ones change.
 /// </summary>
 public sealed class GemmOutputBf16Tests
 {
@@ -25,31 +26,56 @@ public sealed class GemmOutputBf16Tests
     /// <summary>Step sizes of the single-sequence case: native tiles (150, 200, 65, 300), the decode form (64, 40, 17) and the skinny GEMM (1, 8).</summary>
     private static readonly int[] s_steps = [150, 1, 40, 8, 200, 64, 65, 17, 300];
 
-    private static (TG Tg, Value[] Inputs) Build(int hv, bool qkv)
+    /// <summary>
+    /// Step sizes of the stream-K case (K = <see cref="StreamKHidden"/>): on 82-188 SMs z's 128-row tensor-copy tiles (Blackwell) run stream-K
+    /// at 300 rows (partial sums: fewer shared tiles than blocks) and 2,048 rows (the chain), between them a decode step.
+    /// </summary>
+    private static readonly int[] s_streamKSteps = [300, 1, 2048, 130];
+
+    private const int StreamKHidden = 4096;
+
+    private static (TG Tg, Value[] Inputs) Build(int hv, bool qkv, int hidden = Hidden, bool qkvFirst = false)
     {
         var tg = new TG();
         var b = tg.B;
         var t = TG.T;
-        var hi = tg.InF("h", t, Hidden);
+        var hi = tg.InF("h", t, hidden);
         var oi = tg.InF("o", t, hv, Dv);
-        var wz = tg.W("wz", DataType.F8E4M3_B128, new Shape(hv * Dv, Hidden), Rnd.WeightBytes(DataType.F8E4M3_B128, (long)hv * Dv * Hidden, 71, 0.05f));
-        var z = b.MatMul(hi, wz);
-        var gated = b.Mul(b.RmsNorm(oi, tg.RandW("nw", DataType.F32, 1f, Dv), 1e-6f), b.Silu(b.Reshape(z, 0, hv, Dv)));
+        // qkvFirst: both projections read the E4M3 rows a pre-norm writes, as in the layer.
+        var x = qkv && qkvFirst ? b.RmsNorm(hi, tg.RandW("hw", DataType.F32, 1f, hidden), 1e-6f) : hi;
+        Value? q = null;
+        void Qkv(long width)
+        {
+            var wq = tg.W("wq", DataType.F8E4M3_B128, new Shape(width, hidden), Rnd.WeightBytes(DataType.F8E4M3_B128, width * hidden, 81, 0.05f));
+            q = b.MatMul(x, wq);
+            b.Output("q", q);
+        }
+
+        // Another projection of h (q / k / v) forms a multi-output group with z: z is its first member, or (qkvFirst, the gated DeltaNet
+        // layer's order: q / k / v feed the delta rule whose output the norm reads) its second, the projection then feeding the norm's input.
+        var normInput = oi;
+        if (qkv && qkvFirst)
+        {
+            Qkv((long)hv * Dv);
+            normInput = b.Add(oi, b.RmsNorm(b.Reshape(q!, 0, hv, Dv), tg.RandW("qw", DataType.F32, 1f, Dv), 1e-6f));
+        }
+
+        var wz = tg.W("wz", DataType.F8E4M3_B128, new Shape(hv * Dv, hidden), Rnd.WeightBytes(DataType.F8E4M3_B128, (long)hv * Dv * hidden, 71, 0.05f));
+        var z = b.MatMul(x, wz);
+        var gated = b.Mul(b.RmsNorm(normInput, tg.RandW("nw", DataType.F32, 1f, Dv), 1e-6f), b.Silu(b.Reshape(z, 0, hv, Dv)));
         var wo = tg.W("wo", DataType.F8E4M3_B128, new Shape(N, hv * Dv), Rnd.WeightBytes(DataType.F8E4M3_B128, (long)N * hv * Dv, 61, 0.05f));
         b.Output("y", b.MatMul(b.Reshape(gated, 0, (long)hv * Dv), wo));
-        if (qkv)
+        if (qkv && !qkvFirst)
         {
-            // Another projection of h (q / k / v): the two form a multi-output group.
-            var wq = tg.W("wq", DataType.F8E4M3_B128, new Shape(3 * N, Hidden), Rnd.WeightBytes(DataType.F8E4M3_B128, 3L * N * Hidden, 81, 0.05f));
-            b.Output("q", b.MatMul(hi, wq));
+            Qkv(3 * N);
         }
 
         return (tg, [hi, oi]);
     }
 
-    private static (Value V, Array Data)[] Inputs(Value[] inputs, int rows, int seed, int hv) =>
+    private static (Value V, Array Data)[] Inputs(Value[] inputs, int rows, int seed, int hv, int hidden = Hidden) =>
     [
-        (inputs[0], Rnd.F((long)rows * Hidden, seed + 1)),
+        (inputs[0], Rnd.F((long)rows * hidden, seed + 1)),
         (inputs[1], Rnd.F((long)rows * hv * Dv, seed + 2)),
     ];
 
@@ -77,10 +103,11 @@ public sealed class GemmOutputBf16Tests
     [InlineData(4, false)]
     [InlineData(16, false)]
     [InlineData(16, true)]
-    public void SingleSequenceMatchesCpu(int hv, bool qkv)
+    [InlineData(16, true, true)]
+    public void SingleSequenceMatchesCpu(int hv, bool qkv, bool qkvFirst = false)
     {
         RequireFp8();
-        var (tg, inputs) = Build(hv, qkv);
+        var (tg, inputs) = Build(hv, qkv, qkvFirst: qkvFirst);
         var steps = s_steps.Select((rows, i) => new Step(rows, 0, Inputs(inputs, rows, 100 * i, hv))).ToList();
         var graph = tg.B.Build();
         var got = Diff.RunVulkan(graph, steps, maxTokens: 512);
@@ -89,19 +116,37 @@ public sealed class GemmOutputBf16Tests
         {
             for (int s = 0; s < got.Count; s++)
             {
-                File.WriteAllBytes($"{path}.{hv}.{qkv}.{s}", MemoryMarshal.AsBytes(got[s].AsSpan()).ToArray());
+                File.WriteAllBytes($"{path}.{hv}.{qkv}.{qkvFirst}.{s}", MemoryMarshal.AsBytes(got[s].AsSpan()).ToArray());
             }
         }
+    }
+
+    /// <summary>
+    /// A K large enough for the stream-K walk of the tensor-copy tiles (#1300: their fix-up stores bf16 too; single and multi-output forms)
+    /// against the CPU. Elsewhere the same steps run on the other GEMM forms.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void StreamKStepsMatchCpu(bool qkv, bool qkvFirst)
+    {
+        RequireFp8();
+        var (tg, inputs) = Build(16, qkv, StreamKHidden, qkvFirst);
+        var steps = s_streamKSteps.Select((rows, i) => new Step(rows, 0, Inputs(inputs, rows, 100 * i, 16, StreamKHidden))).ToList();
+        var graph = tg.B.Build();
+        AssertClose(Diff.RunVulkan(graph, steps, maxTokens: 2048), Diff.RunCpu(graph, steps, maxTokens: 2048), "stream-k");
     }
 
     /// <summary>Multi-sequence steps (prefill-sized and decode-sized) against the CPU.</summary>
     [Theory]
     [InlineData(16, false)]
     [InlineData(16, true)]
-    public void MultiSequenceMatchesCpu(int hv, bool qkv)
+    [InlineData(16, true, true)]
+    public void MultiSequenceMatchesCpu(int hv, bool qkv, bool qkvFirst = false)
     {
         RequireFp8();
-        var (tg, inputs) = Build(hv, qkv);
+        var (tg, inputs) = Build(hv, qkv, qkvFirst: qkvFirst);
         var g = MultiSequence.Transform(tg.B.Build(), Slots).Graph;
         Value In(string name) => g.Inputs.Single(v => v.Name == name);
         var script = new List<(int Slot, int Tokens)[]>
@@ -164,7 +209,7 @@ public sealed class GemmOutputBf16Tests
             RunChild(new() { [OutVariable] = Path.Combine(dir, "bf16"), ["SHARPLIGHT_GEMM_OUT_BF16"] = "1" });
             RunChild(new() { [OutVariable] = Path.Combine(dir, "f32"), ["SHARPLIGHT_GEMM_OUT_BF16"] = "0" });
             byte[] Read(string name, string config, int step) => File.ReadAllBytes(Path.Combine(dir, $"{name}.{config}.{step}"));
-            foreach (string config in new[] { "4.False", "16.False", "16.True" })
+            foreach (string config in new[] { "4.False.False", "16.False.False", "16.True.False", "16.True.True" })
             {
                 for (int s = 0; s < s_steps.Length; s++)
                 {
@@ -206,7 +251,7 @@ public sealed class GemmOutputBf16Tests
         string output = process.StandardOutput.ReadToEnd();
         process.WaitForExit();
         Assert.True(process.ExitCode == 0, $"child run failed ({process.ExitCode}):\n{output}\n{stderr.Result}");
-        Assert.Contains("Total: 3,", output);
+        Assert.Contains("Total: 4,", output);
         Assert.Contains("Failed: 0,", output);
     }
 }
