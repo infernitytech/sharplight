@@ -10,7 +10,7 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
-Automatic rows per pass by measured benefit (#1262, docs/benchmarks.md section 364): devices report the rows where prompt passes stop
+Automatic rows per pass by measured benefit (#1262, docs/benchmarks.md section 365): devices report the rows where prompt passes stop
   paying (`DeviceInfo.PreferredPrefillRows`), and the automatic choice (`MaxBatchTokens` 0) stays at or below it instead of taking the
   largest that fits. Metal on unified memory reports 512: from 3B up, 2048-row passes prefill 5-18 % slower per token on the M6. Gemma 4 12B
   QAT q4_0 served with ctx 8192, 2 slots and q8_0 KV went back from 2048 to 512 rows, −650 MB footprint, with 2,000-token prompts 9 % faster.

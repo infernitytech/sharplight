@@ -145,7 +145,9 @@ Where it runs:
   | Serving | 1.0 | Import.HuggingFace | 0.3 | AudioModels | 0.0 |
 
   - Its failures are on the board, grouped by cause: #1285 (Embeddings.Tests on Vulkan climbs to ~49 GB RSS / ~20 GB VRAM within a
-    minute and is OOM-killed, also when run alone, so the suite has no baseline yet), #1286 (device memory builds up within Speech /
+    minute and is OOM-killed, also when run alone, so the suite has no baseline yet;
+    fixed by #1285: the test classes' unbounded model caches became one LRU of 2 models per device, `LoadedModels.cs`; alone on the
+    RTX PRO 6000 peak RSS 39 → 20.6 GB, VRAM 24.8 → 18.5 GB, 336 → 185 s), #1286 (device memory builds up within Speech /
     Vision: GigaAM-Multilingual-v2 ×3, Gemma4_26b gpu and tiny-random-gemma3-vl run out of VRAM in the suite but pass alone), #1287
     (PagedAttention ManySequencesLongContextsDecode f8e4m3_b32, deterministic), and the existing #1190 (FewRowSiblingProjections q8_0
     T=5 / T=8).

@@ -16,7 +16,7 @@ internal sealed class MetalDeviceProperties
     /// <summary>
     /// <see cref="DeviceInfo.PreferredPrefillRows"/> of the Apple GPUs on unified memory (#1262): the rows per pass where prefill per token
     /// peaks, so the automatic rows per pass do not take activations from the RAM the system shares for no gain. Apple M6, 2048-token prompt
-    /// in passes of 512 / 1024 / 2048 rows (docs/benchmarks.md §364): Llama-3.2-3B 1760 / 1747 / 1587 tok/s, Qwen3-4B 1256 / 1245 / 1189,
+    /// in passes of 512 / 1024 / 2048 rows (docs/benchmarks.md §365): Llama-3.2-3B 1760 / 1747 / 1587 tok/s, Qwen3-4B 1256 / 1245 / 1189,
     /// Llama-3.1-8B 722 / 717 / 675, Gemma 4 12B QAT Q4_0 553 / 539 / 455 (peak footprint 1192 / 1358 / 1610 MiB); only Gemma 3 1B gains
     /// (5633 / 6021 / 6060). The customer's M1 Pro measured the same (Gemma 4 12B pp2048 slower per token than pp512).
     /// </summary>

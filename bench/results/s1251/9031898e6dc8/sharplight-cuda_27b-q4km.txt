@@ -1,0 +1,13 @@
+# 378e92864 ~/.mgent/workspaces/sharplight~multi/slot-1/sharplight/bench/../samples/Sharplight.Cli/bin/Release/net11.0/sharplight --provider cuda --batch 2048 
+[N=512] # gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 1 MiB, 383.44 W, 2947 MHz, 13801 MHz, 61, P1
+[N=512] # loadavg: 20.86 26.20 27.16 15/5412 732691
+[N=512] prefill 512 tok: best 96 ms = 5316.5 tok/s | decode: best 87.71, median 87.41, mean 87.09 tok/s | GPU ms/step: best 11.29, median 11.32, wall best 11.40 | prefill median of 5: 99.7 ms = 5134.4 tok/s | per run: prefill 4993.9 ± 430.6 tok/s of 5, decode 87.09 ± 0.56 tok/s of 3 (86.44, 87.39, 87.43)
+[N=4096] # gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 1 MiB, 107.81 W, 2947 MHz, 14001 MHz, 54, P0
+[N=4096] # loadavg: 27.38 27.54 27.59 14/5374 732778
+[N=4096] prefill 4096 tok: best 749 ms = 5468.3 tok/s | decode: best 86.12, median 85.90, mean 85.29 tok/s | GPU ms/step: best 11.49, median 11.51, wall best 11.61 | prefill median of 5: 750.8 ms = 5455.3 tok/s | per run: prefill 5436.7 ± 46.1 tok/s of 5, decode 85.29 ± 0.97 tok/s of 3 (84.18, 85.75, 85.95)
+[N=16384] # gpu util,memused,power,smclk,memclk,temp,pstate: 1 %, 1 MiB, 139.43 W, 2947 MHz, 14001 MHz, 55, P0
+[N=16384] # loadavg: 40.25 30.57 28.59 13/5446 732860
+[N=16384] prefill 16384 tok: best 3191 ms = 5134.1 tok/s | decode: best 82.79, median 82.59, mean 82.13 tok/s | GPU ms/step: best 11.97, median 11.98, wall best 12.08 | prefill median of 5: 3208.0 ms = 5107.2 tok/s | per run: prefill 5111.4 ± 15.7 tok/s of 5, decode 82.14 ± 0.65 tok/s of 3 (81.38, 82.51, 82.52)
+[N=32768] # gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 1 MiB, 232.20 W, 2940 MHz, 13801 MHz, 61, P1
+[N=32768] # loadavg: 50.63 34.10 29.84 13/5424 732960
+[N=32768] prefill 32768 tok: best 6961 ms = 4707.2 tok/s | decode: best 78.65, median 78.33, mean 77.83 tok/s | GPU ms/step: best 12.60, median 12.63, wall best 12.72 | prefill median of 5: 7008.7 ms = 4675.3 tok/s | per run: prefill 4679.9 ± 19.4 tok/s of 5, decode 77.83 ± 0.52 tok/s of 3 (77.30, 77.87, 78.33)
