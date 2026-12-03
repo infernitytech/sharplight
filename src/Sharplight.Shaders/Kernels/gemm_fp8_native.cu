@@ -27,6 +27,7 @@
 //
 // Y16_MIN (#1247; single-matrix form only): at steps of Y16_MIN rows or more, y is stored as bf16 (rounded to nearest even) in the first
 // half of its bytes, element e as 16-bit word e (Y_STRIDE == N), for the fused row norm that loads it so (RowNormKernelSource.Bf16Inputs).
+// Y16_ALL: at every step (the lowering launches it only for steps from Y16_MIN rows on, so the kernel has no f32 store path).
 //
 // Specialization macros: K, N (all rows with MULTI), Y_STRIDE, XCAP, F8N_BM (default 128), F8N_BN, DUAL, F8N_EPI2 (DUAL), MULTI, MULTI_O1,
 // MULTI_O2, Y16_MIN. Requires K % 512 == 0 (16-byte aligned rows of K + K / 32 bytes), N % 128 == 0, XCAP % 128 == 0 and an even Y_STRIDE. Grid:
@@ -49,6 +50,9 @@
 #endif
 #ifndef Y16_MIN
 #define Y16_MIN 0
+#endif
+#ifndef Y16_ALL
+#define Y16_ALL 0
 #endif
 #if Y16_MIN && (MULTI || DUAL)
 #error "gemm_fp8_native: Y16_MIN with MULTI or DUAL"
@@ -396,9 +400,12 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
     f8n_wait<0>();
 
 #if Y16_MIN
-    if (p.T >= Y16_MIN)
+    if (Y16_ALL || p.T >= Y16_MIN)
     {
+        // The quad of lanes holding a row's two 8-column fragments j, j + 1 (a pair of columns each) trades pairs so that lane c4 holds
+        // columns 4 c4 .. 4 c4 + 3 of the 16: each row's 32 bytes are one 8-byte store per lane (a full sector), not two 16-byte halves.
         unsigned short* yh = (unsigned short*)yb;
+        const f8n_u32 s1 = (lane & ~3u) | ((c4 * 2) & 3u), s2 = s1 | 1u;
 #pragma unroll
         for (int i = 0; i < F8N_FM; i++)
         {
@@ -406,24 +413,36 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
             for (int h = 0; h < 2; h++)
             {
                 f8n_u32 t = t0 + wm * F8N_TM + i * 16 + g + h * 8;
-                if (t >= p.T)
-                {
-                    continue;
-                }
-
                 unsigned short* yr = yh + (f8n_u64)t * ys;
 #pragma unroll
-                for (int j = 0; j < F8N_FN; j++)
+                for (int j = 0; j < F8N_FN; j += 2)
                 {
-                    // n is even and so is the row stride: two adjacent values are one aligned 4-byte word.
-                    f8n_u32 n = n0 + wn * F8N_TN + j * 8 + c4 * 2;
-                    if (n + 1 < nb)
+                    f8n_u32 a = f8n_f2bf(acc[i][j][h * 2]) | (f8n_f2bf(acc[i][j][h * 2 + 1]) << 16);
+                    f8n_u32 b = f8n_f2bf(acc[i][j + 1][h * 2]) | (f8n_f2bf(acc[i][j + 1][h * 2 + 1]) << 16);
+                    f8n_u32 a1 = __shfl_sync(0xffffffffu, a, s1), b1 = __shfl_sync(0xffffffffu, b, s1);
+                    f8n_u32 a2 = __shfl_sync(0xffffffffu, a, s2), b2 = __shfl_sync(0xffffffffu, b, s2);
+                    f8n_u32 lo = c4 < 2 ? a1 : b1, hi = c4 < 2 ? a2 : b2;
+                    f8n_u32 n = n0 + wn * F8N_TN + j * 8 + c4 * 4;
+                    if (t >= p.T)
                     {
-                        *(f8n_u32*)(yr + n) = f8n_f2bf(acc[i][j][h * 2]) | (f8n_f2bf(acc[i][j][h * 2 + 1]) << 16);
+                        continue;
                     }
-                    else if (n < nb)
+
+                    if (n + 3 < nb)
                     {
-                        yr[n] = (unsigned short)f8n_f2bf(acc[i][j][h * 2]);
+                        *(uint2*)(yr + n) = make_uint2(lo, hi);
+                    }
+                    else
+                    {
+                        f8n_u32 v[4] = { lo & 0xffffu, lo >> 16, hi & 0xffffu, hi >> 16 };
+#pragma unroll
+                        for (int e = 0; e < 4; e++)
+                        {
+                            if (n + e < nb)
+                            {
+                                yr[n + e] = (unsigned short)v[e];
+                            }
+                        }
                     }
                 }
             }

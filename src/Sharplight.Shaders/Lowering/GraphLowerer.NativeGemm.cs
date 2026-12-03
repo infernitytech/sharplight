@@ -223,7 +223,9 @@ internal sealed partial class GraphLowerer
                 return [];
             }
 
-            return [NativeFp8Variant(n, k, dualEpilogue, xcap, tileRows, NativeFp8Tile, Serves, rows, y16Min: y16Min)];
+            // Every batch the tiles serve from the bf16 rows on: the kernel has no f32 store path (Y16_ALL).
+            long tileMin = decodeForm ? NativeFp8DecodeFormMaxRows + 1 : minRows;
+            return [NativeFp8Variant(n, k, dualEpilogue, xcap, tileRows, NativeFp8Tile, Serves, rows, y16Min: y16Min, y16All: y16Min > 0 && y16Min <= tileMin)];
         }).ToList();
         if (decodeForm && streamK is not true)
         {
@@ -280,10 +282,12 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// A launch variant of <c>gemm_fp8_native.cu</c> with tiles of <paramref name="tileRows"/> tokens and <paramref name="columns"/> weight
     /// rows, with the <paramref name="extra"/> macros (the multi-output form's); with <paramref name="y16Min"/> it stores its output as bf16
-    /// at steps of that many rows or more (<c>Y16_MIN</c>, #1247; see <see cref="GemmOutputBf16MinRows"/>).
+    /// at steps of that many rows or more (<c>Y16_MIN</c>, #1247; see <see cref="GemmOutputBf16MinRows"/>), at every step it serves with
+    /// <paramref name="y16All"/> (<c>Y16_ALL</c>: no f32 store path; the RTX 4090 ran z's [1024 → 2048] at 2,048 rows 2 µs slower with the
+    /// runtime branch).
     /// </summary>
     private KernelVariant NativeFp8Variant(long n, long k, string? dualEpilogue, long xcap, int tileRows, int columns, Func<Bindings, bool> serves,
-        Func<Bindings, long> rows, IReadOnlyDictionary<string, string>? extra = null, long y16Min = 0)
+        Func<Bindings, long> rows, IReadOnlyDictionary<string, string>? extra = null, long y16Min = 0, bool y16All = false)
     {
         bool dual = dualEpilogue is not null;
         if (y16Min > 0 && (dual || extra is not null))
@@ -295,6 +299,10 @@ internal sealed partial class GraphLowerer
         if (y16Min > 0)
         {
             macros["Y16_MIN"] = y16Min.ToString(CultureInfo.InvariantCulture);
+            if (y16All)
+            {
+                macros["Y16_ALL"] = "1";
+            }
         }
 
         foreach (var (name, value) in extra ?? new Dictionary<string, string>())
