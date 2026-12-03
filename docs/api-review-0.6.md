@@ -197,6 +197,11 @@ from DI (`AddWavAudioCodecs`, `AddSharplightAudio`); `SpeakableText` / `Speakabl
 
 ### 6. Task clients: vision, generation, 3D, time series (#1085, high)
 
+Done in #1085 (old → new in migration.md "Vision, image / video / audio generation, 3D and time-series task clients"). Decisions: the refiner
+is a composition (`generator.WithRefiner(refiner)`), the video update's preview is a `VideoClip`, `PngCodec` only encodes and
+`Sharplight.ImageCodecs.ImageCodec` is the one decoder (returns `ImageInput`), the time-series helpers are `ForecastSeriesAsync` /
+`ForecastSeriesBatchAsync`, `ITimeSeriesForecaster.PredictionLength` is `DefaultHorizon`.
+
 - Results named as nouns (`ImageClassification`, `ObjectDetection`, `TextRecognition`, `ImageSegmentation`, `SemanticSegmentation`,
   `PanopticSegmentation`) next to `{Kind}Options` → `{Kind}Result`; `IMeshGenerator` returns a bare `Mesh3D` (no seed) and the embedders a
   bare vector → result records.
