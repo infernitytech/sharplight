@@ -1,0 +1,63 @@
+== round 1 
+decode G=1 B=4: median 23.61 ms/step, min 23.44 ms, 169.4 tok/s
+decode G=1 B=5: median 27.75 ms/step, min 27.39 ms, 180.2 tok/s
+decode G=1 B=6: median 28.73 ms/step, min 28.42 ms, 208.9 tok/s
+decode G=1 B=7: median 29.67 ms/step, min 29.25 ms, 235.9 tok/s
+decode G=1 B=8: median 30.53 ms/step, min 30.19 ms, 262.0 tok/s
+decode G=1 B=9: median 27.88 ms/step, min 27.59 ms, 322.8 tok/s
+== round 1 --toggle SHARPLIGHT_CUDA_KQ_SKINNY=1
+decode G=1 B=4: median 23.62 ms/step, min 23.50 ms, 169.4 tok/s
+decode G=1 B=5: median 26.72 ms/step, min 26.41 ms, 187.1 tok/s
+decode G=1 B=6: median 26.88 ms/step, min 26.61 ms, 223.2 tok/s
+decode G=1 B=7: median 27.37 ms/step, min 27.11 ms, 255.8 tok/s
+decode G=1 B=8: median 27.75 ms/step, min 27.50 ms, 288.2 tok/s
+decode G=1 B=9: median 28.05 ms/step, min 27.79 ms, 320.9 tok/s
+== round 1 --toggle SHARPLIGHT_CUDA_KQ_SKINNY=1 --toggle SHARPLIGHT_NATIVE_KQ_MIN_ROWS=9
+decode G=1 B=4: median 23.52 ms/step, min 23.37 ms, 170.1 tok/s
+decode G=1 B=5: median 37.98 ms/step, min 37.87 ms, 131.7 tok/s
+decode G=1 B=6: median 38.40 ms/step, min 38.24 ms, 156.3 tok/s
+decode G=1 B=7: median 39.12 ms/step, min 38.78 ms, 178.9 tok/s
+decode G=1 B=8: median 39.55 ms/step, min 39.37 ms, 202.3 tok/s
+decode G=1 B=9: median 28.05 ms/step, min 27.61 ms, 320.9 tok/s
+== round 2 
+decode G=1 B=4: median 23.52 ms/step, min 23.41 ms, 170.1 tok/s
+decode G=1 B=5: median 27.83 ms/step, min 27.46 ms, 179.7 tok/s
+decode G=1 B=6: median 28.72 ms/step, min 28.43 ms, 208.9 tok/s
+decode G=1 B=7: median 29.66 ms/step, min 29.33 ms, 236.0 tok/s
+decode G=1 B=8: median 30.60 ms/step, min 30.23 ms, 261.4 tok/s
+decode G=1 B=9: median 28.18 ms/step, min 27.73 ms, 319.4 tok/s
+== round 2 --toggle SHARPLIGHT_CUDA_KQ_SKINNY=1
+decode G=1 B=4: median 23.57 ms/step, min 23.40 ms, 169.7 tok/s
+decode G=1 B=5: median 26.45 ms/step, min 26.25 ms, 189.0 tok/s
+decode G=1 B=6: median 26.61 ms/step, min 26.48 ms, 225.5 tok/s
+decode G=1 B=7: median 27.11 ms/step, min 26.97 ms, 258.2 tok/s
+decode G=1 B=8: median 27.52 ms/step, min 27.34 ms, 290.7 tok/s
+decode G=1 B=9: median 27.78 ms/step, min 27.59 ms, 324.0 tok/s
+== round 2 --toggle SHARPLIGHT_CUDA_KQ_SKINNY=1 --toggle SHARPLIGHT_NATIVE_KQ_MIN_ROWS=9
+decode G=1 B=4: median 23.43 ms/step, min 23.38 ms, 170.7 tok/s
+decode G=1 B=5: median 38.08 ms/step, min 37.91 ms, 131.3 tok/s
+decode G=1 B=6: median 38.50 ms/step, min 38.31 ms, 155.8 tok/s
+decode G=1 B=7: median 39.08 ms/step, min 38.81 ms, 179.1 tok/s
+decode G=1 B=8: median 39.60 ms/step, min 39.46 ms, 202.0 tok/s
+decode G=1 B=9: median 27.77 ms/step, min 27.57 ms, 324.0 tok/s
+== round 3 
+decode G=1 B=4: median 23.84 ms/step, min 23.40 ms, 167.8 tok/s
+decode G=1 B=5: median 28.00 ms/step, min 27.60 ms, 178.6 tok/s
+decode G=1 B=6: median 28.92 ms/step, min 28.58 ms, 207.5 tok/s
+decode G=1 B=7: median 29.87 ms/step, min 29.44 ms, 234.4 tok/s
+decode G=1 B=8: median 30.72 ms/step, min 30.41 ms, 260.5 tok/s
+decode G=1 B=9: median 28.02 ms/step, min 27.76 ms, 321.2 tok/s
+== round 3 --toggle SHARPLIGHT_CUDA_KQ_SKINNY=1
+decode G=1 B=4: median 23.51 ms/step, min 23.35 ms, 170.2 tok/s
+decode G=1 B=5: median 26.65 ms/step, min 26.35 ms, 187.6 tok/s
+decode G=1 B=6: median 26.65 ms/step, min 26.46 ms, 225.2 tok/s
+decode G=1 B=7: median 27.10 ms/step, min 26.91 ms, 258.3 tok/s
+decode G=1 B=8: median 27.78 ms/step, min 27.38 ms, 288.0 tok/s
+decode G=1 B=9: median 27.86 ms/step, min 27.60 ms, 323.1 tok/s
+== round 3 --toggle SHARPLIGHT_CUDA_KQ_SKINNY=1 --toggle SHARPLIGHT_NATIVE_KQ_MIN_ROWS=9
+decode G=1 B=4: median 23.84 ms/step, min 23.62 ms, 167.8 tok/s
+decode G=1 B=5: median 38.22 ms/step, min 38.00 ms, 130.8 tok/s
+decode G=1 B=6: median 38.75 ms/step, min 38.45 ms, 154.8 tok/s
+decode G=1 B=7: median 39.24 ms/step, min 38.97 ms, 178.4 tok/s
+decode G=1 B=8: median 40.11 ms/step, min 39.70 ms, 199.4 tok/s
+decode G=1 B=9: median 28.05 ms/step, min 27.80 ms, 320.8 tok/s

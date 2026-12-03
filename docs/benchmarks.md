@@ -31033,7 +31033,8 @@ Gemma 4 31B Q4_K_M (round 1 all forms, round 2 the first two; `bench/results/s59
   exactly the matvec agrees with the CPU to 1.3e-7 - 6.5e-7 relative RMS (the f16 GEMMs: 2.5e-4 - 3.6e-4), so all of its error on random ones (0.29-0.50 % per
   product, 0.54-0.59 % per gated pair, the same on both providers; 0.03-0.05 % on the f16 GEMMs) is the rounding of the activations. The
   tests now use such exact activations at these rows under the unchanged bounds, and bound the relative RMS error of random ones.
-- Not measured here: the RTX PRO 6000 (188 SMs, §276.1) and Ada, where the matvec keeps 5-8 rows (#446) and nothing changes (#601).
+- Not measured here: the RTX PRO 6000 (188 SMs, §276.1) and Ada, where the matvec kept 5-8 rows (#446); since #601 (§276.2) it gives them to
+  gemm_kq_native there too.
 
 ### 276.1 The RTX PRO 6000 (188 SMs): gemm_kq_native keeps 5-8 rows, no SM-count gate (#600)
 
@@ -31069,6 +31070,49 @@ absolute ms:
   one multi-output launch (`[4096→4096+1024+1024]` 18.2 µs, `[4096→4096+1024]` 13.9 µs): GPU time per step 6.93 ms at 8 rows against 6.33 ms at
   9 (profiled launches do not overlap; the wall-time gap is 0.2 ms). Most likely the k / v grids (16 tiles of 64 weight rows) leave the 188 SMs idle, not the 16-row
   token tile. Follow-up: the multi-output q / k / v form at 5-8 rows (#917).
+
+### 276.2 Ada (RTX 4090): gemm_kq_native beats the int-dot matvec at 5-8 rows too, so Ada's matvec stops at 4 rows where it applies (#601)
+
+On Ada (`native_gemm_int8_preferred`) the int-dot matvec kept K-quant decode rows 5-8 (#446, §218.4: it beats the skinny GEMM there by
+2-29 %), so `NativeKQuantSkinnyRange` was empty and #599 changed nothing. fedora-ws, one RTX 4090 (24 GB, 128 SMs, 450 W, driver
+610.57.04; the other 4090 ran other agents' jobs), main at 6f0fa378, `bench/results/s601/rows.sh <model> <out> 3 [sizes] [extra]` (after
+`s599/rows.sh`: `PipelineBench --slots 16 --groups 1`, median ms per step of 50, the arms interleaved per round), ranges of the three
+rounds' medians (`bench/results/s601/table.py <out>`). Arms: the matvec at 5-8 (the default before this change), `SHARPLIGHT_CUDA_KQ_SKINNY=1`
+(the matvec stops at 4, `gemm_kq_native` takes 5-8 since #599) and, for reference, the skinny GEMM (`KQ_SKINNY=1` plus
+`SHARPLIGHT_NATIVE_KQ_MIN_ROWS=9`).
+
+Qwen3-8B Q4_K_M (`bench/results/s601/q8b-q4km.txt`):
+
+| rows | 4 | 5 | 6 | 7 | 8 | 9 |
+|---|---:|---:|---:|---:|---:|---:|
+| int-dot matvec at 5-8 (before) | 6.42-6.47 | 7.90-7.94 | 8.10-8.13 | 8.30-8.34 | 8.48-8.53 | 7.03-7.04 |
+| gemm_kq_native at 5-8 (`KQ_SKINNY=1`, new default) | 6.44-6.46 | **6.99-7.15** | **7.02-7.23** | **7.09-7.29** | **7.16-7.36** | 7.06-7.14 |
+| skinny GEMM (`KQ_SKINNY=1 NATIVE_KQ_MIN_ROWS=9`) | 6.43-6.65 | 8.94-9.21 | 9.01-9.20 | 9.12-9.25 | 9.23-9.43 | 7.03-7.18 |
+
+Gemma 4 31B Q4_K_M (`--ctx 512` to fit 24 GB with 16 slots; `bench/results/s601/gemma31b-q4km.txt`):
+
+| rows | 4 | 5 | 6 | 7 | 8 | 9 |
+|---|---:|---:|---:|---:|---:|---:|
+| int-dot matvec at 5-8 (before) | 23.52-23.84 | 27.75-28.00 | 28.72-28.92 | 29.66-29.87 | 30.53-30.72 | 27.88-28.18 |
+| gemm_kq_native at 5-8 (new default) | 23.51-23.62 | **26.45-26.72** | **26.61-26.88** | **27.10-27.37** | **27.52-27.78** | 27.78-28.05 |
+| skinny GEMM | 23.43-23.84 | 37.98-38.22 | 38.40-38.75 | 39.08-39.24 | 39.55-40.11 | 27.77-28.05 |
+
+- The hand-written GEMM wins at every row count of 5-8 on both models: Qwen3-8B -11 / -12 / -14 / -15 % at 5 / 6 / 7 / 8 rows against the
+  matvec (8 rows 8.51 → 7.26 ms), Gemma 4 31B -5 / -7 / -8 / -10 % (8 rows 30.6 → 27.7 ms). 5-8-row steps now cost what a 9-row step costs
+  (8B) or less (31B: 1-5 % below 9 rows) instead of 12-21 % more; rows 4 and 9 are unchanged (same kernels).
+- So `KQuantSkinnyFromFiveRows` no longer excludes Ada: there the matvec stops at 4 rows wherever `NativeKQuantSkinnyRange` gives 5-8 rows to
+  `gemm_kq_native` (`NativeKQuantTakesFiveRows`), and keeps 8 rows where it does not (shapes it cannot take, `SHARPLIGHT_NATIVE_KQ_MIN_ROWS` above
+  5), since the skinny GEMM still loses to the matvec on Ada (the third arm, as in §218.4). 4 rows stay on the matvec (6.44 ms on the 8B
+  against 7.07 ms for the native GEMM's 5-row step). Row-invariant rows stay on the matvec as before.
+- After the change the default reproduces the `KQ_SKINNY=1` arm (`q8b-q4km-after.txt`, Qwen3-8B 5 / 8 rows 7.03 / 7.16 ms; `KQ_SKINNY=0` 8.04 / 8.52).
+  `SHARPLIGHT_CUDA_KQ_SKINNY=0` still forces the matvec to 8 rows.
+- Tests (`SHARPLIGHT_TEST_PROVIDER=cuda`, RTX 4090): Vulkan.Tests `RowInvarianceTests`, `KQuantDecodeGemmTests`, `DualGemmTests` and the GPU smoke
+  classes (Elementwise / FullAttention / MatMul / Norm / Rope) 981 run, 27 skipped; Families `VerificationRowInvarianceTests` +
+  `SpeculativeRowInvarianceTests` 25 passed, 8 skipped (models not on this host); Cuda.Tests `*KQuant*` 22/22. `MatMulTests.FewRowsExactActivations`
+  (q6_k [2048 → 2056] at 5 / 8 rows, #1178 on Blackwell) and `FewRowSiblingProjections` (q4_k / q6_k at 5 / 8 rows) now failed here too: their
+  f32-tight bounds assume the matvec, and `gemm_kq_native` multiplies the weights rounded to f16 (relative RMS error 2.2-2.9e-4 against the
+  CPU, what f16 rounding of the weights gives, ~2^-11 / sqrt(3)). Where it can take the rows (CUDA, K-quant, 5-8 rows, from 1,024 outputs)
+  those cases now bound the relative RMS error by 1e-3 instead. `FewRowSiblingProjections(q8_0, 5 / 8)` fails on main as well (#1190, not K-quant).
 
 ## 277. MTP verification on the 27B with the transposed matvec sums (#508): k = 3 +6.9 % (FP8 86.9 → 92.9 tok/s) and +6.6 % (Q8_0 f32 93.1 → 99.3), k = 1 +3 %, k = 0 +1.3 to +1.7 %, outputs identical; the 27B FP8's 4-row step is still 11 % behind the skinny GEMM, unlike §238's 8B (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-01)
 
@@ -35693,7 +35737,86 @@ VKDEV=1 bench/results/s515/ab.sh vulkan 3 "f16 bf16 q4_k q6_k mxfp4 q8_0" > vulk
 bench/results/s515/summarize.py vulkan.txt
 ```
 
-## 348. The hybrid GDN layer after #1117 on Qwen3.8-27B-FP8 (#1146, follow-up of §341 / §333): `delta_chunk_qk` and the GDN out projection's `quantize_fp8` gone, 2,048-row prompt step 291.5 → 287.0 ms GPU (−1.5 %); against vLLM 0.33 prefill 0.92 → 0.96x at 2,048 tokens and 0.89 → 0.92x at 8,192, serving 0.86 → 0.98x at 16 streams and 0.93 → 0.96x at 64 (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
+## 348. FP4 prompt GEMM, round 2 (#1125, follow-up of §338): four stages of 128 values of K over a planar FP4 activation layout — isolated GEMMs -3 to -5 %, 2,048-row Qwen3-8B-FP4 prompt step 56.7 → 55.2 ms GPU, prefill 0.76 → 0.79x of vLLM 0.33 CUTLASS at 2,048 tokens; a missing async-proxy fence made deeper rings read stale stages (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
+
+Issue #1125. RTX PRO 6000 Blackwell Max-Q (188 SMs, **300 W cap**), CUDA 13.2, vLLM 0.33 in `~/.venvs/vllm` (`--linear-backend cutlass`), one GPU reserved
+for this session. Raw data: [`bench/results/s1125/`](../bench/results/s1125) (`harness/`, `micro/`, `gap/`, `prof/`). Checkpoint `nvidia/Qwen3-8B-FP4`
+(ModelOpt NVFP4_GS). §338 measured the RTX 5090 (575 W); this GPU hits its power cap in these GEMMs (SM clock 2.2 → 1.33 GHz within a second of
+back-to-back launches, `nvidia-smi` reason 0x4), so its "sustained" numbers measure energy per GEMM as much as issue rate. A 5090 re-measure is #1189.
+
+### 348.1 What changed
+
+* **FP4 activation layout** (`quantize_fp4.cu`, `ActivationCode.Fp4`): groups of 128 rows, each holding its rows' K / 2 code bytes, a scale plane
+  (per 128 values of K a 1 KB block of the 128 rows' 8 E4M3 scales) and the rows' f32 global scales — K-contiguous codes and a compact scale layout
+  like CUTLASS's, instead of 160-byte records per 256 values (16 bytes of padding each) and a 32-byte row tail. 9K/16 + 4 instead of 10K/16 + 32
+  bytes per row; buffers hold whole groups. Every FP4 GEMM form reads it (decode tiles and the grouped MoE form copy two 8-byte scale pieces per
+  256-value step with `cp.async.ca`).
+* **`F4_TMA` stages of 128 values**: per stage a 64-byte-wide box of the tile's activation codes (3-D tensor map over the groups, 64-byte swizzle,
+  `ldmatrix` XORs the 16-byte chunk with bits 1-2 of the row), one bulk copy (`cp.async.bulk`) of the tile's 1 KB scale block, and 96-byte weight boxes
+  from the 32-byte boundary at or before each row's 72 (NVFP4) or 80 (NVFP4_GS) bytes of the step — the existing blocks, no repack. 21 KB per
+  stage at 128 x 128, so four stages fit (two of 40 KB before). TMA row rates here (`micro/tmabw.cu`, 4 stages x 128 rows): 64 / 96 / 128 / 160 bytes
+  6.8-7.0 TB/s, 112 bytes 5.5 (a partial sector per row).
+* **Tiles**: with tensor copies 64 x 128 x 4 stages up to 192 rows, 128 x 128 x 4 above (was 64 x 128 x 3 up to 256 rows, 128 x 128 x 2 above);
+  the `cp.async` tiles are unchanged. Tensor maps take a 64-byte swizzle (`CudaTensorMapSpec.Swizzle`: sixth field `0`, `64` or `128`).
+* **Proxy fence before a stage's release.** With three or four stages the tensor-copy GEMM read a stale K step now and then (1-8 of 8 runs at
+  4,096 rows, relative error 1e-3-2e-2 on whole tiles; §338's kernel with three 30 KB stages at 128 x 64 too, 1 of 8). Releasing after the stage's
+  MMAs, all 32 lanes arriving, or `shared::cluster` copies did not help. The waits and parities were right: a `fence.proxy.async.shared::cta` before
+  the empty-barrier arrive (one lane, after `__syncwarp`) fixed it (0 of 52 runs), as did a copy thread that waited for each stage to land before the next (it
+  serializes the copies). PTX orders generic-proxy accesses before later async-proxy writes to the same shared memory only with that fence; the
+  two-stage ring rarely had two copies in flight to expose it. The fence costs nothing measurable.
+
+### 348.2 Results
+
+Isolated, 2,048 rows, µs (`harness/run.sh`; "best" = min of 5 after an L2 flush, "sustained" = mean of 400 back-to-back launches, power-capped):
+
+| shape | #1106 F4_TMA sustained / best | #1125 F4_TMA sustained / best | vLLM CUTLASS sustained / best | #1125 / CUTLASS (sustained) |
+|---|---:|---:|---:|---:|
+| gate / up dual [4096 → 12288] x 2 + SiLU·mul | 563 / 502 | 548 / 475 | 409 / 381 | 1.34 |
+| down [12288 → 4096] | 235 / 229 | 224 / 211 | 212 / 220 | 1.06 |
+| q / k / v [4096 → 6144] | 138 / 135 | 133 / 127 | 114 / 119 | 1.17 |
+| o [4096 → 4096] | 87 / 84 | 84 / 78 | 76 / 80 | 1.10 |
+
+Smaller batches, dual [4096 → 12288] x 2, sustained µs: 256 rows 88 → 76 (now a 128-row tile), 512 rows 140 → 136, 1,024 rows 265 → 253; the decode tiles read
+the smaller layout faster: 16 rows 23.6 → 19.4, 64 rows 40.7 → 37.6, 256 rows (`cp.async`) 106.5 → 105.5. 96 / 128 / 192 rows (64 x 128 tile): 49-72 µs either way.
+
+2,048-row prompt step (BatchBench `--mixed 0+256x8 --profile 0`, `prof/`): 56.7 → 55.2 ms GPU. FP4 GEMMs per step 41.0 → 39.1 ms (gate / up 21.4 → 20.0,
+down 10.1 → 9.9, q / k / v 6.1 → 5.9, o 3.4 → 3.3); the quantization of the 12,288-wide rows 50.9 → 54.9 µs (min; its byte-wise scale-plane stores).
+
+Prefill and decode (`bench/s42_gap.sh`, tok/s, median of 5; `gap/`, `gap/main/`):
+
+| | pp512 | pp2048 | pp8192 | tg (depth 512 / 8,192) |
+|---|---:|---:|---:|---:|
+| Sharplight main | 31,508 | 32,689 | 24,342 | 215 / 195 |
+| Sharplight #1125 | 32,434 | 34,039 | 25,132 | 217 / 196 |
+| vLLM 0.33 CUTLASS | 30,448 | 42,976 | 33,670 | 128 / 124 |
+| ratio #1125 / vLLM (main / vLLM) | 1.07 (1.03) | **0.79** (0.76) | **0.75** (0.72) | 1.70 / 1.58 |
+
+Correctness: `Fp4GemmTests` on CUDA, 33 cases with tensor copies and 33 with `SHARPLIGHT_NATIVE_FP4_TMA=0` (the `cp.async` form on the new layout),
+all equal to the CPU oracle; the harness at 300 / 1,000 / 2,048 / 2,100 / 4,096 rows exact to f32 rounding in the single, dual and NVFP4 forms.
+
+### 348.3 Where the rest goes
+
+Ablations of the dual shape (sustained µs): compute only (fragment loads + MMAs, stale stages) 438, copies + fragment loads only (no MMA) 492, both
+544; CUTLASS's whole kernel 409. So even perfect overlap would leave us slower than CUTLASS here. Tried and not kept: 256 x 128 tiles (3 stages fit,
+but 128 accumulators per thread spill: 1022 µs), 64 x 64 warp tiles (605), 32 x 64 (554), and B loads split across half-warps so the 96-byte rows'
+2-way bank conflicts go away (no change). What still differs from CUTLASS: our weight steps cost 96 bytes per row per 128 values against its 72
+(K-contiguous codes plus a separate scale layout), and our B fragments take three 32-bit shared loads each where it uses `ldmatrix`, because the
+40-byte NVFP4_GS blocks put the codes 8 bytes off a 16-byte boundary. Both need the weights repacked at load (#1188).
+
+### 348.4 Reproduce
+
+```bash
+export CUDA_VISIBLE_DEVICES=0 M=~/models/hfsnap/Qwen3-8B-FP4
+SL_ARGS="--provider cuda" bench/s42_gap.sh bench/results/s1125/gap q8nvfp4 sharplight $M
+CUDA_HOME=~/.local/cuda-13.2 PATH=~/.local/cuda-13.2/bin:$PATH NVCC_PREPEND_FLAGS="-ccbin g++-15" VLLM_VENV=~/.venvs/vllm VLLM_USE_DEEP_GEMM=0 \
+  VLLM_USE_FLASHINFER_SAMPLER=0 VLLM_ARGS="--gpu-util 0.6 --linear-backend cutlass --moe-backend cutlass" bench/s42_gap.sh bench/results/s1125/gap q8nvfp4 vllm $M
+bench/BatchBench/bin/Release/net11.0/BatchBench $M --provider cuda --slots 64 --ctx 512 --batch 2048 --modes greedy --reps 10 --text \
+  --mixed 0+256x8 --profile 0 --profile-top 20
+NVFLAGS="-ccbin g++-15" bench/results/s1125/harness/run.sh   # after replacing <tree>; vLLM: $VLLM_VENV/bin/python -I bench/results/s1106/micro/vllm_fp4.py 2048
+```
+(vLLM's FlashInfer attention JIT-compiles on fedora-blackwell: it needs `CUDA_HOME` and an nvcc that accepts the host compiler, hence `-ccbin g++-15`.)
+
+## 349. The hybrid GDN layer after #1117 on Qwen3.8-27B-FP8 (#1146, follow-up of §341 / §333): `delta_chunk_qk` and the GDN out projection's `quantize_fp8` gone, 2,048-row prompt step 291.5 → 287.0 ms GPU (−1.5 %); against vLLM 0.33 prefill 0.92 → 0.96x at 2,048 tokens and 0.89 → 0.92x at 8,192, serving 0.86 → 0.98x at 16 streams and 0.93 → 0.96x at 64 (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
 
 §341 measured #1117 on Qwen3.5-0.8B (RTX 4090), since the 27B does not fit a 24 GB GPU. This is the 27B on fedora-blackwell. Main at
 5d44be4b (Release BatchBench and CLI); "before #1117" is the same day's build of 0f2dce5e^1 (main just before the #1117 merge, so #1108 / #1116 /
@@ -35706,7 +35829,7 @@ found`. The script itself was right (it runs cleanly now): bash reads a script w
 is now one `{ …; exit; }` block that bash parses before it runs anything, and it takes `BB` (another build's BatchBench) and `OUT`. The
 s1021 file is regenerated from current main (its numbers are the "after" column below, not §333's build).
 
-### 348.1 Per-kernel, 2,048-row prompt step (8 x 256)
+### 349.1 Per-kernel, 2,048-row prompt step (8 x 256)
 
 `bench/results/s1021/profile.sh qwen38-27b-fp8 ~/models/hf/Qwen3.8-27B-FP8` with `ONLY=sl` (and `BB=`/`OUT=` for the before build); ms per step
 (profile totals over 10 steps / 10), per-launch mean in µs in brackets; vLLM from §333's torch profile (`s1021/prof/vllm_qwen38-27b-fp8_prompt2048.txt`):
@@ -35735,7 +35858,7 @@ s1021 file is regenerated from current main (its numbers are the "after" column 
   +1.6 (#1215), β / α + in-projection quantize +3.6 (#1214), attention o quantize +0.4 (#1148), FP8 GEMMs +2.9 (+1 %), our LM head
   and sampling +1.7; vLLM's own gathers, index copies, fills and zeroing (~6 ms) that Sharplight does not launch offset part of it.
 
-### 348.2 Prefill and serving against vLLM (`bench/s234_gate.sh`, one gated round, foreign SM ≤ 1 % mean)
+### 349.2 Prefill and serving against vLLM (`bench/s234_gate.sh`, one gated round, foreign SM ≤ 1 % mean)
 
 | | §333 Sharplight / vLLM | **now** Sharplight / vLLM |
 |---|---|---|
@@ -35751,7 +35874,7 @@ against 2110 / 37.7 / 53.4 (the ITL tail is #1024). Text check (8 prompts, batch
 +4-6 % since §333, mostly through #1108 / #1116's delta rule (−10.6 ms per 2,048 rows) and #1117 (−4.4 ms); the 16-stream point mostly by
 #1109's FP8 decode GEMMs at 9-16 rows (§345).
 
-### 348.3 Reproduce
+### 349.3 Reproduce
 
 ```bash
 ONLY=sl bench/results/s1021/profile.sh qwen38-27b-fp8 ~/models/hf/Qwen3.8-27B-FP8 --gpu-util 0.6

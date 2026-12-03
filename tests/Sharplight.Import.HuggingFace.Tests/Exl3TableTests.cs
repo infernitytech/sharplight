@@ -166,11 +166,7 @@ public sealed class Exl3TableTests : IDisposable
     [Fact]
     public void Inkling2PerExpertModulesAndQuantizedEmbeddingImport()
     {
-        string dir = Path.Combine(s_root, "Inkling-2-Mini-exl3-2.10bpw-cut");
-        if (!File.Exists(Path.Combine(dir, "model.safetensors")))
-        {
-            Assert.Skip("checkpoint not present");
-        }
+        string dir = InklingCut();
 
         var model = HuggingFaceImporter.Open(dir);
         Assert.Equal(new Shape([4, 1152, 2304]), model.Weights["layers.0.mlp.experts.gate.weight"].Shape);
@@ -186,6 +182,7 @@ public sealed class Exl3TableTests : IDisposable
         Assert.True(bank.AsSpan(2 * expert.Length, expert.Length).SequenceEqual(expert));
 
         // The sc_* branch bundles the DSpark drafter at the top level (#822): the cut keeps it, the target mapping leaves it out.
+        SkipWithoutBundledDrafter(dir);
         Assert.Contains("fuse_weight", checkpoint.Tensors.Keys);
         Assert.Contains("markov_head.markov_w1.weight", checkpoint.Tensors.Keys);
         Assert.Contains(resolved.Keys, name => name.StartsWith("layers.0.self_attn.k_proj_ctx.", StringComparison.Ordinal));
@@ -201,11 +198,8 @@ public sealed class Exl3TableTests : IDisposable
     [Fact]
     public void Inkling2BundledDrafterImports()
     {
-        string dir = Path.Combine(s_root, "Inkling-2-Mini-exl3-2.10bpw-cut");
-        if (!File.Exists(Path.Combine(dir, "model.safetensors")))
-        {
-            Assert.Skip("checkpoint not present");
-        }
+        string dir = InklingCut();
+        SkipWithoutBundledDrafter(dir);
 
         foreach (var file in Directory.EnumerateFiles(dir).Where(f => Path.GetFileName(f) != "config.json"))
         {
@@ -279,6 +273,31 @@ public sealed class Exl3TableTests : IDisposable
             {
                 resource.Dispose();
             }
+        }
+    }
+
+    /// <summary>The Inkling 2 Mini cut; skips when it is absent.</summary>
+    private static string InklingCut()
+    {
+        string dir = Path.Combine(s_root, "Inkling-2-Mini-exl3-2.10bpw-cut");
+        if (!File.Exists(Path.Combine(dir, "model.safetensors")))
+        {
+            Assert.Skip("checkpoint not present");
+        }
+
+        return dir;
+    }
+
+    /// <summary>
+    /// Skips on the older cut of the same name (#763, artifact <c>models/exl3-table-cuts-issue-763.tar.gz</c>), which dropped the bundled drafter
+    /// (#1136): the drafter tests need the #822 cut (artifact <c>models/exl3-inkling2-sc-drafter-cut-issue-1136.tar.gz</c>, with the reference tables).
+    /// </summary>
+    private static void SkipWithoutBundledDrafter(string dir)
+    {
+        using var cut = SafetensorsFile.Open(Path.Combine(dir, "model.safetensors"));
+        if (!cut.Tensors.ContainsKey("fuse_weight"))
+        {
+            Assert.Skip("the Inkling 2 cut predates #822 and has no bundled drafter: fetch models/exl3-inkling2-sc-drafter-cut-issue-1136.tar.gz");
         }
     }
 

@@ -1221,7 +1221,9 @@ one up to `AudioApiOptions.ConversationQueueTimeout` (default 30 s), then gets 4
 `"audio": {"voice": ..., "format": "wav" | "pcm16"}` (both optional; `wav` is the default, streams need `pcm16`; `n` must be 1). The answer is spoken by a
 speech synthesis model: `audio.model` (extension) names a synthesizer registered with `AddSharplightSpeechSynthesizer` or (with `ServeHostModels`) a host
 model; without it the request context's `SharplightRequestContext.ChatSpeechModel` (a per-request default set by the resolver, e.g. per endpoint; #1060),
-else `SharplightServerOptions.ChatSpeechModel`, else the default registered synthesizer (none at all: 400, an unknown name: 404). Endpoints mapped with
+else `SharplightServerOptions.ChatSpeechModel`, else the default registered synthesizer (none at all: 400, an unknown name: 404). A name that is neither
+registered nor a host model may still be served by `SharplightRequestContext.RemoteSynthesizer` (a per-request factory of the resolver, e.g. a cluster node
+whose speech model runs on another node, #1181; also for `/v1/audio/speech`; the synthesizer is disposed after the response). Endpoints mapped with
 `SharplightEndpointOptions.Audio` off refuse audio output with 400 (`param` `modalities`). The spoken seconds are reported as
 `SharplightUsage.OutputAudioSeconds` of the `openai.chat.completions` request, next to its tokens, so they can be billed like `/v1/audio/speech`; a host-served
 synthesizer is leased without a second `IRequestAdmission` call, and the request's model (usage, response) stays the chat model. Markdown

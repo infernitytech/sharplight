@@ -17,7 +17,7 @@ public class Qwen35ParityTests(ParityFixture fx) : IClassFixture<ParityFixture>
     public void Importer_Metadata_Basics()
     {
         RequireModels(fx);
-        Assert.Equal("hf", fx.Hf!.Format);
+        Assert.Equal(ModelFormats.Safetensors, fx.Hf!.Format);
         Assert.Equal("qwen3_5", fx.Hf.Architecture);
         Assert.Equal("qwen3_5", fx.Hf.Get<string>(CanonicalKeys.Architecture));
         Assert.Equal("qwen3_5", fx.Gguf!.Architecture);
