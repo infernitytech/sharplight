@@ -21,7 +21,7 @@ public class SileroVadTests
         using var detector = AudioModels.Client<IVoiceActivityDetector>(model);
         var audio = WavFile.Read(wav);
 
-        var probabilities = await detector.ComputeProbabilitiesAsync(audio);
+        var probabilities = await detector.GetProbabilitiesAsync(audio);
         var expected = AudioModels.Floats($"silero_probs_{clip}.f32");
         Assert.Equal(expected.Length, probabilities.Length);
         float worst = probabilities.ToArray().Zip(expected, (a, b) => MathF.Abs(a - b)).Max();

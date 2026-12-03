@@ -37,7 +37,7 @@ public sealed class PlacementMappedWeightTests
     {
         Devices = [new DeviceSlot { Device = cpu, MemoryLimit = memoryLimit }],
         Compile = new CompileOptions { MaxTokens = 2, ContextLength = 2 },
-        ReservePerDevice = 0,
+        DeviceReserveBytes = 0,
     };
 
     [Fact]

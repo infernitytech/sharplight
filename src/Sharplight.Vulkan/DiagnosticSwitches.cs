@@ -84,7 +84,7 @@ internal static class DiagnosticSwitches
     };
 
     /// <summary>Prints load-phase timings.</summary>
-    public static bool LoadTiming { get; } = IsSet("SHARPLIGHT_LOAD_TIMING");
+    public static bool LoadTiming { get; } = FeatureToggles.ReadBool("SHARPLIGHT_LOAD_TIMING") == true;
 
     /// <summary>True when <see cref="VulkanDriverWorkarounds"/> apply (the default; <c>SHARPLIGHT_VK_WORKAROUNDS=0</c> turns the table off).</summary>
     public static bool DriverWorkarounds { get; } = Read("SHARPLIGHT_VK_WORKAROUNDS") != "0";

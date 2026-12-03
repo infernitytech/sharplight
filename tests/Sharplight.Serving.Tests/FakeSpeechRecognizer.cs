@@ -29,7 +29,7 @@ internal sealed class FakeSpeechRecognizer : ISpeechRecognizer
 
     public object? GetService(Type serviceType, object? serviceKey = null) => null;
 
-    public async Task<Transcription> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
+    public async Task<SpeechRecognitionResult> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
     {
         var segments = new List<TranscriptionSegment>();
         await foreach (var segment in TranscribeStreamingAsync(audio, options, cancellationToken))
@@ -37,7 +37,7 @@ internal sealed class FakeSpeechRecognizer : ISpeechRecognizer
             segments.Add(segment);
         }
 
-        return new Transcription(string.Concat(segments.Select(s => s.Text)).Trim(), options?.Language ?? "en", segments, audio.Duration);
+        return new SpeechRecognitionResult(string.Concat(segments.Select(s => s.Text)).Trim(), options?.Language ?? "en", segments, audio.Duration);
     }
 
     public async IAsyncEnumerable<TranscriptionSegment> TranscribeStreamingAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null,
@@ -59,7 +59,6 @@ internal sealed class FakeSpeechRecognizer : ISpeechRecognizer
             Start = TimeSpan.Zero,
             End = half,
             Text = " Hello",
-            Tokens = [1, 2],
             Words = options?.Timestamps == TimestampGranularity.Word ? [new WordTiming(" Hello", TimeSpan.FromSeconds(0.1), TimeSpan.FromSeconds(0.4))] : [],
         };
         yield return new TranscriptionSegment
@@ -67,7 +66,6 @@ internal sealed class FakeSpeechRecognizer : ISpeechRecognizer
             Start = half,
             End = audio.Duration,
             Text = $" {(options?.Translate == true ? "translated" : "world")}.",
-            Tokens = [3],
             AverageLogProbability = -0.25,
         };
     }

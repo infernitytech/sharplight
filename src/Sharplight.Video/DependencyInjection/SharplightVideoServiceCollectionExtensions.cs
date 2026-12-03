@@ -11,7 +11,7 @@ public static class SharplightVideoServiceCollectionExtensions
     {
         /// <summary>
         /// Adds the bundled FFmpeg encoders (<see cref="FfmpegVideoEncoder"/>: MP4, WebM, MOV, Matroska, GIF, APNG) and decoder
-        /// (<see cref="FfmpegVideoDecoder"/>) next to the managed APNG and GIF encoders of <c>AddVideoEncoders()</c>, which this method also
+        /// (<see cref="FfmpegVideoDecoder"/>) next to the managed APNG and GIF encoders of <c>AddVideoCodecCatalogs()</c>, which this method also
         /// adds. The FFmpeg encoders take precedence; where the bundled libraries are missing they are unavailable and the catalog falls back
         /// to the managed encoders. Resolve <see cref="VideoEncoderCatalog"/> / <see cref="VideoDecoderCatalog"/> to pick by format or file.
         /// Idempotent.
@@ -27,7 +27,7 @@ public static class SharplightVideoServiceCollectionExtensions
                 services.Configure(configure);
             }
 
-            services.AddVideoEncoders();
+            services.AddVideoCodecCatalogs();
             if (services.Any(d => d.ImplementationType == typeof(FfmpegVideoDecoder)))
             {
                 return services;

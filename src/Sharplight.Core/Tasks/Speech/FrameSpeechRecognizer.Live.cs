@@ -26,7 +26,7 @@ internal sealed partial class FrameSpeechRecognizer
     {
         ArgumentNullException.ThrowIfNull(audio);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        options ??= SpeechRecognitionOptions.Default;
+        options ??= new SpeechRecognitionOptions();
         if (!StreamsNatively)
         {
             return LiveTranscription.ReDecodeAsync(this, audio, options, cancellationToken);
@@ -43,7 +43,7 @@ internal sealed partial class FrameSpeechRecognizer
     private async IAsyncEnumerable<SpeechRecognitionUpdate> LiveCoreAsync(IAsyncEnumerable<AudioBuffer> audio, SpeechRecognitionOptions options,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var settings = options.Live ?? LiveTranscriptionOptions.Default;
+        var settings = options.Live ?? new LiveTranscriptionOptions();
         long interval = Math.Max(1, (long)(settings.UpdateInterval.TotalSeconds * SampleRate));
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -133,7 +133,7 @@ internal sealed partial class FrameSpeechRecognizer
             _encoder = encoder;
             _prompt = prompt;
             _options = options;
-            _partials = (options.Live ?? LiveTranscriptionOptions.Default).PartialResults;
+            _partials = (options.Live ?? new LiveTranscriptionOptions()).PartialResults;
             encoder.Reset();
             owner._transducer!.Reset(owner._settings.Blank);
         }

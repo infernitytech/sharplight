@@ -89,7 +89,7 @@ internal sealed class LiveTranscriptionState
     /// <param name="hypothesis">The transcription of the pending audio as it was when the pass started (<paramref name="pendingSamples"/> samples).</param>
     /// <param name="pendingSamples">How many pending samples the pass transcribed.</param>
     /// <param name="last">Whether the stream has ended: everything is confirmed.</param>
-    public List<SpeechRecognitionUpdate> Accept(Transcription hypothesis, int pendingSamples, bool last)
+    public List<SpeechRecognitionUpdate> Accept(SpeechRecognitionResult hypothesis, int pendingSamples, bool last)
     {
         ArgumentNullException.ThrowIfNull(hypothesis);
         Language ??= hypothesis.Language;
@@ -390,7 +390,7 @@ internal sealed class LiveTranscriptionState
     }
 
     // The words of a transcription with stream-absolute times; segments without word times spread their time over their words by length.
-    private List<WordTiming> Words(Transcription hypothesis, out List<(int Words, TimeSpan End)> segmentEnds, out bool timed)
+    private List<WordTiming> Words(SpeechRecognitionResult hypothesis, out List<(int Words, TimeSpan End)> segmentEnds, out bool timed)
     {
         var offset = Time(_pendingStart);
         var words = new List<WordTiming>();

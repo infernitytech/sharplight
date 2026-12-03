@@ -40,9 +40,9 @@ coordinators weight their split by it), and the runtime options of the other com
 `--cpu-offload`, `--experts-on-disk`, `--expert-cache`, `--expert-read-depth`, `--expert-predict`, `--expert-prefill`, `--disable-features`).
 
 Routed experts on disk are a worker-side setting: each worker places the segments it receives itself (`CompiledModel.Compile`), so its
-own options decide whether experts stay on disk, the cache size, the reads in flight (`SegmentWorkerOptions.ExpertReadDepth`,
-`--expert-read-depth`), the next-layer prediction (`ExpertPredictionLayers`, `--expert-predict`; #499) and whether a CUDA GPU streaming
-from the cache runs the prefill passes of the disk layers (`ExpertPrefillOnDevices`, `--expert-prefill gpu|cpu`, default gpu; #501). The prediction rewrites the
+own options decide whether experts stay on disk, the cache size, the reads in flight (`SegmentWorkerOptions.Experts.ReadDepth`,
+`--expert-read-depth`), the next-layer prediction (`Experts.PredictionLayers`, `--expert-predict`; #499) and whether a CUDA GPU streaming
+from the cache runs the prefill passes of the disk layers (`Experts.PrefillOnDevices`, `--expert-prefill gpu|cpu`, default gpu; #501). The prediction rewrites the
 graph after placement, so on a worker it runs within each segment it compiles, between that segment's disk layers: the first disk layer of a
 segment is not predicted (its predecessor runs on another stage), and a segment with a single disk layer predicts nothing. The
 coordinator's own load options only apply to the layers it runs itself.
@@ -233,8 +233,7 @@ using var worker = new SegmentWorker(definition, new SegmentWorkerOptions
     Listen = "0.0.0.0:7070",
     Devices = [new DeviceSlot { Device = gpu }],
     Fallback = new DeviceSlot { Device = cpu },         // optional CPU offload
-    ExpertsOnDisk = true,                               // optional, with a CPU fallback
-    ExpertReadDepth = null, ExpertPredictionLayers = 1, // optional: reads in flight, layers predicted ahead
+    Experts = { OnDisk = true, ReadDepth = null, PredictionLayers = 1 }, // optional, with a CPU fallback: reads in flight, layers predicted ahead
 });
 worker.Start();
 await worker.Completion;

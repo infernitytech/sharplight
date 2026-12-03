@@ -7,7 +7,7 @@ using Sharplight.Tokenizers;
 namespace Sharplight.Audio;
 
 /// <summary>The built-in <see cref="IMusicGenerator"/> over the <see cref="MusicGenerationGraphs"/> contract: codebook streams with a delay pattern, classifier-free guidance, codec decoding.</summary>
-internal sealed class MusicGeneratorClient : IMusicGenerator
+internal sealed class MusicGeneratorClient : IMusicGenerator, IMusicCodeGenerator
 {
     private const int StreamChunkFrames = 50;
     private const int StreamContextFrames = 25;
@@ -125,7 +125,7 @@ internal sealed class MusicGeneratorClient : IMusicGenerator
     {
         ArgumentNullException.ThrowIfNull(request);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        options ??= MusicGenerationOptions.Default;
+        options ??= new MusicGenerationOptions();
         long seed = AudioGenerationStreams.ResolveSeed(options.Seed);
         return BackgroundCompute.RunAsync(_gate, () =>
         {
@@ -166,7 +166,7 @@ internal sealed class MusicGeneratorClient : IMusicGenerator
     {
         ArgumentNullException.ThrowIfNull(request);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        options ??= MusicGenerationOptions.Default;
+        options ??= new MusicGenerationOptions();
         long seed = AudioGenerationStreams.ResolveSeed(options.Seed);
         return AudioGenerationStreams.Stream(_gate, (emit, token) =>
         {
@@ -399,7 +399,7 @@ internal sealed class MusicGeneratorClient : IMusicGenerator
             float[] chroma;
             if (_request.Melody is { } melody)
             {
-                var mono = melody.ToModelInput(_client._melodyChroma!.Settings.SampleRate);
+                var mono = melody.ConvertTo(_client._melodyChroma!.Settings.SampleRate, 1);
                 chroma = _client._melodyChroma.OneHot(mono.Samples.Span);
             }
             else

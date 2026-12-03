@@ -6,6 +6,10 @@ namespace Sharplight.Speech;
 /// Turns an answer written in Markdown into the text a speech model should read: no code blocks, link addresses, markup characters or tables. Used to speak
 /// chat answers (<c>modalities: ["text", "audio"]</c> on <c>/v1/chat/completions</c>, Studio's read-aloud).
 /// </summary>
+/// <remarks>
+/// Public (#1084) because every application that speaks an LLM's answer with an <see cref="ISpeechSynthesizer"/> needs it (the ASP.NET Core server package
+/// does), not only Studio; <see cref="SpeakableSentences"/> is its streaming form.
+/// </remarks>
 public static partial class SpeakableText
 {
     /// <summary>The words to speak for <paramref name="markdown"/>; empty when nothing speakable is left.</summary>

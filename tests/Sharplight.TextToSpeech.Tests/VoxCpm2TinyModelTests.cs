@@ -31,12 +31,12 @@ public class VoxCpm2TinyModelTests
 
     private static SpeechSynthesisOptions Options(JsonElement c)
     {
-        var options = new SpeechSynthesisOptions { NormalizeText = false };
+        var options = new SpeechSynthesisOptions { TextNormalizer = Sharplight.Speech.Normalization.TextNormalizers.None };
         int seconds = c.GetProperty("reference_seconds").GetInt32();
         if (seconds > 0)
         {
             var recording = WavFile.Read(Recording);
-            options = options with { ReferenceAudio = new AudioBuffer(recording.Samples[..(seconds * recording.SampleRate)].ToArray(), recording.SampleRate) };
+            options = options with { Voice = SpeechVoice.FromRecording(new AudioBuffer(recording.Samples[..(seconds * recording.SampleRate)].ToArray(), recording.SampleRate)) };
         }
 
         return options;
@@ -80,7 +80,7 @@ public class VoxCpm2TinyModelTests
         using var synthesizer = (VoxCpm2Synthesizer)TtsModels.Synthesizer(model);
         var options = Options(c);
         string text = c.GetProperty("text").GetString()!;
-        float[]? reference = options.ReferenceAudio is { } recording ? synthesizer.EncodeAudio(recording.Samples.ToArray(), padStart: false) : null;
+        float[]? reference = options.Voice?.Recording is { } recording ? synthesizer.EncodeAudio(recording.Samples.ToArray(), padStart: false) : null;
         var prompt = synthesizer.BuildPrompt(VoxCpm2Synthesizer.TargetText(text, options), reference, null);
         Assert.Equal(c.GetProperty("tokens").EnumerateArray().Select(t => t.GetInt32()), prompt.Tokens);
 
@@ -106,7 +106,7 @@ public class VoxCpm2TinyModelTests
         RequireModel();
         using var model = TtsModels.Load(TtsModels.Open(false), ModelDirectory);
         using var synthesizer = (VoxCpm2Synthesizer)TtsModels.Synthesizer(model);
-        var options = new SpeechSynthesisOptions { NormalizeText = false, Sampling = new Llm.SamplingOptions { Seed = 11 } };
+        var options = new SpeechSynthesisOptions { TextNormalizer = Sharplight.Speech.Normalization.TextNormalizers.None, Sampling = new Llm.SamplingOptions { Seed = 11 } };
         var whole = await synthesizer.SynthesizeAsync("Hello, tiny world.", options, TestContext.Current.CancellationToken);
         var chunks = new List<float>();
         int buffers = 0;

@@ -1,5 +1,6 @@
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Runtime.Experts;
 using Sharplight.Tensors;
 
 namespace Sharplight.Samples;
@@ -9,10 +10,9 @@ namespace Sharplight.Samples;
 /// <param name="DeviceIndex">Index of the device within the selected provider, or null for the preferred one (discrete GPUs first).</param>
 /// <param name="ContextLength">Context length in tokens (per sequence).</param>
 /// <param name="BatchTokens">Maximum rows per forward pass.</param>
-/// <param name="KvCacheType">Element type of the attention KV caches (f16, f32, q8_0, q4_0).</param>
+/// <param name="KvCacheType">Element type of the attention KV caches (f16, f32, q8_0, f8e4m3_b32, q4_0), or null for the model's default.</param>
 /// <param name="DisabledFeatures">Device features that must not be used (see <c>DeviceFeatures</c>).</param>
 /// <param name="CpuOffload">Let layers that do not fit on the device and unsupported ops run on the CPU.</param>
-/// <param name="ReducedPrecision">Opt-in: allow faster kernels with reduced (f16) precision where the default keeps near-f32 accuracy.</param>
 /// <param name="ProviderName">The GPU provider to use (e.g. <c>metal</c>, <c>vulkan</c>), or <see langword="null"/> for the first available one.</param>
 /// <param name="ExpertsOnDisk">With <paramref name="CpuOffload"/>: leave routed experts that do not fit host memory on disk.</param>
 /// <param name="ExpertCacheBytes">With <paramref name="ExpertsOnDisk"/>: bytes of the expert cache, or null to size it from the free host memory.</param>
@@ -29,15 +29,21 @@ namespace Sharplight.Samples;
 /// <param name="SegmentTiming">Time every segment's runs (<c>TaskLoadOptions.SegmentTiming</c>; printed by <c>--bench</c>).</param>
 /// <param name="PackageGraphs">What loading an <c>.slm</c> package does with its stored graphs (<c>AdapterOptions.PackageGraphs</c>), or null for
 /// the default (<c>auto</c>).</param>
+/// <param name="ExpertReader">With <paramref name="ExpertsOnDisk"/>: how experts are read (<c>ExpertOptions.Reader</c>), or null for the default.</param>
+/// <param name="ExpertCachePolicy">With <paramref name="ExpertsOnDisk"/>: which experts the cache keeps (<c>ExpertOptions.CachePolicy</c>), or null for the default.</param>
+/// <param name="ExpertHostReserveBytes">With <paramref name="ExpertsOnDisk"/>: host memory kept free from the cache (<c>ExpertOptions.HostReserveBytes</c>), or null for the default.</param>
+/// <param name="SplitExperts">Place experts apart from their layer (<c>ExpertOptions.SplitFromLayers</c>), or null for the default (true).</param>
+/// <param name="LoadTiming">Write timing lines of the load phases to the log (<c>TaskLoadOptions.LoadTiming</c>).</param>
+/// <param name="WeightWarmup"><c>TaskLoadOptions.WeightWarmup</c>, or null for the default (true).</param>
+/// <param name="FragmentationCheck"><c>TaskLoadOptions.FragmentationCheck</c>, or null for the default (true).</param>
 public sealed record RuntimeSettings(
     bool UseCpu,
     int? DeviceIndex,
     int ContextLength,
     int BatchTokens,
-    DataType KvCacheType,
+    DataType? KvCacheType,
     IReadOnlyList<string> DisabledFeatures,
     bool CpuOffload,
-    bool ReducedPrecision = false,
     string? ProviderName = null,
     bool ExpertsOnDisk = false,
     long? ExpertCacheBytes = null,
@@ -49,4 +55,11 @@ public sealed record RuntimeSettings(
     int? ExpertReadDepth = null,
     int? ExpertPredictionLayers = null,
     bool SegmentTiming = false,
-    PackageGraphs? PackageGraphs = null);
+    PackageGraphs? PackageGraphs = null,
+    ExpertReaderKind? ExpertReader = null,
+    ExpertCachePolicy? ExpertCachePolicy = null,
+    long? ExpertHostReserveBytes = null,
+    bool? SplitExperts = null,
+    bool LoadTiming = false,
+    bool? WeightWarmup = null,
+    bool? FragmentationCheck = null);

@@ -27,7 +27,7 @@ internal sealed class SmallLlm : IAsyncDisposable
         var watch = Stopwatch.StartNew();
         services = new ServiceCollection()
             .AddCpuProvider()
-            .AddBuiltinArchitectures()
+            .AddSharplightArchitectures()
             .AddGgufImporter()
             .AddSharplightTasks()
             .AddTextGenerator((o, _) =>

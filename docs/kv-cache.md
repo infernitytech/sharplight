@@ -97,6 +97,16 @@ rows per head are not whole 32-value blocks stays F16, and `TaskModel.Load` logs
 MLA latent cache (one row holds keys and values) is quantised as a whole. `EstimateFootprint` and placement size states from
 their types, so the smaller cache shows up in the slot / layer budget.
 
+Checkpoints that declare an FP8 KV cache (#1023, benchmarks.md §334): NVIDIA ModelOpt exports (`hf_quant_config.json` /
+`quantization_config` `kv_cache_quant_algo: "FP8"`, e.g. nvidia/Qwen3-8B-FP4) and compressed-tensors checkpoints with a `kv_cache_scheme`
+of `num_bits` 8 / `type` float. The Hugging Face importer records the declaration as `general.kv_cache_quantization` (`fp8`; other
+declarations, e.g. ModelOpt `NVFP4` or an int8 scheme, keep their own token and are only logged), and `ArchitectureCatalog` builds such
+a checkpoint's caches as `f8e4m3_b32` when the load sets no KV cache type (`LlmLoadOptions.KvCacheType` null, hosting `kvCacheType`
+unset, no `--kv-type`), as vLLM serves them with its FP8 cache (`--kv-cache-dtype auto`). An explicit type, f16 included, wins. The
+checkpoints' static per-tensor `k_scale` / `v_scale` (and vLLM's `q_scale`) are not read: the `f8e4m3_b32` blocks carry their own
+dynamic scale per 32 values, so no calibration is needed. A package converted from such a checkpoint stores FP8 caches (its build
+record says so), and keeps them under `PackageGraphs.Auto` unless another type is requested.
+
 Kernels:
 
 - `CacheWrite`: Vulkan `cache_write_q` (`data.slang`), one thread per 32-value block, 16-bit stores (blocks are 2-byte

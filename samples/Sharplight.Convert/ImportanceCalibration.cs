@@ -50,8 +50,7 @@ internal static class ImportanceCalibration
             Devices = [new DeviceSlot { Device = device }],
             ContextLength = chunk,
             MaxBatchTokens = chunk,
-            CancellationToken = cancellationToken,
-        }));
+        }, cancellationToken));
         var tokenizer = model.Tokenizer;
         var tokens = tokenizer.Encode(File.ReadAllText(textFile), addSpecial: true, parseSpecial: false);
         int available = tokens.Length / chunk;

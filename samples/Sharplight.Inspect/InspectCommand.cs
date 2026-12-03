@@ -40,7 +40,7 @@ internal sealed class InspectCommand
             throw new SampleException($"Model '{modelPath}' does not exist.");
         }
 
-        using var services = new ServiceCollection().AddSharplightModelFormats().BuildServiceProvider();
+        using var services = new ServiceCollection().AddSharplightImporters().AddSharplightArchitectures().AddVideoEnhancementArchitectures().BuildServiceProvider();
         var definition = BuildDefinition(services.GetRequiredService<ModelLoader>(), modelPath);
         if (!definition.Graphs.ContainsKey(graphName))
         {

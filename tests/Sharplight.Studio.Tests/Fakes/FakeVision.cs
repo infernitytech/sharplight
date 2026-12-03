@@ -55,7 +55,7 @@ internal sealed class FakeVision : IImageClassifier, IImageEmbedder, IObjectDete
         Options.Add(options);
         Candidates.Add(candidates);
         // The last candidate wins, the first is second.
-        var scores = candidates.Select((label, i) => new ImageLabelScore(i, label, i == candidates.Count - 1 ? 0.8f : 0.2f / Math.Max(1, candidates.Count - 1), 0f))
+        var scores = candidates.Select((label, i) => new LabelScore(i, label, i == candidates.Count - 1 ? 0.8f : 0.2f / Math.Max(1, candidates.Count - 1), 0f))
             .OrderByDescending(score => score.Score).ToList();
         return Task.FromResult(new ImageClassification(scores));
     }

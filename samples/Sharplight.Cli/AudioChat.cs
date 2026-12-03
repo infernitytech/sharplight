@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Audio;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
@@ -16,6 +17,9 @@ internal static class AudioChat
 {
     private const int SamplingSeed = 42;
 
+    // The built-in WAV decoder (services.AddWavAudioCodecs()); the CLI reads its recordings before any model container exists.
+    private static readonly IAudioFileDecoder s_decoder = new ServiceCollection().AddWavAudioCodecs().BuildServiceProvider().GetRequiredService<IAudioFileDecoder>();
+
     /// <summary>Reads the recordings, so that a bad file fails before the model load.</summary>
     /// <exception cref="SampleException">A file does not exist or is not a readable WAV file.</exception>
     public static List<AudioBuffer> LoadRecordings(IEnumerable<string> paths)
@@ -30,7 +34,7 @@ internal static class AudioChat
 
             try
             {
-                recordings.Add(WavFile.Read(path));
+                recordings.Add(s_decoder.Decode(path));
             }
             catch (Exception error) when (error is InvalidDataException or NotSupportedException or EndOfStreamException)
             {

@@ -90,7 +90,7 @@ FP8 Hugging Face checkpoints (the vLLM formats; `HfFp8Weights` in Sharplight.Imp
 - ModelOpt (`hf_quant_config.json`, e.g. Nemotron-3-Nano-30B-A3B-FP8) and compressed-tensors: `X.weight_scale` per tensor, per channel or per block (also a multiplier). `X.input_scale` is ignored (activations are not statically quantized), as are KV-cache scales (`k_scale` / `v_scale`) and `kv_cache_quant_algo`: caches use the `--kv-type` setting.
 - Target: `f8e4m3_b128` when K and the scale's K granularity are multiples of 128, else `f8e4m3_b32` (the scale repeated in every block it covers, e.g. Nemotron's expert down projections with K = 1856), else BF16. Modules a checkpoint does not quantize are BF16 in the file and pass through. Scale-less `F8_E4M3` / `F8_E5M2` tensors load as `f8e4m3` / `f8e5m2`.
 - Kernels: the f32 matvecs decode through half bits (load8_fp8), the f16 tensor-core GEMMs (gemm_cm2, the MoE grouped GEMM) through packed halves (load16h_fp8 / load8h_fp8). Batches of 2-16 rows run on the skinny f16 tensor-core GEMM (`matmul_skinny.slang`, weights read once for all rows, for matrices with at least 1024 output rows; `SHARPLIGHT_SKINNY_GEMM=0` returns them to the multi-row f32 matvec), batches of 17+ rows (`SHARPLIGHT_FP8_GEMM_MIN_ROWS`) of the block-scaled `f8e4m3_b128` / `f8e4m3_b32` matmuls (K % 128 == 0) on the fp8 tensor-core GEMM (`gemm_fp8.slang`, device feature `matrix_fp8`: activations quantized to E4M3 with one f32 scale per 128 values, 16x16x32 f8E4m3 cooperative matrices with f32 accumulation, one scaling per weight block); `SHARPLIGHT_FP8_GEMM=0` or `--disable-features matrix_fp8` return them to the f16 GEMM. This covers every scaled HF FP8 weight (per-tensor and per-channel scales become block scales on import); unscaled `f8e4m3` / `f8e5m2` tensors and the MoE expert GEMMs stay on the f16 GEMMs. Tested: tests/Sharplight.Cpu.Tests/Fp8DequantTests.cs, Vulkan QuantFormatTests, tests/Sharplight.Import.HuggingFace.Tests/Fp8ImportTests.cs, and Families Fp8CheckpointTests (Qwen3.8-27B-FP8 vs Q8_0, Nemotron-3-Nano-30B-A3B-FP8 vs Q4_K_M; `SHARPLIGHT_TEST_LARGE=1`).
-- Numerics default (2026-11-23): on CUDA devices with `block_scaled_fp8` (compute capability 12.x), `f8e4m3_b128` matrices that the hand-written FP8 GEMM reads are requantized at load to power-of-two scales per row and 128-value block and their activations get power-of-two scales (the block-scaled MMA, vLLM's default DeepGEMM form): perplexity +0.77 % on Qwen3-8B-FP8 and +0.26 % on Qwen3.8-27B-FP8 against the checkpoints' f32 scales (vLLM's own E8M0 path +0.95 %). Opt out per load with `TaskLoadOptions.BlockScaledFp8 = false` (CLI `--fp8-block-scaled off`, hosting `"blockScaledFp8": false`), for the process with `SHARPLIGHT_FP8_BLOCK_SCALED=0`. Vulkan, Metal, the CPU and CUDA devices without the feature keep the f32 scales (docs/cuda.md, "Block-scaled FP8 by default").
+- Numerics default (2026-11-23): on CUDA devices with `block_scaled_fp8` (compute capability 12.x), `f8e4m3_b128` matrices that the hand-written FP8 GEMM reads are requantized at load to power-of-two scales per row and 128-value block and their activations get power-of-two scales (the block-scaled MMA, vLLM's default DeepGEMM form): perplexity +0.77 % on Qwen3-8B-FP8 and +0.26 % on Qwen3.8-27B-FP8 against the checkpoints' f32 scales (vLLM's own E8M0 path +0.95 %). Opt out per load with `DisabledFeatures` `block_scaled_fp8` (CLI `--fp8-block-scaled off`, hosting `"disabledFeatures": ["block_scaled_fp8"]`), for the process with `SHARPLIGHT_FP8_BLOCK_SCALED=0`. Vulkan, Metal, the CPU and CUDA devices without the feature keep the f32 scales (docs/cuda.md, "Block-scaled FP8 by default").
 
 ### 2.5 Models that are actually tested
 
@@ -2064,7 +2064,7 @@ Qwen3-TTS Base and VoiceDesign (since 2026-11-26): the importer maps all three m
 `generate_voice_clone` defaults to `non_streaming_mode=False`). A Base model also gets the ECAPA-TDNN speaker encoder (`EcapaTdnnGraph`: SE-Res2Net blocks, multi-layer
 aggregation, attentive statistics pooling, reflect-padded "same" convolutions; weights under `speaker_encoder.` in f32) over a log-mel front end (`LogMelSpectrogram`: 1024-point
 FFT, hop 256, 128 Slaney mels to 12 kHz, reflect edge padding 384, magnitude with 1e-9 guard, ln with a 1e-5 floor; the filter bank is an import attachment), and the codec's
-Mimi encoder graph for the reference's codes. `Qwen3TtsSynthesizer` implements `IVoiceCloner`: `SpeechSynthesisOptions.ReferenceAudio` with `ReferenceText` builds the in-context
+Mimi encoder graph for the reference's codes. `Qwen3TtsSynthesizer` implements `IVoiceCloner`: `SpeechVoice.FromRecording(audio, text)` builds the in-context
 prompt (`generate_icl_prompt`: the reference's and the request's text over the reference's frames, the speaker embedding in place of a speaker's codec row), without a transcript the
 speaker embedding alone (`x_vector_only_mode`); a saved voice keeps the embedding and the frames. The reference's frames are decoded with the generated ones and their share of the
 audio is cut, as the wrapper does. VoiceDesign takes the voice description from `SpeechSynthesisOptions.Instructions` (`<|im_start|>user\n…<|im_end|>\n` rows before the
@@ -2125,8 +2125,8 @@ request with temperature 0 is deterministic (the default adds seeded position no
 longer than 30 s of speech is cut at punctuation and spoken in chunks of about 15 s (the first chunk's voice is the reference of the others when there is no recording) and
 cross-faded. The audio is trimmed of long silences, matched to the reference's loudness and faded in and out like the package does (a port of its pydub-based silence removal).
 `SpeechSynthesisOptions.Language` takes a language name or id (646 names), `Instructions` a voice design such as `female, british accent` (gender, age, pitch, whisper, an English
-accent or a Chinese dialect; validated like the package). The cloning transcript is required (`ReferenceText`); there is no automatic transcription, no text normalization of the
-package's optional kind beyond `NormalizeText`, and no built-in speakers; a voice can be saved (`IVoiceCloner`: the reference codes, transcript and loudness). The checkpoint is f32 (3.3 GB with the tokenizer).
+accent or a Chinese dialect; validated like the package). The cloning transcript is required (the recording's text); there is no automatic transcription, no text normalization of the
+package's optional kind beyond `TextNormalizers.Default`, and no built-in speakers; a voice can be saved (`IVoiceCloner`: the reference codes, transcript and loudness). The checkpoint is f32 (3.3 GB with the tokenizer).
 
 Orpheus loading: the language model is the primary source (a Hugging Face Llama checkpoint, here the `unsloth/orpheus-3b-0.1-ft` mirror of the gated canopylabs release) and
 the SNAC folder its `vocoder` auxiliary (`TaskLoadOptions.Auxiliary = [("vocoder", snacFolder)]`, `--vocoder` of `samples/Sharplight.Speak`). `OrpheusAdapter` is a
@@ -2154,7 +2154,7 @@ decoder as a second decoder under `depth.` and the Mimi decode graph; `CsmSynthe
 the backbone (temperature 0.9, top-k 50 from the generation config; 0 is greedy), runs the depth decoder over [projected backbone hidden state, code 0, ...] for codebooks 1-31
 (positions 0-31; the heads are applied on the host), feeds the sum of the 32 codebook embeddings back, and stops on a frame whose first 31 codes are zero; audio is decoded in chunks
 of 250 frames with 25 frames of context, streaming every 25 frames. Not done: audio context (earlier turns with their recordings, which need the Mimi encoder to feed frame
-sums into the prompt) and so voice prompting; `ReferenceAudio` is ignored. The catalog entry is documentation only: the repository is gated and its `model.safetensors` was replaced after the
+sums into the prompt) and so voice prompting; a recording voice is ignored. The catalog entry is documentation only: the repository is gated and its `model.safetensors` was replaced after the
 verification (the verified file is no longer at a retrievable revision).
 
 
@@ -2177,7 +2177,7 @@ plus the generated ones, runs ten Euler steps of the guided flow (cosine time sc
 the prompt with a 20 ms fade-in. Not done: the
 multilingual and Turbo checkpoints, the watermark (the reference adds Perth's implicit watermark; Sharplight does not).
 
-Chatterbox voice cloning: with `ve.safetensors` in the folder, `SpeechSynthesisOptions.ReferenceAudio` (`--reference` of
+Chatterbox voice cloning: with `ve.safetensors` in the folder, `SpeechVoice.FromRecording` (`--reference` of
 `samples/Sharplight.Speak`) speaks with the voice of a recording, following `prepare_conditionals`. The recording goes to 24 kHz and then
 16 kHz, and four encoders, all graphs of generic ops, derive the voice from it:
 - `voice_encoder` (three LSTM layers and the projection): the speaker embedding of the 16 kHz signal (librosa's 20 dB trim, 40 mel energies via the
@@ -2199,8 +2199,8 @@ reference front end as a log-mel component: magnitude STFT, torchaudio's HTK mel
 [("vocoder", vocosFolder)]`, `--vocoder` of `samples/Sharplight.Speak`). `F5Adapter` (composite, canonical `f5tts`) builds `f5_transformer` (the
 text embedding with ConvNeXt V2 blocks and filler masking, the input projection with the grouped convolutional position embedding, the time MLP, 22
 DiT blocks with adaptive LayerNorm modulation and interleaved-pair rotary attention, the final adaptive norm) and `vocos` (ConvNeXt backbone and the
-ISTFT head up to the inverse-DFT frames). `F5Synthesizer` follows `infer_process`: the reference recording (`SpeechSynthesisOptions.ReferenceAudio`
-and `ReferenceText`, new) RMS-raised to 0.1 when quieter, the characters of reference text plus text (the reference's segmenter's space insertion
+ISTFT head up to the inverse-DFT frames). `F5Synthesizer` follows `infer_process`: the reference recording (`SpeechVoice.FromRecording(audio, text)`,
+new) RMS-raised to 0.1 when quieter, the characters of reference text plus text (the reference's segmenter's space insertion
 between punctuation and words reproduced for text without Chinese characters), the duration from the reference's frames and the UTF-8 byte ratio,
 32 Euler steps over sway-sampled times (coefficient −1) with guidance 2 (a second evaluation without reference audio and text, keeping the filler
 mask), Vocos over the frames after the reference. Not done: Chinese text (pinyin conversion), automatic transcription of the reference, chunking of
@@ -2224,7 +2224,7 @@ passes only the seed unless `--greedy` (with its former fixed settings XTTS ran 
 4.5 to 6.2 s for the same sentence over six seeds). Not done: the cleaners of the 16 other languages (they are lowercased only; Chinese, Japanese and Korean need their
 romanizers), decimal numbers, ordinals and currency amounts as num2words spells them, the speed option.
 
-XTTS v2 voice cloning: `SpeechSynthesisOptions.ReferenceAudio` (`--reference`) speaks with the voice of a recording, following
+XTTS v2 voice cloning: `SpeechVoice.FromRecording` (`--reference`) speaks with the voice of a recording, following
 `get_conditioning_latents` with the model's settings (at most 30 s at 22.05 kHz):
 - `xtts_conditioning`: the style encoder (the log-mel divided by `mel_stats.pth`, the conditioning encoder's group-normalized attention blocks,
   the Perceiver resampler's 32 latents with GEGLU feed forwards and the RMS norm), averaged over 4 s chunks;
@@ -2255,8 +2255,8 @@ tokens) in the release's order. `CosyVoiceAdapter` (canonical `cosyvoice3`) buil
 DiT: the F5-TTS blocks of `F5TransformerGraph` with a causal convolutional position embedding; CosyVoice applies the rotary embedding before the
 head split, which rotates only the first head's channels, `ropeHeads: 1`), `cosyvoice_hift_f0` (the causal F0 predictor) and `cosyvoice_hift` (the
 causal generator: left-padded convolutions, nearest upsampling plus convolution, strided causal downsampling of the source, the look-ahead input
-convolution). `CosyVoiceSynthesizer` follows `inference_zero_shot` (`ReferenceAudio` and `ReferenceText`: the system prompt, the reference text
-and `<|endofprompt|>` before the text, the recording's speech tokens after the task row), `inference_cross_lingual` (`ReferenceAudio` only) and
+convolution). `CosyVoiceSynthesizer` follows `inference_zero_shot` (a recording with its text: the system prompt, the reference text
+and `<|endofprompt|>` before the text, the recording's speech tokens after the task row), `inference_cross_lingual` (a recording only) and
 `inference_instruct2` (the new `SpeechSynthesisOptions.Instructions`, e.g. "Please speak as fast as possible."); the voice is the recording's
 speech tokens, its 24 kHz Matcha log-mel (fmax at Nyquist) and its CAM++ x-vector (`S3SpeechEncoders`, now shared with Chatterbox's cloning).
 Tokens are drawn by repetition-aware sampling (`CosyVoiceRasSampler`: top-p 0.8 within the top 25, a token seen in the last 10 is redrawn from the
@@ -2310,7 +2310,7 @@ of speech (jfk.wav, normalized to -25 dBFS): acoustic latents 3.0e-6, semantic l
   embedding rows, the latent scale and bias, the DPM-Solver (`VibeVoiceDpmSolver`: a port of diffusers' `DPMSolverMultistepScheduler`, cosine schedule, `v_prediction`, order 2,
   midpoint, first order at the end, timesteps and sigmas identical to diffusers for 10 and 20 steps) and the classifier-free guidance (scale 1.3 by default,
   `SpeechSynthesisOptions.GuidanceScale`; steps `DiffusionSteps`, 10 by default). The prompt is the system text, one `Speaker N:` line with the speaker's acoustic latents between the audio
-  start and end tokens per speaker with a voice (`SpeakerVoices`, `VoiceProfile`, `ReferenceAudio`: the recording is normalized to -25 dBFS, encoded, sampled with the
+  start and end tokens per speaker with a voice (`SpeakerVoices`, a recording or saved voice: the recording is normalized to -25 dBFS, encoded, sampled with the
   encoder's noise (the request's seed), scaled by the model's latent scale and bias and projected by the acoustic connector), the script (`Speaker N: text` lines; lines without
   a label continue the turn before; a script without labels is speaker 0) and `Speech output:` with the audio start token. Each step takes the best of four tokens: audio start,
   audio end, audio and end of text; an audio token runs the context-free language model (one run that has seen only the audio start token and the frames so far; an audio start
@@ -2345,8 +2345,7 @@ is nine codebooks of the 44.1 kHz Descript Audio Codec at 86 frames per second, 
   (classifier-free guidance, `SpeechSynthesisOptions.GuidanceScale`, 3.0 by default; `Sampling`'s temperature, top-k and top-p; temperature 0 is greedy). `DiaTokenSampler` is the
   reference's chain of logits processors: the guided scores `cond + scale · (cond - uncond)` (restricted to the top-k of the guided scores), the temperature (not below 1), only the first
   codebook may end the audio (its end token is forced when it is the best choice, suppressed otherwise), top-k and top-p, and the end tokens of the later codebooks forced after their
-  delays; a codebook that has ended continues with padding. A voice is an audio prompt: the DAC codes of the recording (`CreateVoiceAsync`, or `ReferenceAudio` with
-  `ReferenceText`) go into the decoder's prompt rows after the start row (delayed like generated frames), and the transcript, written with the same `[S1]`/`[S2]` tags, goes in front of the
+  delays; a codebook that has ended continues with padding. A voice is an audio prompt: the DAC codes of the recording (`CreateVoiceAsync`, or `SpeechVoice.FromRecording(audio, text)`) go into the decoder's prompt rows after the start row (delayed like generated frames), and the transcript, written with the same `[S1]`/`[S2]` tags, goes in front of the
   text. One recording gives the voices of both speakers: there is no separate voice per speaker, and the Speak page shows the tag syntax instead of the speaker list. Text that does not
   start with a speaker tag gets `[S1] `; the text is not normalized (the model was trained on raw transcripts). Streaming decodes every 86 completed frames (a frame is complete when the last
   codebook's delay has passed) with 16 frames of context before and after, since the codec's convolutions are not causal.
@@ -2374,8 +2373,8 @@ AudioVAE latents, four 25 Hz frames (one patch, 160 ms of 48 kHz audio) per step
   every convolution's left context carried between runs as cache inputs and outputs (`VibeVoiceConvCaches`), so the decoder runs one patch at a time and the encoder 32 frames (1.28 s)
   at a time with results equal to a whole-signal run. No new ops.
 - **Synthesis** (`VoxCpm2Synthesizer`: `ISpeechSynthesizer`, `IVoiceCloner`, streaming in buffers of two patches): the prompt is the reference's `_generate_with_prompt_cache` layout:
-  an isolated reference voice `[reference start, patches, reference end]` when `ReferenceAudio` (or a saved voice) is given, the text tokens (the continuation's transcript first)
-  with the audio start token, then the continuation's patches when the recording comes with its transcript (`ReferenceText`: the package's "ultimate cloning", the same recording as
+  an isolated reference voice `[reference start, patches, reference end]` when a recording voice (or a saved voice) is given, the text tokens (the continuation's transcript first)
+  with the audio start token, then the continuation's patches when the recording comes with its transcript (`SpeechVoice.RecordingText`: the package's "ultimate cloning", the same recording as
   reference and continuation). Text is tokenized with multi-character CJK pieces split into characters (the package's `mask_multichar_chinese_tokens`); `Instructions` become the
   parenthesized voice description before the text (voice design, or style control of a cloned voice). Each step: the condition graph gives the diffusion condition and the stop logits; the
   flow-matching sampler runs `DiffusionSteps` (10) Euler steps over the sway-sampled schedule with classifier-free guidance `GuidanceScale` (2.0) and the zero-star rescaling, the first
@@ -2538,15 +2537,17 @@ How it is built (2026-11-15):
   container, weights zero-copy from the memory map, the stored filter bank, and the vocabulary rebuilt into a byte-level BPE tokenizer
   whose merges are recovered from the token ranks, plus Whisper's special tokens and non-speech suppression list; the rebuilt tokenizer
   encodes exactly like the transformers tokenizer and yields the same suppress lists).
-- **Host**: `LogMelSpectrogram` (feature-extractor type `log-mel`, behind the internal `IAudioFeatureExtractor`; the default) or, with
-  `TaskLoadOptions.AudioFeatureExtraction = Graph` (toggle `SHARPLIGHT_AUDIO_FEATURES=graph|host`, #752), `GraphLogMelSpectrogram`: framing
+- **Host**: `LogMelSpectrogram` (feature-extractor type `log-mel`, behind the internal `IAudioFeatureExtractor`) or, with
+  `TaskLoadOptions.AudioFeatureExtraction = Graph` (toggle `SHARPLIGHT_AUDIO_FEATURES=graph|host|auto`, #752), `GraphLogMelSpectrogram`: framing
   (rows of one hop joined by slices, no gather table), window, the generic `Dft` op, power / magnitude, the mel filter bank MatMul and the
   logarithm as a graph on the model's devices in static passes of 2048 frames; padding and pre-emphasis before it and the parts that need
   the whole recording after it (Whisper's dynamic-range clamp against the recording's peak, the affine rescale, NeMo's per-channel
   normalization: `LogMelSpectrogram.Finish`, a second pass) stay on the host. All four speech recognizers take it; on the CPU it equals the
   host extractor to 1e-5 (Whisper, NeMo) / 4e-5 (GigaAM) with their configurations (`GraphLogMelSpectrogramTests`; real checkpoints:
-  the `GraphFeatures…` theories of the Whisper / Parakeet / GigaAM parity classes). Host stays the default: on the CPU the graph is
-  faster for NeMo and for long Whisper recordings (mixed-radix FFT since #820; a 30 s Whisper recording is still 0.66x), GPU parity and timing are #817 (NVIDIA) and #818 (Metal), benchmarks §301.
+  the `GraphFeatures…` theories of the Whisper / Parakeet / GigaAM parity classes; on CUDA, Vulkan and Metal within the same bounds, #817 /
+  #818). The default `Auto` (#817) takes the graph when the model's first device is a CUDA GPU (1.3-9x faster than the host on an RTX 4090)
+  and the host otherwise: Vulkan's graph is 0.7-3.2x (long Whisper recordings lose in 2 of 5 rounds), Metal's is slower than the CPU graph, and on the CPU
+  the graph does not win every case (benchmarks §301-301.4).
   Recognition: `EncoderDecoderSpeechRecognizer`: language detection,
   transcribe / translate, greedy, sampled or beam-search decoding with the timestamp rules (`SpeechRecognitionOptions.BeamSize`;
   `SpeechBeamSearch` follows transformers' `num_beams` selection and length normalization, and evaluates the beams on the single KV
@@ -2672,7 +2673,7 @@ STT quality features (2026-12-02, issue #14):
   `decode_with_fallback` (compression ratio of the zlib-compressed UTF-8 text > 2.4 or mean log probability < -1 → sample again at 0.2, 0.4,
   ... 1.0, best of 5 by summed log probability over length; probably silent windows are not retried; text sampled above 0.5 is dropped from
   the next window's prompt). .NET's zlib-ng compresses a few bytes differently from zlib, so ratios can differ by ~1 %.
-- **Long recordings with VAD**: `UseVoiceActivityDetection` (Silero VAD, done before #14) for every recognizer.
+- **Long recordings with VAD**: `SpeechRecognitionOptions.VoiceActivity` (Silero VAD, done before #14) for every recognizer.
 
 | Check (fixtures from `tools/make_whisper_word_fixtures.py`: transformers' greedy tokens, openai-whisper 20250625's `add_word_timestamps` on the features of the audio padded to 30 s) | Result |
 |---|---|
@@ -2746,7 +2747,7 @@ the next partial) and `Final` (confirmed text, appended; texts carry their leadi
 | Kyutai stt-1b-en_fr, jfk.wav (24 kHz) in 250 ms buffers, 240 ms steps, CPU (`MoshiSttTests.Live_transcription_gives_the_recordings_words`) | the whole recording's words with identical times (1e-6 s); the first words final at 3 s of audio |
 
 Whisper can hear a word in trailing silence of a short pass ("Yeah." after the last copy when the stream ended with 1 s of silence): use
-`UseVoiceActivityDetection` for live input with long pauses.
+`VoiceActivity` for live input with long pauses.
 
 ### 13.1 Speech popularity sweep (2026-11-16)
 
@@ -2877,7 +2878,7 @@ transcribe it with these keys: Start time, End time, Speaker ID, Content"); the 
   complete (`TranscribeStreamingAsync`), `TranscriptionSegment.Speaker` (new: the model's speaker number as text) and, with the Microsoft.Extensions.AI client, the `speaker` additional property
   of each update; `SpeechRecognitionOptions.Prompt` is the "extra info" of the prompt. One pass covers as much audio as the session's context holds (the audio rows take at most 40 % of it: 7.5
   rows per second, so about 7 minutes at the default 8192 context; `TaskLoadOptions.ContextLength` raises it); a longer recording runs in windows whose speaker numbers are independent.
-  Not done: voice activity pre-segmentation (`UseVoiceActivityDetection` is ignored), translation, word timestamps.
+  Not done: voice activity pre-segmentation (`VoiceActivity` is ignored), translation, word timestamps.
 - **Verification** (transformers on CPU in float32 with the original checkpoint renamed to its layout, `tools/make_vibevoice_asr_reference.py`, greedy, `sample=False`): the prompt ids are identical;
   the audio rows 4.9e-6 (CPU) / 1.3e-3 (Vulkan) relative RMS on jfk.wav (83 rows) and 6.0e-6 / 2.2e-3 on a 17.2 s conversation of two speakers (129 rows; the reference run of the
   synthesis model of section 12.1 spoke it); the greedy tokens are identical (51 of 51 on jfk.wav, 142 of 142 on the conversation, CPU and Vulkan), teacher forced along them there are no
@@ -3069,7 +3070,7 @@ the `silero-vad` package on `jfk.wav` (resampled to the codec's rate, a whole nu
 | MusicGen melody (`facebook/musicgen-melody`: T5 text encoder, 48-layer decoder without cross-attention; the conditioning, the projected chroma of a reference melody repeated to 235 rows followed by the projected T5 states, is prepended to the decoder's sequence and attended causally; f32 safetensors shards) | HF `musicgen_melody` → canonical `musicgen` with `musicgen.chroma.{bins, rows, sample_rate, fft_size, hop_length, max_samples}` (`audio_enc_to_dec_proj` → `chroma.projection`); the step graphs take the conditioning rows as a prefix pass that fills the KV caches (code scale 0), the unconditional one transformers' null conditioning (chroma bin 0 in every row, zero text rows) | music-generation | supported (#862; `MusicGenerationRequest.Melody`: any rate / channels, mixed to mono, resampled to 32 kHz, first 30 s; without a melody the null chroma conditions both branches, as transformers; host chroma `MelodyChroma` = `MusicgenMelodyFeatureExtractor` on raw audio: centered normalized STFT 16384 / 4096, librosa chroma bank, one-hot arg max per frame) | greedy codes with guidance 3 and a synthetic 4-tone melody token-exact against `generate` (57 frames, 228 codes; CPU, Vulkan, CUDA), audio relative RMS 1.2e-6 on all three; chroma frames equal to the feature extractor's. The default prompt has a 2e-4 near-tie of the guided logits at frame 0, so the reference uses "epic orchestral soundtrack with brass and choir" (smallest margin 8e-3). `facebook/musicgen-stereo-melody` (`decoder.audio_channels` 2, the stereo path) is token-exact too (456 codes, audio 1.2e-6 / 1.3e-6 / 1.3e-6) with "a calm piano melody with soft strings" (its smallest margin 7e-3; with the orchestral prompt CUDA flipped a 4e-3 tie at frame 47). Both reference prompts are in `refs/<model>_prompt.txt` (artifact `refs/musicgen-melody-refs-issue-862.tar.gz`) |
 | ACE-Step 1.5 turbo (`ACE-Step/Ace-Step1.5`: Qwen3 caption encoder (0.6 B, last hidden states), lyric embeddings, condition encoder (8-layer lyric encoder, 4-layer timbre encoder, caption projection), 24-layer diffusion transformer (2048 wide, GQA 16/8, windowed and full attention alternating, adaptive-norm blocks with cross-attention, two timestep embeddings, patch 2) trained as a flow, 48 kHz stereo Oobleck autoencoder at 25 Hz; license: MIT) | `Sharplight.Import.AceStep` (the release's folders `acestep-v15-turbo`, `vae`, `Qwen3-Embedding-0.6B`; only the distilled transformer) | audio-generation | supported: text and lyrics to music, up to 120 s per request, 8 Euler steps by default (steps and shift adjustable), `IAudioGenerator`; no reference audio, cover, repaint or lego task, no 5 Hz language-model planner, no guidance (the base and SFT transformers are rejected) | with the same noise and steps against the checkpoint's own modeling code (fp32, CPU; `tools/audio-reference/reference_acestep.py`) for a 10 s instrumental: latents within 8.1e-6 (CPU) / 2.8e-4 (Vulkan) relative RMS, decoded audio (diffusers `AutoencoderOobleck`) within 4.3e-5 (CPU) / 8.3e-4 (Vulkan); the same audio from the `.slm` package |
 | Stable Audio Open 1.0 (`stabilityai/stable-audio-open-1.0`: T5-base text encoder (128 tokens, masked), timing conditioners (learned Fourier features of the start and total seconds), 24-layer diffusion transformer (1536 wide, 24 heads, partial rotary embedding on half of each head, GQA 24/12 cross-attention over the prompt and timing rows, a global row of the timing and the network's time, SwiGLU) with the v objective, 44.1 kHz stereo Oobleck autoencoder at 21.5 Hz; license: Stability AI Community License, gated) | `Sharplight.Import.Diffusers` (the diffusers `StableAudioPipeline` folders; the original stable-audio-tools single file is not read) | audio-generation | supported: text to music and sound effects up to 47.5 s, DPM-Solver++(2M) SDE over the exponential sigma schedule (100 steps and guidance 7 by default), negative prompt, seed, `IAudioGenerator`; no audio-to-audio (initial audio), the start offset is always 0 | with the same initial and step noise against diffusers' `StableAudioPipeline` (fp32, CPU; `tools/audio-reference/reference_stable_audio.py`), 8 steps, guidance 7, a 10 s clip: T5 rows 120 dB SNR, timing rows 137 dB, one transformer evaluation 121.7 dB (CPU) / 111.3 dB (Vulkan) / 123.4 dB (CUDA), final latents 92.2 / 80.2 / 89.1 dB, decoded audio 74.7 / 62.6 / 70.8 dB; a tiny random pipeline (`tools/make-tiny-stable-audio.py`) within 2e-5 relative RMS with and without a negative prompt; the same audio from the `.slm` package |
-| Stable Audio 3 (`stabilityai/stable-audio-3-small-music-base`, `-small-sfx-base`, `-medium-base`; the stable-audio-3 layout: `model_config.json`, `model.safetensors`, `t5gemma-b-b-ul2/`. T5Gemma text encoder (Gemma 2 layers with bidirectional soft-capped attention, 256 tokens, no BOS/EOS, a learned padding row), a seconds conditioner (exponential Fourier features), a diffusion transformer with adaLN modulation (gates `sigmoid(1 − g)`), 64 memory rows, RMS-normed queries and keys, a partial rotary embedding, cross-attention over the prompt and seconds rows, a local additive conditioning row and SwiGLU (small: 1024 wide, 20 layers; medium: 1536 wide, 24 layers, differential attention) trained as a rectified flow, the SAME transformer autoencoder (256 latent channels at 10.8 Hz; small: chunked DynamicTanh blocks with differential attention over two-frame chunks shifted by one frame in the second half; medium: a sliding window and sine-gated blocks) over 256-sample stereo patches at 44.1 kHz; license: Stability AI Community License plus the Gemma Terms of Use for the text encoder) | `Sharplight.Import.StableAudio` | audio-generation | supported: text to music and sound effects up to 120 s (small) / 380 s (medium), Euler steps on the log-SNR-spaced schedule with adaptive projected guidance (50 steps, guidance 7 by default) for the base models, ping-pong steps for the post-trained ones (default without guidance; not run: the post-trained repositories are gated and this account has no access), negative prompt, seed, the SAME decoder's dither (`DecoderNoise`), `IAudioGenerator`; no inpainting or audio-to-audio (the SAME encoder is not imported), no LoRA | against the stable-audio-3 package (fp32, CPU; `tools/audio-reference/reference_stable_audio_3.py`) with the same initial noise, small-music-base, 8 Euler steps with guidance 7, a 10 s clip: T5Gemma rows 113 dB (CPU) / 119 dB (Vulkan, CUDA), one transformer evaluation 107.0 / 107.9 / 110.3 dB, final latents 65.8 / 56.5 / 74.1 dB, audio decoded without dither 58.6 / 49.6 / 67.4 dB, the decoder alone 92.7 / 85.4 / 85.4 dB; 8 ping-pong steps on the same weights 91.5 / 92.6 / 94.9 dB; small-sfx-base (a rain prompt) final latents 91.5 / 92.6 / 97.6 dB, audio 86.1 / 82.1 / 84.4 dB; medium-base final latents 85.6 / 81.1 / 84.6 dB, audio 81.3 / 75.9 / 79.6 dB, the SAME-L decoder alone 104.1 / 97.0 / 103.2 dB; two tiny random checkpoints (`tools/make-tiny-stable-audio-3.py`, the small and the medium options) within 3e-6 relative RMS (Euler with and without a negative prompt, ping-pong; CPU, Vulkan, CUDA); the same audio from the `.slm` package |
+| Stable Audio 3 (`stabilityai/stable-audio-3-small-music-base`, `-small-sfx-base`, `-medium-base`; the stable-audio-3 layout: `model_config.json`, `model.safetensors`, `t5gemma-b-b-ul2/`. T5Gemma text encoder (Gemma 2 layers with bidirectional soft-capped attention, 256 tokens, no BOS/EOS, a learned padding row), a seconds conditioner (exponential Fourier features), a diffusion transformer with adaLN modulation (gates `sigmoid(1 − g)`), 64 memory rows, RMS-normed queries and keys, a partial rotary embedding, cross-attention over the prompt and seconds rows, a local additive conditioning row and SwiGLU (small: 1024 wide, 20 layers; medium: 1536 wide, 24 layers, differential attention) trained as a rectified flow, the SAME transformer autoencoder (256 latent channels at 10.8 Hz; small: chunked DynamicTanh blocks with differential attention over two-frame chunks shifted by one frame in the second half; medium: a sliding window and sine-gated blocks) over 256-sample stereo patches at 44.1 kHz; license: Stability AI Community License plus the Gemma Terms of Use for the text encoder) | `Sharplight.Import.StableAudio` | audio-generation | supported: text to music and sound effects up to 120 s (small) / 380 s (medium), Euler steps on the log-SNR-spaced schedule with adaptive projected guidance (50 steps, guidance 7 by default) for the base models, ping-pong steps for the post-trained ones (default without guidance; not run: the post-trained repositories are gated and this account has no access), negative prompt, seed, the SAME decoder's dither, `IAudioGenerator`; no inpainting or audio-to-audio (the SAME encoder is not imported), no LoRA | against the stable-audio-3 package (fp32, CPU; `tools/audio-reference/reference_stable_audio_3.py`) with the same initial noise, small-music-base, 8 Euler steps with guidance 7, a 10 s clip: T5Gemma rows 113 dB (CPU) / 119 dB (Vulkan, CUDA), one transformer evaluation 107.0 / 107.9 / 110.3 dB, final latents 65.8 / 56.5 / 74.1 dB, audio decoded without dither 58.6 / 49.6 / 67.4 dB, the decoder alone 92.7 / 85.4 / 85.4 dB; 8 ping-pong steps on the same weights 91.5 / 92.6 / 94.9 dB; small-sfx-base (a rain prompt) final latents 91.5 / 92.6 / 97.6 dB, audio 86.1 / 82.1 / 84.4 dB; medium-base final latents 85.6 / 81.1 / 84.6 dB, audio 81.3 / 75.9 / 79.6 dB, the SAME-L decoder alone 104.1 / 97.0 / 103.2 dB; two tiny random checkpoints (`tools/make-tiny-stable-audio-3.py`, the small and the medium options) within 3e-6 relative RMS (Euler with and without a negative prompt, ping-pong; CPU, Vulkan, CUDA); the same audio from the `.slm` package |
 | Demucs (`htdemucs`: spectral and waveform U-Nets with dilated residual branches, a cross-domain transformer, complex-as-channels spectrogram output) | HF layout `htdemucs` (a safetensors conversion of the state dict with the constructor arguments as `config.json`, e.g. KeighBee/demucs; the original `.th` pickle is not read) | audio-separation | supported (4 stems, 7.8 s segments with 25 % overlap and triangular cross-fade; no Wiener filtering, no shifts, no multi-band models) | stems of a 10 s stereo mix against the demucs package's `apply_model` with the same weights: SDR on every stem and channel 49-109 dB (CPU), 81-128 dB (Vulkan, CUDA) |
 | Demucs `htdemucs_ft` (a bag of four HTDemucs fine-tuned per stem) and `htdemucs_6s` (six stems: drums, bass, other, vocals, guitar, piano; no bottom channels: the transformer runs at the last encoder width) | the demucs package's Hub layout (`demucs.hf`, adefossez/HTDemucs-ft, HTDemucs-6s, also HTDemucs): `<name>.yaml` (`models`, `weights`) + one `<signature>.safetensors` per model with `klass` / `kwargs` as JSON metadata, f16 values read as f32 (`DemucsImporter`; quantized diffq exports and the older Demucs / HDemucs classes are not read) | audio-separation | supported (a bag runs every model in one graph and mixes the outputs with the per-stem weights divided by each stem's total, as `apply_model` does; four times htdemucs' work per segment) | stems of a 10 s synthetic music mix (`reference_demucs.py htdemucs_ft htdemucs_6s`) against `apply_model` on the bag: ft SDR 84-99 dB (CPU), 117-126 dB (Vulkan, CUDA); 6s 83-102 dB (CPU), 103-126 dB (Vulkan, CUDA) on the stems the mix fills, its nearly silent "other" 132-147 dB below the mixture |
 
@@ -3081,16 +3082,16 @@ Stable Audio Open's autoencoder shares (`OobleckDecoderGraph`, weights mapped by
 Stable Audio Open 1.0 runs through its own graph contract (`TimedAudioDiffusionGraphs`: `text_encode`, `timing_encode`, `denoise`, `audio_decode`) and client: the prompt's T5 rows (padding rows zero, as the pipeline masks them) and the two timing rows are the cross-attention rows,
 the timing rows side by side the global row; without a negative prompt the unconditional pass sees all-zero rows (the pipeline's behaviour), with one its T5 rows and the same timing. The sampler is diffusers' `CosineDPMSolverMultistepScheduler`
 (k-diffusion's DPM-Solver++(2M) SDE with the midpoint solver: exponential sigmas from 500 to 0.3 and then 0, `c_in = 1/√(σ²+1)`, network time `atan(σ)·2/π`, first-order first and last step). The SDE noise is drawn from the request's seed;
-the reference's Brownian-tree samples (torchsde) cannot be reproduced bit for bit, so the parity runs pass them in (`AudioGenerationOptions.StepNoise`). The transformer always denoises its 1024-frame window (47.5 s) as the pipeline does; only the frames that
+the reference's Brownian-tree samples (torchsde) cannot be reproduced bit for bit, so the parity tests feed them in internally. The transformer always denoises its 1024-frame window (47.5 s) as the pipeline does; only the frames that
 cover the requested duration are decoded. The peak of the decoded audio is limited to 1 (8 steps at guidance 7 reach 3.0 in the reference).
 
 Stable Audio 3 uses the rectified-flow form of the same contract (`TimedAudioDiffusionGraphs.ObjectiveKey`, client `FlowAudioDiffusionClient`): the latent length follows the duration (the duration plus 6 s of headroom, rounded up to whole frames
 and to the autoencoder's two-frame chunks, 174 frames for 10 s); the denoiser takes the frames followed by the 64 memory rows (positions passed in, so the frames stay a prefix of the symbolic sequence) and zeroes the values of the padding frames
 after the headroom, as the package's attention does without flash-attn. The cross-attention rows are the prompt's T5Gemma rows (padding rows the learned padding row) and the seconds row; the unconditional pass sees zeros, a negative prompt its rows with zero padding
 rows (the package's negative mask). The schedule is a linear ramp warped to log-SNR spacing from −6.2 to 2 with the endpoints kept (the package's default `LogSNRShift`, computed in f32 like `torch.linspace`); base models take Euler steps with adaptive projected guidance (the
-guidance direction made orthogonal to the conditional denoised latents over the valid frames), post-trained ones (`rf_denoiser`) ping-pong steps, whose noise can be passed in (`StepNoise`). The SAME decoder graph has a fixed window of 128 frames and the client
+guidance direction made orthogonal to the conditional denoised latents over the valid frames), post-trained ones (`rf_denoiser`) ping-pong steps, whose noise the parity tests feed in internally. The SAME decoder graph has a fixed window of 128 frames and the client
 decodes in the package's chunks (128 frames, 32 of overlap, the last chunk anchored at the end), so its output equals the package's chunked decode. The decoder dithers: the package adds noise to the latents (`1e-3` of their scale) and to the new tokens (`mask_noise`,
-0.01 small, 0.1 medium) at every decode; the client draws it from the seed, and `DecoderNoise = 0` decodes deterministically, which the parity runs use (the dither alone moves the audio by 34.7 dB SNR in the package and 34.6 dB here). The T5Gemma layers are imported as f32:
+0.01 small, 0.1 medium) at every decode; the client draws it from the seed, and the parity tests decode without it (deterministically) (the dither alone moves the audio by 34.7 dB SNR in the package and 34.6 dB here). The T5Gemma layers are imported as f32:
 with the checkpoint's bf16 weights the GPUs multiply in f16, and the 66 dB rows that gives turn into 27 dB latents after 8 guided steps (the guided trajectory amplifies differences about 1000-fold; the CPU's own difference to the reference grows from 3e-7 after the
 first step to 5e-4 after the eighth).
 
@@ -5957,7 +5958,7 @@ Against transformers 5.24 (CPU f32, `Fixtures/make_visual_retrieval_reference.py
 
 Token ids are identical everywhere, every query ranks its own page first, and the `.slm` packages give the numbers of the HF folder (Vulkan, CUDA).
 Single page rows are sensitive: torch itself in bf16 against f32 has min cosine −0.06 and 120 of 649 rows below 0.99 on ColQwen2's first page (mean 0.959), so
-the F16 products of the GPUs are the milder case; `DisabledFeatures` `matrix_f16` (with `HalfPrecisionMatrices` false) gives the F32 rows. ColPali's
+the F16 products of the GPUs are the milder case; `DisabledFeatures` `matrix_f16` (with `WeightStorage.Stored`) gives the F32 rows. ColPali's
 0.995 on resized pages is the bicubic resize (with pages resized beforehand: 0.999999 on the CPU). The GPU tests therefore bound the mean cosine and the MaxSim error, the F32 and CPU runs the minimum.
 Page images over HTTP (`/v1/embeddings`, `/v1/multi-vector`: `{"image": ...}` items) and in Studio's Search page: #528, with the catalog entries
 `colpali-v1.3` (Gemma licence, inherited from PaliGemma) and `colqwen2-v1.0` (Apache-2.0), kind `multi-vector-embedding`.
@@ -6740,7 +6741,7 @@ same entities as names, and a type's embedding is the same whatever it is packed
 
 New task kind `speech-to-speech` (`ModelKinds.SpeechToSpeech`): `Sharplight.Speech.ISpeechConversation` takes the user's audio and returns the model's spoken reply and
 its text. `RespondAsync(AudioBuffer)` runs a whole recording plus `SpeechConversationOptions.ListenAfter` (5 s) of silence and returns the model's audio on the input's timeline
-(`SpeechConversationResult`: audio, text, `SpeechConversationText` pieces with their times); `ConverseAsync(IAsyncEnumerable<AudioBuffer>)` takes the user's audio in buffers of
+(`SpeechConversationResult`: audio, text, `SpeechConversationText` pieces with their times); `RespondStreamingAsync(IAsyncEnumerable<AudioBuffer>)` takes the user's audio in buffers of
 any length (a microphone's) and yields `SpeechConversationUpdate`s of `ChunkFrames` (4) frames as they are produced. Hosting maps the kind to the client
 (`TaskKindClients`); Studio lists the kind but has no page for it yet.
 
@@ -6791,7 +6792,7 @@ tokenizer. `MoshiTests` (Sharplight.TextToSpeech.Tests; `~/models/s2s/{moshiko-p
 | temporal transformer output, relative RMS | 2.1e-3 | 3.7e-3 |
 | tiny random model (40 steps): text / depformer logit error, output relative RMS | 6.8e-4 / 2.1e-3, 3.6e-4 | 6.8e-4 / 2.4e-3, 4.7e-4 |
 | greedy run (`RespondAsync`) vs the reference's frames | | 59 of 59 identical, text "Hey what's up?" |
-| streamed (`ConverseAsync`, 1000-sample input buffers, 3-frame chunks) vs `RespondAsync`, seeded sampling | | same text, audio relative RMS 9.8e-5 |
+| streamed (`RespondStreamingAsync`, 1000-sample input buffers, 3-frame chunks) vs `RespondAsync`, seeded sampling | | same text, audio relative RMS 9.8e-5 |
 | speed (`RespondAsync`, encode + steps + decode) | | 23.5 ms per 80 ms frame; 14.5 ms on an RTX PRO 6000 with the ring session (#872) |
 | past the context (#872): tiny model teacher forced along LMGen's 9600 greedy steps (two ring wraps), text / depformer disagreements, output relative RMS | 0 / 0, 8.8e-5 (3.6e-4 before frame 3000) | 0 / 0, 1.4e-4 (4.8e-4 before; RTX PRO 6000) |
 
@@ -6820,7 +6821,7 @@ silence after it, Mimi encodes it (32 codebooks, windows with 128 frames of cont
 token at step 0). Text: tokens above the padding id 3; word timestamps (`TimestampGranularity.Word`) follow the script's `tokens_to_timestamped_text`: end-of-padding
 tokens (0) bound words, times are frames / 12.5 less (whole seconds of the prefix + the delay), several words between two bounds share the frames by their token counts,
 and the last word ends at `</s>` or one second after its start. Recordings longer than the session (3000 frames less the padding, ~4 min) are cut into consecutive windows,
-one segment each. `UseVoiceActivityDetection` presegments as for the other recognizers. The package's VAD extra heads (`extra_heads`, `-candle` releases only) are not
+one segment each. `VoiceActivity` presegments as for the other recognizers. The package's VAD extra heads (`extra_heads`, `-candle` releases only) are not
 read.
 
 References: `tests/Sharplight.TextToSpeech.Tests/tools/make_moshi_stt_reference.py` (moshi 0.2.13, CPU, f32, jfk.wav: the padded recording, the whole and streaming
@@ -6933,7 +6934,7 @@ without cross-attention (`MoshiTtsParameters.CrossAttention`) and adds the Mimi 
   (windows with 128 frames of context; one window up to 10 s), its last two frames dropped, at most 250 frames (20 s). Its codes are forced into the audio streams
   after the audio delay plus each stream's delay, the text stream is zero for the prefix's frames (the state machine waits; the depformer's first step embeds the zero
   token as zeros: new graph input `token_scale`), and the kept audio starts after the prefix (frames from `delay + 2 + prefix` to `delay + 2 + end step`). The voice comes
-  from `SpeechSynthesisOptions.ReferenceAudio`, a WAV path in `Voice`, or a `VoiceProfile` (`IVoiceCloner.CreateVoiceAsync`: architecture `moshi-tts`, tensor `codes`
+  from `SpeechVoice.FromRecording`, a WAV path in `Voice`, or a saved profile (`IVoiceCloner.CreateVoiceAsync`: architecture `moshi-tts`, tensor `codes`
   [frames, codebooks]); without one the model speaks unprompted. Script entries carry no speaker token (`multi_speaker` false).
 - real classifier-free guidance for models without the `cfg` condition (`TTSModel.cfg_coef` = `GuidanceScale`, default 2, 1 = off): the null branch runs on a second
   compiled temporal step (its own KV cache) with every condition dropped (`dropout_all_conditions`: each LUT condition's padding, the voice slots all learnt padding plus

@@ -60,9 +60,8 @@ public sealed class SegmentWorker : IDisposable
 
         Mailbox = new PeerMailbox();
         Links = new PeerLinks(_transport, options.ConnectTimeout, options.Name);
-        DiskExperts = options.ExpertsOnDisk && options.Fallback is { Device.Info.Kind: DeviceKind.Cpu }
-            ? Runtime.Experts.ExpertStore.Create(options.ExpertCacheBytes, options.ExpertReadDepth, options.ExpertPredictionLayers, options.Log,
-                prefillsOnDevices: options.ExpertPrefillOnDevices)
+        DiskExperts = options.Experts.OnDisk && options.Fallback is { Device.Info.Kind: DeviceKind.Cpu }
+            ? Runtime.Experts.ExpertStore.Create(options.Experts, options.Log)
             : null;
         InstanceId = Guid.NewGuid().ToString("N");
     }

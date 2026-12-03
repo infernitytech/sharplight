@@ -5,14 +5,18 @@ using Sharplight.Tensors;
 namespace Sharplight.Models;
 
 /// <summary>
-/// Stores the F32 matrices of a model as F16 at load (<see cref="Tasks.TaskLoadOptions.HalfPrecisionMatrices"/>): rank ≥ 2 F32 weights
+/// Stores the F32 matrices of a model as F16 at load (<see cref="Tasks.TaskLoadOptions.WeightStorage"/>): rank ≥ 2 F32 weights
 /// are converted lazily when they are uploaded; norms, biases, quantized and 16-bit weights and prebuilt (package) definitions are kept.
 /// </summary>
 internal static class HalfPrecisionMatrices
 {
-    /// <summary>Whether <paramref name="setting"/> turns the conversion on for <paramref name="devices"/> (null = on when the first device is a GPU).</summary>
-    public static bool Enabled(bool? setting, IEnumerable<DeviceSlot> devices)
-        => setting ?? devices.FirstOrDefault()?.Device.Info.Kind is not (null or DeviceKind.Cpu);
+    /// <summary>Whether <paramref name="storage"/> turns the conversion on for <paramref name="devices"/>.</summary>
+    public static bool Enabled(Tasks.WeightStorage storage, IEnumerable<DeviceSlot> devices) => storage switch
+    {
+        Tasks.WeightStorage.Half => true,
+        Tasks.WeightStorage.HalfOnGpu => devices.FirstOrDefault()?.Device.Info.Kind is not (null or DeviceKind.Cpu),
+        _ => false,
+    };
 
     /// <summary>The source transform of <see cref="ModelLoader"/> that converts the primary source's matrices.</summary>
     public static ModelSourceSet Transform(ModelSourceSet sources) => new() { Primary = Convert(sources.Primary), Auxiliary = sources.Auxiliary };

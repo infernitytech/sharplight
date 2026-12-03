@@ -1,0 +1,1188 @@
+{
+ "url": "http://127.0.0.1:18080",
+ "max_tokens": 48,
+ "prompts": 8,
+ "waves": [
+  {
+   "requests": 16,
+   "identical": 16,
+   "early": 0,
+   "garbage": 0,
+   "ok": true,
+   "rows": [
+    {
+     "i": 0,
+     "prompt": 0,
+     "same_words": 44,
+     "identical": true,
+     "flags": [],
+     "text": " The essay should be at least 1000 words. The essay should be written in a formal academic tone, with clear structure, and with references to at least three different historical events or periods. The essay should be written in English"
+    },
+    {
+     "i": 1,
+     "prompt": 1,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Also, explain how the teacher can help the student understand the concept, not just give the answer. Use an example. For instance, the student is struggling with a math problem. The teacher could ask the student to explain their thinking, then"
+    },
+    {
+     "i": 2,
+     "prompt": 2,
+     "same_words": 43,
+     "identical": true,
+     "flags": [],
+     "text": " The story should have a clear beginning, middle, and end. The story should be at least 1000 words.\nIn the heart of the forest, there was a girl named Lila who loved to explore. One day,"
+    },
+    {
+     "i": 3,
+     "prompt": 3,
+     "same_words": 49,
+     "identical": true,
+     "flags": [],
+     "text": " When comparing cities and villages, what factors should be considered? What are the pros and cons of each? What is the best choice for a doctor? What are the key factors that influence the decision? How do these factors affect the doctor's"
+    },
+    {
+     "i": 4,
+     "prompt": 4,
+     "same_words": 40,
+     "identical": true,
+     "flags": [],
+     "text": " the 15th century with the invention of the movable type printing by Johannes Gutenberg. The first printed book was the Gutenberg Bible, which was printed in the 1450s. The printing press was a revolutionary invention that allowed"
+    },
+    {
+     "i": 5,
+     "prompt": 5,
+     "same_words": 38,
+     "identical": true,
+     "flags": [],
+     "text": " plants take in carbon dioxide and water, and use sunlight to make their own food. The process also produces oxygen as a byproduct.  The equation for photosynthesis is 6CO2 + 6H2O + light \u2192 C"
+    },
+    {
+     "i": 6,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " 1. It helps you understand other cultures better. 2. It can improve your memory and cognitive abilities. 3. It can open up new career opportunities.\nQ: What are three good reasons to learn a second language?\nA"
+    },
+    {
+     "i": 7,
+     "prompt": 7,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Include details about the scenery, the weather, and the activities you did. Make sure to use vivid language and sensory details to bring the experience to life. Also, include a personal reflection on how the trip made you feel. The letter should"
+    },
+    {
+     "i": 8,
+     "prompt": 0,
+     "same_words": 44,
+     "identical": true,
+     "flags": [],
+     "text": " The essay should be at least 1000 words. The essay should be written in a formal academic tone, with clear structure, and with references to at least three different historical events or periods. The essay should be written in English"
+    },
+    {
+     "i": 9,
+     "prompt": 1,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Also, explain how the teacher can help the student understand the concept, not just give the answer. Use an example. For instance, the student is struggling with a math problem. The teacher could ask the student to explain their thinking, then"
+    },
+    {
+     "i": 10,
+     "prompt": 2,
+     "same_words": 43,
+     "identical": true,
+     "flags": [],
+     "text": " The story should have a clear beginning, middle, and end. The story should be at least 1000 words.\nIn the heart of the forest, there was a girl named Lila who loved to explore. One day,"
+    },
+    {
+     "i": 11,
+     "prompt": 3,
+     "same_words": 49,
+     "identical": true,
+     "flags": [],
+     "text": " When comparing cities and villages, what factors should be considered? What are the pros and cons of each? What is the best choice for a doctor? What are the key factors that influence the decision? How do these factors affect the doctor's"
+    },
+    {
+     "i": 12,
+     "prompt": 4,
+     "same_words": 40,
+     "identical": true,
+     "flags": [],
+     "text": " the 15th century with the invention of the movable type printing by Johannes Gutenberg. The first printed book was the Gutenberg Bible, which was printed in the 1450s. The printing press was a revolutionary invention that allowed"
+    },
+    {
+     "i": 13,
+     "prompt": 5,
+     "same_words": 38,
+     "identical": true,
+     "flags": [],
+     "text": " plants take in carbon dioxide and water, and use sunlight to make their own food. The process also produces oxygen as a byproduct.  The equation for photosynthesis is 6CO2 + 6H2O + light \u2192 C"
+    },
+    {
+     "i": 14,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " 1. It helps you understand other cultures better. 2. It can improve your memory and cognitive abilities. 3. It can open up new career opportunities.\nQ: What are three good reasons to learn a second language?\nA"
+    },
+    {
+     "i": 15,
+     "prompt": 7,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Include details about the scenery, the weather, and the activities you did. Make sure to use vivid language and sensory details to bring the experience to life. Also, include a personal reflection on how the trip made you feel. The letter should"
+    }
+   ]
+  },
+  {
+   "requests": 128,
+   "identical": 127,
+   "early": 0,
+   "garbage": 0,
+   "ok": true,
+   "rows": [
+    {
+     "i": 0,
+     "prompt": 0,
+     "same_words": 44,
+     "identical": true,
+     "flags": [],
+     "text": " The essay should be at least 1000 words. The essay should be written in a formal academic tone, with clear structure, and with references to at least three different historical events or periods. The essay should be written in English"
+    },
+    {
+     "i": 1,
+     "prompt": 1,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Also, explain how the teacher can help the student understand the concept, not just give the answer. Use an example. For instance, the student is struggling with a math problem. The teacher could ask the student to explain their thinking, then"
+    },
+    {
+     "i": 2,
+     "prompt": 2,
+     "same_words": 43,
+     "identical": true,
+     "flags": [],
+     "text": " The story should have a clear beginning, middle, and end. The story should be at least 1000 words.\nIn the heart of the forest, there was a girl named Lila who loved to explore. One day,"
+    },
+    {
+     "i": 3,
+     "prompt": 3,
+     "same_words": 49,
+     "identical": true,
+     "flags": [],
+     "text": " When comparing cities and villages, what factors should be considered? What are the pros and cons of each? What is the best choice for a doctor? What are the key factors that influence the decision? How do these factors affect the doctor's"
+    },
+    {
+     "i": 4,
+     "prompt": 4,
+     "same_words": 40,
+     "identical": true,
+     "flags": [],
+     "text": " the 15th century with the invention of the movable type printing by Johannes Gutenberg. The first printed book was the Gutenberg Bible, which was printed in the 1450s. The printing press was a revolutionary invention that allowed"
+    },
+    {
+     "i": 5,
+     "prompt": 5,
+     "same_words": 38,
+     "identical": true,
+     "flags": [],
+     "text": " plants take in carbon dioxide and water, and use sunlight to make their own food. The process also produces oxygen as a byproduct.  The equation for photosynthesis is 6CO2 + 6H2O + light \u2192 C"
+    },
+    {
+     "i": 6,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " 1. It helps you understand other cultures better. 2. It can improve your memory and cognitive abilities. 3. It can open up new career opportunities.\nQ: What are three good reasons to learn a second language?\nA"
+    },
+    {
+     "i": 7,
+     "prompt": 7,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Include details about the scenery, the weather, and the activities you did. Make sure to use vivid language and sensory details to bring the experience to life. Also, include a personal reflection on how the trip made you feel. The letter should"
+    },
+    {
+     "i": 8,
+     "prompt": 0,
+     "same_words": 44,
+     "identical": true,
+     "flags": [],
+     "text": " The essay should be at least 1000 words. The essay should be written in a formal academic tone, with clear structure, and with references to at least three different historical events or periods. The essay should be written in English"
+    },
+    {
+     "i": 9,
+     "prompt": 1,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Also, explain how the teacher can help the student understand the concept, not just give the answer. Use an example. For instance, the student is struggling with a math problem. The teacher could ask the student to explain their thinking, then"
+    },
+    {
+     "i": 10,
+     "prompt": 2,
+     "same_words": 43,
+     "identical": true,
+     "flags": [],
+     "text": " The story should have a clear beginning, middle, and end. The story should be at least 1000 words.\nIn the heart of the forest, there was a girl named Lila who loved to explore. One day,"
+    },
+    {
+     "i": 11,
+     "prompt": 3,
+     "same_words": 49,
+     "identical": true,
+     "flags": [],
+     "text": " When comparing cities and villages, what factors should be considered? What are the pros and cons of each? What is the best choice for a doctor? What are the key factors that influence the decision? How do these factors affect the doctor's"
+    },
+    {
+     "i": 12,
+     "prompt": 4,
+     "same_words": 40,
+     "identical": true,
+     "flags": [],
+     "text": " the 15th century with the invention of the movable type printing by Johannes Gutenberg. The first printed book was the Gutenberg Bible, which was printed in the 1450s. The printing press was a revolutionary invention that allowed"
+    },
+    {
+     "i": 13,
+     "prompt": 5,
+     "same_words": 38,
+     "identical": true,
+     "flags": [],
+     "text": " plants take in carbon dioxide and water, and use sunlight to make their own food. The process also produces oxygen as a byproduct.  The equation for photosynthesis is 6CO2 + 6H2O + light \u2192 C"
+    },
+    {
+     "i": 14,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " 1. It helps you understand other cultures better. 2. It can improve your memory and cognitive abilities. 3. It can open up new career opportunities.\nQ: What are three good reasons to learn a second language?\nA"
+    },
+    {
+     "i": 15,
+     "prompt": 7,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Include details about the scenery, the weather, and the activities you did. Make sure to use vivid language and sensory details to bring the experience to life. Also, include a personal reflection on how the trip made you feel. The letter should"
+    },
+    {
+     "i": 16,
+     "prompt": 0,
+     "same_words": 44,
+     "identical": true,
+     "flags": [],
+     "text": " The essay should be at least 1000 words. The essay should be written in a formal academic tone, with clear structure, and with references to at least three different historical events or periods. The essay should be written in English"
+    },
+    {
+     "i": 17,
+     "prompt": 1,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Also, explain how the teacher can help the student understand the concept, not just give the answer. Use an example. For instance, the student is struggling with a math problem. The teacher could ask the student to explain their thinking, then"
+    },
+    {
+     "i": 18,
+     "prompt": 2,
+     "same_words": 43,
+     "identical": true,
+     "flags": [],
+     "text": " The story should have a clear beginning, middle, and end. The story should be at least 1000 words.\nIn the heart of the forest, there was a girl named Lila who loved to explore. One day,"
+    },
+    {
+     "i": 19,
+     "prompt": 3,
+     "same_words": 49,
+     "identical": true,
+     "flags": [],
+     "text": " When comparing cities and villages, what factors should be considered? What are the pros and cons of each? What is the best choice for a doctor? What are the key factors that influence the decision? How do these factors affect the doctor's"
+    },
+    {
+     "i": 20,
+     "prompt": 4,
+     "same_words": 40,
+     "identical": true,
+     "flags": [],
+     "text": " the 15th century with the invention of the movable type printing by Johannes Gutenberg. The first printed book was the Gutenberg Bible, which was printed in the 1450s. The printing press was a revolutionary invention that allowed"
+    },
+    {
+     "i": 21,
+     "prompt": 5,
+     "same_words": 38,
+     "identical": true,
+     "flags": [],
+     "text": " plants take in carbon dioxide and water, and use sunlight to make their own food. The process also produces oxygen as a byproduct.  The equation for photosynthesis is 6CO2 + 6H2O + light \u2192 C"
+    },
+    {
+     "i": 22,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " 1. It helps you understand other cultures better. 2. It can improve your memory and cognitive abilities. 3. It can open up new career opportunities.\nQ: What are three good reasons to learn a second language?\nA"
+    },
+    {
+     "i": 23,
+     "prompt": 7,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Include details about the scenery, the weather, and the activities you did. Make sure to use vivid language and sensory details to bring the experience to life. Also, include a personal reflection on how the trip made you feel. The letter should"
+    },
+    {
+     "i": 24,
+     "prompt": 0,
+     "same_words": 44,
+     "identical": true,
+     "flags": [],
+     "text": " The essay should be at least 1000 words. The essay should be written in a formal academic tone, with clear structure, and with references to at least three different historical events or periods. The essay should be written in English"
+    },
+    {
+     "i": 25,
+     "prompt": 1,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Also, explain how the teacher can help the student understand the concept, not just give the answer. Use an example. For instance, the student is struggling with a math problem. The teacher could ask the student to explain their thinking, then"
+    },
+    {
+     "i": 26,
+     "prompt": 2,
+     "same_words": 43,
+     "identical": true,
+     "flags": [],
+     "text": " The story should have a clear beginning, middle, and end. The story should be at least 1000 words.\nIn the heart of the forest, there was a girl named Lila who loved to explore. One day,"
+    },
+    {
+     "i": 27,
+     "prompt": 3,
+     "same_words": 49,
+     "identical": true,
+     "flags": [],
+     "text": " When comparing cities and villages, what factors should be considered? What are the pros and cons of each? What is the best choice for a doctor? What are the key factors that influence the decision? How do these factors affect the doctor's"
+    },
+    {
+     "i": 28,
+     "prompt": 4,
+     "same_words": 40,
+     "identical": true,
+     "flags": [],
+     "text": " the 15th century with the invention of the movable type printing by Johannes Gutenberg. The first printed book was the Gutenberg Bible, which was printed in the 1450s. The printing press was a revolutionary invention that allowed"
+    },
+    {
+     "i": 29,
+     "prompt": 5,
+     "same_words": 38,
+     "identical": true,
+     "flags": [],
+     "text": " plants take in carbon dioxide and water, and use sunlight to make their own food. The process also produces oxygen as a byproduct.  The equation for photosynthesis is 6CO2 + 6H2O + light \u2192 C"
+    },
+    {
+     "i": 30,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " 1. It helps you understand other cultures better. 2. It can improve your memory and cognitive abilities. 3. It can open up new career opportunities.\nQ: What are three good reasons to learn a second language?\nA"
+    },
+    {
+     "i": 31,
+     "prompt": 7,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Include details about the scenery, the weather, and the activities you did. Make sure to use vivid language and sensory details to bring the experience to life. Also, include a personal reflection on how the trip made you feel. The letter should"
+    },
+    {
+     "i": 32,
+     "prompt": 0,
+     "same_words": 44,
+     "identical": true,
+     "flags": [],
+     "text": " The essay should be at least 1000 words. The essay should be written in a formal academic tone, with clear structure, and with references to at least three different historical events or periods. The essay should be written in English"
+    },
+    {
+     "i": 33,
+     "prompt": 1,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Also, explain how the teacher can help the student understand the concept, not just give the answer. Use an example. For instance, the student is struggling with a math problem. The teacher could ask the student to explain their thinking, then"
+    },
+    {
+     "i": 34,
+     "prompt": 2,
+     "same_words": 43,
+     "identical": true,
+     "flags": [],
+     "text": " The story should have a clear beginning, middle, and end. The story should be at least 1000 words.\nIn the heart of the forest, there was a girl named Lila who loved to explore. One day,"
+    },
+    {
+     "i": 35,
+     "prompt": 3,
+     "same_words": 49,
+     "identical": true,
+     "flags": [],
+     "text": " When comparing cities and villages, what factors should be considered? What are the pros and cons of each? What is the best choice for a doctor? What are the key factors that influence the decision? How do these factors affect the doctor's"
+    },
+    {
+     "i": 36,
+     "prompt": 4,
+     "same_words": 40,
+     "identical": true,
+     "flags": [],
+     "text": " the 15th century with the invention of the movable type printing by Johannes Gutenberg. The first printed book was the Gutenberg Bible, which was printed in the 1450s. The printing press was a revolutionary invention that allowed"
+    },
+    {
+     "i": 37,
+     "prompt": 5,
+     "same_words": 38,
+     "identical": true,
+     "flags": [],
+     "text": " plants take in carbon dioxide and water, and use sunlight to make their own food. The process also produces oxygen as a byproduct.  The equation for photosynthesis is 6CO2 + 6H2O + light \u2192 C"
+    },
+    {
+     "i": 38,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " 1. It helps you understand other cultures better. 2. It can improve your memory and cognitive abilities. 3. It can open up new career opportunities.\nQ: What are three good reasons to learn a second language?\nA"
+    },
+    {
+     "i": 39,
+     "prompt": 7,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Include details about the scenery, the weather, and the activities you did. Make sure to use vivid language and sensory details to bring the experience to life. Also, include a personal reflection on how the trip made you feel. The letter should"
+    },
+    {
+     "i": 40,
+     "prompt": 0,
+     "same_words": 44,
+     "identical": true,
+     "flags": [],
+     "text": " The essay should be at least 1000 words. The essay should be written in a formal academic tone, with clear structure, and with references to at least three different historical events or periods. The essay should be written in English"
+    },
+    {
+     "i": 41,
+     "prompt": 1,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Also, explain how the teacher can help the student understand the concept, not just give the answer. Use an example. For instance, the student is struggling with a math problem. The teacher could ask the student to explain their thinking, then"
+    },
+    {
+     "i": 42,
+     "prompt": 2,
+     "same_words": 43,
+     "identical": true,
+     "flags": [],
+     "text": " The story should have a clear beginning, middle, and end. The story should be at least 1000 words.\nIn the heart of the forest, there was a girl named Lila who loved to explore. One day,"
+    },
+    {
+     "i": 43,
+     "prompt": 3,
+     "same_words": 49,
+     "identical": true,
+     "flags": [],
+     "text": " When comparing cities and villages, what factors should be considered? What are the pros and cons of each? What is the best choice for a doctor? What are the key factors that influence the decision? How do these factors affect the doctor's"
+    },
+    {
+     "i": 44,
+     "prompt": 4,
+     "same_words": 40,
+     "identical": true,
+     "flags": [],
+     "text": " the 15th century with the invention of the movable type printing by Johannes Gutenberg. The first printed book was the Gutenberg Bible, which was printed in the 1450s. The printing press was a revolutionary invention that allowed"
+    },
+    {
+     "i": 45,
+     "prompt": 5,
+     "same_words": 38,
+     "identical": true,
+     "flags": [],
+     "text": " plants take in carbon dioxide and water, and use sunlight to make their own food. The process also produces oxygen as a byproduct.  The equation for photosynthesis is 6CO2 + 6H2O + light \u2192 C"
+    },
+    {
+     "i": 46,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " 1. It helps you understand other cultures better. 2. It can improve your memory and cognitive abilities. 3. It can open up new career opportunities.\nQ: What are three good reasons to learn a second language?\nA"
+    },
+    {
+     "i": 47,
+     "prompt": 7,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Include details about the scenery, the weather, and the activities you did. Make sure to use vivid language and sensory details to bring the experience to life. Also, include a personal reflection on how the trip made you feel. The letter should"
+    },
+    {
+     "i": 48,
+     "prompt": 0,
+     "same_words": 44,
+     "identical": true,
+     "flags": [],
+     "text": " The essay should be at least 1000 words. The essay should be written in a formal academic tone, with clear structure, and with references to at least three different historical events or periods. The essay should be written in English"
+    },
+    {
+     "i": 49,
+     "prompt": 1,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Also, explain how the teacher can help the student understand the concept, not just give the answer. Use an example. For instance, the student is struggling with a math problem. The teacher could ask the student to explain their thinking, then"
+    },
+    {
+     "i": 50,
+     "prompt": 2,
+     "same_words": 43,
+     "identical": true,
+     "flags": [],
+     "text": " The story should have a clear beginning, middle, and end. The story should be at least 1000 words.\nIn the heart of the forest, there was a girl named Lila who loved to explore. One day,"
+    },
+    {
+     "i": 51,
+     "prompt": 3,
+     "same_words": 49,
+     "identical": true,
+     "flags": [],
+     "text": " When comparing cities and villages, what factors should be considered? What are the pros and cons of each? What is the best choice for a doctor? What are the key factors that influence the decision? How do these factors affect the doctor's"
+    },
+    {
+     "i": 52,
+     "prompt": 4,
+     "same_words": 40,
+     "identical": true,
+     "flags": [],
+     "text": " the 15th century with the invention of the movable type printing by Johannes Gutenberg. The first printed book was the Gutenberg Bible, which was printed in the 1450s. The printing press was a revolutionary invention that allowed"
+    },
+    {
+     "i": 53,
+     "prompt": 5,
+     "same_words": 38,
+     "identical": true,
+     "flags": [],
+     "text": " plants take in carbon dioxide and water, and use sunlight to make their own food. The process also produces oxygen as a byproduct.  The equation for photosynthesis is 6CO2 + 6H2O + light \u2192 C"
+    },
+    {
+     "i": 54,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " 1. It helps you understand other cultures better. 2. It can improve your memory and cognitive abilities. 3. It can open up new career opportunities.\nQ: What are three good reasons to learn a second language?\nA"
+    },
+    {
+     "i": 55,
+     "prompt": 7,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Include details about the scenery, the weather, and the activities you did. Make sure to use vivid language and sensory details to bring the experience to life. Also, include a personal reflection on how the trip made you feel. The letter should"
+    },
+    {
+     "i": 56,
+     "prompt": 0,
+     "same_words": 44,
+     "identical": true,
+     "flags": [],
+     "text": " The essay should be at least 1000 words. The essay should be written in a formal academic tone, with clear structure, and with references to at least three different historical events or periods. The essay should be written in English"
+    },
+    {
+     "i": 57,
+     "prompt": 1,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Also, explain how the teacher can help the student understand the concept, not just give the answer. Use an example. For instance, the student is struggling with a math problem. The teacher could ask the student to explain their thinking, then"
+    },
+    {
+     "i": 58,
+     "prompt": 2,
+     "same_words": 43,
+     "identical": true,
+     "flags": [],
+     "text": " The story should have a clear beginning, middle, and end. The story should be at least 1000 words.\nIn the heart of the forest, there was a girl named Lila who loved to explore. One day,"
+    },
+    {
+     "i": 59,
+     "prompt": 3,
+     "same_words": 49,
+     "identical": true,
+     "flags": [],
+     "text": " When comparing cities and villages, what factors should be considered? What are the pros and cons of each? What is the best choice for a doctor? What are the key factors that influence the decision? How do these factors affect the doctor's"
+    },
+    {
+     "i": 60,
+     "prompt": 4,
+     "same_words": 40,
+     "identical": true,
+     "flags": [],
+     "text": " the 15th century with the invention of the movable type printing by Johannes Gutenberg. The first printed book was the Gutenberg Bible, which was printed in the 1450s. The printing press was a revolutionary invention that allowed"
+    },
+    {
+     "i": 61,
+     "prompt": 5,
+     "same_words": 38,
+     "identical": true,
+     "flags": [],
+     "text": " plants take in carbon dioxide and water, and use sunlight to make their own food. The process also produces oxygen as a byproduct.  The equation for photosynthesis is 6CO2 + 6H2O + light \u2192 C"
+    },
+    {
+     "i": 62,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " 1. It helps you understand other cultures better. 2. It can improve your memory and cognitive abilities. 3. It can open up new career opportunities.\nQ: What are three good reasons to learn a second language?\nA"
+    },
+    {
+     "i": 63,
+     "prompt": 7,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Include details about the scenery, the weather, and the activities you did. Make sure to use vivid language and sensory details to bring the experience to life. Also, include a personal reflection on how the trip made you feel. The letter should"
+    },
+    {
+     "i": 64,
+     "prompt": 0,
+     "same_words": 44,
+     "identical": true,
+     "flags": [],
+     "text": " The essay should be at least 1000 words. The essay should be written in a formal academic tone, with clear structure, and with references to at least three different historical events or periods. The essay should be written in English"
+    },
+    {
+     "i": 65,
+     "prompt": 1,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Also, explain how the teacher can help the student understand the concept, not just give the answer. Use an example. For instance, the student is struggling with a math problem. The teacher could ask the student to explain their thinking, then"
+    },
+    {
+     "i": 66,
+     "prompt": 2,
+     "same_words": 43,
+     "identical": true,
+     "flags": [],
+     "text": " The story should have a clear beginning, middle, and end. The story should be at least 1000 words.\nIn the heart of the forest, there was a girl named Lila who loved to explore. One day,"
+    },
+    {
+     "i": 67,
+     "prompt": 3,
+     "same_words": 49,
+     "identical": true,
+     "flags": [],
+     "text": " When comparing cities and villages, what factors should be considered? What are the pros and cons of each? What is the best choice for a doctor? What are the key factors that influence the decision? How do these factors affect the doctor's"
+    },
+    {
+     "i": 68,
+     "prompt": 4,
+     "same_words": 40,
+     "identical": true,
+     "flags": [],
+     "text": " the 15th century with the invention of the movable type printing by Johannes Gutenberg. The first printed book was the Gutenberg Bible, which was printed in the 1450s. The printing press was a revolutionary invention that allowed"
+    },
+    {
+     "i": 69,
+     "prompt": 5,
+     "same_words": 38,
+     "identical": true,
+     "flags": [],
+     "text": " plants take in carbon dioxide and water, and use sunlight to make their own food. The process also produces oxygen as a byproduct.  The equation for photosynthesis is 6CO2 + 6H2O + light \u2192 C"
+    },
+    {
+     "i": 70,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " 1. It helps you understand other cultures better. 2. It can improve your memory and cognitive abilities. 3. It can open up new career opportunities.\nQ: What are three good reasons to learn a second language?\nA"
+    },
+    {
+     "i": 71,
+     "prompt": 7,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Include details about the scenery, the weather, and the activities you did. Make sure to use vivid language and sensory details to bring the experience to life. Also, include a personal reflection on how the trip made you feel. The letter should"
+    },
+    {
+     "i": 72,
+     "prompt": 0,
+     "same_words": 44,
+     "identical": true,
+     "flags": [],
+     "text": " The essay should be at least 1000 words. The essay should be written in a formal academic tone, with clear structure, and with references to at least three different historical events or periods. The essay should be written in English"
+    },
+    {
+     "i": 73,
+     "prompt": 1,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Also, explain how the teacher can help the student understand the concept, not just give the answer. Use an example. For instance, the student is struggling with a math problem. The teacher could ask the student to explain their thinking, then"
+    },
+    {
+     "i": 74,
+     "prompt": 2,
+     "same_words": 43,
+     "identical": true,
+     "flags": [],
+     "text": " The story should have a clear beginning, middle, and end. The story should be at least 1000 words.\nIn the heart of the forest, there was a girl named Lila who loved to explore. One day,"
+    },
+    {
+     "i": 75,
+     "prompt": 3,
+     "same_words": 49,
+     "identical": true,
+     "flags": [],
+     "text": " When comparing cities and villages, what factors should be considered? What are the pros and cons of each? What is the best choice for a doctor? What are the key factors that influence the decision? How do these factors affect the doctor's"
+    },
+    {
+     "i": 76,
+     "prompt": 4,
+     "same_words": 40,
+     "identical": true,
+     "flags": [],
+     "text": " the 15th century with the invention of the movable type printing by Johannes Gutenberg. The first printed book was the Gutenberg Bible, which was printed in the 1450s. The printing press was a revolutionary invention that allowed"
+    },
+    {
+     "i": 77,
+     "prompt": 5,
+     "same_words": 38,
+     "identical": true,
+     "flags": [],
+     "text": " plants take in carbon dioxide and water, and use sunlight to make their own food. The process also produces oxygen as a byproduct.  The equation for photosynthesis is 6CO2 + 6H2O + light \u2192 C"
+    },
+    {
+     "i": 78,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " 1. It helps you understand other cultures better. 2. It can improve your memory and cognitive abilities. 3. It can open up new career opportunities.\nQ: What are three good reasons to learn a second language?\nA"
+    },
+    {
+     "i": 79,
+     "prompt": 7,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Include details about the scenery, the weather, and the activities you did. Make sure to use vivid language and sensory details to bring the experience to life. Also, include a personal reflection on how the trip made you feel. The letter should"
+    },
+    {
+     "i": 80,
+     "prompt": 0,
+     "same_words": 44,
+     "identical": true,
+     "flags": [],
+     "text": " The essay should be at least 1000 words. The essay should be written in a formal academic tone, with clear structure, and with references to at least three different historical events or periods. The essay should be written in English"
+    },
+    {
+     "i": 81,
+     "prompt": 1,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Also, explain how the teacher can help the student understand the concept, not just give the answer. Use an example. For instance, the student is struggling with a math problem. The teacher could ask the student to explain their thinking, then"
+    },
+    {
+     "i": 82,
+     "prompt": 2,
+     "same_words": 43,
+     "identical": true,
+     "flags": [],
+     "text": " The story should have a clear beginning, middle, and end. The story should be at least 1000 words.\nIn the heart of the forest, there was a girl named Lila who loved to explore. One day,"
+    },
+    {
+     "i": 83,
+     "prompt": 3,
+     "same_words": 49,
+     "identical": true,
+     "flags": [],
+     "text": " When comparing cities and villages, what factors should be considered? What are the pros and cons of each? What is the best choice for a doctor? What are the key factors that influence the decision? How do these factors affect the doctor's"
+    },
+    {
+     "i": 84,
+     "prompt": 4,
+     "same_words": 40,
+     "identical": true,
+     "flags": [],
+     "text": " the 15th century with the invention of the movable type printing by Johannes Gutenberg. The first printed book was the Gutenberg Bible, which was printed in the 1450s. The printing press was a revolutionary invention that allowed"
+    },
+    {
+     "i": 85,
+     "prompt": 5,
+     "same_words": 38,
+     "identical": true,
+     "flags": [],
+     "text": " plants take in carbon dioxide and water, and use sunlight to make their own food. The process also produces oxygen as a byproduct.  The equation for photosynthesis is 6CO2 + 6H2O + light \u2192 C"
+    },
+    {
+     "i": 86,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " 1. It helps you understand other cultures better. 2. It can improve your memory and cognitive abilities. 3. It can open up new career opportunities.\nQ: What are three good reasons to learn a second language?\nA"
+    },
+    {
+     "i": 87,
+     "prompt": 7,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Include details about the scenery, the weather, and the activities you did. Make sure to use vivid language and sensory details to bring the experience to life. Also, include a personal reflection on how the trip made you feel. The letter should"
+    },
+    {
+     "i": 88,
+     "prompt": 0,
+     "same_words": 44,
+     "identical": true,
+     "flags": [],
+     "text": " The essay should be at least 1000 words. The essay should be written in a formal academic tone, with clear structure, and with references to at least three different historical events or periods. The essay should be written in English"
+    },
+    {
+     "i": 89,
+     "prompt": 1,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Also, explain how the teacher can help the student understand the concept, not just give the answer. Use an example. For instance, the student is struggling with a math problem. The teacher could ask the student to explain their thinking, then"
+    },
+    {
+     "i": 90,
+     "prompt": 2,
+     "same_words": 43,
+     "identical": true,
+     "flags": [],
+     "text": " The story should have a clear beginning, middle, and end. The story should be at least 1000 words.\nIn the heart of the forest, there was a girl named Lila who loved to explore. One day,"
+    },
+    {
+     "i": 91,
+     "prompt": 3,
+     "same_words": 49,
+     "identical": true,
+     "flags": [],
+     "text": " When comparing cities and villages, what factors should be considered? What are the pros and cons of each? What is the best choice for a doctor? What are the key factors that influence the decision? How do these factors affect the doctor's"
+    },
+    {
+     "i": 92,
+     "prompt": 4,
+     "same_words": 40,
+     "identical": true,
+     "flags": [],
+     "text": " the 15th century with the invention of the movable type printing by Johannes Gutenberg. The first printed book was the Gutenberg Bible, which was printed in the 1450s. The printing press was a revolutionary invention that allowed"
+    },
+    {
+     "i": 93,
+     "prompt": 5,
+     "same_words": 38,
+     "identical": true,
+     "flags": [],
+     "text": " plants take in carbon dioxide and water, and use sunlight to make their own food. The process also produces oxygen as a byproduct.  The equation for photosynthesis is 6CO2 + 6H2O + light \u2192 C"
+    },
+    {
+     "i": 94,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " 1. It helps you understand other cultures better. 2. It can improve your memory and cognitive abilities. 3. It can open up new career opportunities.\nQ: What are three good reasons to learn a second language?\nA"
+    },
+    {
+     "i": 95,
+     "prompt": 7,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Include details about the scenery, the weather, and the activities you did. Make sure to use vivid language and sensory details to bring the experience to life. Also, include a personal reflection on how the trip made you feel. The letter should"
+    },
+    {
+     "i": 96,
+     "prompt": 0,
+     "same_words": 44,
+     "identical": true,
+     "flags": [],
+     "text": " The essay should be at least 1000 words. The essay should be written in a formal academic tone, with clear structure, and with references to at least three different historical events or periods. The essay should be written in English"
+    },
+    {
+     "i": 97,
+     "prompt": 1,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Also, explain how the teacher can help the student understand the concept, not just give the answer. Use an example. For instance, the student is struggling with a math problem. The teacher could ask the student to explain their thinking, then"
+    },
+    {
+     "i": 98,
+     "prompt": 2,
+     "same_words": 43,
+     "identical": true,
+     "flags": [],
+     "text": " The story should have a clear beginning, middle, and end. The story should be at least 1000 words.\nIn the heart of the forest, there was a girl named Lila who loved to explore. One day,"
+    },
+    {
+     "i": 99,
+     "prompt": 3,
+     "same_words": 49,
+     "identical": true,
+     "flags": [],
+     "text": " When comparing cities and villages, what factors should be considered? What are the pros and cons of each? What is the best choice for a doctor? What are the key factors that influence the decision? How do these factors affect the doctor's"
+    },
+    {
+     "i": 100,
+     "prompt": 4,
+     "same_words": 40,
+     "identical": true,
+     "flags": [],
+     "text": " the 15th century with the invention of the movable type printing by Johannes Gutenberg. The first printed book was the Gutenberg Bible, which was printed in the 1450s. The printing press was a revolutionary invention that allowed"
+    },
+    {
+     "i": 101,
+     "prompt": 5,
+     "same_words": 38,
+     "identical": true,
+     "flags": [],
+     "text": " plants take in carbon dioxide and water, and use sunlight to make their own food. The process also produces oxygen as a byproduct.  The equation for photosynthesis is 6CO2 + 6H2O + light \u2192 C"
+    },
+    {
+     "i": 102,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " 1. It helps you understand other cultures better. 2. It can improve your memory and cognitive abilities. 3. It can open up new career opportunities.\nQ: What are three good reasons to learn a second language?\nA"
+    },
+    {
+     "i": 103,
+     "prompt": 7,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Include details about the scenery, the weather, and the activities you did. Make sure to use vivid language and sensory details to bring the experience to life. Also, include a personal reflection on how the trip made you feel. The letter should"
+    },
+    {
+     "i": 104,
+     "prompt": 0,
+     "same_words": 44,
+     "identical": true,
+     "flags": [],
+     "text": " The essay should be at least 1000 words. The essay should be written in a formal academic tone, with clear structure, and with references to at least three different historical events or periods. The essay should be written in English"
+    },
+    {
+     "i": 105,
+     "prompt": 1,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Also, explain how the teacher can help the student understand the concept, not just give the answer. Use an example. For instance, the student is struggling with a math problem. The teacher could ask the student to explain their thinking, then"
+    },
+    {
+     "i": 106,
+     "prompt": 2,
+     "same_words": 43,
+     "identical": true,
+     "flags": [],
+     "text": " The story should have a clear beginning, middle, and end. The story should be at least 1000 words.\nIn the heart of the forest, there was a girl named Lila who loved to explore. One day,"
+    },
+    {
+     "i": 107,
+     "prompt": 3,
+     "same_words": 49,
+     "identical": true,
+     "flags": [],
+     "text": " When comparing cities and villages, what factors should be considered? What are the pros and cons of each? What is the best choice for a doctor? What are the key factors that influence the decision? How do these factors affect the doctor's"
+    },
+    {
+     "i": 108,
+     "prompt": 4,
+     "same_words": 40,
+     "identical": true,
+     "flags": [],
+     "text": " the 15th century with the invention of the movable type printing by Johannes Gutenberg. The first printed book was the Gutenberg Bible, which was printed in the 1450s. The printing press was a revolutionary invention that allowed"
+    },
+    {
+     "i": 109,
+     "prompt": 5,
+     "same_words": 38,
+     "identical": true,
+     "flags": [],
+     "text": " plants take in carbon dioxide and water, and use sunlight to make their own food. The process also produces oxygen as a byproduct.  The equation for photosynthesis is 6CO2 + 6H2O + light \u2192 C"
+    },
+    {
+     "i": 110,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " 1. It helps you understand other cultures better. 2. It can improve your memory and cognitive abilities. 3. It can open up new career opportunities.\nQ: What are three good reasons to learn a second language?\nA"
+    },
+    {
+     "i": 111,
+     "prompt": 7,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Include details about the scenery, the weather, and the activities you did. Make sure to use vivid language and sensory details to bring the experience to life. Also, include a personal reflection on how the trip made you feel. The letter should"
+    },
+    {
+     "i": 112,
+     "prompt": 0,
+     "same_words": 44,
+     "identical": true,
+     "flags": [],
+     "text": " The essay should be at least 1000 words. The essay should be written in a formal academic tone, with clear structure, and with references to at least three different historical events or periods. The essay should be written in English"
+    },
+    {
+     "i": 113,
+     "prompt": 1,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Also, explain how the teacher can help the student understand the concept, not just give the answer. Use an example. For instance, the student is struggling with a math problem. The teacher could ask the student to explain their thinking, then"
+    },
+    {
+     "i": 114,
+     "prompt": 2,
+     "same_words": 43,
+     "identical": true,
+     "flags": [],
+     "text": " The story should have a clear beginning, middle, and end. The story should be at least 1000 words.\nIn the heart of the forest, there was a girl named Lila who loved to explore. One day,"
+    },
+    {
+     "i": 115,
+     "prompt": 3,
+     "same_words": 49,
+     "identical": true,
+     "flags": [],
+     "text": " When comparing cities and villages, what factors should be considered? What are the pros and cons of each? What is the best choice for a doctor? What are the key factors that influence the decision? How do these factors affect the doctor's"
+    },
+    {
+     "i": 116,
+     "prompt": 4,
+     "same_words": 40,
+     "identical": true,
+     "flags": [],
+     "text": " the 15th century with the invention of the movable type printing by Johannes Gutenberg. The first printed book was the Gutenberg Bible, which was printed in the 1450s. The printing press was a revolutionary invention that allowed"
+    },
+    {
+     "i": 117,
+     "prompt": 5,
+     "same_words": 38,
+     "identical": true,
+     "flags": [],
+     "text": " plants take in carbon dioxide and water, and use sunlight to make their own food. The process also produces oxygen as a byproduct.  The equation for photosynthesis is 6CO2 + 6H2O + light \u2192 C"
+    },
+    {
+     "i": 118,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " 1. It helps you understand other cultures better. 2. It can improve your memory and cognitive abilities. 3. It can open up new career opportunities.\nQ: What are three good reasons to learn a second language?\nA"
+    },
+    {
+     "i": 119,
+     "prompt": 7,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Include details about the scenery, the weather, and the activities you did. Make sure to use vivid language and sensory details to bring the experience to life. Also, include a personal reflection on how the trip made you feel. The letter should"
+    },
+    {
+     "i": 120,
+     "prompt": 0,
+     "same_words": 44,
+     "identical": true,
+     "flags": [],
+     "text": " The essay should be at least 1000 words. The essay should be written in a formal academic tone, with clear structure, and with references to at least three different historical events or periods. The essay should be written in English"
+    },
+    {
+     "i": 121,
+     "prompt": 1,
+     "same_words": 45,
+     "identical": false,
+     "flags": [],
+     "text": " Also, explain how the teacher can help the student understand the concept, not just give the answer. Use an example. For instance, the student is struggling with a math problem. The teacher could ask the student to explain their thought process,"
+    },
+    {
+     "i": 122,
+     "prompt": 2,
+     "same_words": 43,
+     "identical": true,
+     "flags": [],
+     "text": " The story should have a clear beginning, middle, and end. The story should be at least 1000 words.\nIn the heart of the forest, there was a girl named Lila who loved to explore. One day,"
+    },
+    {
+     "i": 123,
+     "prompt": 3,
+     "same_words": 49,
+     "identical": true,
+     "flags": [],
+     "text": " When comparing cities and villages, what factors should be considered? What are the pros and cons of each? What is the best choice for a doctor? What are the key factors that influence the decision? How do these factors affect the doctor's"
+    },
+    {
+     "i": 124,
+     "prompt": 4,
+     "same_words": 40,
+     "identical": true,
+     "flags": [],
+     "text": " the 15th century with the invention of the movable type printing by Johannes Gutenberg. The first printed book was the Gutenberg Bible, which was printed in the 1450s. The printing press was a revolutionary invention that allowed"
+    },
+    {
+     "i": 125,
+     "prompt": 5,
+     "same_words": 38,
+     "identical": true,
+     "flags": [],
+     "text": " plants take in carbon dioxide and water, and use sunlight to make their own food. The process also produces oxygen as a byproduct.  The equation for photosynthesis is 6CO2 + 6H2O + light \u2192 C"
+    },
+    {
+     "i": 126,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " 1. It helps you understand other cultures better. 2. It can improve your memory and cognitive abilities. 3. It can open up new career opportunities.\nQ: What are three good reasons to learn a second language?\nA"
+    },
+    {
+     "i": 127,
+     "prompt": 7,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Include details about the scenery, the weather, and the activities you did. Make sure to use vivid language and sensory details to bring the experience to life. Also, include a personal reflection on how the trip made you feel. The letter should"
+    }
+   ]
+  }
+ ],
+ "ok": true,
+ "references": [
+  " The essay should be at least 1000 words. The essay should be written in a formal academic tone, with clear structure, and with references to at least three different historical events or periods. The essay should be written in English",
+  " Also, explain how the teacher can help the student understand the concept, not just give the answer. Use an example. For instance, the student is struggling with a math problem. The teacher could ask the student to explain their thinking, then",
+  " The story should have a clear beginning, middle, and end. The story should be at least 1000 words.\nIn the heart of the forest, there was a girl named Lila who loved to explore. One day,",
+  " When comparing cities and villages, what factors should be considered? What are the pros and cons of each? What is the best choice for a doctor? What are the key factors that influence the decision? How do these factors affect the doctor's",
+  " the 15th century with the invention of the movable type printing by Johannes Gutenberg. The first printed book was the Gutenberg Bible, which was printed in the 1450s. The printing press was a revolutionary invention that allowed",
+  " plants take in carbon dioxide and water, and use sunlight to make their own food. The process also produces oxygen as a byproduct.  The equation for photosynthesis is 6CO2 + 6H2O + light \u2192 C",
+  " 1. It helps you understand other cultures better. 2. It can improve your memory and cognitive abilities. 3. It can open up new career opportunities.\nQ: What are three good reasons to learn a second language?\nA",
+  " Include details about the scenery, the weather, and the activities you did. Make sure to use vivid language and sensory details to bring the experience to life. Also, include a personal reflection on how the trip made you feel. The letter should"
+ ]
+}

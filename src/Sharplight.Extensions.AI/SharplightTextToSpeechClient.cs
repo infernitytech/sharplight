@@ -87,7 +87,7 @@ public sealed class SharplightTextToSpeechClient : ITextToSpeechClient
     private static DataContent ToContent(AudioBuffer audio)
     {
         using var stream = new MemoryStream();
-        WavFile.Write(stream, audio, WavSampleFormat.Pcm16);
+        WavFile.Write(stream, audio, AudioEncodingFormat.WavPcm16);
         return new DataContent(stream.ToArray(), WavMediaType);
     }
 
@@ -95,7 +95,7 @@ public sealed class SharplightTextToSpeechClient : ITextToSpeechClient
     {
         if (options is null)
         {
-            return SpeechSynthesisOptions.Default;
+            return new SpeechSynthesisOptions();
         }
 
         if (options.AudioFormat is { } format && format != WavMediaType && format != "wav")

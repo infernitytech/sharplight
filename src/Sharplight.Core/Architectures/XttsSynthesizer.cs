@@ -123,7 +123,7 @@ internal sealed class XttsSynthesizer : ISpeechSynthesizer, IVoiceCloner
     {
         ArgumentNullException.ThrowIfNull(text);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        string name = options?.VoiceProfile is { } profile ? profile.Name : options?.ReferenceAudio is not null ? "reference" : options?.Voice ?? DefaultVoice;
+        string name = options?.Voice?.ToString() ?? DefaultVoice;
         var audio = await BackgroundCompute.RunAsync(_gate, () => Synthesize(text, options, cancellationToken), cancellationToken).ConfigureAwait(false);
         return new SpeechSynthesisResult(audio, name);
     }
@@ -330,7 +330,7 @@ internal sealed class XttsSynthesizer : ISpeechSynthesizer, IVoiceCloner
         _gate.Dispose();
     }
 
-    /// <summary>Whether the model can speak with the voice of a recording (<see cref="SpeechSynthesisOptions.ReferenceAudio"/>).</summary>
+    /// <summary>Whether the model can speak with the voice of a recording (<see cref="SpeechVoice.FromRecording"/>).</summary>
     public bool SupportsCloning => XttsVoiceCloning.Supports(_model);
 
     /// <summary>A built-in speaker.</summary>
@@ -378,15 +378,15 @@ internal sealed class XttsSynthesizer : ISpeechSynthesizer, IVoiceCloner
     // The recording's voice when the request has one (kept for the next request with the same recording), else the named speaker.
     private XttsVoice VoiceFor(SpeechSynthesisOptions? options, CancellationToken cancellationToken)
     {
-        if (options?.VoiceProfile is { } profile)
+        if (options?.Voice?.Profile is { } profile)
         {
             profile.RequireArchitecture(VoiceArchitecture);
             return new XttsVoice(profile.Tensor("latents").ToFloats(), profile.Tensor("speaker").ToFloats());
         }
 
-        if (options?.ReferenceAudio is not { } recording)
+        if (options?.Voice?.Recording is not { } recording)
         {
-            return LoadVoice(options?.Voice ?? DefaultVoice);
+            return LoadVoice(options?.Voice?.Name ?? DefaultVoice);
         }
 
         if (_lastClone is { } last && ReferenceEquals(last.Recording, recording))

@@ -317,7 +317,7 @@ public sealed class CudaCodeTests
                 {
                     Devices = [new DeviceSlot { Device = device }],
                     Compile = new CompileOptions { MaxTokens = Rows, ContextLength = Rows },
-                    ReservePerDevice = 0,
+                    DeviceReserveBytes = 0,
                 });
                 var input = new float[Rows * K];
                 for (int i = 0; i < input.Length; i++)
@@ -664,7 +664,7 @@ public sealed class CudaCodeTests
         {
             Devices = [new DeviceSlot { Device = device }],
             Compile = new CompileOptions { MaxTokens = rows, ContextLength = rows },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
         var input = new float[rows * k];
         var random = new Random(7);
@@ -916,7 +916,7 @@ public sealed class CudaCodeTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = 512, ContextLength = 512 },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
             var input = new float[rows * k];
             for (int i = 0; i < input.Length; i++)
@@ -1052,7 +1052,7 @@ public sealed class CudaCodeTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = maxRows, ContextLength = Math.Max(256, total) },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
             float[] Values(int count, float step, float amplitude) => [.. Enumerable.Range(0, count).Select(i => amplitude * MathF.Sin(i * step))];
             var q = Values(total * hq * headSize, 0.37f, 2f);
@@ -1101,7 +1101,7 @@ public sealed class CudaCodeTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = 1024, ContextLength = 1024 },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
             var input = new float[tokens * K];
             for (int i = 0; i < input.Length; i++)
@@ -1193,7 +1193,7 @@ public sealed class CudaCodeTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = 1024, ContextLength = 1024 },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
             var input = new float[tokens * K];
             for (int i = 0; i < input.Length; i++)
@@ -1252,7 +1252,7 @@ public sealed class CudaCodeTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = maxTokens, ContextLength = maxTokens },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
             var input = new float[rows * k];
             for (int i = 0; i < input.Length; i++)
@@ -1296,7 +1296,7 @@ public sealed class CudaCodeTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = maxTokens, ContextLength = maxTokens },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
             var input = new float[rows * 2880];
             for (int i = 0; i < input.Length; i++)
@@ -1369,7 +1369,7 @@ public sealed class CudaCodeTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = 256, ContextLength = 256 },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
             var input = new float[rows * 512];
             for (int i = 0; i < input.Length; i++)
@@ -1408,7 +1408,7 @@ public sealed class CudaCodeTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = 256, ContextLength = 256 },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
             var input = new float[rows * 1280];
             for (int i = 0; i < input.Length; i++)
@@ -1458,7 +1458,7 @@ public sealed class CudaCodeTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = 2048, ContextLength = 2048 },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
             var input = new float[rows * 1024];
             for (int i = 0; i < input.Length; i++)
@@ -1515,7 +1515,7 @@ public sealed class CudaCodeTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256 },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
             const int Rows = 16;
             var input = new float[Rows * 256];
@@ -1554,8 +1554,8 @@ public sealed class CudaCodeTests
             using var model = CompiledModel.Compile(graph, new PlacementOptions
             {
                 Devices = [new DeviceSlot { Device = device }],
-                Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256, CacheFor = artifacts.For, AllowReducedPrecision = reduced },
-                ReservePerDevice = 0,
+                Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256, CacheFor = artifacts.For, MatrixPrecision = reduced ? MatrixPrecision.Reduced : MatrixPrecision.Strict },
+                DeviceReserveBytes = 0,
             });
         }
     }

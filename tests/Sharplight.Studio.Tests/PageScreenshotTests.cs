@@ -424,7 +424,7 @@ public sealed class PageScreenshotTests
         try
         {
             string wav = rig.Services.Directory + "/talk.wav";
-            Sharplight.Audio.WavFile.Write(wav, new Sharplight.Audio.AudioBuffer(new float[16000 * 8], 16000));
+            TestWav.Write(wav, new Sharplight.Audio.AudioBuffer(new float[16000 * 8], 16000));
             switch (state)
             {
                 case "audio-music-ace-step":
@@ -461,7 +461,7 @@ public sealed class PageScreenshotTests
                 case "speak-omnivoice-design":
                 case "speak-license-notice":
                 {
-                    var synthesizer = new Fakes.FakeSynthesizer("omnivoice") { LanguageNames = ["abkhazian", "english", "german", "japanese"] };
+                    var synthesizer = new Fakes.FakeSynthesizer("omnivoice") { SupportedLanguages = ["abkhazian", "english", "german", "japanese"] };
                     var model = new Fakes.FakeModel("omnivoice") { Kind = ModelKinds.SpeechSynthesis };
                     model.Clients[typeof(Sharplight.Speech.ISpeechSynthesizer)] = synthesizer;
                     // The library entry and the catalog first: adding the model to the runtime selects it on the page, which looks up its licence notice.
@@ -520,7 +520,7 @@ public sealed class PageScreenshotTests
                     rig.Services.Runtime.Add(model);
                     viewModel.OpenKind(ModelKinds.SpeechToSpeech, model);
                     string clip = rig.Services.Directory + "/hello.wav";
-                    Sharplight.Audio.WavFile.Write(clip, new Sharplight.Audio.AudioBuffer(new float[3200], 16000));
+                    TestWav.Write(clip, new Sharplight.Audio.AudioBuffer(new float[3200], 16000));
                     await viewModel.Converse.SetAudioAsync(clip);
                     viewModel.Converse.Panel.Apply(new Dictionary<string, string> { ["listen"] = "0" });
                     viewModel.Converse.RunCommand.Execute(null);

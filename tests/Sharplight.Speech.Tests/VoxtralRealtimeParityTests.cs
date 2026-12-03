@@ -40,7 +40,7 @@ public sealed class VoxtralRealtimeParityTests
         using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }] });
         using var fixture = SpeechEnvironment.Fixture(Fixture);
         var expected = fixture.RootElement.GetProperty(clip);
-        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(16000).Samples.ToArray();
+        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ConvertTo(16000, 1).Samples.ToArray();
         using var recognizer = new CausalAudioSpeechRecognizer(model);
         var embeddings = recognizer.Encode(samples);
         double error = SpeechEnvironment.MaxError(embeddings, expected.GetProperty("embeddings"), out double scale);

@@ -13,12 +13,12 @@ call `services.AddSharplight()`.
 
 | Assembly | Role | Main entry points |
 |---|---|---|
-| `Sharplight.Core` | Graph IR, model definition and description, runtime and provider abstractions; the task layer on top of compiled models: text generation (the former `Sharplight.Llm`: sessions, sampling, continuous batching, chat, structured output, speculative decoding, embeddings, reranking), speech recognition and synthesis, image generation; tokenizers and Jinja chat templates; audio (WAV, resampling) and image (PNG, planar tensors) I/O | `LlmModel`, `ITextGenerator`, `TaskModel`, `TaskClientProvider`, `ISpeechRecognizer`, `ISpeechSynthesizer`, `IImageGenerator`, `ModelDescription`, `InferenceEngine`, `ModelService`, `ITextEmbedder`, `ITextReranker`, `WavFile`, `PngCodec` |
+| `Sharplight.Core` | Graph IR, model definition and description, runtime and provider abstractions; the task layer on top of compiled models: text generation (the former `Sharplight.Llm`: sessions, sampling, continuous batching, chat, structured output, speculative decoding, embeddings, reranking), speech recognition and synthesis, image generation; tokenizers and Jinja chat templates; audio (WAV, resampling) and image (PNG, planar tensors) I/O | `LlmModel`, `ITextGenerator`, `TaskModel`, `TaskClientProvider`, `ISpeechRecognizer`, `ISpeechSynthesizer`, `IImageGenerator`, `ModelDescription`, `InferenceEngine`, `ModelService`, `ITextEmbedder`, `ITextReranker`, `IAudioFileDecoder`, `PngCodec` |
 | `Sharplight.Import.Gguf`, `.HuggingFace`, `.Onnx`, `.WhisperCpp`, `.Diffusers`, `.PyTorch`, `.Kokoro`, `.Snac`, `.Chatterbox`, `.CosyVoice`, `.F5Tts`, `.Xtts`, `.SileroVad`, `.Ultralytics` | Format importers into the canonical model source | `GgufImporter`, `HuggingFaceImporter`, `OnnxImporter`, `WhisperCppImporter`, `DiffusersImporter`, `services.AddXxxImporter()` |
 | `Sharplight.Video` | Video encoding and decoding through Sharplight's own LGPL FFmpeg build (shared libraries shipped with the package, bound with FFmpeg.AutoGen): MP4, WebM, MOV, Matroska, GIF, APNG; H.264, AV1, VP9, VP8, ProRes, FFV1 and the machine's hardware encoders; the core adds managed animated PNG and GIF as the fallback | `VideoEncoderCatalog`, `VideoDecoderCatalog`, `IVideoEncoder`, `IVideoDecoder`, `VideoClip`, `services.AddSharplightVideo()` |
 | `Sharplight.Cpu`, `Sharplight.Vulkan`, `Sharplight.Metal`, `Sharplight.Cuda` (+ `Sharplight.Shaders`) | Execution providers (Metal: Apple GPUs on macOS, the same Slang kernels compiled to MSL; CUDA: NVIDIA GPUs through the driver API, the Slang kernels compiled to PTX with NVRTC from `Sharplight.Cuda.Runtime`, bf16 GEMMs optionally on cuBLASLt from `Sharplight.Cuda.Blas.<rid>`, see [cuda.md](cuda.md)) | `CpuProvider`, `VulkanProvider`, `MetalProvider`, `CudaProvider` |
 | `Sharplight.Vulkan.MoltenVK` | MoltenVK for the Vulkan provider on macOS (native library only; inactive elsewhere) | none (opt-in: Mac applications that run the Vulkan provider add it; `Sharplight.Vulkan` does not reference it, #661) |
-| `Sharplight.Audio` | Native audio: decoders (WAV, FLAC, MP3, Ogg Vorbis, Ogg Opus), encoders (WAV, Ogg Opus), playback and capture devices | `IAudioDecoder`, `IAudioEncoder`, `IAudioDeviceProvider`, `services.AddSharplightAudio()` |
+| `Sharplight.Audio` | Native audio: decoders (WAV, FLAC, MP3, Ogg Vorbis, Ogg Opus), encoders (WAV, Ogg Opus), playback and capture devices | `IAudioFileDecoder`, `IAudioFileEncoder`, `IAudioDeviceProvider`, `services.AddSharplightAudio()` |
 | `Sharplight` | One registration entry point that wires up everything above | `services.AddSharplight()`, `SharplightDefaults.CreateServiceProvider()` |
 | `Sharplight.Hosting` | Model hosting for servers and apps: a `ModelHost` from options or JSON (chat, embedding, reranker and task models on shared devices), placement, fit planning, status for health checks and cluster coordinators ([hosting.md](hosting.md)) | `IModelHostManager`, `ModelHostingOptions`, `HostedModelOptions`, `ModelHostingJson`, `HostStatus`, `FitPlanner`, `services.AddSharplightHosting()` |
 | `Sharplight.Distributed` | Multi-node pipeline parallel inference ([multinode.md](multinode.md)): the remote execution provider whose devices are segment workers on other machines, the worker, the TCP transport (mutual TLS optional) | `RemoteProvider`, `RemoteComputeDevice`, `RemoteSegmentOptions`, `SegmentWorker`, `TcpSegmentTransport`, `services.AddRemoteSegments()` |
@@ -34,12 +34,13 @@ they need no extra `using`):
 
 | package | registration | registers |
 |---|---|---|
-| `Sharplight.Core` | `AddSharplightTasks()` | `TaskClientProvider`, the built-in factories (text generation, speech recognition: prompted encoder-decoders such as Whisper, Moonshine and Canary, and frame-aligned CTC / transducer models such as Parakeet, image classification/embedding, object detection, depth estimation, latent-diffusion image generation, video diffusion generation), the `ModelLoader` |
-| | `AddModelImporter<T>()`, `AddModelAdapter<T>()`, `AddCompositeModelAdapter<T>()`, `AddMultimodalArchitecture<T>()`, `AddAuxiliaryArchitecture(arch, role)` | one format / architecture (for importer and architecture packages) |
-| | `AddTaskClientFactory<TFactory>()`, `AddTaskClientFactory<TClient>(kind, create, canCreate)` | one task implementation (for architecture packages) |
-| | `AddExecutionProvider<T>()` | one execution provider (for provider packages) |
-| | `AddTaskClient<TClient>(o => ...)`, `AddTextGenerator`, `AddSpeechRecognizer`, `AddSpeechSynthesizer`, `AddImageClassifier`, `AddImageEmbedder`, `AddObjectDetector`, `AddDepthEstimator`, `AddImageSegmenter`, `AddSemanticSegmenter`, `AddTextRecognizer`, `AddImageUpscaler`, `AddImageGenerator`, `AddVideoGenerator`, `AddVideoEnhancer`, `AddAudioCodec`, `AddVoiceActivityDetector`, `AddAudioEmbedder`, `AddAudioSeparator`, `AddAudioGenerator`, `AddMusicGenerator` (each also with `(o, services) => ...`) | a task client for one configured model |
-| `Sharplight.Core` (`Sharplight.Architectures`) | `AddBuiltinArchitectures()` | the built-in adapters (incl. image encoders, image-text, DETR/RT-DETR, depth, latent diffusion), Qwen-VL prompt assembly, OuteTTS (composite adapter + speech-synthesis factory, WavTokenizer as its vocoder), the drafter architectures |
+| `Sharplight.Core` | `AddSharplightTasks()` | `TaskClientProvider`, the built-in factories (text generation, speech recognition: prompted encoder-decoders such as Whisper, Moonshine and Canary, and frame-aligned CTC / transducer models such as Parakeet, image classification/embedding, object detection, depth estimation, latent-diffusion image generation, video diffusion generation), the `ModelLoader`, the WAV audio codecs (`AddWavAudioCodecs()`) and the video codec catalogs (`AddVideoCodecCatalogs()`). Not the formats and architectures: add `AddSharplightImporters()` (or single importers) and `AddSharplightArchitectures()` |
+| | `AddModelImporter<T>()`, `AddModelAdapter<T>()`, `AddCompositeModelAdapter<T>()` (each also with a `Func<IServiceProvider, T>` factory), `AddMultimodalArchitecture<T>()`, `AddAuxiliaryArchitecture(arch, role)` | one format / architecture (for importer and architecture packages); each also adds the `ModelLoader` and the `ModelConverter` |
+| | `AddTaskClientFactory<TFactory>()`, `AddTaskClientFactory(factory)`, `AddTaskClientDelegate<TClient>(kind, create, canCreate)` | one task implementation (for architecture packages): a factory type, a factory instance, or delegates |
+| | `AddExecutionProvider<T>()` (also with a `Func<IServiceProvider, T>` factory) | one execution provider (for provider packages) |
+| | `AddTaskClient<TClient>(o => ...)`, `AddTextGenerator`, `AddSpeechRecognizer`, `AddSpeechSynthesizer`, `AddImageClassifier`, `AddImageEmbedder`, `AddObjectDetector`, `AddDepthEstimator`, `AddImageSegmenter`, `AddSemanticSegmenter`, `AddTextRecognizer`, `AddImageUpscaler`, `AddImageGenerator`, `AddVideoGenerator`, `AddVideoEnhancer`, `AddAudioCodec`, `AddVoiceActivityDetector`, `AddAudioEmbedder`, `AddAudioSeparator`, `AddAudioGenerator`, `AddMusicGenerator`, `AddTextEmbedder`, `AddTextReranker`, `AddMultiVectorEmbedder`, `AddSparseEmbedder`, `AddTextClassifier`, `AddZeroShotTextClassifier`, `AddTokenClassifier`, `AddEntityExtractor` (one form each: `(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)`) | a task client for one configured model; settings that need other services go through the options builder of `TaskLoadOptions.NameFor<TClient>(serviceKey)` (below) |
+| `Sharplight.Core` (`Sharplight.Architectures`) | `AddSharplightArchitectures()` | the built-in adapters (incl. image encoders, image-text, DETR/RT-DETR, depth, latent diffusion), Qwen-VL prompt assembly, OuteTTS (composite adapter + speech-synthesis factory, WavTokenizer as its vocoder), the drafter architectures |
+| `Sharplight.Architectures.VideoEnhancement` | `AddVideoEnhancementArchitectures()` | SeedVR2 (adapter and `IVideoEnhancer` factory) |
 | `Sharplight.Import.Gguf` / `.HuggingFace` / `.Onnx` | `AddGgufImporter()`, `AddHuggingFaceImporter(o => ...)`, `AddOnnxImporter()` | the format (ONNX also its graph adapter) |
 | `Sharplight.Import.WhisperCpp` | `AddWhisperCppImporter()` | whisper.cpp `ggml` model files |
 | `Sharplight.Import.Kokoro` | `AddKokoroImporter()` | Kokoro-82M checkpoint folders (`config.json`, `.pth` with weight normalization, `voices/*.pt`, `lexicon/*.json`) |
@@ -50,14 +51,17 @@ they need no extra `using`):
 | `Sharplight.Import.SileroVad` | `AddSileroVadImporter()` | Silero VAD checkpoints (voice activity detection) |
 | `Sharplight.Import.Ultralytics` | `AddUltralyticsImporter()` | Ultralytics YOLO checkpoints and their graph adapter (AGPL-3.0 weights: see the model's license) |
 | `Sharplight.Import.PyTorch` | `AddPyTorchImporter(o => ...)` | the restricted-unpickler settings (`TorchCheckpointOptions`) for pickle checkpoints (`pytorch_model*.bin` shards of the Hugging Face importer) |
-| `Sharplight.Core` (`Sharplight.Package`) | `AddPackageImporter()` | the `.slm` importer and the `ModelConverter` |
-| `Sharplight.Cpu`, `Sharplight.Vulkan`, `Sharplight.Metal`, `Sharplight.Cuda` | `AddCpuProvider()`, `AddVulkanProvider(o => ...)`, `AddMetalProvider(o => ...)`, `AddCudaProvider(o => ...)` | the provider (register GPUs first: discovery keeps the order; `AddSharplightProviders()` registers Metal, Vulkan, CPU, so Apple silicon prefers Metal (Vulkan there only with the opt-in `Sharplight.Vulkan.MoltenVK`, else unavailable with the reason); the CUDA provider is opt-in and registered after Vulkan, which stays the default on NVIDIA GPUs) |
-| `Sharplight.Audio` | `AddSharplightAudio(o => ...)` | native audio (own C library over miniaudio, libopus, libogg, opusfile, libvorbis): `IAudioDecoder` (WAV, FLAC, MP3, Ogg Vorbis, Ogg Opus), `IAudioEncoder` (WAV, Ogg Opus), `IAudioDeviceProvider` (playback and capture streams); replaces the WAV-only `AddWavAudio()` services of the core, which stay the fallback when the native library cannot be loaded |
-| `Sharplight.Core` | `AddVideoEncoders()` (also called by `AddSharplightTasks()`) | the `VideoEncoderCatalog` with the managed animated PNG and GIF encoders, and the (empty) `VideoDecoderCatalog` ([Video encoding](#video-encoding)) |
-| `Sharplight.Video` | `AddSharplightVideo(o => ...)` | one `FfmpegVideoEncoder` per format (MP4, WebM, MOV, Matroska, GIF, APNG; preferred over the managed encoders) and the `FfmpegVideoDecoder` (`SharplightVideoOptions.EnableHardwareEncoders`), plus everything of `AddVideoEncoders()` |
+| `Sharplight.Core` (`Sharplight.Package`) | `AddPackageImporter()` | the `.slm` importer |
+| `Sharplight.Cpu`, `Sharplight.Vulkan`, `Sharplight.Metal`, `Sharplight.Cuda` | `AddCpuProvider()`, `AddVulkanProvider(o => ...)`, `AddMetalProvider(o => ...)`, `AddCudaProvider(o => ...)` | the provider (register GPUs first: discovery keeps the order; `AddSharplightProviders()` registers Metal, Vulkan, CPU, so Apple silicon prefers Metal (Vulkan there only with the opt-in `Sharplight.Vulkan.MoltenVK`, else unavailable with the reason); the CUDA provider is a package of its own (`Sharplight.Cuda`, not part of `Sharplight`), opt-in and registered after Vulkan, which stays the default on NVIDIA GPUs) |
+| `Sharplight.Audio` | `AddSharplightAudio(o => ...)` | native audio (own C library over miniaudio, libopus, libogg, opusfile, libvorbis): `IAudioFileDecoder` (WAV, FLAC, MP3, Ogg Vorbis, Ogg Opus), `IAudioFileEncoder` (WAV, Ogg Opus), `IAudioDeviceProvider` (playback and capture streams); replaces the WAV-only `AddWavAudioCodecs()` services of the core, which stay the fallback when the native library cannot be loaded |
+| `Sharplight.Core` | `AddWavAudioCodecs()` (also called by `AddSharplightTasks()`) | the WAV-only `IAudioFileDecoder` / `IAudioFileEncoder`, unless another implementation is registered |
+| `Sharplight.Core` | `AddVideoCodecCatalogs()` (also called by `AddSharplightTasks()`) | the `VideoEncoderCatalog` with the managed animated PNG and GIF encoders, and the (empty) `VideoDecoderCatalog` ([Video encoding](#video-encoding)) |
+| `Sharplight.Video` | `AddSharplightVideo(o => ...)` | one `FfmpegVideoEncoder` per format (MP4, WebM, MOV, Matroska, GIF, APNG; preferred over the managed encoders) and the `FfmpegVideoDecoder` (`SharplightVideoOptions.EnableHardwareEncoders`), plus everything of `AddVideoCodecCatalogs()` |
 | `Sharplight.Core` | `AddSharplightStorage()`, `AddSharplightStorage(layout)` | the `StorageLayout` (portable, system or custom location of configuration, data, models, caches and logs; [storage.md](storage.md)) |
-| `Sharplight` | `AddSharplight()` | all of the above: `AddSharplightStorage()`, `AddSharplightModelFormats()`, `AddSharplightProviders()`, `AddSharplightTasks()`, `AddSharplightAudio()`, `AddSharplightVideo()` |
-| `Sharplight.Extensions.AI` | `AddSharplightChatClient(o => ...)`, `AddSharplightEmbeddingGenerator(o => ...)`, `AddSharplightSpeechToTextClient()`, ... | Microsoft.Extensions.AI adapters |
+| `Sharplight` | `AddSharplightImporters()` | the importers of every format the package ships (GGUF, Hugging Face with the PyTorch checkpoint importers, ONNX, whisper.cpp, diffusers, the TTS / audio formats, Silero VAD, Ultralytics, SeedVR2, `.slm`); importers only |
+| `Sharplight` | `AddSharplightProviders()` | Metal, Vulkan, CPU (in that order) |
+| `Sharplight` | `AddSharplight(o => ...)` | all of the above: `AddSharplightStorage()`, `AddSharplightImporters()`, `AddSharplightArchitectures()`, `AddVideoEnhancementArchitectures()`, the Metal / Vulkan / CPU providers, `AddSharplightTasks()`, `AddSharplightAudio()`, `AddSharplightVideo()`. `SharplightOptions` turns parts off (`Metal`, `Vulkan`, `Audio`, `Video`, `VideoEnhancement`; all on by default). CUDA: reference `Sharplight.Cuda` and call `AddCudaProvider()` |
+| `Sharplight.Extensions.AI` | `AddSharplightChatClient(o => ...)` (`LlmLoadOptions` named `TaskLoadOptions.NameFor<IChatClient>(key)`), `AddSharplightEmbeddingGenerator(o => ...)`, `AddSharplightSpeechToTextClient()`, ... | Microsoft.Extensions.AI adapters |
 | `Sharplight.Distributed` | `AddRemoteSegments(o => ...)` | the `RemoteDevicePool` (segment workers as devices, reconnected after a failure) and `RemoteSegmentOptions` (transport and TLS, heartbeats, timeouts, weight verification); the remote provider stays out of the execution provider catalog |
 | `Sharplight.Hosting` | `AddSharplightHosting(o => ...)`, `AddSharplightHosting("hosting.json")` | the `IModelHostManager` and its `ModelHost`, the `DeviceInventory`, the placement policy, the chat / embedding / reranker / task loader factories and the startup loader ([hosting.md](hosting.md)) |
 | `Sharplight.AspNetCore` | `AddSharplightServer(host, o => ...)`, `AddSharplightServer(o => ...)` (the container's `ModelHost`), `AddSharplightEmbeddings`, `AddSharplightReranker` | the HTTP server (then `app.UseSharplightServer()`, `app.MapSharplightServer()`) |
@@ -116,12 +120,14 @@ also bind from configuration. What the container hands out:
 
 ```csharp
 var services = new ServiceCollection()
-    .AddSharplight()                                                    // or pick: .AddGgufImporter().AddBuiltinArchitectures().AddCpuProvider()
+    .AddSharplight()                                                    // or pick: .AddGgufImporter().AddSharplightArchitectures().AddCpuProvider().AddSharplightTasks()
     .Configure<VulkanProviderOptions>(o => o.EnableValidation = true)
-    .AddTextGenerator((o, sp) =>
+    .AddTextGenerator(o => o.ModelPath = "qwen3-4b-q4_k_m.gguf");
+// Settings that need other services: the options builder of the registration's options name.
+services.AddOptions<TaskLoadOptions>(TaskLoadOptions.NameFor<ITextGenerator>())
+    .Configure<ExecutionProviderCatalog>((o, providers) =>
     {
-        var gpu = sp.GetRequiredService<ExecutionProviderCatalog>().Discover().First(d => d.Availability.IsAvailable).Provider;
-        o.ModelPath = "qwen3-4b-q4_k_m.gguf";
+        var gpu = providers.Discover().First(d => d.Availability.IsAvailable).Provider;
         o.Devices = [new DeviceSlot { Device = gpu.OpenDevice(gpu.GetDevices()[0]) }];
     });
 await using var provider = services.BuildServiceProvider();
@@ -144,9 +150,9 @@ leak when instances are created repeatedly), so only the options of the provider
 | before | after |
 |---|---|
 | `GgufImporter.Register()`, `HuggingFaceImporter.Register()`, `OnnxImporter.Register()`, `ModelPackageImporter.Register()` | `services.AddGgufImporter()`, `.AddHuggingFaceImporter()`, `.AddOnnxImporter()`, `.AddPackageImporter()` (a new format: `services.AddModelImporter<MyImporter>()`) |
-| `BuiltinAdapters.RegisterAll()`, `ModelAdapterRegistry.Register(a)`, `ModelAdapterRegistry.RegisterAuxiliaryOnly(arch, role)`, `MultimodalRegistry.Register(m)` | `services.AddBuiltinArchitectures()`, `.AddModelAdapter<T>()`, `.AddAuxiliaryArchitecture(arch, role)`, `.AddMultimodalArchitecture<T>()` |
+| `BuiltinAdapters.RegisterAll()`, `ModelAdapterRegistry.Register(a)`, `ModelAdapterRegistry.RegisterAuxiliaryOnly(arch, role)`, `MultimodalRegistry.Register(m)` | `services.AddSharplightArchitectures()`, `.AddModelAdapter<T>()`, `.AddAuxiliaryArchitecture(arch, role)`, `.AddMultimodalArchitecture<T>()` |
 | `ModelAdapterRegistry.RegisterComposite(a)` (an `IModelAdapter` with `CanLoad(ModelSourceSet)`) | `services.AddCompositeModelAdapter<T>()` with `T : ICompositeModelAdapter` (`CanLoad(sources)`, `Build(sources, options, architectures)`: component models are built with the catalog it gets) |
-| `services.AddSharplightSpeechSynthesis()` (now in Sharplight.Core) | part of `services.AddBuiltinArchitectures()` |
+| `services.AddSharplightSpeechSynthesis()` (now in Sharplight.Core) | part of `services.AddSharplightArchitectures()` |
 | `CpuProvider.Register()`, `ProviderRegistry.Register(() => new VulkanProvider())`, `VulkanProvider.EnableValidation = true` | `services.AddCpuProvider()`, `.AddVulkanProvider(o => o.EnableValidation = true)` |
 | `ModelImporterRegistry.Open/OpenSet(path)`, `ModelAdapterRegistry.Build(sources)` | `loader.Open(path, auxiliary)`, `loader.Build(sources)` |
 | `ProviderRegistry.Discover()` (tuples), `ProviderRegistry.ForProfile(p)`, `devicePool.Open("vulkan", 0)` | `providers.Discover()` (`DiscoveredProvider`), `providers.TryFindForProfile(p, out var provider)`, `devicePool.Open(providers, "vulkan", 0)` |
@@ -158,6 +164,20 @@ leak when instances are created repeatedly), so only the options of the provider
 | `services.AddSharplight(host, ...)`, `app.UseSharplight()`, `app.MapSharplight()` (AspNetCore) | `services.AddSharplightServer(host, ...)`, `app.UseSharplightServer()`, `app.MapSharplightServer()` |
 | `services.AddSharplightChatClient(path, load, ...)` | `services.AddSharplightChatClient(o => { o.ModelPath = path; o.Devices = [...]; }, client => ...)` |
 
+### Registration names in 0.6 (#1083)
+
+| before (0.5) | after (0.6) |
+|---|---|
+| `services.AddSharplightModelFormats()` (importers, architectures and video enhancement) | `services.AddSharplightImporters().AddSharplightArchitectures().AddVideoEnhancementArchitectures()` (`AddSharplight()` calls all three) |
+| `services.AddBuiltinArchitectures()` | `services.AddSharplightArchitectures()` |
+| `services.AddWavAudio()` | `services.AddWavAudioCodecs()` (`AddSharplightTasks()` calls it) |
+| `services.AddVideoEncoders()` | `services.AddVideoCodecCatalogs()` (`AddSharplightTasks()` calls it) |
+| `services.AddModelLoader()` | internal: every importer / architecture registration and `AddSharplightTasks()` add the loader |
+| `services.AddPackageImporter()` also adding `ModelConverter` | the loader brings the `ModelConverter`; `AddPackageImporter()` adds only the `.slm` importer |
+| `services.AddTextGenerator((o, sp) => ...)` (every task-client adder, `AddTaskClient<T>`, `AddSharplightChatClient`, `AddSharplightEmbeddingGenerator`) | `services.AddTextGenerator(o => ...)`; for services: `services.AddOptions<TaskLoadOptions>(TaskLoadOptions.NameFor<ITextGenerator>(key)).Configure<TDep>((o, dep) => ...)` (`LlmLoadOptions` / `NameFor<IChatClient>` for the chat client) |
+| `services.AddTaskClientFactory<TClient>(kind, create, canCreate)` | `services.AddTaskClientDelegate<TClient>(kind, create, canCreate)` |
+| `services.AddSharplight()` with no switches | `services.AddSharplight(o => { o.Vulkan = false; o.Audio = false; ... })` (`SharplightOptions`) |
+
 ## Tasks: one model concept, one client pattern
 
 Every model kind is the same thing to the engine: a `ModelDefinition` with graphs and weights plus a `ModelDescription` (kind and
@@ -167,9 +187,9 @@ of an `.slm` package) into a `TaskModel`. What an application calls is a **task 
 | kind (`ModelKinds`) | client | whole result | streaming | request options | result |
 |---|---|---|---|---|---|
 | `text-generation` | `ITextGenerator` | `GenerateAsync(prompt)` | `GenerateStreamingAsync` → `GeneratedToken` | `TextGenerationOptions` | `TextGenerationResult` |
-| `speech-recognition` | `ISpeechRecognizer` | `TranscribeAsync(AudioBuffer)` | `TranscribeStreamingAsync` → `TranscriptionSegment` (a recording, segment by segment); `TranscribeLiveAsync(IAsyncEnumerable<AudioBuffer>)` → `SpeechRecognitionUpdate` (live audio in, partial and final text out; model-support section 13 "Live transcription") | `SpeechRecognitionOptions` | `Transcription` |
+| `speech-recognition` | `ISpeechRecognizer` | `TranscribeAsync(AudioBuffer)` | `TranscribeStreamingAsync` → `TranscriptionSegment` (a recording, segment by segment); `TranscribeLiveAsync(IAsyncEnumerable<AudioBuffer>)` → `SpeechRecognitionUpdate` (live audio in, partial and final text out; model-support section 13 "Live transcription") | `SpeechRecognitionOptions` | `SpeechRecognitionResult` |
 | `speech-synthesis` | `ISpeechSynthesizer` | `SynthesizeAsync(text)` | `SynthesizeStreamingAsync` → `AudioBuffer` | `SpeechSynthesisOptions` | `SpeechSynthesisResult` |
-| `speech-to-speech` | `ISpeechConversation` | `RespondAsync(AudioBuffer)` (the model's audio on the input's timeline, its text) | `ConverseAsync(IAsyncEnumerable<AudioBuffer>)` → `SpeechConversationUpdate` (audio and text chunk by chunk while the user's audio streams in) | `SpeechConversationOptions` (audio / text sampling, listening time after the input, chunk frames) | `SpeechConversationResult` |
+| `speech-to-speech` | `ISpeechConversation` | `RespondAsync(AudioBuffer)` (the model's audio on the input's timeline, its text) | `RespondStreamingAsync(IAsyncEnumerable<AudioBuffer>)` → `SpeechConversationUpdate` (audio and text chunk by chunk while the user's audio streams in) | `SpeechConversationOptions` (audio / text sampling, listening time after the input, chunk frames) | `SpeechConversationResult` |
 | `image-generation` | `IImageGenerator` | `GenerateAsync(ImageGenerationRequest)` | `GenerateStreamingAsync` → `ImageGenerationUpdate` | `ImageGenerationOptions` | `ImageGenerationResult` |
 | `video-generation` | `IVideoGenerator` | `GenerateAsync(VideoGenerationRequest)` | `GenerateStreamingAsync` → `VideoGenerationUpdate` | `VideoGenerationOptions` | `VideoGenerationResult` |
 | `video-enhancement` | `IVideoEnhancer` | `EnhanceAsync(VideoEnhancementRequest)`, `EnhanceImageAsync(ImageInput)` | `EnhanceStreamingAsync` → `VideoEnhancementUpdate` (finished frames batch by batch) | `VideoEnhancementOptions` (size or scale, frames per batch, colour correction, seed) | `VideoEnhancementResult` |
@@ -181,12 +201,12 @@ of an `.slm` package) into a `TaskModel`. What an application calls is a **task 
 | `ocr` | `ITextRecognizer` | `RecognizeAsync(ImageInput)` | - | `TextRecognitionOptions` (max tokens, `Task`, `Input`) | `TextRecognition` (text, `TextRegion`s with optional boxes); also implemented by decoder-only vision-language recognizers (GLM-OCR: tasks `text`, `formula`, `table`; GOT-OCR 2.0: `text`, `format`). `DocumentReader(IObjectDetector layout, ITextRecognizer recognizer).ReadAsync(page)` runs layout, then OCR per region in reading order, and returns a `DocumentPage` of `DocumentRegion`s |
 | `image-upscaling` | `IImageUpscaler` | `UpscaleAsync(ImageInput)` | - (`IProgress<double>` reports finished tiles) | `ImageUpscalingOptions` (tile size, tile padding) | `ImageInput` at `Scale` times the size |
 | `audio-codec` | `IAudioCodec` | `EncodeAsync(AudioBuffer)` → codes, `DecodeAsync(CodecCodes)` → `AudioBuffer` | - | `AudioCodecOptions` (number of codebooks) | `CodecCodes` (codebook-major i32 codes, per-chunk `Scales` of normalizing codecs) |
-| `voice-activity` | `IVoiceActivityDetector` | `DetectAsync(AudioBuffer)` → segments, `ComputeProbabilitiesAsync` | - | `VoiceActivityDetectionOptions` (thresholds, minimum speech and silence, padding, maximum segment) | `SpeechSegment` (start and end sample, `Start`, `End`) |
+| `voice-activity` | `IVoiceActivityDetector` | `DetectAsync(AudioBuffer)` → segments, `GetProbabilitiesAsync` | - | `VoiceActivityDetectionOptions` (thresholds, minimum speech and silence, padding, maximum segment) | `SpeechSegment` (start and end sample, `Start`, `End`) |
 | `image-segmentation-semantic` | `ISemanticSegmenter` | `SegmentAsync(ImageInput)` | - | `SemanticSegmentationOptions` (resize to the input, logits) | `SemanticSegmentation` (label map, `ClassNames`, `Mask(classId)`, `Alpha` for matting models) |
 | `audio-embedding` | `IAudioEmbedder` | `EmbedAudioAsync(AudioBuffer)`, `EmbedTextAsync`, `ClassifyZeroShotAsync` | - | `AudioEmbeddingOptions`, `AudioClassificationOptions` | `ReadOnlyMemory<float>`, `AudioClassification` |
 | `audio-separation` | `IAudioSeparator` | `SeparateAsync(AudioBuffer)` | - (`IProgress<double>` reports the fraction done) | `AudioSeparationOptions` (chunk overlap) | `SeparatedStem`s (one per `Stems` entry) |
-| `audio-generation` | `IAudioGenerator` | `GenerateAsync(AudioGenerationRequest)`, `GenerateLatentsAsync` | `GenerateStreamingAsync` → `AudioGenerationUpdate` (denoising steps) | `AudioGenerationOptions` (steps, guidance, shift, seed, noise); `Defaults` → `AudioGenerationDefaults` | `AudioGenerationResult` (audio, seed), `AudioLatents` |
-| `music-generation` | `IMusicGenerator` | `GenerateAsync(MusicGenerationRequest)`, `GenerateCodesAsync` | `GenerateStreamingAsync` → `AudioGenerationUpdate` (code frames, audio pieces) | `MusicGenerationOptions` (guidance, sampling, seed); `Defaults` → `MusicGenerationDefaults` | `AudioGenerationResult`, `CodecCodes` |
+| `audio-generation` | `IAudioGenerator` | `GenerateAsync(AudioGenerationRequest)` | `GenerateStreamingAsync` → `AudioGenerationUpdate` (denoising steps) | `AudioGenerationOptions` (steps, guidance, shift, seed); `Defaults` → `AudioGenerationDefaults` | `AudioGenerationResult` (audio, seed) |
+| `music-generation` | `IMusicGenerator` | `GenerateAsync(MusicGenerationRequest)` | `GenerateStreamingAsync` → `AudioGenerationUpdate` (code frames, audio pieces) | `MusicGenerationOptions` (guidance, sampling, seed); `Defaults` → `MusicGenerationDefaults` | `AudioGenerationResult` |
 | `text-embedding` | `ITextEmbedder` | `EmbedAsync(texts)`, `EmbedTokensAsync` | - | `TextEmbeddingOptions` (prompt, dimensions, truncation) | `TextEmbeddingResult` |
 | `text-reranking` | `ITextReranker` | `RerankAsync(query, documents)` | - | `TextRerankingOptions` (instruction, truncation) | `TextRerankingResult` |
 | `multi-vector-embedding` | `IMultiVectorEmbedder` (also `ITextReranker`) | `EmbedQueriesAsync(queries)`, `EmbedDocumentsAsync(documents)`; visual models `IVisualDocumentEmbedder.EmbedImagesAsync(images)` | - | `MultiVectorEmbeddingOptions` (truncation) | `MultiVectorEmbeddingResult` (`LateInteraction.MaxSim`) |
@@ -200,12 +220,13 @@ unset values take the model's defaults, which generators and enhancers report as
 (`ImageGenerationDefaults`, `VideoGenerationDefaults`, `VideoEnhancementDefaults`); generation that produces intermediate output streams
 it through a `...StreamingAsync` method, and long single-result operations take an optional `IProgress<T>` before the cancellation token.
 
-`SpeechSynthesisOptions` carries the voice: a built-in `Voice`, or a recording in `ReferenceAudio` (voice cloning) with its words in
-`ReferenceText` for models that align them (F5-TTS, CosyVoice 3 zero-shot), and `Instructions`, a natural-language instruction on how to speak
-for models that take one (CosyVoice 3: dialect, emotion, speed).
-Multi-speaker models (VibeVoice) read a script of `Speaker N: text` lines and take one voice per speaker in `SpeakerVoices` (speaker label to `VoiceProfile`; `ReferenceAudio` and
-`VoiceProfile` serve the first speaker); `DiffusionSteps` and `GuidanceScale` set the denoising steps per frame and the classifier-free guidance of models whose acoustic features come from a
-diffusion head.
+`SpeechSynthesisOptions` carries the voice as one `Voice` of type `SpeechVoice`: `SpeechVoice.Named("af_heart")` for a built-in voice (a string converts
+implicitly, so `Voice = "af_heart"` works), `SpeechVoice.FromRecording(audio, text)` for a recording (voice cloning; `text` is the words spoken in it, optional, for models
+that align them: F5-TTS, CosyVoice 3 zero-shot) and `SpeechVoice.FromProfile(profile)` for a saved voice (a `VoiceProfile` converts implicitly); the properties are `Name`,
+`Recording`, `RecordingText` and `Profile`. `Instructions` is a natural-language instruction on how to speak for models that take one (CosyVoice 3: dialect, emotion, speed).
+Multi-speaker models (VibeVoice) read a script of `Speaker N: text` lines and take one voice per speaker in `SpeakerVoices` (`IReadOnlyDictionary<string, SpeechVoice>`, speaker label
+to any kind of voice; the first speaker falls back to `Voice`); `DiffusionSteps` and `GuidanceScale` set the denoising steps per frame and the classifier-free guidance of models whose acoustic features come from a
+diffusion head. `ISpeechSynthesizer.SupportedLanguages` lists the language names of models that have them (OmniVoice, Qwen3-TTS; empty for most).
 
 **Streaming synthesis.** `SynthesizeStreamingAsync` yields audio chunks while the model is still generating, so playback can start early. CosyVoice 3 runs
 the flow with the chunk-causal attention of the reference's `stream=True` (a `cosyvoice_flow_estimator_chunked` graph next to the full-attention one; packages imported before
@@ -217,14 +238,14 @@ with the previous chunk. The other models stream per sentence or word. Studio's 
 **Saved voices.** A cloning model (`IVoiceCloner`, taken with `GetService(typeof(IVoiceCloner))`: Chatterbox, XTTS v2, CosyVoice 3, F5-TTS, VibeVoice) turns a recording into a `VoiceProfile`
 once (`CreateVoiceAsync(name, recording, referenceText)`): the conditioning tensors the model derived (speaker embeddings, prompt tokens and mel, style latents; F5-TTS keeps the
 recording itself with its words). `VoiceLibrary` stores them in the layout's `voices` data folder (`new VoiceLibrary(StorageLayout)`): one folder per voice with `voice.json` (name,
-architecture family, reference text, where each tensor lies) and `tensors.bin`. A request passes `SpeechSynthesisOptions.VoiceProfile` instead of the recording and gets the same
+architecture family, reference text, where each tensor lies) and `tensors.bin`. A request passes `SpeechVoice.FromProfile(profile)` (or the profile itself) as `Voice` instead of the recording and gets the same
 audio, without running the encoders again; a voice of another model family is rejected. Studio's Speak page saves a voice from the reference recording (a file or the microphone),
 lists the saved voices of the chosen model and deletes them.
 
 **Text normalization.** `Sharplight.Speech.Normalization.TextNormalizers.For(language)` spells numbers, ordinals, dates, clock times, currency amounts, percentages and common
 abbreviations as words for EN, DE, FR, ES, IT, PT, ZH and JA (`ITextNormalizer`). CosyVoice 3, Chatterbox, XTTS, F5-TTS and Orpheus apply it by default to the request's
-`Language` (else the text's script); `SpeechSynthesisOptions.TextNormalizer` replaces it (for any model, Kokoro and OuteTTS included) and `NormalizeText = false` passes the
-text as written.
+`Language` (else the text's script). `SpeechSynthesisOptions.TextNormalizer` decides: null is the model's default, `TextNormalizers.None` passes the text as written,
+`TextNormalizers.Default` is the built-in normalizer of the language on every model (Kokoro and OuteTTS included), or pass a custom `ITextNormalizer`.
 
 Every client is an `ITaskClient`: `Metadata` (kind, model name, architecture), `GetService(Type)` for the objects behind it,
 `IDisposable` (it owns its compiled graphs, not the model), async calls with a `CancellationToken`. The shape mirrors
@@ -235,7 +256,7 @@ and image abstractions are still experimental.
 Implementations are `ITaskClientFactory` services (kind, client type, `CanCreate(model)`, `Create(model)`), resolved by the
 `TaskClientProvider` from the model's kind; the last registration that accepts a model wins. Architecture packages register theirs
 next to their adapters (`services.AddTaskClientFactory<MyRecognizerFactory>()`, or from delegates
-`services.AddTaskClientFactory<ISpeechRecognizer>(ModelKinds.SpeechRecognition, model => ...)`); a new kind
+`services.AddTaskClientDelegate<ISpeechRecognizer>(ModelKinds.SpeechRecognition, model => ...)`); a new kind
 (depth estimation, audio codecs, time series, ...) is a new kind string, client interface and factory, without changes to Core types.
 Text generation is built in: `LlmModel` is the text-generation model and `LlmModel.CreateTextGenerator()` its client.
 
@@ -254,7 +275,8 @@ var generator = provider.GetRequiredService<ITextGenerator>();
 TextGenerationResult completion = await generator.GenerateAsync("The capital of France is", new TextGenerationOptions { MaxTokens = 32 });
 
 var recognizer = provider.GetRequiredKeyedService<ISpeechRecognizer>("whisper");
-Transcription text = await recognizer.TranscribeAsync(WavFile.Read("talk.wav"));
+var decoder = provider.GetRequiredService<IAudioFileDecoder>();   // services.AddWavAudioCodecs() or AddSharplightAudio()
+SpeechRecognitionResult text = await recognizer.TranscribeAsync(decoder.Decode("talk.wav"));
 ```
 
 Without task registrations: `using var model = TaskModel.Load(loader, new TaskLoadOptions { ModelPath = path, Devices = [slot] })`, then
@@ -264,9 +286,10 @@ component graph with the component's default bounds, consulting the package's pr
 view of it (`new LlmModel(model)`, sessions, batch decoders), and so is the decision-model scorer (`new SpanScorer(model)`); the
 compilation artifacts of all of them are `model.Artifacts` (`Export(tiers)` to store them with a package).
 
-Audio and image I/O for the task layer: `AudioBuffer` (interleaved float samples; `ToMono`, `Resample`, `ToModelInput`),
-`AudioResampler` (band-limited windowed sinc), `WavFile` (read: integer PCM 8/16/24/32-bit and float 32/64-bit, plain or
-`WAVE_FORMAT_EXTENSIBLE`; write: PCM16, PCM24, PCM32, float32), `PngCodec` (encode RGB; decode 8-bit gray, gray+alpha, RGB, RGBA and
+Audio and image I/O for the task layer: `AudioBuffer` (interleaved float samples; `ToMono`, `Resample` (band-limited windowed sinc), `ConvertTo(rate, channels)`),
+`IAudioFileDecoder` / `IAudioFileEncoder` (audio files, resolved from the container: `services.AddWavAudioCodecs()` is the built-in WAV, read as integer PCM 8/16/24/32-bit and float 32/64-bit, plain or
+`WAVE_FORMAT_EXTENSIBLE`, written as `AudioEncodingFormat.WavPcm16`, `WavPcm24`, `WavPcm32` or `WavFloat32`; `services.AddSharplightAudio()` adds FLAC, MP3, Ogg Vorbis and Opus decoding and Ogg Opus encoding;
+`AudioEncodeOptions.BitrateKilobitsPerSecond` is null for the encoder's default), `PngCodec` (encode RGB; decode 8-bit gray, gray+alpha, RGB, RGBA and
 palette PNGs) and `PlanarImage` (8-bit interleaved RGB to and from `[3, height, width]` float planes in any value range).
 
 ### Threading contract
@@ -291,8 +314,8 @@ Task clients are safe to call from a UI thread, and implementations (built-in or
   their UI thread (throttled: progress can be reported per kernel, per tensor or per token).
 - **One request at a time per client**: built-in clients serialize requests (later ones wait for the earlier). Disposing a client while
   a request runs is not supported.
-- **Loads and compilations are cancellable** (#638): `TaskLoadOptions.CancellationToken` (also on `LlmLoadOptions`, `SpanScorerLoadOptions`)
-  or the token of `TaskModel.Load` / `LoadAsync` abandons the model (and its `LlmModel` view): it is checked between load stages and inside every
+- **Loads and compilations are cancellable** (#638): the token of `TaskModel.Load` / `LoadAsync` (the model's lifetime token; the load options
+  carry none since 0.6) abandons the model (and its `LlmModel` view): it is checked between load stages and inside every
   compilation of the model (segments, kernels, weight uploads; `TaskModel.CancellationToken`, also for clients' lazy first compiles), which then
   throws `OperationCanceledException` after releasing what it allocated. Cancel it only to abandon the model. `ModelHost.CancelLoad(name)`
   (`IModelHostManager.CancelLoad`) stops a hosted load; `UnloadAsync` of a loading model cancels it too (a pinned one's only with `force`), and so
@@ -328,8 +351,8 @@ tokens (`SpeechKeys`). A request computes the log-mel features of the whole reco
 encoder, detects the language when `SpeechRecognitionOptions.Language` is null, and decodes greedily (or with `Sampling`, or with a
 beam search of `BeamSize` beams scored like transformers' `num_beams`) with Whisper's timestamp rules. Long recordings advance to the last complete timestamp segment of each window; `ConditionOnPreviousText`
 prompts each window with the text so far, `Prompt` conditions the first. `Timestamps = TimestampGranularity.None` decodes without
-timestamp tokens (one segment per window, as transformers does by default). Each `TranscriptionSegment` carries its token ids, mean log
-probability and no-speech probability. `TemperatureFallback` (`TemperatureFallbackOptions.Default`: the original Whisper's 0.2 .. 1.0, compression ratio 2.4, log probability -1, best of 5; off by default as in transformers) decodes a failed window again by sampling at rising temperatures. `TimestampGranularity.Word` gives `TranscriptionSegment.Words` from the cross-attention of the checkpoint's alignment heads (the decoder component's `align` graph, `WellKnown.AlignGraph`), aligned with dynamic time warping as in the original Whisper; the word probability is the token's probability among the text tokens while decoding. `TranscriptionSegment.Speaker` names the speaker of models that diarize (VibeVoice-ASR: one pass over a long recording, segments with speaker numbers and start and end times, yielded as each is complete).
+timestamp tokens (one segment per window, as transformers does by default). Each `TranscriptionSegment` carries its mean log
+probability and no-speech probability. `TemperatureFallback` (`TemperatureFallbackOptions.Whisper`: the original Whisper's 0.2 .. 1.0, compression ratio 2.4, log probability -1, best of 5; off by default as in transformers) decodes a failed window again by sampling at rising temperatures. `TimestampGranularity.Word` gives `TranscriptionSegment.Words` from the cross-attention of the checkpoint's alignment heads (the decoder component's `align` graph, `WellKnown.AlignGraph`), aligned with dynamic time warping as in the original Whisper; the word probability is the token's probability among the text tokens while decoding. `TranscriptionSegment.Speaker` names the speaker of models that diarize (VibeVoice-ASR: one pass over a long recording, segments with speaker numbers and start and end times, yielded as each is complete).
 
 The same recognizer serves the other prompted encoder-decoders: Moonshine (raw-waveform encoder over variable-length windows, start token
 only, no timestamps) and Canary (FastConformer encoder, a prompt template with source and target language; `Translate` targets English,
@@ -345,7 +368,7 @@ var services = new ServiceCollection().AddSharplight()
     .AddSpeechRecognizer(o => { o.ModelPath = "ggml-small.bin"; o.Devices = [slot]; });   // or a HF directory / .slm
 await using var provider = services.BuildServiceProvider();
 var recognizer = provider.GetRequiredService<ISpeechRecognizer>();
-var result = await recognizer.TranscribeAsync(WavFile.Read("talk.wav"), new SpeechRecognitionOptions { Language = "en" });
+var result = await recognizer.TranscribeAsync(decoder.Decode("talk.wav"), new SpeechRecognitionOptions { Language = "en" });
 foreach (var segment in result.Segments)
 {
     Console.WriteLine($"[{segment.Start:mm\\:ss\\.ff} - {segment.End:mm\\:ss\\.ff}] {segment.Text}");
@@ -394,15 +417,15 @@ a causal sliding window).
 
 ```csharp
 using var codec = provider.GetRequiredService<TaskClientProvider>().Create<IAudioCodec>(model);
-CodecCodes codes = await codec.EncodeAsync(WavFile.Read("talk.wav"), new AudioCodecOptions { Codebooks = 8 });
+CodecCodes codes = await codec.EncodeAsync(decoder.Decode("talk.wav"), new AudioCodecOptions { Codebooks = 8 });
 AudioBuffer again = await codec.DecodeAsync(codes);
 ```
 
 `voice-activity` models (Silero VAD v5, imported from its 16 kHz ONNX export by `Sharplight.Import.SileroVad`) have one component whose stateful graph `vad_step` runs once
-per 512-sample frame (the frame with the 64 samples before it, and the recurrent state in and out). `IVoiceActivityDetector.ComputeProbabilitiesAsync` returns the frame
+per 512-sample frame (the frame with the 64 samples before it, and the recurrent state in and out). `IVoiceActivityDetector.GetProbabilitiesAsync` returns the frame
 probabilities, `DetectAsync` the segments (`SpeechSegmentation.FromProbabilities` is the reference implementation's hysteresis, minimum durations, padding and splitting
 of overlong segments, usable with any detector). Long-form speech recognition can use a detector as pre-segmentation:
-`new SpeechRecognitionOptions { UseVoiceActivityDetection = true, VoiceActivityDetector = detector }` (or resolved from the container, see "Registration" below) transcribes only the speech, in windows of at most 30 s that start
+`new SpeechRecognitionOptions { VoiceActivity = new() }` (a non-null `VoiceActivityDetectionOptions` turns it on; the detector is the container's, see "Registration" below, or one attached with `recognizer.WithVoiceActivityDetector(detector)`) transcribes only the speech, in windows of at most 30 s that start
 at speech, with segment and word times on the recording's timeline.
 
 `audio-embedding` models (CLAP, `laion/clap-htsat-unfused`; architecture `clap`) have an `encoder` component with the graph `audio_embed` (the log-mel features of a 10 s clip in, the projected
@@ -413,13 +436,13 @@ the model's feature fusion in one pass (the whole mel resized to a clip plus thr
 
 ```csharp
 using var embedder = provider.GetRequiredService<TaskClientProvider>().Create<IAudioEmbedder>(model);
-var tags = await embedder.ClassifyZeroShotAsync(WavFile.Read("clip.wav"), ["a dog barking", "music", "speech"]);
+var tags = await embedder.ClassifyZeroShotAsync(decoder.Decode("clip.wav"), ["a dog barking", "music", "speech"]);
 Console.WriteLine($"{tags.Top!.Label}: {tags.Top.Score:P0}");
 ```
 
 `music-generation` models (MusicGen; architecture `musicgen`) have a `text-encoder` (graph `text_encode`), a tokenizer, a `decoder` with the cached one-step graphs `decode` and
 `decode_unconditional` (the two branches of classifier-free guidance; one code per codebook in, the logits of every codebook out) and a `vocoder` component with the codec's `audio_decode`
-graph (`MusicGenerationGraphs`). `IMusicGenerator.GenerateAsync` returns the audio and its seed, `GenerateCodesAsync` the codec codes (the delay pattern removed), and `GenerateStreamingAsync`
+graph (`MusicGenerationGraphs`). `IMusicGenerator.GenerateAsync` returns the audio and its seed, and `GenerateStreamingAsync`
 updates with the generated code frames and pieces of audio while the codes are being generated (`AudioGenerationUpdate.Audio`: windowed codec decoding with context, so the pieces differ slightly
 from the one-shot audio at the borders), the last one with the result. `MusicGenerationOptions { Greedy = true }` is deterministic; otherwise top-k / top-p sampling with an optional seed.
 Melody models (MusicGen melody, `IMusicGenerator.AcceptsMelody`) also follow a reference melody: `MusicGenerationRequest.Melody` takes an `AudioBuffer` of any rate and channel
@@ -434,9 +457,8 @@ AudioGenerationResult music = await generator.GenerateAsync(new MusicGenerationR
 `audio-generation` models (ACE-Step 1.5 turbo; architecture `acestep`, imported by `Sharplight.Import.AceStep` from the release's folders) are latent-diffusion audio models: a tokenizer, a `text-encoder`
 component (graphs `text_encode` and `lyric_embed`), an `encoder` component (`condition_encode`: lyrics, timbre reference and caption packed into the rows the denoiser attends to), a `denoiser`
 (`denoise`: one evaluation of the diffusion transformer, the flow velocity) and a `vae` component (`audio_decode`: the Oobleck decoder, run in overlapping windows for long audio), see
-`AudioGenerationGraphs`. `IAudioGenerator.GenerateAsync` returns 48 kHz stereo audio, `GenerateLatentsAsync` the denoised latents (25 Hz, 64 channels), `GenerateStreamingAsync` an update per
-denoising step and the result last; `AudioGenerationRequest` has the prompt, optional lyrics and language and the duration, `AudioGenerationOptions` the steps, shift, seed (or the initial noise
-itself) and guidance (ignored by the distilled model).
+`AudioGenerationGraphs`. `IAudioGenerator.GenerateAsync` returns 48 kHz stereo audio, `GenerateStreamingAsync` an update per
+denoising step and the result last; `AudioGenerationRequest` has the prompt, optional lyrics and language and the duration, `AudioGenerationOptions` the steps, shift, seed and guidance (ignored by the distilled model).
 
 ```csharp
 using var generator = clients.Create<IAudioGenerator>(model);
@@ -461,7 +483,7 @@ Stable Audio 3 (architecture `stable_audio_3`, imported by `Sharplight.Import.St
 uses the rectified-flow form of `TimedAudioDiffusionGraphs` (the denoiser's `objective` is `rectified_flow` or `rf_denoiser`): a T5Gemma `text_encode`, a `timing_encode` of the total seconds, a
 `denoise` velocity network whose latent length follows the duration, and a SAME autoencoder `audio_decode` over fixed windows. The base models sample with Euler steps and adaptive projected
 guidance (50 steps, guidance 7 by default), the post-trained ones with ping-pong steps and no guidance (`Defaults.GuidanceScale` null, no negative prompt). The SAME decoder adds a little random
-dither as the reference package does; `AudioGenerationOptions.DecoderNoise` scales it (0 decodes deterministically).
+dither as the reference package does (the parity tests decode without it).
 
 ```csharp
 using var generator = clients.Create<IAudioGenerator>(model);   // stable-audio-3-small-music-base
@@ -476,12 +498,12 @@ triangular cross-fade (`AudioSeparationOptions.Overlap`) and returns one `Separa
 
 ```csharp
 using var separator = clients.Create<IAudioSeparator>(model);
-IReadOnlyList<SeparatedStem> stems = await separator.SeparateAsync(WavFile.Read("song.wav"), progress: new Progress<double>(Console.WriteLine));
+IReadOnlyList<SeparatedStem> stems = await separator.SeparateAsync(decoder.Decode("song.wav"), progress: new Progress<double>(Console.WriteLine));
 ```
 
 Registration with dependency injection: `AddSharplightTasks()` registers the factories of all audio kinds; `services.AddTaskClient<IVoiceActivityDetector>(options => ..., key)` registers a detector
-once, and a speech recognizer resolves it from the container when a request sets `UseVoiceActivityDetection` (`SpeechRecognitionOptions.VoiceActivityDetectorKey` picks a keyed registration, otherwise
-the unkeyed one; `SpeechRecognitionOptions.VoiceActivityDetector` still takes an instance directly).
+once (unkeyed), and a speech recognizer resolves it from the container when a request sets `SpeechRecognitionOptions.VoiceActivity`; `recognizer.WithVoiceActivityDetector(detector)`
+(an extension in `Sharplight.Speech`) returns a wrapping `ISpeechRecognizer` that uses a given detector instead.
 
 ### Image generation
 
@@ -1014,7 +1036,7 @@ var chat = lease.As<ChatModelInstance>().Service;
 `Sharplight.AspNetCore` maps OpenAI-compatible (`/v1/chat/completions`, `/v1/completions`, `/v1/models`) and Anthropic-compatible
 (`/v1/messages`, `/v1/messages/count_tokens`) endpoints, `/v1/embeddings` and `/v1/rerank` for registered retrieval models, `/v1/audio/transcriptions` and `/v1/audio/translations` for
 registered speech recognizers (`services.AddSharplightSpeechRecognizer("whisper-1")` serves the container's `ISpeechRecognizer`; multipart
-WAV upload, `json`, `text`, `srt`, `vtt` and `verbose_json` responses; `timestamp_granularities[]=word` adds `words` to `verbose_json`, and
+upload of any format the registered `IAudioFileDecoder` reads (`AddSharplightServer` registers the WAV one), `json`, `text`, `srt`, `vtt` and `verbose_json` responses (its `tokens` array is always empty); `timestamp_granularities[]=word` adds `words` to `verbose_json`, and
 `temperature` 0 (the default) decodes greedily with the temperature fallback, as OpenAI documents it),
 `/health` (summary), `/health/live` and `/health/ready` (probes; ready answers 200 only while a model is resident, 503 while draining, loading or with every model unloaded; all three answer 503
 `restart_required` after a device loss the driver keeps for the process, #744; see
@@ -1066,12 +1088,12 @@ on `/v1/messages`, `output_format` and `metadata.user_id`. A full queue answers 
 `speech-to-speech`; `slots` = concurrent conversations, [hosting.md](hosting.md)). A client runs one conversation at a time; a request waits for a free
 one up to `AudioModels.ConversationQueueTimeout` (default 30 s), then gets 429 `model_busy` with `Retry-After`.
 
-- `POST` (multipart, like `/v1/audio/transcriptions`): `file` (WAV, any rate / channels), `model`, `response_format` `json` (default:
+- `POST` (multipart, like `/v1/audio/transcriptions`): `file` (any format the registered decoder reads, any rate / channels), `model`, `response_format` `json` (default:
   `{"text", "words": [{"text", "start"}], "duration", "sample_rate", "audio": <base64 WAV>}`) or `wav` (the reply alone), and the settings
   `listen_after` (seconds of silence the model listens to after the input for its reply, default 5), `seed`, `temperature` / `top_k` (the audio codes;
   unset: the model's own sampling, 0: greedy), `text_temperature` / `text_top_k`. Runs `RespondAsync`; the reply is on the input's timeline (as long
   as the input plus `listen_after`, whole 80 ms frames).
-- `GET` with a WebSocket upgrade (the live form, `ConverseAsync`): the same settings as query parameters plus `input_audio_format` /
+- `GET` with a WebSocket upgrade (the live form, `RespondStreamingAsync`): the same settings as query parameters plus `input_audio_format` /
   `output_audio_format` (`pcm16`, the default, or `float32`; little-endian mono), `input_sample_rate` (default the model's 24000; other rates are
   resampled), `chunk_frames` (frames per reply chunk, default 4 = 320 ms) and `binary_audio=true`. The events follow OpenAI's Realtime API where
   they fit:
@@ -1166,7 +1188,7 @@ Text embeddings and reranking are task clients like every other kind (kinds `tex
 inputs are tokenized, truncated, packed and run in batches; pooling and normalization follow the model's metadata (override them
 with `TaskLoadOptions.Adapter.EmbeddingPooling` / `EmbeddingNormalize`). `AddTextEmbedder` / `AddTextReranker` start the load
 options from `TextEmbeddingLoadDefaults` (8192 tokens per batch, which also bounds the longest input, and F32 matrices stored as
-F16 on GPUs, `TaskLoadOptions.HalfPrecisionMatrices`).
+F16 on GPUs, `TaskLoadOptions.WeightStorage = WeightStorage.HalfOnGpu`).
 
 ```csharp
 services.AddTextEmbedder(o => { o.ModelPath = "bge-small-en-v1.5"; o.Devices = [slot]; });
@@ -1397,22 +1419,31 @@ foreach (var set in store?.ArtifactSets ?? [])
   every fallback.
 - Feature toggles (#491): the engine's diagnostic, tuning and A/B switches (`SHARPLIGHT_NO_DUAL`, `SHARPLIGHT_CPU_INT_GEMM`, ...,
   documented on each project's `DiagnosticSwitches`) are process-wide and read through `Sharplight.Runtime.FeatureToggles`. Hosts set
-  them on their options objects — `DeviceOptions.FeatureToggles` (applied when a provider opens the device),
-  `TaskLoadOptions.FeatureToggles` (when a model loads) or `ModelHostingOptions.FeatureToggles` (`"featureToggles": { "NO_DUAL": "1" }`
-  in the hosting JSON / configuration section) — or call `FeatureToggles.Set` at startup; names may leave out the `SHARPLIGHT_` prefix.
+  them process-wide — `ModelHostingOptions.FeatureToggles` (`"featureToggles": { "NO_DUAL": "1" }` in the hosting JSON / configuration
+  section), `DeviceOptions.FeatureToggles` (applied when a provider opens the device) or `FeatureToggles.Set` at startup; names may leave
+  out the `SHARPLIGHT_` prefix. Per-model options carry no toggles (#1081: `TaskLoadOptions.FeatureToggles` is gone — a second model with
+  other values could only fail). On / off toggles parse through `FeatureToggles.ReadBool` (`1` / `true` / `on` / `yes`, `0` / `false` /
+  `off` / `no`).
   A value set from code wins over the environment variable of the same name, which remains the fallback. Most toggles are read once,
   so changing one that was already read to another value throws `InvalidOperationException` instead of being ignored.
   `FeatureToggles.InEffect` lists the toggles read with a value.
   Choices made per model or deployment are typed properties instead (#493), with the toggle of the same meaning only as a process-wide
   measurement override: `DeviceOptions.Threads` (CPU kernel threads; `SHARPLIGHT_CPU_THREADS` is the default for devices opened without it),
-  `TaskLoadOptions.MatrixPrecision` (`SHARPLIGHT_MATRIX_PRECISION`), `.ExpertReadDepth` (`SHARPLIGHT_EXPERT_READ_DEPTH`),
-  `.ExpertPredictionLayers` 0 / 1 / 2 (`SHARPLIGHT_EXPERT_PREDICT`, `_PREDICT_AHEAD`), `.ReservePerSegment` (`SHARPLIGHT_SEGMENT_RESERVE_MIB`),
-  `.SegmentTiming` (`CompileOptions.SegmentTiming`, `SHARPLIGHT_SEGMENT_TIMING`), `.AudioFeatureExtraction` `Host` / `Graph` (speech recognizers'
-  log-mel front end, `SHARPLIGHT_AUDIO_FEATURES=host|graph`, #752), next to the older `BlockScaledFp8`, `ReservePerDevice`,
-  `LlmLoadOptions.DeviceSampling` / `RecurrentStateType` and `EngineOptions.StepFloor` / `KvAdmission` / `TileAwarePrompts` /
-  `BatchTokensPerSequence`.
-  Where loads are configured (#497): hosting JSON `defaults` / `models` entries `matrixPrecision` (`strict` / `fast` / `full`),
-  `expertReadDepth`, `expertPredictionLayers` and the host-wide `cpuThreads`; the CLIs' `--matrix-precision`, `--expert-read-depth`,
+  `TaskLoadOptions.MatrixPrecision` `Strict` / `Fast` / `Full` / `Reduced` (`SHARPLIGHT_MATRIX_PRECISION`; the one precision knob,
+  #1081, with the precedence of the rest in its documentation), `.Experts` (`ExpertOptions`: `.ReadDepth` `SHARPLIGHT_EXPERT_READ_DEPTH`,
+  `.PredictionLayers` 0 / 1 / 2 `SHARPLIGHT_EXPERT_PREDICT` / `_PREDICT_AHEAD`, `.Reader` `SHARPLIGHT_EXPERT_READER`, `.CachePolicy`
+  `SHARPLIGHT_EXPERT_CACHE_POLICY`, `.HostReserveBytes` `SHARPLIGHT_EXPERT_HOST_RESERVE_MIB`, `.SplitFromLayers` `SHARPLIGHT_SPLIT_EXPERTS`),
+  `.SegmentReserveBytes` (`SHARPLIGHT_SEGMENT_RESERVE_MIB`), `.SegmentTiming` (`CompileOptions.SegmentTiming`, `SHARPLIGHT_SEGMENT_TIMING`),
+  `.LoadTiming` (`SHARPLIGHT_LOAD_TIMING`, lines to `Log`), `.WeightWarmup` (`SHARPLIGHT_WEIGHT_WARMUP`), `.FragmentationCheck`
+  (`SHARPLIGHT_FRAGMENTATION_CHECK`), `.Adapter.OptimizeGraphs` (`SHARPLIGHT_NO_GRAPH_OPT`), `.AudioFeatureExtraction` `Auto` / `Host` /
+  `Graph` (speech recognizers' log-mel front end, `SHARPLIGHT_AUDIO_FEATURES=auto|host|graph`, #752; `Auto`, the default, is the graph on
+  CUDA, #817), next to `DeviceReserveBytes`,
+  `RecurrentStateType` (`SHARPLIGHT_RECURRENT_STATE`), `LlmLoadOptions.DeviceSampling` and `EngineOptions.StepFloor` / `KvAdmission` /
+  `TileAwarePrompts` / `BatchTokensPerSequence`. The overrides are read in one internal place (`ProcessOverrides`) when a load resolves
+  its settings or `CompiledModel.Compile` runs, never in option initializers.
+  Where loads are configured (#497, #1081): hosting JSON `defaults` / `models` entries `matrixPrecision` (`strict` / `fast` / `full` /
+  `reduced`), `experts` (`readDepth`, `predictionLayers`, `reader`, `cachePolicy`, `hostReserveGiB`, `splitFromLayers`, ...) and the host-wide
+  `cpuThreads`; the CLIs' `--matrix-precision`, `--expert-read-depth`,
   `--expert-predict 0|1|2`, `--threads`, `--segment-timing` (`serve --model` keys `precision`, `expert-read-depth`, `expert-predict`);
   Studio's load options (*Matrix precision*, *Experts on disk* depth / prediction) and *Settings > Engine > CPU threads*.
   Other ways in (#494): `--toggle NAME=VALUE` of the `sharplight` CLI and the bench tools (`FeatureToggles.ParseAssignment`), Studio's *Settings > Engine >

@@ -272,7 +272,7 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
     {
         var (settings, factory) = Resolve(model);
         var footprint = factory.EstimateFootprint(new HostedModelLoadContext(settings, _options, _placement, _services) { Sources = sources }, cancellationToken);
-        return PlanFit(footprint, settings.Device, settings.CpuOffload, settings.ExpertsOnDisk);
+        return PlanFit(footprint, settings.Device, settings.CpuOffload, settings.Experts.OnDisk);
     }
 
     /// <inheritdoc/>
@@ -280,7 +280,7 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
     {
         var (settings, factory) = Resolve(model);
         var context = new HostedModelLoadContext(settings, _options, _placement, _services);
-        var report = PlanFit(factory.EstimateFootprint(context, cancellationToken), settings.Device, settings.CpuOffload, settings.ExpertsOnDisk);
+        var report = PlanFit(factory.EstimateFootprint(context, cancellationToken), settings.Device, settings.CpuOffload, settings.Experts.OnDisk);
         var targets = report.Devices.Select(fit => Devices.Devices.FirstOrDefault(device => device.Id == fit.Device.Id)
             ?? throw new NotSupportedException($"Model '{settings.Name}': device {fit.Device.Id} is no device of this machine and cannot be precompiled for here.")).ToList();
         if (settings.Workers.Count > 0)

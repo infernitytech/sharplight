@@ -69,8 +69,8 @@ public sealed class PlacementRetryTests
         Devices = [new DeviceSlot { Device = gpu }],
         Fallback = new DeviceSlot { Device = cpu },
         Compile = new CompileOptions { MaxTokens = 4, ContextLength = 4 },
-        ReservePerDevice = 0,
-        ReservePerSegment = 0,
+        DeviceReserveBytes = 0,
+        SegmentReserveBytes = 0,
         StreamExpertsMinRows = 0,
     };
 

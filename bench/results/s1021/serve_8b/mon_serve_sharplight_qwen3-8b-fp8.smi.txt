@@ -1,0 +1,2 @@
+timestamp, clocks.current.sm [MHz], power.draw [W], temperature.gpu, utilization.gpu [%], clocks_event_reasons.active
+2026/12/02 22:39:10.225, 172 MHz, 34.74 W, 58, 0 %, 0x0000000000000000

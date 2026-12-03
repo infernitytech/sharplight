@@ -16,8 +16,8 @@ public class WorkerExpertStoreTests
     {
         using var worker = Worker(o =>
         {
-            o.ExpertReadDepth = 8;
-            o.ExpertPredictionLayers = 2;
+            o.Experts.ReadDepth = 8;
+            o.Experts.PredictionLayers = 2;
         });
         var store = Assert.IsType<Runtime.Experts.ExpertStore>(worker.DiskExperts);
         Assert.Equal(8, store.ReadDepth);
@@ -37,7 +37,7 @@ public class WorkerExpertStoreTests
     [Fact]
     public void PrefillOnDevicesCanBeTurnedOff()
     {
-        using var worker = Worker(o => o.ExpertPrefillOnDevices = false);
+        using var worker = Worker(o => o.Experts.PrefillOnDevices = false);
         var store = worker.DiskExperts!;
         Assert.False(store.PrefillsOnDevices);
         Assert.Equal(1, store.PredictionLayers);
@@ -46,22 +46,22 @@ public class WorkerExpertStoreTests
     [Fact]
     public void PredictionCanBeTurnedOff()
     {
-        using var worker = Worker(o => o.ExpertPredictionLayers = 0);
+        using var worker = Worker(o => o.Experts.PredictionLayers = 0);
         Assert.Equal(0, worker.DiskExperts!.PredictionLayers);
     }
 
     [Fact]
     public void OutOfRangeValuesAreRefused()
     {
-        Assert.Throws<ArgumentOutOfRangeException>(() => Worker(o => o.ExpertReadDepth = 0).Dispose());
-        Assert.Throws<ArgumentOutOfRangeException>(() => Worker(o => o.ExpertPredictionLayers = 3).Dispose());
-        Assert.Throws<ArgumentOutOfRangeException>(() => Worker(o => o.ExpertPredictionLayers = -1).Dispose());
+        Assert.Throws<ArgumentOutOfRangeException>(() => Worker(o => o.Experts.ReadDepth = 0).Dispose());
+        Assert.Throws<ArgumentOutOfRangeException>(() => Worker(o => o.Experts.PredictionLayers = 3).Dispose());
+        Assert.Throws<ArgumentOutOfRangeException>(() => Worker(o => o.Experts.PredictionLayers = -1).Dispose());
     }
 
     [Fact]
     public void NoStoreWithoutExpertsOnDisk()
     {
-        using var worker = Worker(o => o.ExpertsOnDisk = false);
+        using var worker = Worker(o => o.Experts.OnDisk = false);
         Assert.Null(worker.DiskExperts);
     }
 
@@ -73,7 +73,7 @@ public class WorkerExpertStoreTests
             Name = "test-worker",
             Devices = [new DeviceSlot { Device = TestModels.Cpu() }],
             Fallback = new DeviceSlot { Device = TestModels.Cpu() },
-            ExpertsOnDisk = true,
+            Experts = { OnDisk = true },
         };
         configure(options);
         var model = new ModelDefinition

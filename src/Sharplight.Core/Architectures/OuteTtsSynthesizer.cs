@@ -82,7 +82,7 @@ internal sealed class OuteTtsSynthesizer : ISpeechSynthesizer
     {
         var codes = await GenerateCodesAsync(options.NormalizedText(text, byDefault: false), options, cancellationToken).ConfigureAwait(false);
         var audio = await BackgroundCompute.RunAsync(_gate, () => Decode(codes, cancellationToken), cancellationToken).ConfigureAwait(false);
-        return new SpeechSynthesisResult(audio, options?.Voice);
+        return new SpeechSynthesisResult(audio, options?.Voice?.Name);
     }
 
     /// <inheritdoc/>
@@ -178,7 +178,7 @@ internal sealed class OuteTtsSynthesizer : ISpeechSynthesizer
             yield break;
         }
 
-        string prompt = OuteTtsPrompt.Build(words, options?.Voice is { } voice ? LoadVoice(voice) : null);
+        string prompt = OuteTtsPrompt.Build(words, options?.Voice?.Name is { } voice ? LoadVoice(voice) : null);
         var sampling = options.SamplingOr(new SamplingOptions { Temperature = 0.4f, TopK = 40, TopP = 0.9f, RepetitionPenalty = 1.1f, RepetitionWindow = 64 });
         _session ??= await Task.Run(() => _llm.CreateSession(), cancellationToken).ConfigureAwait(false);
         _session.Reset();

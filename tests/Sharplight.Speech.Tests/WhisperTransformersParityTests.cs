@@ -36,7 +36,7 @@ public sealed class WhisperTransformersParityTests
     {
         using var model = Load(name, "cpu");
         using var fixture = SpeechEnvironment.Fixture($"jfk.{name}.json");
-        var audio = WavFile.Read(SpeechEnvironment.Jfk).ToModelInput(16000);
+        var audio = WavFile.Read(SpeechEnvironment.Jfk).ConvertTo(16000, 1);
         var features = AudioFeatureExtractors.Create(model).Extract(audio.Samples.Span);
         var window = new float[features.Channels * 3000];
         features.CopyWindow(0, 3000, window);
@@ -55,7 +55,7 @@ public sealed class WhisperTransformersParityTests
     {
         using var model = Load(name, device);
         using var fixture = SpeechEnvironment.Fixture($"jfk.{name}.json");
-        var audio = WavFile.Read(SpeechEnvironment.Jfk).ToModelInput(16000);
+        var audio = WavFile.Read(SpeechEnvironment.Jfk).ConvertTo(16000, 1);
         var extractor = AudioFeatureExtractors.Create(model, ModelComponentRoles.FeatureExtractor, AudioFeatureExtraction.Graph);
         using var _ = extractor as IDisposable;
         Assert.IsType<GraphLogMelSpectrogram>(extractor);
@@ -74,7 +74,7 @@ public sealed class WhisperTransformersParityTests
     {
         using var model = Load(name, device);
         using var fixture = SpeechEnvironment.Fixture($"jfk.{name}.json");
-        var audio = WavFile.Read(SpeechEnvironment.Jfk).ToModelInput(16000);
+        var audio = WavFile.Read(SpeechEnvironment.Jfk).ConvertTo(16000, 1);
         var features = AudioFeatureExtractors.Create(model).Extract(audio.Samples.Span);
         using var encoder = model.CompileComponent(ModelComponentRoles.Encoder);
         var input = encoder.Graph.Input(InputRole.AudioFeatures);

@@ -75,34 +75,19 @@ public sealed class HostedModelOptions
     public bool? CpuOffload { get; set; }
 
     /// <summary>
-    /// With CPU offload: leave routed experts that fit neither the GPU nor host memory on disk and read them on demand (MoE models larger
-    /// than RAM + VRAM, decode at the disk's speed); null = <see cref="HostedModelDefaults.ExpertsOnDisk"/>.
+    /// Routed-expert settings of this model (split from their layers, on disk with CPU offload, cache size, reader, ...); each null member takes
+    /// <see cref="HostedModelDefaults.Experts"/>.
     /// </summary>
-    public bool? ExpertsOnDisk { get; set; }
+    public HostedExpertOptions? Experts { get; set; }
 
     /// <summary>
-    /// The block-scaled FP8 mode for this model (see <see cref="Tasks.TaskLoadOptions.BlockScaledFp8"/>); null =
-    /// <see cref="HostedModelDefaults.BlockScaledFp8"/>.
+    /// Device features (<see cref="Runtime.DeviceFeatures"/>) this model's compilations must not use, on top of
+    /// <see cref="ModelHostingOptions.DisabledFeatures"/>, e.g. <c>block_scaled_fp8</c> to keep a checkpoint's f32 FP8 scales.
     /// </summary>
-    public bool? BlockScaledFp8 { get; set; }
-
-    /// <summary>With <see cref="ExpertsOnDisk"/>: GiB of host memory for the cache of experts read from disk; null = sized from the free host memory.</summary>
-    public double? ExpertCacheGiB { get; set; }
+    public List<string>? DisabledFeatures { get; set; }
 
     /// <summary>
-    /// With <see cref="ExpertsOnDisk"/>: reads of experts in flight at most (<see cref="Tasks.TaskLoadOptions.ExpertReadDepth"/>); null =
-    /// <see cref="HostedModelDefaults.ExpertReadDepth"/>.
-    /// </summary>
-    public int? ExpertReadDepth { get; set; }
-
-    /// <summary>
-    /// With <see cref="ExpertsOnDisk"/>: routed layers ahead whose experts are predicted and read ahead, 0, 1 or 2
-    /// (<see cref="Tasks.TaskLoadOptions.ExpertPredictionLayers"/>); null = <see cref="HostedModelDefaults.ExpertPredictionLayers"/>.
-    /// </summary>
-    public int? ExpertPredictionLayers { get; set; }
-
-    /// <summary>
-    /// Precision of the products of f32-weight matmuls, convolutions and attention (<c>strict</c>, <c>fast</c>, <c>full</c>;
+    /// Precision of the products of f32-weight matmuls, convolutions and attention (<c>strict</c>, <c>fast</c>, <c>full</c>, <c>reduced</c>;
     /// <see cref="Tasks.TaskLoadOptions.MatrixPrecision"/>); null = <see cref="HostedModelDefaults.MatrixPrecision"/>.
     /// </summary>
     public Runtime.MatrixPrecision? MatrixPrecision { get; set; }
