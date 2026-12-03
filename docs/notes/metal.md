@@ -40,6 +40,16 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   takes the same host bound (#801: Budget = usage + min(budget left, host free), exact), but its `AvailableMemory` (placement, hosting admission via
   `IMemoryDomain.PlacementAvailable`, the fit planner's capacity) stays the working set: on unified memory a CPU fallback frees nothing. `MetalDevice.CommandBufferFailure` (test hook) fails a real execution's command buffers; never fault the shared GPU in a test.
 
+- Cross-threadgroup hand-offs (#934, benchmarks §354): plain device accesses with `threadgroup_barrier(mem_flags::mem_device)` (Slang's
+  `DeviceMemoryBarrier()`) order memory only within a threadgroup, which is why `LoweringOptions.CrossWorkgroupFences` is false on Metal (the
+  fused decode combine once failed on the CI's paravirtual GPU). MSL 3.2 (macOS 15) has `coherent(device)` pointers and
+  `atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, thread_scope_device)`; with `DeviceFeatures.CoherentDeviceMemory` (macOS 15+,
+  also in known-family profiles from driver 15) the lowering sets `SL_METAL_COHERENT`, and common.slang's `XWG_LOAD` / `XWG_STORE` / `XWG_FENCE`
+  become those. Only split-K `decode` uses them so far (the last key range of a row merges the partials, no `decode_combine` launch); the other
+  fused reductions (splitk, gemm_kq, multi-GEMM) still need `CrossWorkgroupFences` and use `DeviceMemoryBarrier()` directly — port them to
+  `XWG_FENCE` before enabling them on Metal. A Swift stress test of the pattern (512 rows x 16 groups, 300 launches) passed with the coherent
+  form; `coherent(device)` stores fenced only by `threadgroup_barrier` failed massively, so never mix the two. A/B: `SHARPLIGHT_DISABLE_FEATURES=coherent_device_memory`.
+
 - Profiles vs steps (#908, benchmarks §344): a Metal segment encodes its launches in a concurrent compute encoder with barriers only where
   the hazard tracker needs them, but `--profile` times each launch alone. Merging independent launches (q / k / v into one `matvec_mma`)
   looked 8-15 % shorter in the profile and changed the steps by 0 ± 1 %, because the separate launches already overlapped. Decide on rotated wall-time A/Bs.

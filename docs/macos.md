@@ -1014,7 +1014,9 @@ split-K `gemm_sg`, the 8x8 flash attention and `int_dot`. Prefill of 512 tokens 
 the LLM smoke test. Benchmarks against MoltenVK and llama.cpp: [benchmarks.md section 41](benchmarks.md). Two Metal-specific
 findings: the paravirtual GPU does not claim the Metal 3 family but has argument buffers tier 2 (the device check uses the tier);
 and Metal has no device-scope release / acquire within a dispatch, so the decode attention's fused "last workgroup merges the
-key splits" combine gave wrong results there and is off on Metal (`LoweringOptions.CrossWorkgroupFences`).
+key splits" combine gave wrong results there and is off on Metal (`LoweringOptions.CrossWorkgroupFences`). Since #934 the decode
+combine is fused again on macOS 15+, with MSL 3.2's coherent device memory and device-scope fences (`DeviceFeatures.CoherentDeviceMemory`,
+docs/notes/metal.md "Cross-threadgroup hand-offs").
 
 Round 3 (branch `macos/metal-r2`): the device stage (one `MTLBinaryArchive` per model and device, entry `metal/binary_archive`,
 binary tier matched on GPU name, OS build and kernel ABI; loads try it first with `FailOnBinaryArchiveMiss`, so hits are
@@ -1200,7 +1202,8 @@ First run with the annotations: main run [46220253738](https://github.com/infern
 - ~~A benchmark on a real Mac against llama.cpp's Metal backend with an identical procedure~~ done on the fleet's Mac mini (M6, #262,
   benchmarks §327, `bench/results/s262/`): prefill 0.85-0.93x of llama.cpp b12774's tensor-API run, decode 0.91-1.07x, Qwen2.5-0.5B
   (mostly Q5_0) 0.75x / 0.82x (#1005); residency sets neutral for decode, prefill +2-10 % in five of six pairs, so they stay the default.
-- Smaller: the decode attention's fused combine needs device-scope fences Metal lacks within a dispatch; the split-f16 GEMM
+- Smaller: ~~the decode attention's fused combine needs device-scope fences Metal lacks within a dispatch~~ fused on macOS 15+ through
+  MSL 3.2's `coherent(device)` and `thread_scope_device` fences (#934); the split-f16 GEMM
   (`gemm_cm2` with `GEMM_SPLIT`) has no 8x8 form yet, so strict f32 matmuls with constant weights keep the SIMT GEMM on Metal.
 
 ### Precompiled kernels (#648)

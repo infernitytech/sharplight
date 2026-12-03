@@ -36,7 +36,8 @@ internal sealed record LoweringOptions
     /// True (default) when workgroups of one dispatch can hand results to each other through device-scope fences and atomics (a
     /// workgroup publishes partial results, the last one to arrive acquires and merges them). False on Metal, whose memory model
     /// only has relaxed atomics and threadgroup-scope barriers within a dispatch, and on Vulkan devices without device scope in the
-    /// Vulkan memory model: kernels then merge in a separate launch.
+    /// Vulkan memory model: kernels then merge in a separate launch. Exception: split-K decode attention, whose hand-off uses
+    /// <c>XWG_FENCE</c>, merges in place on Metal with <see cref="DeviceFeatures.CoherentDeviceMemory"/> (#934).
     /// </summary>
     public bool CrossWorkgroupFences { get; init; } = true;
     /// <summary>
