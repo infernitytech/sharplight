@@ -37683,3 +37683,65 @@ SHARPLIGHT_MATRIX_PRECISION=reduced dotnet bench/BatchBench/bin/Release/net11.0/
 SHARPLIGHT_MATRIX_PRECISION=reduced dotnet bench/PplBench/bin/Release/net11.0/PplBench.dll <model> --provider cuda --text ~/data/wikitext2_test.txt \
   --seq 2048 --chunk 2048 --tokens 65536 --dump <out.f16> --toggle SHARPLIGHT_CONV_V_BF16=0|1
 ```
+
+## 373. IQ4_XS / IQ4_NL prompt GEMMs on the hand-written int8 MMA GEMM (#1291, follow-up of §368): staged form with the codebook applied while staging — IQ4_XS [5120→17408] at 512 rows 637 → 458 µs (Q4_K 436), gate / up 1,418 → 815 µs; unsloth Qwen3.8-27B-UD-Q4_K_M prefill 2,974 → 3,442 tok/s at 512 tokens (RTX 4090, CUDA) (2026-12-03)
+
+Issue #1291. fedora-ws, RTX 4090 (GPU 0 of 2, driver 610.57.04), branch issue-1291 (based on main a5345cf92). The baseline arm is the
+same build with `SHARPLIGHT_NATIVE_MMQ_FORMATS=q4_k,q5_k,q6_k,q8_0`, which keeps IQ4 on the generic `mmq.slang` GEMM as on main.
+
+**Change.** `gemm_mmq_native.cu` takes IQ4_NL (`MQN_FMT` 20) and IQ4_XS (23) in its staged form (register-staged weights unpacked into
+int8 rows and per-block scale words in shared memory, as Q4_K before the raw ring). The unpack runs the codebook through `__byte_perm`
+(`mq_iq4_pair`, llama.cpp's `get_int_from_table_16`, the same constants as common.slang's `iq4_pair`) once per weight value; the MMA
+loop and its exact int32 → f32 conversion are the Q4_K / Q8_0R ones: d_w = d · (ls − 32) (IQ4_XS) or d (IQ4_NL), no minimum term (two
+FFMAs per accumulator and block, `MQN_MIN` off). IQ4 codes reach −127, so |C| ≤ 32 · 127 · 127 < 2^22 still holds. The lowering
+(`NativeMmqFormat`, `NativeMmqServes`) gives them Q4_K's row rules: from 65 rows on Ada and on Blackwell up to 128 SMs, from 96 above;
+33-64 rows stay on `mmq.slang`. With them come the dual gate / up form (SiLU · mul in the store, q8_1 rows for the down projection) and
+the q / k / v multi-output form. The raw ring (B fragments built from raw nibbles in the MMA loop) was not tried: it would run the
+codebook once per MMA instead of once per value.
+
+Isolated matmuls, `BenchTests.MatMulPrefill` (`SHARPLIGHT_TEST_PROVIDER=cuda SHARPLIGHT_BENCH=1 SHARPLIGHT_BENCH_ROWS=<T>
+SHARPLIGHT_BENCH_SHAPES="5120,17408;17408,5120;5120,6144" [SHARPLIGHT_BENCH_DUAL=1]`), µs per matmul including its `quantize_q8_1`
+(one weight copy, L2-resident as in §368):
+
+| T | shape | iq4_xs generic → native | iq4_nl generic → native | q4_k native |
+| --- | --- | --- | --- | --- |
+| 512 | 5120→17408 | 637 → 458 | 679 → 503 | 436 |
+| 512 | 17408→5120 | 720 → 622 | 751 → 656 | 589 |
+| 512 | 5120→6144 | 238 → 183 | 247 → 203 | 177 |
+| 512 | dual 5120→2x17408, SiLU · mul | 1,418 → 815 | | 779 |
+| 2048 | 5120→17408 | 2,159 → 1,549 | 2,243 → 1,713 | 1,471 |
+| 2048 | 17408→5120 | 2,190 → 1,626 | 2,297 → 1,695 | 1,564 |
+| 2048 | 5120→6144 | 791 → 564 | 834 → 614 | 549 |
+| 2048 | dual 5120→2x17408, SiLU · mul | 4,675 → 2,930 | | 2,842 |
+
+The generic dual rows are two `gemm_mmq` launches plus the elementwise launch. IQ4_XS lands within 3-6 % of Q4_K's raw ring; IQ4_NL's
+staging (nine 4-byte loads per thread and a funnel shift for its 18-byte blocks) costs another 4-10 %.
+
+**Model.** unsloth `Qwen3.8-27B-UD-Q4_K_M.gguf` (142 IQ4_XS, 9 IQ4_NL tensors among others, §368), `bench/s1251_matrix.sh sharplight-cuda
+27b-ud-q4km <gguf>` with `CTXS="512 4096" REPS=2`:
+
+| | pp512 tok/s | pp4096 tok/s | tg512 tok/s | tg4096 tok/s |
+| --- | --- | --- | --- | --- |
+| generic `mmq.slang` (baseline arm) | 2,974 ± 105 | 3,291 ± 17 | 53.9 | 53.0 |
+| #1291 | 3,442 ± 118 | 3,846 ± 18 | 53.9 | 53.0 |
+
+Decode is unchanged (matvecs, §368). A greedy 89-token prompt (native GEMM from 65 rows) answers coherently. Not measured on Blackwell:
+its row rule is Q4_K's by analogy.
+
+Tests: `MmqTests` (iq4_nl / iq4_xs at 65-1000 rows, split-K, odd widths, K = 256 i.e. 8-byte aligned IQ4_XS rows),
+`DualGemmTests` (iq4_xs / iq4_nl dual vs separate bitwise, K = 768, down projection on the dual's q8_1 rows, steps across the row
+thresholds with a q5_k down projection), `CudaCodeTests.NativeMmqMultiGemmMatchesItsMembers` (iq4_xs / iq4_nl q / k / v).
+
+### 373.1 RTX 5090 (Blackwell, 170 SMs) check of the row rule (reviewer, 9031898e6dc8)
+
+Same `BenchTests.MatMulPrefill` runs on the RTX 5090 (CUDA), µs, previous path (`SHARPLIGHT_NATIVE_MMQ_FORMATS=q4_k,q5_k,q6_k,q8_0`)
+→ native; Blackwell above 128 SMs serves IQ4 from 96 rows (Q4_K's rule), and it wins at every measured size:
+
+| T | iq4_xs 5120→17408 | iq4_xs 17408→5120 | iq4_xs 5120→6144 | iq4_nl 5120→17408 | iq4_nl 17408→5120 | q4_k 5120→17408 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 96 | 112 → 68 | 100 → 70 | 58 → 38 | 118 → 81 | 104 → 78 | 63 |
+| 128 | 121 → 82 | 107 → 86 | 65 → 47 | 127 → 96 | 110 → 87 | 74 |
+| 192 | 185 → 164 | 181 → 154 | 86 → 82 | 201 → 172 | 186 → 160 | 150 |
+| 512 | 427 → 324 | 410 → 286 | 174 → 162 | 443 → 377 | 420 → 328 | 305 |
+| 2048 | 1,276 → 1,076 | 1,424 → 1,166 | 497 → 428 | 1,358 → 1,246 | 1,495 → 1,289 | 988 |
+
