@@ -76,6 +76,10 @@ same defaults too; a `task` model without a `task` whose graphs show a span scor
 A `task` model without a `task` gets the kind its graphs prove (`TaskKindClients.DetectTaskKind`, #833): `entity-extraction` for a model with
 the `extract_entities` graph, `token-classification` for one with `classify_tokens`, with the encoder defaults; any other model fails its load
 and has to name its kind (text and zero-shot classifiers share the `classify` graph with rerankers and language models).
+Image generators (`IImageGenerator`) are `TaskModel` models served on `/v1/images/generations` and `/v1/images/edits` (image, mask, reference and
+control image inputs); once loaded, their defaults and capabilities (native size, steps, guidance, sampler, ControlNets, inpainting ControlNet,
+reference images, tiny autoencoder) appear as `image_generation` in `/v1/models` (`sharplight` extension) and `/admin/models`
+(docs/api-overview.md, "Image generation").
 
 ## Options and the JSON form
 

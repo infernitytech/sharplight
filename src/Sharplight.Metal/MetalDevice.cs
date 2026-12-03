@@ -316,6 +316,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         EnsureArchive(cache);
         var program = Code.Lower(segment, this, options, cache, out var kernels);
         options.CancellationToken.ThrowIfCancellationRequested();
+        ActivationArenaLimit.Check(program, segment.Index, options, LargestWeightBuffer, Info.Name);
 
         Interlocked.Add(ref _kernelsNeeded, kernels.Count);
         Interlocked.Add(ref _kernelsFromCache, kernels.Count(k => k.FromCache));

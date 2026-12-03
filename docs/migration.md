@@ -32,6 +32,8 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
 
 ### Changed behavior and defaults
 
+- **Image API request size** (#1151): `ImageApiOptions.MaxRequestBodyBytes` defaults to 32 MB (was 1 MB), since `/v1/images/generations` and
+  the new `/v1/images/edits` take input images (image, mask, reference and control images); `MaxInputPixels` (4096 × 4096) bounds each image.
 - **Version 1 kernel sets are no longer read** (#1094): the KSET sections of version 1 packages held only recompilable kernels. They are now
   skipped like an unknown section kind (inspection lists them as kind `4`), never used by loads, and dropped from the section table by
   the next rewrite (appending artifact sets, stripping, compacting). Weights, graphs and metadata of version 1 packages stay readable;
