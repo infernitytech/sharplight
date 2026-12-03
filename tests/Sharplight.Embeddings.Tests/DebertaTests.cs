@@ -1,10 +1,8 @@
 using System.Text.Json;
 using Sharplight.Architectures;
-using Sharplight.Cuda;
-using Sharplight.Llm.Embeddings;
 using Sharplight.Models;
 using Sharplight.Tasks;
-using Sharplight.Vulkan;
+using Sharplight.Runtime;
 
 namespace Sharplight.Embeddings.Tests;
 
@@ -36,7 +34,7 @@ public class DebertaTests
     private static TaskModel Load(string path, string device)
     {
         var options = new TaskLoadOptions { ModelPath = path, Devices = [Env.Device(device)], MaxBatchTokens = 2048 };
-        TextEmbeddingLoadDefaults.Apply(options);
+        EncoderLoadDefaults.Apply(options);
         options.MaxBatchTokens = 2048;
         options.Adapter.EmbeddingPooling = "none";
         options.Adapter.EmbeddingNormalize = false;
@@ -145,7 +143,7 @@ public class DebertaTests
         int length = Setting("DEBERTA_BENCH_TOKENS", 512);
         int runs = Setting("DEBERTA_BENCH_RUNS", 5);
         var options = new TaskLoadOptions { ModelPath = path, Devices = [Env.Device(device)] };
-        TextEmbeddingLoadDefaults.Apply(options);
+        EncoderLoadDefaults.Apply(options);
         options.MaxBatchTokens = batch * length;
         options.Adapter.EmbeddingPooling = "none";
         options.Adapter.EmbeddingNormalize = false;
@@ -177,12 +175,7 @@ public class DebertaTests
     {
         foreach (var segment in runner.Compiled.Segments)
         {
-            Dictionary<string, (double Ms, int Count, double MinMs)> data = segment switch
-            {
-                VulkanSegment vulkan => vulkan.ProfileData,
-                CudaSegment cuda => cuda.ProfileData,
-                _ => [],
-            };
+            IReadOnlyDictionary<string, (double Ms, int Count, double MinMs)> data = (segment as IProfiledSegment)?.ProfileData ?? new Dictionary<string, (double Ms, int Count, double MinMs)>();
             foreach (var group in data.GroupBy(e => (e.Key.StartsWith("attention", StringComparison.Ordinal) ? "attention " : "other ")
                 + e.Key.Split(' ').Last(w => !w.StartsWith("T=", StringComparison.Ordinal))).OrderByDescending(g => g.Sum(e => e.Value.Ms)))
             {

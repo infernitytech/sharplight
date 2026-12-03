@@ -17,7 +17,7 @@ namespace Sharplight.Architectures;
 /// <c>nn.MultiheadAttention</c>'s packed <c>in_proj_weight</c> / <c>in_proj_bias</c> are imported split into <c>q_proj</c>, <c>k_proj</c> and <c>v_proj</c>
 /// weights; <c>track_head.tracker.query_ref_token</c> as [2, 388], <c>track_head.tracker.updateformer.virual_tracks</c> (sic) as [64, 384].
 /// </remarks>
-public sealed partial class VggtAdapter
+internal sealed partial class VggtAdapter
 {
     /// <summary>The most query points one tracking request may have.</summary>
     public const int MaxTrackQueries = 4096;

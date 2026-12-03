@@ -3,7 +3,7 @@ using Sharplight.Graph;
 namespace Sharplight.Shaders.Lowering;
 
 /// <summary>One dispatch of a <see cref="KernelProgram"/>: the kernel variants to choose from, the shared arguments and the buffer ranges it touches.</summary>
-public sealed class KernelLaunch
+internal sealed class KernelLaunch
 {
     /// <summary>Name for profiling and diagnostics.</summary>
     public required string Name { get; init; }

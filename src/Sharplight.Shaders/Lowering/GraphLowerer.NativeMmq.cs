@@ -5,7 +5,7 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>Threads per block of <c>gemm_mmq_native.cu</c> (8 warps).</summary>
     private const int NativeMmqThreads = 256;

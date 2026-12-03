@@ -5,7 +5,7 @@ using Sharplight.Tensors;
 namespace Sharplight.Shaders.Lowering;
 
 // Product input statistics (LoweringOptions.MatMulInputStatistics, llama-imatrix's importance matrix on the GPU providers).
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     private readonly List<InputStatisticsBuffer> _inputStatistics = [];
     private readonly HashSet<Node> _statisticsCollected = [];

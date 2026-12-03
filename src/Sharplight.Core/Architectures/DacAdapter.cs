@@ -15,7 +15,7 @@ namespace Sharplight.Architectures;
 /// <c>encoder.conv2</c>, <c>decoder.conv1</c>, <c>decoder.block.{i}.{snake1.alpha,conv_t1,res_unit..}</c>, <c>decoder.snake1.alpha</c>, <c>decoder.conv2</c>,
 /// <c>quantizer.quantizers.{q}.{codebook.weight,in_proj,out_proj}</c>) with the snake parameters flattened to <c>[C]</c>.
 /// </remarks>
-public sealed class DacAdapter : IModelAdapter
+internal sealed class DacAdapter : IModelAdapter
 {
     /// <summary>The largest number of frames one graph run covers (longer audio runs in segments).</summary>
     public const int MaxFrames = 860;

@@ -3,7 +3,7 @@ using System.Collections;
 namespace Sharplight.Templating;
 
 /// <summary>Insertion-ordered dictionary (Python dict semantics). Keys are strings, longs or bools.</summary>
-public sealed class JinjaDict : IEnumerable<KeyValuePair<object, object?>>
+internal sealed class JinjaDict : IEnumerable<KeyValuePair<object, object?>>
 {
     private readonly Dictionary<object, object?> _map = new();
     private readonly List<object> _keys = new();

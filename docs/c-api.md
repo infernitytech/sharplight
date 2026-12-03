@@ -29,9 +29,9 @@ tools/c-api-check/run.sh                                              # publish,
 
 | Platform | Library | Next to it |
 | --- | --- | --- |
-| Linux | `libSharplight.Native.so` | `libslang-compiler.so`, `libslang-glslang.so` |
-| macOS | `libSharplight.Native.dylib` (install name `@rpath/...`) | `libslang-compiler.dylib`, `libslang-glslang.dylib` |
-| Windows | `Sharplight.Native.dll`, import library `Sharplight.Native.lib` | `slang-compiler.dll`, `slang-glslang.dll` |
+| Linux | `libSharplight.Native.so` | `libslang-compiler.so` |
+| macOS | `libSharplight.Native.dylib` (install name `@rpath/...`) | `libslang-compiler.dylib` |
+| Windows | `Sharplight.Native.dll`, import library `Sharplight.Native.lib` | `slang-compiler.dll` |
 
 Slang compiles the GPU kernels. It is looked up in the folder of the Sharplight library first, wherever the host's executable is
 (`dladdr` on Linux and macOS, `GetModuleHandleExW` on Windows); the engine logs that folder at debug level
@@ -99,7 +99,6 @@ Requirements of the binaries:
   | --- | --- |
   | `libSharplight.Native.so` | `GLIBC_2.27` |
   | `libslang-compiler.so` | `GLIBC_2.34` |
-  | `libslang-glslang.so` | `GLIBC_2.29` |
 
   Slang is not a link-time dependency: the library loads it from its own folder (`NativeLibraries`) when the Vulkan provider first
   compiles kernels. The package's promise is 2.34 all the same; a CPU-only run on an older glibc is untested and unsupported. The `floor` job of c-api.yml runs the linux-x64 package's C smoke test on the CPU in `almalinux:9` (RHEL 9, glibc 2.34)

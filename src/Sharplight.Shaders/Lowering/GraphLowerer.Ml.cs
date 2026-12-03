@@ -5,7 +5,7 @@ namespace Sharplight.Shaders.Lowering;
 
 // Classical machine learning and text features: decision forests, one-vs-one voting, numeric label encoding, TF-IDF n-grams.
 // Their attribute tables (tree nodes, key maps, n-gram pools) become constant device tables of 32-bit words.
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     private const uint TreeLeaf = 7;
     private const uint TreeMember = 6;

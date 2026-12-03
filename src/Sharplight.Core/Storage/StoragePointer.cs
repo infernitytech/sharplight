@@ -7,7 +7,7 @@ namespace Sharplight.Storage;
 /// (<see cref="StorageLayout.PointerFile"/>), read before anything else so every Sharplight tool of the user finds the same
 /// folders. A portable package ignores it (its marker file wins).
 /// </summary>
-public sealed record StoragePointer
+internal sealed record StoragePointer
 {
     /// <summary>File name of the pointer file.</summary>
     public const string FileName = "storage.json";

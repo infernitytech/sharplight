@@ -317,7 +317,7 @@ information under `symbols/`, Slang's license and `BUILD-INFO.txt`. ~8 min on 48
 | | linux-arm64 (SlangShaderSharp) | linux-bionic-arm64 (#849) | linux-bionic-x64 |
 | --- | --- | --- | --- |
 | `libslang-compiler.so` | 30.5 MB | 26.5 MB (12.2 MB gzip) | 29.9 MB (13.3 MB gzip) |
-| `libslang-glslang.so` | 9.6 MB | not built (below) | not built |
+| `libslang-glslang.so` | 9.6 MB (not shipped, #1112) | not built (below) | not built |
 
 - **API level 28** (Android 9), not the engine's 24: Slang's process code (`slang-unix-process.cpp`) calls `posix_spawn`, which bionic has
   from API 28. The Vulkan provider needs Vulkan 1.3, which Android 13+ devices ship, so no phone that could use it is lost. On an older
@@ -325,12 +325,13 @@ information under `symbols/`, Slang's license and `BUILD-INFO.txt`. ~8 min on 48
   presets use API 31. The `slang-dispatcher` executable needs API 28 as well; the script does not build it.
 - **No `slang-glslang`.** It holds SPIRV-Tools, which Slang loads for spirv-opt (at the default optimization level), linking and
   validation. Without it Slang returns its own SPIR-V and logs `failed to load downstream compiler 'spirv-opt'`. Slang 2026.22 opens it as
-  `libslang-glslang-2026.22.so`, but SlangShaderSharp ships `libslang-glslang.so`, so **the desktop never loads it either**: with a copy
-  under the versioned name, `data.slang:gather` shrinks from 4312 to 2964 bytes. Leaving it out of the Android build gives the device the
-  desktop's SPIR-V byte for byte, and saves 7 MB. `WITH_GLSLANG=1` builds it under the versioned name. Whether every platform should run
-  spirv-opt is #1112.
+  `libslang-glslang-2026.22.so`, but SlangShaderSharp ships `libslang-glslang.so`, so the Linux desktop never loaded it either: with a copy
+  under the versioned name, `data.slang:gather` shrinks from 4312 to 2964 bytes. Since #1112 every platform compiles SPIR-V at
+  optimization level 0, which never loads it, and no package ships it (docs/notes/gpu-common.md "SPIR-V optimization"). Leaving it out of
+  the Android build gives the device the desktop's SPIR-V byte for byte, and saves 7 MB. `WITH_GLSLANG=1` builds it under the versioned
+  name (for experiments with spirv-opt only).
 - **Same SPIR-V as the desktop.** `tools/android-check/slang-smoke.cpp` compiles one kernel through a `dlopen`ed Slang with
-  `SlangKernelSession`'s settings (spirv_1_6, SPIR-V emitted directly, row-major, `vk_mem_model` with `SL_VULKAN_MEMORY_MODEL`).
+  `SlangKernelSession`'s settings (spirv_1_6, SPIR-V emitted directly, optimization level 0, row-major, `vk_mem_model` with `SL_VULKAN_MEMORY_MODEL`).
   `tools/android-check/slang-compare.sh` replays a `SHARPLIGHT_DUMP_KERNELS` folder through the desktop library (SlangShaderSharp's
   linux-x64) and through the Android one, and requires identical bytes. All 2238 kernels of an `AndroidProfileTests` run (decoder layer
   and vision graph for every `vulkan:android-*` class, with and without the optional features) came out identical on x86_64 and on arm64

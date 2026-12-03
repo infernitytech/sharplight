@@ -6,7 +6,7 @@ namespace Sharplight.Audio;
 /// <c>k · (sampleRate div 2) / (bins − 1)</c>, optionally Slaney's area normalization (<c>norm="slaney"</c>: each filter scaled by
 /// 2 / (upper edge − lower edge)).
 /// </summary>
-public static class HtkMelFilterBank
+internal static class HtkMelFilterBank
 {
     /// <summary>Filters [melBins, fftSize / 2 + 1] row-major.</summary>
     /// <param name="melBins">The number of mel channels.</param>

@@ -3,7 +3,7 @@ using Sharplight.Graph;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// Emits the dual gemm_cm2 of a matmul pair sharing x (gate / up of a gated FFN) for the prefill batches

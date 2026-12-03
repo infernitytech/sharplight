@@ -4,4 +4,4 @@ namespace Sharplight.Shaders.Lowering;
 /// <param name="When">Condition on the bindings under which this variant runs.</param>
 /// <param name="Kernel">The compiled kernel.</param>
 /// <param name="Grid">Workgroup count for the bindings.</param>
-public sealed record KernelVariant(Func<Bindings, bool> When, CompiledKernel Kernel, Func<Bindings, Grid> Grid);
+internal sealed record KernelVariant(Func<Bindings, bool> When, CompiledKernel Kernel, Func<Bindings, Grid> Grid);

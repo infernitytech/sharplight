@@ -3,7 +3,7 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>Partial-sum buffers of the stream-K launches, used in rotation (see <see cref="StreamKBuffers"/>).</summary>
     private readonly BufferDecl?[] _streamKScratch = new BufferDecl?[3];

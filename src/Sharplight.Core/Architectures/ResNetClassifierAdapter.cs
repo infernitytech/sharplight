@@ -18,7 +18,7 @@ namespace Sharplight.Architectures;
 /// <see cref="CanonicalKeys.ClassifierLabels"/> (optional) and <see cref="CanonicalKeys.ImageProcessor"/>. Weights: <c>backbone.*</c> as for <see cref="ResNetBackbone"/>
 /// and <c>classifier.{weight [classes, features], bias}</c>.
 /// </remarks>
-public sealed class ResNetClassifierAdapter : IModelAdapter
+internal sealed class ResNetClassifierAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "resnet";

@@ -12,7 +12,7 @@ namespace Sharplight.Shaders.Lowering;
 /// equivalent; <see cref="DeviceFeatures.MatrixBF16"/>). Reduced precision: one f16 product, else two bf16 parts and three
 /// products (about 16 bits). Without those features the SIMT conv_gemm runs.
 /// </summary>
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>Output channels per subgroup row of conv_cm (the tile has 1 or 2 such rows: WARPS_M).</summary>
     private const long ConvMatrixWarpRows = 64;

@@ -4,7 +4,7 @@ namespace Sharplight.Graph.Optimization;
 /// Removes nodes whose outputs are not used by a graph output or by a node that is kept. Nodes with side effects (state writes),
 /// state reads, data-dependent symbols and control flow are always kept; graph inputs are never removed.
 /// </summary>
-public sealed class DeadNodeElimination : IGraphPass
+internal sealed class DeadNodeElimination : IGraphPass
 {
     /// <inheritdoc/>
     public string Name => "dead-nodes";

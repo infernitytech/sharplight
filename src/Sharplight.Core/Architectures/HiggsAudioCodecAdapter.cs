@@ -16,7 +16,7 @@ namespace Sharplight.Architectures;
 /// (snake parameters flattened to [C]), <c>encoder_semantic.*</c>, <c>fc.*</c>, <c>fc2.*</c>, <c>quantizer.quantizers.{q}.{codebook.embed,project_in.*,project_out.*}</c> and the HuBERT
 /// as <c>semantic.encoder.*</c> (<see cref="Wav2Vec2CtcAdapter"/>'s names, weight norm folded).
 /// </remarks>
-public sealed class HiggsAudioCodecAdapter : IModelAdapter
+internal sealed class HiggsAudioCodecAdapter : IModelAdapter
 {
     /// <summary>The largest number of frames one graph run covers (longer audio runs in segments).</summary>
     public const int MaxFrames = 750;

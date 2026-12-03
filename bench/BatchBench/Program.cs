@@ -183,12 +183,8 @@ void Dump(int batch, string mode, List<double> wall, List<double> gpu)
 
 string Cell(List<double> wall, double gpuMin) => $"{wall.Min():F2} / {Median(wall):F2}, {gpuMin:F2}; mean {wall.Average():F2} ± {StdDev(wall):F2}";
 
-var segments = dec.Compiled.Segments.OfType<VulkanSegment>()
+var segments = dec.Compiled.Segments.OfType<IProfiledSegment>()
     .Select(v => new SegmentView(() => v.LastGpuMs, on => v.Profile = on, v.ResetProfile, v.ProfileReport, v.Stats, () => v.LastRunTimings))
-    .Concat(dec.Compiled.Segments.OfType<CudaSegment>()
-        .Select(c => new SegmentView(() => c.LastGpuMs, on => c.Profile = on, c.ResetProfile, c.ProfileReport, c.Stats, () => c.LastRunTimings)))
-    .Concat(dec.Compiled.Segments.OfType<Sharplight.Metal.MetalSegment>()
-        .Select(m => new SegmentView(() => m.LastGpuMs, on => m.Profile = on, m.ResetProfile, m.ProfileReport, m.Stats, () => m.LastRunTimings)))
     .ToList();
 var tokens = new int[slots];
 var logprobs = new float[slots];

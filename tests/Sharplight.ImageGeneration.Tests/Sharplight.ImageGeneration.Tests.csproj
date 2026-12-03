@@ -14,4 +14,7 @@
     <ProjectReference Include="../../src/Sharplight/Sharplight.csproj" />
     <ProjectReference Include="../../src/Sharplight.Cuda/Sharplight.Cuda.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="../Sharplight.Import.PyTorch.Tests/Data/training.ckpt" Link="Data/training.ckpt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

@@ -4,7 +4,7 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// Keys per tile of <c>attn_prefill_native.cu</c> (<c>FN_BC</c>) for head size <paramref name="headSize"/>: 64, 32 above 128, where

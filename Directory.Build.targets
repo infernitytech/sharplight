@@ -23,6 +23,8 @@
   </ItemGroup>
   <!-- NuGet consumers get this file from the Sharplight.Cpu package; project references don't import it. -->
   <Import Project="$(MSBuildThisFileDirectory)src/Sharplight.Cpu/buildTransitive/Sharplight.Cpu.targets" />
+  <!-- Likewise from the Sharplight.Shaders package: Slang's slang-glslang stays out of builds and publishes (#1112). -->
+  <Import Project="$(MSBuildThisFileDirectory)src/Sharplight.Shaders/buildTransitive/Sharplight.Shaders.targets" />
   <!--
     API compatibility against the last published version (#658, api/ApiCompat.props, docs/releasing.md "API compatibility"):
     `dotnet pack` fails on a break that api/suppressions/<PackageId>.xml does not list. Parameter renames count too (they break

@@ -1,5 +1,5 @@
 using Microsoft.Extensions.AI;
-using Sharplight.Llm.Embeddings;
+using Sharplight.Embeddings;
 
 namespace Sharplight.Extensions.AI;
 
@@ -7,7 +7,8 @@ namespace Sharplight.Extensions.AI;
 /// <see cref="IEmbeddingGenerator{TInput, TEmbedding}"/> over a Sharplight text embedder (<see cref="ITextEmbedder"/>, e.g. from
 /// <c>services.AddTextEmbedder(...)</c>). <see cref="EmbeddingGenerationOptions.Dimensions"/> cuts Matryoshka embeddings (re-normalized);
 /// <see cref="EmbeddingGenerationOptions.AdditionalProperties"/> may carry <c>prompt_name</c> (one of the model's prompts, e.g.
-/// "query") or <c>input_type</c> ("query" / "document": the model's prompt of that name when it has one) and <c>truncate</c>
+/// "query") or <c>input_type</c> ("query" / "document" or an <see cref="EmbeddingInputType"/>: <see cref="TextEmbeddingOptions.InputType"/>; another
+/// name selects the model's prompt of that name when it has one) and <c>truncate</c>
 /// (bool, default true). Inputs are embedded as one batch.
 /// </summary>
 public sealed class SharplightEmbeddingGenerator : IEmbeddingGenerator<string, Embedding<float>>
@@ -43,7 +44,7 @@ public sealed class SharplightEmbeddingGenerator : IEmbeddingGenerator<string, E
         var result = await _model.EmbedAsync(texts, o, cancellationToken).ConfigureAwait(false);
         var created = DateTimeOffset.UtcNow;
         string model = options?.ModelId ?? _metadata.DefaultModelId!;
-        var list = new GeneratedEmbeddings<Embedding<float>>(result.Vectors.Select(v => new Embedding<float>(v) { ModelId = model, CreatedAt = created }))
+        var list = new GeneratedEmbeddings<Embedding<float>>(result.Embeddings.Select(v => new Embedding<float>(v) { ModelId = model, CreatedAt = created }))
         {
             Usage = new UsageDetails { InputTokenCount = result.TotalTokens, TotalTokenCount = result.TotalTokens },
         };
@@ -54,13 +55,28 @@ public sealed class SharplightEmbeddingGenerator : IEmbeddingGenerator<string, E
     {
         var props = options?.AdditionalProperties;
         string? prompt = props?.TryGetValue("prompt_name", out var p) == true ? p?.ToString() : null;
-        if (prompt is null && props?.TryGetValue("input_type", out var t) == true && t?.ToString() is { } type && _model.Prompts.ContainsKey(type))
+        EmbeddingInputType? inputType = null;
+        if (prompt is null && props?.TryGetValue("input_type", out var t) == true)
         {
-            prompt = type;
+            switch (t)
+            {
+                case EmbeddingInputType typed:
+                    inputType = typed;
+                    break;
+                case not null when t.ToString() is "query" or "search_query":
+                    inputType = EmbeddingInputType.Query;
+                    break;
+                case not null when t.ToString() is "document" or "passage" or "search_document":
+                    inputType = EmbeddingInputType.Document;
+                    break;
+                case not null when _model.Prompts.ContainsKey(t.ToString()!):
+                    prompt = t.ToString();
+                    break;
+            }
         }
 
         bool truncate = props?.TryGetValue("truncate", out var tr) != true || tr is not bool b || b;
-        return new TextEmbeddingOptions { Prompt = prompt, Dimensions = options?.Dimensions, Truncate = truncate };
+        return new TextEmbeddingOptions { InputType = inputType, Prompt = prompt, Dimensions = options?.Dimensions, Truncate = truncate };
     }
 
     /// <inheritdoc/>
