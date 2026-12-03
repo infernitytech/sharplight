@@ -61,7 +61,8 @@ internal sealed class HfSpecialVocab
 
     /// <summary>
     /// The ids of added tokens with <c>lstrip</c> / <c>rstrip</c> (they take the neighbouring whitespace into the match, e.g. RoBERTa's and
-    /// ModernBERT's mask token) as <see cref="CanonicalKeys.TokenizerLstripIds"/> / <see cref="CanonicalKeys.TokenizerRstripIds"/>.
+    /// ModernBERT's mask token) as <see cref="CanonicalKeys.TokenizerLstripIds"/> / <see cref="CanonicalKeys.TokenizerRstripIds"/>, and those with
+    /// <c>single_word</c> (they only match as a whole word) as <see cref="CanonicalKeys.TokenizerSingleWordIds"/>.
     /// </summary>
     private static void AddStripIds(IDictionary<string, object> md, JsonElement[] addedTokens)
     {
@@ -78,6 +79,11 @@ internal sealed class HfSpecialVocab
         if (Ids(addedTokens, "rstrip") is { Length: > 0 } rstrip)
         {
             md[CanonicalKeys.TokenizerRstripIds] = rstrip;
+        }
+
+        if (Ids(addedTokens, "single_word") is { Length: > 0 } singleWord)
+        {
+            md[CanonicalKeys.TokenizerSingleWordIds] = singleWord;
         }
     }
 

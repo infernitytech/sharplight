@@ -89,6 +89,11 @@ public static class CanonicalKeys
     public const string TokenizerLstripIds = "tokenizer.lstrip_token_ids";
     /// <summary>Ids (int[]) of added tokens that take the whitespace to their right into the token (<c>added_tokens[*].rstrip</c>). Absent = none.</summary>
     public const string TokenizerRstripIds = "tokenizer.rstrip_token_ids";
+    /// <summary>
+    /// Ids (int[]) of added tokens that only match as a whole word (Hugging Face's <c>added_tokens[*].single_word</c>): the characters next to
+    /// the match must not be letters, digits or '_'. Absent = none.
+    /// </summary>
+    public const string TokenizerSingleWordIds = "tokenizer.single_word_token_ids";
     /// <summary>Beginning-of-sequence token id (int).</summary>
     public const string TokenizerBosId = "tokenizer.bos_token_id";
     /// <summary>End-of-sequence token id (int).</summary>
