@@ -30,6 +30,9 @@ public static class SharplightApiNames
     /// <summary>Sharplight <c>POST /v1/audio/conversation</c> (a recording) and its WebSocket form (<c>GET</c>, a live conversation).</summary>
     public const string AudioConversation = "audio.conversation";
 
+    /// <summary>Sharplight <c>/v1/audio/voices</c> (saved voices, #1163): <c>POST</c> (the recording is metered as input audio), <c>GET</c> and <c>DELETE /{name}</c>.</summary>
+    public const string AudioVoices = "audio.voices";
+
     /// <summary>OpenAI <c>POST /v1/images/generations</c>.</summary>
     public const string OpenAiImagesGenerations = "openai.images.generations";
 
@@ -84,6 +87,8 @@ public static class SharplightApiNames
         ("/v1/audio/translations", OpenAiAudioTranslations),
         ("/v1/audio/speech", OpenAiAudioSpeech),
         ("/v1/audio/conversation", AudioConversation),
+        ("/v1/audio/voices", AudioVoices),
+        ("/v1/audio/voices/{name}", AudioVoices),
         ("/v1/images/generations", OpenAiImagesGenerations),
         ("/v1/images/edits", OpenAiImagesEdits),
         ("/v1/timeseries/forecast", TimeSeriesForecast),
