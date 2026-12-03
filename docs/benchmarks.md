@@ -39855,7 +39855,7 @@ since the measurement and the issue that owns the remainder. Ratios are Sharplig
 | Qwen3.8-27B-FP8 serving TTFT p50 137 → 297 ms (16 streams) since 66b88c3e | §395 | #1284 |
 | Qwen3-30B-A3B-NVFP4 PPL 9.3491 → 9.4182 at ≥ 1,024-row steps (router on the narrow f16 form) | §389 | #1349 |
 | CUDA Q4Z_G128 (GPTQ / AWQ g128) prompt GEMM ~25 % slower than Q4Z_G32's raw ring | §399 | #1345 |
-| Metal f32 per-layer-embedding projections (77 ms of a 2,048-row E4B pass) | §381 | #1318 (in progress) |
+| Metal f32 per-layer-embedding projections (77 ms of a 2,048-row E4B pass) | §381 | #1318 (§403: 45.5 → 34.5 ms after #1317's pruning; the x split, 6.85 ms, is #1352) |
 | Metal IQ2_XXS / IQ2_S matvecs at 95-112 GB/s vs 133-144 GB/s for IQ3 / IQ4 | §364.7 | #1298 |
 | AQLM prompts 0.86x (CUDA) / 0.81x (Vulkan) of dense: the panel decode | §382 | #1321 (backlog) |
 | multimodal graph text-only steps upload a zero embedding input (2-3.5 % of an E4B prompt step) | §391 | #1336 |
@@ -39863,3 +39863,60 @@ since the measurement and the issue that owns the remainder. Ratios are Sharplig
 Every cell of §392.8 that is not in these two tables is ≥ 0.99x of the best reference. The re-measures (#1342, #1343, #1351) all
 regenerate the same merged table and §392.8; whoever merges second regenerates it again. #1332, #1340, #1341, #1342, #1343 and #1351
 were raised to high priority so the matrix-visible gaps are worked on first.
+
+## 403. Strict f32 matmuls on Metal 4 tensor operations (#1318, follow-up of §381): `gemm_sg` form 2 with the split-f16 form (three `matmul2d` per K step) instead of the f32 SIMT GEMM — as accurate (error against f64 at or below the SIMT GEMM's), 1.4-2x faster from 128 rows; Gemma 4 E4B's per-layer-embedding projections 45.5 → 34.5 ms of a 2,048-row pass, the pass 739 → 727.5 GPU ms (Apple M6, Metal) (2026-12-04)
+
+§381 left Gemma 4 E4B's per-layer-embedding (PLE) projections on the f32 SIMT GEMM: f32 weights under the default
+`MatrixPrecision.Strict` (llama.cpp rounds them to f16). The split-f16 form other GPUs use for strict f32 products (gemm_cm2
+`GEMM_SPLIT`: row-scaled hi / lo f16 parts, hi·hi + hi·lo + lo·hi) ran on the M6's 8x8 simdgroup matrices at 0.5-0.75x the SIMT GEMM
+(#263), so it was off there. TF32-class products are `MatrixPrecision.Fast`, not Strict, so the form has to keep all three products.
+
+### 403.1 What changed
+
+- **`gemm_sg` `GEMM_TM 2` + `GEMM_SPLIT`** (`matmul.slang`, `MatMulPlan.TensorOpsSplit`; `SHARPLIGHT_GEMM_SPLIT_TM=0` keeps the SIMT GEMM):
+  the 128-token x 64-row tile of §381 reads split_rows' hi / lo x rows from device memory and stages the host-split hi and lo W tiles;
+  each K step runs lo·hi, hi·lo, hi·hi as three `matmul2d` on the f32 accumulators, and the store undoes both row scales (and applies
+  the fused epilogue). K splits as for `gemm_sg`, reduced by `splitk_reduce`. Devices with Metal 4 tensor operations, f32 weights,
+  strict or full precision; fast precision keeps its single-product 8x8 form.
+- **One helper for the three products was 3x slower**: running them in one prelude function into a destination started from zero and
+  added to the accumulators after the step took 9.3 ms on [4096→4096] at 512 rows, three separate calls 2.9 ms (same results).
+- **Rows 9-16 stay on the f32 two-tile `matvec_mma`** (all-f32, so strict): the split form's split-K GEMM took 0.14 ms for [256→2560] at
+  16 rows, `matvec_mma` 0.02 ms.
+
+### 403.2 Results
+
+Accuracy (`SplitHalfTensorOpsGemmTests`: rows of x and W scaled 2^-12 .. 2^12, mean per-row relative RMS error against float64):
+
+| shape | split-f16 tensor ops | f32 SIMT GEMM |
+|---|---|---|
+| [2560→256] at 2,048 rows | 7.75e-7 | 8.97e-7 |
+| [256→2560] at 512 / 64 / 40 rows | 2.40e-7 / 1.64e-7 / 1.62e-7 | 2.87e-7 / 2.05e-7 / 2.03e-7 |
+| [1024→200] at 200 rows (partial tiles) | 1.74e-7 | 2.85e-7 |
+| [1024→512] at 300 rows, bias + GELU in the store | 2.47e-7 | 4.05e-7 |
+
+GPU time per launch (`GemmThroughputTests`, `SHARPLIGHT_MTL_PROFILE=1`, ms; split form = GEMM + split-K reduction, the x split listed
+separately):
+
+| shape, rows | SIMT GEMM | split-f16 tensor ops | x split |
+|---|---|---|---|
+| [2560→256], 2,048 | 0.93 | 0.54 | 0.26 |
+| [256→2560], 2,048 | 0.87 | 0.52-0.61 | 0.02 |
+| [2560→256], 512 | 0.26 | 0.165 | 0.03 |
+| [256→2560], 512 | 0.22 | 0.14 | 0.005 |
+| [2560→256] / [256→2560], 128 | 0.143 / 0.130 | 0.049 / 0.064 | 0.008 / 0.003 |
+| [2560→256] / [256→2560], 64 | 0.044 / 0.044 | 0.046 / 0.054 | 0.005 / 0.002 |
+| [4096→4096], 512 | 5.74 | 2.88 | 0.09 |
+
+Gemma 4 E4B Q4_K_M, one 2,048-row pass (`bench/results/s1310/profile.sh`, two runs each, identical to 0.2 ms): GPU time 739.0 →
+727.5 ms. The PLE launches go from 45.5 ms (gate 23.3, projection 21.4, GeluTanh · mul 0.8) to 34.5 ms (gate with GeluTanh · mul in
+its store 13.6, projection 12.7, x splits 7.1, the dense copy of the epilogue's strided per-layer input 0.7, few-row layers 0.3).
+`ctx.sh` pp512 2,743-2,757 → 2,782-2,795 tok/s; at 4K / 16K the run-to-run spread (±3 %) is larger than the change. Decode is
+unchanged (42.3 tok/s).
+
+Correctness (`logits.sh` / `cmp.py`, last-token logits of the 1,700-word prompt): against `SHARPLIGHT_GEMM_TM=0` the new default is
+0.0043 RMS away, the SIMT-GEMM PLE path 0.0044 (logit RMS 12.06), same top 5. The CPU provider is 0.186 / 0.183 away.
+
+### 403.3 What is left
+
+- The gate's x (the layer output, written by the post-FFN norm + residual add) has no producer-written split rows, so `split_rows`
+  takes 6.85 ms per pass (24 x 0.29 ms, memory-bound): #1352.
