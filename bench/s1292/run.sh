@@ -31,14 +31,18 @@ MODELS=${MODELS:-qwen27b e4b}; ROWS=${ROWS:-}; ENGINES=${ENGINES:-}
 DEFAULT_CTXS=${CTXS:-512 4096 16384 32768}
 [ $# -gt 0 ] || { sed -n '2,/^set -u/p' "$0" | sed '$d'; exit 1; }
 BACKENDS=("$@")
-# Metal: the mapped-file prefault mlocks the sources of uploaded (repacked Q8_0) weights too, so a Q8_0 GGUF is wired twice
-# (gemma-4-E4B-it-Q8_0: 8.2 GB locked + 8.7 GB resident) and hangs the 16 GB Mac mini (kernel watchdog panic, #1294, #1307).
-# The lock only speeds up cold loads; it does not change the measured prefill / decode.
-if has "${BACKENDS[*]}" metal; then export SHARPLIGHT_MTL_PREFAULT_LOCK=${SHARPLIGHT_MTL_PREFAULT_LOCK:-0}; fi
 STATUS=$OUT_DIR/status.tsv; CKPTS=$OUT_DIR/checkpoints.tsv
 touch "$STATUS" "$CKPTS"
 
 has() { case " $1 " in *" $2 "*) return 0 ;; esac; return 1; }
+# Metal (needs has(); before #1294 attempt 7 this line ran before has() existed, so the lock stayed on): the mapped-file prefault mlocks the sources of uploaded (repacked Q8_0) weights too, so a Q8_0 GGUF is wired twice
+# (gemma-4-E4B-it-Q8_0: 8.2 GB locked + 8.7 GB resident) and hangs the 16 GB Mac mini (kernel watchdog panic, #1294, #1307).
+# The lock only speeds up cold loads; it does not change the measured prefill / decode.
+# Weights are also copied into Metal buffers (SHARPLIGHT_MTL_NO_COPY=0) rather than wrapping the mapped file, so the file's pages stay
+# evictable page cache: gemma-4-E4B-it-Q8_0 then peaks at 10.0 GB wired at 512 tokens. Neither switch changes the kernels that run.
+if has "${BACKENDS[*]}" metal; then
+  export SHARPLIGHT_MTL_PREFAULT_LOCK=${SHARPLIGHT_MTL_PREFAULT_LOCK:-0} SHARPLIGHT_MTL_NO_COPY=${SHARPLIGHT_MTL_NO_COPY:-0}
+fi
 
 # Replaces the line of <name> <engine> in a tsv file (re-runs overwrite their old status).
 record() {
