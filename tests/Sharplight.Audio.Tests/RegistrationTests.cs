@@ -8,7 +8,7 @@ public sealed class RegistrationTests
     public void AddSharplightAudioReplacesTheWavFallback()
     {
         var services = new ServiceCollection();
-        services.AddWavAudio();
+        services.AddWavAudioCodecs();
         services.AddSharplightAudio(o => o.UseNullBackend = true);
         services.AddSharplightAudio();
         using ServiceProvider provider = services.BuildServiceProvider();
@@ -32,7 +32,7 @@ public sealed class RegistrationTests
     public void WavFallbackWorksWithoutNativeLibrary()
     {
         var services = new ServiceCollection();
-        services.AddWavAudio();
+        services.AddWavAudioCodecs();
         using ServiceProvider provider = services.BuildServiceProvider();
         var audio = new AudioBuffer(new float[] { 0f, 0.5f, -0.5f, 0.25f }, 8000, 1);
         IAudioEncoder encoder = provider.GetRequiredService<IAudioEncoder>();

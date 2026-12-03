@@ -1,0 +1,15 @@
+# Nightly full test run of main for one machine class (#1064, docs/nightly-tests.md).
+# Install (per user, no root):  cp sharplight-nightly@.{service,timer} ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now sharplight-nightly@cpu.timer
+#   loginctl enable-linger "$USER"   # run while nobody is logged in
+# Settings go into ~/.config/sharplight/nightly.env (SHARPLIGHT_REPO = a clone of its own on main, not an agent workspace, SHARPLIGHT_SCRATCH,
+# PATH / DOTNET_ROOT for the .NET 11 SDK, CUDA_VISIBLE_DEVICES for GPU classes, SHARPLIGHT_NIGHTLY_FILE_ISSUE).
+[Unit]
+Description=Sharplight nightly %i test run
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/sharplight/nightly.env
+ExecStart=/usr/bin/env bash -c 'git -C "$SHARPLIGHT_REPO" pull -q --ff-only; exec python3 "$SHARPLIGHT_REPO/tools/nightly/run.py" --class %i --upload'
+Nice=10
+TimeoutStartSec=8h

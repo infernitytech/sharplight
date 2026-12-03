@@ -46,6 +46,10 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
   `Sharplight.ImageCodecs` only through `Sharplight.Cpu` references the package itself; a graph with `ImageDecode` run without the ONNX
   importer (hand-built, or saved and reloaded in a process that never imported ONNX) calls `OnnxImageDecoding.Register()` or sets
   `ImageDecodeKernel.Decoder` first, else the CPU provider rejects the op.
+- **Speech log-mel features on the GPU under CUDA** (#817): `TaskLoadOptions.AudioFeatureExtraction` has a new default,
+  `AudioFeatureExtraction.Auto`: speech recognizers whose first device is a CUDA GPU compute their log-mel features as a graph on it
+  (`GraphLogMelSpectrogram`, same parity bounds as the host extractor, 1.3-9x faster; benchmarks §301.4); other devices keep the host
+  extractor. Set `AudioFeatureExtraction.Host` (or `SHARPLIGHT_AUDIO_FEATURES=host`) for the old behavior.
 
 ### API (old → new)
 
@@ -108,6 +112,29 @@ constructors and object initializers compile unchanged; read through `.Span`, co
 | `ArchitectureCatalog.Build` / `Rebuild` | internal; `ModelLoader.Build(sources, options, log)` (a hand-made loader: `new ModelLoader(new ModelImporterCatalog([]), new ArchitectureCatalog([adapter]))`); `PackageRebuilder` rebuilds packages | source / binary |
 | `TaskModel.Load` with empty `TaskLoadOptions.Devices` threw `ArgumentException` | loads (for inspection and sizing, as `LlmModel.Load` did); compiling throws `InvalidOperationException`. Task clients registered with `services.Add…(o => …)` still refuse a load without devices | behavior |
 | `Sharplight.Extensions.AI`: `SharplightChatClient.Load(loader, path, load, options)` | `new SharplightChatClient(new LlmModel(TaskModel.Load(loader, load)), options, ownsModel: true)` with `load.ModelPath = path` | source / binary |
+
+**Registration** (#1083, `Microsoft.Extensions.DependencyInjection`; the 0.6 API review area 4: one name per aggregate, one overload per adder)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `SharplightServiceCollectionExtensions.AddSharplightModelFormats()` (importers, the built-in architectures and the video-enhancement architectures) | `AddSharplightImporters()` (importers only) + `AddSharplightArchitectures()` + `AddVideoEnhancementArchitectures()`; `AddSharplight()` calls all three | source / binary |
+| `SharplightServiceCollectionExtensions.AddSharplight()` | `AddSharplight(Action<SharplightOptions>? configure = null)`: `SharplightOptions` turns `Metal`, `Vulkan`, `Audio`, `Video`, `VideoEnhancement` off (calls without arguments compile unchanged). CUDA stays the `Sharplight.Cuda` package's `AddCudaProvider()` | binary |
+| `ArchitectureServiceCollectionExtensions.AddBuiltinArchitectures()` | `AddSharplightArchitectures()` | source / binary |
+| `AudioServiceCollectionExtensions.AddWavAudio()` | `AddWavAudioCodecs()`; `AddSharplightTasks()` now calls it | source / binary |
+| `VideoServiceCollectionExtensions.AddVideoEncoders()` (it also registered the `VideoDecoderCatalog`) | `AddVideoCodecCatalogs()`; `AddSharplightTasks()` calls it | source / binary |
+| `ModelServiceCollectionExtensions.AddModelLoader()` | internal: every importer / architecture registration and `AddSharplightTasks()` add the `ModelLoader` (and the `ModelConverter`) | source / binary |
+| `PackageServiceCollectionExtensions.AddPackageImporter()` registering the `ModelConverter` | the `ModelConverter` comes with the loader of any registration; `AddPackageImporter()` adds only the `.slm` importer | behavior |
+| `TaskServiceCollectionExtensions`: the `Add{Client}(Action<TaskLoadOptions, IServiceProvider>, object?)` overloads (`AddTextGenerator`, `AddSpeechRecognizer`, `AddSpeechSynthesizer`, `AddImageClassifier`, `AddImageEmbedder`, `AddObjectDetector`, `AddSemanticSegmenter`, `AddDepthEstimator`, `AddImageSegmenter`, `AddTextRecognizer`, `AddImageUpscaler`, `AddImageGenerator`, `AddVideoGenerator`, `AddVideoEnhancer`, `AddAudioCodec`, `AddVoiceActivityDetector`, `AddAudioEmbedder`, `AddAudioSeparator`, `AddTimeSeriesForecaster`, `AddMeshGenerator`, `AddAudioGenerator`, `AddMusicGenerator`, `AddTextEmbedder`, `AddTextReranker`, `AddMultiVectorEmbedder`, `AddSparseEmbedder`, `AddTextClassifier`, `AddZeroShotTextClassifier`, `AddTokenClassifier`, `AddEntityExtractor`) and `AddTaskClient<TClient>(Action<TaskLoadOptions, IServiceProvider>, object?)` | `Add{Client}(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)`; settings that need services: `services.AddOptions<TaskLoadOptions>(TaskLoadOptions.NameFor<TClient>(serviceKey)).Configure<TDep>((o, dep) => ...)` | source / binary |
+| `TaskServiceCollectionExtensions.Add{Client}(Action<TaskLoadOptions> configure, object?)` | `configure` is optional (`= null`) | binary |
+| `TaskServiceCollectionExtensions.AddTaskClientFactory<TClient>(string kind, Func<TaskModel, TClient>, Func<TaskModel, bool>?)` | `AddTaskClientDelegate<TClient>(kind, create, canCreate)` (`AddTaskClientFactory<TFactory>()` stays the factory-type registration) | source / binary |
+| `SharplightAIServiceCollectionExtensions.AddSharplightChatClient(Action<LlmLoadOptions, IServiceProvider>, …)`, `AddSharplightEmbeddingGenerator(Action<TaskLoadOptions, IServiceProvider>, …)` | the `Action<LlmLoadOptions>` / `Action<TaskLoadOptions>` overloads (now optional) plus the options builder: `services.AddOptions<LlmLoadOptions>(TaskLoadOptions.NameFor<IChatClient>(serviceKey))` | source / binary |
+| the chat client's options name `"IChatClient"` / `"IChatClient:{key}"` | `TaskLoadOptions.NameFor<IChatClient>(key)` (`"Microsoft.Extensions.AI.IChatClient"`, `":{key}"` appended), the same scheme as the task clients | behavior |
+
+New: `TaskLoadOptions.NameFor<TClient>(serviceKey)`, `AddModelAdapter<T>(Func<IServiceProvider, T>)` and
+`AddCompositeModelAdapter<T>(Func<IServiceProvider, T>)` (the factory form importers and providers already had). Without an importer
+for a file of a well-known format (`.slm`, GGUF, ONNX, safetensors / Hugging Face folders, diffusers folders, whisper.cpp, `.pth`), the
+"No registered importer can open" error now names the missing registration (`services.AddPackageImporter()`, ..., #1054); without any
+architecture adapters the error names `services.AddSharplightArchitectures()`.
 
 Since 0.5 (not in a published version before): `TimeSeriesColumn.Values` (`ReadOnlyMemory<float>`), `SparseVector.Indices` / `Values`
 (`ReadOnlyMemory<int>` / `ReadOnlyMemory<float>`; the constructor still takes arrays), `EncodedMedia.Embeddings` (`ReadOnlyMemory<float>`)

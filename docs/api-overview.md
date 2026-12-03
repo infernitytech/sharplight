@@ -34,12 +34,13 @@ they need no extra `using`):
 
 | package | registration | registers |
 |---|---|---|
-| `Sharplight.Core` | `AddSharplightTasks()` | `TaskClientProvider`, the built-in factories (text generation, speech recognition: prompted encoder-decoders such as Whisper, Moonshine and Canary, and frame-aligned CTC / transducer models such as Parakeet, image classification/embedding, object detection, depth estimation, latent-diffusion image generation, video diffusion generation), the `ModelLoader` |
-| | `AddModelImporter<T>()`, `AddModelAdapter<T>()`, `AddCompositeModelAdapter<T>()`, `AddMultimodalArchitecture<T>()`, `AddAuxiliaryArchitecture(arch, role)` | one format / architecture (for importer and architecture packages) |
-| | `AddTaskClientFactory<TFactory>()`, `AddTaskClientFactory<TClient>(kind, create, canCreate)` | one task implementation (for architecture packages) |
-| | `AddExecutionProvider<T>()` | one execution provider (for provider packages) |
-| | `AddTaskClient<TClient>(o => ...)`, `AddTextGenerator`, `AddSpeechRecognizer`, `AddSpeechSynthesizer`, `AddImageClassifier`, `AddImageEmbedder`, `AddObjectDetector`, `AddDepthEstimator`, `AddImageSegmenter`, `AddSemanticSegmenter`, `AddTextRecognizer`, `AddImageUpscaler`, `AddImageGenerator`, `AddVideoGenerator`, `AddVideoEnhancer`, `AddAudioCodec`, `AddVoiceActivityDetector`, `AddAudioEmbedder`, `AddAudioSeparator`, `AddAudioGenerator`, `AddMusicGenerator` (each also with `(o, services) => ...`) | a task client for one configured model |
-| `Sharplight.Core` (`Sharplight.Architectures`) | `AddBuiltinArchitectures()` | the built-in adapters (incl. image encoders, image-text, DETR/RT-DETR, depth, latent diffusion), Qwen-VL prompt assembly, OuteTTS (composite adapter + speech-synthesis factory, WavTokenizer as its vocoder), the drafter architectures |
+| `Sharplight.Core` | `AddSharplightTasks()` | `TaskClientProvider`, the built-in factories (text generation, speech recognition: prompted encoder-decoders such as Whisper, Moonshine and Canary, and frame-aligned CTC / transducer models such as Parakeet, image classification/embedding, object detection, depth estimation, latent-diffusion image generation, video diffusion generation), the `ModelLoader`, the WAV audio codecs (`AddWavAudioCodecs()`) and the video codec catalogs (`AddVideoCodecCatalogs()`). Not the formats and architectures: add `AddSharplightImporters()` (or single importers) and `AddSharplightArchitectures()` |
+| | `AddModelImporter<T>()`, `AddModelAdapter<T>()`, `AddCompositeModelAdapter<T>()` (each also with a `Func<IServiceProvider, T>` factory), `AddMultimodalArchitecture<T>()`, `AddAuxiliaryArchitecture(arch, role)` | one format / architecture (for importer and architecture packages); each also adds the `ModelLoader` and the `ModelConverter` |
+| | `AddTaskClientFactory<TFactory>()`, `AddTaskClientFactory(factory)`, `AddTaskClientDelegate<TClient>(kind, create, canCreate)` | one task implementation (for architecture packages): a factory type, a factory instance, or delegates |
+| | `AddExecutionProvider<T>()` (also with a `Func<IServiceProvider, T>` factory) | one execution provider (for provider packages) |
+| | `AddTaskClient<TClient>(o => ...)`, `AddTextGenerator`, `AddSpeechRecognizer`, `AddSpeechSynthesizer`, `AddImageClassifier`, `AddImageEmbedder`, `AddObjectDetector`, `AddDepthEstimator`, `AddImageSegmenter`, `AddSemanticSegmenter`, `AddTextRecognizer`, `AddImageUpscaler`, `AddImageGenerator`, `AddVideoGenerator`, `AddVideoEnhancer`, `AddAudioCodec`, `AddVoiceActivityDetector`, `AddAudioEmbedder`, `AddAudioSeparator`, `AddAudioGenerator`, `AddMusicGenerator`, `AddTextEmbedder`, `AddTextReranker`, `AddMultiVectorEmbedder`, `AddSparseEmbedder`, `AddTextClassifier`, `AddZeroShotTextClassifier`, `AddTokenClassifier`, `AddEntityExtractor` (one form each: `(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)`) | a task client for one configured model; settings that need other services go through the options builder of `TaskLoadOptions.NameFor<TClient>(serviceKey)` (below) |
+| `Sharplight.Core` (`Sharplight.Architectures`) | `AddSharplightArchitectures()` | the built-in adapters (incl. image encoders, image-text, DETR/RT-DETR, depth, latent diffusion), Qwen-VL prompt assembly, OuteTTS (composite adapter + speech-synthesis factory, WavTokenizer as its vocoder), the drafter architectures |
+| `Sharplight.Architectures.VideoEnhancement` | `AddVideoEnhancementArchitectures()` | SeedVR2 (adapter and `IVideoEnhancer` factory) |
 | `Sharplight.Import.Gguf` / `.HuggingFace` / `.Onnx` | `AddGgufImporter()`, `AddHuggingFaceImporter(o => ...)`, `AddOnnxImporter()` | the format (ONNX also its graph adapter) |
 | `Sharplight.Import.WhisperCpp` | `AddWhisperCppImporter()` | whisper.cpp `ggml` model files |
 | `Sharplight.Import.Kokoro` | `AddKokoroImporter()` | Kokoro-82M checkpoint folders (`config.json`, `.pth` with weight normalization, `voices/*.pt`, `lexicon/*.json`) |
@@ -50,14 +51,17 @@ they need no extra `using`):
 | `Sharplight.Import.SileroVad` | `AddSileroVadImporter()` | Silero VAD checkpoints (voice activity detection) |
 | `Sharplight.Import.Ultralytics` | `AddUltralyticsImporter()` | Ultralytics YOLO checkpoints and their graph adapter (AGPL-3.0 weights: see the model's license) |
 | `Sharplight.Import.PyTorch` | `AddPyTorchImporter(o => ...)` | the restricted-unpickler settings (`TorchCheckpointOptions`) for pickle checkpoints (`pytorch_model*.bin` shards of the Hugging Face importer) |
-| `Sharplight.Core` (`Sharplight.Package`) | `AddPackageImporter()` | the `.slm` importer and the `ModelConverter` |
-| `Sharplight.Cpu`, `Sharplight.Vulkan`, `Sharplight.Metal`, `Sharplight.Cuda` | `AddCpuProvider()`, `AddVulkanProvider(o => ...)`, `AddMetalProvider(o => ...)`, `AddCudaProvider(o => ...)` | the provider (register GPUs first: discovery keeps the order; `AddSharplightProviders()` registers Metal, Vulkan, CPU, so Apple silicon prefers Metal (Vulkan there only with the opt-in `Sharplight.Vulkan.MoltenVK`, else unavailable with the reason); the CUDA provider is opt-in and registered after Vulkan, which stays the default on NVIDIA GPUs) |
-| `Sharplight.Audio` | `AddSharplightAudio(o => ...)` | native audio (own C library over miniaudio, libopus, libogg, opusfile, libvorbis): `IAudioDecoder` (WAV, FLAC, MP3, Ogg Vorbis, Ogg Opus), `IAudioEncoder` (WAV, Ogg Opus), `IAudioDeviceProvider` (playback and capture streams); replaces the WAV-only `AddWavAudio()` services of the core, which stay the fallback when the native library cannot be loaded |
-| `Sharplight.Core` | `AddVideoEncoders()` (also called by `AddSharplightTasks()`) | the `VideoEncoderCatalog` with the managed animated PNG and GIF encoders, and the (empty) `VideoDecoderCatalog` ([Video encoding](#video-encoding)) |
-| `Sharplight.Video` | `AddSharplightVideo(o => ...)` | one `FfmpegVideoEncoder` per format (MP4, WebM, MOV, Matroska, GIF, APNG; preferred over the managed encoders) and the `FfmpegVideoDecoder` (`SharplightVideoOptions.EnableHardwareEncoders`), plus everything of `AddVideoEncoders()` |
+| `Sharplight.Core` (`Sharplight.Package`) | `AddPackageImporter()` | the `.slm` importer |
+| `Sharplight.Cpu`, `Sharplight.Vulkan`, `Sharplight.Metal`, `Sharplight.Cuda` | `AddCpuProvider()`, `AddVulkanProvider(o => ...)`, `AddMetalProvider(o => ...)`, `AddCudaProvider(o => ...)` | the provider (register GPUs first: discovery keeps the order; `AddSharplightProviders()` registers Metal, Vulkan, CPU, so Apple silicon prefers Metal (Vulkan there only with the opt-in `Sharplight.Vulkan.MoltenVK`, else unavailable with the reason); the CUDA provider is a package of its own (`Sharplight.Cuda`, not part of `Sharplight`), opt-in and registered after Vulkan, which stays the default on NVIDIA GPUs) |
+| `Sharplight.Audio` | `AddSharplightAudio(o => ...)` | native audio (own C library over miniaudio, libopus, libogg, opusfile, libvorbis): `IAudioDecoder` (WAV, FLAC, MP3, Ogg Vorbis, Ogg Opus), `IAudioEncoder` (WAV, Ogg Opus), `IAudioDeviceProvider` (playback and capture streams); replaces the WAV-only `AddWavAudioCodecs()` services of the core, which stay the fallback when the native library cannot be loaded |
+| `Sharplight.Core` | `AddWavAudioCodecs()` (also called by `AddSharplightTasks()`) | the WAV-only `IAudioDecoder` / `IAudioEncoder`, unless another implementation is registered |
+| `Sharplight.Core` | `AddVideoCodecCatalogs()` (also called by `AddSharplightTasks()`) | the `VideoEncoderCatalog` with the managed animated PNG and GIF encoders, and the (empty) `VideoDecoderCatalog` ([Video encoding](#video-encoding)) |
+| `Sharplight.Video` | `AddSharplightVideo(o => ...)` | one `FfmpegVideoEncoder` per format (MP4, WebM, MOV, Matroska, GIF, APNG; preferred over the managed encoders) and the `FfmpegVideoDecoder` (`SharplightVideoOptions.EnableHardwareEncoders`), plus everything of `AddVideoCodecCatalogs()` |
 | `Sharplight.Core` | `AddSharplightStorage()`, `AddSharplightStorage(layout)` | the `StorageLayout` (portable, system or custom location of configuration, data, models, caches and logs; [storage.md](storage.md)) |
-| `Sharplight` | `AddSharplight()` | all of the above: `AddSharplightStorage()`, `AddSharplightModelFormats()`, `AddSharplightProviders()`, `AddSharplightTasks()`, `AddSharplightAudio()`, `AddSharplightVideo()` |
-| `Sharplight.Extensions.AI` | `AddSharplightChatClient(o => ...)`, `AddSharplightEmbeddingGenerator(o => ...)`, `AddSharplightSpeechToTextClient()`, ... | Microsoft.Extensions.AI adapters |
+| `Sharplight` | `AddSharplightImporters()` | the importers of every format the package ships (GGUF, Hugging Face with the PyTorch checkpoint importers, ONNX, whisper.cpp, diffusers, the TTS / audio formats, Silero VAD, Ultralytics, SeedVR2, `.slm`); importers only |
+| `Sharplight` | `AddSharplightProviders()` | Metal, Vulkan, CPU (in that order) |
+| `Sharplight` | `AddSharplight(o => ...)` | all of the above: `AddSharplightStorage()`, `AddSharplightImporters()`, `AddSharplightArchitectures()`, `AddVideoEnhancementArchitectures()`, the Metal / Vulkan / CPU providers, `AddSharplightTasks()`, `AddSharplightAudio()`, `AddSharplightVideo()`. `SharplightOptions` turns parts off (`Metal`, `Vulkan`, `Audio`, `Video`, `VideoEnhancement`; all on by default). CUDA: reference `Sharplight.Cuda` and call `AddCudaProvider()` |
+| `Sharplight.Extensions.AI` | `AddSharplightChatClient(o => ...)` (`LlmLoadOptions` named `TaskLoadOptions.NameFor<IChatClient>(key)`), `AddSharplightEmbeddingGenerator(o => ...)`, `AddSharplightSpeechToTextClient()`, ... | Microsoft.Extensions.AI adapters |
 | `Sharplight.Distributed` | `AddRemoteSegments(o => ...)` | the `RemoteDevicePool` (segment workers as devices, reconnected after a failure) and `RemoteSegmentOptions` (transport and TLS, heartbeats, timeouts, weight verification); the remote provider stays out of the execution provider catalog |
 | `Sharplight.Hosting` | `AddSharplightHosting(o => ...)`, `AddSharplightHosting("hosting.json")` | the `IModelHostManager` and its `ModelHost`, the `DeviceInventory`, the placement policy, the chat / embedding / reranker / task loader factories and the startup loader ([hosting.md](hosting.md)) |
 | `Sharplight.AspNetCore` | `AddSharplightServer(host, o => ...)`, `AddSharplightServer(o => ...)` (the container's `ModelHost`), `AddSharplightEmbeddings`, `AddSharplightReranker` | the HTTP server (then `app.UseSharplightServer()`, `app.MapSharplightServer()`) |
@@ -116,12 +120,14 @@ also bind from configuration. What the container hands out:
 
 ```csharp
 var services = new ServiceCollection()
-    .AddSharplight()                                                    // or pick: .AddGgufImporter().AddBuiltinArchitectures().AddCpuProvider()
+    .AddSharplight()                                                    // or pick: .AddGgufImporter().AddSharplightArchitectures().AddCpuProvider().AddSharplightTasks()
     .Configure<VulkanProviderOptions>(o => o.EnableValidation = true)
-    .AddTextGenerator((o, sp) =>
+    .AddTextGenerator(o => o.ModelPath = "qwen3-4b-q4_k_m.gguf");
+// Settings that need other services: the options builder of the registration's options name.
+services.AddOptions<TaskLoadOptions>(TaskLoadOptions.NameFor<ITextGenerator>())
+    .Configure<ExecutionProviderCatalog>((o, providers) =>
     {
-        var gpu = sp.GetRequiredService<ExecutionProviderCatalog>().Discover().First(d => d.Availability.IsAvailable).Provider;
-        o.ModelPath = "qwen3-4b-q4_k_m.gguf";
+        var gpu = providers.Discover().First(d => d.Availability.IsAvailable).Provider;
         o.Devices = [new DeviceSlot { Device = gpu.OpenDevice(gpu.GetDevices()[0]) }];
     });
 await using var provider = services.BuildServiceProvider();
@@ -144,9 +150,9 @@ leak when instances are created repeatedly), so only the options of the provider
 | before | after |
 |---|---|
 | `GgufImporter.Register()`, `HuggingFaceImporter.Register()`, `OnnxImporter.Register()`, `ModelPackageImporter.Register()` | `services.AddGgufImporter()`, `.AddHuggingFaceImporter()`, `.AddOnnxImporter()`, `.AddPackageImporter()` (a new format: `services.AddModelImporter<MyImporter>()`) |
-| `BuiltinAdapters.RegisterAll()`, `ModelAdapterRegistry.Register(a)`, `ModelAdapterRegistry.RegisterAuxiliaryOnly(arch, role)`, `MultimodalRegistry.Register(m)` | `services.AddBuiltinArchitectures()`, `.AddModelAdapter<T>()`, `.AddAuxiliaryArchitecture(arch, role)`, `.AddMultimodalArchitecture<T>()` |
+| `BuiltinAdapters.RegisterAll()`, `ModelAdapterRegistry.Register(a)`, `ModelAdapterRegistry.RegisterAuxiliaryOnly(arch, role)`, `MultimodalRegistry.Register(m)` | `services.AddSharplightArchitectures()`, `.AddModelAdapter<T>()`, `.AddAuxiliaryArchitecture(arch, role)`, `.AddMultimodalArchitecture<T>()` |
 | `ModelAdapterRegistry.RegisterComposite(a)` (an `IModelAdapter` with `CanLoad(ModelSourceSet)`) | `services.AddCompositeModelAdapter<T>()` with `T : ICompositeModelAdapter` (`CanLoad(sources)`, `Build(sources, options, architectures)`: component models are built with the catalog it gets) |
-| `services.AddSharplightSpeechSynthesis()` (now in Sharplight.Core) | part of `services.AddBuiltinArchitectures()` |
+| `services.AddSharplightSpeechSynthesis()` (now in Sharplight.Core) | part of `services.AddSharplightArchitectures()` |
 | `CpuProvider.Register()`, `ProviderRegistry.Register(() => new VulkanProvider())`, `VulkanProvider.EnableValidation = true` | `services.AddCpuProvider()`, `.AddVulkanProvider(o => o.EnableValidation = true)` |
 | `ModelImporterRegistry.Open/OpenSet(path)`, `ModelAdapterRegistry.Build(sources)` | `loader.Open(path, auxiliary)`, `loader.Build(sources)` |
 | `ProviderRegistry.Discover()` (tuples), `ProviderRegistry.ForProfile(p)`, `devicePool.Open("vulkan", 0)` | `providers.Discover()` (`DiscoveredProvider`), `providers.TryFindForProfile(p, out var provider)`, `devicePool.Open(providers, "vulkan", 0)` |
@@ -157,6 +163,20 @@ leak when instances are created repeatedly), so only the options of the provider
 | `Auxiliary = [("mmproj", path)]` | `Auxiliary = { [AuxiliaryRoles.Mmproj] = path }` (a dictionary, so it binds from configuration) |
 | `services.AddSharplight(host, ...)`, `app.UseSharplight()`, `app.MapSharplight()` (AspNetCore) | `services.AddSharplightServer(host, ...)`, `app.UseSharplightServer()`, `app.MapSharplightServer()` |
 | `services.AddSharplightChatClient(path, load, ...)` | `services.AddSharplightChatClient(o => { o.ModelPath = path; o.Devices = [...]; }, client => ...)` |
+
+### Registration names in 0.6 (#1083)
+
+| before (0.5) | after (0.6) |
+|---|---|
+| `services.AddSharplightModelFormats()` (importers, architectures and video enhancement) | `services.AddSharplightImporters().AddSharplightArchitectures().AddVideoEnhancementArchitectures()` (`AddSharplight()` calls all three) |
+| `services.AddBuiltinArchitectures()` | `services.AddSharplightArchitectures()` |
+| `services.AddWavAudio()` | `services.AddWavAudioCodecs()` (`AddSharplightTasks()` calls it) |
+| `services.AddVideoEncoders()` | `services.AddVideoCodecCatalogs()` (`AddSharplightTasks()` calls it) |
+| `services.AddModelLoader()` | internal: every importer / architecture registration and `AddSharplightTasks()` add the loader |
+| `services.AddPackageImporter()` also adding `ModelConverter` | the loader brings the `ModelConverter`; `AddPackageImporter()` adds only the `.slm` importer |
+| `services.AddTextGenerator((o, sp) => ...)` (every task-client adder, `AddTaskClient<T>`, `AddSharplightChatClient`, `AddSharplightEmbeddingGenerator`) | `services.AddTextGenerator(o => ...)`; for services: `services.AddOptions<TaskLoadOptions>(TaskLoadOptions.NameFor<ITextGenerator>(key)).Configure<TDep>((o, dep) => ...)` (`LlmLoadOptions` / `NameFor<IChatClient>` for the chat client) |
+| `services.AddTaskClientFactory<TClient>(kind, create, canCreate)` | `services.AddTaskClientDelegate<TClient>(kind, create, canCreate)` |
+| `services.AddSharplight()` with no switches | `services.AddSharplight(o => { o.Vulkan = false; o.Audio = false; ... })` (`SharplightOptions`) |
 
 ## Tasks: one model concept, one client pattern
 
@@ -235,7 +255,7 @@ and image abstractions are still experimental.
 Implementations are `ITaskClientFactory` services (kind, client type, `CanCreate(model)`, `Create(model)`), resolved by the
 `TaskClientProvider` from the model's kind; the last registration that accepts a model wins. Architecture packages register theirs
 next to their adapters (`services.AddTaskClientFactory<MyRecognizerFactory>()`, or from delegates
-`services.AddTaskClientFactory<ISpeechRecognizer>(ModelKinds.SpeechRecognition, model => ...)`); a new kind
+`services.AddTaskClientDelegate<ISpeechRecognizer>(ModelKinds.SpeechRecognition, model => ...)`); a new kind
 (depth estimation, audio codecs, time series, ...) is a new kind string, client interface and factory, without changes to Core types.
 Text generation is built in: `LlmModel` is the text-generation model and `LlmModel.CreateTextGenerator()` its client.
 
@@ -1393,8 +1413,8 @@ foreach (var set in store?.ArtifactSets ?? [])
   measurement override: `DeviceOptions.Threads` (CPU kernel threads; `SHARPLIGHT_CPU_THREADS` is the default for devices opened without it),
   `TaskLoadOptions.MatrixPrecision` (`SHARPLIGHT_MATRIX_PRECISION`), `.ExpertReadDepth` (`SHARPLIGHT_EXPERT_READ_DEPTH`),
   `.ExpertPredictionLayers` 0 / 1 / 2 (`SHARPLIGHT_EXPERT_PREDICT`, `_PREDICT_AHEAD`), `.ReservePerSegment` (`SHARPLIGHT_SEGMENT_RESERVE_MIB`),
-  `.SegmentTiming` (`CompileOptions.SegmentTiming`, `SHARPLIGHT_SEGMENT_TIMING`), `.AudioFeatureExtraction` `Host` / `Graph` (speech recognizers'
-  log-mel front end, `SHARPLIGHT_AUDIO_FEATURES=host|graph`, #752), next to the older `BlockScaledFp8`, `ReservePerDevice`,
+  `.SegmentTiming` (`CompileOptions.SegmentTiming`, `SHARPLIGHT_SEGMENT_TIMING`), `.AudioFeatureExtraction` `Auto` / `Host` / `Graph` (speech recognizers'
+  log-mel front end, `SHARPLIGHT_AUDIO_FEATURES=auto|host|graph`, #752; `Auto`, the default, is the graph on CUDA, #817), next to the older `BlockScaledFp8`, `ReservePerDevice`,
   `LlmLoadOptions.DeviceSampling` / `RecurrentStateType` and `EngineOptions.StepFloor` / `KvAdmission` / `TileAwarePrompts` /
   `BatchTokensPerSequence`.
   Where loads are configured (#497): hosting JSON `defaults` / `models` entries `matrixPrecision` (`strict` / `fast` / `full`),

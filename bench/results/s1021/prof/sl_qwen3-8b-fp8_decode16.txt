@@ -1,0 +1,25 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97285 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 151936, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 20 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 16 | 14.6 | 474 / 0 | 8.04 / 8.89, 7.86; mean 8.92 ± 0.68 |
+--- profile batch 16 (greedy)
+GPU time 192.04 ms
+    68.910 ms  35.9%    720x  min     92.9 us  matmul2 [4096→12288]x2 f8e4m3_b128g fused[Silu,Mul] fp8 gemm_fp8_native T=16,U=16,R=16|2,3
+    28.276 ms  14.7%    720x  min     36.7 us  matmul [12288→4096] f8e4m3_b128g fp8 gemm_fp8_decode T=16,U=16,R=16|2,3
+    22.542 ms  11.7%    720x  min     28.1 us  matmul [4096→4096+1024+1024] f8e4m3_b128g native gemm_fp8_native T=16,U=16,R=16|2,3
+    15.635 ms   8.1%     20x  min    773.9 us  matmul [4096→151936] f16 skinny gemm_sk T=16,U=16,R=16|2,3
+    13.377 ms   7.0%    720x  min     15.7 us  attention attn_decode_native T=16,U=16,R=16|2,3
+    11.664 ms   6.1%    720x  min     13.8 us  matmul [4096→4096] f8e4m3_b128g fp8 gemm_fp8_decode T=16,U=16,R=16|2,3
+     8.168 ms   4.3%   1440x  min      3.6 us  fused[Add]+RmsNorm main T=16,U=16,R=16|2,3
+     6.412 ms   3.3%   1440x  min      2.3 us  matmul [4096→4096] f8e4m3_b128g x→fp8 quantize_fp8 T=16,U=16,R=16|2,3
+     4.620 ms   2.4%    720x  min      4.1 us  rope+qkv+cache_write rope_qkv T=16,U=16,R=16|2,3
+     4.249 ms   2.2%    720x  min      3.8 us  attention combine decode_combine T=16,U=16,R=16|2,3
+     3.515 ms   1.8%    720x  min      2.5 us  matmul [12288→4096] f8e4m3_b128g x→fp8 quantize_fp8 T=16,U=16,R=16|2,3
+     2.841 ms   1.5%    720x  min      2.3 us  matmul2 [4096→12288]x2 f8e4m3_b128g fused[Silu,Mul] x→fp8 quantize_fp8 T=16,U=16,R=16|2,3
+     0.753 ms   0.4%     20x  min     33.0 us  sample sample T=16,U=16,R=16|2,3
+     0.589 ms   0.3%     40x  min      4.2 us  gather gather T=16,U=16,R=16|2,3
+     0.354 ms   0.2%     20x  min      4.2 us  RmsNorm main T=16,U=16,R=16|2,3
+     0.141 ms   0.1%     20x  min      2.9 us  matmul [4096→151936] f16 x→ranged f16 to_f16_ranged T=16,U=16,R=16|2,3
+

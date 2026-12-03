@@ -1,0 +1,25 @@
+23:27:29 serve serve_nvfp4_b vllm q8nvfp4 try 1
+rc=0
+foreign mean max secs: 4.8 28 37
+23:29:37 serve serve_nvfp4_b sharplight q8nvfp4 try 1
+rc=0
+foreign mean max secs: 1.8 14 32
+23:30:45 serve serve_nvfp4_b vllm q8nvfp4rh try 1
+rc=0
+foreign mean max secs: 4.0 19 38
+23:32:17 serve serve_nvfp4_b sharplight q8nvfp4rh try 1
+rc=0
+foreign mean max secs: 9.8 33 36
+23:33:40 serve serve_nvfp4_b sharplight q8nvfp4rh try 2
+rc=0
+foreign mean max secs: 11.0 36 38
+23:39:03 serve serve_nvfp4_b sharplight q8nvfp4rh try 3
+rc=0
+foreign mean max secs: 4.4 30 33
+23:40:10 serve serve_nvfp4_b vllm q30nvfp4 try 1
+rc=3
+foreign mean max secs: 2.9 26 41
+23:41:54 serve serve_nvfp4_b sharplight q30nvfp4 try 1
+rc=3
+foreign mean max secs: 1.7 16 38
+ALLDONE

@@ -73,7 +73,7 @@ internal sealed class NativeEngine : IDisposable
         var services = new ServiceCollection();
         services.AddSharplightStorage(StorageLayout.Create(StorageMode.Custom, storageRoot, StorageEnvironment.Process));
         services.AddSingleton<ILoggerFactory>(new CallbackLoggerFactory(log));
-        services.AddBuiltinArchitectures().AddGgufImporter().AddPackageImporter().AddSharplightTasks().AddSharplightHosting(options =>
+        services.AddSharplightArchitectures().AddGgufImporter().AddPackageImporter().AddSharplightTasks().AddSharplightHosting(options =>
         {
             // A worker process shares the machine: plan with the memory that is free, not the installed memory.
             options.FitMemory = FitMemoryMode.Available;

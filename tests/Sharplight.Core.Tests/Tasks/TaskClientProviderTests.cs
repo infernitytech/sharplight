@@ -16,8 +16,8 @@ public class TaskClientProviderTests
     {
         using var services = new ServiceCollection()
             .AddSharplightTasks()
-            .AddTaskClientFactory<ISpeechRecognizer>(ModelKinds.SpeechRecognition, m => new FakeRecognizer(m, "generic"))
-            .AddTaskClientFactory<ISpeechRecognizer>(ModelKinds.SpeechRecognition, m => new FakeRecognizer(m, "special"), m => m.Definition.Architecture == "special")
+            .AddTaskClientDelegate<ISpeechRecognizer>(ModelKinds.SpeechRecognition, m => new FakeRecognizer(m, "generic"))
+            .AddTaskClientDelegate<ISpeechRecognizer>(ModelKinds.SpeechRecognition, m => new FakeRecognizer(m, "special"), m => m.Definition.Architecture == "special")
             .BuildServiceProvider();
         var provider = services.GetRequiredService<TaskClientProvider>();
         using var generic = Model(ModelKinds.SpeechRecognition, "plain");
@@ -44,7 +44,7 @@ public class TaskClientProviderTests
     {
         using var services = new ServiceCollection()
             .AddSharplightTasks()
-            .AddTaskClientFactory<ISpeechRecognizer>(ModelKinds.SpeechRecognition, m => new FakeRecognizer(m, "generic"))
+            .AddTaskClientDelegate<ISpeechRecognizer>(ModelKinds.SpeechRecognition, m => new FakeRecognizer(m, "generic"))
             .BuildServiceProvider();
         var provider = services.GetRequiredService<TaskClientProvider>();
         using var depth = Model("depth-estimation", "dpt");

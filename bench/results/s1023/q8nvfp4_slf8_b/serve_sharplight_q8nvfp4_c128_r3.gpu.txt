@@ -1,0 +1,2 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 68 %, 13388 MiB, 532.96 W, 2910 MHz, 13801 MHz, 59, P1
+190199, ~/.mgent/workspaces/sharplight~multi/slot-1/sharplight/bench/../samples/Sharplight.Cli/bin

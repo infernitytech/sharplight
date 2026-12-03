@@ -19,7 +19,10 @@ public sealed class RuntimeOptionSet
     /// <summary>Forward-pass batch size used when <c>--batch</c> is not given: 0, chosen from the model and the free device memory.</summary>
     public const int DefaultBatchTokens = 0;
 
-    /// <summary>KV cache element type used when <c>--kv-type</c> is not given.</summary>
+    /// <summary>
+    /// KV cache element type of models that declare none when <c>--kv-type</c> is not given (f16); without the option the engine follows the
+    /// model: a checkpoint that declares an FP8 KV cache gets <c>f8e4m3_b32</c>, a package keeps the type it was built with.
+    /// </summary>
     public const string DefaultKvCacheType = "f16";
 
     /// <summary><c>--cpu</c>.</summary>
@@ -177,7 +180,7 @@ public sealed class RuntimeOptionSet
             parseResult.GetValue(Device),
             parseResult.GetValue(Context),
             parseResult.GetValue(Batch),
-            DataType.Get(parseResult.GetValue(KvType)!),
+            parseResult.GetValue(KvType) is { } kvType ? DataType.Get(kvType) : null,
             DisabledFeatures(parseResult),
             parseResult.GetValue(CpuOffload),
             parseResult.GetValue(ReducedPrecision),
@@ -306,8 +309,8 @@ public sealed class RuntimeOptionSet
         var option = new Option<string>("--kv-type")
         {
             Description = "KV cache element type: f16, f32, q8_0 (half the memory of f16), f8e4m3_b32 (FP8 E4M3 with a scale per 32 values, "
-                + "0.56x of f16) or q4_0 (a quarter, less accurate). Caches whose rows are not whole 32-value blocks stay f16.",
-            DefaultValueFactory = _ => DefaultKvCacheType,
+                + "0.56x of f16) or q4_0 (a quarter, less accurate). Caches whose rows are not whole 32-value blocks stay f16. Default: the model's "
+                + "(f16; f8e4m3_b32 for checkpoints that declare an FP8 KV cache; a package's own).",
             HelpName = "type",
         };
         option.AcceptOnlyFromAmong("f16", "f32", "q8_0", "q4_0", "f8e4m3_b32");

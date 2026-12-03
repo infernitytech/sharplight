@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""Nightly full test run of main for one machine class, with first-bad-merge search for new failures (#1064, docs/nightly-tests.md).
+
+Per-issue work runs only the affected tests (tools/affected-tests.py, CLAUDE.md "Test policy"); this job runs the complete suites once
+a night instead:
+
+  1. updates a worktree of its own to origin/main (never the agent workspaces),
+  2. builds the class's test projects and runs every suite through tools/xunit-run.py with a result XML,
+  3. compares the failed tests with the previous run's (state.json in the work folder),
+  4. for each new failure, runs only that test on the first-parent merges between the last commit it passed on and now (binary
+     search, one build of the suite per probe) to find the first bad merge,
+  5. writes report.md and new-failures.json (one issue draft per new failure: title, body with the failure, the first bad merge and the
+     command that reproduces it) into runs/<date>-<commit>/, and
+  6. files the drafts: with SHARPLIGHT_NIGHTLY_FILE_ISSUE set it runs that command once per new failure (title as the argument, body
+     on stdin); without it an agent session files them from new-failures.json (docs/nightly-tests.md).
+
+usage: python3 tools/nightly/run.py --class cpu|cuda|vulkan|metal [--workdir DIR] [--ref origin/main] [--suites A,B]
+                                     [--no-bisect] [--max-probes N] [--suite-timeout MIN] [--upload] [--dry-run]
+
+Classes (what CI already covers is noted: ci.yml runs every CPU suite on a hosted ubuntu runner without model assets, and the CUDA
+code generation; macos.yml runs the Metal unit tests and the MoltenVK suites on hosted M1 runners weekly and on Metal / MoltenVK / Cpu
+pushes):
+  cpu     every suite but Cuda.Tests CPU-only (GPUs hidden) with the machine's ~/models: the model-asset cases CI skips, the ONNX
+          conformance runner and the Vulkan / Metal code-generation tests (no device needed).
+  cuda    the kernel suite (Sharplight.Vulkan.Tests) on SHARPLIGHT_TEST_PROVIDER=cuda, Sharplight.Cuda.Tests and the GPU cases of the
+          mixed model suites.
+  vulkan  the same on Vulkan (NVIDIA / RADV).
+  metal   macOS: Sharplight.Metal.Tests, the kernel suite and the mixed suites on Metal (MoltenVK stays with macos.yml).
+GPU classes take the GPU in CUDA_VISIBLE_DEVICES / SHARPLIGHT_TEST_DEVICE: run them where no agent session holds that GPU (a board
+issue with "requires gpu" gets one exclusively).
+"""
+
+import argparse
+import datetime
+import json
+import os
+import platform
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+
+# Suites with GPU cases besides the provider suites (they run the GPU in SHARPLIGHT_TEST_PROVIDER, tests/Shared/TestGpu.cs).
+MIXED_GPU_SUITES = [
+    "Sharplight.AudioModels.Tests", "Sharplight.Embeddings.Tests", "Sharplight.Families.Tests", "Sharplight.ImageGeneration.Tests",
+    "Sharplight.Import.HuggingFace.Tests", "Sharplight.Import.Onnx.Tests", "Sharplight.Serving.Tests", "Sharplight.Speech.Tests",
+    "Sharplight.TextToSpeech.Tests", "Sharplight.TimeSeries.Tests", "Sharplight.Vision.Tests",
+]
+CPU_ONLY_ENV = {"VK_DRIVER_FILES": "/nonexistent.json", "CUDA_VISIBLE_DEVICES": ""}
+BIG_SUITES = {"Sharplight.Families.Tests", "Sharplight.Vision.Tests", "Sharplight.Speech.Tests", "Sharplight.ImageGeneration.Tests"}
+
+
+def all_suites(root):
+    return sorted(p.name for p in (root / "tests").iterdir() if p.is_dir() and any(p.glob("*.csproj")))
+
+
+def class_plan(name, root):
+    """(suites, environment) of a machine class."""
+    if name == "cpu":
+        # The GPU suites' code-generation tests run without a device; ci.yml covers Cuda.Tests' already.
+        return [s for s in all_suites(root) if s != "Sharplight.Cuda.Tests"], dict(CPU_ONLY_ENV)
+    if name == "cuda":
+        return ["Sharplight.Vulkan.Tests", "Sharplight.Cuda.Tests"] + MIXED_GPU_SUITES, \
+            {"SHARPLIGHT_TEST_PROVIDER": "cuda", "SHARPLIGHT_TEST_CUDA": "1"}
+    if name == "vulkan":
+        return ["Sharplight.Vulkan.Tests"] + MIXED_GPU_SUITES, {"SHARPLIGHT_TEST_PROVIDER": "vulkan"}
+    if name == "metal":
+        return ["Sharplight.Metal.Tests", "Sharplight.Vulkan.Tests"] + MIXED_GPU_SUITES, {"SHARPLIGHT_TEST_PROVIDER": "metal"}
+    raise SystemExit(f"unknown class {name}")
+
+
+def sh(command, cwd, env=None, log=None, timeout=None):
+    """Runs a command; returns its exit code. Output goes to log (a path) or through."""
+    print(f"$ {' '.join(shlex.quote(c) for c in command)}", flush=True)
+    merged = {**os.environ, **(env or {})}
+    if log:
+        with open(log, "a") as out:
+            out.write(f"$ {' '.join(command)}\n")
+            out.flush()
+            return subprocess.run(command, cwd=cwd, env=merged, stdout=out, stderr=subprocess.STDOUT, timeout=timeout).returncode
+    return subprocess.run(command, cwd=cwd, env=merged, timeout=timeout).returncode
+
+
+def git(cwd, *args):
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def checkout(worktree, commit):
+    """Detached checkout of commit in the worktree (created from this repository on first use)."""
+    if not (worktree / ".git").exists():
+        worktree.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "-C", str(REPO), "worktree", "add", "--detach", str(worktree), commit], check=True)
+    else:
+        subprocess.run(["git", "-C", str(worktree), "checkout", "--quiet", "--force", "--detach", commit], check=True)
+        subprocess.run(["git", "-C", str(worktree), "clean", "-fdq", "-e", "bin/", "-e", "obj/", "-e", "native/*/out/"], check=True)
+
+
+def build(worktree, suites, log):
+    failed = []
+    for suite in suites:
+        if sh(["nice", "-n", "10", "dotnet", "build", f"tests/{suite}", "-c", "Release"], worktree, log=log) != 0:
+            failed.append(suite)
+    return failed
+
+
+def run_suite(worktree, suite, env, result_xml, log, timeout_minutes, filters=()):
+    command = ["dotnet", "run", "--project", f"tests/{suite}", "-c", "Release", "--no-build", "--",
+               "-result-xml", str(result_xml), *filters]
+    if suite in BIG_SUITES and platform.system() == "Linux" and shutil.which("systemd-run"):
+        command = ["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=24G", "-p", "MemorySwapMax=0", *command]
+    wrapped = ["python3", str(worktree / "tools/xunit-run.py"), "--timeout", str(timeout_minutes), suite, "nice", "-n", "10", *command]
+    started = time.time()
+    code = sh(wrapped, worktree, env=env, log=log)
+    return code, time.time() - started
+
+
+def results(result_xml):
+    """{test key: failure message} of the failed tests, and the count of all tests; None when there is no result file."""
+    if not result_xml.exists():
+        return None, 0
+    root = ET.parse(result_xml).getroot()
+    failed = {}
+    total = 0
+    for test in root.iter("test"):
+        total += 1
+        if test.get("result") == "Fail":
+            failure = test.find("failure")
+            message = "".join(failure.itertext()).strip() if failure is not None else ""
+            failed[f"{test.get('type')}.{test.get('method')}"] = (test.get("name"), message)
+    return failed, total
+
+
+def first_parent_commits(worktree, good, bad):
+    """Commits on main's first-parent line after good up to bad, oldest first."""
+    out = git(worktree, "rev-list", "--first-parent", "--reverse", f"{good}..{bad}")
+    return out.split() if out else []
+
+
+def bisect(worktree, suite, env, tests, good, bad, work, log, max_probes, timeout_minutes):
+    """{test: (first bad commit, last good commit, probes)} for tests failing at bad and passing at good."""
+    commits = first_parent_commits(worktree, good, bad)
+    cache = {}
+
+    def probe(commit):
+        if commit not in cache:
+            checkout(worktree, commit)
+            if build(worktree, [suite], log):
+                cache[commit] = None  # unbuildable: treated as unknown
+            else:
+                xml = work / f"probe-{commit[:12]}-{suite}.xml"
+                filters = [arg for test in tests for arg in ("-method", test)]
+                run_suite(worktree, suite, env, xml, log, timeout_minutes, filters)
+                failed, _ = results(xml)
+                cache[commit] = set(failed or {})
+        return cache[commit]
+
+    found = {}
+    for test in tests:
+        lo, hi = -1, len(commits) - 1  # commits[hi] fails; lo = last known good index (-1 = good)
+        probes = 0
+        while hi - lo > 1 and probes < max_probes:
+            mid = (lo + hi) // 2
+            state = probe(commits[mid])
+            probes += 1
+            if state is None:  # skip unbuildable commits towards the bad end
+                lo_try = mid + 1
+                if lo_try >= hi:
+                    break
+                state = probe(commits[lo_try])
+                mid = lo_try
+            if test in (state or set()):
+                hi = mid
+            else:
+                lo = mid
+        exact = hi - lo <= 1
+        found[test] = (commits[hi] if commits else bad, commits[lo] if lo >= 0 else good, exact)
+    checkout(worktree, bad)
+    return found
+
+
+def merge_issues(worktree, commit):
+    """The first-parent commit's subject and the issue numbers of the commits it brought into main (a merge of an issue branch
+    that itself merged main brings in other issues' commits too, which the subject alone hides)."""
+    subject = git(worktree, "log", "-1", "--format=%s", commit)
+    brought = git(worktree, "log", "--no-merges", "--format=%s", f"{commit}^1..{commit}").splitlines() or [subject]
+    issues = []
+    for line in brought:
+        for match in re.finditer(r"issue[- ]#?(\d+)|\(#(\d+)\)", line):
+            number = int(match.group(1) or match.group(2))
+            if number not in issues:
+                issues.append(number)
+    return subject, issues
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--class", dest="machine_class", required=True, choices=("cpu", "cuda", "vulkan", "metal"))
+    parser.add_argument("--workdir", type=Path)
+    parser.add_argument("--ref", default="origin/main")
+    parser.add_argument("--suites", help="comma-separated suite names instead of the class's list")
+    parser.add_argument("--no-bisect", action="store_true")
+    parser.add_argument("--max-probes", type=int, default=8)
+    parser.add_argument("--suite-timeout", type=float, default=90, help="minutes per suite")
+    parser.add_argument("--upload", action="store_true", help="upload the run folder to the artifact store (mgent artifact put)")
+    parser.add_argument("--dry-run", action="store_true", help="print the plan and exit")
+    options = parser.parse_args()
+
+    scratch = Path(os.environ.get("SHARPLIGHT_SCRATCH") or "/tmp/sharplight")
+    work = options.workdir or scratch / "nightly" / options.machine_class
+    worktree = work / "src"
+    suites, env = class_plan(options.machine_class, REPO)
+    if options.suites:
+        suites = options.suites.split(",")
+    if options.dry_run:
+        print(f"class {options.machine_class}: {len(suites)} suites, env {env}\n  " + "\n  ".join(suites))
+        return 0
+
+    subprocess.run(["git", "-C", str(REPO), "fetch", "--quiet", "origin"], check=True)
+    head = git(REPO, "rev-parse", options.ref)
+    stamp = datetime.datetime.now().strftime("%Y-%m-%d")
+    run_dir = work / "runs" / f"{stamp}-{head[:9]}"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    log = run_dir / "run.log"
+    state_file = work / "state.json"
+    state = json.loads(state_file.read_text()) if state_file.exists() else {"tests": {}, "suites": {}}
+
+    checkout(worktree, head)
+    build_failed = build(worktree, suites, log)
+    suite_results = {}
+    current = {}  # test -> (display name, message, suite)
+    for suite in suites:
+        if suite in build_failed:
+            suite_results[suite] = {"status": "build failed"}
+            continue
+        xml = run_dir / f"{suite}.xml"
+        code, seconds = run_suite(worktree, suite, env, xml, log, options.suite_timeout)
+        failed, total = results(xml)
+        suite_results[suite] = {"exit": code, "seconds": round(seconds), "total": total,
+                                "failed": None if failed is None else len(failed)}
+        for test, (name, message) in (failed or {}).items():
+            current[test] = (name, message, suite)
+
+    # New failures: tests that passed (or did not exist) in a previous run whose suite ran.
+    known = state["tests"]
+    new = {t: v for t, v in current.items() if known.get(t, {}).get("status") != "fail"
+           and state["suites"].get(v[2], {}).get("last_commit")}
+    first_run = {t: v for t, v in current.items() if not state["suites"].get(v[2], {}).get("last_commit")}
+    culprits = {}
+    if new and not options.no_bisect:
+        by_suite = {}
+        for test, (_, _, suite) in new.items():
+            by_suite.setdefault(suite, []).append(test)
+        for suite, tests in by_suite.items():
+            good = state["suites"][suite]["last_commit"]
+            culprits.update(bisect(worktree, suite, env, tests, good, head, run_dir, log, options.max_probes, options.suite_timeout))
+
+    drafts = []
+    for test, (name, message, suite) in sorted(new.items()):
+        bad, good, exact = culprits.get(test, (None, state["suites"][suite]["last_commit"], False))
+        subject, issues = merge_issues(worktree, bad) if bad else ("", [])
+        issue = issues[0] if len(issues) == 1 else None
+        mentioned = ", ".join(f"#{n}" for n in issues)
+        where = (f"first bad merge {bad[:9]} \"{subject}\"" + ("" if exact else " (range not narrowed fully)")) if bad \
+            else f"between {good[:9]} and {head[:9]} (not bisected)"
+        short = test.rsplit(".", 2)[-2:]
+        title = f"Nightly {options.machine_class}: {'.'.join(short)} fails on main" + (f" since #{issue}" if issue else f" since {bad[:9]} (merged {len(issues)} issues)" if bad and issues else "")
+        reproduce = " ".join(f"{k}={shlex.quote(v)}" for k, v in env.items()) + \
+            f" dotnet run --project tests/{suite} -c Release --no-build -- -method \"{test}\""
+        body = "\n".join([
+            f"The nightly `{options.machine_class}` run ({platform.node()}, main {head[:9]}) has a new failure in `{suite}`:",
+            "", f"`{name}`", "", "```", "\n".join(message.splitlines()[:30]), "```", "",
+            f"It passed on {good[:9]}; {where}." + (f" It brought in the commits of {mentioned}." if issues else ""),
+            "", f"Reproduce: `{reproduce}`", "",
+            "Filed by tools/nightly/run.py (#1064). Fix the test or the code; if the first bad merge is wrong (flaky test), say so here.",
+        ])
+        drafts.append({"test": test, "suite": suite, "title": title, "body": body, "first_bad": bad, "issues": issues})
+
+    # Update the state: a suite that ran records the commit; each of its tests records its status.
+    ran = {suite for suite, result in suite_results.items() if result.get("failed") is not None}
+    for suite in ran:
+        state["suites"][suite] = {"last_commit": head, **suite_results[suite]}
+    for test, (_, _, suite) in current.items():
+        known[test] = {"status": "fail", "suite": suite, "since": known.get(test, {}).get("since", head)}
+    for test, entry in known.items():
+        if entry["status"] == "fail" and test not in current and entry.get("suite") in ran:
+            known[test] = {"status": "pass", "suite": entry["suite"], "fixed_at": head}
+    state_file.write_text(json.dumps(state, indent=1))
+
+    lines = [f"# Nightly {options.machine_class} run on {platform.node()}, main {head[:9]} ({stamp})", "",
+             "| suite | tests | failed | minutes | |", "|---|---|---|---|---|"]
+    for suite, result in suite_results.items():
+        lines.append(f"| {suite} | {result.get('total', '')} | {result.get('failed', '')} | "
+                     f"{result.get('seconds', 0) / 60:.1f} | {result.get('status', '') or ('exit ' + str(result.get('exit')))} |")
+    lines += ["", f"New failures: {len(drafts)}"] + [f"- {d['title']}" for d in drafts]
+    if first_run:
+        lines += ["", f"Failures on the first run of their suite (no baseline, not filed): {len(first_run)}"] + \
+                 [f"- {v[0]}" for v in sorted(first_run.values())[:50]]
+    still = [t for t in current if t not in new and t not in first_run]
+    if still:
+        lines += ["", f"Still failing (filed before): {len(still)}"] + [f"- {t}" for t in sorted(still)[:50]]
+    (run_dir / "report.md").write_text("\n".join(lines) + "\n")
+    (run_dir / "new-failures.json").write_text(json.dumps(drafts, indent=1))
+    print("\n".join(lines))
+
+    hook = os.environ.get("SHARPLIGHT_NIGHTLY_FILE_ISSUE")
+    if hook:
+        for draft in drafts:
+            subprocess.run([*shlex.split(hook), draft["title"]], input=draft["body"], text=True)
+    if options.upload and shutil.which("mgent"):
+        subprocess.run(["mgent", "artifact", "put", str(run_dir), f"nightly/{options.machine_class}-{stamp}",
+                        "-m", f"nightly {options.machine_class} run, main {head[:9]}"])
+    return 1 if drafts or build_failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
