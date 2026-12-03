@@ -10,6 +10,10 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Gemma 4 E2B / E4B mmproj files load (#1335): the llama.cpp converter's `gemma4v` towers of E2B / E4B clamp the input and output of every
+  linear (`*.input_min` / `*.output_max` scalars, now applied by the vision tower), have no standardization tensors (now optional) and carry
+  a `gemma4a` audio conformer, which the importer leaves out (images only; audio is #1337). E4B's tower matches libmtmd within 5.4e-3 relative rms.
+
 Hosting keeps each device's own reserve (#1333, follows #1297): `SharplightHostingOptions.ReserveBytes` and `ModelHostOptions.ReserveBytes`
   are nullable and unset by default; the host's fit plans, admission, `auto` placement and status then keep a device's
   `DeviceInfo.PlacementReserveBytes` free (512 MiB on unified-memory Metal) instead of a flat 1 GiB, so `PlanFit` agrees with what the load
