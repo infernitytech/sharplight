@@ -1,7 +1,7 @@
 // Int8 tensor-core prompt GEMM written in CUDA C++ for the CUDA provider (DeviceFeatures.NativeGemmInt8, NVRTC):
 // y[t, n] = sum_k x[t, k] * W[n, k] for prefill-sized batches, with x quantized to q8_1 (quantize_q8_1 in mmvq.slang: per row
-// [K int8 q][K/32 float2 (d, d * sum q)]) and Q4_K / Q5_K / Q6_K / Q8_0R / IQ4_NL / IQ4_XS weights (MQN_FMT 4 / 5 / 6 / 8 / 20 / 23)
-// unpacked to int8 codes in shared memory (IQ4: through the codebook, #1291). This is the MMQ scheme of llama.cpp: one mma.sync.m16n8k32 s8 per 16 tokens x 8 weight rows x 32 values, its
+// [K int8 q][K/32 float2 (d, d * sum q)]) and Q4_K / Q5_K / Q6_K / Q8_0R / IQ4_NL / IQ4_XS / Q4Z_G32 / Q4Z_G128 weights (MQN_FMT 4 / 5 /
+// 6 / 8 / 20 / 23 / 61 / 62) unpacked to int8 codes in shared memory (IQ4: through the codebook, #1291; Q4Z: the unsigned codes, #1330). This is the MMQ scheme of llama.cpp: one mma.sync.m16n8k32 s8 per 16 tokens x 8 weight rows x 32 values, its
 // int32 sums scaled into f32 accumulators per 32-value block with the weight's sub-block scale and the activation block's scale:
 //     acc[t, n] += d_x[t] * (d_w[n] * C[t, n]) - s_x[t] * m_w[n]          (m_w: the K-quant minimum term, dmin * m; s_x = d_x * sum q)
 // Q6_K has a scale per 16 values: its 32-value block takes two m16n8k16 MMAs (the low and the high 16 values) with their own scales.
@@ -9,20 +9,21 @@
 // The int32 -> f32 conversion costs nothing: every MMA starts from C = 0x4B400000 (the bits of 1.5 * 2^23), so the sum's bits read
 // as the float 1.5 * 2^23 + C exactly (|C| < 2^22: 32 * 127 * 128 at most). With M = 1.5 * 2^23, d_w * C = fma(F, d_w, -M * d_w), and
 // M * d_w is exact (d_w = f16 d times a 6- or 8-bit integer scale), so the product rounds once as from an exact integer. Per
-// accumulator and block that is three FFMAs (Q4_K / Q5_K), two (Q8_0R, IQ4_NL, IQ4_XS: no minimum term), or three FFMAs and an add
+// accumulator and block that is three FFMAs (Q4_K / Q5_K; Q4Z with m_w = z * d), two (Q8_0R, IQ4_NL, IQ4_XS: no minimum term), or three FFMAs and an add
 // (Q6_K: both halves exact). IQ4 codes reach -127, so |C| <= 32 * 127 * 127 < 2^22 holds too, and IQ4_XS's d_w = d * (ls - 32) is exact.
 //
 // Block = 256 threads (8 warps) over a tile of MQN_BM tokens (64 or 128) x 128 weight rows; warp (wt, ww) takes MQN_TM tokens x 32 weight
 // rows (MQN_FM A fragments of 16 tokens, interleaved with the other warp row's: MQN_FROW; 4 B fragments of 8 rows). K steps of 128
 // values: the activation rows and their block scales arrive by cp.async in a ring of two stages, the weights are loaded into registers
 // during the previous step's MMAs and unpacked into int8 rows (144-byte stride, conflict-free ldmatrix) plus per-block scale words.
-// MQN_RAW (Q4_K / Q5_K / Q6_K; the lowering sets it where the ring fits the shared memory): no register staging — the raw weight
+// MQN_RAW (Q4_K / Q5_K / Q6_K / Q4Z_G32; the lowering sets it where the ring fits the shared memory): no register staging — the raw weight
 // blocks arrive by cp.async in a 3-stage ring next to the activations (2 stages, MQN_RXN; Q6_K: its own layout, see its main loop),
 // B fragments are built from the code nibbles (Q5_K: plus the high bits, Q6_K: plus the qh bit pairs) and the block scales decoded
 // into a small table one step ahead (main loop). Bit-identical to the staged form; 11-13 % fewer cycles on the RTX 4090 for Q4_K
 // (#352), see docs/benchmarks.md for Q5_K (#357) and Q6_K (#378). Q8_0R stays staged: its codes and scales come by cp.async.
 // IQ4_NL / IQ4_XS (#1291) are staged too: the codebook lookup (__byte_perm, 7 per 4 code bytes) runs once per weight value in
-// wstore rather than once per MMA, as it would when B fragments were built from raw nibbles.
+// wstore rather than once per MMA, as it would when B fragments were built from raw nibbles. Q4Z_G32 / Q4Z_G128 (#1330) are staged
+// with their codes 0..15 as int8 and the zero point as the minimum term.
 //
 // MQN_DUAL: the gate / up form over two matrices of one format (w, w_1): tile rows alternate between them (even rows w's, odd w_1's),
 // so each thread holds both products of an output and stores MQN_EPI2(gate, up) into y (N columns). Each product is summed exactly
@@ -52,7 +53,8 @@
 // MQN_SPLIT, MQN_RAW, MQN_MULTI, MULTI_O1, MULTI_O2, MQN_S0, MQN_S1, MQN_S2, MQN_SKIP.
 // Dynamic shared memory: MQN_SMEM_BYTES (NativeMmqSharedBytes in GraphLowerer.NativeMmq.cs).
 // Requires 16-byte aligned x and q8_1 rows (K % 64 == 0), weights 16-byte aligned (Q6_K: 2-byte aligned blocks; IQ4_XS: 136-byte
-// superblocks, so rows are only 8-byte aligned when K % 512 != 0, and it loads 8 bytes at a time). Grid: x = token
+// superblocks, so rows are only 8-byte aligned when K % 512 != 0, and it loads 8 bytes at a time; Q4Z_G32 rows are multiples of 160
+// bytes and load 8 bytes at a time, Q4Z_G128's 68-byte blocks only 4-byte aligned, loaded as words). Grid: x = token
 // tiles, y = weight tiles (128 rows; the dual form 64 outputs), z = K splits.
 #ifndef MQN_BM
 #define MQN_BM 128
@@ -78,11 +80,11 @@
 #if MQN_Y8 && (!MQN_DUAL || N % 32 != 0)
 #error "gemm_mmq_native: MQN_Y8 needs the dual form and N % 32 == 0"
 #endif
-#if MQN_FMT != 4 && MQN_FMT != 5 && MQN_FMT != 6 && MQN_FMT != 8 && MQN_FMT != 20 && MQN_FMT != 23
-#error "gemm_mmq_native: MQN_FMT 4, 5, 6, 8, 20 (IQ4_NL) or 23 (IQ4_XS)"
+#if MQN_FMT != 4 && MQN_FMT != 5 && MQN_FMT != 6 && MQN_FMT != 8 && MQN_FMT != 20 && MQN_FMT != 23 && MQN_FMT != 61 && MQN_FMT != 62
+#error "gemm_mmq_native: MQN_FMT 4, 5, 6, 8, 20 (IQ4_NL), 23 (IQ4_XS), 61 (Q4Z_G32) or 62 (Q4Z_G128)"
 #endif
-// The K-quant minimum term (dmin * m, Q4_K / Q5_K): one more FFMA per accumulator and block.
-#define MQN_MIN (MQN_FMT == 4 || MQN_FMT == 5)
+// The minimum term (Q4_K / Q5_K: dmin * m; Q4Z: z * d): one more FFMA per accumulator and block.
+#define MQN_MIN (MQN_FMT == 4 || MQN_FMT == 5 || MQN_FMT == 61 || MQN_FMT == 62)
 #define MQN_BN 128
 #define MQN_BK 128
 #define MQN_THREADS 256
@@ -124,13 +126,13 @@ template <int V> struct mq_nf { static constexpr int v = V; };
 #define MQN_WS (MQN_BN * MQN_RS)
 #define MQN_WD (MQN_BN * 4 * 16)
 #define MQN_STAGE (MQN_XS + MQN_XD + MQN_WS + MQN_WD)
-// MQN_RAW (Q4_K / Q5_K / Q6_K, the default there): raw weight rows by cp.async in a ring, see the main loop. MQN_DEBUG_NOX /
+// MQN_RAW (Q4_K / Q5_K / Q6_K / Q4Z_G32, the default there): raw weight rows by cp.async in a ring, see the main loop. MQN_DEBUG_NOX /
 // MQN_DEBUG_NOEPI (timing only, wrong results): no copies after the first two steps / int32 sums added without scales.
 #ifndef MQN_RAW
-#define MQN_RAW (MQN_FMT == 4 || MQN_FMT == 5 || MQN_FMT == 6)
+#define MQN_RAW (MQN_FMT == 4 || MQN_FMT == 5 || MQN_FMT == 6 || MQN_FMT == 61)
 #endif
-#if MQN_RAW && MQN_FMT != 4 && MQN_FMT != 5 && MQN_FMT != 6
-#error "gemm_mmq_native: MQN_RAW is the Q4_K / Q5_K / Q6_K form"
+#if MQN_RAW && MQN_FMT != 4 && MQN_FMT != 5 && MQN_FMT != 6 && MQN_FMT != 61
+#error "gemm_mmq_native: MQN_RAW is the Q4_K / Q5_K / Q6_K / Q4Z_G32 form"
 #endif
 // Activation stages of the raw ring (MQN_RXN 2 or 3; the weights always take 3). 2: Q4_K 1-5 % fewer cycles than 3 (#357), and
 // Q5_K's 3 x 34 KiB stages would not fit 99 KiB.
@@ -587,6 +589,86 @@ static __device__ __forceinline__ void wstore(const WRegs& r, mq_u32 tid, mq_u32
     mq_sts16f(wd + ((2 * j + 1) * MQN_BN + row) * 16, db, -MQN_MAGICF * db, 0.0f, 0.0f);
 }
 #endif
+#elif MQN_FMT == 61 || MQN_FMT == 62
+// Q4Z (#1330; GPTQ / AWQ / compressed-tensors int4 with a group scale and zero point): value = (q - z) * d with unsigned 4-bit codes q,
+// staged as the int8 codes 0..15; the zero point is the minimum term m_w = z * d (f16 times f16, exact in f32), so per 32-value block
+// sum_k x_k w_k = d_x * (d * C) - s_x * z * d with C the code product. 32 values of a block's 16 code bytes: values 0..15 the low
+// nibbles, 16..31 the high ones (the Q4_0 layout).
+static __device__ __forceinline__ void mq_q4z_store(mq_u32 addr, const mq_u32* q)
+{
+    mq_sts16(addr, q[0] & 0x0F0F0F0Fu, q[1] & 0x0F0F0F0Fu, q[2] & 0x0F0F0F0Fu, q[3] & 0x0F0F0F0Fu);
+    mq_sts16(addr + 16, (q[0] >> 4) & 0x0F0F0F0Fu, (q[1] >> 4) & 0x0F0F0F0Fu, (q[2] >> 4) & 0x0F0F0F0Fu, (q[3] >> 4) & 0x0F0F0F0Fu);
+}
+
+// The scale words of a block with the head word dz (f16 d, f16 z): (d, -M d, -z d).
+static __device__ __forceinline__ void mq_q4z_scale(mq_u32 addr, mq_u32 dz)
+{
+    const float d = mq_h2f(dz), z = mq_h2f(dz >> 16);
+    mq_sts16f(addr, d, -MQN_MAGICF * d, -z * d, 0.0f);
+}
+
+#if MQN_FMT == 61
+// Q4Z_G32: blocks of 32 = { f16 d; f16 z; u8 qs[16] } (20 bytes). A step's 4 blocks of a row are 80 bytes (rows of K / 32 * 20 bytes,
+// K % 256 == 0: multiples of 160, so 16-byte aligned); thread tid takes blocks 2 j, 2 j + 1 (j = tid & 1) of row tid / 2, the 40
+// bytes from offset 40 j as five aligned 8-byte loads: block 2 j's head in word 0 and codes in words 1..4, block 2 j + 1's in 5 and 6..9.
+struct WRegs
+{
+    uint2 w[5];
+};
+
+static __device__ __forceinline__ void wload(const MqnW& p, WRegs& r, mq_u32 tid, mq_u32 s)
+{
+    const mq_u32 row = tid >> 1, j = tid & 1;
+    const uint2* a = (const uint2*)(mq_wrow(p, row) + (mq_u64)s * 80 + j * 40);
+#pragma unroll
+    for (int i = 0; i < 5; i++)
+    {
+        r.w[i] = __ldg(a + i);
+    }
+}
+
+static __device__ __forceinline__ void wstore(const WRegs& r, mq_u32 tid, mq_u32 s, mq_u32 ws, mq_u32 wd)
+{
+    (void)s;
+    const mq_u32 row = tid >> 1, j = tid & 1;
+    const mq_u32 qa[4] = { r.w[0].y, r.w[1].x, r.w[1].y, r.w[2].x };
+    const mq_u32 qb[4] = { r.w[3].x, r.w[3].y, r.w[4].x, r.w[4].y };
+    mq_q4z_store(ws + row * MQN_RS + (2 * j) * 32, qa);
+    mq_q4z_store(ws + row * MQN_RS + (2 * j + 1) * 32, qb);
+    mq_q4z_scale(wd + ((2 * j) * MQN_BN + row) * 16, r.w[0].x);
+    mq_q4z_scale(wd + ((2 * j + 1) * MQN_BN + row) * 16, r.w[2].y);
+}
+#else
+// Q4Z_G128: blocks of 128 = { f16 d; f16 z; u8 qs[64] } (68 bytes, 4-byte aligned): four 32-value runs of 16 code bytes, each laid out
+// like a Q4Z_G32 block's codes. Step s is block s of a row; thread tid takes runs 2 j, 2 j + 1 (j = tid & 1) of row tid / 2 (code
+// bytes 4 + 32 j .. 35 + 32 j, words 1 + 8 j .. 8 + 8 j) and the head word, and writes the scale words of both its runs.
+struct WRegs
+{
+    mq_u32 head, q[8];
+};
+
+static __device__ __forceinline__ void wload(const MqnW& p, WRegs& r, mq_u32 tid, mq_u32 s)
+{
+    const mq_u32 row = tid >> 1, j = tid & 1;
+    const mq_u32* a = (const mq_u32*)(mq_wrow(p, row) + (mq_u64)s * 68);
+    r.head = __ldg(a);
+#pragma unroll
+    for (int i = 0; i < 8; i++)
+    {
+        r.q[i] = __ldg(a + 1 + 8 * j + i);
+    }
+}
+
+static __device__ __forceinline__ void wstore(const WRegs& r, mq_u32 tid, mq_u32 s, mq_u32 ws, mq_u32 wd)
+{
+    (void)s;
+    const mq_u32 row = tid >> 1, j = tid & 1;
+    mq_q4z_store(ws + row * MQN_RS + (2 * j) * 32, r.q);
+    mq_q4z_store(ws + row * MQN_RS + (2 * j + 1) * 32, r.q + 4);
+    mq_q4z_scale(wd + ((2 * j) * MQN_BN + row) * 16, r.head);
+    mq_q4z_scale(wd + ((2 * j + 1) * MQN_BN + row) * 16, r.head);
+}
+#endif
 #else
 // Q8_0R: [K/32 f16 scales][K int8] per row; the codes and the scales go to shared memory by cp.async (codes into the stage, the
 // step's 8 scale bytes per row two steps ahead into a slot, decoded into the stage's scale words one step ahead, see the main loop).
@@ -969,6 +1051,10 @@ MQN_UNROLL(MQN_R6KB_UNROLL)
     // B fragments come from the codes: one 32-bit word of a 64-value group gives b of both its 32-value blocks (low / high nibbles; Q5_K
     // ORs in bit 4 half + kb of the high-bit word at the same byte offset). Same products and accumulation order as the staged form, so
     // the output is bit-identical to it (MQN_RAW 0).
+    // Q4Z_G32 (#1330): a step's four 20-byte blocks of a row are 80 contiguous bytes (16-byte aligned), copied as they are into the
+    // row's 80 bytes of the weight stage (Q4_K's 64 code bytes plus its head: the same stage size), no swizzle: the B word t4 of block
+    // kb of rows g sits at word 20 r + 5 kb + 1 + t4, which hits 32 different banks for the 8 rows g. One word gives both B registers
+    // (b0: its low nibbles, values 4 t4 ..; b1: its high nibbles, values 16 + 4 t4 ..); the (d_w, m_w) table holds (d, -z d).
     //
     // The copies of a step: item u < MQN_BM * 8 is a 16-byte chunk of an activation row, then MQN_BM * 2 activation scale chunks,
     // MQN_BN * 4 weight code chunks, (Q5_K) MQN_BN * 2 high-bit chunks and MQN_BN heads. Each thread's sources, destinations and per-step
@@ -979,8 +1065,14 @@ MQN_UNROLL(MQN_R6KB_UNROLL)
 #else
     constexpr mq_u32 qitems = 0;
 #endif
+#if MQN_FMT == 61
+    // Q4Z_G32: five chunks per weight row (its 80 raw bytes), no separate heads.
+    constexpr mq_u32 xitems = MQN_BM * 10, citems = xitems + MQN_BN * 5, hitems = citems;
+    constexpr mq_u32 ritems = hitems, rper = (ritems + MQN_THREADS - 1) / MQN_THREADS;
+#else
     constexpr mq_u32 xitems = MQN_BM * 10, citems = xitems + MQN_BN * 4, hitems = citems + qitems;
     constexpr mq_u32 ritems = hitems + MQN_BN, rper = (ritems + MQN_THREADS - 1) / MQN_THREADS;
+#endif
     const unsigned char* rsrc[rper];
     mq_u32 rdst[rper], rab[rper];
     mq_u32 xdead = 0;   // MQN_SKIP: activation items of rows past the last token (not copied)
@@ -1004,6 +1096,15 @@ MQN_UNROLL(MQN_R6KB_UNROLL)
             xdead |= (MQN_SKIP && t0 + r >= p.T ? 1u : 0u) << i;
             rab[i] = 32;
         }
+#if MQN_FMT == 61
+        else
+        {
+            const mq_u32 v = u - xitems, r = min(v / 5, (mq_u32)MQN_BN - 1), c = v % 5;
+            rdst[i] = MQN_RW0 + r * 80 + c * 16;
+            rsrc[i] = mq_wrow(mw, r) + c * 16;
+            rab[i] = 80;
+        }
+#else
         else if (u < citems)
         {
             const mq_u32 v = u - xitems, r = v >> 2, c = v & 3;
@@ -1025,6 +1126,7 @@ MQN_UNROLL(MQN_R6KB_UNROLL)
             rsrc[i] = mq_wrow(mw, r);
             rab[i] = (MQN_BB / 2) | ((MQN_BB / 2) << 16);
         }
+#endif
     }
     // Activations of step sx into activation stage xst (if xs), weights of step sw into weight stage wst (if ws).
     auto rcopy = [&](bool xs, mq_u32 xst, mq_u32 sx, bool ws, mq_u32 wst, mq_u32 sw) {
@@ -1053,6 +1155,19 @@ MQN_UNROLL(MQN_R6KB_UNROLL)
     static_assert(MQN_THREADS == 2 * MQN_BN, "rscales: two blocks per thread");
     const mq_u32 tbl = base + MQN_RT0;
     auto rscales = [&](mq_u32 wst, mq_u32 s, mq_u32 tb) {
+#if MQN_FMT == 61
+        (void)s;
+        const mq_u32 row = tid & (MQN_BN - 1), bp = tid / MQN_BN;
+        float2* t = (float2*)(smem + (tb - base));
+#pragma unroll
+        for (mq_u32 e = 0; e < 2; e++)
+        {
+            const mq_u32 b = bp * 2 + e;
+            const mq_u32 dz = *(const mq_u32*)(smem + MQN_RW0 + wst * MQN_RWST + row * 80 + b * 20);
+            const float d = mq_h2f(dz), z = mq_h2f(dz >> 16);
+            t[b * MQN_BN + row] = make_float2(d, -z * d);
+        }
+#else
         const mq_u32 row = tid & (MQN_BN - 1), bp = tid / MQN_BN, half = s & 1;
         const uint4 h = *(const uint4*)(smem + MQN_RW0 + wst * MQN_RWST + MQN_RWS + row * 16);
         const float d = mq_h2f(h.x), dmin = mq_h2f(h.x >> 16);
@@ -1067,6 +1182,7 @@ MQN_UNROLL(MQN_R6KB_UNROLL)
             const float dw = d * (float)((sc >> (8 * b)) & 0xFF);
             t[b * MQN_BN + row] = make_float2(dw, -dmin * (float)((mn >> (8 * b)) & 0xFF));
         }
+#endif
     };
 
     rcopy(true, 0, s0, true, 0, s0);
@@ -1119,12 +1235,18 @@ MQN_UNROLL(MQN_RKB_UNROLL)
 #pragma unroll
                 for (int j = 0; j < MQN_FN; j++)
                 {
+#if MQN_FMT == 61
+                    const mq_u32 r = ww * MQN_TN + j * 8 + g;
+                    asm volatile("ld.shared.u32 %0, [%1];\n" : "=r"(wq[j][0]) : "r"(ws + r * 80 + kb * 20 + 4 + t4 * 4));
+                    wq[j][1] = wq[j][0] >> 4;
+#else
                     const mq_u32 r = ww * MQN_TN + j * 8 + g, sw = (r >> 1) & 3;
 #pragma unroll
                     for (int c = 0; c < 2; c++)
                     {
                         asm volatile("ld.shared.u32 %0, [%1];\n" : "=r"(wq[j][c]) : "r"(ws + r * 64 + ((((kb >> 1) * 2 + c) ^ sw) << 4) + t4 * 4));
                     }
+#endif
 #if MQN_FMT == 5
                     // The high bits of the same 4 bytes: bit 2 gi + (kb & 1) of byte l, gi = 2 half + kb / 2, i.e. bit 4 half + kb.
 #pragma unroll
@@ -1148,6 +1270,8 @@ MQN_UNROLL(MQN_RKB_UNROLL)
                 }
 #if MQN_FMT == 5
                 const mq_u32 sh = 0, bm = 0xFFFFFFFFu;
+#elif MQN_FMT == 61
+                const mq_u32 sh = 0, bm = 0x0F0F0F0Fu;
 #else
                 const mq_u32 sh = (kb & 1) * 4, bm = 0x0F0F0F0Fu;
 #endif

@@ -18,7 +18,7 @@ public sealed class MmqTests
     /// </summary>
     private static readonly HashSet<string> s_noHalfOperands = [DeviceFeatures.MatrixF16Small];
 
-    private static readonly string[] s_formats = ["q8_0", "q4_k", "q5_k", "q6_k", "iq4_nl", "iq4_xs"];
+    private static readonly string[] s_formats = ["q8_0", "q4_k", "q5_k", "q6_k", "iq4_nl", "iq4_xs", "q4z_g32", "q4z_g128"];
 
     public static IEnumerable<object[]> Cases()
     {

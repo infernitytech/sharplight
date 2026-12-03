@@ -50,7 +50,8 @@ internal sealed partial class GraphLowerer
 
     /// <summary>Weight formats the int8 GEMM can unpack (Q8_0 as its repacked form).</summary>
     public static IReadOnlySet<DataType> MmqSupportedFormats { get; } =
-        FrozenSet.Create(ShaderTypes.Q8_0R, DataType.Q4_K, DataType.Q5_K, DataType.Q6_K, DataType.IQ4_NL, DataType.IQ4_XS);
+        FrozenSet.Create(ShaderTypes.Q8_0R, DataType.Q4_K, DataType.Q5_K, DataType.Q6_K, DataType.IQ4_NL, DataType.IQ4_XS, DataType.Q4Z_G32,
+            DataType.Q4Z_G128);
 
     /// <summary>
     /// Weight formats whose prefill matmuls use the int8 GEMM (a subset of <see cref="MmqSupportedFormats"/>):

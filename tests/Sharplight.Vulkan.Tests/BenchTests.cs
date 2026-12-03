@@ -115,6 +115,8 @@ public sealed class BenchTests
     [InlineData("f8e4m3_b32")]
     [InlineData("f8e4m3")]
     [InlineData("mxfp4")]
+    [InlineData("q4z_g32")]
+    [InlineData("q4z_g128")]
     public void MatMulPrefill(string type)
     {
         RequireBenchVulkanOrCuda();
