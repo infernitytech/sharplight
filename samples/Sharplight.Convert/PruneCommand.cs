@@ -34,7 +34,7 @@ internal sealed class PruneCommand(SampleRuntime runtime)
         command.SetAction(CommandRunner.Guard((parseResult, _) =>
         {
             var path = PackageArgument.Require(parseResult.GetValue(_package)!);
-            var modelSets = ModelPackageReader.Open(path).ArtifactSets.Select(s => s.Descriptor).ToList();
+            var modelSets = ModelPackage.Inspect(path).ArtifactSets.Select(s => s.Descriptor).ToList();
             var devices = new DeviceOpener(runtime.Providers).OpenForArtifacts(ArtifactsCommand.ParseDevice(parseResult.GetValue(_device)), new DeviceOptions());
             IReadOnlySet<string> stale;
             try
@@ -60,11 +60,11 @@ internal sealed class PruneCommand(SampleRuntime runtime)
                 return Task.FromResult(ExitCodes.Success);
             }
 
-            int removed = stale.Count == 0 ? 0 : ModelPackage.RemoveArtifactSets(path, (id, _) => stale.Contains(id));
+            int removed = stale.Count == 0 ? 0 : runtime.Packages.RemoveArtifactSets(path, (id, _) => stale.Contains(id));
             Console.WriteLine($"Removed {removed} stale artifact set(s) from {path}.");
             if (removed > 0 && parseResult.GetValue(_compact))
             {
-                CompactCommand.Compact(path, Console.Out);
+                CompactCommand.Compact(runtime.Packages, path, Console.Out);
             }
 
             return Task.FromResult(ExitCodes.Success);

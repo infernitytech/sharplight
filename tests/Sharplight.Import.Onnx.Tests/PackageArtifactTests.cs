@@ -40,7 +40,7 @@ public class PackageArtifactTests(ITestOutputHelper output)
             var inputs = c.RuntimeInputs.Select(k => c.ReadInput(Batch, k)).ToList();
             var recording = new CompilationArtifacts();
             var fromOnnx = OnnxExec.Run(c.ModelPath, options, device, Batch, inputs, artifacts: recording);
-            ModelPackage.AddArtifacts(path, recording.Export());
+            TestHost.Packages.AddArtifacts(path, recording.Export());
 
             var fromPackage = OnnxExec.Run(path, null, device, Batch, inputs);
             var code = fromPackage.Artifacts!.Recorded.Single(s => ArtifactDescriptor.Get(s.Descriptor, ArtifactDescriptorKeys.Tier) == ArtifactTiers.Code);

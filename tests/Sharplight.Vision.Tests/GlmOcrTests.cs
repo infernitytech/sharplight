@@ -40,7 +40,7 @@ public class GlmOcrTests
             {
                 Directory.CreateDirectory(scratch);
                 path = Path.Combine(scratch, "model.slm");
-                TestHost.Converter.Convert(Dir, path);
+                TestHost.Packages.Convert(Dir, path);
             }
 
             Check(path, slot!, gpu, package, expected, image);

@@ -156,7 +156,7 @@ public class ObjectDetectorTests
         try
         {
             string package = Path.Combine(dir, "model.slm");
-            TestHost.Converter.Convert(Model(Name), package);
+            TestHost.Packages.Convert(Model(Name), package);
             var backends = new List<(string, DeviceSlot)> { ("cpu", Env.Cpu()) };
             if (Env.Vulkan() is { } vulkan)
             {
@@ -195,7 +195,7 @@ public class ObjectDetectorTests
         try
         {
             string package = Path.Combine(dir, "model.slm");
-            TestHost.Converter.Convert(Model(Name), package);
+            TestHost.Packages.Convert(Model(Name), package);
             var backends = new List<(string, DeviceSlot)> { ("cpu", Env.Cpu()) };
             if (Env.Vulkan() is { } vulkan)
             {

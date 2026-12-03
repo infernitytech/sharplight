@@ -34747,3 +34747,61 @@ The 11 s clip is at par; on the 29 s clip (~80 tokens, a 368-row encoder window)
 decoder layers make decoding the larger share — a follow-up profiles it. Transcripts: canary-1b-v2 F16 greedy ids equal transformers' on Metal
 (`CanaryGgufParityTests`, encoder within 5.5e-3 of the largest value); every Q8_0 transcript equals transcribe.cpp's except canary-1b-flash on the
 29 s clip ("up guards" for "Up Guards", a near tie; ggml multiplies Q8_0 weights with Q8_0-quantized activations).
+
+## 336. Chunked gated delta rule prep (#1108, follow-up of §333): a key head's value heads share one prep workgroup — `delta_chunk_prep` 202 → 110 µs per Qwen3.8-27B layer at 2,048 rows (two-part), 87 → 70 µs (one-part); the state pass unchanged at 419 µs (8 x 256) and named as the remaining gap (RTX 4090, CUDA) (2026-12-03)
+
+§333 (#1021) left the chunked delta rule of Qwen3.8-27B-FP8 at 29.9 ms per 2,048-row prompt step (48 layers; `delta_chunk_state` 19.8,
+`delta_chunk_prep` 8.8, `delta_chunk_qk` 1.3 ms on the RTX PRO 6000) against FlashInfer's fused sm_120 GDN kernel at 7.2 ms. This
+round makes the prep pass about twice as fast and measures why the state pass is slow. The state pass itself is left to #1116, the
+hybrid layer's norm / conv / gate launches to #1117.
+
+**Change.** The 27B has 16 key heads and 48 value heads, so three value heads read the same q / k rows. K Kᵀ and Q Kᵀ depend only
+on the key head. Until now each value head's prep workgroup computed them again: two 64 x 64 x 128 products in the two-part split,
+i.e. six f16 MMAs per tile and three times the q / k fragment reads. Now one workgroup serves `PREP_HPW` value heads of a key head
+(`DeltaChunkPrepHeads`: the largest divisor of the repeats up to four whose 64 x 68 f32 tiles fit the shared memory; 3 on CUDA for the
+27B, 1 on Vulkan's 48 KB, 2 there for two repeats). The workgroup computes both products once. The heads' triangular solves then run
+side by side, 64 threads each, and every thread writes its column of Tb straight from registers (no X tile in shared memory). P is
+written with four columns per 8-byte store, without the tiles above the diagonal, as the SSD prep already did.
+`SHARPLIGHT_DELTA_CHUNK_PREP_HEADS=1` restores one workgroup per value head. Gated delta rule only: LinearAttention keeps `KV_SHARED`.
+
+**Kernel times.** `BenchTests.ChunkedDeltaRule` (one run) and the new `BenchTests.ChunkedDeltaRuleMultiSequence` (2,048 rows as
+8 x 256 / 4 x 512 / 1 x 2048 fresh prompts; 8 x 256 is the serving benchmark's prompt step). Per-launch minimum of 20 profiled runs, µs:
+
+| batch | parts | state | prep before → after | qk |
+|---|---|---:|---:|---:|
+| 1 x 512 | 2 | 130 | 53 → 26 | 8 |
+| 1 x 2048 | 2 | 516 | 202 → 110 | 57 |
+| 1 x 8192 | 2 | 2135 | 792 → 417 | 274 |
+| 8 x 256 | 2 | 419 | 208 (heads=1) → 113 | 60 |
+| 4 x 512 | 2 | 427 | → 116 | 56 |
+| 1 x 512 | 1 | 63 | 28 → 18 | 6 |
+| 1 x 2048 | 1 | 252 | 87 → 65-70 | 52 |
+| 1 x 8192 | 1 | 989 | 341 → 264 | 210 |
+| 8 x 256 | 1 | 226 | → 72 | 54 |
+
+The 4090's 8 x 256 numbers are close to the RTX PRO 6000's per-layer profile in §333 (state 412, prep 183, qk 27 µs). So a Qwen3.8-27B
+prompt step should drop by about 48 x 90 µs ≈ 4.3 ms of the 29.9 ms (not re-measured against vLLM here; #1116 re-measures on
+fedora-blackwell).
+
+**Where prep time goes now** (8 x 256, two-part; a timing experiment that dropped one phase at a time): the triangular solves
+~33 µs, the P stores ~17, L ~12, the products and fragment loads ~50. Things that did not help (within ±3 %, not kept): four or eight
+partial sums in the forward substitution, letting the subgroup of columns 32-63 start at row 32 (the solve's time is set by the
+subgroup holding columns 0-31), and skipping the upper Tb tiles.
+
+**State pass.** A plan sweep (`SHARPLIGHT_DELTA_CHUNK_BV` 16 / 32 / 64 x `SHARPLIGHT_DELTA_CHUNK_THREADS` 128 / 256) at 8 x 256,
+4 x 512 and 1 x 2048 found the default plan fastest everywhere (two-part 8 x 256: 32 x 4 419 µs, 64 x 8 448, 32 x 8 536, 16 x 8 601,
+64 x 4 732). The two-part split costs three f16 MMAs per product. The 4090 accumulates in f32 at half rate, so the 8 x 256 batch
+needs at least ~210 µs of tensor time: the pass runs at about half of the tensor-core peak. Each of a head's four column-block workgroups
+also re-loads the same K (twice), Q, Tb and P fragments for every chunk: ~830 MB of L2 reads per layer. #1116 describes a
+register-resident design (S rows per warp as the MMA A operand, operands staged once per chunk), the shape of FlashInfer's kernel.
+
+The precision differs too. vLLM's kernel runs bf16 operands. Ours runs the two-part split (~22 mantissa bits) for f32 activations
+unless reduced precision with half activations is allowed. The one-part form already halves the state pass (419 → 226 µs at 8 x 256).
+
+Reproduce (any CUDA GPU):
+
+```bash
+dotnet build tests/Sharplight.Vulkan.Tests -c Release
+SHARPLIGHT_BENCH=1 SHARPLIGHT_TEST_PROVIDER=cuda dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll \
+  -method "*BenchTests.ChunkedDeltaRule*"                       # SHARPLIGHT_DELTA_CHUNK_PREP_HEADS=1: the previous prep
+```

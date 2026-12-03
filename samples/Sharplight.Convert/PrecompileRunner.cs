@@ -7,7 +7,7 @@ namespace Sharplight.Convert;
 
 /// <summary>
 /// Runs <c>precompile</c>: the two precompilation stages of the execution providers (portable code, then device code) through
-/// <see cref="PackagePrecompiler"/>, for one device, every device, or a device profile, and appends the artifact sets.
+/// <see cref="PackageTools.PrecompileAsync"/>, for one device, every device, or a device profile, and appends the artifact sets.
 /// </summary>
 internal sealed class PrecompileRunner(SampleRuntime runtime, TextWriter output)
 {
@@ -31,10 +31,9 @@ internal sealed class PrecompileRunner(SampleRuntime runtime, TextWriter output)
             Tiers = settings.Tiers,
             DisabledFeatures = new HashSet<string>(settings.DisabledFeatures, StringComparer.OrdinalIgnoreCase),
             UseUserKernelCache = settings.UseUserKernelCache,
-            Log = output.WriteLine,
         };
 
-        PackagePrecompileReport report;
+        PackagePrecompileResult report;
         try
         {
             report = await PrecompileAsync(devices, settings, options, cancellationToken);
@@ -47,36 +46,40 @@ internal sealed class PrecompileRunner(SampleRuntime runtime, TextWriter output)
         {
             throw new SampleException($"{error.Message} Give it with --bound SYMBOL=VALUE.", ExitCodes.InvalidInput);
         }
-        catch (PackagePrecompileException error)
-        {
-            // The log (options.Log) already has the error with its stack.
-            throw new SampleException(error.Message, ExitCodes.RuntimeError);
-        }
 
         Print(report);
-        if (report.Failures.Count > 0)
+        var failures = report.Skipped.Where(s => s.Failed).ToList();
+        if (failures.Count > 0)
         {
-            throw new SampleException($"Precompiling failed for {string.Join(", ", report.Failures.Select(f => $"{f.Provider} {f.Device}"))}.", ExitCodes.RuntimeError);
+            // The messages above have each error with its stack.
+            throw new SampleException($"Precompiling failed for {string.Join(", ", failures.Select(f => $"{f.Provider} {f.Device}"))}.", ExitCodes.RuntimeError);
         }
     }
 
-    private static Task<PackagePrecompileReport> PrecompileAsync(DeviceOpener devices, PrecompileSettings settings, PrecompileOptions options, CancellationToken cancellationToken)
+    private Task<PackagePrecompileResult> PrecompileAsync(DeviceOpener devices, PrecompileSettings settings, PrecompileOptions options, CancellationToken cancellationToken)
     {
+        var messages = new PackageMessages(output.WriteLine);
         if (settings.Profile is { } profile)
         {
-            return PackagePrecompiler.PrecompileAsync(settings.PackagePath, devices.ForProfile(profile), profile, options, null, cancellationToken);
+            var generator = devices.ForProfile(profile);
+            if (!generator.CanCompileFor(profile))
+            {
+                throw new NotSupportedException($"Provider '{generator.Name}' does not generate code for {profile}.");
+            }
+
+            return runtime.Packages.PrecompileAsync(settings.PackagePath, [PrecompileTarget.Profile(generator, profile)], options, messages, cancellationToken);
         }
 
         if (settings.Device is { } spec)
         {
             var (provider, device) = devices.Find(spec);
-            return PackagePrecompiler.PrecompileAsync(settings.PackagePath, provider, device, options, null, cancellationToken);
+            return runtime.Packages.PrecompileAsync(settings.PackagePath, [PrecompileTarget.Device(provider, device)], options, messages, cancellationToken);
         }
 
-        return PackagePrecompiler.PrecompileAsync(settings.PackagePath, devices.All(), options, null, cancellationToken);
+        return runtime.Packages.PrecompileAsync(settings.PackagePath, [.. devices.All().Select(PrecompileTarget.AllDevices)], options, messages, cancellationToken);
     }
 
-    private void Print(PackagePrecompileReport report)
+    private void Print(PackagePrecompileResult report)
     {
         foreach (var device in report.Devices)
         {
@@ -100,7 +103,7 @@ internal sealed class PrecompileRunner(SampleRuntime runtime, TextWriter output)
             : $"{report.PackagePath}: {ByteSize.Format(report.PackageBytes)} ({ByteSize.Format(report.StoredBytes)} of artifacts added) in {report.Elapsed.TotalSeconds:F1} s");
     }
 
-    private static string Describe(CodeSetSummary? set)
+    private static string Describe(ArtifactSetSummary? set)
     {
         if (set is null)
         {

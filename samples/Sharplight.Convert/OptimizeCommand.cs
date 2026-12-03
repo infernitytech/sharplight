@@ -8,7 +8,7 @@ namespace Sharplight.Convert;
 /// <c>optimize &lt;slm&gt; [-o dst.slm]</c>: runs the device-independent graph optimization over a package's stored definition,
 /// in place or into a new package.
 /// </summary>
-internal sealed class OptimizeCommand
+internal sealed class OptimizeCommand(SampleRuntime runtime)
 {
     private readonly Argument<string> _package = PackageArgument.Create();
 
@@ -58,9 +58,8 @@ internal sealed class OptimizeCommand
         {
             Force = parseResult.GetValue(_force),
             KeepArtifacts = !parseResult.GetValue(_dropArtifacts),
-            Log = output.WriteLine,
         };
-        var result = PackageOptimizer.Optimize(path, parseResult.GetValue(_output), options);
+        var result = runtime.Packages.Optimize(path, parseResult.GetValue(_output), options, new PackageMessages(output.WriteLine));
         if (!result.Optimized)
         {
             output.WriteLine($"{path} is already optimized ({result.PipelineId}); use --force to run the pipeline again.");

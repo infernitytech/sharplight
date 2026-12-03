@@ -2,7 +2,7 @@ using Sharplight.Graph.Optimization;
 
 namespace Sharplight.Package;
 
-/// <summary>The result of <see cref="PackageOptimizer.Optimize"/>.</summary>
+/// <summary>The result of <see cref="PackageTools.Optimize"/>.</summary>
 /// <param name="PackagePath">The package that was written (or, when nothing was done, the unchanged input package).</param>
 /// <param name="Optimized">
 /// Whether the pipeline ran and a package was written; <see langword="false"/> when the package already carried the pipeline's id

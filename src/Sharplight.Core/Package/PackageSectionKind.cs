@@ -9,8 +9,11 @@ internal enum PackageSectionKind : uint
     WeightIndex = 2,
     /// <summary>WDAT: weight bytes, 64 KiB aligned.</summary>
     WeightData = 3,
-    /// <summary>KSET: version 1 kernel set of one device target (read as a legacy artifact set).</summary>
-    KernelSet = 4,
+    /// <summary>
+    /// KSET: kernel set of one device target in version 1 packages. No longer read (the kernels are recompiled): such sections are skipped
+    /// like any unknown kind and dropped from the section table by the next rewrite (#1094). The number stays reserved.
+    /// </summary>
+    RetiredKernelSet = 4,
     /// <summary>ARTS: one artifact set (descriptor and entries), version 2.</summary>
     ArtifactSet = 5,
     /// <summary>DESC: the model description (<see cref="Models.ModelDescription"/>) as UTF-8 JSON; absent in LLM-only packages.</summary>

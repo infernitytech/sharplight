@@ -257,8 +257,8 @@ public class DiaTests
         string path = Path.Combine(folder, $"dia-{Guid.NewGuid():N}.slm");
         try
         {
-            TtsModels.Services.GetRequiredService<ModelConverter>().Convert(TtsModels.Dia, path);
-            Assert.Equal(ModelKinds.SpeechSynthesis, ModelPackageReader.Open(path).Definition.Description.Kind);
+            TtsModels.Services.GetRequiredService<PackageTools>().Convert(TtsModels.Dia, path);
+            Assert.Equal(ModelKinds.SpeechSynthesis, ModelPackage.Inspect(path).Definition.Description.Kind);
             using var original = TtsModels.Load(TtsModels.Open(false), TtsModels.Dia);
             using var packaged = TtsModels.Load(TtsModels.Open(false), path);
             using var a = (DiaSynthesizer)TtsModels.Synthesizer(original);

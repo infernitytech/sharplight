@@ -152,7 +152,7 @@ public class UniversalSegmenterTests
         {
             Directory.CreateDirectory(dir);
             path = Path.Combine(dir, "model.slm");
-            TestHost.Converter.Convert(Model(name), path);
+            TestHost.Packages.Convert(Model(name), path);
         }
 
         try

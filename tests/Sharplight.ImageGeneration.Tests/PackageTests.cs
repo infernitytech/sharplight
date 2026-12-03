@@ -25,8 +25,8 @@ public sealed class PackageTests
         string path = TempPackage("tiny-" + family);
         try
         {
-            TestHost.Converter.Convert(diffusers, path);
-            var info = ModelPackageReader.Open(path);
+            TestHost.Packages.Convert(diffusers, path);
+            var info = ModelPackage.Inspect(path);
             Assert.True(info.Definition.HasDescription);
             Assert.Equal(ModelKinds.ImageGeneration, info.Definition.Description.Kind);
             Assert.Equal(["text-encoder", "tokenizer", "denoiser", "vae", "scheduler"], info.Definition.Description.Components.Select(c => c.Role));
@@ -68,10 +68,10 @@ public sealed class PackageTests
         string path = TempPackage("tiny-sd-precompiled");
         try
         {
-            TestHost.Converter.Convert(Env.TinyDiffusers, path);
-            var result = await PackagePrecompiler.PrecompileAsync(path, vulkan, device!, cancellationToken: TestContext.Current.CancellationToken);
+            TestHost.Packages.Convert(Env.TinyDiffusers, path);
+            var result = await TestHost.Packages.PrecompileAsync(path, [PrecompileTarget.Device(vulkan, device!)], cancellationToken: TestContext.Current.CancellationToken);
             Assert.NotEmpty(result.StoredSets);
-            var info = ModelPackageReader.Open(path);
+            var info = ModelPackage.Inspect(path);
             Assert.NotEmpty(info.ArtifactSets);
         }
         finally

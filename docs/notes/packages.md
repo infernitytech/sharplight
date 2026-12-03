@@ -3,6 +3,9 @@
 Agent notes moved from CLAUDE.md (#1065). Compile-only segments, the package format and providers, stale artifacts, offline precompilation for absent GPUs, package rebuilds. User-facing docs: docs/model-format.md.
 Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
 
+- Package operations (#1094): they live on the `PackageTools` service (convert, optimize, quantize, rebuild, precompile, add / remove artifact sets, strip,
+  compact; no static helpers), report through `IProgress<PackageProgress>` (no `Log` callbacks), and precompile targets come from the `PrecompileTarget`
+  factories (`AllDevices`, `Device`, `Profile`). KSET (v1 kernel sets) is retired: skipped like an unknown kind, dropped by the next rewrite.
 - Compile-only segments (#652): profile devices return segments with `ICompiledSegment.CanExecute` false; `CompiledModel.SetInput` skips them,
   so client constructors may set inputs, but anything else a constructor runs (Execute, GetOutput, state copies) breaks precompilation: check
   `CompiledModel.CanExecute` first. `WindowKvPrecompileTests` (Families; tiny Gemma 3 / 4 VL GGUFs of artifacts `models/tiny-siglip-vl-assets-issue-98`
@@ -28,7 +31,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   (`metal:apple7` .. `apple10`), one shared code tier for all Apple-silicon families (`KnownFamilyProfileTests`). The PTX a load asks for depends on the SM
   count, so a new model needs its exact `cuDeviceGetName` name and SM count; `KnownGpuProfileTests` (GPU-gated) checks a live GPU's entry.
   Studio's *Precompile for other devices…* (#251, `PrecompileTargetsViewModel`) runs local devices and such profiles in one session
-  (`PackagePrecompiler.PrecompileAsync(path, providers, DeviceProfileTarget[])`); PTX for a known model needs NVRTC only, no GPU.
+  (`PackageTools.PrecompileAsync(path, targets)` with `PrecompileTarget.Profile`); PTX for a known model needs NVRTC only, no GPU.
   CUDA profiles also get the binary tier offline (#250, `IOfflineDeviceCodeCompiler`): NVRTC SASS per kernel, `kind=cubin-arch
   target=sm_XY` (`cubin-arch/<hash>`), matched on compute capability + ABI only; loads prefer `cubin/` (driver JIT), then `cubin-arch/`,
   then the PTX. Building it re-translates every kernel whose cubin is not stored (`ArchCubinCache`), about 1.5x the PTX-only time.

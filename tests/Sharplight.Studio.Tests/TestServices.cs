@@ -30,7 +30,7 @@ internal sealed class TestServices : IDisposable
         Memory = new Services.Fit.DeviceMemoryWatch(Runtime, Settings);
         // Never the real home: the coding tools' settings files of the test user stay untouched.
         CodingTools = new Services.CodingTools.CodingToolsService(_dir.File("coding-tools.json"), _dir.File("home"), _ => null, _ => false);
-        Maintenance = new ModelMaintenanceService(Settings, Storage, Runtime, Library, Usage, Precompiler, Fragmentation);
+        Maintenance = new ModelMaintenanceService(Settings, Storage, Runtime, Library, Usage, Precompiler, TestHost.Packages, Fragmentation);
         Services = new StudioServices(Settings, Runtime, Hub, Library, Conversations, Stats, Server, new DocumentExtractor(), Platform,
             Platform, dispatcher ?? Platform, Platform, Updates, Precompiler, new FilePageStorage(_dir.File("pages")), Audio, Audio, decoder ?? TestAudioFiles.WavDecoder, TestAudioFiles.WavEncoder, AudioDevices,
             Storage, Feed, Usage, Maintenance, Licenses, Memory, CodingTools);

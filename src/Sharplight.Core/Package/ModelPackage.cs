@@ -17,7 +17,7 @@ namespace Sharplight.Package;
 /// <code>
 /// header   (64 B)  magic "SHARPLM\0", u32 version, u32 header size, u64 section-table offset, u32 section count
 /// sections         DEFN (Sharplight IR), DESC (model description JSON, optional), BILD (build record, optional), WIDX (weight index), WDAT (weight bytes),
-///                  WLAY / WACT / WCBK (facts and codebook forms of weights, optional), ATCH (one per attachment, optional), ARTS (one per artifact set; KSET in version 1)
+///                  WLAY / WACT / WCBK (facts and codebook forms of weights, optional), ATCH (one per attachment, optional), ARTS (one per artifact set)
 /// table            per section: u32 kind, u32 name length, u64 offset, u64 length, UTF-8 name
 /// </code>
 /// <para>An artifact set is a descriptor (string → string: provider, tier, kind and provider-defined keys, see
@@ -25,13 +25,14 @@ namespace Sharplight.Package;
 /// <see cref="IComputeDevice.ArtifactTargets"/> and skips the others, so a package may carry code for several device profiles and
 /// binaries for several device/driver pairs, or none at all.</para>
 /// <para>The section table is written last, so sets compiled later (another GPU, a newer driver) are appended with
-/// <see cref="AddArtifacts"/> without rewriting the weights; superseded sets become dead space that <see cref="Compact"/> removes.
-/// Version 1 files (kernel sets in KSET sections) stay readable; their sets are read with tier <see cref="ArtifactTiers.Mixed"/>.
+/// <see cref="PackageTools.AddArtifacts"/> without rewriting the weights; superseded sets become dead space that <see cref="PackageTools.Compact"/>
+/// removes. The model part of version 1 files stays readable; their kernel sets (KSET sections) are skipped like an unknown section kind and
+/// dropped by the next rewrite (they only held recompilable kernels).
 /// Version 3 stores the IR in DEFN layout 2 (section name <c>ir.2</c>: control-flow subgraphs and data-dependent symbols); a DEFN
 /// section with an empty name has the layout of versions 1 and 2.</para>
 /// <para>Weights are stored in their canonical source types (layout transforms a device needs are cheap and applied during
-/// upload), so one file serves every device; only artifact sets are device specific. <see cref="ModelPackageReader"/> inspects a
-/// package without loading it.</para>
+/// upload), so one file serves every device; only artifact sets are device specific. <see cref="Inspect"/> reads a
+/// package's structure without loading it; <see cref="PackageTools"/> converts, edits and precompiles packages.</para>
 /// </remarks>
 public static class ModelPackage
 {
@@ -54,14 +55,17 @@ public static class ModelPackage
     /// <param name="path">Destination file; written through a temporary file, so an existing file is replaced atomically.</param>
     /// <param name="definition">The built model; its weights are read and copied into the package.</param>
     /// <param name="artifacts">Artifact sets to store; may be empty (sets without entries are skipped).</param>
-    /// <param name="log">Receives progress messages, or <see langword="null"/>.</param>
+    /// <param name="progress">Receives the weight copy progress, or <see langword="null"/>.</param>
+    /// <param name="cancellationToken">Cancels between weights; the destination is left as it was.</param>
     /// <exception cref="IOException">The destination is the package the definition's weights are read from.</exception>
     /// <exception cref="InvalidDataException">Two weights share a name, or a weight has a symbolic shape or a source of the wrong size.</exception>
-    public static void Save(string path, ModelDefinition definition, IEnumerable<CompilationCache> artifacts, Action<string>? log = null)
+    public static void Save(string path, ModelDefinition definition, IEnumerable<ArtifactSet> artifacts, IProgress<PackageProgress>? progress = null,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (definition.OwnedResources.OfType<PackageFile>().Any(f => Path.GetFullPath(f.Path) == Path.GetFullPath(path)))
         {
-            throw new IOException($"Cannot overwrite the package being read ({path}); use AddArtifacts to store new artifact sets.");
+            throw new IOException($"Cannot overwrite the package being read ({path}); use PackageTools.AddArtifacts to store new artifact sets.");
         }
 
         WriteReplacing(path, fs =>
@@ -143,12 +147,13 @@ public static class ModelPackage
             {
                 for (int i = 0; i < weights.Count; i++)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     PackageWriter.Pad(fs, offsets[i]);
                     CopyWeight(weights[i], fs, buf);
                     written += weights[i].ByteSize;
-                    if (log is not null && written >= nextLog)
+                    if (progress is not null && written >= nextLog)
                     {
-                        log($"  weights {written / 1e9:F1}/{total / 1e9:F1} GB");
+                        progress.Report(new PackageProgress($"  weights {written / 1e9:F1}/{total / 1e9:F1} GB") { Completed = written, Total = total });
                         nextLog += 4L << 30;
                     }
                 }
@@ -185,7 +190,7 @@ public static class ModelPackage
 
     /// <summary>
     /// Appends artifact sets to an existing package without rewriting anything else; a stored set with the same descriptor is
-    /// replaced (its bytes become dead space, see <see cref="Compact"/>). Safe while the package is open for reading in this or
+    /// replaced (its bytes become dead space, see <see cref="Compact"/>); retired sections (version 1 kernel sets) are dropped from the table. Safe while the package is open for reading in this or
     /// another process: existing bytes are never modified except the header's table pointer, which is switched last. The package
     /// is written as <see cref="Version"/> afterwards.
     /// </summary>
@@ -199,7 +204,7 @@ public static class ModelPackage
     /// <param name="artifacts">Sets to store; sets without entries are skipped.</param>
     /// <returns>The ids (section names) of the stored sets.</returns>
     /// <exception cref="InvalidDataException">The file is not a supported package.</exception>
-    public static IReadOnlyList<string> AddArtifacts(string path, IEnumerable<CompilationCache> artifacts)
+    internal static IReadOnlyList<string> AddArtifacts(string path, IEnumerable<ArtifactSet> artifacts)
     {
         using var fs = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
         var (_, sections) = ReadHeader(fs);
@@ -210,7 +215,7 @@ public static class ModelPackage
             var list = sections.ToList();
             fs.Seek(0, SeekOrigin.End);
             var added = WriteArtifactSets(fs, artifacts);
-            list.RemoveAll(s => s.Kind == PackageSectionKind.ArtifactSet && added.Any(a => a.Name == s.Name));
+            list.RemoveAll(s => s.IsRetired || (s.IsArtifactSet && added.Any(a => a.Name == s.Name)));
             list.AddRange(added);
             PackageWriter.WriteTable(fs, list, () => switched = true);
             return [.. added.Select(a => a.Name)];
@@ -224,24 +229,23 @@ public static class ModelPackage
     }
 
     /// <summary>
-    /// Reads every artifact set of a package (including version 1 kernel sets, with their synthesized <see cref="ArtifactTiers.Mixed"/>
-    /// descriptor) into memory, oldest first, e.g. to store them again with a converted model (<see cref="Save"/>). Sets this version
-    /// cannot decode (<see cref="PackageInfo.UnreadableArtifactSets"/>) are left out.
+    /// Reads every artifact set of a package into memory, oldest first, e.g. to store them again with a converted model (<see cref="Save"/>).
+    /// Sets this version cannot decode (<see cref="PackageInfo.UnreadableArtifactSets"/>) are left out.
     /// </summary>
     /// <param name="path">The existing package.</param>
     /// <exception cref="InvalidDataException">The file is not a supported package.</exception>
-    public static IReadOnlyList<CompilationCache> ReadArtifactSets(string path) => ReadArtifactSets(path, null);
+    public static IReadOnlyList<ArtifactSet> ReadArtifactSets(string path) => ReadArtifactSets(path, null);
 
     /// <summary>
     /// Reads the artifact sets whose id (section name) <paramref name="include"/> selects, or every set when it is null, into memory,
     /// oldest first (<see cref="ReadArtifactSets(string)"/>).
     /// </summary>
-    internal static IReadOnlyList<CompilationCache> ReadArtifactSets(string path, Func<string, bool>? include)
+    internal static IReadOnlyList<ArtifactSet> ReadArtifactSets(string path, Func<string, bool>? include)
     {
         using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         var (_, sections) = ReadHeader(fs);
         var reader = new BinaryReader(fs, Encoding.UTF8, leaveOpen: true);
-        var sets = new List<CompilationCache>();
+        var sets = new List<ArtifactSet>();
         foreach (var section in sections.Where(s => s.IsArtifactSet && (include is null || include(s.Name))))
         {
             fs.Seek(section.Offset, SeekOrigin.Begin);
@@ -251,7 +255,7 @@ public static class ModelPackage
                 continue;
             }
 
-            var set = new CompilationCache(directory!.Descriptor);
+            var set = new ArtifactSet(directory!.Descriptor);
             foreach (var (key, offset, length) in directory!.Entries)
             {
                 var bytes = new byte[length];
@@ -267,15 +271,15 @@ public static class ModelPackage
     }
 
     /// <summary>
-    /// Removes artifact sets (including version 1 kernel sets) from a package by rewriting only its section table; the removed
-    /// bytes become dead space (see <see cref="Compact"/>). Safe while the package is open for reading.
+    /// Removes artifact sets from a package by rewriting only its section table; the removed bytes become dead space (see
+    /// <see cref="Compact"/>). Safe while the package is open for reading.
     /// </summary>
     /// <param name="path">The existing package.</param>
     /// <param name="provider">Only sets of this provider, or <see langword="null"/> for every provider.</param>
     /// <param name="tier">Only sets of this tier (<see cref="ArtifactTiers"/>), or <see langword="null"/> for every tier.</param>
     /// <returns>The number of sets removed.</returns>
     /// <exception cref="InvalidDataException">The file is not a supported package.</exception>
-    public static int Strip(string path, string? provider = null, string? tier = null)
+    internal static int Strip(string path, string? provider = null, string? tier = null)
         => RemoveArtifactSets(path, (_, descriptor) => (provider is null || ArtifactDescriptor.Get(descriptor, ArtifactDescriptorKeys.Provider) == provider)
             && (tier is null || ArtifactDescriptor.Get(descriptor, ArtifactDescriptorKeys.Tier) == tier));
 
@@ -288,7 +292,7 @@ public static class ModelPackage
     /// what its id names: <see cref="UnreadableArtifactSetInfo.Descriptor"/>); true removes it.</param>
     /// <returns>The number of sets removed.</returns>
     /// <exception cref="InvalidDataException">The file is not a supported package.</exception>
-    public static int RemoveArtifactSets(string path, Func<string, IReadOnlyDictionary<string, string>, bool> remove)
+    internal static int RemoveArtifactSets(string path, Func<string, IReadOnlyDictionary<string, string>, bool> remove)
     {
         ArgumentNullException.ThrowIfNull(remove);
         using var fs = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
@@ -310,7 +314,7 @@ public static class ModelPackage
 
         if (removed.Count > 0)
         {
-            PackageWriter.WriteTable(fs, [.. sections.Where(s => !removed.Contains(s))]);
+            PackageWriter.WriteTable(fs, [.. sections.Where(s => !removed.Contains(s) && !s.IsRetired)]);
         }
 
         return removed.Count;
@@ -325,22 +329,42 @@ public static class ModelPackage
     /// <param name="includeStore">Whether to check the device's artifact store too.</param>
     /// <exception cref="InvalidDataException">The file is not a supported package.</exception>
     public static ArtifactCompatibilityReport CheckArtifacts(string path, IComputeDevice device, bool includeStore = true)
-        => ArtifactCompatibility.Check(device, ModelPackageReader.Open(path).ArtifactSets.Select(s => s.Descriptor), includeStore);
+        => ArtifactCompatibility.Check(device, Inspect(path).ArtifactSets.Select(s => s.Descriptor), includeStore);
 
     /// <summary>
-    /// Rewrites a package without dead space (superseded or stripped artifact sets, old section tables). The model part (definition,
+    /// Reads the structure of a package without loading it: the header, section table, weight index, the definition and the artifact
+    /// directories, but no weight bytes and no artifact entry bytes. For viewers and tools (<c>sharplight-convert info</c>, Studio's inspector).
+    /// </summary>
+    /// <param name="path">A package file (version 1 to <see cref="Version"/>).</param>
+    /// <returns>A snapshot of the package; the file is closed again.</returns>
+    /// <exception cref="InvalidDataException">The file is not a supported package or is damaged.</exception>
+    public static PackageInfo Inspect(string path) => PackageStructureReader.Read(path);
+
+    /// <summary>
+    /// The kind tags of every section kind the format defines, in kind-number order: <c>DEFN</c>, <c>WIDX</c>, <c>WDAT</c>,
+    /// <c>ARTS</c>, <c>DESC</c>, <c>ATCH</c>, <c>WLAY</c>, <c>WACT</c>, <c>WCBK</c> and <c>BILD</c>. A <see cref="PackageSectionInfo.Kind"/> that is not in this list is a section of a
+    /// newer format version or a retired one (version 1 kernel sets, kind 4), shown as its number, which readers skip.
+    /// </summary>
+    public static IReadOnlyList<string> SectionKinds { get; } =
+        [.. Enum.GetValues<PackageSectionKind>().Where(kind => kind != PackageSectionKind.RetiredKernelSet).Select(kind => new PackageSection(kind, "", 0, 0).Tag)];
+
+
+    /// <summary>
+    /// Rewrites a package without dead space (superseded or stripped artifact sets, retired sections, old section tables). The model part (definition,
     /// weight index and weights) is copied byte for byte, so weight offsets do not change; live artifact sets are packed after it.
     /// The file is replaced atomically; readers that have it open keep reading the old file.
     /// </summary>
     /// <param name="path">The existing package.</param>
+    /// <param name="cancellationToken">Cancels between sections; the file is left as it was.</param>
     /// <returns>The number of bytes the file shrank by.</returns>
     /// <exception cref="InvalidDataException">The file is not a supported package.</exception>
-    public static long Compact(string path)
+    internal static long Compact(string path, CancellationToken cancellationToken)
     {
         long before = new FileInfo(path).Length;
         using (var source = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
         {
-            var (_, sections) = ReadHeader(source);
+            var (_, all) = ReadHeader(source);
+            IReadOnlyList<PackageSection> sections = [.. all.Where(s => !s.IsRetired)];
             long modelEnd = sections.Where(s => !s.IsArtifactSet).Select(s => s.Offset + s.Length).DefaultIfEmpty(HeaderSize).Max();
             WriteReplacing(path, fs =>
             {
@@ -355,6 +379,7 @@ public static class ModelPackage
                     }
 
                     // Artifact sections only hold section-relative offsets, so they move as a block.
+                    cancellationToken.ThrowIfCancellationRequested();
                     compacted.Add(PackageWriter.WriteSection(fs, s.Kind, s.Name, w =>
                     {
                         w.Flush();
@@ -446,7 +471,7 @@ public static class ModelPackage
         return written;
     }
 
-    private static List<PackageSection> WriteArtifactSets(FileStream fs, IEnumerable<CompilationCache> artifacts)
+    private static List<PackageSection> WriteArtifactSets(FileStream fs, IEnumerable<ArtifactSet> artifacts)
     {
         var written = new List<PackageSection>();
         foreach (var set in artifacts.Where(a => a.Entries.Count > 0))

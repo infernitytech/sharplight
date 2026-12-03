@@ -11,12 +11,12 @@ namespace Sharplight.Package;
 /// <param name="SharedWith">The device whose identical set this device uses (same profile, or same device model and driver), or
 /// <see langword="null"/> when the set was produced for this device.</param>
 /// <param name="Elapsed">Time the stage took (zero when shared).</param>
-public sealed record CodeSetSummary(string Descriptor, string Kind, int Entries, long Bytes, int ReusedEntries, string? SharedWith, TimeSpan Elapsed)
+public sealed record ArtifactSetSummary(string Descriptor, string Kind, int Entries, long Bytes, int ReusedEntries, string? SharedWith, TimeSpan Elapsed)
 {
     /// <summary>Summarizes <paramref name="set"/>.</summary>
-    public static CodeSetSummary Of(CodeSet set, string? sharedWith, TimeSpan elapsed)
+    public static ArtifactSetSummary Of(CodeSet set, string? sharedWith, TimeSpan elapsed)
     {
         ArgumentNullException.ThrowIfNull(set);
-        return new CodeSetSummary(ArtifactDescriptor.Format(set.Descriptor), set.Kind, set.Entries.Count, set.TotalBytes, set.ReusedEntries, sharedWith, elapsed);
+        return new ArtifactSetSummary(ArtifactDescriptor.Format(set.Descriptor), set.Kind, set.Entries.Count, set.TotalBytes, set.ReusedEntries, sharedWith, elapsed);
     }
 }

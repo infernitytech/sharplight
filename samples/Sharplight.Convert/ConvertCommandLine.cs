@@ -12,7 +12,7 @@ internal static class ConvertCommandLine
             + "another package, graph optimization and rebuilds, weight re-quantization, precompiled artifact sets per device, stripping and compaction.");
         root.Subcommands.Add(new ConvertCommand(runtime).Build());
         root.Subcommands.Add(new InfoCommand().Build());
-        root.Subcommands.Add(new OptimizeCommand().Build());
+        root.Subcommands.Add(new OptimizeCommand(runtime).Build());
         root.Subcommands.Add(new RebuildCommand(runtime).Build());
         root.Subcommands.Add(new QuantizeCommand(runtime).Build());
         root.Subcommands.Add(new ImatrixCommand(runtime).Build());
@@ -20,8 +20,8 @@ internal static class ConvertCommandLine
         root.Subcommands.Add(new ProfileCommand(runtime).Build());
         root.Subcommands.Add(new ArtifactsCommand(runtime).Build());
         root.Subcommands.Add(new PruneCommand(runtime).Build());
-        root.Subcommands.Add(new StripCommand().Build());
-        root.Subcommands.Add(new CompactCommand().Build());
+        root.Subcommands.Add(new StripCommand(runtime).Build());
+        root.Subcommands.Add(new CompactCommand(runtime).Build());
         return root;
     }
 }

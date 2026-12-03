@@ -281,7 +281,7 @@ internal sealed class Qwen3TtsAdapter : ICompositeModelAdapter
             OwnedResources = [.. primary.OwnedResources, .. projector.OwnedResources],
             Path = primary.Path,
             FormatData = primary.FormatData,
-            CompilationCaches = primary.CompilationCaches,
+            Artifacts = primary.Artifacts,
         };
         var codecSource = new ModelSource
         {

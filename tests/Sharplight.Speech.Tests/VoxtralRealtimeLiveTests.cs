@@ -90,7 +90,7 @@ public sealed class VoxtralRealtimeLiveTests
         try
         {
             string package = Path.Combine(directory, "tiny.slm");
-            TestHost.Converter.Convert(SpeechEnvironment.HuggingFace(Tiny), package);
+            TestHost.Packages.Convert(SpeechEnvironment.HuggingFace(Tiny), package);
             using var loaded = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = package, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device("cpu")! }] },
                 TestContext.Current.CancellationToken);
             using var recognizer = new CausalAudioSpeechRecognizer(loaded);

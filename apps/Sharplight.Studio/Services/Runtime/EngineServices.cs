@@ -13,14 +13,14 @@ namespace Sharplight.Studio.Services.Runtime;
 /// <param name="Services">The container (task client provider, options).</param>
 /// <param name="Loader">Opens and builds models.</param>
 /// <param name="Providers">The execution providers.</param>
-/// <param name="Converter">Converts models to <c>.slm</c> packages.</param>
-internal sealed record EngineServices(IServiceProvider Services, ModelLoader Loader, ExecutionProviderCatalog Providers, ModelConverter Converter)
+/// <param name="Packages">Converts models to <c>.slm</c> packages and edits / precompiles them.</param>
+internal sealed record EngineServices(IServiceProvider Services, ModelLoader Loader, ExecutionProviderCatalog Providers, PackageTools Packages)
 {
     /// <summary>Resolves the engine services from a container.</summary>
     /// <param name="services">A container with <c>services.AddSharplight()</c>.</param>
     public static EngineServices From(IServiceProvider services)
         => new(services, services.GetRequiredService<ModelLoader>(), services.GetRequiredService<ExecutionProviderCatalog>(),
-            services.GetRequiredService<ModelConverter>());
+            services.GetRequiredService<PackageTools>());
 
     /// <summary>
     /// The storage layout registered with <c>services.AddSharplightStorage(...)</c> (the one Studio runs in), or null: every device the app

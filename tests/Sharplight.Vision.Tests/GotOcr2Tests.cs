@@ -129,7 +129,7 @@ public class GotOcr2Tests
             {
                 Directory.CreateDirectory(scratch);
                 path = Path.Combine(scratch, "model.slm");
-                TestHost.Converter.Convert(Dir, path);
+                TestHost.Packages.Convert(Dir, path);
             }
 
             using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [slot], ContextLength = 1024 }, TestContext.Current.CancellationToken));

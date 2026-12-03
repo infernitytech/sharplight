@@ -136,7 +136,7 @@ public sealed class CatalogInstallTests : IDisposable
         List<string>? converted = null;
         IReadOnlyList<KeyValuePair<string, string>>? roles = null;
         var options = _hub.Options();
-        var puller = new ModelPuller(new HubClient(_http, options), new FileDownloader(_http, options), _store, TestHost.Converter)
+        var puller = new ModelPuller(new HubClient(_http, options), new FileDownloader(_http, options), _store, TestHost.Packages)
         {
             FreeSpace = _ => 1L << 40,
             CompositeConverter = (primary, auxiliary, destination, _) =>
@@ -184,7 +184,7 @@ public sealed class CatalogInstallTests : IDisposable
         string[]? sibling = null;
         IReadOnlyList<KeyValuePair<string, string>>? roles = null;
         var options = _hub.Options();
-        var puller = new ModelPuller(new HubClient(_http, options), new FileDownloader(_http, options), _store, TestHost.Converter)
+        var puller = new ModelPuller(new HubClient(_http, options), new FileDownloader(_http, options), _store, TestHost.Packages)
         {
             FreeSpace = _ => 1L << 40,
             CompositeConverter = (path, auxiliary, destination, _) =>
@@ -247,7 +247,7 @@ public sealed class CatalogInstallTests : IDisposable
     private ModelPuller CreatePuller()
     {
         var options = _hub.Options();
-        return new ModelPuller(new HubClient(_http, options), new FileDownloader(_http, options), _store, TestHost.Converter)
+        return new ModelPuller(new HubClient(_http, options), new FileDownloader(_http, options), _store, TestHost.Packages)
         {
             FreeSpace = _ => 1L << 40,
             CompositeConverter = FakeConvert,

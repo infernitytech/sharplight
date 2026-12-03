@@ -93,7 +93,7 @@ public sealed class WanCompanionAdapter : ICompositeModelAdapter
             OwnedResources = resources,
             Path = primary.Path,
             FormatData = primary.FormatData,
-            CompilationCaches = primary.CompilationCaches,
+            Artifacts = primary.Artifacts,
         };
         return new WanAdapter().Build(new ModelSourceSet { Primary = merged }, options);
     }
