@@ -21,16 +21,16 @@ public sealed class GraphOptimizer
     /// Id of the default pipeline (<see cref="Default"/>). Changing what the default pipeline does changes this id, so stored
     /// definitions optimized by an older pipeline are optimized again when loaded.
     /// </summary>
-    public const string PipelineId = "sharplight-ir/1";
+    internal const string PipelineId = "sharplight-ir/1";
 
     /// <summary>The <see cref="ModelDefinition.Properties"/> key that records the id of the pipeline that optimized the definition.</summary>
-    public const string OptimizedProperty = "graph.optimized";
+    internal const string OptimizedProperty = "graph.optimized";
 
     /// <summary>Environment variable that disables the optimization at load time when set to <c>1</c> (for debugging and bisecting).</summary>
-    public const string DisableEnvironmentVariable = "SHARPLIGHT_NO_GRAPH_OPT";
+    internal const string DisableEnvironmentVariable = "SHARPLIGHT_NO_GRAPH_OPT";
 
     /// <summary>Most pipeline rounds per graph.</summary>
-    public const int MaxRounds = 8;
+    internal const int MaxRounds = 8;
 
     /// <summary>The default pipeline (id <see cref="PipelineId"/>).</summary>
     public static GraphOptimizer Default { get; } = new(PipelineId, CreateDefaultPasses());
@@ -40,7 +40,7 @@ public sealed class GraphOptimizer
     /// </summary>
     /// <param name="id">The id recorded in <see cref="OptimizedProperty"/> of definitions this pipeline optimizes.</param>
     /// <param name="passes">The passes, in the order they run in each round.</param>
-    public GraphOptimizer(string id, IEnumerable<IGraphPass> passes)
+    internal GraphOptimizer(string id, IEnumerable<IGraphPass> passes)
     {
         Id = id;
         Passes = [.. passes];
@@ -50,13 +50,13 @@ public sealed class GraphOptimizer
     public string Id { get; }
 
     /// <summary>The passes, in the order they run in each round.</summary>
-    public IReadOnlyList<IGraphPass> Passes { get; }
+    internal IReadOnlyList<IGraphPass> Passes { get; }
 
     /// <summary>
     /// The passes of the default pipeline: identity removal, view chain simplification, constant folding, common-subexpression
     /// elimination and dead-node elimination.
     /// </summary>
-    public static IReadOnlyList<IGraphPass> CreateDefaultPasses() =>
+    internal static IReadOnlyList<IGraphPass> CreateDefaultPasses() =>
         [new IdentityElimination(), new ViewChainSimplification(), new ConstantFolding(), new CommonSubexpressionElimination(), new DeadNodeElimination()];
 
     /// <summary>Whether <see cref="DisableEnvironmentVariable"/> is set to an "on" value (<c>1</c>, <c>true</c>, <c>on</c>, <c>yes</c>).</summary>
