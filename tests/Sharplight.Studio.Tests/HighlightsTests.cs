@@ -12,12 +12,32 @@ public sealed class HighlightsTests
     private static readonly DateTimeOffset s_now = new(2026, 11, 1, 12, 0, 0, TimeSpan.Zero);
 
     private static HubModelSummary Gguf(string id, long downloads, string architecture = "qwen3", int ageDays = 400, string? pipeline = "text-generation")
-        => new(id, downloads, 1, false, "gguf", pipeline, null, [ModelFormat.Gguf], ["Q4_K_M"], GgufArchitecture: architecture,
-            CreatedAt: s_now.AddDays(-ageDays));
+        => new HubModelSummary
+        {
+            Id = id,
+            Downloads = downloads,
+            Likes = 1,
+            Library = "gguf",
+            Pipeline = pipeline,
+            Formats = [ModelFormat.Gguf],
+            Variants = ["Q4_K_M"],
+            GgufArchitecture = architecture,
+            CreatedAt = s_now.AddDays(-ageDays),
+        };
 
     private static HubModelSummary Checkpoint(string id, long downloads, string modelType = "llama", string? quantization = null)
-        => new(id, downloads, 1, false, "transformers", "text-generation", null, [ModelFormat.Safetensors], [], ModelType: modelType,
-            QuantizationMethod: quantization, CreatedAt: s_now.AddDays(-400));
+        => new HubModelSummary
+        {
+            Id = id,
+            Downloads = downloads,
+            Likes = 1,
+            Library = "transformers",
+            Pipeline = "text-generation",
+            Formats = [ModelFormat.Safetensors],
+            ModelType = modelType,
+            QuantizationMethod = quantization,
+            CreatedAt = s_now.AddDays(-400),
+        };
 
     [Fact]
     public void Build_KeepsSupportedLanguageModels_InOneSectionEach()

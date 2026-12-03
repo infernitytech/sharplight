@@ -44,7 +44,7 @@ internal sealed class TestFeed : IDisposable
     };
 
     public FeedClient Client(IFeedStateStore? state = null, bool allowExpired = false, IFeedTransport? transport = null, string? channel = null) =>
-        new(transport ?? new FolderFeedTransport(Folder), new FeedClientOptions { TrustedRoots = [RootKey.PublicKey], AllowExpiredIndex = allowExpired, Channel = channel }, state, Time);
+        new(transport ?? FeedTransports.Create(Folder), new FeedClientOptions { TrustedRoots = [RootKey.PublicKey], AllowExpiredIndex = allowExpired, Channel = channel }, state, Time);
 
     /// <summary>Stages a package version with <paramref name="size"/> pseudo-random bytes and returns its folder.</summary>
     public async Task<string> StageAsync(string id, string version, int size = 10_000, IReadOnlyList<PackageDependency>? dependencies = null, string? server = null, byte seed = 1, Func<PackageManifest, PackageManifest>? customize = null)
@@ -69,7 +69,7 @@ internal sealed class TestFeed : IDisposable
             Files = [file],
         };
         manifest = customize?.Invoke(manifest) ?? manifest;
-        await File.WriteAllBytesAsync(Path.Combine(folder, FeedLayout.ManifestFileName), FeedJson.Write(manifest, FeedJsonContext.Default.PackageManifest));
+        await File.WriteAllBytesAsync(Path.Combine(folder, FeedLayout.ManifestFileName), FeedJson.Write(manifest));
         return folder;
     }
 

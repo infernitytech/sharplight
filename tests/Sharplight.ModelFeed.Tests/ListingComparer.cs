@@ -11,5 +11,5 @@ internal sealed class ListingComparer : IEqualityComparer<FeedModelListing>
 
     public int GetHashCode(FeedModelListing obj) => Text(obj).GetHashCode(StringComparison.Ordinal);
 
-    private static string Text(FeedModelListing listing) => System.Text.Encoding.UTF8.GetString(FeedJson.Write(listing, FeedJsonContext.Default.FeedModelListing));
+    private static string Text(FeedModelListing listing) => System.Text.Encoding.UTF8.GetString(FeedJson.Write(listing));
 }

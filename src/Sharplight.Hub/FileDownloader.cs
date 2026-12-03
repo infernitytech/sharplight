@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+
 namespace Sharplight.Hub;
 
 /// <summary>
@@ -26,13 +28,13 @@ public sealed class FileDownloader
     /// </summary>
     /// <param name="request">What to download and where to.</param>
     /// <param name="progress">Receives progress after every block (synchronously, on the downloading thread), or <see langword="null"/>.</param>
-    /// <param name="log">Receives retry notices, or <see langword="null"/>.</param>
+    /// <param name="logger">Receives retry notices (warnings), or <see langword="null"/>.</param>
     /// <param name="cancellationToken">Cancels the download; the <c>.partial</c> file is kept for a later resume.</param>
     /// <exception cref="HubException">
     /// The server refused the request (authentication, not found), the retries were exhausted, or the content does not match
     /// its checksum (the <c>.partial</c> file is deleted then).
     /// </exception>
-    public async Task DownloadAsync(DownloadRequest request, IProgress<DownloadProgress>? progress = null, Action<string>? log = null,
+    public async Task DownloadAsync(DownloadRequest request, IProgress<DownloadProgress>? progress = null, ILogger? logger = null,
         CancellationToken cancellationToken = default)
     {
         var name = Path.GetFileName(request.DestinationPath);
@@ -43,7 +45,7 @@ public sealed class FileDownloader
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(request.DestinationPath))!);
-        var transfer = new FileTransfer(_http, _options, request, progress, log);
+        var transfer = new FileTransfer(_http, _options, request, progress, logger);
         await using (transfer.ConfigureAwait(false))
         {
             await transfer.RunAsync(cancellationToken).ConfigureAwait(false);

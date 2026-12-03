@@ -11,10 +11,13 @@ namespace Sharplight.VideoGeneration;
 public interface IVideoGenerator : ITaskClient
 {
     /// <summary>
-    /// The model's own defaults (native size, steps, guidance, sampler and what it supports), which the <see langword="null"/> values of the
-    /// per-request options resolve to.
+    /// The model's own defaults (native size, steps, guidance, sampler), which the <see langword="null"/> values of the per-request options
+    /// resolve to.
     /// </summary>
     public VideoGenerationDefaults Defaults { get; }
+
+    /// <summary>What the model accepts: start and last images, the sizes and frame counts it takes.</summary>
+    public VideoGenerationCapabilities Capabilities { get; }
 
     /// <summary>Generates a video.</summary>
     /// <param name="request">The prompt and optional start image.</param>
@@ -24,7 +27,7 @@ public interface IVideoGenerator : ITaskClient
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Generates a video, reporting each denoising step (with preview frames when asked) and each decoded chunk of frames; the last
+    /// Generates a video, reporting each denoising step (with preview frames when asked) and each decoded chunk of frames (<see cref="VideoGenerationUpdate.Preview"/>); the last
     /// update carries the finished video.
     /// </summary>
     /// <param name="request">The prompt and optional start image.</param>

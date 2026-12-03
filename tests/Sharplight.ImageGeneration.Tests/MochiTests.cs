@@ -103,18 +103,18 @@ public sealed class MochiTests
         double seconds = stopwatch.Elapsed.TotalSeconds;
         var expected = Tensor("video");
         int frameValues = 3 * width * height;
-        Assert.Equal(expected.Length / frameValues, result.Frames.Count);
+        Assert.Equal(expected.Length / frameValues, result.Video.Frames.Count);
         double worst = double.MaxValue, sum = 0;
-        for (int f = 0; f < result.Frames.Count; f++)
+        for (int f = 0; f < result.Video.Frames.Count; f++)
         {
             var reference = PlanarImage.FromPlanar(expected.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f);
-            double psnr = Env.Psnr(result.Frames[f].Rgb.AsArray(), reference.Rgb.AsArray());
+            double psnr = Env.Psnr(result.Video.Frames[f].Rgb.AsArray(), reference.Rgb.AsArray());
             worst = Math.Min(worst, psnr);
             sum += psnr;
         }
 
         TestContext.Current.SendDiagnosticMessage(
-            $"Mochi {device} {width}x{height}x{result.Frames.Count}: {seconds:F1} s (incl. compilation), worst frame {worst:F1} dB, mean {sum / result.Frames.Count:F1} dB");
+            $"Mochi {device} {width}x{height}x{result.Video.Frames.Count}: {seconds:F1} s (incl. compilation), worst frame {worst:F1} dB, mean {sum / result.Video.Frames.Count:F1} dB");
         Assert.True(worst > 25, $"Mochi: worst frame PSNR {worst:F1} dB");
     }
 }

@@ -1,7 +1,7 @@
 namespace Sharplight.ModelFeed.Client;
 
 /// <summary>A feed in a local folder (same layout as on object storage; air-gapped mirrors). Thread safe.</summary>
-public sealed class FolderFeedTransport : IFeedTransport
+internal sealed class FolderFeedTransport : IFeedTransport
 {
     private readonly string _root;
 

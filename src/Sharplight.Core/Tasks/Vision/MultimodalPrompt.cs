@@ -5,7 +5,7 @@ namespace Sharplight.Vision;
 /// image's embeddings (<see cref="ImageIndex"/> ≥ 0). Rope positions are absolute and architecture-defined
 /// (M-RoPE image spans advance the text position by less than their row count).
 /// </summary>
-public sealed class MultimodalPrompt
+internal sealed class MultimodalPrompt
 {
     /// <summary>Token id per row (0 for embedding rows).</summary>
     public required int[] Tokens { get; init; }

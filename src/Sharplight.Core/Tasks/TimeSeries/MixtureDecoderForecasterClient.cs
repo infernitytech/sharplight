@@ -38,7 +38,7 @@ internal sealed class MixtureDecoderForecasterClient : ITimeSeriesForecaster
         _model = model;
         var component = model.Description.Component(ModelComponentRoles.Decoder);
         ContextLength = component.ConfigValue(TimeSeriesGraphs.ContextLengthKey, 0);
-        PredictionLength = component.ConfigValue(TimeSeriesGraphs.PredictionLengthKey, 64);
+        DefaultHorizon = component.ConfigValue(TimeSeriesGraphs.PredictionLengthKey, 64);
         _patchSize = component.ConfigValue(TimeSeriesGraphs.PatchSizeKey, 16);
         _maxHorizon = component.ConfigValue(TimeSeriesGraphs.MaxHorizonKey, 2048);
         _defaultSamples = component.ConfigValue(TimeSeriesGraphs.SampleCountKey, 100);
@@ -52,7 +52,7 @@ internal sealed class MixtureDecoderForecasterClient : ITimeSeriesForecaster
 
     public int ContextLength { get; }
 
-    public int PredictionLength { get; }
+    public int DefaultHorizon { get; }
 
     public IReadOnlyList<float> QuantileLevels => s_levels;
 
@@ -62,37 +62,37 @@ internal sealed class MixtureDecoderForecasterClient : ITimeSeriesForecaster
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public Task<TimeSeriesForecast> ForecastAsync(ReadOnlyMemory<float> history, TimeSeriesForecastOptions? options = null, CancellationToken cancellationToken = default)
+    private Task<TimeSeriesForecast> ForecastOneAsync(ReadOnlyMemory<float> history, TimeSeriesForecastOptions? options = null, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         TimeSeriesHistory.Validate(history.Span);
-        int horizon = CheckHorizon(options?.Horizon ?? PredictionLength);
+        int horizon = CheckHorizon(options?.Horizon ?? DefaultHorizon);
         int samples = options?.SampleCount ?? _defaultSamples;
         ArgumentOutOfRangeException.ThrowIfLessThan(samples, 1, nameof(options));
         CheckPatchSize(options?.PatchSize);
         var levels = TimeSeriesQuantiles.Requested(options?.QuantileLevels, s_levels);
-        var random = options?.Seed is { } seed ? new Random(seed) : new Random();
+        var random = options?.Seed is { } seed ? new Random(Seeds.ToInt32(seed)) : new Random();
         var context = history.ToArray();
         return BackgroundCompute.RunAsync(_gate, () => Forecast(context, horizon, samples, new VariateSampler(random), levels, cancellationToken), cancellationToken);
     }
 
-    public async Task<TimeSeriesMultivariateForecast> ForecastAsync(TimeSeriesForecastRequest request, TimeSeriesForecastOptions? options = null,
+    public async Task<TimeSeriesForecastResult> ForecastAsync(TimeSeriesForecastRequest request, TimeSeriesForecastOptions? options = null,
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(request);
-        int horizon = CheckHorizon(TimeSeriesHistory.Horizon(request, options, PredictionLength));
+        int horizon = CheckHorizon(TimeSeriesHistory.Horizon(request, options, DefaultHorizon));
         TimeSeriesHistory.Validate(request, horizon);
         if (request.Targets.Count == 1 && request.Covariates.Count == 0)
         {
-            return new TimeSeriesMultivariateForecast([await ForecastAsync(request.Targets[0], (options ?? new()) with { Horizon = horizon }, cancellationToken).ConfigureAwait(false)]);
+            return new TimeSeriesForecastResult([await ForecastOneAsync(request.Targets[0], (options ?? new()) with { Horizon = horizon }, cancellationToken).ConfigureAwait(false)]);
         }
 
         int samples = options?.SampleCount ?? _defaultSamples;
         ArgumentOutOfRangeException.ThrowIfLessThan(samples, 1, nameof(options));
         CheckPatchSize(options?.PatchSize);
         var levels = TimeSeriesQuantiles.Requested(options?.QuantileLevels, s_levels);
-        var sampler = new VariateSampler(options?.Seed is { } seed ? new Random(seed) : new Random());
+        var sampler = new VariateSampler(options?.Seed is { } seed ? new Random(Seeds.ToInt32(seed)) : new Random());
         var variates = MoiraiVariates.Create(request, ContextLength, horizon, _patchSize);
         return await BackgroundCompute.RunAsync(_gate, () => Forecast(variates, horizon, samples, sampler, levels, cancellationToken), cancellationToken)
             .ConfigureAwait(false);
@@ -336,7 +336,7 @@ internal sealed class MixtureDecoderForecasterClient : ITimeSeriesForecaster
     }
 
     // The multivariate counterpart of Forecast: per path and target the drawn patches, all targets of a path drawn from one pass and fed back together.
-    private TimeSeriesMultivariateForecast Forecast(MoiraiVariates m, int horizon, int sampleCount, VariateSampler sampler, IReadOnlyList<float> levels,
+    private TimeSeriesForecastResult Forecast(MoiraiVariates m, int horizon, int sampleCount, VariateSampler sampler, IReadOnlyList<float> levels,
         CancellationToken cancellationToken)
     {
         int ps = _patchSize;
@@ -392,7 +392,7 @@ internal sealed class MixtureDecoderForecasterClient : ITimeSeriesForecaster
             forecasts[d] = Summarize([.. paths.Select(path => path[d])], horizon, levels);
         }
 
-        return new TimeSeriesMultivariateForecast(forecasts);
+        return new TimeSeriesForecastResult(forecasts);
     }
 
     // The rows of one path's sequence after `fed` fed patches: every variate's context patches, the targets' and known-future covariates' fed patches.

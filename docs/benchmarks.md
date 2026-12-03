@@ -34271,7 +34271,7 @@ single-stream decode NVFP4 1.5-2.4x, 27B 1.00. The remaining deficits are four k
 
 Latency at 16 / 64 streams (§234.2): TTFT p50 0.31-0.42x of vLLM's (better), ITL p99 2.4-4.2x / 1.6-4.2x of vLLM's (worse; e.g.
 Qwen3-8B-FP8 34.1 against 9.5 ms at 16 streams, Llama-3.1-8B 142.5 against 33.7 ms at 64).
-Update (§338, #1024): the closed-loop p99 gap is vLLM's whole prompt waves keeping its streams in step; `--min-step-tokens 0 --batch 8192`
+Update (§339, #1024): the closed-loop p99 gap is vLLM's whole prompt waves keeping its streams in step; `--min-step-tokens 0 --batch 8192`
 reaches vLLM's p99 (0.33-1.03x) at 0.78-1.04x its TTFT. Under Poisson arrivals the default is ahead on both (ITL p99 0.80-0.90x, TTFT
 p50 0.59-0.92x), and the new `--max-itl-ms 20` brings the p99 to 0.43-0.79x of vLLM's.
 
@@ -34288,7 +34288,7 @@ p50 0.59-0.92x), and the new `--max-itl-ms 20` brings the p99 to 0.43-0.79x of v
   for the MoE expert GEMMs with tiles of a few items over 128 experts.
 * **The ITL tail is a scheduling trade, not a kernel gap**: prompts ride decode steps (one prompt-bearing step per arriving request) where
   vLLM forms prompt waves (§100.1, §114.7). That buys a third of vLLM's TTFT and costs the p99. A server product needs the other point of
-  the trade to be reachable and documented (§338: it is; docs/hosting.md "Streaming latency or throughput" names the settings).
+  the trade to be reachable and documented (§339: it is; docs/hosting.md "Streaming latency or throughput" names the settings).
 * **Coverage**: every comparison since round 8 ran on Blackwell (sm_120). Ada (sm_89, the GeForce cards Studio users have) runs other
   code paths (no tensor copies, no block-scaled MMA) and was never compared with vLLM. Not compared at all: bf16 / FP8 MoE beyond gpt-oss
   (Qwen3-30B-A3B), Gemma-class models. The FP8 KV cache in serving (§109.4 left it pending) was measured in §334: checkpoints that
@@ -34301,7 +34301,7 @@ p50 0.59-0.92x), and the new `--max-itl-ms 20` brings the p99 to 0.43-0.79x of v
 |---|---|---|
 | #1021 | re-baseline the stale points on current main (NVFP4 dense / MoE, hybrid 27B FP8, 8B serving after #270), per-kernel split of every point below 0.95x | gpu, blackwell |
 | #1023 | done (§334): a checkpoint's FP8 KV setting gives `f8e4m3_b32`; served against `--kv-cache-dtype fp8`. Follow-ups #1056 (Studio "auto" KV type), #1057 (garbage in bucketed steps, fixed), #1076 (quantizing `rope_qkv` cache write) | gpu, blackwell |
-| #1024 | done (§338): closed-loop tail = vLLM's whole prompt waves (`--min-step-tokens 0 --batch 8192` reaches it); new latency-bounded steps `--max-itl-ms` for chat streaming | gpu, blackwell |
+| #1024 | done (§339): closed-loop tail = vLLM's whole prompt waves (`--min-step-tokens 0 --batch 8192` reaches it); new latency-bounded steps `--max-itl-ms` for chat streaming | gpu, blackwell |
 | #1025 | vLLM baseline on Ada (RTX 4090, fedora-ws): §234's tables plus Qwen3-30B-A3B | gpu, ada |
 | #1106 | (from #1021) NVFP4 dense prompt GEMM `gemm_fp4_native`: 49.2 vs 31.9 ms per 2,048-row Qwen3-8B step | gpu, blackwell |
 | #1107 | (from #1021) NVFP4 MoE expert GEMMs: down projection on the dequantizing `gemm_cm2`; 155.6 vs 94.8 µs per layer at 64 rows | gpu, blackwell |
@@ -34807,6 +34807,7 @@ Reproduce (any CUDA GPU):
 dotnet build tests/Sharplight.Vulkan.Tests -c Release
 SHARPLIGHT_BENCH=1 SHARPLIGHT_TEST_PROVIDER=cuda dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll \
   -method "*BenchTests.ChunkedDeltaRule*"                       # SHARPLIGHT_DELTA_CHUNK_PREP_HEADS=1: the previous prep
+```
 
 ## 337. Grouped MoE GEMM on Metal 4 tensor operations (#855): `moe_gemm_cm` multiplies on `matmul2d` — OLMoE-1B-7B Q4_K_M pp512 1501 → 3039 tok/s (llama.cpp tensor API 3237-3447), pp2048 1678 → 3224 (2817-3155) (Apple M6, Metal) (2026-12-03)
 
@@ -34836,7 +34837,103 @@ Decode is unchanged (157-159 tok/s at 512 context; the expert matvecs). Greedy o
   32- and 64-item tiles, partial expert widths and item tiles); `SHARPLIGHT_TEST_PROVIDER=metal` Sharplight.Vulkan.Tests `MoeTests`, `F16RangeTests`,
   `QuantFormatTests`, `RowInvarianceTests`, `MatMulTests`, `SplitHalfGemmTests` and the affected-tests smoke classes 1441 / 0 / 108.
 
-## 338. Serving ITL tail against vLLM (#1024): TTFT / ITL Pareto of the step settings at 16 / 64 streams — the closed-loop p99 gap is vLLM's whole prompt waves (`--min-step-tokens 0 --batch 8192` reaches it: ITL p99 0.33-1.03x of vLLM's at 0.78-1.04x its TTFT), under Poisson arrivals the default is already ahead (p99 0.80-0.90x), and a new latency-bounded mode `--max-itl-ms` halves the open-loop tail (Qwen3-8B-FP8, Llama-3.1-8B bf16, RTX PRO 6000) (2026-12-03)
+## 338. FP4 prompt GEMM with tensor copies (#1106, follow-up of §333): a copy warp, persistent blocks and record-wide TMA boxes — 2,048-row Qwen3-8B-FP4 prompt step 48.8 → 42.9 ms, prefill 0.78 → 0.88x of vLLM 0.34 CUTLASS at 2,048 tokens and 0.73 → 0.78x at 8,192; the isolated GEMMs 1.24-1.41x of CUTLASS (were 1.42-1.64x) (RTX 5090, CUDA) (2026-12-03)
+
+Issue #1106. RTX 5090 (170 SMs, 575 W), CUDA 13.2 driver, vLLM 0.34.0 in `~/.venvs/vllm` (`--linear-backend cutlass`), one GPU reserved for
+this session; the host's other agents kept its load average at 20-30 of 120 CPUs. Raw data: [`bench/results/s1106/`](../bench/results/s1106)
+(`gap/`, `prof/`, `harness/`, `micro/`). Checkpoint `nvidia/Qwen3-8B-FP4` (ModelOpt NVFP4_GS, loaded from its Hugging Face folder; vLLM uses the
+checkpoint's FP8 KV cache, we use f16).
+
+### 338.1 Why `gemm_fp4_native` trailed CUTLASS
+
+Isolated GEMMs, [4096 → 12288] NVFP4_GS at 2,048 rows. Without performance counters (none on this machine), the split comes from ablations of the
+128 x 128 tile (8 warps, 2 stages of 40 KB):
+
+| variant | µs (sustained) |
+|---|---:|
+| `main` (cp.async copies by every thread) | 236-245 |
+| loads only (no MMA, no fragment loads) | 192-197 |
+| MMA + fragment loads only (stale stages, no copies) | 163-176 |
+| the same, persistent blocks | 141 |
+| vLLM `cutlass_scaled_fp4_mm` (128 x 128 x 128 tiles, 4 stages, TMA, warp-specialized) | 145-147 |
+| peak of the block-scaled MMA from registers (`micro/peak2.cu`) | ~103 (2,000 TFLOPS) |
+
+Loads alone and compute alone each took longer than CUTLASS's whole kernel, and together they barely overlapped. Measured copy limits
+(`micro/l2bw.cu`, `micro/sector.cu`, `micro/tmabw.cu`): `cp.async` from L2 reaches 7.0-7.3 TB/s contiguous and 5.9 TB/s over strided 160-byte
+rows (the GEMM's pattern). Copying one 16-byte half of each 32-byte sector moves only 1.9 TB/s of useful bytes. TMA boxes copy 7.3 TB/s with
+64-, 128- or 160-byte rows on 32-byte boundaries, but 4.2 TB/s with 80-byte rows, 3.7 with 32-byte and 1.8 with 16-byte rows. One 40 KB stage
+takes about as long to copy (0.95 µs at 7.3 TB/s / 170 SMs) as to compute (0.97 µs). With two stages, the most that fit in 99 KB at K = 256,
+any stall shows up in the step.
+
+Tried and not kept: 192 x 128 and 128 x 64 / 64 x 128 tiles with cp.async (≤ 4 % better or worse), conflict-free B fragment loads (no change),
+other block orders (no change), persistent blocks alone (no change with cp.async), a separate 16-byte scale box per stage (the slow TMA rows),
+a block barrier per stage instead of empty barriers (compute 141 → 176 µs), and 128-value half steps with 4 stages (80-byte weight rows: loads
+280 µs, total 294 µs).
+
+### 338.2 What changed
+
+`F4_TMA` (all prompt tiles above 64 rows, where the device has `tensor_copies`; `SHARPLIGHT_NATIVE_FP4_TMA=0` for the old copies):
+* persistent blocks (a 1-D grid of at most one per SM) walk the tiles, with one pipeline over all of a block's K steps;
+* one thread of an extra copy warp issues per stage one TMA box of the activation records (160-byte rows: codes, scales and padding,
+  unswizzled) and one per weight matrix (160-byte rows from the 32-byte boundary at or before the step, so NVFP4 steps that start on a
+  sector's second half land 16 bytes in, as with the old copies);
+* full barriers count the bytes, and each computing warp arrives on the stage's empty barrier as soon as it holds its last fragments, so
+  the computing warps never wait for each other;
+* the dual gate / up B tile holds the w rows, then the w2 rows.
+
+The products and the order of every sum are unchanged: the results are the same bit for bit. Tensor maps take an optional sixth field `0`
+for unswizzled boxes (`CudaTensorMapSpec.Swizzled`). The cp.async form now loads only the 16 scale bytes of each record, not the padding.
+
+### 338.3 Results
+
+Isolated, 2,048 rows, µs sustained (`harness/run.sh`):
+
+| shape | cp.async | F4_TMA | CUTLASS | F4_TMA / CUTLASS |
+|---|---:|---:|---:|---:|
+| gate / up dual [4096 → 12288] x 2 + SiLU·mul | 481 | 413 | 293 | 1.41 |
+| down [12288 → 4096] | 251 | 204 | 156 | 1.31 |
+| q / k / v [4096 → 6144] | 120 | 104 | 84 | 1.24 |
+| o [4096 → 4096] | 88 | 74 | 57 | 1.29 |
+
+The dual form also gains at 128 / 256 rows (48 → 40.5, 78 → 70 µs; 64 x 128 tile) and at 512 / 1,024 / 4,096 rows (118 → 103, 248 → 207, 979 → 866 µs).
+
+The 2,048-row prompt step (BatchBench `--mixed 0+256x8 --profile 0`, `prof/`): 48.82 → 42.89 ms GPU. The FP4 GEMMs take 34.7 → 29.0 ms per step:
+gate / up 17.1 → 14.5, down 9.4 → 7.5, q / k / v 4.7 → 4.0, o 3.5 → 3.0 ms.
+
+Prefill and decode (`bench/s42_gap.sh`, single stream, tok/s, median of 5; `gap/`, `gap/tma0/`, `gap/tma1b/`):
+
+| | pp512 | pp2048 | pp8192 | tg (depth 512 / 8,192) |
+|---|---:|---:|---:|---:|
+| Sharplight, F4_TMA | 39,563 / 39,656 | 41,840 / 41,756 | 27,680 | 218 / 205 |
+| Sharplight, cp.async | 36,120 | 37,334 | 25,764 | 221 / 195 |
+| vLLM 0.34 CUTLASS | 22,028 | 47,728 | 35,400 | 150 / 145 |
+| ratio, F4_TMA / vLLM | 1.80 | **0.88** (was 0.78) | **0.78** (was 0.73) | 1.45 / 1.41 |
+
+(The first F4_TMA run's pp8192 median, 20,538, was disturbed: its best was 27,397. The rerun `gap/tma1b` is listed. Decode runs no FP4 GEMM; its 195 vs 205 tok/s at depth 8,192 is run-to-run noise.)
+Correctness: `Fp4GemmTests` on CUDA, 33 cases, among them the new `PersistentTiles` (2,100 rows: more tiles than SMs in the single, dual
+and q / k / v forms, NVFP4 and NVFP4_GS, K = 1,280 with sector-shifted NVFP4 steps), all equal to the CPU oracle at f32 rounding.
+
+### 338.4 Left
+
+* The GEMMs are still 1.24-1.41x of CUTLASS: two 40 KB stages cannot absorb load jitter when loads ≈ compute. CUTLASS's four 18 KB stages need
+  K-contiguous codes with a separate scale layout, and our 40-byte NVFP4_GS blocks make 128-value steps slow TMA rows. Options (load-time
+  repack, an activation scale plane, 192 x 128 tiles, stream-K for the 9.04-wave tail) are in #1125.
+* The FP4 activation quantization fused into the producing norm / SiLU·mul (§106.8 item 2; 4.0 vs ~1.6 ms per prompt step): #1126.
+* Serving against vLLM at 16 / 64 streams was not re-run here; the 64-stream gap of §333 (0.89x) was in the prompt rows this changes.
+
+### 338.5 Reproduce
+
+```bash
+export CUDA_VISIBLE_DEVICES=0 VLLM_VENV=~/.venvs/vllm VLLM_USE_DEEP_GEMM=0 VLLM_USE_FLASHINFER_SAMPLER=0 M=~/models/hfsnap/Qwen3-8B-FP4
+SL_ARGS="--provider cuda" bench/s42_gap.sh bench/results/s1106/gap q8nvfp4 sharplight $M
+SL_ARGS="--provider cuda --toggle SHARPLIGHT_NATIVE_FP4_TMA=0" bench/s42_gap.sh bench/results/s1106/gap/tma0 q8nvfp4 sharplight $M
+VLLM_ARGS="--gpu-util 0.6 --linear-backend cutlass --moe-backend cutlass" bench/s42_gap.sh bench/results/s1106/gap q8nvfp4 vllm $M
+bench/BatchBench/bin/Release/net11.0/BatchBench $M --provider cuda --slots 64 --ctx 512 --batch 2048 --modes greedy --reps 10 --text \
+  --mixed 0+256x8 --profile 0 --profile-top 20 --toggle SHARPLIGHT_NATIVE_FP4_TMA=1   # and =0
+bench/results/s1106/harness/run.sh   # isolated shapes; vLLM: $VLLM_VENV/bin/python -I bench/results/s1106/micro/vllm_fp4.py 2048
+```
+
+## 339. Serving ITL tail against vLLM (#1024): TTFT / ITL Pareto of the step settings at 16 / 64 streams — the closed-loop p99 gap is vLLM's whole prompt waves (`--min-step-tokens 0 --batch 8192` reaches it: ITL p99 0.33-1.03x of vLLM's at 0.78-1.04x its TTFT), under Poisson arrivals the default is already ahead (p99 0.80-0.90x), and a new latency-bounded mode `--max-itl-ms` halves the open-loop tail (Qwen3-8B-FP8, Llama-3.1-8B bf16, RTX PRO 6000) (2026-12-03)
 
 Issue #1024 (from §329, §234.2). RTX PRO 6000 Blackwell Max-Q, CUDA provider at `main` `0de48f8e` (pass a) and the same commit plus this
 issue's `--max-itl-ms` (passes b, c; the setting is off unless given, so the other variants run main's code). vLLM 0.33.0 in `~/.venvs/vllm`
@@ -34844,7 +34941,7 @@ issue's `--max-itl-ms` (passes b, c; the setting is off unless given, so the oth
 0.4-2.8 % on average, no run rejected); the host-load gate was off (`MAX_LOAD=64`): another agent's niced builds held the 1 min load average
 at 1-33 (`*.load`); the two `base` passes, at 27-33 and 13-21, agree within 2.3 % tok/s and 2 ms ITL p99 except Qwen3-8B-FP8 at 16 streams (32.2 / 26.7 ms); the tables pool their 6 rounds. `s16_serve.sh` as in §234 (one server per
 model and setting, ~250-token prompts, 128 output tokens, 3 rounds per concurrency, medians of the rounds); every text check clean, no request
-errors. Raw output, the driver and the table script: [`bench/results/s338/`](../bench/results/s338) (`sweep.sh`, `pareto.py`,
+errors. Raw output, the driver and the table script: [`bench/results/s339/`](../bench/results/s339) (`sweep.sh`, `pareto.py`,
 `pareto_closed.md`, `pareto_poisson.md`).
 
 Settings: `base` (defaults), `rows16` / `rows96` (`--step-rows-per-sequence`), `step512` / `step256` (`--step-tokens`), `floorfull`
@@ -34853,7 +34950,7 @@ Settings: `base` (defaults), `rows16` / `rows96` (`--step-rows-per-sequence`), `
 the step floor and the rows per sequence are no CLI options any more: the same runs take `--toggle SHARPLIGHT_STEP_FLOOR_WAVES=full` and
 `--toggle SHARPLIGHT_STEP_ROWS_PER_SEQUENCE=16|96` (what `sweep.sh` passes now).
 
-### 338.1 What the closed-loop tail is
+### 339.1 What the closed-loop tail is
 
 In the closed loop all streams start together, and with equal output lengths they finish together, so the next requests arrive as a wave.
 vLLM prefills a wave in steps of 8,192 rows: at 16 streams (~4,000 prompt rows) in one step, at 64 (~16,000) in two, so its streams start
@@ -34863,7 +34960,7 @@ of vLLM's). The streams then start at different times, finish at different times
 steps of the others: a few percent of all gaps carry prompt rows, which is the p99. No kernel is slower; the steps are scheduled differently
 (§100.1, §114.7).
 
-### 338.2 Closed loop (passes a, b; ms; ratio to vLLM in brackets)
+### 339.2 Closed loop (passes a, b; ms; ratio to vLLM in brackets)
 
 | model, streams | setting | tok/s | TTFT p50 / p95 | ITL p50 / p95 | ITL p99 |
 |---|---|---:|---:|---:|---:|
@@ -34904,10 +35001,10 @@ one hold.
   p99 160-265 ms). This is the vLLM point of the trade, reachable with existing settings.
 - `base` at 16 streams on Qwen3-8B-FP8 is 6 % below every other setting in tok/s (1,540 against 1,601-1,642; both base passes): the small
   steps of its first-wave spreading cost throughput there (§234.2's 0.95x at 16 streams).
-- `--max-itl-ms` (338.4) bounds the tail at every point (16.8-20.7 ms at 20 ms) but costs throughput in the closed loop at 64 streams
+- `--max-itl-ms` (339.4) bounds the tail at every point (16.8-20.7 ms at 20 ms) but costs throughput in the closed loop at 64 streams
   (-11 % Qwen, -20 % Llama at 20 ms; a 20 ms target leaves Llama's 15 ms decode step 5 ms of prompt rows), so it is not the closed-loop answer.
 
-### 338.3 Poisson arrivals (pass c; open loop, `RATES` Qwen 16:10 / 64:26, Llama 16:7 / 64:17 requests per second, ~75-80 % of capacity, 8 requests per stream)
+### 339.3 Poisson arrivals (pass c; open loop, `RATES` Qwen 16:10 / 64:26, Llama 16:7 / 64:17 requests per second, ~75-80 % of capacity, 8 requests per stream)
 
 | model, streams | vLLM: TTFT p50 / ITL p99 | base | wave8k | step512 | itl30 | itl20 |
 |---|---|---|---|---|---|---|
@@ -34924,7 +35021,7 @@ TTFT p50 / ITL p99 in ms; throughput is the arrival rate for every setting (with
   throughput; TTFT p50 stays at or below vLLM's except Llama bf16 (16 streams 1.07x; 64 streams 1.61x, where 20 ms is too close to its
   16 ms decode step — 30 ms there: p99 0.51x at 0.82x TTFT).
 
-### 338.4 The latency-bounded mode (`EngineOptions.MaxInterTokenLatency`)
+### 339.4 The latency-bounded mode (`EngineOptions.MaxInterTokenLatency`)
 
 New (off by default): while some sequence decodes, `InferenceEngine.LatencyBound` cuts a step's token budget (whatever the other step settings
 gave) to the most rows whose predicted time is within the target, rounded down to whole 128-row token tiles, but never below the decode rows
@@ -34938,14 +35035,14 @@ scheduler trace marks bounded steps `itl-bound`. Tests: `Sharplight.Serving.Test
 It stays off by default: it wins the open-loop tail and TTFT on three of four points, but costs closed-loop throughput at 64 streams and
 TTFT where the target sits near the decode step. Which setting for which service: docs/hosting.md "Streaming latency or throughput".
 
-### 338.5 Reproduce
+### 339.5 Reproduce
 
 ```bash
-bench/results/s338/sweep.sh a                       # vllm + the existing knobs, both models, closed loop
-SHARPLIGHT_SERVER=<build with --max-itl-ms> bench/results/s338/sweep.sh b base "minstep0=--min-step-tokens 0" \
+bench/results/s339/sweep.sh a                       # vllm + the existing knobs, both models, closed loop
+SHARPLIGHT_SERVER=<build with --max-itl-ms> bench/results/s339/sweep.sh b base "minstep0=--min-step-tokens 0" \
   "wave4k=--min-step-tokens 0 --batch 4096" "wave8k=--min-step-tokens 0 --batch 8192" itl12 itl16 itl20 itl30
 V=(vllm base "wave8k=--min-step-tokens 0 --batch 8192" itl20 itl30 "step512=--step-tokens 512")
-PER_OVERRIDE=8 MODELS=qwen3-8b-fp8 RATES="16:10 64:26" bench/results/s338/sweep.sh c "${V[@]}"
-PER_OVERRIDE=8 MODELS=llama-3.1-8b-bf16 RATES="16:7 64:17" bench/results/s338/sweep.sh c "${V[@]}"
-python3 bench/results/s338/pareto.py bench/results/s338/a bench/results/s338/b; python3 bench/results/s338/pareto.py bench/results/s338/c
+PER_OVERRIDE=8 MODELS=qwen3-8b-fp8 RATES="16:10 64:26" bench/results/s339/sweep.sh c "${V[@]}"
+PER_OVERRIDE=8 MODELS=llama-3.1-8b-bf16 RATES="16:7 64:17" bench/results/s339/sweep.sh c "${V[@]}"
+python3 bench/results/s339/pareto.py bench/results/s339/a bench/results/s339/b; python3 bench/results/s339/pareto.py bench/results/s339/c
 ```

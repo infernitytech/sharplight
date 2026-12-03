@@ -8,7 +8,7 @@ internal sealed class ImageSegmenterFactory : ITaskClientFactory
 {
     public string Kind => ModelKinds.ImageSegmentation;
 
-    public Type ClientType => typeof(IImageSegmenter);
+    public Type ClientType => typeof(IPromptableSegmenter);
 
     public bool CanCreate(TaskModel model)
         => model.Description.Components.Any(c => c.Role == ModelComponentRoles.VisionEncoder && c.Graphs.Contains(WellKnown.SegmentEncodeGraph))

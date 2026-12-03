@@ -14,6 +14,7 @@
     <Using Include="Xunit" />
     <ProjectReference Include="../../src/Sharplight/Sharplight.csproj" />
     <ProjectReference Include="../../apps/Sharplight.Studio/Sharplight.Studio.csproj" />
+    <ProjectReference Include="../../src/Sharplight.ModelFeed.Publishing/Sharplight.ModelFeed.Publishing.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- The model feed tests' generated local feed. -->

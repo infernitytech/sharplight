@@ -73,7 +73,7 @@ internal sealed class ImageAnnotator
 
         const float Opacity = 0.45f;
         var color = s_palette[Math.Abs(colorIndex) % s_palette.Length];
-        var pixels = mask.Pixels;
+        var pixels = mask.Pixels.Span;
         for (int i = 0; i < pixels.Length; i++)
         {
             if (pixels[i])

@@ -6,6 +6,12 @@ namespace Sharplight.ModelFeed.Client;
 public sealed class FeedClientOptions
 {
     /// <summary>
+    /// The feed: an <c>http(s)://</c> URL, a <c>file://</c> URL or a folder. Used by <c>AddModelFeedClient</c>; a client constructed with an
+    /// <see cref="IFeedTransport"/> reads from that transport instead.
+    /// </summary>
+    public string? Location { get; set; }
+
+    /// <summary>
     /// The channel to read (<see cref="FeedChannels.Stable"/>, <see cref="FeedChannels.Unstable"/>), or <see langword="null"/> for a feed
     /// without channels. Rollback state is kept per feed and channel.
     /// </summary>

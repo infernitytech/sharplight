@@ -36,8 +36,10 @@ internal sealed record EnhancementPlan
     /// <param name="request">The request.</param>
     /// <param name="options">Its options.</param>
     /// <param name="defaults">The model's defaults.</param>
+    /// <param name="capabilities">The sizes and frame counts the model takes.</param>
     /// <exception cref="ArgumentException">The frames are missing or differ in size, or an option is out of range.</exception>
-    public static EnhancementPlan Create(VideoEnhancementRequest request, VideoEnhancementOptions options, VideoEnhancementDefaults defaults)
+    public static EnhancementPlan Create(VideoEnhancementRequest request, VideoEnhancementOptions options, VideoEnhancementDefaults defaults,
+        VideoEnhancementCapabilities capabilities)
     {
         ArgumentNullException.ThrowIfNull(request.Frames);
         if (request.Frames.Count == 0)
@@ -52,8 +54,8 @@ internal sealed record EnhancementPlan
         }
 
         var (width, height) = OutputSize(first.Width, first.Height, options, defaults.Scale);
-        int multiple = defaults.SizeMultiple;
-        int frameMultiple = defaults.FrameMultiple;
+        int multiple = capabilities.SizeMultiple;
+        int frameMultiple = capabilities.FrameMultiple;
         int total = request.Frames.Count;
         int perBatch = options.FramesPerBatch ?? defaults.FramesPerBatch;
         ArgumentOutOfRangeException.ThrowIfNegative(perBatch, nameof(options));

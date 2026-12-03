@@ -63,9 +63,6 @@ internal sealed record DiffusionRun
     /// <summary>Whether the image is decoded (and an input image encoded) by the tiny autoencoder.</summary>
     public bool TinyAutoencoder { get; init; }
 
-    /// <summary>The scale of the ControlNet's residuals.</summary>
-    public float ControlScale { get; init; } = 1f;
-
     /// <summary>
     /// The control conditions of the run with their scales and modes resolved (empty without control): one for UNet ControlNets; for FLUX
     /// ControlNets one per pass of the graph (several ControlNets: one per ControlNet, idle ones at scale 0 with no image).

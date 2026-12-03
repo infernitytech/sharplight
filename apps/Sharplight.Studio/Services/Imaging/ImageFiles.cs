@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using Avalonia.Media.Imaging;
+using Sharplight.ImageCodecs;
 using Sharplight.Imaging;
 using Sharplight.Studio.Services.Platform;
 using Sharplight.Vision;
@@ -9,6 +10,8 @@ namespace Sharplight.Studio.Services.Imaging;
 /// <summary>Reads and writes the image files of the vision and image pages: PNG through the engine's codec, other formats through Avalonia's decoders.</summary>
 internal static class ImageFiles
 {
+    private static readonly byte[] s_pngSignature = [0x89, (byte)'P', (byte)'N', (byte)'G'];
+
     /// <summary>The file extensions the pages accept.</summary>
     public static IReadOnlyList<string> Extensions { get; } = [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"];
 
@@ -54,14 +57,18 @@ internal static class ImageFiles
     /// <exception cref="InvalidDataException">The data is not an image this machine can decode.</exception>
     public static ImageInput Decode(byte[] bytes, out byte[]? alpha)
     {
+        if (!bytes.AsSpan().StartsWith(s_pngSignature))
+        {
+            // Not a PNG (a JPEG, a WebP, ...): the platform decoders read it and re-encode it as PNG, which keeps an alpha channel (WebP with alpha).
+            return DecodeWithPlatform(bytes, null, out alpha);
+        }
+
         try
         {
-            return PngCodec.Decode(bytes, out alpha);
+            return ImageCodec.Decode(bytes, out alpha);
         }
         catch (Exception error) when (error is InvalidDataException or NotSupportedException)
         {
-            // Not a PNG the engine's decoder reads (a JPEG, a WebP, or a PNG with 16 bits or interlacing): the platform decoders may.
-            // They re-encode as PNG, which keeps an alpha channel (WebP with alpha, 16-bit RGBA PNG).
             return DecodeWithPlatform(bytes, error, out alpha);
         }
     }
@@ -77,7 +84,7 @@ internal static class ImageFiles
         => alpha is null ? ToPng(image) : PngCodec.EncodeRgba(image, alpha, System.IO.Compression.CompressionLevel.Fastest);
 
     [SuppressMessage("Design", "CA1031", Justification = "Platform decoders throw several exception types for damaged files.")]
-    private static ImageInput DecodeWithPlatform(byte[] bytes, Exception first, out byte[]? alpha)
+    private static ImageInput DecodeWithPlatform(byte[] bytes, Exception? first, out byte[]? alpha)
     {
         try
         {
@@ -85,7 +92,7 @@ internal static class ImageFiles
             using var bitmap = new Bitmap(input);
             using var output = new MemoryStream();
             bitmap.Save(output);
-            return PngCodec.Decode(output.ToArray(), out alpha);
+            return ImageCodec.Decode(output.ToArray(), out alpha);
         }
         catch (Exception)
         {

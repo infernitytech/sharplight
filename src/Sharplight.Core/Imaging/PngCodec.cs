@@ -5,11 +5,10 @@ using Sharplight.Vision;
 namespace Sharplight.Imaging;
 
 /// <summary>
-/// PNG encoding and decoding for 8-bit RGB images (<see cref="ImageInput"/>) with the BCL's zlib, so generated images can be saved and
-/// image inputs read without an imaging dependency. Encoding writes truecolor RGB. Decoding reads non-interlaced PNGs with 8 bits
-/// per sample (gray, gray + alpha, RGB, RGBA, 8-bit palette); <see cref="Decode(ReadOnlySpan{byte})"/> drops the alpha channel,
-/// <see cref="Decode(ReadOnlySpan{byte}, out byte[])"/> returns it as a separate plane (alpha channels and <c>tRNS</c> transparency). Other files
-/// (16-bit, Adam7 interlacing, low bit depths) are rejected, and other image formats are the host's job.
+/// PNG encoding for 8-bit RGB images (<see cref="ImageInput"/>) with the BCL's zlib, so generated images can be saved without an imaging
+/// dependency; encoding writes truecolor RGB (or RGBA with <see cref="EncodeRgba"/>). Decoding image files is <c>Sharplight.ImageCodecs.ImageCodec</c>'s
+/// job (every format, PNG included); the engine's own decoder here (non-interlaced 8-bit PNGs, alpha as a separate plane) is internal and serves the
+/// chat layer's default image decoder, which cannot depend on that package.
 /// </summary>
 public static class PngCodec
 {
@@ -116,7 +115,7 @@ public static class PngCodec
     /// <summary>Decodes PNG bytes (the alpha channel, if any, is dropped).</summary>
     /// <param name="png">The file contents.</param>
     /// <exception cref="InvalidDataException">The data is not a PNG this decoder supports, or it is damaged (bad CRC, truncated).</exception>
-    public static ImageInput Decode(ReadOnlySpan<byte> png) => Decode(png, out _);
+    internal static ImageInput Decode(ReadOnlySpan<byte> png) => Decode(png, out _);
 
     /// <summary>Decodes PNG bytes and returns the file's transparency as a separate plane.</summary>
     /// <param name="png">The file contents.</param>
@@ -125,7 +124,7 @@ public static class PngCodec
     /// (palette entries, a gray or RGB colour key); null when the file has no transparency or every pixel is opaque.
     /// </param>
     /// <exception cref="InvalidDataException">The data is not a PNG this decoder supports, or it is damaged (bad CRC, truncated).</exception>
-    public static ImageInput Decode(ReadOnlySpan<byte> png, out byte[]? alpha)
+    internal static ImageInput Decode(ReadOnlySpan<byte> png, out byte[]? alpha)
     {
         if (png.Length < Signature.Length || !png[..Signature.Length].SequenceEqual(Signature))
         {
@@ -196,7 +195,7 @@ public static class PngCodec
     /// <summary>Reads a PNG file.</summary>
     /// <param name="path">The file.</param>
     /// <exception cref="InvalidDataException">The file is not a PNG this decoder supports, or it is damaged.</exception>
-    public static ImageInput Read(string path) => Decode(File.ReadAllBytes(path));
+    internal static ImageInput Read(string path) => Decode(File.ReadAllBytes(path));
 
     internal static byte[] CompressRows(ImageInput image, CompressionLevel level)
     {

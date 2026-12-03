@@ -172,8 +172,7 @@ internal sealed class MultiVectorInputs
     {
         try
         {
-            var image = ImageCodec.Decode(encoded, ImagePixelFormat.Rgb, maxPixels);
-            return new ImageInput(image.Width, image.Height, image.Pixels);
+            return ImageCodec.Decode(encoded, maxPixels);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {

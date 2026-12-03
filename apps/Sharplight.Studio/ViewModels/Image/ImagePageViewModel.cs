@@ -412,10 +412,10 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
     /// <summary>A third reference image of an editing model that takes several.</summary>
     public ImageInputViewModel EditImage3 { get; }
 
-    /// <summary>The control image of a model loaded with a ControlNet (<see cref="ImageGenerationRequest.ControlImage"/>).</summary>
+    /// <summary>The control image of a model loaded with a ControlNet (<see cref="ImageGenerationRequest.Controls"/>).</summary>
     public ImageInputViewModel ControlImage { get; }
 
-    /// <summary>The chosen model has a ControlNet (<see cref="ImageGenerationDefaults.ControlNet"/>): the control image and its parameters are shown.</summary>
+    /// <summary>The chosen model has a ControlNet (<see cref="ImageGenerationCapabilities.SupportsControl"/>): the control image and its parameters are shown.</summary>
     [ObservableProperty]
     public partial bool SupportsControlNet { get; set; }
 
@@ -458,7 +458,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
     public partial bool SupportsSeveralEditImages { get; set; }
 
     /// <summary>
-    /// The chosen model is an InstructPix2Pix-style editor (<see cref="ImageGenerationDefaults.ImageGuidanceScale"/>): the picture goes in as
+    /// The chosen model is an InstructPix2Pix-style editor (<see cref="ImageGenerationCapabilities.SupportsImageGuidance"/>): the picture goes in as
     /// the request's image (not as a reference image) and the image guidance parameter is shown.
     /// </summary>
     [ObservableProperty]
@@ -604,17 +604,19 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
     private async Task ApplyModelDefaultsAsync(ILoadedModel model)
     {
         ImageGenerationDefaults defaults;
+        ImageGenerationCapabilities capabilities;
         try
         {
             using var lease = await model.AcquireClientAsync<IImageGenerator>(CancellationToken.None).ConfigureAwait(false);
             defaults = lease.Client.Defaults;
+            capabilities = lease.Client.Capabilities;
         }
         catch (Exception error) when (error is InvalidOperationException or NotSupportedException or ObjectDisposedException)
         {
             return;
         }
 
-        bool distilled = defaults.GuidanceScale <= 1f || !defaults.ClassifierFreeGuidance;
+        bool distilled = defaults.GuidanceScale <= 1f || !capabilities.SupportsClassifierFreeGuidance;
         Services.Dispatcher.Post(() =>
         {
             if (SelectedModel?.Id != model.Id)
@@ -622,10 +624,10 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
                 return;
             }
 
-            SupportsEditing = defaults.ReferenceImages > 0 || defaults.ImageGuidanceScale > 0;
-            SupportsSeveralEditImages = defaults.ReferenceImages > 1;
-            SupportsImageGuidance = defaults.ImageGuidanceScale > 0;
-            SupportsControlNet = defaults.ControlNet;
+            SupportsEditing = capabilities.MaxReferenceImages > 0 || capabilities.SupportsImageGuidance;
+            SupportsSeveralEditImages = capabilities.MaxReferenceImages > 1;
+            SupportsImageGuidance = capabilities.SupportsImageGuidance;
+            SupportsControlNet = capabilities.SupportsControl;
             Panel.SetVisible("imageGuidance", SupportsImageGuidance);
             if (SupportsImageGuidance)
             {
@@ -738,15 +740,21 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
         var options = Panel.Options;
         var values = Panel.Snapshot();
         bool editing = IsEditing;
-        var control = UsesControlImage ? ControlImage.Image : null;
+        var control = UsesControlImage && ControlImage.Image is { } controlImage
+            ? new ControlCondition(controlImage)
+            {
+                Scale = (float)Panel.GetNumber("controlScale"),
+                Start = (float)Panel.GetNumber("controlStart"),
+                End = (float)Panel.GetNumber("controlEnd"),
+            }
+            : null;
         if (control is null)
         {
-            options = options with { ControlScale = null, ControlStart = null, ControlEnd = null };
             values.Remove("controlScale");
             values.Remove("controlStart");
             values.Remove("controlEnd");
         }
-        else if (options.ControlStart >= options.ControlEnd)
+        else if (control.Start >= control.End)
         {
             Notice = "The ControlNet's start must come before its end.";
             return;
@@ -790,6 +798,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
             using var lease = await model.AcquireClientAsync<IImageGenerator>(context.CancellationToken).ConfigureAwait(false);
             // The refiner finishes the denoising on the chosen model's latents (the SDXL refiner after the SDXL base).
             using var refinerLease = plan.Refiner is null ? null : await plan.Refiner.AcquireClientAsync<IImageGenerator>(context.CancellationToken).ConfigureAwait(false);
+            var generator = refinerLease is null ? lease.Client : lease.Client.WithRefiner(refinerLease.Client);
             var request = new ImageGenerationRequest
             {
                 Prompt = plan.Prompt,
@@ -799,17 +808,16 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
                 Strength = plan.Strength,
                 Mask = plan.Mask,
                 ReferenceImages = plan.Edit is null || plan.InstructEdit ? null : [plan.Edit, .. plan.MoreEdits?.OfType<ImageInput>() ?? []],
-                ControlImage = plan.Control,
+                Controls = plan.Control is null ? null : [plan.Control],
             };
             var options = plan.Options with
             {
                 Seed = plan.Seed,
                 PreviewInterval = plan.Preview ? Math.Max(1, (plan.Options.Steps ?? 20) / 10) : 0,
-                Refiner = refinerLease?.Client,
                 RefinerStart = refinerLease is null ? null : plan.Options.RefinerStart,
             };
             context.Report(0, "Starting");
-            await foreach (var update in lease.Client.GenerateStreamingAsync(request, options, context.CancellationToken).ConfigureAwait(false))
+            await foreach (var update in generator.GenerateStreamingAsync(request, options, context.CancellationToken).ConfigureAwait(false))
             {
                 string step = $"Step {update.Step} of {update.TotalSteps}";
                 context.Report(update.TotalSteps > 0 ? (double)update.Step / update.TotalSteps : null, step);
@@ -867,7 +875,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
             Seed = finished.Seed,
             Steps = plan.Options.Steps ?? 0,
             Guidance = plan.Options.GuidanceScale ?? 0,
-            Sampler = plan.Options.Scheduler ?? "",
+            Sampler = plan.Options.Sampler ?? "",
             Width = first.Width,
             Height = first.Height,
             Strength = plan.Image is null ? null : plan.Strength,
@@ -879,7 +887,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
         var files = new Dictionary<string, byte[]>();
         var stored = new List<GalleryEntry>();
         var loras = LoraRoles.Adapters(model.Auxiliary);
-        byte[]? controlPng = plan.Control is null ? null : ImageFiles.ToPng(plan.Control);
+        byte[]? controlPng = plan.Control is null ? null : ImageFiles.ToPng(plan.Control.Image);
         for (int i = 0; i < finished.Images.Count; i++)
         {
             var image = finished.Images[i];
@@ -910,11 +918,11 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
             metadata["loras"] = string.Join(", ", loras.Select(lora => $"{lora.Name} @ {lora.Scale.ToString("0.##", CultureInfo.InvariantCulture)}"));
         }
 
-        if (plan.Control is not null)
+        if (plan.Control is { } usedControl)
         {
-            string scale = (plan.Options.ControlScale ?? 1f).ToString("0.##", CultureInfo.InvariantCulture);
-            string range = (plan.Options.ControlStart ?? 0f) > 0f || (plan.Options.ControlEnd ?? 1f) < 1f
-                ? $" from {(plan.Options.ControlStart ?? 0f).ToString("0.##", CultureInfo.InvariantCulture)} to {(plan.Options.ControlEnd ?? 1f).ToString("0.##", CultureInfo.InvariantCulture)}"
+            string scale = (usedControl.Scale ?? 1f).ToString("0.##", CultureInfo.InvariantCulture);
+            string range = (usedControl.Start ?? 0f) > 0f || (usedControl.End ?? 1f) < 1f
+                ? $" from {(usedControl.Start ?? 0f).ToString("0.##", CultureInfo.InvariantCulture)} to {(usedControl.End ?? 1f).ToString("0.##", CultureInfo.InvariantCulture)}"
                 : "";
             metadata["controlnet"] = $"{plan.ControlNetName} @ {scale}{range}";
         }
@@ -1001,7 +1009,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
 
         if (plan.Control is not null)
         {
-            input["control image"] = $"{plan.Control.Width} × {plan.Control.Height}";
+            input["control image"] = $"{plan.Control.Image.Width} × {plan.Control.Image.Height}";
         }
 
         return new RunRecord
@@ -1039,13 +1047,13 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
             text.Append(", Denoising strength: ").Append(strength.ToString("0.0#", CultureInfo.InvariantCulture));
         }
 
-        if (plan?.Control is not null)
+        if (plan?.Control is { } unit)
         {
             // As A1111's ControlNet extension writes its units (only the fields Sharplight has).
             text.Append(", ControlNet 0: \"Model: ").Append(plan.ControlNetName)
-                .Append(", Weight: ").Append((plan.Options.ControlScale ?? 1f).ToString("0.##", CultureInfo.InvariantCulture))
-                .Append(", Guidance Start: ").Append((plan.Options.ControlStart ?? 0f).ToString("0.##", CultureInfo.InvariantCulture))
-                .Append(", Guidance End: ").Append((plan.Options.ControlEnd ?? 1f).ToString("0.##", CultureInfo.InvariantCulture))
+                .Append(", Weight: ").Append((unit.Scale ?? 1f).ToString("0.##", CultureInfo.InvariantCulture))
+                .Append(", Guidance Start: ").Append((unit.Start ?? 0f).ToString("0.##", CultureInfo.InvariantCulture))
+                .Append(", Guidance End: ").Append((unit.End ?? 1f).ToString("0.##", CultureInfo.InvariantCulture))
                 .Append('"');
         }
 
@@ -1176,12 +1184,9 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
                 Steps = panel.GetInt("steps"),
                 GuidanceScale = (float)panel.GetNumber("guidance"),
                 ImageGuidanceScale = (float)panel.GetNumber("imageGuidance"),
-                Scheduler = panel.GetChoice("sampler") is { Length: > 0 } sampler ? sampler : null,
+                Sampler = panel.GetChoice("sampler") is { Length: > 0 } sampler ? sampler : null,
                 Count = panel.GetInt("count"),
                 RefinerStart = (float)panel.GetNumber("refinerStart"),
-                ControlScale = (float)panel.GetNumber("controlScale"),
-                ControlStart = (float)panel.GetNumber("controlStart"),
-                ControlEnd = (float)panel.GetNumber("controlEnd"),
             };
         }, presets);
     }
@@ -1189,7 +1194,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
     /// <summary>Everything one run needs, read from the page when it starts.</summary>
     private sealed record GenerationPlan(string Prompt, string NegativePrompt, ImageGenerationOptions Options, long? Seed, ImageInput? Image, ImageInput? Mask, float Strength,
         Dictionary<string, string> Values, bool Preview, ImageInput? Edit = null, IReadOnlyList<ImageInput?>? MoreEdits = null, bool InstructEdit = false,
-        ILoadedModel? Refiner = null, ImageInput? Control = null, string? ControlNetPath = null, string ControlImageName = "")
+        ILoadedModel? Refiner = null, ControlCondition? Control = null, string? ControlNetPath = null, string ControlImageName = "")
     {
         /// <summary>The ControlNet's name as shown, or empty when no control image steers the run.</summary>
         public string ControlNetName => ControlNetPath is null ? "" : ControlNetPickerViewModel.NameOf(ControlNetPath);

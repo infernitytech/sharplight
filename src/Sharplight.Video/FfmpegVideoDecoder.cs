@@ -10,7 +10,7 @@ namespace Sharplight.Video;
 /// MPEG-1/2/4, FFV1, GIF, APNG and more in MP4 / MOV, Matroska / WebM, AVI, MPEG-TS, Ogg and image sequences, with AAC, MP3, Opus, Vorbis,
 /// FLAC, AC-3 and PCM audio. Decoding runs on the thread pool.
 /// </summary>
-public sealed class FfmpegVideoDecoder : IVideoDecoder
+internal sealed class FfmpegVideoDecoder : IVideoDecoder
 {
     private const int FrameQueueLength = 4;
 

@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+
 namespace Sharplight.Hub;
 
 /// <summary>How <see cref="ModelPuller"/> pulls a model.</summary>
@@ -15,8 +17,8 @@ public sealed class PullOptions
     /// <summary>What to precompile the package for, or <see langword="null"/> to compile at the first load instead.</summary>
     public PullPrecompile? Precompile { get; set; }
 
-    /// <summary>Receives stage messages (resolving, downloading, converting, precompiling), or <see langword="null"/>.</summary>
-    public Action<string>? Log { get; set; }
+    /// <summary>Receives stage messages (resolving, downloading, converting, precompiling) at <c>Information</c> level, or <see langword="null"/>.</summary>
+    public ILogger? Logger { get; set; }
 
     /// <summary>Receives download progress over all files of the pull, or <see langword="null"/>.</summary>
     public IProgress<DownloadProgress>? Progress { get; set; }

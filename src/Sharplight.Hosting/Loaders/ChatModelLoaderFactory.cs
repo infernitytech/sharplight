@@ -71,6 +71,7 @@ internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
             Experts = settings.Experts.Clone(),
             MatrixPrecision = settings.MatrixPrecision,
             Adapter = { PackageGraphs = settings.PackageGraphs },
+            AudioFeatureExtraction = settings.AudioFeatureExtraction,
             ContextLength = settings.ContextLength,
             MaxBatchTokens = settings.BatchTokens,
             Slots = Math.Max(1, settings.Slots),

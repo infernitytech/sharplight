@@ -1,5 +1,5 @@
 using System.Text;
-using Sharplight.Imaging;
+using Sharplight.ImageCodecs;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Compatibility;
@@ -104,7 +104,7 @@ public sealed class GgufRealModelTests
         await item.Completion.WaitAsync(TimeSpan.FromMinutes(10), ct);
 
         Assert.True(item.Status == RunStatus.Completed, item.Detail);
-        var decoded = PngCodec.Decode(Assert.Single(page.Images).Png);
+        var decoded = ImageCodec.Decode(Assert.Single(page.Images).Png);
         Assert.Equal((size, size), (decoded.Width, decoded.Height));
         Assert.True(Contrast(decoded.Rgb.Span) > 0.05, "the image is flat");
         await runtime.UnloadAsync("sd");

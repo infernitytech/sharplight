@@ -136,11 +136,11 @@ public class TextRecognizerTests
         {
             using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(Name), Devices = [slot] });
             using var recognizer = new TaskClientProvider([.. Env.TaskFactories()]).Create<ITextRecognizer>(model);
-            Assert.Contains("<OD>", recognizer.Tasks);
+            Assert.Contains("<OD>", recognizer.Modes);
             foreach (var entry in reference.GetProperty("tasks").EnumerateArray())
             {
                 string task = entry.GetProperty("task").GetString()!;
-                var result = await recognizer.RecognizeAsync(image, new TextRecognitionOptions { Task = task }, TestContext.Current.CancellationToken);
+                var result = await recognizer.RecognizeAsync(image, new TextRecognitionOptions { Mode = task }, TestContext.Current.CancellationToken);
                 if (task == "<OD>")
                 {
                     var expected = LocationTextParser.Parse(entry.GetProperty("text_raw").GetString()!, 1000, image.Width, image.Height, quads: false);

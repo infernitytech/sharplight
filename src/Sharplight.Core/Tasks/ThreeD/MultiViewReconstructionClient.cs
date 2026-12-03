@@ -50,7 +50,7 @@ internal sealed class MultiViewReconstructionClient : ISceneReconstructor
             _maxTrackQueries = encoder.Config[ReconstructionGraphs.MaxTrackQueriesKey].GetInt32();
         }
 
-        Capabilities = new(AcceptsImage: true, AcceptsPrompt: false, MeshOutputKind.PointCloud, HasColors: true, Denoises: false, MaxImages: _maxViews)
+        Capabilities = new(SupportsImage: true, SupportsPrompt: false, MeshOutputKind.PointCloud, SupportsColors: true, SupportsDenoising: false, MaxImages: _maxViews)
         {
             MaxTrackQueries = _maxTrackQueries,
         };
@@ -59,28 +59,30 @@ internal sealed class MultiViewReconstructionClient : ISceneReconstructor
 
     public TaskClientMetadata Metadata { get; }
 
-    public MeshGeneratorCapabilities Capabilities { get; }
+    public MeshGenerationCapabilities Capabilities { get; }
+
+    public MeshGenerationDefaults Defaults { get; } = new();
 
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public async Task<Mesh3D> GenerateAsync(MeshGenerationRequest request, MeshGenerationOptions? options = null, IProgress<double>? progress = null,
+    public async Task<MeshGenerationResult> GenerateAsync(MeshGenerationRequest request, MeshGenerationOptions? options = null, IProgress<double>? progress = null,
         CancellationToken cancellationToken = default)
-        => (await ReconstructAsync(request, options, progress, cancellationToken).ConfigureAwait(false)).PointCloud;
+        => new((await ReconstructAsync(request, options?.Reconstruction, progress, cancellationToken).ConfigureAwait(false)).PointCloud);
 
-    public Task<SceneReconstruction> ReconstructAsync(MeshGenerationRequest request, MeshGenerationOptions? options = null, IProgress<double>? progress = null,
+    public Task<SceneReconstructionResult> ReconstructAsync(MeshGenerationRequest request, SceneReconstructionOptions? options = null, IProgress<double>? progress = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var views = request.Views;
-        if (views.Count == 0)
+        var views = request.Views.Select(v => v.Image).ToArray();
+        if (views.Length == 0)
         {
             throw new ArgumentException("VGGT reconstructs a scene from images; the request has none.", nameof(request));
         }
 
-        if (views.Count > _maxViews)
+        if (views.Length > _maxViews)
         {
-            throw new ArgumentException($"VGGT takes at most {_maxViews} views per request, got {views.Count}.", nameof(request));
+            throw new ArgumentException($"VGGT takes at most {_maxViews} views per request, got {views.Length}.", nameof(request));
         }
 
         foreach (var view in views)
@@ -161,12 +163,12 @@ internal sealed class MultiViewReconstructionClient : ISceneReconstructor
     }
 
     /// <summary>Runs the network on prepared views and decodes the result.</summary>
-    internal SceneReconstruction Reconstruct(byte[][] views, int width, int height, ReconstructionPointSource source, float percentile,
+    internal SceneReconstructionResult Reconstruct(byte[][] views, int width, int height, ReconstructionPointSource source, float percentile,
         CancellationToken cancellationToken = default)
         => Reconstruct(views, width, height, source, percentile, null, null, cancellationToken);
 
     /// <summary>Runs the network on prepared views and decodes the result, tracking <paramref name="queries"/> (pixels of the first prepared view) when given.</summary>
-    internal SceneReconstruction Reconstruct(byte[][] views, int width, int height, ReconstructionPointSource source, float percentile,
+    internal SceneReconstructionResult Reconstruct(byte[][] views, int width, int height, ReconstructionPointSource source, float percentile,
         IReadOnlyList<Vector2>? queries, ViewFrame[]? frames, CancellationToken cancellationToken = default)
     {
         bool tracking = queries is { Count: > 0 };
@@ -208,7 +210,7 @@ internal sealed class MultiViewReconstructionClient : ISceneReconstructor
             tracks = Track(trackFeatures!, views.Length, height / 2, width / 2, queries!, frames, cancellationToken);
         }
 
-        return new SceneReconstruction(result, PointCloud(result, source, percentile)) { Tracks = tracks };
+        return new SceneReconstructionResult(result, PointCloud(result, source, percentile)) { Tracks = tracks };
     }
 
     // The tracker over the track feature maps; positions in prepared pixels, mapped back into each view's input image through its frame.
@@ -284,14 +286,14 @@ internal sealed class MultiViewReconstructionClient : ISceneReconstructor
         ];
         float fy = height / 2f / MathF.Tan(e[7] / 2f);
         float fx = width / 2f / MathF.Tan(e[8] / 2f);
-        return new CameraParameters(extrinsic, fx, fy, width / 2f, height / 2f, e);
+        return new CameraParameters(extrinsic, fx, fy, width / 2f, height / 2f, e.ToArray());
     }
 
     // The coloured cloud of every view's pixels whose confidence reaches the percentile over all views (and exceeds 1e-5, as VGGT's demo filters), turned from
     // OpenCV axes to +Y up.
     private static Mesh3D PointCloud(ReconstructedView[] views, ReconstructionPointSource source, float percentile)
     {
-        float Confidence(ReconstructedView view, int i) => source == ReconstructionPointSource.PointMap ? view.PointConfidence[i] : view.DepthConfidence[i];
+        float Confidence(ReconstructedView view, int i) => source == ReconstructionPointSource.PointMap ? view.PointConfidence.Span[i] : view.DepthConfidence.Span[i];
         int pixels = views[0].Width * views[0].Height;
         float threshold = float.NegativeInfinity;
         if (percentile > 0)
@@ -321,8 +323,8 @@ internal sealed class MultiViewReconstructionClient : ISceneReconstructor
                 }
 
                 System.Numerics.Vector3 p = source == ReconstructionPointSource.PointMap
-                    ? new(view.WorldPoints[3 * i], view.WorldPoints[(3 * i) + 1], view.WorldPoints[(3 * i) + 2])
-                    : view.Camera.Unproject(i % view.Width, i / view.Width, view.Depth[i]);
+                    ? new(view.WorldPoints.Span[3 * i], view.WorldPoints.Span[(3 * i) + 1], view.WorldPoints.Span[(3 * i) + 2])
+                    : view.Camera.Unproject(i % view.Width, i / view.Width, view.Depth.Span[i]);
                 if (!float.IsFinite(p.X) || !float.IsFinite(p.Y) || !float.IsFinite(p.Z))
                 {
                     continue;
@@ -331,9 +333,9 @@ internal sealed class MultiViewReconstructionClient : ISceneReconstructor
                 positions.Add(p.X);
                 positions.Add(-p.Y);
                 positions.Add(-p.Z);
-                colors.Add(view.Rgb[3 * i]);
-                colors.Add(view.Rgb[(3 * i) + 1]);
-                colors.Add(view.Rgb[(3 * i) + 2]);
+                colors.Add(view.Rgb.Span[3 * i]);
+                colors.Add(view.Rgb.Span[(3 * i) + 1]);
+                colors.Add(view.Rgb.Span[(3 * i) + 2]);
             }
         }
 

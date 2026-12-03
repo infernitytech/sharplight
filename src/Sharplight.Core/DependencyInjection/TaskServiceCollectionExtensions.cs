@@ -243,12 +243,12 @@ public static class TaskServiceCollectionExtensions
         public IServiceCollection AddDepthEstimator(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
             => services.AddTaskClient<IDepthEstimator>(configure, serviceKey);
 
-        /// <summary>Adds an <see cref="IImageSegmenter"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
+        /// <summary>Adds an <see cref="IPromptableSegmenter"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddImageSegmenter(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
-            => services.AddTaskClient<IImageSegmenter>(configure, serviceKey);
+        public IServiceCollection AddPromptableSegmenter(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
+            => services.AddTaskClient<IPromptableSegmenter>(configure, serviceKey);
 
         /// <summary>Adds an <see cref="ITextRecognizer"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
