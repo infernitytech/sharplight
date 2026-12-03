@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Sharplight.AspNetCore;
+using Sharplight.Embeddings;
 using Sharplight.Hosting.Loaders;
 using Sharplight.Imaging;
 using Sharplight.Llm.Serving.Hosting;
@@ -96,10 +97,10 @@ public sealed class RetrievalKindsApiTests : IAsyncLifetime
     {
         var (s, _) = await Post("/v1/embeddings", """{"model":"fake-splade","input":"a","input_type":"search_query"}""");
         Assert.Equal(HttpStatusCode.OK, s);
-        Assert.True(_sparse.Calls[^1].Query);
+        Assert.Equal(EmbeddingInputType.Query, _sparse.Calls[^1].InputType);
         (s, _) = await Post("/v1/embeddings", """{"model":"fake-splade","input":"a"}""");
         Assert.Equal(HttpStatusCode.OK, s);
-        Assert.False(_sparse.Calls[^1].Query);
+        Assert.Null(_sparse.Calls[^1].InputType);
         (s, _) = await Post("/v1/embeddings", """{"model":"fake-splade","input":"a","input_type":"classification"}""");
         Assert.Equal(HttpStatusCode.BadRequest, s);
     }

@@ -1,4 +1,5 @@
-using Sharplight.Llm.Embeddings;
+using Sharplight.Models;
+using Sharplight.Tasks;
 
 namespace Sharplight.Embeddings.Tests;
 
@@ -36,5 +37,45 @@ public class RetrievalMathTests
         Assert.Equal(2f * 2 + 3f * 3, v.Dot(top));
         Assert.Equal([(4, 3f), (1, 2f)], v.Top(2));
         Assert.Throws<ArgumentException>(() => new SparseVector([2, 1], [1, 1]));
+    }
+
+    [Fact]
+    public void Sparse_vectors_copy_the_callers_arrays()
+    {
+        int[] indices = [1, 4];
+        float[] values = [2, 3];
+        var v = new SparseVector(indices, values);
+        indices[1] = 9;
+        values[1] = 7;
+        Assert.Equal([1, 4], v.Indices.ToArray());
+        Assert.Equal(3f, v[4]);
+        Assert.Equal(0f, v[9]);
+    }
+
+    [Fact]
+    public void Encoder_kinds_load_with_the_encoder_defaults()
+    {
+        foreach (string kind in new[] { ModelKinds.TextEmbedding, ModelKinds.TextReranking, ModelKinds.SparseEmbedding, ModelKinds.MultiVectorEmbedding,
+            ModelKinds.TextClassification, ModelKinds.ZeroShotClassification, ModelKinds.TokenClassification, ModelKinds.EntityExtraction, ModelKinds.SpanScoring })
+        {
+            var options = TaskLoadOptions.ForKind(kind);
+            Assert.Equal(EncoderLoadDefaults.MaxBatchTokens, options.MaxBatchTokens);
+            Assert.Null(options.HalfPrecisionMatrices);
+        }
+
+        var plain = TaskLoadOptions.ForKind(ModelKinds.ImageGeneration);
+        Assert.Equal(new TaskLoadOptions().MaxBatchTokens, plain.MaxBatchTokens);
+        Assert.Equal(new TaskLoadOptions().HalfPrecisionMatrices, plain.HalfPrecisionMatrices);
+        Assert.Equal(new TaskLoadOptions().MaxBatchTokens, TaskLoadOptions.ForKind(null).MaxBatchTokens);
+    }
+
+    [Fact]
+    public void Text_embedders_pick_the_prompt_of_the_input_type()
+    {
+        var prompts = new Dictionary<string, string> { ["query"] = "q: ", ["passage"] = "p: " };
+        Assert.Equal("query", TextEmbedderClient.PromptName(prompts, EmbeddingInputType.Query));
+        Assert.Equal("passage", TextEmbedderClient.PromptName(prompts, EmbeddingInputType.Document));
+        Assert.Null(TextEmbedderClient.PromptName(prompts, null));
+        Assert.Null(TextEmbedderClient.PromptName(new Dictionary<string, string>(), EmbeddingInputType.Query));
     }
 }

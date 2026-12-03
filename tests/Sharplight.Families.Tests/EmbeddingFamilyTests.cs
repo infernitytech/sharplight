@@ -1,7 +1,7 @@
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Cpu;
-using Sharplight.Llm.Embeddings;
+using Sharplight.Embeddings;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
@@ -101,7 +101,7 @@ public class EmbeddingFamilyTests
         var result = await embedder.EmbedTokensAsync(inputs, cancellationToken: TestContext.Current.CancellationToken);
         for (int i = 0; i < inputs.Count; i++)
         {
-            var got = result.Vectors[i];
+            var got = result.Embeddings[i];
             Assert.Equal(expected[i].Length, got.Length);
             double scale = expected[i].Max(MathF.Abs);
             double maxDiff = expected[i].Zip(got.ToArray(), (a, b) => (double)MathF.Abs(a - b)).Max();

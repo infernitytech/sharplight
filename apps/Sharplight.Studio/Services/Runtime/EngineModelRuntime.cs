@@ -4,7 +4,6 @@ using Sharplight.Hosting;
 using Sharplight.Hosting.Fit;
 using Sharplight.Hosting.Loaders;
 using Sharplight.Llm;
-using Sharplight.Llm.Embeddings;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
@@ -456,8 +455,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
     {
         var disabled = new HashSet<string>(request.DisabledFeatures, StringComparer.OrdinalIgnoreCase);
         IReadOnlyList<DeviceSlot> slots = device.IsSplit ? SplitSlots(disabled) : [new DeviceSlot { Device = Open(device, disabled) }];
-        var options = new TaskLoadOptions();
-        TextEmbeddingLoadDefaults.Apply(options);
+        var options = TaskLoadOptions.ForKind(taskKind);
         options.ModelPath = request.Path;
         options.Devices = [.. slots];
         options.DisabledFeatures = disabled;

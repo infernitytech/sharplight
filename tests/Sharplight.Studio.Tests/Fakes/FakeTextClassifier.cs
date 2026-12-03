@@ -1,4 +1,4 @@
-using Sharplight.Llm.Classification;
+using Sharplight.Classification;
 using Sharplight.Tasks;
 
 namespace Sharplight.Studio.Tests.Fakes;
@@ -21,7 +21,7 @@ internal sealed class FakeTextClassifier : ITextClassifier
     /// <summary>The options of every request.</summary>
     public List<TextClassificationOptions?> Requests { get; } = [];
 
-    public Task<IReadOnlyList<TextClassification>> ClassifyAsync(IReadOnlyList<string> texts, TextClassificationOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<TextClassificationResult>> ClassifyAsync(IReadOnlyList<string> texts, TextClassificationOptions? options = null, CancellationToken cancellationToken = default)
     {
         if (Failure is { } failure)
         {
@@ -30,14 +30,14 @@ internal sealed class FakeTextClassifier : ITextClassifier
 
         Texts.AddRange(texts);
         Requests.Add(options);
-        IReadOnlyList<TextClassification> results = [.. texts.Select(Classify)];
+        IReadOnlyList<TextClassificationResult> results = [.. texts.Select(Classify)];
         return Task.FromResult(results);
     }
 
-    public Task<IReadOnlyList<TextClassification>> ClassifyPairsAsync(IReadOnlyList<string> texts, IReadOnlyList<string> pairs, TextClassificationOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<TextClassificationResult>> ClassifyPairsAsync(IReadOnlyList<string> texts, IReadOnlyList<string> pairs, TextClassificationOptions? options = null, CancellationToken cancellationToken = default)
         => ClassifyAsync(texts, options, cancellationToken);
 
-    private TextClassification Classify(string text)
+    private TextClassificationResult Classify(string text)
     {
         float positive = Math.Min(0.9f, 0.2f + (0.3f * text.Count(character => character == '!')));
         TextLabelScore[] all =
@@ -52,7 +52,7 @@ internal sealed class FakeTextClassifier : ITextClassifier
             topK = options.TopK;
         }
 
-        return new TextClassification([.. all.OrderByDescending(label => label.Score).Take(topK > 0 ? topK : all.Length)], text.Split(' ').Length + 2);
+        return new TextClassificationResult([.. all.OrderByDescending(label => label.Score).Take(topK > 0 ? topK : all.Length)], text.Split(' ').Length + 2);
     }
 
     public object? GetService(Type serviceType, object? serviceKey = null) => null;

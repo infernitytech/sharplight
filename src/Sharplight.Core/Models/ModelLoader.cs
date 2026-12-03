@@ -6,7 +6,7 @@ namespace Sharplight.Models;
 /// The one load path of every model kind: opens the file set through the registered importers (<see cref="Importers"/>), then builds
 /// the definition through the registered architectures (<see cref="Architectures"/>), or takes the prebuilt definition of an
 /// <c>.slm</c> package. The one public way to open and build a model's definition (<see cref="Open"/>, <see cref="OpenHeader"/>,
-/// <see cref="Build"/>); <c>TaskModel.Load</c> (and through it every task client, <c>LlmModel</c> and <c>SpanScorer</c>) and the package
+/// <see cref="Build"/>); <c>TaskModel.Load</c> (and through it every task client and <c>LlmModel</c>) and the package
 /// converter load through a loader. Registered as a singleton by <c>services.AddSharplight()</c> and by every importer or architecture registration;
 /// thread-safe.
 /// </summary>

@@ -61,4 +61,11 @@ public sealed class TaskModelClientCountTests
             File.Delete(path);
         }
     }
+
+    [Fact]
+    public void Decision_models_are_hosted_as_span_scorers()
+    {
+        Assert.Equal(typeof(Sharplight.Scoring.ISpanScorer), TaskKindClients.ClientTypes[ModelKinds.SpanScoring]);
+        Assert.Equal(ModelKind.Task, TaskKindClients.HostedKind(ModelKinds.SpanScoring));
+    }
 }

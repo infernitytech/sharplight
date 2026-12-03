@@ -10,34 +10,34 @@ public static class ModelKinds
     /// <summary>Autoregressive or masked-diffusion text generation (<c>Sharplight.Llm.ITextGenerator</c>, <c>LlmModel</c>).</summary>
     public const string TextGeneration = "text-generation";
 
-    /// <summary>Texts in, embedding vectors out (<c>Sharplight.Llm.Embeddings.ITextEmbedder</c>).</summary>
+    /// <summary>Texts in, embedding vectors out (<c>Sharplight.Embeddings.ITextEmbedder</c>).</summary>
     public const string TextEmbedding = "text-embedding";
 
-    /// <summary>A query and documents in, relevance scores out (<c>Sharplight.Llm.Embeddings.ITextReranker</c>).</summary>
+    /// <summary>A query and documents in, relevance scores out (<c>Sharplight.Embeddings.ITextReranker</c>).</summary>
     public const string TextReranking = "text-reranking";
 
     /// <summary>
-    /// Texts in, one vector per token out, scored by late interaction (MaxSim): ColBERT-style retrieval (<c>Sharplight.Llm.Embeddings.IMultiVectorEmbedder</c>).
+    /// Texts in, one vector per token out, scored by late interaction (MaxSim): ColBERT-style retrieval (<c>Sharplight.Embeddings.IMultiVectorEmbedder</c>).
     /// </summary>
     public const string MultiVectorEmbedding = "multi-vector-embedding";
 
-    /// <summary>Texts in, sparse weights over the vocabulary out: SPLADE-style learned sparse retrieval (<c>Sharplight.Llm.Embeddings.ISparseEmbedder</c>).</summary>
+    /// <summary>Texts in, sparse weights over the vocabulary out: SPLADE-style learned sparse retrieval (<c>Sharplight.Embeddings.ISparseEmbedder</c>).</summary>
     public const string SparseEmbedding = "sparse-embedding";
 
-    /// <summary>Texts or text pairs in, label scores out (<c>Sharplight.Llm.Classification.ITextClassifier</c>: sentiment, NLI, topic classifiers).</summary>
+    /// <summary>Texts or text pairs in, label scores out (<c>Sharplight.Classification.ITextClassifier</c>: sentiment, NLI, topic classifiers).</summary>
     public const string TextClassification = "text-classification";
 
     /// <summary>
-    /// Texts and candidate labels in, label scores out, through natural language inference (<c>Sharplight.Llm.Classification.IZeroShotTextClassifier</c>:
+    /// Texts and candidate labels in, label scores out, through natural language inference (<c>Sharplight.Classification.IZeroShotTextClassifier</c>:
     /// MNLI-trained sequence classifiers).
     /// </summary>
     public const string ZeroShotClassification = "zero-shot-classification";
 
-    /// <summary>Texts in, labelled tokens or entities with character offsets out (<c>Sharplight.Llm.Classification.ITokenClassifier</c>: NER, POS tagging).</summary>
+    /// <summary>Texts in, labelled tokens or entities with character offsets out (<c>Sharplight.Classification.ITokenClassifier</c>: NER, POS tagging).</summary>
     public const string TokenClassification = "token-classification";
 
     /// <summary>
-    /// Texts and entity types (free-form labels) in, entities with character offsets out (<c>Sharplight.Llm.Classification.IEntityExtractor</c>:
+    /// Texts and entity types (free-form labels) in, entities with character offsets out (<c>Sharplight.Classification.IEntityExtractor</c>:
     /// zero-shot NER, GLiNER).
     /// </summary>
     public const string EntityExtraction = "entity-extraction";
@@ -118,4 +118,10 @@ public static class ModelKinds
     /// image-to-3D models such as TripoSR, Hunyuan3D and TRELLIS, reconstruction models such as VGGT).
     /// </summary>
     public const string ThreeDGeneration = "3d-generation";
+
+    /// <summary>
+    /// A prompt with questions and their options in, one score per option out: decision models with a span scoring head
+    /// (<c>Sharplight.Scoring.ISpanScorer</c>: Clef, vLLM Decision 2.0).
+    /// </summary>
+    public const string SpanScoring = "span-scoring";
 }

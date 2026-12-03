@@ -1,4 +1,3 @@
-using Sharplight.Llm.Embeddings;
 
 namespace Sharplight.Embeddings.Tests;
 
@@ -84,7 +83,7 @@ public class ReferenceTests
         int tokenMismatches = 0;
         for (int i = 0; i < texts.Count; i++)
         {
-            if (!m.Tokenize(texts[i]).SequenceEqual(refTokens[i]))
+            if (!((TextEmbedderClient)m).Tokenize(texts[i]).SequenceEqual(refTokens[i]))
             {
                 tokenMismatches++;
             }
@@ -95,28 +94,30 @@ public class ReferenceTests
         double minCos = 1;
         for (int i = 0; i < texts.Count; i++)
         {
-            minCos = Math.Min(minCos, Env.Cosine(result.Vectors[i].Span, refEmb[i]));
+            minCos = Math.Min(minCos, Env.Cosine(result.Embeddings[i].Span, refEmb[i]));
         }
 
         double minPromptCos = 1;
         if (reference.TryGetProperty("prompt_name", out var pn))
         {
-            // GGUF files carry no prompts: pass the prompt text itself.
-            var o = m.Prompts.ContainsKey(pn.GetString()!) ? new TextEmbeddingOptions { Prompt = pn.GetString() } : new TextEmbeddingOptions { Prefix = reference.GetProperty("prompt").GetString() };
+            // GGUF files carry no prompts: the prompt text itself goes in front of the inputs.
+            bool named = m.Prompts.ContainsKey(pn.GetString()!);
+            var o = named ? new TextEmbeddingOptions { Prompt = pn.GetString() } : new TextEmbeddingOptions();
+            var inputs = named ? texts : [.. texts.Select(t => reference.GetProperty("prompt").GetString() + t)];
             var pt = reference.GetProperty("prompt_tokens").EnumerateArray().Select(Env.Ints).ToList();
             for (int i = 0; i < pt.Count; i++)
             {
-                if (!m.Tokenize(texts[i], o).SequenceEqual(pt[i]))
+                if (!((TextEmbedderClient)m).Tokenize(inputs[i], o).SequenceEqual(pt[i]))
                 {
                     tokenMismatches++;
                 }
             }
 
             var pe = reference.GetProperty("prompt_embeddings").EnumerateArray().Select(Env.Floats).ToList();
-            var r2 = await m.EmbedAsync(texts.Take(pe.Count).ToList(), o, TestContext.Current.CancellationToken);
+            var r2 = await m.EmbedAsync(inputs.Take(pe.Count).ToList(), o, TestContext.Current.CancellationToken);
             for (int i = 0; i < pe.Count; i++)
             {
-                minPromptCos = Math.Min(minPromptCos, Env.Cosine(r2.Vectors[i].Span, pe[i]));
+                minPromptCos = Math.Min(minPromptCos, Env.Cosine(r2.Embeddings[i].Span, pe[i]));
             }
         }
         Env.Summary[$"embed {model} {format.Split('/')[^1]} {device}"] = $"tokens-mismatch={tokenMismatches} minCos={minCos:F6} promptMinCos={minPromptCos:F6}";

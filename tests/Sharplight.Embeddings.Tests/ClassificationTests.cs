@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
-using Sharplight.Llm.Classification;
-using Sharplight.Llm.Embeddings;
+using Sharplight.Classification;
 using Sharplight.Models;
 using Sharplight.Tasks;
 using Sharplight.Tokenizers;

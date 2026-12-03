@@ -88,7 +88,7 @@ constructors and object initializers compile unchanged; read through `.Span`, co
 | `UltralyticsAdapter` | internal; `AddUltralyticsImporter()` registers it | source / binary |
 
 **Sharplight.Core: one model type, one load path** (#1080, docs/api-review-0.6.md area 1). `TaskModel` is the only loaded-model type;
-`LlmModel` and `SpanScorer` are views constructed from it. The model path is `TaskLoadOptions.ModelPath` (no separate path parameter).
+`LlmModel` is a view constructed from it (the span scorer became a task client in #1086, below). The model path is `TaskLoadOptions.ModelPath` (no separate path parameter).
 
 | Old (0.5) | New (0.6) | Kind |
 |---|---|---|
@@ -97,9 +97,9 @@ constructors and object initializers compile unchanged; read through `.Span`, co
 | `LlmModel.Load(loader, ModelSourceSet sources, options, token)` | `new LlmModel(TaskModel.Load(loader, sources, options, token))` | source / binary |
 | `LlmModel.LoadHeader(loader, path, options, token)` | `new LlmModel(TaskModel.Load(loader, loader.OpenHeader(path, options.Auxiliary), options, token))` | source / binary |
 | `LlmModel.FromTaskModel(model)` | `new LlmModel(model, leaveOpen: true)` (the view shares `TaskModel.Artifacts` now, also when the options set none) | source / binary |
-| — | `LlmModel.Model`, `SpanScorer.Model`: the `TaskModel` behind the view | addition |
-| `LlmModel.ExportCompilation(tiers)`, `TaskModel.ExportCompilation(tiers)`, `SpanScorer.ExportCompilation(tiers)` | `model.Artifacts.Export(tiers)` (`TaskModel.Artifacts`; `LlmModel.Artifacts` is the same object) | source / binary |
-| `SpanScorer.Load(loader, path, SpanScorerLoadOptions)` | `new SpanScorer(TaskModel.Load(loader, options))` with `options.ModelPath = path` | source / binary |
+| — | `LlmModel.Model`: the `TaskModel` behind the view | addition |
+| `LlmModel.ExportCompilation(tiers)`, `TaskModel.ExportCompilation(tiers)`, `SpanScorer.ExportCompilation(tiers)` (`SpanScorer`: see #1086 below) | `model.Artifacts.Export(tiers)` (`TaskModel.Artifacts`; `LlmModel.Artifacts` is the same object) | source / binary |
+| `SpanScorer.Load(loader, path, SpanScorerLoadOptions)` | an `ISpanScorer` task client (#1086 below) | source / binary |
 | `TaskModel.Compile(graph, bounds, maxTokens, contextLength)` and the overload with a `CancellationToken` | one method: `Compile(graph, symbolBounds = null, maxTokens = null, contextLength = null, cancellationToken = default)` | binary; source where the token was passed positionally after fewer arguments |
 | `TaskModel.CompileComponent` (4 overloads) | one method: `CompileComponent(role, graph = null, symbolBounds = null, dimensions = null, cancellationToken = default)`; pass a token by name (`cancellationToken: token`) when `dimensions` is not given | binary; source for `CompileComponent(role, graph, bounds, token)` |
 | `ModelLoader.Build(path, auxiliary, options)` | `loader.Build(loader.Open(path, auxiliary), options)` | source / binary |
@@ -132,8 +132,42 @@ for a file of a well-known format (`.slm`, GGUF, ONNX, safetensors / Hugging Fac
 "No registered importer can open" error now names the missing registration (`services.AddPackageImporter()`, ..., #1054); without any
 architecture adapters the error names `services.AddSharplightArchitectures()`.
 
+**Embeddings, reranking, classification, span scoring** (#1086, the 0.6 API review area 7). The task kinds that are not text generation
+leave `Sharplight.Llm`: `Sharplight.Llm.Embeddings` → `Sharplight.Embeddings` (text embedding, reranking, multi-vector and sparse
+embedding), `Sharplight.Llm.Classification` → `Sharplight.Classification`, `Sharplight.Llm.Scoring` → `Sharplight.Scoring` (type names
+unchanged unless listed). Results are `{Kind}Result`; a result's item list is named after its items (`Embeddings`, `Predictions`,
+`Entities`, `Scores`); a result for one input has `TokenCount`, a batch result `TokenCounts` (per input) and `TotalTokens`. Queries vs
+documents is one option on every embedder: `InputType` (`EmbeddingInputType.Query` / `Document`).
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `using Sharplight.Llm.Embeddings;` / `.Classification;` / `.Scoring;` | `using Sharplight.Embeddings;` / `Sharplight.Classification;` / `Sharplight.Scoring;` | source / binary |
+| `TextClassification`, `TokenClassification`, `EntityExtraction` (the per-text results of `ITextClassifier`, `IZeroShotTextClassifier`, `ITokenClassifier`, `IEntityExtractor`) | `TextClassificationResult`, `TokenClassificationResult`, `EntityExtractionResult` | source / binary |
+| `TokenEntity` (token classification) and `ExtractedEntity` (entity extraction) | one record `TextEntity(Label, Score, Text, Start, End, int? TokenIndex = null)`; `TokenIndex` is null for extracted entities | source / binary |
+| `TextEmbeddingResult.Vectors`, `SparseEmbeddingResult.Vectors` | `.Embeddings` (as `MultiVectorEmbeddingResult.Embeddings`) | source / binary |
+| `TextEmbeddingOptions.Prefix` (literal text instead of a named prompt) | removed: put literal text in the input (`"query: " + text`); `Prompt` names one of the model's prompts | source / binary |
+| `TextEmbeddingOptions { Prompt = "query" }` for queries | `TextEmbeddingOptions { InputType = EmbeddingInputType.Query }` (the model's "query" prompt; `Document` picks "document", else "passage"); `Prompt` still names any prompt and takes precedence | addition |
+| `SparseEmbeddingOptions.Query` (bool) | `SparseEmbeddingOptions.InputType` (`EmbeddingInputType?`, null = documents) | source / binary |
+| `IMultiVectorEmbedder.EmbedQueriesAsync(queries, options, token)` / `EmbedDocumentsAsync(documents, options, token)` | `EmbedAsync(texts, new MultiVectorEmbeddingOptions { InputType = EmbeddingInputType.Query }, token)` (null / `Document` = documents) | source / binary |
+| `ITextEmbedder.Tokenize(text, options)`, `ISparseEmbedder.Tokenize(text, options)` / `TokenText(index)`, `IMultiVectorEmbedder.Tokenize(text, query, options)` (synchronous, on async clients) | `Tokenizer` (`ITokenizer`) on the three interfaces: `embedder.Tokenizer.Encode(text)` (without the client's prompt / marker), `TokenText(i)` → `Tokenizer.TokenString(i)` | source / binary |
+| `SparseVector(int[] indices, float[] values)` kept the caller's arrays | `SparseVector(ReadOnlySpan<int>, ReadOnlySpan<float>)` copies them (arrays and collection expressions convert) | binary; behavior |
+| `TextEmbeddingLoadDefaults.Apply(options)` / `TextEmbeddingLoadDefaults.MaxBatchTokens` | the registrations (`AddTextEmbedder`, ...) and the hosting loader apply the encoder defaults themselves; for a load by hand `var options = TaskLoadOptions.ForKind(ModelKinds.TextEmbedding)` (8192 tokens per batch, F16 matrices on GPUs) | source / binary |
+| `PackedModelLoadOptions` | removed (no users; its batch settings are the encoder defaults of `TaskLoadOptions.ForKind`) | source / binary |
+| `SpanScorer` (a synchronous class: `new SpanScorer(model)`, `Score(segments)`, `Score(SpanPrompt)`, `Encode`, `Tokenizer`, `HeadType`, `Model`, `Definition`) | the task client `ISpanScorer` (kind `ModelKinds.SpanScoring`, `"span-scoring"`): `services.AddSpanScorer(o => ...)`, or `TaskClientProvider.Create<ISpanScorer>(model)`; `await scorer.ScoreAsync(segments, options, token)`; the model through `GetService(typeof(TaskModel))`. Hosted as a `Task` model with `"task": "span-scoring"` (detected from its graphs when no task is named) | source / binary |
+| `SpanScorerLoadOptions` (`MaxQuestions` 64, `MaxOptions` 512) | removed: `TaskLoadOptions` (`TaskLoadOptions.ForKind(ModelKinds.SpanScoring)`); the graph is compiled for 64 questions and 512 options (`ISpanScorer.MaxQuestions` / `MaxOptions`) | source / binary |
+| `SpanScoreResult` | `SpanScoringResult` | source / binary |
+| `SpanQuestionKind` | `QuestionKind` | source / binary |
+| `SpanPrompt`, `SpanQuestion`, `SpanOption` (the tokenized prompt) | internal: pass `PromptSegment`s to `ScoreAsync`; `SpanScoringOptions.ParseSpecialTokens` replaces `Encode(segments, parseSpecial)` | source / binary |
+| `TaskKindClients.UsesEncoderDefaults(kind)` (Sharplight.Hosting) | `TaskLoadOptions.ForKind(kind)` | source / binary |
+
+New: `EmbeddingInputType`, `TextEmbeddingOptions.InputType`, `MultiVectorEmbeddingOptions.InputType`, `ITextEmbedder.Tokenizer`,
+`ISparseEmbedder.Tokenizer`, `IMultiVectorEmbedder.Tokenizer` / `EmbedAsync`, `TaskLoadOptions.ForKind`, `ModelKinds.SpanScoring`,
+`ISpanScorer`, `SpanScoringOptions`, `AddSpanScorer`. Behavior: `input_type` on `/v1/embeddings` and the Extensions.AI embedding
+generator now sets `InputType` (a "passage" prompt counts as the document prompt; another `input_type` that names one of the model's
+prompts still selects it).
+
 Since 0.5 (not in a published version before): `TimeSeriesColumn.Values` (`ReadOnlyMemory<float>`), `SparseVector.Indices` / `Values`
-(`ReadOnlyMemory<int>` / `ReadOnlyMemory<float>`; the constructor still takes arrays), `EncodedMedia.Embeddings` (`ReadOnlyMemory<float>`)
+(`ReadOnlyMemory<int>` / `ReadOnlyMemory<float>`; the constructor takes spans and copies them since #1086), `EncodedMedia.Embeddings` (`ReadOnlyMemory<float>`)
 and `Sharplight.ImageCodecs.DecodedImage.Pixels` (`ReadOnlyMemory<byte>`) changed the same way.
 
 ## 0.4 → 0.5

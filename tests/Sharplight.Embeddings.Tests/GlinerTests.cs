@@ -1,5 +1,5 @@
 using System.Text.Json;
-using Sharplight.Llm.Classification;
+using Sharplight.Classification;
 using Sharplight.Models;
 using Sharplight.Tasks;
 
@@ -195,7 +195,7 @@ public class GlinerTests
     /// other (token-level references: the minimum of the start, end and inside probabilities from the recorded [words, types, 3] logits; span
     /// references: the sigmoid of the recorded [start word, width - 1, type] logit).
     /// </summary>
-    private static bool TypeTiesOnly(JsonElement c, string text, List<string> labels, List<JsonElement> expected, IReadOnlyList<ExtractedEntity> actual, bool tokenLevel)
+    private static bool TypeTiesOnly(JsonElement c, string text, List<string> labels, List<JsonElement> expected, IReadOnlyList<TextEntity> actual, bool tokenLevel)
     {
         if (!c.TryGetProperty("logits", out var logits) || actual.Count != expected.Count)
         {

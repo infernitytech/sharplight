@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Sharplight.Architectures;
 using Sharplight.Cuda;
-using Sharplight.Llm.Embeddings;
 using Sharplight.Models;
 using Sharplight.Tasks;
 using Sharplight.Vulkan;
@@ -36,7 +35,7 @@ public class DebertaTests
     private static TaskModel Load(string path, string device)
     {
         var options = new TaskLoadOptions { ModelPath = path, Devices = [Env.Device(device)], MaxBatchTokens = 2048 };
-        TextEmbeddingLoadDefaults.Apply(options);
+        EncoderLoadDefaults.Apply(options);
         options.MaxBatchTokens = 2048;
         options.Adapter.EmbeddingPooling = "none";
         options.Adapter.EmbeddingNormalize = false;
@@ -145,7 +144,7 @@ public class DebertaTests
         int length = Setting("DEBERTA_BENCH_TOKENS", 512);
         int runs = Setting("DEBERTA_BENCH_RUNS", 5);
         var options = new TaskLoadOptions { ModelPath = path, Devices = [Env.Device(device)] };
-        TextEmbeddingLoadDefaults.Apply(options);
+        EncoderLoadDefaults.Apply(options);
         options.MaxBatchTokens = batch * length;
         options.Adapter.EmbeddingPooling = "none";
         options.Adapter.EmbeddingNormalize = false;

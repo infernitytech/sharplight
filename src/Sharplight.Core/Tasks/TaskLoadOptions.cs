@@ -5,7 +5,7 @@ namespace Sharplight.Tasks;
 
 /// <summary>
 /// How a model is loaded (<see cref="TaskModel.Load(ModelLoader, TaskLoadOptions, CancellationToken)"/>) and how its graphs are compiled:
-/// the settings every model kind shares. Kind-specific loaders extend it (<c>LlmLoadOptions</c>, <c>SpanScorerLoadOptions</c>, ...).
+/// the settings every model kind shares. Kind-specific loaders extend it (<c>LlmLoadOptions</c>); <see cref="ForKind"/> gives the defaults of a model kind.
 /// Configured in code or through Microsoft.Extensions.Options: a client registered with <c>services.AddTaskClient&lt;TClient&gt;(...)</c>
 /// (or <c>services.AddTextGenerator(...)</c> and the other task-client adders) loads its model with the options named
 /// <see cref="NameFor{TClient}(object?)"/>.
@@ -21,6 +21,25 @@ public class TaskLoadOptions
     /// <param name="serviceKey">The registration's service key, or <see langword="null"/> for an unkeyed client.</param>
     /// <returns>The options name.</returns>
     public static string NameFor<TClient>(object? serviceKey = null) => NameFor(typeof(TClient), serviceKey);
+
+    /// <summary>
+    /// New options with the load defaults of models of <paramref name="kind"/>, the ones the task-client registrations
+    /// (<c>services.AddTextEmbedder(...)</c>, ...) start from. The packed-sequence encoder kinds (text embedding, reranking, multi-vector and
+    /// sparse embedding, text, zero-shot and token classification, entity extraction, span scoring) batch up to 8192 tokens (which also bounds
+    /// the longest input) and store F32 matrices as F16 on GPUs; the other kinds get the plain defaults.
+    /// </summary>
+    /// <param name="kind">The task kind (<see cref="ModelKinds"/>), or <see langword="null"/> for the plain defaults.</param>
+    /// <returns>New options; set <see cref="ModelPath"/>, the devices and what else differs.</returns>
+    public static TaskLoadOptions ForKind(string? kind)
+    {
+        var options = new TaskLoadOptions();
+        if (Embeddings.EncoderLoadDefaults.Applies(kind))
+        {
+            Embeddings.EncoderLoadDefaults.Apply(options);
+        }
+
+        return options;
+    }
 
     internal static string NameFor(Type client, object? serviceKey) => serviceKey is null
         ? client.FullName!

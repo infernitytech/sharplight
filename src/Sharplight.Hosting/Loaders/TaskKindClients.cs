@@ -1,10 +1,11 @@
 using System.Collections.Frozen;
 using Sharplight.Audio;
+using Sharplight.Classification;
+using Sharplight.Embeddings;
 using Sharplight.ImageGeneration;
-using Sharplight.Llm.Classification;
-using Sharplight.Llm.Embeddings;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Models;
+using Sharplight.Scoring;
 using Sharplight.Speech;
 using Sharplight.Tasks;
 using Sharplight.ThreeD;
@@ -49,6 +50,7 @@ public static class TaskKindClients
         [ModelKinds.ZeroShotClassification] = typeof(IZeroShotTextClassifier),
         [ModelKinds.TokenClassification] = typeof(ITokenClassifier),
         [ModelKinds.EntityExtraction] = typeof(IEntityExtractor),
+        [ModelKinds.SpanScoring] = typeof(ISpanScorer),
         [ModelKinds.TimeSeriesForecasting] = typeof(ITimeSeriesForecaster),
         [ModelKinds.ThreeDGeneration] = typeof(IMeshGenerator),
     }.ToFrozenDictionary(StringComparer.Ordinal);
@@ -100,7 +102,8 @@ public static class TaskKindClients
     /// <summary>
     /// The task kind of a loaded model whose settings name none, where its graphs prove it: <see cref="ModelKinds.EntityExtraction"/> for a model
     /// with the <see cref="WellKnown.ExtractEntitiesGraph"/> (GLiNER), <see cref="ModelKinds.TokenClassification"/> for one with the
-    /// <see cref="WellKnown.TokenClassifyGraph"/>; else null (the other kinds share their graphs with language models and must be named).
+    /// <see cref="WellKnown.TokenClassifyGraph"/>, <see cref="ModelKinds.SpanScoring"/> for a decision model (<see cref="WellKnown.ScoreSpansGraph"/>);
+    /// else null (the other kinds share their graphs with language models and must be named).
     /// </summary>
     /// <param name="model">The loaded model.</param>
     public static string? DetectTaskKind(TaskModel model)
@@ -109,16 +112,9 @@ public static class TaskKindClients
         var graphs = model.Definition.Graphs;
         return graphs.ContainsKey(WellKnown.ExtractEntitiesGraph) ? ModelKinds.EntityExtraction
             : graphs.ContainsKey(WellKnown.TokenClassifyGraph) ? ModelKinds.TokenClassification
+            : graphs.ContainsKey(WellKnown.ScoreSpansGraph) ? ModelKinds.SpanScoring
             : null;
     }
-
-    /// <summary>
-    /// Whether models of task kind <paramref name="kind"/> are encoders that load with <see cref="TextEmbeddingLoadDefaults"/> (batched packed
-    /// sequences, F16 matrices on GPUs): the retrieval kinds, the text, zero-shot and token classification kinds and entity extraction.
-    /// </summary>
-    /// <param name="kind">The task kind (<see cref="ModelKinds"/>).</param>
-    public static bool UsesEncoderDefaults(string kind) => HostedKind(kind) != ModelKind.Task
-        || kind is ModelKinds.TextClassification or ModelKinds.ZeroShotClassification or ModelKinds.TokenClassification or ModelKinds.EntityExtraction;
 
     /// <summary>Whether models of <paramref name="kind"/> run through the task layer (the others are language models).</summary>
     /// <param name="kind">The model kind.</param>

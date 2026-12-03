@@ -215,6 +215,16 @@ Server: `EngineChatModelProvider`, `ServingChatClient` users and the gateway bui
 
 ### 7. Task clients: embeddings, reranking, classification, scoring (#1086, medium-high)
 
+Done in #1086 (old → new in migration.md "Embeddings, reranking, classification, span scoring"). Decisions: namespaces
+`Sharplight.Embeddings` (embedding and reranking kinds), `Sharplight.Classification`, `Sharplight.Scoring`; item lists named after their items
+(`Embeddings`, `Predictions`, `Entities`, `Scores`), `TokenCount` on a per-input result and `TokenCounts` + `TotalTokens` on a batch result
+(classifiers keep returning one result per text); `TextEntity` replaces both entity records; named prompts only (`Prompt`), literal text goes
+in the input; query vs document is `EmbeddingInputType? InputType` on all three embedder options; the embedders expose `Tokenizer`;
+`SparseVector` copies spans; `ISpanScorer` is a task client (kind `span-scoring`, `AddSpanScorer`, hosted as a `Task` model; no HTTP route
+yet), its graph bounds (64 questions, 512 options) are fixed instead of `SpanScorerLoadOptions`; the tokenized prompt types are internal and
+`SpanQuestionKind` is `QuestionKind`; the encoder load defaults come from `TaskLoadOptions.ForKind(kind)`, which the registrations, the
+hosting loader and Studio use.
+
 - Namespaces: `Sharplight.Llm.Embeddings` / `.Classification` / `.Scoring` hold task kinds that are not text generation → their own
   namespaces next to the other kinds.
 - Results: `TextEmbeddingResult`, `TextRerankingResult`, ... vs `TextClassification`, `TokenClassification`, `EntityExtraction` (rule 3);

@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using Sharplight.Architectures;
+using Sharplight.Embeddings;
 using Sharplight.Graph;
-using Sharplight.Llm.Embeddings;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
