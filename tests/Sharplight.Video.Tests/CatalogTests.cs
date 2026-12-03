@@ -8,8 +8,8 @@ public sealed class CatalogTests
     public void CoreRegistrationProvidesApngAndGif()
     {
         var services = new ServiceCollection();
-        services.AddVideoEncoders();
-        services.AddVideoEncoders();
+        services.AddVideoCodecCatalogs();
+        services.AddVideoCodecCatalogs();
         using ServiceProvider provider = services.BuildServiceProvider();
 
         var catalog = provider.GetRequiredService<VideoEncoderCatalog>();
@@ -26,7 +26,7 @@ public sealed class CatalogTests
     public void SharplightVideoAddsTheBundledEncodersAheadOfTheManagedOnes()
     {
         var services = new ServiceCollection();
-        services.AddVideoEncoders();
+        services.AddVideoCodecCatalogs();
         services.AddSharplightVideo(o => o.EnableHardwareEncoders = false);
         services.AddSharplightVideo();
         using ServiceProvider provider = services.BuildServiceProvider();
@@ -58,7 +58,7 @@ public sealed class CatalogTests
     public async Task SaveAsyncChoosesByExtensionAndRejectsUnknownOnes()
     {
         var services = new ServiceCollection();
-        services.AddVideoEncoders();
+        services.AddVideoCodecCatalogs();
         using ServiceProvider provider = services.BuildServiceProvider();
         var catalog = provider.GetRequiredService<VideoEncoderCatalog>();
         string path = TestClips.TempPath(".gif");

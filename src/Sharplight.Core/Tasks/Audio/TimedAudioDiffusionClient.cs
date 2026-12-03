@@ -12,7 +12,7 @@ namespace Sharplight.Audio;
 /// (<see cref="DpmSolverSdeSampler"/>) and classifier-free guidance against a negative prompt or the empty conditioning; the autoencoder decodes the frames that cover
 /// the duration and the audio is cut to it.
 /// </summary>
-internal sealed class TimedAudioDiffusionClient : IAudioGenerator
+internal sealed class TimedAudioDiffusionClient : IAudioGenerator, IAudioLatentGenerator
 {
     private readonly TaskModel _model;
     private readonly ITokenizer _tokenizer;
@@ -90,7 +90,7 @@ internal sealed class TimedAudioDiffusionClient : IAudioGenerator
     {
         ArgumentNullException.ThrowIfNull(request);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        options ??= AudioGenerationOptions.Default;
+        options ??= new AudioGenerationOptions();
         long seed = AudioGenerationStreams.ResolveSeed(options.Seed);
         return BackgroundCompute.RunAsync(_gate, () => Denoise(request, options, seed, null, cancellationToken), cancellationToken);
     }
@@ -103,7 +103,7 @@ internal sealed class TimedAudioDiffusionClient : IAudioGenerator
     {
         ArgumentNullException.ThrowIfNull(request);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        options ??= AudioGenerationOptions.Default;
+        options ??= new AudioGenerationOptions();
         long seed = AudioGenerationStreams.ResolveSeed(options.Seed);
         return AudioGenerationStreams.Stream(_gate, (emit, token) =>
         {

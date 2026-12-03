@@ -98,7 +98,7 @@ public class SharedWeightsTests
         {
             Devices = [new DeviceSlot { Device = Kit.Device }],
             Compile = new CompileOptions { MaxTokens = 4, ContextLength = 4, SharedWeights = shared },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
 
         Assert.True(Kit.Device.SharesWeights);

@@ -259,7 +259,7 @@ internal sealed class SeedVrEnhancer : IVideoEnhancer
         [VideoDiffusionGraphs.FramesDimension] = batch.LatentFrames,
         [VideoDiffusionGraphs.Height] = plan.PaddedHeight,
         [VideoDiffusionGraphs.Width] = plan.PaddedWidth,
-        [SeedVrGraphs.HalfCaches] = _model.Options.AllowReducedPrecision ? 1 : 0,
+        [SeedVrGraphs.HalfCaches] = _model.Options.ReducedPrecision ? 1 : 0,
     };
 
     /// <summary>

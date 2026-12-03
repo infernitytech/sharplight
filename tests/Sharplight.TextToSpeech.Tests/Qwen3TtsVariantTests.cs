@@ -92,7 +92,7 @@ public class Qwen3TtsVariantTests
         var info = Info(name);
         var options = new SpeechSynthesisOptions
         {
-            Language = info.GetProperty("language").GetString(), NormalizeText = false,
+            Language = info.GetProperty("language").GetString(), TextNormalizer = Sharplight.Speech.Normalization.TextNormalizers.None,
             Instructions = info.TryGetProperty("instruction", out var i) ? i.GetString() : null,
             Sampling = sampling ?? new SamplingOptions { Temperature = 0f, RepetitionPenalty = 1.05f, RepetitionWindow = 8192 },
         };
@@ -292,8 +292,7 @@ public class Qwen3TtsVariantTests
         var (options, _) = Request(name);
         options = options with
         {
-            ReferenceAudio = new AudioBuffer(Floats(name, "reference"), 24000),
-            ReferenceText = info.TryGetProperty("reference_text", out var t) ? t.GetString() : null,
+            Voice = SpeechVoice.FromRecording(new AudioBuffer(Floats(name, "reference"), 24000), info.TryGetProperty("reference_text", out var t) ? t.GetString() : null),
         };
         var prompt = synthesizer.BuildPrompt(info.GetProperty("text").GetString()!, options, TestContext.Current.CancellationToken);
         double error = RelativeRms(prompt.Rows, Floats(name, "prompt"));
@@ -316,11 +315,11 @@ public class Qwen3TtsVariantTests
         var stored = VoiceLibraryRoundTrip(profile);
         // The model's own sampling with a seed (greedy in-context cloning tends not to stop).
         var seeded = new SamplingOptions { Seed = 7 };
-        var fromProfile = await synthesizer.SynthesizeAsync("Good morning.", new SpeechSynthesisOptions { Language = "english", VoiceProfile = stored, Sampling = seeded },
+        var fromProfile = await synthesizer.SynthesizeAsync("Good morning.", new SpeechSynthesisOptions { Language = "english", Voice = stored, Sampling = seeded },
             TestContext.Current.CancellationToken);
         var fromRecording = await synthesizer.SynthesizeAsync("Good morning.", new SpeechSynthesisOptions
         {
-            Language = "english", ReferenceAudio = recording, ReferenceText = transcript, Sampling = seeded,
+            Language = "english", Voice = SpeechVoice.FromRecording(recording, transcript), Sampling = seeded,
         }, TestContext.Current.CancellationToken);
         Assert.Equal(fromRecording.Audio.Samples, fromProfile.Audio.Samples);
         Assert.InRange(fromProfile.Audio.Samples.Length, 4800, 24000 * 10);
@@ -394,7 +393,7 @@ public class Qwen3TtsVariantTests
             using var b = (Qwen3TtsSynthesizer)TtsModels.Synthesizer(packaged);
             var info = Info(name);
             var (options, _) = Request(name);
-            options = options with { ReferenceAudio = new AudioBuffer(Floats(name, "reference"), 24000), ReferenceText = info.GetProperty("reference_text").GetString() };
+            options = options with { Voice = SpeechVoice.FromRecording(new AudioBuffer(Floats(name, "reference"), 24000), info.GetProperty("reference_text").GetString())};
             string text = info.GetProperty("text").GetString()!;
             var expected = a.BuildPrompt(text, options, TestContext.Current.CancellationToken);
             var actual = b.BuildPrompt(text, options, TestContext.Current.CancellationToken);

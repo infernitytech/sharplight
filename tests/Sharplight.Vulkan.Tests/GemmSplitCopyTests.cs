@@ -165,7 +165,7 @@ public sealed class GemmSplitCopyTests
         {
             Devices = [new DeviceSlot { Device = Gpu.Device! }],
             Compile = new CompileOptions { MaxTokens = rows, SplitHalfMatMul = split, MatrixPrecision = precision },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
         model.SetInput(xi, MemoryMarshal.AsBytes(x.AsSpan()));
         var p = new RunParameters();

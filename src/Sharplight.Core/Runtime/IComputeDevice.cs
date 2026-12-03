@@ -72,7 +72,7 @@ public interface IComputeDevice : IDisposable
     /// <summary>
     /// Device memory one compiled segment of this device takes beyond the buffers it allocates: driver objects such as its streams and events
     /// and the instantiated graphs of its recorded steps, estimated by the provider. A placement keeps this much free for every device segment
-    /// it adds by moving groups to the fallback device (<see cref="PlacementOptions.ReservePerSegment"/> when that is not set). Default 0.
+    /// it adds by moving groups to the fallback device (<see cref="PlacementOptions.SegmentReserveBytes"/> when that is not set). Default 0.
     /// </summary>
     public long SegmentOverheadBytes => 0;
 

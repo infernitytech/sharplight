@@ -147,7 +147,7 @@ public sealed class SplitProductColumnsTests
     {
         Devices = [new DeviceSlot { Device = device }],
         Compile = new CompileOptions { MaxTokens = 16, ContextLength = 16 },
-        ReservePerDevice = 0,
+        DeviceReserveBytes = 0,
     });
 
     private static byte[] Run(CompiledModel model, ComputeGraph graph, Value input, byte[] data, int rows)

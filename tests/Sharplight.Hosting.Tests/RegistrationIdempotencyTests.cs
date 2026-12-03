@@ -43,8 +43,8 @@ public sealed class RegistrationIdempotencyTests
     public void AddSharplightAudio_twice_registers_one_decoder_and_one_encoder()
     {
         var services = new ServiceCollection().AddSharplightAudio().AddSharplightAudio();
-        Assert.Single(services, d => d.ServiceType == typeof(IAudioDecoder));
-        Assert.Single(services, d => d.ServiceType == typeof(IAudioEncoder));
+        Assert.Single(services, d => d.ServiceType == typeof(IAudioFileDecoder));
+        Assert.Single(services, d => d.ServiceType == typeof(IAudioFileEncoder));
     }
 
     [Fact]

@@ -52,27 +52,54 @@ internal static class CliModelLoader
             ImageTokens = settings.ImageTokens,
             Devices = slots,
             Fallback = fallback,
-            ExpertsOnDisk = runtime.ExpertsOnDisk,
-            ExpertCacheBytes = runtime.ExpertCacheBytes,
-            ExpertPrefillOnDevices = runtime.ExpertPrefillOnDevices,
-            ExpertReadDepth = runtime.ExpertReadDepth,
-            ExpertPredictionLayers = runtime.ExpertPredictionLayers ?? 1,
+            Experts = Experts(runtime),
             MatrixPrecision = runtime.MatrixPrecision ?? default,
             Adapter = { PackageGraphs = runtime.PackageGraphs ?? default },
             SegmentTiming = runtime.SegmentTiming,
             ContextLength = runtime.ContextLength,
             MaxBatchTokens = runtime.BatchTokens,
             KvCacheType = runtime.KvCacheType,
-            AllowReducedPrecision = runtime.ReducedPrecision,
             ExactSingleRowActivations = runtime.ExactQ8,
             Log = progress.Log,
             Progress = progress,
-            CancellationToken = cancellationToken,
+            LoadTiming = runtime.LoadTiming,
+            WeightWarmup = runtime.WeightWarmup ?? true,
+            FragmentationCheck = runtime.FragmentationCheck ?? true,
         };
 
-        var model = new LlmModel(TaskModel.Load(sampleRuntime.Loader, loadOptions));
+        var model = new LlmModel(TaskModel.Load(sampleRuntime.Loader, loadOptions, cancellationToken));
         var graph = settings.ImagePaths.Count > 0 ? WellKnown.DecodeMultimodalGraph : WellKnown.DecodeGraph;
         return new LoadedModel(model, graph, slots, fallback);
+    }
+
+    /// <summary>The expert placement and reading options the command line chose (<c>--experts-on-disk</c>, <c>--expert-*</c>, <c>--split-experts</c>).</summary>
+    public static Tasks.ExpertOptions Experts(RuntimeSettings runtime)
+    {
+        var experts = new Tasks.ExpertOptions
+        {
+            OnDisk = runtime.ExpertsOnDisk,
+            CacheBytes = runtime.ExpertCacheBytes,
+            HostReserveBytes = runtime.ExpertHostReserveBytes,
+            PrefillOnDevices = runtime.ExpertPrefillOnDevices,
+            ReadDepth = runtime.ExpertReadDepth,
+            PredictionLayers = runtime.ExpertPredictionLayers ?? 1,
+        };
+        if (runtime.ExpertReader is { } reader)
+        {
+            experts.Reader = reader;
+        }
+
+        if (runtime.ExpertCachePolicy is { } policy)
+        {
+            experts.CachePolicy = policy;
+        }
+
+        if (runtime.SplitExperts is { } split)
+        {
+            experts.SplitFromLayers = split;
+        }
+
+        return experts;
     }
 
     /// <summary>

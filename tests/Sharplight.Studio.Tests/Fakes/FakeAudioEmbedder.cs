@@ -35,7 +35,7 @@ internal sealed class FakeAudioEmbedder : IAudioEmbedder
         CancellationToken cancellationToken = default)
     {
         Requests.Add(options);
-        return Task.FromResult(new AudioClassification([.. candidates.Select((label, index) => new AudioLabelScore(index, label, 1f / (index + 1), 0f))]));
+        return Task.FromResult(new AudioClassification([.. candidates.Select((label, index) => new LabelScore(index, label, 1f / (index + 1), 0f))]));
     }
 
     public object? GetService(Type serviceType, object? serviceKey = null)

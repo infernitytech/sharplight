@@ -33,10 +33,14 @@ def main():
     ap.add_argument("--spec-method", help="speculative decoding method, e.g. mtp"); ap.add_argument("--spec-tokens", type=int, default=1)
     ap.add_argument("--text-prompt", action="store_true", help="decode after a natural-language prompt instead of random tokens")
     ap.add_argument("--points", default="pp,tg")
+    ap.add_argument("--linear-backend", help="vLLM kernel config, e.g. cutlass (FlashInfer's JIT FP4 GEMMs fail to build on fedora-blackwell)")
+    ap.add_argument("--moe-backend", help="vLLM kernel config, e.g. cutlass")
     a = ap.parse_args()
     kw = {}
     if a.attn: kw["attention_backend"] = a.attn
     if a.kv: kw["kv_cache_dtype"] = a.kv
+    if a.linear_backend: kw["linear_backend"] = a.linear_backend
+    if a.moe_backend: kw["moe_backend"] = a.moe_backend
     if a.spec_method:
         kw["speculative_config"] = {"method": a.spec_method, "num_speculative_tokens": a.spec_tokens}
         kw["disable_log_stats"] = False

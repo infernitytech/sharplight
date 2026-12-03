@@ -1,3 +1,4 @@
+using Sharplight.Runtime;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Settings;
 
@@ -99,7 +100,7 @@ public sealed class StorageTests
         {
             Theme = AppTheme.Light,
             Accent = "Ocean",
-            DefaultLoad = current.DefaultLoad with { AllowReducedPrecision = true, MtpDraftTokens = 2 },
+            DefaultLoad = current.DefaultLoad with { MatrixPrecision = MatrixPrecision.Reduced, MtpDraftTokens = 2 },
             Residency = current.Residency with { LoadOnDemand = true, IdleUnloadMinutes = 15 },
             Downloads = [new PendingDownload("Qwen/Qwen3-0.6B-GGUF:Q8_0", 600, true)],
         });
@@ -107,11 +108,24 @@ public sealed class StorageTests
         Assert.Equal(1, changes);
         var reloaded = new JsonSettingsService(path, "/from-cli", TestServices.CreateLayout(dir.Path)).Current;
         Assert.Equal((AppTheme.Light, "Ocean"), (reloaded.Theme, reloaded.Accent));
-        Assert.True(reloaded.DefaultLoad.AllowReducedPrecision);
+        Assert.Equal(MatrixPrecision.Reduced, reloaded.DefaultLoad.MatrixPrecision);
         Assert.Equal(2, reloaded.DefaultLoad.MtpDraftTokens);
         Assert.Equal((true, 15), (reloaded.Residency.LoadOnDemand, reloaded.Residency.IdleUnloadMinutes));
         Assert.Equal(new PendingDownload("Qwen/Qwen3-0.6B-GGUF:Q8_0", 600, true), Assert.Single(reloaded.Downloads));
         Assert.Equal("/from-cli", new JsonSettingsService(path, "/from-cli", TestServices.CreateLayout(dir.Path)).StoreRoot);
+    }
+
+    [Theory]
+    [InlineData(true, MatrixPrecision.Reduced)]
+    [InlineData(false, MatrixPrecision.Strict)]
+    public void Settings_MapTheFormerReducedPrecisionSwitch_ToMatrixPrecision(bool allowed, MatrixPrecision expected)
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(dir.File("settings.json"), "{ \"DefaultLoad\": { \"AllowReducedPrecision\": " + (allowed ? "true" : "false") + ", \"MtpDraftTokens\": 2 } }");
+        var load = JsonSettingsService.Load(dir.File("settings.json")).DefaultLoad;
+        Assert.Equal(expected, load.MatrixPrecision);
+        Assert.Equal(2, load.MtpDraftTokens);
+        Assert.Null(load.LegacyAllowReducedPrecision);
     }
 
     [Fact]

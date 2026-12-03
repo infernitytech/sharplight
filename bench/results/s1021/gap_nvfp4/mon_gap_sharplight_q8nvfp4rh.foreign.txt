@@ -1,0 +1,1 @@
+foreign mean max secs: 1.3 4 3

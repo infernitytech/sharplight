@@ -4,7 +4,7 @@ using Sharplight.Studio.Services.Settings;
 namespace Sharplight.Studio.Services.Audio;
 
 /// <summary>Records the microphone through Sharplight.Audio (mono, 16 kHz) on the input device chosen in the settings.</summary>
-internal sealed class EngineAudioRecorder(IAudioDeviceProvider devices, IAudioEncoder encoder, ISettingsService settings) : IAudioRecorder
+internal sealed class EngineAudioRecorder(IAudioDeviceProvider devices, IAudioFileEncoder encoder, ISettingsService settings) : IAudioRecorder
 {
     private const int SampleRate = 16000;
 

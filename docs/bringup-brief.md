@@ -31,7 +31,7 @@ docs/api-overview.md.
 - Non-LLM model kinds (speech, image generation, ...): the adapter sets a `ModelDescription` (kind and components) on the
   definition and the architecture package registers an `ITaskClientFactory` for the kind's client interface
   (docs/api-overview.md "Tasks", docs/model-format.md "Model description"); no model-specific code in Core.
-- Registration goes through DI only (docs/api-overview.md "Registration"): a new adapter joins `services.AddBuiltinArchitectures()`
+- Registration goes through DI only (docs/api-overview.md "Registration"): a new adapter joins `services.AddSharplightArchitectures()`
   (or its package's own `AddXxx()` extension; a model built from several sources is an `ICompositeModelAdapter` added with
   `AddCompositeModelAdapter<T>()`), a new format ships `services.AddXxxImporter()`, a task implementation
   `services.AddTaskClientFactory<TFactory>()`. Loads take the container's `ModelLoader` (tests: the project's `TestHost.Loader`).

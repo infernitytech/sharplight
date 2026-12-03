@@ -3,7 +3,7 @@ namespace Sharplight.Runtime.Experts;
 /// <summary>
 /// The expert readers of this platform: on Linux io_uring where the kernel allows it (detected at run time: old kernels and seccomp profiles
 /// of containers refuse it), else positional reads on a few threads; elsewhere the threads. <c>SHARPLIGHT_EXPERT_READER</c> (<c>io_uring</c>,
-/// <c>threads</c>) picks one; the reads in flight are the depth asked for (<see cref="Tasks.TaskLoadOptions.ExpertReadDepth"/>, overridden for
+/// <c>threads</c>) picks one; the reads in flight are the depth asked for (<see cref="Tasks.ExpertOptions.ReadDepth"/>, overridden for
 /// measurements by <c>SHARPLIGHT_EXPERT_READ_DEPTH</c>), default 32 for io_uring, 8 threads; without one the store widens the reader up to 64
 /// where its probe finds a latency per read (<see cref="ExpertReadTuning"/>).
 /// <see cref="ReadLimitVariable"/> and <see cref="ReadLatencyVariable"/> (diagnostics) limit the thread reader's bandwidth and add a latency
@@ -24,27 +24,31 @@ public static class ExpertReaders
 
     /// <summary>
     /// The reads in flight forced for the process (<c>SHARPLIGHT_EXPERT_READ_DEPTH</c>, a measurement override of
-    /// <see cref="Tasks.TaskLoadOptions.ExpertReadDepth"/>), or null.
+    /// <see cref="Tasks.ExpertOptions.ReadDepth"/>), or null.
     /// </summary>
     internal static int? DepthOverride => int.TryParse(FeatureToggles.Read("SHARPLIGHT_EXPERT_READ_DEPTH"), out int d) && d > 0 ? d : null;
 
     /// <summary>Creates the reader to use.</summary>
     /// <param name="log">Receives why io_uring is not used, or null.</param>
     /// <param name="depth">
-    /// Reads in flight (<see cref="Tasks.TaskLoadOptions.ExpertReadDepth"/>), or null for the reader's default; <c>SHARPLIGHT_EXPERT_READ_DEPTH</c>
+    /// Reads in flight (<see cref="Tasks.ExpertOptions.ReadDepth"/>), or null for the reader's default; <c>SHARPLIGHT_EXPERT_READ_DEPTH</c>
     /// overrides it.
     /// </param>
-    public static IExpertReader CreateDefault(Action<string>? log = null, int? depth = null)
+    /// <param name="kind">
+    /// The reader to use (<see cref="Tasks.ExpertOptions.Reader"/>), or null for <see cref="ExpertReaderKind.Auto"/>; <c>SHARPLIGHT_EXPERT_READER</c>
+    /// overrides it.
+    /// </param>
+    public static IExpertReader CreateDefault(Action<string>? log = null, int? depth = null, ExpertReaderKind? kind = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(depth ?? 1, 1, nameof(depth));
-        string? choice = FeatureToggles.Read("SHARPLIGHT_EXPERT_READER");
+        var choice = ProcessOverrides.ExpertReader ?? kind ?? ExpertReaderKind.Auto;
         depth = DepthOverride ?? depth;
         double limit = double.TryParse(FeatureToggles.Read(ReadLimitVariable), System.Globalization.NumberStyles.Float,
             System.Globalization.CultureInfo.InvariantCulture, out double mbps) && mbps > 0 ? mbps * 1e6 : 0;
         double latency = double.TryParse(FeatureToggles.Read(ReadLatencyVariable), System.Globalization.NumberStyles.Float,
             System.Globalization.CultureInfo.InvariantCulture, out double us) && us > 0 ? us * 1e-6 : 0;
         bool emulates = limit > 0 || latency > 0;
-        if (choice is not "threads" && (!emulates || choice is "io_uring") && OperatingSystem.IsLinux())
+        if (choice != ExpertReaderKind.Threads && (!emulates || choice == ExpertReaderKind.IoUring) && OperatingSystem.IsLinux())
         {
             if (IoUringExpertReader.TryCreate(depth ?? DefaultRingDepth, out var ring, out string? reason, latency, limit))
             {

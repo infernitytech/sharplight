@@ -1,0 +1,7 @@
+23:57:51 serve serve_27b sharplight qwen38-27b-fp8 try 1
+rc=0
+foreign mean max secs: 1.4 20 294
+00:03:59 serve serve_27b vllm qwen38-27b-fp8 try 1
+rc=0
+foreign mean max secs: 1.7 22 282
+ALLDONE

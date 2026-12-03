@@ -34,7 +34,7 @@ public sealed class TypedRuntimeOptionsTests
         {
             Devices = [new DeviceSlot { Device = Kit.Device }],
             Compile = new CompileOptions { MaxTokens = 4, ContextLength = 4, SegmentTiming = timing },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         };
 
         using var plain = CompiledModel.Compile(graph, Placement(false));
@@ -57,9 +57,7 @@ public sealed class TypedRuntimeOptionsTests
         {
             Devices = [new DeviceSlot { Device = Kit.Device }],
             Fallback = new DeviceSlot { Device = Kit.Device },
-            ExpertsOnDisk = true,
-            ExpertReadDepth = 3,
-            ExpertPredictionLayers = 2,
+            Experts = { OnDisk = true, ReadDepth = 3, PredictionLayers = 2 },
         };
         using var store = Runtime.Experts.ExpertStore.ForLoad(options);
         Assert.NotNull(store);
@@ -67,7 +65,7 @@ public sealed class TypedRuntimeOptionsTests
         Assert.Equal(2, store.PredictionLayers);
         Assert.False(Runtime.Experts.ExpertReadTuning.ChoosesDepthFor(store.ReadDepth));
 
-        options.ExpertPredictionLayers = 3;
+        options.Experts.PredictionLayers = 3;
         Assert.Throws<ArgumentOutOfRangeException>(() => Runtime.Experts.ExpertStore.ForLoad(options));
     }
 

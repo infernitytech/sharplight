@@ -10,7 +10,7 @@ namespace Sharplight.Audio;
 /// The built-in <see cref="IAudioGenerator"/> over the <see cref="AudioGenerationGraphs"/> contract: caption and lyric conditioning, a flow-matching Euler loop over the
 /// latents (the source latents are the model's silence latent, the chunk mask is the model's constant), and the autoencoder's decoder, run in overlapping windows for long audio.
 /// </summary>
-internal sealed class AudioGeneratorClient : IAudioGenerator
+internal sealed class AudioGeneratorClient : IAudioGenerator, IAudioLatentGenerator
 {
     private readonly TaskModel _model;
     private readonly ITokenizer _tokenizer;
@@ -101,7 +101,7 @@ internal sealed class AudioGeneratorClient : IAudioGenerator
     {
         ArgumentNullException.ThrowIfNull(request);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        options ??= AudioGenerationOptions.Default;
+        options ??= new AudioGenerationOptions();
         long seed = AudioGenerationStreams.ResolveSeed(options.Seed);
         return BackgroundCompute.RunAsync(_gate, () => Denoise(request, options, seed, null, cancellationToken), cancellationToken);
     }
@@ -114,7 +114,7 @@ internal sealed class AudioGeneratorClient : IAudioGenerator
     {
         ArgumentNullException.ThrowIfNull(request);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        options ??= AudioGenerationOptions.Default;
+        options ??= new AudioGenerationOptions();
         long seed = AudioGenerationStreams.ResolveSeed(options.Seed);
         return AudioGenerationStreams.Stream(_gate, (emit, token) =>
         {

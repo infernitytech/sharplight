@@ -126,7 +126,7 @@ internal sealed class AudioEmbedderClient : IAudioEmbedder
 
         int count = topK <= 0 ? logits.Length : Math.Min(topK, logits.Length);
         var best = Enumerable.Range(0, logits.Length).OrderByDescending(i => scores[i]).ThenBy(i => i).Take(count)
-            .Select(i => new AudioLabelScore(i, labels[i], scores[i], logits[i])).ToArray();
+            .Select(i => new LabelScore(i, labels[i], scores[i], logits[i])).ToArray();
         return new AudioClassification(best);
     }
 
@@ -165,7 +165,7 @@ internal sealed class AudioEmbedderClient : IAudioEmbedder
 
     private float[] EmbedAudio(AudioBuffer audio, LongAudioMode mode, CancellationToken cancellationToken, out float scale)
     {
-        var samples = audio.ToModelInput(SampleRate).Samples;
+        var samples = audio.ConvertTo(SampleRate, 1).Samples;
         if (mode == LongAudioMode.Fusion && _views > 1 && samples.Length > _clipSamples)
         {
             cancellationToken.ThrowIfCancellationRequested();

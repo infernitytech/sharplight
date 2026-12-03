@@ -13,11 +13,12 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
 
 ## In progress
 
-- **Remaining gaps to vLLM (§329, #1020, 2026-12-02)**: the dense / MXFP4 8B-20B models are level or ahead on every throughput point
-  (serving 0.95-1.03x, prefill 0.97-1.23x, decode 1.08-1.28x; residuals inside the run spread). Open: NVFP4 serving at 64 streams
-  (0.75-0.85x dense, 0.82x MoE, §106.6; vLLM reads an FP8 KV cache there), the hybrid Qwen3.8-27B-FP8 (0.69-0.82x, §28.6, measured
-  before the CUDA provider), the ITL p99 tail (2-4x vLLM's, the price of a third of its TTFT), and no comparison on Ada at all.
-  Follow-ups #1021 (re-baseline), #1023 (FP8 KV like vLLM), #1024 (ITL tail), #1025 (Ada baseline).
+- **Remaining gaps to vLLM (§329 / §333, #1020 / #1021, 2026-12-03)**: re-measured on current main, the dense / MXFP4 8B-20B models serve at
+  0.92-1.05x (prefill 0.97-1.23x, decode 1.08-1.28x), NVFP4 at 16 streams 1.17-1.34x (single-stream decode 1.5-2.4x). Open, each named by
+  kernel: NVFP4 at 64 streams (dense ModelOpt 0.89x, MoE 0.91x) and NVFP4 prefill (0.68-0.78x at 2,048-8,192 tokens) — the FP4 prompt GEMM
+  (#1106) and the FP4 MoE expert GEMMs (#1107); Qwen3.8-27B-FP8 0.98 / 0.94 / 0.86 / 0.93x at 1 / 4 / 16 / 64 streams (was 0.69-0.82) — the
+  chunked delta rule in prompt steps (#1108) and the FP8 GEMMs at 16 decode rows (#1109, also Qwen3-8B-FP8's 0.92x at 16); NVFP4 batch
+  invariance (#1110); the ITL p99 tail (2-8x vLLM's, the price of a third of its TTFT, #1024), FP8 KV like vLLM (#1023), no comparison on Ada (#1025).
 - **Prefill against vLLM on identical weights** (§38-§40, same HF bf16 / FP8 checkpoints on both sides): prompts prefill in
   passes of up to 2048 rows and the server prefills a prompt in whole passes; round 4 (§39) added a grouped tile order for
   large-weight GEMMs, a dual bf16 gate / up GEMM and a register softmax in the prefill attention; round 5 (§40) converts bf16

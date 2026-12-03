@@ -405,7 +405,7 @@ public class Qwen3TtsGgufTests
         string text = info.GetProperty("text").GetString()!;
         var options = new SpeechSynthesisOptions
         {
-            Voice = info.GetProperty("speaker").GetString(), Language = info.GetProperty("language").GetString(), NormalizeText = false,
+            Voice = info.GetProperty("speaker").GetString(), Language = info.GetProperty("language").GetString(), TextNormalizer = Sharplight.Speech.Normalization.TextNormalizers.None,
             Instructions = info.TryGetProperty("instruction", out var i) ? i.GetString() : null,
             Sampling = new SamplingOptions { Temperature = 0f, RepetitionPenalty = 1.05f, RepetitionWindow = 8192 },
         };
@@ -509,13 +509,13 @@ public class Qwen3TtsGgufTests
         using var synthesizer = (Qwen3TtsSynthesizer)TtsModels.Synthesizer(model);
         var options = new SpeechSynthesisOptions
         {
-            Language = "english", NormalizeText = false, Sampling = new SamplingOptions { Temperature = 0f, RepetitionPenalty = 1f },
+            Language = "english", TextNormalizer = Sharplight.Speech.Normalization.TextNormalizers.None, Sampling = new SamplingOptions { Temperature = 0f, RepetitionPenalty = 1f },
         };
         Qwen3TtsPrompt prompt;
         if (clone)
         {
             synthesizer.InterleavedText = false;
-            options = options with { ReferenceAudio = WavFile.Read(recording), ReferenceText = "Hello! This is a test of the speech synthesis." };
+            options = options with { Voice = SpeechVoice.FromRecording(WavFile.Read(recording), "Hello! This is a test of the speech synthesis.")};
             prompt = synthesizer.BuildPrompt("Good morning. The weather is nice today, isn't it?", options, TestContext.Current.CancellationToken);
         }
         else

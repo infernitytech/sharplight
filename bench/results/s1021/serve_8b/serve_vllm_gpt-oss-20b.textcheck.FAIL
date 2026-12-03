@@ -1,0 +1,1 @@
+TEXT CHECK FAILED (rc=1): batched greedy text differs from single-request text, see ~/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/results/s1021/serve_8b/.try/serve_vllm_gpt-oss-20b/serve_vllm_gpt-oss-20b.textcheck.json

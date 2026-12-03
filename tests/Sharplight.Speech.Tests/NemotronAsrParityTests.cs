@@ -40,7 +40,7 @@ public sealed class NemotronAsrParityTests
         using var model = Load(clip, "cpu");
         using var fixture = SpeechEnvironment.Fixture(Fixture);
         var expected = fixture.RootElement.GetProperty(clip).GetProperty("features");
-        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(16000).Samples.ToArray();
+        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ConvertTo(16000, 1).Samples.ToArray();
         var features = AudioFeatureExtractors.Create(model).Extract(samples);
         var timeMajor = TimeMajor(features, expected.GetProperty("rows").GetInt32());
         double error = SpeechEnvironment.MaxError(timeMajor, expected, out double scale);
@@ -56,7 +56,7 @@ public sealed class NemotronAsrParityTests
         using var model = Load(clip, device);
         using var fixture = SpeechEnvironment.Fixture(Fixture);
         var entry = fixture.RootElement.GetProperty(clip);
-        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(16000).Samples.ToArray();
+        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ConvertTo(16000, 1).Samples.ToArray();
         var features = AudioFeatureExtractors.Create(model).Extract(samples);
         int frames = entry.GetProperty("features").GetProperty("rows").GetInt32();
         using var encoder = new SpeechEncoder(model, WellKnown.HiddenOutput);

@@ -13,7 +13,7 @@ namespace Sharplight.Audio;
 /// ones (<c>rf_denoiser</c>) ping-pong steps (denoise, then renoise to the next time); the SAME autoencoder decodes the frames in overlapping windows as the reference
 /// package does, with its own random dither unless <see cref="AudioGenerationOptions.DecoderNoise"/> is 0, and the audio is cut to the duration and clamped to [−1, 1].
 /// </summary>
-internal sealed class FlowAudioDiffusionClient : IAudioGenerator
+internal sealed class FlowAudioDiffusionClient : IAudioGenerator, IAudioLatentGenerator
 {
     private const string PingPong = "rf_denoiser";
 
@@ -109,7 +109,7 @@ internal sealed class FlowAudioDiffusionClient : IAudioGenerator
     {
         ArgumentNullException.ThrowIfNull(request);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        options ??= AudioGenerationOptions.Default;
+        options ??= new AudioGenerationOptions();
         long seed = AudioGenerationStreams.ResolveSeed(options.Seed);
         return BackgroundCompute.RunAsync(_gate, () => Denoise(request, options, seed, null, cancellationToken), cancellationToken);
     }
@@ -123,7 +123,7 @@ internal sealed class FlowAudioDiffusionClient : IAudioGenerator
     {
         ArgumentNullException.ThrowIfNull(request);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        options ??= AudioGenerationOptions.Default;
+        options ??= new AudioGenerationOptions();
         long seed = AudioGenerationStreams.ResolveSeed(options.Seed);
         return BackgroundCompute.RunAsync(_gate, () => Denoise(request, options, seed, null, cancellationToken, pingPong), cancellationToken);
     }
@@ -136,7 +136,7 @@ internal sealed class FlowAudioDiffusionClient : IAudioGenerator
     {
         ArgumentNullException.ThrowIfNull(request);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        options ??= AudioGenerationOptions.Default;
+        options ??= new AudioGenerationOptions();
         long seed = AudioGenerationStreams.ResolveSeed(options.Seed);
         return AudioGenerationStreams.Stream(_gate, (emit, token) =>
         {

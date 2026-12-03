@@ -135,7 +135,7 @@ public sealed class ResponsivenessTests
         var page = new TranscribePageViewModel(services.Services, new FakeNavigator());
         await page.ActivateAsync();
         string wav = Path.Combine(services.Directory, "talk.wav");
-        WavFile.Write(wav, new AudioBuffer(new float[16000 * 3], 16000));
+        TestWav.Write(wav, new AudioBuffer(new float[16000 * 3], 16000));
         Assert.True(await page.SetAudioAsync(wav));
 
         await RunResponsiveAsync(page, page.RunCommand, "transcription");

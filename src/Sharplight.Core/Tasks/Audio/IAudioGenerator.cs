@@ -30,13 +30,6 @@ public interface IAudioGenerator : ITaskClient
     /// <summary>The longest audio the model generates in one request.</summary>
     public TimeSpan MaxDuration { get; }
 
-    /// <summary>Denoises the latents of the audio (the autoencoder's decoder not applied).</summary>
-    /// <param name="request">What to generate.</param>
-    /// <param name="options">Steps, guidance and seed, or <see langword="null"/> for the model's defaults.</param>
-    /// <param name="cancellationToken">Stops generation between steps.</param>
-    /// <returns>The denoised latents.</returns>
-    public Task<AudioLatents> GenerateLatentsAsync(AudioGenerationRequest request, AudioGenerationOptions? options = null, CancellationToken cancellationToken = default);
-
     /// <summary>Generates the audio.</summary>
     /// <param name="request">What to generate.</param>
     /// <param name="options">Steps, guidance and seed, or <see langword="null"/> for the model's defaults.</param>

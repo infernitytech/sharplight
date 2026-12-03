@@ -32,7 +32,7 @@ internal sealed class VideoGenerationRunner(GenerateVideoSettings settings)
         {
             ModelPath = settings.Model,
             Auxiliary = Companions(),
-            AllowReducedPrecision = settings.ReducedPrecision,
+            MatrixPrecision = settings.ReducedPrecision ? MatrixPrecision.Reduced : MatrixPrecision.Strict,
             Devices = [new DeviceSlot { Device = device }],
             Log = message => Console.Error.WriteLine(message.Split('\n')[0]),
         }, cancellationToken);

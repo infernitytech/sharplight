@@ -318,7 +318,7 @@ public class RemotePipelineTests
             var plan = PlacementPlanner.Plan(graph, new PlacementOptions
             {
                 Devices = [.. remote.Select(d => new DeviceSlot { Device = d })],
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
                 Compile = new CompileOptions { MaxTokens = 32, ContextLength = 256 },
             });
             double ratio = (double)plan.BytesPerSlot[0] / plan.BytesPerSlot[1];

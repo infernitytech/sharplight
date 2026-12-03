@@ -35,27 +35,15 @@ public sealed class HostedModelDefaults
     public bool CpuOffload { get; set; }
 
     /// <summary>
-    /// Opt-in, with <see cref="CpuOffload"/>: routed experts that fit neither the GPU nor host memory stay on disk and are read on demand
-    /// (see <c>TaskLoadOptions.ExpertsOnDisk</c>).
+    /// Routed-expert settings of every model (each model's <see cref="HostedModelOptions.Experts"/> overrides them member by member): split from
+    /// their layers, and opt-in with <see cref="CpuOffload"/> left on disk and read on demand (see <c>TaskLoadOptions.Experts</c>).
     /// </summary>
-    public bool ExpertsOnDisk { get; set; }
-
-    /// <summary>
-    /// With <see cref="ExpertsOnDisk"/>: reads of experts in flight at most, or null (default) for the reader's own depth, which the expert
-    /// store widens on high-latency storage (<see cref="Tasks.TaskLoadOptions.ExpertReadDepth"/>; <c>SHARPLIGHT_EXPERT_READ_DEPTH</c> overrides it).
-    /// </summary>
-    public int? ExpertReadDepth { get; set; }
-
-    /// <summary>
-    /// With <see cref="ExpertsOnDisk"/>: routed layers ahead whose experts are predicted and read ahead: 0 none, 1 (default) the next layer, 2 also
-    /// the one after it, for slow drives (<see cref="Tasks.TaskLoadOptions.ExpertPredictionLayers"/>; the toggles <c>SHARPLIGHT_EXPERT_PREDICT</c> /
-    /// <c>_AHEAD</c> override it).
-    /// </summary>
-    public int ExpertPredictionLayers { get; set; } = 1;
+    public HostedExpertOptions Experts { get; set; } = new();
 
     /// <summary>
     /// Precision of the products of f32-weight matmuls, convolutions and attention: <c>strict</c> (default, as accurate as f32), <c>fast</c>
-    /// (TF32-class, opt-in) or <c>full</c> (f32-accurate activations for f16 / bf16 weights too); see
+    /// (TF32-class, opt-in), <c>reduced</c> (plain f16 products, opt-in; what <c>reducedPrecision</c> was) or <c>full</c> (f32-accurate
+    /// activations for f16 / bf16 weights too); see
     /// <see cref="Tasks.TaskLoadOptions.MatrixPrecision"/>. The toggle <c>SHARPLIGHT_MATRIX_PRECISION</c> overrides it.
     /// </summary>
     public Runtime.MatrixPrecision MatrixPrecision { get; set; }
@@ -66,15 +54,6 @@ public sealed class HostedModelDefaults
     /// rebuilt; fails when the package cannot be); see <see cref="Models.AdapterOptions.PackageGraphs"/>. Other model files ignore it.
     /// </summary>
     public Models.PackageGraphs PackageGraphs { get; set; }
-
-    /// <summary>Allow faster kernels with reduced (f16) precision where the default keeps near-f32 accuracy.</summary>
-    public bool ReducedPrecision { get; set; }
-
-    /// <summary>
-    /// The block-scaled FP8 mode for models with block-scaled E4M3 weights on devices that have it (default on; see
-    /// <see cref="Tasks.TaskLoadOptions.BlockScaledFp8"/>); false keeps the checkpoints' f32 scales.
-    /// </summary>
-    public bool BlockScaledFp8 { get; set; } = true;
 
     /// <summary>Waiting requests per chat model before new ones are refused (HTTP 429).</summary>
     public int MaxQueue { get; set; } = 64;

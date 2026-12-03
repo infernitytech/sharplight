@@ -53,8 +53,8 @@ public sealed class ConvChannelsLastCudaTests
         using var model = CompiledModel.Compile(graph, new PlacementOptions
         {
             Devices = [new DeviceSlot { Device = device }],
-            Compile = new CompileOptions { MaxTokens = 2, AllowReducedPrecision = reduced, DisabledFeatures = disabled },
-            ReservePerDevice = 0,
+            Compile = new CompileOptions { MaxTokens = 2, MatrixPrecision = reduced ? MatrixPrecision.Reduced : MatrixPrecision.Strict, DisabledFeatures = disabled },
+            DeviceReserveBytes = 0,
         });
         model.SetInput(x, MemoryMarshal.AsBytes(input.AsSpan()));
         if (r is not null)

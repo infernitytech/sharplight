@@ -65,7 +65,7 @@ public class CsmTests
         using var synthesizer = (CsmSynthesizer)TtsModels.Synthesizer(model);
         var info = Info();
         string text = info.GetProperty("text").GetString()!;
-        var options = new SpeechSynthesisOptions { Voice = info.GetProperty("speaker").GetString(), NormalizeText = false, Sampling = new SamplingOptions { Temperature = 0f } };
+        var options = new SpeechSynthesisOptions { Voice = info.GetProperty("speaker").GetString(), TextNormalizer = Sharplight.Speech.Normalization.TextNormalizers.None, Sampling = new SamplingOptions { Temperature = 0f } };
         var frames = ReferenceFrames();
         var top2 = Ints("top2_ids");
         var top2Values = Floats("top2_values");
@@ -166,7 +166,7 @@ public class CsmTests
         {
             TtsModels.Services.GetRequiredService<ModelConverter>().Convert(TtsModels.Csm, path);
             Assert.Equal(ModelKinds.SpeechSynthesis, ModelPackageReader.Open(path).Definition.Description.Kind);
-            var options = new SpeechSynthesisOptions { Voice = "0", NormalizeText = false, Sampling = new SamplingOptions { Temperature = 0f } };
+            var options = new SpeechSynthesisOptions { Voice = "0", TextNormalizer = Sharplight.Speech.Normalization.TextNormalizers.None, Sampling = new SamplingOptions { Temperature = 0f } };
             using var original = TtsModels.Load(TtsModels.Open(false), TtsModels.Csm);
             using var packaged = TtsModels.Load(TtsModels.Open(false), path);
             using var a = (CsmSynthesizer)TtsModels.Synthesizer(original);

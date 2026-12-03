@@ -30,7 +30,7 @@ namespace Sharplight.Architectures;
 /// branches (the same input token) and samples <c>null + (conditioned − null) · scale</c>.
 /// </para>
 /// <para>
-/// Models without a voice condition take their voice as an audio prefix (<c>TTSModel.get_prefix</c>): the recording (<see cref="SpeechSynthesisOptions.ReferenceAudio"/>, a
+/// Models without a voice condition take their voice as an audio prefix (<c>TTSModel.get_prefix</c>): the recording (<see cref="SpeechVoice.FromRecording"/>, a
 /// WAV path in <see cref="SpeechSynthesisOptions.Voice"/>, or a <see cref="VoiceProfile"/> of <see cref="CreateVoiceAsync"/>) is Mimi-encoded, its last two frames dropped,
 /// and its codes forced into the audio streams (after the audio delay and each stream's delay) while the text stream is zero and the state machine waits; the speech starts
 /// after the prefix. Without a voice such a model speaks unprompted. Models with voice embeddings also take a kyutai/tts-voices <c>.safetensors</c> file by path.
@@ -219,7 +219,7 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
             samples.AddRange(chunk.Samples.Span);
         }
 
-        string? voice = options?.VoiceProfile?.Name ?? (options?.ReferenceAudio is not null ? "reference" : options?.Voice ?? DefaultVoice);
+        string? voice = options?.Voice?.ToString() ?? DefaultVoice;
         return new SpeechSynthesisResult(new AudioBuffer(samples.ToArray(), SampleRate), voice);
     }
 
@@ -455,7 +455,7 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
             throw new NotSupportedException("This Kyutai TTS model takes voice embeddings, not audio prefixes.");
         }
 
-        var mono = recording.ToModelInput(SampleRate).Samples;
+        var mono = recording.ConvertTo(SampleRate, 1).Samples;
         int frames = (mono.Length + FrameSamples - 1) / FrameSamples;
         if (frames <= PrefixDroppedFrames || frames - PrefixDroppedFrames > MaxPrefixFrames)
         {
@@ -480,13 +480,13 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
             return null;
         }
 
-        if (options?.VoiceProfile is not null || options?.ReferenceAudio is not null)
+        if (options?.Voice?.Profile is not null || options?.Voice?.Recording is not null)
         {
             throw new NotSupportedException("This Kyutai TTS model takes a kyutai/tts-voices voice (a name of Voices or the path of a .safetensors file), not a recording or "
                 + "a saved voice: the encoder of its voice embeddings is not released.");
         }
 
-        return VoiceRows(options?.Voice ?? DefaultVoice
+        return VoiceRows(options?.Voice?.Name ?? DefaultVoice
             ?? throw new InvalidOperationException("Moshi TTS: the model has no voices (put kyutai/tts-voices' files into the release folder's voices/ before importing, or pass a voice file's path)."));
     }
 
@@ -498,7 +498,7 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
             return null;
         }
 
-        if (options?.VoiceProfile is { } profile)
+        if (options?.Voice?.Profile is { } profile)
         {
             profile.RequireArchitecture(VoiceArchitecture);
             var codes = profile.Tensor("codes");
@@ -511,16 +511,16 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
             return [.. Enumerable.Range(0, values.Length / _streams).Select(f => values.AsSpan(f * _streams, _streams).ToArray())];
         }
 
-        if (options?.ReferenceAudio is { } recording)
+        if (options?.Voice?.Recording is { } recording)
         {
             return EncodePrefix(recording, cancellationToken);
         }
 
-        if (options?.Voice is { } path)
+        if (options?.Voice?.Name is { } path)
         {
             if (!File.Exists(path) || path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase))
             {
-                throw new ArgumentException($"This Kyutai TTS model takes its voice as a recording: '{path}' is not a WAV file (pass a WAV path, ReferenceAudio or a saved voice).",
+                throw new ArgumentException($"This Kyutai TTS model takes its voice as a recording: '{path}' is not a WAV file (pass a WAV path, a recording or a saved voice).",
                     nameof(options));
             }
 

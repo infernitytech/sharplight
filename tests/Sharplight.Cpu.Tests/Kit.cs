@@ -25,7 +25,7 @@ internal static class Kit
         {
             Devices = [new DeviceSlot { Device = Device }],
             Compile = opts,
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
     }
 

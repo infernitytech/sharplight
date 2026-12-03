@@ -139,7 +139,7 @@ internal sealed class VoxCpm2Synthesizer : ISpeechSynthesizer, IVoiceCloner
 
             return new AudioBuffer(samples.ToArray(), SampleRate);
         }, cancellationToken).ConfigureAwait(false);
-        return new SpeechSynthesisResult(audio, options?.Voice ?? "");
+        return new SpeechSynthesisResult(audio, options?.Voice?.Name ?? "");
     }
 
     /// <inheritdoc/>
@@ -186,7 +186,7 @@ internal sealed class VoxCpm2Synthesizer : ISpeechSynthesizer, IVoiceCloner
         ArgumentNullException.ThrowIfNull(recording);
         return BackgroundCompute.RunAsync(_gate, () =>
         {
-            var samples = recording.ToModelInput(_inputRate).Samples.ToArray();
+            var samples = recording.ConvertTo(_inputRate, 1).Samples.ToArray();
             var tensors = new Dictionary<string, VoiceTensor> { [ReferenceKey] = Patches(EncodeAudio(samples, padStart: false, cancellationToken)) };
             if (!string.IsNullOrWhiteSpace(referenceText))
             {
@@ -610,7 +610,7 @@ internal sealed class VoxCpm2Synthesizer : ISpeechSynthesizer, IVoiceCloner
     // The request's voice: a saved voice or a reference recording (with its transcript, also the continuation prompt).
     private (float[]? Reference, (string Text, float[] Latents)? Continuation) ResolveVoice(SpeechSynthesisOptions? options, CancellationToken cancellationToken)
     {
-        if (options?.VoiceProfile is { } profile)
+        if (options?.Voice?.Profile is { } profile)
         {
             if (profile.Architecture != VoxCpm2Adapter.Family)
             {
@@ -622,11 +622,11 @@ internal sealed class VoxCpm2Synthesizer : ISpeechSynthesizer, IVoiceCloner
             return (reference, continuation);
         }
 
-        if (options?.ReferenceAudio is { } recording)
+        if (options?.Voice?.Recording is { } recording)
         {
-            var samples = recording.ToModelInput(_inputRate).Samples.ToArray();
+            var samples = recording.ConvertTo(_inputRate, 1).Samples.ToArray();
             var reference = EncodeAudio(samples, padStart: false, cancellationToken);
-            (string, float[])? continuation = string.IsNullOrWhiteSpace(options.ReferenceText) ? null : (options.ReferenceText, EncodeAudio(samples, padStart: true, cancellationToken));
+            (string, float[])? continuation = string.IsNullOrWhiteSpace(options.Voice?.RecordingText) ? null : (options.Voice?.RecordingText, EncodeAudio(samples, padStart: true, cancellationToken));
             return (reference, continuation);
         }
 

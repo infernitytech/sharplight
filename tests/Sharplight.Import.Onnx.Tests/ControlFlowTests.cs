@@ -278,7 +278,7 @@ public class ControlFlowTests
                 Devices = [new DeviceSlot { Device = device }],
                 Fallback = device.Info.Kind == DeviceKind.Cpu ? null : new DeviceSlot { Device = Providers.Cpu },
                 Compile = new CompileOptions { SymbolBounds = new Dictionary<string, long> { [OnnxGraphAdapter.BatchSymbol] = batch } },
-                ReservePerDevice = 16L << 20,
+                DeviceReserveBytes = 16L << 20,
             });
         }
 
