@@ -1,7 +1,7 @@
 #!/bin/bash
 # #1308: Qwen3-30B-A3B-NVFP4 wikitext-2 PPL with the router ([2048 -> 128] f16) on the narrow form of the hand-written f16 GEMM (#1283,
 # default at 2,048-row steps) vs gemm_cm2 split-K (SHARPLIGHT_NATIVE_F16_NARROW=0), at 8,192 and 32,768 tokens, and the CPU reference.
-# The perturbation runs of benchmarks §388 (router logits x (1 +- 1e-6) in the narrow form's store) used a temporary DBG_EPS edit of
+# The perturbation runs of benchmarks §389 (router logits x (1 +- 1e-6) in the narrow form's store) used a temporary DBG_EPS edit of
 # gemm_f16_native.cu that is not part of the tree.
 cd "$(git rev-parse --show-toplevel)"
 export PATH=~/.dotnet:$PATH DOTNET_ROOT=~/.dotnet

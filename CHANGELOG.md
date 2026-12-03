@@ -10,6 +10,12 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Smaller device reserve on Apple GPUs (#1297, benchmarks §388): a load that sets no `DeviceReserveBytes` keeps 512 MiB free on Metal with
+  unified memory instead of 1 GiB (new `DeviceInfo.PlacementReserveBytes`, `PlacementOptions.DefaultReserveFor` /
+  `DefaultDeviceReserveBytes`). The working set the placement fills is already the system's headroom figure; Qwen3.8-27B UD-IQ3_XXS now
+  loads with a 16K context on a 16 GB Mac (Metal holds 202 MiB beyond the plan at 512 rows per pass, 739 MiB at 2048, no out-of-memory).
+  `sharplight --bench` prints each device's memory against the plan; PplBench steps at the decoder's rows per step when `--chunk` is larger.
+
 Vulkan prompt attention over FP8 KV caches at head size 512 (#1325, benchmarks §387): the register-softmax flash kernel `fe` takes
   f8e4m3_b32 caches as it takes q8_0 (rows converted to its f16 tiles). Before, Gemma 4's global layers (head size 512) over an FP8 cache
   (checkpoints that declare an FP8 `kv_cache_scheme`, e.g. unsloth/gemma-4-E4B-it-NVFP4) ran the per-(head, query) kernel, so prefill

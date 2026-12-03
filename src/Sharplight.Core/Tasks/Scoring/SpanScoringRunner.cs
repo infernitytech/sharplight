@@ -73,7 +73,7 @@ internal sealed class SpanScoringRunner : IDisposable
         {
             Devices = [.. o.Devices],
             Fallback = o.Fallback,
-            DeviceReserveBytes = o.DeviceReserveBytes ?? (1L << 30),
+            DeviceReserveBytes = o.DeviceReserveBytes ?? PlacementOptions.DefaultReserveFor(o.Devices),
             SegmentReserveBytes = o.PlacementSegmentReserveBytes(),
             SplitExperts = o.PlacementSplitExperts(),
             Compile = new CompileOptions

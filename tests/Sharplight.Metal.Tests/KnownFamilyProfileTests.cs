@@ -120,6 +120,23 @@ public sealed class KnownFamilyProfileTests
     }
 
     [Fact]
+    public void UnifiedMemoryDevicesReserveHalfTheDefault()
+    {
+        // #1297: the working set is already the system's headroom figure and Metal has no library workspaces, so a placement keeps 512 MiB
+        // free on unified memory instead of 1 GiB; a profile reports what the live device does.
+        var provider = new MetalProvider();
+        using var profiled = new MetalProfileDevice(provider.CreateKnownProfile("apple10"), new DeviceOptions());
+        Assert.Equal(512L << 20, profiled.Info.PlacementReserveBytes);
+        Assert.Equal(512L << 20, PlacementOptions.DefaultReserveFor([new DeviceSlot { Device = profiled }]));
+        Assert.Equal(0, MetalDeviceProperties.PlacementReserveBytesOf(DeviceKind.DiscreteGpu));
+        if (provider.CheckAvailability().IsAvailable)
+        {
+            var live = provider.GetDevices()[0];
+            Assert.Equal(live.Kind == DeviceKind.IntegratedGpu ? 512L << 20 : 0, live.PlacementReserveBytes);
+        }
+    }
+
+    [Fact]
     public void FamiliesShareOneCodeTier()
     {
         // MSL precompiled for one family serves every Apple-silicon Mac: the code tier descriptor (what stored sets are matched on) is the same
