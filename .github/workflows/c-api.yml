@@ -26,11 +26,14 @@ name: C API
 #                                          from the two Slang archives (packaging/c-api/pack-nuget.sh)
 #   publish (release/* pushes)             the archives (with the Slang ones) as assets of the GitHub release v<version>, the NuGet packages to nuget.org
 #   prerelease (main pushes)               the NuGet packages to the GitHub Packages feed of the owner (docs/releasing.md)
-#   nightly-pack, nightly-publish          daily (03:47 UTC) and manually with nuget-org-prerelease (#1074): no build. Sharplight.Native of the
-#     (schedule; dispatch with             newest green c-api.yml push run of main, repacked from that run's c-api-<rid> archives as
-#      nuget-org-prerelease)               0.X.0-alpha.<height> (tools/prerelease-target.sh, as prerelease.yml's managed packages) and pushed to
-#                                          nuget.org (environment nuget); skipped when that version is there already. `dry-run` packs it as an
-#                                          artifact and publishes nothing; `publish` works from main only
+#   nightly-pack, nightly-publish          the daily nuget.org alpha of Sharplight.Native (#1074, #1265), event-driven like prerelease.yml's:
+#     (main pushes; schedule fallback;     a green main push run (build, android, nuget, floor) whose tools/prerelease-target.sh says it is
+#      dispatch with nuget-org-prerelease) due (no listed prerelease in the last 20 h, not this height's version) repacks its c-api-<rid>
+#                                          archives as 0.X.0-alpha.<height> and pushes them to nuget.org (environment nuget, own
+#                                          concurrency group, recheck right before the push). The schedule (fallback; GitHub's cron here
+#                                          starts hours late or not at all) and manual runs build nothing and take the newest green main
+#                                          push run's archives. `dry-run` packs it as an artifact and publishes nothing; `publish` works
+#                                          from main only, whatever the time of the last alpha
 #
 # The build steps report themselves as `aot-step <rid> <step>` annotations (tools/aot-check/ci-step.sh), readable without a token:
 # bench/arm64/read_ci_results.py --workflow c-api.yml --aot.
@@ -42,7 +45,7 @@ on:
   pull_request:
     paths-ignore: ['docs/**', 'bench/**', '**.md']
   schedule:
-    - cron: '47 3 * * *' # daily, 03:47 UTC (half an hour after prerelease.yml's managed packages)
+    - cron: '47 3 * * *' # fallback for the daily nuget.org alpha, 03:47 UTC (starts hours late or not at all on this repository, #1265)
   workflow_dispatch:
     inputs:
       nuget-org-prerelease:
@@ -54,7 +57,7 @@ on:
 permissions:
   contents: read
 
-# The nightly nuget.org path has a group of its own, so it never replaces a pending main push run (one pending run per group).
+# The scheduled / manual nuget.org path has a group of its own, so it never replaces a pending main push run (one pending run per group).
 concurrency:
   group: c-api-${{ github.ref }}${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.nuget-org-prerelease != 'off')) && '-nuget-org' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -422,30 +425,49 @@ jobs:
           --skip-duplicate
           --no-symbols
 
-  # Daily nuget.org prerelease of Sharplight.Native (#1074, docs/releasing.md "Prerelease feed"), the C API's counterpart of
-  # prerelease.yml: nothing is built. The newest green push run of main of this workflow built, tested and packaged the seven runtimes;
-  # its c-api-<rid> archives are repacked with nuget.org's clean version 0.X.0-alpha.<height> (nbgv's 0.X.<height>-alpha.g<commit>
-  # of c-api-nuget would sort above the release branch's 0.X.N). The height is that run's commit's, so it may lag prerelease.yml's
-  # (whose CI runs also follow documentation-only commits).
+  # Daily nuget.org alpha of Sharplight.Native (#1074, #1265, docs/releasing.md "Prerelease feed"), the C API's counterpart of
+  # prerelease.yml. Event-driven like it: GitHub's cron on this repository starts many hours late or not at all (docs/releasing.md),
+  # so every green push run of main asks tools/prerelease-target.sh (as EVENT_NAME=workflow_run: nuget.org has no listed prerelease of
+  # Sharplight.Native from the last 20 h and not this height's version) and, when the alpha is due, repacks this run's c-api-<rid>
+  # archives with nuget.org's clean version 0.X.0-alpha.<height> (nbgv's 0.X.<height>-alpha.g<commit> of c-api-nuget would sort above
+  # the release branch's 0.X.N). The schedule (fallback, same rule) and manual runs build nothing: they take the newest green c-api.yml
+  # push run of main and its archives. The height is that run's commit's, so it may lag prerelease.yml's (whose CI runs also follow
+  # documentation-only commits).
   nightly-pack:
-    if: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.nuget-org-prerelease != 'off')) && !github.event.repository.fork }}
+    needs: [build, android, nuget, floor]
+    # Push runs of main: only when everything built and tested (build, android, nuget and floor green). The schedule and manual runs skip
+    # those jobs, hence !cancelled() (a skipped need would skip this job otherwise).
+    if: >-
+      !cancelled() && !github.event.repository.fork && (
+        (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          needs.build.result == 'success' && needs.android.result == 'success' &&
+          needs.nuget.result == 'success' && needs.floor.result == 'success') ||
+        github.event_name == 'schedule' ||
+        (github.event_name == 'workflow_dispatch' && inputs.nuget-org-prerelease != 'off'))
     runs-on: ubuntu-latest
     permissions:
       contents: read
       actions: read # find the c-api.yml run and download its archives
     outputs:
       feed: ${{ steps.target.outputs.feed }}
-      version: ${{ steps.target.outputs.version }}
       skip: ${{ steps.target.outputs.skip }}
+      nuget-org: ${{ steps.target.outputs.nuget_org }}
+      nuget-version: ${{ steps.target.outputs.nuget_version }}
+      sha: ${{ steps.run.outputs.sha }}
     steps:
+      # The run whose archives are repacked: this one for a push, else the newest green push run of main.
       - name: C API run
         id: run
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          read -r id sha url < <(gh run list -R "$GITHUB_REPOSITORY" --workflow c-api.yml --branch main --event push --status success \
-            --limit 1 --json databaseId,headSha,url --jq '.[0] | "\(.databaseId) \(.headSha) \(.url)"')
-          if [ -z "$id" ] || [ "$id" = null ]; then echo "::error::no green c-api.yml push run of main found"; exit 1; fi
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            id=$GITHUB_RUN_ID sha=$GITHUB_SHA url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          else
+            read -r id sha url < <(gh run list -R "$GITHUB_REPOSITORY" --workflow c-api.yml --branch main --event push --status success \
+              --limit 1 --json databaseId,headSha,url --jq '.[0] | "\(.databaseId) \(.headSha) \(.url)"')
+            if [ -z "$id" ] || [ "$id" = null ]; then echo "::error::no green c-api.yml push run of main found"; exit 1; fi
+          fi
           echo "c-api.yml run $id ($url), commit $sha"
           { echo "id=$id"; echo "sha=$sha"; echo "url=$url"; } >> "$GITHUB_OUTPUT"
 
@@ -460,12 +482,13 @@ jobs:
         with:
           setAllVars: true
 
-      # Feed and version as for prerelease.yml (schedule → nuget.org; dispatch: publish → nuget.org from main only, dry-run → none), and
-      # whether Sharplight.Native has that version on nuget.org already.
+      # Whether this run publishes the nuget.org alpha (nuget_org / nuget_version), as for prerelease.yml: a push run of main decides like
+      # prerelease.yml's workflow_run (a failed lookup only warns, the next green run tries again); the schedule by the same daily rule;
+      # a manual run: dry-run → feed none (pack only), publish → whenever the version is new (main only).
       - name: Target
         id: target
         env:
-          EVENT_NAME: ${{ github.event_name }}
+          EVENT_NAME: ${{ github.event_name == 'push' && 'workflow_run' || github.event_name }}
           REF: ${{ github.ref }}
           PUBLISH_NUGET_ORG: ${{ inputs.nuget-org-prerelease == 'publish' }}
           MAJOR_MINOR: ${{ steps.nbgv.outputs.MajorMinorVersion }}
@@ -476,69 +499,119 @@ jobs:
         run: bash tools/prerelease-target.sh
 
       - uses: actions/setup-dotnet@v4
-        if: steps.target.outputs.skip != 'true'
+        if: steps.target.outputs.nuget_org == 'true' || steps.target.outputs.feed == 'none'
         with:
           dotnet-version: '11.0.x'
 
-      # The seven c-api-<rid> archives (c-api-nuget comes along and is ignored by pack-nuget.sh).
+      # The seven c-api-<rid> archives (c-api-nuget comes along and is ignored by pack-nuget.sh): of this run for a push (no token, so
+      # download-artifact takes the current run), of the run found above otherwise.
       - uses: actions/download-artifact@v4
-        if: steps.target.outputs.skip != 'true'
+        if: steps.target.outputs.nuget_org == 'true' || steps.target.outputs.feed == 'none'
         with:
           pattern: c-api-*
           merge-multiple: true
           path: dist
           run-id: ${{ steps.run.outputs.id }}
-          github-token: ${{ github.token }}
+          github-token: ${{ github.event_name != 'push' && github.token || '' }}
 
       # With Sharplight.Native.KernelCompiler.Android when that run has the Slang archives (runs before #1114 do not).
       - name: Pack Sharplight.Native
-        if: steps.target.outputs.skip != 'true'
+        if: steps.target.outputs.nuget_org == 'true' || steps.target.outputs.feed == 'none'
         env:
-          VERSION: ${{ steps.target.outputs.version }}
+          VERSION: ${{ steps.target.outputs.nuget_version }}
           CAPI_REQUIRE_SLANG_ANDROID: 'false'
         run: tools/aot-check/ci-step.sh "nuget nightly" packaging/c-api/pack-nuget.sh dist nupkg "$VERSION"
 
       - uses: actions/upload-artifact@v4
-        if: steps.target.outputs.skip != 'true'
+        if: steps.target.outputs.nuget_org == 'true' || steps.target.outputs.feed == 'none'
         with:
-          name: c-api-nuget-${{ steps.target.outputs.version }}
+          name: c-api-nuget-${{ steps.target.outputs.nuget_version }}
           path: nupkg/*.nupkg
           if-no-files-found: error
 
       - name: Summary
         env:
           FEED: ${{ steps.target.outputs.feed }}
-          VERSION: ${{ steps.target.outputs.version }}
-          SKIP: ${{ steps.target.outputs.skip }}
+          NUGET_ORG: ${{ steps.target.outputs.nuget_org }}
+          VERSION: ${{ steps.target.outputs.nuget_version }}
+          NOTE: ${{ steps.target.outputs.note }}
           SHA: ${{ steps.run.outputs.sha }}
           URL: ${{ steps.run.outputs.url }}
         run: |
-          case "$FEED/$SKIP" in
-            nuget.org/true) line="Sharplight.Native $VERSION is on nuget.org already; nothing to publish" ;;
-            nuget.org/*) line="Packed Sharplight.Native $VERSION for nuget.org (job nightly-publish pushes it)" ;;
-            *) line="Dry run: packed Sharplight.Native $VERSION (artifact c-api-nuget-$VERSION), published nothing" ;;
-          esac
-          echo "$line (commit $SHA, c-api.yml run $URL)" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$NUGET_ORG" = true ]; then
+            line="Packed Sharplight.Native $VERSION for nuget.org (job nightly-publish pushes it)"
+          elif [ "$FEED" = none ]; then
+            line="Dry run: packed Sharplight.Native $VERSION (artifact c-api-nuget-$VERSION), published nothing"
+          else
+            line="No nuget.org alpha of Sharplight.Native from this run"
+          fi
+          { echo "$line (commit $SHA, c-api.yml run $URL)"; [ -z "$NOTE" ] || echo "nuget.org: $NOTE"; } | tee -a "$GITHUB_STEP_SUMMARY"
 
   nightly-publish:
     needs: nightly-pack
-    if: needs.nightly-pack.outputs.feed == 'nuget.org' && needs.nightly-pack.outputs.skip != 'true'
+    # !cancelled(): the build jobs nightly-pack needs are skipped on the schedule and manual runs, which would skip this job too.
+    if: ${{ !cancelled() && needs.nightly-pack.result == 'success' && needs.nightly-pack.outputs.nuget-org == 'true' }}
     runs-on: ubuntu-latest
     environment: nuget
+    # Shared by every trigger: one nuget.org publication at a time, and a pending one is replaced only by a newer publication (never by
+    # a main push run, whose workflow-level group is another).
+    concurrency:
+      group: c-api-nuget-org-publish
+      cancel-in-progress: false
     permissions:
+      contents: read
+      actions: read # look for this workflow's recent nuget.org pushes
       id-token: write # nuget.org trusted publishing (OIDC); the policy of this workflow file (c-api.yml, environment nuget)
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
         with:
-          name: c-api-nuget-${{ needs.nightly-pack.outputs.version }}
+          ref: ${{ needs.nightly-pack.outputs.sha }}
+          sparse-checkout: tools
+          sparse-checkout-cone-mode: true
+
+      # nuget.org lists a pushed version only minutes later, so the recheck also asks GitHub: a successful push step of another
+      # c-api.yml run (push, schedule or manual, not pull requests) in the last 20 h means the day's alpha is out (not for manual runs).
+      # Not filtered by the run's conclusion: a run can publish and still fail elsewhere, or still be running.
+      - name: Recent publications
+        id: recent
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          since=$(date -u -d '-20 hours' +%Y-%m-%dT%H:%M:%SZ)
+          recent=
+          for id in $(gh run list -R "$GITHUB_REPOSITORY" --workflow c-api.yml --branch main --created ">=$since" --limit 300 \
+              --json databaseId,event --jq '.[] | select(.event != "pull_request") | .databaseId'); do
+            [ "$id" = "$GITHUB_RUN_ID" ] && continue
+            url=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" --jq '.jobs[] | select(.name == "nightly-publish" and
+              any(.steps[]; .name == "Push Sharplight.Native" and .conclusion == "success")) | .html_url')
+            if [ -n "$url" ]; then recent=$url; break; fi
+          done
+          echo "recent=$recent" >> "$GITHUB_OUTPUT"
+
+      - name: Recheck
+        id: recheck
+        env:
+          EVENT_NAME: ${{ github.event_name == 'push' && 'workflow_run' || github.event_name }}
+          NUGET_VERSION: ${{ needs.nightly-pack.outputs.nuget-version }}
+          NUGET_INDEX: https://api.nuget.org/v3-flatcontainer/sharplight.native/index.json
+          RECENT_PUBLICATION: ${{ steps.recent.outputs.recent }}
+        run: bash tools/prerelease-target.sh recheck
+
+      - uses: actions/download-artifact@v4
+        if: steps.recheck.outputs.publish == 'true'
+        with:
+          name: c-api-nuget-${{ needs.nightly-pack.outputs.nuget-version }}
           path: nupkg
 
       - uses: actions/setup-dotnet@v4
+        if: steps.recheck.outputs.publish == 'true'
         with:
           dotnet-version: '11.0.x'
 
       - name: nuget.org login (trusted publishing)
         id: login
+        if: steps.recheck.outputs.publish == 'true'
         uses: NuGet/login@v1
         with:
           user: ${{ vars.NUGET_USER }}
@@ -547,9 +620,9 @@ jobs:
       # Sharplight.Native.KernelCompiler.Android) are the only packages here, so a too large one
       # fails the job instead of publishing nothing with a warning.
       - name: Push Sharplight.Native
+        if: steps.recheck.outputs.publish == 'true'
         env:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
-          VERSION: ${{ needs.nightly-pack.outputs.version }}
         run: |
           limit=$((250 * 1024 * 1024))
           for package in nupkg/*.nupkg; do
@@ -560,3 +633,10 @@ jobs:
             dotnet nuget push "$package" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
           done
           echo "Published $(cd nupkg && ls *.nupkg | sed 's/\.nupkg$//' | tr '\n' ' ')to nuget.org" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Summary
+        if: steps.recheck.outputs.publish != 'true'
+        env:
+          NOTE: ${{ steps.recheck.outputs.note }}
+        run: |
+          echo "Sharplight.Native not published to nuget.org: $NOTE" >> "$GITHUB_STEP_SUMMARY"

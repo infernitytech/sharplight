@@ -1254,8 +1254,12 @@ public sealed class MetalCodeTests
     public void QueryMemoryTakesTheSmallerOfTheWorkingSetLeftAndTheHostsFreeMemory()
     {
         const long WorkingSet = 12L << 30;
-        Assert.Equal(new DeviceMemoryInfo(WorkingSet, WorkingSet, 2L << 30, 0, true), MetalProvider.Memory(WorkingSet, 2L << 30, 20L << 30));
+        Assert.Equal(new DeviceMemoryInfo(WorkingSet, WorkingSet, 2L << 30, 0, true) { StableAvailable = 10L << 30 }, MetalProvider.Memory(WorkingSet, 2L << 30, 20L << 30));
         Assert.Equal((5L << 30), MetalProvider.Memory(WorkingSet, 2L << 30, 5L << 30).Available);
+        // The stable figure leaves the host's free pages out (#1263): what a load may place, whatever the moment's free memory.
+        Assert.Equal(10L << 30, MetalProvider.Memory(WorkingSet, 2L << 30, 5L << 30).StableAvailable);
+        Assert.Equal(10L << 30, MetalProvider.Memory(WorkingSet, 2L << 30, 5L << 30).PlanningAvailable);
+        Assert.Equal(0, MetalProvider.Memory(WorkingSet, 13L << 30, 5L << 30).StableAvailable);
         Assert.Equal(0, MetalProvider.Memory(WorkingSet, 13L << 30, 5L << 30).Available);
         Assert.Equal(WorkingSet, MetalProvider.Memory(WorkingSet, 0, 64L << 30).Capacity);
     }
@@ -1266,12 +1270,14 @@ public sealed class MetalCodeTests
         const long WorkingSet = 12L << 30;
         // The host has more free memory than the budget leaves: the budget bounds it.
         var roomy = MetalDevice.Memory(WorkingSet, WorkingSet, 1L << 30, 2L << 30, 20L << 30);
-        Assert.Equal(new DeviceMemoryInfo(WorkingSet, WorkingSet, 2L << 30, 1L << 30, true), roomy);
+        Assert.Equal(new DeviceMemoryInfo(WorkingSet, WorkingSet, 2L << 30, 1L << 30, true) { StableAvailable = 10L << 30 }, roomy);
         // Other processes hold most of the RAM: available = the host's free memory, budget = what we hold plus it.
         var busy = MetalDevice.Memory(WorkingSet, WorkingSet, 1L << 30, 2L << 30, 5L << 30);
         Assert.Equal(5L << 30, busy.Available);
         Assert.Equal(7L << 30, busy.Budget);
-        Assert.Equal(6L << 30, busy.Capacity);
+        // The stable budget is the working set less our usage; the capacity counts it, not the host's free pages (#1263).
+        Assert.Equal(10L << 30, busy.StableAvailable);
+        Assert.Equal(11L << 30, busy.Capacity);
         Assert.True(busy.IsExact);
         // A configured budget (--gpu-mem) below both stays the bound; over-allocation gives 0, never a negative figure.
         Assert.Equal(1L << 30, MetalDevice.Memory(WorkingSet, 3L << 30, 0, 2L << 30, 5L << 30).Available);

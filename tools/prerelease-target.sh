@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Picks the feeds and the package versions of a prerelease.yml run (#1061, #1261, docs/releasing.md "Prerelease feed").
+# Picks the feeds and the package versions of a prerelease.yml run (#1061, #1261, docs/releasing.md "Prerelease feed"), and of
+# c-api.yml's Sharplight.Native alpha (#1265: its green push runs of main call it as EVENT_NAME=workflow_run, with NUGET_INDEX of
+# sharplight.native).
 #
 #   workflow_run (a green CI push run of main)  → GitHub Packages, nbgv's NuGetPackageVersion (0.6.323-alpha.g70c95c69fc), and
 #                                                 also nuget.org as 0.6.0-alpha.<height> when the daily alpha is due (below)
