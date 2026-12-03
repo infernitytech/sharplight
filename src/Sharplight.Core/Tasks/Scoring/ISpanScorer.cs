@@ -41,6 +41,12 @@ public interface ISpanScorer : ITaskClient
     public DecisionPromptFormat? DecisionFormat { get; }
 
     /// <summary>
+    /// The calibration of the model's typed decisions (answer temperatures, score biases; <see cref="DecisionPrompts.Answer"/>), from the model;
+    /// <see cref="DecisionCalibration.None"/> when it brings none (and for scorers that do not implement it).
+    /// </summary>
+    public DecisionCalibration DecisionCalibration => DecisionCalibration.None;
+
+    /// <summary>
     /// Scores the options of a prompt in one forward pass. The segments are tokenized one by one (BOS first when the tokenizer adds one) and
     /// the question and option segments become spans; an option belongs to the last question before it, or to the first question after it
     /// when it comes before any question (a prompt that lists the options before the question, such as Decision 2.0's).
