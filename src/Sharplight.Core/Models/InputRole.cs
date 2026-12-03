@@ -134,4 +134,11 @@ public enum InputRole
     /// row, pruned row count, position of that row), one per run of the pass (a run without pruned rows has 0 rows).
     /// </summary>
     PrunedSequenceRuns,
+    /// <summary>
+    /// Graphs with <see cref="PrunedRows"/> and <see cref="AttentionLookahead"/> (#1326, the multimodal graph of Gemma 4): the lookahead entries
+    /// of the <see cref="PrunedRows"/>, i32 [<see cref="WellKnown.PrunedLookaheadSymbol"/>], read by the cached attention of the pruned layers.
+    /// One entry per pruned row (the <see cref="AttentionLookahead"/> entries they select; each run's pruned rows are its suffix, so they reach
+    /// pruned rows only) when some pruned row looks ahead, else a single ignored entry.
+    /// </summary>
+    PrunedAttentionLookahead,
 }
