@@ -1,16 +1,34 @@
 using Sharplight.Models;
 using Sharplight.Scoring;
 using Sharplight.Tasks;
+using Sharplight.Vision;
 
 namespace Sharplight.Serving.Tests;
 
 /// <summary>
 /// A span scorer whose option score is the number of exclamation marks in the option's text; a prompt costs one token per character.
 /// Options belong to questions by <see cref="ISpanScorer.ScoreAsync"/>'s rule. By default at most 2 questions, 4 options and 64 tokens per
-/// prompt (over the token limit throws like the real scorer) and no decision prompt format. Records the segments and options of every call.
+/// prompt (over the token limit throws like the real scorer) and no decision prompt format. Records the segments and options of every call, and
+/// the images of <see cref="ISpanScorer.ScoreWithImagesAsync"/> (taken only with <c>images</c>).
 /// </summary>
-internal sealed class FakeSpanScorer(DecisionPromptFormat? format = null, int maxTokens = 64, int maxQuestions = 2, int maxOptions = 4) : ISpanScorer
+internal sealed class FakeSpanScorer(DecisionPromptFormat? format = null, int maxTokens = 64, int maxQuestions = 2, int maxOptions = 4, bool images = false) : ISpanScorer
 {
+    public bool SupportsImages => images;
+
+    public List<IReadOnlyList<RgbImage>> Images { get; } = [];
+
+    public Task<SpanScoringResult> ScoreWithImagesAsync(IReadOnlyList<PromptSegment> segments, IReadOnlyList<RgbImage> given, SpanScoringOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (given.Count > 0 && !images)
+        {
+            throw new NotSupportedException("fake: no images");
+        }
+
+        Images.Add(given);
+        return ScoreAsync(segments, options, cancellationToken);
+    }
+
     public TaskClientMetadata Metadata { get; } = new(ModelKinds.SpanScoring, "fake-decision", "fake");
 
     public DecisionPromptFormat? DecisionFormat => format;
