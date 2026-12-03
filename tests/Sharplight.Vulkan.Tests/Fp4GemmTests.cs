@@ -240,11 +240,13 @@ public sealed class Fp4GemmTests
     /// A routed expert MLP of NVFP4 expert stacks (gate / up with SiLU · mul, then down per slot, summed over the slots) at batched decode
     /// and prompt sizes: on CUDA with <c>block_scaled_fp4</c> the grouped FP4 GEMM (the gate / up pair as one dual launch), whose FP4
     /// activations put the result about 10 % (relative L2) from the oracle; a wrong routing tile, expert offset or epilogue is of order 1.
+    /// 300 tokens put 75 items on each expert: the 128-row routing tiles' rows past 64 (which #1107's grouped GEMM never stored, #1160).
     /// </summary>
     [Theory]
     [InlineData("nvfp4_gs", 12)]
     [InlineData("nvfp4_gs", 70)]
     [InlineData("nvfp4", 200)]
+    [InlineData("nvfp4_gs", 300)]
     public void RoutedExperts(string fmt, int t) => RoutedExpertMlp(fmt, t, weighted: false);
 
     /// <summary>
@@ -263,18 +265,20 @@ public sealed class Fp4GemmTests
         Gpu.Require();
         var (graph, x, ids, routeWeights) = RoutedExpertGraph(fmt, weighted);
         var steps = new[] { RoutedExpertStep(t, x, ids, routeWeights) };
-        var gpu = Diff.RunVulkan(graph, steps, maxTokens: 256)[0];
-        var cpu = Diff.RunCpu(graph, steps, maxTokens: 256)[0];
+        var gpu = Diff.RunVulkan(graph, steps, maxTokens: Math.Max(256, t))[0];
+        var cpu = Diff.RunCpu(graph, steps, maxTokens: Math.Max(256, t))[0];
         double relative = RelativeL2(gpu, cpu, cpu.Length);
         Assert.True(relative < 0.2, $"{fmt}, T={t}: {relative:E2} (relative L2) away from the oracle");
     }
 
     /// <summary>
-    /// <see cref="WeightedRoutedExperts"/> at 50 items per expert, where on CUDA with <c>block_scaled_fp4</c> and <c>tensor_copies</c> the
-    /// grouped dual gate / up FP4 GEMM (128-row routing tiles) stores the down projection's FP4 rows itself, one per item (<c>F4_QOUT</c> with
+    /// <see cref="WeightedRoutedExperts"/> at 160 items per expert, where on CUDA with <c>block_scaled_fp4</c> the grouped dual gate / up FP4
+    /// GEMM (128-row routing tiles) stores the down projection's FP4 rows itself, one per item (<c>F4_QOUT</c> with
     /// <c>F4_MOE</c>, then <c>fp4_rescale</c>; #1160), instead of f32 rows that <c>quantize_fp4</c> converts, as it does for the same tokens in a
     /// step of 10 items per expert. On those tokens the stored codes must be about as close to the oracle as quantize_fp4's; a wrong code,
-    /// scale or item row is of order 1.
+    /// scale or item row is of order 1. The store is off by default (it measured slower) and needs the routing tiles'
+    /// tensor-copy form, so the test runs with <c>SHARPLIGHT_NATIVE_FP4_MOE_QSTORE=128</c> (or any value up to 160) and
+    /// <c>SHARPLIGHT_NATIVE_FP4_MOE_TMA=128</c> only.
     /// </summary>
     [Theory]
     [InlineData("nvfp4")]
@@ -282,15 +286,17 @@ public sealed class Fp4GemmTests
     public void RoutedExpertsStoreFp4Rows(string fmt)
     {
         Gpu.Require();
+        Assert.SkipUnless(Sharplight.Shaders.DiagnosticSwitches.NativeFp4MoeStorePerExpert is > 0 and <= 160 && Sharplight.Shaders.DiagnosticSwitches.NativeFp4MoeTma >= 128,
+            "the FP4 row store is off (SHARPLIGHT_NATIVE_FP4_MOE_QSTORE, SHARPLIGHT_NATIVE_FP4_MOE_TMA)");
         const int K = 512;
         const int Small = 40;
-        const int T = 200;
+        const int T = 640;
         var (graph, x, ids, routeWeights) = RoutedExpertGraph(fmt, weighted: true);
         var big = RoutedExpertStep(T, x, ids, routeWeights);
         var small = RoutedExpertStep(Small, x, ids, routeWeights);
         Step[] steps = [small, big];
-        var gpu = Diff.RunVulkan(graph, steps, maxTokens: 256);
-        var cpu = Diff.RunCpu(graph, steps, maxTokens: 256);
+        var gpu = Diff.RunVulkan(graph, steps, maxTokens: T);
+        var cpu = Diff.RunCpu(graph, steps, maxTokens: T);
         double separate = RelativeL2(gpu[0], cpu[0], Small * K);
         double storedSameRows = RelativeL2(gpu[1], cpu[0], Small * K);
         double stored = RelativeL2(gpu[1], cpu[1], T * K);
@@ -342,10 +348,10 @@ public sealed class Fp4GemmTests
             routes[r * Slots + 1] = (r * 3 + 1) % Experts == r % Experts ? (r + 1) % Experts : (r * 3 + 1) % Experts;
         }
 
-        var data = Rnd.F(200L * K, 5)[..(t * K)];
+        var data = Rnd.F(Math.Max(t, 200L) * K, 5)[..(t * K)];
         return routeWeights is null
             ? new Step(t, 0, (x, data), (ids, routes))
-            : new Step(t, 0, (x, data), (ids, routes), (routeWeights, Rnd.F(200L * Slots, 6)[..(t * Slots)].Select(v => 0.25f + Math.Abs(v)).ToArray()));
+            : new Step(t, 0, (x, data), (ids, routes), (routeWeights, Rnd.F(Math.Max(t, 200L) * Slots, 6)[..(t * Slots)].Select(v => 0.25f + Math.Abs(v)).ToArray()));
     }
 
     private static double RelativeL2(float[] a, float[] b, int count)

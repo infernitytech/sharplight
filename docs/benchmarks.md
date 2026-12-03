@@ -36349,3 +36349,95 @@ wherever the feature is. §323's other idea, one key range per row at short dept
 
 **Left.** The other fused reductions (splitk, gemm_kq, multi-GEMM, the FP8 split-K) still need `CrossWorkgroupFences` and call
 `DeviceMemoryBarrier()` directly; porting them to `XWG_FENCE` would open them on Metal too (docs/notes/metal.md "Cross-threadgroup hand-offs").
+
+## 355. Grouped FP4 MoE GEMM with tensor copies (#1160, follow-up of §346): the 128-row routing tile computed only 64 of its rows since #1107 (Qwen3-30B-A3B-NVFP4 wikitext-2 PPL 26,438 → 9.349 at 2,048-row steps); with it fixed the 128-row tile is 2-19 % faster than the 32-row one from 32 items per expert. Persistent blocks with a copy warp for the 16- / 32-row tiles: decode −1.7 / −2.3 % at 16 / 64 rows, 256-row prompt step 12.08 → 10.94 ms. The dual gate / up storing the down projection's FP4 rows measured slower and stays off (RTX 5090, CUDA) (2026-12-03)
+
+Issue #1160. Machine 9031898e6dc8: RTX 5090 (32 GB, sm_120, 1.79 TB/s), `RedHatAI/Qwen3-30B-A3B-NVFP4` (imported as NVFP4_GS), BatchBench as in
+§346 (`bench/results/s1160/dec.sh` / `mix.sh`: the profile scripts of §346 with `--slots 8` for prompt steps, which do not fit 32 GB at 64
+slots), PplBench on wikitext-2 (`--seq 2048 --tokens 8192`, steps of `--chunk` rows). Step numbers are BatchBench's GPU-time minimum of the
+free-running steps. Raw data: [`bench/results/s1160/`](../bench/results/s1160) (`prof/` per-kernel profiles, `sweep/` decode tiles, `mixed/`
+prompt sizes, `final.log` / `rep.log` the first runs, `fix.log` / `tile.log` / `ppl.log` the runs after the tile fix).
+
+**The 128-row routing tile (a correctness fix).** `EmitNativeFp4Moe` took the kernel shape of a 128-row routing tile from the dense GEMM's rule
+for 128-row batches, `NativeFp4Tile(128)`, which is the 64-row tile of 65-256-row batches. moe_route sorts the items into tiles of 128, so
+every block computed and stored rows 0-63 of its routing tile and never rows 64-127: from 32 items per expert on average (Qwen3-30B-A3B: 512
+prompt rows a step, 8 slots of 128 experts), wrong expert outputs for any expert with more than 64 items in the step. `NativeFp4MoeTile` now
+gives the 128-row tile and throws when a shape's rows differ from the routing tile's. Without tensor copies it has 4 x 2 warps of 32 x 64
+outputs: the dense prompt tile's 2 x 4 of 64 x 32 gave wrong NVFP4_GS products on partial routing tiles (`Fp4GemmTests.RoutedExperts`
+nvfp4_gs at T = 12 / 70 / 300 with the 128-row tile, NVFP4 right; the cause is not found, #1160 follow-up issue), and runs as fast (table
+below). `Fp4GemmTests.RoutedExperts(nvfp4_gs, 300)` covers the tile (75 items per expert); the routed tests passed before because their
+batches stayed at or below 64 items per expert.
+
+| wikitext-2, Qwen3-30B-A3B-NVFP4 | main (b03180d4) | #1160 |
+|---|---:|---:|
+| steps of 2,048 rows (128 items per expert) | 26,438 | 9.3491 |
+| steps of 512 rows (32) | 3,027 | 9.3491 |
+
+The same NLL as with the 32-row tile at every step (`SHARPLIGHT_NATIVE_FP4_MOE_TILE=32`: 9.3491). Every prompt-step number of §346 at 512
+rows and more, and its 128-row tile sweep, were measured while the tile skipped half its rows.
+
+**The tile rule, re-measured** (prompt step GPU ms, two runs; `tile.log`, `fix.log`):
+
+| prompt step (items per expert) | 32-row tile | 128-row tile, 2 x 4 warps | 128-row tile, 4 x 2 warps (kept) |
+|---|---:|---:|---:|
+| 8 x 32 (16) | 10.89 / 10.89 | 11.64 / 11.62 | |
+| 8 x 48 (24) | 12.59 / 12.77 | 12.98 / 12.95 | |
+| 8 x 64 (32) | 14.89 / 14.68 | 14.36 / 14.29 | 14.40 / 14.43 |
+| 8 x 128 (64) | 23.75 / 24.26 | 21.10 / 20.82 | 20.89 / 20.83 |
+| 8 x 256 (128) | 43.81 / 43.78 | 35.31 / 35.35 | 35.77 / 35.19 |
+
+The rule stays: 16 rows up to 12 items per expert, 32 below 32, 128 from 32. The step numbers of main's build (33.39 ms at 2,048 rows, 22.1
+at 1,024) are below the fixed ones because its tiles did half the work.
+
+**What changed besides.**
+* `F4_MOE` with `F4_TMA` (`gemm_fp4_native.cu`): persistent blocks walk the (routing tile, weight tile) pairs, so the wait for the routing words
+  and the pipeline's start are paid once per block, and the launch is one wave (so it may run as a programmatic dependent; the old grid of
+  weight tiles x (items / tile + E) blocks never was). The copy warp's lane 0 copies the expert's weight steps by tensor copies over the stacks
+  as one E x N matrix (expert offset in the row coordinate); its 32 lanes gather the routed activation rows by `cp.async` into the layout of the
+  dense form's swizzled box, and each lane's copies arrive on the stage's full barrier (`cp.async.mbarrier.arrive.noinc`, 33 arrivals per
+  stage). The same results bit for bit as the `cp.async` form. Default for the 16- and 32-row tiles; `SHARPLIGHT_NATIVE_FP4_MOE_TMA=n` sets the
+  largest tile with tensor copies (0: none).
+* `F4_QOUT` with `F4_MOE` (item 3): the dual gate / up can store the down projection's FP4 rows itself, one per item, with `fp4_rescale`
+  completing the scales (as #1126 does for dense pairs), so the f32 rows and the down projection's `quantize_fp4` go. Off by default
+  (`SHARPLIGHT_NATIVE_FP4_MOE_QSTORE=n`: from n items per expert, on the 128-row tile with tensor copies), see below.
+* `fp4_rescale` runs a warp per row (it ran a 128-thread block per row, of which K / 64 = 12 threads worked at K = 768): 19.3 → 6.8 µs per
+  layer at 16,384 rows; this is also the dense store of #1126.
+* `SHARPLIGHT_NATIVE_FP4_MOE_TILE=16|32|128` fixes the routing tile (the sweep's override, now a switch).
+
+**Decode** (GPU ms; "main" is this branch with `SHARPLIGHT_NATIVE_FP4_MOE_TMA=0`, the code path of main; decode tiles hold at most 64 rows, so
+the tile bug did not touch these numbers):
+
+| step | main | #1160 | Δ |
+|---|---:|---:|---:|
+| decode 16 rows | 6.36 / 6.36 | 6.25 / 6.25 | −1.7 % |
+| decode 32 rows (16-row tile) | 7.93 | 7.84 | −1.1 % |
+| decode 64 rows | 10.11 / 10.14 | 9.88 / 9.90 | −2.3 % |
+| prompt 8 x 32 (32-row tile) | 12.08 | 10.94 | −9.4 % |
+
+**The FP4 row store loses.** With the store, prompt steps are 0.3-0.9 ms slower (`fix.log`, two runs: 512 rows 14.85 / 14.76 against
+14.41 / 14.44 ms without, 1,024 rows 21.42 / 21.45 against 21.00 / 20.89, 2,048 rows 36.17 / 36.36 against 35.39 / 35.46), and the stored
+codes lose a little: PPL 9.4422 against 9.3491 at 2,048-row steps (the rows' 16-value groups are coded against the warp's provisional scale and
+re-coded by `fp4_rescale` against the row's global scale, two roundings where `quantize_fp4` has one). The 128-row tile's 4 x 2 warps without
+tensor copies have no `F4_QOUT` form (64 outputs per warp); the tensor-copy tile (2 x 4) does. So `NativeFp4MoeStorePerExpert` is 0 and the
+`RoutedExpertsStoreFp4Rows` tests run with `SHARPLIGHT_NATIVE_FP4_MOE_QSTORE=128 SHARPLIGHT_NATIVE_FP4_MOE_TMA=128` only. Tensor copies at
+128 rows are behind too (with the store: 14.93-15.01 / 21.48-21.51 / 36.63-36.67 ms), so the tile stays on `cp.async` above 32 rows.
+
+**Decode is bandwidth-bound.** A temporary count of the routing tiles (printf in the kernel, not committed) gives 79 active experts per layer at
+16 decode rows and up to 98 at 64. The dual gate / up streams 1.97 MB of NVFP4_GS weights per expert, so 75.5 µs (16 rows) and 101.9 µs (64
+rows) are 2.06 and 1.9 TB/s, at the 5090's DRAM rate (some L2 hits). The down projection likewise (98 x 0.98 MB in 54 µs). §346's comparison
+with CUTLASS's 2 x 47.4 µs per layer does not hold kernel for kernel: vLLM's profile (`bench/results/s1021/prof/vllm_q30nvfp4_decode64.txt`)
+averages the grouped kernel over its prefill calls too (60.5 µs over 6,240 calls), and its greedy text routes differently (§343).
+
+**The decode tile rule (item 2 of the issue).** At 32 decode rows the serialized profile puts the 128-row tile ahead (gate / up + down
+81.1 + 42.3 against 85.6 + 46.9 µs per layer) and the free-running step behind (8.04 against 7.93 ms; §346: 9.57 against 8.60). It is not the
+dependent launches nor concurrent launches: without them (`SHARPLIGHT_DISABLE_FEATURES=dependent_launches`, `SHARPLIGHT_CUDA_CONCURRENT=0`) the
+gap stays (8.72 vs 8.04, 8.56 vs 7.98). An nsys trace of the free-running step with graph nodes (`--cuda-graph-trace=node`,
+`bench/results/s1160/nsys_gaps.py`) shows the same gaps between kernels for both tiles (0.39 µs before, 0.18 µs after each grouped GEMM) and the
+grouped GEMMs themselves at 56.6 µs (16-row tile) against 59.5 µs (128) per launch, +0.28 ms per step, the whole step difference (8.59 →
+8.90 ms). The serialized profile times the 16-row tile's launches 15 % slower than they run in the step (66.3 against 56.6 µs) and the
+128-row tile's 4 % (61.7 against 59.5): its per-launch timing misjudges the many-small-blocks kernel, so decode tiles keep following the
+step time. (At 32 decode rows the experts see at most 64 items, so these 128-row numbers are unaffected by the tile bug.)
+
+**Left.** The cause of the 2 x 4-warp tile's NVFP4_GS error without tensor copies; the down projection's f32 per-item rows (134 MB per layer at
+2,048 rows) summed over the slots by a separate pass; the RTX PRO 6000 re-measure of the prompt steps against vLLM, since §346's were
+measured with the broken tile.

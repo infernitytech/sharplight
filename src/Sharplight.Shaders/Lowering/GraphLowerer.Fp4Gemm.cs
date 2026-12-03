@@ -357,7 +357,27 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private bool NativeFp4MoeTensorCopies(int tileRows, bool dual)
         => tileRows <= (DiagnosticSwitches.NativeFp4MoeTma ?? NativeFp4MoeTmaMaxTile) && DiagnosticSwitches.NativeFp4Tma && _opt.Has(DeviceFeatures.TensorCopies)
-           && _opt.MaxSharedMemory >= NativeFp4Shared(NativeFp4Tile(tileRows, dual, true), true);
+           && _opt.MaxSharedMemory >= NativeFp4Shared(NativeFp4MoeTile(tileRows, dual, true), true);
+
+    /// <summary>
+    /// The tile shape of the grouped FP4 GEMM for routing tiles of <paramref name="tileRows"/> rows (one of <see cref="NativeFp4MoeTiles"/>): the
+    /// dense GEMM's shape whose token rows are the routing tile's (16, 32, or its largest prompt tile for 128). Not <see cref="NativeFp4Tile"/> of
+    /// the routing rows themselves: for 128 that gives the 64-row tile of 65-256-row batches, and the blocks then computed and stored only the
+    /// first 64 rows of each 128-row routing tile (#1107's grouped GEMM above 64 items per expert, found in #1160). Without tensor copies the
+    /// 128-row tile has 4 x 2 warps of 32 x 64 outputs instead of the dense 2 x 4 of 64 x 32: the latter gives wrong NVFP4_GS products on
+    /// partial routing tiles (Fp4GemmTests.RoutedExperts, cause not found yet), and the former runs Qwen3-30B-A3B-NVFP4's 1,024- and 2,048-row
+    /// prompt steps as fast (RTX 5090: 20.8-21.0 vs 20.8-21.2 ms, 35.2-35.9 vs 35.3-35.5 ms). It has no F4_QOUT form (32 outputs per warp).
+    /// </summary>
+    private static (int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) NativeFp4MoeTile(int tileRows, bool dual, bool tma)
+    {
+        (int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) shape = tileRows == 128 && !tma ? (128, 128, 4, 2, 2, 1) : NativeFp4Tile(tileRows == 128 ? long.MaxValue : tileRows, dual, tma);
+        if (shape.Bm != tileRows)
+        {
+            throw new InvalidOperationException($"The grouped FP4 GEMM has no {tileRows}-row tile (got {shape.Bm} rows).");
+        }
+
+        return shape;
+    }
 
     /// <summary>Routing tile rows up to which the grouped FP4 GEMM runs with tensor copies by default (<see cref="NativeFp4MoeTensorCopies"/>).</summary>
     private const int NativeFp4MoeTmaMaxTile = 32;
@@ -368,10 +388,10 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// Routing tile rows of the grouped FP4 GEMM for <paramref name="items"/> routed items over <paramref name="experts"/> experts: 16-row
     /// tiles while experts see a few items on average (batched decode: each tile streams its expert's weights once), 32 below 32 items per
-    /// expert, 128 (the dense prompt GEMM's tile, <see cref="NativeFp4Tile"/>) from there. Step GPU ms of Qwen3-30B-A3B-NVFP4 on the RTX PRO
-    /// 6000 (docs/benchmarks.md section 346) by tile 16 / 32 / 64 / 128: 64 decode rows (4 items per expert) 10.95 / 11.61 / 14.91 / 12.14;
-    /// 256-row prompt (16) 14.59 / 14.14 / - / 16.32; 384 (24) 19.23 / 17.84 / - / 19.13; 512 (32) - / 20.66 / 22.57 / 20.23; 1,024 (64)
-    /// - / 35.56 / 35.55 / 28.09; 2,048 (128) - / 66.49 / 61.74 / 44.23. The 64-row tile never wins.
+    /// expert, 128 (the dense prompt GEMM's 128-row tile, <see cref="NativeFp4MoeTile"/>) from there. Step GPU ms of Qwen3-30B-A3B-NVFP4 on the
+    /// RTX 5090 (docs/benchmarks.md section 355) by tile 32 / 128: 256-row prompt (16 items per expert) 10.89 / 11.62-11.64; 384 (24)
+    /// 12.59-12.77 / 12.95-12.98; 512 (32) 14.68-14.89 / 14.34-14.35; 1,024 (64) 23.75-24.26 / 20.78-20.85; 2,048 (128) 43.78-43.81 /
+    /// 35.29-35.32. (Section 346's 128-row numbers were measured while that tile computed only 64 of its rows.)
     /// </summary>
     private static int NativeFp4MoeTileRows(long items, long experts)
     {
@@ -430,7 +450,7 @@ internal sealed partial class GraphLowerer
         foreach (int bm in NativeFp4MoeTiles)
         {
             bool tma = NativeFp4MoeTensorCopies(bm, isDual);
-            var shape = NativeFp4Tile(bm, isDual, tma);
+            var shape = NativeFp4MoeTile(bm, isDual, tma);
             var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("F4_BM", shape.Bm), ("F4_BN", shape.Bn), ("F4_WM", shape.Wm), ("F4_WN", shape.Wn),
                 ("F4_STAGES", shape.Stages), ("F4_MINB", shape.MinBlocks), ("F4_GS", w.Type == DataType.NVFP4_GS ? 1 : 0), ("DUAL", isDual ? 1 : 0), ("F4_MOE", 1),
                 ("EXPERT_BYTES", w.Type.ByteSize(k) * n + "ull"), ("S", slots), ("MAXTILES", maxTiles), ("X_TOKEN", perSlot ? 0 : 1));
@@ -490,24 +510,35 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
+    /// Items per expert from which the grouped dual FP4 GEMM stores its readers' FP4 rows by default (<see cref="Fp4MoeStoreMinItems"/>); 0: only
+    /// with <c>SHARPLIGHT_NATIVE_FP4_MOE_QSTORE=n</c>. The store loses on the RTX 5090 (docs/benchmarks.md section 355): Qwen3-30B-A3B-NVFP4
+    /// prompt step GPU ms without / with it, 512 rows (32 items per expert) 14.34-14.35 / 14.68-14.72, 1,024 (64) 20.78-20.85 / 21.34-21.36,
+    /// 2,048 (128) 35.29-35.32 / 36.00-36.27 (its <c>F4_QOUT</c> epilogue and <c>fp4_rescale</c> cost more than the f32 rows and quantize_fp4
+    /// they replace), and wikitext-2 PPL at 2,048-row steps goes 9.349 → 9.442.
+    /// </summary>
+    private const long NativeFp4MoeStorePerExpert = 0;
+
+    /// <summary>
     /// The smallest batch (in items) from which the grouped dual FP4 GEMM writing <paramref name="output"/> (f32 rows <paramref name="y"/> of
-    /// <paramref name="n"/> values per item) stores its readers' FP4 activation rows (<c>F4_QOUT</c>): the batches on its 128-row routing tiles
-    /// with tensor copies (from 32 items per expert, <see cref="NativeFp4MoeTileRows"/>), where one warp holds a whole 16-value scale group of
-    /// each of its rows. long.MaxValue when that does not apply: a reader is not an expert product on the grouped FP4 GEMM, the value is a
-    /// segment output, n is no multiple of 256, or <c>SHARPLIGHT_FP4_QSTORE_MIN_ROWS=0</c>.
+    /// <paramref name="n"/> values per item) stores its readers' FP4 activation rows (<c>F4_QOUT</c>): batches of <see cref="NativeFp4MoeStorePerExpert"/>
+    /// items per expert and more (off by default), on its 128-row routing tiles (<see cref="NativeFp4MoeTileRows"/>), where one warp holds a whole 16-value scale
+    /// group of each of its rows. long.MaxValue when that does not apply: a reader is not an expert product on the grouped FP4 GEMM, the value
+    /// is a segment output, n is no multiple of 256, the routing tile is fixed to another height, or <c>SHARPLIGHT_FP4_QSTORE_MIN_ROWS=0</c> /
+    /// <c>SHARPLIGHT_NATIVE_FP4_MOE_QSTORE=0</c> (a positive value replaces <see cref="NativeFp4MoeStorePerExpert"/>).
     /// </summary>
     private long Fp4MoeStoreMinItems(Value output, TensorRef y, long n, long experts, long matvecMaxItems)
     {
-        if (DiagnosticSwitches.Fp4StoreMinRows is <= 0 || n % 256 != 0 || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena
+        long perExpert = DiagnosticSwitches.NativeFp4MoeStorePerExpert ?? NativeFp4MoeStorePerExpert;
+        if (perExpert <= 0 || DiagnosticSwitches.Fp4StoreMinRows is <= 0 || n % 256 != 0 || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena
             || RootOf(output) != output || _fp4Copies.ContainsKey(output) || _seg.Outputs.Any(o => RootOf(o) == output)
-            || NativeFp4Tile(128, true, NativeFp4MoeTensorCopies(128, true)) is var tile && tile.Bn != tile.Wn * 32 || !ExpertFp4Readers(output, n))
+            || NativeFp4MoeTile(128, true, NativeFp4MoeTensorCopies(128, true)) is var tile && tile.Bn != tile.Wn * 32 || !ExpertFp4Readers(output, n))
         {
             return long.MaxValue;
         }
 
-        long first = DiagnosticSwitches.NativeFp4MoeTile is { } fixedTile && NativeFp4MoeTiles.Contains(fixedTile)
-            ? fixedTile == 128 ? 0 : long.MaxValue
-            : 32 * experts;
+        long first = DiagnosticSwitches.NativeFp4MoeTile is { } fixedTile && NativeFp4MoeTiles.Contains(fixedTile) && fixedTile != 128
+            ? long.MaxValue
+            : perExpert * experts;
         return first == long.MaxValue ? first : Math.Max(first, matvecMaxItems + 1);
     }
 

@@ -3,7 +3,7 @@
 // exact f32 scale (K / 16 per row, dense). The row's global scale gx = max scale / 448, so its largest group's scale becomes 448 as in
 // quantize_fp4, and each group's E4M3 scale is the E4M3 code of scale / gx (round to nearest even). A file of its own: the CUDA provider
 // loads a source's first kernel. One warp per row (8 groups per lane and step), four rows per block of 128 threads (a block per row left
-// most threads idle: K / 64 of them read; 19 -> ... us per Qwen3-30B-A3B layer at 16,384 rows of 768, #1160); requires K % 256 == 0.
+// most threads idle: K / 64 of them read; 19.3 -> 6.8 us per Qwen3-30B-A3B layer at 16,384 rows of 768, #1160); requires K % 256 == 0.
 // Specialization macro: K. Grid: one block per Q4N_ROWS rows.
 #define SL_FAMILY_ARCH 1
 
