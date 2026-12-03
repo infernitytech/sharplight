@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The CLI's step-by-step measurement tools (the bench, logits dump and greedy trace options of `sharplight`; #1198): they drive the single-sequence
+    InferenceSession token by token so that timings and greedy traces match llama-bench / llama.cpp step for step, which the public serving
+    API (InferenceEngine) cannot. Like the bench tools they reach Core's internals (InternalsVisibleTo in Sharplight.Core.csproj); the CLI
+    itself uses the public API only (docs/api-review-0.6.md rule 7) and reaches these types through the entry below.
+  -->
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Description>Benchmark, logits dump and greedy trace of the sharplight command line (internal measurement tools).</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Sharplight.Cli" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Sharplight.Samples.Common/Sharplight.Samples.Common.csproj" />
+    <ProjectReference Include="../../src/Sharplight.Core/Sharplight.Core.csproj" />
+    <ProjectReference Include="../../src/Sharplight.Vulkan/Sharplight.Vulkan.csproj" />
+    <ProjectReference Include="../../src/Sharplight.Cuda/Sharplight.Cuda.csproj" />
+  </ItemGroup>
+</Project>

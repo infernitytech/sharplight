@@ -96,6 +96,11 @@ sharplight serve ~/models/qwen3-8b-q4_k_m.gguf --workers 10.0.0.2:7070,10.0.0.3:
 `segment-worker` options: `--listen host:port` (port 0 picks a free one and prints it), `--advertise host:port` (the address neighbouring
 workers use), `--gpus N`, `--memory SIZE` (memory offered per device; coordinators weight their split by it).
 
+Code layout (#1198): generation runs on the public serving API, a one-slot `InferenceEngine` (`LlmModel.CreateEngine`; text in
+`TextGenerator.cs`, images / recordings / videos through a `ModelService` chat in `MediaChat.cs`). `--bench`, `--logits` and `--trace` must
+step a single-sequence session token by token to match llama-bench / llama.cpp, so they live in
+[Sharplight.Cli.Diagnostics](../Sharplight.Cli.Diagnostics), the only CLI assembly with `InternalsVisibleTo` access to Sharplight.Core.
+
 Exit codes: `0` success, `1` invalid command line, `2` runtime error (message on stderr), `130` cancelled with Ctrl+C.
 
 ## Serving

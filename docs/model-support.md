@@ -1256,7 +1256,7 @@ README's ASR question): prompt ids equal on an 11-s clip (138 ids) and a 40-s tw
 code, greedy answers equal with f32 CPU activations; with the default 8-bit activations the 40-s answer flips one comma near tie and keeps the words.
 `chat(do_sample=False)` is 3-beam search with repetition penalty 1.2 (`prepare_generation_config`): compare with `num_beams=1, repetition_penalty=1.0`.
 References: artifact `refs/minicpmo45-audio-chat-issue-777.tar.gz` (into `~/models/gguf/MiniCPM-o-4_5/`; the GGUFs come from the Hub).
-Front ends (#846): CLI `--audio FILE` (repeatable; one-shot through a one-slot engine + `ModelService`, `AudioChat`) and `--audio-tower FILE`, `run --audio` /
+Front ends (#846): CLI `--audio FILE` (repeatable; one-shot through a one-slot engine + `ModelService`, `MediaChat`) and `--audio-tower FILE`, `run --audio` /
 `/audio FILE`, `serve --audio-tower` / per-model key `audio=`; Studio audio attachments (docs/studio.md); `ServingChatClient` maps `audio/*` `DataContent`; the
 server's tools bridge maps `input_audio` parts; Hub pulls of a GGUF repo fetch `audio/*.gguf` and convert with it as the `audio` auxiliary.
 
