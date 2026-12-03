@@ -59,9 +59,9 @@ public sealed class VideoRealModelTests
 
         Assert.True(item.Status == RunStatus.Completed, item.Detail);
         Assert.Equal(3, page.Result!.Seed);
-        Assert.Equal(9, page.Result.Frames.Count);
+        Assert.Equal(9, page.Result.Video.Frames.Count);
         Assert.Equal(9, page.Player.Frames.Count);
-        Assert.Equal((48, 32), (page.Result.Frames[0].Width, page.Result.Frames[0].Height));
+        Assert.Equal((48, 32), (page.Result.Video.Frames[0].Width, page.Result.Video.Frames[0].Height));
 
         string folder = Path.Combine(fakes.Directory, "export");
         Directory.CreateDirectory(folder);

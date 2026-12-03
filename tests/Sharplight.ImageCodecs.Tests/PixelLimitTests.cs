@@ -4,7 +4,7 @@ using System.Text;
 namespace Sharplight.ImageCodecs.Tests;
 
 /// <summary>
-/// The <c>maxPixels</c> limit of <see cref="ImageCodec.Decode(ReadOnlySpan{byte}, long)"/>: tiny files whose headers declare huge images fail
+/// The <c>maxPixels</c> limit of <see cref="ImageCodec.DecodeSamples(ReadOnlySpan{byte}, long)"/>: tiny files whose headers declare huge images fail
 /// with <see cref="ImageTooLargeException"/> before the decoders allocate image-sized buffers, and real images exactly at the limit decode.
 /// </summary>
 public sealed class PixelLimitTests
@@ -51,7 +51,7 @@ public sealed class PixelLimitTests
     public void HostileHeader_FailsBeforeAllocating(string name, byte[] file)
     {
         long before = GC.GetAllocatedBytesForCurrentThread();
-        var error = Assert.Throws<ImageTooLargeException>(() => ImageCodec.Decode(file, ImagePixelFormat.Rgb, Limit));
+        var error = Assert.Throws<ImageTooLargeException>(() => ImageCodec.DecodeSamples(file, ImagePixelFormat.Rgb, Limit));
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
         Assert.Equal(Limit, error.MaxPixels);
@@ -64,21 +64,21 @@ public sealed class PixelLimitTests
     public void RealImage_DecodesAtTheLimitAndFailsBelowIt(string file)
     {
         byte[] data = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", file));
-        var image = ImageCodec.Decode(data);
+        var image = ImageCodec.DecodeSamples(data);
         long pixels = (long)image.Width * image.Height;
 
-        var atLimit = ImageCodec.Decode(data, pixels);
+        var atLimit = ImageCodec.DecodeSamples(data, pixels);
         Assert.Equal(image.Pixels, atLimit.Pixels);
         if (pixels > 1)
         {
-            Assert.Throws<ImageTooLargeException>(() => ImageCodec.Decode(data, pixels - 1));
+            Assert.Throws<ImageTooLargeException>(() => ImageCodec.DecodeSamples(data, pixels - 1));
         }
     }
 
     [Fact]
     public void NonPositiveLimit_IsRejected()
     {
-        Assert.Throws<ArgumentOutOfRangeException>(() => ImageCodec.Decode(Jpeg(8, 8), 0L));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ImageCodec.DecodeSamples(Jpeg(8, 8), 0L));
     }
 
     private static byte[] Jpeg(int width, int height)

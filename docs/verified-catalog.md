@@ -113,7 +113,7 @@ Studio installs; updating a pin (`resolve --update`) needs a new verification.
 
 ### Install check
 
-Installing goes through `ModelPuller.InstallAsync` (Sharplight.Hub): exactly the pinned files of the variant and its companions are
+Installing goes through `ModelPuller.PullAsync(CatalogInstallPlan)` (Sharplight.Hub): exactly the pinned files of the variant and its companions are
 downloaded (checked against the catalog's sizes and sha256), then converted to one `.slm` package with each companion in its role and
 opened once before the model is registered (manifest field `catalog` = `entry/variant`). On 2026-11-17 the companion wiring was checked this
 way with the real converter on the verified files: FLUX.1-schnell Q8_0 (CLIP-L, T5 Q8_0, VAE), Chroma1-HD (FLUX T5 and VAE), SD3.5 Medium

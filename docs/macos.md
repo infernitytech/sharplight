@@ -986,7 +986,7 @@ GEMM's single-product form (`CONV_FRAG8`, reduced precision; strict f32 convolut
 form of the MoE GEMM (`moe_gemm_cm` with 2 x 2 fragments per 16x16 tile) crashed Metal's backend compiler on the CI GPU with
 its 64-row tile (32 accumulators per SIMD-group; "Compilation failed" at pipeline creation, run 44063648291), after which every
 later pipeline of the process failed too. (#892 later added a 64 x 64 tile with 16 accumulators per SIMD-group, as `gemm_sg`'s,
-benchmarks §338.)
+benchmarks §339.)
 
 Round 4 (branch `macos/metal-r4`):
 - **Compile guard.** A pipeline Metal fails to create is tried once more after 250 ms (the compiler service may be restarting

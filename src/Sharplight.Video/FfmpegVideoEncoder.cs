@@ -11,7 +11,7 @@ namespace Sharplight.Video;
 /// Takes precedence over the managed GIF and APNG encoders (<see cref="Priority"/>); <see cref="IsAvailable"/> is false when the libraries
 /// are missing, and the catalog then falls back to the managed encoders.
 /// </summary>
-public sealed class FfmpegVideoEncoder : IVideoEncoder
+internal sealed class FfmpegVideoEncoder : IVideoEncoder
 {
     /// <summary>The <see cref="Priority"/> of the bundled encoders (the managed ones have 0).</summary>
     public const int BundledPriority = 10;

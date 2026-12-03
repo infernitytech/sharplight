@@ -1,6 +1,6 @@
 namespace Sharplight.Hub;
 
-/// <summary>The outcome of <see cref="ModelPuller.PullAsync"/>.</summary>
+/// <summary>The outcome of <see cref="ModelPuller"/>.</summary>
 /// <param name="Manifest">The stored model.</param>
 /// <param name="UpToDate">The model was already stored at the resolved commit; nothing was downloaded or converted.</param>
 /// <param name="DownloadedBytes">Bytes transferred by this pull (excluding resumed and already complete files).</param>

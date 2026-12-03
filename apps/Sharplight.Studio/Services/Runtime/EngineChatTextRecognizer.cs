@@ -14,6 +14,9 @@ namespace Sharplight.Studio.Services.Runtime;
 /// </summary>
 internal sealed class EngineChatTextRecognizer : ITextRecognizer
 {
+    // The engine recognizers' default when the request leaves TextRecognitionOptions.MaxTokens unset.
+    private const int DefaultMaxTokens = 128;
+
     private readonly ModelService _service;
     private readonly IReadOnlyList<KeyValuePair<string, string>> _tasks;
 
@@ -36,7 +39,7 @@ internal sealed class EngineChatTextRecognizer : ITextRecognizer
     public TaskClientMetadata Metadata { get; }
 
     /// <inheritdoc/>
-    public IReadOnlyList<string> Tasks => [.. _tasks.Select(task => task.Key)];
+    public IReadOnlyList<string> Modes => [.. _tasks.Select(task => task.Key)];
 
     /// <inheritdoc/>
     public object? GetService(Type serviceType, object? serviceKey = null)
@@ -45,7 +48,7 @@ internal sealed class EngineChatTextRecognizer : ITextRecognizer
     /// <summary>The chat request for one image: the image and the task's prompt in the user turn, greedy, at most <see cref="TextRecognitionOptions.MaxTokens"/>.</summary>
     internal ChatRequest ToChatRequest(ImageInput image, TextRecognitionOptions options)
     {
-        string task = options.Task ?? _tasks[0].Key;
+        string task = options.Mode ?? _tasks[0].Key;
         var prompt = _tasks.FirstOrDefault(entry => entry.Key == task);
         if (prompt.Key is null)
         {
@@ -58,13 +61,13 @@ internal sealed class EngineChatTextRecognizer : ITextRecognizer
         {
             Messages = [new ChatTurn("user", Parts: parts)],
             Sampling = new SamplingOptions { Temperature = 0 },
-            MaxTokens = Math.Max(1, options.MaxTokens),
+            MaxTokens = Math.Max(1, options.MaxTokens ?? DefaultMaxTokens),
             Tenant = ChatRequestMapper.StudioTenant,
         };
     }
 
     /// <inheritdoc/>
-    public async Task<TextRecognition> RecognizeAsync(ImageInput image, TextRecognitionOptions? options = null, CancellationToken cancellationToken = default)
+    public async Task<TextRecognitionResult> RecognizeAsync(ImageInput image, TextRecognitionOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         var request = ToChatRequest(image, options ?? new TextRecognitionOptions());
@@ -86,7 +89,7 @@ internal sealed class EngineChatTextRecognizer : ITextRecognizer
 
         cancellationToken.ThrowIfCancellationRequested();
         string result = text.ToString().Trim();
-        return new TextRecognition(result, [new TextRegion(result, null)]);
+        return new TextRecognitionResult(result, [new TextRegion(result, null)]);
     }
 
     /// <inheritdoc/>

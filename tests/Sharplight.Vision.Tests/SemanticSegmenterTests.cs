@@ -21,7 +21,7 @@ public class SemanticSegmenterTests
     [Fact]
     public void ResultDescribesClassesAndMasks()
     {
-        var result = new SemanticSegmentation(2, 2, new int[] { 0, 1, 1, 1 }, ["wall", "sky"]);
+        var result = new SemanticSegmentationResult(2, 2, new int[] { 0, 1, 1, 1 }, ["wall", "sky"]);
         Assert.Equal("sky", result.NameOf(1));
         Assert.Equal("class 7", result.NameOf(7));
         Assert.Equal([0, 255, 255, 255], result.Mask(1));

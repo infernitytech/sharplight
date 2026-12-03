@@ -254,7 +254,7 @@ three modes: **system** (the default: `~/.config`, `~/.local/share` and `~/.cach
 macOS), **portable** (a `data` folder next to the AppImage, install folder or executable, selected by a `sharplight.portable` file
 there) or **custom** (one folder). `sharplight storage use portable|system|DIR` switches between them and moves the files along,
 and Studio does the same on its settings page ([docs/storage.md](docs/storage.md)). `--models-dir`, `SHARPLIGHT_MODELS` or
-`sharplight store use user|default|DIR` move only the models, and `store migrate` takes over the models of earlier versions
+`sharplight store use user|default|DIR` move only the models, and `store migrate` takes over the models of the system or portable store
 ([docs/model-hub.md](docs/model-hub.md#store)).
 
 ## Sharplight Studio

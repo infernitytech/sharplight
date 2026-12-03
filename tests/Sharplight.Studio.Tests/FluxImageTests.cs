@@ -1,3 +1,4 @@
+using Sharplight.ImageCodecs;
 using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
@@ -102,6 +103,6 @@ public sealed class FluxImageTests
         Assert.True(item.Status == RunStatus.Completed, item.Detail);
         var generated = Assert.Single(page.Images);
         Assert.Equal(7, generated.Seed);
-        return PngCodec.Decode(generated.Png);
+        return ImageCodec.Decode(generated.Png);
     }
 }

@@ -1,3 +1,4 @@
+using Sharplight.Video;
 using Sharplight.Vision;
 
 namespace Sharplight.Llm.Serving.Chat;
@@ -12,5 +13,5 @@ internal sealed record ChatPrompt(string Text, int[] Tokens, bool StartsInReason
     public IReadOnlyList<Audio.AudioBuffer> Audio { get; init; } = [];
 
     /// <summary>The videos of the prompt's video placeholders, in order (empty without video).</summary>
-    public IReadOnlyList<VideoInput> Videos { get; init; } = [];
+    public IReadOnlyList<VideoClip> Videos { get; init; } = [];
 }

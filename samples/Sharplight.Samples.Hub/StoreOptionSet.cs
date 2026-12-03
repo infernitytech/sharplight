@@ -33,7 +33,7 @@ public sealed class StoreOptionSet
 
     /// <summary>
     /// The store directory the command line selects. When nothing chose it explicitly, it has no models and another store has
-    /// some (the system store, or the folder next to the executable of earlier versions), prints a one-line hint to the error output.
+    /// some (the system store or the portable store), prints a one-line hint to the error output.
     /// </summary>
     public string ReadRoot(ParseResult parseResult)
     {

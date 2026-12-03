@@ -1,3 +1,4 @@
+using Sharplight.ImageCodecs;
 using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.Studio.Controls;
@@ -15,9 +16,10 @@ namespace Sharplight.Studio.Tests;
 /// <summary>The 3D page over a fake generator: the input checks, the run and its options, the stored files, the history, failures, prompt models and the rasterizer.</summary>
 public sealed class ThreeDPageTests
 {
-    private static FakeModel Generator(TestServices services, out FakeMeshGenerator client, MeshGeneratorCapabilities? capabilities = null, string id = "triposr")
+    private static FakeModel Generator(TestServices services, out FakeMeshGenerator client, MeshGenerationCapabilities? capabilities = null, string id = "triposr",
+        MeshGenerationDefaults? defaults = null)
     {
-        client = capabilities is null ? new FakeMeshGenerator() : new FakeMeshGenerator { Capabilities = capabilities };
+        client = capabilities is null ? new FakeMeshGenerator() : new FakeMeshGenerator { Capabilities = capabilities, Defaults = defaults ?? new() };
         var model = new FakeModel(id) { Kind = ModelKinds.ThreeDGeneration };
         model.Clients[typeof(IMeshGenerator)] = client;
         services.Runtime.Add(model);
@@ -99,7 +101,7 @@ public sealed class ThreeDPageTests
 
         Assert.Equal(RunStatus.Completed, page.Queue.Items[0].Status);
         var request = Assert.Single(client.Requests);
-        Assert.Equal(64, request.Image!.Width);
+        Assert.Equal(64, Assert.Single(request.Views).Image.Width);
         Assert.Null(request.Prompt);
         var options = Assert.Single(client.Options)!;
         Assert.Equal(384, options.Resolution);
@@ -125,7 +127,7 @@ public sealed class ThreeDPageTests
     public async Task MultiViewModel_TakesFurtherViews_AndItsPointCloudSettings()
     {
         using var services = new TestServices();
-        Generator(services, out var client, new MeshGeneratorCapabilities(AcceptsImage: true, AcceptsPrompt: false, MeshOutputKind.PointCloud, MaxImages: 3));
+        Generator(services, out var client, new MeshGenerationCapabilities(SupportsImage: true, SupportsPrompt: false, MeshOutputKind.PointCloud, MaxImages: 3));
         Remover(services);
         var page = await OpenAsync(services);
         Assert.True(page.AcceptsViews);
@@ -152,12 +154,12 @@ public sealed class ThreeDPageTests
         await RunAsync(page);
 
         var request = Assert.Single(client.Requests);
-        Assert.Equal([64, 40, 41], request.Views.Select(v => v.Width));
-        Assert.Null(request.ForegroundAlpha);
+        Assert.Equal([64, 40, 41], request.Views.Select(v => v.Image.Width));
+        Assert.All(request.Views, v => Assert.True(v.ForegroundAlpha.IsEmpty));
         var options = Assert.Single(client.Options)!;
-        Assert.Equal(30f, options.ConfidencePercentile);
-        Assert.Equal(ReconstructionPointSource.PointMap, options.PointSource);
-        Assert.Equal(ViewFit.Pad, options.ViewFit);
+        Assert.Equal(30f, options.Reconstruction!.ConfidencePercentile);
+        Assert.Equal(ReconstructionPointSource.PointMap, options.Reconstruction.PointSource);
+        Assert.Equal(ViewFit.Pad, options.Reconstruction.ViewFit);
         Assert.Equal(MeshOutputKind.PointCloud, page.Mesh!.Kind);
         var record = page.History.Items.Single().Record;
         Assert.Equal("3", record.Input["views"]);
@@ -172,8 +174,8 @@ public sealed class ThreeDPageTests
     public async Task MultiViewShapeModel_SendsTheViewsAsSides_AndKeepsTheMeshSettings()
     {
         using var services = new TestServices();
-        Generator(services, out var client, new MeshGeneratorCapabilities(AcceptsImage: true, AcceptsPrompt: false, MeshOutputKind.TriangleMesh, HasColors: false,
-            Denoises: true, MaxImages: 4), "hunyuan3d-2mv");
+        Generator(services, out var client, new MeshGenerationCapabilities(SupportsImage: true, SupportsPrompt: false, MeshOutputKind.TriangleMesh, SupportsColors: false,
+            SupportsDenoising: true, MaxImages: 4), "hunyuan3d-2mv");
         var page = await OpenAsync(services);
         Assert.True(page.AcceptsViews);
         Assert.False(page.ReconstructsScene);
@@ -192,10 +194,9 @@ public sealed class ThreeDPageTests
         await RunAsync(page);
 
         var request = Assert.Single(client.Requests);
-        Assert.Equal([64, 40, 41], request.Views.Select(v => v.Width));
-        Assert.Equal([ObjectSide.Front, ObjectSide.Left, ObjectSide.Back], request.Sides!);
-        Assert.Equal(3, request.ForegroundAlphas!.Count);   // the files are opaque: no cut-outs, the generator removes the background itself
-        Assert.All(request.ForegroundAlphas, Assert.Null);
+        Assert.Equal([64, 40, 41], request.Views.Select(v => v.Image.Width));
+        Assert.Equal([ObjectSide.Front, ObjectSide.Left, ObjectSide.Back], request.Views.Select(v => v.Side!.Value));
+        Assert.All(request.Views, v => Assert.True(v.ForegroundAlpha.IsEmpty));   // the files are opaque: no cut-outs, the generator removes the background itself
         Assert.Equal(MeshOutputKind.TriangleMesh, page.Mesh!.Kind);
     }
 
@@ -214,7 +215,7 @@ public sealed class ThreeDPageTests
         Assert.Single(remover.Options);
         var request = Assert.Single(client.Requests);
         // The fake matte: the left half of the 64x48 image is the object.
-        var alpha = request.ForegroundAlpha!;
+        var alpha = Assert.Single(request.Views).ForegroundAlpha.Span;
         Assert.Equal(64 * 48, alpha.Length);
         Assert.Equal(255, alpha[0]);
         Assert.Equal(0, alpha[63]);
@@ -235,19 +236,19 @@ public sealed class ThreeDPageTests
         var remover = Remover(services, matte: false);   // a SegFormer-like model: labels, no matte
         var page = await OpenAsync(services);
         await RunAsync(page);
-        Assert.Null(client.Requests[^1].ForegroundAlpha);
+        Assert.True(Assert.Single(client.Requests[^1].Views).ForegroundAlpha.IsEmpty);
         Assert.Contains("gives no matte", page.Notice, StringComparison.Ordinal);
         Assert.Equal("built-in (birefnet gives no matte)", page.History.Items[0].Record.Metadata["background"]);
 
         remover.Matte = true;
         page.UseBackgroundModel = false;
         await RunAsync(page);
-        Assert.Null(client.Requests[^1].ForegroundAlpha);
+        Assert.True(Assert.Single(client.Requests[^1].Views).ForegroundAlpha.IsEmpty);
 
         page.UseBackgroundModel = true;
         Set(page, "background", "false");
         await RunAsync(page);
-        Assert.Null(client.Requests[^1].ForegroundAlpha);
+        Assert.True(Assert.Single(client.Requests[^1].Views).ForegroundAlpha.IsEmpty);
         Assert.Single(remover.Options);   // only the first run asked the background model
     }
 
@@ -278,18 +279,18 @@ public sealed class ThreeDPageTests
         Assert.Equal(RunStatus.Completed, page.Queue.Items[0].Status);
         Assert.Empty(remover.Options);   // the background model did not run
         var request = Assert.Single(client.Requests);
-        Assert.Equal(cut, request.ForegroundAlpha);
+        Assert.Equal(cut, Assert.Single(request.Views).ForegroundAlpha.ToArray());
         var record = page.History.Items.Single().Record;
         Assert.Equal(ThreeDPageViewModel.FileAlphaNote, record.Metadata["background"]);
         Assert.False(record.Input.ContainsKey("background model"));
         var stored = page.Gallery.Items.Single().Files.Single(file => file.Name == ThreeDPageViewModel.CutoutName);
-        PngCodec.Decode(File.ReadAllBytes(stored.Path), out byte[]? storedAlpha);
+        ImageCodec.Decode(File.ReadAllBytes(stored.Path), out byte[]? storedAlpha);
         Assert.Equal(cut, storedAlpha);
 
         // Remove background off: the alpha is dropped, as run.py --no-remove-bg converts to RGB.
         Set(page, "background", "false");
         await RunAsync(page);
-        Assert.Null(client.Requests[^1].ForegroundAlpha);
+        Assert.True(Assert.Single(client.Requests[^1].Views).ForegroundAlpha.IsEmpty);
 
         // An all-opaque RGBA file has no alpha to use: the background model runs as for any photo.
         string opaque = services.Directory + "/opaque.png";
@@ -300,7 +301,7 @@ public sealed class ThreeDPageTests
         Set(page, "background", "true");
         await RunAsync(page);
         Assert.Single(remover.Options);
-        Assert.Equal(64 * 48, client.Requests[^1].ForegroundAlpha!.Length);
+        Assert.Equal(64 * 48, Assert.Single(client.Requests[^1].Views).ForegroundAlpha.Length);
     }
 
     [Fact]
@@ -342,7 +343,7 @@ public sealed class ThreeDPageTests
     public async Task PromptModels_AskForAPrompt_AndShowTheDiffusionSettings()
     {
         using var services = new TestServices();
-        Generator(services, out var client, new MeshGeneratorCapabilities(AcceptsImage: false, AcceptsPrompt: true, MeshOutputKind.PointCloud, Denoises: true));
+        Generator(services, out var client, new MeshGenerationCapabilities(SupportsImage: false, SupportsPrompt: true, MeshOutputKind.PointCloud, SupportsDenoising: true));
         var page = await OpenAsync(services, withImage: false);
 
         Assert.Equal("prompt to point cloud", page.ModelInfo);
@@ -355,9 +356,9 @@ public sealed class ThreeDPageTests
         await RunAsync(page);
 
         var request = Assert.Single(client.Requests);
-        Assert.Null(request.Image);
+        Assert.Empty(request.Views);
         Assert.Equal("a small wooden chair", request.Prompt);
-        Assert.Equal(7, client.Options[0]!.Seed);
+        Assert.Equal(7, client.Options[0]!.Diffusion!.Seed);
         Assert.Equal(MeshOutputKind.PointCloud, page.Mesh!.Kind);
         Assert.StartsWith("1,152 points", page.ResultSummary, StringComparison.Ordinal);
         Assert.Equal("a small wooden chair", page.History.Items.Single().Record.Input["prompt"]);
@@ -367,15 +368,16 @@ public sealed class ThreeDPageTests
 
     private static Dictionary<string, string> Preset(ThreeDPageViewModel page, string name) => page.Panel.Presets.Single(preset => preset.Name == name).Values;
 
-    private static MeshGeneratorCapabilities Turbo(int? resolution = 384)
-        => new(AcceptsImage: true, AcceptsPrompt: false, MeshOutputKind.TriangleMesh, HasColors: false, Denoises: true, DefaultSteps: 5, DefaultGuidanceScale: 4.5f,
-            DefaultResolution: resolution);
+    private static MeshGenerationCapabilities Turbo()
+        => new(SupportsImage: true, SupportsPrompt: false, MeshOutputKind.TriangleMesh, SupportsColors: false, SupportsDenoising: true);
+
+    private static MeshGenerationDefaults TurboDefaults(int? resolution = 384) => new(Steps: 5, GuidanceScale: 4.5f, Resolution: resolution);
 
     [Fact]
     public async Task ModelDefaults_SetTheParametersAndPresets_AndRunsSendThem()
     {
         using var services = new TestServices();
-        Generator(services, out var client, Turbo(), "hunyuan3d-turbo");
+        Generator(services, out var client, Turbo(), "hunyuan3d-turbo", TurboDefaults());
         var page = await OpenAsync(services);
 
         Assert.Equal("5", Value(page, "steps"));
@@ -388,8 +390,8 @@ public sealed class ThreeDPageTests
 
         await RunAsync(page);
         var options = Assert.Single(client.Options)!;
-        Assert.Equal(5, options.Steps);
-        Assert.Equal(4.5f, options.GuidanceScale);
+        Assert.Equal(5, options.Diffusion!.Steps);
+        Assert.Equal(4.5f, options.Diffusion.GuidanceScale);
         Assert.Equal(384, options.Resolution);
     }
 
@@ -398,7 +400,7 @@ public sealed class ThreeDPageTests
     {
         using var services = new TestServices();
         Generator(services, out _);
-        Generator(services, out _, Turbo(resolution: 192), "hunyuan3d-turbo");
+        Generator(services, out _, Turbo(), "hunyuan3d-turbo", TurboDefaults(resolution: 192));
         var page = await OpenAsync(services, withImage: false);
         page.Picker.SelectedModel = page.Picker.Models.Single(option => option.Id == "triposr");
         await page.ModelProbe;
@@ -560,7 +562,7 @@ public sealed class ThreeDPageTests
     public async Task ModelsWithoutTracking_OfferNoTrackPoints()
     {
         using var services = new TestServices();
-        var client = new FakeSceneReconstructor { Capabilities = new(AcceptsImage: true, AcceptsPrompt: false, MeshOutputKind.PointCloud, MaxImages: 4) };
+        var client = new FakeSceneReconstructor { Capabilities = new(SupportsImage: true, SupportsPrompt: false, MeshOutputKind.PointCloud, MaxImages: 4) };
         var page = await OpenTrackingAsync(services, client);
         Assert.True(page.ReconstructsScene);
         Assert.Equal(0, page.MaxTrackQueries);

@@ -12,7 +12,7 @@ namespace Sharplight.AspNetCore;
 /// Probabilistic forecasting over HTTP (there is no OpenAI convention for it): <c>POST /v1/timeseries/forecast</c> with
 /// <c>{ "model", "series": [[...], ...], "horizon", "quantile_levels", "samples", "temperature", "top_k", "seed", "patch_size" }</c> returns, per series, the
 /// mean and the forecast of every quantile level. Missing values are <c>null</c>; a flat array of numbers is one series. The series are forecast
-/// independently (batched into shared model passes where the model supports it, see <see cref="ITimeSeriesForecaster.ForecastBatchAsync"/>), unless the
+/// independently (batched into shared model passes where the model supports it, see <see cref="TimeSeriesForecasterExtensions"/>), unless the
 /// request has <c>covariates</c> (<c>[{ "name", "history": [...], "future": [...] }]</c>) or sets <c>"joint": true</c>: then the series are the aligned targets of
 /// one multivariate request (<see cref="TimeSeriesForecastRequest"/>, Chronos-2). Forecasters are registered with <c>services.AddSharplightTimeSeriesForecaster(...)</c>,
 /// or come from the server's <c>ModelHost</c> (task kind <c>time-series</c>) when <see cref="SharplightServerOptions.ServeHostModels"/> is on;
@@ -106,7 +106,7 @@ internal static class TimeSeriesApi
         }
         else
         {
-            forecasts = await forecaster.ForecastBatchAsync(series, options, http.RequestAborted);
+            forecasts = await forecaster.ForecastSeriesBatchAsync(series, options, http.RequestAborted);
         }
 
         long observations = series.Sum(Observed) + covariates.Sum(c => Observed(c.History) + Observed(c.Future));
@@ -279,11 +279,6 @@ internal static class TimeSeriesApi
         }
 
         long? seed = body.Long("seed");
-        if (seed is long s && (s < int.MinValue || s > int.MaxValue))
-        {
-            throw ApiException.BadRequest("'seed' must be a 32-bit integer.", "seed");
-        }
-
         return new TimeSeriesForecastOptions
         {
             Horizon = horizon,
@@ -292,7 +287,7 @@ internal static class TimeSeriesApi
             Temperature = temperature,
             TopK = topK,
             PatchSize = PatchSize(body),
-            Seed = (int?)seed,
+            Seed = seed,
         };
     }
 

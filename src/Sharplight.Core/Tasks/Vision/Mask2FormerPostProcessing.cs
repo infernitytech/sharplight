@@ -24,7 +24,7 @@ internal static class Mask2FormerPostProcessing
     }
 
     /// <summary><c>post_process_instance_segmentation</c> with the image size as target size, best score first.</summary>
-    public static ObjectDetection Instances(QueryOutputs o, int width, int height, ObjectDetectionOptions options, IReadOnlyList<string> names)
+    public static ObjectDetectionResult Instances(QueryOutputs o, int width, int height, ObjectDetectionOptions options, IReadOnlyList<string> names)
     {
         int k = o.Classes;
         var probs = new float[o.Queries * k];
@@ -75,7 +75,7 @@ internal static class Mask2FormerPostProcessing
             int label = index % k;
             var (binary, maskScore) = masks[q];
             float score = probs[index] * maskScore;
-            if (score < options.ScoreThreshold)
+            if (score < (options.ScoreThreshold ?? ObjectDetectionOptions.DefaultScoreThreshold))
             {
                 continue;
             }
@@ -109,16 +109,17 @@ internal static class Mask2FormerPostProcessing
         }
 
         objects.Sort((a, b) => b.Score.CompareTo(a.Score));
-        if (options.MaxDetections > 0 && objects.Count > options.MaxDetections)
+        int maxDetections = options.MaxDetections ?? ObjectDetectionOptions.DefaultMaxDetections;
+        if (maxDetections > 0 && objects.Count > maxDetections)
         {
-            objects.RemoveRange(options.MaxDetections, objects.Count - options.MaxDetections);
+            objects.RemoveRange(maxDetections, objects.Count - maxDetections);
         }
 
-        return new ObjectDetection(objects);
+        return new ObjectDetectionResult(objects);
     }
 
     /// <summary><c>post_process_panoptic_segmentation</c> with a target size of <paramref name="width"/> x <paramref name="height"/>.</summary>
-    public static PanopticSegmentation Panoptic(QueryOutputs o, int width, int height, PanopticSegmentationOptions options, IReadOnlyList<string> names)
+    public static PanopticSegmentationResult Panoptic(QueryOutputs o, int width, int height, PanopticSegmentationOptions options, IReadOnlyList<string> names)
     {
         int k = o.Classes;
 
@@ -136,7 +137,7 @@ internal static class Mask2FormerPostProcessing
                 }
             }
 
-            if (best != k && row[best] > options.ScoreThreshold)
+            if (best != k && row[best] > (options.ScoreThreshold ?? PanopticSegmentationOptions.DefaultScoreThreshold))
             {
                 kept.Add((q, best, row[best]));
             }
@@ -154,9 +155,9 @@ internal static class Mask2FormerPostProcessing
             probs[j] = up;
         });
 
-        var (ids, segments) = ComputeSegments(probs, o.SourceSide, [.. kept.Select(e => (e.Label, e.Score))], width, height, options.MaskThreshold,
-            options.OverlapThreshold, options.FuseClasses, names);
-        return new PanopticSegmentation(width, height, ids, segments, names);
+        var (ids, segments) = ComputeSegments(probs, o.SourceSide, [.. kept.Select(e => (e.Label, e.Score))], width, height, options.MaskThreshold ?? PanopticSegmentationOptions.DefaultMaskThreshold,
+            options.OverlapThreshold ?? PanopticSegmentationOptions.DefaultOverlapThreshold, options.FuseClasses, names);
+        return new PanopticSegmentationResult(width, height, ids, segments, names);
     }
 
     /// <summary>
@@ -164,7 +165,7 @@ internal static class Mask2FormerPostProcessing
     /// above <see cref="ObjectDetectionOptions.ScoreThreshold"/>, turned into non-overlapping segments by <c>compute_segments</c> over the mask logits (mask
     /// threshold 0.5, overlap 0.8, nothing fused); each segment is an instance with its class probability as score, its mask and the box around it.
     /// </summary>
-    public static ObjectDetection OneFormerInstances(QueryOutputs o, int width, int height, ObjectDetectionOptions options, IReadOnlyList<string> names)
+    public static ObjectDetectionResult OneFormerInstances(QueryOutputs o, int width, int height, ObjectDetectionOptions options, IReadOnlyList<string> names)
     {
         int k = o.Classes;
         var probs = new float[o.Queries * k];
@@ -176,10 +177,10 @@ internal static class Mask2FormerPostProcessing
 
         // topk(num_queries) of the flattened scores; compute_segments then visits them in that (descending) order.
         var order = Enumerable.Range(0, probs.Length).OrderByDescending(i => probs[i]).ThenBy(i => i).Take(Math.Min(o.Queries, probs.Length))
-            .Where(i => probs[i] > options.ScoreThreshold).ToArray();
+            .Where(i => probs[i] > (options.ScoreThreshold ?? ObjectDetectionOptions.DefaultScoreThreshold)).ToArray();
         if (order.Length == 0)
         {
-            return new ObjectDetection([]);
+            return new ObjectDetectionResult([]);
         }
 
         var logits = new Dictionary<int, float[]>();
@@ -225,12 +226,13 @@ internal static class Mask2FormerPostProcessing
         }
 
         objects.Sort((a, b) => b.Score.CompareTo(a.Score));
-        if (options.MaxDetections > 0 && objects.Count > options.MaxDetections)
+        int maxDetections = options.MaxDetections ?? ObjectDetectionOptions.DefaultMaxDetections;
+        if (maxDetections > 0 && objects.Count > maxDetections)
         {
-            objects.RemoveRange(options.MaxDetections, objects.Count - options.MaxDetections);
+            objects.RemoveRange(maxDetections, objects.Count - maxDetections);
         }
 
-        return new ObjectDetection(objects);
+        return new ObjectDetectionResult(objects);
     }
 
     // compute_segments: the maps [side x side] resampled bilinearly to the target size, times the entry's score; every pixel goes to the entry with the highest

@@ -66,7 +66,7 @@ public sealed class ImageApiTests : IAsyncLifetime
         Assert.Equal("blurry", request.NegativePrompt);
         Assert.Equal(3, options.Steps);
         Assert.Equal(5.5f, options.GuidanceScale);
-        Assert.Equal("euler_a", options.Scheduler);
+        Assert.Equal("euler_a", options.Sampler);
     }
 
     [Fact]

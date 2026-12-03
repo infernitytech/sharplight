@@ -85,7 +85,7 @@ public sealed class SharplightImageGenerator : MeaiImageGenerator
             Prompt = request.Prompt ?? "",
             NegativePrompt = Property<string>(options, "negative_prompt"),
             Image = original is null ? null : ImageDecoding.DecodeWithStb(original),
-            Strength = Property<float?>(options, "strength") ?? 0.75f,
+            Strength = Property<float?>(options, "strength"),
         };
     }
 
@@ -104,7 +104,7 @@ public sealed class SharplightImageGenerator : MeaiImageGenerator
             Steps = Property<int?>(options, "steps"),
             GuidanceScale = Property<float?>(options, "guidance_scale"),
             Seed = Property<long?>(options, "seed"),
-            Scheduler = Property<string>(options, "scheduler"),
+            Sampler = Property<string>(options, "scheduler"),
         };
     }
 

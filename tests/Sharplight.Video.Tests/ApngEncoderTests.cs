@@ -1,3 +1,5 @@
+using Sharplight.ImageCodecs;
+
 namespace Sharplight.Video.Tests;
 
 public sealed class ApngEncoderTests
@@ -51,7 +53,7 @@ public sealed class ApngEncoderTests
         using var stream = new MemoryStream();
         await new ApngVideoEncoder().EncodeAsync(clip, stream, null, TestContext.Current.CancellationToken);
 
-        var first = Sharplight.Imaging.PngCodec.Decode(stream.ToArray());
+        var first = ImageCodec.Decode(stream.ToArray());
 
         Assert.True(first.Rgb.Span.SequenceEqual(clip.Frames[0].Rgb.Span));
     }

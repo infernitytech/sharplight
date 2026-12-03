@@ -253,7 +253,7 @@ internal sealed partial class GraphLowerer
     /// Item tile of <c>moe_gemm_cm</c>'s 8x8 simdgroup form (#892) for <paramref name="items"/> routed items over
     /// <paramref name="experts"/> experts: 64 x 64 tiles dequantize half the weight rows per item of 32 x 128 ones but pad more item rows,
     /// so they take over from 160 items per expert on average (OLMoE-1B-7B Q4_K_M on the M6: 32 x 128 ahead up to 128 items per expert,
-    /// 1024-row prompts; 64 x 64 ahead from 192, +3 % at 256; benchmarks §338).
+    /// 1024-row prompts; 64 x 64 ahead from 192, +3 % at 256; benchmarks §339).
     /// </summary>
     private static int SmallFragmentMoeTile(long items, long experts)
         => items <= 160 * experts ? 32 : 64;

@@ -392,7 +392,7 @@ typealias Acc2 = CoopMat<float, MemoryScope.Subgroup, 16, 16, CoopMatMatrixUse.M
 // of 8, and the tiles are staged as half arrays (Slang's Metal target cannot load fragments from packed uint4 arrays).
 // #892 gave it gemm_sg's #788 staging: each 8x8 fragment staged contiguously (MOE_LAYOUT 2) and, besides 32 x 128 tiles, 64 x 64 ones
 // for experts that see many items (both 16 8x8 accumulators per SIMD-group); the double-buffered K loop with one barrier per step was
-// already there. OLMoE-1B-7B Q4_K_M prefill on the M6 (simdgroup path): 512 rows +7.7 %, 2048 rows +10 % (benchmarks §338). Every
+// already there. OLMoE-1B-7B Q4_K_M prefill on the M6 (simdgroup path): 512 rows +7.7 %, 2048 rows +10 % (benchmarks §339). Every
 // output sums its K steps and 8x8 products in the same order for any layout and tile, so the results are bit-identical.
 // Experiments: SHARPLIGHT_GEMM_MACROS=MOE_LAYOUT=0 is the old padded row-major staging.
 #ifndef MOE_FRAG8

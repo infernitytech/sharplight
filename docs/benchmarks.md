@@ -34834,7 +34834,103 @@ Decode is unchanged (157-159 tok/s at 512 context; the expert matvecs). Greedy o
   32- and 64-item tiles, partial expert widths and item tiles); `SHARPLIGHT_TEST_PROVIDER=metal` Sharplight.Vulkan.Tests `MoeTests`, `F16RangeTests`,
   `QuantFormatTests`, `RowInvarianceTests`, `MatMulTests`, `SplitHalfGemmTests` and the affected-tests smoke classes 1441 / 0 / 108.
 
-## 338. Grouped MoE GEMM's 8x8 simdgroup form with `gemm_sg`'s staging (#892, follow-up of §307): contiguous 8x8 fragments and 64 x 64 item tiles — OLMoE-1B-7B Q4_K_M pp512 1347-1357 → 1451-1461 tok/s (+7.7 %, 0.83x llama.cpp's simdgroup path), pp2048 1495-1496 → 1648-1650 (+10.3 %, 0.99x) (Apple M6, Metal) (2026-12-03)
+## 338. FP4 prompt GEMM with tensor copies (#1106, follow-up of §333): a copy warp, persistent blocks and record-wide TMA boxes — 2,048-row Qwen3-8B-FP4 prompt step 48.8 → 42.9 ms, prefill 0.78 → 0.88x of vLLM 0.34 CUTLASS at 2,048 tokens and 0.73 → 0.78x at 8,192; the isolated GEMMs 1.24-1.41x of CUTLASS (were 1.42-1.64x) (RTX 5090, CUDA) (2026-12-03)
+
+Issue #1106. RTX 5090 (170 SMs, 575 W), CUDA 13.2 driver, vLLM 0.34.0 in `~/.venvs/vllm` (`--linear-backend cutlass`), one GPU reserved for
+this session; the host's other agents kept its load average at 20-30 of 120 CPUs. Raw data: [`bench/results/s1106/`](../bench/results/s1106)
+(`gap/`, `prof/`, `harness/`, `micro/`). Checkpoint `nvidia/Qwen3-8B-FP4` (ModelOpt NVFP4_GS, loaded from its Hugging Face folder; vLLM uses the
+checkpoint's FP8 KV cache, we use f16).
+
+### 338.1 Why `gemm_fp4_native` trailed CUTLASS
+
+Isolated GEMMs, [4096 → 12288] NVFP4_GS at 2,048 rows. Without performance counters (none on this machine), the split comes from ablations of the
+128 x 128 tile (8 warps, 2 stages of 40 KB):
+
+| variant | µs (sustained) |
+|---|---:|
+| `main` (cp.async copies by every thread) | 236-245 |
+| loads only (no MMA, no fragment loads) | 192-197 |
+| MMA + fragment loads only (stale stages, no copies) | 163-176 |
+| the same, persistent blocks | 141 |
+| vLLM `cutlass_scaled_fp4_mm` (128 x 128 x 128 tiles, 4 stages, TMA, warp-specialized) | 145-147 |
+| peak of the block-scaled MMA from registers (`micro/peak2.cu`) | ~103 (2,000 TFLOPS) |
+
+Loads alone and compute alone each took longer than CUTLASS's whole kernel, and together they barely overlapped. Measured copy limits
+(`micro/l2bw.cu`, `micro/sector.cu`, `micro/tmabw.cu`): `cp.async` from L2 reaches 7.0-7.3 TB/s contiguous and 5.9 TB/s over strided 160-byte
+rows (the GEMM's pattern). Copying one 16-byte half of each 32-byte sector moves only 1.9 TB/s of useful bytes. TMA boxes copy 7.3 TB/s with
+64-, 128- or 160-byte rows on 32-byte boundaries, but 4.2 TB/s with 80-byte rows, 3.7 with 32-byte and 1.8 with 16-byte rows. One 40 KB stage
+takes about as long to copy (0.95 µs at 7.3 TB/s / 170 SMs) as to compute (0.97 µs). With two stages, the most that fit in 99 KB at K = 256,
+any stall shows up in the step.
+
+Tried and not kept: 192 x 128 and 128 x 64 / 64 x 128 tiles with cp.async (≤ 4 % better or worse), conflict-free B fragment loads (no change),
+other block orders (no change), persistent blocks alone (no change with cp.async), a separate 16-byte scale box per stage (the slow TMA rows),
+a block barrier per stage instead of empty barriers (compute 141 → 176 µs), and 128-value half steps with 4 stages (80-byte weight rows: loads
+280 µs, total 294 µs).
+
+### 338.2 What changed
+
+`F4_TMA` (all prompt tiles above 64 rows, where the device has `tensor_copies`; `SHARPLIGHT_NATIVE_FP4_TMA=0` for the old copies):
+* persistent blocks (a 1-D grid of at most one per SM) walk the tiles, with one pipeline over all of a block's K steps;
+* one thread of an extra copy warp issues per stage one TMA box of the activation records (160-byte rows: codes, scales and padding,
+  unswizzled) and one per weight matrix (160-byte rows from the 32-byte boundary at or before the step, so NVFP4 steps that start on a
+  sector's second half land 16 bytes in, as with the old copies);
+* full barriers count the bytes, and each computing warp arrives on the stage's empty barrier as soon as it holds its last fragments, so
+  the computing warps never wait for each other;
+* the dual gate / up B tile holds the w rows, then the w2 rows.
+
+The products and the order of every sum are unchanged: the results are the same bit for bit. Tensor maps take an optional sixth field `0`
+for unswizzled boxes (`CudaTensorMapSpec.Swizzled`). The cp.async form now loads only the 16 scale bytes of each record, not the padding.
+
+### 338.3 Results
+
+Isolated, 2,048 rows, µs sustained (`harness/run.sh`):
+
+| shape | cp.async | F4_TMA | CUTLASS | F4_TMA / CUTLASS |
+|---|---:|---:|---:|---:|
+| gate / up dual [4096 → 12288] x 2 + SiLU·mul | 481 | 413 | 293 | 1.41 |
+| down [12288 → 4096] | 251 | 204 | 156 | 1.31 |
+| q / k / v [4096 → 6144] | 120 | 104 | 84 | 1.24 |
+| o [4096 → 4096] | 88 | 74 | 57 | 1.29 |
+
+The dual form also gains at 128 / 256 rows (48 → 40.5, 78 → 70 µs; 64 x 128 tile) and at 512 / 1,024 / 4,096 rows (118 → 103, 248 → 207, 979 → 866 µs).
+
+The 2,048-row prompt step (BatchBench `--mixed 0+256x8 --profile 0`, `prof/`): 48.82 → 42.89 ms GPU. The FP4 GEMMs take 34.7 → 29.0 ms per step:
+gate / up 17.1 → 14.5, down 9.4 → 7.5, q / k / v 4.7 → 4.0, o 3.5 → 3.0 ms.
+
+Prefill and decode (`bench/s42_gap.sh`, single stream, tok/s, median of 5; `gap/`, `gap/tma0/`, `gap/tma1b/`):
+
+| | pp512 | pp2048 | pp8192 | tg (depth 512 / 8,192) |
+|---|---:|---:|---:|---:|
+| Sharplight, F4_TMA | 39,563 / 39,656 | 41,840 / 41,756 | 27,680 | 218 / 205 |
+| Sharplight, cp.async | 36,120 | 37,334 | 25,764 | 221 / 195 |
+| vLLM 0.34 CUTLASS | 22,028 | 47,728 | 35,400 | 150 / 145 |
+| ratio, F4_TMA / vLLM | 1.80 | **0.88** (was 0.78) | **0.78** (was 0.73) | 1.45 / 1.41 |
+
+(The first F4_TMA run's pp8192 median, 20,538, was disturbed: its best was 27,397. The rerun `gap/tma1b` is listed. Decode runs no FP4 GEMM; its 195 vs 205 tok/s at depth 8,192 is run-to-run noise.)
+Correctness: `Fp4GemmTests` on CUDA, 33 cases, among them the new `PersistentTiles` (2,100 rows: more tiles than SMs in the single, dual
+and q / k / v forms, NVFP4 and NVFP4_GS, K = 1,280 with sector-shifted NVFP4 steps), all equal to the CPU oracle at f32 rounding.
+
+### 338.4 Left
+
+* The GEMMs are still 1.24-1.41x of CUTLASS: two 40 KB stages cannot absorb load jitter when loads ≈ compute. CUTLASS's four 18 KB stages need
+  K-contiguous codes with a separate scale layout, and our 40-byte NVFP4_GS blocks make 128-value steps slow TMA rows. Options (load-time
+  repack, an activation scale plane, 192 x 128 tiles, stream-K for the 9.04-wave tail) are in #1125.
+* The FP4 activation quantization fused into the producing norm / SiLU·mul (§106.8 item 2; 4.0 vs ~1.6 ms per prompt step): #1126.
+* Serving against vLLM at 16 / 64 streams was not re-run here; the 64-stream gap of §333 (0.89x) was in the prompt rows this changes.
+
+### 338.5 Reproduce
+
+```bash
+export CUDA_VISIBLE_DEVICES=0 VLLM_VENV=~/.venvs/vllm VLLM_USE_DEEP_GEMM=0 VLLM_USE_FLASHINFER_SAMPLER=0 M=~/models/hfsnap/Qwen3-8B-FP4
+SL_ARGS="--provider cuda" bench/s42_gap.sh bench/results/s1106/gap q8nvfp4 sharplight $M
+SL_ARGS="--provider cuda --toggle SHARPLIGHT_NATIVE_FP4_TMA=0" bench/s42_gap.sh bench/results/s1106/gap/tma0 q8nvfp4 sharplight $M
+VLLM_ARGS="--gpu-util 0.6 --linear-backend cutlass --moe-backend cutlass" bench/s42_gap.sh bench/results/s1106/gap q8nvfp4 vllm $M
+bench/BatchBench/bin/Release/net11.0/BatchBench $M --provider cuda --slots 64 --ctx 512 --batch 2048 --modes greedy --reps 10 --text \
+  --mixed 0+256x8 --profile 0 --profile-top 20 --toggle SHARPLIGHT_NATIVE_FP4_TMA=1   # and =0
+bench/results/s1106/harness/run.sh   # isolated shapes; vLLM: $VLLM_VENV/bin/python -I bench/results/s1106/micro/vllm_fp4.py 2048
+```
+
+## 339. Grouped MoE GEMM's 8x8 simdgroup form with `gemm_sg`'s staging (#892, follow-up of §307): contiguous 8x8 fragments and 64 x 64 item tiles — OLMoE-1B-7B Q4_K_M pp512 1347-1357 → 1451-1461 tok/s (+7.7 %, 0.83x llama.cpp's simdgroup path), pp2048 1495-1496 → 1648-1650 (+10.3 %, 0.99x) (Apple M6, Metal) (2026-12-03)
 
 Mac mini (Apple M6), `allenai/OLMoE-1B-7B-0924-Instruct-GGUF` q4_k_m (64 experts, top 8, Q4_K / Q6_K experts). The simdgroup path that M1-M4
 run: `SHARPLIGHT_GEMM_TM=0 SHARPLIGHT_MOE_TM=0 Sharplight.Cli <gguf> --provider metal --ctx 8192 --kv-type q8_0 --batch N --bench N` (prefill
