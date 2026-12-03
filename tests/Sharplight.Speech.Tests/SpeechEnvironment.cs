@@ -4,6 +4,9 @@ using Sharplight.Cpu;
 using Sharplight.Runtime;
 using Sharplight.Tests;
 
+// One GPU test at a time: a 24 GB card does not hold the models of several parallel GPU tests (#1286).
+[assembly: GpuTestGate]
+
 namespace Sharplight.Speech.Tests;
 
 /// <summary>
@@ -61,7 +64,17 @@ internal static class SpeechEnvironment
     /// when it is not available.
     /// </summary>
     /// <param name="name">The device name.</param>
-    public static IComputeDevice? Device(string name) => name == "cpu" ? s_cpu.Value : s_gpu.Value;
+    /// <remarks>Asking for the GPU holds it for the current test until the test ends (<see cref="GpuTestGateAttribute"/>, #1286).</remarks>
+    public static IComputeDevice? Device(string name)
+    {
+        if (name == "cpu")
+        {
+            return s_cpu.Value;
+        }
+
+        GpuTestGateAttribute.Enter();
+        return s_gpu.Value;
+    }
 
     /// <summary>Reads a fixture file of the test assembly.</summary>
     /// <param name="name">The file name under Fixtures.</param>

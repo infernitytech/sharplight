@@ -22,6 +22,15 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   Vulkan on llvmpipe reports `DeviceKind.Cpu`, though it runs segments as device submissions: code that needs "is the native CPU
   provider" must not test `Info.Kind` (the planner asks `IComputeDevice.PublishesCountsAtSegmentEnd`, tests the provider name; #373).
 
+- One GPU test at a time (#1286): xunit runs several test classes at once (Speech at the default of one per core, Vision at 4), and every GPU
+  test loads its model onto the same device. On a 24 GB card the models of the parallel GPU tests ran out of room ("Model does not fit ...
+  no room") for cases that pass alone. Device memory traced after every test fell back to 0, so it was not a leak. `tests/Shared/GpuTestGateAttribute.cs`
+  (`[assembly: GpuTestGate]`, linked by Speech and Vision) holds the GPU for one test from its first call to the suite's GPU accessor
+  (`SpeechEnvironment.Device("vulkan")`, `Env.Vulkan()`) until the test ends, while CPU tests keep running in parallel. Another suite with
+  the same symptom links the file, applies the attribute and calls `GpuTestGateAttribute.Enter()` in its GPU accessor. Don't open the GPU
+  around the accessor. Models cached across tests (class fixtures, static caches) are outside the gate: keep them bounded (#1285's
+  `LoadedModels`). `SHARPLIGHT_LIMIT_DEVICE_MEMORY=21800M` reproduces the RTX 4090's budget on a larger GPU.
+
 - Sharplight.Vulkan.Tests in one process grows past 45-77 GB (#202, #430; `-maxThreads 4` hit a 45 GB cap, `-maxThreads 2` was at 65 GB after 10
   minutes): run it in batches of classes (`-list classes`, then `-class A -class B ...`; ten batches stay under 45 GB), each under a cap that
   protects the other agents: `systemd-run --user --scope -p MemoryMax=45G -p MemorySwapMax=0 dotnet <suite>.dll ...`.

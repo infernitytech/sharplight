@@ -146,7 +146,8 @@ Where it runs:
 
   - Its failures are on the board, grouped by cause: #1285 (Embeddings.Tests on Vulkan climbs to ~49 GB RSS / ~20 GB VRAM within a
     minute and is OOM-killed, also when run alone, so the suite has no baseline yet), #1286 (device memory builds up within Speech /
-    Vision: GigaAM-Multilingual-v2 ×3, Gemma4_26b gpu and tiny-random-gemma3-vl run out of VRAM in the suite but pass alone), #1287
+    Vision: GigaAM-Multilingual-v2 ×3, Gemma4_26b gpu and tiny-random-gemma3-vl run out of VRAM in the suite but pass alone; parallel GPU
+    tests, not a leak: since #1286 one GPU test runs at a time, `tests/Shared/GpuTestGateAttribute.cs`), #1287
     (PagedAttention ManySequencesLongContextsDecode f8e4m3_b32, deterministic), and the existing #1190 (FewRowSiblingProjections q8_0
     T=5 / T=8).
   - Notable skips: 353 CUDA-only rows by design, 109 benchmarks (`SHARPLIGHT_BENCH`), 27 Metal-only matvec_mma rows, and ~1,300 rows whose
