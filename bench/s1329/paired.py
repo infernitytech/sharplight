@@ -1,4 +1,4 @@
-# Paired per-sequence comparison of PplBench / bench/s1329/vllm_ppl.py logs (#1329, docs/benchmarks.md section 392): the mean
+# Paired per-sequence comparison of PplBench / bench/s1329/vllm_ppl.py logs (#1329, docs/benchmarks.md section 393): the mean
 # difference of the sequences' mean NLLs against the first log, its standard error over the sequences, and the PPL ratio. Every
 # sequence is a fresh 2,048-token context, so the sequences are independent samples; a PPL shift smaller than ~2 standard errors is
 # rounding-level noise (hybrid DeltaNet models move each sequence's NLL by ~1.6 % with any rounding change).

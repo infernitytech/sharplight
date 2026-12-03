@@ -43,6 +43,13 @@ def download(repo, name, size, dest):
 
 def main():
     repo, file, dest = sys.argv[1:4]
+    if repo.startswith("local/"):
+        # made on this host, e.g. by bench/s1292/convert_e4b_nvfp4.sh (#1293): nothing to download
+        path = os.path.join(dest, file) if file != "-" else dest
+        if not os.path.exists(path):
+            raise SystemExit(f"{path} is missing: {repo} is made locally (see bench/s1292/README.md)")
+        print(path)
+        return
     with request(f"https://huggingface.co/api/models/{repo}?blobs=true") as r:
         siblings = {s["rfilename"]: s.get("size") for s in json.load(r)["siblings"]}
     if file != "-":

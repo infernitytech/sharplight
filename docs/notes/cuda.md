@@ -28,7 +28,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   counts whole waves of blocks × K / 64 against the split tiles' steps / SMs + 24; fitted on the 128-SM RTX 4090 only (Blackwell: #1304).
   It moved Qwen3-30B-A3B-NVFP4's 8K-token PPL at 2,048-row steps 9.3491 → 9.4182 (router [2048 → 128]): noise, not precision (#1308,
   §389) — router logits x (1 ± 1e-6) alone span 9.365-9.424 there; at 32K tokens both forms agree to 0.03 %. Judge NVFP4 MoE PPL shifts at 32K tokens.
-- PPL checks of hybrid DeltaNet models (Qwen3.5 / 3.8, #1329, §392): any rounding-level change moves each 2,048-token window's NLL by
+- PPL checks of hybrid DeltaNet models (Qwen3.5 / 3.8, #1329, §393): any rounding-level change moves each 2,048-token window's NLL by
   1.3-2.1 %, so the 4-window `PplBench --score-from 1024` PPL carries ±0.8 % of noise (switches flip order with the window count). Judge a
   precision switch on all 145 wikitext-2 windows (`bench/s1329/ppl.sh` with `PPL_ARGS="--tokens 1000000"`, ~4 min on the RTX PRO 6000 when the
   host is idle) and `bench/s1329/paired.py` (window-by-window ΔNLL ± standard error), against vLLM's PPL on the same ids (`bench/s1329/vllm_ppl.py`).

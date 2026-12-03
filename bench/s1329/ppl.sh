@@ -1,5 +1,5 @@
 #!/bin/bash
-# One PplBench run of #1329's quality check (docs/benchmarks.md section 392): prints "<label> <toggles> PPL x" and keeps the full
+# One PplBench run of #1329's quality check (docs/benchmarks.md section 393): prints "<label> <toggles> PPL x" and keeps the full
 # output in $LOG (per-sequence NLLs for bench/s1329/paired.py).
 # usage: [MODEL=dir] [TEXT=wiki.test.raw] [PPL_ARGS="--tokens 1000000"] LOG=out.log bench/s1329/ppl.sh <label> [SHARPLIGHT_X=v ...]
 # Run from the repository root after `dotnet build bench/PplBench -c Release`.
