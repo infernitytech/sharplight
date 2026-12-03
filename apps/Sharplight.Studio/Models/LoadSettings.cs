@@ -74,6 +74,9 @@ internal sealed record LoadSettings
     /// <summary>What loading an <c>.slm</c> package does with its stored graphs (<c>AdapterOptions.PackageGraphs</c>); other files ignore it.</summary>
     public Sharplight.Models.PackageGraphs PackageGraphs { get; init; }
 
+    /// <summary>Where a speech recognizer computes its log-mel features (<c>TaskLoadOptions.AudioFeatureExtraction</c>); other models ignore it.</summary>
+    public Sharplight.Tasks.AudioFeatureExtraction AudioFeatureExtraction { get; init; } = Sharplight.Tasks.AudioFeatureExtraction.Auto;
+
     /// <summary>Draft length of prompt-lookup (n-gram) speculative decoding; 0 disables it.</summary>
     public int NgramDraftTokens { get; init; }
 

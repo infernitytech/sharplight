@@ -15,6 +15,10 @@ Slang's `slang-glslang` (#1112, docs/notes/gpu-common.md "SPIR-V optimization"):
   Windows alone ran spirv-opt (Slang loads the library unversioned there and as `libslang-glslang-<version>` elsewhere), so its Vulkan kernels
   differed from Linux's and macOS's.
 
+Speech recognizers' log-mel front end where loads are configured (#819): `TaskLoadOptions.AudioFeatureExtraction` (`auto` / `host` /
+  `graph`, #752 / #817) as hosting JSON `audioFeatureExtraction` (defaults and per model), the CLI's `--audio-features` (`serve --model` key
+  `audio-features`, also `sharplight-transcribe`) and Studio's load panel (*Audio features*, speech recognition models).
+
 Hosting API 0.6 (#1087, docs/hosting.md, migration.md "Hosting"): `ModelHostingOptions` is `SharplightHostingOptions` (`ReserveBytes`,
   `BudgetBytes`, `RestartExitDelay`), a model and the defaults share one tuning shape (`HostedModelTuning`: every key per model and as a default),
   spans are `TimeSpan`s (JSON seconds or `"10m"`) and the expert cache a size (`experts.cache`, `"24G"`), `lazy` is the only startup switch,

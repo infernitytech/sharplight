@@ -82,6 +82,9 @@ public sealed record HostedModelSettings
     /// <summary>What loading an <c>.slm</c> package does with its stored graphs (<see cref="Models.AdapterOptions.PackageGraphs"/>).</summary>
     public Models.PackageGraphs PackageGraphs { get; init; }
 
+    /// <summary>Where speech recognizers compute their log-mel features (<see cref="Tasks.TaskLoadOptions.AudioFeatureExtraction"/>).</summary>
+    public Tasks.AudioFeatureExtraction AudioFeatureExtraction { get; init; } = Tasks.AudioFeatureExtraction.Auto;
+
     /// <summary>Unload after it served nothing for this long, or null for never.</summary>
     public TimeSpan? IdleTimeout { get; init; }
 
@@ -166,6 +169,7 @@ public sealed record HostedModelSettings
             MicroBatches = Math.Max(0, model.MicroBatches ?? defaults.MicroBatches ?? 0),
             MatrixPrecision = model.MatrixPrecision ?? defaults.MatrixPrecision ?? Runtime.MatrixPrecision.Strict,
             PackageGraphs = model.PackageGraphs ?? defaults.PackageGraphs ?? Models.PackageGraphs.Auto,
+            AudioFeatureExtraction = model.AudioFeatureExtraction ?? defaults.AudioFeatureExtraction ?? Tasks.AudioFeatureExtraction.Auto,
             IdleTimeout = idle > TimeSpan.Zero ? idle : null,
             MaxQueue = model.MaxQueue ?? defaults.MaxQueue ?? 64,
             PrefillChunk = model.PrefillChunk ?? defaults.PrefillChunk ?? 0,

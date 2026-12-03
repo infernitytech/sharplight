@@ -186,6 +186,24 @@ public sealed class LoadOptionsFeaturesTests
     }
 
     [Fact]
+    public async Task AudioFeatures_ReachTheRequest_ForSpeechRecognizersOnly()
+    {
+        using var services = new TestServices();
+        var speech = await OpenAsync(services, Entry() with { Path = "/models/speech/whisper.slm", Kind = Sharplight.Models.ModelKinds.SpeechRecognition });
+        Assert.True(speech.IsSpeechRecognizer);
+        Assert.Equal(Sharplight.Tasks.AudioFeatureExtraction.Auto, speech.ToRequest().Settings.AudioFeatureExtraction);
+
+        speech.AudioFeatures = speech.AudioFeaturesChoices.Single(choice => choice.Value == Sharplight.Tasks.AudioFeatureExtraction.Host);
+        Assert.Equal(Sharplight.Tasks.AudioFeatureExtraction.Host, speech.ToRequest().Settings.AudioFeatureExtraction);
+
+        // Other models have no log-mel front end: the choice is hidden and sent as the default.
+        var llm = await OpenAsync(services);
+        Assert.False(llm.IsSpeechRecognizer);
+        llm.AudioFeatures = llm.AudioFeaturesChoices.Single(choice => choice.Value == Sharplight.Tasks.AudioFeatureExtraction.Graph);
+        Assert.Equal(Sharplight.Tasks.AudioFeatureExtraction.Auto, llm.ToRequest().Settings.AudioFeatureExtraction);
+    }
+
+    [Fact]
     public async Task MatrixPrecisionAndExpertReads_ReachTheRequest()
     {
         using var services = new TestServices();

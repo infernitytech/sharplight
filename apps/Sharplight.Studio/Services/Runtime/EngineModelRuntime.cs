@@ -498,6 +498,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
             Experts = Experts(settings, offload),
             MatrixPrecision = settings.MatrixPrecision,
             Adapter = { PackageGraphs = settings.PackageGraphs },
+            AudioFeatureExtraction = settings.AudioFeatureExtraction,
             ContextLength = settings.ContextLength,
             MaxBatchTokens = settings.BatchTokens,
             Auxiliary = (request.Auxiliary ?? []).ToDictionary(entry => entry.Role, entry => entry.Path, StringComparer.Ordinal),
