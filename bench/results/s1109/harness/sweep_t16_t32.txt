@@ -1,0 +1,60 @@
+  check T=16: max err 0.0938 of max 2.2e+05 T= 16 K= 4096 N=12288 dual=1 RF=4 KS=8 RT=1 D=1 grid=384: min 69.6 us mean 69.6 us, 1491 GB/s (min); back to back 65.9 us, 1576 GB/s
+  check T=16: max err 0.0938 of max 2.2e+05 T= 16 K= 4096 N=12288 dual=1 RF=4 KS=4 RT=1 D=1 grid=384: min 69.6 us mean 71.5 us, 1491 GB/s (min); back to back 68.0 us, 1527 GB/s
+  check T=16: max err 0.0938 of max 2.2e+05 T= 16 K= 4096 N=12288 dual=1 RF=2 KS=8 RT=1 D=1 grid=768: min 69.6 us mean 69.6 us, 1491 GB/s (min); back to back 66.7 us, 1557 GB/s
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0xe000 bytes, 0xc000 max)
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0xe000 bytes, 0xc000 max)
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0xe000 bytes, 0xc000 max)
+  check T=32: max err 0.0938 of max 2.27e+05 T= 32 K= 4096 N=12288 dual=1 RF=4 KS=4 RT=1 D=1 grid=384: min 79.8 us mean 79.9 us, 1300 GB/s (min); back to back 76.1 us, 1364 GB/s
+  check T=32: max err 0.0938 of max 2.27e+05 T= 32 K= 4096 N=12288 dual=1 RF=2 KS=8 RT=1 D=1 grid=768: min 71.3 us mean 73.2 us, 1457 GB/s (min); back to back 69.5 us, 1493 GB/s
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0x1c000 bytes, 0xc000 max)
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0x1c000 bytes, 0xc000 max)
+  check T=16: max err 0.109 of max 3.18e+05 T= 16 K= 5120 N=17408 dual=1 RF=4 KS=8 RT=1 D=1 grid=544: min 114.7 us mean 115.3 us, 1603 GB/s (min); back to back 113.4 us, 1620 GB/s
+  check T=16: max err 0.125 of max 3.18e+05 T= 16 K= 5120 N=17408 dual=1 RF=4 KS=4 RT=1 D=1 grid=544: min 114.7 us mean 116.6 us, 1603 GB/s (min); back to back 113.7 us, 1617 GB/s
+  check T=16: max err 0.109 of max 3.18e+05 T= 16 K= 5120 N=17408 dual=1 RF=2 KS=8 RT=1 D=1 grid=1088: min 116.7 us mean 117.4 us, 1575 GB/s (min); back to back 113.9 us, 1614 GB/s
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0xe000 bytes, 0xc000 max)
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0xe000 bytes, 0xc000 max)
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0xe000 bytes, 0xc000 max)
+  check T=32: max err 0.125 of max 3.18e+05 T= 32 K= 5120 N=17408 dual=1 RF=4 KS=4 RT=1 D=1 grid=544: min 135.2 us mean 136.8 us, 1360 GB/s (min); back to back 133.0 us, 1382 GB/s
+  check T=32: max err 0.109 of max 3.18e+05 T= 32 K= 5120 N=17408 dual=1 RF=2 KS=8 RT=1 D=1 grid=1088: min 118.8 us mean 132.8 us, 1548 GB/s (min); back to back 118.2 us, 1555 GB/s
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0x1c000 bytes, 0xc000 max)
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0x1c000 bytes, 0xc000 max)
+  check T=16: max err 0.00061 of max 1.6e+03 T= 16 K=12288 N= 4096 dual=0 RF=4 KS=8 RT=1 D=1 grid=64: min 36.9 us mean 36.9 us, 1408 GB/s (min); back to back 34.3 us, 1515 GB/s
+  check T=16: max err 0.00061 of max 1.6e+03 T= 16 K=12288 N= 4096 dual=0 RF=4 KS=4 RT=1 D=1 grid=64: min 38.9 us mean 39.1 us, 1335 GB/s (min); back to back 36.1 us, 1438 GB/s
+  check T=16: max err 0.00061 of max 1.6e+03 T= 16 K=12288 N= 4096 dual=0 RF=2 KS=8 RT=1 D=1 grid=128: min 36.9 us mean 36.9 us, 1408 GB/s (min); back to back 33.9 us, 1533 GB/s
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0xe000 bytes, 0xc000 max)
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0xe000 bytes, 0xc000 max)
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0xe000 bytes, 0xc000 max)
+  check T=32: max err 0.00061 of max 1.6e+03 T= 32 K=12288 N= 4096 dual=0 RF=4 KS=4 RT=1 D=1 grid=64: min 57.3 us mean 58.8 us, 905 GB/s (min); back to back 55.8 us, 930 GB/s
+  check T=32: max err 0.00061 of max 1.6e+03 T= 32 K=12288 N= 4096 dual=0 RF=2 KS=8 RT=1 D=1 grid=128: min 38.9 us mean 38.9 us, 1335 GB/s (min); back to back 35.1 us, 1479 GB/s
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0x1c000 bytes, 0xc000 max)
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0x1c000 bytes, 0xc000 max)
+  check T=16: max err 0.000854 of max 1.72e+03 T= 16 K=17408 N= 5120 dual=0 RF=4 KS=8 RT=1 D=1 grid=80: min 59.4 us mean 60.6 us, 1548 GB/s (min); back to back 58.0 us, 1584 GB/s
+  check T=16: max err 0.000793 of max 1.72e+03 T= 16 K=17408 N= 5120 dual=0 RF=4 KS=4 RT=1 D=1 grid=80: min 63.5 us mean 65.5 us, 1448 GB/s (min); back to back 60.1 us, 1530 GB/s
+  check T=16: max err 0.000854 of max 1.72e+03 T= 16 K=17408 N= 5120 dual=0 RF=2 KS=8 RT=1 D=1 grid=160: min 61.4 us mean 63.3 us, 1496 GB/s (min); back to back 59.8 us, 1538 GB/s
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0xe000 bytes, 0xc000 max)
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0xe000 bytes, 0xc000 max)
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0xe000 bytes, 0xc000 max)
+  check T=32: max err 0.00104 of max 1.72e+03 T= 32 K=17408 N= 5120 dual=0 RF=4 KS=4 RT=1 D=1 grid=80: min 88.1 us mean 89.3 us, 1044 GB/s (min); back to back 85.2 us, 1079 GB/s
+  check T=32: max err 0.000854 of max 1.72e+03 T= 32 K=17408 N= 5120 dual=0 RF=2 KS=8 RT=1 D=1 grid=160: min 63.5 us mean 63.5 us, 1448 GB/s (min); back to back 60.3 us, 1525 GB/s
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0x1c000 bytes, 0xc000 max)
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0x1c000 bytes, 0xc000 max)
+  check T=16: max err 0.000305 of max 820 T= 16 K= 4096 N= 4096 dual=0 RF=4 KS=8 RT=1 D=1 grid=64: min 16.4 us mean 16.4 us, 1056 GB/s (min); back to back 12.9 us, 1345 GB/s
+  check T=16: max err 0.000305 of max 820 T= 16 K= 4096 N= 4096 dual=0 RF=4 KS=4 RT=1 D=1 grid=64: min 16.4 us mean 16.4 us, 1058 GB/s (min); back to back 13.0 us, 1326 GB/s
+  check T=16: max err 0.000305 of max 820 T= 16 K= 4096 N= 4096 dual=0 RF=2 KS=8 RT=1 D=1 grid=128: min 16.4 us mean 16.4 us, 1058 GB/s (min); back to back 13.1 us, 1319 GB/s
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0xe000 bytes, 0xc000 max)
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0xe000 bytes, 0xc000 max)
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0xe000 bytes, 0xc000 max)
+  check T=32: max err 0.000305 of max 851 T= 32 K= 4096 N= 4096 dual=0 RF=4 KS=4 RT=1 D=1 grid=64: min 20.5 us mean 21.1 us, 845 GB/s (min); back to back 18.3 us, 948 GB/s
+  check T=32: max err 0.000305 of max 851 T= 32 K= 4096 N= 4096 dual=0 RF=2 KS=8 RT=1 D=1 grid=128: min 16.4 us mean 17.0 us, 1058 GB/s (min); back to back 13.6 us, 1270 GB/s
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0x1c000 bytes, 0xc000 max)
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0x1c000 bytes, 0xc000 max)
+  check T=16: max err 0.000305 of max 938 T= 16 K= 4096 N= 6144 dual=0 RF=4 KS=8 RT=1 D=1 grid=96: min 20.5 us mean 20.6 us, 1267 GB/s (min); back to back 17.7 us, 1467 GB/s
+  check T=16: max err 0.000305 of max 938 T= 16 K= 4096 N= 6144 dual=0 RF=4 KS=4 RT=1 D=1 grid=96: min 20.5 us mean 22.1 us, 1267 GB/s (min); back to back 18.1 us, 1435 GB/s
+  check T=16: max err 0.000305 of max 938 T= 16 K= 4096 N= 6144 dual=0 RF=2 KS=8 RT=1 D=1 grid=192: min 22.5 us mean 24.5 us, 1152 GB/s (min); back to back 20.5 us, 1266 GB/s
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0xe000 bytes, 0xc000 max)
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0xe000 bytes, 0xc000 max)
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0xe000 bytes, 0xc000 max)
+  check T=32: max err 0.000305 of max 938 T= 32 K= 4096 N= 6144 dual=0 RF=4 KS=4 RT=1 D=1 grid=96: min 24.6 us mean 24.6 us, 1056 GB/s (min); back to back 20.8 us, 1246 GB/s
+  check T=32: max err 0.000305 of max 938 T= 32 K= 4096 N= 6144 dual=0 RF=2 KS=8 RT=1 D=1 grid=192: min 26.6 us mean 26.6 us, 975 GB/s (min); back to back 22.6 us, 1149 GB/s
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0x1c000 bytes, 0xc000 max)
+ptxas error   : Entry function 'gemm_fp8_decode' uses too much shared data (0x1c000 bytes, 0xc000 max)

@@ -104,7 +104,11 @@ int main()
     int perSm = 0, sms = 0;
     cudaOccupancyMaxActiveBlocksPerMultiprocessor(&perSm, gemm_fp8_decode, F8D_THREADS, 0);
     cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, 0);
+#ifdef UNCAPPED
+    dim3 grid(F8D_TILES);   // as the lowering launches it: one block per block tile
+#else
     dim3 grid(F8D_TILES < perSm * sms ? F8D_TILES : perSm * sms);
+#endif
     printf("  tiles %d, resident %d x %d, grid %d\n", F8D_TILES, perSm, sms, grid.x);
     gemm_fp8_decode<<<grid, F8D_THREADS>>>(p);
     cudaError_t e = cudaDeviceSynchronize();
@@ -133,6 +137,30 @@ int main()
         float ms; cudaEventElapsedTime(&ms, e0, e1); if (it > 2) { best = fmin(best, ms); sum += ms; cnt++; }
     }
     double wbytes = (double)N * (K + K / 32) * (DUAL ? 2 : 1);
+    // Back to back over weight copies totalling >= 1 GB (layers of a model: every launch streams its weights from memory, no flush
+    // in between, so launch gaps and tails overlap as in a step): mean per launch, finer than the ~2 us event resolution.
+    float rot = 0;
+    {
+        int copies = (int)((1u << 30) / wbytes) + 1;
+        std::vector<unsigned char*> cw(copies), cw2(copies);
+        auto gw = groupedLayout(w, N), gw2 = groupedLayout(w2, N);
+        for (int c = 0; c < copies; c++) { cw[c] = upload(gw); cw2[c] = DUAL ? upload(gw2) : nullptr; }
+        for (int rep = 0; rep < 4; rep++)
+        {
+            cudaEventRecord(e0);
+            for (int c = 0; c < copies; c++)
+            {
+                F8dParams q = p; q.w = cw[c];
+#if DUAL
+                q.w2 = cw2[c];
+#endif
+                gemm_fp8_decode<<<grid, F8D_THREADS>>>(q);
+            }
+            cudaEventRecord(e1); cudaEventSynchronize(e1);
+            float ms; cudaEventElapsedTime(&ms, e0, e1); if (rep > 0 && (rot == 0 || ms / copies < rot)) rot = ms / copies;
+        }
+        for (int c = 0; c < copies; c++) { cudaFree(cw[c]); if (cw2[c]) cudaFree(cw2[c]); }
+    }
 #ifdef SPIN_NS
     {
         cudaLaunchAttribute at; at.id = cudaLaunchAttributeProgrammaticStreamSerialization; at.val.programmaticStreamSerializationAllowed = 1;
@@ -154,6 +182,6 @@ int main()
         }
     }
 #endif
-    printf("T=%3d K=%5d N=%5d dual=%d RF=%d KS=%d RT=%d D=%d grid=%d: min %.1f us mean %.1f us, %.0f GB/s (min)\n", M, K, N, DUAL, F8D_RF, F8D_KS, F8D_RT,
-        F8D_DEPTH, grid.x, best * 1e3, sum / cnt * 1e3, wbytes / best / 1e6);
+    printf("T=%3d K=%5d N=%5d dual=%d RF=%d KS=%d RT=%d D=%d grid=%d: min %.1f us mean %.1f us, %.0f GB/s (min); back to back %.1f us, %.0f GB/s\n", M, K, N, DUAL,
+        F8D_RF, F8D_KS, F8D_RT, F8D_DEPTH, grid.x, best * 1e3, sum / cnt * 1e3, wbytes / best / 1e6, rot * 1e3, wbytes / rot / 1e6);
 }

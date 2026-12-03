@@ -1,0 +1,5 @@
+ready=1 after 15 s
+{"concurrency": 16, "requests": 64, "errors": 0, "wall_s": 3.9067729450180195, "agg_tok_s": 2096.871283611855, "out_tokens": 8192, "avg_out_tokens": 128.0, "avg_prompt_tokens": 250.03125, "shared_prefix_words": 0, "per_stream_tok_s": 141.17118925270657, "ttft_p50_ms": 54.51644049026072, "ttft_p95_ms": 160.25075139477852, "itl_mean_ms": 7.0835983269215665, "itl_p50_ms": 6.527064018882811, "itl_p95_
+{"concurrency": 16, "requests": 64, "errors": 0, "wall_s": 3.8004126269952394, "agg_tok_s": 2155.5554104336634, "out_tokens": 8192, "avg_out_tokens": 128.0, "avg_prompt_tokens": 250.015625, "shared_prefix_words": 0, "per_stream_tok_s": 143.73427937718571, "ttft_p50_ms": 53.401675511850044, "ttft_p95_ms": 120.57733887631915, "itl_mean_ms": 6.957282593498886, "itl_p50_ms": 6.519212474813685, "itl_p9
+textcheck wave 16: 9/16 identical to single-request, 0 part within 3 words, 0 garbage -> ok
+textcheck: clean
