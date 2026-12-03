@@ -64,7 +64,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   RIDs linux-x64 / linux-arm64 / osx-arm64 / win-x64 / win-arm64. Linux links against .NET's glibc 2.27 sysroot (#697): `AOT_SYSROOT=$(python3 -I
   tools/aot-check/sysroot.py <rid> <dir>)` for `publish.sh` (needs clang + lld; no Docker, fetches only the image's sysroot layer), package.sh's
   `GLIBC_MAX` is 2.34 (Slang's floor; without the sysroot ubuntu-24.04 needs 2.38 for `fmod` / `fmodf`, #696). First run (#706): both Linux packages `GLIBC_2.34`; the `floor` job runs the linux-x64 package's smoke test in `almalinux:9` / `ubuntu:22.04` containers; the ubuntu-24.04-arm image needs `libvulkan1` installed for lavapipe. First CI run (#696): Windows'
-  import library comes from `bin/.../native/` via the csproj's `PublishImportLibrary`, Slang's `libslang-glslang.dylib` is a Mach-O bundle;
+  import library comes from `bin/.../native/` via the csproj's `PublishImportLibrary` (Slang's `libslang-glslang` is no longer published, #1112);
   passing package steps put their report into the `aot-step` notice;
   samples in `samples/c-api` (C, Rust without crates). ABI 2 (#1090, 0.6): names `sharplight_<object>_<verb>` / `_get_<what>`, booleans as
   `flags` bits, `reserved` padding only last (or right after `struct_size`); the engine options' process-wide fields (`vulkan_library`,

@@ -1,5 +1,5 @@
 // tools/android-check/slang-smoke.cpp: compiles one Sharplight kernel to SPIR-V through a Slang library loaded with dlopen, with the
-// session settings of SlangKernelSession (spirv_1_6, SPIR-V emitted directly, row-major matrices, the kernel folder as search path), and
+// session settings of SlangKernelSession (spirv_1_6, SPIR-V emitted directly, optimization level 0, row-major matrices, the kernel folder as search path), and
 // writes the code. Built for linux-bionic with the NDK and run in Android's user space (tools/android-check/bionic-run.sh), and built for
 // the desktop against the SlangShaderSharp package's library: the same inputs must give the same bytes (#849, docs/android.md
 // "Vulkan kernels on the device"). FILE is a module name on the search path (`data`) or a file
@@ -75,17 +75,22 @@ int main(int argc, char** argv)
     target.format = SLANG_SPIRV;
     target.profile = global->findProfile("spirv_1_6");
     target.flags = SLANG_TARGET_FLAG_GENERATE_SPIRV_DIRECTLY;
-    // As SlangCompiler.CompileUncached: kernels with SL_VULKAN_MEMORY_MODEL compile with the vk_mem_model capability.
-    slang::CompilerOptionEntry capability = {};
-    capability.name = slang::CompilerOptionName::Capability;
-    capability.value.kind = slang::CompilerOptionValueKind::String;
-    capability.value.stringValue0 = "vk_mem_model";
+    // As SlangKernelSession: optimization level 0 (no spirv-opt, #1112), and kernels with SL_VULKAN_MEMORY_MODEL compile with the
+    // vk_mem_model capability.
+    slang::CompilerOptionEntry options[2] = {};
+    options[0].name = slang::CompilerOptionName::Optimization;
+    options[0].value.kind = slang::CompilerOptionValueKind::Int;
+    options[0].value.intValue0 = SLANG_OPTIMIZATION_LEVEL_NONE;
+    options[1].name = slang::CompilerOptionName::Capability;
+    options[1].value.kind = slang::CompilerOptionValueKind::String;
+    options[1].value.stringValue0 = "vk_mem_model";
+    target.compilerOptionEntries = options;
+    target.compilerOptionEntryCount = 1;
     for (const auto& name : names)
     {
         if (name == "SL_VULKAN_MEMORY_MODEL")
         {
-            target.compilerOptionEntries = &capability;
-            target.compilerOptionEntryCount = 1;
+            target.compilerOptionEntryCount = 2;
         }
     }
 

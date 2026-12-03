@@ -53,8 +53,23 @@ internal sealed unsafe class SlangKernelSession : IDisposable
                 macroDescs[count++] = new MacroDescription { Name = Utf8(name, strings), Value = Utf8(value, strings) };
             }
 
-            var options = stackalloc OptionEntry[2];
+            var options = stackalloc OptionEntry[3];
             uint optionCount = 0;
+            // SPIR-V at optimization level 0 (#1112): Slang's own output, without spirv-opt, on every OS. Slang loads slang-glslang
+            // (SPIRV-Tools) for spirv-opt at the default level: as slang-glslang.dll on Windows, which the SlangShaderSharp package has,
+            // but as libslang-glslang-<version>.so / .dylib elsewhere, which it does not, so Windows alone optimized. Level 0 gives
+            // Linux's and macOS's SPIR-V byte for byte and never loads the library (applications leave it out, buildTransitive/
+            // Sharplight.Shaders.targets). Kernel cache keys do not hold the level: turning spirv-opt on must add it to them
+            // (docs/notes/gpu-common.md "SPIR-V optimization").
+            if (format == SlangCompileTarget.Spirv)
+            {
+                options[optionCount++] = new OptionEntry
+                {
+                    Name = CompilerOptionName.Optimization,
+                    Value = new OptionValue { Kind = CompilerOptionValueKind.Int, IntValue0 = (int)SlangOptimizationLevel.None },
+                };
+            }
+
             if (capability is not null)
             {
                 options[optionCount++] = new OptionEntry
