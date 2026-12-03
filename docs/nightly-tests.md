@@ -103,6 +103,31 @@ Where it runs:
   - The big suites (Families, Vision, Speech, ImageGeneration) run in a `MemoryMax=24G` scope, which the CPU device reports as its total memory: models larger than that don't place on the CPU, and the Pixtral-12B CPU case (23.1 GiB of BF16 weights) skips with the memory figures (#1129).
   - The FIEMAP test only runs where the scratch dir is a real filesystem: agent sessions use the tmpfs `/tmp`.
 
+- **Mac-mini (M6, 16 GB), `metal`, daily board issue** (see below). Work folder `/tmp/sharplight/nightly/metal`, baseline
+  `nightly/state/metal-Mac-mini.json`, each run uploads `nightly/metal-<date>.tar.gz`.
+
+  First run (the baseline, #1241), main 9cc51c765 on 2026-12-03: 60 min wall clock, about 1.5 min of it building 13 test projects,
+  beside two other agent sessions on the same Mac. 10,193 cases: 4,453 skipped, 20 failed (first run, so not filed by the script).
+
+  | suite | min | suite | min | suite | min |
+  |---|---|---|---|---|---|
+  | Vulkan (shared GPU tests on Metal) | 20.6 | Families | 1.4 | ImageGeneration | 1.0 |
+  | TextToSpeech | 16.6 | Embeddings | 1.0 | Serving | 0.5 |
+  | Vision | 13.6 | Metal | 0.4 | the other 4 | ≤ 0.1 each |
+  | Speech | 2.5 | | | | |
+
+  - Its 20 failures are on the board, grouped by cause: #1270 (12 cases: GLiNER bi-edge, tiny-random-GPTNeoX, Qwen3.5-0.8B and
+    Qwen3-0.6B folders in the Mac's `~/models/hf` hold only tokenizers, and the tests gate on the folder), #1271 (5 cases: Mistral Large 4
+    tiny fixtures from before #927 without `[IMG_BREAK]`, and a missing mmproj asserts instead of skipping), #1272
+    (SpeechPackageTests.PrecompiledPackageLoadsWithStoredKernels builds a plain VulkanProvider on macOS), #1273 (OneFormer DiNAT-L asks
+    Metal for a 57 GB activation arena).
+  - Memory: everything else fits the 16 GB; the one case that doesn't is OneFormer DiNAT-L (#1273). Metal's 10 `GemmThroughput` cases are
+    explicit benchmarks (Not Run).
+  - Notable skips (assets not in the Mac's `~/models`): 353 + ~60 CUDA / Vulkan-only rows by design; `hf/quant` (250), almost all of
+    AudioModels (140 of 145), GLiNER (64), GigaAM ×7, nemotron / parakeet / Voxtral / cohere / Qwen3-ASR speech checkpoints, encodec /
+    stable-audio audio models, most TTS checkpoints (chatterbox, pocket-tts, Dia, omnivoice, VoxCPM2, qwen3-tts 1.7B), tiny SD 1.5 /
+    LoRA / LyCORIS / ControlNet / qwen-image-edit references, tiny-random-qwen3.5-mtp, SmolLM2-135M gguf.
+
 GPU classes (`cuda`, `vulkan`, `metal`) run as **a daily board issue per class** (Q58 answer, #1111), not from a timer: the board hands
 GPUs to agent sessions exclusively and around the clock, so a 02:00 timer would share its GPU with whatever session holds it (wrong
 timings, OOMs, flaky failures), and outside a session there is no way to file issues. The session gets the GPU to itself, runs the
