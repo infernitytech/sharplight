@@ -23,6 +23,11 @@ GPU `Dft` FFT above 1024 points (#1172): the workgroup FFT takes every 2 / 3 / 5
   workgroup memory (up to 2048 on Metal and llvmpipe, 3072 on NVIDIA) instead of stopping at 1024, so WavTokenizer's 1280-point iSTFT,
   2048-point vocoders and 1500-point ONNX DFTs leave the direct O(L²) kernel.
 
+Images in typed decisions for Clef (#1204): `POST /v1/systemone` takes `"images"` / `"files"` (up to 8 data URLs, llama.cpp's shape) for Clef
+  loaded with its vision tower (Clef-Flash's HF checkpoint, or a GGUF with its mmproj), instead of answering 501; `DecisionRequest.Images`,
+  `ISpanScorer.SupportsImages` / `ScoreWithImagesAsync`, `PromptSegmentRole.Media`. The Qwen3.5 adapter builds a `score_spans_multimodal` graph
+  for decision models with a tower (the scorer then runs it for text prompts too). Decision 2.0, audio and video stay 501.
+
 Metal cold loads start the prefault at compile start (#936, docs/benchmarks.md section 355): the read + touch of the mapped model file runs
   beside graph lowering and kernel loads instead of after them, and locks the weights as it reads them; the first wrap waits for it. Cold
   `.slm` loads with cached kernels on an M6: Llama-3.1-8B −0.15 to −0.25 s, Gemma 4 12B −0.1 to −0.6 s. `SHARPLIGHT_MTL_PREFAULT_EARLY=0` off.
