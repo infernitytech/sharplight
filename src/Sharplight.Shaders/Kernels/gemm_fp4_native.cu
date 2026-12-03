@@ -329,6 +329,22 @@ static __device__ __forceinline__ f4n_u32 f4n_lds(f4n_u32 addr)
     return v;
 }
 
+// Predicated global stores of two (8-byte aligned) or one f32 (live: store, else nothing). The f32 store writes through these instead
+// of branching on each lane's row (#1274): ptxas moved the tile's last mma.sync of a fragment into both sides of such a branch (the
+// accumulators are read only there), and on a partial tile the lanes of a warp split there, so each half-warp ran its own copy of the
+// warp-collective MMA (garbage products, or a hang at its WARPSYNC). The 128 x 128 grouped tile with 2 x 4 warps and NVFP4_GS
+// (K = 256, one K step) did that on partial routing tiles (Fp4GemmTests.RoutedExperts); with predicated stores there is no branch.
+static __device__ __forceinline__ void f4n_st2(float* a, float v0, float v1, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %3, 0;\n @q st.global.v2.f32 [%0], {%1, %2};\n}\n"
+                 :: "l"(a), "f"(v0), "f"(v1), "r"((f4n_u32)live) : "memory");
+}
+
+static __device__ __forceinline__ void f4n_st1(float* a, float v, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.f32 [%0], %1;\n}\n" :: "l"(a), "f"(v), "r"((f4n_u32)live) : "memory");
+}
+
 #if F4_QOUT
 // Bytes between the groups of 128 FP4 rows of y (rows of N values).
 #define F4_QGB ((f4n_u64)F4_XG * (N / 2 + N / 16 + 4))
@@ -1226,13 +1242,12 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
 #pragma unroll
             for (int h = 0; h < 2; h++)
             {
+                // Rows without an output (past T, past the routing tile's rows) compute with row 0's output row (the epilogue's tables
+                // stay in bounds) and store nothing: no branch on the lane's row (f4n_st2).
                 f4n_u32 r = wm * F4_TM + i * 16 + g + h * 8;
                 f4n_u32 t = yrow(ct, r);
-                if (t == ~0u)
-                {
-                    continue;
-                }
-
+                const bool live = t != ~0u;
+                t = live ? t : 0u;
                 const float gx = f4n_xscale(p.x, xrow(ct, r));
                 float* yr = ct.yb + (f4n_u64)t * ct.ys;
 #if DUAL
@@ -1250,24 +1265,13 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
                     float v0 = acc[i][j][h * 2] * (gx * ws[j][0]), v1 = acc[i][j][h * 2 + 1] * (gx * ws[j][1]);
 #endif
 #ifdef NM_EPI1
-                    if (n + 1 < ct.nb)
-                    {
-                        *(float2*)(yr + n) = make_float2(NM_EPI1(v0, ct.expert, n, t / S, t % S), NM_EPI1(v1, ct.expert, n + 1, t / S, t % S));
-                    }
-                    else if (n < ct.nb)
-                    {
-                        yr[n] = NM_EPI1(v0, ct.expert, n, t / S, t % S);
-                    }
-#else
-                    if (n + 1 < ct.nb)
-                    {
-                        *(float2*)(yr + n) = make_float2(v0, v1);
-                    }
-                    else if (n < ct.nb)
-                    {
-                        yr[n] = v0;
-                    }
+                    // Columns past the matrix read the clamped last ones' tables.
+                    const f4n_u32 n1 = min(n + 1, ct.nb - 1);
+                    v0 = NM_EPI1(v0, ct.expert, min(n, ct.nb - 1), t / S, t % S);
+                    v1 = NM_EPI1(v1, ct.expert, n1, t / S, t % S);
 #endif
+                    f4n_st2(yr + n, v0, v1, live && n + 1 < ct.nb);
+                    f4n_st1(yr + n, v0, live && n + 1 == ct.nb);
                 }
             }
         }
