@@ -4,7 +4,7 @@ using Sharplight.Models;
 using Sharplight.Tensors;
 using Sharplight.VideoGeneration;
 
-namespace Sharplight.Architectures.VideoEnhancement;
+namespace Sharplight.Architectures;
 
 /// <summary>
 /// Builds SeedVR2 (one-step video restoration and super-resolution, 3B and 7B; architecture <c>seedvr</c>) as a
