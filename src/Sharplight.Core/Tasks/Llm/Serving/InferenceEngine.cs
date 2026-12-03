@@ -95,6 +95,10 @@ public sealed class InferenceEngine : IDisposable
 
     /// <summary>Whether the current step's budget took the smaller prompt chunks (<see cref="PromptRowsPerSequence"/>; for the trace).</summary>
     private bool _smallChunks;
+    /// <summary>Whether <see cref="LatencyBound"/> cut the current step's budget (for the trace).</summary>
+    private bool _latencyBound;
+    /// <summary>Prompt rows a step bounded by <see cref="EngineOptions.MaxInterTokenLatency"/> may always carry beside its decode rows.</summary>
+    private const int LatencyFloorPromptRows = 16;
     private long _loadTimestamp;
     /// <summary>A step this long after the previous one sees the load of its own sequences only (see <see cref="StepTokens"/>).</summary>
     private static readonly TimeSpan LoadHoldTime = TimeSpan.FromSeconds(1);
@@ -2038,7 +2042,76 @@ public sealed class InferenceEngine : IDisposable
     /// within <see cref="EngineOptions.MinBatchTokens"/> and the full budget. Few sequences: a wave of prompts is prefilled in
     /// smaller steps and its first prompts stream sooner; many: full steps, whose larger GEMMs prefill more rows per second.
     /// </summary>
-    private int StepTokens()
+    private int StepTokens() => LatencyBound(AdaptiveStepTokens());
+
+    /// <summary>
+    /// With <see cref="EngineOptions.MaxInterTokenLatency"/>, while some sequence decodes: the most rows (at most <paramref name="tokens"/>)
+    /// whose step the measured prices predict within the target (<see cref="PredictedStepMs"/>), rounded down to whole token tiles, but
+    /// never fewer than the decode rows plus <see cref="LatencyFloorPromptRows"/> prompt rows (prompts must progress even where the decode
+    /// rows alone take the target). Steps without a decoding sequence (a wave of prompts on an idle engine) are not bounded: no stream waits
+    /// for them. Without measured prices (the first steps of an engine) nothing is bounded either.
+    /// </summary>
+    private int LatencyBound(int tokens)
+    {
+        _latencyBound = false;
+        if (_opt.MaxInterTokenLatency is not { } target || target <= TimeSpan.Zero || !_cost.Warm)
+        {
+            return tokens;
+        }
+
+        int decodeRows = 0;
+        foreach (var s in _active)
+        {
+            if (!s.Prefilling && s.Replay is null)
+            {
+                decodeRows++;
+            }
+        }
+
+        double ms = target.TotalMilliseconds;
+        if (decodeRows == 0 || PredictedStepMs(tokens) <= ms)
+        {
+            return tokens;
+        }
+
+        int floor = Math.Min(tokens, decodeRows + LatencyFloorPromptRows);
+        int lo = floor, hi = tokens;
+        while (lo < hi)
+        {
+            int mid = lo + (hi - lo + 1) / 2;
+            if (PredictedStepMs(mid) <= ms)
+            {
+                lo = mid;
+            }
+            else
+            {
+                hi = mid - 1;
+            }
+        }
+
+        // Whole token tiles where the bound spans one: a prompt-sized GEMM pays for the tile it starts.
+        int granule = Math.Max(1, _opt.BatchTokensGranule);
+        if (lo >= granule)
+        {
+            lo = Math.Max(floor, lo / granule * granule);
+        }
+
+        _latencyBound = lo < tokens;
+        return lo;
+    }
+
+    /// <summary>
+    /// Predicted milliseconds of a step of <paramref name="rows"/> rows on this engine's measured prices: the step cost fit, or where the
+    /// token-tile fit of prompt-bearing steps is established and predicts more, that one (a prompt-sized step pays whole tiles).
+    /// </summary>
+    private double PredictedStepMs(int rows)
+    {
+        double ms = _cost.StepMs(rows);
+        return _tiles is { Fitted: true } tiles ? Math.Max(ms, tiles.PromptStepMs(rows)) : ms;
+    }
+
+    /// <summary>The adaptive token budget of the next step, before <see cref="LatencyBound"/>.</summary>
+    private int AdaptiveStepTokens()
     {
         if (_minBudget >= _budget)
         {
@@ -2269,6 +2342,11 @@ public sealed class InferenceEngine : IDisposable
         if (_smallChunks)
         {
             sb.Append(" small");
+        }
+
+        if (_latencyBound)
+        {
+            sb.Append(System.Globalization.CultureInfo.InvariantCulture, $" itl-bound (predicted {PredictedStepMs(rows):F2} ms)");
         }
 
         Console.Error.WriteLine($"[sched] {elapsed.TotalMilliseconds,7:F2} ms rows {rows,5} decode {decode,3} active {_active.Count,3}{sb}");

@@ -34428,6 +34428,9 @@ single-stream decode NVFP4 1.5-2.4x, 27B 1.00. The remaining deficits are four k
 
 Latency at 16 / 64 streams (§234.2): TTFT p50 0.31-0.42x of vLLM's (better), ITL p99 2.4-4.2x / 1.6-4.2x of vLLM's (worse; e.g.
 Qwen3-8B-FP8 34.1 against 9.5 ms at 16 streams, Llama-3.1-8B 142.5 against 33.7 ms at 64).
+Update (§347, #1024): the closed-loop p99 gap is vLLM's whole prompt waves keeping its streams in step; `--min-step-tokens 0 --batch 8192`
+reaches vLLM's p99 (0.33-1.03x) at 0.78-1.04x its TTFT. Under Poisson arrivals the default is ahead on both (ITL p99 0.80-0.90x, TTFT
+p50 0.59-0.92x), and the new `--max-itl-ms 20` brings the p99 to 0.43-0.79x of vLLM's.
 
 ### 329.2 Reading
 
@@ -34442,7 +34445,7 @@ Qwen3-8B-FP8 34.1 against 9.5 ms at 16 streams, Llama-3.1-8B 142.5 against 33.7 
   for the MoE expert GEMMs with tiles of a few items over 128 experts.
 * **The ITL tail is a scheduling trade, not a kernel gap**: prompts ride decode steps (one prompt-bearing step per arriving request) where
   vLLM forms prompt waves (§100.1, §114.7). That buys a third of vLLM's TTFT and costs the p99. A server product needs the other point of
-  the trade to be reachable and documented.
+  the trade to be reachable and documented (§347: it is; docs/hosting.md "Streaming latency or throughput" names the settings).
 * **Coverage**: every comparison since round 8 ran on Blackwell (sm_120). Ada (sm_89, the GeForce cards Studio users have) runs other
   code paths (no tensor copies, no block-scaled MMA) and was never compared with vLLM. Not compared at all: bf16 / FP8 MoE beyond gpt-oss
   (Qwen3-30B-A3B), Gemma-class models. The FP8 KV cache in serving (§109.4 left it pending) was measured in §334: checkpoints that
@@ -34455,7 +34458,7 @@ Qwen3-8B-FP8 34.1 against 9.5 ms at 16 streams, Llama-3.1-8B 142.5 against 33.7 
 |---|---|---|
 | #1021 | re-baseline the stale points on current main (NVFP4 dense / MoE, hybrid 27B FP8, 8B serving after #270), per-kernel split of every point below 0.95x | gpu, blackwell |
 | #1023 | done (§334): a checkpoint's FP8 KV setting gives `f8e4m3_b32`; served against `--kv-cache-dtype fp8`. Follow-ups #1056 (Studio "auto" KV type), #1057 (garbage in bucketed steps, fixed), #1076 (quantizing `rope_qkv` cache write) | gpu, blackwell |
-| #1024 | ITL tail: TTFT / ITL Pareto of the existing step-budget knobs, a latency-bounded scheduling option if none reaches vLLM's p99 | gpu, blackwell |
+| #1024 | done (§347): closed-loop tail = vLLM's whole prompt waves (`--min-step-tokens 0 --batch 8192` reaches it); new latency-bounded steps `--max-itl-ms` for chat streaming | gpu, blackwell |
 | #1025 | vLLM baseline on Ada (RTX 4090, fedora-ws): §234's tables plus Qwen3-30B-A3B | gpu, ada |
 | #1106 | (from #1021) NVFP4 dense prompt GEMM `gemm_fp4_native`: 49.2 vs 31.9 ms per 2,048-row Qwen3-8B step | gpu, blackwell |
 | #1107 | (from #1021) NVFP4 MoE expert GEMMs: down projection on the dequantizing `gemm_cm2`; 155.6 vs 94.8 µs per layer at 64 rows | gpu, blackwell |
@@ -35566,3 +35569,117 @@ VLLM_ARGS="--gpu-util 0.6 --linear-backend cutlass --moe-backend cutlass" MODELS
 python3 bench/s1021_summarize.py bench/results/s1107/serve_nvfp4
 ONLY=sl bench/results/s1021/profile.sh q30nvfp4 $M/Qwen3-30B-A3B-NVFP4          # ROWS=16 for the 16-row decode step
 bench/results/s1107/sweep/mixed.sh <tag> 2048 0+256x8                             # prompt steps; decode.sh <tag> <rows> for decode steps
+
+## 347. Serving ITL tail against vLLM (#1024): TTFT / ITL Pareto of the step settings at 16 / 64 streams — the closed-loop p99 gap is vLLM's whole prompt waves (`--min-step-tokens 0 --batch 8192` reaches it: ITL p99 0.33-1.03x of vLLM's at 0.78-1.04x its TTFT), under Poisson arrivals the default is already ahead (p99 0.80-0.90x), and a new latency-bounded mode `--max-itl-ms` halves the open-loop tail (Qwen3-8B-FP8, Llama-3.1-8B bf16, RTX PRO 6000) (2026-12-03)
+
+Issue #1024 (from §329, §234.2). RTX PRO 6000 Blackwell Max-Q, CUDA provider at `main` `0de48f8e` (pass a) and the same commit plus this
+issue's `--max-itl-ms` (passes b, c; the setting is off unless given, so the other variants run main's code). vLLM 0.33.0 in `~/.venvs/vllm`
+(`max_num_batched_tokens` 8192, chunked prefill). Every run through `bench/s234_gate.sh serve` (other processes' SM use <= 6 %: kept runs
+0.4-2.8 % on average, no run rejected); the host-load gate was off (`MAX_LOAD=64`): another agent's niced builds held the 1 min load average
+at 1-33 (`*.load`); the two `base` passes, at 27-33 and 13-21, agree within 2.3 % tok/s and 2 ms ITL p99 except Qwen3-8B-FP8 at 16 streams (32.2 / 26.7 ms); the tables pool their 6 rounds. `s16_serve.sh` as in §234 (one server per
+model and setting, ~250-token prompts, 128 output tokens, 3 rounds per concurrency, medians of the rounds); every text check clean, no request
+errors. Raw output, the driver and the table script: [`bench/results/s347/`](../bench/results/s347) (`sweep.sh`, `pareto.py`,
+`pareto_closed.md`, `pareto_poisson.md`).
+
+Settings: `base` (defaults), `rows16` / `rows96` (`--step-rows-per-sequence`), `step512` / `step256` (`--step-tokens`), `floorfull`
+(`--step-floor full`), `chunk64` (`--prefill-chunk 64`), `minstep0` (`--min-step-tokens 0`: every step the whole budget, 2,048 rows),
+`wave4k` / `wave8k` (`--min-step-tokens 0 --batch 4096 | 8192`: vLLM's prompt waves), `itlN` (`--max-itl-ms N`, below). Since #1093
+the step floor and the rows per sequence are no CLI options any more: the same runs take `--toggle SHARPLIGHT_STEP_FLOOR_WAVES=full` and
+`--toggle SHARPLIGHT_STEP_ROWS_PER_SEQUENCE=16|96` (what `sweep.sh` passes now).
+
+### 340.1 What the closed-loop tail is
+
+In the closed loop all streams start together, and with equal output lengths they finish together, so the next requests arrive as a wave.
+vLLM prefills a wave in steps of 8,192 rows: at 16 streams (~4,000 prompt rows) in one step, at 64 (~16,000) in two, so its streams start
+decoding together and almost no decode gap carries a prompt — its p99 is decode noise (Qwen3-8B-FP8 at 16 streams: p99 9.6 against p50
+7.8 ms). Sharplight's load-adaptive budget prefills a wave in smaller steps so that the first prompts stream sooner (its TTFT p50 is a third
+of vLLM's). The streams then start at different times, finish at different times, and from then on every arriving prompt rides the decode
+steps of the others: a few percent of all gaps carry prompt rows, which is the p99. No kernel is slower; the steps are scheduled differently
+(§100.1, §114.7).
+
+### 340.2 Closed loop (passes a, b; ms; ratio to vLLM in brackets)
+
+| model, streams | setting | tok/s | TTFT p50 / p95 | ITL p50 / p95 | ITL p99 |
+|---|---|---:|---:|---:|---:|
+| Qwen3-8B-FP8, 16 | vLLM | 1749 | 156 / 171 | 7.8 / 8.7 | 9.6 |
+| | base | 1540 | 76 (0.48x) / 191 | 8.9 / 15.5 | 29.4 (3.08x) |
+| | step256 / rows16 | 1609 | 49 (0.32x) / 216 | 8.5 / 16.1 | 16.9 (1.77x) |
+| | floorfull | 1632 | 121 (0.78x) / 171 | 8.5 / 9.4 | 10.8 (1.13x) |
+| | minstep0 | 1642 | 102 (0.65x) / 173 | 8.4 / 9.3 | 10.4 (1.09x) |
+| | **wave8k** | 1632 | 163 (1.04x) / 169 | 8.4 / 9.3 | **9.9 (1.03x)** |
+| | itl16 / itl20 | 1526 / 1601 | 53 / 50 (0.32-0.34x) | 8.8 / 8.6 | 13.6 / 16.8 (1.42x / 1.76x) |
+| Qwen3-8B-FP8, 64 | vLLM | 4128 | 499 / 651 | 10.5 / 11.7 | 28.6 |
+| | base | 4062 | 174 (0.35x) / 621 | 10.6 / 31.1 | 86.4 (3.02x) |
+| | floorfull / minstep0 | 4112 | 172 (0.34x) / 613 | 10.6 / 14.9 | 85.5 (2.99x) |
+| | step512 | 3903 | 88 (0.18x) / 773 | 10.9 / 28.7 | 30.3 (1.06x) |
+| | **wave8k** | 4087 | 417 (0.84x) / 665 | 10.5 / 12.1 | **13.5 (0.47x)** |
+| | itl20 / itl30 | 3667 / 3913 | 148 / 87 (0.30x / 0.17x) | 13.3 / 10.9 | 20.7 / 30.2 (0.72x / 1.05x) |
+| Llama-3.1-8B bf16, 16 | vLLM | 1125 | 265 / 288 | 12.2 / 17.9 | 21.0 |
+| | base | 1171 | 69 (0.26x) / 296 | 11.7 / 22.4 | 23.8 (1.14x) |
+| | floorfull | 1152 | 199 (0.75x) / 265 | 11.7 / 14.6 | 18.5 (0.88x) |
+| | minstep0 | 1176 | 157 (0.59x) / 266 | 11.5 / 12.5 | 14.0 (0.67x) |
+| | **wave8k** | 1175 | 268 (1.01x) / 271 | 11.5 / 12.5 | **13.5 (0.64x)** |
+| | itl20 | 1152 | 68 (0.26x) / 485 | 11.8 / 16.2 | 17.3 (0.83x) |
+| Llama-3.1-8B bf16, 64 | vLLM | 2768 | 813 / 1087 | 14.5 / 23.7 | 89.1 |
+| | base | 2730 | 275 (0.34x) / 976 | 15.4 / 61.4 | 136.3 (1.53x) |
+| | step512 | 2704 | 126 (0.16x) / 1132 | 15.7 / 41.3 | 42.6 (0.48x) |
+| | **wave8k** | 2623 | 638 (0.78x) / 1117 | 15.7 / 19.5 | **29.3 (0.33x)** |
+| | itl20 / itl30 | 2207 / 2626 | 1076 / 252 (1.32x / 0.31x) | 17.3 / 18.7 | 19.8 / 27.7 (0.22x / 0.31x) |
+
+All settings in `pareto_closed.md`. vLLM's p99 here differs from §234.2 at 64 streams (Llama 89.1 against 33.7 ms, Qwen 28.6 against
+55.5): its tail at 64 depends on whether a wave's second 8,192-row step lands on decoding streams, so it moves between days; compare within
+one hold.
+
+- **No single existing knob wins at both concurrencies**: `floorfull` / `minstep0` (whole 2,048-row steps) reach vLLM's p99 at 16 streams
+  (1.09-1.13x Qwen, 0.67-0.88x Llama) but not at 64 (a 16,000-row wave takes eight steps, each a stall of the streams the first ones
+  started); `step512` the reverse (0.48-1.06x at 64, 1.8-2.7x at 16).
+- **`wave8k` (`--min-step-tokens 0 --batch 8192`, vLLM's step budget) reaches vLLM's p99 at both** — 0.33-1.03x — at 0.78-1.04x of vLLM's
+  TTFT p50 and level throughput (Qwen 0.93 / 0.99x, Llama 1.04 / 0.95x of vLLM's tok/s). `wave4k` does not (64 streams: four steps per wave,
+  p99 160-265 ms). This is the vLLM point of the trade, reachable with existing settings.
+- `base` at 16 streams on Qwen3-8B-FP8 is 6 % below every other setting in tok/s (1,540 against 1,601-1,642; both base passes): the small
+  steps of its first-wave spreading cost throughput there (§234.2's 0.95x at 16 streams).
+- `--max-itl-ms` (340.4) bounds the tail at every point (16.8-20.7 ms at 20 ms) but costs throughput in the closed loop at 64 streams
+  (-11 % Qwen, -20 % Llama at 20 ms; a 20 ms target leaves Llama's 15 ms decode step 5 ms of prompt rows), so it is not the closed-loop answer.
+
+### 340.3 Poisson arrivals (pass c; open loop, `RATES` Qwen 16:10 / 64:26, Llama 16:7 / 64:17 requests per second, ~75-80 % of capacity, 8 requests per stream)
+
+| model, streams | vLLM: TTFT p50 / ITL p99 | base | wave8k | step512 | itl30 | itl20 |
+|---|---|---|---|---|---|---|
+| Qwen3-8B-FP8, 16 | 38 / 21.6 | 35 / 17.5 (0.81x) | 34 / 18.2 | 34 / 18.5 | 34 / 19.2 | 35 / **17.0 (0.79x)** |
+| Qwen3-8B-FP8, 64 | 67 / 46.7 | 40 / 38.2 (0.82x) | 38 / 38.1 | 39 / 29.3 | 39 / 29.4 | 49 / **20.1 (0.43x)** |
+| Llama-3.1-8B bf16, 16 | 56 / 30.4 | 49 / 24.2 (0.80x) | 49 / 24.6 | 49 / 27.0 | 51 / 26.3 | 61 / **20.5 (0.67x)** |
+| Llama-3.1-8B bf16, 64 | 77 / 52.8 | 54 / 47.3 (0.90x) | 56 / 50.6 | 53 / 42.3 | 64 / **27.1 (0.51x)** | 125 / 23.6 (0.45x) |
+
+TTFT p50 / ITL p99 in ms; throughput is the arrival rate for every setting (within 0.6 %). Full table in `pareto_poisson.md`.
+
+- With arrivals that are not synchronized, vLLM's prompts ride decode steps too (its p95 / p99 rise to 20-48 / 22-53 ms) and Sharplight's
+  default is ahead on both: ITL p99 0.80-0.90x, TTFT p50 0.59-0.92x. Whole waves (`wave8k`) change nothing there (there are no waves).
+- `--max-itl-ms` is what bounds the open-loop tail: at 20 ms the p99 is 17-24 ms on every point (0.43-0.79x of vLLM's) at unchanged
+  throughput; TTFT p50 stays at or below vLLM's except Llama bf16 (16 streams 1.07x; 64 streams 1.61x, where 20 ms is too close to its
+  16 ms decode step — 30 ms there: p99 0.51x at 0.82x TTFT).
+
+### 340.4 The latency-bounded mode (`EngineOptions.MaxInterTokenLatency`)
+
+New (off by default): while some sequence decodes, `InferenceEngine.LatencyBound` cuts a step's token budget (whatever the other step settings
+gave) to the most rows whose predicted time is within the target, rounded down to whole 128-row token tiles, but never below the decode rows
+plus 16 prompt rows (prompts must progress where the decode step alone takes the target). The prediction is the engine's own measured prices:
+the step cost fit (`StepCostModel`) and, where the token-tile fit of prompt-bearing steps (`TileStepCost`) is established and predicts more,
+that one. Steps without a decoding sequence (an idle engine's wave: nobody waits for a token) and the first steps before the cost fit has 16
+steps are not bounded. Settings: `EngineOptions.MaxInterTokenLatency`, hosting `maxInterTokenLatency` (defaults or per model, a span such as `"20ms"`), `serve --max-itl-ms`; the
+scheduler trace marks bounded steps `itl-bound`. Tests: `Sharplight.Serving.Tests/LatencyBoundStepTests` (simulated step times, frozen prices),
+`ModelHostingJsonTests.MaxInterTokenLatencyRoundTripsAndReachesTheEngine`.
+
+It stays off by default: it wins the open-loop tail and TTFT on three of four points, but costs closed-loop throughput at 64 streams and
+TTFT where the target sits near the decode step. Which setting for which service: docs/hosting.md "Streaming latency or throughput".
+
+### 340.5 Reproduce
+
+```bash
+bench/results/s347/sweep.sh a                       # vllm + the existing knobs, both models, closed loop
+SHARPLIGHT_SERVER=<build with --max-itl-ms> bench/results/s347/sweep.sh b base "minstep0=--min-step-tokens 0" \
+  "wave4k=--min-step-tokens 0 --batch 4096" "wave8k=--min-step-tokens 0 --batch 8192" itl12 itl16 itl20 itl30
+V=(vllm base "wave8k=--min-step-tokens 0 --batch 8192" itl20 itl30 "step512=--step-tokens 512")
+PER_OVERRIDE=8 MODELS=qwen3-8b-fp8 RATES="16:10 64:26" bench/results/s347/sweep.sh c "${V[@]}"
+PER_OVERRIDE=8 MODELS=llama-3.1-8b-bf16 RATES="16:7 64:17" bench/results/s347/sweep.sh c "${V[@]}"
+python3 bench/results/s347/pareto.py bench/results/s347/a bench/results/s347/b; python3 bench/results/s347/pareto.py bench/results/s347/c
+```
