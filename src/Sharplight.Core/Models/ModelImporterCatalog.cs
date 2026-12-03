@@ -112,6 +112,14 @@ public sealed class ModelImporterCatalog
         => TryFind(path, out var importer) ? importer.FindCompanions(path) : new Dictionary<string, string>();
 
     /// <summary>
+    /// The separate models that belong to the model at <paramref name="path"/>, by role (<see cref="IModelImporter.FindPairedModels"/>); empty when no importer
+    /// opens the path or there are none.
+    /// </summary>
+    /// <param name="path">The primary model file or directory.</param>
+    public IReadOnlyDictionary<string, string> FindPairedModels(string path)
+        => TryFind(path, out var importer) ? importer.FindPairedModels(path) : new Dictionary<string, string>();
+
+    /// <summary>
     /// The companion files the model at <paramref name="path"/> needs (<see cref="IModelImporter.DescribeCompanions"/>); empty when no
     /// importer opens the path or the model needs none.
     /// </summary>

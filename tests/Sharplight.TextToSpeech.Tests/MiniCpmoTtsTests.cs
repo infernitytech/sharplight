@@ -4,6 +4,8 @@ using Sharplight.Architectures;
 using Sharplight.Audio;
 using Sharplight.Import.Gguf;
 using Sharplight.Llm;
+using Sharplight.Llm.Serving.Chat;
+using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Models;
 using Sharplight.Tasks;
 
@@ -184,6 +186,61 @@ public class MiniCpmoTtsTests
         Assert.Contains("quick brown fox", text, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("lazy dog", text, StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>
+    /// The model's own voice through the chat service (#1058): MiniCPM-o (Q4_K_M) answers a chat request with <see cref="ChatRequest.Speech"/> (the TTS template,
+    /// the answer's hidden states kept by the engine), the TTS model and token2wav speak it in streamed chunks, and whisper.cpp base.en hears most of the
+    /// text answer's words.
+    /// </summary>
+    [Fact]
+    public async Task Chat_answer_is_spoken_in_the_models_own_voice()
+    {
+        TtsModels.Require(Model, Llm, Path.Combine(Token2Wav, "prompt_cache.gguf"), Whisper);
+        var ct = TestContext.Current.CancellationToken;
+        // Hosting finds both speech models beside the text GGUF (the Hub repo's layout).
+        var paired = TtsModels.Services.GetRequiredService<ModelLoader>().Importers.FindPairedModels(Llm);
+        Assert.Equal(Path.GetFullPath(Model), Path.GetFullPath(paired[Vision.AuxiliaryRoles.SpeechGenerator]));
+        Assert.Equal(Path.GetFullPath(Token2Wav), Path.GetFullPath(paired[Vision.AuxiliaryRoles.SpeechDecoder]));
+        var slot = TtsModels.Open(false);
+        using var llmModel = TtsModels.Load(slot, Llm);
+        using var llm = new LlmModel(llmModel, leaveOpen: true);
+        using var engine = llm.CreateEngine(new ChatModelOptions { Slots = 1 });
+        using var speech = new MiniCpmoChatSpeech(_ => (TtsModels.Load(slot, Model), TtsModels.Load(slot, Token2Wav)), CancellationToken.None);
+        var service = new ModelService(engine, new ModelServiceOptions { SpeechOutput = speech });
+        Assert.Contains(MiniCpmoToken2Wav.DefaultVoice, await speech.GetVoicesAsync(ct));
+        using var answer = await speech.BeginAnswerAsync(cancellationToken: ct);
+        var request = new ChatRequest
+        {
+            Messages = [new ChatTurn("user", "Repeat exactly this sentence and nothing else: The quick brown fox jumps over the lazy dog.")],
+            MaxTokens = 64, Sampling = SamplingOptions.Greedy, Speech = answer,
+        };
+        var result = await service.Submit(request, ct).CompleteAsync(ct);
+        string text = result.Choices[0].Text;
+        var samples = new List<float>();
+        int chunks = 0;
+        int rate = answer.SampleRate;
+        await foreach (var chunk in answer.ReadAudioAsync(ct))
+        {
+            chunks++;
+            rate = chunk.SampleRate;
+            samples.AddRange(chunk.ToMono().Samples.Span);
+        }
+
+        var audio = new AudioBuffer(samples.ToArray(), rate);
+        using var whisper = TtsModels.Load(slot, Whisper);
+        using var recognizer = TtsModels.Recognizer(whisper);
+        string heard = (await recognizer.TranscribeAsync(audio, null, ct)).Text;
+        var said = Words(text);
+        var heardWords = Words(heard).ToHashSet();
+        int matched = said.Count(heardWords.Contains);
+        ParityReport.Write($"MiniCPM-o own voice cpu: answer \"{text.Trim()}\", {chunks} chunks, {samples.Count / (double)rate:F2} s; whisper base.en hears \"{heard.Trim()}\" ({matched} of {said.Length} words)");
+        Assert.NotEmpty(said);
+        Assert.True(chunks >= 1);
+        Assert.True(matched >= 0.7 * said.Length, $"whisper heard {matched} of {said.Length} words");
+    }
+
+    private static string[] Words(string text)
+        => [.. text.ToLowerInvariant().Split((char[])[' ', '\n', '\t', '.', ',', '!', '?', ';', ':', '"'], StringSplitOptions.RemoveEmptyEntries)];
 
     private static double RelativeError(float[] reference, float[] actual)
     {
