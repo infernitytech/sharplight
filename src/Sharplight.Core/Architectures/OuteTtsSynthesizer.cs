@@ -185,7 +185,8 @@ internal sealed class OuteTtsSynthesizer : ISpeechSynthesizer
         var generator = new Generator(_session, _llm.Tokenizer);
         int promptTokens = _llm.Tokenizer.Encode(prompt, addSpecial: true, parseSpecial: true).Length;
         int budget = Math.Max(1, Math.Min(_session.ContextLength - promptTokens, OuteTtsAdapter.MaxCodecFrames + (words.Count * 8)));
-        var generation = new TextGenerationOptions { MaxTokens = budget, Sampling = sampling, StopAtEog = true };
+        // The audio codes (<|123|>) and their markers are control tokens; the parser reads their text.
+        var generation = new TextGenerationOptions { MaxTokens = budget, Sampling = sampling, StopAtEog = true, SkipSpecialTokens = false };
         using var tokens = generator.Generate(prompt, generation).GetEnumerator();
         var word = new List<int>();
         while (await Task.Run(tokens.MoveNext, cancellationToken).ConfigureAwait(false))
