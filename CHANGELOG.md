@@ -10,6 +10,12 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Prefix cache on models with recurrent state (#1266, docs/kv-cache.md 2.6): a long prompt also asks for *branch* snapshots at 1/2, 3/4
+  and 7/8 of the way to its prompt end, so the first later prompt that parts from it inside (the same system prompt without an appended
+  schema hint) restores the state before that point instead of recomputing the whole prompt. They come on top of the shared-prefix /
+  prompt-end snapshot a chunk takes (an in-step one plus one at the cut chunk's end), only where the cost model says the extra pass pays
+  (weighted by how often branch snapshots were restored), and are speculative: they never push out a wanted snapshot.
+
 Fit plans on unified memory (#1263): `FitPlanner` counts the GPU's stable budget (Metal: the working set less this process's use,
   `DeviceMemoryInfo.StableAvailable` → `DeviceMemory.StableFreeBytes` / `PlanningFreeBytes`) instead of the host's free pages of the moment,
   so a model that fits the working set no longer flips between `Fits`, `NeedsOffload` and `DoesNotFit` (16 GB Macs). Needing reclaimed

@@ -780,7 +780,7 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
             int row = -1;
             if (SnapshotsInsideSteps && k > 0 && k <= input.Tokens.Length && !input.Speculative && (_length[input.Slot] + k) % KvBlockSize == 0)
             {
-                row = _pool!.ReserveSnapshot();
+                row = _pool!.ReserveSnapshot(input.SpeculativeSnapshot);
             }
 
             _snapBuf[u * RecurrentSnapshots.Columns] = row >= 0 ? k : 0;

@@ -383,6 +383,14 @@ Models with recurrent state (gated delta nets, Mamba, Mamba-2, RWKV, short convo
   - every block boundary where a prefill chunk ends because of the step budget, when recomputing from the previous snapshot would cost more
     than two copies (these are free, like vLLM's states at scheduler-step ends; `EngineOptions.StateSnapshotInterval` sets a least
     distance between them, 0 by default).
+  - branch snapshots (#1266): inner boundaries of a long prompt at 1/2, 3/4 and 7/8 of the way to its prompt-end boundary (at least two
+    blocks apart and past the prefix it shares or attached), for the first later prompt that parts from it inside (A = system prompt +
+    schema hint + user part, B = the same without the hint): it restores the last of them before its branch point, so a branch at
+    fraction f ≥ 1/2 of the prompt reuses at least 2f - 1 of it where they were taken. They never replace the chunk's best other boundary: a step keeps one state
+    inside a chunk, so with in-step snapshots the branch boundary is kept inside and the chunk is cut at the other one (a pass unless the
+    budget cuts it there anyway); without, the chunk is cut at the branch boundary first when the other one still pays from there. Their
+    expected use is the learnt rate at which branch snapshots were restored, and they are kept as speculative snapshots (replaced only
+    by other speculative ones, `SequenceInput.SpeculativeSnapshot` for in-step ones), so they never push out a shared-prefix or prompt-end one.
   Prefixes too short to pay off (a one-block system prompt) are not snapshotted, and a waiting prompt whose rows are cheap recomputes them.
 - Capacity: `ChatModelOptions.KvStateSnapshots` / `stateSnapshots` / `sharplight serve --kv-snapshots` (default
   `LlmModel.DefaultStateSnapshots`: as many as fit in half the KV pool's memory or 512 MiB, whichever is more, at least 2 and
