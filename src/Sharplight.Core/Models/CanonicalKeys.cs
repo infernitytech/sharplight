@@ -82,6 +82,13 @@ public static class CanonicalKeys
     /// fragment is one BPE unit), so that no token spans a word boundary (a Metaspace pre-tokenizer with <c>split</c>).
     /// </summary>
     public const string TokenizerSplitAtSpaceMarker = "tokenizer.split_at_space_marker";
+    /// <summary>
+    /// Ids (int[]) of added tokens that take the whitespace to their left into the token when they are matched in text (Hugging Face's
+    /// <c>added_tokens[*].lstrip</c>, llama.cpp's <c>LLAMA_TOKEN_ATTR_LSTRIP</c>): "world [MASK]" encodes as "world", "[MASK]". Absent = none.
+    /// </summary>
+    public const string TokenizerLstripIds = "tokenizer.lstrip_token_ids";
+    /// <summary>Ids (int[]) of added tokens that take the whitespace to their right into the token (<c>added_tokens[*].rstrip</c>). Absent = none.</summary>
+    public const string TokenizerRstripIds = "tokenizer.rstrip_token_ids";
     /// <summary>Beginning-of-sequence token id (int).</summary>
     public const string TokenizerBosId = "tokenizer.bos_token_id";
     /// <summary>End-of-sequence token id (int).</summary>
