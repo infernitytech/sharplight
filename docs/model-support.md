@@ -2118,6 +2118,13 @@ prefilled whole, llama.cpp's form: `Qwen3TtsSynthesizer.InterleavedText` off) th
 code differs on a 0.0016 top-two margin. Greedy decoding of these 0.6B models settles into near silence in both engines (with and without the 1.05 repetition penalty), so the
 audio was compared only for length.
 
+On the GPU (#925, Metal on the Apple M6; `gpu` rows of the teacher-forced, codec and `llama-tts` cases, 0.6B; the host-read text rows and the device-side folded snakes
+`.alpha_exp` / `.beta_inverse`): teacher forced over the reference's 47 frames no talker or code-predictor disagreement, worst top logit error 1.56e-2 (CPU 1.66e-2); greedy
+57 frames, the same identical prefix as the CPU (up to the reference's first near tie at frame 1); the codec decodes the reference frames at 2.33e-4 relative RMS (as the
+CPU). Against `llama-tts`: CustomVoice without a speaker the same 64 frames; Base cloning the same 64 first codes and 17 full frames, then the CPU's code (896 vs llama.cpp's
+1110, frame 17 code 12) on a 0.0114 top-two margin instead of the CPU's 0.0012 — within the device's logit error, so the GPU rows accept a parting code below the 0.05
+margin the teacher-forced check calls a disagreement (the CPU rows keep the 0.01 near tie).
+
 The 1.7B pairs (#926; CustomVoice, Base and VoiceDesign, b12774 `convert_hf_to_gguf.py --outtype f32 [--mmproj]`, the CustomVoice and VoiceDesign mmprojs through
 `convert_qwen3tts_mmproj.py`; ~6.9 GB text + ~1.3 GB mmproj each): the 2048-wide talker reaches the 1024-wide code predictor through `a.gen.code.proj_in`
 (→ `qwen3_tts.code_predictor.projection.*`, the import's `small_to_mtp_projection`), and the code predictor's embedding table comes from its embeddings, not its first head.
