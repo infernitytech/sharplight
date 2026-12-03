@@ -16,7 +16,7 @@ namespace Sharplight.Cuda;
 /// state or runs again, and before another segment of its compiled model on the device runs (<see cref="CudaDevice.PendingOf"/>; segments
 /// of other models share no buffers with it and run concurrently). Profiled executions wait at once.
 /// </summary>
-internal sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment, IDeviceForwardingSegment, IProfiledSegment
+internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDiskExpertBankSegment, IPartialOutputSegment, IDeviceForwardingSegment, IProfiledSegment
 {
     /// <summary>
     /// Most steps kept recorded per segment (one per distinct symbol binding): the decode steps of every batch size of a 64-slot
@@ -804,28 +804,71 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegme
     /// </summary>
     private long CopyDiskExperts(ReadOnlySpan<int> expertIds, bool selected, out int usedExperts)
     {
-        var store = _options.DiskExperts!;
         long bytes = 0;
-        (_, usedExperts) = Runtime.Experts.StreamedDiskBanks.Fill(store, _streamedDisk, expertIds, selected, (bank, experts) =>
-        {
-            long expertBytes = bank.Buffer.Bytes / bank.Tensor.Experts;
-            bool pinned = store.IsPinnedFor(_dev, bank.Tensor);
-            lock (_dev.StreamLock)
-            {
-                _sparseCopies.Clear();
-                foreach (int e in experts)
-                {
-                    _sparseCopies.Add((_alloc[bank.Buffer].Pointer + (ulong)(e * expertBytes), (ulong)bank.Slots[e], (nuint)expertBytes, pinned));
-                }
+        (_, usedExperts) = Runtime.Experts.StreamedDiskBanks.Fill(_options.DiskExperts!, _streamedDisk, expertIds, selected, (bank, experts) => bytes += CopyDiskChunk(bank, experts));
+        return bytes;
+    }
 
-                SubmitSparseCopies();
-                CudaApi.Check(CudaApi.cuEventRecord(_diskCopyDone, _dev.Stream), "cuEventRecord");
+    /// <summary>
+    /// Copies <paramref name="experts"/> of a bank on disk from their cache slots (<see cref="Runtime.Experts.StreamedDiskBank{TBuffer}.Slots"/>,
+    /// held by the caller) to their places in the bank on the upload stream and waits for the copies; returns the bytes.
+    /// </summary>
+    private long CopyDiskChunk(Runtime.Experts.StreamedDiskBank<BufferDecl> bank, int[] experts)
+    {
+        long expertBytes = bank.Buffer.Bytes / bank.Tensor.Experts;
+        bool pinned = _options.DiskExperts!.IsPinnedFor(_dev, bank.Tensor);
+        lock (_dev.StreamLock)
+        {
+            _sparseCopies.Clear();
+            foreach (int e in experts)
+            {
+                _sparseCopies.Add((_alloc[bank.Buffer].Pointer + (ulong)(e * expertBytes), (ulong)bank.Slots[e], (nuint)expertBytes, pinned));
             }
 
-            bytes += experts.Length * expertBytes;
-            CudaApi.Check(CudaApi.cuEventSynchronize(_diskCopyDone), "cuEventSynchronize");
-        });
-        return bytes;
+            SubmitSparseCopies();
+            CudaApi.Check(CudaApi.cuEventRecord(_diskCopyDone, _dev.Stream), "cuEventRecord");
+        }
+
+        CudaApi.Check(CudaApi.cuEventSynchronize(_diskCopyDone), "cuEventSynchronize");
+        return experts.Length * expertBytes;
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<(ulong Start, long ExpertBytes)> DiskBankRanges => _streamedDisk.Count > 0 && _streamedDisk.Count == _streamedWeights.Count
+        ? [.. _streamedDisk.Select(d => (_alloc[d.Buffer].Pointer, d.Buffer.Bytes / d.Tensor.Experts))]
+        : [];
+
+    /// <inheritdoc />
+    public int DiskBankExperts => _streamedDisk.Count > 0 ? _streamedDisk[0].Tensor.Experts : 0;
+
+    /// <inheritdoc />
+    /// <remarks>Bank by bank, a chunk of the cache at a time (<see cref="Runtime.Experts.ExpertStore.ChunkExperts"/>), each chunk held while it is copied.</remarks>
+    public void FillDiskExperts(ReadOnlySpan<int> experts)
+    {
+        var store = _options.DiskExperts!;
+        int[] all = experts.ToArray();
+        _dev.Enter();
+        foreach (var bank in _streamedDisk)
+        {
+            int chunk = store.ChunkExperts(bank.Tensor);
+            for (int c = 0; c < all.Length; c += chunk)
+            {
+                int[] part = all[c..Math.Min(all.Length, c + chunk)];
+                fixed (nint* pointers = bank.Slots)
+                {
+                    store.Acquire(bank.Tensor, null, part, (byte**)pointers, null, prefetchLayer: false);
+                }
+
+                try
+                {
+                    CopyDiskChunk(bank, part);
+                }
+                finally
+                {
+                    store.Release(bank.Tensor, null, part);
+                }
+            }
+        }
     }
 
     /// <summary>Sets <see cref="_usedExperts"/> to the experts of a bank of <paramref name="experts"/> that <paramref name="expertIds"/> names; returns their count.</summary>

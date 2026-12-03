@@ -1,0 +1,72 @@
+steps r1 14b-fp8 old  1 : 16.98 / 17.28, 16.81  2 : 18.31 / 18.51, 18.14  3 : 19.83 / 20.26, 19.57  4 : 20.70 / 20.99, 20.49 
+steps r1 14b-fp8 new  1 : 16.98 / 17.32, 16.75  2 : 17.50 / 17.76, 17.27  3 : 17.96 / 18.23, 17.73  4 : 18.55 / 18.88, 18.27 
+== r1 14b-fp8 old
+ngram k=0 depth=47: tg median 58.8 min 58.5 max 58.9 tok/s, prompt + 1 token 27 ms (min 26)
+ngram k=3 depth=47: tg median 65.9 min 65.2 max 66.7 tok/s, prompt + 1 token 25 ms (min 25) acceptance 0.48 (86/181)
+== r1 14b-fp8 new
+ngram k=0 depth=47: tg median 57.1 min 56.0 max 57.7 tok/s, prompt + 1 token 28 ms (min 28)
+ngram k=3 depth=47: tg median 64.1 min 62.4 max 66.3 tok/s, prompt + 1 token 26 ms (min 25) acceptance 0.48 (86/181)
+steps r1 8b-q8 old  1 : 9.43 / 9.51, 9.35  2 : 10.25 / 10.34, 10.19  3 : 11.14 / 11.35, 11.06  4 : 11.52 / 11.71, 11.46 
+steps r1 8b-q8 new  1 : 9.42 / 9.49, 9.32  2 : 9.69 / 9.79, 9.63  3 : 9.88 / 10.07, 9.77  4 : 10.07 / 10.17, 10.01 
+== r1 8b-q8 old
+ngram k=0 depth=47: tg median 100.2 min 99.2 max 101.4 tok/s, prompt + 1 token 17 ms (min 16)
+ngram k=3 depth=47: tg median 99.2 min 96.0 max 102.4 tok/s, prompt + 1 token 18 ms (min 14) acceptance 0.20 (30/152)
+== r1 8b-q8 new
+ngram k=0 depth=47: tg median 95.6 min 92.0 max 97.6 tok/s, prompt + 1 token 17 ms (min 16)
+ngram k=3 depth=47: tg median 103.0 min 102.0 max 103.8 tok/s, prompt + 1 token 14 ms (min 14) acceptance 0.20 (30/152)
+steps r1 3b-bf16 old  1 : 7.87 / 7.96, 7.78  2 : 8.25 / 8.36, 8.20  3 : 8.78 / 8.94, 8.73  4 : 8.98 / 9.06, 8.92 
+steps r1 3b-bf16 new  1 : 7.85 / 7.91, 7.76  2 : 7.98 / 8.04, 7.93  3 : 8.09 / 8.17, 8.02  4 : 8.23 / 8.26, 8.17 
+== r1 3b-bf16 old
+ngram k=0 depth=47: tg median 118.8 min 114.6 max 119.6 tok/s, prompt + 1 token 13 ms (min 12)
+ngram k=3 depth=47: tg median 130.5 min 123.5 max 359.3 tok/s, prompt + 1 token 11 ms (min 10) acceptance 0.52 (133/254)
+== r1 3b-bf16 new
+ngram k=0 depth=47: tg median 125.8 min 124.8 max 126.1 tok/s, prompt + 1 token 12 ms (min 12)
+ngram k=3 depth=47: tg median 133.0 min 128.8 max 392.4 tok/s, prompt + 1 token 10 ms (min 10) acceptance 0.52 (133/254)
+steps r2 14b-fp8 new  1 : 16.89 / 17.12, 16.76  2 : 17.51 / 17.68, 17.27  3 : 17.94 / 18.18, 17.74  4 : 18.44 / 18.67, 18.29 
+steps r2 14b-fp8 old  1 : 17.08 / 17.29, 16.81  2 : 18.42 / 19.06, 18.13  3 : 19.96 / 20.24, 19.62  4 : 20.65 / 21.22, 20.48 
+== r2 14b-fp8 new
+ngram k=0 depth=47: tg median 56.9 min 56.8 max 57.9 tok/s, prompt + 1 token 29 ms (min 27)
+ngram k=3 depth=47: tg median 64.6 min 63.9 max 66.5 tok/s, prompt + 1 token 25 ms (min 25) acceptance 0.48 (86/181)
+== r2 14b-fp8 old
+ngram k=0 depth=47: tg median 59.0 min 57.9 max 59.0 tok/s, prompt + 1 token 26 ms (min 26)
+ngram k=3 depth=47: tg median 65.9 min 64.1 max 66.1 tok/s, prompt + 1 token 25 ms (min 25) acceptance 0.48 (86/181)
+steps r2 8b-q8 new  1 : 9.50 / 9.63, 9.32  2 : 9.78 / 9.87, 9.64  3 : 9.85 / 9.96, 9.77  4 : 10.08 / 10.26, 10.02 
+steps r2 8b-q8 old  1 : 9.55 / 9.77, 9.35  2 : 10.33 / 10.50, 10.18  3 : 11.23 / 11.48, 11.07  4 : 11.58 / 11.75, 11.47 
+== r2 8b-q8 new
+ngram k=0 depth=47: tg median 104.1 min 97.6 max 105.7 tok/s, prompt + 1 token 16 ms (min 15)
+ngram k=3 depth=47: tg median 110.3 min 109.6 max 111.9 tok/s, prompt + 1 token 14 ms (min 14) acceptance 0.20 (30/152)
+== r2 8b-q8 old
+ngram k=0 depth=47: tg median 105.4 min 105.1 max 105.5 tok/s, prompt + 1 token 15 ms (min 15)
+ngram k=3 depth=47: tg median 108.2 min 108.0 max 110.1 tok/s, prompt + 1 token 14 ms (min 14) acceptance 0.20 (30/152)
+steps r2 3b-bf16 new  1 : 7.84 / 8.03, 7.77  2 : 7.99 / 8.12, 7.93  3 : 8.16 / 8.31, 8.02  4 : 8.34 / 8.50, 8.17 
+steps r2 3b-bf16 old  1 : 7.91 / 7.98, 7.79  2 : 8.29 / 8.34, 8.19  3 : 8.87 / 8.92, 8.74  4 : 9.02 / 9.14, 8.95 
+== r2 3b-bf16 new
+ngram k=0 depth=47: tg median 116.0 min 115.2 max 118.9 tok/s, prompt + 1 token 14 ms (min 12)
+ngram k=3 depth=47: tg median 134.5 min 122.9 max 380.0 tok/s, prompt + 1 token 11 ms (min 10) acceptance 0.52 (133/254)
+== r2 3b-bf16 old
+ngram k=0 depth=47: tg median 117.9 min 112.5 max 118.3 tok/s, prompt + 1 token 13 ms (min 12)
+ngram k=3 depth=47: tg median 121.7 min 120.6 max 357.6 tok/s, prompt + 1 token 11 ms (min 10) acceptance 0.52 (133/254)
+steps r3 14b-fp8 old  1 : 17.07 / 17.22, 16.81  2 : 18.32 / 18.56, 18.10  3 : 19.79 / 20.29, 19.59  4 : 20.63 / 21.00, 20.46 
+steps r3 14b-fp8 new  1 : 16.86 / 17.01, 16.76  2 : 17.34 / 17.44, 17.27  3 : 17.85 / 18.05, 17.75  4 : 18.47 / 18.56, 18.29 
+== r3 14b-fp8 old
+ngram k=0 depth=47: tg median 58.8 min 58.8 max 58.9 tok/s, prompt + 1 token 26 ms (min 26)
+ngram k=3 depth=47: tg median 65.9 min 65.5 max 66.4 tok/s, prompt + 1 token 25 ms (min 25) acceptance 0.48 (86/181)
+== r3 14b-fp8 new
+ngram k=0 depth=47: tg median 58.9 min 58.4 max 59.2 tok/s, prompt + 1 token 27 ms (min 26)
+ngram k=3 depth=47: tg median 65.0 min 63.7 max 66.4 tok/s, prompt + 1 token 27 ms (min 25) acceptance 0.48 (86/181)
+steps r3 8b-q8 old  1 : 9.48 / 9.71, 9.36  2 : 10.24 / 10.33, 10.18  3 : 11.14 / 11.22, 11.07  4 : 11.54 / 11.59, 11.47 
+steps r3 8b-q8 new  1 : 9.39 / 9.50, 9.31  2 : 9.71 / 9.79, 9.63  3 : 9.84 / 9.92, 9.78  4 : 10.08 / 10.12, 10.03 
+== r3 8b-q8 old
+ngram k=0 depth=47: tg median 105.0 min 103.9 max 105.4 tok/s, prompt + 1 token 15 ms (min 15)
+ngram k=3 depth=47: tg median 105.9 min 98.1 max 107.3 tok/s, prompt + 1 token 14 ms (min 14) acceptance 0.20 (30/152)
+== r3 8b-q8 new
+ngram k=0 depth=47: tg median 102.3 min 101.1 max 103.5 tok/s, prompt + 1 token 17 ms (min 16)
+ngram k=3 depth=47: tg median 109.3 min 107.0 max 110.8 tok/s, prompt + 1 token 14 ms (min 14) acceptance 0.20 (30/152)
+steps r3 3b-bf16 old  1 : 7.85 / 7.91, 7.80  2 : 8.26 / 8.30, 8.19  3 : 8.79 / 8.85, 8.74  4 : 9.03 / 9.29, 8.94 
+steps r3 3b-bf16 new  1 : 7.88 / 7.96, 7.76  2 : 8.01 / 8.09, 7.93  3 : 8.13 / 8.19, 8.03  4 : 8.26 / 8.35, 8.18 
+== r3 3b-bf16 old
+ngram k=0 depth=47: tg median 123.5 min 122.8 max 123.8 tok/s, prompt + 1 token 12 ms (min 12)
+ngram k=3 depth=47: tg median 129.9 min 120.9 max 359.0 tok/s, prompt + 1 token 11 ms (min 11) acceptance 0.52 (133/254)
+== r3 3b-bf16 new
+ngram k=0 depth=47: tg median 124.5 min 121.9 max 126.1 tok/s, prompt + 1 token 12 ms (min 12)
+ngram k=3 depth=47: tg median 135.1 min 127.0 max 386.2 tok/s, prompt + 1 token 11 ms (min 10) acceptance 0.52 (133/254)

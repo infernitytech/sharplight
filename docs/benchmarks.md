@@ -34663,7 +34663,7 @@ Measured runs on the loaded host (one each, 1705-token prompt, 64 tokens):
 - At a sub-GiB cache (host memory scarce) it could cut a fifth of the reads, but the experts in the bank would have to be **computed on the
   GPU** for the selected experts it holds, with the CPU computing the rest: the split decode that lost 5-12 % on every host (§230.2) and was
   removed in #473, now without the host→device copies. Whether that wins at small caches, and how to refill the bank after the prompt
-  passes that overwrite it (serving interleaves them), is #1099 (backlog).
+  passes that overwrite it (serving interleaves them), is #1099 (backlog; done in §376).
 
 ### 331.3 Not possible here
 
@@ -37838,3 +37838,214 @@ the profiled kernels' µs per layer from the min column):
 
 −4.7 % per decode step, −4.9 % per prompt step: the expert GEMMs gain 5-10 %, as the dense ones did in §361 (ldmatrix B fragments, 72
 instead of 96 bytes per weight row per 128 values with tensor copies, 36 instead of 40 bytes per 64 values for NVFP4_GS).
+
+## 376. MoE experts on disk, round 19: the idle streamed bank as a decode tier (#1099, follow-up of §331) — the experts decode selects most stay in the bank between prompt passes and decode computes them there, the rest on the CPU; Qwen3.6-35B-A3B decode 12.0 → 12.6 tok/s at a 0.6G cache, 3.72 → 4.11 tok/s on a 1.5 GB/s drive, 17.9 → 18.4 tok/s at 4G (RTX 4090, Ryzen 9 7950X, CUDA) (2026-12-03)
+
+Issue #1099. Host: fedora-ws (RTX 4090 24 GB, 16 cores, 62 GB, NVMe, io_uring), load average 2-4 (quieter than §331). Model and
+placement as in §230 / §331: Qwen3.6-35B-A3B UD-Q4_K_M, `--provider cuda --cpu-offload --gpu-mem 6 --ctx 4096 --experts-on-disk`, the
+1705-token prompt of §144 with `--chat`, 128 generated tokens. Scripts and raw results: [`bench/results/s1099`](../bench/results/s1099)
+(`tier.sh`, `results.txt`, `results_4G.txt`, the greedy traces, `position_replay.py`).
+
+### 376.1 Design
+
+§331 found that the only VRAM a disk placement leaves idle during decode is the streamed bank (one layer's experts, 0.49 GB, 256 slots) that
+the 37 disk layers' prompt passes share. `Runtime/Experts/DeviceExpertTier` uses it between prompt passes:
+
+- **Placement without remapping.** Every (layer, expert) stays at its own place in its layer's banks, where the layer's streamed compilation
+  reads it. The tier takes them greedily by decode count, as long as an expert's bytes overlap none taken before (by address on the device,
+  so layers with different expert sizes, the UD quants' Q4_K / Q5_K / Q6_K downs, just overlap differently). No sparse compilation, no id
+  rewriting. The constraint costs a fifth of the coverage: on §331's trace one bank covers 22.2 % of the decode expert accesses this way
+  against 27.7 % with any expert in any slot (oracle counts; `position_replay.py`).
+- **Split decode in place.** `CompiledModel.RunTier`: a decode pass (≤ `SHARPLIGHT_SPARSE_EXPERT_ROWS` rows, default 4) of a disk layer
+  whose selected experts include held ones runs those on the layer's streamed compilation with `WeightsResident` (nothing copied) and the rest
+  on the CPU (ids -1, slot weights 0), at the same time; the outputs, sums over the slots, are added. This is #473's split without the
+  host→device copies that made it lose 5-12 % (§230.2). The CPU's share never reads the held experts, and next-layer predictions skip them
+  (`DiskExpertTensor.OnDevice`).
+- **Counts and refresh.** Decode passes count 1 per selected expert; a prompt pass of R rows counts 32 / R, so the first decode pass after a
+  prompt fills the tier from the prompt's routing (without it the tier stayed empty for the first 32 tokens: +7.5 % instead of +10.5 % on
+  the slow drive; on the real drive both were within run-to-run noise, +5-6 %). Every 32 decode passes the choice is redone from the counts (halved each time,
+  held experts weighted 2x so the choice does not churn), copying only newcomers. A prompt pass overwrites the bank and empties the tier; the
+  next decode pass refills it: 255 experts in 0.36 s on the 1.5 GB/s drive (the first fill reads), later refreshes 43-84 experts in 30-60 ms.
+- Off: `SHARPLIGHT_SPARSE_EXPERT_ROWS=0` (every decode split off; no new switch). CUDA only (`IDiskExpertBankSegment` on `CudaSegment`);
+  Vulkan is #1309.
+
+### 376.2 Results
+
+Two rounds each, `results.txt`; "bound" is §331.2's estimate measured: the host cache grown by the bank (0.6G → 1.06G asked, 0.8 → 1.3 GiB
+made) without the tier.
+
+| drive | cache | tier off | tier | bound (+0.46 GiB host cache) | read (off / tier / bound) |
+|---|---|---:|---:|---:|---:|
+| NVMe (6.5 GB/s) | 0.6G | 11.93 / 12.05 tok/s | **12.40 / 12.76 (+5 %)** | 12.82 / 12.75 (+7 %) | 71.8 / 67.2 / 59.9 GB |
+| 1.5 GB/s (`SHARPLIGHT_EXPERT_READ_LIMIT_MBPS`) | 0.6G | 3.72 / 3.72 | **4.11 / 4.11 (+10.5 %)** | 4.65 / 4.65 (+25 %) | 70.4 / 65.8 / 59.9 GB |
+| NVMe | 4G | 17.83 / 17.93 | **18.44 / 18.40 (+3 %)** | — | 36.4 / 36.5 GB |
+
+- The tier wins everywhere measured, most where reads bound decode, as §331 predicted. It saves less than the equally large host cache
+  would (4.6 against 10.5 GB of reads): it holds a fifth fewer useful experts (the position constraint), is static between refreshes, and its
+  experts stay duplicated in the host cache until they age out. On the fast drive it gets closer to the bound than the reads suggest, since
+  the GPU also takes the held experts' compute off the CPU.
+- At 4G it still gains 3 %: the reads hardly change, the CPU computes fewer experts.
+
+### 376.3 Outputs
+
+- Prompt logits (`--logits`, 2048-row pass) with experts on disk are bit-identical to resident experts at `--batch 2048`: the tier does not
+  touch prompt passes.
+- Greedy decode (`--trace`) with and without the tier: the first 67 of 128 tokens are identical; at step 67 the top two tokens are a near-tie
+  (gap 0.024 with the tier, 0.0135 without) and swap. The GPU's expert products round differently from the CPU's, as with the split of
+  resident experts (§151.4).
+- `tests/Sharplight.Cuda.Tests/DiskExpertDecodeTierTests`: decode passes of 1-3 rows after a prompt pass, and again after a second prompt pass
+  emptied the tier, match resident experts within 1e-4 relative, with the tier used in every round. `DeviceExpertTierTests` (Core) cover
+  the choice (overlaps, hysteresis, refresh period, invalidation, unusable memories) and the predictions skipping held experts.
+
+### 376.4 Reproduce
+
+```bash
+bench/results/s1099/tier.sh ~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf bench/results/s144/prompt.txt
+CACHES=4G LIMITS=0 bench/results/s1099/tier.sh ~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf bench/results/s144/prompt.txt
+zcat bench/results/s331/trace_4G.txt.gz > t.txt && python3 bench/results/s1099/position_replay.py t.txt
+```
+
+## 377. Transposed subgroup sums on NVIDIA Ada (#616, follow-up of §283): same driver tree and same contraction as Blackwell, logits byte-identical, row-invariant 2-4-row steps -3 to -13 %, single rows level — `subgroup_sum_tree` now also on Ada (RTX 4090, Vulkan) (2026-12-03)
+
+§283 enabled `MV_XSUM` on Vulkan for NVIDIA Blackwell only, since Ada's contraction of the dual gate / up pairs was unchecked. fedora-ws, RTX 4090
+(AD102, PCI id 2684), NVIDIA 610.57, Vulkan index 0 (`SHARPLIGHT_VK_DEVICES=0`), 450 W. Raw data and scripts: [`bench/results/s616/`](../bench/results/s616).
+
+### 355.1 The driver's order and the contraction
+
+`bench/results/s510/subgroup_tree.c` on the RTX 4090 (`subgroup_tree-rtx4090.txt`): all lanes equal, and the absorbed-before-cancel matrix is
+the butterfly over lane offsets 1, 2, 4, 8, 16, the tree §283.1 found on the RTX PRO 6000 and RADV.
+
+Greedy logits traces (`trace.sh`: 48 steps of a chat prompt, every step's f32 logits) with `SHARPLIGHT_MV_XSUM=0` against `=1` (forced, before
+the gate changed):
+
+| model | weights on the matvec | result |
+|---|---|---|
+| Qwen3-14B-FP8 (HF; the 8B FP8 is not on fedora-ws) | f8e4m3, block scales | byte-identical |
+| Qwen3-0.6B (HF) | bf16 | byte-identical |
+| Ministral-3-3B-Instruct-2512 (HF) | bf16 | byte-identical |
+| Qwen3-8B Q8_0, `--exact-q8 true` | Q8_0, f32 activations | byte-identical |
+| Qwen3-0.6B Q8_0, `--exact-q8 true` | Q8_0, f32 activations | byte-identical |
+
+So `dot8_dual`'s explicit sum is also the form Ada's compiler gives the pairs' plain sum; the last bits do not change (hashes: `traces.sha256`).
+
+### 355.2 Speed
+
+`bench/results/s510/run.sh` no longer measures the change: since #794 a program compiled with row-invariant rows runs the plain compile's
+kernels for steps without speculative inputs, so BatchBench's 2-4-sequence greedy steps took the skinny GEMM / integer-dot matvec in both arms
+(old and new level within 0.5 % over 4 rounds, `run-s510-script.txt`; a `SHARPLIGHT_VK_PROFILE=2` profile shows no `matvec_sk` launch).
+`bench/results/s616/run.sh` adds `SHARPLIGHT_ROW_INVARIANT_STEPS=0` (every step on the row-invariant buckets, as at §283) and replaces
+SpecBench's MTP drafts, which none of these models has, with prompt-lookup drafts (`--method ngram`). One build, old = `SHARPLIGHT_MV_XSUM=0`,
+new = the default with the gate, order swapped per round, median of 3 rounds.
+
+BatchBench greedy, `SHARPLIGHT_ROW_INVARIANT=4`, `SHARPLIGHT_ROW_INVARIANT_STEPS=0`, wall ms median:
+
+| model | 1 row | 2 rows | 3 rows | 4 rows |
+|---|---|---|---|---|
+| Qwen3-14B-FP8 | 17.28 → 17.12 | 18.56 → 17.68 (-4.7 %) | 20.26 → 18.18 (-10.3 %) | 21.00 → 18.67 (-11.1 %) |
+| Qwen3-8B Q8_0, `--exact-q8 1` | 9.71 → 9.50 | 10.34 → 9.79 (-5.3 %) | 11.35 → 9.96 (-12.2 %) | 11.71 → 10.17 (-13.2 %) |
+| Ministral-3-3B bf16 | 7.96 → 7.96 | 8.34 → 8.09 (-3.0 %) | 8.92 → 8.19 (-8.2 %) | 9.14 → 8.35 (-8.6 %) |
+
+The 14B's 4-row step in the profile: GPU time 429.2 → 381.4 ms over 20 steps (-11 %); its single-row plain step 344.3 → 343.4 ms.
+
+SpecBench `--method ngram --drafts 0,3 --depths 47`, tok/s, median of 3 rounds:
+
+| model | k = 0 | k = 3 |
+|---|---|---|
+| Qwen3-14B-FP8 | 58.8 → 57.1 | 65.9 → 64.6 |
+| Qwen3-8B Q8_0, `--exact-q8 1` | 105.0 → 102.3 | 105.9 → 109.3 (+3.2 %) |
+| Ministral-3-3B bf16 | 118.8 → 124.5 | 129.9 → 134.5 (+3.5 %) |
+
+k = 0 runs no matvec the change touches differently (single rows, GPU time level) and moves ±2-5 % between runs in both directions; the 14B's
+-3 % did not repeat in 4 more alternating runs at `--reps 10` (`spec14b-extra.txt`: old 58.9 / 56.8, new 58.2 / 59.2; k = 3 65.6-66.0 in all four).
+Prompt-lookup drafts verify fewer rows per step than MTP (acceptance 0.20-0.52), so the k = 3 gains are smaller than §283's.
+
+### 355.3 Correctness and the gate
+
+`PhysicalDeviceInfo` reports `subgroup_sum_tree` for NVIDIA PCI ids 2680-28FF (AD10x) besides Blackwell's 2B80-2FFF; `aligned_vector_loads`
+and `narrow_state_register_split` stay Blackwell-only (not measured here). Hopper and the ids between stay off (unchecked).
+
+| check (Vulkan, RTX 4090, feature on) | result |
+|---|---|
+| logits traces above | byte-identical |
+| `RowInvarianceTests` (each f32 / plain-compared case also against the feature disabled), `DualGemm*`, `PlainMatvecRows*` | 447 / 0 failed, 0 skipped |
+| `SharedInput*` with `SHARPLIGHT_MULTI_MATVEC_MAX_ROWS=8` | 63 / 0 failed |
+| Families `VerificationRowInvarianceTests`, `SHARPLIGHT_TEST_LARGE=1` | 25 / 0 failed, 6 skipped (Qwen3.8-27B Q8_0 / FP8 not on fedora-ws) |
+
+
+## 378. #1292 benchmark matrix, Metal run (#1294): Gemma 4 E4B-it at 4-bit / 8-bit / NVFP4, Sharplight Metal vs llama.cpp Metal vs vllm-metal, 512-32K tokens — decode at llama.cpp parity on Q4_K_M / Q8_0 (1.00-1.07x), prefill at 0.48-0.62x on every GGUF (llama.cpp's M6 tensor API), NVFP4 decode 0.73-0.79x (Apple M6, Metal) (2026-12-03)
+
+Mac mini (Apple M6, 12 GPU cores, 16 GB, macOS 27.2). Harness `bench/s1292/` (README.md), protocol §364 / #1251: ppN = prefill of N
+random tokens from an empty cache at 2,048 rows per pass, tgN = 64 decode steps at depth N, all layers on the GPU, flash attention,
+f16 KV for GGUFs, one sequence. Engines: Sharplight main `26244d75d` + bench scripts (Release CLI; the first line of each result file has the commit), llama.cpp b12774 Metal (`1715275`, tensor API
+on, its default), vLLM 0.34.0 with vllm-metal 0.34.0 on MLX 0.32.4 (Python 3.12 venv; runs the MLX files through
+`bench/s1251_vllm.py --engine vllm-metal`, no kwarg changes needed). Results: `bench/results/s1292/Mac-mini/` (status.tsv,
+checkpoints.tsv, wired-guard.log), artifact `reports/s1292-matrix-Mac-mini`.
+
+```bash
+bench/s1292/wired-guard.sh &      # WIRED_LIMIT_MB=13000
+MODELS=e4b LLAMA_DIR=~/src/llama.cpp-b12774/build/bin VLLM_METAL_VENV=~/.venvs/vllm-metal DELETE_AFTER=1 bench/s1292/run.sh metal
+VLLM_GPU_UTIL=0.95 MODELS=e4b ROWS=mlx-nvfp4 ... bench/s1292/run.sh metal; CTXS_e4b="512 4096 16384" VLLM_GPU_UTIL=0.95 ROWS=mlx-8bit ...
+python3 bench/s1292/table.py bench/results/s1292/Mac-mini
+```
+
+Values in tok/s (ppN = prefill of N tokens, tgN = decode at depth N); (x.xx×) = Sharplight / the reference on the same checkpoint and backend (llama.cpp for GGUFs, vLLM for safetensors, vllm-metal's MLX file of the same bits on Metal).
+
+#### Gemma 4 E4B-it: 4-bit
+
+| backend | engine | checkpoint | pp 512 | pp 4K | pp 16K | pp 32K | tg 512 | tg 4K | tg 16K | tg 32K | note |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| Metal | Sharplight | q4_k_m | 1,240 ± 0 (0.55×) | 1,130 ± 2 (0.59×) | 944 ± 5 (0.56×) | 824 ± 1 (0.62×) | 42.0 ± 0.1 (1.00×) | 40.5 ± 0.1 (1.01×) | 36.4 ± 0.0 (1.01×) | 31.4 ± 0.5 (1.00×) |  |
+| Metal | Sharplight | w4a16 | 1,414 ± 2 | 1,233 ± 3 | 1,029 ± 8 | 882 ± 1 | 35.0 ± 0.2 | 34.2 ± 0.1 | 31.4 ± 0.0 | 28.3 ± 0.0 |  |
+| Metal | llama.cpp | q4_k_m | 2,261 ± 3 | 1,928 ± 23 | 1,683 ± 5 | 1,330 ± 3 | 42.0 ± 0.0 | 40.3 ± 0.1 | 36.1 ± 0.0 | 31.5 ± 0.0 |  |
+| Metal | vLLM | mlx-4bit | 2,465 | 2,705 | 2,081 | 1,610 | 28.3 | 27.0 | 21.6 | 16.1 |  |
+
+Checkpoints: `q4_k_m`: unsloth/gemma-4-E4B-it-GGUF / gemma-4-E4B-it-Q4_K_M.gguf; `w4a16`: google/gemma-4-E4B-it-qat-w4a16-ct; `mlx-4bit`: lmstudio-community/gemma-4-E4B-it-MLX-4bit
+
+#### Gemma 4 E4B-it: 8-bit (Q8_0 / FP8)
+
+| backend | engine | checkpoint | pp 512 | pp 4K | pp 16K | pp 32K | tg 512 | tg 4K | tg 16K | tg 32K | note |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| Metal | Sharplight | q8_0 | 1,362 ± 3 (0.60×) | 1,186 ± 3 (0.58×) | 975 ± 19 (0.54×) | 849 ± 1 (0.60×) | 27.0 ± 0.0 (1.02×) | 26.3 ± 0.0 (1.03×) | 24.6 ± 0.1 (1.03×) | 22.7 ± 0.0 (1.07×) |  |
+| Metal | Sharplight | fp8 | 1,377 ± 1 | 1,193 ± 4 |  |  | 25.0 ± 0.1 | 24.8 ± 0.0 |  |  | partial (2/4): 16K: killed by wired-guard.sh at 13.1 GB wired (11.2 GB of weights); 32K: Unhandled exception: System.InsufficientMemoryException: Model does not fit: needs 10.99 GiB, group 'layers.40' (0.09 GiB) has no room and no fallback device is configured. |
+| Metal | llama.cpp | q8_0 | 2,264 ± 7 | 2,030 ± 25 | 1,807 ± 14 | 1,422 ± 17 | 26.4 ± 0.0 | 25.7 ± 0.1 | 23.8 ± 0.0 | 21.3 ± 0.0 |  |
+| Metal | vLLM | mlx-8bit | 2,498 | 2,672 | 2,079 |  | 25.0 | 23.8 | 19.5 |  | partial (3/4): 32K: the KV cache does not fit (1.76 GiB needed, 1.63 / 1.54 GiB available at gpu_memory_utilization 0.90 / 0.95; vllm-metal_e4b-mlx-8bit_32768-nofit.log) |
+
+Checkpoints: `q8_0`: unsloth/gemma-4-E4B-it-GGUF / gemma-4-E4B-it-Q8_0.gguf; `fp8`: axteam/gemma-4-E4B-it-FP8-dynamic; `mlx-8bit`: lmstudio-community/gemma-4-E4B-it-MLX-8bit
+
+#### Gemma 4 E4B-it: NVFP4
+
+| backend | engine | checkpoint | pp 512 | pp 4K | pp 16K | pp 32K | tg 512 | tg 4K | tg 16K | tg 32K | note |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| Metal | Sharplight | nvfp4 | 1,228 ± 1 | 1,106 ± 1 | 930 ± 6 | 814 ± 1 | 26.0 ± 0.0 | 25.6 ± 0.0 | 24.4 ± 0.0 | 23.1 |  |
+| Metal | Sharplight | nvfp4-gguf | 1,149 ± 0 (0.48×) | 1,062 ± 0 (0.53×) | 909 ± 9 (0.50×) | 794 ± 0 (0.55×) | 32.3 ± 0.0 (0.73×) | 31.5 ± 0.0 (0.75×) | 28.9 ± 0.0 (0.77×) | 25.9 ± 0.0 (0.79×) |  |
+| Metal | llama.cpp | nvfp4-gguf | 2,391 ± 6 | 2,022 ± 17 | 1,812 ± 5 | 1,457 ± 10 | 44.1 ± 0.0 | 42.1 ± 0.4 | 37.7 ± 0.0 | 32.7 ± 0.0 |  |
+| Metal | vLLM | mlx-nvfp4 | 2,697 | 2,917 | 2,235 | 1,691 | 42.2 | 39.5 | 27.9 | 20.1 |  |
+
+Checkpoints: `nvfp4`: unsloth/gemma-4-E4B-it-NVFP4; `nvfp4-gguf`: FreedomAISVR/Gemma-4-E4B-it-NVFP4-GGUF / gemma-4-E4B-it-NVFP4.gguf; `mlx-nvfp4`: mlx-community/gemma-4-e4b-it-nvfp4
+
+### 378.1 Findings
+
+- **Decode**: Sharplight equals llama.cpp on the same Q4_K_M (1.00-1.01x) and is ahead on Q8_0 (1.02-1.07x) at every depth, and
+  ahead of vllm-metal's 4-bit / 8-bit MLX files at every depth (vllm-metal's decode falls to 16-20 tok/s at 32K). On NVFP4
+  vllm-metal decodes faster up to 4K (42.2 vs 32.3 tok/s at 512) and slower from 16K.
+- **Prefill is the gap**: 0.55-0.62x (Q4_K_M), 0.54-0.60x (Q8_0), 0.48-0.55x (NVFP4 GGUF) of llama.cpp, GPU-bound (profile: 1,757 ms
+  GPU for a 2,048-token pass; per-layer ffn_out [10240→2560] Q4_K 9.6 ms, Q6_K 10.6 ms). llama.cpp b12774 runs its prompt GEMMs on
+  the M5/M6 tensor API (§297: ~2.5x its simdgroup path), vllm-metal / MLX likewise (2.5-2.9K tok/s). **#1310**.
+- **NVFP4 decode** 0.73-0.79x of llama.cpp on the same GGUF: the fused gate/up NVFP4 matvec takes 327 µs per layer against Q4_K's
+  221-227 µs at the same 4.5 bits per weight (matvec_sk ≈ 90 vs 133 GB/s). **#1311**. The NVFP4 safetensors (compressed-tensors)
+  loads and runs (26 tok/s, no Metal reference engine reads it).
+- **Safetensors on Metal**: W4A16 (Google's QAT compressed-tensors), FP8-dynamic and NVFP4 all load on Sharplight Metal. No
+  same-file reference exists on this host (vllm-metal reads MLX only), so they have no ratio. FP8-dynamic uploads 11.2 GB of weights
+  (the file is 12 GB); 16K was stopped by the wired guard at 13.1 GB wired and 32K is refused ("does not fit") — 16 GB limit, not a
+  Sharplight bug.
+- **vllm-metal at 32K**: the 8-bit MLX file's 32K KV cache does not fit (1.76 GiB needed, 1.63 / 1.54 GiB left at
+  `gpu_memory_utilization` 0.90 / 0.95); NVFP4 fits at 0.95 (run so), 4-bit at the default 0.90.
+
+### 378.2 The 16 GB Mac mini and Q8_0 (#1307)
+
+Six attempts of #1294 ended in kernel watchdog panics (memoryPages.wired ≈ 977k x 16 KiB = 15.9 GB) while Sharplight loaded
+gemma-4-E4B-it-Q8_0.gguf: the Metal prefault mlocks the mapped file's parts, also those whose weights are uploaded (repacked Q8_0),
+so the file is wired on top of its uploaded copy (#1307). `run.sh` now exports `SHARPLIGHT_MTL_PREFAULT_LOCK=0` and
+`SHARPLIGHT_MTL_NO_COPY=0` on Metal (the line first ran before its `has()` helper was defined, so the sixth attempt still had the
+lock on); Q8_0 then peaks at 10.0 GB wired at 512 tokens and 10.6 GB at 32K. Neither switch changes the kernels that run.
+`bench/s1292/wired-guard.sh` SIGKILLs the engines above a wired limit (it fired once, on FP8 at 16K).
