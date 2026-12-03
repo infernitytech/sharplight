@@ -20,7 +20,7 @@ internal sealed class SegmentMemoryEstimator
     /// <summary>Per node, the node whose output it views, or -1: views run where their input was produced.</summary>
     private readonly int[] _viewOf;
     private readonly List<ValueUse> _values = [];
-    /// <summary>Per node, scratch that lives while it runs: the decoded f16 panel of prompt-sized codebook products (#519).</summary>
+    /// <summary>Per node, scratch that lives while it runs: the decoded f16 panels of prompt-sized codebook products (#519, #635).</summary>
     private readonly long[] _scratch;
     private readonly Dictionary<string, (long Io, long Arena)> _known = [];
 
@@ -37,6 +37,7 @@ internal sealed class SegmentMemoryEstimator
         var groupIndex = new Dictionary<string, int>();
         var producer = new Dictionary<Value, int>();
         var readers = new Dictionary<Value, List<int>>();
+        Dictionary<Value, long>? panelSets = null;
         for (int i = 0; i < count; i++)
         {
             var n = graph.Nodes[i];
@@ -51,9 +52,12 @@ internal sealed class SegmentMemoryEstimator
             _viewOf[i] = n.Op.Category == OpCategory.View && producer.TryGetValue(n.Inputs[0], out int source) ? source : -1;
             if (n.Op.Name == "CodebookMatMul")
             {
-                long n16 = n.Outputs[0].Shape[-1].Fixed * 2;
+                // The products reading the same x keep their panels together (a q / k / v group until its multi-output GEMM, the
+                // gate / up pair of the dual GEMM), and the panels take turns in two slots (#635): each counts the panels of all of
+                // them and the largest such set (the other slot).
                 long k = n.Inputs[0].Shape[-1].Fixed;
-                _scratch[i] = PlacementPlanner.ValueBytes(n.Inputs[0], options.Compile) / (4 * k) >= CodebookPanelMinRows ? n16 * k : 0;
+                _scratch[i] = PlacementPlanner.ValueBytes(n.Inputs[0], options.Compile) / (4 * k) >= CodebookPanelMinRows
+                    ? (panelSets ??= CodebookPanelSets(graph))[n.Inputs[0]] + panelSets.Values.Max() : 0;
             }
 
             foreach (var v in n.Inputs.Where(v => v.Kind is ValueKind.Input or ValueKind.Intermediate).Distinct())
@@ -204,4 +208,9 @@ internal sealed class SegmentMemoryEstimator
 
         return most;
     }
+
+    /// <summary>Bytes of the decoded f16 panels of the codebook products reading each x (#519, #635).</summary>
+    private static Dictionary<Value, long> CodebookPanelSets(ComputeGraph graph)
+        => graph.Nodes.Where(m => m.Op.Name == "CodebookMatMul").GroupBy(m => m.Inputs[0])
+            .ToDictionary(g => g.Key, g => g.Sum(m => m.Outputs[0].Shape[-1].Fixed * 2 * m.Inputs[0].Shape[-1].Fixed));
 }

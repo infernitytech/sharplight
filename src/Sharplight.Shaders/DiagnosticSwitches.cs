@@ -17,6 +17,8 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_NO_DUAL=1</c>: do not fuse gate/up matmul pairs into one dual matvec.</item>
 /// <item><c>SHARPLIGHT_CODEBOOK_PANEL_MIN_ROWS=n</c>: fewest rows from which AQLM products decode their weight into an f16 panel and run the
 /// dense GEMMs on it (0: never; #519).</item>
+/// <item><c>SHARPLIGHT_CODEBOOK_PANEL_SLOTS=0|1</c>: decoded codebook panels in two alternating panel slots (1; default on CUDA, where a
+/// panel's decode then runs next to the previous panel's GEMMs) or in scratch that lives for their unit (0; default elsewhere; #635).</item>
 /// <item><c>SHARPLIGHT_NO_LAUNCH_BATCH=1</c>: emit every generated elementwise / copy kernel as its own launch instead of running the
 /// small independent ones of a dependency level as one launch.</item>
 /// <item><c>SHARPLIGHT_ARENA_FRESH_LEVELS=n</c>: the activation arena avoids bytes freed within n dependency levels (default 2; 0 = plain
@@ -1755,6 +1757,9 @@ internal static class DiagnosticSwitches
 
     /// <summary>First rows of the decoded codebook panel (<c>SHARPLIGHT_CODEBOOK_PANEL_MIN_ROWS</c>, 0: never), null: the default.</summary>
     public static int? CodebookPanelMinRows { get; } = ReadInt("SHARPLIGHT_CODEBOOK_PANEL_MIN_ROWS");
+
+    /// <summary>Two alternating slots for the decoded codebook panels (<c>SHARPLIGHT_CODEBOOK_PANEL_SLOTS</c>), null: the target's default (#635).</summary>
+    public static bool? CodebookPanelSlots { get; } = ReadBool("SHARPLIGHT_CODEBOOK_PANEL_SLOTS");
 
     private static string? Read(string name) => FeatureToggles.Read(name);
     private static bool? ReadBool(string name) => FeatureToggles.ReadBool(name);

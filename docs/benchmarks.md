@@ -38230,3 +38230,56 @@ needs `aligned_skinny_loads`, Blackwell only (so Blackwell's default is unchange
 Tests (Vulkan, RTX 4090, feature on): `RowInvarianceTests` (plain-compared cases also byte-compared to a compile without each of `subgroup_sum_tree`,
 `aligned_vector_loads`, `aligned_skinny_loads` the device has) and `AlignedLoadKernelCodeTests` 427 / 0 failed; Families `VerificationRowInvarianceTests`
 with `SHARPLIGHT_TEST_LARGE=1` 25 / 0 failed, 6 skipped (Qwen3.8-27B Q8_0 / FP8 not on fedora-ws).
+
+## 382. AQLM prompts, fused forms on the decoded panels (#635, follow-up of §243.5): q / k / v as one multi-output GEMM, gate / up as one dual GEMM with SiLU · mul in its store, norm-written f16 copies, panels in two alternating slots — TinyLlama AQLM prompt 512 on CUDA 44.3k → 47.1k tok/s (0.80x → 0.86x dense), Vulkan 37.9k → 39.5k (0.78x → 0.81x); 5-8-row panels do not pay (RTX 4090) (2026-12-03)
+
+RTX 4090 (24 GB, driver 595, `CUDA_VISIBLE_DEVICES=0`, `SHARPLIGHT_VK_DEVICES=0`), Ryzen 9 7950X (host load 3-9 from other agents), TinyLlama-1.1B AQLM 2-bit 1x16.
+
+**Profile first** (`BatchBench --mixed 0+512 --profile 0`, CUDA, main at d36b6d7e, serialized GPU time per 512-row pass; `bench/results/s635/profile-*.txt`):
+
+| per pass, ms | decoded panels (main) | dense fallback |
+|---|---|---|
+| `codebook_decode` (154 launches) | 2.69 | — |
+| gate / up (+ SiLU · mul, + f16 copy of x) | 3.98 + 0.24 + 0.09 | 3.88 (dual, SiLU · mul in its store) |
+| q / k / v (+ f16 copy of x) | 0.85 + 0.99 + 0.09 | 1.02 (multi-output) |
+| o, down, attention, norms, rest | 4.25 | 4.22 |
+| sum / step wall | 13.18 / 11.55 | 9.12 / 8.96 |
+
+So of the 2.6 ms gap, the decode is ~2.3-2.7 ms, the unfused products ~0.9 ms serialized, but the separate launches already overlapped in the
+step (the CUDA graph runs independent launches side by side), so fusing them alone took the step only from 11.55 to 11.15 ms. The decode is
+store-bound: a [5632 x 2048] panel (23 MB) takes 26.6 µs at best (870 GB/s), [2048 x 2048] 11.3 µs, the 1 MB k / v panels 5.1 µs (launch-bound).
+
+What changed (`GraphLowerer.Codebook.cs`):
+
+- **q / k / v** (`FindCodebookMultiGemmGroups`): codebook products of the same x with panels form a `MultiGemmGroup` like dense matmuls; their
+  panel GEMMs record their parts, and from `LibraryGemmMinRows` CUDA runs the hand-written f16 GEMM's multi-output form over the three panels
+  (`matmul [2048→2048+256+256]`, 46 µs against 38 + 2 x 22.5 µs). A member's panel lives until the group's GEMM is emitted (`MultiGemmGroup.Panels`).
+- **gate / up** (`LowerDualCodebookMatMul`, `FoldDualMatMuls` now pairs `CodebookMatMul`s): both panels are decoded, then CUDA's hand-written dual
+  f16 GEMM with the group in its store (175 µs, as dense), the dual gemm_cm2 below its rows / on Vulkan where it serves (unsplit batches);
+  other batches run each product and the group as before.
+- **norm-written f16 copies**: `PrefillCopyCode` / `HalfMatMulRoots` count a `CodebookMatMul` whose panels serve every prefill step as an f16 reader,
+  so the RmsNorm writes the copy the panel GEMMs read (no `to_f16_ranged` for q / k / v and gate / up) and drops its f32 rows where every reader takes it.
+- **panel slots** (`PlanCodebookPanelSlots`, CUDA only): the panels of consecutive uses (a q / k / v group, a gate / up pair, o, down) alternate
+  between two arena slots kept for the segment, so a decode writes memory only the GEMMs two uses back read and the graph runs it next to the
+  previous use's GEMMs (compute-bound at 512 rows). One panel per use: 11.13 ms; 2 slots 10.89; 3 10.79; 4 11.07; 6 10.70; every slot in its own memory
+  10.62 (BatchBench, best of two). Costs the second slot (TinyLlama: 23 MB; [28672 x 8192]: 470 MB), which `SegmentMemoryEstimator` counts.
+  On Vulkan the slots lose 4 % (39.5k → 37.7k tok/s), so they stay off there. `SHARPLIGHT_CODEBOOK_PANEL_SLOTS=0|1` overrides.
+
+Every output equals the dense graph's (`AqlmCodebookTests.FusedPanelFormsMatchTheDensePath`: RmsNorm → q / k / v and SiLU(gate) · up of layer 0,
+codebook form against dense weights on the same GPU, byte-identical at 40, 130 and 260 rows on CUDA and Vulkan; at 9 rows the FFN differs by
+≤ 1e-6, as the dense pair takes the dual skinny GEMM there).
+
+`--bench 512`, three interleaved rounds (`bench/results/s635/cli.sh 3 <main checkout> cuda vulkan`, `bench.txt`; prefill median of 5, best round):
+
+| prompt 512, tok/s | main (§243.5 panels) | fused + slots | fused, no slots | dense fallback | fused / dense |
+|---|---|---|---|---|---|
+| CUDA | 44317 | 47135 | 46453 | 55137 | 0.85 |
+| Vulkan | 37988 | 37683 | 39540 | 48808 | 0.81 (no slots, the default) |
+
+(§243.5's 0.62x was on an RTX PRO 6000, whose dense path is relatively faster; on the 4090 main was 0.80x.) The rest of the gap is the decode
+itself: ~2.3 ms of f16 stores per pass that the dense path never does. Decode steps (1-8 rows) are unchanged (the codebook kernels).
+
+**5-8 rows on the panel** (the issue's (c), for compiles without row-invariant rows): does not pay. The dense path on f16 weights takes
+2.95 ms per TinyLlama step at 5-8 rows (skinny GEMMs, weight-read bound; BatchBench, CUDA), so the panel would cost that plus its ~2.3 ms of
+decoding, against the codebook kernels' 2.76 (5 rows) to 3.29 ms (8 rows). The first panel row stays 9 (`CodebookPanelRows`). Note for
+`SHARPLIGHT_CODEBOOK_PANEL_MIN_ROWS` below 9: it is clamped to 9, since the GEMM-only plan has no launch below that.

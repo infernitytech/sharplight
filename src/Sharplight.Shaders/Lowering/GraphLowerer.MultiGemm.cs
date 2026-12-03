@@ -66,6 +66,7 @@ internal sealed partial class GraphLowerer
             list.Add((matmul, unit.BiasAdd is not null));
         }
 
+        FindCodebookMultiGemmGroups(units);
         foreach (var candidates in byInput.Values)
         {
             foreach (var kind in candidates.GroupBy(c => (c.MatMul.Inputs[1].Type, c.MatMul.Inputs[1].Shape[1].Fixed, c.Bias)))
@@ -433,6 +434,12 @@ internal sealed partial class GraphLowerer
             }
 
             group.AfterEmit.Clear();
+            foreach (var panel in group.Panels)
+            {
+                _alloc.Free(panel, _unitIndex >= 0 ? _unitIndex : null);
+            }
+
+            group.Panels.Clear();
         }
     }
 

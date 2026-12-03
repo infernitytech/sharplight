@@ -427,6 +427,10 @@ internal sealed partial class GraphLowerer
             {
                 LowerDualMatMulId(dual.A, dual.B, unit.Gathers ?? [], unit.Fused!, unit.FusedOutputs![0]);
             }
+            else if (dual.A.Op.Name == "CodebookMatMul")
+            {
+                LowerDualCodebookMatMul(dual.A, dual.B, unit.Fused!, unit.FusedOutputs![0]);
+            }
             else
             {
                 LowerDualMatMul(dual.A, dual.B, unit.Fused!, unit.FusedOutputs![0]);
