@@ -43,7 +43,7 @@ public class PackageTests
         try
         {
             var pkgPath = tmp.File(name + ModelPackage.Extension);
-            ModelPackage.Save(pkgPath, def, []);
+            ModelPackage.Save(pkgPath, def, [], cancellationToken: TestContext.Current.CancellationToken);
             Assert.True(ModelPackage.IsPackage(pkgPath));
             var src = new ModelPackageImporter().Open(pkgPath);
             var def2 = TestHost.Loader.Build(new ModelSourceSet { Primary = src });
@@ -176,7 +176,7 @@ public class PackageTests
         using var tmp = new TempDir();
         var def = SmallDefinition();
         var p = tmp.File("small.slm");
-        ModelPackage.Save(p, def, []);
+        ModelPackage.Save(p, def, [], cancellationToken: TestContext.Current.CancellationToken);
         using var f = new PackageFile(p);
         var d = f.Definition;
         Assert.Equal("test_arch", d.Architecture);
@@ -211,7 +211,7 @@ public class PackageTests
     {
         using var tmp = new TempDir();
         var def = SmallDefinition(new() { ["bad"] = new Uri("http://x") });
-        var e = Assert.Throws<NotSupportedException>(() => ModelPackage.Save(tmp.File("bad.slm"), def, []));
+        var e = Assert.Throws<NotSupportedException>(() => ModelPackage.Save(tmp.File("bad.slm"), def, [], cancellationToken: TestContext.Current.CancellationToken));
         Assert.Contains("bad", e.Message);
         Assert.False(File.Exists(tmp.File("bad.slm")));
         Assert.False(File.Exists(tmp.File("bad.slm.tmp")));
@@ -238,7 +238,7 @@ public class PackageTests
             ("output_symbols", new[] { "" })));
         b.Output("z", selected[0]);
         var def = new ModelDefinition { Architecture = "test_arch", Name = "nz", Weights = new Dictionary<string, WeightInfo>(), Graphs = new Dictionary<string, ComputeGraph> { ["nz"] = b.Build() } };
-        ModelPackage.Save(tmp.File("nz.slm"), def, []);
+        ModelPackage.Save(tmp.File("nz.slm"), def, [], cancellationToken: TestContext.Current.CancellationToken);
 
         using var f = new PackageFile(tmp.File("nz.slm"));
         var graph = f.Definition.Graph("nz");

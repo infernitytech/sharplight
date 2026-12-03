@@ -32,7 +32,7 @@ public sealed class GridSampleKernelCodeTests
 
         foreach (var target in new[] { ShaderTarget.SpirV, ShaderTarget.CudaSource })
         {
-            Assert.True(compiler.CompileLibrary("general.slang", "grid_sample", target, macros).Code.Length > 0, $"grid_sample {target}");
+            Assert.True(compiler.CompileLibrary("general.slang", "grid_sample", target, macros, null, TestContext.Current.CancellationToken).Code.Length > 0, $"grid_sample {target}");
         }
     }
 }

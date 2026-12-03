@@ -59,7 +59,7 @@ public class MiniCpmoToken2WavTests
         RequireAll();
         using var model = TtsModels.Load(TtsModels.Open(gpu), Model);
         using var codec = Codec(model);
-        var (mu, _) = codec.Encode(Ints("tokens"));
+        var (mu, _) = codec.Encode(Ints("tokens"), cancellationToken: TestContext.Current.CancellationToken);
         var reference = Floats("mu");
         Assert.Equal(reference.Length, mu.Length);
         double error = RelativeError(reference, mu);
@@ -76,10 +76,10 @@ public class MiniCpmoToken2WavTests
         using var model = TtsModels.Load(TtsModels.Open(gpu), Model);
         using var codec = Codec(model);
         var mu = Floats("mu");
-        var (_, speaker) = codec.Encode(Ints("tokens"));
+        var (_, speaker) = codec.Encode(Ints("tokens"), cancellationToken: TestContext.Current.CancellationToken);
         var noise = Floats("noise");
-        var conditioned = codec.Velocity(0, true, noise, mu, speaker, 0f);
-        var unconditioned = codec.Velocity(0, false, noise, new float[mu.Length], new float[speaker.Length], 0f);
+        var conditioned = codec.Velocity(0, true, noise, mu, speaker, 0f, cancellationToken: TestContext.Current.CancellationToken);
+        var unconditioned = codec.Velocity(0, false, noise, new float[mu.Length], new float[speaker.Length], 0f, cancellationToken: TestContext.Current.CancellationToken);
         double error = RelativeError(Floats("velocity0"), conditioned);
         double uncondError = RelativeError(Floats("velocity0_uncond"), unconditioned);
         ParityReport.Write($"MiniCPM-o token2wav estimator {Provider(gpu)}: step 0 velocity relative RMS error {error:E2} (unconditional {uncondError:E2})");
@@ -95,7 +95,7 @@ public class MiniCpmoToken2WavTests
         RequireAll();
         using var model = TtsModels.Load(TtsModels.Open(gpu), Model);
         using var codec = Codec(model);
-        var mel = codec.Mel(Ints("tokens"), noise: Floats("noise"));
+        var mel = codec.Mel(Ints("tokens"), noise: Floats("noise"), cancellationToken: TestContext.Current.CancellationToken);
         var reference = Floats("mel");
         Assert.Equal(reference.Length, mel.Length);
         double error = RelativeError(reference, mel);
@@ -111,7 +111,7 @@ public class MiniCpmoToken2WavTests
         RequireAll();
         using var model = TtsModels.Load(TtsModels.Open(gpu), Model);
         using var codec = Codec(model);
-        var (samples, f0) = codec.Vocode(Floats("mel"), Floats("source_noise"));
+        var (samples, f0) = codec.Vocode(Floats("mel"), Floats("source_noise"), TestContext.Current.CancellationToken);
         var reference = Floats("audio");
         Assert.Equal(reference.Length, samples.Length);
         double f0Error = RelativeError(Floats("f0"), f0);
@@ -174,7 +174,7 @@ public class MiniCpmoToken2WavTests
             bool last = chunks[i].GetProperty("last").GetBoolean();
             var tokens = MemoryMarshal.Cast<byte, int>(File.ReadAllBytes(Path.Combine(Reference, "stream", $"chunk{i}_tokens.bin"))).ToArray();
             int before = stream.EstimatorFrames;
-            var mel = codec.MelChunk(stream, tokens, last, StreamFloats(i, "noise"));
+            var mel = codec.MelChunk(stream, tokens, last, StreamFloats(i, "noise"), TestContext.Current.CancellationToken);
             var referenceMel = StreamFloats(i, "mel");
             Assert.Equal(referenceMel.Length, mel.Length);
             double melError = RelativeError(referenceMel, mel);
@@ -185,7 +185,7 @@ public class MiniCpmoToken2WavTests
                 trimmed |= stream.EstimatorFrames < before + (mel.Length / 80);
             }
 
-            var audio = codec.VocodeChunk(stream, mel, last, StreamFloats(i, "source_noise"));
+            var audio = codec.VocodeChunk(stream, mel, last, StreamFloats(i, "source_noise"), TestContext.Current.CancellationToken);
             var referenceAudio = StreamFloats(i, "audio");
             Assert.Equal(referenceAudio.Length, audio.Length);
             double audioError = RelativeError(referenceAudio, audio);
@@ -239,10 +239,10 @@ public class MiniCpmoToken2WavTests
         using var model = TtsModels.Load(TtsModels.Open(false), Model);
         using var codec = Codec(model);
         var stream = codec.OpenStream();
-        Assert.Throws<ArgumentException>(() => codec.MelChunk(stream, [1, 2, 3], false));
-        codec.MelChunk(stream, [1, 2, 3], true);
+        Assert.Throws<ArgumentException>(() => codec.MelChunk(stream, [1, 2, 3], false, cancellationToken: TestContext.Current.CancellationToken));
+        codec.MelChunk(stream, [1, 2, 3], true, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(stream.Finished);
-        Assert.Throws<InvalidOperationException>(() => codec.MelChunk(stream, [1], true));
+        Assert.Throws<InvalidOperationException>(() => codec.MelChunk(stream, [1], true, cancellationToken: TestContext.Current.CancellationToken));
     }
 
     private static string Provider(bool gpu) => gpu ? "gpu" : "cpu";

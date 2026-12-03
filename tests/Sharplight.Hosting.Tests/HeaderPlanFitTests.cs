@@ -132,8 +132,8 @@ public sealed class HeaderPlanFitTests : IDisposable
         var bytes = TinyLlama();
 
         options.ModelPath = full;
-        using var complete = new LlmModel(TaskModel.Load(loader, options));
-        using var start = new LlmModel(TaskModel.Load(loader, new ModelSourceSet { Primary = GgufImporter.OpenHeader([bytes.AsMemory(0, header)]) }, options));
+        using var complete = new LlmModel(TaskModel.Load(loader, options, cancellationToken: TestContext.Current.CancellationToken));
+        using var start = new LlmModel(TaskModel.Load(loader, new ModelSourceSet { Primary = GgufImporter.OpenHeader([bytes.AsMemory(0, header)]) }, options, cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.Equal(complete.EstimateFootprint(3), start.EstimateFootprint(3));
         Assert.Throws<GgufHeaderOnlyDataException>(() => start.Definition.Weights.Values.First().Source.Read(0, new byte[4]));

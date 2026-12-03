@@ -30,7 +30,7 @@ public sealed class TopKKernelCodeTests
         };
         foreach (var target in new[] { ShaderTarget.SpirV, ShaderTarget.CudaSource })
         {
-            var kernel = compiler.CompileLibrary("topk.slang", "topk_rows_sg", target, macros);
+            var kernel = compiler.CompileLibrary("topk.slang", "topk_rows_sg", target, macros, null, TestContext.Current.CancellationToken);
             Assert.True(kernel.Code.Length > 0, $"len={len} k={k} wg={wg} {target}");
         }
     }

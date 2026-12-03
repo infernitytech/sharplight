@@ -29,7 +29,7 @@ public class PackageRebuildTests
         Assert.SkipUnless(File.Exists(TinyQwen3), $"{TinyQwen3} not present");
         using var tmp = new TempDir();
         string package = tmp.File("qwen3.slm");
-        TestHost.Packages.Convert(TinyQwen3, package, new ConversionOptions { KvCacheType = DataType.Q8_0, ContextLength = 256 });
+        TestHost.Packages.Convert(TinyQwen3, package, new ConversionOptions { KvCacheType = DataType.Q8_0, ContextLength = 256 }, cancellationToken: TestContext.Current.CancellationToken);
 
         var record = ModelPackage.Inspect(package).Definition.BuildRecord;
         Assert.NotNull(record);
@@ -54,7 +54,7 @@ public class PackageRebuildTests
         Assert.SkipUnless(File.Exists(TinyQwen3), $"{TinyQwen3} not present");
         using var tmp = new TempDir();
         string package = tmp.File("qwen3.slm");
-        TestHost.Packages.Convert(TinyQwen3, package);
+        TestHost.Packages.Convert(TinyQwen3, package, cancellationToken: TestContext.Current.CancellationToken);
 
         var fromSource = TestHost.Loader.Build(TestHost.Loader.Open(TinyQwen3));
         var rebuilt = TestHost.Loader.Build(TestHost.Loader.Open(package), new AdapterOptions { PackageGraphs = PackageGraphs.Rebuild });
@@ -86,7 +86,7 @@ public class PackageRebuildTests
         Assert.SkipUnless(File.Exists(TinyQwen3), $"{TinyQwen3} not present");
         using var tmp = new TempDir();
         string package = tmp.File("qwen3.slm");
-        TestHost.Packages.Convert(TinyQwen3, package);
+        TestHost.Packages.Convert(TinyQwen3, package, cancellationToken: TestContext.Current.CancellationToken);
         var log = new List<string>();
 
         using (var model = Load(package, new LlmLoadOptions { KvCacheType = DataType.F32, Log = log.Add }))
@@ -106,7 +106,7 @@ public class PackageRebuildTests
 
         // f16 (every front end's default) keeps a package's smaller caches under Auto, and is honoured under Rebuild.
         string f32Package = tmp.File("qwen3-f32.slm");
-        TestHost.Packages.Convert(TinyQwen3, f32Package, new ConversionOptions { KvCacheType = DataType.F32 });
+        TestHost.Packages.Convert(TinyQwen3, f32Package, new ConversionOptions { KvCacheType = DataType.F32 }, cancellationToken: TestContext.Current.CancellationToken);
         log.Clear();
         using (var model = Load(f32Package, new LlmLoadOptions { KvCacheType = DataType.F16, Log = log.Add }))
         {
@@ -141,8 +141,8 @@ public class PackageRebuildTests
         using var tmp = new TempDir();
         string package = tmp.File("qwen3.slm");
         string rebuilt = tmp.File("qwen3-q8.slm");
-        TestHost.Packages.Convert(TinyQwen3, package);
-        var result = TestHost.Packages.Rebuild(package, rebuilt, new PackageBuildOptions { KvCacheType = DataType.F32 });
+        TestHost.Packages.Convert(TinyQwen3, package, cancellationToken: TestContext.Current.CancellationToken);
+        var result = TestHost.Packages.Rebuild(package, rebuilt, new PackageBuildOptions { KvCacheType = DataType.F32 }, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(rebuilt, result.PackagePath);
         var definition = ModelPackage.Inspect(rebuilt).Definition;
@@ -158,7 +158,7 @@ public class PackageRebuildTests
         Assert.SkipUnless(File.Exists(TinyGemma3Vl) && File.Exists(TinyGemma3Mmproj), "tiny Gemma 3 VL GGUFs not present");
         using var tmp = new TempDir();
         string package = tmp.File("gemma3-vl.slm");
-        TestHost.Packages.Convert(TinyGemma3Vl, package, auxiliary: [new(AuxiliaryRoles.Mmproj, TinyGemma3Mmproj)]);
+        TestHost.Packages.Convert(TinyGemma3Vl, package, auxiliary: [new(AuxiliaryRoles.Mmproj, TinyGemma3Mmproj)], cancellationToken: TestContext.Current.CancellationToken);
 
         var record = ModelPackage.Inspect(package).Definition.BuildRecord!;
         Assert.Equal(["", AuxiliaryRoles.Mmproj], record.Sources.Select(s => s.Role));
@@ -223,7 +223,7 @@ public class PackageRebuildTests
                 ContextLength = record.ContextLength,
                 RecurrentStateType = record.RecurrentStateType,
             };
-            ModelPackage.Save(package, BuildRecording.Copy(built, built.OwnedResources, old), []);
+            ModelPackage.Save(package, BuildRecording.Copy(built, built.OwnedResources, old), [], cancellationToken: TestContext.Current.CancellationToken);
         }
         finally
         {
@@ -260,7 +260,7 @@ public class PackageRebuildTests
         Assert.SkipUnless(File.Exists(onnx), $"{onnx} not present");
         using var tmp = new TempDir();
         string package = tmp.File("mobilenetv2.slm");
-        TestHost.Packages.Convert(onnx, package);
+        TestHost.Packages.Convert(onnx, package, cancellationToken: TestContext.Current.CancellationToken);
 
         var record = ModelPackage.Inspect(package).Definition.BuildRecord;
         Assert.NotNull(record);

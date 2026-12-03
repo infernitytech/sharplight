@@ -150,7 +150,7 @@ public class Qwen3TtsTests
         TtsModels.Require(Path.Combine(TtsModels.Qwen3TtsReference, "audio.bin"));
         using var model = TtsModels.Load(TtsModels.Open(gpu), TtsModels.Qwen3Tts);
         using var synthesizer = (Qwen3TtsSynthesizer)TtsModels.Synthesizer(model);
-        var audio = synthesizer.Decode(ReferenceFrames());
+        var audio = synthesizer.Decode(ReferenceFrames(), TestContext.Current.CancellationToken);
         var reference = Floats("audio");
         Assert.Equal(reference.Length, audio.Samples.Length);
         double error = RelativeRms(audio.Samples.Span, reference);

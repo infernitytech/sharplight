@@ -40,7 +40,7 @@ public class GlmOcrTests
             {
                 Directory.CreateDirectory(scratch);
                 path = Path.Combine(scratch, "model.slm");
-                TestHost.Packages.Convert(Dir, path);
+                TestHost.Packages.Convert(Dir, path, cancellationToken: TestContext.Current.CancellationToken);
             }
 
             Check(path, slot!, gpu, package, expected, image);
@@ -67,7 +67,7 @@ public class GlmOcrTests
         var reference = JsonDocument.Parse(File.ReadAllText(refPath)).RootElement;
         Assert.SkipUnless(reference.TryGetProperty("tasks", out var tasks), "the reference has no other tasks (rerun tools/glm-ocr-reference.py)");
         var image = PngCodec.Read(Path.Combine(Dir, "sharplight-sample.png"));
-        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Dir, Devices = [slot!], ContextLength = 1024 });
+        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Dir, Devices = [slot!], ContextLength = 1024 }, TestContext.Current.CancellationToken);
         using var recognizer = new TaskClientProvider([.. Env.TaskFactories()]).Create<ITextRecognizer>(model);
         Assert.Equal(["text", "formula", "table"], recognizer.Modes);
         var options = new TextRecognitionOptions { MaxTokens = maxTokens };
@@ -104,7 +104,7 @@ public class GlmOcrTests
         var image = PngCodec.Read(Path.Combine(refDir, "sharplight-sample.png"));
         Check(gguf, slot!, gpu, package: false, reference.GetProperty("text").GetString()!.Trim(), image);
 
-        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = gguf, Devices = [slot!], ContextLength = 1024 });
+        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = gguf, Devices = [slot!], ContextLength = 1024 }, TestContext.Current.CancellationToken);
         using var recognizer = new TaskClientProvider([.. Env.TaskFactories()]).Create<ITextRecognizer>(model);
         Assert.Equal(["text", "formula", "table"], recognizer.Modes);
         var plain = await recognizer.RecognizeAsync(image, new TextRecognitionOptions { MaxTokens = 64 }, TestContext.Current.CancellationToken);

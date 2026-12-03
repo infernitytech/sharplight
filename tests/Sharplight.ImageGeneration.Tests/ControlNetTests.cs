@@ -194,7 +194,7 @@ public sealed class ControlNetTests
         string path = Path.Combine(folder, $"sd15-canny-{Guid.NewGuid():N}.slm");
         try
         {
-            TestHost.Packages.Convert(Env.Sd15Diffusers, path, auxiliary: new Dictionary<string, string> { [AuxiliaryRoles.ControlNet] = ControlNet("sd15-canny") });
+            TestHost.Packages.Convert(Env.Sd15Diffusers, path, auxiliary: new Dictionary<string, string> { [AuxiliaryRoles.ControlNet] = ControlNet("sd15-canny") }, cancellationToken: TestContext.Current.CancellationToken);
             using var model = Env.Load(path, Env.Cpu());
             Assert.Equal([DiffusionGraphs.DenoiseControl], model.Description.Component(DiffusionGraphs.ControlNetRole).Graphs);
             using var generator = Env.Clients.Create<IImageGenerator>(model);

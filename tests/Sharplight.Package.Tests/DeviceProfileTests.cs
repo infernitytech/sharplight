@@ -61,7 +61,7 @@ public class DeviceProfileTests
         code.Put("kernel/1", new byte[] { 1, 2, 3 });
         var binary = new ArtifactSet(FakeArtifactDevice.Binary());
         binary.Put(FakeArtifactDevice.BinaryKey, new byte[100]);
-        ModelPackage.Save(p, PackageTests.SmallDefinition(), [code, binary]);
+        ModelPackage.Save(p, PackageTests.SmallDefinition(), [code, binary], cancellationToken: TestContext.Current.CancellationToken);
 
         var sets = ModelPackage.ReadArtifactSets(p);
         Assert.Equal(2, sets.Count);
@@ -77,7 +77,7 @@ public class DeviceProfileTests
 
         // Stored again with another model file, the sets are found under the same ids.
         var copy = tmp.File("b.slm");
-        ModelPackage.Save(copy, PackageTests.SmallDefinition(), sets);
+        ModelPackage.Save(copy, PackageTests.SmallDefinition(), sets, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(
             ModelPackage.Inspect(p).ArtifactSets.Select(s => s.Id).Order(StringComparer.Ordinal),
             ModelPackage.Inspect(copy).ArtifactSets.Select(s => s.Id).Order(StringComparer.Ordinal));

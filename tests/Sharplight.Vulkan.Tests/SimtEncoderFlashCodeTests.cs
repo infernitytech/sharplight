@@ -33,7 +33,7 @@ public sealed class SimtEncoderFlashCodeTests
 
         foreach (var target in Targets)
         {
-            var kernel = compiler.CompileLibrary("attention.slang", "fes", target, macros);
+            var kernel = compiler.CompileLibrary("attention.slang", "fes", target, macros, null, TestContext.Current.CancellationToken);
             Assert.True(kernel.Code.Length > 0, $"fes {target} {form}");
         }
     }

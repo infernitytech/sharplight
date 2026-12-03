@@ -79,7 +79,7 @@ public sealed class CanaryGgufParityTests
     {
         string path = SpeechEnvironment.SpeechGguf(F16);
         Skip(path, clip, device);
-        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }] });
+        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }] }, TestContext.Current.CancellationToken);
         using var fixture = SpeechEnvironment.Fixture(Fixture);
         var expected = fixture.RootElement.GetProperty(clip).GetProperty("encoder");
         var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ConvertTo(16000, 1).Samples.ToArray();

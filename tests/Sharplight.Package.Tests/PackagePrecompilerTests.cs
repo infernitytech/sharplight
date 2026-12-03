@@ -305,10 +305,10 @@ public sealed class PackagePrecompilerTests
     {
         using var tmp = new TempDir();
         var path = Package(tmp);
-        TestHost.Packages.AddArtifacts(path, [Set(FakeArtifactDevice.Code(), "kernel/a")]);
+        TestHost.Packages.AddArtifacts(path, [Set(FakeArtifactDevice.Code(), "kernel/a")], cancellationToken: TestContext.Current.CancellationToken);
         var original = File.ReadAllBytes(path);
 
-        Assert.Throws<IOException>(() => TestHost.Packages.AddArtifacts(path, FailingSets()));
+        Assert.Throws<IOException>(() => TestHost.Packages.AddArtifacts(path, FailingSets(), cancellationToken: TestContext.Current.CancellationToken));
         Assert.Equal(original, File.ReadAllBytes(path));
     }
 
@@ -317,7 +317,7 @@ public sealed class PackagePrecompilerTests
     {
         using var tmp = new TempDir();
         var path = Package(tmp);
-        TestHost.Packages.AddArtifacts(path, [Set(FakeArtifactDevice.Code(), "kernel/a")]);
+        TestHost.Packages.AddArtifacts(path, [Set(FakeArtifactDevice.Code(), "kernel/a")], cancellationToken: TestContext.Current.CancellationToken);
         // A crash after writing sections but before the header switched: bytes after the old table, header unchanged.
         using (var stream = new FileStream(path, FileMode.Append))
         {
@@ -331,7 +331,7 @@ public sealed class PackagePrecompilerTests
         }
 
         // The dead bytes do not stop later writes.
-        TestHost.Packages.AddArtifacts(path, [Set(FakeArtifactDevice.Binary(), "fake/b")]);
+        TestHost.Packages.AddArtifacts(path, [Set(FakeArtifactDevice.Binary(), "fake/b")], cancellationToken: TestContext.Current.CancellationToken);
         using var after = new PackageFile(path);
         Assert.Equal(2, after.ArtifactSets.Count);
     }

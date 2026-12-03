@@ -85,7 +85,7 @@ public sealed class ParakeetParityTests
         var features = AudioFeatureExtractors.Create(model).Extract(samples);
         int frames = entry.GetProperty("features").GetProperty("rows").GetInt32();
         int rows = expected.GetProperty("rows").GetInt32();
-        using var encoder = model.CompileComponent(ModelComponentRoles.Encoder, symbolBounds: null);
+        using var encoder = model.CompileComponent(ModelComponentRoles.Encoder, symbolBounds: null, cancellationToken: TestContext.Current.CancellationToken);
         encoder.SetInput<float>(encoder.Graph.Input(InputRole.AudioFeatures), TimeMajor(features, frames));
         encoder.SetInput<int>(encoder.Graph.Input(InputRole.Positions), Enumerable.Range(0, (2 * rows) - 1).Select(i => rows - 1 - i).ToArray());
         var run = new RunParameters();

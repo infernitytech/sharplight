@@ -43,7 +43,7 @@ public class YoloDetectorTests
         if (throughPackage)
         {
             package = Path.Combine(dir, "model.slm");
-            TestHost.Packages.Convert(path, package);
+            TestHost.Packages.Convert(path, package, cancellationToken: TestContext.Current.CancellationToken);
             path = package;
         }
 
@@ -57,7 +57,7 @@ public class YoloDetectorTests
 
             foreach (var (backend, slot) in backends)
             {
-                using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [slot] });
+                using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [slot] }, TestContext.Current.CancellationToken);
                 Assert.Equal("object-detection", model.Description.Kind);
                 using var detector = new TaskClientProvider([.. Env.TaskFactories()]).Create<IObjectDetector>(model);
                 var result = await detector.DetectAsync(image, new ObjectDetectionOptions { ScoreThreshold = (float)conf, MaxDetections = 300 }, TestContext.Current.CancellationToken);

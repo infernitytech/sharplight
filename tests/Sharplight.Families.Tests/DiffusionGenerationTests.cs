@@ -90,7 +90,7 @@ public class DiffusionGenerationTests
 
         try
         {
-            using var llm = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [slot], ContextLength = 64, MaxBatchTokens = 64 }));
+            using var llm = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [slot], ContextLength = 64, MaxBatchTokens = 64 }, cancellationToken: TestContext.Current.CancellationToken));
             Assert.True(llm.IsDiffusion);
             using var generator = llm.CreateTextDiffusionGenerator();
             var ids = generator.Generate(prompt, options);

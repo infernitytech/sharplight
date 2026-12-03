@@ -46,7 +46,7 @@ public class StableAudioTests
         var ids = ImageGeneration.PromptTokenizer.Tokenize(tokenizer, 128, Prompt, out int tokens);
         Assert.Equal(AudioModels.Ints("sao_ids.i32"), ids[..tokens]);
 
-        using var text = model.CompileComponent(ModelComponentRoles.TextEncoder, TimedAudioDiffusionGraphs.TextGraph);
+        using var text = model.CompileComponent(ModelComponentRoles.TextEncoder, TimedAudioDiffusionGraphs.TextGraph, cancellationToken: TestContext.Current.CancellationToken);
         var mask = new float[128];
         mask.AsSpan(0, tokens).Fill(1f);
         text.SetInput<int>(text.Graph.Inputs.First(v => v.Input!.Name == TimedAudioDiffusionGraphs.TokensInput), ids);
@@ -57,14 +57,14 @@ public class StableAudioTests
         hidden.AsSpan(tokens * 768).Clear();
         Report(gpu, "T5 rows", hidden, AudioModels.Floats("sao_text.f32"), 1e-3);
 
-        using var timing = model.CompileComponent(ModelComponentRoles.Encoder, TimedAudioDiffusionGraphs.TimingGraph);
+        using var timing = model.CompileComponent(ModelComponentRoles.Encoder, TimedAudioDiffusionGraphs.TimingGraph, cancellationToken: TestContext.Current.CancellationToken);
         timing.SetInput<float>(timing.Graph.Inputs.First(v => v.Input!.Name == TimedAudioDiffusionGraphs.SecondsInput), [0f, 10f]);
         timing.Run(new RunParameters());
         var rows = new float[2 * 768];
         timing.GetOutput<float>(TimedAudioDiffusionGraphs.TimingOutput, rows);
         Report(gpu, "timing rows", rows, AudioModels.Floats("sao_timing.f32"), 1e-5);
 
-        using var denoise = model.CompileComponent(ModelComponentRoles.Denoiser, TimedAudioDiffusionGraphs.DenoiseGraph);
+        using var denoise = model.CompileComponent(ModelComponentRoles.Denoiser, TimedAudioDiffusionGraphs.DenoiseGraph, cancellationToken: TestContext.Current.CancellationToken);
         denoise.SetInput<float>(denoise.Graph.Inputs.First(v => v.Input!.Name == TimedAudioDiffusionGraphs.LatentInput), AudioModels.Floats("sao_dit_in.f32"));
         denoise.SetInput<float>(denoise.Graph.Inputs.First(v => v.Input!.Name == TimedAudioDiffusionGraphs.TimestepInput), AudioModels.Floats("sao_dit_t.f32"));
         denoise.SetInput<float>(denoise.Graph.Inputs.First(v => v.Input!.Name == TimedAudioDiffusionGraphs.ConditionInput), AudioModels.Floats("sao_dit_cond.f32"));
@@ -94,11 +94,11 @@ public class StableAudioTests
         Assert.Equal(47.55, generator.MaxDuration.TotalSeconds, 2);
 
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        var latents = await generator.GenerateLatentsAsync(Request(), Options());
+        var latents = await generator.GenerateLatentsAsync(Request(), Options(), TestContext.Current.CancellationToken);
         ParityReport.Write($"stable-audio gpu={gpu} 8 steps with guidance in {watch.Elapsed.TotalSeconds:F1} s");
         Report(gpu, "final latents", latents.Values.Span, AudioModels.Floats("sao_latent.f32"), tolerance);
 
-        var audio = (await generator.GenerateAsync(Request(), Options())).Audio;
+        var audio = (await generator.GenerateAsync(Request(), Options(), TestContext.Current.CancellationToken)).Audio;
         var reference = AudioModels.Floats("sao_wav.f32");
         Assert.Equal(reference.Length, audio.Samples.Length);
         // The client limits the peak to 1; the reference is raw.
@@ -115,11 +115,11 @@ public class StableAudioTests
         using var generator = AudioModels.Client<IAudioGenerator>(model);
         var request = new AudioGenerationRequest { Prompt = Prompt, NegativePrompt = "low quality, noise", Duration = TimeSpan.FromSeconds(1.5) };
         var options = new AudioGenerationOptions { Steps = 2, Seed = 7 };
-        var first = (await generator.GenerateAsync(request, options)).Audio;
-        var second = (await generator.GenerateAsync(request, options)).Audio;
+        var first = (await generator.GenerateAsync(request, options, TestContext.Current.CancellationToken)).Audio;
+        var second = (await generator.GenerateAsync(request, options, TestContext.Current.CancellationToken)).Audio;
         Assert.Equal((int)(1.5 * 44100), first.FrameCount);
         Assert.Equal(first.Samples, second.Samples);
-        var other = (await generator.GenerateAsync(request with { NegativePrompt = null }, options)).Audio;
+        var other = (await generator.GenerateAsync(request with { NegativePrompt = null }, options, TestContext.Current.CancellationToken)).Audio;
         Assert.NotEqual(first.Samples, other.Samples);
     }
 
@@ -132,7 +132,7 @@ public class StableAudioTests
         string path = Path.Combine(folder, $"stable-audio-{Guid.NewGuid():N}.slm");
         try
         {
-            AudioModels.Services.GetRequiredService<PackageTools>().Convert(AudioModels.Model(Model), path);
+            AudioModels.Services.GetRequiredService<PackageTools>().Convert(AudioModels.Model(Model), path, cancellationToken: TestContext.Current.CancellationToken);
             Assert.Equal(ModelKinds.AudioGeneration, ModelPackage.Inspect(path).Definition.Description.Kind);
             var request = new AudioGenerationRequest { Prompt = Prompt, Duration = TimeSpan.FromSeconds(1) };
             var options = new AudioGenerationOptions { Steps = 2, Seed = 3 };
@@ -140,7 +140,7 @@ public class StableAudioTests
             using var packaged = AudioModels.Load(AudioModels.Open(gpu: false), path);
             using var a = AudioModels.Client<IAudioGenerator>(original);
             using var b = AudioModels.Client<IAudioGenerator>(packaged);
-            Assert.Equal((await a.GenerateAsync(request, options)).Audio.Samples, (await b.GenerateAsync(request, options)).Audio.Samples);
+            Assert.Equal((await a.GenerateAsync(request, options, TestContext.Current.CancellationToken)).Audio.Samples, (await b.GenerateAsync(request, options, TestContext.Current.CancellationToken)).Audio.Samples);
         }
         finally
         {

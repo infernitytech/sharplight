@@ -169,7 +169,7 @@ public class PocketTtsTests
         var audio = new List<float>();
         for (int c = 0; c < Info(@case).GetProperty("chunks").GetArrayLength(); c++)
         {
-            audio.AddRange(synthesizer.Decode(Rows(Floats(@case, $"c{c}_latents"), 32)).Samples.Span);
+            audio.AddRange(synthesizer.Decode(Rows(Floats(@case, $"c{c}_latents"), 32), TestContext.Current.CancellationToken).Samples.Span);
         }
 
         var reference = Floats(@case, "audio");
@@ -211,7 +211,7 @@ public class PocketTtsTests
         string path = Path.Combine(folder, $"pockettts-{Guid.NewGuid():N}.slm");
         try
         {
-            TtsModels.Services.GetRequiredService<PackageTools>().Convert(TtsModels.PocketTts, path);
+            TtsModels.Services.GetRequiredService<PackageTools>().Convert(TtsModels.PocketTts, path, cancellationToken: TestContext.Current.CancellationToken);
             Assert.Equal(ModelKinds.SpeechSynthesis, ModelPackage.Inspect(path).Definition.Description.Kind);
             using var original = TtsModels.Load(TtsModels.Open(false), TtsModels.PocketTts);
             using var packaged = TtsModels.Load(TtsModels.Open(false), path);

@@ -24,7 +24,7 @@ public sealed class DeviceMemoryTests
                 during = slot.Device.GetMemoryInfo().UsedByUs;
             }
 
-            using var compiled = model.CompileComponent(Models.ModelComponentRoles.Vae, DiffusionGraphs.VaeDecode);
+            using var compiled = model.CompileComponent(Models.ModelComponentRoles.Vae, DiffusionGraphs.VaeDecode, cancellationToken: TestContext.Current.CancellationToken);
         }
 
         long after = slot.Device.GetMemoryInfo().UsedByUs;

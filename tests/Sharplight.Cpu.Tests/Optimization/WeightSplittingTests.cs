@@ -397,7 +397,7 @@ public class WeightSplittingTests
 
         Assert.Equal(3, Count(split, "CodebookMatMul"));
         Assert.All(split.Nodes.Where(m => m.Op.Name == "CodebookMatMul"), m => Assert.Equal(m.Inputs[1].Shape[0], m.Inputs[3].Shape[0]));
-        Assert.Single(split.Weights.Where(v => v.Name == "codebooks"));
+        Assert.Single(split.Weights, v => v.Name == "codebooks");
         AssertSameResults(g, split, new Dictionary<Value, byte[]> { [x] = Bytes(Kit.Rand(3 * k, 24)) }, Kit.P(3), Kit.P(1));
     }
 

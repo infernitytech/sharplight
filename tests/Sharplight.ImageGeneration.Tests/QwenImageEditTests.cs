@@ -129,7 +129,7 @@ public sealed class QwenImageEditTests
             MergedWidth = pre.MergedWidth, Patches = windowed, Positions = pre.Positions, EmbeddingIndex = pre.EmbeddingIndex,
             EmbeddingWeight = pre.EmbeddingWeight, WindowSpans = pre.WindowSpans, WindowOrder = pre.WindowOrder,
         };
-        using var compiled = model.CompileComponent(ModelComponentRoles.TextEncoder, WellKnown.VisionEncodeGraph, null);
+        using var compiled = model.CompileComponent(ModelComponentRoles.TextEncoder, WellKnown.VisionEncodeGraph, null, cancellationToken: TestContext.Current.CancellationToken);
         Graph.Value Input(string name) => compiled.Graph.Inputs.Single(i => i.Name == name);
         compiled.SetInput<float>(Input(VisionParameters.PatchesInput), pre.Patches);
         compiled.SetInput<int>(Input(VisionParameters.PositionsInput), pre.Positions);

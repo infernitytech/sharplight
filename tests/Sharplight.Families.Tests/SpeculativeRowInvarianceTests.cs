@@ -44,7 +44,7 @@ public sealed class SpeculativeRowInvarianceTests
             ContextLength = 256,
             MaxBatchTokens = 64,
             DeviceSampling = false,
-        }));
+        }, cancellationToken: TestContext.Current.CancellationToken));
         var decoder = model.CreateBatchDecoder(1, maxLogitsRows: Rows, draftTokens: Rows - 1);
         int[] prompt = [11, 22, 33, 44, 55, 66, 77, 88, 99, 111, 222, 333];
         int[] tokens = [1234, 2345, 3456, 4567];

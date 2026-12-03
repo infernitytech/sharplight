@@ -22,15 +22,15 @@ public class PackageTests
         string path = TempPackage("clap");
         try
         {
-            AudioModels.Services.GetRequiredService<PackageTools>().Convert(AudioModels.Model("clap-htsat-unfused"), path);
+            AudioModels.Services.GetRequiredService<PackageTools>().Convert(AudioModels.Model("clap-htsat-unfused"), path, cancellationToken: TestContext.Current.CancellationToken);
             Assert.Equal(ModelKinds.AudioEmbedding, ModelPackage.Inspect(path).Definition.Description.Kind);
             var audio = new AudioBuffer(AudioModels.Floats("clap_in.f32"), 48000);
             using var original = AudioModels.Load(AudioModels.Open(gpu: false), AudioModels.Model("clap-htsat-unfused"));
             using var packaged = AudioModels.Load(AudioModels.Open(gpu: false), path);
             using var a = AudioModels.Client<IAudioEmbedder>(original);
             using var b = AudioModels.Client<IAudioEmbedder>(packaged);
-            Assert.Equal((await a.EmbedAudioAsync(audio)).Embedding, (await b.EmbedAudioAsync(audio)).Embedding);
-            Assert.Equal((await a.EmbedTextAsync("a dog barking")).Embedding, (await b.EmbedTextAsync("a dog barking")).Embedding);
+            Assert.Equal((await a.EmbedAudioAsync(audio, cancellationToken: TestContext.Current.CancellationToken)).Embedding, (await b.EmbedAudioAsync(audio, cancellationToken: TestContext.Current.CancellationToken)).Embedding);
+            Assert.Equal((await a.EmbedTextAsync("a dog barking", cancellationToken: TestContext.Current.CancellationToken)).Embedding, (await b.EmbedTextAsync("a dog barking", cancellationToken: TestContext.Current.CancellationToken)).Embedding);
         }
         finally
         {
@@ -45,7 +45,7 @@ public class PackageTests
         string path = TempPackage("musicgen");
         try
         {
-            AudioModels.Services.GetRequiredService<PackageTools>().Convert(AudioModels.Model("musicgen-small"), path);
+            AudioModels.Services.GetRequiredService<PackageTools>().Convert(AudioModels.Model("musicgen-small"), path, cancellationToken: TestContext.Current.CancellationToken);
             Assert.Equal(ModelKinds.MusicGeneration, ModelPackage.Inspect(path).Definition.Description.Kind);
             var request = new MusicGenerationRequest { Prompt = "80s pop track with bassy drums and synth", Duration = TimeSpan.FromSeconds(0.5) };
             var options = new MusicGenerationOptions { Greedy = true };
@@ -53,7 +53,7 @@ public class PackageTests
             using var packaged = AudioModels.Load(AudioModels.Open(gpu: false), path);
             using var a = AudioModels.Client<IMusicGenerator>(original);
             using var b = AudioModels.Client<IMusicGenerator>(packaged);
-            Assert.Equal((await a.GenerateCodesAsync(request, options)).Values, (await b.GenerateCodesAsync(request, options)).Values);
+            Assert.Equal((await a.GenerateCodesAsync(request, options, TestContext.Current.CancellationToken)).Values, (await b.GenerateCodesAsync(request, options, TestContext.Current.CancellationToken)).Values);
         }
         finally
         {
@@ -68,7 +68,7 @@ public class PackageTests
         string path = TempPackage("htdemucs");
         try
         {
-            AudioModels.Services.GetRequiredService<PackageTools>().Convert(AudioModels.Model("htdemucs"), path);
+            AudioModels.Services.GetRequiredService<PackageTools>().Convert(AudioModels.Model("htdemucs"), path, cancellationToken: TestContext.Current.CancellationToken);
             Assert.Equal(ModelKinds.AudioSeparation, ModelPackage.Inspect(path).Definition.Description.Kind);
             var planar = AudioModels.Floats("demucs_in.f32");
             int length = 44100 * 2;
@@ -84,8 +84,8 @@ public class PackageTests
             using var packaged = AudioModels.Load(AudioModels.Open(gpu: false), path);
             using var a = AudioModels.Client<IAudioSeparator>(original);
             using var b = AudioModels.Client<IAudioSeparator>(packaged);
-            var first = await a.SeparateAsync(mix);
-            var second = await b.SeparateAsync(mix);
+            var first = await a.SeparateAsync(mix, cancellationToken: TestContext.Current.CancellationToken);
+            var second = await b.SeparateAsync(mix, cancellationToken: TestContext.Current.CancellationToken);
             for (int s = 0; s < first.Count; s++)
             {
                 Assert.Equal(first[s].Audio.Samples, second[s].Audio.Samples);

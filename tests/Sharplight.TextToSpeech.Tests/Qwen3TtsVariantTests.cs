@@ -167,9 +167,9 @@ public class Qwen3TtsVariantTests
             Assert.True(melError < 1e-3, $"log-mel worst error {melError:E2}");
         }
 
-        var speaker = synthesizer.SpeakerEmbedding(samples);
+        var speaker = synthesizer.SpeakerEmbedding(samples, TestContext.Current.CancellationToken);
         double error = RelativeRms(speaker, Floats(name, "speaker"));
-        var frames = synthesizer.ReferenceFrames(samples);
+        var frames = synthesizer.ReferenceFrames(samples, TestContext.Current.CancellationToken);
         var expectedFrames = Frames(Ints(name, "ref_codes"));
         Assert.Equal(expectedFrames.Count, frames.Count);
         int same = frames.Zip(expectedFrames).Sum(p => p.First.Zip(p.Second).Count(c => c.First == c.Second));
@@ -267,7 +267,7 @@ public class Qwen3TtsVariantTests
         var referenceFrames = reference?.Frames ?? [];
         var frames = new List<int[]>(referenceFrames);
         frames.AddRange(Frames(Ints(name, "codes")));
-        var audio = synthesizer.DecodeAfter(frames, referenceFrames.Count);
+        var audio = synthesizer.DecodeAfter(frames, referenceFrames.Count, TestContext.Current.CancellationToken);
         var expected = Floats(name, "audio");
         Assert.Equal(expected.Length, audio.Samples.Length);
         double error = RelativeRms(audio.Samples.Span, expected);
@@ -385,7 +385,7 @@ public class Qwen3TtsVariantTests
         string path = Path.Combine(folder, $"qwen3-tts-base-{Guid.NewGuid():N}.slm");
         try
         {
-            TtsModels.Services.GetRequiredService<PackageTools>().Convert(TtsModels.Qwen3TtsBase, path);
+            TtsModels.Services.GetRequiredService<PackageTools>().Convert(TtsModels.Qwen3TtsBase, path, cancellationToken: TestContext.Current.CancellationToken);
             Assert.Equal(ModelKinds.SpeechSynthesis, ModelPackage.Inspect(path).Definition.Description.Kind);
             using var original = TtsModels.Load(TtsModels.Open(false), TtsModels.Qwen3TtsBase);
             using var packaged = TtsModels.Load(TtsModels.Open(false), path);

@@ -89,7 +89,7 @@ public sealed class MultimodalEngineTests
         var d = Decoder(batch: 16);
         using var e = new InferenceEngine(d, new FakeTokenizer());
         var request = Image(encoder, "look: ", 100, 20, "what?");
-        var result = await e.Submit(request).CompleteAsync();
+        var result = await e.Submit(request, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Null(result.Failure);
         Assert.Equal("0123", result.Text);
         var media = request.PromptMedia[0];
@@ -117,9 +117,9 @@ public sealed class MultimodalEngineTests
         using var e = new InferenceEngine(d, new FakeTokenizer());
         // Same image, different text before it (no shared blocks): encoded once in one stage, then served from the encoder-output cache.
         var together = await Task.WhenAll(
-            e.Submit(Image(encoder, "aaaa ", 7, 8, "x")).CompleteAsync(),
-            e.Submit(Image(encoder, "bbbb ", 7, 8, "y")).CompleteAsync(),
-            e.Submit(Image(encoder, "cccc ", 9, 8, "z")).CompleteAsync());
+            e.Submit(Image(encoder, "aaaa ", 7, 8, "x"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken),
+            e.Submit(Image(encoder, "bbbb ", 7, 8, "y"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken),
+            e.Submit(Image(encoder, "cccc ", 9, 8, "z"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken));
         Assert.All(together, r => Assert.Null(r.Failure));
         // Each distinct content is encoded exactly once. Whether both land in one encoder call depends on whether the engine loop
         // admitted the first prompt before the others were submitted, so the number of calls is not asserted.
@@ -128,7 +128,7 @@ public sealed class MultimodalEngineTests
         // otherwise, so the hits of the first three prompts are 0 or 1 and only the later prompt's hit is asserted exactly.
         long hitsBefore = e.GetMetrics().MediaCacheHits;
         Assert.InRange(hitsBefore, 0, 1);
-        var later = await e.Submit(Image(encoder, "dddd ", 7, 8, "w")).CompleteAsync();
+        var later = await e.Submit(Image(encoder, "dddd ", 7, 8, "w"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Null(later.Failure);
         Assert.Equal(2, encoder.Calls.Sum());
         var m = e.GetMetrics();
@@ -143,16 +143,16 @@ public sealed class MultimodalEngineTests
         var d = Decoder();
         using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { MediaCacheBytes = 0 });
         var request = Image(encoder, "describe ", 5, 24, "please");
-        await e.Submit(request).CompleteAsync();
+        await e.Submit(request, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         int fed = d.Rows.Count;
-        var again = await e.Submit(request).CompleteAsync();
+        var again = await e.Submit(request, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal("0123", again.Text);
         Assert.Equal([1], encoder.Calls);
         Assert.True(again.Usage.CachedTokens >= request.PromptMedia[0].End);
         Assert.DoesNotContain(d.Rows.Skip(fed), r => !float.IsNaN(r.Embedding));
 
         // Another image at the same place shares only the blocks before it.
-        var other = await e.Submit(Image(encoder, "describe ", 6, 24, "please")).CompleteAsync();
+        var other = await e.Submit(Image(encoder, "describe ", 6, 24, "please"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal([1, 1], encoder.Calls);
         Assert.True(other.Usage.CachedTokens <= request.PromptMedia[0].Start);
     }
@@ -167,7 +167,7 @@ public sealed class MultimodalEngineTests
         using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { PrefixCache = false });
         var first = Image(encoder, "one ", 100, 16, "a", max: 40);
         var second = Image(encoder, "two ", 200, 16, "b", max: 40);
-        var results = await Task.WhenAll(e.Submit(first).CompleteAsync(), e.Submit(second).CompleteAsync());
+        var results = await Task.WhenAll(e.Submit(first, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken), e.Submit(second, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken));
         Assert.All(results, r => Assert.Null(r.Failure));
         Assert.True(e.GetMetrics().Preemptions > 0);
         // Every fed image row carries its own embedding, also when it was fed again, at its place and with the prompt's position.
@@ -189,12 +189,12 @@ public sealed class MultimodalEngineTests
         using var e = new InferenceEngine(Decoder(), new FakeTokenizer());
         var ok = Image(encoder, "x ", 1, 8, "y");
         var outside = ok with { PromptMedia = [new PromptMedia(ok.PromptTokens.Length - 2, new FakeContent(encoder, 1, 8))] };
-        Assert.Equal("invalid_request", Assert.Throws<EngineException>(() => e.Submit(outside)).Code);
+        Assert.Equal("invalid_request", Assert.Throws<EngineException>(() => e.Submit(outside, TestContext.Current.CancellationToken)).Code);
         var positions = ok with { PromptPositions = new int[] { 1, 2, 3 } };
-        Assert.Equal("invalid_request", Assert.Throws<EngineException>(() => e.Submit(positions)).Code);
+        Assert.Equal("invalid_request", Assert.Throws<EngineException>(() => e.Submit(positions, TestContext.Current.CancellationToken)).Code);
 
         using var text = new InferenceEngine(new FakeBatchDecoder(1), new FakeTokenizer());
-        Assert.Contains("without image or audio input", Assert.Throws<EngineException>(() => text.Submit(ok)).Message);
+        Assert.Contains("without image or audio input", Assert.Throws<EngineException>(() => text.Submit(ok, TestContext.Current.CancellationToken)).Message);
     }
 
     [Fact]
@@ -202,10 +202,10 @@ public sealed class MultimodalEngineTests
     {
         var encoder = new FakeEncoder { Fail = true };
         using var e = new InferenceEngine(Decoder(), new FakeTokenizer());
-        var failed = await e.Submit(Image(encoder, "x ", 1, 8, "y")).CompleteAsync();
+        var failed = await e.Submit(Image(encoder, "x ", 1, 8, "y"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(FinishReason.Error, failed.Finish);
         Assert.Contains("broken encoder", failed.Failure?.Message);
-        var text = await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("plain"), MaxTokens = 4, Sampling = SamplingOptions.Greedy }).CompleteAsync();
+        var text = await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("plain"), MaxTokens = 4, Sampling = SamplingOptions.Greedy }, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal("0123", text.Text);
     }
 }
