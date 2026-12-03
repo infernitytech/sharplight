@@ -59,7 +59,13 @@ internal static class TestGpu
 
             try
             {
-                return (provider.OpenDevice(device), "");
+                var opened = provider.OpenDevice(device);
+                lock (s_opened)
+                {
+                    s_opened.Add(opened);
+                }
+
+                return (opened, "");
             }
             catch (Exception error)
             {
@@ -71,6 +77,20 @@ internal static class TestGpu
         catch (Exception error)
         {
             return (null, $"{ProviderName}: {error.Message}");
+        }
+    }
+
+    private static readonly List<IComputeDevice> s_opened = [];
+
+    /// <summary>The devices <see cref="Open"/> opened in this process (the memory trace reads them, <see cref="DeviceMemoryTraceAttribute"/>).</summary>
+    public static IReadOnlyList<IComputeDevice> Opened
+    {
+        get
+        {
+            lock (s_opened)
+            {
+                return [.. s_opened];
+            }
         }
     }
 

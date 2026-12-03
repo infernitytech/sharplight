@@ -10,6 +10,16 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Gated DeltaNet layers at prefill sizes (#1229, benchmarks §367): where only the gated output norm reads the delta rule's output and the norm writes an
+  fp8 output projection's E4M3 rows, the rule stores that output as bf16 from 17-row steps on. At Qwen3.8-27B's shape the norm takes 142 → 104 µs per
+  2,048-row step. `SHARPLIGHT_DELTA_OUT_BF16=0` turns it off.
+
+CUDA NVFP4 fused quantization, round 2 (#1209, docs/benchmarks.md section 366): the dual gate / up FP4 GEMM's FP4 store epilogue
+  runs in phases over all of a lane's rows and picks the scale candidate with two quad shuffles instead of four, with per-lane 2-byte code
+  stores and hardware E2M1 decoding: 591-597 → 570-575 µs per layer at 2,048 rows (Qwen3-8B-FP4, RTX PRO 6000; the f32 store ~560),
+  2,048-row prompt step −0.2 to −0.8 ms. The 1024-thread decode norms can code their FP4 rows on all threads (four per group), opt-in with
+  `SHARPLIGHT_NORM_FP4_WIDE_MIN_ROWS` (no measurable decode gain on the RTX PRO 6000, so the default stays as in #1126).
+
 Automatic rows per pass by measured benefit (#1262, docs/benchmarks.md section 365): devices report the rows where prompt passes stop
   paying (`DeviceInfo.PreferredPrefillRows`), and the automatic choice (`MaxBatchTokens` 0) stays at or below it instead of taking the
   largest that fits. Metal on unified memory reports 512: from 3B up, 2048-row passes prefill 5-18 % slower per token on the M6. Gemma 4 12B
@@ -26,6 +36,11 @@ DiNAT / NAT neighborhood attention as one op (#1280, docs/benchmarks.md section 
   generated kernel for Metal, Vulkan and CUDA, stored in `.slm` like every op) reads each query's kernel² window straight from k and v. DiNAT
   no longer gathers 121 keys and values per query in 128 MiB chunks: OneFormer DiNAT-L's semantic graph went from 6,673 to 1,923 nodes, and
   6.4 → 3.2 s per run on the CPU (Apple M6), with the same outputs.
+
+IQ4_XS / IQ4_NL GGUF weights on the GPU (#1277, docs/benchmarks.md section 368): the IQ4 codebook is no longer looked up through a local
+  array (CUDA byte permutes, selects on Vulkan / Metal), and IQ4_XS decode products run on the integer-dot matvec. unsloth's
+  Qwen3.8-27B-UD-Q4_K_M on the RTX 4090 (CUDA): decode 3.2 → 53.4 tok/s, prefill +13 % at 512 tokens. IQ4_NL decode matvecs ~15x faster,
+  IQ4 prompt GEMMs 26-29 % faster; on Vulkan the same model decodes at 49.7 instead of 24.2 tok/s.
 
 CUDA NVFP4 weights in a planar layout (#1188, docs/benchmarks.md section 361): on Blackwell (`block_scaled_fp4`), dense NVFP4 / NVFP4_GS
   matrices are repacked at upload into 128-row groups of K-contiguous codes and a scale plane, the layout of the FP4 activations. Weight

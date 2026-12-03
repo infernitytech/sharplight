@@ -43,3 +43,11 @@ every model on a GPU then holds all of them (device buffers plus host copies) un
 2 models per device that disposes the evicted client and model and deletes the `.slm` package it converted. It relies on the
 suite running one test at a time (CollectionPerAssembly). `tools/xunit-run.py` reports the RSS of the whole process tree
 (the test host under `dotnet run` / a scope), not the wrapper's.
+
+## Where a suite's device memory goes (#1289)
+
+`SHARPLIGHT_TEST_MEMORY_TRACE=1` (stderr) or `=<file>` (appended) makes every test project that links `tests/Shared/TestGpu.cs` print,
+after each test, the minutes since start, how many tests were running, the device memory the process holds (`UsedByUs`, the provider's own
+allocation figure) and the device-wide usage of each device `TestGpu.Open` opened (`tests/Shared/DeviceMemoryTraceAttribute.cs`). Memory
+that falls back to ~0 when few tests run is concurrency (several GPU tests at once on one device, as in Speech / Vision, #1286); memory
+that climbs while one test runs at a time and never falls is a leak or a cache (Embeddings before #1285).

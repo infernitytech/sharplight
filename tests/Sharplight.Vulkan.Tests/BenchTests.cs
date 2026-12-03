@@ -94,6 +94,8 @@ public sealed class BenchTests
     [InlineData("q5_k")]
     [InlineData("q6_k")]
     [InlineData("iq4_xs")]
+    [InlineData("iq4_nl")]
+    [InlineData("q4_0")]
     [InlineData("f8e4m3_b128")]
     [InlineData("f8e4m3_b32")]
     [InlineData("f8e4m3")]
@@ -781,6 +783,52 @@ public sealed class BenchTests
             var (data, report) = ProfileRuns(m.Segments[0], () => m.Run(p), 20);
             string Us(string kernel) => string.Join(" / ", data.Where(e => e.Key.Contains(kernel, StringComparison.Ordinal)).Select(e => $"{e.Value.MinMs * 1e3:F1}"));
             Console.WriteLine($"BENCH gated_norm {TestSwitches.Provider} T={rows}: norm {Us("RmsNorm")} us\n{report}");
+        }
+    }
+
+    /// <summary>
+    /// The gated delta rule feeding the per-head gated RmsNorm and the fp8 output projection at Qwen3.8-27B's shapes (16 key / 48 value heads
+    /// of 128, out projection 6144 → 5120 E4M3; #1229): per-launch minima of the rule's state pass and the norm at T = 512 / 2048. From the
+    /// prefill copy rows on the rule stores its output as bf16 and the norm loads it so; <c>SHARPLIGHT_DELTA_OUT_BF16=0</c> for "before".
+    /// </summary>
+    [Fact]
+    public void DeltaRuleIntoGatedNorm()
+    {
+        RequireBenchVulkanOrCuda();
+        Assert.SkipUnless(Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.MatrixFp8), "The device has no fp8 matrices.");
+        const int hk = 16;
+        const int hv = 48;
+        const int d = 128;
+        const int n = 5120;
+        const int maxRows = 2048;
+        var tg = new TG();
+        var b = tg.B;
+        var q = tg.InF("q", TG.T, hk, d);
+        var k = tg.InF("k", TG.T, hk, d);
+        var v = tg.InF("v", TG.T, hv, d);
+        var g = tg.InF("g", TG.T, hv);
+        var beta = tg.InF("beta", TG.T, hv);
+        var z = tg.InF("z", TG.T, hv * d);
+        var st = tg.State("ssm", DataType.F32, StateKind.Recurrent, hv, d, d);
+        var o = b.Emit("GatedDeltaRule", [b.L2Norm(q, 1e-6f), b.L2Norm(k, 1e-6f), v, g, beta, st], Attributes.From(("scale", 1f / MathF.Sqrt(d))), writes: [st])[0];
+        var gated = b.Mul(b.RmsNorm(o, tg.RandW("nw", DataType.F32, 1f, d), 1e-6f), b.Silu(b.Reshape(z, 0, hv, d)));
+        var w = tg.W("wo", DataType.F8E4M3_B128, new Shape(n, hv * d), Rnd.WeightBytes(DataType.F8E4M3_B128, (long)n * hv * d, 61, 0.05f));
+        b.Output("y", b.MatMul(b.Reshape(gated, 0, (long)hv * d), w));
+        using var m = Compile(b.Build(), maxRows);
+        Feed(m, q, (long)maxRows * hk * d);
+        Feed(m, k, (long)maxRows * hk * d);
+        Feed(m, v, (long)maxRows * hv * d);
+        Feed(m, g, (long)maxRows * hv);
+        Feed(m, beta, (long)maxRows * hv);
+        Feed(m, z, (long)maxRows * hv * d);
+        foreach (int rows in new[] { 512, 2048 })
+        {
+            var p = new RunParameters();
+            p.Symbols["T"] = rows;
+            m.Run(p);
+            var (data, report) = ProfileRuns(m.Segments[0], () => m.Run(p), 20);
+            string Us(string kernel) => string.Join(" / ", data.Where(e => e.Key.Contains(kernel, StringComparison.Ordinal)).Select(e => $"{e.Value.MinMs * 1e3:F1}"));
+            Console.WriteLine($"BENCH delta_gated_norm {TestSwitches.Provider} T={rows}: state {Us("delta_chunk_state")}{Us("delta_chunk_rows")} us, norm {Us("RmsNorm")} us\n{report}");
         }
     }
 

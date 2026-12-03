@@ -107,3 +107,34 @@ void fp4_group(float v[16], float amax, float toScale, float gx, out uint lo, ou
         }
     }
 }
+
+// A 16-value group as quantize_fp4 codes it for a row of global scale gx (toScale = 448 / row maximum), on the four lanes of a quad
+// (lanes 4a .. 4a + 3 of a subgroup; #1209): lane j holds values 2j, 2j + 1, 2j + 8, 2j + 9 of the group (v[0..3]). Of the two E4M3
+// scales putting the group's maximum at 6 and at 4, the one with the smaller squared error (ties: at 6); bits the lane's code bytes 2j
+// (low byte: value 2j in its low nibble, 2j + 8 in its high one) and 2j + 1, code the scale's E4M3 code (the same on the quad's lanes).
+void fp4_quad(float v[4], float toScale, float gx, uint lane, out uint bits, out uint code)
+{
+    float amax = max(max(abs(v[0]), abs(v[1])), max(abs(v[2]), abs(v[3])));
+    amax = max(amax, WaveReadLaneAt(amax, lane ^ 1u));
+    amax = max(amax, WaveReadLaneAt(amax, lane ^ 2u));
+    uint c6 = e4m3_code(amax * toScale), c4 = e4m3_code(amax * toScale * 1.5);
+    float s6 = fp4_e4m3_value(c6) * gx, s4 = fp4_e4m3_value(c4) * gx;
+    float i6 = s6 > 0 ? 1.0 / s6 : 0.0, i4 = s4 > 0 ? 1.0 / s4 : 0.0;
+    uint b6 = 0, b4 = 0;
+    float diff = 0;
+    [ForceUnroll] for (int e = 0; e < 4; e++)
+    {
+        // Value e's nibble: 0 (byte 0 low), 8 (byte 1 low), 4 (byte 0 high), 12 (byte 1 high).
+        uint shift = (e & 1) * 8 + (e >> 1) * 4;
+        uint q6 = fp4_e2m1(v[e] * i6), q4 = fp4_e2m1(v[e] * i4);
+        b6 |= q6 << shift;
+        b4 |= q4 << shift;
+        float d6 = v[e] - fp4_e2m1_value(q6) * s6, d4 = v[e] - fp4_e2m1_value(q4) * s4;
+        diff += d6 * d6 - d4 * d4;
+    }
+    diff += WaveReadLaneAt(diff, lane ^ 1u);
+    diff += WaveReadLaneAt(diff, lane ^ 2u);
+    bool four = diff > 0;
+    bits = four ? b4 : b6;
+    code = four ? c4 : c6;
+}

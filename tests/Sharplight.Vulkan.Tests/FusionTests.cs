@@ -115,6 +115,8 @@ public sealed class FusionTests
     [InlineData("q4_k", 8)]
     [InlineData("q4_k", 9)]
     [InlineData("q6_k", 2)]
+    [InlineData("iq4_xs", 1)]
+    [InlineData("iq4_xs", 4)]
     [InlineData("q8_0", 12)]
     [InlineData("q8_0", 40)]
     public void IntDotMatvecEpilogue(string fmt, int t)
