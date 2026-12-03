@@ -1,6 +1,6 @@
 namespace Sharplight.Vision;
 
-/// <summary>Per-request settings of <see cref="IImageSegmenter"/>.</summary>
+/// <summary>Per-request settings of <see cref="IPromptableSegmenter"/>.</summary>
 public sealed record ImageSegmentationOptions
 {
     /// <summary>

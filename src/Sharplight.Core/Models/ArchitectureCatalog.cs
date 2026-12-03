@@ -20,11 +20,21 @@ public sealed class ArchitectureCatalog
 
     /// <summary>Creates the catalog.</summary>
     /// <param name="adapters">The adapters in registration order; for an architecture claimed by several, the last one wins.</param>
+    /// <param name="auxiliaryOnly">Architectures that are only loaded as auxiliary sources.</param>
+    /// <param name="composites">Adapters that build one model from several sources, consulted in registration order.</param>
+    public ArchitectureCatalog(IEnumerable<IModelAdapter> adapters, IEnumerable<AuxiliaryArchitecture>? auxiliaryOnly = null,
+        IEnumerable<ICompositeModelAdapter>? composites = null)
+        : this(adapters, null, auxiliaryOnly, composites)
+    {
+    }
+
+    /// <summary>Creates the catalog with the prompt assembly of image-capable architectures.</summary>
+    /// <param name="adapters">The adapters in registration order; for an architecture claimed by several, the last one wins.</param>
     /// <param name="multimodal">Prompt assembly for image-capable architectures; for an architecture claimed by several, the last one wins.</param>
     /// <param name="auxiliaryOnly">Architectures that are only loaded as auxiliary sources.</param>
     /// <param name="composites">Adapters that build one model from several sources, consulted in registration order.</param>
-    public ArchitectureCatalog(IEnumerable<IModelAdapter> adapters, IEnumerable<IMultimodalArchitecture>? multimodal = null,
-        IEnumerable<AuxiliaryArchitecture>? auxiliaryOnly = null, IEnumerable<ICompositeModelAdapter>? composites = null)
+    internal ArchitectureCatalog(IEnumerable<IModelAdapter> adapters, IEnumerable<IMultimodalArchitecture>? multimodal,
+        IEnumerable<AuxiliaryArchitecture>? auxiliaryOnly, IEnumerable<ICompositeModelAdapter>? composites)
     {
         ArgumentNullException.ThrowIfNull(adapters);
         _adapters = [.. adapters.Distinct()];
@@ -77,7 +87,7 @@ public sealed class ArchitectureCatalog
     /// <param name="architecture">The canonical architecture id.</param>
     /// <param name="multimodal">The handler, or <see langword="null"/> when the architecture has no media support.</param>
     /// <returns><see langword="true"/> when a handler was found.</returns>
-    public bool TryFindMultimodal(string architecture, [NotNullWhen(true)] out IMultimodalArchitecture? multimodal)
+    internal bool TryFindMultimodal(string architecture, [NotNullWhen(true)] out IMultimodalArchitecture? multimodal)
     {
         ArgumentNullException.ThrowIfNull(architecture);
         return _multimodal.TryGetValue(architecture, out multimodal);

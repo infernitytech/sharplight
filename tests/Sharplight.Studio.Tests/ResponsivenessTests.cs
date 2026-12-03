@@ -185,7 +185,7 @@ public sealed class ResponsivenessTests
     {
         using var services = new TestServices(dispatcher: new CountingDispatcher());
         var vision = new FakeVision { StepWork = StepWork * 2 };
-        var page = await VisionPageAsync(services, vision, ModelKinds.ImageSegmentation, typeof(IImageSegmenter));
+        var page = await VisionPageAsync(services, vision, ModelKinds.ImageSegmentation, typeof(IPromptableSegmenter));
 
         await RunResponsiveAsync(page, page.RunCommand, "segmentation");
         page.PlacePoint(0.25, 0.5, negative: false);

@@ -1,6 +1,6 @@
 using System.Text;
+using Sharplight.ImageCodecs;
 using Sharplight.ImageGeneration;
-using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Gallery;
@@ -220,7 +220,7 @@ public sealed class ControlNetTests
         Assert.Equal("canny", stored.ControlNetName);
         Assert.Equal("edges.png", stored.ControlImageName);
         Assert.Equal(stored.Id + ".control.png", stored.ControlImage);
-        Assert.Equal(control.Rgb.ToArray(), PngCodec.Decode(File.ReadAllBytes(store.PathOfControlImage(stored))).Rgb.ToArray());
+        Assert.Equal(control.Rgb.ToArray(), ImageCodec.Decode(File.ReadAllBytes(store.PathOfControlImage(stored))).Rgb.ToArray());
         Assert.Contains("ControlNet 0: \"Model: canny, Weight: 0.7, Guidance Start: 0, Guidance End: 0.5\"",
             PngMetadata.Read(store.ReadPng(stored))["parameters"], StringComparison.Ordinal);
 
@@ -266,8 +266,8 @@ public sealed class ControlNetTests
     {
         // Fixtures/make_canny_reference.py: cv2.Canny(rgb, 100, 200) on an RGB image with shapes, gradients and noise.
         string folder = Path.Combine(AppContext.BaseDirectory, "Fixtures");
-        var input = PngCodec.Read(Path.Combine(folder, "canny-input.png"));
-        var expected = PngCodec.Read(Path.Combine(folder, "canny-opencv.png"));
+        var input = ImageCodec.Read(Path.Combine(folder, "canny-input.png"));
+        var expected = ImageCodec.Read(Path.Combine(folder, "canny-opencv.png"));
         var edges = CannyEdges.Detect(input);
         Assert.Equal((expected.Width, expected.Height), (edges.Width, edges.Height));
         var want = expected.Rgb.Span;
@@ -331,10 +331,10 @@ public sealed class ControlNetTests
         byte[] plain = await RunAsync(page, ct);
 
         string control = Path.Combine(s_tinyFluxControlNet, "reference", "control.png");
-        var image = File.Exists(control) ? PngCodec.Read(control) : FakeImageGenerator.Gradient(64, 64, 3);
+        var image = File.Exists(control) ? ImageCodec.Read(control) : FakeImageGenerator.Gradient(64, 64, 3);
         page.ControlImage.Set(image, "control.png");
         byte[] controlled = await RunAsync(page, ct);
-        Assert.NotEqual(PngCodec.Decode(plain).Rgb.ToArray(), PngCodec.Decode(controlled).Rgb.ToArray());
+        Assert.NotEqual(ImageCodec.Decode(plain).Rgb.ToArray(), ImageCodec.Decode(controlled).Rgb.ToArray());
         Assert.Contains("controlnet: controlnet @ 1", page.ResultSummary, StringComparison.Ordinal);
         await runtime.UnloadAsync("flux-tiny");
     }

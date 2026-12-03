@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Sharplight.Audio;
-using Sharplight.Imaging;
+using Sharplight.ImageCodecs;
 using Sharplight.Models;
 using Sharplight.Studio.ViewModels.Audio;
 using Sharplight.Studio.ViewModels.Vision;
@@ -93,8 +93,8 @@ public sealed partial class StudioVisionAudioRealTests
             Assert.True(centers[0] < 320 && centers[1] > 320, $"one cat left and one right: {string.Join(", ", centers)}");
 
             // The overlay is the picture with the boxes painted over it.
-            var original = PngCodec.Decode(await File.ReadAllBytesAsync(sample, TestContext.Current.CancellationToken));
-            var annotated = PngCodec.Decode(page.MainPng!);
+            var original = ImageCodec.Decode(await File.ReadAllBytesAsync(sample, TestContext.Current.CancellationToken));
+            var annotated = ImageCodec.Decode(page.MainPng!);
             Assert.Equal((original.Width, original.Height), (annotated.Width, annotated.Height));
             Assert.NotEqual(original.Rgb, annotated.Rgb);
 
@@ -113,7 +113,7 @@ public sealed partial class StudioVisionAudioRealTests
         {
             await RunAsync(page);
             Assert.NotNull(page.DepthPng);
-            var depth = PngCodec.Decode(page.DepthPng!);
+            var depth = ImageCodec.Decode(page.DepthPng!);
             Assert.Equal((640, 480), (depth.Width, depth.Height));
             byte[] pixels = depth.Rgb.ToArray();
             Assert.True(pixels.Max() - pixels.Min() > 100, "the depth map uses a wide range of values");
@@ -138,8 +138,8 @@ public sealed partial class StudioVisionAudioRealTests
             Assert.True(best.Score > 0.3);
             long area = long.Parse(best.Detail.Split(' ')[0], CultureInfo.InvariantCulture);
             Assert.InRange(area, 640 * 480 / 100, 640 * 480 * 95 / 100);
-            var original = PngCodec.Decode(await File.ReadAllBytesAsync(sample, TestContext.Current.CancellationToken));
-            Assert.NotEqual(original.Rgb, PngCodec.Decode(page.MainPng!).Rgb);
+            var original = ImageCodec.Decode(await File.ReadAllBytesAsync(sample, TestContext.Current.CancellationToken));
+            Assert.NotEqual(original.Rgb, ImageCodec.Decode(page.MainPng!).Rgb);
         }
     }
 

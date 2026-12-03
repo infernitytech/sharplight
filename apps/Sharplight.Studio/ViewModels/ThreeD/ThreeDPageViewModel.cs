@@ -681,7 +681,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
     private async Task<(MeshGenerationRequest Request, byte[]? Cutout, string Note)> RemoveBackgroundAsync(ILoadedModel remover, MeshGenerationRequest request,
         ImageInput image, CancellationToken cancellationToken)
     {
-        SemanticSegmentation result;
+        SemanticSegmentationResult result;
         try
         {
             using var lease = await remover.AcquireClientAsync<ISemanticSegmenter>(cancellationToken).ConfigureAwait(false);

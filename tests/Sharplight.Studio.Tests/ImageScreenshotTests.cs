@@ -45,7 +45,7 @@ public sealed class ImageScreenshotTests
         var clip = new FakeModel("clip-vit-base-patch32") { Kind = ModelKinds.ImageEmbedding };
         clip.Clients[typeof(IImageEmbedder)] = vision;
         var sam = new FakeModel("sam2.1-hiera-tiny") { Kind = ModelKinds.ImageSegmentation };
-        sam.Clients[typeof(IImageSegmenter)] = vision;
+        sam.Clients[typeof(IPromptableSegmenter)] = vision;
         var trocr = new FakeModel("trocr-base-printed") { Kind = ModelKinds.Ocr };
         trocr.Clients[typeof(ITextRecognizer)] = vision;
         var esrgan = new FakeModel("realesrgan-x4plus") { Kind = ModelKinds.ImageUpscaling };

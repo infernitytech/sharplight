@@ -52,7 +52,7 @@ internal sealed class UniversalSegmenterClient : IUniversalSegmenter
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public Task<SemanticSegmentation> SegmentAsync(ImageInput image, SemanticSegmentationOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<SemanticSegmentationResult> SegmentAsync(ImageInput image, SemanticSegmentationOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         cancellationToken.ThrowIfCancellationRequested();
@@ -66,10 +66,7 @@ internal sealed class UniversalSegmenterClient : IUniversalSegmenter
         return semantic.SegmentAsync(image, options, cancellationToken);
     }
 
-    public Task<ObjectDetection> DetectAsync(ImageInput image, ObjectDetectionOptions? options = null, CancellationToken cancellationToken = default)
-        => SegmentInstancesAsync(image, options, cancellationToken);
-
-    public Task<ObjectDetection> SegmentInstancesAsync(ImageInput image, ObjectDetectionOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<ObjectDetectionResult> DetectAsync(ImageInput image, ObjectDetectionOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         cancellationToken.ThrowIfCancellationRequested();
@@ -83,7 +80,7 @@ internal sealed class UniversalSegmenterClient : IUniversalSegmenter
         }, cancellationToken);
     }
 
-    public Task<PanopticSegmentation> SegmentPanopticAsync(ImageInput image, PanopticSegmentationOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<PanopticSegmentationResult> SegmentPanopticAsync(ImageInput image, PanopticSegmentationOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         cancellationToken.ThrowIfCancellationRequested();

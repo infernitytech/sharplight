@@ -107,12 +107,12 @@ internal sealed class TextRecognizerClient : ITextRecognizer
 
     public TaskClientMetadata Metadata { get; }
 
-    public IReadOnlyList<string> Tasks => [.. _tasks.Keys];
+    public IReadOnlyList<string> Modes => [.. _tasks.Keys];
 
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public Task<TextRecognition> RecognizeAsync(ImageInput image, TextRecognitionOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<TextRecognitionResult> RecognizeAsync(ImageInput image, TextRecognitionOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         image.Validate();
@@ -133,7 +133,7 @@ internal sealed class TextRecognizerClient : ITextRecognizer
         _decoder.Dispose();
     }
 
-    private TextRecognition Recognize(ImageInput image, TextRecognitionOptions options, CancellationToken cancellationToken)
+    private TextRecognitionResult Recognize(ImageInput image, TextRecognitionOptions options, CancellationToken cancellationToken)
     {
         var processed = _processor.Process(image);
         if (_promptTokens is null)
@@ -152,7 +152,7 @@ internal sealed class TextRecognizerClient : ITextRecognizer
         var sequence = new List<int> { _startToken };
         int position = 0;
         int token = _startToken;
-        int limit = Math.Min(options.MaxTokens, _contextLength - 1);
+        int limit = Math.Min(options.MaxTokens ?? TextRecognitionOptions.DefaultMaxTokens, _contextLength - 1);
         while (generated.Count < limit)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -172,19 +172,19 @@ internal sealed class TextRecognizerClient : ITextRecognizer
         string raw = _promptTokens is null ? "" : _tokenizer.Decode(generated.ToArray(), skipSpecial: false);
         if (LocationTextParser.HasLocations(raw))
         {
-            var regions = LocationTextParser.Parse(raw, _locationBins, image.Width, image.Height, options.Task is { } task && _quadTasks.Contains(task));
+            var regions = LocationTextParser.Parse(raw, _locationBins, image.Width, image.Height, options.Mode is { } task && _quadTasks.Contains(task));
             string cleaned = LocationTextParser.Clean(raw);
-            return new TextRecognition(string.Join('\n', regions.Select(r => r.Text)), regions.Count > 0 ? regions : [new TextRegion(cleaned, null)]);
+            return new TextRecognitionResult(string.Join('\n', regions.Select(r => r.Text)), regions.Count > 0 ? regions : [new TextRegion(cleaned, null)]);
         }
 
         string text = _tokenizer.Decode(generated.ToArray(), skipSpecial: true).Trim();
-        return new TextRecognition(text, [new TextRegion(text, null)]);
+        return new TextRecognitionResult(text, [new TextRegion(text, null)]);
     }
 
     // The encoder over the image and the task's prompt: [bos] prompt [eos] tokens after the image rows.
     private void EncodePrompted(ProcessedImage processed, TextRecognitionOptions options)
     {
-        string task = options.Task ?? _tasks.Keys.First();
+        string task = options.Mode ?? _tasks.Keys.First();
         if (!_tasks.TryGetValue(task, out var template))
         {
             throw new ArgumentException($"Unknown task '{task}'; the model's tasks are {string.Join(", ", _tasks.Keys)}.", nameof(options));

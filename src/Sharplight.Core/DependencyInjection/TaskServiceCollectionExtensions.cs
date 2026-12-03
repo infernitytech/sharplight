@@ -342,22 +342,22 @@ public static class TaskServiceCollectionExtensions
         public IServiceCollection AddDepthEstimator(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
             => services.AddTaskClient<IDepthEstimator>(configure, serviceKey);
 
-        /// <summary>Adds an <see cref="IImageSegmenter"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
+        /// <summary>Adds an <see cref="IPromptableSegmenter"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddImageSegmenter(Action<TaskLoadOptions> configure, object? serviceKey = null)
-            => services.AddTaskClient<IImageSegmenter>(configure, serviceKey);
+        public IServiceCollection AddPromptableSegmenter(Action<TaskLoadOptions> configure, object? serviceKey = null)
+            => services.AddTaskClient<IPromptableSegmenter>(configure, serviceKey);
 
         /// <summary>
-        /// Adds an <see cref="IImageSegmenter"/> for one model, configured with access to the container (see
+        /// Adds an <see cref="IPromptableSegmenter"/> for one model, configured with access to the container (see
         /// <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
         /// </summary>
         /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddImageSegmenter(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
-            => services.AddTaskClient<IImageSegmenter>(configure, serviceKey);
+        public IServiceCollection AddPromptableSegmenter(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+            => services.AddTaskClient<IPromptableSegmenter>(configure, serviceKey);
 
         /// <summary>Adds an <see cref="ITextRecognizer"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>

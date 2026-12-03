@@ -119,7 +119,7 @@ internal sealed partial class VisionPageViewModel
     }
 
     /// <summary>Encodes the image (once per image and model) and segments the prompt.</summary>
-    private async Task<ImageSegmentation> SegmentAsync(IImageSegmenter segmenter, string modelId, ImageInput image, SegmentationPrompt prompt, ImageSegmentationOptions options,
+    private async Task<ImageSegmentationResult> SegmentAsync(IPromptableSegmenter segmenter, string modelId, ImageInput image, SegmentationPrompt prompt, ImageSegmentationOptions options,
         RunContext context, CancellationToken token)
     {
         bool cached = _segmentImage is not null && ReferenceEquals(_segmentSource, image) && _segmentModel == modelId;

@@ -82,7 +82,7 @@ public static class ModelServiceCollectionExtensions
         /// <summary>Adds the prompt assembly of image-capable architectures; a second registration of the same type is ignored.</summary>
         /// <typeparam name="TMultimodal">The handler type, created by the container.</typeparam>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddMultimodalArchitecture<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TMultimodal>()
+        internal IServiceCollection AddMultimodalArchitecture<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TMultimodal>()
             where TMultimodal : class, IMultimodalArchitecture
         {
             services.AddModelLoader();

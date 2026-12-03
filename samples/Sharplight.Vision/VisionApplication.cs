@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Sharplight.ImageCodecs;
 using Sharplight.Imaging;
 using Sharplight.Runtime;
 using Sharplight.Samples;
@@ -120,8 +121,8 @@ public static class VisionApplication
             throw new SampleException("Give at least one --point or a --box.", ExitCodes.InvalidInput);
         }
 
-        using var runtime = new SampleRuntime(services => services.AddImageSegmenter((options, container) => Configure(options, settings, container, cancellationToken)));
-        var segmenter = runtime.Services.GetRequiredService<IImageSegmenter>();
+        using var runtime = new SampleRuntime(services => services.AddPromptableSegmenter((options, container) => Configure(options, settings, container, cancellationToken)));
+        var segmenter = runtime.Services.GetRequiredService<IPromptableSegmenter>();
         var result = await segmenter.SegmentAsync(image, new SegmentationPrompt { Points = points, Box = box }, null, cancellationToken);
         for (int i = 0; i < result.Masks.Count; i++)
         {
@@ -132,7 +133,7 @@ public static class VisionApplication
         if (settings.OutputPath is not null)
         {
             var annotated = new ImageAnnotator(image);
-            annotated.DrawMask(result.Best.Pixels.Select(p => p ? (byte)1 : (byte)0).ToArray(), 3);
+            annotated.DrawMask(result.Best.Pixels.ToArray().Select(p => p ? (byte)1 : (byte)0).ToArray(), 3);
             foreach (var point in points)
             {
                 annotated.DrawPoint((int)point.X, (int)point.Y, Math.Max(3, image.Width / 160), point.IsPositive ? 1 : 0);
@@ -195,7 +196,7 @@ public static class VisionApplication
     }
 
     private static ImageInput ReadImage(VisionSettings settings)
-        => File.Exists(settings.ImagePath) ? PngCodec.Read(settings.ImagePath) : throw new SampleException($"Image '{settings.ImagePath}' not found.", ExitCodes.InvalidInput);
+        => File.Exists(settings.ImagePath) ? ImageCodec.Read(settings.ImagePath) : throw new SampleException($"Image '{settings.ImagePath}' not found.", ExitCodes.InvalidInput);
 
     /// <summary>
     /// Points the task client at the model and opens its device from the container's providers when the client is first resolved; the

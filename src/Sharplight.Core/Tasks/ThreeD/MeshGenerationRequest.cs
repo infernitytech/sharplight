@@ -39,7 +39,7 @@ public sealed record MeshGenerationRequest
     /// <summary>
     /// The object's cut-out from <see cref="Image"/>, as an 8-bit alpha channel: one byte per pixel, row-major (<c>Width · Height</c> entries), 0 for background,
     /// 255 for the object, values in between for partly covered pixels (hair, soft edges). Typically the matte of a background-removal model
-    /// (BiRefNet / RMBG, <see cref="Vision.SemanticSegmentation.Alpha"/>) or the alpha channel of an RGBA file. Image-to-3D models that cut the object out
+    /// (BiRefNet / RMBG, <see cref="Vision.SemanticSegmentationResult.Alpha"/>) or the alpha channel of an RGBA file. Image-to-3D models that cut the object out
     /// use it instead of their own background removal (when <see cref="MeshGenerationOptions.RemoveBackground"/> is not off); <see langword="null"/> lets
     /// the model find the background itself.
     /// </summary>

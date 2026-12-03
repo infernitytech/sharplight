@@ -77,7 +77,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   (`ZhengPeng7/BiRefNet`: config.json, model.safetensors and birefnet.py, which the importer reads the settings from; on fedora-ws and fedora-blackwell).
   Background removal (#231): callers pass a matte as `MeshGenerationRequest.ForegroundAlpha` (bytes); Studio's 3D page runs a resident
   `image-segmentation-semantic` matting model (BiRefNet / RMBG-2.0) first; the border-colour heuristic is only the fallback.
-  RGBA input files (#287): `PngCodec.Decode(png, out alpha)` / `ImageFiles.Read(path, out alpha)` return the transparency (null when all-opaque;
+  RGBA input files (#287): `ImageCodec.Decode(bytes, out alpha)` / `ImageFiles.Read(path, out alpha)` return the transparency (null when all-opaque;
   the platform decoders re-encode to PNG and keep it), `ImageInputViewModel.Alpha` holds it, and the 3D page passes it as `ForegroundAlpha`
   instead of running the background model.
   Hunyuan3D 2.0 / 2mini (#228, section 43): `Hunyuan3DImporter` (Import.HuggingFace), `Hunyuan3DAdapter` (graphs `shape_condition` / `shape_denoise` /

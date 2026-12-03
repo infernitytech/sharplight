@@ -23,9 +23,13 @@ public sealed class VisionEncoder : IDisposable
     /// <summary>The model the encoder belongs to.</summary>
     public ModelDefinition Definition { get; }
     /// <summary>Canonical vision-tower parameters (patch size, merge unit, image statistics).</summary>
-    public VisionParameters Parameters { get; }
+    internal VisionParameters Parameters { get; }
+
+    /// <summary>The image placeholder of the model's chat template (one per image in a prompt, e.g. <c>&lt;|image_pad|&gt;</c>).</summary>
+    public string ImageToken => Parameters.ImageToken;
+
     /// <summary>The image preprocessing used by <see cref="Preprocess"/>.</summary>
-    public VisionPreprocessor Preprocessor { get; }
+    internal VisionPreprocessor Preprocessor { get; }
     /// <summary>Largest number of patches one image may have (the compiled bound).</summary>
     public int MaxPatches { get; }
     /// <summary>The compiled vision graph.</summary>
@@ -35,7 +39,7 @@ public sealed class VisionEncoder : IDisposable
     /// The architecture's prompt assembly for images (from the <see cref="ArchitectureCatalog"/> the model was loaded with), or
     /// <see langword="null"/> when the architecture has none.
     /// </summary>
-    public IMultimodalArchitecture? Multimodal { get; }
+    internal IMultimodalArchitecture? Multimodal { get; }
 
     /// <summary>Default bound on the output tokens of one image when <see cref="ImageTokenLimits.MaxTokens"/> is not set.</summary>
     internal const int DefaultMaxTokens = 1024;
@@ -177,14 +181,14 @@ public sealed class VisionEncoder : IDisposable
     public int EmbeddingSize => Parameters.EmbeddingWidth;
 
     /// <summary>Resizes, normalizes and patchifies an image (see <see cref="VisionPreprocessor"/>).</summary>
-    public PreprocessedImage Preprocess(ImageInput image) => Preprocessor.Process(image);
+    internal PreprocessedImage Preprocess(ImageInput image) => Preprocessor.Process(image);
 
     /// <summary>Preprocesses and encodes an image: [tokens, <see cref="EmbeddingSize"/>] row-major.</summary>
     public float[] Encode(ImageInput image) => Encode(Preprocess(image));
 
     /// <summary>Encodes a preprocessed image: [tokens, <see cref="EmbeddingSize"/>] row-major.</summary>
     /// <exception cref="InvalidOperationException">The image has more patches than the encoder was compiled for.</exception>
-    public float[] Encode(PreprocessedImage image)
+    internal float[] Encode(PreprocessedImage image)
     {
         if (Parameters.Sam is not null)
         {

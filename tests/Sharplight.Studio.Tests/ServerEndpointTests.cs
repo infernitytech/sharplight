@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Sharplight.Audio;
 using Sharplight.Hosting.Loaders;
-using Sharplight.Imaging;
+using Sharplight.ImageCodecs;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Server;
@@ -90,7 +90,7 @@ public sealed class ServerEndpointTests : IAsyncLifetime
         using var image = await PostJson("/v1/images/generations", """{"model":"sd","prompt":"a lighthouse","size":"32x16"}""");
         Assert.Equal(HttpStatusCode.OK, image.StatusCode);
         using var picture = JsonDocument.Parse(await image.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
-        var png = PngCodec.Decode(Convert.FromBase64String(picture.RootElement.GetProperty("data")[0].GetProperty("b64_json").GetString()!));
+        var png = ImageCodec.Decode(Convert.FromBase64String(picture.RootElement.GetProperty("data")[0].GetProperty("b64_json").GetString()!));
         Assert.Equal((32, 16), (png.Width, png.Height));
 
         using var embeddings = await PostJson("/v1/embeddings", """{"model":"embed","input":["a cat","a ship"]}""");

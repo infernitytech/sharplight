@@ -82,7 +82,7 @@ internal sealed class ImageEncoderClient : IImageClassifier, IImageEmbedder
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public Task<ImageClassification> ClassifyAsync(ImageInput image, ImageClassificationOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<ImageClassificationResult> ClassifyAsync(ImageInput image, ImageClassificationOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         cancellationToken.ThrowIfCancellationRequested();
@@ -94,15 +94,15 @@ internal sealed class ImageEncoderClient : IImageClassifier, IImageEmbedder
         return BackgroundCompute.RunAsync(_gate, () =>
         {
             var (_, logits) = Run(image);
-            return Rank(logits, Labels, _sigmoid, options?.TopK ?? 5);
+            return Rank(logits, Labels, _sigmoid, options?.TopK ?? ImageClassificationOptions.DefaultTopK);
         }, cancellationToken);
     }
 
-    public Task<ReadOnlyMemory<float>> EmbedImageAsync(ImageInput image, ImageEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<ImageEmbeddingResult> EmbedImageAsync(ImageInput image, ImageEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         cancellationToken.ThrowIfCancellationRequested();
-        return BackgroundCompute.RunAsync<ReadOnlyMemory<float>>(_gate, () =>
+        return BackgroundCompute.RunAsync(_gate, () =>
         {
             var (pooled, _) = Run(image);
             if (options?.Normalize ?? true)
@@ -110,15 +110,15 @@ internal sealed class ImageEncoderClient : IImageClassifier, IImageEmbedder
                 VectorMath.L2Normalize(pooled);
             }
 
-            return pooled;
+            return new ImageEmbeddingResult(pooled);
         }, cancellationToken);
     }
 
-    public Task<ReadOnlyMemory<float>> EmbedTextAsync(string text, ImageEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<ImageEmbeddingResult> EmbedTextAsync(string text, ImageEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(text);
         cancellationToken.ThrowIfCancellationRequested();
-        return BackgroundCompute.RunAsync<ReadOnlyMemory<float>>(_gate, () =>
+        return BackgroundCompute.RunAsync(_gate, () =>
         {
             var embedding = RunText(text);
             if (options?.Normalize ?? true)
@@ -126,11 +126,11 @@ internal sealed class ImageEncoderClient : IImageClassifier, IImageEmbedder
                 VectorMath.L2Normalize(embedding);
             }
 
-            return embedding;
+            return new ImageEmbeddingResult(embedding);
         }, cancellationToken);
     }
 
-    public Task<ImageClassification> ClassifyZeroShotAsync(ImageInput image, IReadOnlyList<string> candidates, ImageClassificationOptions? options = null,
+    public Task<ImageClassificationResult> ClassifyZeroShotAsync(ImageInput image, IReadOnlyList<string> candidates, ImageClassificationOptions? options = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
@@ -157,7 +157,7 @@ internal sealed class ImageEncoderClient : IImageClassifier, IImageEmbedder
                 logits[i] = (float)(dot * scale + bias);
             }
 
-            return Rank(logits, candidates, _sigmoid, options?.TopK ?? 5);
+            return Rank(logits, candidates, _sigmoid, options?.TopK ?? ImageClassificationOptions.DefaultTopK);
         }, cancellationToken);
     }
 
@@ -249,7 +249,7 @@ internal sealed class ImageEncoderClient : IImageClassifier, IImageEmbedder
     }
 
     /// <summary>Scores logits (softmax or sigmoid) and returns the best <paramref name="topK"/> classes.</summary>
-    internal static ImageClassification Rank(float[] logits, IReadOnlyList<string> labels, bool sigmoid, int topK)
+    internal static ImageClassificationResult Rank(float[] logits, IReadOnlyList<string> labels, bool sigmoid, int topK)
     {
         var scores = sigmoid ? Array.ConvertAll(logits, l => 1f / (1f + MathF.Exp(-l))) : VectorMath.Softmax(logits);
 
@@ -257,6 +257,6 @@ internal sealed class ImageEncoderClient : IImageClassifier, IImageEmbedder
         var best = Enumerable.Range(0, logits.Length).OrderByDescending(i => scores[i]).ThenBy(i => i).Take(count)
             .Select(i => new ImageLabelScore(i, i < labels.Count ? labels[i] : $"class {i}", scores[i], logits[i]))
             .ToArray();
-        return new ImageClassification(best);
+        return new ImageClassificationResult(best);
     }
 }

@@ -25,7 +25,7 @@ public static class OnnxImageDecoding
         };
         try
         {
-            var image = ImageCodec.Decode(encoded, format, maxPixels);
+            var image = ImageCodec.DecodeSamples(encoded, format, maxPixels);
             return new ImageDecodeResult(image.Width, image.Height, image.Channels, image.Pixels);
         }
         catch (ImageTooLargeException exception)
