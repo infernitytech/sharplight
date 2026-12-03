@@ -54,7 +54,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   the hazard tracker needs them, but `--profile` times each launch alone. Merging independent launches (q / k / v into one `matvec_mma`)
   looked 8-15 % shorter in the profile and changed the steps by 0 ± 1 %, because the separate launches already overlapped. Decide on rotated wall-time A/Bs.
 
-- Timing on the shared Mac mini (#949, benchmarks §356): other slots' CPU test suites (10+ cores) share the unified memory with the GPU. At a load
+- Timing on the shared Mac mini (#949, benchmarks §357): other slots' CPU test suites (10+ cores) share the unified memory with the GPU. At a load
   average of ~20, two A/B arms that compiled to the same kernel differed by 10 % in GPU step minima. Use `bench/results/s949/ab.sh` (N rotated arms,
   `QUIET_LOAD=n` waits for a 1-minute load average below n before each run, `BB=<dll>` runs one arm on another BatchBench build, e.g. main's) and
   `summary.py`. `matvec_mma`'s per-block form per format and row range: `SHARPLIGHT_MV_MACROS=MM_BLK_ONE=n,MM_BLK_TWO=n` (bits 1 Q4_0, 2 Q8_0,

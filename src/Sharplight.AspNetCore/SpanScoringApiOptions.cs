@@ -21,6 +21,9 @@ public sealed class SpanScoringApiOptions
     /// <summary>Most segments of one prompt.</summary>
     public int MaxSegments { get; set; } = 4096;
 
-    /// <summary>Largest accepted request body.</summary>
+    /// <summary>Largest accepted request body (images of <c>/v1/systemone</c> come inline as data URLs).</summary>
     public long MaxRequestBodyBytes { get; set; } = 8 * 1024 * 1024;
+
+    /// <summary>Largest decoded image of a <c>/v1/systemone</c> request (width · height); larger images are rejected before decoding.</summary>
+    public long MaxImagePixels { get; set; } = 64L * 1024 * 1024;
 }

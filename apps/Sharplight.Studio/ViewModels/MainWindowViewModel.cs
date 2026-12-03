@@ -52,7 +52,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, INavigator
         Server = new ServerPageViewModel(services);
         Stats = new StatsPageViewModel(services);
         Settings = new SettingsPageViewModel(services);
-        About = new AboutViewModel(services.Platform, services.Updates.CurrentVersion);
+        About = new AboutViewModel(services.Platform, services.Updates.CurrentVersion, ShowCreditsAsync);
         LicenseDialog = new LicenseDialogViewModel(services.Licenses, services.Platform, services.Dispatcher);
         StoreMigration = new StoreMigrationViewModel(services, () => _ = Models.Library.RefreshAsync());
         Navigation = new NavigationViewModel(this, services.Settings);
@@ -215,6 +215,13 @@ internal sealed partial class MainWindowViewModel : ObservableObject, INavigator
         {
             _services.Platform.Open(url);
         }
+    }
+
+    /// <summary>Shows the third-party credits (Settings, Data and about).</summary>
+    private Task ShowCreditsAsync()
+    {
+        Settings.ShowTab(SettingsTab.DataAndAbout);
+        return NavigateAsync(Settings);
     }
 
     [RelayCommand]

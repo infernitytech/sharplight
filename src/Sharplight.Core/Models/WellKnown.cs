@@ -384,6 +384,12 @@ public static class WellKnown
     /// states) plus <see cref="InputRole.SequenceSpans"/> and the span tables: one sequence per run, started at offset 0 from reset states.
     /// </summary>
     public const string ScoreSpansGraph = "score_spans";
+    /// <summary>
+    /// <see cref="ScoreSpansGraph"/> of a decision model with a vision tower (Clef): token ids plus an embeddings input and a per-row mask
+    /// (<see cref="InputRole.EmbeddingMask"/>), as in <see cref="DecodeMultimodalGraph"/>, so image rows from <see cref="VisionEncodeGraph"/> sit in
+    /// the prompt; the rest (positions, sequence spans, span tables, output) is <see cref="ScoreSpansGraph"/>'s.
+    /// </summary>
+    public const string ScoreSpansMultimodalGraph = "score_spans_multimodal";
     /// <summary>Name of the output of <see cref="ScoreSpansGraph"/>: one score per option.</summary>
     public const string ScoresOutput = "scores";
     /// <summary>Symbol of the question count of <see cref="ScoreSpansGraph"/>.</summary>

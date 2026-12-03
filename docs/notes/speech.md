@@ -101,7 +101,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `AudioFeatureExtractors.Create` callers stay on the host. Whole-recording steps (Whisper clamp, per-channel norm) run on the host in
   `LogMelSpectrogram.Finish`; keep host and graph forms in step when adding log-mel options. Tests: `GraphLogMelSpectrogramTests` (no assets).
   Its power spectrum is one dense Mul of the [re, im] pairs into a mel MatMul over a column-doubled filter bank (#884, benchmarks §301.2).
-  The GPU `Dft` is a double-f32 mixed-radix FFT (`GraphLowerer.Fft.cs`, #1022, §301.5) for lengths ≤ 1024 with prime factors 2 / 3 / 5 / 7:
+  The GPU `Dft` is a double-f32 mixed-radix FFT (`GraphLowerer.Fft.cs`, #1022, §301.5) for lengths with prime factors 2 / 3 / 5 / 7 whose row
+  (16 B per term) fits the device's workgroup memory, at most 3072 (`FftMaxLength`, #1172: 2048 on Metal / llvmpipe's 32 KiB, 3072 on NVIDIA's 48 KiB):
   keep the hi + lo values (a plain-f32 FFT is less accurate than the compensated direct sum: Whisper 128 mels at 2.68e-5 of its 2.76e-5 bound),
   the f64-rounded twiddle table (no device sin / cos), `precise` TwoSums and the TwoProduct on `fma`. `SHARPLIGHT_DFT_DIRECT=1` forces the direct form.
   Other lengths take the direct f32 sum (`GraphLowerer.Signal.cs`): keep its quadrant-reduced twiddle and Kahan sums, Metal misses Whisper's bound without either (#818, §301.3),

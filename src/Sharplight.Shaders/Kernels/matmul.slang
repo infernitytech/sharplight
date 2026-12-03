@@ -370,7 +370,7 @@ float2 mm_get(MmC m)
 // 16 (s / 2) + 2 j + s % 2, and B row fm holds x values 2 fm, 2 fm + 1 (steps 0, 1) and 16 + 2 fm, 16 + 2 fm + 1 (steps 2, 3) of the block.
 // A byte b becomes the half 1024 + b by setting the exponent bits (0x6400), minus 1024 + MM_BIAS: exact, without integer-to-float
 // conversions. The block scale moves from every weight to the block's product, which changes the rounding (not the f32-exact cases).
-// Defaults (#949, benchmarks §356; MM_BLK_ONE / MM_BLK_TWO below): the one-tile form (3-8 rows) for Q4_0 (Gemma 4 12B QAT 4 rows -13 %,
+// Defaults (#949, benchmarks §357; MM_BLK_ONE / MM_BLK_TWO below): the one-tile form (3-8 rows) for Q4_0 (Gemma 4 12B QAT 4 rows -13 %,
 // 8 rows -2.4 %) and Q4_K (Llama-3.1-8B Q4_K_M, Qwen3-0.6B -2.4 to -4.3 % per step); the two-tile form (MM_RT 2, 9-16 rows; #921, §324) for
 // Q4_0 (Gemma steps -14 %), Q6_K (Llama-3.1-8B -1 to -5 %) and Q8_0 (where not repacked to Q8_0R: Qwen3-0.6B Q8_0 with SHARPLIGHT_NO_REPACK
 // -4 %). Q6_K's one-tile form gains nothing (+0.3-0.6 %), Q4_K's two-tile form stays 3-5 % behind the f32 form (its blocks' x sums: one
@@ -526,7 +526,7 @@ void mm_blk_chunk(MmBlk q, MmB bm[MM_RT][2][4], float2 xs[MM_RT][2], inout float
 #if WFMT == FMT_Q4_K
     // sc · q folded into the half A (at most 63 · 15 = 945, exact), so one tile serves both sub-blocks and d is applied once (#949). The
     // mins: -dmin · (mn_0 · Σx_0 + mn_1 · Σx_1) with the blocks' x sums (xs). Mins as a half A against the lanes' partial sums in a second
-    // chained tile (no all-ones MMA) were 9-11 % slower at 12-16 rows (Llama-3.1-8B, benchmarks §356).
+    // chained tile (no all-ones MMA) were 9-11 % slower at 12-16 rows (Llama-3.1-8B, benchmarks §357).
     MmC tc[MM_RT];
     [ForceUnroll]
     for (int h = 0; h < 2; h++)
@@ -691,7 +691,7 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
     MmAh ones;
     mm_set_ah(ones, half2(1.0h));
 #endif
-    // Loading the next chunk's weight words (and x) before this chunk's MMAs, as llama.cpp double-buffers, was 1-2 % slower (#949, §356).
+    // Loading the next chunk's weight words (and x) before this chunk's MMAs, as llama.cpp double-buffers, was 1-2 % slower (#949, §357).
     for (uint ch = sg; ch < K / 64; ch += MM_NSG)
     {
         MmB bm[MM_RT][2][4];

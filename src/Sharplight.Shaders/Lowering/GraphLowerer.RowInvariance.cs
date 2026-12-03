@@ -68,7 +68,7 @@ internal sealed partial class GraphLowerer
     /// kernel with more columns (<see cref="MatvecBucketRows"/>, the row-invariant buckets' kernel, #904) ahead of the multi-column f32 matvec
     /// and the few-row MMA kernel (<see cref="FewRowMma"/>); 0 for none. Q4_0 up to 3 rows (2-row steps stay on the int-dot matvec,
     /// <see cref="MetalIntDotMaxRows"/>, so there is no 2-column bucket): Gemma 4 12B QAT 3-row steps 59.7 → 54.7 ms on the M6 (benchmarks §319).
-    /// 4-row steps took this layout too until the per-block MMA form (#949, §356): there 67.8 → 58.8 ms, at 3 rows 54.9 → 57.7 ms, so
+    /// 4-row steps took this layout too until the per-block MMA form (#949, §357): there 67.8 → 58.8 ms, at 3 rows 54.9 → 57.7 ms, so
     /// the 4-column bucket stops at 3 rows (<see cref="MatvecBucketRows"/>).
     /// The K-quants keep the MMA kernel (Llama-3.1-8B Q4_K_M 4 rows 40.7 there, 44.1 in this layout; Qwen3-0.6B 5.03 against 6.12 ms).
     /// <c>SHARPLIGHT_METAL_MATVEC_ROWS=n</c> forces n for every format (0: none).

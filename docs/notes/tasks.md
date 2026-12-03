@@ -173,7 +173,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `POST /v1/systemone` (`DecisionApi`). Tests: Families.Tests `DecisionPromptTests` (token ids of the tiny models' reference prompts; the tiny
   models come from `tests/Sharplight.Families.Tests/tools/mk_tiny_{clef,vllm_decision2}.py` with the repos' `joint_schema_model.py` /
   `decision2/_vendor/dev2model` and the Qwen3.5-0.8B / Qwen3-0.6B tokenizers in `~/models/hf`, transformers 5.25: `~/venvs/diffusers` on the
-  Mac mini), Serving.Tests `DecisionApiTests`. Calibration (#1203): GGUF `decision.temperature.*` / `decision.score_bias.<n>.<level>`
+  Mac mini), Serving.Tests `DecisionApiTests`. Images (#1204): with a vision tower the Qwen3.5 adapter adds `score_spans_multimodal` (mixed token /
+  embedding rows as `decode_multimodal`); `SpanScoringRunner` then compiles that graph instead of `score_spans` (text prompts upload zero rows),
+  `SpanScorerClient` compiles the vision encoder at the first image and maps the spans through `IMultimodalArchitecture.Assemble` (the layout
+  must keep the text tokens in order). Tests: Families.Tests `ClefImageTests` (tiny-random-clef + a random tower as mmproj; no image reference
+  exists yet: Clef's `_encode_media` with the tiny model would give one). Calibration (#1203): GGUF `decision.temperature.*` / `decision.score_bias.<n>.<level>`
   (`DecisionGgufCalibration`, clef and vllm-decision2) and Decision 2.0's `score_bias.json` (`HfDecisionPackage`) import as canonical
   `span_head.temperature.<name>` / `span_head.score_bias.<n>` (float[n]); the adapters copy them to the properties `decision_temperature.<name>` /
   `decision_score_bias.<n>` (so `.slm` keeps them), `SpanScorerClient` reads them into `DecisionCalibration` and `DecisionPrompts.Answer`
