@@ -40,12 +40,12 @@ internal sealed class LanguageModelTextRecognizerClient : ITextRecognizer
 
     public TaskClientMetadata Metadata { get; }
 
-    public IReadOnlyList<string> Tasks => [.. _tasks.Keys];
+    public IReadOnlyList<string> Modes => [.. _tasks.Keys];
 
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public Task<TextRecognition> RecognizeAsync(ImageInput image, TextRecognitionOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<TextRecognitionResult> RecognizeAsync(ImageInput image, TextRecognitionOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         image.Validate();
@@ -66,9 +66,9 @@ internal sealed class LanguageModelTextRecognizerClient : ITextRecognizer
         _vision?.Dispose();
     }
 
-    private TextRecognition Recognize(ImageInput image, TextRecognitionOptions options, CancellationToken cancellationToken)
+    private TextRecognitionResult Recognize(ImageInput image, TextRecognitionOptions options, CancellationToken cancellationToken)
     {
-        string task = options.Task ?? _tasks.Keys.First();
+        string task = options.Mode ?? _tasks.Keys.First();
         if (!_tasks.TryGetValue(task, out var prompt))
         {
             throw new ArgumentException($"Unknown task '{task}'; the model's tasks are {string.Join(", ", _tasks.Keys)}.", nameof(options));
@@ -81,7 +81,7 @@ internal sealed class LanguageModelTextRecognizerClient : ITextRecognizer
             new Dictionary<string, object?>());
         var generator = new Generator(_session, _llm.Tokenizer, _vision);
         var generated = new System.Text.StringBuilder();
-        var request = new TextGenerationOptions { MaxNewTokens = options.MaxTokens, Sampling = SamplingOptions.Greedy };
+        var request = new TextGenerationOptions { MaxNewTokens = options.MaxTokens ?? TextRecognitionOptions.DefaultMaxTokens, Sampling = SamplingOptions.Greedy };
         foreach (var token in generator.Generate(text, [image], request))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -89,6 +89,6 @@ internal sealed class LanguageModelTextRecognizerClient : ITextRecognizer
         }
 
         string result = generated.ToString().Trim();
-        return new TextRecognition(result, [new TextRegion(result, null)]);
+        return new TextRecognitionResult(result, [new TextRegion(result, null)]);
     }
 }

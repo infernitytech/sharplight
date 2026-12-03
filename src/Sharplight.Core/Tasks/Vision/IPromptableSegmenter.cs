@@ -8,7 +8,7 @@ namespace Sharplight.Vision;
 /// it once, every following prompt is cheap (interactive use). Follows the task-client pattern of every model kind (<see cref="ITaskClient"/>).
 /// Requests are serialized; the compute never runs on the calling thread.
 /// </summary>
-public interface IImageSegmenter : ITaskClient
+public interface IPromptableSegmenter : ITaskClient
 {
     /// <summary>Runs the image stage of the model.</summary>
     /// <param name="image">The image, any size.</param>
@@ -20,13 +20,13 @@ public interface IImageSegmenter : ITaskClient
     /// <param name="prompt">Points and/or a box, in pixels of the image.</param>
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Cancels the request before it runs.</param>
-    public Task<ImageSegmentation> SegmentAsync(SegmentationImage image, SegmentationPrompt prompt, ImageSegmentationOptions? options = null, CancellationToken cancellationToken = default);
+    public Task<ImageSegmentationResult> SegmentAsync(SegmentationImage image, SegmentationPrompt prompt, ImageSegmentationOptions? options = null, CancellationToken cancellationToken = default);
 
     /// <summary>Encodes an image and segments the object a prompt points at.</summary>
     /// <param name="image">The image, any size.</param>
     /// <param name="prompt">Points and/or a box, in pixels of the image.</param>
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Cancels the request before it runs.</param>
-    public async Task<ImageSegmentation> SegmentAsync(ImageInput image, SegmentationPrompt prompt, ImageSegmentationOptions? options = null, CancellationToken cancellationToken = default)
+    public async Task<ImageSegmentationResult> SegmentAsync(ImageInput image, SegmentationPrompt prompt, ImageSegmentationOptions? options = null, CancellationToken cancellationToken = default)
         => await SegmentAsync(await EncodeImageAsync(image, cancellationToken).ConfigureAwait(false), prompt, options, cancellationToken).ConfigureAwait(false);
 }

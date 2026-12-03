@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
+using Sharplight.ImageCodecs;
 using Sharplight.Imaging;
 using Sharplight.Runtime;
 using Sharplight.Samples;
@@ -44,7 +45,7 @@ internal sealed class VideoEnhancementRunner(EnhanceVideoSettings settings)
 
         if (string.Equals(Path.GetExtension(settings.Input), ".png", StringComparison.OrdinalIgnoreCase))
         {
-            return VideoEnhancementRequest.FromImage(PngCodec.Read(settings.Input));
+            return VideoEnhancementRequest.FromImage(ImageCodec.Read(settings.Input));
         }
 
         if (!decoders.IsAvailable)

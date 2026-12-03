@@ -35,5 +35,8 @@
     <InternalsVisibleTo Include="Sharplight.Audio.Tests" />
     <InternalsVisibleTo Include="Sharplight.Architectures.VideoEnhancement" />
     <InternalsVisibleTo Include="Sharplight.Distributed.Tests" />
+    <!-- The vision-language plumbing (VisionParameters, VisionPreprocessor, IMultimodalArchitecture, MultimodalPrompt) is internal (#1085): the CLI's
+         greedy trace with images assembles prompts like the reference (mtmd_greedy.c). -->
+    <InternalsVisibleTo Include="Sharplight.Cli" />
   </ItemGroup>
 </Project>

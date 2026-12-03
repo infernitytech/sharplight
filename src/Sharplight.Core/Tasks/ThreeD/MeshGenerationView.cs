@@ -7,7 +7,7 @@ namespace Sharplight.ThreeD;
 /// <param name="ForegroundAlpha">
 /// The object's cut-out from <paramref name="Image"/> as an 8-bit alpha channel: one byte per pixel, row-major (<c>Width · Height</c> entries), 0 for background,
 /// 255 for the object, values in between for partly covered pixels (hair, soft edges). Typically the matte of a background-removal model
-/// (BiRefNet / RMBG, <see cref="Vision.SemanticSegmentation.Alpha"/>) or the alpha channel of an RGBA file. Image-to-3D models that cut the object out use it
+/// (BiRefNet / RMBG, <see cref="Vision.SemanticSegmentationResult.Alpha"/>) or the alpha channel of an RGBA file. Image-to-3D models that cut the object out use it
 /// instead of their own background removal (when <see cref="MeshGenerationOptions.RemoveBackground"/> is not off); empty lets the model find the background
 /// itself. Reconstruction models (VGGT) ignore it.
 /// </param>

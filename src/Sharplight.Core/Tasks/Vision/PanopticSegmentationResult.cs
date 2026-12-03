@@ -6,7 +6,7 @@ namespace Sharplight.Vision;
 /// <param name="SegmentIds">The segment id of every pixel, <c>Width · Height</c> entries; 0 where no segment won.</param>
 /// <param name="Segments">The segments in the order the model's queries found them (fused classes list one entry per query, sharing the id).</param>
 /// <param name="ClassNames">The class names by index (may be empty).</param>
-public sealed record PanopticSegmentation(int Width, int Height, ReadOnlyMemory<int> SegmentIds, IReadOnlyList<PanopticSegment> Segments, IReadOnlyList<string> ClassNames)
+public sealed record PanopticSegmentationResult(int Width, int Height, ReadOnlyMemory<int> SegmentIds, IReadOnlyList<PanopticSegment> Segments, IReadOnlyList<string> ClassNames)
 {
     /// <summary>The mask of one segment: 255 where the pixel belongs to it, 0 elsewhere (one byte per pixel; a new array the caller owns).</summary>
     /// <param name="segmentId">The segment id (<see cref="PanopticSegment.Id"/>).</param>

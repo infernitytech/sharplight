@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
+using Sharplight.ImageCodecs;
 using Sharplight.Imaging;
 using Sharplight.Runtime;
 using Sharplight.Samples;
@@ -167,7 +168,7 @@ internal sealed class VideoGenerationRunner(GenerateVideoSettings settings)
     }
 
     private static ImageInput ReadImage(string path)
-        => File.Exists(path) ? PngCodec.Read(path) : throw new SampleException($"Image '{path}' does not exist.", ExitCodes.InvalidInput);
+        => File.Exists(path) ? ImageCodec.Read(path) : throw new SampleException($"Image '{path}' does not exist.", ExitCodes.InvalidInput);
 
     private static float[] ReadFloats(string path)
     {

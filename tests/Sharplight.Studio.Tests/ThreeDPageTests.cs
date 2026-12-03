@@ -1,3 +1,4 @@
+using Sharplight.ImageCodecs;
 using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.Studio.Controls;
@@ -283,7 +284,7 @@ public sealed class ThreeDPageTests
         Assert.Equal(ThreeDPageViewModel.FileAlphaNote, record.Metadata["background"]);
         Assert.False(record.Input.ContainsKey("background model"));
         var stored = page.Gallery.Items.Single().Files.Single(file => file.Name == ThreeDPageViewModel.CutoutName);
-        PngCodec.Decode(File.ReadAllBytes(stored.Path), out byte[]? storedAlpha);
+        ImageCodec.Decode(File.ReadAllBytes(stored.Path), out byte[]? storedAlpha);
         Assert.Equal(cut, storedAlpha);
 
         // Remove background off: the alpha is dropped, as run.py --no-remove-bg converts to RGB.

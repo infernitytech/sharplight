@@ -280,7 +280,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   and `AudioPrompts.WithAudio` keeps M-RoPE `PromptPositions` of an image request (shifts later rows). References `tests/Sharplight.Families.Tests/tools/qwen25_omni_reference.py`
   (Mac mini `~/venvs/diffusers`, fedora-blackwell `~/venvs/audioref` (needs Pillow + torchvision for the processor); `--bf16` runs the 3B in ~9 GB, the 7B in ~22 GB),
   checkpoints `~/models/hf/{Qwen2.5-Omni-3B,Qwen2.5-Omni-7B,tiny-random-qwen2_5-omni}` (both real ones on fedora-blackwell, #965; artifacts in section 7).
-  Video (#964): `VideoInput` (decoded frames + fps + optional audio track) → `VisionPreprocessor.ProcessVideo` (one slice per 2 frames) → `Qwen35Multimodal`
+  Video (#964): `VideoClip` (decoded frames + fps + optional audio track) → `VisionPreprocessor.ProcessVideo` (one slice per 2 frames) → `Qwen35Multimodal`
   (vision keys `video.*`; `IMultimodalArchitecture.Assemble` with videos: `ImageIndex` counts images, then every video's slices); audio in video leaves
   `<|AUDIO|>` rows that `AudioPrompts.WithVideoAudio` fills, and transformers' chunking can split a slice (`ImageMedia` sub-ranges). Reference
   `qwen25_omni_reference.py ref ... --video-frames N [--audio-in-video]` (fedora-ws `~/venvs/ppocr`), artifact `models/tiny-random-qwen2_5-omni-issue-964.tar.gz`.

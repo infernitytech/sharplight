@@ -36068,7 +36068,7 @@
         "date": "2026-12-02",
         "tests": []
       },
-      "notes": "page OCR: DB text detection (boxes per line, reading order) and the SVTR / CTC recognizer (18383 characters: Chinese, English, Japanese, digits, symbols) through ITextRecognizer (TextRecognition.Regions with boxes and confidence); the recognizer alone reads one text line; lines the PP-LCNet text-line orientation companion scores as upside down are turned before they are read (PaddleOCR\u0027s use_textline_orientation)",
+      "notes": "page OCR: DB text detection (boxes per line, reading order) and the SVTR / CTC recognizer (18383 characters: Chinese, English, Japanese, digits, symbols) through ITextRecognizer (TextRecognitionResult.Regions with boxes and confidence); the recognizer alone reads one text line; lines the PP-LCNet text-line orientation companion scores as upside down are turned before they are read (PaddleOCR\u0027s use_textline_orientation)",
       "doc": [
         {
           "section": "5",
@@ -36588,7 +36588,7 @@
         "date": "2026-12-02",
         "tests": []
       },
-      "notes": "page OCR: DB text detection on HGNetV2 with the LKPAN neck and PFHead (boxes per line, reading order) and the HGNetV2 SVTR / CTC recognizer (18383 characters: Chinese, English, Japanese, digits, symbols) through ITextRecognizer (TextRecognition.Regions with boxes and confidence); larger and more accurate than the mobile pair",
+      "notes": "page OCR: DB text detection on HGNetV2 with the LKPAN neck and PFHead (boxes per line, reading order) and the HGNetV2 SVTR / CTC recognizer (18383 characters: Chinese, English, Japanese, digits, symbols) through ITextRecognizer (TextRecognitionResult.Regions with boxes and confidence); larger and more accurate than the mobile pair",
       "doc": [
         {
           "section": "5",
@@ -36699,7 +36699,7 @@
         "date": "2026-12-02",
         "tests": []
       },
-      "notes": "page OCR: DB text detection on PP-LCNetV4 with the depthwise RSE-FPN neck (boxes per line, reading order) and the PP-LCNetV4 SVTR / CTC recognizer (18709 characters) through ITextRecognizer (TextRecognition.Regions with boxes and confidence); the detector also pairs with the PP-OCRv5 mobile recognizer",
+      "notes": "page OCR: DB text detection on PP-LCNetV4 with the depthwise RSE-FPN neck (boxes per line, reading order) and the PP-LCNetV4 SVTR / CTC recognizer (18709 characters) through ITextRecognizer (TextRecognitionResult.Regions with boxes and confidence); the detector also pairs with the PP-OCRv5 mobile recognizer",
       "doc": [
         {
           "section": "5",
@@ -36810,7 +36810,7 @@
         "date": "2026-12-02",
         "tests": []
       },
-      "notes": "page OCR: the smallest PP-OCRv6 pair, DB text detection on a narrow PP-LCNetV4 with the depthwise RSE-FPN neck and the tiny convolution-head CTC recognizer through ITextRecognizer (TextRecognition.Regions with boxes and confidence)",
+      "notes": "page OCR: the smallest PP-OCRv6 pair, DB text detection on a narrow PP-LCNetV4 with the depthwise RSE-FPN neck and the tiny convolution-head CTC recognizer through ITextRecognizer (TextRecognitionResult.Regions with boxes and confidence)",
       "doc": [
         {
           "section": "5",
@@ -36921,7 +36921,7 @@
         "date": "2026-12-02",
         "tests": []
       },
-      "notes": "page OCR: DB text detection on PP-LCNetV4 with the PP-OCRv5 server\u0027s LKPAN neck (intraclass blocks) and the mobile DB head (boxes per line, reading order) and the PP-LCNetV4 SVTR / CTC recognizer (18709 characters) through ITextRecognizer (TextRecognition.Regions with boxes and confidence); the largest PP-OCRv6 pair",
+      "notes": "page OCR: DB text detection on PP-LCNetV4 with the PP-OCRv5 server\u0027s LKPAN neck (intraclass blocks) and the mobile DB head (boxes per line, reading order) and the PP-LCNetV4 SVTR / CTC recognizer (18709 characters) through ITextRecognizer (TextRecognitionResult.Regions with boxes and confidence); the largest PP-OCRv6 pair",
       "doc": [
         {
           "section": "5",

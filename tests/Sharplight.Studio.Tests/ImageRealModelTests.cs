@@ -1,4 +1,4 @@
-using Sharplight.Imaging;
+using Sharplight.ImageCodecs;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Library;
@@ -52,7 +52,7 @@ public sealed class ImageRealModelTests
         Assert.True(item.Status == RunStatus.Completed, item.Detail);
         var image = Assert.Single(page.Images);
         Assert.Equal(5, image.Seed);
-        var decoded = PngCodec.Decode(image.Png);
+        var decoded = ImageCodec.Decode(image.Png);
         Assert.Equal((128, 128), (decoded.Width, decoded.Height));
         Assert.Equal("a lighthouse", Studio.Services.Imaging.PngMetadata.Read(image.Png)["Prompt"]);
         Assert.Single(page.Gallery.Items);

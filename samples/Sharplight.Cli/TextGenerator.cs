@@ -130,7 +130,7 @@ internal sealed class TextGenerator
     {
         if (images.Count > 0)
         {
-            return generator.Generate(RenderImageChat(_loaded, _settings, images.Count, vision!.Parameters.ImageToken), images, options);
+            return generator.Generate(RenderImageChat(_loaded, _settings, images.Count, vision!.ImageToken), images, options);
         }
 
         if (_settings.UseChatTemplate)

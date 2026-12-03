@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sharplight.ImageCodecs;
 using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
@@ -141,7 +142,7 @@ public sealed class StudioEndToEndRealTests
         Assert.False(chat.Messages[1].HasError, chat.Messages[1].Content);
         var attachment = Assert.Single(chat.Messages[1].Attachments);
         Assert.Equal(AttachmentKind.GeneratedImage, attachment.Record.Kind);
-        var decoded = PngCodec.Decode(attachment.ImageData!);
+        var decoded = ImageCodec.Decode(attachment.ImageData!);
         Assert.True(decoded.Width >= 64 && decoded.Height >= 64);
         var stored = await session.Services.Conversations.LoadAsync(chat.Id);
         Assert.Equal(AttachmentKind.GeneratedImage, Assert.Single(stored!.Messages.Single(message => message.Role == ChatRole.Assistant).Attachments).Kind);
@@ -255,7 +256,7 @@ public sealed class StudioEndToEndRealTests
         using var image = await http.PostAsJsonAsync("/v1/images/generations", new { model = "sd", prompt = "a lighthouse", size = "128x64", n = 1 }, ct);
         Assert.True(image.IsSuccessStatusCode, await image.Content.ReadAsStringAsync(ct));
         var picture = await image.Content.ReadFromJsonAsync<JsonElement>(ct);
-        var png = PngCodec.Decode(Convert.FromBase64String(picture.GetProperty("data")[0].GetProperty("b64_json").GetString()!));
+        var png = ImageCodec.Decode(Convert.FromBase64String(picture.GetProperty("data")[0].GetProperty("b64_json").GetString()!));
         Assert.Equal((128, 64), (png.Width, png.Height));
 
         using var embeddings = await http.PostAsJsonAsync("/v1/embeddings", new { model = "minilm", input = new[] { "a cat purrs", "a ship sails", "a cat purrs" } }, ct);

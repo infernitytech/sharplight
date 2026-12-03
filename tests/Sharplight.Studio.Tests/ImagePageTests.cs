@@ -1,3 +1,4 @@
+using Sharplight.ImageCodecs;
 using Sharplight.ImageGeneration;
 using Sharplight.Imaging;
 using Sharplight.Models;
@@ -96,7 +97,7 @@ public sealed class ImagePageTests
         Assert.Equal("blurry", text["Negative prompt"]);
         Assert.Equal("7", text["Seed"]);
         Assert.Contains("Steps: 6, Sampler: euler, CFG scale: 5.0, Seed: 7, Size: 128x128, Model: sd-tiny", text["parameters"], StringComparison.Ordinal);
-        Assert.Equal(128, PngCodec.Decode(page.SelectedImage.Png).Width);
+        Assert.Equal(128, ImageCodec.Decode(page.SelectedImage.Png).Width);
 
         var output = Assert.Single(page.Gallery.Items);
         Assert.Equal(["image-1.png", "image-2.png", "parameters.json"], output.Files.Select(file => file.Name));
@@ -255,6 +256,6 @@ public sealed class ImagePageTests
         await page.SaveImageCommand.ExecuteAsync(null);
         var written = await File.ReadAllBytesAsync(target, TestContext.Current.CancellationToken);
         Assert.Equal("a lighthouse", PngMetadata.Read(written)["Prompt"]);
-        Assert.Equal(64, PngCodec.Decode(written).Width);
+        Assert.Equal(64, ImageCodec.Decode(written).Width);
     }
 }
