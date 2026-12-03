@@ -2571,7 +2571,6 @@ points them elsewhere.
 
 Not done yet (follow-ups):
 - saving a voice taken from a recording (`.slm` / a prompt-cache file) and the hosting / Studio surface for it;
-- MiniCPM-o 2.6's ChatTTS + Vocos;
 - GPU runs;
 - the chat speech-output API.
 
