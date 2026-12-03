@@ -165,6 +165,12 @@ public static class CanonicalKeys
     /// </summary>
     public const string GlinerWordSplitter = "gliner.word_splitter";
     /// <summary>
+    /// Whether every word and entity type is tokenized with a leading space (bool, default false): GLiNER tokenizes them as pre-split words
+    /// (<c>is_split_into_words</c>), and a byte-level BPE whose ByteLevel pre-tokenizer has <c>add_prefix_space</c> (the Ettin encoders of
+    /// knowledgator's gliner-bi-*-v2.0) prefixes each of them with a space.
+    /// </summary>
+    public const string GlinerWordPrefixSpace = "gliner.word_prefix_space";
+    /// <summary>
     /// Prefix of the label encoder of a GLiNER bi-encoder (gliner's <c>labels_encoder</c>, e.g. a MiniLM sentence encoder): its canonical
     /// <c>encoder.*</c> hyper-parameters and <c>tokenizer.*</c> keys are stored below this prefix, its weights too (<c>gliner.labels.token_embedding.weight</c>,
     /// <c>gliner.labels.layers.0.…</c>). A model with these keys reads entity types through the label encoder instead of the <c>&lt;&lt;ENT&gt;&gt;</c>

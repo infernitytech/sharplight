@@ -15,6 +15,10 @@ Qwen2.5-Omni speaks (#1029, docs/model-support.md section 45.5): the thinker's a
   turn-based `ISpeechConversation`. New: `SpeechConversationOptions.Voice`; the engine's hidden-state sink can take the prompt's rows; token2wav decodes in
   streamed chunks (`Qwen25OmniToken2Wav.DecodeStreamingAsync`).
 
+GLiNER with ModernBERT / Ettin text encoders (#1167, docs/model-support.md section 44.1): knowledgator/gliner-bi-edge / -small / -base /
+  -large-v2.0 and modern-gliner-bi-base / -large-v1.0 import (the backbone runs as the bidirectional decoder) and are verified catalog
+  entries (new label tokenizer companion all-MiniLM-L12-v2); words get the leading space of a ByteLevel `add_prefix_space` tokenizer.
+
 Remote speech synthesizers per request (#1181, docs/api-overview.md "Spoken chat answers"): `SharplightRequestContext.RemoteSynthesizer` lets a resolver
   serve a speech-synthesis name the host does not hold (the enterprise server's cluster: a replica on another node) for chat audio output and
   `/v1/audio/speech`.
