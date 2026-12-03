@@ -39,7 +39,7 @@ public class CudaParityTests
     {
         Assert.SkipUnless(Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_CUDA") == "1", "the CUDA provider runs with SHARPLIGHT_TEST_CUDA=1");
         string path = Path.Combine(Home, "models", model);
-        Assert.SkipUnless(File.Exists(path) || Directory.Exists(path), $"{path} not present");
+        Assert.SkipUnless(Sharplight.Tests.ModelFiles.HasWeights(path), $"{path} not present");
         var cuda = new CudaProvider();
         var vulkan = new VulkanProvider();
         Assert.SkipUnless(cuda.CheckAvailability().IsAvailable && vulkan.CheckAvailability().IsAvailable, "needs the CUDA and the Vulkan provider");

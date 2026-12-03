@@ -54,7 +54,7 @@ internal static class Env
         return s_vk.Value!;
     }
 
-    public static void RequireModel(string path) => Assert.SkipUnless(File.Exists(path) || Directory.Exists(path), $"Model not found: {path}");
+    public static void RequireModel(string path) => Assert.SkipUnless(ModelFiles.HasWeights(path), $"Model not found: {path}");
 
     public static double Cosine(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
     {

@@ -423,7 +423,7 @@ public class FamilyGenerationTests
 
         var c = Cases.Single(x => x.Name == name);
         string path = System.IO.Path.Combine(Home, "models", c.Path);
-        if (!File.Exists(path) && !Directory.Exists(path))
+        if (!Sharplight.Tests.ModelFiles.HasWeights(path))
         {
             Assert.Skip($"{c.Name}: {path} not present");
             return;

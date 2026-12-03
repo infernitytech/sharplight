@@ -52,7 +52,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   openai's own `transcribe` (other decoding rules, zero-padded log-mel).
 
 - Frame recognizers on recordings over 30 s (#941, model-support section 13 "Recordings longer than a window"): `FrameWindowing` (quiet cuts,
-  3 s context after each cut, next window starts at the cut, per-window features), words merged by start time in `FrameSpeechRecognizer.KeepWords`.
+  3 s context after each cut, next window starts at the cut, per-window features), words merged by `FrameWordMerge` (#1257: words up to 1 s past the cut from the earlier window, threshold + alignment by text and time,
+  words the next window skips at its start borrowed from the earlier one). `SweptCutKeepsEveryWordOnce` (cut forced into speech) shows
+  losses parakeet-ctc-0.6b never has: test merge changes on parakeet-tdt-0.6b-v3 (fedora-ws: `~/models/hf/parakeet-tdt-0.6b-v3`).
   Measure changes with `FrameWindowingTests.LongRecordingWer` (`SHARPLIGHT_LONG_SPEECH` = joined LibriSpeech chapters from
   `tests/Sharplight.Speech.Tests/tools/make_long_librispeech.py`; `_OUT` dumps the transcripts, `_FILES=n` takes the first n). parakeet-tdt-0.6b-v3
   skips whole sentences of windows that start mid-speech (transformers too): check a suspicious window against transformers' `ParakeetForTDT`
