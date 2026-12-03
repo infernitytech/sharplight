@@ -13,13 +13,13 @@ public sealed class OnnxImporter : IModelImporter
     private readonly OnnxImportOptions? _options;
 
     /// <summary>An importer that opens models with the default <see cref="OnnxImportOptions"/>.</summary>
-    public OnnxImporter()
+    internal OnnxImporter()
     {
     }
 
     /// <summary>An importer that opens every model with <paramref name="options"/> (<see cref="Open(string, OnnxImportOptions?)"/>).</summary>
     /// <param name="options">The import options; the models opened share the instance.</param>
-    public OnnxImporter(OnnxImportOptions options)
+    internal OnnxImporter(OnnxImportOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
         _options = options;
@@ -272,7 +272,7 @@ public sealed class OnnxImporter : IModelImporter
     /// </summary>
     /// <param name="source">A source created by <see cref="Open"/>.</param>
     /// <exception cref="InvalidOperationException">The source carries no parsed ONNX model.</exception>
-    public static IReadOnlyList<OnnxNodeParameters> NodeParameters(ModelSource source)
+    internal static IReadOnlyList<OnnxNodeParameters> NodeParameters(ModelSource source)
     {
         var model = source.FormatData as OnnxModel ?? throw new InvalidOperationException("ModelSource has no parsed ONNX model (FormatData).");
         var constants = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);

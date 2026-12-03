@@ -1,6 +1,6 @@
 namespace Sharplight.Runtime;
 
-/// <summary>An image decoded by an <see cref="ImageDecodeFunction"/>.</summary>
+/// <summary>An image decoded by an <see cref="IImageDecoder"/>.</summary>
 /// <param name="Width">Width in pixels.</param>
 /// <param name="Height">Height in pixels.</param>
 /// <param name="Channels">1 (grayscale) or 3 (RGB / BGR).</param>
