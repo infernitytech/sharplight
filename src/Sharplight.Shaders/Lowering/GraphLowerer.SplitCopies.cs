@@ -1,4 +1,5 @@
 using Sharplight.Graph;
+using Sharplight.Runtime;
 using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
@@ -109,13 +110,15 @@ internal sealed partial class GraphLowerer
     /// reduction to write (<c>Y_SPLIT</c>) at every step its GEMM runs (more than <see cref="MatvecMaxRows"/> rows), when a split-f16 GEMM
     /// on f32 weights reads the value as x (<see cref="SplitReaderCode"/>). Such a reader then takes x with
     /// per-block scales (<c>X_BLOCKS</c>) instead of a <c>split_rows</c> pass over the f32 rows: no workgroup of the producing GEMM sees
-    /// a whole row, but each subgroup sees whole 32-column blocks. CUDA C++ only (the reader scales accumulator rows by the mma layout).
+    /// a whole row, but each subgroup sees whole 32-column blocks. Needs the mma accumulator layout (the store and the reader address
+    /// accumulator elements by it): CUDA C++, or Vulkan on <see cref="DeviceFeatures.MatrixMmaLayout"/> devices (NVIDIA; #834).
     /// Null when not planned. <c>SplitOnly</c> becomes true once every reader is known to take the rows (<see cref="ReadersUseCopy"/>):
     /// the f32 rows are then not stored at those steps.
     /// </summary>
     private BlockSplitStore? ProducerBlockSplitCopy(MatMulPlan p, Value value, TensorRef y)
     {
-        if (!DiagnosticSwitches.GemmSplitCopy || !_compiler.CompilesCuda(_opt.Target) || p.WeightScales is null || _launchCondition is not null
+        if (!DiagnosticSwitches.GemmSplitCopy || !(_compiler.CompilesCuda(_opt.Target) || _opt.Has(DeviceFeatures.MatrixMmaLayout))
+            || p.WeightScales is null || _launchCondition is not null
             || (FastMatrixProducts && !DiagnosticSwitches.GemmScaledCopy)
             || value.Type != DataType.F32 || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena || y.Shape.Length == 0 || y.Shape[^1] != p.N
             || p.N % 32 != 0 || RootOf(value) != value || _splitCopies.ContainsKey(value) || _opt.SubgroupSize != 32

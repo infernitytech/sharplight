@@ -10,7 +10,7 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
-Int4 group-scale weights on CUDA's int8 MMA GEMM (#1330, benchmarks §397): GPTQ / AWQ / compressed-tensors int4 weights (`q4z_g32` /
+Int4 group-scale weights on CUDA's int8 MMA GEMM (#1330, benchmarks §399): GPTQ / AWQ / compressed-tensors int4 weights (`q4z_g32` /
   `q4z_g128`, e.g. W4A16 checkpoints) run their prompt matmuls on `gemm_mmq_native` (group 32 on its raw ring) instead of the f16 GEMM
   over decoded weights, with the zero point as the minimum term. Qwen3.8-27B AWQ-INT4 prefill on the RTX 5090 1.48-1.70x at 512-32K
   tokens (3,557 → 6,062 tok/s at 512), Gemma 4 E4B QAT W4A16 1.38-1.54x; decode unchanged. `mmq.slang` reads both formats too.

@@ -55,7 +55,8 @@
 #endif
 // Y_SPLIT (gemm_cm2 with GEMM_SPLIT and SPLITK 1, splitk_reduce; #429): the store also writes the stored values (after MM_EPI) as
 // block-split rows (common.slang, SPLIT_BLOCK_ROW_BYTES) into ys, the x of a split-f16 GEMM reading them with X_BLOCKS; 1 = f32 rows
-// too, 2 = the block-split rows only. Needs N % 32 == 0 (gemm_cm2: FRAG_N even, so a subgroup's fragment pair is one block).
+// too, 2 = the block-split rows only. Needs N % 32 == 0 (gemm_cm2: FRAG_N even, so a subgroup's fragment pair is one block) and,
+// for gemm_cm2, the mma accumulator layout: CUDA C++, or SPIR-V on DeviceFeatures.MatrixMmaLayout devices (ACC_PROBE, #834).
 #ifndef Y_SPLIT
 #define Y_SPLIT 0
 #endif
@@ -70,7 +71,7 @@
 #define Y_SPLIT_HALVES 2
 #endif
 #define Y_SPLIT_ROW_BYTES(n) (2 * Y_SPLIT_HALVES * uint64_t(n) + SPLIT_BLOCK_SCALE_BYTES(n))
-// X_BLOCKS (gemm_cm2 with GEMM_SPLIT, f32 weights; CUDA C++): x is block-split (common.slang) instead of row-split; the products
+// X_BLOCKS (gemm_cm2 with GEMM_SPLIT, f32 weights; CUDA C++, or SPIR-V on DeviceFeatures.MatrixMmaLayout devices, #834): x is block-split (common.slang) instead of row-split; the products
 // of each 32-value block sum from zero (the three-product form's slice sums already do) and are multiplied by their rows' inverse
 // block scales as they are added to the accumulators. With SPLIT_PARTS 1 (#835) x is block-scaled (hi halves only).
 #ifndef X_BLOCKS
@@ -2783,6 +2784,30 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     float* yb = p.y;
 #endif
 
+#if (Y_SPLIT || X_BLOCKS) && !SL_TARGET_CUDA
+    // ACC_PROBE (#834): Y_SPLIT's store and X_BLOCKS' block scales address accumulator elements by the mma register layout
+    // (DeviceFeatures.MatrixMmaLayout, which the lowering requires on SPIR-V). Verified once per workgroup, as matmul_skinny's
+    // sk_direct_layout does, through the A tile before its first staging: a wrong detection gives NaN outputs, not wrong ones.
+    #define ACC_PROBE 1
+    bool accLayoutOk = true;
+    {
+        for (uint e = tid; e < 64; e += GTHREADS)
+        {
+            gA[e] = uint4(asuint(float(4 * e)), asuint(float(4 * e + 1)), asuint(float(4 * e + 2)), asuint(float(4 * e + 3)));
+        }
+        GroupMemoryBarrierWithGroupSync();
+        Acc2 probe = Acc2.Load<CoopMatMatrixLayout.RowMajor>(gA, 0, 4);
+        [ForceUnroll]
+        for (uint e = 0; e < 8; e++)
+        {
+            accLayoutOk = accLayoutOk && uint(probe[e]) == (lane / 4 + 8 * (e >> 2)) * 16 + 2 * (lane % 4) + (e & 1) + 8 * ((e >> 1) & 1);
+        }
+        accLayoutOk = WaveActiveAllTrue(accLayoutOk);
+        GroupMemoryBarrierWithGroupSync();
+    }
+#else
+    #define ACC_PROBE 0
+#endif
 #if GEMM_FRAG8
     // Element 2 f + c of 16x16 tile (i, j): fragment (f / 2, f % 2), row g8_row(lane), column g8_col(lane) + c of it.
     float acc8[FRAG_M][FRAG_N][8];
@@ -2818,8 +2843,8 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     // Split mode: x rows from split_rows (SPLIT_ROW_BYTES each: K hi halves, K lo halves, the inverse scale); the lo parts go
     // to `lo` (xsl of FETCH's register set and item). Per-item row addresses as for X_F16.
 #if X_BLOCKS
-#if SPLIT_W16 || !SL_TARGET_CUDA || (SPLIT_LO && (GPF != 1 || GBK != 32 || GNBUF != 1))
-#error "X_BLOCKS needs the split GEMM on f32 weights (three products: GBK 32, one register set, single-buffered) on CUDA C++"
+#if SPLIT_W16 || (SPLIT_LO && (GPF != 1 || GBK != 32 || GNBUF != 1))
+#error "X_BLOCKS needs the split GEMM on f32 weights (three products: GBK 32, one register set, single-buffered)"
 #endif
     #define SPLIT_ROW_BYTES (2 * SPLIT_HALVES * uint64_t(K) + SPLIT_BLOCK_SCALE_BYTES(K))
     // A step holds GBK / 32 blocks: the thread loading a block's first 8 values of a row also loads the row's inverse block scale
@@ -2972,8 +2997,10 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
               xss[set][it] = *(float*)(xrb[it] - (q) * 16 + 2 * SPLIT_HALVES * uint64_t(K) + ((k0) / 32 + (q) / 4) * 4); }
     #define XB_STAGE(set, it, q, r, buf) { if ((q) % 4 == 0) gXS[((buf) * (GBK / 32) + (q) / 4) * GBM + (r)] = xss[set][it]; }
     // acc += t times the inverse scale of each element's row in staged block blk (buffer * GBK / 32 + block; power of two: exact
-    // unless it leaves f32's normal range), one multiply-add per element. Registers t0 / t1 (column blocks) hold rows g (x, y) and
-    // g + 8 (z, w).
+    // unless it leaves f32's normal range), one multiply-add per element. CUDA: registers t0 / t1 (column blocks) hold rows g
+    // (x, y) and g + 8 (z, w). SPIR-V (DeviceFeatures.MatrixMmaLayout, #834): the same elements through cooperative-matrix element
+    // access, element e of lane 4 g + c in row g + 8 (e >> 2) (cuda_mma.slang; verified once, ACC_PROBE).
+#if SL_TARGET_CUDA
     #define XB_ACC_ADD(t, blk)                                                                          \
         [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++)    \
         {                                                                                               \
@@ -2982,6 +3009,14 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
             acc[i][j].t0 = t[i][j].t0 * sv + acc[i][j].t0;                                              \
             acc[i][j].t1 = t[i][j].t1 * sv + acc[i][j].t1;                                              \
         }
+#else
+    #define XB_ACC_ADD(t, blk)                                                                          \
+        [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++)    \
+        {                                                                                               \
+            float s0 = gXS[(blk) * GBM + wm + i * 16 + lane / 4], s8 = gXS[(blk) * GBM + wm + i * 16 + lane / 4 + 8]; \
+            [ForceUnroll] for (uint e = 0; e < 8; e++) acc[i][j][e] = t[i][j][e] * (e < 4 ? s0 : s8) + acc[i][j][e]; \
+        }
+#endif
 #else
     #define XB_FETCH(set, it, q, t, k0)
     #define XB_STAGE(set, it, q, r, buf)
@@ -3337,13 +3372,21 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     #undef G8_LO_PRODUCTS
 #endif
 
+#if ACC_PROBE
+    if (!accLayoutOk)
+    {
+        [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++) acc[i][j] = Acc2(asfloat(0x7FC00000u));
+    }
+#endif
+    #undef ACC_PROBE
 #if GEMM_SPLIT
 #if Y_SPLIT
-#if FRAG_N % 2 != 0 || N % 32 != 0 || SPLITK != 1 || MOE || DUAL || MULTI > 1 || !SL_TARGET_CUDA
-#error "Y_SPLIT needs an even FRAG_N, N % 32 == 0, no K split, experts, dual or multi-output form, and CUDA C++"
+#if FRAG_N % 2 != 0 || N % 32 != 0 || SPLITK != 1 || MOE || DUAL || MULTI > 1
+#error "Y_SPLIT needs an even FRAG_N, N % 32 == 0, no K split, experts, dual or multi-output form"
 #endif
-    // Straight from the accumulator registers (cuda_mma.slang): lane 4 g + c holds, of fragment (i, j), rows g and g + 8 (h) at
-    // columns 2 c, 2 c + 1 of each 8-column half (t0, t1). Fragments j, j + 1 (j even; wn is a multiple of 32) are one 32-column
+    // Straight from the accumulator registers (cuda_mma.slang; on SPIR-V the cooperative-matrix elements of DeviceFeatures.
+    // MatrixMmaLayout devices, verified once by ACC_PROBE, #834): lane 4 g + c holds, of fragment (i, j), rows g and g + 8 (h) at
+    // columns 2 c, 2 c + 1 of each 8-column half (element 4 h + 2 half + odd). Fragments j, j + 1 (j even; wn is a multiple of 32) are one 32-column
     // block, of which a lane holds 8 values per row and the 4 lanes c of a quad the whole row: its largest magnitude by two
     // exchanges, then each lane's adjacent pairs as one hi and one lo word (split_h2, split_rows' rounding), the f32 pairs too with
     // Y_SPLIT 1, and lane c = 0 the inverse block scale. No shared-memory staging: the staged store (16 lanes per row, 16-lane
@@ -3422,9 +3465,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
                 for (uint q = 0; q < 8; q++)
                 {
                     uint n = nb + 16 * (q >> 2) + 8 * ((q >> 1) & 1) + 2 * (lane % 4) + (q & 1);
-                    Acc2 a = acc[i][j + (q >> 2)];
-                    float4 r = ((q >> 1) & 1) != 0 ? a.t1 : a.t0;
-                    float raw = (q & 1) != 0 ? (h != 0 ? r.w : r.y) : (h != 0 ? r.z : r.x);
+                    float raw = acc[i][j + (q >> 2)][4 * h + (q & 3)];
                     v[q] = live ? YS_STORE(raw * xr * wrs[j / 2][q], t, n, j / 2, q) : 0.0;
                 }
                 float m = 0;

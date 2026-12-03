@@ -712,7 +712,7 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// Let split-f16 GEMMs (store or split-K reduction, after a fused epilogue such as GELU) whose output feeds another split-f16 GEMM write
-    /// it as block-split rows, one scale per 32 values, which that GEMM reads with per-block scales (no split pass; #429, CUDA C++);
+    /// it as block-split rows, one scale per 32 values, which that GEMM reads with per-block scales (no split pass; #429; CUDA C++, and Vulkan on MatrixMmaLayout devices, #834);
     /// <c>SHARPLIGHT_GEMM_SPLIT_COPY=0</c> keeps the f32 output and the split pass.
     /// </summary>
     public static bool GemmSplitCopy { get; } = IsNotZero("SHARPLIGHT_GEMM_SPLIT_COPY");

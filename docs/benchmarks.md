@@ -32952,7 +32952,7 @@ What changed:
   multiply-add, exact: powers of two). The scale is fetched with the x tile by the thread loading the row's first 8 values and staged
   in shared memory beside it.
 - Only on CUDA C++ (both forms use the mma register layout of cuda_mma.slang); SPIR-V and fast precision keep the row-split pass
-  (follow-ups). Switch: `SHARPLIGHT_GEMM_SPLIT_COPY=0` restores the pass.
+  (follow-ups; Vulkan on NVIDIA since #834, §398). Switch: `SHARPLIGHT_GEMM_SPLIT_COPY=0` restores the pass.
 
 Accuracy: a block's values are scaled by the block's own maximum instead of the row's, so no value loses more bits than with row scales.
 `GemmSplitCopyTests.ChainErrorAtMostF32` (two chained f32-weight matmuls against f64): relative RMS 2.4-2.8e-7 against 3.1-7.0e-7 for the
@@ -39625,7 +39625,35 @@ ENGINES=sharplight SHARPLIGHT_DELTA_CHUNK_PARTS=2 bench/s234_gate.sh gap gap_27b
 python3 bench/s42_summarize.py bench/results/s1238/gap_27b qwen38-27b-fp8:vllm:fp8
 ```
 
-## 397. W4A16 / int4 group-32 prompt GEMMs on the int8 MMA GEMM (#1330, #1293 finding): Q4Z_G32 / Q4Z_G128 (GPTQ / AWQ / compressed-tensors int4) on `gemm_mmq_native` — Qwen3.8-27B AWQ-INT4 prefill 1.48-1.70x at 512-32K tokens (3,557 → 6,062 tok/s at 512, 3,534 → 5,248 at 32K; the Q4_K_M GGUF does 5,534 at 2,048), Gemma 4 E4B QAT W4A16 1.38 / 1.54x at 512 / 4K; decode and PPL unchanged (RTX 5090, CUDA) (2026-12-03)
+## 398. Block-split GELU outputs on NVIDIA Vulkan (#834, follow-up of §303): vit-base b8 9.79 → 9.39 ms (-4.1 %), b1 2.29 → 2.09 ms, convnext-tiny b8 4.10 → 3.89 ms (-5.1 %), b1 1.33 → 1.24 ms; parity unchanged (RTX 4090, Vulkan) (2026-12-03)
+
+Issue #834. §303's block-split rows (`Y_SPLIT` store / `splitk_reduce`, `X_BLOCKS` reader) were CUDA C++ only because both kernel forms
+addressed the accumulators by `CuAccF`'s registers (`.t0 / .t1`). They now use element access (`acc[i][j][e]`, element e of lane 4 g + c
+at row g + 8 (e >> 2), column 2 c + (e & 1) + 8 ((e >> 1) & 1)), which `CuAccF` and NVIDIA's cooperative matrices share; the CUDA reader
+keeps its float4 multiply-add. `ProducerBlockSplitCopy` is gated on CUDA C++ or `DeviceFeatures.MatrixMmaLayout`. On SPIR-V gemm_cm2 with
+`Y_SPLIT` / `X_BLOCKS` checks the element order once per workgroup (`ACC_PROBE`: an accumulator loaded from the A tile before its first
+staging, two barriers) and stores NaN where it differs, as matmul_skinny's `sk_direct_layout` does.
+
+`bench/results/s429/ab.sh vulkan 1 8` (OnnxBench strict, three alternated rounds, GPU-timestamp minima in ms; "off" =
+`SHARPLIGHT_GEMM_SPLIT_COPY=0`; raw: `bench/results/s429/vulkan-rtx4090.txt`):
+
+| model | batch | off | on |
+|---|---|---|---|
+| vit-base-patch16-224 | 1 | 2.288-2.290 | 2.086-2.244 (-2 to -9 %) |
+| vit-base-patch16-224 | 8 | 9.791-9.803 | 9.394-9.403 (-4.1 %) |
+| convnext-tiny | 1 | 1.327-1.331 | 1.236-1.328 (0 to -7 %) |
+| convnext-tiny | 8 | 4.098-4.103 | 3.884-3.890 (-5.1 %) |
+
+ORT parity: vit b8 worst RMS 1.088e-6 → 1.080e-6, convnext b8 3.271e-6 → 3.280e-6. On the 4090's Vulkan path vit's [768→3072] + GELU is a
+split-K GEMM, so its `splitk_reduce` writes the rows (`--profile` b8: reduce 23.6 → 15.4 µs, the [3072→768] `split_rows` pass, 17.4 µs,
+gone). Pipeline statistics (`SHARPLIGHT_VK_PIPELINE_STATS=1`, both models at b8): the new `Y_SPLIT` epilogue variants of gemm_cm2 take
+224-255 registers; several sit at 255 with 144 bytes of local memory (3 pipelines for vit, 12 for convnext) (as §211.3's split pipelines, which already spill 160 bytes
+without the switch). The gains above include that spill.
+
+`GemmSplitCopyTests` and `SplitHalfGemmTests` (Sharplight.Vulkan.Tests) pass on the RTX 4090 with the block-split path; `GemmSplitCopyCodeTests`
+lowers SPIR-V with and without `MatrixMmaLayout` (slangc compiles the `Y_SPLIT` / `X_BLOCKS` kernels).
+
+## 399. W4A16 / int4 group-32 prompt GEMMs on the int8 MMA GEMM (#1330, #1293 finding): Q4Z_G32 / Q4Z_G128 (GPTQ / AWQ / compressed-tensors int4) on `gemm_mmq_native` — Qwen3.8-27B AWQ-INT4 prefill 1.48-1.70x at 512-32K tokens (3,557 → 6,062 tok/s at 512, 3,534 → 5,248 at 32K; the Q4_K_M GGUF does 5,534 at 2,048), Gemma 4 E4B QAT W4A16 1.38 / 1.54x at 512 / 4K; decode and PPL unchanged (RTX 5090, CUDA) (2026-12-03)
 
 The #1292 matrix (§364 protocol, RTX PRO 6000) had `cyankiwi/Qwen3.8-27B-AWQ-INT4` (compressed-tensors pack-quantized int4, group 32;
 the importer stores it as `q4z_g32`: `{f16 d; f16 z; u8 qs[16]}`, value (q - z) d) at 0.80-0.86x of vLLM's Marlin prefill, while the
