@@ -510,6 +510,8 @@ Left for after 0.6: the positional `Fit` records (`MachineProfile`, `FitConfigur
 | `VideoEnhancementResult(IReadOnlyList<ImageInput> Frames, double FramesPerSecond, long Seed)` | `VideoEnhancementResult(VideoClip Video, long Seed)` | source |
 | `VideoEnhancementResult.Frames` / `FramesPerSecond` / `Width` / `Height` | `VideoEnhancementResult.Video.Frames` / `.FramesPerSecond` / `.Width` / `.Height` | source |
 | `VideoEnhancementResult.ToClip()` | `VideoEnhancementResult.Video` | source |
+| `VideoEnhancementUpdate(Phase, Batch, TotalBatches, Result, IReadOnlyList<ImageInput>? Frames)` | `VideoEnhancementUpdate(Phase, Step, TotalSteps, Result, VideoClip? Preview)` (#1135; `Step` is still the 0-based batch) | source |
+| `VideoEnhancementUpdate.Batch` / `TotalBatches` / `Frames` | `VideoEnhancementUpdate.Step` / `TotalSteps` / `Preview.Frames` | source |
 
 **Area 6: Audio generation and audio embeddings**
 
@@ -518,6 +520,8 @@ Left for after 0.6: the positional `Fit` records (`MachineProfile`, `FitConfigur
 | `AudioGenerationDefaults(Steps, GuidanceScale, SupportsLyrics, SupportsNegativePrompt, SupportsShift)` | `AudioGenerationDefaults(Steps, GuidanceScale)` | source |
 | `AudioGenerationDefaults.SupportsLyrics` / `SupportsNegativePrompt` / `SupportsShift` | `AudioGenerationCapabilities.SupportsLyrics` / `SupportsNegativePrompt` / `SupportsShift` (`IAudioGenerator.Capabilities`) | source |
 | (new) | `IAudioGenerator.Capabilities` (implementations must add it) | source |
+| `IMusicGenerator.AcceptsMelody` | `IMusicGenerator.Capabilities.SupportsMelody` (`MusicGenerationCapabilities`, #1135) | source |
+| (new) | `IMusicGenerator.Capabilities` (implementations must add it; `AcceptsMelody` had a default) | source |
 | (new) | `AudioGenerationOptions.PreviewInterval` (`int`, 0 = none; the built-in diffusion generators make no previews) | source |
 | `AudioGenerationUpdate(Step, TotalSteps, Result, AudioBuffer? Audio)` / `AudioGenerationUpdate.Audio` | `AudioGenerationUpdate(Step, TotalSteps, Result, AudioBuffer? Preview)` / `AudioGenerationUpdate.Preview` | source |
 | `Task<ReadOnlyMemory<float>> IAudioEmbedder.EmbedAudioAsync(...)` | `Task<AudioEmbeddingResult> IAudioEmbedder.EmbedAudioAsync(...)` (the vector is `AudioEmbeddingResult.Embedding`) | source |

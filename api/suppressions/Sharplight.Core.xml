@@ -3419,6 +3419,62 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.VideoEnhancement.VideoEnhancementUpdate.#ctor(Sharplight.VideoEnhancement.VideoEnhancementPhase,System.Int32,System.Int32,Sharplight.VideoEnhancement.VideoEnhancementResult,System.Collections.Generic.IReadOnlyList{Sharplight.Vision.ImageInput})</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.VideoEnhancement.VideoEnhancementUpdate.Deconstruct(Sharplight.VideoEnhancement.VideoEnhancementPhase@,System.Int32@,System.Int32@,Sharplight.VideoEnhancement.VideoEnhancementResult@,System.Collections.Generic.IReadOnlyList{Sharplight.Vision.ImageInput}@)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.VideoEnhancement.VideoEnhancementUpdate.get_Batch</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.VideoEnhancement.VideoEnhancementUpdate.get_Frames</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.VideoEnhancement.VideoEnhancementUpdate.get_TotalBatches</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.VideoEnhancement.VideoEnhancementUpdate.set_Batch(System.Int32)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.VideoEnhancement.VideoEnhancementUpdate.set_Frames(System.Collections.Generic.IReadOnlyList{Sharplight.Vision.ImageInput})</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.VideoEnhancement.VideoEnhancementUpdate.set_TotalBatches(System.Int32)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.VideoGeneration.VideoGenerationDefaults.#ctor(System.Int32,System.Int32,System.Int32,System.Double,System.Int32,System.Single,System.String,System.Int32,System.Int32,System.Boolean,System.String,System.Boolean,System.Boolean)</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
@@ -3994,6 +4050,13 @@
   <Suppression>
     <DiagnosticId>CP0006</DiagnosticId>
     <Target>P:Sharplight.Audio.IAudioGenerator.Capabilities</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0006</DiagnosticId>
+    <Target>P:Sharplight.Audio.IMusicGenerator.Capabilities</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>

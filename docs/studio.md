@@ -724,7 +724,7 @@ such as `[verse]` and `[chorus]`; empty is an instrumental) next to the prompt, 
 *Seed*, *Steps* and *Shift* (0 uses the model's own values: 8 steps for turbo), and *Lyrics language*. *Guidance* is shown only for models that are not
 distilled (an id with `turbo` hides it), and the token-sampling controls (*Greedy*, *Temperature*, *Top-k*) belong to MusicGen only and are hidden. The
 lyrics are kept in the run's history. MusicGen melody models (an id with `melody`, #862) show the audio input in the music mode too: a chosen file is the
-reference melody the music follows (`MusicGenerationRequest.Melody`, when the generator's `AcceptsMelody`); without one they generate from the prompt alone. In the tagging mode (`audio-embedding`, CLAP) *Long audio* sets what happens to a recording longer than
+reference melody the music follows (`MusicGenerationRequest.Melody`, when the generator's `Capabilities.SupportsMelody`); without one they generate from the prompt alone. In the tagging mode (`audio-embedding`, CLAP) *Long audio* sets what happens to a recording longer than
 the model's 10-s clip (`AudioClassificationOptions.LongAudio`): *First clip*, *Average clips* (every clip tagged, embeddings averaged) or *Fusion* (the
 whole recording in one pass through the feature fusion of models such as laion/clap-htsat-fused; others take the first clip). Once the model is
 resident the default follows it: *Fusion* when its encoder takes several mel views (component config `views` > 1), else *First clip*; a choice the

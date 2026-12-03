@@ -42,7 +42,7 @@ public class MusicGenTests
         // A reference may use its own prompt (<model>_prompt.txt): greedy codes flip at near-ties of the guided logits, so each reference avoids one.
         string prompt = File.Exists(AudioModels.Reference(ReferenceOf(name, "prompt.txt"))) ? File.ReadAllText(AudioModels.Reference(ReferenceOf(name, "prompt.txt"))) : Prompt;
         var request = new MusicGenerationRequest { Prompt = prompt, Duration = TimeSpan.FromSeconds(frames / generator.FrameRate), Melody = MelodyOf(name) };
-        Assert.Equal(request.Melody is not null, generator.AcceptsMelody);
+        Assert.Equal(request.Melody is not null, generator.Capabilities.SupportsMelody);
         var options = new MusicGenerationOptions { Greedy = true };
 
         var codes = await generator.GenerateCodesAsync(request, options);
@@ -136,7 +136,7 @@ public class MusicGenTests
         RequireAll();
         using var model = AudioModels.Load(AudioModels.Open(gpu: false), AudioModels.Model(Model));
         using var generator = AudioModels.Client<IMusicGenerator>(model);
-        Assert.False(generator.AcceptsMelody);
+        Assert.False(generator.Capabilities.SupportsMelody);
         var request = new MusicGenerationRequest { Prompt = Prompt, Duration = TimeSpan.FromSeconds(0.1), Melody = new AudioBuffer(new float[32000], 32000) };
         await Assert.ThrowsAsync<ArgumentException>(() => generator.GenerateCodesAsync(request));
     }

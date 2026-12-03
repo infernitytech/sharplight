@@ -153,7 +153,7 @@ internal sealed class SeedVrEnhancer : IVideoEnhancer
                 var images = Decode(plan, plan.Batches[b], restored[b], kept ?? Prepare(request, plan, b), cancellationToken);
                 restored[b] = [];
                 all.AddRange(images);
-                emit(new VideoEnhancementUpdate(VideoEnhancementPhase.Decoding, b, batches, Frames: images));
+                emit(new VideoEnhancementUpdate(VideoEnhancementPhase.Decoding, b, batches, Preview: new VideoClip(images, plan.FramesPerSecond)));
             }
 
             var result = new VideoEnhancementResult(new VideoClip(all, plan.FramesPerSecond), plan.Seed);

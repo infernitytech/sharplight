@@ -12,6 +12,9 @@ public interface IMusicGenerator : ITaskClient
     /// <summary>The model's own defaults (guidance, sampling), which the <see langword="null"/> values of the per-request options resolve to.</summary>
     public MusicGenerationDefaults Defaults { get; }
 
+    /// <summary>What the model accepts beyond a prompt and a duration (a reference melody).</summary>
+    public MusicGenerationCapabilities Capabilities { get; }
+
     /// <summary>The sample rate of the generated audio.</summary>
     public int SampleRate { get; }
 
@@ -20,9 +23,6 @@ public interface IMusicGenerator : ITaskClient
 
     /// <summary>The longest music the model generates in one request.</summary>
     public TimeSpan MaxDuration { get; }
-
-    /// <summary>True when the model is conditioned on a reference melody too (<see cref="MusicGenerationRequest.Melody"/>; MusicGen melody).</summary>
-    public bool AcceptsMelody => false;
 
     /// <summary>Generates the music (stereo models: two channels, interleaved).</summary>
     /// <param name="request">What to generate.</param>

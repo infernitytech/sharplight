@@ -447,7 +447,7 @@ internal sealed partial class VideoEnhancementPageViewModel : InferencePageViewM
             await foreach (var update in lease.Client.EnhanceStreamingAsync(request, plan.Options, context.CancellationToken).ConfigureAwait(false))
             {
                 ShowProgress(context, update);
-                if (update.Frames is { Count: > 0 } frames)
+                if (update.Preview?.Frames is { Count: > 0 } frames)
                 {
                     Compare.Add(firstIndex: finished, originals, frames);
                     finished += frames.Count;
@@ -497,13 +497,13 @@ internal sealed partial class VideoEnhancementPageViewModel : InferencePageViewM
 
     private void ShowProgress(RunContext context, VideoEnhancementUpdate update)
     {
-        int total = Math.Max(1, update.TotalBatches);
-        string batch = total > 1 ? $"Batch {update.Batch + 1} of {total}: " : "";
+        int total = Math.Max(1, update.TotalSteps);
+        string batch = total > 1 ? $"Batch {update.Step + 1} of {total}: " : "";
         (string text, double fraction) = update.Phase switch
         {
-            VideoEnhancementPhase.Encoding => ($"{batch}encoding", (update.Batch + 0.05) / total),
-            VideoEnhancementPhase.Restoring => ($"{batch}restoring", (update.Batch + 0.15) / total),
-            VideoEnhancementPhase.Decoding => ($"{batch}decoding", (update.Batch + (update.Frames is null ? 0.85 : 1.0)) / total),
+            VideoEnhancementPhase.Encoding => ($"{batch}encoding", (update.Step + 0.05) / total),
+            VideoEnhancementPhase.Restoring => ($"{batch}restoring", (update.Step + 0.15) / total),
+            VideoEnhancementPhase.Decoding => ($"{batch}decoding", (update.Step + (update.Preview is null ? 0.85 : 1.0)) / total),
             _ => ("Done", 1.0),
         };
         context.Report(Math.Min(1, fraction), text);

@@ -78,7 +78,7 @@ internal sealed class VideoEnhancementRunner(EnhanceVideoSettings settings)
         {
             phaseStart.TryAdd(update.Phase, stopwatch.Elapsed.TotalSeconds);
             result = update.Result ?? result;
-            Console.Write($"\r{update.Phase,-10} batch {update.Batch + 1}/{update.TotalBatches}  {stopwatch.Elapsed.TotalSeconds:F1} s   ");
+            Console.Write($"\r{update.Phase,-10} batch {update.Step + 1}/{update.TotalSteps}  {stopwatch.Elapsed.TotalSeconds:F1} s   ");
         }
 
         Console.WriteLine();

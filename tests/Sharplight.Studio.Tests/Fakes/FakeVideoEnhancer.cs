@@ -53,7 +53,7 @@ internal sealed class FakeVideoEnhancer : IVideoEnhancer
             int count = Math.Min(perBatch, request.Frames.Count - batch * perBatch);
             var decoded = Enumerable.Range(0, count).Select(i => FakeImageGenerator.Gradient(width, height, (batch * perBatch + i) * 10)).ToList();
             output.AddRange(decoded);
-            yield return new VideoEnhancementUpdate(VideoEnhancementPhase.Decoding, batch, batches, Frames: decoded);
+            yield return new VideoEnhancementUpdate(VideoEnhancementPhase.Decoding, batch, batches, Preview: new VideoClip(decoded, request.FramesPerSecond ?? 24));
             if (AfterBatch is { } after)
             {
                 await after(batch).WaitAsync(cancellationToken);

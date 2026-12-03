@@ -73,6 +73,7 @@ internal sealed class MusicGeneratorClient : IMusicGenerator, IMusicCodeGenerato
         _codec = model.CompileComponent(ModelComponentRoles.Vocoder, AudioCodecGraphs.DecodeGraph);
         _tokens = _text.Graph.Inputs.First(v => v.Input!.Name == MusicGenerationGraphs.TokensInput);
         Prepended = decoder.ConfigValue(MusicGenerationGraphs.ConditioningKey, "") == MusicGenerationGraphs.PrependedConditioning;
+        Capabilities = new MusicGenerationCapabilities { SupportsMelody = Prepended };
         if (Prepended)
         {
             _chromaBins = text.ConfigValue(MusicGenerationGraphs.ChromaBinsKey, 12);
@@ -110,7 +111,7 @@ internal sealed class MusicGeneratorClient : IMusicGenerator, IMusicCodeGenerato
     /// <remarks>Melody models count the conditioning rows (chroma rows and a prompt of up to <see cref="MelodyPromptAllowance"/> tokens) against the positions.</remarks>
     public TimeSpan MaxDuration => TimeSpan.FromSeconds((_maxSteps - _depth - (Prepended ? _chromaRows + MelodyPromptAllowance : 0)) / FrameRate);
 
-    public bool AcceptsMelody => Prepended;
+    public MusicGenerationCapabilities Capabilities { get; }
 
     /// <summary>The prompt tokens <see cref="MaxDuration"/> leaves room for on melody models; longer prompts shorten the longest music.</summary>
     private const int MelodyPromptAllowance = 64;
