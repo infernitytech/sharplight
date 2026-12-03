@@ -550,6 +550,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
             Service = new ModelServiceOptions { DefaultMaxTokens = 0, ImageDecoder = ChatRequestMapper.DecodeImage, VideoDecoder = VideoDecoderFor(_engine.Services) },
             // A chat audio tower (the request's audio auxiliary, or the one the importer finds beside the GGUF) is loaded for audio parts.
             AudioInput = true,
+            OwnVoice = settings.OwnVoice,
         };
         return new LlmChatModelLoader(_engine.Loader, id, request.Path, load, chat);
     }

@@ -85,6 +85,9 @@ public sealed record HostedModelSettings
     /// <summary>Where speech recognizers compute their log-mel features (<see cref="Tasks.TaskLoadOptions.AudioFeatureExtraction"/>).</summary>
     public Tasks.AudioFeatureExtraction AudioFeatureExtraction { get; init; } = Tasks.AudioFeatureExtraction.Auto;
 
+    /// <summary>Speak a chat model's answers in its own voice when its speech models lie beside it (<see cref="Llm.Serving.Hosting.ChatModelOptions.OwnVoice"/>).</summary>
+    public bool OwnVoice { get; init; } = true;
+
     /// <summary>Unload after it served nothing for this long, or null for never.</summary>
     public TimeSpan? IdleTimeout { get; init; }
 
@@ -170,6 +173,7 @@ public sealed record HostedModelSettings
             MatrixPrecision = model.MatrixPrecision ?? defaults.MatrixPrecision ?? Runtime.MatrixPrecision.Strict,
             PackageGraphs = model.PackageGraphs ?? defaults.PackageGraphs ?? Models.PackageGraphs.Auto,
             AudioFeatureExtraction = model.AudioFeatureExtraction ?? defaults.AudioFeatureExtraction ?? Tasks.AudioFeatureExtraction.Auto,
+            OwnVoice = model.OwnVoice ?? defaults.OwnVoice ?? true,
             IdleTimeout = idle > TimeSpan.Zero ? idle : null,
             MaxQueue = model.MaxQueue ?? defaults.MaxQueue ?? 64,
             PrefillChunk = model.PrefillChunk ?? defaults.PrefillChunk ?? 0,
