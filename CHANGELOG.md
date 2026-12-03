@@ -10,6 +10,9 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Sharplight.Native alphas on nuget.org (#1074, docs/releasing.md "Prerelease feed"): the C API package gets the managed packages' daily
+  `0.6.0-alpha.<height>` (c-api.yml's schedule repacks the newest green `main` run's seven runtime archives; no build).
+
 Video files in chat (#1067, docs/api-overview.md "Serve over HTTP"): `ChatVideoDecoder` turns video files into model input with the bundled
   FFmpeg, sampled as qwen-omni-utils does (`ChatVideoSampling`: 2 frames per second, multiples of 2, Qwen's resize) plus the audio track; hosting
   sets it as `ModelServiceOptions.VideoDecoder`. `/v1/chat/completions` takes `video_url` parts (base64 data URLs) and `use_audio_in_video`
