@@ -256,7 +256,7 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
                 tts.Dispose();
                 throw;
             }
-        }, lifetime);
+        }, lifetime, _chat.VoiceLibrary);
     }
 
     private Tasks.TaskLoadOptions PairedLoadOptions() => new()

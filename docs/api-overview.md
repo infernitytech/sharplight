@@ -1163,6 +1163,23 @@ video (Qwen2.5-Omni) hear the track unless the request sets `"use_audio_in_video
   abandons the session. Authentication, the `sharplight-realtime` / `sharplight-insecure-api-key.<key>` subprotocols, back-pressure and
   `app.UseWebSockets()` work as on the conversation WebSocket below; the usage record's API name is `openai.audio.transcriptions` for both forms.
 
+### Saved voices over HTTP
+
+With `ServeHostModels`, `/v1/audio/voices` (#1163) keeps voices taken from recordings in the server's `VoiceLibrary` (a registered `VoiceLibrary` service,
+else `StorageLayout`'s `voices` folder, the one Studio uses; 501 without either):
+
+- `POST` (multipart): `model`, `name`, `file` (the recording, any format the registered decoder reads) and optional `reference_text`. The model is a host task
+  model with an `IVoiceCloner` client (voice-cloning speech synthesizers, MiniCPM-o 4.5's token2wav codec when imported with its ONNX encoders) or a chat model
+  whose own voice takes voices (`IChatSpeechOutput.VoiceArchitecture`, MiniCPM-o 4.5). The voice is saved (replacing one of that name) and described as
+  `{"id", "object": "voice", "name", "architecture", "created_at", "model"}`; the recording is metered as input audio. 404 for a task model that takes no
+  voices, 400 for a built-in voice's name or a chat model without a cloning voice.
+- `GET` (optional `?architecture=`): `{"object": "list", "data": [voice, ...]}`.
+- `DELETE /v1/audio/voices/{name}`: `{"id", "object": "voice", "deleted": true}`, 404 when there is none.
+
+A saved voice's name then works as `voice` of `/v1/audio/speech` and `audio.voice` of chat completions: for a voice-cloning synthesizer that has no voice of
+that name, the library's voice of its `VoiceArchitecture` is passed as `SpeechVoice.FromProfile`; a chat model's own voice (MiniCPM-o 4.5) lists the
+library's `minicpmo-token2wav` voices among its voices and streams them from the library's file (`ChatModelOptions.VoiceLibrary`, set by hosting).
+
 ### Spoken conversation over HTTP
 
 `/v1/audio/conversation` (#876) serves `speech-to-speech` models (`ISpeechConversation`, Moshi): registered ones
