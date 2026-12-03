@@ -103,6 +103,43 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>
+    /// The offline toolchain is found where an installed Xcode has the Metal compiler even when <c>xcode-select</c> points at the Command
+    /// Line Tools (#1235): Find retries <c>xcrun</c> with <c>DEVELOPER_DIR</c> set to the Xcode's developer directory, and the compiles
+    /// use the same environment.
+    /// </summary>
+    [Fact]
+    public void ToolchainFallsBackToAnInstalledXcode()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
+        Assert.SkipUnless(DiagnosticSwitches.Metallibs, "SHARPLIGHT_MTL_METALLIB=0.");
+        Assert.SkipWhen(!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DEVELOPER_DIR")), "DEVELOPER_DIR is set; the fallback only runs without it.");
+        string? xcode = MetalToolchain.XcodeDeveloperDirectories().FirstOrDefault(HasMetal);
+        Assert.SkipWhen(xcode is null && MetalToolchain.Default is null, "No installed Xcode has the Metal toolchain.");
+
+        var toolchain = MetalToolchain.Default;
+        Assert.True(toolchain is not null, MetalToolchain.MissingReason);
+        Assert.Equal("", MetalToolchain.MissingReason);
+        var library = toolchain.Compile("kernel void k(device float* a [[buffer(0)]]) { a[0] = 1.0f; }", out string? error, TestContext.Current.CancellationToken);
+        Assert.True(library is { Length: > 0 }, error);
+    }
+
+    private static bool HasMetal(string developerDirectory)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo("xcrun", ["-sdk", "macosx", "-f", "metal"])
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        start.Environment["DEVELOPER_DIR"] = developerDirectory;
+        using var process = System.Diagnostics.Process.Start(start)!;
+        process.StandardOutput.ReadToEnd();
+        process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        return process.ExitCode == 0;
+    }
+
+    /// <summary>
     /// The workgroup FFT of Dft (#1022) compiles to MSL: Whisper's 400-point one-sided spectrum (radices 4, 4, 5, 5), an 840-point complex
     /// transform (4, 2, 3, 5, 7) and a vocoder's 1024-point inverse with real output, with the row in threadgroup memory and the double-f32
     /// products on fma.
