@@ -20,7 +20,7 @@ call `services.AddSharplight()`.
 | `Sharplight.Vulkan.MoltenVK` | MoltenVK for the Vulkan provider on macOS (native library only; inactive elsewhere) | none (opt-in: Mac applications that run the Vulkan provider add it; `Sharplight.Vulkan` does not reference it, #661) |
 | `Sharplight.Audio` | Native audio: decoders (WAV, FLAC, MP3, Ogg Vorbis, Ogg Opus), encoders (WAV, Ogg Opus), playback and capture devices | `IAudioDecoder`, `IAudioEncoder`, `IAudioDeviceProvider`, `services.AddSharplightAudio()` |
 | `Sharplight` | One registration entry point that wires up everything above | `services.AddSharplight()`, `SharplightDefaults.CreateServiceProvider()` |
-| `Sharplight.Hosting` | Model hosting for servers and apps: a `ModelHost` from options or JSON (chat, embedding, reranker and task models on shared devices), placement, fit planning, status for health checks and cluster coordinators ([hosting.md](hosting.md)) | `IModelHostManager`, `ModelHostingOptions`, `HostedModelOptions`, `ModelHostingJson`, `HostStatus`, `FitPlanner`, `services.AddSharplightHosting()` |
+| `Sharplight.Hosting` | Model hosting for servers and apps: a `ModelHost` from options or JSON (chat, embedding, reranker and task models on shared devices), placement, fit planning, status for health checks and cluster coordinators ([hosting.md](hosting.md)) | `IModelHostManager`, `SharplightHostingOptions`, `HostedModelOptions`, `ModelHostingJson`, `HostStatus`, `FitPlanner`, `services.AddSharplightHosting()` |
 | `Sharplight.Distributed` | Multi-node pipeline parallel inference ([multinode.md](multinode.md)): the remote execution provider whose devices are segment workers on other machines, the worker, the TCP transport (mutual TLS optional) | `RemoteProvider`, `RemoteComputeDevice`, `RemoteSegmentOptions`, `SegmentWorker`, `TcpSegmentTransport`, `services.AddRemoteSegments()` |
 | `Sharplight.AspNetCore` | OpenAI- and Anthropic-compatible HTTP endpoints for ASP.NET Core | `AddSharplightServer`, `UseSharplightServer`, `MapSharplightServer`, `AddSharplightEmbeddings`, `AddSharplightReranker`, `AddSharplightSpeechRecognizer` |
 | `Sharplight.Hub` | Search and pull Hugging Face models into a local store ([model-hub.md](model-hub.md)) | `HubClient`, `ModelPuller`, `ModelStore` |
@@ -317,7 +317,7 @@ Task clients are safe to call from a UI thread, and implementations (built-in or
   throws `OperationCanceledException` after releasing what it allocated. Cancel it only to abandon the model. `ModelHost.CancelLoad(name)`
   (`IModelHostManager.CancelLoad`) stops a hosted load; `UnloadAsync` of a loading model cancels it too (a pinned one's only with `force`), and so
   does the host's disposal. The model goes back to `Unloaded` and the requests waiting for it get `ModelLoadCanceledException`
-  (`model_load_canceled`, HTTP 503). Hosted loaders observe the token of `IHostedModelLoader.Prepare` through `IPreparedModel.Load(limit, token)`.
+  (`model_load_canceled`, HTTP 503). Hosted loaders observe the token of `IHostedModelLoader.Prepare` through `IPreparedModel.Load(limit, cancellationToken)`.
   A cancel that sees the load in progress always wins: if the load finishes in between, the host disposes the instance instead of publishing a
   model whose token is cancelled (#647). The token of `ModelHost.LoadAsync` / `IModelHostManager.LoadAsync` ends the wait and, when no other
   caller (a request, another `LoadAsync`) still waits for that load, cancels it too; a request's own token (`AcquireAsync`) only ends its wait, so
@@ -1013,7 +1013,7 @@ host.Register(new ModelRegistration
 });
 
 using var lease = await host.AcquireAsync("qwen3-4b");            // loads if needed
-var chat = lease.As<ChatModelInstance>().Service;
+var chat = lease.As<IChatModel>().Service;
 ```
 
 ## 4. Serve over HTTP
@@ -1404,7 +1404,7 @@ foreach (var set in store?.ArtifactSets ?? [])
 - Feature toggles (#491): the engine's diagnostic, tuning and A/B switches (`SHARPLIGHT_NO_DUAL`, `SHARPLIGHT_CPU_INT_GEMM`, ...,
   documented on each project's `DiagnosticSwitches`) are process-wide and read through `Sharplight.Runtime.FeatureToggles`. Hosts set
   them on their options objects — `DeviceOptions.FeatureToggles` (applied when a provider opens the device),
-  `TaskLoadOptions.FeatureToggles` (when a model loads) or `ModelHostingOptions.FeatureToggles` (`"featureToggles": { "NO_DUAL": "1" }`
+  `TaskLoadOptions.FeatureToggles` (when a model loads) or `SharplightHostingOptions.FeatureToggles` (`"featureToggles": { "NO_DUAL": "1" }`
   in the hosting JSON / configuration section) — or call `FeatureToggles.Set` at startup; names may leave out the `SHARPLIGHT_` prefix.
   A value set from code wins over the environment variable of the same name, which remains the fallback. Most toggles are read once,
   so changing one that was already read to another value throws `InvalidOperationException` instead of being ignored.

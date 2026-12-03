@@ -3,9 +3,9 @@ using Sharplight.Llm.Serving.Hosting;
 namespace Sharplight.Hosting;
 
 /// <summary>
-/// The effective settings of one hosted model: its <see cref="HostedModelOptions"/> with every unset value taken from
-/// <see cref="ModelHostingOptions.Defaults"/>. What the loaders (<see cref="Loaders.IHostedModelLoaderFactory"/>) and the placement
-/// policy see.
+/// The effective settings of one hosted model, the resolved read-only form of <see cref="HostedModelTuning"/>: its <see cref="HostedModelOptions"/>
+/// with every unset key taken from <see cref="SharplightHostingOptions.Defaults"/>, and every key unset there too from the built-in default.
+/// What the loaders (<see cref="Loaders.IHostedModelLoaderFactory"/>) and the placement policy see.
 /// </summary>
 public sealed record HostedModelSettings
 {
@@ -16,9 +16,9 @@ public sealed record HostedModelSettings
     public required string Path { get; init; }
 
     /// <summary>What the model does.</summary>
-    public required ModelKind Kind { get; init; }
+    public required HostedModelKind Kind { get; init; }
 
-    /// <summary>The task kind of a <see cref="ModelKind.Task"/> model, the optional one of an embedding or reranker model (<see cref="HostedModelOptions.Task"/>), else null.</summary>
+    /// <summary>The task kind of a <see cref="HostedModelKind.TaskModel"/> model, the optional one of an embedding or reranker model (<see cref="HostedModelOptions.Task"/>), else null.</summary>
     public string? Task { get; init; }
 
     /// <summary>The device specification (<see cref="DeviceSpecifications"/>).</summary>
@@ -30,15 +30,12 @@ public sealed record HostedModelSettings
     /// <summary>Maximum rows of one forward pass.</summary>
     public required int BatchTokens { get; init; }
 
-    /// <summary>Concurrent sequences.</summary>
-    public required int Slots { get; init; }
-
     /// <summary>
-    /// Concurrent conversations of a speech-to-speech model, or concurrent live transcriptions of a speech-recognition model (<see cref="HostedModelOptions.Slots"/>, default 1,
-    /// not <see cref="HostedModelDefaults.Slots"/>): one conversation / recognizer client each over the shared weights
-    /// (<see cref="Loaders.TaskKindClients.ClientCount(string, HostedModelSettings)"/>).
+    /// Concurrent sequences of a chat model (default 4); concurrent conversations of a speech-to-speech model or concurrent live transcriptions of a
+    /// speech-recognition model (default 1: one conversation / recognizer client each over the shared weights,
+    /// <see cref="Loaders.TaskKindClients.ClientCount(string, HostedModelSettings)"/>).
     /// </summary>
-    public int ConversationSlots { get; init; } = 1;
+    public required int Slots { get; init; }
 
     /// <summary>Paged KV cache size in tokens, or null.</summary>
     public long? KvCacheTokens { get; init; }
@@ -97,7 +94,7 @@ public sealed record HostedModelSettings
     /// <summary>The block-scaled FP8 mode where it applies (<see cref="Tasks.TaskLoadOptions.BlockScaledFp8"/>).</summary>
     public bool BlockScaledFp8 { get; init; } = true;
 
-    /// <summary>Own idle timeout, or null for the host's.</summary>
+    /// <summary>Unload after it served nothing for this long, or null for never.</summary>
     public TimeSpan? IdleTimeout { get; init; }
 
     /// <summary>Waiting requests before new ones are refused.</summary>
@@ -148,77 +145,80 @@ public sealed record HostedModelSettings
     /// <summary>Text shown in listings.</summary>
     public string? Description { get; init; }
 
-    /// <summary>Merges <paramref name="model"/> with <paramref name="defaults"/>.</summary>
-    /// <param name="model">The model's own settings.</param>
-    /// <param name="defaults">The host's defaults.</param>
-    /// <param name="lazyByDefault">Whether models without their own setting load lazily.</param>
+    /// <summary>Merges <paramref name="model"/> with <paramref name="defaults"/> and the built-in defaults.</summary>
+    /// <param name="model">The model and its own tuning keys.</param>
+    /// <param name="defaults">The host's defaults (<see cref="SharplightHostingOptions.Defaults"/>), or null for the built-in ones only.</param>
     /// <returns>The effective settings.</returns>
     /// <exception cref="ArgumentException">The model has no name or no path, or an expert read depth or prediction depth out of range.</exception>
-    public static HostedModelSettings Resolve(HostedModelOptions model, HostedModelDefaults defaults, bool lazyByDefault)
+    public static HostedModelSettings Resolve(HostedModelOptions model, HostedModelTuning? defaults = null)
     {
         ArgumentNullException.ThrowIfNull(model);
-        ArgumentNullException.ThrowIfNull(defaults);
+        defaults ??= new HostedModelTuning();
         if (string.IsNullOrWhiteSpace(model.Name) || string.IsNullOrWhiteSpace(model.Path))
         {
             throw new ArgumentException($"Every hosted model needs a name and a path (got name '{model.Name}', path '{model.Path}').", nameof(model));
         }
 
-        if ((model.ExpertReadDepth ?? defaults.ExpertReadDepth) is < 1)
+        var readDepth = model.ExpertReadDepth ?? defaults.ExpertReadDepth;
+        if (readDepth is < 1)
         {
             throw new ArgumentException($"Model '{model.Name}': expertReadDepth must be at least 1.", nameof(model));
         }
 
-        if ((model.ExpertPredictionLayers ?? defaults.ExpertPredictionLayers) is < 0 or > 2)
+        var predictionLayers = model.ExpertPredictionLayers ?? defaults.ExpertPredictionLayers ?? 1;
+        if (predictionLayers is < 0 or > 2)
         {
             throw new ArgumentException($"Model '{model.Name}': expertPredictionLayers must be 0, 1 or 2.", nameof(model));
         }
 
+        string? device = string.IsNullOrWhiteSpace(model.Device) ? defaults.Device : model.Device;
+        var idle = model.IdleTimeout ?? defaults.IdleTimeout;
+        var expertCache = model.ExpertCacheBytes ?? defaults.ExpertCacheBytes;
         return new HostedModelSettings
         {
             Name = model.Name,
             Path = model.Path,
             Kind = model.Kind,
             Task = model.Task,
-            Device = string.IsNullOrWhiteSpace(model.Device) ? defaults.Device : model.Device,
-            ContextLength = model.ContextLength ?? defaults.ContextLength,
-            BatchTokens = model.BatchTokens ?? defaults.BatchTokens,
-            Slots = Math.Max(1, model.Slots ?? defaults.Slots),
-            ConversationSlots = Math.Max(1, model.Slots ?? 1),
+            Device = string.IsNullOrWhiteSpace(device) ? DeviceSpecifications.Auto : device,
+            ContextLength = model.ContextLength ?? defaults.ContextLength ?? 4096,
+            BatchTokens = model.BatchTokens ?? defaults.BatchTokens ?? 0,
+            Slots = Math.Max(1, model.Slots ?? defaults.Slots ?? (model.Kind == HostedModelKind.Chat ? 4 : 1)),
             KvCacheTokens = model.KvCacheTokens ?? defaults.KvCacheTokens,
             KvCacheType = model.KvCacheType ?? defaults.KvCacheType,
             Projector = model.Projector ?? defaults.Projector,
             ChatTemplate = model.ChatTemplate ?? defaults.ChatTemplate,
             ResponseFormatHint = model.ResponseFormatHint ?? defaults.ResponseFormatHint,
             Auxiliary = model.Auxiliary is { } auxiliary ? new Dictionary<string, string>(auxiliary, StringComparer.Ordinal) : new Dictionary<string, string>(),
-            Lazy = model.Lazy ?? lazyByDefault,
-            Pinned = model.Pinned ?? false,
-            CpuOffload = model.CpuOffload ?? defaults.CpuOffload,
-            ExpertsOnDisk = model.ExpertsOnDisk ?? defaults.ExpertsOnDisk,
+            Lazy = model.Lazy ?? defaults.Lazy ?? false,
+            Pinned = model.Pinned ?? defaults.Pinned ?? false,
+            CpuOffload = model.CpuOffload ?? defaults.CpuOffload ?? false,
+            ExpertsOnDisk = model.ExpertsOnDisk ?? defaults.ExpertsOnDisk ?? false,
             Workers = model.Workers is { } workers ? [.. workers.Where(w => !string.IsNullOrWhiteSpace(w))] : [],
-            MicroBatches = Math.Max(0, model.MicroBatches ?? defaults.MicroBatches),
-            ExpertCacheBytes = model.ExpertCacheGiB is > 0 ? (long)(model.ExpertCacheGiB.Value * (1L << 30)) : null,
-            ExpertReadDepth = model.ExpertReadDepth ?? defaults.ExpertReadDepth,
-            ExpertPredictionLayers = model.ExpertPredictionLayers ?? defaults.ExpertPredictionLayers,
-            MatrixPrecision = model.MatrixPrecision ?? defaults.MatrixPrecision,
-            PackageGraphs = model.PackageGraphs ?? defaults.PackageGraphs,
-            ReducedPrecision = defaults.ReducedPrecision,
-            BlockScaledFp8 = model.BlockScaledFp8 ?? defaults.BlockScaledFp8,
-            IdleTimeout = model.IdleTimeoutSeconds is > 0 ? TimeSpan.FromSeconds(model.IdleTimeoutSeconds.Value) : null,
-            MaxQueue = defaults.MaxQueue,
-            PrefillChunk = defaults.PrefillChunk,
-            PrefixCache = defaults.PrefixCache,
-            KvStateSnapshots = defaults.KvStateSnapshots,
-            KvWindowSlots = defaults.KvWindowSlots,
-            StepTokens = defaults.StepTokens,
-            MinStepTokens = defaults.MinStepTokens,
-            StepFloor = defaults.StepFloor,
-            StepRowsPerSequence = defaults.StepRowsPerSequence,
-            KvAdmission = defaults.KvAdmission,
-            StepShapeBuckets = defaults.StepShapeBuckets,
-            NgramDraftTokens = defaults.NgramDraftTokens,
-            MtpDraftTokens = defaults.MtpDraftTokens,
-            DraftMinConfidence = defaults.DraftMinConfidence,
-            SpeculationMaxBatch = defaults.SpeculationMaxBatch,
+            MicroBatches = Math.Max(0, model.MicroBatches ?? defaults.MicroBatches ?? 0),
+            ExpertCacheBytes = expertCache is > 0 ? expertCache : null,
+            ExpertReadDepth = readDepth,
+            ExpertPredictionLayers = predictionLayers,
+            MatrixPrecision = model.MatrixPrecision ?? defaults.MatrixPrecision ?? Runtime.MatrixPrecision.Strict,
+            PackageGraphs = model.PackageGraphs ?? defaults.PackageGraphs ?? Models.PackageGraphs.Auto,
+            ReducedPrecision = model.ReducedPrecision ?? defaults.ReducedPrecision ?? false,
+            BlockScaledFp8 = model.BlockScaledFp8 ?? defaults.BlockScaledFp8 ?? true,
+            IdleTimeout = idle > TimeSpan.Zero ? idle : null,
+            MaxQueue = model.MaxQueue ?? defaults.MaxQueue ?? 64,
+            PrefillChunk = model.PrefillChunk ?? defaults.PrefillChunk ?? 0,
+            PrefixCache = model.PrefixCache ?? defaults.PrefixCache ?? true,
+            KvStateSnapshots = model.KvStateSnapshots ?? defaults.KvStateSnapshots,
+            KvWindowSlots = model.KvWindowSlots ?? defaults.KvWindowSlots,
+            StepTokens = model.StepTokens ?? defaults.StepTokens,
+            MinStepTokens = model.MinStepTokens ?? defaults.MinStepTokens,
+            StepFloor = model.StepFloor ?? defaults.StepFloor,
+            StepRowsPerSequence = model.StepRowsPerSequence ?? defaults.StepRowsPerSequence,
+            KvAdmission = model.KvAdmission ?? defaults.KvAdmission,
+            StepShapeBuckets = model.StepShapeBuckets ?? defaults.StepShapeBuckets,
+            NgramDraftTokens = model.NgramDraftTokens ?? defaults.NgramDraftTokens ?? 0,
+            MtpDraftTokens = model.MtpDraftTokens ?? defaults.MtpDraftTokens ?? 0,
+            DraftMinConfidence = model.DraftMinConfidence ?? defaults.DraftMinConfidence ?? 0,
+            SpeculationMaxBatch = model.SpeculationMaxBatch ?? defaults.SpeculationMaxBatch ?? 16,
             Description = model.Description ?? model.Path,
         };
     }

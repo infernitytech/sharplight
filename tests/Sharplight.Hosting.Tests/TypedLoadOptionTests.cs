@@ -6,15 +6,15 @@ using Sharplight.Samples;
 namespace Sharplight.Hosting.Tests;
 
 /// <summary>
-/// The typed load options of #493 where loads are configured (#497): hosting JSON (<see cref="HostedModelDefaults"/>, <see cref="HostedModelOptions"/>,
-/// <see cref="ModelHostingOptions.CpuThreads"/>) and the command-line tools (<see cref="RuntimeOptionSet"/>).
+/// The typed load options of #493 where loads are configured (#497): hosting JSON (<see cref="HostedModelTuning"/>, <see cref="HostedModelOptions"/>,
+/// <see cref="SharplightHostingOptions.CpuThreads"/>) and the command-line tools (<see cref="RuntimeOptionSet"/>).
 /// </summary>
 public sealed class TypedLoadOptionTests
 {
     [Fact]
     public void HostingJson_ReadsMergesAndWritesTheTypedOptions()
     {
-        var plain = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelDefaults(), false);
+        var plain = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelTuning());
         Assert.Equal(MatrixPrecision.Strict, plain.MatrixPrecision);
         Assert.Null(plain.ExpertReadDepth);
         Assert.Equal(1, plain.ExpertPredictionLayers);
@@ -30,8 +30,8 @@ public sealed class TypedLoadOptionTests
             }
             """);
         Assert.Equal(12, options.CpuThreads);
-        var a = HostedModelSettings.Resolve(options.Models[0], options.Defaults, false);
-        var b = HostedModelSettings.Resolve(options.Models[1], options.Defaults, false);
+        var a = HostedModelSettings.Resolve(options.Models[0], options.Defaults);
+        var b = HostedModelSettings.Resolve(options.Models[1], options.Defaults);
         Assert.Equal((MatrixPrecision.Fast, 48, 2), (a.MatrixPrecision, a.ExpertReadDepth, a.ExpertPredictionLayers));
         Assert.Equal((MatrixPrecision.Full, 4, 0), (b.MatrixPrecision, b.ExpertReadDepth, b.ExpertPredictionLayers));
 
@@ -44,7 +44,7 @@ public sealed class TypedLoadOptionTests
         Assert.Null(again.Models[0].MatrixPrecision);
         Assert.Null(again.Models[0].ExpertPredictionLayers);
 
-        var target = new ModelHostingOptions();
+        var target = new SharplightHostingOptions();
         ModelHostingJson.CopyTo(options, target);
         Assert.Equal(12, target.CpuThreads);
     }
@@ -52,7 +52,7 @@ public sealed class TypedLoadOptionTests
     [Fact]
     public void HostingJson_ReadsMergesAndWritesPackageGraphs()
     {
-        Assert.Equal(PackageGraphs.Auto, HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelDefaults(), false).PackageGraphs);
+        Assert.Equal(PackageGraphs.Auto, HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelTuning()).PackageGraphs);
 
         var options = ModelHostingJson.Parse("""
             {
@@ -63,8 +63,8 @@ public sealed class TypedLoadOptionTests
               ],
             }
             """);
-        Assert.Equal(PackageGraphs.Stored, HostedModelSettings.Resolve(options.Models[0], options.Defaults, false).PackageGraphs);
-        Assert.Equal(PackageGraphs.Rebuild, HostedModelSettings.Resolve(options.Models[1], options.Defaults, false).PackageGraphs);
+        Assert.Equal(PackageGraphs.Stored, HostedModelSettings.Resolve(options.Models[0], options.Defaults).PackageGraphs);
+        Assert.Equal(PackageGraphs.Rebuild, HostedModelSettings.Resolve(options.Models[1], options.Defaults).PackageGraphs);
 
         var again = ModelHostingJson.Parse(ModelHostingJson.Serialize(options));
         Assert.Equal(PackageGraphs.Stored, again.Defaults.PackageGraphs);
@@ -81,7 +81,7 @@ public sealed class TypedLoadOptionTests
     public void HostingJson_RejectsOutOfRangeExpertSettings(string key, int value)
     {
         var options = ModelHostingJson.Parse($$"""{ "models": [ { "name": "a", "path": "/a.slm", "{{key}}": {{value}} } ] }""");
-        Assert.Throws<ArgumentException>(() => HostedModelSettings.Resolve(options.Models[0], options.Defaults, false));
+        Assert.Throws<ArgumentException>(() => HostedModelSettings.Resolve(options.Models[0], options.Defaults));
     }
 
     [Fact]

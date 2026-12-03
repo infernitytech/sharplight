@@ -44,10 +44,10 @@ public sealed class RetrievalKindsApiTests : IAsyncLifetime
         _app.MapSharplightServer();
         await _app.StartAsync();
         _client = _app.GetTestClient();
-        Register("host-splade", ModelKind.Embedding, _hostSparse);
-        Register("host-colbert", ModelKind.Embedding, _hostColbert);
-        Register("host-colpali", ModelKind.Embedding, _hostColpali);
-        Register("host-colbert-rerank", ModelKind.Reranker, _hostColbert);
+        Register("host-splade", HostedModelKind.Embedding, _hostSparse);
+        Register("host-colbert", HostedModelKind.Embedding, _hostColbert);
+        Register("host-colpali", HostedModelKind.Embedding, _hostColpali);
+        Register("host-colbert-rerank", HostedModelKind.Reranker, _hostColbert);
     }
 
     public async ValueTask DisposeAsync()
@@ -58,7 +58,7 @@ public sealed class RetrievalKindsApiTests : IAsyncLifetime
         _host.Dispose();
     }
 
-    private void Register(string name, ModelKind kind, Sharplight.Tasks.ITaskClient client)
+    private void Register(string name, HostedModelKind kind, Sharplight.Tasks.ITaskClient client)
         => _host.Register(new ModelRegistration { Name = name, Loader = new FakeTaskLoader(kind, () => new TaskClientInstance([client], 0, kind, ownsClients: false)) });
 
     private async Task<(HttpStatusCode, JsonElement)> Post(string path, string json)

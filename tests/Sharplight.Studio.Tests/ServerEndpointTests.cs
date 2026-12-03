@@ -59,10 +59,10 @@ public sealed class ServerEndpointTests : IAsyncLifetime
 
     private void AddAll()
     {
-        HostedTaskModel.Register(_host, "whisper", ModelKind.Task, () => new HostedTaskModel(_recognizer));
-        HostedTaskModel.Register(_host, "tts", ModelKind.Task, () => new HostedTaskModel(_synthesizer));
-        HostedTaskModel.Register(_host, "sd", ModelKind.Task, () => new HostedTaskModel(_generator));
-        HostedTaskModel.Register(_host, "embed", ModelKind.Embedding, () => new TaskClientInstance([_embedder], 0, ModelKind.Embedding, ownsClients: false));
+        HostedTaskModel.Register(_host, "whisper", HostedModelKind.TaskModel, () => new HostedTaskModel(_recognizer));
+        HostedTaskModel.Register(_host, "tts", HostedModelKind.TaskModel, () => new HostedTaskModel(_synthesizer));
+        HostedTaskModel.Register(_host, "sd", HostedModelKind.TaskModel, () => new HostedTaskModel(_generator));
+        HostedTaskModel.Register(_host, "embed", HostedModelKind.Embedding, () => new TaskClientInstance([_embedder], 0, HostedModelKind.Embedding, ownsClients: false));
     }
 
     private async Task<HttpResponseMessage> PostJson(string path, string json)

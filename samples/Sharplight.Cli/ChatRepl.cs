@@ -38,7 +38,7 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
         services.AddSharplightHosting(options =>
         {
             // One model the user asked for: no memory kept back, the host only refuses what does not fit at all.
-            options.Reserve = 0;
+            options.ReserveBytes = 0;
             options.DisabledFeatures.AddRange(runtime.DisabledFeatures);
             options.Models.Add(new HostedModelOptions
             {
@@ -50,7 +50,7 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
                 KvCacheType = runtime.KvCacheType?.Name,
                 CpuOffload = runtime.CpuOffload,
                 ExpertsOnDisk = runtime.ExpertsOnDisk,
-                ExpertCacheGiB = runtime.ExpertCacheBytes is { } cache ? cache / (double)(1L << 30) : null,
+                ExpertCacheBytes = runtime.ExpertCacheBytes,
                 // A multi-sequence decoder can roll its context back to the part the next turn's prompt shares (the template rewrites
                 // the end of earlier answers, e.g. drops their reasoning), which the single-slot decoder cannot; a paged pool of one
                 // context keeps the memory at one slot's.
@@ -76,8 +76,8 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
 
         await using var provider = services.BuildServiceProvider();
         var manager = provider.GetRequiredService<IModelHostManager>();
-        using var lease = await manager.Host.AcquireAsync(settings.Model, ModelKind.Chat, cancellationToken);
-        var service = ((IChatModel)lease.As<Llm.Serving.Hosting.LoadedModel>()).Service;
+        using var lease = await manager.Host.AcquireAsync(settings.Model, HostedModelKind.Chat, cancellationToken);
+        var service = lease.As<IChatModel>().Service;
         if (!service.HasChatTemplate)
         {
             throw new SampleException("The model has no chat template; it cannot be used for chat.");

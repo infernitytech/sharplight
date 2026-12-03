@@ -186,7 +186,7 @@ The protocol: `Hello`/`HelloAck` (magic, version, role, the worker's devices, me
 
 ### Feature toggles
 
-The feature toggles a coordinator set from code (`FeatureToggles.Configured`: `DeviceOptions` / `TaskLoadOptions` / `ModelHostingOptions.FeatureToggles`,
+The feature toggles a coordinator set from code (`FeatureToggles.Configured`: `DeviceOptions` / `TaskLoadOptions` / `SharplightHostingOptions.FeatureToggles`,
 `--toggle`; not its environment variables) go to every worker when `RemoteProvider.OpenDevice` opens it, and again before a support question or
 compilation when more were set since, so the stages of one model run with the same switches. Toggles that describe one machine stay local: files
 and folders, devices and transports, CPU threads and instruction set, memory limits, `SHARPLIGHT_REMOTE_*` / `_WORKER_*` (`FeatureTogglesCodec`; workers ignore

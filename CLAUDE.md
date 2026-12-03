@@ -97,7 +97,7 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
 - Fixes are generic: no model-name special cases where a structural rule works, and no new module dependencies (a new package
   reference or project reference across layers) without a reason in the issue.
 - Feature toggles (#491): read every `SHARPLIGHT_*` switch through `FeatureToggles.Read(name)` (`Sharplight.Runtime`), never
-  `Environment.GetEnvironmentVariable` — that makes it settable from `DeviceOptions` / `TaskLoadOptions` / `ModelHostingOptions.FeatureToggles`
+  `Environment.GetEnvironmentVariable` — that makes it settable from `DeviceOptions` / `TaskLoadOptions` / `SharplightHostingOptions.FeatureToggles`
   (CI: `tools/check-feature-toggles.py`; its allow-list is for paths, credentials and endpoints only). Document a new switch on its project's
   `DiagnosticSwitches`. A choice callers should make per model (not an A/B or diagnostic knob) belongs on the options object as a typed
   property, with the toggle at most as a measurement override. Promoted so far (#493, list in docs/api-overview.md "Feature toggles"):

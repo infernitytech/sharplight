@@ -10,6 +10,12 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Hosting API 0.6 (#1087, docs/hosting.md, migration.md "Hosting"): `ModelHostingOptions` is `SharplightHostingOptions` (`ReserveBytes`,
+  `BudgetBytes`, `RestartExitDelay`), a model and the defaults share one tuning shape (`HostedModelTuning`: every key per model and as a default),
+  spans are `TimeSpan`s (JSON seconds or `"10m"`) and the expert cache a size (`expertCache`, `"24G"`), `lazy` is the only startup switch,
+  `ModelKind` is `HostedModelKind`, and `services.AddSharplightHosting(IConfiguration)` binds the JSON form from configuration (replacing the
+  file overload; unknown keys are errors). Fix: `"fitMemory"` of a hosting file was ignored by `AddSharplightHosting(file)` / the CLI.
+
 Spoken chat answers (#998, docs/api-overview.md "Spoken chat answers"): `/v1/chat/completions` takes OpenAI's `modalities: ["text", "audio"]` and
   `audio` (`voice`, `format` wav / pcm16, extension `model`) and speaks the answer with a speech synthesis model (`SharplightServerOptions.ChatSpeechModel`
   or the default registered synthesizer): `message.audio`, or streamed `delta.audio` transcript and PCM chunks, sentence by sentence while the text is

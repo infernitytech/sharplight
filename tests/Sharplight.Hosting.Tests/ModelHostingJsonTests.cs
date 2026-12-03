@@ -14,10 +14,8 @@ public sealed class ModelHostingJsonTests
           "reserve": "2G",
           "budget": 8589934592,
           "maxLoadedModels": 3,
-          "idleTimeoutSeconds": 600,
-          "lazy": true,
           "featureToggles": { "NO_DUAL": "1", "SHARPLIGHT_CPU_INT_GEMM": "0" },
-          "defaults": { "device": "vulkan:1", "contextLength": 8192, "slots": 8, "cpuOffload": true },
+          "defaults": { "device": "vulkan:1", "contextLength": 8192, "slots": 8, "cpuOffload": true, "idleTimeout": 600, "lazy": true },
           "models": [
             { "name": "qwen", "path": "/models/qwen.slm", "device": 0, "pinned": true, "lazy": false },
             { "name": "bge", "path": "/models/bge.slm", "kind": "Embedding" },
@@ -31,19 +29,19 @@ public sealed class ModelHostingJsonTests
     public void ParsesSizesKindsAndDevices()
     {
         var options = ModelHostingJson.Parse(Json);
-        Assert.Equal(2L << 30, options.Reserve);
-        Assert.Equal(8L << 30, options.Budget);
+        Assert.Equal(2L << 30, options.ReserveBytes);
+        Assert.Equal(8L << 30, options.BudgetBytes);
         Assert.Equal(3, options.MaxLoadedModels);
-        Assert.Equal(TimeSpan.FromMinutes(10), options.IdleTimeout);
-        Assert.True(options.Lazy);
+        Assert.Equal(TimeSpan.FromMinutes(10), options.Defaults.IdleTimeout);
+        Assert.True(options.Defaults.Lazy);
         Assert.Equal("1", options.FeatureToggles["NO_DUAL"]);
         Assert.Equal("0", options.FeatureToggles["SHARPLIGHT_CPU_INT_GEMM"]);
         Assert.Equal(8192, options.Defaults.ContextLength);
         Assert.Equal(["qwen", "bge", "rerank", "whisper"], options.Models.Select(model => model.Name));
         Assert.Equal("0", options.Models[0].Device);
-        Assert.Equal(ModelKind.Embedding, options.Models[1].Kind);
-        Assert.Equal(ModelKind.Reranker, options.Models[2].Kind);
-        Assert.Equal(ModelKind.Task, options.Models[3].Kind);
+        Assert.Equal(HostedModelKind.Embedding, options.Models[1].Kind);
+        Assert.Equal(HostedModelKind.Reranker, options.Models[2].Kind);
+        Assert.Equal(HostedModelKind.TaskModel, options.Models[3].Kind);
         Assert.Equal("speech-recognition", options.Models[3].Task);
     }
 
@@ -51,8 +49,8 @@ public sealed class ModelHostingJsonTests
     public void SettingsFallBackToTheDefaults()
     {
         var options = ModelHostingJson.Parse(Json);
-        var qwen = HostedModelSettings.Resolve(options.Models[0], options.Defaults, options.Lazy);
-        var bge = HostedModelSettings.Resolve(options.Models[1], options.Defaults, options.Lazy);
+        var qwen = HostedModelSettings.Resolve(options.Models[0], options.Defaults);
+        var bge = HostedModelSettings.Resolve(options.Models[1], options.Defaults);
         Assert.Equal("0", qwen.Device);
         Assert.False(qwen.Lazy);
         Assert.True(qwen.Pinned);
@@ -69,7 +67,7 @@ public sealed class ModelHostingJsonTests
     {
         var options = ModelHostingJson.Parse(Json);
         var again = ModelHostingJson.Parse(ModelHostingJson.Serialize(options));
-        Assert.Equal(options.Reserve, again.Reserve);
+        Assert.Equal(options.ReserveBytes, again.ReserveBytes);
         Assert.Equal(options.Models.Select(model => (model.Name, model.Kind, model.Device)), again.Models.Select(model => (model.Name, model.Kind, model.Device)));
     }
 
@@ -105,7 +103,7 @@ public sealed class ModelHostingJsonTests
     [Fact]
     public void NumericsAndStepFloorSettingsRoundTrip()
     {
-        var defaults = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelDefaults(), false);
+        var defaults = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelTuning());
         Assert.True(defaults.BlockScaledFp8);
         Assert.Null(defaults.StepFloor);
 
@@ -120,8 +118,8 @@ public sealed class ModelHostingJsonTests
             """);
         Assert.False(options.Defaults.BlockScaledFp8);
         Assert.Equal(StepFloorPolicy.Always, options.Defaults.StepFloor);
-        var a = HostedModelSettings.Resolve(options.Models[0], options.Defaults, false);
-        var b = HostedModelSettings.Resolve(options.Models[1], options.Defaults, false);
+        var a = HostedModelSettings.Resolve(options.Models[0], options.Defaults);
+        var b = HostedModelSettings.Resolve(options.Models[1], options.Defaults);
         Assert.False(a.BlockScaledFp8);
         Assert.True(b.BlockScaledFp8);
         Assert.Equal(StepFloorPolicy.Always, a.StepFloor);
@@ -137,14 +135,14 @@ public sealed class ModelHostingJsonTests
     [Fact]
     public void StepRowsPerSequenceRoundTripsAndReachesTheEngine()
     {
-        var unset = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelDefaults(), false);
+        var unset = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelTuning());
         Assert.Null(unset.StepRowsPerSequence);
         Assert.Equal(48, EngineOf(unset).BatchTokensPerSequence);
         Assert.Equal(48, new EngineOptions().BatchTokensPerSequence);
 
         var options = ModelHostingJson.Parse("""{ "defaults": { "stepRowsPerSequence": 32 }, "models": [ { "name": "a", "path": "/a.slm" } ] }""");
         Assert.Equal(32, options.Defaults.StepRowsPerSequence);
-        var a = HostedModelSettings.Resolve(options.Models[0], options.Defaults, false);
+        var a = HostedModelSettings.Resolve(options.Models[0], options.Defaults);
         Assert.Equal(32, a.StepRowsPerSequence);
         Assert.Equal(32, EngineOf(a).BatchTokensPerSequence);
         Assert.Equal(32, ModelHostingJson.Parse(ModelHostingJson.Serialize(options)).Defaults.StepRowsPerSequence);
@@ -153,13 +151,13 @@ public sealed class ModelHostingJsonTests
     [Fact]
     public void KvAdmissionRoundTripsAndReachesTheEngine()
     {
-        var unset = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelDefaults(), false);
+        var unset = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelTuning());
         Assert.Null(unset.KvAdmission);
         Assert.Equal(KvAdmissionPolicy.Queue, EngineOf(unset).KvAdmission);
 
         var options = ModelHostingJson.Parse("""{ "defaults": { "kvAdmission": "preempt" }, "models": [ { "name": "a", "path": "/a.slm" } ] }""");
         Assert.Equal(KvAdmissionPolicy.Preempt, options.Defaults.KvAdmission);
-        var a = HostedModelSettings.Resolve(options.Models[0], options.Defaults, false);
+        var a = HostedModelSettings.Resolve(options.Models[0], options.Defaults);
         Assert.Equal(KvAdmissionPolicy.Preempt, a.KvAdmission);
         Assert.Equal(KvAdmissionPolicy.Preempt, EngineOf(a).KvAdmission);
         Assert.Equal(KvAdmissionPolicy.Preempt, ModelHostingJson.Parse(ModelHostingJson.Serialize(options)).Defaults.KvAdmission);
@@ -168,7 +166,7 @@ public sealed class ModelHostingJsonTests
     [Fact]
     public void ResponseFormatHintRoundTripsAndReachesTheService()
     {
-        var unset = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelDefaults(), false);
+        var unset = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelTuning());
         Assert.Null(unset.ResponseFormatHint);
         Assert.True(ServiceOf(unset).ResponseFormatHint);
 
@@ -176,8 +174,8 @@ public sealed class ModelHostingJsonTests
             { "defaults": { "responseFormatHint": false },
               "models": [ { "name": "a", "path": "/a.slm" }, { "name": "b", "path": "/b.slm", "responseFormatHint": true } ] }
             """);
-        Assert.False(ServiceOf(HostedModelSettings.Resolve(options.Models[0], options.Defaults, false)).ResponseFormatHint);
-        Assert.True(ServiceOf(HostedModelSettings.Resolve(options.Models[1], options.Defaults, false)).ResponseFormatHint);
+        Assert.False(ServiceOf(HostedModelSettings.Resolve(options.Models[0], options.Defaults)).ResponseFormatHint);
+        Assert.True(ServiceOf(HostedModelSettings.Resolve(options.Models[1], options.Defaults)).ResponseFormatHint);
         var again = ModelHostingJson.Parse(ModelHostingJson.Serialize(options));
         Assert.False(again.Defaults.ResponseFormatHint);
         Assert.True(again.Models[1].ResponseFormatHint);
@@ -185,13 +183,13 @@ public sealed class ModelHostingJsonTests
 
     private static Sharplight.Llm.Serving.Chat.ModelServiceOptions ServiceOf(HostedModelSettings settings)
     {
-        var context = new HostedModelLoadContext(settings, new ModelHostingOptions(), null!, new ServiceCollection().BuildServiceProvider());
+        var context = new HostedModelLoadContext(settings, new SharplightHostingOptions(), null!, new ServiceCollection().BuildServiceProvider());
         return ChatModelLoaderFactory.CreateChatOptions(context).Service;
     }
 
     private static EngineOptions EngineOf(HostedModelSettings settings)
     {
-        var context = new HostedModelLoadContext(settings, new ModelHostingOptions(), null!, new ServiceCollection().BuildServiceProvider());
+        var context = new HostedModelLoadContext(settings, new SharplightHostingOptions(), null!, new ServiceCollection().BuildServiceProvider());
         return ChatModelLoaderFactory.CreateChatOptions(context).Engine;
     }
 }

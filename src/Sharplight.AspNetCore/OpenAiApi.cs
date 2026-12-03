@@ -34,7 +34,7 @@ internal static class OpenAiApi
     {
         ["id"] = m.Name, ["object"] = "model", ["created"] = Created, ["owned_by"] = "sharplight",
         // Extension: loaded or not, and what kind (models are loaded on first use).
-        ["sharplight"] = new JsonObject { ["kind"] = m.Kind.ToString().ToLowerInvariant(), ["state"] = m.State.ToString().ToLowerInvariant(), ["resident_bytes"] = m.ResidentBytes },
+        ["sharplight"] = new JsonObject { ["kind"] = HostedModelKindNames.Of(m.Kind), ["state"] = m.State.ToString().ToLowerInvariant(), ["resident_bytes"] = m.ResidentBytes },
     };
 
     internal static JsonNode ModelList(SharplightServerContext ctx, HttpContext http)

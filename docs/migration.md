@@ -51,6 +51,28 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
   (`GraphLogMelSpectrogram`, same parity bounds as the host extractor, 1.3-9x faster; benchmarks §301.4); other devices keep the host
   extractor. Set `AudioFeatureExtraction.Host` (or `SHARPLIGHT_AUDIO_FEATURES=host`) for the old behavior.
 
+- **Hosting JSON and configuration keys** (#1087, docs/hosting.md): keys that moved or changed their unit, and the file route. Unknown keys
+  are now errors (`FormatException` naming the key) in the JSON form and in configuration, so a removed key no longer passes silently.
+  - `lazy` (top level) → `defaults.lazy`; `idleTimeoutSeconds` (top level and per model) → `idleTimeout` in `defaults` / per model
+    (a number is still seconds; also `"90s"`, `"10m"`, `"1h"`, `"00:10:00"`; 0 or unset = never — a model's `idleTimeoutSeconds: 0` used to
+    fall back to the host's timeout, `idleTimeout: 0` now means never);
+  - `loadStartupModels` is gone: the models that are not lazy load at startup (`"defaults": { "lazy": true }` for none);
+  - `restartExitDelaySeconds` → `restartExitDelay` (seconds or a span);
+  - `expertCacheGiB` (GiB) → `expertCache` (bytes or `"24G"`, as every other size), now also in `defaults`;
+  - every tuning key is now valid per model and in `defaults` (before, `maxQueue`, `prefillChunk`, `prefixCache`, `kvStateSnapshots`,
+    `kvWindowSlots`, the step keys, `kvAdmission`, `stepShapeBuckets`, speculation and `reducedPrecision` were defaults only; `pinned`,
+    `expertCache` and `idleTimeout` per model only);
+  - the defaults' `slots` now also apply to speech-to-speech and speech-recognition models (their concurrent conversations / live
+    transcriptions; before they ignored it and took 1 unless the model set `slots`). Set `slots` on such a model to keep 1;
+  - `kind` reads and writes `chat`, `embedding`, `reranker`, `task` (unchanged on input); `HostStatus` JSON writes `task` instead of `Task`
+    for task models;
+  - `services.AddSharplightHosting(IConfiguration)` reads these keys with their JSON meaning; a server that bound its section with the
+    configuration binder (`section.Bind(options)`, property names such as `Reserve` / `IdleTimeoutSeconds`) uses the JSON keys now
+    (`reserve` / `budget` stay; sizes may be `"2G"`).
+- **`ModelRegistration.Lazy` replaces `LoadAtStartup`** (#1087): a registration without `Lazy` is now loaded by
+  `ModelHost.LoadStartupModelsAsync` (before, a registration without `LoadAtStartup = true` was lazy). Hosts that call
+  `LoadStartupModelsAsync` set `Lazy = true` on the registrations that load on demand.
+
 ### API (old → new)
 
 **Sharplight.Core: arrays → read-only buffers** (#371, finishing #364's convention; arrays convert implicitly without a copy, so
@@ -135,6 +157,42 @@ New: `TaskLoadOptions.NameFor<TClient>(serviceKey)`, `AddModelAdapter<T>(Func<IS
 for a file of a well-known format (`.slm`, GGUF, ONNX, safetensors / Hugging Face folders, diffusers folders, whisper.cpp, `.pth`), the
 "No registered importer can open" error now names the missing registration (`services.AddPackageImporter()`, ..., #1054); without any
 architecture adapters the error names `services.AddSharplightArchitectures()`.
+
+**Hosting** (#1087, `Sharplight.Hosting` and Core `Sharplight.Llm.Serving.Hosting`; docs/api-review-0.6.md area 8, docs/hosting.md)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `ModelHostingOptions` | `SharplightHostingOptions` (matches `AddSharplightHosting` / `SharplightServerOptions`) | source / binary |
+| `ModelHostingOptions.Reserve` / `Budget` | `SharplightHostingOptions.ReserveBytes` / `BudgetBytes` (JSON `reserve` / `budget` unchanged) | source / binary |
+| `ModelHostingOptions.IdleTimeoutSeconds` (`double?`), `HostedModelOptions.IdleTimeoutSeconds` | `Defaults.IdleTimeout` / `HostedModelOptions.IdleTimeout` (`TimeSpan?`; zero = never) | source / binary |
+| `ModelHostingOptions.RestartExitDelaySeconds` (`double`) | `SharplightHostingOptions.RestartExitDelay` (`TimeSpan`) | source / binary |
+| `ModelHostingOptions.Lazy`, `ModelHostingOptions.LoadStartupModels` | `Defaults.Lazy` (and per model `Lazy`); the hosted service loads the models that are not lazy | source / binary |
+| `HostedModelDefaults` (`SharplightHostingOptions.Defaults`) | `HostedModelTuning`: one shape of nullable tuning keys, the base of `HostedModelOptions`; unset keys take the built-in defaults in `HostedModelSettings.Resolve` (e.g. `Defaults.Slots` is `null` until set) | source / binary |
+| `HostedModelOptions.ExpertCacheGiB` (`double?`) | `HostedModelTuning.ExpertCacheBytes` (`long?`, JSON `expertCache`) | source / binary |
+| `HostedModelOptions` tuning properties | inherited from `HostedModelTuning` (same names; the defaults-only ones are new on a model, the model-only ones new on the defaults) | binary |
+| `HostedModelSettings.Resolve(model, defaults, lazyByDefault)` | `Resolve(model, defaults = null)` (the lazy default is `defaults.Lazy`) | source / binary |
+| `HostedModelSettings.ConversationSlots` | `HostedModelSettings.Slots` (speech-to-speech conversations and live transcriptions; default 1 for task models, 4 for chat models) | source / binary |
+| `ModelHostingJson.CopyTo(source, target)` | internal (it missed `FitMemory`, so `"fitMemory"` of a file was ignored); bind configuration with `AddSharplightHosting(IConfiguration)` | source / binary |
+| `AddSharplightHosting(string configurationFile, configure)` (read the file at registration) | `AddSharplightHosting(IConfiguration configuration, configure)`: `builder.Configuration.GetSection("hosting")` or `new ConfigurationBuilder().AddJsonFile("hosting.json").Build()`; read when the options are built. `ModelHostingJson.Load` stays for tools | source / binary |
+| `ModelKind` (`Chat`, `Embedding`, `Reranker`, `Task`) | `HostedModelKind` (`Chat`, `Embedding`, `Reranker`, `TaskModel`; JSON still `task`) — not `Sharplight.Models.ModelKinds` | source / binary |
+| `ModelHostManager` (public, also resolvable from the container) | internal; use `IModelHostManager` | source / binary |
+| `IModelHostManager.RemoveAsync(name, …)` | `UnregisterAsync(name, …)` (as `ModelHost.UnregisterAsync`) | source / binary |
+| `IModelHostManager.PlanFit(footprint, device, cpuOffload, expertsOnDisk, memoryMode)` | `PlanFit(footprint, FitPlacement? placement = null)` (`new FitPlacement { Device = "auto", CpuOffload = true, MemoryMode = FitMemoryMode.Available }`) | source / binary |
+| `Sharplight.Hosting.Fit.FitSettings` | `FitConfiguration` (a configuration the fit planner tries; not `HostedModelSettings`) | source / binary |
+| `PlacedModelLoader`, `ChatModelLoaderFactory`, `TaskModelLoaderFactory` | internal (`AddSharplightHosting()` registers the factories; `TaskModelLoader`, `TaskKindClients` and `ComputeDeviceMemoryDomain` stay public) | source / binary |
+| `IPreparedModel.Load(long?)` + `Load(long?, CancellationToken)` (default method) | one method `Load(long? primaryLimit, CancellationToken cancellationToken = default)`; implementers keep only the token overload | source / binary |
+| `ModelHost.RestartRequired` (`DeviceLostException?`, the first) + `RestartRequiredLosses` | `ModelHost.RestartRequired` (`IReadOnlyList<DeviceLostException>`, empty while none: `RestartRequired.Count > 0`, `RestartRequired is [var first, ..]`) | source / binary |
+| `ModelHost.DrainAsync(timeout, token)`: `Task` | `Task<bool>` (true when every model drained in time), as `LoadedModel.DrainAsync` / `InferenceEngine.DrainAsync` | binary |
+| `ModelHost.SweepIdle()`, `ModelHost.Describe()` | internal (the idle timer runs the sweep; list models with `ModelHost.List()`) | source / binary |
+| `ModelRegistration.LoadAtStartup` | `ModelRegistration.Lazy` (opposite polarity, as the hosting option; see "Changed behavior") | source / binary |
+| `ModelInfo.LoadAtStartup` | `ModelInfo.Lazy` (admin JSON `load_at_startup` unchanged) | source / binary |
+| `ChatModelInstance` (public) and `ChatModelInstance.Wrap(service, residentBytes)` | internal; a chat lease is `lease.As<IChatModel>()` (`IChatModel.Model` is new: the `LlmModel`, or null), an adopted service `ModelHost.Adopt(name, service)` | source / binary |
+| `ModelLease.As<T>() where T : LoadedModel` | `where T : class`, so interfaces work: `lease.As<IChatModel>()`, `lease.As<ITaskClientModel>()` | binary |
+| members that took `ModelKind` or `ModelHostingOptions`: `ModelHost.DefaultName(kind)`, `ModelKindMismatchException(name, expected, actual)`, `HostedModelLoadContext(settings, options, placement, services)` (and its `Deconstruct`), `TaskClientInstance(clients, residentBytes, kind, ownsClients)`, `TaskModelInstance(model, clients, residentBytes, kind)`, `TaskKindClients.HostedKind(kind)`, `DefaultModelPlacementPolicy(devices, options, remoteDevices)`, `ModelHostingJson.Parse` / `Load` / `Serialize` | the same with `HostedModelKind` / `SharplightHostingOptions` | source / binary |
+| `ChatModelOptions.AutomaticMicroBatches`, `ConcurrentStages`, `AutomaticLaneSlots` | internal (the rule of `MicroBatches = 0`) | source / binary |
+| `LlmLoadOptions.Sequences` | `LlmLoadOptions.Slots` (as `ChatModelOptions.Slots` and the hosting `slots`) | source / binary |
+
+Left for after 0.6: the positional `Fit` records (`MachineProfile`, `FitConfiguration`, `FitDevice`, `FitChange`, ...) keep their positional shape.
 
 Since 0.5 (not in a published version before): `TimeSeriesColumn.Values` (`ReadOnlyMemory<float>`), `SparseVector.Indices` / `Values`
 (`ReadOnlyMemory<int>` / `ReadOnlyMemory<float>`; the constructor still takes arrays), `EncodedMedia.Embeddings` (`ReadOnlyMemory<float>`)

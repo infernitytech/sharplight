@@ -31,11 +31,11 @@ public sealed class LlmLoadOptions : TaskLoadOptions
     public DataType? KvCacheType { get; set; }
 
     /// <summary>
-    /// Sequences the model decodes together (the slots of a serving batch decoder, default 1). The automatic rows per forward pass
+    /// Slots: sequences the model decodes together (of a serving batch decoder, <see cref="Serving.Hosting.ChatModelOptions.Slots"/>; default 1). The automatic rows per forward pass
     /// (<see cref="LlmModel.BatchTokens"/>) are bounded by the context of all of them rather than of one: a serving step carries the
     /// prompt chunks of several sequences, so a short per-sequence context does not shrink the steps that prefill a wave of prompts.
     /// </summary>
-    public int Sequences { get; set; } = 1;
+    public int Slots { get; set; } = 1;
 
     /// <summary>
     /// Element type of 16-bit-capable recurrent states (the state matrices of the gated delta rule, the selective scan and the RWKV

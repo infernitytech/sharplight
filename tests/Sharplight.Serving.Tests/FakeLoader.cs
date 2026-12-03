@@ -30,7 +30,7 @@ public sealed class FakeLoader : IHostedModelLoader
         _bytes = bytes;
         _offload = offload;
     }
-    public ModelKind Kind { get; init; } = ModelKind.Chat;
+    public HostedModelKind Kind { get; init; } = HostedModelKind.Chat;
 
     public IPreparedModel Prepare(CancellationToken cancellationToken)
     {
@@ -43,9 +43,8 @@ public sealed class FakeLoader : IHostedModelLoader
         public IReadOnlyList<MemoryRequirement> Requirements => [new MemoryRequirement(o._pool, o._bytes)];
         public bool CanOffload => o._offload;
         public long? ShrinkableTo => o.ShrinkableTo;
-        public LoadedModel Load(long? limit) => Load(limit, CancellationToken.None);
 
-        public LoadedModel Load(long? limit, CancellationToken cancellationToken)
+        public LoadedModel Load(long? limit, CancellationToken cancellationToken = default)
         {
             Interlocked.Increment(ref o.Loads);
             o.LastLimit = limit;

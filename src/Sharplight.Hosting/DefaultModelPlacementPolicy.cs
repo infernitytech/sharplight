@@ -16,13 +16,13 @@ namespace Sharplight.Hosting;
 /// <param name="options">The hosting options (the reserve).</param>
 /// <param name="remoteDevices">The segment workers a model's <see cref="HostedModelSettings.Workers"/> name: they follow the local devices in
 /// pipeline order, each weighted by its free memory beyond the reserve.</param>
-public sealed class DefaultModelPlacementPolicy(DeviceInventory devices, IOptions<ModelHostingOptions> options, RemoteDevicePool remoteDevices) : IModelPlacementPolicy
+public sealed class DefaultModelPlacementPolicy(DeviceInventory devices, IOptions<SharplightHostingOptions> options, RemoteDevicePool remoteDevices) : IModelPlacementPolicy
 {
     /// <inheritdoc/>
     public DevicePlacement Place(HostedModelSettings model, long estimatedBytes)
     {
         ArgumentNullException.ThrowIfNull(model);
-        long reserve = options.Value.Reserve;
+        long reserve = options.Value.ReserveBytes;
         var chosen = devices.Resolve(model.Device).Select(device => device ?? devices.ChooseAuto(estimatedBytes, model.CpuOffload && devices.Cpu is not null)).Distinct().ToList();
         var opened = chosen.Select(devices.Open).Concat(model.Workers.Select(w => remoteDevices.Open(SegmentEndpoint.Parse(w)))).ToList();
         IReadOnlyList<DeviceSlot> slots = opened.Count == 1

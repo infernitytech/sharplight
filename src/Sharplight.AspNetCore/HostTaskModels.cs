@@ -48,12 +48,12 @@ internal static class HostTaskModels
             return null;
         }
 
-        if (!ctx.Host.Contains(target) || !ctx.IsServed(target) || ctx.Host.Get(target)?.Kind != ModelKind.Task)
+        if (!ctx.Host.Contains(target) || !ctx.IsServed(target) || ctx.Host.Get(target)?.Kind != HostedModelKind.TaskModel)
         {
             return null;
         }
 
-        var lease = await ctx.AcquireAsync(http, requested, ModelKind.Task);
+        var lease = await ctx.AcquireAsync(http, requested, HostedModelKind.TaskModel);
         if (lease.As<LoadedModel>() is ITaskClientModel task && find(task) is { } client)
         {
             return (client, lease);

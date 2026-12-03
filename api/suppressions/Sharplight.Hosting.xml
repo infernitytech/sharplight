@@ -2,8 +2,141 @@
 <!-- https://learn.microsoft.com/dotnet/fundamentals/package-validation/diagnostic-ids -->
 <Suppressions xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
   <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Hosting.HostedModelDefaults</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Hosting.Loaders.ChatModelLoaderFactory</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Hosting.Loaders.PlacedModelLoader</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Hosting.Loaders.TaskModelLoaderFactory</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Hosting.ModelHostingOptions</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Hosting.ModelHostManager</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Microsoft.Extensions.DependencyInjection.HostingServiceCollectionExtensions.&lt;G&gt;$7B30185E57B8298C6754F16C0BCF4773.AddSharplightHosting(System.Action{Sharplight.Hosting.ModelHostingOptions})</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Microsoft.Extensions.DependencyInjection.HostingServiceCollectionExtensions.&lt;G&gt;$7B30185E57B8298C6754F16C0BCF4773.AddSharplightHosting(System.String,System.Action{Sharplight.Hosting.ModelHostingOptions})</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Microsoft.Extensions.DependencyInjection.HostingServiceCollectionExtensions.AddSharplightHosting(Microsoft.Extensions.DependencyInjection.IServiceCollection,System.Action{Sharplight.Hosting.ModelHostingOptions})</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Microsoft.Extensions.DependencyInjection.HostingServiceCollectionExtensions.AddSharplightHosting(Microsoft.Extensions.DependencyInjection.IServiceCollection,System.String,System.Action{Sharplight.Hosting.ModelHostingOptions})</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.DefaultModelPlacementPolicy.#ctor(Sharplight.Hosting.DeviceInventory,Microsoft.Extensions.Options.IOptions{Sharplight.Hosting.ModelHostingOptions},Sharplight.Distributed.RemoteDevicePool)</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Hosting.DeviceInventory.#ctor(Sharplight.Runtime.ExecutionProviderCatalog,Microsoft.Extensions.Options.IOptions{Sharplight.Hosting.ModelHostingOptions})</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelOptions.get_ExpertCacheGiB</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelOptions.get_IdleTimeoutSeconds</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelOptions.get_Kind</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelOptions.set_ExpertCacheGiB(System.Nullable{System.Double})</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelOptions.set_IdleTimeoutSeconds(System.Nullable{System.Double})</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelSettings.get_Kind</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelSettings.Resolve(Sharplight.Hosting.HostedModelOptions,Sharplight.Hosting.HostedModelDefaults,System.Boolean)</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelStatus.get_Kind</Target>
     <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
     <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -17,6 +150,55 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.IModelHostManager.RemoveAsync(System.String,System.Nullable{System.TimeSpan},System.Boolean,System.Threading.CancellationToken)</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.Loaders.HostedModelLoadContext.#ctor(Sharplight.Hosting.HostedModelSettings,Sharplight.Hosting.ModelHostingOptions,Sharplight.Hosting.IModelPlacementPolicy,System.IServiceProvider)</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.Loaders.HostedModelLoadContext.Deconstruct(Sharplight.Hosting.HostedModelSettings@,Sharplight.Hosting.ModelHostingOptions@,Sharplight.Hosting.IModelPlacementPolicy@,System.IServiceProvider@)</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.Loaders.HostedModelLoadContext.get_Options</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.Loaders.TaskClientInstance.#ctor(System.Collections.Generic.IReadOnlyList{Sharplight.Tasks.ITaskClient},System.Int64,Sharplight.Llm.Serving.Hosting.ModelKind,System.Boolean)</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.Loaders.TaskKindClients.HostedKind(System.String)</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.Loaders.TaskModelInstance.#ctor(Sharplight.Tasks.TaskModel,System.Collections.Generic.IReadOnlyList{Sharplight.Tasks.ITaskClient},System.Int64,Sharplight.Llm.Serving.Hosting.ModelKind)</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Hosting.Loaders.TaskModelLoader.#ctor(System.String,Sharplight.Tasks.TaskLoadOptions,System.Collections.Generic.IReadOnlyList{Sharplight.Llm.Serving.Hosting.IMemoryDomain},System.IServiceProvider,System.Threading.CancellationToken)</Target>
     <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
     <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
@@ -24,7 +206,35 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Hosting.ModelHostManager.PlanFit(Sharplight.Runtime.ModelFootprint,System.String,System.Boolean,System.Boolean)</Target>
+    <Target>M:Sharplight.Hosting.Loaders.TaskModelLoader.get_Kind</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.ModelHostingJson.CopyTo(Sharplight.Hosting.ModelHostingOptions,Sharplight.Hosting.ModelHostingOptions)</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.ModelHostingJson.Load(System.String)</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.ModelHostingJson.Parse(System.String)</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.ModelHostingJson.Serialize(Sharplight.Hosting.ModelHostingOptions)</Target>
     <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
     <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -52,14 +262,14 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0006</DiagnosticId>
-    <Target>M:Sharplight.Hosting.IModelHostManager.PlanFit(Sharplight.Runtime.ModelFootprint,System.String,System.Boolean,System.Boolean,System.Nullable{Sharplight.Hosting.Fit.FitMemoryMode})</Target>
+    <Target>M:Sharplight.Hosting.IModelHostManager.PlanFit(Sharplight.Runtime.ModelFootprint,Sharplight.Hosting.Fit.FitPlacement)</Target>
     <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
     <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
   </Suppression>
   <Suppression>
-    <DiagnosticId>CP0017</DiagnosticId>
-    <Target>M:Sharplight.Hosting.Loaders.PlacedModelLoader.Prepare(System.Threading.CancellationToken)$0</Target>
+    <DiagnosticId>CP0006</DiagnosticId>
+    <Target>M:Sharplight.Hosting.IModelHostManager.UnregisterAsync(System.String,System.Nullable{System.TimeSpan},System.Boolean,System.Threading.CancellationToken)</Target>
     <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
     <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>

@@ -62,7 +62,7 @@ public sealed class FitSuggestions
     /// <param name="footprint">The estimated footprint.</param>
     /// <param name="settings">The settings (device, CPU offload, experts on disk).</param>
     /// <param name="memory">The devices' memory.</param>
-    public FitQuery Query(ModelFootprint footprint, FitSettings settings, IReadOnlyList<DeviceMemory> memory)
+    public FitQuery Query(ModelFootprint footprint, FitConfiguration settings, IReadOnlyList<DeviceMemory> memory)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(memory);
@@ -89,7 +89,7 @@ public sealed class FitSuggestions
     /// <param name="footprint">The estimated footprint.</param>
     /// <param name="settings">The settings.</param>
     /// <param name="memory">The devices' memory.</param>
-    public FitReport Plan(ModelFootprint footprint, FitSettings settings, IReadOnlyList<DeviceMemory> memory)
+    public FitReport Plan(ModelFootprint footprint, FitConfiguration settings, IReadOnlyList<DeviceMemory> memory)
         => FitPlanner.Plan(Query(footprint, settings, memory));
 
     /// <summary>
@@ -120,7 +120,7 @@ public sealed class FitSuggestions
     /// <param name="settings">The settings.</param>
     /// <param name="memory">The devices' memory.</param>
     /// <returns>The report and whether it is for the split.</returns>
-    public (FitReport Report, bool Split) PlanDownload(ModelFootprint footprint, FitSettings settings, IReadOnlyList<DeviceMemory> memory)
+    public (FitReport Report, bool Split) PlanDownload(ModelFootprint footprint, FitConfiguration settings, IReadOnlyList<DeviceMemory> memory)
     {
         var report = Plan(footprint, settings, memory);
         var device = ResolveDevice(settings.DeviceId);
@@ -145,8 +145,8 @@ public sealed class FitSuggestions
     /// <param name="cancellationToken">Cancels the estimates.</param>
     /// <param name="shorterContext">Suggest the first of a few halvings of the context that fits (off when the caller shows <see cref="SizeContextAsync"/>'s contexts).</param>
     /// <param name="expertBytes">The routed experts' bytes, 0 for a dense model: a mixture-of-experts model that does not fit memory is offered experts on disk.</param>
-    public async Task<IReadOnlyList<FitChange>> SuggestAsync(FitSettings settings, FitReport report, IReadOnlyList<DeviceMemory> memory,
-        Func<FitSettings, CancellationToken, Task<ModelFootprint>> estimate, CancellationToken cancellationToken, bool shorterContext = true,
+    public async Task<IReadOnlyList<FitChange>> SuggestAsync(FitConfiguration settings, FitReport report, IReadOnlyList<DeviceMemory> memory,
+        Func<FitConfiguration, CancellationToken, Task<ModelFootprint>> estimate, CancellationToken cancellationToken, bool shorterContext = true,
         long expertBytes = 0)
     {
         ArgumentNullException.ThrowIfNull(settings);
@@ -175,7 +175,7 @@ public sealed class FitSuggestions
             }
         }
 
-        var shorter = new List<FitSettings>();
+        var shorter = new List<FitConfiguration>();
         for (int context = settings.ContextLength / 2, i = 0; shorterContext && context >= MinSuggestedContext && i < ContextSteps; context /= 2, i++)
         {
             shorter.Add(settings with { ContextLength = context });
@@ -222,8 +222,8 @@ public sealed class FitSuggestions
     /// <param name="expertBytes">The routed experts' bytes, 0 for a dense model.</param>
     /// <param name="estimate">The footprint of the model with given settings.</param>
     /// <param name="cancellationToken">Cancels the estimates.</param>
-    public async Task<ContextFit> SizeContextAsync(FitSettings settings, IReadOnlyList<DeviceMemory> memory, int maxContext, long expertBytes,
-        Func<FitSettings, CancellationToken, Task<ModelFootprint>> estimate, CancellationToken cancellationToken)
+    public async Task<ContextFit> SizeContextAsync(FitConfiguration settings, IReadOnlyList<DeviceMemory> memory, int maxContext, long expertBytes,
+        Func<FitConfiguration, CancellationToken, Task<ModelFootprint>> estimate, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(memory);
@@ -277,8 +277,8 @@ public sealed class FitSuggestions
     /// <param name="memory">The devices' memory the plan used.</param>
     /// <param name="estimate">The footprint of the model with given settings; an exception (other than cancellation and out of memory) drops the KV cache row.</param>
     /// <param name="cancellationToken">Cancels the estimates.</param>
-    public async Task<IReadOnlyList<FitChange>> SizingAsync(FitSettings settings, FitReport report, ContextFit contexts,
-        IReadOnlyList<DeviceMemory> memory, Func<FitSettings, CancellationToken, Task<ModelFootprint>> estimate, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<FitChange>> SizingAsync(FitConfiguration settings, FitReport report, ContextFit contexts,
+        IReadOnlyList<DeviceMemory> memory, Func<FitConfiguration, CancellationToken, Task<ModelFootprint>> estimate, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(report);
@@ -334,7 +334,7 @@ public sealed class FitSuggestions
     /// improves on the verdict.
     /// </summary>
     private async Task AddBestAsync(List<FitChange> changes, FitChangeKind kind, FitReport report, IReadOnlyList<DeviceMemory> memory,
-        IReadOnlyList<FitSettings> candidates, Func<FitSettings, CancellationToken, Task<ModelFootprint>> estimate, CancellationToken cancellationToken)
+        IReadOnlyList<FitConfiguration> candidates, Func<FitConfiguration, CancellationToken, Task<ModelFootprint>> estimate, CancellationToken cancellationToken)
     {
         FitChange? improved = null;
         foreach (var candidate in candidates)

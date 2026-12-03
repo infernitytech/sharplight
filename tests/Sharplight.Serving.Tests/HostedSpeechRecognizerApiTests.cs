@@ -31,7 +31,7 @@ public sealed class HostedSpeechRecognizerApiTests : IAsyncLifetime
         _host.Register(new ModelRegistration
         {
             Name = "stt",
-            Loader = new FakeTaskLoader(ModelKind.Task, () => new TaskClientInstance([_slotA, _slotB], 0, ModelKind.Task, ownsClients: false)),
+            Loader = new FakeTaskLoader(HostedModelKind.TaskModel, () => new TaskClientInstance([_slotA, _slotB], 0, HostedModelKind.TaskModel, ownsClients: false)),
         });
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();

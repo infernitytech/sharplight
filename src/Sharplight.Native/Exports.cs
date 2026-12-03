@@ -558,8 +558,8 @@ internal static unsafe class Exports
         var task = Utf8.Read(read.Task, "options.task");
         var kind = task switch
         {
-            null or "chat" => Llm.Serving.Hosting.ModelKind.Chat,
-            Models.ModelKinds.SpeechRecognition => Llm.Serving.Hosting.ModelKind.Task,
+            null or "chat" => Llm.Serving.Hosting.HostedModelKind.Chat,
+            Models.ModelKinds.SpeechRecognition => Llm.Serving.Hosting.HostedModelKind.TaskModel,
             _ => throw NativeApiException.InvalidArgument($"options.task '{task}' is not a task of the C API (\"chat\", \"{Models.ModelKinds.SpeechRecognition}\")."),
         };
 
@@ -567,7 +567,7 @@ internal static unsafe class Exports
         {
             Name = "model",
             Kind = kind,
-            Task = kind == Llm.Serving.Hosting.ModelKind.Task ? task : null,
+            Task = kind == Llm.Serving.Hosting.HostedModelKind.TaskModel ? task : null,
             Path = Path.GetFullPath(path),
             Device = Utf8.Read(read.Device, "options.device"),
             ContextLength = read.ContextLength > 0 ? read.ContextLength : null,

@@ -6,7 +6,7 @@ namespace Sharplight.Runtime;
 /// The process-wide feature toggles: the diagnostic, tuning and A/B switches of the engine (kernel choices, fusions, scheduler
 /// policies, CPU paths, ...). Every switch has a name such as <c>SHARPLIGHT_NO_DUAL</c>; the engine reads them only through
 /// <see cref="Read"/>. A value set from code (<see cref="Set"/> / <see cref="Apply"/>, or the <c>FeatureToggles</c> dictionaries of
-/// <see cref="DeviceOptions"/>, <c>TaskLoadOptions</c> and <c>ModelHostingOptions</c>, applied when a device opens or a model loads)
+/// <see cref="DeviceOptions"/>, <c>TaskLoadOptions</c> and <c>SharplightHostingOptions</c>, applied when a device opens or a model loads)
 /// takes precedence over the environment variable of the same name, which stays the fallback for command-line experiments.
 /// </summary>
 /// <remarks>

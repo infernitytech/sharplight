@@ -20,17 +20,17 @@ namespace Sharplight.Hosting.Loaders;
 /// it cancels compilations of the loaded model only while the load runs: set <see cref="TaskLoadOptions.CancellationToken"/> to abandon the model's later
 /// compilations too.</param>
 /// <param name="hostedKind">The host kind, or null for <see cref="TaskKindClients.HostedKind"/> of <paramref name="taskKind"/> (a ColBERT model hosted
-/// as a <see cref="ModelKind.Reranker"/> has task kind <see cref="ModelKinds.MultiVectorEmbedding"/>).</param>
+/// as a <see cref="HostedModelKind.Reranker"/> has task kind <see cref="ModelKinds.MultiVectorEmbedding"/>).</param>
 /// <param name="detectEmbedding">With task kind <see cref="ModelKinds.TextEmbedding"/>: create the client of the kind the loaded model is
 /// (<see cref="TaskKindClients.DetectEmbeddingTask"/>: multi-vector, sparse or dense).</param>
 /// <param name="clients">The clients to create over the loaded model (they share its weights; each runs one request at a time): more than one for the
 /// concurrent conversations of a speech-to-speech model or the live transcriptions of a speech recognizer (<see cref="TaskKindClients.ClientCount(string, HostedModelSettings)"/>;
 /// the footprint counts activations and state once per client).</param>
 public sealed class TaskModelLoader(string? taskKind, TaskLoadOptions options, IReadOnlyList<IMemoryDomain> devices, IServiceProvider services,
-    CancellationToken cancellation = default, ModelKind? hostedKind = null, bool detectEmbedding = false, int clients = 1) : IHostedModelLoader
+    CancellationToken cancellation = default, HostedModelKind? hostedKind = null, bool detectEmbedding = false, int clients = 1) : IHostedModelLoader
 {
     /// <inheritdoc/>
-    public ModelKind Kind => hostedKind ?? (taskKind is null ? ModelKind.Task : TaskKindClients.HostedKind(taskKind));
+    public HostedModelKind Kind => hostedKind ?? (taskKind is null ? HostedModelKind.TaskModel : TaskKindClients.HostedKind(taskKind));
 
     /// <inheritdoc/>
     public IPreparedModel Prepare(CancellationToken cancellationToken = default)

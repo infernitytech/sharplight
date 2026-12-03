@@ -41,7 +41,7 @@ public sealed class AudioConversationApiTests : IAsyncLifetime
         _host.Register(new ModelRegistration
         {
             Name = "s2s",
-            Loader = new FakeTaskLoader(ModelKind.Task, () => new TaskClientInstance([_slotA, _slotB], 0, ModelKind.Task, ownsClients: false)),
+            Loader = new FakeTaskLoader(HostedModelKind.TaskModel, () => new TaskClientInstance([_slotA, _slotB], 0, HostedModelKind.TaskModel, ownsClients: false)),
         });
         var hostBuilder = WebApplication.CreateBuilder();
         hostBuilder.WebHost.UseTestServer();

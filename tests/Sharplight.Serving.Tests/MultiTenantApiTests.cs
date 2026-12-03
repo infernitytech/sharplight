@@ -39,7 +39,7 @@ public sealed class MultiTenantApiTests : IAsyncLifetime
         _host.Register(new ModelRegistration
         {
             Name = "embed-x",
-            Loader = new FakeInstanceLoader(ModelKind.Embedding, () => new TaskClientInstance([new FakeEmbedder()], 0, ModelKind.Embedding)),
+            Loader = new FakeInstanceLoader(HostedModelKind.Embedding, () => new TaskClientInstance([new FakeEmbedder()], 0, HostedModelKind.Embedding)),
         });
 
         var builder = WebApplication.CreateBuilder();
