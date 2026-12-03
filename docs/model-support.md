@@ -692,6 +692,13 @@ top logits by up to 1.6 against the causal one and by 0.2 against an all-layer m
 gemma-4-26B-A4B-it UD-Q4_K_S + mmproj-F16 on the moon-landing image resized to 912×672 (266 tokens), greedy, 64 tokens: CPU and Vulkan give
 exactly llama-mtmd-cli's text (HEAD ed2153e70, CPU, thinking off in a template copy, `--image-max-tokens 280`; `Gemma4VisionTests`), while causal
 image rows differ from the 4th token ("medium shot" for "full shot") and all-layer bidirectional rows on the CPU from the 12th.
+**Gemma 4 E2B / E4B mmproj (#1335).** Their `gemma4v` towers (unsloth/gemma-4-E4B-it-GGUF `mmproj-F16.gguf`: 16 blocks, width 768) differ
+from the larger ones in three ways the importer now handles: every linear carries clamp scalars `v.blk.N.<linear>.{input,output}_{min,max}`
+(Gemma 3n's clippable linears; canonical `vision.layers.N.<linear>.input_min` ..., the tower graph clamps the input before and the output after
+each product, llama.cpp's gemma4v `build_mm`), there is no `v.std_bias` / `v.std_scale` (`standardize` false, as llama.cpp skips it), and the
+file's `gemma4a` audio conformer (`a.*`, `mm.a.*`) is left out, so the file serves images only (audio: #1337). Verified: the E4B tower on the
+moon-landing image at 912×672 (266 rows) vs libmtmd (llama.cpp HEAD 15fcfc735, CPU) at 5.4e-3 relative rms on the CPU, where the clamps
+themselves move libmtmd's embeddings by 0.74 (`Gemma4E4bVisionTests`); clamp mapping and semantics on a tiny file (`Gemma4ClippableLinearTests`).
 **Gemma 4 unified (`gemma4uv`, #867).** Google's own gemma-4-*-it-qat-q4_0-gguf mmproj files carry an encoder-free tower (llama.cpp's
 `clip_graph_gemma4uv`, b11177): no transformer blocks; 48×48 patches (`clip.vision.patch_size` 16 times the pooling kernel 3, the projector's
 `PatchScale`) of the pixels in [0, 1], LayerNorm `v.patch_norm.1` (canonical `vision.patch_input_norm`, a norm of the raw patch rows) → `v.patch_embd`

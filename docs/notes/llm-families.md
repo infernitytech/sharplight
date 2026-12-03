@@ -157,6 +157,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   prefill kernel with the per-row key limit where the plain pass would run flash, else the per-(head, query) kernel; #106, `LookaheadAttentionTests`);
   every caller of a graph with that input must bind `A`. `bidirectional_sliding` (Gemma 4 12B / 26B-A4B / 31B, set per file by the gemma4v
   mapping from the projection width; #104) gives the lookahead to the sliding-window layers only, the full layers stay causal.
+  Gemma 4 E2B / E4B mmproj (#1335): clippable linears (`<linear>.{input,output}_{min,max}` one-element weights next to `<linear>.weight`,
+  any stem the mapping knows) are clamped by `VisionTowerGraph.Linear` for every tower linear; a vision mmproj's audio half other than
+  `gemma4ua` is dropped by `ClipGgufMapping.IgnoresTensor` (gemma4a conformer: #1337). Real-file test `Gemma4E4bVisionTests` (files and
+  libmtmd reference in `~/models/gguf/gemma-4-E4B-it`, artifact `references/gemma-4-E4B-it-moon-issue-1335.tar.gz`).
   `gemma4uv` (#867, Google's QAT GGUF mmproj) has no blocks: `PatchScale` 3 (48-pixel patches), `vision.patch_input_norm` on the raw patch rows;
   reference `tests/Sharplight.Vision.Tests/tools/gemma4uv_reference.py`, real-file test `Gemma4UnifiedVisionTests` (files in `~/models/gguf/gemma-4-12b-it-qat-q4_0` on 68a2a82ba96a, fedora-blackwell and the Mac mini; Metal: #881).
   Its audio half `gemma4ua` (#882) is chat audio input from the same mmproj (no encoder: 640-sample frames, RMS norm, projection; tower `waveform-frames`):
