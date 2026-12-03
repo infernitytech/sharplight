@@ -7,7 +7,7 @@ namespace Sharplight.Studio.Tests.Fakes;
 /// <summary>A task-layer model for a <see cref="ModelHost"/> holding the given clients, without device memory.</summary>
 internal sealed class HostedTaskModel(params ITaskClient[] clients) : LoadedModel, ITaskClientModel
 {
-    public override ModelKind Kind => ModelKind.Task;
+    public override HostedModelKind Kind => HostedModelKind.TaskModel;
 
     public TClient? FindClient<TClient>()
         where TClient : class, ITaskClient
@@ -18,12 +18,12 @@ internal sealed class HostedTaskModel(params ITaskClient[] clients) : LoadedMode
     }
 
     /// <summary>Registers a model on <paramref name="host"/> that loads <paramref name="create"/> on first use.</summary>
-    public static void Register(ModelHost host, string name, ModelKind kind, Func<LoadedModel> create)
+    public static void Register(ModelHost host, string name, HostedModelKind kind, Func<LoadedModel> create)
         => host.Register(new ModelRegistration { Name = name, Loader = new Loader(kind, create) });
 
-    private sealed class Loader(ModelKind kind, Func<LoadedModel> create) : IHostedModelLoader
+    private sealed class Loader(HostedModelKind kind, Func<LoadedModel> create) : IHostedModelLoader
     {
-        public ModelKind Kind => kind;
+        public HostedModelKind Kind => kind;
 
         public IPreparedModel Prepare(CancellationToken cancellationToken) => new Prepared(create);
     }
@@ -34,7 +34,7 @@ internal sealed class HostedTaskModel(params ITaskClient[] clients) : LoadedMode
 
         public bool CanOffload => false;
 
-        public LoadedModel Load(long? primaryLimit) => create();
+        public LoadedModel Load(long? primaryLimit, CancellationToken cancellationToken = default) => create();
 
         public void Dispose()
         {

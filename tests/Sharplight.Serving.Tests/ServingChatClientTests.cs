@@ -110,7 +110,7 @@ public sealed class ServingChatClientTests
     {
         var (engine, service, _) = Create();
         using var _ = engine;
-        using var client = new ServingChatClient(service, new ServingChatClientOptions { DefaultSystemPrompt = "Be brief.", CachePartition = "p", DefaultMaxTokens = 9 });
+        using var client = new ServingChatClient(service, new ServingChatClientOptions { DefaultSystemPrompt = "Be brief.", CachePartition = "p", DefaultMaxOutputTokens = 9 });
         var tool = AIFunctionFactory.Create((string city) => "sunny", "weather", "Weather of a city");
         var request = client.CreateRequest(
         [

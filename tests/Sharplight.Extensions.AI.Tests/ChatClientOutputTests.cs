@@ -13,7 +13,7 @@ public class ChatClientOutputTests
     private static async Task<(List<AIContent> All, ChatFinishReason? Finish)> RunAsync(ChatOptions? options, bool thinking, params string[] pieces)
     {
         using var backend = new FakeBackend(pieces);
-        using var client = new SharplightChatClient(backend, new SharplightChatClientOptions { EnableThinking = thinking });
+        using var client = new SharplightChatClient(backend, new SharplightChatClientOptions { DefaultReasoning = thinking ? Sharplight.Llm.Serving.Chat.ChatReasoning.On : null });
         var all = new List<AIContent>();
         ChatFinishReason? finish = null;
         await foreach (var update in client.GetStreamingResponseAsync("q", options, TestContext.Current.CancellationToken))

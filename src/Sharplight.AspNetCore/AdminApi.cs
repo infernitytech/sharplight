@@ -20,15 +20,10 @@ internal static class AdminApi
 {
     extension(IEndpointRouteBuilder routes)
     {
-        /// <summary>Maps the <c>/admin/models</c> endpoints (nothing when <see cref="SharplightServerOptions.Admin"/> is off).</summary>
-    public IEndpointRouteBuilder MapAdmin()
+        /// <summary>Maps the <c>/admin/models</c> endpoints (<see cref="SharplightEndpointOptions.Admin"/>).</summary>
+        public IEndpointRouteBuilder MapAdmin()
         {
             var ctx = routes.ServiceProvider.GetRequiredService<SharplightServerContext>();
-            if (!ctx.Options.Admin)
-            {
-                return routes;
-            }
-
             var host = ctx.Host;
 
             routes.MapGet("/admin/models", async http =>
@@ -121,8 +116,8 @@ internal static class AdminApi
 
     internal static JsonObject ModelJson(ModelInfo m) => new()
     {
-        ["id"] = m.Name, ["kind"] = m.Kind.ToString().ToLowerInvariant(), ["state"] = m.State.ToString().ToLowerInvariant(),
-        ["pinned"] = m.Pinned, ["load_at_startup"] = m.LoadAtStartup, ["resident_bytes"] = m.ResidentBytes, ["estimated_bytes"] = m.EstimatedBytes,
+        ["id"] = m.Name, ["kind"] = HostedModelKindNames.Of(m.Kind), ["state"] = m.State.ToString().ToLowerInvariant(),
+        ["pinned"] = m.Pinned, ["load_at_startup"] = !m.Lazy, ["resident_bytes"] = m.ResidentBytes, ["estimated_bytes"] = m.EstimatedBytes,
         ["active_requests"] = m.ActiveLeases, ["loaded_at"] = m.LoadedAt, ["last_used"] = m.LastUsed, ["error"] = m.Error, ["description"] = m.Description,
     };
 

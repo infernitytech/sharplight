@@ -2,11 +2,13 @@ using Sharplight.ImageGeneration;
 
 namespace Sharplight.AspNetCore;
 
-/// <summary>The image generators a host serves on <c>/v1/images/generations</c>, by the name clients pass as <c>model</c>.</summary>
-public sealed class ImageModels
+/// <summary>Default model and limits of <c>/v1/images/generations</c> (the image generators a host serves, by the name clients pass as <c>model</c>).
+/// The models are registered with <c>AddSharplightImageGenerator</c>; their <c>configure</c> callbacks and an instance registered in the container set the limits and defaults.
+/// </summary>
+public sealed class ImageApiOptions
 {
     /// <summary>Image generators by name.</summary>
-    public Dictionary<string, IImageGenerator> Generators { get; } = new(StringComparer.Ordinal);
+    internal Dictionary<string, IImageGenerator> Generators { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Generator used when a request names none or an unknown one while only one is registered (default: the first registered).</summary>
     public string? DefaultGenerator { get; set; }

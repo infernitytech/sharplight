@@ -21,7 +21,7 @@ namespace Sharplight.Extensions.AI;
 /// </summary>
 /// <example>
 /// <code>
-/// using var lease = await host.AcquireAsync("qwen3", ModelKind.Chat, ct);
+/// using var lease = await host.AcquireAsync("qwen3", HostedModelKind.Chat, ct);
 /// var service = ((IChatModel)lease.As&lt;LoadedModel&gt;()).Service;
 /// IChatClient client = new ServingChatClient(service, new ServingChatClientOptions { Tenant = "space-1", CachePartition = "space-1" });
 /// var answer = await client.GetResponseAsync("Say hi", cancellationToken: ct);
@@ -213,7 +213,7 @@ public sealed class ServingChatClient : IChatClient
     /// <summary>
     /// The engine's reasoning option of a call (<see cref="ChatRequest.Reasoning"/>): models that steer by effort (Raon-1) take its effort,
     /// others only see thinking on or off; <see cref="ReasoningModelDefaultProperty"/> turns thinking on and leaves the effort to the model;
-    /// null = the model's default. Internal for tests.
+    /// null = the model's default. Internal for tests; <see cref="SharplightChatClient"/> reads a call's reasoning the same way.
     /// </summary>
     internal static ChatReasoning? Reasoning(ChatOptions? options)
     {
@@ -269,7 +269,7 @@ public sealed class ServingChatClient : IChatClient
             Tools = tools,
             ToolChoice = toolChoice,
             Sampling = sampling,
-            MaxTokens = options?.MaxOutputTokens ?? _options.DefaultMaxTokens,
+            MaxTokens = options?.MaxOutputTokens ?? _options.DefaultMaxOutputTokens,
             StopStrings = [.. options?.StopSequences ?? []],
             ResponseFormat = (options?.ResponseFormat switch
             {
@@ -282,7 +282,7 @@ public sealed class ServingChatClient : IChatClient
             CacheSalt = Property<string>(options, CacheSaltProperty) ?? _options.CacheSalt,
             Priority = options?.AdditionalProperties?.TryGetValue(PriorityProperty, out var priority) == true && priority is int value ? value : _options.Priority,
             Timeout = _options.Timeout,
-            Reasoning = Reasoning(options),
+            Reasoning = Reasoning(options) ?? _options.DefaultReasoning,
         };
     }
 

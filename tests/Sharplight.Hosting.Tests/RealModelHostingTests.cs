@@ -26,20 +26,20 @@ public sealed class RealModelHostingTests
         services.AddSharplight();
         services.AddSharplightHosting(options =>
         {
-            options.Reserve = 0;
+            options.ReserveBytes = 0;
             options.Defaults.Device = DeviceSpecifications.Cpu;
             options.Defaults.ContextLength = 512;
             options.Defaults.BatchTokens = 64;
             options.Defaults.Slots = 1;
             options.Models.Add(new HostedModelOptions { Name = "chat", Path = Chat });
-            options.Models.Add(new HostedModelOptions { Name = "embed", Path = Embedder, Kind = ModelKind.Embedding, Lazy = true });
-            options.Models.Add(new HostedModelOptions { Name = "rerank", Path = Reranker, Kind = ModelKind.Reranker, Lazy = true });
+            options.Models.Add(new HostedModelOptions { Name = "embed", Path = Embedder, Kind = HostedModelKind.Embedding, Lazy = true });
+            options.Models.Add(new HostedModelOptions { Name = "rerank", Path = Reranker, Kind = HostedModelKind.Reranker, Lazy = true });
         });
         await using var provider = services.BuildServiceProvider();
         var manager = provider.GetRequiredService<IModelHostManager>();
         await manager.Host.LoadStartupModelsAsync(TestContext.Current.CancellationToken);
 
-        using (var lease = await manager.Host.AcquireAsync("chat", ModelKind.Chat, TestContext.Current.CancellationToken))
+        using (var lease = await manager.Host.AcquireAsync("chat", HostedModelKind.Chat, TestContext.Current.CancellationToken))
         {
             var service = lease.As<LoadedModel>() is IChatModel chat ? chat.Service : throw new InvalidOperationException();
             var request = new CompletionRequest { Prompt = "The capital of France is", MaxTokens = 4, Sampling = new SamplingOptions { Temperature = 0 } };
@@ -47,13 +47,13 @@ public sealed class RealModelHostingTests
             Assert.True(result.Usage.CompletionTokens > 0);
         }
 
-        using (var lease = await manager.Host.AcquireAsync("embed", ModelKind.Embedding, TestContext.Current.CancellationToken))
+        using (var lease = await manager.Host.AcquireAsync("embed", HostedModelKind.Embedding, TestContext.Current.CancellationToken))
         {
             var embedder = ((ITaskClientModel)lease.As<LoadedModel>()).FindClient<ITextEmbedder>()!;
             Assert.Equal(384, (await embedder.EmbedAsync(["hello"], cancellationToken: TestContext.Current.CancellationToken)).Vectors[0].Length);
         }
 
-        using (var lease = await manager.Host.AcquireAsync("rerank", ModelKind.Reranker, TestContext.Current.CancellationToken))
+        using (var lease = await manager.Host.AcquireAsync("rerank", HostedModelKind.Reranker, TestContext.Current.CancellationToken))
         {
             var reranker = ((ITaskClientModel)lease.As<LoadedModel>()).FindClient<ITextReranker>()!;
             var scores = await reranker.RerankAsync("capital of France", ["Paris is the capital of France.", "Bananas are yellow."], cancellationToken: TestContext.Current.CancellationToken);

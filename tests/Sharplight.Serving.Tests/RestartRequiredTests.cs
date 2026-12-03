@@ -32,7 +32,7 @@ public sealed class RestartRequiredTests
         var reported = new List<DeviceLostException>();
         using var host = new ModelHost(new ModelHostOptions { ReserveBytes = 0, RestartRequired = reported.Add });
         host.Register(new ModelRegistration { Name = "a", Loader = loader });
-        Assert.Null(host.RestartRequired);
+        Assert.Empty(host.RestartRequired);
 
         for (int i = 0; i < 2; i++)
         {
@@ -42,11 +42,11 @@ public sealed class RestartRequiredTests
 
         Assert.Equal(2, loader.Loads);
         var loss = Assert.Single(reported);
-        Assert.Same(loss, host.RestartRequired);
+        Assert.Same(loss, Assert.Single(host.RestartRequired));
         Assert.Equal("cuda:0", ModelHost.RestartDeviceKey(loss));
         Assert.Equal(ModelState.Failed, host.Get("a")!.State);
         Assert.False(host.ReportRestartRequired(Refused()));
-        Assert.Single(host.RestartRequiredLosses);
+        Assert.Single(host.RestartRequired);
         Assert.Contains("sharplight_restart_required 1", Prometheus.RenderHost(host));
     }
 
@@ -60,7 +60,7 @@ public sealed class RestartRequiredTests
         using var host = new ModelHost(new ModelHostOptions { ReserveBytes = 0 });
         host.Register(new ModelRegistration { Name = "a", Loader = loader });
         await Assert.ThrowsAsync<DeviceLostException>(() => host.AcquireAsync("a", cancellationToken: TestContext.Current.CancellationToken));
-        Assert.Null(host.RestartRequired);
+        Assert.Empty(host.RestartRequired);
         Assert.Contains("sharplight_restart_required 0", Prometheus.RenderHost(host));
     }
 

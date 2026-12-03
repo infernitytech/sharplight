@@ -83,7 +83,7 @@ public sealed class HeaderPlanFitTests : IDisposable
         services.AddSharplight();
         services.AddSharplightHosting(options =>
         {
-            options.Reserve = 0;
+            options.ReserveBytes = 0;
             options.Defaults.Device = DeviceSpecifications.Cpu;
         });
         return services.BuildServiceProvider();
@@ -116,7 +116,7 @@ public sealed class HeaderPlanFitTests : IDisposable
         using var services = Services();
         var manager = services.GetRequiredService<IModelHostManager>();
         Runtime.ModelFootprint Plan(string path)
-            => manager.PlanFit(new HostedModelOptions { Name = "e", Path = path, Kind = ModelKind.Embedding }, TestContext.Current.CancellationToken).Footprint;
+            => manager.PlanFit(new HostedModelOptions { Name = "e", Path = path, Kind = HostedModelKind.Embedding }, TestContext.Current.CancellationToken).Footprint;
 
         Assert.Equal(Plan(full), Plan(start));
         Assert.True(Plan(start).WeightBytes > new FileInfo(start).Length);
@@ -140,9 +140,9 @@ public sealed class HeaderPlanFitTests : IDisposable
     }
 
     [Theory]
-    [InlineData(ModelKind.Chat)]
-    [InlineData(ModelKind.Embedding)]
-    public void BytesOfARangeRequestPlanWithTheModelsSettings(ModelKind kind)
+    [InlineData(HostedModelKind.Chat)]
+    [InlineData(HostedModelKind.Embedding)]
+    public void BytesOfARangeRequestPlanWithTheModelsSettings(HostedModelKind kind)
     {
         var (full, _, header) = Files();
         using var services = Services();
@@ -157,7 +157,7 @@ public sealed class HeaderPlanFitTests : IDisposable
             Assert.Equal(manager.PlanFit(Options(type, pool), TestContext.Current.CancellationToken).Footprint, FromBytes(type, pool).Footprint);
         }
 
-        if (kind == ModelKind.Chat)
+        if (kind == HostedModelKind.Chat)
         {
             Assert.True(FromBytes("f32", null).Footprint.StateBytes > FromBytes("f16", null).Footprint.StateBytes);
             Assert.True(FromBytes("f16", 8192).Footprint.StateBytes > FromBytes("f16", 4096).Footprint.StateBytes);

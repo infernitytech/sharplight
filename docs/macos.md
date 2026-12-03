@@ -393,7 +393,8 @@ the next step then is an A/B of `SHARPLIGHT_VK_PIPELINE_CACHE=store` against `me
 ## Disk space on the fleet Mac (#1048)
 
 The fleet's Mac mini has a 228 GB data volume shared by every workspace slot, and it filled up twice in one day: once with
-117 GB of Metal `com.apple.gpuarchiver` work dirs (fixed for the CLI in #683), once with 28 GB of them left by test processes,
+117 GB of Metal `com.apple.gpuarchiver` work dirs (fixed for the CLI in #683), once with 28 GB of them left by test processes
+(each written archive leaked one; the provider deletes them since #1072),
 plus ~10 GB of issue scratch in `/tmp` and 11 GB of `.slm` copies in `~/scratch`. `tools/infra/disk-guard.sh` keeps it in check:
 
 | When | What it deletes (only entries no process holds open, owned by the user) |
@@ -1286,9 +1287,27 @@ two-stage contract ([model-format.md](model-format.md#two-stage-precompilation))
   | Gemma 4 12B QAT q4_0, 140 pipelines | `decode` 6.9 s | `decode` 0.5 s, 140 / 140 from a 5.5 MB entry, 2.0 s process |
   | Qwen3-0.6B, one archive per pipeline (not kept) | 3.5 s | 1.53 s, 4.1 s pipelines summed |
 
-  Test processes still leave small `gpuarchiver-*` folders (Metal unit tests: 17 folders, 20 MB per run; the whole GPU suite on Metal
-  about 30 folders, 276 MB): Metal seems to delete them asynchronously after an archive is released, and processes that open and dispose
-  devices quickly exit first. CLI runs with fresh and warm stores (Qwen3-0.6B, Llama-3.1-8B, Gemma 4 12B) left none.
+  **Every written archive leaked a `gpuarchiver-*` folder (#1072).** Measured with small Objective-C repros and the test suites, each in an
+  app bundle of its own (so its folder `$(getconf DARWIN_USER_CACHE_DIR)<bundle id>/com.apple.gpuarchiver` sees no other process; programs
+  without a bundle id share `com.apple.gpuarchiver`, all `dotnet x.dll` programs `com.microsoft.dotnet.dotnet/com.apple.gpuarchiver`):
+  the first `addComputePipelineFunctionsWithDescriptor:error:` of an archive that compiles creates one folder (0.5-2.5 MB: an LMDB
+  `PersistentState`, descriptors, AIR, GPU code), or `serializeToURL:error:` does when every pipeline came from Metal's compiler cache.
+  Metal never deletes it: not when the archive is released, not when the device is, not at exit, with or without a serialization
+  (macOS 27.2, Apple M6; the earlier "deleted asynchronously" was other processes' folders coming and going in the shared one). It holds
+  open no file, and `serializeToURL` reads it (deleted before, the serialization fails with "cannot open .../PersistentState"). Loading an
+  archive, pipelines from archives (hits and misses) and plain compiles create none. So `MetalBinaryArchive` lists the folder before and
+  after every add and the serialization (`ArchiveWorkDirectoryTracker`; all archives of the process serialized by one lock, re-listed only
+  when the folder's mtime changed) and collects the new entries. Since other processes create theirs in the same folder at any time (the
+  fleet: one every ~3 s), and a foreign folder deleted breaks that process's serialization, the archive deletes a folder at disposal only
+  if it was serialized successfully and exactly one new entry appeared across all its operations; two or more (one is foreign), or no
+  successful serialization (nothing added, cancelled, failed), delete nothing and count as unattributed in
+  `MetalDevice.ArchiveWorkDirectories` (`ArchiveWorkDirectoryTrackerTests` cover the rule on a faked listing). Whole
+  `Sharplight.Metal.Tests` run (131 tests): 13 and 26 folders (14 MB) left before, 0 after, same time (13.8-14.5 s); after the
+  attribution rule (141 tests, two runs, load ~9 from other slots): 0 folders, 20.6-25.0 s, `MetalCodeTests` 9.2-9.3 s; the new
+  `WrittenArchivesDeleteTheirMetalWorkDirectories` writes 5 archives and finds and deletes 5 folders. `Sharplight.Vulkan.Tests` through
+  MoltenVK (125 tests of `BatchMatMulTests`, `ConvTests`, `DataOpTests`, `DeviceLifetimeTests`) left none before the change: MoltenVK
+  creates no archive it adds pipelines to. `tools/infra/disk-guard.sh` still removes leftovers older than 2 h (other programs, killed
+  processes, unattributed folders).
 - **Archive in the artifact store, measured on the Mac mini (#680).** Apple M6, macOS 27.2.1 (26B131), no Metal toolchain.
   `Sharplight.Metal.Tests` (cold `SHARPLIGHT_COMPILATION_CACHE`, as CI's first run, then warm): 55 tests, 0 failed, 2 skipped
   (`ProviderIsUnavailableOffMacOS`, `PrecompiledMetallibsReplaceTheSourceCompileAtLoad`: no toolchain), exit 0, 31 s cold / 5 s

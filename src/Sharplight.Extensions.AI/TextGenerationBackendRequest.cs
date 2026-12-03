@@ -3,8 +3,8 @@ using Sharplight.Vision;
 
 namespace Sharplight.Extensions.AI;
 
-/// <summary>One generation request: an already chat-templated prompt (control tokens as text), optional images and the generation options.</summary>
-public sealed class TextGenerationRequest
+/// <summary>One request to an <see cref="ITextGenerationBackend"/>: an already chat-templated prompt (control tokens as text), optional images and the generation options.</summary>
+public sealed class TextGenerationBackendRequest
 {
     /// <summary>The rendered prompt. Image placeholders must appear in the same order as <see cref="Images"/>.</summary>
     public required string Prompt { get; init; }

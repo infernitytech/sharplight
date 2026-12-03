@@ -3,9 +3,21 @@ using Microsoft.Extensions.AI;
 
 namespace Sharplight.Extensions.AI;
 
-/// <summary>Hermes / Qwen2.5 / Qwen3 style: <c>{"name": "f", "arguments": {...}}</c> inside the tool-call tags.</summary>
-public sealed class JsonToolCallParser : IToolCallParser
+/// <summary>Hermes / Qwen2.5 / Qwen3 style: <c>{"name": "f", "arguments": {...}}</c> inside <c>&lt;tool_call&gt;</c> / <c>&lt;/tool_call&gt;</c>.</summary>
+internal sealed class JsonToolCallParser : IToolCallParser
 {
+    /// <summary>The Hermes / Qwen tool-call start marker.</summary>
+    public const string HermesStart = "<tool_call>";
+
+    /// <summary>The Hermes / Qwen tool-call end marker.</summary>
+    public const string HermesEnd = "</tool_call>";
+
+    /// <inheritdoc/>
+    public string StartMarker => HermesStart;
+
+    /// <inheritdoc/>
+    public string EndMarker => HermesEnd;
+
     /// <inheritdoc/>
     public FunctionCallContent? TryParse(string body, ToolSchemas tools)
     {

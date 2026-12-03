@@ -21,7 +21,7 @@ internal sealed class ScriptedTextBackend(string template, string output) : ITex
     /// <summary>The prompt of the last request.</summary>
     public string? LastPrompt { get; private set; }
 
-    public async IAsyncEnumerable<string> GenerateAsync(TextGenerationRequest request, TextGenerationResult result, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    public async IAsyncEnumerable<string> GenerateAsync(TextGenerationBackendRequest request, TextGenerationBackendResult result, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         LastPrompt = request.Prompt;
         foreach (char c in output)

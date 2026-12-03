@@ -24,7 +24,7 @@ public sealed class FitSuggestionsTests
     private static FitSuggestions Fit(params FitDevice[] devices) => new(devices.Length > 0 ? devices : s_devices, reserveBytes: GiB);
 
     /// <summary>Weights plus 256 KiB of f16 KV cache per token and slot (scaled by the cache type), half a GiB of activations.</summary>
-    private static Func<FitSettings, CancellationToken, Task<ModelFootprint>> Estimator(long weights, string? failing = null) => (settings, _) =>
+    private static Func<FitConfiguration, CancellationToken, Task<ModelFootprint>> Estimator(long weights, string? failing = null) => (settings, _) =>
     {
         if (settings.KvCacheType == failing)
         {
@@ -36,7 +36,7 @@ public sealed class FitSuggestionsTests
         return Task.FromResult(new ModelFootprint(weights, state, GiB / 2));
     };
 
-    private static async Task<(FitSuggestions Fit, FitReport Report)> PlanAsync(FitSettings settings, long weights)
+    private static async Task<(FitSuggestions Fit, FitReport Report)> PlanAsync(FitConfiguration settings, long weights)
     {
         var fit = Fit();
         var footprint = await Estimator(weights)(settings, CancellationToken.None);
@@ -46,7 +46,7 @@ public sealed class FitSuggestionsTests
     [Fact]
     public async Task NothingIsSuggestedWhenTheModelFits()
     {
-        var settings = new FitSettings("gpu:0", 8192);
+        var settings = new FitConfiguration("gpu:0", 8192);
         var (fit, report) = await PlanAsync(settings, 4 * GiB);
         Assert.True(report.FitsOnDevice);
         Assert.Empty(await fit.SuggestAsync(settings, report, s_memory, Estimator(4 * GiB), CancellationToken.None));
@@ -56,7 +56,7 @@ public sealed class FitSuggestionsTests
     public async Task SuggestsOffloadTheSmallestShorterContextASmallerCacheAndTheSplit()
     {
         // 8 GiB of weights + 8 GiB of cache at 32k: more than the 15 GiB GPU A has with the reserve.
-        var settings = new FitSettings("gpu:0", 32768);
+        var settings = new FitConfiguration("gpu:0", 32768);
         var (fit, report) = await PlanAsync(settings, 8 * GiB);
         Assert.Equal(FitVerdict.NeedsOffload, report.Verdict);
 
@@ -76,7 +76,7 @@ public sealed class FitSuggestionsTests
     [Fact]
     public async Task ShowsNoShorterContextWhenTheCallerSizesContexts()
     {
-        var settings = new FitSettings("gpu:0", 32768);
+        var settings = new FitConfiguration("gpu:0", 32768);
         var (fit, report) = await PlanAsync(settings, 8 * GiB);
         var changes = await fit.SuggestAsync(settings, report, s_memory, Estimator(8 * GiB), CancellationToken.None, shorterContext: false);
         Assert.DoesNotContain(changes, change => change.Kind == FitChangeKind.ShorterContext);
@@ -85,7 +85,7 @@ public sealed class FitSuggestionsTests
     [Fact]
     public async Task OneSlotIsSuggestedForSeveralSlots()
     {
-        var settings = new FitSettings("gpu:0", 8192, Slots: 4);
+        var settings = new FitConfiguration("gpu:0", 8192, Slots: 4);
         var (fit, report) = await PlanAsync(settings, 8 * GiB);
         var changes = await fit.SuggestAsync(settings, report, s_memory, Estimator(8 * GiB), CancellationToken.None);
         var slots = Assert.Single(changes, change => change.Kind == FitChangeKind.FewerSlots);
@@ -96,7 +96,7 @@ public sealed class FitSuggestionsTests
     [Fact]
     public async Task AFailedEstimateSkipsOnlyThatCandidate()
     {
-        var settings = new FitSettings("gpu:0", 32768);
+        var settings = new FitConfiguration("gpu:0", 32768);
         var (fit, report) = await PlanAsync(settings, 8 * GiB);
         var changes = await fit.SuggestAsync(settings, report, s_memory, Estimator(8 * GiB, failing: "q8_0"), CancellationToken.None);
         Assert.Equal("q4_0", Assert.Single(changes, change => change.Kind == FitChangeKind.SmallerKvCache).Settings.KvCacheType);
@@ -105,7 +105,7 @@ public sealed class FitSuggestionsTests
     [Fact]
     public async Task AMixtureOfExpertsModelLargerThanMemoryIsOfferedExpertsOnDisk()
     {
-        var settings = new FitSettings("gpu:0", 4096, CpuOffload: true);
+        var settings = new FitConfiguration("gpu:0", 4096, CpuOffload: true);
         var (fit, report) = await PlanAsync(settings, 80 * GiB);
         Assert.Equal(FitVerdict.DoesNotFit, report.Verdict);
 
@@ -122,7 +122,7 @@ public sealed class FitSuggestionsTests
     [Fact]
     public async Task SizesTheLongestContextsAndTheSizingRows()
     {
-        var settings = new FitSettings("gpu:0", 8192);
+        var settings = new FitConfiguration("gpu:0", 8192);
         var fit = Fit();
         var contexts = await fit.SizeContextAsync(settings, s_memory, 131072, 0, Estimator(8 * GiB), CancellationToken.None);
         // 15 GiB - 8.5 GiB leaves room for at most 26,624 tokens of cache on GPU A.
@@ -157,11 +157,11 @@ public sealed class FitSuggestionsTests
     {
         var fit = Fit();
         var footprint = new ModelFootprint(18 * GiB, GiB / 2, GiB / 2);
-        var (report, split) = fit.PlanDownload(footprint, new FitSettings(null, 4096, CpuOffload: true), s_memory);
+        var (report, split) = fit.PlanDownload(footprint, new FitConfiguration(null, 4096, CpuOffload: true), s_memory);
         Assert.True(split);
         Assert.Equal(2, report.Devices.Count);
 
-        var (small, smallSplit) = fit.PlanDownload(new ModelFootprint(4 * GiB, GiB / 2, GiB / 2), new FitSettings(null, 4096, CpuOffload: true), s_memory);
+        var (small, smallSplit) = fit.PlanDownload(new ModelFootprint(4 * GiB, GiB / 2, GiB / 2), new FitConfiguration(null, 4096, CpuOffload: true), s_memory);
         Assert.False(smallSplit);
         Assert.Equal(FitVerdict.Fits, small.Verdict);
     }
@@ -169,13 +169,13 @@ public sealed class FitSuggestionsTests
     [Fact]
     public void QueryResolvesSplitMembersAndTheSystemMemory()
     {
-        var query = Fit().Query(new ModelFootprint(GiB, 0, 0), new FitSettings("gpu:all", 4096, CpuOffload: true), s_memory);
+        var query = Fit().Query(new ModelFootprint(GiB, 0, 0), new FitConfiguration("gpu:all", 4096, CpuOffload: true), s_memory);
         Assert.Equal(["gpu:0", "gpu:1"], query.Targets.Select(target => target.Id));
         Assert.Same(s_system, query.SystemMemory);
         Assert.True(query.CpuOffload);
         Assert.Equal(GiB, query.ReserveBytes);
 
-        var cpu = Fit().Query(new ModelFootprint(GiB, 0, 0), new FitSettings("cpu:0", 4096, CpuOffload: true), s_memory);
+        var cpu = Fit().Query(new ModelFootprint(GiB, 0, 0), new FitConfiguration("cpu:0", 4096, CpuOffload: true), s_memory);
         Assert.False(cpu.CpuOffload);
         Assert.Equal("cpu:0", Assert.Single(cpu.Targets).Id);
     }

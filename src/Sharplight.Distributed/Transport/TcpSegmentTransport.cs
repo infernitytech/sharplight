@@ -20,7 +20,10 @@ public sealed class TcpSegmentTransport : ISegmentTransport
     public string Name => "tcp";
 
     /// <inheritdoc/>
-    public async Task<ISegmentConnection> ConnectAsync(SegmentEndpoint endpoint, CancellationToken cancellationToken)
+    Task<ISegmentConnection> ISegmentTransport.ConnectAsync(SegmentEndpoint endpoint, CancellationToken cancellationToken) => ConnectAsync(endpoint, cancellationToken);
+
+    /// <inheritdoc cref="ISegmentTransport.ConnectAsync"/>
+    internal async Task<ISegmentConnection> ConnectAsync(SegmentEndpoint endpoint, CancellationToken cancellationToken)
     {
         var (stream, _) = await ConnectStreamAsync(endpoint, cancellationToken).ConfigureAwait(false);
         return new StreamSegmentConnection(stream, owner: null, endpoint.ToString(), _options.MaxFrameBytes);
@@ -58,9 +61,12 @@ public sealed class TcpSegmentTransport : ISegmentTransport
     }
 
     /// <inheritdoc/>
-    public ISegmentListener Listen(SegmentEndpoint endpoint) => ListenTcp(endpoint);
+    ISegmentListener ISegmentTransport.Listen(SegmentEndpoint endpoint) => ListenTcp(endpoint);
 
-    /// <summary>Binds and listens (<see cref="Listen"/> with the concrete listener type).</summary>
+    /// <inheritdoc cref="ISegmentTransport.Listen"/>
+    internal ISegmentListener Listen(SegmentEndpoint endpoint) => ListenTcp(endpoint);
+
+    /// <summary>Binds and listens (<see cref="Listen(SegmentEndpoint)"/> with the concrete listener type).</summary>
     internal TcpSegmentListener ListenTcp(SegmentEndpoint endpoint)
     {
         ArgumentNullException.ThrowIfNull(endpoint);

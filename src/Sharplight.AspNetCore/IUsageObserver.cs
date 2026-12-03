@@ -5,7 +5,7 @@ namespace Sharplight.AspNetCore;
 /// write usage records or enforce quotas. Register any number in the container, or one per route group
 /// (<see cref="SharplightEndpointOptions.UsageObserver"/>). Called on the request's thread; exceptions are caught and ignored.
 /// </summary>
-public interface ISharplightUsageObserver
+public interface IUsageObserver
 {
     /// <summary>Called once per request.</summary>
     /// <param name="usage">What the request used.</param>

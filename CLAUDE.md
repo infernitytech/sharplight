@@ -97,7 +97,7 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
 - Fixes are generic: no model-name special cases where a structural rule works, and no new module dependencies (a new package
   reference or project reference across layers) without a reason in the issue.
 - Feature toggles (#491): read every `SHARPLIGHT_*` switch through `FeatureToggles.Read(name)` (`Sharplight.Runtime`), never
-  `Environment.GetEnvironmentVariable` — that makes it settable from `DeviceOptions` / `ModelHostingOptions.FeatureToggles` / `FeatureToggles.Set`
+  `Environment.GetEnvironmentVariable` — that makes it settable from `DeviceOptions` / `SharplightHostingOptions.FeatureToggles` / `FeatureToggles.Set`
   (CI: `tools/check-feature-toggles.py`; its allow-list is for paths, credentials and endpoints only). Document a new switch on its project's
   `DiagnosticSwitches`. A choice callers should make per model (not an A/B or diagnostic knob) belongs on the options object as a typed
   property, with the toggle at most as a measurement override. Promoted so far (#493, #1081, list in docs/api-overview.md "Feature toggles"):
@@ -149,6 +149,7 @@ Details: docs/notes/machines.md. GPU sessions get their GPU(s) assigned; Vulkan 
 - Mac mini (Apple M6, `requires: macos, gpu`): Metal work and macOS CI notes in docs/notes/metal.md.
   Its 228 GB disk is shared by all slots: delete your own scratch / temp / model copies before finishing, check `df -h` before big downloads;
   `tools/infra/disk-guard.sh` cleans up every 20 min (models in `~/models`, keep list, details: docs/notes/metal.md "Mac mini disk", #1048).
+  Metal's `com.apple.gpuarchiver` work folders: each written binary archive leaves one, which `MetalBinaryArchive` deletes at disposal when it is certainly its own (serialized, exactly one new entry seen; #1072).
 
 ## Area notes (docs/notes/)
 

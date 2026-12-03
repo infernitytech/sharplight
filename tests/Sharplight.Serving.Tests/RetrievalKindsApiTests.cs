@@ -37,17 +37,17 @@ public sealed class RetrievalKindsApiTests : IAsyncLifetime
         b.WebHost.UseTestServer();
         b.Logging.ClearProviders();
         b.Services.AddSharplightServer(_host, options => options.ServeHostModels = true);
-        b.Services.AddSharplightEmbeddings(_dense).AddSharplightSparseEmbeddings(_sparse).AddSharplightMultiVectorEmbeddings(_colbert)
-            .AddSharplightMultiVectorEmbeddings(_colpali).AddSharplightReranker(_colbert, "colbert-rerank");
+        b.Services.AddSharplightTextEmbedder(_dense).AddSharplightSparseEmbedder(_sparse).AddSharplightMultiVectorEmbedder(_colbert)
+            .AddSharplightMultiVectorEmbedder(_colpali).AddSharplightTextReranker(_colbert, "colbert-rerank");
         _app = b.Build();
         _app.UseSharplightServer();
         _app.MapSharplightServer();
         await _app.StartAsync();
         _client = _app.GetTestClient();
-        Register("host-splade", ModelKind.Embedding, _hostSparse);
-        Register("host-colbert", ModelKind.Embedding, _hostColbert);
-        Register("host-colpali", ModelKind.Embedding, _hostColpali);
-        Register("host-colbert-rerank", ModelKind.Reranker, _hostColbert);
+        Register("host-splade", HostedModelKind.Embedding, _hostSparse);
+        Register("host-colbert", HostedModelKind.Embedding, _hostColbert);
+        Register("host-colpali", HostedModelKind.Embedding, _hostColpali);
+        Register("host-colbert-rerank", HostedModelKind.Reranker, _hostColbert);
     }
 
     public async ValueTask DisposeAsync()
@@ -58,7 +58,7 @@ public sealed class RetrievalKindsApiTests : IAsyncLifetime
         _host.Dispose();
     }
 
-    private void Register(string name, ModelKind kind, Sharplight.Tasks.ITaskClient client)
+    private void Register(string name, HostedModelKind kind, Sharplight.Tasks.ITaskClient client)
         => _host.Register(new ModelRegistration { Name = name, Loader = new FakeTaskLoader(kind, () => new TaskClientInstance([client], 0, kind, ownsClients: false)) });
 
     private async Task<(HttpStatusCode, JsonElement)> Post(string path, string json)
@@ -242,7 +242,7 @@ public sealed class RetrievalKindsApiTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.BadRequest, s);
         Assert.Equal("input_type", body.GetProperty("error").GetProperty("param").GetString());
 
-        var models = _app.Services.GetRequiredService<RetrievalModels>();
+        var models = _app.Services.GetRequiredService<RetrievalApiOptions>();
         models.MaxImagePixels = 8;
         models.MaxImageInputs = 4;
 

@@ -11,7 +11,7 @@ public interface ITaskClientModel
 
     /// <summary>
     /// Every client of type <typeparamref name="TClient"/>, in a fixed order: several when the model runs several requests of a one-request-at-a-time client at once
-    /// (a speech-to-speech model with <see cref="HostedModelSettings.ConversationSlots"/> conversations); valid while the lease is held.
+    /// (a speech-to-speech model with <see cref="HostedModelSettings.Slots"/> conversations); valid while the lease is held.
     /// </summary>
     public IReadOnlyList<TClient> FindClients<TClient>()
         where TClient : class, ITaskClient
