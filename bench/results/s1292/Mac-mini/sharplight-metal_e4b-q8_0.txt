@@ -1,4 +1,4 @@
-# 5ff06f700 ~/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/../samples/Sharplight.Cli/bin/Release/net11.0/sharplight --provider metal --batch 2048 
+# 5ff06f700 <repo>/bench/../samples/Sharplight.Cli/bin/Release/net11.0/sharplight --provider metal --batch 2048 
 [N=512] # loadavg: { 1.05 1.49 0.91 }
 [N=512] prefill 512 tok: best 375 ms = 1363.7 tok/s | decode: best 27.16, median 27.07, mean 27.03 tok/s | GPU ms/step: best 36.62, median 36.67, wall best 36.81 | prefill median of 5: 375.6 ms = 1363.1 tok/s | per run: prefill 1361.5 ± 3.4 tok/s of 5, decode 27.03 ± 0.03 tok/s of 3 (27.03, 27.01, 27.06)
 [N=4096] # loadavg: { 1.30 1.52 0.94 }
