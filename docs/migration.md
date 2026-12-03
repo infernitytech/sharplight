@@ -113,6 +113,11 @@ constructors and object initializers compile unchanged; read through `.Span`, co
 | Hosting: `HostedModelOptions.BlockScaledFp8`, `HostedModelDefaults.BlockScaledFp8` (JSON `blockScaledFp8`) | `HostedModelOptions.DisabledFeatures` (JSON `"disabledFeatures": ["block_scaled_fp8"]`) per model, `ModelHostingOptions.DisabledFeatures` for all | source / binary / JSON |
 | Hosting: `HostedModelSettings.ExpertsOnDisk`, `ExpertCacheBytes`, `ExpertReadDepth`, `ExpertPredictionLayers`, `ReducedPrecision`, `BlockScaledFp8` | `HostedModelSettings.Experts` (`ExpertOptions`), `MatrixPrecision`, `DisabledFeatures` | source / binary |
 
+CLI and Studio (#1081): `sharplight --reduced-precision` → `--matrix-precision reduced` (the `serve --model` key `precision=` accepts
+`reduced`); new `--expert-reader auto|io_uring|threads`, `--expert-cache-policy frequency|slru`, `--expert-host-reserve <GiB>`,
+`--split-experts on|off`, `--load-timing`, `--weight-warmup on|off`, `--fragmentation-check on|off`. Studio's *Reduced precision*
+switch became the *Reduced* matrix precision (old settings files are migrated).
+
 Collections on options (#1081): options classes that bind from configuration expose settable `IList<T>` / `ISet<T>` / `IDictionary<K, V>`
 (`TaskLoadOptions.Devices`, `DisabledFeatures`, `Auxiliary`); immutable records (`CompileOptions`, `PlacementOptions`) expose
 `IReadOnly*`. `AdapterOptions.Dimensions` stays `IReadOnlyDictionary` because loads replace it as a whole (`WithDimensions`).

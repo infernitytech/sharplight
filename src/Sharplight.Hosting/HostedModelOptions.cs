@@ -82,7 +82,7 @@ public sealed class HostedModelOptions
 
     /// <summary>
     /// Device features (<see cref="Runtime.DeviceFeatures"/>) this model's compilations must not use, on top of
-    /// <see cref="ModelHostingOptions.DisabledFeatures"/>, e.g. <c>BlockScaledFp8</c> to keep a checkpoint's f32 FP8 scales.
+    /// <see cref="ModelHostingOptions.DisabledFeatures"/>, e.g. <c>block_scaled_fp8</c> to keep a checkpoint's f32 FP8 scales.
     /// </summary>
     public List<string>? DisabledFeatures { get; set; }
 
