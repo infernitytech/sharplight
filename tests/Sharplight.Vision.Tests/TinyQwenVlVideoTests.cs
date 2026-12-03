@@ -17,6 +17,9 @@ namespace Sharplight.Vision.Tests;
 /// at its largest position + 1, as transformers 4.x and vLLM); transformers 5's moves on by max(h, w) / merge only, so where the time positions reach further
 /// (Qwen2.5-VL's <c>video</c> and <c>video_slow</c>) the reference's ids come from an explicit-position greedy loop.
 /// <c>video_slow</c>: 8 frames at 1 fps (Qwen2.5-VL: 2-s slices, 8 positions apart); <c>video_large</c>: 320×240 frames shrunk to the 50176-pixel bound.
+/// Release checkpoint (#1186): Qwen2.5-VL-3B-Instruct (<c>~/models/hf</c>, references from artifact <c>refs/qwen25-vl-3b-video-refs-issue-1186.tar.gz</c>)
+/// with its own template and the video processor's frame bounds (it ships no video processor config); <c>video_slower</c> (8 frames at 0.5 fps, 4-s slices)
+/// is the case where transformers 5.25's positions differ.
 /// </summary>
 public class TinyQwenVlVideoTests
 {
@@ -79,6 +82,10 @@ public class TinyQwenVlVideoTests
     [InlineData("tiny-random-qwen2-5-vl-wide", "video")]
     [InlineData("tiny-random-qwen2-5-vl-wide", "video_slow")]
     [InlineData("tiny-random-qwen2-5-vl-wide", "video_large")]
+    [InlineData("Qwen2.5-VL-3B-Instruct", "video")]
+    [InlineData("Qwen2.5-VL-3B-Instruct", "video_slow")]
+    [InlineData("Qwen2.5-VL-3B-Instruct", "video_slower")]
+    [InlineData("Qwen2.5-VL-3B-Instruct", "video_large")]
     public async Task Chat_with_video_matches_transformers(string checkpoint, string name)
     {
         string dir = Path.Combine(Home, "models/hf", checkpoint);
@@ -102,12 +109,24 @@ public class TinyQwenVlVideoTests
         var p = images.Encoder.Parameters;
         Assert.True(p.TakesVideo);
         Assert.False(p.TakesAudioInVideo);
-        Assert.Equal(reference.GetProperty("model_type").GetString() == "qwen2_vl" ? 0f : 4f, p.VideoPositionsPerSecond);
+        // Qwen2-VL: slice t at time position t; Qwen2.5-VL: vision_config.tokens_per_second (2 in the releases, transformers' default 4 when absent).
+        var visionConfig = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, "config.json"))).RootElement.GetProperty("vision_config");
+        float positionsPerSecond = reference.GetProperty("model_type").GetString() == "qwen2_vl" ? 0f
+            : visionConfig.TryGetProperty("tokens_per_second", out var tps) ? tps.GetSingle() : 4f;
+        Assert.Equal(positionsPerSecond, p.VideoPositionsPerSecond);
+        // A release without video_preprocessor_config.json keeps the video processor's own frame bounds (the reference passes them explicitly).
+        if (!File.Exists(Path.Combine(dir, "video_preprocessor_config.json")))
+        {
+            Assert.Equal((VisionParameters.DefaultVideoMinPixels, VisionParameters.DefaultVideoMaxPixels), (p.VideoMinPixels, p.VideoMaxPixels));
+        }
+
         using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 1, mediaInput: true), model.Tokenizer);
-        // The tiny checkpoints carry Qwen2.5's text-only template: the reference renders the Qwen2-VL release template and stores it.
+        // A release renders its own template (the reference used the release's, "chat_template": "model"); the tiny checkpoints carry Qwen2.5's
+        // text-only template, so their reference renders the Qwen2-VL release template and stores it.
+        bool release = reference.TryGetProperty("chat_template", out var templateSource) && templateSource.GetString() == "model";
         var service = new ModelService(engine, model.ChatTemplate, new ModelServiceOptions
         {
-            ModelName = checkpoint, ChatTemplate = File.ReadAllText(Path.Combine(refs, "chat_template.jinja")),
+            ModelName = checkpoint, ChatTemplate = release ? null : File.ReadAllText(Path.Combine(refs, "chat_template.jinja")),
         }, images, null);
         Assert.True(service.SupportsVideo);
 
@@ -182,9 +201,10 @@ public class TinyQwenVlVideoTests
         var videoRows = images.Encode([.. videoMedia.Select(m => m.Content)]).SelectMany(r => r).ToArray();
         double videoErr = Qwen25OmniAudioChatTests.RelativeRms(videoRows, Path.Combine(refs, name + ".video.f32"));
         Console.Error.WriteLine($"{checkpoint} {name}: {slices.Count} slices, video rows relative RMS {videoErr:G3}");
-        Assert.True(videoErr < 1e-5, $"video rows relative RMS {videoErr}");
+        // A release's 32-layer tower in bf16 weights against transformers' float32 run: ~3.6e-5 (the tiny two-layer towers: ~6e-7).
+        Assert.True(videoErr < (release ? 1e-4 : 1e-5), $"video rows relative RMS {videoErr}");
 
         // The "wide" checkpoints scale lm_head by 4: CPU rounding moves their log-probabilities by up to ~0.04 (noise, no growth over the steps; same ids).
-        await Qwen25OmniAudioChatTests.CheckGreedyAsync(engine, model, request, reference, real: false, ct, logprobTolerance: 0.08);
+        await Qwen25OmniAudioChatTests.CheckGreedyAsync(engine, model, request, reference, real: release, ct, logprobTolerance: release ? null : 0.08);
     }
 }
