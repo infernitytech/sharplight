@@ -14,8 +14,9 @@ internal sealed class MetalToolchain
 {
     /// <summary>
     /// The deployment target of the AIR (<c>-mmacosx-version-min</c>): the provider's minimum OS (buffer GPU addresses need macOS 13),
-    /// so a metallib built with a newer SDK still loads on every Mac the provider runs on. Its language version is Metal 3.0; a kernel
-    /// that needs more fails to compile and keeps loading from MSL.
+    /// so a metallib built with a newer SDK still loads on every Mac the provider runs on. Its language version is Metal 3.0; kernels on
+    /// tensor operations or MSL 3.2 coherent accesses get their own (<see cref="CompilerArguments"/>), any other that needs more fails to
+    /// compile and keeps loading from MSL.
     /// </summary>
     internal const string DeploymentTarget = "13.0";
 
@@ -162,11 +163,7 @@ internal sealed class MetalToolchain
             string air = Path.Combine(directory, "kernel.air");
             string library = Path.Combine(directory, "kernel.metallib");
             File.WriteAllText(metal, source);
-            // Kernels on Metal 4 tensor operations need language version 4.0 (and macOS 26) like at run time (MetalTensorOps.Configure).
-            string[] arguments = MetalTensorOps.Uses(source)
-                ? ["-c", "-fno-fast-math", "-std=metal4.0", "-mmacosx-version-min=26.0", "-w", "-o", air, metal]
-                : ["-c", "-fno-fast-math", $"-mmacosx-version-min={DeploymentTarget}", "-w", "-o", air, metal];
-            var (exit, _, errors) = Run(_metal, arguments, directory, _developerDirectory, cancellationToken);
+            var (exit, _, errors) = Run(_metal, [.. CompilerArguments(source), "-o", air, metal], directory, _developerDirectory, cancellationToken);
             if (exit == 0)
             {
                 (exit, _, errors) = Run(_metallib, ["-o", library, air], directory, _developerDirectory, cancellationToken);
@@ -187,6 +184,26 @@ internal sealed class MetalToolchain
             }
         }
     }
+
+    /// <summary>
+    /// The <c>metal</c> options for <paramref name="source"/> (before <c>-o</c>): fast math off, warnings off, and the language version and
+    /// deployment target the source needs. Kernels on Metal 4 tensor operations need language version 4.0 (and macOS 26) like at run time
+    /// (<see cref="MetalTensorOps.Configure"/>); kernels with MSL 3.2 cross-threadgroup accesses (<see cref="UsesCoherentDevice"/>) need 3.2
+    /// (and macOS 15, where the provider offers them anyway); every other kernel builds at <see cref="DeploymentTarget"/>.
+    /// </summary>
+    internal static string[] CompilerArguments(string source) => MetalTensorOps.Uses(source)
+        ? ["-c", "-fno-fast-math", "-std=metal4.0", "-mmacosx-version-min=26.0", "-w"]
+        : UsesCoherentDevice(source)
+            ? ["-c", "-fno-fast-math", "-std=metal3.2", "-mmacosx-version-min=15.0", "-w"]
+            : ["-c", "-fno-fast-math", $"-mmacosx-version-min={DeploymentTarget}", "-w"];
+
+    /// <summary>
+    /// True when <paramref name="source"/> uses MSL 3.2's <c>coherent(device)</c> pointers or device-scope fences (<c>thread_scope_device</c>;
+    /// common.slang's <c>XWG_LOAD</c> / <c>XWG_STORE</c> / <c>XWG_FENCE</c> with <c>SL_METAL_COHERENT</c>, #934), which the compiler rejects
+    /// at the macOS 13 target's default language version (#1233).
+    /// </summary>
+    internal static bool UsesCoherentDevice(string source) =>
+        source.Contains("coherent(device)", StringComparison.Ordinal) || source.Contains("thread_scope_device", StringComparison.Ordinal);
 
     private static string FirstLines(string text, int exit)
     {

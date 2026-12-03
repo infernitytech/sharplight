@@ -14,6 +14,9 @@ Metal offline toolchain behind the Command Line Tools (#1235): when `xcode-selec
 is unset, `MetalToolchain` retries `xcrun` with an installed Xcode's developer directory (child processes only), so portable stages get
 metallibs on Macs with Xcode.app without `sudo xcode-select -s` or a `DEVELOPER_DIR` export.
 
+Metallibs for MSL 3.2 kernels (#1233): the offline Metal compiler builds kernels with `coherent(device)` accesses or device-scope fences (#934's
+  fused decode combine) at `-std=metal3.2 -mmacosx-version-min=15.0`; at the macOS 13 target they were rejected and only loaded from MSL.
+
 Fused decode combine on Metal (#934, docs/benchmarks.md section 354): on macOS 15+ split-K decode attention merges its key ranges in the
   last threadgroup of a row through MSL 3.2's coherent device memory and device-scope fences (`DeviceFeatures.CoherentDeviceMemory`) instead of
   a separate `decode_combine` launch per layer: Qwen3-0.6B batched decode steps −0.5 to −1.6 % at 8-64 rows on an M6.
