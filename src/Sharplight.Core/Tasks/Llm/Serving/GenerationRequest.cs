@@ -64,4 +64,9 @@ public sealed record GenerationRequest : GenerationRequestBase
     /// <see cref="Tokenizers.SpecialTokenSets"/>). Null renders none.
     /// </summary>
     public IReadOnlySet<int>? KeepSpecialTokens { get; init; }
+    /// <summary>
+    /// Receives the final hidden states of the generated tokens as they are fed, and the end of the request (#1058: MiniCPM-o's own voice reads them). Needs a
+    /// decoder that exposes hidden states (<see cref="IBatchDecoder.HiddenSize"/> &gt; 0); steps of such requests download their rows.
+    /// </summary>
+    internal IHiddenStateSink? HiddenStates { get; init; }
 }

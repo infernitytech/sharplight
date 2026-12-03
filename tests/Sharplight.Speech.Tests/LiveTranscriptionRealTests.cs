@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Sharplight.Audio;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
@@ -7,20 +9,28 @@ namespace Sharplight.Speech.Tests;
 
 /// <summary>
 /// Live transcription (<see cref="ISpeechRecognizer.TranscribeLiveAsync"/>) of Whisper, which has no streaming form, through the default re-decoding with local
-/// agreement: jfk.wav (and three copies of it with a second of silence between them, longer than Whisper's window) arriving in 250 ms buffers at several times real
-/// time gives the whole recording's words, mostly while the audio still runs.
+/// agreement: jfk.wav (and three copies of it with a second of silence between them, longer than Whisper's window) arriving in 250 ms buffers gives the whole
+/// recording's words, mostly while the audio still runs.
 /// </summary>
+/// <remarks>
+/// The source is paced by the recognizer's passes, not by wall-clock time (#1097): a buffer comes only once every pass the audio before it triggered has run, so each
+/// pass sees exactly the audio up to its trigger and "before the audio ended" (<see cref="SpeechRecognitionUpdate.Received"/> is audio time) does not depend on how
+/// fast a loaded machine decodes. The earlier pace (four times real time by <c>Task.Delay</c>) let the source run ahead of slow passes on a busy machine, so the
+/// first pass took most of the clip and only 1 of 3 finals came before the end. How fast passes run is a benchmark question, not this test's.
+/// </remarks>
 public sealed class LiveTranscriptionRealTests
 {
     private const int Chunk = 4000;
+
+    // How long the paced source waits for one pass before the test fails (a hang guard; a loaded machine decodes a tiny / base pass in well under a second).
+    private static readonly TimeSpan PaceTimeout = TimeSpan.FromMinutes(2);
 
     /// <summary>The models and how many copies of the clip are streamed.</summary>
     public static TheoryData<string, int> Cases() => new() { { "ggml-tiny.en", 1 }, { "ggml-base.en", 1 }, { "ggml-base.en", 3 } };
 
     /// <summary>
     /// The confirmed words are the whole recording's, and most are confirmed before the audio ends. Up to one word per copy may differ: when two passes over a
-    /// window cut mid-sentence both mishear a word ("asked" for "ask"), local agreement confirms it — how often depends on where the passes fall, so on machine
-    /// load. Words lost or repeated by the bookkeeping are covered exactly by the scripted cases in Core.Tests (LiveTranscriptionTests).
+    /// window cut mid-sentence both mishear a word ("asked" for "ask"), local agreement confirms it — whether it happens depends on where the passes fall. Words lost or repeated by the bookkeeping are covered exactly by the scripted cases in Core.Tests (LiveTranscriptionTests).
     /// </summary>
     [Theory]
     [MemberData(nameof(Cases))]
@@ -34,7 +44,8 @@ public sealed class LiveTranscriptionRealTests
 
         using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device("cpu")! }] },
             TestContext.Current.CancellationToken);
-        using var recognizer = (ISpeechRecognizer)new EncoderDecoderSpeechRecognizerFactory().Create(model);
+        using var inner = (ISpeechRecognizer)new EncoderDecoderSpeechRecognizerFactory().Create(model);
+        var recognizer = new PassCountingRecognizer(inner);
         var clip = WavFile.Read(SpeechEnvironment.Jfk).ConvertTo(recognizer.SampleRate, 1).Samples.ToArray();
         var whole = await recognizer.TranscribeAsync(new AudioBuffer(clip, recognizer.SampleRate), cancellationToken: TestContext.Current.CancellationToken);
         var samples = new List<float>();
@@ -48,8 +59,8 @@ public sealed class LiveTranscriptionRealTests
         var audio = samples.ToArray();
         var duration = TimeSpan.FromSeconds((double)audio.Length / recognizer.SampleRate);
         var updates = new List<SpeechRecognitionUpdate>();
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        await foreach (var update in recognizer.TranscribeLiveAsync(Chunks(audio, recognizer.SampleRate), cancellationToken: TestContext.Current.CancellationToken))
+        var watch = Stopwatch.StartNew();
+        await foreach (var update in ((ISpeechRecognizer)recognizer).TranscribeLiveAsync(Chunks(audio, recognizer.SampleRate, recognizer), cancellationToken: TestContext.Current.CancellationToken))
         {
             updates.Add(update);
         }
@@ -58,7 +69,7 @@ public sealed class LiveTranscriptionRealTests
         string transcript = string.Concat(finals.Select(f => f.Text));
         string expected = string.Join(" ", Enumerable.Repeat(Words(whole.Text), copies));
         int early = finals.Count(f => f.Received < duration);
-        TestContext.Current.TestOutputHelper?.WriteLine($"{name} x{copies}: {finals.Count} final ({early} before the end) / {updates.Count - finals.Count} partial updates in "
+        TestContext.Current.TestOutputHelper?.WriteLine($"{name} x{copies}: {finals.Count} final ({early} before the end) / {updates.Count - finals.Count} partial updates, {recognizer.Passes} passes in "
             + $"{watch.Elapsed.TotalSeconds:F1} s for {duration.TotalSeconds:F1} s of audio; latencies "
             + string.Join(", ", finals.Select(f => $"{(f.Received - f.End).TotalSeconds:F1}")) + $"\n{transcript}");
         int errors = Distance(expected.Split(' '), Words(transcript).Split(' '));
@@ -67,12 +78,32 @@ public sealed class LiveTranscriptionRealTests
         Assert.Equal("", updates[^1].Text);
     }
 
-    // The audio in 250 ms buffers at four times real time.
-    private static async IAsyncEnumerable<AudioBuffer> Chunks(float[] samples, int rate)
+    // The audio in 250 ms buffers, paced like a live source whose passes take no time: a buffer comes only once every pass the audio before it triggers has run (a
+    // pass starts once UpdateInterval, 1 s, of new audio arrived; LiveTranscription.WaitForAsync). The timeout only turns a hang into a failure.
+    private static async IAsyncEnumerable<AudioBuffer> Chunks(float[] samples, int rate, PassCountingRecognizer pace)
     {
+        int triggered = 0;
+        long passed = 0;
         for (int at = 0; at < samples.Length; at += Chunk)
         {
-            await Task.Delay(Chunk * 1000 / rate / 4);
+            if (at - passed >= rate)
+            {
+                triggered++;
+                passed = at;
+            }
+
+            var waited = Stopwatch.StartNew();
+            while (pace.Passes < triggered)
+            {
+                if (waited.Elapsed > PaceTimeout)
+                {
+                    throw new TimeoutException($"pass {triggered} (audio up to {(double)passed / rate} s) did not run within {PaceTimeout}; {pace.Passes} passes ran");
+                }
+
+                await Task.Delay(1);
+            }
+
+            await Task.Yield();
             yield return new AudioBuffer(samples.AsMemory(at, Math.Min(Chunk, samples.Length - at)), rate);
         }
     }
@@ -99,4 +130,46 @@ public sealed class LiveTranscriptionRealTests
     private static string Words(string text)
         => string.Join(" ", new string([.. text.ToLowerInvariant().Where(c => char.IsLetterOrDigit(c) || char.IsWhiteSpace(c))])
             .Split(' ', StringSplitOptions.RemoveEmptyEntries));
+
+    /// <summary>
+    /// Forwards to the Whisper recognizer and counts its passes (<see cref="ISpeechRecognizer.TranscribeAsync"/> calls). It keeps the default
+    /// <see cref="ISpeechRecognizer.TranscribeLiveAsync"/>, which the encoder-decoder recognizer uses too, so the live path is the same.
+    /// </summary>
+    private sealed class PassCountingRecognizer(ISpeechRecognizer inner) : ISpeechRecognizer
+    {
+        private int _passes;
+
+        public int Passes => Volatile.Read(ref _passes);
+
+        public TaskClientMetadata Metadata => inner.Metadata;
+
+        public int SampleRate => inner.SampleRate;
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => inner.GetService(serviceType, serviceKey);
+
+        public async Task<SpeechRecognitionResult> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                return await inner.TranscribeAsync(audio, options, cancellationToken);
+            }
+            finally
+            {
+                Interlocked.Increment(ref _passes);
+            }
+        }
+
+        public async IAsyncEnumerable<TranscriptionSegment> TranscribeStreamingAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await foreach (var segment in inner.TranscribeStreamingAsync(audio, options, cancellationToken))
+            {
+                yield return segment;
+            }
+        }
+
+        public void Dispose()
+        {
+        }
+    }
 }

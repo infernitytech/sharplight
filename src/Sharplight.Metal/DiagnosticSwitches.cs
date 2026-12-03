@@ -70,6 +70,14 @@ internal static class DiagnosticSwitches
 
     public static bool LoadTiming { get; } = FeatureToggles.ReadBool("SHARPLIGHT_LOAD_TIMING") == true;
 
+    /// <summary>
+    /// Where a compilation's [load] / [stream] lines go (#1105): the load's <see cref="CompileOptions.TimingLog"/> when it asks for them
+    /// (<see cref="Sharplight.Tasks.TaskLoadOptions.LoadTiming"/>), otherwise standard error with <c>SHARPLIGHT_LOAD_TIMING</c>, otherwise null.
+    /// </summary>
+    internal static Action<string>? TimingLog(CompileOptions? options) => options?.TimingLog ?? (LoadTiming ? StandardError : null);
+
+    private static readonly Action<string> StandardError = line => Console.Error.WriteLine(line);
+
     /// <summary><c>SHARPLIGHT_MTL_MV_NR</c>: formats of <c>matvec_nr</c> (comma-separated, <c>all</c>; <c>0</c> or empty: none), or null for the family default.</summary>
     public static string? MatvecRowsPerSimdgroup { get; } = Read("SHARPLIGHT_MTL_MV_NR");
 

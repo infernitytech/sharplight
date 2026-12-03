@@ -20,6 +20,11 @@ public sealed class ModelServiceOptions
     /// </summary>
     public Func<ImageData, Vision.RgbImage>? ImageDecoder { get; set; }
     /// <summary>
+    /// The model's own voice (#1058), or null when it has none: MiniCPM-o 4.5 with its TTS and token2wav models beside the text GGUF (hosting finds and sets it).
+    /// Requests use it through <see cref="ChatRequest.Speech"/>. The service does not own it.
+    /// </summary>
+    public IChatSpeechOutput? SpeechOutput { get; set; }
+    /// <summary>
     /// Decodes the encoded files of audio parts (<see cref="AudioData.Bytes"/>, e.g. MP3) for a model served with audio input; null: WAV only
     /// (<see cref="Audio.WavFile"/>). Parts with decoded <see cref="AudioData.Samples"/> need no decoder.
     /// </summary>

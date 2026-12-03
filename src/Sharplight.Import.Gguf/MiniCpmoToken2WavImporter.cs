@@ -125,7 +125,7 @@ internal sealed class MiniCpmoToken2WavImporter : IModelImporter
     }
 
     // The folder holding the set, for the folder itself or one of its files; null when it is not one.
-    private static string? Folder(string path)
+    internal static string? Folder(string path)
     {
         string? folder = Directory.Exists(path) ? path
             : File.Exists(path) && path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) ? Path.GetDirectoryName(Path.GetFullPath(path)) : null;

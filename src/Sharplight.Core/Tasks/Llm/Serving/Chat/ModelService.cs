@@ -159,6 +159,11 @@ public sealed class ModelService
             }
         }
         Dictionary<string, object?>? ctx = null;
+        foreach (var kv in r.Speech?.TemplateContext ?? new Dictionary<string, object?>())
+        {
+            (ctx ??= [])[kv.Key] = kv.Value;
+        }
+
         if (recordings.Count > 0)
         {
             foreach (var kv in _audio!.TemplateContext)
@@ -424,6 +429,11 @@ public sealed class ModelService
     public ChatRun Submit(ChatRequest r, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(r);
+        if (r.Speech is not null && r.N != 1)
+        {
+            throw new EngineException("A spoken answer needs n = 1.", "invalid_request");
+        }
+
         var prompt = BuildPrompt(r);
         bool useTools = r.Tools.Count > 0 && r.ToolChoice.Mode != ToolChoiceMode.None;
         var names = r.Tools.Select(t => t.Name).ToList();
@@ -434,6 +444,15 @@ public sealed class ModelService
             KeepSpecialTokens = r.SkipSpecialTokens ? KeptSpecialTokens(ChatProtocolTokens, r.StopStrings) : null,
         };
         template = WithAudio(WithImages(template, prompt), prompt);
+        if (r.Speech is { } speech)
+        {
+            template = template with
+            {
+                HiddenStates = speech,
+                StopTokenIds = [.. template.StopTokenIds, .. speech.StopTokens.Select(Tokenizer.TokenId).OfType<int>().Where(id => !template.StopTokenIds.Contains(id))],
+            };
+        }
+
         var parserOptions = new ChatOutputParserOptions
         {
             ToolCallFormats = useTools ? _formats : [],

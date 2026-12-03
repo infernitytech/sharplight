@@ -652,7 +652,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         }
 
         _streamLargestRow = Math.Max(1, largestRow);
-        return _streamUploader = new WeightUploader(this, _streamPool, long.MaxValue, _streamLargestRow);
+        return _streamUploader = new WeightUploader(this, _streamPool, long.MaxValue, _streamLargestRow, DiagnosticSwitches.TimingLog(null));
     }
 
     /// <summary>Per <see cref="CompileOptions.StateScope"/>: the activation buffers its segments on this device share, by buffer name.</summary>
@@ -695,9 +695,9 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         }
 
         _pipelineCacheSaver?.Request();
-        if (DiagnosticSwitches.LoadTiming)
+        if (DiagnosticSwitches.TimingLog(options) is { } timingLog)
         {
-            Console.Error.WriteLine($"[load] kernels and pipelines segment {segment.Index}: waited {swWait.ElapsedMilliseconds} ms for {kernels.Count} kernels; slang {SlangCompiler.Statistics}; {PipelinesCreated} pipelines, {(double)PipelineTicks / Stopwatch.Frequency * 1000:F0} ms summed ({PipelinesFromBinaries} from kernel binaries, {RejectedDeviceCode} stored device code rejected)");
+            timingLog($"[load] kernels and pipelines segment {segment.Index}: waited {swWait.ElapsedMilliseconds} ms for {kernels.Count} kernels; slang {SlangCompiler.Statistics}; {PipelinesCreated} pipelines, {(double)PipelineTicks / Stopwatch.Frequency * 1000:F0} ms summed ({PipelinesFromBinaries} from kernel binaries, {RejectedDeviceCode} stored device code rejected)");
         }
 
         return compiled;
