@@ -18,6 +18,7 @@
     <Compile Include="../Shared/MemSource.cs" Link="Shared/MemSource.cs" />
     <Compile Include="../Shared/ModelFiles.cs" Link="Shared/ModelFiles.cs" />
     <Compile Include="../Shared/TestGpu.cs" Link="Shared/TestGpu.cs" />
+    <Compile Include="../Shared/GpuTestGateAttribute.cs" Link="Shared/GpuTestGateAttribute.cs" />
     <Compile Include="../Shared/DeviceMemoryTraceAttribute.cs" Link="Shared/DeviceMemoryTraceAttribute.cs" />
     <ProjectReference Include="../../src/Sharplight.Import.HuggingFace/Sharplight.Import.HuggingFace.csproj" />
     <ProjectReference Include="../../src/Sharplight.Import.Gguf/Sharplight.Import.Gguf.csproj" />
