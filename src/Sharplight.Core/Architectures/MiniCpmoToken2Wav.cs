@@ -18,7 +18,9 @@ namespace Sharplight.Architectures;
 /// last eight mel frames of the previous chunk again in front of the chunk's (keeping their source), cross-fades the first 3840 samples with the
 /// previous chunk's held-back tail (Hamming window) and holds back its own last 3840 samples until the next chunk (the F0 graph first, SineGen2's
 /// harmonics on the host, then the generator and the inverse STFT's overlap-add). <see cref="Decode"/> runs a whole utterance as one last chunk.
-/// Encoding needs the S3 tokenizer, which the GGUF set does not hold. One chunk runs at a time; streams are independent.
+/// When the model was imported with the S3 tokenizer v2 and CAM++ (<see cref="SupportsCloning"/>), <see cref="CreateVoice(string, AudioBuffer, CancellationToken)"/>
+/// takes a voice from a recording (<see cref="MiniCpmoToken2WavCloning"/>) and <see cref="EncodeAsync"/> gives a recording's speech tokens; the GGUF set
+/// alone holds neither. One chunk runs at a time; streams are independent.
 /// </summary>
 internal sealed class MiniCpmoToken2Wav : IAudioCodec
 {
@@ -45,6 +47,8 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec
     private readonly int _harmonics;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Dictionary<string, MiniCpmoToken2WavVoice> _voices = new(StringComparer.Ordinal);
+    private readonly string[] _builtInVoices;
+    private MiniCpmoToken2WavCloning? _cloning;
     private double[]? _fade;
     private CompiledModel? _encoder;
     private CompiledModel? _estimator;
@@ -72,11 +76,12 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec
         _harmonics = vocoder.ConfigValue("harmonics", 9);
         SampleRate = model.Description.ConfigValue(AudioCodecGraphs.SampleRateKey, 24000);
         CodebookSize = model.Description.ConfigValue(AudioCodecGraphs.CodebookSizeKey, 6561);
-        Voices = [.. vocoder.Attachments.Keys
+        _builtInVoices = [.. vocoder.Attachments.Keys
             .Where(k => k.EndsWith("/" + MiniCpmoToken2WavAdapter.SpeakerPart, StringComparison.Ordinal))
             .Select(k => k[MiniCpmoToken2WavAdapter.VoicePrefix.Length..^(MiniCpmoToken2WavAdapter.SpeakerPart.Length + 1)])
             .Order(StringComparer.Ordinal)];
         Metadata = TaskClientMetadata.For(model.Definition);
+        SupportsCloning = MiniCpmoToken2WavCloning.Supports(model);
     }
 
     /// <inheritdoc/>
@@ -100,8 +105,20 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec
     /// <inheritdoc/>
     public int CodebookSize { get; }
 
-    /// <summary>The voices (prompt caches) the model holds; <see cref="DefaultVoice"/> is openbmb's built-in one.</summary>
-    public IReadOnlyList<string> Voices { get; }
+    /// <summary>The voices (prompt caches): the model's built-in ones (<see cref="DefaultVoice"/> is openbmb's) and those taken from recordings.</summary>
+    public IReadOnlyList<string> Voices
+    {
+        get
+        {
+            lock (_voices)
+            {
+                return [.. _builtInVoices.Union(_voices.Keys, StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+            }
+        }
+    }
+
+    /// <summary>Whether the model can take voices from recordings and encode audio (imported with <c>speech_tokenizer_v2_25hz.onnx</c> and <c>campplus.onnx</c>).</summary>
+    public bool SupportsCloning { get; }
 
     /// <summary>The Euler steps of the flow (fixed by the voices' caches, one cache per step).</summary>
     public int FlowSteps => _steps;
@@ -127,9 +144,78 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec
     }
 
     /// <inheritdoc/>
-    /// <exception cref="NotSupportedException">Always: token2wav only decodes (MiniCPM-o's TTS model produces the tokens).</exception>
-    public Task<CodecCodes> EncodeAsync(AudioBuffer audio, AudioCodecOptions? options = null, CancellationToken cancellationToken = default)
-        => throw new NotSupportedException("MiniCPM-o's token2wav only decodes speech tokens; encoding needs the S3 speech tokenizer, which the GGUF set does not hold.");
+    /// <remarks>The S3 tokenizer v2's tokens of the audio mixed down and resampled to 16 kHz (at most <see cref="MiniCpmoToken2WavAdapter.MaxPromptSeconds"/> s).</remarks>
+    /// <exception cref="NotSupportedException">The model was imported without the S3 tokenizer (<see cref="SupportsCloning"/>).</exception>
+    public async Task<CodecCodes> EncodeAsync(AudioBuffer audio, AudioCodecOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(audio);
+        var cloning = Cloning();
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var tokens = await Task.Run(() => cloning.SpeechTokens(audio, cancellationToken), cancellationToken).ConfigureAwait(false);
+            return new CodecCodes(1, tokens.Length, tokens);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Takes a voice from a recording as MiniCPM-o's <c>Token2wav.set_stream_cache</c> does (<see cref="MiniCpmoToken2WavCloning"/>) and adds it to
+    /// <see cref="Voices"/> under <paramref name="name"/> (replacing an earlier voice of that name taken from a recording). The caller serializes calls.
+    /// </summary>
+    /// <param name="name">The voice's name (not a built-in voice's).</param>
+    /// <param name="recording">The recording: the speaker alone, at most <see cref="MiniCpmoToken2WavAdapter.MaxPromptSeconds"/> s, any rate.</param>
+    /// <param name="cancellationToken">Stops between stages and the flow's steps.</param>
+    /// <exception cref="NotSupportedException">The model was imported without the S3 tokenizer and CAM++ (<see cref="SupportsCloning"/>).</exception>
+    public void CreateVoice(string name, AudioBuffer recording, CancellationToken cancellationToken = default)
+    {
+        var (tokens, xvector, mel) = Cloning().Prepare(recording, cancellationToken);
+        CreateVoice(name, tokens, xvector, mel, null, cancellationToken);
+    }
+
+    /// <summary>
+    /// Takes a voice from a recording's parts (<c>flow.setup_cache</c>) and adds it to <see cref="Voices"/>: the encoder's mean over the prompt and the prompt
+    /// pass's mel are returned (both [2P, 80], time-major). The caller serializes calls.
+    /// </summary>
+    /// <param name="name">The voice's name (not a built-in voice's).</param>
+    /// <param name="tokens">The prompt's S3 speech tokens P.</param>
+    /// <param name="xvector">The CAM++ x-vector [192].</param>
+    /// <param name="mel">The prompt mel [2P, 80] (24 kHz Matcha mel, two frames per token).</param>
+    /// <param name="noise">The flow's starting noise [2P, 80], or <see langword="null"/> for the noise source's.</param>
+    /// <param name="cancellationToken">Stops between the flow's steps.</param>
+    public (float[] Mu, float[] Mel) CreateVoice(string name, int[] tokens, float[] xvector, float[] mel, float[]? noise = null, CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(tokens);
+        if (_builtInVoices.Contains(name, StringComparer.Ordinal))
+        {
+            throw new ArgumentException($"'{name}' is a built-in token2wav voice.", nameof(name));
+        }
+
+        var cloning = _cloning ??= new MiniCpmoToken2WavCloning(_model, _layers, _upLayers, _lookahead, _blocks, _steps, _guidance);
+        noise ??= (NoiseSource ?? ((n, s) => SpeechNoise.Gaussian(n, s)))(2 * tokens.Length * MiniCpmoToken2WavGraphs.MelBins, 0);
+        var (voice, mu, promptMel) = cloning.Build(tokens, xvector, mel, noise, cancellationToken);
+        lock (_voices)
+        {
+            _voices[name] = voice;
+        }
+
+        return (mu, promptMel);
+    }
+
+    /// <summary>
+    /// <c>_prepare_prompt</c>: a recording's S3 speech tokens, CAM++ x-vector [192] and prompt mel [2P, 80] (<see cref="MiniCpmoToken2WavCloning.Prepare"/>).
+    /// The caller serializes calls.
+    /// </summary>
+    /// <param name="recording">The recording (at most <see cref="MiniCpmoToken2WavAdapter.MaxPromptSeconds"/> s).</param>
+    /// <param name="cancellationToken">Stops between stages.</param>
+    /// <exception cref="NotSupportedException">The model was imported without the S3 tokenizer and CAM++.</exception>
+    public (int[] Tokens, float[] XVector, float[] Mel) PreparePrompt(AudioBuffer recording, CancellationToken cancellationToken = default)
+        => Cloning().Prepare(recording, cancellationToken);
 
     /// <inheritdoc/>
     public async Task<AudioBuffer> DecodeAsync(CodecCodes codes, CancellationToken cancellationToken = default)
@@ -508,11 +594,12 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec
         _estimator?.Dispose();
         _f0?.Dispose();
         _vocoder?.Dispose();
+        _cloning?.Dispose();
         _gate.Dispose();
     }
 
     // The cosine schedule 1 − cos(linspace(0, 1, n + 1) · π / 2) in float32.
-    private static float[] TimeSpan(int steps)
+    internal static float[] TimeSpan(int steps)
     {
         var span = new float[steps + 1];
         for (int i = 0; i <= steps; i++)
@@ -537,7 +624,7 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec
     }
 
     // The distance table of a relative-position attention whose T queries sit after P cached keys: row r holds P + (P + T) − 1 − r.
-    private static int[] Distances(int prompt, int count)
+    internal static int[] Distances(int prompt, int count)
     {
         int keys = prompt + count;
         var distances = new int[(2 * keys) - 1];
@@ -654,6 +741,22 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec
         }
     }
 
+    /// <summary>A voice's prompt cache (built-in voices are read on first use).</summary>
+    /// <param name="name">The voice.</param>
+    internal MiniCpmoToken2WavVoice VoiceCache(string name) => LoadVoice(name);
+
+    // The cloning path, or NotSupportedException when the model lacks the S3 tokenizer and CAM++.
+    private MiniCpmoToken2WavCloning Cloning()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!SupportsCloning)
+        {
+            throw new NotSupportedException("This token2wav model was imported without speech_tokenizer_v2_25hz.onnx and campplus.onnx (openbmb/MiniCPM-o-4_5's assets/token2wav, beside the GGUF set or in a sibling token2wav/ folder), so it cannot encode audio or take a voice from a recording.");
+        }
+
+        return _cloning ??= new MiniCpmoToken2WavCloning(_model, _layers, _upLayers, _lookahead, _blocks, _steps, _guidance);
+    }
+
     private MiniCpmoToken2WavVoice LoadVoice(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
@@ -661,7 +764,7 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec
         {
             if (!_voices.TryGetValue(name, out var voice))
             {
-                if (!Voices.Contains(name))
+                if (!_builtInVoices.Contains(name, StringComparer.Ordinal))
                 {
                     throw new ArgumentException($"Unknown token2wav voice '{name}'; the model has {string.Join(", ", Voices)}.", nameof(name));
                 }

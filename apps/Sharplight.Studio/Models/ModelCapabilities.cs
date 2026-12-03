@@ -36,4 +36,11 @@ internal enum ModelCapabilities
     /// attached to chat messages.
     /// </summary>
     AudioInput = 128,
+
+    /// <summary>
+    /// Speaks its answers in its own voice (MiniCPM-o's TTS + token2wav companions, #1058): the model serves <see cref="Sharplight.Speech.ISpeechSynthesizer"/>
+    /// (<see cref="Sharplight.Studio.Services.Runtime.ILoadedModel.AcquireClientAsync{TClient}"/>), and the chat's read-aloud prefers it to the chosen
+    /// speech-synthesis model.
+    /// </summary>
+    SpeechOutput = 256,
 }
