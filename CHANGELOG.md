@@ -19,6 +19,10 @@ Feature toggles parse alike everywhere (#1121, #1091 follow-up): the remaining o
   `SHARPLIGHT_SSD_PREP_HEADS`) parse in the invariant culture and ignore a malformed value instead of throwing on the first read
   (`ReadInt` / `ReadLong` / `ReadDouble`). `tools/check-feature-toggles.py` flags `int.Parse` / `long.Parse` / `double.Parse` of a toggle.
 
+MiniCPM-o 4.5 speaks while it writes (#1158, docs/model-support.md section 12.6): its own voice now runs in the model's streaming mode. The answer's
+  text goes to the TTS model in chunks of 10 tokens while it is generated, as `streaming_generate` does it, so speech starts after the first chunk. The
+  speech tokens match the remote code's `TTSStreamingGenerator` (252 of 252 greedy). `MiniCpmoChatSpeech(..., streaming: false)` keeps the old path.
+
 MiniCPM-o 4.5 speaks its own answers (#1058, docs/api-overview.md "Spoken chat answers"): with `tts/*.gguf` and `token2wav-gguf/` beside the text
   GGUF, `/v1/chat/completions` with `modalities: ["text", "audio"]` and no `audio.model` speaks in the model's own voice, from the answer tokens' hidden
   states (TTS → S3 tokens → streamed token2wav chunks). New API: `IChatSpeechOutput`, `ChatSpokenAnswer`, `ChatRequest.Speech`,

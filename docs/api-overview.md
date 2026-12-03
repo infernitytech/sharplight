@@ -1202,8 +1202,12 @@ markup and code blocks are not spoken (`SpeakableText`).
   on the chat model's first device, and are not counted in its footprint. `audio.voice` picks one of token2wav's prompt caches (`default`; an unknown voice
   is a 400 naming the voices). In code: `var answer = await service.Options.SpeechOutput!.BeginAnswerAsync(voice)`, then submit
   `request with { Speech = answer }` (n = 1). The prompt is rendered with `use_tts_template` (it ends in `<|tts_bos|>`, thinking off) and stops at
-  `<|tts_eos|>`. The engine keeps the final hidden states of the answer tokens (`GenerationRequest.HiddenStates`, a per-request sink). Once the text is
-  complete, the TTS model turns them into S3 tokens, and token2wav decodes those in one-second chunks as they arrive (`answer.ReadAudioAsync()`).
+  `<|tts_eos|>`. The engine keeps the final hidden states of the answer tokens (`GenerationRequest.HiddenStates`, a per-request sink). The TTS model
+  turns them into S3 tokens, and token2wav decodes those in one-second chunks as they arrive (`answer.ReadAudioAsync()`). MiniCPM-o's streaming mode
+  (#1158, `streaming_generate`) is the default: the text reaches the TTS model in chunks of 10 tokens while the answer is still generated, so speech
+  starts after the first chunk rather than after the whole text. A row counts once the engine's next step has begun after it, so rows a rejected draft
+  replaces are never spoken. A generation that fails or is cancelled keeps the audio already sent. `new MiniCpmoChatSpeech(..., streaming: false)` speaks
+  each answer only after its whole text.
   Streamed, the audio follows the whole transcript rather than each sentence.
 
 Control tokens in the text (#677): like llama.cpp's server and vLLM, generated control / special tokens are left out of the text
