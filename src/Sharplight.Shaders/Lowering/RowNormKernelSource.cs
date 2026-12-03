@@ -56,9 +56,11 @@ internal sealed class RowNormKernelSource
     /// A pass-2 output (by index) that receives the value as E4M3 activation rows of the fp8 GEMM (per row: the codes, then one
     /// f32 scale per 128 values, as <c>quantize_fp8</c> writes them) for steps of <c>MinRows</c> rows or more. The row's values
     /// pass through shared memory, so that each subgroup quantizes 128 consecutive ones; the arithmetic is quantize_fp8's.
-    /// Requires 32-lane subgroups and a row length that is a multiple of 128.
+    /// Requires 32-lane subgroups and a row length that is a multiple of 128. <c>Group</c> norm rows form one reader row (#1117: per-head
+    /// norms read as one row by the output projection): norm row r is part r % Group of reader row r / Group (its codes after
+    /// those of the earlier parts, its scales after theirs); MinRows then counts norm rows.
     /// </summary>
-    public (int Index, long MinRows)? Fp8Output { get; init; }
+    public (int Index, long MinRows, long Group)? Fp8Output { get; init; }
 
     /// <summary>
     /// Row capacity of the dense copy of the <see cref="Fp8Output"/> scales (<c>[row length / 128][capacity]</c> f32 after that many
@@ -212,11 +214,15 @@ internal sealed class RowNormKernelSource
             return;
         }
 
-        long words = _rowLength / 4 + _rowLength / 128;
+        // A reader row holds fp8.Group norm rows: this row is its part row % Group (values, then the scales of every part).
+        long group = fp8.Group;
+        long readerLength = _rowLength * group;
+        long words = readerLength / 4 + readerLength / 128;
         int output = Pass1Outputs.Count + fp8.Index;
         _sb.AppendLine($"  if (p.rows >= {fp8.MinRows}u) {{");
         _sb.AppendLine("    GroupMemoryBarrierWithGroupSync();");
-        _sb.AppendLine($"    uint* qr = (uint*)p.out{output} + row * {words}u;");
+        _sb.AppendLine($"    uint readerRow = row / {group}u, part = row % {group}u;");
+        _sb.AppendLine($"    uint* qr = (uint*)p.out{output} + readerRow * {words}u;");
         // Unrolled where every lane has the same quads (4096-wide rows: four), so the groups' subgroup maxima overlap.
         long quads = _rowLength / 4;
         _sb.AppendLine(quads % Threads == 0
@@ -224,12 +230,12 @@ internal sealed class RowNormKernelSource
             : $"    for (uint c = lt.x; c < {quads}u; c += {Threads}u) {{");
         _sb.AppendLine($"      float4 v = {QuadLoad};");
         _sb.AppendLine("      float d = e4m3_group_scale(v);");
-        _sb.AppendLine("      qr[c] = e4m3_pack4(v, d);");
-        _sb.AppendLine($"      if ((c & 31u) == 0) qr[{_rowLength / 4}u + c / 32u] = asuint(d);");
+        _sb.AppendLine($"      qr[part * {quads}u + c] = e4m3_pack4(v, d);");
+        _sb.AppendLine($"      if ((c & 31u) == 0) qr[{readerLength / 4}u + part * {_rowLength / 128}u + c / 32u] = asuint(d);");
         if (Fp8DenseScaleCapacity > 0)
         {
             long dense = Fp8DenseScaleCapacity * words;
-            _sb.AppendLine($"      if ((c & 31u) == 0) ((uint*)p.out{output})[{dense}u + (c / 32u) * {Fp8DenseScaleCapacity}u + row] = asuint(d);");
+            _sb.AppendLine($"      if ((c & 31u) == 0) ((uint*)p.out{output})[{dense}u + (part * {_rowLength / 128}u + c / 32u) * {Fp8DenseScaleCapacity}u + readerRow] = asuint(d);");
         }
         _sb.AppendLine("    }");
         _sb.AppendLine("  }");

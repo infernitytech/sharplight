@@ -81,7 +81,7 @@ internal sealed class MiniCpmoToken2WavAdapter : IModelAdapter
         {
             [MiniCpmoToken2WavGraphs.EncodeGraph] = MiniCpmoToken2WavGraphs.BuildEncoder(Lookup, layers, upLayers, lookahead),
             [MiniCpmoToken2WavGraphs.EstimateGraph] = MiniCpmoToken2WavGraphs.BuildEstimator(Lookup, blocks),
-            [VocoderGraph] = ChatterboxVocoderGraph.Build(Lookup, rates, kernels, nFft, hop, harmonics, "hift.", hostSines: true, graphName: VocoderGraph),
+            [VocoderGraph] = ChatterboxVocoderGraph.Build(Lookup, rates, kernels, nFft, hop, harmonics, "hift.", hostSines: true, graphName: VocoderGraph, sourceCache: true),
             [F0Graph] = ChatterboxVocoderGraph.BuildF0(Lookup, "hift.", F0Graph),
         };
         long samplesPerFrame = ChatterboxVocoderGraph.SamplesPerFrame(rates, hop);
