@@ -12,7 +12,7 @@ namespace Sharplight.Llm.Serving;
 /// </summary>
 /// <param name="session">The session that holds the single context.</param>
 /// <param name="ownsSession">Dispose <paramref name="session"/> together with the decoder.</param>
-public sealed class SessionBatchDecoder(InferenceSession session, bool ownsSession = true) : IBatchDecoder, IDeviceSamplingDecoder
+internal sealed class SessionBatchDecoder(InferenceSession session, bool ownsSession = true) : IBatchDecoder, IDeviceSamplingDecoder
 {
     private readonly float[] _logits = new float[session.VocabSize];
 

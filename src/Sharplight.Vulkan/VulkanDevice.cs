@@ -254,8 +254,8 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     }
 
     /// <summary>
-    /// The subgroup size the kernels are specialized for and the pipelines pinned to: the driver's default, or the device setting
-    /// <c>subgroup_size</c> (a diagnostic, #748: run the kernels of another GPU class's subgroup size, e.g. 32 on RADV whose default is
+    /// The subgroup size the kernels are specialized for and the pipelines pinned to: the driver's default, or
+    /// <see cref="DeviceOptions.SubgroupSize"/> (a diagnostic, #748: run the kernels of another GPU class's subgroup size, e.g. 32 on RADV whose default is
     /// 64), which needs <see cref="DeviceFeatures.SubgroupSizeControl"/> and a size within the device's range.
     /// </summary>
     /// <exception cref="ArgumentException">The setting is not a power of two within the device's subgroup size range, or the device
@@ -264,15 +264,17 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
 
     private static uint ResolveSubgroupSize(PhysicalDeviceInfo phys, DeviceOptions options, bool sizeControl)
     {
-        if (!options.Settings.TryGetValue("subgroup_size", out var text) || string.IsNullOrWhiteSpace(text))
+        if (options.SubgroupSize is not { } requested)
         {
             return phys.SubgroupSize;
         }
 
-        if (!uint.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out uint size) || !BitOperations.IsPow2(size))
+        if (requested <= 0 || !BitOperations.IsPow2(requested))
         {
-            throw new ArgumentException($"Device setting subgroup_size={text}: not a power of two.");
+            throw new ArgumentException($"DeviceOptions.SubgroupSize={requested}: not a power of two.");
         }
+
+        uint size = (uint)requested;
 
         if (size == phys.SubgroupSize)
         {
@@ -281,7 +283,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
 
         if (!sizeControl || size < phys.MinSubgroupSize || size > phys.MaxSubgroupSize)
         {
-            throw new ArgumentException($"Device setting subgroup_size={size}: {phys.Name} runs subgroups of {phys.MinSubgroupSize}-{phys.MaxSubgroupSize}"
+            throw new ArgumentException($"DeviceOptions.SubgroupSize={size}: {phys.Name} runs subgroups of {phys.MinSubgroupSize}-{phys.MaxSubgroupSize}"
                 + (sizeControl ? "." : " but subgroup size control is not enabled."));
         }
 
@@ -289,12 +291,11 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     }
 
     /// <summary>
-    /// The workgroup (shared) memory kernels may use: the device's limit, or less with the device setting <c>max_shared_memory</c>
-    /// (bytes; a diagnostic, #748: mirror a GPU class with less shared memory, e.g. 16384 for PowerVR).
+    /// The workgroup (shared) memory kernels may use: the device's limit, or less with <see cref="DeviceOptions.MaxSharedMemoryBytes"/>
+    /// (a diagnostic, #748: mirror a GPU class with less shared memory, e.g. 16384 for PowerVR).
     /// </summary>
     private static uint ResolveSharedMemory(PhysicalDeviceInfo phys, DeviceOptions options)
-        => options.Settings.TryGetValue("max_shared_memory", out var text) && uint.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out uint bytes) && bytes > 0
-            ? Math.Min(bytes, phys.MaxSharedMemory) : phys.MaxSharedMemory;
+        => options.MaxSharedMemoryBytes is int bytes and > 0 ? Math.Min((uint)bytes, phys.MaxSharedMemory) : phys.MaxSharedMemory;
 
     /// <summary>Prefers a dedicated compute queue (async compute), else any queue with compute.</summary>
     /// <summary>
@@ -885,7 +886,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     /// (those there or in <paramref name="stored"/> already are kept), else the pipelines go into this device's own pipeline cache, which
     /// its saver writes to the store (as a load does; the driver does not tell which were in it already).
     /// </summary>
-    internal DeviceCodeStorage StoreDeviceCode(PortableCodeSet portable, ICompilationCacheStore? stored, IProgress<LoadProgress>? progress, CancellationToken cancellationToken)
+    internal DeviceCodeStorage StoreDeviceCode(PortableCodeSet portable, IArtifactSetStore? stored, IProgress<LoadProgress>? progress, CancellationToken cancellationToken)
     {
         var kernels = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).ToList();
         if (kernels.Count == 0)
@@ -934,10 +935,10 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     }
 
     private DeviceCodeStorage StoreKernelBinaries(List<KeyValuePair<string, ReadOnlyMemory<byte>>> kernels, FileCompilationCache binaries,
-        ICompilationCacheStore? stored, IProgress<LoadProgress>? progress, CancellationToken cancellationToken)
+        IArtifactSetStore? stored, IProgress<LoadProgress>? progress, CancellationToken cancellationToken)
     {
         var target = ArtifactTargets.Single(t => t.Kind == PipelineBinaryKind);
-        var model = stored is null ? [] : CompilationArtifacts.Matching(stored, this, target);
+        var model = stored is null ? [] : CompilationArtifacts.Matching(stored, target);
         var counter = new LoadProgressCounter(progress, LoadStage.DeviceCompiling, kernels.Count, Info.Name);
         int reused = 0;
         long bytes = 0;

@@ -31,7 +31,7 @@ internal static class CliApplication
 
         if (settings.SavePath is { } savePath)
         {
-            await PackageSaver.SaveAsync(runtime.Providers, loaded.Model, savePath, Console.Error, cancellationToken);
+            await PackageSaver.SaveAsync(runtime.Providers, runtime.Packages, loaded.Model, savePath, Console.Error, cancellationToken);
         }
 
         if (settings.BenchmarkTokens is { } benchmarkTokens)

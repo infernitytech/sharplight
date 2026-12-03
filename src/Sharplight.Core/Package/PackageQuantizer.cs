@@ -15,9 +15,9 @@ namespace Sharplight.Package;
 /// format row by row while the package is written (<see cref="IWeightRequantizer"/>); the stored graphs are rebuilt against the new
 /// weight types (and type-checked again). Weight layout facts that described the old format (<see cref="WeightInfo.ScaleRowBlock"/>,
 /// <see cref="WeightInfo.Activations"/>) are reset for converted weights. States, metadata, the description and attachments are kept;
-/// artifact sets are dropped unless <see cref="PackageQuantizeOptions.KeepArtifacts"/> is set.
+/// artifact sets are dropped unless <see cref="PackageWriteOptions.KeepArtifacts"/> is set. Behind <see cref="PackageTools.Quantize"/>.
 /// </summary>
-public static class PackageQuantizer
+internal static class PackageQuantizer
 {
     /// <summary>Re-quantizes <paramref name="path"/> and writes the result.</summary>
     /// <param name="path">The existing package.</param>
@@ -26,11 +26,16 @@ public static class PackageQuantizer
     /// package in place; the input is only replaced after the new package was written completely.
     /// </param>
     /// <param name="options">What to convert to.</param>
+    /// <param name="progress">Receives messages, or <see langword="null"/>.</param>
+    /// <param name="cancellationToken">Cancels before the write and between weights.</param>
     /// <exception cref="FileNotFoundException">The package does not exist.</exception>
     /// <exception cref="InvalidDataException">The file is not a supported package.</exception>
     /// <exception cref="NotSupportedException">The requantizer cannot encode the target type (or an override's type).</exception>
-    public static PackageQuantizeResult Quantize(string path, string? destinationPath, PackageQuantizeOptions options)
+    public static PackageQuantizeResult Quantize(string path, string? destinationPath, PackageQuantizeOptions options, IProgress<PackageProgress>? progress,
+        CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        var log = PackageProgress.Log(progress);
         CheckEncodable(options.Type, options.Requantizer);
         if (options.Mix is { RequiresImportance: true } && options.Importance is null && !options.DryRun)
         {
@@ -60,8 +65,8 @@ public static class PackageQuantizer
                 }
             }
 
-            ReportMissingImportance(decisions, options);
-            CheckRequiredImportance(source, decisions, options);
+            ReportMissingImportance(decisions, options, log);
+            CheckRequiredImportance(source, decisions, options, log);
             long before = WeightCodebookCodec.StoredBytes(source.Weights.Values);
             var weights = new Dictionary<string, WeightInfo>(source.Weights.Count, StringComparer.Ordinal);
             foreach (var d in decisions)
@@ -79,7 +84,7 @@ public static class PackageQuantizer
             }
 
             var definition = Rebind(source, weights);
-            var artifacts = ReadArtifacts(path, file.ArtifactSets.Count, options);
+            var artifacts = ReadArtifacts(path, file.ArtifactSets.Count, options, log);
             var finalPath = inPlace ? path : destinationPath!;
             if (inPlace)
             {
@@ -88,7 +93,7 @@ public static class PackageQuantizer
                 var temporary = path + ".quantized";
                 try
                 {
-                    ModelPackage.Save(temporary, definition, artifacts, options.Log);
+                    ModelPackage.Save(temporary, definition, artifacts, progress, cancellationToken);
                     file.Dispose();
                     File.Move(temporary, path, overwrite: true);
                 }
@@ -100,7 +105,7 @@ public static class PackageQuantizer
             }
             else
             {
-                ModelPackage.Save(destinationPath!, definition, artifacts, options.Log);
+                ModelPackage.Save(destinationPath!, definition, artifacts, progress, cancellationToken);
             }
 
             return new PackageQuantizeResult(finalPath, decisions, before, after, artifacts.Count, new FileInfo(finalPath).Length, stopwatch.Elapsed);
@@ -293,9 +298,9 @@ public static class PackageQuantizer
         return values;
     }
 
-    private static void ReportMissingImportance(IReadOnlyList<WeightQuantizeDecision> decisions, PackageQuantizeOptions options)
+    private static void ReportMissingImportance(IReadOnlyList<WeightQuantizeDecision> decisions, PackageQuantizeOptions options, Action<string>? log)
     {
-        if (options.Importance is null || options.Log is null)
+        if (options.Importance is null || log is null)
         {
             return;
         }
@@ -303,14 +308,14 @@ public static class PackageQuantizer
         var missing = decisions.Where(d => d.Converted && !options.Importance.ContainsKey(d.Name)).Select(d => d.Name).ToList();
         if (missing.Count > 0)
         {
-            options.Log($"{missing.Count} converted weight(s) have no importance matrix data: {string.Join(", ", missing.Take(8))}{(missing.Count > 8 ? ", ..." : "")}");
+            log($"{missing.Count} converted weight(s) have no importance matrix data: {string.Join(", ", missing.Take(8))}{(missing.Count > 8 ? ", ..." : "")}");
         }
 
         var names = decisions.Select(d => d.Name).ToHashSet(StringComparer.Ordinal);
         var unknown = options.Importance.Keys.Where(n => !names.Contains(n)).ToList();
         if (unknown.Count > 0)
         {
-            options.Log($"{unknown.Count} importance matrix entr{(unknown.Count == 1 ? "y matches" : "ies match")} no weight: {string.Join(", ", unknown.Take(8))}{(unknown.Count > 8 ? ", ..." : "")}");
+            log($"{unknown.Count} importance matrix entr{(unknown.Count == 1 ? "y matches" : "ies match")} no weight: {string.Join(", ", unknown.Take(8))}{(unknown.Count > 8 ? ", ..." : "")}");
         }
     }
 
@@ -320,7 +325,7 @@ public static class PackageQuantizer
     /// the output head), or whose encoder cannot run without it, must have an entry. A dry run only logs the weights.
     /// </summary>
     /// <exception cref="InvalidOperationException">A weight that needs importance data has none.</exception>
-    private static void CheckRequiredImportance(ModelDefinition definition, IReadOnlyList<WeightQuantizeDecision> decisions, PackageQuantizeOptions options)
+    private static void CheckRequiredImportance(ModelDefinition definition, IReadOnlyList<WeightQuantizeDecision> decisions, PackageQuantizeOptions options, Action<string>? log)
     {
         var missing = new List<WeightQuantizeDecision>();
         foreach (var d in decisions)
@@ -349,7 +354,7 @@ public static class PackageQuantizer
         string list = string.Join(", ", missing.Take(8).Select(d => $"{d.Name} ({d.To.Name})")) + (missing.Count > 8 ? ", ..." : "");
         if (options.DryRun)
         {
-            options.Log?.Invoke($"{missing.Count} weight(s) need importance matrix data: {list}");
+            log?.Invoke($"{missing.Count} weight(s) need importance matrix data: {list}");
             return;
         }
 
@@ -413,7 +418,7 @@ public static class PackageQuantizer
     }
 
     /// <summary>The package's artifact sets, read into memory so they survive closing the mapping, when kept.</summary>
-    private static IReadOnlyList<CompilationCache> ReadArtifacts(string path, int stored, PackageQuantizeOptions options)
+    private static IReadOnlyList<ArtifactSet> ReadArtifacts(string path, int stored, PackageQuantizeOptions options, Action<string>? log)
     {
         if (stored == 0)
         {
@@ -422,7 +427,7 @@ public static class PackageQuantizer
 
         if (!options.KeepArtifacts)
         {
-            options.Log?.Invoke($"Dropping the {stored} artifact set(s) of the package (the re-typed graphs need other kernels; precompile the result).");
+            log?.Invoke($"Dropping the {stored} artifact set(s) of the package (the re-typed graphs need other kernels; precompile the result).");
             return [];
         }
 

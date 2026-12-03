@@ -14,7 +14,7 @@ namespace Sharplight.Runtime;
 /// precompiles or converts explicitly. Size capped (least recently used entries are evicted) and safe under concurrent processes.
 /// Thread-safe.
 /// </summary>
-public sealed class ArtifactStore : ICompilationCacheStore
+public sealed class ArtifactStore : IArtifactSetStore
 {
     private const string DescriptorFileName = "descriptor.json";
 
@@ -38,9 +38,9 @@ public sealed class ArtifactStore : ICompilationCacheStore
     public string Directory => _entries.Directory;
 
     /// <summary>
-    /// The store directory of <paramref name="layout"/>: its <see cref="StorageLayout.ArtifactsDirectory"/>, unless
-    /// <see cref="FileCompilationCache.EnvironmentVariable"/> relocates the store or turns it off (then null). A layout the host
-    /// created itself (<see cref="StorageModeSource.Explicit"/>) is used as it is, whatever the environment says.
+    /// The store directory of <paramref name="layout"/>: its <see cref="StorageLayout.ArtifactsDirectory"/>, unless the process override
+    /// <c>SHARPLIGHT_COMPILATION_CACHE</c> (a directory, or <c>off</c>) relocates the store or turns it off (then null). A layout the host
+    /// created itself (<see cref="StorageModeSource.Explicit"/>) is used as it is, whatever the override says.
     /// </summary>
     /// <param name="layout">The storage layout in effect.</param>
     public static string? DirectoryFor(StorageLayout layout)
@@ -50,10 +50,11 @@ public sealed class ArtifactStore : ICompilationCacheStore
     }
 
     /// <summary>
-    /// The store a device with <paramref name="options"/> uses: none when <see cref="DeviceOptions.UseCompilationCache"/> is off, else
-    /// the one in <see cref="DeviceOptions.KernelCacheDirectory"/>, else the one of its
-    /// <see cref="DeviceOptions.Storage"/> or this process's storage layout (<see cref="DirectoryFor"/>, which <see cref="FileCompilationCache.EnvironmentVariable"/> can relocate or disable). Opened once
-    /// per directory and process.
+    /// The store a device with <paramref name="options"/> uses, in this order (the one rule for placing compiled kernels):
+    /// none when <see cref="DeviceOptions.UseCompilationCache"/> is off; else <see cref="DeviceOptions.KernelCacheDirectory"/> when set
+    /// (a store of its own, e.g. a precompile run's temporary one); else <see cref="DirectoryFor"/> of <see cref="DeviceOptions.Storage"/>
+    /// or of this process's storage layout (where the process override <c>SHARPLIGHT_COMPILATION_CACHE</c> can relocate or disable the
+    /// store of a layout the host did not create itself). Opened once per directory and process.
     /// </summary>
     /// <param name="options">The device options.</param>
     public static ArtifactStore? For(DeviceOptions options)

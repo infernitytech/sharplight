@@ -147,7 +147,7 @@ public sealed class TinyQwenImageEditTests
         string path = Path.Combine(folder, $"tiny-{variant}-{Guid.NewGuid():N}.slm");
         try
         {
-            TestHost.Converter.Convert(Path.Combine(Root(variant), "diffusers"), path);
+            TestHost.Packages.Convert(Path.Combine(Root(variant), "diffusers"), path);
             var index = Index(variant);
             var request = new ImageGenerationRequest
             {

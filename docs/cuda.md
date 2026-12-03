@@ -641,7 +641,7 @@ Not shipped, and why:
   likewise `linux-arm64`, `win-x64`), and even then exceeds nuget.org's 250 MB per package: it can be published to a feed without that
   limit, or fetched on first use from NVIDIA's server into the storage location (the same pinned archive and SHA-256), which is the
   plan for Studio. Builds of this repository copy it next to the application only
-  with `-p:SharplightBundleCudaBlas=true`; `SHARPLIGHT_CUDA_BLAS_DIR` names another directory with it. Neither `Sharplight.Cuda` nor
+  with `-p:SharplightBundleCudaBlas=true`; `CudaProviderOptions.BlasDirectory` (else `SHARPLIGHT_CUDA_BLAS_DIR`) names another directory with it. Neither `Sharplight.Cuda` nor
   Studio depends on it.
 - **nvJitLink** is not needed: the driver's `cuLink*` API links PTX into a cubin.
 
@@ -942,12 +942,15 @@ State of `cuda/provider-r4` (merged with `develop` at `47f9af79`, builds clean) 
 
 ## Diagnostics
 
-`DiagnosticSwitches` of `Sharplight.Cuda`: `SHARPLIGHT_CUDA_RUNTIME_DIR` (directory with NVRTC and the headers, searched first),
+Native library locations are provider options (#1091), with the variables as fallback: `CudaProviderOptions.RuntimeDirectory`
+(`SHARPLIGHT_CUDA_RUNTIME_DIR`: directory with NVRTC and the headers, searched first) and `BlasDirectory` (`SHARPLIGHT_CUDA_BLAS_DIR`:
+directory with cuBLASLt, searched first); the libraries load once per process, so set them before the first provider use.
+`CudaProviderOptions.IncludeIntegrated = false` leaves out integrated GPUs.
+`DiagnosticSwitches` of `Sharplight.Cuda`:
 `SHARPLIGHT_CUDA_DUMP_SOURCE=dir` (CUDA C++ and PTX of every kernel compiled), `SHARPLIGHT_CUDA_TRACE=1` (module loads, recordings),
 `SHARPLIGHT_CUDA_PROFILE=1` (per-launch event timing in `--bench`, summed per launch kind like the Vulkan profile),
 `SHARPLIGHT_CUDA_SYNC=1` (synchronize after every launch, so a faulting kernel is named), `SHARPLIGHT_CUDA_MAX_SHARED=bytes` (shared
-memory the kernels are lowered for; 49152 keeps the static limit), `SHARPLIGHT_CUDA_BLAS_DIR` (directory with cuBLASLt, searched
-first); of `Sharplight.Shaders`: `SHARPLIGHT_LIBRARY_GEMM_MIN_ROWS` (rows from which matmuls take the library GEMM or the hand-written
+memory the kernels are lowered for; 49152 keeps the static limit); of `Sharplight.Shaders`: `SHARPLIGHT_LIBRARY_GEMM_MIN_ROWS` (rows from which matmuls take the library GEMM or the hand-written
 f16 GEMM, default 256), `SHARPLIGHT_NATIVE_GEMM_MIN_ROWS` (rows from which the hand-written FP8 GEMM serves, default 65),
 `SHARPLIGHT_FP8_GROUPED=1|0` (FP8 weights in 128-row groups on every target or none; default: where the hand-written FP8 GEMM runs),
 `SHARPLIGHT_STREAM_K_FEWER=0` (the f16 GEMM's stream-K launches only on the SMs' blocks, as before #559),

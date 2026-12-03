@@ -119,7 +119,7 @@ public class WeightCodebookTests(ITestOutputHelper output)
         ModelPackage.Save(p, original, []);
         var bytes = dense.ReadAll();
 
-        var info = ModelPackageReader.Open(p);
+        var info = ModelPackage.Inspect(p);
         Assert.Equal(["w.codebooks", "w.codes", "w.scales"], info.Weights.Select(w => w.Name));
         Assert.Contains(info.Sections, s => s.Kind == "WCBK");
         var entry = Assert.Single(info.CodebookWeights);
@@ -162,7 +162,7 @@ public class WeightCodebookTests(ITestOutputHelper output)
         using var f = new PackageFile(p);
         Assert.Equal(5, f.Weights.Count);
         Assert.Equal(dense.ReadAll(), f.Weights["renamed"].ReadAll());
-        Assert.Equal(3, ModelPackageReader.Open(p).Weights.Count);
+        Assert.Equal(3, ModelPackage.Inspect(p).Weights.Count);
         Assert.Equal(dense.Codebook!.ByteSize, f.Definition.WeightBytes);
     }
 
@@ -185,7 +185,7 @@ public class WeightCodebookTests(ITestOutputHelper output)
         Assert.NotNull(f.Weights["w"].Codebook);
         Assert.Null(f.Weights["slice"].Codebook);
         Assert.Equal(slice.ReadAll(), f.Weights["slice"].ReadAll());
-        Assert.Empty(ModelPackageReader.Open(p).CodebookWeights);
+        Assert.Empty(ModelPackage.Inspect(p).CodebookWeights);
         Assert.Equal(form.ByteSize + own.ByteSize + slice.ByteSize, f.Definition.WeightBytes);
     }
 
@@ -206,8 +206,8 @@ public class WeightCodebookTests(ITestOutputHelper output)
         var p = tmp.File("codebook.slm");
         var quantized = tmp.File("quantized.slm");
         ModelPackage.Save(p, def, []);
-        Assert.Equal("w", ModelPackageReader.Open(p).CodebookWeights.Single().Name);
-        var result = PackageQuantizer.Quantize(p, quantized, new PackageQuantizeOptions { Type = DataType.Q8_0, Requantizer = CpuWeightRequantizer.Instance });
+        Assert.Equal("w", ModelPackage.Inspect(p).CodebookWeights.Single().Name);
+        var result = TestHost.Packages.Quantize(p, quantized, new PackageQuantizeOptions { Type = DataType.Q8_0, Requantizer = CpuWeightRequantizer.Instance });
         Assert.Equal(dense.Codebook!.ByteSize, result.BytesBefore);
         using var f = new PackageFile(quantized);
         Assert.Equal(DataType.Q8_0, f.Weights["w"].Type);
@@ -256,12 +256,12 @@ public class WeightCodebookTests(ITestOutputHelper output)
         }
 
         var p = tmp.File("model.slm");
-        TestHost.Converter.Convert(dir, p);
+        TestHost.Packages.Convert(dir, p);
         var (original, hf) = TestHost.Loader.Load(dir, [], new AdapterOptions(), null, null, TestContext.Current.CancellationToken);
         var (packed, slm) = TestHost.Loader.Load(p, [], new AdapterOptions(), null, null, TestContext.Current.CancellationToken);
         try
         {
-            var info = ModelPackageReader.Open(p);
+            var info = ModelPackage.Inspect(p);
             var modules = original.Weights.Values.Where(w => w.Codebook is not null).ToList();
             Assert.NotEmpty(modules);
             Assert.Equal(modules.Select(w => w.Name).Order(StringComparer.Ordinal), info.CodebookWeights.Select(w => w.Name));

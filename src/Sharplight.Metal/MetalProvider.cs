@@ -17,7 +17,7 @@ namespace Sharplight.Metal;
 /// <param name="options">Provider options, or <see langword="null"/> for the defaults.</param>
 public sealed class MetalProvider(MetalProviderOptions? options = null) : IExecutionProvider, IKnownDeviceCatalog
 {
-    /// <summary>The provider name (<see cref="IExecutionProvider.Name"/>).</summary>
+    /// <summary>The provider name used in <see cref="DeviceInfo.Provider"/> and for <see cref="ExecutionProviderCatalog.TryFind"/>.</summary>
     public const string ProviderName = "metal";
 
     /// <summary>
@@ -34,7 +34,7 @@ public sealed class MetalProvider(MetalProviderOptions? options = null) : IExecu
         []))];
 
     private static readonly Lazy<(IReadOnlyList<MetalDeviceProperties> Devices, string? Error)> s_devices = new(Enumerate);
-    private readonly bool _unifiedOnly = (options ?? new MetalProviderOptions()).UnifiedMemoryOnly;
+    private readonly bool _includeDiscrete = (options ?? new MetalProviderOptions()).IncludeDiscrete;
 
     /// <inheritdoc />
     public string Name => ProviderName;
@@ -74,7 +74,7 @@ public sealed class MetalProvider(MetalProviderOptions? options = null) : IExecu
     }
 
     private IEnumerable<(MetalDeviceProperties Device, int Index)> Usable()
-        => s_devices.Value.Devices.Select((d, i) => (d, i)).Where(x => x.d.MissingFeatures.Count == 0 && (!_unifiedOnly || x.d.UnifiedMemory));
+        => s_devices.Value.Devices.Select((d, i) => (d, i)).Where(x => x.d.MissingFeatures.Count == 0 && (_includeDiscrete || x.d.UnifiedMemory));
 
     /// <inheritdoc />
     public ProviderAvailability CheckAvailability()
@@ -136,7 +136,6 @@ public sealed class MetalProvider(MetalProviderOptions? options = null) : IExecu
     /// <exception cref="ArgumentException"><paramref name="device"/> was listed by another provider.</exception>
     public IComputeDevice OpenDevice(DeviceInfo device, DeviceOptions? options = null)
     {
-        FeatureToggles.Apply(options?.FeatureToggles);
         ArgumentNullException.ThrowIfNull(device);
         if (device.Provider != Name)
         {
@@ -194,8 +193,8 @@ public sealed class MetalProvider(MetalProviderOptions? options = null) : IExecu
     /// those stored with the model are reused, the others are built where Apple's Metal toolchain is installed (in parallel). Without the
     /// toolchain only stored metallibs are added. Metallibs are GPU-independent, so <paramref name="device"/> only selects the stored sets.
     /// </remarks>
-    public Task<PortableCodeSet> CompletePortableCodeAsync(IComputeDevice device, PortableCodeSet portable, ICompilationCacheStore? stored = null,
-        CancellationToken cancellationToken = default)
+    Task<PortableCodeSet> IExecutionProvider.CompletePortableCodeAsync(IComputeDevice device, PortableCodeSet portable, IArtifactSetStore? stored,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(device);
         ArgumentNullException.ThrowIfNull(portable);
@@ -208,10 +207,10 @@ public sealed class MetalProvider(MetalProviderOptions? options = null) : IExecu
             TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
     }
 
-    private static PortableCodeSet AddMetallibs(IComputeDevice device, PortableCodeSet portable, ICompilationCacheStore? store, CancellationToken cancellationToken)
+    private static PortableCodeSet AddMetallibs(IComputeDevice device, PortableCodeSet portable, IArtifactSetStore? store, CancellationToken cancellationToken)
     {
         var codeTarget = device.ArtifactTargets.FirstOrDefault(t => t.Tier == ArtifactTiers.Code);
-        var stored = store is not null && codeTarget is not null ? CompilationArtifacts.Matching(store, device, codeTarget) : [];
+        var stored = store is not null && codeTarget is not null ? CompilationArtifacts.Matching(store, codeTarget) : [];
         var toolchain = MetalToolchain.Default;
         if (toolchain is null && DiagnosticSwitches.LoadTiming)
         {
@@ -256,7 +255,7 @@ public sealed class MetalProvider(MetalProviderOptions? options = null) : IExecu
 
     /// <inheritdoc />
     /// <remarks>Merges the pipelines into the device's archive in the artifact store (#655), next to those of other models.</remarks>
-    public Task<DeviceCodeStorage> StoreDeviceCodeAsync(IComputeDevice device, PortableCodeSet portable, ICompilationCacheStore? stored = null,
+    public Task<DeviceCodeStorage> StoreDeviceCodeAsync(IComputeDevice device, PortableCodeSet portable, IArtifactSetStore? stored = null,
         IProgress<LoadProgress>? progress = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(device);

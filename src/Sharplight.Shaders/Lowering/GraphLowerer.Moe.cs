@@ -701,7 +701,7 @@ public sealed partial class GraphLowerer
         // 8x8 fragments (Metal) keep to the 32-row tile: 16 accumulators per SIMD-group, as gemm_sg (the 64-row tile's 32 crashed
         // Metal's backend compiler on the CI GPU). Their tensor-op form (MOE_TM) has no shared output staging, so the 64-row tile's
         // double-buffered tiles fit in 32 KiB; it runs on 8 SIMD-groups (64 x 128 as gemm_sg, a few % faster than the 32-row tile at
-        // OLMoE's 512 and 2048 rows on the M6; on 4 SIMD-groups it was slower; benchmarks §336).
+        // OLMoE's 512 and 2048 rows on the M6; on 4 SIMD-groups it was slower; benchmarks §337).
         int[] coopTiles = gemm2 ? [32, 64, 128] : SmallFragments && !TensorOpsMoe ? [32] : [32, 64];
         // Few items per expert (batched decode): 16-row expert tiles on the expert-grouped skinny GEMM, which reads the weights
         // at the matvec's bandwidth instead of through gemm_cm2's 32-row tiles.

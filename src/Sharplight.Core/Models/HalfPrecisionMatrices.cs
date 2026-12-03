@@ -32,7 +32,7 @@ internal static class HalfPrecisionMatrices
         return new ModelSource
         {
             Format = s.Format, Architecture = s.Architecture, Metadata = s.Metadata, Weights = weights, OwnedResources = s.OwnedResources,
-            FormatData = s.FormatData, Path = s.Path, CompilationCaches = s.CompilationCaches,
+            FormatData = s.FormatData, Path = s.Path, Artifacts = s.Artifacts,
         };
     }
 

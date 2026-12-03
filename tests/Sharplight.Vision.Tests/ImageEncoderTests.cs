@@ -96,7 +96,7 @@ public class ImageEncoderTests
         try
         {
             string package = Path.Combine(dir, "model.slm");
-            TestHost.Converter.Convert(Model(name), package);
+            TestHost.Packages.Convert(Model(name), package);
             foreach (var (backend, slot) in Backends())
             {
                 using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = package, Devices = [slot] });
@@ -164,7 +164,7 @@ public class ImageEncoderTests
         try
         {
             string package = Path.Combine(dir, "model.slm");
-            TestHost.Converter.Convert(Model(name), package);
+            TestHost.Packages.Convert(Model(name), package);
             foreach (var (backend, slot) in Backends())
             {
                 using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = package, Devices = [slot] });

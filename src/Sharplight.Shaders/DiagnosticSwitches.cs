@@ -215,7 +215,7 @@ internal static class DiagnosticSwitches
     public static bool NoKernelCompiler { get; } = Read("SHARPLIGHT_KERNEL_COMPILER") is "off" or "0";
 
     /// <summary>Degree of parallelism of kernel compilation.</summary>
-    public static int CompileThreads { get; } = int.Parse(Read("SHARPLIGHT_COMPILE_THREADS") ?? Math.Clamp(Environment.ProcessorCount / 2, 2, 8).ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+    public static int CompileThreads { get; } = FeatureToggles.ReadInt("SHARPLIGHT_COMPILE_THREADS") is int threads and > 0 ? threads : Math.Clamp(Environment.ProcessorCount / 2, 2, 8);
 
     /// <summary>
     /// Disables the expert slot-sum fusion (the down projection of a MoE block, its elementwise group and the sum over the
@@ -1131,6 +1131,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool DeltaChunkKvShared { get; } = IsNotZero("SHARPLIGHT_DELTA_CHUNK_KV_SHARED");
 
+    /// <summary>
+    /// Value heads of one key head per prep workgroup of the chunked gated delta rule (<c>SHARPLIGHT_DELTA_CHUNK_PREP_HEADS</c>; 0 = the
+    /// largest divisor of the value heads per key head up to four that fits the shared memory, 1 = one workgroup per value head; #1108).
+    /// </summary>
+    public static int DeltaChunkPrepHeads { get; } = int.Parse(Read("SHARPLIGHT_DELTA_CHUNK_PREP_HEADS") ?? "0", CultureInfo.InvariantCulture);
+
     /// <summary>Threads per workgroup (128 or 256) of the sequential pass of the chunked delta rule (0 = by column block).</summary>
     public static int DeltaChunkThreads { get; } = int.Parse(Read("SHARPLIGHT_DELTA_CHUNK_THREADS") ?? "0", CultureInfo.CurrentCulture);
 
@@ -1144,10 +1150,10 @@ internal static class DiagnosticSwitches
     /// True (default) when the chunked SSD state pass may cut long single runs into segments that run in parallel
     /// (<c>SHARPLIGHT_SSD_SEGMENTS=0</c> off; see GraphLowerer.SsdSegmentsFor).
     /// </summary>
-    public static bool SsdSegmented { get; } = Read("SHARPLIGHT_SSD_SEGMENTS") != "0";
+    public static bool SsdSegmented { get; } = FeatureToggles.ReadBool("SHARPLIGHT_SSD_SEGMENTS") != false;
 
     /// <summary>Forced segment count of the chunked SSD state pass (<c>SHARPLIGHT_SSD_SEGMENTS=n</c>, 1 = off; 0 = chosen by the lowering).</summary>
-    public static int SsdSegments { get; } = int.Parse(Read("SHARPLIGHT_SSD_SEGMENTS") ?? "0", CultureInfo.InvariantCulture);
+    public static int SsdSegments { get; } = FeatureToggles.ReadInt("SHARPLIGHT_SSD_SEGMENTS") is int segments and > 0 ? segments : 0;
 
     /// <summary>Chunks per workgroup of the segmented SSD pass's correction launch (<c>SHARPLIGHT_SSD_FIX_CHUNKS</c>, 0 = the lowering's default).</summary>
     public static int SsdFixChunks { get; } = int.Parse(Read("SHARPLIGHT_SSD_FIX_CHUNKS") ?? "0", CultureInfo.InvariantCulture);
@@ -1441,7 +1447,7 @@ internal static class DiagnosticSwitches
     /// load (1, the default since 2026-11-23 where a segment has such weights), or keep the f32 scales (0). Null: the default (on where it
     /// applies; a load turns it off with <c>TaskLoadOptions.BlockScaledFp8</c>, which disables the feature).
     /// </summary>
-    public static bool? Fp8BlockScaled { get; } = Read("SHARPLIGHT_FP8_BLOCK_SCALED") is { } v ? v != "0" : null;
+    public static bool? Fp8BlockScaled { get; } = FeatureToggles.ReadBool("SHARPLIGHT_FP8_BLOCK_SCALED");
 
     /// <summary>
     /// <c>SHARPLIGHT_FP8_UE8M0_WEIGHTS=1</c> (diagnostic): requantize grouped E4M3 weights to power-of-two scales as the block-scaled mode

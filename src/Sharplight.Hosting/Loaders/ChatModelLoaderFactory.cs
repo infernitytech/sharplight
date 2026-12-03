@@ -4,7 +4,6 @@ using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
-using Sharplight.Llm.Serving.Speculative;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
@@ -70,7 +69,6 @@ internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
             Devices = [.. placement.Devices],
             Fallback = placement.Fallback,
             Experts = settings.Experts.Clone(),
-            DisabledFeatures = new HashSet<string>(settings.DisabledFeatures, StringComparer.Ordinal),
             MatrixPrecision = settings.MatrixPrecision,
             Adapter = { PackageGraphs = settings.PackageGraphs },
             ContextLength = settings.ContextLength,
@@ -79,6 +77,7 @@ internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
             KvCacheType = settings.KvCacheType is { } type ? DataType.Get(type) : null,
             Auxiliary = auxiliary,
         };
+        load.DisabledFeatures.UnionWith(settings.DisabledFeatures);
         context.Options.ConfigureLoad?.Invoke(settings, load);
         load.Log ??= HostedLoadWarnings.For(context);
         return load;
@@ -102,14 +101,11 @@ internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
                 PrefixCache = settings.PrefixCache,
                 MaxBatchTokens = settings.StepTokens ?? 0,
                 MinBatchTokens = settings.MinStepTokens ?? new EngineOptions().MinBatchTokens,
-                StepFloor = settings.StepFloor ?? new EngineOptions().StepFloor,
-                BatchTokensPerSequence = settings.StepRowsPerSequence ?? new EngineOptions().BatchTokensPerSequence,
                 KvAdmission = settings.KvAdmission ?? new EngineOptions().KvAdmission,
-                StepShapeBuckets = settings.StepShapeBuckets ?? new EngineOptions().StepShapeBuckets,
                 SpeculationMaxBatch = settings.SpeculationMaxBatch,
                 RequestFinished = LogFailures(context),
             },
-            Speculator = settings.NgramDraftTokens > 0 ? _ => new NgramSpeculator(settings.NgramDraftTokens) : null,
+            NgramDraftTokens = settings.NgramDraftTokens,
             MtpDraftTokens = settings.MtpDraftTokens,
             DraftMinConfidence = settings.DraftMinConfidence,
             Service = new ModelServiceOptions

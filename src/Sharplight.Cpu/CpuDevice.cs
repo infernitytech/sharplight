@@ -23,10 +23,6 @@ internal sealed class CpuDevice : IComputeDevice
             ArgumentOutOfRangeException.ThrowIfLessThan(typed, 1, nameof(options.Threads));
             CpuParallel.Threads = typed;
         }
-        else if (options?.Settings.TryGetValue("threads", out var threads) == true && int.TryParse(threads, out var count) && count > 0)
-        {
-            CpuParallel.Threads = count;
-        }
         else if (defaultThreads is > 0)
         {
             CpuParallel.Threads = defaultThreads.Value;

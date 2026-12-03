@@ -5,16 +5,13 @@ using Sharplight.Models;
 namespace Sharplight.Package;
 
 /// <summary>
-/// Inspects package files without loading them: reads the header, section table, weight index, the definition section and the
-/// artifact directories, but no weight bytes and no artifact entry bytes. For viewers and tools (<c>sharplight-convert info</c>).
+/// Reads the structure of a package file without loading it (<see cref="ModelPackage.Inspect"/>): the header, section table, weight index,
+/// the definition section and the artifact directories, but no weight bytes and no artifact entry bytes.
 /// </summary>
-public static class ModelPackageReader
+internal static class PackageStructureReader
 {
     /// <summary>Reads the structure of a package.</summary>
-    /// <param name="path">A package file (version 1 to 3).</param>
-    /// <returns>A snapshot of the package; the file is closed again.</returns>
-    /// <exception cref="InvalidDataException">The file is not a supported package or is damaged.</exception>
-    public static PackageInfo Open(string path)
+    public static PackageInfo Read(string path)
     {
         using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         var (version, sections) = ModelPackage.ReadHeader(fs);
@@ -103,14 +100,6 @@ public static class ModelPackageReader
             () => DecodeDefinition(definitionBytes, detached, definitionSection.Name, description, attachments, buildRecord));
     }
 
-    /// <summary>
-    /// The kind tags of every section kind the format defines, in kind-number order: <c>DEFN</c>, <c>WIDX</c>, <c>WDAT</c>,
-    /// <c>KSET</c> (version 1), <c>ARTS</c>, <c>DESC</c>, <c>ATCH</c>, <c>WLAY</c>, <c>WACT</c>, <c>WCBK</c> and <c>BILD</c>. A <see cref="PackageSectionInfo.Kind"/> that is not in this list is a section of a
-    /// newer format version (its number), which readers skip.
-    /// </summary>
-    public static IReadOnlyList<string> SectionKinds { get; } =
-        [.. Enum.GetValues<PackageSectionKind>().Select(kind => new PackageSection(kind, "", 0, 0).Tag)];
-
     /// <summary>Bytes of one section table entry without its name: kind, name length, offset and length.</summary>
     private const int SectionTableEntryBytes = 24;
 
@@ -125,6 +114,7 @@ public static class ModelPackageReader
     /// <summary>Size of the file <see cref="ModelPackage.Compact"/> would write (same layout rules).</summary>
     private static long CompactedSize(IReadOnlyList<PackageSection> sections)
     {
+        sections = [.. sections.Where(s => !s.IsRetired)];
         long end = sections.Where(s => !s.IsArtifactSet).Select(s => s.Offset + s.Length).DefaultIfEmpty(ModelPackage.HeaderSize).Max();
         long modelEnd = end;
         foreach (var s in sections.Where(s => s.Offset + s.Length > modelEnd))

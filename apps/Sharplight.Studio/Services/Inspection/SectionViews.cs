@@ -1,7 +1,7 @@
 namespace Sharplight.Studio.Services.Inspection;
 
 /// <summary>
-/// The view of each section kind of the package format (<see cref="Sharplight.Package.ModelPackageReader.SectionKinds"/>), plus
+/// The view of each section kind of the package format (<see cref="Sharplight.Package.ModelPackage.SectionKinds"/>), plus
 /// the regions that are not sections (header, section table, unused space). Unknown kinds are shown as raw byte ranges.
 /// </summary>
 internal static class SectionViews
@@ -11,6 +11,9 @@ internal static class SectionViews
 
     /// <summary>Pseudo kind of the section table.</summary>
     public const string TableKind = "TABLE";
+
+    /// <summary>Kind of the retired version 1 kernel sets (KSET), which the engine lists by number.</summary>
+    public const string RetiredKernelSetKind = "4";
 
     /// <summary>Pseudo kind of bytes no section or table covers (superseded sets, alignment padding).</summary>
     public const string UnusedKind = "FREE";
@@ -24,8 +27,9 @@ internal static class SectionViews
         ["WDAT"] = new("Weight data", "The weight bytes in their stored types, 64 KiB aligned. Not read by the inspector.", InspectorTab.Weights, true),
         ["ARTS"] = new("Artifact set", "Precompiled artifacts for one device target: a descriptor and keyed entries (kernels, pipeline caches).",
             InspectorTab.Artifacts, true),
-        ["KSET"] = new("Kernel set (version 1)", "Precompiled kernels of one device target in the version 1 layout, read as an artifact set.",
-            InspectorTab.Artifacts, true),
+        // Kind 4 (KSET): no longer read, so the package lists it by number like an unknown kind (#1094).
+        [RetiredKernelSetKind] = new("Retired kernel set", "Precompiled kernels of a version 1 package. No longer read: the kernels are compiled at "
+            + "load (or by precompiling again), and the next rewrite of the package drops the section.", InspectorTab.Sections, false),
         ["DESC"] = new("Model description", "What the model is: its kind and components (graphs, weights, configuration, attachments), as JSON.",
             InspectorTab.Overview, true),
         ["ATCH"] = new("Attachment", "A file a component refers to (tokenizer files, scheduler configuration, filter banks, voices), 64 KiB aligned.",

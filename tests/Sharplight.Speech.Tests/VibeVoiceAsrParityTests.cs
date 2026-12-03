@@ -174,8 +174,8 @@ public sealed class VibeVoiceAsrParityTests
         string path = Path.Combine(folder, $"vibevoice-asr-{Guid.NewGuid():N}.slm");
         try
         {
-            TestHost.Converter.Convert(Model, path);
-            var package = Sharplight.Package.ModelPackageReader.Open(path);
+            TestHost.Packages.Convert(Model, path);
+            var package = Sharplight.Package.ModelPackage.Inspect(path);
             Assert.Equal(Sharplight.Models.ModelKinds.SpeechRecognition, package.Definition.Description.Kind);
             var samples = Floats(Clip, "audio");
             var original = await TranscribeAsync(Model, samples);

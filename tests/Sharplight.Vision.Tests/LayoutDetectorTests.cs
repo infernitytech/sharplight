@@ -34,7 +34,7 @@ public class LayoutDetectorTests
             {
                 Directory.CreateDirectory(scratch);
                 path = Path.Combine(scratch, "model.slm");
-                TestHost.Converter.Convert(Dir, path);
+                TestHost.Packages.Convert(Dir, path);
             }
 
             using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [slot!] });

@@ -431,7 +431,7 @@ Shading Language with SPIRV-Cross). Sharplight ships it in a separate NuGet pack
   unavailable — Vulkan loader/driver not available: no Vulkan library on macOS. ... add the Sharplight.Vulkan.MoltenVK package
   ...`, `VulkanLibrary.MissingOnMacOS`), and calls that need the instance throw `InvalidOperationException` with that text; it
   does not crash. A Vulkan SDK install that Vortice.Vulkan's default probing finds still works.
-- Loading (`VulkanLibrary`): on macOS the provider tries, in order, `SHARPLIGHT_VULKAN_LIBRARY` (e.g. the Vulkan SDK's
+- Loading (`VulkanLibrary`): on macOS the provider tries, in order, `VulkanProviderOptions.LibraryPath` (else `SHARPLIGHT_VULKAN_LIBRARY`; e.g. the Vulkan SDK's
   `libvulkan.1.dylib` to use the loader and validation layers), `libMoltenVK.dylib` next to the app, in
   `runtimes/osx-arm64/native/`, in `../Frameworks` (app bundles) and in the host's native search directories, and then
   Vortice.Vulkan's default probing (`libvulkan.dylib`, `libMoltenVK.dylib`, the frameworks). Other platforms always use the
@@ -538,7 +538,7 @@ rows too, so it is off for every row count there, not only for the small-device 
 627.3 (`SHARPLIGHT_MV_ROWS=1`) and 630.5 (`SHARPLIGHT_DISABLE_FEATURES=kernel_binaries`), all within the runner's
 noise. Decode is unchanged (about 52-58 tok/s best).
 
-**Diagnostics added.** `SHARPLIGHT_CONCURRENT_WORKGROUPS=n` (or the device setting `concurrent_workgroups`) overrides the
+**Diagnostics added.** `SHARPLIGHT_CONCURRENT_WORKGROUPS=n` (or `DeviceOptions.ConcurrentWorkgroups`) overrides the
 sizing hint per device, like `SHARPLIGHT_SUBMISSION_BUDGET_MS`; `sharplight --devices` prints `concurrent_workgroups` and
 `submission_budget_ms`. `SHARPLIGHT_VK_PROFILE=1` lists the kernels on MoltenVK, but its per-dispatch times read 0 there:
 Metal samples GPU timestamps only at encoder boundaries, so per-kernel timing needs Xcode's Metal tools.
@@ -884,7 +884,7 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   routing as `MOE_FRAG8`; prelude `MTM_PRELUDE` in moe.slang). The store needs no shared staging: each element of the destination cooperative
   tensor is scattered to its item row through `get_multidimensional_index` (scaled by the row's inverse range factor), which frees the 32 KiB
   for 64-item tiles on 8 SIMD-groups (64 x 128, as `gemm_sg`); routings with few items per expert keep 32-item tiles on 4 SIMD-groups.
-  OLMoE-1B-7B Q4_K_M on the M6 (benchmarks.md §336): pp512 1.50k → 3.03k tok/s (llama.cpp with its tensor kernels 3.2-3.4k), pp2048
+  OLMoE-1B-7B Q4_K_M on the M6 (benchmarks.md §337): pp512 1.50k → 3.03k tok/s (llama.cpp with its tensor kernels 3.2-3.4k), pp2048
   1.66k → 3.19k (2.8-3.2k); the expert GEMMs themselves ~2.5x. `SHARPLIGHT_MOE_TM=0` keeps the simdgroup matrices.
 - **Causal flash attention on tensor operations (`fm` `FM_TM`, #854).** With `matrix_tensor_ops` `fm` runs S = Q·Kᵀ and O += P·V as
   `matmul2d` over threadgroup tiles executed by 8 SIMD-groups (the shape of llama.cpp's `fa_tensor`): per tile of 16 keys K is staged as f16

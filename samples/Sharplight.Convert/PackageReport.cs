@@ -161,8 +161,7 @@ internal sealed class PackageReport(PackageInfo info, TextWriter output)
         {
             foreach (var set in group)
             {
-                var legacy = set.IsLegacy ? " (version 1 kernel set)" : "";
-                output.WriteLine($"  {set.Provider}/{set.Tier}: {set.EntryCount} entries, {ByteSize.Format(set.TotalBytes)}{legacy}");
+                output.WriteLine($"  {set.Provider}/{set.Tier}: {set.EntryCount} entries, {ByteSize.Format(set.TotalBytes)}");
                 output.WriteLine($"    {ArtifactDescriptor.Format(set.Descriptor)}");
                 if (listEntries)
                 {

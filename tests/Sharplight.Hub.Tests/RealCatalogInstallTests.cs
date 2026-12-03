@@ -23,14 +23,14 @@ public sealed class RealCatalogInstallTests
         using var directory = new TempDirectory();
         using var http = HubClientOptions.CreateHttpClient();
         var options = HubClientOptions.FromEnvironment();
-        var puller = new ModelPuller(new HubClient(http, options), new FileDownloader(http, options), new ModelStore(directory.Path), TestHost.Converter);
+        var puller = new ModelPuller(new HubClient(http, options), new FileDownloader(http, options), new ModelStore(directory.Path), TestHost.Packages);
 
         var result = await puller.InstallAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
         var again = await puller.InstallAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal("whisper-tiny/q5-1-whispercpp", result.Manifest.Catalog);
         Assert.Equal(plan.Variant.Revision, result.Manifest.Commit);
-        Assert.NotEmpty(ModelPackageReader.Open(result.Manifest.PackagePath).Definition.Graphs);
+        Assert.NotEmpty(ModelPackage.Inspect(result.Manifest.PackagePath).Definition.Graphs);
         Assert.True(again.UpToDate);
     }
 
@@ -58,12 +58,12 @@ public sealed class RealCatalogInstallTests
         using var directory = new TempDirectory();
         using var http = HubClientOptions.CreateHttpClient();
         var options = HubClientOptions.FromEnvironment();
-        var puller = new ModelPuller(new HubClient(http, options), new FileDownloader(http, options), new ModelStore(directory.Path), TestHost.Converter);
+        var puller = new ModelPuller(new HubClient(http, options), new FileDownloader(http, options), new ModelStore(directory.Path), TestHost.Packages);
 
         var result = await puller.InstallAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(plan.Variant.Revision, result.Manifest.Commit);
-        var definition = ModelPackageReader.Open(result.Manifest.PackagePath).Definition;
+        var definition = ModelPackage.Inspect(result.Manifest.PackagePath).Definition;
         Assert.Equal(architecture, definition.Architecture);
         Assert.NotEmpty(definition.Graphs);
     }
@@ -84,13 +84,13 @@ public sealed class RealCatalogInstallTests
         using var directory = new TempDirectory();
         using var http = HubClientOptions.CreateHttpClient();
         var options = HubClientOptions.FromEnvironment();
-        var puller = new ModelPuller(new HubClient(http, options), new FileDownloader(http, options), new ModelStore(directory.Path), TestHost.Converter);
+        var puller = new ModelPuller(new HubClient(http, options), new FileDownloader(http, options), new ModelStore(directory.Path), TestHost.Packages);
 
         var result = await puller.InstallAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(plan.Variant.Revision, result.Manifest.Commit);
         Assert.Contains(result.Manifest.SourceFiles, file => file.Path == "deberta-v3-small/spm.model");
-        var definition = ModelPackageReader.Open(result.Manifest.PackagePath).Definition;
+        var definition = ModelPackage.Inspect(result.Manifest.PackagePath).Definition;
         Assert.Contains(definition.Graphs, graph => graph.Name == Sharplight.Models.WellKnown.ExtractEntitiesGraph);
     }
 }

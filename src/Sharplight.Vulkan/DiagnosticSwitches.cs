@@ -38,7 +38,7 @@ namespace Sharplight.Vulkan;
 /// </summary>
 internal static class DiagnosticSwitches
 {
-    /// <summary>Enables the validation layer for instances created afterwards (default of <see cref="VulkanProviderOptions.EnableValidation"/>).</summary>
+    /// <summary>Enables the validation layer for instances created afterwards (process override of <see cref="VulkanProviderOptions.EnableValidation"/>).</summary>
     public static bool Validation { get; } = IsSet("SHARPLIGHT_VK_VALIDATION");
 
     /// <summary>True when per-dispatch profiling is on by default (<c>SHARPLIGHT_VK_PROFILE</c> is 1 or 2).</summary>
@@ -89,7 +89,7 @@ internal static class DiagnosticSwitches
     /// <summary>True when <see cref="VulkanDriverWorkarounds"/> apply (the default; <c>SHARPLIGHT_VK_WORKAROUNDS=0</c> turns the table off).</summary>
     public static bool DriverWorkarounds { get; } = Read("SHARPLIGHT_VK_WORKAROUNDS") != "0";
 
-    /// <summary>The Vulkan enumeration indices listed by <c>SHARPLIGHT_VK_DEVICES</c>, or null to list every device.</summary>
+    /// <summary>The Vulkan enumeration indices listed by <c>SHARPLIGHT_VK_DEVICES</c> (fallback of <see cref="VulkanProviderOptions.VisibleDevices"/>), or null to list every device.</summary>
     public static IReadOnlySet<int>? VisibleDevices { get; } = ParseIndices(Read("SHARPLIGHT_VK_DEVICES"));
 
     private static IReadOnlySet<int>? ParseIndices(string? text)

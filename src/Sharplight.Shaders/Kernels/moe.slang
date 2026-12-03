@@ -411,7 +411,7 @@ groupshared uint4 gB[2 * GBN * GAS / 8];
 // Metal 4 mpp::tensor_ops::matmul2d over the staged tiles, executed by all SIMD-groups, as gemm_sg's GEMM_TM (matmul.slang SGT_PRELUDE):
 // the destination cooperative tensor lives only inside a step, its elements (MTM_CAP per thread, the same order in every step) carried in
 // a thread array between steps. The store scatters each element to its item row by its coordinates in the tile (no shared staging), which
-// leaves room for 64-item tiles (64 x 128 on 8 SIMD-groups, as gemm_sg; 2.5x the simdgroup products on the M6, benchmarks §336).
+// leaves room for 64-item tiles (64 x 128 on 8 SIMD-groups, as gemm_sg; 2.5x the simdgroup products on the M6, benchmarks §337).
 #ifndef MOE_TM
 #define MOE_TM 0
 #endif

@@ -331,7 +331,7 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   - GGUF: `general.architecture` against the registered mappings (the GGUF importer's `Inspect`). Partial support is what a mapping declares (none
     does at the moment). When the recommended quantization is opened, or another one is selected, its whole tensor table is read too (of every shard of a split GGUF): a prefix of up to
     64 MiB per file, fetched in steps. Every ggml type id must be known and have CPU kernels
-    (`CpuProvider.SupportsWeightType`). Every provider falls back to the CPU, so a type without CPU kernels, such as `Q8_K`,
+    (the CPU provider's `IExecutionProvider.SupportsWeightType`). Every provider falls back to the CPU, so a type without CPU kernels, such as `Q8_K`,
     cannot load. The header then goes through the importer's own mapping steps: the mapping's feature and
     hyper-parameter checks (`IGgufArchitectureMapping.Validate`, which the importer runs too) and the canonical name of every tensor.
     A tensor the mapping does not know gives *Unsupported variant of &lt;architecture&gt;*. When part of a tensor table lies beyond
@@ -369,7 +369,7 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   profiles of the models that can have it), and device profile JSON files exported on other machines (`sharplight-convert profile`;
   Vulkan GPUs need one, their code depends on the driver; files no provider of this Studio compiles for are refused when added).
   Optionally the devices of this machine are compiled in the same run. For the absent devices the portable stage runs
-  (`PackagePrecompiler`'s overload with `DeviceProfileTarget`s), for CUDA also the per-architecture cubins (`cubin-arch`, #250); their
+  (`PackageTools.PrecompileAsync` with `PrecompileTarget.Profile` targets), for CUDA also the per-architecture cubins (`cubin-arch`, #250); their
   rows on the card are named `<device> (not present)` and, for the other providers, say that the device code needs the device, and the stored sets show in the inspector's *Artifacts* tab with what they were built
   for (code target, subgroup size, shared memory, features). *Load* opens the load options:
 

@@ -47,7 +47,7 @@ public sealed class ShowCommand(StoreOptionSet store)
         PackageInfo info;
         try
         {
-            info = ModelPackageReader.Open(path);
+            info = ModelPackage.Inspect(path);
         }
         catch (Exception error) when (error is InvalidDataException or IOException)
         {

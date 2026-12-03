@@ -13,7 +13,7 @@ public sealed class GraphLayoutTests
         using var tmp = new TempDir();
         var path = tmp.File("small.slm");
         TestPackages.WriteSmall(path);
-        var graph = ModelPackageReader.Open(path).Definition.Graphs.Single();
+        var graph = ModelPackage.Inspect(path).Definition.Graphs.Single();
         var layout = GraphLayout.Build(graph.Nodes, graph.Inputs, graph.Outputs, graph.Ir);
 
         Assert.Equal(graph.Inputs.Count + graph.NodeCount + graph.Outputs.Count, layout.Nodes.Count);
@@ -54,7 +54,7 @@ public sealed class GraphLayoutTests
         using var tmp = new TempDir();
         var path = tmp.File("large.slm");
         TestPackages.WriteLarge(path, Nodes);
-        var graph = ModelPackageReader.Open(path).Definition.Graphs.Single();
+        var graph = ModelPackage.Inspect(path).Definition.Graphs.Single();
         var nodes = graph.Nodes;
         var ir = graph.Ir;
         var watch = Stopwatch.StartNew();

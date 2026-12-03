@@ -13,16 +13,17 @@ namespace Sharplight.Runtime;
 /// </summary>
 /// <remarks>
 /// A cache may be split into partitions (<see cref="Partition"/>, one per artifact set of a store): each partition is a subdirectory,
-/// and the size cap and eviction cover the whole tree. Diagnostic environment switch: <c>SHARPLIGHT_COMPILATION_CACHE</c> = a directory
-/// (used instead of the per-user default) or <c>off</c> (no persistent store), see <see cref="ResolveDirectory"/>.
+/// and the size cap and eviction cover the whole tree. Where the store is: see <see cref="ArtifactStore.For"/>; the process override
+/// <c>SHARPLIGHT_COMPILATION_CACHE</c> = a directory (instead of the storage layout's) or <c>off</c> (no persistent store) applies to the
+/// process's own layout only.
 /// </remarks>
 public sealed class FileCompilationCache : ICompilationCache
 {
     /// <summary>Default <see cref="MaxBytes"/>: 2 GiB.</summary>
     public const long DefaultMaxBytes = 2L << 30;
 
-    /// <summary>Name of the environment variable that relocates or disables the cache.</summary>
-    public const string EnvironmentVariable = "SHARPLIGHT_COMPILATION_CACHE";
+    /// <summary>Name of the feature toggle (process override) that relocates or disables the store of the process's own storage layout.</summary>
+    internal const string EnvironmentVariable = "SHARPLIGHT_COMPILATION_CACHE";
 
     private const string Extension = ".slc";
     private const int FormatVersion = 1;
@@ -83,18 +84,18 @@ public sealed class FileCompilationCache : ICompilationCache
 
     /// <summary>
     /// The directory of the persistent cache: the <see cref="EnvironmentVariable"/> directory when set (<see langword="null"/> when it
-    /// says <c>off</c>, <c>0</c> or <c>false</c>), else <paramref name="defaultDirectory"/>.
+    /// says <c>off</c>, <c>0</c>, <c>false</c>, <c>no</c> or <c>none</c>), else <paramref name="defaultDirectory"/>.
     /// </summary>
     /// <param name="defaultDirectory">The directory to use without the environment variable, or <see langword="null"/> for none.</param>
-    public static string? ResolveDirectory(string? defaultDirectory)
+    internal static string? ResolveDirectory(string? defaultDirectory)
     {
-        var configured = Environment.GetEnvironmentVariable(EnvironmentVariable);
+        var configured = FeatureToggles.Read(EnvironmentVariable);
         if (string.IsNullOrWhiteSpace(configured))
         {
             return defaultDirectory;
         }
 
-        return configured.Trim().ToLowerInvariant() is "off" or "0" or "false" or "none" ? null : configured.Trim();
+        return FeatureToggles.ParseBool(configured) == false || configured.Trim().Equals("none", StringComparison.OrdinalIgnoreCase) ? null : configured.Trim();
     }
 
     /// <inheritdoc/>

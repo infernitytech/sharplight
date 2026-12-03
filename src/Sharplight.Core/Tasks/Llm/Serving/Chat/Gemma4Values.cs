@@ -12,7 +12,7 @@ namespace Sharplight.Llm.Serving.Chat;
 /// <c>gemma4_to_json</c>); the reader is lenient with keys the model quotes (<c>&lt;|"|&gt;</c>, <c>"</c> or <c>'</c>), JSON strings
 /// and whitespace between tokens.
 /// </summary>
-public static class Gemma4Values
+internal static class Gemma4Values
 {
     /// <summary>The string delimiter, a single token in Gemma 4's vocabulary.</summary>
     public const string Quote = "<|\"|>";

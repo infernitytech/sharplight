@@ -13,7 +13,7 @@ using Sharplight.AspNetCore;
 namespace Sharplight.Serving.Tests;
 
 /// <summary>An in-memory server (TestServer) with the full endpoint set over a FakeBatchDecoder.</summary>
-public sealed class ApiHost : IAsyncDisposable
+internal sealed class ApiHost : IAsyncDisposable
 {
     /// <summary>ChatML-style template; the trailing U+0001 is the marker the fake decoder scripts replies against.</summary>
     public const string Template =

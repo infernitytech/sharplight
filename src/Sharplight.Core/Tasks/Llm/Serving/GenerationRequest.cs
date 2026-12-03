@@ -18,29 +18,29 @@ public sealed record GenerationRequest : GenerationRequestBase
     /// Non-text content in the prompt (image or audio placeholders): its hashes are part of the prefix-cache key of the blocks it
     /// overlaps, so prompts with the same placeholder tokens but different content never share them.
     /// </summary>
-    public IReadOnlyList<PromptContentKey> PromptContent { get; init; } = [];
+    internal IReadOnlyList<PromptContentKey> PromptContent { get; init; } = [];
     /// <summary>
     /// Image or audio content whose embedding rows fill prompt positions in place of their placeholder tokens (non-overlapping). The engine
     /// encodes each content once, right before the prompt chunk that needs it (cached by hash, so a repeated image is not encoded again), and
     /// its hash is part of the prefix-cache key like <see cref="PromptContent"/>. Needs a decoder created with media input
     /// (<see cref="IBatchDecoder.EmbeddingWidth"/> &gt; 0). Build image prompts with <see cref="ImagePrompts"/>.
     /// </summary>
-    public IReadOnlyList<PromptMedia> PromptMedia { get; init; } = [];
+    internal IReadOnlyList<PromptMedia> PromptMedia { get; init; } = [];
     /// <summary>
     /// Rope position ids of the prompt rows, [prompt length, <see cref="IBatchDecoder.PositionAxes"/>] row-major, for models whose image
     /// spans advance the position by less than their rows (M-RoPE); empty: each row's position is its index.
     /// </summary>
-    public ReadOnlyMemory<int> PromptPositions { get; init; }
+    internal ReadOnlyMemory<int> PromptPositions { get; init; }
     /// <summary>
     /// Rope position of the first generated token (the row after the prompt) when <see cref="PromptPositions"/> is given (not empty); null: the prompt
     /// length. Every later row continues from it.
     /// </summary>
-    public int? NextPosition { get; init; }
+    internal int? NextPosition { get; init; }
     /// <summary>
     /// Per prompt row, whether it goes through the language model's media weight set (CogVLM's visual experts); empty: the
     /// <see cref="PromptMedia"/> rows do and no other row.
     /// </summary>
-    public ReadOnlyMemory<bool> PromptMediaWeights { get; init; }
+    internal ReadOnlyMemory<bool> PromptMediaWeights { get; init; }
     /// <summary>
     /// Per prompt row, how many of the following prompt rows it also attends to (<see cref="Models.InputRole.AttentionLookahead"/>), for prompts
     /// whose bidirectional blocks include text rows (PaliGemma's image + prompt prefix, <see cref="Vision.MultimodalPrompt.Lookahead"/>); empty: the
@@ -48,12 +48,12 @@ public sealed record GenerationRequest : GenerationRequestBase
     /// whole block, so the block's tokens and media are part of the prefix-cache key of its KV blocks, and prompt chunks end before a block that
     /// would not fit (a block longer than a chunk is split, its parts seeing within themselves). Ignored by decoders without bidirectional media rows.
     /// </summary>
-    public ReadOnlyMemory<int> PromptLookahead { get; init; }
+    internal ReadOnlyMemory<int> PromptLookahead { get; init; }
     /// <summary>
     /// Compute the whole prompt instead of reusing cached KV (the request still leaves its blocks for later ones). Set it for requests
     /// that need every prompt position computed, e.g. prompt log-probabilities.
     /// </summary>
-    public bool BypassPrefixCache { get; init; }
+    internal bool BypassPrefixCache { get; init; }
     /// <summary>
     /// Restricts the output to a grammar / regular expression / JSON schema (structured outputs). The engine masks the logits
     /// with the tokens the constraint allows before sampling; end-of-generation tokens are allowed only when the output is complete.

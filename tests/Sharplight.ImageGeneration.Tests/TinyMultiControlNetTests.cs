@@ -192,7 +192,7 @@ public sealed class TinyMultiControlNetTests
         string path = Path.Combine(folder, $"tiny-sd15-multi-controlnet-{Guid.NewGuid():N}.slm");
         try
         {
-            TestHost.Converter.Convert(Pipeline, path, auxiliary: Pair);
+            TestHost.Packages.Convert(Pipeline, path, auxiliary: Pair);
             using var model = Env.Load(path, slot);
             Assert.Equal(2, model.Description.Component(DiffusionGraphs.ControlNetRole).ConfigValue(DiffusionGraphs.ControlNetsConfigKey, 0));
             await Check(model, document.RootElement, "range", "tiny SD 1.5 multi-ControlNet from the package");

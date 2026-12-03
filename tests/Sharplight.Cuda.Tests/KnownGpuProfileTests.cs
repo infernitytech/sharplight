@@ -165,7 +165,7 @@ public sealed class KnownGpuProfileTests
         Assert.SkipWhen(NvrtcTranslator.NvrtcVersion is null, "NVRTC is not installed (Sharplight.Cuda.Runtime).");
         var (provider, info, id) = LiveKnownGpu();
         var noStore = new DeviceOptions { UseCompilationCache = false };
-        var sets = await provider.CompileWithDeviceCodeAsync(new PortableCompilationRequest(provider.CreateKnownProfile(id, LiveTarget(info)), CudaCodeTests.Workload)
+        var sets = await ((IOfflineDeviceCodeCompiler)provider).CompileWithDeviceCodeAsync(new PortableCompilationRequest(provider.CreateKnownProfile(id, LiveTarget(info)), CudaCodeTests.Workload)
         {
             DeviceOptions = noStore,
         }, TestContext.Current.CancellationToken);

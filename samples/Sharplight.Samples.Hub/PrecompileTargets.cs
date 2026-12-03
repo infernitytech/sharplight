@@ -13,7 +13,7 @@ public static class PrecompileTargets
     public const int ServeSlots = 4;
 
     /// <summary>The target, or null when nothing is precompiled (CPU runs, <c>--no-precompile</c>, no GPU).</summary>
-    public static PrecompileTarget? Create(SampleRuntime runtime, bool enabled, bool cpu, int contextLength, int batchTokens,
+    public static PullPrecompile? Create(SampleRuntime runtime, bool enabled, bool cpu, int contextLength, int batchTokens,
         IReadOnlyList<string> disabledFeatures, Action<string> log)
     {
         if (!enabled || cpu)
@@ -29,12 +29,11 @@ public static class PrecompileTargets
                 ContextLength = contextLength,
                 BatchTokens = batchTokens,
                 Slots = ServeSlots,
-                DisabledFeatures = disabledFeatures,
+                DisabledFeatures = new HashSet<string>(disabledFeatures, StringComparer.OrdinalIgnoreCase),
                 // Kernels compiled now also serve later compiles; the stored sets still hold only this model's.
                 UseUserKernelCache = true,
-                Log = log,
             };
-            return new PrecompileTarget([provider], options);
+            return new PullPrecompile([PrecompileTarget.AllDevices(provider)], options, new PackageMessages(log));
         }
         catch (SampleException error)
         {

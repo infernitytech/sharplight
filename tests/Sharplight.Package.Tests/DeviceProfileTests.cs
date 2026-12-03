@@ -57,9 +57,9 @@ public class DeviceProfileTests
     {
         using var tmp = new TempDir();
         var p = tmp.File("a.slm");
-        var code = new CompilationCache(FakeArtifactDevice.Code());
+        var code = new ArtifactSet(FakeArtifactDevice.Code());
         code.Put("kernel/1", new byte[] { 1, 2, 3 });
-        var binary = new CompilationCache(FakeArtifactDevice.Binary());
+        var binary = new ArtifactSet(FakeArtifactDevice.Binary());
         binary.Put(FakeArtifactDevice.BinaryKey, new byte[100]);
         ModelPackage.Save(p, PackageTests.SmallDefinition(), [code, binary]);
 
@@ -79,7 +79,7 @@ public class DeviceProfileTests
         var copy = tmp.File("b.slm");
         ModelPackage.Save(copy, PackageTests.SmallDefinition(), sets);
         Assert.Equal(
-            ModelPackageReader.Open(p).ArtifactSets.Select(s => s.Id).Order(StringComparer.Ordinal),
-            ModelPackageReader.Open(copy).ArtifactSets.Select(s => s.Id).Order(StringComparer.Ordinal));
+            ModelPackage.Inspect(p).ArtifactSets.Select(s => s.Id).Order(StringComparer.Ordinal),
+            ModelPackage.Inspect(copy).ArtifactSets.Select(s => s.Id).Order(StringComparer.Ordinal));
     }
 }

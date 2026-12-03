@@ -49,6 +49,14 @@ public interface IExecutionProvider : IDisposable
     public DeviceMemoryInfo? QueryMemory(DeviceInfo device) => null;
 
     /// <summary>
+    /// Whether the provider has kernels for weights stored as <paramref name="type"/>, so that a model with such weights can load on it. A
+    /// capability query that needs no device. The default answers <see langword="true"/> (the provider makes no claim); the CPU provider,
+    /// which every GPU provider falls back to for ops it lacks, answers from its kernels, so a type it rejects cannot load anywhere.
+    /// </summary>
+    /// <param name="type">The stored element type of a weight.</param>
+    public bool SupportsWeightType(Sharplight.Tensors.DataType type) => true;
+
+    /// <summary>
     /// The portable code format the provider generates in <see cref="CompilePortableAsync"/> (the <see cref="DeviceProfile.CodeTarget"/>
     /// of its profiles, e.g. <c>spirv_1_6</c>), or <see langword="null"/> when it has no portable stage (the CPU).
     /// </summary>
@@ -82,7 +90,7 @@ public interface IExecutionProvider : IDisposable
     /// <param name="stored">Artifact sets stored with the model, or <see langword="null"/>.</param>
     /// <param name="cancellationToken">Cancels between kernels.</param>
     /// <returns><paramref name="portable"/> with the added entries (the same instance when nothing was added).</returns>
-    public Task<PortableCodeSet> CompletePortableCodeAsync(IComputeDevice device, PortableCodeSet portable, ICompilationCacheStore? stored = null,
+    public Task<PortableCodeSet> CompletePortableCodeAsync(IComputeDevice device, PortableCodeSet portable, IArtifactSetStore? stored = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(device);
@@ -115,7 +123,7 @@ public interface IExecutionProvider : IDisposable
     /// <param name="cancellationToken">Cancels between kernels; what was compiled is not kept then.</param>
     /// <returns>What was compiled and reused.</returns>
     /// <exception cref="ArgumentException">The device belongs to another provider, or the portable code was generated for another profile.</exception>
-    public async Task<DeviceCodeStorage> StoreDeviceCodeAsync(IComputeDevice device, PortableCodeSet portable, ICompilationCacheStore? stored = null,
+    public async Task<DeviceCodeStorage> StoreDeviceCodeAsync(IComputeDevice device, PortableCodeSet portable, IArtifactSetStore? stored = null,
         IProgress<LoadProgress>? progress = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(device);

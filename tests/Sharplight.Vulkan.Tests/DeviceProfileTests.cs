@@ -80,7 +80,7 @@ public sealed class DeviceProfileTests
         }
     }
 
-    private static CompilationCache CodeTier(CompilationArtifacts artifacts)
+    private static ArtifactSet CodeTier(CompilationArtifacts artifacts)
         => artifacts.Recorded.Single(s => ArtifactDescriptor.Get(s.Descriptor, ArtifactDescriptorKeys.Tier) == ArtifactTiers.Code);
 
     private static CompiledModel Compile(ComputeGraph graph, IComputeDevice device, CompilationArtifacts artifacts) => CompiledModel.Compile(graph, new PlacementOptions
