@@ -1,0 +1,13 @@
+toggle: SHARPLIGHT_DELTA_CHUNK_PARTS=1
+toggle: SHARPLIGHT_NORM_SUBGROUP_ROWS=0
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97285 MiB)
+sequence 0: 8191 tokens, mean NLL 1.85364, PPL 6.3830
+sequence 1: 8191 tokens, mean NLL 1.37063, PPL 3.9378
+sequence 2: 8191 tokens, mean NLL 1.91893, PPL 6.8136
+sequence 3: 8191 tokens, mean NLL 1.86765, PPL 6.4731
+sequence 4: 8191 tokens, mean NLL 1.87754, PPL 6.5374
+sequence 5: 8191 tokens, mean NLL 1.83946, PPL 6.2931
+sequence 6: 8191 tokens, mean NLL 2.06544, PPL 7.8888
+sequence 7: 8191 tokens, mean NLL 1.70160, PPL 5.4827
+8 sequences of 8192 tokens (65536 tokens of text), steps of 2048 rows: 65528 predictions, mean NLL 1.81186, PPL 6.1218
+argmax hash 17728536716d5ddd

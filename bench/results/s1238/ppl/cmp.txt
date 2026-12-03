@@ -1,0 +1,30 @@
+== p2 vs p2_n0
+8192 rows: KL mean 4.466e-03 max 4.411e-01, top-1 96.73 %, max|dlogit| 16.711
+  rows 0-2048: KL mean 3.950e-03, top-1 96.78 %
+  rows 2048-4096: KL mean 5.094e-03, top-1 96.24 %
+  rows 4096-6144: KL mean 3.780e-03, top-1 96.83 %
+  rows 6144-8192: KL mean 5.042e-03, top-1 97.07 %
+== p1 vs p1_n0
+8192 rows: KL mean 4.441e-03 max 2.430e-01, top-1 96.79 %, max|dlogit| 15.293
+  rows 0-2048: KL mean 4.114e-03, top-1 97.17 %
+  rows 2048-4096: KL mean 4.922e-03, top-1 95.95 %
+  rows 4096-6144: KL mean 3.712e-03, top-1 96.88 %
+  rows 6144-8192: KL mean 5.017e-03, top-1 97.17 %
+== p2 vs p1_n0
+8192 rows: KL mean 4.812e-03 max 6.292e-01, top-1 96.91 %, max|dlogit| 14.652
+  rows 0-2048: KL mean 4.862e-03, top-1 96.92 %
+  rows 2048-4096: KL mean 4.891e-03, top-1 96.83 %
+  rows 4096-6144: KL mean 4.441e-03, top-1 96.97 %
+  rows 6144-8192: KL mean 5.052e-03, top-1 96.92 %
+== p2_n0 vs p1
+8192 rows: KL mean 4.849e-03 max 3.301e-01, top-1 96.52 %, max|dlogit| 16.885
+  rows 0-2048: KL mean 4.867e-03, top-1 97.02 %
+  rows 2048-4096: KL mean 4.934e-03, top-1 96.14 %
+  rows 4096-6144: KL mean 4.159e-03, top-1 96.34 %
+  rows 6144-8192: KL mean 5.437e-03, top-1 96.58 %
+== p2_n0 vs p1_n0
+8192 rows: KL mean 4.615e-03 max 5.734e-01, top-1 96.57 %, max|dlogit| 17.092
+  rows 0-2048: KL mean 4.273e-03, top-1 96.92 %
+  rows 2048-4096: KL mean 5.115e-03, top-1 96.14 %
+  rows 4096-6144: KL mean 4.245e-03, top-1 96.44 %
+  rows 6144-8192: KL mean 4.826e-03, top-1 96.78 %

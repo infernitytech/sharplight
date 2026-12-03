@@ -36492,7 +36492,7 @@ the same two-part model with a different prompt step size (a different reduction
   spread over two step sizes (5.5332 / 5.5295) brackets the two-part values (5.5305 / 5.5311).
 * For scale: `MatrixPrecision.Reduced` (16-bit products, bf16 recurrent state) on the 0.8B gives KL 3.4e-5 growing over the context
   (1.2e-5 → 5.8e-5 per quarter), top-1 99.65 %, PPL 15.9483 — the bf16 state, not the operand parts, is what accumulates.
-* The Qwen3.8-27B-FP8 (Blackwell, vLLM reference) re-measure with the new default is #1238.
+* The Qwen3.8-27B-FP8 (Blackwell, vLLM reference) re-measure with the new default is §397 (#1238): no quality cost there either.
 
 **Decision.** The parts follow the projection, not the model (`GraphLowerer.DeltaChunkParts` / `DeltaRuleFromRoundedWeights`): one f16 part
 when the rule's value input comes (through views, the causal conv1d and activations) from a `MatMul` / `MatMulId` on non-f32 weights
@@ -39537,6 +39537,92 @@ SHARPLIGHT_MTL_PROFILE=1 [SHARPLIGHT_MTL_MV_FP4_SUB=0] sharplight $M --provider 
 OUT_DIR=bench/results/s1311/Mac-mini SHARPLIGHT_MTL_MV_FP4_SUB=0 bench/s1251_matrix.sh sharplight-metal e4b-nvfp4-gguf-before $M
 OUT_DIR=bench/results/s1311/Mac-mini bench/s1251_matrix.sh sharplight-metal e4b-nvfp4-gguf $M
 OUT_DIR=bench/results/s1311/Mac-mini LLAMA_DIR=~/src/llama.cpp-b12774/build/bin LLAMA_BUILD=b12774 bench/s1251_matrix.sh llama-metal e4b-nvfp4-gguf $M
+
+## 397. One-part chunked delta rule on Qwen3.8-27B-FP8 (#1238, Blackwell re-measure of §356 / #1228): no quality cost — wikitext-2 over 8,192-token contexts PPL 6.1165 (two parts) → 6.1083 (one part), vLLM 6.1089 on the same tokens, KL between the two 4.8e-3 against 4.4e-3 for a reduction-order change alone; `delta_chunk_rows` + `_prep` 18.6 → 9.7 ms and the 2,048-row step −8.6 ms (~3 %); prefill 1.04 / 0.99 / 0.94x → 1.09 / 1.03 / 0.98x of vLLM 0.33 at 512 / 2,048 / 8,192 tokens (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
+
+§356 (#1228) made the chunked gated delta rule take one f16 product per step instead of the hi / lo split when its values come from a projection
+on non-f32 weights (`GraphLowerer.DeltaChunkParts`), measured on the RTX 4090 with Qwen3.5-0.8B bf16 and Qwen3.6-35B-A3B Q4_K_M. The 27B FP8
+model does not fit there. This is the re-measure on fedora-blackwell, main at `0711c799` (with #1228, #1214, #1215), Release PplBench / BatchBench /
+CLI, `SHARPLIGHT_DELTA_CHUNK_PARTS=2` (`--toggle DELTA_CHUNK_PARTS=2`) for the old form. Raw data: [`bench/results/s1238/`](../bench/results/s1238)
+(`ppl/`, `prof/`, `gap_27b/`, `gap_27b_parts2/`).
+
+### 397.1 Quality
+
+PplBench, wikitext-2 test (`Salesforce/wikitext` `wikitext-2-raw-v1`, the test split's rows joined), 8 contexts of 8,192 tokens (65,528
+predictions), prompt path, `Strict`; logits of the first context compared with `bench/results/s1228/cmp.py` (KL(first ‖ second) over its 8,192 rows,
+by quarter). vLLM 0.33.0 scores the same token ids (`bench/s1329/vllm_ppl.py --seq 8192`, `prompt_logprobs`).
+
+**The issue's noise reference does not exist on this model:** two parts at 1,024-row steps give the same bits as at 2,048 (same argmax hash, KL 0),
+because the CUDA FP8 path is row-invariant (the step size changes no reduction). #1214's unmerged β / α products (`MERGE_NARROW_PRODUCTS=0`) are
+bit-identical too. The noise reference is therefore #1215's old gated-norm layout (`NORM_SUBGROUP_ROWS=0`): a different reduction order inside
+every GDN layer's gated norm, no precision change.
+
+| arm (2,048-row steps) | PPL | dNLL vs two parts (± se over 8 contexts) | dNLL vs vLLM | first context against | KL mean (quarters) | top-1 |
+|---|---:|---:|---:|---|---|---:|
+| two parts | 6.1165 | — | +0.0012 ± 0.0032 | — | | |
+| **one part (default)** | **6.1083** | −0.0013 ± 0.0021 | −0.0001 ± 0.0041 | two parts | 4.98e-3 (4.9 / 5.2 / 4.3 / 5.5e-3) | 96.64 % |
+| two parts, old norm layout | 6.1121 | −0.0007 ± 0.0012 | +0.0005 ± 0.0037 | two parts | 4.47e-3 (4.0 / 5.1 / 3.8 / 5.0e-3) | 96.73 % |
+| one part, old norm layout | 6.1218 | +0.0009 ± 0.0016 | +0.0021 ± 0.0044 | one part | 4.44e-3 (4.1 / 4.9 / 3.7 / 5.0e-3) | 96.79 % |
+| vLLM 0.33 | 6.1089 | | — | | | |
+
+Two parts at 1,024-row steps: 6.1165, one part at 1,024: 6.1083 (both bit-identical to their 2,048-row runs).
+
+* **Any rounding change costs KL ~4.5e-3 on this model** (against 5e-6 on the bf16 0.8B, §356): the activations are requantized to E4M3 before
+  every FP8 GEMM, so a 1-ulp difference upstream flips an E4M3 rounding (6 % of a value) somewhere downstream. One part against two is 4.8-5.0e-3
+  across the four pairings (also two parts / old layout against one part: 4.85e-3, both old layout: 4.62e-3) — at most ~10 % above the
+  reduction-order change alone, and flat over the context (no quarter grows), so the one-part error does not accumulate over 128 chunks.
+* **Perplexity:** the four Sharplight arms span 6.1083-6.1218 and bracket vLLM's 6.1089; every paired shift is within ~1 standard error. One
+  part is not worse than two (−0.13 % here, +0.22 % with the old norm layout). §356's decision stands; the rule needs no revisit.
+
+### 397.2 Prompt step and prefill
+
+`bench/results/s1238/prof.sh`: BatchBench `--batch 2048 --mixed 0+256x8 --profile 0` (`--slots 64 --ctx 512 --reps 10`), the default against two
+parts, four rounds default → two parts and two reversed. Kernel rows per step (profile totals over 10 steps / 10; ≤ 0.07 ms across rounds),
+per-launch mean in brackets:
+
+| (48 GDN layers) | two parts | **one part (default)** | §351 / §356 (#1155) |
+|---|---:|---:|---:|
+| `delta_chunk_rows` | 13.30 ms (277 µs) | **5.74 ms (120 µs)** | |
+| `delta_chunk_prep` | 5.26 ms (110 µs) | **3.92 ms (82 µs)** | |
+| both | 18.56 ms | **9.66 ms** | 18.3 → 9.3 ms expected |
+
+Step GPU min (unprofiled), ms:
+
+| round | 1 | 2 | 3 | 4 | 5 (reversed) | 6 (reversed) |
+|---|---:|---:|---:|---:|---:|---:|
+| one part | 272.05 | 275.39 | 278.22 | 278.10 | 278.34 | 278.96 |
+| two parts | 282.78 | 285.42 | 285.71 | 286.68 | 285.26 | 287.77 |
+
+Paired within rounds, two parts − one part is +9.2 ms in the forward order and +7.9 in the reversed one (the Max-Q clocks drift as in §395.1), so
+one part saves **~8.6 ms per 2,048-row step (−3.0 %)**, against 8.9 ms of kernel time. §356's expectation (step ~285 → ~280 ms) was from before
+#1214 / #1215; the step is now 272-279 ms here (vLLM 268, §351).
+
+**Prefill against vLLM** (`bench/s234_gate.sh gap`, one gated round each, foreign SM 0.8 / 0.5 / 1.8 % mean; vLLM `--gpu-util 0.6`; two parts
+with `SHARPLIGHT_DELTA_CHUNK_PARTS=2` in the environment, Sharplight only, same vLLM numbers):
+
+| | two parts / vLLM | **one part (default) / vLLM** | §395.2 (one part, main 378e9286) |
+|---|---|---|---|
+| pp512 tok/s | 6552 / 6270 = 1.04 | **6804 / 6270 = 1.09** | 1.08 |
+| pp2048 | 7091 / 7175 = 0.99 | **7398 / 7175 = 1.03** | 1.02 |
+| pp8192 | 6690 / 7115 = 0.94 | **7002 / 7115 = 0.98** | 0.97 |
+| tg after 512 / at depth 8192 | 48 / 48, 47 / 46 | 48 / 48, 47 / 46 | |
+
+One part is worth +4 % prefill at every length; it is what takes the 27B past vLLM at 2,048 tokens. Decode is unaffected (the recurrent
+single-token rule has no parts).
+
+### 397.3 Reproduce
+
+```bash
+dotnet build bench/PplBench -c Release && dotnet build bench/BatchBench -c Release && dotnet build samples/Sharplight.Cli -c Release
+DUMP=<disk dir, 4 GB per arm> bench/results/s1238/ppl.sh p1 p2 p2_c1024 p1_c1024 p2_n0 p1_n0 p2_m0 p1_m0   # p1 also writes ppl/ids_8x8192.txt
+python3 bench/results/s1228/cmp.py $DUMP/p2.f16 $DUMP/p1.f16 248320 8192
+VLLM_USE_FLASHINFER_SAMPLER=0 ~/.venvs/vllm/bin/python -I bench/s1329/vllm_ppl.py ~/models/hf/Qwen3.8-27B-FP8 bench/results/s1238/ppl/ids_8x8192.txt --seq 8192 --gpu-util 0.8
+python3 bench/s1329/paired.py bench/results/s1238/ppl/p2.txt bench/results/s1238/ppl/{p1,p2_n0,p1_n0}.txt
+bench/results/s1238/prof.sh 4 && FROM=5 VARIANTS='parts2:--toggle,DELTA_CHUNK_PARTS=2 default:' bench/results/s1238/prof.sh 6
+export OUT_ROOT=$PWD/bench/results/s1238 MAX_LOAD=16 MODELS="qwen38-27b-fp8=$HOME/models/hf/Qwen3.8-27B-FP8"
+VLLM_ARGS="--gpu-util 0.6" bench/s234_gate.sh gap gap_27b
+ENGINES=sharplight SHARPLIGHT_DELTA_CHUNK_PARTS=2 bench/s234_gate.sh gap gap_27b_parts2
+python3 bench/s42_summarize.py bench/results/s1238/gap_27b qwen38-27b-fp8:vllm:fp8
 ```
 
 ## 397. W4A16 / int4 group-32 prompt GEMMs on the int8 MMA GEMM (#1330, #1293 finding): Q4Z_G32 / Q4Z_G128 (GPTQ / AWQ / compressed-tensors int4) on `gemm_mmq_native` — Qwen3.8-27B AWQ-INT4 prefill 1.48-1.70x at 512-32K tokens (3,557 → 6,062 tok/s at 512, 3,534 → 5,248 at 32K; the Q4_K_M GGUF does 5,534 at 2,048), Gemma 4 E4B QAT W4A16 1.38 / 1.54x at 512 / 4K; decode and PPL unchanged (RTX 5090, CUDA) (2026-12-03)
