@@ -58,6 +58,9 @@ internal sealed class EngineLoadedModel : IEngineModel
     public ModelCapabilities Capabilities { get; private set; }
 
     /// <inheritdoc/>
+    public string? KvCacheType { get; private set; }
+
+    /// <inheritdoc/>
     public int ContextLength { get; private set; }
 
     /// <inheritdoc/>
@@ -114,6 +117,11 @@ internal sealed class EngineLoadedModel : IEngineModel
         if (input.HasAudio && _countTokens is not null && !Capabilities.HasFlag(ModelCapabilities.AudioInput))
         {
             throw new NotSupportedException($"{Id} has no audio tower the engine can run, so it cannot listen to recordings.");
+        }
+
+        if (input.HasVideo && _countTokens is not null && !Capabilities.HasFlag(ModelCapabilities.VideoInput))
+        {
+            throw new NotSupportedException($"{Id} cannot take video (it needs a video-capable vision tower and a video decoder), so it cannot watch videos.");
         }
 
         return StreamAsync(input, cancellationToken);
@@ -222,6 +230,11 @@ internal sealed class EngineLoadedModel : IEngineModel
             capabilities |= ModelCapabilities.AudioInput;
         }
 
+        if (instance.Service.SupportsVideo)
+        {
+            capabilities |= ModelCapabilities.VideoInput;
+        }
+
         if (instance.Model is { HasDraftHead: true })
         {
             capabilities |= ModelCapabilities.DraftHead;
@@ -241,6 +254,7 @@ internal sealed class EngineLoadedModel : IEngineModel
 
         Capabilities = capabilities;
         ContextLength = instance.Engine.ContextLength;
+        KvCacheType = instance.Model is { } built ? FootprintEstimator.BuiltKvCacheType(built.Definition) : null;
         var tokenizer = instance.Service.Tokenizer;
         _countTokens = text => tokenizer.Encode(text, addSpecial: false, parseSpecial: false).Length;
         LoadStatus = null;
@@ -341,6 +355,12 @@ internal sealed class EngineLoadedModel : IEngineModel
             if (input.HasAudio && !instance.Service.SupportsAudio)
             {
                 yield return ChatStreamUpdate.Finished(new MessageStats { Finish = "error" }, $"{Id} has no audio tower the engine can run, so it cannot listen to recordings.");
+                yield break;
+            }
+
+            if (input.HasVideo && !instance.Service.SupportsVideo)
+            {
+                yield return ChatStreamUpdate.Finished(new MessageStats { Finish = "error" }, $"{Id} cannot take video (it needs a video-capable vision tower and a video decoder), so it cannot watch videos.");
                 yield break;
             }
 

@@ -32,7 +32,7 @@ public sealed class CrossWorkgroupAccessCodeTests
         }
 
         macros[SlangCompiler.VulkanMemoryModelMacro] = "1";
-        var (visible, available, matrix) = CoherentAccesses(compiler.CompileLibrary(file, entry, ShaderTarget.SpirV, macros).Code);
+        var (visible, available, matrix) = CoherentAccesses(compiler.CompileLibrary(file, entry, ShaderTarget.SpirV, macros, null, TestContext.Current.CancellationToken).Code);
         Assert.True(visible > 0, $"{entry}: no coherent loads");
         Assert.True(available > 0, $"{entry}: no coherent stores");
         Assert.True(matrix > 0 == (entry == "gemm_cm2"), $"{entry}: {matrix} coherent matrix stores");

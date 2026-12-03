@@ -45,7 +45,7 @@ internal sealed unsafe class ExpertPrefetchOp : CpuOp
     }
 
     /// <summary>Whether passes predicted to be chunked predict their first chunk (<c>SHARPLIGHT_EXPERT_PREDICT_CHUNKS</c>, default on).</summary>
-    private static readonly bool PredictsChunks = FeatureToggles.Read("SHARPLIGHT_EXPERT_PREDICT_CHUNKS") is not ("0" or "off" or "false");
+    private static readonly bool PredictsChunks = FeatureToggles.ReadBool("SHARPLIGHT_EXPERT_PREDICT_CHUNKS") is not false;
 
     public override string Name => "ExpertPrefetch";
 

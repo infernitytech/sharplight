@@ -33,6 +33,9 @@ public static class SharplightApiNames
     /// <summary>OpenAI <c>POST /v1/images/generations</c>.</summary>
     public const string OpenAiImagesGenerations = "openai.images.generations";
 
+    /// <summary>OpenAI <c>POST /v1/images/edits</c>.</summary>
+    public const string OpenAiImagesEdits = "openai.images.edits";
+
     /// <summary>Sharplight <c>POST /v1/timeseries/forecast</c>.</summary>
     public const string TimeSeriesForecast = "timeseries.forecast";
 
@@ -50,6 +53,9 @@ public static class SharplightApiNames
 
     /// <summary>Sharplight <c>POST /v1/score/spans</c> (decision models).</summary>
     public const string ScoreSpans = "score.spans";
+
+    /// <summary>llama.cpp-compatible <c>POST /v1/systemone</c> (typed decisions of decision models).</summary>
+    public const string SystemOne = "systemone";
 
     /// <summary>Anthropic <c>POST /v1/messages</c>.</summary>
     public const string AnthropicMessages = "anthropic.messages";
@@ -79,12 +85,14 @@ public static class SharplightApiNames
         ("/v1/audio/speech", OpenAiAudioSpeech),
         ("/v1/audio/conversation", AudioConversation),
         ("/v1/images/generations", OpenAiImagesGenerations),
+        ("/v1/images/edits", OpenAiImagesEdits),
         ("/v1/timeseries/forecast", TimeSeriesForecast),
         ("/v1/classify/zero-shot", ClassifyZeroShot),
         ("/v1/classify/tokens", ClassifyTokens),
         ("/v1/classify/entities", ClassifyEntities),
         ("/v1/classify", Classify),
         ("/v1/score/spans", ScoreSpans),
+        ("/v1/systemone", SystemOne),
         ("/rerank", Rerank),
         ("/v1/models/{id}", ModelsGet),
         ("/v1/models", ModelsList),

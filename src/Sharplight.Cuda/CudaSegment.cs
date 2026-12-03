@@ -228,9 +228,9 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegme
             {
                 RegisterStreamedSources();
             }
-            if (DiagnosticSwitches.LoadTiming)
+            if (DiagnosticSwitches.TimingLog(options) is { } timingLog)
             {
-                Console.Error.WriteLine($"[load] upload segment {segment.Index}: {uploadTimer.ElapsedMilliseconds} ms, {program.Buffers.Where(b => b.Kind == BufferKind.Weight).Sum(b => b.Bytes) / 1e9:F2} GB; "
+                timingLog($"[load] upload segment {segment.Index}: {uploadTimer.ElapsedMilliseconds} ms, {program.Buffers.Where(b => b.Kind == BufferKind.Weight).Sum(b => b.Bytes) / 1e9:F2} GB; "
                     + string.Join(", ", program.Buffers.Where(b => b.Kind != BufferKind.Weight).GroupBy(b => b.Kind).Select(g => $"{g.Key} {g.Sum(b => b.Bytes) / 1048576.0:F1} MiB")));
             }
 
@@ -788,12 +788,12 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegme
         }
 
         _streaming = true;
-        if (DiagnosticSwitches.LoadTiming)
+        if (DiagnosticSwitches.TimingLog(_options) is { } timingLog)
         {
             long total = _streamedWeights.Sum(b => b.Bytes);
             string experts = selected ? $", {usedExperts} experts of {_streamedBanks.Values.Concat(_streamedDisk.Select(d => d.Tensor.Experts)).Max()} selected" : "";
             experts += _streamedDisk.Count > 0 ? $", {_streamedDisk.Count} banks from the expert cache" : "";
-            Console.Error.WriteLine($"[stream] segment {Segment.Index}: {total / 1e9:F2} GB queued in {timer.Elapsed.TotalMilliseconds:F1} ms ({selectedBytes / 1e9:F2} GB copied{experts})");
+            timingLog($"[stream] segment {Segment.Index}: {total / 1e9:F2} GB queued in {timer.Elapsed.TotalMilliseconds:F1} ms ({selectedBytes / 1e9:F2} GB copied{experts})");
         }
     }
 

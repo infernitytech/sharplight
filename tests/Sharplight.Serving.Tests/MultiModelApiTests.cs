@@ -251,7 +251,7 @@ public sealed class MultiModelApiTests : IAsyncLifetime
         var m = await _client.GetStringAsync("/metrics", TestContext.Current.CancellationToken);
         Assert.Contains("sharplight_requests_submitted_total{model=\"model-a\"} 1", m);
         Assert.Contains("sharplight_requests_submitted_total{model=\"model-b\"} 1", m);
-        Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(m, "# TYPE sharplight_queue_depth ").Count);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(m, "# TYPE sharplight_queue_depth "));
         Assert.Contains("sharplight_model_loaded{model=\"model-a\",kind=\"chat\"} 1", m);
         Assert.Contains("sharplight_device_memory_bytes", m);
     }

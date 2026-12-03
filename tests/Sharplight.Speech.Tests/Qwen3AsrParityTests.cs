@@ -87,7 +87,7 @@ public sealed class Qwen3AsrParityTests
     {
         string path = ModelPath("original");
         Skip(path, clip, device);
-        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }] });
+        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }] }, TestContext.Current.CancellationToken);
         using var fixture = SpeechEnvironment.Fixture(Fixture);
         var expected = fixture.RootElement.GetProperty(clip);
         int frames = expected.GetProperty("frames").GetInt32();
@@ -107,14 +107,14 @@ public sealed class Qwen3AsrParityTests
     {
         string path = ModelPath("original");
         Skip(path, clip, device);
-        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }] });
+        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }] }, TestContext.Current.CancellationToken);
         using var fixture = SpeechEnvironment.Fixture(Fixture);
         var expected = fixture.RootElement.GetProperty(clip);
         var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ConvertTo(16000, 1).Samples.ToArray();
         var features = AudioFeatureExtractors.Create(model).Extract(samples);
         using var recognizer = new AudioLanguageSpeechRecognizer(model);
         int frames = expected.GetProperty("frames").GetInt32();
-        var embeddings = recognizer.Encode(features, 0, frames);
+        var embeddings = recognizer.Encode(features, 0, frames, TestContext.Current.CancellationToken);
         double error = SpeechEnvironment.MaxError(embeddings, expected.GetProperty("embeddings"), out double scale);
         TestContext.Current.TestOutputHelper?.WriteLine($"{clip} {device}: embeddings max abs error {error:G3} of max abs {scale:G3}");
         Assert.True(error < 1e-2 * scale, $"embeddings max abs error {error:G3} of max |value| {scale:G3} on {device}");

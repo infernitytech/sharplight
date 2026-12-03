@@ -36,12 +36,12 @@ public sealed class Wav2Vec2ParityTests
     {
         string path = SpeechEnvironment.HuggingFace(Model);
         Skip(path, clip, device);
-        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }] });
+        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }] }, TestContext.Current.CancellationToken);
         using var fixture = SpeechEnvironment.Fixture($"{Model}.json");
         var expected = fixture.RootElement.GetProperty(clip).GetProperty("encoder");
         var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ConvertTo(16000, 1).Samples.ToArray();
         var features = AudioFeatureExtractors.Create(model).Extract(samples);
-        using var encoder = model.CompileComponent(ModelComponentRoles.Encoder, symbolBounds: null);
+        using var encoder = model.CompileComponent(ModelComponentRoles.Encoder, symbolBounds: null, cancellationToken: TestContext.Current.CancellationToken);
         encoder.SetInput<float>(encoder.Graph.Input(InputRole.AudioFeatures), features.Values);
         var run = new RunParameters();
         run.Symbols[WellKnown.AudioFrameSymbol] = features.Frames;

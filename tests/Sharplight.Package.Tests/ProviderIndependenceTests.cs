@@ -169,8 +169,8 @@ public class ProviderIndependenceTests
         var p = WritePackageWithForeignContent(tmp);
 
         // Appending a set and compacting keep foreign sets, unreadable sets and unknown sections.
-        TestHost.Packages.AddArtifacts(p, [Set(FakeArtifactDevice.Code(), ("kernel/new", [9]))]);
-        TestHost.Packages.Compact(p);
+        TestHost.Packages.AddArtifacts(p, [Set(FakeArtifactDevice.Code(), ("kernel/new", [9]))], cancellationToken: TestContext.Current.CancellationToken);
+        TestHost.Packages.Compact(p, cancellationToken: TestContext.Current.CancellationToken);
         var info = ModelPackage.Inspect(p);
         Assert.Equal(["cuda", "fake", "metal", "npu", "vulkan"], info.ArtifactSets.Select(s => s.Provider).Order());
         Assert.Equal(2, info.UnreadableArtifactSets.Count);
@@ -187,9 +187,9 @@ public class ProviderIndependenceTests
         Assert.Equal(["cuda", "fake", "metal", "npu", "vulkan"], ModelPackage.ReadArtifactSets(p).Select(s => s.Descriptor[ArtifactDescriptorKeys.Provider]).Order());
 
         // Stripping selects readable sets by descriptor and unreadable ones by what their id names.
-        Assert.Equal(2, TestHost.Packages.Strip(p, "vulkan"));
-        Assert.Equal(1, TestHost.Packages.Strip(p, "quantum"));
-        Assert.Equal(1, TestHost.Packages.Strip(p, "npu", "weights-layout"));
+        Assert.Equal(2, TestHost.Packages.Strip(p, "vulkan", cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Equal(1, TestHost.Packages.Strip(p, "quantum", cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Equal(1, TestHost.Packages.Strip(p, "npu", "weights-layout", cancellationToken: TestContext.Current.CancellationToken));
         info = ModelPackage.Inspect(p);
         Assert.Equal(["cuda", "fake", "metal"], info.ArtifactSets.Select(s => s.Provider).Order());
         Assert.Empty(info.UnreadableArtifactSets);

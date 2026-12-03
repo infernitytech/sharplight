@@ -22,6 +22,12 @@ public interface ISpeechSynthesizer : ITaskClient
     /// </summary>
     public IReadOnlyList<string> SupportedLanguages => [];
 
+    /// <summary>
+    /// The only values <see cref="SpeechSynthesisOptions.GuidanceScale"/> takes, ascending, for models distilled for a fixed set of guidance scales (Kyutai
+    /// tts-1.6b-en_fr: 1 to 4 in steps of 0.5), so that a UI can offer just those; empty when any value works or the model has no guidance.
+    /// </summary>
+    public IReadOnlyList<float> GuidanceScales => [];
+
     /// <summary>Synthesizes the whole utterance.</summary>
     /// <param name="text">The text to speak.</param>
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>

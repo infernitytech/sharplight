@@ -21,13 +21,13 @@ public sealed class NormSplitCopyKernelCodeTests
                 foreach (string parts in new[] { "1", "3" })
                 {
                     var wg = Macros(768, split, parts);
-                    Assert.True(compiler.CompileLibrary("rows.slang", "layernorm_wg", target, wg).Code.Length > 0, $"layernorm_wg {split} {parts} {target}");
-                    Assert.True(compiler.CompileLibrary("rows.slang", "layernorm", target, Macros(768, "0", parts)).Code.Length > 0, $"layernorm {target}");
+                    Assert.True(compiler.CompileLibrary("rows.slang", "layernorm_wg", target, wg, null, TestContext.Current.CancellationToken).Code.Length > 0, $"layernorm_wg {split} {parts} {target}");
+                    Assert.True(compiler.CompileLibrary("rows.slang", "layernorm", target, Macros(768, "0", parts), null, TestContext.Current.CancellationToken).Code.Length > 0, $"layernorm {target}");
                     foreach (int d in new[] { 96, 512 })
                     {
                         var cs = Macros(d, split, parts);
                         cs["SI"] = "49";
-                        Assert.True(compiler.CompileLibrary("rows.slang", "layernorm_cs", target, cs).Code.Length > 0, $"layernorm_cs D={d} {split} {parts} {target}");
+                        Assert.True(compiler.CompileLibrary("rows.slang", "layernorm_cs", target, cs, null, TestContext.Current.CancellationToken).Code.Length > 0, $"layernorm_cs D={d} {split} {parts} {target}");
                     }
                 }
             }
@@ -35,7 +35,7 @@ public sealed class NormSplitCopyKernelCodeTests
             foreach (string lanes in new[] { "16", "32" })
             {
                 var m = new Dictionary<string, string> { ["K"] = "384", ["X_STRIDE"] = "384", ["SPLIT_LANES"] = lanes };
-                Assert.True(compiler.CompileLibrary("data.slang", "split_rows_narrow", target, m).Code.Length > 0, $"split_rows_narrow {lanes} {target}");
+                Assert.True(compiler.CompileLibrary("data.slang", "split_rows_narrow", target, m, null, TestContext.Current.CancellationToken).Code.Length > 0, $"split_rows_narrow {lanes} {target}");
             }
         }
     }

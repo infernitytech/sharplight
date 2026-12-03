@@ -62,26 +62,53 @@ internal sealed class FitAdvisor
     /// <param name="option">A device of the load options.</param>
     public static FitDevice Device(ComputeDeviceOption option) => new(option.Id, option.IsGpu, option.IsSplit, option.IsUnified, option.SplitIds);
 
-    /// <summary>The fit-relevant part of <paramref name="settings"/>.</summary>
+    /// <summary>
+    /// The fit-relevant part of <paramref name="settings"/>. The planner needs a concrete KV cache type: an Auto setting becomes
+    /// <paramref name="autoKvCacheType"/> (the type the model gets, <see cref="IModelRuntime.ResolveKvCacheTypeAsync"/>), else f16.
+    /// </summary>
     /// <param name="settings">Load settings.</param>
-    public static FitConfiguration ToFit(LoadSettings settings) => new(settings.DeviceId, settings.ContextLength, settings.KvCacheType, settings.Slots,
-        settings.CpuOffload, settings.ExpertsOnDisk);
+    /// <param name="autoKvCacheType">The KV cache type an Auto load of the model builds, when known.</param>
+    public static FitConfiguration ToFit(LoadSettings settings, string? autoKvCacheType = null) => new(settings.DeviceId, settings.ContextLength,
+        settings.ConcreteKvCacheType(autoKvCacheType), settings.Slots, settings.CpuOffload, settings.ExpertsOnDisk);
 
-    /// <summary><paramref name="settings"/> with <paramref name="fit"/>'s values applied.</summary>
+    /// <summary>
+    /// <paramref name="settings"/> with <paramref name="fit"/>'s values applied. An Auto KV cache stays Auto unless <paramref name="fit"/> changes
+    /// the type it stands for (<paramref name="autoKvCacheType"/>, as <see cref="ToFit"/> made it concrete).
+    /// </summary>
     /// <param name="settings">Load settings.</param>
     /// <param name="fit">The changed fit settings.</param>
-    public static LoadSettings Apply(LoadSettings settings, FitConfiguration fit) => settings with
+    /// <param name="autoKvCacheType">The KV cache type <see cref="ToFit"/> used for an Auto setting.</param>
+    public static LoadSettings Apply(LoadSettings settings, FitConfiguration fit, string? autoKvCacheType = null) => settings with
     {
         DeviceId = fit.DeviceId,
         ContextLength = fit.ContextLength,
-        KvCacheType = fit.KvCacheType,
+        KvCacheType = settings.IsAutoKvCache && fit.KvCacheType == settings.ConcreteKvCacheType(autoKvCacheType) ? settings.KvCacheType : fit.KvCacheType,
         Slots = fit.Slots,
         CpuOffload = fit.CpuOffload,
         ExpertsOnDisk = fit.ExpertsOnDisk,
     };
 
-    private Func<FitConfiguration, CancellationToken, Task<ModelFootprint>> Estimator(ModelLoadRequest request)
-        => (fit, cancellationToken) => _runtime.EstimateFootprintAsync(request with { Settings = Apply(request.Settings, fit) }, cancellationToken);
+    private Func<FitConfiguration, CancellationToken, Task<ModelFootprint>> Estimator(ModelLoadRequest request, string? autoKvCacheType)
+        => (fit, cancellationToken) => _runtime.EstimateFootprintAsync(request with { Settings = Apply(request.Settings, fit, autoKvCacheType) }, cancellationToken);
+
+    /// <summary>The KV cache type an Auto load of <paramref name="request"/> builds; null for explicit types and when the model cannot be read.</summary>
+    private async Task<string?> AutoKvCacheTypeAsync(ModelLoadRequest request, CancellationToken cancellationToken)
+    {
+        if (!request.Settings.IsAutoKvCache)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await _runtime.ResolveKvCacheTypeAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is not (OperationCanceledException or OutOfMemoryException))
+        {
+            // The estimates fall back to f16.
+            return null;
+        }
+    }
 
     /// <summary>The query for loading a model of <paramref name="footprint"/> with <paramref name="settings"/>.</summary>
     /// <param name="footprint">The estimated footprint.</param>
@@ -136,7 +163,8 @@ internal sealed class FitAdvisor
 
         var settings = request.Settings;
         var fit = Fit(memory);
-        var changes = await fit.SuggestAsync(ToFit(settings), report, memory, Estimator(request), cancellationToken, shorterContext: contexts is null,
+        var auto = await AutoKvCacheTypeAsync(request, cancellationToken).ConfigureAwait(false);
+        var changes = await fit.SuggestAsync(ToFit(settings, auto), report, memory, Estimator(request, auto), cancellationToken, shorterContext: contexts is null,
             expertBytes).ConfigureAwait(false);
         var suggestions = new List<FitSuggestion>(changes.Count + 1);
         foreach (var change in changes)
@@ -151,7 +179,7 @@ internal sealed class FitAdvisor
                 FitChangeKind.Split => $"Split over all {FitSuggestions.SplitMembers(fit.SplitDevice!, memory).Count} GPUs",
                 _ => change.Kind.ToString(),
             };
-            suggestions.Add(new FitSuggestion(text, change.Verdict, Apply(settings, change.Settings)));
+            suggestions.Add(new FitSuggestion(text, change.Verdict, Apply(settings, change.Settings, auto)));
         }
 
         if (entry is not null)
@@ -171,9 +199,13 @@ internal sealed class FitAdvisor
     /// <param name="maxContext">The longest context to try (<see cref="ContextSizer.Limit"/>).</param>
     /// <param name="expertBytes">The routed experts' bytes (<see cref="IModelRuntime.EstimateExpertBytesAsync"/>), 0 for a dense model.</param>
     /// <param name="cancellationToken">Cancels the estimates.</param>
-    public Task<ContextFit> SizeContextAsync(ModelLoadRequest request, IReadOnlyList<DeviceMemory> memory, int maxContext, long expertBytes,
+    public async Task<ContextFit> SizeContextAsync(ModelLoadRequest request, IReadOnlyList<DeviceMemory> memory, int maxContext, long expertBytes,
         CancellationToken cancellationToken)
-        => Fit(memory).SizeContextAsync(ToFit(request.Settings), memory, maxContext, expertBytes, Estimator(request), cancellationToken);
+    {
+        var auto = await AutoKvCacheTypeAsync(request, cancellationToken).ConfigureAwait(false);
+        return await Fit(memory).SizeContextAsync(ToFit(request.Settings, auto), memory, maxContext, expertBytes, Estimator(request, auto), cancellationToken)
+            .ConfigureAwait(false);
+    }
 
     /// <summary>
     /// Rows that show how far the configured load could go (<see cref="FitSuggestions.SizingAsync"/>): the longest context on the device and
@@ -189,7 +221,8 @@ internal sealed class FitAdvisor
         IReadOnlyList<DeviceMemory> memory, CancellationToken cancellationToken)
     {
         var settings = request.Settings;
-        var changes = await Fit(memory).SizingAsync(ToFit(settings), report, contexts, memory, Estimator(request), cancellationToken).ConfigureAwait(false);
+        var auto = await AutoKvCacheTypeAsync(request, cancellationToken).ConfigureAwait(false);
+        var changes = await Fit(memory).SizingAsync(ToFit(settings, auto), report, contexts, memory, Estimator(request, auto), cancellationToken).ConfigureAwait(false);
         string target = report.Devices.Count switch
         {
             1 when report.Devices[0].Device.IsGpu => $"on {report.Devices[0].Device.Name}",
@@ -208,7 +241,7 @@ internal sealed class FitAdvisor
                 FitChangeKind.OtherKvCache => $"{KvName(change.Settings.KvCacheType)} KV cache · needs about {ByteFormat.Format(change.Footprint.Total)} ({Delta(report.Footprint.Total - change.Footprint.Total)})",
                 _ => change.Kind.ToString(),
             };
-            rows.Add(new FitSuggestion(text, change.Verdict, Apply(settings, change.Settings)));
+            rows.Add(new FitSuggestion(text, change.Verdict, Apply(settings, change.Settings, auto)));
         }
 
         return rows;

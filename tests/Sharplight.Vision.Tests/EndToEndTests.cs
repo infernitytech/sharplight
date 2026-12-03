@@ -51,15 +51,15 @@ public class EndToEndTests
     {
         Assert.SkipUnless(Directory.Exists(Env.Hf08), "Qwen3.5-0.8B (HF) not available");
         string text;
-        using (var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(Env.Hf08, Env.Cpu()))))
+        using (var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(Env.Hf08, Env.Cpu()), cancellationToken: TestContext.Current.CancellationToken)))
         {
             text = Describe(model, Env.Shapes());
             AssertShapes(text);
             var tmp = Path.Combine(Path.GetTempPath(), "slvision-e2e-" + Guid.NewGuid().ToString("N")[..8] + ModelPackage.Extension);
             try
             {
-                ModelPackage.Save(tmp, model.Definition, []);
-                using var loaded = new LlmModel(TaskModel.Load(TestHost.Loader, Options(tmp, Env.Cpu())));
+                ModelPackage.Save(tmp, model.Definition, [], cancellationToken: TestContext.Current.CancellationToken);
+                using var loaded = new LlmModel(TaskModel.Load(TestHost.Loader, Options(tmp, Env.Cpu()), cancellationToken: TestContext.Current.CancellationToken));
                 Assert.True(loaded.SupportsImages);
                 Assert.Equal(text, Describe(loaded, Env.Shapes()));   // identical weights, graphs and preprocessing: identical greedy text
             }
@@ -74,7 +74,7 @@ public class EndToEndTests
     public void Gguf_0_8b_with_mmproj_on_cpu_describes_the_image()
     {
         Assert.SkipUnless(File.Exists(Env.Gguf08) && File.Exists(Env.Mmproj08), "Qwen3.5-0.8B GGUF or its converted mmproj (.work/mmproj-0.8B-f32.gguf) not available");
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(Env.Gguf08, Env.Cpu(), KeyValuePair.Create(AuxiliaryRoles.Mmproj, Env.Mmproj08))));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(Env.Gguf08, Env.Cpu(), KeyValuePair.Create(AuxiliaryRoles.Mmproj, Env.Mmproj08)), cancellationToken: TestContext.Current.CancellationToken));
         Assert.True(model.SupportsImages);
         AssertShapes(Describe(model, Env.Shapes()));
     }
@@ -88,7 +88,7 @@ public class EndToEndTests
         Assert.SkipUnless(File.Exists(Env.GgufVl2b) && File.Exists(Env.MmprojVl2b), "Qwen3-VL-2B GGUF or mmproj not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(Env.GgufVl2b, slot!, KeyValuePair.Create(AuxiliaryRoles.Mmproj, Env.MmprojVl2b))));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(Env.GgufVl2b, slot!, KeyValuePair.Create(AuxiliaryRoles.Mmproj, Env.MmprojVl2b)), cancellationToken: TestContext.Current.CancellationToken));
         Assert.True(model.SupportsImages);
         AssertShapes(Describe(model, Env.Shapes()));
     }
@@ -112,7 +112,7 @@ public class EndToEndTests
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj), $"{which} GGUF or mmproj not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(gguf, slot!, KeyValuePair.Create(AuxiliaryRoles.Mmproj, mmproj))));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(gguf, slot!, KeyValuePair.Create(AuxiliaryRoles.Mmproj, mmproj)), cancellationToken: TestContext.Current.CancellationToken));
         Assert.True(model.SupportsImages);
         var text = Describe(model, Env.Shapes());
         Console.Error.WriteLine("  -> " + text.ReplaceLineEndings(" "));
@@ -214,7 +214,7 @@ public class EndToEndTests
     public void Gguf_without_mmproj_has_no_images()
     {
         Assert.SkipUnless(File.Exists(Env.Gguf08), "Qwen3.5-0.8B GGUF not available");
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(Env.Gguf08, Env.Cpu())));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(Env.Gguf08, Env.Cpu()), cancellationToken: TestContext.Current.CancellationToken));
         Assert.False(model.SupportsImages);
         Assert.Throws<NotSupportedException>(() => model.CreateVisionEncoder());
     }
@@ -225,7 +225,7 @@ public class EndToEndTests
         Assert.SkipUnless(Directory.Exists(Env.Hf08), "Qwen3.5-0.8B (HF) not available");
         var slot = Env.Vulkan();
         Assert.SkipUnless(slot is not null, "no Vulkan device");
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(Env.Hf08, slot!)));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(Env.Hf08, slot!), cancellationToken: TestContext.Current.CancellationToken));
         AssertShapes(Describe(model, Env.Shapes()));
     }
 
@@ -237,7 +237,7 @@ public class EndToEndTests
         Assert.SkipUnless(File.Exists(Env.Gguf27) && File.Exists(Env.Mmproj27), "Qwen3.8-27B GGUF or mmproj not available");
         var slot = Env.Vulkan();
         Assert.SkipUnless(slot is not null, "no Vulkan device");
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(Env.Gguf27, slot!, KeyValuePair.Create(AuxiliaryRoles.Mmproj, Env.Mmproj27))));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(Env.Gguf27, slot!, KeyValuePair.Create(AuxiliaryRoles.Mmproj, Env.Mmproj27)), cancellationToken: TestContext.Current.CancellationToken));
         AssertShapes(Describe(model, Env.Shapes()));
     }
 
@@ -246,7 +246,7 @@ public class EndToEndTests
     public void Text_only_prompts_work_on_the_multimodal_session()
     {
         Assert.SkipUnless(Directory.Exists(Env.Hf08), "Qwen3.5-0.8B (HF) not available");
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(Env.Hf08, Env.Cpu())));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(Env.Hf08, Env.Cpu()), cancellationToken: TestContext.Current.CancellationToken));
         string Run(string graph)
         {
             using var session = model.CreateSession(graph);

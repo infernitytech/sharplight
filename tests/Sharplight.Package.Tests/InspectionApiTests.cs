@@ -4,9 +4,30 @@ using Xunit;
 
 namespace Sharplight.Package.Tests;
 
-/// <summary>The parts of the inspection API that viewers use to show the whole file: layout, dataflow edges and entry offsets.</summary>
+/// <summary>
+/// The inspection API: dataflow edges for viewers, and the internal layout facts (header, section table, entry offsets) that stay out of
+/// the public <see cref="PackageInfo"/> (#1131; Studio and <c>sharplight-convert info</c> read the section table themselves).
+/// </summary>
 public class InspectionApiTests
 {
+    [Fact]
+    public void PublicInspectionTypesDescribeTheModelNotTheFileLayout()
+    {
+        Type[] types = [typeof(PackageInfo), typeof(ArtifactSetInfo), typeof(ArtifactEntryInfo), typeof(UnreadableArtifactSetInfo),
+            typeof(PackageAttachmentInfo), typeof(PackageWeightInfo)];
+        string[] layout = ["Offset", "Length", "HeaderLength", "SectionTableOffset", "SectionTableLength", "Sections"];
+        foreach (var type in types)
+        {
+            var exposed = type.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance).Select(p => p.Name).Intersect(layout);
+            Assert.True(!exposed.Any() || type == typeof(PackageAttachmentInfo), $"{type.Name} exposes {string.Join(", ", exposed)}");
+        }
+
+        // An attachment's Length is its size (the bytes components read), not a section extent.
+        Assert.Equal(["Length"], typeof(PackageAttachmentInfo).GetProperties().Select(p => p.Name).Intersect(layout));
+        Assert.False(typeof(PackageSectionInfo).IsPublic);
+        Assert.Null(typeof(ModelPackage).GetProperty(nameof(ModelPackage.SectionKinds)));
+    }
+
     [Fact]
     public void SectionKindsListEveryKindOfTheFormat()
     {
@@ -21,7 +42,7 @@ public class InspectionApiTests
         var code = new ArtifactSet(FakeArtifactDevice.Code());
         code.Put("kernel/1", new byte[] { 1, 2, 3 });
         code.Put("kernel/2", new byte[40]);
-        ModelPackage.Save(p, PackageTests.SmallDefinition(), [code]);
+        ModelPackage.Save(p, PackageTests.SmallDefinition(), [code], cancellationToken: TestContext.Current.CancellationToken);
         var info = ModelPackage.Inspect(p);
 
         Assert.Equal(64, info.HeaderLength);
@@ -43,7 +64,7 @@ public class InspectionApiTests
     {
         using var tmp = new TempDir();
         var p = tmp.File("a.slm");
-        ModelPackage.Save(p, PackageTests.SmallDefinition(), []);
+        ModelPackage.Save(p, PackageTests.SmallDefinition(), [], cancellationToken: TestContext.Current.CancellationToken);
         var graph = ModelPackage.Inspect(p).Definition.Graphs.Single();
         var ids = graph.Nodes.Select(n => n.Id).ToHashSet();
         foreach (var node in graph.Nodes)

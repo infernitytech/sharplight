@@ -26,6 +26,9 @@ internal sealed class FakeModel(string id, ModelCapabilities capabilities = Mode
 
     public int ContextLength => Settings.ContextLength;
 
+    /// <summary>The KV cache type the model built (null: not reported).</summary>
+    public string? KvCacheType { get; set; }
+
     public IReadOnlyList<string> RecognitionTasks { get; init; } = [];
 
     public ResidentState State { get; set; } = ResidentState.Ready;

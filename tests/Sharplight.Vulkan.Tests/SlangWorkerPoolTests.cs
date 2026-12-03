@@ -27,7 +27,7 @@ public sealed class SlangWorkerPoolTests
             }
         }
 
-        Assert.True(all.Wait(TimeSpan.FromSeconds(60)), $"{Jobs - all.CurrentCount} of {Jobs} jobs ran");
+        Assert.True(all.Wait(TimeSpan.FromSeconds(60), cancellationToken: TestContext.Current.CancellationToken), $"{Jobs - all.CurrentCount} of {Jobs} jobs ran");
         Assert.Equal(Jobs, done);
         SpinWait.SpinUntil(() => pool.Workers == 0, TimeSpan.FromSeconds(10));
         Assert.Equal(0, pool.Workers);
@@ -50,7 +50,7 @@ public sealed class SlangWorkerPoolTests
                 _ => done.Signal());
         }
 
-        Assert.True(done.Wait(TimeSpan.FromSeconds(60)));
+        Assert.True(done.Wait(TimeSpan.FromSeconds(60), cancellationToken: TestContext.Current.CancellationToken));
         SpinWait.SpinUntil(() => pool.LiveSessions == 2, TimeSpan.FromSeconds(10));
         Assert.True(pool.LiveSessions > 0);
         pool.Trim();
@@ -61,7 +61,7 @@ public sealed class SlangWorkerPoolTests
         // The pool works on after a trim.
         using var again = new ManualResetEventSlim();
         pool.Enqueue(again.Set, _ => again.Set());
-        Assert.True(again.Wait(TimeSpan.FromSeconds(60)));
+        Assert.True(again.Wait(TimeSpan.FromSeconds(60), cancellationToken: TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -79,7 +79,7 @@ public sealed class SlangWorkerPoolTests
                 Volatile.Write(ref finished, 1);
             },
             _ => { });
-        Assert.True(started.Wait(TimeSpan.FromSeconds(60)));
+        Assert.True(started.Wait(TimeSpan.FromSeconds(60), cancellationToken: TestContext.Current.CancellationToken));
         Exception? queuedError = null;
         bool queuedRan = false;
         pool.Enqueue(() => queuedRan = true, e => queuedError = e);
@@ -112,7 +112,7 @@ public sealed class SlangWorkerPoolTests
                 release.Wait();
             },
             _ => { });
-        Assert.True(started.Wait(TimeSpan.FromSeconds(60)));
+        Assert.True(started.Wait(TimeSpan.FromSeconds(60), cancellationToken: TestContext.Current.CancellationToken));
         Assert.False(pool.Shutdown(TimeSpan.FromMilliseconds(50)));
         release.Set();
         Assert.True(pool.Shutdown(TimeSpan.FromSeconds(30)));

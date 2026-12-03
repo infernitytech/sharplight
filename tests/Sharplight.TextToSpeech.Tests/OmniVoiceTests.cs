@@ -103,7 +103,7 @@ public class OmniVoiceTests
         using var model = TtsModels.Load(TtsModels.Open(gpu), TtsModels.OmniVoice);
         using var synthesizer = (OmniVoiceSynthesizer)TtsModels.Synthesizer(model);
         var info = Info("clone");
-        var reference = synthesizer.EncodeCodes(Floats("clone_ref_audio.f32"), info.GetProperty("ref_text").GetString()!, (float)info.GetProperty("ref_rms").GetDouble());
+        var reference = synthesizer.EncodeCodes(Floats("clone_ref_audio.f32"), info.GetProperty("ref_text").GetString()!, (float)info.GetProperty("ref_rms").GetDouble(), TestContext.Current.CancellationToken);
         var expected = Ints("clone_ref_tokens.i32");
         Assert.Equal(expected.Length, reference.Codes.Length);
         int wrong = expected.Where((v, i) => v != reference.Codes[i]).Count();
@@ -135,7 +135,7 @@ public class OmniVoiceTests
         foreach (string which in new[] { "first", "last" })
         {
             var state = states.AsSpan(which == "first" ? 0 : (steps - 1) * 8 * t, 8 * t);
-            var logits = synthesizer.Forward(prompt, state);
+            var logits = synthesizer.Forward(prompt, state, TestContext.Current.CancellationToken);
             var reference = Floats($"{kind}_logits_{which}.f32");
             var actual = new float[reference.Length];
             int c = prompt.Length;
@@ -174,7 +174,7 @@ public class OmniVoiceTests
         using var model = TtsModels.Load(TtsModels.Open(gpu), TtsModels.OmniVoice);
         using var synthesizer = (OmniVoiceSynthesizer)TtsModels.Synthesizer(model);
         var info = Info(kind);
-        var decoded = synthesizer.Decode(Ints(kind + "_tokens.i32"));
+        var decoded = synthesizer.Decode(Ints(kind + "_tokens.i32"), TestContext.Current.CancellationToken);
         float? rms = kind == "clone" ? (float)info.GetProperty("ref_rms").GetDouble() : null;
         var audio = synthesizer.PostProcess(decoded, rms, cleanUp: false);
         var reference = Floats(kind + "_audio.f32");
@@ -242,7 +242,7 @@ public class OmniVoiceTests
         string path = Path.Combine(folder, $"omnivoice-{Guid.NewGuid():N}.slm");
         try
         {
-            TtsModels.Services.GetRequiredService<PackageTools>().Convert(TtsModels.OmniVoice, path);
+            TtsModels.Services.GetRequiredService<PackageTools>().Convert(TtsModels.OmniVoice, path, cancellationToken: TestContext.Current.CancellationToken);
             Assert.Equal(ModelKinds.SpeechSynthesis, ModelPackage.Inspect(path).Definition.Description.Kind);
             var settings = OmniVoiceGenerationSettings.Greedy with { Steps = 4 };
             using var original = TtsModels.Load(TtsModels.Open(false), TtsModels.OmniVoice);
@@ -254,7 +254,7 @@ public class OmniVoiceTests
             var expected = a.GenerateTokens(prompt, settings, null, CancellationToken.None);
             var actual = b.GenerateTokens(prompt, settings, null, CancellationToken.None);
             Assert.Equal(expected, actual);
-            Assert.Equal(a.Decode(expected), b.Decode(actual));
+            Assert.Equal(a.Decode(expected, cancellationToken: TestContext.Current.CancellationToken), b.Decode(actual, cancellationToken: TestContext.Current.CancellationToken));
         }
         finally
         {

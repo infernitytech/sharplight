@@ -186,8 +186,8 @@ public class AnthropicApiTests
         await using var h = await ApiHost.Create();
         var req = new HttpRequestMessage(HttpMethod.Get, "/v1/models");
         req.Headers.Add("anthropic-version", "2023-06-01");
-        using var r = await h.Client.SendAsync(req);
-        var b = JsonDocument.Parse(await r.Content.ReadAsStringAsync()).RootElement;
+        using var r = await h.Client.SendAsync(req, TestContext.Current.CancellationToken);
+        var b = JsonDocument.Parse(await r.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).RootElement;
         Assert.Equal("model", b.GetProperty("data")[0].GetProperty("type").GetString());
         Assert.False(b.GetProperty("has_more").GetBoolean());
     }

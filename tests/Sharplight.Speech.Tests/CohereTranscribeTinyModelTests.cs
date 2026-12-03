@@ -29,7 +29,7 @@ public sealed class CohereTranscribeTinyModelTests
             Assert.Skip($"{path}, jfk.wav or the {device} device is missing.");
         }
 
-        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }] });
+        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }] }, TestContext.Current.CancellationToken);
         using var fixture = SpeechEnvironment.Fixture(Model + ".json");
         var expected = fixture.RootElement;
         var samples = WavFile.Read(SpeechEnvironment.Jfk).ConvertTo(16000, 1).Samples.ToArray();

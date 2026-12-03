@@ -29,7 +29,7 @@ public sealed class ConvConcatInputCodeTests
         };
         foreach (var target in new[] { ShaderTarget.SpirV, ShaderTarget.CudaSource })
         {
-            Assert.True(compiler.CompileLibrary("conv_cm.slang", "conv_cm", target, macros).Code.Length > 0, $"conv_cm {target}");
+            Assert.True(compiler.CompileLibrary("conv_cm.slang", "conv_cm", target, macros, null, TestContext.Current.CancellationToken).Code.Length > 0, $"conv_cm {target}");
         }
     }
 
@@ -52,7 +52,7 @@ public sealed class ConvConcatInputCodeTests
         };
         foreach (var target in new[] { ShaderTarget.SpirV, ShaderTarget.CudaSource })
         {
-            Assert.True(compiler.CompileLibrary("conv_cl.slang", "conv_cl_stage", target, macros).Code.Length > 0, $"conv_cl_stage {target}");
+            Assert.True(compiler.CompileLibrary("conv_cl.slang", "conv_cl_stage", target, macros, null, TestContext.Current.CancellationToken).Code.Length > 0, $"conv_cl_stage {target}");
         }
     }
 }

@@ -54,7 +54,7 @@ public sealed class Nvfp4Tests
         var compiler = new SlangCompiler();
         foreach (var target in new[] { ShaderTarget.SpirV, ShaderTarget.CudaSource, ShaderTarget.Metal })
         {
-            var kernel = compiler.CompileLibrary("nvfp4.slang", "main", target, new Dictionary<string, string> { ["SG"] = "32" });
+            var kernel = compiler.CompileLibrary("nvfp4.slang", "main", target, new Dictionary<string, string> { ["SG"] = "32" }, null, TestContext.Current.CancellationToken);
             Assert.NotEmpty(kernel.Code);
         }
     }

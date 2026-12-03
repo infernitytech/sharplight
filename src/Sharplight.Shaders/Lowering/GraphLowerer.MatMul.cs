@@ -701,24 +701,42 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// True when gemm_cm2's default K loop issues its prefetch unconditionally (<c>GEMM_FETCH_ALWAYS</c>, matmul.slang): on CUDA for
-    /// MXFP4 and Q4_K weights (no experts, no dual GEMM) without a K split or with K slices of at most
-    /// <see cref="FetchAlwaysMaxSliceSteps"/> steps of <paramref name="blockK"/> (benchmarks.md section 241). The conditional prefetch
-    /// shares its predicate with the staging, so ptxas puts the loads and the weight decode in one block before the MMAs, and every
-    /// warp waits there for its loads; unconditional loads are interleaved with the MMAs and the decode follows them. At 512 rows the
-    /// unsplit launches and slices of 16-40 steps gained on every shape measured (RTX PRO 4500: MXFP4 −0 to −8 %, Q4_K −0 to −13 %;
-    /// RTX PRO 6000: −1 to −18 %); slices of 56+ steps lost 2-9 % on both GPUs, and Q6_K lost up to 14 % unsplit with the same code
-    /// motion. On Vulkan the sign depends on format and shape without a rule (section 139.4), so SPIR-V keeps the conditional prefetch.
+    /// True when gemm_cm2's default K loop issues its prefetch unconditionally (<c>GEMM_FETCH_ALWAYS</c>, matmul.slang), outside the
+    /// expert-grouped and dual GEMMs (not measured): see <see cref="FetchAlwaysRule"/>. The conditional prefetch shares its predicate
+    /// with the staging, so ptxas puts the loads and the weight decode in one block before the MMAs, and every warp waits there for its
+    /// loads; unconditional loads are interleaved with the MMAs and the decode follows them (benchmarks.md section 241).
     /// </summary>
     private bool FetchAlways(Dictionary<string, string> m, int blockK, int kSplit)
-        => _opt.Target == ShaderTarget.Ptx && !m.ContainsKey("MOE") && !m.ContainsKey("DUAL")
-           && m.TryGetValue("WFMT", out var format) && FetchAlwaysFormats.Any(t => format == WeightFormat(t)!.Value.ToString(CultureInfo.InvariantCulture))
-           && (kSplit == 1 || long.Parse(m["K"], CultureInfo.InvariantCulture) / blockK / kSplit <= FetchAlwaysMaxSliceSteps);
+        => !m.ContainsKey("MOE") && !m.ContainsKey("DUAL") && m.TryGetValue("WFMT", out var wfmt)
+           && s_weightFormats.Where(f => f.Value.ToString(CultureInfo.InvariantCulture) == wfmt).Select(f => f.Key).FirstOrDefault() is { } format
+           && FetchAlwaysRule(_opt.Target, format, long.Parse(m["K"], CultureInfo.InvariantCulture) / blockK / kSplit, kSplit,
+               ada: _opt.Has(DeviceFeatures.NativeGemmInt8Preferred), nvidiaMatrices: _opt.Has(DeviceFeatures.MatrixMmaLayout));
 
-    /// <summary>Weight formats that take the unconditional prefetch on CUDA (<see cref="FetchAlways"/>).</summary>
-    private static readonly DataType[] FetchAlwaysFormats = [DataType.MXFP4, DataType.Q4_K];
+    /// <summary>
+    /// Where the unconditional prefetch measured faster at 512 rows (A/B of the same launches, benchmarks.md sections 241 and 347):
+    /// <list type="bullet">
+    /// <item>CUDA on Ada (<paramref name="ada"/>: <see cref="DeviceFeatures.NativeGemmInt8Preferred"/>, which only compute capability 8.9
+    /// sets): MXFP4 at every split (RTX 4090: −1 to −8 %, also slices of 56-136 steps −4 to −6 %), Q4_K only without a K split (−2 to
+    /// −7 %; every split launch lost, +2 to +20 %, slices of 16-40 steps too).</item>
+    /// <item>Other CUDA GPUs (measured: Blackwell sm_120): MXFP4 and Q4_K without a K split or with slices of at most
+    /// <see cref="FetchAlwaysMaxSliceSteps"/> steps (RTX PRO 4500 / 6000: −0 to −18 %; slices of 56+ steps lost 2-9 %).</item>
+    /// <item>Vulkan on NVIDIA (<paramref name="nvidiaMatrices"/>: <see cref="DeviceFeatures.MatrixMmaLayout"/>): f16 and bf16 weights
+    /// (RTX 4090: −4 to −22 % wherever the launch has a wave of tiles, small split-K launches level within the noise). Quantized
+    /// weights keep the conditional prefetch there: [5120 → 17408] lost 13-28 % for every format, launches of few tiles 4-17 %, Q8_0
+    /// everywhere, while other shapes gained up to 15 % (no rule of format, split and slice length fits).</item>
+    /// </list>
+    /// Q6_K keeps the conditional prefetch on CUDA (Blackwell up to +14 %; on Ada it does not reach gemm_cm2 by default).
+    /// </summary>
+    internal static bool FetchAlwaysRule(ShaderTarget target, DataType format, long sliceSteps, int kSplit, bool ada, bool nvidiaMatrices)
+        => target switch
+        {
+            ShaderTarget.Ptx when ada => format == DataType.MXFP4 || (format == DataType.Q4_K && kSplit == 1),
+            ShaderTarget.Ptx => (format == DataType.MXFP4 || format == DataType.Q4_K) && (kSplit == 1 || sliceSteps <= FetchAlwaysMaxSliceSteps),
+            ShaderTarget.SpirV when nvidiaMatrices => format == DataType.F16 || format == DataType.BF16,
+            _ => false,
+        };
 
-    /// <summary>Longest split-K slice (K steps) that takes the unconditional prefetch (<see cref="FetchAlways"/>).</summary>
+    /// <summary>Longest split-K slice (K steps) that takes the unconditional prefetch on CUDA outside Ada (<see cref="FetchAlwaysRule"/>).</summary>
     private const long FetchAlwaysMaxSliceSteps = 48;
 
     /// <summary>Smallest weight matrix (bytes) whose GEMM launches use the grouped tile order.</summary>

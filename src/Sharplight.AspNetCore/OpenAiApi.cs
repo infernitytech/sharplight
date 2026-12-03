@@ -31,15 +31,63 @@ internal static class OpenAiApi
         }
     }
 
-    internal static JsonNode ModelObject(ModelInfo m) => new JsonObject
+    /// <summary>
+    /// The OpenAI model object of <paramref name="m"/>; with <paramref name="host"/>, a loaded image generator also carries its defaults and
+    /// capabilities (<c>sharplight.image_generation</c>, <see cref="ImageApi.Describe"/>). <paramref name="decisions"/> marks a decision model as
+    /// llama.cpp does (<c>architecture.output_modalities</c> <c>["decisions"]</c>: serve it with <c>/v1/systemone</c>, <see cref="DecisionApi"/>).
+    /// </summary>
+    internal static JsonNode ModelObject(ModelInfo m, ModelHost? host = null, bool decisions = false)
     {
-        ["id"] = m.Name, ["object"] = "model", ["created"] = Created, ["owned_by"] = "sharplight",
         // Extension: loaded or not, and what kind (models are loaded on first use).
-        ["sharplight"] = new JsonObject { ["kind"] = HostedModelKindNames.Of(m.Kind), ["state"] = m.State.ToString().ToLowerInvariant(), ["resident_bytes"] = m.ResidentBytes },
-    };
+        var extension = new JsonObject { ["kind"] = HostedModelKindNames.Of(m.Kind), ["state"] = m.State.ToString().ToLowerInvariant(), ["resident_bytes"] = m.ResidentBytes };
+        if (ImageApi.DescribeHosted(host, m.Name) is { } image)
+        {
+            extension["image_generation"] = image;
+        }
+
+        var o = new JsonObject { ["id"] = m.Name, ["object"] = "model", ["created"] = Created, ["owned_by"] = "sharplight" };
+        if (decisions)
+        {
+            o["architecture"] = new JsonObject { ["input_modalities"] = new JsonArray("text"), ["output_modalities"] = new JsonArray("decisions") };
+        }
+
+        o["sharplight"] = extension;
+        return o;
+    }
 
     internal static JsonNode ModelList(SharplightServerContext ctx, HttpContext http)
-        => new JsonObject { ["object"] = "list", ["data"] = new JsonArray(ctx.ListModels(http).Select(m => ModelObject(m)).ToArray()) };
+    {
+        var decisions = DecisionModels(ctx, http);
+        return new JsonObject { ["object"] = "list", ["data"] = new JsonArray([.. ctx.ListModels(http).Select(m => ModelObject(m, ctx.Host, decisions.Contains(m.Name)))]) };
+    }
+
+    /// <summary>
+    /// Names of the host's decision models (task kind <c>span-scoring</c> in the hosting settings, or loaded with an <see cref="Scoring.ISpanScorer"/>),
+    /// under the names the request uses (its aliases, <see cref="SharplightRequestContext.Models"/>, when it has them).
+    /// </summary>
+    internal static HashSet<string> DecisionModels(SharplightServerContext ctx, HttpContext http)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        if (http.RequestServices.GetService<Hosting.IModelHostManager>() is { } manager)
+        {
+            names.UnionWith(manager.GetStatus().Models.Where(m => m.Task == Models.ModelKinds.SpanScoring).Select(m => m.Name));
+        }
+
+        foreach (var (name, instance) in ctx.Host.LoadedInstances())
+        {
+            if (instance is Hosting.Loaders.ITaskClientModel task && task.FindClient<Scoring.ISpanScorer>() is not null)
+            {
+                names.Add(name);
+            }
+        }
+
+        if (SharplightServerContext.Aliases(http, out _) is { } aliases)
+        {
+            return [.. aliases.Where(alias => names.Contains(alias.Value)).Select(alias => alias.Key)];
+        }
+
+        return names;
+    }
 
     // ---- request parsing --------------------------------------------------------------------------------------------
 
@@ -148,6 +196,46 @@ internal static class OpenAiApi
         return new ImageData(null, null, url);
     }
 
+    /// <summary>
+    /// A <c>video_url</c> part as vLLM takes it (<c>{"url": "data:video/mp4;base64,..."}</c> or the URL as a string): the file inline as a base64
+    /// data URL; remote URLs are not fetched.
+    /// </summary>
+    internal static VideoData ParseVideoUrl(JsonElement? part, int message)
+    {
+        string? url = part is { ValueKind: JsonValueKind.String } s ? s.GetString() : part?.Str("url");
+        if (url is not { Length: > 0 })
+        {
+            throw ApiException.BadRequest("video_url.url is required.", $"messages[{message}].content");
+        }
+
+        int comma = url.IndexOf(',');
+        if (!url.StartsWith("data:", StringComparison.OrdinalIgnoreCase) || comma < 0)
+        {
+            throw ApiException.BadRequest("video_url.url must be a base64 data URL (data:video/mp4;base64,...); video URLs are not fetched.",
+                $"messages[{message}].content");
+        }
+
+        string type = url[5..comma].Split(';')[0];
+        return new VideoData(Base64Payload.Decode(url[(comma + 1)..]), type.Length > 0 ? type : null);
+    }
+
+    /// <summary>
+    /// Qwen's <c>use_audio_in_video</c> (top level, or in vLLM's <c>mm_processor_kwargs</c>): false keeps the audio tracks of the request's videos
+    /// out of the prompt (<see cref="VideoData.UseAudio"/>); absent or true lets models that take audio in video hear them.
+    /// </summary>
+    internal static List<ChatTurn> ApplyAudioInVideo(JsonElement b, List<ChatTurn> messages)
+    {
+        bool? use = b.Bool("use_audio_in_video") ?? b.Obj("mm_processor_kwargs")?.Bool("use_audio_in_video");
+        if (use != false)
+        {
+            return messages;
+        }
+
+        return [.. messages.Select(m => m.Parts is { } parts && parts.Any(p => p.Video is not null)
+            ? m with { Parts = [.. parts.Select(p => p.Video is { } v ? p with { Video = v with { UseAudio = false } } : p)] }
+            : m)];
+    }
+
     /// <summary>An OpenAI <c>input_audio</c> part: <c>{"data": base64, "format": "wav" | "mp3" | ...}</c>.</summary>
     internal static AudioData ParseInputAudio(JsonElement? part, int message)
     {
@@ -197,6 +285,9 @@ internal static class OpenAiApi
                             break;
                         case "input_audio":
                             parts.Add(ChatPart.FromAudio(ParseInputAudio(p.Get("input_audio"), i)));
+                            break;
+                        case "video_url":
+                            parts.Add(ChatPart.FromVideo(ParseVideoUrl(p.Get("video_url"), i)));
                             break;
                         case var t:
                             throw ApiException.BadRequest($"Unsupported content part type '{t}'.", $"messages[{i}].content");
@@ -330,7 +421,7 @@ internal static class OpenAiApi
         int top = b.Int("top_logprobs") ?? 0;
         return new ChatRequest
         {
-            Messages = SharplightServerContext.WithSystemPrompt(http, msgs), Tools = tools, ToolChoice = toolChoice,
+            Messages = SharplightServerContext.WithSystemPrompt(http, ApplyAudioInVideo(b, msgs)), Tools = tools, ToolChoice = toolChoice,
             Sampling = ParseSampling(b, ctx.DefaultSampling(http)),
             MaxTokens = SharplightServerContext.MaxTokens(http, b.Int("max_completion_tokens") ?? b.Int("max_tokens"), 0),
             StopAtEog = !(b.Bool("ignore_eos") ?? false), SkipSpecialTokens = b.Bool("skip_special_tokens") ?? true, MinTokens = ParseMinTokens(b),
@@ -400,9 +491,15 @@ internal static class OpenAiApi
         bool stream = b.Bool("stream") ?? false;
         bool includeUsage = b.Obj("stream_options")?.Bool("include_usage") ?? false;
         var audio = ChatAudioOutput.Parse(b, stream, req.N);
+        if (audio is not null)
+        {
+            ChatAudioOutput.CheckAllowed(http);
+        }
+
         using var lease = await ctx.AcquireAsync(http, b.Str("model"));   // held until the response is complete
-        using var speaker = audio is null ? null : await ChatAudioOutput.AcquireAsync(http, ctx, audio);
-        var run = SharplightServerContext.ChatOf(lease).Submit(req, http.RequestAborted);
+        var chat = SharplightServerContext.ChatOf(lease);
+        using var speaker = audio is null ? null : await ChatAudioOutput.AcquireAsync(http, ctx, audio, chat);
+        var run = chat.Submit(ChatAudioOutput.Attach(req, speaker), http.RequestAborted);
         string id = "chatcmpl-" + Guid.NewGuid().ToString("N")[..24];
         long created = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 

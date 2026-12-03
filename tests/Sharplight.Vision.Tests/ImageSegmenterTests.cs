@@ -36,7 +36,7 @@ public class ImageSegmenterTests
 
         foreach (var (backend, slot) in backends)
         {
-            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(name), Devices = [slot] });
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(name), Devices = [slot] }, TestContext.Current.CancellationToken);
             Assert.Equal("image-segmentation", model.Description.Kind);
             using var segmenter = new TaskClientProvider([.. Env.TaskFactories()]).Create<IPromptableSegmenter>(model);
             var encoded = await segmenter.EncodeImageAsync(image, TestContext.Current.CancellationToken);
@@ -72,7 +72,7 @@ public class ImageSegmenterTests
         }
 
         var image = PngCodec.Read(Path.Combine(Model(Name), "sharplight-sample.png"));
-        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(Name), Devices = [Env.Cpu()] });
+        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(Name), Devices = [Env.Cpu()] }, TestContext.Current.CancellationToken);
         using var segmenter = new TaskClientProvider([.. Env.TaskFactories()]).Create<IPromptableSegmenter>(model);
         var result = await segmenter.SegmentAsync(image, SegmentationPrompt.FromPoint(450, 200), null, TestContext.Current.CancellationToken);
         Assert.Equal(3, result.Masks.Count);

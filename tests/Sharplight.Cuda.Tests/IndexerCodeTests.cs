@@ -29,7 +29,7 @@ public sealed class IndexerCodeTests
 
         foreach (string entry in new[] { "index_scores", "index_select" })
         {
-            Assert.NotEmpty(compiler.CompileLibrary("indexer.slang", entry, ShaderTarget.Ptx, macros).Code);
+            Assert.NotEmpty(compiler.CompileLibrary("indexer.slang", entry, ShaderTarget.Ptx, macros, null, TestContext.Current.CancellationToken).Code);
         }
     }
 }

@@ -126,7 +126,7 @@ public sealed class DiscoverFiltersTests
         var checkpoint = Model("a/checkpoint", parameters: 8_000_000_000, formats: [ModelFormat.Safetensors], variants: []);
         Assert.False(DiscoverFilter.Matches(checkpoint, none with { FitsThisMachine = true }, 12 * gib));
         Assert.True(DiscoverFilter.Matches(checkpoint with { QuantizationMethod = "fp8" }, none with { FitsThisMachine = true }, 12 * gib));
-        Assert.Equal(DiscoverFilter.Capacity(24 * gib, 64 * gib), 64 * gib);
+        Assert.Equal(64 * gib, DiscoverFilter.Capacity(24 * gib, 64 * gib));
     }
 
     [Fact]

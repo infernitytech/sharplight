@@ -9,7 +9,5 @@
     <InternalsVisibleTo Include="Sharplight.Families.Tests" />
     <!-- The host's Mach memory statistics for MetalProvider.QueryMemory: shared source, no reference to Sharplight.Cpu. -->
     <Compile Include="../Sharplight.Cpu/MacMemory.cs" Link="Interop/MacMemory.cs" />
-    <!-- The file-read prefault pieces shared with Core's MappedWeightWarmup (#937): Core's internals are not visible here. -->
-    <Compile Include="../Sharplight.Core/Runtime/MappedFileReads.cs" Link="Interop/MappedFileReads.cs" />
   </ItemGroup>
 </Project>

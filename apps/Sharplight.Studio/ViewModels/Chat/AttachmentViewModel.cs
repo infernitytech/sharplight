@@ -23,6 +23,9 @@ internal sealed class AttachmentViewModel
     /// <summary>True for recordings (sent to the model's chat audio tower).</summary>
     public bool IsAudio => Record.Kind == AttachmentKind.Audio;
 
+    /// <summary>True for videos (sampled into frames for the model's vision tower).</summary>
+    public bool IsVideo => Record.Kind == AttachmentKind.Video;
+
     /// <summary>True for documents.</summary>
     public bool IsDocument => Record.Kind == AttachmentKind.Document;
 
@@ -38,6 +41,11 @@ internal sealed class AttachmentViewModel
         get
         {
             if (IsImage)
+            {
+                return ByteFormat.Format(Record.Data?.LongLength ?? 0);
+            }
+
+            if (IsVideo)
             {
                 return ByteFormat.Format(Record.Data?.LongLength ?? 0);
             }

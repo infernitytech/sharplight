@@ -108,7 +108,7 @@ public class VggtTests
         string[] cases = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_VGGT_CASES")?.Split(',') ?? ["kitchen2", "kitchen4", "fern3"];
         foreach (var (backend, slot) in Backends())
         {
-            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = ModelDir, Devices = [slot] });
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = ModelDir, Devices = [slot] }, TestContext.Current.CancellationToken);
             Assert.Equal("3d-generation", model.Description.Kind);
             using var generator = new TaskClientProvider([.. Env.TaskFactories()]).Create<ISceneReconstructor>(model);
             Assert.True(generator.Capabilities.MaxImages > 4);
@@ -117,13 +117,13 @@ public class VggtTests
             foreach (string name in cases)
             {
                 var c = Load(name);
-                Check(backend, c, client.Reconstruct(c.Views, c.Width, c.Height, ReconstructionPointSource.DepthAndCameras, 50f));
+                Check(backend, c, client.Reconstruct(c.Views, c.Width, c.Height, ReconstructionPointSource.DepthAndCameras, 50f, cancellationToken: TestContext.Current.CancellationToken));
             }
 
             // The last case again, compiled: the time of one reconstruction.
             var last = Load(cases[^1]);
             var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-            client.Reconstruct(last.Views, last.Width, last.Height, ReconstructionPointSource.DepthAndCameras, 50f);
+            client.Reconstruct(last.Views, last.Width, last.Height, ReconstructionPointSource.DepthAndCameras, 50f, TestContext.Current.CancellationToken);
             TestContext.Current.SendDiagnosticMessage($"VGGT {backend} {last.Name}: {stopwatch.ElapsedMilliseconds} ms per reconstruction (compiled)");
         }
     }
@@ -183,14 +183,14 @@ public class VggtTests
         try
         {
             string package = Path.Combine(dir, "vggt.slm");
-            TestHost.Packages.Convert(ModelDir, package);
+            TestHost.Packages.Convert(ModelDir, package, cancellationToken: TestContext.Current.CancellationToken);
             var slot = Env.Vulkan() ?? Env.Cpu();
-            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = package, Devices = [slot] });
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = package, Devices = [slot] }, TestContext.Current.CancellationToken);
             Assert.Equal("3d-generation", model.Description.Kind);
             using var generator = new TaskClientProvider([.. Env.TaskFactories()]).Create<IMeshGenerator>(model);
             var reconstructor = Assert.IsAssignableFrom<ISceneReconstructor>(generator);
             var client = Assert.IsType<MultiViewReconstructionClient>(generator);
-            Check("package", c, client.Reconstruct(c.Views, c.Width, c.Height, ReconstructionPointSource.DepthAndCameras, 50f));
+            Check("package", c, client.Reconstruct(c.Views, c.Width, c.Height, ReconstructionPointSource.DepthAndCameras, 50f, cancellationToken: TestContext.Current.CancellationToken));
 
             // From the PNGs through the public API: the same views, the point map branch, every pixel kept.
             var photos = c.Info.GetProperty("images").EnumerateArray().Select(f => PngCodec.Read(Path.Combine(ReferenceDir, "images", f.GetString()!))).ToArray();
@@ -236,7 +236,7 @@ public class VggtTests
         bool first = true;
         foreach (var (backend, slot) in Backends())
         {
-            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = ModelDir, Devices = [slot] });
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = ModelDir, Devices = [slot] }, TestContext.Current.CancellationToken);
             using var generator = new TaskClientProvider([.. Env.TaskFactories()]).Create<ISceneReconstructor>(model);
             Assert.Equal(VggtTrackQueries, generator.Capabilities.MaxTrackQueries);
             var client = Assert.IsType<MultiViewReconstructionClient>(generator);

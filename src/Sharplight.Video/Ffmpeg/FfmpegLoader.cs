@@ -18,6 +18,7 @@ internal static class FfmpegLoader
     private static readonly Lazy<LoadResult> s_result = new(Load, LazyThreadSafetyMode.ExecutionAndPublication);
     private static readonly Lock s_lock = new();
     private static string? s_configured;
+    private static Dictionary<string, nint>? s_handles;
 
     /// <summary>
     /// Sets the directory of <see cref="SharplightVideoOptions.FfmpegDirectory"/>. Null leaves the configuration as it is. Before FFmpeg is
@@ -99,6 +100,30 @@ internal static class FfmpegLoader
         return [.. directories.Distinct(StringComparer.Ordinal)];
     }
 
+    /// <summary>
+    /// The address of an export of a loaded library, for calls that must bypass FFmpeg.AutoGen's delegate marshalling (see
+    /// <see cref="FfmpegPlanes.Scale"/>).
+    /// </summary>
+    /// <param name="library">The FFmpeg library name (<c>swscale</c>).</param>
+    /// <param name="function">The exported function.</param>
+    /// <returns>The function's address.</returns>
+    /// <exception cref="InvalidOperationException">FFmpeg is not loaded.</exception>
+    /// <exception cref="EntryPointNotFoundException">The library does not export <paramref name="function"/>.</exception>
+    public static nint Export(string library, string function)
+    {
+        if (Result.Error is not null || s_handles is null)
+        {
+            throw new InvalidOperationException(Result.Error ?? "FFmpeg is not loaded.");
+        }
+
+        if (!NativeLibrary.TryGetExport(s_handles[library], function, out nint address))
+        {
+            throw new EntryPointNotFoundException($"'{function}' is not exported by the bundled {library} library.");
+        }
+
+        return address;
+    }
+
     private static LoadResult Load()
     {
         string? directory = SearchDirectories().FirstOrDefault(d => File.Exists(Path.Combine(d, FileName("avutil"))));
@@ -119,6 +144,7 @@ internal static class FfmpegLoader
             handles[library] = handle;
         }
 
+        s_handles = handles;
         DynamicallyLoadedBindings.FunctionResolver = new FfmpegFunctionResolver(handles);
         DynamicallyLoadedBindings.Initialize();
         string? mismatch = CheckVersions();

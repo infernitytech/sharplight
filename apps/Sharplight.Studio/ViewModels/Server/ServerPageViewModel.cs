@@ -124,6 +124,7 @@ internal sealed partial class ServerPageViewModel : PageViewModel
             if (OpenAi)
             {
                 list.Add(new("POST", "/v1/chat/completions", "OpenAI chat (streaming, tools, JSON schema)", ModelsAt("/v1/chat/completions")));
+                list.Add(new("POST", "/v1/responses", "OpenAI Responses API (streaming, tools, reasoning)", ModelsAt("/v1/responses")));
                 list.Add(new("POST", "/v1/completions", "OpenAI text completion", ModelsAt("/v1/completions")));
             }
 

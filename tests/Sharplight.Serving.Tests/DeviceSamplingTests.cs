@@ -23,7 +23,7 @@ public class DeviceSamplingTests
         var d = new FakeDeviceSamplingDecoder(new FakeBatchDecoder(2));
         d.Inner.Script("hello");
         using var e = new InferenceEngine(d, new FakeTokenizer());
-        var r = await e.Submit(Req("hi", SamplingOptions.Greedy)).CompleteAsync();
+        var r = await e.Submit(Req("hi", SamplingOptions.Greedy), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal("hello", r.Text);
         Assert.Equal(6, d.SampledRows.Count);   // five letters and the end-of-generation token
         Assert.All(d.SampledRows, s => Assert.True(s.Row.IsGreedy));
@@ -36,7 +36,7 @@ public class DeviceSamplingTests
         d.Inner.Script("abcd");
         using var e = new InferenceEngine(d, new FakeTokenizer());
         var sampling = new SamplingOptions { Temperature = 0.7f, TopK = 40, TopP = 0.9f, MinP = 0.05f, Seed = 5 };
-        var r = await e.Submit(Req("x", sampling)).CompleteAsync();
+        var r = await e.Submit(Req("x", sampling), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal("abcd", r.Text);
         Assert.Equal([0u, 1u, 2u, 3u, 4u], d.SampledRows.Select(s => s.Row.Counter));
         Assert.All(d.SampledRows, s => Assert.Equal(new SamplingRow
@@ -51,9 +51,9 @@ public class DeviceSamplingTests
         var d = new FakeDeviceSamplingDecoder(new FakeBatchDecoder(2));
         d.Inner.Script("abc");
         using var e = new InferenceEngine(d, new FakeTokenizer());
-        var penalized = e.Submit(Req("x", SamplingOptions.Greedy with { RepetitionPenalty = 1.2f }));
-        var biased = e.Submit(Req("y", SamplingOptions.Greedy with { LogitBias = new Dictionary<int, float> { [7] = 1f } }));
-        var results = await Task.WhenAll(penalized.CompleteAsync(), biased.CompleteAsync());
+        var penalized = e.Submit(Req("x", SamplingOptions.Greedy with { RepetitionPenalty = 1.2f }), TestContext.Current.CancellationToken);
+        var biased = e.Submit(Req("y", SamplingOptions.Greedy with { LogitBias = new Dictionary<int, float> { [7] = 1f } }), TestContext.Current.CancellationToken);
+        var results = await Task.WhenAll(penalized.CompleteAsync(cancellationToken: TestContext.Current.CancellationToken), biased.CompleteAsync(cancellationToken: TestContext.Current.CancellationToken));
         Assert.All(results, r => Assert.Equal("abc", r.Text));
         Assert.Empty(d.SampledRows);
     }
@@ -64,14 +64,14 @@ public class DeviceSamplingTests
         var d = new FakeDeviceSamplingDecoder(new FakeBatchDecoder(1));
         d.Inner.Script("ab");
         using var e = new InferenceEngine(d, new FakeTokenizer());
-        var device = await e.Submit(Req("x", SamplingOptions.Greedy, logprobs: true)).CompleteAsync();
+        var device = await e.Submit(Req("x", SamplingOptions.Greedy, logprobs: true), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(3, d.SampledRows.Count);
         Assert.All(d.SampledRows, s => Assert.True(s.Row.WantLogprob));
         Assert.Equal([-0.5f, -0.5f], device.Logprobs.Select(l => l.Logprob));
         Assert.All(device.Logprobs, l => Assert.Empty(l.TopAlternatives));
 
         d.SampledRows.Clear();
-        var cpu = await e.Submit(Req("x", SamplingOptions.Greedy, logprobs: true, topLogprobs: 2)).CompleteAsync();
+        var cpu = await e.Submit(Req("x", SamplingOptions.Greedy, logprobs: true, topLogprobs: 2), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Empty(d.SampledRows);
         Assert.All(cpu.Logprobs, l => Assert.Equal(2, l.TopAlternatives.Count));
     }
@@ -82,7 +82,7 @@ public class DeviceSamplingTests
         var d = new FakeDeviceSamplingDecoder(new FakeBatchDecoder(1));
         d.Inner.Script("ab");
         using var e = new InferenceEngine(d, new FakeTokenizer());
-        var r = await e.Submit(Req("x", SamplingOptions.Greedy) with { MinTokens = 4 }).CompleteAsync(TestContext.Current.CancellationToken);
+        var r = await e.Submit(Req("x", SamplingOptions.Greedy) with { MinTokens = 4 }, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(4, r.Usage.CompletionTokens);
         Assert.StartsWith("ab", r.Text);
         // The first four tokens need the end-of-generation mask (CPU); only the fifth, which ends the request, is chosen on the device.
@@ -97,7 +97,7 @@ public class DeviceSamplingTests
         d.Inner.Script(Reply);
         using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { Speculator = new NgramSpeculator(maxDraftTokens: 4, minNgram: 2) });
         Assert.True(e.Speculates);
-        var r = await e.Submit(Req("abcd", SamplingOptions.Greedy)).CompleteAsync(TestContext.Current.CancellationToken);
+        var r = await e.Submit(Req("abcd", SamplingOptions.Greedy), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(Reply, r.Text);
         Assert.Contains(d.Inner.LogitsRowsPerStep, rows => rows.Any(n => n > 1));
         Assert.True(e.GetMetrics().AcceptedDraftTokens > 10);

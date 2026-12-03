@@ -5,18 +5,29 @@ name: Android
 #   build (linux-bionic-arm64,       NativeAOT publish of src/Sharplight.Native with the runner's Android NDK (fails on IL2xxx / IL3xxx), the
 #          linux-bionic-x64)         release package (packaging/c-api/package.sh: the library alone, Android system libraries only, SONAME),
 #                                    tools/c-api-check/smoke.c built with the NDK's clang, and tools/android-check (NativeAOT, same RID)
+#   slang                            Slang built for Android (#849, #1114: tools/android-check/build-slang.sh with NDK r28, cached by Slang
+#                                    version + NDK revision + script; uncached 30-60 min on 4 cores), slang-smoke for both ABIs, and the opt-in
+#                                    release archives sharplight-c-<version>-linux-bionic-<arch>-slang.tar.gz (packaging/c-api/
+#                                    package-slang-android.sh) as artifact c-api-linux-bionic-slang: c-api.yml publishes them and packs the
+#                                    NuGet package Sharplight.Native.KernelCompiler.Android from them
 #   container (arm64 on              Android's user space (termux/termux-docker: bionic's linker, libc, ...) on the runner's own kernel and
 #              ubuntu-24.04-arm,     CPU, through tools/android-check/bionic-run.sh: the C smoke test (tools/c-api-check/run.sh: prepare, load,
 #              x64 on ubuntu-24.04)  chat with a JSON schema, stream, cancel, unload SmolLM2-135M-Instruct Q8_0 on the CPU) and the CPU check
 #                                    (greedy SmolLM2 ids, mnist-12 and squeezenet1.1-7), compared with the same check on the desktop runtime
 #                                    of the same runner (tools/android-check/compare.py). The arm64 job runs the sdot (neondot) kernels.
-#   sample                           the .NET for Android sample app (samples/android, #709): a universal APK (android-arm64 + android-x64)
+#                                    Then the Android Slang against the desktop's (tools/android-check/slang-compare.sh): the same SPIR-V
+#                                    bytes for a sample of the kernels AndroidProfileTests dumps (SHARPLIGHT_DUMP_KERNELS)
+#   sample                           the .NET for Android sample app (samples/android, #709): a universal APK (android-arm64 + android-x64);
+#                                    and its Vulkan variant (#1114: Sharplight.Vulkan + Sharplight.Native.KernelCompiler.Android packed from
+#                                    the slang job's archives): only the bionic libslang-compiler.so in the APK, none of SlangShaderSharp's
 #   emulator (x86_64, API 35)        the same on a real Android system (KVM): kernel, sysfs view and SELinux policy of an app-less shell user;
 #                                    the arm64 build is tried through the image's ARM translation, as information only; then the sample
-#                                    app's self-test (tools/android-check/sample-app.sh: mnist-12 on a drawn 7, SmolLM2 chat, tok/s)
+#                                    app's self-test (tools/android-check/sample-app.sh: mnist-12 on a drawn 7, SmolLM2 chat, tok/s), with the
+#                                    Vulkan variant when there is one: its libslang-compiler.so must load (x86_64 bionic Slang)
 #
-# c-api.yml calls this workflow (workflow_call, packages-only: true: build and container only) so that the Android packages that passed
-# the container checks become its c-api-<rid> artifacts, which the release assets and the Sharplight.Native NuGet package take (#799).
+# c-api.yml calls this workflow (workflow_call, packages-only: true: build, slang and container only) so that the Android packages that
+# passed the container checks become its c-api-<rid> artifacts, which the release assets and the Sharplight.Native NuGet package take (#799),
+# and the opt-in Slang archives its c-api-linux-bionic-slang artifact (#1114).
 #
 # arm64 system images need an arm64 host with KVM, which GitHub's arm64 runners do not offer, hence the container on the arm64 runner.
 # Steps report as `aot-step <rid> <step>` and the comparisons as `android-check <name>` annotations, readable without a token:
@@ -32,6 +43,7 @@ on:
       - 'tools/android-check/**'
       - 'tools/aot-check/**'
       - 'tools/c-api-check/**'
+      - 'Directory.Packages.props' # the Slang version (slang job)
       - '.github/workflows/android.yml'
   pull_request:
     paths:
@@ -41,6 +53,7 @@ on:
       - 'tools/android-check/**'
       - 'tools/aot-check/**'
       - 'tools/c-api-check/**'
+      - 'Directory.Packages.props' # the Slang version (slang job)
       - '.github/workflows/android.yml'
   schedule:
     - cron: '17 4 * * 1'
@@ -142,9 +155,92 @@ jobs:
           path: ${{ runner.temp }}/dist/sharplight-c-*.tar.gz
           if-no-files-found: error
 
+  # Slang built for Android (#849, #1114, docs/android.md "Slang built for Android"): the SlangShaderSharp version's tag with NDK r28 (the
+  # runner's r28 when the image has one, else build-slang.sh downloads r28c, the version it was checked with), API 28. Cached by Slang
+  # version, NDK revision and script: uncached it takes 30-60 min on a 4-core runner (the host generators, then each ABI). The build (both
+  # ABIs, Slang's headers, slang-smoke) goes to the container job's comparison; the release archives (opt-in, not part of the default
+  # Android packages) to c-api.yml.
+  slang:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Nerdbank.GitVersioning needs the history (the archives' version)
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Version
+        uses: dotnet/nbgv@v0.4
+        with:
+          setAllVars: true
+
+      - name: Slang version and NDK
+        id: slang
+        run: |
+          version=$(sed -n 's/.*Include="SlangShaderSharp" Version="\([0-9]*\.[0-9]*\)\.0".*/\1/p' Directory.Packages.props)
+          [[ -n "$version" ]] || { echo "::error title=aot-step slang version::no SlangShaderSharp version in Directory.Packages.props"; exit 1; }
+          ndk=$(ls -d "${ANDROID_HOME:-/nonexistent}"/ndk/28.* 2>/dev/null | sort -V | tail -1 || true)
+          if [[ -n "$ndk" ]]; then revision=$(sed -n 's/^Pkg.Revision *= *//p' "$ndk/source.properties"); else revision=r28c; fi
+          # The NDK whose clang builds slang-smoke and whose llvm-readelf checks the archives (any recent one does).
+          latest="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_ROOT:-}}"
+          echo "Slang $version, NDK ${ndk:-r28c (download)} ($revision); tools from $latest"
+          { echo "version=$version"; echo "ndk=$ndk"; echo "revision=$revision"; echo "tools=$latest/toolchains/llvm/prebuilt/linux-x86_64/bin"; } >> "$GITHUB_OUTPUT"
+
+      - name: Cache the build
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/slang
+          key: android-slang-${{ steps.slang.outputs.version }}-ndk${{ steps.slang.outputs.revision }}-${{ hashFiles('tools/android-check/build-slang.sh') }}
+
+      - name: Build Slang for Android
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          ANDROID_NDK_HOME: ${{ steps.slang.outputs.ndk }}
+        run: |
+          command -v ninja > /dev/null || sudo apt-get install -y -q ninja-build > /dev/null
+          [[ -n "$ANDROID_NDK_HOME" ]] || unset ANDROID_NDK_HOME
+          tools/aot-check/ci-step.sh "slang build" tools/android-check/build-slang.sh "$RUNNER_TEMP/slang-work" "$RUNNER_TEMP/slang"
+          # The split debug information stays out of the cache and the artifacts (~1 GB).
+          rm -rf "$RUNNER_TEMP"/slang/*/symbols
+
+      # tools/android-check/slang-smoke.cpp for each ABI (the container job runs it in Android's user space), at the library's API level.
+      - name: slang-smoke for Android
+        env:
+          TOOLS: ${{ steps.slang.outputs.tools }}
+        run: |
+          for target in aarch64:linux-bionic-arm64 x86_64:linux-bionic-x64; do
+            tools/aot-check/ci-step.sh "slang smoke ${target#*:}" "$TOOLS/clang++" --target="${target%%:*}-linux-android28" -std=c++17 -O2 \
+              -static-libstdc++ -I"$RUNNER_TEMP/slang/include" tools/android-check/slang-smoke.cpp -ldl -o "$RUNNER_TEMP/slang/${target#*:}/slang-smoke"
+          done
+          cat "$RUNNER_TEMP/slang/BUILD-INFO.txt"
+          echo "::notice title=android-check slang::$(head -2 "$RUNNER_TEMP/slang/BUILD-INFO.txt" | tr '\n' ' ')(cache hit: ${{ steps.cache.outputs.cache-hit == 'true' }}) $(cd "$RUNNER_TEMP/slang" && du -h */libslang-compiler.so | tr '\t\n' '  ')"
+
+      - name: Package (opt-in release archives)
+        env:
+          READELF: ${{ steps.slang.outputs.tools }}/llvm-readelf
+        run: tools/aot-check/ci-step.sh "slang package" packaging/c-api/package-slang-android.sh "$RUNNER_TEMP/slang" "$NBGV_NuGetPackageVersion" "$RUNNER_TEMP/slang-dist"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: slang-android
+          path: ${{ runner.temp }}/slang
+          if-no-files-found: error
+
+      # Named c-api-*: c-api.yml's nuget / publish / nightly jobs take every c-api-* artifact (pack-nuget.sh packs
+      # Sharplight.Native.KernelCompiler.Android from these archives, the publish job attaches them to the release).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: c-api-linux-bionic-slang
+          path: ${{ runner.temp }}/slang-dist/sharplight-c-*-slang.tar.gz
+          if-no-files-found: error
+
   container:
     name: container (${{ matrix.rid }})
-    needs: build
+    needs: [build, slang]
     if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
@@ -153,7 +249,7 @@ jobs:
           - { rid: linux-bionic-arm64, os: ubuntu-24.04-arm }
           - { rid: linux-bionic-x64, os: ubuntu-24.04 }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 90
     env:
       RID: ${{ matrix.rid }}
     steps:
@@ -212,6 +308,35 @@ jobs:
             dotnet run --project tools/android-check/Sharplight.AndroidCheck -c Release -- "$RUNNER_TEMP/out/desktop.json" "${models[@]}"
           python3 -I tools/android-check/compare.py "$RUNNER_TEMP/out/android.json" "$RUNNER_TEMP/out/desktop.json" "$RID container"
 
+      # The Android Slang against the desktop's (#849, #1114): the kernels of AndroidProfileTests' decoder layer and vision graph for every
+      # vulkan:android-* class (compile-only profile devices, no GPU), dumped by the desktop run; a sample of them compiled by
+      # tools/android-check/slang-smoke.cpp with SlangShaderSharp's library on the runner and with the Android build in Android's user space
+      # (bionic-run.sh, one container per kernel) must give the same SPIR-V bytes.
+      - uses: actions/download-artifact@v4
+        if: ${{ !cancelled() && needs.slang.result == 'success' }}
+        with:
+          name: slang-android
+          path: ${{ runner.temp }}/slang
+
+      - name: Slang for Android against the desktop's (SPIR-V)
+        if: ${{ !cancelled() && needs.slang.result == 'success' }}
+        timeout-minutes: 45
+        run: |
+          tools/aot-check/ci-step.sh "$RID slang dump" bash -c 'dotnet build tests/Sharplight.Vulkan.Tests -c Release -v q -nologo \
+            && SHARPLIGHT_DUMP_KERNELS="$RUNNER_TEMP/kernels" dotnet run --project tests/Sharplight.Vulkan.Tests -c Release --no-build -- \
+              -method "Sharplight.Vulkan.Tests.AndroidProfileTests.KernelsLowerWithinTheClassLimits"'
+          case "$(uname -m)" in aarch64) desktop=linux-arm64 ;; *) desktop=linux-x64 ;; esac
+          version=$(sed -n 's/.*Include="SlangShaderSharp" Version="\([^"]*\)".*/\1/p' Directory.Packages.props)
+          host_lib="${NUGET_PACKAGES:-$HOME/.nuget/packages}/slangshadersharp/$version/runtimes/$desktop/native/libslang-compiler.so"
+          [[ -f "$host_lib" ]] || { echo "::error title=android-check slang::no $host_lib (SlangShaderSharp $version, restored by the test build)"; exit 1; }
+          g++ -std=c++17 -O2 -I"$RUNNER_TEMP/slang/include" tools/android-check/slang-smoke.cpp -ldl -o "$RUNNER_TEMP/slang-smoke-host"
+          chmod +x "$RUNNER_TEMP/slang/$RID/slang-smoke"
+          export SLANG_COMPARE_SAMPLE=120
+          tools/aot-check/ci-step.sh "$RID slang compare" bash -c 'set -o pipefail; tools/android-check/slang-compare.sh "$RUNNER_TEMP/kernels" \
+            "$RUNNER_TEMP/slang-smoke-host" "$0" "$RUNNER_TEMP/slang/$RID/slang-smoke" "$RUNNER_TEMP/slang/$RID/libslang-compiler.so" \
+            tools/android-check/bionic-run.sh 2>&1 | tee "$RUNNER_TEMP/out/slang-compare.txt"' "$host_lib"
+          echo "::notice title=android-check slang $RID::$(tail -1 "$RUNNER_TEMP/out/slang-compare.txt")"
+
   sample:
     name: sample app (APK)
     if: ${{ !inputs.packages-only }}
@@ -252,9 +377,63 @@ jobs:
           path: ${{ runner.temp }}/sharplight-sample.apk
           if-no-files-found: error
 
+  # The sample app's Vulkan variant (#1114): Sharplight.Vulkan brings SlangShaderSharp's glibc libslang-*.so through the RID graph
+  # (android-<arch> → linux-bionic-<arch> → linux-<arch>); Sharplight.Shaders' buildTransitive targets drop them, and the opt-in package
+  # Sharplight.Native.KernelCompiler.Android (packed here from the slang job's archives) adds the bionic libslang-compiler.so. The APK
+  # must hold exactly that file per ABI, built for bionic (tools/android-check/apk-slang.sh); the emulator job runs this APK's self-test.
+  sample-vulkan:
+    name: sample app, Vulkan variant (APK)
+    needs: slang
+    if: ${{ !inputs.packages-only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Nerdbank.GitVersioning needs the history
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Android workload and SDK packages
+        run: |
+          dotnet workload install android
+          tools/aot-check/ci-step.sh "sample vulkan android dependencies" dotnet build samples/android/Sharplight.AndroidSample -t:InstallAndroidDependencies \
+            -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME" -p:AcceptAndroidSDKLicenses=True
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: c-api-linux-bionic-slang
+          path: ${{ runner.temp }}/slang-dist
+
+      - name: Publish the Vulkan variant (with Sharplight.Native.KernelCompiler.Android)
+        run: |
+          version="0.0.0-sample.${{ github.run_id }}"
+          CAPI_REQUIRE_ALL_RUNTIMES=false tools/aot-check/ci-step.sh "sample kernel compiler package" \
+            packaging/c-api/pack-nuget.sh "$RUNNER_TEMP/slang-dist" "$RUNNER_TEMP/feed" "$version"
+          tools/aot-check/ci-step.sh "sample vulkan publish" dotnet publish samples/android/Sharplight.AndroidSample -c Release \
+            -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME" -p:SharplightSampleVulkan=true \
+            -p:SharplightKernelCompilerVersion="$version" -p:RestoreAdditionalProjectSources="$RUNNER_TEMP/feed" -o "$RUNNER_TEMP/apk-vulkan"
+          apk="$RUNNER_TEMP/sharplight-sample-vulkan.apk"
+          cp "$RUNNER_TEMP/apk-vulkan/dev.sharplight.sample-Signed.apk" "$apk"
+          tools/aot-check/ci-step.sh "sample vulkan apk" tools/android-check/apk-slang.sh "$apk" arm64-v8a x86_64
+          echo "::notice title=android-check sample vulkan apk::$(du -h "$apk" | cut -f1) $(unzip -l "$apk" | grep -oE 'lib/[^/]+/libslang[^ ]*' | tr '\n' ' ')"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-sample-vulkan-apk
+          path: ${{ runner.temp }}/sharplight-sample-vulkan.apk
+          if-no-files-found: error
+
   emulator:
     name: emulator (x86_64)
-    needs: [build, sample]
+    needs: [build, sample, sample-vulkan]
     if: ${{ !cancelled() && !inputs.packages-only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -319,6 +498,7 @@ jobs:
           MODEL: ${{ runner.temp }}/models/model.gguf
           ONNX: ${{ runner.temp }}/models/mnist-12.onnx ${{ runner.temp }}/models/squeezenet1.1-7.onnx
           SAMPLE_APK: ${{ runner.temp }}/dist/sharplight-sample.apk
+          SAMPLE_VULKAN_APK: ${{ runner.temp }}/dist/sharplight-sample-vulkan.apk
           SAMPLE_ONNX: ${{ runner.temp }}/models/mnist-12.onnx
           SAMPLE_LLM: ${{ runner.temp }}/sample-models/SmolLM2-135M-Instruct-Q8_0.gguf
         with:
@@ -330,9 +510,10 @@ jobs:
           ram-size: 4096M
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           # One command per line; the runner stops at the first failing one. The sample app runs first: the C API steps fail more
-          # often while their CI is young, and the app's result would be lost behind them.
+          # often while their CI is young, and the app's result would be lost behind them. The Vulkan variant (a superset of the
+          # plain app) when the sample-vulkan job made it: its self-test also requires the APK's bionic libslang-compiler.so to load.
           script: |
-            if [ -f "$SAMPLE_APK" ]; then tools/aot-check/ci-step.sh "emulator sample app" tools/android-check/sample-app.sh "$SAMPLE_APK" "$RUNNER_TEMP/out"; else echo "::error title=android-check sample app::no APK (see the sample job)"; fi
+            if [ -f "$SAMPLE_VULKAN_APK" ]; then SAMPLE_EXPECT_KERNEL_COMPILER=1 tools/aot-check/ci-step.sh "emulator sample app (vulkan)" tools/android-check/sample-app.sh "$SAMPLE_VULKAN_APK" "$RUNNER_TEMP/out"; elif [ -f "$SAMPLE_APK" ]; then tools/aot-check/ci-step.sh "emulator sample app" tools/android-check/sample-app.sh "$SAMPLE_APK" "$RUNNER_TEMP/out"; else echo "::error title=android-check sample app::no APK (see the sample jobs)"; fi
             tools/aot-check/ci-step.sh "emulator x86_64" tools/android-check/emulator.sh "$RUNNER_TEMP/out"
 
       - name: CPU check against the desktop

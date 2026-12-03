@@ -164,7 +164,7 @@ public sealed class MatMulEpilogueTests
     /// gpt-oss-20b, whose q / k / v biases read the products before the multi-output GEMM wrote them.
     /// </summary>
     [Fact]
-    public void ProjectionBiasesSeparateEpilogue()
+    public async Task ProjectionBiasesSeparateEpilogue()
     {
         Gpu.Require();
         string method = $"{typeof(MatMulEpilogueTests).FullName}.{nameof(ProjectionBiases)}";
@@ -180,9 +180,9 @@ public sealed class MatMulEpilogueTests
         info.Environment["SHARPLIGHT_SPLITK_EPILOGUE"] = "0";
         using var process = Process.Start(info) ?? throw new InvalidOperationException("child test run did not start");
         var stderr = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        string output = process.StandardOutput.ReadToEnd();
-        process.WaitForExit();
-        Assert.True(process.ExitCode == 0, $"child run failed ({process.ExitCode}):\n{output}\n{stderr.Result}");
+        string output = await process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+        Assert.True(process.ExitCode == 0, $"child run failed ({process.ExitCode}):\n{output}\n{await stderr}");
         Assert.Contains("Total: 7,", output);
         Assert.Contains("Failed: 0,", output);
     }

@@ -229,6 +229,6 @@ public sealed class VideoPageTests
         reopened.Generations.DeleteCommand.Execute(null);
         await reopened.Generations.Deleting;
         Assert.False(File.Exists(store.PathOfVideo(entry)));
-        Assert.Empty(store.Load());
+        Assert.Empty(store.Load(TestContext.Current.CancellationToken));
     }
 }

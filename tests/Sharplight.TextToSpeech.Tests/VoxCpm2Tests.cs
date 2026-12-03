@@ -81,10 +81,10 @@ public class VoxCpm2Tests
         if (options.Voice?.Recording is { } recording)
         {
             var samples = recording.Samples.ToArray();
-            reference = synthesizer.EncodeAudio(samples, padStart: false);
+            reference = synthesizer.EncodeAudio(samples, padStart: false, cancellationToken: TestContext.Current.CancellationToken);
             if (options.Voice.RecordingText is { } transcript)
             {
-                continuation = (transcript, synthesizer.EncodeAudio(samples, padStart: true));
+                continuation = (transcript, synthesizer.EncodeAudio(samples, padStart: true, cancellationToken: TestContext.Current.CancellationToken));
             }
         }
 
@@ -125,7 +125,7 @@ public class VoxCpm2Tests
             }
         }
 
-        var audio = synthesizer.DecodeLatents(timeMajor);
+        var audio = synthesizer.DecodeLatents(timeMajor, TestContext.Current.CancellationToken);
         var expected = Floats("zero", "audio");
         Assert.Equal(expected.Length, audio.Length);
         double error = RelativeRms(audio, expected);

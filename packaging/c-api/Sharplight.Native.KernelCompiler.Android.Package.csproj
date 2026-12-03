@@ -1,0 +1,55 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The opt-in NuGet package `Sharplight.Native.KernelCompiler.Android` (#1114, docs/c-api.md "Distribution", docs/android.md "Slang built
+    for Android"): Slang's compiler library built for Android by tools/android-check/build-slang.sh, so the Vulkan provider can compile
+    kernels on the device (GGUF / ONNX / Hugging Face models, not only precompiled .slm packages):
+
+      runtimes/linux-bionic-arm64/native/libslang-compiler.so   (26.5 MB)
+      runtimes/linux-bionic-x64/native/libslang-compiler.so     (29.9 MB; emulators, Chromebooks)
+
+    NuGet unions native assets across packages, so for a consumer of Sharplight.Native the file lands next to libSharplight.Native.so; a .NET
+    for Android app (android-<arch> → linux-bionic-<arch>) of the managed packages gets it in place of SlangShaderSharp's glibc builds, which
+    Sharplight.Shaders' buildTransitive targets drop for android-* RIDs. Packed from the `sharplight-c-<version>-linux-bionic-<arch>-slang`
+    release archives (packaging/c-api/package-slang-android.sh):
+
+    dotnet pack packaging/c-api/Sharplight.Native.KernelCompiler.Android.Package.csproj -c Release -p:CApiPackages=<folder with
+      sharplight-c-*-linux-bionic-*-slang/> -o out        (packaging/c-api/pack-nuget.sh does this when the archives are there)
+  -->
+  <PropertyGroup>
+    <PackageId>Sharplight.Native.KernelCompiler.Android</PackageId>
+    <Description>Opt-in: Slang's shader compiler (libslang-compiler.so) built for Android (linux-bionic-arm64 / -x64, API 28+), so Sharplight's Vulkan provider compiles GPU kernels on the device instead of running precompiled kernels only. Adds ~26-30 MB per ABI to an app. Use it with Sharplight.Native (C API) or Sharplight.Vulkan in a .NET for Android app.</Description>
+    <PackageTags>$(PackageTags);android;vulkan;slang;native</PackageTags>
+    <IsPackable>true</IsPackable>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <IncludeSymbols>false</IncludeSymbols>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <IsAotCompatible>false</IsAotCompatible>
+    <!-- No managed assembly, so no API baseline to compare with. -->
+    <EnablePackageValidation>false</EnablePackageValidation>
+    <!-- NU5128: no lib/ folder, by design (no managed assembly). -->
+    <NoWarn>$(NoWarn);NU5128</NoWarn>
+    <!-- The files are Slang's (built unmodified from its source tag), not Sharplight's: Slang's license, details in THIRD-PARTY-NOTICES.md. -->
+    <PackageLicenseExpression>Apache-2.0 WITH LLVM-exception</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
+    <CApiPackages Condition="'$(CApiPackages)' == ''">$(MSBuildThisFileDirectory)../../artifacts/c-api</CApiPackages>
+  </PropertyGroup>
+  <ItemGroup>
+    <SlangBionicArm64 Include="$(CApiPackages)/sharplight-c-*-linux-bionic-arm64-slang/lib/libslang-compiler.so" />
+    <SlangBionicX64 Include="$(CApiPackages)/sharplight-c-*-linux-bionic-x64-slang/lib/libslang-compiler.so" />
+    <None Include="@(SlangBionicArm64)" Pack="true" PackagePath="runtimes/linux-bionic-arm64/native/libslang-compiler.so" />
+    <None Include="@(SlangBionicX64)" Pack="true" PackagePath="runtimes/linux-bionic-x64/native/libslang-compiler.so" />
+    <None Include="README.KernelCompiler.Android.md" Pack="true" PackagePath="/README.md" />
+    <None Include="THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" />
+    <None Include="licenses/Apache-2.0-WITH-LLVM-exception.txt" Pack="true" PackagePath="licenses/" />
+    <SlangLicense Include="$(CApiPackages)/sharplight-c-*-linux-bionic-arm64-slang/licenses/LICENSE-slang.txt" />
+    <None Include="@(SlangLicense)" Pack="true" PackagePath="licenses/LICENSE-slang.txt" />
+    <None Include="../../apps/Sharplight.Studio/Assets/Icons/sharplight-studio-128.png" Pack="true" PackagePath="/icon.png" />
+  </ItemGroup>
+  <Target Name="CheckSlangBionicRuntimes" BeforeTargets="GenerateNuspec">
+    <Error Condition="'@(SlangBionicArm64)' == ''" Text="No linux-bionic-arm64 Slang archive (sharplight-c-*-linux-bionic-arm64-slang/lib/libslang-compiler.so) in $(CApiPackages)." />
+    <Error Condition="'@(SlangBionicX64)' == ''" Text="No linux-bionic-x64 Slang archive (sharplight-c-*-linux-bionic-x64-slang/lib/libslang-compiler.so) in $(CApiPackages)." />
+  </Target>
+</Project>

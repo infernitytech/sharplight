@@ -100,7 +100,7 @@ public sealed unsafe class MemoryLimitsTests
         Assert.Equal(1UL << 20, device.Memory.MaxAllocation);
         // Without sparse binding (MoltenVK) no buffer exceeds one allocation: upload a target of the largest allocation instead.
         int targetBytes = device.SparseBinding ? 4 << 20 : 1 << 20;
-        using (var uploader = new WeightUploader(device, device.CommandPool, 64L << 20, 1))
+        using (var uploader = new WeightUploader(device, device.CommandPool, 64L << 20, 1, null))
         {
             var target = device.Memory.Allocate((ulong)targetBytes, MemoryUsage.Device, "test target");
             try
