@@ -16,7 +16,7 @@ internal static class ThirdPartyCredits
     [
         // Platform and user interface
         new(".NET and ASP.NET Core", "Runtime, base libraries, the in-process OpenAI / Anthropic endpoints (Kestrel)", "MIT", "https://dotnet.microsoft.com",
-            "System.Numerics.Tensors", "System.IO.Packaging", "Microsoft.NET.ILLink.Tasks"),
+            "System.Numerics.Tensors", "System.IO.Packaging", "Microsoft.Extensions.DependencyInjection", "Microsoft.NET.ILLink.Tasks"),
         new("Microsoft.Extensions.AI", "Chat client abstractions", "MIT", "https://github.com/dotnet/extensions",
             "Microsoft.Extensions.AI", "Microsoft.Extensions.AI.Abstractions"),
         new("Avalonia", "User interface framework", "MIT", "https://avaloniaui.net",
