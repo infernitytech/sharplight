@@ -120,13 +120,13 @@ case "$rid" in
                 echo "package: $(basename "$lib") needs libraries Android does not have: $(echo $bad)" >&2
                 exit 1
             fi
-            if "$readelf" --dyn-syms -V "$lib" | grep -q 'GLIBC_'; then
+            if "$readelf" --dyn-syms -V "$lib" | grep -c 'GLIBC_' > /dev/null; then
                 echo "package: $(basename "$lib") references glibc symbol versions" >&2
                 exit 1
             fi
         done
         so="$package/lib/libSharplight.Native.so"
-        "$readelf" -d "$so" | grep -q 'Library soname: \[libSharplight.Native.so\]' \
+        "$readelf" -d "$so" | grep -c 'Library soname: \[libSharplight.Native.so\]' > /dev/null \
             || { echo "package: libSharplight.Native.so has no SONAME libSharplight.Native.so" >&2; exit 1; } ;;
     linux-*)
         for file in "$package"/lib/*.so; do
@@ -176,7 +176,7 @@ case "$rid" in
             fi
         done ;;
 esac
-if find "$package" -iname '*moltenvk*' | grep -q .; then
+if find "$package" -iname '*moltenvk*' | grep -c . > /dev/null; then
     echo "package: MoltenVK must not be in the C API package (#661)" >&2
     exit 1
 fi

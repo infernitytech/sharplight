@@ -467,8 +467,9 @@
               <TextBlock Classes="label" Text="Voice (read aloud)" />
               <ComboBox ItemsSource="{Binding Voices}" SelectedItem="{Binding SelectedVoice}" HorizontalAlignment="Stretch" />
             </StackPanel>
-            <ToggleSwitch Content="Read answers aloud" IsChecked="{Binding ReadAloud}" IsEnabled="{Binding CanSpeak}" />
-            <StackPanel IsVisible="{Binding CanSpeak}">
+            <ToggleSwitch Content="Read answers aloud" IsChecked="{Binding ReadAloud}" IsEnabled="{Binding CanReadAloud}"
+                          ToolTip.Tip="With the text-to-speech model, or in the chat model's own voice when it has one (MiniCPM-o)" />
+            <StackPanel IsVisible="{Binding CanReadAloud}">
               <TextBlock Classes="label" Text="Volume (read aloud)" />
               <views:AudioVolumeView DataContext="{Binding Hub}" HorizontalAlignment="Left" />
             </StackPanel>

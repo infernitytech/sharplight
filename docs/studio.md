@@ -97,9 +97,14 @@ is chosen when it loads).
 - **Read aloud.** With a text-to-speech model resident, every answer has a speaker button, and *Read answers aloud* reads each
   answer by itself while it is generated: the streamed text is cut into sentences (`SpeakableSentences`, never inside a code block) and
   each one is synthesized and queued to one playback as soon as it is complete, so speech starts after the first sentence (a failed
-  answer stops it). A chat model that speaks in its own voice (`ModelCapabilities.SpeechOutput`: it serves `ISpeechSynthesizer`, MiniCPM-o
-  with its TTS companions, #1058) reads its answers itself, even without a text-to-speech model; the chosen model reads when that voice is
-  not available. Markdown is not spoken (code blocks, link addresses, table and list markup are dropped). The audio is
+  answer stops it). A chat model that speaks in its own voice (`ModelCapabilities.SpeechOutput`: its `ModelService.Options.SpeechOutput`,
+  MiniCPM-o with the `tts/` and `token2wav-gguf/` companions beside its GGUF, #1058) speaks its answers itself, even without a text-to-speech
+  model (*Read answers aloud* is then enabled too). Such a voice speaks only the answer it generates, from the answer's hidden states and with its
+  own spoken prompt, so it can't read finished text sentence by sentence. Read-aloud therefore sends a `ChatVoice` with the chat request
+  (`ChatInput.Voice` → `ChatRequest.Speech`, #1180) and plays the model's audio, which arrives after the text. The voice holds the model's
+  lease until the audio has played or was stopped. The model's default voice is used (the voice picker belongs to the text-to-speech model).
+  When the model declines (no companions, or its speech models fail to start), the chosen text-to-speech model reads the sentences. The speaker
+  button on an older answer always uses the text-to-speech model. Markdown is not spoken (code blocks, link addresses, table and list markup are dropped). The audio is
   played while it is generated (the streaming synthesis call, so the first words start before the whole answer is synthesized);
   clicking the button again, or turning the setting off, stops it. A new answer replaces one still being read. When the model
   offers voices (Kokoro voices, the Qwen3-TTS speakers), the *Voice* choice below the model picker selects one (remembered in the
