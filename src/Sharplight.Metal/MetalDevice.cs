@@ -72,6 +72,9 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     /// <summary>Saves that wrote pipelines into the artifact store (diagnostics, tests).</summary>
     internal int StoredArchiveSaves => _recorder?.Saves ?? 0;
 
+    /// <summary>The Metal work directories of the archives this device wrote, deleted when each archive was disposed (#1072; diagnostics, tests).</summary>
+    internal ArchiveWorkDirectoryLog ArchiveWorkDirectories { get; } = new();
+
     /// <summary>Pipelines this device wrote into the artifact store (diagnostics, tests).</summary>
     internal int PipelinesStored => _recorder?.Stored ?? 0;
 
@@ -751,7 +754,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         {
             var store = artifactStore.EntriesFor(CreateArchiveTarget());
             store.Remove(BinaryArchiveKey);
-            var recorder = new PipelineArchiveRecorder(store, () => MetalBinaryArchive.CreateEmpty(Properties.Handle, Options.Storage), Foundation.Release);
+            var recorder = new PipelineArchiveRecorder(store, () => MetalBinaryArchive.CreateEmpty(Properties.Handle, Options.Storage, ArchiveWorkDirectories), Foundation.Release);
             _archiveSaves = new ArchiveSaveSchedule(() => recorder.HasPending, recorder.Save);
             _recorder = recorder;
             _storedPipelines = store;
@@ -843,7 +846,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
             }, cancellationToken).GetAwaiter().GetResult();
             cancellationToken.ThrowIfCancellationRequested();
 
-            using var archive = MetalBinaryArchive.CreateEmpty(Properties.Handle, Options.Storage);
+            using var archive = MetalBinaryArchive.CreateEmpty(Properties.Handle, Options.Storage, ArchiveWorkDirectories);
             foreach (var (_, function) in functions)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -926,7 +929,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         }
 
         Interlocked.Add(ref _used, size);
-        Residency?.Add(handle);
+        Residency?.Add(handle, size);
         return new MetalBuffer(handle, size);
     }
 
@@ -947,8 +950,15 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     /// <param name="rangeBytes">The size of that range.</param>
     /// <param name="path">The mapped file, when known: the prefault then reads it with large file reads (#932).</param>
     /// <param name="mappingFileOffset">Offset of <paramref name="mappingBase"/> in <paramref name="path"/>.</param>
+    /// <param name="lockRanges">
+    /// The ranges of the mapping the caller will wrap (sorted by start), or null: when this call prefaults the mapping and the device has a
+    /// residency set, the prefault keeps them locked in memory (#1052, <see cref="MappedFilePrefault"/>) until the caller has committed the
+    /// residency set (<see cref="MetalResidencySet.CommitPending"/>) and passed <paramref name="locked"/> to <see cref="MappedFilePrefault.Unlock"/>.
+    /// </param>
+    /// <param name="locked">Receives the locked ranges.</param>
     internal MetalBuffer? TryWrapMapping(nint pointer, long bytes, nint mappingBase, long mappingLength, nint rangeStart, long rangeBytes,
-        string? path = null, long mappingFileOffset = 0)
+        string? path = null, long mappingFileOffset = 0, IReadOnlyList<(nint Start, long Bytes)>? lockRanges = null,
+        List<(nint Start, long Bytes)>? locked = null)
     {
         lock (_mappings)
         {
@@ -957,7 +967,8 @@ internal sealed unsafe class MetalDevice : IComputeDevice
             bool read = false;
             if (!_mappings.TryGetValue(mappingBase, out var ranges))
             {
-                read = MappedFilePrefault.Run((byte*)mappingBase, mappingLength, path, mappingFileOffset, Environment.SystemPageSize);
+                read = MappedFilePrefault.Run((byte*)mappingBase, mappingLength, path, mappingFileOffset, Environment.SystemPageSize,
+                    Residency is null ? null : lockRanges, locked);
                 prefaultMs = timer.Elapsed.TotalMilliseconds;
                 _mappings[mappingBase] = ranges = [];
             }
@@ -983,8 +994,9 @@ internal sealed unsafe class MetalDevice : IComputeDevice
                 nint handle = ObjCRuntime.Send(Properties.Handle, Selectors.NewBufferWithBytesNoCopy, (void*)start, (nuint)(end - start), MetalConstants.SharedUntracked, 0);
                 if (DiagnosticSwitches.LoadTiming)
                 {
+                    string lockedText = locked is null ? "" : $"{locked.Sum(r => r.Bytes) / 1e9:F2} GB locked, ";
                     string prefault = ranges.Count > 0 || prefaultMs == 0 ? "" : $", prefault {prefaultMs:F0} ms ({(read ? "file reads" : "page touches")}, "
-                        + $"{mappingLength / 1e3 / Math.Max(prefaultMs, 1e-3):F0} MB/s)";
+                        + $"{lockedText}{mappingLength / 1e3 / Math.Max(prefaultMs, 1e-3):F0} MB/s)";
                     Console.Error.WriteLine($"[load] mapping range wrapped: {(end - start) / 1e6:F1} MB at {start - mappingBase} of {mappingLength / 1e9:F2} GB{prefault}, "
                         + $"wrap {timer.Elapsed.TotalMilliseconds - prefaultMs:F1} ms");
                 }
@@ -999,7 +1011,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
                     return null;
                 }
 
-                Residency?.Add(handle);
+                Residency?.Add(handle, end - start);
                 entry = new MappingEntry(handle, (nint)start, (nint)end);
                 ranges.Add(entry);
             }
@@ -1036,7 +1048,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
                 var entry = ranges.Find(r => r.Handle == buffer.Handle)!;
                 if (--entry.References == 0)
                 {
-                    Residency?.Remove(entry.Handle);
+                    Residency?.Remove(entry.Handle, entry.End - entry.Start);
                     Foundation.Release(entry.Handle);
                     ranges.Remove(entry);
                     if (ranges.Count == 0)
@@ -1054,7 +1066,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
             Interlocked.Add(ref _used, -buffer.Bytes);
         }
 
-        Residency?.Remove(buffer.Handle);
+        Residency?.Remove(buffer.Handle, Math.Max(16, buffer.Bytes));
         buffer.Release();
     }
 

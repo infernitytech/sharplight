@@ -9,7 +9,7 @@ public sealed record HostedModelStatus
     public required string Name { get; init; }
 
     /// <summary>What it does.</summary>
-    public required ModelKind Kind { get; init; }
+    public required HostedModelKind Kind { get; init; }
 
     /// <summary>The task kind of a task model, else null.</summary>
     public string? Task { get; init; }
@@ -65,7 +65,7 @@ public sealed record HostedModelStatus
     /// <summary>Why its last load failed.</summary>
     public string? Error { get; init; }
 
-    /// <summary>Whether routed experts of the loaded model are read from disk (<see cref="HostedModelOptions.ExpertsOnDisk"/>, and they did not fit memory).</summary>
+    /// <summary>Whether routed experts of the loaded model are read from disk (<see cref="HostedExpertOptions.OnDisk"/>, and they did not fit memory).</summary>
     public bool ExpertsFromDisk { get; init; }
 
     /// <summary>Bytes of the routed experts left on disk, 0 when none.</summary>

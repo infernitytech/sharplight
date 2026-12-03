@@ -393,13 +393,13 @@ public class OpenAiApiTests
     [Fact]
     public async Task ApiSelection_OnlyOpenAi_HidesAnthropic()
     {
-        await using var h = await ApiHost.Create(o => o.Anthropic = false);
+        await using var h = await ApiHost.Create(endpoint: o => o.Anthropic = false);
         using var r = await h.PostAsync("/v1/messages", "{}");
         Assert.Equal(HttpStatusCode.NotFound, r.StatusCode);
         h.Decoder.Script("ok");
         var (st, _) = await h.PostJson("/v1/chat/completions", Hi + "}");
         Assert.Equal(HttpStatusCode.OK, st);
-        await using var a = await ApiHost.Create(o => o.OpenAi = false);
+        await using var a = await ApiHost.Create(endpoint: o => o.OpenAi = false);
         using var r2 = await a.PostAsync("/v1/chat/completions", Hi + "}");
         Assert.Equal(HttpStatusCode.NotFound, r2.StatusCode);
     }

@@ -61,7 +61,9 @@ public class GgufLayerNamesTests
                 failures.Add($"{canonical} -> {gguf} -> {back ?? "(none)"}");
             }
 
-            var roundTrip = ImportanceMatrixFile.ToCanonical(new Dictionary<string, float[]> { [gguf] = [1f] }, [canonical], arch, null, out var unmapped);
+            var roundTripMapping = ImportanceMatrixFile.ToCanonical(new Dictionary<string, float[]> { [gguf] = [1f] }, [canonical], arch, null);
+            var roundTrip = roundTripMapping.Canonical;
+            var unmapped = roundTripMapping.Unmapped;
             Assert.Empty(unmapped);
             Assert.Equal(canonical, Assert.Single(roundTrip.Keys));
         }
@@ -84,7 +86,8 @@ public class GgufLayerNamesTests
         foreach (var (canonical, gguf) in first)
         {
             string name = $"blk.7.{gguf}";
-            var mapped = ImportanceMatrixFile.ToCanonical(new Dictionary<string, float[]> { [name] = [1f] }, [$"layers.7.{canonical}"], arch, null, out _);
+            var mappedMapping = ImportanceMatrixFile.ToCanonical(new Dictionary<string, float[]> { [name] = [1f] }, [$"layers.7.{canonical}"], arch, null);
+            var mapped = mappedMapping.Canonical;
             Assert.Equal(name, ImportanceMatrixFile.ToGgufName(Assert.Single(mapped.Keys), arch));
         }
     }
@@ -136,10 +139,13 @@ public class GgufLayerNamesTests
     public void Llama_imatrix_mamba_names_map_without_package_names()
     {
         var values = new Dictionary<string, float[]> { ["blk.0.ssm_in.weight"] = [1f], ["blk.0.ssm_out.weight"] = [2f], ["blk.1.attn_q.weight"] = [3f] };
-        var mapped = ImportanceMatrixFile.ToCanonical(values, out var unmapped, "granitehybrid");
+        var mappedMapping = ImportanceMatrixFile.ToCanonical(values, "granitehybrid");
+        var mapped = mappedMapping.Canonical;
+        var unmapped = mappedMapping.Unmapped;
         Assert.Empty(unmapped);
         Assert.Equal(["layers.0.ssm.in.weight", "layers.0.ssm.out.weight", "layers.1.attention.q.weight"], mapped.Keys.Order(StringComparer.Ordinal));
-        Assert.Empty(ImportanceMatrixFile.ToCanonical(values, out unmapped).Keys.Where(k => k.StartsWith("blk.", StringComparison.Ordinal)));
-        Assert.Empty(unmapped);
+        var generic = ImportanceMatrixFile.ToCanonical(values);
+        Assert.Empty(generic.Canonical.Keys.Where(k => k.StartsWith("blk.", StringComparison.Ordinal)));
+        Assert.Empty(generic.Unmapped);
     }
 }

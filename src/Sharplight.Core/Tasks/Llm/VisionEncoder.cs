@@ -50,7 +50,7 @@ public sealed class VisionEncoder : IDisposable
         IReadOnlySet<string>? disabledFeatures = null, Func<IComputeDevice, ICompilationCache?>? cacheFor = null, IMultimodalArchitecture? multimodal = null,
         MatrixPrecision? matrixPrecision = null, CancellationToken cancellationToken = default)
     {
-        var precision = matrixPrecision ?? CompileOptions.MatrixPrecisionFromEnvironment();
+        var precision = matrixPrecision ?? MatrixPrecision.Strict;
         var p = VisionParameters.Of(def) ?? throw new NotSupportedException("This model has no vision tower (for GGUF models pass the projector file as the \"mmproj\" auxiliary file).");
         if (p.Sam is not null)
         {

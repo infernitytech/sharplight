@@ -64,7 +64,7 @@ public sealed class HostModelApiTests : IAsyncLifetime
         _host.Dispose();
     }
 
-    private FakeTaskLoader Add(string name, ModelKind kind, Func<LoadedModel> create)
+    private FakeTaskLoader Add(string name, HostedModelKind kind, Func<LoadedModel> create)
     {
         var loader = new FakeTaskLoader(kind, create);
         _host.Register(new ModelRegistration { Name = name, Loader = loader });
@@ -96,7 +96,7 @@ public sealed class HostModelApiTests : IAsyncLifetime
     [Fact]
     public async Task TranscribesWithAHostModelRegisteredAfterTheServerStarted()
     {
-        var loader = Add("whisper", ModelKind.Task, () => new FakeTaskLoaded(_recognizer));
+        var loader = Add("whisper", HostedModelKind.TaskModel, () => new FakeTaskLoaded(_recognizer));
         using var response = await Transcribe("/v1/audio/transcriptions", "whisper");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
@@ -107,7 +107,7 @@ public sealed class HostModelApiTests : IAsyncLifetime
     [Fact]
     public async Task SpeaksAsWavAndAsStreamedPcm()
     {
-        Add("tts", ModelKind.Task, () => new FakeTaskLoaded(_synthesizer));
+        Add("tts", HostedModelKind.TaskModel, () => new FakeTaskLoaded(_synthesizer));
         using var wav = await Json("/v1/audio/speech", """{"model":"tts","input":"one two three","voice":"echo","instructions":"a calm voice"}""");
         Assert.Equal(HttpStatusCode.OK, wav.StatusCode);
         Assert.Equal("audio/wav", wav.Content.Headers.ContentType!.MediaType);
@@ -126,7 +126,7 @@ public sealed class HostModelApiTests : IAsyncLifetime
     [Fact]
     public async Task GeneratesImagesWithAHostModel()
     {
-        Add("sd", ModelKind.Task, () => new FakeTaskLoaded(_generator));
+        Add("sd", HostedModelKind.TaskModel, () => new FakeTaskLoaded(_generator));
         using var response = await Json("/v1/images/generations", """{"model":"sd","prompt":"a lighthouse","size":"16x8","seed":7}""");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
@@ -138,7 +138,7 @@ public sealed class HostModelApiTests : IAsyncLifetime
     [Fact]
     public async Task EmbedsWithAHostEmbeddingModel()
     {
-        Add("embed", ModelKind.Embedding, () => new TaskClientInstance([_embedder], 0, ModelKind.Embedding, ownsClients: false));
+        Add("embed", HostedModelKind.Embedding, () => new TaskClientInstance([_embedder], 0, HostedModelKind.Embedding, ownsClients: false));
         using var response = await Json("/v1/embeddings", """{"model":"embed","input":["hello","world"]}""");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
@@ -149,7 +149,7 @@ public sealed class HostModelApiTests : IAsyncLifetime
     public async Task ForecastsWithAHostTimeSeriesModel()
     {
         var forecaster = new FakeForecaster();
-        var loader = Add("bolt", ModelKind.Task, () => new FakeTaskLoaded(forecaster));
+        var loader = Add("bolt", HostedModelKind.TaskModel, () => new FakeTaskLoaded(forecaster));
         using var response = await Json("/v1/timeseries/forecast", """{"model":"bolt","series":[[1,2,3],[4,5,6]],"horizon":2}""");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
@@ -158,7 +158,7 @@ public sealed class HostModelApiTests : IAsyncLifetime
         Assert.Equal(2, Assert.Single(forecaster.Batches).Histories.Length);
         Assert.Equal(1, loader.Loads);
 
-        Add("sd", ModelKind.Task, () => new FakeTaskLoaded(_generator));
+        Add("sd", HostedModelKind.TaskModel, () => new FakeTaskLoaded(_generator));
         using var wrongKind = await Json("/v1/timeseries/forecast", """{"model":"sd","series":[1,2]}""");
         Assert.Equal(HttpStatusCode.NotFound, wrongKind.StatusCode);
     }
@@ -168,8 +168,8 @@ public sealed class HostModelApiTests : IAsyncLifetime
     {
         // A per-request context with aliases (an enterprise endpoint): the alias names the host model, the host name itself is not served.
         var forecaster = new FakeForecaster();
-        Add("bolt", ModelKind.Task, () => new FakeTaskLoaded(forecaster));
-        Add("sd", ModelKind.Task, () => new FakeTaskLoaded(_generator));
+        Add("bolt", HostedModelKind.TaskModel, () => new FakeTaskLoaded(forecaster));
+        Add("sd", HostedModelKind.TaskModel, () => new FakeTaskLoaded(_generator));
         using var aliased = await Scoped("/t/v1/timeseries/forecast", """{"model":"forecast","series":[[1,2,3]],"horizon":2}""");
         var text = await aliased.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         Assert.True(aliased.StatusCode == HttpStatusCode.OK, text);
@@ -188,7 +188,7 @@ public sealed class HostModelApiTests : IAsyncLifetime
     [Fact]
     public async Task AModelOfAnotherKindIsRefusedWithItsName()
     {
-        Add("tts", ModelKind.Task, () => new FakeTaskLoaded(_synthesizer));
+        Add("tts", HostedModelKind.TaskModel, () => new FakeTaskLoaded(_synthesizer));
         using var response = await Transcribe("/v1/audio/transcriptions", "tts");
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Contains("tts", await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
@@ -197,7 +197,7 @@ public sealed class HostModelApiTests : IAsyncLifetime
     [Fact]
     public async Task UnknownAndFilteredModelsAreNotFound()
     {
-        Add("sd", ModelKind.Task, () => new FakeTaskLoaded(_generator));
+        Add("sd", HostedModelKind.TaskModel, () => new FakeTaskLoaded(_generator));
         using var unknown = await Json("/v1/images/generations", """{"model":"nope","prompt":"x"}""");
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
         _hidden.Add("sd");
@@ -209,7 +209,7 @@ public sealed class HostModelApiTests : IAsyncLifetime
     [Fact]
     public async Task UnloadedModelsAreRemovedFromTheEndpoints()
     {
-        Add("sd", ModelKind.Task, () => new FakeTaskLoaded(_generator));
+        Add("sd", HostedModelKind.TaskModel, () => new FakeTaskLoaded(_generator));
         using var first = await Json("/v1/images/generations", """{"model":"sd","prompt":"x"}""");
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
         await _host.UnregisterAsync("sd", TimeSpan.FromSeconds(1), force: true);

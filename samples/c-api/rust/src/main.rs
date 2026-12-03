@@ -35,7 +35,7 @@ fn check_device(engine: *mut sharplight_engine, what: &str, status: sharplight_s
     unsafe {
         let mut restart: *mut sharplight_restart_required = ptr::null_mut();
         let mut error = ptr::null_mut();
-        check("restart required", sharplight_engine_restart_required(engine, &mut restart, &mut error), error)?;
+        check("restart required", sharplight_engine_get_restart_required(engine, &mut restart, &mut error), error)?;
         let advice = if (*restart).restart_required != 0 {
             format!(
                 "restart the process: {} is unusable until then ({})",
@@ -133,6 +133,13 @@ fn run(model_path: &str, device: Option<&str>, speech: Option<(&str, &str)>) -> 
             provider_count: 0,
             log_callback: Some(on_log),
             log_user_data: ptr::null_mut(),
+            vulkan_library: ptr::null(),
+            vulkan_devices: ptr::null(),
+            vulkan_device_count: 0,
+            device_memory_limit: 0,
+            max_allocation: 0,
+            feature_toggles: ptr::null(),
+            feature_toggle_count: 0,
             log_level: SHARPLIGHT_LOG_INFO,
             reserved: 0,
         };
@@ -144,6 +151,7 @@ fn run(model_path: &str, device: Option<&str>, speech: Option<(&str, &str)>) -> 
         let device = device.map(|d| CString::new(d).map_err(|e| e.to_string())).transpose()?;
         let model_options = sharplight_model_options {
             struct_size: std::mem::size_of::<sharplight_model_options>() as u32,
+            flags: 0,
             context_length: 2048,
             path: path.as_ptr(),
             device: device.as_ref().map_or(ptr::null(), |d| d.as_ptr()),
@@ -152,7 +160,6 @@ fn run(model_path: &str, device: Option<&str>, speech: Option<(&str, &str)>) -> 
             kv_tokens: 0,
             slots: 2,
             batch_tokens: 0,
-            cpu_offload: 0,
             reserved: 0,
             task: ptr::null(),
         };
@@ -160,7 +167,7 @@ fn run(model_path: &str, device: Option<&str>, speech: Option<(&str, &str)>) -> 
         check("model", sharplight_model_create(engine, &model_options, &mut model, &mut error), error)?;
         let load = sharplight_load_options {
             struct_size: std::mem::size_of::<sharplight_load_options>() as u32,
-            reserved: 0,
+            flags: 0,
             progress: Some(on_progress),
             progress_user_data: ptr::null_mut(),
             cancellation: ptr::null_mut(),
@@ -304,6 +311,7 @@ unsafe fn transcribe(engine: *mut sharplight_engine, model_path: &str, wav_path:
     let path = CString::new(model_path).map_err(|e| e.to_string())?;
     let options = sharplight_model_options {
         struct_size: std::mem::size_of::<sharplight_model_options>() as u32,
+        flags: 0,
         context_length: 0,
         path: path.as_ptr(),
         device: device.map_or(ptr::null(), CStr::as_ptr),
@@ -312,7 +320,6 @@ unsafe fn transcribe(engine: *mut sharplight_engine, model_path: &str, wav_path:
         kv_tokens: 0,
         slots: 0,
         batch_tokens: 0,
-        cpu_offload: 0,
         reserved: 0,
         task: c"speech-recognition".as_ptr(),
     };
@@ -349,18 +356,18 @@ unsafe fn transcribe(engine: *mut sharplight_engine, model_path: &str, wav_path:
         user_data: (&mut transcript as *mut Transcript).cast(),
     };
     let mut live = ptr::null_mut();
-    check("live start", sharplight_transcription_live_start(model, &live_options, &mut live, &mut error), error)?;
+    check("live start", sharplight_live_transcription_start(model, &live_options, &mut live, &mut error), error)?;
     let piece = (wav.sample_rate / 10) as usize * wav.channels as usize;
     let mut pushed = Ok(());
     for chunk in wav.samples.chunks(piece) {
-        let status = sharplight_transcription_live_push(live, chunk.as_ptr(), chunk.len() / wav.channels as usize, wav.sample_rate, wav.channels, &mut error);
+        let status = sharplight_live_transcription_push(live, chunk.as_ptr(), chunk.len() / wav.channels as usize, wav.sample_rate, wav.channels, &mut error);
         pushed = check("live push", status, error);
         if pushed.is_err() {
             break;
         }
     }
     // Always finish a started transcription: it releases the handle (and reports a failure the pushes saw).
-    let finished = check("live finish", sharplight_transcription_live_finish(live, &mut error), error);
+    let finished = check("live finish", sharplight_live_transcription_finish(live, &mut error), error);
     pushed.and(finished)?;
     println!("live transcript ({} updates): {}", transcript.updates, transcript.finals);
     if transcript.finals.trim().is_empty() {

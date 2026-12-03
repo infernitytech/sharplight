@@ -6,12 +6,12 @@ using Sharplight.Tasks;
 namespace Sharplight.Studio.Tests.Fakes;
 
 /// <summary>A speech synthesizer that returns a sine tone and records what it was asked.</summary>
-internal sealed class FakeSynthesizer(string architecture = "outetts") : ISpeechSynthesizer, IVoiceCloner, ISpeechLanguageList
+internal sealed class FakeSynthesizer(string architecture = "outetts") : ISpeechSynthesizer, IVoiceCloner
 {
     public TaskClientMetadata Metadata { get; } = new(Sharplight.Models.ModelKinds.SpeechSynthesis, "fake-tts", architecture);
 
     /// <summary>The language names the model takes (OmniVoice), empty for none.</summary>
-    public IReadOnlyList<string> LanguageNames { get; set; } = [];
+    public IReadOnlyList<string> SupportedLanguages { get; set; } = [];
 
     public int SampleRate => 24000;
 
@@ -29,7 +29,7 @@ internal sealed class FakeSynthesizer(string architecture = "outetts") : ISpeech
     public Task<SpeechSynthesisResult> SynthesizeAsync(string text, SpeechSynthesisOptions? options = null, CancellationToken cancellationToken = default)
     {
         Requests.Add((text, options, false));
-        return Task.FromResult(new SpeechSynthesisResult(Tone(1), options?.Voice));
+        return Task.FromResult(new SpeechSynthesisResult(Tone(1), options?.Voice?.ToString()));
     }
 
     public async IAsyncEnumerable<AudioBuffer> SynthesizeStreamingAsync(string text, SpeechSynthesisOptions? options = null,

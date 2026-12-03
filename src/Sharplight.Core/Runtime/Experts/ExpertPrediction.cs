@@ -14,7 +14,7 @@ namespace Sharplight.Runtime.Experts;
 /// copied too; those copies run on the layer's device and only the predicted experts go to the CPU (<see cref="OnLayerDeviceAttribute"/>).
 /// </summary>
 /// <remarks>
-/// The store's <see cref="ExpertStore.PredictionLayers"/> (<see cref="Tasks.TaskLoadOptions.ExpertPredictionLayers"/>) decides how many layers
+/// The store's <see cref="ExpertStore.PredictionLayers"/> (<see cref="Tasks.ExpertOptions.PredictionLayers"/>) decides how many layers
 /// ahead are predicted (0: none). Measurement overrides: <c>SHARPLIGHT_EXPERT_PREDICT</c> <c>0</c> / <c>off</c> adds no nodes, <c>trace</c>
 /// adds them but only writes the predictions to the access trace (<c>SHARPLIGHT_EXPERT_TRACE</c>, lines <c>P</c>), any other value predicts
 /// at least the next layer; <c>SHARPLIGHT_EXPERT_PREDICT_AHEAD=1|2</c> sets the layers ahead.
@@ -74,15 +74,14 @@ internal static class ExpertPrediction
     /// </summary>
     public static ExpertAdmission AdmissionAt(int ahead)
     {
-        bool ranksSet = (ahead >= 2 && int.TryParse(FeatureToggles.Read("SHARPLIGHT_EXPERT_PREDICT_RANKS2"), out int r) && r > 0)
-            || (int.TryParse(FeatureToggles.Read("SHARPLIGHT_EXPERT_PREDICT_RANKS"), out r) && r > 0);
-        if (float.TryParse(FeatureToggles.Read("SHARPLIGHT_EXPERT_PREDICT_MASS"), System.Globalization.NumberStyles.Float,
-                System.Globalization.CultureInfo.InvariantCulture, out float mass) && mass > 0)
+        int? ranks = (ahead >= 2 && FeatureToggles.ReadInt("SHARPLIGHT_EXPERT_PREDICT_RANKS2") is int second and > 0 ? second : (int?)null)
+            ?? (FeatureToggles.ReadInt("SHARPLIGHT_EXPERT_PREDICT_RANKS") is int first and > 0 ? first : (int?)null);
+        if (FeatureToggles.ReadDouble("SHARPLIGHT_EXPERT_PREDICT_MASS") is double mass and > 0)
         {
-            return new ExpertAdmission(ranksSet ? r : int.MaxValue, Math.Min(mass, 1f));
+            return new ExpertAdmission(ranks ?? int.MaxValue, (float)Math.Min(mass, 1.0));
         }
 
-        return new ExpertAdmission(ranksSet ? r : -1, 0);
+        return new ExpertAdmission(ranks ?? -1, 0);
     }
 
     /// <summary>Whether a prediction reads ahead (else it is only traced).</summary>

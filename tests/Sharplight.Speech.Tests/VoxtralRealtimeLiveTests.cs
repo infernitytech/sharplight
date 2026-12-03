@@ -40,7 +40,7 @@ public sealed class VoxtralRealtimeLiveTests
     {
         using var loaded = Load(model, clip, device);
         using var recognizer = new CausalAudioSpeechRecognizer(loaded);
-        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(recognizer.SampleRate).Samples.ToArray();
+        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ConvertTo(recognizer.SampleRate, 1).Samples.ToArray();
         var whole = recognizer.Encode(samples, TestContext.Current.CancellationToken);
         foreach (int piece in new[] { 3331, 16000 })
         {
@@ -66,7 +66,7 @@ public sealed class VoxtralRealtimeLiveTests
     {
         using var loaded = Load(model, clip, device);
         using var recognizer = new CausalAudioSpeechRecognizer(loaded);
-        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(recognizer.SampleRate).Samples.ToArray();
+        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ConvertTo(recognizer.SampleRate, 1).Samples.ToArray();
         await CheckAsync(recognizer, samples, $"{model} {clip} {device}");
     }
 
@@ -76,7 +76,7 @@ public sealed class VoxtralRealtimeLiveTests
     {
         using var loaded = Load(Tiny, SpeechEnvironment.LibriSpeechName, "cpu");
         using var recognizer = new CausalAudioSpeechRecognizer(loaded);
-        var clip = WavFile.Read(SpeechEnvironment.Audio(SpeechEnvironment.LibriSpeechName)).ToModelInput(recognizer.SampleRate).Samples.ToArray();
+        var clip = WavFile.Read(SpeechEnvironment.Audio(SpeechEnvironment.LibriSpeechName)).ConvertTo(recognizer.SampleRate, 1).Samples.ToArray();
         await CheckAsync(recognizer, [.. clip, .. clip, .. clip], "tiny x3");
     }
 
@@ -95,7 +95,7 @@ public sealed class VoxtralRealtimeLiveTests
                 TestContext.Current.CancellationToken);
             using var recognizer = new CausalAudioSpeechRecognizer(loaded);
             Assert.True(recognizer.StreamsNatively);
-            var samples = WavFile.Read(SpeechEnvironment.Jfk).ToModelInput(recognizer.SampleRate).Samples.ToArray();
+            var samples = WavFile.Read(SpeechEnvironment.Jfk).ConvertTo(recognizer.SampleRate, 1).Samples.ToArray();
             using var original = new CausalAudioSpeechRecognizer(source);
             var expected = await original.TranscribeAsync(new AudioBuffer(samples, recognizer.SampleRate), cancellationToken: TestContext.Current.CancellationToken);
             Assert.Equal(expected.Text, (await CheckAsync(recognizer, samples, "tiny package")).Text);
@@ -106,7 +106,7 @@ public sealed class VoxtralRealtimeLiveTests
         }
     }
 
-    private static async Task<Transcription> CheckAsync(CausalAudioSpeechRecognizer recognizer, float[] samples, string label)
+    private static async Task<SpeechRecognitionResult> CheckAsync(CausalAudioSpeechRecognizer recognizer, float[] samples, string label)
     {
         var token = TestContext.Current.CancellationToken;
         var whole = await recognizer.TranscribeAsync(new AudioBuffer(samples, recognizer.SampleRate), cancellationToken: token);

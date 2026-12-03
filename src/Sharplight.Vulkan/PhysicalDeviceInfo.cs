@@ -498,7 +498,7 @@ internal sealed unsafe class PhysicalDeviceInfo
 
     public DeviceInfo ToDeviceInfo(int index) => new()
     {
-        Provider = "vulkan",
+        Provider = VulkanProvider.ProviderName,
         Index = index,
         Name = Name,
         Kind = Type switch

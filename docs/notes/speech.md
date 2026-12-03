@@ -105,7 +105,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `SHARPLIGHT_CONV1D_GEMM_MIN_ROWS=0`) times the GEMM and direct Conv1d forms on the speech / codec shapes.
 
 - Canary GGUF (#943, `CanaryGgufMapping`, `CanaryGgufParityTests`): transcribe.cpp's `canary` files share the FastConformer encoder / front-end mapping
-  with `ParakeetGgufMapping` (its `internal static` helpers). The Mac mini has `~/models/speech-gguf/canary-{1b-v2-{F16,Q8_0},1b-flash-Q8_0,180m-flash-Q8_0}.gguf`
+  with `ParakeetGgufMapping` (its `internal static` helpers). The Mac mini has `~/models/speech-gguf/canary-{1b-v2-{F16,Q8_0},1b-flash-Q8_0,180m-flash-Q8_0,1b-Q8_0}.gguf`
+  (canary-1b: the older `canary` prompt format, task slot `-3` in `speech.prompt_template_ids`, #975). Q8_0 transcripts may differ from transcribe.cpp's by a
+  near-tie word (ggml multiplies with Q8_0 activations; CPU numerics changes such as #1019's libm-free exp / tanh flip them), so the test allows one word edit in 50
   and `~/models/audio/librispeech-1272-128104-0004.wav` (from hf-internal-testing/librispeech_asr_dummy); `transcribe-cli --backend cpu -l en` gives the reference
   text. NeMo's decoder position table (the GGUF's) interleaves sin / cos, transformers' concatenates them: both right, transformers' conversion permutes
   the decoder's hidden channels to [even | odd] (#974). Never mix the two layouts. NeMo reference: venv `~/venvs/nemo` on fedora-ws (nemo_toolkit 3.0, torch CPU),
@@ -147,7 +149,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   kyutai/tts-voices files under the release's `voices/` (attachments `voices/<name>.f32`). Tiny model `tools/make-tiny-moshi-tts.py` → `~/models/s2s/tiny-moshi-tts`
   (Mimi hard-linked from `stt-1b-en_fr`), reference `tools/make_moshi_tts_reference.py` → `tiny-moshi-tts-ref`; `MoshiTtsTests` (`SHARPLIGHT_MOSHI_TTS` / `_REF`).
   Real CFG / audio-prefix voices / voice files by path (#1042, section 45.3.1, `MoshiTtsGuidanceTests`): models without a cross condition (tts-0.75b-en-public) get the Mimi
-  encoder and take a recording as prefix (`ReferenceAudio`, WAV path in `Voice`, `VoiceProfile` `codes`); without a `cfg` condition guidance is real CFG on a second compiled
+  encoder and take a recording as prefix (`SpeechVoice.FromRecording`, WAV path in `Voice`, a profile's `codes`); without a `cfg` condition guidance is real CFG on a second compiled
   temporal step. Tiny `tiny-moshi-tts-public` / `-nocfg` + refs: artifact `models/tiny-moshi-tts-guidance-issue-1042.tar.gz`; 9031898e6dc8 has the venv `~/venvs/moshi`
   (torch CPU + moshi 0.2.13) and `~/models/s2s/tts-0.75b-en-public`. The reference script needs `n_q` = the model's (it passes config `n_q`).
   Studio's *Converse* page (#871, `ConversePageViewModel`): live mic streaming through `IAudioRecorder.StartStream` (`CaptureStream`), fakes

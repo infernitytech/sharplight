@@ -83,12 +83,12 @@ internal sealed unsafe class LogSink(delegate* unmanaged[Cdecl]<void*, int, byte
     /// <summary>The level of a <c>sharplight_log_level</c>.</summary>
     public static LogLevel LevelOf(int level) => level switch
     {
-        0 or 3 => LogLevel.Information,
+        3 => LogLevel.Information,
         1 => LogLevel.Trace,
         2 => LogLevel.Debug,
         4 => LogLevel.Warning,
         5 => LogLevel.Error,
-        _ => throw NativeApiException.InvalidArgument($"log_level {level} is not a sharplight_log_level."),
+        _ => throw NativeApiException.InvalidArgument($"log_level {level} is not a sharplight_log_level (SHARPLIGHT_LOG_TRACE 1 to SHARPLIGHT_LOG_ERROR 5; SHARPLIGHT_ENGINE_OPTIONS_INIT sets SHARPLIGHT_LOG_INFO)."),
     };
 
     private static int NativeLevel(LogLevel level) => level switch

@@ -87,7 +87,7 @@ public sealed class DeviceProfileTests
     {
         Devices = [new DeviceSlot { Device = device }],
         Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256, SymbolBounds = new Dictionary<string, long> { ["R"] = 64 }, CacheFor = artifacts.For },
-        ReservePerDevice = 0,
+        DeviceReserveBytes = 0,
     });
 
     private static RunParameters Parameters()

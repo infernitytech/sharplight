@@ -68,7 +68,7 @@ internal static class SmokeCommand
         var engine = EngineServices.From(container);
         using var runtime = new EngineModelRuntime(engine, () => settings.Current.Residency, null, () => settings.Current.UseCompilationCache,
             logs.CreateLogger<EngineModelRuntime>(), cpuThreads: () => settings.Current.CpuThreads > 0 ? settings.Current.CpuThreads : null);
-        var runner = new SmokeRunner(container.GetRequiredService<IFeedService>(), runtime, container.GetRequiredService<IAudioDecoder>(),
+        var runner = new SmokeRunner(container.GetRequiredService<IFeedService>(), runtime, container.GetRequiredService<IAudioFileDecoder>(),
             Path.Combine(paths.DataDirectory, "smoke"), log, provider);
         using var cancel = new CancellationTokenSource(Timeout);
         return runner.RunAsync(Program.Version, $"{layout.Mode} at {layout.Description}", cancel.Token).GetAwaiter().GetResult();

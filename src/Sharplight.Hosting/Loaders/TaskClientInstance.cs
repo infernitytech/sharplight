@@ -9,12 +9,12 @@ namespace Sharplight.Hosting.Loaders;
 /// </summary>
 /// <param name="clients">The clients.</param>
 /// <param name="residentBytes">Device bytes they hold (0 = unknown).</param>
-/// <param name="kind">The host kind (<see cref="ModelKind.Embedding"/> for an embedder, <see cref="ModelKind.Reranker"/> for a reranker, ...).</param>
+/// <param name="kind">The host kind (<see cref="HostedModelKind.Embedding"/> for an embedder, <see cref="HostedModelKind.Reranker"/> for a reranker, ...).</param>
 /// <param name="ownsClients">Dispose the clients with the instance.</param>
-public sealed class TaskClientInstance(IReadOnlyList<ITaskClient> clients, long residentBytes, ModelKind kind, bool ownsClients = true) : LoadedModel, ITaskClientModel
+public sealed class TaskClientInstance(IReadOnlyList<ITaskClient> clients, long residentBytes, HostedModelKind kind, bool ownsClients = true) : LoadedModel, ITaskClientModel
 {
     /// <inheritdoc/>
-    public override ModelKind Kind => kind;
+    public override HostedModelKind Kind => kind;
 
     /// <inheritdoc/>
     public override long ResidentBytes => residentBytes;

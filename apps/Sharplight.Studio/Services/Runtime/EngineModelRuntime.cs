@@ -174,7 +174,8 @@ internal sealed class EngineModelRuntime : IModelRuntime
             {
                 _logger.LogInformation("Loading a {Kind} model on {Device} ({Provider})", request.Kind, model.Device.Name, ProviderTitles.Of(model.Device.Provider));
                 progress?.Report(LoadStatus.Message($"Loading {Path.GetFileName(request.Path)} on {model.Device.Name}"));
-                await Host.LoadAsync(request.Id, cancellationToken).ConfigureAwait(false);
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, model.Abandon.Token);
+                await Host.LoadAsync(request.Id, linked.Token).ConfigureAwait(false);
                 return model;
             }
             catch (Exception loadError)
@@ -460,13 +461,11 @@ internal sealed class EngineModelRuntime : IModelRuntime
         TextEmbeddingLoadDefaults.Apply(options);
         options.ModelPath = request.Path;
         options.Devices = [.. slots];
-        options.DisabledFeatures = disabled;
-        options.AllowReducedPrecision = request.Settings.AllowReducedPrecision;
+        options.DisabledFeatures.UnionWith(disabled);
         options.MatrixPrecision = request.Settings.MatrixPrecision;
         options.Adapter.PackageGraphs = request.Settings.PackageGraphs;
         options.Log = LoadLog(model.OnLoadMessage);
         options.Progress = new SynchronousProgress<LoadProgress>(model.OnLoadProgress);
-        options.CancellationToken = model.Abandon.Token;
         return new TaskModelLoader(taskKind, options,
             [.. slots.Select(slot => new ComputeDeviceMemoryDomain(slot.Device))], _engine.Services, model.Abandon.Token);
     }
@@ -497,20 +496,15 @@ internal sealed class EngineModelRuntime : IModelRuntime
             ModelPath = request.Path,
             Devices = [.. slots],
             Fallback = offload ? new DeviceSlot { Device = Open(cpu!, disabled) } : null,
-            ExpertsOnDisk = offload && settings.ExpertsOnDisk,
-            ExpertReadDepth = settings.ExpertReadDepth,
-            ExpertPredictionLayers = settings.ExpertPredictionLayers,
+            Experts = Experts(settings, offload),
             MatrixPrecision = settings.MatrixPrecision,
             Adapter = { PackageGraphs = settings.PackageGraphs },
             ContextLength = settings.ContextLength,
             MaxBatchTokens = settings.BatchTokens,
             Auxiliary = (request.Auxiliary ?? []).ToDictionary(entry => entry.Role, entry => entry.Path, StringComparer.Ordinal),
             DisabledFeatures = CompileDisabledFeatures(disabled, settings),
-            BlockScaledFp8 = settings.BlockScaledFp8,
-            AllowReducedPrecision = settings.AllowReducedPrecision,
             Log = LoadLog(model.OnLoadMessage),
             Progress = new SynchronousProgress<LoadProgress>(model.OnLoadProgress),
-            CancellationToken = model.Abandon.Token,
         };
         return new TaskModelLoader(request.Kind, options, [.. slots.Select(slot => new ComputeDeviceMemoryDomain(slot.Device))], _engine.Services, model.Abandon.Token);
     }
@@ -526,21 +520,16 @@ internal sealed class EngineModelRuntime : IModelRuntime
         {
             Devices = [.. slots],
             Fallback = offload ? new DeviceSlot { Device = Open(cpu!, disabled) } : null,
-            ExpertsOnDisk = offload && settings.ExpertsOnDisk,
-            ExpertReadDepth = settings.ExpertReadDepth,
-            ExpertPredictionLayers = settings.ExpertPredictionLayers,
+            Experts = Experts(settings, offload),
             MatrixPrecision = settings.MatrixPrecision,
             Adapter = { PackageGraphs = settings.PackageGraphs },
             ContextLength = settings.ContextLength,
             MaxBatchTokens = settings.BatchTokens,
             KvCacheType = DataType.Get(settings.KvCacheType),
             DisabledFeatures = CompileDisabledFeatures(disabled, settings),
-            BlockScaledFp8 = settings.BlockScaledFp8,
-            AllowReducedPrecision = settings.AllowReducedPrecision,
             Auxiliary = ChatAuxiliary(request),
             Log = LoadLog(model.OnLoadMessage),
             Progress = new SynchronousProgress<LoadProgress>(model.OnLoadProgress),
-            CancellationToken = model.Abandon.Token,
         };
 
         var id = request.Id;
@@ -580,6 +569,22 @@ internal sealed class EngineModelRuntime : IModelRuntime
         return auxiliary;
     }
 
+    /// <summary>How routed experts are placed and read: the settings' expert options, with experts on disk only when a CPU takes the offload.</summary>
+    private static ExpertOptions Experts(LoadSettings settings, bool offload)
+    {
+        var experts = new ExpertOptions
+        {
+            OnDisk = offload && settings.ExpertsOnDisk,
+            ReadDepth = settings.ExpertReadDepth,
+            PredictionLayers = settings.ExpertPredictionLayers,
+            HostReserveBytes = settings.ExpertHostReserveGiB is { } reserve ? (long)(reserve * (1L << 30)) : null,
+            Reader = settings.ExpertReader,
+            CachePolicy = settings.ExpertCachePolicy,
+            SplitFromLayers = settings.SplitExperts,
+        };
+        return experts;
+    }
+
     /// <summary>
     /// The device features the compilations of a load must not use: the disabled ones, plus the FP4 GEMM (W4A4) when the load turns FP4
     /// activations off. The devices themselves are opened with <paramref name="disabled"/> only, so they stay shared with other loads.
@@ -590,6 +595,11 @@ internal sealed class EngineModelRuntime : IModelRuntime
         if (!settings.Fp4Activations)
         {
             features.Add(DeviceFeatures.BlockScaledFp4);
+        }
+
+        if (!settings.BlockScaledFp8)
+        {
+            features.Add(DeviceFeatures.BlockScaledFp8);
         }
 
         return features;

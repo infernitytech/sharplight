@@ -157,8 +157,7 @@ public class CosyVoiceTests
         const string Text = "The weather today is sunny with a light breeze, perfect for a walk in the park.";
         var options = new Sharplight.Speech.SpeechSynthesisOptions
         {
-            ReferenceAudio = recording,
-            ReferenceText = "And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+            Voice = Sharplight.Speech.SpeechVoice.FromRecording(recording, "And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country."),
             Sampling = new SamplingOptions { Seed = 7 },
         };
         await synthesizer.SynthesizeAsync("Hello.", options, TestContext.Current.CancellationToken);
@@ -197,13 +196,12 @@ public class CosyVoiceTests
         const string Text = "The weather today is sunny with a light breeze, perfect for a walk in the park.";
         var options = new Sharplight.Speech.SpeechSynthesisOptions
         {
-            ReferenceAudio = recording,
-            ReferenceText = "And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+            Voice = Sharplight.Speech.SpeechVoice.FromRecording(recording, "And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country."),
             Sampling = new SamplingOptions { Seed = 7 },
         };
         var voice = synthesizer.CloneVoice(recording, TestContext.Current.CancellationToken);
         var sampling = new SamplingOptions { Seed = 7, Temperature = 1f, TopK = 25, TopP = 0.8f };
-        var promptText = synthesizer.TextTokens(CosyVoiceSynthesizer.SystemPrompt + CosyVoiceSynthesizer.EndOfPrompt + options.ReferenceText);
+        var promptText = synthesizer.TextTokens(CosyVoiceSynthesizer.SystemPrompt + CosyVoiceSynthesizer.EndOfPrompt + options.Voice!.RecordingText);
         var speech = synthesizer.SpeechTokens(synthesizer.TextTokens(Text), promptText, voice.SpeechTokens, sampling, TestContext.Current.CancellationToken);
         var expected = synthesizer.Vocode(synthesizer.MelChunked(speech, voice, finalize: true)).Samples;
 

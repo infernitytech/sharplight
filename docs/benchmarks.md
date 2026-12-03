@@ -34722,7 +34722,33 @@ M=~/models/hfsnap TEXT=~/data/wikitext2_test.txt bench/results/s1023/scripts/ppl
 sharplight ~/models/hfsnap/Qwen3-8B-FP4 --provider cuda -p "The capital of France is" -n 16 --temp 0   # logs the KV cache choice
 ```
 
-## 335. Chunked gated delta rule prep (#1108, follow-up of §333): a key head's value heads share one prep workgroup — `delta_chunk_prep` 202 → 110 µs per Qwen3.8-27B layer at 2,048 rows (two-part), 87 → 70 µs (one-part); the state pass unchanged at 419 µs (8 x 256) and named as the remaining gap (RTX 4090, CUDA) (2026-12-03)
+## 335. Canary GGUF on Metal (#975, follow-up of #943): canary-1b-v2 F16 / Q8_0, canary-1b-flash, canary-180m-flash and canary-1b Q8_0 against transcribe.cpp — 11 s clip at par (0.06-0.27 s), 29 s clip 0.65-1.0x of transcribe.cpp for the 1B models, 180m-flash at par (Apple M6, Metal) (2026-12-03)
+
+Apple M6 (12 GPU cores, 16 GB), Mac mini of the fleet, GPU reserved for the session but the CPU shared with other agents (load average 12-20
+throughout, so ±15 % between rounds). Sharplight issue-975 (main `9f7e71aa` + the canary-1b prompt), `sharplight-transcribe <gguf> <wav> -l en
+--repeat 6` on Metal, runs 2-6 (the first includes the load and pipeline compilation, 0.7-3.3 s). Reference: transcribe.cpp `af4ea6d4` (0.5.2, the
+build of §326), `transcribe-cli -m <gguf> -l en --backend metal -r 6`, its `realtime` line, two rounds (one before, one after the Sharplight runs).
+Files: handy-computer/canary-*-gguf, the same file in both engines. Audio: jfk.wav (11.0 s), LibriSpeech dev-clean 1272-128104-0004 (29.4 s).
+
+| model | audio | Sharplight Metal | transcribe.cpp Metal | ratio (theirs / ours) |
+|---|---|---:|---:|---:|
+| canary-1b-v2 F16 | jfk 11 s | 0.148-0.168 s | 0.153 / 0.160 s | ~1.0x |
+| canary-1b-v2 F16 | 29.4 s | 0.654-0.798 s | 0.481 / 0.649 s | 0.65-0.95x |
+| canary-1b-v2 Q8_0 | jfk 11 s | 0.129-0.136 s | 0.129 / 0.179 s | 1.0-1.3x |
+| canary-1b-v2 Q8_0 | 29.4 s | 0.460-0.472 s | 0.368 / 0.451 s | 0.80-0.97x |
+| canary-1b-flash Q8_0 | jfk 11 s | 0.098-0.106 s | 0.111 / 0.115 s | 1.1x |
+| canary-1b-flash Q8_0 | 29.4 s | 0.394-0.418 s | 0.317 / 0.352 s | 0.80-0.88x |
+| canary-180m-flash Q8_0 | jfk 11 s | 0.064-0.065 s | 0.075 / 0.143 s | 1.2-2.2x |
+| canary-180m-flash Q8_0 | 29.4 s | 0.246-0.311 s | 0.245 / 0.391 s | 0.9-1.5x |
+| canary-1b Q8_0 (24 decoder layers) | jfk 11 s | 0.265-0.398 s | 0.243 / 0.259 s | 0.7-0.95x |
+| canary-1b Q8_0 (24 decoder layers) | 29.4 s | 1.032-1.271 s | 0.829 / 0.858 s | 0.70-0.80x |
+
+The 11 s clip is at par; on the 29 s clip (~80 tokens, a 368-row encoder window) the 1B models trail by 5-30 %, most for canary-1b, whose 24
+decoder layers make decoding the larger share — a follow-up profiles it. Transcripts: canary-1b-v2 F16 greedy ids equal transformers' on Metal
+(`CanaryGgufParityTests`, encoder within 5.5e-3 of the largest value); every Q8_0 transcript equals transcribe.cpp's except canary-1b-flash on the
+29 s clip ("up guards" for "Up Guards", a near tie; ggml multiplies Q8_0 weights with Q8_0-quantized activations).
+
+## 336. Chunked gated delta rule prep (#1108, follow-up of §333): a key head's value heads share one prep workgroup — `delta_chunk_prep` 202 → 110 µs per Qwen3.8-27B layer at 2,048 rows (two-part), 87 → 70 µs (one-part); the state pass unchanged at 419 µs (8 x 256) and named as the remaining gap (RTX 4090, CUDA) (2026-12-03)
 
 §333 (#1021) left the chunked delta rule of Qwen3.8-27B-FP8 at 29.9 ms per 2,048-row prompt step (48 layers; `delta_chunk_state` 19.8,
 `delta_chunk_prep` 8.8, `delta_chunk_qk` 1.3 ms on the RTX PRO 6000) against FlashInfer's fused sm_120 GDN kernel at 7.2 ms. This

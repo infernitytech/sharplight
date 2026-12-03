@@ -28,7 +28,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   producer kernel of such inputs takes the `YS` macros (conv_epilogue.slang / conv_ys.slang); `SHARPLIGHT_CONV_CL_SHARED=0` /
   `SHARPLIGHT_CONV_CL_SCALED_SHARED=0` stage per conv for A/B.
 
-- 16-bit recurrent states (`AdapterOptions.RecurrentStateType`, `--reduced-precision` → bf16): `GatedDeltaRule`, `SelectiveScan` and
+- 16-bit recurrent states (`AdapterOptions.RecurrentStateType`, `MatrixPrecision.Reduced` (`--matrix-precision reduced`) → bf16): `GatedDeltaRule`, `SelectiveScan` and
   `Wkv6/7` keep f32 math and round the state after every token (`state16.slang` on the GPU, `RecurrentState16` on the CPU; the
   chunked delta rule and the chunked Mamba-2 SSD scan after every 64-row chunk, #11 / #114, the chunked Wkv7 after every 32-row chunk, #161). Keep that rule in new recurrence kernels: it makes outputs independent of how
   rows are batched, which speculative verification and prefix-cache snapshots rely on.
@@ -48,7 +48,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   CUDA loads the chunk kernels' device-memory f16 fragments through a `uint*` (`WORD_FRAGS`; `sl_ld16`'s 4-byte element path: one load per
   word + `movmatrix`; #164, §204; faster for every form and plan on Blackwell too, §240). Keep such choices compile-time: a run-time alignment branch per fragment made the kernel slower. Time it
   with `BenchTests.ChunkedDeltaRule` (both providers).
-  The gated delta rule's prep runs `PREP_HPW` value heads of one key head per workgroup (#1108, benchmarks §335: K Kᵀ / Q Kᵀ once, the
+  The gated delta rule's prep runs `PREP_HPW` value heads of one key head per workgroup (#1108, benchmarks §336: K Kᵀ / Q Kᵀ once, the
   solves side by side, Tb written from the solve's registers; `DeltaChunkPrepHeads`, `SHARPLIGHT_DELTA_CHUNK_PREP_HEADS=1` off). The
   state pass is ~3/4 of the rule's time and its column-block plans are at their best already: the next step is a new design (#1116).
   `delta_chunk_state` skips the Tb / P tiles above the diagonal, so prep kernels must keep both lower triangular in 16-row tiles; the SSD

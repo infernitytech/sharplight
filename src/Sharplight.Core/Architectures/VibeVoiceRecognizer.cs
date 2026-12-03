@@ -85,7 +85,7 @@ internal sealed class VibeVoiceRecognizer : ISpeechRecognizer
     }
 
     /// <inheritdoc/>
-    public async Task<Transcription> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
+    public async Task<SpeechRecognitionResult> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(audio);
         var segments = new List<TranscriptionSegment>();
@@ -95,7 +95,7 @@ internal sealed class VibeVoiceRecognizer : ISpeechRecognizer
         }
 
         string text = string.Join(" ", segments.Select(s => s.Text.Trim()).Where(t => t.Length > 0));
-        return new Transcription(text, options?.Language, segments, audio.Duration);
+        return new SpeechRecognitionResult(text, options?.Language, segments, audio.Duration);
     }
 
     /// <inheritdoc/>
@@ -104,7 +104,7 @@ internal sealed class VibeVoiceRecognizer : ISpeechRecognizer
     {
         ArgumentNullException.ThrowIfNull(audio);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        options ??= SpeechRecognitionOptions.Default;
+        options ??= new SpeechRecognitionOptions();
         if (options.Translate)
         {
             throw new NotSupportedException("This model transcribes only; it does not translate.");
@@ -113,7 +113,7 @@ internal sealed class VibeVoiceRecognizer : ISpeechRecognizer
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var samples = audio.ToModelInput(SampleRate).Samples.ToArray();
+            var samples = audio.ConvertTo(SampleRate, 1).Samples.ToArray();
             _encoder ??= await Task.Run(() => _model.CompileComponent(VibeVoiceAsrAdapter.AudioEncoderRole, VibeVoiceAsrAdapter.EncodeGraph, null, cancellationToken: cancellationToken), cancellationToken).ConfigureAwait(false);
             _session ??= await Task.Run(() => _llm.CreateSession(WellKnown.DecodeMultimodalGraph), cancellationToken).ConfigureAwait(false);
             int windowRows = Math.Max(VibeVoiceAsrAdapter.EncodeFrames, (int)(_session.ContextLength * 0.4));

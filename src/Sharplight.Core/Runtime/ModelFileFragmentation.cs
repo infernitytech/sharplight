@@ -283,12 +283,13 @@ public static unsafe partial class ModelFileFragmentation
 
     /// <summary>
     /// Starts <see cref="FindFragmented"/> on a thread-pool thread and logs each fragmented file's warning, once per file and process (until
-    /// the file changes); nothing where unsupported, without a log or with <c>SHARPLIGHT_FRAGMENTATION_CHECK=0</c>. Never throws.
+    /// the file changes); nothing where unsupported, without a log or with <c>SHARPLIGHT_FRAGMENTATION_CHECK=0</c>
+    /// (loads skip the call when <see cref="Tasks.TaskLoadOptions.FragmentationCheck"/> is off and the toggle does not force it on). Never throws.
     /// </summary>
     internal static void StartCheck(string path, IEnumerable<KeyValuePair<string, string>>? auxiliary, Action<string>? log)
     {
         if (!IsSupported || log is null || string.IsNullOrEmpty(path)
-            || FeatureToggles.Read("SHARPLIGHT_FRAGMENTATION_CHECK") is "0" or "off" or "false")
+            || ProcessOverrides.FragmentationCheck == false)
         {
             return;
         }

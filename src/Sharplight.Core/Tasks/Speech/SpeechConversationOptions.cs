@@ -21,11 +21,8 @@ public sealed record SpeechConversationOptions
     public TimeSpan ListenAfter { get; init; } = TimeSpan.FromSeconds(5);
 
     /// <summary>
-    /// The frames of model audio per streamed update of <see cref="ISpeechConversation.ConverseAsync"/> (Moshi: 80 ms each); fewer means less latency and more decoder runs.
+    /// The frames of model audio per streamed update of <see cref="ISpeechConversation.RespondStreamingAsync"/> (Moshi: 80 ms each); fewer means less latency and more decoder runs.
     /// Default 4 (320 ms).
     /// </summary>
     public int ChunkFrames { get; init; } = 4;
-
-    /// <summary>The defaults.</summary>
-    public static SpeechConversationOptions Default { get; } = new();
 }

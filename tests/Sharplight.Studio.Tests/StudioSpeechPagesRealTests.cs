@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
-using Sharplight.Audio;
 using Sharplight.Models;
 using Sharplight.Studio.ViewModels.Inference.Parameters;
 using Sharplight.Studio.ViewModels.Speech;
@@ -41,7 +40,7 @@ public sealed partial class StudioSpeechPagesRealTests
 
         Assert.Contains(Quote, page.TranscriptText, StringComparison.OrdinalIgnoreCase);
         Assert.NotEmpty(page.Segments);
-        double duration = WavFile.Read(jfk).Duration.TotalSeconds;
+        double duration = TestWav.Read(jfk).Duration.TotalSeconds;
         double previousEnd = 0;
         foreach (var segment in page.Segments)
         {
@@ -119,7 +118,7 @@ public sealed partial class StudioSpeechPagesRealTests
         string jfk = RealStudioSession.Require("audio/jfk.wav");
         using var session = new RealStudioSession();
         await session.LoadAsync(id, path, ModelKinds.SpeechRecognition, TestContext.Current.CancellationToken);
-        var clip = WavFile.Read(jfk).ToModelInput(rate);
+        var clip = TestWav.Read(jfk).ConvertTo(rate, 1);
         session.Audio.Microphone = clip.Samples.ToArray();
 
         var page = new TranscribePageViewModel(session.Services, new Fakes.FakeNavigator()) { IsLiveMode = true };
@@ -174,7 +173,7 @@ public sealed partial class StudioSpeechPagesRealTests
         string target = Path.Combine(session.Directory, "speech.wav");
         session.Platform.SaveTo = target;
         await page.SaveCommand.ExecuteAsync(null);
-        var exported = WavFile.Read(target);
+        var exported = TestWav.Read(target);
         Assert.Equal(sampleRate, exported.SampleRate);
         Assert.True(exported.Duration.TotalSeconds > 1.5, $"{exported.Duration.TotalSeconds:0.0} s");
         Assert.True(RealStudioSession.IsAudible(exported.Samples.ToArray()));

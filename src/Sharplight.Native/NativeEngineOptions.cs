@@ -13,6 +13,13 @@ internal unsafe struct NativeEngineOptions
     public nuint ProviderCount;
     public delegate* unmanaged[Cdecl]<void*, int, byte*, byte*, void> LogCallback;
     public void* LogUserData;
+    public byte* VulkanLibrary;
+    public uint* VulkanDevices;
+    public nuint VulkanDeviceCount;
+    public ulong DeviceMemoryLimit;
+    public ulong MaxAllocation;
+    public byte** FeatureToggles;
+    public nuint FeatureToggleCount;
     public int LogLevel;
     public uint Reserved;
 }

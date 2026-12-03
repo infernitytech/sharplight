@@ -12,7 +12,7 @@ public sealed class FuzzTests
     {
         Assert.SkipUnless(Native.NativeAudioLibrary.IsAvailable, "native library not built");
         byte[] original = File.ReadAllBytes(Path.Combine(TestSignals.FixtureDirectory, file));
-        var decoder = new NativeAudioDecoder();
+        var decoder = new NativeAudioFileDecoder();
         var random = new Random(1234);
         for (int iteration = 0; iteration < 150; iteration++)
         {

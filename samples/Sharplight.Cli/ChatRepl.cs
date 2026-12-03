@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Hosting;
+using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
@@ -38,7 +39,7 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
         services.AddSharplightHosting(options =>
         {
             // One model the user asked for: no memory kept back, the host only refuses what does not fit at all.
-            options.Reserve = 0;
+            options.ReserveBytes = 0;
             options.DisabledFeatures.AddRange(runtime.DisabledFeatures);
             options.Models.Add(new HostedModelOptions
             {
@@ -49,8 +50,6 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
                 BatchTokens = runtime.BatchTokens,
                 KvCacheType = runtime.KvCacheType?.Name,
                 CpuOffload = runtime.CpuOffload,
-                ExpertsOnDisk = runtime.ExpertsOnDisk,
-                ExpertCacheGiB = runtime.ExpertCacheBytes is { } cache ? cache / (double)(1L << 30) : null,
                 // A multi-sequence decoder can roll its context back to the part the next turn's prompt shares (the template rewrites
                 // the end of earlier answers, e.g. drops their reasoning), which the single-slot decoder cannot; a paged pool of one
                 // context keeps the memory at one slot's.
@@ -59,11 +58,9 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
                 Lazy = true,
                 Auxiliary = settings.AudioTowerPath is { } tower ? new Dictionary<string, string> { [Vision.AuxiliaryRoles.Audio] = tower } : null,
             });
-            options.Defaults.ReducedPrecision = runtime.ReducedPrecision;
             options.Defaults.MatrixPrecision = runtime.MatrixPrecision ?? options.Defaults.MatrixPrecision;
             options.Defaults.PackageGraphs = runtime.PackageGraphs ?? options.Defaults.PackageGraphs;
-            options.Defaults.ExpertReadDepth = runtime.ExpertReadDepth;
-            options.Defaults.ExpertPredictionLayers = runtime.ExpertPredictionLayers ?? options.Defaults.ExpertPredictionLayers;
+            HostingOptionsBuilder.ApplyExperts(options.Defaults.Experts ??= new(), runtime);
             options.CpuThreads = runtime.Threads;
             options.ConfigureLoad = (_, load) =>
             {
@@ -76,8 +73,8 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
 
         await using var provider = services.BuildServiceProvider();
         var manager = provider.GetRequiredService<IModelHostManager>();
-        using var lease = await manager.Host.AcquireAsync(settings.Model, ModelKind.Chat, cancellationToken);
-        var service = ((IChatModel)lease.As<Llm.Serving.Hosting.LoadedModel>()).Service;
+        using var lease = await manager.Host.AcquireAsync(settings.Model, HostedModelKind.Chat, cancellationToken);
+        var service = lease.As<IChatModel>().Service;
         if (!service.HasChatTemplate)
         {
             throw new SampleException("The model has no chat template; it cannot be used for chat.");
@@ -179,8 +176,8 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
         {
             Messages = [.. _history],
             MaxTokens = settings.MaxTokens,
-            Sampling = new SamplingParams { Temperature = settings.Temperature },
-            EnableThinking = settings.Think ? null : false,
+            Sampling = new SamplingOptions { Temperature = settings.Temperature },
+            Reasoning = settings.Think ? null : ChatReasoning.Off,
         };
 
         var content = new StringBuilder();
@@ -192,7 +189,7 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
         using var interrupt = ConsoleInterrupt.Begin(cancellationToken);
         try
         {
-            await foreach (var chunk in service.StartChat(request, interrupt.Token).ReadAllAsync(interrupt.Token))
+            await foreach (var chunk in service.Submit(request, interrupt.Token).ReadAllAsync(interrupt.Token))
             {
                 if (chunk.Reasoning is { } thought)
                 {
@@ -203,14 +200,14 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
                     }
                 }
 
-                if (chunk.Content is { } text)
+                if (chunk.Text is { } text)
                 {
                     content.Append(text);
                     Console.Write(text);
                 }
 
                 usage = chunk.Usage ?? usage;
-                error = chunk.Error ?? error;
+                error = chunk.Failure?.Message ?? error;
             }
         }
         catch (OperationCanceledException) when (interrupt.Interrupted && !cancellationToken.IsCancellationRequested)

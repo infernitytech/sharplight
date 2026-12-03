@@ -13,8 +13,9 @@ namespace Sharplight.Import.Gguf;
 /// buffer: sin and cos interleaved, scaled by 1 / √hidden, as transcribe.cpp uses it) is the learned-position table. transformers' [sin | cos]
 /// table is the same one in its checkpoint's channel order: its conversion permutes the decoder's hidden channels to [even | odd] (#974). Files whose encoder is narrower than the decoder (canary-180m-flash,
 /// <c>enc.proj</c>) get the encoder projection. The prompt is NeMo's <c>canary2</c> template (start of context, start of transcript, emotion,
-/// source and target language, punctuation, no inverse text normalization, no timestamps, no diarization); the older <c>canary</c> format
-/// (canary-1b) is not supported.
+/// source and target language, punctuation, no inverse text normalization, no timestamps, no diarization) or, for the older <c>canary</c>
+/// format (canary-1b), start of transcript, source language, task (transcribe / translate), target language and punctuation (transcribe.cpp's
+/// <c>build_prompt_canary</c>).
 /// </summary>
 internal sealed partial class CanaryGgufMapping : IGgufArchitectureMapping
 {
@@ -36,9 +37,9 @@ internal sealed partial class CanaryGgufMapping : IGgufArchitectureMapping
         }
 
         string format = Text(g, Canary + "tokenizer.prompt_format", "");
-        if (format != "canary2")
+        if (format is not ("canary2" or "canary"))
         {
-            yield return $"The Canary prompt format '{format}' is not supported (canary2 only: canary-1b-v2, canary-1b-flash, canary-180m-flash).";
+            yield return $"The Canary prompt format '{format}' is not supported (canary2: canary-1b-v2, canary-1b-flash, canary-180m-flash; canary: canary-1b).";
         }
 
         if (!Bool(g, Canary + "decoder.pre_ln", true))
@@ -88,7 +89,7 @@ internal sealed partial class CanaryGgufMapping : IGgufArchitectureMapping
         result[a + "norm_eps"] = 1e-5f;
         result[a + "pre_norm"] = true;
         result[a + "mlp.activation"] = activation == "swish" ? "silu" : activation;
-        result[a + "decoder_start_token"] = Int(g, Special + "startofcontext_id");
+        result[a + "decoder_start_token"] = StartId(g);
         result[a + "context_length"] = Int(g, Canary + "decoder.max_position", 1024);
         result[a + "cross_attention.cached"] = true;
         return result;
@@ -126,21 +127,31 @@ internal sealed partial class CanaryGgufMapping : IGgufArchitectureMapping
         metadata[CanonicalKeys.TokenizerPre] = "default";
         metadata[CanonicalKeys.TokenizerAddSpacePrefix] = true;
         metadata[CanonicalKeys.TokenizerAddBos] = false;
-        var tokens = metadata.GetValueOrDefault(CanonicalKeys.TokenizerTokens) as string[] ?? [];
-        int emotion = Array.IndexOf(tokens, "<|emo:undefined|>");
-        if (emotion < 0)
-        {
-            throw new InvalidDataException("canary GGUF: the vocabulary has no '<|emo:undefined|>'.");
-        }
-
-        int start = Int(g, Special + "startofcontext_id");
+        int start = StartId(g);
         metadata[SpeechKeys.StartId] = start;
         metadata[SpeechKeys.EndId] = Int(g, Special + "endoftext_id");
-        metadata[SpeechKeys.PromptTemplateIds] = (int[])
-        [
-            start, Int(g, Special + "startoftranscript_id"), emotion, -1, -2, Int(g, Special + "pnc_id"), Int(g, Special + "noitn_id"),
-            Int(g, Special + "notimestamp_id"), Int(g, Special + "nodiarize_id"),
-        ];
+        if (IsCanary1(g))
+        {
+            // canary-1b: <|startoftranscript|> <|source|> <|transcribe|> or <|translate|> <|target|> <|pnc|>.
+            metadata[SpeechKeys.TranscribeId] = Int(g, Special + "transcribe_id");
+            metadata[SpeechKeys.TranslateId] = Int(g, Special + "translate_id");
+            metadata[SpeechKeys.PromptTemplateIds] = (int[])[start, -1, -3, -2, Int(g, Special + "pnc_id")];
+        }
+        else
+        {
+            var tokens = metadata.GetValueOrDefault(CanonicalKeys.TokenizerTokens) as string[] ?? [];
+            int emotion = Array.IndexOf(tokens, "<|emo:undefined|>");
+            if (emotion < 0)
+            {
+                throw new InvalidDataException("canary GGUF: the vocabulary has no '<|emo:undefined|>'.");
+            }
+
+            metadata[SpeechKeys.PromptTemplateIds] = (int[])
+            [
+                start, Int(g, Special + "startoftranscript_id"), emotion, -1, -2, Int(g, Special + "pnc_id"), Int(g, Special + "noitn_id"),
+                Int(g, Special + "notimestamp_id"), Int(g, Special + "nodiarize_id"),
+            ];
+        }
 
         // The language list: general.languages (single-vocabulary files) or the aggregate tokenizer's sub-vocabulary codes, each with its
         // stt.canary.special.lang.<code>_id.
@@ -159,6 +170,11 @@ internal sealed partial class CanaryGgufMapping : IGgufArchitectureMapping
         metadata[SpeechKeys.DefaultLanguage] = languages.Contains("en") ? "en" : languages.FirstOrDefault() ?? "en";
         metadata[SpeechKeys.MaxTextTokens] = 512;
     }
+
+    // The older canary prompt format (canary-1b) starts with the start-of-transcript token; canary2 with the start of context.
+    private static bool IsCanary1(GgufMetadataView g) => Text(g, Canary + "tokenizer.prompt_format", "") == "canary";
+
+    private static int StartId(GgufMetadataView g) => Int(g, Special + (IsCanary1(g) ? "startoftranscript_id" : "startofcontext_id"));
 
     private static int Int(GgufMetadataView g, string key)
         => g.All.TryGetValue(key, out var value) ? Convert.ToInt32(value, CultureInfo.InvariantCulture) : throw new InvalidDataException($"canary GGUF: missing '{key}'.");

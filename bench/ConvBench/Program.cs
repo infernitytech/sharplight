@@ -149,8 +149,8 @@ static (double Ms, string Report) Measure(IComputeDevice device, ConvCase c, Dat
     using var model = CompiledModel.Compile(b.Build(), new PlacementOptions
     {
         Devices = [new DeviceSlot { Device = device }],
-        Compile = new CompileOptions { MaxTokens = 1, AllowReducedPrecision = !strict },
-        ReservePerDevice = 0,
+        Compile = new CompileOptions { MaxTokens = 1, MatrixPrecision = strict ? MatrixPrecision.Strict : MatrixPrecision.Reduced },
+        DeviceReserveBytes = 0,
     });
     foreach (var input in inputs)
     {

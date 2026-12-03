@@ -33,7 +33,7 @@ public sealed class QwenFixture : IDisposable
             _slot = new DeviceSlot { Device = cpu.OpenDevice(cpu.GetDevices()[0]) };
         }
         var model = TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Path, Devices = [_slot], ContextLength = 1024, MaxBatchTokens = 256 });
-        Client = new SharplightChatClient(new LlmModel(model), new SharplightChatClientOptions { Sampling = SamplingOptionsGreedy }, ownsModel: true);
+        Client = new SharplightChatClient(new LlmModel(model), new SharplightChatClientOptions { DefaultSampling = SamplingOptionsGreedy }, ownsModel: true);
     }
 
     private static SamplingOptions SamplingOptionsGreedy => SamplingOptions.Greedy;

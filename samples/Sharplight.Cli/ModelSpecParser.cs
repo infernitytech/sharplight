@@ -80,19 +80,19 @@ internal static class ModelSpecParser
                     model.PackageGraphs = Enum.Parse<Models.PackageGraphs>(value, ignoreCase: true);
                     break;
                 case "expert-read-depth":
-                    model.ExpertReadDepth = int.Parse(value, CultureInfo.InvariantCulture);
+                    (model.Experts ??= new()).ReadDepth = int.Parse(value, CultureInfo.InvariantCulture);
                     break;
                 case "expert-predict":
-                    model.ExpertPredictionLayers = int.Parse(value, CultureInfo.InvariantCulture);
+                    (model.Experts ??= new()).PredictionLayers = int.Parse(value, CultureInfo.InvariantCulture);
                     break;
                 case "idle":
-                    model.IdleTimeoutSeconds = double.Parse(value, CultureInfo.InvariantCulture);
+                    model.IdleTimeout = TimeSpan.FromSeconds(double.Parse(value, CultureInfo.InvariantCulture));
                     break;
                 case "kind":
-                    model.Kind = Enum.Parse<ModelKind>(value, ignoreCase: true);
+                    model.Kind = value.Equals("task", StringComparison.OrdinalIgnoreCase) ? HostedModelKind.TaskModel : Enum.Parse<HostedModelKind>(value, ignoreCase: true);
                     break;
                 case "task":
-                    model.Kind = ModelKind.Task;
+                    model.Kind = HostedModelKind.TaskModel;
                     model.Task = value;
                     break;
                 default:

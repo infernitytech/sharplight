@@ -153,7 +153,7 @@ public sealed class ArchitectureCatalog
 
         log?.Invoke($"KV cache: {DataType.F8E4M3_B32} (the checkpoint declares an FP8 KV cache; its static k / v scales are not used, the cache scales "
             + "every 32 values). Set the KV cache type (e.g. --kv-type f16) to override.");
-        return options.With(DataType.F8E4M3_B32, options.ContextLength);
+        return options.ForLoad(DataType.F8E4M3_B32, requireKvCacheType: false, options.ContextLength, options.RecurrentStateType);
     }
 
     /// <summary>

@@ -4,4 +4,4 @@ namespace Sharplight.Audio;
 /// <param name="Frames">The number of latent frames.</param>
 /// <param name="Channels">The values per frame.</param>
 /// <param name="Values"><c>Frames · Channels</c> values.</param>
-public sealed record AudioLatents(int Frames, int Channels, ReadOnlyMemory<float> Values);
+internal sealed record AudioLatents(int Frames, int Channels, ReadOnlyMemory<float> Values);

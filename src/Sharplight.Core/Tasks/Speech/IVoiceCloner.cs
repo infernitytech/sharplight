@@ -4,7 +4,7 @@ namespace Sharplight.Speech;
 
 /// <summary>
 /// Implemented by speech synthesizers that clone a voice from a recording (take it from the client with <see cref="Tasks.ITaskClient.GetService(Type, object?)"/>,
-/// or cast): turns a recording into a <see cref="VoiceProfile"/> once, which later requests pass in <see cref="SpeechSynthesisOptions.VoiceProfile"/>.
+/// or cast): turns a recording into a <see cref="VoiceProfile"/> once, which later requests pass as <see cref="SpeechSynthesisOptions.Voice"/> (<see cref="SpeechVoice.FromProfile"/>).
 /// </summary>
 public interface IVoiceCloner
 {

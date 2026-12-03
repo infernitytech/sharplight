@@ -255,7 +255,7 @@ internal sealed class ImageEncoderClient : IImageClassifier, IImageEmbedder
 
         int count = topK <= 0 ? logits.Length : Math.Min(topK, logits.Length);
         var best = Enumerable.Range(0, logits.Length).OrderByDescending(i => scores[i]).ThenBy(i => i).Take(count)
-            .Select(i => new ImageLabelScore(i, i < labels.Count ? labels[i] : $"class {i}", scores[i], logits[i]))
+            .Select(i => new LabelScore(i, i < labels.Count ? labels[i] : $"class {i}", scores[i], logits[i]))
             .ToArray();
         return new ImageClassification(best);
     }

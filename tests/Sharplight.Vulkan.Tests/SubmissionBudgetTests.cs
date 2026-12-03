@@ -21,7 +21,7 @@ public sealed class SubmissionBudgetTests
         var provider = new VulkanProvider();
         var info = provider.GetDevices().First(d => d.Name == Gpu.Device!.Info.Name);
         var opts = new DeviceOptions();
-        opts.Settings["submission_budget_ms"] = budgetMs;
+        opts.SubmissionBudget = TimeSpan.FromMilliseconds(double.Parse(budgetMs, System.Globalization.CultureInfo.InvariantCulture));
         using var dev = provider.OpenDevice(info, opts);
 
         const int H = 64, F = 96, Hq = 4, Hkv = 2, D = 16;
@@ -45,7 +45,7 @@ public sealed class SubmissionBudgetTests
         {
             Devices = [new DeviceSlot { Device = d }],
             Compile = new CompileOptions { MaxTokens = 32, ContextLength = 128, SymbolBounds = new Dictionary<string, long> { ["R"] = 32 } },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
         using var vk = Compile(dev);
         using var cpu = Compile(Gpu.Cpu);

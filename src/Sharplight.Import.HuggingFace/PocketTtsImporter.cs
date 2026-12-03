@@ -15,7 +15,7 @@ namespace Sharplight.Import.HuggingFace;
 public sealed partial class PocketTtsImporter : IModelImporter
 {
     /// <summary>The format id.</summary>
-    public const string FormatName = "pockettts";
+    public const string FormatName = "pocket-tts";
 
     private const string WeightsFile = "model.safetensors";
     private const string Marker = "flow_lm.bos_emb";
@@ -29,6 +29,11 @@ public sealed partial class PocketTtsImporter : IModelImporter
 
     /// <inheritdoc/>
     public int Priority => 20;
+
+    /// <inheritdoc/>
+    /// <remarks>Recognizes what <see cref="CanOpen"/> accepts and reports its kind from the folder layout; nothing else is checked before the import.</remarks>
+    public ModelInspection? Inspect(ModelInspectionSource source)
+        => source.Path is { } path && CanOpen(path) ? new ModelInspection { Format = Format, Kind = ModelKinds.SpeechSynthesis, Support = SupportLevel.Supported } : null;
 
     /// <inheritdoc/>
     public bool CanOpen(string path)

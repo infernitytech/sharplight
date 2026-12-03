@@ -109,7 +109,7 @@ public class CudaParityTests
         using (var session = model.CreateSession(WellKnown.DecodeGraph))
         {
             var generator = new Generator(session, model.Tokenizer);
-            tokens = [.. generator.Generate(Prompt, new TextGenerationOptions { MaxNewTokens = Tokens, Sampling = SamplingOptions.Greedy }).Where(t => t.Id >= 0).Select(t => t.Id)];
+            tokens = [.. generator.Generate(Prompt, new TextGenerationOptions { MaxTokens = Tokens, Sampling = SamplingOptions.Greedy }).Where(t => t.Id >= 0).Select(t => t.Id)];
         }
 
         using var teacherForced = model.CreateSession(WellKnown.DecodeGraph);

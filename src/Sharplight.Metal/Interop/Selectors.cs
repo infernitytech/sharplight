@@ -183,6 +183,12 @@ internal static class Selectors
     /// <summary><c>arrayWithObject:</c>.</summary>
     internal static readonly nint ArrayWithObject = ObjCRuntime.RegisterSelector("arrayWithObject:");
 
+    /// <summary><c>mainBundle</c> (NSBundle class).</summary>
+    internal static readonly nint MainBundle = ObjCRuntime.RegisterSelector("mainBundle");
+
+    /// <summary><c>bundleIdentifier</c> (NSBundle).</summary>
+    internal static readonly nint BundleIdentifier = ObjCRuntime.RegisterSelector("bundleIdentifier");
+
     /// <summary><c>respondsToSelector:</c>.</summary>
     internal static readonly nint RespondsToSelector = ObjCRuntime.RegisterSelector("respondsToSelector:");
 

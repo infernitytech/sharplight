@@ -8,7 +8,7 @@ namespace Sharplight.Studio.Tests;
 
 public sealed class EngineAudioTests
 {
-    private static readonly IAudioEncoder s_encoder = new WavAudioEncoder();
+    private static readonly IAudioFileEncoder s_encoder = TestAudioFiles.WavEncoder;
 
     [Fact]
     public async Task Player_DecodesTheFile_AndPlaysItOnTheChosenDevice()
@@ -68,7 +68,7 @@ public sealed class EngineAudioTests
         recording.Dispose();
 
         Assert.Equal("Headset", services.AudioDevices.LastOptions!.DeviceName);
-        AudioBuffer written = WavFile.Read(path);
+        AudioBuffer written = TestWav.Read(path);
         Assert.Equal(16000, written.SampleRate);
         Assert.Equal(1, written.Channels);
         Assert.Equal(3200, written.FrameCount);
@@ -95,11 +95,11 @@ public sealed class EngineAudioTests
     public async Task Transcribe_AcceptsEveryFormatTheNativeDecoderReads()
     {
         Assert.SkipUnless(Sharplight.Audio.Native.NativeAudioLibrary.IsAvailable, "native audio library not built");
-        using var services = new TestServices(decoder: new NativeAudioDecoder());
+        using var services = new TestServices(decoder: TestAudioFiles.NativeDecoder);
         var page = new Sharplight.Studio.ViewModels.Speech.TranscribePageViewModel(services.Services, new FakeNavigator());
         var audio = new AudioBuffer(new float[48000], 48000, 1);
         string opus = services.Directory + "/voice.opus";
-        new NativeAudioEncoder().Save(audio, opus, new AudioEncodeOptions { Format = AudioEncodingFormat.OggOpus });
+        TestAudioFiles.NativeEncoder.Save(audio, opus, new AudioEncodeOptions { Format = AudioEncodingFormat.OggOpus });
 
         Assert.True(await page.SetAudioAsync(opus));
         Assert.True(page.HasAudio);

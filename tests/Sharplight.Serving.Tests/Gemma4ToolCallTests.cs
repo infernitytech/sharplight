@@ -222,7 +222,7 @@ public class Gemma4ToolCallTests
     public async Task RequiredToolChoice_Grammar()
     {
         await using var h = await Host();
-        var request = new ChatRequest { Messages = [new ChatTurn("user", "hi")], Tools = [Weather], ToolChoice = ToolChoiceMode.Required };
+        var request = new ChatRequest { Messages = [new ChatTurn("user", "hi")], Tools = [Weather], ToolChoice = ToolChoice.Required };
         var g = ((GrammarConstraint)h.Model.BuildConstraint(request, h.Model.BuildPrompt(request))!).Grammar;
         string call = $"<|tool_call>call:get_weather{{city:{Q}Rome{Q},days:3,unit:{Q}celsius{Q}}}<tool_call|>";
         Assert.True(Accepts(g, call));
@@ -245,7 +245,7 @@ public class Gemma4ToolCallTests
     public async Task RequiredToolChoice_Grammar_PromptInsideTheChannel()
     {
         await using var h = await Host();
-        var request = new ChatRequest { Messages = [new ChatTurn("user", "hi")], Tools = [Weather], ToolChoice = ToolChoiceMode.Required };
+        var request = new ChatRequest { Messages = [new ChatTurn("user", "hi")], Tools = [Weather], ToolChoice = ToolChoice.Required };
         var prompt = h.Model.BuildPrompt(request) with { StartsInReasoning = true };
         var g = ((GrammarConstraint)h.Model.BuildConstraint(request, prompt)!).Grammar;
         string call = $"<|tool_call>call:get_weather{{city:{Q}Rome{Q}}}<tool_call|>";

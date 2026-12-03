@@ -89,6 +89,9 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
     /// <summary>KV cache choices.</summary>
     public IReadOnlyList<KvCacheChoice> KvCacheChoices => KvCacheChoice.All;
 
+    /// <summary>The matrix precision choices.</summary>
+    public IReadOnlyList<MatrixPrecisionChoice> MatrixPrecisionChoices => MatrixPrecisionChoice.All;
+
     /// <summary>Device features with their switches.</summary>
     public ObservableCollection<FeatureToggleViewModel> Features { get; } = [];
 
@@ -241,9 +244,9 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
     [ObservableProperty]
     public partial bool LoadOnDemand { get; set; }
 
-    /// <summary>Default for the reduced-precision opt-in.</summary>
+    /// <summary>Default precision of the products of f32-weight matmuls; Reduced is the opt-in to faster, lower-precision math.</summary>
     [ObservableProperty]
-    public partial bool AllowReducedPrecision { get; set; }
+    public partial MatrixPrecisionChoice MatrixPrecision { get; set; }
 
     /// <summary>Compile kernels after a download.</summary>
     [ObservableProperty]
@@ -293,7 +296,15 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
     public string Runtime => System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription;
 
     /// <summary>Features disabled through <c>SHARPLIGHT_DISABLE_FEATURES</c>.</summary>
-    public string EnvironmentDisabled => DeviceFeatures.DisabledByEnvironment.Count == 0 ? "" : "Disabled by SHARPLIGHT_DISABLE_FEATURES: " + string.Join(", ", DeviceFeatures.DisabledByEnvironment);
+    public string EnvironmentDisabled
+    {
+        get
+        {
+            var effective = DeviceFeatures.Effective(new HashSet<string>(DeviceFeatures.All, StringComparer.OrdinalIgnoreCase));
+            var disabled = DeviceFeatures.All.Where(feature => !effective.Contains(feature)).ToList();
+            return disabled.Count == 0 ? "" : "Disabled by SHARPLIGHT_DISABLE_FEATURES: " + string.Join(", ", disabled);
+        }
+    }
 
     /// <summary>Shows the store settings again (they can change outside this page, e.g. by the store migration offer).</summary>
     public override Task ActivateAsync()
@@ -366,7 +377,7 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
 
     partial void OnNgramDraftTokensChanged(double value) => Save();
 
-    partial void OnAllowReducedPrecisionChanged(bool value) => Save();
+    partial void OnMatrixPrecisionChanged(MatrixPrecisionChoice value) => Save();
 
     partial void OnMtpDraftTokensChanged(double value) => Save();
 
@@ -477,7 +488,8 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
         foreach (var row in EngineToggles.Where(row => FeatureToggles.IsValidName(row.Name)))
         {
             string name = row.Name.Trim();
-            foreach (var other in toggles.Keys.Where(key => FeatureToggles.Normalize(key) == FeatureToggles.Normalize(name)).ToList())
+            string canonical = FeatureToggles.ParseAssignment(name + "=").Key;
+            foreach (var other in toggles.Keys.Where(key => FeatureToggles.ParseAssignment(key + "=").Key == canonical).ToList())
             {
                 toggles.Remove(other);
             }
@@ -523,7 +535,7 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
         KvCache = KvCacheChoice.All.FirstOrDefault(choice => choice.Value == load.KvCacheType) ?? KvCacheChoice.All[0];
         CpuOffload = load.CpuOffload;
         NgramDraftTokens = load.NgramDraftTokens;
-        AllowReducedPrecision = load.AllowReducedPrecision;
+        MatrixPrecision = MatrixPrecisionChoice.All.FirstOrDefault(choice => choice.Value == load.MatrixPrecision) ?? MatrixPrecisionChoice.All[0];
         MtpDraftTokens = load.MtpDraftTokens;
         var residency = settings.Residency;
         ReserveMiB = residency.ReserveMiB;
@@ -652,7 +664,7 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
                 KvCacheType = KvCache.Value,
                 CpuOffload = CpuOffload,
                 NgramDraftTokens = Math.Max(0, (int)NgramDraftTokens),
-                AllowReducedPrecision = AllowReducedPrecision,
+                MatrixPrecision = MatrixPrecision.Value,
                 MtpDraftTokens = Math.Max(0, (int)MtpDraftTokens),
             },
             Residency = current.Residency with

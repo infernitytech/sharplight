@@ -1,3 +1,4 @@
+using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 
 namespace Sharplight.Serving.Tests;
@@ -125,7 +126,7 @@ public class KvAdmissionTests
     {
         var handles = prompts.Select((p, i) => e.Submit(new GenerationRequest
         {
-            PromptTokens = T.Prompt(p), MaxTokens = maxTokens[i], Sampling = SamplingParams.GreedyDefault,
+            PromptTokens = T.Prompt(p), MaxTokens = maxTokens[i], Sampling = SamplingOptions.Greedy,
         })).ToList();
         return await Task.WhenAll(handles.Select(h => h.CompleteAsync())).WaitAsync(Limit);
     }

@@ -27,7 +27,7 @@ internal sealed class NativeEngine : IDisposable
 
     private readonly ServiceProvider _services;
     private readonly LogSink _log;
-    /// <summary>The progress receiver of each model's load in progress, by name (<see cref="ModelHostingOptions.ConfigureLoad"/>).</summary>
+    /// <summary>The progress receiver of each model's load in progress, by name (<see cref="SharplightHostingOptions.ConfigureLoad"/>).</summary>
     private readonly ConcurrentDictionary<string, ProgressSink> _progress = new(StringComparer.Ordinal);
     /// <summary>The handles of the engine's models.</summary>
     private readonly ConcurrentDictionary<nint, bool> _models = new();
@@ -42,8 +42,9 @@ internal sealed class NativeEngine : IDisposable
     /// <summary>Creates the engine.</summary>
     /// <param name="storageRoot">The folder of everything the engine writes.</param>
     /// <param name="providers">The providers to register; empty = all.</param>
+    /// <param name="processSettings">The process-wide settings of the options as feature toggles, applied once the other options are valid.</param>
     /// <param name="log">The log; owned by the engine.</param>
-    public NativeEngine(string storageRoot, IReadOnlyList<string> providers, LogSink log)
+    public NativeEngine(string storageRoot, IReadOnlyList<string> providers, IReadOnlyList<KeyValuePair<string, string>> processSettings, LogSink log)
     {
         if (!Path.IsPathFullyQualified(storageRoot))
         {
@@ -58,6 +59,16 @@ internal sealed class NativeEngine : IDisposable
         if (!StorageWriteProbe.CanWrite(storageRoot))
         {
             throw new NativeApiException(NativeStatus.File, $"The storage folder '{storageRoot}' cannot be created or written.");
+        }
+
+        try
+        {
+            // All or none; a value already read with another one (by an earlier engine, or the environment) cannot change any more.
+            FeatureToggles.Apply(processSettings);
+        }
+        catch (InvalidOperationException exception)
+        {
+            throw new NativeApiException(NativeStatus.InvalidState, $"A process-wide setting of the engine options differs from the one in use: {exception.Message}");
         }
 
         NativeLibraries.Register();
@@ -178,10 +189,10 @@ internal sealed class NativeEngine : IDisposable
     }
 
     /// <summary>
-    /// The device losses that need a process restart (<see cref="ModelHost.RestartRequiredLosses"/>, #744 / #757), one per device, in the order
+    /// The device losses that need a process restart (<see cref="ModelHost.RestartRequired"/>, #744 / #757), one per device, in the order
     /// they were reported. Opens nothing.
     /// </summary>
-    public IReadOnlyList<DeviceLostException> RestartRequired() => Manager.Host.RestartRequiredLosses;
+    public IReadOnlyList<DeviceLostException> RestartRequired() => Manager.Host.RestartRequired;
 
     /// <summary>Whether a model with <paramref name="options"/> fits the device it would load on (reads the start of the file only).</summary>
     public FitReport PlanFit(HostedModelOptions options) => _deviceUse.Run(() =>
@@ -214,7 +225,7 @@ internal sealed class NativeEngine : IDisposable
     }
 
     /// <summary>Precompiles a model for its device; devices opened for it close afterwards when no model is loaded.</summary>
-    public ModelPrecompileResult Prepare(HostedModelOptions options, bool intoPackage, ProgressSink? progress, CancellationToken cancellationToken)
+    public ModelPrecompileResult Precompile(HostedModelOptions options, bool intoPackage, ProgressSink? progress, CancellationToken cancellationToken)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token);
         linked.Token.ThrowIfCancellationRequested();
@@ -347,7 +358,7 @@ internal sealed class NativeEngine : IDisposable
 
             try
             {
-                Manager.RemoveAsync(model.Name, drain, force: true).GetAwaiter().GetResult();
+                Manager.UnregisterAsync(model.Name, drain, force: true).GetAwaiter().GetResult();
             }
             finally
             {
@@ -376,7 +387,7 @@ internal sealed class NativeEngine : IDisposable
             }
 
             // Loaded and pinned: the lease is granted at once.
-            lease = Manager.Host.AcquireAsync(model.Name, ModelKind.Chat, linked.Token).GetAwaiter().GetResult();
+            lease = Manager.Host.AcquireAsync(model.Name, HostedModelKind.Chat, linked.Token).GetAwaiter().GetResult();
         }
 
         using (lease)
@@ -416,7 +427,7 @@ internal sealed class NativeEngine : IDisposable
     /// run one after the other (a recognizer runs one request at a time); while a live transcription runs on the model, it is an error.
     /// </summary>
     /// <returns>The transcription and the time spent waiting for the model.</returns>
-    public (Transcription Transcription, TimeSpan Wait) Transcribe(NativeModel model, AudioBuffer audio, SpeechRecognitionOptions options, CancellationToken cancellationToken)
+    public (SpeechRecognitionResult Result, TimeSpan Wait) Transcribe(NativeModel model, AudioBuffer audio, SpeechRecognitionOptions options, CancellationToken cancellationToken)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token);
         var token = linked.Token;
@@ -481,13 +492,13 @@ internal sealed class NativeEngine : IDisposable
                     $"The model is not loaded ({(state ?? ModelState.Unloaded).ToString().ToLowerInvariant()}); load it with sharplight_model_load() first.");
             }
 
-            if (model.Options.Kind != ModelKind.Task)
+            if (model.Options.Kind != HostedModelKind.TaskModel)
             {
                 throw new NativeApiException(NativeStatus.ModelUnsupported,
                     "The model is not a speech recognition model; create it with task \"speech-recognition\" (sharplight_model_options.task).");
             }
 
-            lease = Manager.Host.AcquireAsync(model.Name, ModelKind.Task, cancellationToken).GetAwaiter().GetResult();
+            lease = Manager.Host.AcquireAsync(model.Name, HostedModelKind.TaskModel, cancellationToken).GetAwaiter().GetResult();
         }
 
         try

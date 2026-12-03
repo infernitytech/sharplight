@@ -191,7 +191,7 @@ public sealed unsafe class MappedWeightTests
         {
             Devices = [new DeviceSlot { Device = device }],
             Compile = new CompileOptions { MaxTokens = 8, ContextLength = 64 },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
 
         float[] Run(IComputeDevice device, Func<long, long, IWeightSource> source, out long wrappedBytes)

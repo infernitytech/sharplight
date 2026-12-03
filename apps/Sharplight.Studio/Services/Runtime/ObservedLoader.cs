@@ -6,7 +6,7 @@ namespace Sharplight.Studio.Services.Runtime;
 internal sealed class ObservedLoader(IHostedModelLoader inner, Action<LoadedModel> loaded) : IHostedModelLoader
 {
     /// <inheritdoc/>
-    public ModelKind Kind => inner.Kind;
+    public HostedModelKind Kind => inner.Kind;
 
     /// <inheritdoc/>
     public IPreparedModel Prepare(CancellationToken cancellationToken) => new ObservedPreparedModel(inner.Prepare(cancellationToken), loaded);

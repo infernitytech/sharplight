@@ -139,7 +139,7 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
         ArgumentNullException.ThrowIfNull(text);
         ObjectDisposedException.ThrowIf(_disposed, this);
         var audio = await BackgroundCompute.RunAsync(_gate, () => Synthesize(text, options, cancellationToken), cancellationToken).ConfigureAwait(false);
-        return new SpeechSynthesisResult(audio, options?.VoiceProfile is { } profile ? profile.Name : options?.ReferenceAudio is not null ? "reference" : options?.Voice ?? DefaultVoice);
+        return new SpeechSynthesisResult(audio, options?.Voice?.ToString() ?? DefaultVoice);
     }
 
     /// <inheritdoc/>
@@ -158,7 +158,7 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
         return [_startText, .. _tokenizer.Encode(normalized, addSpecial: false, parseSpecial: true), _stopText];
     }
 
-    /// <summary>Whether the model can speak with the voice of a recording (<see cref="SpeechSynthesisOptions.ReferenceAudio"/>).</summary>
+    /// <summary>Whether the model can speak with the voice of a recording (<see cref="SpeechVoice.FromRecording"/>).</summary>
     public bool SupportsCloning => ChatterboxVoiceCloning.Supports(_model);
 
     /// <summary>A built-in voice.</summary>
@@ -498,16 +498,16 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
     // named built-in voice.
     private ChatterboxVoice VoiceFor(SpeechSynthesisOptions? options, CancellationToken cancellationToken)
     {
-        if (options?.VoiceProfile is { } profile)
+        if (options?.Voice?.Profile is { } profile)
         {
             profile.RequireArchitecture(VoiceArchitecture);
             return new ChatterboxVoice(profile.Tensor("speaker").ToFloats(), profile.Tensor("prompt_tokens").ToInts(), profile.Tensor("flow_tokens").ToInts(),
                 profile.Tensor("flow_mel").ToFloats(), profile.Tensor("flow_speaker").ToFloats());
         }
 
-        if (options?.ReferenceAudio is not { } recording)
+        if (options?.Voice?.Recording is not { } recording)
         {
-            return LoadVoice(options?.Voice ?? DefaultVoice);
+            return LoadVoice(options?.Voice?.Name ?? DefaultVoice);
         }
 
         if (_lastClone is { } last && ReferenceEquals(last.Recording, recording))
@@ -526,7 +526,7 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
     {
         text = options.NormalizedText(text);
         var voice = VoiceFor(options, cancellationToken);
-        var sampling = options.SamplingOr(new SamplingOptions { Temperature = 0.8f, TopK = 0, TopP = 1f, MinP = 0.05f, RepetitionPenalty = 1.2f });
+        var sampling = options.SamplingOr(new SamplingOptions { Temperature = 0.8f, TopK = 0, TopP = 1f, MinP = 0.05f, RepetitionPenalty = 1.2f, RepetitionWindow = 64 });
         var condition = ConditionRows(voice, DefaultExaggeration, cancellationToken);
         var speech = SpeechTokens(TextTokens(text), condition, sampling, cancellationToken);
         if (speech.Length == 0)
@@ -564,7 +564,7 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
     private void StreamSentence(string sentence, SpeechSynthesisOptions? options, Action<AudioBuffer> emit, CancellationToken cancellationToken)
     {
         var voice = VoiceFor(options, cancellationToken);
-        var sampling = options.SamplingOr(new SamplingOptions { Temperature = 0.8f, TopK = 0, TopP = 1f, MinP = 0.05f, RepetitionPenalty = 1.2f });
+        var sampling = options.SamplingOr(new SamplingOptions { Temperature = 0.8f, TopK = 0, TopP = 1f, MinP = 0.05f, RepetitionPenalty = 1.2f, RepetitionWindow = 64 });
         var condition = ConditionRows(voice, DefaultExaggeration, cancellationToken);
         int emitted = 0;
         int next = FirstStreamTokens;

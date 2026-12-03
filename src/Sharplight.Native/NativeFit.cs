@@ -8,8 +8,6 @@ internal unsafe struct NativeFit
 {
     public uint StructSize;
     public int Verdict;
-    public int LoadsAsConfigured;
-    public uint Reserved;
     public ulong RequiredBytes;
     public ulong AvailableBytes;
     public ulong FreeBytes;
@@ -21,4 +19,6 @@ internal unsafe struct NativeFit
     public double CpuShare;
     public byte* DeviceId;
     public byte* DeviceName;
+    public int LoadsAsConfigured;
+    public uint Reserved;
 }

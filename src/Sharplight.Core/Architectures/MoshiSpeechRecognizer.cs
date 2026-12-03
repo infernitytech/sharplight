@@ -113,7 +113,7 @@ internal sealed class MoshiSpeechRecognizer : ISpeechRecognizer
     }
 
     /// <inheritdoc/>
-    public async Task<Transcription> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
+    public async Task<SpeechRecognitionResult> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(audio);
         var segments = new List<TranscriptionSegment>();
@@ -123,7 +123,7 @@ internal sealed class MoshiSpeechRecognizer : ISpeechRecognizer
         }
 
         string text = string.Join(" ", segments.Select(s => s.Text.Trim()).Where(t => t.Length > 0));
-        return new Transcription(text, options?.Language, segments, audio.Duration);
+        return new SpeechRecognitionResult(text, options?.Language, segments, audio.Duration);
     }
 
     /// <inheritdoc/>
@@ -132,13 +132,13 @@ internal sealed class MoshiSpeechRecognizer : ISpeechRecognizer
     {
         ArgumentNullException.ThrowIfNull(audio);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        options ??= SpeechRecognitionOptions.Default;
+        options ??= new SpeechRecognitionOptions();
         if (options.Translate)
         {
             throw new NotSupportedException("This model transcribes only; it does not translate.");
         }
 
-        if (options.UseVoiceActivityDetection)
+        if (options.VoiceActivity is not null)
         {
             await foreach (var segment in VoiceActivityPresegmentation.TranscribeAsync(this, _services, audio, options, cancellationToken).ConfigureAwait(false))
             {
@@ -151,7 +151,7 @@ internal sealed class MoshiSpeechRecognizer : ISpeechRecognizer
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var samples = audio.ToModelInput(SampleRate).Samples;
+            var samples = audio.ConvertTo(SampleRate, 1).Samples;
             var session = await Task.Run(Session, cancellationToken).ConfigureAwait(false);
             int window = (session.ContextLength - _prefixFrames - _delayFrames) * FrameSamples;
             if (window <= 0)
@@ -191,7 +191,7 @@ internal sealed class MoshiSpeechRecognizer : ISpeechRecognizer
     {
         ArgumentNullException.ThrowIfNull(audio);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        options ??= SpeechRecognitionOptions.Default;
+        options ??= new SpeechRecognitionOptions();
         if (options.Translate)
         {
             throw new NotSupportedException("This model transcribes only; it does not translate.");
@@ -203,7 +203,7 @@ internal sealed class MoshiSpeechRecognizer : ISpeechRecognizer
     private async IAsyncEnumerable<SpeechRecognitionUpdate> LiveCoreAsync(IAsyncEnumerable<AudioBuffer> audio, SpeechRecognitionOptions options,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var settings = options.Live ?? LiveTranscriptionOptions.Default;
+        var settings = options.Live ?? new LiveTranscriptionOptions();
         long chunk = Math.Max(1, (int)Math.Round(settings.UpdateInterval.TotalSeconds * _frameRate)) * (long)FrameSamples;
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -272,7 +272,7 @@ internal sealed class MoshiSpeechRecognizer : ISpeechRecognizer
             _owner = owner;
             _session = session;
             _options = options;
-            _partials = (options.Live ?? LiveTranscriptionOptions.Default).PartialResults;
+            _partials = (options.Live ?? new LiveTranscriptionOptions()).PartialResults;
             _capacity = capacity;
         }
 

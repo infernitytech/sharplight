@@ -393,7 +393,8 @@ the next step then is an A/B of `SHARPLIGHT_VK_PIPELINE_CACHE=store` against `me
 ## Disk space on the fleet Mac (#1048)
 
 The fleet's Mac mini has a 228 GB data volume shared by every workspace slot, and it filled up twice in one day: once with
-117 GB of Metal `com.apple.gpuarchiver` work dirs (fixed for the CLI in #683), once with 28 GB of them left by test processes,
+117 GB of Metal `com.apple.gpuarchiver` work dirs (fixed for the CLI in #683), once with 28 GB of them left by test processes
+(each written archive leaked one; the provider deletes them since #1072),
 plus ~10 GB of issue scratch in `/tmp` and 11 GB of `.slm` copies in `~/scratch`. `tools/infra/disk-guard.sh` keeps it in check:
 
 | When | What it deletes (only entries no process holds open, owned by the user) |
@@ -430,7 +431,7 @@ Shading Language with SPIRV-Cross). Sharplight ships it in a separate NuGet pack
   unavailable — Vulkan loader/driver not available: no Vulkan library on macOS. ... add the Sharplight.Vulkan.MoltenVK package
   ...`, `VulkanLibrary.MissingOnMacOS`), and calls that need the instance throw `InvalidOperationException` with that text; it
   does not crash. A Vulkan SDK install that Vortice.Vulkan's default probing finds still works.
-- Loading (`VulkanLibrary`): on macOS the provider tries, in order, `SHARPLIGHT_VULKAN_LIBRARY` (e.g. the Vulkan SDK's
+- Loading (`VulkanLibrary`): on macOS the provider tries, in order, `VulkanProviderOptions.LibraryPath` (else `SHARPLIGHT_VULKAN_LIBRARY`; e.g. the Vulkan SDK's
   `libvulkan.1.dylib` to use the loader and validation layers), `libMoltenVK.dylib` next to the app, in
   `runtimes/osx-arm64/native/`, in `../Frameworks` (app bundles) and in the host's native search directories, and then
   Vortice.Vulkan's default probing (`libvulkan.dylib`, `libMoltenVK.dylib`, the frameworks). Other platforms always use the
@@ -537,7 +538,7 @@ rows too, so it is off for every row count there, not only for the small-device 
 627.3 (`SHARPLIGHT_MV_ROWS=1`) and 630.5 (`SHARPLIGHT_DISABLE_FEATURES=kernel_binaries`), all within the runner's
 noise. Decode is unchanged (about 52-58 tok/s best).
 
-**Diagnostics added.** `SHARPLIGHT_CONCURRENT_WORKGROUPS=n` (or the device setting `concurrent_workgroups`) overrides the
+**Diagnostics added.** `SHARPLIGHT_CONCURRENT_WORKGROUPS=n` (or `DeviceOptions.ConcurrentWorkgroups`) overrides the
 sizing hint per device, like `SHARPLIGHT_SUBMISSION_BUDGET_MS`; `sharplight --devices` prints `concurrent_workgroups` and
 `submission_budget_ms`. `SHARPLIGHT_VK_PROFILE=1` lists the kernels on MoltenVK, but its per-dispatch times read 0 there:
 Metal samples GPU timestamps only at encoder boundaries, so per-kernel timing needs Xcode's Metal tools.
@@ -1172,7 +1173,7 @@ two-stage contract ([model-format.md](model-format.md#two-stage-precompilation))
   `newLibraryWithData` instead of `newLibraryWithSource`, then looks the pipeline up in the archive. Before #648 every load compiled
   the MSL first, and the archive only saved the back end: a customer measured 15.3 s for a Gemma 4 12B `.slm` in a new program
   even though all 148 pipelines came from the archive. A refused metallib (counted in `RejectedMetallibs`; e.g. an OS that cannot
-  read the AIR) falls back to the MSL. `SHARPLIGHT_LOAD_TIMING=1` prints `libraries from metallibs`. The metallib path itself is still unmeasured: the Mac
+  read the AIR) falls back to the MSL. `SHARPLIGHT_LOAD_TIMING=1` (`TaskLoadOptions.LoadTiming`) prints `libraries from metallibs`. The metallib path itself is still unmeasured: the Mac
   mini has no Metal toolchain (see "Measured on the Mac mini" below); `PrecompiledMetallibsReplaceTheSourceCompileAtLoad` checks it
   where one is installed and skips with "No metallibs: ..." elsewhere.
 - **Where metallibs come from.** Only Apple's offline compiler (`xcrun metal` + `metallib`) writes AIR. It comes with Xcode, or
@@ -1286,9 +1287,27 @@ two-stage contract ([model-format.md](model-format.md#two-stage-precompilation))
   | Gemma 4 12B QAT q4_0, 140 pipelines | `decode` 6.9 s | `decode` 0.5 s, 140 / 140 from a 5.5 MB entry, 2.0 s process |
   | Qwen3-0.6B, one archive per pipeline (not kept) | 3.5 s | 1.53 s, 4.1 s pipelines summed |
 
-  Test processes still leave small `gpuarchiver-*` folders (Metal unit tests: 17 folders, 20 MB per run; the whole GPU suite on Metal
-  about 30 folders, 276 MB): Metal seems to delete them asynchronously after an archive is released, and processes that open and dispose
-  devices quickly exit first. CLI runs with fresh and warm stores (Qwen3-0.6B, Llama-3.1-8B, Gemma 4 12B) left none.
+  **Every written archive leaked a `gpuarchiver-*` folder (#1072).** Measured with small Objective-C repros and the test suites, each in an
+  app bundle of its own (so its folder `$(getconf DARWIN_USER_CACHE_DIR)<bundle id>/com.apple.gpuarchiver` sees no other process; programs
+  without a bundle id share `com.apple.gpuarchiver`, all `dotnet x.dll` programs `com.microsoft.dotnet.dotnet/com.apple.gpuarchiver`):
+  the first `addComputePipelineFunctionsWithDescriptor:error:` of an archive that compiles creates one folder (0.5-2.5 MB: an LMDB
+  `PersistentState`, descriptors, AIR, GPU code), or `serializeToURL:error:` does when every pipeline came from Metal's compiler cache.
+  Metal never deletes it: not when the archive is released, not when the device is, not at exit, with or without a serialization
+  (macOS 27.2, Apple M6; the earlier "deleted asynchronously" was other processes' folders coming and going in the shared one). It holds
+  open no file, and `serializeToURL` reads it (deleted before, the serialization fails with "cannot open .../PersistentState"). Loading an
+  archive, pipelines from archives (hits and misses) and plain compiles create none. So `MetalBinaryArchive` lists the folder before and
+  after every add and the serialization (`ArchiveWorkDirectoryTracker`; all archives of the process serialized by one lock, re-listed only
+  when the folder's mtime changed) and collects the new entries. Since other processes create theirs in the same folder at any time (the
+  fleet: one every ~3 s), and a foreign folder deleted breaks that process's serialization, the archive deletes a folder at disposal only
+  if it was serialized successfully and exactly one new entry appeared across all its operations; two or more (one is foreign), or no
+  successful serialization (nothing added, cancelled, failed), delete nothing and count as unattributed in
+  `MetalDevice.ArchiveWorkDirectories` (`ArchiveWorkDirectoryTrackerTests` cover the rule on a faked listing). Whole
+  `Sharplight.Metal.Tests` run (131 tests): 13 and 26 folders (14 MB) left before, 0 after, same time (13.8-14.5 s); after the
+  attribution rule (141 tests, two runs, load ~9 from other slots): 0 folders, 20.6-25.0 s, `MetalCodeTests` 9.2-9.3 s; the new
+  `WrittenArchivesDeleteTheirMetalWorkDirectories` writes 5 archives and finds and deletes 5 folders. `Sharplight.Vulkan.Tests` through
+  MoltenVK (125 tests of `BatchMatMulTests`, `ConvTests`, `DataOpTests`, `DeviceLifetimeTests`) left none before the change: MoltenVK
+  creates no archive it adds pipelines to. `tools/infra/disk-guard.sh` still removes leftovers older than 2 h (other programs, killed
+  processes, unattributed folders).
 - **Archive in the artifact store, measured on the Mac mini (#680).** Apple M6, macOS 27.2.1 (26B131), no Metal toolchain.
   `Sharplight.Metal.Tests` (cold `SHARPLIGHT_COMPILATION_CACHE`, as CI's first run, then warm): 55 tests, 0 failed, 2 skipped
   (`ProviderIsUnavailableOffMacOS`, `PrecompiledMetallibsReplaceTheSourceCompileAtLoad`: no toolchain), exit 0, 31 s cold / 5 s
@@ -1369,7 +1388,7 @@ large reads; each file was evicted from the page cache with `msync(MS_INVALIDATE
   first, because APFS then hands out small extents and the copy is fragmented again. A process warns once per file (until its length or write
   time changes), so a long-running host or Studio does not repeat it on every load. The Llama file above:
   ~511k pieces of 9 KiB, 41 ms for its first GiB. The CLI prints it on stderr, hosting logs it as a warning (`HostedLoadWarnings` when no load
-  log is configured), Studio writes it to its log. `SHARPLIGHT_FRAGMENTATION_CHECK=0` turns it off; `ModelFileFragmentation.Measure(path)` /
+  log is configured), Studio writes it to its log. `SHARPLIGHT_FRAGMENTATION_CHECK=0` (`TaskLoadOptions.FragmentationCheck`) turns it off; `ModelFileFragmentation.Measure(path)` /
   `FindFragmented(path)` are public for tools. Studio (#946) also checks its library in the background: fragmented models get a badge, a load
   banner and a notice in the package inspector, with *Defragment (copy)*, a preallocated stream copy renamed over the original (docs/studio.md
   "Fragmented files"). .NET's `File.Copy` clones on APFS (0 ms, the same 581,235 extents), so the copy must be a stream copy; the stream copy of
@@ -1398,7 +1417,7 @@ large reads; each file was evicted from the page cache with `msync(MS_INVALIDATE
   8 MiB piece of the CPU segments' mapped weights is read through its file (`IWeightSource.TryGetFileRange`; ranges that continue each
   other are joined) and then touched, cached pieces only touched, four threads. The shared steps are `Runtime/MappedFileReads.cs` in
   Core, compiled into Sharplight.Metal as linked source. It runs from 256 MiB on. `SHARPLIGHT_LOAD_TIMING=1` prints
-  `[load] weight warm-up: N MB in T ms (file reads, MB/s)`, or why it was skipped or cut; `SHARPLIGHT_WEIGHT_WARMUP=0` turns it off.
+  `[load] weight warm-up: N MB in T ms (file reads, MB/s)`, or why it was skipped or cut; `SHARPLIGHT_WEIGHT_WARMUP=0` (`TaskLoadOptions.WeightWarmup`) turns it off.
   Cold runs (`sharplight <model> --provider cpu -p hi -n 1`, file evicted first, other agents' processes on the machine):
 
   | Model (cold, CPU) | Warm-up off: total / prompt | Warm-up on: total / prompt | Warm-up |
@@ -1426,6 +1445,46 @@ large reads; each file was evicted from the page cache with `msync(MS_INVALIDATE
   0.70-0.78 s / 115-122 ms on, 1.00-1.07 s / 454-462 ms off. Two pairs in the first seconds after the holder had started (others' memory
   still going into the compressor) were slower with the warm-up (359 MB prefix: 6.35 vs 3.73 s; 2.2 GB: 5.06 vs 3.83 s); no settled run was.
   Below ~1 GB available the planner refuses the 8B model on the CPU anyway ("Model does not fit").
+
+### Residency after the prefault (#1052)
+
+Report (M1 Pro 16 GB, Gemma 4 12B Q4_0 GGUF, 6.5 GB, `serve --ctx 8192 --slots 2 --kv-type q8_0`): after an 8-minute idle pause the
+segment build took 4.1-6.2 s instead of 0.5-0.7 s warm. `sample` put ~3.5 s into one `MetalResidencySet.CommitPending` →
+`-[IOGPUMetalResidencySet requestResidency]`, after the 1.6-1.9 s prefault. `requestResidency` wires the pages of the no-copy buffers.
+Pages that are not in memory any more are faulted in one read-ahead cluster at a time (as touching does, ~1 GB/s).
+
+The cause is the page cache, not the idle GPU. Measured on the Mac mini (M6, 16 GB, other agents' memory in use, 7.6 GB of swap)
+with the same GGUF (6.98 GB). Each run had the file evicted first (`msync(MS_INVALIDATE)`). Pressure came from 6-8.5 GB held by
+another process:
+
+- Right after reading the whole file and touching it, only 65-80 % of its pages were still cached under pressure (`mincore`). The
+  prefault's first pieces were evicted again while its last ones were read. `requestResidency` then took 1.2-3.9 s. With enough free
+  memory it took 46-76 ms for the same 7.65 GB, whether the file had been cold or warm before the prefault.
+- After 5-minute pauses, 3 of 4 runs had a slow `requestResidency` (3.3-6.2 s) and one a fast one (70 ms). The pause matters through
+  the memory others take meanwhile. "Right after another GPU run" is fast because the previous run has just freed its 7 GB.
+- Overlapping did not help. A background `requestResidency` started at the wrap and run beside the prefault took 6.2 s instead of
+  3.9 s after a pause, and the build took 6.40 s instead of 6.56 s. Residency without any prefault wires at 2.7 GB/s on an idle
+  machine (2.64 s vs 2.09 s prefault + 0.05 s). So the prefault stays, and its pages must stay in memory until they are wired.
+- **Fix: lock what will be wired.** The prefault (`MappedFilePrefault`) now `mlock`s the parts of each 8 MiB piece that fall in the
+  runs Metal wraps (`MappedWeightRuns`), right after reading the piece. The segment commits the residency set once its buffers exist and
+  then `munlock`s, so the GPU's wiring holds the pages from then on. Wired memory at the end is the same as before; it is only reached
+  earlier. When `mlock` fails (wired-memory limit: `vm.user_wire_limit`), the rest of the file is only touched.
+  `SHARPLIGHT_MTL_PREFAULT_LOCK=0` turns the locking off. Without a residency set (`SHARPLIGHT_MTL_RESIDENCY_SET=0`, macOS < 15),
+  nothing is locked.
+
+  | 7.5 GB held by another process (re-touched every 0.5 s), file cold | `requestResidency` | segment built | `Compiled 'decode'` (load) |
+  |---|---|---|---|
+  | Locked (default) | 152-160 ms | 2.44-2.60 s | 2.80-3.00 s |
+  | `SHARPLIGHT_MTL_PREFAULT_LOCK=0` | 1.70-3.05 s | 3.88-5.31 s | 4.31-5.60 s |
+
+  The runs alternated, three of each. Without pressure the two are the same: residency 47-183 ms, and warm-cache builds of 0.41-0.49 s.
+  The first request (14 prompt tokens, 8 generated) ran at 11.6-15.1 tok/s overall either way, so no cost moved into the first run.
+- `SHARPLIGHT_LOAD_TIMING=1` reports every commit of at least 16 MB or 5 ms:
+  `[load] residency set: 115 buffers, 7.65 GB committed in 0.0 ms, requestResidency 157 ms; set 115 buffers, 7.65 GB`. The
+  `mapping range wrapped` line also says how much the prefault locked (`6.96 GB locked`). A slow `requestResidency` together with
+  `0.00 GB locked` means the pages had to be read again.
+- After the same pauses, pipelines from the binary archive took 4-6.7 s summed over the load threads instead of 0.14-0.17 s. That
+  ran beside the prefault and the residency and did not lengthen the build here.
 
 ### Weights held once (#940)
 

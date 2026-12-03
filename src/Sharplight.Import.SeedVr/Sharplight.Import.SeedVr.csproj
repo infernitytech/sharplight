@@ -8,5 +8,6 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Sharplight.ImageGeneration.Tests" />
+    <InternalsVisibleTo Include="Sharplight.Hub.Tests" />
   </ItemGroup>
 </Project>

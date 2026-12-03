@@ -64,13 +64,13 @@ internal sealed class FitAdvisor
 
     /// <summary>The fit-relevant part of <paramref name="settings"/>.</summary>
     /// <param name="settings">Load settings.</param>
-    public static FitSettings ToFit(LoadSettings settings) => new(settings.DeviceId, settings.ContextLength, settings.KvCacheType, settings.Slots,
+    public static FitConfiguration ToFit(LoadSettings settings) => new(settings.DeviceId, settings.ContextLength, settings.KvCacheType, settings.Slots,
         settings.CpuOffload, settings.ExpertsOnDisk);
 
     /// <summary><paramref name="settings"/> with <paramref name="fit"/>'s values applied.</summary>
     /// <param name="settings">Load settings.</param>
     /// <param name="fit">The changed fit settings.</param>
-    public static LoadSettings Apply(LoadSettings settings, FitSettings fit) => settings with
+    public static LoadSettings Apply(LoadSettings settings, FitConfiguration fit) => settings with
     {
         DeviceId = fit.DeviceId,
         ContextLength = fit.ContextLength,
@@ -80,7 +80,7 @@ internal sealed class FitAdvisor
         ExpertsOnDisk = fit.ExpertsOnDisk,
     };
 
-    private Func<FitSettings, CancellationToken, Task<ModelFootprint>> Estimator(ModelLoadRequest request)
+    private Func<FitConfiguration, CancellationToken, Task<ModelFootprint>> Estimator(ModelLoadRequest request)
         => (fit, cancellationToken) => _runtime.EstimateFootprintAsync(request with { Settings = Apply(request.Settings, fit) }, cancellationToken);
 
     /// <summary>The query for loading a model of <paramref name="footprint"/> with <paramref name="settings"/>.</summary>

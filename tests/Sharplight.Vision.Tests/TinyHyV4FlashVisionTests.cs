@@ -81,7 +81,7 @@ public class TinyHyV4FlashVisionTests
             using var vision = model.CreateVisionEncoder();
             int[] expected = s_window8Ids[image];
             using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
-            var options = new TextGenerationOptions { MaxNewTokens = expected.Length, Sampling = SamplingOptions.Greedy, StopAtEog = false };
+            var options = new TextGenerationOptions { MaxTokens = expected.Length, Sampling = SamplingOptions.Greedy, StopAtEog = false };
             var ids = new Generator(session, model.Tokenizer, vision).Generate(Prompt, [PngCodec.Read(png)], options).Select(t => t.Id).ToArray();
             Console.Error.WriteLine($"hy_v4_flash window 8 {image} ({(gpu ? "GPU" : "CPU")}, {maxBatchTokens} rows per pass) greedy: {string.Join(' ', ids)}");
             Assert.Equal(expected, ids);
@@ -163,7 +163,7 @@ public class TinyHyV4FlashVisionTests
             using var vision = model.CreateVisionEncoder();
             int[] expected = s_sparseIds[image];
             using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
-            var options = new TextGenerationOptions { MaxNewTokens = expected.Length, Sampling = SamplingOptions.Greedy, StopAtEog = false };
+            var options = new TextGenerationOptions { MaxTokens = expected.Length, Sampling = SamplingOptions.Greedy, StopAtEog = false };
             var ids = new Generator(session, model.Tokenizer, vision).Generate(Prompt + SparseSuffix, [PngCodec.Read(png)], options).Select(t => t.Id).ToArray();
             Console.Error.WriteLine($"hy_v4_flash sparse {image} ({(huggingFace ? "HF" : "GGUF")}, {(gpu ? "GPU" : "CPU")}, {maxBatchTokens} rows per pass) greedy: {string.Join(' ', ids)}");
             Assert.Equal(expected, ids);
@@ -271,7 +271,7 @@ public class TinyHyV4FlashVisionTests
 
         using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
         var ids = new Generator(session, model.Tokenizer, vision)
-            .Generate(Prompt, [input], new TextGenerationOptions { MaxNewTokens = 16, Sampling = SamplingOptions.Greedy, StopAtEog = false })
+            .Generate(Prompt, [input], new TextGenerationOptions { MaxTokens = 16, Sampling = SamplingOptions.Greedy, StopAtEog = false })
             .Select(t => t.Id).ToArray();
         Console.Error.WriteLine($"hy_v4_flash {image} ({(huggingFace ? "HF" : "GGUF")}, {(gpu ? "GPU" : "CPU")}) greedy: {string.Join(' ', ids)}");
         Assert.Equal(s_ids[image], ids);

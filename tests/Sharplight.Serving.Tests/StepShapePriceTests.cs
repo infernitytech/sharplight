@@ -92,14 +92,14 @@ public class StepShapePriceTests
         int[] prompt = [.. Enumerable.Range(0, 150).Select(_ => rng.Next(100, 5000))];
         var ct = TestContext.Current.CancellationToken;
         // Warm-up: the prompt and enough decode steps for the step prices.
-        await engine.Submit(new GenerationRequest { PromptTokens = prompt, MaxTokens = 32, Sampling = SamplingParams.GreedyDefault }).CompleteAsync(ct);
+        await engine.Submit(new GenerationRequest { PromptTokens = prompt, MaxTokens = 32, Sampling = SamplingOptions.Greedy }).CompleteAsync(ct);
         var lines = new List<string>();
         long padded = 0;
         foreach (int extra in new[] { 4, 9, 30 })
         {
             long before = decoder.PadRowsRun;
             int[] longer = [.. prompt, .. Enumerable.Range(0, extra).Select(_ => rng.Next(100, 5000))];
-            var r = await engine.Submit(new GenerationRequest { PromptTokens = longer, MaxTokens = 2, Sampling = SamplingParams.GreedyDefault }).CompleteAsync(ct);
+            var r = await engine.Submit(new GenerationRequest { PromptTokens = longer, MaxTokens = 2, Sampling = SamplingOptions.Greedy }).CompleteAsync(ct);
             long pad = decoder.PadRowsRun - before;
             padded += pad;
             lines.Add($"+{extra} tokens ({r.Usage.CachedTokens} cached): {pad} pad rows");

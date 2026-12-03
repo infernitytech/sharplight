@@ -116,7 +116,7 @@ public class VibeVoiceTests
         using var model = TtsModels.Load(TtsModels.Open(gpu), TtsModels.VibeVoice);
         using var synthesizer = (VibeVoiceSynthesizer)TtsModels.Synthesizer(model);
         var info = Info(folder);
-        var options = new SpeechSynthesisOptions { NormalizeText = false, VoiceProfile = folder == "tts_voice" ? ReferenceVoice(folder) : null };
+        var options = new SpeechSynthesisOptions { TextNormalizer = Sharplight.Speech.Normalization.TextNormalizers.None, Voice = folder == "tts_voice" ? ReferenceVoice(folder) : null };
         var logits4 = Floats(folder, "logits4");
         var hidden = Floats(folder, "hidden");
         var negative = Floats(folder, "negative_hidden");
@@ -186,7 +186,7 @@ public class VibeVoiceTests
         using var synthesizer = (VibeVoiceSynthesizer)TtsModels.Synthesizer(model);
         var info = Info("tts_single");
         var tokens = new List<int>();
-        var frames = synthesizer.GenerateFrames(info.GetProperty("script").GetString()!, new SpeechSynthesisOptions { NormalizeText = false }, CancellationToken.None,
+        var frames = synthesizer.GenerateFrames(info.GetProperty("script").GetString()!, new SpeechSynthesisOptions { TextNormalizer = Sharplight.Speech.Normalization.TextNormalizers.None }, CancellationToken.None,
             Forcing("tts_single", false, false), step => tokens.Add(step.Token)).ToList();
         var reference = Ints("tts_single", "tokens");
         int same = 0;
@@ -229,7 +229,7 @@ public class VibeVoiceTests
         {
             TtsModels.Services.GetRequiredService<ModelConverter>().Convert(TtsModels.VibeVoice, path);
             Assert.Equal(ModelKinds.SpeechSynthesis, ModelPackageReader.Open(path).Definition.Description.Kind);
-            var options = new SpeechSynthesisOptions { NormalizeText = false, Sampling = new SamplingOptions { Seed = 7 } };
+            var options = new SpeechSynthesisOptions { TextNormalizer = Sharplight.Speech.Normalization.TextNormalizers.None, Sampling = new SamplingOptions { Seed = 7 } };
             using var original = TtsModels.Load(TtsModels.Open(false), TtsModels.VibeVoice);
             using var packaged = TtsModels.Load(TtsModels.Open(false), path);
             using var a = (VibeVoiceSynthesizer)TtsModels.Synthesizer(original);

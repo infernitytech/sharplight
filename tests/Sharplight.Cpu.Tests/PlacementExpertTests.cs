@@ -62,8 +62,8 @@ public sealed class PlacementExpertTests
         Devices = [new DeviceSlot { Device = device, MemoryLimit = memoryLimit }],
         Fallback = new DeviceSlot { Device = fallback },
         Compile = new CompileOptions { MaxTokens = 4, ContextLength = 4, DisabledFeatures = new HashSet<string> { DeviceFeatures.IntDot } },
-        ReservePerDevice = 0,
-        ReservePerSegment = 0,
+        DeviceReserveBytes = 0,
+        SegmentReserveBytes = 0,
         SplitExperts = splitExperts,
     };
 
@@ -144,7 +144,7 @@ public sealed class PlacementExpertTests
 
     /// <summary>
     /// A device that reports a per-segment overhead (<see cref="IComputeDevice.SegmentOverheadBytes"/>) gets it kept free for every device
-    /// segment that moving experts adds, when the placement leaves <see cref="PlacementOptions.ReservePerSegment"/> unset: more experts go to
+    /// segment that moving experts adds, when the placement leaves <see cref="PlacementOptions.SegmentReserveBytes"/> unset: more experts go to
     /// the fallback than with no overhead, and the device's weights plus the overhead of its extra segments fit its memory.
     /// </summary>
     [Fact]
@@ -163,8 +163,8 @@ public sealed class PlacementExpertTests
                 Devices = options.Devices,
                 Fallback = options.Fallback,
                 Compile = options.Compile,
-                ReservePerDevice = 0,
-                ReservePerSegment = overhead == 0 ? 0 : null,
+                DeviceReserveBytes = 0,
+                SegmentReserveBytes = overhead == 0 ? 0 : null,
             });
         }
 

@@ -10,6 +10,17 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Hosting API 0.6 (#1087, docs/hosting.md, migration.md "Hosting"): `ModelHostingOptions` is `SharplightHostingOptions` (`ReserveBytes`,
+  `BudgetBytes`, `RestartExitDelay`), a model and the defaults share one tuning shape (`HostedModelTuning`: every key per model and as a default),
+  spans are `TimeSpan`s (JSON seconds or `"10m"`) and the expert cache a size (`experts.cache`, `"24G"`), `lazy` is the only startup switch,
+  `ModelKind` is `HostedModelKind`, and `services.AddSharplightHosting(IConfiguration)` binds the JSON form from configuration (replacing the
+  file overload; unknown keys are errors). Fix: `"fitMemory"` of a hosting file was ignored by `AddSharplightHosting(file)` / the CLI.
+
+C API ABI 2 (#1090, docs/migration.md "C API (ABI 2)"): `SHARPLIGHT_ABI_VERSION` 2 with consistent names (`sharplight_engine_get_devices`,
+  `sharplight_engine_precompile`, `sharplight_live_transcription_*`, ...), `reserved` padding only at the end of structs, `cpu_offload` as the flag
+  `SHARPLIGHT_MODEL_CPU_OFFLOAD`, one translate flag, and engine option fields for settings a C host could only set through the environment
+  (`vulkan_library`, `vulkan_devices`, `device_memory_limit`, `max_allocation`, `feature_toggles`; process-wide). Hosts must be rebuilt with the new header.
+
 Spoken chat answers (#998, docs/api-overview.md "Spoken chat answers"): `/v1/chat/completions` takes OpenAI's `modalities: ["text", "audio"]` and
   `audio` (`voice`, `format` wav / pcm16, extension `model`) and speaks the answer with a speech synthesis model (`SharplightServerOptions.ChatSpeechModel`
   or the default registered synthesizer): `message.audio`, or streamed `delta.audio` transcript and PCM chunks, sentence by sentence while the text is
@@ -28,7 +39,8 @@ Live speech recognition (#948, docs/model-support.md section 13 "Live transcript
 Canary as GGUF (#943, docs/model-support.md section 13): transcribe.cpp's `canary` GGUF files (handy-computer/canary-1b-v2-gguf,
   canary-180m-flash-gguf, canary-1b-flash) import as speech-recognition models, the same canonical model as the Hugging Face checkpoint
   (greedy ids identical to transformers for canary-1b-v2 F16). Studio's library marks transcribe.cpp's `parakeet`, `canary` and `qwen3_asr`
-  GGUF files as speech recognition before load (they were listed as language models).
+  GGUF files as speech recognition before load (they were listed as language models). canary-1b's GGUF (handy-computer/canary-1b-gguf, the
+  older `canary` prompt format with a task token; CC-BY-NC) imports too (#975), and the files run on Metal with the CPU's transcripts (#975).
 
 Mask2Former on ResNet backbones (#790, docs/model-support.md section 14): checkpoints whose `backbone_config` is transformers' ResNet (basic or
   bottleneck blocks) import with their batch norms folded and get the semantic, instance and panoptic outputs of the Swin models.
@@ -442,7 +454,7 @@ Task API round 2 (breaking):
   New: `TextEmbeddingLoadDefaults`, `TaskLoadOptions.HalfPrecisionMatrices`, `TaskKindClients.HostedKind`.
 - `SharplightEmbeddingGenerator.Load` is removed; `AddSharplightEmbeddingGenerator(o => ...)` takes `TaskLoadOptions` and registers
   the embedder with `AddTextEmbedder`.
-- Seeds are `long?` everywhere: `SamplingOptions.Seed`, `SamplingParams.Seed` (LLM, speech, TTS), `AudioGenerationOptions.Seed`,
+- Seeds are `long?` everywhere: `SamplingOptions.Seed`, `SamplingOptions.Seed` (LLM, speech, TTS), `AudioGenerationOptions.Seed`,
   `MusicGenerationOptions.Seed`. Seeds within the `int` range reproduce the output of earlier releases bit for bit.
 - Audio and music generation follow the image / video shape: `GenerateAsync(request, options)` returns an `AudioGenerationResult`
   (audio and seed), `GenerateStreamingAsync(request, options)` yields `AudioGenerationUpdate(Step, TotalSteps, Result, Audio)`, and

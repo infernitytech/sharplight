@@ -21,6 +21,9 @@ namespace Sharplight.Metal;
 /// <c>newBufferWithBytesNoCopy</c> (on the CI's Apple GPU, warm page cache: 56 ms against 301 ms for the 0.49 GB smoke model).</item>
 /// <item><c>SHARPLIGHT_MTL_PREFAULT_READ=0</c> (#932): bring a mapped model file in by touching its pages only (one small read-ahead cluster per
 /// fault, 1.0-1.4 GB/s on the Mac mini) instead of reading it piece by piece with file reads first (<see cref="MappedFilePrefault"/>).</item>
+/// <item><c>SHARPLIGHT_MTL_PREFAULT_LOCK=0</c> (#1052): do not <c>mlock</c> the wrapped parts of a mapped model file during the prefault
+/// until the residency set has wired them (with it off, pages the prefault read can be evicted again before the wiring, which then
+/// faults them in slowly when the file does not fit the free memory).</item>
 /// <item><c>SHARPLIGHT_MTL_RESIDENCY_SET=0</c>: make each segment's buffers resident with <c>useResources</c> per command encoder
 /// instead of the device's <c>MTLResidencySet</c> (macOS 15+, see <see cref="MetalResidencySet"/>).</item>
 /// <item><c>SHARPLIGHT_MTL_METALLIB=0</c> (#648): neither build metallibs in the portable stage (with the Metal toolchain of Xcode) nor
@@ -45,6 +48,8 @@ internal static class DiagnosticSwitches
 
     public static bool ResidencySet { get; } = Read("SHARPLIGHT_MTL_RESIDENCY_SET") != "0";
 
+    public static bool PrefaultLock { get; } = Read("SHARPLIGHT_MTL_PREFAULT_LOCK") != "0";
+
     public static bool Serial { get; } = IsSet("SHARPLIGHT_MTL_SERIAL");
 
     public static bool FastMath { get; } = IsSet("SHARPLIGHT_MTL_FAST_MATH");
@@ -63,7 +68,7 @@ internal static class DiagnosticSwitches
 
     public static string? DumpSourceDirectory { get; } = Read("SHARPLIGHT_MTL_DUMP_SOURCE");
 
-    public static bool LoadTiming { get; } = IsSet("SHARPLIGHT_LOAD_TIMING");
+    public static bool LoadTiming { get; } = FeatureToggles.ReadBool("SHARPLIGHT_LOAD_TIMING") == true;
 
     /// <summary><c>SHARPLIGHT_MTL_MV_NR</c>: formats of <c>matvec_nr</c> (comma-separated, <c>all</c>; <c>0</c> or empty: none), or null for the family default.</summary>
     public static string? MatvecRowsPerSimdgroup { get; } = Read("SHARPLIGHT_MTL_MV_NR");

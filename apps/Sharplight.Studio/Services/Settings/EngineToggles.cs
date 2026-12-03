@@ -26,7 +26,7 @@ internal static class EngineToggles
             try
             {
                 FeatureToggles.Set(name, value);
-                log.LogInformation("Engine toggle {Name}={Value} (settings)", FeatureToggles.Normalize(name), value);
+                log.LogInformation("Engine toggle {Name}={Value} (settings)", FeatureToggles.ParseAssignment(name + "=").Key, value);
             }
             catch (InvalidOperationException error)
             {

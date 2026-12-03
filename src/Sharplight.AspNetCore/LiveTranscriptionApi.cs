@@ -13,7 +13,7 @@ namespace Sharplight.AspNetCore;
 /// binary messages or <c>input_audio_buffer.append</c> events and ends its input with <c>input_audio_buffer.end</c>; settings come as query parameters and, before the
 /// first audio, in a <c>session.update</c> event. The server sends <c>session.created</c>, <c>transcript.partial</c> (the unconfirmed text after the last final text,
 /// replacing the previous partial), <c>transcript.final</c> (newly confirmed text), <c>transcript.done</c> and <c>error</c> events. A recognizer runs one live
-/// transcription at a time; connections wait for a free one up to <see cref="AudioModels.LiveTranscriptionQueueTimeout"/>, then get 429 <c>model_busy</c>.
+/// transcription at a time; connections wait for a free one up to <see cref="AudioApiOptions.LiveTranscriptionQueueTimeout"/>, then get 429 <c>model_busy</c>.
 /// </summary>
 internal static class LiveTranscriptionApi
 {
@@ -41,7 +41,7 @@ internal static class LiveTranscriptionApi
                 + "POST a file for a whole recording.");
         }
 
-        var models = http.RequestServices.GetService<AudioModels>() ?? new AudioModels();
+        var models = http.RequestServices.GetService<AudioApiOptions>() ?? new AudioApiOptions();
         var query = http.Request.Query;
         string? Get(string name) => query.TryGetValue(name, out var value) ? value.FirstOrDefault() : null;
         var settings = LiveSettings.Default.With(Get);
@@ -71,7 +71,7 @@ internal static class LiveTranscriptionApi
         }
     }
 
-    private static async Task<(ClientSlots<ISpeechRecognizer>.Slot Slot, IDisposable? Lease)> AcquireAsync(HttpContext http, AudioModels models, string? requested)
+    private static async Task<(ClientSlots<ISpeechRecognizer>.Slot Slot, IDisposable? Lease)> AcquireAsync(HttpContext http, AudioApiOptions models, string? requested)
     {
         IReadOnlyList<ISpeechRecognizer> clients;
         IDisposable? lease = null;
@@ -123,7 +123,7 @@ internal static class LiveTranscriptionApi
 
         public string? Prompt { get; init; }
 
-        public LiveTranscriptionOptions Live { get; init; } = LiveTranscriptionOptions.Default;
+        public LiveTranscriptionOptions Live { get; init; } = new LiveTranscriptionOptions();
 
         /// <summary>These settings with the ones <paramref name="get"/> gives (by parameter name; <see langword="null"/> = unchanged).</summary>
         public LiveSettings With(Func<string, string?> get)

@@ -75,7 +75,7 @@ public sealed unsafe class CudaDeviceLossGpuTests
         {
             Devices = [new DeviceSlot { Device = device }],
             Compile = new CompileOptions { MaxTokens = Rows, ContextLength = Rows },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
         return (model, x);
     }

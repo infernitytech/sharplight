@@ -30,7 +30,7 @@ internal sealed partial class Qwen35HfMapping : IHfArchitectureMapping
     public IReadOnlyDictionary<string, object> MapHyperParameters(HfConfig c, HuggingFaceImportOptions options)
     {
         int layerCount = c.Int("num_hidden_layers", "n_layers", "n_layer", "num_layers");
-        int mtpLayerCount = options.IncludeMtp ? c.GetInt("mtp_num_hidden_layers") ?? 0 : 0;
+        int mtpLayerCount = options.IncludeMultiTokenPredictionLayers ? c.GetInt("mtp_num_hidden_layers") ?? 0 : 0;
         int headCount = c.Int("num_attention_heads", "n_head", "n_heads");
         int hidden = c.Int("hidden_size", "n_embd", "dim");
         int headDim = c.GetInt("head_dim") ?? hidden / headCount;
@@ -267,7 +267,7 @@ internal sealed partial class Qwen35HfMapping : IHfArchitectureMapping
 
         if (name.StartsWith("mtp.", StringComparison.Ordinal))
         {
-            return options.IncludeMtp ? MapMtp(name, tensor, targets) : TensorOutcome.Skipped;
+            return options.IncludeMultiTokenPredictionLayers ? MapMtp(name, tensor, targets) : TensorOutcome.Skipped;
         }
 
         if (MapOutputMixer(name, tensor.ToWeightInfo()) is { } mixer)

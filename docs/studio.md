@@ -327,16 +327,16 @@ the engine gains a kind, its card opens a page of its own, built from the shared
 
   ![Discover with an unsupported architecture](images/studio/studio-discover-unsupported.png)
 
-  The checks come from the importers, not from lists in Studio:
-  - GGUF: `general.architecture` against the registered mappings (`GgufSupport`). Partial support is what a mapping declares (none
+  The checks come from the importers, not from lists in Studio (`ModelImporterCatalog.Inspect`, #1089):
+  - GGUF: `general.architecture` against the registered mappings (the GGUF importer's `Inspect`). Partial support is what a mapping declares (none
     does at the moment). When the recommended quantization is opened, or another one is selected, its whole tensor table is read too (of every shard of a split GGUF): a prefix of up to
     64 MiB per file, fetched in steps. Every ggml type id must be known and have CPU kernels
-    (`CpuProvider.SupportsWeightType`). Every provider falls back to the CPU, so a type without CPU kernels, such as `Q8_K`,
-    cannot load. The header then goes through the importer's own mapping steps (`GgufSupport.Validate`): the mapping's feature and
+    (the CPU provider's `IExecutionProvider.SupportsWeightType`). Every provider falls back to the CPU, so a type without CPU kernels, such as `Q8_K`,
+    cannot load. The header then goes through the importer's own mapping steps: the mapping's feature and
     hyper-parameter checks (`IGgufArchitectureMapping.Validate`, which the importer runs too) and the canonical name of every tensor.
     A tensor the mapping does not know gives *Unsupported variant of &lt;architecture&gt;*. When part of a tensor table lies beyond
     what was read, the verdict is *Unknown*, never *Supported*.
-  - Hugging Face checkpoints: the `model_type` against the mappings (`HfSupport`), and the quantization in `config.json` (and
+  - Hugging Face checkpoints: the `model_type` against the mappings (the Hugging Face importer's `Inspect`), and the quantization in `config.json` (and
     ModelOpt's `hf_quant_config.json`). FP8 (block scales, compressed-tensors with 8-bit float weights, ModelOpt FP8) and MXFP4 for
     gpt-oss are read. GPTQ, AWQ, bitsandbytes, MLX, integer or 4-bit compressed-tensors, ModelOpt NVFP4 and similar packed formats
     are not, and the importer now rejects them with that reason. A method that is not known gives *Unknown*.
@@ -379,10 +379,11 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   - prompt batch;
   - KV cache type;
   - n-gram and MTP speculative drafts;
-  - CPU offload, and with *Read experts from disk* the expert reads in flight (0 = automatic) and the layers read ahead (0-2)
-    (`TaskLoadOptions.ExpertReadDepth` / `ExpertPredictionLayers`, #497);
-  - the **Reduced precision** opt-in;
-  - **Matrix precision**: *Strict* (default), *Fast* (TF32-class) or *Full* (`TaskLoadOptions.MatrixPrecision`; the
+  - CPU offload, *Split experts from their layers* (`TaskLoadOptions.Experts.SplitFromLayers`), and with *Read experts from disk* the
+    expert reads in flight (0 = automatic), the layers read ahead (0-2), the *Expert reader*, the *Expert cache policy* and the system
+    memory kept free beside the cache (0 = 4 GiB) (`TaskLoadOptions.Experts.*`, #497, #1081);
+  - **Matrix precision**: *Strict* (default), *Fast* (TF32-class), *Full* or *Reduced* (plain f16 products; the former *Reduced precision*
+    switch, #1081) (`TaskLoadOptions.MatrixPrecision`; the
     `SHARPLIGHT_MATRIX_PRECISION` toggle still overrides it);
   - **Package graphs** (only for `.slm` packages, #688): *Automatic* (default), *Stored* or *Rebuild*
     (`TaskLoadOptions.Adapter.PackageGraphs`, docs/model-format.md "Rebuilding packages"); other files send the default.
@@ -555,8 +556,9 @@ compilation-cache options), *Engine* (load defaults, residency, device features)
 - **Engine toggles (advanced)**: name / value rows of engine feature toggles (`FeatureToggles` in the settings file; the `SHARPLIGHT_*` switches,
   prefix optional), set when Studio starts, before any device opens; they win over environment variables. An entry that is not a valid name is
   not saved, or logged and skipped at startup.
-- **Reduced precision** (off by default) opts in to faster f16 kernel paths where the default keeps near-f32 accuracy. Outputs may
-  differ slightly.
+- **Default precision**: the matrix precision new loads start from (*Strict* default; *Reduced* opts in to faster f16 kernel paths where
+  the default keeps near-f32 accuracy, outputs may differ slightly). Settings files with the old `AllowReducedPrecision` are read as
+  *Reduced* (#1081).
 
 - **Coding tools** (#1003): points command-line coding agents at a model in Studio, for first steps with local models without
   editing their settings by hand. Pick the model from the dropdown (#1066): it offers only resident (loaded or
@@ -676,15 +678,15 @@ one, so the sound differs slightly from a whole-text pass). OuteTTS is a languag
 an OuteTTS GGUF, the load panel asks for the vocoder file (a `.slm` package made with the vocoder needs none).
 
 What the page offers follows what the chosen model's client says it can do (`SpeechModelTraits`: its canonical architecture and the
-`ISpeechLanguageList` it implements):
+`SupportedLanguages` it lists):
 
 - *VibeVoice-1.5B* and *Sesame CSM-1B* speak a script of lines `Speaker N: ...`. An *Add a turn* button writes the next label; every speaker of the
   script gets a row in the *Speakers* card with a voice choice: the model's own voice, one of its built-in voices (CSM: 0 and 1), a saved voice, or
   (VibeVoice) a *Reference recording* (a WAV file and, optionally, its words), from which the voice is made for the run. VibeVoice speaks the whole
-  script in one request with `SpeechSynthesisOptions.SpeakerVoices`; CSM has no script input, so the page speaks the turns one after the other
+  script in one request with `SpeechSynthesisOptions.SpeakerVoices` (one `SpeechVoice` per speaker); CSM has no script input, so the page speaks the turns one after the other
   (the speaker's built-in voice, a 0.3 s pause between turns). The single *Voice* choice is hidden for these models.
 - *Diffusion steps* and *Guidance* appear for models with a diffusion head (VibeVoice; defaults 10 and 1.3) and go to `DiffusionSteps` and `GuidanceScale`.
-- *OmniVoice* shows a *Language* picker with its 600+ languages (the names of `ISpeechLanguageList`) and a *Voice design* box (for example
+- *OmniVoice* shows a *Language* picker with its 600+ languages (`ISpeechSynthesizer.SupportedLanguages`) and a *Voice design* box (for example
   "female, young adult, british accent", sent as `Instructions`; a reference recording or a saved voice replaces it). Its licence notice is
   shown above the page (see *Licence notices*).
 - *Dia* is written as a dialogue with the tags `[S1]` and `[S2]` at the start of each turn and non-verbal sounds in parentheses (`(laughs)`); the hint under the text box says so
@@ -696,7 +698,7 @@ What the page offers follows what the chosen model's client says it can do (`Spe
 lists such repositories under *Speech to speech*: the `moshi` library without a pipeline tag, `ModelTask.SpeechToSpeech`). Two modes:
 
 - *Live*: *Start talking* opens the microphone at the model's rate (`IAudioRecorder.StartStream` → `IAudioStream`, the input device of the settings) and streams
-  it into `ConverseAsync`; the model's audio plays as it arrives (one output stream, `IAudioPlayer.PlayStreamAsync`) and its words appear as a running
+  it into `RespondStreamingAsync`; the model's audio plays as it arrives (one output stream, `IAudioPlayer.PlayStreamAsync`) and its words appear as a running
   transcript. *Stop talking* ends the input; the model then listens to *Listen after* seconds of silence for its reply, and the run ends. Use headphones:
   the model otherwise hears itself.
 - *Recording*: choose, drop or record a clip; *Respond* sends it to `RespondAsync` and shows the whole reply.
@@ -1274,8 +1276,8 @@ versions kept them.
   `LoadProgress` reports (`LlmLoadOptions.Progress`). Each request holds a lease on its model, so unloading and eviction wait
   for running requests.
 - **Server.** `KestrelApiServer` maps the endpoints of `Sharplight.AspNetCore` over that host with `ServeHostModels` on: the audio,
-  speech, image and retrieval endpoints look the model up in the host per request (task models are `ModelKind.Task` instances
-  holding their clients, text embedders `ModelKind.Embedding`) and lease it for the request, so loads, unloads, idle unloading and
+  speech, image and retrieval endpoints look the model up in the host per request (task models are `HostedModelKind.TaskModel` instances
+  holding their clients, text embedders `HostedModelKind.Embedding`) and lease it for the request, so loads, unloads, idle unloading and
   the served switch apply without remapping. Chat and API requests to the same model share one engine and are batched together.
   Stopping the server leaves the models loaded. Text embedding models are loaded by the runtime with `TaskModelLoader` (kind `text-embedding`)
   (`Sharplight.Hosting`), the same loaders `sharplight serve` uses.
