@@ -10,6 +10,11 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Studio keeps each device's own reserve too (#1334, follows #1333): *Settings > Residency > Keep free per device* is *Automatic (per device)*
+  by default — fit estimates, the residency view, split weights and the model host keep each device's `DeviceInfo.PlacementReserveBytes`
+  free (512 MiB on unified-memory Metal), else 1 GiB, instead of a flat 1024 MiB; the page shows the figure per device. Settings files
+  that held the old default (1024) become automatic; other stored values stay.
+
 Hosting keeps each device's own reserve (#1333, follows #1297): `SharplightHostingOptions.ReserveBytes` and `ModelHostOptions.ReserveBytes`
   are nullable and unset by default; the host's fit plans, admission, `auto` placement and status then keep a device's
   `DeviceInfo.PlacementReserveBytes` free (512 MiB on unified-memory Metal) instead of a flat 1 GiB, so `PlanFit` agrees with what the load

@@ -90,7 +90,7 @@ internal sealed class JsonSettingsService : ISettingsService
         try
         {
             var settings = File.Exists(path) ? JsonSerializer.Deserialize(File.ReadAllText(path), StudioJsonContext.Default.AppSettings) ?? new AppSettings() : new AppSettings();
-            return settings with { DefaultLoad = settings.DefaultLoad.Migrated() };
+            return settings with { DefaultLoad = settings.DefaultLoad.Migrated(), Residency = settings.Residency.Migrated() };
         }
         catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException)
         {
