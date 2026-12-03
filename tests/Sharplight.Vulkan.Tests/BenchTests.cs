@@ -780,9 +780,9 @@ public sealed class BenchTests
             Devices = [new DeviceSlot { Device = Gpu.Device! }],
             Compile = new CompileOptions
             {
-                MaxTokens = rows, AllowReducedPrecision = reduced, SymbolBounds = new Dictionary<string, long> { [WellKnown.RunSymbol] = slots },
+                MaxTokens = rows, MatrixPrecision = reduced ? MatrixPrecision.Reduced : MatrixPrecision.Strict, SymbolBounds = new Dictionary<string, long> { [WellKnown.RunSymbol] = slots },
             },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
         Feed(m, In("q"), (long)rows * hk * dk);
         Feed(m, In("k"), (long)rows * hk * dk);
