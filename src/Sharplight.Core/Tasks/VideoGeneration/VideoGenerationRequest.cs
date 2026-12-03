@@ -13,13 +13,13 @@ public sealed record VideoGenerationRequest
 
     /// <summary>
     /// The first frame for image-to-video generation (resized to the output size), or <see langword="null"/> for
-    /// text-to-video. Needs a model that supports it (<see cref="VideoGenerationDefaults.SupportsImage"/>).
+    /// text-to-video. Needs a model that supports it (<see cref="VideoGenerationCapabilities.SupportsImage"/>).
     /// </summary>
     public ImageInput? Image { get; init; }
 
     /// <summary>
     /// The last frame for first-and-last-frame generation (resized to the output size), or <see langword="null"/>. Needs a model that
-    /// supports it (<see cref="VideoGenerationDefaults.SupportsLastImage"/>) and a start <see cref="Image"/>.
+    /// supports it (<see cref="VideoGenerationCapabilities.SupportsLastImage"/>) and a start <see cref="Image"/>.
     /// </summary>
     public ImageInput? LastImage { get; init; }
 }

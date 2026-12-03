@@ -43,9 +43,16 @@ public sealed record AudioGenerationOptions
 
     /// <summary>
     /// The shift of the timestep schedule (larger values spend more steps at high noise), or <see langword="null"/> for the model's default; for models with
-    /// <see cref="AudioGenerationDefaults.SupportsShift"/>, others ignore it.
+    /// <see cref="AudioGenerationCapabilities.SupportsShift"/>, others ignore it.
     /// </summary>
     public float? Shift { get; init; }
+
+    /// <summary>
+    /// Every how many steps the streaming call attaches a preview of the audio being generated to its update (<see cref="AudioGenerationUpdate.Preview"/>);
+    /// 0 (the default) for none. The same option as on image and video generation; the built-in latent diffusion generators (ACE-Step, Stable Audio) produce
+    /// no previews (a preview would cost a full autoencoder decode) and ignore it.
+    /// </summary>
+    public int PreviewInterval { get; init; }
 
     /// <summary>The defaults.</summary>
     public static AudioGenerationOptions Default { get; } = new();

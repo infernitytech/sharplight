@@ -49,7 +49,8 @@ internal sealed class TimedAudioDiffusionClient : IAudioGenerator
         LatentChannels = denoiser.ConfigValue(AudioGenerationGraphs.LatentChannelsKey, 0);
         _frames = denoiser.ConfigValue(TimedAudioDiffusionGraphs.FramesKey, 0);
         Defaults = new AudioGenerationDefaults(denoiser.ConfigValue(AudioGenerationGraphs.DefaultStepsKey, 100),
-            (float)denoiser.ConfigValue(TimedAudioDiffusionGraphs.DefaultGuidanceKey, 7.0), SupportsNegativePrompt: true);
+            (float)denoiser.ConfigValue(TimedAudioDiffusionGraphs.DefaultGuidanceKey, 7.0));
+        Capabilities = new AudioGenerationCapabilities { SupportsNegativePrompt = true };
         _sigmaMin = denoiser.ConfigValue(TimedAudioDiffusionGraphs.SigmaMinKey, 0.3);
         _sigmaMax = denoiser.ConfigValue(TimedAudioDiffusionGraphs.SigmaMaxKey, 500.0);
         _sigmaData = denoiser.ConfigValue(TimedAudioDiffusionGraphs.SigmaDataKey, 1.0);
@@ -75,6 +76,8 @@ internal sealed class TimedAudioDiffusionClient : IAudioGenerator
     public int LatentChannels { get; }
 
     public AudioGenerationDefaults Defaults { get; }
+
+    public AudioGenerationCapabilities Capabilities { get; }
 
     public TimeSpan MaxDuration => TimeSpan.FromSeconds(_frames / LatentFrameRate);
 

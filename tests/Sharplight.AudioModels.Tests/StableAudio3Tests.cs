@@ -125,7 +125,7 @@ public class StableAudio3Tests
         Assert.Equal(Channels, generator.LatentChannels);
         Assert.Equal(50, generator.Defaults.Steps);
         Assert.Equal(7f, generator.Defaults.GuidanceScale);
-        Assert.True(generator.Defaults.SupportsNegativePrompt);
+        Assert.True(generator.Capabilities.SupportsNegativePrompt);
         Assert.Equal(1300 * 4096 / 44100.0, generator.MaxDuration.TotalSeconds, 3);
 
         var watch = System.Diagnostics.Stopwatch.StartNew();

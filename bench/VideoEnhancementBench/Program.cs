@@ -91,7 +91,7 @@ for (int run = 0; run < options.Warmup + options.Runs; run++)
     var write = Stopwatch.StartNew();
     if (options.OutputVideo is { } video)
     {
-        await encoders.SaveAsync(last!.ToClip(), video);
+        await encoders.SaveAsync(last!.Video, video);
     }
 
     times["write"] = write.Elapsed.TotalSeconds;
@@ -109,7 +109,7 @@ Console.WriteLine($"median of {runs.Count}: {string.Join(", ", median.Select(t =
 if (options.OutputU8 is { } raw)
 {
     using var stream = File.Create(raw);
-    foreach (var frame in last!.Frames)
+    foreach (var frame in last!.Video.Frames)
     {
         stream.Write(frame.Rgb.Span);
     }
@@ -123,8 +123,8 @@ if (options.Json is { } json)
         ["provider"] = provider.Name,
         ["device"] = device.Info.Name,
         ["load_seconds"] = loadSeconds,
-        ["frames"] = last!.Frames.Count,
-        ["output"] = $"{last.Width}x{last.Height}",
+        ["frames"] = last!.Video.Frames.Count,
+        ["output"] = $"{last.Video.Width}x{last.Video.Height}",
         ["runs"] = runs,
         ["median"] = median,
     }, new JsonSerializerOptions { WriteIndented = true }));

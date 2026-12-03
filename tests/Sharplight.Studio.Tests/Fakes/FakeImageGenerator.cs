@@ -19,6 +19,9 @@ internal sealed class FakeImageGenerator : IImageGenerator
     /// <summary>The model defaults reported (a regular, guided model).</summary>
     public ImageGenerationDefaults Defaults { get; set; } = new(64, 64, 20, 7.5f, "euler");
 
+    /// <summary>What the model reports it accepts (a regular, guided model).</summary>
+    public ImageGenerationCapabilities Capabilities { get; set; } = new() { SupportsClassifierFreeGuidance = true };
+
     /// <summary>When set, the stream waits on it after the first step (until cancelled).</summary>
     public TaskCompletionSource? Gate { get; set; }
 

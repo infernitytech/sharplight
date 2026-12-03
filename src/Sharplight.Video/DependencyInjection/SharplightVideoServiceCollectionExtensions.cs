@@ -10,8 +10,8 @@ public static class SharplightVideoServiceCollectionExtensions
     extension(IServiceCollection services)
     {
         /// <summary>
-        /// Adds the bundled FFmpeg encoders (<see cref="FfmpegVideoEncoder"/>: MP4, WebM, MOV, Matroska, GIF, APNG) and decoder
-        /// (<see cref="FfmpegVideoDecoder"/>) next to the managed APNG and GIF encoders of <c>AddVideoEncoders()</c>, which this method also
+        /// Adds the bundled FFmpeg encoders (MP4, WebM, MOV, Matroska, GIF, APNG; one <see cref="IVideoEncoder"/> per format) and decoder
+        /// (an <see cref="IVideoDecoder"/>) next to the managed APNG and GIF encoders of <c>AddVideoEncoders()</c>, which this method also
         /// adds. The FFmpeg encoders take precedence; where the bundled libraries are missing they are unavailable and the catalog falls back
         /// to the managed encoders. Resolve <see cref="VideoEncoderCatalog"/> / <see cref="VideoDecoderCatalog"/> to pick by format or file.
         /// Idempotent.

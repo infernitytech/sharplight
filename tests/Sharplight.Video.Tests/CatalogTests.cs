@@ -16,9 +16,9 @@ public sealed class CatalogTests
 
         Assert.Equal(2, provider.GetServices<IVideoEncoder>().Count());
         Assert.Equal([VideoFormats.Apng, VideoFormats.Gif], catalog.Available.Select(e => e.Format));
-        Assert.IsType<GifVideoEncoder>(catalog.FindForPath("clip.GIF"));
-        Assert.IsType<ApngVideoEncoder>(catalog.FindForPath("/x/clip.png"));
-        Assert.Null(catalog.FindForPath("clip.webm"));
+        Assert.IsType<GifVideoEncoder>(ForPath(catalog, "clip.GIF"));
+        Assert.IsType<ApngVideoEncoder>(ForPath(catalog, "/x/clip.png"));
+        Assert.Null(ForPath(catalog, "clip.webm"));
         Assert.False(catalog.TryFind(VideoFormats.WebM, out _));
     }
 
@@ -38,8 +38,8 @@ public sealed class CatalogTests
         Assert.Single(provider.GetServices<IVideoDecoder>());
         Assert.Equal(BundledFfmpeg.IsAvailable, catalog.TryFind(VideoFormats.Mp4, out _));
         Assert.Equal(BundledFfmpeg.IsAvailable, decoders.IsAvailable);
-        Assert.Equal(BundledFfmpeg.IsAvailable, catalog.FindForPath("clip.gif") is FfmpegVideoEncoder);
-        Assert.Equal(BundledFfmpeg.IsAvailable, catalog.FindForPath("clip.apng") is FfmpegVideoEncoder);
+        Assert.Equal(BundledFfmpeg.IsAvailable, ForPath(catalog, "clip.gif") is FfmpegVideoEncoder);
+        Assert.Equal(BundledFfmpeg.IsAvailable, ForPath(catalog, "clip.apng") is FfmpegVideoEncoder);
     }
 
     [Fact]
@@ -49,8 +49,8 @@ public sealed class CatalogTests
         var preferred = new FakeEncoder(VideoFormats.Gif, priority: 10, available: true);
         var missing = new FakeEncoder(VideoFormats.Gif, priority: 20, available: false);
 
-        Assert.Same(preferred, new VideoEncoderCatalog([managed, missing, preferred]).FindForPath("a.gif"));
-        Assert.Same(managed, new VideoEncoderCatalog([managed, missing]).FindForPath("a.gif"));
+        Assert.Same(preferred, ForPath(new VideoEncoderCatalog([managed, missing, preferred]), "a.gif"));
+        Assert.Same(managed, ForPath(new VideoEncoderCatalog([managed, missing]), "a.gif"));
         Assert.Equal([preferred], new VideoEncoderCatalog([managed, preferred]).Available);
     }
 
@@ -87,4 +87,6 @@ public sealed class CatalogTests
 
         Assert.False(File.Exists(path));
     }
+
+    private static IVideoEncoder? ForPath(VideoEncoderCatalog catalog, string path) => catalog.TryFindForPath(path, out var encoder) ? encoder : null;
 }

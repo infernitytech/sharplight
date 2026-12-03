@@ -17,6 +17,9 @@ internal sealed class VideoGenerationRunner(GenerateVideoSettings settings)
     /// <summary>Formats tried, in order, when the requested one has no encoder on this machine.</summary>
     private static readonly string[] s_fallbacks = [".webm", ".mp4", ".apng", ".gif"];
 
+    /// <summary>The extensions only the bundled FFmpeg encoders write (GIF and APNG have managed encoders as well).</summary>
+    private static readonly string[] s_bundledExtensions = [".mp4", ".m4v", ".webm", ".mov", ".mkv"];
+
     public async Task<int> RunAsync(CancellationToken cancellationToken)
     {
         using var runtime = new SampleRuntime();
@@ -109,7 +112,7 @@ internal sealed class VideoGenerationRunner(GenerateVideoSettings settings)
         DynamicGuidance = settings.DynamicGuidance,
         TiledDecode = settings.TiledDecode,
         Seed = settings.Seed,
-        Scheduler = settings.Sampler,
+        Sampler = settings.Sampler,
         InitialNoise = settings.Noise is null ? null : ReadFloats(settings.Noise),
     };
 
@@ -120,18 +123,18 @@ internal sealed class VideoGenerationRunner(GenerateVideoSettings settings)
     private string ResolveOutput(VideoEncoderCatalog encoders)
     {
         string output = settings.Output;
-        if (!Path.HasExtension(output) || encoders.FindForPath(output) is not null)
+        if (!Path.HasExtension(output) || encoders.TryFindForPath(output, out _))
         {
             return output;
         }
 
         string extension = Path.GetExtension(output).ToLowerInvariant();
         string available = string.Join(", ", encoders.Available.SelectMany(e => e.FileExtensions));
-        bool bundledFormat = FfmpegVideoEncoder.Formats.Any(format => new FfmpegVideoEncoder(format).FileExtensions.Contains(extension));
+        bool bundledFormat = s_bundledExtensions.Contains(extension);
         string? reason = bundledFormat && !BundledFfmpeg.IsAvailable
             ? $"{extension} needs the bundled FFmpeg libraries, which this build does not include ({BundledFfmpeg.UnavailableReason}; build them with native/ffmpeg/build.sh)"
             : null;
-        string? fallback = s_fallbacks.FirstOrDefault(candidate => encoders.FindForPath("video" + candidate) is not null);
+        string? fallback = s_fallbacks.FirstOrDefault(candidate => encoders.TryFindForPath("video" + candidate, out _));
         if (reason is null || fallback is null)
         {
             throw new SampleException($"No available encoder writes '{extension}' files (available: {available}).", ExitCodes.InvalidInput);
@@ -145,21 +148,22 @@ internal sealed class VideoGenerationRunner(GenerateVideoSettings settings)
     /// <summary>Writes a video file (the encoder chosen by the extension) or, without an extension, numbered PNGs into a folder.</summary>
     private async Task WriteAsync(VideoEncoderCatalog encoders, string output, VideoGenerationResult result, CancellationToken cancellationToken)
     {
+        VideoClip video = result.Video;
         if (Path.HasExtension(output))
         {
-            await encoders.SaveAsync(result.ToClip(), output, cancellationToken: cancellationToken);
-            Console.WriteLine($"wrote {output} ({result.Frames.Count} frames, {result.Duration.TotalSeconds:F2} s at {result.FramesPerSecond} fps, seed {result.Seed})");
+            await encoders.SaveAsync(video, output, cancellationToken: cancellationToken);
+            Console.WriteLine($"wrote {output} ({video.Frames.Count} frames, {video.Duration.TotalSeconds:F2} s at {video.FramesPerSecond} fps, seed {result.Seed})");
             return;
         }
 
         Directory.CreateDirectory(output);
-        for (int i = 0; i < result.Frames.Count; i++)
+        for (int i = 0; i < video.Frames.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            PngCodec.Write(Path.Combine(output, string.Create(CultureInfo.InvariantCulture, $"frame-{i:D4}.png")), result.Frames[i]);
+            PngCodec.Write(Path.Combine(output, string.Create(CultureInfo.InvariantCulture, $"frame-{i:D4}.png")), video.Frames[i]);
         }
 
-        Console.WriteLine($"wrote {result.Frames.Count} frames ({result.Duration.TotalSeconds:F2} s at {result.FramesPerSecond} fps, seed {result.Seed}) to {output}");
+        Console.WriteLine($"wrote {video.Frames.Count} frames ({video.Duration.TotalSeconds:F2} s at {video.FramesPerSecond} fps, seed {result.Seed}) to {output}");
     }
 
     private static ImageInput ReadImage(string path)

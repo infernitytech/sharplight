@@ -54,7 +54,7 @@ they need no extra `using`):
 | `Sharplight.Cpu`, `Sharplight.Vulkan`, `Sharplight.Metal`, `Sharplight.Cuda` | `AddCpuProvider()`, `AddVulkanProvider(o => ...)`, `AddMetalProvider(o => ...)`, `AddCudaProvider(o => ...)` | the provider (register GPUs first: discovery keeps the order; `AddSharplightProviders()` registers Metal, Vulkan, CPU, so Apple silicon prefers Metal (Vulkan there only with the opt-in `Sharplight.Vulkan.MoltenVK`, else unavailable with the reason); the CUDA provider is opt-in and registered after Vulkan, which stays the default on NVIDIA GPUs) |
 | `Sharplight.Audio` | `AddSharplightAudio(o => ...)` | native audio (own C library over miniaudio, libopus, libogg, opusfile, libvorbis): `IAudioDecoder` (WAV, FLAC, MP3, Ogg Vorbis, Ogg Opus), `IAudioEncoder` (WAV, Ogg Opus), `IAudioDeviceProvider` (playback and capture streams); replaces the WAV-only `AddWavAudio()` services of the core, which stay the fallback when the native library cannot be loaded |
 | `Sharplight.Core` | `AddVideoEncoders()` (also called by `AddSharplightTasks()`) | the `VideoEncoderCatalog` with the managed animated PNG and GIF encoders, and the (empty) `VideoDecoderCatalog` ([Video encoding](#video-encoding)) |
-| `Sharplight.Video` | `AddSharplightVideo(o => ...)` | one `FfmpegVideoEncoder` per format (MP4, WebM, MOV, Matroska, GIF, APNG; preferred over the managed encoders) and the `FfmpegVideoDecoder` (`SharplightVideoOptions.EnableHardwareEncoders`), plus everything of `AddVideoEncoders()` |
+| `Sharplight.Video` | `AddSharplightVideo(o => ...)` | one bundled FFmpeg `IVideoEncoder` per format (MP4, WebM, MOV, Matroska, GIF, APNG; preferred over the managed encoders) and the FFmpeg `IVideoDecoder` (`SharplightVideoOptions.EnableHardwareEncoders`), plus everything of `AddVideoEncoders()`; the concrete encoder and decoder types are internal: resolve them through the catalogs |
 | `Sharplight.Core` | `AddSharplightStorage()`, `AddSharplightStorage(layout)` | the `StorageLayout` (portable, system or custom location of configuration, data, models, caches and logs; [storage.md](storage.md)) |
 | `Sharplight` | `AddSharplight()` | all of the above: `AddSharplightStorage()`, `AddSharplightModelFormats()`, `AddSharplightProviders()`, `AddSharplightTasks()`, `AddSharplightAudio()`, `AddSharplightVideo()` |
 | `Sharplight.Extensions.AI` | `AddSharplightChatClient(o => ...)`, `AddSharplightEmbeddingGenerator(o => ...)`, `AddSharplightSpeechToTextClient()`, ... | Microsoft.Extensions.AI adapters |
@@ -75,15 +75,18 @@ libraries are missing.
 | `webm` | `.webm` | `vp9`, `av1`, `vp8`; `av1-nvenc` | `opus` |
 | `mov` | `.mov` | `prores` (proxy / lt / standard / hq as presets, 4:2:2 or 4:4:4 10-bit), `h264`, `ffv1`; VideoToolbox / NVENC | `aac`, `pcm` |
 | `matroska` | `.mkv` | `h264`, `av1`, `vp9`, `ffv1` (lossless), `prores`; hardware encoders | `opus`, `aac`, `flac` |
-| `gif` | `.gif` | FFmpeg `palettegen` / `paletteuse` (one optimized palette); managed `GifVideoEncoder` as the fallback | |
-| `apng` | `.apng`, `.png` | FFmpeg APNG (lossless); managed `ApngVideoEncoder` as the fallback | |
+| `gif` | `.gif` | FFmpeg `palettegen` / `paletteuse` (one optimized palette); the managed GIF encoder as the fallback | |
+| `apng` | `.apng`, `.png` | FFmpeg APNG (lossless); the managed APNG encoder as the fallback | |
 
 ```csharp
 var services = new ServiceCollection().AddSharplight().BuildServiceProvider();   // or AddSharplightVideo() alone
 var videos = services.GetRequiredService<VideoEncoderCatalog>();
 var clip = new VideoClip(frames, framesPerSecond: 24) { Audio = soundTrack };      // frames: IReadOnlyList<ImageInput>, all the same size
 await videos.SaveAsync(clip, "out.mp4", new VideoEncodeOptions { Codec = VideoCodecs.Av1, Preset = VideoPresets.Slow, Quality = 85 });
-IReadOnlyList<VideoCodecInfo> choices = videos.FindForPath("out.mp4")!.Codecs;      // codecs, presets, pixel formats of this machine
+if (videos.TryFindForPath("out.mp4", out IVideoEncoder? mp4))
+{
+    IReadOnlyList<VideoCodecInfo> choices = mp4.Codecs;                            // codecs, presets, pixel formats of this machine
+}
 
 var reader = services.GetRequiredService<VideoDecoderCatalog>();
 VideoClip input = await reader.ReadClipAsync("in.mov", new VideoDecodeOptions { Start = TimeSpan.FromSeconds(2), FramesPerSecond = 16 });
@@ -93,8 +96,9 @@ VideoClip input = await reader.ReadClipAsync("in.mov", new VideoDecodeOptions { 
 `ConstantRateFactor` (the codec's own scale), `BitrateKilobitsPerSecond`, `Codec`, `Preset` (`VideoPresets` or the codec's own, see
 `VideoCodecInfo.Presets`), `PixelFormat`, `FramesPerSecond` (retime), `KeyframeInterval`, `IncludeAudio` / `AudioCodec` /
 `AudioBitrateKilobitsPerSecond`, `Loop` (GIF / APNG) and `MaxThreads`. A non-seekable output stream gets a fragmented MP4 / MOV.
-`IVideoDecoder` (`FfmpegVideoDecoder`) probes files (`VideoInfo`), streams frames as RGB or I420 with timestamps (`VideoDecodeOptions`:
-range, frame limit, frame-rate resampling, scaling) and decodes the audio track to an `AudioBuffer`. All work runs on the thread pool.
+`IVideoDecoder` (`VideoDecoderCatalog.TryFind`, or `ReadClipAsync` for a whole clip) probes files (`VideoInfo`), streams frames
+(`VideoFrame`, pixels as `ReadOnlyMemory<byte>`) as RGB or I420 with timestamps (`VideoDecodeOptions`: range, frame limit, frame-rate
+resampling, scaling) and decodes the audio track to an `AudioBuffer`. All work runs on the thread pool.
 
 The FFmpeg libraries (avutil, swresample, swscale, avcodec, avformat, avfilter of FFmpeg 9.0) are built by `native/ffmpeg/build.sh` (LGPL
 only, see `src/Sharplight.Video/THIRD-PARTY-NOTICES.md`), shipped as `runtimes/<rid>/native/` assets for win-x64, win-arm64, linux-x64,
@@ -183,9 +187,9 @@ of an `.slm` package) into a `TaskModel`. What an application calls is a **task 
 | `audio-codec` | `IAudioCodec` | `EncodeAsync(AudioBuffer)` → codes, `DecodeAsync(CodecCodes)` → `AudioBuffer` | - | `AudioCodecOptions` (number of codebooks) | `CodecCodes` (codebook-major i32 codes, per-chunk `Scales` of normalizing codecs) |
 | `voice-activity` | `IVoiceActivityDetector` | `DetectAsync(AudioBuffer)` → segments, `ComputeProbabilitiesAsync` | - | `VoiceActivityDetectionOptions` (thresholds, minimum speech and silence, padding, maximum segment) | `SpeechSegment` (start and end sample, `Start`, `End`) |
 | `image-segmentation-semantic` | `ISemanticSegmenter` | `SegmentAsync(ImageInput)` | - | `SemanticSegmentationOptions` (resize to the input, logits) | `SemanticSegmentation` (label map, `ClassNames`, `Mask(classId)`, `Alpha` for matting models) |
-| `audio-embedding` | `IAudioEmbedder` | `EmbedAudioAsync(AudioBuffer)`, `EmbedTextAsync`, `ClassifyZeroShotAsync` | - | `AudioEmbeddingOptions`, `AudioClassificationOptions` | `ReadOnlyMemory<float>`, `AudioClassification` |
+| `audio-embedding` | `IAudioEmbedder` | `EmbedAudioAsync(AudioBuffer)`, `EmbedTextAsync`, `ClassifyZeroShotAsync` | - | `AudioEmbeddingOptions`, `AudioClassificationOptions` | `AudioEmbeddingResult` (`Embedding`), `AudioClassification` |
 | `audio-separation` | `IAudioSeparator` | `SeparateAsync(AudioBuffer)` | - (`IProgress<double>` reports the fraction done) | `AudioSeparationOptions` (chunk overlap) | `SeparatedStem`s (one per `Stems` entry) |
-| `audio-generation` | `IAudioGenerator` | `GenerateAsync(AudioGenerationRequest)`, `GenerateLatentsAsync` | `GenerateStreamingAsync` → `AudioGenerationUpdate` (denoising steps) | `AudioGenerationOptions` (steps, guidance, shift, seed, noise); `Defaults` → `AudioGenerationDefaults` | `AudioGenerationResult` (audio, seed), `AudioLatents` |
+| `audio-generation` | `IAudioGenerator` | `GenerateAsync(AudioGenerationRequest)`, `GenerateLatentsAsync` | `GenerateStreamingAsync` → `AudioGenerationUpdate` (denoising steps) | `AudioGenerationOptions` (steps, guidance, shift, seed, noise, `PreviewInterval` as for images and videos; the built-in diffusion models make no previews); `Defaults` → `AudioGenerationDefaults`, `Capabilities` → `AudioGenerationCapabilities` | `AudioGenerationResult` (audio, seed), `AudioLatents` |
 | `music-generation` | `IMusicGenerator` | `GenerateAsync(MusicGenerationRequest)`, `GenerateCodesAsync` | `GenerateStreamingAsync` → `AudioGenerationUpdate` (code frames, audio pieces) | `MusicGenerationOptions` (guidance, sampling, seed); `Defaults` → `MusicGenerationDefaults` | `AudioGenerationResult`, `CodecCodes` |
 | `text-embedding` | `ITextEmbedder` | `EmbedAsync(texts)`, `EmbedTokensAsync` | - | `TextEmbeddingOptions` (prompt, dimensions, truncation) | `TextEmbeddingResult` |
 | `text-reranking` | `ITextReranker` | `RerankAsync(query, documents)` | - | `TextRerankingOptions` (instruction, truncation) | `TextRerankingResult` |
@@ -420,7 +424,7 @@ Console.WriteLine($"{tags.Top!.Label}: {tags.Top.Score:P0}");
 `music-generation` models (MusicGen; architecture `musicgen`) have a `text-encoder` (graph `text_encode`), a tokenizer, a `decoder` with the cached one-step graphs `decode` and
 `decode_unconditional` (the two branches of classifier-free guidance; one code per codebook in, the logits of every codebook out) and a `vocoder` component with the codec's `audio_decode`
 graph (`MusicGenerationGraphs`). `IMusicGenerator.GenerateAsync` returns the audio and its seed, `GenerateCodesAsync` the codec codes (the delay pattern removed), and `GenerateStreamingAsync`
-updates with the generated code frames and pieces of audio while the codes are being generated (`AudioGenerationUpdate.Audio`: windowed codec decoding with context, so the pieces differ slightly
+updates with the generated code frames and pieces of audio while the codes are being generated (`AudioGenerationUpdate.Preview`: windowed codec decoding with context, so the pieces differ slightly
 from the one-shot audio at the borders), the last one with the result. `MusicGenerationOptions { Greedy = true }` is deterministic; otherwise top-k / top-p sampling with an optional seed.
 Melody models (MusicGen melody, `IMusicGenerator.AcceptsMelody`) also follow a reference melody: `MusicGenerationRequest.Melody` takes an `AudioBuffer` of any rate and channel
 count (its chroma conditions the decoder; other models reject it). Their decoder config has `conditioning` = `prepended` and their text encoder the extra graph `chroma_encode`.
@@ -447,7 +451,7 @@ AudioGenerationResult song = await generator.GenerateAsync(new AudioGenerationRe
 Stable Audio Open 1.0 (architecture `stable_audio`, imported by `Sharplight.Import.Diffusers` from the diffusers `StableAudioPipeline` folders) is an `audio-generation` model with another graph contract,
 `TimedAudioDiffusionGraphs`: a `text-encoder` (`text_encode`, T5), an `encoder` (`timing_encode`: the start and total seconds as two conditioning rows), a `denoiser` (`denoise`: one v-prediction of the
 transformer on preconditioned latents) and the same `vae` graph (`audio_decode`). Its client samples with DPM-Solver++(2M) SDE and classifier-free guidance and returns 44.1 kHz stereo audio of up
-to 47.5 s; the request's `NegativePrompt` steers the unconditional side. `IAudioGenerator.Defaults` tells what a model takes: `SupportsLyrics`, `SupportsNegativePrompt`, `SupportsShift`, the default `Steps` and
+to 47.5 s; the request's `NegativePrompt` steers the unconditional side. `IAudioGenerator.Capabilities` tells what a model takes (`SupportsLyrics`, `SupportsNegativePrompt`, `SupportsShift`), `IAudioGenerator.Defaults` the default `Steps` and
 `GuidanceScale` (null for a model without guidance).
 
 ```csharp
@@ -535,7 +539,7 @@ await using var provider = services.BuildServiceProvider();
 var generator = provider.GetRequiredService<IImageGenerator>();
 
 var request = new ImageGenerationRequest { Prompt = "a lighthouse at dusk", NegativePrompt = "blurry" };
-var options = new ImageGenerationOptions { Steps = 20, GuidanceScale = 7.5f, Seed = 42, Scheduler = Samplers.DpmPlusPlus2MKarras, PreviewInterval = 5 };
+var options = new ImageGenerationOptions { Steps = 20, GuidanceScale = 7.5f, Seed = 42, Sampler = Samplers.DpmPlusPlus2MKarras, PreviewInterval = 5 };
 await foreach (var update in generator.GenerateStreamingAsync(request, options))
 {
     Console.Write($"\r{update.Step}/{update.TotalSteps}");        // update.Preview: a latent-resolution preview every 5 steps
@@ -549,7 +553,10 @@ await foreach (var update in generator.GenerateStreamingAsync(request, options))
 - Samplers (`Samplers`): `euler`, `euler-karras`, `euler-ancestral`, `ddim`, `pndm`, `dpm++2m`, `dpm++2m-karras` (flow models:
   `euler`, diffusers' `FlowMatchEulerDiscreteScheduler`); each follows the diffusers scheduler step by step and is configured from the model's `scheduler` component (`NoiseSchedule`: betas, prediction type,
   timestep spacing, offset; the original scheduler configuration is kept as the attachment `scheduler/source-config.json`). The
-  default is the sampler the model was published with.
+  default is the sampler the model was published with. `IImageGenerator.Defaults` (`ImageGenerationDefaults`) reports the values the
+  options' `null`s take (size, steps, guidance, sampler, image guidance, aesthetic score); `IImageGenerator.Capabilities`
+  (`ImageGenerationCapabilities`) what the model accepts (`SupportsClassifierFreeGuidance`, `MaxReferenceImages`, `SupportsImageGuidance`,
+  `SupportsAestheticScore`, `SupportsTinyAutoencoder`, `SupportsControl`, `ControlNets`, `ControlModes`).
 - Classifier-free guidance runs on the host: the negative prompt (or the empty prompt) and the prompt are one batched denoiser run
   per step (two runs for denoisers built for one row). Guidance-distilled models take the scale as a denoiser input instead, and
   models without either (FLUX.1-schnell) ignore it.
@@ -558,11 +565,12 @@ await foreach (var update in generator.GenerateStreamingAsync(request, options))
   the text encoders or the denoiser and VAE: the text encoders are released after encoding, and the denoiser and VAE before new
   prompts are encoded (they are compiled again from the cached kernels). Image i of a request uses `Seed + i`; the noise is a counter-based Gaussian stream, identical on every machine and
   provider. `ImageGenerationOptions.InitialNoise` replaces it (reproducing another implementation's run).
-- Image-to-image: `ImageGenerationRequest.Image` with `Strength`; inpainting: plus `Mask` (white = regenerate; the input is
+- Image-to-image: `ImageGenerationRequest.Image` with `Strength` (default 0.75); inpainting: plus `Mask` (white = regenerate; the input is
   re-imposed outside the mask after every step).
-- Two stages (the SDXL base with the SDXL refiner): `ImageGenerationOptions.Refiner` is a second generator that takes over the latents
-  after `RefinerStart` (default 0.8) of the noise schedule (diffusers' `denoising_end` / `denoising_start`), denoises the rest on its own
-  conditioning and decodes; the updates count the steps of both. Models conditioned on an aesthetic score (the refiner) take
+- Two stages (the SDXL base with the SDXL refiner): `generator.WithRefiner(refiner)` (`ImageGeneratorExtensions`) is a generator whose
+  second stage takes over the latents after `ImageGenerationOptions.RefinerStart` (default 0.8) of the noise schedule (diffusers'
+  `denoising_end` / `denoising_start`), denoises the rest on its own conditioning and decodes; the updates count the steps of both. The
+  composition does not own the two clients (create it per request; dispose the clients). Models conditioned on an aesthetic score (the refiner) take
   `AestheticScore` / `NegativeAestheticScore` (6 / 2.5).
 - LoRA: LoRA files are auxiliary sources with roles starting with `AuxiliaryRoles.Lora` (`lora`, `lora:2`, ...; a `@scale` suffix sets
   the strength, e.g. `lora@0.8`). Their importer turns them into an `IWeightPatch` (`ModelSource.FormatData`) that `WeightPatches.Merge`
@@ -578,24 +586,24 @@ await foreach (var update in generator.GenerateStreamingAsync(request, options))
   model's `tiny-vae` component (graphs `DiffusionGraphs.TinyVaeDecode` / `TinyVaeEncode`, the VAE graphs' contract) beside its VAE, for
   SD 1.x / 2.x / XL, SD3, FLUX.1, Chroma and Z-Image; a tiny autoencoder for another latent space fails on load. Previews
   (`PreviewInterval`) then come from it at the full size, and `ImageGenerationOptions.TinyAutoencoder` decodes (and encodes) the request's
-  images with it instead of the VAE; `ImageGenerationDefaults.TinyAutoencoder` tells front ends that it is there.
+  images with it instead of the VAE; `ImageGenerationCapabilities.SupportsTinyAutoencoder` tells front ends that it is there.
 - ControlNet (SD 1.x / 2.x / XL, FLUX.1, SD3): the auxiliary role `AuxiliaryRoles.ControlNet` (`controlnet`; diffusers' `ControlNetModel` folders or
   the original `control_model.*` files) adds the `controlnet` component with the graph `DiffusionGraphs.DenoiseControl` (the UNet with
-  the ControlNet's residuals, inputs `control_image` and `control_scale`). `ImageGenerationRequest.ControlImage` (an edge map, depth
-  map, ...; resized to the output size, which defaults to its size) turns it on; `ControlScale` (default 1), `ControlStart` / `ControlEnd`
+  the ControlNet's residuals, inputs `control_image` and `control_scale`). A `ControlCondition` in `ImageGenerationRequest.Controls` (an
+  edge map, depth map, ...; resized to the output size, which defaults to its size) turns it on; its `Scale` (default 1), `Start` / `End`
   (fractions of the steps, diffusers' `control_guidance_start` / `_end`) shape it. Both rows of a guided step see the control image.
   FLUX.1 takes FLUX ControlNets (diffusers' `FluxControlNetModel`, InstantX layout) through the same role: their `denoise_control` takes the
   control image's VAE latents (`control_latent`, encoded once per call; the component's config `controlLatent` says so) instead of its pixels.
-  Union ControlNets need `ImageGenerationOptions.ControlMode` (`ImageGenerationDefaults.ControlModes`); XLabs ControlNets take the pixels.
-  Multi-ControlNet (FLUX.1 #721, the UNet models #841): more ControlNets by roles `controlnet:2`, `controlnet:3`, ... (`ImageGenerationDefaults.ControlNets`) and
-  `ImageGenerationRequest.Controls` (a `ControlCondition` per ControlNet, each with its own `Scale` / `Mode` and step range `Start` / `End`,
+  Union ControlNets need the condition's `Mode` (`ImageGenerationCapabilities.ControlModes`); XLabs ControlNets take the pixels.
+  Multi-ControlNet (FLUX.1 #721, the UNet models #841): more ControlNets by roles `controlnet:2`, `controlnet:3`, ... (`ImageGenerationCapabilities.ControlNets`) and
+  more entries in `ImageGenerationRequest.Controls` (a `ControlCondition` per ControlNet, each with its own `Scale` / `Mode` and step range `Start` / `End`,
   diffusers' per-net `control_guidance_start` / `_end`; with one FLUX.1 / SD3 ControlNet every condition runs it, e.g. a union ControlNet with
   a canny and a depth map), residuals summed.
   SD3 / SD3.5 take SD3 ControlNets (diffusers' `SD3ControlNetModel`: InstantX's, Stability's SD3.5 Large canny / depth / blur; #784) the same
   way as FLUX.1's latent ControlNets, multi-ControlNet included. An SD3 inpainting ControlNet (alimama-creative/SD3-Controlnet-Inpainting,
   `extra_conditioning_channels` 1; #842) takes `ImageGenerationRequest.Image` + `Mask` (white = regenerate) instead of a control image: the run
   starts from noise and the ControlNet sees the masked image and the mask (diffusers' `StableDiffusion3ControlNetInpaintingPipeline`); a control
-  image with it is refused, and it runs alone (no multi-ControlNet).
+  image with it is refused (one condition repeating the request's `Image` sets its scale and step range), and it runs alone (no multi-ControlNet).
   Both add-ons are stored in a `.slm` like the model's own components.
 
 ```csharp
@@ -640,10 +648,10 @@ var request = new VideoGenerationRequest { Prompt = "a red fox trotting through 
 var options = new VideoGenerationOptions { Width = 832, Height = 480, Frames = 33, Steps = 30, Seed = 7 };
 await foreach (var update in generator.GenerateStreamingAsync(request, options))
 {
-    Console.Write($"\r{update.Phase} {update.Step}/{update.TotalSteps}");   // Denoising steps, then decoded frames (update.Frames)
-    if (update.Result is { } video)
+    Console.Write($"\r{update.Phase} {update.Step}/{update.TotalSteps}");   // Denoising steps, then decoded frames (update.Preview)
+    if (update.Result is { } result)
     {
-        // video.Frames: 8-bit RGB frames, video.FramesPerSecond
+        await provider.GetRequiredService<VideoEncoderCatalog>().SaveAsync(result.Video, "fox.mp4");   // result.Video: a VideoClip
     }
 }
 ```
@@ -651,9 +659,12 @@ await foreach (var update in generator.GenerateStreamingAsync(request, options))
 - Options (`VideoGenerationOptions`): width and height (multiples of the VAE's downscale times the patch size: 16 for Wan 2.1, 32
   for Wan 2.2 TI2V), frames (1 + 4k; other counts are rounded down), frames per second of the result, steps, guidance scale, seed,
   sampler (`unipc`, the Wan default, or `euler`: both follow the diffusers schedulers step by step with the model's flow shift),
-  explicit initial latents [C, T, h, w] (`InitialNoise`) and preview frames. `IVideoGenerator.Defaults` (`VideoGenerationDefaults`) reports the
-  model's defaults (Wan 2.1: 832×480, 81 frames at 16 fps; Wan 2.2 TI2V: 1280×704, 121 frames at 24 fps; 50 steps, guidance 5)
-  and whether it takes a start image.
+  explicit initial latents [C, T, h, w] (`InitialNoise`) and preview frames (`PreviewInterval`). `IVideoGenerator.Defaults`
+  (`VideoGenerationDefaults`) reports the model's defaults (Wan 2.1: 832×480, 81 frames at 16 fps; Wan 2.2 TI2V: 1280×704, 121 frames at
+  24 fps; 50 steps, guidance 5), `IVideoGenerator.Capabilities` (`VideoGenerationCapabilities`) whether it takes (or requires) a start image
+  and a last image, its size multiple and frame step.
+- Updates (`VideoGenerationUpdate`): `Phase`, `Step` / `TotalSteps`, `Result` on the last one, and `Preview` (a `VideoClip`): the
+  latent-resolution preview frames of a denoising step, or the final frames a decoding update delivers.
 - Text conditioning: the prompt is tokenized to 512 tokens, encoded with the padding masked out and the padding rows zeroed (the Wan
   pipelines' conditioning); classifier-free guidance runs the conditional and unconditional transformer one after the other.
 - Image-to-video (`VideoGenerationRequest.Image`, models with first-frame conditioning such as Wan 2.2 TI2V): the start image is
@@ -661,7 +672,7 @@ await foreach (var update in generator.GenerateStreamingAsync(request, options))
   in the result.
 - Decoding streams over the latent frames: the first latent frame decodes to one frame, each further one to four; the causal
   convolutions' last two input frames are carried from chunk to chunk (`CausalDecoderStream`), so memory does not grow with the
-  clip length and `VideoGenerationUpdate.Frames` delivers the decoded frames as they come.
+  clip length and `VideoGenerationUpdate.Preview` delivers the decoded frames as they come.
 - Memory: when the weights take more than 40 % of the device memory (video activations are large), the text encoder is released
   after encoding and the transformer before decoding (compiled again from the cached kernels; the conditioning of the last prompts
   is reused, so the encoder only returns for new prompts).
@@ -745,7 +756,7 @@ await foreach (var update in enhancer.EnhanceStreamingAsync(VideoEnhancementRequ
     Console.Write($"\r{update.Phase} batch {update.Batch + 1}/{update.TotalBatches}");   // update.Frames: a finished batch
     if (update.Result is { } result)
     {
-        await provider.GetRequiredService<VideoEncoderCatalog>().SaveAsync(result.ToClip(), "output-1080p.mp4");
+        await provider.GetRequiredService<VideoEncoderCatalog>().SaveAsync(result.Video, "output-1080p.mp4");
     }
 }
 
@@ -758,8 +769,9 @@ ImageInput still = await enhancer.EnhanceImageAsync(PngCodec.Read("photo.png"), 
   its last frame, as the official script does); smaller batches bound memory for long clips. `ColorCorrection`: `Wavelet` (default: the
   output's high frequencies over the input's low frequencies), `AdaIn` (per-frame channel mean and deviation) or `None`. `Seed`, and for
   reproducing another implementation's run exactly the explicit `InitialNoise` and `EncoderNoise` (the encoder's latent sample).
-- `IVideoEnhancer.Defaults` (`VideoEnhancementDefaults`) reports the default scale, the size and frame multiples, the default colour correction and
-  frames per batch.
+- `IVideoEnhancer.Defaults` (`VideoEnhancementDefaults`) reports the default scale, colour correction and frames per batch,
+  `IVideoEnhancer.Capabilities` (`VideoEnhancementCapabilities`) the size and frame multiples. The result (`VideoEnhancementResult`) holds the
+  frames as a `VideoClip` (`Video`) and the seed.
 - Stages: all batches are encoded first, then restored, then decoded. Compiled graphs stay for later requests; when the device runs out of
   memory they are released and the graph compiled again from the cached kernels, so only one network's weights and activations need to
   fit at a time.

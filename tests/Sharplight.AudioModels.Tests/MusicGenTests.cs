@@ -88,7 +88,7 @@ public class MusicGenTests
         AudioGenerationResult? result = null;
         await foreach (var update in generator.GenerateStreamingAsync(request, new MusicGenerationOptions { Greedy = true }))
         {
-            if (update.Audio is { } piece)
+            if (update.Preview is { } piece)
             {
                 Assert.Equal(channels, piece.Channels);
                 samples.AddRange(piece.Samples.Span);

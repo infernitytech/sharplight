@@ -115,7 +115,7 @@ internal sealed class ImageGenerationRunner(GenerateImageSettings settings)
         GuidanceScale = settings.Guidance,
         Seed = settings.Seed,
         Count = settings.Count,
-        Scheduler = settings.Sampler,
+        Sampler = settings.Sampler,
         InitialNoise = settings.Noise is null ? null : ReadFloats(settings.Noise),
         PreviewInterval = settings.PreviewInterval,
     };

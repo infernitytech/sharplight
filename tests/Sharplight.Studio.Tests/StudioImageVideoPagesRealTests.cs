@@ -146,10 +146,10 @@ public sealed class StudioImageVideoPagesRealTests
         await Task.Delay(200, ct);
 
         Assert.Equal(3, page.Result!.Seed);
-        Assert.Equal(9, page.Result.Frames.Count);
+        Assert.Equal(9, page.Result.Video.Frames.Count);
         Assert.Equal(9, page.Player.Frames.Count);
-        Assert.All(page.Result.Frames, frame => Assert.Equal((64, 64), (frame.Width, frame.Height)));
-        Assert.NotEqual(page.Result.Frames[0].Rgb, page.Result.Frames[^1].Rgb);
+        Assert.All(page.Result.Video.Frames, frame => Assert.Equal((64, 64), (frame.Width, frame.Height)));
+        Assert.NotEqual(page.Result.Video.Frames[0].Rgb, page.Result.Video.Frames[^1].Rgb);
 
         var mp4 = page.Export.Formats.Single(format => format.Format == VideoFormats.Mp4);
         Assert.SkipUnless(mp4.IsAvailable, mp4.Tip);

@@ -116,7 +116,7 @@ public sealed class ControlNetTests
         using var services = new TestServices();
         string canny = Directory.CreateDirectory(Path.Combine(services.Directory, "canny")).FullName;
         string depth = Directory.CreateDirectory(Path.Combine(services.Directory, "depth")).FullName;
-        var generator = new FakeImageGenerator { Defaults = new ImageGenerationDefaults(64, 64, 20, 7.5f, "euler", ControlNet: true) };
+        var generator = new FakeImageGenerator { Capabilities = new ImageGenerationCapabilities { SupportsClassifierFreeGuidance = true, SupportsControl = true } };
         var model = new FakeModel("sd-tiny") { Kind = ModelKinds.ImageGeneration, Auxiliary = [("lora@0.8", "style.safetensors"), (AuxiliaryRoles.ControlNet, canny)] };
         model.Clients[typeof(IImageGenerator)] = generator;
         services.Runtime.Add(model);
@@ -136,8 +136,7 @@ public sealed class ControlNetTests
         page.Panel.Parameters.OfType<TextParameterViewModel>().Single(parameter => parameter.Key == "seed").Value = "3";
         page.RunCommand.Execute(null);
         await page.Queue.Items.Last().Completion.WaitAsync(TestContext.Current.CancellationToken);
-        Assert.Null(generator.Requests.Last().Request.ControlImage);
-        Assert.Null(generator.Requests.Last().Options.ControlScale);
+        Assert.Null(generator.Requests.Last().Request.Controls);
 
         var photo = FakeImageGenerator.Gradient(48, 32, 5);
         page.ControlImage.Set(photo, "photo.png");
@@ -154,11 +153,12 @@ public sealed class ControlNetTests
 
         page.RunCommand.Execute(null);
         await page.Queue.Items.Last().Completion.WaitAsync(TestContext.Current.CancellationToken);
-        var (request, options) = generator.Requests.Last();
-        Assert.Same(page.ControlImage.Image, request.ControlImage);
-        Assert.Equal(0.7f, options.ControlScale!.Value, 3);
-        Assert.Equal(0f, options.ControlStart);
-        Assert.Equal(0.5f, options.ControlEnd!.Value, 3);
+        var (request, _) = generator.Requests.Last();
+        var control = Assert.Single(request.Controls!);
+        Assert.Same(page.ControlImage.Image, control.Image);
+        Assert.Equal(0.7f, control.Scale!.Value, 3);
+        Assert.Equal(0f, control.Start);
+        Assert.Equal(0.5f, control.End!.Value, 3);
         Assert.Contains("controlnet: canny @ 0.7 from 0 to 0.5", page.ResultSummary, StringComparison.Ordinal);
 
         // A start after the end is refused.
@@ -189,7 +189,7 @@ public sealed class ControlNetTests
         using var services = new TestServices();
         string canny = Directory.CreateDirectory(Path.Combine(services.Directory, "canny")).FullName;
         string depth = Directory.CreateDirectory(Path.Combine(services.Directory, "depth")).FullName;
-        var generator = new FakeImageGenerator { Defaults = new ImageGenerationDefaults(64, 64, 20, 7.5f, "euler", ControlNet: true) };
+        var generator = new FakeImageGenerator { Capabilities = new ImageGenerationCapabilities { SupportsClassifierFreeGuidance = true, SupportsControl = true } };
         var model = new FakeModel("sd-tiny") { Kind = ModelKinds.ImageGeneration, Auxiliary = [(AuxiliaryRoles.ControlNet, canny)] };
         model.Clients[typeof(IImageGenerator)] = generator;
         services.Runtime.Add(model);

@@ -53,8 +53,8 @@ public sealed record VideoGenerationOptions
     /// <summary>Seed of the initial noise; <see langword="null"/> picks one (reported in <see cref="VideoGenerationResult.Seed"/>).</summary>
     public long? Seed { get; init; }
 
-    /// <summary>Scheduler (sampler) name, or <see langword="null"/> for the model's configured one (<see cref="ImageGeneration.Samplers"/> names).</summary>
-    public string? Scheduler { get; init; }
+    /// <summary>Sampler name (<see cref="ImageGeneration.Samplers"/>), or <see langword="null"/> for the model's default (<see cref="VideoGenerationDefaults.Sampler"/>).</summary>
+    public string? Sampler { get; init; }
 
     /// <summary>
     /// Explicit initial noise instead of the seeded noise: unit Gaussian values in the model's latent layout [channels, latent frames,
@@ -64,7 +64,7 @@ public sealed record VideoGenerationOptions
 
     /// <summary>
     /// Every how many steps the streaming call attaches low-resolution preview frames of the current estimate to its update
-    /// (<see cref="VideoGenerationUpdate.Preview"/>); 0 for none. Previews are cheap (no VAE decode) and need a model that describes its
+    /// (<see cref="VideoGenerationUpdate.Preview"/> of the <see cref="VideoGenerationPhase.Denoising"/> updates); 0 (the default) for none. Previews are cheap (no VAE decode) and need a model that describes its
     /// latent colours.
     /// </summary>
     public int PreviewInterval { get; init; }

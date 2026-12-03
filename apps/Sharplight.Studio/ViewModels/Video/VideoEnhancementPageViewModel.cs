@@ -221,7 +221,7 @@ internal sealed partial class VideoEnhancementPageViewModel : InferencePageViewM
                 return false;
             }
 
-            if (!_decoders.TryGet(out IVideoDecoder? decoder))
+            if (!_decoders.TryFind(out IVideoDecoder? decoder))
             {
                 Notice = VideoSupportNotice;
                 return false;
@@ -456,10 +456,10 @@ internal sealed partial class VideoEnhancementPageViewModel : InferencePageViewM
                 result = update.Result ?? result;
             }
 
-            if (finished == 0 && result is { Frames.Count: > 0 })
+            if (finished == 0 && result is { Video.Frames.Count: > 0 })
             {
                 // A model that streams no batches: compare its result as a whole.
-                Compare.Add(firstIndex: 0, originals, result.Frames);
+                Compare.Add(firstIndex: 0, originals, result.Video.Frames);
             }
         }
         catch (OperationCanceledException)
@@ -527,8 +527,8 @@ internal sealed partial class VideoEnhancementPageViewModel : InferencePageViewM
 
         var metadata = new Dictionary<string, string>
         {
-            ["size"] = $"{plan.Input.Width} × {plan.Input.Height} → {finished.Width} × {finished.Height}",
-            ["frames"] = finished.Frames.Count.ToString(CultureInfo.InvariantCulture),
+            ["size"] = $"{plan.Input.Width} × {plan.Input.Height} → {finished.Video.Width} × {finished.Video.Height}",
+            ["frames"] = finished.Video.Frames.Count.ToString(CultureInfo.InvariantCulture),
             ["seed"] = finished.Seed.ToString(CultureInfo.InvariantCulture),
             ["time"] = $"{seconds:0.0} s",
         };
@@ -546,7 +546,7 @@ internal sealed partial class VideoEnhancementPageViewModel : InferencePageViewM
             Notice = writeError is null ? "" : $"The result could not be written: {writeError}";
         });
 
-        var files = new Dictionary<string, byte[]> { [ResultStillName] = ImageFiles.ToPng(finished.Frames[0]) };
+        var files = new Dictionary<string, byte[]> { [ResultStillName] = ImageFiles.ToPng(finished.Video.Frames[0]) };
         Archived(NewRecord(title, model, plan, RunOutcome.Completed, seconds, null, [.. files.Keys], metadata), files);
     }
 
@@ -555,11 +555,11 @@ internal sealed partial class VideoEnhancementPageViewModel : InferencePageViewM
     {
         string folder = Services.Pages.GenerationsDirectory("enhanced");
         Directory.CreateDirectory(folder);
-        string stem = $"{Path.GetFileNameWithoutExtension(input.Path)}-{result.Width}x{result.Height}-{DateTime.Now:yyyyMMdd-HHmmss}";
+        string stem = $"{Path.GetFileNameWithoutExtension(input.Path)}-{result.Video.Width}x{result.Video.Height}-{DateTime.Now:yyyyMMdd-HHmmss}";
         if (!input.IsVideo)
         {
             string png = Path.Combine(folder, stem + ".png");
-            await File.WriteAllBytesAsync(png, ImageFiles.ToPng(result.Frames[0]), cancellationToken).ConfigureAwait(false);
+            await File.WriteAllBytesAsync(png, ImageFiles.ToPng(result.Video.Frames[0]), cancellationToken).ConfigureAwait(false);
             return png;
         }
 
@@ -571,7 +571,7 @@ internal sealed partial class VideoEnhancementPageViewModel : InferencePageViewM
             }
 
             string path = Path.Combine(folder, stem + "." + encoder.FileExtensions[0].TrimStart('.'));
-            var clip = new VideoClip(result.Frames, result.FramesPerSecond) { Audio = format == VideoFormats.Gif ? null : audio };
+            var clip = result.Video with { Audio = format == VideoFormats.Gif ? null : audio };
             await _encoders.SaveAsync(clip, path, null, cancellationToken).ConfigureAwait(false);
             return path;
         }

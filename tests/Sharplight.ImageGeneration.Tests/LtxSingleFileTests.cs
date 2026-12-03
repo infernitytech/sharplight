@@ -86,15 +86,15 @@ public sealed class LtxSingleFileTests
         int frameValues = 3 * width * height;
         double worst = double.MaxValue;
         var perFrame = new List<string>();
-        for (int f = 0; f < result.Frames.Count; f++)
+        for (int f = 0; f < result.Video.Frames.Count; f++)
         {
             var reference = PlanarImage.FromPlanar(expected.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f);
-            double psnr = Env.Psnr(result.Frames[f].Rgb.AsArray(), reference.Rgb.AsArray());
+            double psnr = Env.Psnr(result.Video.Frames[f].Rgb.AsArray(), reference.Rgb.AsArray());
             perFrame.Add($"{psnr:F1}");
             worst = Math.Min(worst, psnr);
         }
 
-        TestContext.Current.SendDiagnosticMessage($"LTX 13B {width}x{height}x{result.Frames.Count}: {seconds:F1} s (incl. compilation), worst frame {worst:F1} dB "
+        TestContext.Current.SendDiagnosticMessage($"LTX 13B {width}x{height}x{result.Video.Frames.Count}: {seconds:F1} s (incl. compilation), worst frame {worst:F1} dB "
             + $"(frames: {string.Join(" ", perFrame)})");
         Assert.True(worst > 20, $"LTX 13B: worst frame PSNR {worst:F1} dB");
     }
