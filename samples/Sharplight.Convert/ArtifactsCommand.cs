@@ -37,7 +37,7 @@ internal sealed class ArtifactsCommand(SampleRuntime runtime)
             }
 
             var modelSets = File.Exists(path) && ModelPackage.IsPackage(path)
-                ? ModelPackageReader.Open(path).ArtifactSets.Select(s => s.Descriptor).ToList()
+                ? ModelPackage.Inspect(path).ArtifactSets.Select(s => s.Descriptor).ToList()
                 : null;
             DeviceSpec? spec = ParseDevice(parseResult.GetValue(_device));
             var devices = new DeviceOpener(runtime.Providers).OpenForArtifacts(spec, new DeviceOptions());

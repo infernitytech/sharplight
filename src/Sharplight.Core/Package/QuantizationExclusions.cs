@@ -3,7 +3,7 @@ namespace Sharplight.Package;
 /// <summary>
 /// llama.cpp's <c>tensor_allows_quantization</c> (src/llama-quant.cpp, HEAD 98cc730) on canonical weight names: the weights llama-quantize
 /// keeps at their source type with any target type, <c>--pure</c> included. Only weights a package's graphs read as product weights or
-/// embedding tables matter here (the others are kept by <see cref="PackageQuantizer"/> anyway); the table still lists every mapped
+/// embedding tables matter here (the others are kept by <see cref="PackageTools.Quantize"/> anyway); the table still lists every mapped
 /// pattern so a new graph that reads one of them as a MatMul weight does not start quantizing it. MoE routers (<c>ffn_gate_inp</c>) are
 /// handled by the quantizer itself. Patterns of tensors no importer maps (LFM3-Audio <c>a.conv1d.</c> / <c>a.gen.wav.quant.</c>,
 /// <c>a.rvq.codebook</c>, <c>mm.a.code_embd</c>, the SAM neck of mmproj files) have no entry.

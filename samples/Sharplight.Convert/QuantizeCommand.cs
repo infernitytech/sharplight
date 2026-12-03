@@ -10,7 +10,7 @@ namespace Sharplight.Convert;
 
 /// <summary>
 /// <c>quantize &lt;slm&gt; --type &lt;type&gt; [-o dst.slm]</c>: re-quantizes a package's product weights and embedding tables
-/// (<see cref="PackageQuantizer"/>), in place or into a new package.
+/// (<see cref="PackageTools.Quantize"/>), in place or into a new package.
 /// </summary>
 /// <param name="runtime">The providers and loader (for <c>--calibrate</c>).</param>
 internal sealed class QuantizeCommand(SampleRuntime runtime)
@@ -176,7 +176,6 @@ internal sealed class QuantizeCommand(SampleRuntime runtime)
             SourceArchitecture = parseResult.GetValue(_sourceArch),
             KeepArtifacts = parseResult.GetValue(_keepArtifacts),
             DryRun = parseResult.GetValue(_dryRun),
-            Log = output.WriteLine,
         };
         foreach (var pattern in parseResult.GetValue(_keep)!)
         {
@@ -211,7 +210,7 @@ internal sealed class QuantizeCommand(SampleRuntime runtime)
             output.WriteLine($"Importance matrix: {options.Importance.Count} entries from the calibration pass.");
         }
 
-        var result = PackageQuantizer.Quantize(path, parseResult.GetValue(_output), options);
+        var result = runtime.Packages.Quantize(path, parseResult.GetValue(_output), options, new PackageMessages(output.WriteLine));
         if (parseResult.GetValue(_list))
         {
             foreach (var w in result.Weights)
@@ -248,7 +247,7 @@ internal sealed class QuantizeCommand(SampleRuntime runtime)
             throw new SampleException($"Cannot read the importance matrix '{imatrix}': {error.Message}", ExitCodes.UsageError);
         }
 
-        var info = ModelPackageReader.Open(package);
+        var info = ModelPackage.Inspect(package);
         var mappedMapping = ImportanceMatrixFile.ToCanonical(values, info.Weights.Select(w => w.Name), sourceArchitecture ?? PackageArgument.SourceArchitecture(info), PackageArgument.SourceFusedTensors(info));
         var mapped = mappedMapping.Canonical;
         var unmapped = mappedMapping.Unmapped;

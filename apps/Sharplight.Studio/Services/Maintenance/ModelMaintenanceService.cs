@@ -30,10 +30,12 @@ internal sealed class ModelMaintenanceService : IModelMaintenance
     private readonly IModelUsageStore _usage;
     private readonly IPrecompileService _precompiler;
     private readonly IFragmentationProbe _fragmentation;
+    private readonly PackageTools _packages;
 
     public ModelMaintenanceService(ISettingsService settings, IStorageLocationService storage, IModelRuntime runtime, IModelLibrary library,
-        IModelUsageStore usage, IPrecompileService precompiler, IFragmentationProbe? fragmentation = null)
+        IModelUsageStore usage, IPrecompileService precompiler, PackageTools packages, IFragmentationProbe? fragmentation = null)
     {
+        _packages = packages;
         _fragmentation = fragmentation ?? new FragmentationProbe();
         _settings = settings;
         _storage = storage;
@@ -118,7 +120,7 @@ internal sealed class ModelMaintenanceService : IModelMaintenance
 
             try
             {
-                var info = ModelPackageReader.Open(entry.Path);
+                var info = ModelPackage.Inspect(entry.Path);
                 var artifacts = info.ArtifactSets
                     .GroupBy(set => (set.Provider, Device: DeviceOf(set)))
                     .Select(group => new ArtifactUsage(group.Key.Provider, group.Key.Device,
@@ -202,8 +204,8 @@ internal sealed class ModelMaintenanceService : IModelMaintenance
         {
             cancellationToken.ThrowIfCancellationRequested();
             long before = new FileInfo(entry.Path).Length;
-            ModelPackage.Strip(entry.Path);
-            ModelPackage.Compact(entry.Path);
+            _packages.Strip(entry.Path, cancellationToken: cancellationToken);
+            _packages.Compact(entry.Path, cancellationToken: cancellationToken);
             return Math.Max(0, before - new FileInfo(entry.Path).Length);
         }, cancellationToken);
     }
@@ -294,11 +296,11 @@ internal sealed class ModelMaintenanceService : IModelMaintenance
                 if (!includePrecompiled)
                 {
                     progress?.Report(new MaintenanceProgress("Removing the precompiled artifacts", 0, 0));
-                    ModelPackage.Strip(temporary);
-                    ModelPackage.Compact(temporary);
+                    _packages.Strip(temporary, cancellationToken: cancellationToken);
+                    _packages.Compact(temporary, cancellationToken: cancellationToken);
                 }
 
-                ModelPackageReader.Open(temporary);
+                ModelPackage.Inspect(temporary);
                 File.Move(temporary, target, overwrite: true);
             }, cancellationToken).ConfigureAwait(false);
             return new FileInfo(target).Length;
@@ -375,7 +377,7 @@ internal sealed class ModelMaintenanceService : IModelMaintenance
                 await CopyAsync(candidate.Path, pending, $"Importing {candidate.Name}", step, cancellationToken).ConfigureAwait(false);
                 var info = await Task.Run(() =>
                 {
-                    var read = ModelPackageReader.Open(pending);
+                    var read = ModelPackage.Inspect(pending);
                     _ = read.Definition;
                     File.Move(pending, target, overwrite: true);
                     return read;
@@ -428,7 +430,7 @@ internal sealed class ModelMaintenanceService : IModelMaintenance
                 return new ImportCandidate(file, name, bytes, "Only .slm packages can be imported; convert other models first.");
             }
 
-            var info = ModelPackageReader.Open(file);
+            var info = ModelPackage.Inspect(file);
             var definition = info.Definition;
             return new ImportCandidate(file, string.IsNullOrWhiteSpace(definition.Name) ? name : definition.Name, bytes, null);
         }
@@ -699,7 +701,7 @@ internal sealed class ModelMaintenanceService : IModelMaintenance
     {
         try
         {
-            var info = ModelPackageReader.Open(path);
+            var info = ModelPackage.Inspect(path);
             return (info.FileSize, info.ArtifactSets.Sum(set => set.Length));
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)

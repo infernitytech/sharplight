@@ -31,7 +31,7 @@ public sealed class PortableCodeSet : CodeSet
     /// <summary>A portable code set from a recorded or stored artifact set of the code tier.</summary>
     /// <param name="set">The set; its descriptor names the provider.</param>
     /// <exception cref="ArgumentException">The set is not of the code tier.</exception>
-    public static PortableCodeSet FromArtifactSet(CompilationCache set)
+    public static PortableCodeSet FromArtifactSet(ArtifactSet set)
     {
         ArgumentNullException.ThrowIfNull(set);
         int reused = set.FallbackHits;

@@ -1,7 +1,7 @@
 namespace Sharplight.Llm.Serving;
 
 /// <summary>Media content whose embedding rows were computed already (e.g. by a caller's own encoder): the engine uses them as they are.</summary>
-public sealed class EncodedMedia : MediaContent
+internal sealed class EncodedMedia : MediaContent
 {
     private readonly PassThroughEncoder _encoder;
 

@@ -260,7 +260,7 @@ public class PaddleOcrTests
         try
         {
             string path = Path.Combine(scratch, "model.slm");
-            TestHost.Converter.Convert(Model(det), path);
+            TestHost.Packages.Convert(Model(det), path);
             using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [Env.Cpu()] });
             using var client = new TaskClientProvider([.. Env.TaskFactories()]).Create<ITextRecognizer>(model);
             var page = PngCodec.Read(Path.Combine(Refs, "sharplight-ocr-page.png"));
@@ -290,7 +290,7 @@ public class PaddleOcrTests
         try
         {
             string path = Path.Combine(scratch, "model.slm");
-            TestHost.Converter.Convert(Model(name), path);
+            TestHost.Packages.Convert(Model(name), path);
             using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [Env.Cpu()] });
             using var client = new TaskClientProvider([.. Env.TaskFactories()]).Create<ITextRecognizer>(model);
             foreach (var line in Reference(name).EnumerateObject())
@@ -381,7 +381,7 @@ public class PaddleOcrTests
         try
         {
             string path = Path.Combine(scratch, "model.slm");
-            TestHost.Converter.Convert(Model(det), path);
+            TestHost.Packages.Convert(Model(det), path);
             using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [Env.Cpu()] });
             Assert.True(model.Description.TryGetComponent(PpOcrAdapter.OrientationRole, out _));
             using var client = new TaskClientProvider([.. Env.TaskFactories()]).Create<ITextRecognizer>(model);

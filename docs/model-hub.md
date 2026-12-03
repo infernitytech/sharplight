@@ -6,13 +6,13 @@ so with a shared store a model pulled with one is available to the other. The re
 
 | Assembly | Role | Main entry points |
 |---|---|---|
-| `Sharplight.Package` | Read and write `.slm` packages; convert a source model (any registered importer) to a `.slm` package and precompile kernels into it, on a device or for a device profile; shared by `sharplight-convert` and `sharplight` | `ModelConverter`, `ConversionOptions`, `PackagePrecompiler`, `PrecompileOptions` |
+| `Sharplight.Package` | Read and write `.slm` packages; convert a source model (any registered importer) to a `.slm` package and precompile kernels into it, on a device or for a device profile; shared by `sharplight-convert` and `sharplight` | `PackageTools`, `ConversionOptions`, `PrecompileTarget`, `PrecompileOptions` |
 | `Sharplight.Hub` | Hugging Face client, resumable verified downloads, file selection, local model store, pull pipeline | `HubClient`, `FileDownloader`, `ModelFileSelector`, `ModelStore`, `ModelPuller`, `ModelReference` |
 
 Neither references a format importer: `Sharplight.Hub` only looks at file names (to pick a GGUF quantization or the
-safetensors/ONNX files of a checkpoint) and hands the downloaded files to `ModelConverter`, which goes through the
+safetensors/ONNX files of a checkpoint) and hands the downloaded files to `PackageTools`, which goes through the
 formats and architectures registered with the host's container (`services.AddSharplight()`, or `services.AddGgufImporter()`,
-`.AddHuggingFaceImporter()`, `.AddOnnxImporter()` and `.AddSharplightArchitectures()`); `ModelPuller` takes the `ModelConverter` service.
+`.AddHuggingFaceImporter()`, `.AddOnnxImporter()` and `.AddSharplightArchitectures()`); `ModelPuller` takes the `PackageTools` service.
 
 The command-line side is shared too: `samples/Sharplight.Samples.Hub` holds the `pull`, `search`, `list`, `show`, `rm` and `store`
 commands, the `--models-dir` and pull options, the console progress display and `ModelResolver`, which turns a model
@@ -67,8 +67,8 @@ suffix). An ambiguous name lists the candidates. `run` and `serve` also accept f
    download resumes with an HTTP `Range` request; transient failures (connection drops, timeouts, stalls, 408/429/5xx) are
    retried with exponential backoff and honour `Retry-After`. The finished file is checked against the LFS SHA-256 (or the
    git blob sha1 for small files); a mismatch deletes the partial file and fails.
-4. Convert to `model.slm.pending` with graph optimization on, reopen it with `ModelPackageReader` to verify it, and
-   precompile kernels (code and binary tiers) for the local GPU with `PackagePrecompiler`, the code path of
+4. Convert to `model.slm.pending` with graph optimization on, reopen it with `ModelPackage` to verify it, and
+   precompile kernels (code and binary tiers) for the local GPU with `PackageTools.PrecompileAsync`, the code path of
    `sharplight-convert precompile` (`--no-precompile` skips; `--cpu`, `--device`, `--ctx`, `--batch` pick the target).
    The decode, multimodal and vision graphs and the serving batch decoder for the server's default 4 slots are compiled,
    using the per-user artifact store (the stored sets still hold only this model's kernels). A precompile failure is reported

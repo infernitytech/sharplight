@@ -30,6 +30,14 @@
     <InternalsVisibleTo Include="Sharplight.TextToSpeech.Tests" />
     <InternalsVisibleTo Include="Sharplight.Speech.Tests" />
     <InternalsVisibleTo Include="BatchBench" />
+    <InternalsVisibleTo Include="PipelineBench" />
+    <InternalsVisibleTo Include="SpecBench" />
+    <InternalsVisibleTo Include="PplBench" />
+    <InternalsVisibleTo Include="VerifyStep" />
+    <InternalsVisibleTo Include="ImageChatBench" />
+    <InternalsVisibleTo Include="ParitySweep" />
+    <InternalsVisibleTo Include="Sharplight.Cli" />
+    <InternalsVisibleTo Include="sharplight-convert" />
     <InternalsVisibleTo Include="Sharplight.Distributed" />
     <!-- The built-in WAV codec (WavFile, WavAudioFile*): the native encoder, the HTTP endpoints without a registered IAudioFile* and the MEAI clients fall back to it. -->
     <InternalsVisibleTo Include="Sharplight.Audio" />

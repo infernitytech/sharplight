@@ -4,7 +4,7 @@ namespace Sharplight.Package;
 
 /// <summary>
 /// Converts weight rows from one storage type to another (decode to f32, encode into the target format), for
-/// <see cref="PackageQuantizer"/>. The core holds no format kernels; the CPU provider implements it
+/// <see cref="PackageTools.Quantize"/>. The core holds no format kernels; the CPU provider implements it
 /// (<c>Sharplight.Cpu.CpuWeightRequantizer</c>).
 /// </summary>
 public interface IWeightRequantizer

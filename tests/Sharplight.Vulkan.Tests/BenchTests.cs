@@ -747,4 +747,80 @@ public sealed class BenchTests
                 + $"prep {Us("delta_chunk_prep")} us, qk {Us("delta_chunk_qk")} us\n{report}");
         }
     }
+
+    /// <summary>
+    /// <see cref="ChunkedDeltaRule"/> on multi-sequence batches (#1108): prompts of 256 / 512 / 2048 rows, 8 / 4 / 1 of them per step
+    /// (2,048 rows; the serving benchmark's prompt step is 8 x 256), each from a fresh state.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ChunkedDeltaRuleMultiSequence(bool reduced)
+    {
+        RequireBenchVulkanOrCuda();
+        const int hk = 16;
+        const int hv = 48;
+        const int dk = 128;
+        const int dv = 128;
+        const int rows = 2048;
+        const int slots = 8;
+        var tg = new TG();
+        var q = tg.InF("q", TG.T, hk, dk);
+        var k = tg.InF("k", TG.T, hk, dk);
+        var v = tg.InF("v", TG.T, hv, dv);
+        var g = tg.InF("g", TG.T, hv);
+        var b = tg.InF("b", TG.T, hv);
+        var st = tg.State("ssm", DataType.F32, StateKind.Recurrent, hv, dv, dk);
+        tg.B.Output("o", tg.B.Emit("GatedDeltaRule", [tg.B.L2Norm(q, 1e-6f), tg.B.L2Norm(k, 1e-6f), v, g, b, st],
+            Attributes.From(("scale", 1f / MathF.Sqrt(dk))), writes: [st])[0]);
+        var graph = MultiSequence.Transform(tg.B.Build(), slots).Graph;
+        Value In(string name) => graph.Inputs.Single(x => x.Name == name);
+        using var m = CompiledModel.Compile(graph, new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = Gpu.Device! }],
+            Compile = new CompileOptions
+            {
+                MaxTokens = rows, MatrixPrecision = reduced ? MatrixPrecision.Reduced : MatrixPrecision.Strict, SymbolBounds = new Dictionary<string, long> { [WellKnown.RunSymbol] = slots },
+            },
+            DeviceReserveBytes = 0,
+        });
+        Feed(m, In("q"), (long)rows * hk * dk);
+        Feed(m, In("k"), (long)rows * hk * dk);
+        Feed(m, In("v"), (long)rows * hv * dv);
+        m.SetInput(In("g"), MemoryMarshal.AsBytes(Rnd.F((long)rows * hv, 2).Select(x => -Math.Abs(x) * 0.1f).ToArray().AsSpan()));
+        m.SetInput(In("b"), MemoryMarshal.AsBytes(Rnd.F((long)rows * hv, 3).Select(Math.Abs).ToArray().AsSpan()));
+        foreach (int runRows in new[] { 256, 512, 2048 })
+        {
+            int runs = rows / runRows;
+            var seqRows = new int[rows * 4];
+            var table = new int[runs * 4];
+            for (int u = 0; u < runs; u++)
+            {
+                for (int i = 0; i < runRows; i++)
+                {
+                    int r = u * runRows + i;
+                    seqRows[r * 4] = u;
+                    seqRows[r * 4 + 1] = i;
+                    seqRows[r * 4 + 2] = runRows;
+                    seqRows[r * 4 + 3] = u;
+                }
+
+                table[u * 4] = u;
+                table[u * 4 + 1] = u * runRows;
+                table[u * 4 + 2] = runRows;
+                table[u * 4 + 3] = 0;
+            }
+
+            m.SetInput(In(MultiSequence.RowsInput), MemoryMarshal.AsBytes(seqRows.AsSpan()));
+            m.SetInput(In("sequence_runs"), MemoryMarshal.AsBytes(table.AsSpan()));
+            var p = new RunParameters();
+            p.Symbols["T"] = rows;
+            p.Symbols[WellKnown.RunSymbol] = runs;
+            m.Run(p);
+            var (data, report) = ProfileRuns(m.Segments[0], () => m.Run(p), 20);
+            string Us(string kernel) => string.Join(" / ", data.Where(e => e.Key.Contains(kernel, StringComparison.Ordinal)).Select(e => $"{e.Value.MinMs * 1e3:F1}"));
+            Console.WriteLine($"BENCH delta_chunk {TestSwitches.Provider} parts={(reduced ? 1 : 2)} {runs} x {runRows}: state {Us("delta_chunk_state")} us, "
+                + $"prep {Us("delta_chunk_prep")} us, qk {Us("delta_chunk_qk")} us\n{report}");
+        }
+    }
 }

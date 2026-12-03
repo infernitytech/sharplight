@@ -1,3 +1,4 @@
+using Sharplight.Import.PyTorch;
 using System.Text.Json;
 using Sharplight.ImageGeneration;
 using Sharplight.Models;
@@ -39,9 +40,10 @@ internal static class LtxFolder
 
     /// <summary>Opens the folder as a canonical source.</summary>
     /// <param name="path">The pipeline folder.</param>
-    public static ModelSource Open(string path)
+    /// <param name="torch">The configured pickle limits for PyTorch files, or <see langword="null"/> for the defaults.</param>
+    public static ModelSource Open(string path, TorchCheckpointOptions? torch)
     {
-        var tensors = new CheckpointTensors();
+        var tensors = new CheckpointTensors(torch);
         var resources = new List<IDisposable>();
         try
         {
@@ -83,7 +85,7 @@ internal static class LtxFolder
 
             resources.AddRange(tensors.Resources);
             var t5 = HasWeights(path, "text_encoder")
-                ? FluxSource.AddT5Folder(Path.Combine(path, "text_encoder"), Path.Combine(path, "tokenizer"), weights, resources, TextEncoderPrefix)
+                ? FluxSource.AddT5Folder(Path.Combine(path, "text_encoder"), Path.Combine(path, "tokenizer"), weights, resources, torch, TextEncoderPrefix)
                 : new Dictionary<string, object>();
             int heads = transformerConfig.Int("num_attention_heads", 32);
             int[] scaling = vaeConfig.TryGetProperty("decoder_spatio_temporal_scaling", out var decoderScaling) && decoderScaling.ValueKind == JsonValueKind.Array

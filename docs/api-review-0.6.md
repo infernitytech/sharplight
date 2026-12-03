@@ -340,7 +340,7 @@ Studio's Hub probes use it too; Studio asks the catalog of `AddSharplightImporte
 packages' build records with old ids are read through `ModelFormats.Normalize`. `OnnxOpsetScanner` stays public as the reduced surface for
 probing an ONNX file by ranges (it seeks over the graph, which a prefix cannot do). `OnnxGraphAdapter` keeps its static `Build`; `OnnxOutputLayout`
 stays public (documented for dynamic shapes). IVT: bench/ModelSweep and samples/Sharplight.GgufDump (`sharplight-ggufdump`) reach the GGUF readers.
-Open: the Diffusers importer's pickle path still uses default `TorchCheckpointOptions` (#1122).
+The Diffusers importer reads its pickles with the container's `TorchCheckpointOptions` too (#1122).
 
 ### 11. C API (#1090, medium; ABI 2)
 
@@ -387,6 +387,12 @@ Renamed in one mechanical change after areas 5-7 land (to avoid conflicts); `Pla
 `ToPlanar`. ~190 files.
 
 ### 14. Serving engine surface (#1093, medium)
+
+Done in #1093 (old → new in migration.md "Serving engine surface"): `LlmModel.CreateEngine(ChatModelOptions)` is the one way to build an
+engine; decoders, engine constructors, speculators, prompt assembly, `Generator` / `InferenceSession` and the single-consumer chat helpers are
+internal; the ten tuning members of `EngineOptions` are internal (process-wide toggles where they had one); `ModelService(engine, options)`.
+Deviation: `ChatModelOptions.NgramDraftTokens` instead of a `SpeculationMode` (hosting, CLI and Studio already configure two draft counts with
+the draft-head-else-n-gram fallback). `Sampler` stays public (`Sharplight.Import.Diffusers` uses it).
 
 - `IBatchDecoder` (~45 KV-block members), `MultiSequenceDecoder`, `SessionBatchDecoder` are public with users only in tests and bench tools;
   `LlmModel.CreateBatchDecoder` has 9 parameters and `new InferenceEngine(decoder, ...)` is the documented way to serve. Target:

@@ -10,7 +10,7 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// <see cref="IMultimodalArchitecture"/> and <see cref="AuxiliaryArchitecture"/> services, collected by the
 /// <see cref="ModelImporterCatalog"/> and <see cref="ArchitectureCatalog"/> singletons that the <see cref="ModelLoader"/> uses.
 /// Importer and architecture packages build on these (<c>services.AddGgufImporter()</c>, <c>services.AddSharplightArchitectures()</c>).
-/// Each registration also adds the <see cref="ModelLoader"/> (and the <see cref="Sharplight.Package.ModelConverter"/> over it), so
+/// Each registration also adds the <see cref="ModelLoader"/> (and the <see cref="Sharplight.Package.PackageTools"/> over it), so
 /// importers and architectures can be registered in any order.
 /// </summary>
 public static class ModelServiceCollectionExtensions
@@ -19,14 +19,14 @@ public static class ModelServiceCollectionExtensions
     {
         /// <summary>
         /// Adds the <see cref="ModelLoader"/> with its <see cref="ModelImporterCatalog"/> and <see cref="ArchitectureCatalog"/> (empty until
-        /// importers and architectures are added) and the <see cref="Sharplight.Package.ModelConverter"/>. Idempotent; every registration
+        /// importers and architectures are added) and the <see cref="Sharplight.Package.PackageTools"/>. Idempotent; every registration
         /// below and <c>AddSharplightTasks()</c> call it.
         /// </summary>
         /// <returns>The service collection.</returns>
         internal IServiceCollection AddModelLoader()
         {
             ArgumentNullException.ThrowIfNull(services);
-            services.TryAddSingleton<Sharplight.Package.ModelConverter>();
+            services.TryAddSingleton<Sharplight.Package.PackageTools>();
             services.TryAddSingleton(provider => new ModelImporterCatalog(provider.GetServices<IModelImporter>()));
             services.TryAddSingleton(provider => new ArchitectureCatalog(provider.GetServices<IModelAdapter>(),
                 provider.GetServices<IMultimodalArchitecture>(), provider.GetServices<AuxiliaryArchitecture>(), provider.GetServices<ICompositeModelAdapter>()));

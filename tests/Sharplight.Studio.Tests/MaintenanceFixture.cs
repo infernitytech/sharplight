@@ -17,7 +17,7 @@ internal sealed class MaintenanceFixture : IDisposable
     public MaintenanceFixture()
     {
         Library = new ModelLibrary(_services.Settings, null!);
-        Maintenance = new ModelMaintenanceService(_services.Settings, _services.Storage, _services.Runtime, Library, _services.Usage, _services.Precompiler, Fragmentation);
+        Maintenance = new ModelMaintenanceService(_services.Settings, _services.Storage, _services.Runtime, Library, _services.Usage, _services.Precompiler, TestHost.Packages, Fragmentation);
         Services = _services.Services with { Library = Library, Maintenance = Maintenance };
     }
 

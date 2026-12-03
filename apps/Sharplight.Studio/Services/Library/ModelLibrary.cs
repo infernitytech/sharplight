@@ -11,7 +11,7 @@ namespace Sharplight.Studio.Services.Library;
 internal sealed class ModelLibrary : IModelLibrary
 {
 
-    private readonly ModelConverter _converter;
+    private readonly PackageTools _converter;
     private readonly ISettingsService _settings;
     private readonly Func<string, IReadOnlyDictionary<string, string>>? _findCompanions;
 
@@ -21,7 +21,7 @@ internal sealed class ModelLibrary : IModelLibrary
     /// The engine importers' companion search (<c>ModelImporterCatalog.FindCompanions</c>): a GGUF language model with a chat audio tower beside it
     /// gets <see cref="ModelCapabilities.AudioInput"/>; null leaves that unknown until the model is loaded.
     /// </param>
-    public ModelLibrary(ISettingsService settings, ModelConverter converter, Func<string, IReadOnlyDictionary<string, string>>? findCompanions = null)
+    public ModelLibrary(ISettingsService settings, PackageTools converter, Func<string, IReadOnlyDictionary<string, string>>? findCompanions = null)
     {
         _settings = settings;
         _converter = converter;
@@ -79,8 +79,8 @@ internal sealed class ModelLibrary : IModelLibrary
         await Task.Run(() =>
         {
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(destination))!);
-            var options = new ConversionOptions { Log = log.Report };
-            _converter.Convert(source, destination, options, projector is null ? null : [new(AuxiliaryRoles.Mmproj, projector)]);
+            _converter.Convert(source, destination, new ConversionOptions(), projector is null ? null : [new(AuxiliaryRoles.Mmproj, projector)],
+                new SynchronousProgress<PackageProgress>(update => log.Report(update.Message)), cancellationToken);
         }, cancellationToken).ConfigureAwait(false);
         await AddLocalAsync(destination).ConfigureAwait(false);
         return destination;

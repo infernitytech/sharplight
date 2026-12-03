@@ -32,6 +32,10 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
 
 ### Changed behavior and defaults
 
+- **Version 1 kernel sets are no longer read** (#1094): the KSET sections of version 1 packages held only recompilable kernels. They are now
+  skipped like an unknown section kind (inspection lists them as kind `4`), never used by loads, and dropped from the section table by
+  the next rewrite (appending artifact sets, stripping, compacting). Weights, graphs and metadata of version 1 packages stay readable;
+  precompile such a package again to store its kernels as artifact sets.
 - **CPU threads on Arm64 big.LITTLE processors** (#32): on Linux / Android Arm64 hosts whose cores differ in capacity (phones, some
   Arm laptops and boards), CPU devices opened without `DeviceOptions.Threads` now use one thread per performance core instead of one
   per logical processor; homogeneous hosts (Arm servers, x86, macOS) are unchanged. Set `SHARPLIGHT_CPU_THREADS` or `DeviceOptions.Threads`
@@ -54,9 +58,12 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
   string literal or registers its own importer under one of the old ids updates the string.
 - **Pickle limits reach every importer** (#1089): `TorchCheckpointOptions` configured in the container (`services.Configure<TorchCheckpointOptions>`)
   now apply to every importer that reads PyTorch pickles (Chatterbox, ACE-Step, XTTS, Kokoro, SNAC, SeedVR, CosyVoice, VoxCpm, F5-TTS / Vocos,
-  Hugging Face, GLiNER, Qwen2.5-Omni token2wav, Hunyuan3D, super-resolution, TripoSR); before, several built their own defaults, and
+  Hugging Face, GLiNER, Qwen2.5-Omni token2wav, Hunyuan3D, super-resolution, TripoSR, Diffusers (#1122: single-file `.ckpt` / `.pt` / `.pth`
+  checkpoints, `pytorch_model*.bin` components of diffusers folders, Stable Audio)); before, several built their own defaults, and
   `AddHuggingFaceImporter()` overwrote a user's `HuggingFaceImportOptions.PyTorch` with the container's value. XTTS's inert module prefixes are
-  added to the configured ones. The Diffusers importer's pickle path still uses the defaults (#1122).
+  added to the configured ones, and so are the Diffusers importer's (Lightning, numpy). `DiffusersImporter` takes the limits as a constructor
+  parameter (`new DiffusersImporter(TorchCheckpointOptions? torch = null)`; `AddDiffusersImporter()` passes the container's value), so the
+  parameterless constructor is gone as a binary signature (source-compatible).
 - **`AddHuggingFaceImporter()` registers only the Hugging Face importers** (#1089): it no longer adds the super-resolution and TripoSR importers
   (`AddSharplightImporters()` still registers them; alone: `AddSuperResolutionImporter()` / `AddTripoSrImporter()`).
 - **Speech log-mel features on the GPU under CUDA** (#817): `TaskLoadOptions.AudioFeatureExtraction` has a new default,
@@ -125,6 +132,13 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
   `ChatOptions.AdditionalProperties["enable_thinking"]`: thinking comes from `ChatOptions.Reasoning` (effort `None` = off, any other = on)
   or `SharplightChatClientOptions.DefaultReasoning`, and stays off without either. On a Gemma 4 chat template the built-in tool-call parsing
   uses only the Gemma 4 parser (before, the JSON and XML parsers were also tried on Gemma 4 blocks).
+
+- **Serving engine tuning keys** (#1093): the hosting JSON keys `stepFloor`, `stepRowsPerSequence` and `stepShapeBuckets` (defaults and
+  per model), the CLI's serve options for the step floor and rows per sequence and Studio's *Step floor* / *Step rows* load options are
+  gone. Their engine settings are measurement switches now and are set process-wide through feature toggles (hosting `featureToggles`, CLI
+  `--toggle`): `SHARPLIGHT_STEP_FLOOR_WAVES` (`1` waves, `0` always, `full`), `SHARPLIGHT_STEP_ROWS_PER_SEQUENCE=n` and the new
+  `SHARPLIGHT_STEP_SHAPE_BUCKETS=0|1`. The defaults are unchanged. A configuration file that still has one of the keys fails to bind
+  where unknown keys are rejected; remove the key.
 
 ### C API (ABI 2)
 
@@ -497,6 +511,51 @@ The native loaders are process-wide and load once: a library option takes effect
 first load; a different value afterwards throws `InvalidOperationException`. Toggles parse alike (#1091): `SHARPLIGHT_FP8_BLOCK_SCALED`
 takes `on` / `off` (an empty value is unset everywhere), `SHARPLIGHT_SSD_SEGMENTS=off` turns the segments off instead of failing,
 `SHARPLIGHT_COMPILE_THREADS` and `SHARPLIGHT_EXPERT_PREDICT_RANKS` / `_MASS` ignore malformed values.
+
+**Package API** (#1094, area 15 of the 0.6 API review: one name for artifact sets, the package operations as one service with progress and
+cancellation, `ModelPackage.Inspect`, version 1 kernel sets retired)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `ModelConverter` | `PackageTools`: the one service of every package operation (singleton of `AddPackageImporter()` and every importer / architecture registration); `Convert(...)` gains `IProgress<PackageProgress>? progress` and a `CancellationToken` | source / binary |
+| `PackageOptimizer.Optimize(path, dst, options)` | `packages.Optimize(path, dst, options, progress, ct)` (`PackageOptimizer` is internal) | source / binary |
+| `PackageQuantizer.Quantize(path, dst, options)`, `PackageQuantizer.Plan(definition, options)` | `packages.Quantize(path, dst, options, progress, ct)`; the plan: `PackageQuantizeOptions.DryRun` (`PackageQuantizer` is internal) | source / binary |
+| `PackageRebuilder.Rebuild(loader, path, dst, PackageRebuildOptions)`, `PackageRebuildOptions` | `packages.Rebuild(path, dst, PackageBuildOptions, progress, ct)` (the loader is the service's) | source / binary |
+| `PackagePrecompiler.PrecompileAsync` (four overloads: providers / providers + `DeviceProfileTarget`s / provider + device / provider + profile), `DeviceProfileTarget` | `packages.PrecompileAsync(path, targets, options, progress, ct)` with `PrecompileTarget.AllDevices(provider)`, `PrecompileTarget.Device(provider, device)`, `PrecompileTarget.Profile(provider, profile)` (`PackagePrecompiler` is internal) | source / binary |
+| `PackagePrecompileException` (a single device or profile that failed) | removed: every failed target is in `PackagePrecompileResult.Skipped` with `Failed = true`, its error a progress message; a profile its provider does not compile for is skipped instead of throwing `NotSupportedException` | source / binary |
+| `PackagePrecompileReport`, `PackagePrecompileReport.Failures` | `PackagePrecompileResult`; `Skipped.Where(s => s.Failed)` | source / binary |
+| `CodeSetSummary` (also the type of `DevicePrecompileResult.Portable` / `DeviceCode` and its constructor) | `ArtifactSetSummary` | source / binary |
+| `ModelPackage.AddArtifacts`, `Strip`, `RemoveArtifactSets`, `Compact` | `packages.AddArtifacts`, `Strip`, `RemoveArtifactSets`, `Compact` (each with `progress` and a `CancellationToken`) | source / binary |
+| `ModelPackage.Save(path, definition, artifacts, Action<string>? log)` | `Save(path, definition, artifacts, IProgress<PackageProgress>? progress, CancellationToken)` | source / binary |
+| `ModelPackageReader.Open(path)`, `ModelPackageReader.SectionKinds` | `ModelPackage.Inspect(path)`, `ModelPackage.SectionKinds` | source / binary |
+| `ConversionOptions.Log`, `PackageOptimizeOptions.Log`, `PackageQuantizeOptions.Log`, `PrecompileOptions.Log`, `PrecompileOptions.Progress` | the operation's `IProgress<PackageProgress>`; precompilation reports `PrecompileProgress` (now a `PackageProgress`, with the kernel counts in `Kernels`) and plain messages | source / binary |
+| `ConversionOptions.KvCacheType` (`DataType`, default f16) | `DataType?` on the new base `PackageBuildOptions` (null = f16, or the package source's own); `ConversionOptions : PackageBuildOptions : PackageWriteOptions` (`KeepArtifacts`); `PackageOptimizeOptions` and `PackageQuantizeOptions` derive from `PackageWriteOptions` | source / binary |
+| `CompilationCache` | `ArtifactSet` (`ModelPackage.ReadArtifactSets`, `CompilationArtifacts.Recorded` / `Export`, `CodeSet.ToArtifactSet()` return it); `ICompilationCache` / `FileCompilationCache` keep their names (the driver-level key/value cache) | source / binary |
+| `ICompilationCacheStore` | `IArtifactSetStore` (`ArtifactStore`, `CompilationArtifacts.Stored`, `PortableCompilationRequest.Stored`, `IExecutionProvider.CompletePortableCodeAsync` / `StoreDeviceCodeAsync`, `ArtifactCompatibility.Check`) | source / binary |
+| `ModelSource.CompilationCaches` | `ModelSource.Artifacts` | source / binary |
+| `PortableCodeSet.FromArtifactSet(CompilationCache)`, `new ModelPuller(hub, downloader, store, ModelConverter)` | the same with `ArtifactSet` / `PackageTools` | source / binary |
+| `CompilationArtifacts.Matching(store, device, target)` | `Matching(store, target)` | source / binary |
+| `ArtifactCompatibility.IdOf(descriptor)` | `ArtifactDescriptor.Id(descriptor)` | source / binary |
+| `ArtifactTiers.Mixed`, `ArtifactDescriptorKeys.LegacyKernelSetKind`, `ArtifactSetInfo.IsLegacy`, `IComputeDevice.CompilationTarget` | removed with the version 1 kernel sets (see "Changed behavior") | source / binary |
+| `Sharplight.Hub.PrecompileTarget(providers, options, progress)`, `PullOptions.Precompile` | `PullPrecompile(targets, options, progress)` (`IReadOnlyList<PrecompileTarget>`, `IProgress<PackageProgress>`) | source / binary |
+
+**Serving engine surface** (#1093, area 14 of docs/api-review-0.6.md: one way to build an engine, the decoders, speculators and prompt
+assembly internal). The engine comes from `LlmModel.CreateEngine(ChatModelOptions)` (slots, KV cache, `EngineOptions`, speculation,
+micro-batches, image / audio input), the same engine a hosted chat model serves. Custom speculators and the token-level media path are no
+longer public.
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `new InferenceEngine(model.CreateBatchDecoder(slots, ...), model.Tokenizer, options)`, `new InferenceEngine(IReadOnlyList<IBatchDecoder>, ...)` | `model.CreateEngine(new ChatModelOptions { Slots = slots, KvCacheTokens = ..., MicroBatches = ..., Engine = options })` | source / binary |
+| `LlmModel.CreateBatchDecoder(...)`, `IBatchDecoder`, `MultiSequenceDecoder`, `SessionBatchDecoder`, `SequenceInput`, `EmbeddingRun` | internal (`LlmModel.CreateEngine`) | source / binary |
+| `new ModelService(engine, chatTemplate, options, images[, audio])` | `new ModelService(engine, options)`: the model's chat template and the image / audio prompts come with an engine from `CreateEngine` (`ModelServiceOptions.ChatTemplate` still overrides the template) | source / binary |
+| `LlmModel.CreateSession`, `InferenceSession`, `Generator` (single-sequence generation over raw logits) | `LlmModel.CreateTextGenerator()` (`ITextGenerator.GenerateAsync` / `GenerateStreamingAsync`), or `CreateEngine` | source / binary |
+| `ChatModelOptions.Speculator` (`Func<LlmModel, ISpeculator?>`), `EngineOptions.Speculator` | `ChatModelOptions.NgramDraftTokens` (n-gram drafts; `MtpDraftTokens` keeps precedence for models with a draft head). A `SpeculationMode` enum as the review suggested would have needed a second draft count for the fallback that hosting, the CLI and Studio all use, so the two counts stay | source / binary |
+| `NgramSpeculator`, `MtpSpeculator`, `BlockDraftSpeculator`, `ISpeculator`, `SpeculationRequest`, `LlmModel.CreateMtpSpeculator` | internal (`ChatModelOptions.NgramDraftTokens`, `MtpDraftTokens`, `DraftMinConfidence`) | source / binary |
+| `EngineOptions.StepFloor`, `BatchTokensPerSequence`, `BatchTokensGranule`, `TileAwarePrompts`, `PricedPromptChunks`, `SmallChunkRowsPerSequence`, `StepShapeBuckets`, `PricedStepShapes`, `PrepareDecodeSteps`, `FairShareHalfLife`; `StepFloorPolicy` | internal (defaults unchanged; process-wide toggles, see "Changed behavior") | source / binary |
+| `GenerationRequest.PromptContent`, `PromptMedia`, `PromptPositions`, `NextPosition`, `PromptMediaWeights`, `PromptLookahead`, `BypassPrefixCache`; `PromptLayout`, `PromptMedia`, `PromptContentKey`, `MediaContent`, `EncodedMedia`, `IMediaEncoder`, `ImagePrompts`, `AudioPrompts`, `LlmModel.CreateAudioPrompts` | internal: image and audio input go through `ModelService` (chat parts) over an engine created with `ChatModelOptions.ImageInput` / `AudioInput` | source / binary |
+| `HostedModelTuning.StepFloor`, `StepRowsPerSequence`, `StepShapeBuckets` (`Sharplight.Hosting`) | removed (toggles, see "Changed behavior") | source / binary |
+| `ChatOutputParser`, `ChatOutputParserOptions`, `Gemma4Values`, `JsonClr` | internal (used by `ModelService`, `Sharplight.Extensions.AI` and `Sharplight.AspNetCore`) | source / binary |
 
 ## 0.4 → 0.5
 

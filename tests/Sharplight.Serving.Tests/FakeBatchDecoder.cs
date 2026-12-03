@@ -10,7 +10,7 @@ namespace Sharplight.Serving.Tests;
 /// recurrent-state snapshots with <c>stateSnapshots</c>) and fails a step that needs more blocks than are free. Attached blocks bring
 /// back the tokens they were computed from, so a wrongly attached block shows up as a wrong context.
 /// </summary>
-public sealed class FakeBatchDecoder : IBatchDecoder, ISimulatedStepTime
+internal sealed class FakeBatchDecoder : IBatchDecoder, ISimulatedStepTime
 {
     public const int Marker = 1;   // prompts end with this token; scripted replies are indexed relative to it
     private readonly List<int>[] _ctx;

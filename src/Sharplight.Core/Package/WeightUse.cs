@@ -1,6 +1,6 @@
 namespace Sharplight.Package;
 
-/// <summary>How the graphs of a package read a weight (<see cref="PackageQuantizer"/>).</summary>
+/// <summary>How the graphs of a package read a weight (<see cref="PackageTools.Quantize"/>).</summary>
 [Flags]
 internal enum WeightUse
 {

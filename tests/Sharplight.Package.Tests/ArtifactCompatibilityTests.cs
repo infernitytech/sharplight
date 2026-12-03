@@ -6,9 +6,9 @@ namespace Sharplight.Package.Tests;
 /// <summary>The public query "which stored artifact sets serve this device, which are stale and why" (#653), and pruning stale sets.</summary>
 public class ArtifactCompatibilityTests
 {
-    private static CompilationCache Set(IReadOnlyDictionary<string, string> descriptor, string key = "kernel/1")
+    private static ArtifactSet Set(IReadOnlyDictionary<string, string> descriptor, string key = "kernel/1")
     {
-        var set = new CompilationCache(descriptor);
+        var set = new ArtifactSet(descriptor);
         set.Put(key, new byte[] { 1, 2, 3 });
         return set;
     }
@@ -63,7 +63,7 @@ public class ArtifactCompatibilityTests
     public void NoStoredSetsMeansEverythingCompiles()
     {
         using var device = new FakeArtifactDevice();
-        var report = ArtifactCompatibility.Check(device, (ICompilationCacheStore?)null);
+        var report = ArtifactCompatibility.Check(device, (IArtifactSetStore?)null);
         Assert.Empty(report.Sets);
         Assert.True(report.CompilesKernels);
         Assert.True(report.CompilesDeviceCode);
@@ -83,7 +83,7 @@ public class ArtifactCompatibilityTests
         }
 
         using var device = new FakeArtifactDevice(driver: "2", store: store);
-        var report = ArtifactCompatibility.Check(device, (ICompilationCacheStore?)null);
+        var report = ArtifactCompatibility.Check(device, (IArtifactSetStore?)null);
 
         var code = report.Sets.Single(s => s.Tier == ArtifactTiers.Code);
         var binary = report.Sets.Single(s => s.Tier == ArtifactTiers.Binary);
@@ -93,7 +93,7 @@ public class ArtifactCompatibilityTests
         Assert.False(report.CompilesKernels);
         Assert.True(report.CompilesDeviceCode);
         Assert.True(report.Targets.Single(t => t.Target.Tier == ArtifactTiers.Code).InStore);
-        Assert.Empty(ArtifactCompatibility.Check(device, (ICompilationCacheStore?)null, includeStore: false).Sets);
+        Assert.Empty(ArtifactCompatibility.Check(device, (IArtifactSetStore?)null, includeStore: false).Sets);
     }
 
     [Fact]
@@ -119,12 +119,12 @@ public class ArtifactCompatibilityTests
         using var older = new FakeArtifactDevice(driver: "1");
         Assert.Empty(ArtifactCompatibility.StaleModelSets([report, ModelPackage.CheckArtifacts(p, older, includeStore: false)]));
 
-        Assert.Equal(1, ModelPackage.RemoveArtifactSets(p, (id, _) => stale.Contains(id)));
+        Assert.Equal(1, TestHost.Packages.RemoveArtifactSets(p, (id, _) => stale.Contains(id)));
         var after = ModelPackage.CheckArtifacts(p, device, includeStore: false);
         Assert.Equal(4, after.Sets.Count);
         Assert.DoesNotContain(after.Sets, s => s.Status == ArtifactSetStatus.Stale);
         Assert.False(after.CompilesDeviceCode);
-        Assert.True(ModelPackageReader.Open(p).ReclaimableBytes > 0);
+        Assert.True(ModelPackage.Inspect(p).ReclaimableBytes > 0);
     }
 
     [Fact]

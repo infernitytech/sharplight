@@ -14,7 +14,8 @@ namespace Sharplight.Llm.Serving.Chat;
 /// </summary>
 /// <example>
 /// <code>
-/// var service = new ModelService(engine, model.ChatTemplate, new ModelServiceOptions { ModelName = "qwen3" });
+/// using var engine = model.CreateEngine(new ChatModelOptions { Slots = 4 });
+/// var service = new ModelService(engine, new ModelServiceOptions { ModelName = "qwen3" });
 /// var request = new ChatRequest
 /// {
 ///     Messages = [new ChatTurn("user", "Name three primary colours.")],
@@ -66,29 +67,24 @@ public sealed class ModelService
     /// <summary>False when the model has no chat template and a plain <c>Role: text</c> transcript is used.</summary>
     public bool HasChatTemplate => _template is not null;
 
-    /// <summary>Creates the chat layer over <paramref name="engine"/>; the caller keeps ownership of the engine.</summary>
+    /// <summary>
+    /// Creates the chat layer over <paramref name="engine"/> (<see cref="LlmModel.CreateEngine"/>): the model's chat template and, for an engine
+    /// built with image or audio input, its image and audio prompts come with the engine. The caller keeps ownership of the engine.
+    /// </summary>
     /// <param name="engine">The scheduler that runs the generations.</param>
-    /// <param name="chatTemplate">The model's Jinja chat template (<see cref="LlmModel.ChatTemplate"/>); <see cref="ModelServiceOptions.ChatTemplate"/> overrides it.</param>
-    /// <param name="options">Name and defaults; library defaults when null.</param>
-    /// <param name="images">
-    /// Image prompts for a model whose engine takes media rows (<see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> with media input); null rejects image
-    /// parts. The caller keeps ownership.
-    /// </param>
-    public ModelService(InferenceEngine engine, string? chatTemplate, ModelServiceOptions? options = null, ImagePrompts? images = null)
-        : this(engine, chatTemplate, options, images, null)
+    /// <param name="options">Name, defaults and overrides (<see cref="ModelServiceOptions.ChatTemplate"/> replaces the model's template); library defaults when null.</param>
+    public ModelService(InferenceEngine engine, ModelServiceOptions? options = null)
+        : this(engine, engine.ChatTemplate, options, engine.Images, engine.Audio)
     {
     }
 
-    /// <summary>Creates the chat layer over <paramref name="engine"/> with image and / or audio input; the caller keeps ownership of the engine.</summary>
+    /// <summary>Creates the chat layer over an engine built without a model (tests); <see cref="ModelServiceOptions.ChatTemplate"/> overrides <paramref name="chatTemplate"/>.</summary>
     /// <param name="engine">The scheduler that runs the generations.</param>
-    /// <param name="chatTemplate">The model's Jinja chat template (<see cref="LlmModel.ChatTemplate"/>); <see cref="ModelServiceOptions.ChatTemplate"/> overrides it.</param>
+    /// <param name="chatTemplate">The Jinja chat template, or null for a plain transcript.</param>
     /// <param name="options">Name and defaults; library defaults when null.</param>
-    /// <param name="images">Image prompts (see the other constructor), or null to reject image parts. The caller keeps ownership.</param>
-    /// <param name="audio">
-    /// Audio prompts for a model with chat audio input (<see cref="LlmModel.CreateAudioPrompts"/>) whose engine takes media rows; null rejects audio
-    /// parts. The caller keeps ownership.
-    /// </param>
-    public ModelService(InferenceEngine engine, string? chatTemplate, ModelServiceOptions? options, ImagePrompts? images, AudioPrompts? audio)
+    /// <param name="images">Image prompts for an engine that takes media rows, or null to reject image parts. The caller keeps ownership.</param>
+    /// <param name="audio">Audio prompts for an engine that takes media rows, or null to reject audio parts. The caller keeps ownership.</param>
+    internal ModelService(InferenceEngine engine, string? chatTemplate, ModelServiceOptions? options, ImagePrompts? images = null, AudioPrompts? audio = null)
     {
         Engine = engine;
         _images = images;

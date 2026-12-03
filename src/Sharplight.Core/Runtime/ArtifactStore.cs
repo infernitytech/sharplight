@@ -14,7 +14,7 @@ namespace Sharplight.Runtime;
 /// precompiles or converts explicitly. Size capped (least recently used entries are evicted) and safe under concurrent processes.
 /// Thread-safe.
 /// </summary>
-public sealed class ArtifactStore : ICompilationCacheStore
+public sealed class ArtifactStore : IArtifactSetStore
 {
     private const string DescriptorFileName = "descriptor.json";
 

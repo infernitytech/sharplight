@@ -108,7 +108,7 @@ public sealed class TinyLoraTests
                 ["transformer.transformer_blocks.0.attn.to_q.lora_A.weight"] = ([4, 8], down),
                 ["transformer.transformer_blocks.0.attn.to_q.lora_B.weight"] = ([8, 4], up),
             }, new Dictionary<string, string> { ["lora_adapter_metadata"] = s_peftMetadata, ["format"] = "pt" });
-            var source = LoraCheckpoint.Open(path);
+            var source = LoraCheckpoint.Open(path, null);
             try
             {
                 var patch = Assert.IsType<DiffusionLoraPatch>(source.FormatData);

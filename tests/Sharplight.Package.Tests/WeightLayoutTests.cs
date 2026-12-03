@@ -42,6 +42,6 @@ public class WeightLayoutTests
         using var f = new PackageFile(p);
         Assert.Equal(128, f.Weights["w"].ScaleRowBlock);
         Assert.Equal(0, f.Weights["v"].ScaleRowBlock);
-        Assert.Contains(ModelPackageReader.Open(p).Sections, s => s.Kind == "WLAY");
+        Assert.Contains(ModelPackage.Inspect(p).Sections, s => s.Kind == "WLAY");
     }
 }

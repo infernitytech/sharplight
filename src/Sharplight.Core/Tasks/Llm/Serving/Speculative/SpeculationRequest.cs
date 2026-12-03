@@ -1,7 +1,7 @@
 namespace Sharplight.Llm.Serving.Speculative;
 
 /// <summary>One sequence asking an <see cref="ISpeculator"/> for draft tokens.</summary>
-public sealed class SpeculationRequest
+internal sealed class SpeculationRequest
 {
     /// <summary>The engine slot of the sequence (stable while it runs; speculators may keep per-slot state).</summary>
     public int Slot { get; internal set; }

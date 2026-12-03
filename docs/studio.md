@@ -369,7 +369,7 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   profiles of the models that can have it), and device profile JSON files exported on other machines (`sharplight-convert profile`;
   Vulkan GPUs need one, their code depends on the driver; files no provider of this Studio compiles for are refused when added).
   Optionally the devices of this machine are compiled in the same run. For the absent devices the portable stage runs
-  (`PackagePrecompiler`'s overload with `DeviceProfileTarget`s), for CUDA also the per-architecture cubins (`cubin-arch`, #250); their
+  (`PackageTools.PrecompileAsync` with `PrecompileTarget.Profile` targets), for CUDA also the per-architecture cubins (`cubin-arch`, #250); their
   rows on the card are named `<device> (not present)` and, for the other providers, say that the device code needs the device, and the stored sets show in the inspector's *Artifacts* tab with what they were built
   for (code target, subgroup size, shared memory, features). *Load* opens the load options:
 

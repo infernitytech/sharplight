@@ -75,14 +75,14 @@ internal sealed class StudioHost : IDisposable
         var database = new StudioDatabase(paths.DatabaseFile);
         var stats = new SqliteStatsStore(database);
         var server = new KestrelApiServer(runtime.Host);
-        var library = new ModelLibrary(settings, engine.Converter, runtime.FindCompanions);
+        var library = new ModelLibrary(settings, engine.Packages, runtime.FindCompanions);
         var usage = new JsonModelUsageStore(paths.ModelUsageFile);
         var services = new StudioServices(settings, runtime, hub, library, new SqliteConversationStore(database), stats, server,
             new DocumentExtractor(), new SystemMonitor(runtime), platform, dispatcher, theme,
             container.GetRequiredService<IUpdateService>(), precompiler, new FilePageStorage(paths.PagesDirectory, paths.GenerationsDirectory),
             new EngineAudioPlayer(audioDevices, settings, new AudioPlaybackHub(settings)), new EngineAudioRecorder(audioDevices, audioEncoder, settings),
             audioDecoder, audioEncoder, audioDevices, storage, container.GetRequiredService<IFeedService>(), usage,
-            new ModelMaintenanceService(settings, storage, runtime, library, usage, precompiler), new LicenseGate(settings),
+            new ModelMaintenanceService(settings, storage, runtime, library, usage, precompiler, engine.Packages), new LicenseGate(settings),
             new DeviceMemoryWatch(runtime, settings), CodingToolsService.ForCurrentUser(paths.CodingToolsFile));
         // Coding tools still pointed at Studio's server by an earlier run that did not close normally go back to their own settings.
         if (settings.Current.CodingTools.ResetOnExit && services.CodingTools.HasConnections)

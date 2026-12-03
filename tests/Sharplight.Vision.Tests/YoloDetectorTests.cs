@@ -43,7 +43,7 @@ public class YoloDetectorTests
         if (throughPackage)
         {
             package = Path.Combine(dir, "model.slm");
-            TestHost.Converter.Convert(path, package);
+            TestHost.Packages.Convert(path, package);
             path = package;
         }
 

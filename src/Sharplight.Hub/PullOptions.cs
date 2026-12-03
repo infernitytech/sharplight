@@ -12,8 +12,8 @@ public sealed class PullOptions
     /// <summary>Convert again even when the stored model is already at the resolved commit.</summary>
     public bool Force { get; set; }
 
-    /// <summary>The device to precompile the package for, or <see langword="null"/> to compile at the first load instead.</summary>
-    public PrecompileTarget? Precompile { get; set; }
+    /// <summary>What to precompile the package for, or <see langword="null"/> to compile at the first load instead.</summary>
+    public PullPrecompile? Precompile { get; set; }
 
     /// <summary>Receives stage messages (resolving, downloading, converting, precompiling), or <see langword="null"/>.</summary>
     public Action<string>? Log { get; set; }

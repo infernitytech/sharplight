@@ -5,7 +5,7 @@ using Sharplight.Samples;
 
 namespace Sharplight.Convert;
 
-/// <summary>Runs <c>convert</c>: opens the source (ONNX with the given input shapes) and writes the package through <see cref="ModelConverter"/>.</summary>
+/// <summary>Runs <c>convert</c>: opens the source (ONNX with the given input shapes) and writes the package through <see cref="PackageTools"/>.</summary>
 internal sealed class ConvertRunner(SampleRuntime runtime, TextWriter output)
 {
     private const string OnnxExtension = ".onnx";
@@ -22,16 +22,12 @@ internal sealed class ConvertRunner(SampleRuntime runtime, TextWriter output)
             OptimizeGraphs = settings.Optimize,
             ContextLength = settings.ContextLength,
             KeepArtifacts = settings.KeepArtifacts,
-            Log = output.WriteLine,
+            KvCacheType = settings.KvCacheType,
         };
-        if (settings.KvCacheType is { } kvCacheType)
-        {
-            options.KvCacheType = kvCacheType;
-        }
 
         try
         {
-            var result = runtime.Converter.Convert(Open(settings), settings.DestinationPath, options);
+            var result = runtime.Packages.Convert(Open(settings), settings.DestinationPath, options, new PackageMessages(output.WriteLine));
             output.WriteLine($"Built {result.ModelName} ({result.SourceArchitecture ?? result.Architecture}) from {result.SourceFormat}: {result.GraphCount} graph(s), "
                 + $"{result.WeightCount} weights [{result.BuildTime.TotalMilliseconds:F0} ms]");
             output.WriteLine($"Saved {result.PackagePath}: {ByteSize.Format(result.PackageBytes)}, {result.KeptArtifactSets} artifact set(s) "

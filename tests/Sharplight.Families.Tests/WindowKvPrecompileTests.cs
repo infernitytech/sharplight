@@ -39,27 +39,28 @@ public sealed class WindowKvPrecompileTests : IDisposable
         string source = Path.Combine(Models, name);
         Assert.SkipUnless(File.Exists(source), $"{source} not present (artifacts models/tiny-siglip-vl-assets-issue-98, models/tiny-gemma4-vl-assets-issue-104).");
         string package = Path.Combine(_directory, Path.GetFileNameWithoutExtension(name) + ".slm");
-        TestHost.Converter.Convert(source, package);
+        TestHost.Packages.Convert(source, package);
 
         var ct = TestContext.Current.CancellationToken;
         using var cuda = new CudaProvider();
-        var targets = new List<DeviceProfileTarget>
+        var targets = new List<PrecompileTarget>
         {
-            new(new VulkanProvider(), DeviceProfile.Load(RepositoryFile("samples", "Sharplight.Convert", "Profiles", "rtx-pro-6000-blackwell.json"))),
-            new(new MetalProvider(), MetalProfile()),
+            PrecompileTarget.Profile(new VulkanProvider(), DeviceProfile.Load(RepositoryFile("samples", "Sharplight.Convert", "Profiles", "rtx-pro-6000-blackwell.json"))),
+            PrecompileTarget.Profile(new MetalProvider(), MetalProfile()),
         };
         var live = LiveKnownCudaGpu(cuda);
         bool nvrtc = NvrtcInstalled();
         if (nvrtc)
         {
-            targets.Add(new(cuda, live is { } gpu ? cuda.CreateKnownProfile(gpu.Id, LiveTarget(gpu.Info)) : cuda.CreateKnownProfile("rtx-4090")));
+            targets.Add(PrecompileTarget.Profile(cuda, live is { } gpu ? cuda.CreateKnownProfile(gpu.Id, LiveTarget(gpu.Info)) : cuda.CreateKnownProfile("rtx-4090")));
         }
 
         var logs = new List<string>();
         int compiledBefore = SlangCompiler.Statistics.Compiled;
-        var report = await PackagePrecompiler.PrecompileAsync(package, [], targets, new PrecompileOptions { BatchTokens = BatchTokens, Slots = 2, Log = logs.Add }, cancellationToken: ct);
+        var report = await TestHost.Packages.PrecompileAsync(package, targets, new PrecompileOptions { BatchTokens = BatchTokens, Slots = 2 }, new MessageLog(logs), ct);
 
-        Assert.True(report.Failures.Count == 0, string.Join("\n", report.Failures.Select(f => $"{f.Provider} {f.Device}: {f.Reason}")));
+        var failures = report.Skipped.Where(s => s.Failed).ToList();
+        Assert.True(failures.Count == 0, string.Join("\n", failures.Select(f => $"{f.Provider} {f.Device}: {f.Reason}")));
         Assert.Empty(report.Skipped);
         Assert.True(SlangCompiler.Statistics.Compiled > compiledBefore, "the precompile compiled no kernel: the count below proves nothing");
         // The sessions really had window-sized caches (whose block-table inputs failed before #652), on every profile.
@@ -149,5 +150,17 @@ public sealed class WindowKvPrecompileTests : IDisposable
         }
 
         throw new FileNotFoundException("Repository root not found.");
+    }
+
+    /// <summary>Collects the plain messages of a package operation, synchronously.</summary>
+    private sealed class MessageLog(List<string> lines) : IProgress<PackageProgress>
+    {
+        public void Report(PackageProgress value)
+        {
+            if (value is not PrecompileProgress)
+            {
+                lines.Add(value.Message);
+            }
+        }
     }
 }

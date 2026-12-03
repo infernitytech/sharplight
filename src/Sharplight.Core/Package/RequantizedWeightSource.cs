@@ -4,7 +4,7 @@ using Sharplight.Tensors;
 namespace Sharplight.Package;
 
 /// <summary>
-/// A weight converted to another storage type row by row as it is read (<see cref="PackageQuantizer"/>): a read decodes and encodes
+/// A weight converted to another storage type row by row as it is read (<see cref="PackageTools.Quantize"/>): a read decodes and encodes
 /// only the rows it covers, so writing a package streams through the tensor without holding it in memory.
 /// </summary>
 internal sealed class RequantizedWeightSource : IWeightSource
