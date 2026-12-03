@@ -178,7 +178,7 @@ public sealed class Qwen25OmniTalkerImporter(TorchCheckpointOptions? torch = nul
         }
     }
 
-    // spk_dict.pt: {name: {"bos_token": int, "cond": ..., "ref_mel": ...}} → the voice names and their text bos ids, in file order.
+    // spk_dict.pt: {name: {"bos_token": int, "cond": ..., "ref_mel": ...}} → the voice names and their text bos ids, by name (as token2wav lists them).
     private static (string[] Names, int[] Bos) ReadVoices(string path, TorchCheckpointOptions? torch)
     {
         var options = TorchCheckpointOptions.CopyOf(torch);
@@ -186,7 +186,7 @@ public sealed class Qwen25OmniTalkerImporter(TorchCheckpointOptions? torch = nul
         using var file = TorchCheckpointFile.Open(path, options);
         var names = new List<string>();
         var bos = new List<int>();
-        foreach (var (key, value) in file.Integers)
+        foreach (var (key, value) in file.Integers.OrderBy(p => p.Key, StringComparer.Ordinal))
         {
             const string Suffix = ".bos_token";
             if (key.EndsWith(Suffix, StringComparison.Ordinal))
