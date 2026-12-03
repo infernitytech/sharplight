@@ -39849,7 +39849,7 @@ since the measurement and the issue that owns the remainder. Ratios are Sharplig
 |---|---|---|
 | Qwen3.8-27B-NVFP4 CUDA prefill 0.91-0.94x vLLM from 4K: FP4 gate / up 946 vs 798 µs, down 467 vs 391 µs at 2,048 rows on the 300 W card | §393 | **#1340** |
 | same model, FP8 (block-scaled) q / k / v and in-projection GEMMs 1.17x vLLM's `cutlass_scaled_mm` time | §393 | **#1341** |
-| Qwen3.8-27B-NVFP4 PPL +0.47-0.57 % above vLLM (UE8M0 weight requantization) | §393 | #1339 (in progress) |
+| Qwen3.8-27B-NVFP4 PPL +0.47-0.57 % above vLLM (UE8M0 weight requantization) | §393 | #1339 (§403: level with the f32-scale path, +0.82 % → −0.10 ± 0.14 % on the RTX 5090) |
 | Qwen3.8-27B GGUF Vulkan prefill lead shrinks with context (Q4_K_M 1.07x → 0.99x, Q8_0 1.09x → 1.00x at 32K, same file) | §364.8 / §392 | **#1332** |
 | Qwen3.8-27B-FP8 CUDA prefill 0.97-0.98x vLLM at 8K, serving 0.96x at 64 streams | §395 / §397 | #1149 (residual stream), #1148 (output gate), #1347 |
 | Qwen3.8-27B-FP8 serving TTFT p50 137 → 297 ms (16 streams) since 66b88c3e | §395 | #1284 |
