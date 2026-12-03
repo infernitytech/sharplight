@@ -16,6 +16,10 @@
 # Windows that no DLL needs the Visual C++ redistributable. Android (linux-bionic-arm64 / -x64, #708): the library alone, without Slang
 # (the publish brings linux-arm64's glibc builds of it through the RID fallback; they cannot load on Android), linked against Android's
 # system libraries only, with the SONAME bionic's linker needs for the versioned exports.
+#
+#   SLANG_BIONIC_DIR=<dir>   Android only (#849): adds the Android build of Slang (<dir>/<rid>/libslang-compiler.so, the output of
+#                            tools/android-check/build-slang.sh) to lib/, so the Vulkan provider can compile kernels on the device (GGUF /
+#                            ONNX without a precompile step). +26 MB (arm64); without it the package is the library alone, as before.
 set -euo pipefail
 rid="$1"
 publish="$(cd "$2" && pwd)"
@@ -52,6 +56,13 @@ package="$out/$name"
 rm -rf "$package" "$out/$name-symbols"
 mkdir -p "$package/include" "$package/lib" "$package/licenses" "$out/$name-symbols"
 
+# Android's own Slang build (opt-in, #849): checked below with the library.
+slang_bionic=""
+if [[ "$rid" == linux-bionic-* && -n "${SLANG_BIONIC_DIR:-}" ]]; then
+    slang_bionic="$SLANG_BIONIC_DIR/$rid/libslang-compiler.so"
+    [[ -f "$slang_bionic" ]] || { echo "package: SLANG_BIONIC_DIR has no $rid/libslang-compiler.so ($slang_bionic)" >&2; exit 1; }
+fi
+
 # Every problem with the file list at once: a CI round per missing or extra file is slow (#696).
 missing=()
 for file in "${runtime[@]}"; do
@@ -80,6 +91,9 @@ if [[ ${#missing[@]} -gt 0 || ${#unknown[@]} -gt 0 ]]; then
     exit 1
 fi
 
+if [[ -n "$slang_bionic" ]]; then
+    cp "$slang_bionic" "$package/lib/libslang-compiler.so"
+fi
 cp "$repo/src/Sharplight.Native/include/sharplight.h" "$package/include/"
 cp "$repo/LICENSE" "$package/LICENSE"
 cp "$here/THIRD-PARTY-NOTICES.md" "$here/README.md" "$package/"
@@ -96,19 +110,21 @@ case "$rid" in
     linux-bionic-*)
         # Android's system libraries only (NDK "stable APIs"), no glibc symbol versions, and the SONAME (Sharplight.Native.csproj).
         readelf="${READELF:-readelf}"
+        for lib in "$package"/lib/*.so; do
+            file -b "$lib" | grep -q "ELF 64-bit LSB shared object, $elf_arch" \
+                || { echo "package: $lib is not a $elf_arch ELF library: $(file -b "$lib")" >&2; exit 1; }
+            needed="$("$readelf" -d "$lib" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"
+            echo "package: $(basename "$lib") needs $(echo $needed)"
+            if bad="$(echo "$needed" | grep -vxE 'lib(c|m|dl|z|log|android)\.so')"; then
+                echo "package: $(basename "$lib") needs libraries Android does not have: $(echo $bad)" >&2
+                exit 1
+            fi
+            if "$readelf" --dyn-syms -V "$lib" | grep -q 'GLIBC_'; then
+                echo "package: $(basename "$lib") references glibc symbol versions" >&2
+                exit 1
+            fi
+        done
         so="$package/lib/libSharplight.Native.so"
-        file -b "$so" | grep -q "ELF 64-bit LSB shared object, $elf_arch" \
-            || { echo "package: $so is not a $elf_arch ELF library: $(file -b "$so")" >&2; exit 1; }
-        needed="$("$readelf" -d "$so" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"
-        echo "package: libSharplight.Native.so needs $(echo $needed)"
-        if bad="$(echo "$needed" | grep -vxE 'lib(c|m|dl|z|log|android)\.so')"; then
-            echo "package: libSharplight.Native.so needs libraries Android does not have: $(echo $bad)" >&2
-            exit 1
-        fi
-        if "$readelf" --dyn-syms -V "$so" | grep -q 'GLIBC_'; then
-            echo "package: libSharplight.Native.so references glibc symbol versions" >&2
-            exit 1
-        fi
         "$readelf" -d "$so" | grep -q 'Library soname: \[libSharplight.Native.so\]' \
             || { echo "package: libSharplight.Native.so has no SONAME libSharplight.Native.so" >&2; exit 1; } ;;
     linux-*)
