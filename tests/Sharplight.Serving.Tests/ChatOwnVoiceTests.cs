@@ -48,7 +48,7 @@ public sealed class ChatOwnVoiceTests
         d.Script("hello");
         using var e = new InferenceEngine(d, new FakeTokenizer());
         var sink = new RecordingSink();
-        var r = await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("hi"), MaxTokens = 100, Sampling = SamplingOptions.Greedy, HiddenStates = sink })
+        var r = await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("hi"), MaxTokens = 100, Sampling = SamplingOptions.Greedy, HiddenStates = sink }, TestContext.Current.CancellationToken)
             .CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal("hello", r.Text);
         Assert.Equal((FinishReason.Stop, 5), sink.End);
@@ -58,7 +58,7 @@ public sealed class ChatOwnVoiceTests
         // Ended by the length: the last sampled token was never fed.
         d.Script("abcdefghij");
         sink = new RecordingSink();
-        await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("x"), MaxTokens = 4, Sampling = SamplingOptions.Greedy, HiddenStates = sink })
+        await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("x"), MaxTokens = 4, Sampling = SamplingOptions.Greedy, HiddenStates = sink }, TestContext.Current.CancellationToken)
             .CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal((FinishReason.Length, 3), sink.End);
         Assert.Equal("abc", Encoding.UTF8.GetString([.. sink.Tokens.Take(3).Select(t => (byte)t)]));
