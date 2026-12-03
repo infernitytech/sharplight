@@ -12,6 +12,7 @@
     <Using Include="Xunit" />
     <Content Include="Fixtures/**" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../Shared/MemSource.cs" Link="MemSource.cs" />
+    <Compile Include="../Shared/ModelFiles.cs" Link="Shared/ModelFiles.cs" />
     <ProjectReference Include="../../src/Sharplight/Sharplight.csproj" />
     <ProjectReference Include="../../src/Sharplight.Core/Sharplight.Core.csproj" />
     <ProjectReference Include="../../src/Sharplight.Cpu/Sharplight.Cpu.csproj" />
