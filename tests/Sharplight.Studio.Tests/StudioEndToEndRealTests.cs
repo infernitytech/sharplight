@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Sharplight.ImageCodecs;
-using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Runtime;

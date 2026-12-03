@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Sharplight.ImageCodecs;
-using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.Studio.ViewModels.Audio;
 using Sharplight.Studio.ViewModels.Vision;
