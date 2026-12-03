@@ -100,9 +100,22 @@ row set, the group's own launch, a materialized repeat).
     which sums in another order than the unsplit kernel.
   Other ops still keep such a weight whole.
 - Activations and states are not split: the activation arena of a segment and each state (a layer's K or V cache, all slots) are one
-  allocation each. At a real limit of 1 GiB a layer's f16 KV cache holds 1 GiB / (slots · KV heads · head size · 2 bytes) positions:
-  512K for one slot of 8 × 128 (Llama-3.2-3B, Qwen3-4B), 2M for Gemma 3 1B's 1 × 256, 64K for 8 slots of 8 × 128. Long multi-slot
-  contexts can therefore exceed the limit before weights do (the 1 MiB limit of the tests fails on activations already).
+  allocation each. A layer's f16 KV cache holds 1 GiB / (KV heads · head size · 2 bytes) positions over all slots: 512K for 8 × 128
+  (Llama-3.2-3B, Qwen3-4B), 2M for Gemma 3 1B's 1 × 256. Measured for `vulkan:android-adreno` (#990,
+  `PhoneAllocationLimitTests`: Q4_K_M GGUFs compiled on the profile device, which lists the buffers a phone would allocate):
+
+  | model | largest K/V state, 32K × 1 / 128K × 4 / 128K × 8 slots | all states at 32K × 1 | arena at 512 (auto) / 2048 / 4096 / 8192 rows |
+  | --- | --- | --- | --- |
+  | Llama-3.2-3B | 64 MiB / 1.00 GiB / **2.00 GiB** | 3.5 GiB | 72 / 288 / 576 MiB / **1.12 GiB** |
+  | Qwen3-4B | 64 MiB / 1.00 GiB / **2.00 GiB** | 4.5 GiB | 77 / 308 / 616 MiB / **1.20 GiB** |
+  | Gemma 3 1B | 16 / 256 / 512 MiB | 163 MiB paged (window-sized caches), 832 MiB contiguous | 52 / 207 / 414 / 828 MiB |
+
+  Paged and contiguous caches have the same largest state (the default pool holds every slot's full context); the arena does not depend
+  on the context, and the f16 feature changes neither. The states fail only at 128K × 8 slots, when all caches together are 112 / 144 GiB:
+  a cache above the limit holds 1 GiB alone, so the whole KV cache is at least 2 · layers GiB, far beyond a phone's memory, and the memory
+  budget refuses such a load first. States are therefore not split. The arena exceeds the limit only at an explicit 8192 rows per pass;
+  the automatic choice stays at 512 rows on phones because the footprint estimate counts 1.5-2.3 GiB of activations at 512 rows where the
+  lowered arena is 52-77 MiB (#1153); an explicit value above the limit should fail clearly (#1154). The 1 MiB limit of the tests fails on activations already.
 - Metal reports `maxBufferLength` (or `DeviceMemoryLimits.MaxAllocation` / `SHARPLIGHT_LIMIT_MAX_ALLOCATION`) as
   `LargestWeightBuffer` (#758), so the same splits run on iOS-class devices; Metal profiles captured from a device use its
   `max_buffer_bytes`, known-family profiles have no limit.
