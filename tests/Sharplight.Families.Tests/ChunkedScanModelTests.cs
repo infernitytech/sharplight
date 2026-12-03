@@ -9,7 +9,7 @@ namespace Sharplight.Families.Tests;
 
 /// <summary>
 /// The chunked SSD form of the Mamba-2 selective scan (#114) and the chunked RWKV-7 recurrence (#161) at model level: a prompt
-/// prefilled in one step (its Mamba-2 / Wkv7 layers take the chunked kernels, runs of at least 64 / 128 rows) against the same prompt fed in
+/// prefilled in one step (its Mamba-2 / Wkv7 layers take the chunked kernels, runs of at least 64 / 128 rows, 160 for Wkv7 on CUDA before compute capability 9.0) against the same prompt fed in
 /// 16-row steps (the token-by-token kernels), on a Mamba-2 hybrid or an RWKV-7; next to it a short run of another slot in the same step (the multi-sequence form serving both kernels at once), and the
 /// next decode step of both. GPU cases run on Vulkan, or on CUDA with <c>SHARPLIGHT_TEST_PROVIDER=cuda</c>. Large: with
 /// <c>SHARPLIGHT_TEST_LARGE=1</c> when the file is present.
