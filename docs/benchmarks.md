@@ -21856,10 +21856,54 @@ Tests on the RTX 4090 (Vulkan, `SHARPLIGHT_VK_DEVICES=1`, logs in `tests/`):
 | `IntDotAccuracyTests` (with `SHARPLIGHT_TEST_LARGE=1`) | Qwen3-0.6B Q8_0: top-1 88 / 89, max logit difference 2.28 % of the spread; Mistral-7B Q4_K_M 96 / 96, 1.46 %; 3 skip (models absent) |
 
 The default stays int-dot on Vulkan here: on the 4090 plain Q8_0 decode gives up about 2.5 % for verification rows that are 12-13 % faster
-at four rows. Whether that is the right default for Ada is for the product owner; `--exact-q8 1` restores the f32 rows. #470 (an int-dot q / k / v launch) could
-remove most of the loss without a choice.
+at four rows. Whether that is the right default for Ada is for the product owner; `--exact-q8 1` restores the f32 rows. #470 (an int-dot q / k / v launch, 158.8) did
+not remove the loss; the quantize launches do (#1173).
 
 Reproduce: `SHARPLIGHT_VK_DEVICES=<i> bench/results/s403/run.sh ~/models/gguf <out dir> 4`.
+
+### 158.8 One int-dot launch for q / k / v (#470, 2026-12-03)
+
+The int-dot q / k / v projections of a step of one row (and of the row-invariant 2-row bucket) now run as one multi-output launch, mmvq.slang
+`mmvq_multi`, the int-dot counterpart of `matvec_sk_multi`: each member keeps its own K split (its own launch's subgroups per row, packed
+as row teams into workgroups of the largest member's size) and its explicit chunk sum (`MQ_FMA_CHAIN`), so every output equals its own
+launch's. SPIR-V compiles of formats whose single rows take the int-dot matvec only (Q8_0 by default on Vulkan, the K-quants, the
+32-value block formats); `SHARPLIGHT_INTDOT_MULTI_MATVEC=0` keeps the separate launches.
+
+Qwen3-8B / Qwen3-14B Q8_0, RTX 4090 (GPU 0, which drives a desktop session; §158.7 ran on the display-less GPU), `main` at `0f2dce5e`.
+`multi` = the new default, `sep` = int-dot with separate launches (§158.7's form), `f32` = `--exact-q8 1`. Three rounds, the order of the
+three forms rotating. BatchBench greedy, 100 steps, wall ms, mean of the rounds' minima (raw: [`bench/results/s470/`](../bench/results/s470)):
+
+| model | rows | f32 | int-dot sep | int-dot multi | dispatches / barriers f32 / sep / multi |
+|---|---:|---:|---:|---:|---|
+| 8B | 1 | 9.51 | 9.75 | 9.72 | 401 / 328, 546 / 401, 474 / 401 |
+| 8B | 1, not row-invariant | 9.53 | 9.73 | 9.76 | |
+| 8B | 2 | 9.74 | 9.71 | 9.74 | |
+| 8B | 4 | 10.36 | 10.37 | 10.31 | 473 / 328, 546 / 401, 546 / 401 |
+| 14B | 1 | 16.70 | 17.10 | 17.12 | 445 / 364, 606 / 445, 526 / 445 |
+| 14B | 1, not row-invariant | 16.71 | 17.10 | 17.08 | |
+| 14B | 2 | 17.16 | 17.11 | 17.18 | |
+| 14B | 4 | 18.27 | 18.21 | 18.21 | 525 / 364, 606 / 445, 606 / 445 |
+
+Profiled, the merged launch costs what f32's `matvec_sk_multi` costs (8B: 29.9 µs mean per layer against 21.1 + 2 × 6.8 µs separately;
+14B 42.5 against 31.6 + 2 × 8.1 µs; profiled GPU time per 20 steps 203.5 → 199.8 / 352.1 → 348.0 ms), but the unprofiled steps do not
+change: the separate launches have no barrier between them and overlap (as §216 found for f32). On Qwen3-0.6B Q8_0, whose steps are
+bound by recording (wall 1.37-1.43 ms against 1.34 ms GPU), the 56 fewer dispatches gain a little: 1-row minimum 1.37-1.38 against
+1.39-1.43 ms, median 1.43-1.45 against 1.47-1.54 ms (three alternating rounds of 200 steps). So the launch stays as the default.
+
+What separates int-dot from f32 at one row is the two `quantize_q8_1` launches per layer (down and o_proj inputs; 1.0 µs each), each with
+its own dispatch and barrier: 73 dispatches and barriers per 8B step. Dropping them (a measurement hack, wrong results) gives 9.16 against
+9.65 ms, but that also drops the producer → consumer barriers (254 barriers, below f32's 328), so a copy written by the producing launch
+would land near f32's 9.5 ms. That is #1173 (arrival counters in the dual gate / up matvec; attention `decode` / `decode_combine`).
+
+Unlike §158.7, int-dot no longer wins at 2-4 rows here (f32 4 rows 11.36 → 10.36 ms, int-dot 9.96 → 10.3 ms). The desktop session on
+this GPU is a likely cause (not isolated); the 1-row difference between the forms is the same as in §158.7.
+
+Tests (Vulkan, RTX 4090): `RowInvarianceTests.SharedInput*` and `IntDotMatMul` 160 / 160 (q4_k added to the shared-input cases);
+`SharedInputMatMul` with `SHARPLIGHT_MULTI_MATVEC_MAX_ROWS=8` 28 / 28; `IntDotMultiMatvecTests` (lowering, no device) 6 / 6; `tools/affected-tests.py --run` (Core, Cpu whole; Vulkan classes incl. all of
+`RowInvarianceTests` and `MatMulTests`: 1016, 0 failed, 28 skipped); `VerificationRowInvarianceTests` (Families, Qwen3-0.6B Q8_0 /
+Q4_K_M) 19 pass, the 6 27B cases skip (absent). Logs: `bench/results/s470/tests/`.
+
+Reproduce: `SHARPLIGHT_VK_DEVICES=<i> bench/results/s470/run.sh ~/models/gguf <out dir> 3`.
 
 ## 159. ONNX LinearAttention: the linear / gated rules and grouped query heads on the chunked kernels (N = 1, T = 4096, 8 heads of 128, gated: 53.1 → 3.8 ms on Vulkan, 60.3 → 3.0 ms on CUDA; 32 query heads over 8: 106 → 16.4 ms / 125 → 13.4 ms; RTX 4090) (2026-11-29)
 

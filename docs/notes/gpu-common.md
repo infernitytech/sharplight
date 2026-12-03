@@ -195,7 +195,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   Projections sharing x (q / k / v) run one `matvec_sk_multi` launch at one row and in the row-invariant 2-row bucket (#156, benchmarks
   §216; `SHARPLIGHT_MULTI_MATVEC_MAX_ROWS`, run `SharedInputMatMul` with it at 8 too); each member keeps its own launch's K split, rows per
   workgroup and fma chain (`MultiMatvecVariant`), which keeps it bit-identical. Judge launch merging by unprofiled steps: timestamps keep
-  separate launches from overlapping, so `--profile` sums overstate the gain. `bench/*` projects are not in Sharplight.slnx: build them
+  separate launches from overlapping, so `--profile` sums overstate the gain. Int-dot members (SPIR-V, `MQ_FMA_CHAIN` formats) run as one
+  mmvq.slang `mmvq_multi` launch the same way (#470, §158.8: each member's own subgroups per row, packed as row teams; recorded by
+  `EmitIntDotMatvec(member:)` in `MultiGemmGroup.IntDotParts`; `SHARPLIGHT_INTDOT_MULTI_MATVEC=0` off): neutral on 8B / 14B steps, a
+  little faster on recording-bound small models. `bench/*` projects are not in Sharplight.slnx: build them
   explicitly before an A/B, or it measures stale binaries. The Vulkan index of fedora-blackwell's NVIDIA GPU moves (1 as of #404, 0 on 2026-12-01): read it from `vulkaninfo --summary`, and check the device in each result line.
   q / k / v with a bias row (Qwen2.5, gpt-oss-20b): their single rows' fused-bias launches (`LowerMatMulBias`) are recorded in
   `MultiGemmGroup.BiasMatvecParts` and replaced by the MULTI_BIAS form (`EmitBiasMultiMatvec`, #60, benchmarks §215); under
