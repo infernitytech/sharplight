@@ -37,18 +37,18 @@
     {
      "i": 3,
      "prompt": 3,
-     "same_words": 45,
-     "identical": true,
+     "same_words": 12,
+     "identical": false,
      "flags": [],
-     "text": " Here are a few examples:\n**City: New York City, USA**\nAdvantages:\n* High quality medical facilities and equipment\n* Access to specialized medical care and expertise\n* Opportunities for professional development and networking\n* Diverse patient population"
+     "text": " Here are a few examples:\n**City: New York, USA**\nAdvantages:\n* High quality medical facilities and equipment\n* Access to specialized medical care and expertise\n* Opportunities for professional development and networking\n* Diverse patient population with"
     },
     {
      "i": 4,
      "prompt": 4,
-     "same_words": 39,
-     "identical": false,
+     "same_words": 44,
+     "identical": true,
      "flags": [],
-     "text": " the 15th century, when Johannes Gutenberg invented the movable-type printing press in Mainz, Germany. This innovation revolutionized the spread of knowledge and played a key role in the Renaissance and the Protestant Reformation.\nGutenberg's printing press"
+     "text": " the 15th century, when Johannes Gutenberg invented the movable-type printing press in Mainz, Germany. This innovation revolutionized the spread of knowledge and played a key role in the Renaissance and the Protestant Reformation.\nBefore the printing press,"
     },
     {
      "i": 5,
@@ -142,7 +142,7 @@
   },
   {
    "requests": 64,
-   "identical": 52,
+   "identical": 47,
    "early": 0,
    "garbage": 0,
    "ok": true,
@@ -182,10 +182,10 @@
     {
      "i": 4,
      "prompt": 4,
-     "same_words": 39,
-     "identical": false,
+     "same_words": 44,
+     "identical": true,
      "flags": [],
-     "text": " the 15th century, when Johannes Gutenberg invented the movable-type printing press in Mainz, Germany. This innovation revolutionized the spread of knowledge and played a key role in the Renaissance and the Protestant Reformation.\nGutenberg's printing press"
+     "text": " the 15th century, when Johannes Gutenberg invented the movable-type printing press in Mainz, Germany. This innovation revolutionized the spread of knowledge and played a key role in the Renaissance and the Protestant Reformation.\nBefore the printing press,"
     },
     {
      "i": 5,
@@ -206,26 +206,26 @@
     {
      "i": 7,
      "prompt": 7,
-     "same_words": 43,
-     "identical": true,
+     "same_words": 4,
+     "identical": false,
      "flags": [],
-     "text": " The letter should include the following details:\n- The time of year and weather conditions\n- The scenery and activities\n- The accommodations and food\n- The people you met\n- A memorable experience\n\nDear Sarah,\n\nI hope this letter finds"
+     "text": " The letter should include sensory details and a sense of wonder.\nDear Sarah,\n\nI hope this letter finds you well. I just returned from the most incredible trip to the mountains in winter, and I couldn't wait to share my experiences with you"
     },
     {
      "i": 8,
      "prompt": 0,
-     "same_words": 48,
-     "identical": true,
+     "same_words": 10,
+     "identical": false,
      "flags": [],
-     "text": " Water and power have been closely linked throughout history. The availability of water has often determined the location of settlements and the development of civilizations. In ancient times, water was used for irrigation, drinking, and other purposes, and its control was a"
+     "text": " Water and power have been closely linked throughout history. From ancient civilizations to modern times, access to water has been a key factor in the distribution of power. In this essay, we will explore the role of water and power in modern history,"
     },
     {
      "i": 9,
      "prompt": 1,
-     "same_words": 40,
-     "identical": true,
+     "same_words": 4,
+     "identical": false,
      "flags": [],
-     "text": " Here is a problem to use as an example:\nSolve for x: 2x + 5 = 11\nStep 1: Review the problem with the student\nThe teacher should start by reviewing the problem with the student,"
+     "text": " Here is a problem that you can use as an example:\nProblem: 2x + 5 = 11\nStep 1: Ask the student to explain what they have done so far and what they are trying to do.\nThe"
     },
     {
      "i": 10,
@@ -238,10 +238,10 @@
     {
      "i": 11,
      "prompt": 3,
-     "same_words": 12,
+     "same_words": 29,
      "identical": false,
      "flags": [],
-     "text": " Here are a few examples:\n**City: New York**\nAdvantages:\n* Access to top-notch medical facilities and specialists\n* Opportunities for professional growth and networking\n* Diverse patient population with a wide range of medical conditions\n* Access"
+     "text": " Here are a few examples:\n**City: New York City, USA**\nAdvantages:\n* High quality medical facilities and equipment\n* Access to a wide range of specialists\n* Opportunities for professional development and networking\n* Diverse patient population"
     },
     {
      "i": 12,
@@ -270,18 +270,18 @@
     {
      "i": 15,
      "prompt": 7,
-     "same_words": 43,
-     "identical": true,
+     "same_words": 4,
+     "identical": false,
      "flags": [],
-     "text": " The letter should include the following details:\n- The time of year and weather conditions\n- The scenery and activities\n- The accommodations and food\n- The people you met\n- A memorable experience\n\nDear Sarah,\n\nI hope this letter finds"
+     "text": " The letter should include sensory details and a sense of wonder.\nDear Sarah,\n\nI hope this letter finds you well. I just returned from the most incredible trip to the mountains in winter, and I couldn't wait to share my experiences with you"
     },
     {
      "i": 16,
      "prompt": 0,
-     "same_words": 48,
-     "identical": true,
+     "same_words": 42,
+     "identical": false,
      "flags": [],
-     "text": " Water and power have been closely linked throughout history. The availability of water has often determined the location of settlements and the development of civilizations. In ancient times, water was used for irrigation, drinking, and other purposes, and its control was a"
+     "text": " Water and power have been closely linked throughout history. The availability of water has often determined the location of settlements and the development of civilizations. In ancient times, water was used for irrigation, drinking, and other purposes. The construction of canals"
     },
     {
      "i": 17,
@@ -326,26 +326,26 @@
     {
      "i": 22,
      "prompt": 6,
-     "same_words": 29,
-     "identical": false,
+     "same_words": 48,
+     "identical": true,
      "flags": [],
-     "text": " Here are three good reasons to learn a second language:\n1. **Cultural Enrichment**: Learning a second language allows you to connect with a new culture and gain a deeper understanding of its customs, traditions, and history. It can"
+     "text": " Here are three good reasons to learn a second language:\n1. **Cultural Enrichment**: Learning a second language allows you to connect with people from different cultures and backgrounds. It opens up a world of literature, music, art,"
     },
     {
      "i": 23,
      "prompt": 7,
-     "same_words": 32,
+     "same_words": 4,
      "identical": false,
      "flags": [],
-     "text": " The letter should include the following details:\n- The time of year and weather conditions\n- The scenery and activities\n- The accommodations and food\n- The people you met\n- The overall experience\n\nDear Sarah,\n\nI hope this letter finds"
+     "text": " The letter should include sensory details and a sense of wonder.\nDear Sarah,\n\nI hope this letter finds you well. I just returned from the most incredible trip to the mountains in winter, and I couldn't wait to share my experiences with you"
     },
     {
      "i": 24,
      "prompt": 0,
-     "same_words": 48,
-     "identical": true,
+     "same_words": 10,
+     "identical": false,
      "flags": [],
-     "text": " Water and power have been closely linked throughout history. The availability of water has often determined the location of settlements and the development of civilizations. In ancient times, water was used for irrigation, drinking, and other purposes, and its control was a"
+     "text": " Water and power have been closely linked throughout history. From ancient civilizations to modern times, access to water has been a key factor in the distribution of power. In this essay, we will explore the history of water and power, provide concrete examples"
     },
     {
      "i": 25,
@@ -366,10 +366,10 @@
     {
      "i": 27,
      "prompt": 3,
-     "same_words": 12,
-     "identical": false,
+     "same_words": 45,
+     "identical": true,
      "flags": [],
-     "text": " Here are a few examples:\n**City: New York, USA**\nAdvantages:\n* High quality medical facilities and equipment\n* Access to specialized medical care and expertise\n* Opportunities for professional development and networking\n* Diverse population with a"
+     "text": " Here are a few examples:\n**City: New York City, USA**\nAdvantages:\n* High quality medical facilities and equipment\n* Access to specialized medical care and expertise\n* Opportunities for professional development and networking\n* Diverse patient population"
     },
     {
      "i": 28,
@@ -438,10 +438,10 @@
     {
      "i": 36,
      "prompt": 4,
-     "same_words": 44,
-     "identical": true,
+     "same_words": 39,
+     "identical": false,
      "flags": [],
-     "text": " the 15th century, when Johannes Gutenberg invented the movable-type printing press in Mainz, Germany. This innovation revolutionized the spread of knowledge and played a key role in the Renaissance and the Protestant Reformation.\nBefore the printing press,"
+     "text": " the 15th century, when Johannes Gutenberg invented the movable-type printing press in Mainz, Germany. This innovation revolutionized the spread of knowledge and played a key role in the Renaissance and the Protestant Reformation.\nGutenberg's printing press"
     },
     {
      "i": 37,
@@ -454,10 +454,10 @@
     {
      "i": 38,
      "prompt": 6,
-     "same_words": 29,
-     "identical": false,
+     "same_words": 48,
+     "identical": true,
      "flags": [],
-     "text": " Here are three good reasons to learn a second language:\n1. **Cultural Enrichment**: Learning a second language allows you to connect with a new culture and gain a deeper understanding of its customs, traditions, and history. It can"
+     "text": " Here are three good reasons to learn a second language:\n1. **Cultural Enrichment**: Learning a second language allows you to connect with people from different cultures and backgrounds. It opens up a world of literature, music, art,"
     },
     {
      "i": 39,
@@ -470,18 +470,18 @@
     {
      "i": 40,
      "prompt": 0,
-     "same_words": 48,
-     "identical": true,
+     "same_words": 10,
+     "identical": false,
      "flags": [],
-     "text": " Water and power have been closely linked throughout history. The availability of water has often determined the location of settlements and the development of civilizations. In ancient times, water was used for irrigation, drinking, and other purposes, and its control was a"
+     "text": " Water and power have been closely linked throughout history. From ancient civilizations to modern times, access to water has been a key factor in the distribution of power. In this essay, we will explore the role of water and power in modern history,"
     },
     {
      "i": 41,
      "prompt": 1,
-     "same_words": 40,
-     "identical": true,
+     "same_words": 4,
+     "identical": false,
      "flags": [],
-     "text": " Here is a problem to use as an example:\nSolve for x: 2x + 5 = 11\nStep 1: Review the problem with the student\nThe teacher should start by reviewing the problem with the student,"
+     "text": " Here is a problem that a student might have: 2x + 5 = 11\n## Step 1: Ask the student to share their work and thoughts\nThe teacher should start by asking the student to share their work and"
     },
     {
      "i": 42,
@@ -494,10 +494,10 @@
     {
      "i": 43,
      "prompt": 3,
-     "same_words": 45,
-     "identical": true,
+     "same_words": 13,
+     "identical": false,
      "flags": [],
-     "text": " Here are a few examples:\n**City: New York City, USA**\nAdvantages:\n* High quality medical facilities and equipment\n* Access to specialized medical care and expertise\n* Opportunities for professional development and networking\n* Diverse patient population"
+     "text": " Here are a few examples:\n**City: New York City**\nAdvantages:\n* Access to top-notch medical facilities and specialists\n* Opportunities for professional growth and networking\n* Diverse patient population with a wide range of medical conditions\n*"
     },
     {
      "i": 44,
@@ -518,10 +518,10 @@
     {
      "i": 46,
      "prompt": 6,
-     "same_words": 48,
-     "identical": true,
+     "same_words": 16,
+     "identical": false,
      "flags": [],
-     "text": " Here are three good reasons to learn a second language:\n1. **Cultural Enrichment**: Learning a second language allows you to connect with people from different cultures and backgrounds. It opens up a world of literature, music, art,"
+     "text": " Here are three good reasons to learn a second language:\n1. **Cultural enrichment**: Learning a second language allows you to connect with people from different cultures and backgrounds, broadening your understanding of the world and its diverse perspectives. You can"
     },
     {
      "i": 47,
@@ -558,10 +558,10 @@
     {
      "i": 51,
      "prompt": 3,
-     "same_words": 45,
-     "identical": true,
+     "same_words": 29,
+     "identical": false,
      "flags": [],
-     "text": " Here are a few examples:\n**City: New York City, USA**\nAdvantages:\n* High quality medical facilities and equipment\n* Access to specialized medical care and expertise\n* Opportunities for professional development and networking\n* Diverse patient population"
+     "text": " Here are a few examples:\n**City: New York City, USA**\nAdvantages:\n* High quality medical facilities and equipment\n* Access to a wide range of specialists\n* Opportunities for professional development and networking\n* Diverse patient population"
     },
     {
      "i": 52,
@@ -590,10 +590,10 @@
     {
      "i": 55,
      "prompt": 7,
-     "same_words": 32,
-     "identical": false,
+     "same_words": 43,
+     "identical": true,
      "flags": [],
-     "text": " The letter should include the following details:\n- The time of year and weather conditions\n- The scenery and activities\n- The accommodations and food\n- The people you met\n- The overall experience\n\nDear Sarah,\n\nI hope this letter finds"
+     "text": " The letter should include the following details:\n- The time of year and weather conditions\n- The scenery and activities\n- The accommodations and food\n- The people you met\n- A memorable experience\n\nDear Sarah,\n\nI hope this letter finds"
     },
     {
      "i": 56,
@@ -630,10 +630,10 @@
     {
      "i": 60,
      "prompt": 4,
-     "same_words": 39,
-     "identical": false,
+     "same_words": 44,
+     "identical": true,
      "flags": [],
-     "text": " the 15th century, when Johannes Gutenberg invented the movable-type printing press in Mainz, Germany. This innovation revolutionized the spread of knowledge and played a key role in the Renaissance and the Protestant Reformation.\nGutenberg's printing press"
+     "text": " the 15th century, when Johannes Gutenberg invented the movable-type printing press in Mainz, Germany. This innovation revolutionized the spread of knowledge and played a key role in the Renaissance and the Protestant Reformation.\nBefore the printing press,"
     },
     {
      "i": 61,
@@ -654,10 +654,10 @@
     {
      "i": 63,
      "prompt": 7,
-     "same_words": 4,
-     "identical": false,
+     "same_words": 43,
+     "identical": true,
      "flags": [],
-     "text": " The letter should include details about the snow, the scenery, and the activities you did.\nDear Sarah,\n\nI hope this letter finds you well. I just got back from an amazing trip to the mountains in winter and I couldn't wait to"
+     "text": " The letter should include the following details:\n- The time of year and weather conditions\n- The scenery and activities\n- The accommodations and food\n- The people you met\n- A memorable experience\n\nDear Sarah,\n\nI hope this letter finds"
     }
    ]
   }

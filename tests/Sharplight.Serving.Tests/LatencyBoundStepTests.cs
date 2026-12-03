@@ -4,7 +4,7 @@ using Sharplight.Llm.Serving;
 namespace Sharplight.Serving.Tests;
 
 /// <summary>
-/// <see cref="EngineOptions.MaxInterTokenLatency"/> (#1024, benchmarks.md §348): while some sequence decodes, a step carries no more rows than
+/// <see cref="EngineOptions.MaxInterTokenLatency"/> (#1024, benchmarks.md §349): while some sequence decodes, a step carries no more rows than
 /// the engine's step prices fit into the target. The decoder simulates its step times and the step prices are frozen, so nothing here
 /// depends on the host's load or on wall-clock time (the §114.5 pattern).
 /// </summary>

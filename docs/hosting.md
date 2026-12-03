@@ -193,13 +193,13 @@ The step floor policy, the prompt rows per sequence and the shape buckets are no
 Chat users watching a stream notice stalls (the inter-token latency tail, ITL p99) more than the time to the first token (TTFT); batch jobs
 care about tokens per second only. The engine's defaults favour TTFT: a prompt that arrives while others stream is prefilled in the steps
 the running streams decode in, so it streams its first token after a few tens of milliseconds, and those steps are longer for everyone.
-Measured on the RTX PRO 6000 against vLLM 0.33 (Qwen3-8B-FP8 and Llama-3.1-8B bf16 at 16 and 64 streams, benchmarks.md §348):
+Measured on the RTX PRO 6000 against vLLM 0.33 (Qwen3-8B-FP8 and Llama-3.1-8B bf16 at 16 and 64 streams, benchmarks.md §349):
 
 | Traffic and goal | Setting | Effect (against vLLM) |
 |---|---|---|
 | Batch throughput, offline jobs | defaults | level tokens per second; TTFT p50 a third of vLLM's; ITL p99 up to 3x vLLM's when requests arrive in synchronized waves |
 | Chat streaming, independent arrivals (a public endpoint, many users) | `maxInterTokenLatency` `"20ms"`-`"30ms"` (`serve --max-itl-ms`) | ITL p99 0.43-0.79x of vLLM's at 20 ms, throughput unchanged at the same arrival rate; TTFT p50 at or below vLLM's (pick the value above 1.5x the decode-only step at the expected load: Llama bf16 at 64 streams decodes in 16 ms, so 30 ms there) |
-| Requests that arrive in waves (a client fanning out a batch, an evaluation harness) and need a smooth stream | `minStepTokens` 0 with `batchTokens` 8192 (`serve --min-step-tokens 0 --batch 8192`) | each wave is prefilled in one or two steps before anyone decodes, as vLLM does: ITL p99 0.33-1.03x of vLLM's, TTFT p50 0.78-1.04x, throughput level; nothing changes for independent arrivals (up to ~16 streams `minStepTokens` 0 alone does it: ITL p99 0.53-0.97x of vLLM's at TTFT p50 0.59-0.85x, benchmarks.md §349; the defaults keep a lower TTFT at the same throughput) |
+| Requests that arrive in waves (a client fanning out a batch, an evaluation harness) and need a smooth stream | `minStepTokens` 0 with `batchTokens` 8192 (`serve --min-step-tokens 0 --batch 8192`) | each wave is prefilled in one or two steps before anyone decodes, as vLLM does: ITL p99 0.33-1.03x of vLLM's, TTFT p50 0.78-1.04x, throughput level; nothing changes for independent arrivals (up to ~16 streams `minStepTokens` 0 alone does it: ITL p99 0.53-0.97x of vLLM's at TTFT p50 0.59-0.85x, benchmarks.md §350; the defaults keep a lower TTFT at the same throughput) |
 
 `maxInterTokenLatency` (defaults or per model, a span such as `"20ms"`; `EngineOptions.MaxInterTokenLatency`, off by default): while some sequence decodes, a step carries no more
 rows than the engine's own measured step prices fit into the target (rounded down to whole 128-row token tiles), so arriving prompts take more,

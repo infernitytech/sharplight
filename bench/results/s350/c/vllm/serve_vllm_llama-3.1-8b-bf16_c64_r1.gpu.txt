@@ -1,0 +1,2 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 99 %, 94958 MiB, 299.96 W, 1732 MHz, 13365 MHz, 89, P1
+8641, VLLM::EngineCore, 89488 MiB

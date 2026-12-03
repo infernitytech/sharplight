@@ -56,6 +56,15 @@ public sealed record SharplightRequestContext
     /// </summary>
     public string? ChatSpeechModel { get; init; }
 
+    /// <summary>
+    /// Creates a speech synthesizer for a name this host does not serve itself (neither a registered synthesizer nor a model of its host), or returns
+    /// <see langword="null"/> for names it does not know: a cluster node whose speech-synthesis model runs on another node (#1181) returns a client that
+    /// synthesizes there. Used by <c>/v1/audio/speech</c> and the spoken answers of <c>/v1/chat/completions</c> (also for <see cref="ChatSpeechModel"/>, which may
+    /// name such a model although it is not in <see cref="Models"/>); the caller disposes the synthesizer after the response. The audio counts on this host like a
+    /// local synthesizer's. Null = no remote synthesizers.
+    /// </summary>
+    public Func<string, Speech.ISpeechSynthesizer?>? RemoteSynthesizer { get; init; }
+
     /// <summary>Names of the tools a request may declare; null = any, empty = none. Other tools are refused with 400.</summary>
     public IReadOnlySet<string>? AllowedTools { get; init; }
 

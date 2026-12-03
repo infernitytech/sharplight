@@ -1,16 +1,17 @@
-Graph optimization (sharplight-ir/1): decode 708 -> 708 nodes, decode_embeddings 707 -> 707 nodes, embed 644 -> 644 nodes, classify 644 -> 644 nodes [42 ms]
-Loaded Llama-3.1-8B-Instruct (decoder, text-generation, components decoder): 292 tensors, 16.06 GB [428 ms]
-Rows per forward pass: 2048 (automatic, 90224 MiB available).
-[load] lower segment 0: 501 ms (2665 launches, 380 buffers)
+Graph optimization (sharplight-ir/1): decode 708 -> 708 nodes, decode_embeddings 707 -> 707 nodes, embed 644 -> 644 nodes, classify 644 -> 644 nodes [37 ms]
+Loaded Llama-3.1-8B-Instruct (decoder, text-generation, components decoder): 292 tensors, 16.06 GB [401 ms]
+Rows per forward pass: 2048 (automatic, 91063 MiB available).
+[load] lower segment 0: 443 ms (2665 launches, 380 buffers)
 Compiling 166 / 166, 166 cached (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
 Uploading weights 16.06 / 16.06 GB (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
-[load] upload segment 0: 1462 ms, 16.06 GB; Runtime 0.0 MiB, Activations 719.5 MiB, Input 0.1 MiB, State 4096.0 MiB, Output 63.3 MiB
-[load] kernels segment 0: waited 0 ms for 166 kernels; slang CompileStatistics { Compiled = 0, CompileTime = 00:00:00 }; nvrtc 0 kernels 0 ms; 166 linked, 0 cubins cached, 1880 ms summed
-[load] NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition after compiling 'decode': 71036 MiB available, 20196 MiB held, 1 segments, 0 streamed, 0 sparse, 1024 MiB reserved, 0 MiB shared by values that cross segments
-Compiled 'decode' for 64 sequences x 512 tokens, paged KV cache of 32768 tokens in 2176 ms
+[load] upload segment 0: 1490 ms, 16.06 GB; Runtime 0.0 MiB, Activations 719.5 MiB, Input 0.1 MiB, State 4096.0 MiB, Output 63.3 MiB
+[load] kernels segment 0: waited 0 ms for 166 kernels; slang CompileStatistics { Compiled = 0, CompileTime = 00:00:00 }; nvrtc 0 kernels 0 ms; 166 linked, 0 cubins cached, 1654 ms summed
+[load] NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition after compiling 'decode': 71875 MiB available, 20196 MiB held, 1 segments, 0 streamed, 0 sparse, 1024 MiB reserved, 0 MiB shared by values that cross segments
+Compiled 'decode' for 64 sequences x 512 tokens, paged KV cache of 32768 tokens in 2136 ms
 slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 34 groups, 18.96 GiB weights+state
 1 segment(s): [0@0: 709 nodes]
 Ready (decode)
-Model 'Llama-3' loaded in 3350 ms (estimated 20897 MiB, resident 20196 MiB).
+Model 'Llama-3' loaded in 3247 ms (estimated 20730 MiB, resident 20196 MiB).
 Serving 'Llama-3' (both API, VRAM reserve 1 GiB) on http://127.0.0.1:18080
-  Llama-3 [Chat] Loaded 19.7 GiB
+  Llama-3 [Chat] Loaded 20195 MiB
+  NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: total 97285 MiB, budget 97285 MiB, used 25409 MiB (ours 20196 MiB), available 71875 MiB

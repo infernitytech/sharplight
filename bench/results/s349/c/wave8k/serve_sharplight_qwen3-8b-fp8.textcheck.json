@@ -5,8 +5,8 @@
  "waves": [
   {
    "requests": 16,
-   "identical": 11,
-   "early": 0,
+   "identical": 8,
+   "early": 1,
    "garbage": 0,
    "ok": true,
    "rows": [
@@ -37,10 +37,10 @@
     {
      "i": 3,
      "prompt": 3,
-     "same_words": 23,
+     "same_words": 20,
      "identical": false,
      "flags": [],
-     "text": " Use the following structure: Introduction, Advantages, Disadvantages, Recommendation. Use bullet points for each section. Introduction: Briefly introduce the topic and the purpose of the comparison. Advantages: List the advantages of cities and villages from"
+     "text": " Use the following structure: Introduction, Advantages, Disadvantages, Recommendation. Use bullet points for each section. Make sure to use the correct medical terminology. Also, ensure that the comparison is based on the real-world scenario, not hypothetical"
     },
     {
      "i": 4,
@@ -53,10 +53,10 @@
     {
      "i": 5,
      "prompt": 5,
-     "same_words": 13,
+     "same_words": 31,
      "identical": false,
      "flags": [],
-     "text": " plants take in carbon dioxide and water, and using sunlight, they convert these into glucose and oxygen. The process is essential for life on Earth because it provides the oxygen we breathe and forms the basis of the food chain. Now, write a"
+     "text": " plants take in carbon dioxide and water, and using sunlight, they produce glucose and oxygen. The process is essential for life on Earth. Now, write a 1000-word article that explains the process of photosynthesis in detail,"
     },
     {
      "i": 6,
@@ -69,18 +69,18 @@
     {
      "i": 7,
      "prompt": 7,
-     "same_words": 47,
-     "identical": true,
+     "same_words": 7,
+     "identical": false,
      "flags": [],
-     "text": " Include sensory details and vivid imagery. Use a friendly and conversational tone. Make sure to mention specific places you visited, the activities you did, and the people you were with. Also, include a personal reflection on the experience. The letter"
+     "text": " Include sensory details and vivid imagery. Make sure to use a friendly and conversational tone. Also, include a personal anecdote about a near-miss with a moose. \n\nOkay, so I need to write a letter to a friend"
     },
     {
      "i": 8,
      "prompt": 0,
-     "same_words": 34,
-     "identical": true,
+     "same_words": 9,
+     "identical": false,
      "flags": [],
-     "text": " The essay should be at least 1500 words.\nThe essay should be at least 1500 words.\nThe essay should be at least 1500 words.\nThe essay should be at least 15"
+     "text": " The essay should be at least 1500 words.\n**The Role of Water and Power in Modern History**  \n**Introduction**  \nWater is a fundamental element of life, essential for human survival, agriculture, industry, and energy"
     },
     {
      "i": 9,
@@ -96,7 +96,7 @@
      "same_words": 3,
      "identical": false,
      "flags": [],
-     "text": " The story should be in third person, past tense, and include a moral. The story should be at least 500 words. The story should include a magical element. The story should include a conflict. The story should include a"
+     "text": " The story should be in third person limited point of view. The story should be at least 1000 words. The story should have a beginning, middle, and end. The story should have a clear beginning, middle, and"
     },
     {
      "i": 11,
@@ -117,10 +117,10 @@
     {
      "i": 13,
      "prompt": 5,
-     "same_words": 11,
+     "same_words": 20,
      "identical": false,
      "flags": [],
-     "text": " plants take in carbon dioxide and water, and using sunlight as an energy source, they produce glucose and oxygen. The chemical equation for this process is 6CO2 + 6H2O + light \u2192 C6H12O"
+     "text": " plants take in carbon dioxide and water, and using sunlight, they produce glucose and oxygen. The process occurs in the chloroplasts of plant cells, where chlorophyll captures light energy. The overall equation is 6CO2 + "
     },
     {
      "i": 14,
@@ -133,16 +133,18 @@
     {
      "i": 15,
      "prompt": 7,
-     "same_words": 47,
-     "identical": true,
-     "flags": [],
-     "text": " Include sensory details and vivid imagery. Use a friendly and conversational tone. Make sure to mention specific places you visited, the activities you did, and the people you were with. Also, include a personal reflection on the experience. The letter"
+     "same_words": 1,
+     "identical": false,
+     "flags": [
+      "early:1"
+     ],
+     "text": " Include specific details about the scenery, activities, and personal reflections. Use a friendly and conversational tone. Make sure to include at least three different activities you did during the trip. Also, include a personal reflection on how the trip affected your"
     }
    ]
   },
   {
    "requests": 64,
-   "identical": 31,
+   "identical": 29,
    "early": 2,
    "garbage": 0,
    "ok": true,
@@ -158,10 +160,10 @@
     {
      "i": 1,
      "prompt": 1,
-     "same_words": 48,
-     "identical": true,
+     "same_words": 24,
+     "identical": false,
      "flags": [],
-     "text": " Also, explain how this process helps the student learn and retain the information. Additionally, explain how this process helps the student learn and retain the information. Also, explain how this process helps the student learn and retain the information. (Note:"
+     "text": " Also, explain how this process helps the student learn and retain the information. Additionally, explain how this process helps the student develop critical thinking skills. Finally, explain how this process helps the student develop problem-solving skills. Use the example of a"
     },
     {
      "i": 2,
@@ -169,7 +171,7 @@
      "same_words": 3,
      "identical": false,
      "flags": [],
-     "text": " The story should be at least 1000 words.\nThe girl is named Lila. She is 12 years old, with long brown hair and green eyes. She lives in a small village near the forest. She is"
+     "text": " The story should be at least 1000 words.\nThe girl is named Lila. She is 12 years old, with long, dark hair and bright blue eyes. She lives in a small village near the forest."
     },
     {
      "i": 3,
@@ -177,7 +179,7 @@
      "same_words": 20,
      "identical": false,
      "flags": [],
-     "text": " Use the following structure: Introduction, Advantages, Disadvantages, Recommendation. Use bullet points for each section. Keep the language simple and clear. Make sure to use the same structure for each section. Use the same structure for each section"
+     "text": " Use the following structure: Introduction, Advantages, Disadvantages, Recommendation. Use bullet points for each section. Keep the language simple and clear. Use the following words: access to medical facilities, population density, availability of specialists, cost"
     },
     {
      "i": 4,
@@ -190,18 +192,18 @@
     {
      "i": 5,
      "prompt": 5,
-     "same_words": 13,
+     "same_words": 26,
      "identical": false,
      "flags": [],
-     "text": " plants take in carbon dioxide and water, and using sunlight, they convert these into glucose and oxygen. The glucose is used for energy, and oxygen is released as a byproduct. Now, write a paragraph that explains the process of photosynthesis"
+     "text": " plants take in carbon dioxide and water, and using sunlight, they produce glucose and oxygen. The process is essential for life on Earth because it provides the oxygen we breathe and forms the basis of the food chain. Now, write a 5"
     },
     {
      "i": 6,
      "prompt": 6,
-     "same_words": 24,
-     "identical": false,
+     "same_words": 50,
+     "identical": true,
      "flags": [],
-     "text": " Well, first of all, it's easier to learn a second language when you're young. Second, it's easier to learn a second language when you're in a country where the language is spoken. Third, it's easier to learn"
+     "text": " Well, first of all, it's easier to learn a second language when you're young. Second, it helps you to understand other cultures better. Third, it can help you get a better job.\nQ: What are three good reasons"
     },
     {
      "i": 7,
@@ -222,26 +224,28 @@
     {
      "i": 9,
      "prompt": 1,
-     "same_words": 4,
-     "identical": false,
+     "same_words": 48,
+     "identical": true,
      "flags": [],
-     "text": " Also, explain how the teacher can help the student understand the concept, not just the answer. Use an example. Step by step, with an example. Also, explain how the teacher can help the student understand the concept, not just the"
+     "text": " Also, explain how this process helps the student learn and retain the information. Additionally, explain how this process helps the student learn and retain the information. Also, explain how this process helps the student learn and retain the information. (Note:"
     },
     {
      "i": 10,
      "prompt": 2,
-     "same_words": 3,
+     "same_words": 29,
      "identical": false,
      "flags": [],
-     "text": " The story should be in third person, past tense, and include a moral. The story should be at least 500 words. The story should include a magical element. The story should include a conflict and a resolution. The story"
+     "text": " The story should have a beginning, middle, and end. The story should be at least 500 words. The story should be written in third person. The story should be written in past tense. The story should be written in"
     },
     {
      "i": 11,
      "prompt": 3,
-     "same_words": 23,
+     "same_words": 1,
      "identical": false,
-     "flags": [],
-     "text": " Use the following structure: Introduction, Advantages, Disadvantages, Recommendation. Use bullet points for each section. Introduction: Briefly introduce the topic and the purpose of the comparison. Advantages: List the advantages of cities and villages from"
+     "flags": [
+      "early:1"
+     ],
+     "text": " Use bullet points. Here's a list of advantages and disadvantages of cities and villages from the point of view of a doctor. I will list them in bullet points. First, cities: Advantages: - Access to advanced medical facilities and technology"
     },
     {
      "i": 12,
@@ -262,20 +266,18 @@
     {
      "i": 14,
      "prompt": 6,
-     "same_words": 24,
-     "identical": false,
+     "same_words": 50,
+     "identical": true,
      "flags": [],
-     "text": " Well, first of all, it's easier to learn a second language when you're young. Second, it's easier to learn a second language when you're in a country where the language is spoken. Third, it's easier to learn"
+     "text": " Well, first of all, it's easier to learn a second language when you're young. Second, it helps you to understand other cultures better. Third, it can help you get a better job.\nQ: What are three good reasons"
     },
     {
      "i": 15,
      "prompt": 7,
-     "same_words": 1,
+     "same_words": 7,
      "identical": false,
-     "flags": [
-      "early:1"
-     ],
-     "text": " Include specific details about the scenery, activities, and personal reflections. The letter should be at least 500 words and written in a friendly, conversational tone. Also, include a personal anecdote about a near-miss incident during"
+     "flags": [],
+     "text": " Include sensory details and vivid imagery. Make sure to use a friendly and conversational tone. Also, include a personal anecdote about a near-miss with a moose. \n\nOkay, so I need to write a letter to a friend"
     },
     {
      "i": 16,
@@ -304,18 +306,18 @@
     {
      "i": 19,
      "prompt": 3,
-     "same_words": 20,
+     "same_words": 23,
      "identical": false,
      "flags": [],
-     "text": " Use the following structure: Introduction, Advantages, Disadvantages, Recommendation. Use bullet points for each section. Make sure to use the correct medical terminology. Also, ensure that the language is formal and academic. Introduction: Briefly introduce"
+     "text": " Use the following structure: Introduction, Advantages, Disadvantages, Recommendation. Use bullet points for each section. Introduction: Briefly introduce the topic and the purpose of the comparison. Advantages: List the advantages of cities and villages from"
     },
     {
      "i": 20,
      "prompt": 4,
-     "same_words": 45,
-     "identical": true,
+     "same_words": 11,
+     "identical": false,
      "flags": [],
-     "text": " the mid-15th century with the invention of the movable type printing press by Johannes Gutenberg. This invention revolutionized the spread of knowledge and information, making books more accessible and affordable. The printing press allowed for the mass production of books"
+     "text": " the mid-15th century with the invention of the movable-type printing press by Johannes Gutenberg. This invention marked a pivotal moment in human history, revolutionizing the way information was disseminated and stored. Before Gutenberg, the primary method of"
     },
     {
      "i": 21,
@@ -323,7 +325,7 @@
      "same_words": 13,
      "identical": false,
      "flags": [],
-     "text": " plants take in carbon dioxide and water, and using sunlight, they convert these into glucose and oxygen. The process is essential for life on Earth because it provides the oxygen we breathe and forms the basis of the food chain. Now, write a"
+     "text": " plants take in carbon dioxide and water, and using sunlight, they convert these into glucose and oxygen. The process occurs in the chloroplasts of plant cells, where chlorophyll captures light energy. This is a simplified version, but it"
     },
     {
      "i": 22,
@@ -336,10 +338,10 @@
     {
      "i": 23,
      "prompt": 7,
-     "same_words": 47,
-     "identical": true,
+     "same_words": 9,
+     "identical": false,
      "flags": [],
-     "text": " Include sensory details and vivid imagery. Use a friendly and conversational tone. Make sure to mention specific places you visited, the activities you did, and the people you were with. Also, include a personal reflection on the experience. The letter"
+     "text": " Include sensory details and vivid imagery. Use a conversational tone. Make sure to mention the activities you did, the people you were with, and the emotions you felt. Also, include a personal anecdote about a funny or memorable moment."
     },
     {
      "i": 24,
@@ -363,7 +365,7 @@
      "same_words": 3,
      "identical": false,
      "flags": [],
-     "text": " The story should be in third person, past tense, and include a moral. The story should be at least 500 words. The story should be appropriate for children aged 8-12. The story should be written in"
+     "text": " The story should be in third person, past tense, and include a moral. The story should be at least 500 words. The story should include a magical element. The story should include a conflict. The story should include a"
     },
     {
      "i": 27,
@@ -371,7 +373,7 @@
      "same_words": 20,
      "identical": false,
      "flags": [],
-     "text": " Use the following structure: Introduction, Advantages, Disadvantages, Recommendation. Use bullet points for each section. Make sure to use the correct medical terminology. Also, make sure to use the correct medical terminology for the following: 1"
+     "text": " Use the following structure: Introduction, Advantages, Disadvantages, Recommendation. Use bullet points for each section. Keep the language simple and clear. Use the following words: access to medical facilities, population density, availability of specialists, cost"
     },
     {
      "i": 28,
@@ -384,10 +386,10 @@
     {
      "i": 29,
      "prompt": 5,
-     "same_words": 11,
+     "same_words": 13,
      "identical": false,
      "flags": [],
-     "text": " plants take in carbon dioxide and water, and using sunlight as an energy source, they produce glucose and oxygen. The chemical equation for this process is 6CO2 + 6H2O + light \u2192 C6H12O"
+     "text": " plants take in carbon dioxide and water, and using sunlight, they convert these into glucose and oxygen. The process occurs in the chloroplasts of plant cells, where chlorophyll captures light energy. The overall equation is 6CO2"
     },
     {
      "i": 30,
@@ -400,10 +402,10 @@
     {
      "i": 31,
      "prompt": 7,
-     "same_words": 47,
-     "identical": true,
+     "same_words": 6,
+     "identical": false,
      "flags": [],
-     "text": " Include sensory details and vivid imagery. Use a friendly and conversational tone. Make sure to mention specific places you visited, the activities you did, and the people you were with. Also, include a personal reflection on the experience. The letter"
+     "text": " Include sensory details and vivid imagery to make the experience come alive. Also, include a personal reflection on the significance of the trip. Use a friendly and conversational tone, as if you're writing to a close friend. Make sure to include"
     },
     {
      "i": 32,
@@ -416,10 +418,10 @@
     {
      "i": 33,
      "prompt": 1,
-     "same_words": 24,
-     "identical": false,
+     "same_words": 48,
+     "identical": true,
      "flags": [],
-     "text": " Also, explain how this process helps the student learn and retain the information. Additionally, explain how this process helps the student develop critical thinking skills. Use the example of a math problem. Step by step, explain how the teacher would help the"
+     "text": " Also, explain how this process helps the student learn and retain the information. Additionally, explain how this process helps the student learn and retain the information. Also, explain how this process helps the student learn and retain the information. (Note:"
     },
     {
      "i": 34,
@@ -427,15 +429,15 @@
      "same_words": 3,
      "identical": false,
      "flags": [],
-     "text": " The story should be at least 1000 words.\nIn the heart of the forest, there was a girl named Lily who loved to explore. One day, while wandering through the woods, she stumbled upon a mysterious book hidden beneath"
+     "text": " The story should be at least 1000 words.\nThe girl is named Lila. She is 12 years old, with long, dark hair and bright blue eyes. She lives in a small village near the forest."
     },
     {
      "i": 35,
      "prompt": 3,
-     "same_words": 30,
-     "identical": false,
+     "same_words": 43,
+     "identical": true,
      "flags": [],
-     "text": " Use the following structure: Introduction, Advantages, Disadvantages, Recommendation. Use bullet points for each section. Introduction: Briefly explain the role of a doctor in society and how it relates to the setting (city or village). Adv"
+     "text": " Use the following structure: Introduction, Advantages, Disadvantages, Recommendation. Use bullet points for each section. Introduction: Briefly explain the role of a doctor in both settings. Advantages: List the advantages of each setting. Dis"
     },
     {
      "i": 36,
@@ -448,10 +450,10 @@
     {
      "i": 37,
      "prompt": 5,
-     "same_words": 31,
+     "same_words": 13,
      "identical": false,
      "flags": [],
-     "text": " plants take in carbon dioxide and water, and using sunlight, they produce glucose and oxygen. The process is essential for life on Earth. Now, write a paragraph that explains the process of photosynthesis in a way that is easy to understand for"
+     "text": " plants take in carbon dioxide and water, and using sunlight, they convert these into glucose and oxygen. The process occurs in the chloroplasts of plant cells, where chlorophyll captures light energy. The overall equation is 6CO2"
     },
     {
      "i": 38,
@@ -488,26 +490,26 @@
     {
      "i": 42,
      "prompt": 2,
-     "same_words": 29,
+     "same_words": 5,
      "identical": false,
      "flags": [],
-     "text": " The story should have a beginning, middle, and end. The story should be at least 500 words. The story should be written in third person. The story should be written in past tense. The story should be written in"
+     "text": " The story should have a happy ending. The story should be at least 1000 words.\nOnce upon a time, in a small village nestled between the hills and the forest, there lived a curious girl named Lila. She"
     },
     {
      "i": 43,
      "prompt": 3,
-     "same_words": 43,
-     "identical": true,
+     "same_words": 5,
+     "identical": false,
      "flags": [],
-     "text": " Use the following structure: Introduction, Advantages, Disadvantages, Recommendation. Use bullet points for each section. Introduction: Briefly explain the role of a doctor in both settings. Advantages: List the advantages of each setting. Dis"
+     "text": " Use the following structure: 1. Introduction 2. Advantages of cities 3. Disadvantages of cities 4. Advantages of villages 5. Disadvantages of villages 6. Final recommendation. Use the following"
     },
     {
      "i": 44,
      "prompt": 4,
-     "same_words": 45,
-     "identical": true,
+     "same_words": 11,
+     "identical": false,
      "flags": [],
-     "text": " the mid-15th century with the invention of the movable type printing press by Johannes Gutenberg. This invention revolutionized the spread of knowledge and information, making books more accessible and affordable. The printing press allowed for the mass production of books"
+     "text": " the mid-15th century with the invention of the movable-type printing press by Johannes Gutenberg. This invention revolutionized the spread of knowledge and information, making books more accessible and affordable. The printing press allowed for the mass production of books"
     },
     {
      "i": 45,
@@ -515,7 +517,7 @@
      "same_words": 13,
      "identical": false,
      "flags": [],
-     "text": " plants take in carbon dioxide and water, and using sunlight, they convert these into glucose and oxygen. The glucose is used for energy, and oxygen is released as a byproduct. Now, write a paragraph that explains the process of photosynthesis"
+     "text": " plants take in carbon dioxide and water, and using sunlight, they convert these into glucose and oxygen. The process is divided into two main stages: the light-dependent reactions and the light-independent reactions (Calvin cycle). The light-dependent reactions occur"
     },
     {
      "i": 46,
@@ -528,10 +530,10 @@
     {
      "i": 47,
      "prompt": 7,
-     "same_words": 7,
+     "same_words": 6,
      "identical": false,
      "flags": [],
-     "text": " Include sensory details and vivid imagery. Make sure to use a friendly and conversational tone. Also, include a personal anecdote about a near-miss with a moose. \n\nOkay, so I need to write a letter to a friend"
+     "text": " Include sensory details and vivid imagery to make the experience come alive. Also, include a personal reflection on the significance of the trip. Use a friendly and conversational tone. Make sure to include at least three specific details about the trip. \n\n"
     },
     {
      "i": 48,
@@ -552,18 +554,20 @@
     {
      "i": 50,
      "prompt": 2,
-     "same_words": 29,
-     "identical": false,
+     "same_words": 45,
+     "identical": true,
      "flags": [],
-     "text": " The story should have a beginning, middle, and end. The story should be at least 500 words. The story should be written in third person. The story should be written in past tense. The story should be written in"
+     "text": " The story should have a beginning, middle, and end. The story should be at least 500 words. The story should be written in third person limited point of view. The story should be written in past tense. The story"
     },
     {
      "i": 51,
      "prompt": 3,
-     "same_words": 43,
-     "identical": true,
-     "flags": [],
-     "text": " Use the following structure: Introduction, Advantages, Disadvantages, Recommendation. Use bullet points for each section. Introduction: Briefly explain the role of a doctor in both settings. Advantages: List the advantages of each setting. Dis"
+     "same_words": 1,
+     "identical": false,
+     "flags": [
+      "early:1"
+     ],
+     "text": " Use bullet points. Here's a comparison of cities and villages from the point of view of a doctor, focusing on advantages, disadvantages, and a final recommendation:\n\n**Advantages of Practicing in a City:**\n- **Access to Advanced"
     },
     {
      "i": 52,
@@ -576,18 +580,18 @@
     {
      "i": 53,
      "prompt": 5,
-     "same_words": 21,
+     "same_words": 13,
      "identical": false,
      "flags": [],
-     "text": " plants take in carbon dioxide and water, and using sunlight, they produce glucose and oxygen. The process is summarized by the equation: 6CO2 + 6H2O + light \u2192 C6H12O6 + "
+     "text": " plants take in carbon dioxide and water, and using sunlight, they convert these into glucose and oxygen. The glucose is used for energy, and oxygen is released into the atmosphere. Now, write a paragraph that explains the process of photosynthesis in"
     },
     {
      "i": 54,
      "prompt": 6,
-     "same_words": 50,
-     "identical": true,
+     "same_words": 24,
+     "identical": false,
      "flags": [],
-     "text": " Well, first of all, it's easier to learn a second language when you're young. Second, it helps you to understand other cultures better. Third, it can help you get a better job.\nQ: What are three good reasons"
+     "text": " Well, first of all, it's easier to learn a second language when you're young. Second, it's easier to learn a second language when you're in a country where the language is spoken. Third, it's easier to learn"
     },
     {
      "i": 55,
@@ -611,7 +615,7 @@
      "same_words": 4,
      "identical": false,
      "flags": [],
-     "text": " Also, explain how the teacher can help the student understand the concept, not just the answer. Use the example of a math problem. Step 1: Identify the problem. The teacher asks the student to explain what they are struggling with."
+     "text": " Also, explain how the teacher can help the student understand the concept, not just the answer. Use an example. Step by step, with an example. Also, explain how the teacher can help the student understand the concept, not just the"
     },
     {
      "i": 58,
@@ -624,12 +628,10 @@
     {
      "i": 59,
      "prompt": 3,
-     "same_words": 1,
+     "same_words": 20,
      "identical": false,
-     "flags": [
-      "early:1"
-     ],
-     "text": " Use bullet points. Here's a comparison of cities and villages from the point of view of a doctor, focusing on advantages, disadvantages, and a final recommendation:\n\n**Advantages of Practicing in a City:**\n- **Access to Advanced"
+     "flags": [],
+     "text": " Use the following structure: Introduction, Advantages, Disadvantages, Recommendation. Use bullet points for each section. Make sure to use the correct medical terminology. Also, ensure that the language is formal and academic. Introduction: Briefly introduce"
     },
     {
      "i": 60,
@@ -645,7 +647,7 @@
      "same_words": 13,
      "identical": false,
      "flags": [],
-     "text": " plants take in carbon dioxide and water, and using sunlight, they convert these into glucose and oxygen. The process occurs in the chloroplasts of plant cells, where chlorophyll captures light energy. The overall equation is 6CO2"
+     "text": " plants take in carbon dioxide and water, and using sunlight, they convert these into glucose and oxygen. The process occurs in the chloroplasts of plant cells, where chlorophyll captures light energy. This is a fundamental process for life on"
     },
     {
      "i": 62,

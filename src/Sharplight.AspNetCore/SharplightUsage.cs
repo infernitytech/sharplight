@@ -43,6 +43,12 @@ public sealed record SharplightUsage
     /// </summary>
     public double OutputAudioSeconds { get; init; }
 
+    /// <summary>
+    /// Seconds of <see cref="InputAudioSeconds"/> plus <see cref="OutputAudioSeconds"/> a live session already reported to the request's <see cref="ILiveAudioBudget"/> while
+    /// it ran (#1177); 0 without one. An observer that adds audio to the same quota adds only the rest.
+    /// </summary>
+    public double MeteredAudioSeconds { get; init; }
+
     /// <summary>The response was streamed.</summary>
     public bool Streaming { get; init; }
 

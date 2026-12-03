@@ -1,7 +1,7 @@
 // FP4 activation rows for the FP4 GEMM (gemm_fp4_native.cu), in CUDA C++ for the CUDA provider (DeviceFeatures.BlockScaledFp4,
-// compute capability 12.x, family-specific PTX for the E2M1 conversion): f32 rows X_STRIDE floats apart into rows of
-// K / 256 * 160 + 32 bytes (a multiple of 32, so every record starts a 32-byte sector): for each 256 values of K a 160-byte record
-// [128 code bytes][16 UE4M3 scales][16 bytes padding], then 32 bytes holding the row's f32 global scale gx.
+// compute capability 12.x, family-specific PTX for the E2M1 conversion): f32 rows X_STRIDE floats apart into groups of 128 rows of
+// 128 * (K / 2 + K / 16 + 4) bytes each: the group's rows' K / 2 code bytes, its scale plane (for each 128 values of K a 1 KB block
+// holding the 8 UE4M3 scales, one per 16 values, of each of its rows in row order), then the rows' f32 global scales gx.
 // gx = amax(row) / (6 * 448); a 16-value group's scale is the E4M3 code of amax(group) / (6 * gx) (round to nearest), each value the
 // E2M1 code of x / (scale * gx) (round to nearest even, saturating). The 8 code bytes of a group hold value i in the low nibble of
 // byte i and value i + 8 in the high nibble (the NVFP4 weights' sub-block layout), so that the MMA pairs equal K positions.
@@ -14,8 +14,7 @@ typedef unsigned short f4n_u16;
 typedef unsigned int f4n_u32;
 typedef unsigned long long f4n_u64;
 
-#define F4_XREC 160
-#define F4_XRB ((f4n_u64)(K / 256) * F4_XREC + 32)
+#define F4_XGB ((f4n_u64)128 * (K / 2 + K / 16 + 4))
 
 struct Q4nParams
 {
@@ -102,7 +101,10 @@ extern "C" __global__ void __launch_bounds__(Q4N_THREADS) quantize_fp4(Q4nParams
     // gx = m / 2688 (6 * 448): the largest group scale becomes 448, the largest E4M3 value.
     const float gx = m > 0.0f ? m * (1.0f / 2688.0f) : 1.0f;
     const float toScale = m > 0.0f ? 448.0f / m : 0.0f;
-    f4n_u8* qr = p.q + (f4n_u64)row * F4_XRB;
+    f4n_u8* group = p.q + (f4n_u64)(row / 128) * F4_XGB;
+    const f4n_u32 gr = row % 128;
+    f4n_u8* codes = group + (f4n_u64)gr * (K / 2);
+    f4n_u8* scales = group + (f4n_u64)128 * (K / 2) + gr * 8;
     for (f4n_u32 g = tid; g < K / 16; g += Q4N_THREADS)
     {
         const float4* v4 = (const float4*)(xr + g * 16);
@@ -146,13 +148,12 @@ extern "C" __global__ void __launch_bounds__(Q4N_THREADS) quantize_fp4(Q4nParams
                 hi = h;
             }
         }
-        f4n_u8* rec = qr + (f4n_u64)(g / 16) * F4_XREC;
-        *(uint2*)(rec + (g % 16) * 8) = make_uint2(lo, hi);
-        rec[128 + g % 16] = (f4n_u8)code;
+        *(uint2*)(codes + g * 8) = make_uint2(lo, hi);
+        scales[(g / 8) * 1024 + g % 8] = (f4n_u8)code;
     }
     if (tid == 0)
     {
-        *(float*)(qr + (f4n_u64)(K / 256) * F4_XREC) = gx;
+        *(float*)(group + (f4n_u64)128 * (K / 2 + K / 16) + gr * 4) = gx;
     }
 }
 
