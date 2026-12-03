@@ -31,7 +31,7 @@ public class DiffusionServingTests
         var (path, reference) = Locate(model);
         var (prompt, expected, options) = Reference(reference);
         using var device = OpenDevice(vulkan);
-        using var llm = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 64 }));
+        using var llm = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 64 }, cancellationToken: TestContext.Current.CancellationToken));
         var rng = new Random(5);
         // 36 + 28 rows share the first pass, the third sequence gets its own.
         int[][] prompts = [prompt, .. new[] { 4, 6 }.Select(n => Enumerable.Range(0, n).Select(_ => rng.Next(10, 900)).ToArray())];
@@ -73,7 +73,7 @@ public class DiffusionServingTests
         var ct = TestContext.Current.CancellationToken;
         using var prepared = loader.Prepare(ct);
         Assert.True(prepared.Requirements.Sum(r => r.Bytes) > 0);
-        using var loaded = prepared.Load(null);
+        using var loaded = prepared.Load(null, TestContext.Current.CancellationToken);
         var chat = Assert.IsType<ChatModelInstance>(loaded);
         var request = new CompletionRequest { PromptTokens = prompt, MaxTokens = options.MaxTokens, StopAtEog = false, TextDiffusion = options.TextDiffusion, N = 2 };
         var result = await chat.Service.Submit(request, ct).CompleteAsync(ct);

@@ -48,10 +48,11 @@ public sealed class SegmentWorkerOptions
 
     /// <summary>
     /// Whether the requests of different compiled segments of one coordinator (e.g. two decoders' micro-batches) run concurrently, each
-    /// segment's requests in order on a thread of its own. False runs every request of a connection in order on one thread. Default true,
-    /// unless <c>SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS=0</c>.
+    /// segment's requests in order on a thread of its own. False runs every request of a connection in order on one thread. Default true.
+    /// The process override <c>SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS=0|1</c>, read when the <see cref="SegmentWorker"/> is created, takes
+    /// precedence.
     /// </summary>
-    public bool ConcurrentSegments { get; set; } = FeatureToggles.Read("SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS") != "0";
+    public bool ConcurrentSegments { get; set; } = true;
 
     /// <summary>
     /// Whether the feature toggles coordinators set from code (<see cref="FeatureToggles"/>) apply to this process too. They are process-wide

@@ -138,9 +138,9 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
                 UploadWeights();
             }
 
-            if (DiagnosticSwitches.LoadTiming)
+            if (DiagnosticSwitches.TimingLog(options) is { } timingLog)
             {
-                Console.Error.WriteLine($"[load] upload segment {segment.Index}: {uploadTimer.ElapsedMilliseconds} ms, {program.Buffers.Where(b => b.Kind == BufferKind.Weight).Sum(b => b.Bytes) / 1e9:F2} GB");
+                timingLog($"[load] upload segment {segment.Index}: {uploadTimer.ElapsedMilliseconds} ms, {program.Buffers.Where(b => b.Kind == BufferKind.Weight).Sum(b => b.Bytes) / 1e9:F2} GB");
             }
 
             KernelLaunch.WaitForKernels(program.ResetLaunches, options.CancellationToken);
@@ -436,10 +436,10 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
             }
         }
 
-        if (DiagnosticSwitches.LoadTiming)
+        if (DiagnosticSwitches.TimingLog(_options) is { } timingLog)
         {
             string selected = usedExperts is null ? "" : $", {usedExperts.Count(u => u)} experts of {usedExperts.Length} selected";
-            Console.Error.WriteLine($"[stream] segment {Segment.Index}: {total / 1e9:F2} GB in {timer.Elapsed.TotalMilliseconds:F1} ms{selected}");
+            timingLog($"[stream] segment {Segment.Index}: {total / 1e9:F2} GB in {timer.Elapsed.TotalMilliseconds:F1} ms{selected}");
         }
     }
 

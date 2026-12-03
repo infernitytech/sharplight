@@ -39,7 +39,7 @@ public class TextRecognizerTests
 
         foreach (var (backend, slot) in backends)
         {
-            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(name), Devices = [slot] });
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(name), Devices = [slot] }, TestContext.Current.CancellationToken);
             Assert.Equal("ocr", model.Description.Kind);
             using var recognizer = new TaskClientProvider([.. Env.TaskFactories()]).Create<ITextRecognizer>(model);
             var result = await recognizer.RecognizeAsync(image, null, TestContext.Current.CancellationToken);
@@ -86,8 +86,8 @@ public class TextRecognizerTests
 
         foreach (var (backend, slot) in backends)
         {
-            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(Name), Devices = [slot] });
-            using var encoder = model.CompileComponent(Models.ModelComponentRoles.Encoder, Models.WellKnown.EncodeGraph);
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(Name), Devices = [slot] }, TestContext.Current.CancellationToken);
+            using var encoder = model.CompileComponent(Models.ModelComponentRoles.Encoder, Models.WellKnown.EncodeGraph, cancellationToken: TestContext.Current.CancellationToken);
             var processor = new ImageProcessor(ImageProcessorConfig.FromJson(model.Description.Component(Models.ModelComponentRoles.FeatureExtractor).Config[ImageProcessor.ComponentKey]));
             var tokens = ids[577..];
             encoder.SetInput<float>(encoder.Graph.Inputs.First(v => v.Input!.Name == "pixels"), processor.Process(image).Planes.Span);
@@ -134,7 +134,7 @@ public class TextRecognizerTests
 
         foreach (var (backend, slot) in backends)
         {
-            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(Name), Devices = [slot] });
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(Name), Devices = [slot] }, TestContext.Current.CancellationToken);
             using var recognizer = new TaskClientProvider([.. Env.TaskFactories()]).Create<ITextRecognizer>(model);
             Assert.Contains("<OD>", recognizer.Modes);
             foreach (var entry in reference.GetProperty("tasks").EnumerateArray())

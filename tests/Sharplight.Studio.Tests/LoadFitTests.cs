@@ -21,7 +21,7 @@ public sealed class LoadFitTests
     private static ModelFootprint Footprint(ModelLoadRequest request)
     {
         var settings = request.Settings;
-        double kv = settings.ContextLength * (128.0 * 1024) * DownloadEstimate.KvBytesPerElement(settings.KvCacheType) * settings.Slots / 2;
+        double kv = settings.ContextLength * (128.0 * 1024) * DownloadEstimate.KvBytesPerElement(settings.ConcreteKvCacheType()) * settings.Slots / 2;
         return new ModelFootprint(10 * GiB, (long)kv, GiB / 2);
     }
 

@@ -181,7 +181,7 @@ public sealed class Fp8GemmTests
 
     /// <summary><see cref="ShortTilesBelowMaxTokens"/> with the opt-in 64-row tiles (read once per process, so in a child run).</summary>
     [Fact]
-    public void ShortTilesBelowMaxTokensOptIn()
+    public async Task ShortTilesBelowMaxTokensOptIn()
     {
         Gpu.Require();
         string method = $"{typeof(Fp8GemmTests).FullName}.{nameof(ShortTilesBelowMaxTokens)}";
@@ -197,9 +197,9 @@ public sealed class Fp8GemmTests
         info.Environment["SHARPLIGHT_FP8_SHORT_TILES"] = "1";
         using var process = Process.Start(info) ?? throw new InvalidOperationException("child test run did not start");
         var stderr = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        string output = process.StandardOutput.ReadToEnd();
-        process.WaitForExit();
-        Assert.True(process.ExitCode == 0, $"child run failed ({process.ExitCode}):\n{output}\n{stderr.Result}");
+        string output = await process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+        Assert.True(process.ExitCode == 0, $"child run failed ({process.ExitCode}):\n{output}\n{await stderr}");
         Assert.Contains("Total: 4,", output);
         Assert.Contains("Failed: 0,", output);
     }
@@ -267,7 +267,8 @@ public sealed class Fp8GemmTests
     /// <summary>With <c>matrix_fp8</c> disabled the same batches run on the f16 tensor-core GEMM.</summary>
     /// <summary>
     /// Decode-sized batches of weights in the hand-written FP8 GEMM's 128-row groups (N % 128 == 0, K % 512 == 0): on CUDA, 9-16 rows
-    /// run the register-streaming <c>gemm_fp8_decode.cu</c> (K split over 1-6 warps by shape), 17-64 rows the decode form of
+    /// run the register-streaming <c>gemm_fp8_decode.cu</c> (K split over 4-8 warps by shape, two or four weight fragments per warp:
+    /// four for N = 4096, K = 1024), 17-64 rows the decode form of
     /// <c>gemm_fp8_native.cu</c>; with exactly representable activations they must match the f32 reference (to f16 rounding: the
     /// skinny GEMM, which serves these rows on Vulkan, reads an f16 copy of x).
     /// </summary>
@@ -276,6 +277,8 @@ public sealed class Fp8GemmTests
     [InlineData(12, 384, 1024)]
     [InlineData(16, 256, 3072)]
     [InlineData(16, 1024, 512)]
+    [InlineData(16, 4096, 1024)]
+    [InlineData(11, 4096, 1536)]
     [InlineData(20, 256, 1536)]
     [InlineData(40, 384, 1024)]
     public void DecodeRowsGroupedWeights(int t, int n, int k)
@@ -283,17 +286,24 @@ public sealed class Fp8GemmTests
 
     /// <summary>
     /// The gate / up pair (SiLU · mul) at decode sizes on grouped E4M3 weights: from 9 rows the dual decode form of the hand-written
-    /// FP8 GEMM with the epilogue in its store (the skinny GEMM serves 1-8 rows), against the CPU.
+    /// FP8 GEMM with the epilogue in its store (the skinny GEMM serves 1-8 rows), against the CPU. On CUDA 9-16 rows run the dual form of
+    /// <c>gemm_fp8_decode.cu</c> (N = 2048 with four weight fragments per warp; up to 32 rows on four token fragments with
+    /// <c>SHARPLIGHT_FP8_DECODE_MAX_ROWS=32</c>).
     /// </summary>
     [Theory]
-    [InlineData(4)]
-    [InlineData(9)]
-    [InlineData(16)]
-    [InlineData(24)]
-    public void DualDecodeRowsGroupedWeights(int t)
+    [InlineData(4, 384)]
+    [InlineData(9, 384)]
+    [InlineData(16, 384)]
+    [InlineData(24, 384)]
+    [InlineData(13, 2048)]
+    [InlineData(16, 2048)]
+    [InlineData(32, 2048)]
+    [InlineData(40, 384)]
+    public void DualDecodeRowsGroupedWeights(int t, int n)
     {
         Gpu.Require();
-        const int K = 1024, N = 384;
+        const int K = 1024;
+        int N = n;
         var tg = new TG();
         var x = tg.InF("x", TG.T, K);
         var g = tg.B.MatMul(x, tg.RandW("wg", DataType.Get("f8e4m3_b128"), 0.05f, N, K));
@@ -301,6 +311,30 @@ public sealed class Fp8GemmTests
         tg.B.Output("y", tg.B.Mul(tg.B.Silu(g), u));
         Diff.Check("MatMul2.fp8.decode", tg.B.Build(), new Step(t, 0, (x, Rnd.ExactFp8((long)t * K, 11))), atol: 2e-3, rtol: 1e-2, maxTokens: 64,
             what: $"T={t} N={N} K={K}");
+    }
+
+    /// <summary>
+    /// A q / k / v group of grouped E4M3 weights at decode sizes: on CUDA one multi-output launch over the concatenated weight rows
+    /// (9-16 rows the multi-output form of <c>gemm_fp8_decode.cu</c>, each warp in one member's matrix, four weight fragments per warp
+    /// for q = 4096; 17-32 rows the 32-row token tiles of <c>gemm_fp8_native.cu</c>), exact activations, so every output matches the oracle.
+    /// </summary>
+    [Theory]
+    [InlineData(9, 4096)]
+    [InlineData(16, 4096)]
+    [InlineData(16, 1024)]
+    [InlineData(24, 1024)]
+    public void SharedActivationsDecodeRows(int t, int q)
+    {
+        Gpu.Require();
+        const int K = 1024;
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, K);
+        var type = DataType.Get("f8e4m3_b128");
+        tg.B.Output("q", tg.B.MatMul(x, tg.RandW("wq", type, 1f, q, K)));
+        tg.B.Output("k", tg.B.MatMul(x, tg.RandW("wk", type, 1f, 1024, K)));
+        tg.B.Output("v", tg.B.MatMul(x, tg.RandW("wv", type, 1f, 512, K)));
+        Diff.Check("Fp8Gemm.shared.decode", tg.B.Build(), new Step(t, 0, (x, Rnd.ExactFp8((long)t * K, 17))), atol: ExactAtol, rtol: 1e-3, maxTokens: 64,
+            what: $"T={t} q={q}");
     }
 
     [Theory]

@@ -50,8 +50,8 @@ public class SiglipVlPreprocessTests
         Assert.SkipUnless(File.Exists(refPath) && (safetensors ? File.Exists(Path.Combine(hf, "model.safetensors")) : File.Exists(gguf) && File.Exists(mmproj)),
             $"{name}: reference_preprocess.json, the checkpoint or mmproj not available");
         using var model = safetensors
-            ? new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = hf, Devices = [Env.Cpu()], ContextLength = 64 }))
-            : new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = gguf, Devices = [Env.Cpu()], ContextLength = 64, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj } }));
+            ? new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = hf, Devices = [Env.Cpu()], ContextLength = 64 }, cancellationToken: TestContext.Current.CancellationToken))
+            : new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = gguf, Devices = [Env.Cpu()], ContextLength = 64, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj } }, cancellationToken: TestContext.Current.CancellationToken));
         using var vision = model.CreateVisionEncoder();
         var pre = vision.Preprocessor;
         using var doc = JsonDocument.Parse(File.ReadAllBytes(refPath));

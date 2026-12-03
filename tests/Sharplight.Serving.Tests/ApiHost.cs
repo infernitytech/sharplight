@@ -20,7 +20,7 @@ internal sealed class ApiHost : IAsyncDisposable
         "{% for m in messages %}<|im_start|>{{ m.role }}\n{% if m.content %}{{ m.content }}{% endif %}" +
         "{% if m.tool_calls %}{% for c in m.tool_calls %}[call {{ c.function.name }} {{ c.function.arguments | tojson }}]{% endfor %}{% endif %}<|im_end|>\n{% endfor %}" +
         "{% if tools %}TOOLS: {{ tools | tojson }}\n{% endif %}" +
-        "{% if add_generation_prompt %}<|im_start|>assistant\n{% if enable_thinking is defined and enable_thinking == false %}<think>\n\n</think>\n\n{% endif %}\u0001{% endif %}";
+        "{% if add_generation_prompt %}<|im_start|>assistant\n{% if enable_thinking is defined and enable_thinking == false %}<think>\n\n</think>\n\n{% endif %}{% if use_tts_template %}<tts>{% endif %}\u0001{% endif %}";
 
     public FakeBatchDecoder Decoder { get; }
     public InferenceEngine Engine { get; }

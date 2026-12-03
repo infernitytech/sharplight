@@ -110,7 +110,7 @@ public sealed class ServerEndpointTests : IAsyncLifetime
         using var loaded = await PostJson("/v1/images/generations", """{"model":"sd","prompt":"x"}""");
         Assert.Equal(HttpStatusCode.OK, loaded.StatusCode);
 
-        await _host.UnregisterAsync("sd", TimeSpan.FromSeconds(1), force: true);
+        await _host.UnregisterAsync("sd", TimeSpan.FromSeconds(1), force: true, cancellationToken: TestContext.Current.CancellationToken);
         using var gone = await PostJson("/v1/images/generations", """{"model":"sd","prompt":"x"}""");
         Assert.Equal(HttpStatusCode.NotFound, gone.StatusCode);
     }

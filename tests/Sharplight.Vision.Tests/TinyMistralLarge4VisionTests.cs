@@ -61,7 +61,7 @@ public class TinyMistralLarge4VisionTests
             options.Auxiliary[AuxiliaryRoles.Mmproj] = Mmproj;
         }
 
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, options));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, options, cancellationToken: TestContext.Current.CancellationToken));
         Assert.Equal("latent_decoder", model.Definition.Architecture);
         Assert.True(model.Definition.Graphs.ContainsKey(WellKnown.DecodeMultimodalGraph));
         using var vision = model.CreateVisionEncoder();
@@ -84,7 +84,7 @@ public class TinyMistralLarge4VisionTests
                 return;
             }
 
-            using var hf = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = HfDir, Devices = [slot!], ContextLength = 128 }));
+            using var hf = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = HfDir, Devices = [slot!], ContextLength = 128 }, cancellationToken: TestContext.Current.CancellationToken));
             using var hfVision = hf.CreateVisionEncoder();
             Assert.Equal(hfVision.Encode(hfVision.Preprocess(input)), embeddings);
             return;

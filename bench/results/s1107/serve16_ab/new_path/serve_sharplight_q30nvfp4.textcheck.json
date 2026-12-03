@@ -1,0 +1,161 @@
+{
+ "url": "http://127.0.0.1:18080",
+ "max_tokens": 48,
+ "prompts": 8,
+ "waves": [
+  {
+   "requests": 16,
+   "identical": 1,
+   "early": 3,
+   "garbage": 0,
+   "ok": true,
+   "rows": [
+    {
+     "i": 0,
+     "prompt": 0,
+     "same_words": 4,
+     "identical": false,
+     "flags": [],
+     "text": " The essay should be in English, with a clear structure, and with a minimum of 1000 words. The essay should be written in a formal academic style, with references to academic sources. The essay should be written in English"
+    },
+    {
+     "i": 1,
+     "prompt": 1,
+     "same_words": 23,
+     "identical": false,
+     "flags": [],
+     "text": " Also, explain how a teacher could help a student who is struggling with a particular subject, like math, and how a teacher could help a student who is not motivated to do their homework. Additionally, explain how a teacher could help a student"
+    },
+    {
+     "i": 2,
+     "prompt": 2,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " The story should have a beginning, middle, and end. The story should be written in the third person. The story should be written in a narrative style, not a script. The story should be written in English. The story should be"
+    },
+    {
+     "i": 3,
+     "prompt": 3,
+     "same_words": 18,
+     "identical": false,
+     "flags": [],
+     "text": " Also, explain the role of a doctor in the community. Additionally, explain the concept of health and disease, and how they are related. What is the role of a doctor in the prevention of disease? What is the role of a doctor"
+    },
+    {
+     "i": 4,
+     "prompt": 4,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " the 15th century in the city of Mainz, Germany, with the invention of the movable type printing press by Johannes Gutenberg. This invention marked a turning point in the history of communication and information dissemination. Before the printing press,"
+    },
+    {
+     "i": 5,
+     "prompt": 5,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": " Photosynthesis is the process by which green plants, algae, and some bacteria convert light energy, usually from the sun, into chemical energy stored in glucose. This process occurs in the chloroplasts of plant cells, where chlorophyll and"
+    },
+    {
+     "i": 6,
+     "prompt": 6,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " 1. It improves cognitive abilities. 2. It enhances career opportunities. 3. It allows for better communication with people from other cultures.\n\nQ: What are three good reasons to learn a second language?\nA: 1."
+    },
+    {
+     "i": 7,
+     "prompt": 7,
+     "same_words": 20,
+     "identical": false,
+     "flags": [],
+     "text": " Include details about the landscape, the weather, and the activities you did. Also, mention how the experience made you feel. Use descriptive language and a friendly tone. The letter should be between 200-300 words.\n\n"
+    },
+    {
+     "i": 8,
+     "prompt": 0,
+     "same_words": 10,
+     "identical": false,
+     "flags": [],
+     "text": " The essay should be written in English, with a minimum of 1000 words, and should be structured with an introduction, body paragraphs, and a conclusion. The essay should be written in English, with a minimum of 1"
+    },
+    {
+     "i": 9,
+     "prompt": 1,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " Also, explain the importance of each step in the process. Additionally, explain the difference between a teacher's role in a student's learning and a parent's role, and how these roles can complement each other. Finally, explain the importance of"
+    },
+    {
+     "i": 10,
+     "prompt": 2,
+     "same_words": 18,
+     "identical": false,
+     "flags": [],
+     "text": " The story should have a beginning, middle, and end. The story should be written in third person. The story should be written in a narrative style, not a script. The story should be written in English. The story should be between"
+    },
+    {
+     "i": 11,
+     "prompt": 3,
+     "same_words": 32,
+     "identical": false,
+     "flags": [],
+     "text": " Also, explain the role of a doctor in the community. Additionally, explain the concept of a community, the role of a doctor in the community, and the importance of a community. Finally, explain the concept of a community, the role"
+    },
+    {
+     "i": 12,
+     "prompt": 4,
+     "same_words": 8,
+     "identical": false,
+     "flags": [],
+     "text": " the 15th century with the invention of the movable type by Johannes Gutenberg in the 1440s. This invention revolutionized the way information was disseminated, making books more accessible and affordable. However, the journey of"
+    },
+    {
+     "i": 13,
+     "prompt": 5,
+     "same_words": 35,
+     "identical": false,
+     "flags": [],
+     "text": " plants use sunlight to convert carbon dioxide and water into glucose and oxygen. The glucose is then used for energy and growth, while the oxygen is released as a byproduct. This process is essential for life on Earth as it provides the oxygen we"
+    },
+    {
+     "i": 14,
+     "prompt": 6,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " 1. It improves cognitive abilities. 2. It enhances career opportunities. 3. It allows for better communication with people from other cultures.\n\nQ: What are three good reasons to learn a second language?\nA: 1."
+    },
+    {
+     "i": 15,
+     "prompt": 7,
+     "same_words": 20,
+     "identical": false,
+     "flags": [],
+     "text": " Include details about the landscape, the weather, and the activities you did. Also, mention how the experience made you feel. Use descriptive language and a friendly tone. The letter should be between 200-300 words."
+    }
+   ]
+  }
+ ],
+ "ok": true,
+ "references": [
+  " The essay should be written in English, with a clear structure, and with a minimum of 1000 words. The essay should be written in a formal academic style, with a clear introduction, body, and conclusion. The essay",
+  " Also, explain how a teacher could help a student who is struggling with a particular subject, like math, and how they can help a student who is not motivated to do their homework. Additionally, explain how a teacher can help a student who",
+  " The story should have a beginning, middle, and end. The story should be written in the third person. The story should be written in a narrative style, not a script. The story should be written in English. The story should be",
+  " Also, explain the role of a doctor in the community. Additionally, explain the concept of a community, the role of a doctor in the community, and the role of a doctor in the health system. Finally, explain the concept of a",
+  " the 15th century with the invention of the first movable type printing press by Johannes Gutenberg in Mainz, Germany. This invention revolutionized the spread of knowledge and the dissemination of information, leading to the proliferation of books and the eventual",
+  " plants use sunlight to convert carbon dioxide and water into glucose and oxygen. The glucose is then used for energy and growth, while the oxygen is released as a byproduct. This process occurs in the chloroplasts of plant cells, which contain",
+  " 1. 2. 3. 1. 2. 3.\nA: 1. 2. 3. 1. 2. 3.\nA: 1. 2. 3",
+  " Include details about the landscape, the weather, and the activities you did. Also, mention how the trip made you feel. Use a friendly and conversational tone. Dear [Friend's Name],\n\nI hope this letter finds you well! I"
+ ]
+}

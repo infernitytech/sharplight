@@ -66,12 +66,17 @@ The Linux builds link against an older sysroot than the runner's (below, #697). 
   with `include/sharplight.h`, `lib/` (the table above), `LICENSE`, `THIRD-PARTY-NOTICES.md`, `licenses/` and a `README.md`; the debug
   information (`.dbg`, `.dSYM`, `.pdb`) in `sharplight-c-<version>-<rid>-symbols.*`. Every pushed commit has them as workflow artifacts
   `c-api-<rid>`.
-- **NuGet package `Sharplight.Native`** (nuget.org from release branches, the GitHub Packages prerelease feed from `main`, docs/releasing.md):
+- **NuGet package `Sharplight.Native`** (nuget.org from release branches; from `main` a daily nuget.org alpha `0.X.0-alpha.<height>` and every
+  green push on the GitHub Packages prerelease feed, docs/releasing.md "Prerelease feed"):
   `runtimes/<rid>/native/` holds the library and Slang (Android: the library alone), `build/native/include/sharplight.h` the header, `build/native/lib/win-x64/` and
   `build/native/lib/win-arm64/` the import libraries (`Sharplight.Native.lib`: the linker writes it next to the DLL, the project's
-  `PublishImportLibrary` target copies it into the publish folder, #696). Packed by `packaging/c-api/Sharplight.Native.Package.csproj` from the seven packages; the `nuget` job fails when a runtime's `native/` folder, an import library or the header is missing, or an Android folder holds more than `libSharplight.Native.so`, and lists the package's files in an "aot-step nuget" notice (#754). CI results without a token: `bench/arm64/read_ci_results.py --workflow c-api.yml --aot` (step notices, the lavapipe device and subgroup size per Linux runtime as "c-api <rid>" notices).
+  `PublishImportLibrary` target copies it into the publish folder, #696). Packed by `packaging/c-api/Sharplight.Native.Package.csproj` from the seven packages (`packaging/c-api/pack-nuget.sh <archives> <out> [version]`); the `nuget` job fails when a runtime's `native/` folder, an import library or the header is missing, or an Android folder holds more than `libSharplight.Native.so`, and lists the package's files in an "aot-step nuget" notice (#754). CI results without a token: `bench/arm64/read_ci_results.py --workflow c-api.yml --aot` (step notices, the lavapipe device and subgroup size per Linux runtime as "c-api <rid>" notices).
   .NET for Android apps (`android-arm64` / `android-x64`) need no folder of their own: NuGet's RID graph takes `android-<arch>` to
   `linux-bionic-<arch>` and only then to `linux-<arch>`, and takes the nearest folder whole (checked with a restore of the packed package, #799).
+  The daily nuget.org alpha (#1074, jobs `nightly-pack` / `nightly-publish`, 03:47 UTC; manually *Run workflow* → *nuget-org-prerelease*
+  `dry-run` or `publish`) builds nothing: it repacks the `c-api-<rid>` archives of the newest green `c-api.yml` push run of `main` with the
+  version `tools/prerelease-target.sh` gives that run's commit, the same `0.X.0-alpha.<height>` scheme as the managed packages
+  (`prerelease.yml`). It is skipped when nuget.org has that version already, and fails above nuget.org's 250 MB limit.
   Without the Android folders such an app would have received linux-arm64's glibc library and Slang, which cannot load there. An Android app
   normally uses the managed packages instead (android.md "Build"); the C API in an APK is for apps whose code calls C (JNI, Rust, Flutter FFI).
 

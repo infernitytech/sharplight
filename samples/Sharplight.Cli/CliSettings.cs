@@ -18,6 +18,7 @@ namespace Sharplight.Cli;
 /// <param name="ImagePaths">Images to describe (the prompt is then formatted with the chat template).</param>
 /// <param name="ImageTokens">Per-image token budget, or null for the model default.</param>
 /// <param name="AudioPaths">Recordings (WAV) put in the user message after the prompt; they run through the serving engine (<see cref="AudioChat"/>).</param>
+/// <param name="VideoPaths">Video files put in the user message before the prompt; they run through the serving engine like <paramref name="AudioPaths"/>.</param>
 /// <param name="AudioTowerPath">Chat audio tower file (the <c>audio</c> auxiliary source), or null to use the one found beside the model.</param>
 /// <param name="SavePath">Where to store the compiled model package, or null.</param>
 /// <param name="BenchmarkTokens">Prompt length of the benchmark, or null to generate text instead.</param>
@@ -40,6 +41,7 @@ internal sealed record CliSettings(
     IReadOnlyList<string> ImagePaths,
     ImageTokenLimits? ImageTokens,
     IReadOnlyList<string> AudioPaths,
+    IReadOnlyList<string> VideoPaths,
     string? AudioTowerPath,
     string? SavePath,
     int? BenchmarkTokens,

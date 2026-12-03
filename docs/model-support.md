@@ -1306,7 +1306,11 @@ fills them. Checked by `Qwen25OmniAudioChatTests.Chat_with_video_matches_transfo
 a 4-s clip alone, with a 5-s track, and 5 frames at 0.5 fps with a 7-s track (split slices): prompt ids, positions and `NextPosition` identical, video
 rows 9e-7 and audio rows 2e-7 relative RMS, greedy ids identical (log-probabilities 4e-5). The resize is the shared image resize (float), which differs
 from the video processor's fixed-point uint8 torchvision resize by ≤ 2 levels in ~1 % of the bytes on 3.5x upscaled frames; the test checks that
-separately and runs the rest on the processor's resized frames. Not done: decoding video files and sampling frames in the front ends (#1067),
+separately and runs the rest on the processor's resized frames. Video files (#1067): `ChatVideoDecoder` (hosting's `ModelServiceOptions.VideoDecoder`,
+HTTP `video_url` data URLs, CLI `--video` / `/video`, Studio attachments) decodes them with the bundled FFmpeg and samples as qwen-omni-utils 0.0.x
+(`ChatVideoSampling`: `smart_nframes` with 2 fps, 4 … 768 frames, `linspace` indices, `fetch_video`'s `smart_resize` with the 128,000-token pixel
+budget, torchvision's antialiased bicubic; checked against qwen-omni-utils by `ChatVideoDecoderTests`), the track as mono (`use_audio_in_video: false`
+/ `VideoData.UseAudio` drops it); `Qwen25OmniVideoFileTests` runs a clip with sound end to end on the tiny model. Not done:
 the talker / conversation (#1028, #1029; token2wav: section 45.2), GPU runs.
 Qwen2-VL / Qwen2.5-VL video (#1068): the importers set the same keys for `qwen2_vl` / `qwen2_5_vl` checkpoints (`QwenVisionHfMapping`) and the
 `qwen2vl_merger` / `qwen2.5vl_merger` mmprojs (`ClipGgufMapping`): `video.token` `<|video_pad|>` (the release template writes
@@ -6709,6 +6713,17 @@ layout, so the mapping takes it too, untested here) as downloaded: `config.json`
 
   One compiled reconstruction (a single timing per process): kitchen4 307-315 ms on Vulkan (6 runs), 319-330 ms on CUDA (3 runs); fern3 334 ms on
   Vulkan (1 run), 6.3 s on the CPU (Ryzen 9 9950X, 1 run).
+- **Vulkan on an RTX 4090** (#543; Ada, driver 610.57.04, default settings, tolerances unchanged): `VggtTests` pass (4 of 4, also from an `.slm` and from
+  the PNGs; 6 Vulkan and 3 CUDA runs, errors identical from run to run). Vulkan then (CUDA on the same card):
+
+  | Case | Pose encoding | Depth | Depth confidence | World points | Point confidence |
+  |---|---|---|---|---|---|
+  | kitchen2 (2 x 518x350) | 7.75e-7 (7.15e-7) | 1.98e-6 (2.03e-6) | 6.36e-6 (6.85e-6) | 6.89e-6 (7.67e-6) | 5.06e-6 (4.95e-6) |
+  | kitchen4 (4 x 518x350) | 1.37e-6 (1.40e-6) | 2.28e-6 (2.30e-6) | 7.51e-6 (7.82e-6) | 1.37e-5 (1.33e-5) | 5.44e-6 (5.11e-6) |
+  | fern3 (3 x 518x518) | 8.34e-7 (8.34e-7) | 1.69e-6 (1.56e-6) | 6.88e-6 (6.58e-6) | 3.47e-6 (3.25e-6) | 4.50e-6 (4.29e-6) |
+
+  One compiled kitchen4 reconstruction: 391-500 ms on Vulkan (6 runs), 449-615 ms on CUDA (3 runs), measured while the host ran other agents' jobs
+  (load average ~40 on 32 threads), so the spread is mostly noise and the lower ends are the better estimate.
 - **References**: `tools/vggt-reference.py SRC MODEL_DIR OUT_DIR MODE IMAGE...` (a checkout of github.com/facebookresearch/vggt on `sys.path`; torch,
   torchvision, Pillow, safetensors; 68a2a82ba96a runs it in `~/venvs/triposr` with the checkout in `~/src/vggt`) writes the preprocessed views, patch
   tokens, pose encodings, cameras, depth / point maps and confidences. `Sharplight.Vision.Tests` `VggtTests` reads `~/models/3d/VGGT-1B/sharplight-reference/`
@@ -6734,7 +6749,7 @@ layout, so the mapping takes it too, untested here) as downloaded: `config.json`
   compiled, kitchen2 from the PNGs with 60 tracks takes 480 ms on CUDA (each new view / query count compiles `track_update` again).
   References: `tools/vggt-reference.py … MODE --queries "x,y x,y …" IMAGE...` (`kitchen2-track`, `fern3-track`, `kitchen4-track`; artifact
   `models/vggt-track-reference-issue-448.tar.gz`, into `~/models/3d/VGGT-1B`).
-- **Open**: bundle adjustment / COLMAP export, the catalog entry (#230), Vulkan on an RTX 4090, tracking on Vulkan and in Studio's 3D page.
+- **Open**: bundle adjustment / COLMAP export, the catalog entry (#230), tracking on Vulkan and in Studio's 3D page.
 
 ## 43. 3D: Hunyuan3D 2.0 / 2mini / 2mv / 2.1 shape generation (2026-11-30, issues #228, #457)
 
@@ -7183,6 +7198,7 @@ remember further back than any window: 0.14 relative RMS with 32 frames, 2.2e-2 
 
 Artifacts `models/tiny-moshi-tts-guidance-issue-1042.tar.gz` (into `~/models/s2s`; add the Mimi file as its description says) and `refs/moshi-tts-075b-ref-issue-1042.tar.gz`
 (the real model's references; the release's own files go beside them in `~/models/s2s/tts-0.75b-en-public`, `~/models/audio/jfk.wav` is whisper.cpp's sample).
+Catalog entry `kyutai-tts-0.75b-en-public` (pinned release files) and Studio's Speak page (guidance, recorded / saved voices): #1069.
 
 ### 45.4 Qwen2.5-Omni talker (2026-12-03, issue #1028)
 

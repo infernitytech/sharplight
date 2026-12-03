@@ -931,7 +931,7 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   up to 256 MiB of f16 rows per sequence. With K / V from memory the tiles take 32 keys (rows owned by 16 lanes: a whole SIMD-group per row,
   as #854 had it, made 32-key tiles slower), at head size 512 16 keys. Above head size 256 the score product reads an f16 copy of Q·SCALE
   that each workgroup writes into the attention scratch first (`FM_TQD=2`) instead of the f32 queries: 23.4 → 15.7 ms per Gemma 4 global
-  layer and pp2048. Profiled attention of a pp2048 prefill against the staged kernel (benchmarks.md §345): Gemma 4 12B q8_0 329 → 262 ms
+  layer and pp2048. Profiled attention of a pp2048 prefill against the staged kernel (benchmarks.md §348): Gemma 4 12B q8_0 329 → 262 ms
   (12-14 ms of it the conversion), f16 354 → 271, Llama-3.1-8B q8_0 240 → 133, f16 214 → 134, Qwen3-0.6B Q8_0 240 → 69-208 (noisy), f16
   323 → 123-197. `SHARPLIGHT_ATTN_FM_TM_KVDEV=0` stages every cache again, `SHARPLIGHT_ATTN_FM_TM_KVCONV=0` stages quantized ones.
 - **Registration.** `services.AddMetalProvider(o => ...)`; `AddSharplightProviders()` registers Metal, Vulkan, CPU in that order,

@@ -51,7 +51,7 @@ public class DerivedWeightReleaseTests
         var path = Path.Combine(Path.GetTempPath(), $"derived-{Guid.NewGuid():N}.slm");
         try
         {
-            ModelPackage.Save(path, definition, []);
+            ModelPackage.Save(path, definition, [], cancellationToken: TestContext.Current.CancellationToken);
             int afterSave = produced;
             weight.Source.Read(0, new byte[4]);
             Assert.Equal(afterSave + 1, produced);

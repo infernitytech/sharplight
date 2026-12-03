@@ -13,7 +13,7 @@ public class ChatClientPipelineTests
     {
         using var backend = new FakeBackend("Hel", "lo ", "there");
         using var client = new SharplightChatClient(backend);
-        var r = await client.GetResponseAsync("hi", new ChatOptions { Temperature = 0, MaxOutputTokens = 8 });
+        var r = await client.GetResponseAsync("hi", new ChatOptions { Temperature = 0, MaxOutputTokens = 8 }, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal("Hello there", r.Text);
         Assert.Equal(ChatFinishReason.Stop, r.FinishReason);
         Assert.Equal(11, r.Usage!.InputTokenCount);
@@ -31,7 +31,7 @@ public class ChatClientPipelineTests
         using var backend = new FakeBackend("a", "b", "c") { ReachedLimit = true };
         using var client = new SharplightChatClient(backend);
         var updates = new List<ChatResponseUpdate>();
-        await foreach (var u in client.GetStreamingResponseAsync("x"))
+        await foreach (var u in client.GetStreamingResponseAsync("x", cancellationToken: TestContext.Current.CancellationToken))
         {
             updates.Add(u);
         }
@@ -46,7 +46,7 @@ public class ChatClientPipelineTests
     {
         using var backend = new FakeBackend("<tool_call>\n<function=get_weather>\n<parameter=city>\nBerlin\n</parameter>\n</function>\n</tool_call>");
         using var client = new SharplightChatClient(backend);
-        var r = await client.GetResponseAsync("weather in Berlin?", Weather());
+        var r = await client.GetResponseAsync("weather in Berlin?", Weather(), cancellationToken: TestContext.Current.CancellationToken);
         var call = Assert.Single(r.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>());
         Assert.Equal("get_weather", call.Name);
         Assert.Equal("Berlin", call.Arguments!["city"]);
@@ -63,7 +63,7 @@ public class ChatClientPipelineTests
             ? "<tool_call>\n<function=get_weather>\n<parameter=city>\nRome\n</parameter>\n</function>\n</tool_call>"
             : "It is sunny in Rome.");
         using var client = inner.AsBuilder().UseFunctionInvocation().Build();
-        var r = await client.GetResponseAsync("weather?", new ChatOptions { Tools = [weather] });
+        var r = await client.GetResponseAsync("weather?", new ChatOptions { Tools = [weather] }, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal("It is sunny in Rome.", r.Text);
         Assert.Equal(2, inner.Prompts.Count);
         Assert.Contains("[id:", inner.Prompts[1]);
@@ -75,7 +75,7 @@ public class ChatClientPipelineTests
     {
         using var backend = new FakeBackend("hmm\n</think>\n\n42");
         using var client = new SharplightChatClient(backend);
-        var r = await client.GetResponseAsync("q", new ChatOptions { Reasoning = new ReasoningOptions { Effort = ReasoningEffort.High } });
+        var r = await client.GetResponseAsync("q", new ChatOptions { Reasoning = new ReasoningOptions { Effort = ReasoningEffort.High } }, cancellationToken: TestContext.Current.CancellationToken);
         Assert.EndsWith("<think>\n", backend.Last!.Prompt);
         Assert.Equal("42", r.Text);
         Assert.Equal("hmm", r.Messages.SelectMany(m => m.Contents).OfType<TextReasoningContent>().Single().Text);
@@ -112,7 +112,7 @@ public class ChatClientPipelineTests
     {
         using var backend = new FakeBackend("one two ", "STOP three");
         using var client = new SharplightChatClient(backend);
-        var r = await client.GetResponseAsync("q", new ChatOptions { StopSequences = ["STOP"] });
+        var r = await client.GetResponseAsync("q", new ChatOptions { StopSequences = ["STOP"] }, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal("one two ", r.Text);
         Assert.Equal(ChatFinishReason.Stop, r.FinishReason);
     }
@@ -122,7 +122,7 @@ public class ChatClientPipelineTests
     {
         using var backend = new FakeBackend("{}");
         using var client = new SharplightChatClient(backend);
-        await client.GetResponseAsync("q", new ChatOptions { ResponseFormat = ChatResponseFormat.Json });
+        await client.GetResponseAsync("q", new ChatOptions { ResponseFormat = ChatResponseFormat.Json }, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Contains("valid JSON", backend.Last!.Prompt);
     }
 

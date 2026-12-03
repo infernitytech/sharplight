@@ -1,5 +1,5 @@
 #!/bin/zsh
-# #910 (benchmarks §345): profiled attention of a pp2048 prefill (4 passes of 512 rows) on Metal, its fm_kv16 conversion share, the per-layer
+# #910 (benchmarks §348): profiled attention of a pp2048 prefill (4 passes of 512 rows) on Metal, its fm_kv16 conversion share, the per-layer
 # mean of the layers above / below 9.5 ms (Gemma 4: head size 512 / 256), then an unprofiled pp2048.
 # usage: SHARPLIGHT_CLI=<path to Sharplight.Cli.dll> [KVT=q8_0|f16] attn.sh <gguf> [env...]
 # e.g. attn.sh gemma.gguf SHARPLIGHT_ATTN_FM_TM_KVDEV=0    (K / V staged per tile, as before #910)

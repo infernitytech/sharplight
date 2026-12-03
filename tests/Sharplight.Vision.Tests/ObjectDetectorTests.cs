@@ -60,7 +60,7 @@ public class ObjectDetectorTests
 
         foreach (var (backend, slot) in backends)
         {
-            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(name), Devices = [slot] });
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(name), Devices = [slot] }, TestContext.Current.CancellationToken);
             Assert.Equal("object-detection", model.Description.Kind);
             double maxBox = 0;
             double maxScore = 0;
@@ -125,7 +125,7 @@ public class ObjectDetectorTests
 
         foreach (var (backend, slot) in backends)
         {
-            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(Name), Devices = [slot] });
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(Name), Devices = [slot] }, TestContext.Current.CancellationToken);
             Assert.Equal("depth-estimation", model.Description.Kind);
             using var estimator = new TaskClientProvider([.. Env.TaskFactories()]).Create<IDepthEstimator>(model);
             var native = await estimator.EstimateAsync(image, new DepthEstimationOptions { ResizeToInput = false }, TestContext.Current.CancellationToken);
@@ -156,7 +156,7 @@ public class ObjectDetectorTests
         try
         {
             string package = Path.Combine(dir, "model.slm");
-            TestHost.Packages.Convert(Model(Name), package);
+            TestHost.Packages.Convert(Model(Name), package, cancellationToken: TestContext.Current.CancellationToken);
             var backends = new List<(string, DeviceSlot)> { ("cpu", Env.Cpu()) };
             if (Env.Vulkan() is { } vulkan)
             {
@@ -165,7 +165,7 @@ public class ObjectDetectorTests
 
             foreach (var (backend, slot) in backends)
             {
-                using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = package, Devices = [slot] });
+                using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = package, Devices = [slot] }, TestContext.Current.CancellationToken);
                 using var estimator = new TaskClientProvider([.. Env.TaskFactories()]).Create<IDepthEstimator>(model);
                 var native = await estimator.EstimateAsync(image, new DepthEstimationOptions { ResizeToInput = false }, TestContext.Current.CancellationToken);
                 var (maxAbs, _, rms) = Env.Compare(native.Values.ToArray(), expected);
@@ -195,7 +195,7 @@ public class ObjectDetectorTests
         try
         {
             string package = Path.Combine(dir, "model.slm");
-            TestHost.Packages.Convert(Model(Name), package);
+            TestHost.Packages.Convert(Model(Name), package, cancellationToken: TestContext.Current.CancellationToken);
             var backends = new List<(string, DeviceSlot)> { ("cpu", Env.Cpu()) };
             if (Env.Vulkan() is { } vulkan)
             {
@@ -204,7 +204,7 @@ public class ObjectDetectorTests
 
             foreach (var (backend, slot) in backends)
             {
-                using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = package, Devices = [slot] });
+                using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = package, Devices = [slot] }, TestContext.Current.CancellationToken);
                 using var detector = new TaskClientProvider([.. Env.TaskFactories()]).Create<IObjectDetector>(model);
                 var result = await detector.DetectAsync(image, new ObjectDetectionOptions { ScoreThreshold = 0.5f }, TestContext.Current.CancellationToken);
                 Assert.Equal(expected.Length, result.Objects.Count);

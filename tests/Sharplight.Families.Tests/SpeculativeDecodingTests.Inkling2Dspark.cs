@@ -108,7 +108,7 @@ public partial class SpeculativeDecodingTests
                 ModelPath = Inkling2DsparkTarget,
                 Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 64, DeviceSampling = vulkan,
                 Auxiliary = { [AuxiliaryRoles.Draft] = Inkling2DsparkDrafter(form) },
-            }));
+            }, cancellationToken: TestContext.Current.CancellationToken));
             Assert.True(model.HasDraftHead);
             Assert.Equal(DflashDraftHead.TapsOutput, model.Definition.Properties[WellKnown.DraftHiddenSource]);
             Assert.Equal(4, model.Definition.Property<int>(WellKnown.DraftBlockSize));

@@ -91,7 +91,7 @@ public sealed class Gemma4UnifiedTowerTests : IDisposable
                 Architecture = src.Architecture, Weights = src.Weights, Properties = properties,
                 Graphs = new Dictionary<string, Graph.ComputeGraph> { [WellKnown.VisionEncodeGraph] = VisionTowerGraph.Build(p, src.Weight) },
             };
-            using var vision = VisionEncoder.Create(def, [Env.Cpu()]);
+            using var vision = VisionEncoder.Create(def, [Env.Cpu()], cancellationToken: TestContext.Current.CancellationToken);
             var pixels = new byte[40 * 25 * 3];
             for (int i = 0; i < pixels.Length; i++)
             {

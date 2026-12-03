@@ -19,7 +19,7 @@ public class ThreadingTests
     {
         Assert.SkipUnless(File.Exists(Path.Combine(Model("vit-base-patch16-224"), "sharplight-sample.png")), "vit-base-patch16-224 missing");
         var image = PngCodec.Read(Path.Combine(Model("vit-base-patch16-224"), "sharplight-sample.png"));
-        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model("vit-base-patch16-224"), Devices = [Env.Cpu()] });
+        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model("vit-base-patch16-224"), Devices = [Env.Cpu()] }, TestContext.Current.CancellationToken);
         using var classifier = new TaskClientProvider([.. Env.TaskFactories()]).Create<IImageClassifier>(model);
         var expected = await classifier.ClassifyAsync(image, cancellationToken: TestContext.Current.CancellationToken);
 
@@ -43,7 +43,7 @@ public class ThreadingTests
     {
         Assert.SkipUnless(File.Exists(Path.Combine(Model("depth-anything-v2-small"), "sharplight-sample.png")), "depth-anything-v2-small missing");
         var image = PngCodec.Read(Path.Combine(Model("depth-anything-v2-small"), "sharplight-sample.png"));
-        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model("depth-anything-v2-small"), Devices = [Env.Cpu()] });
+        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model("depth-anything-v2-small"), Devices = [Env.Cpu()] }, TestContext.Current.CancellationToken);
         using var estimator = new TaskClientProvider([.. Env.TaskFactories()]).Create<IDepthEstimator>(model);
 
         var watch = Stopwatch.StartNew();

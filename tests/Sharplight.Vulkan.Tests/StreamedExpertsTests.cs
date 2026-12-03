@@ -201,7 +201,7 @@ public sealed class StreamedExpertsTests
             Assert.Equal(2 * 2 * Layers, products.Count);
             Assert.All(products, n => Assert.Equal(new Shape(experts, n.Inputs[1].Shape[1].Fixed, n.Inputs[1].Shape[2].Fixed), n.Inputs[1].Shape));
             Assert.All(products, n => Assert.Equal(limit, n.Inputs[1].Weight!.ByteSize));
-            Assert.Empty(model.Graph.Nodes.Where(n => n.Op.Name == "Where"));
+            Assert.DoesNotContain(model.Graph.Nodes, n => n.Op.Name == "Where");
             Assert.True(model.StreamedSegmentCount > 0, $"{model.StreamedSegmentCount} streamed segments");
             Assert.Equal(model.StreamedSegmentCount, model.SparseSegmentCount);
 

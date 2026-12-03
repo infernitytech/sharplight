@@ -41,7 +41,7 @@ public class WeightActivationTests
         };
         var def = new ModelDefinition { Architecture = "test_arch", Name = "nvfp4", Weights = weights, Graphs = new Dictionary<string, ComputeGraph>() };
         var p = tmp.File("nvfp4.slm");
-        ModelPackage.Save(p, def, []);
+        ModelPackage.Save(p, def, [], cancellationToken: TestContext.Current.CancellationToken);
         using var f = new PackageFile(p);
         Assert.Equal(ActivationScheme.Unquantized, f.Weights["w"].Activations);
         Assert.Equal(128, f.Weights["w"].ScaleRowBlock);

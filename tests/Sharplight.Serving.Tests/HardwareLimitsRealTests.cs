@@ -138,7 +138,7 @@ public class HardwareLimitsRealTests
             var error = Assert.ThrowsAny<Exception>(() =>
             {
                 using var model = new LlmModel(TaskModel.Load(TestHost.Loader,
-                    new LlmLoadOptions { ModelPath = ModelPath, Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 32 }));
+                    new LlmLoadOptions { ModelPath = ModelPath, Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 32 }, cancellationToken: TestContext.Current.CancellationToken));
                 using var decoder = model.CreateBatchDecoder(1, 256);
             });
             Assert.True(error is OutOfMemoryException or InsufficientMemoryException, $"unexpected {error.GetType().Name}: {error.Message}");

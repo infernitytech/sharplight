@@ -1079,6 +1079,14 @@ tenant; else the API key), `response_format` (`json_object`, `json_schema`), str
 vLLM guided-decoding fields (`guided_json`, `guided_regex`, `guided_grammar`, `guided_choice`, `structured_outputs`) and,
 on `/v1/messages`, `output_format` and `metadata.user_id`. A full queue answers 429 with `Retry-After`.
 
+Chat media parts on `/v1/chat/completions`: `image_url`, `input_audio` and (#1067) `video_url` as vLLM takes it, `{"type": "video_url",
+"video_url": {"url": "data:video/mp4;base64,..."}}` (base64 data URLs only; remote URLs are refused, never fetched). Video files are decoded by
+`ModelServiceOptions.VideoDecoder`, which hosting sets to a `ChatVideoDecoder` over the registered `IVideoDecoder` (`AddSharplightVideo()`, part of
+`AddSharplight()`: the bundled FFmpeg): frames sampled as qwen-omni-utils does (`ChatVideoSampling`: 2 per second, 4 … 768 frames in multiples of 2,
+smart-resized to multiples of 28 within a pixel budget; the clip's rate is the sampled one) and the audio track as mono. Models with audio in
+video (Qwen2.5-Omni) hear the track unless the request sets `"use_audio_in_video": false` (also accepted in vLLM's `mm_processor_kwargs`;
+`VideoData.UseAudio` per part in .NET).
+
 ### OpenAI Responses API
 
 `POST /v1/responses` (#1007) is the OpenAI Responses API over the same chat engine as `/v1/chat/completions` (mapped with the OpenAI API,
@@ -1177,14 +1185,26 @@ one up to `AudioApiOptions.ConversationQueueTimeout` (default 30 s), then gets 4
 `/v1/chat/completions` answers with speech when the request asks for it as OpenAI's audio models do (#998): `"modalities": ["text", "audio"]` and
 `"audio": {"voice": ..., "format": "wav" | "pcm16"}` (both optional; `wav` is the default, streams need `pcm16`; `n` must be 1). The answer is spoken by a
 speech synthesis model: `audio.model` (extension) names a synthesizer registered with `AddSharplightSpeechSynthesizer` or (with `ServeHostModels`) a host
-model; without it `SharplightServerOptions.ChatSpeechModel`, else the default registered synthesizer (none at all: 400, an unknown name: 404). Markdown
+model; without it the request context's `SharplightRequestContext.ChatSpeechModel` (a per-request default set by the resolver, e.g. per endpoint; #1060),
+else `SharplightServerOptions.ChatSpeechModel`, else the default registered synthesizer (none at all: 400, an unknown name: 404). Endpoints mapped with
+`SharplightEndpointOptions.Audio` off refuse audio output with 400 (`param` `modalities`). The spoken seconds are reported as
+`SharplightUsage.OutputAudioSeconds` of the `openai.chat.completions` request, next to its tokens, so they can be billed like `/v1/audio/speech`; a host-served
+synthesizer is leased without a second `IRequestAdmission` call, and the request's model (usage, response) stays the chat model. Markdown
 markup and code blocks are not spoken (`SpeakableText`).
 - Not streamed: `message.audio` = `{id, data (base64 WAV or 16-bit PCM), transcript, expires_at, format, sample_rate}` and `content` null, as OpenAI answers.
 - Streamed: the text arrives as `delta.audio.transcript`, the speech as `delta.audio.data` chunks (base64 16-bit little-endian mono PCM at `sample_rate`,
   the synthesizer's rate). The answer is spoken sentence by sentence while it is generated (`SpeakableSentences`: cut after `. ! ? …` plus white space
   or at a blank line, never inside a code fence), so audio starts after the first sentence; the finish chunk follows the last audio chunk (and a
   `delta.audio.expires_at`). Reasoning and tool calls are streamed as without audio.
-MiniCPM-o's own speech head (its TTS GGUF + token2wav) is not wired in yet: it needs the S3-token generator (#992), see the follow-ups of #998.
+- The model's own voice (#1058): a chat model with `ModelServiceOptions.SpeechOutput` (an `IChatSpeechOutput`) speaks itself when the request names no
+  `audio.model`. That covers MiniCPM-o 4.5: hosting sets it when `tts/MiniCPM-o-4_5-tts-*.gguf` and `token2wav-gguf/` lie beside the text GGUF (the Hub
+  repo's layout, `IModelImporter.FindPairedModels`, roles `AuxiliaryRoles.SpeechGenerator` / `SpeechDecoder`). Both models load on the first spoken answer,
+  on the chat model's first device, and are not counted in its footprint. `audio.voice` picks one of token2wav's prompt caches (`default`; an unknown voice
+  is a 400 naming the voices). In code: `var answer = await service.Options.SpeechOutput!.BeginAnswerAsync(voice)`, then submit
+  `request with { Speech = answer }` (n = 1). The prompt is rendered with `use_tts_template` (it ends in `<|tts_bos|>`, thinking off) and stops at
+  `<|tts_eos|>`. The engine keeps the final hidden states of the answer tokens (`GenerationRequest.HiddenStates`, a per-request sink). Once the text is
+  complete, the TTS model turns them into S3 tokens, and token2wav decodes those in one-second chunks as they arrive (`answer.ReadAudioAsync()`).
+  Streamed, the audio follows the whole transcript rather than each sentence.
 
 Control tokens in the text (#677): like llama.cpp's server and vLLM, generated control / special tokens are left out of the text
 (`skip_special_tokens`, default true on `/v1/chat/completions` and `/v1/completions`; `ChatRequest` / `CompletionRequest.SkipSpecialTokens`;

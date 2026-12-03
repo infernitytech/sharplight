@@ -949,7 +949,7 @@ internal sealed partial class GraphLowerer
     /// staged as f16 with 32-key tiles; staged K / V take 16-key tiles, 64 or 32 staged queries where they fit beside the tile; above that (padded
     /// head sizes above 256) 32 queries read from their f16 copy in device memory with 16-key tiles (<c>SHARPLIGHT_ATTN_FM_TM_CFG</c> fixes one).
     /// Apple M6, pp2048 in 512-row passes, profiled attention: #854 (q8_0 caches) Gemma 4 12B QAT q4_0 605 → 393 ms, Llama-3.1-8B 288 → 220;
-    /// #910 (benchmarks §345) the f16 query copy at head size 512 23.4 → 15.7 ms per layer over the 4 passes; K / V from device memory with
+    /// #910 (benchmarks §348) the f16 query copy at head size 512 23.4 → 15.7 ms per layer over the 4 passes; K / V from device memory with
     /// 32-key tiles, against staged: Gemma 4 q8_0 329 → 262 ms (conversion included), f16 354 → 271, Llama-3.1-8B q8_0 240 → 133, f16 214 → 134.
     /// 32-key tiles over staged K / V, 32-key tiles at head size 512 (14 → 30 ms), 4 or 16 SIMD-groups, and 64 queries at head size 512 (128
     /// accumulators per thread) were slower.

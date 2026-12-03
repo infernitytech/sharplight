@@ -108,6 +108,13 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
   `new PlacementOptions { ... }.SegmentReserveBytes` null whatever `SHARPLIGHT_MATRIX_PRECISION` / `SHARPLIGHT_SEGMENT_RESERVE_MIB` say;
   `CompiledModel.Compile` applies those toggles (and `SHARPLIGHT_SPLIT_EXPERTS`) over the options instead, so loads behave as before.
   Code that compiles segments on a device directly no longer picks the toggles up.
+- **Distributed options read no environment in their initializers either** (#1118): `new RemoteSegmentOptions().PeerForwarding` is `true`
+  and `.BoundaryPrecision` `Float32`, `new SegmentWorkerOptions().ConcurrentSegments` `true`, whatever `SHARPLIGHT_REMOTE_FORWARDING` /
+  `SHARPLIGHT_REMOTE_BOUNDARY` / `SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS` say. The remote provider applies the first two over its options when it
+  forwards and compiles segments, the segment worker the third when it is created, so deployments behave as before. The toggles now override in
+  both directions (`SHARPLIGHT_REMOTE_FORWARDING=1` turns forwarding on over `PeerForwarding = false`), parse on / off as every other toggle
+  (`1` / `true` / `on` / `yes`, `0` / `false` / `off` / `no`), and an unknown `SHARPLIGHT_REMOTE_BOUNDARY` value is ignored instead of
+  failing the options' construction.
 - **The load's cancellation token is the model's lifetime token** (#1081): with `TaskLoadOptions.CancellationToken` gone, the token passed
   to `TaskModel.Load` / `LlmModel.Load` also cancels every later compilation of the model (`TaskModel.CancellationToken`), as the options'
   token did. Pass a token you cancel only to abandon the model.

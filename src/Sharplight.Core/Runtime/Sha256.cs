@@ -38,7 +38,7 @@ internal sealed class Sha256 : IDisposable
     /// </summary>
     public static bool UsesManaged { get; } =
         RuntimeInformation.RuntimeIdentifier.StartsWith("linux-bionic", StringComparison.Ordinal)
-        || FeatureToggles.Read("SHARPLIGHT_MANAGED_SHA256") == "1";
+        || FeatureToggles.ReadBool("SHARPLIGHT_MANAGED_SHA256") is true;
 
     /// <summary>An incremental hash (<see cref="AppendData(ReadOnlySpan{byte})"/>, <see cref="GetHashAndReset()"/>).</summary>
     public static Sha256 Create() => new(UsesManaged);

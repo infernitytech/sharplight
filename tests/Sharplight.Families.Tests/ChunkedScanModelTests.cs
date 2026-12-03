@@ -46,7 +46,7 @@ public class ChunkedScanModelTests(ITestOutputHelper output)
             ModelPath = path,
             Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 256, DeviceSampling = false,
             DisabledFeatures = new HashSet<string> { DeviceFeatures.IntDot },
-        }));
+        }, cancellationToken: TestContext.Current.CancellationToken));
         using var decoder = model.CreateBatchDecoder(2);
         using var reference = model.CreateBatchDecoder(1);
 

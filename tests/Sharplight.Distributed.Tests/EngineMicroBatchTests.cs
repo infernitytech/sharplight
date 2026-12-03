@@ -59,8 +59,8 @@ public class EngineMicroBatchTests
                 MaxBatchTokens = 32,
             };
             var chat = new ChatModelOptions { Slots = Prompts.Length, MicroBatches = Prompts.Length, KvCacheTokens = 0 };
-            using var prepared = new LlmChatModelLoader(TestModels.Loader, "smol", path, load, chat).Prepare();
-            using var instance = (ChatModelInstance)prepared.Load(null);
+            using var prepared = new LlmChatModelLoader(TestModels.Loader, "smol", path, load, chat).Prepare(TestContext.Current.CancellationToken);
+            using var instance = (ChatModelInstance)prepared.Load(null, TestContext.Current.CancellationToken);
             Assert.Equal(Prompts.Length, instance.Engine.LaneCount);
             Assert.Equal(Prompts.Length, instance.Engine.SlotCount);
             Assert.Equal(expected, await Generate(instance.Engine, instance.Model!));
@@ -139,8 +139,8 @@ public class EngineMicroBatchTests
                 MaxBatchTokens = 32,
             };
             var chat = new ChatModelOptions { Slots = slots, KvCacheTokens = 0 };
-            using var prepared = new LlmChatModelLoader(TestModels.Loader, "smol", path, load, chat).Prepare();
-            using var instance = (ChatModelInstance)prepared.Load(null);
+            using var prepared = new LlmChatModelLoader(TestModels.Loader, "smol", path, load, chat).Prepare(TestContext.Current.CancellationToken);
+            using var instance = (ChatModelInstance)prepared.Load(null, TestContext.Current.CancellationToken);
             Assert.Equal(lanes, instance.Engine.LaneCount);
             Assert.Equal(slots, instance.Engine.SlotCount);
         }

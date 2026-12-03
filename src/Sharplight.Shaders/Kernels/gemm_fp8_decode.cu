@@ -20,16 +20,27 @@
 // add their sums through shared memory in a fixed order (ascending K ranges). A block runs F8D_RT row tiles. Per K block a warp
 // sums the block's MMAs in a fresh accumulator and adds it scaled by sx[t, block] * sw[n, block], as gemm_fp8_native.cu does.
 //
+// MULTI (2 or 3, not with DUAL): the multi-output form over the concatenated rows of two or three matrices of one K (q / k / v), each
+// with its own output (dense rows of its width), as in gemm_fp8_native.cu: rows [0, MULTI_O1) are w's into y, [MULTI_O1, MULTI_O2)
+// w_1's into y_1, the rest w_2's into y_2. MULTI_O1 and MULTI_O2 are multiples of 128, so a warp's rows lie in one matrix and each
+// output sums its K blocks exactly as the member's own launch of the same configuration does.
+//
 // Blocks walk the block tiles (F8D_RT row tiles) from blockIdx.x in steps of gridDim.x, so a grid of the GPU's resident blocks
 // runs as one wave. The weights do not depend on earlier launches: launched as a programmatic dependent, a block loads its first
 // F8D_DEPTH K blocks of weights (and asks L2 for the next F8D_L2 K blocks of its rows) before griddepcontrol.wait, so the weight
 // stream starts while the launch that writes x still runs.
 //
-// Specialization macros: K, N, Y_STRIDE, DUAL, F8D_EPI2 (DUAL), F8D_NT (token fragments: 1, 2 or 4), F8D_RF, F8D_KS, F8D_RT,
+// Specialization macros: K, N (all rows with MULTI), Y_STRIDE, DUAL, F8D_EPI2 (DUAL), MULTI, MULTI_O1, MULTI_O2, F8D_NT (token fragments: 1, 2 or 4), F8D_RF, F8D_KS, F8D_RT,
 // F8D_DEPTH (K blocks in flight per warp), F8D_L2 (K blocks prefetched to L2 before the wait, 0 for none). Requires
 // K % (128 * F8D_KS) == 0, N % 128 == 0, N % F8D_TILE_ROWS == 0. Grid: x = at most the block tiles.
 #ifndef DUAL
 #define DUAL 0
+#endif
+#ifndef MULTI
+#define MULTI 0
+#endif
+#if MULTI && DUAL
+#error "gemm_fp8_decode: MULTI with DUAL"
 #endif
 #ifndef F8D_NT
 #define F8D_NT 2
@@ -78,6 +89,16 @@ struct F8dParams
     const f8d_u8* w2;
 #endif
     float* y;
+#if MULTI
+    const f8d_u8* w_1;
+#if MULTI > 2
+    const f8d_u8* w_2;
+#endif
+    float* y_1;
+#if MULTI > 2
+    float* y_2;
+#endif
+#endif
     f8d_u32 T;
 };
 
@@ -156,8 +177,33 @@ extern "C" __global__ void __launch_bounds__(F8D_THREADS) gemm_fp8_decode(F8dPar
     // Per fragment: the code and scale pointers of row g of the block's current tile (row g + 8: K and 32 bytes further).
     const f8d_u8* wc[F8D_RF];
     const f8d_u8* wsc[F8D_RF];
+    // The warp's matrix, output and output row stride, and its first row in that matrix (MULTI: the member its rows lie in).
+    const f8d_u8* wb = p.w;
+    float* yb = p.y;
+    f8d_u32 ys = Y_STRIDE, nw = 0;
     auto rows = [&](f8d_u32 tile) {
-        const f8d_u32 n0 = (tile * F8D_RT + rt) * F8D_ROWS;
+        f8d_u32 n0 = (tile * F8D_RT + rt) * F8D_ROWS;
+#if MULTI
+        wb = p.w;
+        yb = p.y;
+        ys = MULTI_O1;
+        if (n0 >= MULTI_O1)
+        {
+#if MULTI > 2
+            const bool third = n0 >= MULTI_O2;
+            wb = third ? p.w_2 : p.w_1;
+            yb = third ? p.y_2 : p.y_1;
+            ys = third ? N - MULTI_O2 : MULTI_O2 - MULTI_O1;
+            n0 -= third ? MULTI_O2 : MULTI_O1;
+#else
+            wb = p.w_1;
+            yb = p.y_1;
+            ys = N - MULTI_O1;
+            n0 -= MULTI_O1;
+#endif
+        }
+#endif
+        nw = n0;
 #pragma unroll
         for (int f = 0; f < F8D_RF; f++)
         {
@@ -165,7 +211,7 @@ extern "C" __global__ void __launch_bounds__(F8D_THREADS) gemm_fp8_decode(F8dPar
             const f8d_u8* w = f < F8D_OUT_FRAGS ? p.w : p.w2;
             const f8d_u32 n = n0 + (f % F8D_OUT_FRAGS) * 16 + g;
 #else
-            const f8d_u8* w = p.w;
+            const f8d_u8* w = wb;
             const f8d_u32 n = n0 + f * 16 + g;
 #endif
             const f8d_u8* group = w + (n >> 7) * F8D_GROUP_BYTES;
@@ -357,7 +403,7 @@ extern "C" __global__ void __launch_bounds__(F8D_THREADS) gemm_fp8_decode(F8dPar
         // Lane outputs per fragment f, token fragment j: (row g, tokens 2 c, 2 c + 1) and (row g + 8, the same tokens).
         if (ks == 0)
         {
-            const f8d_u32 n0 = (tile * F8D_RT + rt) * F8D_ROWS;
+            const f8d_u32 n0 = nw;
 #pragma unroll
             for (int f = 0; f < F8D_OUT_FRAGS; f++)
             {
@@ -371,9 +417,9 @@ extern "C" __global__ void __launch_bounds__(F8D_THREADS) gemm_fp8_decode(F8dPar
                         if (t < p.T)
                         {
 #if DUAL
-                            p.y[(f8d_u64)t * Y_STRIDE + n] = F8D_EPI2(acc[f][j][e], acc[f + F8D_OUT_FRAGS][j][e]);
+                            yb[(f8d_u64)t * ys + n] = F8D_EPI2(acc[f][j][e], acc[f + F8D_OUT_FRAGS][j][e]);
 #else
-                            p.y[(f8d_u64)t * Y_STRIDE + n] = acc[f][j][e];
+                            yb[(f8d_u64)t * ys + n] = acc[f][j][e];
 #endif
                         }
                     }
