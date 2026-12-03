@@ -10,6 +10,11 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Qwen2.5-Omni speaks (#1029, docs/model-support.md section 45.5): the thinker's answers in the release's own voice (talker → streamed token2wav, voices Chelsie and
+  Ethan) on `/v1/chat/completions` with `modalities: ["text", "audio"]` (hosting pairs the release folder's `talker` and `spk_dict.pt`), and the thinker as a
+  turn-based `ISpeechConversation`. New: `SpeechConversationOptions.Voice`; the engine's hidden-state sink can take the prompt's rows; token2wav decodes in
+  streamed chunks (`Qwen25OmniToken2Wav.DecodeStreamingAsync`).
+
 Image inputs and model info over HTTP (#1151, docs/api-overview.md "Image generation"): `POST /v1/images/edits` (OpenAI's multipart form
   with `image` / `image[]` + `mask`; transparent mask pixels are regenerated) beside `/v1/images/generations`, and on both routes (JSON or
   multipart) `image`, `mask`, `strength`, `reference_images`, `controls` / `control_image` with scale, mode and step range, and the inpainting

@@ -7247,3 +7247,45 @@ with zeroed embeddings and TMRoPE positions).
 The whole class runs in 155 s on the Ryzen 9 9950X. Artifacts: `models/tiny-random-qwen2_5-omni-speech-issue-1028.tar.gz` (into `~/models/hf`; the tiny folder
 with `token2wav-reference/` and `talker-reference/`, supersedes `-issue-870`) and `refs/qwen25-omni-3b-talker-refs-issue-1028.tar.gz` (into
 `~/models/hf/Qwen2.5-Omni-3B`). Not done: the conversation (the thinker's hidden states and positions from the engine, thinker → talker → token2wav, #1029), GPU rows (#1030).
+
+### 45.5 Qwen2.5-Omni speech conversation (2026-12-03, issue #1029)
+
+Thinker → talker → token2wav wired together: Qwen2.5-Omni answers with speech, as `Qwen2_5OmniForConditionalGeneration.generate` does.
+- Engine: a hidden-state sink (`IHiddenStateSink`, #1058) can ask for the prompt's rows too (`IncludesPrompt`); the request then computes its whole prompt
+  (`BypassPrefixCache`). `ChatSpokenAnswer` hands the voice the prompt and fed answer tokens with their final hidden states, the prompt's M-RoPE positions
+  (`GenerationRequest.PromptPositions`, the next position) and which prompt rows media fills (`ChatAnswerRows`).
+- `Qwen25OmniChatSpeech` (an `IChatSpeechOutput`): the release's speech system prompt ("You are Qwen, a virtual human developed by the Qwen Team, ...") when the
+  conversation has no system turn; the talker's input = hidden state + the thinker's `token_embedding.weight` row (zero on media rows) per row, positions = the
+  prompt's + the next two text positions (`TalkerInput`); `Qwen25OmniTalker.Codes(..., produced:)` streams each code into `Qwen25OmniToken2Wav.DecodeStreamingAsync`.
+  Voices Chelsie (default) and Ethan, matched case-insensitively. The talker samples as generate (temperature 0.9, top-k 40, top-p 0.8, penalty 1.05).
+- Streamed token2wav (`Qwen25OmniToken2WavStream`): the flow over windows of whole DiT blocks (24 frames), each keeping 4 blocks (48 codes, 0.96 s) and computed
+  with up to 4 blocks of earlier frames and 2 blocks of later codes as context, from the single pass's starting noise per frame (rotary positions = absolute frames);
+  BigVGAN then vocodes the new mel with 64 frames of context on each side. The first audio needs 72 codes (1.44 s of speech); later chunks come every 48 codes.
+  A whole re-run over a growing prefix was not needed: the windows already match the single pass closely (below).
+- Hosting: the HF importer pairs a release folder with its talker (`<folder>/talker`) and token2wav (`spk_dict.pt`) (`FindPairedModels`; roles
+  `SpeechGenerator` / `SpeechDecoder`), and the thinker carries `qwen2vl.speech.qwen25_omni_talker`; `LlmChatModelLoader` then makes the chat model's own voice
+  `Qwen25OmniChatSpeech` (the MiniCPM-o voice otherwise), so `/v1/chat/completions` with `modalities: ["text", "audio"]` speaks in it.
+- `ISpeechConversation` (`Qwen25OmniConversation`, from `TaskClientProvider.Create<ISpeechConversation>` on the thinker, kind `text-generation`): turn-based, the
+  recording is one user turn, the thinker answers greedily (`TextSampling`), the talker speaks (`AudioSampling`, `SpeechConversationOptions.Voice`).
+  `RespondAsync` returns silence for the input's length followed by the reply; `RespondStreamingAsync` yields the reply's chunks with times from the input's end.
+
+Checked (`Qwen25OmniSpeechConversationTests`, Sharplight.TextToSpeech.Tests, CPU on fedora-blackwell; the references of section 45.4):
+
+| check | tiny random text / jfk | Qwen2.5-Omni-3B text | Qwen2.5-Omni-3B jfk |
+|---|---|---|---|
+| prompt text (with the speech system prompt), prompt ids, fed answer tokens | identical | identical (23 fed) | identical (39 fed) |
+| talker prompt rows from the chat path vs generate's, relative RMS | 2.6e-4 / 1.1e-4 | 1.2e-3 | 2.1e-3 |
+| talker reply rows, relative RMS | 2.5e-4 / 2.8e-5 | 4.0e-4 | 4.1e-4 |
+| talker M-RoPE positions | identical | identical | identical (audio rows on the next text positions) |
+
+| check | result |
+|---|---|
+| streamed vs single-pass mel, tiny: 40 codes (one window) / 150 codes (3 windows) | identical / 6.4e-8 |
+| streamed vs single-pass mel, 3B, 250 random codes (5 chunks) | 5.5e-4 relative RMS |
+| 3B chat answer in its own voice (Ethan, seeded talker) → whisper.cpp base.en | "The capital of France is Paris. If you want to know more about Paris or France, feel free to ask.": 20 of 20 words, 8 chunks, 7.3 s |
+| 3B conversation on jfk.wav (11 s) → whisper.cpp base.en | the 51-word reply word for word (17.5 s of speech) |
+| importer pairs the talker and token2wav (tiny, 3B) | yes |
+
+The whole class runs in about 7 minutes on the Ryzen 9 9950X (the two 3B end-to-end cases most of it). Not done: GPU rows (#1030), the conversation and the
+own voice in Studio's Converse page and `/v1/audio/conversation` (the thinker is a chat model, not a `speech-to-speech` one), speech that starts before the
+whole text answer (the talker reads reply row k only at its step k, so it could follow the thinker).

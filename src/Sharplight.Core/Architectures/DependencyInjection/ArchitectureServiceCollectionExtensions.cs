@@ -120,6 +120,7 @@ public static class ArchitectureServiceCollectionExtensions
                 .AddTaskClientFactory<Qwen25OmniToken2WavFactory>()
                 .AddModelAdapter<Qwen25OmniTalkerAdapter>()
                 .AddTaskClientFactory<Qwen25OmniTalkerFactory>()
+                .AddTaskClientFactory<Qwen25OmniConversationFactory>()
                 .AddAuxiliaryArchitecture(SnacParameters.Architecture, AuxiliaryRoles.Vocoder)
                 .AddModelAdapter<LatentDiffusionAdapter>()
                 .AddModelAdapter<FluxAdapter>()

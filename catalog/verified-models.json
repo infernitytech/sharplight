@@ -36347,7 +36347,7 @@
         "date": "2026-12-02",
         "tests": []
       },
-      "notes": "thinker only (chat with audio and image input; the Qwen2.5-VL tower, the chunked Whisper audio tower); the talker / token2wav (speech output, #870) and video input are not supported yet, but their weights are in the same shards, so the variant takes the whole release (the memory estimate counts them)",
+      "notes": "thinker (chat with audio and image input; the Qwen2.5-VL tower, the chunked Whisper audio tower) that speaks through the release\u0027s talker and token2wav (#1029: spoken chat answers in the voices Chelsie and Ethan, and a turn-based ISpeechConversation), loaded on the first spoken answer from the same shards and spk_dict.pt, so the variant takes the whole release (the memory estimate counts them)",
       "licenseNotice": "Qwen Research License: the weights are free for non-commercial use (research or evaluation) only; any commercial use needs a separate licence from Alibaba Cloud. If you use the model or its outputs to train a model you release, you must show \u0022Built with Qwen\u0022 or \u0022Improved using Qwen\u0022.",
       "doc": [
         {
@@ -36356,7 +36356,17 @@
             "repositories": "Qwen/Qwen2.5-Omni-3B",
             "formats": "safetensors (BF16)",
             "verification": "prompt, M-RoPE positions, audio rows and greedy answers identical to transformers on jfk.wav (11 s and 44 s); tiny Qwen2.5-Omni with an image \u002B audio turn vs transformers",
-            "notes": "thinker only (audio and image input); speech output (talker / token2wav, #870) and video input are not supported"
+            "notes": "thinker with audio and image input; it speaks its answers through the release\u0027s talker and token2wav (section 3.1)"
+          }
+        },
+        {
+          "section": "3.1",
+          "cells": {
+            "repositories": "Qwen/Qwen2.5-Omni-3B",
+            "formats": "safetensors (BF16; thinker, \u0060talker\u0060, \u0060spk_dict.pt\u0060 token2wav)",
+            "verification": "the talker\u0027s input built from the chat path (the engine\u0027s hidden states of the whole turn, input embeddings, M-RoPE positions) vs what transformers\u0027 generate hands the talker: prompt rows relative RMS 1.2e-3 / 2.1e-3, reply rows 4e-4, positions identical (text question; question \u002B jfk.wav); talker codes vs transformers as in model-support 45.4; streamed token2wav (block windows with look-back and look-ahead) vs the single-pass mel relative RMS 5.5e-4; whisper.cpp base.en hears a spoken chat answer (20 of 20 words, voice Ethan, 8 streamed chunks) and the conversation\u0027s reply to jfk.wav (51 of 51 words)",
+            "notes": "Turn-based, not full-duplex: the recording is one user turn, the thinker answers in text, then the talker and token2wav speak it in chunks of about a second while the codes are generated. Voices Chelsie (default) and Ethan. Also the model\u0027s own voice on /v1/chat/completions with modalities [\u0022text\u0022, \u0022audio\u0022]. The release\u0027s speech system prompt is added unless the conversation has its own. Verified on CPU.",
+            "date": "2026-12-03"
           }
         }
       ]
