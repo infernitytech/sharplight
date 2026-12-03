@@ -225,6 +225,32 @@ public sealed class Fp4GemmTests
     }
 
     /// <summary>
+    /// <see cref="NormWrittenActivations"/> with rows of 4096 values at decode batches (up to the SM count), which the CUDA provider normalizes
+    /// in 1024-thread "wide" workgroups. By default those steps keep <c>quantize_fp4</c> (#1126); with <c>SHARPLIGHT_NORM_FP4_WIDE_MIN_ROWS=17</c>
+    /// set for the test process the wide norms write the FP4 rows themselves, four threads per 16-value group (<c>fp4_quad</c>, #1209), and this
+    /// checks their codes, scales and row layout the same way.
+    /// </summary>
+    [Theory]
+    [InlineData("nvfp4", 24)]
+    [InlineData("nvfp4_gs", 64)]
+    public void NormWrittenWideRows(string fmt, int t)
+    {
+        const int K = 4096;
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, K);
+        var type = DataType.Get(fmt);
+        var h = tg.B.RmsNorm(tg.B.Add(x, x), null, 1e-6f);
+        tg.B.Output("q", tg.B.MatMul(h, tg.RandW("wq", type, 1f, 256, K)));
+        tg.B.Output("k", tg.B.MatMul(h, tg.RandW("wk", type, 1f, 128, K)));
+        var h2 = tg.B.RmsNorm(tg.B.Add(h, h), null, 1e-6f);
+        var gate = tg.B.MatMul(h2, tg.RandW("wg", type, 0.2f, 256, K));
+        var up = tg.B.MatMul(h2, tg.RandW("wu", type, 0.2f, 256, K));
+        tg.B.Output("y", tg.B.Mul(tg.B.Silu(gate), up));
+        Diff.Check("Fp4Gemm.normwide." + fmt, tg.B.Build(), new Step(t, 0, (x, ExactFp4(t, K, 29))), atol: Atol(fmt) * 6, rtol: Rtol(fmt), maxTokens: 128,
+            what: $"T={t}", rmsTol: OtherPathsRmsTol());
+    }
+
+    /// <summary>
     /// A gated MLP (gate / up with SiLU · mul, then down) of NVFP4 weights: on CUDA with <c>block_scaled_fp4</c>, from 65 rows the dual FP4 GEMM
     /// stores the down projection's FP4 activation rows itself (<c>F4_QOUT</c>, then <c>fp4_rescale</c>; #1126) instead of f32 rows that
     /// <c>quantize_fp4</c> converts, as it does at 64 rows. The product's FP4 activations put the result some percent (relative L2) from the
