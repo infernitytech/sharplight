@@ -111,6 +111,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   piece with `pread` (≤ 4 in flight), then touches it (disk speed, 3.3 GB/s; touching alone faults at 1-1.5 GB/s); `SHARPLIGHT_MTL_PREFAULT_READ=0` off.
   Evict a file from the page cache without sudo with `msync(MS_INVALIDATE)` on a mapping of it. Files written while a disk was nearly full can
   be 8 KiB-extent fragmented and read at 0.8 GB/s whatever the reader (`F_LOG2PHYS_EXT`); a plain copy fixes them.
+  The prefault `mlock`s the runs Metal wraps until the segment has committed the residency set, then unlocks (#1052, docs/macos.md
+  "Residency after the prefault"): under memory pressure the pages it read were evicted again, and `requestResidency` (which wires them)
+  faulted them back in at ~1 GB/s (1.2-3.9 s for 7 GB). `SHARPLIGHT_MTL_PREFAULT_LOCK=0` off; `SHARPLIGHT_LOAD_TIMING` prints `[load] residency set: ...`.
   Loads warn about such files (#938, `ModelFileFragmentation`: background extent count, log line prefix `ModelFileFragmentation.WarningPrefix`,
   which hosting / Studio route to their loggers as warnings; P/Invokes of variadic C functions on Apple arm64 must put the variadic arguments on the stack).
   Metal wraps only the runs of weights its kernels read in place (#940, `MappedWeightRuns`, docs/macos.md "Weights held once"): a wrapped

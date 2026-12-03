@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Sharplight.Metal.Interop;
 
 namespace Sharplight.Metal;
@@ -14,10 +15,20 @@ internal sealed unsafe class MetalResidencySet : IDisposable
     /// <summary>Initial capacity of the set (allocations; it grows as needed).</summary>
     private const nuint InitialCapacity = 256;
 
+    /// <summary><c>SHARPLIGHT_LOAD_TIMING</c> reports commits of at least this many bytes ...</summary>
+    private const long MinReportedBytes = 16 << 20;
+
+    /// <summary>... or that took at least this long.</summary>
+    private const double MinReportedMs = 5;
+
     private readonly Lock _lock = new();
     private readonly nint _queue;
     private bool _pending;
     private bool _disposed;
+    private int _pendingCount;
+    private long _pendingBytes;
+    private int _count;
+    private long _bytes;
 
     private MetalResidencySet(nint handle, nint queue)
     {
@@ -81,18 +92,22 @@ internal sealed unsafe class MetalResidencySet : IDisposable
         }
     }
 
-    /// <summary>Adds a buffer (committed by the next <see cref="CommitPending"/>).</summary>
-    internal void Add(nint buffer)
+    /// <summary>Adds a buffer of <paramref name="bytes"/> (committed by the next <see cref="CommitPending"/>).</summary>
+    internal void Add(nint buffer, long bytes)
     {
         lock (_lock)
         {
             ObjCRuntime.SendVoid(Handle, Selectors.AddAllocation, buffer);
             _pending = true;
+            _pendingCount++;
+            _pendingBytes += bytes;
+            _count++;
+            _bytes += bytes;
         }
     }
 
-    /// <summary>Removes a buffer and commits, so the set no longer refers to it when the caller releases it.</summary>
-    internal void Remove(nint buffer)
+    /// <summary>Removes a buffer of <paramref name="bytes"/> and commits, so the set no longer refers to it when the caller releases it.</summary>
+    internal void Remove(nint buffer, long bytes)
     {
         lock (_lock)
         {
@@ -104,25 +119,46 @@ internal sealed unsafe class MetalResidencySet : IDisposable
             ObjCRuntime.SendVoid(Handle, Selectors.RemoveAllocation, buffer);
             ObjCRuntime.SendVoid(Handle, Selectors.Commit);
             _pending = false;
+            _pendingCount = 0;
+            _pendingBytes = 0;
+            _count--;
+            _bytes -= bytes;
         }
     }
 
     /// <summary>
     /// Commits the buffers added since the last commit and asks Metal to make them resident; called before every command buffer of an
-    /// execution is encoded (a command buffer sees the set as committed when it is committed itself).
+    /// execution is encoded (a command buffer sees the set as committed when it is committed itself), and by a segment once its buffers
+    /// exist. <c>SHARPLIGHT_LOAD_TIMING</c> reports large or slow commits (#1052): <c>requestResidency</c> wires the pages of wrapped
+    /// model files, which costs seconds when they have to be read again.
     /// </summary>
     internal void CommitPending()
     {
         lock (_lock)
         {
-            if (!_pending)
+            if (!_pending || _disposed)
             {
                 return;
             }
 
+            long start = Stopwatch.GetTimestamp();
             ObjCRuntime.SendVoid(Handle, Selectors.Commit);
+            long committed = Stopwatch.GetTimestamp();
             ObjCRuntime.SendVoid(Handle, Selectors.RequestResidency);
+            if (DiagnosticSwitches.LoadTiming)
+            {
+                double commitMs = Stopwatch.GetElapsedTime(start, committed).TotalMilliseconds;
+                double residencyMs = Stopwatch.GetElapsedTime(committed).TotalMilliseconds;
+                if (_pendingBytes >= MinReportedBytes || commitMs + residencyMs >= MinReportedMs)
+                {
+                    Console.Error.WriteLine($"[load] residency set: {_pendingCount} buffers, {_pendingBytes / 1e9:F2} GB committed in "
+                        + $"{commitMs:F1} ms, requestResidency {residencyMs:F0} ms; set {_count} buffers, {_bytes / 1e9:F2} GB");
+                }
+            }
+
             _pending = false;
+            _pendingCount = 0;
+            _pendingBytes = 0;
         }
     }
 

@@ -1427,6 +1427,46 @@ large reads; each file was evicted from the page cache with `msync(MS_INVALIDATE
   still going into the compressor) were slower with the warm-up (359 MB prefix: 6.35 vs 3.73 s; 2.2 GB: 5.06 vs 3.83 s); no settled run was.
   Below ~1 GB available the planner refuses the 8B model on the CPU anyway ("Model does not fit").
 
+### Residency after the prefault (#1052)
+
+Report (M1 Pro 16 GB, Gemma 4 12B Q4_0 GGUF, 6.5 GB, `serve --ctx 8192 --slots 2 --kv-type q8_0`): after an 8-minute idle pause the
+segment build took 4.1-6.2 s instead of 0.5-0.7 s warm. `sample` put ~3.5 s into one `MetalResidencySet.CommitPending` →
+`-[IOGPUMetalResidencySet requestResidency]`, after the 1.6-1.9 s prefault. `requestResidency` wires the pages of the no-copy buffers.
+Pages that are not in memory any more are faulted in one read-ahead cluster at a time (as touching does, ~1 GB/s).
+
+The cause is the page cache, not the idle GPU. Measured on the Mac mini (M6, 16 GB, other agents' memory in use, 7.6 GB of swap)
+with the same GGUF (6.98 GB). Each run had the file evicted first (`msync(MS_INVALIDATE)`). Pressure came from 6-8.5 GB held by
+another process:
+
+- Right after reading the whole file and touching it, only 65-80 % of its pages were still cached under pressure (`mincore`). The
+  prefault's first pieces were evicted again while its last ones were read. `requestResidency` then took 1.2-3.9 s. With enough free
+  memory it took 46-76 ms for the same 7.65 GB, whether the file had been cold or warm before the prefault.
+- After 5-minute pauses, 3 of 4 runs had a slow `requestResidency` (3.3-6.2 s) and one a fast one (70 ms). The pause matters through
+  the memory others take meanwhile. "Right after another GPU run" is fast because the previous run has just freed its 7 GB.
+- Overlapping did not help. A background `requestResidency` started at the wrap and run beside the prefault took 6.2 s instead of
+  3.9 s after a pause, and the build took 6.40 s instead of 6.56 s. Residency without any prefault wires at 2.7 GB/s on an idle
+  machine (2.64 s vs 2.09 s prefault + 0.05 s). So the prefault stays, and its pages must stay in memory until they are wired.
+- **Fix: lock what will be wired.** The prefault (`MappedFilePrefault`) now `mlock`s the parts of each 8 MiB piece that fall in the
+  runs Metal wraps (`MappedWeightRuns`), right after reading the piece. The segment commits the residency set once its buffers exist and
+  then `munlock`s, so the GPU's wiring holds the pages from then on. Wired memory at the end is the same as before; it is only reached
+  earlier. When `mlock` fails (wired-memory limit: `vm.user_wire_limit`), the rest of the file is only touched.
+  `SHARPLIGHT_MTL_PREFAULT_LOCK=0` turns the locking off. Without a residency set (`SHARPLIGHT_MTL_RESIDENCY_SET=0`, macOS < 15),
+  nothing is locked.
+
+  | 7.5 GB held by another process (re-touched every 0.5 s), file cold | `requestResidency` | segment built | `Compiled 'decode'` (load) |
+  |---|---|---|---|
+  | Locked (default) | 152-160 ms | 2.44-2.60 s | 2.80-3.00 s |
+  | `SHARPLIGHT_MTL_PREFAULT_LOCK=0` | 1.70-3.05 s | 3.88-5.31 s | 4.31-5.60 s |
+
+  The runs alternated, three of each. Without pressure the two are the same: residency 47-183 ms, and warm-cache builds of 0.41-0.49 s.
+  The first request (14 prompt tokens, 8 generated) ran at 11.6-15.1 tok/s overall either way, so no cost moved into the first run.
+- `SHARPLIGHT_LOAD_TIMING=1` reports every commit of at least 16 MB or 5 ms:
+  `[load] residency set: 115 buffers, 7.65 GB committed in 0.0 ms, requestResidency 157 ms; set 115 buffers, 7.65 GB`. The
+  `mapping range wrapped` line also says how much the prefault locked (`6.96 GB locked`). A slow `requestResidency` together with
+  `0.00 GB locked` means the pages had to be read again.
+- After the same pauses, pipelines from the binary archive took 4-6.7 s summed over the load threads instead of 0.14-0.17 s. That
+  ran beside the prefault and the residency and did not lengthen the build here.
+
 ### Weights held once (#940)
 
 Report (M1 Pro, NativeAOT, the transcribe.cpp GGUFs): wired memory after loading Parakeet Ultra +1.64 GB (transcribe.cpp +0.92 GB) and
