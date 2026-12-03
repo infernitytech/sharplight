@@ -14,6 +14,7 @@ using Sharplight.Cuda;
 using Sharplight.Llm;
 using Sharplight.Runtime;
 using Sharplight.Samples;
+using Sharplight.Tasks;
 using Sharplight.Templating;
 
 args = BenchToggles.Take(args);
@@ -96,13 +97,14 @@ if (convert is not null)
     sw.Restart();
 }
 
-using var model = LlmModel.Load(runtime.Loader, modelPath, new LlmLoadOptions
+using var model = new LlmModel(TaskModel.Load(runtime.Loader, new LlmLoadOptions
 {
+    ModelPath = modelPath,
     Auxiliary = draft is null ? new Dictionary<string, string>(StringComparer.Ordinal) : new Dictionary<string, string>(StringComparer.Ordinal) { [Sharplight.Vision.AuxiliaryRoles.Draft] = draft },
     Devices = slots,
     Fallback = fallback,
     ContextLength = 2048,
-});
+}));
 result["load_ms"] = sw.ElapsedMilliseconds;
 var tok = model.Tokenizer;
 

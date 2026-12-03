@@ -2,6 +2,7 @@ using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 
 namespace Sharplight.Families.Tests;
 
@@ -111,7 +112,7 @@ public class DecoderFitTests
     }
 
     private static LlmModel Load(string path, IComputeDevice device)
-        => LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = Context, MaxBatchTokens = Rows });
+        => new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = Context, MaxBatchTokens = Rows }));
 
     /// <summary>
     /// Greedy tokens of a prompt longer than a quarter of the rows per step (prefilled in several steps by the smaller decoder); the engine

@@ -105,7 +105,7 @@ if (llm is not null)
 json.WriteStartArray("onnx");
 foreach (string path in onnx)
 {
-    var graph = new ArchitectureCatalog([new OnnxGraphAdapter()])
+    var graph = new ModelLoader(new ModelImporterCatalog([]), new ArchitectureCatalog([new OnnxGraphAdapter()]))
         .Build(new ModelSourceSet { Primary = OnnxImporter.Open(path, new OnnxImportOptions()) })
         .Graph(OnnxGraphAdapter.MainGraph);
     using var device = cpu.OpenDevice(info);

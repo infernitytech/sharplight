@@ -8,6 +8,7 @@ using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Speculative;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vision;
 using Sharplight.Vulkan;
 
@@ -105,11 +106,12 @@ public partial class SpeculativeDecodingTests
             Pending: e.GetProperty("pending").GetInt32(),
             Drafts: e.GetProperty("drafts").EnumerateArray().Select(t => t.GetInt32()).ToArray())).ToList();
         using var device = OpenDevice(vulkan);
-        using var model = LlmModel.Load(TestHost.Loader, target, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = target,
             Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 64, DeviceSampling = vulkan,
             Auxiliary = { [AuxiliaryRoles.Draft] = drafter },
-        });
+        }));
         var decoder = model.CreateBatchDecoder(Slots, maxLogitsRows: Slots * (Drafts + 1), draftTokens: Drafts);
         var recorder = new RecordingSpeculator(model.CreateMtpSpeculator(Slots, Drafts));
         var outputs = await Generate(model, decoder, recorder, [.. cases.Select(c => c.Prompt)], SamplingOptions.Greedy, TestContext.Current.CancellationToken);
@@ -137,12 +139,13 @@ public partial class SpeculativeDecodingTests
         Assert.SkipUnless(Path.Exists(modelPath), $"{modelPath} not present");
         using var device = OpenDevice(vulkan);
         using var fallback = cpuFallback && vulkan ? OpenDevice(false) : null;
-        using var model = LlmModel.Load(TestHost.Loader, modelPath, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = modelPath,
             Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 64, DeviceSampling = deviceSampling,
             Auxiliary = new Dictionary<string, string>(auxiliary ?? new Dictionary<string, string>()),
             Fallback = fallback is null ? null : new DeviceSlot { Device = fallback },
-        });
+        }));
         Assert.True(model.HasDraftHead);
         check?.Invoke(model);
         var rng = new Random(11);
@@ -194,10 +197,11 @@ public partial class SpeculativeDecodingTests
         Assert.SkipUnless(Directory.Exists(ModelPath), $"{ModelPath} not present");
         using var device = OpenDevice(vulkan: true);
         Assert.True(device.SharesWeights);
-        using var model = LlmModel.Load(TestHost.Loader, ModelPath, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = ModelPath,
             Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 64, DeviceSampling = false,
-        });
+        }));
         static HashSet<IWeightSource> Sources(ComputeGraph g)
             => g.Nodes.SelectMany(n => n.Inputs).Where(v => v.Weight is not null).Select(v => v.Weight!.Source).ToHashSet<IWeightSource>(ReferenceEqualityComparer.Instance);
         var decodeSources = Sources(model.Definition.Graph(WellKnown.DecodeGraph));
@@ -226,7 +230,7 @@ public partial class SpeculativeDecodingTests
     {
         Assert.SkipUnless(Directory.Exists(ModelPath), $"{ModelPath} not present");
         using var device = OpenDevice(vulkan: false);
-        using var model = LlmModel.Load(TestHost.Loader, ModelPath, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 64 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = ModelPath, Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 64 }));
         var plain = model.EstimateFootprint(Slots, 512, maxLogitsRows: Slots * (Drafts + 1));
         var spec = model.EstimateFootprint(Slots, 512, draftTokens: Drafts);
         var withHead = model.EstimateFootprint(Slots, 512, draftTokens: Drafts, draftHead: true);

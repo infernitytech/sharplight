@@ -22,6 +22,7 @@ using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 
 args = BenchToggles.Take(args);
 var argv = args.ToList();
@@ -118,12 +119,13 @@ int slots = int.Parse(Opt("--slots", "8")!);
 int ctx = int.Parse(Opt("--ctx", "512")!);
 int depth = int.Parse(Opt("--depth", "64")!);
 int reps = int.Parse(Opt("--reps", "20")!);
-using var model = LlmModel.Load(loader, argv[0], new LlmLoadOptions
+using var model = new LlmModel(TaskModel.Load(loader, new LlmLoadOptions
 {
+    ModelPath = argv[0],
     Devices = [.. devices.Select((d, i) => new DeviceSlot { Device = d, Weight = Opt("--split") is { } split ? double.Parse(split.Split(',')[i], CultureInfo.InvariantCulture) : 1 })],
     ContextLength = ctx,
     MaxBatchTokens = int.Parse(Opt("--batch", "512")!),
-});
+}));
 Console.WriteLine($"stages: {string.Join(" | ", devices.Select(d => d.Info.Name))}");
 
 var rng = new Random(1);

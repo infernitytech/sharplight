@@ -3,6 +3,7 @@ using System.Text.Json;
 using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Models;
+using Sharplight.Tasks;
 using Sharplight.Templating;
 using Sharplight.Tensors;
 
@@ -132,6 +133,6 @@ public class Lfm3VlVisionTests
             $"LFM3-VL-2B {file}, the mmproj, moon-640x480.png or reference_moon.json not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        return LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions { Devices = [slot!], ContextLength = 2048, KvCacheType = kvCache, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj } });
+        return new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = gguf, Devices = [slot!], ContextLength = 2048, KvCacheType = kvCache, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj } }));
     }
 }

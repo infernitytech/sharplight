@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 
 namespace Sharplight.Serving.Tests;
 
@@ -29,7 +30,7 @@ public class RealModelTextGeneratorTests
         var slot = new DeviceSlot { Device = device };
 
         string expected;
-        using (var model = LlmModel.Load(TestHost.Loader, ModelPath, new LlmLoadOptions { Devices = [slot], ContextLength = 1024 }))
+        using (var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = ModelPath, Devices = [slot], ContextLength = 1024 })))
         {
             Assert.Equal(ModelKinds.TextGeneration, model.Description.Kind);
             using (var session = model.CreateSession())

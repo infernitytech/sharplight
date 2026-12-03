@@ -3,6 +3,7 @@ using Sharplight.Architectures;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vision;
 
 namespace Sharplight.Families.Tests;
@@ -89,11 +90,12 @@ public partial class SpeculativeDecodingTests
         Assert.SkipUnless(DrafterPresent(drafter) && File.Exists(referencePath), $"{drafter} or its reference not present");
         using var reference = JsonDocument.Parse(File.ReadAllText(referencePath));
         using var device = OpenDevice(vulkan);
-        using var model = LlmModel.Load(TestHost.Loader, target, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = target,
             Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 64, DeviceSampling = vulkan,
             Auxiliary = { [AuxiliaryRoles.Draft] = drafter },
-        });
+        }));
         var cases = reference.RootElement.EnumerateArray().Select(e =>
         {
             var engine = e.GetProperty("engine");
@@ -190,11 +192,12 @@ public partial class SpeculativeDecodingTests
         Assert.SkipUnless(DrafterPresent(drafter) && File.Exists(referencePath), $"{drafter} or its reference not present");
         using var reference = JsonDocument.Parse(File.ReadAllText(referencePath));
         using var device = OpenDevice(vulkan);
-        using var model = LlmModel.Load(TestHost.Loader, target, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = target,
             Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 64, DeviceSampling = vulkan,
             Auxiliary = { [AuxiliaryRoles.Draft] = drafter },
-        });
+        }));
         Assert.Equal(contextPass, model.Definition.Graphs.ContainsKey(WellKnown.DraftContextGraph));
         if (!contextPass)
         {
@@ -251,11 +254,12 @@ public partial class SpeculativeDecodingTests
             "SHARPLIGHT_TEST_DFLASH_TARGET / SHARPLIGHT_TEST_DFLASH_DRAFTER not set");
         int drafts = int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_DFLASH_DRAFTS"), out int d) ? d : 7;
         using var device = OpenDevice(vulkan: true);
-        using var model = LlmModel.Load(TestHost.Loader, target, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = target,
             Devices = [new DeviceSlot { Device = device }], ContextLength = 1024, MaxBatchTokens = 128, DeviceSampling = true,
             Auxiliary = { [AuxiliaryRoles.Draft] = drafter },
-        });
+        }));
         const string Text = "Write a Python function that returns the n-th Fibonacci number iteratively, with a docstring and type hints.\n\n```python\n";
         int[] prompt = [.. model.Tokenizer.Encode(Text, addSpecial: true, parseSpecial: false)];
         var ct = TestContext.Current.CancellationToken;

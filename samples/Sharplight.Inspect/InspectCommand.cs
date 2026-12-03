@@ -54,7 +54,7 @@ internal sealed class InspectCommand
     {
         try
         {
-            return loader.Build(modelPath);
+            return loader.Build(loader.Open(modelPath));
         }
         catch (NotSupportedException error)
         {

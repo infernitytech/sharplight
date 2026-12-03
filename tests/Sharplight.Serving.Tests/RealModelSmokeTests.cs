@@ -2,6 +2,7 @@ using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 
 namespace Sharplight.Serving.Tests;
 
@@ -18,7 +19,7 @@ public class RealModelSmokeTests
         var avail = TestHost.Providers.Discover().Where(x => x.Availability.IsAvailable).ToList();
         var provider = avail.Where(x => x.Provider.Name != "cpu").Concat(avail).First().Provider;
         using var device = provider.OpenDevice(TestHost.DefaultDevice(provider)!, new DeviceOptions());
-        using var model = LlmModel.Load(TestHost.Loader, ModelPath, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 2048, MaxBatchTokens = 256 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = ModelPath, Devices = [new DeviceSlot { Device = device }], ContextLength = 2048, MaxBatchTokens = 256 }));
         using var engine = new InferenceEngine(new SessionBatchDecoder(model.CreateSession()), model.Tokenizer);
         var svc = new ModelService(engine, model.ChatTemplate, new ModelServiceOptions { ModelName = "qwen3" });
 

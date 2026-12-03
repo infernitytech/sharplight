@@ -3,6 +3,7 @@ using Sharplight.Architectures;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Tensors;
 using Sharplight.Vision;
 
@@ -102,11 +103,12 @@ public partial class SpeculativeDecodingTests
         Dictionary<string, List<(int[] Context, int[] Drafts)>> proposals = [];
         foreach (var form in new[] { "gguf", "mtp", "bundled" })
         {
-            using var model = LlmModel.Load(TestHost.Loader, Inkling2DsparkTarget, new LlmLoadOptions
+            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
             {
+                ModelPath = Inkling2DsparkTarget,
                 Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 64, DeviceSampling = vulkan,
                 Auxiliary = { [AuxiliaryRoles.Draft] = Inkling2DsparkDrafter(form) },
-            });
+            }));
             Assert.True(model.HasDraftHead);
             Assert.Equal(DflashDraftHead.TapsOutput, model.Definition.Properties[WellKnown.DraftHiddenSource]);
             Assert.Equal(4, model.Definition.Property<int>(WellKnown.DraftBlockSize));

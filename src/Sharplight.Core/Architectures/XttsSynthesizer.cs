@@ -62,7 +62,7 @@ internal sealed class XttsSynthesizer : ISpeechSynthesizer, IVoiceCloner
     public XttsSynthesizer(TaskModel model)
     {
         _model = model;
-        _llm = LlmModel.FromTaskModel(model);
+        _llm = new LlmModel(model, leaveOpen: true);
         _tokenizer = _llm.Tokenizer;
         var text = model.Description.Component(XttsAdapter.TextModelRole);
         _startText = text.ConfigValue("startText", 261);
@@ -276,7 +276,7 @@ internal sealed class XttsSynthesizer : ISpeechSynthesizer, IVoiceCloner
             return [];
         }
 
-        var vocoder = _vocoder ??= _model.CompileComponent(XttsAdapter.VocoderRole, null, null, cancellationToken);
+        var vocoder = _vocoder ??= _model.CompileComponent(XttsAdapter.VocoderRole, null, null, cancellationToken: cancellationToken);
         vocoder.SetInput<float>(Input(vocoder, XttsVocoderGraph.LatentsInput), frames);
         vocoder.SetInput<float>(Input(vocoder, XttsVocoderGraph.SpeakerInput), voice.Speaker);
         var run = new RunParameters();

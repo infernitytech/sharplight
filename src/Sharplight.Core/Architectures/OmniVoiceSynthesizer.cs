@@ -41,7 +41,7 @@ internal sealed partial class OmniVoiceSynthesizer : ISpeechSynthesizer, IVoiceC
     public OmniVoiceSynthesizer(TaskModel model)
     {
         _model = model;
-        _llm = LlmModel.FromTaskModel(model);
+        _llm = new LlmModel(model, leaveOpen: true);
         var text = model.Description.Component(OmniVoiceAdapter.TextModelRole);
         _codebooks = text.ConfigValue("codebooks", 8);
         _audioVocab = text.ConfigValue("audioVocab", 1025);
@@ -256,7 +256,7 @@ internal sealed partial class OmniVoiceSynthesizer : ISpeechSynthesizer, IVoiceC
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        var encoder = _encoder ??= _model.CompileComponent(OmniVoiceAdapter.CodecEncoderRole, AudioCodecGraphs.EncodeGraph, null, cancellationToken);
+        var encoder = _encoder ??= _model.CompileComponent(OmniVoiceAdapter.CodecEncoderRole, AudioCodecGraphs.EncodeGraph, null, cancellationToken: cancellationToken);
         var audio = samples.AsSpan(0, frames * _samplesPerFrame).ToArray();
         encoder.SetInput<float>(encoder.Graph.Inputs.First(v => v.Input!.Name == AudioCodecGraphs.AudioInput), audio);
         var parameters = new RunParameters();
@@ -404,7 +404,7 @@ internal sealed partial class OmniVoiceSynthesizer : ISpeechSynthesizer, IVoiceC
             spans[(2 * (c + i)) + 1] = t;
         }
 
-        var denoise = _denoise ??= _model.CompileComponent(OmniVoiceAdapter.TextModelRole, WellKnown.DenoiseGraph, null, cancellationToken);
+        var denoise = _denoise ??= _model.CompileComponent(OmniVoiceAdapter.TextModelRole, WellKnown.DenoiseGraph, null, cancellationToken: cancellationToken);
         denoise.SetInput<float>(denoise.Graph.Inputs.First(v => v.Input!.Name == "embeddings"), embeddings);
         denoise.SetInput<int>(denoise.Graph.Inputs.First(v => v.Input!.Name == PackedSequences.PositionsInput), positions);
         denoise.SetInput<int>(denoise.Graph.Inputs.First(v => v.Input!.Name == PackedSequences.RowSpansInput), spans);
@@ -576,7 +576,7 @@ internal sealed partial class OmniVoiceSynthesizer : ISpeechSynthesizer, IVoiceC
     {
         ArgumentNullException.ThrowIfNull(codes);
         int frames = codes.Length / _codebooks;
-        var decoder = _decoder ??= _model.CompileComponent(OmniVoiceAdapter.CodecRole, AudioCodecGraphs.DecodeGraph, null, cancellationToken);
+        var decoder = _decoder ??= _model.CompileComponent(OmniVoiceAdapter.CodecRole, AudioCodecGraphs.DecodeGraph, null, cancellationToken: cancellationToken);
         var mask = new float[_codebooks];
         mask.AsSpan().Fill(1f);
         decoder.SetInput<float>(decoder.Graph.Inputs.First(v => v.Input!.Name == AudioCodecGraphs.MaskInput), mask);

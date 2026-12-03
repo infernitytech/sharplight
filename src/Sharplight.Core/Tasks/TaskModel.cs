@@ -70,8 +70,7 @@ public sealed class TaskModel : IDisposable
     public ArchitectureCatalog Architectures { get; }
 
     /// <summary>
-    /// Cancels the model's compilations (<see cref="Compile(ComputeGraph, IReadOnlyDictionary{string, long}?, long?, long?)"/>,
-    /// <see cref="CompileComponent(string, string?, IReadOnlyDictionary{string, long}?)"/>): <see cref="TaskLoadOptions.CancellationToken"/>
+    /// Cancels the model's compilations (<see cref="Compile"/>, <see cref="CompileComponent"/>): <see cref="TaskLoadOptions.CancellationToken"/>
     /// together with the token given to <see cref="Load(ModelLoader, TaskLoadOptions, CancellationToken)"/>. Task clients that do long
     /// work of their own outside compilation may observe it too.
     /// </summary>
@@ -80,7 +79,7 @@ public sealed class TaskModel : IDisposable
     /// <summary>
     /// How the model was loaded and compiled so far: time per load stage, and per device the kernels compiled or taken from caches, the
     /// pipelines created or taken from stored device code and the stored device code rejected. Every later compilation of the model
-    /// (clients, components, <c>LlmModel.FromTaskModel</c> views) adds to it.
+    /// (clients, components, <c>LlmModel</c> views) adds to it.
     /// </summary>
     public ModelLoadStatistics LoadStatistics => Statistics.Snapshot(Artifacts);
 
@@ -90,7 +89,10 @@ public sealed class TaskModel : IDisposable
     /// <summary>The options the model was loaded with; also used for every compilation.</summary>
     public TaskLoadOptions Options { get; }
 
-    /// <summary>The precompiled-artifact routing every compilation of this model consults and records into.</summary>
+    /// <summary>
+    /// The precompiled-artifact routing every compilation of this model consults and records into. <see cref="CompilationArtifacts.Export"/>
+    /// gives the artifact sets recorded so far, e.g. to store with <c>ModelPackage.AddArtifacts</c> so later loads skip kernel compilation.
+    /// </summary>
     public CompilationArtifacts Artifacts { get; }
 
     /// <summary>Weight buffers shared by all graphs compiled from this model, so components that share weights upload them once per device.</summary>
@@ -105,16 +107,18 @@ public sealed class TaskModel : IDisposable
     private readonly Lazy<Runtime.Experts.ExpertStore?> _diskExperts;
 
     /// <summary>
-    /// Loads <see cref="TaskLoadOptions.ModelPath"/> through the loader's importers and architectures (the same load path as
-    /// <c>LlmModel</c>). Nothing is compiled until a client or <see cref="Compile(ComputeGraph, IReadOnlyDictionary{string, long}?, long?, long?)"/> asks for a graph.
+    /// Loads <see cref="TaskLoadOptions.ModelPath"/> (plus <see cref="TaskLoadOptions.Auxiliary"/>) through the loader's importers and
+    /// architectures: the one load path of every model kind. Nothing is compiled until a client or
+    /// <see cref="Compile"/> asks for a graph; text generation is a view of the loaded model (<c>new LlmModel(model)</c>).
     /// </summary>
     /// <param name="loader">The model loader (from the service container: <c>services.AddSharplight()</c>).</param>
-    /// <param name="options">Model path, devices and compile settings; kept for every later compilation.</param>
+    /// <param name="options">Model path, devices and compile settings; kept for every later compilation. <see cref="TaskLoadOptions.Devices"/>
+    /// may be empty for a model that is only inspected or sized (compiling it then fails).</param>
     /// <param name="cancellationToken">Abandons the model, like <see cref="TaskLoadOptions.CancellationToken"/>: cancels loading between stages
     /// and every later compilation of the model (<see cref="CancellationToken"/>), which then throws <see cref="OperationCanceledException"/>.</param>
     /// <returns>The loaded model; the caller disposes it after every client created from it.</returns>
     /// <exception cref="OperationCanceledException">The load was cancelled; what it opened is released.</exception>
-    /// <exception cref="ArgumentException">No model path or no device is configured.</exception>
+    /// <exception cref="ArgumentException">No model path is configured.</exception>
     /// <exception cref="NotSupportedException">No registered importer or architecture adapter handles the model.</exception>
     public static TaskModel Load(ModelLoader loader, TaskLoadOptions options, CancellationToken cancellationToken = default)
     {
@@ -125,27 +129,71 @@ public sealed class TaskModel : IDisposable
             throw new ArgumentException("TaskLoadOptions.ModelPath is not set.", nameof(options));
         }
 
-        if (options.Devices.Count == 0)
-        {
-            throw new ArgumentException("TaskLoadOptions.Devices is empty: give at least one device.", nameof(options));
-        }
+        return Load(loader, options.ModelPath, options, cancellationToken);
+    }
 
+    /// <summary>
+    /// <see cref="Load(ModelLoader, TaskLoadOptions, CancellationToken)"/> of a path the caller keeps apart from the options (hosted model
+    /// loaders, package compilation), so shared options need not be copied; <see cref="TaskLoadOptions.ModelPath"/> is not used.
+    /// </summary>
+    internal static TaskModel Load(ModelLoader loader, string path, TaskLoadOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(loader);
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        ArgumentNullException.ThrowIfNull(options);
+        return Load(loader, options, (adapter, statistics, token, transform) => loader.Load(path, options.Auxiliary, adapter, statistics, options.Log, token, transform),
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Builds the model from sources that are already open: those of <see cref="ModelLoader.Open"/>, the file starts of
+    /// <see cref="ModelLoader.OpenHeader"/> (a partial download, which can be sized but not run: reading weights that are not there fails),
+    /// or a source an importer opened from memory. <see cref="TaskLoadOptions.ModelPath"/> and <see cref="TaskLoadOptions.Auxiliary"/> are
+    /// not used.
+    /// </summary>
+    /// <param name="loader">The model loader (from the service container).</param>
+    /// <param name="sources">The sources; the model owns their resources (also when building it fails).</param>
+    /// <param name="options">Devices and compile settings, as for <see cref="Load(ModelLoader, TaskLoadOptions, CancellationToken)"/>.</param>
+    /// <param name="cancellationToken">Abandons the model: cancels the build and the model's later compilations.</param>
+    /// <returns>The loaded model; the caller disposes it.</returns>
+    /// <exception cref="OperationCanceledException">The load was cancelled; the sources are released.</exception>
+    /// <exception cref="NotSupportedException">No registered architecture adapter handles the model.</exception>
+    public static TaskModel Load(ModelLoader loader, ModelSourceSet sources, TaskLoadOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(loader);
+        ArgumentNullException.ThrowIfNull(sources);
+        ArgumentNullException.ThrowIfNull(options);
+        return Load(loader, options, (adapter, statistics, token, transform) => loader.Load(sources, adapter, statistics, options.Log, token, transform),
+            cancellationToken);
+    }
+
+    private static TaskModel Load(ModelLoader loader, TaskLoadOptions options,
+        Func<AdapterOptions, LoadStatisticsRecorder, CancellationToken, Func<ModelSourceSet, ModelSourceSet>?, (ModelDefinition Definition, ModelSource Source)> load,
+        CancellationToken cancellationToken)
+    {
         FeatureToggles.Apply(options.FeatureToggles);
         var stopwatch = Stopwatch.StartNew();
-        var adapter = options.ContextLength > 0 && options.Adapter.ContextLength == 0 ? options.Adapter.WithContext(options.ContextLength) : options.Adapter;
+        var adapter = options.LoadAdapter();
         var cancellation = LinkedCancellation.Of(options.CancellationToken, cancellationToken);
         var statistics = new LoadStatisticsRecorder(options.Progress);
         ModelDefinition definition;
         ModelSource source;
         try
         {
-            (definition, source) = loader.Load(options.ModelPath, options.Auxiliary, adapter, statistics, options.Log, cancellation.Token,
+            (definition, source) = load(adapter, statistics, cancellation.Token,
                 HalfPrecisionMatrices.Enabled(options.HalfPrecisionMatrices, options.Devices) ? HalfPrecisionMatrices.Transform : null);
         }
         catch
         {
             cancellation.Dispose();
             throw;
+        }
+
+        var kvStates = definition.States.Where(st => st.Kind is StateKind.KeyCache or StateKind.ValueCache).ToList();
+        int kept = kvStates.Count(st => st.Type != adapter.KvCacheType);
+        if (kept > 0 && adapter.KvCacheType.BlockSize > 1)
+        {
+            options.Log?.Invoke($"KV cache: {kept} of {kvStates.Count} caches stay f16 (rows are not whole {adapter.KvCacheType} blocks).");
         }
 
         var model = new TaskModel(definition, source, options, loader.Architectures, cancellation, statistics);
@@ -223,62 +271,26 @@ public sealed class TaskModel : IDisposable
     /// (<see cref="ModelComponent.SymbolBounds"/>) under <paramref name="symbolBounds"/>; consults and records precompiled artifacts. Bounds
     /// of the row symbol (<see cref="WellKnown.TokenSymbol"/>) and the context symbol (<see cref="WellKnown.ContextSymbol"/>) replace
     /// <see cref="TaskLoadOptions.MaxBatchTokens"/> and <see cref="TaskLoadOptions.ContextLength"/> (a speech decoder's fixed context, for
-    /// example), as in package precompilation.
-    /// </summary>
-    /// <param name="role">The component role.</param>
-    /// <param name="graph">One of the component's graph names, or <see langword="null"/> for its first graph.</param>
-    /// <param name="symbolBounds">Bounds that override the component's defaults, or <see langword="null"/>.</param>
-    /// <exception cref="KeyNotFoundException">The component does not exist or has no such graph.</exception>
-    public CompiledModel CompileComponent(string role, string? graph = null, IReadOnlyDictionary<string, long>? symbolBounds = null)
-        => CompileComponent(role, graph, symbolBounds, dimensions: null);
-
-    /// <summary>
-    /// Compiles a graph of a component like <see cref="CompileComponent(string, string?, IReadOnlyDictionary{string, long}?)"/>, taken
-    /// from the model rebuilt with other fixed sizes (<see cref="DefinitionFor"/>) when <paramref name="dimensions"/> is not empty.
+    /// example), as in package precompilation. With <paramref name="dimensions"/> the graph is taken from the model rebuilt with other fixed
+    /// sizes (<see cref="DefinitionFor"/>).
     /// </summary>
     /// <param name="role">The component role.</param>
     /// <param name="graph">One of the component's graph names, or <see langword="null"/> for its first graph.</param>
     /// <param name="symbolBounds">Bounds that override the component's defaults, or <see langword="null"/>.</param>
     /// <param name="dimensions">Fixed sizes by name (<see cref="AdapterOptions.Dimensions"/>), or <see langword="null"/> for the built ones.</param>
-    /// <exception cref="KeyNotFoundException">The component does not exist or has no such graph.</exception>
-    public CompiledModel CompileComponent(string role, string? graph, IReadOnlyDictionary<string, long>? symbolBounds,
-        IReadOnlyDictionary<string, long>? dimensions)
-        => CompileComponent(role, ResolveComponentGraph(role, graph, dimensions), symbolBounds);
-
-    /// <summary>
-    /// Compiles a graph of a component like <see cref="CompileComponent(string, string?, IReadOnlyDictionary{string, long}?, IReadOnlyDictionary{string, long}?)"/>,
-    /// also cancelled by a request's own token: a client's lazy first compile stops when the request that triggered it is cancelled,
-    /// not only with the model (<see cref="CancellationToken"/>).
-    /// </summary>
-    /// <param name="role">The component role.</param>
-    /// <param name="graph">One of the component's graph names, or <see langword="null"/> for its first graph.</param>
-    /// <param name="symbolBounds">Bounds that override the component's defaults, or <see langword="null"/>.</param>
-    /// <param name="dimensions">Fixed sizes by name (<see cref="AdapterOptions.Dimensions"/>), or <see langword="null"/> for the built ones.</param>
-    /// <param name="cancellationToken">The request's token. It cancels this compilation only: the compiled model it returns is not tied to it,
-    /// so clients may cache it for later requests. A cancelled compilation throws <see cref="OperationCanceledException"/> and caches nothing,
-    /// so the next request compiles again.</param>
+    /// <param name="cancellationToken">A request's own token, besides the model's (<see cref="CancellationToken"/>): a client's lazy first
+    /// compile stops when the request that triggered it is cancelled. It cancels this compilation only: the compiled model it returns is not
+    /// tied to it, so clients may cache it for later requests. A cancelled compilation throws <see cref="OperationCanceledException"/> and
+    /// caches nothing, so the next request compiles again.</param>
     /// <exception cref="KeyNotFoundException">The component does not exist or has no such graph.</exception>
     /// <exception cref="OperationCanceledException">The request or the model was cancelled.</exception>
-    public CompiledModel CompileComponent(string role, string? graph, IReadOnlyDictionary<string, long>? symbolBounds,
-        IReadOnlyDictionary<string, long>? dimensions, CancellationToken cancellationToken)
+    public CompiledModel CompileComponent(string role, string? graph = null, IReadOnlyDictionary<string, long>? symbolBounds = null,
+        IReadOnlyDictionary<string, long>? dimensions = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var resolved = ResolveComponentGraph(role, graph, dimensions);
-        return WithRequestToken(cancellationToken, token => CompileComponent(role, resolved, symbolBounds, allowReducedPrecision: null, token));
+        return WithRequestToken(cancellationToken, token => CompileResolved(role, resolved, symbolBounds, allowReducedPrecision: null, token));
     }
-
-    /// <summary>
-    /// Compiles a graph of a component like <see cref="CompileComponent(string, string?, IReadOnlyDictionary{string, long}?)"/>, also
-    /// cancelled by a request's own token (see <see cref="CompileComponent(string, string?, IReadOnlyDictionary{string, long}?, IReadOnlyDictionary{string, long}?, System.Threading.CancellationToken)"/>).
-    /// </summary>
-    /// <param name="role">The component role.</param>
-    /// <param name="graph">One of the component's graph names, or <see langword="null"/> for its first graph.</param>
-    /// <param name="symbolBounds">Bounds that override the component's defaults, or <see langword="null"/>.</param>
-    /// <param name="cancellationToken">The request's token; cancels this compilation only.</param>
-    /// <exception cref="KeyNotFoundException">The component does not exist or has no such graph.</exception>
-    /// <exception cref="OperationCanceledException">The request or the model was cancelled.</exception>
-    public CompiledModel CompileComponent(string role, string? graph, IReadOnlyDictionary<string, long>? symbolBounds, CancellationToken cancellationToken)
-        => CompileComponent(role, graph, symbolBounds, dimensions: null, cancellationToken);
 
     /// <summary>
     /// Runs a compilation of this model with a token that the model's token (<see cref="CancellationToken"/>) and, while
@@ -319,7 +331,7 @@ public sealed class TaskModel : IDisposable
     /// otherwise <see cref="ActivationPrecision.Half"/>. Nothing is measured, and the result is <see cref="ActivationPrecision.Half"/>,
     /// when <see cref="TaskLoadOptions.AllowReducedPrecision"/> is off or no configured device multiplies f16 matrices (the CPU). The
     /// measured range is recorded in the model's compilation artifacts (<see cref="Artifacts"/>, stored with a package by
-    /// <see cref="ExportCompilation"/>) and read from there by later loads. Thread-safe; concurrent callers for one graph share one
+    /// <see cref="CompilationArtifacts.Export"/> of <see cref="Artifacts"/>) and read from there by later loads. Thread-safe; concurrent callers for one graph share one
     /// measurement.
     /// </summary>
     /// <param name="role">The component role.</param>
@@ -360,7 +372,7 @@ public sealed class TaskModel : IDisposable
             try
             {
                 // Strict products: every activation exact, none lost to an earlier overflow.
-                using var compiled = CompileComponent(role, instrumented, symbolBounds: null, allowReducedPrecision: false);
+                using var compiled = CompileResolved(role, instrumented, symbolBounds: null, allowReducedPrecision: false, _cancellation.Token);
                 var parameters = new RunParameters();
                 prepare(compiled, parameters);
                 compiled.Run(parameters);
@@ -400,10 +412,7 @@ public sealed class TaskModel : IDisposable
         return DefinitionFor(dimensions).Graph(name);
     }
 
-    private CompiledModel CompileComponent(string role, ComputeGraph graph, IReadOnlyDictionary<string, long>? symbolBounds, bool? allowReducedPrecision = null)
-        => CompileComponent(role, graph, symbolBounds, allowReducedPrecision, _cancellation.Token);
-
-    private CompiledModel CompileComponent(string role, ComputeGraph graph, IReadOnlyDictionary<string, long>? symbolBounds, bool? allowReducedPrecision,
+    private CompiledModel CompileResolved(string role, ComputeGraph graph, IReadOnlyDictionary<string, long>? symbolBounds, bool? allowReducedPrecision,
         CancellationToken cancellationToken)
     {
         var bounds = new Dictionary<string, long>(Description.Component(role).SymbolBounds, StringComparer.Ordinal);
@@ -414,7 +423,7 @@ public sealed class TaskModel : IDisposable
 
         long? maxTokens = bounds.Remove(WellKnown.TokenSymbol, out long rows) ? rows : null;
         long? contextLength = bounds.Remove(WellKnown.ContextSymbol, out long context) ? context : null;
-        return Compile(graph, bounds, maxTokens, contextLength, allowReducedPrecision ?? Options.AllowReducedPrecision, cancellationToken);
+        return CompileOnDevices(graph, bounds, maxTokens, contextLength, allowReducedPrecision ?? Options.AllowReducedPrecision, cancellationToken);
     }
 
     /// <summary>
@@ -465,31 +474,28 @@ public sealed class TaskModel : IDisposable
     /// <param name="symbolBounds">Upper bounds of further dynamic symbols the graph declares, or <see langword="null"/>.</param>
     /// <param name="maxTokens">Upper bound of the row symbol per run, or <see langword="null"/> for <see cref="TaskLoadOptions.MaxBatchTokens"/>.</param>
     /// <param name="contextLength">Upper bound of the context symbol, or <see langword="null"/> for <see cref="TaskLoadOptions.ContextLength"/>.</param>
-    public CompiledModel Compile(ComputeGraph graph, IReadOnlyDictionary<string, long>? symbolBounds = null, long? maxTokens = null, long? contextLength = null)
-        => Compile(graph, symbolBounds, maxTokens, contextLength, Options.AllowReducedPrecision, _cancellation.Token);
-
-    /// <summary>
-    /// Compiles one graph of the model like <see cref="Compile(ComputeGraph, IReadOnlyDictionary{string, long}?, long?, long?)"/>, also
-    /// cancelled by a request's own token, which cancels this compilation only (the result is not tied to it and may be cached).
-    /// </summary>
-    /// <param name="graph">The graph, e.g. <see cref="ComponentGraph"/>.</param>
-    /// <param name="symbolBounds">Upper bounds of further dynamic symbols the graph declares, or <see langword="null"/>.</param>
-    /// <param name="maxTokens">Upper bound of the row symbol per run, or <see langword="null"/> for <see cref="TaskLoadOptions.MaxBatchTokens"/>.</param>
-    /// <param name="contextLength">Upper bound of the context symbol, or <see langword="null"/> for <see cref="TaskLoadOptions.ContextLength"/>.</param>
-    /// <param name="cancellationToken">The request's token.</param>
+    /// <param name="cancellationToken">A request's own token besides the model's; it cancels this compilation only (the result is not tied
+    /// to it and may be cached).</param>
     /// <exception cref="OperationCanceledException">The request or the model was cancelled.</exception>
-    public CompiledModel Compile(ComputeGraph graph, IReadOnlyDictionary<string, long>? symbolBounds, long? maxTokens, long? contextLength,
-        CancellationToken cancellationToken)
+    /// <exception cref="InvalidOperationException">The model was loaded without devices.</exception>
+    public CompiledModel Compile(ComputeGraph graph, IReadOnlyDictionary<string, long>? symbolBounds = null, long? maxTokens = null, long? contextLength = null,
+        CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return WithRequestToken(cancellationToken, token => Compile(graph, symbolBounds, maxTokens, contextLength, Options.AllowReducedPrecision, token));
+        return WithRequestToken(cancellationToken, token => CompileOnDevices(graph, symbolBounds, maxTokens, contextLength, Options.AllowReducedPrecision, token));
     }
 
-    private CompiledModel Compile(ComputeGraph graph, IReadOnlyDictionary<string, long>? symbolBounds, long? maxTokens, long? contextLength,
+    private CompiledModel CompileOnDevices(ComputeGraph graph, IReadOnlyDictionary<string, long>? symbolBounds, long? maxTokens, long? contextLength,
         bool allowReducedPrecision, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(graph);
         ObjectDisposedException.ThrowIf(_disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (Options.Devices.Count == 0)
+        {
+            throw new InvalidOperationException($"{Definition.Name} was loaded without devices (TaskLoadOptions.Devices): it can be inspected but not compiled.");
+        }
+
         var stopwatch = Stopwatch.StartNew();
         var placement = new PlacementOptions
         {
@@ -527,13 +533,6 @@ public sealed class TaskModel : IDisposable
     /// <param name="graph">A graph name.</param>
     public ActivationPrecision ActivationPrecisionOf(string graph)
         => _activationPrecisions.TryGetValue(graph, out var decided) && decided.IsValueCreated ? decided.Value : ActivationPrecision.Half;
-
-    /// <summary>
-    /// The artifact sets every compilation of this model recorded, e.g. to store with <c>ModelPackage.AddArtifacts</c> so later loads skip
-    /// kernel compilation.
-    /// </summary>
-    /// <param name="tiers">Only sets of these tiers (<see cref="ArtifactTiers"/>), or <see langword="null"/> for all.</param>
-    public IReadOnlyList<CompilationCache> ExportCompilation(IReadOnlySet<string>? tiers = null) => Artifacts.Export(tiers);
 
     /// <summary>Releases the weight memory of the definition (memory maps, file handles).</summary>
     public void Dispose()

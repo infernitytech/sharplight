@@ -19,6 +19,7 @@ using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Templating;
 using Sharplight.Vision;
 
@@ -49,14 +50,14 @@ var provider = services.GetRequiredService<ExecutionProviderCatalog>().Discover(
 using var device = provider.OpenDevice(BenchDevices.Select(provider), new DeviceOptions());
 var load = new LlmLoadOptions
 {
-    Devices = [new DeviceSlot { Device = device }], ContextLength = ctx, MaxBatchTokens = 2048, ImageTokens = new ImageTokenLimits(null, imageTokens),
+    ModelPath = argv[0], Devices = [new DeviceSlot { Device = device }], ContextLength = ctx, MaxBatchTokens = 2048, ImageTokens = new ImageTokenLimits(null, imageTokens),
 };
 if (Opt("--mmproj") is { } mmproj)
 {
     load.Auxiliary[AuxiliaryRoles.Mmproj] = mmproj;
 }
 
-using var model = LlmModel.Load(loader, argv[0], load);
+using var model = new LlmModel(TaskModel.Load(loader, load));
 using var vision = model.CreateVisionEncoder();
 var template = new ChatTemplate(model.ChatTemplate!, "", "");
 string prompt = template.Render([new ChatMessage("user", Parts: [ChatContentPart.Image(), ChatContentPart.FromText(question)])], addGenerationPrompt: true,

@@ -3,6 +3,7 @@ using Sharplight.Cpu;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Families.Tests;
@@ -33,7 +34,7 @@ public class Raon1EffortTests
     {
         var reference = Reference();
         using var device = OpenDevice(vulkan);
-        using var model = LlmModel.Load(TestHost.Loader, Model, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 128, MaxBatchTokens = 16 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Model, Devices = [new DeviceSlot { Device = device }], ContextLength = 128, MaxBatchTokens = 16 }));
         Assert.NotNull(model.ReasoningEfforts);
         Assert.Equal("high", model.ReasoningEfforts.Default);
         foreach (string effort in Efforts)
@@ -65,7 +66,7 @@ public class Raon1EffortTests
     {
         var reference = Reference();
         using var device = OpenDevice(vulkan: false);
-        using var model = LlmModel.Load(TestHost.Loader, Model, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 128, MaxBatchTokens = 16 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Model, Devices = [new DeviceSlot { Device = device }], ContextLength = 128, MaxBatchTokens = 16 }));
         using var session = model.CreateSession();
         var generator = new Generator(session, model.Tokenizer);
         foreach (string effort in new[] { "low", "default", "none" })
@@ -88,12 +89,14 @@ public class Raon1EffortTests
         string path = Path.Combine(Path.GetTempPath(), $"raon1-steer-{Guid.NewGuid():N}.slm");
         try
         {
-            using (var source = LlmModel.Load(TestHost.Loader, Model, options))
+            options.ModelPath = Model;
+            using (var source = new LlmModel(TaskModel.Load(TestHost.Loader, options)))
             {
                 Package.ModelPackage.Save(path, source.Definition, []);
             }
 
-            using var model = LlmModel.Load(TestHost.Loader, path, options);
+            options.ModelPath = path;
+            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, options));
             Assert.Equal(["none", "low", "medium", "high", "xhigh", "max"], model.ReasoningEfforts!.Names);
             Assert.Equal("high", model.ReasoningEfforts.Default);
             var ct = TestContext.Current.CancellationToken;
@@ -112,7 +115,7 @@ public class Raon1EffortTests
     {
         Assert.SkipUnless(Directory.Exists(Model), $"{Model} not present");
         using var device = OpenDevice(vulkan: false);
-        using var model = LlmModel.Load(TestHost.Loader, Model, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 16 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Model, Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 16 }));
         using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 1), model.Tokenizer, new EngineOptions());
         var e = Assert.Throws<EngineException>(() => engine.Submit(new GenerationRequest { PromptTokens = new int[] { 682, 9920 }, ReasoningEffort = "minimal" }));
         Assert.Equal("invalid_request", e.Code);

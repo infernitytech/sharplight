@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Sharplight.Llm;
 using Sharplight.Models;
+using Sharplight.Tasks;
 using Sharplight.Tests;
 
 namespace Sharplight.Vision.Tests;
@@ -128,11 +129,12 @@ public class TinyQwenVlImageTests
         // The reference's greedy step 9 is a near tie (14.2145 vs 14.2117) that the default f16 KV cache flips on the CPU, Vulkan and CUDA; with an
         // f32 cache all three reproduce its margin and the whole continuation (#173).
         bool f32Kv = name == "tiny-random-paligemma2-vl";
-        using var model = LlmModel.Load(TestHost.Loader, dir, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = dir,
             Devices = [slot!], ContextLength = 256, ImageTokens = new ImageTokenLimits(null, 128),
             KvCacheType = f32Kv ? Sharplight.Tensors.DataType.F32 : null,
-        });
+        }));
         CheckImagePrompt(model, refPath, name, gpu);
     }
 
@@ -193,10 +195,11 @@ public class TinyQwenVlImageTests
         Assert.SkipUnless(File.Exists(refPath) && File.Exists(gguf) && File.Exists(mmproj), $"{name}: reference_image.json, GGUF or mmproj not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = gguf,
             Devices = [slot!], ContextLength = 256, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj }, ImageTokens = new ImageTokenLimits(null, 128),
-        });
+        }));
         CheckImagePrompt(model, refPath, name + " GGUF", gpu);
     }
 

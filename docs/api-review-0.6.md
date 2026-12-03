@@ -64,6 +64,8 @@ Each area is one follow-up issue (files kept apart so they can run in parallel).
 
 ### 1. Model loading: one model type, one load path (#1080, high)
 
+Done in #1080 (old → new in migration.md "one model type, one load path"); the path stays in `TaskLoadOptions.ModelPath`.
+
 Today: `LlmModel.Load` (3 overloads + `LoadHeader`, no async twin), `TaskModel.Load` / `LoadAsync`, `LlmModel.FromTaskModel` as a bridge,
 `SpanScorer.Load` (no token), and `ModelLoader.Open` / `OpenHeader` / `Build` (2 overloads with different parameter orders) forwarding
 to `ModelImporterCatalog.Open` / `OpenSet` / `OpenHeader` / `OpenHeaderSet` and `ArchitectureCatalog.Build`. `TaskLoadOptions.ModelPath`

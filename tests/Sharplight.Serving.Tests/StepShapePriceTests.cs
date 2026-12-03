@@ -3,6 +3,7 @@ using Sharplight.Cuda;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Serving.Tests;
@@ -83,7 +84,7 @@ public class StepShapePriceTests
         string path = Path.Combine(Models, "gguf/Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf");
         Assert.SkipUnless(File.Exists(path), $"{path} not present");
         using var device = OpenDevice(gpu);
-        using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 256 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 256 }));
         var decoder = (MultiSequenceDecoder)model.CreateBatchDecoder(slots: 2);
         Assert.Equal(gpu, decoder.RecordsStepShapes);
         using var engine = new InferenceEngine(decoder, model.Tokenizer, new EngineOptions { PricedStepShapes = priced });

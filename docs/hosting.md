@@ -269,7 +269,7 @@ var report = manager.PlanFit(new HostedModelOptions { Name = "m", Path = "m.gguf
     new ModelSourceSet { Primary = source });
 ```
 
-`LlmModel.LoadHeader(loader, path, options)` is the same for an incomplete file on disk. Such a model can be sized but not run. A start
+`TaskModel.Load(loader, loader.OpenHeader(path), options)` (viewed with `new LlmModel(model)`) is the same for an incomplete file on disk. Such a model can be sized but not run. A start
 that ends within the header fails with `InvalidDataException`. Other model kinds are sized from the weights the header lists (as their loads are
 from the file sizes); other formats need their complete files.
 

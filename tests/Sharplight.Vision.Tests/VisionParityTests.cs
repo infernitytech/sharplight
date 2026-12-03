@@ -1,5 +1,6 @@
 using Sharplight.Llm;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 
 namespace Sharplight.Vision.Tests;
 
@@ -7,7 +8,7 @@ namespace Sharplight.Vision.Tests;
 public class VisionParityTests(ITestOutputHelper output)
 {
     private static LlmModel LoadHf(DeviceSlot slot, ImageTokenLimits? limits = null)
-        => LlmModel.Load(TestHost.Loader, Env.Hf08, new LlmLoadOptions { Devices = [slot], ContextLength = 256, MaxBatchTokens = 64, ImageTokens = limits });
+        => new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Env.Hf08, Devices = [slot], ContextLength = 256, MaxBatchTokens = 64, ImageTokens = limits }));
 
     [Fact]
     public void Cpu_embeddings_match_torch()

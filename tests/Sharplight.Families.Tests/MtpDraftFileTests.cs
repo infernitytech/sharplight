@@ -1,6 +1,7 @@
 using Sharplight.Cpu;
 using Sharplight.Llm;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 
 namespace Sharplight.Families.Tests;
 
@@ -23,7 +24,7 @@ public class MtpDraftFileTests
         using var device = cpu.OpenDevice(cpu.GetDevices()[0]);
 
         var error = Assert.Throws<NotSupportedException>(() =>
-            LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 8 }).Dispose());
+            new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 8 })).Dispose());
 
         Assert.Contains("MTP draft file", error.Message, StringComparison.Ordinal);
     }
