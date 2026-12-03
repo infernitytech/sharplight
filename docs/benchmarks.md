@@ -36275,7 +36275,7 @@ z gate 50.3 MB, 12.6 MB of E4M3) in 146 µs: 0.78 TB/s on a ~1 TB/s card, and th
 and its conv ~101 MB (f32 in-projection rows 50 MB, f32 v 16.8 MB, two-part q / k planes 33.5 MB), both at or above DRAM speed because of
 L2. So on Ada the layout helps only where the planes sit in L2 (the 512-row case). On the RTX PRO 6000 the old norm ran at ~0.95 TB/s
 of ~1.6 TB/s, which looks latency-bound: half the values in flight per thread and two barriers per row. The subgroup layout should help
-there. #1219's Blackwell profile will show it (`SHARPLIGHT_NORM_SUBGROUP_ROWS=0` for the A/B).
+there. #1219 measured it there (§362): 129 → 55 µs per layer at 2,048 rows.
 
 **The remaining gap is f32 bytes.** On the 27B, the norm and the conv move about 280 MB per layer. vLLM's bf16 planes (the GEMM writes the
 gate and the conv input in bf16; one-part q / k) halve that. #1229 covers it:
@@ -36890,3 +36890,99 @@ bench/BatchBench/bin/Release/net11.0/BatchBench $M --provider cuda --slots 64 --
   --mixed 0+256x8 --profile 0 --profile-top 20 --toggle SHARPLIGHT_FP4_PLANAR=1   # and =0; decode: --ctx 1024 --reps 20 --mixed 1+0,16+0,64+0
 # isolated (replace <tree> in harness/wrap_*.cu first; nvcc of CUDA 12.8+, PATH=~/.local/cuda-13.2/bin:$PATH on fedora-blackwell)
 cd bench/results/s1188/harness && NVFLAGS="-ccbin g++-15" ./sweep.sh && NOCHECK=1 NVFLAGS="-ccbin g++-15" ./perf.sh
+
+## 362. #1214 and #1215 on Qwen3.8-27B-FP8 (#1219, follow-up of §351 / §353 / §358): the merged β / α product and the norm-written activation copies take 192 launches and 2.8 ms of kernel time out of the 2,048-row prompt step (~2.1 ms unprofiled), the subgroup-row gated norm 129 → 55 µs per layer (~2.8 ms unprofiled); step 287 → ~271 ms GPU since §351, prefill 1.08 / 1.02 / 0.97x of vLLM 0.33 at 512 / 2,048 / 8,192 tokens, serving 0.99 / 0.96x at 16 / 64 streams (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
+
+#1214 (§353's RTX 4090 runs, Qwen3.5-0.8B) merged the β / α products of each gated DeltaNet layer into one product (`NarrowProductMerging`,
+`SHARPLIGHT_MERGE_NARROW_PRODUCTS=0` off). It also made the GDN pre-norm write both the E4M3 rows of the in-projection and the f16 copy for β / α
+(`SHARPLIGHT_NORM_MIXED_COPIES=0` off). #1215 put the gated norm on one subgroup per row (`SHARPLIGHT_NORM_SUBGROUP_ROWS=0`: the old
+one-workgroup-per-row layout). Both were measured only on the 0.8B. This is the 27B on fedora-blackwell. Main at 378e9286 (with #1214, #1215, #1228's
+one-part delta rule and #1155's state pass), Release BatchBench and CLI. Raw data: [`bench/results/s1219/`](../bench/results/s1219) (`prof/`,
+`gap_27b/`, `serve_27b/`).
+
+### 362.1 Per-kernel, 2,048-row prompt step (8 x 256)
+
+`bench/results/s1219/prof.sh`: BatchBench `--mixed 0+256x8 --profile 0` as `s1021/profile.sh` (ONLY=sl), with the default, both #1214 switches off
+(`--toggle MERGE_NARROW_PRODUCTS=0 --toggle NORM_MIXED_COPIES=0`) and the old norm layout (`--toggle NORM_SUBGROUP_ROWS=0`). Six rounds: four in
+the order default → off → old layout and two reversed. Table: ms per step (profile totals over 10 steps / 10), per-launch mean in µs in brackets.
+These rows vary by ≤ 0.03 ms across rounds:
+
+| launch (48 GDN layers) | **default** | #1214 off | old norm layout | vLLM 0.33 (§333's profile) |
+|---|---:|---:|---:|---:|
+| β / α GEMM, split-K `gemm_cm2` | **`[5120→96]` 1.79 (37)**, 48 launches | `[5120→48]` x2 2.81 (29), 96 launches | 1.79 (37) | `cutlass_80_tensorop_bf16` `[5120→96]` 1.05 (21.8) |
+| its `splitk_reduce` | **0.30 (6)** | 0.51 (5), 96 launches | 0.30 | — |
+| β / α `x→f16 to_f16` | **—** | 0.60 (12) | — | — |
+| in-projection `[5120→10240] x→fp8 quantize_fp8` | **—** | 0.93 (19) | — | in its norm_quant fusion |
+| `fused[Add]+RmsNorm` (2 per layer, 64 layers; the GDN one now also writes the f16 copy) | 8.29 (65) | 8.51 (66) | 8.30 | 3.93 |
+| `RmsNorm+fused[Silu,Mul]` (gated norm → E4M3) | **2.65 (55)** | 2.64 (55) | 6.19 (129) | 1.24 (norm + quant fused) |
+| `conv1d_tokens` | 4.63 (96) | 4.57 (95) | 4.63 (96) | `_causal_conv1d_fwd` 2.47 + `_fused_post_conv` 1.79 |
+| `conv1d_state` | 0.25 (4) | 0.25 | 0.25 | |
+| launches per step | **758** | 950 | 758 | |
+
+**Step, GPU min (unprofiled), ms.** The Max-Q clocks drift the step by ~1.7 ms per position within a round, and FP8 GEMM rows that no switch touches
+move the same way. So the reversed rounds are needed to separate the effect from the order:
+
+| round (order) | default | #1214 off | old norm layout |
+|---|---:|---:|---:|
+| 1-4 (default, off, old) | 270.79 / 277.56 / 268.45 / 276.10 | 274.91 / 280.74 / 272.74 / 279.66 | 277.70 / 282.69 / 276.96 / 281.07 |
+| 5-6 (old, off, default) | 278.89 / 281.29 | 278.95 / 282.05 | 276.32 / 282.12 |
+
+Paired within rounds, #1214 off − default is +3.8 ms in the forward order and +0.4 in the reversed one. Old layout − default is +6.4 forward and
+−0.9 reversed. With a linear drift per position, #1214 saves **~2.1 ms** per step and the subgroup norm **~2.8 ms**, against kernel-time deltas of
+2.76 and 3.54 ms. That is −0.8 % and −1.0 % of the step. 64-row decode step (`s1021/profile.sh`): GPU min 36.54 ms (§351: 36.35). Neither change
+applies at decode sizes.
+
+* **#1214 does what it set out to do.** At 2,048 rows the profile has `matmul [5120→96] f16 split-k` and one reduce per layer, and no
+  `x→f16` / `x→fp8` launch for the in-projection or β / α. The only `x→fp8 quantize_fp8` left is the 16 attention layers' o projection
+  (`[6144→5120]`, 0.39 ms, #1148). β / α + to_f16 + reduce + the in-projection quantize went from 4.85 to 2.09 ms per step. #1214's issue
+  expected ~1 ms. The merged GEMM itself is 1.79 ms, so 0.74 ms more than vLLM's CUTLASS kernel and 1.04 ms with the reduce. The norm that
+  now writes both copies is not slower (add + norm 8.51 → 8.29 ms: E4M3 + f16 instead of the f32 output that `quantize_fp8` / `to_f16` read).
+* **Why the merged GEMM is not faster: its tile and split.** The tile is 128 x 128 (4 warps, K block 64), so 96 output columns fill 3/4 of it.
+  2,048 rows give 16 tiles. `ChooseSplit` targets 4/3 waves of 188 SMs and stops at 16 slices: 256 workgroups of 5 K steps each, with
+  2,048 x 96 x 16 f32 partials (12.6 MB) written and read back by the reduce. Measured alternatives: split 8 (`SHARPLIGHT_GEMM_WAVE=94`) runs
+  the GEMM at the same 1.78 ms with a 0.26 ms reduce. Split 4 (`=47`) takes 2.92 ms. The fused last-workgroup reduce
+  (`SHARPLIGHT_SPLITK_FUSED=1`) takes 2.74 ms (57 µs) for GEMM + reduce. So the split is not the limit: the GEMM reads 21 MB of f16 rows
+  at ~0.6 TB/s effective, with 5-10 K steps per workgroup in a tile that is a quarter empty. A narrow-N tile (64 or 96 columns, more token
+  tiles, few or no K slices) is #1283.
+* **#1215's subgroup rows help on Blackwell, as §353 predicted.** The gated norm is 129 → 55 µs per layer (min 127 → 52). That is 113 MB in 52 µs,
+  2.2 TB/s with the planes partly in the 128 MB L2, against 0.89 TB/s in the old layout. On the RTX 4090 it stayed at DRAM speed (146 µs) at
+  2,048 rows. It is still 2.1x vLLM's fused norm + quant (1.24 ms), which reads bf16 planes. Our planes are f32 (#1229, #1247, #1248).
+  `conv1d_tokens` is 96 µs per layer (§351: 118) against vLLM's 89 for conv + post-conv, and `conv1d_state` 4 µs.
+
+Since §351 (287.0 ms) the step lost ~16 ms. Most of it is #1228's one-part delta rule (`delta_chunk_rows` + `_prep` 18.3 → 9.4 ms, §356 / §358).
+#1214 and #1215 account for ~5 ms.
+
+### 362.2 Prefill and serving against vLLM (`bench/s234_gate.sh`, one gated round, foreign SM ≤ 1.5 % mean)
+
+Same commands as §351 / §358, vLLM 0.33.0 `--gpu-util 0.6`:
+
+| | §358 (#1155) Sharplight / vLLM | **now** Sharplight / vLLM |
+|---|---|---|
+| pp512 tok/s | 6478 / 6252 = 1.04 | 6788 / 6313 = **1.08** |
+| pp2048 | 6984 / 7174 = 0.97 | 7355 / 7211 = **1.02** |
+| pp8192 | 6604 / 7119 = 0.93 | 6996 / 7180 = **0.97** |
+| tg after 512 / at depth 8192 | 48 / 48, 47 / 46 | 48 / 48, 47 / 47 |
+| serving, 16 streams (tok/s of 3 rounds) | 541-565 / 555-569 = 0.98 | 554-564 / 556-570 = **0.99** |
+| serving, 64 streams | 1079-1109 / 1157-1166 = 0.95 | 1104-1122 / 1161-1169 = **0.96** |
+
+Prefill passes vLLM at 2,048 tokens for the first time on this model. The gains since §358 are mostly #1228 (one part), plus #1214 / #1215. Serving
+throughput is unchanged within its spread. Serving TTFT p50 / ITL p50 / ITL p99 (ms): 16 streams Sharplight 297 / 23.7 / 121.4 (§358: 137 / 23.7 /
+69.4), vLLM 575 / 24.1 / 25.4; 64 streams 953 / 38.7 / 317.0 (§358: 674 / 38.9 / 329.3) against 1684 / 37.4 / 40.2. Sharplight's TTFT p50 is up
+by ~2x at 16 streams in all three rounds. That cannot come from the prompt-step changes measured here (they only shorten the steps), and main
+gained #1266 (branch snapshots of recurrent state at 1/2, 3/4 and 7/8 of long prompts, which can cut prompt chunks) since §358. That regression is #1284.
+Text check ok on both engines.
+
+### 362.3 Reproduce
+
+```bash
+dotnet build bench/BatchBench -c Release && dotnet build samples/Sharplight.Cli -c Release
+bench/results/s1219/prof.sh 4        # default / both #1214 switches off / old norm layout, rounds 1-4
+FROM=5 VARIANTS="subgroup0:--toggle,NORM_SUBGROUP_ROWS=0 off:--toggle,MERGE_NARROW_PRODUCTS=0,--toggle,NORM_MIXED_COPIES=0 default:" \
+  bench/results/s1219/prof.sh 6      # reversed order
+VARIANTS="fusedsk:--toggle,SPLITK_FUSED=1 default_f:" bench/results/s1219/prof.sh 1   # split probes: SHARPLIGHT_GEMM_WAVE=94 / 47 as env
+ONLY=sl OUT=bench/results/s1219/prof bench/results/s1021/profile.sh qwen38-27b-fp8 ~/models/hf/Qwen3.8-27B-FP8
+export OUT_ROOT=$PWD/bench/results/s1219 MAX_LOAD=16 MODELS="qwen38-27b-fp8=$HOME/models/hf/Qwen3.8-27B-FP8"
+VLLM_ARGS="--gpu-util 0.6" bench/s234_gate.sh gap gap_27b
+VLLM_SERVE_ARGS="--gpu-memory-utilization 0.6" CONCS="16 64" bench/s234_gate.sh serve serve_27b
+python3 bench/s42_summarize.py bench/results/s1219/gap_27b qwen38-27b-fp8:vllm:fp8; python3 bench/s1021_summarize.py bench/results/s1219/serve_27b
+```
