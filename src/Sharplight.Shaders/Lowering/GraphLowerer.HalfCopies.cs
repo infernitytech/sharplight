@@ -63,6 +63,14 @@ public sealed partial class GraphLowerer
     /// int8 MMA GEMM's <see cref="MmqMinRowsFor"/>, e.g. 128 rows for Q8_0 on Blackwell) reads the f16 copy below it.
     /// </summary>
     private (ActivationCode Code, long MaxRows)? PrefillCopyCode(Value value, long k)
+        => PrefillCopyCode(value, k, throughReshapes: false) is { } found ? (found.Code, found.MaxRows) : null;
+
+    /// <summary>
+    /// <see cref="PrefillCopyCode(Value, long)"/>; with <paramref name="throughReshapes"/> the matmuls may also read
+    /// <paramref name="value"/> through reshapes into rows of a multiple of <paramref name="k"/> values (#1117: a per-head norm's
+    /// [T, heads, k] output read as [T, heads · k] by the output projection). ReaderK: the readers' row length (x's K).
+    /// </summary>
+    private (ActivationCode Code, long MaxRows, long ReaderK)? PrefillCopyCode(Value value, long k, bool throughReshapes)
     {
         if (!DiagnosticSwitches.NormPrefillCopy || !_opt.Has(DeviceFeatures.MatrixF16) || !_opt.Has(DeviceFeatures.Float16))
         {
@@ -71,13 +79,21 @@ public sealed partial class GraphLowerer
 
         ActivationCode? code = null;
         long maxRows = long.MaxValue;
+        long readerK = k;
         bool any = false;
+        var views = new HashSet<Value> { value };
         foreach (var node in _seg.Nodes)
         {
             for (int i = 0; i < node.Inputs.Length; i++)
             {
-                if (RootOf(node.Inputs[i]) != value)
+                if (RootOf(node.Inputs[i]) != value && !views.Contains(node.Inputs[i]))
                 {
+                    continue;
+                }
+
+                if (throughReshapes && node.Op.Name == "Reshape" && i == 0 && !_segmentOutputs.Contains(node.Output))
+                {
+                    views.Add(node.Output);
                     continue;
                 }
 
@@ -87,16 +103,28 @@ public sealed partial class GraphLowerer
                     return null;
                 }
 
+                if (throughReshapes)
+                {
+                    // Every reader takes rows of the same length, whole norm rows each.
+                    var xShape = node.Inputs[0].Shape;
+                    if (xShape.Rank != 2 || xShape[1].IsSymbolic || xShape[1].Fixed % k != 0 || (any && xShape[1].Fixed != readerK))
+                    {
+                        return null;
+                    }
+
+                    readerK = xShape[1].Fixed;
+                }
+
                 // The weights' stored type (repacked formats such as Q8_0R decide the GEMM), else the graph's.
                 var w = node.Inputs[1];
                 var type = _refs.TryGetValue(w, out var stored) ? stored.Type : w.Type;
                 long n = w.Shape.Rank > 0 ? w.Shape.Dims[0].Fixed : 0;
-                ActivationCode reader = UseFp8Gemm(w.Weight, type, k) && !UseMmq(type, n, k) ? ActivationCode.Fp8
-                    : UseMmq(type, n, k) ? ActivationCode.Q8_1 : ActivationCode.F16;
-                if (reader == ActivationCode.Q8_1 && MmqMinRowsFor(type, n, k) - 1 >= NormCopyPrefillMinRows)
+                ActivationCode reader = UseFp8Gemm(w.Weight, type, readerK) && !UseMmq(type, n, readerK) ? ActivationCode.Fp8
+                    : UseMmq(type, n, readerK) ? ActivationCode.Q8_1 : ActivationCode.F16;
+                if (reader == ActivationCode.Q8_1 && MmqMinRowsFor(type, n, readerK) - 1 >= NormCopyPrefillMinRows)
                 {
                     reader = ActivationCode.F16;
-                    maxRows = Math.Min(maxRows, MmqMinRowsFor(type, n, k) - 1);
+                    maxRows = Math.Min(maxRows, MmqMinRowsFor(type, n, readerK) - 1);
                 }
 
                 if (reader == ActivationCode.Q8_1 || (code is { } c && c != reader))
@@ -109,12 +137,12 @@ public sealed partial class GraphLowerer
             }
         }
 
-        return any && code is { } found ? (found, maxRows) : null;
+        return any && code is { } found ? (found, maxRows, readerK) : null;
     }
 
     /// <summary>
     /// Largest step for which a row norm writes the f16 copy of a value whose readers take the int8 GEMMs above it (see
-    /// <see cref="PrefillCopyCode"/>), by value; values not listed get the copy for every step from <see cref="NormCopyPrefillMinRows"/>.
+    /// <see cref="PrefillCopyCode(Value, long)"/>), by value; values not listed get the copy for every step from <see cref="NormCopyPrefillMinRows"/>.
     /// </summary>
     private readonly Dictionary<Value, long> _prefillCopyMaxRows = [];
 
@@ -190,7 +218,7 @@ public sealed partial class GraphLowerer
     /// pass-2 value every reader of which is an fp8 GEMM, written for steps of <see cref="NormCopyPrefillMinRows"/> rows or more
     /// (smaller steps quantize separately into the same rows). Returns the output's index, or null.
     /// </summary>
-    private int? AddFp8CopyOutput(IReadOnlyList<Value>? values, List<(TensorRef Ref, string Expr)> pass2Outputs, int count, List<Value> prefill)
+    private (int Index, long Group)? AddFp8CopyOutput(IReadOnlyList<Value>? values, List<(TensorRef Ref, string Expr)> pass2Outputs, int count, List<Value> prefill)
     {
         if (values is null || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize != 32)
         {
@@ -204,37 +232,57 @@ public sealed partial class GraphLowerer
             long k = y.Shape.Length == 0 ? 0 : y.Shape[^1];
             // The row passes through shared memory (4 bytes per value, next to the norm's own 1 KB).
             if (value.Type != DataType.F32 || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena || k % 128 != 0
-                || k * 4 + 1024 > _opt.MaxSharedMemory || RootOf(value) != value || _fp8Copies.ContainsKey(value)
-                || PrefillCopyCode(value, k)?.Code != ActivationCode.Fp8)
+                || k * 4 + 1024 > _opt.MaxSharedMemory || RootOf(value) != value || _fp8Copies.ContainsKey(value))
             {
                 continue;
             }
 
-            long rows = y.Shape.Aggregate(1L, (a, d) => a * d) / k;
+            // The GEMMs read the norm's rows directly, or (#1117) `group` consecutive norm rows as one row of theirs through reshapes
+            // (per-head norms of an output projection's input): the norm then writes its row as part `row % group` of the reader's row.
+            long readerK = PrefillCopyCode(value, k)?.Code == ActivationCode.Fp8 ? k
+                : DiagnosticSwitches.NormGroupedCopy && PrefillCopyCode(value, k, throughReshapes: true) is { Code: ActivationCode.Fp8 } grouped ? grouped.ReaderK : 0;
+            if (readerK == 0 || readerK % 128 != 0)
+            {
+                continue;
+            }
+
+            long group = readerK / k;
+            long rows = y.Shape.Aggregate(1L, (a, d) => a * d) / readerK;
             // With the hand-written FP8 GEMM, room for the dense copy of the scales after the rows.
-            long allocatedRows = Fp8ActivationRows(rows, k + k / 32);
+            long allocatedRows = Fp8ActivationRows(rows, readerK + readerK / 32);
             var allocation = new object();
-            long offset = _alloc.Allocate(allocation, allocatedRows * (k + k / 32));
+            long offset = _alloc.Allocate(allocation, allocatedRows * (readerK + readerK / 32));
             if (!_rootScratch.TryGetValue(value, out var list))
             {
                 _rootScratch[value] = list = [];
             }
 
             list.Add(allocation);
-            long[] shape = [allocatedRows, k + k / 32];
+            long[] shape = [allocatedRows, readerK + readerK / 32];
             var copy = new TensorRef(_arena, offset, DataType.U8, shape, TensorRef.DenseStrides(shape), y.Symbol);
             NoteDenseScales(copy, rows);
             _fp8Copies[value] = (copy, NormCopyPrefillMinRows);
-            long[] words = [allocatedRows, (k + k / 32) / 4];
+            if (group > 1)
+            {
+                _copyRowGroups[value] = group;
+            }
+
+            long[] words = [allocatedRows, (readerK + readerK / 32) / 4];
             var wordRef = new TensorRef(_arena, offset, DataType.U32, words, TensorRef.DenseStrides(words), y.Symbol);
             NoteDenseScales(wordRef, rows);
             pass2Outputs.Add((wordRef, pass2Outputs[i].Expr));
             prefill.Add(value);
-            return pass2Outputs.Count - 1;
+            return (pass2Outputs.Count - 1, group);
         }
 
         return null;
     }
+
+    /// <summary>
+    /// Norm rows per reader row of the norm-written copies whose readers take several norm rows as one of theirs (see
+    /// <see cref="AddFp8CopyOutput"/>), by value; the norm's row-count guards (step rows of the readers) scale by it.
+    /// </summary>
+    private readonly Dictionary<Value, long> _copyRowGroups = [];
 
     /// <summary>
     /// q8_1 activation rows written by a row norm (see <see cref="AddQ8CopyOutput"/>): the copy as the int-dot matvecs read it ([rows,
@@ -459,6 +507,12 @@ public sealed partial class GraphLowerer
 
         foreach (var node in _seg.Nodes)
         {
+            // A reshape viewing the value (its output shares the root) reads nothing itself.
+            if (node.Op.Name == "Reshape" && RootOf(node.Output) == value)
+            {
+                continue;
+            }
+
             if (node.Inputs.Any(v => RootOf(v) == value)
                 && !readers.Any(r => r.Nodes.Contains(node) && r.MinRows <= fromRows && r.MaxRows >= Math.Min(r.RowsMax, toRows)))
             {

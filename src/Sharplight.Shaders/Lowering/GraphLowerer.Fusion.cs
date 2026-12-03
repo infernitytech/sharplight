@@ -36,6 +36,7 @@ public sealed partial class GraphLowerer
         }
 
         AbsorbIntoConsumers(units, consumers);
+        PlanConvQkPlanes(consumers);
         if (!DiagnosticSwitches.NoRouterFusion)
         {
             FuseRouterTopK(units, consumers);

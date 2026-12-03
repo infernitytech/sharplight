@@ -1163,6 +1163,18 @@ internal static class DiagnosticSwitches
     public static bool Conv1dParallel { get; } = IsNotZero("SHARPLIGHT_CONV1D_PARALLEL");
 
     /// <summary>
+    /// Whether the token-parallel conv1d feeding a chunked gated delta rule writes that rule's L2-normalized q / k operand planes
+    /// itself, instead of <c>delta_chunk_qk</c> re-reading its f32 output (#1117; <c>SHARPLIGHT_CONV_QK_PLANES=0</c> disables).
+    /// </summary>
+    public static bool ConvQkPlanes { get; } = IsNotZero("SHARPLIGHT_CONV_QK_PLANES");
+
+    /// <summary>
+    /// Whether a row norm writes the E4M3 rows of fp8 GEMMs that read several of its rows as one row of theirs through a reshape (#1117:
+    /// the per-head gated RmsNorm of a gated DeltaNet layer before its output projection; <c>SHARPLIGHT_NORM_GROUPED_COPY=0</c> disables).
+    /// </summary>
+    public static bool NormGroupedCopy { get; } = IsNotZero("SHARPLIGHT_NORM_GROUPED_COPY");
+
+    /// <summary>
     /// Fewest output rows from which a dense Conv1d runs as an im2col copy and the GEMMs (#939; <c>SHARPLIGHT_CONV1D_GEMM_MIN_ROWS</c>,
     /// 0 = never, unset = the lowering's default).
     /// </summary>

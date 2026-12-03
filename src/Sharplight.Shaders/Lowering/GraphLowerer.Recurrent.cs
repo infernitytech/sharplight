@@ -77,14 +77,27 @@ public sealed partial class GraphLowerer
         var macros = Macros([("C", C), ("KS", KS), ("XS", x.Strides[0]), ("ACT_SILU", n.Attributes.Get("activation", "none") == "silu"),
             ("HAS_BIAS", cb is not null), ("MULTI_SEQ", runs is not null), ("TOK", tok), .. rollback, .. snapshot,
             ("PAR_MIN", records is not null && parallelForm ? parallelMin : 0)]);
+        // The q / k planes of the chunked delta rule this conv feeds, written by the token-parallel kernel (#1117).
+        var qkPlanes = records is null && parallelForm ? ConvQkPlanes(n, y) : null;
+        if (qkPlanes is { } fused)
+        {
+            foreach (var (key, value) in fused.Macros)
+            {
+                macros[key] = value;
+            }
+        }
+
         var k = Lib("recurrent.slang", "conv1d", macros);
-        KernelArg[] args = [Pointer(x), Pointer(w), Pointer(st), Pointer(y), Pointer(cb ?? y), .. SeqArgs(runs, commits, records, snaps), TokenArg(x),
-            .. runs is null ? [] : (KernelArg[])[TokenArg(runs)]];
+        KernelArg[] args = [Pointer(x), Pointer(w), Pointer(st), Pointer(y), Pointer(cb ?? y), .. qkPlanes is { } planeArg ? [Pointer(planeArg.Planes)] : (KernelArg[])[],
+            .. SeqArgs(runs, commits, records, snaps), TokenArg(x), .. runs is null ? [] : (KernelArg[])[TokenArg(runs)]];
         TensorRef[] reads = [x, w, st, .. cb is null ? [] : (TensorRef[])[cb], .. SequenceTables(runs, commits, records, snaps)];
         TensorRef[] recordWrites = records is null ? [] : [records];
         uint Runs(Bindings b) => runs is null ? 1u : (uint)Rows(b, runs);
-        // conv1d_tokens: one block per TOK rows of the batch (multi-sequence blocks look up the run of each row).
-        Grid TokenGrid(Bindings b) => new(Grid.Div(C, 128), Grid.Div(Rows(b, x), tok), 1);
+        // conv1d_tokens: one block per TOK rows of the batch (multi-sequence blocks look up the run of each row); with the q / k
+        // planes DK-wide blocks, over 64 rows more (the planes' zero rows).
+        long tokenThreads = qkPlanes is { } t ? t.Q.Shape[2] : 128;
+        long extraRows = qkPlanes is null ? 0 : DeltaChunkRows;
+        Grid TokenGrid(Bindings b) => new(Grid.Div(C, tokenThreads), Grid.Div(Rows(b, x) + extraRows, tok), 1);
         if (!parallelForm)
         {
             Emit($"conv1d {n.Output.Name}", [n], [Always(k, b => new Grid(Grid.Div(C, 128), 1, Runs(b)))], args, reads, [y, st, .. recordWrites]);
@@ -104,10 +117,15 @@ public sealed partial class GraphLowerer
         }
         else
         {
+            TensorRef[] planeWrites = qkPlanes is { } written ? [written.Planes] : [];
             Emit($"conv1d {n.Output.Name}", [n],
                 [new KernelVariant(parallel, tokens, TokenGrid),
                  new KernelVariant(_ => true, k, b => new Grid(Grid.Div(C, 128), 1, Runs(b)))],
-                args, reads, [y, st]);
+                args, reads, [y, st, .. planeWrites]);
+            if (qkPlanes is { } wrote)
+            {
+                _convQkWritten[wrote.Target.Delta] = (wrote.Q, wrote.K, parallel, wrote.Target.SkipF32);
+            }
         }
 
         Emit($"conv1d {n.Output.Name}", [n], [new KernelVariant(parallel, state, b => new Grid(Grid.Div(C, 128), 1, Runs(b)))],
@@ -185,9 +203,11 @@ public sealed partial class GraphLowerer
             ("NORM_K", normK is not null), ("EPS_K", normK?.Attributes.Get<float>("eps") ?? 0f),
             ("GROUPED_HEADS", groupedHeads), ("MULTI_SEQ", runs is not null), ("CHANNEL_DECAY", channelDecay), ("ADDITIVE", additive),
             ("G_TS", gRank == 1 ? 0 : HV), ("B_TS", betaRank == 1 ? 0 : HV), ("STATE_FMT", RecurrentStateFormat(st.Type)), .. snapshot]);
+        // The conv producing q and k may have written the chunked form's q / k planes (#1117).
+        var qkWritten = ConvWroteQkPlanes(n, q, k, chunked is not null && records is null);
         if (chunked is { } plan && records is null)
         {
-            EmitChunkedDeltaRule(nodes, plan, common, chunkMin, q, k, v, g, beta, st, o, runs, snaps);
+            EmitChunkedDeltaRule(nodes, plan, common, chunkMin, q, k, v, g, beta, st, o, runs, snaps, qkWritten: qkWritten);
         }
 
         int lanesPerRow = Math.Min(DiagnosticSwitches.DeltaLanesPerRow, _opt.SubgroupSize);

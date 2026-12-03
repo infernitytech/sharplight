@@ -127,23 +127,12 @@ typealias MCH = CoopMat<half, MemoryScope.Subgroup, 16, 16, CoopMatMatrixUse.Mat
 uint64_t qk_off(uint part, uint which, uint row, uint hk) { return ((uint64_t(part * 2 + which) * SROWS + row) * HK + hk) * DK; }
 uint64_t tp_off(uint part, uint which, uint row, uint h) { return ((uint64_t(part * 2 + which) * SROWS + row) * HV + h) * CH; }
 
-#define LO_SCALE 2048.0
+#include "chunk_planes.slang"
 
-// The f16 parts of x: hi = f16(x), lo = f16((x - hi) * LO_SCALE).
-// hi is x rounded to f16 precision with integer operations: drivers may fold an f32 -> f16 -> f32 round trip into x,
-// which would leave lo = 0. Below the f16 normal range everything goes into the scaled lo part.
+// The f16 parts of x (chunk_planes.slang).
 void split2(float x, out half hi, out half lo)
 {
-#if PARTS == 1
-    hi = half(x);
-    lo = half(0.0);
-    return;
-#endif
-    uint u = asuint(x);
-    float h = asfloat((u + 0xFFFu + ((u >> 13) & 1u)) & 0xFFFFE000u);
-    h = abs(h) < 6.103515625e-5 ? 0.0 : h;
-    hi = half(h);
-    lo = half((x - h) * LO_SCALE);
+    split_planes(x, PARTS, hi, lo);
 }
 
 struct ChunkParams
