@@ -385,7 +385,9 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   - context length;
   - parallel slots;
   - prompt batch;
-  - KV cache type;
+  - KV cache type: *Auto (model's default)* (default since #1056; the engine gets no type, so checkpoints that declare an FP8 KV cache build
+    `f8e4m3_b32` and others f16, docs/kv-cache.md 2.4), F16, Q8_0, FP8, Q4_0 or F32. Estimates and fit suggestions size Auto with the
+    type the model gets (`IModelRuntime.ResolveKvCacheTypeAsync`; download badges with f16), and the loaded model's line shows the type it built;
   - n-gram and MTP speculative drafts;
   - CPU offload, *Split experts from their layers* (`TaskLoadOptions.Experts.SplitFromLayers`), and with *Read experts from disk* the
     expert reads in flight (0 = automatic), the layers read ahead (0-2), the *Expert reader*, the *Expert cache policy* and the system
@@ -1414,7 +1416,7 @@ packages in both themes.
   the exact graph), except for GGUF variants sized from their fetched header (#666), which get the engine's figures. The feed's memory figures are the single-sequence session's (window rings for sliding-window layers) in packages built
   after #30; older packages carry the plain graph's (a row per position in every cache), which overstates sliding-window models (Gemma 4,
   gpt-oss). With several slots the window layers share a pool sized per slot like the session's rings, so the per-slot figure is close but not exact.
-- **KV cache types.** F16, Q8_0, Q4_0 and F32 are offered on every device; quantized caches have kernels on the CPU, Vulkan and CUDA
+- **KV cache types.** Auto, F16, Q8_0, FP8, Q4_0 and F32 are offered on every device (saved explicit choices stay; settings files without one are Auto); quantized caches have kernels on the CPU, Vulkan and CUDA
   (docs/kv-cache.md), and a cache whose rows are not whole 32-value blocks stays F16 (the panel then shows no saving).
 - **Compatibility checks.** They are likely verdicts, not guarantees: a GGUF header that maps can still fail on something only its
   tensor data shows. Quantizations other than the recommended one share the architecture's verdict until they are selected and

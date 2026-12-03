@@ -26,7 +26,7 @@ public sealed class SizingTests
     private static ModelFootprint Gemma(ModelLoadRequest request)
     {
         var settings = request.Settings;
-        double scale = DownloadEstimate.KvBytesPerElement(settings.KvCacheType) / 2;
+        double scale = DownloadEstimate.KvBytesPerElement(settings.ConcreteKvCacheType()) / 2;
         long state = (long)(((1.25 * GiB) + (settings.ContextLength * 75.0 * 1024)) * scale) * settings.Slots;
         return new ModelFootprint(17 * GiB, state, GiB / 2);
     }

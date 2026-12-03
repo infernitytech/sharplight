@@ -1185,7 +1185,11 @@ one up to `AudioApiOptions.ConversationQueueTimeout` (default 30 s), then gets 4
 `/v1/chat/completions` answers with speech when the request asks for it as OpenAI's audio models do (#998): `"modalities": ["text", "audio"]` and
 `"audio": {"voice": ..., "format": "wav" | "pcm16"}` (both optional; `wav` is the default, streams need `pcm16`; `n` must be 1). The answer is spoken by a
 speech synthesis model: `audio.model` (extension) names a synthesizer registered with `AddSharplightSpeechSynthesizer` or (with `ServeHostModels`) a host
-model; without it `SharplightServerOptions.ChatSpeechModel`, else the default registered synthesizer (none at all: 400, an unknown name: 404). Markdown
+model; without it the request context's `SharplightRequestContext.ChatSpeechModel` (a per-request default set by the resolver, e.g. per endpoint; #1060),
+else `SharplightServerOptions.ChatSpeechModel`, else the default registered synthesizer (none at all: 400, an unknown name: 404). Endpoints mapped with
+`SharplightEndpointOptions.Audio` off refuse audio output with 400 (`param` `modalities`). The spoken seconds are reported as
+`SharplightUsage.OutputAudioSeconds` of the `openai.chat.completions` request, next to its tokens, so they can be billed like `/v1/audio/speech`; a host-served
+synthesizer is leased without a second `IRequestAdmission` call, and the request's model (usage, response) stays the chat model. Markdown
 markup and code blocks are not spoken (`SpeakableText`).
 - Not streamed: `message.audio` = `{id, data (base64 WAV or 16-bit PCM), transcript, expires_at, format, sample_rate}` and `content` null, as OpenAI answers.
 - Streamed: the text arrives as `delta.audio.transcript`, the speech as `delta.audio.data` chunks (base64 16-bit little-endian mono PCM at `sample_rate`,

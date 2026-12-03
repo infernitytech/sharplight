@@ -16,7 +16,8 @@ namespace Sharplight.AspNetCore;
 /// <c>"audio": {"voice": ..., "format": "wav" | "pcm16"}</c> gets the answer as <c>message.audio</c> (<c>id</c>, base64 <c>data</c>, <c>transcript</c>,
 /// <c>expires_at</c>, <c>format</c>, plus <c>sample_rate</c>) with <c>content</c> null; streamed, <c>delta.audio.transcript</c> carries the text and
 /// <c>delta.audio.data</c> base64 16-bit PCM chunks. The answer is spoken by a speech synthesis model: <c>audio.model</c> (extension), else
-/// <see cref="SharplightServerOptions.ChatSpeechModel"/>, else the registered default synthesizer. Streamed answers are spoken sentence by sentence while the
+/// the request context's <see cref="SharplightRequestContext.ChatSpeechModel"/>, else <see cref="SharplightServerOptions.ChatSpeechModel"/>, else the registered default
+/// synthesizer; endpoints mapped with <see cref="SharplightEndpointOptions.Audio"/> off refuse audio output (400). Streamed answers are spoken sentence by sentence while the
 /// text is still generated (<see cref="SpeakableSentences"/>), so audio starts after the first sentence; Markdown markup and code are not spoken.
 /// </summary>
 internal static class ChatAudioOutput
@@ -75,21 +76,33 @@ internal static class ChatAudioOutput
         return new Request(settings?.Str("model"), settings?.Str("voice") is { Length: > 0 } voice ? voice : null, format);
     }
 
+    /// <summary>Refuses audio output on an endpoint mapped with <see cref="SharplightEndpointOptions.Audio"/> off (#1060), before any model is leased.</summary>
+    /// <exception cref="ApiException">400: audio is off on the endpoint.</exception>
+    public static void CheckAllowed(HttpContext http)
+    {
+        if (SharplightRequestFeature.Of(http) is { Endpoint.Audio: false })
+        {
+            throw ApiException.BadRequest("Audio output is turned off on this endpoint: leave \"audio\" out of 'modalities'.", "modalities");
+        }
+    }
+
     /// <summary>Leases the synthesizer that speaks the answers of <paramref name="request"/>; dispose the lease after the response.</summary>
-    /// <exception cref="ApiException">No synthesizer is named or registered (400), or the named one does not exist (404).</exception>
+    /// <exception cref="ApiException">Audio is off on the endpoint or no synthesizer is named or registered (400), or the named one does not exist (404).</exception>
     public static async Task<Speaker> AcquireAsync(HttpContext http, SharplightServerContext ctx, Request request)
     {
         var models = http.RequestServices.GetService<AudioApiOptions>() ?? new AudioApiOptions();
-        string? name = request.Model ?? ctx.Options.ChatSpeechModel;
+        var usage = SharplightRequestFeature.Of(http);
+        CheckAllowed(http);
+        string? name = request.Model ?? usage?.Context.ChatSpeechModel ?? ctx.Options.ChatSpeechModel;
         if (name is null && models.Synthesizers.Count == 0)
         {
             throw ApiException.BadRequest("Audio output needs a speech synthesis model: name one in 'audio.model' (or configure ChatSpeechModel on the server).", "audio.model");
         }
 
-        var (synthesizer, lease) = await AudioApi.AcquireSynthesizerAsync(http, models, name, "audio.model");
+        var (synthesizer, lease) = await AudioApi.AcquireSynthesizerAsync(http, models, name, "audio.model", admit: false);   // the request is admitted and metered for its chat model
         return new Speaker(synthesizer, lease, new SpeechSynthesisOptions { Voice = request.Voice }, request.Format, ServerAudioFiles.Encoder(http))
         {
-            Usage = SharplightRequestFeature.Of(http),
+            Usage = usage,
         };
     }
 
