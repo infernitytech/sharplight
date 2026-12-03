@@ -936,7 +936,9 @@ text, confidence, character range) and an *Aggregation* choice (None, Simple, Fi
 recognizes a `gliner_config.json` folder or a package with the `extract_entities` graph; the verified catalog has gliner small / medium / large / multi v2.1)
 shows an *Entity types* box (any words, comma or line separated; "person, organization, location, date" at first) and the *Threshold*, *Nested entities*
 and *Several types per span* parameters, and highlights the entities like token classification (a nested entity inside another one is listed, not
-highlighted). Results are kept in the run history (with the entity types), copy to the clipboard and export as JSON.
+highlighted). A GLiNER bi-encoder (`IEntityExtractor.PrecomputesEntityTypes`, #1169) gets the hint "Bi-encoder: the entity types are encoded
+once ..." under the input: its client keeps the types' embeddings, so further runs with the same types only read the text. The page learns it from a
+lease of the loaded model (a sleeping model is not loaded for it; its first run tells). Results are kept in the run history (with the entity types), copy to the clipboard and export as JSON.
 
 **Time series** (forecasting, `time-series`, `ITimeSeriesForecaster`; Chronos, Chronos-Bolt, TimesFM and Moirai). The input is a CSV, TSV or semicolon-separated file (choose, or drop it on the page). Its numeric
 columns are the series (empty or non-numeric cells are missing values); a leading column of dates is the time axis. *Column* picks the series to forecast (the first numeric column
